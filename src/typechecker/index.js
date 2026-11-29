@@ -750,12 +750,15 @@ export class TypeChecker {
 		this._registerVarSpecs(programs);
 		this._markConstraintPositions(programs);
 		this._collectingTypes = true;
+		this._methodsPending = true;
 		this._collectTypesPass(programs);
 		this._collectingTypes = false;
 		this._flushConstraintUses();
 		this._collectFuncsPass(programs);
 		this._checkGlobalTypeNamesPass(programs);
 		this._promoteEmbeddedMethods();
+		this._methodsPending = false;
+		this._flushConstraintUses();
 		this._collectVarsConstsPass(programs);
 		this._checkTopDeclsPass(programs);
 		this._reportInitCycles(programs);

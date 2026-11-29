@@ -244,7 +244,7 @@ Root: `genBlock` (`src/backend/js/statements.js:162-183`) calls `_definesShadowe
 
 ### Phase 1: Breaking-if-Deferred Checker Soundness (roots `generic-struct-constraint-skipped`, `local-generic-type-accepted`, `dot-import-type-identity`, `array-lit-nonint-const-key`)
 *Scheduled from review follow-ups (2026-11-26).*
-- [ ] Task 1.1: Enforce type-parameter arity and constraints on generic type instantiations (P1.1–P1.2)
+- [x] Task 1.1: Enforce type-parameter arity and constraints on generic type instantiations (P1.1–P1.2)
   - Files: `src/typechecker/resolve.js` (`_resolveGenericTypeNode`, `instantiateGenericType`, `_instantiateGenericAlias`, `_checkGenericTypeArgs`), `src/typechecker/index.js` (`_flushConstraintUses` if needed for deferred generic type-arg checks)
   - Test: `test/unit/types/generics.test.js`: `assertErrorContains(errors, "does not satisfy constraint")` for `Box[int]{V: 1}`, `var b Box[int]`, `List[[]int]` (`comparable`), and foreign `util.I` with unexported method; positive controls: `Box[Good]{}` declared before `func (Good) Foo()`, recursive `type Node[T comparable] struct{ Next *Node[T] }`, and generic alias `Good[int]`
   - Done when: every generic type instantiation (struct, slice, map, alias, composite literal, `var`, parameter) enforces arity and constraints in the same shared helper without breaking forward-declared methods or recursive generic types

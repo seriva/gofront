@@ -497,15 +497,20 @@ export const resolveMethods = {
 	},
 
 	_flushConstraintUses() {
-		const pending = this._pendingConstraintUses;
+		const all = this._pendingConstraintUses;
+		if (all.length === 0) return;
+		// Generic type-argument checks need every method collected, so they wait
+		// for the flush after the package-level declarations.
+		const pending = all.filter((u) => !u.genericArgs || !this._methodsPending);
 		if (pending.length === 0) return;
-		this._pendingConstraintUses = [];
+		this._pendingConstraintUses = all.filter((u) => !pending.includes(u));
 		const file = this._currentFile;
 		const source = this._currentSource;
 		for (const u of pending) {
 			this._currentFile = u.file;
 			this._currentSource = u.source;
-			if (u.mapKey) this._checkMapKey(u.mapKey, u.node);
+			if (u.genericArgs) this._checkGenericTypeArgs(...u.genericArgs, u.node);
+			else if (u.mapKey) this._checkMapKey(u.mapKey, u.node);
 			else this._reportConstraintUse(u.type, u.node);
 		}
 		this._currentFile = file;
@@ -780,10 +785,15 @@ export const resolveMethods = {
 		if (base.kind === "named" && base._generic?.isAlias) {
 			const aliasArgs = typeArgs.map((n) => this.resolveTypeNode(n, scope));
 			node._typeArgs = aliasArgs;
-			return this._instantiateGenericAlias(base._generic, aliasArgs);
+			return this._instantiateGenericAlias(base._generic, aliasArgs, node);
 		}
 		if (base.kind === "named" && base._generic) {
-			const res = this.instantiateGenericType(base._generic, typeArgs, scope);
+			const res = this.instantiateGenericType(
+				base._generic,
+				typeArgs,
+				scope,
+				node,
+			);
 			node._typeArgs = res.typeArgs;
 			node._genericType = base;
 			return res;
@@ -1012,9 +1022,52 @@ export const resolveMethods = {
 		return this.substituteType(genericType.underlying, map);
 	},
 
-	instantiateGenericType(generic, typeArgNodes, scope) {
+	instantiateGenericType(generic, typeArgNodes, scope, node = null) {
 		const typeArgs = typeArgNodes.map((n) => this.resolveTypeNode(n, scope));
+		this._checkGenericTypeArgs(generic, typeArgs, node);
 		return this.instantiateGenericWithArgs(generic, typeArgs);
+	},
+
+	// Arity and constraints of `generic` (a generic defined type or alias)
+	// instantiated with `typeArgs`. While package types are collected the
+	// constraint interfaces may not have their methods yet, so the check waits
+	// for the end of declaration collection.
+	_checkGenericTypeArgs(generic, typeArgs, node) {
+		const { typeParams, declNode } = generic;
+		const at = node ?? declNode;
+		if (typeArgs.length !== typeParams.length) {
+			this.err(
+				`got ${typeArgs.length} type arguments but ${declNode.name} has ${typeParams.length} type parameters`,
+				at,
+			);
+			return;
+		}
+		if (!typeParams.some((tp) => tp.constraint)) return;
+		if (this._collectingTypes || this._methodsPending) {
+			this._pendingConstraintUses.push({
+				genericArgs: [generic, typeArgs],
+				node: at,
+				file: this._currentFile,
+				source: this._currentSource,
+			});
+			return;
+		}
+		for (let i = 0; i < typeParams.length; i++) {
+			const tp = typeParams[i];
+			// A type parameter of the enclosing declaration carries its
+			// constraint unresolved while declarations are collected.
+			if (!tp.constraint || typeArgs[i]?._tainted) continue;
+			if (typeArgs[i]?.kind === "typeParam") continue;
+			const constraint = this._inDeclContext(declNode, () =>
+				this.resolveTypeNode(tp.constraint, this.globals),
+			);
+			this.checkConstraint(typeArgs[i], constraint, at, {
+				typeParams,
+				typeArgs,
+				name: tp.name,
+				scope: this.globals,
+			});
+		}
 	},
 
 	// The instantiation state this checker keeps for `generic`. A generic type
@@ -1152,7 +1205,7 @@ export const resolveMethods = {
 	// A[X] for `type A[P any] = T`: resolve T with each P bound to the
 	// concrete X, so A[int] is exactly T[int] (generic named types inside T
 	// are instantiated normally and keep their identity).
-	_instantiateGenericAlias(generic, typeArgs) {
+	_instantiateGenericAlias(generic, typeArgs, node = null) {
 		const { typeParams, declNode } = generic;
 		if (typeArgs.length !== typeParams.length) {
 			return this.err(
@@ -1160,18 +1213,10 @@ export const resolveMethods = {
 				declNode,
 			);
 		}
+		this._checkGenericTypeArgs(generic, typeArgs, node);
 		const aliasScope = new Scope(this.globals);
 		for (let i = 0; i < typeParams.length; i++) {
 			const tp = typeParams[i];
-			if (tp.constraint) {
-				const constraint = this.resolveTypeNode(tp.constraint, this.globals);
-				this.checkConstraint(typeArgs[i], constraint, declNode, {
-					typeParams,
-					typeArgs,
-					name: tp.name,
-					scope: this.globals,
-				});
-			}
 			aliasScope.define(tp.name, { kind: "aliasArg", type: typeArgs[i] });
 		}
 		return this._inDeclContext(declNode, () =>

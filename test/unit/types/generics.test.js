@@ -9,6 +9,7 @@ import {
 	assertJsProgramOutput,
 	assertJsTargetsOutput,
 	assertProgramOutput,
+	assertThrows,
 	compile,
 	compileDir,
 	compileHybrid,
@@ -5663,6 +5664,86 @@ func main() {
 		"true 11 false true\n" +
 		"true false true false 3\n";
 	await assertJsTargetsOutput(src, want);
+});
+
+section("Generics — constraints on generic type instantiation");
+
+const BOX_I = `package main
+type I interface{ Foo() }
+type Box[T I] struct{ V T }
+`;
+
+test("generic struct instantiation enforces its constraint", () => {
+	const { errors } = compile(`${BOX_I}
+func main() { _ = Box[int]{V: 1} }`);
+	assertErrorContains(errors, "does not satisfy constraint");
+});
+
+test("generic struct in a var declaration enforces its constraint", () => {
+	const { errors } = compile(`${BOX_I}
+func main() { var b Box[int]; _ = b }`);
+	assertErrorContains(errors, "does not satisfy constraint");
+});
+
+test("generic slice type instantiation enforces comparable", () => {
+	const { errors } = compile(`package main
+type List[T comparable] []T
+func main() { var x List[[]int]; _ = x }`);
+	assertErrorContains(errors, "does not satisfy");
+});
+
+test("generic type instantiation checks the type argument count", () => {
+	const { errors } = compile(`${BOX_I}
+func main() { var b Box[int, int]; _ = b }`);
+	assertErrorContains(errors, "type arguments");
+});
+
+test("generic type instantiation rejects a foreign unexported-method constraint", () => {
+	withTempDir(
+		{
+			"util/util.go": `package util
+type I interface{ foo() }
+type Box[T I] struct{ V T }
+`,
+			"main.go": `package main
+import "./util"
+func main() { var b util.Box[int]; _ = b }
+`,
+		},
+		(dir) => {
+			assertThrows(() => compileDir(dir), "does not satisfy constraint");
+		},
+	);
+});
+
+test("generic type constraints accept satisfied, forward-declared and recursive uses", () => {
+	const { errors } = compile(`package main
+type I interface{ Foo() }
+type Box[T I] struct{ V T }
+var gb Box[Good]
+type Wrapper struct{ B Box[Good] }
+type Good struct{}
+func (Good) Foo() {}
+type Node[T comparable] struct{ Next *Node[T]; V T }
+type GoodAlias[T I] = Box[T]
+func Use[T I](b Box[T]) {}
+func main() {
+	_ = Box[Good]{}
+	var a GoodAlias[Good]
+	_ = a
+	_ = Node[int]{}
+	_ = gb
+	_ = Wrapper{}
+}`);
+	assertEqual(errors.length, 0);
+});
+
+test("forward-declared generic type use is checked once methods are collected", () => {
+	const { errors } = compile(`${BOX_I}
+var gb Box[Bad]
+type Bad struct{}
+func main() {}`);
+	assertErrorContains(errors, "does not satisfy constraint");
 });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
