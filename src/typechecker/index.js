@@ -1350,6 +1350,10 @@ export class TypeChecker {
 	// ── Type collection ──────────────────────────────────────────
 
 	collectType(decl, scope = null) {
+		if (decl.typeParams?.length > 0 && scope && scope !== this.globals) {
+			this.err("function-local type cannot have type parameters", decl);
+			return;
+		}
 		this._declFiles.set(decl, this._currentFile);
 		declPackages.set(decl, this._pkgId);
 		// `type N interface{ ~int }` and `type D N` declare constraints.

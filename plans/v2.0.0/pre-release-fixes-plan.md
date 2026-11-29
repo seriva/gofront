@@ -248,7 +248,7 @@ Root: `genBlock` (`src/backend/js/statements.js:162-183`) calls `_definesShadowe
   - Files: `src/typechecker/resolve.js` (`_resolveGenericTypeNode`, `instantiateGenericType`, `_instantiateGenericAlias`, `_checkGenericTypeArgs`), `src/typechecker/index.js` (`_flushConstraintUses` if needed for deferred generic type-arg checks)
   - Test: `test/unit/types/generics.test.js`: `assertErrorContains(errors, "does not satisfy constraint")` for `Box[int]{V: 1}`, `var b Box[int]`, `List[[]int]` (`comparable`), and foreign `util.I` with unexported method; positive controls: `Box[Good]{}` declared before `func (Good) Foo()`, recursive `type Node[T comparable] struct{ Next *Node[T] }`, and generic alias `Good[int]`
   - Done when: every generic type instantiation (struct, slice, map, alias, composite literal, `var`, parameter) enforces arity and constraints in the same shared helper without breaking forward-declared methods or recursive generic types
-- [ ] Task 1.2: Reject generic type declarations inside functions and blocks (P2.1–P2.3)
+- [x] Task 1.2: Reject generic type declarations inside functions and blocks (P2.1–P2.3)
   - Files: `src/typechecker/index.js` (`collectType`)
   - Test: `test/unit/types/generics.test.js`: `assertErrorContains` on `js` and `wasm` for function-local `type L[T any] struct{ k T }`, `type L[T any] []T`, and `type L[T any] = []T` (no WASM invalid-module ICE); controls: package-level generic type and non-generic local type still pass
   - Done when: any `TypeDecl` with `typeParams` inside a non-global scope reports a clear compile error on all targets

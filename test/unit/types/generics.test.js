@@ -5746,6 +5746,51 @@ func main() {}`);
 	assertErrorContains(errors, "does not satisfy constraint");
 });
 
+section("Generics — local type declarations");
+
+for (const [name, decl, use] of [
+	["struct", "type L[T any] struct{ k T }", "l := L[int]{k: 3}; _ = l"],
+	["defined slice", "type L[T any] []T", "var x L[int]; _ = x"],
+	["alias", "type L[T any] = []T", "var x L[int]; _ = x"],
+]) {
+	for (const target of ["js", "wasm"]) {
+		test(`a function-local generic ${name} is rejected on ${target}`, () => {
+			const src = `package main
+func main() {
+	${decl}
+	${use}
+}`;
+			const { errors } =
+				target === "wasm" ? compileWasm(src) : compile(src, { target });
+			assertErrorContains(
+				errors,
+				"function-local type cannot have type parameters",
+			);
+		});
+	}
+}
+
+test("a function-local generic type inside a nested block is rejected", () => {
+	const { errors } = compile(`package main
+func main() {
+	if true {
+		type L[T any] struct{ k T }
+	}
+}`);
+	assertErrorContains(errors, "cannot have type parameters");
+});
+
+test("package-level generic types and non-generic local types still compile", () => {
+	const { errors } = compile(`package main
+type G[T any] struct{ k T }
+func main() {
+	type L struct{ k int }
+	_ = G[int]{k: 1}
+	_ = L{k: 2}
+}`);
+	assertEqual(errors.length, 0);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
