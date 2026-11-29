@@ -5746,6 +5746,98 @@ func main() {}`);
 	assertErrorContains(errors, "does not satisfy constraint");
 });
 
+test("generic type constraints may name the declaration's own type parameters", () => {
+	const { errors } = compile(`package main
+type Cmp[T any] interface{ Less(T) bool }
+type Tree[T Cmp[T]] struct{ v T }
+type S[T any, U []T] struct{}
+type Setter[T any] interface{ *T; Set(int) }
+type Box2[T any, PT Setter[T]] struct{ v T }
+type N int
+func (a N) Less(b N) bool { return a < b }
+type X struct{}
+func (*X) Set(int) {}
+func Mk[T any, PT Setter[T]]() Box2[T, PT] { var b Box2[T, PT]; return b }
+func Ins[T Cmp[T]](t *Tree[T]) { var x Tree[T]; _ = x }
+func main() {
+	var x Tree[N]
+	var s S[int, []int]
+	var b Box2[X, *X]
+	_, _, _ = x, s, b
+	_ = Mk[X, *X]()
+}`);
+	assertEqual(errors.length, 0);
+});
+
+test("a dependent constraint is still enforced", () => {
+	const { errors } = compile(`package main
+type Cmp[T any] interface{ Less(T) bool }
+type Tree[T Cmp[T]] struct{ v T }
+type N int
+func main() { var x Tree[N]; _ = x }`);
+	assertErrorContains(errors, "does not satisfy constraint");
+});
+
+const TYPE_PARAM_ARG_PRELUDE = `package main
+type I interface{ Foo() }
+type Box[T I] struct{ V T }
+`;
+
+for (const [name, decl] of [
+	["a function parameter", "func F[T any](b Box[T]) {}"],
+	["a struct field", "type W[T any] struct{ b Box[T] }"],
+	[
+		"a map-keyed type",
+		"type Set[T comparable] map[T]bool\nfunc F[T any](s Set[T]) {}",
+	],
+	["a generic alias", "type Good[T any] = Box[T]"],
+	["a result type", "func mk[T any]() Box[T] { var b Box[T]; return b }"],
+	[
+		"a constraint of another interface",
+		"type J interface{ Bar() }\nfunc F[T J](b Box[T]) {}",
+	],
+	[
+		"a narrower type set",
+		"type Num interface{ ~int | ~float64 }\ntype V[T Num] struct{ v T }\nfunc F[T ~int | ~string](a V[T]) {}",
+	],
+]) {
+	test(`a type parameter argument must satisfy the constraint (${name})`, () => {
+		const { errors } = compile(
+			`${TYPE_PARAM_ARG_PRELUDE}${decl}\nfunc main() {}`,
+		);
+		assertErrorContains(errors, "does not satisfy");
+	});
+}
+
+test("a type parameter argument that satisfies the constraint is accepted", () => {
+	const { errors } = compile(`${TYPE_PARAM_ARG_PRELUDE}
+type J interface{ I; Bar() }
+func F[T I](b Box[T]) {}
+func G[T J](b Box[T]) {}
+type W[T I] struct{ b Box[T] }
+func (b Box[T]) M() {}
+type Num interface{ ~int | ~float64 }
+type Big interface{ ~int | ~float64 | ~string }
+type V[T Num] struct{ a T }
+type U[T Big] struct{ a T }
+func H[T Num](a V[T], b U[T]) {}
+type Set[T comparable] map[T]bool
+type Ord interface{ comparable; ~int | ~string }
+func K[T Ord](s Set[T]) {}
+type Good[T I] = Box[T]
+type Later[T I] struct{ b Later2[T] }
+type Later2[T I] struct{ b T }
+func main() {}`);
+	assertEqual(errors.length, 0);
+});
+
+test("instantiating a generic with a type-parameter argument no longer reaches the backend", () => {
+	const { errors } = compile(`${TYPE_PARAM_ARG_PRELUDE}
+func mk[T any]() Box[T] { var b Box[T]; return b }
+func main() { _ = mk[string]() }`);
+	assertErrorContains(errors, "does not satisfy constraint");
+});
+
 section("Generics — local type declarations");
 
 for (const [name, decl, use] of [

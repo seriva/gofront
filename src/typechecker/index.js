@@ -25,6 +25,7 @@ import {
 	ANY,
 	anyKind,
 	BOOL,
+	bindTypeParamPeers,
 	copyFieldOwner,
 	copyType,
 	declaredName,
@@ -433,7 +434,13 @@ export class TypeChecker {
 		};
 		for (const [name, type] of types) register(name, type, true);
 		// Types the package reached through its own imports (see `getReachedTypes`).
-		for (const [name, type] of reached ?? []) register(name, type, false);
+		for (const [name, type] of reached ?? []) {
+			register(name, type, false);
+			// Under its own qualified name for the declarations of this package
+			// that other packages instantiate (see `_typeNamed`).
+			this._foreignTypes ??= new Map();
+			if (!this._foreignTypes.has(name)) this._foreignTypes.set(name, type);
+		}
 	}
 
 	// The compiler supplies how a declaration package is found: `loader(name)`
@@ -1019,11 +1026,13 @@ export class TypeChecker {
 					// so types declared earlier can instantiate it.
 					if (d.typeParams) {
 						placeholder._generic = {
-							typeParams: d.typeParams.map((tp) => ({
-								kind: "typeParam",
-								name: tp.name,
-								constraint: tp.constraint,
-							})),
+							typeParams: bindTypeParamPeers(
+								d.typeParams.map((tp) => ({
+									kind: "typeParam",
+									name: tp.name,
+									constraint: tp.constraint,
+								})),
+							),
 							declNode: d,
 							...(p.pkg?.name && { _pkgName: p.pkg.name }),
 						};
@@ -1405,6 +1414,7 @@ export class TypeChecker {
 				typeScope.defineType(tp.name, t);
 				return t;
 			});
+			bindTypeParamPeers(typeParamTypes);
 			const pkgName = this._currentPkgName ?? this.pkgName;
 			const existing = this.types.get(decl.name);
 			const named =
@@ -1541,6 +1551,7 @@ export class TypeChecker {
 			typeScope.defineType(tp.name, t);
 			return t;
 		});
+		bindTypeParamPeers(typeParamTypes);
 		// Resolve once with the parameters in scope to report errors in the
 		// aliased type at the declaration.
 		const underlying = this.resolveTypeNode(decl.type, typeScope);
@@ -1570,6 +1581,7 @@ export class TypeChecker {
 				resolveScope.defineType(tp.name, t);
 				return t;
 			});
+			bindTypeParamPeers(typeParamTypes);
 		}
 		if (decl.kind === "MethodDecl") {
 			const recvNamedType = this.types.get(decl.recvType.name);

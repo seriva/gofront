@@ -2008,6 +2008,41 @@ for (const target of ["js", "both", "wasm"]) {
 	});
 }
 
+section(
+	"generic type constraints naming a package only the declaring package imports",
+);
+
+for (const target of ["js", "both", "wasm"]) {
+	const constraintFiles = (body) => ({
+		"lib/lib.go": `//gofront:target ${target}\npackage lib\ntype X int\ntype Num interface{ ~int | ~float64 }\n`,
+		"util/util.go": `//gofront:target ${target}\npackage util\nimport "../lib"\ntype N[T lib.Num] struct{ V T }\ntype F[T any] struct{ V T; W lib.X }\n`,
+		"main.go": `//gofront:target ${target}\npackage main\nimport (\n\t"fmt"\n\t"./util"\n)\n${body}\n`,
+	});
+
+	test(`an imported generic type resolves a constraint naming the declaring package's import (${target})`, async () => {
+		const { lines } = await compileHybridProject(
+			constraintFiles(
+				"func main() { x := util.N[int]{V: 1}; y := util.F[int]{}; fmt.Println(x.V, y.V) }",
+			),
+		);
+		assert(lines.length > 0);
+	});
+
+	test(`an imported generic type still enforces that constraint (${target})`, async () => {
+		let msg = "";
+		try {
+			await compileHybridProject(
+				constraintFiles(
+					"func main() { var x util.N[string]; fmt.Println(x.V) }",
+				),
+			);
+		} catch (e) {
+			msg = String(e?.message ?? e);
+		}
+		assert(msg.includes("does not satisfy"), `got: ${msg}`);
+	});
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

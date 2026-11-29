@@ -843,7 +843,11 @@ export const resolveMethods = {
 			const own = this.types.get(name);
 			return this._importBound.has(own) ? undefined : own;
 		}
-		return this.types.get(name);
+		const found = this.types.get(name);
+		// A generic declaration from another package may name a package only
+		// that package imports (`lib.Num`).
+		if (found || this._ungated === 0) return found;
+		return this._foreignTypes?.get(name);
 	},
 
 	// Runs `fn` to resolve the type nodes of `declNode`: in the scope of the
@@ -1032,21 +1036,23 @@ export const resolveMethods = {
 		return this.instantiateGenericWithArgs(generic, typeArgs);
 	},
 
+	// The constraint of `typeParams[i]` is written in the declaring package and
+	// may name the declaration's own type parameters (`T Cmp[T]`,
+	// `PT interface{ *T }`), so it resolves with those bound to `typeArgs`.
 	_checkTypeArgConstraint(generic, typeArgs, i, at) {
 		const { typeParams, declNode } = generic;
 		const tp = typeParams[i];
-		// A type parameter of the enclosing declaration carries its
-		// constraint unresolved while declarations are collected.
 		if (!tp.constraint || typeArgs[i]?._tainted) return;
-		if (typeArgs[i]?.kind === "typeParam") return;
+		const scope = this._typeArgScope(typeParams, typeArgs, this.globals);
 		const constraint = this._inDeclContext(declNode, () =>
-			this.resolveTypeNode(tp.constraint, this.globals),
+			this.resolveTypeNode(tp.constraint, scope),
 		);
 		this.checkConstraint(typeArgs[i], constraint, at, {
 			typeParams,
 			typeArgs,
 			name: tp.name,
-			scope: this.globals,
+			scope,
+			typeSets: true,
 		});
 	},
 
@@ -1492,6 +1498,10 @@ export const resolveMethods = {
 	// Whether `typeArg` is in the type set of a union: some term holds it.
 	// `scope` resolves the names its terms mention.
 	_unionAccepts(typeArg, union, active, scope = this.globals) {
+		const inside = this._typeParamInside(typeArg, (t) =>
+			this._unionAccepts(t, union, active, scope),
+		);
+		if (inside !== undefined) return inside;
 		return union.terms.some((term) => {
 			// `~[]E` may mention a type parameter that is not in `scope`, so an
 			// approximation term is resolved (and compared) only when it names
@@ -1526,9 +1536,27 @@ export const resolveMethods = {
 			: this._structMatches(under, want);
 	},
 
+	// Whether the type set of type parameter `typeArg` lies inside a set that
+	// `accepts` tests term by term; undefined when `typeArg` is no type
+	// parameter or the check is not asked to compare type sets (a generic type's
+	// arguments are, see `_checkTypeArgConstraint`).
+	_typeParamInside(typeArg, accepts) {
+		if (typeArg?.kind !== "typeParam" || !this._approxCtx?.typeSets)
+			return undefined;
+		const terms = this._constraintTerms(
+			this._resolvedTypeParamConstraint(typeArg),
+			new Set(),
+		);
+		return Boolean(terms?.every(accepts));
+	},
+
 	// An interface's type set is the intersection of its own union and the
 	// type sets of the interfaces it embeds; one with neither holds every type.
 	_interfaceAccepts(typeArg, iface, active) {
+		const inside = this._typeParamInside(typeArg, (t) =>
+			this._interfaceAccepts(t, iface, active),
+		);
+		if (inside !== undefined) return inside;
 		if (active.has(iface)) return true;
 		active.add(iface);
 		const ok =
