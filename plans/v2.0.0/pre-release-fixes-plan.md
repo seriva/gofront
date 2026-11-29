@@ -256,7 +256,7 @@ Root: `genBlock` (`src/backend/js/statements.js:162-183`) calls `_definesShadowe
   - Files: `src/typechecker/index.js` (`_bindImportedType`), `src/typechecker/resolve.js` (`resolveType`)
   - Test: `test/unit/compiler/packages.test.js`: P3.1 (`var y Box = a.One()`) and P3.2 (`Take(a.One())`) with `import "./a"` + `import . "./b"` report `cannot use` on `js`, `both`, and `wasm` (no WASM ICE); non-dot control and existing dot-import colliding-type tests stay green
   - Done when: a dot-imported collision-renamed type never overwrites another package's bare type table entry or aliases it in `resolveType`
-- [ ] Task 1.4: Reject non-integer constant keys in array and slice literals (P4.1–P4.2)
+- [x] Task 1.4: Reject non-integer constant keys in array and slice literals (P4.1–P4.2)
   - Files: `src/typechecker/expressions.js` (`_checkArrayLitKeys`)
   - Test: `test/unit/types/checks.test.js`: `assertErrorContains(errors, "must be integer constant")` for `[2]int{"x": 1}`, `[]int{"x": 1}`, `[2]int{1.5: 1}`, and `[2]int{true: 1}`; controls: `[4]int{len(arr): 1}`, `[3]int{'a' - 'a': 1}`, and non-constant `n` error still pass
   - Done when: `_checkArrayLitKeys` only exempts unevaluated constants whose checked type is an integer or untyped integer/rune
