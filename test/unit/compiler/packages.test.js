@@ -1965,6 +1965,49 @@ func main() { fmt.Println("main") }
 	});
 }
 
+section("dot-imported type identity against another package's same-named type");
+
+for (const target of ["js", "both", "wasm"]) {
+	const identityFiles = {
+		"a/a.go":
+			"package a\ntype Box struct{ V int }\nfunc One() Box { return Box{V: 1} }\n",
+		"b/b.go":
+			"package b\ntype Box struct{ V int }\nfunc Take(x Box) int { return x.V }\n",
+	};
+
+	test(`assigning another package's same-named type to a dot-imported type is rejected (${target})`, async () => {
+		let msg = "";
+		try {
+			await compileHybridProject(
+				dotPkgs(
+					target,
+					identityFiles,
+					"func main() { var y Box = a.One(); fmt.Println(y.V) }",
+				),
+			);
+		} catch (e) {
+			msg = String(e?.message ?? e);
+		}
+		assert(msg.includes("cannot use"), `expected 'cannot use', got: ${msg}`);
+	});
+
+	test(`passing another package's same-named type to a dot-imported function is rejected (${target})`, async () => {
+		let msg = "";
+		try {
+			await compileHybridProject(
+				dotPkgs(
+					target,
+					identityFiles,
+					"func main() { fmt.Println(Take(a.One())) }",
+				),
+			);
+		} catch (e) {
+			msg = String(e?.message ?? e);
+		}
+		assert(msg.includes("cannot use"), `expected 'cannot use', got: ${msg}`);
+	});
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

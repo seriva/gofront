@@ -252,7 +252,7 @@ Root: `genBlock` (`src/backend/js/statements.js:162-183`) calls `_definesShadowe
   - Files: `src/typechecker/index.js` (`collectType`)
   - Test: `test/unit/types/generics.test.js`: `assertErrorContains` on `js` and `wasm` for function-local `type L[T any] struct{ k T }`, `type L[T any] []T`, and `type L[T any] = []T` (no WASM invalid-module ICE); controls: package-level generic type and non-generic local type still pass
   - Done when: any `TypeDecl` with `typeParams` inside a non-global scope reports a clear compile error on all targets
-- [ ] Task 1.3: Preserve distinct package type identity under dot-imports (P3.1–P3.2)
+- [x] Task 1.3: Preserve distinct package type identity under dot-imports (P3.1–P3.2)
   - Files: `src/typechecker/index.js` (`_bindImportedType`), `src/typechecker/resolve.js` (`resolveType`)
   - Test: `test/unit/compiler/packages.test.js`: P3.1 (`var y Box = a.One()`) and P3.2 (`Take(a.One())`) with `import "./a"` + `import . "./b"` report `cannot use` on `js`, `both`, and `wasm` (no WASM ICE); non-dot control and existing dot-import colliding-type tests stay green
   - Done when: a dot-imported collision-renamed type never overwrites another package's bare type table entry or aliases it in `resolveType`

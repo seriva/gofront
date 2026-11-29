@@ -496,14 +496,18 @@ export const resolveMethods = {
 		}
 	},
 
-	_flushConstraintUses() {
+	// Generic type-argument checks need every method collected, so they stay
+	// pending until `_methodsPending` is cleared.
+	_takePendingConstraintUses() {
+		const ready = (u) => !u.genericArgs || !this._methodsPending;
 		const all = this._pendingConstraintUses;
-		if (all.length === 0) return;
-		// Generic type-argument checks need every method collected, so they wait
-		// for the flush after the package-level declarations.
-		const pending = all.filter((u) => !u.genericArgs || !this._methodsPending);
+		this._pendingConstraintUses = all.filter((u) => !ready(u));
+		return all.filter(ready);
+	},
+
+	_flushConstraintUses() {
+		const pending = this._takePendingConstraintUses();
 		if (pending.length === 0) return;
-		this._pendingConstraintUses = all.filter((u) => !pending.includes(u));
 		const file = this._currentFile;
 		const source = this._currentSource;
 		for (const u of pending) {
@@ -1028,6 +1032,24 @@ export const resolveMethods = {
 		return this.instantiateGenericWithArgs(generic, typeArgs);
 	},
 
+	_checkTypeArgConstraint(generic, typeArgs, i, at) {
+		const { typeParams, declNode } = generic;
+		const tp = typeParams[i];
+		// A type parameter of the enclosing declaration carries its
+		// constraint unresolved while declarations are collected.
+		if (!tp.constraint || typeArgs[i]?._tainted) return;
+		if (typeArgs[i]?.kind === "typeParam") return;
+		const constraint = this._inDeclContext(declNode, () =>
+			this.resolveTypeNode(tp.constraint, this.globals),
+		);
+		this.checkConstraint(typeArgs[i], constraint, at, {
+			typeParams,
+			typeArgs,
+			name: tp.name,
+			scope: this.globals,
+		});
+	},
+
 	// Arity and constraints of `generic` (a generic defined type or alias)
 	// instantiated with `typeArgs`. While package types are collected the
 	// constraint interfaces may not have their methods yet, so the check waits
@@ -1052,22 +1074,8 @@ export const resolveMethods = {
 			});
 			return;
 		}
-		for (let i = 0; i < typeParams.length; i++) {
-			const tp = typeParams[i];
-			// A type parameter of the enclosing declaration carries its
-			// constraint unresolved while declarations are collected.
-			if (!tp.constraint || typeArgs[i]?._tainted) continue;
-			if (typeArgs[i]?.kind === "typeParam") continue;
-			const constraint = this._inDeclContext(declNode, () =>
-				this.resolveTypeNode(tp.constraint, this.globals),
-			);
-			this.checkConstraint(typeArgs[i], constraint, at, {
-				typeParams,
-				typeArgs,
-				name: tp.name,
-				scope: this.globals,
-			});
-		}
+		for (let i = 0; i < typeParams.length; i++)
+			this._checkTypeArgConstraint(generic, typeArgs, i, at);
 	},
 
 	// The instantiation state this checker keeps for `generic`. A generic type
@@ -1672,6 +1680,16 @@ export const resolveMethods = {
 			this._checkInterfaceConstraint(typeArg, base, constraint, node);
 	},
 
+	// The registry's entry for the bare-named type `t`. Two imported packages
+	// can both declare `Pt`; the bare name only reaches the last one
+	// registered, so a declaration that came from an import's own type table
+	// stays itself, and a differently named type never stands in for `t`.
+	_registeredFor(t) {
+		const found = this.types.get(t.name);
+		if (!found || found.name !== t.name) return null;
+		return t.underlying && this._ambiguousImported?.has(t) ? null : found;
+	},
+
 	resolveType(t) {
 		if (!t) return ANY;
 		if (DTS_ALIAS_FIELDS.has(t.kind) || (t.kind === "basic" && t.alias))
@@ -1681,12 +1699,8 @@ export const resolveMethods = {
 			(!t.typeArgs || t.typeArgs.length === 0) &&
 			(!t.underlying || !t.methods)
 		) {
-			const found = this.types.get(t.name);
-			// Two imported packages can both declare `Pt`; the bare name only
-			// reaches the last one registered, so a declaration that came from
-			// an import's own type table stays itself.
-			if (found && !(t.underlying && this._ambiguousImported?.has(t)))
-				return found;
+			const found = this._registeredFor(t);
+			if (found) return found;
 		}
 		if (t.kind === "named" && t.typeArgs?.length)
 			return this._withGenericMethods(t);

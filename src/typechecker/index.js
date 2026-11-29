@@ -275,14 +275,36 @@ export class TypeChecker {
 		}
 	}
 
+	// A dot import binds the bare name to a collision-renamed type
+	// (`Box` -> `Box$$b`): it must neither take the registry entry of another
+	// package's `Box` nor let that `Box` pass for it.
+	_isRenamedBinding(prior, key, type) {
+		return prior && prior !== type && !key.includes(".") && type?.name !== key;
+	}
+
+	_noteRenamedBinding(prior, type) {
+		if (prior.kind === "named" && type?.kind === "named") {
+			this._ambiguousImported ??= new WeakSet();
+			this._ambiguousImported.add(prior);
+			this._ambiguousImported.add(type);
+		}
+		// Listed under its package-qualified name, which generated code uses.
+		const bare = type.name.slice(0, type.name.indexOf("$$"));
+		const qualified = `${type._pkgName}.${bare}`;
+		if (!this.types.has(qualified)) this.types.set(qualified, type);
+	}
+
 	// Registers the type `type` an import of `file` names `key`: the type table
 	// (the build's registry, which backends and `resolveType` read) knows it,
 	// and only `file` resolves the name.
 	// `visible` false registers it for the table only: no file resolves the name.
 	_bindImportedType(file, key, type, visible = true) {
 		// A predeclared type (`error`) an importer's table also lists is no import.
-		if (this.types.get(key) === type && !this._importKeys.has(key)) return;
-		this.types.set(key, type);
+		const prior = this.types.get(key);
+		if (prior === type && !this._importKeys.has(key)) return;
+		if (this._isRenamedBinding(prior, key, type))
+			this._noteRenamedBinding(prior, type);
+		else this.types.set(key, type);
 		this._importKeys.add(key);
 		this._importBound.add(type);
 		if (visible) this._fileScope(file).importedTypes.set(key, type);
@@ -1349,11 +1371,16 @@ export class TypeChecker {
 
 	// ── Type collection ──────────────────────────────────────────
 
+	// Go forbids type parameters on a type declared inside a function.
+	_rejectLocalGeneric(decl, scope) {
+		if (!(decl.typeParams?.length > 0 && scope && scope !== this.globals))
+			return false;
+		this.err("function-local type cannot have type parameters", decl);
+		return true;
+	}
+
 	collectType(decl, scope = null) {
-		if (decl.typeParams?.length > 0 && scope && scope !== this.globals) {
-			this.err("function-local type cannot have type parameters", decl);
-			return;
-		}
+		if (this._rejectLocalGeneric(decl, scope)) return;
 		this._declFiles.set(decl, this._currentFile);
 		declPackages.set(decl, this._pkgId);
 		// `type N interface{ ~int }` and `type D N` declare constraints.
