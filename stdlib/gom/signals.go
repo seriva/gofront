@@ -199,6 +199,10 @@ func collect(d *dep, found []*observer, r int) []*observer {
 func changed(o *observer) bool {
 	for i, d := range o.deps {
 		refresh(d)
+		// refresh can evaluate a Computed that disposes o, which clears o.seen.
+		if o.disposed {
+			return false
+		}
 		if d.version != o.seen[i] {
 			return true
 		}

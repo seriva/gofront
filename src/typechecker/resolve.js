@@ -1033,7 +1033,16 @@ export const resolveMethods = {
 
 	substituteType(type, map) {
 		if (!type) return type;
-		if (type.kind === "typeParam") return map.get(type.name) ?? type;
+		if (type.kind === "typeParam") {
+			// A type argument is a Go type: one inferred from a function
+			// JavaScript implements (`apply(console.log)`) is called as Go calls
+			// it, so a value stored as it is a Go destination (`_markGoDest`).
+			// It keeps the arguments the function may be called with.
+			const arg = map.get(type.name);
+			if (arg?._hostFunc !== true) return arg ?? type;
+			const { _hostFunc, ...go } = arg;
+			return go;
+		}
 		const gen = SUBSTITUTE_DISPATCH[type.kind];
 		return gen ? gen(this, type, map) : type;
 	},

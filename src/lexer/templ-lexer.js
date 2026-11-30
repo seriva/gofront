@@ -19,6 +19,23 @@
 
 import { Lexer, T, Token } from "./lexer.js";
 
+export const VOID_ELEMENTS = new Set([
+	"area",
+	"base",
+	"br",
+	"col",
+	"embed",
+	"hr",
+	"img",
+	"input",
+	"link",
+	"meta",
+	"param",
+	"source",
+	"track",
+	"wbr",
+]);
+
 export const TT = {
 	TEMPL_KW: "templ",
 	HTML_OPEN: "HTML_OPEN",
@@ -38,6 +55,75 @@ export const TT = {
 	CSS_KW: "css",
 	CSS_BODY: "CSS_BODY",
 };
+
+// Marks the whitespace between two HTML nodes while a body is lexed: " " for
+// a same-line run, "\n" for one holding a newline. `_resolveGaps` turns each
+// marker into a space or drops it, so none leaves the lexer.
+const GAP = "HTML_GAP";
+
+// Inline content that a same-line space may separate.
+const INLINE_CONTENT = new Set([
+	TT.HTML_TEXT,
+	TT.TEMPL_EXPR,
+	TT.TEMPL_COMP,
+	TT.TEMPL_CHILDREN,
+	TT.HTML_SELF,
+]);
+
+const BLOCK_START = new Set([TT.TEMPL_IF, TT.TEMPL_FOR, TT.TEMPL_SWITCH]);
+const BLOCK_END = new Set([T.RBRACE, TT.TEMPL_END]);
+
+const isSpaceGap = (tok) => tok.type === GAP && tok.value === " ";
+
+const isWs = (c) => c === " " || c === "\t" || c === "\r" || c === "\n";
+
+// Opening and closing tags of non-void elements: a space is kept or dropped
+// by the content beyond them, so `a <b>c</b>`, `a<b> c</b>` and `<b>a </b>c`
+// all keep it.
+function isTagEdge(tok) {
+	if (tok.type === TT.HTML_CLOSE) return true;
+	return tok.type === TT.HTML_OPEN && !VOID_ELEMENTS.has(tok.value.tag);
+}
+
+// True when tok is inline content on the given side of a space. A control
+// block counts as content seen from outside it: its first token on the right
+// of the space, its closing brace on the left. Inside the block its braces
+// bound the body, like the start and end of a line.
+function isInlineSide(tok, right) {
+	if (!tok) return false;
+	// An HTML_OPEN left here is a void element: other tags are looked through.
+	if (INLINE_CONTENT.has(tok.type) || tok.type === TT.HTML_OPEN) return true;
+	return (right ? BLOCK_START : BLOCK_END).has(tok.type);
+}
+
+const isSeeThrough = (tok) => isTagEdge(tok) || isSpaceGap(tok);
+
+// True when the gap at toks[i] becomes a space: it is on one line and inline
+// content lies on both sides of it, looking through tags and other same-line
+// gaps. Of the gaps between the same two pieces of content only the first is
+// kept. A newline gap is formatting.
+function keepsGap(toks, i) {
+	if (!isSpaceGap(toks[i])) return false;
+	let j = i - 1;
+	while (j >= 0 && isSeeThrough(toks[j]) && !toks[j].keep) j--;
+	let k = i + 1;
+	while (k < toks.length && isSeeThrough(toks[k])) k++;
+	toks[i].keep =
+		toks[j]?.type !== GAP &&
+		isInlineSide(toks[j], false) &&
+		isInlineSide(toks[k], true);
+	return toks[i].keep;
+}
+
+// Put the space of the kept gap at toks[i] on the text before it, else on the
+// text after it, else in a text token of its own.
+function placeSpace(out, toks, i) {
+	const prev = out.at(-1);
+	const next = toks[i + 1];
+	if (prev.type === TT.HTML_TEXT) prev.value += " ";
+	else if (next.type === TT.HTML_TEXT) next.value = ` ${next.value}`;
+	else out.push(new Token(TT.HTML_TEXT, " ", toks[i].line, toks[i].col));
+}
 
 // Describes a parsed HTML attribute
 // { kind: "static", name, value } | { kind: "expr", name, tokens } | { kind: "bool", name }
@@ -136,6 +222,7 @@ export class TemplLexer {
 			this._lexGoChunk();
 		}
 
+		this._resolveGaps();
 		this.tokens.push(new Token(T.EOF, "", this.line, this.col));
 		return this.tokens;
 	}
@@ -298,7 +385,7 @@ export class TemplLexer {
 	// depth: current brace depth (starts at 1 for the opening { of templ)
 	_lexHtmlBody(depth) {
 		while (!this.eof()) {
-			this.skipWhitespace();
+			this._lexGap();
 			if (this.eof()) break;
 
 			const ch = this.peek();
@@ -324,7 +411,7 @@ export class TemplLexer {
 	// the terminator (the caller handles it).
 	_lexCaseBody() {
 		while (!this.eof()) {
-			this.skipWhitespace();
+			this._lexGap();
 			if (this.eof()) break;
 			const ch = this.peek();
 			if (ch === "}") break;
@@ -333,13 +420,37 @@ export class TemplLexer {
 		}
 	}
 
+	// Skip the whitespace before the next HTML node, leaving a gap marker.
+	_lexGap() {
+		const { pos, line, col } = this;
+		while (!this.eof() && isWs(this.peek())) this.advance();
+		if (this.pos > pos)
+			this.tokens.push(
+				new Token(GAP, this.line > line ? "\n" : " ", line, col),
+			);
+	}
+
+	// Replace each gap marker with a space (`keepsGap`) or drop it.
+	_resolveGaps() {
+		const toks = this.tokens;
+		const out = [];
+		for (let i = 0; i < toks.length; i++) {
+			if (toks[i].type !== GAP) out.push(toks[i]);
+			else if (keepsGap(toks, i)) placeSpace(out, toks, i);
+		}
+		this.tokens = out;
+	}
+
 	// Lex a single HTML node at the current position.
 	_lexHtmlNode() {
 		const ch = this.peek();
 
 		// HTML comment <!-- ... -->
+		// It emits no token; one spanning lines breaks the line like a newline.
 		if (ch === "<" && this.src.startsWith("<!--", this.pos)) {
+			const { line, col } = this;
 			this._skipHtmlComment();
+			if (this.line > line) this.tokens.push(new Token(GAP, "\n", line, col));
 			return;
 		}
 		// Closing tag </tag>
@@ -542,21 +653,24 @@ export class TemplLexer {
 		this.tokens.push(new Token(TT.TEMPL_IF, condTokens, line, this.col));
 		this._lexHtmlBody(1);
 
-		// Check for else
+		// Check for else; without one, the whitespace is left for the next gap.
+		const end = { pos: this.pos, line: this.line, col: this.col };
 		this.skipWhitespace();
-		if (this._peekKeyword("else")) {
-			this._readWord(); // consume `else`
-			this.skipWhitespace();
-			this.tokens.push(new Token(TT.TEMPL_ELSE, null, this.line, this.col));
-			if (this._peekKeyword("if")) {
-				// else if
-				this._lexTemplIf();
-			} else {
-				// else block
-				if (this.peek() !== "{") this.err("expected '{' after else");
-				this.advance(); // {
-				this._lexHtmlBody(1);
-			}
+		if (!this._peekKeyword("else")) {
+			Object.assign(this, end);
+			return;
+		}
+		this._readWord(); // consume `else`
+		this.skipWhitespace();
+		this.tokens.push(new Token(TT.TEMPL_ELSE, null, this.line, this.col));
+		if (this._peekKeyword("if")) {
+			// else if
+			this._lexTemplIf();
+		} else {
+			// else block
+			if (this.peek() !== "{") this.err("expected '{' after else");
+			this.advance(); // {
+			this._lexHtmlBody(1);
 		}
 	}
 
@@ -627,9 +741,13 @@ export class TemplLexer {
 
 	// ── HTML text content ─────────────────────────────────────────
 
+	// Lex text up to its last non-space character; the whitespace after it is
+	// left for the next gap. Only ASCII whitespace counts, so a non-breaking
+	// space stays in the text.
 	_lexHtmlText() {
 		const start = this.pos;
 		const line = this.line;
+		let end = { pos: this.pos, line: this.line, col: this.col };
 		while (!this.eof()) {
 			const c = this.peek();
 			if (c === "<" || c === "{" || c === "@" || c === "}") break;
@@ -643,10 +761,11 @@ export class TemplLexer {
 			)
 				break;
 			this.advance();
+			if (!isWs(c)) end = { pos: this.pos, line: this.line, col: this.col };
 		}
-		const trimmed = this.src.slice(start, this.pos).trim();
-		if (trimmed)
-			this.tokens.push(new Token(TT.HTML_TEXT, trimmed, line, this.col));
+		Object.assign(this, end);
+		const text = this.src.slice(start, this.pos);
+		if (text) this.tokens.push(new Token(TT.HTML_TEXT, text, line, this.col));
 	}
 
 	// ── Helpers ───────────────────────────────────────────────────

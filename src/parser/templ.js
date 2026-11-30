@@ -34,26 +34,9 @@
 //              exprError, for the code generator to throw)
 //   attr.expr / attr.exprError on `expr` and `cond-bool` attributes
 
-import { TT } from "../lexer/templ-lexer.js";
+import { TT, VOID_ELEMENTS } from "../lexer/templ-lexer.js";
 import { T, Token } from "../lexer/tokens.js";
 import { Parser } from "./index.js";
-
-const VOID_ELEMENTS = new Set([
-	"area",
-	"base",
-	"br",
-	"col",
-	"embed",
-	"hr",
-	"img",
-	"input",
-	"link",
-	"meta",
-	"param",
-	"source",
-	"track",
-	"wbr",
-]);
 
 function attach(node, props) {
 	for (const [name, value] of Object.entries(props)) {

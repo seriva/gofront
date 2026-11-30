@@ -736,13 +736,11 @@ export const expressionGenMethods = {
 		if (isGenericComposite(expr._ifaceSrc) && !expr._gmapTagging) {
 			const tag = this._genericMapTag(expr._ifaceSrc);
 			if (tag) {
-				this.useHelper("ifaceBox");
 				expr._gmapTagging = true;
 				try {
-					const ptr = this._dynTagFlags(expr._ifaceSrc);
 					// An array is copied before it is tagged: a copy made after
 					// `__ity` (`.map`) would drop the tag.
-					return `__ity(${this.genValueExpr(expr)}, ${tag}${ptr})`;
+					return this._ityCall(this.genValueExpr(expr), tag, expr._ifaceSrc);
 				} finally {
 					expr._gmapTagging = false;
 				}
@@ -751,13 +749,15 @@ export const expressionGenMethods = {
 		{
 			const tag = this._ityTag(expr);
 			if (tag) {
-				this.useHelper("ifaceBox");
 				expr._ityTagging = true;
 				try {
-					const ptr = this._dynTagFlags(expr._ifaceSrc);
 					// An array is copied before it is tagged: the copy is the value
 					// the interface holds, and it must keep the tag.
-					return `__ity(${this.genValueExpr(expr)}, ${JSON.stringify(tag)}${ptr})`;
+					return this._ityCall(
+						this.genValueExpr(expr),
+						JSON.stringify(tag),
+						expr._ifaceSrc,
+					);
 				} finally {
 					expr._ityTagging = false;
 				}
@@ -783,6 +783,18 @@ export const expressionGenMethods = {
 				return this._typedNilWrap(boxed, expr);
 			} finally {
 				expr._ifaceBoxing = false;
+			}
+		}
+		if (this._needsHostVariadicWrap(expr)) {
+			// A variadic browser function held as a Go func value is called as
+			// Go calls a variadic func: `{ __sp }` for `f(xs...)`.
+			expr._hvaWrapping = true;
+			try {
+				this.useHelper("hva");
+				const nFixed = Math.max(0, (expr._type.params?.length ?? 1) - 1);
+				return `__hva(${this.genExpr(expr)}, ${nFixed})`;
+			} finally {
+				expr._hvaWrapping = false;
 			}
 		}
 		const f32 = this._genFloat32Const(expr);
@@ -1533,6 +1545,19 @@ export const expressionGenMethods = {
 		return sel;
 	},
 
+	// A variadic browser function stored where Go code may call it with
+	// `f(xs...)` (`_goDest`: a Go func type, a Go interface or a type
+	// parameter). Anywhere else JavaScript gets the function itself.
+	_needsHostVariadicWrap(expr) {
+		const t = expr._type;
+		return (
+			expr._goDest === true &&
+			!expr._hvaWrapping &&
+			t?._hostFunc === true &&
+			t.variadic === true
+		);
+	},
+
 	// `el.method`, `window.fn` or `MyNS.fn` read as a value: a function of a
 	// `.d.ts` object or namespace (a callback-typed property is read as it is).
 	_isHostMethodValue(expr) {
@@ -2219,8 +2244,10 @@ export const expressionGenMethods = {
 		if (INT_TYPE_NAMES.has(name))
 			return `(Number.isSafeInteger(${val}) && !Object.is(${val}, -0))`;
 		if (TYPEOF_NUMBER_NAMES.has(name)) return `typeof ${val} === "number"`;
-		if (name === "complex128" || name === "complex64")
-			return `(typeof ${val} === "object" && ${val} !== null && typeof ${val}.re === "number" && typeof ${val}.im === "number")`;
+		if (name === "complex128" || name === "complex64") {
+			this.useHelper("ifaceBox");
+			return `__isty(${val}, "", "complex")`;
+		}
 		if (name === "string") return `typeof ${val} === "string"`;
 		if (name === "bool") return `typeof ${val} === "boolean"`;
 		if (name === "nil") return `${val} === null`;
@@ -2228,10 +2255,8 @@ export const expressionGenMethods = {
 		const simd = this._simdCheckExpr(name, val);
 		if (simd) return simd;
 		if (name === "error") {
-			const base = `(typeof ${val} === "object" && ${val} !== null && typeof ${val}.Error === "function" && !(${val}.__v === true && ${val}.constructor?.__pm?.includes("Error"))`;
-			return this.target === "both" || this.target === "wasm"
-				? `${base} && !${val}.constructor?.__sm?.includes("Error"))`
-				: `${base})`;
+			this.useHelper("ifaceBox");
+			return `(typeof ${val} === "object" && ${this._ifaceMethodCheck(val, ["Error"])})`;
 		}
 		if (this.structNames.has(name))
 			return `(${val} instanceof ${jsClassName(name)} && ${val}.__p !== true)`;
@@ -2311,20 +2336,12 @@ export const expressionGenMethods = {
 
 	_ifaceMethodCheck(val, methodNames, multiUnwrap = null) {
 		const checkScalar = this.target === "both" || this.target === "wasm";
-		const checks = methodNames.map((m) => {
-			const jm = jsMemberName(m);
-			const base =
-				m === "Unwrap" && multiUnwrap !== null
-					? `typeof ${val}.${jm} === "function" && (${val}.${jm}.__multi === true) === ${multiUnwrap}`
-					: `typeof ${val}.${jm} === "function"`;
-			// A struct value's method set lacks the pointer-receiver methods;
-			// a `both` package also excludes scalar-interior promotions to match WASM.
-			const ptrCheck = `!(${val}.__v === true && ${val}.constructor.__pm?.includes(${JSON.stringify(m)}))`;
-			return checkScalar
-				? `${base} && ${ptrCheck} && !${val}.constructor?.__sm?.includes(${JSON.stringify(m)})`
-				: `${base} && ${ptrCheck}`;
-		});
-		return `(${[`${val} != null`, ...checks].join(" && ")})`;
+		this.useHelper("ifaceBox");
+		// `__hasm` reads the members under a guard: an opaque cross-origin
+		// window throws on any property read and has none.
+		const pairs = methodNames.map((m) => [m, jsMemberName(m)]);
+		const mu = methodNames.includes("Unwrap") ? multiUnwrap : null;
+		return `__hasm(${val}, ${JSON.stringify(pairs)}, ${mu}, ${checkScalar})`;
 	},
 
 	// The value an assertion to `typeNode` yields: raw, unboxed from the
@@ -4176,7 +4193,7 @@ export const expressionGenMethods = {
 	_genAnyNilCompare(expr) {
 		const operand = this._anyNilOperand(expr);
 		if (!operand) return null;
-		const test = `((__a) => __a == null || __a.__nils === true)(${this.genExpr(operand)})`;
+		const test = `((__a) => __a == null || (Array.isArray(__a) && __a.__nils === true))(${this.genExpr(operand)})`;
 		return expr.op === "==" ? test : `!${test}`;
 	},
 

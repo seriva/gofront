@@ -493,7 +493,7 @@ test("a stored browser function spreads a slice as a JavaScript spread", () => {
 	fn(xs...)
 }`);
 	assertContains(js, "fn(...(xs ?? []))");
-	absent(js, "__sp");
+	absent(js, "{ __sp:");
 });
 
 test("a stored browser method keeps its receiver and takes any argument count", () => {
@@ -606,7 +606,7 @@ test("a stored browser function never assigned stays a browser call", () => {
 	println(other)
 }`);
 	assertContains(js, "fn(...(xs ?? []));");
-	absent(js, "__sp");
+	absent(js, "{ __sp:");
 });
 
 test("a browser function variable of another function is unaffected by an assignment there", () => {
@@ -1002,6 +1002,920 @@ func main() {
 }`),
 	);
 	assertErrorContains(errors, "Too few arguments: expected 1, got 0");
+});
+
+section("Cross-origin values in any");
+
+// A cross-origin `WindowProxy` throws a SecurityError on property reads,
+// `in`, own-key and descriptor probes, and on `isExtensible`.
+const crossOrigin = () => {
+	const trap = () => {
+		throw new Error("SecurityError");
+	};
+	return new Proxy(
+		{},
+		{
+			get: trap,
+			has: trap,
+			isExtensible: trap,
+			ownKeys: trap,
+			getOwnPropertyDescriptor: trap,
+		},
+	);
+};
+
+const crossOriginRun = (src, globals = {}) =>
+	runJs(
+		compiled(`func take(xs ...any) int { return len(xs) }
+
+${src}`),
+		{ window: { opener: crossOrigin() }, ...globals },
+	);
+
+test("a nil check of a cross-origin window in an any reads no property", () => {
+	assertEqual(
+		crossOriginRun(`func main() {
+	var a any = window.opener
+	println(window.opener == nil, window.opener != nil, a == nil, a != nil)
+}`),
+		"false true false true",
+	);
+});
+
+test("a nil slice in an any is still nil", () => {
+	assertEqual(
+		crossOriginRun(`func main() {
+	var s []int
+	var a any = s
+	var m map[string]int
+	var b any = m
+	println(a == nil, b == nil, a != nil)
+}`),
+		"true false false",
+	);
+});
+
+test("interface equality with a cross-origin window reads no property", () => {
+	assertEqual(
+		crossOriginRun(
+			`func main() {
+	var a any = window.opener
+	var b any = window.top
+	var c any = window.opener
+	println(a == a, a == c, a == b)
+}`,
+			{ window: { opener: crossOrigin(), top: crossOrigin() } },
+		),
+		"true true false",
+	);
+});
+
+test("a cross-origin window passes to a variadic Go function", () => {
+	assertEqual(
+		crossOriginRun(`func main() {
+	var a any = window.opener
+	println(take(a), take(window.opener), take(a, a))
+}`),
+		"1 1 2",
+	);
+});
+
+test("a struct holding a cross-origin window boxes into an any", () => {
+	assertEqual(
+		crossOriginRun(`type Box struct{ W any }
+
+func main() {
+	var a any = Box{W: window.opener}
+	_, ok := a.(Box)
+	println(a != nil, ok)
+}`),
+		"true true",
+	);
+});
+
+test("type assertions on a cross-origin window fail without throwing", () => {
+	assertEqual(
+		crossOriginRun(`type S interface{ String() string }
+
+func main() {
+	var a any = window.opener
+	_, ok1 := a.([]int)
+	_, ok2 := a.(error)
+	_, ok3 := a.(interface{ String() string })
+	_, ok4 := a.(S)
+	_, ok5 := a.(complex128)
+	println(ok1, ok2, ok3, ok4, ok5)
+	switch a.(type) {
+	case complex128:
+		println("complex")
+	case []byte:
+		println("bytes")
+	case error:
+		println("error")
+	default:
+		println("other")
+	}
+}`),
+		"false false false false false\nother",
+	);
+});
+
+test("assertions still match complex values, errors and interfaces", () => {
+	assertEqual(
+		crossOriginRun(`type St struct{}
+
+func (St) String() string { return "s" }
+
+type Err struct{}
+
+func (Err) Error() string { return "x" }
+
+func main() {
+	var c any = complex(1, 2)
+	var e any = Err{}
+	var s any = St{}
+	_, ok1 := c.(complex128)
+	_, ok2 := e.(error)
+	_, ok3 := s.(interface{ String() string })
+	_, ok4 := c.(error)
+	println(ok1, ok2, ok3, ok4)
+}`),
+		"true true true false",
+	);
+});
+
+test("a cross-origin window in an any is a map key", () => {
+	assertEqual(
+		crossOriginRun(`func main() {
+	var a any = window.opener
+	m := map[any]int{}
+	m[a] = 1
+	m["x"] = 2
+	v, ok := m[a]
+	println(v, ok, len(m))
+	n := 0
+	for k := range m {
+		if k == a {
+			n++
+		}
+	}
+	delete(m, a)
+	_, ok = m[a]
+	println(n, ok, len(m))
+}`),
+		"1 true 2\n1 false 1",
+	);
+});
+
+test("an unhashable map key in an any still panics", () => {
+	assertEqual(
+		crossOriginRun(`func main() {
+	defer func() { println(recover() != nil) }()
+	var a any = []int{1}
+	m := map[any]int{}
+	m[a] = 1
+}`),
+		"true",
+	);
+});
+
+test("a struct or array key holding a cross-origin window keys by identity", () => {
+	assertEqual(
+		crossOriginRun(
+			`type K struct{ W any }
+
+func main() {
+	var a any = window.opener
+	m := map[K]int{}
+	m[K{window.opener}] = 1
+	m[K{window.top}] = 2
+	m[K{a}] = 3
+	v, ok := m[K{a}]
+	println(v, ok, len(m))
+	n := 0
+	for k := range m {
+		if k.W == a {
+			n++
+		}
+	}
+	delete(m, K{a})
+	_, ok = m[K{a}]
+	println(n, ok, len(m))
+	m2 := map[any]int{}
+	m2[K{a}] = 1
+	m2[K{window.top}] = 2
+	println(m2[K{a}], m2[K{window.top}], len(m2))
+	m3 := map[[1]any]int{}
+	m3[[1]any{a}] = 1
+	m3[[1]any{window.opener}]++
+	m3[[1]any{window.top}] = 5
+	println(m3[[1]any{a}], len(m3))
+}`,
+			{ window: { opener: crossOrigin(), top: crossOrigin() } },
+		),
+		"3 true 2\n1 false 1\n1 2 2\n2 2",
+	);
+});
+
+test("struct and array keys without a window key by value", () => {
+	assertEqual(
+		crossOriginRun(`type K struct{ W any }
+
+func main() {
+	var a any = window.opener
+	m := map[K]int{}
+	m[K{1}] = 1
+	m[K{"x"}] = 2
+	m[K{nil}] = 3
+	m[K{K{1}}] = 4
+	m[K{a}] = 5
+	for i := 0; i < 8; i++ {
+		m[K{"\\x01*" + string(rune('0'+i))}] = 9
+	}
+	println(m[K{1}], m[K{"x"}], m[K{nil}], m[K{K{1}}], m[K{a}], len(m))
+	m3 := map[[2]any]int{}
+	m3[[2]any{1, "a"}] = 1
+	m3[[2]any{1, "a"}]++
+	println(m3[[2]any{1, "a"}], len(m3))
+}`),
+		"1 2 3 4 5 13\n2 1",
+	);
+});
+
+section("Stored variadic browser functions");
+
+// Runs `src` with `console.log` recording each call's arguments and receiver.
+const runStored = (src, dts = null, globals = {}) => {
+	const calls = [];
+	const mk =
+		(name) =>
+		(...a) => {
+			const show = (x) => {
+				try {
+					return JSON.stringify(x);
+				} catch {
+					return "X";
+				}
+			};
+			calls.push(`${name}(${a.map(show).join(",")})`);
+		};
+	const log = mk("log");
+	const g = {
+		console: { log },
+		...globals(mk, calls),
+	};
+	const code = body(`${dts ? 'import "js:./types.d.ts"\n' : ""}${src}`);
+	const js = dts
+		? (() => {
+				const r = compileDts(dts, code);
+				assertEqual((r.errors ?? []).map((e) => e.message).join(), "");
+				return r.js;
+			})()
+		: compiled(src);
+	runJs(js, g);
+	return calls.join(" ");
+};
+const noGlobals = () => ({});
+
+test("a variadic browser function stored in a typed variable spreads", () => {
+	assertEqual(
+		runStored(
+			`func main() {
+	xs := []any{"a", "b"}
+	var g func(...any) = console.log
+	g(xs...)
+}`,
+			null,
+			noGlobals,
+		),
+		'log("a","b")',
+	);
+});
+
+test("a typed variable assigned a variadic browser function spreads", () => {
+	assertEqual(
+		runStored(
+			`func main() {
+	xs := []any{"a", "b"}
+	var h func(...any)
+	h = console.log
+	h(xs...)
+}`,
+			null,
+			noGlobals,
+		),
+		'log("a","b")',
+	);
+});
+
+test("a variadic browser function passed as a callback spreads", () => {
+	assertEqual(
+		runStored(
+			`func pass(f func(...any), xs []any) { f(xs...) }
+
+func main() {
+	pass(console.log, []any{"a", "b"})
+}`,
+			null,
+			noGlobals,
+		),
+		'log("a","b")',
+	);
+});
+
+test("a stored browser method keeps its receiver when it spreads", () => {
+	let thisOk = false;
+	const got = [];
+	const cl = {
+		add(...a) {
+			thisOk = this === cl;
+			got.push(a.join("|"));
+		},
+	};
+	runJs(
+		compiled(`func main() {
+	el := document.getElementById("x")
+	cls := []string{"a", "b"}
+	var add func(...string) = el.classList.add
+	add(cls...)
+}`),
+		{ document: { getElementById: () => ({ classList: cl }) } },
+	);
+	assertEqual(got.join(), "a|b");
+	assert(thisOk, "lost the receiver");
+});
+
+test("a variadic browser function in a local alias passes to a typed variable", () => {
+	assertEqual(
+		runStored(
+			`func main() {
+	xs := []any{"a", "b"}
+	fn := console.log
+	var g func(...any) = fn
+	g(xs...)
+	fn(xs...)
+}`,
+			null,
+			noGlobals,
+		),
+		'log("a","b") log("a","b")',
+	);
+});
+
+test("a stored variadic browser function takes a nil slice, plain arguments and a cross-origin window", () => {
+	assertEqual(
+		runStored(
+			`func main() {
+	var xs []any
+	var g func(...any) = console.log
+	g(xs...)
+	g("a", "b")
+	g(window.opener)
+}`,
+			null,
+			() => ({ window: { opener: crossOrigin() } }),
+		),
+		'log() log("a","b") log(X)',
+	);
+});
+
+const hostDts = `
+interface Host { cb: (...a: any[]) => void }
+declare var host: Host;
+declare function makeLog(): (...a: any[]) => void;
+declare function myLog(...a: any[]): void;
+declare var cbVar: (...a: any[]) => void;
+declare function emit(tag: string, ...a: any[]): void;
+declare namespace NS { function log(...a: any[]): void }
+`;
+const hostGlobals = (mk) => ({
+	host: { cb: mk("cb") },
+	makeLog: () => mk("made"),
+	myLog: mk("myLog"),
+	cbVar: mk("cbVar"),
+	emit: mk("emit"),
+	NS: { log: mk("ns") },
+});
+
+test("a declared callback property stored in a typed variable spreads", () => {
+	assertEqual(
+		runStored(
+			`func main() {
+	xs := []any{"a", "b"}
+	var g func(...any) = host.cb
+	g(xs...)
+}`,
+			hostDts,
+			hostGlobals,
+		),
+		'cb("a","b")',
+	);
+});
+
+test("a declared factory result stored in a typed variable spreads", () => {
+	assertEqual(
+		runStored(
+			`func main() {
+	xs := []any{"a", "b"}
+	var g func(...any) = makeLog()
+	g(xs...)
+}`,
+			hostDts,
+			hostGlobals,
+		),
+		'made("a","b")',
+	);
+});
+
+test("a declared namespace function stored in a typed variable spreads", () => {
+	assertEqual(
+		runStored(
+			`func main() {
+	xs := []any{"a", "b"}
+	var g func(...any) = NS.log
+	g(xs...)
+}`,
+			hostDts,
+			hostGlobals,
+		),
+		'ns("a","b")',
+	);
+});
+
+test("a declared top-level variadic function stored in a typed variable spreads", () => {
+	assertEqual(
+		runStored(
+			`func main() {
+	xs := []any{"a", "b"}
+	var g func(...any) = myLog
+	g(xs...)
+	var e func(string, ...any) = emit
+	e("x", xs...)
+}`,
+			hostDts,
+			hostGlobals,
+		),
+		'myLog("a","b") emit("x","a","b")',
+	);
+});
+
+test("a Go function assigned to a declared variadic callback property runs", () => {
+	assertEqual(
+		runStored(
+			`func main() {
+	host.cb = func(xs ...any) { console.log("go", len(xs)) }
+	host.cb("a", "b")
+	var f func(...any)
+	f, host.cb = host.cb, nil
+	console.log(host.cb == nil, f != nil)
+}`,
+			hostDts,
+			hostGlobals,
+		),
+		'log("go",2) log(true,true)',
+	);
+});
+
+test("a Go function assigned to a declared variadic variable runs", () => {
+	assertEqual(
+		runStored(
+			`func main() {
+	cbVar = func(xs ...any) { console.log("go", len(xs)) }
+	cbVar("a")
+}`,
+			hostDts,
+			hostGlobals,
+		),
+		'log("go",1)',
+	);
+});
+
+test("a declared variadic callback property written through a pointer runs", () => {
+	assertEqual(
+		runStored(
+			`func main() {
+	p := &host.cb
+	*p = func(xs ...any) { console.log("go", len(xs)) }
+	host.cb("a", "b", "c")
+	q := &cbVar
+	*q = nil
+	console.log(cbVar == nil, p == &host.cb)
+}`,
+			hostDts,
+			hostGlobals,
+		),
+		'log("go",3) log(true,true)',
+	);
+});
+
+test("a variadic browser function passed twice to a browser API is the same function", () => {
+	const seen = [];
+	const r = compileDts(
+		hostDts,
+		body(`import "js:./types.d.ts"
+
+func main() {
+	window.addEventListener("message", myLog)
+	window.removeEventListener("message", myLog)
+	var g func(...any) = myLog
+	var h func(...any) = myLog
+	window.addEventListener("message", g)
+	window.removeEventListener("message", h)
+}`),
+	);
+	assertEqual((r.errors ?? []).map((e) => e.message).join(), "");
+	runJs(r.js, {
+		myLog: () => {},
+		window: {
+			addEventListener: (_, f) => seen.push(f),
+			removeEventListener: (_, f) => seen.push(f),
+		},
+	});
+	assertEqual(seen.length, 4);
+	assert(seen[0] === seen[1], "a fresh wrapper at each use");
+	assert(seen[2] === seen[3], "a fresh wrapper per variable");
+});
+
+// Runs `src` against a host whose `addL` and `takeAny` record whether they got
+// `onEv` itself, and call what they got with `el` as `this`.
+const runHandOver = (src, globals = {}) => {
+	const r = compileDts(
+		`declare function onEv(...a: any[]): void;
+declare function onEv2(t: string, ...a: any[]): void;
+declare function addL(t: string, f: (...a: any[]) => void): void;
+declare function takeAny(x: any): void;
+declare function takeAnyV(...x: any[]): void;
+interface Host { cb: (...a: any[]) => void; anyProp: any; m(f: any): void }
+declare var host: Host;
+declare var anyv: any;
+declare var dyn: any;`,
+		body(`import "js:./types.d.ts"
+
+${src}`),
+	);
+	assertEqual((r.errors ?? []).map((e) => e.message).join(), "");
+	const el = {};
+	const seen = [];
+	const onEv = function (...a) {
+		seen.push(`this=${this === el}(${a.join(",")})`);
+	};
+	const onEv2 = function (...a) {
+		seen.push(`this2=${this === el}(${a.join(",")})`);
+	};
+	const hand = (f) => {
+		seen.push(`same=${f === onEv || f === onEv2}`);
+		f.call(el, "ev");
+	};
+	const host = { cb: null, m: hand };
+	// A JS-dynamic value: callable, with members at any depth.
+	const dyn = (...a) => hand(a.at(-1));
+	dyn.m = (...a) => hand(a.at(-1));
+	dyn.a = { b: dyn.m };
+	runJs(r.js, {
+		onEv,
+		onEv2,
+		host,
+		dyn,
+		addL: (_, f) => hand(f),
+		takeAny: hand,
+		takeAnyV: (...a) => hand(a.at(-1)),
+		...globals,
+	});
+	seen.push(`cb=${host.cb === onEv}`);
+	return seen.join(" ");
+};
+
+test("a variadic browser function handed to a browser API is the function itself", () => {
+	assertEqual(
+		runHandOver(`func main() {
+	addL("click", onEv)
+	addL("click", (onEv))
+	fn := onEv
+	addL("click", fn)
+	takeAny(onEv)
+	host.cb = onEv
+}`),
+		"same=true this=true(ev) same=true this=true(ev) same=true this=true(ev) same=true this=true(ev) cb=true",
+	);
+});
+
+test("a stored variadic browser function handed to a browser API keeps the receiver it is called with", () => {
+	assertEqual(
+		runHandOver(`func main() {
+	var g func(...any) = onEv
+	addL("click", g)
+	fn := onEv
+	var h func(...any) = fn
+	takeAny(h)
+	g([]any{"a", "b"}...)
+}`),
+		"same=false this=true(ev) same=false this=true(ev) this=false(a,b) cb=false",
+	);
+});
+
+test("a variadic browser function stored in a browser `any` property is the function itself", () => {
+	assertEqual(
+		runHandOver(
+			`func main() {
+	window.opener = onEv
+	takeAny(window.opener)
+	p := &window.opener
+	*p = (onEv)
+	takeAny(*p)
+}`,
+			{ window: {} },
+		),
+		"same=true this=true(ev) same=true this=true(ev) cb=false",
+	);
+});
+
+test("a variadic browser function stored in a declared `any` variable or property is the function itself", () => {
+	assertEqual(
+		runHandOver(`func main() {
+	anyv = onEv
+	takeAny(anyv)
+	host.anyProp = onEv
+	takeAny(host.anyProp)
+	anyv, host.anyProp = nil, nil
+	host.anyProp, anyv = onEv, onEv
+	takeAny(host.anyProp)
+	takeAny(anyv)
+	p := &host.anyProp
+	*p = onEv
+	takeAny(host.anyProp)
+}`),
+		"same=true this=true(ev) same=true this=true(ev) same=true this=true(ev) same=true this=true(ev) same=true this=true(ev) cb=false",
+	);
+});
+
+test("a variadic browser function stored in a Go `any` still spreads once asserted back", () => {
+	assertEqual(
+		runHandOver(`type Box struct{ V any }
+
+func main() {
+	var x any = onEv
+	y := any(onEv)
+	b := Box{V: onEv}
+	takeAny(x)
+	for _, v := range []any{x, y, b.V} {
+		v.(func(...any))([]any{"a", "b"}...)
+	}
+}`),
+		"same=false this=true(ev) this=false(a,b) this=false(a,b) this=false(a,b) cb=false",
+	);
+});
+
+test("a variadic browser function handed to any JavaScript callee is the function itself", () => {
+	const ok = "same=true this=true(ev)";
+	assertEqual(
+		runHandOver(`func main() {
+	dyn.m(onEv)
+	dyn(onEv)
+	dyn.a.b(1, onEv)
+	dyn["m"](onEv)
+	dyn.m((onEv))
+	host.m(onEv)
+	takeAnyV(1, onEv)
+	defer dyn.m(onEv)
+	defer takeAny(onEv)
+	func() { dyn.m(onEv) }()
+}`),
+		[...Array(10).fill(ok), "cb=false"].join(" "),
+	);
+});
+
+test("a browser function with fixed parameters before its variadic one is handed over as it is", () => {
+	assertEqual(
+		runHandOver(`func main() {
+	dyn.m(onEv2)
+	takeAny(onEv2)
+}`),
+		"same=true this2=true(ev) same=true this2=true(ev) cb=false",
+	);
+});
+
+test("an ECMAScript built-in takes a variadic browser function as it is", () => {
+	const r = compileDts(
+		"declare function onEv(...a: any[]): void;",
+		body(`import "js:./types.d.ts"
+
+func main() {
+	Promise.resolve(1).then(onEv).catch(onEv)
+	_ = JSON.stringify(1, onEv)
+}`),
+	);
+	assertEqual((r.errors ?? []).map((e) => e.message).join(), "");
+	assertContains(r.js, ".then(onEv).catch(onEv)");
+	assertContains(r.js, "JSON.stringify(1, onEv)");
+	absent(r.js, "__hva");
+});
+
+test("a function literal handed to JavaScript returns a variadic browser function as it is", () => {
+	const r = compileDts(
+		`declare function onEv(...a: any[]): void;
+declare function give(f: () => any): void;
+declare var dyn: any;`,
+		body(`import "js:./types.d.ts"
+
+func main() {
+	give(func() any { return onEv })
+	dyn.m((func() any { return onEv }))
+	f := func() any { return onEv }
+	f().(func(...any))([]any{"a", "b"}...)
+}`),
+	);
+	assertEqual((r.errors ?? []).map((e) => e.message).join(), "");
+	const seen = [];
+	const onEv = (...a) => seen.push(a.join(","));
+	const check = (f) => seen.push(`same=${f() === onEv}`);
+	runJs(r.js, { onEv, give: check, dyn: { m: check } });
+	assertEqual(seen.join(" "), "same=true same=true a,b");
+});
+
+test("a variadic browser function given to Go code still spreads", () => {
+	assertEqual(
+		runHandOver(`func pass(f func(...any), xs []any) { f(xs...) }
+
+func id[T any](f T) T { return f }
+
+func main() {
+	xs := []any{"a", "b"}
+	pass(onEv, xs)
+	var h func(...any) = id(onEv)
+	h(xs...)
+	func(f func(...any)) { f(xs...) }(onEv)
+	fs := append([]func(...any){}, onEv)
+	fs[0](xs...)
+	var as []any
+	as = append(as, onEv)
+	as[0].(func(...any))(xs...)
+	var g func(...any) = onEv
+	dyn.m(g)
+}`),
+		"this=false(a,b) this=false(a,b) this=false(a,b) this=false(a,b) this=false(a,b) same=false this=true(ev) cb=false",
+	);
+});
+
+test("a variadic browser function a type argument is inferred from still spreads", () => {
+	assertEqual(
+		runHandOver(`type Box[T any] struct{ F T }
+
+func (b Box[T]) Get() T { return b.F }
+
+func apply[T any](x T, f func(T)) { f(x) }
+
+func apply2[T, U any](x T, u U, f func(T)) { f(x) }
+
+func first[T any](x ...T) T { return x[0] }
+
+func mk[T any](x T) Box[T] { return Box[T]{F: x} }
+
+func main() {
+	xs := []any{"a", "b"}
+	apply(onEv, func(g func(...any)) { g(xs...) })
+	apply2[func(...any)](onEv, 1, func(g func(...any)) { g(xs...) })
+	g := first(onEv, onEv)
+	g(xs...)
+	b := mk(onEv)
+	h := b.Get()
+	h(xs...)
+	k := Box[func(...any)]{F: onEv}.F
+	k(xs...)
+}`),
+		Array(5).fill("this=false(a,b)").concat("cb=false").join(" "),
+	);
+});
+
+test("a variadic browser function converted to a Go func type still spreads", () => {
+	assertEqual(
+		runHandOver(`type H func(...any)
+
+func (h H) Call(xs ...any) { h(xs...) }
+
+func main() {
+	xs := []any{"a", "b"}
+	h := (func(...any))(onEv)
+	h(xs...)
+	k := H(onEv)
+	k(xs...)
+	var g func(...any) = H(onEv)
+	g(xs...)
+	var p func(...any) = (H)((onEv))
+	p(xs...)
+	H(onEv).Call("a", "b")
+	a := any(H(onEv))
+	a.(H)(xs...)
+	addL("click", (func(...any))(onEv))
+	takeAny(any(onEv))
+	host.cb = H((onEv))
+}`),
+		[
+			...Array(6).fill("this=false(a,b)"),
+			"same=true this=true(ev)",
+			"same=true this=true(ev)",
+			"cb=true",
+		].join(" "),
+	);
+});
+
+test("a converted variadic browser function asserted or type-switched to a Go func type still spreads", () => {
+	assertEqual(
+		runHandOver(`func main() {
+	xs := []any{"a", "b"}
+	x := any(onEv).(func(...any))
+	x(xs...)
+	y, ok := any(onEv).(func(...any))
+	_ = ok
+	y(xs...)
+	var z, ok2 = (any((onEv))).(func(...any))
+	_ = ok2
+	z(xs...)
+	switch v := any(onEv).(type) {
+	case func(...any):
+		v(xs...)
+	}
+	a := (any)((func(...any))(onEv))
+	a.(func(...any))(xs...)
+}`),
+		[...Array(5).fill("this=false(a,b)"), "cb=false"].join(" "),
+	);
+});
+
+test("a converted variadic browser function handed to a JS-dynamic value is the function itself", () => {
+	assertEqual(
+		runHandOver(`func main() {
+	dyn.m(any(onEv))
+	dyn.m((func(...any))(onEv))
+	dyn((func(...any))(onEv))
+	dyn["m"]((func(...any))(onEv))
+	dyn.a.b(any((func(...any))((onEv))))
+	dyn.m((any)(onEv))
+	dyn.m(any(onEv).(func(...any)))
+	h := dyn.m
+	h(any(onEv))
+	func() { defer dyn.m((func(...any))(onEv)) }()
+	dyn.f = onEv
+	if dyn.f == any(onEv) && any((func(...any))(onEv)) == dyn.f {
+		takeAny(onEv)
+	}
+}`),
+		[...Array(10).fill("same=true this=true(ev)"), "cb=false"].join(" "),
+	);
+});
+
+test("a variadic browser function converted to an interface type and handed to JavaScript is the function itself", () => {
+	assertEqual(
+		runHandOver(`type A any
+type I interface{}
+
+func main() {
+	dyn.m(interface{}(onEv))
+	dyn(interface{}(onEv))
+	dyn.m((interface{})(onEv))
+	dyn.m(A(onEv))
+	dyn.m(I((func(...any))(onEv)))
+	takeAny(interface{}(onEv))
+	host.m(I(onEv))
+	func() { defer dyn.m(interface{}(onEv)) }()
+	dyn.f = onEv
+	if dyn.f == interface{}(onEv) && A(onEv) == dyn.f {
+		takeAny(onEv)
+	}
+}`),
+		[...Array(9).fill("same=true this=true(ev)"), "cb=false"].join(" "),
+	);
+});
+
+test("a variadic browser function converted to an interface type for Go code still spreads", () => {
+	assertEqual(
+		runHandOver(`type I interface{}
+type J interface{ M() }
+type H func(...any)
+
+func (H) M() {}
+
+func callJ(j J, xs ...any) { j.(H)(xs...) }
+
+func main() {
+	xs := []any{"a", "b"}
+	var a = interface{}(onEv)
+	a.(func(...any))(xs...)
+	b := I(onEv)
+	b.(func(...any))(xs...)
+	j := J(H(onEv))
+	j.(H)(xs...)
+	callJ(J(H(onEv)), xs...)
+}`),
+		[...Array(4).fill("this=false(a,b)"), "cb=false"].join(" "),
+	);
+});
+
+test("a direct call of a variadic browser function stays unwrapped", () => {
+	const js = compiled(`func main() {
+	xs := []any{"a", "b"}
+	console.log(xs...)
+}`);
+	absent(js, "__hva");
 });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
