@@ -272,7 +272,7 @@ Root: `genBlock` (`src/backend/js/statements.js:162-183`) calls `_definesShadowe
   - Done when: package-level arrays (including large and nested arrays) whose elements are slices initialize every slot to the empty-slice global and validate/run on `wasm`
 
 ### Phase 3: JS Runtime Conversions, Cross-Package Scalar Pointers & Zero Values (roots `js-slice-to-array-conv`, `cross-pkg-scalar-addr`, `js-named-slice-keyed-lit`, `js-alias-generic-zero`)
-- [ ] Task 3.1: Fix JS `[N]T(s)`, named `A2(s)`, and `(*[N]T)(s)` slice-to-array conversions (R1.1–R1.5)
+- [x] Task 3.1: Fix JS `[N]T(s)`, named `A2(s)`, and `(*[N]T)(s)` slice-to-array conversions (R1.1–R1.5)
   - Files: `src/backend/js/runtime.js` (`HELPER_S2A` / `__s2a`), `src/backend/js/index.js` (register helper), `src/backend/js/expressions.js` (`_genArrayTypeConversion`, `_resolvedConversionTargetNode`, `_genTypeConversion`)
   - Test: `test/unit/language/arrays.test.js`: R1.1 (`[2]S(s)`, `[2][2]int(s)` deep copy), R1.2 (`[2]int([]int{1})`, named `A2([]int{1})` panic message), R1.3 (`[0]int(nilSlice)`) with `assertAllTargetsOutput`; R1.4–R1.5 (`(*[2]int)(s)`, `(*[2]int32)(s)`, `(*[2]int)(s3)` where `len(s3) == 3`, `(*[0]int)(nilSlice) == nil`, `(*[2]int)([]int{1})` panic) on `js`
   - Done when: JS slice-to-array value conversions check length, handle nil, and deep-copy aggregate elements matching Go/WASM, and `(*[N]T)(s)` aliases the slice backing array on `js` with length/nil checks

@@ -78,6 +78,7 @@ import {
 	HELPER_RUNESTR,
 	HELPER_S,
 	HELPER_S2A,
+	HELPER_S2AP,
 	HELPER_SCLONE,
 	HELPER_SHIFT,
 	HELPER_SIMD,
@@ -112,6 +113,7 @@ const HELPER_MAP = [
 	["slicefail", HELPER_SLICEFAIL],
 	["sslice", HELPER_SSLICE],
 	["s2a", HELPER_S2A],
+	["s2ap", HELPER_S2AP],
 	["mklen", HELPER_MKLEN],
 	["runestr", HELPER_RUNESTR],
 	["append", HELPER_APPEND],
@@ -725,6 +727,7 @@ export class CodeGen {
 			this._helpers.add("slicefail");
 		}
 		if (name === "sslice") this._helpers.add("slicefail");
+		if (name === "s2ap") this.useHelper("slice");
 		if (name === "generics") {
 			this._helpers.add("u8enc");
 			this._helpers.add("u8dec");

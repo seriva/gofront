@@ -595,7 +595,7 @@ const EXPR_GEN_DELEGATE = {
 	SliceExpr: "_genSliceExpr",
 	CompositeLit: "genCompositeLit",
 	FuncLit: "_genFuncLit",
-	TypeConversion: "_genTypeConversion",
+	TypeConversion: "_genConversionExpr",
 	TypeAssertExpr: "_genTypeAssertExpr",
 	EmbedData: "_genEmbedData",
 };
@@ -2455,6 +2455,8 @@ export const expressionGenMethods = {
 		if (tagged) return tagged;
 		const base =
 			targetType?.kind === "named" ? targetType.underlying : targetType;
+		const ptrConv = this._genSliceToArrayPointer(targetType, srcExpr, arg);
+		if (ptrConv) return ptrConv;
 		const targetNode = this._resolvedConversionTargetNode(base, srcExpr);
 		return targetNode
 			? this._genTypeConversion(
@@ -4183,6 +4185,16 @@ export const expressionGenMethods = {
 		return `__tfn(${arg}, ${fnTag})`;
 	},
 
+	// A conversion expression: `(*[N]T)(s)` aliases a slice, any other
+	// conversion goes through `_genTypeConversion`.
+	_genConversionExpr(expr) {
+		const inner = this.genExpr(expr.expr);
+		return (
+			this._genSliceToArrayPointer(expr._type, expr.expr, inner) ??
+			this._genTypeConversion(expr, inner)
+		);
+	},
+
 	_genTypeConversion(expr, preInner = null) {
 		const inner = preInner ?? this.genExpr(expr.expr);
 		const t = expr.targetType;
@@ -4229,6 +4241,25 @@ export const expressionGenMethods = {
 		return (
 			this._genTaggedFuncConv(expr._type, inner) ??
 			this._genPrimitiveConversion(expr, inner, target)
+		);
+	},
+
+	// `(*[N]T)(s)`: a pointer box over the first N elements of `s`, with Go's
+	// nil and length checks.  A pointer-to-pointer conversion is a no-op.
+	_genSliceToArrayPointer(target, srcExpr, arg) {
+		const ptr = this._underlyingOf(target);
+		const arr = ptr?.kind === "pointer" ? this._underlyingOf(ptr.base) : null;
+		if (arr?.kind !== "array" || !this._isSliceSource(srcExpr)) return null;
+		this.useHelper("s2ap");
+		return `__s2ap(${arg}, ${Number(arr.size?.value ?? arr.size)})`;
+	},
+
+	_isSliceSource(srcExpr) {
+		if (this._underlyingOf(srcExpr?._type)?.kind === "slice") return true;
+		const kinds = this._convSourceKinds(srcExpr);
+		return (
+			!!kinds &&
+			[...kinds].some((k) => k === "bytes" || k === "runes" || k === "slice")
 		);
 	},
 

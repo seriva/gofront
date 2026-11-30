@@ -734,6 +734,15 @@ export const HELPER_S2A = `var __s2a = __s2a || function(s, n) {
   return s ? s.slice(0, n) : [];
 };`;
 
+// `(*[n]T)(s)`: a pointer to the first `n` elements of slice `s`, sharing its
+// storage (a nil slice converts to a nil pointer when `n` is 0); panics when
+// `s` is shorter, as Go does.
+export const HELPER_S2AP = `var __s2ap = __s2ap || function(s, n) {
+  const len = s?.length ?? 0;
+  if (len < n) throw new Error("runtime error: cannot convert slice with length " + len + " to array or pointer to array with length " + n);
+  return s == null ? null : { value: len === n ? s : __slice(s, 0, n) };
+};`;
+
 // Checked string slice of a `both` package (`s[lo:hi]`, `hi` undefined for
 // `s[lo:]`): Go's bounds text instead of JavaScript's silent clamping.
 export const HELPER_SSLICE = `var __sslice = __sslice || function(s, lo, hi = s.length) {
