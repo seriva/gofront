@@ -1455,11 +1455,19 @@ export class CodeGen {
 				const varName = !name || name === "_" ? `__ret_blank$${i}` : name;
 				this._markOwnership(varName, true);
 				this._fnCtx?.params.add(varName);
-				this.line(`let ${varName} = ${this.zeroValueForTypeNode(type)};`);
+				const zero = this.zeroValueForTypeNode(type);
+				// An address-taken result lives in a { value } box.
+				const init = this._boxedVars.has(varName)
+					? this._boxInitJs(varName, zero)
+					: zero;
+				this.line(`let ${varName} = ${init};`);
 			}
-			this.namedReturnVars = named.map((r, i) =>
-				!r.name || r.name === "_" ? `__ret_blank$${i}` : r.name,
-			);
+			// Each entry is the JS place holding the result, so a boxed one
+			// reads and assigns through `.value`.
+			this.namedReturnVars = named.map((r, i) => {
+				const v = !r.name || r.name === "_" ? `__ret_blank$${i}` : r.name;
+				return this._boxedVars.has(v) ? `${v}.value` : v;
+			});
 		} else {
 			this.namedReturnVars = null;
 		}
@@ -1615,6 +1623,12 @@ export class CodeGen {
 	}
 
 	_genVarSpecValues(spec) {
+		const { vals, paired } = this._varSpecValues(spec);
+		this._emitVarBindings(spec.names, vals, paired);
+	}
+
+	// The JS value of each initializer of `spec`; `paired` when there is one per name.
+	_varSpecValues(spec) {
 		const paired = spec.value.length === spec.names.length;
 		const vals = spec.value.map((v, i) => {
 			const js = paired
@@ -1641,7 +1655,7 @@ export class CodeGen {
 			}
 			return js;
 		});
-		this._emitVarBindings(spec.names, vals, paired);
+		return { vals, paired };
 	}
 
 	_genVarSpecZero(spec) {
@@ -1690,13 +1704,19 @@ export class CodeGen {
 			// A constant has no side effects: a blank one binds nothing, and two
 			// `const _` (of one package or of two) must not both declare `_`.
 			if (spec.names.every((n) => n === "_")) continue;
-			const vals = spec.value.map((v) => this.genExpr(v));
-			if (spec.names.length === 1) {
-				this.line(`const ${spec.names[0]} = ${vals[0]};`);
-			} else {
-				const targets = spec.names.map((n) => (n === "_" ? "" : n));
-				this.line(`const [${targets.join(", ")}] = [${vals.join(", ")}];`);
-			}
+			this._emitConstBindings(
+				spec.names,
+				spec.value.map((v) => this.genExpr(v)),
+			);
+		}
+	}
+
+	_emitConstBindings(names, vals) {
+		if (names.length === 1) {
+			this.line(`const ${names[0]} = ${vals[0]};`);
+		} else {
+			const targets = names.map((n) => (n === "_" ? "" : n));
+			this.line(`const [${targets.join(", ")}] = [${vals.join(", ")}];`);
 		}
 	}
 

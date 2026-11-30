@@ -8,6 +8,7 @@ import {
 	assertContains,
 	assertEqual,
 	assertErrorContains,
+	assertJsTargetsOutput,
 	assertProgramOutput,
 	compile,
 	compileDir,
@@ -1120,6 +1121,243 @@ func main() {
 	assertEqual(errors.length, 0);
 	assertEqual(runJs(js), "true 0 []\n[]");
 	await assertProgramOutput(src, "true 0 []\n[]\n");
+});
+
+section("Block shadowing with var and const");
+
+test("var shadowing an outer variable reads the outer one in its initializer", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	y := 10
+	{
+		var y = y + 1
+		fmt.Println(y)
+	}
+	fmt.Println(y)
+}
+`,
+		"11\n10\n",
+	);
+});
+
+test("multi-name var shadowing reads the outer variable", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	y := 10
+	{
+		var a, y = 1, y + 2
+		fmt.Println(a, y)
+	}
+	fmt.Println(y)
+}
+`,
+		"1 12\n10\n",
+	);
+});
+
+test("const shadowing after a read of the outer variable", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	y := 10
+	{
+		fmt.Print(y, " ")
+		const y = 99
+		fmt.Print(y, " ")
+	}
+	fmt.Println(y)
+}
+`,
+		"10 99 10\n",
+	);
+});
+
+test("const shadowing inside a switch clause", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	y := 10
+	switch 1 {
+	case 1:
+		fmt.Print(y, " ")
+		const y = 99
+		fmt.Print(y, " ")
+	}
+	fmt.Println(y)
+}
+`,
+		"10 99 10\n",
+	);
+});
+
+test("var redeclaring a range variable in the loop body", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	sum := 0
+	for i := range 3 {
+		_ = i
+		var i = 10
+		sum += i
+	}
+	for _, v := range []int{1, 2} {
+		_ = v
+		var v = 10
+		sum += v
+	}
+	for i, c := range "ab" {
+		_, _ = i, c
+		var c = 100
+		sum += c
+	}
+	fmt.Println(sum)
+}
+`,
+		"250\n",
+	);
+});
+
+test("var and const shadowing inside a type switch clause and an if body", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	y := 10
+	var v any = 1
+	switch v.(type) {
+	case int:
+		fmt.Print(y, " ")
+		var y = y * 2
+		fmt.Print(y, " ")
+	}
+	if y > 0 {
+		fmt.Print(y, " ")
+		const y = 7
+		fmt.Print(y, " ")
+	}
+	fmt.Println(y)
+}
+`,
+		"10 20 10 7 10\n",
+	);
+});
+
+test("const shadowing reads the outer constant", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import "fmt"
+func main() {
+	const c = 5
+	{ const c = c * 2; fmt.Println(c) }
+	fmt.Println(c)
+	const ( a, b = 1, 2 )
+	{ const a, b = b, a; fmt.Println(a, b) }
+}
+`,
+		"10\n5\n2 1\n",
+	);
+});
+
+test("grouped var specs shadow one spec at a time", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import "fmt"
+func main() {
+	y := 10
+	{
+		var (
+			y = y + 1
+			z = y * 2
+		)
+		fmt.Println(y, z)
+	}
+	fmt.Println(y)
+}
+`,
+		"11 22\n10\n",
+	);
+});
+
+test("var redeclaring iterator and map range variables", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import "fmt"
+func seq(yield func(int) bool) { yield(1); yield(2) }
+func main() {
+	sum := 0
+	for v := range seq { _ = v; var v = 10; sum += v }
+	for k, v := range map[int]int{1: 2} { _, _ = k, v; var k, v = 5, 6; sum += k + v }
+	fmt.Println(sum)
+}
+`,
+		"31\n",
+	);
+});
+
+test("typed and multi-value var shadowing copies the outer value", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import "fmt"
+func f() (int, int) { return 3, 4 }
+func main() {
+	a := 1
+	{ var a, b = f(); fmt.Println(a, b) }
+	{ var a, b int = a, a + 1; fmt.Println(a, b) }
+	x := [2]int{1, 2}
+	{ var x = x; x[0] = 9; fmt.Println(x) }
+	fmt.Println(a, x)
+}
+`,
+		"3 4\n1 2\n[9 2]\n1 [1 2]\n",
+	);
+});
+
+test("address-taken var shadowing an outer variable", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import "fmt"
+func main() {
+	y := 10
+	{ var y = y + 1; p := &y; *p += 1; fmt.Println(y) }
+	fmt.Println(y)
+}
+`,
+		"12\n10\n",
+	);
+});
+
+test("comma-ok var shadowing an outer variable", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import "fmt"
+func main() {
+	m := map[string]int{"a": 1}
+	v := 5
+	{ var v, ok = m["a"]; fmt.Println(v, ok) }
+	fmt.Println(v)
+}
+`,
+		"1 true\n5\n",
+	);
 });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

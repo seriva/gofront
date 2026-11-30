@@ -291,15 +291,15 @@ Root: `genBlock` (`src/backend/js/statements.js:162-183`) calls `_definesShadowe
 
 ### Phase 4: JS Variable Boxing & Block-Shadowing TDZ (roots `js-addr-taken-named-return-and-range`, `js-block-shadow-var-const-tdz`)
 *Scheduled from review follow-ups (2026-11-27).*
-- [ ] Task 4.1: Box address-taken scalar named return variables in JS (B1.1–B1.3)
+- [x] Task 4.1: Box address-taken scalar named return variables in JS (B1.1–B1.3)
   - Files: `src/backend/js/index.js` (`_withNamedReturns`, `_genBody`), `src/backend/js/statements.js` (`genReturn`)
   - Test: `test/unit/language/pointers.test.js`: B1.1 (`func g() (v int) { p := &v; v = 42; ... return }`), B1.2 (`func g() (n Num) { n.Inc(); return }`), and B1.3 (`defer func() { *p += 10 }(); return 5`) with `assertAllTargetsOutput`
   - Done when: address-taken scalar named return variables are initialized as `{ value: zero }`, read/written via `.value` on naked and explicit returns (including `defer`), and match Go on `js`, `both`, and `wasm`
-- [ ] Task 4.2: Box address-taken short-declared map and iterator `range` variables in JS (B1.4–B1.6)
+- [x] Task 4.2: Box address-taken short-declared map and iterator `range` variables in JS (B1.4–B1.6)
   - Files: `src/backend/js/statements.js` (`_genIterFor`, `_genRangeOverFunc`)
   - Test: `test/unit/language/range-iter.test.js`: B1.4 (`for _, v := range map` with `&v`), B1.5 (`for k := range map` with `&k`), B1.6 (`for v := range seq` with `&v`, verifying distinct per-iteration pointers), plus slice/int/string controls (B1.7–B1.9) with `assertAllTargetsOutput`
   - Done when: every short-declared map key/value and range-over-func iteration variable in `_boxedVars` gets a fresh `{ value: ... }` box per iteration and matches Go on all targets
-- [ ] Task 4.3: Handle `var` and `const` shadowing without TDZ in JS `genBlock` and range bodies (B2.1–B2.6)
+- [x] Task 4.3: Handle `var` and `const` shadowing without TDZ in JS `genBlock` and range bodies (B2.1–B2.6)
   - Files: `src/backend/js/statements.js` (`_declaredNames`, `_definesAfterOuterUse`, `_definesShadowedRead`, `_genShadowingDefine`, `_bodyRedeclares`)
   - Test: `test/unit/language/declarations.test.js`: B2.1 (`{ var y = y + 1 }`) and B2.6 (`{ var a, y = 1, y + 2 }`) on `js`/`both`, and B2.2 (`{ fmt.Print(y); const y = 99 }`), B2.3 (`switch` clause `const y = 99`), B2.4 (`for i := range 3 { _ = i; var i = 10 }`), and B2.5 (`for _, v := range []int{1, 2} { _ = v; var v = 10 }`) with `assertAllTargetsOutput`
   - Done when: `VarDecl` and `ConstDecl` shadowing outer variables or loop variables in blocks, switch clauses, and range bodies never throw `ReferenceError: Cannot access ... before initialization` on `js`/`both`

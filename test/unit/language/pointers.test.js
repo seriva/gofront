@@ -940,6 +940,117 @@ func main() {
 	);
 });
 
+test("address of a scalar named return variable", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func g() (v int) {
+	p := &v
+	v = 42
+	fmt.Print(*p, " ")
+	return
+}
+
+func main() {
+	fmt.Println(g())
+}
+`,
+		"42 42\n",
+	);
+});
+
+test("pointer method on a scalar named return variable", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Num int
+
+func (n *Num) Inc() { *n++ }
+
+func g() (n Num) {
+	n.Inc()
+	return
+}
+
+func main() {
+	fmt.Println(g())
+}
+`,
+		"1\n",
+	);
+});
+
+test("deferred write through a pointer to a named return variable", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func g() (v int) {
+	p := &v
+	defer func() { *p += 10 }()
+	return 5
+}
+
+func main() {
+	fmt.Println(g())
+}
+`,
+		"15\n",
+	);
+});
+
+test("boxed named results with several values, loops and recover", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func seq(yield func(int) bool) { yield(1); yield(2) }
+
+func multi() (a int, b string, err error) {
+	pa := &a
+	pb := &b
+	defer func() { *pa += 1; *pb += "!" }()
+	for i := range 3 {
+		if i == 1 {
+			return 7, "x", nil
+		}
+	}
+	return
+}
+
+func iter() (v int) {
+	p := &v
+	for x := range seq {
+		*p = x * 10
+		if x == 2 {
+			return x + 1
+		}
+	}
+	return
+}
+
+func recovered() (v int) {
+	p := &v
+	defer func() { recover(); *p += 1 }()
+	panic("x")
+}
+
+func main() {
+	fmt.Println(multi())
+	fmt.Println(iter())
+	fmt.Println(recovered())
+}
+`,
+		"8 x! <nil>\n3\n1\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
