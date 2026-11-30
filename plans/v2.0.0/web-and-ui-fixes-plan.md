@@ -1,7 +1,7 @@
 # Web Interop & Reactive UI Fixes — Design Plan
 
 **Version:** v2.0.0  
-**Status:** Draft  
+**Status:** In Progress  
 **Base branch:** main  
 **Related:** Scheduled from `plans/follow-ups.md` on 2026-11-25 (user-facing v2.0.0 bugs from `gom-signals` PR #321 & #322, `typed-web-fixes` PR #326, and GoFront 2.0 website adoption `730ff834`). Independent of `generics-and-aliases`, `js-codegen-and-value-semantics`, and `pre-release-fixes` (shared files: `src/backend/js/{expressions,runtime,index}.js` and `src/backend/wasm/natives.js` — rebase if landed after another active plan).  
 **Release note:** Fixes five web and UI bugs: cross-origin browser `Window` values held in `any` (`ev.source == nil`, `window.opener == nil`, comparisons, type assertions, and variadic or `fmt` calls) no longer throw `SecurityError`, browser functions stored in typed Go function variables (`var g func(...any) = console.log`) now spread variadic `g(xs...)` arguments properly, and `fmt` `%T`/`%v` now print browser and local `.d.ts` objects, slices, and maps instead of `<nil>`. In addition, `.templ` text now preserves single spaces adjacent to `{ expr }` blocks and inline tags, and disposing a `gom.Effect` or `Subscribe` callback during a `gom.Computed` refresh no longer panics.
