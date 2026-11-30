@@ -333,7 +333,7 @@ h1 {
   flex-shrink: 0;
 }
 .todo-item:hover .del-btn { color: var(--muted); }
-.del-btn:hover { color: var(--red); background: var(--red-glow); }
+.todo-item .del-btn:hover { color: var(--red); background: var(--red-glow); }
 
 .empty {
   padding: 44px 24px;
