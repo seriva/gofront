@@ -130,14 +130,17 @@ function untypedClass(t) {
 	return t.base === "bool" || t.base === "string" ? t.base : "number";
 }
 
-// The operand of the conversion `node` (`T(x)`, `(T)(x)`), parentheses
-// removed; null when `node` is no conversion.
-function convOperand(node) {
+// The operand whose value `node` yields unchanged: that of a conversion
+// (`T(x)`, `(T)(x)`, `(any)(x)`) or a type assertion (`x.(T)`), parentheses
+// removed; null for any other expression.
+function passedOperand(node) {
 	let op =
-		node.kind === "TypeConversion"
+		node.kind === "TypeConversion" || node.kind === "TypeAssertExpr"
 			? node.expr
-			: node.kind === "CallExpr" && node._isTypeConversion
-				? node.args?.[0]
+			: node.kind === "CallExpr" &&
+					(node._isTypeConversion || node.func?._isTypeRef) &&
+					node.args?.length === 1
+				? node.args[0]
 				: null;
 	while (op?.kind === "ParenExpr") op = op.expr;
 	return op ?? null;
@@ -1043,25 +1046,25 @@ export const assignabilityMethods = {
 	// callee, a result of a function literal handed to one (`_toJs`), a `.d.ts`
 	// property or variable, a JS-dynamic `any`, a name only browser functions
 	// are stored in. Every typed store reaches here, also the ones that skip
-	// the assignability check (see `_needsAssignCheck`), and so does the
-	// operand of a conversion. A destination typed from the value itself is
-	// a Go type unless only browser functions are stored there: a variable
-	// (`_inferredVarType`) and a type argument (`substituteType`).
+	// the assignability check (see `_needsAssignCheck`). A destination typed
+	// from the value itself is a Go type unless only browser functions are
+	// stored there: a variable (`_inferredVarType`) and a type argument
+	// (`substituteType`). A conversion or type assertion goes where its value
+	// goes: the operand of `any(f)`, `func(...any)(f)` or `a.(T)` is a Go
+	// destination exactly when that expression is, so `dyn.m(any(f))` hands
+	// JavaScript what `dyn.m(f)` does.
 	_markGoDest(target, node) {
-		if (!target || !node || typeof node !== "object") return;
-		while (node.kind === "ParenExpr") node = node.expr;
 		if (
+			!target ||
 			target._hostFunc === true ||
 			this._toJs ||
-			anyKind(target) === "dynamic"
-		) {
-			// `takeAny(any(f))` hands JavaScript what `takeAny(f)` does: a
-			// conversion passes a JavaScript destination on to its operand.
-			for (let op = convOperand(node); op; op = convOperand(op))
-				op._jsDest = true;
+			anyKind(target) === "dynamic" ||
+			!node ||
+			typeof node !== "object"
+		)
 			return;
-		}
-		node._goDest = true;
+		while (node.kind === "ParenExpr") node = node.expr;
+		for (let op = node; op; op = passedOperand(op)) op._goDest = true;
 	},
 
 	// The function literals among the arguments of a call to `fnType` that

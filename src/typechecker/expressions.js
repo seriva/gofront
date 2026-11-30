@@ -1923,7 +1923,6 @@ export const expressionCheckMethods = {
 		this._markIfaceBox(targetType, srcType, expr.expr);
 		this._rejectNilConversion(srcType, targetType, expr);
 		this._markTypeParamConvSource(srcType, expr.expr, scope);
-		this._markGoDest(targetType, expr.expr);
 		if (this._checkIfaceConversion(srcType, targetType, expr, expr.expr))
 			return targetType;
 		if (
@@ -2654,7 +2653,6 @@ export const expressionCheckMethods = {
 			);
 		}
 		this._retypeUntypedShift(tp, argTypes[0], expr.args[0]);
-		this._markGoDest(tp, expr.args[0]);
 		this._checkTypeParamConv(argTypes[0], tp, expr, expr.args[0], scope);
 		return tp;
 	},
@@ -2940,7 +2938,6 @@ export const expressionCheckMethods = {
 			}
 			const argType = argTypes[0];
 			this._markTypeParamConvSource(argType, expr.args[0], scope);
-			this._markGoDest(fnType, expr.args[0]);
 			this._checkConversionValidity(argType, fnType, expr);
 			return fnType;
 		}

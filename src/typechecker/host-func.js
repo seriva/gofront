@@ -95,3 +95,11 @@ export function goFuncType(t) {
 	go.params = t.params.map(plain);
 	return go;
 }
+
+// The value stored in the `i`th of `names` declared from `values`: its own
+// value, or for `x, ok := a.(T)` the asserted value in x. Null when no single
+// expression yields it (`a, b := f()`).
+export function commaOkOperand(names, values, i) {
+	if (names.length === values.length) return values[i];
+	return i === 0 && values[0]?.kind === "TypeAssertExpr" ? values[0] : null;
+}

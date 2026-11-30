@@ -1818,6 +1818,51 @@ func main() {
 	);
 });
 
+test("a converted variadic browser function asserted or type-switched to a Go func type still spreads", () => {
+	assertEqual(
+		runHandOver(`func main() {
+	xs := []any{"a", "b"}
+	x := any(onEv).(func(...any))
+	x(xs...)
+	y, ok := any(onEv).(func(...any))
+	_ = ok
+	y(xs...)
+	var z, ok2 = (any((onEv))).(func(...any))
+	_ = ok2
+	z(xs...)
+	switch v := any(onEv).(type) {
+	case func(...any):
+		v(xs...)
+	}
+	a := (any)((func(...any))(onEv))
+	a.(func(...any))(xs...)
+}`),
+		[...Array(5).fill("this=false(a,b)"), "cb=false"].join(" "),
+	);
+});
+
+test("a converted variadic browser function handed to a JS-dynamic value is the function itself", () => {
+	assertEqual(
+		runHandOver(`func main() {
+	dyn.m(any(onEv))
+	dyn.m((func(...any))(onEv))
+	dyn((func(...any))(onEv))
+	dyn["m"]((func(...any))(onEv))
+	dyn.a.b(any((func(...any))((onEv))))
+	dyn.m((any)(onEv))
+	dyn.m(any(onEv).(func(...any)))
+	h := dyn.m
+	h(any(onEv))
+	func() { defer dyn.m((func(...any))(onEv)) }()
+	dyn.f = onEv
+	if dyn.f == any(onEv) && any((func(...any))(onEv)) == dyn.f {
+		takeAny(onEv)
+	}
+}`),
+		[...Array(10).fill("same=true this=true(ev)"), "cb=false"].join(" "),
+	);
+});
+
 test("a direct call of a variadic browser function stays unwrapped", () => {
 	const js = compiled(`func main() {
 	xs := []any{"a", "b"}

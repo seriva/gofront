@@ -15,6 +15,7 @@ const CHECK_STMT_DELEGATE = {
 	BranchStmt: "_checkBranchStmt",
 };
 
+import { commaOkOperand } from "./host-func.js";
 import { exprText, operandKind } from "./operand-text.js";
 import {
 	ANY,
@@ -223,8 +224,7 @@ export const statementCheckMethods = {
 				);
 			const varType =
 				this._inferredVarType(defaultType(rhsFlat[i]), name, scope) ?? ANY;
-			if (stmt.rhs.length === stmt.lhs.length)
-				this._markGoDest(varType, stmt.rhs[i]);
+			this._markGoDest(varType, commaOkOperand(stmt.lhs, stmt.rhs, i));
 			scope.defineLocal(name, varType, stmt.lhs[i]);
 		}
 	},
@@ -1008,6 +1008,8 @@ export const statementCheckMethods = {
 		const inner = new Scope(scope);
 		if (stmt.init) this.checkStmt(stmt.init, inner, returnType);
 		this.checkExpr(stmt.expr, inner);
+		// `switch v := x.(type)` stores x in the Go variable v.
+		if (stmt.assign) this._markGoDest(stmt.expr._type, stmt.expr);
 		const at = stmt._assignNode ?? stmt;
 		if (stmt.assign === "_") this.err("no new variable on left side of :=", at);
 		this._switchDepth++;

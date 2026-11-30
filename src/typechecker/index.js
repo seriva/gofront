@@ -13,7 +13,7 @@
 import { assignabilityMethods } from "./assignability.js";
 import { constantCheckMethods } from "./constants.js";
 import { expressionCheckMethods } from "./expressions.js";
-import { goFuncType, scanStores } from "./host-func.js";
+import { commaOkOperand, goFuncType, scanStores } from "./host-func.js";
 import { orderPackageInits, orderVarSpecsForTyping } from "./init-order.js";
 import { exprText, operandKind } from "./operand-text.js";
 import { resolveMethods } from "./resolve.js";
@@ -2365,9 +2365,17 @@ export class TypeChecker {
 						type ??
 						this._inferredVarType(defaultType(vt), spec.names[i], scope) ??
 						ANY;
-					if (!type && spec.names.length === spec.value.length) {
-						this._checkConstDefault(vt, spec.value[i], "variable declaration");
-						this._markGoDest(varType, spec.value[i]);
+					if (!type) {
+						if (spec.names.length === spec.value.length)
+							this._checkConstDefault(
+								vt,
+								spec.value[i],
+								"variable declaration",
+							);
+						this._markGoDest(
+							varType,
+							commaOkOperand(spec.names, spec.value, i),
+						);
 					}
 					if (type)
 						this.assertAssignable(
