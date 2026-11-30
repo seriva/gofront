@@ -182,7 +182,7 @@ export const statementCheckMethods = {
 	_checkRedeclAssign(target, source, stmt, i) {
 		if (!target || !source) return;
 		if (!this._needsAssignCheck(target, source)) {
-			this._markHostDest(target, this._assignOperand(stmt, i));
+			this._markGoDest(target, this._assignOperand(stmt, i));
 			return;
 		}
 		this._skipIfaceMark = true;
@@ -224,7 +224,7 @@ export const statementCheckMethods = {
 			const varType =
 				this._inferredVarType(defaultType(rhsFlat[i]), name, scope) ?? ANY;
 			if (stmt.rhs.length === stmt.lhs.length)
-				this._markHostDest(varType, stmt.rhs[i]);
+				this._markGoDest(varType, stmt.rhs[i]);
 			scope.defineLocal(name, varType, stmt.lhs[i]);
 		}
 	},
@@ -342,8 +342,6 @@ export const statementCheckMethods = {
 		let node = e;
 		while (node.kind === "ParenExpr") node = node.expr;
 		node._nameOk = true;
-		// Codegen writes or addresses it in place: no read-side adapter.
-		node._storeOperand = true;
 	},
 
 	_checkAssignTarget(e, scope) {
@@ -518,7 +516,7 @@ export const statementCheckMethods = {
 					stmt.op === "=" && stmt.rhs.length === stmt.lhs.length,
 				);
 				this._skipIfaceMark = false;
-			} else this._markHostDest(lhsTypes[i], this._assignOperand(stmt, i));
+			} else this._markGoDest(lhsTypes[i], this._assignOperand(stmt, i));
 		}
 	},
 
@@ -617,6 +615,7 @@ export const statementCheckMethods = {
 				return;
 			}
 			if (this._reportReturnCount(stmt, types.length, expected.length)) return;
+			this._toJs = this._jsCallbackBody === true;
 			for (let i = 0; i < expected.length; i++) {
 				if (types[i])
 					this.assertAssignable(
@@ -628,6 +627,7 @@ export const statementCheckMethods = {
 						true,
 					);
 			}
+			this._toJs = false;
 		}
 	},
 

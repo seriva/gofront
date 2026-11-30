@@ -2367,7 +2367,7 @@ export class TypeChecker {
 						ANY;
 					if (!type && spec.names.length === spec.value.length) {
 						this._checkConstDefault(vt, spec.value[i], "variable declaration");
-						this._markHostDest(varType, spec.value[i]);
+						this._markGoDest(varType, spec.value[i]);
 					}
 					if (type)
 						this.assertAssignable(

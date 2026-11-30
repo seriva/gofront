@@ -1023,21 +1023,37 @@ export const assignabilityMethods = {
 		this._tagComplex64Const(target, source, valueNode);
 	},
 
-	// A value stored where JavaScript calls it (a `.d.ts` parameter, property
-	// or variable, an `any` a declaration spells, or a name only browser
-	// functions are stored in) is handed over as it is: codegen wraps a
-	// variadic browser function only where Go code may call it with `f(xs...)`.
-	// Every store into such an `any` reaches here, also the ones that skip
+	// A value stored into a Go func type, a Go interface or a type parameter
+	// is one Go code may call with `f(xs...)`: codegen wraps a variadic browser
+	// function stored there (`_goDest`). Everywhere else JavaScript gets the
+	// function itself: an argument of a `.d.ts` function or of a JS-dynamic
+	// callee, a result of a function literal handed to one (`_toJs`), a `.d.ts`
+	// property or variable, a JS-dynamic `any`, a name only browser functions
+	// are stored in. Every typed store reaches here, also the ones that skip
 	// the assignability check (see `_needsAssignCheck`).
-	_markHostDest(target, node) {
+	_markGoDest(target, node) {
 		if (
-			(target?._hostFunc !== true && anyKind(target) !== "dynamic") ||
+			!target ||
+			target._hostFunc === true ||
+			this._toJs ||
+			anyKind(target) === "dynamic" ||
 			!node ||
 			typeof node !== "object"
 		)
 			return;
 		while (node.kind === "ParenExpr") node = node.expr;
-		node._hostDest = true;
+		node._goDest = true;
+	},
+
+	// The function literals among the arguments of a call to `fnType` that
+	// JavaScript implements (a `.d.ts` function or a JS-dynamic value): only
+	// JavaScript calls them, so their results go to JavaScript (`_toJs`).
+	_markJsCallbacks(fnType, expr) {
+		if (fnType?._hostFunc !== true && anyKind(fnType) !== "dynamic") return;
+		for (let a of expr.args) {
+			while (a?.kind === "ParenExpr") a = a.expr;
+			if (a?.kind === "FuncLit") a._jsCallback = true;
+		}
 	},
 
 	// An untyped constant that takes type complex64 is rounded to float32 in
@@ -1072,7 +1088,7 @@ export const assignabilityMethods = {
 		this._retypeUntypedShift(target, source, operand ?? node);
 		this._tagComplexConst(target, source, operand ?? node);
 		this._markIfaceBox(target, source, node);
-		this._markHostDest(target, operand ?? node);
+		this._markGoDest(target, operand ?? node);
 		this._checkWasmIfaceProvider(target, source, node);
 		// The results of a forwarded call (`g(f())`) have no node of their own:
 		// errors report at the call that yields them, as Go does. The rewrites

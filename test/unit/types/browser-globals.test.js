@@ -1541,11 +1541,14 @@ func main() {
 const runHandOver = (src, globals = {}) => {
 	const r = compileDts(
 		`declare function onEv(...a: any[]): void;
+declare function onEv2(t: string, ...a: any[]): void;
 declare function addL(t: string, f: (...a: any[]) => void): void;
 declare function takeAny(x: any): void;
-interface Host { cb: (...a: any[]) => void; anyProp: any }
+declare function takeAnyV(...x: any[]): void;
+interface Host { cb: (...a: any[]) => void; anyProp: any; m(f: any): void }
 declare var host: Host;
-declare var anyv: any;`,
+declare var anyv: any;
+declare var dyn: any;`,
 		body(`import "js:./types.d.ts"
 
 ${src}`),
@@ -1556,16 +1559,26 @@ ${src}`),
 	const onEv = function (...a) {
 		seen.push(`this=${this === el}(${a.join(",")})`);
 	};
+	const onEv2 = function (...a) {
+		seen.push(`this2=${this === el}(${a.join(",")})`);
+	};
 	const hand = (f) => {
-		seen.push(`same=${f === onEv}`);
+		seen.push(`same=${f === onEv || f === onEv2}`);
 		f.call(el, "ev");
 	};
-	const host = { cb: null };
+	const host = { cb: null, m: hand };
+	// A JS-dynamic value: callable, with members at any depth.
+	const dyn = (...a) => hand(a.at(-1));
+	dyn.m = (...a) => hand(a.at(-1));
+	dyn.a = { b: dyn.m };
 	runJs(r.js, {
 		onEv,
+		onEv2,
 		host,
+		dyn,
 		addL: (_, f) => hand(f),
 		takeAny: hand,
+		takeAnyV: (...a) => hand(a.at(-1)),
 		...globals,
 	});
 	seen.push(`cb=${host.cb === onEv}`);
@@ -1649,6 +1662,97 @@ func main() {
 	}
 }`),
 		"same=false this=true(ev) this=false(a,b) this=false(a,b) this=false(a,b) cb=false",
+	);
+});
+
+test("a variadic browser function handed to any JavaScript callee is the function itself", () => {
+	const ok = "same=true this=true(ev)";
+	assertEqual(
+		runHandOver(`func main() {
+	dyn.m(onEv)
+	dyn(onEv)
+	dyn.a.b(1, onEv)
+	dyn["m"](onEv)
+	dyn.m((onEv))
+	host.m(onEv)
+	takeAnyV(1, onEv)
+	defer dyn.m(onEv)
+	defer takeAny(onEv)
+	func() { dyn.m(onEv) }()
+}`),
+		[...Array(10).fill(ok), "cb=false"].join(" "),
+	);
+});
+
+test("a browser function with fixed parameters before its variadic one is handed over as it is", () => {
+	assertEqual(
+		runHandOver(`func main() {
+	dyn.m(onEv2)
+	takeAny(onEv2)
+}`),
+		"same=true this2=true(ev) same=true this2=true(ev) cb=false",
+	);
+});
+
+test("an ECMAScript built-in takes a variadic browser function as it is", () => {
+	const r = compileDts(
+		"declare function onEv(...a: any[]): void;",
+		body(`import "js:./types.d.ts"
+
+func main() {
+	Promise.resolve(1).then(onEv).catch(onEv)
+	_ = JSON.stringify(1, onEv)
+}`),
+	);
+	assertEqual((r.errors ?? []).map((e) => e.message).join(), "");
+	assertContains(r.js, ".then(onEv).catch(onEv)");
+	assertContains(r.js, "JSON.stringify(1, onEv)");
+	absent(r.js, "__hva");
+});
+
+test("a function literal handed to JavaScript returns a variadic browser function as it is", () => {
+	const r = compileDts(
+		`declare function onEv(...a: any[]): void;
+declare function give(f: () => any): void;
+declare var dyn: any;`,
+		body(`import "js:./types.d.ts"
+
+func main() {
+	give(func() any { return onEv })
+	dyn.m((func() any { return onEv }))
+	f := func() any { return onEv }
+	f().(func(...any))([]any{"a", "b"}...)
+}`),
+	);
+	assertEqual((r.errors ?? []).map((e) => e.message).join(), "");
+	const seen = [];
+	const onEv = (...a) => seen.push(a.join(","));
+	const check = (f) => seen.push(`same=${f() === onEv}`);
+	runJs(r.js, { onEv, give: check, dyn: { m: check } });
+	assertEqual(seen.join(" "), "same=true same=true a,b");
+});
+
+test("a variadic browser function given to Go code still spreads", () => {
+	assertEqual(
+		runHandOver(`func pass(f func(...any), xs []any) { f(xs...) }
+
+func id[T any](f T) T { return f }
+
+func main() {
+	xs := []any{"a", "b"}
+	pass(onEv, xs)
+	var h func(...any) = id(onEv)
+	h(xs...)
+	func(f func(...any)) { f(xs...) }(onEv)
+	fs := append([]func(...any){}, onEv)
+	fs[0](xs...)
+	var as []any
+	as = append(as, onEv)
+	as[0].(func(...any))(xs...)
+	var g func(...any) = onEv
+	dyn.m(g)
+}`),
+		"this=false(a,b) this=false(a,b) this=false(a,b) this=false(a,b) this=false(a,b) same=false this=true(ev) cb=false",
 	);
 });
 

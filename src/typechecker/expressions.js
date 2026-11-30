@@ -1861,13 +1861,16 @@ export const expressionCheckMethods = {
 			: ret;
 		const savedDefer = this._deferCount;
 		const savedLabels = this._labels;
+		const savedJsBody = this._jsCallbackBody;
 		this._deferCount = 0;
 		this._labels = newLabelScope();
+		this._jsCallbackBody = expr._jsCallback === true;
 		this.checkBlock(expr.body, inner, bodyRet);
 		this._reportUnused(inner, expr);
 		if (this._deferCount > 0) expr.body._hasDefer = true;
 		this._deferCount = savedDefer;
 		this._labels = savedLabels;
+		this._jsCallbackBody = savedJsBody;
 		const paramTypes = expr.params.map((p) =>
 			p.type ? this.resolveTypeNode(p.type, scope) : ANY,
 		);
@@ -2900,6 +2903,7 @@ export const expressionCheckMethods = {
 		}
 
 		this._markNativeCall(expr, fnType, scope);
+		this._markJsCallbacks(fnType, expr);
 		const argTypes = this._resolveCallArgTypes(expr, scope);
 
 		if (fnType?._tainted) return TAINTED_ANY;
@@ -3188,6 +3192,8 @@ export const expressionCheckMethods = {
 			// A forwarded call carries no per-argument node: report at the call
 			// that yields the results (`f()` in `g(f())`).
 			this._forwardedCall = expr._multiForward ? expr.args[0] : null;
+			// JavaScript calls whatever a browser function is handed.
+			this._toJs = fnType._hostFunc === true;
 			this.assertAssignable(
 				targetParam,
 				argTypes[i],
@@ -3196,8 +3202,7 @@ export const expressionCheckMethods = {
 				undefined,
 				!expr._isDeferCall,
 			);
-			// JavaScript calls whatever a browser function is handed.
-			if (fnType._hostFunc === true) this._markHostDest(fnType, node);
+			this._toJs = false;
 			this._forwardedCall = null;
 		}
 		// `g(f())`: per-element box marks for lowering to split the forward.
