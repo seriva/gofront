@@ -735,12 +735,25 @@ export const HELPER_S2A = `var __s2a = __s2a || function(s, n) {
 };`;
 
 // `(*[n]T)(s)`: a pointer to the first `n` elements of slice `s`, sharing its
-// storage (a nil slice converts to a nil pointer when `n` is 0); panics when
-// `s` is shorter, as Go does.
-export const HELPER_S2AP = `var __s2ap = __s2ap || function(s, n) {
+// storage with capacity `n` (a nil slice converts to a nil pointer when `n` is
+// 0); panics when `s` is shorter, as Go does.
+export const HELPER_S2AP = `var __s2apc = __s2apc || new WeakMap();
+var __s2ap = __s2ap || function(s, n) {
   const len = s?.length ?? 0;
   if (len < n) throw new Error("runtime error: cannot convert slice with length " + len + " to array or pointer to array with length " + n);
-  return s == null ? null : { value: len === n ? s : __slice(s, 0, n) };
+  if (s == null) return null;
+  // One pointer per backing array, offset and length: converting a slice twice
+  // yields pointers that compare equal and key a map alike.
+  const v = s[__sv];
+  const e = v === undefined && !ArrayBuffer.isView(s) ? s[__rcap] : undefined;
+  const root = v !== undefined ? v.b : e !== undefined ? e.b : ArrayBuffer.isView(s) ? s.buffer : s;
+  const off = v !== undefined ? v.o : e !== undefined ? e.o : ArrayBuffer.isView(s) ? s.byteOffset : 0;
+  let byOff = __s2apc.get(root);
+  if (byOff === undefined) __s2apc.set(root, byOff = new Map());
+  const key = off + ":" + n;
+  let p = byOff.get(key);
+  if (p === undefined) byOff.set(key, p = { value: __slice(s, 0, n, n) });
+  return p;
 };`;
 
 // Checked string slice of a `both` package (`s[lo:hi]`, `hi` undefined for

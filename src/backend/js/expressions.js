@@ -1341,6 +1341,14 @@ export const expressionGenMethods = {
 		return closureMutates(this._fnCtx?.body, name, this._fnCtx?.mut);
 	},
 
+	// A member of another local package, `name` in the bundle. A variable its
+	// package declares boxed (`let X = { value: 1 }`) reads as its value, or as
+	// the box itself under `&`.
+	_importedBoxRead(expr, name) {
+		if (!expr._boxedImport || expr._isAddressOf) return name;
+		return `${name}.value`;
+	},
+
 	// `&a.X` / `&X` (dot import) of another local package's variable: a pointer
 	// over the live top-level binding, the same object for every `&` of it.
 	_genImportedVarPointer(expr) {
@@ -1349,6 +1357,9 @@ export const expressionGenMethods = {
 		if (expr.op !== "&" || !node?._importedVar) return null;
 		// A struct pointer is the struct object itself.
 		if (this._isStructType(node._type)) return null;
+		// The declaring package boxes the variable: its box is the pointer.
+		node._isAddressOf = node._boxedImport;
+		if (node._boxedImport) return this.genExpr(node);
 		const ref = this.genExpr(node);
 		this.useHelper("pkgvars");
 		return `Object.defineProperties({ get value() { return ${ref}; }, set value(v) { ${ref} = v; } }, { __target: { value: __pkgvars }, __index: { value: ${JSON.stringify(ref)} } })`;
@@ -1482,7 +1493,7 @@ export const expressionGenMethods = {
 				expr._is64Bit && expr._type?.kind === "untyped" && expr._const
 					? this._gen64BitFoldedConst(expr, expr._const)
 					: null;
-			return lit64 ?? expr._stdName;
+			return this._importedBoxRead(expr, lit64 ?? expr._stdName);
 		}
 		if (this._isStdlibFuncValue(expr)) return this._genStdlibFuncValue(expr);
 		if (expr._isMethodExpr) return this._genMethodExprValue(expr);
@@ -1497,7 +1508,8 @@ export const expressionGenMethods = {
 		const base = this.genExpr(expr.expr);
 		// Bundled GoFront package member; browser-global names carry the `$`
 		// suffix of their declaration (see jsBindingName).
-		if (this.bundledPackages.has(base)) return jsBindingName(expr.field);
+		if (this.bundledPackages.has(base))
+			return this._importedBoxRead(expr, jsBindingName(expr.field));
 		if (expr.expr._type?.kind === "pointer" && expr.field !== "value")
 			return this._genPointerSelectorField(expr, base);
 		const sel = `${base}${this._promotedPath(expr)}.${this._jsMemberName(expr)}`;

@@ -192,6 +192,7 @@ export class TypeChecker {
 		this._generatedKeys = new Set(); // type-table keys only the generated Go uses
 		this._localTypesVisible = false; // checking the generated Go, which names any local type
 		this._importedTypes = new WeakSet(); // named types reached through an imported package
+		this.boxedImports = new Set(); // dot-imported variables their package declares boxed
 		this._pendingConstraintUses = []; // constraint-interface checks waiting on a type declaration
 		this._setupGlobals();
 		// Register error as a named type (interface)
@@ -225,6 +226,7 @@ export class TypeChecker {
 			file = null,
 			reached = null,
 			foreign = null,
+			boxed = null,
 		} = {},
 	) {
 		this._addForeignTypes(foreign);
@@ -241,6 +243,8 @@ export class TypeChecker {
 			else if (kind === "func") scope.defineFunc(name, type);
 			else if (kind === "const") scope.defineConst(name, type);
 			else scope.define(name, type);
+			// A variable the declaring package boxes (see `boxedGlobalNames`).
+			if (boxed?.has(name)) scope.objects.get(name).boxed = true;
 			if (external) this._externalNames.add(name);
 		}
 		for (const [name, v] of consts ?? []) {
@@ -393,6 +397,7 @@ export class TypeChecker {
 	// `kinds` maps each member to what the package declares it as (see Scope).
 	// `mangle` maps the functions, vars and consts the build renamed
 	// (`Make` -> `Make$$b`) to the name they are declared under.
+	// `boxed` names the package's variables declared boxed (`{ value }`).
 	addPackageNamespace(
 		pkgName,
 		symbols,
@@ -404,6 +409,7 @@ export class TypeChecker {
 		reached = null,
 		mangle = null,
 		foreign = null,
+		boxed = null,
 	) {
 		const members = {};
 		for (const [name, type] of symbols) members[name] = type;
@@ -417,6 +423,7 @@ export class TypeChecker {
 			_consts: consts,
 			_kinds: kinds,
 			_mangle: mangle?.size > 0 ? mangle : undefined,
+			_boxed: boxed?.size > 0 ? boxed : undefined,
 		});
 		const register = (name, type, visible) => {
 			const prior = this.types.get(name);

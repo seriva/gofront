@@ -18,12 +18,14 @@
 //   - for range        → for...of with .entries()
 
 import {
+	boxedGlobalNames,
 	computeEmbeddedStubs,
 	hasDirectRecover,
 	lowerEmbeds,
 	markInBoundsIndexes,
 	markRedundantNilChecks,
 	normalizeDefers,
+	ptrRecvMethod,
 	scanAddressTaken,
 	splitForwardedTuples,
 	takesElementAddress,
@@ -260,6 +262,11 @@ export class CodeGen {
 		// A package's `init` is named after the package, so the `init`s of the
 		// packages of one bundle do not meet (see `_emitFuncDecls`).
 		this.initSuffix = options.initSuffix ?? null;
+		// The package-level variables the package boxes, as the checked package
+		// names them (`boxedGlobalNames`), also under their JS binding names.
+		this._unitBoxed = options.boxedGlobals
+			? new Set([...options.boxedGlobals].flatMap((n) => [n, jsBindingName(n)]))
+			: null;
 		// A bundle's helpers are defined once by whoever links the chunks
 		// (`helperNames`, `helperPrelude`) instead of at the top of each chunk.
 		this.deferHelpers = options.deferHelpers ?? false;
@@ -1525,14 +1532,20 @@ export class CodeGen {
 	// Package-level variables whose address is taken anywhere (`&g`, `g.Inc()`
 	// on a pointer-receiver method) are boxed like address-taken locals.
 	_collectBoxedGlobals(program) {
-		const names = new Set();
+		// The package's whole check-time set when the build gives it (importers
+		// read the same names), else what `program` itself addresses.
+		// A dot-imported variable its package boxes is read through `.value`.
+		const boxed = new Set(
+			[...(this.checker?.boxedImports ?? [])].map((n) => jsBindingName(n)),
+		);
+		if (!this._unitBoxed) {
+			for (const n of boxedGlobalNames(program.decls)) boxed.add(n);
+			return boxed;
+		}
 		for (const d of program.decls)
 			if (d.kind === "VarDecl")
-				for (const spec of d.decls) for (const n of spec.names) names.add(n);
-		const boxed = new Set();
-		if (names.size === 0) return boxed;
-		for (const n of this._scanAddressTaken(program.decls, new Set()))
-			if (names.has(n)) boxed.add(n);
+				for (const spec of d.decls)
+					for (const n of spec.names) if (this._unitBoxed.has(n)) boxed.add(n);
 		return boxed;
 	}
 
@@ -1578,8 +1591,7 @@ export class CodeGen {
 	// Whether `recv.method()` takes the address of the local `recv` (a variable
 	// of another package is addressed through its own binding instead).
 	_namedPtrMethodOn(recv, method) {
-		const info = recv._importedVar ? null : this._namedBoxInfo(recv._type);
-		return Boolean(info?.methods.get(method)?._ptrRecv);
+		return !recv._importedVar && ptrRecvMethod(recv._type, method);
 	}
 
 	// ── Variable / const declarations ────────────────────────────

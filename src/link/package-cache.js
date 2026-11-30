@@ -294,6 +294,7 @@ export function summaryHash(res) {
 		res.reachedTypes,
 		exportedOnly(res.exportedConsts),
 		exportedOnly(res.exportedKinds),
+		res.exportedBoxed ? [...res.exportedBoxed].sort() : null,
 	]);
 	return createHash("sha1").update(out.join(",")).digest("hex");
 }

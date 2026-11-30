@@ -110,6 +110,37 @@ test("(*[N]T)(s) is nil for a nil slice and panics on a short slice", async () =
 	);
 });
 
+test("(*[N]T)(s) of one slice gives equal pointers, also as map keys", async () => {
+	await jsOnly(
+		prog(`	s := []int{1, 2, 3, 4}
+	p := (*[2]int)(s)
+	q := (*[2]int)(s)
+	fmt.Println(p == q)
+	m := map[*[2]int]bool{}
+	m[p] = true
+	fmt.Println(m[q], len(m))
+	t := (*[2]int)(s[1:])
+	fmt.Println(p == t, t == (*[2]int)(s[1:3]), p == (*[2]int)(s[:2]), *t)
+	by := []byte{1, 2, 3}
+	x, y := (*[2]byte)(by), (*[2]byte)(by)
+	fmt.Println(x == y, x[1])`),
+		"true\ntrue 1\nfalse true true [2 3]\ntrue 2\n",
+	);
+});
+
+test("(*[N]T)(s) caps the array at N", async () => {
+	await jsOnly(
+		prog(`	s := []int{1, 2, 3, 4}
+	p := (*[2]int)(s)
+	q := p[:]
+	fmt.Println(cap(q), len(q))
+	b := make([]int, 2, 6)
+	fmt.Println(cap((*[2]int)(b)[:]))
+	try(func() { q = q[:3] })`),
+		"2 2\n2\nruntime error: slice bounds out of range [:3] with capacity 2\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

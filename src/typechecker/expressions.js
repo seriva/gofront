@@ -375,6 +375,7 @@ export const expressionCheckMethods = {
 					expr._isTypeRef = true;
 				const notValue = this._notAValue(expr, scope);
 				if (notValue) return this.err(notValue, expr);
+				this._markBoxedImport(expr, scope);
 				// JS output keeps the Go name of what names a type: a type is a
 				// class under that name, and a type parameter is looked up by it.
 				// Decided from the binding the name resolves to, so a variable,
@@ -951,6 +952,15 @@ export const expressionCheckMethods = {
 		const kind = ns._kinds?.get(field);
 		if (kind) return kind === "var";
 		return !ns._consts?.has(field);
+	},
+
+	// A dot-imported variable its package declares boxed is read through `.value`.
+	_markBoxedImport(expr, scope) {
+		const owner = scope.lookupScope(expr.name);
+		if (!this._isImportScope(owner) || !owner.objects.get(expr.name)?.boxed)
+			return;
+		expr._boxedImport = expr._importedVar = true;
+		this.boxedImports.add(expr.name);
 	},
 
 	// Marks a variable of another local package (`a.X`, or `X` bound by a dot

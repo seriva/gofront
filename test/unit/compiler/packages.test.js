@@ -2387,6 +2387,97 @@ test("a dot-imported GlobalNum.Inc() mutates the package variable", async () => 
 	);
 });
 
+// Runs `main`'s `body` against the package files on js only: the packages take
+// the address of their own variables, which `both` and `wasm` reject.
+async function assertImportedBoxed(files, imports, body, want) {
+	const { lines } = await compileHybridProject({
+		...Object.fromEntries(
+			Object.entries(files).map(([f, s]) => [f, `//gofront:target js\n${s}`]),
+		),
+		"main.go": `//gofront:target js
+package main
+import "fmt"
+${imports}
+func main() { ${body} }
+`,
+	});
+	assertEqual(lines.join("\n"), want);
+}
+
+const A_BOXED = {
+	"a/a.go":
+		"package a\nvar X = 1\nfunc Inc() { p := &X; *p++ }\nvar V = 1\nvar P = &V\n",
+};
+const LIB_BOXED = {
+	"lib/lib.go":
+		"package lib\ntype Num int\nvar G Num\nvar GP = &G\nfunc (n *Num) Inc() { *n++ }\nfunc Bump() { G.Inc() }\n",
+};
+
+section("variables their package declares boxed");
+
+test("&a.X points at a variable its package also addresses", async () => {
+	await assertImportedBoxed(
+		A_BOXED,
+		'import "./a"',
+		"p := &a.X; *p = 7; a.Inc(); fmt.Println(*p, a.X)",
+		"8 8",
+	);
+});
+
+test("a.X reads and writes go through the box its package declares", async () => {
+	await assertImportedBoxed(
+		A_BOXED,
+		'import "./a"',
+		"a.Inc(); a.X++; a.X += 4; fmt.Println(a.X); for i := 0; i < 2; i++ { a.X -= i }; fmt.Println(a.X)",
+		"7\n6",
+	);
+});
+
+test("a stored &V keeps a.V a plain read for importers", async () => {
+	await assertImportedBoxed(
+		A_BOXED,
+		'import "./a"',
+		"fmt.Println(a.V, *a.P); a.V = 5; a.V += 2; fmt.Println(*a.P, a.V, a.P == &a.V)",
+		"1 1\n7 7 true",
+	);
+});
+
+test("an aliased import reaches a boxed variable too", async () => {
+	await assertImportedBoxed(
+		A_BOXED,
+		'import z "./a"',
+		"z.V++; q := &z.V; *q *= 3; fmt.Println(z.V, *z.P, q == z.P)",
+		"6 6 true",
+	);
+});
+
+test("a dot-imported boxed variable is read and written through its box", async () => {
+	await assertImportedBoxed(
+		A_BOXED,
+		'import . "./a"',
+		"V = 5; V++; V *= 2; q := &V; *q += 1; Inc(); X += 2; fmt.Println(*P, V, q == P, X)",
+		"13 13 true 4",
+	);
+});
+
+test("lib.G.Inc() reaches a variable its package also addresses", async () => {
+	await assertImportedBoxed(
+		LIB_BOXED,
+		'import "./lib"',
+		"lib.G.Inc(); lib.Bump(); fmt.Println(lib.G, *lib.GP)",
+		"2 2",
+	);
+});
+
+test("a dot-imported G.Inc() reaches a boxed variable", async () => {
+	await assertImportedBoxed(
+		LIB_BOXED,
+		'import . "./lib"',
+		"G.Inc(); Bump(); G++; fmt.Println(G, *GP)",
+		"3 3",
+	);
+});
+
 test("&a.St.V and &a.Arr[1] keep working on js", async () => {
 	const { lines } = await compileHybridProject({
 		"a/a.go":
