@@ -291,7 +291,7 @@ Root: `genBlock` (`src/backend/js/statements.js:162-183`) calls `_definesShadowe
 
 ### Phase 4: JS Variable Boxing & Block-Shadowing TDZ (roots `js-addr-taken-named-return-and-range`, `js-block-shadow-var-const-tdz`)
 *Scheduled from review follow-ups (2026-11-27).*
-- [ ] Task 4.1: Box address-taken scalar named return variables in JS (B1.1–B1.3)
+- [x] Task 4.1: Box address-taken scalar named return variables in JS (B1.1–B1.3)
   - Files: `src/backend/js/index.js` (`_withNamedReturns`, `_genBody`), `src/backend/js/statements.js` (`genReturn`)
   - Test: `test/unit/language/pointers.test.js`: B1.1 (`func g() (v int) { p := &v; v = 42; ... return }`), B1.2 (`func g() (n Num) { n.Inc(); return }`), and B1.3 (`defer func() { *p += 10 }(); return 5`) with `assertAllTargetsOutput`
   - Done when: address-taken scalar named return variables are initialized as `{ value: zero }`, read/written via `.value` on naked and explicit returns (including `defer`), and match Go on `js`, `both`, and `wasm`

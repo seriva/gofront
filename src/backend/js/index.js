@@ -1455,11 +1455,19 @@ export class CodeGen {
 				const varName = !name || name === "_" ? `__ret_blank$${i}` : name;
 				this._markOwnership(varName, true);
 				this._fnCtx?.params.add(varName);
-				this.line(`let ${varName} = ${this.zeroValueForTypeNode(type)};`);
+				const zero = this.zeroValueForTypeNode(type);
+				// An address-taken result lives in a { value } box.
+				const init = this._boxedVars.has(varName)
+					? this._boxInitJs(varName, zero)
+					: zero;
+				this.line(`let ${varName} = ${init};`);
 			}
-			this.namedReturnVars = named.map((r, i) =>
-				!r.name || r.name === "_" ? `__ret_blank$${i}` : r.name,
-			);
+			// Each entry is the JS place holding the result, so a boxed one
+			// reads and assigns through `.value`.
+			this.namedReturnVars = named.map((r, i) => {
+				const v = !r.name || r.name === "_" ? `__ret_blank$${i}` : r.name;
+				return this._boxedVars.has(v) ? `${v}.value` : v;
+			});
 		} else {
 			this.namedReturnVars = null;
 		}
