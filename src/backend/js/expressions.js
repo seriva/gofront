@@ -3049,9 +3049,10 @@ export const expressionGenMethods = {
 	_genFallbackCompositeLit(expr) {
 		if (this._isMapLit(expr))
 			return `{ ${this._genMapLitEntries(expr.elems)} }`;
-		const at = this._litArrayType(expr);
+		const at = this._litIndexedShape(expr);
 		if (at) {
-			// A named array type without methods (`type V [3]int; V{1}`).
+			// A named array or slice type without methods (`type V [3]int; V{1}`,
+			// `type S []string; S{2: "x"}`).
 			const elems = this._genArrayLitElems(at, expr);
 			const ctor = typedArrayConstructorForElem(at.elem);
 			return ctor ? `new ${ctor}([${elems}])` : `[${elems}]`;

@@ -203,6 +203,41 @@ var g [3][2]complex64
 	);
 });
 
+section("Keyed literals of named slice types");
+
+test("a keyed named string slice literal is a dense slice", async () => {
+	await assertAllTargetsOutput(
+		prog(
+			`	v := Vec{2: "ok"}
+	fmt.Println(len(v), v[2], v[0] == "")`,
+			"type Vec []string",
+		),
+		"3 ok true\n",
+	);
+});
+
+test("keyed byte and out-of-order int slice literals", async () => {
+	await assertAllTargetsOutput(
+		prog(
+			`	b := Bytes{2: 65}
+	v := Ints{3: 9, 1: 4}
+	fmt.Println(len(b), b[2], len(v), v[0], v[1], v[3])`,
+			"type Bytes []byte\ntype Ints []int",
+		),
+		"3 65 4 0 4 9\n",
+	);
+});
+
+test("unkeyed named slice, named array and plain slice literals are unchanged", async () => {
+	await assertAllTargetsOutput(
+		prog(
+			`	fmt.Println(Vec{"a", "b"}, A{2: "ok"}, []string{2: "ok"}, len(Vec{}))`,
+			"type Vec []string\ntype A [3]string",
+		),
+		"[a b] [  ok] [  ok] 0\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

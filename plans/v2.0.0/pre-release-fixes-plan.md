@@ -280,7 +280,7 @@ Root: `genBlock` (`src/backend/js/statements.js:162-183`) calls `_definesShadowe
   - Files: `src/typechecker/expressions.js` (`_isScalarInteriorOperand`), `src/backend/js/expressions.js` (`_genUnaryExpr`), `docs/hybrid-wasm.md`
   - Test: `test/unit/compiler/packages.test.js`: R2.1 (`p := &a.X; *p = 7; a.X++` plus `&a.X == &a.X`, `&a.X == &b.X`, collision-renamed `b.X`), R2.2 (`import . "./a"; p := &X; *p = 7; X++`), R2.3 (`lib.GlobalNum.Inc()`), and R2.4 (dot-imported `GlobalNum.Inc()`) pass on `js`, and report the scalar-interior compile error on `both` and `wasm`; `&a.St.V` and `&a.Arr[1]` controls stay green
   - Done when: `&a.X`, dot-imported `&X`, and pointer-receiver method calls on imported scalar package vars mutate live package variables with stable pointer equality on `js`, report the scalar-interior compile error on `both`/`wasm`, and `docs/hybrid-wasm.md` notes imported package scalar variables
-- [ ] Task 3.3: Emit named-slice keyed literals as arrays/TypedArrays in JS (R3.1–R3.2)
+- [x] Task 3.3: Emit named-slice keyed literals as arrays/TypedArrays in JS (R3.1–R3.2)
   - Files: `src/backend/js/expressions.js` (`_genFallbackCompositeLit`)
   - Test: `test/unit/language/slices.test.js`: R3.1 (`type Vec []string; Vec{2: "ok"}`) and R3.2 (`type Bytes []byte; Bytes{2: 65}`, out-of-order `type Ints []int; Ints{3: 9, 1: 4}`) with `assertAllTargetsOutput`
   - Done when: `_genFallbackCompositeLit` uses `_litIndexedShape(expr)` for named slices as well as named arrays and matches Go/WASM on `js` and `both`
