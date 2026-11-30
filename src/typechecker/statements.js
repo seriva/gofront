@@ -217,11 +217,11 @@ export const statementCheckMethods = {
 					stmt.rhs[i],
 					"variable declaration",
 				);
-			scope.defineLocal(
-				name,
-				this._inferredVarType(defaultType(rhsFlat[i]), name, scope) ?? ANY,
-				stmt.lhs[i],
-			);
+			const varType =
+				this._inferredVarType(defaultType(rhsFlat[i]), name, scope) ?? ANY;
+			if (stmt.rhs.length === stmt.lhs.length)
+				this._markHostDest(varType, stmt.rhs[i]);
+			scope.defineLocal(name, varType, stmt.lhs[i]);
 		}
 	},
 

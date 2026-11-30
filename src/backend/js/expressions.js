@@ -1546,26 +1546,19 @@ export const expressionGenMethods = {
 	},
 
 	// A variadic browser function read as a value (not called, assigned to
-	// or addressed). A Go variable holding one was wrapped where it was
-	// initialised.
+	// or addressed) that Go code may call with `f(xs...)`. One stored where
+	// JavaScript calls it (`_hostDest`) is handed over as it is, so the host
+	// sees its own function.
 	_needsHostVariadicWrap(expr) {
 		const t = expr._type;
-		if (
+		return !(
 			expr._callee ||
 			expr._storeOperand ||
+			expr._hostDest ||
 			expr._hvaWrapping ||
 			expr.kind === "ParenExpr" ||
 			t?._hostFunc !== true ||
 			t.variadic !== true
-		)
-			return false;
-		if (expr.kind !== "Ident") return true;
-		return (
-			BROWSER_GLOBALS.has(expr.name) ||
-			!!this.checker?._externalNames?.has(expr.name) ||
-			[...(this.jsImports?.values() ?? [])].some((names) =>
-				names.includes(expr.name),
-			)
 		);
 	},
 

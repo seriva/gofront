@@ -1023,6 +1023,21 @@ export const assignabilityMethods = {
 		this._tagComplex64Const(target, source, valueNode);
 	},
 
+	// A value stored where JavaScript calls it (a `.d.ts` parameter, property
+	// or variable, an `any` a declaration spells, or a name only browser
+	// functions are stored in) is handed over as it is: codegen wraps a
+	// variadic browser function only where Go code may call it with `f(xs...)`.
+	_markHostDest(target, node) {
+		if (
+			(target?._hostFunc !== true && !target?._hostAny) ||
+			!node ||
+			typeof node !== "object"
+		)
+			return;
+		while (node.kind === "ParenExpr") node = node.expr;
+		node._hostDest = true;
+	},
+
 	// An untyped constant that takes type complex64 is rounded to float32 in
 	// JS output: a real constant through `_f32Const`, a complex constant
 	// (`1 + 0.01i`) through `_c64Const`.
@@ -1055,6 +1070,7 @@ export const assignabilityMethods = {
 		this._retypeUntypedShift(target, source, operand ?? node);
 		this._tagComplexConst(target, source, operand ?? node);
 		this._markIfaceBox(target, source, node);
+		this._markHostDest(target, operand ?? node);
 		this._checkWasmIfaceProvider(target, source, node);
 		// The results of a forwarded call (`g(f())`) have no node of their own:
 		// errors report at the call that yields them, as Go does. The rewrites

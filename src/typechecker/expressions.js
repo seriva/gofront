@@ -3196,6 +3196,8 @@ export const expressionCheckMethods = {
 				undefined,
 				!expr._isDeferCall,
 			);
+			// JavaScript calls whatever a browser function is handed.
+			if (fnType._hostFunc === true) this._markHostDest(fnType, node);
 			this._forwardedCall = null;
 		}
 		// `g(f())`: per-element box marks for lowering to split the forward.

@@ -2365,8 +2365,10 @@ export class TypeChecker {
 						type ??
 						this._inferredVarType(defaultType(vt), spec.names[i], scope) ??
 						ANY;
-					if (!type && spec.names.length === spec.value.length)
+					if (!type && spec.names.length === spec.value.length) {
 						this._checkConstDefault(vt, spec.value[i], "variable declaration");
+						this._markHostDest(varType, spec.value[i]);
+					}
 					if (type)
 						this.assertAssignable(
 							type,

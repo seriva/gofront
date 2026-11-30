@@ -330,18 +330,19 @@ export const HELPER_VA = `var __va = __va || function(a, nilEmpty) {
 // A variadic browser function stored in a Go func value: `f(xs...)` to Go
 // passes `{ __sp: xs }`, so the adapter spreads it for the browser function.
 // A cross-origin window as the last argument has no `__sp` to read. One
-// adapter per function and arity, so a listener added and removed is one.
+// adapter per function and arity, so a listener added and removed is one,
+// and it passes on the \`this\` a browser API calls it with.
 export const HELPER_HVA = `var __hvc = __hvc || new WeakMap();
 var __hva = __hva || function(f, n) {
   if (typeof f !== "function") return f;
   let byN = __hvc.get(f);
   if (byN === undefined) __hvc.set(f, byN = new Map());
   let w = byN.get(n);
-  if (w === undefined) byN.set(n, w = (...a) => {
+  if (w === undefined) byN.set(n, w = function(...a) {
     const s = a.length === n + 1 ? a[n] : undefined;
     let sp = false;
     if (s !== null && typeof s === "object") { try { sp = "__sp" in s; } catch {} }
-    return sp ? f(...a.slice(0, n), ...(s.__sp ?? [])) : f(...a);
+    return f.apply(this, sp ? [...a.slice(0, n), ...(s.__sp ?? [])] : a);
   });
   return w;
 };`;
@@ -952,8 +953,10 @@ var __isnm = __isnm || function(m) {
 export const HELPER_STRUCT_KEY = `var __kt = __kt || new Map();
 // Tags of defined slice and map types Go cannot hash, with their Go names.
 var __uht = __uht || new Map();
+// A cross-origin window throws on any property read: it keys by identity.
+var __xo = __xo || function(o) { try { o?.__t; } catch { return 1; } };
 var __kcl = __kcl || function(o) {
-  if (o === null || typeof o !== "object") return o;
+  if (typeof o !== "object" || !o || __xo(o)) return o;
   if (typeof o.__clone === "function") return o.__clone();
   if (ArrayBuffer.isView(o)) return o.slice();
   if (Array.isArray(o)) return o.map(__kcl);
@@ -961,8 +964,24 @@ var __kcl = __kcl || function(o) {
   for (const f of Object.keys(o)) c[f] = __kcl(o[f]);
   return c;
 };
-var __sk = __sk || function(o) {
-  const s = "\\u0001" + JSON.stringify(o, (k, v) => typeof v === "bigint" ? v.toString() + "n" : typeof v === "number" && !Number.isFinite(v) ? { $f: String(v) } : v);
+// \`w\`: the key holds a cross-origin window, which JSON cannot read; each
+// one is encoded as its pointer key.
+var __sk = __sk || function(o, w) {
+  let s;
+  try {
+    s = "\\u0001" + JSON.stringify(o, (k, v) => {
+      if (typeof v === "bigint") return v + "n";
+      if (typeof v === "number" && !Number.isFinite(v)) return { $f: "" + v };
+      if (w && v && typeof v === "object") {
+        v = Array.isArray(v) ? [...v] : { ...v };
+        for (const f in v) if (__xo(v[f])) v[f] = { $w: __pk(v[f]) };
+      }
+      return v;
+    });
+  } catch (e) {
+    if (w) throw e;
+    return __sk(o, 1);
+  }
   if (!__kt.has(s)) __kt.set(s, __kcl(o));
   return s;
 };
@@ -976,52 +995,46 @@ var __pid = __pid || function(o) {
   if (id === undefined) __pids.set(o, id = ++__pidn.n);
   return id;
 };
-var __pk = __pk || function(p) {
-  if (p === null || p === undefined) return "\\u0001nil";
-  const s = "\\u0001*" + (p.__target !== undefined && p.__target !== null ? __pid(p.__target) + ":" + p.__index : __pid(p));
-  if (!__kt.has(s)) __kt.set(s, p);
+// Records the key value \`k\` of the encoded key \`s\`.
+var __kts = __kts || function(s, k) {
+  if (!__kt.has(s)) __kt.set(s, k);
   return s;
 };
+var __pk = __pk || function(p) {
+  if (p == null) return "\\u0001nil";
+  return __kts("\\u0001*" + (!__xo(p) && p.__target != null ? __pid(p.__target) + ":" + p.__index : __pid(p)), p);
+};
+var __uhe = __uhe || function(n) { throw new Error("runtime error: hash of unhashable type " + n); };
 var __ik = __ik || function(k, tag) {
   const t = typeof k;
   // A nil slice, map or func of a static type Go cannot hash panics too.
-  if (tag !== undefined && tag.charCodeAt(0) === 33) throw new Error("runtime error: hash of unhashable type " + tag.slice(1));
-  if (k === null || k === undefined) return "\\u0001nil";
-  if (tag !== undefined) {
+  if (tag?.[0] === "!") __uhe(tag.slice(1));
+  if (k == null) return "\\u0001nil";
+  if (tag) {
     if (tag === "*") return __pk(k);
-    if (t === "number" || t === "bigint") {
-      const s = "\\u0001" + tag + ":" + String(k);
-      if (!__kt.has(s)) __kt.set(s, k);
-      return s;
-    }
+    if (t === "number" || t === "bigint") return __kts("\\u0001" + tag + ":" + k, k);
   }
-  if (t === "number" || t === "boolean" || t === "bigint") return "\\u0001" + t + ":" + String(k);
+  if (t === "number" || t === "boolean" || t === "bigint") return "\\u0001" + t + ":" + k;
   if (t !== "object" && t !== "function") return k;
-  let kt;
-  // A cross-origin window throws on any property read, string coercion
-  // included: it keys by identity, as a pointer does.
-  try { kt = k.__t; } catch {
-    const s = "\\u0001*" + __pid(k);
-    if (!__kt.has(s)) __kt.set(s, k);
-    return s;
-  }
+  // A cross-origin window keys by identity, as a pointer does.
+  if (__xo(k)) return __pk(k);
+  const kt = k.__t;
   // A slice, map or func in an \`any\` carries its type tag: Go cannot hash it.
-  if (typeof kt === "string" && /^(\\[\\]|map\\[|func\\()/.test(kt))
-    throw new Error("runtime error: hash of unhashable type " + kt);
-  // A struct class or defined slice/map type that Go cannot hash is marked
-  // once at its declaration, so this is one lookup per insert.
+  if (/^(\\[\\]|map\\[|func\\()/.test(kt)) __uhe(kt);
   if (t === "object") {
+    // A struct class or defined slice/map type that Go cannot hash is marked
+    // once at its declaration, so this is one lookup per insert.
     const uh = k.constructor?.__uh ?? __uht.get(kt);
-    if (uh !== undefined) throw new Error("runtime error: hash of unhashable type " + uh);
-  }
-  if (t === "object" && typeof k.__gfUnbox === "function" && !k.constructor.name.endsWith("$Ptr")) {
-    const v = k.__gfUnbox(), vt = typeof v;
-    if (vt === "string" || vt === "number" || vt === "boolean" || vt === "bigint") {
-      const s = "\\u0001" + k.constructor.name + ":" + vt + ":" + String(v);
-      if (!__kt.has(s)) __kt.set(s, k);
-      return s;
+    if (uh !== undefined) __uhe(uh);
+    if (typeof k.__gfUnbox === "function" && !k.constructor.name.endsWith("$Ptr")) {
+      const v = k.__gfUnbox(), vt = typeof v;
+      if (vt === "string" || vt === "number" || vt === "boolean" || vt === "bigint")
+        return __kts("\\u0001" + k.constructor.name + ":" + vt + ":" + v, k);
     }
   }
+  // An array keys by its joined elements; one holding a cross-origin window
+  // cannot be joined and keys as a struct key does.
+  if (Array.isArray(k)) try { return "" + k; } catch { return __sk(k); }
   return k;
 };
 // A key typed by a type parameter whose factory is \`f\`: interface type
@@ -1035,7 +1048,7 @@ var __kd = __kd || function(s, copy) {
   if (typeof s !== "string" || s.charCodeAt(0) !== 1) return s;
   const k = __kt.get(s);
   if (s === "\\u0001nil") return null;
-  if (k !== undefined && s.charCodeAt(1) === 42) return k;
+  if (k !== undefined && s[1] === "*") return k;
   if (k === undefined) {
     if (s.startsWith("\\u0001number:")) return Number(s.slice(8));
     if (s.startsWith("\\u0001boolean:")) return s.slice(9) === "true";

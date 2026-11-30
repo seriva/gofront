@@ -1179,6 +1179,69 @@ test("an unhashable map key in an any still panics", () => {
 	);
 });
 
+test("a struct or array key holding a cross-origin window keys by identity", () => {
+	assertEqual(
+		crossOriginRun(
+			`type K struct{ W any }
+
+func main() {
+	var a any = window.opener
+	m := map[K]int{}
+	m[K{window.opener}] = 1
+	m[K{window.top}] = 2
+	m[K{a}] = 3
+	v, ok := m[K{a}]
+	println(v, ok, len(m))
+	n := 0
+	for k := range m {
+		if k.W == a {
+			n++
+		}
+	}
+	delete(m, K{a})
+	_, ok = m[K{a}]
+	println(n, ok, len(m))
+	m2 := map[any]int{}
+	m2[K{a}] = 1
+	m2[K{window.top}] = 2
+	println(m2[K{a}], m2[K{window.top}], len(m2))
+	m3 := map[[1]any]int{}
+	m3[[1]any{a}] = 1
+	m3[[1]any{window.opener}]++
+	m3[[1]any{window.top}] = 5
+	println(m3[[1]any{a}], len(m3))
+}`,
+			{ window: { opener: crossOrigin(), top: crossOrigin() } },
+		),
+		"3 true 2\n1 false 1\n1 2 2\n2 2",
+	);
+});
+
+test("struct and array keys without a window key by value", () => {
+	assertEqual(
+		crossOriginRun(`type K struct{ W any }
+
+func main() {
+	var a any = window.opener
+	m := map[K]int{}
+	m[K{1}] = 1
+	m[K{"x"}] = 2
+	m[K{nil}] = 3
+	m[K{K{1}}] = 4
+	m[K{a}] = 5
+	for i := 0; i < 8; i++ {
+		m[K{"\\x01*" + string(rune('0'+i))}] = 9
+	}
+	println(m[K{1}], m[K{"x"}], m[K{nil}], m[K{K{1}}], m[K{a}], len(m))
+	m3 := map[[2]any]int{}
+	m3[[2]any{1, "a"}] = 1
+	m3[[2]any{1, "a"}]++
+	println(m3[[2]any{1, "a"}], len(m3))
+}`),
+		"1 2 3 4 5 13\n2 1",
+	);
+});
+
 section("Stored variadic browser functions");
 
 // Runs `src` with `console.log` recording each call's arguments and receiver.
@@ -1471,6 +1534,68 @@ func main() {
 	assertEqual(seen.length, 4);
 	assert(seen[0] === seen[1], "a fresh wrapper at each use");
 	assert(seen[2] === seen[3], "a fresh wrapper per variable");
+});
+
+// Runs `src` against a host whose `addL` and `takeAny` record whether they got
+// `onEv` itself, and call what they got with `el` as `this`.
+const runHandOver = (src) => {
+	const r = compileDts(
+		`declare function onEv(...a: any[]): void;
+declare function addL(t: string, f: (...a: any[]) => void): void;
+declare function takeAny(x: any): void;
+interface Host { cb: (...a: any[]) => void }
+declare var host: Host;`,
+		body(`import "js:./types.d.ts"
+
+${src}`),
+	);
+	assertEqual((r.errors ?? []).map((e) => e.message).join(), "");
+	const el = {};
+	const seen = [];
+	const onEv = function (...a) {
+		seen.push(`this=${this === el}(${a.join(",")})`);
+	};
+	const hand = (f) => {
+		seen.push(`same=${f === onEv}`);
+		f.call(el, "ev");
+	};
+	const host = { cb: null };
+	runJs(r.js, {
+		onEv,
+		host,
+		addL: (_, f) => hand(f),
+		takeAny: hand,
+	});
+	seen.push(`cb=${host.cb === onEv}`);
+	return seen.join(" ");
+};
+
+test("a variadic browser function handed to a browser API is the function itself", () => {
+	assertEqual(
+		runHandOver(`func main() {
+	addL("click", onEv)
+	addL("click", (onEv))
+	fn := onEv
+	addL("click", fn)
+	takeAny(onEv)
+	host.cb = onEv
+}`),
+		"same=true this=true(ev) same=true this=true(ev) same=true this=true(ev) same=true this=true(ev) cb=true",
+	);
+});
+
+test("a stored variadic browser function handed to a browser API keeps the receiver it is called with", () => {
+	assertEqual(
+		runHandOver(`func main() {
+	var g func(...any) = onEv
+	addL("click", g)
+	fn := onEv
+	var h func(...any) = fn
+	takeAny(h)
+	g([]any{"a", "b"}...)
+}`),
+		"same=false this=true(ev) same=false this=true(ev) this=false(a,b) cb=false",
+	);
 });
 
 test("a direct call of a variadic browser function stays unwrapped", () => {
