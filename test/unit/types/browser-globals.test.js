@@ -1756,6 +1756,68 @@ func main() {
 	);
 });
 
+test("a variadic browser function a type argument is inferred from still spreads", () => {
+	assertEqual(
+		runHandOver(`type Box[T any] struct{ F T }
+
+func (b Box[T]) Get() T { return b.F }
+
+func apply[T any](x T, f func(T)) { f(x) }
+
+func apply2[T, U any](x T, u U, f func(T)) { f(x) }
+
+func first[T any](x ...T) T { return x[0] }
+
+func mk[T any](x T) Box[T] { return Box[T]{F: x} }
+
+func main() {
+	xs := []any{"a", "b"}
+	apply(onEv, func(g func(...any)) { g(xs...) })
+	apply2[func(...any)](onEv, 1, func(g func(...any)) { g(xs...) })
+	g := first(onEv, onEv)
+	g(xs...)
+	b := mk(onEv)
+	h := b.Get()
+	h(xs...)
+	k := Box[func(...any)]{F: onEv}.F
+	k(xs...)
+}`),
+		Array(5).fill("this=false(a,b)").concat("cb=false").join(" "),
+	);
+});
+
+test("a variadic browser function converted to a Go func type still spreads", () => {
+	assertEqual(
+		runHandOver(`type H func(...any)
+
+func (h H) Call(xs ...any) { h(xs...) }
+
+func main() {
+	xs := []any{"a", "b"}
+	h := (func(...any))(onEv)
+	h(xs...)
+	k := H(onEv)
+	k(xs...)
+	var g func(...any) = H(onEv)
+	g(xs...)
+	var p func(...any) = (H)((onEv))
+	p(xs...)
+	H(onEv).Call("a", "b")
+	a := any(H(onEv))
+	a.(H)(xs...)
+	addL("click", (func(...any))(onEv))
+	takeAny(any(onEv))
+	host.cb = H((onEv))
+}`),
+		[
+			...Array(6).fill("this=false(a,b)"),
+			"same=true this=true(ev)",
+			"same=true this=true(ev)",
+			"cb=true",
+		].join(" "),
+	);
+});
+
 test("a direct call of a variadic browser function stays unwrapped", () => {
 	const js = compiled(`func main() {
 	xs := []any{"a", "b"}
