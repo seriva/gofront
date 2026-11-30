@@ -15,6 +15,7 @@ const CHECK_STMT_DELEGATE = {
 	BranchStmt: "_checkBranchStmt",
 };
 
+import { commaOkOperand } from "./host-func.js";
 import { exprText, operandKind } from "./operand-text.js";
 import {
 	ANY,
@@ -180,7 +181,11 @@ export const statementCheckMethods = {
 	},
 
 	_checkRedeclAssign(target, source, stmt, i) {
-		if (!target || !source || !this._needsAssignCheck(target, source)) return;
+		if (!target || !source) return;
+		if (!this._needsAssignCheck(target, source)) {
+			this._markGoDest(target, this._assignOperand(stmt, i));
+			return;
+		}
 		this._skipIfaceMark = true;
 		this.assertAssignable(
 			target,
@@ -217,11 +222,10 @@ export const statementCheckMethods = {
 					stmt.rhs[i],
 					"variable declaration",
 				);
-			scope.defineLocal(
-				name,
-				this._inferredVarType(defaultType(rhsFlat[i]), name, scope) ?? ANY,
-				stmt.lhs[i],
-			);
+			const varType =
+				this._inferredVarType(defaultType(rhsFlat[i]), name, scope) ?? ANY;
+			this._markGoDest(varType, commaOkOperand(stmt.lhs, stmt.rhs, i));
+			scope.defineLocal(name, varType, stmt.lhs[i]);
 		}
 	},
 
@@ -512,7 +516,7 @@ export const statementCheckMethods = {
 					stmt.op === "=" && stmt.rhs.length === stmt.lhs.length,
 				);
 				this._skipIfaceMark = false;
-			}
+			} else this._markGoDest(lhsTypes[i], this._assignOperand(stmt, i));
 		}
 	},
 
@@ -611,6 +615,7 @@ export const statementCheckMethods = {
 				return;
 			}
 			if (this._reportReturnCount(stmt, types.length, expected.length)) return;
+			this._toJs = this._jsCallbackBody === true;
 			for (let i = 0; i < expected.length; i++) {
 				if (types[i])
 					this.assertAssignable(
@@ -622,6 +627,7 @@ export const statementCheckMethods = {
 						true,
 					);
 			}
+			this._toJs = false;
 		}
 	},
 
@@ -1002,6 +1008,8 @@ export const statementCheckMethods = {
 		const inner = new Scope(scope);
 		if (stmt.init) this.checkStmt(stmt.init, inner, returnType);
 		this.checkExpr(stmt.expr, inner);
+		// `switch v := x.(type)` stores x in the Go variable v.
+		if (stmt.assign) this._markGoDest(stmt.expr._type, stmt.expr);
 		const at = stmt._assignNode ?? stmt;
 		if (stmt.assign === "_") this.err("no new variable on left side of :=", at);
 		this._switchDepth++;
