@@ -421,7 +421,9 @@ export const HELPER_GEQ = `var __geq = __geq || function(z, a, b) {
 
 // Interface boxing: tag struct values (__v) vs struct pointers (__p) so type
 // switches can tell T from *T; tags are non-enumerable so __equal/JSON ignore them.
-export const HELPER_IFACE_BOX = `var __ifv = __ifv || function(x, ptrFields, fresh) {
+// The `host` variant, for a program that boxes `.d.ts` objects, keeps their
+// types in a side table (`__gfHostT`) and never writes to or reads from them.
+const ifaceBox = (host) => `var __ifv = __ifv || function(x, ptrFields, fresh) {
   if (x === null || typeof x !== "object") return x;
   const c = fresh === true ? x : typeof x.__clone === "function" ? x.__clone() : Object.assign(Object.create(Object.getPrototypeOf(x)), x);
   Object.defineProperty(c, "__v", { value: true, configurable: true });
@@ -440,7 +442,7 @@ export const HELPER_IFACE_BOX = `var __ifv = __ifv || function(x, ptrFields, fre
   }
   for (const k in c) {
     const v = c[k];
-    if (v !== null && typeof v === "object" && !Array.isArray(v) && !ArrayBuffer.isView(v)) {
+    if (v !== null && typeof v === "object" && !Array.isArray(v) && !ArrayBuffer.isView(v)${host ? " && !__gfHostT.has(v)" : ""}) {
       try {
         if (!v.__v && !v.__p && Object.isExtensible(v) && (!Array.isArray(ptrFields) || !ptrFields.includes(k))) {
           Object.defineProperty(v, "__v", { value: true, configurable: true });
@@ -579,9 +581,25 @@ var __ity = __ity || function(x, t, ptr, sl, fn) {
   // A func already tagged with another type keeps it: tag a fresh wrapper.
   if (typeof x === "function" && x.__t !== undefined && x.__t !== t) x = __tfn(x, undefined);
   if ((typeof x === "object" || typeof x === "function") && Object.isExtensible(x))
-    Object.defineProperty(x, "__t", { value: t, configurable: true, writable: true });
+    Object.defineProperty(x, "__t", { value: t, configurable: true, writable: true });${
+			host
+				? `
+  // A frozen object cannot carry the tag: it goes in the side table.
+  else if (Object(x) === x) __gfHostT.set(x, t);`
+				: ""
+		}
   return x;
-};
+};${
+	host
+		? `
+// A \`.d.ts\` object is the host's: its type goes in the side table, and none
+// of its properties is read (a cross-origin window throws on any read).
+var __ityh = __ityh || function(x, t) {
+  if (Object(x) === x) __gfHostT.set(x, t);
+  return x;
+};`
+		: ""
+}
 var __hasm = __hasm || function(v, ms, mu, sc) {
   if (v == null) return false;
   try {
@@ -645,7 +663,14 @@ var __dtn = __dtn || function(v) {
     case "number": return Number.isInteger(v) ? "int" : "float64";
     case "bigint": return "int64";
   }
-  if (v.__t !== undefined) return v.__t;
+${
+	host
+		? `  // A tagged \`.d.ts\` object is named without reading it.
+  const ht = __gfHostT.get(v);
+  if (ht) return ht;
+`
+		: ""
+}  if (v.__t !== undefined) return v.__t;
   if (Array.isArray(v)) return "[]interface {}";
   const c = v.constructor;
   if (c && c !== Object && typeof c.name === "string" && c.name !== "") {
@@ -667,6 +692,9 @@ var __tafail = __tafail || function(src, v, target, methods) {
   }
   return new Error("interface conversion: " + src + " is " + __dtn(v) + ", not " + target);
 };`;
+export const HELPER_IFACE_BOX = ifaceBox(false);
+export const HELPER_IFACE_BOX_HOST = `var __gfHostT = globalThis.__gfHostT ??= new WeakMap();
+${ifaceBox(true)}`;
 
 // Nil-interface method call guard (strict mode only): matches Go's panic
 // message instead of a JS TypeError.

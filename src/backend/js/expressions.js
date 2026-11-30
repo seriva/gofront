@@ -736,13 +736,11 @@ export const expressionGenMethods = {
 		if (isGenericComposite(expr._ifaceSrc) && !expr._gmapTagging) {
 			const tag = this._genericMapTag(expr._ifaceSrc);
 			if (tag) {
-				this.useHelper("ifaceBox");
 				expr._gmapTagging = true;
 				try {
-					const ptr = this._dynTagFlags(expr._ifaceSrc);
 					// An array is copied before it is tagged: a copy made after
 					// `__ity` (`.map`) would drop the tag.
-					return `__ity(${this.genValueExpr(expr)}, ${tag}${ptr})`;
+					return this._ityCall(this.genValueExpr(expr), tag, expr._ifaceSrc);
 				} finally {
 					expr._gmapTagging = false;
 				}
@@ -751,13 +749,15 @@ export const expressionGenMethods = {
 		{
 			const tag = this._ityTag(expr);
 			if (tag) {
-				this.useHelper("ifaceBox");
 				expr._ityTagging = true;
 				try {
-					const ptr = this._dynTagFlags(expr._ifaceSrc);
 					// An array is copied before it is tagged: the copy is the value
 					// the interface holds, and it must keep the tag.
-					return `__ity(${this.genValueExpr(expr)}, ${JSON.stringify(tag)}${ptr})`;
+					return this._ityCall(
+						this.genValueExpr(expr),
+						JSON.stringify(tag),
+						expr._ifaceSrc,
+					);
 				} finally {
 					expr._ityTagging = false;
 				}

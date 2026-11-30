@@ -279,6 +279,13 @@ export const INTRINSICS = new Map([
 	["testing_call", "func(any, any) any"],
 	// fmt: a stable number for a pointer, function or other reference.
 	["fmt_ptr_id", "func(any) uint64"],
+	// fmt (js only): the type tag and the printed form of a `.d.ts` host
+	// object (the bool: known to be one), slice or map held in an `any`; ""
+	// when there is none.
+	// fmt (js only): what a pointer points to, without a new type tag.
+	["fmt_deref", "func(any) any"],
+	["fmt_host_type", "func(any) string"],
+	["fmt_host_value", "func(any, bool) string"],
 	// math: IEEE-754 bit casts, and the host's `Math.*` (`%` for Mod).
 	["math_float64bits", "func(float64) uint64"],
 	["math_float64frombits", "func(uint64) float64"],
