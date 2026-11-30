@@ -166,12 +166,28 @@ const STMT_GEN_DELEGATE = {
 	TemplMount: "_genTemplMountStmt",
 };
 
+// True when `n` reads an identifier named in `names`.
+const readsAny = (n, names) => {
+	if (Array.isArray(n)) return n.some((c) => readsAny(c, names));
+	if (!n || typeof n !== "object") return false;
+	if (n.kind === "Ident" && names.has(n.name)) return true;
+	return someChild(n, (c) => readsAny(c, names));
+};
+
+// A `var` or `const` group of several specs, as one declaration per spec: a
+// spec's scope starts after it, so each one may shadow on its own.
+const splitDecl = (stmt) =>
+	(stmt.kind === "VarDecl" || stmt.kind === "ConstDecl") &&
+	stmt.decls.length > 1
+		? stmt.decls.map((d) => ({ ...stmt, decls: [d] }))
+		: [stmt];
+
 /** @type {ThisType<CodeGen>} */
 export const statementGenMethods = {
 	genBlock(block) {
 		let nested = 0;
 		const earlier = new Set();
-		for (const stmt of block.stmts) {
+		for (const stmt of block.stmts.flatMap(splitDecl)) {
 			if (this._definesShadowedRead(stmt)) {
 				this._genShadowingDefine(stmt);
 				nested++;
@@ -195,27 +211,30 @@ export const statementGenMethods = {
 	// in this block: JS `let` would put those uses in its temporal dead zone,
 	// so the rest of the block moves into a nested block.
 	_definesAfterOuterUse(stmt, earlier) {
-		if (stmt.kind !== "DefineStmt" || earlier.size === 0) return false;
-		return stmt.lhs.some(
-			(l) => !l._redecl && l.name !== "_" && earlier.has(l.name),
-		);
+		if (earlier.size === 0) return false;
+		return this._declaredNames(stmt).some((n) => earlier.has(n));
+	},
+
+	// The names a `:=`, `var` or `const` statement newly declares.
+	_declaredNames(stmt) {
+		if (stmt.kind === "DefineStmt")
+			return stmt.lhs
+				.filter((l) => !l._redecl && l.name !== "_")
+				.map((l) => l.name);
+		if (stmt.kind === "VarDecl" || stmt.kind === "ConstDecl")
+			return stmt.decls.flatMap((d) => d.names).filter((n) => n !== "_");
+		return [];
 	},
 
 	// `x := f(x)` declaring a new `x` that its own right-hand side reads (the
 	// outer `x`): JS `let` would put the read in its temporal dead zone.
 	_definesShadowedRead(stmt) {
-		if (stmt.kind !== "DefineStmt") return false;
-		const names = new Set(
-			stmt.lhs.filter((l) => !l._redecl && l.name !== "_").map((l) => l.name),
-		);
+		const names = new Set(this._declaredNames(stmt));
 		if (names.size === 0) return false;
-		const reads = (n) => {
-			if (Array.isArray(n)) return n.some(reads);
-			if (!n || typeof n !== "object") return false;
-			if (n.kind === "Ident" && names.has(n.name)) return true;
-			return someChild(n, reads);
-		};
-		return stmt.rhs.some(reads);
+		if (stmt.kind === "DefineStmt") return readsAny(stmt.rhs, names);
+		return stmt.decls.some(
+			(d) => !d._embedData && !d._commaOk && readsAny(d.value, names),
+		);
 	},
 
 	// Emits an `if`/`switch` init statement, then `body`; an init that reads the
@@ -234,6 +253,7 @@ export const statementGenMethods = {
 	// Evaluates the right-hand side in the enclosing scope, then opens a nested
 	// block (closed at the end of the enclosing block) that declares the names.
 	_genShadowingDefine(stmt) {
+		if (stmt.kind !== "DefineStmt") return this._genShadowingDecl(stmt);
 		if (this._isCommaOkMapExpr(stmt, stmt.rhs[0])) {
 			const node = stmt.rhs[0];
 			this._tmpCounter = (this._tmpCounter ?? 0) + 1;
@@ -258,6 +278,25 @@ export const statementGenMethods = {
 			stmt,
 			rhs.length === 1 ? [tmp] : rhs.map((_, i) => `${tmp}[${i}]`),
 		);
+	},
+
+	// `var y = y + 1` / `const y = y * 2`: the same, for a one-spec declaration.
+	_genShadowingDecl(stmt) {
+		const spec = stmt.decls[0];
+		const isVar = stmt.kind === "VarDecl";
+		const { vals, paired } = isVar
+			? this._varSpecValues(spec)
+			: { vals: spec.value.map((v) => this.genExpr(v)), paired: true };
+		this._tmpCounter = (this._tmpCounter ?? 0) + 1;
+		const tmp = `__t${this._tmpCounter}`;
+		this.line(
+			`const ${tmp} = ${vals.length === 1 ? vals[0] : `[${vals.join(", ")}]`};`,
+		);
+		this.line("{");
+		this.indent++;
+		const refs = vals.length === 1 ? [tmp] : vals.map((_, i) => `${tmp}[${i}]`);
+		if (isVar) this._emitVarBindings(spec.names, refs, paired);
+		else this._emitConstBindings(spec.names, refs);
 	},
 
 	// `m[k]` of a non-strict comma-ok: a missing key reads as the scalar zero
