@@ -311,77 +311,16 @@ export class BuiltinsEmitter {
 			this.pushInstruction("end");
 			if (capBound?.unproven) unallocatable(capTmp, "cap");
 
-			if (
-				isStructType(elemGoType, this.mod.checker, this.mod) ||
-				isComplex(elemGoType) ||
-				(elemGoType?.kind !== "pointer" &&
-					isArrayType(elemGoType, this.mod.checker))
-			) {
-				const arrTmp = this.acquireTemp({
-					kind: "ref",
-					nullable: true,
-					typeIndex: arrInfo.typeIndex,
-				});
-				this.pushInstruction({ op: "local.get", index: capTmp });
-				this.pushInstruction({
-					op: "array.new_default",
-					typeIndex: arrInfo.typeIndex,
-				});
-				this.pushInstruction({ op: "local.set", index: arrTmp });
-
-				const iTmp = this.acquireTemp("i32");
-				this.pushInstruction({ op: "i32.const", value: 0 });
-				this.pushInstruction({ op: "local.set", index: iTmp });
-
-				this.pushInstruction({ op: "block", blockType: "void" });
-				this.pushInstruction({ op: "loop", blockType: "void" });
-				this.pushInstruction({ op: "local.get", index: iTmp });
-				this.pushInstruction({ op: "local.get", index: capTmp });
-				this.pushInstruction("i32.ge_s");
-				this.pushInstruction({ op: "br_if", depth: 1 });
-
-				this.pushInstruction({ op: "local.get", index: arrTmp });
-				this.pushInstruction({ op: "local.get", index: iTmp });
-				this.emitZeroValue(elemGoType, arrInfo.elemWType);
-				this.pushInstruction({
-					op: "array.set",
-					typeIndex: arrInfo.typeIndex,
-				});
-
-				this.pushInstruction({ op: "local.get", index: iTmp });
-				this.pushInstruction({ op: "i32.const", value: 1 });
-				this.pushInstruction("i32.add");
-				this.pushInstruction({ op: "local.set", index: iTmp });
-				this.pushInstruction({ op: "br", depth: 0 });
-				this.pushInstruction("end");
-				this.pushInstruction("end");
-				this.releaseTemp(iTmp, "i32");
-
-				this.pushInstruction({ op: "local.get", index: arrTmp });
-				this.pushInstruction({ op: "i32.const", value: 0 });
-				this.pushInstruction({ op: "local.get", index: lenTmp });
-				this.pushInstruction({ op: "local.get", index: capTmp });
-				this.pushInstruction({
-					op: "struct.new",
-					typeIndex: sliceInfo.typeIndex,
-				});
-				this.releaseTemp(arrTmp, {
-					kind: "ref",
-					nullable: true,
-					typeIndex: arrInfo.typeIndex,
-				});
-			} else {
-				this._emitNewArray(elemGoType, arrInfo, () =>
-					this.pushInstruction({ op: "local.get", index: capTmp }),
-				);
-				this.pushInstruction({ op: "i32.const", value: 0 });
-				this.pushInstruction({ op: "local.get", index: lenTmp });
-				this.pushInstruction({ op: "local.get", index: capTmp });
-				this.pushInstruction({
-					op: "struct.new",
-					typeIndex: sliceInfo.typeIndex,
-				});
-			}
+			this._emitNewArray(elemGoType, arrInfo, () =>
+				this.pushInstruction({ op: "local.get", index: capTmp }),
+			);
+			this.pushInstruction({ op: "i32.const", value: 0 });
+			this.pushInstruction({ op: "local.get", index: lenTmp });
+			this.pushInstruction({ op: "local.get", index: capTmp });
+			this.pushInstruction({
+				op: "struct.new",
+				typeIndex: sliceInfo.typeIndex,
+			});
 
 			this.releaseTemp(capTmp, "i32");
 			this.releaseTemp(lenTmp, "i32");

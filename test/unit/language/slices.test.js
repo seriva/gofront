@@ -101,6 +101,108 @@ test("controls: struct, literal, string elements still work", async () => {
 	);
 });
 
+test("append growth zero-fills array elements", async () => {
+	await assertAllTargetsOutput(
+		prog(
+			`	s := make([][2]int, 3)
+	s = append(s, [2]int{})
+	s2 := s[:cap(s)]
+	fmt.Println(s2[len(s2)-1][1])`,
+		),
+		"0\n",
+	);
+});
+
+test("append growth zero-fills string array elements", async () => {
+	await assertAllTargetsOutput(
+		prog(
+			`	s := make([][1]string, 3)
+	s = append(s, [1]string{})
+	s2 := s[:cap(s)]
+	fmt.Println(s2[len(s2)-1][0] == \"\")`,
+		),
+		"true\n",
+	);
+});
+
+test("append growth zero-fills nested array and slice elements", async () => {
+	await assertAllTargetsOutput(
+		prog(
+			`	s := make([][1][]int, 3)
+	s = append(s, [1][]int{})
+	s2 := s[:cap(s)]
+	fmt.Println(len(s2[len(s2)-1][0]))
+	s3 := make([][2][2]int, 3)
+	s3 = append(s3, [2][2]int{})
+	s4 := s3[:cap(s3)]
+	fmt.Println(s4[len(s4)-1][1][1])`,
+		),
+		"0\n0\n",
+	);
+});
+
+test("append growth zero-fills struct, complex and named array elements", async () => {
+	await assertAllTargetsOutput(
+		prog(
+			`	s := make([]P, 3)
+	s = append(s, P{})
+	s2 := s[:cap(s)]
+	fmt.Println(s2[len(s2)-1].X, s2[len(s2)-1].A[1])
+	c := make([]complex128, 3)
+	c = append(c, 0)
+	c2 := c[:cap(c)]
+	fmt.Println(c2[len(c2)-1], real(c2[len(c2)-1]))
+	n := make([]N, 3)
+	n = append(n, N{})
+	n2 := n[:cap(n)]
+	fmt.Println(n2[len(n2)-1][1])`,
+			`type P struct{ X int; A [2]int }
+type N [2]int
+`,
+		),
+		"0 0\n(0+0i) 0\n0\n",
+	);
+});
+
+test("append growth gives each spare element its own value", async () => {
+	await assertAllTargetsOutput(
+		prog(
+			`	s := make([][2]int, 3)
+	s = append(s, [2]int{})
+	t := s[:cap(s)]
+	t[len(t)-1][0] = 7
+	fmt.Println(t[len(t)-2][0], t[len(t)-1][0])
+	u := make([]P, 3)
+	u = append(u, P{})
+	v := u[:cap(u)]
+	v[len(v)-1].A[0] = 5
+	fmt.Println(v[len(v)-2].A[0], v[len(v)-1].A[0])`,
+			`type P struct{ A [2]int }
+`,
+		),
+		"0 7\n0 5\n",
+	);
+});
+
+test("package-level arrays of arrays, structs and complex read as zero", async () => {
+	await assertAllTargetsOutput(
+		prog(
+			`	fmt.Println(a[1][1][0], b[1][1], c[1].A[1], d[1][1].A[1], len(e[1][1][0]), f[69][1], g[2][1])`,
+			`type N [2]int
+type P struct{ A [2]int }
+var a [2][2]N
+var b [2]N
+var c [2]P
+var d [2][2]P
+var e [2][2][1][]string
+var f [70][2]int
+var g [3][2]complex64
+`,
+		),
+		"0 0 0 0 0 0 (0+0i)\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
