@@ -161,7 +161,7 @@ The standard library is compiled from Go source, so the first import of a packag
 package and the parts of it your code reaches. Functions, types and methods that nothing in
 your program uses, in your own packages as well as in the standard library, are left out of
 the JavaScript bundle. A program that only uses `println` produces a bundle of a few dozen
-bytes; importing `fmt` makes it roughly 115 kB, because `fmt` pulls in `strconv`,
+bytes; importing `fmt` makes it roughly 120 kB, because `fmt` pulls in `strconv`,
 `unicode/utf8` and the runtime helpers they need. These are the sizes of `app.js` from
 `gofront build --release` for small programs:
 
@@ -169,11 +169,11 @@ bytes; importing `fmt` makes it roughly 115 kB, because `fmt` pulls in `strconv`
 |---|---|
 | nothing (`println` only) | 46 B |
 | `strings` (`ToUpper`, `Split`) | 16 kB |
-| `encoding/json` (`Marshal` of a struct) | 31 kB |
-| `strconv` (`Itoa`, `FormatFloat`) | 71 kB |
-| `fmt` (`Println`) | 117 kB |
-| `fmt` (`Sprintf`) | 120 kB |
-| `encoding/json` (`Unmarshal` into a struct) | 154 kB |
+| `encoding/json` (`Marshal` of a struct) | 32 kB |
+| `strconv` (`Itoa`, `FormatFloat`) | 72 kB |
+| `fmt` (`Println`) | 118 kB |
+| `fmt` (`Sprintf`) | 122 kB |
+| `encoding/json` (`Unmarshal` into a struct) | 155 kB |
 | `encoding/json` (`Unmarshal` with an `any` field) | 167 kB |
 
 Pages are usually served compressed, which shrinks these files to roughly a fifth of the
@@ -405,7 +405,7 @@ func greet(name string) {
 }
 
 greet(42)
-// → Type error in src/main.go at line 5:7: cannot use int as string
+// → Type error in src/main.go at line 5:7: cannot use 42 (untyped int constant) as string value in argument to greet
 //     5 | greet(42)
 //           ^
 ```
