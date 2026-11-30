@@ -180,6 +180,16 @@ function _zeroArrayConst(goType, mod, depth = 0) {
 		if (!one) return null;
 	} else if (isComplex(resolvedType(elem, checker))) {
 		one = _zeroComplexConst(isComplex64(resolvedType(elem, checker)), mod);
+	} else if (
+		elem?.kind !== "pointer" &&
+		elem?.kind !== "StarExpr" &&
+		typeof elemW === "object" &&
+		typeof elemW.typeIndex === "number" &&
+		mod.getSliceTypeByIndex(elemW.typeIndex)
+	) {
+		// A zero slice is the shared empty-slice struct, never a null ref.
+		const sliceInfo = mod.getSliceTypeByIndex(elemW.typeIndex);
+		one = [{ op: "global.get", index: sliceInfo.emptyGlobalIndex }];
 	}
 	if (!one)
 		return [

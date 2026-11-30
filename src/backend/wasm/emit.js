@@ -1694,12 +1694,7 @@ export class FunctionEmitter {
 				const elemType = this._getArrayElemType(goType);
 				const arrInfo = this.mod.getArrayType(elemType);
 				const size = this._getArraySize(goType);
-				if (
-					isStructType(elemType, this.mod.checker, this.mod) ||
-					isComplex(resolvedType(elemType, this.mod.checker)) ||
-					(elemType?.kind !== "pointer" &&
-						isArrayType(elemType, this.mod.checker))
-				) {
+				if (this._isValueElem(elemType)) {
 					for (let i = 0; i < size; i++) {
 						this.emitZeroValue(elemType, arrInfo.elemWType);
 					}
@@ -1766,11 +1761,81 @@ export class FunctionEmitter {
 			this.pushInstruction({ op: "array.new", typeIndex: arrInfo.typeIndex });
 			return;
 		}
+		const sliceElem =
+			elemType?.kind !== "pointer" && isSliceType(elemType, this.mod.checker)
+				? this.mod.getSliceType(this._getSliceElemType(elemType))
+				: null;
+		if (sliceElem) {
+			// A zero slice is the shared empty-slice struct, never a null ref.
+			this.pushInstruction({
+				op: "global.get",
+				index: sliceElem.emptyGlobalIndex,
+			});
+			emitLen();
+			this.pushInstruction({ op: "array.new", typeIndex: arrInfo.typeIndex });
+			return;
+		}
+		if (this._isValueElem(elemType)) {
+			// Structs, complex numbers and arrays are values: every element is its
+			// own zero value, never a null ref or one shared object.
+			const lenTmp = this.acquireTemp("i32");
+			const arrTmp = this.acquireTemp({
+				kind: "ref",
+				nullable: true,
+				typeIndex: arrInfo.typeIndex,
+			});
+			const iTmp = this.acquireTemp("i32");
+			emitLen();
+			this.pushInstruction({ op: "local.tee", index: lenTmp });
+			this.pushInstruction({
+				op: "array.new_default",
+				typeIndex: arrInfo.typeIndex,
+			});
+			this.pushInstruction({ op: "local.set", index: arrTmp });
+			this.pushInstruction({ op: "i32.const", value: 0 });
+			this.pushInstruction({ op: "local.set", index: iTmp });
+			this.pushInstruction({ op: "block", blockType: "void" });
+			this.pushInstruction({ op: "loop", blockType: "void" });
+			this.pushInstruction({ op: "local.get", index: iTmp });
+			this.pushInstruction({ op: "local.get", index: lenTmp });
+			this.pushInstruction("i32.ge_s");
+			this.pushInstruction({ op: "br_if", depth: 1 });
+			this.pushInstruction({ op: "local.get", index: arrTmp });
+			this.pushInstruction({ op: "local.get", index: iTmp });
+			this.emitZeroValue(elemType, arrInfo.elemWType);
+			this.pushInstruction({ op: "array.set", typeIndex: arrInfo.typeIndex });
+			this.pushInstruction({ op: "local.get", index: iTmp });
+			this.pushInstruction({ op: "i32.const", value: 1 });
+			this.pushInstruction("i32.add");
+			this.pushInstruction({ op: "local.set", index: iTmp });
+			this.pushInstruction({ op: "br", depth: 0 });
+			this.pushInstruction("end");
+			this.pushInstruction("end");
+			this.pushInstruction({ op: "local.get", index: arrTmp });
+			this.releaseTemp(iTmp, "i32");
+			this.releaseTemp(arrTmp, {
+				kind: "ref",
+				nullable: true,
+				typeIndex: arrInfo.typeIndex,
+			});
+			this.releaseTemp(lenTmp, "i32");
+			return;
+		}
 		emitLen();
 		this.pushInstruction({
 			op: "array.new_default",
 			typeIndex: arrInfo.typeIndex,
 		});
+	}
+
+	// Elements that are values held by reference: structs, complex numbers and
+	// arrays (not pointers to them).
+	_isValueElem(elemType) {
+		return (
+			isStructType(elemType, this.mod.checker, this.mod) ||
+			isComplex(resolvedType(elemType, this.mod.checker)) ||
+			(elemType?.kind !== "pointer" && isArrayType(elemType, this.mod.checker))
+		);
 	}
 
 	// Temps are keyed by a canonical string so ref-typed temps (fresh object
