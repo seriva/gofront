@@ -1,7 +1,7 @@
 # Pre-Release Correctness Fixes — Design Plan
 
 **Version:** v2.0.0  
-**Status:** Draft  
+**Status:** Completed (2026-11-30)  
 **Base branch:** main  
 **Related:** Scheduled from `plans/follow-ups.md` on 2026-11-26 and expanded 2026-11-27 (pre-v2.0.0 release blockers from `typed-web-fixes` PR #325, `wasm-codegen-fixes` PR #331, `multi-package-fixes` PRs #333–#336, `js-codegen-and-value-semantics` PRs #338/#341/#342, and `generics-and-aliases` PR #345). Shares `src/backend/js/{expressions,index,statements}.js` and `src/typechecker/{expressions,index,resolve}.js` with `js-codegen-and-value-semantics`; run after `js-codegen-and-value-semantics` lands on `main`. Independent of `web-and-ui-fixes` (only `src/backend/js/{expressions,runtime}.js` overlap).  
 **Release note:** Arrays and `make` slices of slices (`var a [1][]int`, `make([][]int, 1)`) now zero-initialize their elements on WebAssembly instead of crashing with a null-pointer dereference, JavaScript slice-to-array conversions (`[N]T(s)`, `(*[N]T)(s)`) now check length, handle nil slices, and deep-copy aggregate elements, and JavaScript now handles keyed literals of named slices (`Vec{2: "ok"}`), zero values of aliases to generic structs (`type IntPair = Pair[int]`), taking the address of or calling pointer methods on another local package's scalar variable (`&a.X`, `lib.GlobalNum.Inc()`), taking the address of named return variables or map/iterator `range` variables, and block-shadowing outer variables with `var` or `const` without throwing a `ReferenceError`. **Breaking:** Instantiating a generic type with a type argument that does not satisfy its constraint (`Box[int]{}`), declaring a generic type inside a function, assigning distinct same-named types across a dot import, non-integer constant keys in array or slice literals (`[2]int{"x": 1}`), and taking `&a.X` or calling pointer-receiver methods on another package's scalar variable in `wasm`/`both` packages are now compile errors.
@@ -244,62 +244,62 @@ Root: `genBlock` (`src/backend/js/statements.js:162-183`) calls `_definesShadowe
 
 ### Phase 1: Breaking-if-Deferred Checker Soundness (roots `generic-struct-constraint-skipped`, `local-generic-type-accepted`, `dot-import-type-identity`, `array-lit-nonint-const-key`)
 *Scheduled from review follow-ups (2026-11-26).*
-- [ ] Task 1.1: Enforce type-parameter arity and constraints on generic type instantiations (P1.1–P1.2)
+- [x] Task 1.1: Enforce type-parameter arity and constraints on generic type instantiations (P1.1–P1.2)
   - Files: `src/typechecker/resolve.js` (`_resolveGenericTypeNode`, `instantiateGenericType`, `_instantiateGenericAlias`, `_checkGenericTypeArgs`), `src/typechecker/index.js` (`_flushConstraintUses` if needed for deferred generic type-arg checks)
   - Test: `test/unit/types/generics.test.js`: `assertErrorContains(errors, "does not satisfy constraint")` for `Box[int]{V: 1}`, `var b Box[int]`, `List[[]int]` (`comparable`), and foreign `util.I` with unexported method; positive controls: `Box[Good]{}` declared before `func (Good) Foo()`, recursive `type Node[T comparable] struct{ Next *Node[T] }`, and generic alias `Good[int]`
   - Done when: every generic type instantiation (struct, slice, map, alias, composite literal, `var`, parameter) enforces arity and constraints in the same shared helper without breaking forward-declared methods or recursive generic types
-- [ ] Task 1.2: Reject generic type declarations inside functions and blocks (P2.1–P2.3)
+- [x] Task 1.2: Reject generic type declarations inside functions and blocks (P2.1–P2.3)
   - Files: `src/typechecker/index.js` (`collectType`)
   - Test: `test/unit/types/generics.test.js`: `assertErrorContains` on `js` and `wasm` for function-local `type L[T any] struct{ k T }`, `type L[T any] []T`, and `type L[T any] = []T` (no WASM invalid-module ICE); controls: package-level generic type and non-generic local type still pass
   - Done when: any `TypeDecl` with `typeParams` inside a non-global scope reports a clear compile error on all targets
-- [ ] Task 1.3: Preserve distinct package type identity under dot-imports (P3.1–P3.2)
+- [x] Task 1.3: Preserve distinct package type identity under dot-imports (P3.1–P3.2)
   - Files: `src/typechecker/index.js` (`_bindImportedType`), `src/typechecker/resolve.js` (`resolveType`)
   - Test: `test/unit/compiler/packages.test.js`: P3.1 (`var y Box = a.One()`) and P3.2 (`Take(a.One())`) with `import "./a"` + `import . "./b"` report `cannot use` on `js`, `both`, and `wasm` (no WASM ICE); non-dot control and existing dot-import colliding-type tests stay green
   - Done when: a dot-imported collision-renamed type never overwrites another package's bare type table entry or aliases it in `resolveType`
-- [ ] Task 1.4: Reject non-integer constant keys in array and slice literals (P4.1–P4.2)
+- [x] Task 1.4: Reject non-integer constant keys in array and slice literals (P4.1–P4.2)
   - Files: `src/typechecker/expressions.js` (`_checkArrayLitKeys`)
   - Test: `test/unit/types/checks.test.js`: `assertErrorContains(errors, "must be integer constant")` for `[2]int{"x": 1}`, `[]int{"x": 1}`, `[2]int{1.5: 1}`, and `[2]int{true: 1}`; controls: `[4]int{len(arr): 1}`, `[3]int{'a' - 'a': 1}`, and non-constant `n` error still pass
   - Done when: `_checkArrayLitKeys` only exempts unevaluated constants whose checked type is an integer or untyped integer/rune
 
 ### Phase 2: WebAssembly Zero-Initialized Slice Elements (root `wasm-array-slice-elem-zero`)
-- [ ] Task 2.1: Initialize slice-typed array and `make` slice elements to the empty-slice global in WASM (W1.1–W1.2, W1.4–W1.5)
+- [x] Task 2.1: Initialize slice-typed array and `make` slice elements to the empty-slice global in WASM (W1.1–W1.2, W1.4–W1.5)
   - Files: `src/backend/wasm/emit.js` (`_emitNewArray`), `src/backend/wasm/emit-builtins.js` (`emitMakeSlice`)
   - Test: `test/unit/language/slices.test.js`: W1.1 (`var a [1][]int; len(a[0])`, `[0]int(a[0])`), W1.2 (`make([][]int, 1)` + `append`), W1.4 (`var a [2][2][]int`), W1.5 (`type Ints []int; make([]Ints, 1)` + `append`) with `assertAllTargetsOutput`
   - Done when: `_emitNewArray` fills slice-typed element arrays via `global.get emptyGlobalIndex` + `array.new` and `emitMakeSlice` routes slice elements through it, eliminating null-pointer dereferences across all local/nested/named cases
-- [ ] Task 2.2: Initialize package-level global arrays of slices in WASM (W1.3)
+- [x] Task 2.2: Initialize package-level global arrays of slices in WASM (W1.3)
   - Files: `src/backend/wasm/globals.js` (`_zeroArrayConst`)
   - Test: `test/unit/language/slices.test.js`: W1.3 (`var a [2][]int` and `var big [70][]int` and `var nested [2][2][]int` at package level) with `assertAllTargetsOutput`, plus existing string/struct global array controls
   - Done when: package-level arrays (including large and nested arrays) whose elements are slices initialize every slot to the empty-slice global and validate/run on `wasm`
 
 ### Phase 3: JS Runtime Conversions, Cross-Package Scalar Pointers & Zero Values (roots `js-slice-to-array-conv`, `cross-pkg-scalar-addr`, `js-named-slice-keyed-lit`, `js-alias-generic-zero`)
-- [ ] Task 3.1: Fix JS `[N]T(s)`, named `A2(s)`, and `(*[N]T)(s)` slice-to-array conversions (R1.1–R1.5)
+- [x] Task 3.1: Fix JS `[N]T(s)`, named `A2(s)`, and `(*[N]T)(s)` slice-to-array conversions (R1.1–R1.5)
   - Files: `src/backend/js/runtime.js` (`HELPER_S2A` / `__s2a`), `src/backend/js/index.js` (register helper), `src/backend/js/expressions.js` (`_genArrayTypeConversion`, `_resolvedConversionTargetNode`, `_genTypeConversion`)
   - Test: `test/unit/language/arrays.test.js`: R1.1 (`[2]S(s)`, `[2][2]int(s)` deep copy), R1.2 (`[2]int([]int{1})`, named `A2([]int{1})` panic message), R1.3 (`[0]int(nilSlice)`) with `assertAllTargetsOutput`; R1.4–R1.5 (`(*[2]int)(s)`, `(*[2]int32)(s)`, `(*[2]int)(s3)` where `len(s3) == 3`, `(*[0]int)(nilSlice) == nil`, `(*[2]int)([]int{1})` panic) on `js`
   - Done when: JS slice-to-array value conversions check length, handle nil, and deep-copy aggregate elements matching Go/WASM, and `(*[N]T)(s)` aliases the slice backing array on `js` with length/nil checks
-- [ ] Task 3.2: Fix cross-package scalar address-of (`&a.X`, dot-imported `&X`, `lib.GlobalNum.Inc()`, `GlobalNum.Inc()`) on JS and reject on WASM/both (R2.1–R2.4)
+- [x] Task 3.2: Fix cross-package scalar address-of (`&a.X`, dot-imported `&X`, `lib.GlobalNum.Inc()`, `GlobalNum.Inc()`) on JS and reject on WASM/both (R2.1–R2.4)
   - Files: `src/typechecker/expressions.js` (`_isScalarInteriorOperand`), `src/backend/js/expressions.js` (`_genUnaryExpr`), `docs/hybrid-wasm.md`
   - Test: `test/unit/compiler/packages.test.js`: R2.1 (`p := &a.X; *p = 7; a.X++` plus `&a.X == &a.X`, `&a.X == &b.X`, collision-renamed `b.X`), R2.2 (`import . "./a"; p := &X; *p = 7; X++`), R2.3 (`lib.GlobalNum.Inc()`), and R2.4 (dot-imported `GlobalNum.Inc()`) pass on `js`, and report the scalar-interior compile error on `both` and `wasm`; `&a.St.V` and `&a.Arr[1]` controls stay green
   - Done when: `&a.X`, dot-imported `&X`, and pointer-receiver method calls on imported scalar package vars mutate live package variables with stable pointer equality on `js`, report the scalar-interior compile error on `both`/`wasm`, and `docs/hybrid-wasm.md` notes imported package scalar variables
-- [ ] Task 3.3: Emit named-slice keyed literals as arrays/TypedArrays in JS (R3.1–R3.2)
+- [x] Task 3.3: Emit named-slice keyed literals as arrays/TypedArrays in JS (R3.1–R3.2)
   - Files: `src/backend/js/expressions.js` (`_genFallbackCompositeLit`)
   - Test: `test/unit/language/slices.test.js`: R3.1 (`type Vec []string; Vec{2: "ok"}`) and R3.2 (`type Bytes []byte; Bytes{2: 65}`, out-of-order `type Ints []int; Ints{3: 9, 1: 4}`) with `assertAllTargetsOutput`
   - Done when: `_genFallbackCompositeLit` uses `_litIndexedShape(expr)` for named slices as well as named arrays and matches Go/WASM on `js` and `both`
-- [ ] Task 3.4: Construct zero values for aliases of instantiated generic structs in JS (R4.1)
+- [x] Task 3.4: Construct zero values for aliases of instantiated generic structs in JS (R4.1)
   - Files: `src/backend/js/expressions.js` (`_zeroForNamedType`)
   - Test: `test/unit/types/generics.test.js`: R4.1 (`type IntPair = Pair[int]`, `type PP = Pair[Pair[int]]`, `var p IntPair`, `var q PP`) plus existing `new(IntPair)` / struct field / `make([]IntPair, 1)` controls with `assertAllTargetsOutput`
   - Done when: `_zeroForNamedType` delegates instantiated generic types (`named.typeArgs?.length > 0`) to `_genericStructNew` and all R4 cases match Go on `js`, `both`, and `wasm`
 
 ### Phase 4: JS Variable Boxing & Block-Shadowing TDZ (roots `js-addr-taken-named-return-and-range`, `js-block-shadow-var-const-tdz`)
 *Scheduled from review follow-ups (2026-11-27).*
-- [ ] Task 4.1: Box address-taken scalar named return variables in JS (B1.1–B1.3)
+- [x] Task 4.1: Box address-taken scalar named return variables in JS (B1.1–B1.3)
   - Files: `src/backend/js/index.js` (`_withNamedReturns`, `_genBody`), `src/backend/js/statements.js` (`genReturn`)
   - Test: `test/unit/language/pointers.test.js`: B1.1 (`func g() (v int) { p := &v; v = 42; ... return }`), B1.2 (`func g() (n Num) { n.Inc(); return }`), and B1.3 (`defer func() { *p += 10 }(); return 5`) with `assertAllTargetsOutput`
   - Done when: address-taken scalar named return variables are initialized as `{ value: zero }`, read/written via `.value` on naked and explicit returns (including `defer`), and match Go on `js`, `both`, and `wasm`
-- [ ] Task 4.2: Box address-taken short-declared map and iterator `range` variables in JS (B1.4–B1.6)
+- [x] Task 4.2: Box address-taken short-declared map and iterator `range` variables in JS (B1.4–B1.6)
   - Files: `src/backend/js/statements.js` (`_genIterFor`, `_genRangeOverFunc`)
   - Test: `test/unit/language/range-iter.test.js`: B1.4 (`for _, v := range map` with `&v`), B1.5 (`for k := range map` with `&k`), B1.6 (`for v := range seq` with `&v`, verifying distinct per-iteration pointers), plus slice/int/string controls (B1.7–B1.9) with `assertAllTargetsOutput`
   - Done when: every short-declared map key/value and range-over-func iteration variable in `_boxedVars` gets a fresh `{ value: ... }` box per iteration and matches Go on all targets
-- [ ] Task 4.3: Handle `var` and `const` shadowing without TDZ in JS `genBlock` and range bodies (B2.1–B2.6)
+- [x] Task 4.3: Handle `var` and `const` shadowing without TDZ in JS `genBlock` and range bodies (B2.1–B2.6)
   - Files: `src/backend/js/statements.js` (`_declaredNames`, `_definesAfterOuterUse`, `_definesShadowedRead`, `_genShadowingDefine`, `_bodyRedeclares`)
   - Test: `test/unit/language/declarations.test.js`: B2.1 (`{ var y = y + 1 }`) and B2.6 (`{ var a, y = 1, y + 2 }`) on `js`/`both`, and B2.2 (`{ fmt.Print(y); const y = 99 }`), B2.3 (`switch` clause `const y = 99`), B2.4 (`for i := range 3 { _ = i; var i = 10 }`), and B2.5 (`for _, v := range []int{1, 2} { _ = v; var v = 10 }`) with `assertAllTargetsOutput`
   - Done when: `VarDecl` and `ConstDecl` shadowing outer variables or loop variables in blocks, switch clauses, and range bodies never throw `ReferenceError: Cannot access ... before initialization` on `js`/`both`

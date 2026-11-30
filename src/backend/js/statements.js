@@ -5,6 +5,7 @@ import {
 	isIntRangeType,
 	isMapRangeType,
 	isRangeFor,
+	isReferenceType,
 	isSimpleIntRange,
 	isStringRangeType,
 	lhsOperandBinds,
@@ -166,12 +167,28 @@ const STMT_GEN_DELEGATE = {
 	TemplMount: "_genTemplMountStmt",
 };
 
+// True when `n` reads an identifier named in `names`.
+const readsAny = (n, names) => {
+	if (Array.isArray(n)) return n.some((c) => readsAny(c, names));
+	if (!n || typeof n !== "object") return false;
+	if (n.kind === "Ident" && names.has(n.name)) return true;
+	return someChild(n, (c) => readsAny(c, names));
+};
+
+// A `var` or `const` group of several specs, as one declaration per spec: a
+// spec's scope starts after it, so each one may shadow on its own.
+const splitDecl = (stmt) =>
+	(stmt.kind === "VarDecl" || stmt.kind === "ConstDecl") &&
+	stmt.decls.length > 1
+		? stmt.decls.map((d) => ({ ...stmt, decls: [d] }))
+		: [stmt];
+
 /** @type {ThisType<CodeGen>} */
 export const statementGenMethods = {
 	genBlock(block) {
 		let nested = 0;
 		const earlier = new Set();
-		for (const stmt of block.stmts) {
+		for (const stmt of block.stmts.flatMap(splitDecl)) {
 			if (this._definesShadowedRead(stmt)) {
 				this._genShadowingDefine(stmt);
 				nested++;
@@ -195,27 +212,30 @@ export const statementGenMethods = {
 	// in this block: JS `let` would put those uses in its temporal dead zone,
 	// so the rest of the block moves into a nested block.
 	_definesAfterOuterUse(stmt, earlier) {
-		if (stmt.kind !== "DefineStmt" || earlier.size === 0) return false;
-		return stmt.lhs.some(
-			(l) => !l._redecl && l.name !== "_" && earlier.has(l.name),
-		);
+		if (earlier.size === 0) return false;
+		return this._declaredNames(stmt).some((n) => earlier.has(n));
+	},
+
+	// The names a `:=`, `var` or `const` statement newly declares.
+	_declaredNames(stmt) {
+		if (stmt.kind === "DefineStmt")
+			return stmt.lhs
+				.filter((l) => !l._redecl && l.name !== "_")
+				.map((l) => l.name);
+		if (stmt.kind === "VarDecl" || stmt.kind === "ConstDecl")
+			return stmt.decls.flatMap((d) => d.names).filter((n) => n !== "_");
+		return [];
 	},
 
 	// `x := f(x)` declaring a new `x` that its own right-hand side reads (the
 	// outer `x`): JS `let` would put the read in its temporal dead zone.
 	_definesShadowedRead(stmt) {
-		if (stmt.kind !== "DefineStmt") return false;
-		const names = new Set(
-			stmt.lhs.filter((l) => !l._redecl && l.name !== "_").map((l) => l.name),
-		);
+		const names = new Set(this._declaredNames(stmt));
 		if (names.size === 0) return false;
-		const reads = (n) => {
-			if (Array.isArray(n)) return n.some(reads);
-			if (!n || typeof n !== "object") return false;
-			if (n.kind === "Ident" && names.has(n.name)) return true;
-			return someChild(n, reads);
-		};
-		return stmt.rhs.some(reads);
+		if (stmt.kind === "DefineStmt") return readsAny(stmt.rhs, names);
+		return stmt.decls.some(
+			(d) => !d._embedData && !d._commaOk && readsAny(d.value, names),
+		);
 	},
 
 	// Emits an `if`/`switch` init statement, then `body`; an init that reads the
@@ -234,6 +254,7 @@ export const statementGenMethods = {
 	// Evaluates the right-hand side in the enclosing scope, then opens a nested
 	// block (closed at the end of the enclosing block) that declares the names.
 	_genShadowingDefine(stmt) {
+		if (stmt.kind !== "DefineStmt") return this._genShadowingDecl(stmt);
 		if (this._isCommaOkMapExpr(stmt, stmt.rhs[0])) {
 			const node = stmt.rhs[0];
 			this._tmpCounter = (this._tmpCounter ?? 0) + 1;
@@ -258,6 +279,25 @@ export const statementGenMethods = {
 			stmt,
 			rhs.length === 1 ? [tmp] : rhs.map((_, i) => `${tmp}[${i}]`),
 		);
+	},
+
+	// `var y = y + 1` / `const y = y * 2`: the same, for a one-spec declaration.
+	_genShadowingDecl(stmt) {
+		const spec = stmt.decls[0];
+		const isVar = stmt.kind === "VarDecl";
+		const { vals, paired } = isVar
+			? this._varSpecValues(spec)
+			: { vals: spec.value.map((v) => this.genExpr(v)), paired: true };
+		this._tmpCounter = (this._tmpCounter ?? 0) + 1;
+		const tmp = `__t${this._tmpCounter}`;
+		this.line(
+			`const ${tmp} = ${vals.length === 1 ? vals[0] : `[${vals.join(", ")}]`};`,
+		);
+		this.line("{");
+		this.indent++;
+		const refs = vals.length === 1 ? [tmp] : vals.map((_, i) => `${tmp}[${i}]`);
+		if (isVar) this._emitVarBindings(spec.names, refs, paired);
+		else this._emitConstBindings(spec.names, refs);
 	},
 
 	// `m[k]` of a non-strict comma-ok: a missing key reads as the scalar zero
@@ -1637,8 +1677,10 @@ export const statementGenMethods = {
 		if (isInner) this._iterLoopDepth++;
 		try {
 			if (this.isRangeFor(stmt)) {
-				if (stmt.init.rhs[0]._isIterator) this.genIteratorFor(stmt);
-				else this.genRangeFor(stmt);
+				this._withRangeStructsUnboxed(stmt.init, () => {
+					if (stmt.init.rhs[0]._isIterator) this.genIteratorFor(stmt);
+					else this.genRangeFor(stmt);
+				});
 				return;
 			}
 			if (stmt.cond?.kind === "RangeExpr") {
@@ -1923,10 +1965,71 @@ export const statementGenMethods = {
 		});
 	},
 
+	// A struct range variable is never boxed (`&v` is the struct itself), even
+	// when an unrelated scalar of the same name is address-taken: its name
+	// leaves `_boxedVars` while the loop is generated.
+	_withRangeStructsUnboxed(init, fn) {
+		if (init.kind === "AssignStmt") return fn();
+		const types = this._rangeVarTypes(init.rhs[0]);
+		const dropped = init.lhs
+			.filter(
+				(e, i) =>
+					e.kind === "Ident" &&
+					e.name !== "_" &&
+					isReferenceType(types[i]) &&
+					this._boxedVars.has(e.name),
+			)
+			.map((e) => e.name);
+		for (const n of dropped) this._boxedVars.delete(n);
+		try {
+			return fn();
+		} finally {
+			for (const n of dropped) this._boxedVars.add(n);
+		}
+	},
+
+	// The types of the key and value variables of a `range` expression.
+	_rangeVarTypes(range) {
+		if (range._isIterator) return range._yieldParams ?? [];
+		const t = range.expr?._coreType ?? range.expr?._type;
+		let base = t?.kind === "named" ? t.underlying : t;
+		if (base?.kind === "pointer") base = base.base?.underlying ?? base.base;
+		if (base?.kind === "map") return [base.key, base.value];
+		if (base?.kind === "slice" || base?.kind === "array")
+			return [null, base.elem];
+		if (base?.kind === "chan") return [base.elem];
+		return [];
+	},
+
+	// A short-declared, address-taken range variable binds a temporary and
+	// gets a fresh { value } box per iteration.
+	_boxRangeNames(names) {
+		const boxes = [];
+		const renamed = names.map((n, i) => {
+			if (n === "_" || !this._boxedVars.has(n)) return n;
+			boxes.push([n, `__rv${i}$`]);
+			return `__rv${i}$`;
+		});
+		// Declared names, for checks that must not see the temporaries.
+		return { names: renamed, boxes, declared: names };
+	},
+
+	_emitRangeBoxes(boxes) {
+		for (const [name, tmp] of boxes)
+			this.line(`let ${name} = ${this._boxInitJs(name, tmp)};`);
+	},
+
 	_genIterFor(init, iterType, iteree, lhsNames, body) {
 		const isAssign = init.kind === "AssignStmt";
 		const stores = [];
-		const lhs = this._rangeAssignTemps(init, lhsNames, stores);
+		const assigned = this._rangeAssignTemps(init, lhsNames, stores);
+		const {
+			names: lhs,
+			boxes,
+			declared,
+		} = isAssign
+			? { names: assigned, boxes: [], declared: assigned }
+			: this._boxRangeNames(assigned);
 		const iterExpr = this._genRangeIterExpr(iterType, iteree, lhs);
 		const keyDecode = this._structKeyRange(iterType);
 		const paramKey = this._typeParamKeyRange(iterType);
@@ -1956,8 +2059,9 @@ export const statementGenMethods = {
 						? `${lhs[0]} = ${lhs[0]} === "true";`
 						: `${lhs[0]} = Number(${lhs[0]});`,
 				);
-			this._cloneMapRangeValue(init, iterType, lhs[1]);
+			this._cloneMapRangeValue(init, iterType, lhs[1], declared[1]);
 			for (const [e, tmp] of stores) this._emitRangeVar(e, tmp, true);
+			this._emitRangeBoxes(boxes);
 			this.genBlock(body);
 		});
 		this.line("}");
@@ -2016,13 +2120,13 @@ export const statementGenMethods = {
 
 	// A map range value of array or struct type is a copy: clone it when the
 	// body may mutate it (it otherwise aliases the stored value).
-	_cloneMapRangeValue(init, iterType, name) {
+	_cloneMapRangeValue(init, iterType, name, declaredName = name) {
 		if (!name || name === "_" || !this._isMapRangeType(iterType)) return;
 		const base = iterType?.kind === "named" ? iterType.underlying : iterType;
 		const valType = base?.value ?? base?.elem;
 		const copy = this._copyValueJs(valType, name);
 		if (copy === name) return;
-		if (init.kind !== "AssignStmt" && !this._fnMutates(name)) return;
+		if (init.kind !== "AssignStmt" && !this._fnMutates(declaredName)) return;
 		this.line(`${name} = ${copy};`);
 	},
 
@@ -2257,7 +2361,8 @@ export const statementGenMethods = {
 			);
 			return;
 		}
-		const cbParams = lhs.map((n, i) => (n === "_" ? `_$${i}` : n));
+		const { names: bound, boxes } = this._boxRangeNames(lhs);
+		const cbParams = bound.map((n, i) => (n === "_" ? `_$${i}` : n));
 		const params = yieldTypes.length === 0 ? "" : cbParams.join(", ");
 		const clonePreamble = () => {
 			for (let i = 0; i < lhs.length; i++) {
@@ -2273,6 +2378,7 @@ export const statementGenMethods = {
 					}
 				}
 			}
+			this._emitRangeBoxes(boxes);
 		};
 		this._genIteratorLoop(
 			range.expr,

@@ -30,6 +30,8 @@ import {
 	isUntyped,
 	isVoid,
 	LOG_OPS,
+	peersOf,
+	Scope,
 	SIZED_FLOAT_NAMES,
 	SIZED_INT_NAMES,
 	TAINTED_ANY,
@@ -1463,18 +1465,35 @@ export const assignabilityMethods = {
 		return t.kind === "named" || t.kind === "basic" || isAny(t);
 	},
 
+	// The constraint of type parameter `tp`, resolved. One still unresolved (a
+	// type parameter of a generic type or of a signature being collected)
+	// resolves with the declaration's type parameters bound and reports
+	// nothing: its own declaration reports a bad constraint.
+	_resolvedTypeParamConstraint(tp) {
+		const c = tp.constraint;
+		if (
+			c?.kind !== "TypeName" &&
+			c?.kind !== "InterfaceType" &&
+			c?.kind !== "GenericTypeName" &&
+			c?.kind !== "InstantiationExpr" &&
+			c?.kind !== "IndexExpr"
+		)
+			return c;
+		const scope = new Scope(this.globals);
+		for (const peer of peersOf(tp)) scope.defineType(peer.name, peer);
+		const saved = this.errors;
+		this.errors = [];
+		try {
+			return this.resolveTypeNode(c, scope);
+		} finally {
+			this.errors = saved;
+		}
+	},
+
 	// The interface a type parameter's constraint spells, or null.
 	_typeParamConstraintIface(tp) {
-		let c = tp.constraint;
-		if (c && !c.kind) return null;
-		if (
-			c?.kind === "TypeName" ||
-			c?.kind === "InterfaceType" ||
-			c?.kind === "GenericTypeName" ||
-			c?.kind === "InstantiationExpr" ||
-			c?.kind === "IndexExpr"
-		)
-			c = this.resolveTypeNode(c, this.globals);
+		if (tp.constraint && !tp.constraint.kind) return null;
+		const c = this._resolvedTypeParamConstraint(tp);
 		const u = this.resolveType(this._deepUnderlying(c));
 		return u?.kind === "interface" ? u : null;
 	},
@@ -1933,6 +1952,13 @@ export const assignabilityMethods = {
 		const isPtr = srcType?.kind === "pointer";
 		// *T has the full method set of T (value + pointer receivers).
 		if (isPtr) srcType = this.resolveType(srcType.base);
+		// A type parameter has the methods its constraint lists.
+		if (srcType?.kind === "typeParam") {
+			const c = this._typeParamConstraintIface(srcType);
+			return {
+				ok: !isPtr && Boolean(c) && this._interfaceImplements(c, iface),
+			};
+		}
 		const base = this.resolveType(this._deepUnderlying(srcType));
 		if (base?.kind === "interface")
 			return { ok: this._interfaceImplements(base, iface) };

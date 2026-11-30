@@ -9,6 +9,7 @@ import {
 	assertJsProgramOutput,
 	assertJsTargetsOutput,
 	assertProgramOutput,
+	assertThrows,
 	compile,
 	compileDir,
 	compileHybrid,
@@ -5663,6 +5664,262 @@ func main() {
 		"true 11 false true\n" +
 		"true false true false 3\n";
 	await assertJsTargetsOutput(src, want);
+});
+
+section("Generics — constraints on generic type instantiation");
+
+const BOX_I = `package main
+type I interface{ Foo() }
+type Box[T I] struct{ V T }
+`;
+
+test("generic struct instantiation enforces its constraint", () => {
+	const { errors } = compile(`${BOX_I}
+func main() { _ = Box[int]{V: 1} }`);
+	assertErrorContains(errors, "does not satisfy constraint");
+});
+
+test("generic struct in a var declaration enforces its constraint", () => {
+	const { errors } = compile(`${BOX_I}
+func main() { var b Box[int]; _ = b }`);
+	assertErrorContains(errors, "does not satisfy constraint");
+});
+
+test("generic slice type instantiation enforces comparable", () => {
+	const { errors } = compile(`package main
+type List[T comparable] []T
+func main() { var x List[[]int]; _ = x }`);
+	assertErrorContains(errors, "does not satisfy");
+});
+
+test("generic type instantiation checks the type argument count", () => {
+	const { errors } = compile(`${BOX_I}
+func main() { var b Box[int, int]; _ = b }`);
+	assertErrorContains(errors, "type arguments");
+});
+
+test("generic type instantiation rejects a foreign unexported-method constraint", () => {
+	withTempDir(
+		{
+			"util/util.go": `package util
+type I interface{ foo() }
+type Box[T I] struct{ V T }
+`,
+			"main.go": `package main
+import "./util"
+func main() { var b util.Box[int]; _ = b }
+`,
+		},
+		(dir) => {
+			assertThrows(() => compileDir(dir), "does not satisfy constraint");
+		},
+	);
+});
+
+test("generic type constraints accept satisfied, forward-declared and recursive uses", () => {
+	const { errors } = compile(`package main
+type I interface{ Foo() }
+type Box[T I] struct{ V T }
+var gb Box[Good]
+type Wrapper struct{ B Box[Good] }
+type Good struct{}
+func (Good) Foo() {}
+type Node[T comparable] struct{ Next *Node[T]; V T }
+type GoodAlias[T I] = Box[T]
+func Use[T I](b Box[T]) {}
+func main() {
+	_ = Box[Good]{}
+	var a GoodAlias[Good]
+	_ = a
+	_ = Node[int]{}
+	_ = gb
+	_ = Wrapper{}
+}`);
+	assertEqual(errors.length, 0);
+});
+
+test("forward-declared generic type use is checked once methods are collected", () => {
+	const { errors } = compile(`${BOX_I}
+var gb Box[Bad]
+type Bad struct{}
+func main() {}`);
+	assertErrorContains(errors, "does not satisfy constraint");
+});
+
+test("generic type constraints may name the declaration's own type parameters", () => {
+	const { errors } = compile(`package main
+type Cmp[T any] interface{ Less(T) bool }
+type Tree[T Cmp[T]] struct{ v T }
+type S[T any, U []T] struct{}
+type Setter[T any] interface{ *T; Set(int) }
+type Box2[T any, PT Setter[T]] struct{ v T }
+type N int
+func (a N) Less(b N) bool { return a < b }
+type X struct{}
+func (*X) Set(int) {}
+func Mk[T any, PT Setter[T]]() Box2[T, PT] { var b Box2[T, PT]; return b }
+func Ins[T Cmp[T]](t *Tree[T]) { var x Tree[T]; _ = x }
+func main() {
+	var x Tree[N]
+	var s S[int, []int]
+	var b Box2[X, *X]
+	_, _, _ = x, s, b
+	_ = Mk[X, *X]()
+}`);
+	assertEqual(errors.length, 0);
+});
+
+test("a dependent constraint is still enforced", () => {
+	const { errors } = compile(`package main
+type Cmp[T any] interface{ Less(T) bool }
+type Tree[T Cmp[T]] struct{ v T }
+type N int
+func main() { var x Tree[N]; _ = x }`);
+	assertErrorContains(errors, "does not satisfy constraint");
+});
+
+const TYPE_PARAM_ARG_PRELUDE = `package main
+type I interface{ Foo() }
+type Box[T I] struct{ V T }
+`;
+
+for (const [name, decl] of [
+	["a function parameter", "func F[T any](b Box[T]) {}"],
+	["a struct field", "type W[T any] struct{ b Box[T] }"],
+	[
+		"a map-keyed type",
+		"type Set[T comparable] map[T]bool\nfunc F[T any](s Set[T]) {}",
+	],
+	["a generic alias", "type Good[T any] = Box[T]"],
+	["a result type", "func mk[T any]() Box[T] { var b Box[T]; return b }"],
+	[
+		"a constraint of another interface",
+		"type J interface{ Bar() }\nfunc F[T J](b Box[T]) {}",
+	],
+	[
+		"a narrower type set",
+		"type Num interface{ ~int | ~float64 }\ntype V[T Num] struct{ v T }\nfunc F[T ~int | ~string](a V[T]) {}",
+	],
+]) {
+	test(`a type parameter argument must satisfy the constraint (${name})`, () => {
+		const { errors } = compile(
+			`${TYPE_PARAM_ARG_PRELUDE}${decl}\nfunc main() {}`,
+		);
+		assertErrorContains(errors, "does not satisfy");
+	});
+}
+
+test("a type parameter argument that satisfies the constraint is accepted", () => {
+	const { errors } = compile(`${TYPE_PARAM_ARG_PRELUDE}
+type J interface{ I; Bar() }
+func F[T I](b Box[T]) {}
+func G[T J](b Box[T]) {}
+type W[T I] struct{ b Box[T] }
+func (b Box[T]) M() {}
+type Num interface{ ~int | ~float64 }
+type Big interface{ ~int | ~float64 | ~string }
+type V[T Num] struct{ a T }
+type U[T Big] struct{ a T }
+func H[T Num](a V[T], b U[T]) {}
+type Set[T comparable] map[T]bool
+type Ord interface{ comparable; ~int | ~string }
+func K[T Ord](s Set[T]) {}
+type Good[T I] = Box[T]
+type Later[T I] struct{ b Later2[T] }
+type Later2[T I] struct{ b T }
+func main() {}`);
+	assertEqual(errors.length, 0);
+});
+
+test("instantiating a generic with a type-parameter argument no longer reaches the backend", () => {
+	const { errors } = compile(`${TYPE_PARAM_ARG_PRELUDE}
+func mk[T any]() Box[T] { var b Box[T]; return b }
+func main() { _ = mk[string]() }`);
+	assertErrorContains(errors, "does not satisfy constraint");
+});
+
+section("Generics — local type declarations");
+
+for (const [name, decl, use] of [
+	["struct", "type L[T any] struct{ k T }", "l := L[int]{k: 3}; _ = l"],
+	["defined slice", "type L[T any] []T", "var x L[int]; _ = x"],
+	["alias", "type L[T any] = []T", "var x L[int]; _ = x"],
+]) {
+	for (const target of ["js", "wasm"]) {
+		test(`a function-local generic ${name} is rejected on ${target}`, () => {
+			const src = `package main
+func main() {
+	${decl}
+	${use}
+}`;
+			const { errors } =
+				target === "wasm" ? compileWasm(src) : compile(src, { target });
+			assertErrorContains(
+				errors,
+				"function-local type cannot have type parameters",
+			);
+		});
+	}
+}
+
+test("a function-local generic type inside a nested block is rejected", () => {
+	const { errors } = compile(`package main
+func main() {
+	if true {
+		type L[T any] struct{ k T }
+	}
+}`);
+	assertErrorContains(errors, "cannot have type parameters");
+});
+
+test("package-level generic types and non-generic local types still compile", () => {
+	const { errors } = compile(`package main
+type G[T any] struct{ k T }
+func main() {
+	type L struct{ k int }
+	_ = G[int]{k: 1}
+	_ = L{k: 2}
+}`);
+	assertEqual(errors.length, 0);
+});
+
+section("Zero values of aliases of instantiated generic structs");
+
+const PAIR_ALIASES = `package main
+
+import "fmt"
+
+type Pair[T any] struct{ A, B T }
+type IntPair = Pair[int]
+type PP = Pair[Pair[int]]
+type Wrap struct{ P IntPair }
+`;
+
+test("var of an alias of an instantiated generic struct is zeroed", async () => {
+	await assertAllTargetsOutput(
+		`${PAIR_ALIASES}
+func main() {
+	var p IntPair
+	var q PP
+	fmt.Println(p.A == 0, p.B, q.A.A)
+}
+`,
+		"true 0 0\n",
+	);
+});
+
+test("new, struct fields and make of the alias keep their zero values", async () => {
+	await assertAllTargetsOutput(
+		`${PAIR_ALIASES}
+func main() {
+	n := new(IntPair)
+	var w Wrap
+	m := make([]IntPair, 1)
+	fmt.Println(n.B, w.P.B, m[0].B)
+}
+`,
+		"0 0 0\n",
+	);
 });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

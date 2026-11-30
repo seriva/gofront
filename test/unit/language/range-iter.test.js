@@ -624,6 +624,455 @@ func main() {
 	);
 });
 
+section("Range: address-taken iteration variables");
+
+test("address of a map range value variable", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	var out []*int
+	for _, v := range map[string]int{"a": 10} {
+		out = append(out, &v)
+	}
+	fmt.Println(*out[0])
+}
+`,
+		"10\n",
+	);
+});
+
+test("address of a map range key variable", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	var out []*string
+	for k := range map[string]int{"a": 10} {
+		out = append(out, &k)
+	}
+	fmt.Println(*out[0])
+}
+`,
+		"a\n",
+	);
+});
+
+test("address of a range-over-func variable is fresh per iteration", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func seq(yield func(int) bool) {
+	yield(7)
+	yield(8)
+}
+
+func pairs(yield func(string, int) bool) {
+	yield("a", 1)
+	yield("b", 2)
+}
+
+func main() {
+	var out []*int
+	for v := range seq {
+		out = append(out, &v)
+	}
+	fmt.Println(*out[0], *out[1], out[0] != out[1])
+	var ks []*string
+	var vs []*int
+	for k, v := range pairs {
+		ks = append(ks, &k)
+		vs = append(vs, &v)
+		*vs[len(vs)-1] += 10
+	}
+	fmt.Println(*ks[0], *ks[1], *vs[0], *vs[1])
+}
+`,
+		"7 8 true\na b 11 12\n",
+	);
+});
+
+test("address of slice, int and string range variables still works", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	var a []*int
+	for _, v := range []int{10, 20} {
+		a = append(a, &v)
+	}
+	var b []*int
+	for i := range 2 {
+		b = append(b, &i)
+	}
+	var c []*rune
+	for _, r := range "ab" {
+		c = append(c, &r)
+	}
+	fmt.Println(*a[0], *a[1], *b[0], *b[1], *c[0], *c[1])
+}
+`,
+		"10 20 0 1 97 98\n",
+	);
+});
+
+test("map range variables with boxed key and value together", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	var ks []*int
+	var vs []*string
+	for k, v := range map[int]string{3: "x"} {
+		ks = append(ks, &k)
+		vs = append(vs, &v)
+		*ks[0] += 1
+	}
+	fmt.Println(*ks[0], *vs[0])
+}
+`,
+		"4 x\n",
+	);
+});
+
+section("Map range over arrays with an address-taken variable");
+
+test("map range array value copy through &v", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	ma := map[int][2]int{1: {1, 2}}
+	for k, v := range ma {
+		p := &v
+		p[0] = 99
+		fmt.Println(k, v, ma[1])
+	}
+	for k, v := range ma {
+		p := &v
+		(*p)[0] = 77
+		fmt.Println(k, v, ma[1])
+	}
+}
+`,
+		"1 [99 2] [1 2]\n1 [77 2] [1 2]\n",
+	);
+});
+
+test("map range array key copy through &k", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	ma := map[[2]int]int{{1, 2}: 5}
+	for k, v := range ma {
+		p := &k
+		p[0] = 99
+		fmt.Println(k, v)
+	}
+	for k := range ma {
+		p := &k
+		(*p)[0] = 55
+		fmt.Println(k, len(ma))
+	}
+	fmt.Println(ma[[2]int{1, 2}])
+}
+`,
+		"[99 2] 5\n[55 2] 1\n5\n",
+	);
+});
+
+test("range-over-func array value copy through &v", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	src := [2]int{1, 2}
+	seq := func(yield func(int, [2]int) bool) { yield(1, src) }
+	for k, v := range seq {
+		p := &v
+		p[0] = 99
+		fmt.Println(k, v, src)
+	}
+}
+`,
+		"1 [99 2] [1 2]\n",
+	);
+});
+
+test("slice range array element copy through &v", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	sl := [][2]int{{1, 2}}
+	for _, v := range sl {
+		p := &v
+		p[0] = 99
+		fmt.Println(v, sl[0])
+	}
+}
+`,
+		"[99 2] [1 2]\n",
+	);
+});
+
+section("Range: address-taken scalar with a same-named struct variable");
+
+test("map range struct value with unrelated scalar address-taken", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type P struct{ X int }
+type N int
+
+func main() {
+	x := 0
+	for _, v := range []int{1} {
+		q := &v
+		x += *q
+	}
+	m := map[int]P{1: {1}}
+	for _, v := range m {
+		p := &v
+		p.X = 9
+		fmt.Println(v.X, m[1].X)
+	}
+	fmt.Println(x)
+}
+`,
+		"9 1\n1\n",
+	);
+});
+
+test("range-over-func struct variable with unrelated scalar address-taken", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type P struct{ X int }
+type N int
+
+func main() {
+	var n int
+	q := &n
+	*q = 4
+	seq := func(yield func(P) bool) { yield(P{1}) }
+	for v := range seq {
+		p := &v
+		p.X = 9
+		fmt.Println(v)
+	}
+	fmt.Println(n)
+}
+`,
+		"{9}\n4\n",
+	);
+});
+
+test("range-over-func two variables, struct value and scalar key", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type P struct{ X int }
+type N int
+
+func main() {
+	k := 0
+	pk := &k
+	*pk = 2
+	seq := func(yield func(int, P) bool) { yield(1, P{1}) }
+	for i, v := range seq {
+		p := &v
+		pi := &i
+		p.X = 9
+		*pi += 5
+		fmt.Println(i, v, k)
+	}
+}
+`,
+		"6 {9} 2\n",
+	);
+});
+
+test("map range key and value with differing types, one boxed", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type P struct{ X int }
+type N int
+
+func main() {
+	m := map[string]P{"a": {1}}
+	for k, v := range m {
+		pk := &k
+		pv := &v
+		*pk += "!"
+		pv.X = 7
+		fmt.Println(k, v.X, m["a"].X)
+	}
+	v := 3
+	pv := &v
+	*pv++
+	fmt.Println(v)
+}
+`,
+		"a! 7 1\n4\n",
+	);
+});
+
+test("struct pointer, interface and named scalar range variables with an address-taken scalar", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type P struct{ X int }
+type N int
+
+func main() {
+	n := 0
+	pn := &n
+	*pn = 1
+	a := &P{5}
+	for _, v := range map[int]*P{1: a} {
+		pp := &v
+		(*pp).X = 6
+		fmt.Println(v.X, a.X)
+	}
+	for _, v := range map[int]any{1: 4} {
+		pp := &v
+		*pp = 8
+		fmt.Println(v)
+	}
+	for _, v := range map[int]N{1: 4} {
+		pp := &v
+		*pp += 1
+		fmt.Println(v)
+	}
+	fmt.Println(n)
+}
+`,
+		"6 6\n8\n5\n1\n",
+	);
+});
+
+test("array range variable keeps its copy with an address-taken scalar", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type P struct{ X int }
+type N int
+
+func main() {
+	n := 0
+	pn := &n
+	*pn = 1
+	ma := map[int][2]int{1: {1, 2}}
+	for _, v := range ma {
+		p := &v
+		p[0] = 99
+		fmt.Println(v, ma[1])
+	}
+	seq := func(yield func([2]int) bool) { yield([2]int{3, 4}) }
+	for v := range seq {
+		p := &v
+		p[0] = 50
+		fmt.Println(v)
+	}
+	fmt.Println(n)
+}
+`,
+		"[99 2] [1 2]\n[50 4]\n1\n",
+	);
+});
+
+test("struct range variable declared after an address-taken scalar outside any loop", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type P struct{ X int }
+type N int
+
+func main() {
+	var v int
+	q := &v
+	*q = 3
+	m := map[int]P{1: {1}}
+	for _, v := range m {
+		p := &v
+		p.X = 9
+		fmt.Println(v.X, m[1].X)
+	}
+	fmt.Println(v)
+}
+`,
+		"9 1\n3\n",
+	);
+});
+
+test("slice and array-pointer range struct variables with an address-taken scalar", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type P struct{ X int }
+
+func main() {
+	x := 0
+	for _, v := range []int{1} {
+		q := &v
+		x += *q
+	}
+	ps := []P{{1}}
+	for _, v := range ps {
+		p := &v
+		p.X = 9
+		fmt.Println(v.X, ps[0].X)
+	}
+	pa := &[1]P{{2}}
+	for i, v := range pa {
+		p := &v
+		p.X = 8
+		fmt.Println(i, v.X, pa[0].X)
+	}
+	fmt.Println(x)
+}
+`,
+		"9 1\n0 8 2\n1\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

@@ -12,6 +12,8 @@
 //     exportedSymbols: Map<name, type>, // for importers to build a namespace
 //     exportedTypes:   Map<name, type>, // the package's own declared types
 //     reachedTypes:    Map<name, type>, // types its imports registered (table only)
+//     exportedBoxed:   Set<name>,   // package-level variables declared boxed (`{ value }`)
+//     foreignTypes:    Map<pkgId, Map<file, Map<name, type>>>, // what generic declarations name from their imports
 //     exportedKinds:   Map<name, kind>, // what each name is declared as (see Scope)
 //     renamedTypes:    Map<name, name>, // types the build renamed (`Pt` -> `Pt$$b`)
 //   }
@@ -85,7 +87,7 @@ import {
 	registerPackageUnit,
 	wasmMarker,
 } from "./link/wasm.js";
-import { lower, takesElementAddress } from "./lower/index.js";
+import { boxedGlobalNames, lower, takesElementAddress } from "./lower/index.js";
 import { ParseError, Parser } from "./parser/index.js";
 import {
 	bindDeclarationImports,
@@ -729,6 +731,8 @@ function resolveImports(
 							reached: p._generated
 								? dep.reachedTypes
 								: withUnexportedTypes(dep),
+							foreign: dep.foreignTypes,
+							boxed: dep.exportedBoxed,
 						},
 					);
 					continue;
@@ -745,6 +749,8 @@ function resolveImports(
 					p._filename ?? null,
 					dep.reachedTypes,
 					dep.renamedValues,
+					dep.foreignTypes,
+					dep.exportedBoxed,
 				);
 				checker.trackImport(nameUsed, { _line }, p._filename, p._source);
 			}
@@ -1168,6 +1174,8 @@ export function compileFiles(files, options = {}) {
 		exportedSymbols: unit.exportedSymbols,
 		exportedTypes: unit.exportedTypes,
 		reachedTypes: unit.reachedTypes,
+		foreignTypes: unit.foreignTypes,
+		exportedBoxed: unit.exportedBoxed,
 		exportedConsts: unit.exportedConsts,
 		exportedKinds: unit.exportedKinds,
 		renamedTypes: unit.link.renamedTypes,
@@ -1343,6 +1351,11 @@ function compileOwnUnit(ctx) {
 	// The JS is generated at the root compile, once the build knows what its
 	// packages reach (see link/user-js.js); the chunk is a marker until then.
 	const isStrict = Boolean(options.strict || pkgTarget === "both");
+	// The variables the package declares boxed, whatever of it a build reaches:
+	// what its importers read through `.value`.
+	const boxedGlobals = boxedGlobalNames(
+		programs.filter((p) => p !== driver).flatMap((p) => p.decls),
+	);
 	const emitter =
 		emitTarget === "wasm"
 			? null
@@ -1357,6 +1370,7 @@ function compileOwnUnit(ctx) {
 						isTest: options.isTest ?? false,
 						// A dependency's `init` shares the bundle with the others'.
 						initSuffix: options.isDependency ? suffix : null,
+						boxedGlobals,
 					},
 					rootPrograms,
 				);
@@ -1388,6 +1402,13 @@ function compileOwnUnit(ctx) {
 		exportedSymbols: withOriginalNames(checker.getExportedSymbols(), renamed),
 		exportedTypes: withOriginalNames(checker.getExportedTypes(), renamedTypes),
 		reachedTypes: checker.getReachedTypes(),
+		foreignTypes: checker.getForeignTypes(),
+		exportedBoxed: new Set(
+			withOriginalNames(
+				new Map([...boxedGlobals].map((n) => [n, n])),
+				renamed,
+			).keys(),
+		),
 		exportedConsts: withOriginalNames(checker.getExportedConsts(), renamed),
 		exportedKinds: withOriginalNames(checker.getExportedKinds(), renamed),
 	};

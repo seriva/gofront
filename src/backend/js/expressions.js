@@ -587,7 +587,7 @@ const CONST_LITS = {
 
 // Method-name dispatch for genExpr — string values add no static call edges.
 const EXPR_GEN_DELEGATE = {
-	UnaryExpr: "_genUnaryExpr",
+	UnaryExpr: "_genUnaryOrImportedAddr",
 	BinaryExpr: "_genBinaryExpr",
 	CallExpr: "genCall",
 	SelectorExpr: "_genSelectorExpr",
@@ -595,7 +595,7 @@ const EXPR_GEN_DELEGATE = {
 	SliceExpr: "_genSliceExpr",
 	CompositeLit: "genCompositeLit",
 	FuncLit: "_genFuncLit",
-	TypeConversion: "_genTypeConversion",
+	TypeConversion: "_genConversionExpr",
 	TypeAssertExpr: "_genTypeAssertExpr",
 	EmbedData: "_genEmbedData",
 };
@@ -1341,6 +1341,34 @@ export const expressionGenMethods = {
 		return closureMutates(this._fnCtx?.body, name, this._fnCtx?.mut);
 	},
 
+	// A member of another local package, `name` in the bundle. A variable its
+	// package declares boxed (`let X = { value: 1 }`) reads as its value, or as
+	// the box itself under `&`.
+	_importedBoxRead(expr, name) {
+		if (!expr._boxedImport || expr._isAddressOf) return name;
+		return `${name}.value`;
+	},
+
+	// `&a.X` / `&X` (dot import) of another local package's variable: a pointer
+	// over the live top-level binding, the same object for every `&` of it.
+	_genImportedVarPointer(expr) {
+		let node = expr.operand;
+		while (node?.kind === "ParenExpr") node = node.expr;
+		if (expr.op !== "&" || !node?._importedVar) return null;
+		// A struct pointer is the struct object itself.
+		if (this._isStructType(node._type)) return null;
+		// The declaring package boxes the variable: its box is the pointer.
+		node._isAddressOf = node._boxedImport;
+		if (node._boxedImport) return this.genExpr(node);
+		const ref = this.genExpr(node);
+		this.useHelper("pkgvars");
+		return `Object.defineProperties({ get value() { return ${ref}; }, set value(v) { ${ref} = v; } }, { __target: { value: __pkgvars }, __index: { value: ${JSON.stringify(ref)} } })`;
+	},
+
+	_genUnaryOrImportedAddr(expr) {
+		return this._genImportedVarPointer(expr) ?? this._genUnaryExpr(expr);
+	},
+
 	_genUnaryExpr(expr) {
 		const op = expr.op === "^" ? "~" : expr.op; // bitwise NOT
 		// Address-of: &x
@@ -1465,7 +1493,7 @@ export const expressionGenMethods = {
 				expr._is64Bit && expr._type?.kind === "untyped" && expr._const
 					? this._gen64BitFoldedConst(expr, expr._const)
 					: null;
-			return lit64 ?? expr._stdName;
+			return this._importedBoxRead(expr, lit64 ?? expr._stdName);
 		}
 		if (this._isStdlibFuncValue(expr)) return this._genStdlibFuncValue(expr);
 		if (expr._isMethodExpr) return this._genMethodExprValue(expr);
@@ -1480,7 +1508,8 @@ export const expressionGenMethods = {
 		const base = this.genExpr(expr.expr);
 		// Bundled GoFront package member; browser-global names carry the `$`
 		// suffix of their declaration (see jsBindingName).
-		if (this.bundledPackages.has(base)) return jsBindingName(expr.field);
+		if (this.bundledPackages.has(base))
+			return this._importedBoxRead(expr, jsBindingName(expr.field));
 		if (expr.expr._type?.kind === "pointer" && expr.field !== "value")
 			return this._genPointerSelectorField(expr, base);
 		const sel = `${base}${this._promotedPath(expr)}.${this._jsMemberName(expr)}`;
@@ -1785,7 +1814,7 @@ export const expressionGenMethods = {
 	},
 
 	_genAddressOfExpr(operand) {
-		return this._genUnaryExpr({
+		return this._genUnaryOrImportedAddr({
 			kind: "UnaryExpr",
 			op: "&",
 			operand,
@@ -2455,6 +2484,8 @@ export const expressionGenMethods = {
 		if (tagged) return tagged;
 		const base =
 			targetType?.kind === "named" ? targetType.underlying : targetType;
+		const ptrConv = this._genSliceToArrayPointer(targetType, srcExpr, arg);
+		if (ptrConv) return ptrConv;
 		const targetNode = this._resolvedConversionTargetNode(base, srcExpr);
 		return targetNode
 			? this._genTypeConversion(
@@ -3030,9 +3061,10 @@ export const expressionGenMethods = {
 	_genFallbackCompositeLit(expr) {
 		if (this._isMapLit(expr))
 			return `{ ${this._genMapLitEntries(expr.elems)} }`;
-		const at = this._litArrayType(expr);
+		const at = this._litIndexedShape(expr);
 		if (at) {
-			// A named array type without methods (`type V [3]int; V{1}`).
+			// A named array or slice type without methods (`type V [3]int; V{1}`,
+			// `type S []string; S{2: "x"}`).
 			const elems = this._genArrayLitElems(at, expr);
 			const ctor = typedArrayConstructorForElem(at.elem);
 			return ctor ? `new ${ctor}([${elems}])` : `[${elems}]`;
@@ -3587,6 +3619,12 @@ export const expressionGenMethods = {
 			return entry[1];
 		}
 		const named = this.checker?.types.get(name);
+		// An alias of an instantiated generic struct (`type IntPair = Pair[int]`)
+		// needs the instantiation's zero-value factories.
+		const inst = named?.typeArgs?.length
+			? this._genericStructNew(named.name, named.typeArgs)
+			: null;
+		if (inst) return inst;
 		// An alias of an anonymous struct resolves to the struct type itself.
 		if (named?.kind === "struct") return this.zeroValueForType(named);
 		const u = named?.kind === "named" ? named.underlying : null;
@@ -4183,6 +4221,16 @@ export const expressionGenMethods = {
 		return `__tfn(${arg}, ${fnTag})`;
 	},
 
+	// A conversion expression: `(*[N]T)(s)` aliases a slice, any other
+	// conversion goes through `_genTypeConversion`.
+	_genConversionExpr(expr) {
+		const inner = this.genExpr(expr.expr);
+		return (
+			this._genSliceToArrayPointer(expr._type, expr.expr, inner) ??
+			this._genTypeConversion(expr, inner)
+		);
+	},
+
 	_genTypeConversion(expr, preInner = null) {
 		const inner = preInner ?? this.genExpr(expr.expr);
 		const t = expr.targetType;
@@ -4229,6 +4277,25 @@ export const expressionGenMethods = {
 		return (
 			this._genTaggedFuncConv(expr._type, inner) ??
 			this._genPrimitiveConversion(expr, inner, target)
+		);
+	},
+
+	// `(*[N]T)(s)`: a pointer box over the first N elements of `s`, with Go's
+	// nil and length checks.  A pointer-to-pointer conversion is a no-op.
+	_genSliceToArrayPointer(target, srcExpr, arg) {
+		const ptr = this._underlyingOf(target);
+		const arr = ptr?.kind === "pointer" ? this._underlyingOf(ptr.base) : null;
+		if (arr?.kind !== "array" || !this._isSliceSource(srcExpr)) return null;
+		this.useHelper("s2ap");
+		return `__s2ap(${arg}, ${Number(arr.size?.value ?? arr.size)})`;
+	},
+
+	_isSliceSource(srcExpr) {
+		if (this._underlyingOf(srcExpr?._type)?.kind === "slice") return true;
+		const kinds = this._convSourceKinds(srcExpr);
+		return (
+			!!kinds &&
+			[...kinds].some((k) => k === "bytes" || k === "runes" || k === "slice")
 		);
 	},
 

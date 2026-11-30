@@ -1188,6 +1188,25 @@ export function isExported(name) {
 // generic types, and their members belong to the package that wrote them.
 export const declPackages = new WeakMap();
 
+// The file (its name, null for a lone unnamed one) declaring each AST
+// declaration: its imports are the names the declaration's constraints and
+// types use, and two files of a package may bind one name to different packages.
+export const declFiles = new WeakMap();
+
+// The type parameters declared together with each type parameter of a type or
+// function declaration: a constraint may name a sibling (`[T any, PT *T]`).
+// Kept off the type itself so type walkers never reach the cycle.
+const typeParamPeers = new WeakMap();
+
+export function bindTypeParamPeers(typeParams) {
+	for (const tp of typeParams) typeParamPeers.set(tp, typeParams);
+	return typeParams;
+}
+
+export function peersOf(typeParam) {
+	return typeParamPeers.get(typeParam) ?? [typeParam];
+}
+
 // A struct records the package that declared each of its fields in
 // `_fieldOwner`, promoted ones included, so an unexported field stays
 // unreachable from another package however it is reached.

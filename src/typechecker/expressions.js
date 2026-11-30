@@ -375,6 +375,7 @@ export const expressionCheckMethods = {
 					expr._isTypeRef = true;
 				const notValue = this._notAValue(expr, scope);
 				if (notValue) return this.err(notValue, expr);
+				this._markBoxedImport(expr, scope);
 				// JS output keeps the Go name of what names a type: a type is a
 				// class under that name, and a type parameter is looked up by it.
 				// Decided from the binding the name resolves to, so a variable,
@@ -601,7 +602,8 @@ export const expressionCheckMethods = {
 			return false;
 		}
 		if (node.kind === "SelectorExpr" && node.expr?._isTypeRef) return false;
-		if (node.kind === "SelectorExpr" && node.expr?._type?.kind === "namespace")
+		const ns = node.kind === "SelectorExpr" ? node.expr?._type : null;
+		if (ns?.kind === "namespace" && !this._isNamespaceVariable(ns, node.field))
 			return false;
 		return this._isScalarStorageType(type);
 	},
@@ -805,9 +807,9 @@ export const expressionCheckMethods = {
 			this._errFuncAddress(expr, ot);
 			return { kind: "pointer", base: ot };
 		}
-		if (expr.operand.kind === "Ident") {
+		const imported = this._markImportedVar(expr.operand, scope);
+		if (expr.operand.kind === "Ident" && !imported)
 			expr.operand._addressTaken = true;
-		}
 		return { kind: "pointer", base: ot };
 	},
 
@@ -952,6 +954,29 @@ export const expressionCheckMethods = {
 		return !ns._consts?.has(field);
 	},
 
+	// A dot-imported variable its package declares boxed is read through `.value`.
+	_markBoxedImport(expr, scope) {
+		const owner = scope.lookupScope(expr.name);
+		if (!this._isImportScope(owner) || !owner.objects.get(expr.name)?.boxed)
+			return;
+		expr._boxedImport = expr._importedVar = true;
+		this.boxedImports.add(expr.name);
+	},
+
+	// Marks a variable of another local package (`a.X`, or `X` bound by a dot
+	// import) so the JS backend addresses its live binding instead of a copy.
+	_markImportedVar(operand, scope) {
+		let node = operand;
+		while (node?.kind === "ParenExpr") node = node.expr;
+		const imported =
+			node?.kind === "SelectorExpr"
+				? node.expr?._type?.kind === "namespace"
+				: node?.kind === "Ident" &&
+					this._isImportScope(scope.lookupScope(node.name));
+		if (imported) node._importedVar = true;
+		return imported;
+	},
+
 	// `x.M` or `x.M()` with a pointer receiver on a named scalar or slice local takes
 	// `&x`, so `x` must be boxed like an explicit `&x`.
 	_markPtrRecvAddress(expr, base, ft, scope, recvT) {
@@ -968,6 +993,7 @@ export const expressionCheckMethods = {
 			this._errFuncAddress(expr, expr.expr._type);
 			return;
 		}
+		if (this._markImportedVar(expr.expr, scope)) return;
 		if (expr.expr.kind !== "Ident") return;
 		expr.expr._addressTaken = true;
 	},
@@ -2339,7 +2365,7 @@ export const expressionCheckMethods = {
 		const saved = this._inferScope;
 		this._inferScope = scope;
 		try {
-			this._inferFromCoreTypes(params, map);
+			this._inGenericDecl(fnType, () => this._inferFromCoreTypes(params, map));
 		} finally {
 			this._inferScope = saved;
 		}
@@ -2361,10 +2387,10 @@ export const expressionCheckMethods = {
 			i++
 		) {
 			const tp = fnType.typeParams[i];
+			const argScope = this._typeArgScope(fnType.typeParams, typeArgs, scope);
 			const constraint = tp.constraint
-				? this.resolveTypeNode(
-						tp.constraint,
-						this._typeArgScope(fnType.typeParams, typeArgs, scope),
+				? this._inGenericDecl(fnType, () =>
+						this.resolveTypeNode(tp.constraint, argScope),
 					)
 				: null;
 			if (constraint)
@@ -2418,16 +2444,28 @@ export const expressionCheckMethods = {
 	// Keyed array literal indices (Go spec): each key must be a non-negative
 	// integer constant, and no index may appear twice.  The resolved index is
 	// stored on the KeyValueExpr as `_index` for compositeLitIndices.
+	// Whether a key of type `t` can be an integer constant: an integer or an
+	// untyped integer or rune. A type that failed to check is left alone.
+	_isIntegerKeyType(t) {
+		if (!t || t._tainted) return true;
+		if (t.kind === "untyped") return t.base === "int";
+		return isInteger(this._deepUnderlying(t));
+	},
+
 	_checkArrayLitKeys(expr, scope) {
 		const seen = new Set();
 		let next = 0;
 		let unknown = false;
 		for (const elem of expr.elems) {
 			if (elem.kind === "KeyValueExpr") {
-				this.checkExpr(elem.key, scope);
+				const keyType = this.checkExpr(elem.key, scope);
 				const idx = this._constIntValue(elem.key, scope);
 				const text = constKeyText(elem.key);
-				if (idx === null && this._isConstExpr(elem.key, scope)) {
+				if (
+					idx === null &&
+					this._isConstExpr(elem.key, scope) &&
+					this._isIntegerKeyType(keyType)
+				) {
 					// A constant key the folder cannot evaluate (`len(arr)`) keeps
 					// the literal/positional index of compositeLitIndices; later
 					// indices are not duplicate-checked.
@@ -3015,9 +3053,11 @@ export const expressionCheckMethods = {
 		for (let i = 0; i < fnType.typeParams.length && i < typeArgs.length; i++) {
 			const tp = fnType.typeParams[i];
 			const constraint = tp.constraint
-				? this.resolveTypeNode(
-						tp.constraint,
-						this._typeArgScope(fnType.typeParams, typeArgs, scope),
+				? this._inGenericDecl(fnType, () =>
+						this.resolveTypeNode(
+							tp.constraint,
+							this._typeArgScope(fnType.typeParams, typeArgs, scope),
+						),
 					)
 				: null;
 			if (constraint)
