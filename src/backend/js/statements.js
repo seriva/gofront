@@ -5,6 +5,7 @@ import {
 	isIntRangeType,
 	isMapRangeType,
 	isRangeFor,
+	isReferenceType,
 	isSimpleIntRange,
 	isStringRangeType,
 	lhsOperandBinds,
@@ -1676,8 +1677,10 @@ export const statementGenMethods = {
 		if (isInner) this._iterLoopDepth++;
 		try {
 			if (this.isRangeFor(stmt)) {
-				if (stmt.init.rhs[0]._isIterator) this.genIteratorFor(stmt);
-				else this.genRangeFor(stmt);
+				this._withRangeStructsUnboxed(stmt.init, () => {
+					if (stmt.init.rhs[0]._isIterator) this.genIteratorFor(stmt);
+					else this.genRangeFor(stmt);
+				});
 				return;
 			}
 			if (stmt.cond?.kind === "RangeExpr") {
@@ -1960,6 +1963,42 @@ export const statementGenMethods = {
 			stores.push([init.lhs[i], `__r${i}$`]);
 			return `__r${i}$`;
 		});
+	},
+
+	// A struct range variable is never boxed (`&v` is the struct itself), even
+	// when an unrelated scalar of the same name is address-taken: its name
+	// leaves `_boxedVars` while the loop is generated.
+	_withRangeStructsUnboxed(init, fn) {
+		if (init.kind === "AssignStmt") return fn();
+		const types = this._rangeVarTypes(init.rhs[0]);
+		const dropped = init.lhs
+			.filter(
+				(e, i) =>
+					e.kind === "Ident" &&
+					e.name !== "_" &&
+					isReferenceType(types[i]) &&
+					this._boxedVars.has(e.name),
+			)
+			.map((e) => e.name);
+		for (const n of dropped) this._boxedVars.delete(n);
+		try {
+			return fn();
+		} finally {
+			for (const n of dropped) this._boxedVars.add(n);
+		}
+	},
+
+	// The types of the key and value variables of a `range` expression.
+	_rangeVarTypes(range) {
+		if (range._isIterator) return range._yieldParams ?? [];
+		const t = range.expr?._coreType ?? range.expr?._type;
+		let base = t?.kind === "named" ? t.underlying : t;
+		if (base?.kind === "pointer") base = base.base?.underlying ?? base.base;
+		if (base?.kind === "map") return [base.key, base.value];
+		if (base?.kind === "slice" || base?.kind === "array")
+			return [null, base.elem];
+		if (base?.kind === "chan") return [base.elem];
+		return [];
 	},
 
 	// A short-declared, address-taken range variable binds a temporary and
