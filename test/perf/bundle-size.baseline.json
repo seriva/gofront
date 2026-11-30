@@ -6,13 +6,13 @@
 	"strings": 17066,
 	"json-unmarshal": 161839,
 	"json-unmarshal-any": 174896,
-	"json-marshal": 33344,
+	"json-marshal": 33024,
 	"user-dce": 13564,
-	"multipackage": 33404,
+	"multipackage": 33087,
 	"example-gom": 166461,
-	"example-hybrid": 90441,
+	"example-hybrid": 90313,
 	"example-preact": 261139,
 	"example-simple": 165507,
 	"example-templ": 172905,
-	"example-webgl": 16678
+	"example-webgl": 16580
 }

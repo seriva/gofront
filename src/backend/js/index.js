@@ -67,6 +67,7 @@ import {
 	HELPER_GEQ,
 	HELPER_HVA,
 	HELPER_IFACE_BOX,
+	HELPER_IFACE_BOX_HOST,
 	HELPER_IFEQ,
 	HELPER_INJECT_STYLES,
 	HELPER_JSONRT,
@@ -129,6 +130,8 @@ const HELPER_MAP = [
 	["vclone", HELPER_VCLONE],
 	["copyInto", HELPER_COPYINTO],
 	["ifaceBox", HELPER_IFACE_BOX],
+	// Replaces `ifaceBox` in a program that boxes `.d.ts` objects.
+	["hostBox", HELPER_IFACE_BOX_HOST],
 	["equal", HELPER_EQUAL],
 	["geq", HELPER_GEQ],
 	["pkgvars", HELPER_PKGVARS],
@@ -160,6 +163,7 @@ export const HELPER_STYLES = "injectStyles";
  */
 export function helperPrelude(names) {
 	const wanted = new Set(names);
+	if (wanted.has("hostBox")) wanted.delete("ifaceBox");
 	const helpers = [];
 	if (wanted.has(HELPER_STYLES)) helpers.push(HELPER_INJECT_STYLES);
 	for (const [name, src] of HELPER_MAP) if (wanted.has(name)) helpers.push(src);
@@ -200,10 +204,13 @@ const JS_INTRINSICS = {
 		`const r = ${f}(${t}); return r && typeof r.then === "function" ? r : null;`,
 	fmt_ptr_id: ([v]) =>
 		`if (${v} === null || ${v} === undefined || (typeof ${v} !== "object" && typeof ${v} !== "function")) return 0n; const t = (globalThis.__fmtptr ??= { m: new WeakMap(), n: 1 }); let id = t.m.get(${v}); if (!id) { id = t.n++; t.m.set(${v}, id); } return BigInt(id);`,
+	fmt_deref: ([p]) => `return ${p}.value;`,
 	fmt_host_type: ([v]) =>
 		`if (${v} === null || ${v} === undefined || (typeof ${v} !== "object" && typeof ${v} !== "function")) return ""; const h = globalThis.__gfHostT?.get(${v}); if (h !== undefined) return h; try { const t = ${v}.__t; return typeof t === "string" && (t.charCodeAt(0) === 91 || t.startsWith("map[")) ? t : ""; } catch { return ""; }`,
-	fmt_host_value: ([v]) =>
-		`if (typeof ${v} !== "object" || ${v} === null) return ""; try { if (${v}.__nils) return "[]"; if (${v}.__nilm) return "map[]"; if (${v}.__nilp) return ""; const f = (x) => x == null ? "<nil>" : typeof x !== "object" ? String(x) : Array.isArray(x) ? "[" + x.map(f).join(" ") + "]" : x.__map || x.__t?.startsWith("map[") ? "map[" + Object.keys(x).sort().map((k) => k + ":" + f(x[k])).join(" ") + "]" : String(x); return f(${v}); } catch { try { return String(${v}); } catch { return "[object]"; } }`,
+	// A Go struct (it has `__clone`) is none of these: its toString is its
+	// map key encoding, and it prints as nil like any undescribed value.
+	fmt_host_value: ([v, h]) =>
+		`if (typeof ${v} !== "object" || ${v} === null) return ""; const g = ${h} || globalThis.__gfHostT?.has(${v}); try { if (${v}.__nils) return "[]"; if (${v}.__nilm) return "map[]"; if (${v}.__nilp) return ""; const m = (x) => x.__map || x.__t?.startsWith("map["); const f = (x) => x == null || typeof x.__clone === "function" ? "<nil>" : typeof x !== "object" ? String(x) : Array.isArray(x) ? "[" + x.map(f).join(" ") + "]" : m(x) ? "map[" + Object.keys(x).sort().map((k) => k + ":" + f(x[k])).join(" ") + "]" : String(x); return g || Array.isArray(${v}) || m(${v}) ? f(${v}) : ""; } catch { if (!g) return ""; try { return String(${v}); } catch { return "[object]"; } }`,
 	math_float64bits: ([f]) =>
 		`const $b = new ArrayBuffer(8); new Float64Array($b)[0] = ${f}; return new BigUint64Array($b)[0];`,
 	math_float64frombits: ([u]) =>

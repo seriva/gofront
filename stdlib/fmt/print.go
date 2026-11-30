@@ -634,14 +634,15 @@ func (p *pp) printArg(a fmtrt.Arg, verb rune) {
 // the operand: a pointer prints as the value it points to only at depth 0.
 func (p *pp) printDesc(a fmtrt.Arg, verb rune, depth int, ro bool) {
 	if a.K == fmtrt.KInterface {
-		if a.V == nil {
-			p.writeString(nilAngleString)
-			return
-		}
 		// A `.d.ts` object named by its static type is formatted as the host
-		// object it is, not by what its JS shape looks like.
+		// object it is, not by what its JS shape looks like, and so is a nil
+		// slice of them, which reads as nil here.
 		if a.T != "" {
 			p.printDesc(fmtrt.Arg{K: fmtrt.KNone, T: a.T, V: a.V}, verb, depth, ro)
+			return
+		}
+		if a.V == nil {
+			p.writeString(nilAngleString)
 			return
 		}
 		// An operand held in an interface at the top level is the operand
@@ -711,7 +712,7 @@ func (p *pp) printDesc(a fmtrt.Arg, verb rune, depth int, ro bool) {
 		// here is a nil func in an interface, which has no type to look up,
 		// and prints as nil.
 		if verb == 'v' {
-			if s := fmtrt.HostValue(a.V); s != "" {
+			if s := fmtrt.HostValue(a.V, a.T != ""); s != "" {
 				p.writeString(s)
 				return
 			}

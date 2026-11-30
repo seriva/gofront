@@ -1916,9 +1916,108 @@ test("boxing a .d.ts object leaves it unmodified", () => {
 	assertEqual(Object.getOwnPropertyNames(obj).join(), "toString");
 });
 
+const FMT_TYPES_HEAD = `package main
+
+import (
+	"fmt"
+	"js:./types.d.ts"
+)
+
+type PL []Plain
+type D struct{ L []Plain }
+type G struct{ M map[string]Plain }
+type H struct{ S struct{ L []Plain } }
+
+func main() {
+`;
+
+test("%p of a local .d.ts slice or map keeps its identity and its type tag", () => {
+	const out = runHost(`${FMT_TYPES_HEAD}
+	var ll any = plainList
+	m := map[string]Plain{"k": plainObj}
+	var ma any = m
+	a, b := fmt.Sprintf("%p", plainList), fmt.Sprintf("%p", plainList)
+	c := fmt.Sprintf("%p", m)
+	fmt.Println(a == b, a != "0x0", c != "0x0", c != a, fmt.Sprintf("%p", m) == c)
+	var nl []Plain
+	fmt.Println(fmt.Sprintf("%p", nl), fmt.Sprintf("%T %T", ll, ma))
+	_, ok := ll.([]Plain)
+	pl := PL(plainList)
+	_ = fmt.Sprintf("%v %p", pl, pl)
+	var pa any = pl
+	_, isPL := pa.(PL)
+	fmt.Println(ok, isPL, fmt.Sprintf("%T", pa))
+}
+`);
+	assertEqual(
+		out,
+		[
+			"true true true true true",
+			"0x0 []Plain map[string]Plain",
+			"true true main.PL",
+		].join("\n"),
+	);
+});
+
+test("fmt prints a struct holding local .d.ts slices and maps by its fields", () => {
+	const out = runHost(`${FMT_TYPES_HEAD}
+	b := D{plainList}
+	fmt.Println(fmt.Sprintf("%v|%+v", b, b))
+	fmt.Println(fmt.Sprintf("%v", G{map[string]Plain{"k": plainObj}}))
+	fmt.Println(fmt.Sprintf("%v %v", &b, []D{b}))
+	var bb any = b
+	fmt.Println(fmt.Sprintf("%v|%T", bb, bb))
+	h := H{}
+	fmt.Println(fmt.Sprintf("%v %v", D{}, h))
+	h.S.L = plainList
+	fmt.Println(fmt.Sprintf("%+v", h))
+}
+`);
+	assertEqual(
+		out,
+		[
+			"{[[object Plain]]}|{L:[[object Plain]]}",
+			"{map[k:[object Plain]]}",
+			"&{[[object Plain]]} [{[[object Plain]]}]",
+			"{[[object Plain]]}|main.D",
+			"{[]} {{[]}}",
+			"{S:{L:[[object Plain]]}}",
+		].join("\n"),
+	);
+});
+
+test("only a program that boxes a .d.ts value gets the host boxing helper", () => {
+	const compile = (main) => {
+		const { res, errors } = withTempDir(
+			{ "main.go": main, "types.d.ts": HOST_DTS },
+			(dir) => toCompileResult(() => compileDir(dir)),
+		);
+		assertEqual(errors.map((e) => e.message).join(), "");
+		return res.js;
+	};
+	const plain = compile(`package main
+
+func take(v any) { println(v != nil) }
+
+func main() { take([]int{1}) }
+`);
+	assertContains(plain, "__ity(");
+	assert(!plain.includes("__gfHostT"), "no host side table");
+	const host = compile(`package main
+
+import "js:./types.d.ts"
+
+func take(v any) { println(v != nil) }
+
+func main() { take(plainObj) }
+`);
+	assertContains(host, '__ityh(plainObj, "Plain")');
+});
+
 test("the host fmt intrinsics are declared and compile on js and wasm", () => {
 	assertEqual(INTRINSICS.get("fmt_host_type"), "func(any) string");
-	assertEqual(INTRINSICS.get("fmt_host_value"), "func(any) string");
+	assertEqual(INTRINSICS.get("fmt_host_value"), "func(any, bool) string");
+	assertEqual(INTRINSICS.get("fmt_deref"), "func(any) any");
 	const main = `package main
 
 import "fmt"

@@ -163,24 +163,6 @@ function mentionsLocalNamespace(t, depth) {
 	}
 }
 
-// The types a type of the package spells through, which the generated file
-// reaches by the real Go type of the value that holds them.
-function memberTypes(u) {
-	switch (u?.kind) {
-		case "struct":
-			return (u._structFields ?? []).map((f) => f.type);
-		case "pointer":
-			return [u.base];
-		case "slice":
-		case "array":
-			return [u.elem];
-		case "map":
-			return [u.key, u.value];
-		default:
-			return [];
-	}
-}
-
 // Whether a type built from `.d.ts` types can be a case of the lookup: a
 // slice or map of them is told apart by the tag it gets on entering an
 // interface, so only one that does is a case. A host object itself carries no
@@ -237,6 +219,9 @@ class FmtGen extends TypeSpeller {
 		// A package with a format call: %d and %+v call no methods, so an
 		// error or Stringer in an interface is described by its type too.
 		this.formatted = formatted;
+		// Whether the builder being generated reads its members as their real
+		// Go types (see `genBuilder`).
+		this.realTyped = false;
 		this.prefix = `gff_${String(pkgName).replace(/[^A-Za-z0-9_]/g, "_")}_`;
 		this.builders = new Map(); // key -> function name
 		this.wrappers = new Map(); // signature -> function name
@@ -351,10 +336,6 @@ class FmtGen extends TypeSpeller {
 		// A named struct is as spellable as its fields (a type may hold itself).
 		const u = under(t);
 		if (u?.kind === "namespace") return false;
-		// The builder of a named type reads its members as the real Go types, so
-		// one spelled `any` for a local declaration file's type would not take
-		// them.
-		if (memberTypes(u).some(spellsApart)) return false;
 		if (u?.kind !== "struct" || seen.has(t)) return true;
 		seen.add(t);
 		return this.spellableStruct(u, ok);
@@ -460,6 +441,7 @@ class FmtGen extends TypeSpeller {
 		// A host object tells nothing of its own type: the description names it.
 		if (t?.kind === "namespace")
 			return `fmtrt.Arg{K: fmtrt.KInterface, T: ${T}, V: ${x}}`;
+		if (this.realTyped && spellsApart(t)) return this.describeApart(t, T, x);
 		if (isInterface(t) || t?.kind === "typeParam") {
 			if (this.formatted || !isMethodOnly(t)) this.needsLookup = true;
 			return `fmtrt.Arg{K: fmtrt.KInterface, V: ${x}}`;
@@ -468,6 +450,24 @@ class FmtGen extends TypeSpeller {
 		const u = under(t);
 		if (u?.kind === "basic") return this.describeBasic(u.name, T, x, m);
 		return `${this.builder(t)}(${x})`;
+	}
+
+	// A member of a named type that is built from a local declaration file's
+	// types (`[]Plain`): `x` has its real Go type, which the builders, taking
+	// the type spelled with `any`, would not take. A slice, array or map
+	// converted to `any` here gets the tag of its real type, which fmt prints
+	// it by.
+	describeApart(t, T, x) {
+		switch (t.kind) {
+			case "struct":
+				return this.structArg(t, T, this.methodFields(t, x), x);
+			case "pointer":
+				return `fmtrt.Arg{K: fmtrt.KPtr, T: ${T}, Nil: ${x} == nil, Ptr: ${x}, Boxed: true}`;
+			case "func":
+				return `fmtrt.Arg{K: fmtrt.KFunc, T: ${T}, Nil: ${x} == nil, Ptr: ${x}}`;
+			default:
+				return `fmtrt.Arg{K: fmtrt.KInterface, T: ${T}, V: ${x}}`;
+		}
 	}
 
 	describeBasic(name, T, x, m) {
@@ -516,19 +516,25 @@ class FmtGen extends TypeSpeller {
 			func: () =>
 				`fmtrt.Arg{K: fmtrt.KFunc, T: ${T}, Nil: x == nil, Ptr: x${m}}`,
 		}[u.kind];
+		// A builder of a type spelled with `any` for a local declaration file's
+		// types reads its members as spelled; any other reads them as the real
+		// Go types (see `describeApart`).
+		const prev = this.realTyped;
+		this.realTyped = !spellsApart(t);
 		const expr = body ? body() : `fmtrt.Arg{K: fmtrt.KInterface, V: x}`;
+		this.realTyped = prev;
 		this.out.push(
 			`func ${name}(x ${this.spell(t)}) fmtrt.Arg {\n\treturn ${expr}\n}`,
 		);
 	}
 
-	structArg(u, T, m) {
+	structArg(u, T, m, x = "x") {
 		const cases = [];
 		let n = 0;
 		for (const f of u._structFields ?? []) {
 			const names = f.embedded ? [embeddedFieldName(f)] : f.names;
 			for (const name of names) {
-				const sel = `x.${name}`;
+				const sel = `${x}.${name}`;
 				const desc = this.describe(f.type, sel);
 				cases.push(`\t\tcase ${n}:\n\t\t\treturn ${q(name)}, ${desc}`);
 				n++;
@@ -558,18 +564,22 @@ class FmtGen extends TypeSpeller {
 				? ", IsBytes: true, Bytes: []byte(x)"
 				: ", IsBytes: true, Bytes: x[:]"
 			: "";
-		// The generated file spells a local `.d.ts` element `any`, so converting
-		// the slice to `Ptr` would tag it `[]interface {}` over its own tag.
-		const ptr = mentionsLocalNamespace(u, 0) ? "" : ", Ptr: x";
-		const nil = kind === "KSlice" ? `, Nil: x == nil${ptr}` : "";
+		const nil = kind === "KSlice" ? `, Nil: x == nil${this.ptrField()}` : "";
 		return `fmtrt.Arg{K: fmtrt.${kind}, T: ${T}, N: ${len}${nil}${bytes}, Elem: func(i int) fmtrt.Arg {\n\t\treturn ${this.describe(u.elem, "x[i]")}\n\t}${m}}`;
+	}
+
+	// The Ptr field of the description of the slice or map `x`. A builder that
+	// spells a local `.d.ts` element `any` would tag the slice `[]interface {}`
+	// over the tag of its real type by converting it to `any`: it reads it
+	// through a pointer instead, which is what gets the tag.
+	ptrField() {
+		return this.realTyped ? ", Ptr: x" : ", Ptr: fmtrt.Deref(&x)";
 	}
 
 	mapArg(u, T, m) {
 		const key = this.describe(u.key, "k");
 		const val = this.describe(u.value, "v");
-		const ptr = mentionsLocalNamespace(u, 0) ? "" : ", Ptr: x";
-		return `fmtrt.Arg{K: fmtrt.KMap, T: ${T}, Nil: x == nil${ptr}, N: len(x), Entries: func() []fmtrt.Entry {\n\t\tif x == nil {\n\t\t\treturn nil\n\t\t}\n\t\tes := make([]fmtrt.Entry, 0, len(x))\n\t\tfor k, v := range x {\n\t\t\tes = append(es, fmtrt.Entry{Key: ${key}, Val: ${val}})\n\t\t}\n\t\treturn es\n\t}${m}}`;
+		return `fmtrt.Arg{K: fmtrt.KMap, T: ${T}, Nil: x == nil${this.ptrField()}, N: len(x), Entries: func() []fmtrt.Entry {\n\t\tif x == nil {\n\t\t\treturn nil\n\t\t}\n\t\tes := make([]fmtrt.Entry, 0, len(x))\n\t\tfor k, v := range x {\n\t\t\tes = append(es, fmtrt.Entry{Key: ${key}, Val: ${val}})\n\t\t}\n\t\treturn es\n\t}${m}}`;
 	}
 
 	pointerArg(u, T, m) {
