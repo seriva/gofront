@@ -785,6 +785,18 @@ export const expressionGenMethods = {
 				expr._ifaceBoxing = false;
 			}
 		}
+		if (this._needsHostVariadicWrap(expr)) {
+			// A variadic browser function held as a Go func value is called as
+			// Go calls a variadic func: `{ __sp }` for `f(xs...)`.
+			expr._hvaWrapping = true;
+			try {
+				this.useHelper("hva");
+				const nFixed = Math.max(0, (expr._type.params?.length ?? 1) - 1);
+				return `__hva(${this.genExpr(expr)}, ${nFixed})`;
+			} finally {
+				expr._hvaWrapping = false;
+			}
+		}
 		const f32 = this._genFloat32Const(expr);
 		if (f32 !== null) return f32;
 		const c64 = this._genComplex64Const(expr);
@@ -1531,6 +1543,28 @@ export const expressionGenMethods = {
 			return `${sel}.bind(${base})`;
 		}
 		return sel;
+	},
+
+	// A variadic browser function read as a value (not called). A Go variable
+	// holding one was wrapped where it was initialised.
+	_needsHostVariadicWrap(expr) {
+		const t = expr._type;
+		if (
+			expr._callee ||
+			expr._hvaWrapping ||
+			expr.kind === "ParenExpr" ||
+			t?._hostFunc !== true ||
+			t.variadic !== true
+		)
+			return false;
+		if (expr.kind !== "Ident") return true;
+		return (
+			BROWSER_GLOBALS.has(expr.name) ||
+			!!this.checker?._externalNames?.has(expr.name) ||
+			[...(this.jsImports?.values() ?? [])].some((names) =>
+				names.includes(expr.name),
+			)
+		);
 	},
 
 	// `el.method`, `window.fn` or `MyNS.fn` read as a value: a function of a

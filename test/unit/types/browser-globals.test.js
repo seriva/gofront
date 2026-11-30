@@ -493,7 +493,7 @@ test("a stored browser function spreads a slice as a JavaScript spread", () => {
 	fn(xs...)
 }`);
 	assertContains(js, "fn(...(xs ?? []))");
-	absent(js, "__sp");
+	absent(js, "{ __sp:");
 });
 
 test("a stored browser method keeps its receiver and takes any argument count", () => {
@@ -606,7 +606,7 @@ test("a stored browser function never assigned stays a browser call", () => {
 	println(other)
 }`);
 	assertContains(js, "fn(...(xs ?? []));");
-	absent(js, "__sp");
+	absent(js, "{ __sp:");
 });
 
 test("a browser function variable of another function is unaffected by an assignment there", () => {
@@ -1142,6 +1142,229 @@ func main() {
 }`),
 		"true true true false",
 	);
+});
+
+section("Stored variadic browser functions");
+
+// Runs `src` with `console.log` recording each call's arguments and receiver.
+const runStored = (src, dts = null, globals = {}) => {
+	const calls = [];
+	const mk =
+		(name) =>
+		(...a) => {
+			const show = (x) => {
+				try {
+					return JSON.stringify(x);
+				} catch {
+					return "X";
+				}
+			};
+			calls.push(`${name}(${a.map(show).join(",")})`);
+		};
+	const log = mk("log");
+	const g = {
+		console: { log },
+		...globals(mk, calls),
+	};
+	const code = body(`${dts ? 'import "js:./types.d.ts"\n' : ""}${src}`);
+	const js = dts
+		? (() => {
+				const r = compileDts(dts, code);
+				assertEqual((r.errors ?? []).map((e) => e.message).join(), "");
+				return r.js;
+			})()
+		: compiled(src);
+	runJs(js, g);
+	return calls.join(" ");
+};
+const noGlobals = () => ({});
+
+test("a variadic browser function stored in a typed variable spreads", () => {
+	assertEqual(
+		runStored(
+			`func main() {
+	xs := []any{"a", "b"}
+	var g func(...any) = console.log
+	g(xs...)
+}`,
+			null,
+			noGlobals,
+		),
+		'log("a","b")',
+	);
+});
+
+test("a typed variable assigned a variadic browser function spreads", () => {
+	assertEqual(
+		runStored(
+			`func main() {
+	xs := []any{"a", "b"}
+	var h func(...any)
+	h = console.log
+	h(xs...)
+}`,
+			null,
+			noGlobals,
+		),
+		'log("a","b")',
+	);
+});
+
+test("a variadic browser function passed as a callback spreads", () => {
+	assertEqual(
+		runStored(
+			`func pass(f func(...any), xs []any) { f(xs...) }
+
+func main() {
+	pass(console.log, []any{"a", "b"})
+}`,
+			null,
+			noGlobals,
+		),
+		'log("a","b")',
+	);
+});
+
+test("a stored browser method keeps its receiver when it spreads", () => {
+	let thisOk = false;
+	const got = [];
+	const cl = {
+		add(...a) {
+			thisOk = this === cl;
+			got.push(a.join("|"));
+		},
+	};
+	runJs(
+		compiled(`func main() {
+	el := document.getElementById("x")
+	cls := []string{"a", "b"}
+	var add func(...string) = el.classList.add
+	add(cls...)
+}`),
+		{ document: { getElementById: () => ({ classList: cl }) } },
+	);
+	assertEqual(got.join(), "a|b");
+	assert(thisOk, "lost the receiver");
+});
+
+test("a variadic browser function in a local alias passes to a typed variable", () => {
+	assertEqual(
+		runStored(
+			`func main() {
+	xs := []any{"a", "b"}
+	fn := console.log
+	var g func(...any) = fn
+	g(xs...)
+	fn(xs...)
+}`,
+			null,
+			noGlobals,
+		),
+		'log("a","b") log("a","b")',
+	);
+});
+
+test("a stored variadic browser function takes a nil slice, plain arguments and a cross-origin window", () => {
+	assertEqual(
+		runStored(
+			`func main() {
+	var xs []any
+	var g func(...any) = console.log
+	g(xs...)
+	g("a", "b")
+	g(window.opener)
+}`,
+			null,
+			() => ({ window: { opener: crossOrigin() } }),
+		),
+		'log() log("a","b") log(X)',
+	);
+});
+
+const hostDts = `
+interface Host { cb: (...a: any[]) => void }
+declare var host: Host;
+declare function makeLog(): (...a: any[]) => void;
+declare function myLog(...a: any[]): void;
+declare function emit(tag: string, ...a: any[]): void;
+declare namespace NS { function log(...a: any[]): void }
+`;
+const hostGlobals = (mk) => ({
+	host: { cb: mk("cb") },
+	makeLog: () => mk("made"),
+	myLog: mk("myLog"),
+	emit: mk("emit"),
+	NS: { log: mk("ns") },
+});
+
+test("a declared callback property stored in a typed variable spreads", () => {
+	assertEqual(
+		runStored(
+			`func main() {
+	xs := []any{"a", "b"}
+	var g func(...any) = host.cb
+	g(xs...)
+}`,
+			hostDts,
+			hostGlobals,
+		),
+		'cb("a","b")',
+	);
+});
+
+test("a declared factory result stored in a typed variable spreads", () => {
+	assertEqual(
+		runStored(
+			`func main() {
+	xs := []any{"a", "b"}
+	var g func(...any) = makeLog()
+	g(xs...)
+}`,
+			hostDts,
+			hostGlobals,
+		),
+		'made("a","b")',
+	);
+});
+
+test("a declared namespace function stored in a typed variable spreads", () => {
+	assertEqual(
+		runStored(
+			`func main() {
+	xs := []any{"a", "b"}
+	var g func(...any) = NS.log
+	g(xs...)
+}`,
+			hostDts,
+			hostGlobals,
+		),
+		'ns("a","b")',
+	);
+});
+
+test("a declared top-level variadic function stored in a typed variable spreads", () => {
+	assertEqual(
+		runStored(
+			`func main() {
+	xs := []any{"a", "b"}
+	var g func(...any) = myLog
+	g(xs...)
+	var e func(string, ...any) = emit
+	e("x", xs...)
+}`,
+			hostDts,
+			hostGlobals,
+		),
+		'myLog("a","b") emit("x","a","b")',
+	);
+});
+
+test("a direct call of a variadic browser function stays unwrapped", () => {
+	const js = compiled(`func main() {
+	xs := []any{"a", "b"}
+	console.log(xs...)
+}`);
+	absent(js, "__hva");
 });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

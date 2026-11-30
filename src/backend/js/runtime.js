@@ -327,6 +327,19 @@ export const HELPER_VA = `var __va = __va || function(a, nilEmpty) {
   try { return f.__sp !== undefined ? f.__sp : a; } catch { return a; }
 };`;
 
+// A variadic browser function stored in a Go func value: `f(xs...)` to Go
+// passes `{ __sp: xs }`, so the adapter spreads it for the browser function.
+// A cross-origin window as the last argument has no `__sp` to read.
+export const HELPER_HVA = `var __hva = __hva || function(f, n) {
+  if (typeof f !== "function") return f;
+  return (...a) => {
+    const s = a.length === n + 1 ? a[n] : undefined;
+    let sp = false;
+    if (s !== null && typeof s === "object") { try { sp = "__sp" in s; } catch {} }
+    return sp ? f(...a.slice(0, n), ...(s.__sp ?? [])) : f(...a);
+  };
+};`;
+
 // Copy of a value whose type is a type parameter.  `z` is the argument's
 // zero-value factory: an object zero means a struct or array (copied by
 // value); anything else (scalars, pointers, interfaces) is returned as is.
