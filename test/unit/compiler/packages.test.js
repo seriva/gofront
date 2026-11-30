@@ -2146,6 +2146,69 @@ for (const target of ["js", "both", "wasm"]) {
 			assert(badFn.includes("does not satisfy"), `got: ${badFn}`);
 		});
 	}
+
+	test(`a declaring package's own import alias is not hidden by the importer's (${target})`, async () => {
+		const files = (body) => ({
+			"a/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype X int\ntype Num interface{ ~int }\n`,
+			"b/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype X int\ntype Num interface{ ~string }\n`,
+			"u1/u1.go": `//gofront:target ${target}\npackage u1\nimport l "../a/lib"\ntype N[T l.Num] struct{ V T }\ntype A[T l.Num] = []T\nfunc Id[T l.Num](v T) T { return v }\n`,
+			"main.go": `//gofront:target ${target}\npackage main\nimport (\n\tl "./b/lib"\n\t"./u1"\n)\nfunc main() { var z l.X; _ = z; ${body} }\n`,
+		});
+		assertEqual(
+			await failure(
+				files("var x u1.N[int]; var a u1.A[int]; _, _ = x, a; _ = u1.Id(1)"),
+			),
+			"",
+		);
+		for (const bad of [
+			"var x u1.N[string]; _ = x",
+			"var a u1.A[string]; _ = a",
+			'_ = u1.Id("s")',
+		]) {
+			const msg = await failure(files(bad));
+			assert(msg.includes("does not satisfy"), `${bad}: ${msg}`);
+		}
+	});
+
+	const shadow = (imports, body) => ({
+		"a/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype X int\ntype Num interface{ ~int }\n`,
+		"b/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype X int\ntype Num interface{ ~string }\n`,
+		"u1/u1.go": `//gofront:target ${target}\npackage u1\nimport "../a/lib"\ntype N[T lib.Num] struct{ V T; W lib.X }\nfunc Id[T lib.Num](v T) T { return v }\n`,
+		"main.go": `//gofront:target ${target}\npackage main\nimport (\n${imports.map((n) => `\t${n}`).join("\n")}\n)\n${body}\n`,
+	});
+	const shadowing = {
+		"the importer's own lib": ['"./b/lib"', '"./u1"'],
+		"the importer's own lib, imported after": ['"./u1"', '"./b/lib"'],
+		"the importer's own lib under an alias": ['l "./b/lib"', '"./u1"'],
+		"the same package as the declaring one": ['"./a/lib"', '"./u1"'],
+	};
+	for (const [what, imports] of Object.entries(shadowing)) {
+		const used = imports.some((i) => i.includes("b/lib"))
+			? imports.some((i) => i.startsWith("l "))
+				? "l.X"
+				: "lib.X"
+			: "lib.X";
+		const use = `var y ${used}; _ = y;`;
+		test(`a generic declaration keeps its own constraint when ${what} is imported (${target})`, async () => {
+			assertEqual(
+				await failure(
+					shadow(
+						imports,
+						`func main() { ${use} var x u1.N[int]; _ = x; _ = u1.Id(1) }`,
+					),
+				),
+				"",
+			);
+			const badType = await failure(
+				shadow(imports, `func main() { ${use} var x u1.N[string]; _ = x }`),
+			);
+			assert(badType.includes("does not satisfy"), `got: ${badType}`);
+			const badFn = await failure(
+				shadow(imports, `func main() { ${use} _ = u1.Id("s") }`),
+			);
+			assert(badFn.includes("does not satisfy"), `got: ${badFn}`);
+		});
+	}
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

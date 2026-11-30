@@ -835,6 +835,13 @@ export const resolveMethods = {
 	// `_inDeclContext`) sees every name, as that package's own scope is not
 	// this checker's.
 	_typeNamed(name) {
+		// A generic declaration from another package names what that package
+		// imports (`lib.Num`): its own table comes before this file's, whose
+		// imports may bind the same name to another package's type.
+		if (this._ownerPkg !== this._pkgId) {
+			const foreign = this._foreignTypes?.get(this._ownerPkg)?.get(name);
+			if (foreign) return foreign;
+		}
 		if (this._ungated === 0 && this._importKeys.has(name)) {
 			const imported = this._importedType(this.globals.parent, name);
 			if (imported) return imported;
