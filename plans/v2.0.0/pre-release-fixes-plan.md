@@ -262,11 +262,11 @@ Root: `genBlock` (`src/backend/js/statements.js:162-183`) calls `_definesShadowe
   - Done when: `_checkArrayLitKeys` only exempts unevaluated constants whose checked type is an integer or untyped integer/rune
 
 ### Phase 2: WebAssembly Zero-Initialized Slice Elements (root `wasm-array-slice-elem-zero`)
-- [ ] Task 2.1: Initialize slice-typed array and `make` slice elements to the empty-slice global in WASM (W1.1–W1.2, W1.4–W1.5)
+- [x] Task 2.1: Initialize slice-typed array and `make` slice elements to the empty-slice global in WASM (W1.1–W1.2, W1.4–W1.5)
   - Files: `src/backend/wasm/emit.js` (`_emitNewArray`), `src/backend/wasm/emit-builtins.js` (`emitMakeSlice`)
   - Test: `test/unit/language/slices.test.js`: W1.1 (`var a [1][]int; len(a[0])`, `[0]int(a[0])`), W1.2 (`make([][]int, 1)` + `append`), W1.4 (`var a [2][2][]int`), W1.5 (`type Ints []int; make([]Ints, 1)` + `append`) with `assertAllTargetsOutput`
   - Done when: `_emitNewArray` fills slice-typed element arrays via `global.get emptyGlobalIndex` + `array.new` and `emitMakeSlice` routes slice elements through it, eliminating null-pointer dereferences across all local/nested/named cases
-- [ ] Task 2.2: Initialize package-level global arrays of slices in WASM (W1.3)
+- [x] Task 2.2: Initialize package-level global arrays of slices in WASM (W1.3)
   - Files: `src/backend/wasm/globals.js` (`_zeroArrayConst`)
   - Test: `test/unit/language/slices.test.js`: W1.3 (`var a [2][]int` and `var big [70][]int` and `var nested [2][2][]int` at package level) with `assertAllTargetsOutput`, plus existing string/struct global array controls
   - Done when: package-level arrays (including large and nested arrays) whose elements are slices initialize every slot to the empty-slice global and validate/run on `wasm`

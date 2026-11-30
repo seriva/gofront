@@ -1766,6 +1766,20 @@ export class FunctionEmitter {
 			this.pushInstruction({ op: "array.new", typeIndex: arrInfo.typeIndex });
 			return;
 		}
+		const sliceElem =
+			elemType?.kind !== "pointer" && isSliceType(elemType, this.mod.checker)
+				? this.mod.getSliceType(this._getSliceElemType(elemType))
+				: null;
+		if (sliceElem) {
+			// A zero slice is the shared empty-slice struct, never a null ref.
+			this.pushInstruction({
+				op: "global.get",
+				index: sliceElem.emptyGlobalIndex,
+			});
+			emitLen();
+			this.pushInstruction({ op: "array.new", typeIndex: arrInfo.typeIndex });
+			return;
+		}
 		emitLen();
 		this.pushInstruction({
 			op: "array.new_default",
