@@ -197,9 +197,18 @@ func collect(d *dep, found []*observer, r int) []*observer {
 
 // changed reports whether any dependency of o changed since it last ran.
 func changed(o *observer) bool {
-	for i, d := range o.deps {
+	// refresh can evaluate a Computed that disposes o, which clears o.deps and
+	// o.seen, so walk snapshots of them.
+	deps, seen := o.deps, o.seen
+	for i, d := range deps {
 		refresh(d)
-		if d.version != o.seen[i] {
+		if o.disposed {
+			return false
+		}
+		if o.must {
+			return true
+		}
+		if d.version != seen[i] {
 			return true
 		}
 	}

@@ -708,6 +708,78 @@ test("an Effect disposed while it runs does not run again", () => {
 	assertEqual(lines.join(","), "1 0,2 1,end 2");
 });
 
+section("gom signals — disposal while checking dependencies");
+
+test("an Effect disposed by a Computed it reads is skipped", () => {
+	const lines = run(`
+	s := gom.NewSignal(1)
+	var stop func()
+	c := gom.NewComputed(func() int {
+		v := s.Get() * 10
+		if v == 20 {
+			stop()
+		}
+		return v
+	})
+	stop = gom.Effect(func() { println("eff", c.Get()) })
+	s.Set(2)
+	println("after")`);
+	assertEqual(lines.join(","), "eff 10,after");
+});
+
+test("an Effect with two dependencies disposed by the first is skipped", () => {
+	const lines = run(`
+	s := gom.NewSignal(1)
+	s2 := gom.NewSignal(10)
+	var stop func()
+	c := gom.NewComputed(func() int {
+		v := s.Get() * 10
+		if v == 20 {
+			stop()
+		}
+		return v
+	})
+	stop = gom.Effect(func() { println("eff", c.Get(), s2.Get()) })
+	s.Set(2)
+	println("after")`);
+	assertEqual(lines.join(","), "eff 10 10,after");
+});
+
+test("an Effect disposed by a chained Computed is skipped", () => {
+	const lines = run(`
+	s := gom.NewSignal(1)
+	var stop func()
+	c1 := gom.NewComputed(func() int {
+		v := s.Get() * 10
+		if v == 20 {
+			stop()
+		}
+		return v
+	})
+	c2 := gom.NewComputed(func() int { return c1.Get() + 1 })
+	stop = gom.Effect(func() { println("eff", c2.Get()) })
+	s.Set(2)
+	println("after")`);
+	assertEqual(lines.join(","), "eff 11,after");
+});
+
+test("a Computed Subscribe disposed by a Computed refresh is skipped", () => {
+	const lines = run(`
+	s := gom.NewSignal(1)
+	var stop func()
+	c := gom.NewComputed(func() int {
+		v := s.Get() * 10
+		if v == 20 {
+			stop()
+		}
+		return v
+	})
+	stop = c.Subscribe(func(v int) { println("sub", v) })
+	s.Set(2)
+	println("after")`);
+	assertEqual(lines.join(","), "after");
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
