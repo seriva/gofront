@@ -1050,7 +1050,7 @@ export const assignabilityMethods = {
 	// from the value itself is a Go type unless only browser functions are
 	// stored there: a variable (`_inferredVarType`) and a type argument
 	// (`substituteType`). A conversion or type assertion goes where its value
-	// goes: the operand of `any(f)`, `func(...any)(f)` or `a.(T)` is a Go
+	// goes: the operand of `any(f)`, `I(f)`, `func(...any)(f)` or `a.(T)` is a Go
 	// destination exactly when that expression is, so `dyn.m(any(f))` hands
 	// JavaScript what `dyn.m(f)` does.
 	_markGoDest(target, node) {
@@ -1110,7 +1110,9 @@ export const assignabilityMethods = {
 		this._retypeUntypedShift(target, source, operand ?? node);
 		this._tagComplexConst(target, source, operand ?? node);
 		this._markIfaceBox(target, source, node);
-		this._markGoDest(target, operand ?? node);
+		// A conversion's operand goes where the conversion's value goes
+		// (`_markGoDest` passes the mark through it), so `I(f)` never marks it.
+		if (ctx !== "conversion") this._markGoDest(target, operand ?? node);
 		this._checkWasmIfaceProvider(target, source, node);
 		// The results of a forwarded call (`g(f())`) have no node of their own:
 		// errors report at the call that yields them, as Go does. The rewrites

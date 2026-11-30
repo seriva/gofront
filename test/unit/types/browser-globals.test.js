@@ -1863,6 +1863,53 @@ test("a converted variadic browser function handed to a JS-dynamic value is the 
 	);
 });
 
+test("a variadic browser function converted to an interface type and handed to JavaScript is the function itself", () => {
+	assertEqual(
+		runHandOver(`type A any
+type I interface{}
+
+func main() {
+	dyn.m(interface{}(onEv))
+	dyn(interface{}(onEv))
+	dyn.m((interface{})(onEv))
+	dyn.m(A(onEv))
+	dyn.m(I((func(...any))(onEv)))
+	takeAny(interface{}(onEv))
+	host.m(I(onEv))
+	func() { defer dyn.m(interface{}(onEv)) }()
+	dyn.f = onEv
+	if dyn.f == interface{}(onEv) && A(onEv) == dyn.f {
+		takeAny(onEv)
+	}
+}`),
+		[...Array(9).fill("same=true this=true(ev)"), "cb=false"].join(" "),
+	);
+});
+
+test("a variadic browser function converted to an interface type for Go code still spreads", () => {
+	assertEqual(
+		runHandOver(`type I interface{}
+type J interface{ M() }
+type H func(...any)
+
+func (H) M() {}
+
+func callJ(j J, xs ...any) { j.(H)(xs...) }
+
+func main() {
+	xs := []any{"a", "b"}
+	var a = interface{}(onEv)
+	a.(func(...any))(xs...)
+	b := I(onEv)
+	b.(func(...any))(xs...)
+	j := J(H(onEv))
+	j.(H)(xs...)
+	callJ(J(H(onEv)), xs...)
+}`),
+		[...Array(4).fill("this=false(a,b)"), "cb=false"].join(" "),
+	);
+});
+
 test("a direct call of a variadic browser function stays unwrapped", () => {
 	const js = compiled(`func main() {
 	xs := []any{"a", "b"}
