@@ -1144,6 +1144,41 @@ func main() {
 	);
 });
 
+test("a cross-origin window in an any is a map key", () => {
+	assertEqual(
+		crossOriginRun(`func main() {
+	var a any = window.opener
+	m := map[any]int{}
+	m[a] = 1
+	m["x"] = 2
+	v, ok := m[a]
+	println(v, ok, len(m))
+	n := 0
+	for k := range m {
+		if k == a {
+			n++
+		}
+	}
+	delete(m, a)
+	_, ok = m[a]
+	println(n, ok, len(m))
+}`),
+		"1 true 2\n1 false 1",
+	);
+});
+
+test("an unhashable map key in an any still panics", () => {
+	assertEqual(
+		crossOriginRun(`func main() {
+	defer func() { println(recover() != nil) }()
+	var a any = []int{1}
+	m := map[any]int{}
+	m[a] = 1
+}`),
+		"true",
+	);
+});
+
 section("Stored variadic browser functions");
 
 // Runs `src` with `console.log` recording each call's arguments and receiver.
@@ -1286,6 +1321,7 @@ interface Host { cb: (...a: any[]) => void }
 declare var host: Host;
 declare function makeLog(): (...a: any[]) => void;
 declare function myLog(...a: any[]): void;
+declare var cbVar: (...a: any[]) => void;
 declare function emit(tag: string, ...a: any[]): void;
 declare namespace NS { function log(...a: any[]): void }
 `;
@@ -1293,6 +1329,7 @@ const hostGlobals = (mk) => ({
 	host: { cb: mk("cb") },
 	makeLog: () => mk("made"),
 	myLog: mk("myLog"),
+	cbVar: mk("cbVar"),
 	emit: mk("emit"),
 	NS: { log: mk("ns") },
 });
@@ -1357,6 +1394,83 @@ test("a declared top-level variadic function stored in a typed variable spreads"
 		),
 		'myLog("a","b") emit("x","a","b")',
 	);
+});
+
+test("a Go function assigned to a declared variadic callback property runs", () => {
+	assertEqual(
+		runStored(
+			`func main() {
+	host.cb = func(xs ...any) { console.log("go", len(xs)) }
+	host.cb("a", "b")
+	var f func(...any)
+	f, host.cb = host.cb, nil
+	console.log(host.cb == nil, f != nil)
+}`,
+			hostDts,
+			hostGlobals,
+		),
+		'log("go",2) log(true,true)',
+	);
+});
+
+test("a Go function assigned to a declared variadic variable runs", () => {
+	assertEqual(
+		runStored(
+			`func main() {
+	cbVar = func(xs ...any) { console.log("go", len(xs)) }
+	cbVar("a")
+}`,
+			hostDts,
+			hostGlobals,
+		),
+		'log("go",1)',
+	);
+});
+
+test("a declared variadic callback property written through a pointer runs", () => {
+	assertEqual(
+		runStored(
+			`func main() {
+	p := &host.cb
+	*p = func(xs ...any) { console.log("go", len(xs)) }
+	host.cb("a", "b", "c")
+	q := &cbVar
+	*q = nil
+	console.log(cbVar == nil, p == &host.cb)
+}`,
+			hostDts,
+			hostGlobals,
+		),
+		'log("go",3) log(true,true)',
+	);
+});
+
+test("a variadic browser function passed twice to a browser API is the same function", () => {
+	const seen = [];
+	const r = compileDts(
+		hostDts,
+		body(`import "js:./types.d.ts"
+
+func main() {
+	window.addEventListener("message", myLog)
+	window.removeEventListener("message", myLog)
+	var g func(...any) = myLog
+	var h func(...any) = myLog
+	window.addEventListener("message", g)
+	window.removeEventListener("message", h)
+}`),
+	);
+	assertEqual((r.errors ?? []).map((e) => e.message).join(), "");
+	runJs(r.js, {
+		myLog: () => {},
+		window: {
+			addEventListener: (_, f) => seen.push(f),
+			removeEventListener: (_, f) => seen.push(f),
+		},
+	});
+	assertEqual(seen.length, 4);
+	assert(seen[0] === seen[1], "a fresh wrapper at each use");
+	assert(seen[2] === seen[3], "a fresh wrapper per variable");
 });
 
 test("a direct call of a variadic browser function stays unwrapped", () => {

@@ -338,6 +338,8 @@ export const statementCheckMethods = {
 		let node = e;
 		while (node.kind === "ParenExpr") node = node.expr;
 		node._nameOk = true;
+		// Codegen writes or addresses it in place: no read-side adapter.
+		node._storeOperand = true;
 	},
 
 	_checkAssignTarget(e, scope) {

@@ -329,15 +329,21 @@ export const HELPER_VA = `var __va = __va || function(a, nilEmpty) {
 
 // A variadic browser function stored in a Go func value: `f(xs...)` to Go
 // passes `{ __sp: xs }`, so the adapter spreads it for the browser function.
-// A cross-origin window as the last argument has no `__sp` to read.
-export const HELPER_HVA = `var __hva = __hva || function(f, n) {
+// A cross-origin window as the last argument has no `__sp` to read. One
+// adapter per function and arity, so a listener added and removed is one.
+export const HELPER_HVA = `var __hvc = __hvc || new WeakMap();
+var __hva = __hva || function(f, n) {
   if (typeof f !== "function") return f;
-  return (...a) => {
+  let byN = __hvc.get(f);
+  if (byN === undefined) __hvc.set(f, byN = new Map());
+  let w = byN.get(n);
+  if (w === undefined) byN.set(n, w = (...a) => {
     const s = a.length === n + 1 ? a[n] : undefined;
     let sp = false;
     if (s !== null && typeof s === "object") { try { sp = "__sp" in s; } catch {} }
     return sp ? f(...a.slice(0, n), ...(s.__sp ?? [])) : f(...a);
-  };
+  });
+  return w;
 };`;
 
 // Copy of a value whose type is a type parameter.  `z` is the argument's
@@ -990,16 +996,25 @@ var __ik = __ik || function(k, tag) {
     }
   }
   if (t === "number" || t === "boolean" || t === "bigint") return "\\u0001" + t + ":" + String(k);
+  if (t !== "object" && t !== "function") return k;
+  let kt;
+  // A cross-origin window throws on any property read, string coercion
+  // included: it keys by identity, as a pointer does.
+  try { kt = k.__t; } catch {
+    const s = "\\u0001*" + __pid(k);
+    if (!__kt.has(s)) __kt.set(s, k);
+    return s;
+  }
   // A slice, map or func in an \`any\` carries its type tag: Go cannot hash it.
-  if ((t === "object" || t === "function") && typeof k.__t === "string" && /^(\\[\\]|map\\[|func\\()/.test(k.__t))
-    throw new Error("runtime error: hash of unhashable type " + k.__t);
+  if (typeof kt === "string" && /^(\\[\\]|map\\[|func\\()/.test(kt))
+    throw new Error("runtime error: hash of unhashable type " + kt);
   // A struct class or defined slice/map type that Go cannot hash is marked
   // once at its declaration, so this is one lookup per insert.
   if (t === "object") {
-    const uh = k.constructor?.__uh ?? __uht.get(k.__t);
+    const uh = k.constructor?.__uh ?? __uht.get(kt);
     if (uh !== undefined) throw new Error("runtime error: hash of unhashable type " + uh);
   }
-  if (k !== null && t === "object" && typeof k.__gfUnbox === "function" && !k.constructor.name.endsWith("$Ptr")) {
+  if (t === "object" && typeof k.__gfUnbox === "function" && !k.constructor.name.endsWith("$Ptr")) {
     const v = k.__gfUnbox(), vt = typeof v;
     if (vt === "string" || vt === "number" || vt === "boolean" || vt === "bigint") {
       const s = "\\u0001" + k.constructor.name + ":" + vt + ":" + String(v);

@@ -1545,12 +1545,14 @@ export const expressionGenMethods = {
 		return sel;
 	},
 
-	// A variadic browser function read as a value (not called). A Go variable
-	// holding one was wrapped where it was initialised.
+	// A variadic browser function read as a value (not called, assigned to
+	// or addressed). A Go variable holding one was wrapped where it was
+	// initialised.
 	_needsHostVariadicWrap(expr) {
 		const t = expr._type;
 		if (
 			expr._callee ||
+			expr._storeOperand ||
 			expr._hvaWrapping ||
 			expr.kind === "ParenExpr" ||
 			t?._hostFunc !== true ||
