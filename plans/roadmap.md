@@ -21,7 +21,7 @@ features (e.g. `plans/v1.8.0/`).
 
 ## v2.0.0
 
-**Theme: Go-faithful compiler and a typed web platform (Draft, breaking).** Turn GoFront into a complete web application toolchain without giving up the pure Node.js ESM compiler or the **no runtime** principle (no scheduler, no runtime reflection, no garbage-collected runtime threads): compile-time asset embedding, fast incremental `gofront dev` rebuilds, whole-program dead-code elimination, typed web APIs and reactive `gom` signals in `.templ`; a checker and backends that follow the Go spec (reject the invalid Go 1.x accepted, keep value semantics on every target); and a hardened unit test harness underneath. Backward compatibility is not a goal (user decision 2026-11-13): it may break source that compiled on 1.x when that removes a class of problem, and the 2.0.0 changelog gathers every **Breaking:** entry into one migration section. Motivating consumer: SimpleFPS (`seriva/simplefps`).
+**Theme: Go-faithful compiler and a typed web platform (Released 2026-11-30, breaking).** Turn GoFront into a complete web application toolchain without giving up the pure Node.js ESM compiler or the **no runtime** principle (no scheduler, no runtime reflection, no garbage-collected runtime threads): compile-time asset embedding, fast incremental `gofront dev` rebuilds, whole-program dead-code elimination, typed web APIs and reactive `gom` signals in `.templ`; a checker and backends that follow the Go spec (reject the invalid Go 1.x accepted, keep value semantics on every target); and a hardened unit test harness underneath. Backward compatibility is not a goal (user decision 2026-11-13): it may break source that compiled on 1.x when that removes a class of problem, and the 2.0.0 changelog gathers every **Breaking:** entry into one migration section. Motivating consumer: SimpleFPS (`seriva/simplefps`).
 
 **Order (2026-11-17).** Done: harness → assignment semantics → checker strictness. Then three lanes that touch different code and can run in parallel:
 - *Checker and compiler:* checker Go rules → checker operand rules → JS names, `wasm` panics and type expressions → package scope → incremental builds (after `go-embed` too) → JS dead-code elimination.
@@ -60,7 +60,7 @@ features (e.g. `plans/v1.8.0/`).
 
 ## v1.9.3
 
-**Theme: Valid Go that miscompiles.** Patch release for the runtime miscompiles found in the 2026-11-13 review: names that shadow JavaScript built-ins, side effects evaluated twice or out of order, shallow copies of anonymous structs, and `wasm` panic parity. Nothing that compiles today is rejected.
+**Theme: Valid Go that miscompiles (shipped in 2.0.0; no separate 1.9.3 release).** Fixes for the runtime miscompiles found in the 2026-11-13 review: names that shadow JavaScript built-ins, side effects evaluated twice or out of order, shallow copies of anonymous structs, and `wasm` panic parity. Nothing that compiles today is rejected.
 
 | Area | Difficulty | Status | Notes |
 |---|---|---|---|
