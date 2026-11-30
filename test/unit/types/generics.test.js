@@ -5883,6 +5883,45 @@ func main() {
 	assertEqual(errors.length, 0);
 });
 
+section("Zero values of aliases of instantiated generic structs");
+
+const PAIR_ALIASES = `package main
+
+import "fmt"
+
+type Pair[T any] struct{ A, B T }
+type IntPair = Pair[int]
+type PP = Pair[Pair[int]]
+type Wrap struct{ P IntPair }
+`;
+
+test("var of an alias of an instantiated generic struct is zeroed", async () => {
+	await assertAllTargetsOutput(
+		`${PAIR_ALIASES}
+func main() {
+	var p IntPair
+	var q PP
+	fmt.Println(p.A == 0, p.B, q.A.A)
+}
+`,
+		"true 0 0\n",
+	);
+});
+
+test("new, struct fields and make of the alias keep their zero values", async () => {
+	await assertAllTargetsOutput(
+		`${PAIR_ALIASES}
+func main() {
+	n := new(IntPair)
+	var w Wrap
+	m := make([]IntPair, 1)
+	fmt.Println(n.B, w.P.B, m[0].B)
+}
+`,
+		"0 0 0\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

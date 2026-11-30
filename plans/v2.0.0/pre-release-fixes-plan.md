@@ -284,7 +284,7 @@ Root: `genBlock` (`src/backend/js/statements.js:162-183`) calls `_definesShadowe
   - Files: `src/backend/js/expressions.js` (`_genFallbackCompositeLit`)
   - Test: `test/unit/language/slices.test.js`: R3.1 (`type Vec []string; Vec{2: "ok"}`) and R3.2 (`type Bytes []byte; Bytes{2: 65}`, out-of-order `type Ints []int; Ints{3: 9, 1: 4}`) with `assertAllTargetsOutput`
   - Done when: `_genFallbackCompositeLit` uses `_litIndexedShape(expr)` for named slices as well as named arrays and matches Go/WASM on `js` and `both`
-- [ ] Task 3.4: Construct zero values for aliases of instantiated generic structs in JS (R4.1)
+- [x] Task 3.4: Construct zero values for aliases of instantiated generic structs in JS (R4.1)
   - Files: `src/backend/js/expressions.js` (`_zeroForNamedType`)
   - Test: `test/unit/types/generics.test.js`: R4.1 (`type IntPair = Pair[int]`, `type PP = Pair[Pair[int]]`, `var p IntPair`, `var q PP`) plus existing `new(IntPair)` / struct field / `make([]IntPair, 1)` controls with `assertAllTargetsOutput`
   - Done when: `_zeroForNamedType` delegates instantiated generic types (`named.typeArgs?.length > 0`) to `_genericStructNew` and all R4 cases match Go on `js`, `both`, and `wasm`

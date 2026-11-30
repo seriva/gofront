@@ -3607,6 +3607,12 @@ export const expressionGenMethods = {
 			return entry[1];
 		}
 		const named = this.checker?.types.get(name);
+		// An alias of an instantiated generic struct (`type IntPair = Pair[int]`)
+		// needs the instantiation's zero-value factories.
+		const inst = named?.typeArgs?.length
+			? this._genericStructNew(named.name, named.typeArgs)
+			: null;
+		if (inst) return inst;
 		// An alias of an anonymous struct resolves to the struct type itself.
 		if (named?.kind === "struct") return this.zeroValueForType(named);
 		const u = named?.kind === "named" ? named.underlying : null;
