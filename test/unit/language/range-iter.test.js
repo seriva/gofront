@@ -745,6 +745,96 @@ func main() {
 	);
 });
 
+section("Map range over arrays with an address-taken variable");
+
+test("map range array value copy through &v", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	ma := map[int][2]int{1: {1, 2}}
+	for k, v := range ma {
+		p := &v
+		p[0] = 99
+		fmt.Println(k, v, ma[1])
+	}
+	for k, v := range ma {
+		p := &v
+		(*p)[0] = 77
+		fmt.Println(k, v, ma[1])
+	}
+}
+`,
+		"1 [99 2] [1 2]\n1 [77 2] [1 2]\n",
+	);
+});
+
+test("map range array key copy through &k", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	ma := map[[2]int]int{{1, 2}: 5}
+	for k, v := range ma {
+		p := &k
+		p[0] = 99
+		fmt.Println(k, v)
+	}
+	for k := range ma {
+		p := &k
+		(*p)[0] = 55
+		fmt.Println(k, len(ma))
+	}
+	fmt.Println(ma[[2]int{1, 2}])
+}
+`,
+		"[99 2] 5\n[55 2] 1\n5\n",
+	);
+});
+
+test("range-over-func array value copy through &v", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	src := [2]int{1, 2}
+	seq := func(yield func(int, [2]int) bool) { yield(1, src) }
+	for k, v := range seq {
+		p := &v
+		p[0] = 99
+		fmt.Println(k, v, src)
+	}
+}
+`,
+		"1 [99 2] [1 2]\n",
+	);
+});
+
+test("slice range array element copy through &v", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	sl := [][2]int{{1, 2}}
+	for _, v := range sl {
+		p := &v
+		p[0] = 99
+		fmt.Println(v, sl[0])
+	}
+}
+`,
+		"[99 2] [1 2]\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

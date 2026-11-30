@@ -1971,7 +1971,8 @@ export const statementGenMethods = {
 			boxes.push([n, `__rv${i}$`]);
 			return `__rv${i}$`;
 		});
-		return { names: renamed, boxes };
+		// Declared names, for checks that must not see the temporaries.
+		return { names: renamed, boxes, declared: names };
 	},
 
 	_emitRangeBoxes(boxes) {
@@ -1983,8 +1984,12 @@ export const statementGenMethods = {
 		const isAssign = init.kind === "AssignStmt";
 		const stores = [];
 		const assigned = this._rangeAssignTemps(init, lhsNames, stores);
-		const { names: lhs, boxes } = isAssign
-			? { names: assigned, boxes: [] }
+		const {
+			names: lhs,
+			boxes,
+			declared,
+		} = isAssign
+			? { names: assigned, boxes: [], declared: assigned }
 			: this._boxRangeNames(assigned);
 		const iterExpr = this._genRangeIterExpr(iterType, iteree, lhs);
 		const keyDecode = this._structKeyRange(iterType);
@@ -2015,7 +2020,7 @@ export const statementGenMethods = {
 						? `${lhs[0]} = ${lhs[0]} === "true";`
 						: `${lhs[0]} = Number(${lhs[0]});`,
 				);
-			this._cloneMapRangeValue(init, iterType, lhs[1]);
+			this._cloneMapRangeValue(init, iterType, lhs[1], declared[1]);
 			for (const [e, tmp] of stores) this._emitRangeVar(e, tmp, true);
 			this._emitRangeBoxes(boxes);
 			this.genBlock(body);
@@ -2076,13 +2081,13 @@ export const statementGenMethods = {
 
 	// A map range value of array or struct type is a copy: clone it when the
 	// body may mutate it (it otherwise aliases the stored value).
-	_cloneMapRangeValue(init, iterType, name) {
+	_cloneMapRangeValue(init, iterType, name, declaredName = name) {
 		if (!name || name === "_" || !this._isMapRangeType(iterType)) return;
 		const base = iterType?.kind === "named" ? iterType.underlying : iterType;
 		const valType = base?.value ?? base?.elem;
 		const copy = this._copyValueJs(valType, name);
 		if (copy === name) return;
-		if (init.kind !== "AssignStmt" && !this._fnMutates(name)) return;
+		if (init.kind !== "AssignStmt" && !this._fnMutates(declaredName)) return;
 		this.line(`${name} = ${copy};`);
 	},
 
