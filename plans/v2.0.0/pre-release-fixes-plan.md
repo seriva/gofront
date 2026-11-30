@@ -295,7 +295,7 @@ Root: `genBlock` (`src/backend/js/statements.js:162-183`) calls `_definesShadowe
   - Files: `src/backend/js/index.js` (`_withNamedReturns`, `_genBody`), `src/backend/js/statements.js` (`genReturn`)
   - Test: `test/unit/language/pointers.test.js`: B1.1 (`func g() (v int) { p := &v; v = 42; ... return }`), B1.2 (`func g() (n Num) { n.Inc(); return }`), and B1.3 (`defer func() { *p += 10 }(); return 5`) with `assertAllTargetsOutput`
   - Done when: address-taken scalar named return variables are initialized as `{ value: zero }`, read/written via `.value` on naked and explicit returns (including `defer`), and match Go on `js`, `both`, and `wasm`
-- [ ] Task 4.2: Box address-taken short-declared map and iterator `range` variables in JS (B1.4–B1.6)
+- [x] Task 4.2: Box address-taken short-declared map and iterator `range` variables in JS (B1.4–B1.6)
   - Files: `src/backend/js/statements.js` (`_genIterFor`, `_genRangeOverFunc`)
   - Test: `test/unit/language/range-iter.test.js`: B1.4 (`for _, v := range map` with `&v`), B1.5 (`for k := range map` with `&k`), B1.6 (`for v := range seq` with `&v`, verifying distinct per-iteration pointers), plus slice/int/string controls (B1.7–B1.9) with `assertAllTargetsOutput`
   - Done when: every short-declared map key/value and range-over-func iteration variable in `_boxedVars` gets a fresh `{ value: ... }` box per iteration and matches Go on all targets

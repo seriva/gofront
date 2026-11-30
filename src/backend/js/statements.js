@@ -1923,10 +1923,30 @@ export const statementGenMethods = {
 		});
 	},
 
+	// A short-declared, address-taken range variable binds a temporary and
+	// gets a fresh { value } box per iteration.
+	_boxRangeNames(names) {
+		const boxes = [];
+		const renamed = names.map((n, i) => {
+			if (n === "_" || !this._boxedVars.has(n)) return n;
+			boxes.push([n, `__rv${i}$`]);
+			return `__rv${i}$`;
+		});
+		return { names: renamed, boxes };
+	},
+
+	_emitRangeBoxes(boxes) {
+		for (const [name, tmp] of boxes)
+			this.line(`let ${name} = ${this._boxInitJs(name, tmp)};`);
+	},
+
 	_genIterFor(init, iterType, iteree, lhsNames, body) {
 		const isAssign = init.kind === "AssignStmt";
 		const stores = [];
-		const lhs = this._rangeAssignTemps(init, lhsNames, stores);
+		const assigned = this._rangeAssignTemps(init, lhsNames, stores);
+		const { names: lhs, boxes } = isAssign
+			? { names: assigned, boxes: [] }
+			: this._boxRangeNames(assigned);
 		const iterExpr = this._genRangeIterExpr(iterType, iteree, lhs);
 		const keyDecode = this._structKeyRange(iterType);
 		const paramKey = this._typeParamKeyRange(iterType);
@@ -1958,6 +1978,7 @@ export const statementGenMethods = {
 				);
 			this._cloneMapRangeValue(init, iterType, lhs[1]);
 			for (const [e, tmp] of stores) this._emitRangeVar(e, tmp, true);
+			this._emitRangeBoxes(boxes);
 			this.genBlock(body);
 		});
 		this.line("}");
@@ -2257,7 +2278,8 @@ export const statementGenMethods = {
 			);
 			return;
 		}
-		const cbParams = lhs.map((n, i) => (n === "_" ? `_$${i}` : n));
+		const { names: bound, boxes } = this._boxRangeNames(lhs);
+		const cbParams = bound.map((n, i) => (n === "_" ? `_$${i}` : n));
 		const params = yieldTypes.length === 0 ? "" : cbParams.join(", ");
 		const clonePreamble = () => {
 			for (let i = 0; i < lhs.length; i++) {
@@ -2273,6 +2295,7 @@ export const statementGenMethods = {
 					}
 				}
 			}
+			this._emitRangeBoxes(boxes);
 		};
 		this._genIteratorLoop(
 			range.expr,

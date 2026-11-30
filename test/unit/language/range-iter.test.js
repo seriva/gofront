@@ -624,6 +624,127 @@ func main() {
 	);
 });
 
+section("Range: address-taken iteration variables");
+
+test("address of a map range value variable", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	var out []*int
+	for _, v := range map[string]int{"a": 10} {
+		out = append(out, &v)
+	}
+	fmt.Println(*out[0])
+}
+`,
+		"10\n",
+	);
+});
+
+test("address of a map range key variable", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	var out []*string
+	for k := range map[string]int{"a": 10} {
+		out = append(out, &k)
+	}
+	fmt.Println(*out[0])
+}
+`,
+		"a\n",
+	);
+});
+
+test("address of a range-over-func variable is fresh per iteration", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func seq(yield func(int) bool) {
+	yield(7)
+	yield(8)
+}
+
+func pairs(yield func(string, int) bool) {
+	yield("a", 1)
+	yield("b", 2)
+}
+
+func main() {
+	var out []*int
+	for v := range seq {
+		out = append(out, &v)
+	}
+	fmt.Println(*out[0], *out[1], out[0] != out[1])
+	var ks []*string
+	var vs []*int
+	for k, v := range pairs {
+		ks = append(ks, &k)
+		vs = append(vs, &v)
+		*vs[len(vs)-1] += 10
+	}
+	fmt.Println(*ks[0], *ks[1], *vs[0], *vs[1])
+}
+`,
+		"7 8 true\na b 11 12\n",
+	);
+});
+
+test("address of slice, int and string range variables still works", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	var a []*int
+	for _, v := range []int{10, 20} {
+		a = append(a, &v)
+	}
+	var b []*int
+	for i := range 2 {
+		b = append(b, &i)
+	}
+	var c []*rune
+	for _, r := range "ab" {
+		c = append(c, &r)
+	}
+	fmt.Println(*a[0], *a[1], *b[0], *b[1], *c[0], *c[1])
+}
+`,
+		"10 20 0 1 97 98\n",
+	);
+});
+
+test("map range variables with boxed key and value together", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	var ks []*int
+	var vs []*string
+	for k, v := range map[int]string{3: "x"} {
+		ks = append(ks, &k)
+		vs = append(vs, &v)
+		*ks[0] += 1
+	}
+	fmt.Println(*ks[0], *vs[0])
+}
+`,
+		"4 x\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
