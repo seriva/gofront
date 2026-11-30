@@ -1671,6 +1671,171 @@ test("a fmt call as the first templ case value gets one formatter", () => {
 	assertEqual((js.match(/function gff_/g) ?? []).length, 1);
 });
 
+// ── Inline whitespace ─────────────────────────────────────────
+
+section("templ — inline whitespace");
+
+// Renders View() with the given extra Go decls and returns #app's document.
+function renderInline(body, decls = "") {
+	const { js } = compilePkg({
+		"main.go": `package main
+${decls}
+func main() {
+	gom.Mount("#app", View())
+}`,
+		"view.templ": `package main
+templ Badge() {
+	<b>badge</b>
+}
+templ View() {
+${body}
+}`,
+	});
+	return runInDom(js, '<div id="app"></div>').document;
+}
+
+const INLINE_DECLS = `var x = 0
+var a = 1
+var b = 2
+var name = "World"`;
+
+for (const [title, body, want] of [
+	["text around { expr }", "<p>Clicks: { x } times</p>", "Clicks: 0 times"],
+	["expr then punctuation", "<p>Hello, { name }!</p>", "Hello, World!"],
+	["expr then text", "<p>{ x } items</p>", "0 items"],
+	["text then expr", "<p>Count: { x }</p>", "Count: 0"],
+	[
+		"text around inline tag",
+		"<p>Before <span>mid</span> after</p>",
+		"Before mid after",
+	],
+	[
+		"space between inline tags",
+		"<p><em>hi</em> <strong>there</strong></p>",
+		"hi there",
+	],
+	["space between exprs", "<p>{ a } { b }</p>", "1 2"],
+	["no space between exprs", "<p>{ a }-{ b }</p>", "1-2"],
+	[
+		"text around component",
+		"<p>Before @Badge() after</p>",
+		"Before badge after",
+	],
+	["void element then text", '<p><img src="a"> caption</p>', " caption"],
+	["self-closed void then text", '<p><img src="a"/> caption</p>', " caption"],
+	["multiline text then expr", "<p>\n  Hello { name }\n</p>", "Hello World"],
+	[
+		"newline before expr drops indent",
+		"<p>\n  Hello\n  { name }\n</p>",
+		"HelloWorld",
+	],
+	["indented line", "<p>\n  Indented line\n</p>", "Indented line"],
+]) {
+	test(`inline spacing: ${title}`, () => {
+		const document = renderInline(body, INLINE_DECLS);
+		assertEqual(document.querySelector("#app p").textContent, want);
+	});
+}
+
+for (const [title, body, want] of [
+	["space before a closing tag", "<p><b>Note: </b>text</p>", "Note: text"],
+	["space after an opening tag", "<p>Hello<b> World</b></p>", "Hello World"],
+	[
+		"expr then space before a closing tag",
+		"<p><b>{ name } </b>text</p>",
+		"World text",
+	],
+	["one space across two tags", "<p>Hello <b> World</b></p>", "Hello World"],
+	["spaces inside a lone tag", "<p><b> x </b></p>", "x"],
+	["space before a closing tag at the end", "<p>a <b>b </b></p>", "a b"],
+	["text around an if block", "<p>x if a == 1 { <b>y</b> } z</p>", "x y z"],
+	// Both outer spaces stay; a browser shows them as one, as in HTML.
+	["false if block", "<p>x if a == 2 { <b>y</b> } z</p>", "x  z"],
+	[
+		"text after an if block",
+		"<p>if a == 1 { <b>y</b> } tail { name }</p>",
+		"y tail World",
+	],
+	[
+		"text after an else block",
+		"<p>if a == 2 { <b>y</b> } else { <i>n</i> } tail</p>",
+		"n tail",
+	],
+	[
+		"text around a for block",
+		"<p>x for _, v := range []int{1, 2} { <b>{ v }</b> } z</p>",
+		"x 12 z",
+	],
+	[
+		"text around a switch block",
+		"<p>x switch a { case 1: <b>y</b> } z</p>",
+		"x y z",
+	],
+	[
+		"newline around an if block",
+		"<p>\n  x\n  if a == 1 {\n    <b>y</b>\n  }\n  z\n</p>",
+		"xyz",
+	],
+	[
+		"non-breaking spaces next to { expr }",
+		"<p>a\u00a0{ name }\u00a0b</p>",
+		"a\u00a0World\u00a0b",
+	],
+	["non-breaking space before a tag", "<p>a\u00a0<b>b</b></p>", "a\u00a0b"],
+]) {
+	test(`inline spacing: ${title}`, () => {
+		const document = renderInline(body, INLINE_DECLS);
+		assertEqual(document.querySelector("#app p").textContent, want);
+	});
+}
+
+test("inline spacing: children slot keeps surrounding spaces", () => {
+	const { js } = compilePkg({
+		"main.go": `package main
+func main() {
+	gom.Mount("#app", Outer())
+}`,
+		"view.templ": `package main
+templ Wrap(children ...gom.Node) {
+	<p>Before { children... } after</p>
+}
+templ Outer() {
+	@Wrap(gom.Text("kid"))
+}`,
+	});
+	const document = runInDom(js, '<div id="app"></div>').document;
+	assertEqual(document.querySelector("#app p").textContent, "Before kid after");
+});
+
+test("inline spacing: multiline siblings stay element-only", () => {
+	const document = renderInline(
+		"<div>\n  <span>a</span>\n  <span>b</span>\n</div>",
+	);
+	assertEqual(document.querySelector("#app div").childNodes.length, 2);
+});
+
+test("inline spacing: comment across lines emits no text node", () => {
+	const document = renderInline(
+		"<div>\n  <span>a</span>\n  <!-- c --> <span>b</span>\n</div>",
+	);
+	assertEqual(document.querySelector("#app div").childNodes.length, 2);
+});
+
+test("inline spacing: switch case bodies keep inline spaces", () => {
+	const document = renderInline(
+		`<p>
+	switch a {
+		case 1:
+			<b>one</b> then { name }
+		default:
+			x
+	}
+</p>`,
+		INLINE_DECLS,
+	);
+	assertEqual(document.querySelector("#app p").textContent, "one then World");
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

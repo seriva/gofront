@@ -130,6 +130,22 @@ function untypedClass(t) {
 	return t.base === "bool" || t.base === "string" ? t.base : "number";
 }
 
+// The operand whose value `node` yields unchanged: that of a conversion
+// (`T(x)`, `(T)(x)`, `(any)(x)`) or a type assertion (`x.(T)`), parentheses
+// removed; null for any other expression.
+function passedOperand(node) {
+	let op =
+		node.kind === "TypeConversion" || node.kind === "TypeAssertExpr"
+			? node.expr
+			: node.kind === "CallExpr" &&
+					(node._isTypeConversion || node.func?._isTypeRef) &&
+					node.args?.length === 1
+				? node.args[0]
+				: null;
+	while (op?.kind === "ParenExpr") op = op.expr;
+	return op ?? null;
+}
+
 /** @type {ThisType<TypeChecker>} */
 export const assignabilityMethods = {
 	// ── Binary result types ───────────────────────────────────────────
@@ -1023,6 +1039,45 @@ export const assignabilityMethods = {
 		this._tagComplex64Const(target, source, valueNode);
 	},
 
+	// A value stored into a Go func type, a Go interface or a type parameter
+	// is one Go code may call with `f(xs...)`: codegen wraps a variadic browser
+	// function stored there (`_goDest`). Everywhere else JavaScript gets the
+	// function itself: an argument of a `.d.ts` function or of a JS-dynamic
+	// callee, a result of a function literal handed to one (`_toJs`), a `.d.ts`
+	// property or variable, a JS-dynamic `any`, a name only browser functions
+	// are stored in. Every typed store reaches here, also the ones that skip
+	// the assignability check (see `_needsAssignCheck`). A destination typed
+	// from the value itself is a Go type unless only browser functions are
+	// stored there: a variable (`_inferredVarType`) and a type argument
+	// (`substituteType`). A conversion or type assertion goes where its value
+	// goes: the operand of `any(f)`, `I(f)`, `func(...any)(f)` or `a.(T)` is a Go
+	// destination exactly when that expression is, so `dyn.m(any(f))` hands
+	// JavaScript what `dyn.m(f)` does.
+	_markGoDest(target, node) {
+		if (
+			!target ||
+			target._hostFunc === true ||
+			this._toJs ||
+			anyKind(target) === "dynamic" ||
+			!node ||
+			typeof node !== "object"
+		)
+			return;
+		while (node.kind === "ParenExpr") node = node.expr;
+		for (let op = node; op; op = passedOperand(op)) op._goDest = true;
+	},
+
+	// The function literals among the arguments of a call to `fnType` that
+	// JavaScript implements (a `.d.ts` function or a JS-dynamic value): only
+	// JavaScript calls them, so their results go to JavaScript (`_toJs`).
+	_markJsCallbacks(fnType, expr) {
+		if (fnType?._hostFunc !== true && anyKind(fnType) !== "dynamic") return;
+		for (let a of expr.args) {
+			while (a?.kind === "ParenExpr") a = a.expr;
+			if (a?.kind === "FuncLit") a._jsCallback = true;
+		}
+	},
+
 	// An untyped constant that takes type complex64 is rounded to float32 in
 	// JS output: a real constant through `_f32Const`, a complex constant
 	// (`1 + 0.01i`) through `_c64Const`.
@@ -1055,6 +1110,9 @@ export const assignabilityMethods = {
 		this._retypeUntypedShift(target, source, operand ?? node);
 		this._tagComplexConst(target, source, operand ?? node);
 		this._markIfaceBox(target, source, node);
+		// A conversion's operand goes where the conversion's value goes
+		// (`_markGoDest` passes the mark through it), so `I(f)` never marks it.
+		if (ctx !== "conversion") this._markGoDest(target, operand ?? node);
 		this._checkWasmIfaceProvider(target, source, node);
 		// The results of a forwarded call (`g(f())`) have no node of their own:
 		// errors report at the call that yields them, as Go does. The rewrites

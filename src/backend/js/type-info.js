@@ -16,6 +16,15 @@ import {
 import { goTypeName } from "../shared/fmt-types.js";
 import { isGenericComposite, mentionsTypeParam } from "./expressions.js";
 
+// Whether `t` is, or is a slice, array, map or pointer of, a `.d.ts` type.
+function mentionsNamespace(t, depth = 0) {
+	if (!t || depth > 8) return false;
+	if (t.kind === "namespace") return true;
+	return [t.base, t.elem, t.key, t.value].some(
+		(x) => x && mentionsNamespace(x, depth + 1),
+	);
+}
+
 // True when type node `node` names one of the type parameters `names`.
 function typeNodeMentions(node, names) {
 	if (Array.isArray(node)) return node.some((n) => typeNodeMentions(n, names));
@@ -376,9 +385,7 @@ export const typeInfoGenMethods = {
 		// converting it to an `any` gives it, so a type switch tells it apart.
 		const tag = this._dynTypeTag(t);
 		if (!tag) return base;
-		this.useHelper("ifaceBox");
-		const ptr = this._dynTagFlags(t);
-		return `(__v) => __ity(${base ? `(${base})(__v)` : "__v"}, ${JSON.stringify(tag)}${ptr})`;
+		return `(__v) => ${this._ityCall(base ? `(${base})(__v)` : "__v", JSON.stringify(tag), t)}`;
 	},
 
 	_fmtBoxBase(t) {
@@ -412,6 +419,17 @@ export const typeInfoGenMethods = {
 		}
 		if (u?.kind === "slice") return "(__v) => (__v ?? [])";
 		return null;
+	},
+
+	// The call tagging the value `js` with the type tag `tag` (JS source) as
+	// it enters an interface from static type `t`.
+	_ityCall(js, tag, t) {
+		this.useHelper("ifaceBox");
+		// A `.d.ts` object is tagged in a side table, never on the object, and
+		// so is a frozen slice or map of them.
+		if (mentionsNamespace(t)) this.useHelper("hostBox");
+		if (t?.kind === "namespace") return `__ityh(${js}, ${tag})`;
+		return `__ity(${js}, ${tag}${this._dynTagFlags(t)})`;
 	},
 
 	// Extra `__ity` arguments: `, true` marks a pointer, `, false, true` a
@@ -510,6 +528,7 @@ export const typeInfoGenMethods = {
 	// `*string`, and a nil `*int` from the nil interface.
 	_dynTypeTag(t) {
 		if (!t || mentionsTypeParam(t)) return null;
+		if (t.kind === "namespace") return goTypeName(t);
 		if (
 			t.kind === "slice" ||
 			t.kind === "map" ||

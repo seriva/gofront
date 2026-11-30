@@ -322,7 +322,29 @@ export const HELPER_SCLONE = `var __sclone = __sclone || function(x) {
 export const HELPER_VA = `var __va = __va || function(a, nilEmpty) {
   const f = a.length === 1 ? a[0] : undefined;
   if (a.length === 0 && nilEmpty) return null;
-  return f !== null && typeof f === "object" && f.__sp !== undefined ? f.__sp : a;
+  if (f === null || typeof f !== "object") return a;
+  // A cross-origin window throws on any property read: it is no spread.
+  try { return f.__sp !== undefined ? f.__sp : a; } catch { return a; }
+};`;
+
+// A variadic browser function stored in a Go func value: `f(xs...)` to Go
+// passes `{ __sp: xs }`, so the adapter spreads it for the browser function.
+// A cross-origin window as the last argument has no `__sp` to read. One
+// adapter per function and arity, so a listener added and removed is one,
+// and it passes on the \`this\` a browser API calls it with.
+export const HELPER_HVA = `var __hvc = __hvc || new WeakMap();
+var __hva = __hva || function(f, n) {
+  if (typeof f !== "function") return f;
+  let byN = __hvc.get(f);
+  if (byN === undefined) __hvc.set(f, byN = new Map());
+  let w = byN.get(n);
+  if (w === undefined) byN.set(n, w = function(...a) {
+    const s = a.length === n + 1 ? a[n] : undefined;
+    let sp = false;
+    if (s !== null && typeof s === "object") { try { sp = "__sp" in s; } catch {} }
+    return f.apply(this, sp ? [...a.slice(0, n), ...(s.__sp ?? [])] : a);
+  });
+  return w;
 };`;
 
 // Copy of a value whose type is a type parameter.  `z` is the argument's
@@ -399,7 +421,9 @@ export const HELPER_GEQ = `var __geq = __geq || function(z, a, b) {
 
 // Interface boxing: tag struct values (__v) vs struct pointers (__p) so type
 // switches can tell T from *T; tags are non-enumerable so __equal/JSON ignore them.
-export const HELPER_IFACE_BOX = `var __ifv = __ifv || function(x, ptrFields, fresh) {
+// The `host` variant, for a program that boxes `.d.ts` objects, keeps their
+// types in a side table (`__gfHostT`) and never writes to or reads from them.
+const ifaceBox = (host) => `var __ifv = __ifv || function(x, ptrFields, fresh) {
   if (x === null || typeof x !== "object") return x;
   const c = fresh === true ? x : typeof x.__clone === "function" ? x.__clone() : Object.assign(Object.create(Object.getPrototypeOf(x)), x);
   Object.defineProperty(c, "__v", { value: true, configurable: true });
@@ -418,10 +442,12 @@ export const HELPER_IFACE_BOX = `var __ifv = __ifv || function(x, ptrFields, fre
   }
   for (const k in c) {
     const v = c[k];
-    if (v !== null && typeof v === "object" && !Array.isArray(v) && !ArrayBuffer.isView(v)) {
-      if (!v.__v && !v.__p && Object.isExtensible(v) && (!Array.isArray(ptrFields) || !ptrFields.includes(k))) {
-        Object.defineProperty(v, "__v", { value: true, configurable: true });
-      }
+    if (v !== null && typeof v === "object" && !Array.isArray(v) && !ArrayBuffer.isView(v)${host ? " && !__gfHostT.has(v)" : ""}) {
+      try {
+        if (!v.__v && !v.__p && Object.isExtensible(v) && (!Array.isArray(ptrFields) || !ptrFields.includes(k))) {
+          Object.defineProperty(v, "__v", { value: true, configurable: true });
+        }
+      } catch {}
     }
   }
   return c;
@@ -555,11 +581,44 @@ var __ity = __ity || function(x, t, ptr, sl, fn) {
   // A func already tagged with another type keeps it: tag a fresh wrapper.
   if (typeof x === "function" && x.__t !== undefined && x.__t !== t) x = __tfn(x, undefined);
   if ((typeof x === "object" || typeof x === "function") && Object.isExtensible(x))
-    Object.defineProperty(x, "__t", { value: t, configurable: true, writable: true });
+    Object.defineProperty(x, "__t", { value: t, configurable: true, writable: true });${
+			host
+				? `
+  // A frozen object cannot carry the tag: it goes in the side table.
+  else if (Object(x) === x) __gfHostT.set(x, t);`
+				: ""
+		}
   return x;
+};${
+	host
+		? `
+// A \`.d.ts\` object is the host's: its type goes in the side table, and none
+// of its properties is read (a cross-origin window throws on any read).
+var __ityh = __ityh || function(x, t) {
+  if (Object(x) === x) __gfHostT.set(x, t);
+  return x;
+};`
+		: ""
+}
+var __hasm = __hasm || function(v, ms, mu, sc) {
+  if (v == null) return false;
+  try {
+    for (const [m, jm] of ms) {
+      if (typeof v[jm] !== "function") return false;
+      if (m === "Unwrap" && mu !== null && mu !== undefined && (v[jm].__multi === true) !== mu) return false;
+      if (v.__v === true && v.constructor.__pm?.includes(m)) return false;
+      if (sc && v.constructor?.__sm?.includes(m)) return false;
+    }
+    return true;
+  } catch { return false; }
 };
 var __isty = __isty || function(v, t, k, c, n) {
   if (v === null || v === undefined || (typeof v !== "object" && typeof v !== "function")) return false;
+  // A cross-origin window throws on any property read: it is no other type.
+  try { return __isty1(v, t, k, c, n); } catch { return false; }
+};
+var __isty1 = __isty1 || function(v, t, k, c, n) {
+  if (k === "complex") return typeof v === "object" && typeof v.re === "number" && typeof v.im === "number";
   if (k === "namedfunc") return (typeof v === "function" || v.__nilf === true) && v.__t === t;
   if (k === "func") return (typeof v === "function" || v.__nilf === true) && (v.__t === undefined || t === "" || v.__t === t);
   if (v.__t !== undefined && t !== "") return v.__t === t;
@@ -604,7 +663,14 @@ var __dtn = __dtn || function(v) {
     case "number": return Number.isInteger(v) ? "int" : "float64";
     case "bigint": return "int64";
   }
-  if (v.__t !== undefined) return v.__t;
+${
+	host
+		? `  // A tagged \`.d.ts\` object is named without reading it.
+  const ht = __gfHostT.get(v);
+  if (ht) return ht;
+`
+		: ""
+}  if (v.__t !== undefined) return v.__t;
   if (Array.isArray(v)) return "[]interface {}";
   const c = v.constructor;
   if (c && c !== Object && typeof c.name === "string" && c.name !== "") {
@@ -626,6 +692,9 @@ var __tafail = __tafail || function(src, v, target, methods) {
   }
   return new Error("interface conversion: " + src + " is " + __dtn(v) + ", not " + target);
 };`;
+export const HELPER_IFACE_BOX = ifaceBox(false);
+export const HELPER_IFACE_BOX_HOST = `var __gfHostT = globalThis.__gfHostT ??= new WeakMap();
+${ifaceBox(true)}`;
 
 // Nil-interface method call guard (strict mode only): matches Go's panic
 // message instead of a JS TypeError.
@@ -912,8 +981,10 @@ var __isnm = __isnm || function(m) {
 export const HELPER_STRUCT_KEY = `var __kt = __kt || new Map();
 // Tags of defined slice and map types Go cannot hash, with their Go names.
 var __uht = __uht || new Map();
+// A cross-origin window throws on any property read: it keys by identity.
+var __xo = __xo || function(o) { try { o?.__t; } catch { return 1; } };
 var __kcl = __kcl || function(o) {
-  if (o === null || typeof o !== "object") return o;
+  if (typeof o !== "object" || !o || __xo(o)) return o;
   if (typeof o.__clone === "function") return o.__clone();
   if (ArrayBuffer.isView(o)) return o.slice();
   if (Array.isArray(o)) return o.map(__kcl);
@@ -921,8 +992,24 @@ var __kcl = __kcl || function(o) {
   for (const f of Object.keys(o)) c[f] = __kcl(o[f]);
   return c;
 };
-var __sk = __sk || function(o) {
-  const s = "\\u0001" + JSON.stringify(o, (k, v) => typeof v === "bigint" ? v.toString() + "n" : typeof v === "number" && !Number.isFinite(v) ? { $f: String(v) } : v);
+// \`w\`: the key holds a cross-origin window, which JSON cannot read; each
+// one is encoded as its pointer key.
+var __sk = __sk || function(o, w) {
+  let s;
+  try {
+    s = "\\u0001" + JSON.stringify(o, (k, v) => {
+      if (typeof v === "bigint") return v + "n";
+      if (typeof v === "number" && !Number.isFinite(v)) return { $f: "" + v };
+      if (w && v && typeof v === "object") {
+        v = Array.isArray(v) ? [...v] : { ...v };
+        for (const f in v) if (__xo(v[f])) v[f] = { $w: __pk(v[f]) };
+      }
+      return v;
+    });
+  } catch (e) {
+    if (w) throw e;
+    return __sk(o, 1);
+  }
   if (!__kt.has(s)) __kt.set(s, __kcl(o));
   return s;
 };
@@ -936,43 +1023,46 @@ var __pid = __pid || function(o) {
   if (id === undefined) __pids.set(o, id = ++__pidn.n);
   return id;
 };
-var __pk = __pk || function(p) {
-  if (p === null || p === undefined) return "\\u0001nil";
-  const s = "\\u0001*" + (p.__target !== undefined && p.__target !== null ? __pid(p.__target) + ":" + p.__index : __pid(p));
-  if (!__kt.has(s)) __kt.set(s, p);
+// Records the key value \`k\` of the encoded key \`s\`.
+var __kts = __kts || function(s, k) {
+  if (!__kt.has(s)) __kt.set(s, k);
   return s;
 };
+var __pk = __pk || function(p) {
+  if (p == null) return "\\u0001nil";
+  return __kts("\\u0001*" + (!__xo(p) && p.__target != null ? __pid(p.__target) + ":" + p.__index : __pid(p)), p);
+};
+var __uhe = __uhe || function(n) { throw new Error("runtime error: hash of unhashable type " + n); };
 var __ik = __ik || function(k, tag) {
   const t = typeof k;
   // A nil slice, map or func of a static type Go cannot hash panics too.
-  if (tag !== undefined && tag.charCodeAt(0) === 33) throw new Error("runtime error: hash of unhashable type " + tag.slice(1));
-  if (k === null || k === undefined) return "\\u0001nil";
-  if (tag !== undefined) {
+  if (tag?.[0] === "!") __uhe(tag.slice(1));
+  if (k == null) return "\\u0001nil";
+  if (tag) {
     if (tag === "*") return __pk(k);
-    if (t === "number" || t === "bigint") {
-      const s = "\\u0001" + tag + ":" + String(k);
-      if (!__kt.has(s)) __kt.set(s, k);
-      return s;
-    }
+    if (t === "number" || t === "bigint") return __kts("\\u0001" + tag + ":" + k, k);
   }
-  if (t === "number" || t === "boolean" || t === "bigint") return "\\u0001" + t + ":" + String(k);
+  if (t === "number" || t === "boolean" || t === "bigint") return "\\u0001" + t + ":" + k;
+  if (t !== "object" && t !== "function") return k;
+  // A cross-origin window keys by identity, as a pointer does.
+  if (__xo(k)) return __pk(k);
+  const kt = k.__t;
   // A slice, map or func in an \`any\` carries its type tag: Go cannot hash it.
-  if ((t === "object" || t === "function") && typeof k.__t === "string" && /^(\\[\\]|map\\[|func\\()/.test(k.__t))
-    throw new Error("runtime error: hash of unhashable type " + k.__t);
-  // A struct class or defined slice/map type that Go cannot hash is marked
-  // once at its declaration, so this is one lookup per insert.
+  if (/^(\\[\\]|map\\[|func\\()/.test(kt)) __uhe(kt);
   if (t === "object") {
-    const uh = k.constructor?.__uh ?? __uht.get(k.__t);
-    if (uh !== undefined) throw new Error("runtime error: hash of unhashable type " + uh);
-  }
-  if (k !== null && t === "object" && typeof k.__gfUnbox === "function" && !k.constructor.name.endsWith("$Ptr")) {
-    const v = k.__gfUnbox(), vt = typeof v;
-    if (vt === "string" || vt === "number" || vt === "boolean" || vt === "bigint") {
-      const s = "\\u0001" + k.constructor.name + ":" + vt + ":" + String(v);
-      if (!__kt.has(s)) __kt.set(s, k);
-      return s;
+    // A struct class or defined slice/map type that Go cannot hash is marked
+    // once at its declaration, so this is one lookup per insert.
+    const uh = k.constructor?.__uh ?? __uht.get(kt);
+    if (uh !== undefined) __uhe(uh);
+    if (typeof k.__gfUnbox === "function" && !k.constructor.name.endsWith("$Ptr")) {
+      const v = k.__gfUnbox(), vt = typeof v;
+      if (vt === "string" || vt === "number" || vt === "boolean" || vt === "bigint")
+        return __kts("\\u0001" + k.constructor.name + ":" + vt + ":" + v, k);
     }
   }
+  // An array keys by its joined elements; one holding a cross-origin window
+  // cannot be joined and keys as a struct key does.
+  if (Array.isArray(k)) try { return "" + k; } catch { return __sk(k); }
   return k;
 };
 // A key typed by a type parameter whose factory is \`f\`: interface type
@@ -986,7 +1076,7 @@ var __kd = __kd || function(s, copy) {
   if (typeof s !== "string" || s.charCodeAt(0) !== 1) return s;
   const k = __kt.get(s);
   if (s === "\\u0001nil") return null;
-  if (k !== undefined && s.charCodeAt(1) === 42) return k;
+  if (k !== undefined && s[1] === "*") return k;
   if (k === undefined) {
     if (s.startsWith("\\u0001number:")) return Number(s.slice(8));
     if (s.startsWith("\\u0001boolean:")) return s.slice(9) === "true";
@@ -1038,6 +1128,10 @@ var __kcmp = __kcmp || function(a, b) {
 export const HELPER_IFEQ = `var __ifeq = __ifeq || function(a, b) {
   if (a === b) return true;
   if (a === null || a === undefined || b === null || b === undefined) return a == null && b == null;
+  // A cross-origin window throws on any property read: only identity equates it.
+  try { return __ifeq1(a, b); } catch { return false; }
+};
+var __ifeq1 = __ifeq1 || function(a, b) {
   if (a.__nilp === true && b.__nilp === true && a.__t !== undefined) return a.__t === b.__t;
   if (typeof a === "object" && typeof b === "object" && a.__target !== undefined && b.__target !== undefined && a.__v !== true && b.__v !== true && a.__t === b.__t) {
     return a.__target === b.__target && a.__index === b.__index;

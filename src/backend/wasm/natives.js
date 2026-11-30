@@ -192,6 +192,20 @@ const WASM_INTRINSICS = {
 			e.pushInstruction("i64.extend_i32_u");
 		},
 	},
+	// fmt: local `.d.ts` types exist only on js, so nothing calls it here.
+	fmt_deref: { emit: (e) => e.pushInstruction({ op: "local.get", index: 0 }) },
+	// fmt: `.d.ts` host objects exist only on js; an empty string through the
+	// existing string table adds no host import.
+	...Object.fromEntries(
+		["fmt_host_type", "fmt_host_value"].map((name) => [
+			name,
+			{
+				prepare: (mod) => mod.getStringImportIndex(),
+				emit: (e) =>
+					e.emitBasicLit({ kind: "BasicLit", litKind: "STRING", value: "" }),
+			},
+		]),
+	),
 	// math: IEEE-754 bit casts of the parameter.
 	math_float64bits: reinterpret("i64.reinterpret_f64"),
 	math_float64frombits: reinterpret("f64.reinterpret_i64"),
