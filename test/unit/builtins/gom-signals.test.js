@@ -780,6 +780,51 @@ test("a Computed Subscribe disposed by a Computed refresh is skipped", () => {
 	assertEqual(lines.join(","), "after");
 });
 
+test("an Effect that panicked once skips a Computed that did not change", () => {
+	const lines = run(`
+	s := gom.NewSignal(1)
+	t := gom.NewSignal(1)
+	c := gom.NewComputed(func() int { return s.Get() / 100 })
+	n := 0
+	func() {
+		defer func() {
+			if recover() != nil {
+				println("rec")
+			}
+		}()
+		gom.Effect(func() {
+			n++
+			println("e", c.Get(), t.Get())
+			if n == 1 {
+				panic("x")
+			}
+		})
+	}()
+	s.Set(2)
+	println("end", n)`);
+	assertEqual(lines.join(","), "e 0 1,rec,end 1");
+});
+
+test("an Effect that always panics is not re-run by an unchanged Computed", () => {
+	const lines = run(`
+	s := gom.NewSignal(1)
+	c := gom.NewComputed(func() int { return s.Get() / 100 })
+	func() {
+		defer func() {
+			if recover() != nil {
+				println("rec")
+			}
+		}()
+		gom.Effect(func() {
+			println("e", c.Get())
+			panic("x")
+		})
+	}()
+	s.Set(2)
+	println("end")`);
+	assertEqual(lines.join(","), "e 0,rec,end");
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

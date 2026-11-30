@@ -1737,6 +1737,58 @@ for (const [title, body, want] of [
 	});
 }
 
+for (const [title, body, want] of [
+	["space before a closing tag", "<p><b>Note: </b>text</p>", "Note: text"],
+	["space after an opening tag", "<p>Hello<b> World</b></p>", "Hello World"],
+	[
+		"expr then space before a closing tag",
+		"<p><b>{ name } </b>text</p>",
+		"World text",
+	],
+	["one space across two tags", "<p>Hello <b> World</b></p>", "Hello World"],
+	["spaces inside a lone tag", "<p><b> x </b></p>", "x"],
+	["space before a closing tag at the end", "<p>a <b>b </b></p>", "a b"],
+	["text around an if block", "<p>x if a == 1 { <b>y</b> } z</p>", "x y z"],
+	// Both outer spaces stay; a browser shows them as one, as in HTML.
+	["false if block", "<p>x if a == 2 { <b>y</b> } z</p>", "x  z"],
+	[
+		"text after an if block",
+		"<p>if a == 1 { <b>y</b> } tail { name }</p>",
+		"y tail World",
+	],
+	[
+		"text after an else block",
+		"<p>if a == 2 { <b>y</b> } else { <i>n</i> } tail</p>",
+		"n tail",
+	],
+	[
+		"text around a for block",
+		"<p>x for _, v := range []int{1, 2} { <b>{ v }</b> } z</p>",
+		"x 12 z",
+	],
+	[
+		"text around a switch block",
+		"<p>x switch a { case 1: <b>y</b> } z</p>",
+		"x y z",
+	],
+	[
+		"newline around an if block",
+		"<p>\n  x\n  if a == 1 {\n    <b>y</b>\n  }\n  z\n</p>",
+		"xyz",
+	],
+	[
+		"non-breaking spaces next to { expr }",
+		"<p>a\u00a0{ name }\u00a0b</p>",
+		"a\u00a0World\u00a0b",
+	],
+	["non-breaking space before a tag", "<p>a\u00a0<b>b</b></p>", "a\u00a0b"],
+]) {
+	test(`inline spacing: ${title}`, () => {
+		const document = renderInline(body, INLINE_DECLS);
+		assertEqual(document.querySelector("#app p").textContent, want);
+	});
+}
+
 test("inline spacing: children slot keeps surrounding spaces", () => {
 	const { js } = compilePkg({
 		"main.go": `package main
