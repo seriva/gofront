@@ -2147,6 +2147,64 @@ for (const target of ["js", "both", "wasm"]) {
 		});
 	}
 
+	test(`two files of one package binding lib to different packages keep their own constraints (${target})`, async () => {
+		const files = (body) => ({
+			"a/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype Num interface{ ~int }\n`,
+			"b/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype Num interface{ ~string }\n`,
+			"u1/a.go": `//gofront:target ${target}\npackage u1\nimport "../a/lib"\ntype N[T lib.Num] struct{ V T }\ntype A[T lib.Num] = []T\nfunc Id[T lib.Num](v T) T { return v }\n`,
+			"u1/b.go": `//gofront:target ${target}\npackage u1\nimport "../b/lib"\ntype M[T lib.Num] struct{ V T }\ntype B[T lib.Num] = []T\nfunc Jd[T lib.Num](v T) T { return v }\n`,
+			"main.go": `//gofront:target ${target}\npackage main\nimport "./u1"\nfunc main() { ${body} }\n`,
+		});
+		assertEqual(
+			await failure(
+				files(
+					'var a u1.N[int]; var b u1.M[string]; var c u1.A[int]; var d u1.B[string]; _, _, _, _ = a, b, c, d; _ = u1.Id(1); _ = u1.Jd("s")',
+				),
+			),
+			"",
+		);
+		for (const bad of [
+			"var a u1.N[string]; _ = a",
+			'_ = u1.Id("s")',
+			"var b u1.M[int]; _ = b",
+			"_ = u1.Jd(1)",
+			"var c u1.A[string]; _ = c",
+			"var d u1.B[int]; _ = d",
+		]) {
+			const msg = await failure(files(bad));
+			assert(msg.includes("does not satisfy"), `${bad}: ${msg}`);
+		}
+	});
+
+	test(`two files of one package binding lib to different packages keep their own constraints, one through a dot import (${target})`, async () => {
+		const files = (body) => ({
+			"a/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype Num interface{ ~int }\n`,
+			"b/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype Num interface{ ~string }\n`,
+			"u1/a.go": `//gofront:target ${target}\npackage u1\nimport "../a/lib"\ntype N[T lib.Num] struct{ V T }\ntype A[T lib.Num] = []T\nfunc Id[T lib.Num](v T) T { return v }\n`,
+			"u1/b.go": `//gofront:target ${target}\npackage u1\nimport . "../b/lib"\ntype M[T Num] struct{ V T }\ntype B[T Num] = []T\nfunc Jd[T Num](v T) T { return v }\n`,
+			"main.go": `//gofront:target ${target}\npackage main\nimport "./u1"\nfunc main() { ${body} }\n`,
+		});
+		assertEqual(
+			await failure(
+				files(
+					'var a u1.N[int]; var b u1.M[string]; var c u1.A[int]; var d u1.B[string]; _, _, _, _ = a, b, c, d; _ = u1.Id(1); _ = u1.Jd("s")',
+				),
+			),
+			"",
+		);
+		for (const bad of [
+			"var a u1.N[string]; _ = a",
+			'_ = u1.Id("s")',
+			"var b u1.M[int]; _ = b",
+			"_ = u1.Jd(1)",
+			"var c u1.A[string]; _ = c",
+			"var d u1.B[int]; _ = d",
+		]) {
+			const msg = await failure(files(bad));
+			assert(msg.includes("does not satisfy"), `${bad}: ${msg}`);
+		}
+	});
+
 	test(`a declaring package's own import alias is not hidden by the importer's (${target})`, async () => {
 		const files = (body) => ({
 			"a/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype X int\ntype Num interface{ ~int }\n`,

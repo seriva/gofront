@@ -29,6 +29,7 @@ import {
 	copyFieldOwner,
 	copyType,
 	declaredName,
+	declFiles,
 	declPackages,
 	defaultType,
 	displayTypeName,
@@ -138,6 +139,7 @@ export class TypeChecker {
 		// The package whose declaration is being resolved: this one, except
 		// while resolving a declaration of an imported generic type.
 		this._ownerPkg = this._pkgId;
+		this._ownerFile = null; // and the file of that declaration
 		this.types = new Map(); // named types
 		// Instantiation state per generic type (see `_instState`).
 		this._genericState = new Map();
@@ -442,25 +444,52 @@ export class TypeChecker {
 	}
 
 	// What each package's generic declarations name from their own imports
-	// (`lib.Num`), by package and qualified name, for the importers that
-	// instantiate them (see `_typeNamed`). The same name in two packages
-	// stands for different types.
+	// (`lib.Num`), by package, declaring file and qualified name, for the
+	// importers that instantiate them (see `_typeNamed`). The same name in two
+	// packages, or in two files of one package, stands for different types;
+	// the `null` file holds what no single file binds.
 	_addForeignTypes(foreign) {
 		this._foreignTypes ??= new Map();
-		for (const [pkg, names] of foreign ?? []) {
+		for (const [pkg, files] of foreign ?? []) {
 			const own = this._foreignTypes.get(pkg) ?? new Map();
 			this._foreignTypes.set(pkg, own);
-			for (const [name, type] of names) if (!own.has(name)) own.set(name, type);
+			for (const [file, names] of files) {
+				const mine = own.get(file) ?? new Map();
+				own.set(file, mine);
+				for (const [name, type] of names)
+					if (!mine.has(name)) mine.set(name, type);
+			}
 		}
+	}
+
+	// The type `name` names in a generic declaration of package `pkg`
+	// declared in `file`: its file's imports first, then the package's.
+	_foreignType(pkg, file, name) {
+		const files = this._foreignTypes?.get(pkg);
+		return files?.get(file)?.get(name) ?? files?.get(null)?.get(name);
 	}
 
 	// The foreign types this package's own declarations name, plus those its
 	// imports pass on, for `addPackageNamespace`.
 	getForeignTypes() {
 		const out = new Map();
-		for (const [pkg, names] of this._foreignTypes ?? [])
-			out.set(pkg, new Map(names));
-		out.set(this._pkgId, this.getReachedTypes());
+		for (const [pkg, files] of this._foreignTypes ?? []) {
+			const copy = new Map();
+			for (const [file, names] of files) copy.set(file, new Map(names));
+			out.set(pkg, copy);
+		}
+		const own = new Map();
+		for (const [file, scope] of this.fileScopes) {
+			const names = new Map();
+			for (const [key, type] of scope.importedTypes)
+				if (!this._generatedKeys.has(key)) names.set(key, type);
+			own.set(file, names);
+		}
+		const reached = own.get(null) ?? new Map();
+		for (const [key, type] of this.getReachedTypes())
+			if (!reached.has(key)) reached.set(key, type);
+		own.set(null, reached);
+		out.set(this._pkgId, own);
 		return out;
 	}
 
@@ -1055,6 +1084,7 @@ export class TypeChecker {
 				if (d.kind === "TypeDecl") {
 					this._declFiles.set(d, p._filename ?? null);
 					declPackages.set(d, this._pkgId);
+					declFiles.set(d, p._filename ?? null);
 					this._markConstraintImports(d, p._filename ?? null);
 				}
 				if (d.kind === "TypeDecl" && !d.isAlias && !this.types.has(d.name)) {
@@ -1434,6 +1464,7 @@ export class TypeChecker {
 		if (this._rejectLocalGeneric(decl, scope)) return;
 		this._declFiles.set(decl, this._currentFile);
 		declPackages.set(decl, this._pkgId);
+		declFiles.set(decl, this._currentFile);
 		// `type N interface{ ~int }` and `type D N` declare constraints.
 		this._markConstraintPos(decl.type);
 		if (decl.typeParams && decl.isAlias) {
@@ -1642,6 +1673,7 @@ export class TypeChecker {
 		if (decl.native) funcType.native = decl.native;
 		if (typeParamTypes) {
 			declPackages.set(decl, this._pkgId);
+			declFiles.set(decl, this._currentFile);
 			this.globals.defineFunc(
 				decl.name,
 				{

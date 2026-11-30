@@ -12,7 +12,7 @@
 //     exportedSymbols: Map<name, type>, // for importers to build a namespace
 //     exportedTypes:   Map<name, type>, // the package's own declared types
 //     reachedTypes:    Map<name, type>, // types its imports registered (table only)
-//     foreignTypes:    Map<pkgId, Map<name, type>>, // what generic declarations name from their imports
+//     foreignTypes:    Map<pkgId, Map<file, Map<name, type>>>, // what generic declarations name from their imports
 //     exportedKinds:   Map<name, kind>, // what each name is declared as (see Scope)
 //     renamedTypes:    Map<name, name>, // types the build renamed (`Pt` -> `Pt$$b`)
 //   }

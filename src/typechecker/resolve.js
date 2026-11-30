@@ -10,6 +10,7 @@ import {
 	BASIC_TYPES,
 	COMPARABLE,
 	DECLARED_ANY,
+	declFiles,
 	declPackages,
 	defaultType,
 	displayTypeName,
@@ -839,7 +840,7 @@ export const resolveMethods = {
 		// imports (`lib.Num`): its own table comes before this file's, whose
 		// imports may bind the same name to another package's type.
 		if (this._ownerPkg !== this._pkgId) {
-			const foreign = this._foreignTypes?.get(this._ownerPkg)?.get(name);
+			const foreign = this._foreignType(this._ownerPkg, this._ownerFile, name);
 			if (foreign) return foreign;
 		}
 		if (this._ungated === 0 && this._importKeys.has(name)) {
@@ -854,7 +855,7 @@ export const resolveMethods = {
 		// A generic declaration from another package may name a package only
 		// that package imports (`lib.Num`).
 		if (found || this._ungated === 0) return found;
-		return this._foreignTypes?.get(this._ownerPkg)?.get(name);
+		return this._foreignType(this._ownerPkg, this._ownerFile, name);
 	},
 
 	// Runs `fn` to resolve the type nodes of `declNode`: in the scope of the
@@ -862,11 +863,14 @@ export const resolveMethods = {
 	// package declares it.
 	_inDeclContext(declNode, fn) {
 		const ownerPkg = this._ownerPkg;
+		const ownerFile = this._ownerFile;
 		this._ownerPkg = declPackages.get(declNode) ?? this._pkgId;
+		this._ownerFile = declFiles.get(declNode) ?? null;
 		try {
 			return this._inDeclFile(declNode, fn);
 		} finally {
 			this._ownerPkg = ownerPkg;
+			this._ownerFile = ownerFile;
 		}
 	},
 
@@ -1260,7 +1264,12 @@ export const resolveMethods = {
 	// its context, as for a generic type (see `_checkTypeArgConstraint`).
 	_inGenericDecl(generic, fn) {
 		const decl = generic.declNode;
-		if (!decl || declPackages.get(decl) === this._ownerPkg) return fn();
+		if (
+			!decl ||
+			(declPackages.get(decl) === this._ownerPkg &&
+				(declFiles.get(decl) ?? null) === this._ownerFile)
+		)
+			return fn();
 		return this._inDeclContext(decl, fn);
 	},
 
