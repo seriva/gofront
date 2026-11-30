@@ -200,6 +200,10 @@ const JS_INTRINSICS = {
 		`const r = ${f}(${t}); return r && typeof r.then === "function" ? r : null;`,
 	fmt_ptr_id: ([v]) =>
 		`if (${v} === null || ${v} === undefined || (typeof ${v} !== "object" && typeof ${v} !== "function")) return 0n; const t = (globalThis.__fmtptr ??= { m: new WeakMap(), n: 1 }); let id = t.m.get(${v}); if (!id) { id = t.n++; t.m.set(${v}, id); } return BigInt(id);`,
+	fmt_host_type: ([v]) =>
+		`if (${v} === null || ${v} === undefined || (typeof ${v} !== "object" && typeof ${v} !== "function")) return ""; const h = globalThis.__gfHostT?.get(${v}); if (h !== undefined) return h; try { const t = ${v}.__t; return typeof t === "string" && (t.charCodeAt(0) === 91 || t.startsWith("map[")) ? t : ""; } catch { return ""; }`,
+	fmt_host_value: ([v]) =>
+		`if (typeof ${v} !== "object" || ${v} === null) return ""; try { if (${v}.__nils) return "[]"; if (${v}.__nilm) return "map[]"; if (${v}.__nilp) return ""; const f = (x) => x == null ? "<nil>" : typeof x !== "object" ? String(x) : Array.isArray(x) ? "[" + x.map(f).join(" ") + "]" : x.__map || x.__t?.startsWith("map[") ? "map[" + Object.keys(x).sort().map((k) => k + ":" + f(x[k])).join(" ") + "]" : String(x); return f(${v}); } catch { try { return String(${v}); } catch { return "[object]"; } }`,
 	math_float64bits: ([f]) =>
 		`const $b = new ArrayBuffer(8); new Float64Array($b)[0] = ${f}; return new BigUint64Array($b)[0];`,
 	math_float64frombits: ([u]) =>

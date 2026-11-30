@@ -558,14 +558,18 @@ class FmtGen extends TypeSpeller {
 				? ", IsBytes: true, Bytes: []byte(x)"
 				: ", IsBytes: true, Bytes: x[:]"
 			: "";
-		const nil = kind === "KSlice" ? ", Nil: x == nil, Ptr: x" : "";
+		// The generated file spells a local `.d.ts` element `any`, so converting
+		// the slice to `Ptr` would tag it `[]interface {}` over its own tag.
+		const ptr = mentionsLocalNamespace(u, 0) ? "" : ", Ptr: x";
+		const nil = kind === "KSlice" ? `, Nil: x == nil${ptr}` : "";
 		return `fmtrt.Arg{K: fmtrt.${kind}, T: ${T}, N: ${len}${nil}${bytes}, Elem: func(i int) fmtrt.Arg {\n\t\treturn ${this.describe(u.elem, "x[i]")}\n\t}${m}}`;
 	}
 
 	mapArg(u, T, m) {
 		const key = this.describe(u.key, "k");
 		const val = this.describe(u.value, "v");
-		return `fmtrt.Arg{K: fmtrt.KMap, T: ${T}, Nil: x == nil, Ptr: x, N: len(x), Entries: func() []fmtrt.Entry {\n\t\tif x == nil {\n\t\t\treturn nil\n\t\t}\n\t\tes := make([]fmtrt.Entry, 0, len(x))\n\t\tfor k, v := range x {\n\t\t\tes = append(es, fmtrt.Entry{Key: ${key}, Val: ${val}})\n\t\t}\n\t\treturn es\n\t}${m}}`;
+		const ptr = mentionsLocalNamespace(u, 0) ? "" : ", Ptr: x";
+		return `fmtrt.Arg{K: fmtrt.KMap, T: ${T}, Nil: x == nil${ptr}, N: len(x), Entries: func() []fmtrt.Entry {\n\t\tif x == nil {\n\t\t\treturn nil\n\t\t}\n\t\tes := make([]fmtrt.Entry, 0, len(x))\n\t\tfor k, v := range x {\n\t\t\tes = append(es, fmtrt.Entry{Key: ${key}, Val: ${val}})\n\t\t}\n\t\treturn es\n\t}${m}}`;
 	}
 
 	pointerArg(u, T, m) {

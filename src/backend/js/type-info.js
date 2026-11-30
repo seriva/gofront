@@ -415,8 +415,11 @@ export const typeInfoGenMethods = {
 	},
 
 	// Extra `__ity` arguments: `, true` marks a pointer, `, false, true` a
-	// defined slice type, and `, false, false, true` a defined func type.
+	// defined slice type, `, false, false, true` a defined func type, and
+	// `, false, false, false, true` a `.d.ts` object.
 	_dynTagFlags(t) {
+		// A `.d.ts` object is tagged in a side table, never on the object.
+		if (t?.kind === "namespace") return ", false, false, false, true";
 		if (t?.kind === "pointer") return ", true";
 		if (this._isNamedComposite(t) && this._underlyingOf(t)?.kind === "slice")
 			return ", false, true";
@@ -510,6 +513,7 @@ export const typeInfoGenMethods = {
 	// `*string`, and a nil `*int` from the nil interface.
 	_dynTypeTag(t) {
 		if (!t || mentionsTypeParam(t)) return null;
+		if (t.kind === "namespace") return goTypeName(t);
 		if (
 			t.kind === "slice" ||
 			t.kind === "map" ||

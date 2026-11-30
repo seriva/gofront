@@ -253,15 +253,15 @@ Root: `changed(o *observer)` (`stdlib/gom/signals.go:199-207`) iterates `o.deps`
   - Done when: cross-origin-safe `HELPER_HVA` is registered and applied via one shared wrap check in `genExpr` for variadic `_hostFunc` value expressions (skipping direct callees, `ParenExpr`, and Go local/package `Ident`s), all new spread cases pass with expected arguments and `this` binding, and existing stored-func and Go variadic tests pass.
 
 ### Phase 2: `fmt` `%T` / `%v` for `.d.ts` Objects & Local `.d.ts` Slices/Maps
-- [ ] Task 2.1: Tag `.d.ts` objects in a `WeakMap` on interface entry without mutating them
+- [x] Task 2.1: Tag `.d.ts` objects in a `WeakMap` on interface entry without mutating them
   - Files: `src/backend/js/type-info.js`, `src/backend/js/runtime.js`
   - Test: `test/unit/compiler/web-packages.test.js` — verify `var a any = el` and `var la any = plainObj` record `"dom.Element"` / `"Plain"` in `__gfHostT` without defining properties on `el` (verified with `Object.freeze(fakeEl)`, `Object.getOwnPropertyNames(fakeEl)` after boxing in `any` and in `Box{E: fakeEl}`, and a throwing cross-origin `Proxy`), and verify failed type assertions on boxed host objects report `"dom.Element"` via `__dtn`.
   - Done when: `_dynTypeTag` returns `goTypeName(t)` for `namespace`, `_dynTagFlags` passes the `host` flag to `__ity`, `__ity` handles `if (host)` before reading `x.__nilm` (and falls back to `__gfHostT` for non-extensible non-host objects), `__ifv` skips `__gfHostT` objects, and `__dtn` reads `__gfHostT` safely.
-- [ ] Task 2.2: Register `fmt_host_type` and `fmt_host_value` intrinsics in checker and JS/WASM backends
+- [x] Task 2.2: Register `fmt_host_type` and `fmt_host_value` intrinsics in checker and JS/WASM backends
   - Files: `src/typechecker/types.js`, `src/backend/js/index.js`, `src/backend/wasm/natives.js`
   - Test: `test/unit/compiler/web-packages.test.js` — verify the intrinsics are registered with exact signatures (`func(any) string`) and compile cleanly on both JS and WASM targets without adding new WASM host imports.
   - Done when: `INTRINSICS`, `JS_INTRINSICS` (handling `__gfHostT`, `__t`, `__nils`, `__nilm`, `__nilp`, recursive arrays with `null` → `"<nil>"`, sorted maps, and `try/catch` `String(v)` → `"[object]"`), and `WASM_INTRINSICS` (empty string via existing `env.str`) are wired and existing unit tests pass.
-- [ ] Task 2.3: Expose `fmtrt.HostType` / `fmtrt.HostValue` and wire into `fmt`
+- [x] Task 2.3: Expose `fmtrt.HostType` / `fmtrt.HostValue` and wire into `fmt`
   - Files: `stdlib/internal/fmtrt/fmtrt.go`, `stdlib/fmt/print.go`
   - Test: `test/unit/compiler/web-packages.test.js` — add tests for `fmt.Sprintf("%T|%v", ...)` on direct `dom.Element`, `any`-boxed `dom.Element`, direct & boxed local `.d.ts` `Plain`, `[]Plain` direct & boxed (non-nil, nil, and with `nil` element), `map[string]Plain` direct & boxed (non-nil and nil), `[1]Plain` direct & boxed, `[]dom.Element` direct & boxed in `any`, struct holding `dom.Element` and `Plain`, frozen & cross-origin `WindowProxy` objects (both direct `dom.Window` and `any`-boxed), plus nil `dom.Element` and Go func controls (still `<nil>`).
   - Done when: all U3 gaps print real type names and formatted values on `js`, nil and Go-func controls still print `<nil>`, and `npm test` (including all WASM `fmt` tests) and `npm run check` pass.

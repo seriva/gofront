@@ -161,3 +161,15 @@ func (r *registry) remember(p any, id uint64) {
 //
 //gofront:intrinsic fmt_ptr_id
 func ptrID(v any) uint64
+
+// HostType is the Go type a `.d.ts` object, slice or map held in an interface
+// was tagged with ("" when it has none).
+//
+//gofront:intrinsic fmt_host_type
+func HostType(v any) string
+
+// HostValue is the %v text of a `.d.ts` object, slice or map held in an
+// interface ("" when v is not one, so that it prints as nil).
+//
+//gofront:intrinsic fmt_host_value
+func HostValue(v any) string

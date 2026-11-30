@@ -15,6 +15,7 @@ import { PackageCache } from "../../../src/link/package-cache.js";
 import { Parser } from "../../../src/parser/index.js";
 import { declarationStats } from "../../../src/resolver.js";
 import { TypeChecker } from "../../../src/typechecker/index.js";
+import { INTRINSICS } from "../../../src/typechecker/types.js";
 import {
 	assert,
 	assertContains,
@@ -1723,6 +1724,218 @@ func main() {
 }
 `);
 	assertEqual(out, "*dom.Element");
+});
+
+section("fmt of .d.ts host objects, slices and maps");
+
+const HOST_DTS = `interface Plain { x: number; }
+declare const plainObj: Plain;
+declare const plainList: Plain[];
+declare const frozenObj: Plain;
+declare const crossWin: Plain;
+`;
+
+const hostObj = (name) => ({
+	toString() {
+		return `[object ${name}]`;
+	},
+});
+
+// A stand-in for a cross-origin window: every operation but identity throws.
+function crossOrigin() {
+	const boom = () => {
+		throw new Error("SecurityError");
+	};
+	return new Proxy(
+		{},
+		{
+			get: boom,
+			has: boom,
+			isExtensible: boom,
+			ownKeys: boom,
+			getOwnPropertyDescriptor: boom,
+			getPrototypeOf: boom,
+			defineProperty: boom,
+		},
+	);
+}
+
+function runHost(main, globals = {}) {
+	return runWithStdlib(
+		main,
+		{ "types.d.ts": HOST_DTS },
+		{
+			document: { getElementById: () => hostObj("HTMLDivElement") },
+			plainObj: hostObj("Plain"),
+			plainList: [hostObj("Plain")],
+			...globals,
+		},
+	);
+}
+
+const FMT_HEAD = `package main
+
+import (
+	"fmt"
+	"gofront/dom"
+	"js:./types.d.ts"
+)
+
+type Box struct {
+	E dom.Element
+	P Plain
+}
+
+func p(a ...any) { fmt.Println(a...) }
+
+func main() {
+	el := document.getElementById("x").(dom.Element)
+	_ = el
+`;
+
+test("fmt prints the type and value of a .d.ts object, direct and in an any", () => {
+	const out = runHost(`${FMT_HEAD}
+	var a any = el
+	var la any = plainObj
+	p(fmt.Sprintf("%T|%v", el, el), fmt.Sprintf("%T|%v", a, a))
+	p(fmt.Sprintf("%T|%v", plainObj, plainObj), fmt.Sprintf("%T|%v", la, la))
+	fmt.Println(fmt.Sprintf("%v", Box{el, plainObj}))
+}
+`);
+	assertEqual(
+		out,
+		[
+			"dom.Element|[object HTMLDivElement] dom.Element|[object HTMLDivElement]",
+			"Plain|[object Plain] Plain|[object Plain]",
+			"{[object HTMLDivElement] [object Plain]}",
+		].join("\n"),
+	);
+});
+
+test("fmt prints local .d.ts slices, arrays and maps, direct and in an any", () => {
+	const out = runHost(`${FMT_HEAD}
+	els := []dom.Element{el}
+	var ea any = els
+	arr := [1]Plain{plainObj}
+	var aa any = arr
+	var ll any = plainList
+	m := map[string]Plain{"k": plainObj}
+	var ma any = m
+	fmt.Println(fmt.Sprintf("%T|%v", plainList, plainList), fmt.Sprintf("%T|%v", ll, ll))
+	fmt.Println(fmt.Sprintf("%T|%v", arr, arr), fmt.Sprintf("%T|%v", aa, aa))
+	fmt.Println(fmt.Sprintf("%T|%v", els, els), fmt.Sprintf("%T|%v", ea, ea))
+	fmt.Println(fmt.Sprintf("%T|%v", m, m), fmt.Sprintf("%T|%v", ma, ma))
+	var xs any = []Plain{nil, plainObj}
+	fmt.Println(fmt.Sprintf("%v", xs))
+}
+`);
+	assertEqual(
+		out,
+		[
+			"[]Plain|[[object Plain]] []Plain|[[object Plain]]",
+			"[1]Plain|[[object Plain]] [1]Plain|[[object Plain]]",
+			"[]dom.Element|[[object HTMLDivElement]] []dom.Element|[[object HTMLDivElement]]",
+			"map[string]Plain|map[k:[object Plain]] map[string]Plain|map[k:[object Plain]]",
+			"[<nil> [object Plain]]",
+		].join("\n"),
+	);
+});
+
+test("fmt prints a map of local .d.ts objects whose JS shape reads as a map", () => {
+	const out = runHost(
+		`${FMT_HEAD}
+	m := map[string]Plain{"k": plainObj}
+	fmt.Println(fmt.Sprintf("%T|%v", m, m))
+	var ma any = m
+	fmt.Println(fmt.Sprintf("%T|%v", ma, ma))
+}
+`,
+		{ plainObj: { toString: () => "P" } },
+	);
+	assertEqual(out, "map[string]Plain|map[k:P]\nmap[string]Plain|map[k:P]");
+});
+
+test("fmt prints nil .d.ts slices, maps and objects", () => {
+	const out = runHost(`${FMT_HEAD}
+	var nl []Plain
+	var nla any = nl
+	var nm map[string]Plain
+	var nma any = nm
+	var ne dom.Element
+	var f any = func() {}
+	fmt.Println(fmt.Sprintf("%T|%v", nl, nl), fmt.Sprintf("%T|%v", nla, nla))
+	fmt.Println(fmt.Sprintf("%T|%v", nm, nm), fmt.Sprintf("%T|%v", nma, nma))
+	fmt.Println(fmt.Sprintf("%T|%v", ne, ne), f == nil)
+}
+`);
+	assertEqual(
+		out,
+		[
+			"[]Plain|[] []Plain|[]",
+			"map[string]Plain|map[] map[string]Plain|map[]",
+			"dom.Element|<nil> false",
+		].join("\n"),
+	);
+});
+
+test("fmt of a frozen or cross-origin .d.ts object neither mutates nor throws", () => {
+	const frozen = Object.freeze(hostObj("Frozen"));
+	const cross = crossOrigin();
+	const out = runHost(
+		`${FMT_HEAD}
+	var fa any = frozenObj
+	var ca any = crossWin
+	fmt.Println(fmt.Sprintf("%T|%v", fa, fa))
+	fmt.Println(fmt.Sprintf("%T", ca), fmt.Sprintf("%T", crossWin))
+	_ = fmt.Sprintf("%v", ca)
+	_ = fmt.Sprintf("%v", Box{P: crossWin})
+}
+`,
+		{ frozenObj: frozen, crossWin: cross },
+	);
+	assertEqual(out, "Plain|[object Frozen]\nPlain Plain");
+	assertEqual(Object.getOwnPropertyNames(frozen).join(), "toString");
+});
+
+test("boxing a .d.ts object leaves it unmodified", () => {
+	const obj = hostObj("Plain");
+	const out = runHost(
+		`${FMT_HEAD}
+	var a any = plainObj
+	b := Box{P: plainObj}
+	var c any = b
+	fmt.Println(fmt.Sprintf("%T", a), fmt.Sprintf("%v", c))
+	defer func() { fmt.Println(recover()) }()
+	_ = a.([]int)
+}
+`,
+		{ plainObj: obj },
+	);
+	assertContains(out, "Plain {<nil> [object Plain]}");
+	assertContains(out, "interface {} is Plain, not []int");
+	assertEqual(Object.getOwnPropertyNames(obj).join(), "toString");
+});
+
+test("the host fmt intrinsics are declared and compile on js and wasm", () => {
+	assertEqual(INTRINSICS.get("fmt_host_type"), "func(any) string");
+	assertEqual(INTRINSICS.get("fmt_host_value"), "func(any) string");
+	const main = `package main
+
+import "fmt"
+
+func main() {
+	var a any = []int{1}
+	fmt.Println(fmt.Sprintf("%T|%v", a, a))
+}
+`;
+	for (const target of ["js", "wasm"]) {
+		const { res, errors } = withTempDir(
+			{ "main.go": `//gofront:target ${target}\n${main}` },
+			(dir) => toCompileResult(() => compileDir(dir)),
+		);
+		assertEqual(errors.map((e) => e.message).join(), "");
+		if (target === "wasm") assert(res.wasm?.length > 0, "wasm output");
+	}
 });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

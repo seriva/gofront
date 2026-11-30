@@ -440,7 +440,7 @@ export const HELPER_IFACE_BOX = `var __ifv = __ifv || function(x, ptrFields, fre
   }
   for (const k in c) {
     const v = c[k];
-    if (v !== null && typeof v === "object" && !Array.isArray(v) && !ArrayBuffer.isView(v)) {
+    if (v !== null && typeof v === "object" && !Array.isArray(v) && !ArrayBuffer.isView(v) && !globalThis.__gfHostT?.has(v)) {
       try {
         if (!v.__v && !v.__p && Object.isExtensible(v) && (!Array.isArray(ptrFields) || !ptrFields.includes(k))) {
           Object.defineProperty(v, "__v", { value: true, configurable: true });
@@ -560,8 +560,15 @@ var __tnm = __tnm || function(f) {
   // The type name of a type argument's info factory, spelled as a static tag.
   return f?.nm ?? f?.id;
 };
-var __ity = __ity || function(x, t, ptr, sl, fn) {
+var __ity = __ity || function(x, t, ptr, sl, fn, host) {
   if (t === undefined) return x;
+  // A \`.d.ts\` object is the host's: its type goes in a side table, and none
+  // of its properties is read (a cross-origin window throws on any read).
+  if (host) {
+    if (x !== null && x !== undefined && (typeof x === "object" || typeof x === "function"))
+      (globalThis.__gfHostT ??= new WeakMap()).set(x, t);
+    return x;
+  }
   // The frozen nil map cannot carry a tag: a copy of it keeps its map type.
   if (x !== null && x !== undefined && x.__nilm === true && x.__t === undefined)
     return Object.freeze(Object.defineProperties({}, { __map: { value: true }, __nilm: { value: true }, __t: { value: t } }));
@@ -578,8 +585,11 @@ var __ity = __ity || function(x, t, ptr, sl, fn) {
   }
   // A func already tagged with another type keeps it: tag a fresh wrapper.
   if (typeof x === "function" && x.__t !== undefined && x.__t !== t) x = __tfn(x, undefined);
-  if ((typeof x === "object" || typeof x === "function") && Object.isExtensible(x))
-    Object.defineProperty(x, "__t", { value: t, configurable: true, writable: true });
+  if (typeof x === "object" || typeof x === "function") {
+    if (Object.isExtensible(x)) Object.defineProperty(x, "__t", { value: t, configurable: true, writable: true });
+    // A frozen object cannot carry the tag: it goes in the side table.
+    else (globalThis.__gfHostT ??= new WeakMap()).set(x, t);
+  }
   return x;
 };
 var __hasm = __hasm || function(v, ms, mu, sc) {
@@ -645,8 +655,12 @@ var __dtn = __dtn || function(v) {
     case "number": return Number.isInteger(v) ? "int" : "float64";
     case "bigint": return "int64";
   }
-  if (v.__t !== undefined) return v.__t;
-  if (Array.isArray(v)) return "[]interface {}";
+  const ht = globalThis.__gfHostT?.get(v);
+  if (ht !== undefined) return ht;
+  try {
+    if (v.__t !== undefined) return v.__t;
+    if (Array.isArray(v)) return "[]interface {}";
+  } catch { return "object"; }
   const c = v.constructor;
   if (c && c !== Object && typeof c.name === "string" && c.name !== "") {
     const ptr = c.name.endsWith("$Ptr");

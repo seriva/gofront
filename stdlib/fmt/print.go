@@ -180,6 +180,14 @@ func Appendln(b []byte, a ...any) []byte {
 // described is returned as it is; any other is described by its dynamic
 // type, through the lookups of the packages that registered one.
 func describe(arg any) fmtrt.Arg {
+	// A `.d.ts` object is the host's: no type switch case may inspect it (a
+	// cross-origin window throws on the prototype read of an `instanceof`).
+	if arg != nil {
+		// A slice or map of them is a Go value that carries its type tag.
+		if t := fmtrt.HostType(arg); t != "" && t[0] != '[' && (len(t) < 4 || t[:4] != "map[") {
+			return fmtrt.Arg{K: fmtrt.KNone, T: t, V: arg}
+		}
+	}
 	switch f := arg.(type) {
 	case fmtrt.Arg:
 		return f
@@ -253,16 +261,19 @@ func describe(arg any) fmtrt.Arg {
 // the one a registered lookup gives its value, else the one a value of the
 // standard library names itself.
 func typeName(a fmtrt.Arg) string {
-	if a.T != "" || a.V == nil {
+	if a.T != "" {
 		return a.T
 	}
-	if d, ok := fmtrt.Lookup(a.V); ok && d.T != "" {
-		return d.T
+	if a.V != nil {
+		if d, ok := fmtrt.Lookup(a.V); ok && d.T != "" {
+			return d.T
+		}
+		if n, ok := a.V.(interface{ GofrontTypeName() string }); ok {
+			return n.GofrontTypeName()
+		}
 	}
-	if n, ok := a.V.(interface{ GofrontTypeName() string }); ok {
-		return n.GofrontTypeName()
-	}
-	return ""
+	// A `.d.ts` object, or a nil slice or map of one, held in an interface.
+	return fmtrt.HostType(a.V)
 }
 
 // bytesArg describes a []byte.
@@ -627,6 +638,12 @@ func (p *pp) printDesc(a fmtrt.Arg, verb rune, depth int, ro bool) {
 			p.writeString(nilAngleString)
 			return
 		}
+		// A `.d.ts` object named by its static type is formatted as the host
+		// object it is, not by what its JS shape looks like.
+		if a.T != "" {
+			p.printDesc(fmtrt.Arg{K: fmtrt.KNone, T: a.T, V: a.V}, verb, depth, ro)
+			return
+		}
 		// An operand held in an interface at the top level is the operand
 		// itself: Go's printArg reflects on its dynamic value.
 		if depth > 0 {
@@ -693,6 +710,12 @@ func (p *pp) printDesc(a fmtrt.Arg, verb rune, depth int, ro bool) {
 		// A value of a type no generated description covers. What reaches
 		// here is a nil func in an interface, which has no type to look up,
 		// and prints as nil.
+		if verb == 'v' {
+			if s := fmtrt.HostValue(a.V); s != "" {
+				p.writeString(s)
+				return
+			}
+		}
 		if a.V == nil || verb == 'v' {
 			p.writeString(nilAngleString)
 			return
