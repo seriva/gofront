@@ -1538,13 +1538,14 @@ func main() {
 
 // Runs `src` against a host whose `addL` and `takeAny` record whether they got
 // `onEv` itself, and call what they got with `el` as `this`.
-const runHandOver = (src) => {
+const runHandOver = (src, globals = {}) => {
 	const r = compileDts(
 		`declare function onEv(...a: any[]): void;
 declare function addL(t: string, f: (...a: any[]) => void): void;
 declare function takeAny(x: any): void;
-interface Host { cb: (...a: any[]) => void }
-declare var host: Host;`,
+interface Host { cb: (...a: any[]) => void; anyProp: any }
+declare var host: Host;
+declare var anyv: any;`,
 		body(`import "js:./types.d.ts"
 
 ${src}`),
@@ -1565,6 +1566,7 @@ ${src}`),
 		host,
 		addL: (_, f) => hand(f),
 		takeAny: hand,
+		...globals,
 	});
 	seen.push(`cb=${host.cb === onEv}`);
 	return seen.join(" ");
@@ -1595,6 +1597,58 @@ test("a stored variadic browser function handed to a browser API keeps the recei
 	g([]any{"a", "b"}...)
 }`),
 		"same=false this=true(ev) same=false this=true(ev) this=false(a,b) cb=false",
+	);
+});
+
+test("a variadic browser function stored in a browser `any` property is the function itself", () => {
+	assertEqual(
+		runHandOver(
+			`func main() {
+	window.opener = onEv
+	takeAny(window.opener)
+	p := &window.opener
+	*p = (onEv)
+	takeAny(*p)
+}`,
+			{ window: {} },
+		),
+		"same=true this=true(ev) same=true this=true(ev) cb=false",
+	);
+});
+
+test("a variadic browser function stored in a declared `any` variable or property is the function itself", () => {
+	assertEqual(
+		runHandOver(`func main() {
+	anyv = onEv
+	takeAny(anyv)
+	host.anyProp = onEv
+	takeAny(host.anyProp)
+	anyv, host.anyProp = nil, nil
+	host.anyProp, anyv = onEv, onEv
+	takeAny(host.anyProp)
+	takeAny(anyv)
+	p := &host.anyProp
+	*p = onEv
+	takeAny(host.anyProp)
+}`),
+		"same=true this=true(ev) same=true this=true(ev) same=true this=true(ev) same=true this=true(ev) same=true this=true(ev) cb=false",
+	);
+});
+
+test("a variadic browser function stored in a Go `any` still spreads once asserted back", () => {
+	assertEqual(
+		runHandOver(`type Box struct{ V any }
+
+func main() {
+	var x any = onEv
+	y := any(onEv)
+	b := Box{V: onEv}
+	takeAny(x)
+	for _, v := range []any{x, y, b.V} {
+		v.(func(...any))([]any{"a", "b"}...)
+	}
+}`),
+		"same=false this=true(ev) this=false(a,b) this=false(a,b) this=false(a,b) cb=false",
 	);
 });
 

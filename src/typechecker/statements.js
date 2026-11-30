@@ -180,7 +180,11 @@ export const statementCheckMethods = {
 	},
 
 	_checkRedeclAssign(target, source, stmt, i) {
-		if (!target || !source || !this._needsAssignCheck(target, source)) return;
+		if (!target || !source) return;
+		if (!this._needsAssignCheck(target, source)) {
+			this._markHostDest(target, this._assignOperand(stmt, i));
+			return;
+		}
 		this._skipIfaceMark = true;
 		this.assertAssignable(
 			target,
@@ -514,7 +518,7 @@ export const statementCheckMethods = {
 					stmt.op === "=" && stmt.rhs.length === stmt.lhs.length,
 				);
 				this._skipIfaceMark = false;
-			}
+			} else this._markHostDest(lhsTypes[i], this._assignOperand(stmt, i));
 		}
 	},
 

@@ -1027,9 +1027,11 @@ export const assignabilityMethods = {
 	// or variable, an `any` a declaration spells, or a name only browser
 	// functions are stored in) is handed over as it is: codegen wraps a
 	// variadic browser function only where Go code may call it with `f(xs...)`.
+	// Every store into such an `any` reaches here, also the ones that skip
+	// the assignability check (see `_needsAssignCheck`).
 	_markHostDest(target, node) {
 		if (
-			(target?._hostFunc !== true && !target?._hostAny) ||
+			(target?._hostFunc !== true && anyKind(target) !== "dynamic") ||
 			!node ||
 			typeof node !== "object"
 		)
