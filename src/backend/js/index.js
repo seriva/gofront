@@ -73,6 +73,7 @@ import {
 	HELPER_NIL_MAP,
 	HELPER_NM,
 	HELPER_PANIC,
+	HELPER_PKGVARS,
 	HELPER_PTREQ,
 	HELPER_PUSHS,
 	HELPER_RUNESTR,
@@ -126,6 +127,7 @@ const HELPER_MAP = [
 	["ifaceBox", HELPER_IFACE_BOX],
 	["equal", HELPER_EQUAL],
 	["geq", HELPER_GEQ],
+	["pkgvars", HELPER_PKGVARS],
 	["ptreq", HELPER_PTREQ],
 	["ifeq", HELPER_IFEQ],
 	["cmul", HELPER_CMUL],
@@ -1560,7 +1562,7 @@ export class CodeGen {
 				const recv = n.func.expr;
 				if (
 					recv?.kind === "Ident" &&
-					this._namedPtrMethodOn(recv._type, n.func.field)
+					this._namedPtrMethodOn(recv, n.func.field)
 				)
 					into.add(recv.name);
 			}
@@ -1573,8 +1575,10 @@ export class CodeGen {
 		return into;
 	}
 
-	_namedPtrMethodOn(type, method) {
-		const info = this._namedBoxInfo(type);
+	// Whether `recv.method()` takes the address of the local `recv` (a variable
+	// of another package is addressed through its own binding instead).
+	_namedPtrMethodOn(recv, method) {
+		const info = recv._importedVar ? null : this._namedBoxInfo(recv._type);
 		return Boolean(info?.methods.get(method)?._ptrRecv);
 	}
 

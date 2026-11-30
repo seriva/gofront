@@ -1091,6 +1091,11 @@ export const HELPER_CDIV = `var __cdiv = __cdiv || function(a, b) {
   return { re: (a.re * b.re + a.im * b.im) / d, im: (a.im * b.re - a.re * b.im) / d };
 };`;
 
+// The owner shared by every pointer to a package-level variable of another
+// local package (`&a.X`), keyed by the variable's bundle-wide binding name, so
+// two such pointers to one variable compare equal (see `__ptreq`).
+export const HELPER_PKGVARS = `var __pkgvars = __pkgvars || {};`;
+
 export const HELPER_PTREQ = `var __ptreq = __ptreq || function __ptreq(a, b) {
   if (a === b) return true;
   if (!a || !b) return false;

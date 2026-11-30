@@ -587,7 +587,7 @@ const CONST_LITS = {
 
 // Method-name dispatch for genExpr — string values add no static call edges.
 const EXPR_GEN_DELEGATE = {
-	UnaryExpr: "_genUnaryExpr",
+	UnaryExpr: "_genUnaryOrImportedAddr",
 	BinaryExpr: "_genBinaryExpr",
 	CallExpr: "genCall",
 	SelectorExpr: "_genSelectorExpr",
@@ -1341,6 +1341,23 @@ export const expressionGenMethods = {
 		return closureMutates(this._fnCtx?.body, name, this._fnCtx?.mut);
 	},
 
+	// `&a.X` / `&X` (dot import) of another local package's variable: a pointer
+	// over the live top-level binding, the same object for every `&` of it.
+	_genImportedVarPointer(expr) {
+		let node = expr.operand;
+		while (node?.kind === "ParenExpr") node = node.expr;
+		if (expr.op !== "&" || !node?._importedVar) return null;
+		// A struct pointer is the struct object itself.
+		if (this._isStructType(node._type)) return null;
+		const ref = this.genExpr(node);
+		this.useHelper("pkgvars");
+		return `Object.defineProperties({ get value() { return ${ref}; }, set value(v) { ${ref} = v; } }, { __target: { value: __pkgvars }, __index: { value: ${JSON.stringify(ref)} } })`;
+	},
+
+	_genUnaryOrImportedAddr(expr) {
+		return this._genImportedVarPointer(expr) ?? this._genUnaryExpr(expr);
+	},
+
 	_genUnaryExpr(expr) {
 		const op = expr.op === "^" ? "~" : expr.op; // bitwise NOT
 		// Address-of: &x
@@ -1785,7 +1802,7 @@ export const expressionGenMethods = {
 	},
 
 	_genAddressOfExpr(operand) {
-		return this._genUnaryExpr({
+		return this._genUnaryOrImportedAddr({
 			kind: "UnaryExpr",
 			op: "&",
 			operand,
