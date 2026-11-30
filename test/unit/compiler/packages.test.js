@@ -2205,6 +2205,37 @@ for (const target of ["js", "both", "wasm"]) {
 		}
 	});
 
+	test(`a generic signature of one file keeps its own import when a sibling file binds the name elsewhere (${target})`, async () => {
+		const files = (body, extra = "", swap = false) => {
+			const a = `//gofront:target ${target}\npackage u1\nimport "../a/lib"\ntype N[T lib.Num] struct{ V T }\nfunc New[T lib.Num](v T) N[T] { return N[T]{V: v} }\nfunc F[T lib.Num](v N[T]) T { return v.V }\ntype A[T lib.Num] = []T\nfunc G[T lib.Num](v A[T]) {}\nfunc (n N[T]) Get() T { return n.V }\n${extra}`;
+			const b = `//gofront:target ${target}\npackage u1\nimport "../b/lib"\ntype M[T lib.Num] struct{ V T }\n`;
+			return {
+				"a/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype Num interface{ ~int }\n`,
+				"b/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype Num interface{ ~string }\n`,
+				[swap ? "u1/b.go" : "u1/a.go"]: a,
+				[swap ? "u1/a.go" : "u1/b.go"]: b,
+				"main.go": `//gofront:target ${target}\npackage main\nimport "./u1"\nfunc main() { ${body} }\n`,
+			};
+		};
+		const ok =
+			"var n u1.N[int] = u1.New(1); _ = u1.F(n); _ = n.Get(); u1.G([]int{1}); var m u1.M[string]; _ = m";
+		assertEqual(await failure(files(ok)), "");
+		assertEqual(await failure(files(ok, "", true)), "");
+		for (const bad of [
+			"var a u1.N[string]; _ = a",
+			'_ = u1.New("s")',
+			"var m u1.M[int]; _ = m",
+			"var a u1.A[string]; _ = a",
+		]) {
+			const msg = await failure(files(bad));
+			assert(msg.includes("does not satisfy"), `${bad}: ${msg}`);
+		}
+		const inPkg = await failure(
+			files("u1.Bad()", 'func Bad() { _ = New("s") }\n'),
+		);
+		assert(inPkg.includes("does not satisfy"), `inPkg got: ${inPkg}`);
+	});
+
 	test(`a declaring package's own import alias is not hidden by the importer's (${target})`, async () => {
 		const files = (body) => ({
 			"a/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype X int\ntype Num interface{ ~int }\n`,

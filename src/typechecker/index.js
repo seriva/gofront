@@ -1672,6 +1672,7 @@ export class TypeChecker {
 			this.err(`${declaredName(decl.name)} redeclared in this block`, decl);
 		if (decl.native) funcType.native = decl.native;
 		if (typeParamTypes) {
+			this._declFiles.set(decl, this._currentFile);
 			declPackages.set(decl, this._pkgId);
 			declFiles.set(decl, this._currentFile);
 			this.globals.defineFunc(

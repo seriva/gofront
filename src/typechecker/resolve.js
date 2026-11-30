@@ -514,9 +514,13 @@ export const resolveMethods = {
 		for (const u of pending) {
 			this._currentFile = u.file;
 			this._currentSource = u.source;
-			if (u.genericArgs) this._checkGenericTypeArgs(...u.genericArgs, u.node);
-			else if (u.mapKey) this._checkMapKey(u.mapKey, u.node);
-			else this._reportConstraintUse(u.type, u.node);
+			// A constraint such as `lib.Num` resolves against the file that
+			// wrote it, so the replay enters that file's import scope.
+			this._atFile(u.file, () => {
+				if (u.genericArgs) this._checkGenericTypeArgs(...u.genericArgs, u.node);
+				else if (u.mapKey) this._checkMapKey(u.mapKey, u.node);
+				else this._reportConstraintUse(u.type, u.node);
+			});
 		}
 		this._currentFile = file;
 		this._currentSource = source;
