@@ -43,11 +43,18 @@ test("high-badge appears after adding urgent todo", async ({ page }) => {
 	await page.locator(S.priorityBtn).click();
 	await page.locator(S.input).fill("Critical fix");
 	await page.locator(S.addBtn).click();
-	await expect(page.locator(S.highBadge)).toContainText("urgent");
+	await expect(page.locator(S.highBadge)).toHaveText("1 urgent");
 });
 
 test("stats-bar shows correct todo count", async ({ page }) => {
 	await expect(page.locator(".stats-bar")).toContainText("3");
+	await expect(page.locator(".stats-bar")).toHaveText("3 todos in session");
+});
+
+test("tagline keeps spaces around inline tags", async ({ page }) => {
+	await expect(page.locator(".tagline")).toHaveText(
+		"Built with GoFront — Go compiled to JS",
+	);
 });
 
 test("templ if/else: priority hint shown only in high-priority mode", async ({

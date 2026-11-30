@@ -1671,6 +1671,119 @@ test("a fmt call as the first templ case value gets one formatter", () => {
 	assertEqual((js.match(/function gff_/g) ?? []).length, 1);
 });
 
+// ── Inline whitespace ─────────────────────────────────────────
+
+section("templ — inline whitespace");
+
+// Renders View() with the given extra Go decls and returns #app's document.
+function renderInline(body, decls = "") {
+	const { js } = compilePkg({
+		"main.go": `package main
+${decls}
+func main() {
+	gom.Mount("#app", View())
+}`,
+		"view.templ": `package main
+templ Badge() {
+	<b>badge</b>
+}
+templ View() {
+${body}
+}`,
+	});
+	return runInDom(js, '<div id="app"></div>').document;
+}
+
+const INLINE_DECLS = `var x = 0
+var a = 1
+var b = 2
+var name = "World"`;
+
+for (const [title, body, want] of [
+	["text around { expr }", "<p>Clicks: { x } times</p>", "Clicks: 0 times"],
+	["expr then punctuation", "<p>Hello, { name }!</p>", "Hello, World!"],
+	["expr then text", "<p>{ x } items</p>", "0 items"],
+	["text then expr", "<p>Count: { x }</p>", "Count: 0"],
+	[
+		"text around inline tag",
+		"<p>Before <span>mid</span> after</p>",
+		"Before mid after",
+	],
+	[
+		"space between inline tags",
+		"<p><em>hi</em> <strong>there</strong></p>",
+		"hi there",
+	],
+	["space between exprs", "<p>{ a } { b }</p>", "1 2"],
+	["no space between exprs", "<p>{ a }-{ b }</p>", "1-2"],
+	[
+		"text around component",
+		"<p>Before @Badge() after</p>",
+		"Before badge after",
+	],
+	["void element then text", '<p><img src="a"> caption</p>', " caption"],
+	["self-closed void then text", '<p><img src="a"/> caption</p>', " caption"],
+	["multiline text then expr", "<p>\n  Hello { name }\n</p>", "Hello World"],
+	[
+		"newline before expr drops indent",
+		"<p>\n  Hello\n  { name }\n</p>",
+		"HelloWorld",
+	],
+	["indented line", "<p>\n  Indented line\n</p>", "Indented line"],
+]) {
+	test(`inline spacing: ${title}`, () => {
+		const document = renderInline(body, INLINE_DECLS);
+		assertEqual(document.querySelector("#app p").textContent, want);
+	});
+}
+
+test("inline spacing: children slot keeps surrounding spaces", () => {
+	const { js } = compilePkg({
+		"main.go": `package main
+func main() {
+	gom.Mount("#app", Outer())
+}`,
+		"view.templ": `package main
+templ Wrap(children ...gom.Node) {
+	<p>Before { children... } after</p>
+}
+templ Outer() {
+	@Wrap(gom.Text("kid"))
+}`,
+	});
+	const document = runInDom(js, '<div id="app"></div>').document;
+	assertEqual(document.querySelector("#app p").textContent, "Before kid after");
+});
+
+test("inline spacing: multiline siblings stay element-only", () => {
+	const document = renderInline(
+		"<div>\n  <span>a</span>\n  <span>b</span>\n</div>",
+	);
+	assertEqual(document.querySelector("#app div").childNodes.length, 2);
+});
+
+test("inline spacing: comment across lines emits no text node", () => {
+	const document = renderInline(
+		"<div>\n  <span>a</span>\n  <!-- c --> <span>b</span>\n</div>",
+	);
+	assertEqual(document.querySelector("#app div").childNodes.length, 2);
+});
+
+test("inline spacing: switch case bodies keep inline spaces", () => {
+	const document = renderInline(
+		`<p>
+	switch a {
+		case 1:
+			<b>one</b> then { name }
+		default:
+			x
+	}
+</p>`,
+		INLINE_DECLS,
+	);
+	assertEqual(document.querySelector("#app p").textContent, "one then World");
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

@@ -19,6 +19,23 @@
 
 import { Lexer, T, Token } from "./lexer.js";
 
+export const VOID_ELEMENTS = new Set([
+	"area",
+	"base",
+	"br",
+	"col",
+	"embed",
+	"hr",
+	"img",
+	"input",
+	"link",
+	"meta",
+	"param",
+	"source",
+	"track",
+	"wbr",
+]);
+
 export const TT = {
 	TEMPL_KW: "templ",
 	HTML_OPEN: "HTML_OPEN",
@@ -38,6 +55,24 @@ export const TT = {
 	CSS_KW: "css",
 	CSS_BODY: "CSS_BODY",
 };
+
+// Tokens after which a same-line space is significant inline content.
+const INLINE_PREV_TOKENS = new Set([
+	TT.HTML_TEXT,
+	TT.TEMPL_EXPR,
+	TT.TEMPL_COMP,
+	TT.TEMPL_CHILDREN,
+	TT.HTML_CLOSE,
+	TT.HTML_SELF,
+]);
+
+const BLOCK_KEYWORDS = ["if", "for", "switch", "case", "default", "else"];
+
+function isInlinePrevToken(tok) {
+	if (!tok) return false;
+	if (INLINE_PREV_TOKENS.has(tok.type)) return true;
+	return tok.type === TT.HTML_OPEN && VOID_ELEMENTS.has(tok.value.tag);
+}
 
 // Describes a parsed HTML attribute
 // { kind: "static", name, value } | { kind: "expr", name, tokens } | { kind: "bool", name }
@@ -297,8 +332,10 @@ export class TemplLexer {
 	// Lex the HTML body of a templ declaration.
 	// depth: current brace depth (starts at 1 for the opening { of templ)
 	_lexHtmlBody(depth) {
+		let inlinePrev = false;
 		while (!this.eof()) {
-			this.skipWhitespace();
+			const gap = this._skipHtmlWhitespace();
+			if (gap.hadNewline) inlinePrev = false;
 			if (this.eof()) break;
 
 			const ch = this.peek();
@@ -316,21 +353,71 @@ export class TemplLexer {
 				return;
 			}
 
-			this._lexHtmlNode();
+			inlinePrev = this._lexInlineNode(gap, inlinePrev);
 		}
 	}
 
 	// Lex HTML nodes for a switch-case body until case/default/} without consuming
 	// the terminator (the caller handles it).
 	_lexCaseBody() {
+		let inlinePrev = false;
 		while (!this.eof()) {
-			this.skipWhitespace();
+			const gap = this._skipHtmlWhitespace();
+			if (gap.hadNewline) inlinePrev = false;
 			if (this.eof()) break;
 			const ch = this.peek();
 			if (ch === "}") break;
 			if (this._peekKeyword("case") || this._peekKeyword("default")) break;
+			inlinePrev = this._lexInlineNode(gap, inlinePrev);
+		}
+	}
+
+	// Skip whitespace between HTML nodes, reporting whether it held a space or
+	// a newline.
+	_skipHtmlWhitespace() {
+		const start = this.pos;
+		this.skipWhitespace();
+		const ws = this.src.slice(start, this.pos);
+		return { hadSpace: ws.length > 0, hadNewline: /[\r\n]/.test(ws) };
+	}
+
+	// Lex one HTML node, keeping a single same-line space between inline
+	// content (text, `{ expr }`, `@Comp()`, closing and void tags). Returns
+	// whether the next node follows inline content.
+	_lexInlineNode(gap, inlinePrev) {
+		const keepSpace =
+			gap.hadSpace && !gap.hadNewline && inlinePrev && this._startsInline();
+		const before = this.tokens.length;
+		const startLine = this.line;
+		if (keepSpace && this._startsText()) {
+			this._lexHtmlText(true);
+		} else {
+			if (keepSpace)
+				this.tokens.push(new Token(TT.HTML_TEXT, " ", this.line, this.col));
 			this._lexHtmlNode();
 		}
+		// A comment emits no token: it neither starts nor ends inline content,
+		// and one spanning lines breaks the line.
+		if (this.tokens.length === before)
+			return inlinePrev && this.line === startLine;
+		return isInlinePrevToken(this.tokens.at(-1));
+	}
+
+	// True when the node at the cursor may be preceded by a significant space:
+	// not a closing brace, closing tag, comment, control-flow keyword, or EOF.
+	_startsInline() {
+		if (this.eof()) return false;
+		const ch = this.peek();
+		if (ch === "}") return false;
+		if (ch === "<" && (this.peek(1) === "/" || this.peek(1) === "!"))
+			return false;
+		return !BLOCK_KEYWORDS.some((k) => this._peekKeyword(k));
+	}
+
+	// True when the node at the cursor is plain text.
+	_startsText() {
+		const ch = this.peek();
+		return ch !== "<" && ch !== "{" && ch !== "@";
 	}
 
 	// Lex a single HTML node at the current position.
@@ -627,7 +714,8 @@ export class TemplLexer {
 
 	// ── HTML text content ─────────────────────────────────────────
 
-	_lexHtmlText() {
+	// leadingSpace: the text follows inline content after a same-line space.
+	_lexHtmlText(leadingSpace = false) {
 		const start = this.pos;
 		const line = this.line;
 		while (!this.eof()) {
@@ -644,9 +732,26 @@ export class TemplLexer {
 				break;
 			this.advance();
 		}
-		const trimmed = this.src.slice(start, this.pos).trim();
-		if (trimmed)
-			this.tokens.push(new Token(TT.HTML_TEXT, trimmed, line, this.col));
+		const raw = this.src.slice(start, this.pos);
+		const core = raw.trim();
+		if (!core) return;
+		// Same-line spaces before inline content (`{ expr }`, `@Comp()`, `<tag>`)
+		// are kept; a newline in the trailing run is formatting and is dropped.
+		const trail = /\s+$/.exec(raw);
+		const nextCh = this.peek();
+		const nextInline =
+			nextCh === "{" ||
+			nextCh === "@" ||
+			(nextCh === "<" && this.peek(1) !== "/" && this.peek(1) !== "!");
+		const trailSpace = Boolean(trail && !/[\r\n]/.test(trail[0]) && nextInline);
+		this.tokens.push(
+			new Token(
+				TT.HTML_TEXT,
+				(leadingSpace ? " " : "") + core + (trailSpace ? " " : ""),
+				line,
+				this.col,
+			),
+		);
 	}
 
 	// ── Helpers ───────────────────────────────────────────────────

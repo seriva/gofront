@@ -214,6 +214,22 @@ test("the effects of a re-mounted root stop updating its old text", () => {
 	assertEqual(lines.join("|"), "1 2");
 });
 
+section("templ reactive text — inline spaces");
+
+test("spaces around { sig.Get() } survive updates", () => {
+	const { lines } = run(
+		`var count = gom.NewSignal(0)`,
+		`templ View() {
+	<p>Clicks: { count.Get() } times</p>
+}`,
+		`	p := document.querySelector("#app p")
+	println(p.textContent)
+	count.Set(5)
+	println(p.textContent)`,
+	);
+	assertEqual(lines.join("|"), "Clicks: 0 times|Clicks: 5 times");
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
