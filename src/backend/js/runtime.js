@@ -322,7 +322,9 @@ export const HELPER_SCLONE = `var __sclone = __sclone || function(x) {
 export const HELPER_VA = `var __va = __va || function(a, nilEmpty) {
   const f = a.length === 1 ? a[0] : undefined;
   if (a.length === 0 && nilEmpty) return null;
-  return f !== null && typeof f === "object" && f.__sp !== undefined ? f.__sp : a;
+  if (f === null || typeof f !== "object") return a;
+  // A cross-origin window throws on any property read: it is no spread.
+  try { return f.__sp !== undefined ? f.__sp : a; } catch { return a; }
 };`;
 
 // Copy of a value whose type is a type parameter.  `z` is the argument's
@@ -419,9 +421,11 @@ export const HELPER_IFACE_BOX = `var __ifv = __ifv || function(x, ptrFields, fre
   for (const k in c) {
     const v = c[k];
     if (v !== null && typeof v === "object" && !Array.isArray(v) && !ArrayBuffer.isView(v)) {
-      if (!v.__v && !v.__p && Object.isExtensible(v) && (!Array.isArray(ptrFields) || !ptrFields.includes(k))) {
-        Object.defineProperty(v, "__v", { value: true, configurable: true });
-      }
+      try {
+        if (!v.__v && !v.__p && Object.isExtensible(v) && (!Array.isArray(ptrFields) || !ptrFields.includes(k))) {
+          Object.defineProperty(v, "__v", { value: true, configurable: true });
+        }
+      } catch {}
     }
   }
   return c;
@@ -558,8 +562,25 @@ var __ity = __ity || function(x, t, ptr, sl, fn) {
     Object.defineProperty(x, "__t", { value: t, configurable: true, writable: true });
   return x;
 };
+var __hasm = __hasm || function(v, ms, mu, sc) {
+  if (v == null) return false;
+  try {
+    for (const [m, jm] of ms) {
+      if (typeof v[jm] !== "function") return false;
+      if (m === "Unwrap" && mu !== null && mu !== undefined && (v[jm].__multi === true) !== mu) return false;
+      if (v.__v === true && v.constructor.__pm?.includes(m)) return false;
+      if (sc && v.constructor?.__sm?.includes(m)) return false;
+    }
+    return true;
+  } catch { return false; }
+};
 var __isty = __isty || function(v, t, k, c, n) {
   if (v === null || v === undefined || (typeof v !== "object" && typeof v !== "function")) return false;
+  // A cross-origin window throws on any property read: it is no other type.
+  try { return __isty1(v, t, k, c, n); } catch { return false; }
+};
+var __isty1 = __isty1 || function(v, t, k, c, n) {
+  if (k === "complex") return typeof v === "object" && typeof v.re === "number" && typeof v.im === "number";
   if (k === "namedfunc") return (typeof v === "function" || v.__nilf === true) && v.__t === t;
   if (k === "func") return (typeof v === "function" || v.__nilf === true) && (v.__t === undefined || t === "" || v.__t === t);
   if (v.__t !== undefined && t !== "") return v.__t === t;
@@ -1038,6 +1059,10 @@ var __kcmp = __kcmp || function(a, b) {
 export const HELPER_IFEQ = `var __ifeq = __ifeq || function(a, b) {
   if (a === b) return true;
   if (a === null || a === undefined || b === null || b === undefined) return a == null && b == null;
+  // A cross-origin window throws on any property read: only identity equates it.
+  try { return __ifeq1(a, b); } catch { return false; }
+};
+var __ifeq1 = __ifeq1 || function(a, b) {
   if (a.__nilp === true && b.__nilp === true && a.__t !== undefined) return a.__t === b.__t;
   if (typeof a === "object" && typeof b === "object" && a.__target !== undefined && b.__target !== undefined && a.__v !== true && b.__v !== true && a.__t === b.__t) {
     return a.__target === b.__target && a.__index === b.__index;

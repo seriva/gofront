@@ -243,7 +243,7 @@ Root: `changed(o *observer)` (`stdlib/gom/signals.go:199-207`) iterates `o.deps`
 ## Implementation Tasks
 
 ### Phase 1: Web Interop Runtime Safety & Stored Browser Functions
-- [ ] Task 1.1: Make `any == nil`, `__ifeq`, `__va`, `__ifv`, `__isty`, and interface assertions cross-origin safe on JS
+- [x] Task 1.1: Make `any == nil`, `__ifeq`, `__va`, `__ifv`, `__isty`, and interface assertions cross-origin safe on JS
   - Files: `src/backend/js/expressions.js`, `src/backend/js/runtime.js`
   - Test: `test/unit/types/browser-globals.test.js` — add tests using a `Proxy` whose `get`, `has`, `isExtensible`, `ownKeys`, and `getOwnPropertyDescriptor` traps throw `SecurityError` for `ev.source == nil`, `window.opener == nil`, `var a any = iframe.contentWindow; a == nil` / `a != nil`, `a == other` / `a == a`, passing `ev.source` to a Go variadic `func(...any)`, boxing a struct holding `ev.source` into `any`, and asserting `a.([]int)`, `a.(error)`, `a.(interface{ String() string })`, and `switch a.(type)` with `complex128`/`[]byte`, plus nil-slice-in-`any` control (`a == nil` still `true`).
   - Done when: `_genAnyNilCompare` guards `__a.__nils === true` with `Array.isArray(__a)`, `__ifeq` / `__va` / `__ifv` / `__isty` / `__hasm` catch property-access errors on opaque host objects cleanly, `_typeNameCheckExpr` (`complex128`/`complex64`/`error`) and `_ifaceMethodCheck` route through `__isty`/`__hasm`, and all new and existing tests in `browser-globals.test.js` pass.

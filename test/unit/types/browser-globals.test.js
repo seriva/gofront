@@ -1004,6 +1004,146 @@ func main() {
 	assertErrorContains(errors, "Too few arguments: expected 1, got 0");
 });
 
+section("Cross-origin values in any");
+
+// A cross-origin `WindowProxy` throws a SecurityError on property reads,
+// `in`, own-key and descriptor probes, and on `isExtensible`.
+const crossOrigin = () => {
+	const trap = () => {
+		throw new Error("SecurityError");
+	};
+	return new Proxy(
+		{},
+		{
+			get: trap,
+			has: trap,
+			isExtensible: trap,
+			ownKeys: trap,
+			getOwnPropertyDescriptor: trap,
+		},
+	);
+};
+
+const crossOriginRun = (src, globals = {}) =>
+	runJs(
+		compiled(`func take(xs ...any) int { return len(xs) }
+
+${src}`),
+		{ window: { opener: crossOrigin() }, ...globals },
+	);
+
+test("a nil check of a cross-origin window in an any reads no property", () => {
+	assertEqual(
+		crossOriginRun(`func main() {
+	var a any = window.opener
+	println(window.opener == nil, window.opener != nil, a == nil, a != nil)
+}`),
+		"false true false true",
+	);
+});
+
+test("a nil slice in an any is still nil", () => {
+	assertEqual(
+		crossOriginRun(`func main() {
+	var s []int
+	var a any = s
+	var m map[string]int
+	var b any = m
+	println(a == nil, b == nil, a != nil)
+}`),
+		"true false false",
+	);
+});
+
+test("interface equality with a cross-origin window reads no property", () => {
+	assertEqual(
+		crossOriginRun(
+			`func main() {
+	var a any = window.opener
+	var b any = window.top
+	var c any = window.opener
+	println(a == a, a == c, a == b)
+}`,
+			{ window: { opener: crossOrigin(), top: crossOrigin() } },
+		),
+		"true true false",
+	);
+});
+
+test("a cross-origin window passes to a variadic Go function", () => {
+	assertEqual(
+		crossOriginRun(`func main() {
+	var a any = window.opener
+	println(take(a), take(window.opener), take(a, a))
+}`),
+		"1 1 2",
+	);
+});
+
+test("a struct holding a cross-origin window boxes into an any", () => {
+	assertEqual(
+		crossOriginRun(`type Box struct{ W any }
+
+func main() {
+	var a any = Box{W: window.opener}
+	_, ok := a.(Box)
+	println(a != nil, ok)
+}`),
+		"true true",
+	);
+});
+
+test("type assertions on a cross-origin window fail without throwing", () => {
+	assertEqual(
+		crossOriginRun(`type S interface{ String() string }
+
+func main() {
+	var a any = window.opener
+	_, ok1 := a.([]int)
+	_, ok2 := a.(error)
+	_, ok3 := a.(interface{ String() string })
+	_, ok4 := a.(S)
+	_, ok5 := a.(complex128)
+	println(ok1, ok2, ok3, ok4, ok5)
+	switch a.(type) {
+	case complex128:
+		println("complex")
+	case []byte:
+		println("bytes")
+	case error:
+		println("error")
+	default:
+		println("other")
+	}
+}`),
+		"false false false false false\nother",
+	);
+});
+
+test("assertions still match complex values, errors and interfaces", () => {
+	assertEqual(
+		crossOriginRun(`type St struct{}
+
+func (St) String() string { return "s" }
+
+type Err struct{}
+
+func (Err) Error() string { return "x" }
+
+func main() {
+	var c any = complex(1, 2)
+	var e any = Err{}
+	var s any = St{}
+	_, ok1 := c.(complex128)
+	_, ok2 := e.(error)
+	_, ok3 := s.(interface{ String() string })
+	_, ok4 := c.(error)
+	println(ok1, ok2, ok3, ok4)
+}`),
+		"true true true false",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
