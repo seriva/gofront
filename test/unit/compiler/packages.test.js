@@ -2043,6 +2043,111 @@ for (const target of ["js", "both", "wasm"]) {
 	});
 }
 
+section("generic declarations constrained by another package's types");
+
+const constraintOnlyDecls = {
+	"a struct": "type N[T lib.Num] struct{ V T }",
+	"an alias": "type N[T lib.Num] = []T",
+	"an interface": "type N[T lib.Num] interface{ Get() T }",
+	"an embedded constraint":
+		"type N[T any, U interface{ lib.Num }] struct{ V T }",
+};
+
+for (const target of ["js", "both", "wasm"]) {
+	const only = (decl, body) => ({
+		"lib/lib.go": `//gofront:target ${target}\npackage lib\ntype Num interface{ ~int | ~float64 }\n`,
+		"util/util.go": `//gofront:target ${target}\npackage util\nimport "../lib"\n${decl}\n`,
+		"main.go": `//gofront:target ${target}\npackage main\nimport "./util"\n${body}\n`,
+	});
+	const failure = async (files) => {
+		try {
+			await compileHybridProject(files);
+		} catch (e) {
+			return String(e?.message ?? e);
+		}
+		return "";
+	};
+
+	for (const [what, decl] of Object.entries(constraintOnlyDecls)) {
+		const uses = decl.includes("interface{ Get")
+			? "func main() { var x util.N[int]; _ = x }"
+			: decl.includes("= []T")
+				? "func main() { var x util.N[int]; _ = x }"
+				: decl.includes("U interface")
+					? "func main() { var x util.N[string, int]; _ = x }"
+					: "func main() { x := util.N[int]{V: 1}; _ = x }";
+		test(`a package named only in the constraint of ${what} is used (${target})`, async () => {
+			const msg = await failure(only(decl, uses));
+			assertEqual(msg, "");
+		});
+	}
+
+	test(`a package named only in a constraint is still reported when unused elsewhere (${target})`, async () => {
+		const msg = await failure(
+			only(
+				"type N[T any] struct{ V T }",
+				"func main() { var x util.N[int]; _ = x }",
+			),
+		);
+		assert(msg.includes("'lib' imported and not used"), `got: ${msg}`);
+	});
+
+	test(`a constraint-only package type still enforces the constraint (${target})`, async () => {
+		const msg = await failure(
+			only(
+				"type N[T lib.Num] struct{ V T }",
+				"func main() { var x util.N[string]; _ = x }",
+			),
+		);
+		assert(msg.includes("does not satisfy"), `got: ${msg}`);
+	});
+
+	test(`a generic function constrained by the declaring package's import is callable (${target})`, async () => {
+		const files = (call) =>
+			only(
+				"func Sum[T lib.Num](a, b T) T { return a + b }",
+				`func main() { println(${call}) }`,
+			);
+		assertEqual(await failure(files("util.Sum(1, 2)")), "");
+		assertEqual(await failure(files("util.Sum[int](1, 2)")), "");
+		const bad = await failure(files('util.Sum("a", "b")'));
+		assert(bad.includes("does not satisfy"), `got: ${bad}`);
+		const badExplicit = await failure(files('util.Sum[string]("a", "b")'));
+		assert(badExplicit.includes("does not satisfy"), `got: ${badExplicit}`);
+	});
+
+	for (const order of [
+		["u1", "u2"],
+		["u2", "u1"],
+	]) {
+		const two = (body) => ({
+			"a/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype X int\ntype Num interface{ ~int }\n`,
+			"b/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype X int\ntype Num interface{ ~string }\n`,
+			"u1/u1.go": `//gofront:target ${target}\npackage u1\nimport "../a/lib"\ntype N[T lib.Num] struct{ V T; W lib.X }\nfunc Id[T lib.Num](v T) T { return v }\n`,
+			"u2/u2.go": `//gofront:target ${target}\npackage u2\nimport "../b/lib"\ntype N[T lib.Num] struct{ V T; W lib.X }\nfunc Id[T lib.Num](v T) T { return v }\n`,
+			"main.go": `//gofront:target ${target}\npackage main\nimport (\n${order.map((n) => `\t"./${n}"`).join("\n")}\n)\n${body}\n`,
+		});
+		test(`two imported packages named lib keep their own constraints (${target}, ${order.join(" then ")})`, async () => {
+			assertEqual(
+				await failure(
+					two(
+						'func main() { var a u1.N[int]; var b u2.N[string]; _, _ = a, b; _ = u1.Id(1); _ = u2.Id("s") }',
+					),
+				),
+				"",
+			);
+			const badA = await failure(
+				two("func main() { var a u1.N[string]; _ = a }"),
+			);
+			assert(badA.includes("does not satisfy"), `got: ${badA}`);
+			const badB = await failure(two("func main() { var b u2.N[int]; _ = b }"));
+			assert(badB.includes("does not satisfy"), `got: ${badB}`);
+			const badFn = await failure(two("func main() { _ = u2.Id(1) }"));
+			assert(badFn.includes("does not satisfy"), `got: ${badFn}`);
+		});
+	}
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

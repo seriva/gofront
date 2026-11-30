@@ -2339,7 +2339,7 @@ export const expressionCheckMethods = {
 		const saved = this._inferScope;
 		this._inferScope = scope;
 		try {
-			this._inferFromCoreTypes(params, map);
+			this._inGenericDecl(fnType, () => this._inferFromCoreTypes(params, map));
 		} finally {
 			this._inferScope = saved;
 		}
@@ -2361,10 +2361,10 @@ export const expressionCheckMethods = {
 			i++
 		) {
 			const tp = fnType.typeParams[i];
+			const argScope = this._typeArgScope(fnType.typeParams, typeArgs, scope);
 			const constraint = tp.constraint
-				? this.resolveTypeNode(
-						tp.constraint,
-						this._typeArgScope(fnType.typeParams, typeArgs, scope),
+				? this._inGenericDecl(fnType, () =>
+						this.resolveTypeNode(tp.constraint, argScope),
 					)
 				: null;
 			if (constraint)
@@ -3027,9 +3027,11 @@ export const expressionCheckMethods = {
 		for (let i = 0; i < fnType.typeParams.length && i < typeArgs.length; i++) {
 			const tp = fnType.typeParams[i];
 			const constraint = tp.constraint
-				? this.resolveTypeNode(
-						tp.constraint,
-						this._typeArgScope(fnType.typeParams, typeArgs, scope),
+				? this._inGenericDecl(fnType, () =>
+						this.resolveTypeNode(
+							tp.constraint,
+							this._typeArgScope(fnType.typeParams, typeArgs, scope),
+						),
 					)
 				: null;
 			if (constraint)

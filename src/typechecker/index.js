@@ -222,8 +222,10 @@ export class TypeChecker {
 			kinds = null,
 			file = null,
 			reached = null,
+			foreign = null,
 		} = {},
 	) {
+		this._addForeignTypes(foreign);
 		const scope = this._fileScope(file);
 		for (const [name, type] of types) this._bindImportedType(file, name, type);
 		for (const [name, type] of reached ?? [])
@@ -399,6 +401,7 @@ export class TypeChecker {
 		file = null,
 		reached = null,
 		mangle = null,
+		foreign = null,
 	) {
 		const members = {};
 		for (const [name, type] of symbols) members[name] = type;
@@ -434,13 +437,31 @@ export class TypeChecker {
 		};
 		for (const [name, type] of types) register(name, type, true);
 		// Types the package reached through its own imports (see `getReachedTypes`).
-		for (const [name, type] of reached ?? []) {
-			register(name, type, false);
-			// Under its own qualified name for the declarations of this package
-			// that other packages instantiate (see `_typeNamed`).
-			this._foreignTypes ??= new Map();
-			if (!this._foreignTypes.has(name)) this._foreignTypes.set(name, type);
+		for (const [name, type] of reached ?? []) register(name, type, false);
+		this._addForeignTypes(foreign);
+	}
+
+	// What each package's generic declarations name from their own imports
+	// (`lib.Num`), by package and qualified name, for the importers that
+	// instantiate them (see `_typeNamed`). The same name in two packages
+	// stands for different types.
+	_addForeignTypes(foreign) {
+		this._foreignTypes ??= new Map();
+		for (const [pkg, names] of foreign ?? []) {
+			const own = this._foreignTypes.get(pkg) ?? new Map();
+			this._foreignTypes.set(pkg, own);
+			for (const [name, type] of names) if (!own.has(name)) own.set(name, type);
 		}
+	}
+
+	// The foreign types this package's own declarations name, plus those its
+	// imports pass on, for `addPackageNamespace`.
+	getForeignTypes() {
+		const out = new Map();
+		for (const [pkg, names] of this._foreignTypes ?? [])
+			out.set(pkg, new Map(names));
+		out.set(this._pkgId, this.getReachedTypes());
+		return out;
 	}
 
 	// The compiler supplies how a declaration package is found: `loader(name)`
@@ -1008,12 +1029,33 @@ export class TypeChecker {
 		}
 	}
 
+	// A package named only in the type-parameter constraints of a generic type
+	// (`type N[T lib.Num] struct{ V T }`) is used: those constraints resolve
+	// only where the type is instantiated.
+	_markConstraintImports(decl, file) {
+		const scope = this._fileScope(file);
+		const walk = (node) => {
+			if (!node || typeof node !== "object") return;
+			if (Array.isArray(node)) return node.forEach(walk);
+			if (
+				(node.kind === "TypeName" || node.kind === "GenericTypeName") &&
+				typeof node.name === "string" &&
+				node.name.includes(".")
+			)
+				scope._used.add(node.name.split(".")[0]);
+			for (const [k, v] of Object.entries(node))
+				if (k[0] !== "_" && v && typeof v === "object") walk(v);
+		};
+		for (const tp of decl.typeParams ?? []) walk(tp.constraint);
+	}
+
 	_collectTypesPass(programs) {
 		for (const p of programs) {
 			for (const d of p.decls) {
 				if (d.kind === "TypeDecl") {
 					this._declFiles.set(d, p._filename ?? null);
 					declPackages.set(d, this._pkgId);
+					this._markConstraintImports(d, p._filename ?? null);
 				}
 				if (d.kind === "TypeDecl" && !d.isAlias && !this.types.has(d.name)) {
 					const placeholder = {
@@ -1599,6 +1641,7 @@ export class TypeChecker {
 			this.err(`${declaredName(decl.name)} redeclared in this block`, decl);
 		if (decl.native) funcType.native = decl.native;
 		if (typeParamTypes) {
+			declPackages.set(decl, this._pkgId);
 			this.globals.defineFunc(
 				decl.name,
 				{

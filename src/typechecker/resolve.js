@@ -847,7 +847,7 @@ export const resolveMethods = {
 		// A generic declaration from another package may name a package only
 		// that package imports (`lib.Num`).
 		if (found || this._ungated === 0) return found;
-		return this._foreignTypes?.get(name);
+		return this._foreignTypes?.get(this._ownerPkg)?.get(name);
 	},
 
 	// Runs `fn` to resolve the type nodes of `declNode`: in the scope of the
@@ -1243,6 +1243,21 @@ export const resolveMethods = {
 	// `scope` resolves the type parameters of the calling function, so an
 	// argument of type `S ~[]E` unifies through its core type.
 	inferTypeArgs(genericType, argTypes, explicit = [], scope = null) {
+		return this._inGenericDecl(genericType, () =>
+			this._inferTypeArgsIn(genericType, argTypes, explicit, scope),
+		);
+	},
+
+	// Runs `fn` for the generic declaration `generic`: another package's
+	// constraints name that package's imports (`lib.Num`), so they resolve in
+	// its context, as for a generic type (see `_checkTypeArgConstraint`).
+	_inGenericDecl(generic, fn) {
+		const decl = generic.declNode;
+		if (!decl || declPackages.get(decl) === this._ownerPkg) return fn();
+		return this._inDeclContext(decl, fn);
+	},
+
+	_inferTypeArgsIn(genericType, argTypes, explicit, scope) {
 		const map = new Map();
 		const saved = this._inferScope;
 		this._inferScope = scope;

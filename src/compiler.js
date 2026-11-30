@@ -12,6 +12,7 @@
 //     exportedSymbols: Map<name, type>, // for importers to build a namespace
 //     exportedTypes:   Map<name, type>, // the package's own declared types
 //     reachedTypes:    Map<name, type>, // types its imports registered (table only)
+//     foreignTypes:    Map<pkgId, Map<name, type>>, // what generic declarations name from their imports
 //     exportedKinds:   Map<name, kind>, // what each name is declared as (see Scope)
 //     renamedTypes:    Map<name, name>, // types the build renamed (`Pt` -> `Pt$$b`)
 //   }
@@ -729,6 +730,7 @@ function resolveImports(
 							reached: p._generated
 								? dep.reachedTypes
 								: withUnexportedTypes(dep),
+							foreign: dep.foreignTypes,
 						},
 					);
 					continue;
@@ -745,6 +747,7 @@ function resolveImports(
 					p._filename ?? null,
 					dep.reachedTypes,
 					dep.renamedValues,
+					dep.foreignTypes,
 				);
 				checker.trackImport(nameUsed, { _line }, p._filename, p._source);
 			}
@@ -1168,6 +1171,7 @@ export function compileFiles(files, options = {}) {
 		exportedSymbols: unit.exportedSymbols,
 		exportedTypes: unit.exportedTypes,
 		reachedTypes: unit.reachedTypes,
+		foreignTypes: unit.foreignTypes,
 		exportedConsts: unit.exportedConsts,
 		exportedKinds: unit.exportedKinds,
 		renamedTypes: unit.link.renamedTypes,
@@ -1388,6 +1392,7 @@ function compileOwnUnit(ctx) {
 		exportedSymbols: withOriginalNames(checker.getExportedSymbols(), renamed),
 		exportedTypes: withOriginalNames(checker.getExportedTypes(), renamedTypes),
 		reachedTypes: checker.getReachedTypes(),
+		foreignTypes: checker.getForeignTypes(),
 		exportedConsts: withOriginalNames(checker.getExportedConsts(), renamed),
 		exportedKinds: withOriginalNames(checker.getExportedKinds(), renamed),
 	};
