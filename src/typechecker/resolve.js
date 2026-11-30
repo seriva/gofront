@@ -10,6 +10,7 @@ import {
 	BASIC_TYPES,
 	COMPARABLE,
 	DECLARED_ANY,
+	declFiles,
 	declPackages,
 	defaultType,
 	displayTypeName,
@@ -496,17 +497,30 @@ export const resolveMethods = {
 		}
 	},
 
+	// Generic type-argument checks need every method collected, so they stay
+	// pending until `_methodsPending` is cleared.
+	_takePendingConstraintUses() {
+		const ready = (u) => !u.genericArgs || !this._methodsPending;
+		const all = this._pendingConstraintUses;
+		this._pendingConstraintUses = all.filter((u) => !ready(u));
+		return all.filter(ready);
+	},
+
 	_flushConstraintUses() {
-		const pending = this._pendingConstraintUses;
+		const pending = this._takePendingConstraintUses();
 		if (pending.length === 0) return;
-		this._pendingConstraintUses = [];
 		const file = this._currentFile;
 		const source = this._currentSource;
 		for (const u of pending) {
 			this._currentFile = u.file;
 			this._currentSource = u.source;
-			if (u.mapKey) this._checkMapKey(u.mapKey, u.node);
-			else this._reportConstraintUse(u.type, u.node);
+			// A constraint such as `lib.Num` resolves against the file that
+			// wrote it, so the replay enters that file's import scope.
+			this._atFile(u.file, () => {
+				if (u.genericArgs) this._checkGenericTypeArgs(...u.genericArgs, u.node);
+				else if (u.mapKey) this._checkMapKey(u.mapKey, u.node);
+				else this._reportConstraintUse(u.type, u.node);
+			});
 		}
 		this._currentFile = file;
 		this._currentSource = source;
@@ -780,10 +794,15 @@ export const resolveMethods = {
 		if (base.kind === "named" && base._generic?.isAlias) {
 			const aliasArgs = typeArgs.map((n) => this.resolveTypeNode(n, scope));
 			node._typeArgs = aliasArgs;
-			return this._instantiateGenericAlias(base._generic, aliasArgs);
+			return this._instantiateGenericAlias(base._generic, aliasArgs, node);
 		}
 		if (base.kind === "named" && base._generic) {
-			const res = this.instantiateGenericType(base._generic, typeArgs, scope);
+			const res = this.instantiateGenericType(
+				base._generic,
+				typeArgs,
+				scope,
+				node,
+			);
 			node._typeArgs = res.typeArgs;
 			node._genericType = base;
 			return res;
@@ -821,6 +840,13 @@ export const resolveMethods = {
 	// `_inDeclContext`) sees every name, as that package's own scope is not
 	// this checker's.
 	_typeNamed(name) {
+		// A generic declaration from another package names what that package
+		// imports (`lib.Num`): its own table comes before this file's, whose
+		// imports may bind the same name to another package's type.
+		if (this._ownerPkg !== this._pkgId) {
+			const foreign = this._foreignType(this._ownerPkg, this._ownerFile, name);
+			if (foreign) return foreign;
+		}
 		if (this._ungated === 0 && this._importKeys.has(name)) {
 			const imported = this._importedType(this.globals.parent, name);
 			if (imported) return imported;
@@ -829,7 +855,11 @@ export const resolveMethods = {
 			const own = this.types.get(name);
 			return this._importBound.has(own) ? undefined : own;
 		}
-		return this.types.get(name);
+		const found = this.types.get(name);
+		// A generic declaration from another package may name a package only
+		// that package imports (`lib.Num`).
+		if (found || this._ungated === 0) return found;
+		return this._foreignType(this._ownerPkg, this._ownerFile, name);
 	},
 
 	// Runs `fn` to resolve the type nodes of `declNode`: in the scope of the
@@ -837,11 +867,14 @@ export const resolveMethods = {
 	// package declares it.
 	_inDeclContext(declNode, fn) {
 		const ownerPkg = this._ownerPkg;
+		const ownerFile = this._ownerFile;
 		this._ownerPkg = declPackages.get(declNode) ?? this._pkgId;
+		this._ownerFile = declFiles.get(declNode) ?? null;
 		try {
 			return this._inDeclFile(declNode, fn);
 		} finally {
 			this._ownerPkg = ownerPkg;
+			this._ownerFile = ownerFile;
 		}
 	},
 
@@ -1012,9 +1045,58 @@ export const resolveMethods = {
 		return this.substituteType(genericType.underlying, map);
 	},
 
-	instantiateGenericType(generic, typeArgNodes, scope) {
+	instantiateGenericType(generic, typeArgNodes, scope, node = null) {
 		const typeArgs = typeArgNodes.map((n) => this.resolveTypeNode(n, scope));
+		this._checkGenericTypeArgs(generic, typeArgs, node);
 		return this.instantiateGenericWithArgs(generic, typeArgs);
+	},
+
+	// The constraint of `typeParams[i]` is written in the declaring package and
+	// may name the declaration's own type parameters (`T Cmp[T]`,
+	// `PT interface{ *T }`), so it resolves with those bound to `typeArgs`.
+	_checkTypeArgConstraint(generic, typeArgs, i, at) {
+		const { typeParams, declNode } = generic;
+		const tp = typeParams[i];
+		if (!tp.constraint || typeArgs[i]?._tainted) return;
+		const scope = this._typeArgScope(typeParams, typeArgs, this.globals);
+		const constraint = this._inDeclContext(declNode, () =>
+			this.resolveTypeNode(tp.constraint, scope),
+		);
+		this.checkConstraint(typeArgs[i], constraint, at, {
+			typeParams,
+			typeArgs,
+			name: tp.name,
+			scope,
+			typeSets: true,
+		});
+	},
+
+	// Arity and constraints of `generic` (a generic defined type or alias)
+	// instantiated with `typeArgs`. While package types are collected the
+	// constraint interfaces may not have their methods yet, so the check waits
+	// for the end of declaration collection.
+	_checkGenericTypeArgs(generic, typeArgs, node) {
+		const { typeParams, declNode } = generic;
+		const at = node ?? declNode;
+		if (typeArgs.length !== typeParams.length) {
+			this.err(
+				`got ${typeArgs.length} type arguments but ${declNode.name} has ${typeParams.length} type parameters`,
+				at,
+			);
+			return;
+		}
+		if (!typeParams.some((tp) => tp.constraint)) return;
+		if (this._collectingTypes || this._methodsPending) {
+			this._pendingConstraintUses.push({
+				genericArgs: [generic, typeArgs],
+				node: at,
+				file: this._currentFile,
+				source: this._currentSource,
+			});
+			return;
+		}
+		for (let i = 0; i < typeParams.length; i++)
+			this._checkTypeArgConstraint(generic, typeArgs, i, at);
 	},
 
 	// The instantiation state this checker keeps for `generic`. A generic type
@@ -1152,7 +1234,7 @@ export const resolveMethods = {
 	// A[X] for `type A[P any] = T`: resolve T with each P bound to the
 	// concrete X, so A[int] is exactly T[int] (generic named types inside T
 	// are instantiated normally and keep their identity).
-	_instantiateGenericAlias(generic, typeArgs) {
+	_instantiateGenericAlias(generic, typeArgs, node = null) {
 		const { typeParams, declNode } = generic;
 		if (typeArgs.length !== typeParams.length) {
 			return this.err(
@@ -1160,18 +1242,10 @@ export const resolveMethods = {
 				declNode,
 			);
 		}
+		this._checkGenericTypeArgs(generic, typeArgs, node);
 		const aliasScope = new Scope(this.globals);
 		for (let i = 0; i < typeParams.length; i++) {
 			const tp = typeParams[i];
-			if (tp.constraint) {
-				const constraint = this.resolveTypeNode(tp.constraint, this.globals);
-				this.checkConstraint(typeArgs[i], constraint, declNode, {
-					typeParams,
-					typeArgs,
-					name: tp.name,
-					scope: this.globals,
-				});
-			}
 			aliasScope.define(tp.name, { kind: "aliasArg", type: typeArgs[i] });
 		}
 		return this._inDeclContext(declNode, () =>
@@ -1184,6 +1258,26 @@ export const resolveMethods = {
 	// `scope` resolves the type parameters of the calling function, so an
 	// argument of type `S ~[]E` unifies through its core type.
 	inferTypeArgs(genericType, argTypes, explicit = [], scope = null) {
+		return this._inGenericDecl(genericType, () =>
+			this._inferTypeArgsIn(genericType, argTypes, explicit, scope),
+		);
+	},
+
+	// Runs `fn` for the generic declaration `generic`: another package's
+	// constraints name that package's imports (`lib.Num`), so they resolve in
+	// its context, as for a generic type (see `_checkTypeArgConstraint`).
+	_inGenericDecl(generic, fn) {
+		const decl = generic.declNode;
+		if (
+			!decl ||
+			(declPackages.get(decl) === this._ownerPkg &&
+				(declFiles.get(decl) ?? null) === this._ownerFile)
+		)
+			return fn();
+		return this._inDeclContext(decl, fn);
+	},
+
+	_inferTypeArgsIn(genericType, argTypes, explicit, scope) {
 		const map = new Map();
 		const saved = this._inferScope;
 		this._inferScope = scope;
@@ -1439,6 +1533,10 @@ export const resolveMethods = {
 	// Whether `typeArg` is in the type set of a union: some term holds it.
 	// `scope` resolves the names its terms mention.
 	_unionAccepts(typeArg, union, active, scope = this.globals) {
+		const inside = this._typeParamInside(typeArg, (t) =>
+			this._unionAccepts(t, union, active, scope),
+		);
+		if (inside !== undefined) return inside;
 		return union.terms.some((term) => {
 			// `~[]E` may mention a type parameter that is not in `scope`, so an
 			// approximation term is resolved (and compared) only when it names
@@ -1473,9 +1571,27 @@ export const resolveMethods = {
 			: this._structMatches(under, want);
 	},
 
+	// Whether the type set of type parameter `typeArg` lies inside a set that
+	// `accepts` tests term by term; undefined when `typeArg` is no type
+	// parameter or the check is not asked to compare type sets (a generic type's
+	// arguments are, see `_checkTypeArgConstraint`).
+	_typeParamInside(typeArg, accepts) {
+		if (typeArg?.kind !== "typeParam" || !this._approxCtx?.typeSets)
+			return undefined;
+		const terms = this._constraintTerms(
+			this._resolvedTypeParamConstraint(typeArg),
+			new Set(),
+		);
+		return Boolean(terms?.every(accepts));
+	},
+
 	// An interface's type set is the intersection of its own union and the
 	// type sets of the interfaces it embeds; one with neither holds every type.
 	_interfaceAccepts(typeArg, iface, active) {
+		const inside = this._typeParamInside(typeArg, (t) =>
+			this._interfaceAccepts(t, iface, active),
+		);
+		if (inside !== undefined) return inside;
 		if (active.has(iface)) return true;
 		active.add(iface);
 		const ok =
@@ -1627,6 +1743,16 @@ export const resolveMethods = {
 			this._checkInterfaceConstraint(typeArg, base, constraint, node);
 	},
 
+	// The registry's entry for the bare-named type `t`. Two imported packages
+	// can both declare `Pt`; the bare name only reaches the last one
+	// registered, so a declaration that came from an import's own type table
+	// stays itself, and a differently named type never stands in for `t`.
+	_registeredFor(t) {
+		const found = this.types.get(t.name);
+		if (!found || found.name !== t.name) return null;
+		return t.underlying && this._ambiguousImported?.has(t) ? null : found;
+	},
+
 	resolveType(t) {
 		if (!t) return ANY;
 		if (DTS_ALIAS_FIELDS.has(t.kind) || (t.kind === "basic" && t.alias))
@@ -1636,12 +1762,8 @@ export const resolveMethods = {
 			(!t.typeArgs || t.typeArgs.length === 0) &&
 			(!t.underlying || !t.methods)
 		) {
-			const found = this.types.get(t.name);
-			// Two imported packages can both declare `Pt`; the bare name only
-			// reaches the last one registered, so a declaration that came from
-			// an import's own type table stays itself.
-			if (found && !(t.underlying && this._ambiguousImported?.has(t)))
-				return found;
+			const found = this._registeredFor(t);
+			if (found) return found;
 		}
 		if (t.kind === "named" && t.typeArgs?.length)
 			return this._withGenericMethods(t);

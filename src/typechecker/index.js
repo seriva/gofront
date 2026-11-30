@@ -25,9 +25,11 @@ import {
 	ANY,
 	anyKind,
 	BOOL,
+	bindTypeParamPeers,
 	copyFieldOwner,
 	copyType,
 	declaredName,
+	declFiles,
 	declPackages,
 	defaultType,
 	displayTypeName,
@@ -137,6 +139,7 @@ export class TypeChecker {
 		// The package whose declaration is being resolved: this one, except
 		// while resolving a declaration of an imported generic type.
 		this._ownerPkg = this._pkgId;
+		this._ownerFile = null; // and the file of that declaration
 		this.types = new Map(); // named types
 		// Instantiation state per generic type (see `_instState`).
 		this._genericState = new Map();
@@ -221,8 +224,10 @@ export class TypeChecker {
 			kinds = null,
 			file = null,
 			reached = null,
+			foreign = null,
 		} = {},
 	) {
+		this._addForeignTypes(foreign);
 		const scope = this._fileScope(file);
 		for (const [name, type] of types) this._bindImportedType(file, name, type);
 		for (const [name, type] of reached ?? [])
@@ -275,14 +280,36 @@ export class TypeChecker {
 		}
 	}
 
+	// A dot import binds the bare name to a collision-renamed type
+	// (`Box` -> `Box$$b`): it must neither take the registry entry of another
+	// package's `Box` nor let that `Box` pass for it.
+	_isRenamedBinding(prior, key, type) {
+		return prior && prior !== type && !key.includes(".") && type?.name !== key;
+	}
+
+	_noteRenamedBinding(prior, type) {
+		if (prior.kind === "named" && type?.kind === "named") {
+			this._ambiguousImported ??= new WeakSet();
+			this._ambiguousImported.add(prior);
+			this._ambiguousImported.add(type);
+		}
+		// Listed under its package-qualified name, which generated code uses.
+		const bare = type.name.slice(0, type.name.indexOf("$$"));
+		const qualified = `${type._pkgName}.${bare}`;
+		if (!this.types.has(qualified)) this.types.set(qualified, type);
+	}
+
 	// Registers the type `type` an import of `file` names `key`: the type table
 	// (the build's registry, which backends and `resolveType` read) knows it,
 	// and only `file` resolves the name.
 	// `visible` false registers it for the table only: no file resolves the name.
 	_bindImportedType(file, key, type, visible = true) {
 		// A predeclared type (`error`) an importer's table also lists is no import.
-		if (this.types.get(key) === type && !this._importKeys.has(key)) return;
-		this.types.set(key, type);
+		const prior = this.types.get(key);
+		if (prior === type && !this._importKeys.has(key)) return;
+		if (this._isRenamedBinding(prior, key, type))
+			this._noteRenamedBinding(prior, type);
+		else this.types.set(key, type);
 		this._importKeys.add(key);
 		this._importBound.add(type);
 		if (visible) this._fileScope(file).importedTypes.set(key, type);
@@ -376,6 +403,7 @@ export class TypeChecker {
 		file = null,
 		reached = null,
 		mangle = null,
+		foreign = null,
 	) {
 		const members = {};
 		for (const [name, type] of symbols) members[name] = type;
@@ -412,6 +440,57 @@ export class TypeChecker {
 		for (const [name, type] of types) register(name, type, true);
 		// Types the package reached through its own imports (see `getReachedTypes`).
 		for (const [name, type] of reached ?? []) register(name, type, false);
+		this._addForeignTypes(foreign);
+	}
+
+	// What each package's generic declarations name from their own imports
+	// (`lib.Num`), by package, declaring file and qualified name, for the
+	// importers that instantiate them (see `_typeNamed`). The same name in two
+	// packages, or in two files of one package, stands for different types;
+	// the `null` file holds what no single file binds.
+	_addForeignTypes(foreign) {
+		this._foreignTypes ??= new Map();
+		for (const [pkg, files] of foreign ?? []) {
+			const own = this._foreignTypes.get(pkg) ?? new Map();
+			this._foreignTypes.set(pkg, own);
+			for (const [file, names] of files) {
+				const mine = own.get(file) ?? new Map();
+				own.set(file, mine);
+				for (const [name, type] of names)
+					if (!mine.has(name)) mine.set(name, type);
+			}
+		}
+	}
+
+	// The type `name` names in a generic declaration of package `pkg`
+	// declared in `file`: its file's imports first, then the package's.
+	_foreignType(pkg, file, name) {
+		const files = this._foreignTypes?.get(pkg);
+		return files?.get(file)?.get(name) ?? files?.get(null)?.get(name);
+	}
+
+	// The foreign types this package's own declarations name, plus those its
+	// imports pass on, for `addPackageNamespace`.
+	getForeignTypes() {
+		const out = new Map();
+		for (const [pkg, files] of this._foreignTypes ?? []) {
+			const copy = new Map();
+			for (const [file, names] of files) copy.set(file, new Map(names));
+			out.set(pkg, copy);
+		}
+		const own = new Map();
+		for (const [file, scope] of this.fileScopes) {
+			const names = new Map();
+			for (const [key, type] of scope.importedTypes)
+				if (!this._generatedKeys.has(key)) names.set(key, type);
+			own.set(file, names);
+		}
+		const reached = own.get(null) ?? new Map();
+		for (const [key, type] of this.getReachedTypes())
+			if (!reached.has(key)) reached.set(key, type);
+		own.set(null, reached);
+		out.set(this._pkgId, own);
+		return out;
 	}
 
 	// The compiler supplies how a declaration package is found: `loader(name)`
@@ -750,12 +829,15 @@ export class TypeChecker {
 		this._registerVarSpecs(programs);
 		this._markConstraintPositions(programs);
 		this._collectingTypes = true;
+		this._methodsPending = true;
 		this._collectTypesPass(programs);
 		this._collectingTypes = false;
 		this._flushConstraintUses();
 		this._collectFuncsPass(programs);
 		this._checkGlobalTypeNamesPass(programs);
 		this._promoteEmbeddedMethods();
+		this._methodsPending = false;
+		this._flushConstraintUses();
 		this._collectVarsConstsPass(programs);
 		this._checkTopDeclsPass(programs);
 		this._reportInitCycles(programs);
@@ -976,12 +1058,34 @@ export class TypeChecker {
 		}
 	}
 
+	// A package named only in the type-parameter constraints of a generic type
+	// (`type N[T lib.Num] struct{ V T }`) is used: those constraints resolve
+	// only where the type is instantiated.
+	_markConstraintImports(decl, file) {
+		const scope = this._fileScope(file);
+		const walk = (node) => {
+			if (!node || typeof node !== "object") return;
+			if (Array.isArray(node)) return node.forEach(walk);
+			if (
+				(node.kind === "TypeName" || node.kind === "GenericTypeName") &&
+				typeof node.name === "string" &&
+				node.name.includes(".")
+			)
+				scope._used.add(node.name.split(".")[0]);
+			for (const [k, v] of Object.entries(node))
+				if (k[0] !== "_" && v && typeof v === "object") walk(v);
+		};
+		for (const tp of decl.typeParams ?? []) walk(tp.constraint);
+	}
+
 	_collectTypesPass(programs) {
 		for (const p of programs) {
 			for (const d of p.decls) {
 				if (d.kind === "TypeDecl") {
 					this._declFiles.set(d, p._filename ?? null);
 					declPackages.set(d, this._pkgId);
+					declFiles.set(d, p._filename ?? null);
+					this._markConstraintImports(d, p._filename ?? null);
 				}
 				if (d.kind === "TypeDecl" && !d.isAlias && !this.types.has(d.name)) {
 					const placeholder = {
@@ -994,11 +1098,13 @@ export class TypeChecker {
 					// so types declared earlier can instantiate it.
 					if (d.typeParams) {
 						placeholder._generic = {
-							typeParams: d.typeParams.map((tp) => ({
-								kind: "typeParam",
-								name: tp.name,
-								constraint: tp.constraint,
-							})),
+							typeParams: bindTypeParamPeers(
+								d.typeParams.map((tp) => ({
+									kind: "typeParam",
+									name: tp.name,
+									constraint: tp.constraint,
+								})),
+							),
 							declNode: d,
 							...(p.pkg?.name && { _pkgName: p.pkg.name }),
 						};
@@ -1346,9 +1452,19 @@ export class TypeChecker {
 
 	// ── Type collection ──────────────────────────────────────────
 
+	// Go forbids type parameters on a type declared inside a function.
+	_rejectLocalGeneric(decl, scope) {
+		if (!(decl.typeParams?.length > 0 && scope && scope !== this.globals))
+			return false;
+		this.err("function-local type cannot have type parameters", decl);
+		return true;
+	}
+
 	collectType(decl, scope = null) {
+		if (this._rejectLocalGeneric(decl, scope)) return;
 		this._declFiles.set(decl, this._currentFile);
 		declPackages.set(decl, this._pkgId);
+		declFiles.set(decl, this._currentFile);
 		// `type N interface{ ~int }` and `type D N` declare constraints.
 		this._markConstraintPos(decl.type);
 		if (decl.typeParams && decl.isAlias) {
@@ -1371,6 +1487,7 @@ export class TypeChecker {
 				typeScope.defineType(tp.name, t);
 				return t;
 			});
+			bindTypeParamPeers(typeParamTypes);
 			const pkgName = this._currentPkgName ?? this.pkgName;
 			const existing = this.types.get(decl.name);
 			const named =
@@ -1507,6 +1624,7 @@ export class TypeChecker {
 			typeScope.defineType(tp.name, t);
 			return t;
 		});
+		bindTypeParamPeers(typeParamTypes);
 		// Resolve once with the parameters in scope to report errors in the
 		// aliased type at the declaration.
 		const underlying = this.resolveTypeNode(decl.type, typeScope);
@@ -1536,6 +1654,7 @@ export class TypeChecker {
 				resolveScope.defineType(tp.name, t);
 				return t;
 			});
+			bindTypeParamPeers(typeParamTypes);
 		}
 		if (decl.kind === "MethodDecl") {
 			const recvNamedType = this.types.get(decl.recvType.name);
@@ -1553,6 +1672,9 @@ export class TypeChecker {
 			this.err(`${declaredName(decl.name)} redeclared in this block`, decl);
 		if (decl.native) funcType.native = decl.native;
 		if (typeParamTypes) {
+			this._declFiles.set(decl, this._currentFile);
+			declPackages.set(decl, this._pkgId);
+			declFiles.set(decl, this._currentFile);
 			this.globals.defineFunc(
 				decl.name,
 				{

@@ -244,19 +244,19 @@ Root: `genBlock` (`src/backend/js/statements.js:162-183`) calls `_definesShadowe
 
 ### Phase 1: Breaking-if-Deferred Checker Soundness (roots `generic-struct-constraint-skipped`, `local-generic-type-accepted`, `dot-import-type-identity`, `array-lit-nonint-const-key`)
 *Scheduled from review follow-ups (2026-11-26).*
-- [ ] Task 1.1: Enforce type-parameter arity and constraints on generic type instantiations (P1.1–P1.2)
+- [x] Task 1.1: Enforce type-parameter arity and constraints on generic type instantiations (P1.1–P1.2)
   - Files: `src/typechecker/resolve.js` (`_resolveGenericTypeNode`, `instantiateGenericType`, `_instantiateGenericAlias`, `_checkGenericTypeArgs`), `src/typechecker/index.js` (`_flushConstraintUses` if needed for deferred generic type-arg checks)
   - Test: `test/unit/types/generics.test.js`: `assertErrorContains(errors, "does not satisfy constraint")` for `Box[int]{V: 1}`, `var b Box[int]`, `List[[]int]` (`comparable`), and foreign `util.I` with unexported method; positive controls: `Box[Good]{}` declared before `func (Good) Foo()`, recursive `type Node[T comparable] struct{ Next *Node[T] }`, and generic alias `Good[int]`
   - Done when: every generic type instantiation (struct, slice, map, alias, composite literal, `var`, parameter) enforces arity and constraints in the same shared helper without breaking forward-declared methods or recursive generic types
-- [ ] Task 1.2: Reject generic type declarations inside functions and blocks (P2.1–P2.3)
+- [x] Task 1.2: Reject generic type declarations inside functions and blocks (P2.1–P2.3)
   - Files: `src/typechecker/index.js` (`collectType`)
   - Test: `test/unit/types/generics.test.js`: `assertErrorContains` on `js` and `wasm` for function-local `type L[T any] struct{ k T }`, `type L[T any] []T`, and `type L[T any] = []T` (no WASM invalid-module ICE); controls: package-level generic type and non-generic local type still pass
   - Done when: any `TypeDecl` with `typeParams` inside a non-global scope reports a clear compile error on all targets
-- [ ] Task 1.3: Preserve distinct package type identity under dot-imports (P3.1–P3.2)
+- [x] Task 1.3: Preserve distinct package type identity under dot-imports (P3.1–P3.2)
   - Files: `src/typechecker/index.js` (`_bindImportedType`), `src/typechecker/resolve.js` (`resolveType`)
   - Test: `test/unit/compiler/packages.test.js`: P3.1 (`var y Box = a.One()`) and P3.2 (`Take(a.One())`) with `import "./a"` + `import . "./b"` report `cannot use` on `js`, `both`, and `wasm` (no WASM ICE); non-dot control and existing dot-import colliding-type tests stay green
   - Done when: a dot-imported collision-renamed type never overwrites another package's bare type table entry or aliases it in `resolveType`
-- [ ] Task 1.4: Reject non-integer constant keys in array and slice literals (P4.1–P4.2)
+- [x] Task 1.4: Reject non-integer constant keys in array and slice literals (P4.1–P4.2)
   - Files: `src/typechecker/expressions.js` (`_checkArrayLitKeys`)
   - Test: `test/unit/types/checks.test.js`: `assertErrorContains(errors, "must be integer constant")` for `[2]int{"x": 1}`, `[]int{"x": 1}`, `[2]int{1.5: 1}`, and `[2]int{true: 1}`; controls: `[4]int{len(arr): 1}`, `[3]int{'a' - 'a': 1}`, and non-constant `n` error still pass
   - Done when: `_checkArrayLitKeys` only exempts unevaluated constants whose checked type is an integer or untyped integer/rune

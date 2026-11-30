@@ -501,14 +501,14 @@ func main() {
 import "fmt"
 
 func makeLocalSelf() any {
-	type GL[T any] func(T)
-	var g GL[int]
+	type GL func(int)
+	var g GL
 	return g
 }
 
 func checkLocalSelf(v any) bool {
-	type GL[T any] func(T)
-	_, ok := v.(GL[int])
+	type GL func(int)
+	_, ok := v.(GL)
 	return ok
 }
 

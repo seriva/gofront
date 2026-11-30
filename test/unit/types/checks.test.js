@@ -3058,6 +3058,42 @@ func main() {
 	);
 });
 
+section("Array and slice literal keys must be integer constants");
+
+for (const [name, expr] of [
+	["a string key", '[2]int{"x": 1}'],
+	["a string key in a slice", '[]int{"x": 1}'],
+	["a float key", "[2]int{1.5: 1}"],
+	["a bool key", "[2]int{true: 1}"],
+]) {
+	test(`${name} in an array literal is rejected`, () => {
+		const { errors } = compile(
+			`package main\nfunc main() {\n\t_ = ${expr}\n}\n`,
+		);
+		assertErrorContains(errors, "must be integer constant");
+	});
+}
+
+test("integer, rune and len constant array keys still compile", () => {
+	const { errors } = compile(`package main
+func main() {
+	var arr [3]int
+	_ = [4]int{len(arr): 1}
+	_ = [3]int{'a' - 'a': 1}
+	_ = []int{2: 1}
+}`);
+	assertEqual(errors.length, 0);
+});
+
+test("a non-constant array key is still rejected", () => {
+	const { errors } = compile(`package main
+func main() {
+	n := 1
+	_ = [2]int{n: 1}
+}`);
+	assertErrorContains(errors, "must be integer constant");
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

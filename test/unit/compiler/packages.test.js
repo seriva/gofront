@@ -1965,6 +1965,341 @@ func main() { fmt.Println("main") }
 	});
 }
 
+section("dot-imported type identity against another package's same-named type");
+
+for (const target of ["js", "both", "wasm"]) {
+	const identityFiles = {
+		"a/a.go":
+			"package a\ntype Box struct{ V int }\nfunc One() Box { return Box{V: 1} }\n",
+		"b/b.go":
+			"package b\ntype Box struct{ V int }\nfunc Take(x Box) int { return x.V }\n",
+	};
+
+	test(`assigning another package's same-named type to a dot-imported type is rejected (${target})`, async () => {
+		let msg = "";
+		try {
+			await compileHybridProject(
+				dotPkgs(
+					target,
+					identityFiles,
+					"func main() { var y Box = a.One(); fmt.Println(y.V) }",
+				),
+			);
+		} catch (e) {
+			msg = String(e?.message ?? e);
+		}
+		assert(msg.includes("cannot use"), `expected 'cannot use', got: ${msg}`);
+	});
+
+	test(`passing another package's same-named type to a dot-imported function is rejected (${target})`, async () => {
+		let msg = "";
+		try {
+			await compileHybridProject(
+				dotPkgs(
+					target,
+					identityFiles,
+					"func main() { fmt.Println(Take(a.One())) }",
+				),
+			);
+		} catch (e) {
+			msg = String(e?.message ?? e);
+		}
+		assert(msg.includes("cannot use"), `expected 'cannot use', got: ${msg}`);
+	});
+}
+
+section(
+	"generic type constraints naming a package only the declaring package imports",
+);
+
+for (const target of ["js", "both", "wasm"]) {
+	const constraintFiles = (body) => ({
+		"lib/lib.go": `//gofront:target ${target}\npackage lib\ntype X int\ntype Num interface{ ~int | ~float64 }\n`,
+		"util/util.go": `//gofront:target ${target}\npackage util\nimport "../lib"\ntype N[T lib.Num] struct{ V T }\ntype F[T any] struct{ V T; W lib.X }\n`,
+		"main.go": `//gofront:target ${target}\npackage main\nimport (\n\t"fmt"\n\t"./util"\n)\n${body}\n`,
+	});
+
+	test(`an imported generic type resolves a constraint naming the declaring package's import (${target})`, async () => {
+		const { lines } = await compileHybridProject(
+			constraintFiles(
+				"func main() { x := util.N[int]{V: 1}; y := util.F[int]{}; fmt.Println(x.V, y.V) }",
+			),
+		);
+		assert(lines.length > 0);
+	});
+
+	test(`an imported generic type still enforces that constraint (${target})`, async () => {
+		let msg = "";
+		try {
+			await compileHybridProject(
+				constraintFiles(
+					"func main() { var x util.N[string]; fmt.Println(x.V) }",
+				),
+			);
+		} catch (e) {
+			msg = String(e?.message ?? e);
+		}
+		assert(msg.includes("does not satisfy"), `got: ${msg}`);
+	});
+}
+
+section("generic declarations constrained by another package's types");
+
+const constraintOnlyDecls = {
+	"a struct": "type N[T lib.Num] struct{ V T }",
+	"an alias": "type N[T lib.Num] = []T",
+	"an interface": "type N[T lib.Num] interface{ Get() T }",
+	"an embedded constraint":
+		"type N[T any, U interface{ lib.Num }] struct{ V T }",
+};
+
+for (const target of ["js", "both", "wasm"]) {
+	const only = (decl, body) => ({
+		"lib/lib.go": `//gofront:target ${target}\npackage lib\ntype Num interface{ ~int | ~float64 }\n`,
+		"util/util.go": `//gofront:target ${target}\npackage util\nimport "../lib"\n${decl}\n`,
+		"main.go": `//gofront:target ${target}\npackage main\nimport "./util"\n${body}\n`,
+	});
+	const failure = async (files) => {
+		try {
+			await compileHybridProject(files);
+		} catch (e) {
+			return String(e?.message ?? e);
+		}
+		return "";
+	};
+
+	for (const [what, decl] of Object.entries(constraintOnlyDecls)) {
+		const uses = decl.includes("interface{ Get")
+			? "func main() { var x util.N[int]; _ = x }"
+			: decl.includes("= []T")
+				? "func main() { var x util.N[int]; _ = x }"
+				: decl.includes("U interface")
+					? "func main() { var x util.N[string, int]; _ = x }"
+					: "func main() { x := util.N[int]{V: 1}; _ = x }";
+		test(`a package named only in the constraint of ${what} is used (${target})`, async () => {
+			const msg = await failure(only(decl, uses));
+			assertEqual(msg, "");
+		});
+	}
+
+	test(`a package named only in a constraint is still reported when unused elsewhere (${target})`, async () => {
+		const msg = await failure(
+			only(
+				"type N[T any] struct{ V T }",
+				"func main() { var x util.N[int]; _ = x }",
+			),
+		);
+		assert(msg.includes("'lib' imported and not used"), `got: ${msg}`);
+	});
+
+	test(`a constraint-only package type still enforces the constraint (${target})`, async () => {
+		const msg = await failure(
+			only(
+				"type N[T lib.Num] struct{ V T }",
+				"func main() { var x util.N[string]; _ = x }",
+			),
+		);
+		assert(msg.includes("does not satisfy"), `got: ${msg}`);
+	});
+
+	test(`a generic function constrained by the declaring package's import is callable (${target})`, async () => {
+		const files = (call) =>
+			only(
+				"func Sum[T lib.Num](a, b T) T { return a + b }",
+				`func main() { println(${call}) }`,
+			);
+		assertEqual(await failure(files("util.Sum(1, 2)")), "");
+		assertEqual(await failure(files("util.Sum[int](1, 2)")), "");
+		const bad = await failure(files('util.Sum("a", "b")'));
+		assert(bad.includes("does not satisfy"), `got: ${bad}`);
+		const badExplicit = await failure(files('util.Sum[string]("a", "b")'));
+		assert(badExplicit.includes("does not satisfy"), `got: ${badExplicit}`);
+	});
+
+	for (const order of [
+		["u1", "u2"],
+		["u2", "u1"],
+	]) {
+		const two = (body) => ({
+			"a/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype X int\ntype Num interface{ ~int }\n`,
+			"b/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype X int\ntype Num interface{ ~string }\n`,
+			"u1/u1.go": `//gofront:target ${target}\npackage u1\nimport "../a/lib"\ntype N[T lib.Num] struct{ V T; W lib.X }\nfunc Id[T lib.Num](v T) T { return v }\n`,
+			"u2/u2.go": `//gofront:target ${target}\npackage u2\nimport "../b/lib"\ntype N[T lib.Num] struct{ V T; W lib.X }\nfunc Id[T lib.Num](v T) T { return v }\n`,
+			"main.go": `//gofront:target ${target}\npackage main\nimport (\n${order.map((n) => `\t"./${n}"`).join("\n")}\n)\n${body}\n`,
+		});
+		test(`two imported packages named lib keep their own constraints (${target}, ${order.join(" then ")})`, async () => {
+			assertEqual(
+				await failure(
+					two(
+						'func main() { var a u1.N[int]; var b u2.N[string]; _, _ = a, b; _ = u1.Id(1); _ = u2.Id("s") }',
+					),
+				),
+				"",
+			);
+			const badA = await failure(
+				two("func main() { var a u1.N[string]; _ = a }"),
+			);
+			assert(badA.includes("does not satisfy"), `got: ${badA}`);
+			const badB = await failure(two("func main() { var b u2.N[int]; _ = b }"));
+			assert(badB.includes("does not satisfy"), `got: ${badB}`);
+			const badFn = await failure(two("func main() { _ = u2.Id(1) }"));
+			assert(badFn.includes("does not satisfy"), `got: ${badFn}`);
+		});
+	}
+
+	test(`two files of one package binding lib to different packages keep their own constraints (${target})`, async () => {
+		const files = (body) => ({
+			"a/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype Num interface{ ~int }\n`,
+			"b/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype Num interface{ ~string }\n`,
+			"u1/a.go": `//gofront:target ${target}\npackage u1\nimport "../a/lib"\ntype N[T lib.Num] struct{ V T }\ntype A[T lib.Num] = []T\nfunc Id[T lib.Num](v T) T { return v }\n`,
+			"u1/b.go": `//gofront:target ${target}\npackage u1\nimport "../b/lib"\ntype M[T lib.Num] struct{ V T }\ntype B[T lib.Num] = []T\nfunc Jd[T lib.Num](v T) T { return v }\n`,
+			"main.go": `//gofront:target ${target}\npackage main\nimport "./u1"\nfunc main() { ${body} }\n`,
+		});
+		assertEqual(
+			await failure(
+				files(
+					'var a u1.N[int]; var b u1.M[string]; var c u1.A[int]; var d u1.B[string]; _, _, _, _ = a, b, c, d; _ = u1.Id(1); _ = u1.Jd("s")',
+				),
+			),
+			"",
+		);
+		for (const bad of [
+			"var a u1.N[string]; _ = a",
+			'_ = u1.Id("s")',
+			"var b u1.M[int]; _ = b",
+			"_ = u1.Jd(1)",
+			"var c u1.A[string]; _ = c",
+			"var d u1.B[int]; _ = d",
+		]) {
+			const msg = await failure(files(bad));
+			assert(msg.includes("does not satisfy"), `${bad}: ${msg}`);
+		}
+	});
+
+	test(`two files of one package binding lib to different packages keep their own constraints, one through a dot import (${target})`, async () => {
+		const files = (body) => ({
+			"a/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype Num interface{ ~int }\n`,
+			"b/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype Num interface{ ~string }\n`,
+			"u1/a.go": `//gofront:target ${target}\npackage u1\nimport "../a/lib"\ntype N[T lib.Num] struct{ V T }\ntype A[T lib.Num] = []T\nfunc Id[T lib.Num](v T) T { return v }\n`,
+			"u1/b.go": `//gofront:target ${target}\npackage u1\nimport . "../b/lib"\ntype M[T Num] struct{ V T }\ntype B[T Num] = []T\nfunc Jd[T Num](v T) T { return v }\n`,
+			"main.go": `//gofront:target ${target}\npackage main\nimport "./u1"\nfunc main() { ${body} }\n`,
+		});
+		assertEqual(
+			await failure(
+				files(
+					'var a u1.N[int]; var b u1.M[string]; var c u1.A[int]; var d u1.B[string]; _, _, _, _ = a, b, c, d; _ = u1.Id(1); _ = u1.Jd("s")',
+				),
+			),
+			"",
+		);
+		for (const bad of [
+			"var a u1.N[string]; _ = a",
+			'_ = u1.Id("s")',
+			"var b u1.M[int]; _ = b",
+			"_ = u1.Jd(1)",
+			"var c u1.A[string]; _ = c",
+			"var d u1.B[int]; _ = d",
+		]) {
+			const msg = await failure(files(bad));
+			assert(msg.includes("does not satisfy"), `${bad}: ${msg}`);
+		}
+	});
+
+	test(`a generic signature of one file keeps its own import when a sibling file binds the name elsewhere (${target})`, async () => {
+		const files = (body, extra = "", swap = false) => {
+			const a = `//gofront:target ${target}\npackage u1\nimport "../a/lib"\ntype N[T lib.Num] struct{ V T }\nfunc New[T lib.Num](v T) N[T] { return N[T]{V: v} }\nfunc F[T lib.Num](v N[T]) T { return v.V }\ntype A[T lib.Num] = []T\nfunc G[T lib.Num](v A[T]) {}\nfunc (n N[T]) Get() T { return n.V }\n${extra}`;
+			const b = `//gofront:target ${target}\npackage u1\nimport "../b/lib"\ntype M[T lib.Num] struct{ V T }\n`;
+			return {
+				"a/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype Num interface{ ~int }\n`,
+				"b/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype Num interface{ ~string }\n`,
+				[swap ? "u1/b.go" : "u1/a.go"]: a,
+				[swap ? "u1/a.go" : "u1/b.go"]: b,
+				"main.go": `//gofront:target ${target}\npackage main\nimport "./u1"\nfunc main() { ${body} }\n`,
+			};
+		};
+		const ok =
+			"var n u1.N[int] = u1.New(1); _ = u1.F(n); _ = n.Get(); u1.G([]int{1}); var m u1.M[string]; _ = m";
+		assertEqual(await failure(files(ok)), "");
+		assertEqual(await failure(files(ok, "", true)), "");
+		for (const bad of [
+			"var a u1.N[string]; _ = a",
+			'_ = u1.New("s")',
+			"var m u1.M[int]; _ = m",
+			"var a u1.A[string]; _ = a",
+		]) {
+			const msg = await failure(files(bad));
+			assert(msg.includes("does not satisfy"), `${bad}: ${msg}`);
+		}
+		const inPkg = await failure(
+			files("u1.Bad()", 'func Bad() { _ = New("s") }\n'),
+		);
+		assert(inPkg.includes("does not satisfy"), `inPkg got: ${inPkg}`);
+	});
+
+	test(`a declaring package's own import alias is not hidden by the importer's (${target})`, async () => {
+		const files = (body) => ({
+			"a/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype X int\ntype Num interface{ ~int }\n`,
+			"b/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype X int\ntype Num interface{ ~string }\n`,
+			"u1/u1.go": `//gofront:target ${target}\npackage u1\nimport l "../a/lib"\ntype N[T l.Num] struct{ V T }\ntype A[T l.Num] = []T\nfunc Id[T l.Num](v T) T { return v }\n`,
+			"main.go": `//gofront:target ${target}\npackage main\nimport (\n\tl "./b/lib"\n\t"./u1"\n)\nfunc main() { var z l.X; _ = z; ${body} }\n`,
+		});
+		assertEqual(
+			await failure(
+				files("var x u1.N[int]; var a u1.A[int]; _, _ = x, a; _ = u1.Id(1)"),
+			),
+			"",
+		);
+		for (const bad of [
+			"var x u1.N[string]; _ = x",
+			"var a u1.A[string]; _ = a",
+			'_ = u1.Id("s")',
+		]) {
+			const msg = await failure(files(bad));
+			assert(msg.includes("does not satisfy"), `${bad}: ${msg}`);
+		}
+	});
+
+	const shadow = (imports, body) => ({
+		"a/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype X int\ntype Num interface{ ~int }\n`,
+		"b/lib/lib.go": `//gofront:target ${target}\npackage lib\ntype X int\ntype Num interface{ ~string }\n`,
+		"u1/u1.go": `//gofront:target ${target}\npackage u1\nimport "../a/lib"\ntype N[T lib.Num] struct{ V T; W lib.X }\nfunc Id[T lib.Num](v T) T { return v }\n`,
+		"main.go": `//gofront:target ${target}\npackage main\nimport (\n${imports.map((n) => `\t${n}`).join("\n")}\n)\n${body}\n`,
+	});
+	const shadowing = {
+		"the importer's own lib": ['"./b/lib"', '"./u1"'],
+		"the importer's own lib, imported after": ['"./u1"', '"./b/lib"'],
+		"the importer's own lib under an alias": ['l "./b/lib"', '"./u1"'],
+		"the same package as the declaring one": ['"./a/lib"', '"./u1"'],
+	};
+	for (const [what, imports] of Object.entries(shadowing)) {
+		const used = imports.some((i) => i.includes("b/lib"))
+			? imports.some((i) => i.startsWith("l "))
+				? "l.X"
+				: "lib.X"
+			: "lib.X";
+		const use = `var y ${used}; _ = y;`;
+		test(`a generic declaration keeps its own constraint when ${what} is imported (${target})`, async () => {
+			assertEqual(
+				await failure(
+					shadow(
+						imports,
+						`func main() { ${use} var x u1.N[int]; _ = x; _ = u1.Id(1) }`,
+					),
+				),
+				"",
+			);
+			const badType = await failure(
+				shadow(imports, `func main() { ${use} var x u1.N[string]; _ = x }`),
+			);
+			assert(badType.includes("does not satisfy"), `got: ${badType}`);
+			const badFn = await failure(
+				shadow(imports, `func main() { ${use} _ = u1.Id("s") }`),
+			);
+			assert(badFn.includes("does not satisfy"), `got: ${badFn}`);
+		});
+	}
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

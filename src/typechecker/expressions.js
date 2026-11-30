@@ -2339,7 +2339,7 @@ export const expressionCheckMethods = {
 		const saved = this._inferScope;
 		this._inferScope = scope;
 		try {
-			this._inferFromCoreTypes(params, map);
+			this._inGenericDecl(fnType, () => this._inferFromCoreTypes(params, map));
 		} finally {
 			this._inferScope = saved;
 		}
@@ -2361,10 +2361,10 @@ export const expressionCheckMethods = {
 			i++
 		) {
 			const tp = fnType.typeParams[i];
+			const argScope = this._typeArgScope(fnType.typeParams, typeArgs, scope);
 			const constraint = tp.constraint
-				? this.resolveTypeNode(
-						tp.constraint,
-						this._typeArgScope(fnType.typeParams, typeArgs, scope),
+				? this._inGenericDecl(fnType, () =>
+						this.resolveTypeNode(tp.constraint, argScope),
 					)
 				: null;
 			if (constraint)
@@ -2418,16 +2418,28 @@ export const expressionCheckMethods = {
 	// Keyed array literal indices (Go spec): each key must be a non-negative
 	// integer constant, and no index may appear twice.  The resolved index is
 	// stored on the KeyValueExpr as `_index` for compositeLitIndices.
+	// Whether a key of type `t` can be an integer constant: an integer or an
+	// untyped integer or rune. A type that failed to check is left alone.
+	_isIntegerKeyType(t) {
+		if (!t || t._tainted) return true;
+		if (t.kind === "untyped") return t.base === "int";
+		return isInteger(this._deepUnderlying(t));
+	},
+
 	_checkArrayLitKeys(expr, scope) {
 		const seen = new Set();
 		let next = 0;
 		let unknown = false;
 		for (const elem of expr.elems) {
 			if (elem.kind === "KeyValueExpr") {
-				this.checkExpr(elem.key, scope);
+				const keyType = this.checkExpr(elem.key, scope);
 				const idx = this._constIntValue(elem.key, scope);
 				const text = constKeyText(elem.key);
-				if (idx === null && this._isConstExpr(elem.key, scope)) {
+				if (
+					idx === null &&
+					this._isConstExpr(elem.key, scope) &&
+					this._isIntegerKeyType(keyType)
+				) {
 					// A constant key the folder cannot evaluate (`len(arr)`) keeps
 					// the literal/positional index of compositeLitIndices; later
 					// indices are not duplicate-checked.
@@ -3015,9 +3027,11 @@ export const expressionCheckMethods = {
 		for (let i = 0; i < fnType.typeParams.length && i < typeArgs.length; i++) {
 			const tp = fnType.typeParams[i];
 			const constraint = tp.constraint
-				? this.resolveTypeNode(
-						tp.constraint,
-						this._typeArgScope(fnType.typeParams, typeArgs, scope),
+				? this._inGenericDecl(fnType, () =>
+						this.resolveTypeNode(
+							tp.constraint,
+							this._typeArgScope(fnType.typeParams, typeArgs, scope),
+						),
 					)
 				: null;
 			if (constraint)
