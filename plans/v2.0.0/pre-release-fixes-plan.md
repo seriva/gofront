@@ -272,19 +272,19 @@ Root: `genBlock` (`src/backend/js/statements.js:162-183`) calls `_definesShadowe
   - Done when: package-level arrays (including large and nested arrays) whose elements are slices initialize every slot to the empty-slice global and validate/run on `wasm`
 
 ### Phase 3: JS Runtime Conversions, Cross-Package Scalar Pointers & Zero Values (roots `js-slice-to-array-conv`, `cross-pkg-scalar-addr`, `js-named-slice-keyed-lit`, `js-alias-generic-zero`)
-- [ ] Task 3.1: Fix JS `[N]T(s)`, named `A2(s)`, and `(*[N]T)(s)` slice-to-array conversions (R1.1–R1.5)
+- [x] Task 3.1: Fix JS `[N]T(s)`, named `A2(s)`, and `(*[N]T)(s)` slice-to-array conversions (R1.1–R1.5)
   - Files: `src/backend/js/runtime.js` (`HELPER_S2A` / `__s2a`), `src/backend/js/index.js` (register helper), `src/backend/js/expressions.js` (`_genArrayTypeConversion`, `_resolvedConversionTargetNode`, `_genTypeConversion`)
   - Test: `test/unit/language/arrays.test.js`: R1.1 (`[2]S(s)`, `[2][2]int(s)` deep copy), R1.2 (`[2]int([]int{1})`, named `A2([]int{1})` panic message), R1.3 (`[0]int(nilSlice)`) with `assertAllTargetsOutput`; R1.4–R1.5 (`(*[2]int)(s)`, `(*[2]int32)(s)`, `(*[2]int)(s3)` where `len(s3) == 3`, `(*[0]int)(nilSlice) == nil`, `(*[2]int)([]int{1})` panic) on `js`
   - Done when: JS slice-to-array value conversions check length, handle nil, and deep-copy aggregate elements matching Go/WASM, and `(*[N]T)(s)` aliases the slice backing array on `js` with length/nil checks
-- [ ] Task 3.2: Fix cross-package scalar address-of (`&a.X`, dot-imported `&X`, `lib.GlobalNum.Inc()`, `GlobalNum.Inc()`) on JS and reject on WASM/both (R2.1–R2.4)
+- [x] Task 3.2: Fix cross-package scalar address-of (`&a.X`, dot-imported `&X`, `lib.GlobalNum.Inc()`, `GlobalNum.Inc()`) on JS and reject on WASM/both (R2.1–R2.4)
   - Files: `src/typechecker/expressions.js` (`_isScalarInteriorOperand`), `src/backend/js/expressions.js` (`_genUnaryExpr`), `docs/hybrid-wasm.md`
   - Test: `test/unit/compiler/packages.test.js`: R2.1 (`p := &a.X; *p = 7; a.X++` plus `&a.X == &a.X`, `&a.X == &b.X`, collision-renamed `b.X`), R2.2 (`import . "./a"; p := &X; *p = 7; X++`), R2.3 (`lib.GlobalNum.Inc()`), and R2.4 (dot-imported `GlobalNum.Inc()`) pass on `js`, and report the scalar-interior compile error on `both` and `wasm`; `&a.St.V` and `&a.Arr[1]` controls stay green
   - Done when: `&a.X`, dot-imported `&X`, and pointer-receiver method calls on imported scalar package vars mutate live package variables with stable pointer equality on `js`, report the scalar-interior compile error on `both`/`wasm`, and `docs/hybrid-wasm.md` notes imported package scalar variables
-- [ ] Task 3.3: Emit named-slice keyed literals as arrays/TypedArrays in JS (R3.1–R3.2)
+- [x] Task 3.3: Emit named-slice keyed literals as arrays/TypedArrays in JS (R3.1–R3.2)
   - Files: `src/backend/js/expressions.js` (`_genFallbackCompositeLit`)
   - Test: `test/unit/language/slices.test.js`: R3.1 (`type Vec []string; Vec{2: "ok"}`) and R3.2 (`type Bytes []byte; Bytes{2: 65}`, out-of-order `type Ints []int; Ints{3: 9, 1: 4}`) with `assertAllTargetsOutput`
   - Done when: `_genFallbackCompositeLit` uses `_litIndexedShape(expr)` for named slices as well as named arrays and matches Go/WASM on `js` and `both`
-- [ ] Task 3.4: Construct zero values for aliases of instantiated generic structs in JS (R4.1)
+- [x] Task 3.4: Construct zero values for aliases of instantiated generic structs in JS (R4.1)
   - Files: `src/backend/js/expressions.js` (`_zeroForNamedType`)
   - Test: `test/unit/types/generics.test.js`: R4.1 (`type IntPair = Pair[int]`, `type PP = Pair[Pair[int]]`, `var p IntPair`, `var q PP`) plus existing `new(IntPair)` / struct field / `make([]IntPair, 1)` controls with `assertAllTargetsOutput`
   - Done when: `_zeroForNamedType` delegates instantiated generic types (`named.typeArgs?.length > 0`) to `_genericStructNew` and all R4 cases match Go on `js`, `both`, and `wasm`

@@ -1915,6 +1915,8 @@ export const resolveMethods = {
 			case "interface":
 				return this._fieldTypeInterface(base, baseType, field, node);
 			case "namespace":
+				// A variable the package declares boxed is read through `.value`.
+				node._boxedImport = base._boxed?.has(field);
 				return this._resolveDtsAlias(
 					this._fieldTypeNamespace(base, field, node),
 				);

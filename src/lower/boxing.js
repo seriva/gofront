@@ -27,3 +27,53 @@ export function scanAddressTaken(node, boxedVars = new Set()) {
 	forEachChild(node, (child) => scanAddressTaken(child, boxedVars));
 	return boxedVars;
 }
+
+// Whether `recv.method()` on a variable of defined non-struct type `type` takes
+// the variable's address (a pointer-receiver method of a named scalar, slice,
+// map or array type).
+export function ptrRecvMethod(type, method) {
+	if (type?.kind !== "named") return false;
+	const u = type.underlying;
+	if (!u || u.kind === "struct" || u.kind === "interface") return false;
+	const methods = type.methods ?? type._generic?.methods;
+	return Boolean(methods?.get(method)?._ptrRecv);
+}
+
+// The variable `n` takes the address of by calling a pointer-receiver method
+// of its defined non-struct type (`x.M()`), or null.  A variable of another
+// package (`_importedVar`) is addressed through its own binding.
+function ptrRecvTarget(n) {
+	if (n.kind !== "CallExpr" || n.func?.kind !== "SelectorExpr") return null;
+	const recv = n.func.expr;
+	if (recv?.kind !== "Ident" || recv._importedVar) return null;
+	return ptrRecvMethod(recv._type, n.func.field) ? recv.name : null;
+}
+
+// Names of the variables `node` takes the address of, `x.M()` on a pointer
+// receiver method of a defined non-struct type included.
+export function scanAddressedNames(node, into = new Set()) {
+	scanAddressTaken(node, into);
+	const visit = (n) => {
+		if (!n || typeof n !== "object") return;
+		if (Array.isArray(n)) return n.forEach(visit);
+		const name = ptrRecvTarget(n);
+		if (name) into.add(name);
+		forEachChild(n, visit);
+	};
+	visit(node);
+	return into;
+}
+
+// The package-level variables of `decls` whose address is taken anywhere in
+// `scope` (default `decls`): they are declared boxed (`let X = { value: 1 }`),
+// so every reader, importers included, goes through `.value`.
+export function boxedGlobalNames(decls, scope = decls) {
+	const names = new Set();
+	for (const d of decls)
+		if (d.kind === "VarDecl")
+			for (const spec of d.decls) for (const n of spec.names) names.add(n);
+	const boxed = new Set();
+	if (names.size === 0) return boxed;
+	for (const n of scanAddressedNames(scope)) if (names.has(n)) boxed.add(n);
+	return boxed;
+}

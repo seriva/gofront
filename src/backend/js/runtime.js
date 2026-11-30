@@ -734,6 +734,28 @@ export const HELPER_S2A = `var __s2a = __s2a || function(s, n) {
   return s ? s.slice(0, n) : [];
 };`;
 
+// `(*[n]T)(s)`: a pointer to the first `n` elements of slice `s`, sharing its
+// storage with capacity `n` (a nil slice converts to a nil pointer when `n` is
+// 0); panics when `s` is shorter, as Go does.
+export const HELPER_S2AP = `var __s2apc = __s2apc || new WeakMap();
+var __s2ap = __s2ap || function(s, n) {
+  const len = s?.length ?? 0;
+  if (len < n) throw new Error("runtime error: cannot convert slice with length " + len + " to array or pointer to array with length " + n);
+  if (s == null) return null;
+  // One pointer per backing array, offset and length: converting a slice twice
+  // yields pointers that compare equal and key a map alike.
+  const v = s[__sv];
+  const e = v === undefined && !ArrayBuffer.isView(s) ? s[__rcap] : undefined;
+  const root = v !== undefined ? v.b : e !== undefined ? e.b : ArrayBuffer.isView(s) ? s.buffer : s;
+  const off = v !== undefined ? v.o : e !== undefined ? e.o : ArrayBuffer.isView(s) ? s.byteOffset : 0;
+  let byOff = __s2apc.get(root);
+  if (byOff === undefined) __s2apc.set(root, byOff = new Map());
+  const key = off + ":" + n;
+  let p = byOff.get(key);
+  if (p === undefined) byOff.set(key, p = { value: __slice(s, 0, n, n) });
+  return p;
+};`;
+
 // Checked string slice of a `both` package (`s[lo:hi]`, `hi` undefined for
 // `s[lo:]`): Go's bounds text instead of JavaScript's silent clamping.
 export const HELPER_SSLICE = `var __sslice = __sslice || function(s, lo, hi = s.length) {
@@ -1081,6 +1103,11 @@ export const HELPER_CDIV = `var __cdiv = __cdiv || function(a, b) {
   const d = b.re * b.re + b.im * b.im;
   return { re: (a.re * b.re + a.im * b.im) / d, im: (a.im * b.re - a.re * b.im) / d };
 };`;
+
+// The owner shared by every pointer to a package-level variable of another
+// local package (`&a.X`), keyed by the variable's bundle-wide binding name, so
+// two such pointers to one variable compare equal (see `__ptreq`).
+export const HELPER_PKGVARS = `var __pkgvars = __pkgvars || {};`;
 
 export const HELPER_PTREQ = `var __ptreq = __ptreq || function __ptreq(a, b) {
   if (a === b) return true;
