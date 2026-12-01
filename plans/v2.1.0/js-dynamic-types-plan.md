@@ -120,7 +120,7 @@ Root: `__ik` (`runtime.js:1036`) keys an array by `"" + k` (joined elements, no 
 > Scheduled from review follow-ups (2026-12-01).
 
 ### Phase 1: One dynamic type key for boxed values (root `js-dyn-type-key`)
-- [ ] Task 1.1: `dynTypeKey(type, env)` replaces `_dynTypeStr`/`_genericMapTag`; `mentionsTypeParam` recurses into struct (`_structFields ?? fields`), func and interface (F110, F116, F117, F136, S-dyn6, S-dyn7)
+- [x] Task 1.1: `dynTypeKey(type, env)` replaces `_dynTypeStr`/`_genericMapTag`; `mentionsTypeParam` recurses into struct (`_structFields ?? fields`), func and interface (F110, F116, F117, F136, S-dyn6, S-dyn7)
   - Files: `src/backend/js/type-info.js`, `src/lower/gen-types.js`
   - Test: `test/unit/types/dynamic-types.test.js` — F110, F116, F117, F136, S-dyn6, S-dyn7 programs fail first on js/both
   - Done when: those six print Go's output on js/both and wasm is unchanged

@@ -88,7 +88,17 @@ export function mentionsTypeParam(t, seen = new Set()) {
 		case "map":
 			return m(t.key) || m(t.value);
 		case "struct":
-			return (t._structFields ?? []).some((f) => m(f.type));
+			if (t.name) return false;
+			return t._structFields
+				? t._structFields.some((f) => m(f.type))
+				: [...(t.fields?.values() ?? [])].some(m);
+		case "func":
+			return [...(t.params ?? []), ...(t.returns ?? [])].some(m);
+		case "interface":
+			if (t.name) return false;
+			return [...(t.methods?.values() ?? [])].some((f) =>
+				m({ ...f, kind: "func" }),
+			);
 		default:
 			return false;
 	}

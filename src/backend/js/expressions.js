@@ -158,11 +158,23 @@ export function mentionsTypeParam(t, depth = 0) {
 				mentionsTypeParam(t.value, depth + 1)
 			);
 		case "func":
-			return [...t.params, ...t.returns].some((x) =>
+			return [...(t.params ?? []), ...(t.returns ?? [])].some((x) =>
 				mentionsTypeParam(x, depth + 1),
 			);
 		case "named":
 			return (t.typeArgs ?? []).some((x) => mentionsTypeParam(x, depth + 1));
+		case "struct":
+			if (t.name) return false;
+			return t._structFields
+				? t._structFields.some((f) => mentionsTypeParam(f.type, depth + 1))
+				: [...(t.fields?.values() ?? [])].some((x) =>
+						mentionsTypeParam(x, depth + 1),
+					);
+		case "interface":
+			if (t.name) return false;
+			return [...(t.methods?.values() ?? [])].some((f) =>
+				mentionsTypeParam({ ...f, kind: "func" }, depth + 1),
+			);
 		default:
 			return false;
 	}
@@ -172,10 +184,10 @@ export function mentionsTypeParam(t, depth = 0) {
 // arguments' printed form, kept after the zero-value factories in the
 // instance's `__tz` array.  Null when an argument is a type parameter (the
 // instantiation is not known inside erased generic code).
-export function instanceId(typeArgs) {
+export function instanceId(typeArgs, nameOf = typeStr) {
 	if (!typeArgs?.length || typeArgs.some((t) => mentionsTypeParam(t)))
 		return null;
-	return typeArgs.map(typeStr).join(",");
+	return typeArgs.map(nameOf).join(",");
 }
 
 // Array literals longer than this that leave most slots zero are emitted as
@@ -734,7 +746,7 @@ export const expressionGenMethods = {
 		const taggedFn = this._genIfaceTaggedFuncExpr(expr);
 		if (taggedFn) return taggedFn;
 		if (isGenericComposite(expr._ifaceSrc) && !expr._gmapTagging) {
-			const tag = this._genericMapTag(expr._ifaceSrc);
+			const tag = this._dynTypeKeyExpr(expr._ifaceSrc);
 			if (tag) {
 				expr._gmapTagging = true;
 				try {
@@ -1225,7 +1237,7 @@ export const expressionGenMethods = {
 			Boolean(this._ityTag(expr)) ||
 			(isGenericComposite(expr._ifaceSrc) &&
 				!expr._gmapTagging &&
-				Boolean(this._genericMapTag(expr._ifaceSrc)));
+				Boolean(this._dynTypeKeyExpr(expr._ifaceSrc)));
 		const js = this.genExpr(expr);
 		if (expr._ifaceBox || tagged) return js;
 		if (
@@ -1707,7 +1719,7 @@ export const expressionGenMethods = {
 				type.typeArgs.some((t) => mentionsTypeParam(t)),
 		);
 		if (withId) {
-			const id = instanceId(type.typeArgs);
+			const id = instanceId(type.typeArgs, (t) => this._dynTypeName(t));
 			if (id !== null) tz.push(JSON.stringify(id));
 			else {
 				const runtimeId = this._runtimeInstanceId(type.typeArgs);
@@ -3614,7 +3626,7 @@ export const expressionGenMethods = {
 			this._genericTypeNeedsTypeInfo(generic) ||
 				typeArgs?.some((t) => mentionsTypeParam(t)),
 		);
-		const id = instanceId(typeArgs);
+		const id = instanceId(typeArgs, (t) => this._dynTypeName(t));
 		if (id !== null) tz.push(JSON.stringify(id));
 		else {
 			const runtimeId = this._runtimeInstanceId(typeArgs);
@@ -3804,16 +3816,20 @@ export const expressionGenMethods = {
 			: null;
 		if (!isStruct && !namedInfo) return null;
 		const generic = this.checker?.types.get(base.name)?._generic;
-		const id = instanceId(base._typeArgs);
+		const id = instanceId(base._typeArgs, (t) => this._dynTypeName(t));
 		let check = isStruct
 			? isPtr
 				? `${val} instanceof ${jsClassName(cls)} && ${val}.__v !== true`
 				: `${val} instanceof ${jsClassName(cls)} && ${val}.__p !== true`
 			: `${val} instanceof ${isPtr ? `${namedInfo.cls}$Ptr` : namedInfo.cls}`;
-		if (id !== null && generic) {
+		const want =
+			id !== null
+				? JSON.stringify(id)
+				: this._runtimeInstanceId(base._typeArgs);
+		if (want && generic) {
 			this.useHelper("generics");
 			const at = generic.typeParams.length;
-			check += ` && (${val}[__tz]?.[${at}] ?? ${JSON.stringify(id)}) === ${JSON.stringify(id)}`;
+			check += ` && (${val}[__tz]?.[${at}] ?? ${want}) === ${want}`;
 		}
 		return `(${check})`;
 	},
@@ -4132,7 +4148,7 @@ export const expressionGenMethods = {
 				this._underlyingOf(t.base)?.kind === "struct" ? `__ifp(${js})` : js;
 			return `__ity(${inner}, ${JSON.stringify(tag)}, true)`;
 		}
-		const dyn = mentionsTypeParam(t) ? this._genericMapTag(t) : null;
+		const dyn = mentionsTypeParam(t) ? this._dynTypeKeyExpr(t) : null;
 		if (!dyn) return js;
 		this.useHelper("ifaceBox");
 		return `__ity(${js}, ${dyn}, true)`;
@@ -4155,7 +4171,7 @@ export const expressionGenMethods = {
 		if (!src) return false;
 		if (this._ityTag(e) || src.kind === "typeParam") return true;
 		if (src.kind === "pointer" && src.base?.kind === "typeParam") return true;
-		return isGenericComposite(src) && Boolean(this._genericMapTag(src));
+		return isGenericComposite(src) && Boolean(this._dynTypeKeyExpr(src));
 	},
 
 	// A concrete operand compared with an interface is converted to an interface first.

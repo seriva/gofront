@@ -1656,3 +1656,150 @@ func main() {
 	);
 	assertEqual(errors.length, 0);
 });
+
+section("Dynamic type keys");
+
+test("generic defined slice type arguments are part of its dynamic type (F110)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type GS[T any] []T
+
+func main() {
+	var gs GS[int]
+	var ags any = gs
+	_, ok := ags.(GS[string])
+	_, ok2 := ags.(GS[int])
+	fmt.Println(ok, ok2)
+}
+`,
+		"false true\n",
+	);
+});
+
+test("anonymous struct type arguments are substituted in generic assertions (F116)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type GF[T any] func(T)
+
+func makeS[T any]() any {
+	var g GF[struct{ a T }]
+	return g
+}
+
+func checkS[T any](v any) bool {
+	_, ok := v.(GF[struct{ a T }])
+	return ok
+}
+
+func main() {
+	v := makeS[int]()
+	_, okC := v.(GF[struct{ a int }])
+	_, okW := v.(GF[struct{ a string }])
+	fmt.Println(okC, okW, checkS[int](v), checkS[string](v))
+}
+`,
+		"true false true false\n",
+	);
+});
+
+test("anonymous interface type arguments tell generic func instances apart (F117)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type GF[T any] func(T)
+
+func boxGF[T any](f GF[T]) any { return f }
+func assertGFT[T any](v any) bool {
+	_, ok := v.(GF[T])
+	return ok
+}
+
+func main() {
+	var g1 GF[interface{ Foo() int }]
+	b1 := boxGF(g1)
+	_, ok1 := b1.(GF[interface{ Foo() int }])
+	_, ok2 := b1.(GF[interface{ Bar() string }])
+	fmt.Println(ok1, assertGFT[interface{ Foo() int }](b1), ok2, assertGFT[interface{ Bar() string }](b1))
+}
+`,
+		"true true false false\n",
+	);
+});
+
+test("a pointer to a generic slice asserts with its substituted element type (F136)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Box struct{ N int }
+
+func boxAny[T any](x T) any {
+	var ps *[]T
+	return any(ps)
+}
+
+func assertSlicePtr[T any](a any) bool {
+	_, ok := a.(*[]T)
+	return ok
+}
+
+func main() {
+	fmt.Println(assertSlicePtr[Box](boxAny(Box{1})), assertSlicePtr[int](boxAny(Box{1})))
+}
+`,
+		"true false\n",
+	);
+});
+
+test("unnamed interface element types with different method sets are different types (S-dyn6)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type G[T any] []T
+
+func main() {
+	var x any = []interface{ Foo() }{}
+	_, ok1 := x.([]interface{ Bar() })
+	_, ok2 := x.([]interface{ Foo() })
+	var y any = G[interface{ Foo() }]{}
+	_, ok3 := y.(G[interface{ Bar() }])
+	_, ok4 := y.(G[interface{ Foo() }])
+	fmt.Println(ok1, ok2, ok3, ok4)
+}
+`,
+		"false true false true\n",
+	);
+});
+
+test("a func type argument mentioning a type parameter is substituted (S-dyn7)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type G[T any] struct{ F func(T) }
+
+func check[T any](x any) bool {
+	_, ok := x.(G[func(T)])
+	return ok
+}
+
+func main() {
+	var x any = G[func(int)]{}
+	fmt.Println(check[int](x), check[string](x))
+}
+`,
+		"true false\n",
+	);
+});
