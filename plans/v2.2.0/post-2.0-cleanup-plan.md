@@ -1,6 +1,6 @@
 # Post-2.0.0 Cleanup & Shrinking — Idea Seed
 
-**Version:** v2.1.0  
+**Version:** v2.2.0  
 **Status:** Idea (not yet audited; expand with `/bs-plan` after v2.0.0 ships)  
 **Baseline snapshot (2026-11-19, `feat/checker-go-rules`):** `src/` = 66,929 lines (`src/backend/wasm/` = 25,693, `src/typechecker/` = 12,712, `src/backend/js/` = 10,869), `test/unit/*.js` = 96,853 lines, `test/fuzz/` = 2,181 lines code + 5,826 lines `check-baseline.txt`, conformance fixtures = 286 files (3,832 lines).
 

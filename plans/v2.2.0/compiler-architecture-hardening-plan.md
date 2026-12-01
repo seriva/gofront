@@ -1,6 +1,6 @@
 # Compiler Architecture Hardening — Idea Seed
 
-**Version:** v2.1.0  
+**Version:** v2.2.0  
 **Status:** Idea (not yet audited; expand with `/bs-plan` after v2.0.0 ships)  
 **Baseline snapshot (2026-11-22, `4dcb36c2`):** `src/` = 71,391 lines (`src/backend/wasm/` = 26,784, `src/typechecker/` = 15,271, `src/backend/js/` = 11,055), 153 distinct `._*` properties written onto AST/Type/Symbol objects, 40 functions ≥ 120 lines (top 4 in `backend/wasm/`: 876L / 703L / 576L / 534L), Sentrux quality `6019` (coupling `0.03`, 0 cycles, 0 god files), 7 Biome unused warnings, `check-baseline.txt` = 62 entries (51 non-excluded across 4 roots), `plans/follow-ups.md` = 87 open items (~7 WASM ICEs).
 
