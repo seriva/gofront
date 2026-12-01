@@ -1005,7 +1005,8 @@ export const expressionGenMethods = {
 		const tz = this._namedTypeArgFactories(t.base, true);
 		if (tz.length === 0) return `__ifn(${js}, ${cls})`;
 		this.useHelper("generics");
-		return `__ifn(${js}, ${cls}, [${tz.join(", ")}])`;
+		this.useHelper("ifnz");
+		return `__ifnz(${js}, ${cls}, [${tz.join(", ")}])`;
 	},
 
 	_isNamedBoxKind(expr) {
@@ -3731,13 +3732,17 @@ export const expressionGenMethods = {
 				return `{ ${fields} }`;
 			}
 			case "GenericTypeName":
-			case "InstantiationExpr":
-				return (
-					this._genericStructNew(
-						this.getTypeName(typeNode),
-						typeNode._typeArgs,
-					) ?? "null"
+			case "InstantiationExpr": {
+				const inst = this._genericStructNew(
+					this.getTypeName(typeNode),
+					typeNode._typeArgs,
 				);
+				if (inst) return inst;
+				// A generic alias zeroes as the type it stands for.
+				return typeNode._assertType
+					? this.zeroValueForType(typeNode._assertType)
+					: "null";
+			}
 			default:
 				return "null";
 		}
@@ -3825,6 +3830,8 @@ export const expressionGenMethods = {
 		const isPtr = typeNode.kind === "PointerType";
 		const base = isPtr ? typeNode.base : typeNode;
 		if (base?.kind !== "GenericTypeName" || !base._typeArgs) return null;
+		// A generic alias is the type it stands for, not a class of its own.
+		if (this.checker?.types.get(base.name)?._generic?.isAlias) return null;
 		const cls = this._dequalify(base.name);
 		const isStruct = this.structNames.has(cls);
 		const namedInfo = !isStruct

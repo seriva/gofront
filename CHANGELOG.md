@@ -7,6 +7,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+- **Exact Go types in an `any` on JavaScript**: type assertions, type switches and `==` on a value held in an `any` now tell `complex64` from `complex128`, a defined pointer type from a plain pointer, and generic types with different type arguments (including anonymous struct and interface arguments) apart, as Go does.
+
 ## [2.0.0] - 2026-11-30
 
 GoFront 2.0 checks programs by the Go specification, so code that 1.x accepted but Go rejects is now a compile error, and browser globals are typed. Every change that can break a 1.x project is listed first under **Changed**, each with what to do; the error messages name the line to fix.

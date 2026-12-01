@@ -475,9 +475,8 @@ var __ifp = __ifp || function(x, ptrFields, seen) {
   }
   return x;
 };
-var __mknil = __mknil || function(C, tz) {
+var __mknil = __mknil || function(C) {
   const s = Object.create(C.prototype);
-  if (tz !== undefined) Object.defineProperty(s, Symbol.for("gofront.typeArgs"), { value: tz });
   Object.defineProperty(s, "__nilp", { value: true });
   Object.defineProperty(s, "__p", { value: true });
   const vm = C.__vm || [];
@@ -488,19 +487,11 @@ var __mknil = __mknil || function(C, tz) {
       ? function() { throw new Error("runtime error: invalid memory address or nil pointer dereference"); }
       : function(...a) { return f.apply(null, a); } });
   }
-  if (tz === undefined) Object.defineProperty(C, "__nil", { value: s });
+  Object.defineProperty(C, "__nil", { value: s });
   return s;
 };
-var __ifn = __ifn || function(x, C, tz) {
-  if (x !== null) return x;
-  // A nil pointer to a generic struct is one per instantiation (its id is the
-  // last type-argument entry; one the code cannot name shares the plain nil).
-  const id = tz?.[tz.length - 1];
-  if (typeof id !== "string") return Object.hasOwn(C, "__nil") ? C.__nil : __mknil(C);
-  if (!Object.hasOwn(C, "__nilById")) Object.defineProperty(C, "__nilById", { value: new Map() });
-  let s = C.__nilById.get(id);
-  if (s === undefined) C.__nilById.set(id, s = __mknil(C, tz));
-  return s;
+var __ifn = __ifn || function(x, C) {
+  return x === null ? (Object.hasOwn(C, "__nil") ? C.__nil : __mknil(C)) : x;
 };
 var __pbs = __pbs || function(p, f) {
   var isNamedStruct = false;
@@ -627,7 +618,7 @@ var __isty = __isty || function(v, t, k, c, n) {
   try { return __isty1(v, t, k, c, n); } catch { return false; }
 };
 var __isty1 = __isty1 || function(v, t, k, c, n) {
-  if (k === "complex") return typeof v === "object" && typeof v.re === "number" && typeof v.im === "number" && (v.__t ?? "") === t;
+  if (k === "complex") return typeof v.re === "number" && typeof v.im === "number" && (v.__t ?? "") === t;
   if (k === "namedfunc") return (typeof v === "function" || v.__nilf === true) && v.__t === t;
   if (k === "func") return (typeof v === "function" || v.__nilf === true) && (v.__t === undefined || t === "" || v.__t === t);
   if (v.__t !== undefined && t !== "") return v.__t === t;
@@ -702,6 +693,33 @@ var __tafail = __tafail || function(src, v, target, methods) {
   return new Error("interface conversion: " + src + " is " + __dtn(v) + ", not " + target);
 };`;
 export const HELPER_IFACE_BOX = ifaceBox(false);
+// A pointer to a generic struct boxed into an interface: a nil one is the typed
+// nil of its instantiation, the last entry of \`tz\`.
+export const HELPER_IFNZ = `var __ifnz = __ifnz || function(x, C, tz) {
+  if (x !== null) return x;
+  const id = tz?.[tz.length - 1];
+  if (typeof id !== "string") return __ifn(x, C);
+  if (!Object.hasOwn(C, "__nilById")) Object.defineProperty(C, "__nilById", { value: new Map() });
+  let s = C.__nilById.get(id);
+  if (s === undefined) C.__nilById.set(id, s = Object.create(__ifn(x, C), { [Symbol.for("gofront.typeArgs")]: { value: tz } }));
+  return s;
+};`;
+
+// \`x.(*T)\` for a type parameter T.
+export const HELPER_ISPTR = `var __isptr = __isptr || function(v, f, t) {
+  if (v === null || v === undefined) return false;
+  // A struct is its own pointer: the instantiated type's zero value says
+  // whether it is one, and a value box is not a pointer.
+  var z = typeof f === "function" ? f() : undefined;
+  if (z !== null && typeof z === "object" && !Array.isArray(z) && !ArrayBuffer.isView(z) && Object.getPrototypeOf(Object.getPrototypeOf(z)) !== null)
+    return typeof v === "object" && v instanceof z.constructor && v.__v !== true;
+  // A pointer to a defined type that has a box class is an instance of its pointer class.
+  var pz = typeof f?.pb === "function" ? f.pb({ value: z }) : null;
+  if (pz !== null && typeof pz === "object" && pz.constructor !== Object && !Array.isArray(pz))
+    return typeof v === "object" && v instanceof pz.constructor;
+  return __isty(v, t, "ptr", null, 0);
+}`;
+
 export const HELPER_IFACE_BOX_HOST = `var __gfHostT = globalThis.__gfHostT ??= new WeakMap();
 ${ifaceBox(true)}`;
 

@@ -699,7 +699,7 @@ export const typeInfoGenMethods = {
 		if (ms.length === 0) return '"interface {}"';
 		const sigs = ms.map(([n, m]) => {
 			const f = this._genericFuncTag(m, part);
-			return f && `${JSON.stringify(n)} + ${f}.slice(4)`;
+			return f && `${JSON.stringify(n)} + (${f}).slice(4)`;
 		});
 		if (sigs.some((f) => !f)) return null;
 		return `"interface { " + ${sigs.join(' + "; " + ')} + " }"`;
@@ -764,11 +764,21 @@ export const typeInfoGenMethods = {
 				: null;
 			return args("slice", ctor ?? "null");
 		}
-		if (u?.kind === "pointer") return this._dynPtrCheck(u, args);
+		if (u?.kind === "pointer") return this._dynPtrCheck(u, args, val, tag);
 		return null;
 	},
 
-	_dynPtrCheck(u, args) {
+	_dynPtrCheck(u, args, val, tag) {
+		// `*T` for a type parameter: a struct is its own pointer, any other
+		// type is tagged by the instantiated type's key.
+		const f =
+			u.base?.kind === "typeParam"
+				? this._typeParamZeroFactory(u.base.name)
+				: null;
+		if (f) {
+			this.useHelper("isptr");
+			return `__isptr(${val}, ${f}, ${tag})`;
+		}
 		if (u.base?.kind === "struct" && !u.base.name) return args("struct");
 		if (this._underlyingOf(u.base)?.kind === "struct") return null;
 		if (this._boxesInInterface(u)) return null;
@@ -808,6 +818,9 @@ export const typeInfoGenMethods = {
 			case "pointer":
 				return this._pointerTypeCheck(t.base, val);
 			case "func":
+			case "array":
+			case "slice":
+			case "map":
 				return this._dynTypeCheck({ _assertType: t }, val);
 			case "interface":
 				return this._ifaceMethodCheck(
@@ -852,6 +865,12 @@ export const typeInfoGenMethods = {
 			this.useHelper("ifaceBox");
 			return `__isty(${val}, ${JSON.stringify(this._dynTypeName({ kind: "pointer", base }))}, "struct", null, 0)`;
 		}
+		// A pointer to a basic, slice, array or map type: told by its tag.
+		if (base && base.kind !== "named" && base.kind !== "typeParam")
+			return this._dynTypeCheck(
+				{ _assertType: { kind: "pointer", base } },
+				val,
+			);
 		if (base?.kind !== "named") return null;
 		const node = base.typeArgs?.length
 			? { kind: "GenericTypeName", name: base.name, _typeArgs: base.typeArgs }

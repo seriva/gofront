@@ -128,7 +128,7 @@ Root: `__ik` (`runtime.js:1036`) keys an array by `"" + k` (joined elements, no 
   - Files: `src/backend/js/type-info.js`, `src/backend/js/expressions.js`, `src/backend/js/runtime.js` (`__ifeq1` complex branch only)
   - Test: same file — F48, F133, F134, F135 (`%T`, assertions, type switches), F48/F134/F135 through `==`; C-eq controls written first as passing guards
   - Done when: those match Go on js/both; C-eq stays `true true true`; S-dyn controls unchanged (F133 `==` lands in Task 2.1)
-- [ ] Task 1.3: Assertions, type switches and `__ity` compare runtime keys; comma-ok zero of generic aliases resolves the aliased type (F106, F108, F131, F132)
+- [x] Task 1.3: Assertions, type switches and `__ity` compare runtime keys; comma-ok zero of generic aliases resolves the aliased type (F106, F108, F131, F132)
   - Files: `src/backend/js/expressions.js` (`_typeCheckExpr`, `zeroValueForTypeNode`), `src/backend/js/runtime.js` (`__ity`)
   - Test: same file — F106, F108, F131, F132
   - Done when: all four match Go on js/both

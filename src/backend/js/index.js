@@ -70,7 +70,9 @@ import {
 	HELPER_IFACE_BOX,
 	HELPER_IFACE_BOX_HOST,
 	HELPER_IFEQ,
+	HELPER_IFNZ,
 	HELPER_INJECT_STYLES,
+	HELPER_ISPTR,
 	HELPER_JSONRT,
 	HELPER_LEN,
 	HELPER_MKLEN,
@@ -133,6 +135,8 @@ const HELPER_MAP = [
 	["ifaceBox", HELPER_IFACE_BOX],
 	// Replaces `ifaceBox` in a program that boxes `.d.ts` objects.
 	["hostBox", HELPER_IFACE_BOX_HOST],
+	["ifnz", HELPER_IFNZ],
+	["isptr", HELPER_ISPTR],
 	["equal", HELPER_EQUAL],
 	["geq", HELPER_GEQ],
 	["pkgvars", HELPER_PKGVARS],

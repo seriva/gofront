@@ -2005,3 +2005,390 @@ func main() {
 		"false false true true\nIntPtr IntPtr *int *int\nfalse true true false\nmain.IntPtr main.IntPtr\nfalse false\n",
 	);
 });
+
+test("a generic array assertion checks the dynamic type (F106)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func setAssert[V any](p *V, x any) bool {
+	var ok bool
+	*p, ok = x.(V)
+	return ok
+}
+
+func main() {
+	var a [2]int
+	fmt.Println(setAssert(&a, "nope"), setAssert(&a, 123), setAssert(&a, [3]int{1, 2, 3}))
+	fmt.Println(setAssert(&a, [2]int{4, 5}), a)
+	var b [2]string
+	fmt.Println(setAssert(&b, [2]int{4, 5}), setAssert(&b, [2]string{"x", "y"}), b)
+}
+`,
+		"false false false\ntrue [4 5]\nfalse true [x y]\n",
+	);
+});
+
+test("a type switch tells complex128, complex64 and an re/im struct apart (F108)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func kind(a any) string {
+	switch a.(type) {
+	case complex128:
+		return "c128"
+	case complex64:
+		return "c64"
+	case struct{ re, im float64 }:
+		return "reim"
+	default:
+		return "other"
+	}
+}
+
+func main() {
+	var c128 complex128
+	var c64 complex64
+	var ri struct{ re, im float64 }
+	fmt.Println(kind(c128), kind(c64), kind(ri), kind(struct{ x, y float64 }{}))
+	_, ok := any(ri).(complex128)
+	_, ok2 := any(c128).(struct{ re, im float64 })
+	fmt.Println(ok, ok2)
+}
+`,
+		"c128 c64 reim other\nfalse false\n",
+	);
+});
+
+test("a generic alias of an anonymous struct asserts and zeroes as that struct (F131)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type GAlias[T any] = struct{ X T }
+
+func main() {
+	orig := any(GAlias[int]{X: 10})
+	v, ok := orig.(GAlias[int])
+	w, ok2 := orig.(GAlias[string])
+	fmt.Println(v, ok, w, ok2)
+}
+`,
+		"{10} true {} false\n",
+	);
+});
+
+test("an assertion to a pointer to a type parameter checks the instantiated pointer (F132)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Box struct{ N int }
+
+func assertPtrT[T any](x any) bool {
+	_, ok := x.(*T)
+	return ok
+}
+
+func main() {
+	fmt.Println(assertPtrT[Box](any(&Box{1})), assertPtrT[Box](any(Box{1})), assertPtrT[int](any(new(int))), assertPtrT[int](any(new(string))), assertPtrT[Box](any(new(int))))
+}
+`,
+		"true false true false false\n",
+	);
+});
+
+test("generic assertions to slice, map, array, func, struct and pointer types check the dynamic type", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func as[V any](x any) bool {
+	_, ok := x.(V)
+	return ok
+}
+
+type PS = *[]int
+type PA = *[2]int
+type Vec [2]int
+type S []int
+type M map[string]int
+
+func main() {
+	fmt.Println(as[[]int]([]int{1}), as[[]int]("s"), as[[]int]([]string{"a"}), as[[]int](5), as[[]int](nil))
+	fmt.Println(as[map[string]int](map[string]int{}), as[map[string]int](map[string]string{}), as[map[string]int](3), as[map[string]int]([]int{}))
+	fmt.Println(as[[2]int]([2]int{1, 2}), as[[2]int]([3]int{}), as[[2]int]([2]string{}), as[[2]int]("s"))
+	fmt.Println(as[Vec](Vec{}), as[Vec]([2]int{}), as[S](S{}), as[S]([]int{}), as[M](M{}), as[M](map[string]int{}))
+	fmt.Println(as[func()](func() {}), as[func()](3), as[func(int)](func() {}))
+	fmt.Println(as[struct{ X int }](struct{ X int }{}), as[struct{ X int }](struct{ Y int }{}), as[struct{ X int }](3))
+	ps := &[]int{}
+	pa := &[2]int{}
+	pb := &[3]int{}
+	fmt.Println(as[*int](new(int)), as[*string](new(int)), as[PS](ps), as[PS](new(int)), as[PA](pa), as[PA](pb))
+}
+`,
+		"true false false false false\ntrue false false false\ntrue false false false\ntrue false true false true false\ntrue false false\ntrue false false\ntrue false true false true false\n",
+	);
+});
+
+test("generic defined basic types and defined pointers keep working in fmt, JSON, sorting, generics and methods once boxed", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"sort"
+	"strings"
+)
+
+type IntM[T any] int
+type StrM[T any] string
+type IntPtr *int
+type Cnt[T any] int
+
+func (c Cnt[T]) Double() Cnt[T] { return c * 2 }
+
+type Num interface{ ~int | ~string }
+
+func show[T Num](v T) any { return v }
+
+func gen[T any](v T) any { return v }
+
+func main() {
+	var a any = IntM[int](7)
+	var s any = StrM[int]("hi")
+	fmt.Println(a, s)
+	fmt.Printf("%v %d %T|%v %s %q\\n", a, a, a, s, s, s)
+	fmt.Println(fmt.Sprint(a), fmt.Sprintf("%5d|%-5v|", a, a))
+	bs, err := json.Marshal([]any{a, s})
+	fmt.Println(string(bs), err)
+	var xs []any = []any{IntM[int](3), IntM[int](1)}
+	sort.Slice(xs, func(i, j int) bool { return int(xs[i].(IntM[int])) < int(xs[j].(IntM[int])) })
+	fmt.Println(xs)
+	fmt.Println(show(IntM[int](5)), show(StrM[int]("x")), gen(IntM[int](5)))
+	switch v := gen(IntM[int](5)).(type) {
+	case IntM[int]:
+		fmt.Println("IntM[int]", v+1)
+	}
+	var c any = Cnt[int](4)
+	fmt.Println(c.(Cnt[int]).Double(), c)
+	n := 3
+	var np IntPtr = &n
+	var x any = np
+	fmt.Println(x.(IntPtr) == np, *x.(IntPtr))
+	p2 := x.(IntPtr)
+	*p2 = 9
+	fmt.Println(n, strings.Contains(fmt.Sprintf("%T", x), "IntPtr"))
+	var arr []any = []any{np, &n}
+	fmt.Println(len(arr))
+}
+`,
+		'7 hi\n7 7 main.IntM[int]|hi hi "hi"\n7     7|7    |\n[7,"hi"] <nil>\n[1 3]\n5 x 5\nIntM[int] 6\n8 4\ntrue 3\n9 true\n2\n',
+	);
+});
+
+test("boxed complex64 values flow through fields, switches, generics and variadics", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type W struct{ V any }
+
+func id[T any](v T) T { return v }
+
+func tp[T any](v T) any { return v }
+
+func main() {
+	var c complex64 = 1 + 2i
+	w := W{c}
+	fmt.Printf("%v %T %.1f\\n", w, w.V, w.V)
+	switch w.V {
+	case complex64(1 + 2i):
+		fmt.Println("case c64")
+	case complex128(1 + 2i):
+		fmt.Println("case c128")
+	}
+	fmt.Println(tp(c) == any(c), tp(complex128(c)) == any(c), tp(c) == tp(complex128(c)))
+	var g any = id(c)
+	_, ok := g.(complex64)
+	fmt.Println(ok)
+	got := any(c)
+	_, ok = got.(complex64)
+	fmt.Println(ok, got == any(c))
+	fn := func(vs ...any) int { return len(vs) }
+	fmt.Println(fn(c, c), fn([]any{c}...))
+	arr := [2]any{c, complex128(c)}
+	fmt.Println(arr[0] == arr[1], arr[0] == any(c), arr == [2]any{c, complex128(c)})
+	var e any = c
+	e2 := e
+	fmt.Println(e2 == e, e2.(complex64) == c)
+}
+`,
+		"{(1+2i)} complex64 (1.0+2.0i)\ncase c64\ntrue false false\ntrue\ntrue true\n2 1\nfalse true true\ntrue true\n",
+	);
+});
+
+test("nil pointers to generic structs keep their methods, errors.As targets and equality", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"errors"
+	"fmt"
+)
+
+type Wrap[T any] struct{ V T }
+
+func (w *Wrap[T]) Name() string {
+	if w == nil {
+		return "nil wrap"
+	}
+	return "wrap"
+}
+
+type Namer interface{ Name() string }
+
+type MyErr[T any] struct{ V T }
+
+func (e *MyErr[T]) Error() string {
+	if e == nil {
+		return "nil err"
+	}
+	return "err"
+}
+
+func find[T any]() error {
+	var e *MyErr[T]
+	return e
+}
+
+func nilOf[T any]() any { return (*Wrap[T])(nil) }
+
+func main() {
+	var n Namer = (*Wrap[int])(nil)
+	var m Namer = (*Wrap[string])(nil)
+	fmt.Println(n.Name(), m.Name(), n == m, n == Namer((*Wrap[int])(nil)), n != nil)
+	err := find[int]()
+	fmt.Println(err == nil, err.Error())
+	var target *MyErr[int]
+	fmt.Println(errors.As(err, &target), target == nil)
+	var t2 *MyErr[string]
+	fmt.Println(errors.As(err, &t2))
+	a, b := nilOf[int](), nilOf[string]()
+	fmt.Println(a == b, a == nilOf[int](), a == (any)((*Wrap[int])(nil)))
+	_, ok := a.(*Wrap[int])
+	_, ok2 := a.(*Wrap[string])
+	_, ok3 := b.(*Wrap[string])
+	fmt.Println(ok, ok2, ok3)
+	fmt.Printf("%v %T %v\\n", a, a, n)
+	var np *Wrap[int]
+	fmt.Println(np == nil, any(np) == nil, any(np) == any((*Wrap[int])(nil)))
+	var live Namer = &Wrap[int]{1}
+	_, isW := live.(*Wrap[int])
+	fmt.Println(live.Name(), isW)
+}
+`,
+		"nil wrap nil wrap false true true\nfalse nil err\ntrue true\nfalse\nfalse true true\ntrue false true\n<nil> *main.Wrap[int] <nil>\ntrue false true\nwrap true\n",
+	);
+});
+
+test("generic struct instances are told apart by composite type arguments that mention type parameters", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type G[T any] struct{ V T }
+type H[K comparable, V any] struct{ M map[K]V }
+
+func is[T any](x any) []bool {
+	_, a := x.(G[[]T])
+	_, b := x.(G[map[string]T])
+	_, c := x.(G[*T])
+	_, d := x.(G[struct{ a T }])
+	_, e := x.(G[func(T) T])
+	_, f := x.(G[[2]T])
+	_, g := x.(*G[[]T])
+	_, h := x.(G[T])
+	_, i := x.(G[interface{ M() T }])
+	return []bool{a, b, c, d, e, f, g, h, i}
+}
+
+type Mi[T any] interface{ M() T }
+
+func main() {
+	xs := []any{
+		G[[]int]{}, G[map[string]int]{}, G[*int]{}, G[struct{ a int }]{},
+		G[func(int) int]{}, G[[2]int]{}, &G[[]int]{}, G[int]{}, G[interface{ M() int }]{},
+		G[[]string]{}, G[map[string]string]{}, G[struct{ a string }]{},
+	}
+	for _, x := range xs {
+		fmt.Println(is[int](x), is[string](x))
+	}
+	var h any = H[string, []int]{}
+	_, ok := h.(H[string, []int])
+	_, ok2 := h.(H[string, []string])
+	fmt.Println(ok, ok2)
+}
+`,
+		"[true false false false false false false false false] [false false false false false false false false false]\n[false true false false false false false false false] [false false false false false false false false false]\n[false false true false false false false false false] [false false false false false false false false false]\n[false false false true false false false false false] [false false false false false false false false false]\n[false false false false true false false false false] [false false false false false false false false false]\n[false false false false false true false false false] [false false false false false false false false false]\n[false false false false false false true false false] [false false false false false false false false false]\n[false false false false false false false true false] [false false false false false false false false false]\n[false false false false false false false false true] [false false false false false false false false false]\n[false false false false false false false false false] [true false false false false false false false false]\n[false false false false false false false false false] [false true false false false false false false false]\n[false false false false false false false false false] [false false false true false false false false false]\ntrue false\n",
+	);
+});
+
+test("type switches on composite types of a type parameter match the instantiated type", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type N struct{ A int }
+type Str string
+
+func kind[T any](x any) string {
+	switch x.(type) {
+	case []T:
+		return "[]T"
+	case map[string]T:
+		return "map[string]T"
+	case *T:
+		return "*T"
+	case [2]T:
+		return "[2]T"
+	case func(T) T:
+		return "func(T)T"
+	case struct{ a T }:
+		return "struct{a T}"
+	}
+	return "other"
+}
+
+func main() {
+	n := N{1}
+	var by byte = 1
+	var r rune = 1
+	var e error
+	var a any
+	xs := []any{
+		[]byte{1}, []rune{1}, []any{1}, []error{e}, []N{n}, []Str{"x"}, []int{1}, [][]int{{1}},
+		map[string]byte{}, map[string]any{}, map[string]N{}, map[string]*N{},
+		&by, &r, &a, &e, &n, new(Str), new([]int),
+		[2]byte{}, [2]any{}, [2]N{}, [2]*int{},
+		func(byte) byte { return 0 }, func(any) any { return nil }, func(N) N { return n },
+		struct{ a byte }{}, struct{ a any }{}, struct{ a N }{}, struct{ a []int }{},
+	}
+	for i, x := range xs {
+		fmt.Println(i, kind[byte](x), kind[rune](x), kind[any](x), kind[error](x), kind[N](x), kind[Str](x), kind[int](x), kind[[]int](x), kind[*N](x), kind[*int](x))
+	}
+}
+`,
+		"0 []T other other other other other other other other other\n1 other []T other other other other other other other other\n2 other other []T other other other other other other other\n3 other other other []T other other other other other other\n4 other other other other []T other other other other other\n5 other other other other other []T other other other other\n6 other other other other other other []T other other other\n7 other other other other other other other []T other other\n8 map[string]T other other other other other other other other other\n9 other other map[string]T other other other other other other other\n10 other other other other map[string]T other other other other other\n11 other other other other other other other other map[string]T other\n12 *T other other other other other other other other other\n13 other *T other other other other other other other other\n14 other other *T other other other other other other other\n15 other other other *T other other other other other other\n16 other other other other *T other other other other other\n17 other other other other other *T other other other other\n18 other other other other other other other *T other other\n19 [2]T other other other other other other other other other\n20 other other [2]T other other other other other other other\n21 other other other other [2]T other other other other other\n22 other other other other other other other other other [2]T\n23 func(T)T other other other other other other other other other\n24 other other func(T)T other other other other other other other\n25 other other other other func(T)T other other other other other\n26 struct{a T} other other other other other other other other other\n27 other other struct{a T} other other other other other other other\n28 other other other other struct{a T} other other other other other\n29 other other other other other other other struct{a T} other other\n",
+	);
+});
