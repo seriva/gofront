@@ -1118,7 +1118,10 @@ export const expressionGenMethods = {
 			return node._assertType ?? this._typeFromNameNode(node);
 		if (node.kind === "ArrayType")
 			return { kind: "array", elem: this._typeFromNode(node.elem) };
-		if (node.kind === "StructType") return this._typeFromStructNode(node);
+		// A type-switch or assertion target keeps the checker's struct, whose
+		// fields (promoted ones included) give the shape the struct's values have.
+		if (node.kind === "StructType")
+			return node._assertType ?? this._typeFromStructNode(node);
 		return null;
 	},
 
@@ -1136,13 +1139,18 @@ export const expressionGenMethods = {
 		return named?.kind === "named" && this._aggregateBase(named) ? named : null;
 	},
 
+	// Mirrors the checker's struct type: an embedded field is named after its
+	// type (`T` for `pkg.T` and `*pkg.T`) and the fields it promotes are keys
+	// too, as in the struct's literals and zero values.
 	_typeFromStructNode(node) {
 		const fields = new Map();
 		for (const f of node.fields) {
 			if (f.embedded) {
-				const ft = this._typeFromNode(f.type);
-				const en = f.type?.name ?? f.type?.base?.name;
-				if (ft && en) fields.set(en, ft);
+				const en = embeddedFieldName({ astType: f.type });
+				if (!en) continue;
+				fields.set(en, this._typeFromNode(f.type));
+				for (const k of this._promotedFieldKeys(f.type))
+					if (k !== en && !fields.has(k)) fields.set(k, null);
 				continue;
 			}
 			for (const n of f.names ?? []) fields.set(n, this._typeFromNode(f.type));
@@ -1152,6 +1160,18 @@ export const expressionGenMethods = {
 			fields,
 			_embeds: node.fields.filter((f) => f.embedded),
 		};
+	},
+
+	// The fields an embedded type node's struct has, promoted ones included.
+	_promotedFieldKeys(node) {
+		const inner = node?.kind === "PointerType" ? node.base : node;
+		const named =
+			this.checker?.types.get(this.getTypeName(inner)) ??
+			this.checker?.types.get(inner?.name);
+		const st = named?.kind === "named" ? namedBase(named, this.checker) : null;
+		return st?.kind === "struct" && st.fields instanceof Map
+			? [...st.fields.keys()]
+			: [];
 	},
 
 	// A value of type-parameter type is copied at run time when its type

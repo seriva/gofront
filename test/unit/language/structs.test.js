@@ -421,6 +421,118 @@ func main() {
 	assertEqual(runJs(js), "5\n8\nBob");
 });
 
+const EMBED_PKG = `package pkga
+
+type T struct{ N int }
+type Inner struct{ K int }
+type W struct{ In Inner }
+type Arr struct{ Q [2]int }
+type G[V any] struct{ V V }
+`;
+
+async function runWithPkga(body, imports = "") {
+	const { lines } = await compileHybridProject({
+		"pkga/a.go": EMBED_PKG,
+		"main.go": `package main
+
+import (
+	"fmt"${imports}
+
+	"./pkga"
+)
+
+${body}`,
+	});
+	return lines.join("\n");
+}
+
+test("anonymous struct embedding another package's type is copied by its field name", async () => {
+	const got = await runWithPkga(`func main() {
+	var v any = struct{ pkga.T; X []int }{}
+	fmt.Println(v)
+	switch x := v.(type) {
+	case struct{ pkga.T; X []int }:
+		x.N = 5
+		x.T.N++
+		fmt.Println(x, v, x.T)
+	}
+	var h any = struct{ S struct{ pkga.T }; X []int }{}
+	switch x := h.(type) {
+	case struct{ S struct{ pkga.T }; X []int }:
+		x.S.N = 7
+		fmt.Println(x, h)
+	}
+	a := struct{ pkga.W; X int }{}
+	b := a
+	b.In.K = 3
+	fmt.Println(a, b)
+	c := struct{ pkga.Arr; F float64 }{}
+	d := c
+	d.Q[0] = 1
+	fmt.Println(c, d, c == d)
+}`);
+	assertEqual(
+		got,
+		"{{0} []}\n{{6} []} {{0} []} {6}\n{{{7}} []} {{{0}} []}\n{{{0}} 0} {{{3}} 0}\n{{[0 0]} 0} {{[1 0]} 0} false",
+	);
+});
+
+test("copies of anonymous structs embedding package types compare equal to literals", async () => {
+	const got = await runWithPkga(`type L struct{ N int }
+
+func param(s struct{ pkga.T; F float64; Z [2]int }) bool {
+	s.Z[0] = 1
+	s.Z[0] = 0
+	return s == struct{ pkga.T; F float64; Z [2]int }{}
+}
+
+func ptr(t struct{ *pkga.T; Z [2]int }) int {
+	t.Z[0] = 1
+	return t.N
+}
+
+func main() {
+	var v any = struct{ pkga.T; F float64 }{}
+	switch x := v.(type) {
+	case struct{ pkga.T; F float64 }:
+		fmt.Println(x == struct{ pkga.T; F float64 }{}, x)
+	}
+	var p any = struct{ *L; A [2]int }{&L{N: 4}, [2]int{1, 2}}
+	switch x := p.(type) {
+	case struct{ *L; A [2]int }:
+		x.A[0] = 9
+		fmt.Println(x.N, x.A, p.(struct{ *L; A [2]int }).A)
+	}
+	var g any = struct{ pkga.G[int]; X []int }{}
+	switch x := g.(type) {
+	case struct{ pkga.G[int]; X []int }:
+		x.V = 4
+		fmt.Println(x, g)
+	}
+	fmt.Println(param(struct{ pkga.T; F float64; Z [2]int }{}))
+	fmt.Println(ptr(struct{ *pkga.T; Z [2]int }{&pkga.T{N: 6}, [2]int{}}))
+}`);
+	assertEqual(got, "true {{0} 0}\n4 [9 2] [1 2]\n{{4} []} {{0} []}\ntrue\n6");
+});
+
+test("JSON round trip of an anonymous struct embedding another package's type", async () => {
+	const got = await runWithPkga(
+		`func main() {
+	b, err := json.Marshal(struct{ pkga.T; X []int }{})
+	fmt.Println(string(b), err)
+	v := struct{ pkga.T; X []int }{}
+	fmt.Println(json.Unmarshal([]byte(\`{"N":4,"X":[1]}\`), &v), v)
+	var a any = v
+	fmt.Printf("%v %+v\\n", a, a)
+}`,
+		'\n\t"encoding/json"',
+	);
+	assertEqual(
+		got,
+		'{"N":0,"X":null} <nil>\n<nil> {{4} [1]}\n{{4} [1]} {T:{N:4} X:[1]}',
+	);
+});
+
 // ═════════════════════════════════════════════════════════════
 // String formatting (fmt package)
 // ═════════════════════════════════════════════════════════════
