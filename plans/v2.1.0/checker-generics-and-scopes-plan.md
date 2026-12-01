@@ -4,7 +4,7 @@
 **Status:** Draft  
 **Base branch:** main  
 **Related:** Scheduled from `plans/follow-ups.md` on 2026-12-01 (`/bs-plan follow-ups`, all clusters scheduled by user). Origin PRs #253, #258, #259, #264, #289, #290, #297, #299, #318, #329, #338, #339, #340, #342, #343, #348, #349. Phase 5 reverses the 2.0.0 rule that rejected function-local generic types (pre-release-fixes Task 1.2): Go 1.26 accepts them (probe below). Also unblocks F113, listed in [wasm-backend-fixes-plan.md](wasm-backend-fixes-plan.md) Related.  
-**Release note:** The compiler now follows Go's scope rules for names that shadow types, imports and packages, enforces every kind of type-parameter constraint, and accepts more valid generic code: renamed receiver type parameters, constraint methods inside generic methods, instantiated generic aliases as conversions, nested instantiations as type arguments, and generic types declared inside functions. Code that used a variable or constant as if it were the type it shadows is now a compile error, as in Go.
+**Release note:** The compiler now follows Go's scope rules for names that shadow types, imports and packages, enforces every kind of type-parameter constraint, and accepts more valid generic code: renamed receiver type parameters, constraint methods inside generic methods, instantiated generic aliases as conversions, and generic types declared inside functions. Code that used a variable or constant as if it were the type it shadows is now a compile error, as in Go.
 
 ---
 
@@ -27,7 +27,7 @@ Close the checker gaps where GoFront accepts invalid Go or rejects valid Go arou
 | **In scope: core** | Root `package-file-scope`: package-level declarations vs file-scoped imports, predeclared `error` in selectors, type-parameter constraints | F58, F62, F82, F121 | |
 | **In scope: core** | Root `method-sets-identity`: promotion through local/anonymous structs, interfaces embedding `interface{}`, defined pointer identity | F13, F50, F52, F119 | |
 | **In scope: core** | Root `constraint-satisfaction`: one type-set based `satisfies` for every constraint kind and every type argument kind (incl. type parameters); receiver type parameters bind with their constraints | F18, F75, F138, F139, F141, F142 | |
-| **In scope: core** | Root `generic-expr-forms`: instantiated generic aliases and nested instantiations as expressions; type-parameter conversions on every target; function-local generic types | F15, F104, F146, L113-local-generics (new) | |
+| **In scope: core** | Root `generic-expr-forms`: instantiated generic aliases as expressions; type-parameter conversions on every target; function-local generic types | F15, F104, L113-local-generics (new) | |
 | **Excluded: runtime / platform** | `chan` types in constraints or parameters | `func f(s chan int)` | No goroutines/channels (no-runtime principle); parser keeps its clear error |
 | **Excluded: deferred** | Diagnostic wording for these errors beyond the Go substring | `in call to G, T (type U) does not satisfy I (missing method M)` full text | Owned by [diagnostic-text-2-plan.md](diagnostic-text-2-plan.md) |
 
@@ -84,7 +84,7 @@ Root: `_checkConstraint` (`resolve.js:1739`) handles only `comparable`, `UnionCo
 | Area | Finding | Evidence |
 |---|---|---|
 | alias instantiation conversion (F15) | `Alias[int](b)` → `Alias (type) is not an expression` → `{5}` | b1 L15 |
-| nested instantiation type arg (F146) | `gen[G[[2]int]](3)` → `G[[2]int] (type) is not an expression` → `3` | b3 L146 |
+| nested instantiation type arg (F146) | moved 2026-12-01 to [parser-type-syntax-plan.md](parser-type-syntax-plan.md) Task 1.1 (same expr→type conversion as its bracket-list classifier; user decision in `/bs-plan review`) | b3 L146 |
 | tp slice → `*[2]int` (F104) | `(*[2]int)(s)` with `S ~[]int` → js `2`; both/wasm `cannot convert []int (in S) to type *[2]int` → Go `2`. On `wasm`/`both`, `(*[N]T)(s)` is a documented restriction; the type-parameter form must give that same restriction error, not a bogus conversion error | b2 L104 |
 | function-local generic type (new) | `func main() { type Box[T any] struct{ V T }; fmt.Println(Box[int]{3}) }` → all targets `function-local type cannot have type parameters` (`src/typechecker/index.js:1466`) → Go 1.26 `{3}` (also with `go 1.25` in `go.mod`) | b4 L113b, scratch `go run` |
 | local generic func type shadowing (F113) | blocked by the row above (now rejected at the declaration); after Phase 5 must print `false true false` on every target | b3 L113 |
@@ -98,11 +98,11 @@ Root: `_checkConstraint` (`resolve.js:1739`) handles only `comparable`, `UnionCo
 - **File scope.** `addDefinitions` (`src/typechecker/index.js:219`) records file-scoped import names per file and rejects a package-level declaration of the same name (`… already declared through import of package …`); `_useQualifiedTypeName` resolves the qualifier through the file's imports before globals. The built-in selector check exempts `error` when the selector names a method of `error`. A type-parameter constraint that is itself a type parameter is rejected at declaration.
 - **Method sets.** Method promotion uses `promotedFieldDepth` (`src/typechecker/types.js:1140`) for every struct type, local or anonymous (today it is only consulted for package-level named structs). Interface embedding of an empty interface is not a constraint element. Assignability between distinct defined pointer types requires identical types.
 - **Constraints.** New `typeSet(constraint)` returns `{ methods, terms | all, comparable }`; `satisfies(typeArg, constraint)` checks every constraint kind, and for a type-parameter argument checks `typeSet(arg.constraint) ⊆ typeSet(constraint)`. `_checkConstraint`, `_checkTypeArgConstraint` (`resolve.js:1066`) and `_checkTypeArgConstraints` call it. Method receivers bind their own type-parameter names to the declared type's parameters positionally, with the declared constraints. `==` between a type parameter and a different type reports mismatched types before backend monomorphisation.
-- **Generic expressions.** Instantiation expressions are accepted wherever a conversion or type argument is, including aliases and nested instantiations. Function-local generic types are allowed: the checker scopes them like local types; JS emits a local class factory; `wasm` monomorphises them inside the enclosing function (shares the function-scoped instance mechanism of wasm-backend-fixes Phase 1 Task 1.2, so that task lands first).
+- **Generic expressions.** Instantiation expressions are accepted wherever a conversion or type argument is, including aliases (nested instantiations as type arguments: parser-type-syntax Task 1.1). Function-local generic types are allowed: the checker scopes them like local types; JS emits a local class factory; `wasm` monomorphises them inside the enclosing function (shares the function-scoped instance mechanism of wasm-backend-fixes Phase 1 Task 1.2, so that task lands first).
 
 ### 2. Invariants & Safety Bounds
 - `example/` and `stdlib/` still type-check (run by `npm run check`).
-- No new acceptance of invalid Go: every relaxation (F13, F15, F50, F75, F119, F121, F139, F146, local generics) has a Go-run control.
+- No new acceptance of invalid Go: every relaxation (F13, F15, F50, F75, F119, F121, F139, local generics) has a Go-run control.
 
 ### 3. Edge Cases & Error Handling
 - A local variable shadowing a type inside a generic body that also uses the type parameter of the same spelling.
@@ -164,10 +164,10 @@ Root: `_checkConstraint` (`resolve.js:1739`) handles only `comparable`, `UnionCo
   - Done when: both run
 
 ### Phase 5: Generic expression forms and local generic types (root `generic-expr-forms`)
-- [ ] Task 5.1: Instantiated aliases and nested instantiations as conversion/type-argument expressions (F15, F146)
+- [ ] Task 5.1: Instantiated aliases as conversion/type-argument expressions (F15)
   - Files: `src/typechecker/expressions.js`, `src/typechecker/resolve.js`
-  - Test: `test/unit/types/generics.test.js` — F15 (`{5}`), F146 (`3`) on all targets
-  - Done when: both run
+  - Test: `test/unit/types/generics.test.js` — F15 (`{5}`) on all targets
+  - Done when: it runs
 - [ ] Task 5.2: Type-parameter slice → array-pointer conversion: accepted on js, the documented `wasm`/`both` restriction error otherwise (F104)
   - Files: `src/typechecker/expressions.js` (`_checkConversionValidity`)
   - Test: `test/unit/types/pointers.test.js` — F104 js `2`; both/wasm error names the `(*[N]T)(s)` restriction
