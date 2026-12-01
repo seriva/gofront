@@ -1803,3 +1803,205 @@ func main() {
 		"true false\n",
 	);
 });
+
+test("same-type comparisons of boxed complex64, generic named and named pointer values stay equal (C-eq)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type IntM[T any] int
+type IP *int
+
+func main() {
+	var c complex64 = 1 + 2i
+	x := 3
+	fmt.Println(any(c) == any(c), any(IntM[int](7)) == any(IntM[int](7)), any(IP(&x)) == any(IP(&x)))
+}
+`,
+		"true true true\n",
+	);
+});
+
+test("a boxed complex64 keeps its type in comparisons, assertions and switches (F48)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func kind(x any) string {
+	switch x.(type) {
+	case complex64:
+		return "c64"
+	case complex128:
+		return "c128"
+	}
+	return "other"
+}
+
+func main() {
+	var a complex64 = 1 + 2i
+	var b any = complex128(1 + 2i)
+	fmt.Println(a == b, b == a, any(a) == any(a), any(a) != b)
+	fmt.Printf("%T %T\\n", any(a), b)
+	fmt.Println(kind(a), kind(b))
+	_, ok1 := any(a).(complex128)
+	_, ok2 := b.(complex64)
+	_, ok3 := any(a).(complex64)
+	fmt.Println(ok1, ok2, ok3)
+	c := a
+	var d any = complex128(c)
+	var e any = c
+	fmt.Println(kind(d), kind(e), d == e)
+}
+`,
+		"false false true true\ncomplex64 complex128\nc64 c128\nfalse false true\nc128 c64 false\n",
+	);
+});
+
+test("a complex64 asserted out of an any leaves its box tag behind (F48)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	var a complex64 = 1 + 2i
+	x := any(a)
+	v := x.(complex64)
+	var d any = complex128(v)
+	var e any = v
+	_, ok := d.(complex128)
+	_, ok2 := d.(complex64)
+	_, ok3 := e.(complex64)
+	fmt.Println(ok, ok2, ok3, d == e, x == e)
+	switch w := x.(type) {
+	case complex64:
+		var f any = complex128(w)
+		_, k := f.(complex128)
+		fmt.Println(k)
+	}
+	var g any = a
+	fmt.Printf("%T %v %T %v\\n", g, g, d, d)
+	h := []any{a, complex128(a)}
+	fmt.Println(h...)
+	fmt.Printf("%T %T\\n", h[0], h[1])
+}
+`,
+		"true false true false true\ntrue\ncomplex64 (1+2i) complex128 (1+2i)\n(1+2i) (1+2i)\ncomplex64 complex128\n",
+	);
+});
+
+test("generic named non-struct types box with their type arguments (F133)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type IntM[T any] int
+type FloatM[T any] float64
+
+func kind(x any) string {
+	switch x.(type) {
+	case IntM[int]:
+		return "IntM[int]"
+	case IntM[string]:
+		return "IntM[string]"
+	case FloatM[int]:
+		return "FloatM[int]"
+	case int:
+		return "int"
+	}
+	return "other"
+}
+
+func box[T any](v T) any { return IntM[T](7) }
+
+func main() {
+	var a any = IntM[int](7)
+	var b any = IntM[string](7)
+	fmt.Println(kind(a), kind(b), kind(FloatM[int](1)), kind(7))
+	fmt.Printf("%T %T %v\\n", a, b, a)
+	_, ok1 := a.(IntM[string])
+	_, ok2 := a.(IntM[int])
+	_, ok3 := a.(int)
+	v, ok4 := b.(IntM[string])
+	fmt.Println(ok1, ok2, ok3, ok4, v+1)
+	fmt.Println(kind(box(1)), kind(box("s")))
+	fmt.Println(a == any(IntM[int](7)), a == any(7))
+}
+`,
+		"IntM[int] IntM[string] FloatM[int] int\nmain.IntM[int] main.IntM[string] 7\nfalse true false true 8\nIntM[int] IntM[string]\ntrue false\n",
+	);
+});
+
+test("nil pointers to different generic struct instantiations differ (F134)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Wrap[T any] struct{ V T }
+
+func kind(x any) string {
+	switch x.(type) {
+	case *Wrap[int]:
+		return "*Wrap[int]"
+	case *Wrap[string]:
+		return "*Wrap[string]"
+	}
+	return "other"
+}
+
+func main() {
+	w1 := (*Wrap[int])(nil)
+	w2 := (*Wrap[string])(nil)
+	fmt.Println(kind(w1), kind(w2), any(w1) == any(w2), any(w1) == any(w1), any(w1) == nil)
+	_, ok3 := any(w1).(*Wrap[string])
+	_, ok4 := any(w1).(*Wrap[int])
+	fmt.Printf("%T %T\\n", w1, w2)
+	fmt.Println(ok3, ok4)
+	live := &Wrap[int]{1}
+	fmt.Println(kind(live), any(live) == any(w1), any(live) == any(live))
+}
+`,
+		"*Wrap[int] *Wrap[string] false true false\n*main.Wrap[int] *main.Wrap[string]\nfalse true\n*Wrap[int] false true\n",
+	);
+});
+
+test("a defined pointer type, typed nil included, is not nil and not *T (F135)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type IntPtr *int
+
+func kind(x any) string {
+	switch x.(type) {
+	case IntPtr:
+		return "IntPtr"
+	case *int:
+		return "*int"
+	}
+	return "other"
+}
+
+func main() {
+	n := 5
+	var np IntPtr = &n
+	var nilp IntPtr
+	fmt.Println(any(nilp) == nil, any(np) == nil, any(np) == any(np), any(nilp) == any(nilp))
+	fmt.Println(kind(np), kind(nilp), kind(&n), kind((*int)(nil)))
+	_, okp := any(nilp).(*int)
+	_, okq := any(nilp).(IntPtr)
+	_, okr := any(np).(IntPtr)
+	_, oks := any(&n).(IntPtr)
+	fmt.Println(okp, okq, okr, oks)
+	fmt.Printf("%T %T\\n", np, nilp)
+	fmt.Println(any(np) == any(&n), any(nilp) == any((*int)(nil)))
+}
+`,
+		"false false true true\nIntPtr IntPtr *int *int\nfalse true true false\nmain.IntPtr main.IntPtr\nfalse false\n",
+	);
+});

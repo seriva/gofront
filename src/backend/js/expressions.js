@@ -992,8 +992,20 @@ export const expressionGenMethods = {
 	// (callable with a nil receiver) and differs from the nil interface.
 	_typedNilWrap(js, expr) {
 		if (expr._ifaceBox !== "ptr") return js;
-		const cls = this._structPtrClass(expr._ifaceSrc);
-		return cls ? `__ifn(${js}, ${cls})` : js;
+		return this._structPtrNil(js, expr._ifaceSrc) ?? js;
+	},
+
+	// `js`, a pointer of type `t` to a named struct, as an interface holds it:
+	// a nil one is the typed nil of its class, and of its instantiation when
+	// the struct is generic (`*Wrap[int]` and `*Wrap[string]` differ); null
+	// when `t` is no such pointer.
+	_structPtrNil(js, t) {
+		const cls = this._structPtrClass(t);
+		if (!cls) return null;
+		const tz = this._namedTypeArgFactories(t.base, true);
+		if (tz.length === 0) return `__ifn(${js}, ${cls})`;
+		this.useHelper("generics");
+		return `__ifn(${js}, ${cls}, [${tz.join(", ")}])`;
 	},
 
 	_isNamedBoxKind(expr) {
@@ -2258,7 +2270,8 @@ export const expressionGenMethods = {
 		if (TYPEOF_NUMBER_NAMES.has(name)) return `typeof ${val} === "number"`;
 		if (name === "complex128" || name === "complex64") {
 			this.useHelper("ifaceBox");
-			return `__isty(${val}, "", "complex")`;
+			// complex128 is the untagged shape; complex64 carries its tag.
+			return `__isty(${val}, ${name === "complex64" ? '"complex64"' : '""'}, "complex")`;
 		}
 		if (name === "string") return `typeof ${val} === "string"`;
 		if (name === "bool") return `typeof ${val} === "boolean"`;
@@ -2361,6 +2374,9 @@ export const expressionGenMethods = {
 	// for a type parameter).
 	_assertedValueJs(typeNode, val) {
 		if (this._isNamedBoxTypeNode(typeNode)) return `${val}.__gfUnbox()`;
+		// The box of a complex64 carries its type tag: the value leaves it.
+		if (typeNode?.kind === "TypeName" && typeNode.name === "complex64")
+			return `((__c) => ({ re: __c.re, im: __c.im }))(${val})`;
 		if (
 			this._isStructPtrTypeNode(typeNode) ||
 			(typeNode?.kind === "PointerType" && typeNode._assertType)
@@ -4136,10 +4152,10 @@ export const expressionGenMethods = {
 		}
 		if (this._namedBoxInfo(t.base))
 			return this._genNamedIfaceBox(js, t.base, true);
-		const ptrCls = this._structPtrClass(t);
-		if (ptrCls) {
+		const nilBox = this._structPtrNil(`__ifp(${js})`, t);
+		if (nilBox) {
 			this.useHelper("ifaceBox");
-			return `__ifn(__ifp(${js}), ${ptrCls})`;
+			return nilBox;
 		}
 		const tag = this._dynTypeTag(t);
 		if (tag) {
@@ -4163,7 +4179,9 @@ export const expressionGenMethods = {
 			const f = this._typeParamZeroFactory(t.name);
 			return f ? `(${f}.b ?? ${f}.fb ?? ((__v) => __v))(${js})` : js;
 		}
-		return this._namedBoxInfo(t) ? this._genNamedIfaceBox(js, t, false) : js;
+		if (this._namedBoxInfo(t)) return this._genNamedIfaceBox(js, t, false);
+		const tag = t.kind === "basic" ? this._dynTypeTag(t) : null;
+		return tag ? this._ityCall(js, JSON.stringify(tag), t) : js;
 	},
 
 	_isPreboxedIfaceOperand(e) {

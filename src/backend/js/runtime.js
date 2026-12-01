@@ -475,8 +475,9 @@ var __ifp = __ifp || function(x, ptrFields, seen) {
   }
   return x;
 };
-var __mknil = __mknil || function(C) {
+var __mknil = __mknil || function(C, tz) {
   const s = Object.create(C.prototype);
+  if (tz !== undefined) Object.defineProperty(s, Symbol.for("gofront.typeArgs"), { value: tz });
   Object.defineProperty(s, "__nilp", { value: true });
   Object.defineProperty(s, "__p", { value: true });
   const vm = C.__vm || [];
@@ -487,11 +488,19 @@ var __mknil = __mknil || function(C) {
       ? function() { throw new Error("runtime error: invalid memory address or nil pointer dereference"); }
       : function(...a) { return f.apply(null, a); } });
   }
-  Object.defineProperty(C, "__nil", { value: s });
+  if (tz === undefined) Object.defineProperty(C, "__nil", { value: s });
   return s;
 };
-var __ifn = __ifn || function(x, C) {
-  return x === null ? (Object.hasOwn(C, "__nil") ? C.__nil : __mknil(C)) : x;
+var __ifn = __ifn || function(x, C, tz) {
+  if (x !== null) return x;
+  // A nil pointer to a generic struct is one per instantiation (its id is the
+  // last type-argument entry; one the code cannot name shares the plain nil).
+  const id = tz?.[tz.length - 1];
+  if (typeof id !== "string") return Object.hasOwn(C, "__nil") ? C.__nil : __mknil(C);
+  if (!Object.hasOwn(C, "__nilById")) Object.defineProperty(C, "__nilById", { value: new Map() });
+  let s = C.__nilById.get(id);
+  if (s === undefined) C.__nilById.set(id, s = __mknil(C, tz));
+  return s;
 };
 var __pbs = __pbs || function(p, f) {
   var isNamedStruct = false;
@@ -618,7 +627,7 @@ var __isty = __isty || function(v, t, k, c, n) {
   try { return __isty1(v, t, k, c, n); } catch { return false; }
 };
 var __isty1 = __isty1 || function(v, t, k, c, n) {
-  if (k === "complex") return typeof v === "object" && typeof v.re === "number" && typeof v.im === "number";
+  if (k === "complex") return typeof v === "object" && typeof v.re === "number" && typeof v.im === "number" && (v.__t ?? "") === t;
   if (k === "namedfunc") return (typeof v === "function" || v.__nilf === true) && v.__t === t;
   if (k === "func") return (typeof v === "function" || v.__nilf === true) && (v.__t === undefined || t === "" || v.__t === t);
   if (v.__t !== undefined && t !== "") return v.__t === t;
@@ -1148,7 +1157,7 @@ var __ifeq1 = __ifeq1 || function(a, b) {
   }
   // Complex values are plain {re, im} objects: equal when both parts are.
   if (typeof a === "object" && typeof b === "object" && a.constructor === Object && b.constructor === Object &&
-      a.__t === undefined && b.__t === undefined && a.__v !== true && b.__v !== true &&
+      a.__t === b.__t && a.__v !== true && b.__v !== true &&
       typeof a.re === "number" && typeof a.im === "number" && typeof b.re === "number" && typeof b.im === "number" &&
       Object.keys(a).length === 2 && Object.keys(b).length === 2) {
     return a.re === b.re && a.im === b.im;

@@ -9,12 +9,16 @@
 import { forEachChild } from "../../lower/index.js";
 import {
 	isAny,
+	isComplex64,
 	isTypedArraySlice,
 	typedArrayConstructorForElem,
 	typeStr,
 } from "../../typechecker/types.js";
 import { goTypeName } from "../shared/fmt-types.js";
 import { isGenericComposite, mentionsTypeParam } from "./expressions.js";
+
+// An unnamed complex64 (a defined one is boxed as its class).
+const isPlainComplex64 = (t) => t?.kind === "basic" && isComplex64(t);
 
 // Whether `t` is, or is a slice, array, map or pointer of, a `.d.ts` type.
 function mentionsNamespace(t, depth = 0) {
@@ -395,10 +399,10 @@ export const typeInfoGenMethods = {
 			this.useHelper("ifaceBox");
 			return `(__v) => __tfn(__v, ${fnTag}, true)`;
 		}
-		const ptrCls = this._structPtrClass(t);
-		if (ptrCls) {
+		const nilBox = this._structPtrNil("__ifp(__v)", t);
+		if (nilBox) {
 			this.useHelper("ifaceBox");
-			return `(__v) => __ifn(__ifp(__v), ${ptrCls})`;
+			return `(__v) => ${nilBox}`;
 		}
 		if (mentionsTypeParam(t)) return null;
 		if (this._ifaceKeyBox(t)) return null; // boxed by the key box already
@@ -429,6 +433,9 @@ export const typeInfoGenMethods = {
 		// so is a frozen slice or map of them.
 		if (mentionsNamespace(t)) this.useHelper("hostBox");
 		if (t?.kind === "namespace") return `__ityh(${js}, ${tag})`;
+		// A complex value is a shared immutable object: the box that carries
+		// the tag is a copy, so another box of the same object keeps its type.
+		if (isPlainComplex64(t)) js = `{ ...${js} }`;
 		return `__ity(${js}, ${tag}${this._dynTagFlags(t)})`;
 	},
 
@@ -533,6 +540,7 @@ export const typeInfoGenMethods = {
 	_dynTypeTag(t) {
 		if (!t || mentionsTypeParam(t)) return null;
 		if (t.kind === "namespace") return goTypeName(t);
+		if (isPlainComplex64(t)) return "complex64";
 		if (
 			t.kind === "slice" ||
 			t.kind === "map" ||

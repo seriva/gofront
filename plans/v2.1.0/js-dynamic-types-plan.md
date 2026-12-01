@@ -124,7 +124,7 @@ Root: `__ik` (`runtime.js:1036`) keys an array by `"" + k` (joined elements, no 
   - Files: `src/backend/js/type-info.js`, `src/lower/gen-types.js`
   - Test: `test/unit/types/dynamic-types.test.js` — F110, F116, F117, F136, S-dyn6, S-dyn7 programs fail first on js/both
   - Done when: those six print Go's output on js/both and wasm is unchanged
-- [ ] Task 1.2: Tag ambiguous boxed shapes in `_dynTypeTag` / `_structPtrClass` (complex64, named complex, named pointer incl. typed nil, generic named non-struct — today a bare JS number, so it needs a box — nil generic struct pointer) (F48, F133, F134, F135); the `__ifeq1` complex branch accepts two values with the same `__t` so tagging does not break same-type equality
+- [x] Task 1.2: Tag ambiguous boxed shapes in `_dynTypeTag` / `_structPtrClass` (complex64, named complex, named pointer incl. typed nil, generic named non-struct — today a bare JS number, so it needs a box — nil generic struct pointer) (F48, F133, F134, F135); the `__ifeq1` complex branch accepts two values with the same `__t` so tagging does not break same-type equality
   - Files: `src/backend/js/type-info.js`, `src/backend/js/expressions.js`, `src/backend/js/runtime.js` (`__ifeq1` complex branch only)
   - Test: same file — F48, F133, F134, F135 (`%T`, assertions, type switches), F48/F134/F135 through `==`; C-eq controls written first as passing guards
   - Done when: those match Go on js/both; C-eq stays `true true true`; S-dyn controls unchanged (F133 `==` lands in Task 2.1)
