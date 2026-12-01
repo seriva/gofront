@@ -35,6 +35,7 @@ import {
 	isComplex,
 	isMethodPromotedOverField,
 	isNumeric,
+	isPlainBoxUnderlying,
 } from "../../typechecker/types.js";
 import { goTypeName } from "../shared/fmt-types.js";
 import {
@@ -69,7 +70,9 @@ import {
 	HELPER_IFACE_BOX,
 	HELPER_IFACE_BOX_HOST,
 	HELPER_IFEQ,
+	HELPER_IFNZ,
 	HELPER_INJECT_STYLES,
+	HELPER_ISPTR,
 	HELPER_JSONRT,
 	HELPER_LEN,
 	HELPER_MKLEN,
@@ -132,6 +135,8 @@ const HELPER_MAP = [
 	["ifaceBox", HELPER_IFACE_BOX],
 	// Replaces `ifaceBox` in a program that boxes `.d.ts` objects.
 	["hostBox", HELPER_IFACE_BOX_HOST],
+	["ifnz", HELPER_IFNZ],
+	["isptr", HELPER_ISPTR],
 	["equal", HELPER_EQUAL],
 	["geq", HELPER_GEQ],
 	["pkgvars", HELPER_PKGVARS],
@@ -962,11 +967,15 @@ export class CodeGen {
 	// A user-declared named basic type without methods: still boxed in an
 	// interface so `any(L("x")).(string)` fails like Go.
 	_isPlainNamedBox(type) {
-		if (type?.kind !== "named" || type._generic) return false;
-		if (type._target === undefined || type._target === "wasm") return false;
-		if (type.underlying?.kind !== "basic" || type.methods?.size > 0)
-			return false;
-		return type.methods instanceof Map;
+		if (type?.kind !== "named") return false;
+		// A generic one too (`IntM[int]` and `IntM[string]` are different
+		// types), looked up on its declaration, which carries the target.
+		const generic = type._generic ?? type._genericOf;
+		const decl = generic ? this.checker?.types.get(type.name) : type;
+		if (decl?._target === undefined || decl._target === "wasm") return false;
+		if (!isPlainBoxUnderlying(type.underlying)) return false;
+		if (generic) return !(generic.methods?.size > 0);
+		return type.methods instanceof Map && type.methods.size === 0;
 	}
 
 	// Box/dispatch info for a named non-struct type with methods, or null.

@@ -24,6 +24,7 @@ import {
 	isInteger,
 	isNil,
 	isNumeric,
+	isPlainBoxUnderlying,
 	isPointer,
 	isString,
 	isTypedArraySlice,
@@ -1304,14 +1305,17 @@ export const assignabilityMethods = {
 		if (!u || u.kind === "struct" || u.kind === "interface") return null;
 		const methods = t.methods ?? t._generic?.methods;
 		// A user-declared named basic type without methods is boxed as well, so
-		// a type assertion to its underlying type fails like Go.
+		// a type assertion to its underlying type fails like Go. So is a generic
+		// one, whose instantiations are different types.
+		const generic = t._generic ?? t._genericOf;
+		const decl = generic ? this.types.get(t.name) : t;
 		if (
-			u.kind === "basic" &&
-			!t._generic &&
-			t.methods instanceof Map &&
-			t.methods.size === 0 &&
-			t._target !== undefined &&
-			t._target !== "wasm"
+			isPlainBoxUnderlying(u) &&
+			decl?._target !== undefined &&
+			decl._target !== "wasm" &&
+			(generic
+				? !(generic.methods?.size > 0)
+				: t.methods instanceof Map && t.methods.size === 0)
 		)
 			return { type: t, ptr: isPtr };
 		if (!methods || methods.size === 0) return null;

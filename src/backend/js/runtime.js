@@ -618,7 +618,7 @@ var __isty = __isty || function(v, t, k, c, n) {
   try { return __isty1(v, t, k, c, n); } catch { return false; }
 };
 var __isty1 = __isty1 || function(v, t, k, c, n) {
-  if (k === "complex") return typeof v === "object" && typeof v.re === "number" && typeof v.im === "number";
+  if (k === "complex") return typeof v.re === "number" && typeof v.im === "number" && (v.__t ?? "") === t;
   if (k === "namedfunc") return (typeof v === "function" || v.__nilf === true) && v.__t === t;
   if (k === "func") return (typeof v === "function" || v.__nilf === true) && (v.__t === undefined || t === "" || v.__t === t);
   if (v.__t !== undefined && t !== "") return v.__t === t;
@@ -693,6 +693,36 @@ var __tafail = __tafail || function(src, v, target, methods) {
   return new Error("interface conversion: " + src + " is " + __dtn(v) + ", not " + target);
 };`;
 export const HELPER_IFACE_BOX = ifaceBox(false);
+// A pointer to a generic struct boxed into an interface: a nil one is the typed
+// nil of its instantiation, the last entry of \`tz\`.
+export const HELPER_IFNZ = `var __ifnz = __ifnz || function(x, C, tz) {
+  if (x !== null) return x;
+  const id = tz?.[tz.length - 1];
+  if (typeof id !== "string") return __ifn(x, C);
+  if (!Object.hasOwn(C, "__nilById")) Object.defineProperty(C, "__nilById", { value: new Map() });
+  let s = C.__nilById.get(id);
+  if (s === undefined) C.__nilById.set(id, s = Object.create(__ifn(x, C), { [Symbol.for("gofront.typeArgs")]: { value: tz } }));
+  return s;
+};`;
+
+// \`x.(*T)\` for a type parameter T.
+export const HELPER_ISPTR = `var __isptr = __isptr || function(v, f, t) {
+  if (v === null || v === undefined) return false;
+  // The instantiation of a generic type: the last of its \`__tz\` entries.
+  var id = (o) => { var tz = o?.[Symbol.for("gofront.typeArgs")]; var i = tz?.[tz.length - 1]; return typeof i === "string" ? i : undefined; };
+  var sameArgs = (a, b) => id(a) === undefined || id(b) === undefined || id(a) === id(b);
+  // A struct is its own pointer: the instantiated type's zero value says
+  // whether it is one, and a value box is not a pointer.
+  var z = typeof f === "function" ? f() : undefined;
+  if (z !== null && typeof z === "object" && !Array.isArray(z) && !ArrayBuffer.isView(z) && Object.getPrototypeOf(Object.getPrototypeOf(z)) !== null)
+    return typeof v === "object" && v instanceof z.constructor && v.__v !== true && sameArgs(v, z);
+  // A pointer to a defined type that has a box class is an instance of its pointer class.
+  var pz = typeof f?.pb === "function" ? f.pb({ value: z }) : null;
+  if (pz !== null && typeof pz === "object" && pz.constructor !== Object && !Array.isArray(pz))
+    return typeof v === "object" && v instanceof pz.constructor && sameArgs(v, pz);
+  return __isty(v, t, "ptr", null, 0);
+}`;
+
 export const HELPER_IFACE_BOX_HOST = `var __gfHostT = globalThis.__gfHostT ??= new WeakMap();
 ${ifaceBox(true)}`;
 
@@ -1148,7 +1178,7 @@ var __ifeq1 = __ifeq1 || function(a, b) {
   }
   // Complex values are plain {re, im} objects: equal when both parts are.
   if (typeof a === "object" && typeof b === "object" && a.constructor === Object && b.constructor === Object &&
-      a.__t === undefined && b.__t === undefined && a.__v !== true && b.__v !== true &&
+      a.__t === b.__t && a.__v !== true && b.__v !== true &&
       typeof a.re === "number" && typeof a.im === "number" && typeof b.re === "number" && typeof b.im === "number" &&
       Object.keys(a).length === 2 && Object.keys(b).length === 2) {
     return a.re === b.re && a.im === b.im;
