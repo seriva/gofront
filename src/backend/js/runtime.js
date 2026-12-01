@@ -411,8 +411,8 @@ export const HELPER_COPYINTO = `var __copyInto = __copyInto || function(z, dst, 
 // == on type-parameter operands: structs and arrays compare by value, other
 // type arguments with ===.  Decided at run time from the zero-value factory.
 export const HELPER_GEQ = `var __geq = __geq || function(z, a, b) {
-  if (a === b) return true;
   if (z?.k === "iface") return __ifeq(a, b);
+  if (a === b) return true;
   if (a === null || b === null || typeof a !== "object" || typeof b !== "object") return false;
   const zero = z?.();
   if (zero === null || zero === undefined || typeof zero !== "object") return false;
@@ -1005,12 +1005,41 @@ var __isnm = __isnm || function(m) {
   return m == null || m.__nilm === true || (m.__nm === true && Object.keys(m).length === 0);
 };`;
 
+// Tags of defined slice, map and func types Go cannot hash or compare, with
+// their Go names. A generic type registers its base name; \`__uhn\` adds the
+// type arguments of an instance tag (\`GF[int]\`). \`__uhx\` names the
+// uncomparable dynamic type of an interface value (a cross-origin window
+// throws on any property read), \`__uhc\` panics when two values share one.
+export const HELPER_UHN = `var __uht = __uht || new Map();
+var __uhn = __uhn || function(t) {
+  if (typeof t !== "string") return;
+  const n = __uht.get(t);
+  if (n !== undefined || t.charCodeAt(0) === 91) return n;
+  const i = t.split("[", 1)[0].length, b = i > 0 && i < t.length ? __uht.get(t.slice(0, i)) : undefined;
+  return b === undefined ? b : b + t.slice(i);
+};
+var __uhe = __uhe || function(n) { throw new Error("runtime error: hash of unhashable type " + n); };
+var __uhx = __uhx || function(a) {
+  try {
+    const t = a.__t;
+    return /^(\\[\\]|map\\[|func\\()/.test(t) ? t : __uhn(t) ?? (a.__v === true ? a.constructor?.__uh : undefined);
+  } catch {}
+};
+var __uhc = __uhc || function(a, b) {
+  // A func that is the very same JS function is one value handed through
+  // JavaScript (a browser callback), which compares by identity.
+  if (typeof a === "function" && a === b) return;
+  const x = __uhx(a);
+  if (x === undefined || !(a.__v === true ? b?.__v === true && a.constructor === b.constructor : a.__t === b?.__t)) return;
+  const e = new Error("runtime error: comparing uncomparable type " + x);
+  e.__cmp = true;
+  throw e;
+};`;
+
 // Struct map keys: a JS object key is a string, so a struct key is coerced
 // through `toString` to an injective encoding, and the key value is kept in
 // a table so ranging and fmt can recover it.
 export const HELPER_STRUCT_KEY = `var __kt = __kt || new Map();
-// Tags of defined slice and map types Go cannot hash, with their Go names.
-var __uht = __uht || new Map();
 // A cross-origin window throws on any property read: it keys by identity.
 var __xo = __xo || function(o) { try { o?.__t; } catch { return 1; } };
 var __kcl = __kcl || function(o) {
@@ -1062,7 +1091,6 @@ var __pk = __pk || function(p) {
   if (p == null) return "\\u0001nil";
   return __kts("\\u0001*" + (!__xo(p) && p.__target != null ? __pid(p.__target) + ":" + p.__index : __pid(p)), p);
 };
-var __uhe = __uhe || function(n) { throw new Error("runtime error: hash of unhashable type " + n); };
 var __ik = __ik || function(k, tag) {
   const t = typeof k;
   // A nil slice, map or func of a static type Go cannot hash panics too.
@@ -1082,7 +1110,7 @@ var __ik = __ik || function(k, tag) {
   if (t === "object") {
     // A struct class or defined slice/map type that Go cannot hash is marked
     // once at its declaration, so this is one lookup per insert.
-    const uh = k.constructor?.__uh ?? __uht.get(kt);
+    const uh = k.constructor?.__uh ?? __uhn(kt);
     if (uh !== undefined) __uhe(uh);
     if (typeof k.__gfUnbox === "function" && !k.constructor.name.endsWith("$Ptr")) {
       const v = k.__gfUnbox(), vt = typeof v;
@@ -1156,25 +1184,41 @@ var __kcmp = __kcmp || function(a, b) {
 // Interface equality: named non-struct values are boxed in interfaces, so two
 // boxes are equal when they share a type and hold the same value (as in Go).
 export const HELPER_IFEQ = `var __ifeq = __ifeq || function(a, b) {
-  if (a === b) return true;
   if (a === null || a === undefined || b === null || b === undefined) return a == null && b == null;
+  if (typeof a !== "object" && typeof a !== "function") return a === b;
   // A cross-origin window throws on any property read: only identity equates it.
-  try { return __ifeq1(a, b); } catch { return false; }
+  try { return __ifeq1(a, b); } catch (e) { if (e?.__cmp === true) throw e; return a === b; }
+};
+// The instantiation id of a generic instance (the last of its type arguments).
+var __ifid = __ifid || function(o) {
+  const tz = o[Symbol.for("gofront.typeArgs")];
+  return tz?.[tz.length - 1];
+};
+// A copy of an array value (\`p\`: its elements are pointers, which stay shared).
+var __ifvc = __ifvc || function(a, p) {
+  return a.map((e) => Array.isArray(e) ? __ifvc(e, p) : !p && e !== null && typeof e === "object" && typeof e.__clone === "function" ? e.__clone() : e);
 };
 var __ifeq1 = __ifeq1 || function(a, b) {
+  // Two values of one uncomparable dynamic type cannot be compared, not even
+  // a value with itself.
+  __uhc(a, b);
   if (a.__nilp === true && b.__nilp === true && a.__t !== undefined) return a.__t === b.__t;
   if (typeof a === "object" && typeof b === "object" && a.__target !== undefined && b.__target !== undefined && a.__v !== true && b.__v !== true && a.__t === b.__t) {
     return a.__target === b.__target && a.__index === b.__index;
   }
   if (typeof a === "object" && typeof b === "object" && a.constructor === b.constructor && typeof a.__gfUnbox === "function") {
+    if (__ifid(a) !== __ifid(b)) return false;
     const ua = a.__gfUnbox(), ub = b.__gfUnbox();
     if (ua != null && ub != null && ua.__target !== undefined && ub.__target !== undefined)
       return ua.__target === ub.__target && ua.__index === ub.__index;
-    return Array.isArray(ua) && Array.isArray(ub) ? __equal(ua, ub) : ua === ub;
+    return typeof ua === "object" && ua !== null && typeof ub === "object" && ub !== null ? __equal(ua, ub, true) : ua === ub;
   }
   // Struct values boxed by __ifv compare field by field.
   if (typeof a === "object" && typeof b === "object" && a.__v === true && b.__v === true && a.constructor === b.constructor) {
-    return __equal(a, b);
+    // A value compared with itself still compares its fields: a copy keeps
+    // pointer fields shared and gives nested struct values their own objects.
+    if (a === b && typeof a.__clone === "function") b = a.__clone();
+    return __ifid(a) === __ifid(b) && __equal(a, b, true);
   }
   // Complex values are plain {re, im} objects: equal when both parts are.
   if (typeof a === "object" && typeof b === "object" && a.constructor === Object && b.constructor === Object &&
@@ -1183,18 +1227,24 @@ var __ifeq1 = __ifeq1 || function(a, b) {
       Object.keys(a).length === 2 && Object.keys(b).length === 2) {
     return a.re === b.re && a.im === b.im;
   }
-  // Array values of the same type compare element by element; slices and
-  // defined slice types (registered in __uht) are not comparable.
+  // Array values of the same type compare element by element (slices and
+  // defined slice types panic above).
   if (typeof a === "object" && typeof b === "object" && typeof a.__t === "string" && a.__t === b.__t &&
       (Array.isArray(a) || ArrayBuffer.isView(a)) && (Array.isArray(b) || ArrayBuffer.isView(b)) &&
-      !a.__t.startsWith("[]") && (typeof __uht === "undefined" || !__uht.has(a.__t))) {
-    return __equal(a, b);
+      !a.__t.startsWith("[]")) {
+    if (a === b && Array.isArray(a)) b = __ifvc(a, /^(\\[\\d+\\])+\\*/.test(a.__t));
+    return __equal(a, b, true);
   }
-  return false;
+  // Pointers, channels and other reference values compare by identity.
+  return a === b;
 };`;
 
-export const HELPER_EQUAL = `var __equal = __equal || function __equal(a, b) {
-  if (a === b && !Array.isArray(a)) return true;
+// \`v\`: a value box whose own identity must not decide (a NaN inside it is
+// unequal to itself); its fields still compare as usual.
+export const HELPER_EQUAL = `var __equal = __equal || function __equal(a, b, v) {
+  // An interface field holding an uncomparable value panics when compared.
+  if (typeof __uhc === "function" && typeof a === "object" && a !== null && typeof b === "object" && b !== null) __uhc(a, b);
+  if (a === b && !Array.isArray(a) && v !== true) return true;
   if (a === null || b === null) return false;
   if (a.__target !== undefined && b.__target !== undefined) {
     return a.__target === b.__target && a.__index === b.__index;

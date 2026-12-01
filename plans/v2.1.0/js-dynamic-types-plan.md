@@ -134,11 +134,11 @@ Root: `__ik` (`runtime.js:1036`) keys an array by `"" + k` (joined elements, no 
   - Done when: all four match Go on js/both
 
 ### Phase 2: Interface equality by type key (root `js-iface-eq`)
-- [ ] Task 2.1: `__ifeq` decides by (key, value): keyed values compared by key first, `a === b` shortcut limited to identity-compared values, NaN unequal inside complex, struct and array boxes (F49, F129, S-eq1)
+- [x] Task 2.1: `__ifeq` decides by (key, value): keyed values compared by key first, `a === b` shortcut limited to identity-compared values, NaN unequal inside complex, struct and array boxes (F49, F129, S-eq1)
   - Files: `src/backend/js/runtime.js`
   - Test: `test/unit/types/dynamic-types.test.js` — F49, F129, S-eq1, plus F133–F135 re-asserted through `==` and `!=`
   - Done when: matches Go on js/both; C-eq controls unchanged
-- [ ] Task 2.2: Uncomparable dynamic types panic in `==` (also when compared with themselves) and hashing; defined func types (plain and generic) marked uncomparable/unhashable at declaration (`_genUnhashableMark`, `src/backend/js/index.js:847`) (F111, F114, S-eq2)
+- [x] Task 2.2: Uncomparable dynamic types panic in `==` (also when compared with themselves) and hashing; defined func types (plain and generic) marked uncomparable/unhashable at declaration (`_genUnhashableMark`, `src/backend/js/index.js:847`) (F111, F114, S-eq2)
   - Files: `src/backend/js/runtime.js`, `src/backend/js/index.js`
   - Test: same file — F111 (`hash of unhashable type main.F`), F114 (`comparing uncomparable type main.GF[int]`), S-eq2 (`[]int`, `map[int]int`, `main.S`) under `recover()`; S-eq2 via `assertJsProgramOutput` (wasm panics without the type name today, outside this JS-only plan)
   - Done when: panic texts match Go on js/both

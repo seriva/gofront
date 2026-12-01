@@ -98,6 +98,7 @@ import {
 	HELPER_TO64,
 	HELPER_U8DEC,
 	HELPER_U8ENC,
+	HELPER_UHN,
 	HELPER_VA,
 	HELPER_VCLONE,
 } from "./runtime.js";
@@ -111,6 +112,9 @@ export { buildSourceMap, buildWasmSourceMap };
 
 // Runtime helpers by registry name, in output order.  Mark one as needed with
 // `this.useHelper(name)`; `_prependHelpers` emits every marked entry.
+// Helpers that name an uncomparable or unhashable dynamic type.
+const UHN_USERS = new Set(["ifeq", "geq", "structKey"]);
+
 const HELPER_MAP = [
 	["len", HELPER_LEN],
 	["u8enc", HELPER_U8ENC],
@@ -152,6 +156,7 @@ const HELPER_MAP = [
 	["bounds", HELPER_BOUNDS],
 	["nilMap", HELPER_NIL_MAP],
 	["nm", HELPER_NM],
+	["uhn", HELPER_UHN],
 	["structKey", HELPER_STRUCT_KEY],
 	["generics", HELPER_GENERICS],
 	["error", HELPER_ERROR],
@@ -740,6 +745,7 @@ export class CodeGen {
 		this._helpers.add(name);
 		if (name === "ifeq" || name === "geq") this._helpers.add("equal");
 		if (name === "geq") this._helpers.add("ifeq");
+		if (UHN_USERS.has(name)) this._helpers.add("uhn");
 		if (name === "json") {
 			this._helpers.add("error");
 		}
@@ -851,18 +857,34 @@ export class CodeGen {
 	// defined slice or map type registers its interface tag.
 	_genUnhashableMark(name) {
 		const t = this.checker?.types.get(name);
-		if (t?.kind !== "named" || t.typeParams?.length || t.typeArgs?.length)
+		if (t?.kind !== "named" || (t.typeArgs?.length && !t.typeParams?.length))
 			return;
-		if (!this._isUnhashableType(t)) return;
 		const goName = JSON.stringify(goTypeName(t));
-		if (this.structNames.has(name)) {
+		if (this._registersUnhashable(t, name)) {
+			this.useHelper("uhn");
+			this.line(`__uht.set(${JSON.stringify(name)}, ${goName});`);
+		} else if (
+			this.structNames.has(name) &&
+			!t.typeParams?.length &&
+			this._isUnhashableType(t)
+		) {
 			this.line(
 				`Object.defineProperty(${jsClassName(name)}, "__uh", { value: ${goName} });`,
 			);
-		} else if (this._isNamedComposite(t)) {
-			this.useHelper("structKey");
-			this.line(`__uht.set(${JSON.stringify(name)}, ${goName});`);
 		}
+	}
+
+	// A defined slice, map or func type registers its tag in `__uht`; a
+	// generic one registers its base name (`__uhn` adds an instance's
+	// type arguments).
+	_registersUnhashable(t, name) {
+		if (this.structNames.has(name)) return false;
+		const kind = this._underlyingOf(t)?.kind;
+		if (t.typeParams?.length) return ["slice", "map", "func"].includes(kind);
+		return (
+			kind === "func" ||
+			(this._isUnhashableType(t) && this._isNamedComposite(t))
+		);
 	}
 
 	_genTypeDeclBody(decl, methodDecls) {
