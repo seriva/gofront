@@ -2649,6 +2649,41 @@ func main() {
 	);
 });
 
+test("a pointer to a {re, im} struct in an any equals itself, a NaN in it too", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"fmt"
+	"math"
+)
+
+type C struct{ re, im float64 }
+type SA struct{ X any }
+
+func eq[T comparable](a, b T) bool { return a == b }
+
+func main() {
+	p := &struct{ re, im float64 }{math.NaN(), 0}
+	p32 := &struct{ re, im float32 }{float32(math.NaN()), 0}
+	pc := &C{math.NaN(), 0}
+	fmt.Println(any(p) == any(p), any(p) != any(p), any(p32) == any(p32), any(pc) == any(pc))
+	fmt.Println(eq[any](p, p), eq(p, p), any(SA{p}) == any(SA{p}), any([1]any{p}) == any([1]any{p}))
+	var i any = p
+	switch i {
+	case p:
+		fmt.Println("matched")
+	default:
+		fmt.Println("no match")
+	}
+	c := any(complex(math.NaN(), 0))
+	fmt.Println(c == c, any(complex(1, 2)) == any(complex(1, 2)))
+}
+`,
+		"true false true true\ntrue true true true\nmatched\nfalse true\n",
+	);
+});
+
 test("a boxed defined complex type compares by value (F129)", async () => {
 	await assertAllTargetsOutput(
 		`package main

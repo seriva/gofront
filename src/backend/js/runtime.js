@@ -1291,12 +1291,14 @@ var __ifeq1 = __ifeq1 || function(a, b) {
   // Struct values boxed by __ifv compare field by field; two struct types
   // (anonymous ones too, told apart by their tags) are never equal.
   if (a.__v === true && b.__v === true) return __ifsame(a, b) && __equal(a, b);
-  // Complex values are plain {re, im} objects: equal when both parts are.
+  // Complex values are plain {re, im} objects: equal when both parts are. A
+  // pointer to a {re, im} struct has their shape: compared with itself, it
+  // is equal by identity (see \`__ifsc\`), a complex value never is with NaN.
   if (a.constructor === Object && b.constructor === Object &&
       a.__t === b.__t && a.__v !== true && b.__v !== true &&
       typeof a.re === "number" && typeof a.im === "number" && typeof b.re === "number" && typeof b.im === "number" &&
       Object.keys(a).length === 2 && Object.keys(b).length === 2) {
-    return a.re === b.re && a.im === b.im;
+    return __equal(a, b);
   }
   // Array values of the same type compare element by element (slices and
   // defined slice types panic above).
