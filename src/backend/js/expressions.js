@@ -507,7 +507,7 @@ const BUILTIN_GEN = {
 		if (s._isStructType(t)) {
 			const name = t.name ?? (t.kind === "named" ? t.name : null);
 			if (name) return `new ${jsClassName(name)}()`;
-			return s.zeroValueForExpr(typeNode);
+			return s._markAnonStructPtr(t, s.zeroValueForExpr(typeNode));
 		}
 		const zero = s.zeroValueForExpr(typeNode);
 		return `{ value: ${zero} }`;
@@ -1446,14 +1446,23 @@ export const expressionGenMethods = {
 				expr.operand._isAddressOf = true;
 				// For boxed vars, &x returns the box itself
 				if (this._boxedVars.has(expr.operand.name)) {
-					return this.genExpr(expr.operand);
+					const js = this.genExpr(expr.operand);
+					// A struct type argument's variable is the struct itself: the
+					// pointer to it is marked as `new(T)` marks it.
+					const tp = expr.operand._type;
+					if (tp?.kind !== "typeParam") return js;
+					this.useHelper("ifaceBox");
+					return `((__v) => (${this._typeParamIsStructJs(tp.name)} ? __ifp(__v) : __v))(${js})`;
 				}
 			}
 			if (
 				this._isStructType(expr.operand._type) ||
 				this._isStructExpr(expr.operand)
 			) {
-				return this.genExpr(expr.operand);
+				return this._markAnonStructPtr(
+					expr.operand._type,
+					this.genExpr(expr.operand),
+				);
 			}
 			if (expr.operand.kind === "IndexExpr") {
 				const obj = this.genExpr(expr.operand.expr);
@@ -3436,7 +3445,11 @@ export const expressionGenMethods = {
 			([name, ft]) =>
 				`${jsMemberName(name)}: ${values.get(name) ?? this.zeroValueForType(ft)}`,
 		);
-		return `{ ${fields.join(", ")} }`;
+		const lit = `{ ${fields.join(", ")} }`;
+		// An elided `&` (`[]*struct{ X int }{{1}}`) makes it a pointer.
+		return expr._type?.kind === "pointer"
+			? this._markAnonStructPtr(lt, lit)
+			: lit;
 	},
 
 	_genImplicitCompositeLit(expr) {
@@ -3660,7 +3673,24 @@ export const expressionGenMethods = {
 		const zero = this.zeroValueForExpr(
 			arg.kind === "TypeExpr" ? arg.type : arg,
 		);
-		return `((__v) => (${this._typeParamIsStructJs(base.name)} ? __v : { value: __v }))(${zero})`;
+		this.useHelper("ifaceBox");
+		return `((__v) => (${this._typeParamIsStructJs(base.name)} ? __ifp(__v) : { value: __v }))(${zero})`;
+	},
+
+	// A pointer to an anonymous struct is the plain object its value is too:
+	// the \`__p\` mark tells it from a value, so \`==\` compares it by address
+	// wherever it is held (see \`__ifsc\`). \`js\` is the pointer, \`t\` the
+	// struct type.
+	_markAnonStructPtr(t, js) {
+		const base = t?.kind === "named" ? namedUnderlying(t, this.checker) : t;
+		if (
+			base?.kind !== "struct" ||
+			this._structClassName(t) ||
+			this._structClassName(base)
+		)
+			return js;
+		this.useHelper("ifaceBox");
+		return `__ifp(${js})`;
 	},
 
 	_genericStructNew(name, typeArgs, args = []) {

@@ -1009,7 +1009,10 @@ export class CodeGen {
 		if (unwrap) this.line("static { this.prototype.Unwrap.__multi = true; }");
 	}
 
+	// A defined pointer type's box holds its pointer in `_p`, as the box of
+	// `*T` does: `==` on interfaces compares such a box by address.
 	_namedBoxField(underlying) {
+		if (underlying?.kind === "pointer") return "_p";
 		if (underlying?.kind === "func") return "_fn";
 		if (underlying?.kind === "map") return "_map";
 		return "_items";

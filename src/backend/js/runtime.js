@@ -586,6 +586,8 @@ var __ity = __ity || function(x, t, ptr, sl, fn, h) {
   if ((typeof x === "object" || typeof x === "function") && Object.isExtensible(x)) {
     Object.defineProperty(x, "__t", { value: t, configurable: true, writable: true });
     if (h) Object.defineProperty(x, "__h", { value: true, configurable: true });
+    // An array marked \`ptr\` holds pointers (a pointer to an array is not one).
+    if (ptr && Array.isArray(x)) Object.defineProperty(x, "__pe", { value: 1 });
   }${
 		host
 			? `
@@ -1094,7 +1096,8 @@ var __ifsc = __ifsc || function(a, d) {
     if (Object(a) !== a || a.__p || a.__t?.[0] === "*") return a;
     if (ArrayBuffer.isView(a)) return a.slice();
     if (Array.isArray(a)) {
-      const p = /^(\\[\\d+\\])+\\*/.test(a.__t);
+      // Its elements are pointers (\`__pe\`, see \`__ity\`): they stay shared.
+      const p = a.__pe || /^(\\[\\d+\\])+\\*/.test(a.__t);
       return d || typeof a.__t === "string" ? a.map((e) => __ifsc(e, !p)) : a.slice();
     }
     if (a.__clone && (d || a.__v || a.__gfUnbox)) return a.__clone();
@@ -1285,6 +1288,9 @@ var __ifeq1 = __ifeq1 || function(a, b) {
     const ua = a.__gfUnbox(), ub = b.__gfUnbox();
     if (ua != null && ub != null && ua.__target !== undefined && ub.__target !== undefined)
       return ua.__target === ub.__target && ua.__index === ub.__index;
+    // A pointer box (\`*T\` of a type with methods, or a defined pointer
+    // type) compares by address.
+    if (a._p !== undefined) return ua === ub;
     // A box compared with itself compares with a copy (see \`__ifsc\`).
     return __equal(a, b);
   }

@@ -2684,6 +2684,107 @@ func main() {
 	);
 });
 
+test("a pointer to an anonymous struct compares by address inside arrays, structs and type parameters", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"fmt"
+	"math"
+)
+
+type S struct{ A [1]*struct{ re, im float64 } }
+type SP struct{ P *struct{ re, im float64 } }
+
+func eq[T comparable](a, b T) bool { return a == b }
+
+func addr[T any](v T) *T { return &v }
+
+func main() {
+	p := &struct{ re, im float64 }{math.NaN(), 0}
+	a := [1]*struct{ re, im float64 }{p}
+	var ia any = a
+	fmt.Println(a == a, a != a, ia == ia, any(a) == any(a), eq(a, a))
+	s := S{A: a}
+	var is any = s
+	fmt.Println(s == s, is == is, eq(s, s))
+	aa := [1][1]*struct{ re, im float64 }{{p}}
+	as := [1]SP{{P: p}}
+	fmt.Println(aa == aa, any(aa) == any(aa), as == as, any(as) == any(as))
+	p32 := &struct{ re, im float32 }{float32(math.NaN()), 0}
+	pa := &struct{ re, im any }{math.NaN(), 0}
+	pm := &struct {
+		re   float64
+		name string
+	}{math.NaN(), "n"}
+	am := [1]*struct {
+		re   float64
+		name string
+	}{pm}
+	fmt.Println([1]*struct{ re, im float32 }{p32} == [1]*struct{ re, im float32 }{p32}, any([1]*struct{ re, im any }{pa}) == any([1]*struct{ re, im any }{pa}), eq(am, am))
+	switch a {
+	case a:
+		fmt.Println("matched")
+	}
+	m := map[string]any{"a": a}
+	fmt.Println(m["a"] == m["a"])
+	q := new(struct{ re, im float64 })
+	q.re = math.NaN()
+	v := struct{ re, im float64 }{math.NaN(), 0}
+	ps := []*struct{ re, im float64 }{{math.NaN(), 0}}
+	g := addr(struct{ re, im float64 }{math.NaN(), 0})
+	fmt.Println([1]*struct{ re, im float64 }{q} == [1]*struct{ re, im float64 }{q}, [1]*struct{ re, im float64 }{&v} == [1]*struct{ re, im float64 }{&v}, [1]*struct{ re, im float64 }{ps[0]} == [1]*struct{ re, im float64 }{ps[0]}, [1]*struct{ re, im float64 }{g} == [1]*struct{ re, im float64 }{g})
+}
+`,
+		"true false true true true\ntrue true true\ntrue true true true\ntrue true true\nmatched\ntrue\ntrue true true true\n",
+	);
+});
+
+test("a defined pointer type compares by address, held in an any or an array too", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"fmt"
+	"math"
+)
+
+type T struct{ X float64 }
+type P *struct{ re, im float64 }
+type PX *struct{ x float64 }
+type PT *T
+type PA *[2]float64
+type PC *complex128
+type M int
+
+func (m *M) F() {}
+
+func eq[V comparable](a, b V) bool { return a == b }
+
+func main() {
+	var p P = &struct{ re, im float64 }{math.NaN(), 0}
+	var ip any = p
+	a := [1]P{p}
+	var ia any = a
+	fmt.Println(p == p, ip == ip, ip != ip, a == a, ia == ia)
+	var x PX = &struct{ x float64 }{math.NaN()}
+	var t PT = &T{math.NaN()}
+	var pa PA = &[2]float64{math.NaN(), 0}
+	c := complex(math.NaN(), 0)
+	var pc PC = &c
+	fmt.Println(any(x) == any(x), any([1]PT{t}) == any([1]PT{t}), any(pa) == any(pa), any([1]PA{pa}) == any([1]PA{pa}), any(pc) == any(pc), any(struct{ I any }{x}) == any(struct{ I any }{x}))
+	var p1 P = &struct{ re, im float64 }{1, 2}
+	var p2 P = &struct{ re, im float64 }{1, 2}
+	var t1 PT = &T{1}
+	var t2 PT = &T{1}
+	m1, m2 := M(1), M(1)
+	fmt.Println(any(p1) == any(p2), any(t1) == any(t2), any(&m1) == any(&m2), any(&m1) == any(&m1), eq(any(p1), any(p2)))
+}
+`,
+		"true true false true true\ntrue true true true true true\nfalse false false true false\n",
+	);
+});
+
 test("a boxed defined complex type compares by value (F129)", async () => {
 	await assertAllTargetsOutput(
 		`package main

@@ -456,10 +456,11 @@ export const typeInfoGenMethods = {
 		return `__ity(${js}, ${tag}${this._dynTagFlags(t)})`;
 	},
 
-	// Extra `__ity` arguments: `, true` marks a pointer, `, false, true` a
-	// defined slice type, and `, false, false, true` a defined func type.
+	// Extra `__ity` arguments: `, true` marks a pointer or an array of
+	// pointers, `, false, true` a defined slice type, and `, false, false,
+	// true` a defined func type.
 	_dynTagFlags(t) {
-		if (t?.kind === "pointer") return ", true";
+		if (t?.kind === "pointer" || this._isPointerArray(t)) return ", true";
 		if (this._isNamedComposite(t) && this._underlyingOf(t)?.kind === "slice")
 			return ", false, true";
 		if (
@@ -469,6 +470,16 @@ export const typeInfoGenMethods = {
 		)
 			return ", false, false, true";
 		return "";
+	},
+
+	// Whether `t` is an array (of arrays) whose elements are pointers, a
+	// defined pointer type's included: `==` compares them by address.
+	_isPointerArray(t) {
+		let u = this._underlyingOf(t);
+		if (u?.kind !== "array") return false;
+		for (let i = 0; i < 16 && u?.kind === "array"; i++)
+			u = this._underlyingOf(u.elem);
+		return u?.kind === "pointer";
 	},
 
 	// JS expression for the run-time type tag of a map, slice, array, func or
