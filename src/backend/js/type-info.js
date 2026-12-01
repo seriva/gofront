@@ -441,7 +441,8 @@ export const typeInfoGenMethods = {
 
 	// The call tagging the value `js` with the type tag `tag` (JS source) as
 	// it enters an interface from static type `t`.
-	_ityCall(js, tag, t) {
+	// `host`: the value is a function JavaScript implements (see `__ity`).
+	_ityCall(js, tag, t, host = false) {
 		this.useHelper("ifaceBox");
 		// A `.d.ts` object is tagged in a side table, never on the object, and
 		// so is a frozen slice or map of them.
@@ -450,6 +451,7 @@ export const typeInfoGenMethods = {
 		// A complex value is a shared immutable object: the box that carries
 		// the tag is a copy, so another box of the same object keeps its type.
 		if (isPlainComplex64(t)) js = `{ ...${js} }`;
+		if (host) return `__ity(${js}, ${tag}, 0, 0, 0, 1)`;
 		return `__ity(${js}, ${tag}${this._dynTagFlags(t)})`;
 	},
 
@@ -574,27 +576,6 @@ export const typeInfoGenMethods = {
 		return null;
 	},
 
-	// Whether Go cannot hash a value of type `t` (it contains a slice, map or
-	// func), so using it as an interface map key panics.
-	_isUnhashableType(t, depth = 0) {
-		if (!t || depth > 8 || mentionsTypeParam(t)) return false;
-		const u = this._underlyingOf(t) ?? t;
-		switch (u.kind) {
-			case "slice":
-			case "map":
-			case "func":
-				return true;
-			case "array":
-				return this._isUnhashableType(u.elem, depth + 1);
-			case "struct":
-				return [...(u.fields?.values() ?? [])].some((f) =>
-					this._isUnhashableType(f, depth + 1),
-				);
-			default:
-				return false;
-		}
-	},
-
 	// A named slice, array or map type: its values are plain JS arrays and
 	// objects, told apart in an interface by a tag carrying the type's name.
 	_isNamedComposite(t) {
@@ -603,9 +584,51 @@ export const typeInfoGenMethods = {
 		return kind === "slice" || kind === "array" || kind === "map";
 	},
 
-	// `typeStr` with the spellings of identical types unified.
+	// Whether Go can compare values of type `t`: true when it never can,
+	// else the names of the type parameters whose type arguments decide (none:
+	// it always can).
+	_cmpDeps(t, deps = new Set(), depth = 0) {
+		if (!t || depth > 8) return deps;
+		if (t.kind === "typeParam") return deps.add(t.name);
+		const u = this._underlyingOf(t) ?? t;
+		switch (u.kind) {
+			case "slice":
+			case "map":
+			case "func":
+				return true;
+			case "array":
+				return this._cmpDeps(u.elem, deps, depth + 1);
+			case "struct":
+				for (const f of u.fields?.values() ?? [])
+					if (this._cmpDeps(f, deps, depth + 1) === true) return true;
+				return deps;
+			default:
+				return deps;
+		}
+	},
+
+	// Records the key `k` of type `t` when Go cannot compare `t` and no
+	// declaration registers it: an unnamed array or struct type, a generic
+	// instance, or a struct or boxed type spelled as a type argument (see
+	// HELPER_UHN). The chunk registers them first (`_uhKeyLines`).
+	_noteUncomparableKey(t, k) {
+		if (!t || this._uhKeys.has(k) || mentionsTypeParam(t)) return;
+		const spelled =
+			t.kind === "named" || (t.kind === "struct" && t.name)
+				? t.typeArgs?.length > 0 ||
+					this._underlyingOf(t)?.kind === "struct" ||
+					Boolean(this._namedBoxInfo(t))
+				: t.kind === "array" || t.kind === "struct";
+		if (spelled && this._cmpDeps(t) === true)
+			this._uhKeys.set(k, goTypeName(t));
+	},
+
+	// `typeStr` with the spellings of identical types unified (a key Go
+	// cannot compare is recorded for the run-time comparability check).
 	_dynTypeName(t) {
-		return this._dynTypeKey(t);
+		const k = this._dynTypeKey(t);
+		this._noteUncomparableKey(t, k);
+		return k;
 	},
 
 	// `typeStr`, but an unnamed struct lists its fields, so two anonymous

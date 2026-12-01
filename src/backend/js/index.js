@@ -71,6 +71,7 @@ import {
 	HELPER_IFACE_BOX_HOST,
 	HELPER_IFEQ,
 	HELPER_IFNZ,
+	HELPER_IK,
 	HELPER_INJECT_STYLES,
 	HELPER_ISPTR,
 	HELPER_JSONRT,
@@ -99,6 +100,7 @@ import {
 	HELPER_U8DEC,
 	HELPER_U8ENC,
 	HELPER_UHN,
+	HELPER_UHX,
 	HELPER_VA,
 	HELPER_VCLONE,
 } from "./runtime.js";
@@ -110,11 +112,18 @@ import { typeInfoGenMethods } from "./type-info.js";
 
 export { buildSourceMap, buildWasmSourceMap };
 
+// The helpers `==` and interface map keys need: they share one
+// comparability check (`uhx`).
+const EQ_HELPER_DEPS = {
+	ifeq: ["equal"],
+	geq: ["equal", "ifeq", "vclone"],
+	equal: ["uhx"],
+	ik: ["structKey", "uhx"],
+	uhx: ["uhn"],
+};
+
 // Runtime helpers by registry name, in output order.  Mark one as needed with
 // `this.useHelper(name)`; `_prependHelpers` emits every marked entry.
-// Helpers that name an uncomparable or unhashable dynamic type.
-const UHN_USERS = new Set(["ifeq", "geq", "structKey"]);
-
 const HELPER_MAP = [
 	["len", HELPER_LEN],
 	["u8enc", HELPER_U8ENC],
@@ -157,7 +166,9 @@ const HELPER_MAP = [
 	["nilMap", HELPER_NIL_MAP],
 	["nm", HELPER_NM],
 	["uhn", HELPER_UHN],
+	["uhx", HELPER_UHX],
 	["structKey", HELPER_STRUCT_KEY],
+	["ik", HELPER_IK],
 	["generics", HELPER_GENERICS],
 	["error", HELPER_ERROR],
 	["jsonrt", HELPER_JSONRT],
@@ -297,6 +308,8 @@ export class CodeGen {
 		this.indent = 0;
 		this.structNames = new Set();
 		this.structFields = new Map();
+		// Type keys Go cannot compare, with their Go names (`_noteUncomparableKey`).
+		this._uhKeys = new Map();
 		this.namedWrapperNames = new Set();
 		this._classBindings = new Set(); // package-level type names whose class a local could hide
 		this.collectedCss = [];
@@ -453,7 +466,9 @@ export class CodeGen {
 		const initNames = this._emitFuncDecls(program);
 		this._emitHoistedLocals(hoistedAt);
 		this._callInitAndMain(initNames, program, isTest);
-		const prependedLines = this._prependHelpers(isTest);
+		const uhKeys = this._uhKeyLines();
+		this.out.unshift(...uhKeys);
+		const prependedLines = this._prependHelpers(isTest) + uhKeys.length;
 		return this._finalizeOutput(prependedLines);
 	}
 
@@ -743,9 +758,7 @@ export class CodeGen {
 	/** Marks a runtime helper (key of HELPER_MAP) as needed by the output. */
 	useHelper(name) {
 		this._helpers.add(name);
-		if (name === "ifeq" || name === "geq") this._helpers.add("equal");
-		if (name === "geq") this._helpers.add("ifeq");
-		if (UHN_USERS.has(name)) this._helpers.add("uhn");
+		for (const dep of EQ_HELPER_DEPS[name] ?? []) this.useHelper(dep);
 		if (name === "json") {
 			this._helpers.add("error");
 		}
@@ -852,39 +865,53 @@ export class CodeGen {
 		this._genUnhashableMark(decl.name);
 	}
 
-	// Marks a defined type Go cannot hash so `__ik` can name it in the panic
-	// of an interface-keyed map insert: a struct class carries `__uh`, a
-	// defined slice or map type registers its interface tag.
+	// Marks a defined type Go cannot compare or hash, so `==` and map keys on
+	// an interface holding it panic naming it (see HELPER_UHX): a struct
+	// class or the box class of a type with methods carries `__uh`, its Go
+	// name (a generic one whose type arguments decide: the name and their
+	// indexes); a tagged defined slice, map, func or array type registers its
+	// tag in `__uht` (a generic one its base name).
 	_genUnhashableMark(name) {
 		const t = this.checker?.types.get(name);
-		if (t?.kind !== "named" || (t.typeArgs?.length && !t.typeParams?.length))
-			return;
-		const goName = JSON.stringify(goTypeName(t));
-		if (this._registersUnhashable(t, name)) {
+		const mark = this._uncomparableMark(t);
+		if (mark === null) return;
+		const cls = this.structNames.has(name)
+			? jsClassName(name)
+			: this._namedBoxInfo(t)?.cls;
+		if (cls) {
+			this.line(`Object.defineProperty(${cls}, "__uh", { value: ${mark} });`);
+		} else if (!mark.startsWith("[")) {
 			this.useHelper("uhn");
-			this.line(`__uht.set(${JSON.stringify(name)}, ${goName});`);
-		} else if (
-			this.structNames.has(name) &&
-			!t.typeParams?.length &&
-			this._isUnhashableType(t)
-		) {
-			this.line(
-				`Object.defineProperty(${jsClassName(name)}, "__uh", { value: ${goName} });`,
-			);
+			this.line(`__uht.set(${JSON.stringify(name)}, ${mark});`);
 		}
 	}
 
-	// A defined slice, map or func type registers its tag in `__uht`; a
-	// generic one registers its base name (`__uhn` adds an instance's
-	// type arguments).
-	_registersUnhashable(t, name) {
-		if (this.structNames.has(name)) return false;
-		const kind = this._underlyingOf(t)?.kind;
-		if (t.typeParams?.length) return ["slice", "map", "func"].includes(kind);
-		return (
-			kind === "func" ||
-			(this._isUnhashableType(t) && this._isNamedComposite(t))
+	// The `__uh` mark (JS source) of declared type `t` when Go cannot always
+	// compare it: its Go name, or for a generic type whose type arguments
+	// decide, the name and their indexes; null otherwise.
+	_uncomparableMark(t) {
+		if (
+			t?.kind !== "named" ||
+			t._generic?.isAlias ||
+			(t.typeArgs?.length && !t.typeParams?.length)
+		)
+			return null;
+		const deps = this._cmpDeps(this._underlyingOf(t));
+		const goName = JSON.stringify(goTypeName(t));
+		if (deps === true) return goName;
+		const tps = t.typeParams ?? t._generic?.typeParams ?? [];
+		const idx = tps.flatMap((p, i) => (deps.has(p?.name ?? p) ? [i] : []));
+		return idx.length ? `[${[goName, ...idx].join(", ")}]` : null;
+	}
+
+	// The line registering the keys `_noteUncomparableKey` recorded, if any.
+	_uhKeyLines() {
+		if (this._uhKeys.size === 0) return [];
+		this.useHelper("uhn");
+		const sets = [...this._uhKeys].map(
+			([k, n]) => `.set(${JSON.stringify(k)}, ${JSON.stringify(n)})`,
 		);
+		return [`__uht${sets.join("")};`];
 	}
 
 	_genTypeDeclBody(decl, methodDecls) {

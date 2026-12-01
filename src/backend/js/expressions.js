@@ -677,7 +677,7 @@ export const expressionGenMethods = {
 			if (f) {
 				expr._ifaceKeying = true;
 				try {
-					this.useHelper("structKey");
+					this.useHelper("ik");
 					const box = expr._ifaceKeyDyn === "box" ? ", true" : "";
 					return `__ikt(${f}, ${this.genExpr(expr)}${box})`;
 				} finally {
@@ -687,13 +687,13 @@ export const expressionGenMethods = {
 		}
 		if (expr._ifaceKey && !expr._ifaceKeying) {
 			// A string key is its own property key; any other dynamic value is
-			// encoded with its type (see HELPER_STRUCT_KEY).
+			// encoded with its type (see HELPER_IK).
 			const plain =
 				!this._isNamedBoxKind(expr) && this._isStringExprType(expr._type);
 			if (!plain) {
 				expr._ifaceKeying = true;
 				try {
-					this.useHelper("structKey");
+					this.useHelper("ik");
 					const tag = this._ifaceKeyTag(expr._ifaceKeyType);
 					return `__ik(${this.genExpr(expr)}${tag ? `, ${JSON.stringify(tag)}` : ""})`;
 				} finally {
@@ -773,6 +773,7 @@ export const expressionGenMethods = {
 						this.genValueExpr(expr),
 						JSON.stringify(tag),
 						expr._ifaceSrc,
+						this._isHostFuncExpr(expr),
 					);
 				} finally {
 					expr._ityTagging = false;
@@ -1572,6 +1573,19 @@ export const expressionGenMethods = {
 			return `${sel}.bind(${base})`;
 		}
 		return sel;
+	},
+
+	// A function a `.d.ts` declares, possibly converted to a Go func type:
+	// the JavaScript function itself, which compares by identity.
+	_isHostFuncExpr(expr) {
+		let e = expr;
+		for (let i = 0; i < 16 && e; i++) {
+			if (e._type?._hostFunc === true) return true;
+			if (e.kind === "ParenExpr" || e.kind === "TypeConversion") e = e.expr;
+			else if (e.kind === "CallExpr" && e._isTypeConversion) e = e.args?.[0];
+			else return false;
+		}
+		return false;
 	},
 
 	// A variadic browser function stored where Go code may call it with
@@ -3956,8 +3970,11 @@ export const expressionGenMethods = {
 		if (tpEq) return tpEq;
 
 		if (this._isStructEquality(expr)) {
-			this.useHelper("equal");
-			const cmp = `__equal(${this.genExpr(expr.left)}, ${this.genExpr(expr.right)})`;
+			const cmp = this._genValueEqual(
+				expr.left._type,
+				this.genExpr(expr.left),
+				this.genExpr(expr.right),
+			);
 			return expr.op === "==" ? cmp : `!${cmp}`;
 		}
 
@@ -4123,6 +4140,36 @@ export const expressionGenMethods = {
 		this.useHelper("geq");
 		const cmp = `__geq(${factory}, ${this.genExpr(expr.left)}, ${this.genExpr(expr.right)})`;
 		return expr.op === "==" ? cmp : `!${cmp}`;
+	},
+
+	// `l == r` on operands of struct or array type `t`. One that may hold a
+	// float, complex or interface value is compared with itself through a
+	// copy (pointers in it stay shared): a NaN in it is unequal to itself, and
+	// an uncomparable value in an interface field panics.
+	_genValueEqual(t, l, r) {
+		this.useHelper("equal");
+		if (!this._mayBeSelfUnequal(t)) return `__equal(${l}, ${r})`;
+		return `__equal(${l}, ${r}, (__x) => ${this._cloneJs(t, "__x")})`;
+	},
+
+	_mayBeSelfUnequal(t, depth = 0) {
+		if (!t || depth > 8) return false;
+		if (this._isIfaceType(t)) return true;
+		const u = this._underlyingOf(t) ?? t;
+		switch (u.kind) {
+			case "basic":
+				return /^(untyped )?(float|complex)/.test(u.name);
+			case "interface":
+				return true;
+			case "array":
+				return this._mayBeSelfUnequal(u.elem, depth + 1);
+			case "struct":
+				return [...(u.fields?.values() ?? [])].some((f) =>
+					this._mayBeSelfUnequal(f, depth + 1),
+				);
+			default:
+				return false;
+		}
 	},
 
 	_isStructEquality(expr) {
