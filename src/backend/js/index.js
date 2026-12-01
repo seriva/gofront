@@ -308,7 +308,8 @@ export class CodeGen {
 		this.indent = 0;
 		this.structNames = new Set();
 		this.structFields = new Map();
-		// Type keys Go cannot compare, with their Go names (`_noteUncomparableKey`).
+		// Type keys seen, with the Go names of those Go cannot compare (null:
+		// none to register), and `.<name>` Go names (`_noteUncomparableKey`).
 		this._uhKeys = new Map();
 		this.namedWrapperNames = new Set();
 		this._classBindings = new Set(); // package-level type names whose class a local could hide
@@ -906,11 +907,11 @@ export class CodeGen {
 
 	// The line registering the keys `_noteUncomparableKey` recorded, if any.
 	_uhKeyLines() {
-		if (this._uhKeys.size === 0) return [];
+		const sets = [...this._uhKeys]
+			.filter(([, n]) => n !== null)
+			.map(([k, n]) => `.set(${JSON.stringify(k)}, ${JSON.stringify(n)})`);
+		if (sets.length === 0) return [];
 		this.useHelper("uhn");
-		const sets = [...this._uhKeys].map(
-			([k, n]) => `.set(${JSON.stringify(k)}, ${JSON.stringify(n)})`,
-		);
 		return [`__uht${sets.join("")};`];
 	}
 
@@ -961,6 +962,7 @@ export class CodeGen {
 				this.line(`constructor(${field}) { this.${field} = ${field}; }`);
 			}
 			this.line(`__gfUnbox() { return this.${field}; }`);
+			this._genBoxClone(name, field, tpNames);
 			for (const m of methodDecls) {
 				this.blank();
 				this.genMethod(m, { staticNamed: true });
@@ -1152,6 +1154,27 @@ export class CodeGen {
 		}
 		this.useHelper("structKey");
 		this.line("toString() { return __sk(this); }");
+	}
+
+	// The box of an array type whose elements are struct or array values
+	// copies them, so a value compared with itself compares with a copy (see
+	// `__ifsc`): a NaN in it is unequal to itself, pointers in it stay shared.
+	_genBoxClone(name, field, tpNames) {
+		const u = this._underlyingOf(this.checker?.types.get(name));
+		if (u?.kind !== "array") return;
+		const prevZeros = this._typeParamZeros;
+		this._typeParamZeros = tpNames
+			? new Map(tpNames.map((n, i) => [n, `this[__tz]?.[${i}]`]))
+			: null;
+		let copy;
+		try {
+			copy = this._cloneJs(u, `this.${field}`);
+		} finally {
+			this._typeParamZeros = prevZeros;
+		}
+		if (copy === `this.${field}?.slice()`) return;
+		const tz = tpNames ? ", this[__tz]" : "";
+		this.line(`__clone() { return new ${jsClassName(name)}(${copy}${tz}); }`);
 	}
 
 	_genStructClone(name, structTypeAst, fields) {

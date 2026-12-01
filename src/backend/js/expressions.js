@@ -4154,7 +4154,8 @@ export const expressionGenMethods = {
 
 	_mayBeSelfUnequal(t, depth = 0) {
 		if (!t || depth > 8) return false;
-		if (this._isIfaceType(t)) return true;
+		// A type argument may be a float, a complex or an interface type.
+		if (t.kind === "typeParam" || this._isIfaceType(t)) return true;
 		const u = this._underlyingOf(t) ?? t;
 		switch (u.kind) {
 			case "basic":

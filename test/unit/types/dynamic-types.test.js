@@ -7,10 +7,13 @@ import {
 	assertEqual,
 	assertErrorContains,
 	assertJsTargetsOutput,
+	assertOutput,
 	assertProgramOutput,
 	assertWasmProgramOutput,
 	compile,
+	compileDts,
 	compileWasm,
+	runJs,
 	section,
 	test,
 } from "../helpers.js";
@@ -3007,5 +3010,360 @@ func main() {
 }
 `,
 		"runtime error: hash of unhashable type main.F\nruntime error: hash of unhashable type main.GF[int]\nruntime error: hash of unhashable type func()\nruntime error: hash of unhashable type main.MS\nruntime error: hash of unhashable type main.GB[int]\nruntime error: hash of unhashable type main.G[[]int]\nruntime error: hash of unhashable type main.GA[int]\nruntime error: hash of unhashable type [2][]int\nruntime error: hash of unhashable type struct { X []int }\nruntime error: hash of unhashable type []int\nruntime error: hash of unhashable type map[int]int\n5 1 2 5\n",
+	);
+});
+
+test("NaN or an uncomparable value reached through a type parameter makes a struct or array unequal to itself, or panics", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import (
+	"fmt"
+	"math"
+)
+
+type SN struct{ X float64 }
+type G[T any] struct{ V T }
+type P struct{ X float64 }
+
+func eqBox[T comparable](x T) bool { a := G[T]{x}; return a == a }
+func neBox[T comparable](x T) bool { a := G[T]{x}; return a != a }
+func eqArr[T comparable](x T) bool { a := [1][1]T{{x}}; return a == a }
+func eqPtr[T comparable](x T) bool { a := G[*T]{&x}; return a == a }
+func swBox[T comparable](x T) bool {
+	a := G[T]{x}
+	switch a {
+	case a:
+		return true
+	}
+	return false
+}
+
+func try(f func() bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Println(r)
+		}
+	}()
+	fmt.Println(f())
+}
+
+func main() {
+	nan := math.NaN()
+	try(func() bool { return eqBox(nan) })
+	try(func() bool { return neBox(nan) })
+	try(func() bool { return eqBox(SN{nan}) })
+	try(func() bool { return eqArr(SN{nan}) })
+	try(func() bool { return swBox(nan) })
+	try(func() bool { return eqBox(1) && eqArr(SN{1}) && swBox("a") })
+	try(func() bool { return eqPtr(nan) && eqPtr(P{nan}) })
+	try(func() bool { return eqBox[any]([]int{1}) })
+	try(func() bool { return swBox[any]([]int{1}) })
+	try(func() bool { return eqArr[any](map[int]int{}) })
+}
+`,
+		"false\ntrue\nfalse\nfalse\nfalse\ntrue\ntrue\nruntime error: comparing uncomparable type []int\nruntime error: comparing uncomparable type []int\nruntime error: comparing uncomparable type map[int]int\n",
+	);
+});
+
+test("a boxed defined type with methods or a struct nested at any depth inside an interface field compares by value", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import (
+	"fmt"
+	"math"
+)
+
+type SN struct{ X float64 }
+type SAny struct{ X any }
+type Outer struct{ In SN }
+type Outer2 struct{ O Outer }
+type P struct{ X float64 }
+type W struct{ P *P }
+type MF64 float64
+type MC128 complex128
+type MA [1]float64
+
+func (MF64) M()  {}
+func (MC128) M() {}
+func (MA) M()    {}
+
+func eq[T comparable](a, b T) bool { return a == b }
+
+func main() {
+	nan := math.NaN()
+	smf := SAny{MF64(nan)}
+	smc := SAny{MC128(complex(nan, 0))}
+	sma := SAny{MA{nan}}
+	fmt.Println(smf == smf, smf != smf, smc == smc, sma == sma)
+	so2 := SAny{Outer2{Outer{SN{nan}}}}
+	ao2 := [1]any{Outer2{Outer{SN{nan}}}}
+	fmt.Println(so2 == so2, any(so2) == any(so2), ao2 == ao2, any(ao2) == any(ao2), eq(so2, so2))
+	var anon struct{ A struct{ B struct{ X float64 } } }
+	anon.A.B.X = nan
+	sanon := SAny{anon}
+	sarr := SAny{[1][1]SN{{{nan}}}}
+	aarr := [1][1]any{{SN{nan}}}
+	fmt.Println(sanon == sanon, sarr == sarr, aarr == aarr)
+	switch so2 {
+	case so2:
+		fmt.Println("matched")
+	default:
+		fmt.Println("no match")
+	}
+	// Pointers stay compared by identity, equal values stay equal.
+	w := W{&P{nan}}
+	sw := SAny{w}
+	pf := MF64(nan)
+	sp := SAny{&pf}
+	fmt.Println(sw == sw, [1]any{w} == [1]any{w}, any([1]W{w}) == any([1]W{w}), sp == sp)
+	fmt.Println(SAny{Outer2{Outer{SN{1}}}} == SAny{Outer2{Outer{SN{1}}}}, SAny{Outer2{Outer{SN{1}}}} == SAny{Outer2{Outer{SN{2}}}}, SAny{MF64(1)} == SAny{MF64(1)})
+}
+`,
+		"false true false false\nfalse false false false false\nfalse false false\nno match\ntrue true true true\ntrue false true\n",
+	);
+});
+
+test("a boxed defined array type with methods holding structs compares by value, also with itself", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import (
+	"fmt"
+	"math"
+)
+
+type SN struct{ X float64 }
+type MA2 [1]SN
+
+func (MA2) M() {}
+
+type MA3 [1][1]float64
+
+func (MA3) M() {}
+
+type P struct{ X float64 }
+type MAP [1]*P
+
+func (MAP) M() {}
+
+type GA[T any] [1]T
+
+func (g GA[T]) M() {}
+
+type MS string
+
+func (MS) M() {}
+
+type MF float64
+
+func (MF) M()  {}
+func (*MF) N() {}
+
+type MC complex128
+
+func (MC) M() {}
+
+type SAny struct{ X any }
+
+func main() {
+	nan := math.NaN()
+	x := any(MA2{{nan}})
+	y := SAny{MA2{{nan}}}
+	z := any(MA3{{nan}})
+	p := any(MAP{&P{nan}})
+	fmt.Println(x == x, y == y, z == z, p == p)
+	g := any(GA[SN]{{nan}})
+	g1 := any(GA[SN]{{1}})
+	fmt.Println(g == g, g1 == g1, g1 == any(GA[SN]{{1}}), g1 == any(GA[SN]{{2}}), any(GA[int]{1}) == any(GA[int]{1}))
+	fmt.Println(any(MS("a")) == any(MS("a")), any(MS("a")) == any(MS("b")), any(MF(1)) == any(MF(1)), any(MF(nan)) == any(MF(nan)))
+	m := MF(nan)
+	pm := &m
+	fmt.Println(any(pm) == any(pm), any(MC(complex(1, 2))) == any(MC(complex(1, 2))), any(MA2{{1}}) == any(MA2{{1}}), any(MA2{{1}}) == any(MA2{{2}}))
+}
+`,
+		"false false false true\nfalse true true false true\ntrue false true false\ntrue true true false\n",
+	);
+});
+
+test("an uncomparable value nested inside an interface map key panics at any depth", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type SAny struct{ X any }
+type OuterAny struct{ S SAny }
+type O2 struct{ O OuterAny }
+type G[T any] struct{ V T }
+
+func try(k any) {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Println(r)
+		}
+	}()
+	m := map[any]int{}
+	m[k] = 1
+	m[k] = 2
+	fmt.Println(len(m), m[k])
+}
+
+func main() {
+	try(any([1]SAny{{[]int{}}}))
+	try(any(O2{OuterAny{SAny{[]int{}}}}))
+	try(any([1]struct{ X any }{{[]int{}}}))
+	try(any([1][1]SAny{{{map[int]int{}}}}))
+	try(any(SAny{SAny{[]int{}}}))
+	var a struct{ A struct{ B struct{ X any } } }
+	a.A.B.X = []int{}
+	try(any(a))
+	try(any(G[any]{[]int{}}))
+	// A pointer to an unhashable value is a key; hashable nested values are keys.
+	try(any(&SAny{[]int{}}))
+	try(any([1]*SAny{{[]int{}}}))
+	try(any(struct{ P *SAny }{&SAny{[]int{}}}))
+	try(any(O2{OuterAny{SAny{1}}}))
+	try(any([2]SAny{{1}, {"a"}}))
+}
+`,
+		"runtime error: hash of unhashable type []int\nruntime error: hash of unhashable type []int\nruntime error: hash of unhashable type []int\nruntime error: hash of unhashable type map[int]int\nruntime error: hash of unhashable type []int\nruntime error: hash of unhashable type []int\nruntime error: hash of unhashable type []int\n1 2\n1 2\n1 2\n1 2\n1 2\n",
+	);
+});
+
+test("the panic of an uncomparable or unhashable type spells its Go type name", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type MS []int
+type MP map[string]int
+type US struct{ A int }
+type SInt int
+
+func (SInt) M() {}
+
+type GF[T any] func(T)
+
+func makeStruct[T any]() any  { return struct{ X T }{} }
+func makeStruct3[T any]() any { return struct{ X struct{ Y T } }{} }
+
+func try(a any) {
+	defer func() { fmt.Println(recover()) }()
+	fmt.Println(a == a)
+}
+
+func hash(k any) {
+	defer func() { fmt.Println(recover()) }()
+	m := map[any]int{}
+	m[k] = 1
+}
+
+func main() {
+	try(makeStruct[MS]())
+	try(makeStruct3[[]int]())
+	try(any(SInt.M))
+	try(any([]US{}))
+	try(any(map[US]MS{}))
+	try(any(func(u US, s ...SInt) (MS, error) { return nil, nil }))
+	try(makeStruct[MP]())
+	try(makeStruct[func(US)]())
+	try(makeStruct[[]map[string][]*US]())
+	try(any(GF[US](nil)))
+	try(any(struct {
+		US
+		X []int \`json:"x"\`
+	}{}))
+	hash(makeStruct3[[]int]())
+	hash(any([]US{}))
+}
+`,
+		'runtime error: comparing uncomparable type struct { X main.MS }\nruntime error: comparing uncomparable type struct { X struct { Y []int } }\nruntime error: comparing uncomparable type func(main.SInt)\nruntime error: comparing uncomparable type []main.US\nruntime error: comparing uncomparable type map[main.US]main.MS\nruntime error: comparing uncomparable type func(main.US, ...main.SInt) (main.MS, error)\nruntime error: comparing uncomparable type struct { X main.MP }\nruntime error: comparing uncomparable type struct { X func(main.US) }\nruntime error: comparing uncomparable type struct { X []map[string][]*main.US }\nruntime error: comparing uncomparable type main.GF[main.US]\nruntime error: comparing uncomparable type struct { main.US; X []int "json:\\"x\\"" }\nruntime error: hash of unhashable type struct { X struct { Y []int } }\nruntime error: hash of unhashable type []main.US\n',
+	);
+});
+
+test("the panic of an uncomparable type names types of another package by their package", async () => {
+	await assertOutput(
+		`package main
+
+import (
+	"fmt"
+	"./util"
+)
+
+type T struct{ B int }
+
+func mk[X any]() any { return struct{ F X }{} }
+
+func try(a any) {
+	defer func() { fmt.Println(recover()) }()
+	fmt.Println(a == a)
+}
+
+func main() {
+	try(util.MakeT())
+	try(util.MakeU())
+	try(any([]T{}))
+	try(mk[util.L]())
+	try(mk[[]util.U]())
+}
+`,
+		"runtime error: comparing uncomparable type []util.T\nruntime error: comparing uncomparable type map[string]util.U\nruntime error: comparing uncomparable type []main.T\nruntime error: comparing uncomparable type struct { F util.L }\nruntime error: comparing uncomparable type struct { F []util.U }\n",
+		{
+			targets: ["js", "both"],
+			files: {
+				"util/util.go": `package util
+
+type T struct{ A int }
+type U struct{ C int }
+type L []int
+
+func MakeT() any { return []T{} }
+func MakeU() any { return map[string]U{} }
+`,
+			},
+		},
+	);
+});
+
+test("a JavaScript function compared with a Go function in an interface gives one answer either way", () => {
+	const r = compileDts(
+		"declare function onEv(...a: any[]): void;\ndeclare var dyn: any;",
+		`package main
+
+import (
+	"fmt"
+	"js:./types.d.ts"
+)
+
+type SAny struct{ X any }
+
+func try(f func() bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Println(r)
+		}
+	}()
+	fmt.Println(f())
+}
+
+func main() {
+	goFn := func(a ...any) {}
+	try(func() bool { return any(onEv) == any(goFn) || any(goFn) == any(onEv) })
+	try(func() bool { return any(onEv) != any(goFn) && any(goFn) != any(onEv) })
+	try(func() bool { return SAny{onEv} == SAny{goFn} || SAny{goFn} == SAny{onEv} })
+	try(func() bool { return any(onEv) == any(onEv) && SAny{onEv} == SAny{onEv} })
+	dyn.f = onEv
+	try(func() bool { return dyn.f == any(onEv) && any(goFn) != dyn.f })
+	try(func() bool { return any(goFn) == any(goFn) })
+}
+`,
+	);
+	assertEqual((r.errors ?? []).map((e) => e.message).join(), "");
+	assertEqual(
+		runJs(r.js, { onEv() {}, dyn: {} }),
+		"false\ntrue\nfalse\ntrue\ntrue\nruntime error: comparing uncomparable type func(...interface {})",
 	);
 });

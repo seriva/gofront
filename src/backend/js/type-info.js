@@ -8,6 +8,7 @@
 
 import { forEachChild } from "../../lower/index.js";
 import {
+	displayTypeName,
 	embeddedFieldName,
 	isAny,
 	isComplex64,
@@ -610,17 +611,39 @@ export const typeInfoGenMethods = {
 	// Records the key `k` of type `t` when Go cannot compare `t` and no
 	// declaration registers it: an unnamed array or struct type, a generic
 	// instance, or a struct or boxed type spelled as a type argument (see
-	// HELPER_UHN). The chunk registers them first (`_uhKeyLines`).
+	// HELPER_UHN). The chunk registers them first (`_uhKeyLines`); a key
+	// seen once maps to null when nothing needs registering.
 	_noteUncomparableKey(t, k) {
 		if (!t || this._uhKeys.has(k) || mentionsTypeParam(t)) return;
+		this._uhKeys.set(k, null);
+		if (this._cmpDeps(t) !== true) return;
+		this._noteForeignNames(t);
 		const spelled =
 			t.kind === "named" || (t.kind === "struct" && t.name)
 				? t.typeArgs?.length > 0 ||
 					this._underlyingOf(t)?.kind === "struct" ||
 					Boolean(this._namedBoxInfo(t))
 				: t.kind === "array" || t.kind === "struct";
-		if (spelled && this._cmpDeps(t) === true)
-			this._uhKeys.set(k, goTypeName(t));
+		if (spelled) this._uhKeys.set(k, goTypeName(t));
+	},
+
+	// Records, under `.<name>`, the Go name of each named type of another
+	// package that `t` mentions and whose key does not show its package
+	// (`__ugo` takes any other type name to be `main`'s).
+	_noteForeignNames(t, depth = 0) {
+		if (!t || depth > 8) return;
+		const next = (x) => this._noteForeignNames(x, depth + 1);
+		if (t.name && ["named", "struct", "interface"].includes(t.kind)) {
+			const shown = displayTypeName(t.name);
+			if (t._pkgName && t._pkgName !== "main" && !shown.includes("."))
+				this._uhKeys.set(`.${t.name}`, `${t._pkgName}.${shown}`);
+			for (const a of t.typeArgs ?? []) next(a);
+			return;
+		}
+		for (const x of [t.elem, t.key, t.value, t.base, ...(t.params ?? [])])
+			next(x);
+		for (const x of [...(t.returns ?? []), ...(t.fields?.values() ?? [])])
+			next(x);
 	},
 
 	// `typeStr` with the spellings of identical types unified (a key Go
