@@ -8,6 +8,7 @@
 
 import { forEachChild } from "../../lower/index.js";
 import {
+	embeddedFieldName,
 	isAny,
 	isComplex64,
 	isTypedArraySlice,
@@ -22,6 +23,16 @@ const BASIC_KEY_NAMES = { byte: "uint8", rune: "int32", any: "interface {}" };
 
 // An unnamed complex64 (a defined one is boxed as its class).
 const isPlainComplex64 = (t) => t?.kind === "basic" && isComplex64(t);
+
+// The type node kind an assertion to a type of each composite kind has.
+const ASSERT_NODE_KINDS = {
+	pointer: "PointerType",
+	struct: "StructType",
+	func: "FuncType",
+	array: "ArrayType",
+	slice: "SliceType",
+	map: "MapType",
+};
 
 // Whether `t` is, or is a slice, array, map or pointer of, a `.d.ts` type.
 function mentionsNamespace(t, depth = 0) {
@@ -643,9 +654,13 @@ export const typeInfoGenMethods = {
 			[...(t.fields ?? [])].map(([name, type]) => ({ names: [name], type }));
 		return fields.flatMap((f) => {
 			const tail = `${f.tag ? ` ${JSON.stringify(f.tag)}` : ""}${f.embedded ? " embedded" : ""}`;
-			return f.embedded || !f.names?.length
-				? [{ head: " ", type: f.type, tail }]
-				: f.names.map((n) => ({ head: `${n} `, type: f.type, tail }));
+			// An embedded field is named after the type as written: `struct{
+			// byte }` and `struct{ uint8 }` differ.
+			if (f.embedded)
+				return [{ head: `${embeddedFieldName(f)} `, type: f.type, tail }];
+			return f.names?.length
+				? f.names.map((n) => ({ head: `${n} `, type: f.type, tail }))
+				: [{ head: " ", type: f.type, tail }];
 		});
 	},
 
@@ -812,24 +827,15 @@ export const typeInfoGenMethods = {
 	},
 
 	// JS test that `val` holds a value of type `t`, or null when it cannot be
-	// told at run time.
+	// told at run time.  A composite or pointer type is tested exactly as a
+	// direct assertion to it is, through the type node the checker would
+	// have recorded for it.
 	_typeCheckForType(t, val) {
 		switch (t?.kind) {
 			case "basic":
 				return this._typeNameCheckExpr(t.name, val);
 			case "named":
 				return this._namedTypeCheck(t, val);
-			case "struct": {
-				this.useHelper("ifaceBox");
-				return `__isty(${val}, ${JSON.stringify(this._dynTypeName(t))}, "struct", null, 0)`;
-			}
-			case "pointer":
-				return this._pointerTypeCheck(t.base, val);
-			case "func":
-			case "array":
-			case "slice":
-			case "map":
-				return this._dynTypeCheck({ _assertType: t }, val);
 			case "interface":
 				return this._ifaceMethodCheck(
 					val,
@@ -840,9 +846,38 @@ export const typeInfoGenMethods = {
 				const f = this._typeParamZeroFactory(t.name);
 				return f ? `(${f}?.is?.(${val}) ?? true)` : null;
 			}
+			case "pointer":
+			case "struct":
+			case "func":
+			case "array":
+			case "slice":
+			case "map": {
+				const check = this._typeCheckExpr(this._assertTypeNode(t), val);
+				return check === "true" ? null : check;
+			}
 			default:
 				return null;
 		}
+	},
+
+	// The assertion type node for type `t`: a name for a basic, type
+	// parameter or plain defined type, otherwise a node carrying `t` as the
+	// checker's `_assertType`.
+	_assertTypeNode(t) {
+		if (t?.kind === "named" && t.typeArgs?.length)
+			return {
+				kind: "GenericTypeName",
+				name: t.name,
+				_typeArgs: t.typeArgs,
+				_assertType: t,
+			};
+		if (t?.kind === "named" || t?.kind === "basic" || t?.kind === "typeParam")
+			return { kind: "TypeName", name: t.name };
+		const kind = ASSERT_NODE_KINDS[t?.kind];
+		if (!kind) return null;
+		const node = { kind, _assertType: t };
+		if (t.kind === "pointer") node.base = this._assertTypeNode(t.base);
+		return node;
 	},
 
 	_namedTypeCheck(t, val) {
@@ -852,15 +887,8 @@ export const typeInfoGenMethods = {
 			return `__isty(${val}, ${fnTag}, "namedfunc")`;
 		}
 		if (t.typeArgs?.length) {
-			const generic = this._genericInstanceCheck(
-				{ kind: "GenericTypeName", name: t.name, _typeArgs: t.typeArgs },
-				val,
-			);
-			if (generic) return generic;
-			// A generic defined slice, array or map: its tag spells the type
-			// arguments.
-			if (this._isNamedComposite(t))
-				return this._dynTypeCheck({ _assertType: t }, val);
+			const check = this._typeCheckExpr(this._assertTypeNode(t), val);
+			if (check !== "true") return check;
 		}
 		const u = this._underlyingOf(t);
 		if (u?.kind === "interface" && t.name !== "error")
@@ -870,25 +898,6 @@ export const typeInfoGenMethods = {
 				this._unwrapIsMulti(u.methods?.get("Unwrap")),
 			);
 		return this._typeNameCheckExpr(t.name, val);
-	},
-
-	_pointerTypeCheck(base, val) {
-		if (base?.kind === "struct" && !base.name) {
-			this.useHelper("ifaceBox");
-			return `__isty(${val}, ${JSON.stringify(this._dynTypeName({ kind: "pointer", base }))}, "struct", null, 0)`;
-		}
-		// A pointer to a basic, slice, array or map type: told by its tag.
-		if (base && base.kind !== "named" && base.kind !== "typeParam")
-			return this._dynTypeCheck(
-				{ _assertType: { kind: "pointer", base } },
-				val,
-			);
-		if (base?.kind !== "named") return null;
-		const node = base.typeArgs?.length
-			? { kind: "GenericTypeName", name: base.name, _typeArgs: base.typeArgs }
-			: { kind: "TypeName", name: base.name };
-		const check = this._typeCheckExpr({ kind: "PointerType", base: node }, val);
-		return check === "true" ? null : check;
 	},
 
 	// Runtime instance id of a generic type's instantiation `typeArgs` that

@@ -2570,3 +2570,55 @@ func main() {
 		"true true\ntrue true\n",
 	);
 });
+
+test("an assertion to a type argument checks pointers, anonymous structs and defined composites like a direct assertion", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type GS[T any] []T
+type GM[T any] map[string]T
+type GA[T any] [2]T
+type GF[T any] func(T) T
+type MySlice []int
+type MyFunc func(int) int
+type MyMap map[string]int
+type MyArr [2]int
+type MyInt int
+type G[T any] struct{ V T }
+type S struct{ X int }
+
+func (MyInt) M() {}
+
+func as[V any](x any) bool { _, ok := x.(V); return ok }
+
+func wrapPtr[T any](x any) bool     { return as[*T](x) }
+func wrapPtrPtr[T any](x any) bool  { return as[**T](x) }
+func wrapAnon[T any](x any) bool    { return as[struct{ a T }](x) }
+func wrapAnonPtr[T any](x any) bool { return as[*struct{ a T }](x) }
+func wrapSlice[T any](x any) bool   { return as[[]*T](x) }
+func wrapMap[T any](x any) bool     { return as[map[string]*T](x) }
+func wrapFunc[T any](x any) bool    { return as[func(T) *T](x) }
+func wrapArr[T any](x any) bool     { return as[[2]*T](x) }
+func wrapGS[T any](x any) bool      { return as[*GS[T]](x) }
+func wrapGSv[T any](x any) bool     { return as[GS[T]](x) }
+func wrapG[T any](x any) bool       { return as[*G[T]](x) }
+func wrapIface[T any](x any) bool   { return as[interface{ M() }](x) }
+
+func main() {
+	fmt.Println(wrapPtr[string](any(new(int))), wrapPtr[int](any(new(int))), wrapPtr[S](any(&S{})), wrapPtr[S](any(new(int))), wrapPtr[MyInt](any(new(int))), wrapPtr[MyInt](any(new(MyInt))), wrapPtr[G[int]](any(&G[string]{})), wrapPtr[G[int]](any(&G[int]{})))
+	fmt.Println(wrapPtrPtr[int](any(new(*int))), wrapPtrPtr[string](any(new(*int))))
+	fmt.Println(as[struct{ byte }](struct{ uint8 }{}), as[G[struct{ byte }]](G[struct{ uint8 }]{}), as[struct{ byte }](struct{ byte }{}), as[*struct{ byte }](&struct{ uint8 }{}))
+	fmt.Println(as[*GS[int]](any(new(GS[string]))), as[*GM[int]](any(new(GM[string]))), as[*GA[int]](any(new(GA[string]))), as[*GF[int]](any(new(GF[string]))), as[*MySlice](any(new([]int))), as[*MyFunc](any(new(func(int) int))), as[*MyMap](any(new(map[string]int))), as[*MyArr](any(new([2]int))))
+	fmt.Println(as[*GS[int]](any(new(GS[int]))), as[*GM[int]](any(new(GM[int]))), as[*GA[int]](any(new(GA[int]))), as[*GF[int]](any(new(GF[int]))), as[*MySlice](any(new(MySlice))), as[*MyFunc](any(new(MyFunc))), as[*MyMap](any(new(MyMap))), as[*MyArr](any(new(MyArr))))
+	fmt.Println(wrapAnon[int](any(struct{ a int }{1})), wrapAnon[string](any(struct{ a int }{1})), wrapAnonPtr[int](any(&struct{ a int }{1})), wrapAnonPtr[string](any(&struct{ a int }{1})))
+	fmt.Println(wrapSlice[int](any([]*int{})), wrapSlice[string](any([]*int{})), wrapMap[int](any(map[string]*int{})), wrapMap[string](any(map[string]*int{})), wrapFunc[int](any(func(int) *int { return nil })), wrapFunc[string](any(func(int) *int { return nil })), wrapArr[int](any([2]*int{})), wrapArr[string](any([2]*int{})))
+	fmt.Println(wrapGS[int](any(new(GS[int]))), wrapGS[string](any(new(GS[int]))), wrapGSv[int](any(GS[int]{})), wrapGSv[string](any(GS[int]{})), wrapG[int](any(&G[int]{})), wrapG[string](any(&G[int]{})))
+	fmt.Println(wrapIface[int](any(MyInt(1))), wrapIface[int](any(1)))
+	fmt.Println(as[*MyInt](any(new(MyInt))), as[*MyInt](any(new(int))), as[*S](any(&S{})), as[*S](any(&G[int]{})), as[*G[int]](any(&G[int]{})), as[*G[int]](any(&G[string]{})), as[**int](any(new(*int))), as[**int](any(new(*string))))
+}
+`,
+		"false true true false false true false true\ntrue false\nfalse false true false\nfalse false false false false false false false\ntrue true true true true true true true\ntrue false true false\ntrue false true false true false true false\ntrue false true false true false\ntrue false\ntrue false true false true false true false\n",
+	);
+});
