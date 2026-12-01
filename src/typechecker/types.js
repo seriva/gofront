@@ -628,13 +628,9 @@ export function isComplex(t) {
 	return false;
 }
 // Whether a defined type over `u` that declares no methods is still boxed in
-// an interface, so its dynamic type survives: a basic type, or a pointer to
-// anything but a struct (a struct pointer is the struct object itself).
+// an interface, so its dynamic type survives: a basic or a pointer type.
 export function isPlainBoxUnderlying(u) {
-	if (u?.kind === "basic") return true;
-	if (u?.kind !== "pointer") return false;
-	const base = u.base?.kind === "named" ? u.base.underlying : u.base;
-	return Boolean(base) && base.kind !== "struct";
+	return u?.kind === "basic" || u?.kind === "pointer";
 }
 
 export function isComplex64(t) {

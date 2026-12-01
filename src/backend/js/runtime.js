@@ -708,15 +708,18 @@ export const HELPER_IFNZ = `var __ifnz = __ifnz || function(x, C, tz) {
 // \`x.(*T)\` for a type parameter T.
 export const HELPER_ISPTR = `var __isptr = __isptr || function(v, f, t) {
   if (v === null || v === undefined) return false;
+  // The instantiation of a generic type: the last of its \`__tz\` entries.
+  var id = (o) => { var tz = o?.[Symbol.for("gofront.typeArgs")]; var i = tz?.[tz.length - 1]; return typeof i === "string" ? i : undefined; };
+  var sameArgs = (a, b) => id(a) === undefined || id(b) === undefined || id(a) === id(b);
   // A struct is its own pointer: the instantiated type's zero value says
   // whether it is one, and a value box is not a pointer.
   var z = typeof f === "function" ? f() : undefined;
   if (z !== null && typeof z === "object" && !Array.isArray(z) && !ArrayBuffer.isView(z) && Object.getPrototypeOf(Object.getPrototypeOf(z)) !== null)
-    return typeof v === "object" && v instanceof z.constructor && v.__v !== true;
+    return typeof v === "object" && v instanceof z.constructor && v.__v !== true && sameArgs(v, z);
   // A pointer to a defined type that has a box class is an instance of its pointer class.
   var pz = typeof f?.pb === "function" ? f.pb({ value: z }) : null;
   if (pz !== null && typeof pz === "object" && pz.constructor !== Object && !Array.isArray(pz))
-    return typeof v === "object" && v instanceof pz.constructor;
+    return typeof v === "object" && v instanceof pz.constructor && sameArgs(v, pz);
   return __isty(v, t, "ptr", null, 0);
 }`;
 

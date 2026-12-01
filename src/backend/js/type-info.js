@@ -17,6 +17,9 @@ import {
 import { goTypeName } from "../shared/fmt-types.js";
 import { isGenericComposite, mentionsTypeParam } from "./expressions.js";
 
+// The one spelling of a predeclared type that has several.
+const BASIC_KEY_NAMES = { byte: "uint8", rune: "int32", any: "interface {}" };
+
 // An unnamed complex64 (a defined one is boxed as its class).
 const isPlainComplex64 = (t) => t?.kind === "basic" && isComplex64(t);
 
@@ -591,15 +594,14 @@ export const typeInfoGenMethods = {
 
 	// `typeStr` with the spellings of identical types unified.
 	_dynTypeName(t) {
-		return this._dynTypeKey(t)
-			.replace(/\bbyte\b/g, "uint8")
-			.replace(/\brune\b/g, "int32")
-			.replace(/\bany\b/g, "interface {}")
-			.replace(/interface\{\}/g, "interface {}");
+		return this._dynTypeKey(t);
 	},
 
 	// `typeStr`, but an unnamed struct lists its fields, so two anonymous
-	// structs do not share a tag.
+	// structs do not share a tag, and identical types share one spelling
+	// (`byte` is `uint8`, `any` is `interface {}`).  The spellings are unified
+	// at each type, never in the whole string, so a field name or struct tag
+	// is left as written.
 	_dynTypeKey(t) {
 		const s = (x) => this._dynTypeKey(x);
 		switch (t?.kind) {
@@ -622,8 +624,14 @@ export const typeInfoGenMethods = {
 					.join("; ")}}`;
 			case "named":
 				return this._namedDynTypeStr(t, s);
+			case "basic":
+				return t.alias ? typeStr(t) : (BASIC_KEY_NAMES[t.name] ?? t.name);
 			default:
-				return typeStr(t);
+				return typeStr(t)
+					.replace(/\bbyte\b/g, "uint8")
+					.replace(/\brune\b/g, "int32")
+					.replace(/\bany\b/g, "interface {}")
+					.replace(/interface\{\}/g, "interface {}");
 		}
 	},
 
@@ -739,7 +747,7 @@ export const typeInfoGenMethods = {
 			return `__isty(${val}, ${fnTag}, "namedfunc")`;
 		}
 		const u = this._underlyingOf(t);
-		const tag = this._dynCheckTag(t, u);
+		const tag = this._dynCheckTag(t);
 		return this._dynUnderlyingCheck(t, u, val, tag);
 	},
 
@@ -785,7 +793,7 @@ export const typeInfoGenMethods = {
 		return args("ptr");
 	},
 
-	_dynCheckTag(t, u) {
+	_dynCheckTag(t) {
 		if (!mentionsTypeParam(t)) return JSON.stringify(this._dynTypeName(t));
 		return this._dynTypeKeyExpr(t) ?? '""';
 	},
@@ -849,6 +857,10 @@ export const typeInfoGenMethods = {
 				val,
 			);
 			if (generic) return generic;
+			// A generic defined slice, array or map: its tag spells the type
+			// arguments.
+			if (this._isNamedComposite(t))
+				return this._dynTypeCheck({ _assertType: t }, val);
 		}
 		const u = this._underlyingOf(t);
 		if (u?.kind === "interface" && t.name !== "error")

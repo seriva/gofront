@@ -2392,3 +2392,181 @@ func main() {
 		"0 []T other other other other other other other other other\n1 other []T other other other other other other other other\n2 other other []T other other other other other other other\n3 other other other []T other other other other other other\n4 other other other other []T other other other other other\n5 other other other other other []T other other other other\n6 other other other other other other []T other other other\n7 other other other other other other other []T other other\n8 map[string]T other other other other other other other other other\n9 other other map[string]T other other other other other other other\n10 other other other other map[string]T other other other other other\n11 other other other other other other other other map[string]T other\n12 *T other other other other other other other other other\n13 other *T other other other other other other other other\n14 other other *T other other other other other other other\n15 other other other *T other other other other other other\n16 other other other other *T other other other other other\n17 other other other other other *T other other other other\n18 other other other other other other other *T other other\n19 [2]T other other other other other other other other other\n20 other other [2]T other other other other other other other\n21 other other other other [2]T other other other other other\n22 other other other other other other other other other [2]T\n23 func(T)T other other other other other other other other other\n24 other other func(T)T other other other other other other other\n25 other other other other func(T)T other other other other other\n26 struct{a T} other other other other other other other other other\n27 other other struct{a T} other other other other other other other\n28 other other other other struct{a T} other other other other other\n29 other other other other other other other struct{a T} other other\n",
 	);
 });
+
+test("an assertion to *T for a type parameter checks the type arguments of a generic T", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Wrap[T any] struct{ V T }
+type Pair[K comparable, V any] struct {
+	K K
+	V V
+}
+type IntM[T any] int
+
+func assertPtrT[T any](x any) bool {
+	_, ok := x.(*T)
+	return ok
+}
+
+func nilPtrOf[T any]() any { var p *T; return p }
+
+func mk[T any]() any { return &Wrap[T]{} }
+
+func main() {
+	fmt.Println(assertPtrT[Wrap[int]](any(&Wrap[string]{"a"})), assertPtrT[Wrap[string]](nilPtrOf[Wrap[int]]()), assertPtrT[IntM[int]](any(new(IntM[string]))), assertPtrT[IntM[string]](nilPtrOf[IntM[int]]()))
+	fmt.Println(assertPtrT[Wrap[int]](any(&Wrap[int]{1})), assertPtrT[Wrap[int]](nilPtrOf[Wrap[int]]()), assertPtrT[IntM[int]](any(new(IntM[int]))), assertPtrT[IntM[string]](nilPtrOf[IntM[string]]()))
+	fmt.Println(assertPtrT[Pair[int, string]](any(&Pair[int, string]{})), assertPtrT[Pair[int, string]](any(&Pair[int, int]{})), assertPtrT[Wrap[int]](mk[int]()), assertPtrT[Wrap[int]](mk[string]()))
+}
+`,
+		"false false false false\ntrue true true true\ntrue false true false\n",
+	);
+});
+
+test("generic defined slices, maps, arrays and anonymous structs boxed in generic code keep their type", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type GS[T any] []T
+type GM[T any] map[string]T
+type GA[T any] [2]T
+
+func bs[T any](v T) any  { return GS[T]{v} }
+func bm[T any](v T) any  { return GM[T]{"k": v} }
+func ba[T any](v T) any  { return GA[T]{v} }
+func bst[T any](v T) any { return struct{ a T }{v} }
+
+func as[V any](x any) bool { _, ok := x.(V); return ok }
+
+func main() {
+	_, a := bs(1).(GS[int])
+	_, b := bm(1).(GM[int])
+	_, c := ba(1).(GA[int])
+	_, d := bst(1).(struct{ a int })
+	_, a2 := bs(1).(GS[string])
+	_, b2 := bm(1).(GM[string])
+	_, c2 := ba(1).(GA[string])
+	_, d2 := bst(1).(struct{ a string })
+	fmt.Println(a, b, c, d, a2, b2, c2, d2)
+	fmt.Printf("%T %T %T %T %v\\n", bs(1), bm(1), ba(1), bst(1), ba(2))
+	fmt.Println(as[GS[int]](GS[int]{}), as[GS[int]](GS[string]{}), as[GS[int]](bs(1)), as[GS[int]](bs("s")), as[GA[int]](GA[int]{}), as[GA[int]](GA[string]{}))
+}
+`,
+		"true true true true false false false false\nmain.GS[int] main.GM[int] main.GA[int] struct { a int } [2 0]\ntrue false true false true false\n",
+	);
+});
+
+test("a defined pointer type over a struct pointer keeps its type in an any", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ X int }
+type GPtr[T any] *T
+type SP *S
+type W struct {
+	P SP
+	Q *S
+}
+
+func kind(x any) string {
+	switch x.(type) {
+	case SP:
+		return "SP"
+	case *S:
+		return "*S"
+	case GPtr[S]:
+		return "GPtr[S]"
+	}
+	return "other"
+}
+
+func main() {
+	s := S{1}
+	_, a := any(GPtr[S](&s)).(GPtr[S])
+	_, b := any(GPtr[S](&s)).(*S)
+	fmt.Println(a, b, any(GPtr[S](&s)) == any(&s))
+	fmt.Printf("%T\\n", any(GPtr[S](&s)))
+	var spnil SP
+	var sp SP = &s
+	_, c := any(sp).(*S)
+	_, d := any(&s).(SP)
+	_, e := any(sp).(SP)
+	fmt.Println(any(spnil) == nil, c, d, e, any(sp) == any(&s), any(sp) == any(sp))
+	fmt.Println(kind(sp), kind(spnil), kind(&s), kind(GPtr[S](&s)))
+	v := any(sp).(SP)
+	v.X = 5
+	fmt.Println(s.X, any(sp))
+	w := W{sp, &s}
+	fmt.Println(fmt.Sprintf("%v", w.P) == fmt.Sprintf("%v", w.Q), fmt.Sprintf("%p", sp) == fmt.Sprintf("%p", &s))
+}
+`,
+		"true false false\nmain.GPtr[main.S]\nfalse false false true false true\nSP SP *S GPtr[S]\n5 &{5}\ntrue true\n",
+	);
+});
+
+test("struct field names and tags spelled like byte, rune or any are not type names", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type G[T any] struct{ V T }
+
+func as[V any](x any) bool { _, ok := x.(V); return ok }
+
+func main() {
+	var y any = G[struct{ byte int }]{}
+	_, ok := y.(G[struct{ uint8 int }])
+	_, ok2 := y.(G[struct{ byte int }])
+	var z any = G[struct{ X int \`json:"any"\` }]{}
+	_, ok3 := z.(G[struct{ X int \`json:"interface {}"\` }])
+	fmt.Println(ok, ok2, ok3)
+	fmt.Println(as[struct{ rune rune }](struct{ rune int32 }{}), as[struct{ uint8 int }](struct{ byte int }{}), as[G[uint8]](G[byte]{}), as[G[interface{}]](G[any]{}))
+}
+`,
+		"false true false\ntrue false true true\n",
+	);
+});
+
+test("a defined pointer type prints the address of the pointer it holds", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"fmt"
+	"strings"
+)
+
+type S struct{ X int }
+type SP *S
+type IntPtr *int
+type W struct {
+	P SP
+	Q *S
+}
+type V struct {
+	P IntPtr
+	Q *int
+}
+
+func same(s string) bool {
+	f := strings.Fields(strings.Trim(s, "{}"))
+	return f[0] == f[1]
+}
+
+func main() {
+	s := &S{1}
+	n := 3
+	fmt.Println(same(fmt.Sprintf("%v", W{s, s})), same(fmt.Sprintf("%v", V{&n, &n})))
+	fmt.Println(fmt.Sprintf("%p", SP(s)) == fmt.Sprintf("%p", s), fmt.Sprintf("%v", IntPtr(&n)) == fmt.Sprintf("%v", &n))
+}
+`,
+		"true true\ntrue true\n",
+	);
+});

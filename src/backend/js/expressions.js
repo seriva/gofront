@@ -127,19 +127,23 @@ function receiverPrefix(stmts, name, safe) {
 
 /** @typedef {import('./index.js').CodeGen} CodeGen */
 
-// True for a map, slice, array or func type that mentions a type parameter:
-// one that generic code boxes into an interface is tagged by its instantiated
-// type.
+// True for a map, slice, array, func, unnamed struct or defined slice, array
+// or map type that mentions a type parameter: one that generic code boxes into
+// an interface is tagged by its instantiated type.
 export function isGenericComposite(t) {
 	return (
 		(t?.kind === "map" ||
 			t?.kind === "slice" ||
 			t?.kind === "array" ||
 			t?.kind === "func" ||
+			(t?.kind === "struct" && !t.name) ||
+			(t?.kind === "named" && COMPOSITE_KINDS.has(t.underlying?.kind)) ||
 			(t?.kind === "pointer" && t.base?.kind !== "typeParam")) &&
 		mentionsTypeParam(t)
 	);
 }
+
+const COMPOSITE_KINDS = new Set(["slice", "array", "map"]);
 
 // True when type `t` mentions a type parameter anywhere.
 export function mentionsTypeParam(t, depth = 0) {
