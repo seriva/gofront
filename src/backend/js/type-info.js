@@ -608,26 +608,28 @@ export const typeInfoGenMethods = {
 		return null;
 	},
 
-	// The key descriptor of type `t` as a JS literal (see HELPER_STRUCT_KEY):
-	// `1` where a value is a pointer, `2` an interface value, `[d]` for an array
-	// whose elements are described by `d`, `{field: d}` for an unnamed struct;
-	// null when the value is encoded as it is. A struct class describes itself.
+	// The key descriptor of type `t` (see HELPER_STRUCT_KEY): `1` where a value
+	// is a pointer, `2` an interface value, `10 + i` the type of type parameter
+	// `i`, `{ elem: d }` for an array whose elements are described by `d`,
+	// `{ fields: [[name, d], ...] }` for an unnamed struct; null when the value
+	// is encoded as it is. A struct class describes itself. `_useKeyDesc`
+	// writes it as the JS literal the run time reads.
 	_keyDesc(t, depth = 0, tp = null) {
 		if (!t || depth > 8) return null;
 		if (t.kind === "typeParam") {
 			const i = tp?.indexOf(t.name) ?? -1;
-			return i >= 0 ? String(10 + i) : null;
+			return i >= 0 ? 10 + i : null;
 		}
 		const u = this._underlyingOf(t) ?? t;
-		if (isAny(u)) return "2";
+		if (isAny(u)) return 2;
 		switch (u.kind) {
 			case "pointer":
-				return "1";
+				return 1;
 			case "interface":
-				return "2";
+				return 2;
 			case "array": {
-				const e = this._keyDesc(u.elem, depth + 1, tp);
-				return e && `[${e}]`;
+				const elem = this._keyDesc(u.elem, depth + 1, tp);
+				return elem && { elem };
 			}
 			case "struct":
 				return t.name || u.name
@@ -638,21 +640,30 @@ export const typeInfoGenMethods = {
 		}
 	},
 
-	// Descriptor `d` for emission: an interface value in it needs `__ki`.
+	// Descriptor `d` as a JS literal (`[d]` for an array, `{field: d}` for a
+	// struct), or null; an interface value in it, or a type parameter's type
+	// (which may be an interface type), needs `__ki`.
 	_useKeyDesc(d) {
-		if (d && /\b(2|1\d)\b/.test(d.replace(/"(\\.|[^"\\])*"/g, "")))
-			this.useHelper("ik");
-		return d;
+		if (d == null) return null;
+		if (typeof d === "number") {
+			if (d === 2 || d >= 10) this.useHelper("ik");
+			return String(d);
+		}
+		if (d.elem) return `[${this._useKeyDesc(d.elem)}]`;
+		const parts = d.fields.map(
+			([name, f]) => `${JSON.stringify(name)}: ${this._useKeyDesc(f)}`,
+		);
+		return `{ ${parts.join(", ")} }`;
 	},
 
-	// `{field: d}` for the fields `[name, type]` that need a descriptor.
+	// The struct descriptor for the fields `[name, type]` that need one.
 	_keyDescFields(entries, depth = 0, tp = null) {
-		const parts = [];
+		const fields = [];
 		for (const [name, type] of entries ?? []) {
 			const d = this._keyDesc(type, depth + 1, tp);
-			if (d) parts.push(`${JSON.stringify(jsMemberName(name))}: ${d}`);
+			if (d) fields.push([jsMemberName(name), d]);
 		}
-		return parts.length > 0 ? `{ ${parts.join(", ")} }` : null;
+		return fields.length > 0 ? { fields } : null;
 	},
 
 	// Registers the descriptor of an unnamed array or struct type (or a defined

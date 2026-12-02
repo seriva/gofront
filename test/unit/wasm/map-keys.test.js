@@ -1240,6 +1240,68 @@ func main() {
 	);
 });
 
+test("a type parameter past the tenth keys its interface values by dynamic type", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type G[T0, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10 comparable] struct{ K T10 }
+type H[T0, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11 comparable] struct {
+	A [2]T11
+	S struct{ X T10 }
+}
+type GA = G[int, int, int, int, int, int, int, int, int, int, any]
+type HA = H[int, int, int, int, int, int, int, int, int, int, any, any]
+
+func main() {
+	m := map[GA]int{}
+	m[GA{K: 1}] = 1
+	m[GA{K: "1"}] = 2
+	fmt.Println(len(m), m[GA{K: 1}], m[GA{K: "1"}])
+	n := map[HA]int{}
+	n[HA{}] = 1
+	n[HA{A: [2]any{1, 2}}] = 2
+	n[HA{A: [2]any{"1", 2}}] = 3
+	n[HA{A: [2]any{"1", 2}}] = 4
+	n[HA{S: struct{ X any }{1}}] = 5
+	n[HA{S: struct{ X any }{"1"}}] = 6
+	fmt.Println(len(n), n[HA{A: [2]any{"1", 2}}], n[HA{S: struct{ X any }{"1"}}])
+}
+`,
+		"2 1 2\n5 4 6\n",
+	);
+});
+
+test("a generic instance is a different map[any] key type from a type named like it", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Pair[T any] struct{ V T }
+type Pairint struct{ V int }
+type B[T any] int
+type Bint int
+
+func main() {
+	m := map[any]int{Pair[int]{1}: 1, Pairint{1}: 2}
+	fmt.Println(len(m), m[Pair[int]{1}], m[Pairint{1}])
+	n := map[any]int{B[int](1): 1, Bint(1): 2}
+	fmt.Println(len(n), n[B[int](1)], n[Bint(1)])
+	var p *Pair[int]
+	var q *Pair[string]
+	var r *Pairint
+	o := map[any]int{p: 1, q: 2, r: 3}
+	fmt.Println(len(o), o[p], o[q], o[r])
+	s := map[any]int{Pair[Pair[int]]{}: 1, Pair[Pairint]{}: 2}
+	fmt.Println(len(s), s[Pair[Pair[int]]{}], s[Pair[Pairint]{}])
+}
+`,
+		"2 1 2\n2 1 2\n3 1 2 3\n2 1 2\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

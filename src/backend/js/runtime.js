@@ -1212,14 +1212,17 @@ var __ki = __ki || function(v) {
   if (__xo(v)) return __pe(v);
   const u = __uhx(v);
   if (u !== undefined) __uhe(u);
-  const q = (n, e) => JSON.stringify(n) + ":" + e, c = v.constructor;
-  if (v.__nilp === true) return "*nil" + JSON.stringify(v.__t ?? c.name);
-  if (typeof v.__gfUnbox === "function" && !c.name.endsWith("$Ptr")) return q(c.name + (__ifid(v) ?? ""), __ki(v.__gfUnbox()));
+  // A class's type: its name, then a generic instance's type arguments in
+  // brackets (never part of a class name).
+  const q = (n, e) => JSON.stringify(n) + ":" + e, c = v.constructor, i = __ifid(v),
+    cn = typeof i === "string" ? c.name + "[" + i + "]" : c.name;
+  if (v.__nilp === true) return "*nil" + JSON.stringify(v.__t ?? cn);
+  if (typeof v.__gfUnbox === "function" && !c.name.endsWith("$Ptr")) return q(cn, __ki(v.__gfUnbox()));
   const a = Array.isArray(v) || ArrayBuffer.isView(v), o = c === Object;
   // A struct value is marked, an array is a value and a complex one a plain
   // {re, im}; any other object is a pointer or a host value.
   if (!(a || v.__v === true || o && typeof v.re === "number" && typeof v.im === "number" && v.__t?.[0] !== "*")) return __pe(v);
-  const n = a || o ? v.__t ?? "" : c.name + (__ifid(v) ?? "");
+  const n = a || o ? v.__t ?? "" : cn;
   return q(n, __ke(v, a || o ? __kdr.get(n) : undefined));
 };
 var __ik = __ik || function(k, tag) {
