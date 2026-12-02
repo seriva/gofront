@@ -876,6 +876,8 @@ export const HELPER_SSLICE = `var __sslice = __sslice || function(s, lo, hi = s.
 // factories for the common zero values avoid a closure per call.
 export const HELPER_GENERICS = `var __tz = __tz || Symbol.for("gofront.typeArgs");
 var __zn = __zn || (() => null);
+var __zp = __zp || Object.assign(() => null, { k: "ptr" });
+var __zi = __zi || Object.assign(() => null, { k: "iface" });
 var __z0 = __z0 || (() => 0);
 var __zs = __zs || (() => "");
 var __zf = __zf || (() => false);
@@ -1109,45 +1111,29 @@ var __ifsc = __ifsc || function(a, d) {
   } catch { return a; }
 };`;
 
-// Struct map keys: a JS object key is a string, so a struct key is coerced
-// through `toString` to an injective encoding, and the key value is kept in
-// a table so ranging and fmt can recover it.
+// Map keys: a JS object key is a string, so a key that is not one becomes an
+// injective encoding of its type and value (`__ke`), and the key is kept in a
+// table so ranging and fmt can recover it. A descriptor `d` says where a
+// value holds a pointer (1, keyed by identity) or an interface value (2, keyed
+// with its dynamic type); any other value is encoded as it is. `__kdr` holds
+// the descriptor of each struct class by name and of each unnamed array or
+// struct type by its type tag; a key site passes its own.
 export const HELPER_STRUCT_KEY = `var __kt = __kt || new Map();
+var __kdr = __kdr || new Map();
 // A cross-origin window throws on any property read: it keys by identity.
 var __xo = __xo || function(o) { try { o?.__t; } catch { return 1; } };
-var __kcl = __kcl || function(o) {
-  if (typeof o !== "object" || !o || __xo(o)) return o;
+// A copy of key value \`o\` to keep: pointers and interface values stay shared.
+var __kcl = __kcl || function(o, d) {
+  if (typeof o !== "object" || !o || d === 1 || d === 2 || __xo(o)) return o;
   if (typeof o.__clone === "function") return o.__clone();
   if (ArrayBuffer.isView(o)) return o.slice();
-  if (Array.isArray(o)) return o.map(__kcl);
+  if (Array.isArray(o)) return o.map((e) => __kcl(e, d?.[0]));
   const c = Object.create(Object.getPrototypeOf(o));
-  for (const f of Object.keys(o)) c[f] = __kcl(o[f]);
+  for (const f of Object.keys(o)) c[f] = __kcl(o[f], d?.[f]);
   return c;
 };
-// \`w\`: the key holds a cross-origin window, which JSON cannot read; each
-// one is encoded as its pointer key.
-var __sk = __sk || function(o, w) {
-  let s;
-  try {
-    s = "\\u0001" + JSON.stringify(o, (k, v) => {
-      if (typeof v === "bigint") return v + "n";
-      if (typeof v === "number" && !Number.isFinite(v)) return { $f: "" + v };
-      if (w && v && typeof v === "object") {
-        v = Array.isArray(v) ? [...v] : { ...v };
-        for (const f in v) if (__xo(v[f])) v[f] = { $w: __pk(v[f]) };
-      }
-      return v;
-    });
-  } catch (e) {
-    if (w) throw e;
-    return __sk(o, 1);
-  }
-  if (!__kt.has(s)) __kt.set(s, __kcl(o));
-  return s;
-};
 // Pointer keys compare by identity: a per-object id (a pointer to an element
-// is its container plus index) keys the property, and the pointer is kept
-// in the table so ranging and fmt can recover it.
+// is its container plus index) stands for the pointer.
 var __pids = __pids || new WeakMap();
 var __pidn = __pidn || { n: 0 };
 var __pid = __pid || function(o) {
@@ -1155,27 +1141,51 @@ var __pid = __pid || function(o) {
   if (id === undefined) __pids.set(o, id = ++__pidn.n);
   return id;
 };
-// Records the key value \`k\` of the encoded key \`s\`.
-var __kts = __kts || function(s, k) {
-  if (!__kt.has(s)) __kt.set(s, k);
+var __pe = __pe || function(p) {
+  return p == null ? "nil" : "*" + (!__xo(p) && p.__target != null ? __pid(p.__target) + ":" + p.__index : __pid(p));
+};
+// Records the key value \`k\` (described by \`d\`; \`c\`: copied) of encoded key \`s\`.
+var __kts = __kts || function(s, k, d, c) {
+  if (!__kt.has(s)) __kt.set(s, [c ? __kcl(k, d) : k, d]);
   return s;
 };
 var __pk = __pk || function(p) {
-  if (p == null) return "\\u0001nil";
-  return __kts("\\u0001*" + (!__xo(p) && p.__target != null ? __pid(p.__target) + ":" + p.__index : __pid(p)), p);
+  return p == null ? "\\u0001nil" : __kts("\\u0001" + __pe(p), p, 1);
+};
+// The encoding of value \`v\` described by \`d\`. A NaN is unequal to itself,
+// so it gets an id of its own.
+var __ke = __ke || function(v, d, o) {
+  // A type parameter's type: the instance's type argument says what it is.
+  if (typeof d === "number" && d > 9) {
+    const f = o?.[Symbol.for("gofront.typeArgs")]?.[d - 10];
+    d = f?.k === "iface" ? 2 : f?.k === "ptr" ? 1 : __kdr.get(f?.nm ?? f?.id);
+  }
+  if (d === 1) return __pe(v);
+  if (d === 2) return __ki(v);
+  if (v == null) return "nil";
+  switch (typeof v) {
+    case "number": return v !== v ? "NaN#" + ++__pidn.n : Object.is(v, -0) ? "0" : "" + v;
+    case "string": return JSON.stringify(v);
+    case "object": break;
+    default: return "" + v;
+  }
+  if (__xo(v)) return __pe(v);
+  if (Array.isArray(v) || ArrayBuffer.isView(v)) return "[" + Array.from(v, (e) => __ke(e, d?.[0], o)).join() + "]";
+  d ??= __kdr.get(v.constructor.name);
+  return "{" + Object.keys(v).map((f) => __ke(v[f], d?.[f], v)).join() + "}";
+};
+var __sk = __sk || function(o, d) {
+  return __kts("\\u0001" + __ke(o, d), o, d, 1);
 };
 var __kd = __kd || function(s, copy) {
   if (typeof s !== "string" || s.charCodeAt(0) !== 1) return s;
-  const k = __kt.get(s);
+  const e = __kt.get(s);
   if (s === "\\u0001nil") return null;
-  if (k !== undefined && s[1] === "*") return k;
-  if (k === undefined) {
-    if (s.startsWith("\\u0001number:")) return Number(s.slice(8));
-    if (s.startsWith("\\u0001boolean:")) return s.slice(9) === "true";
-    if (s.startsWith("\\u0001bigint:")) return BigInt(s.slice(8));
-    return s;
-  }
-  return copy ? __kcl(k) : k;
+  if (e) return copy ? __kcl(e[0], e[1]) : e[0];
+  if (s.startsWith("\\u0001number:")) return Number(s.slice(8));
+  if (s.startsWith("\\u0001boolean:")) return s.slice(9) === "true";
+  if (s.startsWith("\\u0001bigint:")) return BigInt(s.slice(8));
+  return s;
 };
 var __kdt = __kdt || function(f, s) {
   if (typeof s !== "string") return s;
@@ -1187,84 +1197,50 @@ var __kdt = __kdt || function(f, s) {
     case "string": return s;
     default: return __kd(s, true);
   }
-};
-// Interface keys of different dynamic types sort by type first: nil, named
-// types, strings, bools, numbers.
-var __krank = __krank || function(v) {
-  if (v === null || v === undefined) return 0;
-  const t = typeof v;
-  if (t === "object" && typeof v.__gfUnbox === "function") return 1;
-  return t === "string" ? 2 : t === "boolean" ? 3 : t === "number" || t === "bigint" ? 4 : 5;
-};
-var __kcmp = __kcmp || function(a, b) {
-  const ra = __krank(a), rb = __krank(b);
-  if (ra !== rb) return ra - rb;
-  if (ra === 1) {
-    const na = a.constructor.name, nb = b.constructor.name;
-    if (na !== nb) return na < nb ? -1 : 1;
-    a = a.__gfUnbox();
-    b = b.__gfUnbox();
-  }
-  if (a !== null && b !== null && typeof a === "object" && typeof b === "object") {
-    for (const f of Object.keys(a)) {
-      const c = __kcmp(a[f], b[f]);
-      if (c !== 0) return c;
-    }
-    return 0;
-  }
-  return a < b ? -1 : a > b ? 1 : 0;
 };`;
 
 // Interface map keys: a key of a type Go cannot hash panics; another dynamic
 // value is encoded with its type (see HELPER_STRUCT_KEY).
 export const HELPER_IK = `var __uhe = __uhe || function(n) { throw new Error("runtime error: hash of unhashable type " + n); };
-// The Go name of an unhashable type in key \`k\`: its own, or one an interface
-// value in it holds (\`c\`: a copy of \`k\` telling its struct and array values,
-// which hold such values too, from shared pointers and interface values).
-var __uhd = __uhd || function(k, c) {
-  const x = __uhx(k);
-  if (x !== undefined) return x;
-  try {
-    c ??= __ifsc(k);
-    if (c !== k)
-      for (const f in k) {
-        const v = k[f], y = Object(v) === v ? __uhd(v, v === c[f] ? undefined : c[f]) : undefined;
-        if (y !== undefined) return y;
-      }
-  } catch {}
+// The encoding of interface value \`v\`: its dynamic type, then its value. A
+// pointer, a cross-origin window and any other host value is its identity.
+var __ki = __ki || function(v) {
+  if (v == null) return "nil";
+  const t = typeof v;
+  if (t === "string") return "string:" + JSON.stringify(v);
+  if (t !== "object" && t !== "function") return t + ":" + __ke(v);
+  if (__xo(v)) return __pe(v);
+  const u = __uhx(v);
+  if (u !== undefined) __uhe(u);
+  const q = (n, e) => JSON.stringify(n) + ":" + e, c = v.constructor;
+  if (v.__nilp === true) return "*nil" + JSON.stringify(v.__t ?? c.name);
+  if (typeof v.__gfUnbox === "function" && !c.name.endsWith("$Ptr")) return q(c.name + (__ifid(v) ?? ""), __ki(v.__gfUnbox()));
+  const a = Array.isArray(v) || ArrayBuffer.isView(v), o = c === Object;
+  // A struct value is marked, an array is a value and a complex one a plain
+  // {re, im}; any other object is a pointer or a host value.
+  if (!(a || v.__v === true || o && typeof v.re === "number" && typeof v.im === "number" && v.__t?.[0] !== "*")) return __pe(v);
+  const n = a || o ? v.__t ?? "" : c.name + (__ifid(v) ?? "");
+  return q(n, __ke(v, a || o ? __kdr.get(n) : undefined));
 };
 var __ik = __ik || function(k, tag) {
-  const t = typeof k;
   // A nil slice, map or func of a static type Go cannot hash panics too.
   if (tag?.[0] === "!") __uhe(tag.slice(1));
   if (k == null) return "\\u0001nil";
-  if (tag) {
-    if (tag === "*") return __pk(k);
-    if (t === "number" || t === "bigint") return __kts("\\u0001" + tag + ":" + k, k);
-  }
-  if (t === "number" || t === "boolean" || t === "bigint") return "\\u0001" + t + ":" + k;
-  if (t !== "object" && t !== "function") return k;
-  // A cross-origin window keys by identity, as a pointer does.
-  if (__xo(k)) return __pk(k);
-  // A key Go cannot hash panics, as \`==\` on it does (see \`__uhx\`).
-  const uh = __uhd(k);
-  if (uh !== undefined) __uhe(uh);
-  if (t === "object" && typeof k.__gfUnbox === "function" && !k.constructor.name.endsWith("$Ptr")) {
-    const v = k.__gfUnbox(), vt = typeof v;
-    if (vt === "string" || vt === "number" || vt === "boolean" || vt === "bigint")
-      return __kts("\\u0001" + k.constructor.name + ":" + vt + ":" + v, k);
-  }
-  // An array keys by its joined elements; one holding a cross-origin window
-  // cannot be joined and keys as a struct key does.
-  if (Array.isArray(k)) try { return "" + k; } catch { return __sk(k); }
-  return k;
+  const t = typeof k;
+  if (tag && (t === "number" || t === "bigint")) return __kts("\\u0001" + tag + ":" + __ke(k), k, 2);
+  if (t === "string") return k;
+  const s = "\\u0001" + __ki(k);
+  return t === "object" || t === "function" ? __kts(s, k, 2) : s;
 };
-// A key typed by a type parameter whose factory is \`f\`: interface type
-// arguments key by dynamic type; \`box\` (an \`any\`-keyed map) boxes a named
-// basic value first, other keys are left as they are.
+// A key typed by a type parameter whose factory is \`f\`: an interface type
+// argument keys by dynamic type, a pointer by identity and an array, struct
+// or complex value by value; \`box\` (an \`any\`-keyed map) boxes a named basic
+// value first, other keys are left as they are.
 var __ikt = __ikt || function(f, k, box) {
   if (f?.k === "iface") return __ik(k);
-  return box ? __ik(f?.b ? f.b(k) : k) : k;
+  if (box) return __ik((f?.b ?? f?.fb)?.(k) ?? k);
+  if (f?.k === "ptr") return __pk(k);
+  return k !== null && typeof k === "object" ? __sk(k, __kdr.get(f?.nm ?? f?.id)) : k;
 };`;
 
 // Interface equality: named non-struct values are boxed in interfaces, so two

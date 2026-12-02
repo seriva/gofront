@@ -1393,11 +1393,13 @@ export const expressionCheckMethods = {
 	_markCompositeKey(key, kb, node, srcType) {
 		if (!node || !srcType || isAny(key) || kb?.kind === "interface")
 			return false;
-		// Arrays, anonymous structs and pointers are not JS property names: the
-		// backend encodes them by value (`sk`) or by identity (`pk`).
+		// Arrays, complex numbers, structs and pointers are not JS property
+		// names: the backend encodes them by value (`sk`) or by identity (`pk`).
 		if (kb?.kind === "pointer") node._mapKeyEnc = "pk";
-		else if (kb?.kind === "array" || (key?.kind === "struct" && kb === key))
+		else if (kb?.kind === "array" || kb?.kind === "struct" || isComplex(kb)) {
 			node._mapKeyEnc = "sk";
+			node._mapKeyType = key;
+		}
 		return true;
 	},
 
@@ -1542,10 +1544,6 @@ export const expressionCheckMethods = {
 		node._ifaceKey = true;
 		node._ifaceKeyType = src;
 		this._markIfaceBox(key, this.resolveType(srcType), node);
-		if (node._ifaceBox === "named" || node._ifaceBox === "named_ptr") return;
-		node._ifaceBox = undefined;
-		node._ifaceSrc = undefined;
-		node._ifacePtrFields = undefined;
 	},
 
 	_checkIndexExpr(expr, scope) {

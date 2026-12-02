@@ -2111,6 +2111,7 @@ export const statementGenMethods = {
 			keyBase?.kind !== "struct" &&
 			keyBase?.kind !== "array" &&
 			keyBase?.kind !== "pointer" &&
+			!isComplex(keyBase) &&
 			!this._isIfaceType(key)
 		)
 			return false;
