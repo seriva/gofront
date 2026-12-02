@@ -132,7 +132,7 @@ Make constant evaluation and three statement rules follow the Go spec. Remove th
   - Files: `src/typechecker/expressions.js` (`_checkBuiltinComplex`)
   - Test: `test/unit/language/constants.test.js` — `complex(f, 1e40)` with `f MyF32` and `complex(1e40, f)` with `f float32` rejected with `1e40 (untyped float constant 1e+40) overflows float32`
   - Done when: both rejected
-- [ ] Task 1.4: `len`/`cap` of a later package variable fold (F97, S5)
+- [x] Task 1.4: `len`/`cap` of a later package variable fold (F97, S5)
   - Files: `src/typechecker/constants.js` (`_earlyPackageVarType`)
   - Test: `test/unit/language/constants.test.js` — `len(later)` with `later = mk()` prints `3`, `cap(later)` prints `3`, `len(later)` with `later = &arr` prints `4`, on all targets
   - Done when: all three print Go's output

@@ -396,19 +396,54 @@ export const constantCheckMethods = {
 		if (!entry || entry.busy) return null;
 		const { spec, index } = entry;
 		const lit = spec.value?.[index];
-		const typeNode =
-			spec.type ?? (lit?.kind === "CompositeLit" ? lit.typeExpr : null);
-		if (!typeNode) return null;
 		entry.busy = true;
 		try {
-			const t = this.resolveTypeNode(typeNode, this.globals);
-			// `[...]T{...}`: the length is the literal's highest index + 1.
-			return t?.kind === "array" && t.size === null && lit?.elems
-				? { ...t, size: compositeLitMaxIndex(lit.elems) + 1 }
-				: t;
+			if (spec.type) return this.resolveTypeNode(spec.type, this.globals);
+			return this._earlyInitType(lit, scope);
 		} finally {
 			entry.busy = false;
 		}
+	},
+
+	// The type of the initializer of a package variable that is not defined
+	// yet, for the forms whose type needs no checking: a composite literal, a
+	// call of a declared function, another package variable, and the address
+	// of any of these.  Null for anything else.
+	_earlyInitType(init, scope) {
+		let e = init;
+		while (e?.kind === "ParenExpr") e = e.expr;
+		if (e?.kind === "CompositeLit") {
+			if (!e.typeExpr) return null;
+			const t = this.resolveTypeNode(e.typeExpr, this.globals);
+			// `[...]T{...}`: the length is the literal's highest index + 1.
+			return t?.kind === "array" && t.size === null && e.elems
+				? { ...t, size: compositeLitMaxIndex(e.elems) + 1 }
+				: t;
+		}
+		if (e?.kind === "Ident") {
+			const known = scope.lookup(e.name);
+			return known && !isAny(known)
+				? known
+				: this._earlyPackageVarType(e, scope);
+		}
+		if (e?.kind === "UnaryExpr" && e.op === "&") {
+			const base = this._earlyInitType(e.operand, scope);
+			return base ? { kind: "pointer", base } : null;
+		}
+		if (e?.kind === "CallExpr") return this._earlyCallType(e);
+		return null;
+	},
+
+	// The result type of a call of a declared package function with one result.
+	_earlyCallType(call) {
+		if (call.func?.kind !== "Ident") return null;
+		const name = call.func.name;
+		const fn = this.globals.lookup(name);
+		const owner = this.globals.lookupScope(name);
+		if (fn?.kind !== "func" || !owner || owner.isConst(name)) return null;
+		return fn.returns?.length === 1 && fn.returns[0] !== VOID
+			? fn.returns[0]
+			: null;
 	},
 
 	// `len(a)` and `cap(a)` of an array (or pointer to an array) are constants

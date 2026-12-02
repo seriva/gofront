@@ -361,8 +361,10 @@ function foldFloats(op, a, b, t) {
 	}
 	const exact = t ? null : foldExactDecimals(op, a, b);
 	if (exact) return exact;
-	const x = asFloat(a);
-	const y = asFloat(b);
+	// An untyped operand converts to the typed one's type first.
+	const round = t === "float32" ? Math.fround : (v) => v;
+	const x = round(asFloat(a));
+	const y = round(asFloat(b));
 	switch (op) {
 		case "+":
 			return typedFloat(x + y, t);
@@ -454,6 +456,19 @@ export function foldBinary(op, a, b) {
 	return foldInts(op, ai, bi, t);
 }
 
+// Converts `val` to the typed complex constant `name`, or null.
+function convertToComplex(val, name) {
+	if (val.k === COMPLEX && val.t && val.t !== name) return null;
+	const real = val.k === INT || val.k === FLOAT;
+	if (val.k !== COMPLEX && !real) return null;
+	const c = real ? { re: Number(val.v), im: 0 } : val.v;
+	const round = name === "complex64" ? Math.fround : (x) => x;
+	const re = round(c.re);
+	const im = round(c.im);
+	if (!Number.isFinite(re) || !Number.isFinite(im)) return null;
+	return { k: COMPLEX, v: { re, im }, t: name };
+}
+
 // Converts `val` to the basic type `name`.  Returns the typed value, a value
 // with `overflow: true` when an integer does not fit, or null when the
 // conversion is not a constant one this folder handles.
@@ -466,21 +481,8 @@ export function convertConst(val, name) {
 		if (val.k !== INT && val.k !== FLOAT) return null;
 		return typedFloat(asFloat(val), name);
 	}
-	if (name === "complex64" || name === "complex128") {
-		if (val.k === COMPLEX && val.t && val.t !== name) return null;
-		const c =
-			val.k === COMPLEX
-				? val.v
-				: val.k === INT || val.k === FLOAT
-					? { re: Number(val.v), im: 0 }
-					: null;
-		if (!c) return null;
-		const f = name === "complex64" ? Math.fround : (x) => x;
-		const re = f(c.re);
-		const im = f(c.im);
-		if (!Number.isFinite(re) || !Number.isFinite(im)) return null;
-		return { k: COMPLEX, v: { re, im }, t: name };
-	}
+	if (name === "complex64" || name === "complex128")
+		return convertToComplex(val, name);
 	if (name === "string") {
 		if (val.k === STRING) return { k: STRING, v: val.v, t: name };
 		const i = constIntValue(val);

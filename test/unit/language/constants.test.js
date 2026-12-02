@@ -5,6 +5,7 @@ import {
 	assertAllTargetsOutput,
 	assertEqual,
 	assertErrorContains,
+	assertOutput,
 	compile,
 	compileHybrid,
 	compileHybridProject,
@@ -781,5 +782,69 @@ func main() {
 }
 `,
 		"(1+1e+30i) (1e+300+2i)\n",
+	);
+});
+
+section("Constants — len and cap of a later package variable");
+
+test("len and cap of a later package variable fold", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+const C = len(later)
+const D = cap(later)
+
+var later = mk()
+
+func mk() [3]int { return [3]int{1, 2, 3} }
+
+func main() {
+	var a [C]int
+	var b [D]int
+	fmt.Println(C, D, len(a), len(b))
+}
+`,
+		"3 3 3 3\n",
+	);
+});
+
+test("len of a later package variable holding a pointer to an array folds", async () => {
+	await assertOutput(
+		`package main
+
+import "fmt"
+
+const C = len(later)
+
+var later = &arr
+
+var arr [4]int
+
+func main() {
+	var a [C]int
+	fmt.Println(C, len(a))
+}
+`,
+		"4 4\n",
+		{ targets: ["js", "wasm"] },
+	);
+});
+
+test("an untyped operand rounds to the typed float32 constant's type", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+const k float32 = 0.01
+const kc complex64 = 1 + 0.01i
+
+func main() {
+	fmt.Println(k == 0.01, imag(kc) == 0.01, real(kc)+0.01 == 1.01)
+}
+`,
+		"true true true\n",
 	);
 });
