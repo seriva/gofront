@@ -458,6 +458,38 @@ test("type G[T *int] struct{} is an array; T any keeps a bare TypeName", () => {
 	assertEqual(u.typeParams[0].constraint.kind, "UnionConstraint");
 });
 
+test("type G[T (int)] and [T (int) | string] are arrays, as in Go", () => {
+	assertEqual(typeDecl("type G[T (int)] struct{}").type.kind, "ArrayType");
+	assertEqual(
+		typeDecl("type G[T (int) | string] struct{}").type.kind,
+		"ArrayType",
+	);
+	assertEqual(typeDecl("type G[T (*int)] struct{}").type.kind, "ArrayType");
+});
+
+test("a parenthesized first constraint opens type parameters", async () => {
+	for (const src of [
+		"type G[T (*int) | ~string] struct{ v T }",
+		"type G[T (int) | []int] struct{ v T }",
+		"type G[T (int) | interface{ ~int }] struct{ v T }",
+		"type G[T (int), U int] struct{ t T; u U }",
+		"type G[T (*int),] struct{ v T }",
+		"type G[T ([]int)] struct{ v T }",
+		"type G[T (func(int) int)] struct{ v T }",
+	]) {
+		const d = typeDecl(src);
+		assertEqual(d.typeParams?.[0]?.name, "T");
+	}
+	await run(
+		`type G[T (*int) | ~string] struct{ v T }
+type H[T (int), U int] struct{ t T; u U }
+type S[T ([]int)] struct{ v T }`,
+		`x := 4
+	fmt.Println(*G[*int]{&x}.v, G[string]{"s"}.v, H[int, int]{1, 2}.u, S[[]int]{[]int{3}}.v[0])`,
+		"4 s 2 3\n",
+	);
+});
+
 section("parenthesized types");
 
 test("parenthesized receivers: (P), (*T), *(T)", async () => {
@@ -515,15 +547,31 @@ for (const [name, expr] of [
 	["F55", "(([]int)){1, 2}"],
 	["R-cl1", "(P){1}"],
 	["R-cl2", "([]int){1}"],
+	["generic", "(Box[int]){1}"],
+	["generic pointer arg", "(Box[*int]){nil}"],
+	["generic paren arg", "(Box[(int)]){1}"],
+	["index-shaped", "(a[i]){1}"],
+	["generic in a call", "f((Box[int]){1})"],
+	["index-shaped in a call", "f((a[i]){1})"],
 ]) {
 	test(`${name}: ${expr} is a syntax error`, () => {
 		assertErrorContains(
-			compile(`package main\ntype P []int\nfunc main() {\n_ = ${expr}\n}`)
-				.errors,
+			compile(
+				`package main\ntype P []int\ntype Box[T any] struct{ v T }\nvar a []int\nvar i int\nfunc f(x any) {}\nfunc main() {\n_ = ${expr}\n}`,
+			).errors,
 			"cannot parenthesize type in composite literal",
 		);
 	});
 }
+
+test("(m[0]){1} leaves the { to the caller, as in Go", () => {
+	assertErrorContains(
+		compile(
+			"package main\nvar m map[int]int\nfunc f(x any) {}\nfunc main() {\nf((m[0]){1})\n}",
+		).errors,
+		"expected ')'",
+	);
+});
 
 test("parenthesized operands elsewhere still parse", async () => {
 	await run(

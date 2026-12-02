@@ -1,5 +1,17 @@
 import { T } from "../lexer/tokens.js";
 
+// Tokens that start a type literal (go/parser's `isTypeElem` kinds).
+const TYPE_LITERAL_START = new Set([
+	T.LBRACKET,
+	T.MAP,
+	T.STRUCT,
+	T.INTERFACE,
+	T.FUNC,
+	T.CHAN,
+]);
+const GROUP_OPEN = new Set([T.LPAREN, T.LBRACKET, T.LBRACE]);
+const GROUP_CLOSE = new Set([T.RPAREN, T.RBRACKET, T.RBRACE]);
+
 export const declarationParseMethods = {
 	parseTopDecl() {
 		const t = this.peek();
@@ -113,7 +125,10 @@ export const declarationParseMethods = {
 	// by a name, `[`, `~`, `interface`, `map`, `func`, `struct` or `,` starts
 	// parameters; a name followed by `*` or `|` does only when the rest has a
 	// type element (`~T` or a type literal after the operator) or the first
-	// parameter ends with `,`, since `[N * M]` and `[N | M]` are lengths.
+	// parameter ends with `,`, since `[N * M]` and `[N | M]` are lengths.  A
+	// name followed by `(` is a call in a length (`[N (int)]`) unless the
+	// group holds a type element (`[T ([]int)]`) or the rest has one, as
+	// after `*` or `|` (`[T (*int) | ~string]`, `[T (int), U any]`).
 	_opensTypeParams() {
 		const src = this.tokens;
 		if (src[this.pos + 1]?.type !== T.IDENT) return false;
@@ -131,9 +146,49 @@ export const declarationParseMethods = {
 			case T.STAR:
 			case T.PIPE:
 				return this._hasTypeElement(this.pos + 3);
+			case T.LPAREN: {
+				const [elem, end] = this._scanParenGroup(this.pos + 2);
+				return elem || this._hasTypeElement(end + 1);
+			}
 			default:
 				return false;
 		}
+	},
+
+	// Scans the `(` group at token `i` and returns `[elem, end]`: whether it
+	// holds a type element as go/parser's `isTypeElem` sees one (`~`, or a
+	// type literal at its start, after `|` or in a nested group there), and
+	// the index of its `)`.  Calls, indexes and bodies inside are skipped.
+	_scanParenGroup(i) {
+		const src = this.tokens;
+		let elem = false;
+		for (let prev = T.LPAREN, j = i + 1; j < src.length; j++) {
+			const tt = src[j].type;
+			if (tt === T.EOF || tt === T.RPAREN) return [elem, j];
+			const operand = prev === T.LPAREN || prev === T.PIPE;
+			if (operand && tt === T.LPAREN) {
+				const [inner, end] = this._scanParenGroup(j);
+				elem ||= inner;
+				j = end;
+			} else {
+				elem ||= tt === T.TILDE || (operand && TYPE_LITERAL_START.has(tt));
+				if (GROUP_OPEN.has(tt)) j = this._skipGroup(j);
+			}
+			prev = src[j].type;
+		}
+		return [false, src.length - 1];
+	},
+
+	// Index of the token that closes the `(`, `[` or `{` at token `i`.
+	_skipGroup(i) {
+		let depth = 0;
+		for (; i < this.tokens.length; i++) {
+			const t = this.tokens[i].type;
+			if (t === T.EOF) return i;
+			if (GROUP_OPEN.has(t)) depth++;
+			else if (GROUP_CLOSE.has(t) && --depth === 0) return i;
+		}
+		return i;
 	},
 
 	// Whether the bracket list that ends at its matching `]` holds, from

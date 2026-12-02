@@ -123,7 +123,10 @@ export const expressionParserMethods = {
 	parsePostfix(noCompLit = false) {
 		const start = this.peek();
 		let expr = this.parsePrimary();
-		// Whether `expr` is still the parenthesized operand itself.
+		// Whether `expr` is still the parenthesized operand itself.  Before a
+		// `{` it is a type in parentheses when it names one: a composite literal
+		// type, or an index such as `Box[int]` or `a[i]` that can be a generic
+		// type (`m[0]` cannot, so its `{` is left to the caller, as in Go).
 		let parenOperand = this._parenNode === expr;
 		while (true) {
 			const t = this.peek();
@@ -131,7 +134,8 @@ export const expressionParserMethods = {
 				t.type === T.LBRACE &&
 				!noCompLit &&
 				parenOperand &&
-				this.isCompositeLitContext(expr)
+				(this.isCompositeLitContext(expr) ||
+					(expr.kind === "IndexExpr" && exprToTypeNode(expr)))
 			) {
 				this.err("cannot parenthesize type in composite literal");
 			}
