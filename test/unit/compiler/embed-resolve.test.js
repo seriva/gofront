@@ -131,14 +131,17 @@ test("embed-resolve: a symlink that stays inside the package embeds its target",
 test("embed-resolve: a pattern that matches nothing is an error", () => {
 	const msgs = errorsFor({ "a.txt": "x" }, "//go:embed missing.txt");
 	assertEqual(msgs.length, 1);
-	assert(msgs[0].includes("pattern missing.txt matches no files"), msgs[0]);
+	assert(
+		msgs[0].includes("pattern missing.txt: no matching files found"),
+		msgs[0],
+	);
 	assert(msgs[0].includes("main.go at line 3:1"), msgs[0]);
 });
 
 test("embed-resolve: every failing pattern of a directive is reported", () => {
 	const msgs = errorsFor({ "a.txt": "x" }, "//go:embed a.txt gone.txt ../x");
 	assertEqual(msgs.length, 2);
-	assert(msgs[0].includes("pattern gone.txt matches no files"));
+	assert(msgs[0].includes("pattern gone.txt: no matching files found"));
 	assert(msgs[1].includes("embed pattern escapes package directory"));
 });
 
@@ -149,7 +152,7 @@ test("embed-resolve: compileDir reports the error before type-checking", () => {
 	);
 	assertErrorContains(
 		compileError({}, "//go:embed nope.txt"),
-		"pattern nope.txt matches no files",
+		"pattern nope.txt: no matching files found",
 	);
 });
 

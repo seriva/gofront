@@ -184,7 +184,18 @@ test("embed-glob: a malformed glob is an invalid pattern", () => {
 
 test("embed-glob: a glob that matches nothing is an error", () => {
 	const r = resolve({ "a.txt": "1" }, "//go:embed *.wgsl");
-	assert(r.errors[0].includes("pattern *.wgsl matches no files"), r.errors[0]);
+	assert(
+		r.errors[0].includes("pattern *.wgsl: no matching files found"),
+		r.errors[0],
+	);
+});
+
+test("embed-glob: a reversed class range is a no-match, not a syntax error", () => {
+	const r = resolve({ "a.txt": "1" }, "//go:embed [z-a].txt");
+	assert(
+		r.errors[0].includes("pattern [z-a].txt: no matching files found"),
+		r.errors[0],
+	);
 });
 
 test("embed-glob: a directory without embeddable files is an error", () => {

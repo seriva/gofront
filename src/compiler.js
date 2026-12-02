@@ -378,7 +378,7 @@ function embedPatternFiles(realDir, pattern) {
 		return { error: `pattern ${pattern}: invalid pattern syntax` };
 	const matches = globPaths(realDir, elements);
 	if (matches.length === 0)
-		return { error: `pattern ${pattern} matches no files` };
+		return { error: `pattern ${pattern}: no matching files found` };
 	const files = new Map();
 	for (const rel of matches) {
 		const error = addEmbedMatch(realDir, rel, all, files);
