@@ -1,7 +1,7 @@
 # Parser: Type Arguments & Parenthesized Types — Design Plan
 
 **Version:** v2.1.0  
-**Status:** In Progress  
+**Status:** Completed (2026-12-02)  
 **Base branch:** main  
 **Related:** Scheduled from `plans/follow-ups.md` on 2026-12-01 (`/bs-plan follow-ups`, all clusters scheduled by user). Origin PRs #264, #268, #296, #330, #334, #340, #344. Lands before [checker-generics-and-scopes-plan.md](checker-generics-and-scopes-plan.md) Phase 5 (its instantiation-expression tests parse through Phase 1 here). F146 (nested instantiation as a type argument) moved here from that plan's Task 5.1 on 2026-12-01 (user decision in `/bs-plan review`): it is the same expr→type conversion Phase 1 relies on. `.templ` parse fixes are in [tooling-dts-templ-plan.md](tooling-dts-templ-plan.md).  
 **Release note:** More valid Go syntax parses: type parameter lists whose constraint starts with `*`, `[]`, `map`, `interface{…}` or a generic type, instantiations whose type arguments are interface literals, pointer-to-array types or other generic types (also when the function is used as a value), and parenthesized types such as `func (p (*T)) M()` or `var x (int)`. A parenthesized type in a composite literal, such as `(T){…}`, now reports Go's syntax error.
