@@ -1,4 +1,5 @@
 import { T } from "../lexer/tokens.js";
+import { opensTypeParams } from "./type-param-split.js";
 
 export const declarationParseMethods = {
 	parseTopDecl() {
@@ -32,10 +33,15 @@ export const declarationParseMethods = {
 				!this._isGenericInstanceAt(this.pos)
 					? this.advance().value
 					: "_";
-			const recvPointer = Boolean(this.match(T.STAR));
+			let recvPointer = Boolean(this.match(T.STAR));
 			// Read as a type so `**T` and `[]int` reach the checker, which reports
 			// them as invalid receivers.
-			const recvType = this.parseType();
+			let recvType = this.parseType();
+			// `(*T)` arrives as a PointerType: normalize it to `*T`.
+			if (!recvPointer && recvType.kind === "PointerType") {
+				recvPointer = true;
+				recvType = recvType.base;
+			}
 			this.expect(T.RPAREN);
 			const name = this.expect(T.IDENT).value;
 			const { params, returnType } = this.parseSignature();
@@ -103,58 +109,10 @@ export const declarationParseMethods = {
 	},
 
 	// The `[` after a type name in a `type` declaration opens a type-parameter
-	// list or an array length (`type A [N + 1]int`).  Go's rule (go/parser
-	// `parseGenericType`): `[]` is a slice and `[N]` an array; a name followed
-	// by a name, `[`, `~`, `interface`, `map`, `func`, `struct` or `,` starts
-	// parameters; a name followed by `*` or `|` does only when the rest has a
-	// type element (`~T` or a type literal after the operator) or the first
-	// parameter ends with `,`, since `[N * M]` and `[N | M]` are lengths.
+	// list or an array length (`type A [N + 1]int`); go/parser's rule is in
+	// `type-param-split.js`.
 	_opensTypeParams() {
-		const src = this.tokens;
-		if (src[this.pos + 1]?.type !== T.IDENT) return false;
-		const next = src[this.pos + 2]?.type;
-		switch (next) {
-			case T.IDENT:
-			case T.LBRACKET:
-			case T.TILDE:
-			case T.INTERFACE:
-			case T.MAP:
-			case T.FUNC:
-			case T.STRUCT:
-			case T.COMMA:
-				return true;
-			case T.STAR:
-			case T.PIPE:
-				return this._hasTypeElement(this.pos + 3);
-			default:
-				return false;
-		}
-	},
-
-	// Whether the bracket list that ends at its matching `]` holds, from
-	// token `i` on, a `,` or `~` at its top level or a type literal right
-	// after a `*` or `|`.
-	_hasTypeElement(i) {
-		const src = this.tokens;
-		let depth = 1;
-		for (let prev = src[i - 1].type; src[i] && depth > 0; i++) {
-			const tt = src[i].type;
-			if (tt === T.EOF) return false;
-			if (depth === 1) {
-				if (tt === T.COMMA || tt === T.TILDE) return true;
-				const lit =
-					tt === T.LBRACKET ||
-					tt === T.MAP ||
-					tt === T.STRUCT ||
-					tt === T.INTERFACE ||
-					tt === T.FUNC;
-				if (lit && (prev === T.STAR || prev === T.PIPE)) return true;
-			}
-			if (tt === T.LBRACKET || tt === T.LPAREN || tt === T.LBRACE) depth++;
-			else if (tt === T.RBRACKET || tt === T.RPAREN || tt === T.RBRACE) depth--;
-			prev = tt;
-		}
-		return false;
+		return opensTypeParams(this.tokens, this.pos);
 	},
 
 	// `Name[…]` followed by `,` or `)` in a result list is an instantiated
@@ -260,6 +218,7 @@ export const declarationParseMethods = {
 	looksLikeType(tok) {
 		return (
 			tok.type === T.LBRACKET ||
+			tok.type === T.LPAREN ||
 			tok.type === T.STAR ||
 			tok.type === T.MAP ||
 			tok.type === T.FUNC ||

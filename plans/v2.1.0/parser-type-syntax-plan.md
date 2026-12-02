@@ -131,11 +131,11 @@ Go parses the contents of `[` … `]` after a name as a list that may hold types
   - Done when: all pass, suite green
 
 ### Phase 2: Parenthesized types (root `paren-type`)
-- [ ] Task 2.1: `parseType` accepts `(` Type `)`; `looksLikeType` accepts `(`; receivers unwrap and normalize `(*T)`/`*(T)` (F24, S-par6, R-pt1–R-pt8)
+- [x] Task 2.1: `parseType` accepts `(` Type `)`; `looksLikeType` accepts `(`; receivers unwrap and normalize `(*T)`/`*(T)` (F24, S-par6, R-pt1–R-pt8)
   - Files: `src/parser/types.js`, `src/parser/declarations.js`
   - Test: `test/unit/parser/type-args.test.js` — F24 (`1`), S-par6 (`2`), R-pt1 (`8`), R-pt2–R-pt8 print Go's output on `both`/`wasm`; `func (t (*T))` AST equals `func (t *T)` (`recvPointer: true`)
   - Done when: all run
-- [ ] Task 2.2: A parenthesized operand before a composite literal's `{` is a syntax error, at one site (F55, R-cl1)
+- [x] Task 2.2: A parenthesized operand before a composite literal's `{` is a syntax error, at one site (F55, R-cl1)
   - Files: `src/parser/expressions.js`
   - Test: same file — F55 and R-cl1 `cannot parenthesize type in composite literal`; R-cl2 keeps its error; `if (x) {`, `for _, v := range (xs) {`, `f((a), (b))`, `[]T{(a)}` still parse
   - Done when: parse errors with Go's text; the `_tryParseParenTypeLiteral` check removed
