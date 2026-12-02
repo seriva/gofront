@@ -7,6 +7,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+- **Breaking:** Like Go, a variable that is only assigned and never read, a `defer` of a builtin that only computes a value, and `break` or `continue` to the outer label of stacked labels are now compile errors. Read or remove the variable, drop the `defer` or use the result, and branch to the innermost label.
+
 ### Fixed
 - **Constant expressions follow Go more closely**: typed integer constants and `real` or `imag` of typed complex constants work as array lengths, constants can use `len` and `cap` of a package variable declared later (also through `&`, `*`, an index or a field), untyped float constants stay exact under division and far past or below the `float64` range, and an overflowing `float64` or `float32` constant (including typed arithmetic and an operand of `complex`) is a compile error.
 - **Exact Go types in an `any` on JavaScript**: type assertions, type switches, `==` and map keys now tell `complex64` from `complex128`, a defined pointer type from a plain pointer, generic types with different type arguments, and distinct struct, array, pointer and complex values apart as Go does, with NaN never equal to itself and structs that refer to themselves usable as keys. Comparing two values of an uncomparable type in an `any`, or using one as a map key, panics as in Go (a function a `.d.ts` file declares still compares by identity), and `maps.Clone` and generic map lookups keep composite and interface keys while complex keys print and range correctly.

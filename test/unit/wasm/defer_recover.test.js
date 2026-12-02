@@ -428,6 +428,7 @@ func SafeDiv(a int, b int) int {
 			recovered = true
 		}
 	}()
+	_ = recovered
 	v := a / b
 	return v
 }
