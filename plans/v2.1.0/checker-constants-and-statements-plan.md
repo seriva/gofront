@@ -1,7 +1,7 @@
 # Checker: Constants & Statement Rules — Design Plan
 
 **Version:** v2.1.0  
-**Status:** Draft  
+**Status:** Completed (2026-12-02)  
 **Base branch:** main  
 **Related:** Scheduled from `plans/follow-ups.md` on 2026-12-01 (`/bs-plan follow-ups`, all clusters scheduled by user). Origin PRs #261, #262, #266, #273, #338, #339, #348. F99 was deferred by the user on PR #339 and is now scheduled by the user's 2026-12-01 "all follow-ups" decision. Independent of the other v2.1.0 plans (touches `src/typechecker/{constants,const-fold,statements,types}.js`, `src/backend/js/{expressions,runtime}.js`, `src/backend/wasm/emit-exprs.js`). `wasm-backend-fixes` Task 4.1 edits the wasm `make` check order in `emit-builtins.js`; Phase 3 here only touches the composite-literal path, so either can land first. Reviewed 2026-12-01 (`/bs-plan review`): exact untyped float division added to Phase 1 by user decision; F137 moved to its own Phase 3 with its wasm and JS `make` siblings.  
 **Release note:** Constant expressions follow Go more closely: typed integer and complex constants work as array lengths, constants can use `len` of a package variable declared later, untyped float constants stay exact past `float64` range, and overflowing `float64`/`float32` constants are rejected. Like Go, a variable that is only assigned and never read, a `defer` of a builtin whose result is discarded, and `break` to an outer label of stacked labels are now compile errors, and a slice literal with a huge index compiles instead of crashing the compiler.
@@ -13,7 +13,7 @@
 Make constant evaluation and three statement rules follow the Go spec. Remove the JS internal compiler error on a huge constant literal index, and the silent wrong length on wasm.
 
 **Done means:**
-- Every row below matches Go. Valid programs print Go's output on `js`, `both` and `wasm` (`assertOutput`). Invalid ones fail with Go's substring (`assertErrorContains`) in `test/unit/language/constants.test.js`, `test/unit/types/array-length.test.js`, `test/unit/types/checks.test.js` and `test/unit/language/control-flow.test.js`. For F17 the substring is GoFront's existing `'x' declared and not used`; Go's wording is left to `diagnostic-text-2`.
+- Every row below matches Go. Valid programs print Go's output on `js`, `both` and `wasm` (`assertOutput`). Invalid ones fail with Go's substring (`assertErrorContains`) in `test/unit/language/constants.test.js`, `test/unit/types/array-length.test.js`, `test/unit/types/checks.test.js` and `test/unit/language/control-flow.test.js`. For F17 the substring is GoFront's existing `'x' declared and not used` (verbatim `go/types` wording alignment is out of scope).
 - Huge literal lengths panic with `runtime error: makeslice: len out of range` on every target (`test/unit/compiler/strict-panics.test.js`, which already holds the `makeslice` panics).
 - `example/` and `stdlib/` still type-check. The unused-variable rule is the risky one: run `npm run check` and `npm test` after Task 2.1.
 - `npm test`, `npm run check` and `npm run test:e2e` pass.
@@ -27,7 +27,7 @@ Make constant evaluation and three statement rules follow the Go spec. Remove th
 | **In scope: core** | Root `const-eval`: one constant evaluator for typed/complex constants, exact untyped floats, overflow and package-order dependencies (`convertConst` `const-fold.js:398`; `floatConstFromText`/`foldFloats` `const-fold.js:110,291`; `_constConversionTarget` `constants.js:419`; `_earlyPackageVarType` `constants.js:374`; `_checkConstOverflow` `:441`; `_checkBuiltinComplex` `expressions.js:3479`) | F22, F38, F97, F98, F99 + siblings S1–S6 | |
 | **In scope: core** | Root `stmt-rules`: `declared and not used` counts reads only (`Scope.lookup` `types.js:1378`); `defer` of a value-only builtin (`VALUE_ONLY_BUILTINS` `statements.js:78`); label scope of stacked labels (`newLabelEntry` `statements.js:64`) | F16, F17, F96 + siblings S7–S9 | |
 | **In scope: core** | Root `lit-len`: one allocatable-length limit for literals and `make` on both backends (`_litIndexedShape`/`_genArrayLitElems` `backend/js/expressions.js:3218,3236`; `HELPER_MKLEN` `backend/js/runtime.js:246`; slice literal `i32.const count` `backend/wasm/emit-exprs.js:618`) | F137 + siblings S10, S11 | |
-| **Excluded: deferred** | Diagnostic wording beyond the Go substring, incl. `declared and not used: x` vs `'x' declared and not used` | full `go vet` text | [diagnostic-text-2-plan.md](../v2.2.0/diagnostic-text-2-plan.md) (`unused-binding-text`, Task 4.2) |
+| **Excluded: dropped** | Diagnostic wording beyond the Go substring, incl. `declared and not used: x` vs `'x' declared and not used` | full `go vet` text | Cosmetic `go/types` wording parity dropped (2026-12-02) |
 | **Excluded: runtime** | `go f()` discarding a builtin result | `go len("ab")` | The parser rejects goroutines (`goroutines are not supported in GoFront`) |
 | **Excluded: runtime** | Allocating ≥ 2^31−1 elements | `[]int{1<<40: 1}` runs in Go on 64-bit | A WasmGC array holds fewer elements; GoFront already panics on `make` past that limit on wasm (`emit-builtins.js` `unallocatable`), and the JS side adopts the same limit |
 
@@ -120,43 +120,43 @@ Make constant evaluation and three statement rules follow the Go spec. Remove th
 > Scheduled from review follow-ups (2026-12-01). Phase 3 and Task 1.2's exact division were added by `/bs-plan review` (2026-12-01).
 
 ### Phase 1: Constant evaluation (root `const-eval`)
-- [ ] Task 1.1: Typed integer and typed complex constants as array lengths (F98, F22, S1)
+- [x] Task 1.1: Typed integer and typed complex constants as array lengths (F98, F22, S1)
   - Files: `src/typechecker/const-fold.js` (`convertConst`), `src/typechecker/constants.js` (`_constConversionTarget`)
   - Test: `test/unit/types/array-length.test.js` — F98 (`3 3`), F22 (`3`), S1 (`4 3`) on all targets; `uint8` control (`3 3`)
   - Done when: all four print Go's output on `both` and `wasm`
-- [ ] Task 1.2: Untyped float constants stay exact under `/` and past float64 range (F38, S2–S4)
+- [x] Task 1.2: Untyped float constants stay exact under `/` and past float64 range (F38, S2–S4)
   - Files: `src/typechecker/const-fold.js` (`floatConstFromText`, `exactDecimalOfFloatText`, `foldExactDecimals`, `foldFloats`, `negateFloat`)
   - Test: `test/unit/language/constants.test.js` — `float64(1e500)`, `F(1e500)`, `var f float64 = 1e500`, `const x float64 = 1e500` rejected with Go's substrings; `big*big/1e300` prints `1e+300` and `1e500/1e400` prints `1e+100` on all targets; `float64(1e400)` control still rejected
   - Done when: all match Go, and the existing `constants.test.js` cases still pass
-- [ ] Task 1.3: Overflow of untyped operands of `complex` (F99, S6)
+- [x] Task 1.3: Overflow of untyped operands of `complex` (F99, S6)
   - Files: `src/typechecker/expressions.js` (`_checkBuiltinComplex`)
   - Test: `test/unit/language/constants.test.js` — `complex(f, 1e40)` with `f MyF32` and `complex(1e40, f)` with `f float32` rejected with `1e40 (untyped float constant 1e+40) overflows float32`
   - Done when: both rejected
-- [ ] Task 1.4: `len`/`cap` of a later package variable fold (F97, S5)
+- [x] Task 1.4: `len`/`cap` of a later package variable fold (F97, S5)
   - Files: `src/typechecker/constants.js` (`_earlyPackageVarType`)
   - Test: `test/unit/language/constants.test.js` — `len(later)` with `later = mk()` prints `3`, `cap(later)` prints `3`, `len(later)` with `later = &arr` prints `4`, on all targets
   - Done when: all three print Go's output
 
 ### Phase 2: Statement rules (root `stmt-rules`)
-- [ ] Task 2.1: `declared and not used` counts reads only, incl. type-switch bindings (F17, S7)
+- [x] Task 2.1: `declared and not used` counts reads only, incl. type-switch bindings (F17, S7)
   - Files: `src/typechecker/types.js` (`Scope.lookup`/non-marking lookup), `src/typechecker/statements.js` (assignment targets, `_takeTypeSwitchBindingUse`), `src/typechecker/expressions.js`
   - Test: `test/unit/types/checks.test.js` — `x := 1; x = 2`, closure `x = 2`, and type-switch `v = 2` report `'x' declared and not used` / `'v' declared and not used`; controls compile: `x = x + 1`, `x++`, `x += 2`, `t.a = 1`, `*q = 3`, `s = append(s, 1)` then read
   - Done when: negatives fail with the substring and controls compile; `npm run check` (examples) and `npm test` (stdlib) pass
-- [ ] Task 2.2: `defer` of a value-only builtin is rejected (F16, S8)
+- [x] Task 2.2: `defer` of a value-only builtin is rejected (F16, S8)
   - Files: `src/typechecker/statements.js` (`DeferStmt` case, `VALUE_ONLY_BUILTINS`)
   - Test: `test/unit/language/control-flow.test.js` — `defer min(f2())`, `defer append(s, 1)`, `defer new(int)` rejected with `defer discards result of …`; control `defer copy(a, a); defer print(); defer panic(nil)` prints `ok`
   - Done when: Go's substrings `defer discards result of min(f2())`, `… of append(s, 1)`, `… of new(int)`
-- [ ] Task 2.3: Only the innermost stacked label names the statement (F96, S9)
+- [x] Task 2.3: Only the innermost stacked label names the statement (F96, S9)
   - Files: `src/typechecker/statements.js` (`newLabelEntry`)
   - Test: `test/unit/language/control-flow.test.js` — `A: B: switch … break A` and `A: B: for … break A` → `invalid break label A`; `A: B: for { continue A }` → `invalid continue label A`; control `A: for { break A }` compiles
   - Done when: all match Go's substrings
 
 ### Phase 3: Allocatable literal length (root `lit-len`)
-- [ ] Task 3.1: One allocatable-length limit; JS slice literals go sparse and `make`/literals panic past it (F137, S11)
+- [x] Task 3.1: One allocatable-length limit; JS slice literals go sparse and `make`/literals panic past it (F137, S11)
   - Files: `src/backend/shared/alloc-limit.js` (new: `MAX_ALLOC_LEN`), `src/backend/js/expressions.js` (`_litIndexedShape`, `_genSparseArrayLit` for slices), `src/backend/js/runtime.js` (`HELPER_MKLEN` upper bound)
   - Test: `test/unit/compiler/strict-panics.test.js` — `if false { _ = []int{1<<40: 1} }` prints `ok` on js/both; executed `[]int{1<<40: 1}` recovers `runtime error: makeslice: len out of range` on js/both; `make([]int, 1<<n)`, `n = 40`, recovers the same text on js/both; `[]int{1<<20: 1}` control prints `1048577 1`
   - Done when: all match on `js` and `both`
-- [ ] Task 3.2: wasm slice literals past the limit panic instead of wrapping (S10)
+- [x] Task 3.2: wasm slice literals past the limit panic instead of wrapping (S10)
   - Files: `src/backend/wasm/emit-exprs.js` (slice-literal branch)
   - Test: same file — executed `[]int{1<<40: 1}` and `[]int{1<<32 + 2: 1}` recover `runtime error: makeslice: len out of range` on wasm; unexecuted literal still prints `ok`
   - Done when: all match on `wasm`

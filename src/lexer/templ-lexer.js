@@ -106,6 +106,50 @@ function goStringEnd(src, j) {
 	return -1;
 }
 
+// Index of the newline that ends the `//` comment opening at src[j], or
+// just past the `*/` that closes a `/*` one; -1 when there is none.
+function goCommentEnd(src, j) {
+	if (src[j + 1] === "/") return src.indexOf("\n", j);
+	const end = src.indexOf("*/", j + 2);
+	return end < 0 ? -1 : end + 2;
+}
+
+// Index just past the comment opening at src[j] in a `case` expression whose
+// scan state is `st` (see caseExprTokenEnd), or -1 when it is not closed or
+// ends the statement.
+function caseCommentEnd(src, j, st) {
+	const end = goCommentEnd(src, j);
+	if (end < 0) return -1;
+	// A comment holding a newline ends a line like one.
+	const nl = src.slice(j, end).includes("\n");
+	if (nl && st.depth === 0 && st.endsLine) return -1;
+	return end;
+}
+
+// Index just past the token of a `case` expression at src[j] (a string,
+// rune, word or single punctuation character), or -1 where no Go expression
+// goes on: an unclosed string, an HTML tag or an unmatched closing bracket.
+// Updates the scan state `st`: `depth` counts open ()/[]/{} and `endsLine`
+// is true when a newline after the token would end a Go statement.
+function caseExprTokenEnd(src, j, st) {
+	const c = src[j];
+	if (c === '"' || c === "'" || c === "`") {
+		st.endsLine = true;
+		return goStringEnd(src, j);
+	}
+	if (isWordChar(c)) {
+		let k = j;
+		while (k < src.length && isWordChar(src[k])) k++;
+		st.endsLine = true;
+		return k;
+	}
+	if (c === "<" && HTML_TAG_START.test(src.slice(j, j + 64))) return -1;
+	if ("([{".includes(c)) st.depth++;
+	else if (")]}".includes(c) && --st.depth < 0) return -1;
+	st.endsLine = ")]}".includes(c);
+	return j + 1;
+}
+
 // Opening and closing tags of non-void elements: a space is kept or dropped
 // by the content beyond them, so `a <b>c</b>`, `a<b> c</b>` and `<b>a </b>c`
 // all keep it.
@@ -1090,41 +1134,23 @@ export class TemplLexer {
 	// scan, as no Go expression holds one.
 	_caseHeaderColon(word, from) {
 		const src = this.src;
-		let depth = 0;
-		let endsLine = false; // a newline here would end a Go statement
+		// endsLine: a newline here would end a Go statement
+		const st = { depth: 0, endsLine: false };
 		for (let j = from; j < src.length; ) {
 			const c = src[j];
-			if (c === "\n" && depth === 0 && endsLine) return -1;
+			if (c === "\n" && st.depth === 0 && st.endsLine) return -1;
 			if (isWs(c)) {
 				j++;
-			} else if (c === "/" && src[j + 1] === "/") {
-				j = src.indexOf("\n", j);
+			} else if (c === "/" && "/*".includes(src[j + 1])) {
+				j = caseCommentEnd(src, j, st);
 				if (j < 0) return -1;
-			} else if (c === "/" && src[j + 1] === "*") {
-				const end = src.indexOf("*/", j + 2);
-				if (end < 0) return -1;
-				// A comment holding a newline ends a line like one.
-				const nl = src.slice(j, end).includes("\n");
-				if (nl && depth === 0 && endsLine) return -1;
-				j = end + 2;
-			} else if (c === ":" && depth === 0) {
+			} else if (c === ":" && st.depth === 0) {
 				return j;
 			} else if (word === "default") {
 				return -1;
-			} else if (c === '"' || c === "'" || c === "`") {
-				j = goStringEnd(src, j);
-				if (j < 0) return -1;
-				endsLine = true;
-			} else if (isWordChar(c)) {
-				while (j < src.length && isWordChar(src[j])) j++;
-				endsLine = true;
-			} else if (c === "<" && HTML_TAG_START.test(src.slice(j, j + 64))) {
-				return -1;
 			} else {
-				if ("([{".includes(c)) depth++;
-				else if (")]}".includes(c) && --depth < 0) return -1;
-				endsLine = ")]}".includes(c);
-				j++;
+				j = caseExprTokenEnd(src, j, st);
+				if (j < 0) return -1;
 			}
 		}
 		return -1;

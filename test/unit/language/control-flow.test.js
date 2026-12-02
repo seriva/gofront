@@ -672,7 +672,7 @@ func main() {
 
 section("Stacked labels and range assignment");
 
-test("stacked labels on a for with a shadowing init keep continue working", async () => {
+test("a labeled for with a shadowing init keeps continue working", async () => {
 	await assertProgramOutput(
 		`package main
 
@@ -680,13 +680,12 @@ import "fmt"
 
 func main() {
 	n := 1
-outer:
 inner:
 	for n := n + 1; n < 3; n++ {
 		if n > 5 {
 			break inner
 		}
-		continue outer
+		continue inner
 	}
 	_ = n
 	fmt.Println("done")
@@ -898,6 +897,104 @@ for (const [name, stmts] of [
 		});
 	}
 }
+
+section("defer of a value-only builtin");
+
+for (const [call, text, decls] of [
+	["min(f2())", "min(f2())", "func f2() int { return 1 }\n"],
+	["append(s, 1)", "append(s, 1)", ""],
+	["new(int)", "new(int)", ""],
+]) {
+	test(`defer ${call} is rejected`, () => {
+		const { errors } = compile(`package main
+${decls}func main() {
+	s := []int{}
+	_ = s
+	defer ${call}
+}`);
+		assertErrorContains(errors, `defer discards result of ${text}`);
+	});
+}
+
+test("defer of copy, print and panic still compiles and runs", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	a := []int{1}
+	defer copy(a, a)
+	defer print()
+	defer func() { recover() }()
+	defer panic(nil)
+	fmt.Println("ok")
+}`,
+		"ok\n",
+	);
+});
+
+section("stacked labels");
+
+for (const [name, body, msg] of [
+	[
+		"break outer label of a stacked switch",
+		"A: B: switch x {\n\tcase 1:\n\t\tbreak A\n\t}",
+		"invalid break label A",
+	],
+	[
+		"break outer label of a stacked for",
+		"A: B: for {\n\t\tbreak A\n\t}",
+		"invalid break label A",
+	],
+	[
+		"continue outer label of a stacked for",
+		"A: B: for {\n\t\tcontinue A\n\t}",
+		"invalid continue label A",
+	],
+]) {
+	test(`${name} is rejected`, () => {
+		const { errors } = compile(`package main
+func main() {
+	x := 1
+	_ = x
+	${body}
+}`);
+		assertErrorContains(errors, msg);
+	});
+}
+
+test("a single label still breaks its loop", () => {
+	const { errors } = compile(`package main
+func main() {
+	A: for {
+		break A
+	}
+}`);
+	assertEqual(errors.length, 0);
+});
+
+test("a labeled for still breaks and continues by its label", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	n := 0
+	B:
+	for n < 5 {
+		n++
+		if n < 3 {
+			continue B
+		}
+		break B
+	}
+	fmt.Println(n)
+}`,
+		"3\n",
+	);
+});
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);

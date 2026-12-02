@@ -1,3 +1,5 @@
+import { MAX_ALLOC_LEN } from "../shared/alloc-limit.js";
+
 // Runtime helpers emitted by the code generator when the corresponding feature is used.
 // Each export is a single JS statement (var __x = __x || function(...){...};) so that
 // multiple compiled files bundled together can safely repeat the declaration.
@@ -244,11 +246,11 @@ var __mkslice = __mkslice || function(n, b) {
 // `make([]T, n, cap)` argument checks with Go's messages: a negative length is
 // a len panic, a negative capacity (or one below the length) a cap panic.
 export const HELPER_MKLEN = `var __mkn = __mkn || function(n) {
-  if (!(n >= 0)) throw new Error("runtime error: makeslice: len out of range");
+  if (!(n >= 0 && n < ${MAX_ALLOC_LEN})) throw new Error("runtime error: makeslice: len out of range");
   return n;
 };
 var __mkc = __mkc || function(c) {
-  if (!(c >= 0)) throw new Error("runtime error: makeslice: cap out of range");
+  if (!(c >= 0 && c < ${MAX_ALLOC_LEN})) throw new Error("runtime error: makeslice: cap out of range");
   return c;
 };`;
 

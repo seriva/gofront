@@ -3,6 +3,8 @@
 // a composite literal is `T{…}` (`T{}` when empty), a function literal
 // `(func() literal)`. A node kind with no printer falls back to "expression".
 
+import { floatConstOutOfRange, floatConstText } from "./const-fold.js";
+
 // ── Type nodes ───────────────────────────────────────────────
 
 const joined = (nodes, print) => (nodes ?? []).map(print).join(", ");
@@ -159,22 +161,12 @@ export function exprText(node) {
 	return print ? print(node) : "expression";
 }
 
-// A decimal beyond float64 the way Go prints it (`1e+400`), from its exact
-// `{ n, e }` form (n * 10^-e).
-function hugeText(r) {
-	if (!r) return null;
-	const abs = (r.n < 0n ? -r.n : r.n).toString();
-	const digits = abs.replace(/0+$/, "") || "0";
-	const exp = abs.length - 1 - r.e;
-	const mantissa =
-		digits.length > 1 ? `${digits[0]}.${digits.slice(1, 6)}` : digits;
-	return `${r.n < 0n ? "-" : ""}${mantissa}e+${exp}`;
-}
-
 // How Go prints the value of a constant after its text (`0.5`, `(0 + 2i)`),
 // or null when the value is not known.
 export function constValueText(v) {
-	if (v?.k === "FLOAT" && !Number.isFinite(v.v)) return hugeText(v.r);
+	// A value past float64 range (or below its normal range) prints the way
+	// Go does (`1e+400`, `1e-324`).
+	if (v?.k === "FLOAT" && floatConstOutOfRange(v)) return floatConstText(v);
 	if (v?.k === "INT" || v?.k === "FLOAT") return String(v.v);
 	if (v?.k === "BOOL") return String(v.v);
 	if (v?.k === "STRING") return JSON.stringify(v.v);
