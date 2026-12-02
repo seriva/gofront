@@ -653,10 +653,9 @@ export class DtsParser {
 		this.consume("}");
 		this.consume(";");
 		linkBases(Object.values(body), (n) => body[n]);
-		return {
-			name,
-			ns: { kind: "namespace", name, members: body, _kinds: kinds },
-		};
+		const ns = { kind: "namespace", name, members: body, _kinds: kinds };
+		qualifyNamespaceReferences(ns, kinds);
+		return { name, ns };
 	}
 
 	_parseVarDecl() {
@@ -977,25 +976,35 @@ function declarationTypeKey(pkg, name) {
 // package's key; any other name is left alone. A name `ns.T` of a namespace
 // the package declares becomes the key of `ns` followed by `.T`.
 function qualifyReferences(type, pkg, names, requires, seen) {
+	rewriteReferences(
+		type,
+		(n) => {
+			const dot = n.indexOf(".");
+			// `ns.T` of a namespace this package declares.
+			if (names.has(n) || (dot > 0 && names.has(n.slice(0, dot))))
+				return declarationTypeKey(pkg, n);
+			return dot > 0 && requires.has(n.slice(0, dot))
+				? declarationTypeKey(n.slice(0, dot), n.slice(dot + 1))
+				: n;
+		},
+		seen,
+	);
+}
+
+// Rewrites in place each name `type` references (an `alias` of a reference
+// and the `extends` names of a declaration) to `rename(name)`, walking its
+// members, parameters, results and element types.
+function rewriteReferences(type, rename, seen) {
 	if (!type || typeof type !== "object" || seen.has(type)) return;
 	seen.add(type);
-	const walk = (t) => qualifyReferences(t, pkg, names, requires, seen);
-	const qualify = (n) => {
-		const dot = n.indexOf(".");
-		// `ns.T` of a namespace this package declares.
-		if (names.has(n) || (dot > 0 && names.has(n.slice(0, dot))))
-			return declarationTypeKey(pkg, n);
-		return dot > 0 && requires.has(n.slice(0, dot))
-			? declarationTypeKey(n.slice(0, dot), n.slice(dot + 1))
-			: n;
-	};
+	const walk = (t) => rewriteReferences(t, rename, seen);
 	switch (type.kind) {
 		case "basic":
-			if (type.alias) type.alias = qualify(type.alias);
+			if (type.alias) type.alias = rename(type.alias);
 			break;
 		case "namespace":
 			for (const m of Object.values(type.members)) walk(m);
-			if (type.extends) type.extends = type.extends.map(qualify);
+			if (type.extends) type.extends = type.extends.map(rename);
 			break;
 		case "func":
 			type.params.forEach(walk);
@@ -1009,6 +1018,19 @@ function qualifyReferences(type, pkg, names, requires, seen) {
 			type.types.forEach(walk);
 			break;
 	}
+}
+
+// Inside `declare namespace ns { … }` a bare name refers to a type the
+// namespace declares before it refers to anything else, so each such
+// reference in the body becomes `ns.Name`.
+function qualifyNamespaceReferences(ns, kinds) {
+	const own = new Set(
+		[...kinds].filter(([, kind]) => kind === "type").map(([name]) => name),
+	);
+	if (own.size === 0) return;
+	const seen = new Set();
+	const rename = (n) => (own.has(n) ? `${ns.name}.${n}` : n);
+	for (const m of Object.values(ns.members)) rewriteReferences(m, rename, seen);
 }
 
 // The packages a declaration file lists in its `/// <reference

@@ -118,7 +118,7 @@ Fix the remaining defects in five independent mechanisms: `.d.ts` namespace scop
 > Scheduled from review follow-ups (2026-12-01).
 
 ### Phase 1: `.d.ts` namespace scope (root `dts-namespace-scope`)
-- [ ] Task 1.1: Unqualified references inside a namespace resolve to its members (F66 + siblings)
+- [x] Task 1.1: Unqualified references inside a namespace resolve to its members (F66 + siblings)
   - Files: `src/dts-parser.js`
   - Test: `test/unit/types/dts-extends.test.js` (or a new `dts-namespaces.test.js`) — F66 function result, property, `type` alias and `extends` forms each `Cannot index type …`; control `const v: NPlain` still rejected
   - Done when: all four forms rejected with the namespace member's name
