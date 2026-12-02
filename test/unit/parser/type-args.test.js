@@ -458,4 +458,89 @@ test("type G[T *int] struct{} is an array; T any keeps a bare TypeName", () => {
 	assertEqual(u.typeParams[0].constraint.kind, "UnionConstraint");
 });
 
+section("parenthesized types");
+
+test("parenthesized receivers: (P), (*T), *(T)", async () => {
+	await run(
+		`type P int
+type T struct{ n int }
+type R struct{ n int }
+func (p (P)) M() int { return 1 }
+func (t (*T)) M() int { return t.n }
+func (t *(R)) M() int { return t.n * 4 }`,
+		`t := &T{2}
+	r := &R{2}
+	fmt.Println(P(0).M(), t.M(), r.M())`,
+		"1 2 8\n",
+	);
+});
+
+test("parenthesized types in var, field, element, key, assertion, type argument and param", async () => {
+	await run(
+		`func Id[T any](t T) T { return t }
+type S struct{ a (int) }
+func f(x (int)) int { return x }`,
+		`var x (int) = 3
+	s := S{a: 4}
+	e := [](int){7}
+	m := map[(string)]int{"a": 1}
+	var a any = 5
+	fmt.Println(x, s.a, e[0], m["a"], a.((int)), Id[(int)](6), f(5))`,
+		"3 4 7 1 5 6 5\n",
+	);
+});
+
+test("func (t (*T)) parses like func (t *T)", () => {
+	const m = (src) => parse(`package main\ntype T int\n${src}\n`).decls[1];
+	const a = m("func (t (*T)) M() {}");
+	const b = m("func (t *T) M() {}");
+	assertEqual(a.recvPointer, true);
+	assertEqual(a.recvType.kind, b.recvType.kind);
+	assertEqual(a.recvType.name, b.recvType.name);
+	const c = m("func (t *(T)) M() {}");
+	assertEqual(c.recvPointer, true);
+	assertEqual(c.recvType.kind, "TypeName");
+});
+
+test("a parenthesized type reports its syntax errors", () => {
+	assertErrorContains(
+		compile("package main\nvar x (int\nfunc main() {}").errors,
+		"expected ')'",
+	);
+});
+
+section("parenthesized composite literal types");
+
+for (const [name, expr] of [
+	["F55", "(([]int)){1, 2}"],
+	["R-cl1", "(P){1}"],
+	["R-cl2", "([]int){1}"],
+]) {
+	test(`${name}: ${expr} is a syntax error`, () => {
+		assertErrorContains(
+			compile(`package main\ntype P []int\nfunc main() {\n_ = ${expr}\n}`)
+				.errors,
+			"cannot parenthesize type in composite literal",
+		);
+	});
+}
+
+test("parenthesized operands elsewhere still parse", async () => {
+	await run(
+		"func g(a, b int) int { return a + b }",
+		`x := true
+	xs := []int{1, 2}
+	n := 0
+	if (x) {
+		n++
+	}
+	for _, v := range (xs) {
+		n += v
+	}
+	y := (n)
+	fmt.Println(g((y), (n)), []int{(n)}[0])`,
+		"8 4\n",
+	);
+});
+
 summarize();

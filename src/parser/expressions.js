@@ -123,8 +123,19 @@ export const expressionParserMethods = {
 	parsePostfix(noCompLit = false) {
 		const start = this.peek();
 		let expr = this.parsePrimary();
+		// Whether `expr` is still the parenthesized operand itself.
+		let parenOperand = this._parenNode === expr;
 		while (true) {
 			const t = this.peek();
+			if (
+				t.type === T.LBRACE &&
+				!noCompLit &&
+				parenOperand &&
+				this.isCompositeLitContext(expr)
+			) {
+				this.err("cannot parenthesize type in composite literal");
+			}
+			parenOperand = false;
 			if (t.type === T.DOT) {
 				this.advance();
 				// type assertion: expr.(Type)
@@ -332,6 +343,12 @@ export const expressionParserMethods = {
 	// Parses `(typeLiteral)` when `)` immediately follows the type.  Restores
 	// `this.pos` and returns null otherwise so parenthesised expressions such
 	// as `([]int{1, 2})` fall back to `parseExpr`.
+	_parseParenInner() {
+		const expr = this.parseExpr();
+		this.expect(T.RPAREN);
+		return expr;
+	},
+
 	_tryParseParenTypeLiteral() {
 		if (!this._looksLikeTypeLiteralStart()) return null;
 		const start = this.pos;
@@ -347,9 +364,6 @@ export const expressionParserMethods = {
 			return null;
 		}
 		this.advance();
-		if (this.check(T.LBRACE)) {
-			this.err("cannot parenthesize type in composite literal");
-		}
 		if (this.check(T.LPAREN)) {
 			this.advance();
 			const expr = this.parseExpr();
@@ -463,10 +477,8 @@ export const expressionParserMethods = {
 		// Parenthesised type literal conversion or parenthesised expression
 		if (t.type === T.LPAREN) {
 			this.advance();
-			const typeLit = this._tryParseParenTypeLiteral();
-			if (typeLit) return typeLit;
-			const expr = this.parseExpr();
-			this.expect(T.RPAREN);
+			const expr = this._tryParseParenTypeLiteral() ?? this._parseParenInner();
+			this._parenNode = expr;
 			return expr;
 		}
 

@@ -33,6 +33,12 @@ export const typeParserMethods = {
 			this.advance();
 			return { kind: "PointerType", base: this.parseType() };
 		}
+		if (t.type === T.LPAREN) {
+			this.advance();
+			const inner = this.parseType();
+			this.expect(T.RPAREN);
+			return inner;
+		}
 		if (t.type === T.CHAN)
 			return this.err("channels are not supported in GoFront");
 		return this.err(`Expected type, got '${t.value}'`);

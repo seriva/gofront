@@ -32,10 +32,15 @@ export const declarationParseMethods = {
 				!this._isGenericInstanceAt(this.pos)
 					? this.advance().value
 					: "_";
-			const recvPointer = Boolean(this.match(T.STAR));
+			let recvPointer = Boolean(this.match(T.STAR));
 			// Read as a type so `**T` and `[]int` reach the checker, which reports
 			// them as invalid receivers.
-			const recvType = this.parseType();
+			let recvType = this.parseType();
+			// `(*T)` arrives as a PointerType: normalize it to `*T`.
+			if (!recvPointer && recvType.kind === "PointerType") {
+				recvPointer = true;
+				recvType = recvType.base;
+			}
 			this.expect(T.RPAREN);
 			const name = this.expect(T.IDENT).value;
 			const { params, returnType } = this.parseSignature();
@@ -260,6 +265,7 @@ export const declarationParseMethods = {
 	looksLikeType(tok) {
 		return (
 			tok.type === T.LBRACKET ||
+			tok.type === T.LPAREN ||
 			tok.type === T.STAR ||
 			tok.type === T.MAP ||
 			tok.type === T.FUNC ||
