@@ -1836,6 +1836,578 @@ test("inline spacing: switch case bodies keep inline spaces", () => {
 	assertEqual(document.querySelector("#app p").textContent, "one then World");
 });
 
+// ── text, raw bodies and case headers ─────────────────────────
+
+section("templ — text keywords, raw bodies, case headers");
+
+function renderTempl(body, extra = "", mountArgs = "View()") {
+	const { js } = compilePkg({
+		"main.go": `package main
+func main() {
+	gom.Mount("#app", ${mountArgs})
+}
+${extra}`,
+		"view.templ": `package main
+templ View(${mountArgs === "View()" ? "" : "n int"}) {
+${body}
+}`,
+	});
+	return runInDom(js, '<div id="app"></div>').document;
+}
+
+for (const [name, text] of [
+	["what if x", "what if x"],
+	["motif x", "motif x"],
+	["wait for it", "wait for it"],
+	["flip the switch now", "flip the switch now"],
+	["in case of fire", "in case of fire"],
+	["the default value", "the default value"],
+]) {
+	test(`templ text containing keyword: ${name}`, () => {
+		const document = renderTempl(`\t<p>${text}</p>`);
+		assertEqual(document.querySelector("#app p").textContent, text);
+	});
+}
+
+test("templ text: expression then 'if you want'", () => {
+	const document = renderTempl(`\t<p>{ "n" } if you want</p>`);
+	assertEqual(document.querySelector("#app p").textContent, "n if you want");
+});
+
+test("templ text: keyword alone on a line without brace is text", () => {
+	const document = renderTempl("\t<p>\n\t\tif you want\n\t</p>");
+	assertEqual(document.querySelector("#app p").textContent, "if you want");
+});
+
+test("templ control block `if x == 1 {` still renders", () => {
+	const document = renderTempl(
+		"\tif n == 1 {\n\t\t<b>one</b>\n\t}",
+		"",
+		"View(1)",
+	);
+	assertEqual(document.querySelector("#app b").textContent, "one");
+});
+
+test("templ <style> body is raw text", () => {
+	const document = renderTempl("\t<style>.a { color: red }</style>");
+	assertEqual(
+		document.querySelector("#app style").textContent,
+		".a { color: red }",
+	);
+});
+
+test("templ <script> body is raw text", () => {
+	const document = renderTempl(
+		"\t<script>if (1) { var a = 1; }</script>\n\t<p>after</p>",
+	);
+	assertEqual(
+		document.querySelector("#app script").textContent,
+		"if (1) { var a = 1; }",
+	);
+	assertEqual(document.querySelector("#app p").textContent, "after");
+});
+
+test("templ switch: text bodies end at the next case, keywords inside stay text", () => {
+	const document = renderTempl(
+		"\tswitch n {\n\tcase 1:\n\t\tin case of fire\n\tcase 2:\n\t\ttwo\n\tdefault:\n\t\tthe default value\n\t}",
+		"",
+		"View(1)",
+	);
+	assertEqual(document.querySelector("#app").textContent, "in case of fire");
+});
+
+const CASE_DECLS = `
+type Box[T any] struct{ V T }
+func (b Box[T]) Get() T { return b.V }
+`;
+
+function renderCase(caseExpr, tag = "n", n = 1) {
+	const { js } = compilePkg({
+		"main.go": `package main
+func main() {
+	gom.Mount("#app", View(${n}))
+}
+${CASE_DECLS}`,
+		"view.templ": `package main
+templ View(n int) {
+	switch ${tag} {
+		case ${caseExpr}:
+			<b>hit</b>
+		default:
+			<i>miss</i>
+	}
+}`,
+	});
+	return runInDom(js, '<div id="app"></div>').document;
+}
+
+test("templ case with composite literal and ':' (F85)", () => {
+	const document = renderCase("Box[int]{V: 1}.Get()");
+	assertEqual(document.querySelector("#app b").textContent, "hit");
+});
+
+test("templ case with slice expression", () => {
+	const document = renderCase("[]int{5, 6, 7}[1:2][0] - 5", "n", 1);
+	assertEqual(document.querySelector("#app b").textContent, "hit");
+});
+
+test("templ case with map literal index", () => {
+	const document = renderCase('map[string]int{"k": 1}["k"]');
+	assertEqual(document.querySelector("#app b").textContent, "hit");
+});
+
+test("templ case control `case 1:`", () => {
+	const document = renderCase("1");
+	assertEqual(document.querySelector("#app b").textContent, "hit");
+});
+
+test("templ case header with a comment holding ':'", () => {
+	const document = renderTempl(
+		"\tswitch n { case /* a:b */ 1: <span>one</span> }",
+		"",
+		"View(1)",
+	);
+	assertEqual(document.querySelector("#app span").textContent, "one");
+});
+
+test("templ case header with a line comment holding ':'", () => {
+	const document = renderTempl(
+		"\tswitch n {\n\tcase 3, // a: b\n\t\t1:\n\t\t<span>one</span>\n\t}",
+		"",
+		"View(1)",
+	);
+	assertEqual(document.querySelector("#app span").textContent, "one");
+});
+
+// Text of the `#app` root with runs of whitespace collapsed.
+function appText(document) {
+	return document.querySelector("#app").textContent.replace(/\s+/g, " ").trim();
+}
+
+for (const [name, body] of [
+	[
+		"if block",
+		"\tswitch n {\n\tcase 1:\n\t\tif n == 1 {\n\t\t\tdefault: something\n\t\t}\n\t}",
+	],
+	[
+		"inline if block",
+		"\tswitch n { case 1: if n == 1 { default: something } }",
+	],
+	[
+		"for block",
+		"\tswitch n {\n\tcase 1:\n\t\tfor i := 0; i < 1; i++ {\n\t\t\tdefault: something\n\t\t}\n\t}",
+	],
+	[
+		"element",
+		"\tswitch n {\n\tcase 1:\n\t\t<p>\n\t\t\tdefault: something\n\t\t</p>\n\t}",
+	],
+]) {
+	test(`templ switch: 'default:' inside a nested ${name} is text`, () => {
+		const document = renderTempl(body, "", "View(1)");
+		assertEqual(appText(document), "default: something");
+	});
+}
+
+test("templ switch: 'case 2:' inside a nested if block is text", () => {
+	const document = renderTempl(
+		"\tswitch n { case 1: if n == 1 { case 2: foo } }",
+		"",
+		"View(1)",
+	);
+	assertEqual(appText(document), "case 2: foo");
+});
+
+test("templ switch: 'case 2:' inside an element is text", () => {
+	const document = renderTempl(
+		"\tswitch n { case 1:\n\t\t<p>x\n\t\t\tcase 2: y\n\t\t</p>\n\t}",
+		"",
+		"View(1)",
+	);
+	assertEqual(appText(document), "x case 2: y");
+});
+
+test("templ switch: 'case:' inside an element is text", () => {
+	const document = renderTempl(
+		"\tswitch n { case 1:\n\t\t<p>\n\t\t\tcase: something\n\t\t</p>\n\t}",
+		"",
+		"View(1)",
+	);
+	assertEqual(appText(document), "case: something");
+});
+
+test("templ switch: a void element does not hide the next case", () => {
+	const document = renderTempl(
+		"\tswitch n {\n\tcase 1:\n\t\tone<br>\n\tdefault:\n\t\t<i>d</i>\n\t}",
+		"",
+		"View(2)",
+	);
+	assertEqual(document.querySelector("#app").innerHTML, "<i>d</i>");
+});
+
+test("templ switch: <style> in a case body keeps 'case 1:'", () => {
+	const document = renderTempl(
+		"\tswitch n {\n\tcase 1:\n\t\t<style>case 1: x</style>\n\t}",
+		"",
+		"View(1)",
+	);
+	assertEqual(document.querySelector("#app style").textContent, "case 1: x");
+});
+
+test("templ switch: the next case still ends a body after a nested block", () => {
+	const document = renderTempl(
+		"\tswitch n {\n\tcase 1:\n\t\tif n == 1 {\n\t\t\t<b>one</b>\n\t\t}\n\tcase 2:\n\t\t<i>two</i>\n\t}",
+		"",
+		"View(2)",
+	);
+	assertEqual(document.querySelector("#app").innerHTML, "<i>two</i>");
+});
+
+for (const [name, line, want] of [
+	["case study", "\tcase study", "case study"],
+	["default option", "\tdefault option", "default option"],
+	[
+		"element then default option",
+		"\t<b>hi</b>\n\tdefault option",
+		"hidefault option",
+	],
+	["element then case study", "\t<b>hi</b>\n\tcase study", "hicase study"],
+]) {
+	test(`templ switch: case body text '${name}' without ':'`, () => {
+		const document = renderTempl(
+			`\tswitch n {\n\tcase 1:\n\t${line}\n\tcase 2:\n\t\ttwo\n\t}`,
+			"",
+			"View(1)",
+		);
+		assertEqual(appText(document), want);
+	});
+}
+
+for (const [name, body, n, want] of [
+	[
+		"inline text bodies",
+		"\t<p>x switch n { case 1: one case 2: two } z</p>",
+		2,
+		"x two z",
+	],
+	[
+		"case after an element on the same line",
+		"\tswitch n {\n\tcase 1:\n\t\t<b>one</b> case 2: <i>two</i>\n\t}",
+		2,
+		"two",
+	],
+]) {
+	test(`templ switch: ${name}`, () => {
+		const document = renderTempl(body, "", `View(${n})`);
+		assertEqual(appText(document), want);
+	});
+}
+
+for (const [name, body, want] of [
+	["if before a tag", '\t<p>what if <span>{ "x" }</span></p>', "what if x"],
+	[
+		"for before a tag",
+		'\t<p>click for <a href={ "/x" }>info</a></p>',
+		"click for info",
+	],
+	[
+		"switch before an expression",
+		'\t<p>flip the switch { "x" }</p>',
+		"flip the switch x",
+	],
+	["for before an expression", '\t<p>wait for { "x" }</p>', "wait for x"],
+	["if before an expression", '\t<p>what if { "x" }</p>', "what if x"],
+]) {
+	test(`templ text: ${name} stays text`, () => {
+		const document = renderTempl(body);
+		assertEqual(document.querySelector("#app p").textContent, want);
+	});
+}
+
+for (const [name, body, want] of [
+	["if n<a", "\t<p>x if n<a { <b>y</b> } z</p>", "<p>x <b>y</b> z</p>"],
+	[
+		"for i<a",
+		"\t<p>x for i := 0; i<a; i++ { <b>y</b> } z</p>",
+		"<p>x <b>y</b><b>y</b> z</p>",
+	],
+]) {
+	test(`templ block: '${name}' comparison after text is a block`, () => {
+		const document = renderTempl(body, "var a = 2", "View(1)");
+		assertEqual(document.querySelector("#app").innerHTML, want);
+	});
+}
+
+test("templ text: link after 'for' keeps its href", () => {
+	const document = renderTempl('\t<p>click for <a href={ "/x" }>info</a></p>');
+	assertEqual(document.querySelector("#app a").getAttribute("href"), "/x");
+});
+
+for (const [name, body, want] of [
+	[
+		"tagless switch after text",
+		"\t<p>x switch { case n == 1: <b>y</b> } z</p>",
+		"x y z",
+	],
+	["if with '<' after text", "\t<p>a if n<2 { <b>y</b> } b</p>", "a y b"],
+	["if at a tag start", "\t<p>if n == 1 { y }</p>", "y"],
+	[
+		"tagless switch at a line start",
+		"\t<p>\n\t\tswitch {\n\t\tcase n == 1:\n\t\t\t<b>y</b>\n\t\t}\n\t</p>",
+		"y",
+	],
+]) {
+	test(`templ block: ${name}`, () => {
+		const document = renderTempl(body, "", "View(1)");
+		assertEqual(document.querySelector("#app p").textContent, want);
+	});
+}
+
+for (const [name, body, n, want] of [
+	[
+		"case header continued after a comma",
+		"switch n { case 1:\n\t<b>one</b>\ncase 2,\n\t3:\n\t<b>two3</b>\n}",
+		3,
+		"two3",
+	],
+	[
+		"case header with a multi-line struct literal",
+		"switch n { case 0:\n\t<b>zero</b>\ncase struct{ V int }{\n\tV: 1,\n}.V:\n\t<b>one</b>\n}",
+		1,
+		"one",
+	],
+	[
+		"case header with a multi-line comment holding ':'",
+		"switch n { case 0:\n\t<b>zero</b>\ncase /* a\n\t: b */ 1:\n\t<b>one</b>\n}",
+		1,
+		"one",
+	],
+	[
+		"mid-line 'case …:' in text",
+		"switch n { case 1:\n\tin case of fire: run\ncase 2:\n\ttwo\n}",
+		1,
+		"in case of fire: run",
+	],
+	[
+		"mid-line 'case …:' in text, next case",
+		"switch n { case 1:\n\tin case of fire: run\ncase 2:\n\ttwo\n}",
+		2,
+		"two",
+	],
+	[
+		"mid-line 'default:' in text",
+		"switch n { case 1:\n\tthe default: run\n}",
+		1,
+		"the default: run",
+	],
+	[
+		"mid-line 'default:' in text, no match",
+		"switch n { case 1:\n\tthe default: run\n}",
+		2,
+		"",
+	],
+	[
+		"mid-line 'case' before a string holding ':'",
+		'switch n { case 1:\n\tsee case "a:b" here\ncase 2:\n\ttwo\n}',
+		1,
+		'see case "a:b" here',
+	],
+	[
+		"comment in a default header",
+		"switch n {\n\tcase 2:\n\t\t<b>two</b>\n\tdefault /* c */ :\n\t\t<span>def</span>\n\t}",
+		1,
+		"def",
+	],
+	[
+		"case study line then next case",
+		"switch n {\n\tcase 1:\n\t\tone\n\t\tcase study\n\tcase 2:\n\t\ttwo\n\t}",
+		2,
+		"two",
+	],
+]) {
+	test(`templ switch: ${name}`, () => {
+		const document = renderTempl(`\t${body}`, "", `View(${n})`);
+		assertEqual(appText(document), want);
+	});
+}
+
+test("templ switch: a header without ':' at the switch level is an error", () => {
+	assertThrows(
+		() =>
+			new TemplLexer(
+				"templ V(n int) {\n\tswitch n {\n\tcase study\n\t}\n}",
+			).tokenize(),
+		"expected ':' after case",
+	);
+});
+
+// Each case lexes `for`/`if` as text: a `for` block there would loop forever
+// at run time, so the tokens are checked before rendering.
+for (const [name, body, want] of [
+	[
+		"if after an element, before a tag",
+		'<p><b>hi</b> if <span>{ "x" }</span></p>',
+		"hi if x",
+	],
+	[
+		"for after an element, before a tag",
+		'<p><b>hi</b> for <a href={ "/x" }>info</a></p>',
+		"hi for info",
+	],
+	[
+		"if after an expression, before a tag",
+		'<p>{ "a" } if <span>{ "x" }</span></p>',
+		"a if x",
+	],
+	[
+		"for after an expression, before an expression",
+		'<p>{ "a" } for { "x" }</p>',
+		"a for x",
+	],
+	[
+		"for after an element, before an expression",
+		'<p><b>wait</b> for { "x" }</p>',
+		"wait for x",
+	],
+	[
+		"for at a line start, before a tag",
+		'<p>\n\t\tfor <a href={ "/x" }>details</a>\n\t</p>',
+		"for details",
+	],
+	[
+		"if at a line start, before a tag",
+		'<p>\n\t\ttext\n\t\tif <span>{ "x" }</span>\n\t</p>',
+		"text if x",
+	],
+	[
+		"if before an HTML comment",
+		'<p>what if <!-- c --> { "x" }</p>',
+		"what if x",
+	],
+]) {
+	test(`templ text: ${name} stays text`, () => {
+		const src = `templ View() {\n\t${body}\n}`;
+		const blocks = new TemplLexer(src)
+			.tokenize()
+			.filter((t) => t.type === "TEMPL_IF" || t.type === "TEMPL_FOR");
+		assertEqual(blocks.length, 0);
+		const document = renderTempl(`\t${body}`);
+		assertEqual(appText(document), want);
+	});
+}
+
+for (const [name, body, want] of [
+	[
+		"if n<a/1 at a line start",
+		"\t<p>\n\t\tif n<a/1 { <b>y</b> }\n\t</p>",
+		"<p><b>y</b></p>",
+	],
+	[
+		"if n<a/1 after text",
+		"\t<p>x if n<a/1 { <b>y</b> } z</p>",
+		"<p>x<b>y</b>z</p>",
+	],
+	[
+		"for at a line start before an element body",
+		"\t<p>\n\t\tfor i := 0; i<a; i++ { <b>y</b> }\n\t</p>",
+		"<p><b>y</b><b>y</b></p>",
+	],
+]) {
+	test(`templ block: ${name}`, () => {
+		const document = renderTempl(body, "var a = 2", "View(1)");
+		assertEqual(
+			document.querySelector("#app").innerHTML.replace(/\s+/g, ""),
+			want,
+		);
+	});
+}
+
+// A tag with whitespace before its `>` or `/>` is still a tag, so a keyword
+// before it stays text, as it does before `<br/>` or `<span>`.
+for (const [name, body, want] of [
+	[
+		"if before <br />",
+		'\t<p>what if <br /> { "x" }</p>',
+		"<p>what if <br> x</p>",
+	],
+	[
+		"if before <span >",
+		'\t<p>what if <span >{ "x" }</span></p>',
+		"<p>what if <span>x</span></p>",
+	],
+	[
+		"for before <i >",
+		'\t<p>wait for <i >{ "x" }</i></p>',
+		"<p>wait for <i>x</i></p>",
+	],
+	[
+		"switch before <br\t/>",
+		'\t<p>flip the switch <br\t/> { "x" }</p>',
+		"<p>flip the switch <br> x</p>",
+	],
+]) {
+	test(`templ text: ${name} stays text`, () => {
+		const document = renderTempl(body);
+		assertEqual(document.querySelector("#app").innerHTML, want);
+	});
+}
+
+for (const [name, body] of [
+	["mid-line", "\tswitch n { case 1: one case <br />: foo }"],
+	["own line", "\tswitch n {\n\tcase 1:\n\t\tone\n\t\tcase <br />: foo\n\t}"],
+	[
+		"own line, <hr >",
+		"\tswitch n {\n\tcase 1:\n\t\tone\n\t\tcase <hr >: foo\n\t}",
+	],
+]) {
+	test(`templ switch: 'case <br />:' ${name} is text like 'case <br/>:'`, () => {
+		const spaced = renderTempl(body, "", "View(1)");
+		const tight = renderTempl(
+			body.replace(/<(\w+) \/?>/, "<$1/>"),
+			"",
+			"View(1)",
+		);
+		assertEqual(appText(spaced), "one case : foo");
+		assertEqual(
+			spaced.querySelector("#app").innerHTML.replace(/\s+/g, " "),
+			tight.querySelector("#app").innerHTML.replace(/\s+/g, " "),
+		);
+	});
+}
+
+// A Go shift or `>=` after `n<a ` is not a tag with a spaced `>`.
+for (const [name, body, want] of [
+	["if n<a >> 1", "\t<p>x if n<a >> 1 { <b>y</b> } z</p>", "<p>x<b>y</b>z</p>"],
+	[
+		"case n<a >> 1",
+		"\tswitch {\n\tcase n<a >> 1:\n\t\t<b>y</b>\n\t}",
+		"<b>y</b>",
+	],
+]) {
+	test(`templ block: '${name}' is Go`, () => {
+		const document = renderTempl(body, "var a = 4", "View(1)");
+		assertEqual(
+			document.querySelector("#app").innerHTML.replace(/\s+/g, ""),
+			want,
+		);
+	});
+}
+
+test("templ block: a spaced shift in a Go header is type-checked as Go", () => {
+	assertThrows(
+		() => renderTempl("\t<p>x if n<b >> 1 { <i>y</i> } z</p>", "", "View(1)"),
+		"Undefined: 'b'",
+	);
+	assertThrows(
+		() =>
+			renderTempl(
+				"\tswitch {\n\tcase n<b >= 1:\n\t\t<i>y</i>\n\t}",
+				"",
+				"View(1)",
+			),
+		"Undefined: 'b'",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
