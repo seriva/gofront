@@ -48,61 +48,24 @@ export const typeParserMethods = {
 			name += `.${this.expect(T.IDENT).value}`;
 		}
 		// Generic type instantiation: Type[int, string]
-		if (this.check(T.LBRACKET) && this._looksLikeTypeArgListInType()) {
-			this.expect(T.LBRACKET);
-			const typeArgs = [this.parseType()];
-			while (this.match(T.COMMA)) typeArgs.push(this.parseType());
-			this.expect(T.RBRACKET);
-			return { kind: "GenericTypeName", name, typeArgs, ...at };
+		if (this.check(T.LBRACKET)) {
+			const typeArgs = this._tryTypeArgs();
+			if (typeArgs) return { kind: "GenericTypeName", name, typeArgs, ...at };
 		}
 		return { kind: "TypeName", name, ...at };
 	},
 
-	// Lookahead to distinguish Type[int] (generic) from [n]T (array) in type context.
-	// Scans from [ to matching ] looking for only type-like tokens.
-	_looksLikeTypeArgListInType() {
-		let i = this.pos + 1; // skip [
-		const src = this.tokens;
-		let depth = 1;
-		let braces = 0;
-		while (i < src.length && depth > 0) {
-			const tt = src[i].type;
-			if (tt === T.LBRACKET) {
-				depth++;
-				i++;
-				continue;
-			}
-			if (tt === T.RBRACKET) {
-				depth--;
-				if (depth === 0) break;
-				i++;
-				continue;
-			}
-			if (tt === T.LBRACE) {
-				const prev = src[i - 1]?.type;
-				if (prev !== T.STRUCT && prev !== T.INTERFACE) return false;
-				braces++;
-				i++;
-				continue;
-			}
-			if (tt === T.RBRACE) {
-				if (braces === 0) return false;
-				braces--;
-				i++;
-				continue;
-			}
-			// Reject literals outside struct/interface bodies at depth 1 — it's an
-			// index/array expression. A literal inside struct{ ... } (struct tag or
-			// field array length) or deeper brackets (Stack[[2]int]) is valid.
-			if (
-				braces === 0 &&
-				depth === 1 &&
-				(tt === T.INT || tt === T.FLOAT || tt === T.STRING)
-			)
-				return false;
-			i++;
-		}
-		return depth === 0 && braces === 0;
+	// `[` … `]` after a type name: type arguments when every element can be a
+	// type (`Box[[2]int]`, `Pair[K, Box[V]]`), else null with the position
+	// restored (`[n]T` after a name is an array, not an instantiation).
+	_tryTypeArgs() {
+		const start = this.pos;
+		try {
+			const types = this._bracketListTypes(this.parseBracketList());
+			if (types) return types;
+		} catch {}
+		this.pos = start;
+		return null;
 	},
 
 	parseTypeParamList() {
@@ -337,10 +300,8 @@ export const typeParserMethods = {
 	// Embedded field type: `name`, or `name[Args]` when type arguments follow.
 	_embeddedTypeName(name, allowArgs) {
 		if (allowArgs && this.check(T.LBRACKET)) {
-			this.expect(T.LBRACKET);
-			const typeArgs = [this.parseType()];
-			while (this.match(T.COMMA)) typeArgs.push(this.parseType());
-			this.expect(T.RBRACKET);
+			const typeArgs = this._bracketListTypes(this.parseBracketList());
+			if (!typeArgs) this.err("expected type argument");
 			return { kind: "GenericTypeName", name, typeArgs };
 		}
 		return { kind: "TypeName", name };

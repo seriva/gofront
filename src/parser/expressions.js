@@ -1,6 +1,7 @@
 // Parser expression methods — installed as a mixin on Parser.prototype.
 
 import { T } from "../lexer/tokens.js";
+import { exprToTypeNode } from "./type-expr.js";
 
 // Binary operator precedence (higher = binds tighter, matching Go spec)
 const PREC = {
@@ -67,69 +68,6 @@ const BUILTIN_KEYWORDS = new Set([
 	"real",
 	"imag",
 ]);
-
-// Tokens that cannot legally appear inside a type argument list.
-// Each || in an inline condition counts as CC; extracting here keeps looksLikeTypeArgList lean.
-const DISALLOWED_IN_TYPE_ARGS = new Set([
-	T.PLUS,
-	T.MINUS,
-	T.PERCENT,
-	T.SLASH,
-	T.AND,
-	T.OR,
-	T.CARET,
-	T.NOT,
-	T.LT,
-	T.GT,
-	T.LTE,
-	T.GTE,
-	T.EQ,
-	T.NEQ,
-	T.LSHIFT,
-	T.RSHIFT,
-	T.AND_NOT,
-	T.COLON,
-	T.DEFINE,
-	T.ASSIGN,
-]);
-
-function _isDisallowedInTypeArgs(tt) {
-	return DISALLOWED_IN_TYPE_ARGS.has(tt);
-}
-
-// `[T]` followed by `(` or a composite literal's `{` is an instantiation.  A
-// `{` after the condition of if/for/switch opens the block (`if v == s[i] {`).
-function _opensArgs(after, noCompLit) {
-	return after.type === T.LPAREN || (after.type === T.LBRACE && !noCompLit);
-}
-
-function _isCallParen(src, i, braces) {
-	const prev = src[i - 1]?.type;
-	return (
-		src[i].type === T.LPAREN &&
-		braces === 0 &&
-		(prev === T.IDENT || prev === T.RBRACE)
-	);
-}
-
-function _isTypeIntroducerToken(tt) {
-	return (
-		tt === T.STAR ||
-		tt === T.MAP ||
-		tt === T.FUNC ||
-		tt === T.INTERFACE ||
-		tt === T.STRUCT
-	);
-}
-
-function _isTypeBodyBrace(src, i) {
-	const prev = src[i - 1]?.type;
-	return prev === T.STRUCT || prev === T.INTERFACE;
-}
-
-function _isLiteralToken(tt) {
-	return tt === T.INT || tt === T.FLOAT || tt === T.STRING;
-}
 
 // Records the leftmost token of an expression on its node (unless the node
 // already carries a position) and returns the node.
@@ -207,53 +145,7 @@ export const expressionParserMethods = {
 					expr = at({ kind: "SelectorExpr", expr, field }, start);
 				}
 			} else if (t.type === T.LBRACKET) {
-				// Check if this looks like generic type args: Ident[Type](...)  or Ident[Type]{...}
-				// `pkg.F[int](x)` / `pkg.T[X]{...}` instantiate through a qualifier.
-				const nameLike =
-					expr.kind === "Ident" ||
-					(expr.kind === "SelectorExpr" && expr.expr.kind === "Ident");
-				const plainArgs = nameLike && this.looksLikeTypeArgList(noCompLit);
-				const literalArgs =
-					nameLike && !plainArgs ? this.tryParseTypeLiteralArgs() : null;
-				if (literalArgs) {
-					expr = {
-						kind: "InstantiationExpr",
-						expr,
-						typeArgs: literalArgs,
-						_line: expr._line,
-						_col: expr._col,
-					};
-				} else if (plainArgs) {
-					this.advance(); // consume [
-					const typeArgs = [this.parseType()];
-					while (this.match(T.COMMA)) typeArgs.push(this.parseType());
-					this.expect(T.RBRACKET);
-					expr = {
-						kind: "InstantiationExpr",
-						expr,
-						typeArgs,
-						_line: expr._line,
-						_col: expr._col,
-					};
-				} else {
-					this.advance();
-					const low = this.check(T.COLON) ? null : this.parseExpr();
-					if (this.match(T.COLON)) {
-						const high =
-							this.check(T.RBRACKET) || this.check(T.COLON)
-								? null
-								: this.parseExpr();
-						let max = null;
-						if (this.match(T.COLON)) {
-							max = this.parseExpr();
-						}
-						this.expect(T.RBRACKET);
-						expr = at({ kind: "SliceExpr", expr, low, high, max }, start);
-					} else {
-						this.expect(T.RBRACKET);
-						expr = at({ kind: "IndexExpr", expr, index: low }, start);
-					}
-				}
+				expr = this._parseBracketPostfix(expr, start, noCompLit);
 			} else if (t.type === T.LPAREN) {
 				expr = at(this.parseCall(expr), start);
 			} else if (
@@ -280,117 +172,111 @@ export const expressionParserMethods = {
 		);
 	},
 
-	// `Id[[]int, int]`, `slices.Sort[map[string]int]`: type arguments that are
-	// type literals.  Returns the parsed type list, or null (position restored)
-	// when the brackets hold an index expression such as `a[[]int{1}[0]]`.
-	tryParseTypeLiteralArgs() {
-		const first = this.peek2()?.type;
-		const startsLiteral =
-			first === T.LBRACKET || first === T.MAP || first === T.FUNC;
-		// `*T` could be a dereference in an index, but an index has no comma.
-		if (!startsLiteral && !(first === T.STAR || this._hasTopLevelComma()))
-			return null;
+	// `x[` … `]`: an index, a slice, or explicit type arguments.  Go parses the
+	// contents as a list of types or expressions and decides afterwards; so does
+	// this.  A `:` makes a slice.  Several elements, or an element that can only
+	// be a type, make an instantiation.  One expression stays an `IndexExpr`
+	// (the checker turns `Id[T]` on a generic function or type into an
+	// instantiation), except before a composite literal's `{`, where it can only
+	// be a type.
+	_parseBracketPostfix(expr, start, noCompLit) {
+		this.expect(T.LBRACKET);
+		let first = null;
+		if (!this.check(T.COLON)) {
+			first = this.parseTypeOrExpr();
+			if (!this.check(T.COLON)) {
+				const elems = this._parseBracketRest(first);
+				return this._classifyBracketList(expr, start, elems, noCompLit);
+			}
+			if (first.isType) this.err("unexpected type in slice expression");
+		}
+		this.expect(T.COLON);
+		const low = first?.node ?? null;
+		const high =
+			this.check(T.RBRACKET) || this.check(T.COLON) ? null : this.parseExpr();
+		let max = null;
+		if (this.match(T.COLON)) max = this.parseExpr();
+		this.expect(T.RBRACKET);
+		return at({ kind: "SliceExpr", expr, low, high, max }, start);
+	},
+
+	// The rest of a bracket list after its first element, through the `]`.
+	// Returns the elements; `elems.trailing` is true after a trailing `,`.
+	_parseBracketRest(first) {
+		const elems = [first];
+		while (this.match(T.COMMA)) {
+			if (this.check(T.RBRACKET)) {
+				elems.trailing = true;
+				break;
+			}
+			elems.push(this.parseTypeOrExpr());
+		}
+		this.expect(T.RBRACKET);
+		return elems;
+	},
+
+	// `[` elem (`,` elem)* `,`? `]` where each element is a type or an
+	// expression.  Returns `{ node, isType }` entries.
+	parseBracketList() {
+		this.expect(T.LBRACKET);
+		return this._parseBracketRest(this.parseTypeOrExpr());
+	},
+
+	// A type literal (`[]T`, `map…`, `struct{…}`, `interface{…}`, `func(…)` or
+	// `*` applied to one) is a type unless a `{` or `(` follows it: then it is
+	// a composite literal or a conversion, parsed as an expression.  Anything
+	// else is an expression that the caller may convert with `exprToTypeNode`.
+	parseTypeOrExpr() {
 		const start = this.pos;
-		try {
-			this.expect(T.LBRACKET);
-			const typeArgs = [this.parseType()];
-			while (this.match(T.COMMA)) typeArgs.push(this.parseType());
-			this.expect(T.RBRACKET);
-			if (!startsLiteral && typeArgs.length < 2) throw new Error("not types");
-			// `a[foo, bar]` is not an instantiation: names alone need a literal.
-			if (!startsLiteral && typeArgs.every((a) => a.kind === "TypeName"))
-				throw new Error("not type literals");
-			return typeArgs;
-		} catch {
+		let i = start;
+		while (this.tokens[i]?.type === T.STAR) i++;
+		const tt = this.tokens[i]?.type;
+		if (
+			tt === T.LBRACKET ||
+			tt === T.MAP ||
+			tt === T.STRUCT ||
+			tt === T.INTERFACE ||
+			tt === T.FUNC
+		) {
+			const type = this.parseType();
+			if (!this.check(T.LBRACE) && !this.check(T.LPAREN))
+				return { node: type, isType: true };
 			this.pos = start;
-			return null;
 		}
+		return { node: this.parseExpr(), isType: false };
 	},
 
-	// Whether the bracket pair at the current `[` contains a comma outside any
-	// nested brackets, parentheses or braces.
-	_hasTopLevelComma() {
-		let depth = 0;
-		for (let i = this.pos; i < this.tokens.length; i++) {
-			const tt = this.tokens[i].type;
-			if (tt === T.LBRACKET || tt === T.LPAREN || tt === T.LBRACE) depth++;
-			else if (tt === T.RBRACKET || tt === T.RPAREN || tt === T.RBRACE) {
-				depth--;
-				if (depth === 0) return false;
-			} else if (tt === T.COMMA && depth === 1) return true;
-			else if (tt === T.EOF) return false;
+	// The list's elements as type nodes, or null when one has no type form.
+	_bracketListTypes(elems) {
+		const types = [];
+		for (const e of elems) {
+			const type = e.isType ? e.node : exprToTypeNode(e.node);
+			if (!type) return null;
+			types.push(type);
 		}
-		return false;
+		return types;
 	},
 
-	// Lookahead: does the [ ... ] after an Ident look like generic type args?
-	// Returns true if: only type-like tokens inside brackets, AND followed by a valid continuation
-	looksLikeTypeArgList(noCompLit = false) {
-		let i = this.pos + 1; // skip [
-		const src = this.tokens;
-		let depth = 1;
-		let hasComma = false;
-		let hasTypeKeyword = false;
-		let hasUpperIdent = false;
-		let braces = 0;
-		while (i < src.length && depth > 0) {
-			const tt = src[i].type;
-			if (tt === T.LBRACKET) {
-				depth++;
-				i++;
-				continue;
+	_classifyBracketList(expr, start, elems, noCompLit) {
+		const single = elems.length === 1 && !elems.trailing && !elems[0].isType;
+		const types = this._bracketListTypes(elems);
+		if (single) {
+			const nameLike =
+				expr.kind === "Ident" ||
+				(expr.kind === "SelectorExpr" && expr.expr.kind === "Ident");
+			const opensLit = this.check(T.LBRACE) && !noCompLit && nameLike;
+			if (!(opensLit && types)) {
+				return at({ kind: "IndexExpr", expr, index: elems[0].node }, start);
 			}
-			if (tt === T.RBRACKET) {
-				depth--;
-				if (depth === 0) break;
-				// `a[i].F` selects from an index result: a value, never a type.
-				if (src[i + 1]?.type === T.DOT) return false;
-				i++;
-				continue;
-			}
-			// `k.(int)` is a type assertion on a value: an index expression
-			if (tt === T.DOT && src[i + 1]?.type === T.LPAREN) return false;
-			// `uint(u)` / `f(x)`: a call or conversion is a value (a method
-			// signature inside `interface{ M() }` is the only type that has one).
-			// Only `struct { ... }` and `interface { ... }` open `{` in a type;
-			// other `{` tokens (such as `S{1}`) start composite literals.
-			if (tt === T.LBRACE) {
-				if (!_isTypeBodyBrace(src, i)) return false;
-				braces++;
-			} else if (tt === T.RBRACE) {
-				if (braces === 0) return false;
-				braces--;
-			} else if (_isCallParen(src, i, braces)) return false;
-			// Reject literals outside struct/interface bodies — it's an index expression
-			if (braces === 0 && _isLiteralToken(tt)) return false;
-			// Reject binary operators that wouldn't appear in type args
-			if (_isDisallowedInTypeArgs(tt)) return false;
-			if (depth === 1) {
-				if (tt === T.COMMA) hasComma = true;
-				if (_isTypeIntroducerToken(tt)) hasTypeKeyword = true;
-				if (tt === T.IDENT && TYPE_KEYWORDS.has(src[i].value))
-					hasTypeKeyword = true;
-				// User-defined types start with uppercase (GoFront convention)
-				if (
-					tt === T.IDENT &&
-					/^[A-Z]/.test(src[i].value) &&
-					!TYPE_KEYWORDS.has(src[i].value)
-				)
-					hasUpperIdent = true;
-			}
-			i++;
 		}
-		if (depth !== 0 || braces !== 0) return false;
-		// Check what follows ]
-		const after = src[i + 1];
-		if (!after) return false;
-		// Call or composite lit — always valid as type args
-		if (_opensArgs(after, noCompLit)) return true;
-		// Function value in argument list: Identity[int], 99) — only if clearly a type
-		if (after.type === T.COMMA || after.type === T.RPAREN) {
-			return hasComma || hasTypeKeyword || hasUpperIdent;
-		}
-		return false;
+		if (!types) this.err("expected type argument");
+		return {
+			kind: "InstantiationExpr",
+			expr,
+			typeArgs: types,
+			_line: expr._line,
+			_col: expr._col,
+		};
 	},
 
 	parseCall(fn) {

@@ -118,4 +118,150 @@ func main() {
 	);
 });
 
+section("Bracket lists in expressions");
+
+test("several type arguments as a value (F87)", async () => {
+	await assertOutput(
+		`package main
+import "fmt"
+type P[A, B any] struct{ a A; b B }
+func Mk[A, B any](a A, b B) P[A, B] { return P[A, B]{a, b} }
+func main() {
+	f := Mk[int, string]
+	fmt.Println(f(1, "x"))
+}
+`,
+		"{1 x}\n",
+	);
+});
+
+test("pointer-to-array type argument (F127)", async () => {
+	await assertOutput(
+		`package main
+import "fmt"
+func f[T any]() int { return 1 }
+func main() { fmt.Println(f[*[3]int]()) }
+`,
+		"1\n",
+	);
+});
+
+test("pointer-to-array and pointer-to-func type arguments with arguments", async () => {
+	await assertOutput(
+		`package main
+import "fmt"
+func as[T any](x T) T { return x }
+func main() {
+	fmt.Println(*as[*[2]int](&[2]int{1, 2}))
+	f := as[*func(int)]
+	fmt.Println(f(nil) == nil)
+}
+`,
+		"[1 2]\ntrue\n",
+	);
+});
+
+test("interface literal type argument as a value (R-ex10)", async () => {
+	await assertOutput(
+		`package main
+import "fmt"
+type impl struct{}
+func (impl) M() int { return 1 }
+func Id[T any](x T) T { return x }
+func main() {
+	g := Id[interface{ M() int }]
+	fmt.Println(g(impl{}) != nil)
+}
+`,
+		"true\n",
+	);
+});
+
+test("a dereference index followed by a call is an index (R-ex11)", async () => {
+	await assertOutput(
+		`package main
+import "fmt"
+func main() {
+	fns := []func(int) int{func(x int) int { return x }, func(x int) int { return x + 1 }}
+	i := 1
+	p := &i
+	fmt.Println(fns[*p](1))
+}
+`,
+		"2\n",
+	);
+});
+
+test("dereference and parenthesised indexes inside call arguments", async () => {
+	await assertOutput(
+		`package main
+import "fmt"
+func main() {
+	m := map[int]int{3: 4}
+	k := 3
+	n, s := &k, &k
+	fmt.Println(len(m), m[*n])
+	fmt.Println(m[(*s)])
+}
+`,
+		"1 4\n4\n",
+	);
+});
+
+test("controls: type literal lists, values, selectors and composite keys", async () => {
+	await assertOutput(
+		`package main
+import "fmt"
+type myInt int
+type D struct{ F int }
+type G[T, U any] struct{ t T; u U }
+func Id[T any](x T) T { return x }
+func f[A, B any]() int { return 1 }
+func h[T any](x T) bool { return true }
+func main() {
+	fmt.Println(f[[]int, map[string]int]())
+	var x G[*int, []int]
+	fmt.Println(x.t == nil)
+	fmt.Println(h[func(int) bool](nil))
+	fmt.Println(Id[(int)](6))
+	xs := []int{0, 5, 7}
+	d := D{F: 1}
+	fmt.Println(xs[d.F])
+	fns := []func(int) int{func(x int) int { return x + 1 }}
+	fmt.Println(fns[0](1))
+	m := map[string]func() int{"a": func() int { return 7 }}
+	fmt.Println(m["a"]())
+	mk := map[[2]int]int{{1, 2}: 5}
+	fmt.Println(mk[[2]int{1, 2}])
+	a := []int{1, 2, 3, 4}
+	fmt.Println(a[1:2:3], len(a[1:2:3]), cap(a[1:2:3]))
+	if 1 == a[0] {
+		fmt.Println("one")
+	}
+}
+`,
+		"1\ntrue\ntrue\n6\n5\n2\n7\n5\n[2] 1 2\none\n",
+	);
+});
+
+function firstStmt(body) {
+	const ast = parse(`package main\nfunc f() {\n${body}\n}\n`);
+	const stmt = ast.decls.find((d) => d.kind === "FuncDecl").body.stmts[0];
+	return stmt.rhs?.[0] ?? stmt.expr;
+}
+
+test("index and slice forms keep their AST kinds", () => {
+	assertEqual(firstStmt("_ = a[i]").kind, "IndexExpr");
+	assertEqual(firstStmt("_ = a[i:j:k]").kind, "SliceExpr");
+	assertEqual(firstStmt("_ = a[:]").kind, "SliceExpr");
+	assertEqual(firstStmt("_ = m[k]").kind, "IndexExpr");
+	assertEqual(firstStmt("_ = x[i][j]").kind, "IndexExpr");
+	assertEqual(firstStmt("_ = x[i][j]").expr.kind, "IndexExpr");
+	assertEqual(firstStmt("_ = m[[2]int{1, 2}]").index.kind, "CompositeLit");
+	assertEqual(firstStmt("_ = a[*p](1)").func.kind, "IndexExpr");
+	assertEqual(firstStmt("_ = f[[]int]").kind, "InstantiationExpr");
+	assertEqual(firstStmt("_ = f[a, b]").kind, "InstantiationExpr");
+	assertEqual(firstStmt("_ = f[Id]{1}").typeExpr.kind, "InstantiationExpr");
+});
+
 summarize();

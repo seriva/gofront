@@ -1560,6 +1560,13 @@ export const expressionCheckMethods = {
 			const inst = this._genericFuncValueAsInstantiation(expr);
 			if (inst) return this._checkInstantiationExpr(inst, scope);
 		}
+		// `f[int]` on a function that is not generic.
+		if (bt?.kind === "func" && exprToTypeNode(expr.index)) {
+			return this.err(
+				`cannot instantiate ${this._calleeName(expr.expr)}: not a generic function`,
+				expr,
+			);
+		}
 		const indexType = this.checkExpr(expr.index, scope);
 		if (bt?._tainted) return TAINTED_ANY;
 		if (bt?._declared) return this._declaredAnyOperand("index", expr.expr, bt);
@@ -2320,15 +2327,15 @@ export const expressionCheckMethods = {
 			expr._genericFnType = baseType;
 			return this.instantiateGenericFunc(baseType, allArgs);
 		}
-		// The parser's type-arg heuristic mistakes `xs[d.Field]` (uppercase field
-		// selector as index) for a generic instantiation. When the base is an
-		// indexable value and the sole "type arg" is a plain/qualified name,
-		// rewrite the node in place into an IndexExpr and check that instead.
-		const indexExpr = this._instantiationAsIndex(expr, baseType);
-		if (indexExpr) return this._checkIndexExpr(indexExpr, scope);
 		if (baseType?.kind === "func" && !this._isPseudoGenericStdFunc(baseType))
 			return this.err(
 				`cannot instantiate ${this._calleeName(expr.expr)}: not a generic function`,
+				expr,
+			);
+		// `a[x, y]` on a value: a list is never an index.
+		if (baseType && !baseType._tainted && !expr.expr._isTypeRef)
+			return this.err(
+				`invalid operation: cannot index ${exprText(expr.expr)} with a list of ${expr.typeArgs.length} elements`,
 				expr,
 			);
 		return baseType;
@@ -2399,30 +2406,6 @@ export const expressionCheckMethods = {
 		if (node?.kind === "SelectorExpr")
 			return `${this._calleeName(node.expr)}.${node.field}`;
 		return "expression";
-	},
-
-	_instantiationAsIndex(expr, baseType) {
-		if (!baseType || expr.typeArgs.length !== 1) return null;
-		const ta = expr.typeArgs[0];
-		if (ta.kind !== "TypeName") return null;
-		const btu =
-			baseType.kind === "named"
-				? (this.resolveType(baseType.underlying) ?? baseType.underlying)
-				: baseType;
-		const indexable =
-			btu?.kind === "slice" ||
-			btu?.kind === "array" ||
-			btu?.kind === "map" ||
-			isString(baseType);
-		if (!indexable) return null;
-		const parts = ta.name.split(".");
-		let index = { kind: "Ident", name: parts[0], _line: expr._line };
-		for (let i = 1; i < parts.length; i++)
-			index = { kind: "SelectorExpr", expr: index, field: parts[i] };
-		expr.kind = "IndexExpr";
-		expr.index = index;
-		delete expr.typeArgs;
-		return expr;
 	},
 
 	// Keyed array literal indices (Go spec): each key must be a non-negative

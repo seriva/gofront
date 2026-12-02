@@ -117,7 +117,7 @@ Go parses the contents of `[` … `]` after a name as a list that may hold types
   - Files: `src/parser/type-expr.js` (new), `src/typechecker/expressions.js`
   - Test: `test/unit/parser/type-args.test.js` — F146 (`3`), R-ex12 (`3`) on `both`/`wasm`; R-ex1, R-ex2, R-ex4 controls; unit test of `exprToTypeNode` on Ident, Selector, `*X`, nested `IndexExpr`/`InstantiationExpr`, and a `BasicLit` (null)
   - Done when: all pass; no parser call site changed yet
-- [ ] Task 1.2: `parseTypeOrExpr` + `parseBracketList`; expression-postfix and type-name classification; delete `looksLikeTypeArgList`, `tryParseTypeLiteralArgs`, `_hasTopLevelComma`, `_looksLikeTypeArgListInType`, `_instantiationAsIndex` (F87, F127, R-ex10, R-ex11; plus 2026-12-02 follow-ups: `as[*[2]int](&[2]int{1, 2})` / `as[*[2]T](x)` / `as[*func(T)](x)` and `fmt.Println(len(m), m[*n])` / `m[(*s)]` inside call argument lists)
+- [x] Task 1.2: `parseTypeOrExpr` + `parseBracketList`; expression-postfix and type-name classification; delete `looksLikeTypeArgList`, `tryParseTypeLiteralArgs`, `_hasTopLevelComma`, `_looksLikeTypeArgListInType`, `_instantiationAsIndex` (F87, F127, R-ex10, R-ex11; plus 2026-12-02 follow-ups: `as[*[2]int](&[2]int{1, 2})` / `as[*[2]T](x)` / `as[*func(T)](x)` and `fmt.Println(len(m), m[*n])` / `m[(*s)]` inside call argument lists)
   - Files: `src/parser/expressions.js`, `src/parser/types.js`, `src/typechecker/expressions.js`
   - Test: same file — F87, F127, R-ex10, R-ex11, `as[*[2]int](&[2]int{1, 2})`, `fmt.Println(len(m), m[*n])`, `m[(*s)]` print Go's output; S-par1/2/5 and R-ex1–R-ex9 keep output; AST kinds for `a[i]`, `a[i:j:k]`, `m[k]`, `x[i][j]`, `m[[2]int{1, 2}]`
   - Done when: all pass, deleted symbols have no references, existing parser tests green
