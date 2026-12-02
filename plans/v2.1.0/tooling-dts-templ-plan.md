@@ -128,11 +128,11 @@ Fix the remaining defects in five independent mechanisms: `.d.ts` namespace scop
   - Done when: F65a and conversion compile, F65b and F64 rejected
 
 ### Phase 2: `//go:embed` rules (root `embed-directive-rules`)
-- [ ] Task 2.1: Misplaced directive and pattern syntax errors (F29, F30 + siblings)
+- [x] Task 2.1: Misplaced directive and pattern syntax errors (F29, F30 + siblings)
   - Files: `src/lexer/lexer.js`, `src/compiler.js`
   - Test: `test/unit/types/embed-check.test.js` — F29 and trailing `var s2 string //go:embed a.txt` → `misplaced compiler directive`; F30 `""`, `./a.txt`, `assets/` → `pattern X: invalid pattern syntax`; `../x` still rejected
   - Done when: each rejected with Go's text
-- [ ] Task 2.2: Go's no-match text; `ReadFile` of a directory (F32, F31)
+- [x] Task 2.2: Go's no-match text; `ReadFile` of a directory (F32, F31)
   - Files: `src/compiler.js`, `stdlib/embed/embed.go`
   - Test: `test/unit/compiler/embed-glob.test.js` — F32; `test/unit/compiler/embed-js.test.js` and `embed-wasm.test.js` — F31 for `assets`, `.`, an intermediate directory (`//go:embed assets/x.txt`), the zero `embed.FS`, and control `assets-z.txt` → `ok`, on all targets
   - Done when: `pattern [z-a].txt: no matching files found`, `read assets: is a directory`, `read .: is a directory`

@@ -86,6 +86,54 @@ show("")`,
 	);
 });
 
+test("embed-manifest: ReadFile of a directory reports `is a directory`", async () => {
+	await everywhere(
+		prog(
+			`//go:embed assets assets-z.txt sub/x.txt
+var files embed.FS
+
+//go:embed assets/x.txt
+var part embed.FS
+
+var zero embed.FS
+
+func show(f embed.FS, name string) {
+	data, err := f.ReadFile(name)
+	if err != nil {
+		println(err.Error())
+		return
+	}
+	println(name, string(data))
+}
+`,
+			`show(files, "assets")
+show(files, ".")
+show(files, "sub")
+show(files, "assets-z.txt")
+show(files, "assets/x.txt")
+show(files, "asset")
+show(part, "assets")
+show(part, ".")
+show(zero, ".")
+show(zero, "assets")`,
+		),
+		[
+			"read assets: is a directory",
+			"read .: is a directory",
+			"read sub: is a directory",
+			"assets-z.txt z",
+			"assets/x.txt x",
+			"open asset: file does not exist",
+			"read assets: is a directory",
+			"read .: is a directory",
+			"read .: is a directory",
+			"open assets: file does not exist",
+			"",
+		].join("\n"),
+		{ "assets/x.txt": "x", "assets-z.txt": "z", "sub/x.txt": "s" },
+	);
+});
+
 test("embed-manifest: all: embeds dot and underscore files", async () => {
 	await everywhere(
 		prog(

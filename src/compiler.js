@@ -196,12 +196,17 @@ export function validateWasm(bytes) {
 
 // Whether `pattern` is not a plain path below the package directory: Go
 // rejects absolute paths, `.` and `..` elements, leading or trailing
-// slashes and backslashes.
+// slashes and backslashes; the `.` elements and trailing slashes are the
+// pattern syntax errors of `embedPatternInvalid`.
 function embedPatternEscapes(pattern) {
-	if (pattern === "" || pattern.includes("\\") || isAbsolute(pattern))
-		return true;
-	if (pattern.startsWith("/") || pattern.endsWith("/")) return true;
-	return pattern.split("/").some((e) => e === "" || e === "." || e === "..");
+	if (pattern.includes("\\") || isAbsolute(pattern)) return true;
+	return pattern.startsWith("/") || pattern.split("/").includes("..");
+}
+
+// Go's fs.ValidPath for what is left once escapes are ruled out: no empty or
+// `.` element and no trailing slash. The empty pattern is invalid too.
+function embedPatternInvalid(pattern) {
+	return pattern.split("/").some((e) => e === "" || e === ".");
 }
 
 // The character class of a glob element that starts at `chars[i]` (just after
@@ -366,11 +371,14 @@ function embedPatternFiles(realDir, pattern) {
 	const glob = all ? pattern.slice(4) : pattern;
 	if (embedPatternEscapes(glob)) return escapes;
 	const elements = glob.split("/");
-	if (elements.some((e) => /[*?[]/.test(e) && !parseGlobElement(e)))
+	if (
+		embedPatternInvalid(glob) ||
+		elements.some((e) => /[*?[]/.test(e) && !parseGlobElement(e))
+	)
 		return { error: `pattern ${pattern}: invalid pattern syntax` };
 	const matches = globPaths(realDir, elements);
 	if (matches.length === 0)
-		return { error: `pattern ${pattern} matches no files` };
+		return { error: `pattern ${pattern}: no matching files found` };
 	const files = new Map();
 	for (const rel of matches) {
 		const error = addEmbedMatch(realDir, rel, all, files);

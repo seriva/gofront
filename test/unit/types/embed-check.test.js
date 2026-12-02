@@ -167,6 +167,37 @@ test("embed-check: a directive before a non-var declaration or at EOF is misplac
 	);
 });
 
+test("embed-check: a directive that does not start its line is misplaced", () => {
+	for (const body of [
+		"/* c */ //go:embed a.txt\nvar s string\n",
+		"var s2 string //go:embed a.txt\n",
+		"/* c\n */ //go:embed a.txt\nvar s string\n",
+	]) {
+		const errors = check(prog(body));
+		assertErrorContains(errors, "misplaced compiler directive");
+		assertEqual(errors.length, 1);
+	}
+});
+
+section("//go:embed: pattern syntax");
+
+test("embed-check: an invalid pattern reports Go's syntax error", () => {
+	for (const pat of ['""', "./a.txt", "assets/", "a/./b.txt", "a//b.txt"]) {
+		const shown = pat === '""' ? "" : pat;
+		assertErrorContains(
+			check(prog(`//go:embed ${pat}\nvar s string\n`), { "assets/x.txt": "x" }),
+			`pattern ${shown}: invalid pattern syntax`,
+		);
+	}
+});
+
+test("embed-check: a pattern that leaves the package is still rejected", () => {
+	assertErrorContains(
+		check(prog("//go:embed ../x\nvar s string\n")),
+		"embed pattern escapes package directory",
+	);
+});
+
 test("embed-check: an empty directive reports the usage", () => {
 	assertErrorContains(
 		check(prog("//go:embed\nvar s string\n")),
