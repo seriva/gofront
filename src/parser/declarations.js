@@ -175,9 +175,26 @@ export const declarationParseMethods = {
 			else if (t === T.RBRACKET && --depth === 0) {
 				const next = src[i + 1]?.type;
 				return next === T.COMMA || next === T.RPAREN;
-			} else if (t === T.EOF || t === T.LBRACE) return false;
+			} else if (t === T.LBRACE) {
+				// Only a `struct`/`interface` body can sit inside type arguments.
+				const prev = src[i - 1].type;
+				if (prev !== T.STRUCT && prev !== T.INTERFACE) return false;
+				i = this._skipBraces(i);
+			} else if (t === T.EOF) return false;
 		}
 		return false;
+	},
+
+	// Index of the `}` that closes the `{` at token `i`.
+	_skipBraces(i) {
+		let depth = 0;
+		for (; i < this.tokens.length; i++) {
+			const t = this.tokens[i].type;
+			if (t === T.LBRACE) depth++;
+			else if (t === T.RBRACE && --depth === 0) return i;
+			else if (t === T.EOF) return i;
+		}
+		return i;
 	},
 
 	parseSignature() {

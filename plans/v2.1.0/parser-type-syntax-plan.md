@@ -125,7 +125,7 @@ Go parses the contents of `[` … `]` after a name as a list that may hold types
   - Files: `src/parser/declarations.js`, `src/parser/types.js`
   - Test: same file — the ten programs plus `type GA[T any] [1]T; func (GA[T]) M() {}` print Go's output on `both`/`wasm`; R-td1 (`3`), R-td2 (`4`), R-uc1 controls; `type G[T *int] struct{}` parses as `ArrayType`; `T any` keeps a bare `TypeName` constraint
   - Done when: all pass
-- [ ] Task 1.4: Param/result entry rule steps over `struct`/`interface` bodies (F84, R-pr4, R-pr5)
+- [x] Task 1.4: Param/result entry rule steps over `struct`/`interface` bodies (F84, R-pr4, R-pr5)
   - Files: `src/parser/declarations.js`
   - Test: `test/unit/compiler/lexer-parser.test.js` — result lists `(int, Box[interface{ M() int }])`, `(a []int)`, `(Box[int], error)`; F84, R-pr4, R-pr5 run; R-pr1–R-pr3 controls
   - Done when: all pass, suite green
