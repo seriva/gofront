@@ -30,7 +30,7 @@ Close the checker gaps where GoFront accepts invalid Go or rejects valid Go arou
 | **In scope: core** | Root `generic-expr-forms`: instantiated generic aliases as expressions; type-parameter conversions on every target; function-local generic types | F15, F104, L113-local-generics (new), R-gx1–R-gx4 | |
 | **Excluded: deferred** | Dot-import of a stdlib package colliding with a package-level name (`import . "strings"; func ToUpper`) | `dot-import of 'strings' is not supported` today | Stdlib dot-imports are rejected before the collision rule applies; user-package dot imports keep pre-release-fixes P3 rules |
 | **Excluded: runtime / platform** | `chan` types in constraints or parameters | `func f(s chan int)` | No goroutines/channels (no-runtime principle); parser keeps its clear error |
-| **Excluded: deferred** | Diagnostic wording for these errors beyond the Go substring | `in call to G, T (type U) does not satisfy I (missing method M)` full text | Owned by [diagnostic-text-2-plan.md](../v2.2.0/diagnostic-text-2-plan.md) |
+| **Excluded: dropped** | Verbatim `go/types` diagnostic wording beyond the Go substring | `in call to G, T (type U) does not satisfy I (missing method M)` full text | Cosmetic `go/types` wording parity dropped (2026-12-02) |
 
 ---
 
@@ -229,8 +229,8 @@ Re-probed on `main` `5dd68224` (no `src/` change since `51365840`) via `.probes/
   - Files: `src/typechecker/expressions.js` (`_checkConversionValidity`)
   - Test: `test/unit/types/pointers.test.js`: F104 js `2`; both/wasm report `cannot convert a slice to an array pointer in a wasm package`
   - Done when: matches the non-generic behaviour on each target
-- ~~Task 5.3~~ *(Deferred 2026-12-02: function-local generic types — new Go 1.26 feature deferred to avoid cross-backend follow-up churn)*
-- ~~Task 5.4~~ *(Deferred 2026-12-02: `wasm` local generic types)*
+- ~~Task 5.3~~ *(Dropped 2026-12-02: Go 1.26 function-local generic types — out of scope)*
+- ~~Task 5.4~~ *(Dropped 2026-12-02: `wasm` local generic types — out of scope)*
 
 ### Phase 6: Interface elements and pointer identity (root `method-sets-identity`, independent of Phases 3–5)
 > Split from Phase 3 in review (file-count limit); separate mechanisms from promotion. Appended rather than inserted so the "Phase 5" references in other v2.1.0 plans stay valid.

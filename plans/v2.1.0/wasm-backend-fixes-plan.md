@@ -28,7 +28,7 @@ Fix the `wasm`-only internal compiler errors, invalid modules and wrong results 
 | **In scope: core** | Root `wasm-capture-by-name`: closure capture and local binding by name without the declaring scope (`collectReferencedNames` counts composite-literal type names as refs against a flat by-name outer set, `src/lower/captures.js:60`; `handleIteratorRange` binds the **root** function's named results for a range-over-func `return` even inside a nested func literal, `captures.js:238`; `emitVarDecl` allocates the new slot before evaluating the initializer, `src/backend/wasm/emit-stmts.js:84`) | F80, F95, F149, S-wb3–S-wb5 | |
 | **In scope: core** | Root `wasm-receiver-copies`: value receivers are passed by reference and only the direct-call site copies them (`emit-builtins.js:1165`); `_emitEmbeddedMethodCall` (`emit-builtins.js:1250`) never copies (arrays **and** structs) and the interface dispatcher has no `*Arr` → value-method entry; a method value on a type-parameter receiver is re-checked after substitution and gets `_derefRecv` (`typechecker/expressions.js:1170`, `method-expr.js:117`); assertion type keys (`goTypeKey`/`instanceArgsKey`, `src/backend/wasm/types.js:388`) | F115, F118, F123b, S-wb6–S-wb12 | |
 | **In scope: core** | Root `wasm-runtime-text`: runtime panic and conversion text diverges from Go (`str_from_f64` host import is JS `String(f)`, `boundary.js:2029`, and float32/complex64 parts are promoted first, `emit-builtins.js:1845,1891`; `makeslice` checks a cap that is unallocatable before asking whether len is, `emit-builtins.js:296-311`; `string(i64)` wraps to i32 before `str_from_code_point`, `emit-exprs.js:3289`) | F53, F54, F128, S-wb13–S-wb17 | |
-| **In scope: core** | Root `wasm-type-layout`: `toWasmType` short-circuits only registered named structs and recurses into every other named type's `underlying` with no in-progress guard (`types.js:129-138`); blank `_` fields name their boundary getter/setter exports by field name (`boundary.js:1105`) | F14, F102, S-wb18–S-wb20 | |
+| **In scope: core** | Root `wasm-type-layout`: `toWasmType` short-circuits only registered named structs and recurses into every other named type's `underlying` with no in-progress guard (`types.js:129-138`); blank `_` fields name their boundary getter/setter exports by field name (`boundary.js:1105`); `_checkWasmIfaceProvider` (`src/typechecker/assignability.js:1395`) quotes raw `$$pkg` names instead of `displayTypeName` | F14, F92, F102, S-wb18–S-wb20 | |
 | **In scope: core** | Root `wasm-ptr-store`: plain stores through a pointer target nil-check/dereference it before evaluating the right-hand side (`_emitDerefAssign` scalar `emit-stmts.js:1179` and array `:1160` branches, plus index- and field-through-pointer targets); a func-typed variable has no box, so the checker rejects `&f` on every local (`_errFuncAddress`, `typechecker/expressions.js:767`) | F72, F103, S-wb21–S-wb28 | |
 | **In scope: target-specific (`wasm`, `both` WASM side)** | Emitter, monomorph, linker, `wasm` host imports, plus the checker's `wasm`/`both` address rule for func locals | all rows | |
 | **Excluded: other plan** | JS halves of F115 form 2, S-wb11, S-wb12 | `GF[func(...byte) (rune, T)]`, `Box[interface{ M(T) }]` on js/both | Owned by js-dynamic-types Phase 1 (`dynTypeKey`, `mentionsTypeParam`); asserted wasm-only here so phases do not depend on its order |
@@ -197,9 +197,9 @@ Fix the `wasm`-only internal compiler errors, invalid modules and wrong results 
   - Test: `test/unit/wasm/iface-assert.test.js` — F115 form 1 with `assertProgramOutput`; S-wb11, S-wb12 and the 4 folded assertion-key repros with `assertWasmProgramOutput`; `f115d` controls
   - Done when: wasm matches Go for all rows
 
-### Phase 4: Runtime panic and conversion text (root `wasm-runtime-text`)
-- ~~Task 4.1~~ *(Deferred 2026-12-02: exact `makeslice` len-vs-cap panic wording)*
-- ~~Task 4.2~~ *(Deferred 2026-12-02: exact float/complex `'g'` panic wording)*
+### Phase 4: Runtime conversions and generic maps (root `wasm-runtime-text`)
+- ~~Task 4.1~~ *(Dropped 2026-12-02: cosmetic `makeslice` len-vs-cap panic wording)*
+- ~~Task 4.2~~ *(Dropped 2026-12-02: cosmetic float/complex `'g'` panic wording)*
 - [ ] Task 4.3: `string(i64)` maps out-of-range values to U+FFFD before narrowing (F128, S-wb17)
   - Files: `src/backend/wasm/emit-exprs.js` (`:3289`)
   - Test: `test/unit/wasm/scalars.test.js` — F128 (`int64`), S-wb17 (`int`, `uint64`) and the controls, `assertProgramOutput`
@@ -210,7 +210,7 @@ Fix the `wasm`-only internal compiler errors, invalid modules and wrong results 
   - Test: `test/unit/wasm/maps.test.js` — `put(ms, S{1}, 1); put(ms, S{1}, 2)` (`1 2 1`), `Cache[[2]int, string]`
   - Done when: both match Go on `wasm` without map-boundary error
 
-### Phase 5: Recursive types and blank fields (root `wasm-type-layout`)
+### Phase 5: Recursive types, blank fields, and boundary error names (root `wasm-type-layout`)
 - [ ] Task 5.1: `toWasmType` terminates on recursive named types of every kind (F14, S-wb18, S-wb19)
   - Files: `src/backend/wasm/types.js`
   - Test: `test/unit/wasm/pointers.test.js` — F14, S-wb18 (package-level `*P`, `**Q`, `*[]Q`), S-wb19 (`[]L`, `[]*R`, `map[string]M`, `func() Fn`), struct control
@@ -219,6 +219,10 @@ Fix the `wasm`-only internal compiler errors, invalid modules and wrong results 
   - Files: `src/backend/wasm/boundary.js`, `src/backend/wasm/types.js`
   - Test: `test/unit/wasm/structs.test.js` — F102, S-wb20 (no pointer; scalar blanks); one-blank control
   - Done when: `[7 8]` / `[7 0]` / `3`, valid module
+- [ ] Task 5.3: WASM boundary interface errors strip internal `$$pkg` suffixes via `displayTypeName` (F92, moved back from dropped `diagnostic-text-2` 2026-12-02)
+  - Files: `src/typechecker/assignability.js` (`_checkWasmIfaceProvider`, `:1384-1398`)
+  - Test: `test/unit/wasm/boundary.test.js` — colliding package type/interface names report `'Shape'` (both source and interface names) with no `$$` suffix
+  - Done when: `_checkWasmIfaceProvider` formats `src.name` and `target.name` through `displayTypeName` and no `$$` leaks into the boundary diagnostic
 
 ### Phase 6: Pointer-target stores and func-variable boxes (root `wasm-ptr-store`)
 - [ ] Task 6.1: Plain stores through pointer targets evaluate the right-hand side before the nil check (F103, S-wb21–S-wb24)

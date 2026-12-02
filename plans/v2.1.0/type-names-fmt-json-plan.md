@@ -24,12 +24,12 @@ Every place that prints a Go type name — `%T`, `%v` of structs, panic text, `f
 
 | Category | Rule | Examples / Members | Reason (Excluded rows) |
 |---|---|---|---|
-| **In scope: core** | Root `go-type-spelling`: one Go display speller (`goTypeName`, moved to `src/lower/go-type-name.js`; `src/backend/shared/fmt-types.js` re-exports it) used by fmt descriptors (`FmtGen.typeName`, `src/lower/fmt-formatters.js:271`), JSON errors (`JsonCodecGen.refl`, `src/lower/json-codecs.js:198`) and both backends; local-type names spelled from the recorded declared name, not by stripping `LOCAL_TYPE_SUFFIX` (`src/typechecker/types.js:1228`); internal stdlib types re-exported by alias spelled under the public package | F26, F27 (spelling), F76, F90 (`json.Number`), S-sp1..S-sp4 | |
-| **In scope: core** | Root `nil-iface-assert`: "is the assertion target an interface" decided by the target's kind, not by a non-empty method list (`_typeAssertFailJs`, `src/backend/js/expressions.js:2196`; `_emitTypeAssertPanic`, `src/backend/wasm/emit-exprs.js:154`) | F51, S-na1 | |
+| **In scope: core** | Root `go-type-spelling`: one Go display speller (`goTypeName`, moved to `src/lower/go-type-name.js`; `src/backend/shared/fmt-types.js` re-exports it) used by fmt descriptors (`FmtGen.typeName`, `src/lower/fmt-formatters.js:271`), JSON errors (`JsonCodecGen.refl`, `src/lower/json-codecs.js:198`) and both backends (Tasks 1.1–1.2); cosmetic `_declName` (`Q__L1`) and `json.Number` alias spelling dropped (2026-12-02) | F26, F27 (spelling), S-sp1..S-sp3 | |
 | **In scope: core** | Root `fmt-json-candidates`: `fmt`/JSON lookup generation (`candidateTypes` `src/lower/fmt-formatters.js:682`, `genericBodyTypes` `:720`, `usable` `:785`, `spellableNamed` `:327`, `spellableInterface` `:344`, `spellableStruct` `:366`, and `JsonCodecGen.spellableNamed` `src/lower/json-codecs.js:1180`) misses types of generic bodies, of dependencies that reach `fmt` only as `any`/`error`, interface-typed type args, defined func types, stdlib structs with unexported stdlib field types, collision-renamed types and dot-import-shadowed names | F27 (candidate), F59, F71, F88, F89, F90 (`bytes.Buffer`), F112, S-c1..S-c5 | |
 | **In scope: core** | Root `json-embedded-nonstruct`: `resolveJsonFields` (`src/typechecker/resolve.js:2266`) drops an untagged embedded field whose type is not a struct; Go encodes it as a field named after the type | S-j1, S-j2 | Added in review (user decision 2026-12-01) |
 | **In scope: target-specific (`wasm`, `both`)** | A pointer-receiver `MarshalJSON`/`UnmarshalJSON` promoted from a value-embedded scalar and reached through `json.Marshal(&o)`/`json.Unmarshal(…, &o)` reports the documented compile error at the call (`docs/hybrid-wasm.md` "Pointers in `wasm` and `both` packages"); `js` keeps Go's output | F120 | User decision 2026-12-01 (review): making it work needs interior pointers into managed objects, which the documented `wasm` memory rule forbids for user code too (`p := &o; p.Get()` is rejected) |
 | **In scope: target-specific (`js`)** | Root `dts-fmt-desc`: `.d.ts` values in `fmt` fall into the `KNone` fallback (`stdlib/fmt/print.go:188,242,257`) for `%s`/`%d`/`%p` and for nested composites held in `any` | F158, F160, F161, F162, S-d1 | |
+| **Excluded: dropped** | Cosmetic `%T` / nil-assertion wording: user types literally named `Q__L1` (`_declName`), `json.Number` vs `jsonrt.Number` in `%T`, and `interface is nil, not E` vs `interface {} is nil, not E` | F76, S-sp4, F90 (`json.Number`), F51, S-na1 | Dropped 2026-12-02 (low-value cosmetic wording; not scheduled) |
 | **Excluded: runtime / platform** | `json.Marshal(&o)` printing `7` on `wasm`/`both` for a promoted pointer `MarshalJSON` of a value-embedded scalar | F120 (`wasm`/`both` half) | Documented `wasm` pointer rule (see row above); embed `*Num` instead |
 | **Excluded: deferred** | Per-box `%T` of one `.d.ts` object boxed as two interface types (F159) | `var a any = el; var b any = dom.Node(el)` → `dom.Node dom.Node` | User decision (PR #354): a per-box tag needs a wrapper that breaks `==` and DOM calls; kept as a known limitation, ledger entry marked deferred |
 | **Excluded: deferred** | Diagnostics (`displayTypeName` on bare strings) stripping `__L<n>` from a user type named `Q__L1` | checker messages only | Not a runtime spelling; `displayTypeName` callers have no type object. Fixing it needs the declared name threaded through every diagnostic |
@@ -138,8 +138,16 @@ Root: `resolveJsonFields` (`src/typechecker/resolve.js:2240-2278`) handles an em
 
 > Scheduled from review follow-ups (2026-12-01). Restructured in `/bs-plan review` 2026-12-01 before execution (no phase started).
 
-### Phase 1: One Go spelling for runtime type names (roots `go-type-spelling`, `nil-iface-assert`) — *Deferred 2026-12-02 (cosmetic `%T`/nil-assertion wording)*
-- ~~Task 1.1–1.4~~ *(Deferred 2026-12-02)*
+### Phase 1: One Go spelling for runtime type names (root `go-type-spelling`)
+- [ ] Task 1.1: Move `goTypeName` to `src/lower/go-type-name.js` (re-exported by `fmt-types.js`); spell grouped fields per name, struct tags, unnamed interface method sets; `pkgOf` hook (restored 2026-12-02)
+  - Files: `src/lower/go-type-name.js` (new), `src/backend/shared/fmt-types.js`
+  - Test: `test/unit/builtins/fmt-verbs.test.js` — F26, S-sp1, S-sp2, F27 slice/map spelling (`[]interface { M() int }`) on all targets
+  - Done when: those rows match Go; `npm run check` layer rule passes
+- [ ] Task 1.2: `FmtGen.typeName` and `JsonCodecGen.refl` delegate to `goTypeName` (restored 2026-12-02)
+  - Files: `src/lower/fmt-formatters.js`, `src/lower/json-codecs.js`
+  - Test: `test/unit/builtins/json.test.js` — S-sp3 (`struct { X int; Y int }`, `main.Box[struct { X int; Y int }]`) on all targets
+  - Done when: S-sp3 matches; no other speller of struct/interface text left in `src/lower/`
+- ~~Task 1.3–1.4~~ *(Dropped 2026-12-02: cosmetic `Q__L1` `_declName`, `json.Number` vs `jsonrt.Number`, and empty-interface `interface is nil` panic wording)*
 
 ### Phase 2: Complete fmt and JSON candidate types (root `fmt-json-candidates`)
 - [ ] Task 2.1: Candidates include types every linked unit boxes into `any`/`error`, and local types of generic bodies per instantiation (F71, S-c1, F88, S-c2)
