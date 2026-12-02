@@ -9,6 +9,7 @@ import {
 	assert,
 	assertAllTargetsOutput,
 	assertEqual,
+	assertJsTargetsOutput,
 	assertProgramOutput,
 	assertWasmProgramOutput,
 	compile,
@@ -728,6 +729,65 @@ neg runtime error: makeslice: len out of range
 map <nil>
 3 4
 ok <nil>
+`,
+	);
+});
+
+section("Strict panics — allocatable literal length");
+
+test("a slice literal with a huge key compiles, and panics only when executed (js)", async () => {
+	await assertJsTargetsOutput(
+		`${SLICE_PRELUDE}
+func main() {
+	if false {
+		_ = []int{1<<40: 1}
+	}
+	try("lit", func() { _ = []int{1<<40: 1} })
+	try("lit32", func() { _ = []int{1<<32 + 2: 1} })
+	n := 40
+	try("make", func() { _ = make([]int, 1<<n) })
+	try("makecap", func() { _ = make([]int, 0, 1<<n) })
+	xs := []int{1<<20: 1}
+	fmt.Println(len(xs), xs[1<<20], xs[0])
+	fmt.Println("ok")
+}
+`,
+		`lit runtime error: makeslice: len out of range
+lit32 runtime error: makeslice: len out of range
+make runtime error: makeslice: len out of range
+makecap runtime error: makeslice: cap out of range
+1048577 1 0
+ok
+`,
+	);
+});
+
+test("a huge-key slice literal of structs and strings panics the same way (js)", async () => {
+	await assertJsTargetsOutput(
+		`${SLICE_PRELUDE}
+type P struct{ X int }
+type IntSlice []int
+func (s IntSlice) Sum() (t int) { for _, v := range s { t += v }; return }
+func main() {
+	try("p", func() { _ = []P{1<<40: {X: 1}} })
+	try("s", func() { _ = []string{1<<40: "a"} })
+	try("named", func() { _ = IntSlice{1<<40: 1} })
+	try("nested", func() { _ = [][]int{{1<<40: 1}} })
+	try("makelit", func() { _ = make([]int, 5000000000) })
+	ns := IntSlice{100: 5}
+	fmt.Println(len(ns), ns[100], ns.Sum())
+	ps := []P{100: {X: 7}}
+	ss := []string{100: "z"}
+	fmt.Println(len(ps), ps[100].X, ps[3].X, len(ss), ss[100], ss[3] == "")
+}
+`,
+		`p runtime error: makeslice: len out of range
+s runtime error: makeslice: len out of range
+named runtime error: makeslice: len out of range
+nested runtime error: makeslice: len out of range
+makelit runtime error: makeslice: len out of range
+101 5 5
+101 7 0 101 z true
 `,
 	);
 });

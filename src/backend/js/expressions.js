@@ -24,6 +24,7 @@ import {
 	typedArrayConstructorForElem,
 	typeStr,
 } from "../../typechecker/types.js";
+import { MAX_ALLOC_LEN } from "../shared/alloc-limit.js";
 import { derefOf } from "../shared/deref-operand.js";
 import { goTypeName } from "../shared/fmt-types.js";
 import { namedBase, namedUnderlying } from "../shared/named-underlying.js";
@@ -3054,7 +3055,7 @@ export const expressionGenMethods = {
 	// A `make` length or capacity expression wrapped in its negative-value
 	// check (a literal needs none).
 	_guardMakeSize(code, guard) {
-		if (/^\d+$/.test(code)) return code;
+		if (/^\d+$/.test(code) && Number(code) < MAX_ALLOC_LEN) return code;
 		this.useHelper("mklen");
 		return `${guard}(${code})`;
 	},
@@ -3167,6 +3168,8 @@ export const expressionGenMethods = {
 			return `{ ${this._genMapLitEntries(expr.elems)} }`;
 		const at = this._litIndexedShape(expr);
 		if (at) {
+			const sparse = this._genSparseArrayLit(expr);
+			if (sparse) return sparse;
 			// A named array or slice type without methods (`type V [3]int; V{1}`,
 			// `type S []string; S{2: "x"}`).
 			const elems = this._genArrayLitElems(at, expr);
@@ -3332,15 +3335,22 @@ export const expressionGenMethods = {
 		return { size, elem: t.elem };
 	},
 
-	// A large array literal that leaves most slots zero (`[100000]byte{}`,
-	// `[65536]int{1: 2}`) starts from the zero array, as `var a [N]T` does,
-	// and assigns only the given elements instead of spelling out every
-	// slot.  Small or mostly-filled literals stay inline (null).
+	// A large array or slice literal that leaves most slots zero
+	// (`[100000]byte{}`, `[65536]int{1: 2}`, `[]int{1<<20: 1}`) starts from the
+	// zero array, as `var a [N]T` does, and assigns only the given elements
+	// instead of spelling out every slot.  A slice literal too long to
+	// allocate panics as `make` does.  Small or mostly-filled literals stay
+	// inline (null).
 	_genSparseArrayLit(expr) {
-		const at = this._litArrayType(expr);
+		const at = this._litIndexedShape(expr);
 		if (!at || at.size <= SPARSE_ARRAY_MIN) return null;
+		const isSlice = !this._litArrayType(expr);
+		if (isSlice && at.size >= MAX_ALLOC_LEN) {
+			this.useHelper("mklen");
+			return `__mkn(${at.size})`;
+		}
 		if (expr.elems.length * 2 >= at.size) return null;
-		const zero = this.zeroValueForType(at);
+		const zero = this.zeroValueForType({ kind: "array", ...at });
 		if (expr.elems.length === 0) return zero;
 		const indices = compositeLitIndices(expr.elems);
 		const sets = expr.elems.map((e, i) => {
@@ -3506,6 +3516,8 @@ export const expressionGenMethods = {
 			return `{ ${this._genMapLitEntries(expr.elems)} }`;
 		}
 		// Default: slice or array
+		const sparse = this._genSparseArrayLit(expr);
+		if (sparse) return sparse;
 		return `[${this._genLitElems(expr)}]`;
 	},
 
