@@ -1836,6 +1836,131 @@ test("inline spacing: switch case bodies keep inline spaces", () => {
 	assertEqual(document.querySelector("#app p").textContent, "one then World");
 });
 
+// ── text, raw bodies and case headers ─────────────────────────
+
+section("templ — text keywords, raw bodies, case headers");
+
+function renderTempl(body, extra = "", mountArgs = "View()") {
+	const { js } = compilePkg({
+		"main.go": `package main
+func main() {
+	gom.Mount("#app", ${mountArgs})
+}
+${extra}`,
+		"view.templ": `package main
+templ View(${mountArgs === "View()" ? "" : "n int"}) {
+${body}
+}`,
+	});
+	return runInDom(js, '<div id="app"></div>').document;
+}
+
+for (const [name, text] of [
+	["what if x", "what if x"],
+	["motif x", "motif x"],
+	["wait for it", "wait for it"],
+	["flip the switch now", "flip the switch now"],
+	["in case of fire", "in case of fire"],
+	["the default value", "the default value"],
+]) {
+	test(`templ text containing keyword: ${name}`, () => {
+		const document = renderTempl(`\t<p>${text}</p>`);
+		assertEqual(document.querySelector("#app p").textContent, text);
+	});
+}
+
+test("templ text: expression then 'if you want'", () => {
+	const document = renderTempl(`\t<p>{ "n" } if you want</p>`);
+	assertEqual(document.querySelector("#app p").textContent, "n if you want");
+});
+
+test("templ text: keyword alone on a line without brace is text", () => {
+	const document = renderTempl("\t<p>\n\t\tif you want\n\t</p>");
+	assertEqual(document.querySelector("#app p").textContent, "if you want");
+});
+
+test("templ control block `if x == 1 {` still renders", () => {
+	const document = renderTempl(
+		"\tif n == 1 {\n\t\t<b>one</b>\n\t}",
+		"",
+		"View(1)",
+	);
+	assertEqual(document.querySelector("#app b").textContent, "one");
+});
+
+test("templ <style> body is raw text", () => {
+	const document = renderTempl("\t<style>.a { color: red }</style>");
+	assertEqual(
+		document.querySelector("#app style").textContent,
+		".a { color: red }",
+	);
+});
+
+test("templ <script> body is raw text", () => {
+	const document = renderTempl(
+		"\t<script>if (1) { var a = 1; }</script>\n\t<p>after</p>",
+	);
+	assertEqual(
+		document.querySelector("#app script").textContent,
+		"if (1) { var a = 1; }",
+	);
+	assertEqual(document.querySelector("#app p").textContent, "after");
+});
+
+test("templ switch: text bodies end at the next case, keywords inside stay text", () => {
+	const document = renderTempl(
+		"\tswitch n {\n\tcase 1:\n\t\tin case of fire\n\tcase 2:\n\t\ttwo\n\tdefault:\n\t\tthe default value\n\t}",
+		"",
+		"View(1)",
+	);
+	assertEqual(document.querySelector("#app").textContent, "in case of fire");
+});
+
+const CASE_DECLS = `
+type Box[T any] struct{ V T }
+func (b Box[T]) Get() T { return b.V }
+`;
+
+function renderCase(caseExpr, tag = "n", n = 1) {
+	const { js } = compilePkg({
+		"main.go": `package main
+func main() {
+	gom.Mount("#app", View(${n}))
+}
+${CASE_DECLS}`,
+		"view.templ": `package main
+templ View(n int) {
+	switch ${tag} {
+		case ${caseExpr}:
+			<b>hit</b>
+		default:
+			<i>miss</i>
+	}
+}`,
+	});
+	return runInDom(js, '<div id="app"></div>').document;
+}
+
+test("templ case with composite literal and ':' (F85)", () => {
+	const document = renderCase("Box[int]{V: 1}.Get()");
+	assertEqual(document.querySelector("#app b").textContent, "hit");
+});
+
+test("templ case with slice expression", () => {
+	const document = renderCase("[]int{5, 6, 7}[1:2][0] - 5", "n", 1);
+	assertEqual(document.querySelector("#app b").textContent, "hit");
+});
+
+test("templ case with map literal index", () => {
+	const document = renderCase('map[string]int{"k": 1}["k"]');
+	assertEqual(document.querySelector("#app b").textContent, "hit");
+});
+
+test("templ case control `case 1:`", () => {
+	const document = renderCase("1");
+	assertEqual(document.querySelector("#app b").textContent, "hit");
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

@@ -136,6 +136,7 @@ export class TemplLexer {
 		this.col = 1;
 		this.filename = filename;
 		this.tokens = [];
+		this.caseBodies = 0;
 	}
 
 	// ── Character primitives ────────────────────────────────────
@@ -410,6 +411,15 @@ export class TemplLexer {
 	// Lex HTML nodes for a switch-case body until case/default/} without consuming
 	// the terminator (the caller handles it).
 	_lexCaseBody() {
+		this.caseBodies++;
+		try {
+			this._lexCaseBodyNodes();
+		} finally {
+			this.caseBodies--;
+		}
+	}
+
+	_lexCaseBodyNodes() {
 		while (!this.eof()) {
 			this._lexGap();
 			if (this.eof()) break;
@@ -474,15 +484,15 @@ export class TemplLexer {
 			return;
 		}
 		// Control flow keywords
-		if (this._peekKeyword("if")) {
+		if (this._atBlockKeyword("if")) {
 			this._lexTemplIf();
 			return;
 		}
-		if (this._peekKeyword("for")) {
+		if (this._atBlockKeyword("for")) {
 			this._lexTemplFor();
 			return;
 		}
-		if (this._peekKeyword("switch")) {
+		if (this._atBlockKeyword("switch")) {
 			this._lexTemplSwitch();
 			return;
 		}
@@ -569,6 +579,22 @@ export class TemplLexer {
 
 		const kind = selfClose ? TT.HTML_SELF : TT.HTML_OPEN;
 		this.tokens.push(new Token(kind, { tag: tagName, attrs }, line, col));
+		if (!selfClose) this._lexRawBody(tagName);
+	}
+
+	// `<style>` and `<script>` hold CSS and JS, not templ: lex the body as one
+	// text token up to the matching closing tag.
+	_lexRawBody(tagName) {
+		const tag = tagName.toLowerCase();
+		if (tag !== "style" && tag !== "script") return;
+		const m = new RegExp(`</${tag}\\s*>`, "i");
+		const rest = this.src.slice(this.pos);
+		const found = m.exec(rest);
+		if (!found) return;
+		const { line, col } = this;
+		const text = rest.slice(0, found.index);
+		for (let i = 0; i < text.length; i++) this.advance();
+		if (text.trim()) this.tokens.push(new Token(TT.HTML_TEXT, text, line, col));
 	}
 
 	_lexHtmlCloseTag() {
@@ -705,14 +731,17 @@ export class TemplLexer {
 				this.skipWhitespace();
 				// Read case expression up to ":"
 				const caseExprStart = this.pos;
-				// Skip to the colon, handling string literals
-				while (!this.eof() && this.peek() !== ":") {
+				// Skip to the colon at bracket depth 0, handling string literals
+				let depth = 0;
+				while (!this.eof() && !(this.peek() === ":" && depth === 0)) {
 					const c = this.peek();
 					if (c === '"' || c === "'") {
 						this._skipGoString(c);
 					} else if (c === "`") {
 						this._skipRawString();
 					} else {
+						if (c === "(" || c === "[" || c === "{") depth++;
+						else if (c === ")" || c === "]" || c === "}") depth--;
 						this.advance();
 					}
 				}
@@ -751,13 +780,15 @@ export class TemplLexer {
 		while (!this.eof()) {
 			const c = this.peek();
 			if (c === "<" || c === "{" || c === "@" || c === "}") break;
-			// Detect control-flow keywords at line start
+			// A control-flow keyword ends the text only when it opens a block.
+			// `case` and `default` end it only as a case header of the
+			// enclosing switch, never mid-sentence.
 			if (
-				(c === "i" && this._peekKeyword("if")) ||
-				(c === "f" && this._peekKeyword("for")) ||
-				(c === "s" && this._peekKeyword("switch")) ||
-				(c === "c" && this._peekKeyword("case")) ||
-				(c === "d" && this._peekKeyword("default"))
+				(c === "i" && this._atBlockKeyword("if")) ||
+				(c === "f" && this._atBlockKeyword("for")) ||
+				(c === "s" && this._atBlockKeyword("switch")) ||
+				(c === "c" && this._atCaseHeader("case")) ||
+				(c === "d" && this._atCaseHeader("default"))
 			)
 				break;
 			this.advance();
@@ -956,6 +987,38 @@ export class TemplLexer {
 		this.advance(); // `
 		while (!this.eof() && this.peek() !== "`") this.advance();
 		if (!this.eof()) this.advance();
+	}
+
+	// True when `word` opens a control block: a word of its own (never the end
+	// of `motif`) followed by a `{` later on the same line, outside strings.
+	// Without that brace it is plain text, as in `what if you want`.
+	_atBlockKeyword(word) {
+		if (!this._peekKeyword(word)) return false;
+		if (this.pos > 0 && /\w/.test(this.src[this.pos - 1])) return false;
+		const src = this.src;
+		let quote = "";
+		for (let j = this.pos + word.length; j < src.length; j++) {
+			const c = src[j];
+			if (c === "\n") return false;
+			if (quote) {
+				if (c === "\\" && quote !== "`") j++;
+				else if (c === quote) quote = "";
+			} else if (c === '"' || c === "'" || c === "`") quote = c;
+			else if (c === "{") return true;
+		}
+		return false;
+	}
+
+	// True inside a switch body when `case`/`default` starts a line and a `:`
+	// follows on that line.
+	_atCaseHeader(word) {
+		if (!this.caseBodies || !this._peekKeyword(word)) return false;
+		let i = this.pos - 1;
+		while (i >= 0 && (this.src[i] === " " || this.src[i] === "\t")) i--;
+		if (i >= 0 && this.src[i] !== "\n") return false;
+		const nl = this.src.indexOf("\n", this.pos);
+		const line = this.src.slice(this.pos, nl < 0 ? undefined : nl);
+		return line.includes(":");
 	}
 
 	// Returns true if src[pos..] starts with `word` followed by a non-word char
