@@ -1,7 +1,7 @@
 # Checker: Constants & Statement Rules — Design Plan
 
 **Version:** v2.1.0  
-**Status:** Draft  
+**Status:** In Progress  
 **Base branch:** main  
 **Related:** Scheduled from `plans/follow-ups.md` on 2026-12-01 (`/bs-plan follow-ups`, all clusters scheduled by user). Origin PRs #261, #262, #266, #273, #338, #339, #348. F99 was deferred by the user on PR #339 and is now scheduled by the user's 2026-12-01 "all follow-ups" decision. Independent of the other v2.1.0 plans (touches `src/typechecker/{constants,const-fold,statements,types}.js`, `src/backend/js/{expressions,runtime}.js`, `src/backend/wasm/emit-exprs.js`). `wasm-backend-fixes` Task 4.1 edits the wasm `make` check order in `emit-builtins.js`; Phase 3 here only touches the composite-literal path, so either can land first. Reviewed 2026-12-01 (`/bs-plan review`): exact untyped float division added to Phase 1 by user decision; F137 moved to its own Phase 3 with its wasm and JS `make` siblings.  
 **Release note:** Constant expressions follow Go more closely: typed integer and complex constants work as array lengths, constants can use `len` of a package variable declared later, untyped float constants stay exact past `float64` range, and overflowing `float64`/`float32` constants are rejected. Like Go, a variable that is only assigned and never read, a `defer` of a builtin whose result is discarded, and `break` to an outer label of stacked labels are now compile errors, and a slice literal with a huge index compiles instead of crashing the compiler.
