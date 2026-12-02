@@ -1,5 +1,6 @@
 // TypeChecker expression-checking methods — installed as a mixin on TypeChecker.prototype.
 
+import { exprToTypeNode } from "../parser/type-expr.js";
 import { constIntValue, realOfConst } from "./const-fold.js";
 import { constValueText, exprText, operandKind } from "./operand-text.js";
 import { newLabelScope } from "./statements.js";
@@ -1591,25 +1592,7 @@ export const expressionCheckMethods = {
 	// parser only commits to type arguments before a call or literal).  The
 	// node becomes an InstantiationExpr so both backends specialise it.
 	_genericFuncValueAsInstantiation(expr) {
-		const toTypeNode = (n) => {
-			if (n?.kind === "TypeExpr") return n.type;
-			// `Id[*int]`: the parser sees a dereference; on a generic function
-			// it is a pointer type argument.
-			if (n?.kind === "UnaryExpr" && n.op === "*") {
-				const base = toTypeNode(n.operand);
-				return base && { kind: "PointerType", base, _line: n._line };
-			}
-			const parts = [];
-			let cur = n;
-			while (cur?.kind === "SelectorExpr") {
-				parts.unshift(cur.field);
-				cur = cur.expr;
-			}
-			if (cur?.kind !== "Ident") return null;
-			parts.unshift(cur.name);
-			return { kind: "TypeName", name: parts.join("."), _line: n._line };
-		};
-		const typeArg = toTypeNode(expr.index);
+		const typeArg = exprToTypeNode(expr.index);
 		if (!typeArg) return null;
 		expr.kind = "InstantiationExpr";
 		expr.typeArgs = [typeArg];

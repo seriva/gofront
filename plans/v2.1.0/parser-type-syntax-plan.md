@@ -113,7 +113,7 @@ Go parses the contents of `[` … `]` after a name as a list that may hold types
 > Scheduled from review follow-ups (2026-12-01).
 
 ### Phase 1: One bracket-list parser (root `bracket-list-guess`)
-- [ ] Task 1.1: Shared `exprToTypeNode`; the checker's generic-value conversion uses it (F146, R-ex12)
+- [x] Task 1.1: Shared `exprToTypeNode`; the checker's generic-value conversion uses it (F146, R-ex12)
   - Files: `src/parser/type-expr.js` (new), `src/typechecker/expressions.js`
   - Test: `test/unit/parser/type-args.test.js` — F146 (`3`), R-ex12 (`3`) on `both`/`wasm`; R-ex1, R-ex2, R-ex4 controls; unit test of `exprToTypeNode` on Ident, Selector, `*X`, nested `IndexExpr`/`InstantiationExpr`, and a `BasicLit` (null)
   - Done when: all pass; no parser call site changed yet
