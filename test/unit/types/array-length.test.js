@@ -113,3 +113,77 @@ test("a negative array length is reported on recompiles", () => {
 		}
 	});
 });
+
+test("typed integer constants fold as array lengths", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type MyInt int
+
+const N = MyInt(3)
+
+func main() {
+	var b [MyInt(3)]int
+	var c [N]int
+	fmt.Println(len(b), len(c))
+}
+`,
+		"3 3\n",
+	);
+});
+
+test("an unsigned typed constant is still a valid array length", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+const N uint8 = 3
+
+func main() {
+	var c [N]int
+	d := [N]string{}
+	fmt.Println(len(c), len(d))
+}
+`,
+		"3 3\n",
+	);
+});
+
+test("a typed complex128 constant folds in an array length", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+const c complex128 = 3 + 4i
+
+func main() {
+	var a [int(real(c))]int
+	fmt.Println(len(a))
+}
+`,
+		"3\n",
+	);
+});
+
+test("typed complex64 constants fold through real and imag", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+const c complex64 = 3 + 4i
+const r = real(c)
+
+func main() {
+	var a [int(imag(c))]int
+	var b [int(r)]int
+	fmt.Println(len(a), len(b))
+}
+`,
+		"4 3\n",
+	);
+});

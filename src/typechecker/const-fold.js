@@ -404,6 +404,21 @@ export function convertConst(val, name) {
 		if (val.k !== INT && val.k !== FLOAT) return null;
 		return typedFloat(asFloat(val), name);
 	}
+	if (name === "complex64" || name === "complex128") {
+		if (val.k === COMPLEX && val.t && val.t !== name) return null;
+		const c =
+			val.k === COMPLEX
+				? val.v
+				: val.k === INT || val.k === FLOAT
+					? { re: Number(val.v), im: 0 }
+					: null;
+		if (!c) return null;
+		const f = name === "complex64" ? Math.fround : (x) => x;
+		const re = f(c.re);
+		const im = f(c.im);
+		if (!Number.isFinite(re) || !Number.isFinite(im)) return null;
+		return { k: COMPLEX, v: { re, im }, t: name };
+	}
 	if (name === "string") {
 		if (val.k === STRING) return { k: STRING, v: val.v, t: name };
 		const i = constIntValue(val);

@@ -120,7 +120,7 @@ Make constant evaluation and three statement rules follow the Go spec. Remove th
 > Scheduled from review follow-ups (2026-12-01). Phase 3 and Task 1.2's exact division were added by `/bs-plan review` (2026-12-01).
 
 ### Phase 1: Constant evaluation (root `const-eval`)
-- [ ] Task 1.1: Typed integer and typed complex constants as array lengths (F98, F22, S1)
+- [x] Task 1.1: Typed integer and typed complex constants as array lengths (F98, F22, S1)
   - Files: `src/typechecker/const-fold.js` (`convertConst`), `src/typechecker/constants.js` (`_constConversionTarget`)
   - Test: `test/unit/types/array-length.test.js` — F98 (`3 3`), F22 (`3`), S1 (`4 3`) on all targets; `uint8` control (`3 3`)
   - Done when: all four print Go's output on `both` and `wasm`

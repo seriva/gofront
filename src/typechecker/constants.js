@@ -101,9 +101,23 @@ function isUnshadowedNil(e, scope) {
 	);
 }
 
-// `real`, `imag` and `complex` of untyped constants (typed operands are not
-// folded): the folded value, null, or undefined for any other builtin.
+// `real` and `imag` of a typed complex constant: a constant of the matching
+// float type (`complex64` gives `float32`).
+function foldTypedPart(name, v) {
+	if (v.k !== "COMPLEX" || !v.t) return null;
+	const part = name === "real" ? v.v.re : v.v.im;
+	return convertConst(
+		floatConstOf(part),
+		v.t === "complex64" ? "float32" : "float64",
+	);
+}
+
+// `real`, `imag` and `complex` of untyped constants (a typed operand only
+// folds through `real` and `imag`): the folded value, null, or undefined for
+// any other builtin.
 function foldComplexBuiltin(name, vals) {
+	if ((name === "real" || name === "imag") && vals.length === 1 && vals[0].t)
+		return foldTypedPart(name, vals[0]);
 	const untyped = vals.every((v) => !v.t && v.k !== "STRING" && v.k !== "BOOL");
 	if (name === "complex" && vals.length === 2) {
 		if (!untyped || vals.some((v) => v.k === "COMPLEX")) return null;
@@ -420,7 +434,12 @@ export const constantCheckMethods = {
 		if (expr.args?.length !== 1) return null;
 		if (expr._isTypeConversion) return expr._conversionTargetType ?? null;
 		const fn = expr.func;
-		if (fn?.kind !== "Ident" || !BASIC_CONVERSIONS.has(fn.name)) return null;
+		if (fn?.kind !== "Ident") return null;
+		// A type declared in scope (`MyInt(3)`) is named before checkExpr has
+		// marked the call as a conversion, e.g. in an array length.
+		if (scope.bindsType(fn.name))
+			return scope.lookupScope(fn.name).get(fn.name) ?? null;
+		if (!BASIC_CONVERSIONS.has(fn.name)) return null;
 		const owner = scope.lookupScope(fn.name);
 		return !owner || owner === this.universe
 			? { kind: "basic", name: fn.name }
