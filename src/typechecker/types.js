@@ -1054,8 +1054,9 @@ function identicalShape(a, b, seen) {
 			return a.name === b.name;
 		case "namespace":
 			// A declaration package's type is its own: `p1.Buffer` is not `p2.Buffer`,
-			// nor a consumer `.d.ts` interface of the same bare name.
-			return a.name === b.name && a._pkg === b._pkg;
+			// nor a consumer `.d.ts` interface of the same bare name, nor the type of
+			// that name a `declare namespace` holds (`_scope`).
+			return a.name === b.name && a._pkg === b._pkg && a._scope === b._scope;
 		default:
 			return false;
 	}

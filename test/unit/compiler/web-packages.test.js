@@ -1179,7 +1179,7 @@ declare function getN(): N.NAlias | null;`,
 }`,
 		[ns],
 	);
-	assertErrorContains(errors, "Cannot index type NPlain");
+	assertErrorContains(errors, "Cannot index type nsp.NPlain");
 	assertEqual(errors.length, 4);
 });
 

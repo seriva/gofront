@@ -231,7 +231,10 @@ export class TypeChecker {
 	) {
 		this._addForeignTypes(foreign);
 		const scope = this._fileScope(file);
-		for (const [name, type] of types) this._bindImportedType(file, name, type);
+		for (const [name, type] of types) {
+			this._bindImportedType(file, name, type);
+			this._bindNamespaceTypes(file, name, type);
+		}
 		for (const [name, type] of reached ?? [])
 			this._bindImportedType(file, name, type, false);
 		for (const [name, type] of values) {
@@ -251,6 +254,20 @@ export class TypeChecker {
 			if (!v || !values.has(name)) continue;
 			scope.defineConst(name, values.get(name));
 			this._importedConsts.set(name, v);
+		}
+	}
+
+	// A `declare namespace N` names each type it declares (`interface`, `class`,
+	// `type`) `N.Name`, as a qualified identifier does in Go, and each type of a
+	// namespace `Inner` it holds `N.Inner.Name`.
+	_bindNamespaceTypes(file, name, ns) {
+		if (ns?.kind !== "namespace" || !ns._kinds) return;
+		for (const [member, kind] of ns._kinds) {
+			const key = `${name}.${member}`;
+			if (kind === "type")
+				this._bindImportedType(file, key, ns.members[member]);
+			else if (kind === "pkg")
+				this._bindNamespaceTypes(file, key, ns.members[member]);
 		}
 	}
 
