@@ -2162,6 +2162,165 @@ for (const [name, body, want] of [
 	});
 }
 
+for (const [name, body, n, want] of [
+	[
+		"case header continued after a comma",
+		"switch n { case 1:\n\t<b>one</b>\ncase 2,\n\t3:\n\t<b>two3</b>\n}",
+		3,
+		"two3",
+	],
+	[
+		"case header with a multi-line struct literal",
+		"switch n { case 0:\n\t<b>zero</b>\ncase struct{ V int }{\n\tV: 1,\n}.V:\n\t<b>one</b>\n}",
+		1,
+		"one",
+	],
+	[
+		"case header with a multi-line comment holding ':'",
+		"switch n { case 0:\n\t<b>zero</b>\ncase /* a\n\t: b */ 1:\n\t<b>one</b>\n}",
+		1,
+		"one",
+	],
+	[
+		"mid-line 'case …:' in text",
+		"switch n { case 1:\n\tin case of fire: run\ncase 2:\n\ttwo\n}",
+		1,
+		"in case of fire: run",
+	],
+	[
+		"mid-line 'case …:' in text, next case",
+		"switch n { case 1:\n\tin case of fire: run\ncase 2:\n\ttwo\n}",
+		2,
+		"two",
+	],
+	[
+		"mid-line 'default:' in text",
+		"switch n { case 1:\n\tthe default: run\n}",
+		1,
+		"the default: run",
+	],
+	[
+		"mid-line 'default:' in text, no match",
+		"switch n { case 1:\n\tthe default: run\n}",
+		2,
+		"",
+	],
+	[
+		"mid-line 'case' before a string holding ':'",
+		'switch n { case 1:\n\tsee case "a:b" here\ncase 2:\n\ttwo\n}',
+		1,
+		'see case "a:b" here',
+	],
+	[
+		"comment in a default header",
+		"switch n {\n\tcase 2:\n\t\t<b>two</b>\n\tdefault /* c */ :\n\t\t<span>def</span>\n\t}",
+		1,
+		"def",
+	],
+	[
+		"case study line then next case",
+		"switch n {\n\tcase 1:\n\t\tone\n\t\tcase study\n\tcase 2:\n\t\ttwo\n\t}",
+		2,
+		"two",
+	],
+]) {
+	test(`templ switch: ${name}`, () => {
+		const document = renderTempl(`\t${body}`, "", `View(${n})`);
+		assertEqual(appText(document), want);
+	});
+}
+
+test("templ switch: a header without ':' at the switch level is an error", () => {
+	assertThrows(
+		() =>
+			new TemplLexer(
+				"templ V(n int) {\n\tswitch n {\n\tcase study\n\t}\n}",
+			).tokenize(),
+		"expected ':' after case",
+	);
+});
+
+// Each case lexes `for`/`if` as text: a `for` block there would loop forever
+// at run time, so the tokens are checked before rendering.
+for (const [name, body, want] of [
+	[
+		"if after an element, before a tag",
+		'<p><b>hi</b> if <span>{ "x" }</span></p>',
+		"hi if x",
+	],
+	[
+		"for after an element, before a tag",
+		'<p><b>hi</b> for <a href={ "/x" }>info</a></p>',
+		"hi for info",
+	],
+	[
+		"if after an expression, before a tag",
+		'<p>{ "a" } if <span>{ "x" }</span></p>',
+		"a if x",
+	],
+	[
+		"for after an expression, before an expression",
+		'<p>{ "a" } for { "x" }</p>',
+		"a for x",
+	],
+	[
+		"for after an element, before an expression",
+		'<p><b>wait</b> for { "x" }</p>',
+		"wait for x",
+	],
+	[
+		"for at a line start, before a tag",
+		'<p>\n\t\tfor <a href={ "/x" }>details</a>\n\t</p>',
+		"for details",
+	],
+	[
+		"if at a line start, before a tag",
+		'<p>\n\t\ttext\n\t\tif <span>{ "x" }</span>\n\t</p>',
+		"text if x",
+	],
+	[
+		"if before an HTML comment",
+		'<p>what if <!-- c --> { "x" }</p>',
+		"what if x",
+	],
+]) {
+	test(`templ text: ${name} stays text`, () => {
+		const src = `templ View() {\n\t${body}\n}`;
+		const blocks = new TemplLexer(src)
+			.tokenize()
+			.filter((t) => t.type === "TEMPL_IF" || t.type === "TEMPL_FOR");
+		assertEqual(blocks.length, 0);
+		const document = renderTempl(`\t${body}`);
+		assertEqual(appText(document), want);
+	});
+}
+
+for (const [name, body, want] of [
+	[
+		"if n<a/1 at a line start",
+		"\t<p>\n\t\tif n<a/1 { <b>y</b> }\n\t</p>",
+		"<p><b>y</b></p>",
+	],
+	[
+		"if n<a/1 after text",
+		"\t<p>x if n<a/1 { <b>y</b> } z</p>",
+		"<p>x<b>y</b>z</p>",
+	],
+	[
+		"for at a line start before an element body",
+		"\t<p>\n\t\tfor i := 0; i<a; i++ { <b>y</b> }\n\t</p>",
+		"<p><b>y</b><b>y</b></p>",
+	],
+]) {
+	test(`templ block: ${name}`, () => {
+		const document = renderTempl(body, "var a = 2", "View(1)");
+		assertEqual(
+			document.querySelector("#app").innerHTML.replace(/\s+/g, ""),
+			want,
+		);
+	});
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

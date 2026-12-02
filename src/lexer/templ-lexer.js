@@ -75,11 +75,29 @@ const BLOCK_END = new Set([T.RBRACE, TT.TEMPL_END]);
 
 const isSpaceGap = (tok) => tok.type === GAP && tok.value === " ";
 
-// An HTML tag at the start of a string: `</`, or `<name` followed by `>`, `/`
-// or an attribute name. A Go comparison such as `i<n;` or `n<a {` is not one.
-const HTML_TAG_START = /^<(?:\/|[A-Za-z][\w-]*(?:[/>]|\s+[A-Za-z_:@]))/;
+// An HTML tag or comment at the start of a string: `<!--`, `</name`, or
+// `<name` followed by `>`, `/>` or an attribute name. Go never holds one; a
+// comparison such as `i<n;`, `n<a {` or `n<a/2` is not one.
+const HTML_TAG_START =
+	/^<(?:!--|\/[A-Za-z]|[A-Za-z][\w-]*(?:\/?>|\s+[A-Za-z_:@]))/;
 
 const isWs = (c) => c === " " || c === "\t" || c === "\r" || c === "\n";
+
+const isWordChar = (c) => /[\p{L}\p{N}_]/u.test(c);
+
+// Index just past the Go string, raw string or rune literal opening at
+// src[j], or -1 when it is not closed (an interpreted one on its line).
+function goStringEnd(src, j) {
+	const quote = src[j];
+	for (let k = j + 1; k < src.length; k++) {
+		const c = src[k];
+		if (c === quote) return k + 1;
+		if (quote === "`") continue;
+		if (c === "\n") return -1;
+		if (c === "\\") k++;
+	}
+	return -1;
+}
 
 // Opening and closing tags of non-void elements: a space is kept or dropped
 // by the content beyond them, so `a <b>c</b>`, `a<b> c</b>` and `<b>a </b>c`
@@ -140,8 +158,9 @@ export class TemplLexer {
 		this.col = 1;
 		this.filename = filename;
 		this.tokens = [];
-		// The switch case body being lexed at its own level (`{ depth }` counts
-		// its open elements), or null inside any other block.
+		// The switch case body being lexed at its own level, or null inside
+		// any other block: `depth` counts its open elements, `line` is the
+		// line its header ends on.
 		this.caseBody = null;
 	}
 
@@ -430,7 +449,7 @@ export class TemplLexer {
 	// the terminator (the caller handles it).
 	_lexCaseBody() {
 		const caseBody = this.caseBody;
-		const body = { depth: 0 };
+		const body = { depth: 0, line: this.line };
 		this.caseBody = body;
 		try {
 			this._lexCaseBodyNodes(body);
@@ -445,7 +464,8 @@ export class TemplLexer {
 			if (this.eof()) break;
 			const ch = this.peek();
 			if (ch === "}") break;
-			if (this._atCaseHeader("case") || this._atCaseHeader("default")) break;
+			if (this._atCaseHeader("case", false)) break;
+			if (this._atCaseHeader("default", false)) break;
 			const from = this.tokens.length;
 			this._lexHtmlNode();
 			// Elements open across nodes: track how deep the body is in them.
@@ -753,48 +773,24 @@ export class TemplLexer {
 				return;
 			}
 
-			if (this._peekKeyword("case")) {
-				const caseLine = this.line;
-				this._readWord(); // consume "case"
-				this.skipWhitespace();
-				// Read case expression up to ":"
-				const caseExprStart = this.pos;
-				// Skip to the colon at bracket depth 0, handling string literals
-				// and comments
-				let depth = 0;
-				while (!this.eof() && !(this.peek() === ":" && depth === 0)) {
-					const c = this.peek();
-					if (c === '"' || c === "'") {
-						this._skipGoString(c);
-					} else if (c === "`") {
-						this._skipRawString();
-					} else if (c === "/" && this.peek(1) === "*") {
-						this.advance();
-						this.advance();
-						this.skipBlockComment();
-					} else if (c === "/" && this.peek(1) === "/") {
-						while (!this.eof() && this.peek() !== "\n") this.advance();
-					} else {
-						if (c === "(" || c === "[" || c === "{") depth++;
-						else if (c === ")" || c === "]" || c === "}") depth--;
-						this.advance();
-					}
-				}
-				const caseExprSrc = this.src.slice(caseExprStart, this.pos).trimEnd();
-				if (this.peek() === ":") this.advance(); // :
-				const caseTokens = this._goTokens(caseExprSrc, caseExprStart);
-				this.tokens.push(
-					new Token(TT.TEMPL_CASE, caseTokens, caseLine, this.col),
-				);
-				this._lexCaseBody();
-			} else if (this._peekKeyword("default")) {
-				const defaultLine = this.line;
-				this._readWord(); // consume "default"
-				this.skipWhitespace();
-				if (this.peek() === ":") this.advance(); // :
-				this.tokens.push(
-					new Token(TT.TEMPL_DEFAULT, null, defaultLine, this.col),
-				);
+			const word = ["case", "default"].find((w) => this._peekKeyword(w));
+			if (word) {
+				const headerLine = this.line;
+				const from = this.pos + word.length;
+				const colon = this._caseHeaderColon(word, from);
+				if (colon < 0) this.err(`expected ':' after ${word}`);
+				const exprSrc = this.src.slice(from, colon).trimEnd();
+				while (this.pos <= colon) this.advance(); // header and `:`
+				const tok =
+					word === "case"
+						? new Token(
+								TT.TEMPL_CASE,
+								this._goTokens(exprSrc, from),
+								headerLine,
+								this.col,
+							)
+						: new Token(TT.TEMPL_DEFAULT, null, headerLine, this.col);
+				this.tokens.push(tok);
 				this._lexCaseBody();
 			} else {
 				// Unexpected token inside switch body — skip to avoid infinite loop
@@ -818,7 +814,7 @@ export class TemplLexer {
 			// A control-flow keyword ends the text only when it opens a block.
 			// `case` and `default` end it only as a case header of the
 			// enclosing switch, at the switch's own level.
-			if (this.pos > start && this._atTextKeyword(c, start)) break;
+			if (this.pos > start && this._atTextKeyword(c)) break;
 			this.advance();
 			if (!isWs(c)) end = { pos: this.pos, line: this.line, col: this.col };
 		}
@@ -1017,46 +1013,46 @@ export class TemplLexer {
 		if (!this.eof()) this.advance();
 	}
 
-	// True when the text being lexed from `start` ends here, before a keyword
-	// that opens a block or a case header. `c` is the current character.
-	_atTextKeyword(c, start) {
-		if (c === "c") return this._atCaseHeader("case");
-		if (c === "d") return this._atCaseHeader("default");
+	// True when the text being lexed ends here, before a keyword that opens a
+	// block or a case header. `c` is the current character.
+	_atTextKeyword(c) {
+		if (c === "c") return this._atCaseHeader("case", true);
+		if (c === "d") return this._atCaseHeader("default", true);
 		const word = { i: "if", f: "for", s: "switch" }[c];
-		if (!word) return false;
-		// Text before the keyword on its line makes it a block only when it
-		// reads as one (see _atBlockKeyword).
+		return word !== undefined && this._atBlockKeyword(word);
+	}
+
+	// True when something other than whitespace comes before the current
+	// position on its line (text, a tag, an expression or a block's `{`).
+	_afterContent() {
 		let i = this.pos - 1;
-		while (i >= start && " \t\r".includes(this.src[i])) i--;
-		return this._atBlockKeyword(word, this.src[i] !== "\n");
+		while (i >= 0 && " \t\r".includes(this.src[i])) i--;
+		return i >= 0 && this.src[i] !== "\n";
 	}
 
 	// True when `word` opens a control block: a word of its own (never the end
 	// of `motif`) followed by a `{` later on the same line, outside strings.
-	// Without that brace it is plain text, as in `what if you want`.
-	// After text on the same line (`afterText`) the keyword is also text when
-	// an HTML tag comes before the `{` (`what if <b>{ x }</b>`) or when the
-	// `{` follows it directly and opens an expression (`wait for { x }`).
-	_atBlockKeyword(word, afterText = false) {
+	// Without that brace it is plain text, as in `what if you want`. A Go
+	// header never holds an HTML tag or comment, so one before the `{` makes
+	// the keyword text (`what if <b>{ x }</b>`). After other content on its
+	// line, a `{` that follows the keyword directly and opens an expression
+	// makes it text too (`wait for { x }`, `<b>a</b> for { x }`).
+	_atBlockKeyword(word) {
 		if (!this._atWord(word)) return false;
 		const src = this.src;
+		const from = this.pos + word.length;
 		let quote = "";
-		for (let j = this.pos + word.length; j < src.length; j++) {
+		for (let j = from; j < src.length; j++) {
 			const c = src[j];
 			if (c === "\n") return false;
 			if (quote) {
 				if (c === "\\" && quote !== "`") j++;
 				else if (c === quote) quote = "";
 			} else if (c === '"' || c === "'" || c === "`") quote = c;
-			else if (
-				c === "<" &&
-				afterText &&
-				HTML_TAG_START.test(src.slice(j, j + 64))
-			)
+			else if (c === "<" && HTML_TAG_START.test(src.slice(j, j + 64)))
 				return false;
 			else if (c === "{") {
-				if (!afterText || src.slice(this.pos + word.length, j).trim())
-					return true;
+				if (src.slice(from, j).trim() || !this._afterContent()) return true;
 				return /^[ \t]*(?:[\r\n<@}]|$|(?:case|default)\b)/.test(
 					src.slice(j + 1, src.indexOf("\n", j) + 1 || undefined),
 				);
@@ -1067,15 +1063,64 @@ export class TemplLexer {
 
 	// True at a `case …:` or `default:` header of the switch whose case body
 	// is being lexed, at that body's own level (not inside an element or a
-	// nested block). A `case` without a `:` later on its line, or `default`
-	// not followed by `:`, is text.
-	_atCaseHeader(word) {
-		if (!this.caseBody || this.caseBody.depth > 0) return false;
-		if (!this._atWord(word)) return false;
-		const from = this.pos + word.length;
-		const nl = this.src.indexOf("\n", from);
-		const rest = this.src.slice(from, nl < 0 ? undefined : nl);
-		return word === "default" ? /^[ \t]*:/.test(rest) : rest.includes(":");
+	// nested block). As in templ, a header starts a line or follows a tag or
+	// expression; inside text (`inText`) it is one only on the line of the
+	// current header, as in a one-line `switch n { case 1: one case 2: two }`.
+	// The header must also scan as one (`_caseHeaderColon`).
+	_atCaseHeader(word, inText) {
+		const body = this.caseBody;
+		if (!body || body.depth > 0 || !this._atWord(word)) return false;
+		if (inText && this.line !== body.line && this._afterContent()) return false;
+		return this._caseHeaderColon(word, this.pos + word.length) >= 0;
+	}
+
+	// Index of the `:` that ends the `case` or `default` header whose keyword
+	// ends at `from`, or -1 when no header starts there. A `case` expression
+	// is Go: it is scanned at ()/[]/{} depth 0, skipping strings, runes and
+	// comments, and goes on past a newline only where Go would not end the
+	// statement (inside brackets, or after `,`, an operator or `{`). `default`
+	// takes only whitespace and comments before its `:`. An HTML tag ends the
+	// scan, as no Go expression holds one.
+	_caseHeaderColon(word, from) {
+		const src = this.src;
+		let depth = 0;
+		let endsLine = false; // a newline here would end a Go statement
+		for (let j = from; j < src.length; ) {
+			const c = src[j];
+			if (c === "\n" && depth === 0 && endsLine) return -1;
+			if (isWs(c)) {
+				j++;
+			} else if (c === "/" && src[j + 1] === "/") {
+				j = src.indexOf("\n", j);
+				if (j < 0) return -1;
+			} else if (c === "/" && src[j + 1] === "*") {
+				const end = src.indexOf("*/", j + 2);
+				if (end < 0) return -1;
+				// A comment holding a newline ends a line like one.
+				const nl = src.slice(j, end).includes("\n");
+				if (nl && depth === 0 && endsLine) return -1;
+				j = end + 2;
+			} else if (c === ":" && depth === 0) {
+				return j;
+			} else if (word === "default") {
+				return -1;
+			} else if (c === '"' || c === "'" || c === "`") {
+				j = goStringEnd(src, j);
+				if (j < 0) return -1;
+				endsLine = true;
+			} else if (isWordChar(c)) {
+				while (j < src.length && isWordChar(src[j])) j++;
+				endsLine = true;
+			} else if (c === "<" && HTML_TAG_START.test(src.slice(j, j + 64))) {
+				return -1;
+			} else {
+				if ("([{".includes(c)) depth++;
+				else if (")]}".includes(c) && --depth < 0) return -1;
+				endsLine = ")]}".includes(c);
+				j++;
+			}
+		}
+		return -1;
 	}
 
 	// `word` at the current position as a word of its own.
