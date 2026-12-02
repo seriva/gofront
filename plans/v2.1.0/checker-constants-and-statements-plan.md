@@ -128,7 +128,7 @@ Make constant evaluation and three statement rules follow the Go spec. Remove th
   - Files: `src/typechecker/const-fold.js` (`floatConstFromText`, `exactDecimalOfFloatText`, `foldExactDecimals`, `foldFloats`, `negateFloat`)
   - Test: `test/unit/language/constants.test.js` — `float64(1e500)`, `F(1e500)`, `var f float64 = 1e500`, `const x float64 = 1e500` rejected with Go's substrings; `big*big/1e300` prints `1e+300` and `1e500/1e400` prints `1e+100` on all targets; `float64(1e400)` control still rejected
   - Done when: all match Go, and the existing `constants.test.js` cases still pass
-- [ ] Task 1.3: Overflow of untyped operands of `complex` (F99, S6)
+- [x] Task 1.3: Overflow of untyped operands of `complex` (F99, S6)
   - Files: `src/typechecker/expressions.js` (`_checkBuiltinComplex`)
   - Test: `test/unit/language/constants.test.js` — `complex(f, 1e40)` with `f MyF32` and `complex(1e40, f)` with `f float32` rejected with `1e40 (untyped float constant 1e+40) overflows float32`
   - Done when: both rejected

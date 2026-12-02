@@ -746,3 +746,40 @@ func main() {
 		"1e+300\n1e+100\n1e+50\n0.25 2.5\ntrue true true\n",
 	);
 });
+
+section("Constants — untyped operands of complex");
+
+for (const [name, body] of [
+	[
+		"second operand against a named float32",
+		"type MyF32 float32\n\tvar f MyF32 = 1\n\t_ = complex(f, 1e40)",
+	],
+	[
+		"first operand against a float32",
+		"var f float32 = 1\n\t_ = complex(1e40, f)",
+	],
+]) {
+	test(`complex: ${name} must fit float32`, () => {
+		const { errors } = compile(`package main\n\nfunc main() {\n\t${body}\n}\n`);
+		assertErrorContains(
+			errors,
+			"1e40 (untyped float constant 1e+40) overflows float32",
+		);
+	});
+}
+
+test("complex with untyped operands that fit still compiles", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	var f float32 = 1
+	var g float64 = 2
+	fmt.Println(complex(f, 1e30), complex(1e300, g))
+}
+`,
+		"(1+1e+30i) (1e+300+2i)\n",
+	);
+});

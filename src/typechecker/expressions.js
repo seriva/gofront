@@ -3471,10 +3471,15 @@ export const expressionCheckMethods = {
 		const part = this._complexPartType(expr, crt, cit);
 		if (!part) return ANY;
 		if (part.kind === "untyped") return UNTYPED_COMPLEX;
+		const target = part.name === "float32" ? FLOAT32 : FLOAT64;
+		// An untyped operand must fit the part type (`complex(f, 1e40)`).
+		const fits = [crt, cit].map(
+			(t, i) => !this._checkConstOverflow(target, t, expr.args[i], null),
+		);
 		if (part.name !== "float32") return COMPLEX128;
 		// An untyped operand takes type float32 (`complex(f, 0.01)`).
-		this._tagFloat32Const(FLOAT32, crt, expr.args[0]);
-		this._tagFloat32Const(FLOAT32, cit, expr.args[1]);
+		if (fits[0]) this._tagFloat32Const(FLOAT32, crt, expr.args[0]);
+		if (fits[1]) this._tagFloat32Const(FLOAT32, cit, expr.args[1]);
 		return COMPLEX64;
 	},
 
