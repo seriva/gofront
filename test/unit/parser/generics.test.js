@@ -65,7 +65,10 @@ test("explicit instantiation arguments still parse", () => {
 func Id[T any](x T) T { return x }
 func Test() { f(Id[int], Id[[]int](nil)) }
 `);
-	assertEqual(findCall(ast, "f").args[0].kind, "InstantiationExpr");
+	// A lone name stays an IndexExpr (the checker instantiates a generic
+	// function); a type literal can only be a type argument.
+	assertEqual(findCall(ast, "f").args[0].kind, "IndexExpr");
+	assertEqual(findCall(ast, "f").args[1].func.kind, "InstantiationExpr");
 });
 
 section("Parser — type-literal type arguments");

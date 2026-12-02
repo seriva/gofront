@@ -1,7 +1,7 @@
 # Parser: Type Arguments & Parenthesized Types — Design Plan
 
 **Version:** v2.1.0  
-**Status:** Draft  
+**Status:** Completed (2026-12-02)  
 **Base branch:** main  
 **Related:** Scheduled from `plans/follow-ups.md` on 2026-12-01 (`/bs-plan follow-ups`, all clusters scheduled by user). Origin PRs #264, #268, #296, #330, #334, #340, #344. Lands before [checker-generics-and-scopes-plan.md](checker-generics-and-scopes-plan.md) Phase 5 (its instantiation-expression tests parse through Phase 1 here). F146 (nested instantiation as a type argument) moved here from that plan's Task 5.1 on 2026-12-01 (user decision in `/bs-plan review`): it is the same expr→type conversion Phase 1 relies on. `.templ` parse fixes are in [tooling-dts-templ-plan.md](tooling-dts-templ-plan.md).  
 **Release note:** More valid Go syntax parses: type parameter lists whose constraint starts with `*`, `[]`, `map`, `interface{…}` or a generic type, instantiations whose type arguments are interface literals, pointer-to-array types or other generic types (also when the function is used as a value), and parenthesized types such as `func (p (*T)) M()` or `var x (int)`. A parenthesized type in a composite literal, such as `(T){…}`, now reports Go's syntax error.
@@ -113,29 +113,29 @@ Go parses the contents of `[` … `]` after a name as a list that may hold types
 > Scheduled from review follow-ups (2026-12-01).
 
 ### Phase 1: One bracket-list parser (root `bracket-list-guess`)
-- [ ] Task 1.1: Shared `exprToTypeNode`; the checker's generic-value conversion uses it (F146, R-ex12)
+- [x] Task 1.1: Shared `exprToTypeNode`; the checker's generic-value conversion uses it (F146, R-ex12)
   - Files: `src/parser/type-expr.js` (new), `src/typechecker/expressions.js`
   - Test: `test/unit/parser/type-args.test.js` — F146 (`3`), R-ex12 (`3`) on `both`/`wasm`; R-ex1, R-ex2, R-ex4 controls; unit test of `exprToTypeNode` on Ident, Selector, `*X`, nested `IndexExpr`/`InstantiationExpr`, and a `BasicLit` (null)
   - Done when: all pass; no parser call site changed yet
-- [ ] Task 1.2: `parseTypeOrExpr` + `parseBracketList`; expression-postfix and type-name classification; delete `looksLikeTypeArgList`, `tryParseTypeLiteralArgs`, `_hasTopLevelComma`, `_looksLikeTypeArgListInType`, `_instantiationAsIndex` (F87, F127, R-ex10, R-ex11; plus 2026-12-02 follow-ups: `as[*[2]int](&[2]int{1, 2})` / `as[*[2]T](x)` / `as[*func(T)](x)` and `fmt.Println(len(m), m[*n])` / `m[(*s)]` inside call argument lists)
+- [x] Task 1.2: `parseTypeOrExpr` + `parseBracketList`; expression-postfix and type-name classification; delete `looksLikeTypeArgList`, `tryParseTypeLiteralArgs`, `_hasTopLevelComma`, `_looksLikeTypeArgListInType`, `_instantiationAsIndex` (F87, F127, R-ex10, R-ex11; plus 2026-12-02 follow-ups: `as[*[2]int](&[2]int{1, 2})` / `as[*[2]T](x)` / `as[*func(T)](x)` and `fmt.Println(len(m), m[*n])` / `m[(*s)]` inside call argument lists)
   - Files: `src/parser/expressions.js`, `src/parser/types.js`, `src/typechecker/expressions.js`
   - Test: same file — F87, F127, R-ex10, R-ex11, `as[*[2]int](&[2]int{1, 2})`, `fmt.Println(len(m), m[*n])`, `m[(*s)]` print Go's output; S-par1/2/5 and R-ex1–R-ex9 keep output; AST kinds for `a[i]`, `a[i:j:k]`, `m[k]`, `x[i][j]`, `m[[2]int{1, 2}]`
   - Done when: all pass, deleted symbols have no references, existing parser tests green
-- [ ] Task 1.3: Type-parameter lists: `func` always, `type` by Go's `extractName` rule; constraints always parse unions; unnamed generic method receivers (`func (GA[T]) M() {}`); delete `_looksLikeTypeParamList`, `_looksLikeUnionConstraint` (F19, F105, S-par3, S-par4, R-uc2, R-uc3, R-td3–R-td6; plus 2026-12-02 follow-up `func (GA[T]) M() {}`)
+- [x] Task 1.3: Type-parameter lists: `func` always, `type` by Go's `extractName` rule; constraints always parse unions; unnamed generic method receivers (`func (GA[T]) M() {}`); delete `_looksLikeTypeParamList`, `_looksLikeUnionConstraint` (F19, F105, S-par3, S-par4, R-uc2, R-uc3, R-td3–R-td6; plus 2026-12-02 follow-up `func (GA[T]) M() {}`)
   - Files: `src/parser/declarations.js`, `src/parser/types.js`
   - Test: same file — the ten programs plus `type GA[T any] [1]T; func (GA[T]) M() {}` print Go's output on `both`/`wasm`; R-td1 (`3`), R-td2 (`4`), R-uc1 controls; `type G[T *int] struct{}` parses as `ArrayType`; `T any` keeps a bare `TypeName` constraint
   - Done when: all pass
-- [ ] Task 1.4: Param/result entry rule steps over `struct`/`interface` bodies (F84, R-pr4, R-pr5)
+- [x] Task 1.4: Param/result entry rule steps over `struct`/`interface` bodies (F84, R-pr4, R-pr5)
   - Files: `src/parser/declarations.js`
   - Test: `test/unit/compiler/lexer-parser.test.js` — result lists `(int, Box[interface{ M() int }])`, `(a []int)`, `(Box[int], error)`; F84, R-pr4, R-pr5 run; R-pr1–R-pr3 controls
   - Done when: all pass, suite green
 
 ### Phase 2: Parenthesized types (root `paren-type`)
-- [ ] Task 2.1: `parseType` accepts `(` Type `)`; `looksLikeType` accepts `(`; receivers unwrap and normalize `(*T)`/`*(T)` (F24, S-par6, R-pt1–R-pt8)
+- [x] Task 2.1: `parseType` accepts `(` Type `)`; `looksLikeType` accepts `(`; receivers unwrap and normalize `(*T)`/`*(T)` (F24, S-par6, R-pt1–R-pt8)
   - Files: `src/parser/types.js`, `src/parser/declarations.js`
   - Test: `test/unit/parser/type-args.test.js` — F24 (`1`), S-par6 (`2`), R-pt1 (`8`), R-pt2–R-pt8 print Go's output on `both`/`wasm`; `func (t (*T))` AST equals `func (t *T)` (`recvPointer: true`)
   - Done when: all run
-- [ ] Task 2.2: A parenthesized operand before a composite literal's `{` is a syntax error, at one site (F55, R-cl1)
+- [x] Task 2.2: A parenthesized operand before a composite literal's `{` is a syntax error, at one site (F55, R-cl1)
   - Files: `src/parser/expressions.js`
   - Test: same file — F55 and R-cl1 `cannot parenthesize type in composite literal`; R-cl2 keeps its error; `if (x) {`, `for _, v := range (xs) {`, `f((a), (b))`, `[]T{(a)}` still parse
   - Done when: parse errors with Go's text; the `_tryParseParenTypeLiteral` check removed

@@ -11,6 +11,7 @@ import {
 	assertContains,
 	assertEqual,
 	assertErrorContains,
+	assertOutput,
 	assertProgramOutput,
 	assertThrows,
 	compile,
@@ -1057,6 +1058,61 @@ func Main() int {
 `).run("Main");
 	assertEqual(res.jsRes, 12);
 	assertEqual(res.wasmRes, 12n);
+});
+
+section(
+	"Param and result entries with struct/interface bodies in type arguments",
+);
+
+const BODY_PRELUDE = `package main
+import "fmt"
+type Box[T any] struct{ v T }
+type impl struct{}
+func (impl) M() int { return 1 }
+`;
+
+test("result list with an interface literal type argument (F84)", async () => {
+	await assertOutput(
+		`${BODY_PRELUDE}
+func f() (int, Box[interface{ M() int }]) { return 0, Box[interface{ M() int }]{impl{}} }
+func main() {
+	n, b := f()
+	fmt.Println(n, b.v.M())
+}
+`,
+		"0 1\n",
+	);
+});
+
+test("unnamed and func-type params with interface literal arguments (R-pr4, R-pr5)", async () => {
+	await assertOutput(
+		`${BODY_PRELUDE}
+func g(Box[interface{ M() int }]) int { return 1 }
+func main() {
+	var h func(Box[interface{ M() int }]) int = g
+	fmt.Println(g(Box[interface{ M() int }]{}), h(Box[interface{ M() int }]{}) == 1)
+}
+`,
+		"1 true\n",
+	);
+});
+
+test("controls: named param, embedded field, plain results (R-pr1–R-pr3)", async () => {
+	await assertOutput(
+		`${BODY_PRELUDE}
+type E struct{ Box[interface{ M() int }] }
+func g(b Box[interface{ M() int }]) int { return 2 }
+func r() (a []int, e error) { return []int{3}, nil }
+func s() (Box[int], error) { return Box[int]{4}, nil }
+func main() {
+	var h func(Box[int]) int = func(b Box[int]) int { return b.v }
+	a, _ := r()
+	b, _ := s()
+	fmt.Println(g(Box[interface{ M() int }]{}), h(Box[int]{5}), a[0], b.v, E{}.v == nil)
+}
+`,
+		"2 5 3 4 true\n",
+	);
 });
 
 section("Composite-literal elided keys (Task 0.29)");

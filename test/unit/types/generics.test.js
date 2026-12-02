@@ -1656,13 +1656,13 @@ func main() {
 test("a[foo, bar] on a non-generic value is an error, not an instantiation", () => {
 	assertErrorContains(
 		compile("package main\nfunc main() { var a int; _ = a[foo, bar] }").errors,
-		"expected ']'",
+		"cannot index a",
 	);
 	assertErrorContains(
 		compile(
 			"package main\nfunc Main() int { var a int = 42; return a[foo, bar] }",
 		).errors,
-		"expected ']'",
+		"cannot index a",
 	);
 });
 

@@ -33,6 +33,12 @@ export const typeParserMethods = {
 			this.advance();
 			return { kind: "PointerType", base: this.parseType() };
 		}
+		if (t.type === T.LPAREN) {
+			this.advance();
+			const inner = this.parseType();
+			this.expect(T.RPAREN);
+			return inner;
+		}
 		if (t.type === T.CHAN)
 			return this.err("channels are not supported in GoFront");
 		return this.err(`Expected type, got '${t.value}'`);
@@ -48,61 +54,23 @@ export const typeParserMethods = {
 			name += `.${this.expect(T.IDENT).value}`;
 		}
 		// Generic type instantiation: Type[int, string]
-		if (this.check(T.LBRACKET) && this._looksLikeTypeArgListInType()) {
-			this.expect(T.LBRACKET);
-			const typeArgs = [this.parseType()];
-			while (this.match(T.COMMA)) typeArgs.push(this.parseType());
-			this.expect(T.RBRACKET);
-			return { kind: "GenericTypeName", name, typeArgs, ...at };
-		}
+		if (this.check(T.LBRACKET))
+			return {
+				kind: "GenericTypeName",
+				name,
+				typeArgs: this._typeArgs(),
+				...at,
+			};
 		return { kind: "TypeName", name, ...at };
 	},
 
-	// Lookahead to distinguish Type[int] (generic) from [n]T (array) in type context.
-	// Scans from [ to matching ] looking for only type-like tokens.
-	_looksLikeTypeArgListInType() {
-		let i = this.pos + 1; // skip [
-		const src = this.tokens;
-		let depth = 1;
-		let braces = 0;
-		while (i < src.length && depth > 0) {
-			const tt = src[i].type;
-			if (tt === T.LBRACKET) {
-				depth++;
-				i++;
-				continue;
-			}
-			if (tt === T.RBRACKET) {
-				depth--;
-				if (depth === 0) break;
-				i++;
-				continue;
-			}
-			if (tt === T.LBRACE) {
-				const prev = src[i - 1]?.type;
-				if (prev !== T.STRUCT && prev !== T.INTERFACE) return false;
-				braces++;
-				i++;
-				continue;
-			}
-			if (tt === T.RBRACE) {
-				if (braces === 0) return false;
-				braces--;
-				i++;
-				continue;
-			}
-			// Reject literals outside struct/interface bodies at depth 1 — it's an
-			// index/array expression. A literal inside struct{ ... } (struct tag or
-			// field array length) or deeper brackets (Stack[[2]int]) is valid.
-			if (
-				braces === 0 &&
-				depth === 1 &&
-				(tt === T.INT || tt === T.FLOAT || tt === T.STRING)
-			)
-				return false;
-			i++;
-		}
-		return depth === 0 && braces === 0;
+	// `[` … `]` after a type name: in Go's grammar always type arguments
+	// (`Box[[2]int]`, `Pair[K, Box[V]]`), so an element with no type form, or
+	// a syntax error inside the brackets, is reported as such.
+	_typeArgs() {
+		const typeArgs = this._bracketListTypes(this.parseBracketList());
+		if (!typeArgs) this.err("expected type argument");
+		return typeArgs;
 	},
 
 	parseTypeParamList() {
@@ -123,35 +91,13 @@ export const typeParserMethods = {
 		return params;
 	},
 
+	// `~`? Type (`|` `~`? Type)*.  A single term without `~` is the bare type
+	// (`any`, `interface{…}`, `Number[T]`); anything else is a union.
 	parseConstraint() {
-		// Union constraint: ~int | ~string or int | string
-		if (
-			this.check(T.TILDE) ||
-			(this.check(T.IDENT) && this._looksLikeUnionConstraint())
-		) {
-			return this._parseUnionConstraint();
-		}
-		// Single constraint: any, comparable, or named type
-		return this.parseType();
-	},
-
-	_looksLikeUnionConstraint() {
-		// Check if after the identifier there's a | before the next , or ]
-		let i = this.pos + 1;
-		const src = this.tokens;
-		while (i < src.length) {
-			const tt = src[i].type;
-			if (tt === T.PIPE) return true;
-			if (
-				tt === T.COMMA ||
-				tt === T.RBRACKET ||
-				tt === T.SEMICOLON ||
-				tt === T.EOF
-			)
-				return false;
-			i++;
-		}
-		return false;
+		const terms = [this._parseUnionTerm()];
+		while (this.match(T.PIPE)) terms.push(this._parseUnionTerm());
+		if (terms.length === 1 && !terms[0].approx) return terms[0].type;
+		return { kind: "UnionConstraint", terms };
 	},
 
 	_parseUnionConstraint() {
@@ -336,13 +282,8 @@ export const typeParserMethods = {
 
 	// Embedded field type: `name`, or `name[Args]` when type arguments follow.
 	_embeddedTypeName(name, allowArgs) {
-		if (allowArgs && this.check(T.LBRACKET)) {
-			this.expect(T.LBRACKET);
-			const typeArgs = [this.parseType()];
-			while (this.match(T.COMMA)) typeArgs.push(this.parseType());
-			this.expect(T.RBRACKET);
-			return { kind: "GenericTypeName", name, typeArgs };
-		}
+		if (allowArgs && this.check(T.LBRACKET))
+			return { kind: "GenericTypeName", name, typeArgs: this._typeArgs() };
 		return { kind: "TypeName", name };
 	},
 
