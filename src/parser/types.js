@@ -48,24 +48,23 @@ export const typeParserMethods = {
 			name += `.${this.expect(T.IDENT).value}`;
 		}
 		// Generic type instantiation: Type[int, string]
-		if (this.check(T.LBRACKET)) {
-			const typeArgs = this._tryTypeArgs();
-			if (typeArgs) return { kind: "GenericTypeName", name, typeArgs, ...at };
-		}
+		if (this.check(T.LBRACKET))
+			return {
+				kind: "GenericTypeName",
+				name,
+				typeArgs: this._typeArgs(),
+				...at,
+			};
 		return { kind: "TypeName", name, ...at };
 	},
 
-	// `[` … `]` after a type name: type arguments when every element can be a
-	// type (`Box[[2]int]`, `Pair[K, Box[V]]`), else null with the position
-	// restored (`[n]T` after a name is an array, not an instantiation).
-	_tryTypeArgs() {
-		const start = this.pos;
-		try {
-			const types = this._bracketListTypes(this.parseBracketList());
-			if (types) return types;
-		} catch {}
-		this.pos = start;
-		return null;
+	// `[` … `]` after a type name: in Go's grammar always type arguments
+	// (`Box[[2]int]`, `Pair[K, Box[V]]`), so an element with no type form, or
+	// a syntax error inside the brackets, is reported as such.
+	_typeArgs() {
+		const typeArgs = this._bracketListTypes(this.parseBracketList());
+		if (!typeArgs) this.err("expected type argument");
+		return typeArgs;
 	},
 
 	parseTypeParamList() {
@@ -277,11 +276,8 @@ export const typeParserMethods = {
 
 	// Embedded field type: `name`, or `name[Args]` when type arguments follow.
 	_embeddedTypeName(name, allowArgs) {
-		if (allowArgs && this.check(T.LBRACKET)) {
-			const typeArgs = this._bracketListTypes(this.parseBracketList());
-			if (!typeArgs) this.err("expected type argument");
-			return { kind: "GenericTypeName", name, typeArgs };
-		}
+		if (allowArgs && this.check(T.LBRACKET))
+			return { kind: "GenericTypeName", name, typeArgs: this._typeArgs() };
 		return { kind: "TypeName", name };
 	},
 

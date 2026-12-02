@@ -342,16 +342,21 @@ export const declarationParseMethods = {
 		if (this.match(T.LPAREN)) {
 			const decls = [];
 			while (!this.check(T.RPAREN) && !this.check(T.EOF)) {
-				const name = this.expect(T.IDENT).value;
-				const isAlias = this.match(T.ASSIGN);
-				const type = this.parseType();
-				decls.push({ kind: "TypeDecl", name, type, isAlias });
+				decls.push(this._parseTypeSpec());
 				this.semi();
 			}
 			this.expect(T.RPAREN);
 			this.semi();
 			return decls;
 		}
+		const decl = this._parseTypeSpec();
+		this.semi();
+		return decl;
+	},
+
+	// One `Name[TypeParams] = Type` spec of a `type` declaration, alone or
+	// inside `type ( … )`.
+	_parseTypeSpec() {
 		const name = this.expect(T.IDENT).value;
 		// generic type: type Name[T any] struct { ... }
 		let typeParams = null;
@@ -360,7 +365,6 @@ export const declarationParseMethods = {
 		}
 		const isAlias = this.match(T.ASSIGN);
 		const type = this.parseType();
-		this.semi();
 		return { kind: "TypeDecl", name, typeParams, type, isAlias };
 	},
 

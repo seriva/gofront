@@ -3,7 +3,9 @@
 import { exprToTypeNode } from "../../../src/parser/type-expr.js";
 import {
 	assertEqual,
+	assertErrorContains,
 	assertOutput,
+	compile,
 	Lexer,
 	Parser,
 	section,
@@ -115,6 +117,31 @@ func main() {
 }
 `,
 		"3\ntrue\n3\n",
+	);
+});
+
+test("method expressions on a type with one non-name type argument", async () => {
+	await assertOutput(
+		`package main
+import (
+	"fmt"
+	"strings"
+)
+type Box[T any] struct{ v T }
+func (b Box[T]) Get() T { return b.v }
+func (b *Box[T]) Set(v T) { b.v = v }
+func main() {
+	x := 3
+	fmt.Println(*Box[*int].Get(Box[*int]{&x}))
+	b := &Box[*int]{}
+	(*Box[*int]).Set(b, &x)
+	fmt.Println(*b.v)
+	fmt.Println(Box[Box[int]].Get(Box[Box[int]]{Box[int]{4}}).v)
+	sb := Box[strings.Builder].Get(Box[strings.Builder]{})
+	fmt.Println(sb.Len())
+}
+`,
+		"3\n3\n4\n0\n",
 	);
 });
 
@@ -244,6 +271,62 @@ func main() {
 	);
 });
 
+test("a trailing comma keeps one index or type argument", async () => {
+	await assertOutput(
+		`package main
+import "fmt"
+type Box[T any] struct{ v T }
+func Id[T any](x T) T { return x }
+func main() {
+	a := []int{1, 2}
+	i := 1
+	m := map[string]int{"k": 7}
+	g := Id[string,]
+	fmt.Println(a[i,], m["k",], Id[int,](1), g("s"), Box[int,]{3}.v)
+}
+`,
+		"2 7 1 s 3\n",
+	);
+});
+
+test("a type as the index of a value is not an expression", () => {
+	const { errors } = compile(
+		"package main\nfunc main() { a := []int{1}; _ = a[[]int] }",
+	);
+	assertErrorContains(errors, "[]int (type) is not an expression");
+	assertEqual(
+		errors.some((e) => String(e.message ?? e).includes("list of 1")),
+		false,
+	);
+	assertErrorContains(
+		compile("package main\nfunc main() { var a int; _ = a[foo, bar] }").errors,
+		"cannot index a with a list of 2 elements",
+	);
+});
+
+test("an index of a function that is not generic checks the index", () => {
+	const value = compile(
+		"package main\nfunc f(x int) int { return x }\nfunc main() { x := 0; _ = f[x] }",
+	).errors;
+	assertErrorContains(value, "Cannot index type func(int) int");
+	assertEqual(
+		value.some((e) => String(e.message ?? e).includes("declared and not used")),
+		false,
+	);
+	assertErrorContains(
+		compile(
+			"package main\nfunc f(x int) int { return x }\nfunc main() { _ = f[nope] }",
+		).errors,
+		"Undefined: 'nope'",
+	);
+	assertErrorContains(
+		compile(
+			"package main\nfunc f(x int) int { return x }\nfunc main() { _ = f[*int] }",
+		).errors,
+		"cannot instantiate f: not a generic function",
+	);
+});
+
 function firstStmt(body) {
 	const ast = parse(`package main\nfunc f() {\n${body}\n}\n`);
 	const stmt = ast.decls.find((d) => d.kind === "FuncDecl").body.stmts[0];
@@ -261,6 +344,7 @@ test("index and slice forms keep their AST kinds", () => {
 	assertEqual(firstStmt("_ = a[*p](1)").func.kind, "IndexExpr");
 	assertEqual(firstStmt("_ = f[[]int]").kind, "InstantiationExpr");
 	assertEqual(firstStmt("_ = f[a, b]").kind, "InstantiationExpr");
+	assertEqual(firstStmt("_ = a[i,]").kind, "IndexExpr");
 	assertEqual(firstStmt("_ = f[Id]{1}").typeExpr.kind, "InstantiationExpr");
 });
 
@@ -329,6 +413,36 @@ type GA[T any] [1]T
 func (GA[T]) M() int { return 9 }`,
 		`fmt.Println(len(A1{}), len(A2{}), u(3), GA[int]{}.M())`,
 		"3 4 3 9\n",
+	);
+});
+
+test("generic and alias specs inside a grouped type declaration", async () => {
+	await run(
+		`type (
+	G[T any] struct{ v T }
+	H[T *int | ~string] struct{ v T }
+	Box[T any] struct{ v T }
+	A[T any] = Box[T]
+	N [2]int
+)`,
+		`x := 1
+	fmt.Println(G[int]{3}.v, *H[*int]{&x}.v, A[string]{"a"}.v, len(N{}))`,
+		"3 1 a 2\n",
+	);
+});
+
+test("errors inside type arguments are reported where they occur", () => {
+	assertErrorContains(
+		compile(
+			"package main\ntype Box[T any] struct{ v T }\ntype T Box[interface{ M() + }]\nfunc main() {}",
+		).errors,
+		"Expected type, got '+'",
+	);
+	assertErrorContains(
+		compile(
+			"package main\ntype Box[T any] struct{ v T }\nfunc f(x Box[1]) {}\nfunc main() {}",
+		).errors,
+		"expected type argument",
 	);
 });
 

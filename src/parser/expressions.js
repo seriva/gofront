@@ -200,17 +200,12 @@ export const expressionParserMethods = {
 		return at({ kind: "SliceExpr", expr, low, high, max }, start);
 	},
 
-	// The rest of a bracket list after its first element, through the `]`.
-	// Returns the elements; `elems.trailing` is true after a trailing `,`.
+	// The rest of a bracket list after its first element, through the `]`
+	// (a trailing `,` allowed).  Returns the elements.
 	_parseBracketRest(first) {
 		const elems = [first];
-		while (this.match(T.COMMA)) {
-			if (this.check(T.RBRACKET)) {
-				elems.trailing = true;
-				break;
-			}
+		while (this.match(T.COMMA) && !this.check(T.RBRACKET))
 			elems.push(this.parseTypeOrExpr());
-		}
 		this.expect(T.RBRACKET);
 		return elems;
 	},
@@ -258,7 +253,9 @@ export const expressionParserMethods = {
 	},
 
 	_classifyBracketList(expr, start, elems, noCompLit) {
-		const single = elems.length === 1 && !elems.trailing && !elems[0].isType;
+		// `a[i,]` is still one index (Go's parser too): only several elements
+		// or a type literal make an instantiation.
+		const single = elems.length === 1 && !elems[0].isType;
 		const types = this._bracketListTypes(elems);
 		if (single) {
 			const nameLike =

@@ -1320,9 +1320,12 @@ export const expressionCheckMethods = {
 				return null;
 		}
 		if (expr.kind === "IndexExpr") {
-			if (expr.index?.kind !== "Ident") return null;
+			// `Box[*int]`, `Box[Box[int]]`, `Box[strings.Builder]`: one type
+			// argument the parser left as an expression.
+			const typeArg = exprToTypeNode(expr.index);
+			if (!typeArg) return null;
 			expr.kind = "InstantiationExpr";
-			expr.typeArgs = [{ kind: "TypeName", name: expr.index.name }];
+			expr.typeArgs = [typeArg];
 			delete expr.index;
 		}
 		const resolved = this.resolveTypeNode(expr, scope);
@@ -1560,14 +1563,16 @@ export const expressionCheckMethods = {
 			const inst = this._genericFuncValueAsInstantiation(expr);
 			if (inst) return this._checkInstantiationExpr(inst, scope);
 		}
-		// `f[int]` on a function that is not generic.
-		if (bt?.kind === "func" && exprToTypeNode(expr.index)) {
+		// `f[int]` on a function that is not generic names a type argument;
+		// `f[x]` stays an index (of something that has none), with `x` checked.
+		if (bt?.kind === "func") expr.index._typeRefOk = true;
+		const indexType = this.checkExpr(expr.index, scope);
+		if (bt?.kind === "func" && expr.index._isTypeRef) {
 			return this.err(
 				`cannot instantiate ${this._calleeName(expr.expr)}: not a generic function`,
 				expr,
 			);
 		}
-		const indexType = this.checkExpr(expr.index, scope);
 		if (bt?._tainted) return TAINTED_ANY;
 		if (bt?._declared) return this._declaredAnyOperand("index", expr.expr, bt);
 		if (isAny(bt)) return ANY;
@@ -2332,13 +2337,27 @@ export const expressionCheckMethods = {
 				`cannot instantiate ${this._calleeName(expr.expr)}: not a generic function`,
 				expr,
 			);
-		// `a[x, y]` on a value: a list is never an index.
 		if (baseType && !baseType._tainted && !expr.expr._isTypeRef)
+			return this._typeArgsOnValue(expr, scope);
+		return baseType;
+	},
+
+	// `a[[]int]` or `a[x, y]` on a value: a type is no index, and a list is
+	// never one.
+	_typeArgsOnValue(expr, scope) {
+		if (expr.typeArgs.length > 1)
 			return this.err(
 				`invalid operation: cannot index ${exprText(expr.expr)} with a list of ${expr.typeArgs.length} elements`,
 				expr,
 			);
-		return baseType;
+		const arg = expr.typeArgs[0];
+		const errorsBefore = this.errors.length;
+		const t = this.resolveTypeNode(arg, scope);
+		if (this.errors.length > errorsBefore) return TAINTED_ANY;
+		return this.err(
+			`${typeStr(t)} (type) is not an expression`,
+			arg._line === undefined ? expr : arg,
+		);
 	},
 
 	// `slices.Sort[[]int]` as a value: the type parameters the explicit
