@@ -12,8 +12,9 @@ import {
 	compositeLitIndices,
 	compositeLitMaxIndex,
 } from "../../typechecker/types.js";
-import { MAX_ALLOC_LEN } from "../shared/alloc-limit.js";
+import { ARRAY_ALLOC_PANIC, MAX_ALLOC_LEN } from "../shared/alloc-limit.js";
 import { derefOf } from "../shared/deref-operand.js";
+import { elidedAddressOf } from "../shared/elided-address.js";
 import { goTypeName } from "../shared/fmt-types.js";
 import { namedBase } from "../shared/named-underlying.js";
 import { emitWasmNative } from "./natives.js";
@@ -572,6 +573,11 @@ export class ExprsEmitter {
 	}
 
 	emitCompositeLit(lit) {
+		const addr = elidedAddressOf(lit, this.mod.checker);
+		if (addr) {
+			this._emitAddressOf(addr.operand);
+			return;
+		}
 		const litType = lit._type ?? lit.typeExpr?._type ?? lit.typeExpr;
 		if (
 			litType?.kind === "simd" ||
@@ -640,6 +646,11 @@ export class ExprsEmitter {
 			const elems = lit.elems ?? [];
 			const count = compositeLitMaxIndex(elems) + 1;
 			const targetSize = this._getArraySize(litType, count);
+			// No WasmGC array holds that many; `i32.const` would wrap it.
+			if (targetSize >= MAX_ALLOC_LEN) {
+				this.emitPanic(ARRAY_ALLOC_PANIC);
+				return;
+			}
 			this._emitArrayLitElems(elems, elemType, arrInfo, targetSize);
 			return;
 		}

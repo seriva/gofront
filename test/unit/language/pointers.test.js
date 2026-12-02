@@ -1051,6 +1051,66 @@ func main() {
 	);
 });
 
+section("Elided &T in composite literals");
+
+test("an elided &T builds a pointer to a slice, array or map on every target", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S []int
+type IP *[]int
+type P struct{ X int }
+
+func main() {
+	xs := []*[]int{{100: 7}, {1, 2}}
+	fmt.Println(len(*xs[0]), (*xs[0])[100], (*xs[0])[0], len(*xs[1]))
+	*xs[1] = append(*xs[1], 3)
+	fmt.Println(len(*xs[1]), (*xs[1])[2])
+	ys := []*[101]int{{100: 8}}
+	fmt.Println(len(*ys[0]), ys[0][100], ys[0][0])
+	zs := []*[3]int{{1: 5}}
+	zs[0][2] = 9
+	fmt.Println(*zs[0])
+	m := map[string]*[]int{"a": {4: 1}}
+	fmt.Println(len(*m["a"]), (*m["a"])[4])
+	nested := [][]*[]int{{{2: 9}}}
+	fmt.Println(len(*nested[0][0]), (*nested[0][0])[2])
+	arr := [2]*[]int{{4: 1}}
+	fmt.Println(len(*arr[0]), arr[1] == nil)
+	named := []*S{{3: 4}}
+	fmt.Println(len(*named[0]), (*named[0])[3])
+	np := []IP{{2: 6}}
+	fmt.Println(len(*np[0]), (*np[0])[2])
+	mp := []*map[string]int{{"k": 1}}
+	(*mp[0])["j"] = 2
+	fmt.Println(len(*mp[0]), (*mp[0])["k"])
+	grid := []*[2][2]int{{{1, 2}, {1: 3}}}
+	fmt.Println(grid[0][1][1], grid[0][0][1])
+	ps := []*P{{X: 2}, {3}}
+	fmt.Println(ps[0].X, ps[1].X)
+	big := []*[]int{{1 << 20: 1}}
+	fmt.Println(len(*big[0]), (*big[0])[1<<20])
+}
+`,
+		`101 7 0 2
+3 3
+101 8 0
+[0 5 9]
+5 1
+3 9
+5 true
+4 4
+3 6
+2 1
+3 2
+2 3
+1048577 1
+`,
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

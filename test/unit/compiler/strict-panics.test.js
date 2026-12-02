@@ -819,6 +819,72 @@ ok
 	);
 });
 
+test("an elided &T slice literal past the allocatable length panics on every target", async () => {
+	await assertAllTargetsOutput(
+		`${SLICE_PRELUDE}
+type IP *[]int
+func main() {
+	if false {
+		_ = []*[]int{{1<<40: 1}}
+	}
+	try("elem", func() { _ = []*[]int{{1<<40: 1}} })
+	try("map", func() { _ = map[string]*[]int{"a": {1<<40: 1}} })
+	try("array", func() { _ = [2]*[]int{{4: 1}, {1<<40: 1}} })
+	try("nested", func() { _ = [][]*[]int{{{1<<40: 1}}} })
+	try("named", func() { _ = []IP{{1<<40: 1}} })
+	try("addr", func() { _ = &[]int{1<<40: 1} })
+	xs := []*[]int{{1<<20: 1}}
+	fmt.Println(len(*xs[0]), (*xs[0])[1<<20])
+}
+`,
+		`elem runtime error: makeslice: len out of range
+map runtime error: makeslice: len out of range
+array runtime error: makeslice: len out of range
+nested runtime error: makeslice: len out of range
+named runtime error: makeslice: len out of range
+addr runtime error: makeslice: len out of range
+1048577 1
+`,
+	);
+});
+
+// Go rejects or cannot allocate these arrays; GoFront compiles them and
+// panics when one is built.
+test("an array literal past the allocatable length panics on every target", async () => {
+	await assertAllTargetsOutput(
+		`${SLICE_PRELUDE}
+type A [1 << 40]int
+func main() {
+	if false {
+		_ = [...]int{1<<40: 1}
+		_ = [1 << 40]int{}
+		_ = A{}
+	}
+	try("ell", func() { a := [...]int{1<<32 + 2: 7}; fmt.Println(len(a), a[2]) })
+	try("ell31", func() { a := [...]int{1<<31 - 1: 7}; fmt.Println(len(a)) })
+	try("n31", func() { a := [1 << 31]int{1: 2}; fmt.Println(len(a)) })
+	try("empty", func() { a := [1 << 40]int{}; fmt.Println(len(a)) })
+	try("named", func() { a := A{3: 1}; fmt.Println(len(a)) })
+	try("str", func() { a := [1 << 40]string{}; fmt.Println(len(a)) })
+	try("elided", func() { a := [][1 << 40]int{{}}; fmt.Println(len(a)) })
+	try("ptr", func() { a := []*[1 << 40]int{{}}; fmt.Println(len(a)) })
+	a := [1 << 20]int{5: 1}
+	fmt.Println(len(a), a[5])
+}
+`,
+		`ell runtime: out of memory
+ell31 runtime: out of memory
+n31 runtime: out of memory
+empty runtime: out of memory
+named runtime: out of memory
+str runtime: out of memory
+elided runtime: out of memory
+ptr runtime: out of memory
+1048576 1
+`,
+	);
+});
+
 test("an int product or sum that overflows 32 bits is checked at its full value on wasm", async () => {
 	await assertWasmProgramOutput(
 		`${SLICE_PRELUDE}
