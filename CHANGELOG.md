@@ -8,7 +8,8 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ## [Unreleased]
 
 ### Fixed
-- **Exact Go types in an `any` on JavaScript**: type assertions and type switches on a value held in an `any` now tell `complex64` from `complex128`, a defined pointer type from a plain pointer, and generic types with different type arguments (including anonymous struct and interface arguments) apart, as Go does. `==` on such values now also tells `complex64` from `complex128` and a defined pointer type from a plain pointer.
+- **Exact Go types in an `any` on JavaScript**: type assertions and type switches on a value held in an `any` now tell `complex64` from `complex128`, a defined pointer type from a plain pointer, and generic types with different type arguments (including anonymous struct and interface arguments) apart, as Go does. `==` on such values now also tells those types apart, treats NaN anywhere inside a complex number, struct or array as unequal to itself (in an `any`, through a type parameter or neither), and panics with Go's message when two interface values of one uncomparable type (a slice, map or func, or an array or struct holding one at any depth) are compared or such a value is used as a key of an interface-keyed map; a function a `.d.ts` file declares still compares by identity.
+- **Anonymous structs that embed a type**: an anonymous struct embedding another package's type no longer produces JavaScript that fails to load when it is copied, printed from an `any` or bound in a type switch. Copies of anonymous structs with embedded fields made in a type switch or for a function parameter now compare equal to the original with `==` on JavaScript.
 
 ## [2.0.0] - 2026-11-30
 

@@ -2,7 +2,12 @@
 // %*d, 64-bit integers and the MISSING/EXTRA forms (both backends)
 
 import { fileURLToPath } from "node:url";
-import { HELPER_STRUCT_KEY } from "../../../src/backend/js/runtime.js";
+import {
+	HELPER_IK,
+	HELPER_STRUCT_KEY,
+	HELPER_UHN,
+	HELPER_UHX,
+} from "../../../src/backend/js/runtime.js";
 import {
 	assertAllTargetsOutput,
 	assertEqual,
@@ -1294,7 +1299,10 @@ return out`;
 
 test("BigInt and struct keys encoding and comparison helpers", () => {
 	const code = `
+${HELPER_UHN};
+${HELPER_UHX};
 ${HELPER_STRUCT_KEY};
+${HELPER_IK};
 const s1 = { A: 1n, toString() { return __sk(this); } };
 const s2 = { A: 2n, toString() { return __sk(this); } };
 const m = { [s1]: 10, [s2]: 20 };

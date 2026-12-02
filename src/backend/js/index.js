@@ -71,6 +71,7 @@ import {
 	HELPER_IFACE_BOX_HOST,
 	HELPER_IFEQ,
 	HELPER_IFNZ,
+	HELPER_IK,
 	HELPER_INJECT_STYLES,
 	HELPER_ISPTR,
 	HELPER_JSONRT,
@@ -98,6 +99,8 @@ import {
 	HELPER_TO64,
 	HELPER_U8DEC,
 	HELPER_U8ENC,
+	HELPER_UHN,
+	HELPER_UHX,
 	HELPER_VA,
 	HELPER_VCLONE,
 } from "./runtime.js";
@@ -108,6 +111,16 @@ import { templGenMethods } from "./templ.js";
 import { typeInfoGenMethods } from "./type-info.js";
 
 export { buildSourceMap, buildWasmSourceMap };
+
+// The helpers `==` and interface map keys need: they share one
+// comparability check (`uhx`).
+const EQ_HELPER_DEPS = {
+	ifeq: ["equal"],
+	geq: ["equal", "ifeq", "vclone"],
+	equal: ["uhx"],
+	ik: ["structKey", "uhx"],
+	uhx: ["uhn"],
+};
 
 // Runtime helpers by registry name, in output order.  Mark one as needed with
 // `this.useHelper(name)`; `_prependHelpers` emits every marked entry.
@@ -152,7 +165,10 @@ const HELPER_MAP = [
 	["bounds", HELPER_BOUNDS],
 	["nilMap", HELPER_NIL_MAP],
 	["nm", HELPER_NM],
+	["uhn", HELPER_UHN],
+	["uhx", HELPER_UHX],
 	["structKey", HELPER_STRUCT_KEY],
+	["ik", HELPER_IK],
 	["generics", HELPER_GENERICS],
 	["error", HELPER_ERROR],
 	["jsonrt", HELPER_JSONRT],
@@ -292,6 +308,9 @@ export class CodeGen {
 		this.indent = 0;
 		this.structNames = new Set();
 		this.structFields = new Map();
+		// Type keys seen, with the Go names of those Go cannot compare (null:
+		// none to register), and `.<name>` Go names (`_noteUncomparableKey`).
+		this._uhKeys = new Map();
 		this.namedWrapperNames = new Set();
 		this._classBindings = new Set(); // package-level type names whose class a local could hide
 		this.collectedCss = [];
@@ -448,7 +467,9 @@ export class CodeGen {
 		const initNames = this._emitFuncDecls(program);
 		this._emitHoistedLocals(hoistedAt);
 		this._callInitAndMain(initNames, program, isTest);
-		const prependedLines = this._prependHelpers(isTest);
+		const uhKeys = this._uhKeyLines();
+		this.out.unshift(...uhKeys);
+		const prependedLines = this._prependHelpers(isTest) + uhKeys.length;
 		return this._finalizeOutput(prependedLines);
 	}
 
@@ -738,8 +759,7 @@ export class CodeGen {
 	/** Marks a runtime helper (key of HELPER_MAP) as needed by the output. */
 	useHelper(name) {
 		this._helpers.add(name);
-		if (name === "ifeq" || name === "geq") this._helpers.add("equal");
-		if (name === "geq") this._helpers.add("ifeq");
+		for (const dep of EQ_HELPER_DEPS[name] ?? []) this.useHelper(dep);
 		if (name === "json") {
 			this._helpers.add("error");
 		}
@@ -846,23 +866,53 @@ export class CodeGen {
 		this._genUnhashableMark(decl.name);
 	}
 
-	// Marks a defined type Go cannot hash so `__ik` can name it in the panic
-	// of an interface-keyed map insert: a struct class carries `__uh`, a
-	// defined slice or map type registers its interface tag.
+	// Marks a defined type Go cannot compare or hash, so `==` and map keys on
+	// an interface holding it panic naming it (see HELPER_UHX): a struct
+	// class or the box class of a type with methods carries `__uh`, its Go
+	// name (a generic one whose type arguments decide: the name and their
+	// indexes); a tagged defined slice, map, func or array type registers its
+	// tag in `__uht` (a generic one its base name).
 	_genUnhashableMark(name) {
 		const t = this.checker?.types.get(name);
-		if (t?.kind !== "named" || t.typeParams?.length || t.typeArgs?.length)
-			return;
-		if (!this._isUnhashableType(t)) return;
-		const goName = JSON.stringify(goTypeName(t));
-		if (this.structNames.has(name)) {
-			this.line(
-				`Object.defineProperty(${jsClassName(name)}, "__uh", { value: ${goName} });`,
-			);
-		} else if (this._isNamedComposite(t)) {
-			this.useHelper("structKey");
-			this.line(`__uht.set(${JSON.stringify(name)}, ${goName});`);
+		const mark = this._uncomparableMark(t);
+		if (mark === null) return;
+		const cls = this.structNames.has(name)
+			? jsClassName(name)
+			: this._namedBoxInfo(t)?.cls;
+		if (cls) {
+			this.line(`Object.defineProperty(${cls}, "__uh", { value: ${mark} });`);
+		} else if (!mark.startsWith("[")) {
+			this.useHelper("uhn");
+			this.line(`__uht.set(${JSON.stringify(name)}, ${mark});`);
 		}
+	}
+
+	// The `__uh` mark (JS source) of declared type `t` when Go cannot always
+	// compare it: its Go name, or for a generic type whose type arguments
+	// decide, the name and their indexes; null otherwise.
+	_uncomparableMark(t) {
+		if (
+			t?.kind !== "named" ||
+			t._generic?.isAlias ||
+			(t.typeArgs?.length && !t.typeParams?.length)
+		)
+			return null;
+		const deps = this._cmpDeps(this._underlyingOf(t));
+		const goName = JSON.stringify(goTypeName(t));
+		if (deps === true) return goName;
+		const tps = t.typeParams ?? t._generic?.typeParams ?? [];
+		const idx = tps.flatMap((p, i) => (deps.has(p?.name ?? p) ? [i] : []));
+		return idx.length ? `[${[goName, ...idx].join(", ")}]` : null;
+	}
+
+	// The line registering the keys `_noteUncomparableKey` recorded, if any.
+	_uhKeyLines() {
+		const sets = [...this._uhKeys]
+			.filter(([, n]) => n !== null)
+			.map(([k, n]) => `.set(${JSON.stringify(k)}, ${JSON.stringify(n)})`);
+		if (sets.length === 0) return [];
+		this.useHelper("uhn");
+		return [`__uht${sets.join("")};`];
 	}
 
 	_genTypeDeclBody(decl, methodDecls) {
@@ -912,6 +962,7 @@ export class CodeGen {
 				this.line(`constructor(${field}) { this.${field} = ${field}; }`);
 			}
 			this.line(`__gfUnbox() { return this.${field}; }`);
+			this._genBoxClone(name, field, tpNames);
 			for (const m of methodDecls) {
 				this.blank();
 				this.genMethod(m, { staticNamed: true });
@@ -958,7 +1009,10 @@ export class CodeGen {
 		if (unwrap) this.line("static { this.prototype.Unwrap.__multi = true; }");
 	}
 
+	// A defined pointer type's box holds its pointer in `_p`, as the box of
+	// `*T` does: `==` on interfaces compares such a box by address.
 	_namedBoxField(underlying) {
+		if (underlying?.kind === "pointer") return "_p";
 		if (underlying?.kind === "func") return "_fn";
 		if (underlying?.kind === "map") return "_map";
 		return "_items";
@@ -1103,6 +1157,27 @@ export class CodeGen {
 		}
 		this.useHelper("structKey");
 		this.line("toString() { return __sk(this); }");
+	}
+
+	// The box of an array type whose elements are struct or array values
+	// copies them, so a value compared with itself compares with a copy (see
+	// `__ifsc`): a NaN in it is unequal to itself, pointers in it stay shared.
+	_genBoxClone(name, field, tpNames) {
+		const u = this._underlyingOf(this.checker?.types.get(name));
+		if (u?.kind !== "array") return;
+		const prevZeros = this._typeParamZeros;
+		this._typeParamZeros = tpNames
+			? new Map(tpNames.map((n, i) => [n, `this[__tz]?.[${i}]`]))
+			: null;
+		let copy;
+		try {
+			copy = this._cloneJs(u, `this.${field}`);
+		} finally {
+			this._typeParamZeros = prevZeros;
+		}
+		if (copy === `this.${field}?.slice()`) return;
+		const tz = tpNames ? ", this[__tz]" : "";
+		this.line(`__clone() { return new ${jsClassName(name)}(${copy}${tz}); }`);
 	}
 
 	_genStructClone(name, structTypeAst, fields) {

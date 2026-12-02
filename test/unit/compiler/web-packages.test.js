@@ -1897,6 +1897,20 @@ test("fmt of a frozen or cross-origin .d.ts object neither mutates nor throws", 
 	assertEqual(Object.getOwnPropertyNames(frozen).join(), "toString");
 });
 
+test("== on structs and arrays holding a cross-origin .d.ts object compares it by identity", () => {
+	const out = runHost(
+		`${FMT_HEAD}
+	type SAny struct{ X any }
+	c, o := crossWin, plainObj
+	fmt.Println(SAny{c} == SAny{c}, Box{P: c} == Box{P: c}, [1]any{c} == [1]any{c}, any([1]any{c}) == any([1]any{c}))
+	fmt.Println(SAny{o} == SAny{c}, SAny{c} == SAny{o}, Box{P: o} != Box{P: c})
+}
+`,
+		{ crossWin: crossOrigin() },
+	);
+	assertEqual(out, "true true true true\nfalse false true");
+});
+
 test("boxing a .d.ts object leaves it unmodified", () => {
 	const obj = hostObj("Plain");
 	const out = runHost(

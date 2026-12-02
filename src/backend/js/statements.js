@@ -2737,7 +2737,7 @@ export const statementGenMethods = {
 			tag: "true",
 			caseExpr: (e) => {
 				if (!this._isIfaceType(e._type))
-					return `__equal(${tmp}, ${this.genExpr(e)})`;
+					return this._genValueEqual(stmt.tag._type, tmp, this.genExpr(e));
 				// An interface case compares by dynamic type, not structure.
 				this.useHelper("ifeq");
 				const boxed = namedTag
