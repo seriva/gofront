@@ -75,11 +75,18 @@ const BLOCK_END = new Set([T.RBRACE, TT.TEMPL_END]);
 
 const isSpaceGap = (tok) => tok.type === GAP && tok.value === " ";
 
+// A character of an HTML tag name, as `_readHtmlName` reads it.
+const HTML_NAME_CHAR = /[\w-]/;
+
 // An HTML tag or comment at the start of a string: `<!--`, `</name`, or
-// `<name` followed by `>`, `/>` or an attribute name. Go never holds one; a
-// comparison such as `i<n;`, `n<a {` or `n<a/2` is not one.
-const HTML_TAG_START =
-	/^<(?:!--|\/[A-Za-z]|[A-Za-z][\w-]*(?:\/?>|\s+[A-Za-z_:@]))/;
+// `<name` followed by `>`, `/>` or an attribute name, with whitespace allowed
+// before them as `_lexHtmlOpenTag` allows it (`<br />`, `<span >`). Go never
+// holds one; a comparison such as `i<n;`, `n<a {` or `n<a/2` is not one, nor
+// is a shift or `>=` after one (`n<a >> 1`, `n<a >= b`).
+const HTML_TAG_START = new RegExp(
+	`^<(?:!--|/[A-Za-z]|[A-Za-z]${HTML_NAME_CHAR.source}*` +
+		"(?:\\/?>|\\s+\\/>|\\s+>(?![>=])|\\s+[A-Za-z_:@]))",
+);
 
 const isWs = (c) => c === " " || c === "\t" || c === "\r" || c === "\n";
 
@@ -883,7 +890,7 @@ export class TemplLexer {
 
 	_readHtmlName() {
 		const start = this.pos;
-		while (!this.eof() && /[a-zA-Z0-9_-]/.test(this.peek())) this.advance();
+		while (!this.eof() && HTML_NAME_CHAR.test(this.peek())) this.advance();
 		return this.src.slice(start, this.pos);
 	}
 

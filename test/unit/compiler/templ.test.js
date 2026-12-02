@@ -2321,6 +2321,93 @@ for (const [name, body, want] of [
 	});
 }
 
+// A tag with whitespace before its `>` or `/>` is still a tag, so a keyword
+// before it stays text, as it does before `<br/>` or `<span>`.
+for (const [name, body, want] of [
+	[
+		"if before <br />",
+		'\t<p>what if <br /> { "x" }</p>',
+		"<p>what if <br> x</p>",
+	],
+	[
+		"if before <span >",
+		'\t<p>what if <span >{ "x" }</span></p>',
+		"<p>what if <span>x</span></p>",
+	],
+	[
+		"for before <i >",
+		'\t<p>wait for <i >{ "x" }</i></p>',
+		"<p>wait for <i>x</i></p>",
+	],
+	[
+		"switch before <br\t/>",
+		'\t<p>flip the switch <br\t/> { "x" }</p>',
+		"<p>flip the switch <br> x</p>",
+	],
+]) {
+	test(`templ text: ${name} stays text`, () => {
+		const document = renderTempl(body);
+		assertEqual(document.querySelector("#app").innerHTML, want);
+	});
+}
+
+for (const [name, body] of [
+	["mid-line", "\tswitch n { case 1: one case <br />: foo }"],
+	["own line", "\tswitch n {\n\tcase 1:\n\t\tone\n\t\tcase <br />: foo\n\t}"],
+	[
+		"own line, <hr >",
+		"\tswitch n {\n\tcase 1:\n\t\tone\n\t\tcase <hr >: foo\n\t}",
+	],
+]) {
+	test(`templ switch: 'case <br />:' ${name} is text like 'case <br/>:'`, () => {
+		const spaced = renderTempl(body, "", "View(1)");
+		const tight = renderTempl(
+			body.replace(/<(\w+) \/?>/, "<$1/>"),
+			"",
+			"View(1)",
+		);
+		assertEqual(appText(spaced), "one case : foo");
+		assertEqual(
+			spaced.querySelector("#app").innerHTML.replace(/\s+/g, " "),
+			tight.querySelector("#app").innerHTML.replace(/\s+/g, " "),
+		);
+	});
+}
+
+// A Go shift or `>=` after `n<a ` is not a tag with a spaced `>`.
+for (const [name, body, want] of [
+	["if n<a >> 1", "\t<p>x if n<a >> 1 { <b>y</b> } z</p>", "<p>x<b>y</b>z</p>"],
+	[
+		"case n<a >> 1",
+		"\tswitch {\n\tcase n<a >> 1:\n\t\t<b>y</b>\n\t}",
+		"<b>y</b>",
+	],
+]) {
+	test(`templ block: '${name}' is Go`, () => {
+		const document = renderTempl(body, "var a = 4", "View(1)");
+		assertEqual(
+			document.querySelector("#app").innerHTML.replace(/\s+/g, ""),
+			want,
+		);
+	});
+}
+
+test("templ block: a spaced shift in a Go header is type-checked as Go", () => {
+	assertThrows(
+		() => renderTempl("\t<p>x if n<b >> 1 { <i>y</i> } z</p>", "", "View(1)"),
+		"Undefined: 'b'",
+	);
+	assertThrows(
+		() =>
+			renderTempl(
+				"\tswitch {\n\tcase n<b >= 1:\n\t\t<i>y</i>\n\t}",
+				"",
+				"View(1)",
+			),
+		"Undefined: 'b'",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
