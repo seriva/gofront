@@ -211,10 +211,10 @@ Root: the JS emitter decides "package qualifier" by `this.bundledPackages.has(ba
   - Files: `src/backend/js/statements.js`, `src/backend/wasm/emit-stmts.js` (`emitRangeForStmt`, `:2385`)
   - Test: `test/unit/language/loops.test.js` — f148 (incl. nil-pointer lines), all targets
   - Done when: `[100 20 10]` for both pointer forms everywhere; `range b` stays `[30 20 10]`
-- [ ] Task 5.3: `m[k]++`/`--` apply strict wrapping in `both` (F109, `int8 --`)
-  - Files: `src/backend/js/statements.js`
-  - Test: `test/unit/language/int64.test.js` — f109 on both
-  - Done when: `0` and `127`; controls unchanged
+- [ ] Task 5.3: `m[k]++`/`--` apply strict wrapping in `both` (F109, `int8 --`); plain stores through nil pointer targets (`p[0] = fi()`, `both`-target `ps.A = fi()` / `ps.Arr = fa()`) evaluate RHS before nil-dereference panic; copying an anonymous struct embedding a qualified generic struct (`struct{ pkga.G[int]; F float64 }`) clones the embedded value (folded 2026-12-02)
+  - Files: `src/backend/js/statements.js`, `src/backend/js/expressions.js` (`getTypeName` / `_anonCloneFields`)
+  - Test: `test/unit/language/int64.test.js` — f109 on both; `test/unit/language/value-semantics.test.js` — nil pointer store order (`fi` runs before panic) and `paramG(a)` prints `99 1 1` on js/both
+  - Done when: all match Go; controls unchanged
 
 ### Phase 6: Elided pointer literals (root `elided-ptr-nonstruct-lit`)
 - [ ] Task 6.1: Shared rule + JS: an elided `{…}` with `_type` `*T` goes through the explicit `&T{…}` path for every `T` (F67, siblings)

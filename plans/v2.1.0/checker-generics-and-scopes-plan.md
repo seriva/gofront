@@ -177,10 +177,10 @@ Re-probed on `main` `5dd68224` (no `src/` change since `51365840`) via `.probes/
   - Files: `src/lower/local-types.js`
   - Test: same file: F93 exact (with `func a`), the `if P := 5; … { var x P }` form, and `x := 1; { type x int; var y x }` still compiles
   - Done when: F93 forms report `P (local variable) is not a type`
-- [ ] Task 1.3: Package-level array lengths fold with package names bound (F101)
-  - Files: `src/typechecker/resolve.js`, `src/typechecker/constants.js`
-  - Test: `test/unit/types/array-length.test.js`: F101
-  - Done when: rejected with `must be constant`
+- [ ] Task 1.3: Package-level array lengths fold with package names bound (F101); reject `var v = ...` in a type-switch clause redeclaring the switch variable (folded 2026-12-02)
+  - Files: `src/typechecker/resolve.js`, `src/typechecker/constants.js`, `src/typechecker/statements.js`
+  - Test: `test/unit/types/array-length.test.js`: F101 (`must be constant`); `test/unit/types/shadowing.test.js`: `switch v := a.(type) { case int: var v = v * 2 }` (`v redeclared in this block`)
+  - Done when: both rejected with Go's text
 
 ### Phase 2: Package and file scope (root `package-file-scope`)
 - [ ] Task 2.1: Reject a package-level declaration whose name is an import name of any file in the package (F58, F62, R-pfs1–R-pfs3)
@@ -193,9 +193,9 @@ Re-probed on `main` `5dd68224` (no `src/` change since `51365840`) via `.probes/
   - Done when: both match Go on all targets
 
 ### Phase 3: Promoted methods for every struct type (root `method-sets-identity`)
-- [ ] Task 3.1: Checker promotes methods for every struct type (local named, anonymous, nested local), shared by selectors and `implements` (F13, R-ms3; checker half of F119, R-ms1, R-ms2, R-ms4)
+- [ ] Task 3.1: Checker promotes methods for every struct type (local named, anonymous, nested local, including embedded interfaces on anonymous structs), shared by selectors and `implements` (F13, R-ms3; checker half of F119, R-ms1, R-ms2, R-ms4; plus folded 2026-12-02 `struct{ I; X int }{L{N: 2}, 1}.M()`)
   - Files: `src/typechecker/index.js` (`_promoteEmbeddedMethods` / `_promoteEmbeddedInto`), `src/typechecker/resolve.js` (struct resolution)
-  - Test: `test/unit/types/embedding.test.js`: F13 (`12`), R-ms3 (`9`) on all targets; ambiguous same-depth promotion on a local struct still rejected
+  - Test: `test/unit/types/embedding.test.js`: F13 (`12`), R-ms3 (`9`), and `struct{ I; X int }{L{N: 2}, 1}.M()` (`2`) on all targets; ambiguous same-depth promotion on a local struct still rejected
   - Done when: F13/R-ms3 run on js/both/wasm; anonymous-struct programs pass the checker (their backend tests land in 3.2/3.3)
 - [ ] Task 3.2: JS: promoted methods of anonymous structs: selector and method value through the embed path, and interface boxing with the promoted methods (F119, R-ms1, R-ms2, R-ms4)
   - Files: `src/backend/js/expressions.js` (`_promotedPath`/`_embedPath`), `src/lower/embedding.js` (`computeEmbeddedStubs` by struct type), `src/backend/js/index.js`
@@ -211,10 +211,10 @@ Re-probed on `main` `5dd68224` (no `src/` change since `51365840`) via `.probes/
   - Files: `src/typechecker/resolve.js`
   - Test: `test/unit/types/generics.test.js`: F138, F141, R-con3, R-con4 (`does not satisfy`), F82, R-con5 (`cannot use a type parameter as constraint`); S-con1/S-con2 controls still rejected
   - Done when: Go's substrings on every target
-- [ ] Task 4.2: Type-parameter arguments checked by type-set inclusion; a type-parameter comparison operand must be assignable to the interface operand (F142, F18, R-con1, R-con2)
-  - Files: `src/typechecker/expressions.js` (`_checkTypeArgConstraints`), `src/typechecker/assignability.js` (`_matchTypeParamOperands`)
-  - Test: same file: F142, F18, R-con1 (`invalid case b in switch on a`), R-con2 (no wasm ICE); controls `b any` (`true`), `b int` rejected, `f142c_ctrl_ok` (`3`)
-  - Done when: rejected with Go's text on every target
+- [ ] Task 4.2: Type-parameter arguments checked by type-set inclusion; a type-parameter comparison operand must be assignable to the interface operand; embedding `G[T]` inside `GG[T]` does not break `G[T]` comparability for `T comparable`; reject invalid generic key inference from `*S` into `map[any]int` (F142, F18, R-con1, R-con2; plus folded 2026-12-02 PR #358/#359 follow-ups)
+  - Files: `src/typechecker/expressions.js` (`_checkTypeArgConstraints`, type inference), `src/typechecker/assignability.js` (`_matchTypeParamOperands`, comparability)
+  - Test: same file: F142, F18, R-con1 (`invalid case b in switch on a`), R-con2 (no wasm ICE), `type G[T any] struct{ V T }; type GG[T any] struct{ In G[T] }` (`a != a` compiles and prints `false`), `put(m, &S{})` rejected; controls `b any` (`true`), `b int` rejected, `f142c_ctrl_ok` (`3`)
+  - Done when: all match Go on every target
 - [ ] Task 4.3: One helper binds receiver type parameters by their spelled names, positionally, with the declared constraints, at both sites (F75, F139, R-con6, R-con7, R-con8)
   - Files: `src/typechecker/index.js` (`_buildCollectFuncScope`, `_injectGenericReceiverTypeParams`), `src/typechecker/resolve.js`
   - Test: same file: F75 (`3`), R-con6 (`3`), F139 and R-con8 (`foo`) on all targets; R-con7 rejected with `B does not satisfy comparable`
@@ -229,15 +229,8 @@ Re-probed on `main` `5dd68224` (no `src/` change since `51365840`) via `.probes/
   - Files: `src/typechecker/expressions.js` (`_checkConversionValidity`)
   - Test: `test/unit/types/pointers.test.js`: F104 js `2`; both/wasm report `cannot convert a slice to an array pointer in a wasm package`
   - Done when: matches the non-generic behaviour on each target
-- [ ] Task 5.3: Allow function-local generic types in the checker (outer type params visible) with `fmt`/`%T` support; docs (R-gx2, R-gx3, R-gx4)
-  - Files: `src/typechecker/index.js` (`_rejectLocalGeneric`, `collectType` scope), `src/lower/fmt-formatters.js`, `docs/go-compatibility.md`
-  - Test: `test/unit/language/local-types.test.js`: struct (`{3}`, `%v`/`%+v`), slice (`2`), alias, `x.(Box[string])` + `%T` (`main.Box[string]`), capture of an outer type param (`{a 1}`), F113 on js/both (`false true false`); the former rejection test (`test/unit/types/generics.test.js:5859`) inverted
-  - Docs: `docs/go-compatibility.md` "Scope of local types" says local types may be generic and see the enclosing function's type parameters; "Names used as values" gains the rule that a value shadowing a type makes it "not a type" (Phase 1) and that a package-level name may not reuse an import name (Phase 2). The released 2.0.0 `CHANGELOG.md` entry stays as history; the `## [Unreleased]` entry (Release note) records the reversal
-  - Done when: js/both print Go's output
-- [ ] Task 5.4: `wasm` local generic types via function-scoped monomorphisation (F113)
-  - Files: `src/backend/wasm/monomorph.js`, `src/lower/local-types.js`
-  - Test: same file: all Task 5.3 programs plus F113 on `wasm`
-  - Done when: `false true false` and Task 5.3 outputs on wasm, valid module
+- ~~Task 5.3~~ *(Deferred 2026-12-02: function-local generic types — new Go 1.26 feature deferred to avoid cross-backend follow-up churn)*
+- ~~Task 5.4~~ *(Deferred 2026-12-02: `wasm` local generic types)*
 
 ### Phase 6: Interface elements and pointer identity (root `method-sets-identity`, independent of Phases 3–5)
 > Split from Phase 3 in review (file-count limit); separate mechanisms from promotion. Appended rather than inserted so the "Phase 5" references in other v2.1.0 plans stay valid.

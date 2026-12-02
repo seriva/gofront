@@ -138,33 +138,18 @@ Root: `resolveJsonFields` (`src/typechecker/resolve.js:2240-2278`) handles an em
 
 > Scheduled from review follow-ups (2026-12-01). Restructured in `/bs-plan review` 2026-12-01 before execution (no phase started).
 
-### Phase 1: One Go spelling for runtime type names (roots `go-type-spelling`, `nil-iface-assert`)
-- [ ] Task 1.1: Move `goTypeName` to `src/lower/go-type-name.js` (re-exported by `fmt-types.js`); spell grouped fields per name, struct tags, unnamed interface method sets; `pkgOf` hook
-  - Files: `src/lower/go-type-name.js` (new), `src/backend/shared/fmt-types.js`
-  - Test: `test/unit/builtins/fmt-verbs.test.js` — F26, S-sp1, S-sp2, F27 slice/map spelling (`[]interface { M() int }`) on all targets
-  - Done when: those rows match Go; `npm run check` layer rule passes
-- [ ] Task 1.2: `FmtGen.typeName` and `JsonCodecGen.refl` delegate to `goTypeName`
-  - Files: `src/lower/fmt-formatters.js`, `src/lower/json-codecs.js`
-  - Test: `test/unit/builtins/json.test.js` — S-sp3 (`struct { X int; Y int }`, `main.Box[struct { X int; Y int }]`) on all targets
-  - Done when: S-sp3 matches; no other speller of struct/interface text left in `src/lower/`
-- [ ] Task 1.3: Local types spelled from the recorded declared name; re-exported internal stdlib types spelled by public name (F76, F90 `json.Number`)
-  - Files: `src/lower/local-types.js`, `src/typechecker/index.js`, `src/lower/go-type-name.js`
-  - Test: `test/unit/compiler/pkg-collisions.test.js` — F76, S-sp4 (`main.Q__L1` direct and in `any`), `json.Number` direct and in `any`
-  - Done when: `main.Q__L1` in every case; `json.Number`
-- [ ] Task 1.4: Nil operand asserted to any interface target panics with `interface is nil` (F51, S-na1)
-  - Files: `src/backend/js/runtime.js`, `src/backend/js/expressions.js`, `src/backend/wasm/emit-exprs.js`
-  - Test: `test/unit/types/any-assertion.test.js` — F51, S-na1 and the four control rows on all targets
-  - Done when: Go's panic text for all six assertions
+### Phase 1: One Go spelling for runtime type names (roots `go-type-spelling`, `nil-iface-assert`) — *Deferred 2026-12-02 (cosmetic `%T`/nil-assertion wording)*
+- ~~Task 1.1–1.4~~ *(Deferred 2026-12-02)*
 
 ### Phase 2: Complete fmt and JSON candidate types (root `fmt-json-candidates`)
 - [ ] Task 2.1: Candidates include types every linked unit boxes into `any`/`error`, and local types of generic bodies per instantiation (F71, S-c1, F88, S-c2)
   - Files: `src/lower/fmt-formatters.js`, `src/lower/gen-types.js` (`collectProgramTypes`)
   - Test: `test/unit/builtins/fmt-verbs.test.js` — F71 (`{5} main.Q[int]`), S-c1; `test/unit/compiler/pkg-collisions.test.js` — F88, S-c2, F88 controls on all targets
   - Done when: all match Go
-- [ ] Task 2.2: `usable` accepts named func types; `spellableInterface` accepts spellable unnamed interfaces (F112, F27 candidate)
+- [ ] Task 2.2: `usable` accepts named func types; `spellableInterface` accepts spellable unnamed interfaces; fix `FmtGen.structKey` ignoring `f.tag`, `FmtGen.structArg` for embedded `byte`, and alias embedded in anonymous struct (F112, F27 candidate; plus folded 2026-12-02 PR #357/#358 `fmt` ICE follow-ups)
   - Files: `src/lower/fmt-formatters.js`
-  - Test: `test/unit/wasm/fmt-any.test.js` — F112 (`main.GF[int]|main.F`), F27 (`main.Box[interface { M() int }]`) and their controls on all targets
-  - Done when: no empty `%T` line
+  - Test: `test/unit/wasm/fmt-any.test.js` — F112 (`main.GF[int]|main.F`), F27 (`main.Box[interface { M() int }]`), distinct struct field tags (`json:"uint8"` vs `json:"byte"`), `fmt.Printf("%T\n", struct{ byte }{})` (`struct { uint8 }`), `type LA = L; fmt.Println(any(struct{ LA; X []int }{}))` (`{{0} []}`) on all targets
+  - Done when: no empty `%T` line and no generated-Go ICE
 - [ ] Task 2.3: `spellableStruct`/`spellableNamed` (fmt and JSON) accept stdlib structs with unexported stdlib field types, `$$` collision names and dot-import-shadowed names (F90 `bytes.Buffer`, S-c3, F89, F59, S-c4)
   - Files: `src/lower/fmt-formatters.js`, `src/lower/json-codecs.js`
   - Test: `test/unit/builtins/json.test.js` — F89 (`{"V":4} <nil>`), F59 (`{"N":1}`); `test/unit/compiler/pkg-collisions.test.js` — F90 `bytes.Buffer` forms, S-c3, S-c4, controls on all targets

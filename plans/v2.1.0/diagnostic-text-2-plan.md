@@ -1,7 +1,7 @@
 # Diagnostic Text Matches Go, Part 2 — Design Plan
 
 **Version:** v2.1.0  
-**Status:** Draft  
+**Status:** Deferred (2026-12-02 — cosmetic wording only; deferred so v2.1.0 ships and v2.2.0 architecture hardening starts sooner)  
 **Base branch:** main  
 **Related:** Follows the v2.0.0 [diagnostic-text-plan.md](../v2.0.0/diagnostic-text-plan.md). Scheduled from `plans/follow-ups.md` on 2026-12-01 (`/bs-plan follow-ups`, all clusters scheduled by user). Origin PRs #264, #265, #268, #273, #274, #277, #329, #336, #339, feat/diagnostic-text-phase-1/3/4. Text only: no verdict changes (verdicts belong to [checker-generics-and-scopes-plan.md](checker-generics-and-scopes-plan.md) and [checker-constants-and-statements-plan.md](checker-constants-and-statements-plan.md)). Run after those two plans' Phase 1 so new messages are written once.  
 **Release note:** More compile errors use Go's exact wording: operands are spelled as written (`'a'`, `1_000`, `` `raw` ``, `f(xs...)`), variables and their kinds are named as Go names them (`variable of struct type A`, `map index expression of type int`), types print as Go prints them (`func(x int)`, `[]byte`, `rune`, alias names), and undefined names, labels and unused variables are reported in Go's words.

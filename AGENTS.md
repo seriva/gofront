@@ -66,6 +66,7 @@ The compiler pipeline lives in `src/` and flows strictly downward: `index.js` (C
 - **Negative Tests Verify Messages:** Use `assertErrorContains(errors, "substring")` — never just `assert(errors.length > 0)`. Always write failing positive + negative tests first.
 - **Never modify `src/index.js` for logic.** It is the CLI entry point only — business logic belongs in `cli-core.js` or deeper.
 - **Never add runtime dependencies.** The compiler must remain zero-dependency; all stdlib support compiles to inline JS or WASM opcodes.
+- **Follow-up bar:** Before logging an item in `plans/follow-ups.md` (or flagging it in review), check `docs/go-compatibility.md` (*What's not implemented* and *Semantic differences*). Documented no-runtime, JS-representation, and erased-JS-generic boundaries are known limitations, not bugs — do not log them as follow-ups. Only record regressions, realistic Go failures, or clean structural defects.
 - **Never commit without `npm run check` passing.** This runs Biome lint, Sentrux quality gate, and GoFront type-checks on the examples.
 
 

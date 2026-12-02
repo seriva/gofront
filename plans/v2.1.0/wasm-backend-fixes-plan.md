@@ -192,24 +192,23 @@ Fix the `wasm`-only internal compiler errors, invalid modules and wrong results 
   - Files: `src/backend/wasm/monomorph.js` (mark the selector), `src/backend/wasm/method-expr.js` (`methodValueLit`)
   - Test: `test/unit/wasm/generics.test.js` — F123b, S-wb10; interface-instantiated and value-`S` controls (`99`, `7`)
   - Done when: Go's output on `both` and `wasm`
-- [ ] Task 3.3: Assertion type keys canonicalise aliases and substituted type params in func and interface-literal args (F115, S-wb11, S-wb12)
+- [ ] Task 3.3: Assertion type keys canonicalise aliases, struct tags, defined pointer types, slice element pointers, and substituted type params in func and interface-literal args (F115, S-wb11, S-wb12; plus 2026-12-02 follow-ups: `[]T` vs `[]*N`/`[]*int`, defined pointer `SP` vs `*S` in `any`, struct tags in `G[struct{ X int \`json:"..."\` }]`, and `struct{ byte }` vs `struct{ uint8 }`)
   - Files: `src/backend/wasm/types.js`, `src/backend/wasm/monomorph.js`
-  - Test: `test/unit/wasm/iface-assert.test.js` — F115 form 1 with `assertProgramOutput`; S-wb11, S-wb12 with `assertWasmProgramOutput` (JS half: js-dynamic-types); `f115d` controls
-  - Done when: wasm `true` for all three
+  - Test: `test/unit/wasm/iface-assert.test.js` — F115 form 1 with `assertProgramOutput`; S-wb11, S-wb12 and the 4 folded assertion-key repros with `assertWasmProgramOutput`; `f115d` controls
+  - Done when: wasm matches Go for all rows
 
 ### Phase 4: Runtime panic and conversion text (root `wasm-runtime-text`)
-- [ ] Task 4.1: `makeslice` reports `len` when an unallocatable cap meets an out-of-range len (F53, S-wb16)
-  - Files: `src/backend/wasm/emit-builtins.js`
-  - Test: `test/unit/compiler/strict-panics.test.js` — extend the wasm `make` test at `:711` with `n := 1 << 60` rows `make([]int, n, n)` and `make([]int, n, n+1)` (`len out of range`) and `make([]int, 0, n)` (`cap out of range`); the existing `len-big` row stays `cap`
-  - Done when: every row matches Go's text
-- [ ] Task 4.2: Float panic text uses Go's `'g'` formatting at the value's own precision (F54, S-wb13–S-wb15)
-  - Files: `src/backend/wasm/boundary.js` (`str_from_f64` with `bits`), `src/backend/wasm/emit-builtins.js` (`_emitPanicScalarText`, `_emitPanicComplexText`), `src/backend/wasm/module-emitter.js` (import signature)
-  - Test: `test/unit/wasm/defer_recover.test.js` — `PANIC_TEXTS` rows `float32(0.1)` → `0.1`, `F32(0.1)` → `main.F32(0.1)` (add `type F32 float32` to `PANIC_DECLS`), `complex64(complex(0.1, 0.2))` → `(0.1+0.2i)`, `1e20` → `1e+20`, `1234567.0` → `1.234567e+06`, `1e-5` → `1e-05`, `complex(1e20, 1e-7)` → `(1e+20+1e-07i)`, `float32(1e-7)` → `1e-07`; both direct and `viaAny` loops run them
-  - Done when: all rows pass and the existing `PANIC_TEXTS` rows are unchanged
+- ~~Task 4.1~~ *(Deferred 2026-12-02: exact `makeslice` len-vs-cap panic wording)*
+- ~~Task 4.2~~ *(Deferred 2026-12-02: exact float/complex `'g'` panic wording)*
 - [ ] Task 4.3: `string(i64)` maps out-of-range values to U+FFFD before narrowing (F128, S-wb17)
   - Files: `src/backend/wasm/emit-exprs.js` (`:3289`)
   - Test: `test/unit/wasm/scalars.test.js` — F128 (`int64`), S-wb17 (`int`, `uint64`) and the controls, `assertProgramOutput`
   - Done when: `"�"` for every 64-bit source, controls unchanged
+
+- [ ] Task 4.4: Generic struct-keyed and array-keyed maps on `wasm` hash by value (`put[K comparable]` with `map[S]int`, `Cache[[2]int, string]`) (folded 2026-12-02, PR #359 follow-up)
+  - Files: `src/backend/wasm/emit-maps.js`, `src/backend/wasm/monomorph.js`
+  - Test: `test/unit/wasm/maps.test.js` — `put(ms, S{1}, 1); put(ms, S{1}, 2)` (`1 2 1`), `Cache[[2]int, string]`
+  - Done when: both match Go on `wasm` without map-boundary error
 
 ### Phase 5: Recursive types and blank fields (root `wasm-type-layout`)
 - [ ] Task 5.1: `toWasmType` terminates on recursive named types of every kind (F14, S-wb18, S-wb19)
