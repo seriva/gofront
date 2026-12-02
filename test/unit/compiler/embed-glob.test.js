@@ -232,7 +232,7 @@ test("embed-glob: all: needs a pattern and checks it like any other", () => {
 	);
 	assert(
 		resolve({ "a.txt": "1" }, "//go:embed all:").errors[0].includes(
-			"embed pattern escapes package directory",
+			"pattern all:: invalid pattern syntax",
 		),
 	);
 	assertEqual(paths("//go:embed all:a.txt", { "a.txt": "1" }), "a.txt");

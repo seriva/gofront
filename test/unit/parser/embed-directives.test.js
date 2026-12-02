@@ -92,11 +92,12 @@ test("embed: an unterminated quote records an error", () => {
 	}
 });
 
-test("embed: //go:embed must start the line and be followed by a space", () => {
+test("embed: //go:embed must start the line (else misplaced) and be followed by a space", () => {
 	const ast = parse(
 		"package main\nvar a = 1 //go:embed x.txt\n//go:embedded y.txt\nvar s string\n",
 	);
-	assertEqual(ast._embedDirectives.length, 0);
+	assertEqual(ast._embedDirectives.length, 1);
+	assertEqual(ast._embedDirectives[0].error, "misplaced compiler directive");
 	assertEqual(specs(ast).find((s) => s.names[0] === "s")._embeds, undefined);
 });
 

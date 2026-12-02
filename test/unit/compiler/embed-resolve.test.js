@@ -62,7 +62,7 @@ function compileError(files, directive) {
 section("//go:embed: pattern safety");
 
 test("embed-resolve: `..` elements escape the package directory", () => {
-	for (const pat of ["../secret.env", "a/../b.txt", "./a.txt", "a/./b.txt"]) {
+	for (const pat of ["../secret.env", "a/../b.txt"]) {
 		const msgs = errorsFor({ "a.txt": "x", "b.txt": "y" }, `//go:embed ${pat}`);
 		assertEqual(msgs.length, 1);
 		assert(
@@ -72,8 +72,19 @@ test("embed-resolve: `..` elements escape the package directory", () => {
 	}
 });
 
-test("embed-resolve: absolute paths and leading or trailing slashes are rejected", () => {
-	for (const pat of ["/etc/passwd", "a.txt/", "//a.txt"]) {
+test("embed-resolve: `.` elements and trailing slashes are invalid pattern syntax", () => {
+	for (const pat of ["./a.txt", "a/./b.txt", "a.txt/"]) {
+		const msgs = errorsFor({ "a.txt": "x", "b.txt": "y" }, `//go:embed ${pat}`);
+		assertEqual(msgs.length, 1);
+		assert(
+			msgs[0].includes(`pattern ${pat}: invalid pattern syntax`),
+			`${pat}: ${msgs[0]}`,
+		);
+	}
+});
+
+test("embed-resolve: absolute paths and leading slashes are rejected", () => {
+	for (const pat of ["/etc/passwd", "//a.txt"]) {
 		const msgs = errorsFor({ "a.txt": "x" }, `//go:embed ${pat}`);
 		assert(
 			msgs.some((m) => m.includes("embed pattern escapes package directory")),
