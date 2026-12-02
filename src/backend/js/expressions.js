@@ -690,10 +690,14 @@ export const expressionGenMethods = {
 			}
 		}
 		if (expr._ifaceKey && !expr._ifaceKeying) {
-			// A string key is its own property key; any other dynamic value is
-			// encoded with its type (see HELPER_IK).
+			// A string literal that does not start with the `\x01` encoding
+			// prefix is its own property key; any other value goes through `__ik`.
 			const plain =
-				!this._isNamedBoxKind(expr) && this._isStringExprType(expr._type);
+				!this._isNamedBoxKind(expr) &&
+				expr.kind === "BasicLit" &&
+				expr.litKind === "STRING" &&
+				typeof expr.value === "string" &&
+				expr.value.charCodeAt(0) !== 1;
 			if (!plain) {
 				expr._ifaceKeying = true;
 				try {
@@ -1440,58 +1444,56 @@ export const expressionGenMethods = {
 		const op = expr.op === "^" ? "~" : expr.op; // bitwise NOT
 		// Address-of: &x
 		if (op === "&") {
+			let operand = expr.operand;
+			while (operand?.kind === "ParenExpr") operand = operand.expr;
 			// &(*p) is p itself, nil-checked: Go panics on a nil p.
-			const deref = derefOf(expr.operand);
+			const deref = derefOf(operand);
 			if (deref) {
 				const js = this.genExpr(deref.operand);
 				return deref._nonNil ? js : this._genNilChecked(js);
 			}
-			if (expr.operand.kind === "Ident") {
+			if (operand.kind === "Ident") {
 				// Mark so Ident codegen does NOT append .value
-				expr.operand._isAddressOf = true;
+				operand._isAddressOf = true;
 				// For boxed vars, &x returns the box itself
-				if (this._boxedVars.has(expr.operand.name)) {
-					const js = this.genExpr(expr.operand);
+				if (this._boxedVars.has(operand.name)) {
+					const js = this.genExpr(operand);
 					// A struct type argument's variable is the struct itself: the
 					// pointer to it is marked as `new(T)` marks it.
-					const tp = expr.operand._type;
+					const tp = operand._type;
 					if (tp?.kind !== "typeParam") return js;
 					this.useHelper("ifaceBox");
 					return `((__v) => (${this._typeParamIsStructJs(tp.name)} ? __ifp(__v) : __v))(${js})`;
 				}
 			}
-			if (
-				this._isStructType(expr.operand._type) ||
-				this._isStructExpr(expr.operand)
-			) {
-				return this._markAnonStructPtr(
-					expr.operand._type,
-					this.genExpr(expr.operand),
-				);
+			if (this._isStructType(operand._type) || this._isStructExpr(operand)) {
+				return this._markAnonStructPtr(operand._type, this.genExpr(operand));
 			}
-			if (expr.operand.kind === "IndexExpr") {
-				const obj = this.genExpr(expr.operand.expr);
-				const idx = this.genExpr(expr.operand.index);
+			if (operand.kind === "IndexExpr") {
+				const obj = this.genExpr(operand.expr);
+				const idx = this.genExpr(operand.index);
 				const check = this._genStrictIndex(
-					{ ...expr.operand, _lvalue: false },
+					{ ...operand, _lvalue: false },
 					"__o",
 					"__i",
 				);
 				// Erased generic element: a struct instantiation is its own
 				// pointer, anything else gets the get/set wrapper.
-				if (expr.operand._type?.kind === "typeParam")
-					return `((__o, __i) => { ${check ? `${check}; ` : ""}if (${this._typeParamIsStructJs(expr.operand._type.name)}) return __o[__i]; return Object.defineProperties({ get value() { return __o[__i]; }, set value(v) { __o[__i] = v; } }, { __target: { value: __o }, __index: { value: __i } }); })(${obj}, ${idx})`;
+				if (operand._type?.kind === "typeParam") {
+					this.useHelper("ifaceBox");
+					return `((__o, __i) => { ${check ? `${check}; ` : ""}if (${this._typeParamIsStructJs(operand._type.name)}) return __ifp(__o[__i]); return Object.defineProperties({ get value() { return __o[__i]; }, set value(v) { __o[__i] = v; } }, { __target: { value: __o }, __index: { value: __i } }); })(${obj}, ${idx})`;
+				}
 				if (check)
 					return `((__o, __i) => (${check}, Object.defineProperties({ get value() { return __o[__i]; }, set value(v) { __o[__i] = v; } }, { __target: { value: __o }, __index: { value: __i } })))(${obj}, ${idx})`;
 				return `((__o, __i) => Object.defineProperties({ get value() { return __o[__i]; }, set value(v) { __o[__i] = v; } }, { __target: { value: __o }, __index: { value: __i } }))(${obj}, ${idx})`;
 			}
-			if (expr.operand.kind === "SelectorExpr") {
-				const obj = this.genExpr(expr.operand.expr);
-				const field = jsMemberName(expr.operand.field);
+			if (operand.kind === "SelectorExpr") {
+				const obj = this.genExpr(operand.expr);
+				const field = jsMemberName(operand.field);
 				return `((__o) => Object.defineProperties({ get value() { return __o.${field}; }, set value(v) { __o.${field} = v; } }, { __target: { value: __o }, __index: { value: "${field}" } }))(${obj})`;
 			}
 			// For non-boxed vars (primitives, etc.), wrap in { value: x }
-			return `{ value: ${this.genExpr(expr.operand)} }`;
+			return `{ value: ${this.genExpr(operand)} }`;
 		}
 		// Dereference: *p
 		if (op === "*") {
@@ -3134,7 +3136,8 @@ export const expressionGenMethods = {
 	// string literal stays as is, any other key is computed so that the key
 	// encoding of `genExpr` (`__ik`, struct keys) applies.
 	_genMapLitKey(key) {
-		return key.litKind === "STRING"
+		return key.litKind === "STRING" &&
+			!(key._ifaceKey && key.value?.charCodeAt(0) === 1)
 			? JSON.stringify(key.value)
 			: `[${this.genExpr(key)}]`;
 	},
@@ -3799,14 +3802,23 @@ export const expressionGenMethods = {
 			case "PointerType":
 				return "null";
 			case "StructType": {
-				const fields = typeNode.fields
-					.filter((f) => !f.embedded && f.names.length > 0)
-					.map(
-						(f) =>
-							`${f.names.map((n) => `${jsMemberName(n)}: ${this.zeroValueForTypeNode(f.type)}`).join(", ")}`,
-					)
-					.join(", ");
-				return `{ ${fields} }`;
+				const parts = [];
+				for (const f of typeNode.fields) {
+					if (f.embedded) {
+						const en = embeddedFieldName({ astType: f.type });
+						if (en)
+							parts.push(
+								`${jsMemberName(en)}: ${this.zeroValueForTypeNode(f.type)}`,
+							);
+						continue;
+					}
+					for (const n of f.names ?? []) {
+						parts.push(
+							`${jsMemberName(n)}: ${this.zeroValueForTypeNode(f.type)}`,
+						);
+					}
+				}
+				return `{ ${parts.join(", ")} }`;
 			}
 			case "GenericTypeName":
 			case "InstantiationExpr": {

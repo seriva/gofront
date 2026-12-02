@@ -1343,6 +1343,49 @@ func main() {
 	});
 }
 
+// ── Unnamed function params & embedded anon-struct zero values ──
+test("function literal with multiple unnamed parameters compiles and runs", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func f(_, _ int) int { return 42 }
+
+func main() {
+	g := func(int, string) {}
+	h := func(_, _ int, _ ...string) int { return 7 }
+	fmt.Println(g != nil, f(1, 2), h(1, 2, "a"))
+}
+`,
+		"true 42 7\n",
+	);
+});
+
+test("zero value of anonymous struct initializes embedded fields", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type L struct{ N int }
+
+func main() {
+	var v struct {
+		L
+		X []int
+	}
+	v.N = 1
+	var x any = 0
+	z, ok := x.(struct{ L })
+	z.N = 2
+	fmt.Println(v, z, ok)
+}
+`,
+		"{{1} []} {{2}} false\n",
+	);
+});
+
 // ── Entry point ───────────────────────────────────────────────
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);

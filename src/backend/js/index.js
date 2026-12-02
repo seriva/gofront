@@ -69,6 +69,7 @@ import {
 	HELPER_HVA,
 	HELPER_IFACE_BOX,
 	HELPER_IFACE_BOX_HOST,
+	HELPER_IFAP,
 	HELPER_IFEQ,
 	HELPER_IFNZ,
 	HELPER_IK,
@@ -149,6 +150,7 @@ const HELPER_MAP = [
 	// Replaces `ifaceBox` in a program that boxes `.d.ts` objects.
 	["hostBox", HELPER_IFACE_BOX_HOST],
 	["ifnz", HELPER_IFNZ],
+	["ifap", HELPER_IFAP],
 	["isptr", HELPER_ISPTR],
 	["equal", HELPER_EQUAL],
 	["geq", HELPER_GEQ],
@@ -1479,9 +1481,10 @@ export class CodeGen {
 
 	// JS parameter names; a variadic Go parameter is a rest parameter.
 	_paramNames(params) {
-		return params.map((p, i) =>
-			p.variadic && i === params.length - 1 ? `...${p.name}` : p.name,
-		);
+		return params.map((p, i) => {
+			const name = !p.name || p.name === "_" ? `_$${i}` : p.name;
+			return p.variadic && i === params.length - 1 ? `...${name}` : name;
+		});
 	}
 
 	// Static methods of named non-struct types take the receiver as first parameter

@@ -711,6 +711,17 @@ export const HELPER_IFNZ = `var __ifnz = __ifnz || function(x, C, tz) {
   if (s === undefined) C.__nilById.set(id, s = Object.create(__ifn(x, C), { [Symbol.for("gofront.typeArgs")]: { value: tz } }));
   return s;
 };`;
+// Marks pointer fields inside an array of anonymous structs boxed into \`any\`
+// so \`__ifsc\` keeps those pointers shared instead of cloning them.
+export const HELPER_IFAP = `var __ifap = __ifap || function(x, d) {
+  const mp = (v, p) => {
+    if (v == null || typeof v !== "object") return;
+    if (Array.isArray(p)) { if (Array.isArray(v)) for (const e of v) mp(e, p[0]); return; }
+    for (const k in p) if (p[k] === 1) __ifp(v[k]); else if (p[k]) mp(v[k], p[k]);
+  };
+  mp(x, d);
+  return x;
+};`;
 
 // \`x.(*T)\` for a type parameter T.
 export const HELPER_ISPTR = `var __isptr = __isptr || function(v, f, t) {
@@ -1179,6 +1190,7 @@ var __sk = __sk || function(o, d) {
 };
 var __kd = __kd || function(s, copy) {
   if (typeof s !== "string" || s.charCodeAt(0) !== 1) return s;
+  if (s.charCodeAt(1) === 1) return s.slice(2);
   const e = __kt.get(s);
   if (s === "\\u0001nil") return null;
   if (e) return copy ? __kcl(e[0], e[1]) : e[0];
@@ -1217,7 +1229,7 @@ var __ki = __ki || function(v) {
   const q = (n, e) => JSON.stringify(n) + ":" + e, c = v.constructor, i = __ifid(v),
     cn = typeof i === "string" ? c.name + "[" + i + "]" : c.name;
   if (v.__nilp === true) return "*nil" + JSON.stringify(v.__t ?? cn);
-  if (typeof v.__gfUnbox === "function" && !c.name.endsWith("$Ptr")) return q(cn, __ki(v.__gfUnbox()));
+  if (typeof v.__gfUnbox === "function") return q(cn, v._p !== undefined ? __pe(v.__gfUnbox()) : __ki(v.__gfUnbox()));
   const a = Array.isArray(v) || ArrayBuffer.isView(v), o = c === Object;
   // A struct value is marked, an array is a value and a complex one a plain
   // {re, im}; any other object is a pointer or a host value.
@@ -1231,7 +1243,7 @@ var __ik = __ik || function(k, tag) {
   if (k == null) return "\\u0001nil";
   const t = typeof k;
   if (tag && (t === "number" || t === "bigint")) return __kts("\\u0001" + tag + ":" + __ke(k), k, 2);
-  if (t === "string") return k;
+  if (t === "string") return k.charCodeAt(0) === 1 ? "\\u0001\\u0001" + k : k;
   const s = "\\u0001" + __ki(k);
   return t === "object" || t === "function" ? __kts(s, k, 2) : s;
 };

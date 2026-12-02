@@ -3503,3 +3503,136 @@ func main() {
 		"false\ntrue\nfalse\ntrue\ntrue\nruntime error: comparing uncomparable type func(...interface {})",
 	);
 });
+
+section("Bucket A regressions and map-key fixes");
+
+test("generic &s[0] returns a marked struct pointer for NaN self-equality", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"fmt"
+	"math"
+)
+
+func ptrSlice[T any](s []T) *T { return &s[0] }
+func ptrSliceParen[T any](s []T) *T { return &(s[0]) }
+
+func main() {
+	s := []struct{ re, im float64 }{{math.NaN(), 0}}
+	a := [1]*struct{ re, im float64 }{ptrSlice(s)}
+	b := [1]*struct{ re, im float64 }{ptrSliceParen(s)}
+	fmt.Println(a == a, any(a) == any(a), b == b, any(b) == any(b))
+}
+`,
+		"true true true true\n",
+	);
+});
+
+test("generic array of defined pointer type keeps pointer identity with NaN in any", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"fmt"
+	"math"
+)
+
+type M float64
+type PM *M
+type GA[T comparable] [1]T
+
+func check[T comparable](x T) {
+	a := [1]T{x}
+	var ia any = a
+	ga := GA[T]{x}
+	fmt.Println(ia == ia, any(ga) == any(ga))
+}
+
+func main() {
+	m := M(math.NaN())
+	check[PM](PM(&m))
+}
+`,
+		"true true\n",
+	);
+});
+
+test("array of anonymous structs holding unmarked pointers to NaN is equal to itself in any", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"fmt"
+	"math"
+)
+
+type M float64
+type PM *M
+
+func checkGen[T comparable](x T) bool {
+	var i any = [1]struct{ X T }{{x}}
+	return i == i
+}
+
+func main() {
+	f := math.NaN()
+	arr := [2]float64{math.NaN(), 0}
+	c := complex(math.NaN(), 0)
+	m := M(math.NaN())
+	var i1 any = [1]struct{ X *float64 }{{&f}}
+	var i2 any = [1]struct{ X *[2]float64 }{{&arr}}
+	var i3 any = [1]struct{ X *complex128 }{{&c}}
+	var i4 any = [1]struct{ X *M }{{&m}}
+	var i5 any = [1]struct{ X PM }{{PM(&m)}}
+	var iVal any = [1]struct{ X struct{ value float64 } }{{struct{ value float64 }{math.NaN()}}}
+	fmt.Println(i1 == i1, i2 == i2, i3 == i3, i4 == i4, i5 == i5, checkGen(&f), checkGen(PM(&m)), iVal == iVal)
+}
+`,
+		"true true true true true true true false\n",
+	);
+});
+
+test("string starting with key-encoding prefix does not collide in map[any]", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	m := map[any]int{1: 2, "\x01number:1": 7, "\x01nil": 9, "\x01\x01x": 11}
+	fmt.Println(len(m), m[1], m["\x01number:1"], m["\x01nil"], m["\x01\x01x"])
+	found := 0
+	for k, v := range m {
+		if s, ok := k.(string); ok && s == "\x01number:1" {
+			found = v
+		}
+	}
+	fmt.Println(found)
+}
+`,
+		"4 2 7 9 11\n7\n",
+	);
+});
+
+test("pointer to boxed defined non-struct keys by target in map[any]", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type B[T any] int
+
+func (b *B[T]) Inc() { *b++ }
+
+func main() {
+	x := B[int](5)
+	y := B[int](5)
+	var a, b, c any = &x, &x, &y
+	m := map[any]int{a: 1}
+	fmt.Println(m[b], m[c])
+}
+`,
+		"1 0\n",
+	);
+});

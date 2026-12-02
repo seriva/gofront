@@ -473,6 +473,11 @@ export const typeInfoGenMethods = {
 		// the tag is a copy, so another box of the same object keeps its type.
 		if (isPlainComplex64(t)) js = `{ ...${js} }`;
 		if (host) return `__ity(${js}, ${tag}, 0, 0, 0, 1)`;
+		const ptrDesc = this._arrayAnonPtrDescExpr(t);
+		if (ptrDesc) {
+			this.useHelper("ifap");
+			return `__ifap(__ity(${js}, ${tag}), ${ptrDesc})`;
+		}
 		return `__ity(${js}, ${tag}${this._dynTagFlags(t)})`;
 	},
 
@@ -480,7 +485,9 @@ export const typeInfoGenMethods = {
 	// pointers, `, false, true` a defined slice type, and `, false, false,
 	// true` a defined func type.
 	_dynTagFlags(t) {
-		if (t?.kind === "pointer" || this._isPointerArray(t)) return ", true";
+		if (t?.kind === "pointer") return ", true";
+		const arrPtr = this._arrayPtrFlagExpr(t);
+		if (arrPtr) return `, ${arrPtr}`;
 		if (this._isNamedComposite(t) && this._underlyingOf(t)?.kind === "slice")
 			return ", false, true";
 		if (
@@ -492,14 +499,64 @@ export const typeInfoGenMethods = {
 		return "";
 	},
 
-	// Whether `t` is an array (of arrays) whose elements are pointers, a
-	// defined pointer type's included: `==` compares them by address.
-	_isPointerArray(t) {
+	// JS expression for `__ity`'s `ptr` flag on an array type: `"true"` when its
+	// leaf elements are pointers, or `$z_T?.k === "ptr"` when its leaf is a type
+	// parameter.
+	_arrayPtrFlagExpr(t) {
 		let u = this._underlyingOf(t);
-		if (u?.kind !== "array") return false;
+		if (u?.kind !== "array") return null;
 		for (let i = 0; i < 16 && u?.kind === "array"; i++)
 			u = this._underlyingOf(u.elem);
-		return u?.kind === "pointer";
+		if (u?.kind === "pointer") return "true";
+		if (u?.kind === "typeParam") {
+			const f = this._typeParamZeroFactory(u.name);
+			return f ? `${f}?.k === "ptr"` : null;
+		}
+		return null;
+	},
+
+	// Recursive pointer-field descriptor for an array whose leaf elements are
+	// anonymous structs holding pointer or type-parameter fields, or null.
+	_arrayAnonPtrDescExpr(t) {
+		let u = this._underlyingOf(t);
+		if (u?.kind !== "array") return null;
+		let depth = 0;
+		for (; depth < 16 && u?.kind === "array"; depth++)
+			u = this._underlyingOf(u.elem);
+		if (u?.kind !== "struct") return null;
+		let desc = this._anonStructPtrDescExpr(u, 0);
+		if (!desc) return null;
+		for (let i = 0; i < depth; i++) desc = `[${desc}]`;
+		return desc;
+	},
+
+	_anonStructPtrDescExpr(t, depth) {
+		if (depth > 8 || !t) return null;
+		const u = this._underlyingOf(t);
+		if (!u) return null;
+		if (u.kind === "pointer") return "1";
+		if (u.kind === "typeParam") {
+			const f = this._typeParamZeroFactory(u.name);
+			return f ? `(${f}?.k === "ptr" ? 1 : 0)` : null;
+		}
+		if (u.kind === "array") {
+			const inner = this._anonStructPtrDescExpr(u.elem, depth + 1);
+			return inner ? `[${inner}]` : null;
+		}
+		if (
+			u.kind === "struct" &&
+			!this._structClassName(t) &&
+			!this._structClassName(u) &&
+			u.fields instanceof Map
+		) {
+			const entries = [];
+			for (const [name, ft] of u.fields) {
+				const d = this._anonStructPtrDescExpr(ft, depth + 1);
+				if (d) entries.push(`${JSON.stringify(jsMemberName(name))}: ${d}`);
+			}
+			return entries.length > 0 ? `{ ${entries.join(", ")} }` : null;
+		}
+		return null;
 	},
 
 	// JS expression for the run-time type tag of a map, slice, array, func or
