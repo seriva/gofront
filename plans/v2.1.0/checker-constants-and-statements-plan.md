@@ -138,7 +138,7 @@ Make constant evaluation and three statement rules follow the Go spec. Remove th
   - Done when: all three print Go's output
 
 ### Phase 2: Statement rules (root `stmt-rules`)
-- [ ] Task 2.1: `declared and not used` counts reads only, incl. type-switch bindings (F17, S7)
+- [x] Task 2.1: `declared and not used` counts reads only, incl. type-switch bindings (F17, S7)
   - Files: `src/typechecker/types.js` (`Scope.lookup`/non-marking lookup), `src/typechecker/statements.js` (assignment targets, `_takeTypeSwitchBindingUse`), `src/typechecker/expressions.js`
   - Test: `test/unit/types/checks.test.js` — `x := 1; x = 2`, closure `x = 2`, and type-switch `v = 2` report `'x' declared and not used` / `'v' declared and not used`; controls compile: `x = x + 1`, `x++`, `x += 2`, `t.a = 1`, `*q = 3`, `s = append(s, 1)` then read
   - Done when: negatives fail with the substring and controls compile; `npm run check` (examples) and `npm test` (stdlib) pass

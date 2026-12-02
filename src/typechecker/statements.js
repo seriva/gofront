@@ -325,11 +325,27 @@ export const statementCheckMethods = {
 		);
 	},
 
-	_checkAssignLhsType(e, scope) {
+	_checkAssignLhsType(e, scope, storeOnly = true) {
 		if (e.kind === "Ident" && e.name === "_") return ANY;
 		this._targetOperand(e);
-		const t = this.checkExpr(e, scope);
+		const t = storeOnly
+			? this._checkStoreTarget(e, scope)
+			: this.checkExpr(e, scope);
 		this._checkAssignTarget(e, scope);
+		return t;
+	},
+
+	// Types the target of a plain `=` store. A bare local named there is
+	// written, not read, so it does not count as a use; a selector, index or
+	// `*` target reads its base, and `x++` / `x op= y` read `x` as Go does.
+	_checkStoreTarget(e, scope) {
+		let node = e;
+		while (node.kind === "ParenExpr") node = node.expr;
+		const owner = node.kind === "Ident" ? scope.lookupScope(node.name) : null;
+		const wasUsed = owner?._used.has(node.name);
+		const t = this.checkExpr(e, scope);
+		if (owner && !wasUsed && owner.object(node.name)?.local)
+			owner._used.delete(node.name);
 		return t;
 	},
 
@@ -549,7 +565,10 @@ export const statementCheckMethods = {
 				rhsFlat = [rhs[0], BOOL];
 			}
 		}
-		const lhsTypes = stmt.lhs.map((e) => this._checkAssignLhsType(e, scope));
+		// `x op= y` reads `x`; only a plain `=` leaves a bare local unused.
+		const lhsTypes = stmt.lhs.map((e) =>
+			this._checkAssignLhsType(e, scope, stmt.op === "="),
+		);
 		// A rejected range index is not checked again as an ordinary value.
 		if (this._checkRangeIndexAssign(stmt, lhsTypes))
 			rhsFlat = [ANY, ...rhsFlat.slice(1)];
@@ -1150,7 +1169,7 @@ export const statementCheckMethods = {
 		lhs.forEach((e, i) => {
 			if (e.kind === "Ident" && e.name === "_") return;
 			this._targetOperand(e);
-			const target = this.checkExpr(e, scope);
+			const target = this._checkStoreTarget(e, scope);
 			this._checkAssignTarget(e, scope);
 			this._markRangeTargetBox(e, target, yieldParams[i]);
 			this._checkRangeIterAssignable(e, target, yieldParams[i]);
