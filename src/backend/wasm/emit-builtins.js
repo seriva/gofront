@@ -3,7 +3,7 @@
 // call expression dispatch (static, method, closure, package).
 
 import { hasCallOrReceive } from "../../lower/walk.js";
-import { ERROR } from "../../typechecker/types.js";
+import { ERROR, selectsField } from "../../typechecker/types.js";
 import { goTypeName } from "../shared/fmt-types.js";
 import { namedBase } from "../shared/named-underlying.js";
 import { panicsWithNil } from "./prescan.js";
@@ -1144,9 +1144,11 @@ export class BuiltinsEmitter {
 			const targetFuncIdx = this.mod.resolveFuncIndex(methodName);
 			const targetParamTypes = this.mod.getFuncParamTypes(methodName);
 
-			// If not found directly, check embedded structs
+			// If not found directly, check embedded structs (unless the selector
+			// names a field, which hides a method of an embedded type).
 			if (
 				targetFuncIdx === null &&
+				!selectsField(recvType, func.field) &&
 				this._emitEmbeddedMethodCall(recvTypeName, func, args, recvType)
 			) {
 				return true;

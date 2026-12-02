@@ -668,7 +668,8 @@ export function signalOf(t) {
 // Whether `x.Get()` on a value of type `t` calls the `Get` of a `gom.Signal`
 // or `gom.Computed`: `t` is one, or its method set promotes `Get` from one
 // (embedded by value or pointer, at any depth). A `Get` the type declares
-// itself, or a field named `Get`, is not.
+// itself is not, and a field named `Get` at the same or a shallower depth
+// keeps `Get` out of the method set.
 export function callsSignalGet(t) {
 	if (signalOf(t)) return true;
 	const named = t?.kind === "pointer" ? t.base : t;
@@ -677,7 +678,6 @@ export function callsSignalGet(t) {
 	const promoted = promotedMethods.get(struct)?.get("Get");
 	if (!promoted || promoted.ambiguous) return false;
 	if (struct.methods?.get("Get") !== promoted.mType) return false;
-	if (declaresField(struct, "Get")) return false;
 	return embedsSignalAt(struct, promoted.depth);
 }
 
@@ -1164,6 +1164,14 @@ function promotedFieldDepth(struct, name, path = new Set()) {
 	return best;
 }
 
+// The shallowest depth at which `struct` has a field `name` (0 when it
+// declares it), and how many paths reach a field of that name there:
+// { depth, count }, or null when it has none.
+export function fieldDepth(struct, name) {
+	if (declaresField(struct, name)) return { depth: 0, count: 1 };
+	return promotedFieldDepth(struct, name);
+}
+
 // Whether selecting `name` on `struct`, whose flattened field map has it, is
 // ambiguous: two promotion paths reach a field of that name at the same
 // shallowest depth, or a field and a method promoted at that depth do. A
@@ -1189,6 +1197,19 @@ export function isMethodPromotedOverField(struct, name) {
 	if (struct.methods?.get(name) !== promoted.mType) return false;
 	const field = promotedFieldDepth(struct, name);
 	return field !== null && promoted.depth < field.depth;
+}
+
+// Whether `x.name` on a value of type `t` (a struct or a pointer to one)
+// selects a field: the struct has a field of that name, and no method is
+// promoted at a shallower depth. Such a field hides a method of the same
+// name any embedded type has.
+export function selectsField(t, name) {
+	const struct = underlyingOf(t?.kind === "pointer" ? t.base : t);
+	return (
+		struct?.kind === "struct" &&
+		Boolean(struct.fields?.has(name)) &&
+		!isMethodPromotedOverField(struct, name)
+	);
 }
 
 // Go's export rule: a name is exported when its first character is a Unicode

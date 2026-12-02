@@ -744,3 +744,72 @@ func main() {
 		{ targets: ["both", "wasm"] },
 	);
 });
+
+section("A field shadows a promoted method of the same name");
+
+const SHADOW_TYPES = `type Inner struct{ N int }
+
+func (i *Inner) Get() int { return i.N }
+
+type MidF struct {
+	Get func() string
+	*Inner
+}
+
+type OuterF struct{ MidF }
+
+type Num int
+
+func (n Num) Get() int { return int(n) }
+
+type NumF struct {
+	Get func() string
+	Num
+}
+
+type Mid2 struct{ Get func() string }
+
+type Other struct{}
+
+func (Other) Get() int { return 0 }
+
+type Tie struct {
+	Mid2
+	Other
+}
+
+type Plain struct{ *Inner }
+`;
+
+test("a field shadowing a promoted method leaves it out of the method set", () => {
+	const cases = [
+		["&MidF{}", "*MidF.Get is a field, not a method"],
+		["&OuterF{}", "*OuterF.Get is a field, not a method"],
+		["NumF{}", "NumF.Get is a field, not a method"],
+		["Tie{}", "Tie does not implement interface{Get() int}"],
+	];
+	for (const [value, msg] of cases) {
+		const { errors } = compile(`package main
+
+${SHADOW_TYPES}
+func main() {
+	var g interface{ Get() int } = ${value}
+	_ = g
+}
+`);
+		assertErrorContains(errors, msg);
+	}
+});
+
+test("a promoted method no field shadows still satisfies an interface", () => {
+	const { errors } = compile(`package main
+
+${SHADOW_TYPES}
+func main() {
+	var g interface{ Get() int } = &Plain{&Inner{1}}
+	var s string = (&OuterF{}).Get()
+	_, _ = g, s
+}
+`);
+	assertEqual(errors.length, 0, JSON.stringify(errors));
+});

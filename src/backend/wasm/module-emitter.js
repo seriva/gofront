@@ -17,6 +17,11 @@ import {
 	toWasmType,
 } from "./types.js";
 
+// Whether the wasm struct `info` has a field (embedded or not) named `name`.
+function hasFieldNamed(info, name) {
+	return info?.fields?.some((f) => f.name === name) ?? false;
+}
+
 export class ModuleEmitter {
 	constructor(checker, lowerResult = null, programs = [], options = {}) {
 		this.checker = checker;
@@ -1671,57 +1676,78 @@ export class ModuleEmitter {
 	// The shallowest embedded type of `sInfo` (any depth) that declares
 	// `methodName`: its name, the field path to reach it from an `sInfo`
 	// struct, and whether that path goes through an embedded pointer. Null
-	// when two embeds at that depth declare it (ambiguous, as in Go).
+	// when two embeds at that depth declare it (ambiguous, as in Go), or when
+	// a field of that name sits at the same or a shallower depth (the field
+	// hides the method).
 	_findPromotedMethod(sInfo, methodName) {
+		if (hasFieldNamed(sInfo, methodName)) return null;
 		let level = [{ info: sInfo, path: [], viaPointer: false }];
 		const seen = new Set([sInfo]);
 		while (level.length > 0) {
 			const next = [];
 			const hits = [];
-			for (const { info, path, viaPointer } of level) {
-				for (const embed of info.embeds ?? []) {
-					const embedType = embed.typeName ?? embed.name;
-					const goType = info.fields?.[embed.fieldIndex]?.goType;
-					const isPtr =
-						goType?.kind === "PointerType" || goType?.kind === "pointer";
-					const step = {
-						path: [
-							...path,
-							{
-								parentTypeIndex: info.typeIndex,
-								fieldIndex: embed.fieldIndex,
-								// An embedded pointer may be nil: reading through it
-								// is a recoverable nil dereference.
-								...(isPtr && {
-									ptrWType: info.fields[embed.fieldIndex].wType,
-								}),
-							},
-						],
-						viaPointer: viaPointer || isPtr,
-					};
-					if (this.embeddedInterfaceHas(goType, methodName)) {
-						hits.push({ iface: true, embedPath: step.path, viaPointer: false });
-						continue;
-					}
-					if (this.funcMap.has(`${embedType}.${methodName}`)) {
-						hits.push({
-							embedType,
-							embedPath: step.path,
-							viaPointer: step.viaPointer,
-						});
-						continue;
-					}
-					// A type reached twice at one depth stays twice in the next
-					// level, so a diamond's method is ambiguous there too.
-					const inner = this.structTypes.get(embedType);
-					if (inner && !seen.has(inner)) next.push({ info: inner, ...step });
-				}
-			}
+			let fieldBelow = false;
+			for (const entry of level)
+				if (this._scanPromotedEmbeds(entry, methodName, seen, hits, next))
+					fieldBelow = true;
+			if (fieldBelow) return null;
 			if (hits.length > 0) return hits.length === 1 ? hits[0] : null;
 			for (const n of next) seen.add(n.info);
 			level = next;
 		}
 		return null;
+	}
+
+	// Adds to `hits` each embed of `info` that has `methodName`, and to `next`
+	// each embedded struct to search a level down. Returns whether one of
+	// those embedded structs has a field named `methodName`.
+	_scanPromotedEmbeds(
+		{ info, path, viaPointer },
+		methodName,
+		seen,
+		hits,
+		next,
+	) {
+		let fieldBelow = false;
+		for (const embed of info.embeds ?? []) {
+			const embedType = embed.typeName ?? embed.name;
+			const inner = this.structTypes.get(embedType);
+			if (hasFieldNamed(inner, methodName)) fieldBelow = true;
+			const goType = info.fields?.[embed.fieldIndex]?.goType;
+			const isPtr =
+				goType?.kind === "PointerType" || goType?.kind === "pointer";
+			const step = {
+				path: [
+					...path,
+					{
+						parentTypeIndex: info.typeIndex,
+						fieldIndex: embed.fieldIndex,
+						// An embedded pointer may be nil: reading through it
+						// is a recoverable nil dereference.
+						...(isPtr && {
+							ptrWType: info.fields[embed.fieldIndex].wType,
+						}),
+					},
+				],
+				viaPointer: viaPointer || isPtr,
+			};
+			if (this.embeddedInterfaceHas(goType, methodName)) {
+				hits.push({ iface: true, embedPath: step.path, viaPointer: false });
+				continue;
+			}
+			if (this.funcMap.has(`${embedType}.${methodName}`)) {
+				hits.push({
+					embedType,
+					embedPath: step.path,
+					viaPointer: step.viaPointer,
+				});
+				continue;
+			}
+			// A type reached twice at one depth stays twice in the next
+			// level, so a diamond's method is ambiguous there too.
+			if (inner && !seen.has(inner)) next.push({ info: inner, ...step });
+		}
+		return fieldBelow;
 	}
 
 	// A value-receiver method of a named scalar is also in the method set of

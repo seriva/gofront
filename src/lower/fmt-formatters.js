@@ -23,6 +23,7 @@ import {
 	embeddedFieldName,
 	FMT_PRINT_FUNCS,
 	LOCAL_TYPE_SUFFIX,
+	selectsField,
 	suffixPackageName,
 } from "../typechecker/types.js";
 import {
@@ -409,6 +410,8 @@ class FmtGen extends TypeSpeller {
 			return returnsString(m) ? { path: null } : null;
 		}
 		if (u?.kind !== "struct") return null;
+		// A field of that name hides the methods of the embedded types.
+		if (selectsField(u, name)) return null;
 		for (const f of u._structFields ?? []) {
 			if (!f.embedded) continue;
 			const viaPtr = f.type?.kind === "pointer";

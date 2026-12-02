@@ -20,11 +20,20 @@ function isNilablePtrRecv(rawEmbed, mType) {
 	return rawEmbed.kind === "pointer" && Boolean(mType?._ptrRecv);
 }
 
+// Whether `mName` needs no stub: the type declares it, a stub for it was
+// pushed already, two embeds tie for it, or a field of that name keeps it
+// out of the method set (`promoted` lacks it).
+function hasNoStub(declared, promoted, mName) {
+	return (
+		declared.has(mName) || (promoted !== undefined && !promoted.has(mName))
+	);
+}
+
 // An embedded interface (named, literal or `error`) forwards each method of
 // its method set to the interface value in the field.
-function pushInterfaceStubs(stubs, declared, iface, fieldName) {
+function pushInterfaceStubs(stubs, declared, iface, fieldName, promoted) {
 	for (const mName of iface.methods?.keys() ?? []) {
-		if (declared.has(mName)) continue;
+		if (hasNoStub(declared, promoted, mName)) continue;
 		stubs.push({ methodName: mName, fieldName, ifaceEmbed: true });
 		declared.add(mName);
 	}
@@ -37,11 +46,12 @@ function pushValueEmbedStubs(
 	embed,
 	embedName,
 	fieldName,
+	promoted,
 	isScalar = false,
 ) {
 	const viaPtr = rawEmbed.kind === "pointer";
 	for (const [mName, mType] of embed.methods?.entries() ?? []) {
-		if (declared.has(mName)) continue;
+		if (hasNoStub(declared, promoted, mName)) continue;
 		stubs.push({
 			methodName: mName,
 			embedName,
@@ -69,7 +79,7 @@ function pushStructEmbedStubs(stubs, declared, ctx) {
 	} = ctx;
 	const embedPromoted = promotedMethods.get(embedBase);
 	for (const [mName, mType] of embedBase.methods.entries()) {
-		if (declared.has(mName)) continue;
+		if (hasNoStub(declared, targetPromoted, mName)) continue;
 		const depth = 1 + (embedPromoted?.get(mName)?.depth ?? 0);
 		const bestDepth = targetPromoted?.get(mName)?.depth;
 		if (bestDepth !== undefined && depth > bestDepth) continue;
@@ -111,7 +121,13 @@ export function computeEmbeddedStubs(name, methodDecls, checker) {
 		const embedBase = embed.kind === "named" ? embed.underlying : embed;
 		if (embedBase?.kind === "interface") {
 			if (rawEmbed.kind !== "pointer" && fieldName)
-				pushInterfaceStubs(stubs, declared, embedBase, fieldName);
+				pushInterfaceStubs(
+					stubs,
+					declared,
+					embedBase,
+					fieldName,
+					targetPromoted,
+				);
 			continue;
 		}
 		const embedName = embed.kind === "named" ? embed.name : null;
@@ -126,6 +142,7 @@ export function computeEmbeddedStubs(name, methodDecls, checker) {
 				embed,
 				embedName,
 				fieldName,
+				targetPromoted,
 				Boolean(checker._isScalarStorageType?.(embed)),
 			);
 			continue;
