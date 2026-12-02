@@ -23,6 +23,7 @@ import {
 	embeddedFieldName,
 	FMT_PRINT_FUNCS,
 	LOCAL_TYPE_SUFFIX,
+	promotesMethod,
 	selectsField,
 	suffixPackageName,
 } from "../typechecker/types.js";
@@ -410,8 +411,10 @@ class FmtGen extends TypeSpeller {
 			return returnsString(m) ? { path: null } : null;
 		}
 		if (u?.kind !== "struct") return null;
-		// A field of that name hides the methods of the embedded types.
-		if (selectsField(u, name)) return null;
+		// The checker's method set decides whether an embedded type promotes
+		// it (two embeds tie, or a field of that name hides it); a struct it
+		// computed none for still loses the methods a field hides.
+		if (promotesMethod(u, name) === false || selectsField(u, name)) return null;
 		for (const f of u._structFields ?? []) {
 			if (!f.embedded) continue;
 			const viaPtr = f.type?.kind === "pointer";

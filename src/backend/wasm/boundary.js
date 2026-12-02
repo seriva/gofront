@@ -32,7 +32,11 @@
 //     `memory.buffer`.  Only TypedArrays that already alias that memory (ones
 //     handed out by this facade) may be passed back in.
 
-import { declaredName, UnsupportedError } from "../../typechecker/types.js";
+import {
+	declaredName,
+	promotesMethod,
+	UnsupportedError,
+} from "../../typechecker/types.js";
 import { FIXED_FLOAT_JS } from "../shared/fixed-float.js";
 import {
 	unicodeIsJs,
@@ -2757,8 +2761,10 @@ function ${P}ifin_${key}(v) {
 }
 
 // Methods a struct gets from its embedded structs, shallowest first (a name
-// found twice at one depth is ambiguous and left out).  Each is forwarded
-// through the embedded field's getter: `{ name, via, params, variadic }`.
+// found twice at one depth is ambiguous and left out, as is one the checker's
+// method set does not promote: a field of that name hides it).  Each is
+// forwarded through the embedded field's getter: `{ name, via, params,
+// variadic }`.
 function promotedMethods(info, fields, methods, meta) {
 	const taken = new Set([
 		...methods.map((m) => m.name),
@@ -2793,7 +2799,12 @@ function promotedMethods(info, fields, methods, meta) {
 			}
 		}
 		for (const [n, c] of found) {
-			if (!taken.has(n) && c.length === 1) promoted.push(c[0]);
+			if (
+				!taken.has(n) &&
+				c.length === 1 &&
+				promotesMethod(info.goStruct, n) !== false
+			)
+				promoted.push(c[0]);
 			taken.add(n);
 		}
 		level = next;

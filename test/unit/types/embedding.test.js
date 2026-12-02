@@ -813,3 +813,49 @@ func main() {
 `);
 	assertEqual(errors.length, 0, JSON.stringify(errors));
 });
+
+test("a type switch finds no method whose every promotion a field hides", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Num int
+
+func (n Num) Get() int { return int(n) }
+
+type NumS struct {
+	Get string
+	Num
+}
+
+type WrapS struct{ NumS }
+
+type Getter interface{ Get() int }
+
+type IfS struct {
+	Get string
+	Getter
+}
+
+type WrapI struct{ IfS }
+
+func describe(v any) string {
+	switch v.(type) {
+	case Getter:
+		return "method"
+	default:
+		return "field"
+	}
+}
+
+func main() {
+	var w *WrapS
+	var wi *WrapI
+	var n *NumS
+	fmt.Println(describe(w), describe(wi), describe(n), describe(WrapS{}), describe(&WrapI{}))
+}
+`,
+		"field field field field field\n",
+	);
+});

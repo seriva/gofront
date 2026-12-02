@@ -1541,6 +1541,121 @@ func main() {
 	);
 });
 
+test("a type is not given a method every one of whose promotions a field hides", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Inner struct{ N int }
+
+func (i *Inner) Get() int { return i.N }
+
+type MidS struct {
+	Get string
+	*Inner
+}
+
+type OuterS struct{ MidS }
+
+type Num int
+
+func (n Num) Get() int { return int(n) }
+
+type NumS struct {
+	Get string
+	Num
+}
+
+type Getter interface{ Get() int }
+
+type IfS struct {
+	Get string
+	Getter
+}
+
+type Extra struct{ N int }
+
+func (e *Extra) Get() int  { return e.N }
+func (e *Extra) Name() int { return 1 }
+
+type PartS struct {
+	Get string
+	*Extra
+}
+
+type G = interface{ Get() int }
+
+func main() {
+	var p *MidS
+	_, ok1 := any(p).(G)
+	_, ok2 := any(&OuterS{}).(G)
+	_, ok3 := any(NumS{}).(G)
+	_, ok4 := any(&NumS{}).(G)
+	_, ok5 := any(IfS{}).(G)
+	_, ok6 := any(&PartS{}).(G)
+	_, ok7 := any(&PartS{}).(interface{ Name() int })
+	fmt.Println(ok1, ok2, ok3, ok4, ok5, ok6, ok7)
+	// A nil pointer has no fields to look at: only the method set decides.
+	var po *OuterS
+	var pn *NumS
+	var pi *IfS
+	var pp *PartS
+	_, nil1 := any(po).(G)
+	_, nil2 := any(pn).(G)
+	_, nil3 := any(pi).(G)
+	_, nil4 := any(pp).(G)
+	_, nil5 := any(pp).(interface{ Name() int })
+	fmt.Println(nil1, nil2, nil3, nil4, nil5)
+}
+`,
+		"false false false false false false true\nfalse false false false true\n",
+	);
+});
+
+test("fmt formats through only the methods the method set promotes", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type In struct{}
+
+func (In) String() string { return "in" }
+
+type HasF struct{ String string }
+
+type Deep struct{ In }
+
+type Hid struct {
+	HasF
+	Deep
+}
+
+type A struct{}
+
+func (A) String() string { return "A" }
+
+type B struct{}
+
+func (B) String() string { return "B" }
+
+type Amb struct {
+	A
+	B
+}
+
+func main() {
+	fmt.Println(Hid{HasF{"f"}, Deep{}}, &Hid{}, Amb{})
+	var s fmt.Stringer
+	_, ok := any(Hid{}).(fmt.Stringer)
+	fmt.Println(s == nil, ok)
+}
+`,
+		"{{f} in} &{{} in} {A B}\ntrue false\n",
+	);
+});
+
 // ── Entry point ───────────────────────────────────────────────
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);

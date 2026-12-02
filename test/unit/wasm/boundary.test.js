@@ -2374,6 +2374,56 @@ func main() {
 	assertEqual(res.lines.join("\n"), "7");
 });
 
+test("a js main does not see a promoted method a field of the wasm struct hides", async () => {
+	const res = await compileHybridProject({
+		"lib/lib.go": `//gofront:target wasm
+package lib
+
+type Inner struct{ N int }
+
+func (i *Inner) Get() int { return i.N }
+
+func (i *Inner) Name() string { return "inner" }
+
+type MidS struct {
+	Get string
+	*Inner
+}
+
+type OuterS struct{ MidS }
+
+type Mid2 struct{ Get string }
+
+type Other struct{}
+
+func (Other) Get() int { return 0 }
+
+type Tie struct {
+	Mid2
+	Other
+}
+
+func MakeOuter() *OuterS { return &OuterS{MidS{"not-a-func", &Inner{42}}} }
+
+func MakeTie() *Tie { return &Tie{} }
+`,
+		"main.go": `package main
+
+import "./lib"
+
+type G = interface{ Get() int }
+
+func main() {
+	o := lib.MakeOuter()
+	_, ok := any(o).(G)
+	_, okTie := any(lib.MakeTie()).(G)
+	println(ok, okTie, o.Name(), o.Get, o.Inner.Get())
+}
+`,
+	});
+	assertEqual(res.lines.join("\n"), "false false inner not-a-func 42");
+});
+
 test("generic instances with several type arguments and map values read from a js main", async () => {
 	const res = await compileHybridProject({
 		"g/g.go": `//gofront:target wasm

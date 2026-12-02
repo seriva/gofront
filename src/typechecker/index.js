@@ -1420,7 +1420,12 @@ export class TypeChecker {
 		for (const embed of struct._embeds)
 			this._offerEmbedMethods(struct, embed, best);
 		shadowByFields(struct, best);
-		if (best.size === 0 && old.size === 0) return false;
+		// Recorded even when empty: a struct whose every candidate a field
+		// hides still has a (computed) method set the backends consult.
+		if (best.size === 0 && old.size === 0) {
+			promotedMethods.set(struct, old);
+			return false;
+		}
 		struct.methods ??= new Map();
 		// A method declared on the struct (or set since the last pass) is
 		// not one this pass promoted.

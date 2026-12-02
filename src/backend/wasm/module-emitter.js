@@ -1,6 +1,7 @@
 // src/backend/wasm/module-emitter.js
 // ModuleEmitter: Module IR builder that registers types, imports, globals and functions.
 
+import { promotesMethod } from "../../typechecker/types.js";
 import { namedUnderlying } from "../shared/named-underlying.js";
 import { wTypeKey } from "./boundary.js";
 import { hasErrorUsage, hasPanicNilUsage } from "./prescan.js";
@@ -308,6 +309,8 @@ export class ModuleEmitter {
 			info.fields = fields;
 			info.fieldIndexMap = fieldIndexMap;
 			info.embeds = embeds;
+			// The checked struct, whose method set says what its embeds promote.
+			if (resolvedStruct?.kind === "struct") info.goStruct = resolvedStruct;
 
 			const typeEntry = structEntries[i];
 			typeEntry.fields = fields.map((f) => ({ type: f.wType, mutable: true }));
@@ -1676,10 +1679,12 @@ export class ModuleEmitter {
 	// The shallowest embedded type of `sInfo` (any depth) that declares
 	// `methodName`: its name, the field path to reach it from an `sInfo`
 	// struct, and whether that path goes through an embedded pointer. Null
-	// when two embeds at that depth declare it (ambiguous, as in Go), or when
-	// a field of that name sits at the same or a shallower depth (the field
-	// hides the method).
+	// when the checker's method set of the struct does not promote it (two
+	// embeds tie for it, or a field of that name at the same or a shallower
+	// depth hides it). A struct the checker computed no method set for (an
+	// anonymous struct type) applies those rules while walking.
 	_findPromotedMethod(sInfo, methodName) {
+		if (promotesMethod(sInfo.goStruct, methodName) === false) return null;
 		if (hasFieldNamed(sInfo, methodName)) return null;
 		let level = [{ info: sInfo, path: [], viaPointer: false }];
 		const seen = new Set([sInfo]);

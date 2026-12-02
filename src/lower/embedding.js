@@ -5,6 +5,7 @@ import {
 	ambiguousPromotions,
 	embeddedFieldName,
 	promotedMethods,
+	promotesMethod,
 } from "../typechecker/types.js";
 
 // A method promoted from an embedded struct value but declared on its
@@ -21,19 +22,18 @@ function isNilablePtrRecv(rawEmbed, mType) {
 }
 
 // Whether `mName` needs no stub: the type declares it, a stub for it was
-// pushed already, two embeds tie for it, or a field of that name keeps it
-// out of the method set (`promoted` lacks it).
-function hasNoStub(declared, promoted, mName) {
-	return (
-		declared.has(mName) || (promoted !== undefined && !promoted.has(mName))
-	);
+// pushed already, or the checker's method set of the embedding struct
+// `target` does not promote it (two embeds tie for it, or a field of that
+// name hides it).
+function hasNoStub(declared, target, mName) {
+	return declared.has(mName) || promotesMethod(target, mName) === false;
 }
 
 // An embedded interface (named, literal or `error`) forwards each method of
 // its method set to the interface value in the field.
-function pushInterfaceStubs(stubs, declared, iface, fieldName, promoted) {
+function pushInterfaceStubs(stubs, declared, iface, fieldName, target) {
 	for (const mName of iface.methods?.keys() ?? []) {
-		if (hasNoStub(declared, promoted, mName)) continue;
+		if (hasNoStub(declared, target, mName)) continue;
 		stubs.push({ methodName: mName, fieldName, ifaceEmbed: true });
 		declared.add(mName);
 	}
@@ -46,12 +46,12 @@ function pushValueEmbedStubs(
 	embed,
 	embedName,
 	fieldName,
-	promoted,
+	target,
 	isScalar = false,
 ) {
 	const viaPtr = rawEmbed.kind === "pointer";
 	for (const [mName, mType] of embed.methods?.entries() ?? []) {
-		if (hasNoStub(declared, promoted, mName)) continue;
+		if (hasNoStub(declared, target, mName)) continue;
 		stubs.push({
 			methodName: mName,
 			embedName,
@@ -68,18 +68,12 @@ function pushValueEmbedStubs(
 }
 
 function pushStructEmbedStubs(stubs, declared, ctx) {
-	const {
-		rawEmbed,
-		embed,
-		embedBase,
-		embedName,
-		fieldName,
-		targetPromoted,
-		checker,
-	} = ctx;
+	const { rawEmbed, embed, embedBase, embedName, fieldName, target, checker } =
+		ctx;
 	const embedPromoted = promotedMethods.get(embedBase);
+	const targetPromoted = promotedMethods.get(target);
 	for (const [mName, mType] of embedBase.methods.entries()) {
-		if (hasNoStub(declared, targetPromoted, mName)) continue;
+		if (hasNoStub(declared, target, mName)) continue;
 		const depth = 1 + (embedPromoted?.get(mName)?.depth ?? 0);
 		const bestDepth = targetPromoted?.get(mName)?.depth;
 		if (bestDepth !== undefined && depth > bestDepth) continue;
@@ -101,7 +95,6 @@ export function computeEmbeddedStubs(name, methodDecls, checker) {
 	if (!checker) return [];
 	const resolvedType = checker.types.get(name)?.underlying;
 	if (resolvedType?.kind !== "struct" || !resolvedType._embeds) return [];
-	const targetPromoted = promotedMethods.get(resolvedType);
 
 	// A method two embeds declare at the same depth is in neither method set:
 	// no stub, so the value does not satisfy an interface that needs it.
@@ -121,13 +114,7 @@ export function computeEmbeddedStubs(name, methodDecls, checker) {
 		const embedBase = embed.kind === "named" ? embed.underlying : embed;
 		if (embedBase?.kind === "interface") {
 			if (rawEmbed.kind !== "pointer" && fieldName)
-				pushInterfaceStubs(
-					stubs,
-					declared,
-					embedBase,
-					fieldName,
-					targetPromoted,
-				);
+				pushInterfaceStubs(stubs, declared, embedBase, fieldName, resolvedType);
 			continue;
 		}
 		const embedName = embed.kind === "named" ? embed.name : null;
@@ -142,7 +129,7 @@ export function computeEmbeddedStubs(name, methodDecls, checker) {
 				embed,
 				embedName,
 				fieldName,
-				targetPromoted,
+				resolvedType,
 				Boolean(checker._isScalarStorageType?.(embed)),
 			);
 			continue;
@@ -154,7 +141,7 @@ export function computeEmbeddedStubs(name, methodDecls, checker) {
 			embedBase,
 			embedName,
 			fieldName,
-			targetPromoted,
+			target: resolvedType,
 			checker,
 		});
 	}

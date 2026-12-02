@@ -1116,6 +1116,20 @@ export function isAmbiguousPromotion(struct, name) {
 	return promotedMethods.get(struct)?.get(name)?.ambiguous === true;
 }
 
+// Whether the method set of `struct` gets method `name` from an embedded
+// field, as the checker computed it: one embedded type promotes it at the
+// shallowest depth, no other one ties with it there, no field of that name
+// sits at the same or a shallower depth, and the struct does not declare it
+// itself. Null when the checker computed no promotions for `struct` (it
+// embeds nothing, or it is not a struct the checker saw). Every pass that
+// emits or dispatches a promoted method asks this rather than re-deriving
+// Go's selection rules.
+export function promotesMethod(struct, name) {
+	const set = promotedMethods.get(struct);
+	if (!set) return null;
+	return Boolean(set.get(name)?.mType);
+}
+
 // The ambiguous method names of `struct` (see isAmbiguousPromotion).
 export function ambiguousPromotions(struct) {
 	const names = [];
