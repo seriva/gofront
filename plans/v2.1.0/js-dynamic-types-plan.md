@@ -1,7 +1,7 @@
 # JS Dynamic Type Identity & Map Keys — Design Plan
 
 **Version:** v2.1.0  
-**Status:** In Progress  
+**Status:** Completed (2026-12-02)  
 **Base branch:** main  
 **Related:** Scheduled from `plans/follow-ups.md` on 2026-12-01 (`/bs-plan follow-ups`, all clusters scheduled by user). Origin PRs #278, #289 (codegen-fixes P3), #330, #340, #341, #345, #353. Siblings of [js-codegen-semantics-plan.md](js-codegen-semantics-plan.md) (shares `src/backend/js/{expressions,type-info,runtime}.js`; land this plan's Phase 1 first). Follow-ups F116/F117 were deferred by the user on PR #341 and are now scheduled by the user's 2026-12-01 "all follow-ups" decision.  
 **Release note:** Values held in an `any` now keep their exact Go type in JavaScript output, so comparisons, type switches, type assertions and map keys behave as in Go for complex numbers, named pointer types, generic types and anonymous struct or interface type arguments. Maps keyed by `any`, arrays or structs no longer merge distinct keys or crash on a key that refers to itself.
