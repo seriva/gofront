@@ -1,7 +1,7 @@
 # Tooling, `.d.ts` Namespaces, Embed & Templ Fixes — Design Plan
 
 **Version:** v2.1.0  
-**Status:** Draft  
+**Status:** In Progress  
 **Base branch:** main  
 **Related:** Scheduled from `plans/follow-ups.md` on 2026-12-01 (`/bs-plan follow-ups`, all clusters scheduled by user). Origin PRs #276, #282 (go-embed), #309, #310 (incremental-builds), #322 (gom-signals), #324, #325 (typed-web-fixes), #333, #338, #355. Independent of the other v2.1.0 plans; phases are independent of each other. Reviewed 2026-12-01 (`/bs-plan review`): 18 sibling paths added, F63 moved to its own root (Phase 5, user decision), F61 fix set to ctime in the key (user decision).  
 **Release note:** Go code can now name and convert types declared inside a `.d.ts` `declare namespace`, `//go:embed` reports misplaced directives, invalid patterns and reads of a directory with Go's messages, and a struct field now hides a promoted method of the same name as in Go. `gofront dev` no longer serves a stale build after an edit that keeps a file's size and timestamp, `import ".."` resolves as a local package, and `.templ` text may contain words like `if` or `case`, `<style>`/`<script>` bodies and composite literals in `switch` cases.
