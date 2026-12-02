@@ -17,7 +17,7 @@ order = 0
 
 [[layers]]
 name  = "support"
-paths = ["src/compiler.js", "src/link/*", "src/resolver.js", "src/dts-parser.js", "src/cli/*"]
+paths = ["src/compiler.js", "src/link/*", "src/resolver.js", "src/file-stamp.js", "src/dts-parser.js", "src/cli/*"]
 order = 1
 
 [[layers]]

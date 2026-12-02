@@ -5,15 +5,16 @@
 // such as `_embeds` are copied too), and the passes that rewrite ASTs in place
 // (type renaming, lowering, code generation) only ever touch the copy.
 
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
+import { fileStamp } from "../file-stamp.js";
 import { Lexer } from "../lexer/lexer.js";
 import { TemplLexer } from "../lexer/templ-lexer.js";
 import { cloneAst } from "../lower/walk.js";
 import { Parser } from "../parser/index.js";
 import { TemplParser } from "../parser/templ.js";
 
-// Map<filePath, { mtime: number, ast: object }>
+// Map<filePath, { mtime: string, ast: object }>
 const _parseCache = new Map();
 
 // The cache is bounded; the least recently used file goes first.
@@ -53,7 +54,7 @@ export function parseCacheSize() {
 // The AST of `filePath` as this build's own copy.
 export function parseGoFrontFile(filePath) {
 	const key = resolve(filePath);
-	const mtime = statSync(filePath).mtimeMs;
+	const mtime = fileStamp(filePath);
 	const cached = _parseCache.get(key);
 	if (cached && cached.mtime === mtime) {
 		_parseCache.delete(key);
