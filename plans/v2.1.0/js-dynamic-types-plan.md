@@ -144,15 +144,15 @@ Root: `__ik` (`runtime.js:1036`) keys an array by `"" + k` (joined elements, no 
   - Done when: panic texts match Go on js/both
 
 ### Phase 3: Map keys encode type and value (root `js-map-key-encoding`)
-- [ ] Task 3.1: `__ik`/`__sk` encode (type key, value) recursively; arrays never joined; pointers and cross-origin objects by identity (F25, F153, S-key2, S-key4, S-key5, S-key6, S-key7)
+- [x] Task 3.1: `__ik`/`__sk` encode (type key, value) recursively; arrays never joined; pointers and cross-origin objects by identity (F25, F153, S-key2, S-key4, S-key5, S-key6, S-key7)
   - Files: `src/backend/js/runtime.js`, `src/backend/js/expressions.js` (pass static key type to `__ik`, `:682`)
   - Test: `test/unit/wasm/map-keys.test.js` (all targets) — F25, F153, S-key2, S-key4, S-key5, S-key6, S-key7
   - Done when: all print Go's lengths/values; S-key1/S-key3 controls unchanged
-- [ ] Task 3.2: Type-parameter maps always encode through `__ikt` with the instantiated key type, including `any` keys and cross-origin windows (F83, F151)
+- [x] Task 3.2: Type-parameter maps always encode through `__ikt` with the instantiated key type, including `any` keys and cross-origin windows (F83, F151)
   - Files: `src/backend/js/runtime.js`, `src/backend/js/expressions.js` (`__ikt` emission, `:657-669`; `_ifaceKeyDyn` is set at `src/typechecker/expressions.js:1535`), `src/backend/js/type-info.js`
   - Test: same file — F83, F151 (and `maps.Clone` of a cross-origin key under `runJs` host globals in `test/unit/compiler/web-packages.test.js`)
   - Done when: `4 1`, `2 1 2`, and cross-origin clone length `1`
-- [ ] Task 3.3: Key decoding restores complex and composite keys; struct encoding stops at pointer fields so cycles terminate; NaN in an encoded key gets a fresh id (F73, F154, S-key8); rewrite the "Map keys" row of `docs/go-compatibility.md` (`:322`, today: unnamed struct keys collapse to `"[object Object]"`, array keys join their elements, `NaN` equals itself) to the new behaviour, keeping `NaN` equal to itself only for plain float-keyed maps
+- [x] Task 3.3: Key decoding restores complex and composite keys; struct encoding stops at pointer fields so cycles terminate; NaN in an encoded key gets a fresh id (F73, F154, S-key8); rewrite the "Map keys" row of `docs/go-compatibility.md` (`:322`, today: unnamed struct keys collapse to `"[object Object]"`, array keys join their elements, `NaN` equals itself) to the new behaviour, keeping `NaN` equal to itself only for plain float-keyed maps
   - Files: `src/backend/js/runtime.js`, `docs/go-compatibility.md`
   - Test: same file — F73 (`map[(3+0i):1]`), F154 (`1`), S-key8 (`2 2`)
   - Done when: all three match Go on js/both; the docs row no longer describes merged struct/array keys and limits the NaN note to plain float keys

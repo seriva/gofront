@@ -1297,7 +1297,7 @@ return out`;
 	assertEqual(parity(body), `${cases.map((c) => c[2]).join("|")}|`);
 });
 
-test("BigInt and struct keys encoding and comparison helpers", () => {
+test("BigInt and struct keys encoding helpers", () => {
 	const code = `
 ${HELPER_UHN};
 ${HELPER_UHX};
@@ -1310,17 +1310,11 @@ return {
   keysLen: Object.keys(m).length,
   ik: __ik(123n),
   kd: __kd(__ik(123n)),
-  kcmpEq: __kcmp(s1, s1),
-  kcmpLt: __kcmp(s1, s2),
-  kcmpGt: __kcmp(s2, s1),
 };`;
 	const res = new Function(code)();
 	assertEqual(res.keysLen, 2);
 	assertEqual(res.ik, "\u0001bigint:123");
 	assertEqual(res.kd, 123n);
-	assertEqual(res.kcmpEq, 0);
-	assertEqual(res.kcmpLt, -1);
-	assertEqual(res.kcmpGt, 1);
 });
 
 test("64-bit int and uint Printf verbs and any boxing (Task 1.3)", async () => {

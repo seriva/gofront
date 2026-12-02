@@ -1911,6 +1911,34 @@ test("== on structs and arrays holding a cross-origin .d.ts object compares it b
 	assertEqual(out, "true true true true\nfalse false true");
 });
 
+test("a cross-origin .d.ts object keys a map by identity, also through maps.Clone", () => {
+	const out = runHost(
+		`${FMT_HEAD}
+	type SAny struct{ X any }
+	c, o := crossWin, plainObj
+	m := map[any]int{c: 1, o: 2, 1: 3, "1": 4}
+	m[c]++
+	n := maps.Clone(m)
+	fmt.Println(len(m), m[c], m[o], len(n), n[c], n[o], n[1], n["1"])
+	s := map[SAny]int{{c}: 1, {o}: 2}
+	s[SAny{c}] += 5
+	b := map[Box]int{{P: c}: 1, {P: o}: 2}
+	b[Box{P: c}] += 5
+	a := map[[1]any]int{{c}: 1, {o}: 2}
+	a[[1]any{c}] += 5
+	fmt.Println(len(s), s[SAny{c}], s[SAny{o}], len(b), b[Box{P: c}], len(a), a[[1]any{c}])
+	for k := range n {
+		if k == any(c) {
+			fmt.Println("found the window")
+		}
+	}
+}
+`.replace('"fmt"', '"fmt"\n\t"maps"'),
+		{ crossWin: crossOrigin() },
+	);
+	assertEqual(out, "4 2 2 4 2 2 3 4\n2 6 2 2 6 2 6\nfound the window");
+});
+
 test("boxing a .d.ts object leaves it unmodified", () => {
 	const obj = hostObj("Plain");
 	const out = runHost(

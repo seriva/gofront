@@ -18,6 +18,7 @@ import {
 } from "../../typechecker/types.js";
 import { goTypeName } from "../shared/fmt-types.js";
 import { isGenericComposite, mentionsTypeParam } from "./expressions.js";
+import { jsMemberName } from "./names.js";
 
 // The one spelling of a predeclared type that has several.
 const BASIC_KEY_NAMES = { byte: "uint8", rune: "int32", any: "interface {}" };
@@ -259,13 +260,33 @@ export const typeInfoGenMethods = {
 		);
 	},
 
+	// Whether the checked copy of stdlib function `decl` (the template carries
+	// no marks, see `_checked`) indexes a map by a key typed by one of `names`:
+	// it needs the instantiated key type (`__ikt`).
+	_declKeysByTypeParam(decl, names) {
+		const checked = decl?._checked?.();
+		if (!checked || checked === decl) return false;
+		const walk = (n) => {
+			if (Array.isArray(n)) return n.some(walk);
+			if (!n || typeof n !== "object") return false;
+			if (n._ifaceKeyDyn && names.has(n._ifaceKeyParam)) return true;
+			let found = false;
+			forEachChild(n, (c) => {
+				found = found || walk(c);
+			});
+			return found;
+		};
+		return walk(checked.body);
+	},
+
 	// Whether callers of generic function `generic` pass type information.
 	_genericFnNeedsTypeInfo(generic) {
 		const decl = generic?.declNode;
 		if (!decl) return false;
-		return this._declNeedsTypeInfo(
-			decl,
-			(decl.typeParams ?? []).map((tp) => tp.name),
+		const names = (decl.typeParams ?? []).map((tp) => tp.name);
+		return (
+			this._declNeedsTypeInfo(decl, names) ||
+			this._declKeysByTypeParam(decl, new Set(names))
 		);
 	},
 
@@ -293,6 +314,7 @@ export const typeInfoGenMethods = {
 		let k = "";
 		if (isAny(u) || u?.kind === "interface") k = "iface";
 		else if (u?.kind === "basic") k = u.name;
+		else if (u?.kind === "pointer") k = "ptr";
 		else if (u?.kind === "slice") {
 			const elem = u.elem?.kind === "basic" ? u.elem.name : null;
 			if (elem === "byte" || elem === "uint8") k = "[]byte";
@@ -361,8 +383,7 @@ export const typeInfoGenMethods = {
 
 	// How `__ik` tells the dynamic type of an interface map key apart where
 	// the JS value cannot: the numeric type name for types sharing a JS
-	// representation with `int`/`float64`/`int64`, `*` for pointers (keyed by
-	// identity) and `!type` for types Go cannot hash.
+	// representation with `int`/`float64`/`int64`, `!type` for types Go cannot hash.
 	_ifaceKeyTag(t) {
 		if (!t || mentionsTypeParam(t)) return null;
 		if (t.kind === "named") {
@@ -372,7 +393,6 @@ export const typeInfoGenMethods = {
 				? `!${goTypeName(t)}`
 				: null;
 		}
-		if (t.kind === "pointer") return "*";
 		if (t.kind === "slice" || t.kind === "map" || t.kind === "func")
 			return `!${this._dynTypeName(t)}`;
 		if (t.kind !== "basic") return null;
@@ -588,6 +608,74 @@ export const typeInfoGenMethods = {
 		return null;
 	},
 
+	// The key descriptor of type `t` (see HELPER_STRUCT_KEY): `1` where a value
+	// is a pointer, `2` an interface value, `10 + i` the type of type parameter
+	// `i`, `{ elem: d }` for an array whose elements are described by `d`,
+	// `{ fields: [[name, d], ...] }` for an unnamed struct; null when the value
+	// is encoded as it is. A struct class describes itself. `_useKeyDesc`
+	// writes it as the JS literal the run time reads.
+	_keyDesc(t, depth = 0, tp = null) {
+		if (!t || depth > 8) return null;
+		if (t.kind === "typeParam") {
+			const i = tp?.indexOf(t.name) ?? -1;
+			return i >= 0 ? 10 + i : null;
+		}
+		const u = this._underlyingOf(t) ?? t;
+		if (isAny(u)) return 2;
+		switch (u.kind) {
+			case "pointer":
+				return 1;
+			case "interface":
+				return 2;
+			case "array": {
+				const elem = this._keyDesc(u.elem, depth + 1, tp);
+				return elem && { elem };
+			}
+			case "struct":
+				return t.name || u.name
+					? null
+					: this._keyDescFields(u.fields?.entries(), depth, tp);
+			default:
+				return null;
+		}
+	},
+
+	// Descriptor `d` as a JS literal (`[d]` for an array, `{field: d}` for a
+	// struct), or null; an interface value in it, or a type parameter's type
+	// (which may be an interface type), needs `__ki`.
+	_useKeyDesc(d) {
+		if (d == null) return null;
+		if (typeof d === "number") {
+			if (d === 2 || d >= 10) this.useHelper("ik");
+			return String(d);
+		}
+		if (d.elem) return `[${this._useKeyDesc(d.elem)}]`;
+		const parts = d.fields.map(
+			([name, f]) => `${JSON.stringify(name)}: ${this._useKeyDesc(f)}`,
+		);
+		return `{ ${parts.join(", ")} }`;
+	},
+
+	// The struct descriptor for the fields `[name, type]` that need one.
+	_keyDescFields(entries, depth = 0, tp = null) {
+		const fields = [];
+		for (const [name, type] of entries ?? []) {
+			const d = this._keyDesc(type, depth + 1, tp);
+			if (d) fields.push([jsMemberName(name), d]);
+		}
+		return fields.length > 0 ? { fields } : null;
+	},
+
+	// Registers the descriptor of an unnamed array or struct type (or a defined
+	// array type) by its type key, which an interface value carries as `__t`.
+	_noteKeyDesc(t, k) {
+		if (!t || mentionsTypeParam(t) || this._kdKeys.has(k)) return;
+		const u = this._underlyingOf(t);
+		if (u?.kind !== "array" && (t.name || u?.kind !== "struct")) return;
+		const d = this._keyDesc(t);
+		if (d) this._kdKeys.set(k, d);
+	},
+
 	// A named slice, array or map type: its values are plain JS arrays and
 	// objects, told apart in an interface by a tag carrying the type's name.
 	_isNamedComposite(t) {
@@ -611,7 +699,10 @@ export const typeInfoGenMethods = {
 			case "array":
 				return this._cmpDeps(u.elem, deps, depth + 1);
 			case "struct":
-				for (const f of u.fields?.values() ?? [])
+				// Not the fields an embedded struct promotes: only the declared ones.
+				for (const f of u._structFields?.map((x) => x.type) ??
+					u.fields?.values() ??
+					[])
 					if (this._cmpDeps(f, deps, depth + 1) === true) return true;
 				return deps;
 			default:
@@ -662,6 +753,7 @@ export const typeInfoGenMethods = {
 	_dynTypeName(t) {
 		const k = this._dynTypeKey(t);
 		this._noteUncomparableKey(t, k);
+		this._noteKeyDesc(t, k);
 		return k;
 	},
 

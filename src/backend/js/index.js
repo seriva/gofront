@@ -311,6 +311,7 @@ export class CodeGen {
 		// Type keys seen, with the Go names of those Go cannot compare (null:
 		// none to register), and `.<name>` Go names (`_noteUncomparableKey`).
 		this._uhKeys = new Map();
+		this._kdKeys = new Map();
 		this.namedWrapperNames = new Set();
 		this._classBindings = new Set(); // package-level type names whose class a local could hide
 		this.collectedCss = [];
@@ -467,7 +468,7 @@ export class CodeGen {
 		const initNames = this._emitFuncDecls(program);
 		this._emitHoistedLocals(hoistedAt);
 		this._callInitAndMain(initNames, program, isTest);
-		const uhKeys = this._uhKeyLines();
+		const uhKeys = [...this._uhKeyLines(), ...this._kdKeyLines()];
 		this.out.unshift(...uhKeys);
 		const prependedLines = this._prependHelpers(isTest) + uhKeys.length;
 		return this._finalizeOutput(prependedLines);
@@ -905,6 +906,16 @@ export class CodeGen {
 		return idx.length ? `[${[goName, ...idx].join(", ")}]` : null;
 	}
 
+	// The line registering the key descriptors `_noteKeyDesc` and
+	// `_noteStructKeyDesc` recorded, when the program encodes keys at all.
+	_kdKeyLines() {
+		if (!this._helpers.has("structKey")) return [];
+		const sets = [...this._kdKeys].map(
+			([k, d]) => `.set(${JSON.stringify(k)}, ${this._useKeyDesc(d)})`,
+		);
+		return sets.length > 0 ? [`__kdr${sets.join("")};`] : [];
+	}
+
 	// The line registering the keys `_noteUncomparableKey` recorded, if any.
 	_uhKeyLines() {
 		const sets = [...this._uhKeys]
@@ -1146,17 +1157,26 @@ export class CodeGen {
 		this.line("}");
 	}
 
-	// JS object keys are strings: a struct used as a map key becomes an
-	// injective encoding of its fields (see HELPER_STRUCT_KEY), so equal values
-	// share a key and distinct values never collide.
-	_genStructKeyString(_name, fields) {
-		if (fields.some((f) => f.name === "toString")) return;
-		if (fields.length === 0) {
+	// A struct used as a map key is encoded by value at the key site (see
+	// HELPER_STRUCT_KEY); the class's descriptor is registered under its name.
+	// An empty struct prints as `{}`.
+	_noteStructKeyDesc(name, fields) {
+		const desc = this._structKeyDesc(name, fields);
+		if (desc) this._kdKeys.set(jsClassName(name), desc);
+		if (fields.length === 0 && !fields.some((f) => f.name === "toString"))
 			this.line('toString() { return "{}"; }');
-			return;
-		}
-		this.useHelper("structKey");
-		this.line("toString() { return __sk(this); }");
+	}
+
+	// The key descriptor of struct class `name` (see `_keyDesc`): where a field
+	// holds a pointer or an interface value, or an array or unnamed struct that
+	// does. A field of a type parameter's type is read from the instance's type
+	// arguments (`10 + index`).
+	_structKeyDesc(name, fields) {
+		const resolved = this.checker?.types.get(name)?.underlying;
+		if (resolved?.kind !== "struct") return null;
+		const tp = this._genericTypeParamNames(name);
+		const entries = fields.map((f) => [f.name, resolved.fields.get(f.name)]);
+		return this._keyDescFields(entries, 0, tp);
 	}
 
 	// The box of an array type whose elements are struct or array values
@@ -1249,7 +1269,7 @@ export class CodeGen {
 			}
 			this._genEmbeddedMethodStubs(name, methodDecls);
 			this._genStructClone(name, structTypeAst, fields);
-			this._genStructKeyString(name, fields);
+			this._noteStructKeyDesc(name, fields);
 		});
 		this.line("}");
 		// Lets generic `p.value` dereferences resolve to the struct itself.

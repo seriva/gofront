@@ -663,7 +663,11 @@ function complexConstNeg(e, depth) {
 
 export const expressionGenMethods = {
 	genExpr(expr) {
-		if (expr._asComplex && !expr._complexWrapping) {
+		// A key is encoded around the complex value, not inside it.
+		const keying =
+			(expr._mapKeyEnc && !expr._mapKeying) ||
+			(expr._ifaceKey && !expr._ifaceKeying);
+		if (expr._asComplex && !expr._complexWrapping && !keying) {
 			expr._complexWrapping = true;
 			try {
 				return `{ re: ${this.genExpr(expr)}, im: 0 }`;
@@ -706,8 +710,9 @@ export const expressionGenMethods = {
 			expr._mapKeying = true;
 			try {
 				this.useHelper("structKey");
-				const enc = expr._mapKeyEnc === "pk" ? "__pk" : "__sk";
-				return `${enc}(${this.genExpr(expr)})`;
+				if (expr._mapKeyEnc === "pk") return `__pk(${this.genExpr(expr)})`;
+				const d = this._useKeyDesc(this._keyDesc(expr._mapKeyType));
+				return `__sk(${this.genExpr(expr)}${d ? `, ${d}` : ""})`;
 			} finally {
 				expr._mapKeying = false;
 			}
@@ -3648,6 +3653,10 @@ export const expressionGenMethods = {
 		this.useHelper("generics");
 		if (this._is64BitUnsigned(t)) return "__zu64";
 		if (isComplex(t)) return "__zc";
+		// A pointer and an interface value say so, as map keys differ by it.
+		const u = this._underlyingOf(t);
+		if (u?.kind === "pointer") return "__zp";
+		if (isAny(u) || u?.kind === "interface") return "__zi";
 		const zero = this.zeroValueForType(t);
 		return Object.hasOwn(SHARED_ZERO_FACTORIES, zero)
 			? SHARED_ZERO_FACTORIES[zero]
