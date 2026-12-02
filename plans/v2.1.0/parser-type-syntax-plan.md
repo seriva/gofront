@@ -27,7 +27,7 @@ Go parses the contents of `[` … `]` after a name as a list that may hold types
 | **In scope: core** | Root `bracket-list-guess`: one `parseBracketList` that accepts types-or-expressions and classifies afterwards, plus one `exprToTypeNode` shared by the parser and the checker, replacing `looksLikeTypeArgList`/`tryParseTypeLiteralArgs`/`_hasTopLevelComma` (`src/parser/expressions.js:286,312,328`), `_looksLikeTypeParamList` (`src/parser/declarations.js:107`), `_isGenericInstanceAt`'s `{` bail-out (`:136`), `_looksLikeTypeArgListInType` (`src/parser/types.js:63`), `_looksLikeUnionConstraint` (`:138`), and the checker's local `toTypeNode` (`src/typechecker/expressions.js:1595`) | F19, F84, F87, F105, F127, F146, S-par3, S-par4, R-td3–R-td6, R-uc2, R-uc3, R-ex10–R-ex12, R-pr4, R-pr5 | |
 | **In scope: core** | Root `paren-type`: `parseType` accepts `"(" Type ")"` in every type position (including param lists and receivers); a parenthesized operand directly before a composite literal's `{` is a syntax error | F24, F55, S-par6, R-pt1–R-pt8, R-cl1 | |
 | **Excluded: runtime / platform** | `chan` types | `func f(s chan int)` | No channels (no-runtime principle); clear parse error kept |
-| **Excluded: deferred** | Go's diagnostics for `type G[T *int] struct{}` (parsed as an array type, as in Go) | `undefined: T` text | Diagnostic wording belongs to [diagnostic-text-2-plan.md](diagnostic-text-2-plan.md); this plan only matches Go's parse |
+| **Excluded: deferred** | Go's diagnostics for `type G[T *int] struct{}` (parsed as an array type, as in Go) | `undefined: T` text | Diagnostic wording belongs to [diagnostic-text-2-plan.md](../v2.2.0/diagnostic-text-2-plan.md); this plan only matches Go's parse |
 
 ---
 

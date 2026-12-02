@@ -30,7 +30,7 @@ Close the checker gaps where GoFront accepts invalid Go or rejects valid Go arou
 | **In scope: core** | Root `generic-expr-forms`: instantiated generic aliases as expressions; type-parameter conversions on every target; function-local generic types | F15, F104, L113-local-generics (new), R-gx1–R-gx4 | |
 | **Excluded: deferred** | Dot-import of a stdlib package colliding with a package-level name (`import . "strings"; func ToUpper`) | `dot-import of 'strings' is not supported` today | Stdlib dot-imports are rejected before the collision rule applies; user-package dot imports keep pre-release-fixes P3 rules |
 | **Excluded: runtime / platform** | `chan` types in constraints or parameters | `func f(s chan int)` | No goroutines/channels (no-runtime principle); parser keeps its clear error |
-| **Excluded: deferred** | Diagnostic wording for these errors beyond the Go substring | `in call to G, T (type U) does not satisfy I (missing method M)` full text | Owned by [diagnostic-text-2-plan.md](diagnostic-text-2-plan.md) |
+| **Excluded: deferred** | Diagnostic wording for these errors beyond the Go substring | `in call to G, T (type U) does not satisfy I (missing method M)` full text | Owned by [diagnostic-text-2-plan.md](../v2.2.0/diagnostic-text-2-plan.md) |
 
 ---
 
