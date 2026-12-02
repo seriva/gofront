@@ -187,3 +187,60 @@ func main() {
 		"4 3\n",
 	);
 });
+
+for (const [name, body, want] of [
+	[
+		"an array length",
+		"var a [c]int\n\t_ = a",
+		"invalid array length c (complex128 constant): must be integer",
+	],
+	[
+		"a slice literal index",
+		"_ = []int{c: 1}",
+		"index c must be integer constant",
+	],
+	[
+		"an array literal index",
+		"_ = [4]int{c: 1}",
+		"index c must be integer constant",
+	],
+	[
+		"a make size",
+		"_ = make([]int, c)",
+		"invalid argument: size c (complex128 constant) must be integer",
+	],
+]) {
+	test(`a typed complex constant is not an integer: ${name}`, () => {
+		const { errors } = compile(
+			`package main\n\nconst c complex128 = 3 + 0i\n\nfunc main() {\n\t${body}\n}\n`,
+		);
+		assertErrorContains(errors, want);
+	});
+}
+
+test("a complex64 constant is not an array length", () => {
+	const { errors } = compile(
+		"package main\n\nconst c complex64 = 3 + 0i\n\nvar a [c]int\n\nfunc main() { _ = a }\n",
+	);
+	assertErrorContains(
+		errors,
+		"invalid array length c (complex64 constant): must be integer",
+	);
+});
+
+test("complex conversions fold in an array length", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+var a [int(real(complex128(3 + 4i)))]int
+var b [int(imag(complex64(3 + 4i)))]int
+
+func main() {
+	fmt.Println(len(a), len(b))
+}
+`,
+		"3 4\n",
+	);
+});

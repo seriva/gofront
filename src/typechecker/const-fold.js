@@ -1,16 +1,20 @@
 // Backend-independent evaluation of Go constant expressions.
 //
-// A constant value is `{ k, v, t, i }`:
+// A constant value is `{ k, v, t, r, w }`:
 //   k — "INT" | "FLOAT" | "STRING" | "BOOL" | "COMPLEX"
 //   v — BigInt (INT), Number (FLOAT), string or boolean; `{ re, im }` of two
-//       Numbers for an untyped COMPLEX (typed complex constants are not folded)
+//       Numbers for a COMPLEX
 //   t — basic type name of a typed constant ("int8", "float64", …); absent
 //       for untyped constants, which are exact (BigInt) and may exceed every
 //       Go type until they are converted or assigned
-//   i — for an untyped integral FLOAT, its exact BigInt value, so that
-//       `1e18 + 1` stays exact when it later becomes an integer
-//   r — for an untyped decimal FLOAT, its exact value `{ n, e }` = n * 10^-e
-//       (BigInt n), so `0.2 + 0.1` is exactly 0.3 before it rounds to float64
+//   r — for an untyped FLOAT, its exact value as a reduced fraction
+//       `{ num, den }` (BigInt, den > 0), so `0.2 + 0.1` is exactly 0.3 and
+//       `1e500 / 1e400` exactly 1e100; `v` is its float64 rounding (±Infinity
+//       past float64 range).  Absent when `v` itself is the exact value.
+//   w — for an untyped FLOAT whose fraction would pass MAX_RAT_BITS
+//       (`1e100000`, `1e-6000`): an approximate `{ m, e }` = m * 10^e
+//       (1 <= |m| < 10) with `v` = ±Infinity or 0.  It is still a constant, so
+//       a conversion or assignment reports that it overflows (or truncates).
 //
 // The checker evaluates constant expressions with these helpers and attaches
 // the result to the AST node (`_const`); both backends emit that value.
@@ -26,11 +30,11 @@ const COMPLEX = "COMPLEX";
 // Shift counts beyond this are left to the runtime (Go allows larger shifts
 // of untyped constants, but no program needs a 4096-bit intermediate).
 const MAX_SHIFT = 4096n;
-// Exact decimal exponents and digit counts beyond this fall back to doubles.
-const MAX_DECIMAL_EXP = 5000;
-const MAX_DECIMAL_LIMIT = 10n ** BigInt(MAX_DECIMAL_EXP);
-// Digits kept for a non-terminating quotient beyond float64 range.
-const QUOTIENT_DIGITS = 60;
+// An untyped float whose numerator or denominator needs more bits than this
+// keeps only an approximate `w` form (Go's go/constant uses the same limit).
+const MAX_RAT_BITS = 4096;
+// log2(10): bits per decimal digit.
+const BITS_PER_DIGIT = Math.log2(10);
 
 // Value ranges of the integer types.
 export const INT_RANGES = {
@@ -55,11 +59,9 @@ export const intConst = (v) => ({ k: INT, v });
 
 export const complexConst = (re, im) => ({ k: COMPLEX, v: { re, im } });
 
-// An untyped float constant of the Number `n` (integral values stay exact).
+// An untyped float constant of the Number `n` (its exact value is `n`).
 export function floatConstOf(n) {
-	return Number.isInteger(n)
-		? { k: FLOAT, v: n, i: BigInt(n) }
-		: { k: FLOAT, v: n };
+	return { k: FLOAT, v: n };
 }
 
 // Real part of an untyped numeric constant as an untyped float, or null when
@@ -69,55 +71,129 @@ export function realOfConst(val) {
 	return val.v.im === 0 ? floatConstOf(val.v.re) : null;
 }
 
-// Exact integer value of a decimal float literal (`1e18`, `2.50e1`), or null.
-function exactIntOfFloatText(text) {
+const absBig = (n) => (n < 0n ? -n : n);
+
+const bitLen = (n) => (n === 0n ? 0 : absBig(n).toString(2).length);
+
+function gcd(a, b) {
+	let x = absBig(a);
+	let y = absBig(b);
+	while (y !== 0n) [x, y] = [y, x % y];
+	return x;
+}
+
+// `num / den` rounded to the nearest float64 (ties to even).
+function ratToFloat(num, den) {
+	if (num === 0n) return 0;
+	const a = absBig(num);
+	// Scale so the quotient has 55 bits: 53 for the mantissa, a rounding bit
+	// and a sticky bit that records any remainder.
+	let s = 55 - (bitLen(a) - bitLen(den));
+	let q;
+	let rem;
+	for (;;) {
+		const top = s >= 0 ? a << BigInt(s) : a;
+		const bottom = s >= 0 ? den : den << BigInt(-s);
+		q = top / bottom;
+		rem = top % bottom;
+		if (q >= 1n << 54n) break;
+		s++;
+	}
+	if (rem !== 0n) q |= 1n;
+	// Number(q) rounds the 55 bits to 53; the power-of-two scaling is exact
+	// unless the result leaves the normal range.
+	let x = Number(q);
+	for (; s > 1000; s -= 1000) x *= 2 ** -1000;
+	for (; s < -1000; s += 1000) x *= 2 ** 1000;
+	x *= 2 ** -s;
+	return num < 0n ? -x : x;
+}
+
+// The exact fraction of a finite float64.
+function ratOfDouble(x) {
+	let den = 1n;
+	while (!Number.isInteger(x)) {
+		x *= 2;
+		den <<= 1n;
+	}
+	return { num: BigInt(x), den };
+}
+
+// `{ m, e }` (m * 10^e, 1 <= |m| < 10) of `m * 10^e` for any finite m, or
+// null for zero.
+function normWide(m, e) {
+	if (m === 0 || !Number.isFinite(m)) return null;
+	const d = Math.floor(Math.log10(Math.abs(m)));
+	let mm = m / 10 ** d;
+	let ee = e + d;
+	if (Math.abs(mm) >= 10) {
+		mm /= 10;
+		ee++;
+	} else if (Math.abs(mm) < 1) {
+		mm *= 10;
+		ee--;
+	}
+	return { m: mm, e: ee };
+}
+
+// The approximate `{ m, e }` form of `num / den` (num !== 0).
+function ratToWide(num, den) {
+	const a = absBig(num);
+	const k = 20 - (a.toString().length - den.toString().length);
+	const q = (k >= 0 ? a * 10n ** BigInt(k) : a / 10n ** BigInt(-k)) / den;
+	const digits = q.toString();
+	const m = Number(`${digits[0]}.${digits.slice(1, 18)}`);
+	return { m: num < 0n ? -m : m, e: digits.length - 1 - k };
+}
+
+// The float constant of the approximate value `m * 10^e`.  Within float64
+// range it is a plain Number; past it, `v` is ±Infinity or 0 and `w` keeps
+// the magnitude.
+function wideConst(w) {
+	if (!w) return { k: FLOAT, v: 0 };
+	if (w.e > 308) return { k: FLOAT, v: w.m < 0 ? -Infinity : Infinity, w };
+	if (w.e < -324) return { k: FLOAT, v: 0, w };
+	return { k: FLOAT, v: Number(`${w.m}e${w.e}`) };
+}
+
+// The float constant of the exact fraction `num / den` (den !== 0).  A
+// fraction past MAX_RAT_BITS keeps only its approximate magnitude.
+function ratConst(num, den) {
+	if (den < 0n) {
+		num = -num;
+		den = -den;
+	}
+	const g = gcd(num, den);
+	if (g > 1n) {
+		num /= g;
+		den /= g;
+	}
+	if (bitLen(num) > MAX_RAT_BITS || bitLen(den) > MAX_RAT_BITS)
+		return wideConst(ratToWide(num, den));
+	return { k: FLOAT, v: ratToFloat(num, den), r: { num, den } };
+}
+
+// The float constant of a decimal float literal (`1e400`, `0.1`).
+function floatConstFromText(text) {
 	const m = /^(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(text);
-	if (!m) return null;
+	if (!m) return { k: FLOAT, v: Number(text) };
 	const frac = m[2] ?? "";
-	const digits = `${m[1]}${frac}` || "0";
-	const exp = Number(m[3] ?? 0) - frac.length;
-	if (exp > MAX_DECIMAL_EXP) return null;
-	if (exp >= 0) return BigInt(digits) * 10n ** BigInt(exp);
-	const cut = digits.length + exp;
-	if (!/^0*$/.test(digits.slice(Math.max(cut, 0)))) return null;
-	return cut > 0 ? BigInt(digits.slice(0, cut)) : 0n;
-}
-
-// Exact decimal value `{ n, e }` (n * 10^-e) of a decimal float literal, or null.
-function exactDecimalOfFloatText(text) {
-	const m = /^(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(text);
-	if (!m) return null;
-	const frac = m[2] ?? "";
-	const digits = `${m[1]}${frac}` || "0";
-	const e = frac.length - Number(m[3] ?? 0);
-	// Too large to expand: kept compact (never used for arithmetic), so the
-	// literal still overflows a float type and prints as Go does.
-	if (Math.abs(e) > MAX_DECIMAL_EXP) return { n: BigInt(digits), e };
-	return e >= 0
-		? { n: BigInt(digits), e }
-		: { n: BigInt(digits) * 10n ** BigInt(-e), e: 0 };
-}
-
-// Exact decimal value of an untyped INT or FLOAT constant, or null.
-function exactDecimal(val) {
-	if (val.t) return null;
-	if (val.r) return Math.abs(val.r.e) > MAX_DECIMAL_EXP ? null : val.r;
-	const i = constIntValue(val);
-	return i === null ? null : { n: i, e: 0 };
-}
-
-function decimalToFloat({ n, e }) {
-	return Number(`${n}e-${e}`);
-}
-
-// A literal beyond float64 (`1e400`) keeps `v = Infinity` and its exact form,
-// so a conversion to a float type can report the overflow.
-function floatConstFromText(s) {
-	const n = Number(s);
-	const i = exactIntOfFloatText(s);
-	const r = exactDecimalOfFloatText(s);
-	const out = i === null ? { k: FLOAT, v: n } : { k: FLOAT, v: n, i };
-	return r === null ? out : { ...out, r };
+	const all = `${m[1]}${frac}`.replace(/^0+/, "");
+	const digits = all.replace(/0+$/, "");
+	if (digits === "") return { k: FLOAT, v: 0 };
+	// The value is digits * 10^exp.
+	const exp = Number(m[3] ?? 0) - frac.length + all.length - digits.length;
+	const lead = digits.length + exp;
+	const bits = Math.max(Math.abs(lead), digits.length) * BITS_PER_DIGIT;
+	if (bits > MAX_RAT_BITS + 64)
+		return wideConst({
+			m: Number(`${digits[0]}.${digits.slice(1, 18)}`),
+			e: lead - 1,
+		});
+	const n = BigInt(digits);
+	return exp >= 0
+		? ratConst(n * 10n ** BigInt(exp), 1n)
+		: ratConst(n, 10n ** BigInt(-exp));
 }
 
 export function constFromLit(lit) {
@@ -167,14 +243,30 @@ export function constIntValue(val) {
 			? BigInt(val.v.re)
 			: null;
 	if (val?.k !== FLOAT) return null;
-	if (val.i !== undefined) return val.i;
-	// An exact decimal decides integrality itself: a tiny value rounds to 0.
-	if (val.r && !val.t && Math.abs(val.r.e) <= MAX_DECIMAL_EXP) {
-		const { n, e } = val.r;
-		if (e <= 0) return n * 10n ** BigInt(-e);
-		return n % 10n ** BigInt(e) === 0n ? n / 10n ** BigInt(e) : null;
-	}
+	// The exact fraction decides, so a tiny `1e-400` is not 0.
+	if (val.r) return val.r.den === 1n ? val.r.num : null;
+	if (val.w) return null;
 	return Number.isInteger(val.v) ? BigInt(val.v) : null;
+}
+
+// Go's `%.6g` text of the untyped float `m * 10^e` (`3.33333e+399`).
+function gText(m, e) {
+	if (m === 0) return "0";
+	const [mant, exp] = Math.abs(m).toExponential(5).split("e");
+	const ex = e + Number(exp);
+	const digits = mant.replace(/\.?0+$/, "");
+	const sign = m < 0 ? "-" : "";
+	if (ex >= -4 && ex < 6) return `${sign}${Number(`${digits}e${ex}`)}`;
+	const abs = String(Math.abs(ex)).padStart(2, "0");
+	return `${sign}${digits}e${ex < 0 ? "-" : "+"}${abs}`;
+}
+
+// How Go prints a float constant's value in a message (`1e+400`).
+export function floatConstText(val) {
+	if (val.w) return gText(val.w.m, val.w.e);
+	if (Number.isFinite(val.v) || !val.r) return gText(val.v, 0);
+	const w = ratToWide(val.r.num, val.r.den);
+	return gText(w.m, w.e);
 }
 
 function asFloat(val) {
@@ -189,25 +281,19 @@ function typedInt(v, t) {
 	return t ? { k: INT, v, t } : { k: INT, v };
 }
 
-function typedFloat(v, t) {
-	if (!Number.isFinite(v)) return null;
+// A float result typed `t` rounds to `t`; one that leaves its range is null,
+// or an overflow when `exact()` gives its exact value for the message.
+function typedFloat(v, t, exact) {
 	const r = t === "float32" ? Math.fround(v) : v;
-	return t ? { k: FLOAT, v: r, t } : { k: FLOAT, v: r };
+	if (Number.isFinite(r)) return t ? { k: FLOAT, v: r, t } : { k: FLOAT, v: r };
+	if (!t || !exact) return null;
+	return { k: FLOAT, v: floatConstText(exact()), t, overflow: true };
 }
 
 function negateFloat(x) {
-	// An untyped value beyond float64 keeps its exact form (`-1e400`).
-	if (!x.t && !Number.isFinite(x.v) && x.r)
-		return {
-			...x,
-			v: -x.v,
-			i: x.i === undefined ? undefined : -x.i,
-			r: { n: -x.r.n, e: x.r.e },
-		};
-	const r = typedFloat(-x.v, x.t);
-	if (r && x.i !== undefined) r.i = -x.i;
-	if (r && x.r && !x.t) r.r = { n: -x.r.n, e: x.r.e };
-	return r;
+	const e = exactOf(x);
+	if (!e) return typedFloat(-x.v, x.t);
+	return e.w ? wideConst({ m: -e.w.m, e: e.w.e }) : ratConst(-e.num, e.den);
 }
 
 export function foldUnary(op, x) {
@@ -279,107 +365,109 @@ function foldInts(op, a, b, t) {
 	}
 }
 
-// `x op y` on exact decimals for + - *.
-function combineDecimals(op, x, y) {
-	if (op === "*") return { n: x.n * y.n, e: x.e + y.e };
-	const e = Math.max(x.e, y.e);
-	const xn = x.n * 10n ** BigInt(e - x.e);
-	const yn = y.n * 10n ** BigInt(e - y.e);
-	return { n: op === "+" ? xn + yn : xn - yn, e };
+// The exact value of an untyped INT or FLOAT: a fraction `{ num, den }`,
+// `{ w }` past MAX_RAT_BITS, or null (typed, or not a finite number).
+function exactOf(val) {
+	if (val.t) return null;
+	if (val.k === INT) return { num: val.v, den: 1n };
+	if (val.r) return val.r;
+	if (val.w) return { w: val.w };
+	return Number.isFinite(val.v) ? ratOfDouble(val.v) : null;
 }
 
-const absBig = (n) => (n < 0n ? -n : n);
-
-// `x / y` of exact decimals: exact when the quotient terminates.  A quotient
-// that does not terminate keeps QUOTIENT_DIGITS digits when `wide` (an operand
-// or the result is beyond float64 range); otherwise null, and doubles divide.
-function divideDecimals(x, y, wide) {
-	if (y.n === 0n) return null;
-	const digits = absBig(x.n).toString().length;
-	const extra = Math.max(
-		0,
-		QUOTIENT_DIGITS + absBig(y.n).toString().length - digits,
-	);
-	if (extra > MAX_DECIMAL_EXP) return null;
-	const scaled = x.n * 10n ** BigInt(extra);
-	const n = scaled / y.n;
-	const exact = n * y.n === scaled;
-	return exact || wide ? { n, e: x.e - y.e + extra } : null;
+// The approximate `{ m, e }` of an exact value, or null for zero.
+function wideOf(x) {
+	if (x.w) return x.w;
+	return x.num === 0n ? null : ratToWide(x.num, x.den);
 }
 
-// Whether a decimal `{ n, e }` lies beyond what a float64 holds.
-const beyondFloat64 = ({ n, e }) => {
-	const mag = absBig(n).toString().length - e;
-	return mag > 308 || mag < -323;
-};
-
-// The float constant of an exact decimal: trailing zeros of an integral value
-// are dropped (`i` keeps its exact value), and a value beyond float64 keeps
-// `v = Infinity` and its exact form.
-function decimalConst(r) {
-	let { n, e } = r;
-	while (e > 0 && n % 10n === 0n) {
-		n /= 10n;
-		e--;
+// `x op y` of approximate values (null is zero), as a constant.
+function wideArith(op, x, y) {
+	switch (op) {
+		case "*":
+			return wideConst(x && y && normWide(x.m * y.m, x.e + y.e));
+		case "/":
+			if (!y) throw new Error("invalid operation: division by zero");
+			return wideConst(x && normWide(x.m / y.m, x.e - y.e));
+		default: {
+			const yy = y && op === "-" ? { m: -y.m, e: y.e } : y;
+			if (!x || !yy) return wideConst(x ?? yy);
+			const e = Math.max(x.e, yy.e);
+			return wideConst(
+				normWide(x.m * 10 ** (x.e - e) + yy.m * 10 ** (yy.e - e), e),
+			);
+		}
 	}
-	const out = { k: FLOAT, v: decimalToFloat({ n, e }), r: { n, e } };
-	if (e <= 0) out.i = n * 10n ** BigInt(-e);
-	return out;
 }
 
-// `x op y` of exact decimals for a comparison (`1e500 > 1e400`), else null.
-function compareDecimals(op, x, y) {
-	const e = Math.max(x.e, y.e);
-	const xn = x.n * 10n ** BigInt(e - x.e);
-	const yn = y.n * 10n ** BigInt(e - y.e);
-	const r = compare(op, xn, yn);
+// `x op y` of exact fractions for + - * /, as a constant.
+function ratArith(op, x, y) {
+	switch (op) {
+		case "+":
+			return ratConst(x.num * y.den + y.num * x.den, x.den * y.den);
+		case "-":
+			return ratConst(x.num * y.den - y.num * x.den, x.den * y.den);
+		case "*":
+			return ratConst(x.num * y.num, x.den * y.den);
+		default:
+			if (y.num === 0n) throw new Error("invalid operation: division by zero");
+			return ratConst(x.num * y.den, x.den * y.num);
+	}
+}
+
+// The sign (-1, 0, 1) of `x - y` for exact values.
+function exactSign(x, y) {
+	if (x.w || y.w) {
+		const d = wideArith("-", wideOf(x), wideOf(y));
+		return Math.sign(d.w?.m ?? d.v);
+	}
+	const d = x.num * y.den - y.num * x.den;
+	return d === 0n ? 0 : d < 0n ? -1 : 1;
+}
+
+// `x op y` of exact values: + - * / give a constant (rounded to float64 only
+// in `v`), comparisons a boolean; null for any other operator.
+function exactArith(op, x, y) {
+	if (op === "+" || op === "-" || op === "*" || op === "/")
+		return x.w || y.w
+			? wideArith(op, wideOf(x), wideOf(y))
+			: ratArith(op, x, y);
+	const r = compare(op, exactSign(x, y), 0);
 	return r === null ? null : { k: BOOL, v: r };
 }
 
-// Untyped decimal + - * / in exact arithmetic, rounded to float64 once at the
-// end; comparisons are exact too.
-function foldExactDecimals(op, a, b) {
-	const x = exactDecimal(a);
-	const y = exactDecimal(b);
-	if (!x || !y) return null;
-	if (op !== "+" && op !== "-" && op !== "*" && op !== "/")
-		return compareDecimals(op, x, y);
-	const wide = beyondFloat64(x) || beyondFloat64(y);
-	const r = op === "/" ? divideDecimals(x, y, wide) : combineDecimals(op, x, y);
-	if (!r || Math.abs(r.e) > MAX_DECIMAL_EXP || absBig(r.n) >= MAX_DECIMAL_LIMIT)
-		return null;
-	return decimalConst(r);
-}
-
-function foldFloats(op, a, b, t) {
-	// Untyped integral operands stay exact for + - * (`1e18 + 1`).
-	const ai = t ? null : constIntValue(a);
-	const bi = t ? null : constIntValue(b);
-	if (ai !== null && bi !== null && (op === "+" || op === "-" || op === "*")) {
-		const i = op === "+" ? ai + bi : op === "-" ? ai - bi : ai * bi;
-		return { k: FLOAT, v: Number(i), i };
-	}
-	const exact = t ? null : foldExactDecimals(op, a, b);
-	if (exact) return exact;
-	// An untyped operand converts to the typed one's type first.
-	const round = t === "float32" ? Math.fround : (v) => v;
-	const x = round(asFloat(a));
-	const y = round(asFloat(b));
+// `x op y` of finite float64 values typed `t`: rounded to `t`, and an
+// overflow when the result leaves its range.
+function typedFloatArith(op, x, y, t) {
+	const exact = () => ratArith(op, ratOfDouble(x), ratOfDouble(y));
 	switch (op) {
 		case "+":
-			return typedFloat(x + y, t);
+			return typedFloat(x + y, t, exact);
 		case "-":
-			return typedFloat(x - y, t);
+			return typedFloat(x - y, t, exact);
 		case "*":
-			return typedFloat(x * y, t);
+			return typedFloat(x * y, t, exact);
 		case "/":
 			if (y === 0) throw new Error("invalid operation: division by zero");
-			return typedFloat(x / y, t);
+			return typedFloat(x / y, t, exact);
 		default: {
 			const r = compare(op, x, y);
 			return r === null ? null : { k: BOOL, v: r };
 		}
 	}
+}
+
+function foldFloats(op, a, b, t) {
+	// Untyped operands are exact: rounding to float64 happens only in `v`.
+	const x = t ? null : exactOf(a);
+	const y = t ? null : exactOf(b);
+	if (x && y) return exactArith(op, x, y);
+	// An untyped operand converts to the typed one's type first.
+	const round = t === "float32" ? Math.fround : (v) => v;
+	const fx = round(asFloat(a));
+	const fy = round(asFloat(b));
+	if (!Number.isFinite(fx) || !Number.isFinite(fy)) return null;
+	return typedFloatArith(op, fx, fy, t);
 }
 
 function foldShift(op, a, b) {
@@ -479,7 +567,10 @@ export function convertConst(val, name) {
 	}
 	if (FLOAT_TYPES.has(name)) {
 		if (val.k !== INT && val.k !== FLOAT) return null;
-		return typedFloat(asFloat(val), name);
+		// A typed constant that leaves the range overflows (`float32(d)`); an
+		// untyped one is the checker's to report.
+		const exact = val.t ? () => val : null;
+		return typedFloat(asFloat(val), name, exact);
 	}
 	if (name === "complex64" || name === "complex128")
 		return convertToComplex(val, name);

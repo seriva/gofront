@@ -19,11 +19,12 @@ import {
 	intConst,
 	realOfConst,
 } from "./const-fold.js";
-import { exprText } from "./operand-text.js";
+import { constValueText, exprText } from "./operand-text.js";
 import {
 	compositeLitMaxIndex,
 	defaultType,
 	identical,
+	isAmbiguousFieldSelector,
 	isAny,
 	isComplex,
 	isComplex64,
@@ -52,6 +53,8 @@ const BASIC_CONVERSIONS = new Set([
 	...Object.keys(INT_RANGES),
 	"float32",
 	"float64",
+	"complex64",
+	"complex128",
 	"string",
 	"bool",
 ]);
@@ -77,9 +80,11 @@ function nonIntegerConstKind(v) {
 		if (v.t) return `${v.t} constant`;
 		return constIntValue(v) === null ? "untyped float constant" : null;
 	}
-	// An integral complex constant is its real part (`[1 + 0i]int`).
-	if (v.k === "COMPLEX")
+	// An untyped integral complex constant is its real part (`[1 + 0i]int`).
+	if (v.k === "COMPLEX") {
+		if (v.t) return `${v.t} constant`;
 		return constIntValue(v) === null ? "untyped complex constant" : null;
+	}
 	return `${v.k.toLowerCase()} constant`;
 }
 
@@ -164,7 +169,7 @@ export const constantCheckMethods = {
 	// Number, or null.
 	_constIntValue(expr, scope = null) {
 		const v = this._constValue(expr, scope);
-		if (!v || (v.k === "FLOAT" && v.t)) return null;
+		if (!v || ((v.k === "FLOAT" || v.k === "COMPLEX") && v.t)) return null;
 		const i = constIntValue(v);
 		return i === null ? null : Number(i);
 	},
@@ -262,11 +267,18 @@ export const constantCheckMethods = {
 		const raw = this._constRaw(expr, scope);
 		const val = raw && !raw.overflow && !raw.error ? raw : null;
 		// A complex value stays off `_const`, which the backends emit as a real
-		// number: `_realizeComplexConst` copies its real part there once the
-		// constant converts to a real type.
-		expr._const = val?.k === "COMPLEX" ? null : val;
-		expr._cconst = val?.k === "COMPLEX" ? val : null;
-		expr._typedComplexConst = val ? null : this._typedComplexConst(expr, scope);
+		// number: `_realizeComplexConst` copies an untyped one's real part
+		// there once the constant converts to a real type.  A typed one
+		// (`complex128(1)`) never becomes real, so it is only described.
+		const complex = val?.k === "COMPLEX";
+		expr._const = complex ? null : val;
+		expr._cconst = complex && !val.t ? val : null;
+		expr._typedComplexConst =
+			complex && val.t
+				? val
+				: val
+					? null
+					: this._typedComplexConst(expr, scope);
 		if (!raw || expr._constReported) return;
 		if (raw.error) {
 			expr._constReported = true;
@@ -382,65 +394,129 @@ export const constantCheckMethods = {
 		return isLen ? intConst(BigInt(vals[0].v.length)) : null;
 	},
 
-	// A package variable named in an array length may be declared after the
-	// type (or variable) that uses it, so it is not defined yet: its declared
-	// type, or the type of its composite literal, is resolved from the spec.
-	_earlyPackageVarType(arg, scope) {
-		let e = arg;
-		while (e?.kind === "ParenExpr") e = e.expr;
-		if (e?.kind !== "Ident") return null;
-		// An untyped package variable is `any` until its initializer is typed.
-		const known = scope.lookup(e.name);
-		if (known && !isAny(known)) return null;
-		const entry = this._pkgVarSpecs?.get(e.name);
-		if (!entry || entry.busy) return null;
+	// A package variable that is not typed yet: declared later than the
+	// constant or array length that names it (an untyped package variable is
+	// `any` until its initializer is typed).
+	_isUntypedPackageVar(name, scope) {
+		if (!this._pkgVarSpecs?.has(name)) return false;
+		// Not defined at all while types are resolved (`[len(later)]T`).
+		const owner = scope.lookupScope(name);
+		if (!owner) return true;
+		return owner === this.globals && isAny(this.globals.lookup(name));
+	},
+
+	// Whether `node` names a package variable that is not typed yet.
+	_mentionsUntypedPackageVar(node, scope) {
+		if (!node || typeof node !== "object") return false;
+		if (Array.isArray(node))
+			return node.some((n) => this._mentionsUntypedPackageVar(n, scope));
+		if (node.kind === "Ident")
+			return this._isUntypedPackageVar(node.name, scope);
+		return Object.keys(node).some(
+			(key) =>
+				key.charCodeAt(0) !== 95 &&
+				this._mentionsUntypedPackageVar(node[key], scope),
+		);
+	},
+
+	// The type of a package variable that is not typed yet: its declared type,
+	// or the type of its initializer when `_earlyExprType` knows it.
+	_earlyPackageVarType(ident, scope) {
+		if (!this._isUntypedPackageVar(ident.name, scope)) return null;
+		const entry = this._pkgVarSpecs.get(ident.name);
+		if (entry.busy) return null;
 		const { spec, index } = entry;
-		const lit = spec.value?.[index];
 		entry.busy = true;
 		try {
 			if (spec.type) return this.resolveTypeNode(spec.type, this.globals);
-			return this._earlyInitType(lit, scope);
+			return this._earlyExprType(spec.value?.[index], this.globals);
 		} finally {
 			entry.busy = false;
 		}
 	},
 
-	// The type of the initializer of a package variable that is not defined
-	// yet, for the forms whose type needs no checking: a composite literal, a
-	// call of a declared function, another package variable, and the address
-	// of any of these.  Null for anything else.
-	_earlyInitType(init, scope) {
-		let e = init;
+	// The type of `expr` before package variables declared later are typed,
+	// for the forms whose type follows from their operands' alone: names,
+	// composite literals, conversions, `new(T)`, calls of declared functions,
+	// `&x`, `*x`, `x[i]` and `x.f`.  Null for anything
+	// else.
+	_earlyExprType(expr, scope) {
+		let e = expr;
 		while (e?.kind === "ParenExpr") e = e.expr;
-		if (e?.kind === "CompositeLit") {
-			if (!e.typeExpr) return null;
-			const t = this.resolveTypeNode(e.typeExpr, this.globals);
-			// `[...]T{...}`: the length is the literal's highest index + 1.
-			return t?.kind === "array" && t.size === null && e.elems
-				? { ...t, size: compositeLitMaxIndex(e.elems) + 1 }
-				: t;
+		switch (e?.kind) {
+			case "Ident": {
+				const known = scope.lookup(e.name);
+				return known && !isAny(known)
+					? known
+					: this._earlyPackageVarType(e, scope);
+			}
+			case "CompositeLit": {
+				if (!e.typeExpr) return null;
+				const t = this.resolveTypeNode(e.typeExpr, scope);
+				// `[...]T{...}`: the length is the literal's highest index + 1.
+				return t?.kind === "array" && t.size === null && e.elems
+					? { ...t, size: compositeLitMaxIndex(e.elems) + 1 }
+					: t;
+			}
+			case "TypeConversion":
+				return this.resolveTypeNode(e.targetType, scope);
+			case "UnaryExpr":
+				return this._earlyUnaryType(e, scope);
+			case "IndexExpr":
+				return this._earlyIndexType(e, scope);
+			case "SelectorExpr": {
+				// A struct's field map holds its promoted fields too.
+				const base = this._earlyPointee(this._earlyExprType(e.expr, scope));
+				if (base?.kind !== "struct" || isAmbiguousFieldSelector(base, e.field))
+					return null;
+				return base.fields?.get(e.field) ?? null;
+			}
+			case "CallExpr":
+				return this._earlyCallType(e, scope);
+			default:
+				return null;
 		}
-		if (e?.kind === "Ident") {
-			const known = scope.lookup(e.name);
-			return known && !isAny(known)
-				? known
-				: this._earlyPackageVarType(e, scope);
-		}
-		if (e?.kind === "UnaryExpr" && e.op === "&") {
-			const base = this._earlyInitType(e.operand, scope);
-			return base ? { kind: "pointer", base } : null;
-		}
-		if (e?.kind === "CallExpr") return this._earlyCallType(e);
-		return null;
 	},
 
-	// The result type of a call of a declared package function with one result.
-	_earlyCallType(call) {
+	// The underlying type of `t`, or of what it points to when it is a pointer.
+	_earlyPointee(t) {
+		let u = t ? this._deepUnderlying(this.resolveType(t)) : null;
+		if (u?.kind === "pointer")
+			u = this._deepUnderlying(this.resolveType(u.base));
+		return u ?? null;
+	},
+
+	// `&x` and `*x` for `_earlyExprType`.
+	_earlyUnaryType(e, scope) {
+		if (e.op !== "&" && e.op !== "*") return null;
+		const t = this._earlyExprType(e.operand, scope);
+		if (!t) return null;
+		if (e.op === "&") return { kind: "pointer", base: t };
+		const u = this._deepUnderlying(this.resolveType(t));
+		return u?.kind === "pointer" ? this.resolveType(u.base) : null;
+	},
+
+	// `x[i]` of an array, a pointer to one, or a slice for `_earlyExprType`.
+	_earlyIndexType(e, scope) {
+		const u = this._earlyPointee(this._earlyExprType(e.expr, scope));
+		return u?.kind === "array" || u?.kind === "slice" ? u.elem : null;
+	},
+
+	// The type of `new(T)` or of a call of a declared package function with
+	// one result, or null.
+	_earlyCallType(call, scope) {
 		if (call.func?.kind !== "Ident") return null;
 		const name = call.func.name;
+		const owner = scope.lookupScope(name);
+		if (name === "new" && (!owner || owner === this.universe)) {
+			const arg = call.args?.length === 1 ? call.args[0] : null;
+			const t =
+				arg?.kind === "TypeExpr" ? this.resolveTypeNode(arg.type, scope) : null;
+			return t ? { kind: "pointer", base: t } : null;
+		}
 		const fn = this.globals.lookup(name);
-		const owner = this.globals.lookupScope(name);
-		if (fn?.kind !== "func" || !owner || owner.isConst(name)) return null;
+		if (owner !== this.globals || fn?.kind !== "func" || owner.isConst(name))
+			return null;
 		return fn.returns?.length === 1 && fn.returns[0] !== VOID
 			? fn.returns[0]
 			: null;
@@ -452,15 +528,16 @@ export const constantCheckMethods = {
 	_constArrayLen(name, args, scope) {
 		if ((name !== "len" && name !== "cap") || args?.length !== 1) return null;
 		const arg = args[0];
-		let t = this._earlyPackageVarType(arg, scope);
+		// `a` may name a package variable that is declared later.
+		let t = this._mentionsUntypedPackageVar(arg, scope)
+			? this._earlyExprType(arg, scope)
+			: null;
 		if (!t) {
 			if (arg._type === undefined) this.checkExpr(arg, scope);
 			t = arg._type;
 		}
 		if (hasCallOrReceive(arg)) return null;
-		t = this.resolveType(t);
-		if (t?.kind === "pointer") t = this.resolveType(t.base);
-		t = this._deepUnderlying(t);
+		t = this._earlyPointee(t);
 		return t?.kind === "array" && Number.isInteger(t.size) ? t.size : null;
 	},
 
@@ -623,10 +700,11 @@ export const constantCheckMethods = {
 	_reportTruncatedConst(target, node, ctx) {
 		const c = node._const;
 		if (c.k !== "FLOAT" || c.t) return false;
+		const text = constValueText(c);
 		const shown =
 			node.kind === "BasicLit"
 				? `${node.value} (untyped float constant)`
-				: `${c.v} (untyped float constant ${c.v})`;
+				: `${text} (untyped float constant ${text})`;
 		this.err(
 			ctx
 				? `cannot use ${shown} as ${typeStr(target)} value in ${ctx} (truncated)`
