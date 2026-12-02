@@ -1961,6 +1961,207 @@ test("templ case control `case 1:`", () => {
 	assertEqual(document.querySelector("#app b").textContent, "hit");
 });
 
+test("templ case header with a comment holding ':'", () => {
+	const document = renderTempl(
+		"\tswitch n { case /* a:b */ 1: <span>one</span> }",
+		"",
+		"View(1)",
+	);
+	assertEqual(document.querySelector("#app span").textContent, "one");
+});
+
+test("templ case header with a line comment holding ':'", () => {
+	const document = renderTempl(
+		"\tswitch n {\n\tcase 3, // a: b\n\t\t1:\n\t\t<span>one</span>\n\t}",
+		"",
+		"View(1)",
+	);
+	assertEqual(document.querySelector("#app span").textContent, "one");
+});
+
+// Text of the `#app` root with runs of whitespace collapsed.
+function appText(document) {
+	return document.querySelector("#app").textContent.replace(/\s+/g, " ").trim();
+}
+
+for (const [name, body] of [
+	[
+		"if block",
+		"\tswitch n {\n\tcase 1:\n\t\tif n == 1 {\n\t\t\tdefault: something\n\t\t}\n\t}",
+	],
+	[
+		"inline if block",
+		"\tswitch n { case 1: if n == 1 { default: something } }",
+	],
+	[
+		"for block",
+		"\tswitch n {\n\tcase 1:\n\t\tfor i := 0; i < 1; i++ {\n\t\t\tdefault: something\n\t\t}\n\t}",
+	],
+	[
+		"element",
+		"\tswitch n {\n\tcase 1:\n\t\t<p>\n\t\t\tdefault: something\n\t\t</p>\n\t}",
+	],
+]) {
+	test(`templ switch: 'default:' inside a nested ${name} is text`, () => {
+		const document = renderTempl(body, "", "View(1)");
+		assertEqual(appText(document), "default: something");
+	});
+}
+
+test("templ switch: 'case 2:' inside a nested if block is text", () => {
+	const document = renderTempl(
+		"\tswitch n { case 1: if n == 1 { case 2: foo } }",
+		"",
+		"View(1)",
+	);
+	assertEqual(appText(document), "case 2: foo");
+});
+
+test("templ switch: 'case 2:' inside an element is text", () => {
+	const document = renderTempl(
+		"\tswitch n { case 1:\n\t\t<p>x\n\t\t\tcase 2: y\n\t\t</p>\n\t}",
+		"",
+		"View(1)",
+	);
+	assertEqual(appText(document), "x case 2: y");
+});
+
+test("templ switch: 'case:' inside an element is text", () => {
+	const document = renderTempl(
+		"\tswitch n { case 1:\n\t\t<p>\n\t\t\tcase: something\n\t\t</p>\n\t}",
+		"",
+		"View(1)",
+	);
+	assertEqual(appText(document), "case: something");
+});
+
+test("templ switch: a void element does not hide the next case", () => {
+	const document = renderTempl(
+		"\tswitch n {\n\tcase 1:\n\t\tone<br>\n\tdefault:\n\t\t<i>d</i>\n\t}",
+		"",
+		"View(2)",
+	);
+	assertEqual(document.querySelector("#app").innerHTML, "<i>d</i>");
+});
+
+test("templ switch: <style> in a case body keeps 'case 1:'", () => {
+	const document = renderTempl(
+		"\tswitch n {\n\tcase 1:\n\t\t<style>case 1: x</style>\n\t}",
+		"",
+		"View(1)",
+	);
+	assertEqual(document.querySelector("#app style").textContent, "case 1: x");
+});
+
+test("templ switch: the next case still ends a body after a nested block", () => {
+	const document = renderTempl(
+		"\tswitch n {\n\tcase 1:\n\t\tif n == 1 {\n\t\t\t<b>one</b>\n\t\t}\n\tcase 2:\n\t\t<i>two</i>\n\t}",
+		"",
+		"View(2)",
+	);
+	assertEqual(document.querySelector("#app").innerHTML, "<i>two</i>");
+});
+
+for (const [name, line, want] of [
+	["case study", "\tcase study", "case study"],
+	["default option", "\tdefault option", "default option"],
+	[
+		"element then default option",
+		"\t<b>hi</b>\n\tdefault option",
+		"hidefault option",
+	],
+	["element then case study", "\t<b>hi</b>\n\tcase study", "hicase study"],
+]) {
+	test(`templ switch: case body text '${name}' without ':'`, () => {
+		const document = renderTempl(
+			`\tswitch n {\n\tcase 1:\n\t${line}\n\tcase 2:\n\t\ttwo\n\t}`,
+			"",
+			"View(1)",
+		);
+		assertEqual(appText(document), want);
+	});
+}
+
+for (const [name, body, n, want] of [
+	[
+		"inline text bodies",
+		"\t<p>x switch n { case 1: one case 2: two } z</p>",
+		2,
+		"x two z",
+	],
+	[
+		"case after an element on the same line",
+		"\tswitch n {\n\tcase 1:\n\t\t<b>one</b> case 2: <i>two</i>\n\t}",
+		2,
+		"two",
+	],
+]) {
+	test(`templ switch: ${name}`, () => {
+		const document = renderTempl(body, "", `View(${n})`);
+		assertEqual(appText(document), want);
+	});
+}
+
+for (const [name, body, want] of [
+	["if before a tag", '\t<p>what if <span>{ "x" }</span></p>', "what if x"],
+	[
+		"for before a tag",
+		'\t<p>click for <a href={ "/x" }>info</a></p>',
+		"click for info",
+	],
+	[
+		"switch before an expression",
+		'\t<p>flip the switch { "x" }</p>',
+		"flip the switch x",
+	],
+	["for before an expression", '\t<p>wait for { "x" }</p>', "wait for x"],
+	["if before an expression", '\t<p>what if { "x" }</p>', "what if x"],
+]) {
+	test(`templ text: ${name} stays text`, () => {
+		const document = renderTempl(body);
+		assertEqual(document.querySelector("#app p").textContent, want);
+	});
+}
+
+for (const [name, body, want] of [
+	["if n<a", "\t<p>x if n<a { <b>y</b> } z</p>", "<p>x <b>y</b> z</p>"],
+	[
+		"for i<a",
+		"\t<p>x for i := 0; i<a; i++ { <b>y</b> } z</p>",
+		"<p>x <b>y</b><b>y</b> z</p>",
+	],
+]) {
+	test(`templ block: '${name}' comparison after text is a block`, () => {
+		const document = renderTempl(body, "var a = 2", "View(1)");
+		assertEqual(document.querySelector("#app").innerHTML, want);
+	});
+}
+
+test("templ text: link after 'for' keeps its href", () => {
+	const document = renderTempl('\t<p>click for <a href={ "/x" }>info</a></p>');
+	assertEqual(document.querySelector("#app a").getAttribute("href"), "/x");
+});
+
+for (const [name, body, want] of [
+	[
+		"tagless switch after text",
+		"\t<p>x switch { case n == 1: <b>y</b> } z</p>",
+		"x y z",
+	],
+	["if with '<' after text", "\t<p>a if n<2 { <b>y</b> } b</p>", "a y b"],
+	["if at a tag start", "\t<p>if n == 1 { y }</p>", "y"],
+	[
+		"tagless switch at a line start",
+		"\t<p>\n\t\tswitch {\n\t\tcase n == 1:\n\t\t\t<b>y</b>\n\t\t}\n\t</p>",
+		"y",
+	],
+]) {
+	test(`templ block: ${name}`, () => {
+		const document = renderTempl(body, "", "View(1)");
+		assertEqual(document.querySelector("#app p").textContent, want);
+	});
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
