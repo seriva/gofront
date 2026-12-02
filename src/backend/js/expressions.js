@@ -127,19 +127,23 @@ function receiverPrefix(stmts, name, safe) {
 
 /** @typedef {import('./index.js').CodeGen} CodeGen */
 
-// True for a map, slice, array or func type that mentions a type parameter:
-// one that generic code boxes into an interface is tagged by its instantiated
-// type.
+// True for a map, slice, array, func, unnamed struct or defined slice, array
+// or map type that mentions a type parameter: one that generic code boxes into
+// an interface is tagged by its instantiated type.
 export function isGenericComposite(t) {
 	return (
 		(t?.kind === "map" ||
 			t?.kind === "slice" ||
 			t?.kind === "array" ||
 			t?.kind === "func" ||
+			(t?.kind === "struct" && !t.name) ||
+			(t?.kind === "named" && COMPOSITE_KINDS.has(t.underlying?.kind)) ||
 			(t?.kind === "pointer" && t.base?.kind !== "typeParam")) &&
 		mentionsTypeParam(t)
 	);
 }
+
+const COMPOSITE_KINDS = new Set(["slice", "array", "map"]);
 
 // True when type `t` mentions a type parameter anywhere.
 export function mentionsTypeParam(t, depth = 0) {
@@ -158,11 +162,23 @@ export function mentionsTypeParam(t, depth = 0) {
 				mentionsTypeParam(t.value, depth + 1)
 			);
 		case "func":
-			return [...t.params, ...t.returns].some((x) =>
+			return [...(t.params ?? []), ...(t.returns ?? [])].some((x) =>
 				mentionsTypeParam(x, depth + 1),
 			);
 		case "named":
 			return (t.typeArgs ?? []).some((x) => mentionsTypeParam(x, depth + 1));
+		case "struct":
+			if (t.name) return false;
+			return t._structFields
+				? t._structFields.some((f) => mentionsTypeParam(f.type, depth + 1))
+				: [...(t.fields?.values() ?? [])].some((x) =>
+						mentionsTypeParam(x, depth + 1),
+					);
+		case "interface":
+			if (t.name) return false;
+			return [...(t.methods?.values() ?? [])].some((f) =>
+				mentionsTypeParam({ ...f, kind: "func" }, depth + 1),
+			);
 		default:
 			return false;
 	}
@@ -172,10 +188,10 @@ export function mentionsTypeParam(t, depth = 0) {
 // arguments' printed form, kept after the zero-value factories in the
 // instance's `__tz` array.  Null when an argument is a type parameter (the
 // instantiation is not known inside erased generic code).
-export function instanceId(typeArgs) {
+export function instanceId(typeArgs, nameOf = typeStr) {
 	if (!typeArgs?.length || typeArgs.some((t) => mentionsTypeParam(t)))
 		return null;
-	return typeArgs.map(typeStr).join(",");
+	return typeArgs.map(nameOf).join(",");
 }
 
 // Array literals longer than this that leave most slots zero are emitted as
@@ -491,7 +507,7 @@ const BUILTIN_GEN = {
 		if (s._isStructType(t)) {
 			const name = t.name ?? (t.kind === "named" ? t.name : null);
 			if (name) return `new ${jsClassName(name)}()`;
-			return s.zeroValueForExpr(typeNode);
+			return s._markAnonStructPtr(t, s.zeroValueForExpr(typeNode));
 		}
 		const zero = s.zeroValueForExpr(typeNode);
 		return `{ value: ${zero} }`;
@@ -647,7 +663,11 @@ function complexConstNeg(e, depth) {
 
 export const expressionGenMethods = {
 	genExpr(expr) {
-		if (expr._asComplex && !expr._complexWrapping) {
+		// A key is encoded around the complex value, not inside it.
+		const keying =
+			(expr._mapKeyEnc && !expr._mapKeying) ||
+			(expr._ifaceKey && !expr._ifaceKeying);
+		if (expr._asComplex && !expr._complexWrapping && !keying) {
 			expr._complexWrapping = true;
 			try {
 				return `{ re: ${this.genExpr(expr)}, im: 0 }`;
@@ -661,7 +681,7 @@ export const expressionGenMethods = {
 			if (f) {
 				expr._ifaceKeying = true;
 				try {
-					this.useHelper("structKey");
+					this.useHelper("ik");
 					const box = expr._ifaceKeyDyn === "box" ? ", true" : "";
 					return `__ikt(${f}, ${this.genExpr(expr)}${box})`;
 				} finally {
@@ -671,13 +691,13 @@ export const expressionGenMethods = {
 		}
 		if (expr._ifaceKey && !expr._ifaceKeying) {
 			// A string key is its own property key; any other dynamic value is
-			// encoded with its type (see HELPER_STRUCT_KEY).
+			// encoded with its type (see HELPER_IK).
 			const plain =
 				!this._isNamedBoxKind(expr) && this._isStringExprType(expr._type);
 			if (!plain) {
 				expr._ifaceKeying = true;
 				try {
-					this.useHelper("structKey");
+					this.useHelper("ik");
 					const tag = this._ifaceKeyTag(expr._ifaceKeyType);
 					return `__ik(${this.genExpr(expr)}${tag ? `, ${JSON.stringify(tag)}` : ""})`;
 				} finally {
@@ -690,8 +710,9 @@ export const expressionGenMethods = {
 			expr._mapKeying = true;
 			try {
 				this.useHelper("structKey");
-				const enc = expr._mapKeyEnc === "pk" ? "__pk" : "__sk";
-				return `${enc}(${this.genExpr(expr)})`;
+				if (expr._mapKeyEnc === "pk") return `__pk(${this.genExpr(expr)})`;
+				const d = this._useKeyDesc(this._keyDesc(expr._mapKeyType));
+				return `__sk(${this.genExpr(expr)}${d ? `, ${d}` : ""})`;
 			} finally {
 				expr._mapKeying = false;
 			}
@@ -734,7 +755,7 @@ export const expressionGenMethods = {
 		const taggedFn = this._genIfaceTaggedFuncExpr(expr);
 		if (taggedFn) return taggedFn;
 		if (isGenericComposite(expr._ifaceSrc) && !expr._gmapTagging) {
-			const tag = this._genericMapTag(expr._ifaceSrc);
+			const tag = this._dynTypeKeyExpr(expr._ifaceSrc);
 			if (tag) {
 				expr._gmapTagging = true;
 				try {
@@ -757,6 +778,7 @@ export const expressionGenMethods = {
 						this.genValueExpr(expr),
 						JSON.stringify(tag),
 						expr._ifaceSrc,
+						this._isHostFuncExpr(expr),
 					);
 				} finally {
 					expr._ityTagging = false;
@@ -980,8 +1002,21 @@ export const expressionGenMethods = {
 	// (callable with a nil receiver) and differs from the nil interface.
 	_typedNilWrap(js, expr) {
 		if (expr._ifaceBox !== "ptr") return js;
-		const cls = this._structPtrClass(expr._ifaceSrc);
-		return cls ? `__ifn(${js}, ${cls})` : js;
+		return this._structPtrNil(js, expr._ifaceSrc) ?? js;
+	},
+
+	// `js`, a pointer of type `t` to a named struct, as an interface holds it:
+	// a nil one is the typed nil of its class, and of its instantiation when
+	// the struct is generic (`*Wrap[int]` and `*Wrap[string]` differ); null
+	// when `t` is no such pointer.
+	_structPtrNil(js, t) {
+		const cls = this._structPtrClass(t);
+		if (!cls) return null;
+		const tz = this._namedTypeArgFactories(t.base, true);
+		if (tz.length === 0) return `__ifn(${js}, ${cls})`;
+		this.useHelper("generics");
+		this.useHelper("ifnz");
+		return `__ifnz(${js}, ${cls}, [${tz.join(", ")}])`;
 	},
 
 	_isNamedBoxKind(expr) {
@@ -1088,7 +1123,10 @@ export const expressionGenMethods = {
 			return node._assertType ?? this._typeFromNameNode(node);
 		if (node.kind === "ArrayType")
 			return { kind: "array", elem: this._typeFromNode(node.elem) };
-		if (node.kind === "StructType") return this._typeFromStructNode(node);
+		// A type-switch or assertion target keeps the checker's struct, whose
+		// fields (promoted ones included) give the shape the struct's values have.
+		if (node.kind === "StructType")
+			return node._assertType ?? this._typeFromStructNode(node);
 		return null;
 	},
 
@@ -1106,13 +1144,18 @@ export const expressionGenMethods = {
 		return named?.kind === "named" && this._aggregateBase(named) ? named : null;
 	},
 
+	// Mirrors the checker's struct type: an embedded field is named after its
+	// type (`T` for `pkg.T` and `*pkg.T`) and the fields it promotes are keys
+	// too, as in the struct's literals and zero values.
 	_typeFromStructNode(node) {
 		const fields = new Map();
 		for (const f of node.fields) {
 			if (f.embedded) {
-				const ft = this._typeFromNode(f.type);
-				const en = f.type?.name ?? f.type?.base?.name;
-				if (ft && en) fields.set(en, ft);
+				const en = embeddedFieldName({ astType: f.type });
+				if (!en) continue;
+				fields.set(en, this._typeFromNode(f.type));
+				for (const k of this._promotedFieldKeys(f.type))
+					if (k !== en && !fields.has(k)) fields.set(k, null);
 				continue;
 			}
 			for (const n of f.names ?? []) fields.set(n, this._typeFromNode(f.type));
@@ -1122,6 +1165,18 @@ export const expressionGenMethods = {
 			fields,
 			_embeds: node.fields.filter((f) => f.embedded),
 		};
+	},
+
+	// The fields an embedded type node's struct has, promoted ones included.
+	_promotedFieldKeys(node) {
+		const inner = node?.kind === "PointerType" ? node.base : node;
+		const named =
+			this.checker?.types.get(this.getTypeName(inner)) ??
+			this.checker?.types.get(inner?.name);
+		const st = named?.kind === "named" ? namedBase(named, this.checker) : null;
+		return st?.kind === "struct" && st.fields instanceof Map
+			? [...st.fields.keys()]
+			: [];
 	},
 
 	// A value of type-parameter type is copied at run time when its type
@@ -1225,7 +1280,7 @@ export const expressionGenMethods = {
 			Boolean(this._ityTag(expr)) ||
 			(isGenericComposite(expr._ifaceSrc) &&
 				!expr._gmapTagging &&
-				Boolean(this._genericMapTag(expr._ifaceSrc)));
+				Boolean(this._dynTypeKeyExpr(expr._ifaceSrc)));
 		const js = this.genExpr(expr);
 		if (expr._ifaceBox || tagged) return js;
 		if (
@@ -1396,14 +1451,23 @@ export const expressionGenMethods = {
 				expr.operand._isAddressOf = true;
 				// For boxed vars, &x returns the box itself
 				if (this._boxedVars.has(expr.operand.name)) {
-					return this.genExpr(expr.operand);
+					const js = this.genExpr(expr.operand);
+					// A struct type argument's variable is the struct itself: the
+					// pointer to it is marked as `new(T)` marks it.
+					const tp = expr.operand._type;
+					if (tp?.kind !== "typeParam") return js;
+					this.useHelper("ifaceBox");
+					return `((__v) => (${this._typeParamIsStructJs(tp.name)} ? __ifp(__v) : __v))(${js})`;
 				}
 			}
 			if (
 				this._isStructType(expr.operand._type) ||
 				this._isStructExpr(expr.operand)
 			) {
-				return this.genExpr(expr.operand);
+				return this._markAnonStructPtr(
+					expr.operand._type,
+					this.genExpr(expr.operand),
+				);
 			}
 			if (expr.operand.kind === "IndexExpr") {
 				const obj = this.genExpr(expr.operand.expr);
@@ -1543,6 +1607,19 @@ export const expressionGenMethods = {
 			return `${sel}.bind(${base})`;
 		}
 		return sel;
+	},
+
+	// A function a `.d.ts` declares, possibly converted to a Go func type:
+	// the JavaScript function itself, which compares by identity.
+	_isHostFuncExpr(expr) {
+		let e = expr;
+		for (let i = 0; i < 16 && e; i++) {
+			if (e._type?._hostFunc === true) return true;
+			if (e.kind === "ParenExpr" || e.kind === "TypeConversion") e = e.expr;
+			else if (e.kind === "CallExpr" && e._isTypeConversion) e = e.args?.[0];
+			else return false;
+		}
+		return false;
 	},
 
 	// A variadic browser function stored where Go code may call it with
@@ -1707,7 +1784,7 @@ export const expressionGenMethods = {
 				type.typeArgs.some((t) => mentionsTypeParam(t)),
 		);
 		if (withId) {
-			const id = instanceId(type.typeArgs);
+			const id = instanceId(type.typeArgs, (t) => this._dynTypeName(t));
 			if (id !== null) tz.push(JSON.stringify(id));
 			else {
 				const runtimeId = this._runtimeInstanceId(type.typeArgs);
@@ -2246,7 +2323,8 @@ export const expressionGenMethods = {
 		if (TYPEOF_NUMBER_NAMES.has(name)) return `typeof ${val} === "number"`;
 		if (name === "complex128" || name === "complex64") {
 			this.useHelper("ifaceBox");
-			return `__isty(${val}, "", "complex")`;
+			// complex128 is the untagged shape; complex64 carries its tag.
+			return `__isty(${val}, ${name === "complex64" ? '"complex64"' : '""'}, "complex")`;
 		}
 		if (name === "string") return `typeof ${val} === "string"`;
 		if (name === "bool") return `typeof ${val} === "boolean"`;
@@ -2349,6 +2427,9 @@ export const expressionGenMethods = {
 	// for a type parameter).
 	_assertedValueJs(typeNode, val) {
 		if (this._isNamedBoxTypeNode(typeNode)) return `${val}.__gfUnbox()`;
+		// The box of a complex64 carries its type tag: the value leaves it.
+		if (typeNode?.kind === "TypeName" && typeNode.name === "complex64")
+			return `((__c) => ({ re: __c.re, im: __c.im }))(${val})`;
 		if (
 			this._isStructPtrTypeNode(typeNode) ||
 			(typeNode?.kind === "PointerType" && typeNode._assertType)
@@ -3369,7 +3450,11 @@ export const expressionGenMethods = {
 			([name, ft]) =>
 				`${jsMemberName(name)}: ${values.get(name) ?? this.zeroValueForType(ft)}`,
 		);
-		return `{ ${fields.join(", ")} }`;
+		const lit = `{ ${fields.join(", ")} }`;
+		// An elided `&` (`[]*struct{ X int }{{1}}`) makes it a pointer.
+		return expr._type?.kind === "pointer"
+			? this._markAnonStructPtr(lt, lit)
+			: lit;
 	},
 
 	_genImplicitCompositeLit(expr) {
@@ -3568,6 +3653,10 @@ export const expressionGenMethods = {
 		this.useHelper("generics");
 		if (this._is64BitUnsigned(t)) return "__zu64";
 		if (isComplex(t)) return "__zc";
+		// A pointer and an interface value say so, as map keys differ by it.
+		const u = this._underlyingOf(t);
+		if (u?.kind === "pointer") return "__zp";
+		if (isAny(u) || u?.kind === "interface") return "__zi";
 		const zero = this.zeroValueForType(t);
 		return Object.hasOwn(SHARED_ZERO_FACTORIES, zero)
 			? SHARED_ZERO_FACTORIES[zero]
@@ -3593,7 +3682,24 @@ export const expressionGenMethods = {
 		const zero = this.zeroValueForExpr(
 			arg.kind === "TypeExpr" ? arg.type : arg,
 		);
-		return `((__v) => (${this._typeParamIsStructJs(base.name)} ? __v : { value: __v }))(${zero})`;
+		this.useHelper("ifaceBox");
+		return `((__v) => (${this._typeParamIsStructJs(base.name)} ? __ifp(__v) : { value: __v }))(${zero})`;
+	},
+
+	// A pointer to an anonymous struct is the plain object its value is too:
+	// the \`__p\` mark tells it from a value, so \`==\` compares it by address
+	// wherever it is held (see \`__ifsc\`). \`js\` is the pointer, \`t\` the
+	// struct type.
+	_markAnonStructPtr(t, js) {
+		const base = t?.kind === "named" ? namedUnderlying(t, this.checker) : t;
+		if (
+			base?.kind !== "struct" ||
+			this._structClassName(t) ||
+			this._structClassName(base)
+		)
+			return js;
+		this.useHelper("ifaceBox");
+		return `__ifp(${js})`;
 	},
 
 	_genericStructNew(name, typeArgs, args = []) {
@@ -3614,7 +3720,7 @@ export const expressionGenMethods = {
 			this._genericTypeNeedsTypeInfo(generic) ||
 				typeArgs?.some((t) => mentionsTypeParam(t)),
 		);
-		const id = instanceId(typeArgs);
+		const id = instanceId(typeArgs, (t) => this._dynTypeName(t));
 		if (id !== null) tz.push(JSON.stringify(id));
 		else {
 			const runtimeId = this._runtimeInstanceId(typeArgs);
@@ -3703,13 +3809,17 @@ export const expressionGenMethods = {
 				return `{ ${fields} }`;
 			}
 			case "GenericTypeName":
-			case "InstantiationExpr":
-				return (
-					this._genericStructNew(
-						this.getTypeName(typeNode),
-						typeNode._typeArgs,
-					) ?? "null"
+			case "InstantiationExpr": {
+				const inst = this._genericStructNew(
+					this.getTypeName(typeNode),
+					typeNode._typeArgs,
 				);
+				if (inst) return inst;
+				// A generic alias zeroes as the type it stands for.
+				return typeNode._assertType
+					? this.zeroValueForType(typeNode._assertType)
+					: "null";
+			}
 			default:
 				return "null";
 		}
@@ -3797,6 +3907,8 @@ export const expressionGenMethods = {
 		const isPtr = typeNode.kind === "PointerType";
 		const base = isPtr ? typeNode.base : typeNode;
 		if (base?.kind !== "GenericTypeName" || !base._typeArgs) return null;
+		// A generic alias is the type it stands for, not a class of its own.
+		if (this.checker?.types.get(base.name)?._generic?.isAlias) return null;
 		const cls = this._dequalify(base.name);
 		const isStruct = this.structNames.has(cls);
 		const namedInfo = !isStruct
@@ -3804,16 +3916,20 @@ export const expressionGenMethods = {
 			: null;
 		if (!isStruct && !namedInfo) return null;
 		const generic = this.checker?.types.get(base.name)?._generic;
-		const id = instanceId(base._typeArgs);
+		const id = instanceId(base._typeArgs, (t) => this._dynTypeName(t));
 		let check = isStruct
 			? isPtr
 				? `${val} instanceof ${jsClassName(cls)} && ${val}.__v !== true`
 				: `${val} instanceof ${jsClassName(cls)} && ${val}.__p !== true`
 			: `${val} instanceof ${isPtr ? `${namedInfo.cls}$Ptr` : namedInfo.cls}`;
-		if (id !== null && generic) {
+		const want =
+			id !== null
+				? JSON.stringify(id)
+				: this._runtimeInstanceId(base._typeArgs);
+		if (want && generic) {
 			this.useHelper("generics");
 			const at = generic.typeParams.length;
-			check += ` && (${val}[__tz]?.[${at}] ?? ${JSON.stringify(id)}) === ${JSON.stringify(id)}`;
+			check += ` && (${val}[__tz]?.[${at}] ?? ${want}) === ${want}`;
 		}
 		return `(${check})`;
 	},
@@ -3913,8 +4029,11 @@ export const expressionGenMethods = {
 		if (tpEq) return tpEq;
 
 		if (this._isStructEquality(expr)) {
-			this.useHelper("equal");
-			const cmp = `__equal(${this.genExpr(expr.left)}, ${this.genExpr(expr.right)})`;
+			const cmp = this._genValueEqual(
+				expr.left._type,
+				this.genExpr(expr.left),
+				this.genExpr(expr.right),
+			);
 			return expr.op === "==" ? cmp : `!${cmp}`;
 		}
 
@@ -4082,6 +4201,37 @@ export const expressionGenMethods = {
 		return expr.op === "==" ? cmp : `!${cmp}`;
 	},
 
+	// `l == r` on operands of struct or array type `t`. One that may hold a
+	// float, complex or interface value is compared with itself through a
+	// copy (pointers in it stay shared): a NaN in it is unequal to itself, and
+	// an uncomparable value in an interface field panics.
+	_genValueEqual(t, l, r) {
+		this.useHelper("equal");
+		if (!this._mayBeSelfUnequal(t)) return `__equal(${l}, ${r})`;
+		return `__equal(${l}, ${r}, (__x) => ${this._cloneJs(t, "__x")})`;
+	},
+
+	_mayBeSelfUnequal(t, depth = 0) {
+		if (!t || depth > 8) return false;
+		// A type argument may be a float, a complex or an interface type.
+		if (t.kind === "typeParam" || this._isIfaceType(t)) return true;
+		const u = this._underlyingOf(t) ?? t;
+		switch (u.kind) {
+			case "basic":
+				return /^(untyped )?(float|complex)/.test(u.name);
+			case "interface":
+				return true;
+			case "array":
+				return this._mayBeSelfUnequal(u.elem, depth + 1);
+			case "struct":
+				return [...(u.fields?.values() ?? [])].some((f) =>
+					this._mayBeSelfUnequal(f, depth + 1),
+				);
+			default:
+				return false;
+		}
+	},
+
 	_isStructEquality(expr) {
 		return (
 			(expr.op === "==" || expr.op === "!=") &&
@@ -4120,10 +4270,10 @@ export const expressionGenMethods = {
 		}
 		if (this._namedBoxInfo(t.base))
 			return this._genNamedIfaceBox(js, t.base, true);
-		const ptrCls = this._structPtrClass(t);
-		if (ptrCls) {
+		const nilBox = this._structPtrNil(`__ifp(${js})`, t);
+		if (nilBox) {
 			this.useHelper("ifaceBox");
-			return `__ifn(__ifp(${js}), ${ptrCls})`;
+			return nilBox;
 		}
 		const tag = this._dynTypeTag(t);
 		if (tag) {
@@ -4132,7 +4282,7 @@ export const expressionGenMethods = {
 				this._underlyingOf(t.base)?.kind === "struct" ? `__ifp(${js})` : js;
 			return `__ity(${inner}, ${JSON.stringify(tag)}, true)`;
 		}
-		const dyn = mentionsTypeParam(t) ? this._genericMapTag(t) : null;
+		const dyn = mentionsTypeParam(t) ? this._dynTypeKeyExpr(t) : null;
 		if (!dyn) return js;
 		this.useHelper("ifaceBox");
 		return `__ity(${js}, ${dyn}, true)`;
@@ -4147,7 +4297,9 @@ export const expressionGenMethods = {
 			const f = this._typeParamZeroFactory(t.name);
 			return f ? `(${f}.b ?? ${f}.fb ?? ((__v) => __v))(${js})` : js;
 		}
-		return this._namedBoxInfo(t) ? this._genNamedIfaceBox(js, t, false) : js;
+		if (this._namedBoxInfo(t)) return this._genNamedIfaceBox(js, t, false);
+		const tag = t.kind === "basic" ? this._dynTypeTag(t) : null;
+		return tag ? this._ityCall(js, JSON.stringify(tag), t) : js;
 	},
 
 	_isPreboxedIfaceOperand(e) {
@@ -4155,7 +4307,7 @@ export const expressionGenMethods = {
 		if (!src) return false;
 		if (this._ityTag(e) || src.kind === "typeParam") return true;
 		if (src.kind === "pointer" && src.base?.kind === "typeParam") return true;
-		return isGenericComposite(src) && Boolean(this._genericMapTag(src));
+		return isGenericComposite(src) && Boolean(this._dynTypeKeyExpr(src));
 	},
 
 	// A concrete operand compared with an interface is converted to an interface first.

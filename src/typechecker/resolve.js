@@ -14,6 +14,7 @@ import {
 	declPackages,
 	defaultType,
 	displayTypeName,
+	embeddedFieldName,
 	identical,
 	isAmbiguousFieldSelector,
 	isAmbiguousPromotion,
@@ -123,7 +124,8 @@ function nestsTypeParam(t, params) {
 }
 
 // An anonymous struct is identified by its fields: names, embedded flags,
-// tags and field types.
+// tags and field types.  An embedded field is named after its type as
+// written, so `struct{ byte }` and `struct{ uint8 }` differ.
 function structInstanceKey(t) {
 	const fields =
 		t._structFields ??
@@ -133,7 +135,7 @@ function structInstanceKey(t) {
 		}));
 	const parts = fields.map(
 		(f) =>
-			`${f.embedded ? "~" : ""}${(f.names ?? []).join("|")} ${instanceKey(f.type)}${f.tag ? ` ${JSON.stringify(f.tag)}` : ""}`,
+			`${f.embedded ? `~${embeddedFieldName(f)}` : (f.names ?? []).join("|")} ${instanceKey(f.type)}${f.tag ? ` ${JSON.stringify(f.tag)}` : ""}`,
 	);
 	return `struct{${parts.join("; ")}}`;
 }

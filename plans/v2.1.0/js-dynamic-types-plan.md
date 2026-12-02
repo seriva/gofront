@@ -1,7 +1,7 @@
 # JS Dynamic Type Identity & Map Keys — Design Plan
 
 **Version:** v2.1.0  
-**Status:** Draft  
+**Status:** Completed (2026-12-02)  
 **Base branch:** main  
 **Related:** Scheduled from `plans/follow-ups.md` on 2026-12-01 (`/bs-plan follow-ups`, all clusters scheduled by user). Origin PRs #278, #289 (codegen-fixes P3), #330, #340, #341, #345, #353. Siblings of [js-codegen-semantics-plan.md](js-codegen-semantics-plan.md) (shares `src/backend/js/{expressions,type-info,runtime}.js`; land this plan's Phase 1 first). Follow-ups F116/F117 were deferred by the user on PR #341 and are now scheduled by the user's 2026-12-01 "all follow-ups" decision.  
 **Release note:** Values held in an `any` now keep their exact Go type in JavaScript output, so comparisons, type switches, type assertions and map keys behave as in Go for complex numbers, named pointer types, generic types and anonymous struct or interface type arguments. Maps keyed by `any`, arrays or structs no longer merge distinct keys or crash on a key that refers to itself.
@@ -120,39 +120,39 @@ Root: `__ik` (`runtime.js:1036`) keys an array by `"" + k` (joined elements, no 
 > Scheduled from review follow-ups (2026-12-01).
 
 ### Phase 1: One dynamic type key for boxed values (root `js-dyn-type-key`)
-- [ ] Task 1.1: `dynTypeKey(type, env)` replaces `_dynTypeStr`/`_genericMapTag`; `mentionsTypeParam` recurses into struct (`_structFields ?? fields`), func and interface (F110, F116, F117, F136, S-dyn6, S-dyn7)
+- [x] Task 1.1: `dynTypeKey(type, env)` replaces `_dynTypeStr`/`_genericMapTag`; `mentionsTypeParam` recurses into struct (`_structFields ?? fields`), func and interface (F110, F116, F117, F136, S-dyn6, S-dyn7)
   - Files: `src/backend/js/type-info.js`, `src/lower/gen-types.js`
   - Test: `test/unit/types/dynamic-types.test.js` — F110, F116, F117, F136, S-dyn6, S-dyn7 programs fail first on js/both
   - Done when: those six print Go's output on js/both and wasm is unchanged
-- [ ] Task 1.2: Tag ambiguous boxed shapes in `_dynTypeTag` / `_structPtrClass` (complex64, named complex, named pointer incl. typed nil, generic named non-struct — today a bare JS number, so it needs a box — nil generic struct pointer) (F48, F133, F134, F135); the `__ifeq1` complex branch accepts two values with the same `__t` so tagging does not break same-type equality
+- [x] Task 1.2: Tag ambiguous boxed shapes in `_dynTypeTag` / `_structPtrClass` (complex64, named complex, named pointer incl. typed nil, generic named non-struct — today a bare JS number, so it needs a box — nil generic struct pointer) (F48, F133, F134, F135); the `__ifeq1` complex branch accepts two values with the same `__t` so tagging does not break same-type equality
   - Files: `src/backend/js/type-info.js`, `src/backend/js/expressions.js`, `src/backend/js/runtime.js` (`__ifeq1` complex branch only)
   - Test: same file — F48, F133, F134, F135 (`%T`, assertions, type switches), F48/F134/F135 through `==`; C-eq controls written first as passing guards
   - Done when: those match Go on js/both; C-eq stays `true true true`; S-dyn controls unchanged (F133 `==` lands in Task 2.1)
-- [ ] Task 1.3: Assertions, type switches and `__ity` compare runtime keys; comma-ok zero of generic aliases resolves the aliased type (F106, F108, F131, F132)
+- [x] Task 1.3: Assertions, type switches and `__ity` compare runtime keys; comma-ok zero of generic aliases resolves the aliased type (F106, F108, F131, F132)
   - Files: `src/backend/js/expressions.js` (`_typeCheckExpr`, `zeroValueForTypeNode`), `src/backend/js/runtime.js` (`__ity`)
   - Test: same file — F106, F108, F131, F132
   - Done when: all four match Go on js/both
 
 ### Phase 2: Interface equality by type key (root `js-iface-eq`)
-- [ ] Task 2.1: `__ifeq` decides by (key, value): keyed values compared by key first, `a === b` shortcut limited to identity-compared values, NaN unequal inside complex, struct and array boxes (F49, F129, S-eq1)
+- [x] Task 2.1: `__ifeq` decides by (key, value): keyed values compared by key first, `a === b` shortcut limited to identity-compared values, NaN unequal inside complex, struct and array boxes (F49, F129, S-eq1)
   - Files: `src/backend/js/runtime.js`
   - Test: `test/unit/types/dynamic-types.test.js` — F49, F129, S-eq1, plus F133–F135 re-asserted through `==` and `!=`
   - Done when: matches Go on js/both; C-eq controls unchanged
-- [ ] Task 2.2: Uncomparable dynamic types panic in `==` (also when compared with themselves) and hashing; defined func types (plain and generic) marked uncomparable/unhashable at declaration (`_genUnhashableMark`, `src/backend/js/index.js:847`) (F111, F114, S-eq2)
+- [x] Task 2.2: Uncomparable dynamic types panic in `==` (also when compared with themselves) and hashing; defined func types (plain and generic) marked uncomparable/unhashable at declaration (`_genUnhashableMark`, `src/backend/js/index.js:847`) (F111, F114, S-eq2)
   - Files: `src/backend/js/runtime.js`, `src/backend/js/index.js`
   - Test: same file — F111 (`hash of unhashable type main.F`), F114 (`comparing uncomparable type main.GF[int]`), S-eq2 (`[]int`, `map[int]int`, `main.S`) under `recover()`; S-eq2 via `assertJsProgramOutput` (wasm panics without the type name today, outside this JS-only plan)
   - Done when: panic texts match Go on js/both
 
 ### Phase 3: Map keys encode type and value (root `js-map-key-encoding`)
-- [ ] Task 3.1: `__ik`/`__sk` encode (type key, value) recursively; arrays never joined; pointers and cross-origin objects by identity (F25, F153, S-key2, S-key4, S-key5, S-key6, S-key7)
+- [x] Task 3.1: `__ik`/`__sk` encode (type key, value) recursively; arrays never joined; pointers and cross-origin objects by identity (F25, F153, S-key2, S-key4, S-key5, S-key6, S-key7)
   - Files: `src/backend/js/runtime.js`, `src/backend/js/expressions.js` (pass static key type to `__ik`, `:682`)
   - Test: `test/unit/wasm/map-keys.test.js` (all targets) — F25, F153, S-key2, S-key4, S-key5, S-key6, S-key7
   - Done when: all print Go's lengths/values; S-key1/S-key3 controls unchanged
-- [ ] Task 3.2: Type-parameter maps always encode through `__ikt` with the instantiated key type, including `any` keys and cross-origin windows (F83, F151)
+- [x] Task 3.2: Type-parameter maps always encode through `__ikt` with the instantiated key type, including `any` keys and cross-origin windows (F83, F151)
   - Files: `src/backend/js/runtime.js`, `src/backend/js/expressions.js` (`__ikt` emission, `:657-669`; `_ifaceKeyDyn` is set at `src/typechecker/expressions.js:1535`), `src/backend/js/type-info.js`
   - Test: same file — F83, F151 (and `maps.Clone` of a cross-origin key under `runJs` host globals in `test/unit/compiler/web-packages.test.js`)
   - Done when: `4 1`, `2 1 2`, and cross-origin clone length `1`
-- [ ] Task 3.3: Key decoding restores complex and composite keys; struct encoding stops at pointer fields so cycles terminate; NaN in an encoded key gets a fresh id (F73, F154, S-key8); rewrite the "Map keys" row of `docs/go-compatibility.md` (`:322`, today: unnamed struct keys collapse to `"[object Object]"`, array keys join their elements, `NaN` equals itself) to the new behaviour, keeping `NaN` equal to itself only for plain float-keyed maps
+- [x] Task 3.3: Key decoding restores complex and composite keys; struct encoding stops at pointer fields so cycles terminate; NaN in an encoded key gets a fresh id (F73, F154, S-key8); rewrite the "Map keys" row of `docs/go-compatibility.md` (`:322`, today: unnamed struct keys collapse to `"[object Object]"`, array keys join their elements, `NaN` equals itself) to the new behaviour, keeping `NaN` equal to itself only for plain float-keyed maps
   - Files: `src/backend/js/runtime.js`, `docs/go-compatibility.md`
   - Test: same file — F73 (`map[(3+0i):1]`), F154 (`1`), S-key8 (`2 2`)
   - Done when: all three match Go on js/both; the docs row no longer describes merged struct/array keys and limits the NaN note to plain float keys

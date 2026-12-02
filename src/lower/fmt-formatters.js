@@ -512,7 +512,7 @@ class FmtGen extends TypeSpeller {
 			slice: () => this.elemsArg("KSlice", u, T, m, "len(x)"),
 			simd: () => this.simdArg(u, T, m),
 			map: () => this.mapArg(u, T, m),
-			pointer: () => this.pointerArg(u, T, m),
+			pointer: () => this.pointerArg(u, T, m, t),
 			func: () =>
 				`fmtrt.Arg{K: fmtrt.KFunc, T: ${T}, Nil: x == nil, Ptr: x${m}}`,
 		}[u.kind];
@@ -582,14 +582,18 @@ class FmtGen extends TypeSpeller {
 		return `fmtrt.Arg{K: fmtrt.KMap, T: ${T}, Nil: x == nil${this.ptrField()}, N: len(x), Entries: func() []fmtrt.Entry {\n\t\tif x == nil {\n\t\t\treturn nil\n\t\t}\n\t\tes := make([]fmtrt.Entry, 0, len(x))\n\t\tfor k, v := range x {\n\t\t\tes = append(es, fmtrt.Entry{Key: ${key}, Val: ${val}})\n\t\t}\n\t\treturn es\n\t}${m}}`;
 	}
 
-	pointerArg(u, T, m) {
+	pointerArg(u, T, m, t) {
 		const k = under(u.base)?.kind;
 		const inner =
 			k === "struct" || k === "array" || k === "slice" || k === "map"
 				? `, Inner: func() fmtrt.Arg {\n\t\treturn ${this.describe(u.base, "*x")}\n\t}`
 				: "";
 		const boxed = k !== "struct" && k !== "array" ? ", Boxed: true" : "";
-		return `fmtrt.Arg{K: fmtrt.KPtr, T: ${T}, Nil: x == nil, Ptr: x${boxed}${inner}${m}}`;
+		// The address is the pointer's, whatever its type: a defined pointer
+		// type in an \`any\` is a box of its own, so it is read as the
+		// unnamed pointer it points with.
+		const ptr = t?.kind === "named" ? `(${this.spell(u)})(x)` : "x";
+		return `fmtrt.Arg{K: fmtrt.KPtr, T: ${T}, Nil: x == nil, Ptr: ${ptr}${boxed}${inner}${m}}`;
 	}
 
 	// ── Call sites ──────────────────────────────────────────────

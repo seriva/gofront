@@ -7,6 +7,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+- **Exact Go types in an `any` on JavaScript**: type assertions, type switches, `==` and map keys now tell `complex64` from `complex128`, a defined pointer type from a plain pointer, generic types with different type arguments, and distinct struct, array, pointer and complex values apart as Go does, with NaN never equal to itself and structs that refer to themselves usable as keys. Comparing two values of an uncomparable type in an `any`, or using one as a map key, panics as in Go (a function a `.d.ts` file declares still compares by identity), and `maps.Clone` and generic map lookups keep composite and interface keys while complex keys print and range correctly.
+- **Anonymous structs that embed a type**: an anonymous struct embedding another package's type no longer produces JavaScript that fails to load when it is copied, printed from an `any` or bound in a type switch. Copies of anonymous structs with embedded fields made in a type switch or for a function parameter now compare equal to the original with `==` on JavaScript.
+
 ## [2.0.0] - 2026-11-30
 
 GoFront 2.0 checks programs by the Go specification, so code that 1.x accepted but Go rejects is now a compile error, and browser globals are typed. Every change that can break a 1.x project is listed first under **Changed**, each with what to do; the error messages name the line to fix.

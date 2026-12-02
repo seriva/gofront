@@ -627,6 +627,12 @@ export function isComplex(t) {
 	if (t.kind === "named") return isComplex(t.underlying);
 	return false;
 }
+// Whether a defined type over `u` that declares no methods is still boxed in
+// an interface, so its dynamic type survives: a basic or a pointer type.
+export function isPlainBoxUnderlying(u) {
+	return u?.kind === "basic" || u?.kind === "pointer";
+}
+
 export function isComplex64(t) {
 	if (!t) return false;
 	if (
