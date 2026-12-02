@@ -138,15 +138,15 @@ Fix the remaining defects in five independent mechanisms: `.d.ts` namespace scop
   - Done when: `pattern [z-a].txt: no matching files found`, `read assets: is a directory`, `read .: is a directory`
 
 ### Phase 3: Package loading, cache freshness and lowering fields (root `pkg-load-identity`)
-- [ ] Task 3.1: `"."` and `".."` are local imports (F60)
+- [x] Task 3.1: `"."` and `".."` are local imports (F60)
   - Files: `src/resolver.js`
   - Test: `test/unit/compiler/imports.test.js` — F60 reports the import cycle with its path; `import "."` from `main` reports the cycle; a sibling `import ".."` from `a/b` whose parent `a` is a non-main package resolves `a.X`
   - Done when: no npm warning, Go-like errors, sibling resolves
-- [ ] Task 3.2: `filesSignature` includes ctime (F61 + `.d.ts` sibling)
+- [x] Task 3.2: `filesSignature` includes ctime (F61 + `.d.ts` sibling)
   - Files: `src/link/package-cache.js`
   - Test: `test/unit/compiler/package-cache.test.js` — F61 (`.go` rewrite, `utimesSync` back) and the `.d.ts` rewrite (`string` → `number`, same size and mtime) both rebuild
   - Done when: second compile emits `"bbb"` and the `.d.ts` case reports the type error; `node test/perf/dev-rebuild.js` under its gate
-- [ ] Task 3.3: `alwaysRunChildren` reads `expr` for type switches (F94)
+- [x] Task 3.3: `alwaysRunChildren` reads `expr` for type switches (F94)
   - Files: `src/lower/bounds.js`
   - Test: `test/unit/compiler/bounds.test.js` — a program whose type-switch operand dereferences `p` and whose case body dereferences `p` again emits one nil check for `p` (fails now with two); no export needed
   - Done when: program test passes

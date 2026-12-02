@@ -1,6 +1,12 @@
 // GoFront test suite — the package cache keys, hits and misses
 
-import { mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+	mkdirSync,
+	rmSync,
+	statSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import {
 	compileDir,
@@ -10,6 +16,7 @@ import {
 import { PackageCache } from "../../../src/link/package-cache.js";
 import {
 	assert,
+	assertContains,
 	assertEqual,
 	assertErrorContains,
 	section,
@@ -729,6 +736,66 @@ type Num int
 			const again = checkedBuild(cache, dir);
 			assertEqual(again.misses, 0);
 			assertEqual(again.hits, 2);
+		},
+	);
+});
+
+// A rewrite with the same size whose modification time is set back leaves
+// `path:mtime:size` unchanged (fractional seconds keep the sub-millisecond
+// part); the change time still moves.
+function rewriteKeepingTimes(dir, rel, content) {
+	const path = join(dir, rel);
+	const st = statSync(path);
+	writeFileSync(path, content);
+	utimesSync(path, st.atimeMs / 1000, st.mtimeMs / 1000);
+}
+
+test("a same-size rewrite with the old mtime rebuilds a .go file", () => {
+	withTempDir(
+		{
+			"main.go": 'package main\nimport "./a"\nfunc main() { println(a.S()) }\n',
+			"a/a.go": 'package a\nfunc S() string { return "aaa" }\n',
+		},
+		(dir) => {
+			const cache = new PackageCache();
+			assert(build(dir, { packageCache: cache }).js.includes('"aaa"'), "aaa");
+			rewriteKeepingTimes(
+				dir,
+				"a/a.go",
+				'package a\nfunc S() string { return "bbb" }\n',
+			);
+			const js = build(dir, { packageCache: cache }).js;
+			assert(js.includes('"bbb"'), "second build emits bbb");
+			assert(!js.includes('"aaa"'), "stale aaa gone");
+		},
+	);
+});
+
+test("a same-size rewrite with the old mtime rebuilds a .d.ts file", () => {
+	withTempDir(
+		{
+			"main.go": 'package main\nimport "./a"\nfunc main() { println(a.N()) }\n',
+			"a/a.go": `package a
+import "js:./h.d.ts"
+func N() float64 { return helper() }
+`,
+			"a/h.d.ts": "export declare function helper(): number;\n",
+		},
+		(dir) => {
+			const cache = new PackageCache();
+			build(dir, { packageCache: cache });
+			rewriteKeepingTimes(
+				dir,
+				"a/h.d.ts",
+				"export declare function helper(): string;\n",
+			);
+			let msg = "";
+			try {
+				build(dir, { packageCache: cache });
+			} catch (e) {
+				msg = String(e.message ?? e);
+			}
+			assertContains(msg, "string");
 		},
 	);
 });

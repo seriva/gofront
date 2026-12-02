@@ -8,7 +8,8 @@
 // cache, one table per stdlib root.
 
 import { createHash } from "node:crypto";
-import { readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
+import { fileStamp } from "../file-stamp.js";
 import * as typeTable from "../typechecker/types.js";
 
 const { isExported } = typeTable;
@@ -167,18 +168,9 @@ export function resetPackageCache() {
 
 // ── Keys ─────────────────────────────────────────────────────
 
-// `path:mtime:size` of each file; a file that is gone says so.
+// `path:stamp` of each file (see `fileStamp`); a file that is gone says so.
 export function filesSignature(paths) {
-	return paths
-		.map((path) => {
-			try {
-				const st = statSync(path);
-				return `${path}:${st.mtimeMs}:${st.size}`;
-			} catch {
-				return `${path}:missing`;
-			}
-		})
-		.join("|");
+	return paths.map((path) => `${path}:${fileStamp(path)}`).join("|");
 }
 
 // The options that change what a package's own compile produces, with the
