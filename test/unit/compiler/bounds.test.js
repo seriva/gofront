@@ -160,6 +160,27 @@ func Main() int {
 	assertEqual(res.jsRes, 7006);
 });
 
+section("Bounds — type switch operand");
+
+test("a type switch operand that dereferences p makes a deref after the switch redundant", () => {
+	const { js, errors } = compile(
+		`//gofront:target both
+package main
+type T struct{ n int }
+func G(p *T) int {
+	switch any(p.n).(type) {
+	case int:
+		return 1
+	}
+	return p.n
+}
+func main() { println(G(&T{1})) }`,
+	);
+	assertEqual(errors.map((e) => e.message).join("\n"), "");
+	const g = js.slice(js.indexOf("function G("));
+	assertEqual(g.slice(0, g.indexOf("\n}")).split("__nilcall(p)").length - 1, 1);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
