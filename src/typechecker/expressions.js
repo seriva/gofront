@@ -1,5 +1,6 @@
 // TypeChecker expression-checking methods — installed as a mixin on TypeChecker.prototype.
 
+import { exprToTypeNode } from "../parser/type-expr.js";
 import { constIntValue, realOfConst } from "./const-fold.js";
 import { constValueText, exprText, operandKind } from "./operand-text.js";
 import { newLabelScope } from "./statements.js";
@@ -1319,9 +1320,12 @@ export const expressionCheckMethods = {
 				return null;
 		}
 		if (expr.kind === "IndexExpr") {
-			if (expr.index?.kind !== "Ident") return null;
+			// `Box[*int]`, `Box[Box[int]]`, `Box[strings.Builder]`: one type
+			// argument the parser left as an expression.
+			const typeArg = exprToTypeNode(expr.index);
+			if (!typeArg) return null;
 			expr.kind = "InstantiationExpr";
-			expr.typeArgs = [{ kind: "TypeName", name: expr.index.name }];
+			expr.typeArgs = [typeArg];
 			delete expr.index;
 		}
 		const resolved = this.resolveTypeNode(expr, scope);
@@ -1559,7 +1563,16 @@ export const expressionCheckMethods = {
 			const inst = this._genericFuncValueAsInstantiation(expr);
 			if (inst) return this._checkInstantiationExpr(inst, scope);
 		}
+		// `f[int]` on a function that is not generic names a type argument;
+		// `f[x]` stays an index (of something that has none), with `x` checked.
+		if (bt?.kind === "func") expr.index._typeRefOk = true;
 		const indexType = this.checkExpr(expr.index, scope);
+		if (bt?.kind === "func" && expr.index._isTypeRef) {
+			return this.err(
+				`cannot instantiate ${this._calleeName(expr.expr)}: not a generic function`,
+				expr,
+			);
+		}
 		if (bt?._tainted) return TAINTED_ANY;
 		if (bt?._declared) return this._declaredAnyOperand("index", expr.expr, bt);
 		if (isAny(bt)) return ANY;
@@ -1591,25 +1604,7 @@ export const expressionCheckMethods = {
 	// parser only commits to type arguments before a call or literal).  The
 	// node becomes an InstantiationExpr so both backends specialise it.
 	_genericFuncValueAsInstantiation(expr) {
-		const toTypeNode = (n) => {
-			if (n?.kind === "TypeExpr") return n.type;
-			// `Id[*int]`: the parser sees a dereference; on a generic function
-			// it is a pointer type argument.
-			if (n?.kind === "UnaryExpr" && n.op === "*") {
-				const base = toTypeNode(n.operand);
-				return base && { kind: "PointerType", base, _line: n._line };
-			}
-			const parts = [];
-			let cur = n;
-			while (cur?.kind === "SelectorExpr") {
-				parts.unshift(cur.field);
-				cur = cur.expr;
-			}
-			if (cur?.kind !== "Ident") return null;
-			parts.unshift(cur.name);
-			return { kind: "TypeName", name: parts.join("."), _line: n._line };
-		};
-		const typeArg = toTypeNode(expr.index);
+		const typeArg = exprToTypeNode(expr.index);
 		if (!typeArg) return null;
 		expr.kind = "InstantiationExpr";
 		expr.typeArgs = [typeArg];
@@ -2337,18 +2332,32 @@ export const expressionCheckMethods = {
 			expr._genericFnType = baseType;
 			return this.instantiateGenericFunc(baseType, allArgs);
 		}
-		// The parser's type-arg heuristic mistakes `xs[d.Field]` (uppercase field
-		// selector as index) for a generic instantiation. When the base is an
-		// indexable value and the sole "type arg" is a plain/qualified name,
-		// rewrite the node in place into an IndexExpr and check that instead.
-		const indexExpr = this._instantiationAsIndex(expr, baseType);
-		if (indexExpr) return this._checkIndexExpr(indexExpr, scope);
 		if (baseType?.kind === "func" && !this._isPseudoGenericStdFunc(baseType))
 			return this.err(
 				`cannot instantiate ${this._calleeName(expr.expr)}: not a generic function`,
 				expr,
 			);
+		if (baseType && !baseType._tainted && !expr.expr._isTypeRef)
+			return this._typeArgsOnValue(expr, scope);
 		return baseType;
+	},
+
+	// `a[[]int]` or `a[x, y]` on a value: a type is no index, and a list is
+	// never one.
+	_typeArgsOnValue(expr, scope) {
+		if (expr.typeArgs.length > 1)
+			return this.err(
+				`invalid operation: cannot index ${exprText(expr.expr)} with a list of ${expr.typeArgs.length} elements`,
+				expr,
+			);
+		const arg = expr.typeArgs[0];
+		const errorsBefore = this.errors.length;
+		const t = this.resolveTypeNode(arg, scope);
+		if (this.errors.length > errorsBefore) return TAINTED_ANY;
+		return this.err(
+			`${typeStr(t)} (type) is not an expression`,
+			arg._line === undefined ? expr : arg,
+		);
 	},
 
 	// `slices.Sort[[]int]` as a value: the type parameters the explicit
@@ -2416,30 +2425,6 @@ export const expressionCheckMethods = {
 		if (node?.kind === "SelectorExpr")
 			return `${this._calleeName(node.expr)}.${node.field}`;
 		return "expression";
-	},
-
-	_instantiationAsIndex(expr, baseType) {
-		if (!baseType || expr.typeArgs.length !== 1) return null;
-		const ta = expr.typeArgs[0];
-		if (ta.kind !== "TypeName") return null;
-		const btu =
-			baseType.kind === "named"
-				? (this.resolveType(baseType.underlying) ?? baseType.underlying)
-				: baseType;
-		const indexable =
-			btu?.kind === "slice" ||
-			btu?.kind === "array" ||
-			btu?.kind === "map" ||
-			isString(baseType);
-		if (!indexable) return null;
-		const parts = ta.name.split(".");
-		let index = { kind: "Ident", name: parts[0], _line: expr._line };
-		for (let i = 1; i < parts.length; i++)
-			index = { kind: "SelectorExpr", expr: index, field: parts[i] };
-		expr.kind = "IndexExpr";
-		expr.index = index;
-		delete expr.typeArgs;
-		return expr;
 	},
 
 	// Keyed array literal indices (Go spec): each key must be a non-negative

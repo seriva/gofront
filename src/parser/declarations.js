@@ -25,8 +25,11 @@ export const declarationParseMethods = {
 		// method: func (recv Type) Name(...)
 		if (this.check(T.LPAREN)) {
 			this.expect(T.LPAREN);
+			// `func (GA[T]) M()`: an instantiated type with no receiver name.
 			const recvName =
-				this.check(T.IDENT) && !this.isReceiverTerminator(this.peek2())
+				this.check(T.IDENT) &&
+				!this.isReceiverTerminator(this.peek2()) &&
+				!this._isGenericInstanceAt(this.pos)
 					? this.advance().value
 					: "_";
 			const recvPointer = Boolean(this.match(T.STAR));
@@ -56,9 +59,7 @@ export const declarationParseMethods = {
 		const name = this.expect(T.IDENT).value;
 		// generic function: func Name[T any, U Stringer](...) ...
 		let typeParams = null;
-		if (this.check(T.LBRACKET) && this._looksLikeTypeParamList()) {
-			typeParams = this.parseTypeParamList();
-		}
+		if (this.check(T.LBRACKET)) typeParams = this.parseTypeParamList();
 		const { params, returnType } = this.parseSignature();
 		// `//gofront:intrinsic name` on the line before a body-less func: the
 		// backend provides the implementation; every pass sees an empty body.
@@ -101,27 +102,58 @@ export const declarationParseMethods = {
 		);
 	},
 
-	// Lookahead: does the [ ... ] after a func name or type name look like a type param list?
-	// Type param lists contain IDENT followed by a constraint (another IDENT or keyword),
-	// not expressions like integers or operators.
-	_looksLikeTypeParamList() {
-		let i = this.pos + 1; // skip [
+	// The `[` after a type name in a `type` declaration opens a type-parameter
+	// list or an array length (`type A [N + 1]int`).  Go's rule (go/parser
+	// `parseGenericType`): `[]` is a slice and `[N]` an array; a name followed
+	// by a name, `[`, `~`, `interface`, `map`, `func`, `struct` or `,` starts
+	// parameters; a name followed by `*` or `|` does only when the rest has a
+	// type element (`~T` or a type literal after the operator) or the first
+	// parameter ends with `,`, since `[N * M]` and `[N | M]` are lengths.
+	_opensTypeParams() {
 		const src = this.tokens;
-		if (!src[i] || src[i].type !== T.IDENT) return false;
-		while (
-			src[i] &&
-			src[i].type === T.IDENT &&
-			src[i + 1] &&
-			src[i + 1].type === T.COMMA
-		) {
-			i += 2;
+		if (src[this.pos + 1]?.type !== T.IDENT) return false;
+		const next = src[this.pos + 2]?.type;
+		switch (next) {
+			case T.IDENT:
+			case T.LBRACKET:
+			case T.TILDE:
+			case T.INTERFACE:
+			case T.MAP:
+			case T.FUNC:
+			case T.STRUCT:
+			case T.COMMA:
+				return true;
+			case T.STAR:
+			case T.PIPE:
+				return this._hasTypeElement(this.pos + 3);
+			default:
+				return false;
 		}
-		if (!src[i] || src[i].type !== T.IDENT) return false;
-		const afterName = src[i + 1];
-		if (!afterName) return false;
-		if (afterName.type === T.IDENT) return true; // T any, T Stringer
-		if (afterName.type === T.TILDE) return true; // T ~int
-		if (afterName.type === T.INTERFACE) return true; // T interface{...}
+	},
+
+	// Whether the bracket list that ends at its matching `]` holds, from
+	// token `i` on, a `,` or `~` at its top level or a type literal right
+	// after a `*` or `|`.
+	_hasTypeElement(i) {
+		const src = this.tokens;
+		let depth = 1;
+		for (let prev = src[i - 1].type; src[i] && depth > 0; i++) {
+			const tt = src[i].type;
+			if (tt === T.EOF) return false;
+			if (depth === 1) {
+				if (tt === T.COMMA || tt === T.TILDE) return true;
+				const lit =
+					tt === T.LBRACKET ||
+					tt === T.MAP ||
+					tt === T.STRUCT ||
+					tt === T.INTERFACE ||
+					tt === T.FUNC;
+				if (lit && (prev === T.STAR || prev === T.PIPE)) return true;
+			}
+			if (tt === T.LBRACKET || tt === T.LPAREN || tt === T.LBRACE) depth++;
+			else if (tt === T.RBRACKET || tt === T.RPAREN || tt === T.RBRACE) depth--;
+			prev = tt;
+		}
 		return false;
 	},
 
@@ -143,9 +175,26 @@ export const declarationParseMethods = {
 			else if (t === T.RBRACKET && --depth === 0) {
 				const next = src[i + 1]?.type;
 				return next === T.COMMA || next === T.RPAREN;
-			} else if (t === T.EOF || t === T.LBRACE) return false;
+			} else if (t === T.LBRACE) {
+				// Only a `struct`/`interface` body can sit inside type arguments.
+				const prev = src[i - 1].type;
+				if (prev !== T.STRUCT && prev !== T.INTERFACE) return false;
+				i = this._skipBraces(i);
+			} else if (t === T.EOF) return false;
 		}
 		return false;
+	},
+
+	// Index of the `}` that closes the `{` at token `i`.
+	_skipBraces(i) {
+		let depth = 0;
+		for (; i < this.tokens.length; i++) {
+			const t = this.tokens[i].type;
+			if (t === T.LBRACE) depth++;
+			else if (t === T.RBRACE && --depth === 0) return i;
+			else if (t === T.EOF) return i;
+		}
+		return i;
 	},
 
 	parseSignature() {
@@ -293,25 +342,29 @@ export const declarationParseMethods = {
 		if (this.match(T.LPAREN)) {
 			const decls = [];
 			while (!this.check(T.RPAREN) && !this.check(T.EOF)) {
-				const name = this.expect(T.IDENT).value;
-				const isAlias = this.match(T.ASSIGN);
-				const type = this.parseType();
-				decls.push({ kind: "TypeDecl", name, type, isAlias });
+				decls.push(this._parseTypeSpec());
 				this.semi();
 			}
 			this.expect(T.RPAREN);
 			this.semi();
 			return decls;
 		}
+		const decl = this._parseTypeSpec();
+		this.semi();
+		return decl;
+	},
+
+	// One `Name[TypeParams] = Type` spec of a `type` declaration, alone or
+	// inside `type ( … )`.
+	_parseTypeSpec() {
 		const name = this.expect(T.IDENT).value;
 		// generic type: type Name[T any] struct { ... }
 		let typeParams = null;
-		if (this.check(T.LBRACKET) && this._looksLikeTypeParamList()) {
+		if (this.check(T.LBRACKET) && this._opensTypeParams()) {
 			typeParams = this.parseTypeParamList();
 		}
 		const isAlias = this.match(T.ASSIGN);
 		const type = this.parseType();
-		this.semi();
 		return { kind: "TypeDecl", name, typeParams, type, isAlias };
 	},
 
