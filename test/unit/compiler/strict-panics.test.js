@@ -792,6 +792,33 @@ makelit runtime error: makeslice: len out of range
 	);
 });
 
+test("a slice literal past the allocatable length panics instead of wrapping on wasm", async () => {
+	await assertWasmProgramOutput(
+		`${SLICE_PRELUDE}
+type IntSlice []int
+func main() {
+	if false {
+		_ = []int{1<<40: 1}
+	}
+	try("lit", func() { _ = []int{1<<40: 1} })
+	try("lit32", func() { _ = []int{1<<32 + 2: 1} })
+	try("named", func() { _ = IntSlice{1<<40: 1} })
+	try("str", func() { _ = []string{1<<40: "a"} })
+	xs := []int{1<<20: 1}
+	fmt.Println(len(xs), xs[1<<20], xs[0])
+	fmt.Println("ok")
+}
+`,
+		`lit runtime error: makeslice: len out of range
+lit32 runtime error: makeslice: len out of range
+named runtime error: makeslice: len out of range
+str runtime error: makeslice: len out of range
+1048577 1 0
+ok
+`,
+	);
+});
+
 test("an int product or sum that overflows 32 bits is checked at its full value on wasm", async () => {
 	await assertWasmProgramOutput(
 		`${SLICE_PRELUDE}
