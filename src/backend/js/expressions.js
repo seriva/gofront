@@ -24,7 +24,9 @@ import {
 	typedArrayConstructorForElem,
 	typeStr,
 } from "../../typechecker/types.js";
+import { ARRAY_ALLOC_PANIC, MAX_ALLOC_LEN } from "../shared/alloc-limit.js";
 import { derefOf } from "../shared/deref-operand.js";
+import { elidedAddressOf } from "../shared/elided-address.js";
 import { goTypeName } from "../shared/fmt-types.js";
 import { namedBase, namedUnderlying } from "../shared/named-underlying.js";
 import { jsBindingName, jsClassName, jsMemberName } from "./names.js";
@@ -3054,7 +3056,7 @@ export const expressionGenMethods = {
 	// A `make` length or capacity expression wrapped in its negative-value
 	// check (a literal needs none).
 	_guardMakeSize(code, guard) {
-		if (/^\d+$/.test(code)) return code;
+		if (/^\d+$/.test(code) && Number(code) < MAX_ALLOC_LEN) return code;
 		this.useHelper("mklen");
 		return `${guard}(${code})`;
 	},
@@ -3167,6 +3169,8 @@ export const expressionGenMethods = {
 			return `{ ${this._genMapLitEntries(expr.elems)} }`;
 		const at = this._litIndexedShape(expr);
 		if (at) {
+			const sparse = this._genSparseArrayLit(expr);
+			if (sparse) return sparse;
 			// A named array or slice type without methods (`type V [3]int; V{1}`,
 			// `type S []string; S{2: "x"}`).
 			const elems = this._genArrayLitElems(at, expr);
@@ -3332,15 +3336,24 @@ export const expressionGenMethods = {
 		return { size, elem: t.elem };
 	},
 
-	// A large array literal that leaves most slots zero (`[100000]byte{}`,
-	// `[65536]int{1: 2}`) starts from the zero array, as `var a [N]T` does,
-	// and assigns only the given elements instead of spelling out every
-	// slot.  Small or mostly-filled literals stay inline (null).
+	// A large array or slice literal that leaves most slots zero
+	// (`[100000]byte{}`, `[65536]int{1: 2}`, `[]int{1<<20: 1}`) starts from the
+	// zero array, as `var a [N]T` does, and assigns only the given elements
+	// instead of spelling out every slot.  A slice literal too long to
+	// allocate panics as `make` does, and an array literal that long panics
+	// with the text Go stops with when it cannot allocate one.  Small or
+	// mostly-filled literals stay inline (null).
 	_genSparseArrayLit(expr) {
-		const at = this._litArrayType(expr);
+		const at = this._litIndexedShape(expr);
 		if (!at || at.size <= SPARSE_ARRAY_MIN) return null;
+		if (at.size >= MAX_ALLOC_LEN) {
+			if (this._litArrayType(expr))
+				return `(() => { throw new Error(${JSON.stringify(ARRAY_ALLOC_PANIC)}); })()`;
+			this.useHelper("mklen");
+			return `__mkn(${at.size})`;
+		}
 		if (expr.elems.length * 2 >= at.size) return null;
-		const zero = this.zeroValueForType(at);
+		const zero = this.zeroValueForType({ kind: "array", ...at });
 		if (expr.elems.length === 0) return zero;
 		const indices = compositeLitIndices(expr.elems);
 		const sets = expr.elems.map((e, i) => {
@@ -3384,7 +3397,10 @@ export const expressionGenMethods = {
 
 	genCompositeLit(expr) {
 		const t = expr.typeExpr;
-		if (t === null) return this._genImplicitCompositeLit(expr);
+		if (t === null) {
+			const addr = elidedAddressOf(expr, this.checker);
+			return addr ? this.genExpr(addr) : this._genImplicitCompositeLit(expr);
+		}
 		const typeName = this.getTypeName(t);
 		if (typeName === "simd.Mask32x4" || typeName === "Mask32x4")
 			return "Object.freeze([false, false, false, false])";
@@ -3441,7 +3457,7 @@ export const expressionGenMethods = {
 	// A literal of an anonymous struct type: a plain object with every field,
 	// the omitted ones set to their zero value.
 	_genAnonStructLit(expr) {
-		const lt = expr._type?.kind === "pointer" ? expr._type.base : expr._type;
+		const lt = expr._type;
 		const st = lt?.kind === "named" ? lt.underlying : lt;
 		if (st?.kind !== "struct" || !(st.fields instanceof Map))
 			return this._genFallbackCompositeLit(expr);
@@ -3456,16 +3472,12 @@ export const expressionGenMethods = {
 			([name, ft]) =>
 				`${jsMemberName(name)}: ${values.get(name) ?? this.zeroValueForType(ft)}`,
 		);
-		const lit = `{ ${fields.join(", ")} }`;
-		// An elided `&` (`[]*struct{ X int }{{1}}`) makes it a pointer.
-		return expr._type?.kind === "pointer"
-			? this._markAnonStructPtr(lt, lit)
-			: lit;
+		return `{ ${fields.join(", ")} }`;
 	},
 
 	_genImplicitCompositeLit(expr) {
-		// An elided `&T` (`[]*T{{1}}`) builds the struct; a struct pointer is the object.
-		const lit = expr._type?.kind === "pointer" ? expr._type.base : expr._type;
+		// An elided `&T` (`[]*T{{1}}`) is built as `&T{1}` (elidedAddressOf).
+		const lit = expr._type;
 		const typeName = lit?.name ?? lit?.underlying?.name;
 		if (typeName && this.structNames.has(typeName)) {
 			return this._genPositionalStructLit(typeName, expr);
@@ -3506,6 +3518,8 @@ export const expressionGenMethods = {
 			return `{ ${this._genMapLitEntries(expr.elems)} }`;
 		}
 		// Default: slice or array
+		const sparse = this._genSparseArrayLit(expr);
+		if (sparse) return sparse;
 		return `[${this._genLitElems(expr)}]`;
 	},
 

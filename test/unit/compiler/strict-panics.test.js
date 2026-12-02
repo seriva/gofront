@@ -9,6 +9,7 @@ import {
 	assert,
 	assertAllTargetsOutput,
 	assertEqual,
+	assertJsTargetsOutput,
 	assertProgramOutput,
 	assertWasmProgramOutput,
 	compile,
@@ -728,6 +729,158 @@ neg runtime error: makeslice: len out of range
 map <nil>
 3 4
 ok <nil>
+`,
+	);
+});
+
+section("Strict panics — allocatable literal length");
+
+test("a slice literal with a huge key compiles, and panics only when executed (js)", async () => {
+	await assertJsTargetsOutput(
+		`${SLICE_PRELUDE}
+func main() {
+	if false {
+		_ = []int{1<<40: 1}
+	}
+	try("lit", func() { _ = []int{1<<40: 1} })
+	try("lit32", func() { _ = []int{1<<32 + 2: 1} })
+	n := 40
+	try("make", func() { _ = make([]int, 1<<n) })
+	try("makecap", func() { _ = make([]int, 0, 1<<n) })
+	xs := []int{1<<20: 1}
+	fmt.Println(len(xs), xs[1<<20], xs[0])
+	fmt.Println("ok")
+}
+`,
+		`lit runtime error: makeslice: len out of range
+lit32 runtime error: makeslice: len out of range
+make runtime error: makeslice: len out of range
+makecap runtime error: makeslice: cap out of range
+1048577 1 0
+ok
+`,
+	);
+});
+
+test("a huge-key slice literal of structs and strings panics the same way (js)", async () => {
+	await assertJsTargetsOutput(
+		`${SLICE_PRELUDE}
+type P struct{ X int }
+type IntSlice []int
+func (s IntSlice) Sum() (t int) { for _, v := range s { t += v }; return }
+func main() {
+	try("p", func() { _ = []P{1<<40: {X: 1}} })
+	try("s", func() { _ = []string{1<<40: "a"} })
+	try("named", func() { _ = IntSlice{1<<40: 1} })
+	try("nested", func() { _ = [][]int{{1<<40: 1}} })
+	try("makelit", func() { _ = make([]int, 5000000000) })
+	ns := IntSlice{100: 5}
+	fmt.Println(len(ns), ns[100], ns.Sum())
+	ps := []P{100: {X: 7}}
+	ss := []string{100: "z"}
+	fmt.Println(len(ps), ps[100].X, ps[3].X, len(ss), ss[100], ss[3] == "")
+}
+`,
+		`p runtime error: makeslice: len out of range
+s runtime error: makeslice: len out of range
+named runtime error: makeslice: len out of range
+nested runtime error: makeslice: len out of range
+makelit runtime error: makeslice: len out of range
+101 5 5
+101 7 0 101 z true
+`,
+	);
+});
+
+test("a slice literal past the allocatable length panics instead of wrapping on wasm", async () => {
+	await assertWasmProgramOutput(
+		`${SLICE_PRELUDE}
+type IntSlice []int
+func main() {
+	if false {
+		_ = []int{1<<40: 1}
+	}
+	try("lit", func() { _ = []int{1<<40: 1} })
+	try("lit32", func() { _ = []int{1<<32 + 2: 1} })
+	try("named", func() { _ = IntSlice{1<<40: 1} })
+	try("str", func() { _ = []string{1<<40: "a"} })
+	xs := []int{1<<20: 1}
+	fmt.Println(len(xs), xs[1<<20], xs[0])
+	fmt.Println("ok")
+}
+`,
+		`lit runtime error: makeslice: len out of range
+lit32 runtime error: makeslice: len out of range
+named runtime error: makeslice: len out of range
+str runtime error: makeslice: len out of range
+1048577 1 0
+ok
+`,
+	);
+});
+
+test("an elided &T slice literal past the allocatable length panics on every target", async () => {
+	await assertAllTargetsOutput(
+		`${SLICE_PRELUDE}
+type IP *[]int
+func main() {
+	if false {
+		_ = []*[]int{{1<<40: 1}}
+	}
+	try("elem", func() { _ = []*[]int{{1<<40: 1}} })
+	try("map", func() { _ = map[string]*[]int{"a": {1<<40: 1}} })
+	try("array", func() { _ = [2]*[]int{{4: 1}, {1<<40: 1}} })
+	try("nested", func() { _ = [][]*[]int{{{1<<40: 1}}} })
+	try("named", func() { _ = []IP{{1<<40: 1}} })
+	try("addr", func() { _ = &[]int{1<<40: 1} })
+	xs := []*[]int{{1<<20: 1}}
+	fmt.Println(len(*xs[0]), (*xs[0])[1<<20])
+}
+`,
+		`elem runtime error: makeslice: len out of range
+map runtime error: makeslice: len out of range
+array runtime error: makeslice: len out of range
+nested runtime error: makeslice: len out of range
+named runtime error: makeslice: len out of range
+addr runtime error: makeslice: len out of range
+1048577 1
+`,
+	);
+});
+
+// Go rejects or cannot allocate these arrays; GoFront compiles them and
+// panics when one is built.
+test("an array literal past the allocatable length panics on every target", async () => {
+	await assertAllTargetsOutput(
+		`${SLICE_PRELUDE}
+type A [1 << 40]int
+func main() {
+	if false {
+		_ = [...]int{1<<40: 1}
+		_ = [1 << 40]int{}
+		_ = A{}
+	}
+	try("ell", func() { a := [...]int{1<<32 + 2: 7}; fmt.Println(len(a), a[2]) })
+	try("ell31", func() { a := [...]int{1<<31 - 1: 7}; fmt.Println(len(a)) })
+	try("n31", func() { a := [1 << 31]int{1: 2}; fmt.Println(len(a)) })
+	try("empty", func() { a := [1 << 40]int{}; fmt.Println(len(a)) })
+	try("named", func() { a := A{3: 1}; fmt.Println(len(a)) })
+	try("str", func() { a := [1 << 40]string{}; fmt.Println(len(a)) })
+	try("elided", func() { a := [][1 << 40]int{{}}; fmt.Println(len(a)) })
+	try("ptr", func() { a := []*[1 << 40]int{{}}; fmt.Println(len(a)) })
+	a := [1 << 20]int{5: 1}
+	fmt.Println(len(a), a[5])
+}
+`,
+		`ell runtime: out of memory
+ell31 runtime: out of memory
+n31 runtime: out of memory
+empty runtime: out of memory
+named runtime: out of memory
+str runtime: out of memory
+elided runtime: out of memory
+ptr runtime: out of memory
+1048576 1
 `,
 	);
 });

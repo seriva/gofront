@@ -152,11 +152,11 @@ Make constant evaluation and three statement rules follow the Go spec. Remove th
   - Done when: all match Go's substrings
 
 ### Phase 3: Allocatable literal length (root `lit-len`)
-- [ ] Task 3.1: One allocatable-length limit; JS slice literals go sparse and `make`/literals panic past it (F137, S11)
+- [x] Task 3.1: One allocatable-length limit; JS slice literals go sparse and `make`/literals panic past it (F137, S11)
   - Files: `src/backend/shared/alloc-limit.js` (new: `MAX_ALLOC_LEN`), `src/backend/js/expressions.js` (`_litIndexedShape`, `_genSparseArrayLit` for slices), `src/backend/js/runtime.js` (`HELPER_MKLEN` upper bound)
   - Test: `test/unit/compiler/strict-panics.test.js` — `if false { _ = []int{1<<40: 1} }` prints `ok` on js/both; executed `[]int{1<<40: 1}` recovers `runtime error: makeslice: len out of range` on js/both; `make([]int, 1<<n)`, `n = 40`, recovers the same text on js/both; `[]int{1<<20: 1}` control prints `1048577 1`
   - Done when: all match on `js` and `both`
-- [ ] Task 3.2: wasm slice literals past the limit panic instead of wrapping (S10)
+- [x] Task 3.2: wasm slice literals past the limit panic instead of wrapping (S10)
   - Files: `src/backend/wasm/emit-exprs.js` (slice-literal branch)
   - Test: same file — executed `[]int{1<<40: 1}` and `[]int{1<<32 + 2: 1}` recover `runtime error: makeslice: len out of range` on wasm; unexecuted literal still prints `ok`
   - Done when: all match on `wasm`
