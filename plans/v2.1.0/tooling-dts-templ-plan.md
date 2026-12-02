@@ -122,7 +122,7 @@ Fix the remaining defects in five independent mechanisms: `.d.ts` namespace scop
   - Files: `src/dts-parser.js`
   - Test: `test/unit/types/dts-extends.test.js` (or a new `dts-namespaces.test.js`) — F66 function result, property, `type` alias and `extends` forms each `Cannot index type …`; control `const v: NPlain` still rejected
   - Done when: all four forms rejected with the namespace member's name
-- [ ] Task 1.2: Namespace member types registered in the checker and package-tagged (F65, F64 + conversion)
+- [x] Task 1.2: Namespace member types registered in the checker and package-tagged (F65, F64 + conversion)
   - Files: `src/typechecker/index.js`, `src/dts-parser.js`
   - Test: same file — F65a (struct field, `var`, param, pointer), F65b `N.NPlain (type) is not an expression`, conversion `N.NPlain(x)` compiles, F64 (`takeLocal(pkga.getA())` mismatch via `parseDeclarationPackage`)
   - Done when: F65a and conversion compile, F65b and F64 rejected

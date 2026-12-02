@@ -654,6 +654,9 @@ export class DtsParser {
 		this.consume(";");
 		linkBases(Object.values(body), (n) => body[n]);
 		const ns = { kind: "namespace", name, members: body, _kinds: kinds };
+		// A type of this namespace is not one of the same name elsewhere.
+		for (const [member, kind] of kinds)
+			if (kind === "type" && body[member]?._dtsType) body[member]._scope = name;
 		qualifyNamespaceReferences(ns, kinds);
 		return { name, ns };
 	}
@@ -962,6 +965,15 @@ export function parseDts(source) {
 	return parser.parse();
 }
 
+// Tags the interfaces and classes of `type` (a declaration, or a namespace
+// holding some) as declared by package `pkg`.
+function tagPackage(type, pkg, seen) {
+	if (type?.kind !== "namespace" || seen.has(type)) return;
+	seen.add(type);
+	if (type._dtsType) type._pkg = pkg;
+	for (const m of Object.values(type.members)) tagPackage(m, pkg, seen);
+}
+
 // The type-table key of type `name` of declaration package `pkg`. It holds a
 // `/`, which no Go package qualifier can, so a program's own package named
 // `dom` (or imported as `dom`) never takes the place of `gofront/dom`'s types.
@@ -1085,7 +1097,7 @@ export function parseDeclarationPackage(source, name) {
 	const required = new Set(requires);
 	const seen = new Set();
 	for (const t of types.values()) {
-		if (t._dtsType) t._pkg = name;
+		tagPackage(t, name, new Set());
 		qualifyReferences(t, name, names, required, seen);
 	}
 	for (const t of values.values())
