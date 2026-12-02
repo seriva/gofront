@@ -264,4 +264,84 @@ test("index and slice forms keep their AST kinds", () => {
 	assertEqual(firstStmt("_ = f[Id]{1}").typeExpr.kind, "InstantiationExpr");
 });
 
+section("Type parameter lists");
+
+const run = (decls, main, want) =>
+	assertOutput(
+		`package main
+import "fmt"
+type B []uint8
+${decls}
+func main() {
+${main}
+}
+`,
+		want,
+	);
+
+test("pointer constraint first (F19)", async () => {
+	await run(
+		"func g[T *int](x T) int { return *x }",
+		"v := 4\n\tfmt.Println(g(&v))",
+		"4\n",
+	);
+});
+
+test("union of pointers (S-par4)", async () => {
+	await run(
+		"func f[P *int | *string](p P) bool { return p != nil }",
+		"v := 1\n\tfmt.Println(f(&v))",
+		"true\n",
+	);
+});
+
+test("union starting with a slice, map, interface or generic (F105, R-uc2, S-par3, R-uc3)", async () => {
+	await run(
+		`func f[S []uint8 | B](s S) int { return len(s) }
+func g[T map[string]int | int](t T) int { return 1 }
+func h[T interface{ ~int } | ~string](t T) T { return t }
+type Pair[K, V any] struct{ k K; v V }
+func p[T Pair[int, string] | int](t T) int { return 1 }`,
+		`fmt.Println(f([]uint8{1}), g(0), h("a"), p(2))`,
+		"1 1 a 1\n",
+	);
+});
+
+test("type declarations with Go's parameter rules (R-td3–R-td6)", async () => {
+	await run(
+		`type G1[S []uint8 | B] struct{ s S }
+type G2[T interface{ ~int } | ~string] struct{ t T }
+type G3[T *int,] struct{ t T }
+type G4[T *int | ~string] struct{ t T }`,
+		`v := 1
+	fmt.Println(len(G1[B]{B{1}}.s), G2[string]{"a"}.t, G3[*int]{&v}.t != nil, G4[string]{"a"}.t)`,
+		"1 a true a\n",
+	);
+});
+
+test("controls: array lengths, plain unions, unnamed generic receivers", async () => {
+	await run(
+		`const N = 2
+type A1 [N + 1]int
+type A2 [N * 2]int
+func u[T int | string](t T) T { return t }
+type GA[T any] [1]T
+func (GA[T]) M() int { return 9 }`,
+		`fmt.Println(len(A1{}), len(A2{}), u(3), GA[int]{}.M())`,
+		"3 4 3 9\n",
+	);
+});
+
+function typeDecl(src) {
+	return parse(`package main\n${src}\n`).decls[0];
+}
+
+test("type G[T *int] struct{} is an array; T any keeps a bare TypeName", () => {
+	assertEqual(typeDecl("type G[T *int] struct{}").type.kind, "ArrayType");
+	const d = typeDecl("type G[T any] struct{}");
+	assertEqual(d.typeParams[0].constraint.kind, "TypeName");
+	const u = typeDecl("type G[T int | string] struct{}");
+	assertEqual(u.typeParams[0].constraint.kind, "UnionConstraint");
+});
+
 summarize();

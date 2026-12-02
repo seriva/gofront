@@ -86,35 +86,13 @@ export const typeParserMethods = {
 		return params;
 	},
 
+	// `~`? Type (`|` `~`? Type)*.  A single term without `~` is the bare type
+	// (`any`, `interface{…}`, `Number[T]`); anything else is a union.
 	parseConstraint() {
-		// Union constraint: ~int | ~string or int | string
-		if (
-			this.check(T.TILDE) ||
-			(this.check(T.IDENT) && this._looksLikeUnionConstraint())
-		) {
-			return this._parseUnionConstraint();
-		}
-		// Single constraint: any, comparable, or named type
-		return this.parseType();
-	},
-
-	_looksLikeUnionConstraint() {
-		// Check if after the identifier there's a | before the next , or ]
-		let i = this.pos + 1;
-		const src = this.tokens;
-		while (i < src.length) {
-			const tt = src[i].type;
-			if (tt === T.PIPE) return true;
-			if (
-				tt === T.COMMA ||
-				tt === T.RBRACKET ||
-				tt === T.SEMICOLON ||
-				tt === T.EOF
-			)
-				return false;
-			i++;
-		}
-		return false;
+		const terms = [this._parseUnionTerm()];
+		while (this.match(T.PIPE)) terms.push(this._parseUnionTerm());
+		if (terms.length === 1 && !terms[0].approx) return terms[0].type;
+		return { kind: "UnionConstraint", terms };
 	},
 
 	_parseUnionConstraint() {

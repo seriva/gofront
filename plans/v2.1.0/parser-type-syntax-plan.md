@@ -121,7 +121,7 @@ Go parses the contents of `[` … `]` after a name as a list that may hold types
   - Files: `src/parser/expressions.js`, `src/parser/types.js`, `src/typechecker/expressions.js`
   - Test: same file — F87, F127, R-ex10, R-ex11, `as[*[2]int](&[2]int{1, 2})`, `fmt.Println(len(m), m[*n])`, `m[(*s)]` print Go's output; S-par1/2/5 and R-ex1–R-ex9 keep output; AST kinds for `a[i]`, `a[i:j:k]`, `m[k]`, `x[i][j]`, `m[[2]int{1, 2}]`
   - Done when: all pass, deleted symbols have no references, existing parser tests green
-- [ ] Task 1.3: Type-parameter lists: `func` always, `type` by Go's `extractName` rule; constraints always parse unions; unnamed generic method receivers (`func (GA[T]) M() {}`); delete `_looksLikeTypeParamList`, `_looksLikeUnionConstraint` (F19, F105, S-par3, S-par4, R-uc2, R-uc3, R-td3–R-td6; plus 2026-12-02 follow-up `func (GA[T]) M() {}`)
+- [x] Task 1.3: Type-parameter lists: `func` always, `type` by Go's `extractName` rule; constraints always parse unions; unnamed generic method receivers (`func (GA[T]) M() {}`); delete `_looksLikeTypeParamList`, `_looksLikeUnionConstraint` (F19, F105, S-par3, S-par4, R-uc2, R-uc3, R-td3–R-td6; plus 2026-12-02 follow-up `func (GA[T]) M() {}`)
   - Files: `src/parser/declarations.js`, `src/parser/types.js`
   - Test: same file — the ten programs plus `type GA[T any] [1]T; func (GA[T]) M() {}` print Go's output on `both`/`wasm`; R-td1 (`3`), R-td2 (`4`), R-uc1 controls; `type G[T *int] struct{}` parses as `ArrayType`; `T any` keeps a bare `TypeName` constraint
   - Done when: all pass
