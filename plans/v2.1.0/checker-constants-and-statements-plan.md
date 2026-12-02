@@ -124,7 +124,7 @@ Make constant evaluation and three statement rules follow the Go spec. Remove th
   - Files: `src/typechecker/const-fold.js` (`convertConst`), `src/typechecker/constants.js` (`_constConversionTarget`)
   - Test: `test/unit/types/array-length.test.js` — F98 (`3 3`), F22 (`3`), S1 (`4 3`) on all targets; `uint8` control (`3 3`)
   - Done when: all four print Go's output on `both` and `wasm`
-- [ ] Task 1.2: Untyped float constants stay exact under `/` and past float64 range (F38, S2–S4)
+- [x] Task 1.2: Untyped float constants stay exact under `/` and past float64 range (F38, S2–S4)
   - Files: `src/typechecker/const-fold.js` (`floatConstFromText`, `exactDecimalOfFloatText`, `foldExactDecimals`, `foldFloats`, `negateFloat`)
   - Test: `test/unit/language/constants.test.js` — `float64(1e500)`, `F(1e500)`, `var f float64 = 1e500`, `const x float64 = 1e500` rejected with Go's substrings; `big*big/1e300` prints `1e+300` and `1e500/1e400` prints `1e+100` on all targets; `float64(1e400)` control still rejected
   - Done when: all match Go, and the existing `constants.test.js` cases still pass

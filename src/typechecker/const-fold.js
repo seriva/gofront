@@ -26,7 +26,11 @@ const COMPLEX = "COMPLEX";
 // Shift counts beyond this are left to the runtime (Go allows larger shifts
 // of untyped constants, but no program needs a 4096-bit intermediate).
 const MAX_SHIFT = 4096n;
-const MAX_DECIMAL_EXP = 400;
+// Exact decimal exponents and digit counts beyond this fall back to doubles.
+const MAX_DECIMAL_EXP = 5000;
+const MAX_DECIMAL_LIMIT = 10n ** BigInt(MAX_DECIMAL_EXP);
+// Digits kept for a non-terminating quotient beyond float64 range.
+const QUOTIENT_DIGITS = 60;
 
 // Value ranges of the integer types.
 export const INT_RANGES = {
@@ -72,7 +76,7 @@ function exactIntOfFloatText(text) {
 	const frac = m[2] ?? "";
 	const digits = `${m[1]}${frac}` || "0";
 	const exp = Number(m[3] ?? 0) - frac.length;
-	if (exp > 400) return null;
+	if (exp > MAX_DECIMAL_EXP) return null;
 	if (exp >= 0) return BigInt(digits) * 10n ** BigInt(exp);
 	const cut = digits.length + exp;
 	if (!/^0*$/.test(digits.slice(Math.max(cut, 0)))) return null;
@@ -86,7 +90,9 @@ function exactDecimalOfFloatText(text) {
 	const frac = m[2] ?? "";
 	const digits = `${m[1]}${frac}` || "0";
 	const e = frac.length - Number(m[3] ?? 0);
-	if (Math.abs(e) > MAX_DECIMAL_EXP) return null;
+	// Too large to expand: kept compact (never used for arithmetic), so the
+	// literal still overflows a float type and prints as Go does.
+	if (Math.abs(e) > MAX_DECIMAL_EXP) return { n: BigInt(digits), e };
 	return e >= 0
 		? { n: BigInt(digits), e }
 		: { n: BigInt(digits) * 10n ** BigInt(-e), e: 0 };
@@ -95,7 +101,7 @@ function exactDecimalOfFloatText(text) {
 // Exact decimal value of an untyped INT or FLOAT constant, or null.
 function exactDecimal(val) {
 	if (val.t) return null;
-	if (val.r) return val.r;
+	if (val.r) return Math.abs(val.r.e) > MAX_DECIMAL_EXP ? null : val.r;
 	const i = constIntValue(val);
 	return i === null ? null : { n: i, e: 0 };
 }
@@ -110,7 +116,6 @@ function floatConstFromText(s) {
 	const n = Number(s);
 	const i = exactIntOfFloatText(s);
 	const r = exactDecimalOfFloatText(s);
-	if (!Number.isFinite(n) && r === null) return null;
 	const out = i === null ? { k: FLOAT, v: n } : { k: FLOAT, v: n, i };
 	return r === null ? out : { ...out, r };
 }
@@ -163,6 +168,12 @@ export function constIntValue(val) {
 			: null;
 	if (val?.k !== FLOAT) return null;
 	if (val.i !== undefined) return val.i;
+	// An exact decimal decides integrality itself: a tiny value rounds to 0.
+	if (val.r && !val.t && Math.abs(val.r.e) <= MAX_DECIMAL_EXP) {
+		const { n, e } = val.r;
+		if (e <= 0) return n * 10n ** BigInt(-e);
+		return n % 10n ** BigInt(e) === 0n ? n / 10n ** BigInt(e) : null;
+	}
 	return Number.isInteger(val.v) ? BigInt(val.v) : null;
 }
 
@@ -277,16 +288,67 @@ function combineDecimals(op, x, y) {
 	return { n: op === "+" ? xn + yn : xn - yn, e };
 }
 
-// Untyped decimal + - * in exact arithmetic, rounded to float64 once at the end.
+const absBig = (n) => (n < 0n ? -n : n);
+
+// `x / y` of exact decimals: exact when the quotient terminates.  A quotient
+// that does not terminate keeps QUOTIENT_DIGITS digits when `wide` (an operand
+// or the result is beyond float64 range); otherwise null, and doubles divide.
+function divideDecimals(x, y, wide) {
+	if (y.n === 0n) return null;
+	const digits = absBig(x.n).toString().length;
+	const extra = Math.max(
+		0,
+		QUOTIENT_DIGITS + absBig(y.n).toString().length - digits,
+	);
+	if (extra > MAX_DECIMAL_EXP) return null;
+	const scaled = x.n * 10n ** BigInt(extra);
+	const n = scaled / y.n;
+	const exact = n * y.n === scaled;
+	return exact || wide ? { n, e: x.e - y.e + extra } : null;
+}
+
+// Whether a decimal `{ n, e }` lies beyond what a float64 holds.
+const beyondFloat64 = ({ n, e }) => {
+	const mag = absBig(n).toString().length - e;
+	return mag > 308 || mag < -323;
+};
+
+// The float constant of an exact decimal: trailing zeros of an integral value
+// are dropped (`i` keeps its exact value), and a value beyond float64 keeps
+// `v = Infinity` and its exact form.
+function decimalConst(r) {
+	let { n, e } = r;
+	while (e > 0 && n % 10n === 0n) {
+		n /= 10n;
+		e--;
+	}
+	const out = { k: FLOAT, v: decimalToFloat({ n, e }), r: { n, e } };
+	if (e <= 0) out.i = n * 10n ** BigInt(-e);
+	return out;
+}
+
+// `x op y` of exact decimals for a comparison (`1e500 > 1e400`), else null.
+function compareDecimals(op, x, y) {
+	const e = Math.max(x.e, y.e);
+	const xn = x.n * 10n ** BigInt(e - x.e);
+	const yn = y.n * 10n ** BigInt(e - y.e);
+	const r = compare(op, xn, yn);
+	return r === null ? null : { k: BOOL, v: r };
+}
+
+// Untyped decimal + - * / in exact arithmetic, rounded to float64 once at the
+// end; comparisons are exact too.
 function foldExactDecimals(op, a, b) {
-	if (op !== "+" && op !== "-" && op !== "*") return null;
 	const x = exactDecimal(a);
 	const y = exactDecimal(b);
 	if (!x || !y) return null;
-	const r = combineDecimals(op, x, y);
-	if (r.e > MAX_DECIMAL_EXP) return null;
-	// A result beyond float64 keeps `v = Infinity` and its exact form.
-	return { k: FLOAT, v: decimalToFloat(r), r };
+	if (op !== "+" && op !== "-" && op !== "*" && op !== "/")
+		return compareDecimals(op, x, y);
+	const wide = beyondFloat64(x) || beyondFloat64(y);
+	const r = op === "/" ? divideDecimals(x, y, wide) : combineDecimals(op, x, y);
+	if (!r || Math.abs(r.e) > MAX_DECIMAL_EXP || absBig(r.n) >= MAX_DECIMAL_LIMIT)
+		return null;
+	return decimalConst(r);
 }
 
 function foldFloats(op, a, b, t) {

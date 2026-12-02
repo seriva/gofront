@@ -685,3 +685,64 @@ func main() {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
+
+section("Constants — exact untyped floats past float64 range");
+
+for (const [name, body, want] of [
+	[
+		"float64(1e500)",
+		"_ = float64(1e500)",
+		"cannot convert 1e500 (untyped float constant 1e+500) to type float64",
+	],
+	[
+		"a named float type",
+		"type F float64\n\t_ = F(1e500)",
+		"cannot convert 1e500 (untyped float constant 1e+500) to type F",
+	],
+	[
+		"a float64 variable",
+		"var f float64 = 1e500\n\t_ = f",
+		"cannot use 1e500 (untyped float constant 1e+500) as float64 value in variable declaration (overflows)",
+	],
+	[
+		"a float64 constant",
+		"const x float64 = 1e500\n\t_ = x",
+		"cannot use 1e500 (untyped float constant 1e+500) as float64 value in constant declaration (overflows)",
+	],
+	[
+		"float64(1e400)",
+		"_ = float64(1e400)",
+		"cannot convert 1e400 (untyped float constant 1e+400) to type float64",
+	],
+	[
+		"a literal far past the decimal limit",
+		"_ = float64(-1e999999)",
+		"cannot convert -1e999999 (untyped float constant -1e+999999) to type float64",
+	],
+]) {
+	test(`${name} overflows float64`, () => {
+		const { errors } = compile(`package main\n\nfunc main() {\n\t${body}\n}\n`);
+		assertErrorContains(errors, want);
+	});
+}
+
+test("untyped float division stays exact past float64 range", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+const big = 1e300
+const huge = 1e500
+
+func main() {
+	fmt.Println(big * big / 1e300)
+	fmt.Println(huge / 1e400)
+	fmt.Println(huge * 1e-450)
+	fmt.Println(1.0 / 4, 10.0 / 4)
+	fmt.Println(huge > 1e400, huge/1e400 == 1e100, 0.1+0.2 == 0.3)
+}
+`,
+		"1e+300\n1e+100\n1e+50\n0.25 2.5\ntrue true true\n",
+	);
+});
