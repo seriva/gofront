@@ -1265,12 +1265,12 @@ export const expressionCheckMethods = {
 	},
 
 	// Whether member `field` of namespace `ns` is a type. A package or a `declare
-	// namespace` says what each member is (`_kinds`); for any other namespace (a
-	// declaration package's qualifier) it is one when the file being checked
-	// binds `ns.field` as a type.
+	// namespace` says what each member is (`_kinds`); any other qualifier (a
+	// declaration package's) names one when the file being checked binds
+	// `ns.field` as a type. A `.d.ts` interface or class value names none.
 	_namesNamespaceType(ns, field) {
 		if (ns._kinds) return ns._kinds.get(field) === "type";
-		return this._typeNamed(`${ns.name}.${field}`) !== undefined;
+		return this._qualifiedType(ns, field) !== undefined;
 	},
 
 	// `dom.Element.id`: a `.d.ts` type has no methods or fields to select, it is

@@ -325,6 +325,78 @@ test("a value converts to a namespace type of a package", () => {
 	assertEqual(errors.length, 0);
 });
 
+section(".d.ts — an interface value named like a namespace");
+
+const nsAndValue = (body) =>
+	withTempDir(
+		{
+			"ns.d.ts":
+				"declare namespace N { interface Foo { a: number; } interface Bar { b: number; } function mk(): Foo; }",
+			"iface.d.ts": "interface N { Foo: number; }\ndeclare const x: N;",
+			"main.go": `package main
+
+import "js:./ns.d.ts"
+import "js:./iface.d.ts"
+
+func main() {
+	_ = N.mk()
+	${body}
+}
+`,
+		},
+		(dir) => toCompileResult(() => compileDir(dir)).errors,
+	);
+
+test("a property of a value is not a namespace type of the same name", () => {
+	assertEqual(nsAndValue("_ = x.Foo + 1").length, 0);
+});
+
+test("a missing property of a value is not a namespace type of the same name", () => {
+	const errors = nsAndValue("_ = x.Bar");
+	assertErrorContains(errors, "No member 'Bar' in namespace N");
+	assertEqual(errors.length, 1);
+});
+
+const valuePkg = () =>
+	parseDeclarationPackage(
+		"interface pkga { Foo: number; }\ndeclare const x: pkga;",
+		"pkgb",
+	);
+const typesPkg = () =>
+	parseDeclarationPackage(
+		"interface Foo { a: number; }\ninterface Bar { b: number; }",
+		"pkga",
+	);
+
+test("a property of a value is not a type of a package of the same name", () => {
+	const errors = checkPackages(
+		`func main() {
+	var f pkga.Foo
+	_ = f
+	_ = pkgb.x.Foo + 1
+}`,
+		[typesPkg(), valuePkg()],
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("a missing property of a value is not a type of a package of the same name", () => {
+	const errors = checkPackages(`func main() { _ = pkgb.x.Bar }`, [
+		typesPkg(),
+		valuePkg(),
+	]);
+	assertErrorContains(errors, "No member 'Bar' in namespace pkga");
+	assertEqual(errors.length, 1);
+});
+
+test("a type of a package is still not an expression (control)", () => {
+	const errors = checkPackages(`func main() { _ = pkga.Foo }`, [
+		typesPkg(),
+		valuePkg(),
+	]);
+	assertErrorContains(errors, "pkga.Foo (type) is not an expression");
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
