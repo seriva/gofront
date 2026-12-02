@@ -1,16 +1,5 @@
 import { T } from "../lexer/tokens.js";
-
-// Tokens that start a type literal (go/parser's `isTypeElem` kinds).
-const TYPE_LITERAL_START = new Set([
-	T.LBRACKET,
-	T.MAP,
-	T.STRUCT,
-	T.INTERFACE,
-	T.FUNC,
-	T.CHAN,
-]);
-const GROUP_OPEN = new Set([T.LPAREN, T.LBRACKET, T.LBRACE]);
-const GROUP_CLOSE = new Set([T.RPAREN, T.RBRACKET, T.RBRACE]);
+import { opensTypeParams } from "./type-param-split.js";
 
 export const declarationParseMethods = {
 	parseTopDecl() {
@@ -120,101 +109,10 @@ export const declarationParseMethods = {
 	},
 
 	// The `[` after a type name in a `type` declaration opens a type-parameter
-	// list or an array length (`type A [N + 1]int`).  Go's rule (go/parser
-	// `parseGenericType`): `[]` is a slice and `[N]` an array; a name followed
-	// by a name, `[`, `~`, `interface`, `map`, `func`, `struct` or `,` starts
-	// parameters; a name followed by `*` or `|` does only when the rest has a
-	// type element (`~T` or a type literal after the operator) or the first
-	// parameter ends with `,`, since `[N * M]` and `[N | M]` are lengths.  A
-	// name followed by `(` is a call in a length (`[N (int)]`) unless the
-	// group holds a type element (`[T ([]int)]`) or the rest has one, as
-	// after `*` or `|` (`[T (*int) | ~string]`, `[T (int), U any]`).
+	// list or an array length (`type A [N + 1]int`); go/parser's rule is in
+	// `type-param-split.js`.
 	_opensTypeParams() {
-		const src = this.tokens;
-		if (src[this.pos + 1]?.type !== T.IDENT) return false;
-		const next = src[this.pos + 2]?.type;
-		switch (next) {
-			case T.IDENT:
-			case T.LBRACKET:
-			case T.TILDE:
-			case T.INTERFACE:
-			case T.MAP:
-			case T.FUNC:
-			case T.STRUCT:
-			case T.COMMA:
-				return true;
-			case T.STAR:
-			case T.PIPE:
-				return this._hasTypeElement(this.pos + 3);
-			case T.LPAREN: {
-				const [elem, end] = this._scanParenGroup(this.pos + 2);
-				return elem || this._hasTypeElement(end + 1);
-			}
-			default:
-				return false;
-		}
-	},
-
-	// Scans the `(` group at token `i` and returns `[elem, end]`: whether it
-	// holds a type element as go/parser's `isTypeElem` sees one (`~`, or a
-	// type literal at its start, after `|` or in a nested group there), and
-	// the index of its `)`.  Calls, indexes and bodies inside are skipped.
-	_scanParenGroup(i) {
-		const src = this.tokens;
-		let elem = false;
-		for (let prev = T.LPAREN, j = i + 1; j < src.length; j++) {
-			const tt = src[j].type;
-			if (tt === T.EOF || tt === T.RPAREN) return [elem, j];
-			const operand = prev === T.LPAREN || prev === T.PIPE;
-			if (operand && tt === T.LPAREN) {
-				const [inner, end] = this._scanParenGroup(j);
-				elem ||= inner;
-				j = end;
-			} else {
-				elem ||= tt === T.TILDE || (operand && TYPE_LITERAL_START.has(tt));
-				if (GROUP_OPEN.has(tt)) j = this._skipGroup(j);
-			}
-			prev = src[j].type;
-		}
-		return [false, src.length - 1];
-	},
-
-	// Index of the token that closes the `(`, `[` or `{` at token `i`.
-	_skipGroup(i) {
-		let depth = 0;
-		for (; i < this.tokens.length; i++) {
-			const t = this.tokens[i].type;
-			if (t === T.EOF) return i;
-			if (GROUP_OPEN.has(t)) depth++;
-			else if (GROUP_CLOSE.has(t) && --depth === 0) return i;
-		}
-		return i;
-	},
-
-	// Whether the bracket list that ends at its matching `]` holds, from
-	// token `i` on, a `,` or `~` at its top level or a type literal right
-	// after a `*` or `|`.
-	_hasTypeElement(i) {
-		const src = this.tokens;
-		let depth = 1;
-		for (let prev = src[i - 1].type; src[i] && depth > 0; i++) {
-			const tt = src[i].type;
-			if (tt === T.EOF) return false;
-			if (depth === 1) {
-				if (tt === T.COMMA || tt === T.TILDE) return true;
-				const lit =
-					tt === T.LBRACKET ||
-					tt === T.MAP ||
-					tt === T.STRUCT ||
-					tt === T.INTERFACE ||
-					tt === T.FUNC;
-				if (lit && (prev === T.STAR || prev === T.PIPE)) return true;
-			}
-			if (tt === T.LBRACKET || tt === T.LPAREN || tt === T.LBRACE) depth++;
-			else if (tt === T.RBRACKET || tt === T.RPAREN || tt === T.RBRACE) depth--;
-			prev = tt;
-		}
-		return false;
+		return opensTypeParams(this.tokens, this.pos);
 	},
 
 	// `Name[…]` followed by `,` or `)` in a result list is an instantiated

@@ -1,6 +1,7 @@
 // GoFront test suite — bracket lists: type arguments, indexes and type parameters
 
 import { exprToTypeNode } from "../../../src/parser/type-expr.js";
+import { opensTypeParams } from "../../../src/parser/type-param-split.js";
 import {
 	assertEqual,
 	assertErrorContains,
@@ -465,6 +466,64 @@ test("type G[T (int)] and [T (int) | string] are arrays, as in Go", () => {
 		"ArrayType",
 	);
 	assertEqual(typeDecl("type G[T (*int)] struct{}").type.kind, "ArrayType");
+});
+
+test("a type element in any union term opens type parameters, as in Go", async () => {
+	for (const src of [
+		"type G[T (int) | ([]int)] struct{ v T }",
+		"type G[T (int) | (map[int]int)] struct{ v T }",
+		"type G[T (int) | (struct{ a int })] struct{ v T }",
+		"type G[T (int) | (func())] struct{ v T }",
+		"type G[T (int) | (interface{ ~int })] struct{ v T }",
+		"type G[T (int) | (([]int))] struct{ v T }",
+		"type G[T (int) | string | ([]int)] struct{ v T }",
+		"type G[T *int | ([]int)] struct{ v T }",
+		"type G[T * ([]int)] struct{ v T }",
+		"type G[T *([]int)] struct{ v T }",
+	]) {
+		assertEqual(`${src}: ${typeDecl(src).typeParams?.length}`, `${src}: 1`);
+	}
+	await run(
+		`type G[T (int) | ([]int)] struct{ v T }
+type H[T *int | ([]int)] struct{ v T }
+type (
+	K[T (int) | (map[string]int)] struct{ v T }
+	A[T (int) | (([]int))] = G[T]
+)
+type S[T * ([]int)] struct{ v T }`,
+		`x := 3
+	s := []int{5}
+	fmt.Println(G[int]{1}.v, len(G[[]int]{[]int{1, 2}}.v), *H[*int]{&x}.v, K[map[string]int]{map[string]int{"a": 7}}.v["a"], A[int]{9}.v, (*S[*[]int]{&s}.v)[0])`,
+		"1 2 3 7 9 5\n",
+	);
+});
+
+// Whether the first `[` in src opens type parameters.
+function opensParams(src) {
+	const tokens = new Lexer(src, "t.go").tokenize();
+	return opensTypeParams(
+		tokens,
+		tokens.findIndex((t) => t.value === "["),
+	);
+}
+
+test("pointers, calls and composite literals in union terms stay array lengths, as in Go", () => {
+	for (const src of [
+		"type G[T (int) | *[]int] struct{}",
+		"type G[T *int | *[]int] struct{}",
+		"type G[T *int | (*[]int)] struct{}",
+		"type G[T (int) | (*[]int)] struct{}",
+		"type G[T (int) | (string)] struct{}",
+		"type G[T * (int) | string] struct{}",
+		"type A [(2)]int",
+		"type A [N * (N)]int",
+		"type A [N | (N)]int",
+		"type A [N(M) | 3]int",
+		"type A [N.x]int",
+		"type A [N]int",
+	]) {
+		assertEqual(`${src}: ${opensParams(src)}`, `${src}: false`);
+	}
 });
 
 test("a parenthesized first constraint opens type parameters", async () => {
