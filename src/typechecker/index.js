@@ -34,6 +34,7 @@ import {
 	defaultType,
 	displayTypeName,
 	ERROR,
+	fieldDepth,
 	INTRINSICS,
 	isAny,
 	isBool,
@@ -97,6 +98,18 @@ function promotedEntry(cand, prev) {
 			? { ...cand.source, _ptrRecv: false }
 			: cand.source;
 	return { ...cand, mType };
+}
+
+// Applies Go's depth rule between the promoted method candidates in `best`
+// and the fields of `struct`: a field of the same name at a shallower depth
+// removes the method, one at the same depth makes the name ambiguous.
+function shadowByFields(struct, best) {
+	for (const [mName, cand] of best) {
+		const field = fieldDepth(struct, mName);
+		if (!field || field.depth > cand.depth) continue;
+		if (field.depth < cand.depth) best.delete(mName);
+		else cand.ambiguous = true;
+	}
 }
 
 // Offers every method of the embedded interface `iface` at depth 1.
@@ -1395,16 +1408,24 @@ export class TypeChecker {
 
 	// Recomputes the methods `struct` gets from its embedded fields, as Go's
 	// method set: the shallowest method of each name wins, a method declared
-	// on the struct itself shadows every promoted one, and a pointer method
-	// reached through an embedded pointer belongs to the value method set.
-	// Returns whether the promoted methods changed.
+	// on the struct itself shadows every promoted one, a field of the same
+	// name at a shallower depth hides it (at the same depth the name is
+	// ambiguous), and a pointer method reached through an embedded pointer
+	// belongs to the value method set. Returns whether the promoted methods
+	// changed.
 	_promoteEmbeddedInto(struct) {
 		if (struct?.kind !== "struct" || !struct._embeds) return false;
 		const old = promotedMethods.get(struct) ?? new Map();
 		const best = new Map();
 		for (const embed of struct._embeds)
 			this._offerEmbedMethods(struct, embed, best);
-		if (best.size === 0 && old.size === 0) return false;
+		shadowByFields(struct, best);
+		// Recorded even when empty: a struct whose every candidate a field
+		// hides still has a (computed) method set the backends consult.
+		if (best.size === 0 && old.size === 0) {
+			promotedMethods.set(struct, old);
+			return false;
+		}
 		struct.methods ??= new Map();
 		// A method declared on the struct (or set since the last pass) is
 		// not one this pass promoted.

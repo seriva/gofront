@@ -194,6 +194,32 @@ templ View() {
 	assertEqual(reactivityOf(seen, "holder.Get()"), null);
 });
 
+test("a Get field one level down shadows a deeper embedded signal", () => {
+	const { js, seen } = probe({
+		"main.go": `package main
+type Mid struct {
+	Get func() string
+	*gom.Signal[int]
+}
+type Outer struct{ Mid }
+type Twin struct{ *gom.Signal[int] }
+type Deeper struct{ Twin }
+var o = Outer{Mid{func() string { return "hi" }, gom.NewSignal(5)}}
+var deep = Deeper{Twin{gom.NewSignal(6)}}
+${MAIN}`,
+		"view.templ": `package main
+templ View() {
+	<p>{ o.Get() }</p>
+	<i>{ deep.Get() }</i>
+}`,
+	});
+	assertEqual(reactivityOf(seen, "o.Get()"), null);
+	assertEqual(reactivityOf(seen, "deep.Get()"), "reads");
+	const { document } = runInDom(js, '<div id="app"></div>');
+	assertEqual(document.querySelector("#app p").textContent, "hi");
+	assertEqual(document.querySelector("#app i").textContent, "6");
+});
+
 section("templ reactivity — reachability");
 
 test("a bare signal keeps Signal.Get and Effect when .go never calls Get", () => {

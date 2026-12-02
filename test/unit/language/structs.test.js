@@ -7,6 +7,7 @@ import {
 	assertEqual,
 	assertErrorContains,
 	assertJsTargetsOutput,
+	assertOutput,
 	assertProgramOutput,
 	compile,
 	compileHybrid,
@@ -1383,6 +1384,275 @@ func main() {
 }
 `,
 		"{{1} []} {{2}} false\n",
+	);
+});
+
+section("A field shadows a promoted method of the same name");
+
+test("a func field shadowing a promoted method is called on every target", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Inner struct{ N int }
+
+func (i *Inner) Get() int { return i.N }
+
+type MidF struct {
+	Get func() string
+	*Inner
+}
+
+type OuterF struct{ MidF }
+
+type Num int
+
+func (n Num) Get() int { return int(n) }
+
+type NumF struct {
+	Get func() string
+	Num
+}
+
+type WrapF struct{ NumF }
+
+type Str struct{}
+
+func (Str) String() string { return "method" }
+
+type IfF struct {
+	String func() string
+	fmt.Stringer
+}
+
+func main() {
+	mf := MidF{func() string { return "mf" }, &Inner{1}}
+	fmt.Println(mf.Get(), mf.Inner.Get())
+	of := OuterF{MidF{func() string { return "of" }, &Inner{2}}}
+	fmt.Println(of.Get(), of.Inner.Get())
+	p := &of
+	fmt.Println(p.Get(), p.MidF.Get())
+	nf := NumF{func() string { return "nf" }, 3}
+	w := WrapF{nf}
+	fmt.Println(nf.Get(), w.Get(), w.Num.Get())
+	ifc := IfF{func() string { return "if" }, Str{}}
+	fmt.Println(ifc.String(), ifc.Stringer.String())
+}
+`,
+		"mf 1\nof 2\nof of\nnf nf 3\nif method\n",
+	);
+});
+
+test("a non-func field shadowing a promoted method reads and writes as before", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Inner struct{ X int }
+
+func (i Inner) Name() string { return "method" }
+
+type MidI struct {
+	Name string
+	Inner
+}
+
+type OuterI struct{ MidI }
+
+func main() {
+	mi := MidI{Name: "a"}
+	fmt.Println(mi.Name, mi.Inner.Name())
+	mi.Name = "b"
+	pm := &mi
+	pm.Name = "c"
+	fmt.Println(mi.Name, pm.Name)
+	oi := OuterI{mi}
+	oi.Name = "d"
+	po := &oi
+	po.Name += "e"
+	fmt.Println(oi.Name, po.Name, mi.Name)
+}
+`,
+		"a method\nc c\nde de c\n",
+	);
+});
+
+test("fmt does not format through a method a field hides", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Named struct{}
+
+func (Named) String() string { return "named" }
+
+type StrF struct {
+	String string
+	Named
+}
+
+func main() {
+	sf := StrF{String: "x"}
+	_, ok := any(sf).(fmt.Stringer)
+	fmt.Println(ok, sf, &sf)
+	fmt.Printf("%v %s\\n", sf, sf.Named)
+}
+`,
+		"false {x named} &{x named}\n{x named} named\n",
+	);
+});
+
+// JS checks a method by name at run time, so a func field passes there.
+test("a type assertion does not find a method a field hides (wasm)", async () => {
+	await assertOutput(
+		`package main
+
+import "fmt"
+
+type Inner struct{ N int }
+
+func (i *Inner) Get() int { return i.N }
+
+type MidF struct {
+	Get func() string
+	*Inner
+}
+
+type OuterF struct{ MidF }
+
+func main() {
+	mf := MidF{func() string { return "mf" }, &Inner{1}}
+	_, ok := any(&mf).(interface{ Get() int })
+	_, okOuter := any(&OuterF{mf}).(interface{ Get() int })
+	switch any(&mf).(type) {
+	case interface{ Get() int }:
+		fmt.Println("method")
+	default:
+		fmt.Println("field")
+	}
+	fmt.Println(ok, okOuter)
+}
+`,
+		"field\nfalse false\n",
+		{ targets: ["wasm"] },
+	);
+});
+
+test("a type is not given a method every one of whose promotions a field hides", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Inner struct{ N int }
+
+func (i *Inner) Get() int { return i.N }
+
+type MidS struct {
+	Get string
+	*Inner
+}
+
+type OuterS struct{ MidS }
+
+type Num int
+
+func (n Num) Get() int { return int(n) }
+
+type NumS struct {
+	Get string
+	Num
+}
+
+type Getter interface{ Get() int }
+
+type IfS struct {
+	Get string
+	Getter
+}
+
+type Extra struct{ N int }
+
+func (e *Extra) Get() int  { return e.N }
+func (e *Extra) Name() int { return 1 }
+
+type PartS struct {
+	Get string
+	*Extra
+}
+
+type G = interface{ Get() int }
+
+func main() {
+	var p *MidS
+	_, ok1 := any(p).(G)
+	_, ok2 := any(&OuterS{}).(G)
+	_, ok3 := any(NumS{}).(G)
+	_, ok4 := any(&NumS{}).(G)
+	_, ok5 := any(IfS{}).(G)
+	_, ok6 := any(&PartS{}).(G)
+	_, ok7 := any(&PartS{}).(interface{ Name() int })
+	fmt.Println(ok1, ok2, ok3, ok4, ok5, ok6, ok7)
+	// A nil pointer has no fields to look at: only the method set decides.
+	var po *OuterS
+	var pn *NumS
+	var pi *IfS
+	var pp *PartS
+	_, nil1 := any(po).(G)
+	_, nil2 := any(pn).(G)
+	_, nil3 := any(pi).(G)
+	_, nil4 := any(pp).(G)
+	_, nil5 := any(pp).(interface{ Name() int })
+	fmt.Println(nil1, nil2, nil3, nil4, nil5)
+}
+`,
+		"false false false false false false true\nfalse false false false true\n",
+	);
+});
+
+test("fmt formats through only the methods the method set promotes", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type In struct{}
+
+func (In) String() string { return "in" }
+
+type HasF struct{ String string }
+
+type Deep struct{ In }
+
+type Hid struct {
+	HasF
+	Deep
+}
+
+type A struct{}
+
+func (A) String() string { return "A" }
+
+type B struct{}
+
+func (B) String() string { return "B" }
+
+type Amb struct {
+	A
+	B
+}
+
+func main() {
+	fmt.Println(Hid{HasF{"f"}, Deep{}}, &Hid{}, Amb{})
+	var s fmt.Stringer
+	_, ok := any(Hid{}).(fmt.Stringer)
+	fmt.Println(s == nil, ok)
+}
+`,
+		"{{f} in} &{{} in} {A B}\ntrue false\n",
 	);
 });
 
