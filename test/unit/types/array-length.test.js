@@ -113,3 +113,187 @@ test("a negative array length is reported on recompiles", () => {
 		}
 	});
 });
+
+test("typed integer constants fold as array lengths", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type MyInt int
+
+const N = MyInt(3)
+
+func main() {
+	var b [MyInt(3)]int
+	var c [N]int
+	fmt.Println(len(b), len(c))
+}
+`,
+		"3 3\n",
+	);
+});
+
+test("an unsigned typed constant is still a valid array length", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+const N uint8 = 3
+
+func main() {
+	var c [N]int
+	d := [N]string{}
+	fmt.Println(len(c), len(d))
+}
+`,
+		"3 3\n",
+	);
+});
+
+test("a typed complex128 constant folds in an array length", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+const c complex128 = 3 + 4i
+
+func main() {
+	var a [int(real(c))]int
+	fmt.Println(len(a))
+}
+`,
+		"3\n",
+	);
+});
+
+test("typed complex64 constants fold through real and imag", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+const c complex64 = 3 + 4i
+const r = real(c)
+
+func main() {
+	var a [int(imag(c))]int
+	var b [int(r)]int
+	fmt.Println(len(a), len(b))
+}
+`,
+		"4 3\n",
+	);
+});
+
+for (const [name, body, want] of [
+	[
+		"an array length",
+		"var a [c]int\n\t_ = a",
+		"invalid array length c (complex128 constant): must be integer",
+	],
+	[
+		"a slice literal index",
+		"_ = []int{c: 1}",
+		"index c must be integer constant",
+	],
+	[
+		"an array literal index",
+		"_ = [4]int{c: 1}",
+		"index c must be integer constant",
+	],
+	[
+		"a make size",
+		"_ = make([]int, c)",
+		"invalid argument: size c (complex128 constant) must be integer",
+	],
+]) {
+	test(`a typed complex constant is not an integer: ${name}`, () => {
+		const { errors } = compile(
+			`package main\n\nconst c complex128 = 3 + 0i\n\nfunc main() {\n\t${body}\n}\n`,
+		);
+		assertErrorContains(errors, want);
+	});
+}
+
+test("a complex64 constant is not an array length", () => {
+	const { errors } = compile(
+		"package main\n\nconst c complex64 = 3 + 0i\n\nvar a [c]int\n\nfunc main() { _ = a }\n",
+	);
+	assertErrorContains(
+		errors,
+		"invalid array length c (complex64 constant): must be integer",
+	);
+});
+
+for (const [name, decls, body, want] of [
+	[
+		"an array length",
+		"",
+		"var a [-c]int\n\t_ = a",
+		"invalid array length -c (complex128 constant): must be integer",
+	],
+	[
+		"a slice literal index",
+		"",
+		"_ = []int{-c: 1}",
+		"index -c must be integer constant",
+	],
+	[
+		"a make size",
+		"",
+		"_ = make([]int, -c)",
+		"invalid argument: size -c (complex128 constant) must be integer",
+	],
+	[
+		"real of a negated complex64",
+		"const d complex64 = -3 + 0i\n",
+		"var a [real(-d)]int\n\t_ = a",
+		"invalid array length real(-d) (float32 constant): must be integer",
+	],
+]) {
+	test(`a negated typed complex constant keeps its type: ${name}`, () => {
+		const { errors } = compile(
+			`package main\n\nconst c complex128 = -3 + 0i\n${decls}\nfunc main() {\n\t${body}\n}\n`,
+		);
+		assertErrorContains(errors, want);
+	});
+}
+
+test("a negated typed complex constant keeps its value and type", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+const c complex64 = -3.1 + 2.7i
+const d = -c
+
+func main() {
+	y := -c
+	fmt.Println(-c, d, -(-c) == c, real(-c), imag(d))
+	fmt.Printf("%T %T\\n", y, real(-c))
+}
+`,
+		"(3.1-2.7i) (3.1-2.7i) true 3.1 -2.7\ncomplex64 float32\n",
+	);
+});
+
+test("complex conversions fold in an array length", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+var a [int(real(complex128(3 + 4i)))]int
+var b [int(imag(complex64(3 + 4i)))]int
+
+func main() {
+	fmt.Println(len(a), len(b))
+}
+`,
+		"3 4\n",
+	);
+});

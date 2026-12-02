@@ -62,9 +62,9 @@ const LABEL_BRANCHES = new Set(["break", "continue"]);
 const LABEL_TARGET = { break: "breakable", continue: "loop" };
 
 function newLabelEntry(stmt) {
-	// Stacked labels (`a: b: for {}`) all name the statement they precede.
-	let target = stmt.body;
-	while (target.kind === "LabeledStmt") target = target.body;
+	// Only the innermost of stacked labels (`a: b: for {}`) names the
+	// statement; an outer one labels the inner labeled statement.
+	const target = stmt.body;
 	return {
 		name: stmt.label,
 		breakable: BREAKABLE_BODIES.has(target.kind),
@@ -146,6 +146,7 @@ export const statementCheckMethods = {
 					stmt.call.func?._isTypeRef
 				)
 					this.err("defer requires a function call", stmt.call);
+				else this._checkDeferDiscard(stmt.call);
 				this._deferCount++;
 				break;
 			case "LabeledStmt":
@@ -163,6 +164,17 @@ export const statementCheckMethods = {
 				break;
 			}
 		}
+	},
+
+	// `defer` of a builtin that only computes a value discards that value.
+	_checkDeferDiscard(call) {
+		if (!VALUE_ONLY_BUILTINS.has(call._builtinName)) return;
+		const type = call._type;
+		if (type?._tainted) return;
+		this.err(
+			`defer discards result of ${exprText(call)} (${operandKind(call, typeStr(type))})`,
+			call,
+		);
 	},
 
 	_checkDefineCommaOkAssert(stmt, rhs, scope) {
@@ -325,11 +337,27 @@ export const statementCheckMethods = {
 		);
 	},
 
-	_checkAssignLhsType(e, scope) {
+	_checkAssignLhsType(e, scope, storeOnly = true) {
 		if (e.kind === "Ident" && e.name === "_") return ANY;
 		this._targetOperand(e);
-		const t = this.checkExpr(e, scope);
+		const t = storeOnly
+			? this._checkStoreTarget(e, scope)
+			: this.checkExpr(e, scope);
 		this._checkAssignTarget(e, scope);
+		return t;
+	},
+
+	// Types the target of a plain `=` store. A bare local named there is
+	// written, not read, so it does not count as a use; a selector, index or
+	// `*` target reads its base, and `x++` / `x op= y` read `x` as Go does.
+	_checkStoreTarget(e, scope) {
+		let node = e;
+		while (node.kind === "ParenExpr") node = node.expr;
+		const owner = node.kind === "Ident" ? scope.lookupScope(node.name) : null;
+		const wasUsed = owner?._used.has(node.name);
+		const t = this.checkExpr(e, scope);
+		if (owner && !wasUsed && owner.object(node.name)?.local)
+			owner._used.delete(node.name);
 		return t;
 	},
 
@@ -549,7 +577,10 @@ export const statementCheckMethods = {
 				rhsFlat = [rhs[0], BOOL];
 			}
 		}
-		const lhsTypes = stmt.lhs.map((e) => this._checkAssignLhsType(e, scope));
+		// `x op= y` reads `x`; only a plain `=` leaves a bare local unused.
+		const lhsTypes = stmt.lhs.map((e) =>
+			this._checkAssignLhsType(e, scope, stmt.op === "="),
+		);
 		// A rejected range index is not checked again as an ordinary value.
 		if (this._checkRangeIndexAssign(stmt, lhsTypes))
 			rhsFlat = [ANY, ...rhsFlat.slice(1)];
@@ -1150,7 +1181,7 @@ export const statementCheckMethods = {
 		lhs.forEach((e, i) => {
 			if (e.kind === "Ident" && e.name === "_") return;
 			this._targetOperand(e);
-			const target = this.checkExpr(e, scope);
+			const target = this._checkStoreTarget(e, scope);
 			this._checkAssignTarget(e, scope);
 			this._markRangeTargetBox(e, target, yieldParams[i]);
 			this._checkRangeIterAssignable(e, target, yieldParams[i]);

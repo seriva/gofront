@@ -1056,19 +1056,18 @@ sw:
 	);
 });
 
-test("stacked labels keep the inner label usable", async () => {
+test("a labeled loop keeps its label usable", async () => {
 	await assertProgramOutput(
 		`package main
 
 import "fmt"
 
 func main() {
-outer:
 inner:
 	for i := 0; i < 3; i++ {
 		for j := 0; j < 3; j++ {
 			if i > 9 {
-				continue outer
+				continue inner
 			}
 			if j == 1 {
 				continue inner
@@ -1086,19 +1085,18 @@ inner:
 	);
 });
 
-test("stacked loop labels all target the loop", async () => {
+test("a labeled loop is targeted by break and continue", async () => {
 	await assertProgramOutput(
 		`package main
 
 import "fmt"
 
 func main() {
-outer:
 inner:
 	for i := 0; i < 3; i++ {
 		for j := 0; j < 3; j++ {
 			if j == 1 {
-				continue outer
+				continue inner
 			}
 			if i == 2 {
 				break inner

@@ -3094,6 +3094,45 @@ func main() {
 	assertErrorContains(errors, "must be integer constant");
 });
 
+section("Assigned-only variables");
+
+for (const [name, body, id] of [
+	["plain assignment", "x := 1\n\tx = 2", "x"],
+	["closure assignment", "x := 1\n\tfunc() { x = 2 }()", "x"],
+	[
+		"type-switch binding assigned only",
+		"var a any = 1\n\tswitch v := a.(type) {\n\tcase int:\n\t\tv = 2\n\t}",
+		"v",
+	],
+	["tuple assignment", "x, y := 1, 2\n\tx = 3\n\t_ = y", "x"],
+]) {
+	test(`${name} is not a use`, () => {
+		const { errors } = compile(`package main
+func main() {
+	${body}
+}`);
+		assertErrorContains(errors, `'${id}' declared and not used`);
+	});
+}
+
+for (const [name, body] of [
+	["x = x + 1", "x := 1\n\tx = x + 1"],
+	["x++", "x := 1\n\tx++"],
+	["x += 2", "x := 1\n\tx += 2"],
+	["field target", "type T struct{ a int }\n\tvar t T\n\tt.a = 1"],
+	["deref target", "p := 1\n\tq := &p\n\t*q = 3"],
+	["append then read", "s := []int{}\n\ts = append(s, 1)\n\t_ = s"],
+	["index target", "s := make([]int, 1)\n\ts[0] = 1"],
+]) {
+	test(`${name} still counts as a use`, () => {
+		const { errors } = compile(`package main
+func main() {
+	${body}
+}`);
+		assertEqual(errors.length, 0);
+	});
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
