@@ -11,11 +11,14 @@ import { TypeChecker } from "../../../src/typechecker/index.js";
 import {
 	assertEqual,
 	assertErrorContains,
+	compileDir,
 	compileDts,
 	parseDeclarationPackage,
 	section,
 	summarize,
 	test,
+	toCompileResult,
+	withTempDir,
 } from "../helpers.js";
 
 const compile = (body, dts, extra = "") =>
@@ -172,6 +175,154 @@ test("namespace members of two packages are different types", () => {
 		pkgOf("pkgb"),
 	]);
 	assertErrorContains(errors, "pkga.Foo");
+});
+
+section(".d.ts — nested namespaces");
+
+const NESTED_DTS = `
+declare namespace Outer {
+	interface OT { x: number; }
+	namespace Inner {
+		interface Deep { id: number; }
+		function mk(): Deep;
+		function ot(): OT;
+		function self(): Inner.Deep;
+	}
+	type Alias = Inner.Deep;
+	function mkInner(): Inner.Deep;
+	function mkAlias(): Alias;
+}
+`;
+
+test("a nested namespace names its own type", () => {
+	const { errors } = compile(
+		`func main() { _ = Outer.Inner.mk()[0] }`,
+		NESTED_DTS,
+	);
+	assertErrorContains(errors, "Cannot index type Deep");
+	assertEqual(errors.length, 1);
+});
+
+test("a nested namespace names a type of the namespace around it", () => {
+	const { errors } = compile(
+		`func main() { _ = Outer.Inner.ot()[0] }`,
+		NESTED_DTS,
+	);
+	assertErrorContains(errors, "Cannot index type OT");
+	assertEqual(errors.length, 1);
+});
+
+test("a nested namespace names its own type through its own name", () => {
+	const { errors } = compile(
+		`func main() { _ = Outer.Inner.self()[0] }`,
+		NESTED_DTS,
+	);
+	assertErrorContains(errors, "Cannot index type Deep");
+	assertEqual(errors.length, 1);
+});
+
+test("a namespace names a type of a namespace it holds", () => {
+	const { errors } = compile(
+		`func main() { _ = Outer.mkInner()[0] }`,
+		NESTED_DTS,
+	);
+	assertErrorContains(errors, "Cannot index type Deep");
+	assertEqual(errors.length, 1);
+});
+
+test("a nested namespace type is reachable through an alias", () => {
+	const { errors } = compile(
+		`func main() {
+	var d Outer.Alias = Outer.mkAlias()
+	_ = d[0]
+}`,
+		NESTED_DTS,
+	);
+	assertErrorContains(errors, "Cannot index type Deep");
+	assertEqual(errors.length, 1);
+});
+
+test("a nested namespace type is not an expression", () => {
+	const { errors } = compile(
+		`func main() { _ = Outer.Inner.Deep }`,
+		NESTED_DTS,
+	);
+	assertErrorContains(errors, "Outer.Inner.Deep (type) is not an expression");
+});
+
+test("nested namespaces of the same name in two namespaces hold different types", () => {
+	const dts = `
+declare namespace N1 { namespace Inner { interface Deep { a: number; } function mk(): Deep; } }
+declare namespace N2 { namespace Inner { interface Deep { a: number; } function take(d: Deep): void; } }
+`;
+	const { errors } = compile(
+		`func main() { N2.Inner.take(N1.Inner.mk()) }`,
+		dts,
+	);
+	assertErrorContains(errors, "Deep");
+	assertEqual(errors.length, 1);
+});
+
+test("a nested namespace of a package names its own types", () => {
+	const np = parseDeclarationPackage(NESTED_DTS, "np");
+	const errors = checkPackages(
+		`func main() {
+	_ = np.Outer.Inner.mk()[0]
+	_ = np.Outer.mkAlias()[0]
+	_ = np.Outer.mkInner()[0]
+}`,
+		[np],
+	);
+	assertEqual(
+		errors.filter((e) => e.message.includes("Cannot index type np.Deep"))
+			.length,
+		3,
+	);
+	assertEqual(errors.length, 3);
+});
+
+section(".d.ts — namespace types are seen only where they are imported");
+
+test("a namespace type of one file is not a member of another file's package", () => {
+	const errors = withTempDir(
+		{
+			"types.d.ts":
+				"declare namespace N { interface Foo { a: number; } function mk(): Foo; }",
+			"a.go": `package main
+
+import "js:./types.d.ts"
+
+var _ = N.mk()
+`,
+			"b.go": `package main
+
+import N "./sub"
+
+func main() { _ = N.Foo }
+`,
+			"sub/sub.go": "package sub\n\nvar Foo = 42\n",
+		},
+		(dir) => toCompileResult(() => compileDir(dir)).errors,
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("a namespace type of a package is not an expression", () => {
+	const errors = checkPackages(`func main() { _ = pkga.N.Foo }`, [
+		pkgOf("pkga"),
+	]);
+	assertErrorContains(errors, "pkga.N.Foo (type) is not an expression");
+});
+
+test("a value converts to a namespace type of a package", () => {
+	const errors = checkPackages(
+		`func main() {
+	x := pkga.N.getA()
+	_ = pkga.N.Foo(x)
+}`,
+		[pkgOf("pkga")],
+	);
+	assertEqual(errors.length, 0);
 });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

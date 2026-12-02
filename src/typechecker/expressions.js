@@ -1255,13 +1255,22 @@ export const expressionCheckMethods = {
 			this._markMethodValueSelector(expr, baseType, ft, scope);
 		if (
 			baseType?.kind === "namespace" &&
-			this.types.has(`${baseType.name}.${expr.field}`)
+			this._namesNamespaceType(baseType, expr.field)
 		) {
 			expr._isTypeRef = true;
 			if (!expr._typeRefOk && !expr._nameOk)
 				return this.err(`${exprText(expr)} (type) is not an expression`, expr);
 		}
 		return ft;
+	},
+
+	// Whether member `field` of namespace `ns` is a type. A package or a `declare
+	// namespace` says what each member is (`_kinds`); for any other namespace (a
+	// declaration package's qualifier) it is one when the file being checked
+	// binds `ns.field` as a type.
+	_namesNamespaceType(ns, field) {
+		if (ns._kinds) return ns._kinds.get(field) === "type";
+		return this._typeNamed(`${ns.name}.${field}`) !== undefined;
 	},
 
 	// `dom.Element.id`: a `.d.ts` type has no methods or fields to select, it is

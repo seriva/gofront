@@ -94,6 +94,7 @@ export class DtsParser {
 		this.src = source;
 		this.pos = 0;
 		this._dictEnd = null; // end of the last `@dictionary` comment
+		this._nsPath = []; // the names of the namespaces being parsed, outermost first
 	}
 
 	// ── Low-level helpers ────────────────────────────────────────
@@ -649,15 +650,21 @@ export class DtsParser {
 		this.skip();
 		this.consume("{");
 		const kinds = new Map();
+		const path = [...this._nsPath, name].join(".");
+		this._nsPath.push(name);
 		const body = this.parseBody(kinds);
+		this._nsPath.pop();
 		this.consume("}");
 		this.consume(";");
 		linkBases(Object.values(body), (n) => body[n]);
 		const ns = { kind: "namespace", name, members: body, _kinds: kinds };
-		// A type of this namespace is not one of the same name elsewhere.
+		// A type of this namespace is not one of the same name elsewhere, nor
+		// one of a namespace of the same name another namespace holds.
 		for (const [member, kind] of kinds)
-			if (kind === "type" && body[member]?._dtsType) body[member]._scope = name;
-		qualifyNamespaceReferences(ns, kinds);
+			if (kind === "type" && body[member]?._dtsType) body[member]._scope = path;
+		// The outermost namespace qualifies the references of those it holds,
+		// as only it knows each one's full path.
+		if (this._nsPath.length === 0) qualifyNamespaceReferences(ns);
 		return { name, ns };
 	}
 
@@ -1032,17 +1039,29 @@ function rewriteReferences(type, rename, seen) {
 	}
 }
 
-// Inside `declare namespace ns { … }` a bare name refers to a type the
-// namespace declares before it refers to anything else, so each such
-// reference in the body becomes `ns.Name`.
-function qualifyNamespaceReferences(ns, kinds) {
-	const own = new Set(
-		[...kinds].filter(([, kind]) => kind === "type").map(([name]) => name),
-	);
-	if (own.size === 0) return;
+// Inside `declare namespace ns { … }` a bare name `T` refers to a type the
+// innermost enclosing namespace declares, and `Inner.T` to a namespace `Inner`
+// it holds, before either refers to anything else. Each such reference in the
+// body (and in the bodies of the namespaces it holds) becomes the full path of
+// what it names (`ns.T`, `ns.Inner.T`). `outer` lists the namespaces around
+// `ns`, outermost first, each as `{ path, kinds }`.
+function qualifyNamespaceReferences(ns, outer = []) {
+	const path = outer.length > 0 ? `${outer.at(-1).path}.${ns.name}` : ns.name;
+	const scopes = [...outer, { path, kinds: ns._kinds }];
+	const rename = (n) => {
+		const dot = n.indexOf(".");
+		const first = dot < 0 ? n : n.slice(0, dot);
+		const want = dot < 0 ? "type" : "pkg";
+		for (let i = scopes.length - 1; i >= 0; i--)
+			if (scopes[i].kinds.get(first) === want) return `${scopes[i].path}.${n}`;
+		return n;
+	};
 	const seen = new Set();
-	const rename = (n) => (own.has(n) ? `${ns.name}.${n}` : n);
-	for (const m of Object.values(ns.members)) rewriteReferences(m, rename, seen);
+	for (const [member, m] of Object.entries(ns.members)) {
+		if (ns._kinds.get(member) === "pkg" && m?._kinds)
+			qualifyNamespaceReferences(m, scopes);
+		else rewriteReferences(m, rename, seen);
+	}
 }
 
 // The packages a declaration file lists in its `/// <reference
