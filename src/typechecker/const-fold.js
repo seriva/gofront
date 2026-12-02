@@ -106,7 +106,8 @@ function ratToFloat(num, den) {
 	for (; s > 1000; s -= 1000) x *= 2 ** -1000;
 	for (; s < -1000; s += 1000) x *= 2 ** 1000;
 	x *= 2 ** -s;
-	return num < 0n ? -x : x;
+	// Constants have no negative zero: a negative value that underflows is +0.
+	return num < 0n && x !== 0 ? -x : x;
 }
 
 // The exact fraction of a finite float64.
@@ -146,31 +147,47 @@ function ratToWide(num, den) {
 	return { m: num < 0n ? -m : m, e: digits.length - 1 - k };
 }
 
-// The float constant of the approximate value `m * 10^e`.  Within float64
-// range it is a plain Number; past it, `v` is ±Infinity or 0 and `w` keeps
-// the magnitude.
-function wideConst(w) {
-	if (!w) return { k: FLOAT, v: 0 };
-	if (w.e > 308) return { k: FLOAT, v: w.m < 0 ? -Infinity : Infinity, w };
-	if (w.e < -324) return { k: FLOAT, v: 0, w };
-	return { k: FLOAT, v: Number(`${w.m}e${w.e}`) };
-}
-
-// The float constant of the exact fraction `num / den` (den !== 0).  A
-// fraction past MAX_RAT_BITS keeps only its approximate magnitude.
-function ratConst(num, den) {
+// `num / den` with a positive denominator, reduced to lowest terms.
+function reduceRat(num, den) {
 	if (den < 0n) {
 		num = -num;
 		den = -den;
 	}
 	const g = gcd(num, den);
-	if (g > 1n) {
-		num /= g;
-		den /= g;
+	return g > 1n ? { num: num / g, den: den / g } : { num, den };
+}
+
+const fitsRat = (r) =>
+	bitLen(r.num) <= MAX_RAT_BITS && bitLen(r.den) <= MAX_RAT_BITS;
+
+// The float constant of the approximate value `m * 10^e`.  While that
+// decimal fits MAX_RAT_BITS it is its exact fraction, as the literal
+// `m e e` would be, so a result back in (or near) float64 range compares and
+// converts exactly (`1e5000 * 1e-4700 == 1e300`); past it, `w` keeps the
+// magnitude and `v` is ±Infinity or 0.
+function wideConst(w) {
+	if (!w) return { k: FLOAT, v: 0 };
+	const [whole, frac = ""] = String(Math.abs(w.m)).split(".");
+	const exp = w.e - frac.length;
+	if (Math.abs(exp) * BITS_PER_DIGIT <= MAX_RAT_BITS + 64) {
+		const digits = BigInt(whole + frac) * (w.m < 0 ? -1n : 1n);
+		const r =
+			exp >= 0
+				? reduceRat(digits * 10n ** BigInt(exp), 1n)
+				: reduceRat(digits, 10n ** BigInt(-exp));
+		if (fitsRat(r)) return { k: FLOAT, v: ratToFloat(r.num, r.den), r };
 	}
-	if (bitLen(num) > MAX_RAT_BITS || bitLen(den) > MAX_RAT_BITS)
-		return wideConst(ratToWide(num, den));
-	return { k: FLOAT, v: ratToFloat(num, den), r: { num, den } };
+	const v = Number(`${w.m}e${w.e}`);
+	// Constants have no negative zero.
+	return { k: FLOAT, v: v === 0 ? 0 : v, w };
+}
+
+// The float constant of the exact fraction `num / den` (den !== 0).  A
+// fraction past MAX_RAT_BITS keeps only its approximate magnitude.
+function ratConst(num, den) {
+	const r = reduceRat(num, den);
+	if (!fitsRat(r)) return wideConst(ratToWide(r.num, r.den));
+	return { k: FLOAT, v: ratToFloat(r.num, r.den), r };
 }
 
 // The float constant of a decimal float literal (`1e400`, `0.1`).
@@ -249,6 +266,26 @@ export function constIntValue(val) {
 	return Number.isInteger(val.v) ? BigInt(val.v) : null;
 }
 
+// Whether the INT or FLOAT constant `val` is exactly zero (`1e-400` is not,
+// although its float64 is).
+export function isZeroConst(val) {
+	if (val?.k === INT) return val.v === 0n;
+	if (val?.k !== FLOAT || val.w) return false;
+	return val.r ? val.r.num === 0n : val.v === 0;
+}
+
+// The smallest positive normal float64: below it a float64 keeps fewer than
+// 53 significant bits.
+const MIN_NORMAL = 2 ** -1022;
+
+// Whether the float64 `v` of a float constant misstates its value enough to
+// print it another way: past float64 range, or underflowed to a subnormal or
+// to 0.
+export function floatConstOutOfRange(val) {
+	if (val.w || !Number.isFinite(val.v)) return true;
+	return !!val.r && val.r.num !== 0n && Math.abs(val.v) < MIN_NORMAL;
+}
+
 // Go's `%.6g` text of the untyped float `m * 10^e` (`3.33333e+399`).
 function gText(m, e) {
 	if (m === 0) return "0";
@@ -264,7 +301,9 @@ function gText(m, e) {
 // How Go prints a float constant's value in a message (`1e+400`).
 export function floatConstText(val) {
 	if (val.w) return gText(val.w.m, val.w.e);
-	if (Number.isFinite(val.v) || !val.r) return gText(val.v, 0);
+	if (!floatConstOutOfRange(val)) return gText(val.v, 0);
+	// No exact form is known (an untyped complex part past float64 range).
+	if (!val.r) return val.v > 0 ? "+Inf" : val.v < 0 ? "-Inf" : "NaN";
 	const w = ratToWide(val.r.num, val.r.den);
 	return gText(w.m, w.e);
 }
@@ -299,8 +338,11 @@ function negateFloat(x) {
 export function foldUnary(op, x) {
 	if (x.k === COMPLEX) {
 		if (op === "+") return x;
-		// Constants have no negative zero: `-(2 + 0i)` is `-2 + 0i`.
-		return op === "-" ? complexConst(0 - x.v.re, 0 - x.v.im) : null;
+		if (op !== "-") return null;
+		// Constants have no negative zero: `-(2 + 0i)` is `-2 + 0i`.  A typed
+		// operand keeps its type (`-c` of a complex128 `c` is complex128).
+		const neg = complexConst(0 - x.v.re, 0 - x.v.im);
+		return x.t ? { ...neg, t: x.t } : neg;
 	}
 	if (op === "+" && (x.k === INT || x.k === FLOAT)) return x;
 	if (op === "!" && x.k === BOOL) return { ...x, v: !x.v };
@@ -419,6 +461,7 @@ function ratArith(op, x, y) {
 function exactSign(x, y) {
 	if (x.w || y.w) {
 		const d = wideArith("-", wideOf(x), wideOf(y));
+		if (d.r) return d.r.num === 0n ? 0 : d.r.num < 0n ? -1 : 1;
 		return Math.sign(d.w?.m ?? d.v);
 	}
 	const d = x.num * y.den - y.num * x.den;

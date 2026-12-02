@@ -934,6 +934,53 @@ func main() {
 	);
 });
 
+for (const [name, body, want] of [
+	[
+		"a product just past float64 range",
+		"_ = float64(1e5000 * 5e-4692)",
+		"cannot convert 1e5000 * 5e-4692 (untyped float constant 5e+308) to type float64",
+	],
+	[
+		"a negated product just past float64 range",
+		"var f float64 = -1e5000 * 5e-4692\n\t_ = f",
+		"(untyped float constant -5e+308) as float64 value in variable declaration (overflows)",
+	],
+	[
+		"a product just below float64 range",
+		"_ = int(1e-5000 * 1e4676)",
+		"cannot convert 1e-5000 * 1e4676 (untyped float constant 1e-324) to type int",
+	],
+	[
+		"a product in the subnormal range",
+		"var a [1e-5000 * 1e4692]int\n\t_ = a",
+		"invalid array length 1e-5000 * 1e4692 (untyped float constant): must be integer",
+	],
+]) {
+	test(`untyped float at the float64 limits: ${name}`, () => {
+		const { errors } = compile(`package main\n\nfunc main() {\n\t${body}\n}\n`);
+		assertErrorContains(errors, want);
+	});
+}
+
+test("untyped float arithmetic stays exact at the float64 limits", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	fmt.Println((1e-5000*1e4676) > 0, (1e-5000*1e4676)*1e324, -(1e-5000*1e4676) < 0)
+	fmt.Println((1e5000*5e-4692)/1e10, (1e5000*5e-4692) > 1e308, -(1e5000*5e-4692)/1e10)
+	fmt.Println(1e-5000*1e4690, -1e-5000*1e4690, (1e-5000*1e4690)*1e310, 1e-5000*3e4676)
+	fmt.Println(1e5000*1e-4700 == 1e300, 1e5000*1e-4692-1e308, 1e5000*1.7976931348623157e-4692)
+	fmt.Println(-1e-1300 < 0, -1e-5000 < 0, -1e-400, -1e-400*1e400)
+}
+`,
+		"true 1 true\n5e+298 true -5e+298\n1e-310 -1e-310 1 5e-324\n" +
+			"true 0 1.7976931348623157e+308\ntrue true 0 -1\n",
+	);
+});
+
 section("Constants — typed float arithmetic overflow");
 
 for (const [name, decls, body, want] of [
@@ -1028,6 +1075,53 @@ func main() {
 		);
 	});
 }
+
+test("len and cap of the address of a later package variable fold", async () => {
+	await assertOutput(
+		`package main
+
+import "fmt"
+
+const (
+	A = len(&later)
+	B = cap(&later)
+	C = len(&ls.a)
+	D = len(&la[0])
+	E = cap((&later))
+)
+
+var x [len(&ls.a)]int
+
+type S struct{ a [3]int }
+
+var later = [4]int{}
+var ls = S{}
+var la = [2][5]int{}
+
+func main() {
+	var y [A + C]int
+	fmt.Println(A, B, C, D, E, len(x), len(y))
+}
+`,
+		"4 4 3 5 4 3 7\n",
+		{ targets: ["js", "both", "wasm"] },
+	);
+});
+
+test("a later package variable named in a constant has its own type", () => {
+	const { errors } = compile(`package main
+
+const C = later
+
+var later = [4]int{}
+
+func main() { _ = C }
+`);
+	assertErrorContains(
+		errors,
+		"later (variable of type [4]int) is not constant",
+	);
+});
 
 test("len of a later package variable stays non-constant when Go's is", () => {
 	const { errors } = compile(`package main

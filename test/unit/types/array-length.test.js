@@ -228,6 +228,59 @@ test("a complex64 constant is not an array length", () => {
 	);
 });
 
+for (const [name, decls, body, want] of [
+	[
+		"an array length",
+		"",
+		"var a [-c]int\n\t_ = a",
+		"invalid array length -c (complex128 constant): must be integer",
+	],
+	[
+		"a slice literal index",
+		"",
+		"_ = []int{-c: 1}",
+		"index -c must be integer constant",
+	],
+	[
+		"a make size",
+		"",
+		"_ = make([]int, -c)",
+		"invalid argument: size -c (complex128 constant) must be integer",
+	],
+	[
+		"real of a negated complex64",
+		"const d complex64 = -3 + 0i\n",
+		"var a [real(-d)]int\n\t_ = a",
+		"invalid array length real(-d) (float32 constant): must be integer",
+	],
+]) {
+	test(`a negated typed complex constant keeps its type: ${name}`, () => {
+		const { errors } = compile(
+			`package main\n\nconst c complex128 = -3 + 0i\n${decls}\nfunc main() {\n\t${body}\n}\n`,
+		);
+		assertErrorContains(errors, want);
+	});
+}
+
+test("a negated typed complex constant keeps its value and type", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+const c complex64 = -3.1 + 2.7i
+const d = -c
+
+func main() {
+	y := -c
+	fmt.Println(-c, d, -(-c) == c, real(-c), imag(d))
+	fmt.Printf("%T %T\\n", y, real(-c))
+}
+`,
+		"(3.1-2.7i) (3.1-2.7i) true 3.1 -2.7\ncomplex64 float32\n",
+	);
+});
+
 test("complex conversions fold in an array length", async () => {
 	await assertAllTargetsOutput(
 		`package main

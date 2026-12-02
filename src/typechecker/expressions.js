@@ -1,7 +1,12 @@
 // TypeChecker expression-checking methods — installed as a mixin on TypeChecker.prototype.
 
 import { exprToTypeNode } from "../parser/type-expr.js";
-import { constIntValue, realOfConst } from "./const-fold.js";
+import {
+	constFromLit,
+	constIntValue,
+	isZeroConst,
+	realOfConst,
+} from "./const-fold.js";
 import { constValueText, exprText, operandKind } from "./operand-text.js";
 import { newLabelScope } from "./statements.js";
 import {
@@ -333,6 +338,11 @@ export const expressionCheckMethods = {
 				// Generated and stdlib Go resolves every property of the name
 				// from the universe, never from the user's scope.
 				if (expr._universe) scope = this.universe;
+				// A package variable declared after the constant that names it
+				// (`const C = len(&later)`) is not typed yet: it has the type
+				// its declaration gives it, as in an array length.
+				else if (isAny(t) && this._isUntypedPackageVar(expr.name, scope))
+					t = this._earlyPackageVarType(expr, scope) ?? t;
 				// `true`, `false` and `nil` are universe constants: with no
 				// declaration in scope the identifier is the literal.
 				if (!t && Object.hasOwn(UNIVERSE_LITERALS, expr.name)) {
@@ -815,12 +825,13 @@ export const expressionCheckMethods = {
 	},
 
 	// Go constants have no negative zero: `-0.0` is plain 0, so it is rewritten
-	// to a unary plus that both backends compile to +0.
+	// to a unary plus that both backends compile to +0.  The literal's exact
+	// value decides: `-1e-400` is negative although its float64 is 0.
 	_foldNegativeZeroLiteral(expr) {
 		const o = expr.operand;
 		if (expr.op !== "-" || o?.kind !== "BasicLit") return;
 		if (o.litKind !== "INT" && o.litKind !== "FLOAT") return;
-		if (Number(String(o.value).replaceAll("_", "")) === 0) expr.op = "+";
+		if (isZeroConst(constFromLit(o))) expr.op = "+";
 	},
 
 	// `*T` may name a type; `&P` is reported by the addressability check.

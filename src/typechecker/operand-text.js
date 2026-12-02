@@ -3,7 +3,7 @@
 // a composite literal is `T{…}` (`T{}` when empty), a function literal
 // `(func() literal)`. A node kind with no printer falls back to "expression".
 
-import { floatConstText } from "./const-fold.js";
+import { floatConstOutOfRange, floatConstText } from "./const-fold.js";
 
 // ── Type nodes ───────────────────────────────────────────────
 
@@ -164,9 +164,9 @@ export function exprText(node) {
 // How Go prints the value of a constant after its text (`0.5`, `(0 + 2i)`),
 // or null when the value is not known.
 export function constValueText(v) {
-	// A value past float64 range prints the way Go does (`1e+400`).
-	if (v?.k === "FLOAT" && (v.w || !Number.isFinite(v.v)))
-		return floatConstText(v);
+	// A value past float64 range (or below its normal range) prints the way
+	// Go does (`1e+400`, `1e-324`).
+	if (v?.k === "FLOAT" && floatConstOutOfRange(v)) return floatConstText(v);
 	if (v?.k === "INT" || v?.k === "FLOAT") return String(v.v);
 	if (v?.k === "BOOL") return String(v.v);
 	if (v?.k === "STRING") return JSON.stringify(v.v);
