@@ -5,6 +5,7 @@ import {
 	assertAllTargetsOutput,
 	assertEqual,
 	assertErrorContains,
+	assertOutput,
 	compile,
 	compileHybrid,
 	compileHybridProject,
@@ -679,6 +680,463 @@ func main() {
 }
 `,
 		"3\n",
+	);
+});
+
+section("Constants — exact untyped floats past float64 range");
+
+for (const [name, body, want] of [
+	[
+		"float64(1e500)",
+		"_ = float64(1e500)",
+		"cannot convert 1e500 (untyped float constant 1e+500) to type float64",
+	],
+	[
+		"a named float type",
+		"type F float64\n\t_ = F(1e500)",
+		"cannot convert 1e500 (untyped float constant 1e+500) to type F",
+	],
+	[
+		"a float64 variable",
+		"var f float64 = 1e500\n\t_ = f",
+		"cannot use 1e500 (untyped float constant 1e+500) as float64 value in variable declaration (overflows)",
+	],
+	[
+		"a float64 constant",
+		"const x float64 = 1e500\n\t_ = x",
+		"cannot use 1e500 (untyped float constant 1e+500) as float64 value in constant declaration (overflows)",
+	],
+	[
+		"float64(1e400)",
+		"_ = float64(1e400)",
+		"cannot convert 1e400 (untyped float constant 1e+400) to type float64",
+	],
+	[
+		"a literal far past the decimal limit",
+		"_ = float64(-1e999999)",
+		"cannot convert -1e999999 (untyped float constant -1e+999999) to type float64",
+	],
+]) {
+	test(`${name} overflows float64`, () => {
+		const { errors } = compile(`package main\n\nfunc main() {\n\t${body}\n}\n`);
+		assertErrorContains(errors, want);
+	});
+}
+
+test("untyped float division stays exact past float64 range", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+const big = 1e300
+const huge = 1e500
+
+func main() {
+	fmt.Println(big * big / 1e300)
+	fmt.Println(huge / 1e400)
+	fmt.Println(huge * 1e-450)
+	fmt.Println(1.0 / 4, 10.0 / 4)
+	fmt.Println(huge > 1e400, huge/1e400 == 1e100, 0.1+0.2 == 0.3)
+}
+`,
+		"1e+300\n1e+100\n1e+50\n0.25 2.5\ntrue true true\n",
+	);
+});
+
+section("Constants — untyped operands of complex");
+
+for (const [name, body] of [
+	[
+		"second operand against a named float32",
+		"type MyF32 float32\n\tvar f MyF32 = 1\n\t_ = complex(f, 1e40)",
+	],
+	[
+		"first operand against a float32",
+		"var f float32 = 1\n\t_ = complex(1e40, f)",
+	],
+]) {
+	test(`complex: ${name} must fit float32`, () => {
+		const { errors } = compile(`package main\n\nfunc main() {\n\t${body}\n}\n`);
+		assertErrorContains(
+			errors,
+			"1e40 (untyped float constant 1e+40) overflows float32",
+		);
+	});
+}
+
+test("complex with untyped operands that fit still compiles", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	var f float32 = 1
+	var g float64 = 2
+	fmt.Println(complex(f, 1e30), complex(1e300, g))
+}
+`,
+		"(1+1e+30i) (1e+300+2i)\n",
+	);
+});
+
+section("Constants — len and cap of a later package variable");
+
+test("len and cap of a later package variable fold", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+const C = len(later)
+const D = cap(later)
+
+var later = mk()
+
+func mk() [3]int { return [3]int{1, 2, 3} }
+
+func main() {
+	var a [C]int
+	var b [D]int
+	fmt.Println(C, D, len(a), len(b))
+}
+`,
+		"3 3 3 3\n",
+	);
+});
+
+test("len of a later package variable holding a pointer to an array folds", async () => {
+	await assertOutput(
+		`package main
+
+import "fmt"
+
+const C = len(later)
+
+var later = &arr
+
+var arr [4]int
+
+func main() {
+	var a [C]int
+	fmt.Println(C, len(a))
+}
+`,
+		"4 4\n",
+		{ targets: ["js", "wasm"] },
+	);
+});
+
+test("an untyped operand rounds to the typed float32 constant's type", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+const k float32 = 0.01
+const kc complex64 = 1 + 0.01i
+
+func main() {
+	fmt.Println(k == 0.01, imag(kc) == 0.01, real(kc)+0.01 == 1.01)
+}
+`,
+		"true true true\n",
+	);
+});
+
+for (const [name, body, want] of [
+	[
+		"a product past the exact range",
+		"_ = float64(1e999999 * 2)",
+		"cannot convert 1e999999 * 2 (untyped float constant 2e+999999) to type float64",
+	],
+	[
+		"a float64 variable from a product past the exact range",
+		"var f float64 = 1e999999 * 2\n\t_ = f",
+		"cannot use 1e999999 * 2 (untyped float constant 2e+999999) as float64 value in variable declaration (overflows)",
+	],
+	[
+		"a negated integral product",
+		"_ = float64(-(1e300 * 1e300))",
+		"(untyped float constant -1e+600) to type float64",
+	],
+	[
+		"a sum of a huge product and a fraction",
+		"_ = float64(1e4000 * 1e4000 + 0.5)",
+		"(untyped float constant 1e+8000) to type float64",
+	],
+	[
+		"a quotient of in-range operands",
+		"_ = float64(1e200 / 3e-200)",
+		"cannot convert 1e200 / 3e-200 (untyped float constant 3.33333e+399) to type float64",
+	],
+	[
+		"a non-terminating quotient scaled past the range",
+		"_ = float64((1.0 / 3.0) * 1e500)",
+		"(untyped float constant 3.33333e+499) to type float64",
+	],
+]) {
+	test(`${name} overflows float64`, () => {
+		const { errors } = compile(`package main\n\nfunc main() {\n\t${body}\n}\n`);
+		assertErrorContains(errors, want);
+	});
+}
+
+for (const [name, decls, body, want] of [
+	[
+		"int(1e-6000)",
+		"",
+		"_ = int(1e-6000)",
+		"cannot convert 1e-6000 (untyped float constant) to type int",
+	],
+	[
+		"an int variable",
+		"",
+		"var x int = 1e-6000\n\t_ = x",
+		"cannot use 1e-6000 (untyped float constant) as int value in variable declaration (truncated)",
+	],
+	[
+		"an array length",
+		"var a [1e-6000]int\n",
+		"_ = a",
+		"invalid array length 1e-6000 (untyped float constant): must be integer",
+	],
+	[
+		"a slice literal index",
+		"",
+		"_ = []int{1e-6000: 1}",
+		"index 1e-6000 must be integer constant",
+	],
+	["a shift count", "", "x := 1 << 1e-6000\n\t_ = x", "invalid shift count"],
+]) {
+	test(`a tiny float is not the integer 0: ${name}`, () => {
+		const { errors } = compile(
+			`package main\n\n${decls}\nfunc main() {\n\t${body}\n}\n`,
+		);
+		assertErrorContains(errors, want);
+	});
+}
+
+test("untyped float arithmetic stays exact past float64 range in both directions", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	fmt.Println(1e6000 > 1e5000, 1e6000/1e5999 == 10, (1e200/3e-200)/1e300)
+	fmt.Println(1e-6000 > 0, 1e-6000 < 1e-5000, int(1e-6000*1e6000))
+	fmt.Println(1e4000*1e-3999, 1e400-1e400+1, (1.0/3.0)*3 == 1)
+}
+`,
+		"true true 3.333333333333333e+99\ntrue true 1\n10 1 true\n",
+	);
+});
+
+for (const [name, body, want] of [
+	[
+		"a product just past float64 range",
+		"_ = float64(1e5000 * 5e-4692)",
+		"cannot convert 1e5000 * 5e-4692 (untyped float constant 5e+308) to type float64",
+	],
+	[
+		"a negated product just past float64 range",
+		"var f float64 = -1e5000 * 5e-4692\n\t_ = f",
+		"(untyped float constant -5e+308) as float64 value in variable declaration (overflows)",
+	],
+	[
+		"a product just below float64 range",
+		"_ = int(1e-5000 * 1e4676)",
+		"cannot convert 1e-5000 * 1e4676 (untyped float constant 1e-324) to type int",
+	],
+	[
+		"a product in the subnormal range",
+		"var a [1e-5000 * 1e4692]int\n\t_ = a",
+		"invalid array length 1e-5000 * 1e4692 (untyped float constant): must be integer",
+	],
+]) {
+	test(`untyped float at the float64 limits: ${name}`, () => {
+		const { errors } = compile(`package main\n\nfunc main() {\n\t${body}\n}\n`);
+		assertErrorContains(errors, want);
+	});
+}
+
+test("untyped float arithmetic stays exact at the float64 limits", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	fmt.Println((1e-5000*1e4676) > 0, (1e-5000*1e4676)*1e324, -(1e-5000*1e4676) < 0)
+	fmt.Println((1e5000*5e-4692)/1e10, (1e5000*5e-4692) > 1e308, -(1e5000*5e-4692)/1e10)
+	fmt.Println(1e-5000*1e4690, -1e-5000*1e4690, (1e-5000*1e4690)*1e310, 1e-5000*3e4676)
+	fmt.Println(1e5000*1e-4700 == 1e300, 1e5000*1e-4692-1e308, 1e5000*1.7976931348623157e-4692)
+	fmt.Println(-1e-1300 < 0, -1e-5000 < 0, -1e-400, -1e-400*1e400)
+}
+`,
+		"true 1 true\n5e+298 true -5e+298\n1e-310 -1e-310 1 5e-324\n" +
+			"true 0 1.7976931348623157e+308\ntrue true 0 -1\n",
+	);
+});
+
+section("Constants — typed float arithmetic overflow");
+
+for (const [name, decls, body, want] of [
+	[
+		"a float32 sum",
+		"const a float32 = 3e38\nconst b = a + a\n",
+		"_ = b",
+		"constant 6e+38 overflows float32",
+	],
+	[
+		"a float32 variable",
+		"const a float32 = 3e38\n",
+		"var b float32 = a + a\n\t_ = b",
+		"constant 6e+38 overflows float32",
+	],
+	[
+		"a float64 product",
+		"const f float64 = 1e308\nconst g = f * 10\n",
+		"_ = g",
+		"constant 1e+309 overflows float64",
+	],
+	[
+		"a float64 constant converted to float32",
+		"const d float64 = 1e300\n",
+		"_ = float32(d)",
+		"constant 1e+300 overflows float32",
+	],
+]) {
+	test(`typed float overflow: ${name}`, () => {
+		const { errors } = compile(
+			`package main\n\n${decls}\nfunc main() {\n\t${body}\n}\n`,
+		);
+		assertErrorContains(errors, want);
+	});
+}
+
+test("typed float arithmetic that fits still folds", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+const a float32 = 1e38
+const t float64 = 1.0 / 3.0
+
+func main() {
+	fmt.Println(a*2, a/3, t*3 == 1)
+}
+`,
+		"2e+38 3.3333331e+37 true\n",
+	);
+});
+
+section("Constants — len and cap through a later package variable");
+
+for (const [name, decls] of [
+	[
+		"a dereference",
+		"const C = len(*later)\n\nvar later = &arr\n\nvar arr [4]int",
+	],
+	["an index", "const C = len(later[1])\n\nvar later = [2][4]int{}"],
+	[
+		"a field",
+		"const C = len(later.a)\n\ntype S struct{ a [4]int }\n\nvar later = S{}",
+	],
+	[
+		"a promoted field through a pointer",
+		"const C = len(later.a)\n\ntype T struct{ S }\n\ntype S struct{ a [4]int }\n\nvar later = &T{}",
+	],
+	["a conversion", "const C = len(later)\n\nvar later = (*[4]int)(nil)"],
+	["new", "const C = len(later)\n\nvar later = new([4]int)"],
+	[
+		"a package-level array length",
+		"var a [len(later.a)]int\n\nconst C = len(a)\n\ntype S struct{ a [4]int }\n\nvar later = S{}",
+	],
+]) {
+	test(`len of a later package variable through ${name} folds`, async () => {
+		await assertOutput(
+			`package main
+
+import "fmt"
+
+${decls}
+
+func main() {
+	var x [C]int
+	fmt.Println(C, len(x))
+}
+`,
+			"4 4\n",
+			{ targets: ["js", "wasm"] },
+		);
+	});
+}
+
+test("len and cap of the address of a later package variable fold", async () => {
+	await assertOutput(
+		`package main
+
+import "fmt"
+
+const (
+	A = len(&later)
+	B = cap(&later)
+	C = len(&ls.a)
+	D = len(&la[0])
+	E = cap((&later))
+)
+
+var x [len(&ls.a)]int
+
+type S struct{ a [3]int }
+
+var later = [4]int{}
+var ls = S{}
+var la = [2][5]int{}
+
+func main() {
+	var y [A + C]int
+	fmt.Println(A, B, C, D, E, len(x), len(y))
+}
+`,
+		"4 4 3 5 4 3 7\n",
+		{ targets: ["js", "both", "wasm"] },
+	);
+});
+
+test("a later package variable named in a constant has its own type", () => {
+	const { errors } = compile(`package main
+
+const C = later
+
+var later = [4]int{}
+
+func main() { _ = C }
+`);
+	assertErrorContains(
+		errors,
+		"later (variable of type [4]int) is not constant",
+	);
+});
+
+test("len of a later package variable stays non-constant when Go's is", () => {
+	const { errors } = compile(`package main
+
+const C = len(later[f()])
+
+func f() int { return 0 }
+
+var later = [2][4]int{}
+
+func main() { _ = C }
+`);
+	assertErrorContains(
+		errors,
+		"len(later[f()]) (value of type int) is not constant",
 	);
 });
 

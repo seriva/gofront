@@ -947,7 +947,10 @@ export const expressionGenMethods = {
 			if (expr._intConst && !declared) this._warnConstPrecision(val, expr);
 			return null;
 		}
-		if (!FOLDED_CONST_KINDS.has(expr.kind) || isSignedLit(expr)) return null;
+		// A signed literal keeps its text unless that would round to -0
+		// (`-1e-400`): constants have no negative zero.
+		const keepLit = isSignedLit(expr) && !(val.k === "FLOAT" && val.v === 0);
+		if (!FOLDED_CONST_KINDS.has(expr.kind) || keepLit) return null;
 		const lit64 = this._gen64BitFoldedConst(expr, val);
 		if (lit64 !== null) return lit64;
 		if (val.k === "INT" || expr._intConst) this._warnConstPrecision(val, expr);

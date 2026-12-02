@@ -120,19 +120,19 @@ Make constant evaluation and three statement rules follow the Go spec. Remove th
 > Scheduled from review follow-ups (2026-12-01). Phase 3 and Task 1.2's exact division were added by `/bs-plan review` (2026-12-01).
 
 ### Phase 1: Constant evaluation (root `const-eval`)
-- [ ] Task 1.1: Typed integer and typed complex constants as array lengths (F98, F22, S1)
+- [x] Task 1.1: Typed integer and typed complex constants as array lengths (F98, F22, S1)
   - Files: `src/typechecker/const-fold.js` (`convertConst`), `src/typechecker/constants.js` (`_constConversionTarget`)
   - Test: `test/unit/types/array-length.test.js` — F98 (`3 3`), F22 (`3`), S1 (`4 3`) on all targets; `uint8` control (`3 3`)
   - Done when: all four print Go's output on `both` and `wasm`
-- [ ] Task 1.2: Untyped float constants stay exact under `/` and past float64 range (F38, S2–S4)
+- [x] Task 1.2: Untyped float constants stay exact under `/` and past float64 range (F38, S2–S4)
   - Files: `src/typechecker/const-fold.js` (`floatConstFromText`, `exactDecimalOfFloatText`, `foldExactDecimals`, `foldFloats`, `negateFloat`)
   - Test: `test/unit/language/constants.test.js` — `float64(1e500)`, `F(1e500)`, `var f float64 = 1e500`, `const x float64 = 1e500` rejected with Go's substrings; `big*big/1e300` prints `1e+300` and `1e500/1e400` prints `1e+100` on all targets; `float64(1e400)` control still rejected
   - Done when: all match Go, and the existing `constants.test.js` cases still pass
-- [ ] Task 1.3: Overflow of untyped operands of `complex` (F99, S6)
+- [x] Task 1.3: Overflow of untyped operands of `complex` (F99, S6)
   - Files: `src/typechecker/expressions.js` (`_checkBuiltinComplex`)
   - Test: `test/unit/language/constants.test.js` — `complex(f, 1e40)` with `f MyF32` and `complex(1e40, f)` with `f float32` rejected with `1e40 (untyped float constant 1e+40) overflows float32`
   - Done when: both rejected
-- [ ] Task 1.4: `len`/`cap` of a later package variable fold (F97, S5)
+- [x] Task 1.4: `len`/`cap` of a later package variable fold (F97, S5)
   - Files: `src/typechecker/constants.js` (`_earlyPackageVarType`)
   - Test: `test/unit/language/constants.test.js` — `len(later)` with `later = mk()` prints `3`, `cap(later)` prints `3`, `len(later)` with `later = &arr` prints `4`, on all targets
   - Done when: all three print Go's output
