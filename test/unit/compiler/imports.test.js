@@ -858,6 +858,56 @@ func A() int {
 		);
 });
 
+section("compiler.js — `.` and `..` imports are local");
+
+test('import ".." from a/b resolves the parent package', () => {
+	withTempDir(
+		{
+			"main.go":
+				'package main\nimport "./a/b"\nfunc main() { println(b.Y()) }\n',
+			"a/a.go": "package a\nfunc X() int { return 3 }\n",
+			"a/b/b.go": 'package b\nimport ".."\nfunc Y() int { return a.X() }\n',
+		},
+		(dir) => {
+			assertEqual(runJs(compileDir(dir).js).trim(), "3");
+		},
+	);
+});
+
+test('import ".." from a package under main reports the import cycle', () => {
+	withTempDir(
+		{
+			"main.go": 'package main\nimport "./a"\nfunc main() { a.X() }\n',
+			"a/a.go": 'package a\nimport ".."\nfunc X() {}\n',
+		},
+		(dir) => {
+			let msg = "";
+			try {
+				compileDir(dir);
+			} catch (e) {
+				msg = e.message;
+			}
+			assertContains(msg, "import cycle not allowed");
+			assert(!msg.includes("cannot find types"), "not an npm lookup");
+		},
+	);
+});
+
+test('import "." from main reports the import cycle', () => {
+	withTempDir(
+		{ "main.go": 'package main\nimport "."\nfunc main() {}\n' },
+		(dir) => {
+			let msg = "";
+			try {
+				compileDir(dir);
+			} catch (e) {
+				msg = e.message;
+			}
+			assertContains(msg, "import cycle not allowed");
+		},
+	);
+});
+
 // ── Entry point ───────────────────────────────────────────────
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
