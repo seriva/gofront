@@ -142,11 +142,11 @@ Make constant evaluation and three statement rules follow the Go spec. Remove th
   - Files: `src/typechecker/types.js` (`Scope.lookup`/non-marking lookup), `src/typechecker/statements.js` (assignment targets, `_takeTypeSwitchBindingUse`), `src/typechecker/expressions.js`
   - Test: `test/unit/types/checks.test.js` — `x := 1; x = 2`, closure `x = 2`, and type-switch `v = 2` report `'x' declared and not used` / `'v' declared and not used`; controls compile: `x = x + 1`, `x++`, `x += 2`, `t.a = 1`, `*q = 3`, `s = append(s, 1)` then read
   - Done when: negatives fail with the substring and controls compile; `npm run check` (examples) and `npm test` (stdlib) pass
-- [ ] Task 2.2: `defer` of a value-only builtin is rejected (F16, S8)
+- [x] Task 2.2: `defer` of a value-only builtin is rejected (F16, S8)
   - Files: `src/typechecker/statements.js` (`DeferStmt` case, `VALUE_ONLY_BUILTINS`)
   - Test: `test/unit/language/control-flow.test.js` — `defer min(f2())`, `defer append(s, 1)`, `defer new(int)` rejected with `defer discards result of …`; control `defer copy(a, a); defer print(); defer panic(nil)` prints `ok`
   - Done when: Go's substrings `defer discards result of min(f2())`, `… of append(s, 1)`, `… of new(int)`
-- [ ] Task 2.3: Only the innermost stacked label names the statement (F96, S9)
+- [x] Task 2.3: Only the innermost stacked label names the statement (F96, S9)
   - Files: `src/typechecker/statements.js` (`newLabelEntry`)
   - Test: `test/unit/language/control-flow.test.js` — `A: B: switch … break A` and `A: B: for … break A` → `invalid break label A`; `A: B: for { continue A }` → `invalid continue label A`; control `A: for { break A }` compiles
   - Done when: all match Go's substrings

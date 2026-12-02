@@ -371,7 +371,7 @@ func main() {
 	);
 });
 
-test("stacked labels all name the range-over-func loop", async () => {
+test("a label names the range-over-func loop it precedes", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
@@ -388,43 +388,39 @@ func seq(yield func(int) bool) {
 func once(yield func(int) bool) { yield(1) }
 
 func main() {
-L0:
 LA:
 	for x := range once {
 		_ = x
 		if x == 2 {
 			continue LA
 		}
-		continue L0
+		continue LA
 	}
 	fmt.Println("done")
 	n := 0
-L1:
 L2:
 	for x := range seq {
 		n += x
 		if x == 2 {
 			continue L2
 		}
-		continue L1
+		continue L2
 	}
 	fmt.Println(n)
-L3:
 L4:
 	for x := range seq {
 		fmt.Println(x)
 		if x == 2 {
 			continue L4
 		}
-		break L3
+		break L4
 	}
 	fmt.Println("done")
-L5:
 L6:
 	for x := range seq {
 		for y := range seq {
 			if y == 2 {
-				continue L5
+				continue L6
 			}
 			if y == 9 {
 				break L6
@@ -433,11 +429,10 @@ L6:
 		}
 	}
 	for x := range seq {
-	L7:
 	L8:
 		for i := 0; i < 3; i++ {
 			if i == 1 {
-				continue L7
+				continue L8
 			}
 			if i == 9 {
 				continue L8

@@ -62,9 +62,9 @@ const LABEL_BRANCHES = new Set(["break", "continue"]);
 const LABEL_TARGET = { break: "breakable", continue: "loop" };
 
 function newLabelEntry(stmt) {
-	// Stacked labels (`a: b: for {}`) all name the statement they precede.
-	let target = stmt.body;
-	while (target.kind === "LabeledStmt") target = target.body;
+	// Only the innermost of stacked labels (`a: b: for {}`) names the
+	// statement; an outer one labels the inner labeled statement.
+	const target = stmt.body;
 	return {
 		name: stmt.label,
 		breakable: BREAKABLE_BODIES.has(target.kind),
@@ -146,6 +146,7 @@ export const statementCheckMethods = {
 					stmt.call.func?._isTypeRef
 				)
 					this.err("defer requires a function call", stmt.call);
+				else this._checkDeferDiscard(stmt.call);
 				this._deferCount++;
 				break;
 			case "LabeledStmt":
@@ -163,6 +164,17 @@ export const statementCheckMethods = {
 				break;
 			}
 		}
+	},
+
+	// `defer` of a builtin that only computes a value discards that value.
+	_checkDeferDiscard(call) {
+		if (!VALUE_ONLY_BUILTINS.has(call._builtinName)) return;
+		const type = call._type;
+		if (type?._tainted) return;
+		this.err(
+			`defer discards result of ${exprText(call)} (${operandKind(call, typeStr(type))})`,
+			call,
+		);
 	},
 
 	_checkDefineCommaOkAssert(stmt, rhs, scope) {
