@@ -94,6 +94,7 @@ export class DtsParser {
 		this.src = source;
 		this.pos = 0;
 		this._dictEnd = null; // end of the last `@dictionary` comment
+		this._nsPath = []; // the names of the namespaces being parsed, outermost first
 	}
 
 	// ── Low-level helpers ────────────────────────────────────────
@@ -649,14 +650,22 @@ export class DtsParser {
 		this.skip();
 		this.consume("{");
 		const kinds = new Map();
+		const path = [...this._nsPath, name].join(".");
+		this._nsPath.push(name);
 		const body = this.parseBody(kinds);
+		this._nsPath.pop();
 		this.consume("}");
 		this.consume(";");
 		linkBases(Object.values(body), (n) => body[n]);
-		return {
-			name,
-			ns: { kind: "namespace", name, members: body, _kinds: kinds },
-		};
+		const ns = { kind: "namespace", name, members: body, _kinds: kinds };
+		// A type of this namespace is not one of the same name elsewhere, nor
+		// one of a namespace of the same name another namespace holds.
+		for (const [member, kind] of kinds)
+			if (kind === "type" && body[member]?._dtsType) body[member]._scope = path;
+		// The outermost namespace qualifies the references of those it holds,
+		// as only it knows each one's full path.
+		if (this._nsPath.length === 0) qualifyNamespaceReferences(ns);
+		return { name, ns };
 	}
 
 	_parseVarDecl() {
@@ -963,6 +972,15 @@ export function parseDts(source) {
 	return parser.parse();
 }
 
+// Tags the interfaces and classes of `type` (a declaration, or a namespace
+// holding some) as declared by package `pkg`.
+function tagPackage(type, pkg, seen) {
+	if (type?.kind !== "namespace" || seen.has(type)) return;
+	seen.add(type);
+	if (type._dtsType) type._pkg = pkg;
+	for (const m of Object.values(type.members)) tagPackage(m, pkg, seen);
+}
+
 // The type-table key of type `name` of declaration package `pkg`. It holds a
 // `/`, which no Go package qualifier can, so a program's own package named
 // `dom` (or imported as `dom`) never takes the place of `gofront/dom`'s types.
@@ -977,25 +995,35 @@ function declarationTypeKey(pkg, name) {
 // package's key; any other name is left alone. A name `ns.T` of a namespace
 // the package declares becomes the key of `ns` followed by `.T`.
 function qualifyReferences(type, pkg, names, requires, seen) {
+	rewriteReferences(
+		type,
+		(n) => {
+			const dot = n.indexOf(".");
+			// `ns.T` of a namespace this package declares.
+			if (names.has(n) || (dot > 0 && names.has(n.slice(0, dot))))
+				return declarationTypeKey(pkg, n);
+			return dot > 0 && requires.has(n.slice(0, dot))
+				? declarationTypeKey(n.slice(0, dot), n.slice(dot + 1))
+				: n;
+		},
+		seen,
+	);
+}
+
+// Rewrites in place each name `type` references (an `alias` of a reference
+// and the `extends` names of a declaration) to `rename(name)`, walking its
+// members, parameters, results and element types.
+function rewriteReferences(type, rename, seen) {
 	if (!type || typeof type !== "object" || seen.has(type)) return;
 	seen.add(type);
-	const walk = (t) => qualifyReferences(t, pkg, names, requires, seen);
-	const qualify = (n) => {
-		const dot = n.indexOf(".");
-		// `ns.T` of a namespace this package declares.
-		if (names.has(n) || (dot > 0 && names.has(n.slice(0, dot))))
-			return declarationTypeKey(pkg, n);
-		return dot > 0 && requires.has(n.slice(0, dot))
-			? declarationTypeKey(n.slice(0, dot), n.slice(dot + 1))
-			: n;
-	};
+	const walk = (t) => rewriteReferences(t, rename, seen);
 	switch (type.kind) {
 		case "basic":
-			if (type.alias) type.alias = qualify(type.alias);
+			if (type.alias) type.alias = rename(type.alias);
 			break;
 		case "namespace":
 			for (const m of Object.values(type.members)) walk(m);
-			if (type.extends) type.extends = type.extends.map(qualify);
+			if (type.extends) type.extends = type.extends.map(rename);
 			break;
 		case "func":
 			type.params.forEach(walk);
@@ -1008,6 +1036,31 @@ function qualifyReferences(type, pkg, names, requires, seen) {
 		case "tuple":
 			type.types.forEach(walk);
 			break;
+	}
+}
+
+// Inside `declare namespace ns { … }` a bare name `T` refers to a type the
+// innermost enclosing namespace declares, and `Inner.T` to a namespace `Inner`
+// it holds, before either refers to anything else. Each such reference in the
+// body (and in the bodies of the namespaces it holds) becomes the full path of
+// what it names (`ns.T`, `ns.Inner.T`). `outer` lists the namespaces around
+// `ns`, outermost first, each as `{ path, kinds }`.
+function qualifyNamespaceReferences(ns, outer = []) {
+	const path = outer.length > 0 ? `${outer.at(-1).path}.${ns.name}` : ns.name;
+	const scopes = [...outer, { path, kinds: ns._kinds }];
+	const rename = (n) => {
+		const dot = n.indexOf(".");
+		const first = dot < 0 ? n : n.slice(0, dot);
+		const want = dot < 0 ? "type" : "pkg";
+		for (let i = scopes.length - 1; i >= 0; i--)
+			if (scopes[i].kinds.get(first) === want) return `${scopes[i].path}.${n}`;
+		return n;
+	};
+	const seen = new Set();
+	for (const [member, m] of Object.entries(ns.members)) {
+		if (ns._kinds.get(member) === "pkg" && m?._kinds)
+			qualifyNamespaceReferences(m, scopes);
+		else rewriteReferences(m, rename, seen);
 	}
 }
 
@@ -1063,7 +1116,7 @@ export function parseDeclarationPackage(source, name) {
 	const required = new Set(requires);
 	const seen = new Set();
 	for (const t of types.values()) {
-		if (t._dtsType) t._pkg = name;
+		tagPackage(t, name, new Set());
 		qualifyReferences(t, name, names, required, seen);
 	}
 	for (const t of values.values())

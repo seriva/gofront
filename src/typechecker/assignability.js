@@ -14,6 +14,7 @@ import {
 	FLOAT64,
 	identical,
 	is64BitInt,
+	isAmbiguousFieldSelector,
 	isAny,
 	isBool,
 	isComplex,
@@ -1605,11 +1606,14 @@ export const assignabilityMethods = {
 		tBase = this.resolveType(tBase);
 		if (tBase?.kind === "interface") {
 			if (tBase.methods.size === 0) return;
-			const { ok, scalarInterior } = this._implementsDetail(source, tBase);
+			const { ok, scalarInterior, missing } = this._implementsDetail(
+				source,
+				tBase,
+			);
 			if (scalarInterior) this._errScalarInteriorAddress(node, scalarInterior);
 			else if (!ok)
 				this.err(
-					`${typeStr(source)} does not implement ${typeStr(target)}`,
+					`${typeStr(source)} does not implement ${typeStr(target)}${this._fieldNotMethodCause(source, missing)}`,
 					node,
 				);
 			return;
@@ -2045,11 +2049,23 @@ export const assignabilityMethods = {
 		return true;
 	},
 
+	// Go's reason when the method an interface needs is missing because the
+	// struct has a field of that name: ` (T.M is a field, not a method)`.
+	_fieldNotMethodCause(source, name) {
+		if (!name) return "";
+		const base = source?.kind === "pointer" ? source.base : source;
+		const struct = this._deepUnderlying(base);
+		if (struct?.kind !== "struct" || !struct.fields?.has(name)) return "";
+		if (isAmbiguousFieldSelector(struct, name)) return "";
+		return ` (${typeStr(source)}.${name} is a field, not a method)`;
+	},
+
 	_concreteImplements(srcType, methodMap, iface, isPtr) {
 		let scalarInterior = null;
 		for (const [name, required] of iface.methods) {
 			const actual = methodMap.get(name);
-			if (!actual || (!isPtr && actual._ptrRecv)) return { ok: false };
+			if (!actual) return { ok: false, missing: name };
+			if (!isPtr && actual._ptrRecv) return { ok: false };
 			if (!this._implementsMethod(required, actual)) return { ok: false };
 			if (this._unexportedMethodForeign(name, required, actual))
 				return { ok: false };

@@ -10,7 +10,7 @@
 //   dtsPath    — absolute path to the .d.ts file to parse
 //   importPath — the JS import path to emit in generated code (e.g. "gl-matrix")
 
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -27,12 +27,18 @@ function findNodeModules(startDir) {
 }
 
 import { parseDeclarationPackage } from "./dts-parser.js";
+import { fileStamp } from "./file-stamp.js";
 import { EXCLUDED_STDLIB_PACKAGES } from "./typechecker/stdlib/excluded.js";
 import { STDLIB_PACKAGES } from "./typechecker/types.js";
 
-// Returns true for local relative paths (start with ./ or ../)
+// Returns true for local relative paths (`.`, `..`, or start with ./ or ../)
 export function isLocalPath(importPath) {
-	return importPath.startsWith("./") || importPath.startsWith("../");
+	return (
+		importPath === "." ||
+		importPath === ".." ||
+		importPath.startsWith("./") ||
+		importPath.startsWith("../")
+	);
 }
 
 export function isBuiltinPackage(importPath) {
@@ -91,7 +97,7 @@ export const declarationStats = { parsed: 0 };
 export function loadDeclarationPackage(name, root = null, stamps = null) {
 	const file = resolveDeclarationFile(`gofront/${name}`, root);
 	if (!file) return null;
-	const stamp = declarationStamp(file);
+	const stamp = fileStamp(file);
 	stamps?.set(file, stamp);
 	const cached = declarationCache.get(file);
 	if (cached?.stamp === stamp) return cached.pkg;
@@ -101,21 +107,10 @@ export function loadDeclarationPackage(name, root = null, stamps = null) {
 	return pkg;
 }
 
-// The state of a declaration file: its modification time and size, or
-// `missing`.
-function declarationStamp(file) {
-	try {
-		const st = statSync(file);
-		return `${st.mtimeMs}:${st.size}`;
-	} catch {
-		return "missing";
-	}
-}
-
 // Whether every declaration file of `stamps` (`[file, stamp]` pairs, as recorded by
 // `loadDeclarationPackage`) is still as it was read.
 export function declarationsCurrent(stamps) {
-	return stamps.every(([file, stamp]) => declarationStamp(file) === stamp);
+	return stamps.every(([file, stamp]) => fileStamp(file) === stamp);
 }
 
 // Resolve a local relative import path to an absolute directory of .go files.

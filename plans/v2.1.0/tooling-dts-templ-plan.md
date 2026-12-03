@@ -1,7 +1,7 @@
 # Tooling, `.d.ts` Namespaces, Embed & Templ Fixes — Design Plan
 
 **Version:** v2.1.0  
-**Status:** Draft  
+**Status:** Completed (2026-12-02)  
 **Base branch:** main  
 **Related:** Scheduled from `plans/follow-ups.md` on 2026-12-01 (`/bs-plan follow-ups`, all clusters scheduled by user). Origin PRs #276, #282 (go-embed), #309, #310 (incremental-builds), #322 (gom-signals), #324, #325 (typed-web-fixes), #333, #338, #355. Independent of the other v2.1.0 plans; phases are independent of each other. Reviewed 2026-12-01 (`/bs-plan review`): 18 sibling paths added, F63 moved to its own root (Phase 5, user decision), F61 fix set to ctime in the key (user decision).  
 **Release note:** Go code can now name and convert types declared inside a `.d.ts` `declare namespace`, `//go:embed` reports misplaced directives, invalid patterns and reads of a directory with Go's messages, and a struct field now hides a promoted method of the same name as in Go. `gofront dev` no longer serves a stale build after an edit that keeps a file's size and timestamp, `import ".."` resolves as a local package, and `.templ` text may contain words like `if` or `case`, `<style>`/`<script>` bodies and composite literals in `switch` cases.
@@ -97,8 +97,8 @@ Fix the remaining defects in five independent mechanisms: `.d.ts` namespace scop
 - **Namespaces.** After `parseBody`, `_parseNamespaceDecl` rewrites every unqualified `alias` reference (function params/results, property types, `type` aliases, `extends` names) that names one of the namespace's own type members to `ns.Member`, reusing the walk of `qualifyReferences` (`src/dts-parser.js:979`) with the namespace's member names. `parseDeclarationPackage` walks namespace members to set `_pkg` (and keys `gofront/pkg.N.Foo`). `addDefinitions` registers `ns.Member` keys in `this.types` for every type member (recursively for nested namespaces), so `N.NPlain` resolves through `_visibleType` in type position, the existing `this.types.has(…)` check (`src/typechecker/expressions.js:1257`) rejects it as a value, and the call path treats `N.NPlain(x)` as a conversion like `pkg.T(x)`.
 - **Embed.** The lexer records every `//go:embed` comment; one not alone on its line becomes `misplaced compiler directive` at the comment's column. `embedPatternFiles` validates syntax first, as Go's `embed` does (`path.Match` syntax, no empty pattern or element, no `.`/`..` element, no leading or trailing `/`) with `pattern X: invalid pattern syntax`, then checks escape; the no-match error becomes `pattern X: no matching files found`. `embed.FS.ReadFile` returns `read X: is a directory` when `X == "."` or some name starts with `X + "/"`. The manifest stays files-only: a second binary search for `X + "/"` finds a directory, because names like `assets-z.txt` (`-` < `/`) sort between `assets` and `assets/x.txt`.
 - **Package loading.** `isLocalPath` also accepts `"."` and `".."`. `filesSignature` adds `st.ctimeMs`: `path:mtime:ctime:size` (user decision 2026-12-01). A write or `utimes` always updates ctime, so every cache that uses `filesSignature` (`.go` units, `.d.ts` and npm declaration tokens, stdlib signatures) sees same-size same-mtime rewrites at no cost on a hit; no content hashing. `alwaysRunChildren` reads `node.expr` for `TypeSwitchStmt` and `node.tag` for `SwitchStmt`.
-- **Templ lexing.** In `_lexHtmlText`, `if`/`for`/`switch` start a block only at the start of a text line (after optional whitespace) and only when the rest of the line ends in `{` outside strings, as templ does. `case`/`default` never stop HTML text (only `_lexTemplSwitch`/`_lexCaseBody` read them), which also removes the zero-progress loop. `<style>` and `<script>` bodies are lexed raw until the matching closing tag. `_lexTemplSwitch` scans a `case` header to the first `:` with `()`/`[]`/`{}` depth 0, skipping strings and runes as now.
-- **Method set.** `_offerStructEmbed` also offers each field of the embedded struct (and `_promoteEmbeddedInto` the struct's own fields at depth 0) as a non-method candidate under the same depth rule; a name whose shallowest candidate is a field, or ties a field and a method, leaves the promoted method set. `pushStructEmbedStubs` emits no stub for a name the target's `promotedMethods` does not hold (now it emits when `bestDepth` is undefined). `callsSignalGet` then needs no field check of its own (`declaresField` line removed); interface satisfaction reports Go's `(… is a field, not a method)`.
+- **Templ lexing.** `if`/`for`/`switch` start a block only as a word of their own with a `{` later on the same line outside strings (`_atBlockKeyword`); an HTML tag or comment (`HTML_TAG_START`: `<!--`, `</x`, `<x>`, `<x/>`, `<x attr`, never `n<a/2`) before the `{` makes the keyword text anywhere. After other content on its line (`_afterContent`: text, tag, `{ expr }`, a block's `{`) the keyword is also text when the `{` follows it directly and opens an expression (body not starting with newline, `<`, `@`, `}`, `case`, `default`); existing inline tests keep `x if a { … } z` and `x switch { case …: … } z` blocks (templ's line-start-only rule would break them). One scanner, `_caseHeaderColon`, finds the `:` ending a `case`/`default` header for both `_lexTemplSwitch` and the case-body check: `()`/`[]`/`{}` depth 0, skipping strings, runes and comments, continuing past a newline only where Go would not insert a semicolon (in brackets, after `,`/operator/`{`); `default` allows only whitespace and comments before `:`; an HTML tag aborts; no `:` at the switch level is `expected ':' after case`. `_atCaseHeader` accepts a header only at the case body's own level (`caseBody` tracks open non-void elements, null inside nested `if`/`for` bodies), at a line start or after a tag/expression (templ's node boundary), and inside text only on the line where the current header ends (one-line `switch n { case 1: one case 2: two }`). `_lexHtmlText` never stops at its first character, which removes the zero-progress loop. `<style>` and `<script>` bodies are lexed raw until the matching closing tag.
+- **Method set.** After the embeds offer their methods, `_promoteEmbeddedInto` runs `shadowByFields`: each candidate is compared with `fieldDepth(struct, name)` (0 for a declared field, else `promotedFieldDepth`); a shallower field drops the name from the promoted method set, an equal-depth field marks it ambiguous. The result is recorded in `promotedMethods` even when empty (every candidate hidden), and `promotesMethod(struct, name)` in `types.js` is the one query every emitter asks (true/false; null only for a struct the checker computed no set for, e.g. an anonymous struct type). All three stub pushers in `src/lower/embedding.js` skip a name it rejects (`hasNoStub`), as do wasm `_findPromotedMethod`, the wasm→JS facade's `promotedMethods` (`boundary.js`, via `info.goStruct`) and fmt's `methodSetHas`. `callsSignalGet` needs no field check of its own (`declaresField` line removed); interface satisfaction reports Go's `(… is a field, not a method)` (`_fieldNotMethodCause`). Paths that walked embeds themselves follow the same rule: wasm `_emitMethodCall` skips the embed walk when `selectsField` (new in `types.js`) says the selector is a field, wasm `_findPromotedMethod` (interface dispatch / type assertions) returns null when a field of that name sits at the same or a shallower depth, and fmt's `methodSetHas` stops at such a field.
 
 ### 2. Invariants & Safety Bounds
 - `gofront dev` warm rebuild stays under the `test/perf/dev-rebuild.js` gate (35 ms): the signature only gains one stat field.
@@ -107,7 +107,7 @@ Fix the remaining defects in five independent mechanisms: `.d.ts` namespace scop
 
 ### 3. Edge Cases & Error Handling
 - `import "."` from `main` → import cycle error with the path, like Go's `import cycle not allowed`.
-- `<p>if x { y }</p>` on one line is text in templ too (keywords start a block only at a line start).
+- `<p>if x { y }</p>` is an `if` block, as in templ (a keyword opens a block when a `{` follows on its line); `a if x { y }` stays a block but `what if <b>{ x }</b>`, `<b>a</b> for { x }` and `for <a …>` at a line start are text. `case`/`default` inside an element or nested block in a case body are text, as are `in case of fire: run` and `the default: run` mid-line in a multi-line case body; `case 2 // c` with `:` on the next line is not a header (Go ends the statement at the newline).
 - A ctime change without a content change (`chmod`, `touch`) is a cache miss: a rebuild, never a stale build.
 - `ReadFile("")` and names with a trailing `/` stay `open X: file does not exist` (Go's `fs.ValidPath` failure text is out of scope).
 
@@ -118,55 +118,55 @@ Fix the remaining defects in five independent mechanisms: `.d.ts` namespace scop
 > Scheduled from review follow-ups (2026-12-01).
 
 ### Phase 1: `.d.ts` namespace scope (root `dts-namespace-scope`)
-- [ ] Task 1.1: Unqualified references inside a namespace resolve to its members (F66 + siblings)
+- [x] Task 1.1: Unqualified references inside a namespace resolve to its members (F66 + siblings)
   - Files: `src/dts-parser.js`
   - Test: `test/unit/types/dts-extends.test.js` (or a new `dts-namespaces.test.js`) — F66 function result, property, `type` alias and `extends` forms each `Cannot index type …`; control `const v: NPlain` still rejected
   - Done when: all four forms rejected with the namespace member's name
-- [ ] Task 1.2: Namespace member types registered in the checker and package-tagged (F65, F64 + conversion)
+- [x] Task 1.2: Namespace member types registered in the checker and package-tagged (F65, F64 + conversion)
   - Files: `src/typechecker/index.js`, `src/dts-parser.js`
   - Test: same file — F65a (struct field, `var`, param, pointer), F65b `N.NPlain (type) is not an expression`, conversion `N.NPlain(x)` compiles, F64 (`takeLocal(pkga.getA())` mismatch via `parseDeclarationPackage`)
   - Done when: F65a and conversion compile, F65b and F64 rejected
 
 ### Phase 2: `//go:embed` rules (root `embed-directive-rules`)
-- [ ] Task 2.1: Misplaced directive and pattern syntax errors (F29, F30 + siblings)
+- [x] Task 2.1: Misplaced directive and pattern syntax errors (F29, F30 + siblings)
   - Files: `src/lexer/lexer.js`, `src/compiler.js`
   - Test: `test/unit/types/embed-check.test.js` — F29 and trailing `var s2 string //go:embed a.txt` → `misplaced compiler directive`; F30 `""`, `./a.txt`, `assets/` → `pattern X: invalid pattern syntax`; `../x` still rejected
   - Done when: each rejected with Go's text
-- [ ] Task 2.2: Go's no-match text; `ReadFile` of a directory (F32, F31)
+- [x] Task 2.2: Go's no-match text; `ReadFile` of a directory (F32, F31)
   - Files: `src/compiler.js`, `stdlib/embed/embed.go`
   - Test: `test/unit/compiler/embed-glob.test.js` — F32; `test/unit/compiler/embed-js.test.js` and `embed-wasm.test.js` — F31 for `assets`, `.`, an intermediate directory (`//go:embed assets/x.txt`), the zero `embed.FS`, and control `assets-z.txt` → `ok`, on all targets
   - Done when: `pattern [z-a].txt: no matching files found`, `read assets: is a directory`, `read .: is a directory`
 
 ### Phase 3: Package loading, cache freshness and lowering fields (root `pkg-load-identity`)
-- [ ] Task 3.1: `"."` and `".."` are local imports (F60)
+- [x] Task 3.1: `"."` and `".."` are local imports (F60)
   - Files: `src/resolver.js`
   - Test: `test/unit/compiler/imports.test.js` — F60 reports the import cycle with its path; `import "."` from `main` reports the cycle; a sibling `import ".."` from `a/b` whose parent `a` is a non-main package resolves `a.X`
   - Done when: no npm warning, Go-like errors, sibling resolves
-- [ ] Task 3.2: `filesSignature` includes ctime (F61 + `.d.ts` sibling)
+- [x] Task 3.2: `filesSignature` includes ctime (F61 + `.d.ts` sibling)
   - Files: `src/link/package-cache.js`
   - Test: `test/unit/compiler/package-cache.test.js` — F61 (`.go` rewrite, `utimesSync` back) and the `.d.ts` rewrite (`string` → `number`, same size and mtime) both rebuild
   - Done when: second compile emits `"bbb"` and the `.d.ts` case reports the type error; `node test/perf/dev-rebuild.js` under its gate
-- [ ] Task 3.3: `alwaysRunChildren` reads `expr` for type switches (F94)
+- [x] Task 3.3: `alwaysRunChildren` reads `expr` for type switches (F94)
   - Files: `src/lower/bounds.js`
   - Test: `test/unit/compiler/bounds.test.js` — a program whose type-switch operand dereferences `p` and whose case body dereferences `p` again emits one nil check for `p` (fails now with two); no export needed
   - Done when: program test passes
 
 ### Phase 4: Templ text, raw bodies and case headers (root `templ-text-lexing`)
-- [ ] Task 4.1: Keywords start blocks only at a line start before `{`; `case`/`default` never end text; raw `<style>`/`<script>` bodies (F163, F164 + siblings)
+- [x] Task 4.1: Keywords start blocks only before a `{` on their line (after text: no tag before it, no bare `{ expr }`); `case`/`default` end text only as headers at the case body's own level; raw `<style>`/`<script>` bodies (F163, F164 + siblings)
   - Files: `src/lexer/templ-lexer.js`
   - Test: `test/unit/compiler/templ.test.js` — three F163 forms, `for`/`switch`/`case`/`default` in text, `if you want` on its own line, F164 and the `<script>` body render via `runInDom`; control block `if x == 1 {` still renders `<b>one</b>`
   - Done when: text, style and script preserved; `case`/`default` rows finish (no hang)
-- [ ] Task 4.2: `case` headers scanned to the `:` at bracket depth 0 (F85 + siblings)
+- [x] Task 4.2: `case` headers scanned to the `:` at bracket depth 0 (F85 + siblings)
   - Files: `src/lexer/templ-lexer.js`
   - Test: same file — F85 renders `a` for `View(1)`; `case s[1:2][0] - 1:` and `case map[string]int{"k": 1}["k"]:` render; control `case 1:`
   - Done when: all compile and render
 
 ### Phase 5: A field shadows a promoted method of the same name (root `field-shadows-promoted-method`)
-- [ ] Task 5.1: Method set excludes promoted methods shadowed by a field (F63 detection + interface sibling)
-  - Files: `src/typechecker/index.js`, `src/typechecker/types.js`
+- [x] Task 5.1: Method set excludes promoted methods shadowed by a field (F63 detection + interface sibling)
+  - Files: `src/typechecker/index.js`, `src/typechecker/types.js`, `src/typechecker/assignability.js`
   - Test: `test/unit/types/embedding.test.js` — `var g interface{ Get() int } = &mf` → `is a field, not a method`; `test/unit/compiler/templ-reactive-detect.test.js` — F63 `o.Get()` non-reactive (no `Effect$$gom` around it); existing signal-promotion detection tests unchanged
   - Done when: interface assignment rejected with Go's reason; F63 expression not reactive
-- [ ] Task 5.2: No embed stub for a shadowed method; field calls run on both backends (F63 run + depth-0 `wasm`)
-  - Files: `src/lower/embedding.js`
-  - Test: `test/unit/language/structs.test.js` — `assertOutput` on `both`/`wasm`: `mf.Get()` → `mf`, `OuterF{…}.Get()` → `of`, and the F63 `gom` program run via `runInDom` prints `hi`; controls (`MidI` read/write by value and pointer) unchanged
+- [x] Task 5.2: No embed stub for a shadowed method; field calls run on both backends (F63 run + depth-0 `wasm`)
+  - Files: `src/lower/embedding.js`, `src/backend/wasm/emit-builtins.js`, `src/backend/wasm/module-emitter.js`, `src/backend/wasm/boundary.js`, `src/lower/fmt-formatters.js`
+  - Test: `test/unit/language/structs.test.js` — `assertAllTargetsOutput`: `mf.Get()` → `mf`, `OuterF{…}.Get()` → `of`, named-scalar and interface embed siblings, fmt through a hidden `String`; wasm type assertion/switch on `&mf` → no match; controls (`MidI` read/write by value and pointer) unchanged. The F63 `gom` program runs via `runInDom` in `test/unit/compiler/templ-reactive-detect.test.js` and prints `hi`
   - Done when: all print Go's output on every target

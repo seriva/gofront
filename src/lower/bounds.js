@@ -455,8 +455,9 @@ function alwaysRunChildren(node) {
 		case "ForStmt":
 			return [node.init];
 		case "SwitchStmt":
-		case "TypeSwitchStmt":
 			return [node.init, node.tag];
+		case "TypeSwitchStmt":
+			return [node.init, node.expr];
 		case "BinaryExpr":
 			return node.op === "&&" || node.op === "||" ? [node.left] : null;
 		default:

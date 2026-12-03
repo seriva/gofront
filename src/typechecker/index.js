@@ -34,6 +34,7 @@ import {
 	defaultType,
 	displayTypeName,
 	ERROR,
+	fieldDepth,
 	INTRINSICS,
 	isAny,
 	isBool,
@@ -97,6 +98,18 @@ function promotedEntry(cand, prev) {
 			? { ...cand.source, _ptrRecv: false }
 			: cand.source;
 	return { ...cand, mType };
+}
+
+// Applies Go's depth rule between the promoted method candidates in `best`
+// and the fields of `struct`: a field of the same name at a shallower depth
+// removes the method, one at the same depth makes the name ambiguous.
+function shadowByFields(struct, best) {
+	for (const [mName, cand] of best) {
+		const field = fieldDepth(struct, mName);
+		if (!field || field.depth > cand.depth) continue;
+		if (field.depth < cand.depth) best.delete(mName);
+		else cand.ambiguous = true;
+	}
 }
 
 // Offers every method of the embedded interface `iface` at depth 1.
@@ -231,7 +244,10 @@ export class TypeChecker {
 	) {
 		this._addForeignTypes(foreign);
 		const scope = this._fileScope(file);
-		for (const [name, type] of types) this._bindImportedType(file, name, type);
+		for (const [name, type] of types) {
+			this._bindImportedType(file, name, type);
+			this._bindNamespaceTypes(file, name, type);
+		}
 		for (const [name, type] of reached ?? [])
 			this._bindImportedType(file, name, type, false);
 		for (const [name, type] of values) {
@@ -251,6 +267,20 @@ export class TypeChecker {
 			if (!v || !values.has(name)) continue;
 			scope.defineConst(name, values.get(name));
 			this._importedConsts.set(name, v);
+		}
+	}
+
+	// A `declare namespace N` names each type it declares (`interface`, `class`,
+	// `type`) `N.Name`, as a qualified identifier does in Go, and each type of a
+	// namespace `Inner` it holds `N.Inner.Name`.
+	_bindNamespaceTypes(file, name, ns) {
+		if (ns?.kind !== "namespace" || !ns._kinds) return;
+		for (const [member, kind] of ns._kinds) {
+			const key = `${name}.${member}`;
+			if (kind === "type")
+				this._bindImportedType(file, key, ns.members[member]);
+			else if (kind === "pkg")
+				this._bindNamespaceTypes(file, key, ns.members[member]);
 		}
 	}
 
@@ -1378,16 +1408,24 @@ export class TypeChecker {
 
 	// Recomputes the methods `struct` gets from its embedded fields, as Go's
 	// method set: the shallowest method of each name wins, a method declared
-	// on the struct itself shadows every promoted one, and a pointer method
-	// reached through an embedded pointer belongs to the value method set.
-	// Returns whether the promoted methods changed.
+	// on the struct itself shadows every promoted one, a field of the same
+	// name at a shallower depth hides it (at the same depth the name is
+	// ambiguous), and a pointer method reached through an embedded pointer
+	// belongs to the value method set. Returns whether the promoted methods
+	// changed.
 	_promoteEmbeddedInto(struct) {
 		if (struct?.kind !== "struct" || !struct._embeds) return false;
 		const old = promotedMethods.get(struct) ?? new Map();
 		const best = new Map();
 		for (const embed of struct._embeds)
 			this._offerEmbedMethods(struct, embed, best);
-		if (best.size === 0 && old.size === 0) return false;
+		shadowByFields(struct, best);
+		// Recorded even when empty: a struct whose every candidate a field
+		// hides still has a (computed) method set the backends consult.
+		if (best.size === 0 && old.size === 0) {
+			promotedMethods.set(struct, old);
+			return false;
+		}
 		struct.methods ??= new Map();
 		// A method declared on the struct (or set since the last pass) is
 		// not one this pass promoted.

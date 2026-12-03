@@ -281,20 +281,26 @@ export class Lexer {
 				while (this.pos < this.src.length && this.peek() !== "\n")
 					this.advance();
 				const comment = this.src.slice(start, this.pos);
-				if (
-					/^\/\/go:embed(?:\s|$)/.test(comment) &&
-					/^[ \t]*$/.test(
+				if (/^\/\/go:embed(?:\s|$)/.test(comment)) {
+					const atLineStart = /^[ \t]*$/.test(
 						this.src.slice(this.src.lastIndexOf("\n", start - 1) + 1, start),
-					)
-				)
+					);
+					// Go accepts a directive only as the first thing on its line;
+					// otherwise it is reported and never attached to a declaration.
 					this.embedDirectives.push({
 						line,
 						col,
-						...embedArguments(comment),
+						...(atLineStart
+							? embedArguments(comment)
+							: {
+									patterns: [],
+									error: "misplaced compiler directive",
+								}),
 						// Tokens before the comment: the parser attaches it to the
 						// declaration starting at that token.
-						_tok: this.tokens.length,
+						_tok: atLineStart ? this.tokens.length : -1,
 					});
+				}
 				const intrinsic = comment.match(/^\/\/gofront:intrinsic\s+(\S+)/);
 				if (intrinsic) this.intrinsics.set(line, intrinsic[1]);
 				const native = comment.match(/^\/\/gofront:native\s+(\S+)/);

@@ -864,6 +864,15 @@ export const resolveMethods = {
 		return this._foreignType(this._ownerPkg, this._ownerFile, name);
 	},
 
+	// The type `ns.field` names when `ns` is a package qualifier and the file
+	// being checked binds that type. A `.d.ts` interface or class is a value's
+	// type, not a qualifier: `x.Foo` selects its property even where `N.Foo`
+	// is bound for an `N` that shares its name.
+	_qualifiedType(ns, field) {
+		if (ns._dtsType) return undefined;
+		return this._typeNamed(`${ns.name}.${field}`);
+	},
+
 	// Runs `fn` to resolve the type nodes of `declNode`: in the scope of the
 	// file that declares it, or with every import name visible when another
 	// package declares it.
@@ -2215,7 +2224,7 @@ export const resolveMethods = {
 			);
 		// `pkg.T`, a type the import names: `_checkSelectorExpr` marks the node
 		// a type reference, so `pkg.T(x)` converts.
-		const named = this._typeNamed(`${base.name}.${field}`);
+		const named = this._qualifiedType(base, field);
 		if (named) return named;
 		return this.err(`No member '${field}' in namespace ${base.name}`, node);
 	},
