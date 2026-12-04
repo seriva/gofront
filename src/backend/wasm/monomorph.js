@@ -236,6 +236,7 @@ const KEPT_CLONE_KEYS = new Set([
 	"_spread",
 	"_isMethodExpr",
 	"_namesTypeParam",
+	"_typeParamRecv",
 ]);
 
 function cloneAst(node, open = new Set()) {
@@ -267,6 +268,15 @@ function cloneAstNode(node, open) {
 	// are substituted.
 	const named = node.returnType?._namedReturns;
 	if (named) copy._resultNames = named.map((r) => r.name);
+	// A method value `t.M` on a type-parameter receiver binds `t` as is even
+	// after re-checking substitutes `T = *S` and sets `_derefRecv`.
+	if (
+		node.kind === "SelectorExpr" &&
+		node._isMethodValue &&
+		node.expr?._type?.kind === "typeParam"
+	) {
+		copy._typeParamRecv = true;
+	}
 	return copy;
 }
 

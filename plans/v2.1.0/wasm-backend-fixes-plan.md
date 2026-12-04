@@ -188,7 +188,7 @@ Fix the `wasm`-only internal compiler errors, invalid modules and wrong results 
   - Files: `src/backend/wasm/emit-builtins.js` (`_emitEmbeddedMethodCall`), `src/backend/wasm/emit.js` (interface dispatcher)
   - Test: `test/unit/wasm/structs.test.js` — F118 both repros, S-wb6, S-wb7, S-wb8, S-wb9 (three struct forms); direct/method-value controls
   - Done when: every row prints Go's `99 7` / `99 0` on `both` and `wasm`
-- [ ] Task 3.2: Method values on type-parameter receivers bind the receiver as is (F123b, S-wb10)
+- [x] Task 3.2: Method values on type-parameter receivers bind the receiver as is (F123b, S-wb10)
   - Files: `src/backend/wasm/monomorph.js` (mark the selector), `src/backend/wasm/method-expr.js` (`methodValueLit`)
   - Test: `test/unit/wasm/generics.test.js` — F123b, S-wb10; interface-instantiated and value-`S` controls (`99`, `7`)
   - Done when: Go's output on `both` and `wasm`
