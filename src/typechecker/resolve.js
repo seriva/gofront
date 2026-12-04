@@ -10,6 +10,7 @@ import {
 	BASIC_TYPES,
 	COMPARABLE,
 	DECLARED_ANY,
+	declaredName,
 	declFiles,
 	declPackages,
 	defaultType,
@@ -555,7 +556,9 @@ export const resolveMethods = {
 		const dot = name.indexOf(".");
 		if (dot <= 0) return;
 		this.globals.lookup(name.slice(0, dot));
-		if (named.name?.includes("$$")) node._stdName = named.name;
+		const field = name.slice(dot + 1);
+		if (named.name?.includes("$$") && declaredName(named.name) === field)
+			node._stdName = named.name;
 	},
 
 	// `pkg.T` as a composite literal's type (the parser keeps a SelectorExpr):
@@ -2195,22 +2198,7 @@ export const resolveMethods = {
 			return base.members[field];
 		}
 		if (field in base.members) {
-			if (
-				(this.target === "wasm" || this.target === "both") &&
-				WASM_STDLIB_MEMBERS.has(base.name)
-			) {
-				const allowed = WASM_STDLIB_MEMBERS.get(base.name);
-				if (allowed && !allowed.has(field)) {
-					const name = `${base.name}.${field}`;
-					this.recordBlocker("unsupported stdlib member", name);
-					return this.err(
-						`'${name}' is not yet available in wasm packages`,
-						node,
-						"move this call to a JS package, or use a supported alternative",
-					);
-				}
-			}
-			return base.members[field];
+			return this._namespaceMemberType(base, field, node);
 		}
 		const inherited = base._dtsType
 			? this._dtsInheritedMember(base, field)
@@ -2225,8 +2213,33 @@ export const resolveMethods = {
 		// `pkg.T`, a type the import names: `_checkSelectorExpr` marks the node
 		// a type reference, so `pkg.T(x)` converts.
 		const named = this._qualifiedType(base, field);
-		if (named) return named;
+		if (named) {
+			this._useQualifiedTypeName(node, named);
+			return named;
+		}
 		return this.err(`No member '${field}' in namespace ${base.name}`, node);
+	},
+
+	_namespaceMemberType(base, field, node) {
+		if (
+			(this.target === "wasm" || this.target === "both") &&
+			WASM_STDLIB_MEMBERS.has(base.name)
+		) {
+			const allowed = WASM_STDLIB_MEMBERS.get(base.name);
+			if (allowed && !allowed.has(field)) {
+				const name = `${base.name}.${field}`;
+				this.recordBlocker("unsupported stdlib member", name);
+				return this.err(
+					`'${name}' is not yet available in wasm packages`,
+					node,
+					"move this call to a JS package, or use a supported alternative",
+				);
+			}
+		}
+		const member = base.members[field];
+		if (this._namesNamespaceType(base, field))
+			this._useQualifiedTypeName(node, member);
+		return member;
 	},
 
 	resolveJsonFields(structType) {

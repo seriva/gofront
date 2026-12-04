@@ -164,7 +164,7 @@ Fix the `wasm`-only internal compiler errors, invalid modules and wrong results 
   - Files: `src/backend/wasm/monomorph.js`, `src/lower/local-types.js`
   - Test: same file — F74 (generic enclosing), S-wb1 (non-generic enclosing)
   - Done when: both print `5` on `wasm`
-- [ ] Task 1.3: Instance names and alias resolution use the package's unique key (F91, F140)
+- [x] Task 1.3: Instance names and alias resolution use the package's unique key (F91, F140)
   - Files: `src/backend/wasm/monomorph.js`, `src/link/wasm.js`
   - Test: `test/unit/compiler/pkg-collisions.test.js` — F140 (both import orders, both instances used), F91; `allTargets` on js/both/wasm
   - Done when: all targets print `2 4` / `0 0`, no ICE

@@ -932,3 +932,87 @@ templ Item() { <b class={ card() }>{ helper() }</b> }
 	assertEqual(new Set(classes).size, 2);
 	assertEqual(html.includes("$"), false);
 });
+
+section("Package collisions — generics and aliases");
+
+test("same-named packages with generic functions and named types (F140)", async () => {
+	const libs = {
+		"a/lib/lib.go": `package lib
+
+type I int
+
+func Pick[T ~int](x T) T { return x * 2 }
+`,
+		"b/lib/lib.go": `package lib
+
+type I int
+
+func Pick[T ~int](x T) T { return x * 4 }
+`,
+	};
+	await allTargets(
+		{
+			...libs,
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./a/lib"
+	bl "./b/lib"
+)
+
+func main() {
+	fmt.Println(int(lib.Pick(lib.I(1))), int(bl.Pick(bl.I(1))))
+}
+`,
+		},
+		"2 4",
+	);
+	await allTargets(
+		{
+			...libs,
+			"main.go": `package main
+
+import (
+	"fmt"
+	bl "./b/lib"
+	"./a/lib"
+)
+
+func main() {
+	fmt.Println(int(lib.Pick(lib.I(1))), int(bl.Pick(bl.I(1))))
+}
+`,
+		},
+		"2 4",
+	);
+});
+
+test("imported generic type alias with local generic of same name (F91)", () =>
+	allTargets(
+		{
+			"util/util.go": `package util
+
+type Pair[T any] struct{ A, B T }
+type IntPair = Pair[int]
+
+func Sum(p IntPair) int { return p.A + p.B }
+`,
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./util"
+)
+
+type Pair[T any] struct{ X, Y T }
+
+func main() {
+	var p util.IntPair
+	var q Pair[int]
+	fmt.Println(util.Sum(p), q.X)
+}
+`,
+		},
+		"0 0",
+	));
