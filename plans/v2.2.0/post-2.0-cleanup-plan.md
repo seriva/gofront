@@ -2,7 +2,7 @@
 
 **Version:** v2.2.0  
 **Status:** Draft  
-**Related:** Predecessor: v2.0.0 plans (`checker-operand-rules`, `typed-web-platform`, `wasm-struct-types`, `value-stores`, `js-dead-code-elimination`); Siblings: [compiler-architecture-hardening-plan.md](compiler-architecture-hardening-plan.md) (owns module-level state, AST mutations / `._*` tags, WASM mega-function decomposition, JS regex heuristics, package cache hardening, and Biome lint tightening), [compiler-pipeline-and-ir-plan.md](compiler-pipeline-and-ir-plan.md) (owns WASM `ByteWriter`, canonical WASM IR operands, `HELPER_FBITS`, `BuildSession`, and read-only JS `CodeGen`)  
+**Related:** Predecessor: v2.0.0 plans (`checker-operand-rules`, `typed-web-platform`, `wasm-struct-types`, `value-stores`, `js-dead-code-elimination`); Siblings: [compiler-architecture-hardening-plan.md](compiler-architecture-hardening-plan.md) (owns module-level state, AST mutations / `._*` tags, WASM mega-function decomposition, package cache hardening, and Biome lint tightening), [correctness-fixes-plan.md](correctness-fixes-plan.md) (owns JS zero-value/BigInt regex heuristics), [compiler-pipeline-and-ir-plan.md](compiler-pipeline-and-ir-plan.md) (owns WASM `ByteWriter`, canonical WASM IR operands, `HELPER_FBITS`, `BuildSession`, and read-only JS `CodeGen`)  
 **Release note:** Internal compiler cleanup and test-suite consolidation; no user-facing language or CLI changes, except Unicode-uppercase exported symbols on the WebAssembly boundary now follow Go's export rule.
 
 ---
@@ -67,7 +67,7 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02) showed that two items from
   - `src/dts-parser.js` (layer 1, `support`) imports canonical primitive singletons (`ANY`, `VOID`, `NIL`, `INT*`, `UINT*`, `FLOAT*`, `STRING`, `BOOL`, `BYTE`, `RUNE`) from `src/typechecker/types.js` (layer 7), and `test/unit/compiler/shared-helpers.test.js` syntax-checks every exported `HELPER_*` string in `src/backend/js/runtime.js` and `WASM_IMPORTS_JS` in `src/backend/wasm/boundary.js` via `node:vm` `Script`.
   - Backend emission loop helpers stay inside their own backend modules (`src/backend/wasm/emit-maps.js`, `src/backend/wasm/emit-exprs.js`, `src/backend/js/statements.js`, `src/backend/js/index.js`) so no cross-backend imports are introduced.
 - **Avoid overlap with `compiler-architecture-hardening-plan.md`**:
-  - Do not touch `deepFreeze` (`src/link/package-cache.js`), module-level singletons (`v128Conv`, `bundled`), AST `._*` side tables, JS zero/BigInt regexes, or Biome lint rule escalation.
+  - Do not touch `deepFreeze` (`src/link/package-cache.js`), module-level singletons (`v128Conv`, `bundled`), AST `._*` side tables, or Biome lint rule escalation (owned by `compiler-architecture-hardening-plan.md`), nor JS zero/BigInt regexes (owned by `correctness-fixes-plan.md`).
   - In `src/backend/wasm/emit-maps.js`, extract only the shared bucket-lookup/probe helper used across all 4 map emitters; leave full decomposition of `emitMapSet` to `compiler-architecture-hardening-plan.md`, which runs after this plan and builds on `_emitMapBucketProbe`.
 - **Targeted `test/unit/` consolidation**:
   - Keep every test file in place and preserve every test name and `assertErrorContains` substring so `--grep` workflows and negative-test convention checks remain 100% intact.
