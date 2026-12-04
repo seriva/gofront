@@ -1360,6 +1360,121 @@ func main() {
 	);
 });
 
+test("var shadowing reads outer variable in initializer (F149, S-wb3..S-wb5)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import "fmt"
+func main() {
+	y := 10
+	{
+		var y = y + 1
+		fmt.Println(y)
+	}
+	fmt.Println(y)
+	var v any = 10
+	switch y := v.(type) {
+	case int:
+		var y = y * 2
+		fmt.Println(y)
+	}
+	{
+		var y, z = y + 2, y
+		fmt.Println(y)
+		fmt.Println(z)
+	}
+	if true {
+		var y int = y - 1
+		fmt.Println(y)
+	}
+	func() {
+		var y = y * 3
+		fmt.Println(y)
+	}()
+}
+`,
+		"11\n10\n20\n12\n10\n9\n30\n",
+	);
+});
+
+test("multi-value var and := shadowing reads outer variable", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import "fmt"
+
+var g = 20
+
+func pair(x int) (int, int) {
+	return x + 1, x + 2
+}
+
+func main() {
+	a := 10
+	{
+		var a, b = pair(a)
+		fmt.Println(a, b)
+	}
+	{
+		a, b := pair(a)
+		fmt.Println(a, b)
+	}
+	fmt.Println(a)
+	if a, b := pair(a); a > 0 {
+		fmt.Println(a, b)
+	}
+	{
+		_, a := pair(a)
+		fmt.Println(a)
+	}
+	{
+		var a, b = pair(a)
+		p := &a
+		*p += 1
+		fmt.Println(a, b)
+	}
+	{
+		c := 10
+		inc := func() { c++ }
+		inc()
+		{
+			a, c := pair(c)
+			fmt.Println(a, c)
+		}
+		fmt.Println(c)
+	}
+	{
+		b := 1
+		a, b := pair(a + b)
+		fmt.Println(a, b)
+	}
+	{
+		var g, h = pair(g)
+		fmt.Println(g, h)
+	}
+	fmt.Println(g)
+	{
+		var a, b int = pair(a)
+		fmt.Println(a, b)
+	}
+	{
+		var a, b any = pair(a)
+		fmt.Println(a, b)
+	}
+	m := map[int]int{10: 42}
+	{
+		var v, ok any = m[a]
+		fmt.Println(v, ok)
+	}
+	var x any = 7
+	{
+		var v, ok any = x.(int)
+		fmt.Println(v, ok)
+	}
+}
+`,
+		"11 12\n11 12\n10\n11 12\n12\n12 12\n12 13\n11\n12 13\n21 22\n20\n11 12\n11 12\n42 true\n7 true\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
