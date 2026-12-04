@@ -184,7 +184,7 @@ Fix the `wasm`-only internal compiler errors, invalid modules and wrong results 
   - Done when: `11 10 20 12 10 9 30` (one per line as in the probe)
 
 ### Phase 3: Receiver copies and canonical assertion keys (root `wasm-receiver-copies`)
-- [ ] Task 3.1: Promoted value-receiver calls copy the receiver (arrays and structs); `*Arr` dispatches the value method (F118, S-wb6–S-wb9)
+- [x] Task 3.1: Promoted value-receiver calls copy the receiver (arrays and structs); `*Arr` dispatches the value method (F118, S-wb6–S-wb9)
   - Files: `src/backend/wasm/emit-builtins.js` (`_emitEmbeddedMethodCall`), `src/backend/wasm/emit.js` (interface dispatcher)
   - Test: `test/unit/wasm/structs.test.js` — F118 both repros, S-wb6, S-wb7, S-wb8, S-wb9 (three struct forms); direct/method-value controls
   - Done when: every row prints Go's `99 7` / `99 0` on `both` and `wasm`
