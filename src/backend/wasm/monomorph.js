@@ -783,11 +783,35 @@ export function monomorphise(programs, checker) {
 	}
 
 	const worklist = [];
-	const seen = new Set();
+	const seenGlobal = new Set();
+	const seenScoped = new Map(); // enclosingDecl -> Set<specializedName>
+	const localTypeCache = new Map(); // enclosingDecl -> Map<name, { stmts, decl, order }>
 
-	function enqueue(item) {
-		if (!item || seen.has(item.specializedName)) return;
-		worklist.push(item);
+	function getLocalTypes(decl) {
+		if (!decl || typeof decl !== "object") return null;
+		let cached = localTypeCache.get(decl);
+		if (cached) return cached;
+		cached = collectLocalTypeDecls(decl.body);
+		localTypeCache.set(decl, cached);
+		return cached;
+	}
+
+	function enqueue(item, enclosingDecl = null) {
+		if (!item) return;
+		const localTypes = getLocalTypes(enclosingDecl);
+		if (
+			localTypes &&
+			localTypes.size > 0 &&
+			item.typeArgs?.some((t) => localTypesReferenced(t, localTypes).size > 0)
+		) {
+			const scopedItem = { ...item, scope: enclosingDecl };
+			if (seenScoped.get(enclosingDecl)?.has(scopedItem.specializedName))
+				return;
+			worklist.push(scopedItem);
+			return;
+		}
+		if (seenGlobal.has(item.specializedName)) return;
+		worklist.push({ ...item, scope: null });
 	}
 
 	// 2. Collect initial usages in non-generic code
@@ -804,7 +828,9 @@ export function monomorphise(programs, checker) {
 					genericTypes.has(d.recvType?.name));
 
 			if (!isGenericFunc && !isGenericType && !isGenericMethod) {
-				collectGenericUsages(d, genericFuncs, genericTypes, enqueue);
+				collectGenericUsages(d, genericFuncs, genericTypes, (item) =>
+					enqueue(item, d),
+				);
 			}
 		}
 	}
@@ -813,6 +839,8 @@ export function monomorphise(programs, checker) {
 	const specializedFuncs = new Map();
 	const specializedTypes = new Map();
 	const specializedMethods = new Map();
+	const scopedFuncs = new Map(); // enclosingDecl -> Map<specializedName, { decl, typeArgs }>
+	const scopedTypes = new Map(); // enclosingDecl -> Map<specializedName, { decl, typeArgs }>
 
 	// 3. Process worklist until all reachable specializations are emitted
 	let iterations = 0;
@@ -823,8 +851,19 @@ export function monomorphise(programs, checker) {
 			throw new Error("Monomorphisation exceeded maximum iteration limit");
 		}
 		const item = worklist.shift();
-		if (seen.has(item.specializedName)) continue;
-		seen.add(item.specializedName);
+		const scope = item.scope ?? null;
+		if (scope) {
+			let set = seenScoped.get(scope);
+			if (!set) {
+				set = new Set();
+				seenScoped.set(scope, set);
+			}
+			if (set.has(item.specializedName)) continue;
+			set.add(item.specializedName);
+		} else {
+			if (seenGlobal.has(item.specializedName)) continue;
+			seenGlobal.add(item.specializedName);
+		}
 
 		if (item.kind === "type") {
 			const genDecl = genericTypes.get(item.genericName);
@@ -837,40 +876,54 @@ export function monomorphise(programs, checker) {
 				typeSubstMap.set(tp.name, typeToTypeNode(concrete));
 			}
 
-			typeInstances.set(item.specializedName, item);
 			const monoTypeDecl = cloneAst(genDecl);
 			monoTypeDecl.name = item.specializedName;
 			monoTypeDecl.typeParams = null;
 			substituteTypesInAst(
 				monoTypeDecl,
 				typeSubstMap,
-				enqueue,
+				(sub) => enqueue(sub, scope),
 				genericTypes,
 				genericFuncs,
 			);
 			rebindNamedResults(monoTypeDecl);
-			specializedTypes.set(item.specializedName, monoTypeDecl);
-			homeOf.set(monoTypeDecl, homeOf.get(genDecl));
+			if (scope) {
+				let map = scopedTypes.get(scope);
+				if (!map) {
+					map = new Map();
+					scopedTypes.set(scope, map);
+				}
+				map.set(item.specializedName, {
+					decl: monoTypeDecl,
+					typeArgs: item.typeArgs,
+				});
+			} else {
+				typeInstances.set(item.specializedName, item);
+				specializedTypes.set(item.specializedName, monoTypeDecl);
+				homeOf.set(monoTypeDecl, homeOf.get(genDecl));
+			}
 
 			// Specialize all methods declared on this generic type
-			const methods = genericMethods.get(item.genericName) ?? [];
-			for (const m of methods) {
-				const monoMethod = cloneAst(m);
-				monoMethod.recvType = {
-					kind: "TypeName",
-					name: item.specializedName,
-				};
-				substituteTypesInAst(
-					monoMethod,
-					typeSubstMap,
-					enqueue,
-					genericTypes,
-					genericFuncs,
-				);
-				rebindNamedResults(monoMethod);
-				const mKey = `${item.specializedName}.${monoMethod.name}`;
-				specializedMethods.set(mKey, monoMethod);
-				homeOf.set(monoMethod, homeOf.get(m));
+			if (!scope) {
+				const methods = genericMethods.get(item.genericName) ?? [];
+				for (const m of methods) {
+					const monoMethod = cloneAst(m);
+					monoMethod.recvType = {
+						kind: "TypeName",
+						name: item.specializedName,
+					};
+					substituteTypesInAst(
+						monoMethod,
+						typeSubstMap,
+						(sub) => enqueue(sub, monoMethod),
+						genericTypes,
+						genericFuncs,
+					);
+					rebindNamedResults(monoMethod);
+					const mKey = `${item.specializedName}.${monoMethod.name}`;
+					specializedMethods.set(mKey, monoMethod);
+					homeOf.set(monoMethod, homeOf.get(m));
+				}
 			}
 		} else if (item.kind === "func") {
 			const genDecl = genericFuncs.get(item.genericName);
@@ -889,13 +942,25 @@ export function monomorphise(programs, checker) {
 			substituteTypesInAst(
 				monoFuncDecl,
 				typeSubstMap,
-				enqueue,
+				(sub) => enqueue(sub, scope ?? monoFuncDecl),
 				genericTypes,
 				genericFuncs,
 			);
 			rebindNamedResults(monoFuncDecl);
-			specializedFuncs.set(item.specializedName, monoFuncDecl);
-			homeOf.set(monoFuncDecl, homeOf.get(genDecl));
+			if (scope) {
+				let map = scopedFuncs.get(scope);
+				if (!map) {
+					map = new Map();
+					scopedFuncs.set(scope, map);
+				}
+				map.set(item.specializedName, {
+					decl: monoFuncDecl,
+					typeArgs: item.typeArgs,
+				});
+			} else {
+				specializedFuncs.set(item.specializedName, monoFuncDecl);
+				homeOf.set(monoFuncDecl, homeOf.get(genDecl));
+			}
 		}
 	}
 
@@ -926,6 +991,16 @@ export function monomorphise(programs, checker) {
 	for (const m of specializedMethods.values()) {
 		rewriteGenericReferences(m, genericFuncs, genericTypes);
 	}
+	for (const map of scopedTypes.values()) {
+		for (const entry of map.values()) {
+			rewriteGenericReferences(entry.decl, genericFuncs, genericTypes);
+		}
+	}
+	for (const map of scopedFuncs.values()) {
+		for (const entry of map.values()) {
+			rewriteGenericReferences(entry.decl, genericFuncs, genericTypes);
+		}
+	}
 
 	// 5. Update program declarations: remove generic templates, add specializations
 	for (const p of progs) {
@@ -955,6 +1030,7 @@ export function monomorphise(programs, checker) {
 			for (const d of group.values())
 				(homeOf.get(d) ?? targetProg).decls.push(d);
 	}
+	emitScopedSpecializations(scopedTypes, scopedFuncs, getLocalTypes);
 
 	// 6. Typecheck the monomorphised program to annotate all concrete types
 	const monoChecker = new TypeChecker();
@@ -1085,6 +1161,158 @@ function nameInstances(checker, instances) {
 		if (type) {
 			type._goName = qualified.get(name);
 			type._instanceKey = unqualified.get(name);
+		}
+	}
+}
+
+// Collects every function-local `TypeDecl` inside `node` with its enclosing
+// statement array and pre-order index so scoped specializations can be placed
+// right after the latest local type they depend on.
+function collectLocalTypeDecls(node, map = new Map(), state = { order: 0 }) {
+	if (!node || typeof node !== "object") return map;
+	if (Array.isArray(node)) {
+		for (const s of node) {
+			if (s?.kind === "TypeDecl") {
+				map.set(s.name, { stmts: node, decl: s, order: state.order++ });
+			}
+			collectLocalTypeDecls(s, map, state);
+		}
+		return map;
+	}
+	forEachChild(node, (c) => collectLocalTypeDecls(c, map, state));
+	return map;
+}
+
+const LOCAL_TYPE_NAME_KINDS = new Set([
+	"named",
+	"TypeName",
+	"struct",
+	"interface",
+	"GenericTypeName",
+]);
+
+function localTypesReferenced(
+	t,
+	localTypes,
+	out = new Set(),
+	seen = new Set(),
+) {
+	if (!t || typeof t !== "object" || seen.has(t)) return out;
+	seen.add(t);
+	if (Array.isArray(t)) {
+		for (const item of t) localTypesReferenced(item, localTypes, out, seen);
+		return out;
+	}
+	if (
+		typeof t.name === "string" &&
+		LOCAL_TYPE_NAME_KINDS.has(t.kind) &&
+		localTypes.has(t.name)
+	) {
+		out.add(t.name);
+	}
+	if (t instanceof Map) {
+		for (const v of t.values()) localTypesReferenced(v, localTypes, out, seen);
+		return out;
+	}
+	for (const key of [
+		"elem",
+		"base",
+		"key",
+		"value",
+		"params",
+		"returns",
+		"returnType",
+		"types",
+		"typeArgs",
+		"fields",
+		"_structFields",
+		"methods",
+		"type",
+	]) {
+		if (t[key] !== undefined) {
+			localTypesReferenced(t[key], localTypes, out, seen);
+		}
+	}
+	return out;
+}
+
+function scopedFuncVarDecl(fn) {
+	return {
+		kind: "VarDecl",
+		decls: [
+			{
+				names: [fn.name],
+				type: {
+					kind: "FuncType",
+					params: (fn.params ?? []).map((p) => ({
+						name: p.name,
+						type: cloneAst(p.type),
+						variadic: p.variadic,
+					})),
+					returnType: cloneAst(fn.returnType),
+				},
+				value: null,
+			},
+		],
+	};
+}
+
+function scopedFuncAssignStmt(fn) {
+	return {
+		kind: "AssignStmt",
+		op: "=",
+		lhs: [{ kind: "Ident", name: fn.name }],
+		rhs: [
+			{
+				kind: "FuncLit",
+				params: fn.params,
+				returnType: fn.returnType,
+				body: fn.body,
+			},
+		],
+	};
+}
+
+function latestLocalAnchor(typeArgs, localTypes) {
+	let best = null;
+	for (const t of typeArgs ?? []) {
+		for (const name of localTypesReferenced(t, localTypes)) {
+			const entry = localTypes.get(name);
+			if (entry && (!best || entry.order > best.order)) best = entry;
+		}
+	}
+	return best;
+}
+
+function emitScopedSpecializations(scopedTypes, scopedFuncs, getLocalTypes) {
+	const scopes = new Set([...scopedTypes.keys(), ...scopedFuncs.keys()]);
+	for (const scope of scopes) {
+		const localTypes = getLocalTypes(scope);
+		const byAnchor = new Map();
+		const bucketFor = (typeArgs) => {
+			const anchor = latestLocalAnchor(typeArgs, localTypes);
+			if (!anchor) return null;
+			let b = byAnchor.get(anchor);
+			if (!b) {
+				b = { types: [], vars: [], assigns: [] };
+				byAnchor.set(anchor, b);
+			}
+			return b;
+		};
+		for (const { decl, typeArgs } of scopedTypes.get(scope)?.values() ?? []) {
+			bucketFor(typeArgs)?.types.push(decl);
+		}
+		for (const { decl, typeArgs } of scopedFuncs.get(scope)?.values() ?? []) {
+			const b = bucketFor(typeArgs);
+			if (!b) continue;
+			b.vars.push(scopedFuncVarDecl(decl));
+			b.assigns.push(scopedFuncAssignStmt(decl));
+		}
+		for (const [anchor, b] of byAnchor) {
+			const idx = anchor.stmts.indexOf(anchor.decl);
+			if (idx >= 0) {
+				anchor.stmts.splice(idx + 1, 0, ...b.types, ...b.vars, ...b.assigns);
+			}
 		}
 	}
 }

@@ -2226,3 +2226,49 @@ func main() {
 		"3 4 7 6 14\n",
 	);
 });
+
+test("generic call with local type inside a generic function (F74)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func id[T any](v T) T { return v }
+
+func g[T any](v T) T {
+	type Q struct{ X T }
+	q := id(Q{v})
+	_ = id(Q{v})
+	return q.X
+}
+
+func main() {
+	fmt.Println(g(5))
+	fmt.Println(g("hi"))
+}
+`,
+		"5\nhi\n",
+	);
+});
+
+test("generic call with local type inside a non-generic function (S-wb1)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func id[T any](v T) T { return v }
+
+func g() {
+	type Q struct{ X int }
+	q := id(Q{5})
+	fmt.Println(q.X)
+}
+
+func main() {
+	g()
+}
+`,
+		"5\n",
+	);
+});
