@@ -100,12 +100,12 @@ function collectReferencedNames(node, scopes, refs = new Set(), types) {
 				walk(node.args);
 				return refs;
 			}
-			if (
-				node.func?.kind === "Ident" &&
-				(node.func.name === "make" || node.func.name === "new") &&
-				!scopes.some((sc) => sc.has(node.func.name))
-			) {
-				walk(node.args?.slice(1));
+			if (node._builtinName) {
+				walk(
+					node._builtinName === "make" || node._builtinName === "new"
+						? node.args?.slice(1)
+						: node.args,
+				);
 				return refs;
 			}
 			break;
