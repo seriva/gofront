@@ -232,6 +232,15 @@ function synthesizeNamedReturns(fn) {
 }
 
 /**
+ * Local slot name for a named return entry: blank (`_`) results cannot be
+ * referenced in source, so both capture analysis and WASM emission key them
+ * by their synthetic slot name.
+ */
+export function namedReturnSlotName(r, index) {
+	return !r?.name || r.name === "_" ? `__ret_blank$${index}` : r.name;
+}
+
+/**
  * Analyzes a function or method declaration for closures and their captured variables.
  * @param {Object} fnDecl AST FuncDecl or FuncLit node
  * @returns {CaptureAnalysis}
@@ -268,10 +277,8 @@ export function analyzeCaptures(fnDecl) {
 		const enclosingNamed = enclosingFn.returnType?._namedReturns ?? [];
 		const hasRet = hasReturnInNode(funcLit.body);
 		if (hasRet && enclosingNamed.length > 0) {
-			for (const r of enclosingNamed) {
-				if (r.name && r.name !== "_") {
-					result.mutatedCaptures.add(r.name);
-				}
+			for (let i = 0; i < enclosingNamed.length; i++) {
+				result.mutatedCaptures.add(namedReturnSlotName(enclosingNamed[i], i));
 			}
 		}
 		walkClosures(funcLit, scopeStack, enclosingFn);
@@ -287,12 +294,12 @@ export function analyzeCaptures(fnDecl) {
 			captured.add(node._iterStateName);
 		}
 		if (hasRet && enclosingNamed.length > 0) {
-			for (const r of enclosingNamed) {
-				if (r.name && r.name !== "_") {
-					captured.add(r.name);
-					if (r.type && !capturedTypes.has(r.name)) {
-						capturedTypes.set(r.name, r.type);
-					}
+			for (let i = 0; i < enclosingNamed.length; i++) {
+				const r = enclosingNamed[i];
+				const slotName = namedReturnSlotName(r, i);
+				captured.add(slotName);
+				if (r.type && !capturedTypes.has(slotName)) {
+					capturedTypes.set(slotName, r.type);
 				}
 			}
 		}

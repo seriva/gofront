@@ -2,7 +2,10 @@
 // FunctionEmitter mixin: statement emission (decls, assignment, control flow, return).
 
 import { lhsOperandBinds } from "../../lower/assign-order.js";
-import { loopVarsCapturedInLoop } from "../../lower/captures.js";
+import {
+	loopVarsCapturedInLoop,
+	namedReturnSlotName,
+} from "../../lower/captures.js";
 import { rootIdentName } from "../../lower/ownership.js";
 import {
 	getOrCreateIteratorFuncLit,
@@ -55,6 +58,17 @@ function hasReturnInBlock(n) {
 	return found;
 }
 
+function sameWasmType(a, b) {
+	if (a === b) return true;
+	if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+	return (
+		a.kind === b.kind &&
+		a.nullable === b.nullable &&
+		a.typeIndex === b.typeIndex &&
+		a.heapType === b.heapType
+	);
+}
+
 // A plain `string`: the one string type that lives in `any` as the bare
 // string. A named string type is boxed like any other scalar (see emitExpr).
 function isBareStringType(t, checker) {
@@ -71,7 +85,11 @@ export class StmtsEmitter {
 			// `var a, b = f()` / `var v, ok = m[k]` bind like `a, b := ...`.
 			if (names.length > 1 && values.length === 1) {
 				this.emitDefineStmt({
-					lhs: names.map((name) => ({ kind: "Ident", name })),
+					lhs: names.map((name) => ({
+						kind: "Ident",
+						name,
+						_declType: spec.type,
+					})),
 					rhs: values,
 				});
 				continue;
@@ -166,12 +184,13 @@ export class StmtsEmitter {
 			this._emitAssignSingle(l, r, "=");
 			return;
 		}
-		const wType = this.toWasmType(r._type);
+		const goType = l._declType ?? r._type;
+		const wType = this.toWasmType(goType);
 		// The value is computed before the new name exists: `x := x * 2`
 		// in an inner block reads the outer `x`.
 		this.emitExpr(r, wType);
-		this._emitCopyIfValue(r, r._type, wType);
-		const idx = this.allocLocal(l.name, wType, r._type);
+		this._emitCopyIfValue(r, goType, wType);
+		const idx = this.allocLocal(l.name, wType, goType);
 		const localInfo = this.locals.get(l.name);
 		if (localInfo?.isBoxed) {
 			this.pushInstruction({
@@ -209,30 +228,36 @@ export class StmtsEmitter {
 	}
 
 	_emitTupleDefine(lhsNodes, rhsNode) {
-		if (lhsNodes.some((l) => !this._isPlainTupleTarget(l) || l._redecl)) {
+		const tupleTypes = rhsNode._type.types;
+		if (
+			lhsNodes.some(
+				(l, i) =>
+					!this._isPlainTupleTarget(l) ||
+					l._redecl ||
+					(l._declType &&
+						!sameWasmType(
+							this.toWasmType(l._declType),
+							this.toWasmType(tupleTypes[i]),
+						)),
+			)
+		) {
 			this._emitTupleViaTemps(lhsNodes, rhsNode, (l, t) =>
 				this._emitDefineSingle(l, t),
 			);
 			return;
 		}
-		const tupleTypes = rhsNode._type.types;
-		const localIndices = [];
-		for (let i = 0; i < lhsNodes.length; i++) {
-			const l = lhsNodes[i];
-			const wType = this.toWasmType(tupleTypes[i]);
-			const idx =
-				l.kind === "Ident" && l.name !== "_"
-					? this.allocLocal(l.name, wType, tupleTypes[i])
-					: null;
-			localIndices.push(idx);
-		}
-
+		// Evaluate the call before allocating the new locals so shadowing
+		// declarations like `var a, b = pair(a)` or `a, b := pair(a)` read
+		// the outer variable.
 		this.emitExpr(rhsNode);
 
 		for (let i = lhsNodes.length - 1; i >= 0; i--) {
-			const idx = localIndices[i];
-			if (idx !== null) {
-				const localInfo = this.locals.get(lhsNodes[i].name);
+			const l = lhsNodes[i];
+			if (l.kind === "Ident" && l.name !== "_") {
+				const goType = l._declType ?? tupleTypes[i];
+				const wType = this.toWasmType(goType);
+				const idx = this.allocLocal(l.name, wType, goType);
+				const localInfo = this.locals.get(l.name);
 				if (localInfo?.isBoxed) {
 					this.pushInstruction({
 						op: "struct.new",
@@ -1414,7 +1439,27 @@ export class StmtsEmitter {
 			return;
 		}
 		if (isDefine) {
-			const idx = this.allocLocal(lhsNode.name, wType, goType);
+			const targetGoType = lhsNode._declType ?? goType;
+			const targetWType = this.toWasmType(targetGoType);
+			if (!sameWasmType(targetWType, wType)) {
+				const name = `__ok_tmp_${this.tempCounter++}`;
+				this.locals.set(name, {
+					index: tempIdx,
+					type: wType,
+					goType,
+					isParam: false,
+					isBoxed: false,
+				});
+				this._emitDefineSingle(lhsNode, {
+					kind: "Ident",
+					name,
+					_type: goType,
+					_parTmp: true,
+				});
+				this.locals.delete(name);
+				return;
+			}
+			const idx = this.allocLocal(lhsNode.name, wType, targetGoType);
 			const local = this.locals.get(lhsNode.name);
 			this._emitGetTempValue(tempIdx, goType);
 			if (local?.isBoxed) {
@@ -3788,8 +3833,7 @@ export class StmtsEmitter {
 			this.pushInstruction({ op: "br", depth });
 			return;
 		}
-		const rootNamed = this.funcDecl.returnType?._namedReturns ?? [];
-		for (const nr of rootNamed) {
+		for (const nr of this.namedReturnVars ?? []) {
 			const loc = this.locals.get(nr.name);
 			if (loc?.isBoxed) {
 				this.pushInstruction({ op: "local.get", index: loc.index });
@@ -3912,9 +3956,13 @@ export class StmtsEmitter {
 
 	_emitYieldReturn(stmt) {
 		const values = stmt.values ?? [];
-		const rootNamed =
+		const rawNamed =
 			(this.funcDecl._enclosingFuncDecl ?? this.rootFuncDecl)?.returnType
 				?._namedReturns ?? [];
+		const rootNamed = rawNamed.map((r, i) => ({
+			...r,
+			name: namedReturnSlotName(r, i),
+		}));
 		if (values.length === 1 && rootNamed.length > 1) {
 			this.emitExpr(values[0]);
 			for (let i = rootNamed.length - 1; i >= 0; i--) {

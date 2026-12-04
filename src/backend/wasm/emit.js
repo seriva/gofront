@@ -3,6 +3,7 @@
 // locals, control stack and shared helpers.  Statement, expression, builtin,
 // map and stdlib emission live in the emit-*.js mixins composed at the bottom.
 
+import { namedReturnSlotName } from "../../lower/captures.js";
 import { hasDefer, hasDirectRecover } from "../../lower/functions.js";
 import { namedBase } from "../shared/named-underlying.js";
 import { BuiltinsEmitter } from "./emit-builtins.js";
@@ -425,9 +426,9 @@ export class FunctionEmitter {
 		for (let i = 0; i < namedReturns.length; i++) {
 			const r = namedReturns[i];
 			const isBlank = !r.name || r.name === "_";
-			const varName = isBlank ? `__ret_blank$${i}` : r.name;
+			const varName = namedReturnSlotName(r, i);
 			const wType = this.toWasmType(r.type);
-			const localIdx = this.allocLocal(varName, wType, r.type, isBlank);
+			const localIdx = this.allocLocal(varName, wType, r.type);
 			this.emitZeroValue(r.type, wType);
 			const localInfo = this.locals.get(varName);
 			if (localInfo?.isBoxed) {
@@ -905,8 +906,11 @@ export class FunctionEmitter {
 			for (const p of fn.params ?? []) {
 				if (p.name === name) return p.type;
 			}
-			for (const r of fn.returnType?._namedReturns ?? []) {
-				if (r.name === name) return r.type;
+			const enclosingNamed = fn.returnType?._namedReturns ?? [];
+			for (let i = 0; i < enclosingNamed.length; i++) {
+				if (namedReturnSlotName(enclosingNamed[i], i) === name) {
+					return enclosingNamed[i].type;
+				}
 			}
 		}
 		for (const p of this.rootFuncDecl.params ?? []) {
@@ -915,8 +919,11 @@ export class FunctionEmitter {
 		if (this.rootFuncDecl.recvName === name) {
 			return this.rootFuncDecl.recvType;
 		}
-		for (const r of this.rootFuncDecl.returnType?._namedReturns ?? []) {
-			if (r.name === name) return r.type;
+		const rootNamed = this.rootFuncDecl.returnType?._namedReturns ?? [];
+		for (let i = 0; i < rootNamed.length; i++) {
+			if (namedReturnSlotName(rootNamed[i], i) === name) {
+				return rootNamed[i].type;
+			}
 		}
 		const found = this._findGoTypeInAST(this.rootFuncDecl.body, name);
 		if (found) return found;
