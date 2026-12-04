@@ -1360,6 +1360,42 @@ func main() {
 	);
 });
 
+test("var shadowing reads outer variable in initializer (F149, S-wb3..S-wb5)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import "fmt"
+func main() {
+	y := 10
+	{
+		var y = y + 1
+		fmt.Println(y)
+	}
+	fmt.Println(y)
+	var v any = 10
+	switch y := v.(type) {
+	case int:
+		var y = y * 2
+		fmt.Println(y)
+	}
+	{
+		var y, z = y + 2, y
+		fmt.Println(y)
+		fmt.Println(z)
+	}
+	if true {
+		var y int = y - 1
+		fmt.Println(y)
+	}
+	func() {
+		var y = y * 3
+		fmt.Println(y)
+	}()
+}
+`,
+		"11\n10\n20\n12\n10\n9\n30\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

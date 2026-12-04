@@ -77,33 +77,38 @@ export class StmtsEmitter {
 				continue;
 			}
 
+			const lhsNodes = names.map((name) => ({ kind: "Ident", name }));
+			const rhsVals =
+				values.length > 0
+					? this._parallelAssignValues(lhsNodes, values, true)
+					: [];
+
 			for (let i = 0; i < names.length; i++) {
 				const name = names[i];
-				const rawType = spec.type ?? values[i]?._type;
+				const r = rhsVals[i];
+				const rawType = spec.type ?? r?._type;
 				const wType = this.toWasmType(rawType);
-				const localIdx = this.allocLocal(name, wType, rawType);
-				const localInfo = this.locals.get(name);
-				if (values?.[i]) {
-					const r = values[i];
+				// Evaluate the initializer before allocating the new local slot so
+				// shadowing declarations like `var y = y + 1` read the outer `y`.
+				if (r) {
 					this.emitExpr(r, wType);
 					this._emitCopyIfValue(r, rawType, wType);
-					if (localInfo?.isBoxed) {
-						this.pushInstruction({
-							op: "struct.new",
-							typeIndex: localInfo.boxInfo.typeIndex,
-						});
-					}
-					this.pushInstruction({ op: "local.set", index: localIdx });
 				} else {
 					this.emitZeroValue(rawType, wType);
-					if (localInfo?.isBoxed) {
-						this.pushInstruction({
-							op: "struct.new",
-							typeIndex: localInfo.boxInfo.typeIndex,
-						});
-					}
-					this.pushInstruction({ op: "local.set", index: localIdx });
 				}
+				const localIdx = this.allocLocal(name, wType, rawType);
+				const localInfo = this.locals.get(name);
+				if (localInfo?.isBoxed) {
+					this.pushInstruction({
+						op: "struct.new",
+						typeIndex: localInfo.boxInfo.typeIndex,
+					});
+				}
+				this.pushInstruction({ op: "local.set", index: localIdx });
+			}
+
+			if (values.length > 0) {
+				this._releaseParallelTemps(rhsVals, values);
 			}
 		}
 	}
