@@ -3907,7 +3907,9 @@ export class StmtsEmitter {
 
 	_emitYieldReturn(stmt) {
 		const values = stmt.values ?? [];
-		const rootNamed = this.rootFuncDecl?.returnType?._namedReturns ?? [];
+		const rootNamed =
+			(this.funcDecl._enclosingFuncDecl ?? this.rootFuncDecl)?.returnType
+				?._namedReturns ?? [];
 		if (values.length === 1 && rootNamed.length > 1) {
 			this.emitExpr(values[0]);
 			for (let i = rootNamed.length - 1; i >= 0; i--) {

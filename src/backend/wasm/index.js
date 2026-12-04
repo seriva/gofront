@@ -408,17 +408,21 @@ export function compileWasmModule(
 	let closureCounter = 0;
 	const closures = [];
 
-	function scanClosures(node, rootFn) {
+	function scanClosures(node, rootFn, enclosingFn = rootFn) {
 		if (!node || typeof node !== "object") return;
 		if (Array.isArray(node)) {
-			for (const item of node) scanClosures(item, rootFn);
+			for (const item of node) scanClosures(item, rootFn, enclosingFn);
 			return;
 		}
 		if (isIteratorRangeFor(node)) {
 			const yieldFuncLit = getOrCreateIteratorFuncLit(node);
-			scanClosures(yieldFuncLit, rootFn);
+			scanClosures(yieldFuncLit, rootFn, enclosingFn);
 			// A func literal ranged over directly is a closure of its own.
-			scanClosures(node.cond?.expr ?? node.init?.rhs?.[0]?.expr, rootFn);
+			scanClosures(
+				node.cond?.expr ?? node.init?.rhs?.[0]?.expr,
+				rootFn,
+				enclosingFn,
+			);
 			return;
 		}
 		if (node.kind === "FuncLit") {
@@ -442,18 +446,23 @@ export function compileWasmModule(
 				_forStmt: node._forStmt ?? null,
 				_funcLit: node,
 				_rootFuncDecl: rootFn,
+				_enclosingFuncDecl: enclosingFn,
 				_srcFile: rootFn?._srcFile ?? null,
 				_line: typeof node._line === "number" ? node._line : rootFn?._line,
 			};
 			node._liftedFn = liftedFn;
 			closures.push(liftedFn);
 
-			scanClosures(node.body, rootFn);
+			scanClosures(
+				node.body,
+				rootFn,
+				node._isYieldClosure ? enclosingFn : liftedFn,
+			);
 			return;
 		}
 		for (const key of Object.keys(node)) {
 			if (key.startsWith("_")) continue;
-			scanClosures(node[key], rootFn);
+			scanClosures(node[key], rootFn, enclosingFn);
 		}
 	}
 

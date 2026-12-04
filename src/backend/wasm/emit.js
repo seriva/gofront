@@ -897,6 +897,18 @@ export class FunctionEmitter {
 	}
 
 	_findCapturedVarGoType(name) {
+		for (
+			let fn = this.funcDecl._enclosingFuncDecl;
+			fn;
+			fn = fn._enclosingFuncDecl
+		) {
+			for (const p of fn.params ?? []) {
+				if (p.name === name) return p.type;
+			}
+			for (const r of fn.returnType?._namedReturns ?? []) {
+				if (r.name === name) return r.type;
+			}
+		}
 		for (const p of this.rootFuncDecl.params ?? []) {
 			if (p.name === name) return p.type;
 		}

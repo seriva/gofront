@@ -210,6 +210,27 @@ function hasIteratorWithReturn(body) {
 	return found;
 }
 
+function synthesizeNamedReturns(fn) {
+	if (
+		fn.returnType &&
+		!fn.returnType._namedReturns &&
+		hasIteratorWithReturn(fn.body)
+	) {
+		const ret = fn.returnType;
+		if (ret.name !== "void") {
+			const types =
+				ret.kind === "TupleType" || ret.kind === "tuple" ? ret.types : [ret];
+			if (types && types.length > 0) {
+				fn.returnType._namedReturns = types.map((t, i) => ({
+					name: `__retVal$${i}`,
+					type: { ...t, _namedReturns: undefined },
+					_synthesized: true,
+				}));
+			}
+		}
+	}
+}
+
 /**
  * Analyzes a function or method declaration for closures and their captured variables.
  * @param {Object} fnDecl AST FuncDecl or FuncLit node
@@ -220,24 +241,7 @@ export function analyzeCaptures(fnDecl) {
 	if (!fnDecl?.body) return result;
 
 	// Synthesize named returns if not already present, so iterator returns can share boxed slots
-	if (
-		fnDecl.returnType &&
-		!fnDecl.returnType._namedReturns &&
-		hasIteratorWithReturn(fnDecl.body)
-	) {
-		const ret = fnDecl.returnType;
-		if (ret.name !== "void") {
-			const types =
-				ret.kind === "TupleType" || ret.kind === "tuple" ? ret.types : [ret];
-			if (types && types.length > 0) {
-				fnDecl.returnType._namedReturns = types.map((t, i) => ({
-					name: `__retVal$${i}`,
-					type: { ...t, _namedReturns: undefined },
-					_synthesized: true,
-				}));
-			}
-		}
-	}
+	synthesizeNamedReturns(fnDecl);
 
 	// Collect parameters, receiver and named returns of the root function.
 	// Block-local declarations are added lexically as walkClosures traverses.
@@ -255,40 +259,51 @@ export function analyzeCaptures(fnDecl) {
 	// Fast pre-collected set of all mutated variables in the entire function
 	const mutatedVars = collectMutatedVars(fnDecl.body);
 
-	const handleIteratorRange = (node, scopeStack) => {
+	const handleIteratorRange = (node, scopeStack, enclosingFn) => {
 		const funcLit = getOrCreateIteratorFuncLit(node);
 		if (node._iterStateName) {
-			rootScope.add(node._iterStateName);
+			scopeStack[scopeStack.length - 1].add(node._iterStateName);
 			result.mutatedCaptures.add(node._iterStateName);
 		}
-		const rootNamed = fnDecl.returnType?._namedReturns ?? [];
+		const enclosingNamed = enclosingFn.returnType?._namedReturns ?? [];
 		const hasRet = hasReturnInNode(funcLit.body);
-		if (hasRet && rootNamed.length > 0) {
-			for (const r of rootNamed) {
+		if (hasRet && enclosingNamed.length > 0) {
+			for (const r of enclosingNamed) {
 				if (r.name && r.name !== "_") {
-					rootScope.add(r.name);
 					result.mutatedCaptures.add(r.name);
 				}
 			}
 		}
-		walkClosures(funcLit, scopeStack);
+		walkClosures(funcLit, scopeStack, enclosingFn);
 		// A func literal ranged over directly is a closure of its own.
-		walkClosures(node.cond?.expr ?? node.init?.rhs?.[0]?.expr, scopeStack);
+		walkClosures(
+			node.cond?.expr ?? node.init?.rhs?.[0]?.expr,
+			scopeStack,
+			enclosingFn,
+		);
 		const captured = result.capturesByClosure.get(funcLit) ?? new Set();
+		const capturedTypes = result.captureTypes.get(funcLit) ?? new Map();
 		if (node._iterStateName) {
 			captured.add(node._iterStateName);
 		}
-		if (hasRet && rootNamed.length > 0) {
-			for (const r of rootNamed) {
+		if (hasRet && enclosingNamed.length > 0) {
+			for (const r of enclosingNamed) {
 				if (r.name && r.name !== "_") {
 					captured.add(r.name);
+					if (r.type && !capturedTypes.has(r.name)) {
+						capturedTypes.set(r.name, r.type);
+					}
 				}
 			}
 		}
 		result.capturesByClosure.set(funcLit, captured);
+		result.captureTypes.set(funcLit, capturedTypes);
 	};
 
-	const handleFuncLit = (node, scopeStack) => {
+	const handleFuncLit = (node, scopeStack, enclosingFn) => {
+		if (!node._isYieldClosure) {
+			synthesizeNamedReturns(node);
+		}
 		const paramScope = new Set();
 		for (const p of node.params ?? []) {
 			if (p.name && p.name !== "_") paramScope.add(p.name);
@@ -326,14 +341,15 @@ export function analyzeCaptures(fnDecl) {
 			}
 		}
 
-		walkClosures(node.body, [...scopeStack, paramScope]);
+		const nextEnclosing = node._isYieldClosure ? enclosingFn : node;
+		walkClosures(node.body, [...scopeStack, paramScope], nextEnclosing);
 	};
 
 	// Traverse closures with lexical scope stack to properly handle arbitrary nesting
-	const walkClosures = (node, scopeStack) => {
+	const walkClosures = (node, scopeStack, enclosingFn) => {
 		if (!node || typeof node !== "object") return;
 		if (Array.isArray(node)) {
-			for (const item of node) walkClosures(item, scopeStack);
+			for (const item of node) walkClosures(item, scopeStack, enclosingFn);
 			return;
 		}
 
@@ -350,13 +366,13 @@ export function analyzeCaptures(fnDecl) {
 		};
 
 		if (isIteratorRangeFor(node)) {
-			handleIteratorRange(node, scopeStack);
+			handleIteratorRange(node, scopeStack, enclosingFn);
 			return;
 		}
 
 		switch (node.kind) {
 			case "FuncLit":
-				handleFuncLit(node, scopeStack);
+				handleFuncLit(node, scopeStack, enclosingFn);
 				return;
 			case "Block":
 			case "CaseClause":
@@ -364,41 +380,43 @@ export function analyzeCaptures(fnDecl) {
 			case "ForStmt":
 			case "SwitchStmt":
 				scoped(() =>
-					forEachChild(node, (child) => walkClosures(child, scopeStack)),
+					forEachChild(node, (child) =>
+						walkClosures(child, scopeStack, enclosingFn),
+					),
 				);
 				return;
 			case "TypeSwitchStmt":
 				scoped(() => {
-					walkClosures(node.init, scopeStack);
-					walkClosures(node.expr, scopeStack);
+					walkClosures(node.init, scopeStack, enclosingFn);
+					walkClosures(node.expr, scopeStack, enclosingFn);
 					for (const c of node.cases ?? []) {
 						scoped(() => {
 							declareInCurrent(node.assign);
-							walkClosures(c.stmts, scopeStack);
+							walkClosures(c.stmts, scopeStack, enclosingFn);
 						});
 					}
 				});
 				return;
 			case "DefineStmt":
-				walkClosures(node.rhs, scopeStack);
+				walkClosures(node.rhs, scopeStack, enclosingFn);
 				for (const l of node.lhs ?? []) {
 					if (l.kind === "Ident") declareInCurrent(l.name);
-					else walkClosures(l, scopeStack);
+					else walkClosures(l, scopeStack, enclosingFn);
 				}
 				return;
 			case "VarDecl":
 			case "ConstDecl":
 				for (const spec of node.decls ?? []) {
-					walkClosures(spec.value ?? spec.init, scopeStack);
+					walkClosures(spec.value ?? spec.init, scopeStack, enclosingFn);
 					for (const name of spec.names ?? []) declareInCurrent(name);
 				}
 				return;
 		}
 
-		forEachChild(node, (child) => walkClosures(child, scopeStack));
+		forEachChild(node, (child) => walkClosures(child, scopeStack, enclosingFn));
 	};
 
-	walkClosures(fnDecl.body, [rootScope]);
+	walkClosures(fnDecl.body, [rootScope], fnDecl);
 	return result;
 }
 

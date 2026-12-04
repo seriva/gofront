@@ -174,7 +174,7 @@ Fix the `wasm`-only internal compiler errors, invalid modules and wrong results 
   - Files: `src/lower/captures.js`
   - Test: `test/unit/wasm/closures.test.js` — F80; the `var Q` and later-local-`Q` controls
   - Done when: `2` on `both` and `wasm`
-- [ ] Task 2.2: Range-over-func `return` binds the innermost enclosing function's result slots (F95)
+- [x] Task 2.2: Range-over-func `return` binds the innermost enclosing function's result slots (F95)
   - Files: `src/lower/captures.js`, `src/lower/range.js`
   - Test: `test/unit/wasm/range_func.test.js` — F95, the three controls (`1 1 6 9`), and a func literal with its own named result inside a root with a different named result
   - Done when: Go's output on `both` and `wasm`

@@ -4,6 +4,7 @@
 import { fileURLToPath } from "node:url";
 import {
 	assertEqual,
+	assertProgramOutput,
 	assertThrows,
 	compileHybrid,
 	compileHybridProject,
@@ -621,6 +622,94 @@ func Main() int { return f() }
 	const { wasmRes, jsRes } = compileHybrid(src).run("Main");
 	assertEqual(wasmRes, 3n);
 	assertEqual(jsRes, 3);
+});
+
+test("range-over-func return inside a func literal in a named-result root (F95)", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+func nums(y func(int) bool) {
+	if !y(0) {
+		return
+	}
+	if !y(1) {
+		return
+	}
+	y(2)
+}
+
+func find() (idx int) {
+	f := func() bool {
+		for w := range nums {
+			if w == 1 {
+				return true
+			}
+		}
+		return false
+	}
+	if f() {
+		idx = 1
+	}
+	return
+}
+
+func rootRet() (idx int) {
+	for w := range nums {
+		if w == 1 {
+			return w
+		}
+	}
+	return 0
+}
+
+func closureReadsIdx() (idx int) {
+	idx = 5
+	f := func() int {
+		for w := range nums {
+			if w == 1 {
+				return w + idx
+			}
+		}
+		return 0
+	}
+	return f()
+}
+
+func closureAssignsIdx() (idx int) {
+	f := func() bool {
+		for w := range nums {
+			if w == 1 {
+				idx = 9
+				return true
+			}
+		}
+		return false
+	}
+	_ = f()
+	return
+}
+
+func nestedNamedResult() (idx int) {
+	idx = 10
+	f := func() (res int) {
+		for w := range nums {
+			if w == 2 {
+				return w + 40
+			}
+		}
+		return 0
+	}
+	return idx + f()
+}
+
+func main() {
+	fmt.Println(find(), rootRet(), closureReadsIdx(), closureAssignsIdx(), nestedNamedResult())
+}
+`,
+		"1 1 6 9 52\n",
+	);
 });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
