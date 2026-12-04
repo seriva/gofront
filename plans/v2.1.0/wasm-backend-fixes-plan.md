@@ -170,7 +170,7 @@ Fix the `wasm`-only internal compiler errors, invalid modules and wrong results 
   - Done when: all targets print `2 4` / `0 0`, no ICE
 
 ### Phase 2: Scoped closure capture and local binding (root `wasm-capture-by-name`)
-- [ ] Task 2.1: Free-variable analysis with a scope chain; type names are not captures (F80)
+- [x] Task 2.1: Free-variable analysis with a scope chain; type names are not captures (F80)
   - Files: `src/lower/captures.js`
   - Test: `test/unit/wasm/closures.test.js` — F80; the `var Q` and later-local-`Q` controls
   - Done when: `2` on `both` and `wasm`

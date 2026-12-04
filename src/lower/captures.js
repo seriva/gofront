@@ -79,7 +79,7 @@ function collectReferencedNames(node, scopes, refs = new Set(), types) {
 			walk(node.value);
 			return refs;
 		// Map keys are expressions that may read captured variables; struct
-		// field names are not references.
+		// field names and the composite literal's typeExpr are not references.
 		case "CompositeLit": {
 			const t = node._type?.underlying ?? node._type;
 			if (t && t.kind !== "struct") {
@@ -87,13 +87,33 @@ function collectReferencedNames(node, scopes, refs = new Set(), types) {
 					if (el?.kind === "KeyValueExpr") walk(el.key);
 				}
 			}
-			break;
+			walk(node.elems);
+			return refs;
 		}
+		case "TypeDecl":
+			return refs;
+		case "TypeAssertExpr":
+			walk(node.expr);
+			return refs;
+		case "CallExpr":
+			if (node._isTypeConversion) {
+				walk(node.args);
+				return refs;
+			}
+			if (
+				node.func?.kind === "Ident" &&
+				(node.func.name === "make" || node.func.name === "new") &&
+				!scopes.some((sc) => sc.has(node.func.name))
+			) {
+				walk(node.args?.slice(1));
+				return refs;
+			}
+			break;
 		case "FuncLit":
 			scoped(() => {
 				for (const p of node.params ?? []) declare(p.name);
 				for (const r of node.returnType?._namedReturns ?? []) declare(r.name);
-				forEachChild(node, walk);
+				walk(node.body);
 			});
 			return refs;
 		case "DefineStmt":
@@ -219,7 +239,8 @@ export function analyzeCaptures(fnDecl) {
 		}
 	}
 
-	// Collect parameters, receiver and named returns of the root function
+	// Collect parameters, receiver and named returns of the root function.
+	// Block-local declarations are added lexically as walkClosures traverses.
 	const rootScope = new Set();
 	if (fnDecl.recvName && fnDecl.recvName !== "_") {
 		rootScope.add(fnDecl.recvName);
@@ -230,7 +251,6 @@ export function analyzeCaptures(fnDecl) {
 	for (const r of fnDecl.returnType?._namedReturns ?? []) {
 		if (r.name && r.name !== "_") rootScope.add(r.name);
 	}
-	collectDeclaredNames(fnDecl.body, rootScope);
 
 	// Fast pre-collected set of all mutated variables in the entire function
 	const mutatedVars = collectMutatedVars(fnDecl.body);
@@ -269,15 +289,13 @@ export function analyzeCaptures(fnDecl) {
 	};
 
 	const handleFuncLit = (node, scopeStack) => {
-		const closureLocals = new Set();
+		const paramScope = new Set();
 		for (const p of node.params ?? []) {
-			if (p.name && p.name !== "_") closureLocals.add(p.name);
+			if (p.name && p.name !== "_") paramScope.add(p.name);
 		}
 		for (const r of node.returnType?._namedReturns ?? []) {
-			if (r.name && r.name !== "_") closureLocals.add(r.name);
+			if (r.name && r.name !== "_") paramScope.add(r.name);
 		}
-		const paramScope = new Set(closureLocals);
-		collectDeclaredNames(node.body, closureLocals);
 
 		const allOuterScope = new Set();
 		for (const scope of scopeStack) {
@@ -308,7 +326,7 @@ export function analyzeCaptures(fnDecl) {
 			}
 		}
 
-		walkClosures(node.body, [...scopeStack, closureLocals]);
+		walkClosures(node.body, [...scopeStack, paramScope]);
 	};
 
 	// Traverse closures with lexical scope stack to properly handle arbitrary nesting
@@ -319,14 +337,62 @@ export function analyzeCaptures(fnDecl) {
 			return;
 		}
 
+		const declareInCurrent = (name) => {
+			if (name && name !== "_") scopeStack[scopeStack.length - 1].add(name);
+		};
+		const scoped = (fn) => {
+			scopeStack.push(new Set());
+			try {
+				fn();
+			} finally {
+				scopeStack.pop();
+			}
+		};
+
 		if (isIteratorRangeFor(node)) {
 			handleIteratorRange(node, scopeStack);
 			return;
 		}
 
-		if (node.kind === "FuncLit") {
-			handleFuncLit(node, scopeStack);
-			return;
+		switch (node.kind) {
+			case "FuncLit":
+				handleFuncLit(node, scopeStack);
+				return;
+			case "Block":
+			case "CaseClause":
+			case "IfStmt":
+			case "ForStmt":
+			case "SwitchStmt":
+				scoped(() =>
+					forEachChild(node, (child) => walkClosures(child, scopeStack)),
+				);
+				return;
+			case "TypeSwitchStmt":
+				scoped(() => {
+					walkClosures(node.init, scopeStack);
+					walkClosures(node.expr, scopeStack);
+					for (const c of node.cases ?? []) {
+						scoped(() => {
+							declareInCurrent(node.assign);
+							walkClosures(c.stmts, scopeStack);
+						});
+					}
+				});
+				return;
+			case "DefineStmt":
+				walkClosures(node.rhs, scopeStack);
+				for (const l of node.lhs ?? []) {
+					if (l.kind === "Ident") declareInCurrent(l.name);
+					else walkClosures(l, scopeStack);
+				}
+				return;
+			case "VarDecl":
+			case "ConstDecl":
+				for (const spec of node.decls ?? []) {
+					walkClosures(spec.value ?? spec.init, scopeStack);
+					for (const name of spec.names ?? []) declareInCurrent(name);
+				}
+				return;
 		}
 
 		forEachChild(node, (child) => walkClosures(child, scopeStack));

@@ -1145,3 +1145,50 @@ func main() {
 		"6\n5\n",
 	);
 });
+
+section("WASM Closures — Type Names and Scope Chain (F80)");
+
+test("type name in composite literal inside closure not captured when shadowed by local Q (F80)", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type Q struct{ X int }
+
+func main() {
+	Q := func() int { return Q{2}.X }()
+	fmt.Println(Q)
+}
+`,
+		"2\n",
+	);
+});
+
+test("type name in closure controls: var Q, later local Q, and local type", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type Q struct{ X int }
+
+var pkgQ = func() int { return Q{5}.X }()
+
+func main() {
+	f := func() int {
+		var v Q
+		s := []Q{{1}}
+		return v.X + s[0].X
+	}
+	Q := 5
+	g := func() int {
+		type L struct{ Y int }
+		return L{3}.Y
+	}
+	fmt.Println(pkgQ, f(), Q, g())
+}
+`,
+		"5 1 5 3\n",
+	);
+});
