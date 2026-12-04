@@ -156,15 +156,15 @@ Fix the `wasm`-only internal compiler errors, invalid modules and wrong results 
 > Scheduled from review follow-ups (2026-12-01).
 
 ### Phase 1: Scoped monomorphisation and instance naming (root `wasm-monomorph-scope`)
-- [ ] Task 1.1: `substituteTypesInAst` substitutes by binding (`_namesTypeParam`), not spelling, in every by-name branch (F122, S-wb2)
+- [x] Task 1.1: `substituteTypesInAst` substitutes by binding (`_namesTypeParam`), not spelling, in every by-name branch (F122, S-wb2)
   - Files: `src/backend/wasm/monomorph.js`
   - Test: `test/unit/wasm/generics.test.js` — F122 (`16`), S-wb2 (`6`); local-type and value-shadow controls from Verified Gaps
   - Done when: both print Go's output on `both` and `wasm`, controls unchanged
-- [ ] Task 1.2: Specializations over function-local types stay in the enclosing function scope (F74, S-wb1)
+- [x] Task 1.2: Specializations over function-local types stay in the enclosing function scope (F74, S-wb1)
   - Files: `src/backend/wasm/monomorph.js`, `src/lower/local-types.js`
   - Test: same file — F74 (generic enclosing), S-wb1 (non-generic enclosing)
   - Done when: both print `5` on `wasm`
-- [ ] Task 1.3: Instance names and alias resolution use the package's unique key (F91, F140)
+- [x] Task 1.3: Instance names and alias resolution use the package's unique key (F91, F140)
   - Files: `src/backend/wasm/monomorph.js`, `src/link/wasm.js`
   - Test: `test/unit/compiler/pkg-collisions.test.js` — F140 (both import orders, both instances used), F91; `allTargets` on js/both/wasm
   - Done when: all targets print `2 4` / `0 0`, no ICE

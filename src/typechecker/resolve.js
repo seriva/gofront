@@ -547,15 +547,23 @@ export const resolveMethods = {
 		);
 	},
 
-	// `pkg.T` in a type position counts as using the import; a Go-source
-	// stdlib type is emitted under its mangled name.
+	// `pkg.T` in a type position counts as using the import; a renamed or
+	// Go-source stdlib type is emitted under its mangled declaration name, while
+	// `_resolvedName` records the underlying class name for JS codegen when `T`
+	// is an alias.
 	_useQualifiedTypeName(node, named) {
 		const name =
 			node.name ?? (node.expr ? `${node.expr.name}.${node.field}` : "");
 		const dot = name.indexOf(".");
 		if (dot <= 0) return;
-		this.globals.lookup(name.slice(0, dot));
-		if (named.name?.includes("$$")) node._stdName = named.name;
+		const ns = this.globals.lookup(name.slice(0, dot));
+		const field = name.slice(dot + 1);
+		const mangled = ns?._mangle?.get(field);
+		if (mangled) node._stdName = mangled;
+		else if (named?.name === field && named.name.includes("$$"))
+			node._stdName = named.name;
+		if (named?.kind === "named" && named.name && (ns?._gofront || ns?._mangle))
+			node._resolvedName = named.name;
 	},
 
 	// `pkg.T` as a composite literal's type (the parser keeps a SelectorExpr):
@@ -2174,20 +2182,9 @@ export const resolveMethods = {
 	_fieldTypeNamespace(base, field, node) {
 		const bad = this._namespaceMemberError(base, field, node);
 		if (bad) return bad;
-		// Go-source stdlib member: backends emit the mangled top-level name.
 		const mangled = base._mangle?.get(field);
-		if (mangled) {
-			node._stdName = mangled;
-			// Lazy stdlib bodies: referencing a member checks what it reaches.
-			const failure = base._reach?.(mangled);
-			if (failure)
-				this.err(
-					`internal stdlib error in ${base._path}; please report`,
-					node,
-					failure,
-				);
-			return base.members[field];
-		}
+		if (mangled)
+			return this._mangledNamespaceMember(base, field, mangled, node);
 		// A declaration package's value (`dom.document`) is a JS global: the
 		// backends emit its bare name.
 		if (base._dtsPackage && field in base.members) {
@@ -2195,22 +2192,7 @@ export const resolveMethods = {
 			return base.members[field];
 		}
 		if (field in base.members) {
-			if (
-				(this.target === "wasm" || this.target === "both") &&
-				WASM_STDLIB_MEMBERS.has(base.name)
-			) {
-				const allowed = WASM_STDLIB_MEMBERS.get(base.name);
-				if (allowed && !allowed.has(field)) {
-					const name = `${base.name}.${field}`;
-					this.recordBlocker("unsupported stdlib member", name);
-					return this.err(
-						`'${name}' is not yet available in wasm packages`,
-						node,
-						"move this call to a JS package, or use a supported alternative",
-					);
-				}
-			}
-			return base.members[field];
+			return this._namespaceMemberType(base, field, node);
 		}
 		const inherited = base._dtsType
 			? this._dtsInheritedMember(base, field)
@@ -2225,8 +2207,53 @@ export const resolveMethods = {
 		// `pkg.T`, a type the import names: `_checkSelectorExpr` marks the node
 		// a type reference, so `pkg.T(x)` converts.
 		const named = this._qualifiedType(base, field);
-		if (named) return named;
+		if (named) {
+			this._useQualifiedTypeName(node, named);
+			return named;
+		}
 		return this.err(`No member '${field}' in namespace ${base.name}`, node);
+	},
+
+	_mangledNamespaceMember(base, field, mangled, node) {
+		node._stdName = mangled;
+		// Lazy stdlib bodies: referencing a member checks what it reaches.
+		const failure = base._reach?.(mangled);
+		if (failure)
+			this.err(
+				`internal stdlib error in ${base._path}; please report`,
+				node,
+				failure,
+			);
+		const member = base.members[field] ?? this._qualifiedType(base, field);
+		if (
+			this._namesNamespaceType(base, field) &&
+			member?.kind === "named" &&
+			member.name
+		)
+			node._resolvedName = member.name;
+		return member;
+	},
+
+	_namespaceMemberType(base, field, node) {
+		if (
+			(this.target === "wasm" || this.target === "both") &&
+			WASM_STDLIB_MEMBERS.has(base.name)
+		) {
+			const allowed = WASM_STDLIB_MEMBERS.get(base.name);
+			if (allowed && !allowed.has(field)) {
+				const name = `${base.name}.${field}`;
+				this.recordBlocker("unsupported stdlib member", name);
+				return this.err(
+					`'${name}' is not yet available in wasm packages`,
+					node,
+					"move this call to a JS package, or use a supported alternative",
+				);
+			}
+		}
+		const member = base.members[field];
+		if (this._namesNamespaceType(base, field))
+			this._useQualifiedTypeName(node, member);
+		return member;
 	},
 
 	resolveJsonFields(structType) {
