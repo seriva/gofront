@@ -1,7 +1,7 @@
 # WebAssembly Backend Fixes — Design Plan
 
 **Version:** v2.1.0  
-**Status:** Draft  
+**Status:** In Progress  
 **Base branch:** main  
 **Related:** Scheduled from `plans/follow-ups.md` on 2026-12-01 (`/bs-plan follow-ups`, all clusters scheduled by user). Origin PRs #258, #294, #329, #335, #338, #340, #341, #342, #343, #344, #348, pre-release-fixes Phase 4. The `wasm` halves of F68, F107, F145, F148 are fixed together with JS in [js-codegen-semantics-plan.md](js-codegen-semantics-plan.md); F113 (function-local generic func types) is in [checker-generics-and-scopes-plan.md](checker-generics-and-scopes-plan.md) Phase 5, which adds local generic types and needs Task 1.2 here. JS halves of F115/S-wb11/S-wb12 belong to [js-dynamic-types-plan.md](js-dynamic-types-plan.md) Phase 1 (`dynTypeKey`); the JS `make` limit text (F53 on js) belongs to [checker-constants-and-statements-plan.md](checker-constants-and-statements-plan.md) Phase 3 (`lit-len`).  
 **Release note:** More valid Go builds and runs correctly in WebAssembly packages: generic code that uses local types or same-named packages, closures in functions with named results or range-over-func loops, shadowed variables, recursive types, pointers to func variables, and methods with value receivers called through embedded fields, which no longer modify the original. Panic messages for floating-point values, `make` and `string(int64)` conversions now match Go.
