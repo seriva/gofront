@@ -358,8 +358,15 @@ export function toWasmType(goType, checker = null, mod = null) {
 
 export function getInterfaceMethodList(iface) {
 	if (!iface) return [];
-	const nonVoid = (rs) =>
-		rs.filter((r) => !(r?.kind === "basic" && r.name === "void"));
+	const flattenReturns = (rs) =>
+		rs
+			.flatMap((r) => {
+				const t = r?.type ?? r;
+				return t?.kind === "tuple" || t?.kind === "TupleType"
+					? (t.types ?? [])
+					: [t];
+			})
+			.filter((r) => !(r?.kind === "basic" && r.name === "void"));
 	if (iface.methods instanceof Map) {
 		return Array.from(iface.methods.entries()).map(([name, sig]) => ({
 			name,
@@ -367,7 +374,8 @@ export function getInterfaceMethodList(iface) {
 				(sig.params ?? []).map((p) => p.type ?? p),
 				sig.variadic,
 			),
-			returns: nonVoid((sig.returns ?? []).map((r) => r.type ?? r)),
+			returns: flattenReturns(sig.returns ?? []),
+			variadic: Boolean(sig.variadic),
 		}));
 	}
 	if (Array.isArray(iface.methods)) {
@@ -376,13 +384,10 @@ export function getInterfaceMethodList(iface) {
 			params: (m.params ?? []).map((p) =>
 				p.variadic ? { kind: "SliceType", elem: p.type } : (p.type ?? p),
 			),
-			returns: nonVoid(
-				m.returnType
-					? m.returnType.kind === "TupleType" || m.returnType.kind === "tuple"
-						? m.returnType.types
-						: [m.returnType]
-					: [],
+			returns: flattenReturns(
+				m.returnType ? [m.returnType] : (m.returns ?? []),
 			),
+			variadic: Boolean(m.params?.at(-1)?.variadic || m.variadic),
 		}));
 	}
 	return [];
@@ -494,7 +499,7 @@ function interfaceKey(t) {
 	const methods = getInterfaceMethodList(t)
 		.map(
 			(m) =>
-				`${keyName(m.name)}_c${keyList(m.params.map(goTypeKey))}${keyList(m.returns.map(goTypeKey))}`,
+				`${keyName(m.name)}_c${m.variadic ? "v" : ""}${keyList(m.params.map(goTypeKey))}${keyList(m.returns.map(goTypeKey))}`,
 		)
 		.sort();
 	// A parsed interface lists embedded interfaces apart.
@@ -635,7 +640,22 @@ export function isPointerToStruct(goType, checker = null, mod = null) {
 }
 
 export function isBarePointerToStruct(goType, checker = null, mod = null) {
-	return goType?.kind !== "named" && isPointerToStruct(goType, checker, mod);
+	if (!goType) return false;
+	const declared =
+		goType.kind === "TypeName" || goType.kind === "Ident"
+			? (checker?.types?.get(goType.name) ?? goType)
+			: goType;
+	if (declared.kind === "named") return false;
+	const base = pointerBase(declared, checker);
+	if (!base || !isStructType(base, checker, mod)) return false;
+	// Only pointers to named structs live bare in `any`: anonymous structs are
+	// standalone WasmGC structs whose layouts collide under `ref.test`
+	// (`*struct{ X int }` vs `*struct{ Y int }`, or differing field tags).
+	const resolved =
+		base.kind === "TypeName" || base.kind === "Ident"
+			? (checker?.types?.get(base.name) ?? base)
+			: base;
+	return resolved.kind === "named" || Boolean(resolved.name);
 }
 
 // The non-named type `goType` stands for: a `TypeName`/`Ident` is looked up in
@@ -698,69 +718,12 @@ export function isSliceType(goType, checker = null) {
 	return goType.kind === "slice" || goType.kind === "SliceType";
 }
 
-// Element kinds whose slices share one WebAssembly representation (a slice of
-// i32, or of i64 for the 64-bit integers), so `[]bool`, `[]byte`, `[]rune` and
-// `[]int` vs `[]int64` cannot be told apart by `ref.test`.
-const TAGGED_SLICE_ELEMS = new Set([
-	"int",
-	"int64",
-	"uint",
-	"uint64",
-	"uintptr",
-	"bool",
-	"int8",
-	"int16",
-	"int32",
-	"uint8",
-	"uint16",
-	"uint32",
-	"byte",
-	"rune",
-]);
-
-// True for a defined slice type, a slice of booleans or integers, or a slice
-// of a method interface.  In an
-// interface such a value carries a per-Go-type tag (see getTaggedSliceType).
-function unwrapSliceElemPtr(elem) {
-	let cur = elem;
-	for (let i = 0; i < 16 && cur; i++) {
-		if (cur.kind === "pointer" || cur.kind === "PointerType") cur = cur.base;
-		else break;
-	}
-	return cur;
-}
-
+// Every slice value boxed into an interface carries a per-Go-type tag (see
+// getTaggedSliceType), because distinct Go slice types share one WasmGC
+// slice layout (small/64-bit integers, pointers, anonymous structs, nested
+// slices, arrays, maps, funcs, and non-empty interfaces).
 export function isTaggedSliceType(goType, checker = null) {
-	if (!isSliceType(goType, checker)) return false;
-	// A defined slice type (`type S []int`) is tagged whatever its element, so
-	// `case S` does not match an unnamed `[]int`.
-	const declared =
-		goType.kind === "TypeName" || goType.kind === "Ident"
-			? (checker?.types?.get(goType.name) ?? goType)
-			: goType;
-	if (declared?.kind === "named") return true;
-	let elem = unwrapSliceElemPtr(getSliceElemType(goType, checker));
-	const namedElem =
-		elem?.kind === "TypeName" || elem?.kind === "Ident"
-			? (checker?.types?.get(elem.name) ?? elem)
-			: elem;
-	if (namedElem?.kind === "named" && !isStructType(namedElem, checker))
-		return true;
-	// A source-level element (`uint8` in a case list) is a TypeName node.
-	for (let i = 0; i < 16 && elem; i++) {
-		if (elem.kind === "named") elem = namedBase(elem, checker);
-		else if (elem.kind === "TypeName" || elem.kind === "Ident")
-			elem = checker?.types?.get(elem.name) ?? {
-				kind: "basic",
-				name: elem.name,
-			};
-		else break;
-	}
-	// A slice of a method interface (`[]error`) is a slice of `anyref` like
-	// `[]any`, and `[]fmt.Stringer` another one.  `[]any` and `[]interface{}`
-	// are the same type, so neither is tagged.
-	if (isNonEmptyInterface(elem, checker)) return true;
-	return elem?.kind === "basic" && TAGGED_SLICE_ELEMS.has(elem.name);
+	return isSliceType(goType, checker);
 }
 
 export function getSliceElemType(t, checker = null) {

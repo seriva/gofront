@@ -491,6 +491,117 @@ func main() {
 	);
 });
 
+test("generic assertions with tuple-returning and variadic interface-literal args match Go", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type GF[T any] struct{ V T }
+
+func mk[T any]() any       { return GF[T]{} }
+func mkRet[T any]() any    { return GF[interface{ M() (int, T) }]{} }
+func mkVar[T any]() any    { return GF[interface{ M(...T) (byte, T) }]{} }
+
+func main() {
+	_, ok1 := mk[interface{ M() (int, string) }]().(GF[interface{ M() (int, string) }])
+	_, ok2 := mkRet[string]().(GF[interface{ M() (int, string) }])
+	_, ok3 := mk[interface{ M() (a byte, b rune) }]().(GF[interface{ M() (uint8, int32) }])
+	_, ok4 := mk[interface{ M(...int) }]().(GF[interface{ M(...int) }])
+	_, ok5 := mk[interface{ M(...int) }]().(GF[interface{ M([]int) }])
+	_, ok6 := mkVar[rune]().(GF[interface{ M(...int32) (uint8, int32) }])
+	_, ok7 := mkVar[rune]().(GF[interface{ M([]int32) (uint8, int32) }])
+	fmt.Println(ok1, ok2, ok3, ok4, ok5, ok6, ok7)
+}
+`,
+		"true true true true false true false\n",
+	);
+});
+
+test("slices of anonymous structs, pointers to tagged slices, and composite slices stay distinct in any", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ X int }
+
+func main() {
+	var sTag any = []struct{ X int \`json:"x"\` }{}
+	_, ok1 := sTag.([]struct{ X int \`json:"x"\` })
+	_, ok2 := sTag.([]struct{ X int \`json:"y"\` })
+	var spTag any = []*struct{ X int \`json:"x"\` }{}
+	_, ok3 := spTag.([]*struct{ X int \`json:"x"\` })
+	_, ok4 := spTag.([]*struct{ X int \`json:"y"\` })
+	var sField any = []struct{ X int }{}
+	_, ok5 := sField.([]struct{ Y int })
+	var sByte any = []struct{ byte }{}
+	_, ok6 := sByte.([]struct{ uint8 })
+	var sNamedByte any = []struct{ X byte }{}
+	_, ok7 := sNamedByte.([]struct{ X uint8 })
+	var spSlice any = []*[]byte{}
+	_, ok8 := spSlice.([]*[]byte)
+	_, ok9 := spSlice.([]*[]bool)
+	fmt.Println(ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8, ok9)
+
+	var sStruct any = []S{}
+	_, a1 := sStruct.([]S)
+	_, a2 := sStruct.([]*S)
+	var spStruct any = []*S{}
+	_, a3 := spStruct.([]*S)
+	_, a4 := spStruct.([]S)
+	var spStr any = []*string{}
+	_, a5 := spStr.([]*string)
+	_, a6 := spStr.([]*float64)
+	var sNest any = [][]byte{}
+	_, a7 := sNest.([][]byte)
+	_, a8 := sNest.([][]bool)
+	var sArr any = [][2]int{}
+	_, a9 := sArr.([][2]int)
+	_, a10 := sArr.([][3]int)
+	var sMap any = []map[int]int{}
+	_, a11 := sMap.([]map[int]int)
+	_, a12 := sMap.([]map[int64]int)
+	var sFn any = []func(int){}
+	_, a13 := sFn.([]func(int))
+	_, a14 := sFn.([]func(int64))
+	fmt.Println(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14)
+}
+`,
+		"true false true false false false true true false\ntrue false true false true false true false true false true false true false\n",
+	);
+});
+
+test("pointers to distinct anonymous structs stay distinct in any and compare by identity", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	p1 := &struct{ X int }{1}
+	p2 := &struct{ X int }{1}
+	var v1 any = p1
+	var v2 any = p1
+	var v3 any = p2
+	_, ok1 := v1.(*struct{ X int })
+	_, ok2 := v1.(*struct{ Y int })
+	var vt any = &struct{ X int \`json:"x"\` }{1}
+	_, ok3 := vt.(*struct{ X int \`json:"x"\` })
+	_, ok4 := vt.(*struct{ X int \`json:"y"\` })
+	var vb any = &struct{ byte }{1}
+	_, ok5 := vb.(*struct{ byte })
+	_, ok6 := vb.(*struct{ uint8 })
+	var vn any = (*struct{ X int })(nil)
+	gotNil, okNil := vn.(*struct{ X int })
+	_, okNilWrong := vn.(*struct{ Y int })
+	fmt.Println(ok1, ok2, ok3, ok4, ok5, ok6, v1 == v2, v1 == v3, vn == nil, okNil, gotNil == nil, okNilWrong)
+}
+`,
+		"true false true false true false true false false true true false\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

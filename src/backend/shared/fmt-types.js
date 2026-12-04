@@ -80,7 +80,11 @@ export function goTypeName(t, specialized = null, qualifyNames = true) {
 		case "named":
 			return q(instanceName(t, specialized, qualifyNames), t._pkgName);
 		case "interface":
-			return t.name ? q(t.name, t._pkgName) : "interface {}";
+			return t.name
+				? PREDECLARED.has(t.name)
+					? t.name
+					: q(t.name, t._pkgName)
+				: "interface {}";
 		case "struct":
 		case "StructType": {
 			if (t.name) return q(t.name, t._pkgName);
@@ -108,6 +112,11 @@ export function goTypeName(t, specialized = null, qualifyNames = true) {
 		case "func": {
 			// A func without results is `func()`, not `func() void`.
 			const rets = (t.returns ?? [])
+				.flatMap((r) =>
+					r?.kind === "tuple" || r?.kind === "TupleType"
+						? (r.types ?? [])
+						: [r],
+				)
 				.filter((r) => !(r?.kind === "basic" && r.name === "void"))
 				.map(go);
 			const ret =
@@ -116,12 +125,19 @@ export function goTypeName(t, specialized = null, qualifyNames = true) {
 					: rets.length === 1
 						? ` ${rets[0]}`
 						: ` (${rets.join(", ")})`;
-			return `func(${(t.params ?? []).map(go).join(", ")})${ret}`;
+			const params = (t.params ?? []).map((p, i, all) =>
+				t.variadic && i === all.length - 1 ? `...${go(p)}` : go(p),
+			);
+			return `func(${params.join(", ")})${ret}`;
 		}
 		case "FuncType": {
 			// A parsed func type: parameters and the result as written.
 			const rt = t.returnType;
-			const rets = !rt ? [] : rt.kind === "TupleType" ? rt.types : [rt];
+			const rets = !rt
+				? []
+				: rt.kind === "TupleType" || rt.kind === "tuple"
+					? rt.types
+					: [rt];
 			const ret =
 				rets.length === 0
 					? ""
