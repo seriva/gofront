@@ -1283,6 +1283,20 @@ export class BuiltinsEmitter {
 			if (isPtr && (i < chain.length - 1 || valueRecv)) this._emitNilBranch();
 		}
 		this._unwrapEmbeddedScalarBox(chain, valueRecv);
+		if (valueRecv) {
+			const recvGoType = this.mod.getFuncParamGoTypes(methodName)[0];
+			const recvWType = targetParamTypes[0] ?? null;
+			if (isArrayType(recvGoType, this.mod.checker)) {
+				this.emitCopyArray(recvGoType);
+			} else if (isStructType(recvGoType, this.mod.checker, this.mod)) {
+				const sInfo =
+					this.mod.getStructType(recvGoType?.name) ??
+					this.mod.getStructType(
+						methodName.slice(0, methodName.lastIndexOf(".")),
+					);
+				if (sInfo) this.emitCloneStruct(sInfo, recvWType);
+			}
+		}
 		for (let i = 0; i < args.length; i++) {
 			const pType = targetParamTypes[i + 1] ?? null;
 			this.emitExpr(args[i], pType);

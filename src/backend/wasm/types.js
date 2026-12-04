@@ -358,6 +358,15 @@ export function toWasmType(goType, checker = null, mod = null) {
 
 export function getInterfaceMethodList(iface) {
 	if (!iface) return [];
+	const flattenReturns = (rs) =>
+		rs
+			.flatMap((r) => {
+				const t = r?.type ?? r;
+				return t?.kind === "tuple" || t?.kind === "TupleType"
+					? (t.types ?? [])
+					: [t];
+			})
+			.filter((r) => !(r?.kind === "basic" && r.name === "void"));
 	if (iface.methods instanceof Map) {
 		return Array.from(iface.methods.entries()).map(([name, sig]) => ({
 			name,
@@ -365,7 +374,8 @@ export function getInterfaceMethodList(iface) {
 				(sig.params ?? []).map((p) => p.type ?? p),
 				sig.variadic,
 			),
-			returns: (sig.returns ?? []).map((r) => r.type ?? r),
+			returns: flattenReturns(sig.returns ?? []),
+			variadic: Boolean(sig.variadic),
 		}));
 	}
 	if (Array.isArray(iface.methods)) {
@@ -374,11 +384,10 @@ export function getInterfaceMethodList(iface) {
 			params: (m.params ?? []).map((p) =>
 				p.variadic ? { kind: "SliceType", elem: p.type } : (p.type ?? p),
 			),
-			returns: m.returnType
-				? m.returnType.kind === "TupleType" || m.returnType.kind === "tuple"
-					? m.returnType.types
-					: [m.returnType]
-				: [],
+			returns: flattenReturns(
+				m.returnType ? [m.returnType] : (m.returns ?? []),
+			),
+			variadic: Boolean(m.params?.at(-1)?.variadic || m.variadic),
 		}));
 	}
 	return [];
@@ -395,45 +404,50 @@ function instanceArgsKey(typeArgs) {
 // It never holds promoted fields: an embedded field is one entry named after
 // its type, with `typeName` the specialised struct name of a generic instance
 // (`Inner$int`) or qualified type.
+function embeddedStructField(type, name, tag, checker) {
+	const inner =
+		type?.kind === "pointer" || type?.kind === "PointerType" ? type.base : type;
+	const ref = inner?.name;
+	const bare = (name ?? ref ?? "").split("$")[0].split(".").pop();
+	const typeName = (ref && checker?.types?.get(ref)?.name) ?? ref;
+	return {
+		name: bare,
+		goType: type,
+		embedded: true,
+		typeName: typeName ?? bare,
+		tag,
+	};
+}
+
+function appendRawStructFields(out, fields, checker, isAst) {
+	for (const f of fields) {
+		const tag = f.tag ?? "";
+		if (f.embedded) {
+			const name = isAst
+				? embeddedFieldName(f) || undefined
+				: (f.embeddedName ?? f.name);
+			out.push(embeddedStructField(f.type, name, tag, checker));
+			continue;
+		}
+		const names = isAst
+			? (f.names ?? [])
+			: (f.names ?? (f.name ? [f.name] : []));
+		const goType = isAst ? f.type : (f.type ?? f.goType);
+		for (const n of names) {
+			out.push({ name: n, goType, embedded: false, tag });
+		}
+	}
+}
+
 export function structFieldList(t, checker = null) {
 	const out = [];
-	const embeddedEntry = (type, name) => {
-		const inner =
-			type?.kind === "pointer" || type?.kind === "PointerType"
-				? type.base
-				: type;
-		const ref = inner?.name;
-		const bare = (name ?? ref ?? "").split("$")[0].split(".").pop();
-		const typeName = (ref && checker?.types?.get(ref)?.name) ?? ref;
-		return {
-			name: bare,
-			goType: type,
-			embedded: true,
-			typeName: typeName ?? bare,
-		};
-	};
 	if (Array.isArray(t._structFields)) {
-		for (const f of t._structFields) {
-			if (f.embedded) {
-				out.push(embeddedEntry(f.type, embeddedFieldName(f) || undefined));
-			} else {
-				for (const n of f.names ?? [])
-					out.push({ name: n, goType: f.type, embedded: false });
-			}
-		}
+		appendRawStructFields(out, t._structFields, checker, true);
 	} else if (Array.isArray(t.fields)) {
-		for (const f of t.fields) {
-			if (f.embedded) {
-				out.push(embeddedEntry(f.type, f.embeddedName ?? f.name));
-			} else {
-				const names = f.names ?? (f.name ? [f.name] : []);
-				for (const n of names)
-					out.push({ name: n, goType: f.type ?? f.goType, embedded: false });
-			}
-		}
+		appendRawStructFields(out, t.fields, checker, false);
 	} else if (t.fields instanceof Map) {
 		for (const [k, v] of t.fields.entries())
-			out.push({ name: k, goType: v, embedded: false });
+			out.push({ name: k, goType: v, embedded: false, tag: "" });
 	}
 	return out;
 }
@@ -471,13 +485,12 @@ function keyName(name) {
 const keyList = (keys) => `_o${keys.join("_s")}_q`;
 
 // The key of a struct's field list, as `goTypeKey` builds it for a struct
-// type; `getAnonStructType` names an anonymous struct's layout after it. Tags
-// are not part of it.
+// type; `getAnonStructType` names an anonymous struct's layout after it.
 export function structFieldsKey(fields) {
 	return `struct${keyList(
 		fields.map(
 			(f) =>
-				`${f.embedded ? "E" : "F"}${keyName(f.name)}_c${goTypeKey(f.goType)}`,
+				`${f.embedded ? "E" : "F"}${keyName(f.name)}_c${goTypeKey(f.goType)}${f.tag ? `_t${keyName(f.tag)}` : ""}`,
 		),
 	)}`;
 }
@@ -486,7 +499,7 @@ function interfaceKey(t) {
 	const methods = getInterfaceMethodList(t)
 		.map(
 			(m) =>
-				`${keyName(m.name)}_c${keyList(m.params.map(goTypeKey))}${keyList(m.returns.map(goTypeKey))}`,
+				`${keyName(m.name)}_c${m.variadic ? "v" : ""}${keyList(m.params.map(goTypeKey))}${keyList(m.returns.map(goTypeKey))}`,
 		)
 		.sort();
 	// A parsed interface lists embedded interfaces apart.
@@ -495,6 +508,28 @@ function interfaceKey(t) {
 	return all.length === 0 && !t.unionConstraint
 		? "any"
 		: `iface${keyList(all)}${t.unionConstraint ? "_u" : ""}`;
+}
+
+function funcTypeKey(t) {
+	const parsed = t.kind === "FuncType";
+	const params = (t.params ?? []).map((p) => goTypeKey(parsed ? p.type : p));
+	const variadic = parsed ? t.params?.at(-1)?.variadic : t.variadic;
+	let rets;
+	if (parsed) {
+		const rt = t.returnType;
+		rets = !rt
+			? []
+			: rt.kind === "TupleType" || rt.kind === "tuple"
+				? rt.types
+				: [rt];
+	} else {
+		rets = (t.returns ?? [])
+			.filter((r) => !(r?.kind === "basic" && r.name === "void"))
+			.flatMap((r) =>
+				r?.kind === "tuple" || r?.kind === "TupleType" ? (r.types ?? []) : [r],
+			);
+	}
+	return `fn${variadic ? "v" : ""}${keyList(params)}${keyList(rets.map(goTypeKey))}`;
 }
 
 // The one key for a type on `wasm`: identical types give one key, distinct
@@ -536,21 +571,7 @@ export function goTypeKey(t) {
 	// Func types differ by signature (`[2]func()` is not `[2]func(int) bool`).
 	// A checker func lists the element type of a variadic parameter, like a
 	// parsed `FuncType`.
-	if (t.kind === "func" || t.kind === "FuncType") {
-		const parsed = t.kind === "FuncType";
-		const params = (t.params ?? []).map((p) => goTypeKey(parsed ? p.type : p));
-		const variadic = parsed ? t.params?.at(-1)?.variadic : t.variadic;
-		let rets;
-		if (parsed) {
-			const rt = t.returnType;
-			rets = !rt ? [] : rt.kind === "TupleType" ? rt.types : [rt];
-		} else {
-			rets = (t.returns ?? []).filter(
-				(r) => !(r?.kind === "basic" && r.name === "void"),
-			);
-		}
-		return `fn${variadic ? "v" : ""}${keyList(params)}${keyList(rets.map(goTypeKey))}`;
-	}
+	if (t.kind === "func" || t.kind === "FuncType") return funcTypeKey(t);
 	if (t.kind === "tuple" || t.kind === "TupleType")
 		return `tup${keyList((t.types ?? []).map(goTypeKey))}`;
 	if (t.kind === "struct" || t.kind === "StructType") {
@@ -618,6 +639,25 @@ export function isPointerToStruct(goType, checker = null, mod = null) {
 	return base != null && isStructType(base, checker, mod);
 }
 
+export function isBarePointerToStruct(goType, checker = null, mod = null) {
+	if (!goType) return false;
+	const declared =
+		goType.kind === "TypeName" || goType.kind === "Ident"
+			? (checker?.types?.get(goType.name) ?? goType)
+			: goType;
+	if (declared.kind === "named") return false;
+	const base = pointerBase(declared, checker);
+	if (!base || !isStructType(base, checker, mod)) return false;
+	// Only pointers to named structs live bare in `any`: anonymous structs are
+	// standalone WasmGC structs whose layouts collide under `ref.test`
+	// (`*struct{ X int }` vs `*struct{ Y int }`, or differing field tags).
+	const resolved =
+		base.kind === "TypeName" || base.kind === "Ident"
+			? (checker?.types?.get(base.name) ?? base)
+			: base;
+	return resolved.kind === "named" || Boolean(resolved.name);
+}
+
 // The non-named type `goType` stands for: a `TypeName`/`Ident` is looked up in
 // the checker's type table and a defined type is followed to its underlying
 // type (`type C complex128` -> `complex128`).  Null for a defined-type cycle.
@@ -678,54 +718,12 @@ export function isSliceType(goType, checker = null) {
 	return goType.kind === "slice" || goType.kind === "SliceType";
 }
 
-// Element kinds whose slices share one WebAssembly representation (a slice of
-// i32, or of i64 for the 64-bit integers), so `[]bool`, `[]byte`, `[]rune` and
-// `[]int` vs `[]int64` cannot be told apart by `ref.test`.
-const TAGGED_SLICE_ELEMS = new Set([
-	"int",
-	"int64",
-	"uint",
-	"uint64",
-	"uintptr",
-	"bool",
-	"int8",
-	"int16",
-	"int32",
-	"uint8",
-	"uint16",
-	"uint32",
-	"byte",
-	"rune",
-]);
-
-// True for a defined slice type, a slice of booleans or integers, or a slice
-// of a method interface.  In an
-// interface such a value carries a per-Go-type tag (see getTaggedSliceType).
+// Every slice value boxed into an interface carries a per-Go-type tag (see
+// getTaggedSliceType), because distinct Go slice types share one WasmGC
+// slice layout (small/64-bit integers, pointers, anonymous structs, nested
+// slices, arrays, maps, funcs, and non-empty interfaces).
 export function isTaggedSliceType(goType, checker = null) {
-	if (!isSliceType(goType, checker)) return false;
-	// A defined slice type (`type S []int`) is tagged whatever its element, so
-	// `case S` does not match an unnamed `[]int`.
-	const declared =
-		goType.kind === "TypeName" || goType.kind === "Ident"
-			? (checker?.types?.get(goType.name) ?? goType)
-			: goType;
-	if (declared?.kind === "named") return true;
-	let elem = getSliceElemType(goType, checker);
-	// A source-level element (`uint8` in a case list) is a TypeName node.
-	for (let i = 0; i < 16 && elem; i++) {
-		if (elem.kind === "named") elem = namedBase(elem, checker);
-		else if (elem.kind === "TypeName" || elem.kind === "Ident")
-			elem = checker?.types?.get(elem.name) ?? {
-				kind: "basic",
-				name: elem.name,
-			};
-		else break;
-	}
-	// A slice of a method interface (`[]error`) is a slice of `anyref` like
-	// `[]any`, and `[]fmt.Stringer` another one.  `[]any` and `[]interface{}`
-	// are the same type, so neither is tagged.
-	if (isNonEmptyInterface(elem, checker)) return true;
-	return elem?.kind === "basic" && TAGGED_SLICE_ELEMS.has(elem.name);
+	return isSliceType(goType, checker);
 }
 
 export function getSliceElemType(t, checker = null) {

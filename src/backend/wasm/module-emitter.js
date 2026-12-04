@@ -10,6 +10,7 @@ import {
 	getFuncSignature,
 	getSliceElemType,
 	goTypeKey,
+	isArrayType,
 	isScalarType,
 	isSliceType,
 	PANIC_NIL_STRUCT,
@@ -1469,6 +1470,10 @@ export class ModuleEmitter {
 						? this.getBoxType(recvValGoType)
 						: null;
 
+				const arrayGoType = isArrayType(recvValGoType, this.checker)
+					? recvValGoType
+					: null;
+
 				const canDispatchPtr =
 					!isScalarEmbed || !isPtrRecv || Boolean(lastStep?.ptrWType);
 				if (!canDispatchPtr) continue;
@@ -1487,6 +1492,7 @@ export class ModuleEmitter {
 						targetParamTypes: paramWTypes,
 						targetRecvWType: paramWTypes[0],
 						structInfo: embedSInfo,
+						arrayGoType,
 						scalarBox,
 					});
 				}
@@ -1502,13 +1508,14 @@ export class ModuleEmitter {
 							recvTypeName: sName,
 							testTypeIndex: box.typeIndex,
 							isBoxedValue: true,
-							needsValueDeref: Boolean(scalarBox),
+							needsValueDeref: !isPtrRecv,
 							embedPath,
 							nilCheckLast: !isPtrRecv,
 							funcIndex: fIdx,
 							targetParamTypes: paramWTypes,
 							targetRecvWType: paramWTypes[0],
 							structInfo: embedSInfo,
+							arrayGoType,
 							scalarBox,
 						});
 					}
@@ -1588,6 +1595,7 @@ export class ModuleEmitter {
 							}
 						}
 					} else {
+						const isArr = isArrayType(rType, this.checker);
 						const box = isPtrRecv
 							? this.getIfaceBoxType({ kind: "pointer", base: rType })
 							: this.getIfaceBoxType(rType);
@@ -1598,13 +1606,14 @@ export class ModuleEmitter {
 								recvTypeName: rName,
 								testTypeIndex: box.typeIndex,
 								isBoxedValue: true,
-								needsValueDeref: false,
+								needsValueDeref: isArr && !isPtrRecv,
+								arrayGoType: isArr && !isPtrRecv ? rType : null,
 								embedPath: null,
 								funcIndex: fIdx,
 								targetParamTypes: paramWTypes,
 							});
 						}
-						if (!isPtrRecv)
+						if (!isPtrRecv) {
 							this._addPtrScalarCandidate(
 								candidates,
 								seenKeys,
@@ -1613,6 +1622,17 @@ export class ModuleEmitter {
 								fIdx,
 								paramWTypes,
 							);
+							if (isArr) {
+								this._addPtrArrayCandidate(
+									candidates,
+									seenKeys,
+									rName,
+									rType,
+									fIdx,
+									paramWTypes,
+								);
+							}
+						}
 					}
 				}
 			}
@@ -1785,6 +1805,26 @@ export class ModuleEmitter {
 					fieldIndex: 0,
 				},
 			],
+			funcIndex: fIdx,
+			targetParamTypes: paramWTypes,
+		});
+	}
+
+	// `*Arr` boxed in an interface dispatches value-receiver methods on `Arr`
+	// with a nil check and an array copy.
+	_addPtrArrayCandidate(candidates, seenKeys, rName, rType, fIdx, paramWTypes) {
+		const ptrBox = this.getIfaceBoxType({ kind: "pointer", base: rType });
+		const ptrKey = `ptr:${rName}`;
+		if (!ptrBox || seenKeys.has(ptrKey)) return;
+		seenKeys.add(ptrKey);
+		candidates.push({
+			recvTypeName: rName,
+			testTypeIndex: ptrBox.typeIndex,
+			isBoxedValue: true,
+			nilPtrPanic: true,
+			needsValueDeref: true,
+			arrayGoType: rType,
+			embedPath: null,
 			funcIndex: fIdx,
 			targetParamTypes: paramWTypes,
 		});

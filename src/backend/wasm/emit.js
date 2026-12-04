@@ -1494,8 +1494,12 @@ export class FunctionEmitter {
 				if (cand.embedPath) this._emitEmbedPath(cand);
 			} else {
 				if (cand.embedPath) this._emitEmbedPath(cand);
-				if (cand.needsValueDeref && cand.structInfo) {
+			}
+			if (cand.needsValueDeref) {
+				if (cand.structInfo) {
 					this.emitCloneStruct(cand.structInfo, cand.targetRecvWType);
+				} else if (cand.arrayGoType) {
+					this.emitCopyArray(cand.arrayGoType);
 				}
 			}
 			if (cand.needsValueDeref && cand.scalarBox) {

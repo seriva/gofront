@@ -23,6 +23,7 @@ import {
 	getMapKeyValTypes,
 	isAnyType,
 	isArrayType,
+	isBarePointerToStruct,
 	isByteSlice,
 	isComplex,
 	isComplex64,
@@ -88,7 +89,7 @@ export class ExprsEmitter {
 			// hot Go pattern `var c Collider = &tm`).  A struct *value* is a
 			// cloned ref wrapped in a one-field box so T and *T stay distinct
 			// for type switches and assertions.
-			if (isPointerToStruct(goType, this.mod.checker, this.mod)) {
+			if (isBarePointerToStruct(goType, this.mod.checker, this.mod)) {
 				this._emitRawExpr(expr, this.toWasmType(goType));
 				this._emitNilAwareAny(goType, expr);
 				return;
