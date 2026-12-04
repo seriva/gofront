@@ -747,6 +747,10 @@ function resolveImports(
 				}
 				const nameUsed = alias ?? dep.pkgName;
 				bundledPackages.add(nameUsed);
+				const renamed = new Map([
+					...(dep.renamedTypes ?? []),
+					...(dep.renamedValues ?? []),
+				]);
 				checker.addPackageNamespace(
 					nameUsed,
 					dep.exportedSymbols,
@@ -756,7 +760,7 @@ function resolveImports(
 					dep.exportedKinds,
 					p._filename ?? null,
 					dep.reachedTypes,
-					dep.renamedValues,
+					renamed,
 					dep.foreignTypes,
 					dep.exportedBoxed,
 				);

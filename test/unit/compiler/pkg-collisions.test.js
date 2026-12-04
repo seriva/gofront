@@ -1016,3 +1016,143 @@ func main() {
 		},
 		"0 0",
 	));
+
+test("colliding imported generic type alias composite literals (keyed, positional, method)", () =>
+	allTargets(
+		{
+			"util/util.go": `package util
+
+type Pair[T any] struct{ A, B T }
+type IntPair = Pair[int]
+
+func (p Pair[T]) First() T { return p.A }
+func Sum(p IntPair) int    { return p.A + p.B }
+`,
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./util"
+)
+
+type Pair[T any] struct{ X, Y T }
+type IntPair = Pair[int]
+
+func main() {
+	p1 := util.IntPair{A: 1, B: 2}
+	p2 := util.IntPair{4, 6}
+	q := IntPair{X: 3, Y: 5}
+	fmt.Println(util.Sum(p1), p1.First(), util.Sum(p2), q.X, q.Y)
+}
+`,
+		},
+		"3 1 10 3 5",
+	));
+
+test("same-named packages with colliding type aliases (non-generic and generic)", async () => {
+	await allTargets(
+		{
+			"a/lib/lib.go": `package lib
+
+type Orig int
+type Alias = Orig
+
+func Double(x Alias) int { return int(x) * 2 }
+`,
+			"b/lib/lib.go": `package lib
+
+type Orig int
+type Alias = Orig
+
+func Double(x Alias) int { return int(x) * 4 }
+`,
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./a/lib"
+	bl "./b/lib"
+)
+
+func id[T any](x T) T { return x }
+
+func main() {
+	var a lib.Alias = 3
+	var b bl.Alias = 3
+	fmt.Println(lib.Double(a), bl.Double(b), id(1))
+}
+`,
+		},
+		"6 12 1",
+	);
+	await allTargets(
+		{
+			"a/lib/lib.go": `package lib
+
+type Pair[T any] struct{ A, B T }
+type IntPair = Pair[int]
+
+func Sum(p IntPair) int { return p.A + p.B }
+`,
+			"b/lib/lib.go": `package lib
+
+type Pair[T any] struct{ X, Y T }
+type IntPair = Pair[int]
+
+func Sum(p IntPair) int { return p.X*10 + p.Y }
+`,
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./a/lib"
+	bl "./b/lib"
+)
+
+func main() {
+	a := lib.IntPair{A: 1, B: 2}
+	b := bl.IntPair{X: 3, Y: 4}
+	fmt.Println(lib.Sum(a), bl.Sum(b))
+}
+`,
+		},
+		"3 34",
+	);
+	await allTargets(
+		{
+			"a/lib/lib.go": `package lib
+
+type Box[T any] struct{ V T }
+type MyBox[T any] = Box[T]
+
+func (b Box[T]) Get() T { return b.V }
+`,
+			"b/lib/lib.go": `package lib
+
+type Box[T any] struct{ W T }
+type MyBox[T any] = Box[T]
+
+func (b Box[T]) Get() T { return b.W }
+`,
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./a/lib"
+	bl "./b/lib"
+)
+
+func main() {
+	a := lib.MyBox[int]{V: 11}
+	b := bl.MyBox[int]{W: 22}
+	var ia any = b
+	_, okB := ia.(bl.Box[int])
+	_, okA := ia.(lib.Box[int])
+	_, okMB := ia.(bl.MyBox[int])
+	fmt.Println(a.Get(), b.Get(), okB, okA, okMB)
+}
+`,
+		},
+		"11 22 true false true",
+	);
+});

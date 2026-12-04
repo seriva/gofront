@@ -631,7 +631,7 @@ const TEST_DRIVER = "GofrontRunTests";
 const isTestSource = (file) => Boolean(file?.endsWith("_test.go"));
 
 function collectStructDecl(d, pkgName, pkgTarget, meta, mod) {
-	if (meta.structByName.has(d.name)) return;
+	if (d._localInst || meta.structByName.has(d.name)) return;
 	const info = mod.getStructType(d.name);
 	if (!info) return;
 	const s = { name: d.name, pkgName, pkgTarget, info, methods: [] };
@@ -714,7 +714,7 @@ function collectVarDecl(d, meta, mod) {
 }
 
 function collectMethodMeta(fn, meta, errors, mod) {
-	if (!isExported(fn._methodName)) return;
+	if (fn._sourceDecl?._localInst || !isExported(fn._methodName)) return;
 	const s = meta.structByName.get(fn._recvTypeName);
 	if (!s) return;
 	const where = `${fn._recvTypeName}.${fn._methodName}`;
@@ -734,7 +734,7 @@ function collectMethodMeta(fn, meta, errors, mod) {
 }
 
 function collectFuncMeta(fn, meta, errors, mod) {
-	if (!isExported(fn.name)) return;
+	if (fn._localInst || !isExported(fn.name)) return;
 	const where = `${fn._pkgName}.${fn.name}`;
 	meta.funcs.push({
 		name: fn.name,

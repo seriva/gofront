@@ -2272,3 +2272,144 @@ func main() {
 		"5\n",
 	);
 });
+
+test("cross-package generic called with local type keeps declaring package scope", async () => {
+	const files = {
+		"lib/lib.go": `package lib
+
+func helper(n int) int { return n + 10 }
+
+func Wrap[T any](v T, n int) (T, int) { return v, helper(n) }
+`,
+		"main.go": `package main
+
+import (
+	"fmt"
+	"./lib"
+)
+
+func g() {
+	type Q struct{ X int }
+	q, n := lib.Wrap(Q{5}, 3)
+	fmt.Println(q.X, n)
+}
+
+func main() {
+	g()
+}
+`,
+	};
+	for (const target of ["js", "both", "wasm"]) {
+		const { lines } = await compileHybridProject(files, { target });
+		assertEqual(`${target}: ${lines.join("|")}`, `${target}: 5 13`);
+	}
+});
+
+test("nested generic types instantiated over local type", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Inner[T any] struct{ V T }
+type Outer[T any] struct{ In Inner[T] }
+
+func g() {
+	type Q struct{ X int }
+	o := Outer[Q]{In: Inner[Q]{V: Q{X: 5}}}
+	fmt.Println(o.In.V.X)
+}
+
+func main() {
+	g()
+}
+`,
+		"5\n",
+	);
+});
+
+test("methods on generic type instantiated over local type", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Box[T any] struct{ V T }
+
+func (b Box[T]) Get() T      { return b.V }
+func (b *Box[T]) Set(v T)    { b.V = v }
+
+func g() {
+	type Q struct{ X int }
+	b := Box[Q]{V: Q{X: 5}}
+	fmt.Println(b.Get().X)
+	b.Set(Q{X: 9})
+	fmt.Println(b.Get().X)
+}
+
+func main() {
+	g()
+}
+`,
+		"5\n9\n",
+	);
+});
+
+test("generic function over local type: cross-package, nested, methods, local const, no var capture", async () => {
+	const files = {
+		"lib/lib.go": `package lib
+
+func helper(n int) int { return n + 10 }
+
+func Wrap[T any](v T, n int) (T, int) { return v, helper(n) }
+
+type Inner[T any] struct{ V T }
+type Outer[T any] struct{ In Inner[T] }
+
+func (o Outer[T]) Get() (T, int) { return o.In.V, helper(1) }
+`,
+		"main.go": `package main
+
+import (
+	"fmt"
+	"./lib"
+)
+
+var base = 100
+
+func readBase[T any](v T) (T, int) { return v, base }
+
+type A[T any] struct {
+	V T
+	B *B[T]
+}
+type B[T any] struct{ A *A[T] }
+
+func g[T any](v T) (T, int) {
+	const N = 2
+	type Q struct {
+		X   T
+		Arr [N]int
+	}
+	base := 1
+	q, n1 := lib.Wrap(Q{X: v, Arr: [N]int{1, 2}}, 3)
+	o := lib.Outer[Q]{In: lib.Inner[Q]{V: q}}
+	q2, n2 := o.Get()
+	q3, n3 := readBase(q2)
+	a := &A[Q]{V: q3}
+	a.B = &B[Q]{A: a}
+	return a.B.A.V.X, n1 + n2 + n3 + base + a.V.Arr[1]
+}
+
+func main() {
+	a, n1 := g(5)
+	b, n2 := g("hi")
+	fmt.Println(a, n1, b, n2)
+}
+`,
+	};
+	for (const target of ["js", "both", "wasm"]) {
+		const { lines } = await compileHybridProject(files, { target });
+		assertEqual(`${target}: ${lines.join("|")}`, `${target}: 5 127 hi 127`);
+	}
+});
