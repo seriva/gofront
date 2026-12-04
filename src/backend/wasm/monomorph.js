@@ -300,7 +300,12 @@ function pointerTypeOfParams(callee, typeSubstMap) {
 			n = n.operand;
 		} else break;
 	}
-	if (stars === 0 || n?.kind !== "Ident" || !typeSubstMap.has(n.name))
+	if (
+		stars === 0 ||
+		n?.kind !== "Ident" ||
+		!n._namesTypeParam ||
+		!typeSubstMap.has(n.name)
+	)
 		return null;
 	let type = cloneAst(typeSubstMap.get(n.name));
 	for (let i = 0; i < stars; i++) type = { kind: "PointerType", base: type };
@@ -412,6 +417,7 @@ function substituteTypesInAst(
 		if (
 			targetProp &&
 			node[targetProp]?.kind === "Ident" &&
+			node[targetProp]._namesTypeParam &&
 			typeSubstMap.has(node[targetProp].name)
 		)
 			node[targetProp] = cloneAst(typeSubstMap.get(node[targetProp].name));
@@ -450,7 +456,9 @@ function substituteTypesInAst(
 		}
 		// `T(x)` with T a type parameter becomes the conversion `int8(x)`.
 		const conv =
-			node.func?.kind === "Ident" ? typeSubstMap.get(node.func.name) : null;
+			node.func?.kind === "Ident" && node.func._namesTypeParam
+				? typeSubstMap.get(node.func.name)
+				: null;
 		if (conv && node.args?.length === 1) {
 			return {
 				kind: "TypeConversion",
@@ -470,6 +478,7 @@ function substituteTypesInAst(
 			node.func?.kind === "Ident" &&
 			(node.func.name === "make" || node.func.name === "new") &&
 			node.args?.[0]?.kind === "Ident" &&
+			node.args[0]._namesTypeParam &&
 			typeSubstMap.has(node.args[0].name)
 		) {
 			node.args[0] = {

@@ -2123,3 +2123,106 @@ func main() {
 		"{3 <nil>} main.Map\n",
 	);
 });
+
+test("shadowed type parameter in T(x) call is not substituted (F122)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type N interface{ ~int }
+type S int
+
+func f[T N](x T) int {
+	res := int(x)
+	{
+		T := func(v int) int { return v + 10 }
+		res += T(5)
+	}
+	return res
+}
+
+func main() {
+	fmt.Println(f(S(1)))
+}
+`,
+		"16\n",
+	);
+});
+
+test("shadowed type parameter in (*T)(x) call is not substituted (S-wb2)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func f[T any](t T) int {
+	{
+		T := new(func(int) int)
+		*T = func(x int) int { return x + 1 }
+		return (*T)(5)
+	}
+}
+
+func main() {
+	fmt.Println(f(1))
+}
+`,
+		"6\n",
+	);
+});
+
+test("shadowed type parameter controls: local types and value shadows in generic body", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func f1[T any](t T) int {
+	{
+		type T struct{ X int }
+		return T{3}.X
+	}
+}
+
+func f2[T any](t T) int {
+	{
+		type T []int
+		s := make(T, 4)
+		p := new(T)
+		return len(s) + len(*p)
+	}
+}
+
+func f3[T any](t T) int {
+	{
+		type T int
+		return int(T(7))
+	}
+}
+
+func f4[T any](t T) int {
+	fn := func(x int) int { return x + 2 }
+	{
+		T := fn
+		g := T
+		return g(4)
+	}
+}
+
+func f5[T any](t T) int {
+	{
+		type S int
+		make := func(x S, n int) int { return int(x) + n }
+		T := S(10)
+		return make(T, 4)
+	}
+}
+
+func main() {
+	fmt.Println(f1(1), f2(1), f3(1), f4(1), f5("a"))
+}
+`,
+		"3 4 7 6 14\n",
+	);
+});
