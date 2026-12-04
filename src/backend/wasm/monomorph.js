@@ -170,6 +170,14 @@ function funcTypeNode(t) {
 // `Box[E]`) by their type arguments; the result mixes checker types and the
 // AST type nodes of the substitution, which `typeKey` and `typeToTypeNode`
 // both accept.
+function substituteInterfaceType(t, sub) {
+	if (t.name) return t;
+	return {
+		...t,
+		methods: new Map([...(t.methods ?? [])].map(([k, v]) => [k, sub(v)])),
+	};
+}
+
 function substituteInType(t, map) {
 	if (!t || typeof t !== "object") return t;
 	const sub = (x) => substituteInType(x, map);
@@ -189,6 +197,10 @@ function substituteInType(t, map) {
 				params: (t.params ?? []).map(sub),
 				returns: (t.returns ?? []).map(sub),
 			};
+		case "tuple":
+			return { ...t, types: (t.types ?? []).map(sub) };
+		case "interface":
+			return substituteInterfaceType(t, sub);
 		case "named":
 			return t.typeArgs?.length ? { ...t, typeArgs: t.typeArgs.map(sub) } : t;
 		case "struct":

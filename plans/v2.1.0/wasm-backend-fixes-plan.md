@@ -192,7 +192,7 @@ Fix the `wasm`-only internal compiler errors, invalid modules and wrong results 
   - Files: `src/backend/wasm/monomorph.js` (mark the selector), `src/backend/wasm/method-expr.js` (`methodValueLit`)
   - Test: `test/unit/wasm/generics.test.js` — F123b, S-wb10; interface-instantiated and value-`S` controls (`99`, `7`)
   - Done when: Go's output on `both` and `wasm`
-- [ ] Task 3.3: Assertion type keys canonicalise aliases, struct tags, defined pointer types, slice element pointers, and substituted type params in func and interface-literal args (F115, S-wb11, S-wb12; plus 2026-12-02 follow-ups: `[]T` vs `[]*N`/`[]*int`, defined pointer `SP` vs `*S` in `any`, struct tags in `G[struct{ X int \`json:"..."\` }]`, and `struct{ byte }` vs `struct{ uint8 }`)
+- [x] Task 3.3: Assertion type keys canonicalise aliases, struct tags, defined pointer types, slice element pointers, and substituted type params in func and interface-literal args (F115, S-wb11, S-wb12; plus 2026-12-02 follow-ups: `[]T` vs `[]*N`/`[]*int`, defined pointer `SP` vs `*S` in `any`, struct tags in `G[struct{ X int \`json:"..."\` }]`, and `struct{ byte }` vs `struct{ uint8 }`)
   - Files: `src/backend/wasm/types.js`, `src/backend/wasm/monomorph.js`
   - Test: `test/unit/wasm/iface-assert.test.js` — F115 form 1 with `assertProgramOutput`; S-wb11, S-wb12 and the 4 folded assertion-key repros with `assertWasmProgramOutput`; `f115d` controls
   - Done when: wasm matches Go for all rows
