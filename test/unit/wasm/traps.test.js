@@ -1965,3 +1965,402 @@ func main() {
 		].join("\n"),
 	);
 });
+
+test("short-circuit logical ops in LHS indices follow Go left-to-right evaluation and panic order", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type K2 struct {
+	B bool
+	X int
+}
+
+type S struct {
+	mb  map[bool]int
+	mk2 map[K2]int
+	Xs  []int
+}
+
+func fInt(label string) int {
+	fmt.Println("rhs:" + label)
+	return 7
+}
+
+func twoInt(label string) (int, int) {
+	fmt.Println("rhs:" + label)
+	return 7, 1
+}
+
+func fBool(label string, v bool) bool {
+	fmt.Println("bool:" + label)
+	return v
+}
+
+func fAny(label string) any {
+	fmt.Println("rhs:" + label)
+	return 7
+}
+
+func fMap(label string) map[int]int {
+	fmt.Println("rhs:" + label)
+	return map[int]int{0: 7}
+}
+
+func try(name string, f func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Println(name, r)
+		} else {
+			fmt.Println(name, "ok")
+		}
+	}()
+	f()
+}
+
+func main() {
+	// 1. Short-circuit && / || are binary logical operations ordered before RHS calls (Go spec).
+	try("sc-s", func() {
+		var ps *S
+		var xs2 []int
+		cond := true
+		ps.mb[cond && xs2[0] > 0] = fInt("sc-s")
+	})
+	try("sc-m", func() {
+		var ps *S
+		var xs2 []int
+		cond := true
+		var x int
+		ps.mb[cond && xs2[0] > 0], x = fInt("sc-m"), 1
+		_ = x
+	})
+	try("sc-or-s", func() {
+		var ps *S
+		var xs2 []int
+		cond := false
+		ps.mb[cond || xs2[0] > 0] = fInt("sc-or-s")
+	})
+	try("sc-eq", func() {
+		var ps *S
+		var xs2 []int
+		cond := true
+		ps.mb[(cond && xs2[0] > 0) == true] = fInt("sc-eq")
+	})
+	try("sc-left", func() {
+		var ps *S
+		var xs2 []int
+		cond := true
+		ps.mb[xs2[0] > 0 && cond] = fInt("sc-left")
+	})
+	try("sc-klit", func() {
+		var ps *S
+		var xs2 []int
+		ys := []int{0}
+		cond := true
+		ps.mk2[K2{B: cond && xs2[0] > 0, X: ys[0]}] = fInt("sc-klit")
+	})
+
+	// 2. When && / || short-circuits without panicking, RHS runs before ps nil check.
+	try("sc-false-nil", func() {
+		var ps *S
+		var xs2 []int
+		cond := false
+		ps.mb[cond && xs2[0] > 0] = fInt("sc-false-nil")
+	})
+	try("sc-or-true-nil", func() {
+		var ps *S
+		var xs2 []int
+		cond := true
+		ps.mb[cond || xs2[0] > 0] = fInt("sc-or-true-nil")
+	})
+	try("sc-const-nil", func() {
+		var ps *S
+		ps.mb[true && false] = fInt("sc-const-nil")
+	})
+
+	// 3. Mixed calls + panicking branches and nested && / ||.
+	try("sc-call-t-panic", func() {
+		var ps *S
+		var xs2 []int
+		ps.mb[fBool("L1", true) && xs2[0] > 0] = fInt("R1")
+	})
+	try("sc-call-f-nil", func() {
+		var ps *S
+		var xs2 []int
+		ps.mb[fBool("L2", false) && xs2[0] > 0] = fInt("R2")
+	})
+	try("sc-or-call-t-nil", func() {
+		var ps *S
+		var xs2 []int
+		ps.mb[fBool("L3", true) || xs2[0] > 0] = fInt("R3")
+	})
+	try("sc-or-call-f-panic", func() {
+		var ps *S
+		var xs2 []int
+		ps.mb[fBool("L4", false) || xs2[0] > 0] = fInt("R4")
+	})
+	try("sc-panic-call", func() {
+		var ps *S
+		var xs2 []int
+		ps.mb[xs2[0] > 0 && fBool("L5", true)] = fInt("R5")
+	})
+	try("sc-nested-short", func() {
+		var ps *S
+		var xs2 []int
+		ps.mb[fBool("L6a", false) && (fBool("L6b", true) && xs2[0] > 0)] = fInt("R6")
+	})
+	try("sc-nested-panic", func() {
+		var ps *S
+		var xs2 []int
+		ps.mb[fBool("L7a", true) && (fBool("L7b", true) && xs2[0] > 0)] = fInt("R7")
+	})
+	try("sc-nested-or-short", func() {
+		var ps *S
+		var xs2 []int
+		cond := true
+		ps.mb[(cond && true) || (xs2[0] > 0)] = fInt("R8")
+	})
+	try("sc-nested-or-panic", func() {
+		var ps *S
+		var xs2 []int
+		cond := true
+		ps.mb[(cond && false) || (xs2[0] > 0)] = fInt("R9")
+	})
+	try("sc-not", func() {
+		var ps *S
+		var xs2 []int
+		cond := true
+		ps.mb[!(cond && xs2[0] > 0)] = fInt("R10")
+	})
+
+	// 4. Compound, tuple, for-post, comma-ok, and RHS integer div-by-zero in multi-assign.
+	try("sc-compound", func() {
+		var ps *S
+		var xs2 []int
+		cond := true
+		ps.mb[cond && xs2[0] > 0] += fInt("R11")
+	})
+	try("sc-tuple", func() {
+		var ps *S
+		var xs2 []int
+		cond := true
+		var x int
+		ps.mb[cond && xs2[0] > 0], x = twoInt("R12")
+		_ = x
+	})
+	try("sc-forpost-nil", func() {
+		var ps *S
+		var xs2 []int
+		cond := true
+		for k := 0; k < 1; ps.mb[cond && xs2[0] > 0], k = fInt("R13"), k+1 {
+		}
+	})
+	try("sc-cota-nil", func() {
+		var ps *S
+		var xs2 []int
+		cond := true
+		var ok bool
+		ps.mb[cond && xs2[0] > 0], ok = fAny("R14").(int)
+		_ = ok
+	})
+	try("sc-comap-nil", func() {
+		var ps *S
+		var xs2 []int
+		cond := true
+		var ok bool
+		ps.mb[cond && xs2[0] > 0], ok = fMap("R15")[0]
+		_ = ok
+	})
+	try("sc-rhs-divzero", func() {
+		var ps *S
+		var xs2 []int
+		cond, cond2, z := false, true, 0
+		var b bool
+		ps.mb[cond && xs2[0] > 0], b = 1, cond2 && (1/z > 0)
+		_ = b
+	})
+}
+`,
+		[
+			"sc-s runtime error: index out of range [0] with length 0",
+			"sc-m runtime error: index out of range [0] with length 0",
+			"sc-or-s runtime error: index out of range [0] with length 0",
+			"sc-eq runtime error: index out of range [0] with length 0",
+			"sc-left runtime error: index out of range [0] with length 0",
+			"sc-klit runtime error: index out of range [0] with length 0",
+			"rhs:sc-false-nil",
+			"sc-false-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:sc-or-true-nil",
+			"sc-or-true-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:sc-const-nil",
+			"sc-const-nil runtime error: invalid memory address or nil pointer dereference",
+			"bool:L1",
+			"sc-call-t-panic runtime error: index out of range [0] with length 0",
+			"bool:L2",
+			"rhs:R2",
+			"sc-call-f-nil runtime error: invalid memory address or nil pointer dereference",
+			"bool:L3",
+			"rhs:R3",
+			"sc-or-call-t-nil runtime error: invalid memory address or nil pointer dereference",
+			"bool:L4",
+			"sc-or-call-f-panic runtime error: index out of range [0] with length 0",
+			"sc-panic-call runtime error: index out of range [0] with length 0",
+			"bool:L6a",
+			"rhs:R6",
+			"sc-nested-short runtime error: invalid memory address or nil pointer dereference",
+			"bool:L7a",
+			"bool:L7b",
+			"sc-nested-panic runtime error: index out of range [0] with length 0",
+			"rhs:R8",
+			"sc-nested-or-short runtime error: invalid memory address or nil pointer dereference",
+			"sc-nested-or-panic runtime error: index out of range [0] with length 0",
+			"sc-not runtime error: index out of range [0] with length 0",
+			"sc-compound runtime error: index out of range [0] with length 0",
+			"sc-tuple runtime error: index out of range [0] with length 0",
+			"sc-forpost-nil runtime error: index out of range [0] with length 0",
+			"sc-cota-nil runtime error: index out of range [0] with length 0",
+			"sc-comap-nil runtime error: index out of range [0] with length 0",
+			"sc-rhs-divzero runtime error: integer divide by zero",
+			"",
+		].join("\n"),
+	);
+});
+
+test("short-circuit logical ops in LHS indices evaluate before RHS across all targets", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type K2 struct {
+	B bool
+	X int
+}
+
+type S struct {
+	mb  map[bool]int
+	mk2 map[K2]int
+}
+
+func main() {
+	// 1. Single assign: && / || evaluates before RHS call that mutates cond.
+	{
+		ps := &S{mb: map[bool]int{}}
+		var xs2 []int
+		cond := false
+		ps.mb[cond && xs2[0] > 0] = func() int {
+			cond = true
+			fmt.Println("rhs:s-and")
+			return 7
+		}()
+		fmt.Println("s-and:", ps.mb[false], ps.mb[true])
+	}
+	{
+		ps := &S{mb: map[bool]int{}}
+		var xs2 []int
+		cond := true
+		ps.mb[cond || xs2[0] > 0] = func() int {
+			cond = false
+			fmt.Println("rhs:s-or")
+			return 8
+		}()
+		fmt.Println("s-or:", ps.mb[false], ps.mb[true])
+	}
+	// 2. Multi-assign and CompositeLit index with && before RHS call.
+	{
+		ps := &S{mb: map[bool]int{}}
+		cond := true
+		var x int
+		ps.mb[cond && true], x = func() int {
+			cond = false
+			fmt.Println("rhs:m-and")
+			return 9
+		}(), 1
+		fmt.Println("m-and:", ps.mb[false], ps.mb[true], x)
+	}
+	{
+		ps := &S{mk2: map[K2]int{}}
+		ys := []int{5}
+		cond := false
+		var xs2 []int
+		ps.mk2[K2{B: cond && xs2[0] > 0, X: ys[0]}] = func() int {
+			cond = true
+			fmt.Println("rhs:klit")
+			return 11
+		}()
+		fmt.Println("klit:", ps.mk2[K2{B: false, X: 5}], ps.mk2[K2{B: true, X: 5}])
+	}
+	// 3. for-post (callOnly): && / || evaluates before RHS call.
+	{
+		ps := &S{mb: map[bool]int{}}
+		var xs2 []int
+		cond := false
+		for k := 0; k < 1; ps.mb[cond && xs2[0] > 0], k = func() int {
+			cond = true
+			fmt.Println("rhs:fp-and")
+			return 12
+		}(), k+1 {
+		}
+		fmt.Println("fp-and:", ps.mb[false], ps.mb[true])
+	}
+	{
+		ps := &S{mb: map[bool]int{}}
+		var xs2 []int
+		cond := true
+		for k := 0; k < 1; ps.mb[cond || xs2[0] > 0], k = func() int {
+			cond = false
+			fmt.Println("rhs:fp-or")
+			return 13
+		}(), k+1 {
+		}
+		fmt.Println("fp-or:", ps.mb[false], ps.mb[true])
+	}
+	// 4. Comma-ok map index and type assertion (callOnly): && evaluates before RHS call.
+	{
+		ps := &S{mb: map[bool]int{}}
+		var xs2 []int
+		cond := false
+		var ok bool
+		ps.mb[cond && xs2[0] > 0], ok = func() map[int]int {
+			cond = true
+			fmt.Println("rhs:comap")
+			return map[int]int{0: 14}
+		}()[0]
+		fmt.Println("comap:", ps.mb[false], ps.mb[true], ok)
+	}
+	{
+		ps := &S{mb: map[bool]int{}}
+		var xs2 []int
+		cond := false
+		var ok bool
+		ps.mb[cond && xs2[0] > 0], ok = func() any {
+			cond = true
+			fmt.Println("rhs:cota")
+			return 15
+		}().(int)
+		fmt.Println("cota:", ps.mb[false], ps.mb[true], ok)
+	}
+}
+`,
+		[
+			"rhs:s-and",
+			"s-and: 7 0",
+			"rhs:s-or",
+			"s-or: 0 8",
+			"rhs:m-and",
+			"m-and: 0 9 1",
+			"rhs:klit",
+			"klit: 11 0",
+			"rhs:fp-and",
+			"fp-and: 12 0",
+			"rhs:fp-or",
+			"fp-or: 0 13",
+			"rhs:comap",
+			"comap: 14 0 true",
+			"rhs:cota",
+			"cota: 15 0 true",
+			"",
+		].join("\n"),
+	);
+});

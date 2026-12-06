@@ -117,6 +117,19 @@ function selectorTouchesFields(n, fields) {
 	return !!path?.some((s) => fields.has(s.name));
 }
 
+// Per the Go spec (Order of evaluation), non-constant calls, receives, and
+// binary logical operations (&& / ||) are evaluated in lexical left-to-right
+// order.
+function hasOrderedOp(n) {
+	if (!n || typeof n !== "object") return false;
+	if (Array.isArray(n)) return n.some(hasOrderedOp);
+	if (n._const) return false;
+	if (n.kind === "CallExpr" && !n._isTypeConversion) return true;
+	if (n.kind === "UnaryExpr" && n.op === "<-") return true;
+	if (n.kind === "BinaryExpr" && (n.op === "&&" || n.op === "||")) return true;
+	return someChild(n, hasOrderedOp);
+}
+
 export function lhsOperandBinds(
 	lhs,
 	rhs,
@@ -129,7 +142,10 @@ export function lhsOperandBinds(
 	},
 ) {
 	if (lhs.length < 2 && !single) return [];
-	const ordered = hasCallOrReceive(rhs) || hasCallOrReceive(lhs);
+	const ordered =
+		hasCallOrReceive(rhs) ||
+		hasCallOrReceive(lhs) ||
+		(hasOrderedOp(lhs) && hasOrderedOp(rhs));
 	const assigned = new Set(
 		lhs
 			.map(unwrapParen)
@@ -159,7 +175,7 @@ export function lhsOperandBinds(
 	};
 	const needsTemp = (n) => {
 		if (!ordered) return mentions(n);
-		if (callOnly) return hasCallOrReceive(n) || mentions(n);
+		if (callOnly) return hasOrderedOp(n) || mentions(n);
 		return !isConst(n);
 	};
 	const shouldDescend = (key, operand) =>

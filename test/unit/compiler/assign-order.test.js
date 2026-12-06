@@ -174,3 +174,37 @@ test("assign-order: deref and aggregate writes alias field, index, and promoted 
 		["IndexExpr.expr:UnaryExpr", "IndexExpr.index:IndexExpr"],
 	);
 });
+
+test("assign-order: callOnly binds operands with non-const && or ||", () => {
+	const sc = binds(
+		"m := map[bool]int{}\nvar xs []int\ncond := false\nvar k int\nm[cond && xs[0] > 0], k = f(), 1",
+		{ callOnly: true },
+	);
+	assert.deepStrictEqual(
+		sc.map(({ node, key }) => `${node.kind}.${key}:${node[key].kind}`),
+		["IndexExpr.index:BinaryExpr"],
+	);
+
+	const scOr = binds(
+		"m := map[bool]int{}\nvar xs []int\ncond := true\nvar k int\nm[cond || xs[0] > 0], k = f(), 1",
+		{ callOnly: true },
+	);
+	assert.deepStrictEqual(
+		scOr.map(({ node, key }) => `${node.kind}.${key}:${node[key].kind}`),
+		["IndexExpr.index:BinaryExpr"],
+	);
+
+	const constSc = binds(
+		"m := map[bool]int{}\nvar k int\nm[true && false], k = f(), 1",
+		{ callOnly: true },
+	);
+	assert.deepStrictEqual(constSc, []);
+
+	const bothSc = binds(
+		"m := map[bool]int{}\nvar xs []int\ncond, cond2 := false, false\nvar b bool\nm[cond && xs[0] > 0], b = 1, cond2 && xs[0] > 0",
+	);
+	assert.deepStrictEqual(
+		bothSc.map(({ node, key }) => `${node.kind}.${key}:${node[key].kind}`),
+		["IndexExpr.expr:Ident", "IndexExpr.index:BinaryExpr"],
+	);
+});

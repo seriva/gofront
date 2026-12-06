@@ -583,6 +583,12 @@ export class StmtsEmitter {
 			case "Ident":
 				return this._independentIdent(node, roots);
 			case "BinaryExpr":
+				if (
+					!node._const &&
+					(node.op === "/" || node.op === "%") &&
+					!isFloat(this._exprGoType(node))
+				)
+					return false;
 				return (
 					this._independentOf(node.left, roots) &&
 					this._independentOf(node.right, roots)
@@ -1550,8 +1556,11 @@ export class StmtsEmitter {
 		return step.arrInfo.elemWType;
 	}
 
+	// Per Go spec (Order of evaluation), non-constant calls, receives, and
+	// binary logical operations (&& / ||) must run in lexical left-to-right
+	// order before later ordered operations (including RHS calls).
 	_isOrderedExprBoundary(node) {
-		if (!node) return false;
+		if (!node || node._const) return false;
 		if (node.kind === "CallExpr" && !node._isTypeConversion) return true;
 		if (node.kind === "UnaryExpr" && node.op === "<-") return true;
 		return node.kind === "BinaryExpr" && (node.op === "&&" || node.op === "||");
