@@ -2670,43 +2670,50 @@ function bindExports(src) {
 	return `${head}${binds}\n${tail}`;
 }
 
-// Positional slots matching the JS backend's struct constructor: every declared
-// field in order, collapsing duplicate hidden `_` fields because the JS backend
-// keys `resolved.fields` in a Map by name.
+// Positional slots matching the JS backend's struct constructor: `_resolveStructType`
+// stores fields in a Map keyed by name, so repeated `_` fields overwrite the first
+// `_` slot with the last `_` field's entry.
 function jsCtorFields(fields) {
-	let seenBlank = false;
-	const out = [];
-	for (const f of fields) {
-		if (f.name === "_") {
-			if (seenBlank && f.desc?.k === "hidden") continue;
-			seenBlank = true;
-		}
-		out.push(f);
-	}
-	return out;
+	const byName = new Map();
+	for (const f of fields) byName.set(f.name, f);
+	return [...byName.values()];
+}
+
+// WASM-side zero value for a visible struct field shadowed in JS by a later
+// blank `_` field (neither `o._` nor a constructor parameter holds its type).
+function zeroInExpr(desc, m = null) {
+	if (isBothStruct(desc))
+		return `${P}to_${desc.name}(null, ${desc.ptr ? "false" : "true"}${m ? `, ${m}` : ""})`;
+	if (desc.k === "struct" || desc.k === "anon_struct")
+		return inExpr(desc, "null");
+	return inExpr(desc, zeroExpr(desc));
 }
 
 function genBothStruct(out, name, fields) {
 	const visible = fields.filter((f) => f.desc?.k !== "hidden");
+	const ctorFields = jsCtorFields(fields);
+	const ctorSet = new Set(ctorFields);
+	const exposed = visible.filter((f) => ctorSet.has(f));
 	const cls = jsClassName(name);
 	const toArgs = visible.map((f) => {
+		if (!ctorSet.has(f)) return zeroInExpr(f.desc, "m");
 		const v = `o.${jsMemberName(f.name)}`;
 		if (isBothStruct(f.desc))
 			return `${P}to_${f.desc.name}(${v}, ${f.desc.ptr ? "false" : "true"}, m)`;
 		return inExpr(f.desc, v);
 	});
-	const backLines = visible.map((f) => {
+	const backLines = exposed.map((f) => {
 		const got = `__w.__get_${name}_${f.name}(r)`;
 		if (isBothStruct(f.desc))
 			return `\t${P}back_${f.desc.name}(${got}, o.${jsMemberName(f.name)});`;
 		return `\to.${jsMemberName(f.name)} = ${outExpr(f.desc, got)};`;
 	});
-	const fromArgs = jsCtorFields(fields).map((f) =>
+	const fromArgs = ctorFields.map((f) =>
 		f.desc?.k === "hidden"
 			? "undefined"
 			: outExpr(f.desc, `__w.__get_${name}_${f.name}(r)`),
 	);
-	const viewProps = visible.map((f) => {
+	const viewProps = exposed.map((f) => {
 		const got = `__w.__get_${name}_${f.name}(this.__ref)`;
 		return `"${jsMemberName(f.name)}": { "enumerable": true, "get"() { return ${viewExpr(f.desc, got)}; }, "set"(v) { __w.__set_${name}_${f.name}(this.__ref, ${inExpr(f.desc, "v")}); } }`;
 	});
@@ -2894,12 +2901,16 @@ function genGenericClasses(out, needs, meta) {
 function genHandleStruct(out, name, fields, methods, promoted = []) {
 	const visible = fields.filter((f) => f.desc?.k !== "hidden");
 	const ctorFields = jsCtorFields(fields);
+	const ctorSet = new Set(ctorFields);
+	const exposed = visible.filter((f) => ctorSet.has(f));
 	const cls = jsClassName(name);
 	// `$`-suffixed params keep the mangler from renaming the matching getters.
 	const ctorParams = ctorFields.map((f, i) =>
 		f.desc?.k === "hidden" ? `__$h${i}` : `${f.name}$ = ${zeroExpr(f.desc)}`,
 	);
-	const ctorArgs = visible.map((f) => inExpr(f.desc, `${f.name}$`));
+	const ctorArgs = visible.map((f) =>
+		ctorSet.has(f) ? inExpr(f.desc, `${f.name}$`) : zeroInExpr(f.desc),
+	);
 	const fromArgs = ctorFields.map((f) =>
 		f.desc?.k === "hidden" ? "undefined" : `o.${jsMemberName(f.name)}`,
 	);
@@ -2930,7 +2941,7 @@ class ${cls} {
 	}
 	__clone() { return ${cls}.__wrap(__w.__clone_${name}(this.__ref)); }`,
 	];
-	for (const f of visible) {
+	for (const f of exposed) {
 		const got = `__w.__get_${name}_${f.name}(this.__ref)`;
 		lines.push(
 			`\tget ${jsMemberName(f.name)}() { return ${viewExpr(f.desc, got)}; }`,

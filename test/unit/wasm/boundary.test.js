@@ -3452,3 +3452,211 @@ func main() {
 		].join("\n"),
 	);
 });
+
+test("mixed hidden and visible blank struct fields align on wasm and both targets", async () => {
+	const res = await compileHybridProject(
+		{
+			"shared/shared.go": `//gofront:target both
+package shared
+
+type Inner struct {
+	V int
+}
+
+type HiddenFirst struct {
+	_    map[[2]int]string
+	_    int
+	Name string
+}
+
+type HiddenSplit struct {
+	_    map[[2]int]string
+	A    int
+	_    int
+	Name string
+}
+
+type VisibleFirst struct {
+	_    int64
+	_    map[[2]int]string
+	Name string
+}
+
+type VisibleStructFirst struct {
+	_    Inner
+	_    map[[2]int]string
+	Name string
+}
+
+type Sandwich struct {
+	_    map[[2]int]string
+	_    int64
+	_    map[[2]int]int
+	Name string
+}
+`,
+			"w/w.go": `//gofront:target wasm
+package w
+
+import "../shared"
+
+type LocalInner struct {
+	V int
+}
+
+type WasmHiddenFirst struct {
+	_    map[[2]int]string
+	_    int
+	Name string
+}
+
+type WasmHiddenSplit struct {
+	_    map[[2]int]string
+	A    int
+	_    int
+	Name string
+}
+
+type WasmVisibleFirst struct {
+	_    int64
+	_    map[[2]int]string
+	Name string
+}
+
+type WasmVisibleStructFirst struct {
+	_    LocalInner
+	_    map[[2]int]string
+	Name string
+}
+
+type WasmSandwich struct {
+	_    map[[2]int]string
+	_    int64
+	_    map[[2]int]int
+	Name string
+}
+
+type GenHiddenFirst[K comparable, V any] struct {
+	_    map[K]V
+	_    int
+	Name string
+}
+
+type GenVisibleFirst[K comparable, V any] struct {
+	_    int64
+	_    map[K]V
+	Name string
+}
+
+type ViewHolder struct {
+	VF shared.VisibleFirst
+	HF shared.HiddenFirst
+}
+
+func ReadHF(s WasmHiddenFirst) string { return s.Name }
+func ReadHS(s WasmHiddenSplit) (int, string) { return s.A, s.Name }
+func ReadVF(s WasmVisibleFirst) string { return s.Name }
+func ReadVSF(s WasmVisibleStructFirst) string { return s.Name }
+func ReadSW(s WasmSandwich) string { return s.Name }
+func TouchGHF(g *GenHiddenFirst[[2]int, string]) string { return g.Name }
+func TouchGVF(g *GenVisibleFirst[[2]int, string]) string { return g.Name }
+
+func RTHF(s shared.HiddenFirst) shared.HiddenFirst {
+	s.Name += "!"
+	return s
+}
+func RTHS(s shared.HiddenSplit) shared.HiddenSplit {
+	s.A += 1
+	s.Name += "!"
+	return s
+}
+func RTVF(s shared.VisibleFirst) shared.VisibleFirst {
+	s.Name += "!"
+	return s
+}
+func RTVFPtr(s *shared.VisibleFirst) *shared.VisibleFirst {
+	s.Name += "?"
+	return s
+}
+func RTVSF(s shared.VisibleStructFirst) shared.VisibleStructFirst {
+	s.Name += "!"
+	return s
+}
+func RTSW(s shared.Sandwich) shared.Sandwich {
+	s.Name += "!"
+	return s
+}
+`,
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./shared"
+	"./w"
+)
+
+func main() {
+	hf := w.WasmHiddenFirst{Name: "ok"}
+	fmt.Println(hf.Name, w.ReadHF(hf))
+
+	hs := w.WasmHiddenSplit{A: 7, Name: "ok"}
+	ha, hn := w.ReadHS(hs)
+	fmt.Println(hs.A, hs.Name, ha, hn)
+
+	vf := w.WasmVisibleFirst{Name: "vf"}
+	fmt.Println(vf.Name, w.ReadVF(vf))
+
+	vsf := w.WasmVisibleStructFirst{Name: "vsf"}
+	fmt.Println(vsf.Name, w.ReadVSF(vsf))
+
+	sw := w.WasmSandwich{Name: "sw"}
+	fmt.Println(sw.Name, w.ReadSW(sw))
+
+	ghf := w.GenHiddenFirst[[2]int, string]{Name: "ghf"}
+	gvf := w.GenVisibleFirst[[2]int, string]{Name: "gvf"}
+	fmt.Println(ghf.Name, w.TouchGHF(&ghf), gvf.Name, w.TouchGVF(&gvf))
+
+	bhf := w.RTHF(shared.HiddenFirst{Name: "ok"})
+	bhs := w.RTHS(shared.HiddenSplit{A: 7, Name: "ok"})
+	bvf := w.RTVF(shared.VisibleFirst{Name: "vf"})
+	bvfp := shared.VisibleFirst{Name: "ptr"}
+	rvfp := w.RTVFPtr(&bvfp)
+	bvsf := w.RTVSF(shared.VisibleStructFirst{Name: "vsf"})
+	bsw := w.RTSW(shared.Sandwich{Name: "sw"})
+	fmt.Println(bhf.Name, bhs.A, bhs.Name, bvf.Name, bvfp.Name, rvfp.Name, bvsf.Name, bsw.Name)
+
+	vh := w.ViewHolder{VF: shared.VisibleFirst{Name: "v1"}, HF: shared.HiddenFirst{Name: "h1"}}
+	vh.VF.Name = "v2"
+	vh.HF.Name = "h2"
+	fmt.Println(vh.VF.Name, vh.HF.Name)
+}
+`,
+		},
+		{
+			exports: ["WasmHiddenFirst", "WasmVisibleFirst", "ReadHF", "ReadVF"],
+		},
+	);
+	assertEqual(
+		res.lines.join("\n"),
+		[
+			"ok ok",
+			"7 ok 7 ok",
+			"vf vf",
+			"vsf vsf",
+			"sw sw",
+			"ghf ghf gvf gvf",
+			"ok! 8 ok! vf! ptr? ptr? vsf! sw!",
+			"v2 h2",
+		].join("\n"),
+	);
+	assertEqual(
+		res.mod.WasmHiddenFirst.from({ Name: "from-hf" }).Name,
+		"from-hf",
+	);
+	assertEqual(
+		res.mod.WasmVisibleFirst.from({ Name: "from-vf" }).Name,
+		"from-vf",
+	);
+	assertEqual(res.mod.ReadHF({ Name: "plain-hf" }), "plain-hf");
+	assertEqual(res.mod.ReadVF({ Name: "plain-vf" }), "plain-vf");
+});
