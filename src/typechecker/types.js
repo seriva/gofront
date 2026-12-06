@@ -1155,6 +1155,45 @@ function declaresField(st, name) {
 	);
 }
 
+function embeddedStructOf(f) {
+	if (!f.embedded) return null;
+	const name = embeddedFieldName(f);
+	if (!name) return null;
+	const inner = underlyingOf(f.type);
+	const isPtr = inner?.kind === "pointer";
+	const st = underlyingOf(isPtr ? inner.base : inner);
+	return st?.kind === "struct" && st._structFields
+		? { name, type: f.type, isPtr, st }
+		: null;
+}
+
+/**
+ * Returns the embedded-field promotion path (shallowest depth first) for
+ * selecting `name` on `exprType`, or `null` when `name` is declared directly
+ * on `exprType` or `exprType` is not a struct. Each entry is
+ * `{ name, type, isPtr }`, ending with the target field.
+ */
+export function promotedFieldPath(exprType, name, seen = new Set()) {
+	let u = underlyingOf(exprType);
+	if (u?.kind === "pointer") u = underlyingOf(u.base);
+	if (u?.kind !== "struct" || !u._structFields || seen.has(u)) return null;
+	if (declaresField(u, name)) return null;
+	seen.add(u);
+	let best = null;
+	for (const f of u._structFields) {
+		const emb = embeddedStructOf(f);
+		if (!emb) continue;
+		const sub = declaresField(emb.st, name)
+			? [{ name, type: emb.st.fields?.get(name) ?? null, isPtr: false }]
+			: promotedFieldPath(emb.st, name, seen);
+		if (!sub) continue;
+		const cand = [{ name: emb.name, type: emb.type, isPtr: emb.isPtr }, ...sub];
+		if (!best || cand.length < best.length) best = cand;
+	}
+	seen.delete(u);
+	return best;
+}
+
 // The shallowest depth at which `struct` promotes a field `name` from its
 // embedded types, and how many promotion paths reach it at that depth:
 // { depth, count }, or null when no embedded type offers one.

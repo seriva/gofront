@@ -1105,3 +1105,369 @@ func main() {
 		].join("\n"),
 	);
 });
+
+test("aliased pointer and embedded writes preserve pre-store targets across all targets", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Sub struct {
+	X int
+}
+
+type SP struct {
+	P *int
+}
+
+type SP2 struct {
+	P *Sub
+}
+
+type Inner struct {
+	X    int
+	PSub *Sub
+	Sub  Sub
+}
+
+type OuterPtr struct {
+	*Inner
+}
+
+type OuterVal struct {
+	Inner
+}
+
+type S struct {
+	P *Sub
+}
+
+func fInt(label string) int {
+	fmt.Println("rhs:" + label)
+	return 7
+}
+
+func twoSP2(nw *Sub) (SP2, int) {
+	fmt.Println("rhs:twoSP2")
+	return SP2{P: nw}, 7
+}
+
+func main() {
+	// 1. Pointer deref aliasing field / deref / local struct / array.
+	{
+		old, nw := &Sub{X: 10}, &Sub{X: 20}
+		p := &SP2{P: old}
+		*p, p.P.X = SP2{P: nw}, fInt("dsa")
+		fmt.Println("dsa:", old.X, nw.X)
+	}
+	{
+		old, nw := &Sub{X: 10}, &Sub{X: 20}
+		p := &SP2{P: old}
+		*p, p.P.X = SP2{P: nw}, 7
+		fmt.Println("dsa-nc:", old.X, nw.X)
+	}
+	{
+		old, nw := &Sub{X: 10}, &Sub{X: 20}
+		p := &SP2{P: old}
+		*p, p.P.X = twoSP2(nw)
+		fmt.Println("twoSP2:", old.X, nw.X)
+	}
+	{
+		a, b := 10, 20
+		sp := &SP{P: &a}
+		*sp, *sp.P = SP{P: &b}, fInt("dsp")
+		fmt.Println("dsp:", a, b)
+	}
+	{
+		a, b := 10, 20
+		sp := &SP{P: &a}
+		*sp, *sp.P = SP{P: &b}, 7
+		fmt.Println("dsp-nc:", a, b)
+	}
+	{
+		old, nw := &Sub{X: 10}, &Sub{X: 20}
+		s := S{P: old}
+		p := &s
+		*p, s.P.X = S{P: nw}, fInt("deref-var")
+		fmt.Println("deref-var:", old.X, nw.X)
+	}
+	{
+		old, nw := &Sub{X: 10}, &Sub{X: 20}
+		s := S{P: old}
+		p := &s
+		s, p.P.X = S{P: nw}, fInt("var-ptr")
+		fmt.Println("var-ptr:", old.X, nw.X)
+	}
+	{
+		old, nw := &Sub{X: 10}, &Sub{X: 20}
+		arr := [2]*Sub{old, nil}
+		p := &arr
+		arr, p[0].X = [2]*Sub{nw, nil}, fInt("arr-ptr")
+		fmt.Println("arr-ptr:", old.X, nw.X)
+	}
+
+	// 2. Promoted embedded fields (*Inner and Inner).
+	{
+		old, nw := &Sub{X: 10}, &Sub{X: 20}
+		o := &OuterPtr{Inner: &Inner{PSub: old}}
+		o.Inner, o.PSub.X = &Inner{PSub: nw}, fInt("embi")
+		fmt.Println("embi:", old.X, nw.X)
+	}
+	{
+		old, nw := &Sub{X: 10}, &Sub{X: 20}
+		o := &OuterVal{Inner: Inner{PSub: old}}
+		o.Inner, o.PSub.X = Inner{PSub: nw}, fInt("emb")
+		fmt.Println("emb:", old.X, nw.X)
+	}
+	{
+		old, nw := &Sub{X: 10}, &Sub{X: 20}
+		o := &OuterPtr{Inner: &Inner{PSub: old}}
+		o.Inner, o.PSub.X = &Inner{PSub: nw}, 7
+		fmt.Println("embi-nc:", old.X, nw.X)
+	}
+	{
+		oldIn, nwIn := &Inner{X: 10}, &Inner{X: 20}
+		o := &OuterPtr{Inner: oldIn}
+		o.Inner, o.X = nwIn, fInt("embx")
+		fmt.Println("embx:", oldIn.X, nwIn.X)
+	}
+	{
+		o := &OuterVal{Inner: Inner{X: 10}}
+		o.Inner, o.X = Inner{X: 20}, 7
+		fmt.Println("embval-x:", o.X, o.Inner.X)
+	}
+	{
+		oldIn, nwIn := &Inner{Sub: Sub{X: 10}}, &Inner{Sub: Sub{X: 20}}
+		o := &OuterPtr{Inner: oldIn}
+		o.Inner, o.Sub.X = nwIn, 7
+		fmt.Println("embsub:", oldIn.Sub.X, nwIn.Sub.X)
+	}
+}
+`,
+		[
+			"rhs:dsa",
+			"dsa: 7 20",
+			"dsa-nc: 7 20",
+			"rhs:twoSP2",
+			"twoSP2: 7 20",
+			"rhs:dsp",
+			"dsp: 7 20",
+			"dsp-nc: 7 20",
+			"rhs:deref-var",
+			"deref-var: 7 20",
+			"rhs:var-ptr",
+			"var-ptr: 7 20",
+			"rhs:arr-ptr",
+			"arr-ptr: 7 20",
+			"rhs:embi",
+			"embi: 7 20",
+			"rhs:emb",
+			"emb: 7 20",
+			"embi-nc: 7 20",
+			"rhs:embx",
+			"embx: 7 20",
+			"embval-x: 7 7",
+			"embsub: 7 20",
+			"",
+		].join("\n"),
+	);
+});
+
+test("deferred embedded nil checks and nested index chains panic in left-to-right order after RHS", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type Sub struct {
+	X int
+}
+
+type Elem struct {
+	X int
+}
+
+type Inner struct {
+	X    int
+	PSub *Sub
+}
+
+type OuterPtr struct {
+	*Inner
+}
+
+type PA struct {
+	Arr *[2]int
+}
+
+type S struct {
+	A      int
+	Xs     []int
+	Arr    [2]int
+	P      *Sub
+	PElems []Elem
+	M      map[int]int
+}
+
+func fInt(label string) int {
+	fmt.Println("rhs:" + label)
+	return 7
+}
+
+func try(name string, f func()) {
+	defer func() {
+		fmt.Println(name, recover())
+	}()
+	f()
+}
+
+func main() {
+	try("emb-inner-nil", func() {
+		o := &OuterPtr{}
+		defer func() { fmt.Println("emb-inner-nil-stored:", o.Inner != nil) }()
+		o.Inner, o.PSub.X = &Inner{PSub: &Sub{X: 1}}, fInt("emb-inner-nil")
+	})
+	try("emb-x-nil", func() {
+		o := &OuterPtr{}
+		defer func() { fmt.Println("emb-x-nil-stored:", o.Inner != nil) }()
+		o.Inner, o.X = &Inner{X: 1}, fInt("emb-x-nil")
+	})
+	try("otn", func() {
+		var ps *S
+		var xs [][]int
+		var x int
+		xs[0][ps.A], x = fInt("otn"), 1
+		_ = x
+	})
+	try("otnc", func() {
+		var ps *S
+		var xs [][]int
+		xs[0][ps.A] += fInt("otnc")
+	})
+	try("nbo", func() {
+		var ps *S
+		var xs2 []int
+		var x int
+		ps.Xs[xs2[0]], x = fInt("nbo"), 1
+		_ = x
+	})
+	try("nboc", func() {
+		var ps *S
+		var xs2 []int
+		ps.Xs[xs2[0]] += fInt("nboc")
+	})
+	try("parr-nbo", func() {
+		var pArr *[2]int
+		var xs2 []int
+		var x int
+		pArr[xs2[0]], x = fInt("parr-nbo"), 1
+		_ = x
+	})
+	try("pa-arr-nbo", func() {
+		pa := &PA{}
+		var xs2 []int
+		var x int
+		pa.Arr[xs2[0]], x = fInt("pa-arr-nbo"), 1
+		_ = x
+	})
+	try("ps-arr-nbo", func() {
+		var ps *S
+		var xs2 []int
+		var x int
+		ps.Arr[xs2[0]], x = fInt("ps-arr-nbo"), 1
+		_ = x
+	})
+	try("single-otn", func() {
+		var ps *S
+		var xs [][]int
+		xs[0][ps.A] = fInt("s-otn")
+	})
+	try("single-nbo", func() {
+		var ps *S
+		var xs2 []int
+		ps.Xs[xs2[0]] = fInt("s-nbo")
+	})
+	try("single-field-otn", func() {
+		var ps *S
+		var xs [][]Elem
+		xs[0][ps.A].X = fInt("sf-otn")
+	})
+	try("single-field-nbo", func() {
+		var ps *S
+		var xs2 []int
+		ps.PElems[xs2[0]].X = fInt("sf-nbo")
+	})
+	try("single-parr-nbo", func() {
+		var pArr *[2]int
+		var xs2 []int
+		pArr[xs2[0]] = fInt("sp-nbo")
+	})
+	try("single-map-nbo", func() {
+		var ps *S
+		var xs2 []int
+		ps.M[xs2[0]] = fInt("sm-nbo")
+	})
+	try("cross-target-order", func() {
+		var ps *S
+		var xs []*Sub
+		ps.P.X, xs[0], xs[0].X = fInt("cross"), &Sub{}, 1
+	})
+	try("otn-inner-nil", func() {
+		xs := [][]int{nil}
+		var ps *S
+		var x int
+		xs[0][ps.A], x = fInt("otn-in"), 1
+		_ = x
+	})
+	try("nbo-inner-empty", func() {
+		ps := &S{}
+		var xs2 []int
+		var x int
+		ps.Xs[xs2[0]], x = fInt("nbo-ie"), 1
+		_ = x
+	})
+}
+`,
+		[
+			"rhs:emb-inner-nil",
+			"emb-inner-nil-stored: false",
+			"emb-inner-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:emb-x-nil",
+			"emb-x-nil-stored: true",
+			"emb-x-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:otn",
+			"otn runtime error: index out of range [0] with length 0",
+			"rhs:otnc",
+			"otnc runtime error: index out of range [0] with length 0",
+			"rhs:nbo",
+			"nbo runtime error: invalid memory address or nil pointer dereference",
+			"rhs:nboc",
+			"nboc runtime error: invalid memory address or nil pointer dereference",
+			"rhs:parr-nbo",
+			"parr-nbo runtime error: invalid memory address or nil pointer dereference",
+			"rhs:pa-arr-nbo",
+			"pa-arr-nbo runtime error: invalid memory address or nil pointer dereference",
+			"rhs:ps-arr-nbo",
+			"ps-arr-nbo runtime error: invalid memory address or nil pointer dereference",
+			"rhs:s-otn",
+			"single-otn runtime error: index out of range [0] with length 0",
+			"rhs:s-nbo",
+			"single-nbo runtime error: invalid memory address or nil pointer dereference",
+			"rhs:sf-otn",
+			"single-field-otn runtime error: index out of range [0] with length 0",
+			"rhs:sf-nbo",
+			"single-field-nbo runtime error: invalid memory address or nil pointer dereference",
+			"rhs:sp-nbo",
+			"single-parr-nbo runtime error: invalid memory address or nil pointer dereference",
+			"rhs:sm-nbo",
+			"single-map-nbo runtime error: invalid memory address or nil pointer dereference",
+			"rhs:cross",
+			"cross-target-order runtime error: invalid memory address or nil pointer dereference",
+			"rhs:otn-in",
+			"otn-inner-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:nbo-ie",
+			"nbo-inner-empty runtime error: index out of range [0] with length 0",
+			"",
+		].join("\n"),
+	);
+});

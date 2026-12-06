@@ -1,7 +1,10 @@
 // src/backend/wasm/emit-stmts.js
 // FunctionEmitter mixin: statement emission (decls, assignment, control flow, return).
 
-import { lhsOperandBinds } from "../../lower/assign-order.js";
+import {
+	expandPromotedLhsSelectors,
+	lhsOperandBinds,
+} from "../../lower/assign-order.js";
 import {
 	loopVarsCapturedInLoop,
 	namedReturnSlotName,
@@ -371,18 +374,31 @@ export class StmtsEmitter {
 	// right-hand side and before any store.
 	// With `callOnly`, plain-variable operands are read after the right-hand
 	// side; only operands with a call or receive are bound first.
+	_emitHoistCheckIfDescendedBase(node, copyKey, deferred) {
+		if (!copyKey || node.kind !== "IndexExpr" || node.expr._parTmp) return;
+		const exprDecomp = this._decomposeLhsBase(node.expr);
+		if (exprDecomp.steps.length === 0) return;
+		const exprBase = this._prepareLhsBaseFrom(exprDecomp);
+		exprBase.emitPreRhs();
+		deferred.push({ base: exprBase, checkOnly: true });
+	}
+
 	_hoistLhsOperands(lhsNodes, rhsNodes, single = false, callOnly = false) {
+		const restorePromoted = expandPromotedLhsSelectors(lhsNodes);
 		const binds = lhsOperandBinds(lhsNodes, rhsNodes, {
 			single,
 			callOnly,
-			descendChains: true,
+			descendChains: false,
 			isConst: (n) => this._isConstOperand(n),
 			isAggregate: (n) => {
 				const t = n._type ?? this._resolveExprGoType(n);
 				return this._isValueStruct(t) || this._isValueArray(t);
 			},
 		});
-		if (binds.length === 0) return null;
+		if (binds.length === 0) {
+			restorePromoted();
+			return null;
+		}
 		const undo = [];
 		const names = [];
 		const deferred = [];
@@ -395,6 +411,7 @@ export class StmtsEmitter {
 			const copyKey = key === "index";
 			const decomp = this._decomposeLhsBase(operand);
 			if (decomp.steps.length > 0) {
+				this._emitHoistCheckIfDescendedBase(node, copyKey, deferred);
 				const base = this._prepareLhsBaseFrom(decomp, wType);
 				base.emitPreRhs();
 				deferred.push({ base, idx, goType, wType, copyKey });
@@ -410,14 +427,24 @@ export class StmtsEmitter {
 		return {
 			hasDeferred: deferred.length > 0,
 			materialize: () => {
-				for (const { base, idx, goType, wType, copyKey } of deferred) {
-					base.emitAddr();
-					if (copyKey) this._emitCopyIfValue({ _type: goType }, goType, wType);
-					this.pushInstruction({ op: "local.set", index: idx });
+				for (const entry of deferred) {
+					entry.base.emitAddr();
+					if (entry.checkOnly) {
+						this.pushInstruction("drop");
+						continue;
+					}
+					if (entry.copyKey)
+						this._emitCopyIfValue(
+							{ _type: entry.goType },
+							entry.goType,
+							entry.wType,
+						);
+					this.pushInstruction({ op: "local.set", index: entry.idx });
 				}
 			},
 			release: () => {
 				for (const [node, key, v] of undo) node[key] = v;
+				restorePromoted();
 				for (const n of names) this.locals.delete(n);
 				for (let i = deferred.length - 1; i >= 0; i--) {
 					deferred[i].base.release();
@@ -757,25 +784,7 @@ export class StmtsEmitter {
 				const mapInfo = this.mod.getMapType(keyType, valType);
 				const decomp = this._decomposeLhsBase(baseNode);
 				if (decomp.steps.length > 0) {
-					const base = this._prepareLhsBaseFrom(decomp, mapInfo.wType);
-					const keyTmp = this.acquireTemp(mapInfo.keyWType);
-					const valTmp = this.acquireTemp(mapInfo.valWType);
-					base.emitPreRhs();
-					this.emitExpr(l.index, mapInfo.keyWType);
-					this.pushInstruction({ op: "local.set", index: keyTmp });
-					this.emitExpr(r, mapInfo.valWType);
-					this._emitCopyIfValue(r, valType, mapInfo.valWType);
-					this.pushInstruction({ op: "local.set", index: valTmp });
-					base.emitAddr();
-					this.pushInstruction({ op: "local.get", index: keyTmp });
-					this.pushInstruction({ op: "local.get", index: valTmp });
-					this.pushInstruction({
-						op: "call",
-						funcIndex: this.mod.resolveFuncIndex(mapInfo.setFuncName),
-					});
-					this.releaseTemp(valTmp, mapInfo.valWType);
-					this.releaseTemp(keyTmp, mapInfo.keyWType);
-					base.release();
+					this._emitDeferredMapIndexAssign(l, r, mapInfo, valType, decomp);
 					return;
 				}
 				this.emitExpr(baseNode, mapInfo.wType);
@@ -1208,6 +1217,10 @@ export class StmtsEmitter {
 
 	_emitLhsElemIndexStep(step, inWType) {
 		if (step.sliceInfo) {
+			if (step.idxBase) {
+				step.idxBase.emitAddr();
+				this.pushInstruction({ op: "local.set", index: step.idxTmp });
+			}
 			this._emitDeferredSliceAddr(
 				step.sliceInfo,
 				inWType,
@@ -1235,6 +1248,7 @@ export class StmtsEmitter {
 			null,
 			step.idxTmp,
 			step.node.index,
+			step.idxBase,
 		);
 		this.pushInstruction({
 			op: "array.get",
@@ -1278,6 +1292,10 @@ export class StmtsEmitter {
 			return step.path[step.path.length - 1].field.wType;
 		}
 		if (step.kind === "mapIndex") {
+			if (step.idxBase) {
+				step.idxBase.emitAddr();
+				this.pushInstruction({ op: "local.set", index: step.idxTmp });
+			}
 			this.pushInstruction({ op: "local.get", index: step.idxTmp });
 			this.pushInstruction({
 				op: "call",
@@ -1315,10 +1333,21 @@ export class StmtsEmitter {
 		this.releaseTemp(sliceTmp, sliceWType);
 	}
 
-	_emitDeferredArrayAddr(rawBaseType, arrWType, constIdx, idxTmp, indexNode) {
+	_emitDeferredArrayAddr(
+		rawBaseType,
+		arrWType,
+		constIdx,
+		idxTmp,
+		indexNode,
+		idxBase = null,
+	) {
 		const arrTmp = this.acquireTemp(arrWType);
 		this.pushInstruction({ op: "local.set", index: arrTmp });
 		this._emitNilGuard(arrTmp, rawBaseType);
+		if (idxBase) {
+			idxBase.emitAddr();
+			this.pushInstruction({ op: "local.set", index: idxTmp });
+		}
 		this.pushInstruction({ op: "local.get", index: arrTmp });
 		if (constIdx !== null) {
 			this.pushInstruction({ op: "i32.const", value: constIdx });
@@ -1329,6 +1358,21 @@ export class StmtsEmitter {
 			});
 		}
 		this.releaseTemp(arrTmp, arrWType);
+	}
+
+	_emitStepIdxSpeculative(step) {
+		if (!step.idxBase) return;
+		this.pushInstruction({
+			op: "local.get",
+			index: step.idxBase.okTmp,
+		});
+		this.pushInstruction("i32.eqz");
+		this.pushInstruction({ op: "br_if", depth: 0 });
+		this.pushInstruction({
+			op: "local.get",
+			index: step.idxBase.resolvedTmp,
+		});
+		this.pushInstruction({ op: "local.set", index: step.idxTmp });
 	}
 
 	_emitSpeculativeBoundsBail(idxTmp, indexNode, emitLen) {
@@ -1348,6 +1392,7 @@ export class StmtsEmitter {
 		if (step.sliceInfo) {
 			const sliceTmp = this.acquireTemp(inWType);
 			this.pushInstruction({ op: "local.set", index: sliceTmp });
+			this._emitStepIdxSpeculative(step);
 			this._emitSpeculativeBoundsBail(step.idxTmp, step.node.index, () => {
 				this.pushInstruction({ op: "local.get", index: sliceTmp });
 				this.pushInstruction({
@@ -1396,6 +1441,7 @@ export class StmtsEmitter {
 			this.pushInstruction("ref.is_null");
 			this.pushInstruction({ op: "br_if", depth: 0 });
 		}
+		this._emitStepIdxSpeculative(step);
 		this._emitSpeculativeBoundsBail(step.idxTmp, step.node.index, () => {
 			this.pushInstruction({ op: "local.get", index: arrTmp });
 			this.pushInstruction("array.len");
@@ -1450,6 +1496,7 @@ export class StmtsEmitter {
 			return step.path[step.path.length - 1].field.wType;
 		}
 		if (step.kind === "mapIndex") {
+			this._emitStepIdxSpeculative(step);
 			this.pushInstruction({ op: "local.get", index: step.idxTmp });
 			this.pushInstruction({
 				op: "call",
@@ -1476,6 +1523,18 @@ export class StmtsEmitter {
 		return this._prepareLhsBaseFrom(this._decomposeLhsBase(expr), targetWType);
 	}
 
+	_prepareLhsIndexBase(indexNode, idxWType) {
+		const idxDecomp = this._decomposeLhsBase(indexNode);
+		const idxGoType = this._exprGoType(indexNode);
+		if (
+			idxDecomp.steps.length > 0 &&
+			sameWasmType(idxWType, this.toWasmType(idxGoType))
+		) {
+			return this._prepareLhsBaseFrom(idxDecomp, idxWType);
+		}
+		return null;
+	}
+
 	_prepareLhsStepIndices(steps, acquired) {
 		for (const step of steps) {
 			if (step.kind === "mapIndex") {
@@ -1493,14 +1552,10 @@ export class StmtsEmitter {
 				}
 			}
 			if (step.idxTmp !== undefined) {
-				const idxDecomp = this._decomposeLhsBase(step.node.index);
-				const idxGoType = this._exprGoType(step.node.index);
-				if (
-					idxDecomp.steps.length > 0 &&
-					sameWasmType(step.idxWType, this.toWasmType(idxGoType))
-				) {
-					step.idxBase = this._prepareLhsBaseFrom(idxDecomp, step.idxWType);
-				}
+				step.idxBase = this._prepareLhsIndexBase(
+					step.node.index,
+					step.idxWType,
+				);
 			}
 		}
 	}
@@ -1513,31 +1568,6 @@ export class StmtsEmitter {
 				this.emitExpr(step.node.index, step.idxWType);
 				this.pushInstruction({ op: "local.set", index: step.idxTmp });
 			}
-		}
-	}
-
-	_emitLhsStepIndexSpeculative(steps) {
-		for (const step of steps) {
-			if (!step.idxBase) continue;
-			this.pushInstruction({
-				op: "local.get",
-				index: step.idxBase.okTmp,
-			});
-			this.pushInstruction("i32.eqz");
-			this.pushInstruction({ op: "br_if", depth: 0 });
-			this.pushInstruction({
-				op: "local.get",
-				index: step.idxBase.resolvedTmp,
-			});
-			this.pushInstruction({ op: "local.set", index: step.idxTmp });
-		}
-	}
-
-	_emitLhsStepIndexReplay(steps) {
-		for (const step of steps) {
-			if (!step.idxBase) continue;
-			step.idxBase.emitAddr();
-			this.pushInstruction({ op: "local.set", index: step.idxTmp });
 		}
 	}
 
@@ -1582,7 +1612,6 @@ export class StmtsEmitter {
 				this.pushInstruction({ op: "local.set", index: okTmp });
 				this.pushInstruction({ op: "block", blockType: "void" });
 				this.pushControl("block");
-				this._emitLhsStepIndexSpeculative(steps);
 				replaySteps(true);
 				this.pushInstruction({ op: "local.set", index: resolvedTmp });
 				this.pushInstruction({ op: "i32.const", value: 1 });
@@ -1599,7 +1628,6 @@ export class StmtsEmitter {
 				this.pushInstruction("i32.eqz");
 				this.pushInstruction({ op: "if", blockType: "void" });
 				this.pushControl("if");
-				this._emitLhsStepIndexReplay(steps);
 				replaySteps(false);
 				this.pushInstruction({ op: "local.set", index: resolvedTmp });
 				this.pushInstruction("end");
@@ -1651,6 +1679,38 @@ export class StmtsEmitter {
 		this.releaseTemp(arr, arrT);
 	}
 
+	_emitDeferredMapIndexAssign(l, r, mapInfo, valType, decomp) {
+		const base = this._prepareLhsBaseFrom(decomp, mapInfo.wType);
+		const keyBase = this._prepareLhsIndexBase(l.index, mapInfo.keyWType);
+		const keyTmp = this.acquireTemp(mapInfo.keyWType);
+		const valTmp = this.acquireTemp(mapInfo.valWType);
+		base.emitPreRhs();
+		if (keyBase) {
+			keyBase.emitPreRhs();
+		} else {
+			this.emitExpr(l.index, mapInfo.keyWType);
+			this.pushInstruction({ op: "local.set", index: keyTmp });
+		}
+		this.emitExpr(r, mapInfo.valWType);
+		this._emitCopyIfValue(r, valType, mapInfo.valWType);
+		this.pushInstruction({ op: "local.set", index: valTmp });
+		base.emitAddr();
+		if (keyBase) {
+			keyBase.emitAddr();
+			this.pushInstruction({ op: "local.set", index: keyTmp });
+		}
+		this.pushInstruction({ op: "local.get", index: keyTmp });
+		this.pushInstruction({ op: "local.get", index: valTmp });
+		this.pushInstruction({
+			op: "call",
+			funcIndex: this.mod.resolveFuncIndex(mapInfo.setFuncName),
+		});
+		this.releaseTemp(valTmp, mapInfo.valWType);
+		this.releaseTemp(keyTmp, mapInfo.keyWType);
+		keyBase?.release();
+		base.release();
+	}
+
 	_emitDeferredIndexAssign(
 		l,
 		r,
@@ -1670,10 +1730,14 @@ export class StmtsEmitter {
 		const idxWType =
 			constIdx !== null ? null : this._isI32IndexExpr(l.index) ? "i32" : "i64";
 		const idxTmp = constIdx !== null ? null : this.acquireTemp(idxWType);
+		const idxBase =
+			idxTmp !== null ? this._prepareLhsIndexBase(l.index, idxWType) : null;
 
 		const emitPreRhs = () => {
 			base.emitPreRhs();
-			if (idxTmp !== null) {
+			if (idxBase) {
+				idxBase.emitPreRhs();
+			} else if (idxTmp !== null) {
 				this.emitExpr(l.index, idxWType);
 				this.pushInstruction({ op: "local.set", index: idxTmp });
 			}
@@ -1681,6 +1745,10 @@ export class StmtsEmitter {
 		const emitArrAndIdx = () => {
 			base.emitAddr();
 			if (sliceInfo) {
+				if (idxBase) {
+					idxBase.emitAddr();
+					this.pushInstruction({ op: "local.set", index: idxTmp });
+				}
 				this._emitDeferredSliceAddr(sliceInfo, targetWType, idxTmp, l.index);
 			} else {
 				this._emitDeferredArrayAddr(
@@ -1689,6 +1757,7 @@ export class StmtsEmitter {
 					constIdx,
 					idxTmp,
 					l.index,
+					idxBase,
 				);
 			}
 		};
@@ -1721,6 +1790,7 @@ export class StmtsEmitter {
 		}
 
 		if (idxTmp !== null) this.releaseTemp(idxTmp, idxWType);
+		idxBase?.release();
 		base.release();
 	}
 

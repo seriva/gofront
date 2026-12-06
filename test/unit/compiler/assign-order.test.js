@@ -131,3 +131,46 @@ test("assign-order: parenthesized LHS targets are tracked for aliasing", () => {
 	);
 	assert.deepStrictEqual(slotNames(b), ["UnaryExpr.operand"]);
 });
+
+test("assign-order: deref and aggregate writes alias field, index, and promoted operands", () => {
+	const dsa = binds(
+		"type Sub struct{ X int }\ntype SP2 struct{ P *Sub }\nvar p *SP2\nvar nw *Sub\n*p, p.P.X = SP2{P: nw}, f()",
+		{ descendChains: true },
+	);
+	assert.deepStrictEqual(
+		dsa.map(({ node, key }) => `${node.kind}.${key}:${node[key].kind}`),
+		["UnaryExpr.operand:Ident", "SelectorExpr.expr:SelectorExpr"],
+	);
+
+	const dsaNoCall = binds(
+		"type Sub struct{ X int }\ntype SP2 struct{ P *Sub }\nvar p *SP2\nvar nw *Sub\n*p, p.P.X = SP2{P: nw}, 7",
+	);
+	assert.deepStrictEqual(slotNames(dsaNoCall), ["SelectorExpr.expr"]);
+
+	const dsp = binds(
+		"type SP struct{ P *int }\nvar sp *SP\nvar b int\n*sp, *sp.P = SP{P: &b}, 7",
+	);
+	assert.deepStrictEqual(slotNames(dsp), ["UnaryExpr.operand"]);
+
+	const emb = binds(
+		"type Sub struct{ X int }\ntype Inner struct{ PSub *Sub }\ntype Outer struct{ *Inner }\nvar o *Outer\nvar nw *Sub\no.Inner, o.PSub.X = &Inner{PSub: nw}, f()",
+		{ descendChains: true },
+	);
+	assert.deepStrictEqual(
+		emb.map(({ node, key }) => `${node.kind}.${key}:${node[key].kind}`),
+		["SelectorExpr.expr:Ident", "SelectorExpr.expr:SelectorExpr"],
+	);
+
+	const agg = binds(
+		"type Sub struct{ X int }\ntype S struct{ P *Sub }\nvar s S\nvar p *S\nvar nw *Sub\ns, p.P.X = S{P: nw}, 7",
+	);
+	assert.deepStrictEqual(slotNames(agg), ["SelectorExpr.expr"]);
+
+	const parr = binds(
+		"var pArr *[2]int\nvar xs []int\nvar x int\npArr[xs[0]], x = f(), 1",
+	);
+	assert.deepStrictEqual(
+		parr.map(({ node, key }) => `${node.kind}.${key}:${node[key].kind}`),
+		["IndexExpr.expr:UnaryExpr", "IndexExpr.index:IndexExpr"],
+	);
+});
