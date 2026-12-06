@@ -1065,3 +1065,76 @@ func main() {
 		"1 42\n",
 	);
 });
+
+section("WASM Maps — Generic struct and array keys");
+
+test("generic struct-keyed and array-keyed maps hash by value without boundary error (Task 4.4)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ X int }
+
+func put[K comparable, V any](m map[K]V, k K, v V) { m[k] = v }
+
+type Cache[K comparable, V any] struct{ m map[K]V }
+
+func NewCache[K comparable, V any]() *Cache[K, V] { return &Cache[K, V]{m: map[K]V{}} }
+func (c *Cache[K, V]) Put(k K, v V)               { c.m[k] = v }
+func (c *Cache[K, V]) Get(k K) (V, bool)          { v, ok := c.m[k]; return v, ok }
+
+func main() {
+	mp := map[*S]int{}
+	put(mp, &S{1}, 1)
+	ms := map[S]int{}
+	put(ms, S{1}, 1)
+	put(ms, S{1}, 2)
+	fmt.Println(len(ms), ms[S{1}], len(mp))
+
+	c := NewCache[[2]int, string]()
+	c.Put([2]int{1, 2}, "a")
+	c.Put([2]int{1, 2}, "b")
+	v, ok := c.Get([2]int{1, 2})
+	fmt.Println(len(c.m), v, ok)
+}
+`,
+		"1 2 1\n1 b true\n",
+	);
+});
+
+test("distinct pointer, struct, and array map key types do not collide on wasm", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ X int }
+type SP *S
+
+func main() {
+	a1 := [1]int{1}
+	a2 := [2]int{1, 2}
+	m1 := map[[1]int]int{a1: 10}
+	m2 := map[[2]int]int{a2: 20}
+	fmt.Println(m1[[1]int{1}], m2[[2]int{1, 2}])
+
+	s1, s2 := &S{1}, &S{1}
+	ma := map[[1]*S]int{{s1}: 1, {s2}: 2}
+	mb := map[[1]S]int{{S{1}}: 1, {S{1}}: 2}
+	fmt.Println(len(ma), len(mb))
+
+	msp := map[SP]int{SP(s1): 1, SP(s2): 2}
+	ms := map[S]int{S{1}: 1, S{1}: 2}
+	fmt.Println(len(msp), len(ms))
+
+	pa := &[2]int{3, 4}
+	pb := &[2]int{3, 4}
+	mpa := map[*[2]int]int{pa: 1, pb: 2}
+	ma2 := map[[2]int]int{{3, 4}: 1, {3, 4}: 2}
+	fmt.Println(len(mpa), len(ma2))
+}
+`,
+		"10 20\n2 1\n2 1\n2 1\n",
+	);
+});

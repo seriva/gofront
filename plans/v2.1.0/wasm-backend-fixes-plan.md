@@ -205,7 +205,7 @@ Fix the `wasm`-only internal compiler errors, invalid modules and wrong results 
   - Test: `test/unit/wasm/scalars.test.js` — F128 (`int64`), S-wb17 (`int`, `uint64`) and the controls, `assertProgramOutput`
   - Done when: `"�"` for every 64-bit source, controls unchanged
 
-- [ ] Task 4.4: Generic struct-keyed and array-keyed maps on `wasm` hash by value (`put[K comparable]` with `map[S]int`, `Cache[[2]int, string]`) (folded 2026-12-02, PR #359 follow-up)
+- [x] Task 4.4: Generic struct-keyed and array-keyed maps on `wasm` hash by value (`put[K comparable]` with `map[S]int`, `Cache[[2]int, string]`) (folded 2026-12-02, PR #359 follow-up)
   - Files: `src/backend/wasm/emit-maps.js`, `src/backend/wasm/monomorph.js`
   - Test: `test/unit/wasm/maps.test.js` — `put(ms, S{1}, 1); put(ms, S{1}, 2)` (`1 2 1`), `Cache[[2]int, string]`
   - Done when: both match Go on `wasm` without map-boundary error

@@ -14,6 +14,7 @@ import {
 	isScalarType,
 	isSliceType,
 	PANIC_NIL_STRUCT,
+	pointerBase,
 	structFieldList,
 	structFieldsKey,
 	toWasmType,
@@ -692,11 +693,14 @@ export class ModuleEmitter {
 	getMapType(keyGoType, valGoType) {
 		const keyWType = toWasmType(keyGoType, this.checker, this);
 		const valWType = toWasmType(valGoType, this.checker, this);
-		// Vector keys share one wasm type but compare differently (floats vs
-		// mask words), so the Go type is part of the key.
+		// Vector, pointer, and array keys can share one wasm type while
+		// hashing/comparing differently (e.g. `*S` vs `S`, `[1]int` vs `[2]int`,
+		// or `v128` floats vs masks), so include the Go type in the key.
 		const keyPart =
-			keyWType === "v128"
-				? `v128_${goTypeKey(keyGoType, this.checker)}`
+			keyWType === "v128" ||
+			pointerBase(keyGoType, this.checker) ||
+			isArrayType(keyGoType, this.checker)
+				? `${wTypeKey(keyWType)}_${goTypeKey(keyGoType, this.checker)}`
 				: wTypeKey(keyWType);
 		const key = `${keyPart}:${wTypeKey(valWType)}`;
 		if (this.mapTypes.has(key)) {
