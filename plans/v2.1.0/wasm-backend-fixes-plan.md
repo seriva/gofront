@@ -219,7 +219,7 @@ Fix the `wasm`-only internal compiler errors, invalid modules and wrong results 
   - Files: `src/backend/wasm/boundary.js`, `src/backend/wasm/types.js`
   - Test: `test/unit/wasm/structs.test.js` — F102, S-wb20 (no pointer; scalar blanks); one-blank control
   - Done when: `[7 8]` / `[7 0]` / `3`, valid module
-- [ ] Task 5.3: WASM boundary interface errors strip internal `$$pkg` suffixes via `displayTypeName` (F92, moved back from dropped `diagnostic-text-2` 2026-12-02)
+- [x] Task 5.3: WASM boundary interface errors strip internal `$$pkg` suffixes via `displayTypeName` (F92, moved back from dropped `diagnostic-text-2` 2026-12-02)
   - Files: `src/typechecker/assignability.js` (`_checkWasmIfaceProvider`, `:1384-1398`)
   - Test: `test/unit/wasm/boundary.test.js` — colliding package type/interface names report `'Shape'` (both source and interface names) with no `$$` suffix
   - Done when: `_checkWasmIfaceProvider` formats `src.name` and `target.name` through `displayTypeName` and no `$$` leaks into the boundary diagnostic

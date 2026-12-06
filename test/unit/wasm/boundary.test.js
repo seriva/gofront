@@ -3660,3 +3660,107 @@ func main() {
 	assertEqual(res.mod.ReadHF({ Name: "plain-hf" }), "plain-hf");
 	assertEqual(res.mod.ReadVF({ Name: "plain-vf" }), "plain-vf");
 });
+
+section("WASM Boundary — Diagnostic Type Names");
+
+test("boundary interface error strips internal $$pkg suffixes (F92)", async () => {
+	let caught = null;
+	try {
+		await compileHybridProject({
+			"a/shape/shape.go": `//gofront:target wasm
+package shape
+
+type Shape interface {
+	Area() float64
+}
+
+func Measure(s Shape) float64 {
+	return s.Area()
+}
+`,
+			"b/shape/shape.go": `//gofront:target js
+package shape
+
+type Shape struct {
+	R float64
+}
+
+func (s *Shape) Area() float64 {
+	return s.R * s.R
+}
+`,
+			"main.go": `package main
+
+import (
+	wshape "./a/shape"
+	jshape "./b/shape"
+)
+
+func main() {
+	_ = wshape.Measure(&jshape.Shape{R: 2})
+}
+`,
+		});
+	} catch (err) {
+		caught = err;
+	}
+	assert(caught instanceof CompileError, "expected CompileError");
+	assert(
+		caught.message.includes(
+			"type '*shape.Shape' (js) cannot implement wasm interface 'Shape' across the boundary",
+		),
+		`unexpected message: ${caught.message}`,
+	);
+	assert(!caught.message.includes("$$"), `leaked $$ in: ${caught.message}`);
+});
+
+test("boundary interface error strips $$pkg suffix on target interface too (F92)", async () => {
+	let caught = null;
+	try {
+		await compileHybridProject({
+			"a/shape/shape.go": `//gofront:target js
+package shape
+
+type Shape struct {
+	R float64
+}
+
+func (s *Shape) Area() float64 {
+	return s.R * s.R
+}
+`,
+			"b/shape/shape.go": `//gofront:target wasm
+package shape
+
+type Shape interface {
+	Area() float64
+}
+
+func Measure(s Shape) float64 {
+	return s.Area()
+}
+`,
+			"main.go": `package main
+
+import (
+	jshape "./a/shape"
+	wshape "./b/shape"
+)
+
+func main() {
+	_ = wshape.Measure(&jshape.Shape{R: 2})
+}
+`,
+		});
+	} catch (err) {
+		caught = err;
+	}
+	assert(caught instanceof CompileError, "expected CompileError");
+	assert(
+		caught.message.includes(
+			"type '*Shape' (js) cannot implement wasm interface 'shape.Shape' across the boundary",
+		),
+		`unexpected message: ${caught.message}`,
+	);
+	assert(!caught.message.includes("$$"), `leaked $$ in: ${caught.message}`);
+});

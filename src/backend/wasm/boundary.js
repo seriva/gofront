@@ -53,6 +53,9 @@ import {
 	anonIfaceName,
 	getInterfaceMethodList,
 	getSharedInfo,
+	isArrayType,
+	isStructType,
+	resolvedType,
 	structFieldList,
 } from "./types.js";
 
@@ -1002,6 +1005,35 @@ function zeroInstr(wType) {
 	return { op: "i32.const", value: 0 };
 }
 
+function zeroFieldInstrs(goType, wType, mod, structsByTypeIndex) {
+	if (
+		typeof wType === "object" &&
+		wType?.typeIndex !== undefined &&
+		isStructType(goType, mod.checker, mod)
+	) {
+		const sInfo = structsByTypeIndex.get(wType.typeIndex);
+		if (sInfo && !sInfo.isComplex) {
+			return [
+				...sInfo.fields.flatMap((sf) =>
+					zeroFieldInstrs(sf.goType, sf.wType, mod, structsByTypeIndex),
+				),
+				{ op: "struct.new", typeIndex: sInfo.typeIndex },
+			];
+		}
+	}
+	if (goType && isArrayType(goType, mod.checker)) {
+		const arr = resolvedType(goType, mod.checker);
+		const len = arr?.size ?? arr?.len ?? 0;
+		const elem = arr?.elem ?? goType.elem;
+		const arrInfo = mod.getArrayType(elem);
+		return [
+			{ op: "i32.const", value: len },
+			{ op: "array.new_default", typeIndex: arrInfo.typeIndex },
+		];
+	}
+	return [zeroInstr(wType)];
+}
+
 // Type entry at a flat type index (rec groups hold several entries each).
 function typeAt(mod, index) {
 	if (index === undefined) return null;
@@ -1083,6 +1115,12 @@ export function addBoundaryHelpers(mod, meta) {
 	// Parameter `i` converted from its boundary form.
 	const getIn = (i, wType, is64 = false) => [get(i), ...fromExt(wType, is64)];
 	const EXT = "externref";
+	const structsByTypeIndex = new Map();
+	for (const sInfo of mod.structTypes.values()) {
+		if (!structsByTypeIndex.has(sInfo.typeIndex)) {
+			structsByTypeIndex.set(sInfo.typeIndex, sInfo);
+		}
+	}
 
 	for (const [name, { info, fields }] of needs.structs) {
 		const ref = toRef(info);
@@ -1100,7 +1138,7 @@ export function addBoundaryHelpers(mod, meta) {
 			[
 				...fieldWTypes.flatMap((w, i) =>
 					fields[i]?.desc?.k === "hidden"
-						? [zeroInstr(w)]
+						? zeroFieldInstrs(info.fields[i].goType, w, mod, structsByTypeIndex)
 						: getIn(newArgIdx++, w, fields[i]?.desc?.is64),
 				),
 				{ op: "struct.new", typeIndex: ti },
@@ -1112,7 +1150,9 @@ export function addBoundaryHelpers(mod, meta) {
 			[],
 			[EXT],
 			[
-				...fieldWTypes.map((w) => zeroInstr(w)),
+				...fieldWTypes.flatMap((w, i) =>
+					zeroFieldInstrs(info.fields[i].goType, w, mod, structsByTypeIndex),
+				),
 				{ op: "struct.new", typeIndex: ti },
 				...toExt(ref),
 			],
@@ -1418,7 +1458,7 @@ export function addBoundaryHelpers(mod, meta) {
 			[
 				...fieldWTypes.flatMap((w, i) =>
 					fields[i]?.desc?.k === "hidden"
-						? [zeroInstr(w)]
+						? zeroFieldInstrs(info.fields[i].goType, w, mod, structsByTypeIndex)
 						: getIn(newArgIdx++, w, fields[i]?.desc?.is64),
 				),
 				{ op: "struct.new", typeIndex: ti },
@@ -1430,7 +1470,9 @@ export function addBoundaryHelpers(mod, meta) {
 			[],
 			[EXT],
 			[
-				...fieldWTypes.map((w) => zeroInstr(w)),
+				...fieldWTypes.flatMap((w, i) =>
+					zeroFieldInstrs(info.fields[i].goType, w, mod, structsByTypeIndex),
+				),
 				{ op: "struct.new", typeIndex: ti },
 				...toExt(ref),
 			],
