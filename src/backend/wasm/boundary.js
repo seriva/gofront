@@ -2670,6 +2670,22 @@ function bindExports(src) {
 	return `${head}${binds}\n${tail}`;
 }
 
+// Positional slots matching the JS backend's struct constructor: every declared
+// field in order, collapsing duplicate hidden `_` fields because the JS backend
+// keys `resolved.fields` in a Map by name.
+function jsCtorFields(fields) {
+	let seenBlank = false;
+	const out = [];
+	for (const f of fields) {
+		if (f.name === "_") {
+			if (seenBlank && f.desc?.k === "hidden") continue;
+			seenBlank = true;
+		}
+		out.push(f);
+	}
+	return out;
+}
+
 function genBothStruct(out, name, fields) {
 	const visible = fields.filter((f) => f.desc?.k !== "hidden");
 	const cls = jsClassName(name);
@@ -2685,8 +2701,10 @@ function genBothStruct(out, name, fields) {
 			return `\t${P}back_${f.desc.name}(${got}, o.${jsMemberName(f.name)});`;
 		return `\to.${jsMemberName(f.name)} = ${outExpr(f.desc, got)};`;
 	});
-	const fromArgs = visible.map((f) =>
-		outExpr(f.desc, `__w.__get_${name}_${f.name}(r)`),
+	const fromArgs = jsCtorFields(fields).map((f) =>
+		f.desc?.k === "hidden"
+			? "undefined"
+			: outExpr(f.desc, `__w.__get_${name}_${f.name}(r)`),
 	);
 	const viewProps = visible.map((f) => {
 		const got = `__w.__get_${name}_${f.name}(this.__ref)`;
@@ -2875,11 +2893,16 @@ function genGenericClasses(out, needs, meta) {
 
 function genHandleStruct(out, name, fields, methods, promoted = []) {
 	const visible = fields.filter((f) => f.desc?.k !== "hidden");
+	const ctorFields = jsCtorFields(fields);
 	const cls = jsClassName(name);
 	// `$`-suffixed params keep the mangler from renaming the matching getters.
-	const ctorParams = visible.map((f) => `${f.name}$ = ${zeroExpr(f.desc)}`);
+	const ctorParams = ctorFields.map((f, i) =>
+		f.desc?.k === "hidden" ? `__$h${i}` : `${f.name}$ = ${zeroExpr(f.desc)}`,
+	);
 	const ctorArgs = visible.map((f) => inExpr(f.desc, `${f.name}$`));
-	const fromArgs = visible.map((f) => `o.${jsMemberName(f.name)}`);
+	const fromArgs = ctorFields.map((f) =>
+		f.desc?.k === "hidden" ? "undefined" : `o.${jsMemberName(f.name)}`,
+	);
 	const ptrMsg = `GoFront: expected a ${cls} handle for a *${cls} parameter (use ${cls}.from(obj) to create one)`;
 	const lines = [
 		`const ${P}h_${name} = new WeakMap();

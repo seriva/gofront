@@ -3177,3 +3177,278 @@ func main() {}
 		`expected the no-instance TypeError, got ${err?.name}: ${err?.message}`,
 	);
 });
+
+section("Boundary — Hidden unexported struct fields");
+
+test("wasm struct literal and static from align fields past hidden unexported fields", async () => {
+	const res = await compileHybridProject(
+		{
+			"w/w.go": `//gofront:target wasm
+package w
+
+type Box struct {
+	hidden map[[2]int]string
+	Name   string
+	Count  int
+}
+
+type Mid struct {
+	First  string
+	hidden map[[2]int]string
+	Second int
+}
+
+type Multi struct {
+	h1    map[[2]int]string
+	A     string
+	h2    map[[2]int]int
+	B     int
+	h3    map[[2]int]bool
+}
+
+type Blanks struct {
+	_    map[[2]int]string
+	_    map[[2]int]int
+	Name string
+}
+
+func ReadBox(b Box) (string, int) { return b.Name, b.Count }
+func ReadMid(m Mid) (string, int) { return m.First, m.Second }
+func ReadMulti(m Multi) (string, int) { return m.A, m.B }
+func ReadBlanks(b Blanks) string { return b.Name }
+func (b *Box) Put(k [2]int, v string) {
+	if b.hidden == nil {
+		b.hidden = map[[2]int]string{}
+	}
+	b.hidden[k] = v
+}
+func (b *Box) Get(k [2]int) string { return b.hidden[k] }
+`,
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./w"
+)
+
+func main() {
+	b := w.Box{Name: "b", Count: 5}
+	b.Put([2]int{1, 2}, "ok")
+	n, c := w.ReadBox(b)
+	fmt.Println(b.Name, b.Count, n, c, b.Get([2]int{1, 2}))
+
+	b2 := w.Box{Count: 9}
+	b3 := w.Box{}
+	fmt.Println(b2.Name, b2.Count, b3.Name, b3.Count)
+
+	m := w.Mid{First: "f", Second: 7}
+	mf, ms := w.ReadMid(m)
+	fmt.Println(m.First, m.Second, mf, ms)
+
+	u := w.Multi{A: "a", B: 3}
+	ua, ub := w.ReadMulti(u)
+	fmt.Println(u.A, u.B, ua, ub)
+
+	bl := w.Blanks{Name: "blank-ok"}
+	fmt.Println(bl.Name, w.ReadBlanks(bl))
+}
+`,
+		},
+		{ exports: ["Box", "Mid", "Multi", "Blanks", "ReadBox", "ReadMid"] },
+	);
+	assertEqual(
+		res.lines.join("\n"),
+		["b 5 b 5 ok", " 9  0", "f 7 f 7", "a 3 a 3", "blank-ok blank-ok"].join(
+			"\n",
+		),
+	);
+	// Direct JS Box.from(o) and passing a plain object to a value param.
+	const h = res.mod.Box.from({ Name: "from-js", Count: 11 });
+	assertEqual(h.Name, "from-js");
+	assertEqual(h.Count, 11);
+	const [rn, rc] = res.mod.ReadBox({ Name: "plain", Count: 42 });
+	assertEqual(rn, "plain");
+	assertEqual(rc, 42);
+	const [mf, ms] = res.mod.ReadMid({ First: "x", Second: 8 });
+	assertEqual(mf, "x");
+	assertEqual(ms, 8);
+});
+
+test("exported generic wasm struct literal aligns fields past hidden unexported fields", async () => {
+	const res = await compileHybridProject({
+		"c/c.go": `//gofront:target wasm
+package c
+
+type Cache[K comparable, V any] struct {
+	m    map[K]V
+	Name string
+}
+
+type Split[K comparable, V any] struct {
+	Tag  int
+	m    map[K]V
+	Name string
+}
+
+func (x *Cache[K, V]) Put(k K, v V) {
+	if x.m == nil {
+		x.m = map[K]V{}
+	}
+	x.m[k] = v
+}
+func (x *Cache[K, V]) Get(k K) V { return x.m[k] }
+func Touch(x *Cache[[2]int, string]) string { return x.Name }
+func TouchSplit(s *Split[[2]int, string]) (int, string) { return s.Tag, s.Name }
+`,
+		"main.go": `package main
+
+import (
+	"fmt"
+	"./c"
+)
+
+func main() {
+	x := c.Cache[[2]int, string]{Name: "hi"}
+	x.Put([2]int{3, 4}, "val")
+	fmt.Println(x.Name, c.Touch(&x), x.Get([2]int{3, 4}))
+
+	s := c.Split[[2]int, string]{Tag: 4, Name: "mid"}
+	t, n := c.TouchSplit(&s)
+	fmt.Println(s.Tag, s.Name, t, n)
+}
+`,
+	});
+	assertEqual(res.lines.join("\n"), "hi hi val\n4 mid 4 mid");
+});
+
+test("both-target struct with hidden unexported fields aligns constructor args on return to JS", async () => {
+	const res = await compileHybridProject({
+		"shared/shared.go": `//gofront:target both
+package shared
+
+type Pair struct {
+	m map[[2]int]string
+	A int
+	B string
+}
+
+type MidPair struct {
+	A int
+	m map[[2]int]string
+	B string
+}
+
+type TailPair struct {
+	A int
+	B string
+	m map[[2]int]string
+}
+
+type BlankPair struct {
+	_ map[[2]int]string
+	_ map[[2]int]int
+	A int
+	B string
+}
+
+type Outer struct {
+	h  map[[2]int]int
+	In Pair
+	Y  string
+}
+`,
+		"w/w.go": `//gofront:target wasm
+package w
+
+import "../shared"
+
+func RoundTrip(p shared.Pair) shared.Pair {
+	p.A += 10
+	p.B += "!"
+	return p
+}
+
+func RoundTripPtr(p *shared.Pair) *shared.Pair {
+	p.A += 1
+	p.B += "?"
+	return p
+}
+
+func RoundTripMid(p shared.MidPair) shared.MidPair {
+	p.A += 10
+	p.B += "!"
+	return p
+}
+
+func RoundTripTail(p shared.TailPair) shared.TailPair {
+	p.A += 10
+	p.B += "!"
+	return p
+}
+
+func RoundTripBlank(p shared.BlankPair) shared.BlankPair {
+	p.A += 10
+	p.B += "!"
+	return p
+}
+
+func RoundTripOuter(o shared.Outer) shared.Outer {
+	o.In.A += 2
+	o.In.B += "+"
+	o.Y += "*"
+	return o
+}
+
+func RoundTripSlice(ps []shared.Pair) []shared.Pair {
+	for i := range ps {
+		ps[i].A += 1
+	}
+	return ps
+}
+`,
+		"main.go": `package main
+
+import (
+	"fmt"
+	"./shared"
+	"./w"
+)
+
+func main() {
+	out := w.RoundTrip(shared.Pair{A: 5, B: "hi"})
+	fmt.Println(out.A, out.B)
+
+	p := shared.Pair{A: 5, B: "hi"}
+	rp := w.RoundTripPtr(&p)
+	fmt.Println(p.A, p.B, rp.A, rp.B)
+
+	mid := w.RoundTripMid(shared.MidPair{A: 5, B: "hi"})
+	fmt.Println(mid.A, mid.B)
+
+	tail := w.RoundTripTail(shared.TailPair{A: 5, B: "hi"})
+	fmt.Println(tail.A, tail.B)
+
+	bl := w.RoundTripBlank(shared.BlankPair{A: 5, B: "hi"})
+	fmt.Println(bl.A, bl.B)
+
+	o := w.RoundTripOuter(shared.Outer{In: shared.Pair{A: 3, B: "in"}, Y: "y"})
+	fmt.Println(o.In.A, o.In.B, o.Y)
+
+	sl := w.RoundTripSlice([]shared.Pair{{A: 1, B: "x"}, {A: 2, B: "y"}})
+	fmt.Println(sl[0].A, sl[0].B, sl[1].A, sl[1].B)
+}
+`,
+	});
+	assertEqual(
+		res.lines.join("\n"),
+		[
+			"15 hi!",
+			"6 hi? 6 hi?",
+			"15 hi!",
+			"15 hi!",
+			"15 hi!",
+			"5 in+ y*",
+			"2 x 3 y",
+		].join("\n"),
+	);
+});
