@@ -5,6 +5,7 @@
 // bind those operands to temporaries first.  This module decides which
 // operand slots to bind; the backends own the emission and the slot swap.
 
+import { promotedFieldPath } from "../typechecker/types.js";
 import { hasCallOrReceive, someChild } from "./walk.js";
 
 /**
@@ -22,56 +23,184 @@ import { hasCallOrReceive, someChild } from "./walk.js";
  * - `isAggregate(node)`: the operand is a struct or array value naming
  *   storage; the operands inside it are considered instead.
  */
+function unwrapParen(n) {
+	let cur = n;
+	while (cur?.kind === "ParenExpr") cur = cur.expr;
+	return cur;
+}
+
+function isDerefNode(n) {
+	return (n?.kind === "UnaryExpr" && n.op === "*") || n?.kind === "StarExpr";
+}
+
+function isLhsChainBase(n) {
+	const cur = unwrapParen(n);
+	if (!cur) return false;
+	if (cur.kind === "IndexExpr") return true;
+	if (cur.kind === "SelectorExpr")
+		return (
+			!cur._isMethodExpr &&
+			cur.expr?._type?.kind !== "namespace" &&
+			!cur.expr?._isNamespace
+		);
+	return isDerefNode(cur);
+}
+
+function lhsTargetKeys(cur) {
+	if (cur.kind === "IndexExpr") return ["expr", "index"];
+	if (cur.kind === "SelectorExpr" && !cur._isMethodExpr) return ["expr"];
+	if (cur.kind === "UnaryExpr" && cur.op === "*") return ["operand"];
+	if (cur.kind === "StarExpr") return ["expr"];
+	return null;
+}
+
+/**
+ * Temporarily expands LHS `SelectorExpr` nodes promoted through an embedded
+ * pointer field (e.g. `o.X` -> `(o.Inner).X`) so `lhsOperandBinds` can
+ * evaluate and preserve the intermediate pointer before an earlier target
+ * overwrites it. Returns a restore callback.
+ */
+export function expandPromotedLhsSelectors(lhs) {
+	const undo = [];
+	const walk = (n) => {
+		const cur = unwrapParen(n);
+		const keys = cur ? lhsTargetKeys(cur) : null;
+		if (!keys) return;
+		for (const key of keys) {
+			if (key !== "index") walk(cur[key]);
+		}
+		if (cur.kind === "SelectorExpr" && !cur._isMethodExpr) {
+			const path = promotedFieldPath(cur.expr?._type, cur.field);
+			if (path?.slice(0, -1).some((s) => s.isPtr)) {
+				const orig = cur.expr;
+				let base = orig;
+				for (let i = 0; i < path.length - 1; i++) {
+					base = {
+						kind: "SelectorExpr",
+						expr: base,
+						field: path[i].name,
+						_type: path[i].type,
+					};
+				}
+				undo.push([cur, "expr", orig]);
+				cur.expr = base;
+			}
+		}
+	};
+	for (const l of lhs) walk(l);
+	return () => {
+		for (let i = undo.length - 1; i >= 0; i--) {
+			const [node, key, orig] = undo[i];
+			node[key] = orig;
+		}
+	};
+}
+
+function recordTargetWrite(cur, state, isAggregate) {
+	if (!cur) return;
+	if (cur.kind === "SelectorExpr" && !cur._isMethodExpr) {
+		state.fields.add(cur.field);
+		if (isAggregate(cur)) state.aggregateWrite = true;
+	} else if (cur.kind === "IndexExpr") {
+		state.element = true;
+		if (isAggregate(cur)) state.aggregateWrite = true;
+	} else if (isDerefNode(cur)) {
+		state.deref = true;
+	} else if (cur.kind === "Ident" && cur.name !== "_" && isAggregate(cur)) {
+		state.aggregateWrite = true;
+	}
+}
+
+function selectorTouchesFields(n, fields) {
+	if (fields.has(n.field)) return true;
+	const path = promotedFieldPath(n.expr?._type, n.field);
+	return !!path?.some((s) => fields.has(s.name));
+}
+
+// Per the Go spec (Order of evaluation), non-constant calls, receives, and
+// binary logical operations (&& / ||) are evaluated in lexical left-to-right
+// order.
+function hasOrderedOp(n) {
+	if (!n || typeof n !== "object") return false;
+	if (Array.isArray(n)) return n.some(hasOrderedOp);
+	if (n._const) return false;
+	if (n.kind === "CallExpr" && !n._isTypeConversion) return true;
+	if (n.kind === "UnaryExpr" && n.op === "<-") return true;
+	if (n.kind === "BinaryExpr" && (n.op === "&&" || n.op === "||")) return true;
+	return someChild(n, hasOrderedOp);
+}
+
 export function lhsOperandBinds(
 	lhs,
 	rhs,
-	{ single = false, callOnly = false, isConst, isAggregate },
+	{
+		single = false,
+		callOnly = false,
+		descendChains = false,
+		isConst,
+		isAggregate,
+	},
 ) {
 	if (lhs.length < 2 && !single) return [];
-	const ordered = hasCallOrReceive(rhs) || hasCallOrReceive(lhs);
+	const ordered =
+		hasCallOrReceive(rhs) ||
+		hasCallOrReceive(lhs) ||
+		(hasOrderedOp(lhs) && hasOrderedOp(rhs));
 	const assigned = new Set(
-		lhs.filter((l) => l.kind === "Ident" && l.name !== "_").map((l) => l.name),
+		lhs
+			.map(unwrapParen)
+			.filter((l) => l?.kind === "Ident" && l.name !== "_")
+			.map((l) => l.name),
 	);
-	// Fields, elements and dereferences stored by the targets already visited:
-	// a later operand that reads one of them sees the new value in JS.
-	const fields = new Set();
-	let element = false;
-	let deref = false;
-	const mentions = (n) =>
-		!!n &&
-		typeof n === "object" &&
-		((n.kind === "Ident" && assigned.has(n.name)) ||
-			(n.kind === "SelectorExpr" && fields.has(n.field)) ||
-			(n.kind === "IndexExpr" && element) ||
-			(n.kind === "UnaryExpr" && n.op === "*" && deref) ||
-			someChild(n, mentions));
+	// Fields, elements, dereferences, and aggregate values stored by the
+	// targets already visited: a later operand that reads one of them (directly,
+	// through a pointer, or through a promoted embedded field) sees the new
+	// value if not bound beforehand.
+	const state = {
+		fields: new Set(),
+		element: false,
+		deref: false,
+		aggregateWrite: false,
+	};
+	const mentions = (n) => {
+		if (!n || typeof n !== "object") return false;
+		const aliasAll = state.deref || state.aggregateWrite;
+		if (n.kind === "Ident" && assigned.has(n.name)) return true;
+		if (n.kind === "SelectorExpr" && !n._isMethodExpr) {
+			if (aliasAll || selectorTouchesFields(n, state.fields)) return true;
+		}
+		if (n.kind === "IndexExpr" && (state.element || aliasAll)) return true;
+		if (isDerefNode(n) && aliasAll) return true;
+		return someChild(n, mentions);
+	};
 	const needsTemp = (n) => {
 		if (!ordered) return mentions(n);
-		if (callOnly) return hasCallOrReceive(n) || mentions(n);
+		if (callOnly) return hasOrderedOp(n) || mentions(n);
 		return !isConst(n);
 	};
+	const shouldDescend = (key, operand) =>
+		(key === "expr" &&
+			!isDerefNode(unwrapParen(operand)) &&
+			isAggregate(operand)) ||
+		(descendChains &&
+			(key === "expr" || key === "operand") &&
+			!mentions(operand) &&
+			isLhsChainBase(operand));
 	const binds = [];
 	const visit = (l) => {
-		let keys;
-		if (l.kind === "IndexExpr") keys = ["expr", "index"];
-		else if (l.kind === "SelectorExpr" && !l._isMethodExpr) keys = ["expr"];
-		else if (l.kind === "UnaryExpr" && l.op === "*") keys = ["operand"];
-		else return;
+		const cur = unwrapParen(l);
+		const keys = cur ? lhsTargetKeys(cur) : null;
+		if (!keys) return;
 		for (const key of keys) {
-			const operand = l[key];
+			const operand = cur[key];
 			if (!needsTemp(operand)) continue;
-			if (key === "expr" && isAggregate(operand)) {
-				visit(operand);
-				continue;
-			}
-			binds.push({ node: l, key });
+			if (shouldDescend(key, operand)) visit(operand);
+			else binds.push({ node: cur, key });
 		}
 	};
 	for (const l of lhs) {
 		visit(l);
-		if (l.kind === "SelectorExpr" && !l._isMethodExpr) fields.add(l.field);
-		else if (l.kind === "IndexExpr") element = true;
-		else if (l.kind === "UnaryExpr" && l.op === "*") deref = true;
+		recordTargetWrite(unwrapParen(l), state, isAggregate);
 	}
 	return binds;
 }

@@ -1126,8 +1126,8 @@ export function isFuncType(goType, checker = null) {
 		const resolved = checker?.types?.get(goType.name);
 		if (resolved) return isFuncType(resolved, checker);
 	}
-	if (goType.kind === "named" && goType.underlying) {
-		return isFuncType(goType.underlying, checker);
+	if (goType.kind === "named") {
+		return isFuncType(namedBase(goType, checker), checker);
 	}
 	return (
 		goType.kind === "func" ||
@@ -1143,8 +1143,8 @@ export function getFuncSignature(goType, checker = null) {
 		const resolved = checker?.types?.get(goType.name);
 		if (resolved) return getFuncSignature(resolved, checker);
 	}
-	if (goType.kind === "named" && goType.underlying) {
-		return getFuncSignature(goType.underlying, checker);
+	if (goType.kind === "named") {
+		return getFuncSignature(namedBase(goType, checker), checker);
 	}
 	if (
 		goType.kind === "FuncType" ||

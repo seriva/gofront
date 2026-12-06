@@ -1,5 +1,6 @@
 import {
 	bodyRedeclares,
+	expandPromotedLhsSelectors,
 	forEachChild,
 	hasCallOrReceive,
 	isIntRangeType,
@@ -1116,6 +1117,7 @@ export const statementGenMethods = {
 	// variable) are bound: plain variables are read after the right-hand side.
 	_hoistLhsOperands(stmt, callOnly = false) {
 		if (stmt.op !== "=" || stmt.lhs.length < 2) return null;
+		const restorePromoted = expandPromotedLhsSelectors(stmt.lhs);
 		const binds = lhsOperandBinds(stmt.lhs, stmt.rhs, {
 			callOnly,
 			isConst: (n) =>
@@ -1124,7 +1126,10 @@ export const statementGenMethods = {
 				n._type?.kind === "namespace",
 			isAggregate: (n) => !!this._aggregateBase(n._type),
 		});
-		if (binds.length === 0) return null;
+		if (binds.length === 0) {
+			restorePromoted();
+			return null;
+		}
 		const lines = [];
 		const undo = [];
 		for (const { node, key } of binds) {
@@ -1139,6 +1144,7 @@ export const statementGenMethods = {
 			lines,
 			restore: () => {
 				for (const [node, key, v] of undo) node[key] = v;
+				restorePromoted();
 			},
 		};
 	},

@@ -92,8 +92,6 @@ for (const target of ["wasm", "both"]) {
 	}
 }
 
-const FUNC_MSG = "cannot take the address of a variable of func type";
-
 const funcCases = {
 	"&g (func local)": `
 type F func() int
@@ -106,11 +104,10 @@ func Main() int { var f F = func() int { return 1 }; f.Set(); return f() }`,
 
 for (const target of ["wasm", "both"]) {
 	for (const [name, body] of Object.entries(funcCases)) {
-		test(`${target}: ${name} is rejected`, () => {
+		test(`${target}: ${name} is accepted`, () => {
 			const src = `//gofront:target ${target}\npackage main\n${body}\n`;
 			const { errors } = compile(src);
-			assertErrorContains(errors, FUNC_MSG);
-			assertErrorContains(errors, `in a ${target} package`);
+			assertEqual(errors.length, 0);
 		});
 	}
 }
