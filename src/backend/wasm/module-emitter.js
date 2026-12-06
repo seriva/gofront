@@ -330,7 +330,7 @@ export class ModuleEmitter {
 	}
 
 	getAnonStructType(fields) {
-		const name = `__anon_${structFieldsKey(fields)}`;
+		const name = `__anon_${structFieldsKey(fields, this.checker)}`;
 		if (this.structTypes.has(name)) {
 			return this.structTypes.get(name);
 		}
@@ -422,7 +422,7 @@ export class ModuleEmitter {
 	}
 
 	getPtrType(goType) {
-		const key = goTypeKey(goType);
+		const key = goTypeKey(goType, this.checker);
 		if (this.ptrTypes.has(key)) {
 			return this.ptrTypes.get(key);
 		}
@@ -441,7 +441,7 @@ export class ModuleEmitter {
 	}
 
 	getBoxType(goType) {
-		const key = goTypeKey(goType);
+		const key = goTypeKey(goType, this.checker);
 		if (this.boxTypes.has(key)) {
 			return this.boxTypes.get(key);
 		}
@@ -473,7 +473,7 @@ export class ModuleEmitter {
 	}
 
 	getIfaceBoxType(goType) {
-		const key = goTypeKey(goType);
+		const key = goTypeKey(goType, this.checker);
 		if (this.ifaceBoxTypes.has(key)) {
 			return this.ifaceBoxTypes.get(key);
 		}
@@ -514,7 +514,7 @@ export class ModuleEmitter {
 	// the dynamic type.  Struct types are structural, so each marker gets a
 	// distinct field count to keep them apart.
 	getNilBoxType(goType) {
-		const key = goTypeKey(goType);
+		const key = goTypeKey(goType, this.checker);
 		if (this.nilBoxTypes.has(key)) return this.nilBoxTypes.get(key);
 		const n = this.nilBoxTypes.size + 1;
 		const typeIndex = this._getTotalTypeCount();
@@ -636,7 +636,7 @@ export class ModuleEmitter {
 	// with one immutable i32 field per tag index) is what tells `[]byte` from
 	// `[]bool` and `json.RawMessage` from `[]byte` in a type test.
 	getTaggedSliceType(sliceGoType, elemGoType) {
-		const key = goTypeKey(sliceGoType);
+		const key = goTypeKey(sliceGoType, this.checker);
 		const known = this.taggedSliceTypes.get(key);
 		if (known) return known;
 		const base = this.getSliceType(elemGoType);
@@ -695,7 +695,9 @@ export class ModuleEmitter {
 		// Vector keys share one wasm type but compare differently (floats vs
 		// mask words), so the Go type is part of the key.
 		const keyPart =
-			keyWType === "v128" ? `v128_${goTypeKey(keyGoType)}` : wTypeKey(keyWType);
+			keyWType === "v128"
+				? `v128_${goTypeKey(keyGoType, this.checker)}`
+				: wTypeKey(keyWType);
 		const key = `${keyPart}:${wTypeKey(valWType)}`;
 		if (this.mapTypes.has(key)) {
 			return this.mapTypes.get(key);

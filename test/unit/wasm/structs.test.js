@@ -839,6 +839,69 @@ test("goTypeKey gives distinct identifier-safe keys to distinct types", () => {
 	);
 });
 
+test("goTypeKey canonicalizes embedded interfaces and type aliases when checker is given", () => {
+	const int = { kind: "basic", name: "int" };
+	const fn = (params, returns, variadic = false) => ({
+		kind: "func",
+		params,
+		returns,
+		variadic,
+	});
+	const iUnderlying = {
+		kind: "interface",
+		name: "I",
+		methods: new Map([["M", fn([], [])]]),
+	};
+	const iNamed = { kind: "named", name: "I", underlying: iUnderlying };
+	const emptyNamed = {
+		kind: "named",
+		name: "Empty",
+		underlying: { kind: "interface", name: "Empty", methods: new Map() },
+	};
+	const defInt = { kind: "named", name: "DefInt", underlying: int };
+	const checker = {
+		types: new Map([
+			["I", iNamed],
+			["Empty", emptyNamed],
+			["MyInt", int],
+			["DefInt", defInt],
+		]),
+	};
+
+	const astEmbed = {
+		kind: "InterfaceType",
+		methods: [
+			{
+				name: "N",
+				params: [{ name: "_", type: { kind: "TypeName", name: "MyInt" } }],
+				returnType: null,
+			},
+		],
+		embeds: [{ kind: "TypeName", name: "I" }],
+	};
+	const checkerFlat = {
+		kind: "interface",
+		methods: new Map([
+			["M", fn([], [])],
+			["N", fn([int], [])],
+		]),
+	};
+	assertEqual(goTypeKey(astEmbed, checker), goTypeKey(checkerFlat, checker));
+
+	const astEmptyEmbed = {
+		kind: "InterfaceType",
+		methods: [],
+		embeds: [{ kind: "TypeName", name: "Empty" }],
+	};
+	assertEqual(goTypeKey(astEmptyEmbed, checker), "any");
+
+	assertEqual(goTypeKey({ kind: "TypeName", name: "MyInt" }, checker), "int");
+	assertEqual(
+		goTypeKey({ kind: "TypeName", name: "DefInt" }, checker),
+		"DefInt",
+	);
+});
+
 test("anonymous structs differing only in underscores keep distinct layouts", async () => {
 	await assertAllTargetsOutput(
 		`package main

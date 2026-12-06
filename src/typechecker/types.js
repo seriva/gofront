@@ -1141,7 +1141,7 @@ export function ambiguousPromotions(struct) {
 export function embeddedFieldName(f) {
 	const ast = f.astType?.kind === "PointerType" ? f.astType.base : f.astType;
 	const t = f.type?.kind === "pointer" ? f.type.base : f.type;
-	return (ast?.name ?? t?.name ?? "")
+	return (f.embeddedName ?? ast?.name ?? t?.name ?? "")
 		.split(".")
 		.pop()
 		.replace(/\$\$.*$/, "");

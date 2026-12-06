@@ -221,10 +221,11 @@ function substituteInType(t, map) {
 	}
 }
 
-// A partial instantiation (`Grow[S](nil, n)`) lists only the explicit type
-// arguments; the checker recorded the complete list, which replaces it.
-function completeTypeArgs(node, typeSubstMap) {
-	if (node._typeArgs?.length > (node.typeArgs?.length ?? 0))
+// Prefer the checker's resolved type arguments over raw AST nodes: they
+// already expand user-defined and generic type aliases, fold embedded
+// interfaces into their method sets, and complete partial instantiations.
+function resolvedTypeArgs(node, typeSubstMap) {
+	if (node._typeArgs?.length > 0)
 		return node._typeArgs.map((t) => substituteInType(t, typeSubstMap));
 	return node.typeArgs;
 }
@@ -393,12 +394,13 @@ function substituteTypesInAst(
 				),
 			);
 		}
-		const sName = getSpecializedName(node.name, node.typeArgs);
+		const typeArgs = resolvedTypeArgs(node, typeSubstMap);
+		const sName = getSpecializedName(node.name, typeArgs);
 		if (onGenericUsage) {
 			onGenericUsage({
 				kind: "type",
 				genericName: node.name,
-				typeArgs: node.typeArgs,
+				typeArgs,
 				specializedName: sName,
 			});
 		}
@@ -420,7 +422,7 @@ function substituteTypesInAst(
 		}
 		const baseName = node.expr?.name;
 		if (baseName) {
-			node.typeArgs = completeTypeArgs(node, typeSubstMap);
+			node.typeArgs = resolvedTypeArgs(node, typeSubstMap);
 			const sName = getSpecializedName(baseName, node.typeArgs);
 			const isType = genericTypes ? genericTypes.has(baseName) : false;
 			if (onGenericUsage) {
@@ -516,13 +518,7 @@ function substituteTypesInAst(
 		if (node.func?.kind === "Ident") {
 			let typeArgs = node._typeArgs ?? node.func._typeArgs;
 			if (typeArgs) {
-				typeArgs = typeArgs.map((t) => {
-					const name = t?.name ?? (t?.kind === "typeParam" ? t.name : null);
-					if (name && typeSubstMap.has(name)) {
-						return typeSubstMap.get(name);
-					}
-					return substituteInType(t, typeSubstMap);
-				});
+				typeArgs = typeArgs.map((t) => substituteInType(t, typeSubstMap));
 				const baseName = node.func.name;
 				const sName = getSpecializedName(baseName, typeArgs);
 				if (onGenericUsage) {

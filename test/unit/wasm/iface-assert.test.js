@@ -602,6 +602,164 @@ func main() {
 	);
 });
 
+test("generic interface-literal args with embedded interfaces match Go", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type I interface { M() }
+type J interface { I; K() }
+type Empty interface{}
+type IA = I
+type GF[T any] struct{ V T }
+
+func helper[U any]() any    { return GF[U]{} }
+func mkEmbed[T any]() any   { return GF[interface{ I; N(T) }]{} }
+func mkTrans[T any]() any   { return GF[interface{ J; N(T) }]{} }
+func mkEmpty[T any]() any   { return GF[interface{ Empty }]{} }
+func mkNamed[T any]() any   { return GF[I]{} }
+func mkAlias[T any]() any   { return GF[IA]{} }
+func mkLit[T any]() any     { return GF[interface{ I }]{} }
+func mkHelper[T any]() any  { return helper[interface{ I; N(T) }]() }
+func checkEmbed[T any](v any) bool {
+	_, ok := v.(GF[interface{ I; N(T) }])
+	return ok
+}
+
+type Outer[T any] struct{ Inner GF[interface{ I; N(T) }] }
+
+func main() {
+	_, o1 := mkEmbed[int]().(GF[interface{ I; N(int) }])
+	_, o2 := mkEmbed[int]().(GF[interface{ M(); N(int) }])
+	_, o3 := mkTrans[int]().(GF[interface{ M(); K(); N(int) }])
+	_, o4 := mkEmpty[int]().(GF[any])
+	_, o5 := mkNamed[int]().(GF[I])
+	_, o6 := mkNamed[int]().(GF[interface{ M() }])
+	_, o7 := mkAlias[int]().(GF[I])
+	_, o8 := mkLit[int]().(GF[interface{ M() }])
+	_, o9 := mkLit[int]().(GF[I])
+	_, o10 := mkHelper[int]().(GF[interface{ M(); N(int) }])
+	o11 := checkEmbed[int](any(GF[interface{ M(); N(int) }]{}))
+	var outer Outer[int]
+	_, o12 := any(outer.Inner).(GF[interface{ M(); N(int) }])
+	fmt.Println(o1, o2, o3, o4, o5, o6, o7, o8, o9, o10, o11, o12)
+}
+`,
+		"true true true true true false true true false true true true\n",
+	);
+});
+
+test("generic type args with user-defined aliases match Go across func, interface, and composite forms", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type MyInt = int
+type Chained = MyInt
+type Box[X any] struct{ V X }
+type AliasSlice[X any] = []X
+type AliasBox[X any] = Box[X]
+type GF[T any] struct{ V T }
+
+func helper[U any]() any       { return GF[U]{} }
+func mkFn[T any]() any         { return GF[func(MyInt, T)]{} }
+func mkIf[T any]() any         { return GF[interface{ M(...T) (MyInt, T) }]{} }
+func mkDirect[T any]() any     { return GF[MyInt]{} }
+func mkSlice[T any]() any      { return GF[[]MyInt]{} }
+func mkStruct[T any]() any     { return GF[struct{ X MyInt; Y T }]{} }
+func mkEmbedStruct[T any]() any { return GF[struct{ MyInt; Y T }]{} }
+func mkMap[T any]() any        { return GF[map[Chained]T]{} }
+func mkArr[T any]() any        { return GF[[2]MyInt]{} }
+func mkPtr[T any]() any        { return GF[*MyInt]{} }
+func mkGA[T any]() any         { return GF[AliasSlice[T]]{} }
+func mkGB[T any]() any         { return GF[AliasBox[T]]{} }
+func mkNested[T any]() any     { return GF[GF[func(MyInt, T)]]{} }
+func mkHelperFn[T any]() any   { return helper[func(MyInt, T)]() }
+func mkLocal[T any]() any {
+	type L = int
+	type LT = T
+	return GF[func(L, LT)]{}
+}
+func switchFn[T any](v any) bool {
+	switch v.(type) {
+	case GF[func(MyInt, T)]:
+		return true
+	}
+	return false
+}
+
+func main() {
+	_, a1 := mkFn[byte]().(GF[func(int, uint8)])
+	_, a2 := mkFn[byte]().(GF[func(MyInt, byte)])
+	_, a3 := mkIf[byte]().(GF[interface{ M(...uint8) (int, uint8) }])
+	_, a4 := mkIf[byte]().(GF[interface{ M(...byte) (MyInt, byte) }])
+	_, a5 := mkDirect[int]().(GF[int])
+	_, a6 := mkDirect[int]().(GF[MyInt])
+	_, a7 := mkSlice[int]().(GF[[]int])
+	_, a8 := mkStruct[int]().(GF[struct{ X int; Y int }])
+	_, a9 := mkEmbedStruct[int]().(GF[struct{ MyInt; Y int }])
+	_, a10 := mkEmbedStruct[int]().(GF[struct{ int; Y int }])
+	fmt.Println(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10)
+
+	_, b1 := mkMap[byte]().(GF[map[int]uint8])
+	_, b2 := mkArr[int]().(GF[[2]int])
+	_, b3 := mkPtr[int]().(GF[*int])
+	_, b4 := mkGA[int]().(GF[[]int])
+	_, b5 := mkGB[int]().(GF[Box[int]])
+	_, b6 := mkNested[byte]().(GF[GF[func(int, uint8)]])
+	_, b7 := mkHelperFn[byte]().(GF[func(int, uint8)])
+	_, b8 := mkLocal[byte]().(GF[func(int, uint8)])
+	b9 := switchFn[byte](any(GF[func(int, uint8)]{}))
+	fmt.Println(b1, b2, b3, b4, b5, b6, b7, b8, b9)
+	fmt.Printf("%T\\n", mkFn[byte]())
+}
+`,
+		"true true true true true true true true true false\ntrue true true true true true true true true\nmain.GF[func(int, uint8)]\n",
+	);
+});
+
+test("generic alias multi-instantiation, embedded-alias struct boxing, and shadowed type param name match Go", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type MyInt = int
+type T struct{ X int }
+type AliasT = T
+type Box[X any] struct{ V X }
+type A1[X any] = Box[X]
+type A2[Y any] = A1[Y]
+type GF[U any] struct{ V U }
+
+func wrap[U any](u U) any      { return GF[U]{V: u} }
+func outerT[T any](x AliasT) any { return wrap(x) }
+func mkA2[U any]() any         { return GF[A2[U]]{} }
+func inner[U any]() any        { return GF[U]{} }
+func outerEmb[U any]() any     { return inner[struct{ MyInt; Y U }]() }
+
+func main() {
+	var a A2[int]
+	var b A2[string]
+	_, _ = a, b
+	_, o1 := mkA2[int]().(GF[Box[int]])
+	_, o2 := mkA2[string]().(GF[Box[string]])
+	gt, o3 := outerT[string](T{X: 42}).(GF[T])
+	v := outerEmb[int]()
+	ge, o4 := v.(GF[struct{ MyInt; Y int }])
+	_, o5 := v.(GF[struct{ int; Y int }])
+	var fv any = ge.V
+	_, o6 := fv.(struct{ MyInt; Y int })
+	_, o7 := fv.(struct{ int; Y int })
+	fmt.Println(o1, o2, o3, gt.V.X, o4, o5, o6, o7)
+}
+`,
+		"true true true 42 true false true false\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
