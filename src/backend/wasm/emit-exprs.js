@@ -3306,7 +3306,17 @@ export class ExprsEmitter {
 
 		if (toWType === "externref") {
 			if (fromWType === "i64") {
+				// Map values outside [0, 0x10ffff] to U+FFFD before narrowing,
+				// because i32.wrap_i64 would otherwise alias 0x100000041 to 'A'.
+				const tmp = this.allocLocal(null, "i64");
+				this.pushInstruction({ op: "local.set", index: tmp });
+				this.pushInstruction({ op: "i32.const", value: 0xfffd });
+				this.pushInstruction({ op: "local.get", index: tmp });
 				this.pushInstruction("i32.wrap_i64");
+				this.pushInstruction({ op: "local.get", index: tmp });
+				this.pushInstruction({ op: "i64.const", value: 0x10ffffn });
+				this.pushInstruction("i64.gt_u");
+				this.pushInstruction("select");
 			}
 			const funcIdx = this.mod.getStringFromCodePointImportIndex();
 			this.pushInstruction({ op: "call", funcIndex: funcIdx });

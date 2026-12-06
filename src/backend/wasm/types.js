@@ -685,6 +685,10 @@ export function isStructType(goType, checker = null, mod = null) {
 // The type a pointer type points at, looking through defined types
 // (`type P *int`, `type PS *S`); null when `goType` is not a pointer type.
 export function pointerBase(goType, checker = null) {
+	if (goType?.kind === "TypeName" || goType?.kind === "Ident") {
+		const resolved = checker?.types?.get(goType.name);
+		if (resolved && resolved !== goType) return pointerBase(resolved, checker);
+	}
 	const t = namedBase(goType, checker);
 	if (t?.kind === "PointerType" || t?.kind === "pointer") return t.base ?? null;
 	if (t?.kind === "StarExpr") return t.expr ?? t.operand ?? null;
