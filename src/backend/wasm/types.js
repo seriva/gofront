@@ -32,6 +32,11 @@ export const PANIC_NIL_TYPE_NAME = "*runtime.PanicNilError";
 // Name of the runtime's error struct (`errors.New`, `fmt.Errorf`, strconv).
 export const ERROR_STRUCT = "__errorString";
 
+// Named types currently being resolved by `toWasmType` (guards recursive
+// defined types like `type Q *Q`, `type L []L`, `type M map[string]M`, `type Fn func() Fn`).
+const activeNamedTypes = new Map();
+let nextBackRefId = 1;
+
 export function toWasmType(goType, checker = null, mod = null) {
 	if (!goType) return "i32";
 	if (typeof goType === "string") {
@@ -134,12 +139,71 @@ export function toWasmType(goType, checker = null, mod = null) {
 				typeIndex: struct.typeIndex,
 			};
 		}
-		if (goType.underlying) {
-			return toWasmType(goType.underlying, checker, mod);
+		const activeKey = goType.typeArgs?.length
+			? `${goType.name}$${instanceArgsKey(goType.typeArgs, checker)}`
+			: (goType.name ?? goType);
+		if (mod?.namedTypes?.has(activeKey)) {
+			return mod.namedTypes.get(activeKey);
 		}
-		// A bare `{ kind: "named", name }` (method receivers): look it up.
-		const under = namedUnderlying(goType, checker);
-		if (under) return toWasmType(under, checker, mod);
+		if (activeNamedTypes.has(activeKey)) {
+			const active = activeNamedTypes.get(activeKey);
+			const backRef = {
+				kind: "ref",
+				nullable: true,
+				heapType: "any",
+				_backRef: active.id,
+			};
+			active.backRefs.push(backRef);
+			return backRef;
+		}
+		const active = { id: nextBackRefId++, backRefs: [] };
+		activeNamedTypes.set(activeKey, active);
+		const resolveUnderlying = () => {
+			if (goType.underlying) {
+				return toWasmType(goType.underlying, checker, mod);
+			}
+			// A bare `{ kind: "named", name }` (method receivers): look it up.
+			const under = namedUnderlying(goType, checker);
+			return under ? toWasmType(under, checker, mod) : undefined;
+		};
+		try {
+			const result = mod?.withRecGroup
+				? mod.withRecGroup(resolveUnderlying)
+				: resolveUnderlying();
+			if (result !== undefined) {
+				mod?.namedTypes?.set(activeKey, result);
+			}
+			if (
+				active.backRefs.length > 0 &&
+				typeof result === "object" &&
+				result !== null
+			) {
+				if (result._backRef !== undefined) {
+					for (const outer of activeNamedTypes.values()) {
+						if (outer.id === result._backRef) {
+							for (const ref of active.backRefs) {
+								ref._backRef = result._backRef;
+								outer.backRefs.push(ref);
+							}
+							break;
+						}
+					}
+				} else {
+					for (const ref of active.backRefs) {
+						delete ref.heapType;
+						delete ref._backRef;
+						Object.assign(ref, result);
+					}
+					mod?._flushRekey?.();
+				}
+			}
+			if (result !== undefined) return result;
+		} finally {
+			activeNamedTypes.delete(activeKey);
+			if (activeNamedTypes.size === 0) {
+				mod?._flushRekey?.();
+			}
+		}
 	}
 
 	// Untyped constants
@@ -434,7 +498,17 @@ function appendRawStructFields(out, fields, checker, isAst) {
 			: (f.names ?? (f.name ? [f.name] : []));
 		const goType = isAst ? f.type : (f.type ?? f.goType);
 		for (const n of names) {
-			out.push({ name: n, goType, embedded: false, tag });
+			if (n === "_") {
+				out.push({
+					name: `_${out.length}`,
+					goType,
+					embedded: false,
+					blank: true,
+					tag,
+				});
+			} else {
+				out.push({ name: n, goType, embedded: false, tag });
+			}
 		}
 	}
 }
@@ -490,7 +564,7 @@ export function structFieldsKey(fields, checker = null, seen = null) {
 	return `struct${keyList(
 		fields.map(
 			(f) =>
-				`${f.embedded ? "E" : "F"}${keyName(f.name)}_c${goTypeKey(f.goType, checker, seen)}${f.tag ? `_t${keyName(f.tag)}` : ""}`,
+				`${f.embedded ? "E" : f.blank ? "B" : "F"}${keyName(f.name)}_c${goTypeKey(f.goType, checker, seen)}${f.tag ? `_t${keyName(f.tag)}` : ""}`,
 		),
 	)}`;
 }

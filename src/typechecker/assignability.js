@@ -11,6 +11,7 @@ import {
 	BOOL,
 	CMP_OPS,
 	defaultType,
+	displayTypeName,
 	FLOAT64,
 	identical,
 	is64BitInt,
@@ -1393,7 +1394,7 @@ export const assignabilityMethods = {
 		if (this.resolveType(src.underlying)?.kind === "interface") return;
 		if (!this.implements(source, iface, node)) return;
 		this.err(
-			`type '${ptr ? "*" : ""}${src.name}' (${src._target ?? "js"}) cannot implement wasm interface '${target.name}' across the boundary; implement it in a wasm package or pass a func callback`,
+			`type '${ptr ? "*" : ""}${displayTypeName(src.name)}' (${src._target ?? "js"}) cannot implement wasm interface '${displayTypeName(target.name)}' across the boundary; implement it in a wasm package or pass a func callback`,
 			node,
 		);
 	},
