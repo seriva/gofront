@@ -208,7 +208,7 @@ export class StmtsEmitter {
 	_emitTupleViaTemps(lhsNodes, rhsNode, assignOne, hoist) {
 		const tupleTypes = rhsNode._type.types;
 		// The call is a right-hand side: target operands run before it.
-		const undo = hoist ? this._hoistLhsOperands(lhsNodes, [rhsNode]) : null;
+		const hoisted = hoist ? this._hoistLhsOperands(lhsNodes, [rhsNode]) : null;
 		this.emitExpr(rhsNode);
 		const temps = [];
 		for (let i = lhsNodes.length - 1; i >= 0; i--) {
@@ -219,8 +219,9 @@ export class StmtsEmitter {
 			this.pushInstruction({ op: "local.set", index: idx });
 			temps[i] = { kind: "Ident", name, _type: goType, _parTmp: true };
 		}
+		hoisted?.materialize();
 		for (let i = 0; i < lhsNodes.length; i++) assignOne(lhsNodes[i], temps[i]);
-		undo?.();
+		hoisted?.release();
 		for (const t of temps) this.locals.delete(t.name);
 	}
 
@@ -291,7 +292,7 @@ export class StmtsEmitter {
 			rhsNodes[0].kind === "TypeAssertExpr"
 		) {
 			// Target operands run before the asserted expression.
-			const undo =
+			const hoisted =
 				op === "="
 					? this._hoistLhsOperands(lhsNodes, rhsNodes, false, true)
 					: null;
@@ -300,8 +301,9 @@ export class StmtsEmitter {
 				lhsNodes[1],
 				rhsNodes[0],
 				op === ":=",
+				hoisted ? () => hoisted.materialize() : null,
 			);
-			undo?.();
+			hoisted?.release();
 			return;
 		}
 
@@ -315,7 +317,7 @@ export class StmtsEmitter {
 			)
 		) {
 			// Target operands run before the map and key.
-			const undo =
+			const hoisted =
 				op === "="
 					? this._hoistLhsOperands(lhsNodes, rhsNodes, false, true)
 					: null;
@@ -324,8 +326,9 @@ export class StmtsEmitter {
 				lhsNodes[1],
 				rhsNodes[0],
 				op === ":=",
+				hoisted ? () => hoisted.materialize() : null,
 			);
-			undo?.();
+			hoisted?.release();
 			return;
 		}
 
@@ -342,12 +345,18 @@ export class StmtsEmitter {
 			op === "="
 				? this._hoistLhsOperands(lhsNodes, rhsNodes, false, !!this._inForPost)
 				: null;
-		const rhsVals = this._parallelAssignValues(lhsNodes, rhsNodes);
+		const rhsVals = this._parallelAssignValues(
+			lhsNodes,
+			rhsNodes,
+			false,
+			!!hoisted?.hasDeferred,
+		);
+		hoisted?.materialize();
 		for (let i = 0; i < lhsNodes.length; i++) {
 			this._emitAssignSingle(lhsNodes[i], rhsVals[i], op);
 		}
 		this._releaseParallelTemps(rhsVals, rhsNodes);
-		hoisted?.();
+		hoisted?.release();
 	}
 
 	// `k, xs[k] = 1, 5`: Go evaluates the operands of every index and field
@@ -356,7 +365,10 @@ export class StmtsEmitter {
 	// When a call appears anywhere in the statement, Go also runs the target
 	// operands before the right-hand sides: then every non-constant operand
 	// is bound, in source order.
-	// Returns a function that restores the AST and releases the temporaries.
+	// Chained operands (such as an aliased `ps.PSub` or `xs[0]`) run their
+	// roots, indices, and speculative loads before the right-hand side and
+	// replay any failed nil/bounds check in `materialize()` after the
+	// right-hand side and before any store.
 	// With `callOnly`, plain-variable operands are read after the right-hand
 	// side; only operands with a call or receive are bound first.
 	_hoistLhsOperands(lhsNodes, rhsNodes, single = false, callOnly = false) {
@@ -373,21 +385,44 @@ export class StmtsEmitter {
 		if (binds.length === 0) return null;
 		const undo = [];
 		const names = [];
+		const deferred = [];
 		for (const { node, key } of binds) {
 			const operand = node[key];
 			const goType = operand._type ?? this._resolveExprGoType(operand);
 			const wType = this.toWasmType(goType);
 			const name = `__lhs_tmp_${this.tempCounter++}`;
 			const idx = this.allocLocal(name, wType, goType, true);
-			this.emitExpr(operand, wType);
-			this.pushInstruction({ op: "local.set", index: idx });
+			const copyKey = key === "index";
+			const decomp = this._decomposeLhsBase(operand);
+			if (decomp.steps.length > 0) {
+				const base = this._prepareLhsBaseFrom(decomp, wType);
+				base.emitPreRhs();
+				deferred.push({ base, idx, goType, wType, copyKey });
+			} else {
+				this.emitExpr(operand, wType);
+				if (copyKey) this._emitCopyIfValue(operand, goType, wType);
+				this.pushInstruction({ op: "local.set", index: idx });
+			}
 			undo.push([node, key, operand]);
 			names.push(name);
 			node[key] = { kind: "Ident", name, _type: goType, _parTmp: true };
 		}
-		return () => {
-			for (const [node, key, v] of undo) node[key] = v;
-			for (const n of names) this.locals.delete(n);
+		return {
+			hasDeferred: deferred.length > 0,
+			materialize: () => {
+				for (const { base, idx, goType, wType, copyKey } of deferred) {
+					base.emitAddr();
+					if (copyKey) this._emitCopyIfValue({ _type: goType }, goType, wType);
+					this.pushInstruction({ op: "local.set", index: idx });
+				}
+			},
+			release: () => {
+				for (const [node, key, v] of undo) node[key] = v;
+				for (const n of names) this.locals.delete(n);
+				for (let i = deferred.length - 1; i >= 0; i--) {
+					deferred[i].base.release();
+				}
+			},
 		};
 	}
 
@@ -397,7 +432,7 @@ export class StmtsEmitter {
 	// effects keep their order).  Pure values stay inline, so `i, n = 0,
 	// len(xs)` is unchanged.  A definition only exposes its redeclared
 	// names: a new name is not visible to the values being assigned to it.
-	_parallelAssignValues(lhsNodes, rhsNodes, define = false) {
+	_parallelAssignValues(lhsNodes, rhsNodes, define = false, forceEval = false) {
 		if (lhsNodes.length < 2 || rhsNodes.length !== lhsNodes.length)
 			return rhsNodes;
 		const roots = new Set(
@@ -407,7 +442,8 @@ export class StmtsEmitter {
 		const redecl = lhsNodes.some((l) => l._redecl);
 		const observes = (r, i) =>
 			define ? this._mentions(r, roots) || (redecl && !pure[i]) : !pure[i];
-		if (!rhsNodes.some((r, i) => i > 0 && observes(r, i))) return rhsNodes;
+		if (!rhsNodes.some((r, i) => (forceEval || i > 0) && observes(r, i)))
+			return rhsNodes;
 		const inPlace = lhsNodes.some(
 			(l) => this._isInPlaceArrayStore(l) || this._isStableTarget(l),
 		);
@@ -1440,14 +1476,7 @@ export class StmtsEmitter {
 		return this._prepareLhsBaseFrom(this._decomposeLhsBase(expr), targetWType);
 	}
 
-	_prepareLhsBaseFrom({ root, steps }, targetWType = null) {
-		const rootGoType = this._exprGoType(root);
-		const rootWType =
-			steps.length > 0
-				? this._stepInputWType(steps[0])
-				: (targetWType ?? this.toWasmType(rootGoType));
-		const rootTmp = this.acquireTemp(rootWType);
-		const acquired = [[rootTmp, rootWType]];
+	_prepareLhsStepIndices(steps, acquired) {
 		for (const step of steps) {
 			if (step.kind === "mapIndex") {
 				step.idxWType = step.mapInfo.keyWType;
@@ -1463,7 +1492,64 @@ export class StmtsEmitter {
 					acquired.push([step.idxTmp, step.idxWType]);
 				}
 			}
+			if (step.idxTmp !== undefined) {
+				const idxDecomp = this._decomposeLhsBase(step.node.index);
+				const idxGoType = this._exprGoType(step.node.index);
+				if (
+					idxDecomp.steps.length > 0 &&
+					sameWasmType(step.idxWType, this.toWasmType(idxGoType))
+				) {
+					step.idxBase = this._prepareLhsBaseFrom(idxDecomp, step.idxWType);
+				}
+			}
 		}
+	}
+
+	_emitLhsStepIndexPreRhs(steps) {
+		for (const step of steps) {
+			if (step.idxBase) {
+				step.idxBase.emitPreRhs();
+			} else if (step.idxTmp !== undefined) {
+				this.emitExpr(step.node.index, step.idxWType);
+				this.pushInstruction({ op: "local.set", index: step.idxTmp });
+			}
+		}
+	}
+
+	_emitLhsStepIndexSpeculative(steps) {
+		for (const step of steps) {
+			if (!step.idxBase) continue;
+			this.pushInstruction({
+				op: "local.get",
+				index: step.idxBase.okTmp,
+			});
+			this.pushInstruction("i32.eqz");
+			this.pushInstruction({ op: "br_if", depth: 0 });
+			this.pushInstruction({
+				op: "local.get",
+				index: step.idxBase.resolvedTmp,
+			});
+			this.pushInstruction({ op: "local.set", index: step.idxTmp });
+		}
+	}
+
+	_emitLhsStepIndexReplay(steps) {
+		for (const step of steps) {
+			if (!step.idxBase) continue;
+			step.idxBase.emitAddr();
+			this.pushInstruction({ op: "local.set", index: step.idxTmp });
+		}
+	}
+
+	_prepareLhsBaseFrom({ root, steps }, targetWType = null) {
+		const rootGoType = this._exprGoType(root);
+		const rootWType =
+			steps.length > 0
+				? this._stepInputWType(steps[0])
+				: (targetWType ?? this.toWasmType(rootGoType));
+		const rootTmp = this.acquireTemp(rootWType);
+		const acquired = [[rootTmp, rootWType]];
+		this._prepareLhsStepIndices(steps, acquired);
 		const hasSteps = steps.length > 0;
 		const resWType = hasSteps
 			? (targetWType ?? this._stepOutputWType(steps[steps.length - 1]))
@@ -1485,20 +1571,18 @@ export class StmtsEmitter {
 		};
 		return {
 			steps,
+			okTmp,
+			resolvedTmp,
 			emitPreRhs: () => {
 				this._emitRawExpr(root, rootWType);
 				this.pushInstruction({ op: "local.set", index: rootTmp });
-				for (const step of steps) {
-					if (step.idxTmp !== undefined) {
-						this.emitExpr(step.node.index, step.idxWType);
-						this.pushInstruction({ op: "local.set", index: step.idxTmp });
-					}
-				}
+				this._emitLhsStepIndexPreRhs(steps);
 				if (!hasSteps) return;
 				this.pushInstruction({ op: "i32.const", value: 0 });
 				this.pushInstruction({ op: "local.set", index: okTmp });
 				this.pushInstruction({ op: "block", blockType: "void" });
 				this.pushControl("block");
+				this._emitLhsStepIndexSpeculative(steps);
 				replaySteps(true);
 				this.pushInstruction({ op: "local.set", index: resolvedTmp });
 				this.pushInstruction({ op: "i32.const", value: 1 });
@@ -1515,12 +1599,16 @@ export class StmtsEmitter {
 				this.pushInstruction("i32.eqz");
 				this.pushInstruction({ op: "if", blockType: "void" });
 				this.pushControl("if");
+				this._emitLhsStepIndexReplay(steps);
 				replaySteps(false);
 				this.pushInstruction({ op: "local.set", index: resolvedTmp });
 				this.pushInstruction("end");
 				this.pushInstruction({ op: "local.get", index: resolvedTmp });
 			},
 			release: () => {
+				for (let i = steps.length - 1; i >= 0; i--) {
+					steps[i].idxBase?.release();
+				}
 				for (let i = acquired.length - 1; i >= 0; i--) {
 					this.releaseTemp(acquired[i][0], acquired[i][1]);
 				}
@@ -2037,7 +2125,13 @@ export class StmtsEmitter {
 		}
 	}
 
-	_emitCommaOkTypeAssert(valLhs, okLhs, assertExpr, isDefine) {
+	_emitCommaOkTypeAssert(
+		valLhs,
+		okLhs,
+		assertExpr,
+		isDefine,
+		beforeStore = null,
+	) {
 		const targetGoType = assertExpr._type ?? assertExpr.type;
 		const targetWType = this.toWasmType(targetGoType);
 		const anyTmp = this.acquireTemp("anyref");
@@ -2060,6 +2154,8 @@ export class StmtsEmitter {
 		this.pushInstruction({ op: "local.set", index: valTmp });
 
 		this.releaseTemp(anyTmp, "anyref");
+
+		beforeStore?.();
 
 		this._emitStoreLhsFromTemp(
 			valLhs,
@@ -2216,7 +2312,7 @@ export class StmtsEmitter {
 		}
 	}
 
-	_emitCommaOkMapIndex(valLhs, okLhs, indexExpr, isDefine) {
+	_emitCommaOkMapIndex(valLhs, okLhs, indexExpr, isDefine, beforeStore = null) {
 		const baseNode = indexExpr.expr;
 		const baseType = baseNode._type ?? this._resolveExprGoType(baseNode);
 		const { keyType, valType } = getMapKeyValTypes(baseType, this.mod.checker);
@@ -2233,6 +2329,8 @@ export class StmtsEmitter {
 		const valTmp = this.acquireTemp(mapInfo.valWType);
 		this.pushInstruction({ op: "local.set", index: okTmp });
 		this.pushInstruction({ op: "local.set", index: valTmp });
+
+		beforeStore?.();
 
 		this._emitStoreLhsFromTemp(
 			valLhs,
@@ -2542,16 +2640,17 @@ export class StmtsEmitter {
 		// bound before the target is read.
 		let release = null;
 		if (hasCallOrReceive([r]) && r._type) {
-			const undo = this._hoistLhsOperands([l], [r], true);
+			const hoisted = this._hoistLhsOperands([l], [r], true);
 			const goType = r._type;
 			const wType = this.toWasmType(goType);
 			const name = `__cmp_tmp_${this.tempCounter++}`;
 			const idx = this.allocLocal(name, wType, goType, true);
 			this.emitExpr(r, wType);
 			this.pushInstruction({ op: "local.set", index: idx });
+			hoisted?.materialize();
 			r = { kind: "Ident", name, _type: goType, _parTmp: true };
 			release = () => {
-				undo?.();
+				hoisted?.release();
 				this.locals.delete(name);
 			};
 		}

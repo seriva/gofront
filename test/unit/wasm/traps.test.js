@@ -754,3 +754,354 @@ func main() {
 		].join("\n"),
 	);
 });
+
+test("aliased multi-assignments defer intermediate LHS nil and bounds checks until after RHS", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type Sub2 struct {
+	Y int
+}
+
+type Sub struct {
+	X    int
+	Ok   bool
+	Arr  [2]int
+	Sub2 *Sub2
+}
+
+type S struct {
+	A    int
+	Sub  Sub
+	PSub *Sub
+	PMap map[int]*Sub
+}
+
+type K struct {
+	X int
+}
+
+type SK struct {
+	K K
+}
+
+type PS *S
+type PA *[2]*int
+type PP **int
+
+var gPS *S
+
+type SP struct {
+	P *int
+}
+
+type GLeaf[T any] struct {
+	V T
+}
+
+type GNode[T any] struct {
+	Leaf *GLeaf[T]
+}
+
+func fInt(label string) int {
+	fmt.Println("rhs:" + label)
+	return 7
+}
+
+func fSub(label string) *Sub {
+	fmt.Println("rhs:" + label)
+	return &Sub{X: 1}
+}
+
+func fArr(label string) [2]int {
+	fmt.Println("rhs:" + label)
+	return [2]int{11, 22}
+}
+
+func twoPtr() (*Sub, int) {
+	fmt.Println("rhs:twoPtr")
+	return &Sub{X: 1}, 7
+}
+
+func fAny(label string, v any) any {
+	fmt.Println("rhs:" + label)
+	return v
+}
+
+func idx(label string, v int) int {
+	fmt.Println("idx:" + label)
+	return v
+}
+
+func getPS(label string, p *S) *S {
+	fmt.Println("getPS:" + label)
+	return p
+}
+
+func setAlias[T any](n *GNode[T], nw *GLeaf[T], f func() T) {
+	n.Leaf, n.Leaf.V = nw, f()
+}
+
+func try(name string, f func()) {
+	defer func() {
+		fmt.Println(name, recover())
+	}()
+	f()
+}
+
+func main() {
+	// 1. Direct repros: nil/empty aliased LHS chains with RHS calls or tuples.
+	try("multi-alias-nil", func() {
+		var ps *S
+		ps.PSub, ps.PSub.X = &Sub{X: 1}, fInt("multi-alias-nil")
+	})
+	try("multi-alias-tuple", func() {
+		var ps *S
+		ps.PSub, ps.PSub.X = twoPtr()
+	})
+	try("sp-alias-nil", func() {
+		var sp *SP
+		c := 2
+		sp.P, *sp.P = &c, fInt("sp-alias-nil")
+	})
+	try("parr-alias-nil", func() {
+		var pArr *[2]*int
+		c := 2
+		pArr[0], *pArr[0] = &c, fInt("parr-alias-nil")
+	})
+	try("xs-alias-empty", func() {
+		var xs []*Sub
+		xs[0], xs[0].X = &Sub{X: 1}, fInt("xs-alias-empty")
+	})
+
+	// 2. Non-nil outer with nil inner, 3-level chains, double deref, RHS0-only call.
+	try("psub-inner-nil", func() {
+		ps := &S{}
+		defer func() { fmt.Println("psub-inner-nil-stored", ps.PSub != nil) }()
+		ps.PSub, ps.PSub.X = &Sub{X: 1}, fInt("psub-inner-nil")
+	})
+	try("psub-3lvl-nil", func() {
+		ps := &S{}
+		defer func() { fmt.Println("psub-3lvl-stored", ps.PSub != nil) }()
+		ps.PSub, ps.PSub.Sub2.Y = &Sub{Sub2: &Sub2{Y: 1}}, fInt("psub-3lvl-nil")
+	})
+	try("pp-alias-nil", func() {
+		var pp **int
+		c := 2
+		*pp, **pp = &c, fInt("pp-alias-nil")
+	})
+	try("pp-inner-nil", func() {
+		var p *int
+		pp := &p
+		c := 2
+		*pp, **pp = &c, fInt("pp-inner-nil")
+	})
+	try("rhs0-only-call", func() {
+		var ps *S
+		ps.PSub, ps.PSub.X = fSub("rhs0-only"), 7
+	})
+
+	// 3. Comma-ok, for-post, LHS calls in aliased chains, parens, maps, index chains, generics.
+	try("co-assert-nil", func() {
+		var ps *S
+		ps.PSub, ps.PSub.Ok = fAny("co-assert", &Sub{X: 1}).(*Sub)
+	})
+	try("co-map-nil", func() {
+		var ps *S
+		m := map[int]*Sub{7: {X: 1}}
+		ps.PSub, ps.PSub.Ok = m[fInt("co-map")]
+	})
+	try("for-post-nil", func() {
+		var ps *S
+		for k := 0; k < 1; ps.PSub, ps.PSub.X, k = (&Sub{X: 1}), fInt("for-post"), k+1 {
+		}
+	})
+	try("lhs-calls-alias", func() {
+		var xs []*Sub
+		xs[idx("a", 0)], xs[idx("b", 0)].X = &Sub{X: 1}, fInt("lhs-calls")
+	})
+	try("lhs-root-calls", func() {
+		getPS("a", nil).PSub, getPS("b", nil).PSub.X = &Sub{X: 1}, fInt("lhs-root")
+	})
+	try("paren-alias", func() {
+		var ps *S
+		(ps.PSub), (ps.PSub).X = &Sub{X: 1}, fInt("paren-alias")
+	})
+	try("map-alias-nil", func() {
+		var ps *S
+		ps.PMap[0], ps.PMap[0].X = &Sub{X: 1}, fInt("map-alias-nil")
+	})
+	try("idx-chain-multi", func() {
+		var ps *S
+		var arr [2]int
+		var x int
+		arr[ps.A], x = fInt("idx-m1"), fInt("idx-m2")
+		_ = x
+	})
+	try("idx-chain-cmp", func() {
+		var ps *S
+		var arr [2]int
+		arr[ps.A] += fInt("idx-cmp")
+	})
+	try("generic-alias-nil", func() {
+		var gn *GNode[int]
+		setAlias(gn, &GLeaf[int]{V: 1}, func() int { return fInt("gen-alias") })
+	})
+	try("triple-alias-nil", func() {
+		var ps *S
+		ps.PSub, ps.PSub.Sub2, ps.PSub.Sub2.Y = &Sub{}, &Sub2{}, fInt("triple")
+	})
+	try("root-reassign-boxed", func() {
+		var ps *S
+		_ = &ps
+		ps, ps.PSub.X = &S{PSub: &Sub{X: 1}}, fInt("root-boxed")
+	})
+	try("root-reassign-global", func() {
+		gPS = nil
+		gPS, gPS.PSub.X = &S{PSub: &Sub{X: 1}}, fInt("root-global")
+	})
+	try("def-ptr-alias", func() {
+		var ps PS
+		ps.PSub, ps.PSub.X = &Sub{X: 1}, fInt("def-ps")
+	})
+	try("def-parr-alias", func() {
+		var pa PA
+		c := 2
+		pa[0], *pa[0] = &c, fInt("def-pa")
+	})
+	try("def-pp-alias", func() {
+		var pp PP
+		c := 2
+		*pp, **pp = &c, fInt("def-pp")
+	})
+	try("stable-arr-alias", func() {
+		var ps *S
+		ps.PSub, ps.PSub.Arr = &Sub{X: 1}, fArr("stable-arr")
+	})
+	try("nested-idx-alias", func() {
+		var ps *S
+		var xs []*Sub
+		xs[ps.A], xs[ps.A].X = &Sub{X: 1}, fInt("nested-idx")
+	})
+
+	// 4. Happy-path aliasing: second target writes through the pre-store reference.
+	oldSub := &Sub{X: 10}
+	nwSub := &Sub{X: 20}
+	psOk := &S{PSub: oldSub}
+	psOk.PSub, psOk.PSub.X = nwSub, fInt("ok-psub")
+
+	sa, sc := 1, 2
+	spOk := &SP{P: &sa}
+	spOk.P, *spOk.P = &sc, fInt("ok-sp")
+
+	aa, ac := 1, 2
+	arrP := [2]*int{&aa}
+	pArrOk := &arrP
+	pArrOk[0], *pArrOk[0] = &ac, fInt("ok-parr")
+
+	oldX := &Sub{X: 10}
+	nwX := &Sub{X: 20}
+	xsOk := []*Sub{oldX}
+	xsOk[0], xsOk[0].X = nwX, fInt("ok-xs")
+
+	pa, pc := 1, 2
+	p1 := &pa
+	ppOk := &p1
+	*ppOk, **ppOk = &pc, fInt("ok-pp")
+
+	oldM := &Sub{X: 10}
+	nwM := &Sub{X: 20}
+	mOk := map[int]*Sub{0: oldM}
+	mOk[0], mOk[0].X = nwM, fInt("ok-map")
+
+	oldCo := &Sub{X: 10}
+	nwCo := &Sub{X: 20}
+	psCo := &S{PSub: oldCo}
+	psCo.PSub, psCo.PSub.Ok = fAny("ok-co", nwCo).(*Sub)
+
+	sk := &SK{K: K{X: 1}}
+	km := map[K]int{}
+	sk.K.X, km[sk.K] = 99, fInt("ok-kmap")
+
+	fmt.Println("ok", oldSub.X, nwSub.X, sa, sc, aa, ac, oldX.X, nwX.X, pa, pc, oldM.X, nwM.X, oldCo.Ok, nwCo.Ok, km[K{X: 1}], km[K{X: 99}])
+}
+`,
+		[
+			"rhs:multi-alias-nil",
+			"multi-alias-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:twoPtr",
+			"multi-alias-tuple runtime error: invalid memory address or nil pointer dereference",
+			"rhs:sp-alias-nil",
+			"sp-alias-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:parr-alias-nil",
+			"parr-alias-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:xs-alias-empty",
+			"xs-alias-empty runtime error: index out of range [0] with length 0",
+			"rhs:psub-inner-nil",
+			"psub-inner-nil-stored true",
+			"psub-inner-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:psub-3lvl-nil",
+			"psub-3lvl-stored false",
+			"psub-3lvl-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:pp-alias-nil",
+			"pp-alias-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:pp-inner-nil",
+			"pp-inner-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:rhs0-only",
+			"rhs0-only-call runtime error: invalid memory address or nil pointer dereference",
+			"rhs:co-assert",
+			"co-assert-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:co-map",
+			"co-map-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:for-post",
+			"for-post-nil runtime error: invalid memory address or nil pointer dereference",
+			"idx:a",
+			"idx:b",
+			"rhs:lhs-calls",
+			"lhs-calls-alias runtime error: index out of range [0] with length 0",
+			"getPS:a",
+			"getPS:b",
+			"rhs:lhs-root",
+			"lhs-root-calls runtime error: invalid memory address or nil pointer dereference",
+			"rhs:paren-alias",
+			"paren-alias runtime error: invalid memory address or nil pointer dereference",
+			"rhs:map-alias-nil",
+			"map-alias-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:idx-m1",
+			"rhs:idx-m2",
+			"idx-chain-multi runtime error: invalid memory address or nil pointer dereference",
+			"rhs:idx-cmp",
+			"idx-chain-cmp runtime error: invalid memory address or nil pointer dereference",
+			"rhs:gen-alias",
+			"generic-alias-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:triple",
+			"triple-alias-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:root-boxed",
+			"root-reassign-boxed runtime error: invalid memory address or nil pointer dereference",
+			"rhs:root-global",
+			"root-reassign-global runtime error: invalid memory address or nil pointer dereference",
+			"rhs:def-ps",
+			"def-ptr-alias runtime error: invalid memory address or nil pointer dereference",
+			"rhs:def-pa",
+			"def-parr-alias runtime error: invalid memory address or nil pointer dereference",
+			"rhs:def-pp",
+			"def-pp-alias runtime error: invalid memory address or nil pointer dereference",
+			"rhs:stable-arr",
+			"stable-arr-alias runtime error: invalid memory address or nil pointer dereference",
+			"rhs:nested-idx",
+			"nested-idx-alias runtime error: invalid memory address or nil pointer dereference",
+			"rhs:ok-psub",
+			"rhs:ok-sp",
+			"rhs:ok-parr",
+			"rhs:ok-xs",
+			"rhs:ok-pp",
+			"rhs:ok-map",
+			"rhs:ok-co",
+			"rhs:ok-kmap",
+			"ok 7 20 7 2 7 2 7 20 7 2 7 20 true false 7 0",
+			"",
+		].join("\n"),
+	);
+});

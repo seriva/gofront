@@ -123,3 +123,11 @@ test("assign-order: descendChains still binds an operand that reads an assigned 
 	);
 	assert.deepStrictEqual(slotNames(b), ["UnaryExpr.operand"]);
 });
+
+test("assign-order: parenthesized LHS targets are tracked for aliasing", () => {
+	const b = binds(
+		"a, c := 1, 2\ntype SP struct{ P *int }\nsp := SP{P: &a}\n(sp.P), *(sp.P) = &c, 99",
+		{ descendChains: true },
+	);
+	assert.deepStrictEqual(slotNames(b), ["UnaryExpr.operand"]);
+});

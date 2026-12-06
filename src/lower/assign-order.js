@@ -22,9 +22,18 @@ import { hasCallOrReceive, someChild } from "./walk.js";
  * - `isAggregate(node)`: the operand is a struct or array value naming
  *   storage; the operands inside it are considered instead.
  */
-function isLhsChainBase(n) {
+function unwrapParen(n) {
 	let cur = n;
 	while (cur?.kind === "ParenExpr") cur = cur.expr;
+	return cur;
+}
+
+function isDerefNode(n) {
+	return (n?.kind === "UnaryExpr" && n.op === "*") || n?.kind === "StarExpr";
+}
+
+function isLhsChainBase(n) {
+	const cur = unwrapParen(n);
 	if (!cur) return false;
 	if (cur.kind === "IndexExpr") return true;
 	if (cur.kind === "SelectorExpr")
@@ -33,9 +42,7 @@ function isLhsChainBase(n) {
 			cur.expr?._type?.kind !== "namespace" &&
 			!cur.expr?._isNamespace
 		);
-	return (
-		(cur.kind === "UnaryExpr" && cur.op === "*") || cur.kind === "StarExpr"
-	);
+	return isDerefNode(cur);
 }
 
 function lhsTargetKeys(cur) {
@@ -60,7 +67,10 @@ export function lhsOperandBinds(
 	if (lhs.length < 2 && !single) return [];
 	const ordered = hasCallOrReceive(rhs) || hasCallOrReceive(lhs);
 	const assigned = new Set(
-		lhs.filter((l) => l.kind === "Ident" && l.name !== "_").map((l) => l.name),
+		lhs
+			.map(unwrapParen)
+			.filter((l) => l?.kind === "Ident" && l.name !== "_")
+			.map((l) => l.name),
 	);
 	// Fields, elements and dereferences stored by the targets already visited:
 	// a later operand that reads one of them sees the new value in JS.
@@ -73,7 +83,7 @@ export function lhsOperandBinds(
 		((n.kind === "Ident" && assigned.has(n.name)) ||
 			(n.kind === "SelectorExpr" && fields.has(n.field)) ||
 			(n.kind === "IndexExpr" && element) ||
-			(n.kind === "UnaryExpr" && n.op === "*" && deref) ||
+			(isDerefNode(n) && deref) ||
 			someChild(n, mentions));
 	const needsTemp = (n) => {
 		if (!ordered) return mentions(n);
@@ -88,8 +98,7 @@ export function lhsOperandBinds(
 			isLhsChainBase(operand));
 	const binds = [];
 	const visit = (l) => {
-		let cur = l;
-		while (cur?.kind === "ParenExpr") cur = cur.expr;
+		const cur = unwrapParen(l);
 		const keys = cur ? lhsTargetKeys(cur) : null;
 		if (!keys) return;
 		for (const key of keys) {
@@ -101,9 +110,11 @@ export function lhsOperandBinds(
 	};
 	for (const l of lhs) {
 		visit(l);
-		if (l.kind === "SelectorExpr" && !l._isMethodExpr) fields.add(l.field);
-		else if (l.kind === "IndexExpr") element = true;
-		else if (l.kind === "UnaryExpr" && l.op === "*") deref = true;
+		const cur = unwrapParen(l);
+		if (cur?.kind === "SelectorExpr" && !cur._isMethodExpr)
+			fields.add(cur.field);
+		else if (cur?.kind === "IndexExpr") element = true;
+		else if (isDerefNode(cur)) deref = true;
 	}
 	return binds;
 }
