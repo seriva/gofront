@@ -32,6 +32,10 @@ export const PANIC_NIL_TYPE_NAME = "*runtime.PanicNilError";
 // Name of the runtime's error struct (`errors.New`, `fmt.Errorf`, strconv).
 export const ERROR_STRUCT = "__errorString";
 
+// Named types currently being resolved by `toWasmType` (guards recursive
+// defined types like `type Q *Q`, `type L []L`, `type M map[string]M`, `type Fn func() Fn`).
+const activeNamedTypes = new Map();
+
 export function toWasmType(goType, checker = null, mod = null) {
 	if (!goType) return "i32";
 	if (typeof goType === "string") {
@@ -134,12 +138,43 @@ export function toWasmType(goType, checker = null, mod = null) {
 				typeIndex: struct.typeIndex,
 			};
 		}
-		if (goType.underlying) {
-			return toWasmType(goType.underlying, checker, mod);
+		const activeKey = goType.typeArgs?.length
+			? `${goType.name}$${instanceArgsKey(goType.typeArgs, checker)}`
+			: (goType.name ?? goType);
+		if (activeNamedTypes.has(activeKey)) {
+			const backRef = { kind: "ref", nullable: true, heapType: "any" };
+			activeNamedTypes.get(activeKey).push(backRef);
+			return backRef;
 		}
-		// A bare `{ kind: "named", name }` (method receivers): look it up.
-		const under = namedUnderlying(goType, checker);
-		if (under) return toWasmType(under, checker, mod);
+		const backRefs = [];
+		activeNamedTypes.set(activeKey, backRefs);
+		const resolveUnderlying = () => {
+			if (goType.underlying) {
+				return toWasmType(goType.underlying, checker, mod);
+			}
+			// A bare `{ kind: "named", name }` (method receivers): look it up.
+			const under = namedUnderlying(goType, checker);
+			return under ? toWasmType(under, checker, mod) : undefined;
+		};
+		try {
+			const result = mod?.withRecGroup
+				? mod.withRecGroup(resolveUnderlying)
+				: resolveUnderlying();
+			if (
+				backRefs.length > 0 &&
+				typeof result === "object" &&
+				result !== null
+			) {
+				for (const ref of backRefs) {
+					delete ref.heapType;
+					Object.assign(ref, result);
+				}
+				mod?._flushRekey?.();
+			}
+			if (result !== undefined) return result;
+		} finally {
+			activeNamedTypes.delete(activeKey);
+		}
 	}
 
 	// Untyped constants

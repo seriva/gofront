@@ -211,7 +211,7 @@ Fix the `wasm`-only internal compiler errors, invalid modules and wrong results 
   - Done when: both match Go on `wasm` without map-boundary error
 
 ### Phase 5: Recursive types, blank fields, and boundary error names (root `wasm-type-layout`)
-- [ ] Task 5.1: `toWasmType` terminates on recursive named types of every kind (F14, S-wb18, S-wb19)
+- [x] Task 5.1: `toWasmType` terminates on recursive named types of every kind (F14, S-wb18, S-wb19)
   - Files: `src/backend/wasm/types.js`
   - Test: `test/unit/wasm/pointers.test.js` — F14, S-wb18 (package-level `*P`, `**Q`, `*[]Q`), S-wb19 (`[]L`, `[]*R`, `map[string]M`, `func() Fn`), struct control
   - Done when: Go's output on `both` and `wasm`, valid module

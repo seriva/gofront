@@ -39,6 +39,7 @@ export class ModuleEmitter {
 		this.types = []; // type entries
 		this.typeCache = new Map(); // signature string -> index
 		this._openRec = null; // rec group receiving new types while structs are resolved
+		this._pendingRekey = []; // cache key updates deferred until recursive back-refs are patched
 
 		this.structTypes = new Map(); // name -> struct info
 		this.complexTypes = new Map(); // key -> complex struct info
@@ -326,6 +327,41 @@ export class ModuleEmitter {
 		(this._openRec ?? this.types).push(typeEntry);
 	}
 
+	/** Run `fn` inside a WasmGC `rec` group when not already inside one. */
+	withRecGroup(fn) {
+		if (this._openRec) return fn();
+		const recTypes = [];
+		const idx = this.types.length;
+		this.types.push({ form: "rec", types: recTypes });
+		this._openRec = recTypes;
+		try {
+			return fn();
+		} finally {
+			this._openRec = null;
+			if (recTypes.length === 0) {
+				this.types.splice(idx, 1);
+			} else if (recTypes.length === 1) {
+				this.types[idx] = recTypes[0];
+			}
+		}
+	}
+
+	_flushRekey() {
+		const pending = this._pendingRekey.splice(0);
+		for (const fn of pending) fn();
+	}
+
+	_rekeyLater(cache, oldKey, info, makeKey) {
+		if (!this._openRec) return;
+		this._pendingRekey.push(() => {
+			const newKey = makeKey();
+			if (newKey !== oldKey) {
+				cache.delete(oldKey);
+				cache.set(newKey, info);
+			}
+		});
+	}
+
 	getStructType(name) {
 		return this.structTypes.get(name) ?? null;
 	}
@@ -556,6 +592,9 @@ export class ModuleEmitter {
 		this._pushType(typeEntry);
 		const arrInfo = { typeIndex, typeEntry, elemWType, elemGoType };
 		this.arrayTypes.set(key, arrInfo);
+		this._rekeyLater(this.arrayTypes, key, arrInfo, () =>
+			typeof elemWType === "string" ? elemWType : JSON.stringify(elemWType),
+		);
 		return arrInfo;
 	}
 
@@ -628,6 +667,9 @@ export class ModuleEmitter {
 		};
 		this.sliceTypes.set(key, sliceInfo);
 		this.sliceTypesByIndex.set(typeIndex, sliceInfo);
+		this._rekeyLater(this.sliceTypes, key, sliceInfo, () =>
+			typeof elemWType === "string" ? elemWType : JSON.stringify(elemWType),
+		);
 		return sliceInfo;
 	}
 
@@ -792,6 +834,15 @@ export class ModuleEmitter {
 		};
 		this.mapTypes.set(key, mapInfo);
 		this.mapTypesByIndex.set(mapTypeIndex, mapInfo);
+		this._rekeyLater(this.mapTypes, key, mapInfo, () => {
+			const kp =
+				keyWType === "v128" ||
+				pointerBase(keyGoType, this.checker) ||
+				isArrayType(keyGoType, this.checker)
+					? `${wTypeKey(keyWType)}_${goTypeKey(keyGoType, this.checker)}`
+					: wTypeKey(keyWType);
+			return `${kp}:${wTypeKey(valWType)}`;
+		});
 		return mapInfo;
 	}
 
@@ -804,7 +855,7 @@ export class ModuleEmitter {
 			.map((r) => toWasmType(r, this.checker, this))
 			.filter(Boolean);
 
-		const key = `${paramWTypes.map((p) => (typeof p === "object" ? JSON.stringify(p) : p)).join(",")}=>${returnWTypes.map((r) => (typeof r === "object" ? JSON.stringify(r) : r)).join(",")}`;
+		const key = this._sigKey(paramWTypes, returnWTypes);
 		if (this.closureTypes.has(key)) {
 			return this.closureTypes.get(key);
 		}
@@ -845,6 +896,9 @@ export class ModuleEmitter {
 			sig,
 		};
 		this.closureTypes.set(key, closureInfo);
+		this._rekeyLater(this.closureTypes, key, closureInfo, () =>
+			this._sigKey(paramWTypes, returnWTypes),
+		);
 		return closureInfo;
 	}
 
@@ -1046,14 +1100,21 @@ export class ModuleEmitter {
 		return typeIndex;
 	}
 
+	_sigKey(params, results) {
+		return `${params.map((p) => (typeof p === "object" ? JSON.stringify(p) : p)).join(",")}=>${results.map((r) => (typeof r === "object" ? JSON.stringify(r) : r)).join(",")}`;
+	}
+
 	getTypeIndex(params, results) {
-		const key = `${params.map((p) => (typeof p === "object" ? JSON.stringify(p) : p)).join(",")}=>${results.map((r) => (typeof r === "object" ? JSON.stringify(r) : r)).join(",")}`;
+		const key = this._sigKey(params, results);
 		if (this.typeCache.has(key)) {
 			return this.typeCache.get(key);
 		}
 		const idx = this._getTotalTypeCount();
 		this._pushType({ form: "func", params, results });
 		this.typeCache.set(key, idx);
+		this._rekeyLater(this.typeCache, key, idx, () =>
+			this._sigKey(params, results),
+		);
 		return idx;
 	}
 

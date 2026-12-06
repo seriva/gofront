@@ -1388,3 +1388,89 @@ func main() {
 		"true true true (0+0i) (0+0i) (0+0i) [(0+0i) (0+0i)] map[1:(2+0i)] (-3+4i) true 1 2\n",
 	);
 });
+
+section("WASM Pointers — Recursive Named Types");
+
+test("recursive pointer named types (F14, S-wb18)", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type P *P
+
+func main() {
+	type Q *Q
+	type QQ **QQ
+	type QSlice *[]QSlice
+	var p P
+	var q Q
+	var qq QQ
+	var qs QSlice
+	fmt.Println(p == nil, q == nil, qq == nil, qs == nil)
+}
+`,
+		"true true true true\n",
+	);
+});
+
+test("recursive non-pointer named types (S-wb19) and struct control", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type N struct {
+	next *N
+	s    []N
+	m    map[int]N
+}
+
+func main() {
+	type L []L
+	type R []*R
+	type M map[string]M
+	type Fn func() Fn
+	var l L
+	var r R
+	var m M
+	var fn Fn
+	var n N
+	fmt.Println(len(l), len(r), len(m), fn == nil, n.next == nil)
+}
+`,
+		"0 0 0 true true\n",
+	);
+});
+
+test("recursive named types store and read values", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type P *P
+
+func main() {
+	type Q *Q
+	type L []L
+	type M map[string]M
+	type Fn func() Fn
+
+	var p P = new(P)
+	*p = p
+	var q Q = new(Q)
+	*q = q
+	var l L
+	l = append(l, l)
+	m := make(M)
+	m["a"] = m
+	var fn Fn
+	fn = func() Fn { return fn }
+
+	fmt.Println(*p == p, *q == q, len(l), len(l[0]), len(m), len(m["a"]), fn()() != nil)
+}
+`,
+		"true true 1 0 1 1 true\n",
+	);
+});
