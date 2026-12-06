@@ -681,7 +681,7 @@ export class ExprsEmitter {
 		for (let i = 0; i < fields.length; i++) {
 			const f = fields[i];
 			if (isKeyed) {
-				if (map.has(f.name)) {
+				if (!f.blank && map.has(f.name)) {
 					this._emitFieldInit(map.get(f.name), f);
 				} else {
 					this.emitZeroValue(f.goType, f.wType);

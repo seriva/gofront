@@ -11,6 +11,7 @@ import {
 	assertWasmProgramOutput,
 	compile,
 	compileHybrid,
+	compileHybridProject,
 	compileWasm,
 	runWasm,
 	section,
@@ -1101,8 +1102,7 @@ func main() {
 });
 
 test("exported structs and anonymous structs omit blank fields from boundary exports", async () => {
-	await assertProgramOutput(
-		`package main
+	const src = `package main
 
 import "fmt"
 
@@ -1128,10 +1128,142 @@ func MakeAnon(a int) struct {
 	}{A: a}
 }
 
+func MakeAnonUnsupported(a int) struct {
+	_ func(...int)
+	_ func(...string)
+	A int
+} {
+	return struct {
+		_ func(...int)
+		_ func(...string)
+		A int
+	}{A: a}
+}
+
+func PassAnon(x struct {
+	_ int
+	_ string
+	A int
+}) int {
+	return x.A
+}
+
 func main() {
-	fmt.Println(MakeExp(11).A, MakeAnon(22).A)
+	fmt.Println(MakeExp(11).A, MakeAnon(22).A, MakeAnonUnsupported(33).A, PassAnon(MakeAnon(44)))
+}
+`;
+	await assertProgramOutput(src, "11 22 33 44\n");
+
+	// Check real JS<->WASM boundary: exports, facade, and returned JS object keys
+	// omit blank fields for both named and anonymous structs (including unsupported
+	// blank fields like variadic funcs).
+	const proj = await compileHybridProject({
+		"w/w.go": `//gofront:target wasm
+package w
+
+type Exp struct {
+	_ int
+	_ string
+	A int
+}
+
+func MakeExp(a int) Exp {
+	return Exp{A: a}
+}
+
+func MakeAnon(a int) struct {
+	_ int
+	_ string
+	A int
+} {
+	return struct {
+		_ int
+		_ string
+		A int
+	}{A: a}
+}
+
+func MakeAnonUnsupported(a int) struct {
+	_ func(...int)
+	_ func(...string)
+	A int
+} {
+	return struct {
+		_ func(...int)
+		_ func(...string)
+		A int
+	}{A: a}
+}
+
+func PassAnon(x struct {
+	_ int
+	_ string
+	A int
+}) int {
+	return x.A
 }
 `,
-		"11 22\n",
+		"main.go": `//gofront:target js
+package main
+
+import (
+	"fmt"
+	"./w"
+)
+
+func main() {
+	e := w.MakeExp(11)
+	a := w.MakeAnon(22)
+	u := w.MakeAnonUnsupported(33)
+	p := w.PassAnon(a)
+	fmt.Println(e.A, a.A, u.A, p)
+}
+`,
+	});
+	assertEqual(proj.lines.join("\n"), "11 22 33 22");
+	const wasmMod = new WebAssembly.Module(proj.wasm);
+	const exportNames = WebAssembly.Module.exports(wasmMod).map((e) => e.name);
+	const blankExports = exportNames.filter(
+		(n) =>
+			/^__(?:get|set)_.*__(?:0|1)$/.test(n) || /^__(?:get|set)_Exp__/.test(n),
+	);
+	assertEqual(blankExports.join(","), "");
+	assert(
+		!proj.js.includes('"_0"') && !proj.js.includes('"_1"'),
+		"JS facade should not expose blank fields _0/_1",
+	);
+});
+
+test("blank fields do not collide with real _0/_1 fields in structs or anonymous structs", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S1 struct {
+	_  string
+	_0 int
+}
+
+type S2 struct {
+	_1 int
+	_  string
+}
+
+func main() {
+	a := S1{_0: 7}
+	b := S2{_1: 9}
+	c := struct {
+		_  string
+		_0 int
+	}{_0: 11}
+	d := struct {
+		_1 int
+		_  string
+	}{_1: 13}
+	fmt.Println(a._0, b._1, c._0, d._1)
+}
+`,
+		"7 9 11 13\n",
 	);
 });

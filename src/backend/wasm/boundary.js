@@ -53,6 +53,7 @@ import {
 	anonIfaceName,
 	getInterfaceMethodList,
 	getSharedInfo,
+	goTypeKey,
 	isArrayType,
 	isStructType,
 	resolvedType,
@@ -86,6 +87,7 @@ export function wTypeKey(wType) {
 	if (typeof wType === "string") return wType;
 	if (wType && typeof wType.typeIndex === "number")
 		return `r${wType.typeIndex}`;
+	if (wType && wType._backRef !== undefined) return `b${wType._backRef}`;
 	return `h${wType?.heapType ?? "any"}`;
 }
 
@@ -230,6 +232,8 @@ function classifyBasic(n) {
 	return d ? { ...d } : { k: "unsupported", what: `type '${n}'` };
 }
 
+const activeClassifyNamed = new Set();
+
 function classifyNamed(t, mod) {
 	if (
 		t.name === "simd.F32x4" ||
@@ -244,7 +248,24 @@ function classifyNamed(t, mod) {
 	if (t.name === "error") return { k: "error", wType: "anyref" };
 	const info = mod.getStructType(t.name);
 	if (info) return structDesc(info, false);
-	if (t.underlying) return classifyType(t.underlying, mod);
+	if (t.underlying) {
+		if (t.underlying.kind === "interface") {
+			return classifyType(t.underlying, mod);
+		}
+		const key = goTypeKey(t, mod.checker);
+		if (activeClassifyNamed.has(key)) {
+			return {
+				k: "unsupported",
+				what: `recursive type '${t.name ?? "anonymous"}'`,
+			};
+		}
+		activeClassifyNamed.add(key);
+		try {
+			return classifyType(t.underlying, mod);
+		} finally {
+			activeClassifyNamed.delete(key);
+		}
+	}
 	return { k: "unsupported", what: `named type '${t.name}'` };
 }
 
@@ -265,7 +286,11 @@ function classifyAnonStruct(t, mod) {
 	const fields = [];
 	for (const f of info.fields) {
 		if (f.blank || f.name === "_") {
-			fields.push({ name: f.name, desc: { k: "hidden", wType: f.wType } });
+			fields.push({
+				name: f.name,
+				blank: true,
+				desc: { k: "hidden", wType: f.wType },
+			});
 			continue;
 		}
 		const fd = classifyType(f.goType, mod);
@@ -767,6 +792,7 @@ function visitStructNeed(desc, needs, errors, mod) {
 		if (f.blank || f.name === "_") {
 			entry.fields.push({
 				name: f.name,
+				blank: true,
 				desc: { k: "hidden", wType: f.wType },
 			});
 			continue;
@@ -1847,7 +1873,10 @@ function zeroExpr(desc) {
 		case "anon_struct":
 			return desc.ptr
 				? "null"
-				: `{ ${desc.fields.map((f) => `"${jsMemberName(f.name)}": ${zeroExpr(f.desc)}`).join(", ")} }`;
+				: `{ ${desc.fields
+						.filter((f) => f.desc?.k !== "hidden")
+						.map((f) => `"${jsMemberName(f.name)}": ${zeroExpr(f.desc)}`)
+						.join(", ")} }`;
 		case "struct":
 			return desc.ptr ? "null" : `new ${desc.name}()`;
 		case "array":
@@ -2738,7 +2767,7 @@ function bindExports(src) {
 // `_` slot with the last `_` field's entry.
 function jsCtorFields(fields) {
 	const byName = new Map();
-	for (const f of fields) byName.set(f.name, f);
+	for (const f of fields) byName.set(f.blank ? "_" : f.name, f);
 	return [...byName.values()];
 }
 
@@ -2876,7 +2905,7 @@ function ${P}ifin_${key}(v) {
 function promotedMethods(info, fields, methods, meta) {
 	const taken = new Set([
 		...methods.map((m) => m.name),
-		...fields.map((f) => f.name),
+		...info.fields.filter((f) => !f.blank).map((f) => f.name),
 	]);
 	const promoted = [];
 	const seen = new Set([info]);
