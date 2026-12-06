@@ -225,7 +225,7 @@ Fix the `wasm`-only internal compiler errors, invalid modules and wrong results 
   - Done when: `_checkWasmIfaceProvider` formats `src.name` and `target.name` through `displayTypeName` and no `$$` leaks into the boundary diagnostic
 
 ### Phase 6: Pointer-target stores and func-variable boxes (root `wasm-ptr-store`)
-- [ ] Task 6.1: Plain stores through pointer targets evaluate the right-hand side before the nil check (F103, S-wb21–S-wb24)
+- [x] Task 6.1: Plain stores through pointer targets evaluate the right-hand side before the nil check (F103, S-wb21–S-wb24)
   - Files: `src/backend/wasm/emit-stmts.js` (`_emitDerefAssign`, `_emitArrayStoreInto`, index/field-through-pointer stores)
   - Test: `test/unit/wasm/traps.test.js` — F103 and S-wb21–S-wb24 with `assertWasmProgramOutput` (JS half is a ledger entry), compound `op=` controls
   - Done when: each prints the callee's line, then the recovered panic

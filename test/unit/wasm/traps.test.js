@@ -4,6 +4,7 @@
 import {
 	assertAllTargetsOutput,
 	assertEqual,
+	assertWasmProgramOutput,
 	compileHybrid,
 	compileWasm,
 	runWasm,
@@ -363,5 +364,99 @@ func main() {
 }
 `,
 		"t\nruntime error: invalid memory address or nil pointer dereference\n",
+	);
+});
+
+test("plain stores through nil pointers evaluate RHS before panicking", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type S struct {
+	A   int
+	Arr [2]int
+	Sub Sub
+}
+
+type Sub struct {
+	X int
+}
+
+func fArr() [2]int {
+	fmt.Println("fArr")
+	return [2]int{1, 2}
+}
+
+func fInt(label string) int {
+	fmt.Println(label)
+	return 7
+}
+
+func fSub() Sub {
+	fmt.Println("fSub")
+	return Sub{X: 3}
+}
+
+func fStruct() S {
+	fmt.Println("fStruct")
+	return S{A: 9}
+}
+
+func try(name string, f func()) {
+	defer func() {
+		fmt.Println(name, recover())
+	}()
+	f()
+}
+
+func main() {
+	var p *[2]int
+	var pi *int
+	var ps *S
+
+	try("arr-deref", func() { *p = fArr() })
+	try("int-deref", func() { *pi = fInt("fi-deref") })
+	try("arr-index", func() { p[0] = fInt("fi-index") })
+	idx := 1
+	try("arr-dyn-index", func() { p[idx] = fInt("fi-dyn-index") })
+	try("field", func() { ps.A = fInt("fi-field") })
+	try("field-arr", func() { ps.Arr = fArr() })
+	try("field-sub", func() { ps.Sub = fSub() })
+
+	// Controls: struct deref and compound op= already evaluate RHS first.
+	try("struct-deref", func() { *ps = fStruct() })
+	try("int-add", func() { *pi += fInt("fi-add") })
+	try("arr-add", func() { p[0] += fInt("fi-arr-add") })
+	try("field-add", func() { ps.A += fInt("fi-field-add") })
+	try("int-inc", func() { *pi++ })
+}
+`,
+		[
+			"fArr",
+			"arr-deref runtime error: invalid memory address or nil pointer dereference",
+			"fi-deref",
+			"int-deref runtime error: invalid memory address or nil pointer dereference",
+			"fi-index",
+			"arr-index runtime error: invalid memory address or nil pointer dereference",
+			"fi-dyn-index",
+			"arr-dyn-index runtime error: invalid memory address or nil pointer dereference",
+			"fi-field",
+			"field runtime error: invalid memory address or nil pointer dereference",
+			"fArr",
+			"field-arr runtime error: invalid memory address or nil pointer dereference",
+			"fSub",
+			"field-sub runtime error: invalid memory address or nil pointer dereference",
+			"fStruct",
+			"struct-deref runtime error: invalid memory address or nil pointer dereference",
+			"fi-add",
+			"int-add runtime error: invalid memory address or nil pointer dereference",
+			"fi-arr-add",
+			"arr-add runtime error: invalid memory address or nil pointer dereference",
+			"fi-field-add",
+			"field-add runtime error: invalid memory address or nil pointer dereference",
+			"int-inc runtime error: invalid memory address or nil pointer dereference",
+			"",
+		].join("\n"),
 	);
 });

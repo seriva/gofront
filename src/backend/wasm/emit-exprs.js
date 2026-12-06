@@ -1464,11 +1464,19 @@ export class ExprsEmitter {
 	// i32 or i64 (a uint32 at or above 2^31, an unsigned 64-bit one) always
 	// panics inline, with its own flag.
 	_emitCheckedIndex(indexNode, emitLen) {
+		const isI32 = this._isI32IndexExpr(indexNode);
+		const wType = isI32 ? "i32" : "i64";
+		const idx = this.acquireTemp(wType);
+		this.emitExpr(indexNode, wType);
+		this.pushInstruction({ op: "local.set", index: idx });
+		this._emitCheckedIndexTemp(idx, indexNode, emitLen);
+		this.releaseTemp(idx, wType);
+	}
+
+	_emitCheckedIndexTemp(idx, indexNode, emitLen) {
 		const depth32 = this.resolveBranchDepthToOob(32);
 		if (this._isI32IndexExpr(indexNode)) {
-			const idx = this.acquireTemp("i32");
-			this.emitExpr(indexNode, "i32");
-			this.pushInstruction({ op: "local.tee", index: idx });
+			this.pushInstruction({ op: "local.get", index: idx });
 			const unsigned = this._isWideUnsigned32(indexNode);
 			if (depth32 !== null && !unsigned) {
 				this._pushOobSite(emitLen);
@@ -1492,17 +1500,14 @@ export class ExprsEmitter {
 					unsigned,
 				);
 			}
-			this.releaseTemp(idx, "i32");
 			return;
 		}
 
 		const unsigned = !isSigned(indexNode._type);
-		const idx64 = this.acquireTemp("i64");
-		this.emitExpr(indexNode, "i64");
-		this.pushInstruction({ op: "local.tee", index: idx64 });
+		this.pushInstruction({ op: "local.get", index: idx });
 		if (depth32 !== null && !unsigned) {
 			this._pushOobSite(emitLen);
-			this.pushInstruction({ op: "local.get", index: idx64 });
+			this.pushInstruction({ op: "local.get", index: idx });
 			emitLen();
 			this.pushInstruction("i64.extend_i32_u");
 			this.pushInstruction("i64.ge_u");
@@ -1516,14 +1521,13 @@ export class ExprsEmitter {
 			this.pushInstruction("i64.extend_i32_u");
 			this.pushInstruction("i64.ge_u");
 			this._emitIndexPanicIf(
-				() => this.pushInstruction({ op: "local.get", index: idx64 }),
+				() => this.pushInstruction({ op: "local.get", index: idx }),
 				emitLen,
 				unsigned,
 			);
-			this.pushInstruction({ op: "local.get", index: idx64 });
+			this.pushInstruction({ op: "local.get", index: idx });
 		}
 		this.pushInstruction("i32.wrap_i64");
-		this.releaseTemp(idx64, "i64");
 	}
 
 	// Leaves `[arr, off+idx]` on the stack for `base[idx]` over a slice or

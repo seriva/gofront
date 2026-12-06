@@ -656,41 +656,67 @@ export class StmtsEmitter {
 				);
 			}
 			const lastStep = path[path.length - 1];
-			const exprGoType =
-				l.expr._type ??
-				this.resolveLocal(l.expr.name)?.goType ??
-				this._resolveExprGoType(l.expr);
-			const baseWType = this.toWasmType(exprGoType);
+			let baseNode = l.expr;
+			for (
+				let ptr = this._structDerefPointer(baseNode);
+				ptr;
+				ptr = this._structDerefPointer(baseNode)
+			) {
+				baseNode = ptr;
+			}
+			const baseGoType =
+				baseNode._type ??
+				(baseNode.kind === "Ident"
+					? this.resolveLocal(baseNode.name)?.goType
+					: null) ??
+				this._resolveExprGoType(baseNode);
+			const baseWType = this.toWasmType(baseGoType);
+			const baseTmp = this.acquireTemp(baseWType);
+			const emitBaseAndTraverse = (includeLast) => {
+				this._emitNilGuard(baseTmp, baseGoType);
+				this.pushInstruction({ op: "local.get", index: baseTmp });
+				const limit = includeLast ? path.length : path.length - 1;
+				for (let i = 0; i < limit; i++) {
+					const step = path[i];
+					this.pushInstruction({
+						op: "struct.get",
+						typeIndex: step.structInfo.typeIndex,
+						fieldIndex: step.fieldIndex,
+					});
+					if (i < path.length - 1) {
+						this._emitNilCheck(step.field.goType);
+					}
+				}
+			};
 
 			if (this._needsStableStore(l, lastStep.field.goType)) {
-				this._emitStableStore(lastStep.field.goType, r, () => {
-					this.emitSelectorBase(l.expr, baseWType, exprGoType);
-					for (const step of path) {
-						this.pushInstruction({
-							op: "struct.get",
-							typeIndex: step.structInfo.typeIndex,
-							fieldIndex: step.fieldIndex,
-						});
-					}
-				});
+				this._emitStableStore(
+					lastStep.field.goType,
+					r,
+					() => emitBaseAndTraverse(true),
+					() => {
+						this.emitExpr(baseNode, baseWType);
+						this.pushInstruction({ op: "local.set", index: baseTmp });
+					},
+				);
+				this.releaseTemp(baseTmp, baseWType);
 				return;
 			}
-			this.emitSelectorBase(l.expr, baseWType, exprGoType);
-			for (let i = 0; i < path.length - 1; i++) {
-				const step = path[i];
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: step.structInfo.typeIndex,
-					fieldIndex: step.fieldIndex,
-				});
-			}
+			const valTmp = this.acquireTemp(lastStep.field.wType);
+			this.emitExpr(baseNode, baseWType);
+			this.pushInstruction({ op: "local.set", index: baseTmp });
 			this.emitExpr(r, lastStep.field.wType);
 			this._emitCopyIfValue(r, lastStep.field.goType, lastStep.field.wType);
+			this.pushInstruction({ op: "local.set", index: valTmp });
+			emitBaseAndTraverse(false);
+			this.pushInstruction({ op: "local.get", index: valTmp });
 			this.pushInstruction({
 				op: "struct.set",
 				typeIndex: lastStep.structInfo.typeIndex,
 				fieldIndex: lastStep.fieldIndex,
 			});
+			this.releaseTemp(valTmp, lastStep.field.wType);
+			this.releaseTemp(baseTmp, baseWType);
 			return;
 		}
 
@@ -726,15 +752,32 @@ export class StmtsEmitter {
 			}
 
 			const isSlice = isSliceType(baseType, this.mod.checker);
+			const derefArrPtr = this._arrayDerefPointer(baseNode);
+			const ptrArrNode = derefArrPtr ?? baseNode;
+			const ptrArrType = derefArrPtr
+				? (derefArrPtr._type ?? this._resolveExprGoType(derefArrPtr))
+				: baseType;
 			const isPtrToArr =
-				baseType?.kind === "pointer" &&
-				isArrayType(baseType.base, this.mod.checker);
+				ptrArrType?.kind === "pointer" &&
+				isArrayType(ptrArrType.base, this.mod.checker);
 
 			const elemGoType = this._getArrayElemType(
-				isPtrToArr ? baseType.base : baseType,
+				isPtrToArr ? ptrArrType.base : baseType,
 			);
 			const arrInfo = this.mod.getArrayType(elemGoType);
 			const sliceInfo = isSlice ? this.mod.getSliceType(elemGoType) : null;
+
+			if (isPtrToArr) {
+				this._emitPtrArrayIndexAssign(
+					l,
+					r,
+					ptrArrNode,
+					ptrArrType,
+					elemGoType,
+					arrInfo,
+				);
+				return;
+			}
 
 			// A whole struct or array stored into an element whose address is
 			// taken writes into the existing element, so `p := &xs[0]` stays valid.
@@ -921,23 +964,129 @@ export class StmtsEmitter {
 
 	// Copy the array value `r` into the existing array that `emitDst` pushes,
 	// so every pointer to that array sees the new elements.
-	_emitArrayStoreInto(goType, r, emitDst) {
+	_emitArrayStoreInto(goType, r, emitDst, emitPreRhs = null) {
 		const elemGoType = this._getArrayElemType(goType);
 		const arrInfo = this.mod.getArrayType(elemGoType);
 		const wType = { kind: "ref", nullable: true, typeIndex: arrInfo.typeIndex };
 		const dst = this.acquireTemp(wType);
 		const src = this.acquireTemp(wType);
-		emitDst();
-		this.pushInstruction({ op: "local.set", index: dst });
+		if (emitPreRhs) {
+			emitPreRhs();
+		} else {
+			emitDst();
+			this.pushInstruction({ op: "local.set", index: dst });
+		}
 		this.emitExpr(r, wType);
 		// An element that is an array may be a never-written (null) slot, and
 		// the copy keeps the source from aliasing what the store writes.
 		if (!this._isValueStruct(elemGoType))
 			this._emitCopyIfValue(r, goType, wType);
 		this.pushInstruction({ op: "local.set", index: src });
+		if (emitPreRhs) {
+			emitDst();
+			this.pushInstruction({ op: "local.set", index: dst });
+		}
 		this._emitArrayElemsInto(goType, dst, src);
 		this.releaseTemp(src, wType);
 		this.releaseTemp(dst, wType);
+	}
+
+	_arrayDerefPointer(node) {
+		let base = node;
+		while (base?.kind === "ParenExpr") base = base.expr;
+		if (
+			(base?.kind !== "UnaryExpr" || base.op !== "*") &&
+			base?.kind !== "StarExpr"
+		)
+			return null;
+		const operand = base.operand ?? base.expr;
+		const opType = operand._type ?? this._resolveExprGoType(operand);
+		return opType?.kind === "pointer" &&
+			isArrayType(opType.base, this.mod.checker)
+			? operand
+			: null;
+	}
+
+	_emitPtrArrayIndexAssign(l, r, baseNode, rawBaseType, elemGoType, arrInfo) {
+		const arrWType = {
+			kind: "ref",
+			nullable: true,
+			typeIndex: arrInfo.typeIndex,
+		};
+		const arrTmp = this.acquireTemp(arrWType);
+		const baseType =
+			rawBaseType?.kind === "pointer" ? rawBaseType.base : rawBaseType;
+		const arrayLen =
+			baseType?.kind === "array" ? (baseType.len ?? baseType.size) : null;
+		let constIdx = null;
+		if (l.index.kind === "BasicLit" && l.index.litKind === "INT") {
+			try {
+				const v = Number(l.index.value);
+				if (Number.isInteger(v)) constIdx = v;
+			} catch {}
+		}
+		const hasConstIdx =
+			arrayLen !== null &&
+			arrayLen !== undefined &&
+			constIdx !== null &&
+			constIdx >= 0 &&
+			constIdx < arrayLen;
+
+		const isI32 = !hasConstIdx && this._isI32IndexExpr(l.index);
+		const idxWType = isI32 ? "i32" : "i64";
+		const idxTmp = hasConstIdx ? null : this.acquireTemp(idxWType);
+
+		const emitPreRhs = () => {
+			this.emitExpr(baseNode, arrWType);
+			this.pushInstruction({ op: "local.set", index: arrTmp });
+			if (!hasConstIdx) {
+				this.emitExpr(l.index, idxWType);
+				this.pushInstruction({ op: "local.set", index: idxTmp });
+			}
+		};
+		const emitArrAndIdx = () => {
+			this._emitNilGuard(arrTmp, rawBaseType);
+			this.pushInstruction({ op: "local.get", index: arrTmp });
+			if (hasConstIdx) {
+				this.pushInstruction({ op: "i32.const", value: constIdx });
+			} else {
+				this._emitCheckedIndexTemp(idxTmp, l.index, () => {
+					this.pushInstruction({ op: "local.get", index: arrTmp });
+					this.pushInstruction("array.len");
+				});
+			}
+		};
+
+		if (this._needsStableStore(l, elemGoType)) {
+			this._emitStableStore(
+				elemGoType,
+				r,
+				() => {
+					emitArrAndIdx();
+					this.pushInstruction({
+						op: "array.get",
+						typeIndex: arrInfo.typeIndex,
+					});
+				},
+				emitPreRhs,
+			);
+		} else {
+			emitPreRhs();
+			const valTmp = this.acquireTemp(arrInfo.elemWType);
+			this.emitExpr(r, arrInfo.elemWType);
+			this._emitCopyIfValue(r, elemGoType, arrInfo.elemWType);
+			this.pushInstruction({ op: "local.set", index: valTmp });
+			emitArrAndIdx();
+			this.pushInstruction({ op: "local.get", index: valTmp });
+			this.pushInstruction({
+				op: "array.set",
+				typeIndex: arrInfo.typeIndex,
+			});
+			this.releaseTemp(valTmp, arrInfo.elemWType);
+		}
+
+		if (idxTmp !== null) this.releaseTemp(idxTmp, idxWType);
+		this.releaseTemp(arrTmp, arrWType);
 	}
 
 	_isAggregateType(goType) {
@@ -1071,19 +1220,27 @@ export class StmtsEmitter {
 		return isSliceType(t, this.mod.checker) && !this._sharedInfo(t);
 	}
 
-	_emitStableStore(goType, r, emitDst) {
+	_emitStableStore(goType, r, emitDst, emitPreRhs = null) {
 		if (this._isValueArray(goType)) {
-			this._emitArrayStoreInto(goType, r, emitDst);
+			this._emitArrayStoreInto(goType, r, emitDst, emitPreRhs);
 			return;
 		}
 		const info = this._resolveStructInfo({ _type: goType });
 		const wType = this.toWasmType(goType);
 		const dst = this.acquireTemp(wType);
 		const src = this.acquireTemp(wType);
-		emitDst();
-		this.pushInstruction({ op: "local.set", index: dst });
+		if (emitPreRhs) {
+			emitPreRhs();
+		} else {
+			emitDst();
+			this.pushInstruction({ op: "local.set", index: dst });
+		}
 		this.emitExpr(r, wType);
 		this.pushInstruction({ op: "local.set", index: src });
+		if (emitPreRhs) {
+			emitDst();
+			this.pushInstruction({ op: "local.set", index: dst });
+		}
 		this._emitStructFieldsInto(info, dst, src);
 		this.releaseTemp(src, wType);
 		this.releaseTemp(dst, wType);
@@ -1186,10 +1343,26 @@ export class StmtsEmitter {
 			this._resolveExprGoType(operand);
 		const baseGoType = this._derefBaseType(operandGoType);
 		if (this._isValueArray(baseGoType)) {
-			this._emitArrayStoreInto(baseGoType, r, () => {
-				this.emitExpr(operand);
-				this._emitNilCheck(operandGoType);
-			});
+			const arrInfo = this.mod.getArrayType(this._getArrayElemType(baseGoType));
+			const arrWType = {
+				kind: "ref",
+				nullable: true,
+				typeIndex: arrInfo.typeIndex,
+			};
+			const ptrTmp = this.acquireTemp(arrWType);
+			this._emitArrayStoreInto(
+				baseGoType,
+				r,
+				() => {
+					this._emitNilGuard(ptrTmp, operandGoType);
+					this.pushInstruction({ op: "local.get", index: ptrTmp });
+				},
+				() => {
+					this.emitExpr(operand, arrWType);
+					this.pushInstruction({ op: "local.set", index: ptrTmp });
+				},
+			);
+			this.releaseTemp(ptrTmp, arrWType);
 			return;
 		}
 		if (!isScalarType(baseGoType, this.mod.checker, this.mod)) {
@@ -1207,9 +1380,9 @@ export class StmtsEmitter {
 		const valTmp = this.acquireTemp(box.wType);
 		this.emitExpr(operand, ptrWType);
 		this.pushInstruction({ op: "local.set", index: ptrTmp });
-		this._emitNilGuard(ptrTmp, operandGoType);
 		this.emitExpr(r, box.wType);
 		this.pushInstruction({ op: "local.set", index: valTmp });
+		this._emitNilGuard(ptrTmp, operandGoType);
 
 		this.pushInstruction({ op: "local.get", index: ptrTmp });
 		this.pushInstruction({
