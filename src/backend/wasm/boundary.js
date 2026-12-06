@@ -2905,7 +2905,7 @@ function ${P}ifin_${key}(v) {
 function promotedMethods(info, fields, methods, meta) {
 	const taken = new Set([
 		...methods.map((m) => m.name),
-		...info.fields.filter((f) => !f.blank).map((f) => f.name),
+		...fields.filter((f) => !f.blank).map((f) => f.name),
 	]);
 	const promoted = [];
 	const seen = new Set([info]);
