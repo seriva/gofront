@@ -1192,7 +1192,8 @@ export class BuiltinsEmitter {
 			t?.kind === "pointer" &&
 			recvGoType?.kind !== "pointer" &&
 			(isScalarType(t.base, this.mod.checker, this.mod) ||
-				isSliceType(t.base, this.mod.checker))
+				isSliceType(t.base, this.mod.checker) ||
+				isFuncType(t.base, this.mod.checker))
 		)
 			return { kind: "UnaryExpr", op: "*", operand: func.expr, _type: t.base };
 		return this._ptrRecvOperand(func);
@@ -1205,7 +1206,8 @@ export class BuiltinsEmitter {
 		if (!func._type?._ptrRecv || t?.kind !== "named") return func.expr;
 		if (
 			!isScalarType(t, this.mod.checker, this.mod) &&
-			!isSliceType(t, this.mod.checker)
+			!isSliceType(t, this.mod.checker) &&
+			!isFuncType(t, this.mod.checker)
 		)
 			return func.expr;
 		return {
@@ -1283,6 +1285,20 @@ export class BuiltinsEmitter {
 			if (isPtr && (i < chain.length - 1 || valueRecv)) this._emitNilBranch();
 		}
 		this._unwrapEmbeddedScalarBox(chain, valueRecv);
+		if (valueRecv) {
+			const recvGoType = this.mod.getFuncParamGoTypes(methodName)[0];
+			const recvWType = targetParamTypes[0] ?? null;
+			if (isArrayType(recvGoType, this.mod.checker)) {
+				this.emitCopyArray(recvGoType);
+			} else if (isStructType(recvGoType, this.mod.checker, this.mod)) {
+				const sInfo =
+					this.mod.getStructType(recvGoType?.name) ??
+					this.mod.getStructType(
+						methodName.slice(0, methodName.lastIndexOf(".")),
+					);
+				if (sInfo) this.emitCloneStruct(sInfo, recvWType);
+			}
+		}
 		for (let i = 0; i < args.length; i++) {
 			const pType = targetParamTypes[i + 1] ?? null;
 			this.emitExpr(args[i], pType);

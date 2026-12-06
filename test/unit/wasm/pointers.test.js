@@ -1346,21 +1346,99 @@ func main() {
 	);
 });
 
-test("a pointer to a func-typed variable is still rejected in a wasm package", () => {
-	const { errors } = compileWasm(`package main
+test("pointers to func-typed locals work on both and wasm (F72, S-wb25-S-wb28)", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
 
 type F func() int
 
-func main() {
-	var f F
-	p := &f
-	_ = p
+func (f *F) Set(v int) {
+	*f = func() int { return v }
 }
-`);
-	assertErrorContains(
-		errors,
-		"cannot take the address of a variable of func type F in a wasm package",
+
+func (f F) Val() int {
+	if f == nil {
+		return -1
+	}
+	return f()
+}
+
+func param(f F) int {
+	p := &f
+	*p = func() int { return 5 }
+	return f()
+}
+
+func main() {
+	var f F = func() int { return 1 }
+	p := &f
+	*p = func() int { return 3 }
+	fmt.Println(f())
+
+	fmt.Println(param(nil))
+
+	var h F = func() int { return 1 }
+	c := func() {
+		ph := &h
+		*ph = func() int { return 7 }
+	}
+	c()
+	fmt.Println(h())
+
+	var g func() int = func() int { return 1 }
+	q := &g
+	*q = func() int { return 6 }
+	fmt.Println(g())
+
+	var m F
+	m.Set(11)
+	fmt.Println(m())
+
+	pm := &m
+	fmt.Println(pm.Val())
+	mv := m.Set
+	mv(22)
+	pv := pm.Val
+	fmt.Println(pv())
+}
+`,
+		"3\n5\n7\n6\n11\n11\n22\n",
 	);
+});
+
+test("func-typed fields, elements and package variables keep the scalar-interior error", () => {
+	const interiorMsg =
+		"cannot take the address of a field, element or package-level variable of type";
+	const cases = [
+		`package main
+type F func() int
+type S struct{ f F }
+func main() {
+	var s S
+	_ = &s.f
+}
+`,
+		`package main
+type F func() int
+func main() {
+	fs := make([]F, 1)
+	_ = &fs[0]
+}
+`,
+		`package main
+type F func() int
+var pkgF F
+func main() {
+	_ = &pkgF
+}
+`,
+	];
+	for (const src of cases) {
+		const { errors } = compileWasm(src);
+		assertErrorContains(errors, interiorMsg);
+	}
 });
 
 test("pointers to reference-like types keep working", async () => {
@@ -1386,5 +1464,246 @@ func main() {
 }
 `,
 		"true true true (0+0i) (0+0i) (0+0i) [(0+0i) (0+0i)] map[1:(2+0i)] (-3+4i) true 1 2\n",
+	);
+});
+
+section("WASM Pointers — Recursive Named Types");
+
+test("recursive pointer named types (F14, S-wb18)", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type P *P
+
+func main() {
+	type Q *Q
+	type QQ **QQ
+	type QSlice *[]QSlice
+	var p P
+	var q Q
+	var qq QQ
+	var qs QSlice
+	fmt.Println(p == nil, q == nil, qq == nil, qs == nil)
+}
+`,
+		"true true true true\n",
+	);
+});
+
+test("recursive non-pointer named types (S-wb19) and struct control", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type N struct {
+	next *N
+	s    []N
+	m    map[int]N
+}
+
+func main() {
+	type L []L
+	type R []*R
+	type M map[string]M
+	type Fn func() Fn
+	var l L
+	var r R
+	var m M
+	var fn Fn
+	var n N
+	fmt.Println(len(l), len(r), len(m), fn == nil, n.next == nil)
+}
+`,
+		"0 0 0 true true\n",
+	);
+});
+
+test("recursive named types store and read values", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type P *P
+
+func main() {
+	type Q *Q
+	type L []L
+	type M map[string]M
+	type Fn func() Fn
+
+	var p P = new(P)
+	*p = p
+	var q Q = new(Q)
+	*q = q
+	var l L
+	l = append(l, l)
+	m := make(M)
+	m["a"] = m
+	var fn Fn
+	fn = func() Fn { return fn }
+
+	fmt.Println(*p == p, *q == q, len(l), len(l[0]), len(m), len(m["a"]), fn()() != nil)
+}
+`,
+		"true true 1 0 1 1 true\n",
+	);
+});
+
+test("recursive non-struct named types in struct fields, maps, generics, and methods", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type L []L
+type M map[string]M
+type M2 map[string]M2
+type Fn func() Fn
+type Wrap []L
+
+type S struct {
+	l L
+}
+
+type box[T any] struct {
+	v T
+}
+
+func (l L) Depth() int {
+	if len(l) == 0 {
+		return 0
+	}
+	return 1 + l[0].Depth()
+}
+
+func main() {
+	var s S
+	var leaf L
+	s.l = append(s.l, leaf)
+	s.l = append(s.l, s.l)
+
+	var b box[L]
+	b.v = append(b.v, leaf)
+
+	var w Wrap
+	w = append(w, s.l)
+
+	ml := make(map[int]L)
+	ml[1] = s.l
+	mm := make(map[int]M)
+	mm[1] = make(M)
+	mm[1]["k"] = mm[1]
+	m2 := make(M2)
+	m2["z"] = m2
+	mf := make(map[int]Fn)
+	var f Fn
+	f = func() Fn { return f }
+	mf[1] = f
+
+	fmt.Println(len(s.l), s.l.Depth(), len(b.v), len(w[0]), len(ml[1]), len(mm[1]["k"]), len(m2["z"]), mf[1]()() != nil)
+}
+`,
+		"2 1 1 2 2 1 1 true\n",
+	);
+
+	// compileWasm on exported struct + exported generic Box[L]
+	const { errors, wasm } = compileWasm(`package main
+type L []L
+type S struct { l L }
+type Box[T any] struct { V T }
+func F() int {
+	var s S
+	var b Box[L]
+	return len(s.l) + len(b.V)
+}
+`);
+	assertEqual(errors.length, 0);
+	assertEqual(wasm instanceof Uint8Array, true);
+});
+
+test("mutually recursive non-struct named types across slices, maps, funcs, pointers, and arrays", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type AS []BS
+type BS []AS
+
+type AM map[string]BM
+type BM map[string]AM
+
+type AF func() BF
+type BF func() AF
+
+type AP *BP
+type BP []AP
+
+type PP1 *PP2
+type PP2 *PP1
+
+type PA *PB
+type PB [2]PA
+
+type MixA map[int]MixB
+type MixB []MixC
+type MixC func(MixA) MixC
+
+type SimA []struct {
+	x []SimA
+	y []SimB
+}
+type SimB []SimB
+
+func main() {
+	var as AS
+	var bs BS
+	as = append(as, bs)
+	bs = append(bs, as)
+
+	am := make(AM)
+	bm := make(BM)
+	am["x"] = bm
+	bm["y"] = am
+
+	var af AF
+	var bf BF
+	af = func() BF { return bf }
+	bf = func() AF { return af }
+
+	var bp BP
+	var ap AP = &bp
+	bp = append(bp, ap)
+
+	var p1 PP1 = new(PP2)
+	var p2 PP2 = new(PP1)
+	*p1 = p2
+	*p2 = p1
+
+	var pb PB
+	var pa PA = &pb
+	pb[0] = pa
+
+	ma := make(MixA)
+	var mc MixC
+	mc = func(x MixA) MixC { return mc }
+	ma[1] = MixB{mc}
+
+	var sa SimA
+	var sb SimB
+	sb = append(sb, sb)
+	sa = append(sa, struct {
+		x []SimA
+		y []SimB
+	}{x: []SimA{sa}, y: []SimB{sb}})
+
+	fmt.Println(len(as), len(bs), len(am["x"]["y"]), af()() != nil, len(bp), *bp[0] != nil, *p1 == p2, *p2 == p1, pb[0] == pa, ma[1][0](ma) != nil, len(sa), len(sb))
+}
+`,
+		"1 1 1 true 1 true true true true true 1 1\n",
 	);
 });

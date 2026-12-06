@@ -2123,3 +2123,351 @@ func main() {
 		"{3 <nil>} main.Map\n",
 	);
 });
+
+test("shadowed type parameter in T(x) call is not substituted (F122)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type N interface{ ~int }
+type S int
+
+func f[T N](x T) int {
+	res := int(x)
+	{
+		T := func(v int) int { return v + 10 }
+		res += T(5)
+	}
+	return res
+}
+
+func main() {
+	fmt.Println(f(S(1)))
+}
+`,
+		"16\n",
+	);
+});
+
+test("shadowed type parameter in (*T)(x) call is not substituted (S-wb2)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func f[T any](t T) int {
+	{
+		T := new(func(int) int)
+		*T = func(x int) int { return x + 1 }
+		return (*T)(5)
+	}
+}
+
+func main() {
+	fmt.Println(f(1))
+}
+`,
+		"6\n",
+	);
+});
+
+test("shadowed type parameter controls: local types and value shadows in generic body", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func f1[T any](t T) int {
+	{
+		type T struct{ X int }
+		return T{3}.X
+	}
+}
+
+func f2[T any](t T) int {
+	{
+		type T []int
+		s := make(T, 4)
+		p := new(T)
+		return len(s) + len(*p)
+	}
+}
+
+func f3[T any](t T) int {
+	{
+		type T int
+		return int(T(7))
+	}
+}
+
+func f4[T any](t T) int {
+	fn := func(x int) int { return x + 2 }
+	{
+		T := fn
+		g := T
+		return g(4)
+	}
+}
+
+func f5[T any](t T) int {
+	{
+		type S int
+		make := func(x S, n int) int { return int(x) + n }
+		T := S(10)
+		return make(T, 4)
+	}
+}
+
+func main() {
+	fmt.Println(f1(1), f2(1), f3(1), f4(1), f5("a"))
+}
+`,
+		"3 4 7 6 14\n",
+	);
+});
+
+test("generic call with local type inside a generic function (F74)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func id[T any](v T) T { return v }
+
+func g[T any](v T) T {
+	type Q struct{ X T }
+	q := id(Q{v})
+	_ = id(Q{v})
+	return q.X
+}
+
+func main() {
+	fmt.Println(g(5))
+	fmt.Println(g("hi"))
+}
+`,
+		"5\nhi\n",
+	);
+});
+
+test("generic call with local type inside a non-generic function (S-wb1)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func id[T any](v T) T { return v }
+
+func g() {
+	type Q struct{ X int }
+	q := id(Q{5})
+	fmt.Println(q.X)
+}
+
+func main() {
+	g()
+}
+`,
+		"5\n",
+	);
+});
+
+test("cross-package generic called with local type keeps declaring package scope", async () => {
+	const files = {
+		"lib/lib.go": `package lib
+
+func helper(n int) int { return n + 10 }
+
+func Wrap[T any](v T, n int) (T, int) { return v, helper(n) }
+`,
+		"main.go": `package main
+
+import (
+	"fmt"
+	"./lib"
+)
+
+func g() {
+	type Q struct{ X int }
+	q, n := lib.Wrap(Q{5}, 3)
+	fmt.Println(q.X, n)
+}
+
+func main() {
+	g()
+}
+`,
+	};
+	for (const target of ["js", "both", "wasm"]) {
+		const { lines } = await compileHybridProject(files, { target });
+		assertEqual(`${target}: ${lines.join("|")}`, `${target}: 5 13`);
+	}
+});
+
+test("nested generic types instantiated over local type", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Inner[T any] struct{ V T }
+type Outer[T any] struct{ In Inner[T] }
+
+func g() {
+	type Q struct{ X int }
+	o := Outer[Q]{In: Inner[Q]{V: Q{X: 5}}}
+	fmt.Println(o.In.V.X)
+}
+
+func main() {
+	g()
+}
+`,
+		"5\n",
+	);
+});
+
+test("methods on generic type instantiated over local type", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Box[T any] struct{ V T }
+
+func (b Box[T]) Get() T      { return b.V }
+func (b *Box[T]) Set(v T)    { b.V = v }
+
+func g() {
+	type Q struct{ X int }
+	b := Box[Q]{V: Q{X: 5}}
+	fmt.Println(b.Get().X)
+	b.Set(Q{X: 9})
+	fmt.Println(b.Get().X)
+}
+
+func main() {
+	g()
+}
+`,
+		"5\n9\n",
+	);
+});
+
+test("generic function over local type: cross-package, nested, methods, local const, no var capture", async () => {
+	const files = {
+		"lib/lib.go": `package lib
+
+func helper(n int) int { return n + 10 }
+
+func Wrap[T any](v T, n int) (T, int) { return v, helper(n) }
+
+type Inner[T any] struct{ V T }
+type Outer[T any] struct{ In Inner[T] }
+
+func (o Outer[T]) Get() (T, int) { return o.In.V, helper(1) }
+`,
+		"main.go": `package main
+
+import (
+	"fmt"
+	"./lib"
+)
+
+var base = 100
+
+func readBase[T any](v T) (T, int) { return v, base }
+
+type A[T any] struct {
+	V T
+	B *B[T]
+}
+type B[T any] struct{ A *A[T] }
+
+func g[T any](v T) (T, int) {
+	const N = 2
+	type Q struct {
+		X   T
+		Arr [N]int
+	}
+	base := 1
+	q, n1 := lib.Wrap(Q{X: v, Arr: [N]int{1, 2}}, 3)
+	o := lib.Outer[Q]{In: lib.Inner[Q]{V: q}}
+	q2, n2 := o.Get()
+	q3, n3 := readBase(q2)
+	a := &A[Q]{V: q3}
+	a.B = &B[Q]{A: a}
+	return a.B.A.V.X, n1 + n2 + n3 + base + a.V.Arr[1]
+}
+
+func main() {
+	a, n1 := g(5)
+	b, n2 := g("hi")
+	fmt.Println(a, n1, b, n2)
+}
+`,
+	};
+	for (const target of ["js", "both", "wasm"]) {
+		const { lines } = await compileHybridProject(files, { target });
+		assertEqual(`${target}: ${lines.join("|")}`, `${target}: 5 127 hi 127`);
+	}
+});
+
+test("method values on type-parameter receivers bind receiver as is", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ X int }
+
+func (s S) Val() int { return s.X }
+
+type Valer interface {
+	Val() int
+}
+
+func getVal[T Valer](t T) func() int {
+	mv := t.Val
+	return mv
+}
+
+func getValUnion[T interface {
+	*S
+	Val() int
+}](t T) func() int {
+	mv := t.Val
+	return mv
+}
+
+func main() {
+	// F123b: T=*S with interface constraint
+	s1 := &S{X: 7}
+	mv1 := getVal(s1)
+	s1.X = 99
+	fmt.Println(mv1())
+
+	// S-wb10: T=*S with union constraint
+	s2 := &S{X: 7}
+	mv2 := getValUnion(s2)
+	s2.X = 99
+	fmt.Println(mv2())
+
+	// Control: T instantiated with interface Valer
+	s3 := &S{X: 7}
+	var v Valer = s3
+	mv3 := getVal(v)
+	s3.X = 99
+	fmt.Println(mv3())
+
+	// Control: T instantiated with value S
+	s4 := S{X: 7}
+	mv4 := getVal(s4)
+	s4.X = 99
+	fmt.Println(mv4())
+}
+`,
+		"99\n99\n99\n7\n",
+	);
+});

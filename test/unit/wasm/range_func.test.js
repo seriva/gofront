@@ -4,9 +4,11 @@
 import { fileURLToPath } from "node:url";
 import {
 	assertEqual,
+	assertProgramOutput,
 	assertThrows,
 	compileHybrid,
 	compileHybridProject,
+	compileWasm,
 	runWasm,
 	section,
 	summarize,
@@ -621,6 +623,281 @@ func Main() int { return f() }
 	const { wasmRes, jsRes } = compileHybrid(src).run("Main");
 	assertEqual(wasmRes, 3n);
 	assertEqual(jsRes, 3);
+});
+
+test("range-over-func return inside a func literal in a named-result root (F95)", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+func nums(y func(int) bool) {
+	if !y(0) {
+		return
+	}
+	if !y(1) {
+		return
+	}
+	y(2)
+}
+
+func find() (idx int) {
+	f := func() bool {
+		for w := range nums {
+			if w == 1 {
+				return true
+			}
+		}
+		return false
+	}
+	if f() {
+		idx = 1
+	}
+	return
+}
+
+func rootRet() (idx int) {
+	for w := range nums {
+		if w == 1 {
+			return w
+		}
+	}
+	return 0
+}
+
+func closureReadsIdx() (idx int) {
+	idx = 5
+	f := func() int {
+		for w := range nums {
+			if w == 1 {
+				return w + idx
+			}
+		}
+		return 0
+	}
+	return f()
+}
+
+func closureAssignsIdx() (idx int) {
+	f := func() bool {
+		for w := range nums {
+			if w == 1 {
+				idx = 9
+				return true
+			}
+		}
+		return false
+	}
+	_ = f()
+	return
+}
+
+func nestedNamedResult() (idx int) {
+	idx = 10
+	f := func() (res int) {
+		for w := range nums {
+			if w == 2 {
+				return w + 40
+			}
+		}
+		return 0
+	}
+	return idx + f()
+}
+
+func main() {
+	fmt.Println(find(), rootRet(), closureReadsIdx(), closureAssignsIdx(), nestedNamedResult())
+}
+`,
+		"1 1 6 9 52\n",
+	);
+});
+
+test("range-over-func return with blank named returns", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+func nums(y func(int) bool) {
+	if !y(0) {
+		return
+	}
+	if !y(1) {
+		return
+	}
+	y(2)
+}
+
+func pair(n int) (int, string) {
+	return n + 10, "pair"
+}
+
+func topBlank() (_ int) {
+	for w := range nums {
+		if w == 1 {
+			return 22
+		}
+	}
+	return 0
+}
+
+func litBlank() int {
+	f := func() (_ int) {
+		for w := range nums {
+			if w == 1 {
+				return 33
+			}
+		}
+		return 0
+	}
+	return f()
+}
+
+func mixedBlank() (a int, _ string) {
+	for w := range nums {
+		if w == 1 {
+			return 7, "ok"
+		}
+	}
+	return 0, ""
+}
+
+func blankFirstMulti() (_ int, b string) {
+	for w := range nums {
+		if w == 2 {
+			return pair(w)
+		}
+	}
+	return 0, ""
+}
+
+func blankNaked() (a int, _ int) {
+	a = 5
+	for w := range nums {
+		if w == 1 {
+			return
+		}
+	}
+	return 9, 9
+}
+
+func blankDefer() (_ int) {
+	ran := false
+	defer func() {
+		ran = true
+	}()
+	for w := range nums {
+		if w == 1 {
+			_ = ran
+			return 44
+		}
+	}
+	return 0
+}
+
+func deferMixed() (a int, _ int) {
+	defer func() {
+		a += 100
+	}()
+	for w := range nums {
+		if w == 1 {
+			return 7, 88
+		}
+	}
+	return 0, 0
+}
+
+func breakOnlyBlank() (_ int) {
+	sum := 0
+	for w := range nums {
+		if w == 2 {
+			break
+		}
+		sum += w
+	}
+	return sum + 10
+}
+
+func anyBlank() (_ any) {
+	for w := range nums {
+		if w == 1 {
+			return "boxed"
+		}
+	}
+	return nil
+}
+
+func outerAndInnerBlank() (_ int) {
+	f := func() (_ string) {
+		for v := range nums {
+			if v == 1 {
+				return "hello"
+			}
+		}
+		return ""
+	}
+	for w := range nums {
+		if w == 2 {
+			return len(f())
+		}
+	}
+	return 0
+}
+
+func genBlank[T any](v T) (_ T) {
+	for w := range nums {
+		if w == 1 {
+			return v
+		}
+	}
+	var zero T
+	return zero
+}
+
+func main() {
+	m1, m2 := mixedBlank()
+	b1, b2 := blankFirstMulti()
+	n1, n2 := blankNaked()
+	d1, d2 := deferMixed()
+	fmt.Println(topBlank(), litBlank(), m1, m2, b1, b2, n1, n2, blankDefer(), d1, d2, breakOnlyBlank(), anyBlank(), outerAndInnerBlank(), genBlank(77))
+}
+`,
+		"22 33 7 ok 12 pair 5 0 44 107 88 11 boxed 5 77\n",
+	);
+});
+
+test("nested range-over-func return with blank named return on wasm", () => {
+	const src = `package main
+
+func nums(y func(int) bool) {
+	if !y(0) {
+		return
+	}
+	if !y(1) {
+		return
+	}
+	y(2)
+}
+
+func Main() int {
+	f := func() (_ int) {
+		for a := range nums {
+			for b := range nums {
+				if a == 1 && b == 2 {
+					return 99
+				}
+			}
+		}
+		return 0
+	}
+	return f()
+}
+`;
+	const { wasm, stringTable, errors } = compileWasm(src);
+	assertEqual(errors.length, 0);
+	const { exports } = runWasm(wasm, { stringTable });
+	assertEqual(exports.Main(), 99n);
 });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

@@ -6,7 +6,12 @@
 // This pass specializes all generic templates reachable from code into concrete Go declarations
 // (e.g. Identity$int, Box$int, Stack$int.Push) and re-typechecks the monomorphised AST.
 
-import { renameLocalTypes, TYPE_REF_KINDS } from "../../lower/local-types.js";
+import {
+	freshLocalName,
+	renameLocalTypes,
+	TYPE_REF_KINDS,
+	valueNamesIn,
+} from "../../lower/local-types.js";
 import { declaredTypeNames, forEachChild } from "../../lower/walk.js";
 import { TypeChecker } from "../../typechecker/index.js";
 import { embeddedFieldName, PackageScope } from "../../typechecker/types.js";
@@ -165,6 +170,14 @@ function funcTypeNode(t) {
 // `Box[E]`) by their type arguments; the result mixes checker types and the
 // AST type nodes of the substitution, which `typeKey` and `typeToTypeNode`
 // both accept.
+function substituteInterfaceType(t, sub) {
+	if (t.name) return t;
+	return {
+		...t,
+		methods: new Map([...(t.methods ?? [])].map(([k, v]) => [k, sub(v)])),
+	};
+}
+
 function substituteInType(t, map) {
 	if (!t || typeof t !== "object") return t;
 	const sub = (x) => substituteInType(x, map);
@@ -184,6 +197,10 @@ function substituteInType(t, map) {
 				params: (t.params ?? []).map(sub),
 				returns: (t.returns ?? []).map(sub),
 			};
+		case "tuple":
+			return { ...t, types: (t.types ?? []).map(sub) };
+		case "interface":
+			return substituteInterfaceType(t, sub);
 		case "named":
 			return t.typeArgs?.length ? { ...t, typeArgs: t.typeArgs.map(sub) } : t;
 		case "struct":
@@ -204,10 +221,11 @@ function substituteInType(t, map) {
 	}
 }
 
-// A partial instantiation (`Grow[S](nil, n)`) lists only the explicit type
-// arguments; the checker recorded the complete list, which replaces it.
-function completeTypeArgs(node, typeSubstMap) {
-	if (node._typeArgs?.length > (node.typeArgs?.length ?? 0))
+// Prefer the checker's resolved type arguments over raw AST nodes: they
+// already expand user-defined and generic type aliases, fold embedded
+// interfaces into their method sets, and complete partial instantiations.
+function resolvedTypeArgs(node, typeSubstMap) {
+	if (node._typeArgs?.length > 0)
 		return node._typeArgs.map((t) => substituteInType(t, typeSubstMap));
 	return node.typeArgs;
 }
@@ -231,6 +249,7 @@ const KEPT_CLONE_KEYS = new Set([
 	"_spread",
 	"_isMethodExpr",
 	"_namesTypeParam",
+	"_typeParamRecv",
 ]);
 
 function cloneAst(node, open = new Set()) {
@@ -262,6 +281,15 @@ function cloneAstNode(node, open) {
 	// are substituted.
 	const named = node.returnType?._namedReturns;
 	if (named) copy._resultNames = named.map((r) => r.name);
+	// A method value `t.M` on a type-parameter receiver binds `t` as is even
+	// after re-checking substitutes `T = *S` and sets `_derefRecv`.
+	if (
+		node.kind === "SelectorExpr" &&
+		node._isMethodValue &&
+		node.expr?._type?.kind === "typeParam"
+	) {
+		copy._typeParamRecv = true;
+	}
 	return copy;
 }
 
@@ -300,7 +328,12 @@ function pointerTypeOfParams(callee, typeSubstMap) {
 			n = n.operand;
 		} else break;
 	}
-	if (stars === 0 || n?.kind !== "Ident" || !typeSubstMap.has(n.name))
+	if (
+		stars === 0 ||
+		n?.kind !== "Ident" ||
+		!n._namesTypeParam ||
+		!typeSubstMap.has(n.name)
+	)
 		return null;
 	let type = cloneAst(typeSubstMap.get(n.name));
 	for (let i = 0; i < stars; i++) type = { kind: "PointerType", base: type };
@@ -361,12 +394,13 @@ function substituteTypesInAst(
 				),
 			);
 		}
-		const sName = getSpecializedName(node.name, node.typeArgs);
+		const typeArgs = resolvedTypeArgs(node, typeSubstMap);
+		const sName = getSpecializedName(node.name, typeArgs);
 		if (onGenericUsage) {
 			onGenericUsage({
 				kind: "type",
 				genericName: node.name,
-				typeArgs: node.typeArgs,
+				typeArgs,
 				specializedName: sName,
 			});
 		}
@@ -388,7 +422,7 @@ function substituteTypesInAst(
 		}
 		const baseName = node.expr?.name;
 		if (baseName) {
-			node.typeArgs = completeTypeArgs(node, typeSubstMap);
+			node.typeArgs = resolvedTypeArgs(node, typeSubstMap);
 			const sName = getSpecializedName(baseName, node.typeArgs);
 			const isType = genericTypes ? genericTypes.has(baseName) : false;
 			if (onGenericUsage) {
@@ -412,6 +446,7 @@ function substituteTypesInAst(
 		if (
 			targetProp &&
 			node[targetProp]?.kind === "Ident" &&
+			node[targetProp]._namesTypeParam &&
 			typeSubstMap.has(node[targetProp].name)
 		)
 			node[targetProp] = cloneAst(typeSubstMap.get(node[targetProp].name));
@@ -450,7 +485,9 @@ function substituteTypesInAst(
 		}
 		// `T(x)` with T a type parameter becomes the conversion `int8(x)`.
 		const conv =
-			node.func?.kind === "Ident" ? typeSubstMap.get(node.func.name) : null;
+			node.func?.kind === "Ident" && node.func._namesTypeParam
+				? typeSubstMap.get(node.func.name)
+				: null;
 		if (conv && node.args?.length === 1) {
 			return {
 				kind: "TypeConversion",
@@ -470,6 +507,7 @@ function substituteTypesInAst(
 			node.func?.kind === "Ident" &&
 			(node.func.name === "make" || node.func.name === "new") &&
 			node.args?.[0]?.kind === "Ident" &&
+			node.args[0]._namesTypeParam &&
 			typeSubstMap.has(node.args[0].name)
 		) {
 			node.args[0] = {
@@ -480,13 +518,7 @@ function substituteTypesInAst(
 		if (node.func?.kind === "Ident") {
 			let typeArgs = node._typeArgs ?? node.func._typeArgs;
 			if (typeArgs) {
-				typeArgs = typeArgs.map((t) => {
-					const name = t?.name ?? (t?.kind === "typeParam" ? t.name : null);
-					if (name && typeSubstMap.has(name)) {
-						return typeSubstMap.get(name);
-					}
-					return substituteInType(t, typeSubstMap);
-				});
+				typeArgs = typeArgs.map((t) => substituteInType(t, typeSubstMap));
 				const baseName = node.func.name;
 				const sName = getSpecializedName(baseName, typeArgs);
 				if (onGenericUsage) {
@@ -775,13 +807,14 @@ export function monomorphise(programs, checker) {
 
 	const worklist = [];
 	const seen = new Set();
+	const localState = createLocalTypeState(progs);
 
 	function enqueue(item) {
 		if (!item || seen.has(item.specializedName)) return;
 		worklist.push(item);
 	}
 
-	// 2. Collect initial usages in non-generic code
+	// 2. Disambiguate local types in non-generic code and collect initial usages
 	for (const p of progs) {
 		for (const d of p?.decls ?? []) {
 			const isGenericFunc =
@@ -795,6 +828,16 @@ export function monomorphise(programs, checker) {
 					genericTypes.has(d.recvType?.name));
 
 			if (!isGenericFunc && !isGenericType && !isGenericMethod) {
+				if (d.kind !== "TypeDecl") {
+					disambiguateLocalTypes(
+						d,
+						null,
+						d,
+						localState,
+						genericTypes,
+						genericFuncs,
+					);
+				}
 				collectGenericUsages(d, genericFuncs, genericTypes, enqueue);
 			}
 		}
@@ -804,6 +847,11 @@ export function monomorphise(programs, checker) {
 	const specializedFuncs = new Map();
 	const specializedTypes = new Map();
 	const specializedMethods = new Map();
+
+	const usesLocalType = (typeArgs) =>
+		typeArgs?.some(
+			(t) => localTypesReferenced(t, localState.localTypeNames).size > 0,
+		) ?? false;
 
 	// 3. Process worklist until all reachable specializations are emitted
 	let iterations = 0;
@@ -828,10 +876,14 @@ export function monomorphise(programs, checker) {
 				typeSubstMap.set(tp.name, typeToTypeNode(concrete));
 			}
 
-			typeInstances.set(item.specializedName, item);
+			const isLocalInst = usesLocalType(item.typeArgs);
 			const monoTypeDecl = cloneAst(genDecl);
 			monoTypeDecl.name = item.specializedName;
 			monoTypeDecl.typeParams = null;
+			if (isLocalInst) {
+				monoTypeDecl._localInst = true;
+				localState.localTypeNames.add(item.specializedName);
+			}
 			substituteTypesInAst(
 				monoTypeDecl,
 				typeSubstMap,
@@ -840,6 +892,7 @@ export function monomorphise(programs, checker) {
 				genericFuncs,
 			);
 			rebindNamedResults(monoTypeDecl);
+			typeInstances.set(item.specializedName, item);
 			specializedTypes.set(item.specializedName, monoTypeDecl);
 			homeOf.set(monoTypeDecl, homeOf.get(genDecl));
 
@@ -851,6 +904,15 @@ export function monomorphise(programs, checker) {
 					kind: "TypeName",
 					name: item.specializedName,
 				};
+				if (isLocalInst) monoMethod._localInst = true;
+				disambiguateLocalTypes(
+					monoMethod,
+					typeSubstMap,
+					m,
+					localState,
+					genericTypes,
+					genericFuncs,
+				);
 				substituteTypesInAst(
 					monoMethod,
 					typeSubstMap,
@@ -877,6 +939,15 @@ export function monomorphise(programs, checker) {
 			const monoFuncDecl = cloneAst(genDecl);
 			monoFuncDecl.name = item.specializedName;
 			monoFuncDecl.typeParams = null;
+			if (usesLocalType(item.typeArgs)) monoFuncDecl._localInst = true;
+			disambiguateLocalTypes(
+				monoFuncDecl,
+				typeSubstMap,
+				genDecl,
+				localState,
+				genericTypes,
+				genericFuncs,
+			);
 			substituteTypesInAst(
 				monoFuncDecl,
 				typeSubstMap,
@@ -960,28 +1031,22 @@ export function monomorphise(programs, checker) {
 	// Likewise the receivers of pointer methods: the first check decided which
 	// are addressable, so a mangled instance name never reports one here.
 	monoChecker.receiversChecked = true;
+	// Local types were uniquely named above and are pre-collected in pass 1 so
+	// top-level specializations over them resolve in dependency order while
+	// staying in their declaring package's scope.
+	monoChecker.localTypesVisible = true;
 	if (checker?.types) {
 		// Linking must not write to the types the packages stored, so what the
-		// programs declare gets types of its own here: a package-level type is
-		// collected afresh, and a function-local type (named by the generated
-		// code before the function that declares it is checked) starts from a
-		// copy that collecting then fills in.
-		const topLevel = new Set(
-			progs.flatMap((p) =>
-				p.decls.filter((d) => d.kind === "TypeDecl").map((d) => d.name),
-			),
-		);
-		const local = new Set(declaredTypeNames(progs));
+		// programs declare (package-level and local) is collected afresh here.
+		const declared = new Set(declaredTypeNames(progs));
 		for (const [name, type] of checker.types.entries()) {
-			if (monoChecker.types.has(name) || topLevel.has(name)) continue;
-			monoChecker.types.set(name, local.has(name) ? { ...type } : type);
+			if (monoChecker.types.has(name) || declared.has(name)) continue;
+			monoChecker.types.set(name, type);
 		}
 	}
 
-	// Each instantiation cloned its generic body with the local types of the
-	// template, so `g$int` and `g$string` both declare `type Q`; the checker
-	// keys types by bare name, so those that differ between instantiations
-	// are renamed apart before checking.
+	// Any remaining same-named local types not yet disambiguated (e.g. identical
+	// copies without generic uses) are handled here as well.
 	renameLocalTypes(progs, new Set(), sharedLocalTypeNames(progs));
 
 	// One pass over all programs: declarations of every linked package are
@@ -1078,4 +1143,347 @@ function nameInstances(checker, instances) {
 			type._instanceKey = unqualified.get(name);
 		}
 	}
+}
+
+const LOCAL_TYPE_NAME_KINDS = new Set([
+	"named",
+	"TypeName",
+	"struct",
+	"interface",
+	"GenericTypeName",
+]);
+
+const TYPE_CHILD_KEYS = [
+	"elem",
+	"base",
+	"key",
+	"value",
+	"params",
+	"returns",
+	"returnType",
+	"types",
+	"typeArgs",
+	"fields",
+	"_structFields",
+	"methods",
+	"type",
+];
+
+function localTypesReferenced(
+	t,
+	localTypes,
+	out = new Set(),
+	seen = new Set(),
+) {
+	if (!t || typeof t !== "object" || seen.has(t)) return out;
+	seen.add(t);
+	if (Array.isArray(t)) {
+		for (const item of t) localTypesReferenced(item, localTypes, out, seen);
+		return out;
+	}
+	if (
+		typeof t.name === "string" &&
+		LOCAL_TYPE_NAME_KINDS.has(t.kind) &&
+		localTypes.has(t.name)
+	) {
+		out.add(t.name);
+	}
+	if (t instanceof Map) {
+		for (const v of t.values()) localTypesReferenced(v, localTypes, out, seen);
+		return out;
+	}
+	for (const key of TYPE_CHILD_KEYS) {
+		if (t[key] !== undefined) {
+			localTypesReferenced(t[key], localTypes, out, seen);
+		}
+	}
+	return out;
+}
+
+function createLocalTypeState(progs) {
+	const topLevelNames = new Set();
+	for (const p of progs) {
+		for (const d of p?.decls ?? []) {
+			if (d.kind === "TypeDecl" || d.kind === "FuncDecl") {
+				topLevelNames.add(d.name);
+			} else if (d.kind === "VarDecl" || d.kind === "ConstDecl") {
+				for (const spec of d.decls ?? [])
+					for (const n of spec.names ?? []) topLevelNames.add(n);
+			}
+		}
+	}
+	const taken = new Set([
+		...declaredTypeNames(progs),
+		...valueNamesIn(progs),
+		...topLevelNames,
+	]);
+	return {
+		topLevelNames,
+		taken,
+		localDefs: new Map(), // name -> { origin, sig }
+		localTypeNames: new Set(),
+	};
+}
+
+function stmtDeclaredValues(stmt) {
+	if (!stmt || typeof stmt !== "object") return [];
+	if (stmt.kind === "DefineStmt")
+		return (stmt.lhs ?? [])
+			.filter((l) => l?.kind === "Ident")
+			.map((l) => l.name);
+	if (stmt.kind === "VarDecl" || stmt.kind === "ConstDecl")
+		return (stmt.decls ?? []).flatMap((s) => s.names ?? []);
+	return [];
+}
+
+function renameTypeArray(arr, renames, seen) {
+	let changed = false;
+	const out = arr.map((item) => {
+		const next = renameTypeObj(item, renames, seen);
+		if (next !== item) changed = true;
+		return next;
+	});
+	return changed ? out : arr;
+}
+
+function renameTypeMap(map, renames, seen) {
+	let changed = false;
+	const out = new Map();
+	for (const [k, v] of map) {
+		const next = renameTypeObj(v, renames, seen);
+		if (next !== v) changed = true;
+		out.set(k, next);
+	}
+	return changed ? out : map;
+}
+
+function renameTypeChildren(t, copy, renames, seen) {
+	let changed = false;
+	for (const key of TYPE_CHILD_KEYS) {
+		if (t[key] === undefined) continue;
+		const next = renameTypeObj(t[key], renames, seen);
+		if (next !== t[key]) {
+			copy[key] = next;
+			changed = true;
+		}
+	}
+	return changed;
+}
+
+function renameTypeObj(t, renames, seen = new Map()) {
+	if (!t || typeof t !== "object") return t;
+	if (seen.has(t)) return seen.get(t);
+	if (Array.isArray(t)) return renameTypeArray(t, renames, seen);
+	if (t instanceof Map) return renameTypeMap(t, renames, seen);
+	const renameSelf =
+		typeof t.name === "string" &&
+		LOCAL_TYPE_NAME_KINDS.has(t.kind) &&
+		renames.has(t.name);
+	const copy = { ...t };
+	seen.set(t, copy);
+	if (renameSelf) copy.name = renames.get(t.name);
+	const changed = renameTypeChildren(t, copy, renames, seen) || renameSelf;
+	if (!changed) {
+		seen.set(t, t);
+		return t;
+	}
+	return copy;
+}
+
+function localTypeSig(decl, typeSubstMap, genericTypes, genericFuncs) {
+	const bare = (k, v) => (k.startsWith("_") ? undefined : v);
+	let type = cloneAst(decl.type);
+	if (typeSubstMap && typeSubstMap.size > 0) {
+		const subst = withoutKey(typeSubstMap, decl.name);
+		if (subst.size > 0) {
+			type = substituteTypesInAst(
+				type,
+				subst,
+				null,
+				genericTypes,
+				genericFuncs,
+			);
+		}
+	}
+	return JSON.stringify({ isAlias: !!decl.isAlias, type }, bare);
+}
+
+function withoutKey(map, key) {
+	if (!map.has(key)) return map;
+	const copy = new Map(map);
+	copy.delete(key);
+	return copy;
+}
+
+function addValues(values, names) {
+	return names.length === 0 ? values : new Set([...values, ...names]);
+}
+
+function declParamValues(node) {
+	const names = [];
+	for (const p of node.params ?? []) if (p.name) names.push(p.name);
+	if (node.recvName) names.push(node.recvName);
+	for (const r of node.returnType?._namedReturns ?? [])
+		if (r.name) names.push(r.name);
+	return names;
+}
+
+function renameNodeInPlace(node, renames, values) {
+	if (renames.size === 0) return;
+	if (node._typeArgs) {
+		node._typeArgs = node._typeArgs.map((t) => renameTypeObj(t, renames));
+	}
+	const isTypeIdent =
+		node.kind === "TypeName" ||
+		node.kind === "GenericTypeName" ||
+		(node.kind === "Ident" && !values.has(node.name));
+	if (isTypeIdent && renames.has(node.name)) {
+		node._written ??= node.name;
+		node.name = renames.get(node.name);
+	}
+}
+
+function walkScopedHeader(node, renames, values, visit) {
+	visit(node.init, renames, values);
+	const inner = addValues(values, stmtDeclaredValues(node.init));
+	forEachChild(node, (c) => {
+		if (c !== node.init) visit(c, renames, inner);
+	});
+}
+
+function walkTypeSwitchRenames(node, renames, values, visit) {
+	visit(node.init, renames, values);
+	const hdr = addValues(values, stmtDeclaredValues(node.init));
+	const inner = node.assign ? addValues(hdr, [node.assign]) : hdr;
+	visit(node.expr, renames, hdr);
+	for (const c of node.cases ?? []) {
+		visit(c.types, renames, hdr);
+		visit(c.stmts, renames, inner);
+	}
+}
+
+const LOCAL_RENAME_SCOPED = {
+	FuncLit: (node, renames, values, visit) => {
+		const inner = addValues(values, declParamValues(node));
+		forEachChild(node, (c) =>
+			visit(c, renames, c === node.body ? inner : values),
+		);
+	},
+	DefineStmt: (node, renames, values, visit) =>
+		visit(node.rhs, renames, values),
+	IfStmt: walkScopedHeader,
+	ForStmt: walkScopedHeader,
+	SwitchStmt: walkScopedHeader,
+	TypeSwitchStmt: walkTypeSwitchRenames,
+};
+
+function visitLocalRenameNode(node, renames, values, ctx) {
+	if (!node || typeof node !== "object") return;
+	if (Array.isArray(node)) {
+		visitLocalRenameStmts(node, renames, values, ctx);
+		return;
+	}
+	const visit = (c, r, v) => visitLocalRenameNode(c, r, v, ctx);
+	const scoped = LOCAL_RENAME_SCOPED[node.kind];
+	if (scoped) {
+		scoped(node, renames, values, visit);
+		return;
+	}
+	renameNodeInPlace(node, renames, values);
+	forEachChild(node, (c) => {
+		const skipFieldKey =
+			node.kind === "KeyValueExpr" && c === node.key && c.kind === "Ident";
+		if (!skipFieldKey) visit(c, renames, values);
+	});
+}
+
+function shouldRenameLocalType(oldName, sig, slot, stmts, idx, values, ctx) {
+	const { state, typeSubstMap, origin } = ctx;
+	if (
+		state.topLevelNames.has(oldName) ||
+		typeSubstMap?.has(oldName) ||
+		values.has(oldName)
+	)
+		return true;
+	const laterValue = stmts.some(
+		(o, j) => j > idx && stmtDeclaredValues(o).includes(oldName),
+	);
+	if (laterValue) return true;
+	const prev = state.localDefs.get(oldName);
+	return (
+		prev != null &&
+		(prev.origin !== origin || prev.slot !== slot || prev.sig !== sig)
+	);
+}
+
+function processLocalTypeDecl(s, stmts, idx, curRenames, curValues, ctx) {
+	const { state, typeSubstMap, origin, genericTypes, genericFuncs } = ctx;
+	const slot = ctx.declIndex++;
+	const oldName = s.name;
+	const outerRenames = withoutKey(curRenames, oldName);
+	if (outerRenames.size > 0)
+		visitLocalRenameNode(s.type, outerRenames, curValues, ctx);
+	const sig = localTypeSig(s, typeSubstMap, genericTypes, genericFuncs);
+	if (shouldRenameLocalType(oldName, sig, slot, stmts, idx, curValues, ctx)) {
+		const newName = freshLocalName(oldName, state.taken);
+		s.name = newName;
+		state.localDefs.set(newName, { origin, slot, sig });
+		state.localTypeNames.add(newName);
+		visitLocalRenameNode(s.type, new Map([[oldName, newName]]), curValues, ctx);
+		return new Map(curRenames).set(oldName, newName);
+	}
+	if (!state.localDefs.has(oldName))
+		state.localDefs.set(oldName, { origin, slot, sig });
+	state.localTypeNames.add(oldName);
+	return withoutKey(curRenames, oldName);
+}
+
+function visitLocalRenameStmts(stmts, renames, values, ctx) {
+	let curRenames = renames;
+	let curValues = values;
+	for (let i = 0; i < stmts.length; i++) {
+		const s = stmts[i];
+		if (s?.kind === "TypeDecl") {
+			curRenames = processLocalTypeDecl(
+				s,
+				stmts,
+				i,
+				curRenames,
+				curValues,
+				ctx,
+			);
+			continue;
+		}
+		visitLocalRenameNode(s, curRenames, curValues, ctx);
+		const added = stmtDeclaredValues(s);
+		if (added.length > 0) curValues = addValues(curValues, added);
+	}
+}
+
+// Renames function-local `TypeDecl`s that collide with top-level declarations,
+// type parameters, shadowing values, or another specialization's differing
+// local type, updating both AST references and `_typeArgs` side tables before
+// generic usages are enqueued.
+function disambiguateLocalTypes(
+	decl,
+	typeSubstMap,
+	origin,
+	state,
+	genericTypes,
+	genericFuncs,
+) {
+	const ctx = {
+		state,
+		typeSubstMap,
+		origin,
+		genericTypes,
+		genericFuncs,
+		declIndex: 0,
+	};
+	const initValues = new Set(declParamValues(decl));
+	if (decl.body) visitLocalRenameNode(decl.body, new Map(), initValues, ctx);
+	else
+		forEachChild(decl, (c) =>
+			visitLocalRenameNode(c, new Map(), initValues, ctx),
+		);
 }

@@ -23,6 +23,7 @@ import {
 	getMapKeyValTypes,
 	isAnyType,
 	isArrayType,
+	isBarePointerToStruct,
 	isByteSlice,
 	isComplex,
 	isComplex64,
@@ -88,7 +89,7 @@ export class ExprsEmitter {
 			// hot Go pattern `var c Collider = &tm`).  A struct *value* is a
 			// cloned ref wrapped in a one-field box so T and *T stay distinct
 			// for type switches and assertions.
-			if (isPointerToStruct(goType, this.mod.checker, this.mod)) {
+			if (isBarePointerToStruct(goType, this.mod.checker, this.mod)) {
 				this._emitRawExpr(expr, this.toWasmType(goType));
 				this._emitNilAwareAny(goType, expr);
 				return;
@@ -680,7 +681,7 @@ export class ExprsEmitter {
 		for (let i = 0; i < fields.length; i++) {
 			const f = fields[i];
 			if (isKeyed) {
-				if (map.has(f.name)) {
+				if (!f.blank && map.has(f.name)) {
 					this._emitFieldInit(map.get(f.name), f);
 				} else {
 					this.emitZeroValue(f.goType, f.wType);
@@ -769,7 +770,7 @@ export class ExprsEmitter {
 	// With a pointer on the stack, branches to the function's `nil` block
 	// (_openNilBlock) when it is null.  Outside one, the access traps.
 	_emitNilCheck(goType) {
-		if (!this._isCheckerPointer(goType)) return;
+		if (!this._isPointerGoType(goType)) return;
 		this._emitNilBranch();
 	}
 
@@ -832,6 +833,9 @@ export class ExprsEmitter {
 				typeIndex: step.structInfo.typeIndex,
 				fieldIndex: step.fieldIndex,
 			});
+			if (i < path.length - 1) {
+				this._emitNilCheck(step.field.goType);
+			}
 		}
 	}
 
@@ -1463,11 +1467,19 @@ export class ExprsEmitter {
 	// i32 or i64 (a uint32 at or above 2^31, an unsigned 64-bit one) always
 	// panics inline, with its own flag.
 	_emitCheckedIndex(indexNode, emitLen) {
+		const isI32 = this._isI32IndexExpr(indexNode);
+		const wType = isI32 ? "i32" : "i64";
+		const idx = this.acquireTemp(wType);
+		this.emitExpr(indexNode, wType);
+		this.pushInstruction({ op: "local.set", index: idx });
+		this._emitCheckedIndexTemp(idx, indexNode, emitLen);
+		this.releaseTemp(idx, wType);
+	}
+
+	_emitCheckedIndexTemp(idx, indexNode, emitLen) {
 		const depth32 = this.resolveBranchDepthToOob(32);
 		if (this._isI32IndexExpr(indexNode)) {
-			const idx = this.acquireTemp("i32");
-			this.emitExpr(indexNode, "i32");
-			this.pushInstruction({ op: "local.tee", index: idx });
+			this.pushInstruction({ op: "local.get", index: idx });
 			const unsigned = this._isWideUnsigned32(indexNode);
 			if (depth32 !== null && !unsigned) {
 				this._pushOobSite(emitLen);
@@ -1491,17 +1503,14 @@ export class ExprsEmitter {
 					unsigned,
 				);
 			}
-			this.releaseTemp(idx, "i32");
 			return;
 		}
 
 		const unsigned = !isSigned(indexNode._type);
-		const idx64 = this.acquireTemp("i64");
-		this.emitExpr(indexNode, "i64");
-		this.pushInstruction({ op: "local.tee", index: idx64 });
+		this.pushInstruction({ op: "local.get", index: idx });
 		if (depth32 !== null && !unsigned) {
 			this._pushOobSite(emitLen);
-			this.pushInstruction({ op: "local.get", index: idx64 });
+			this.pushInstruction({ op: "local.get", index: idx });
 			emitLen();
 			this.pushInstruction("i64.extend_i32_u");
 			this.pushInstruction("i64.ge_u");
@@ -1515,14 +1524,13 @@ export class ExprsEmitter {
 			this.pushInstruction("i64.extend_i32_u");
 			this.pushInstruction("i64.ge_u");
 			this._emitIndexPanicIf(
-				() => this.pushInstruction({ op: "local.get", index: idx64 }),
+				() => this.pushInstruction({ op: "local.get", index: idx }),
 				emitLen,
 				unsigned,
 			);
-			this.pushInstruction({ op: "local.get", index: idx64 });
+			this.pushInstruction({ op: "local.get", index: idx });
 		}
 		this.pushInstruction("i32.wrap_i64");
-		this.releaseTemp(idx64, "i64");
 	}
 
 	// Leaves `[arr, off+idx]` on the stack for `base[idx]` over a slice or
@@ -3305,7 +3313,17 @@ export class ExprsEmitter {
 
 		if (toWType === "externref") {
 			if (fromWType === "i64") {
+				// Map values outside [0, 0x10ffff] to U+FFFD before narrowing,
+				// because i32.wrap_i64 would otherwise alias 0x100000041 to 'A'.
+				const tmp = this.allocLocal(null, "i64");
+				this.pushInstruction({ op: "local.set", index: tmp });
+				this.pushInstruction({ op: "i32.const", value: 0xfffd });
+				this.pushInstruction({ op: "local.get", index: tmp });
 				this.pushInstruction("i32.wrap_i64");
+				this.pushInstruction({ op: "local.get", index: tmp });
+				this.pushInstruction({ op: "i64.const", value: 0x10ffffn });
+				this.pushInstruction("i64.gt_u");
+				this.pushInstruction("select");
 			}
 			const funcIdx = this.mod.getStringFromCodePointImportIndex();
 			this.pushInstruction({ op: "call", funcIndex: funcIdx });

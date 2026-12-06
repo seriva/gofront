@@ -780,8 +780,9 @@ export class TypeChecker {
 		this._ungated = p._generated ? 1 : 0;
 		this._currentPkgName = p?.pkg?.name ?? this.pkgName ?? null;
 		// The generated Go sits at package level and names any local type; they
-		// are unique by then (`renameLocalTypes`).
-		this._localTypesVisible = !!p._generated;
+		// are unique by then (`renameLocalTypes`). Monomorphisation's re-check
+		// sets `localTypesVisible` for the same reason.
+		this._localTypesVisible = !!(p._generated || this.localTypesVisible);
 		this._fileImportsEmbed = p.imports?.some((imp) =>
 			imp.imports?.some((spec) => spec.path === "embed"),
 		);
@@ -1115,46 +1116,49 @@ export class TypeChecker {
 		for (const tp of decl.typeParams ?? []) walk(tp.constraint);
 	}
 
-	_collectTypesPass(programs) {
+	_registerTopLevelPlaceholders(programs) {
 		for (const p of programs) {
 			for (const d of p.decls) {
-				if (d.kind === "TypeDecl") {
-					this._declFiles.set(d, p._filename ?? null);
-					declPackages.set(d, this._pkgId);
-					declFiles.set(d, p._filename ?? null);
-					this._markConstraintImports(d, p._filename ?? null);
-				}
-				if (d.kind === "TypeDecl" && !d.isAlias && !this.types.has(d.name)) {
-					const placeholder = {
-						kind: "named",
-						name: d.name,
-						underlying: null,
+				if (d.kind !== "TypeDecl") continue;
+				this._declFiles.set(d, p._filename ?? null);
+				declPackages.set(d, this._pkgId);
+				declFiles.set(d, p._filename ?? null);
+				this._markConstraintImports(d, p._filename ?? null);
+				if (d.isAlias || this.types.has(d.name)) continue;
+				const placeholder = {
+					kind: "named",
+					name: d.name,
+					underlying: null,
+					...(p.pkg?.name && { _pkgName: p.pkg.name }),
+				};
+				// A generic type is known to be generic before any field resolves,
+				// so types declared earlier can instantiate it.
+				if (d.typeParams) {
+					placeholder._generic = {
+						typeParams: bindTypeParamPeers(
+							d.typeParams.map((tp) => ({
+								kind: "typeParam",
+								name: tp.name,
+								constraint: tp.constraint,
+							})),
+						),
+						declNode: d,
 						...(p.pkg?.name && { _pkgName: p.pkg.name }),
 					};
-					// A generic type is known to be generic before any field resolves,
-					// so types declared earlier can instantiate it.
-					if (d.typeParams) {
-						placeholder._generic = {
-							typeParams: bindTypeParamPeers(
-								d.typeParams.map((tp) => ({
-									kind: "typeParam",
-									name: tp.name,
-									constraint: tp.constraint,
-								})),
-							),
-							declNode: d,
-							...(p.pkg?.name && { _pkgName: p.pkg.name }),
-						};
-					}
-					this.types.set(d.name, placeholder);
-					this.globals.defineType(d.name, placeholder);
 				}
+				this.types.set(d.name, placeholder);
+				this.globals.defineType(d.name, placeholder);
 			}
 		}
+	}
+
+	_collectTypesPass(programs) {
+		this._registerTopLevelPlaceholders(programs);
 		const all = [];
 		for (const p of programs) {
 			for (const d of p.decls) if (d.kind === "TypeDecl") all.push({ p, d });
 		}
+		if (this.localTypesVisible) this._collectLocalTypeDeclsPass(programs, all);
 		this._expandGenericStructDefs(all.map((x) => x.d));
 		// Collect in dependency order so aliases, generics, embedded and by-value
 		// field types declared later (or in other files) are ready when needed.
@@ -1165,12 +1169,73 @@ export class TypeChecker {
 				(x) => !this._typeDeclBlocked(x.d, pendingNames),
 			);
 			const batch = ready.length > 0 ? ready : pending;
-			for (const { p, d } of batch) {
+			for (const { p, d, scope } of batch) {
 				this._setCurrentFile(p);
-				this.collectType(d);
+				this.collectType(d, scope ?? null);
 			}
 			pending =
 				ready.length > 0 ? pending.filter((x) => !ready.includes(x)) : [];
+		}
+	}
+
+	// Pre-collects function-local `TypeDecl`s during pass 1 when
+	// `localTypesVisible` is set (monomorphisation re-check), so top-level
+	// specializations over uniquely named local types resolve them in dependency
+	// order while keeping their enclosing local constants in scope.
+	_collectLocalTypeDeclsPass(programs, all) {
+		this._precollectedLocalDecls = new Set();
+		const seenNames = new Set(all.map((x) => x.d.name));
+		for (const p of programs) {
+			for (const d of p.decls) {
+				if (d.kind !== "TypeDecl")
+					this._walkLocalTypeDecls(d, p, this.globals, seenNames, all);
+			}
+		}
+	}
+
+	_registerBlockConsts(stmt, scope) {
+		for (const spec of stmt.decls ?? []) {
+			spec.names.forEach((name, i) => {
+				const expr = spec.value?.[i] ?? spec.value?.[0] ?? null;
+				if (expr) scope._constExprs.set(name, expr);
+			});
+		}
+	}
+
+	_registerPrecollectedLocalType(decl, p, scope, seenNames, all) {
+		this._precollectedLocalDecls.add(decl);
+		if (seenNames.has(decl.name)) return;
+		seenNames.add(decl.name);
+		this._declFiles.set(decl, p._filename ?? null);
+		declPackages.set(decl, this._pkgId);
+		declFiles.set(decl, p._filename ?? null);
+		this._markConstraintImports(decl, p._filename ?? null);
+		if (!decl.isAlias && !this.types.has(decl.name)) {
+			this.types.set(decl.name, {
+				kind: "named",
+				name: decl.name,
+				underlying: null,
+				...(p.pkg?.name && { _pkgName: p.pkg.name }),
+			});
+		}
+		all.push({ p, d: decl, scope });
+	}
+
+	_walkLocalTypeDecls(node, p, scope, seenNames, all) {
+		if (!node || typeof node !== "object") return;
+		if (Array.isArray(node)) {
+			const blockScope = new Scope(scope);
+			for (const s of node) {
+				if (s?.kind === "ConstDecl") this._registerBlockConsts(s, blockScope);
+				else if (s?.kind === "TypeDecl")
+					this._registerPrecollectedLocalType(s, p, blockScope, seenNames, all);
+				this._walkLocalTypeDecls(s, p, blockScope, seenNames, all);
+			}
+			return;
+		}
+		for (const key of Object.keys(node)) {
+			if (!key.startsWith("_"))
+				this._walkLocalTypeDecls(node[key], p, scope, seenNames, all);
 		}
 	}
 
@@ -1506,6 +1571,15 @@ export class TypeChecker {
 	}
 
 	collectType(decl, scope = null) {
+		if (
+			scope &&
+			!this._collectingTypes &&
+			this._precollectedLocalDecls?.has(decl) &&
+			this.types.has(decl.name)
+		) {
+			this._defineTypeBinding(decl.name, this.types.get(decl.name), scope);
+			return;
+		}
 		if (this._rejectLocalGeneric(decl, scope)) return;
 		this._declFiles.set(decl, this._currentFile);
 		declPackages.set(decl, this._pkgId);

@@ -1,7 +1,7 @@
 # WebAssembly Backend Fixes — Design Plan
 
 **Version:** v2.1.0  
-**Status:** Draft  
+**Status:** Completed (2026-12-06)  
 **Base branch:** main  
 **Related:** Scheduled from `plans/follow-ups.md` on 2026-12-01 (`/bs-plan follow-ups`, all clusters scheduled by user). Origin PRs #258, #294, #329, #335, #338, #340, #341, #342, #343, #344, #348, pre-release-fixes Phase 4. The `wasm` halves of F68, F107, F145, F148 are fixed together with JS in [js-codegen-semantics-plan.md](js-codegen-semantics-plan.md); F113 (function-local generic func types) is in [checker-generics-and-scopes-plan.md](checker-generics-and-scopes-plan.md) Phase 5, which adds local generic types and needs Task 1.2 here. JS halves of F115/S-wb11/S-wb12 belong to [js-dynamic-types-plan.md](js-dynamic-types-plan.md) Phase 1 (`dynTypeKey`); the JS `make` limit text (F53 on js) belongs to [checker-constants-and-statements-plan.md](checker-constants-and-statements-plan.md) Phase 3 (`lit-len`).  
 **Release note:** More valid Go builds and runs correctly in WebAssembly packages: generic code that uses local types or same-named packages, closures in functions with named results or range-over-func loops, shadowed variables, recursive types, pointers to func variables, and methods with value receivers called through embedded fields, which no longer modify the original. Panic messages for floating-point values, `make` and `string(int64)` conversions now match Go.
@@ -156,43 +156,43 @@ Fix the `wasm`-only internal compiler errors, invalid modules and wrong results 
 > Scheduled from review follow-ups (2026-12-01).
 
 ### Phase 1: Scoped monomorphisation and instance naming (root `wasm-monomorph-scope`)
-- [ ] Task 1.1: `substituteTypesInAst` substitutes by binding (`_namesTypeParam`), not spelling, in every by-name branch (F122, S-wb2)
+- [x] Task 1.1: `substituteTypesInAst` substitutes by binding (`_namesTypeParam`), not spelling, in every by-name branch (F122, S-wb2)
   - Files: `src/backend/wasm/monomorph.js`
   - Test: `test/unit/wasm/generics.test.js` — F122 (`16`), S-wb2 (`6`); local-type and value-shadow controls from Verified Gaps
   - Done when: both print Go's output on `both` and `wasm`, controls unchanged
-- [ ] Task 1.2: Specializations over function-local types stay in the enclosing function scope (F74, S-wb1)
+- [x] Task 1.2: Specializations over function-local types stay in the enclosing function scope (F74, S-wb1)
   - Files: `src/backend/wasm/monomorph.js`, `src/lower/local-types.js`
   - Test: same file — F74 (generic enclosing), S-wb1 (non-generic enclosing)
   - Done when: both print `5` on `wasm`
-- [ ] Task 1.3: Instance names and alias resolution use the package's unique key (F91, F140)
+- [x] Task 1.3: Instance names and alias resolution use the package's unique key (F91, F140)
   - Files: `src/backend/wasm/monomorph.js`, `src/link/wasm.js`
   - Test: `test/unit/compiler/pkg-collisions.test.js` — F140 (both import orders, both instances used), F91; `allTargets` on js/both/wasm
   - Done when: all targets print `2 4` / `0 0`, no ICE
 
 ### Phase 2: Scoped closure capture and local binding (root `wasm-capture-by-name`)
-- [ ] Task 2.1: Free-variable analysis with a scope chain; type names are not captures (F80)
+- [x] Task 2.1: Free-variable analysis with a scope chain; type names are not captures (F80)
   - Files: `src/lower/captures.js`
   - Test: `test/unit/wasm/closures.test.js` — F80; the `var Q` and later-local-`Q` controls
   - Done when: `2` on `both` and `wasm`
-- [ ] Task 2.2: Range-over-func `return` binds the innermost enclosing function's result slots (F95)
+- [x] Task 2.2: Range-over-func `return` binds the innermost enclosing function's result slots (F95)
   - Files: `src/lower/captures.js`, `src/lower/range.js`
   - Test: `test/unit/wasm/range_func.test.js` — F95, the three controls (`1 1 6 9`), and a func literal with its own named result inside a root with a different named result
   - Done when: Go's output on `both` and `wasm`
-- [ ] Task 2.3: `emitVarDecl` evaluates initializers before binding the new slots (F149, S-wb3–S-wb5)
+- [x] Task 2.3: `emitVarDecl` evaluates initializers before binding the new slots (F149, S-wb3–S-wb5)
   - Files: `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/language/declarations.test.js` — F149 block and type-switch forms, S-wb3, S-wb4, S-wb5, all targets
   - Done when: `11 10 20 12 10 9 30` (one per line as in the probe)
 
 ### Phase 3: Receiver copies and canonical assertion keys (root `wasm-receiver-copies`)
-- [ ] Task 3.1: Promoted value-receiver calls copy the receiver (arrays and structs); `*Arr` dispatches the value method (F118, S-wb6–S-wb9)
+- [x] Task 3.1: Promoted value-receiver calls copy the receiver (arrays and structs); `*Arr` dispatches the value method (F118, S-wb6–S-wb9)
   - Files: `src/backend/wasm/emit-builtins.js` (`_emitEmbeddedMethodCall`), `src/backend/wasm/emit.js` (interface dispatcher)
   - Test: `test/unit/wasm/structs.test.js` — F118 both repros, S-wb6, S-wb7, S-wb8, S-wb9 (three struct forms); direct/method-value controls
   - Done when: every row prints Go's `99 7` / `99 0` on `both` and `wasm`
-- [ ] Task 3.2: Method values on type-parameter receivers bind the receiver as is (F123b, S-wb10)
+- [x] Task 3.2: Method values on type-parameter receivers bind the receiver as is (F123b, S-wb10)
   - Files: `src/backend/wasm/monomorph.js` (mark the selector), `src/backend/wasm/method-expr.js` (`methodValueLit`)
   - Test: `test/unit/wasm/generics.test.js` — F123b, S-wb10; interface-instantiated and value-`S` controls (`99`, `7`)
   - Done when: Go's output on `both` and `wasm`
-- [ ] Task 3.3: Assertion type keys canonicalise aliases, struct tags, defined pointer types, slice element pointers, and substituted type params in func and interface-literal args (F115, S-wb11, S-wb12; plus 2026-12-02 follow-ups: `[]T` vs `[]*N`/`[]*int`, defined pointer `SP` vs `*S` in `any`, struct tags in `G[struct{ X int \`json:"..."\` }]`, and `struct{ byte }` vs `struct{ uint8 }`)
+- [x] Task 3.3: Assertion type keys canonicalise aliases, struct tags, defined pointer types, slice element pointers, and substituted type params in func and interface-literal args (F115, S-wb11, S-wb12; plus 2026-12-02 follow-ups: `[]T` vs `[]*N`/`[]*int`, defined pointer `SP` vs `*S` in `any`, struct tags in `G[struct{ X int \`json:"..."\` }]`, and `struct{ byte }` vs `struct{ uint8 }`)
   - Files: `src/backend/wasm/types.js`, `src/backend/wasm/monomorph.js`
   - Test: `test/unit/wasm/iface-assert.test.js` — F115 form 1 with `assertProgramOutput`; S-wb11, S-wb12 and the 4 folded assertion-key repros with `assertWasmProgramOutput`; `f115d` controls
   - Done when: wasm matches Go for all rows
@@ -200,36 +200,36 @@ Fix the `wasm`-only internal compiler errors, invalid modules and wrong results 
 ### Phase 4: Runtime conversions and generic maps (root `wasm-runtime-text`)
 - ~~Task 4.1~~ *(Dropped 2026-12-02: cosmetic `makeslice` len-vs-cap panic wording)*
 - ~~Task 4.2~~ *(Dropped 2026-12-02: cosmetic float/complex `'g'` panic wording)*
-- [ ] Task 4.3: `string(i64)` maps out-of-range values to U+FFFD before narrowing (F128, S-wb17)
+- [x] Task 4.3: `string(i64)` maps out-of-range values to U+FFFD before narrowing (F128, S-wb17)
   - Files: `src/backend/wasm/emit-exprs.js` (`:3289`)
   - Test: `test/unit/wasm/scalars.test.js` — F128 (`int64`), S-wb17 (`int`, `uint64`) and the controls, `assertProgramOutput`
   - Done when: `"�"` for every 64-bit source, controls unchanged
 
-- [ ] Task 4.4: Generic struct-keyed and array-keyed maps on `wasm` hash by value (`put[K comparable]` with `map[S]int`, `Cache[[2]int, string]`) (folded 2026-12-02, PR #359 follow-up)
+- [x] Task 4.4: Generic struct-keyed and array-keyed maps on `wasm` hash by value (`put[K comparable]` with `map[S]int`, `Cache[[2]int, string]`) (folded 2026-12-02, PR #359 follow-up)
   - Files: `src/backend/wasm/emit-maps.js`, `src/backend/wasm/monomorph.js`
   - Test: `test/unit/wasm/maps.test.js` — `put(ms, S{1}, 1); put(ms, S{1}, 2)` (`1 2 1`), `Cache[[2]int, string]`
   - Done when: both match Go on `wasm` without map-boundary error
 
 ### Phase 5: Recursive types, blank fields, and boundary error names (root `wasm-type-layout`)
-- [ ] Task 5.1: `toWasmType` terminates on recursive named types of every kind (F14, S-wb18, S-wb19)
+- [x] Task 5.1: `toWasmType` terminates on recursive named types of every kind (F14, S-wb18, S-wb19)
   - Files: `src/backend/wasm/types.js`
   - Test: `test/unit/wasm/pointers.test.js` — F14, S-wb18 (package-level `*P`, `**Q`, `*[]Q`), S-wb19 (`[]L`, `[]*R`, `map[string]M`, `func() Fn`), struct control
   - Done when: Go's output on `both` and `wasm`, valid module
-- [ ] Task 5.2: Blank struct fields get internal names and no exported getters/setters (F102, S-wb20)
+- [x] Task 5.2: Blank struct fields get internal names and no exported getters/setters (F102, S-wb20)
   - Files: `src/backend/wasm/boundary.js`, `src/backend/wasm/types.js`
   - Test: `test/unit/wasm/structs.test.js` — F102, S-wb20 (no pointer; scalar blanks); one-blank control
   - Done when: `[7 8]` / `[7 0]` / `3`, valid module
-- [ ] Task 5.3: WASM boundary interface errors strip internal `$$pkg` suffixes via `displayTypeName` (F92, moved back from dropped `diagnostic-text-2` 2026-12-02)
+- [x] Task 5.3: WASM boundary interface errors strip internal `$$pkg` suffixes via `displayTypeName` (F92, moved back from dropped `diagnostic-text-2` 2026-12-02)
   - Files: `src/typechecker/assignability.js` (`_checkWasmIfaceProvider`, `:1384-1398`)
   - Test: `test/unit/wasm/boundary.test.js` — colliding package type/interface names report `'Shape'` (both source and interface names) with no `$$` suffix
   - Done when: `_checkWasmIfaceProvider` formats `src.name` and `target.name` through `displayTypeName` and no `$$` leaks into the boundary diagnostic
 
 ### Phase 6: Pointer-target stores and func-variable boxes (root `wasm-ptr-store`)
-- [ ] Task 6.1: Plain stores through pointer targets evaluate the right-hand side before the nil check (F103, S-wb21–S-wb24)
+- [x] Task 6.1: Plain stores through pointer targets evaluate the right-hand side before the nil check (F103, S-wb21–S-wb24)
   - Files: `src/backend/wasm/emit-stmts.js` (`_emitDerefAssign`, `_emitArrayStoreInto`, index/field-through-pointer stores)
   - Test: `test/unit/wasm/traps.test.js` — F103 and S-wb21–S-wb24 with `assertWasmProgramOutput` (JS half is a ledger entry), compound `op=` controls
   - Done when: each prints the callee's line, then the recovered panic
-- [ ] Task 6.2: Box address-taken func locals; drop `_errFuncAddress` (F72, S-wb25–S-wb28)
+- [x] Task 6.2: Box address-taken func locals; drop `_errFuncAddress` (F72, S-wb25–S-wb28)
   - Files: `src/typechecker/expressions.js` (`_errFuncAddress` and its callers), `src/backend/wasm/emit-builtins.js` (only if the pointer-receiver call on a boxed func local still fails once the rule is gone), `docs/hybrid-wasm.md` (Pointers: func locals may be address-taken; fields, elements, package variables may not)
   - Test: `test/unit/wasm/pointers.test.js` — F72 (`3`), S-wb25 (`5`), S-wb26 (`7`), S-wb27 (`6`), S-wb28 (`11`) on `both` and `wasm`; `&s.f`, `&fs[0]` and `&pkgF` keep the scalar-interior error (`assertErrorContains`)
   - Done when: all hold and the docs sentence matches the new rule

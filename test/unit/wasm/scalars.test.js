@@ -925,3 +925,30 @@ func main() { fmt.Println(a, b, c, d, e) }
 		"4 5 (3+0i) 8 1000\n",
 	);
 });
+
+section("WASM Scalars — string(int64) out-of-range conversion");
+
+test("string(int64/int/uint64/uintptr) maps out-of-range values to U+FFFD (F128, S-wb17)", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	var i64 int64 = 0x100000041
+	var i int = 0x100000041
+	var u64 uint64 = 0x100000041
+	var up uintptr = 0x100000041
+	var zeroWrap int64 = 0x100000000
+	var neg int64 = -1
+	var u32 uint32 = 0xffffffff
+	var ok int64 = 0x41
+
+	fmt.Println(string(i64), string(i), string(u64), string(up))
+	fmt.Println(string(zeroWrap), string(neg), string(u32))
+	fmt.Println(string(rune(i64)), string(ok))
+}
+`,
+		"\uFFFD \uFFFD \uFFFD \uFFFD\n\uFFFD \uFFFD \uFFFD\nA A\n",
+	);
+});

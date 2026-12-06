@@ -53,6 +53,10 @@ import {
 	anonIfaceName,
 	getInterfaceMethodList,
 	getSharedInfo,
+	goTypeKey,
+	isArrayType,
+	isStructType,
+	resolvedType,
 	structFieldList,
 } from "./types.js";
 
@@ -83,6 +87,7 @@ export function wTypeKey(wType) {
 	if (typeof wType === "string") return wType;
 	if (wType && typeof wType.typeIndex === "number")
 		return `r${wType.typeIndex}`;
+	if (wType && wType._backRef !== undefined) return `b${wType._backRef}`;
 	return `h${wType?.heapType ?? "any"}`;
 }
 
@@ -227,6 +232,8 @@ function classifyBasic(n) {
 	return d ? { ...d } : { k: "unsupported", what: `type '${n}'` };
 }
 
+const activeClassifyNamed = new Set();
+
 function classifyNamed(t, mod) {
 	if (
 		t.name === "simd.F32x4" ||
@@ -241,7 +248,24 @@ function classifyNamed(t, mod) {
 	if (t.name === "error") return { k: "error", wType: "anyref" };
 	const info = mod.getStructType(t.name);
 	if (info) return structDesc(info, false);
-	if (t.underlying) return classifyType(t.underlying, mod);
+	if (t.underlying) {
+		if (t.underlying.kind === "interface") {
+			return classifyType(t.underlying, mod);
+		}
+		const key = goTypeKey(t, mod.checker);
+		if (activeClassifyNamed.has(key)) {
+			return {
+				k: "unsupported",
+				what: `recursive type '${t.name ?? "anonymous"}'`,
+			};
+		}
+		activeClassifyNamed.add(key);
+		try {
+			return classifyType(t.underlying, mod);
+		} finally {
+			activeClassifyNamed.delete(key);
+		}
+	}
 	return { k: "unsupported", what: `named type '${t.name}'` };
 }
 
@@ -261,6 +285,14 @@ function classifyAnonStruct(t, mod) {
 	const info = mod.getAnonStructType(structFieldList(t, mod.checker));
 	const fields = [];
 	for (const f of info.fields) {
+		if (f.blank || f.name === "_") {
+			fields.push({
+				name: f.name,
+				blank: true,
+				desc: { k: "hidden", wType: f.wType },
+			});
+			continue;
+		}
 		const fd = classifyType(f.goType, mod);
 		if (fd.k === "unsupported") return fd;
 		fields.push({ name: f.name, desc: fd });
@@ -631,7 +663,7 @@ const TEST_DRIVER = "GofrontRunTests";
 const isTestSource = (file) => Boolean(file?.endsWith("_test.go"));
 
 function collectStructDecl(d, pkgName, pkgTarget, meta, mod) {
-	if (meta.structByName.has(d.name)) return;
+	if (d._localInst || meta.structByName.has(d.name)) return;
 	const info = mod.getStructType(d.name);
 	if (!info) return;
 	const s = { name: d.name, pkgName, pkgTarget, info, methods: [] };
@@ -714,7 +746,7 @@ function collectVarDecl(d, meta, mod) {
 }
 
 function collectMethodMeta(fn, meta, errors, mod) {
-	if (!isExported(fn._methodName)) return;
+	if (fn._sourceDecl?._localInst || !isExported(fn._methodName)) return;
 	const s = meta.structByName.get(fn._recvTypeName);
 	if (!s) return;
 	const where = `${fn._recvTypeName}.${fn._methodName}`;
@@ -734,7 +766,7 @@ function collectMethodMeta(fn, meta, errors, mod) {
 }
 
 function collectFuncMeta(fn, meta, errors, mod) {
-	if (!isExported(fn.name)) return;
+	if (fn._localInst || !isExported(fn.name)) return;
 	const where = `${fn._pkgName}.${fn.name}`;
 	meta.funcs.push({
 		name: fn.name,
@@ -757,9 +789,25 @@ function visitStructNeed(desc, needs, errors, mod) {
 	const entry = { info: desc.info, fields: [] };
 	needs.structs.set(desc.name, entry);
 	for (const f of desc.info.fields) {
+		if (f.blank || f.name === "_") {
+			entry.fields.push({
+				name: f.name,
+				blank: true,
+				desc: { k: "hidden", wType: f.wType },
+			});
+			continue;
+		}
 		const fd = classifyType(f.goType, mod);
-		if (fd.k === "unsupported")
+		if (fd.k === "unsupported") {
+			if (!isExported(f.name)) {
+				entry.fields.push({
+					name: f.name,
+					desc: { k: "hidden", wType: f.wType },
+				});
+				continue;
+			}
 			errors.push(unsupportedMsg(`${desc.name}.${f.name}`, fd.what));
+		}
 		entry.fields.push({ name: f.name, desc: fd });
 		visitNeed(fd, needs, errors, mod);
 	}
@@ -983,6 +1031,35 @@ function zeroInstr(wType) {
 	return { op: "i32.const", value: 0 };
 }
 
+function zeroFieldInstrs(goType, wType, mod, structsByTypeIndex) {
+	if (
+		typeof wType === "object" &&
+		wType?.typeIndex !== undefined &&
+		isStructType(goType, mod.checker, mod)
+	) {
+		const sInfo = structsByTypeIndex.get(wType.typeIndex);
+		if (sInfo && !sInfo.isComplex) {
+			return [
+				...sInfo.fields.flatMap((sf) =>
+					zeroFieldInstrs(sf.goType, sf.wType, mod, structsByTypeIndex),
+				),
+				{ op: "struct.new", typeIndex: sInfo.typeIndex },
+			];
+		}
+	}
+	if (goType && isArrayType(goType, mod.checker)) {
+		const arr = resolvedType(goType, mod.checker);
+		const len = arr?.size ?? arr?.len ?? 0;
+		const elem = arr?.elem ?? goType.elem;
+		const arrInfo = mod.getArrayType(elem);
+		return [
+			{ op: "i32.const", value: len },
+			{ op: "array.new_default", typeIndex: arrInfo.typeIndex },
+		];
+	}
+	return [zeroInstr(wType)];
+}
+
 // Type entry at a flat type index (rec groups hold several entries each).
 function typeAt(mod, index) {
 	if (index === undefined) return null;
@@ -1064,17 +1141,32 @@ export function addBoundaryHelpers(mod, meta) {
 	// Parameter `i` converted from its boundary form.
 	const getIn = (i, wType, is64 = false) => [get(i), ...fromExt(wType, is64)];
 	const EXT = "externref";
+	const structsByTypeIndex = new Map();
+	for (const sInfo of mod.structTypes.values()) {
+		if (!structsByTypeIndex.has(sInfo.typeIndex)) {
+			structsByTypeIndex.set(sInfo.typeIndex, sInfo);
+		}
+	}
 
 	for (const [name, { info, fields }] of needs.structs) {
 		const ref = toRef(info);
 		const ti = info.typeIndex;
 		const fieldWTypes = info.fields.map((f) => f.wType);
+		let newArgIdx = 0;
 		addFunc(
 			`__new_${name}`,
-			fieldWTypes.map((w, i) => extType(w, fields[i]?.desc?.is64)),
+			fieldWTypes.flatMap((w, i) =>
+				fields[i]?.desc?.k === "hidden"
+					? []
+					: [extType(w, fields[i]?.desc?.is64)],
+			),
 			[EXT],
 			[
-				...fieldWTypes.flatMap((w, i) => getIn(i, w, fields[i]?.desc?.is64)),
+				...fieldWTypes.flatMap((w, i) =>
+					fields[i]?.desc?.k === "hidden"
+						? zeroFieldInstrs(info.fields[i].goType, w, mod, structsByTypeIndex)
+						: getIn(newArgIdx++, w, fields[i]?.desc?.is64),
+				),
 				{ op: "struct.new", typeIndex: ti },
 				...toExt(ref),
 			],
@@ -1084,7 +1176,9 @@ export function addBoundaryHelpers(mod, meta) {
 			[],
 			[EXT],
 			[
-				...fieldWTypes.map((w) => zeroInstr(w)),
+				...fieldWTypes.flatMap((w, i) =>
+					zeroFieldInstrs(info.fields[i].goType, w, mod, structsByTypeIndex),
+				),
 				{ op: "struct.new", typeIndex: ti },
 				...toExt(ref),
 			],
@@ -1103,6 +1197,7 @@ export function addBoundaryHelpers(mod, meta) {
 			],
 		);
 		for (let i = 0; i < info.fields.length; i++) {
+			if (fields[i]?.desc?.k === "hidden") continue;
 			const f = info.fields[i];
 			const is64 = Boolean(fields[i]?.desc?.is64);
 			addFunc(
@@ -1377,12 +1472,21 @@ export function addBoundaryHelpers(mod, meta) {
 		const ref = desc.wType;
 		const ti = info.typeIndex;
 		const fieldWTypes = info.fields.map((f) => f.wType);
+		let newArgIdx = 0;
 		addFunc(
 			`__new_${name}`,
-			fieldWTypes.map((w, i) => extType(w, fields[i]?.desc?.is64)),
+			fieldWTypes.flatMap((w, i) =>
+				fields[i]?.desc?.k === "hidden"
+					? []
+					: [extType(w, fields[i]?.desc?.is64)],
+			),
 			[EXT],
 			[
-				...fieldWTypes.flatMap((w, i) => getIn(i, w, fields[i]?.desc?.is64)),
+				...fieldWTypes.flatMap((w, i) =>
+					fields[i]?.desc?.k === "hidden"
+						? zeroFieldInstrs(info.fields[i].goType, w, mod, structsByTypeIndex)
+						: getIn(newArgIdx++, w, fields[i]?.desc?.is64),
+				),
 				{ op: "struct.new", typeIndex: ti },
 				...toExt(ref),
 			],
@@ -1392,12 +1496,15 @@ export function addBoundaryHelpers(mod, meta) {
 			[],
 			[EXT],
 			[
-				...fieldWTypes.map((w) => zeroInstr(w)),
+				...fieldWTypes.flatMap((w, i) =>
+					zeroFieldInstrs(info.fields[i].goType, w, mod, structsByTypeIndex),
+				),
 				{ op: "struct.new", typeIndex: ti },
 				...toExt(ref),
 			],
 		);
 		for (let i = 0; i < info.fields.length; i++) {
+			if (fields[i]?.desc?.k === "hidden") continue;
 			const f = info.fields[i];
 			const is64 = Boolean(fields[i]?.desc?.is64);
 			addFunc(
@@ -1766,7 +1873,10 @@ function zeroExpr(desc) {
 		case "anon_struct":
 			return desc.ptr
 				? "null"
-				: `{ ${desc.fields.map((f) => `"${jsMemberName(f.name)}": ${zeroExpr(f.desc)}`).join(", ")} }`;
+				: `{ ${desc.fields
+						.filter((f) => f.desc?.k !== "hidden")
+						.map((f) => `"${jsMemberName(f.name)}": ${zeroExpr(f.desc)}`)
+						.join(", ")} }`;
 		case "struct":
 			return desc.ptr ? "null" : `new ${desc.name}()`;
 		case "array":
@@ -2337,19 +2447,20 @@ export function generateFacade(
 	genGenericClasses(out, needs, meta);
 
 	for (const [name, desc] of needs.anonStructs) {
+		const visible = desc.fields.filter((f) => f.desc?.k !== "hidden");
 		out.push(`function ${P}to_${name}(o) {
 	if (o == null) return __w.__zero_${name}();
-	return __w.__new_${name}(${desc.fields.map((f) => inExpr(f.desc, `(o.${jsMemberName(f.name)} ?? ${zeroExpr(f.desc)})`)).join(", ")});
+	return __w.__new_${name}(${visible.map((f) => inExpr(f.desc, `(o.${jsMemberName(f.name)} ?? ${zeroExpr(f.desc)})`)).join(", ")});
 }
 function ${P}from_${name}(r) {
 	if (r == null) return null;
 	return {
-${desc.fields.map((f) => `\t\t"${jsMemberName(f.name)}": ${outExpr(f.desc, `__w.__get_${name}_${f.name}(r)`)}`).join(",\n")}
+${visible.map((f) => `\t\t"${jsMemberName(f.name)}": ${outExpr(f.desc, `__w.__get_${name}_${f.name}(r)`)}`).join(",\n")}
 	};
 }
 function ${P}back_${name}(r, o) {
 	if (r == null || o == null) return;
-${desc.fields.map((f) => `\to.${jsMemberName(f.name)} = ${outExpr(f.desc, `__w.__get_${name}_${f.name}(r)`)};`).join("\n")}
+${visible.map((f) => `\to.${jsMemberName(f.name)} = ${outExpr(f.desc, `__w.__get_${name}_${f.name}(r)`)};`).join("\n")}
 }`);
 	}
 
@@ -2651,24 +2762,50 @@ function bindExports(src) {
 	return `${head}${binds}\n${tail}`;
 }
 
+// Positional slots matching the JS backend's struct constructor: `_resolveStructType`
+// stores fields in a Map keyed by name, so repeated `_` fields overwrite the first
+// `_` slot with the last `_` field's entry.
+function jsCtorFields(fields) {
+	const byName = new Map();
+	for (const f of fields) byName.set(f.blank ? "_" : f.name, f);
+	return [...byName.values()];
+}
+
+// WASM-side zero value for a visible struct field shadowed in JS by a later
+// blank `_` field (neither `o._` nor a constructor parameter holds its type).
+function zeroInExpr(desc, m = null) {
+	if (isBothStruct(desc))
+		return `${P}to_${desc.name}(null, ${desc.ptr ? "false" : "true"}${m ? `, ${m}` : ""})`;
+	if (desc.k === "struct" || desc.k === "anon_struct")
+		return inExpr(desc, "null");
+	return inExpr(desc, zeroExpr(desc));
+}
+
 function genBothStruct(out, name, fields) {
+	const visible = fields.filter((f) => f.desc?.k !== "hidden");
+	const ctorFields = jsCtorFields(fields);
+	const ctorSet = new Set(ctorFields);
+	const exposed = visible.filter((f) => ctorSet.has(f));
 	const cls = jsClassName(name);
-	const toArgs = fields.map((f) => {
+	const toArgs = visible.map((f) => {
+		if (!ctorSet.has(f)) return zeroInExpr(f.desc, "m");
 		const v = `o.${jsMemberName(f.name)}`;
 		if (isBothStruct(f.desc))
 			return `${P}to_${f.desc.name}(${v}, ${f.desc.ptr ? "false" : "true"}, m)`;
 		return inExpr(f.desc, v);
 	});
-	const backLines = fields.map((f) => {
+	const backLines = exposed.map((f) => {
 		const got = `__w.__get_${name}_${f.name}(r)`;
 		if (isBothStruct(f.desc))
 			return `\t${P}back_${f.desc.name}(${got}, o.${jsMemberName(f.name)});`;
 		return `\to.${jsMemberName(f.name)} = ${outExpr(f.desc, got)};`;
 	});
-	const fromArgs = fields.map((f) =>
-		outExpr(f.desc, `__w.__get_${name}_${f.name}(r)`),
+	const fromArgs = ctorFields.map((f) =>
+		f.desc?.k === "hidden"
+			? "undefined"
+			: outExpr(f.desc, `__w.__get_${name}_${f.name}(r)`),
 	);
-	const viewProps = fields.map((f) => {
+	const viewProps = exposed.map((f) => {
 		const got = `__w.__get_${name}_${f.name}(this.__ref)`;
 		return `"${jsMemberName(f.name)}": { "enumerable": true, "get"() { return ${viewExpr(f.desc, got)}; }, "set"(v) { __w.__set_${name}_${f.name}(this.__ref, ${inExpr(f.desc, "v")}); } }`;
 	});
@@ -2768,7 +2905,7 @@ function ${P}ifin_${key}(v) {
 function promotedMethods(info, fields, methods, meta) {
 	const taken = new Set([
 		...methods.map((m) => m.name),
-		...fields.map((f) => f.name),
+		...fields.filter((f) => !f.blank).map((f) => f.name),
 	]);
 	const promoted = [];
 	const seen = new Set([info]);
@@ -2854,11 +2991,21 @@ function genGenericClasses(out, needs, meta) {
 }
 
 function genHandleStruct(out, name, fields, methods, promoted = []) {
+	const visible = fields.filter((f) => f.desc?.k !== "hidden");
+	const ctorFields = jsCtorFields(fields);
+	const ctorSet = new Set(ctorFields);
+	const exposed = visible.filter((f) => ctorSet.has(f));
 	const cls = jsClassName(name);
 	// `$`-suffixed params keep the mangler from renaming the matching getters.
-	const ctorParams = fields.map((f) => `${f.name}$ = ${zeroExpr(f.desc)}`);
-	const ctorArgs = fields.map((f) => inExpr(f.desc, `${f.name}$`));
-	const fromArgs = fields.map((f) => `o.${jsMemberName(f.name)}`);
+	const ctorParams = ctorFields.map((f, i) =>
+		f.desc?.k === "hidden" ? `__$h${i}` : `${f.name}$ = ${zeroExpr(f.desc)}`,
+	);
+	const ctorArgs = visible.map((f) =>
+		ctorSet.has(f) ? inExpr(f.desc, `${f.name}$`) : zeroInExpr(f.desc),
+	);
+	const fromArgs = ctorFields.map((f) =>
+		f.desc?.k === "hidden" ? "undefined" : `o.${jsMemberName(f.name)}`,
+	);
 	const ptrMsg = `GoFront: expected a ${cls} handle for a *${cls} parameter (use ${cls}.from(obj) to create one)`;
 	const lines = [
 		`const ${P}h_${name} = new WeakMap();
@@ -2886,7 +3033,7 @@ class ${cls} {
 	}
 	__clone() { return ${cls}.__wrap(__w.__clone_${name}(this.__ref)); }`,
 	];
-	for (const f of fields) {
+	for (const f of exposed) {
 		const got = `__w.__get_${name}_${f.name}(this.__ref)`;
 		lines.push(
 			`\tget ${jsMemberName(f.name)}() { return ${viewExpr(f.desc, got)}; }`,

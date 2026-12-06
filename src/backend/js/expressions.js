@@ -3532,6 +3532,7 @@ export const expressionGenMethods = {
 
 	getTypeName(typeNode) {
 		if (!typeNode) return null;
+		if (typeNode._resolvedName) return typeNode._resolvedName;
 		if (typeNode._stdName) return typeNode._stdName;
 		if (typeNode.kind === "TypeName")
 			return this._aliasTarget(this._dequalify(typeNode.name));
@@ -3544,9 +3545,7 @@ export const expressionGenMethods = {
 			if (this.bundledPackages.has(base)) {
 				// `p.A` for `type A = Base` in p: no class is emitted for A.
 				const t = this.checker?.types.get(`${base}.${typeNode.field}`);
-				return t?.kind === "named" && t.name && !t.name.includes("$$")
-					? t.name
-					: typeNode.field;
+				return t?.kind === "named" && t.name ? t.name : typeNode.field;
 			}
 			return `${base}.${typeNode.field}`;
 		}
@@ -3938,7 +3937,7 @@ export const expressionGenMethods = {
 		if (base?.kind !== "GenericTypeName" || !base._typeArgs) return null;
 		// A generic alias is the type it stands for, not a class of its own.
 		if (this.checker?.types.get(base.name)?._generic?.isAlias) return null;
-		const cls = this._dequalify(base.name);
+		const cls = base._resolvedName ?? this._dequalify(base.name);
 		const isStruct = this.structNames.has(cls);
 		const namedInfo = !isStruct
 			? this._namedBoxInfo(this.checker?.types.get(base.name))

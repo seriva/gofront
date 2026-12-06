@@ -768,20 +768,6 @@ export const expressionCheckMethods = {
 		return this.target === "wasm" || this.target === "both";
 	},
 
-	_isFuncType(t) {
-		const u = this.resolveType(this._deepUnderlying(t)) ?? t;
-		return u?.kind === "func";
-	},
-
-	// The WASM backend represents a func value by its closure reference and has
-	// no box for it, so a pointer to a func variable would lose writes.
-	_errFuncAddress(node, type) {
-		return this.err(
-			`cannot take the address of a variable of func type ${typeStr(type)} in a ${this.target} package; return the new func, or pass a pointer to a struct that holds it`,
-			this._positioned(node),
-		);
-	},
-
 	// `&x` needs an addressable operand, or a composite literal (`&T{}`).
 	_errUnaddressableOperand(expr, ot) {
 		const o = expr.operand;
@@ -812,10 +798,6 @@ export const expressionCheckMethods = {
 		}
 		if (this._isScalarInteriorOperand(expr.operand, ot, scope)) {
 			this._errScalarInteriorAddress(expr, ot);
-			return { kind: "pointer", base: ot };
-		}
-		if (this._isWasmPackage() && this._isFuncType(ot)) {
-			this._errFuncAddress(expr, ot);
 			return { kind: "pointer", base: ot };
 		}
 		const imported = this._markImportedVar(expr.operand, scope);
@@ -999,10 +981,6 @@ export const expressionCheckMethods = {
 		if (k !== "basic" && k !== "slice" && k !== "map" && k !== "func") return;
 		if (this._isScalarInteriorOperand(expr.expr, expr.expr._type, scope)) {
 			this._errScalarInteriorAddress(expr, expr.expr._type);
-			return;
-		}
-		if (k === "func" && this._isWasmPackage()) {
-			this._errFuncAddress(expr, expr.expr._type);
 			return;
 		}
 		if (this._markImportedVar(expr.expr, scope)) return;

@@ -97,3 +97,114 @@ test("assign-order: a single target binds nothing", () => {
 	const b = binds("xs := []int{1, 2}\nxs[xs[0]] = 5", { single: true });
 	assert.deepStrictEqual(b, []);
 });
+
+test("assign-order: descendChains descends through non-mentioned pointer chains", () => {
+	const b = binds(
+		"type S struct{ P *S; X int }\nvar ps *S\nvar x int\nps.P.X, x = f(), 5",
+		{ descendChains: true },
+	);
+	assert.deepStrictEqual(
+		b.map(({ node, key }) => `${node.kind}.${key}:${node[key].name}`),
+		["SelectorExpr.expr:ps"],
+	);
+	const b2 = binds("var pp **int\nvar x int\n**pp, x = f(), 5", {
+		descendChains: true,
+	});
+	assert.deepStrictEqual(
+		b2.map(({ node, key }) => `${node.kind}.${key}:${node[key].name}`),
+		["UnaryExpr.operand:pp"],
+	);
+});
+
+test("assign-order: descendChains still binds an operand that reads an assigned field", () => {
+	const b = binds(
+		"a, c := 1, 2\ntype SP struct{ P *int }\nsp := SP{P: &a}\nsp.P, *sp.P = &c, f()",
+		{ descendChains: true },
+	);
+	assert.deepStrictEqual(slotNames(b), ["UnaryExpr.operand"]);
+});
+
+test("assign-order: parenthesized LHS targets are tracked for aliasing", () => {
+	const b = binds(
+		"a, c := 1, 2\ntype SP struct{ P *int }\nsp := SP{P: &a}\n(sp.P), *(sp.P) = &c, 99",
+		{ descendChains: true },
+	);
+	assert.deepStrictEqual(slotNames(b), ["UnaryExpr.operand"]);
+});
+
+test("assign-order: deref and aggregate writes alias field, index, and promoted operands", () => {
+	const dsa = binds(
+		"type Sub struct{ X int }\ntype SP2 struct{ P *Sub }\nvar p *SP2\nvar nw *Sub\n*p, p.P.X = SP2{P: nw}, f()",
+		{ descendChains: true },
+	);
+	assert.deepStrictEqual(
+		dsa.map(({ node, key }) => `${node.kind}.${key}:${node[key].kind}`),
+		["UnaryExpr.operand:Ident", "SelectorExpr.expr:SelectorExpr"],
+	);
+
+	const dsaNoCall = binds(
+		"type Sub struct{ X int }\ntype SP2 struct{ P *Sub }\nvar p *SP2\nvar nw *Sub\n*p, p.P.X = SP2{P: nw}, 7",
+	);
+	assert.deepStrictEqual(slotNames(dsaNoCall), ["SelectorExpr.expr"]);
+
+	const dsp = binds(
+		"type SP struct{ P *int }\nvar sp *SP\nvar b int\n*sp, *sp.P = SP{P: &b}, 7",
+	);
+	assert.deepStrictEqual(slotNames(dsp), ["UnaryExpr.operand"]);
+
+	const emb = binds(
+		"type Sub struct{ X int }\ntype Inner struct{ PSub *Sub }\ntype Outer struct{ *Inner }\nvar o *Outer\nvar nw *Sub\no.Inner, o.PSub.X = &Inner{PSub: nw}, f()",
+		{ descendChains: true },
+	);
+	assert.deepStrictEqual(
+		emb.map(({ node, key }) => `${node.kind}.${key}:${node[key].kind}`),
+		["SelectorExpr.expr:Ident", "SelectorExpr.expr:SelectorExpr"],
+	);
+
+	const agg = binds(
+		"type Sub struct{ X int }\ntype S struct{ P *Sub }\nvar s S\nvar p *S\nvar nw *Sub\ns, p.P.X = S{P: nw}, 7",
+	);
+	assert.deepStrictEqual(slotNames(agg), ["SelectorExpr.expr"]);
+
+	const parr = binds(
+		"var pArr *[2]int\nvar xs []int\nvar x int\npArr[xs[0]], x = f(), 1",
+	);
+	assert.deepStrictEqual(
+		parr.map(({ node, key }) => `${node.kind}.${key}:${node[key].kind}`),
+		["IndexExpr.expr:UnaryExpr", "IndexExpr.index:IndexExpr"],
+	);
+});
+
+test("assign-order: callOnly binds operands with non-const && or ||", () => {
+	const sc = binds(
+		"m := map[bool]int{}\nvar xs []int\ncond := false\nvar k int\nm[cond && xs[0] > 0], k = f(), 1",
+		{ callOnly: true },
+	);
+	assert.deepStrictEqual(
+		sc.map(({ node, key }) => `${node.kind}.${key}:${node[key].kind}`),
+		["IndexExpr.index:BinaryExpr"],
+	);
+
+	const scOr = binds(
+		"m := map[bool]int{}\nvar xs []int\ncond := true\nvar k int\nm[cond || xs[0] > 0], k = f(), 1",
+		{ callOnly: true },
+	);
+	assert.deepStrictEqual(
+		scOr.map(({ node, key }) => `${node.kind}.${key}:${node[key].kind}`),
+		["IndexExpr.index:BinaryExpr"],
+	);
+
+	const constSc = binds(
+		"m := map[bool]int{}\nvar k int\nm[true && false], k = f(), 1",
+		{ callOnly: true },
+	);
+	assert.deepStrictEqual(constSc, []);
+
+	const bothSc = binds(
+		"m := map[bool]int{}\nvar xs []int\ncond, cond2 := false, false\nvar b bool\nm[cond && xs[0] > 0], b = 1, cond2 && xs[0] > 0",
+	);
+	assert.deepStrictEqual(
+		bothSc.map(({ node, key }) => `${node.kind}.${key}:${node[key].kind}`),
+		["IndexExpr.expr:Ident", "IndexExpr.index:BinaryExpr"],
+	);
+});

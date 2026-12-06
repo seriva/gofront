@@ -3,6 +3,7 @@
 // locals, control stack and shared helpers.  Statement, expression, builtin,
 // map and stdlib emission live in the emit-*.js mixins composed at the bottom.
 
+import { namedReturnSlotName } from "../../lower/captures.js";
 import { hasDefer, hasDirectRecover } from "../../lower/functions.js";
 import { namedBase } from "../shared/named-underlying.js";
 import { BuiltinsEmitter } from "./emit-builtins.js";
@@ -425,9 +426,9 @@ export class FunctionEmitter {
 		for (let i = 0; i < namedReturns.length; i++) {
 			const r = namedReturns[i];
 			const isBlank = !r.name || r.name === "_";
-			const varName = isBlank ? `__ret_blank$${i}` : r.name;
+			const varName = namedReturnSlotName(r, i);
 			const wType = this.toWasmType(r.type);
-			const localIdx = this.allocLocal(varName, wType, r.type, isBlank);
+			const localIdx = this.allocLocal(varName, wType, r.type);
 			this.emitZeroValue(r.type, wType);
 			const localInfo = this.locals.get(varName);
 			if (localInfo?.isBoxed) {
@@ -816,7 +817,8 @@ export class FunctionEmitter {
 		if (node.kind === "FuncLit") return false;
 		if (
 			node.kind === "SelectorExpr" &&
-			this._isCheckerPointer(node.expr?._type)
+			(this._isCheckerPointer(node.expr?._type) ||
+				_embedsPointer(node.expr?._type))
 		)
 			return true;
 		if (this._isNilTrapSite(node)) return true;
@@ -845,7 +847,7 @@ export class FunctionEmitter {
 			node.kind === "SliceExpr" ||
 			node.kind === "RangeExpr"
 		)
-			return node.expr?._type?.kind === "pointer";
+			return this._isPointerGoType(node.expr?._type);
 		const star =
 			(node.kind === "UnaryExpr" && node.op === "*") ||
 			node.kind === "StarExpr";
@@ -897,14 +899,32 @@ export class FunctionEmitter {
 	}
 
 	_findCapturedVarGoType(name) {
+		for (
+			let fn = this.funcDecl._enclosingFuncDecl;
+			fn;
+			fn = fn._enclosingFuncDecl
+		) {
+			for (const p of fn.params ?? []) {
+				if (p.name === name) return p.type;
+			}
+			const enclosingNamed = fn.returnType?._namedReturns ?? [];
+			for (let i = 0; i < enclosingNamed.length; i++) {
+				if (namedReturnSlotName(enclosingNamed[i], i) === name) {
+					return enclosingNamed[i].type;
+				}
+			}
+		}
 		for (const p of this.rootFuncDecl.params ?? []) {
 			if (p.name === name) return p.type;
 		}
 		if (this.rootFuncDecl.recvName === name) {
 			return this.rootFuncDecl.recvType;
 		}
-		for (const r of this.rootFuncDecl.returnType?._namedReturns ?? []) {
-			if (r.name === name) return r.type;
+		const rootNamed = this.rootFuncDecl.returnType?._namedReturns ?? [];
+		for (let i = 0; i < rootNamed.length; i++) {
+			if (namedReturnSlotName(rootNamed[i], i) === name) {
+				return rootNamed[i].type;
+			}
 		}
 		const found = this._findGoTypeInAST(this.rootFuncDecl.body, name);
 		if (found) return found;
@@ -1475,8 +1495,12 @@ export class FunctionEmitter {
 				if (cand.embedPath) this._emitEmbedPath(cand);
 			} else {
 				if (cand.embedPath) this._emitEmbedPath(cand);
-				if (cand.needsValueDeref && cand.structInfo) {
+			}
+			if (cand.needsValueDeref) {
+				if (cand.structInfo) {
 					this.emitCloneStruct(cand.structInfo, cand.targetRecvWType);
+				} else if (cand.arrayGoType) {
+					this.emitCopyArray(cand.arrayGoType);
 				}
 			}
 			if (cand.needsValueDeref && cand.scalarBox) {

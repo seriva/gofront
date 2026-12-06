@@ -10,9 +10,11 @@ import {
 	getFuncSignature,
 	getSliceElemType,
 	goTypeKey,
+	isArrayType,
 	isScalarType,
 	isSliceType,
 	PANIC_NIL_STRUCT,
+	pointerBase,
 	structFieldList,
 	structFieldsKey,
 	toWasmType,
@@ -20,7 +22,15 @@ import {
 
 // Whether the wasm struct `info` has a field (embedded or not) named `name`.
 function hasFieldNamed(info, name) {
-	return info?.fields?.some((f) => f.name === name) ?? false;
+	return info?.fields?.some((f) => !f.blank && f.name === name) ?? false;
+}
+
+// Whether a wasm type (or array of wasm types) still carries an unresolved
+// recursive back-ref placeholder from `toWasmType`.
+function hasBackRef(t) {
+	if (!t || typeof t !== "object") return false;
+	if (Array.isArray(t)) return t.some(hasBackRef);
+	return t._backRef !== undefined;
 }
 
 export class ModuleEmitter {
@@ -37,6 +47,8 @@ export class ModuleEmitter {
 		this.types = []; // type entries
 		this.typeCache = new Map(); // signature string -> index
 		this._openRec = null; // rec group receiving new types while structs are resolved
+		this._pendingRekey = []; // cache key updates deferred until recursive back-refs are patched
+		this.namedTypes = new Map(); // named type key -> resolved wasm type
 
 		this.structTypes = new Map(); // name -> struct info
 		this.complexTypes = new Map(); // key -> complex struct info
@@ -258,13 +270,16 @@ export class ModuleEmitter {
 								: [];
 					for (const n of names) {
 						const wType = toWasmType(f.type, this.checker, this);
+						const blank = !f.embedded && n === "_";
+						const name = blank ? `_${fIdx}` : n;
 						fields.push({
-							name: n,
+							name,
 							goType: f.type,
 							wType,
 							embedded: Boolean(f.embedded),
+							...(blank && { blank: true }),
 						});
-						fieldIndexMap.set(n, fIdx);
+						if (!blank) fieldIndexMap.set(name, fIdx);
 						if (f.embedded) {
 							// The embedded type, when it differs from the field
 							// name (`Mutex$$sync` for the field `Mutex`).
@@ -293,8 +308,9 @@ export class ModuleEmitter {
 						goType: f.goType,
 						wType,
 						embedded: f.embedded,
+						...(f.blank && { blank: true }),
 					});
-					fieldIndexMap.set(f.name, fIdx);
+					if (!f.blank) fieldIndexMap.set(f.name, fIdx);
 					if (f.embedded) {
 						embeds.push({
 							name: f.name,
@@ -324,12 +340,58 @@ export class ModuleEmitter {
 		(this._openRec ?? this.types).push(typeEntry);
 	}
 
+	/** Run `fn` inside a WasmGC `rec` group when not already inside one. */
+	withRecGroup(fn) {
+		if (this._openRec) return fn();
+		const recTypes = [];
+		const idx = this.types.length;
+		this.types.push({ form: "rec", types: recTypes });
+		this._openRec = recTypes;
+		try {
+			return fn();
+		} finally {
+			this._openRec = null;
+			if (recTypes.length === 0) {
+				this.types.splice(idx, 1);
+			} else if (recTypes.length === 1) {
+				this.types[idx] = recTypes[0];
+			}
+		}
+	}
+
+	_flushRekey() {
+		const remaining = [];
+		for (const entry of this._pendingRekey) {
+			const newKey = entry.makeKey();
+			if (newKey !== entry.key) {
+				entry.cache.delete(entry.key);
+				entry.cache.set(newKey, entry.info);
+				entry.key = newKey;
+				entry.onRekey?.(newKey);
+			}
+			if (!entry.isFinal()) remaining.push(entry);
+		}
+		this._pendingRekey = remaining;
+	}
+
+	_rekeyLater(cache, oldKey, info, makeKey, isFinal, onRekey = null) {
+		if (!this._openRec || isFinal()) return;
+		this._pendingRekey.push({
+			cache,
+			key: oldKey,
+			info,
+			makeKey,
+			isFinal,
+			onRekey,
+		});
+	}
+
 	getStructType(name) {
 		return this.structTypes.get(name) ?? null;
 	}
 
 	getAnonStructType(fields) {
-		const name = `__anon_${structFieldsKey(fields)}`;
+		const name = `__anon_${structFieldsKey(fields, this.checker)}`;
 		if (this.structTypes.has(name)) {
 			return this.structTypes.get(name);
 		}
@@ -351,9 +413,12 @@ export class ModuleEmitter {
 				wType: fieldWTypes[i],
 				goType: f.goType,
 				embedded: Boolean(f.embedded),
+				...(f.blank && { blank: true }),
 				fieldIndex: i,
 			})),
-			fieldIndexMap: new Map(fields.map((f, i) => [f.name, i])),
+			fieldIndexMap: new Map(
+				fields.flatMap((f, i) => (f.blank ? [] : [[f.name, i]])),
+			),
 			embeds: fields.flatMap((f, i) =>
 				f.embedded
 					? [
@@ -421,7 +486,7 @@ export class ModuleEmitter {
 	}
 
 	getPtrType(goType) {
-		const key = goTypeKey(goType);
+		const key = goTypeKey(goType, this.checker);
 		if (this.ptrTypes.has(key)) {
 			return this.ptrTypes.get(key);
 		}
@@ -440,7 +505,7 @@ export class ModuleEmitter {
 	}
 
 	getBoxType(goType) {
-		const key = goTypeKey(goType);
+		const key = goTypeKey(goType, this.checker);
 		if (this.boxTypes.has(key)) {
 			return this.boxTypes.get(key);
 		}
@@ -472,7 +537,7 @@ export class ModuleEmitter {
 	}
 
 	getIfaceBoxType(goType) {
-		const key = goTypeKey(goType);
+		const key = goTypeKey(goType, this.checker);
 		if (this.ifaceBoxTypes.has(key)) {
 			return this.ifaceBoxTypes.get(key);
 		}
@@ -513,7 +578,7 @@ export class ModuleEmitter {
 	// the dynamic type.  Struct types are structural, so each marker gets a
 	// distinct field count to keep them apart.
 	getNilBoxType(goType) {
-		const key = goTypeKey(goType);
+		const key = goTypeKey(goType, this.checker);
 		if (this.nilBoxTypes.has(key)) return this.nilBoxTypes.get(key);
 		const n = this.nilBoxTypes.size + 1;
 		const typeIndex = this._getTotalTypeCount();
@@ -554,6 +619,14 @@ export class ModuleEmitter {
 		this._pushType(typeEntry);
 		const arrInfo = { typeIndex, typeEntry, elemWType, elemGoType };
 		this.arrayTypes.set(key, arrInfo);
+		this._rekeyLater(
+			this.arrayTypes,
+			key,
+			arrInfo,
+			() =>
+				typeof elemWType === "string" ? elemWType : JSON.stringify(elemWType),
+			() => !hasBackRef(elemWType),
+		);
 		return arrInfo;
 	}
 
@@ -626,6 +699,14 @@ export class ModuleEmitter {
 		};
 		this.sliceTypes.set(key, sliceInfo);
 		this.sliceTypesByIndex.set(typeIndex, sliceInfo);
+		this._rekeyLater(
+			this.sliceTypes,
+			key,
+			sliceInfo,
+			() =>
+				typeof elemWType === "string" ? elemWType : JSON.stringify(elemWType),
+			() => !hasBackRef(elemWType),
+		);
 		return sliceInfo;
 	}
 
@@ -635,7 +716,7 @@ export class ModuleEmitter {
 	// with one immutable i32 field per tag index) is what tells `[]byte` from
 	// `[]bool` and `json.RawMessage` from `[]byte` in a type test.
 	getTaggedSliceType(sliceGoType, elemGoType) {
-		const key = goTypeKey(sliceGoType);
+		const key = goTypeKey(sliceGoType, this.checker);
 		const known = this.taggedSliceTypes.get(key);
 		if (known) return known;
 		const base = this.getSliceType(elemGoType);
@@ -691,10 +772,15 @@ export class ModuleEmitter {
 	getMapType(keyGoType, valGoType) {
 		const keyWType = toWasmType(keyGoType, this.checker, this);
 		const valWType = toWasmType(valGoType, this.checker, this);
-		// Vector keys share one wasm type but compare differently (floats vs
-		// mask words), so the Go type is part of the key.
+		// Vector, pointer, and array keys can share one wasm type while
+		// hashing/comparing differently (e.g. `*S` vs `S`, `[1]int` vs `[2]int`,
+		// or `v128` floats vs masks), so include the Go type in the key.
 		const keyPart =
-			keyWType === "v128" ? `v128_${goTypeKey(keyGoType)}` : wTypeKey(keyWType);
+			keyWType === "v128" ||
+			pointerBase(keyGoType, this.checker) ||
+			isArrayType(keyGoType, this.checker)
+				? `${wTypeKey(keyWType)}_${goTypeKey(keyGoType, this.checker)}`
+				: wTypeKey(keyWType);
 		const key = `${keyPart}:${wTypeKey(valWType)}`;
 		if (this.mapTypes.has(key)) {
 			return this.mapTypes.get(key);
@@ -760,10 +846,23 @@ export class ModuleEmitter {
 			],
 		});
 
-		const suffix = key.replace(/[^a-zA-Z0-9_]/g, "_");
+		const setMapKey = (k) => {
+			const s = k.replace(/[^a-zA-Z0-9_]/g, "_");
+			mapInfo.key = k;
+			mapInfo.suffix = s;
+			mapInfo.makeFuncName = `__map_make_${s}`;
+			mapInfo.getFuncName = `__map_get_${s}`;
+			mapInfo.getOkFuncName = `__map_get_ok_${s}`;
+			mapInfo.setFuncName = `__map_set_${s}`;
+			mapInfo.deleteFuncName = `__map_delete_${s}`;
+			mapInfo.lenFuncName = `__map_len_${s}`;
+			mapInfo.clearFuncName = `__map_clear_${s}`;
+			mapInfo.keysFuncName = `__map_keys_${s}`;
+			mapInfo.valuesFuncName = `__map_values_${s}`;
+		};
 		const mapInfo = {
 			key,
-			suffix,
+			suffix: "",
 			typeIndex: mapTypeIndex,
 			entryTypeIndex,
 			entriesTypeIndex,
@@ -773,18 +872,26 @@ export class ModuleEmitter {
 			keyGoType,
 			valGoType,
 			wType: { kind: "ref", nullable: true, typeIndex: mapTypeIndex },
-			makeFuncName: `__map_make_${suffix}`,
-			getFuncName: `__map_get_${suffix}`,
-			getOkFuncName: `__map_get_ok_${suffix}`,
-			setFuncName: `__map_set_${suffix}`,
-			deleteFuncName: `__map_delete_${suffix}`,
-			lenFuncName: `__map_len_${suffix}`,
-			clearFuncName: `__map_clear_${suffix}`,
-			keysFuncName: `__map_keys_${suffix}`,
-			valuesFuncName: `__map_values_${suffix}`,
 		};
+		setMapKey(key);
 		this.mapTypes.set(key, mapInfo);
 		this.mapTypesByIndex.set(mapTypeIndex, mapInfo);
+		this._rekeyLater(
+			this.mapTypes,
+			key,
+			mapInfo,
+			() => {
+				const kp =
+					keyWType === "v128" ||
+					pointerBase(keyGoType, this.checker) ||
+					isArrayType(keyGoType, this.checker)
+						? `${wTypeKey(keyWType)}_${goTypeKey(keyGoType, this.checker)}`
+						: wTypeKey(keyWType);
+				return `${kp}:${wTypeKey(valWType)}`;
+			},
+			() => !hasBackRef(keyWType) && !hasBackRef(valWType),
+			setMapKey,
+		);
 		return mapInfo;
 	}
 
@@ -797,7 +904,7 @@ export class ModuleEmitter {
 			.map((r) => toWasmType(r, this.checker, this))
 			.filter(Boolean);
 
-		const key = `${paramWTypes.map((p) => (typeof p === "object" ? JSON.stringify(p) : p)).join(",")}=>${returnWTypes.map((r) => (typeof r === "object" ? JSON.stringify(r) : r)).join(",")}`;
+		const key = this._sigKey(paramWTypes, returnWTypes);
 		if (this.closureTypes.has(key)) {
 			return this.closureTypes.get(key);
 		}
@@ -838,6 +945,13 @@ export class ModuleEmitter {
 			sig,
 		};
 		this.closureTypes.set(key, closureInfo);
+		this._rekeyLater(
+			this.closureTypes,
+			key,
+			closureInfo,
+			() => this._sigKey(paramWTypes, returnWTypes),
+			() => !hasBackRef(paramWTypes) && !hasBackRef(returnWTypes),
+		);
 		return closureInfo;
 	}
 
@@ -1039,14 +1153,25 @@ export class ModuleEmitter {
 		return typeIndex;
 	}
 
+	_sigKey(params, results) {
+		return `${params.map((p) => (typeof p === "object" ? JSON.stringify(p) : p)).join(",")}=>${results.map((r) => (typeof r === "object" ? JSON.stringify(r) : r)).join(",")}`;
+	}
+
 	getTypeIndex(params, results) {
-		const key = `${params.map((p) => (typeof p === "object" ? JSON.stringify(p) : p)).join(",")}=>${results.map((r) => (typeof r === "object" ? JSON.stringify(r) : r)).join(",")}`;
+		const key = this._sigKey(params, results);
 		if (this.typeCache.has(key)) {
 			return this.typeCache.get(key);
 		}
 		const idx = this._getTotalTypeCount();
 		this._pushType({ form: "func", params, results });
 		this.typeCache.set(key, idx);
+		this._rekeyLater(
+			this.typeCache,
+			key,
+			idx,
+			() => this._sigKey(params, results),
+			() => !hasBackRef(params) && !hasBackRef(results),
+		);
 		return idx;
 	}
 
@@ -1469,6 +1594,10 @@ export class ModuleEmitter {
 						? this.getBoxType(recvValGoType)
 						: null;
 
+				const arrayGoType = isArrayType(recvValGoType, this.checker)
+					? recvValGoType
+					: null;
+
 				const canDispatchPtr =
 					!isScalarEmbed || !isPtrRecv || Boolean(lastStep?.ptrWType);
 				if (!canDispatchPtr) continue;
@@ -1487,6 +1616,7 @@ export class ModuleEmitter {
 						targetParamTypes: paramWTypes,
 						targetRecvWType: paramWTypes[0],
 						structInfo: embedSInfo,
+						arrayGoType,
 						scalarBox,
 					});
 				}
@@ -1502,13 +1632,14 @@ export class ModuleEmitter {
 							recvTypeName: sName,
 							testTypeIndex: box.typeIndex,
 							isBoxedValue: true,
-							needsValueDeref: Boolean(scalarBox),
+							needsValueDeref: !isPtrRecv,
 							embedPath,
 							nilCheckLast: !isPtrRecv,
 							funcIndex: fIdx,
 							targetParamTypes: paramWTypes,
 							targetRecvWType: paramWTypes[0],
 							structInfo: embedSInfo,
+							arrayGoType,
 							scalarBox,
 						});
 					}
@@ -1588,6 +1719,7 @@ export class ModuleEmitter {
 							}
 						}
 					} else {
+						const isArr = isArrayType(rType, this.checker);
 						const box = isPtrRecv
 							? this.getIfaceBoxType({ kind: "pointer", base: rType })
 							: this.getIfaceBoxType(rType);
@@ -1598,13 +1730,14 @@ export class ModuleEmitter {
 								recvTypeName: rName,
 								testTypeIndex: box.typeIndex,
 								isBoxedValue: true,
-								needsValueDeref: false,
+								needsValueDeref: isArr && !isPtrRecv,
+								arrayGoType: isArr && !isPtrRecv ? rType : null,
 								embedPath: null,
 								funcIndex: fIdx,
 								targetParamTypes: paramWTypes,
 							});
 						}
-						if (!isPtrRecv)
+						if (!isPtrRecv) {
 							this._addPtrScalarCandidate(
 								candidates,
 								seenKeys,
@@ -1613,6 +1746,17 @@ export class ModuleEmitter {
 								fIdx,
 								paramWTypes,
 							);
+							if (isArr) {
+								this._addPtrArrayCandidate(
+									candidates,
+									seenKeys,
+									rName,
+									rType,
+									fIdx,
+									paramWTypes,
+								);
+							}
+						}
 					}
 				}
 			}
@@ -1785,6 +1929,26 @@ export class ModuleEmitter {
 					fieldIndex: 0,
 				},
 			],
+			funcIndex: fIdx,
+			targetParamTypes: paramWTypes,
+		});
+	}
+
+	// `*Arr` boxed in an interface dispatches value-receiver methods on `Arr`
+	// with a nil check and an array copy.
+	_addPtrArrayCandidate(candidates, seenKeys, rName, rType, fIdx, paramWTypes) {
+		const ptrBox = this.getIfaceBoxType({ kind: "pointer", base: rType });
+		const ptrKey = `ptr:${rName}`;
+		if (!ptrBox || seenKeys.has(ptrKey)) return;
+		seenKeys.add(ptrKey);
+		candidates.push({
+			recvTypeName: rName,
+			testTypeIndex: ptrBox.typeIndex,
+			isBoxedValue: true,
+			nilPtrPanic: true,
+			needsValueDeref: true,
+			arrayGoType: rType,
+			embedPath: null,
 			funcIndex: fIdx,
 			targetParamTypes: paramWTypes,
 		});

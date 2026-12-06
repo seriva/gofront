@@ -1145,3 +1145,140 @@ func main() {
 		"6\n5\n",
 	);
 });
+
+section("WASM Closures — Type Names and Scope Chain (F80)");
+
+test("type name in composite literal inside closure not captured when shadowed by local Q (F80)", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type Q struct{ X int }
+
+func main() {
+	Q := func() int { return Q{2}.X }()
+	fmt.Println(Q)
+}
+`,
+		"2\n",
+	);
+});
+
+test("type name in closure controls: var Q, later local Q, and local type", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type Q struct{ X int }
+
+var pkgQ = func() int { return Q{5}.X }()
+
+func main() {
+	f := func() int {
+		var v Q
+		s := []Q{{1}}
+		return v.X + s[0].X
+	}
+	Q := 5
+	g := func() int {
+		type L struct{ Y int }
+		return L{3}.Y
+	}
+	fmt.Println(pkgQ, f(), Q, g())
+}
+`,
+		"5 1 5 3\n",
+	);
+});
+
+test("shadowed make and new locals in outer scope captured by closure", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	x := 10
+	make := func(v int) int { return v + 1 }
+	new := func(v int) int { return v + 2 }
+	f := func() int { return make(x) + new(x) }
+	fmt.Println(f())
+}
+`,
+		"23\n",
+	);
+});
+
+test("package-level func make and new called from closure with captured arg", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+func make(v int) int { return v + 1 }
+func new(v int) int { return v + 2 }
+
+func main() {
+	x := 10
+	f := func() int { return make(x) + new(x) }
+	fmt.Println(f())
+}
+`,
+		"23\n",
+	);
+});
+
+test("shadowed make in outer param, nested closure, mutated local, and pkg var", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+var pkgMake = func(v int) int { return v + 5 }
+
+func applyMake(make func(int) int, x int) int {
+	return func() int { return make(x) }()
+}
+
+func main() {
+	x := 10
+	make := func(v int) int { return v + 1 }
+	nested := func() func() int {
+		return func() int { return make(x) }
+	}
+	make = func(v int) int { return v + 100 }
+	p := applyMake(pkgMake, x)
+	fmt.Println(nested()(), p)
+}
+`,
+		"110 15\n",
+	);
+});
+
+test("builtin make and new inside closure with local type shadowing outer var", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	T := 99
+	S := 77
+	n := 3
+	f := func() int {
+		type T struct{ X int }
+		type S []int
+		p := new(T)
+		p.X = 40
+		s := make(S, n)
+		s[0] = 2
+		return p.X + s[0] + len(s)
+	}
+	fmt.Println(T, S, f())
+}
+`,
+		"99 77 45\n",
+	);
+});
