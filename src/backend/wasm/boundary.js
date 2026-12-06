@@ -261,6 +261,10 @@ function classifyAnonStruct(t, mod) {
 	const info = mod.getAnonStructType(structFieldList(t, mod.checker));
 	const fields = [];
 	for (const f of info.fields) {
+		if (f.blank || f.name === "_") {
+			fields.push({ name: f.name, desc: { k: "hidden", wType: f.wType } });
+			continue;
+		}
 		const fd = classifyType(f.goType, mod);
 		if (fd.k === "unsupported") return fd;
 		fields.push({ name: f.name, desc: fd });
@@ -757,6 +761,13 @@ function visitStructNeed(desc, needs, errors, mod) {
 	const entry = { info: desc.info, fields: [] };
 	needs.structs.set(desc.name, entry);
 	for (const f of desc.info.fields) {
+		if (f.blank || f.name === "_") {
+			entry.fields.push({
+				name: f.name,
+				desc: { k: "hidden", wType: f.wType },
+			});
+			continue;
+		}
 		const fd = classifyType(f.goType, mod);
 		if (fd.k === "unsupported") {
 			if (!isExported(f.name)) {
@@ -1395,12 +1406,21 @@ export function addBoundaryHelpers(mod, meta) {
 		const ref = desc.wType;
 		const ti = info.typeIndex;
 		const fieldWTypes = info.fields.map((f) => f.wType);
+		let newArgIdx = 0;
 		addFunc(
 			`__new_${name}`,
-			fieldWTypes.map((w, i) => extType(w, fields[i]?.desc?.is64)),
+			fieldWTypes.flatMap((w, i) =>
+				fields[i]?.desc?.k === "hidden"
+					? []
+					: [extType(w, fields[i]?.desc?.is64)],
+			),
 			[EXT],
 			[
-				...fieldWTypes.flatMap((w, i) => getIn(i, w, fields[i]?.desc?.is64)),
+				...fieldWTypes.flatMap((w, i) =>
+					fields[i]?.desc?.k === "hidden"
+						? [zeroInstr(w)]
+						: getIn(newArgIdx++, w, fields[i]?.desc?.is64),
+				),
 				{ op: "struct.new", typeIndex: ti },
 				...toExt(ref),
 			],
@@ -2356,19 +2376,20 @@ export function generateFacade(
 	genGenericClasses(out, needs, meta);
 
 	for (const [name, desc] of needs.anonStructs) {
+		const visible = desc.fields.filter((f) => f.desc?.k !== "hidden");
 		out.push(`function ${P}to_${name}(o) {
 	if (o == null) return __w.__zero_${name}();
-	return __w.__new_${name}(${desc.fields.map((f) => inExpr(f.desc, `(o.${jsMemberName(f.name)} ?? ${zeroExpr(f.desc)})`)).join(", ")});
+	return __w.__new_${name}(${visible.map((f) => inExpr(f.desc, `(o.${jsMemberName(f.name)} ?? ${zeroExpr(f.desc)})`)).join(", ")});
 }
 function ${P}from_${name}(r) {
 	if (r == null) return null;
 	return {
-${desc.fields.map((f) => `\t\t"${jsMemberName(f.name)}": ${outExpr(f.desc, `__w.__get_${name}_${f.name}(r)`)}`).join(",\n")}
+${visible.map((f) => `\t\t"${jsMemberName(f.name)}": ${outExpr(f.desc, `__w.__get_${name}_${f.name}(r)`)}`).join(",\n")}
 	};
 }
 function ${P}back_${name}(r, o) {
 	if (r == null || o == null) return;
-${desc.fields.map((f) => `\to.${jsMemberName(f.name)} = ${outExpr(f.desc, `__w.__get_${name}_${f.name}(r)`)};`).join("\n")}
+${visible.map((f) => `\to.${jsMemberName(f.name)} = ${outExpr(f.desc, `__w.__get_${name}_${f.name}(r)`)};`).join("\n")}
 }`);
 	}
 

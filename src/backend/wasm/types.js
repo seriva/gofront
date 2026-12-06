@@ -469,7 +469,17 @@ function appendRawStructFields(out, fields, checker, isAst) {
 			: (f.names ?? (f.name ? [f.name] : []));
 		const goType = isAst ? f.type : (f.type ?? f.goType);
 		for (const n of names) {
-			out.push({ name: n, goType, embedded: false, tag });
+			if (n === "_") {
+				out.push({
+					name: `_${out.length}`,
+					goType,
+					embedded: false,
+					blank: true,
+					tag,
+				});
+			} else {
+				out.push({ name: n, goType, embedded: false, tag });
+			}
 		}
 	}
 }
@@ -525,7 +535,7 @@ export function structFieldsKey(fields, checker = null, seen = null) {
 	return `struct${keyList(
 		fields.map(
 			(f) =>
-				`${f.embedded ? "E" : "F"}${keyName(f.name)}_c${goTypeKey(f.goType, checker, seen)}${f.tag ? `_t${keyName(f.tag)}` : ""}`,
+				`${f.embedded ? "E" : f.blank ? "B" : "F"}${keyName(f.name)}_c${goTypeKey(f.goType, checker, seen)}${f.tag ? `_t${keyName(f.tag)}` : ""}`,
 		),
 	)}`;
 }

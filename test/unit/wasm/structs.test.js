@@ -1052,3 +1052,86 @@ func main() {
 		].join("\n")}\n`,
 	);
 });
+
+section("WASM Structs — Blank Fields");
+
+test("multiple blank struct fields do not collide in boundary exports (F102, S-wb20)", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type T struct {
+	_ [2]int
+	_ [2]int
+	M map[int]int
+}
+
+type U struct {
+	_ int
+	_ string
+	N int
+}
+
+type OneBlank struct {
+	_ int
+	X int
+}
+
+func main() {
+	t1 := T{M: map[int]int{}}
+	p := &t1
+	*p = T{M: map[int]int{0: 7, 1: 8}}
+	fmt.Println(p.M[0], p.M[1])
+
+	var t2 T
+	t2.M = map[int]int{}
+	t2.M[0] = 7
+	fmt.Println(t2.M[0], t2.M[1])
+
+	u := U{N: 3}
+	fmt.Println(u.N)
+
+	ob := OneBlank{X: 3}
+	fmt.Println(ob.X)
+}
+`,
+		"7 8\n7 0\n3\n3\n",
+	);
+});
+
+test("exported structs and anonymous structs omit blank fields from boundary exports", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type Exp struct {
+	_ int
+	_ string
+	A int
+}
+
+func MakeExp(a int) Exp {
+	return Exp{A: a}
+}
+
+func MakeAnon(a int) struct {
+	_ int
+	_ string
+	A int
+} {
+	return struct {
+		_ int
+		_ string
+		A int
+	}{A: a}
+}
+
+func main() {
+	fmt.Println(MakeExp(11).A, MakeAnon(22).A)
+}
+`,
+		"11 22\n",
+	);
+});

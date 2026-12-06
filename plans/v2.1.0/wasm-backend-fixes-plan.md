@@ -215,7 +215,7 @@ Fix the `wasm`-only internal compiler errors, invalid modules and wrong results 
   - Files: `src/backend/wasm/types.js`
   - Test: `test/unit/wasm/pointers.test.js` — F14, S-wb18 (package-level `*P`, `**Q`, `*[]Q`), S-wb19 (`[]L`, `[]*R`, `map[string]M`, `func() Fn`), struct control
   - Done when: Go's output on `both` and `wasm`, valid module
-- [ ] Task 5.2: Blank struct fields get internal names and no exported getters/setters (F102, S-wb20)
+- [x] Task 5.2: Blank struct fields get internal names and no exported getters/setters (F102, S-wb20)
   - Files: `src/backend/wasm/boundary.js`, `src/backend/wasm/types.js`
   - Test: `test/unit/wasm/structs.test.js` — F102, S-wb20 (no pointer; scalar blanks); one-blank control
   - Done when: `[7 8]` / `[7 0]` / `3`, valid module

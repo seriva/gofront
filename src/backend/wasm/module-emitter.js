@@ -296,6 +296,7 @@ export class ModuleEmitter {
 						goType: f.goType,
 						wType,
 						embedded: f.embedded,
+						...(f.blank && { blank: true }),
 					});
 					fieldIndexMap.set(f.name, fIdx);
 					if (f.embedded) {
