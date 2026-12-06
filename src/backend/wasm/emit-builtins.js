@@ -1192,7 +1192,8 @@ export class BuiltinsEmitter {
 			t?.kind === "pointer" &&
 			recvGoType?.kind !== "pointer" &&
 			(isScalarType(t.base, this.mod.checker, this.mod) ||
-				isSliceType(t.base, this.mod.checker))
+				isSliceType(t.base, this.mod.checker) ||
+				isFuncType(t.base, this.mod.checker))
 		)
 			return { kind: "UnaryExpr", op: "*", operand: func.expr, _type: t.base };
 		return this._ptrRecvOperand(func);
@@ -1205,7 +1206,8 @@ export class BuiltinsEmitter {
 		if (!func._type?._ptrRecv || t?.kind !== "named") return func.expr;
 		if (
 			!isScalarType(t, this.mod.checker, this.mod) &&
-			!isSliceType(t, this.mod.checker)
+			!isSliceType(t, this.mod.checker) &&
+			!isFuncType(t, this.mod.checker)
 		)
 			return func.expr;
 		return {

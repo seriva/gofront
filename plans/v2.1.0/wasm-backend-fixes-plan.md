@@ -229,7 +229,7 @@ Fix the `wasm`-only internal compiler errors, invalid modules and wrong results 
   - Files: `src/backend/wasm/emit-stmts.js` (`_emitDerefAssign`, `_emitArrayStoreInto`, index/field-through-pointer stores)
   - Test: `test/unit/wasm/traps.test.js` — F103 and S-wb21–S-wb24 with `assertWasmProgramOutput` (JS half is a ledger entry), compound `op=` controls
   - Done when: each prints the callee's line, then the recovered panic
-- [ ] Task 6.2: Box address-taken func locals; drop `_errFuncAddress` (F72, S-wb25–S-wb28)
+- [x] Task 6.2: Box address-taken func locals; drop `_errFuncAddress` (F72, S-wb25–S-wb28)
   - Files: `src/typechecker/expressions.js` (`_errFuncAddress` and its callers), `src/backend/wasm/emit-builtins.js` (only if the pointer-receiver call on a boxed func local still fails once the rule is gone), `docs/hybrid-wasm.md` (Pointers: func locals may be address-taken; fields, elements, package variables may not)
   - Test: `test/unit/wasm/pointers.test.js` — F72 (`3`), S-wb25 (`5`), S-wb26 (`7`), S-wb27 (`6`), S-wb28 (`11`) on `both` and `wasm`; `&s.f`, `&fs[0]` and `&pkgF` keep the scalar-interior error (`assertErrorContains`)
   - Done when: all hold and the docs sentence matches the new rule

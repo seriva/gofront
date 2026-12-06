@@ -1346,21 +1346,99 @@ func main() {
 	);
 });
 
-test("a pointer to a func-typed variable is still rejected in a wasm package", () => {
-	const { errors } = compileWasm(`package main
+test("pointers to func-typed locals work on both and wasm (F72, S-wb25-S-wb28)", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
 
 type F func() int
 
-func main() {
-	var f F
-	p := &f
-	_ = p
+func (f *F) Set(v int) {
+	*f = func() int { return v }
 }
-`);
-	assertErrorContains(
-		errors,
-		"cannot take the address of a variable of func type F in a wasm package",
+
+func (f F) Val() int {
+	if f == nil {
+		return -1
+	}
+	return f()
+}
+
+func param(f F) int {
+	p := &f
+	*p = func() int { return 5 }
+	return f()
+}
+
+func main() {
+	var f F = func() int { return 1 }
+	p := &f
+	*p = func() int { return 3 }
+	fmt.Println(f())
+
+	fmt.Println(param(nil))
+
+	var h F = func() int { return 1 }
+	c := func() {
+		ph := &h
+		*ph = func() int { return 7 }
+	}
+	c()
+	fmt.Println(h())
+
+	var g func() int = func() int { return 1 }
+	q := &g
+	*q = func() int { return 6 }
+	fmt.Println(g())
+
+	var m F
+	m.Set(11)
+	fmt.Println(m())
+
+	pm := &m
+	fmt.Println(pm.Val())
+	mv := m.Set
+	mv(22)
+	pv := pm.Val
+	fmt.Println(pv())
+}
+`,
+		"3\n5\n7\n6\n11\n11\n22\n",
 	);
+});
+
+test("func-typed fields, elements and package variables keep the scalar-interior error", () => {
+	const interiorMsg =
+		"cannot take the address of a field, element or package-level variable of type";
+	const cases = [
+		`package main
+type F func() int
+type S struct{ f F }
+func main() {
+	var s S
+	_ = &s.f
+}
+`,
+		`package main
+type F func() int
+func main() {
+	fs := make([]F, 1)
+	_ = &fs[0]
+}
+`,
+		`package main
+type F func() int
+var pkgF F
+func main() {
+	_ = &pkgF
+}
+`,
+	];
+	for (const src of cases) {
+		const { errors } = compileWasm(src);
+		assertErrorContains(errors, interiorMsg);
+	}
 });
 
 test("pointers to reference-like types keep working", async () => {
