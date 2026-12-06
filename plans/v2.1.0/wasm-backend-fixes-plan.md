@@ -200,7 +200,7 @@ Fix the `wasm`-only internal compiler errors, invalid modules and wrong results 
 ### Phase 4: Runtime conversions and generic maps (root `wasm-runtime-text`)
 - ~~Task 4.1~~ *(Dropped 2026-12-02: cosmetic `makeslice` len-vs-cap panic wording)*
 - ~~Task 4.2~~ *(Dropped 2026-12-02: cosmetic float/complex `'g'` panic wording)*
-- [ ] Task 4.3: `string(i64)` maps out-of-range values to U+FFFD before narrowing (F128, S-wb17)
+- [x] Task 4.3: `string(i64)` maps out-of-range values to U+FFFD before narrowing (F128, S-wb17)
   - Files: `src/backend/wasm/emit-exprs.js` (`:3289`)
   - Test: `test/unit/wasm/scalars.test.js` — F128 (`int64`), S-wb17 (`int`, `uint64`) and the controls, `assertProgramOutput`
   - Done when: `"�"` for every 64-bit source, controls unchanged
