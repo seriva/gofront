@@ -25,6 +25,7 @@ import {
 	isComplex,
 	isComplex64,
 	isEmptyInterface,
+	isFloat,
 	isFuncType,
 	isInterfaceType,
 	isMapType,
@@ -39,6 +40,24 @@ import {
 	pointerBase,
 	resolvedType,
 } from "./types.js";
+
+const ALWAYS_PANIC_EXPR_KINDS = new Set([
+	"IndexExpr",
+	"SliceExpr",
+	"TypeAssertExpr",
+	"StarExpr",
+]);
+
+const ORDERED_CHILD_KEYS = {
+	UnaryExpr: ["operand"],
+	StarExpr: ["expr"],
+	ParenExpr: ["expr"],
+	TypeAssertExpr: ["expr"],
+	TypeConversion: ["expr"],
+	BinaryExpr: ["left", "right"],
+	IndexExpr: ["expr", "index"],
+	SliceExpr: ["expr", "low", "high", "max"],
+};
 
 function hasReturnInBlock(n) {
 	let found = false;
@@ -376,11 +395,8 @@ export class StmtsEmitter {
 	// side; only operands with a call or receive are bound first.
 	_emitHoistCheckIfDescendedBase(node, copyKey, deferred) {
 		if (!copyKey || node.kind !== "IndexExpr" || node.expr._parTmp) return;
-		const exprDecomp = this._decomposeLhsBase(node.expr);
-		if (exprDecomp.steps.length === 0) return;
-		const exprBase = this._prepareLhsBaseFrom(exprDecomp);
-		exprBase.emitPreRhs();
-		deferred.push({ base: exprBase, checkOnly: true });
+		if (this._decomposeLhsBase(node.expr).steps.length === 0) return;
+		deferred.push({ checkExpr: node.expr });
 	}
 
 	_hoistLhsOperands(lhsNodes, rhsNodes, single = false, callOnly = false) {
@@ -410,11 +426,16 @@ export class StmtsEmitter {
 			const idx = this.allocLocal(name, wType, goType, true);
 			const copyKey = key === "index";
 			const decomp = this._decomposeLhsBase(operand);
-			if (decomp.steps.length > 0) {
+			const deferredBase =
+				decomp.steps.length > 0
+					? this._prepareLhsBaseFrom(decomp, wType)
+					: this._exprMayPanic(operand)
+						? this._prepareDeferredExpr(operand, wType)
+						: null;
+			if (deferredBase) {
 				this._emitHoistCheckIfDescendedBase(node, copyKey, deferred);
-				const base = this._prepareLhsBaseFrom(decomp, wType);
-				base.emitPreRhs();
-				deferred.push({ base, idx, goType, wType, copyKey });
+				deferredBase.emitPreRhs();
+				deferred.push({ base: deferredBase, idx, goType, wType, copyKey });
 			} else {
 				this.emitExpr(operand, wType);
 				if (copyKey) this._emitCopyIfValue(operand, goType, wType);
@@ -428,11 +449,12 @@ export class StmtsEmitter {
 			hasDeferred: deferred.length > 0,
 			materialize: () => {
 				for (const entry of deferred) {
-					entry.base.emitAddr();
-					if (entry.checkOnly) {
+					if (entry.checkExpr) {
+						this.emitExpr(entry.checkExpr);
 						this.pushInstruction("drop");
 						continue;
 					}
+					entry.base.emitAddr();
 					if (entry.copyKey)
 						this._emitCopyIfValue(
 							{ _type: entry.goType },
@@ -447,7 +469,7 @@ export class StmtsEmitter {
 				restorePromoted();
 				for (const n of names) this.locals.delete(n);
 				for (let i = deferred.length - 1; i >= 0; i--) {
-					deferred[i].base.release();
+					deferred[i].base?.release();
 				}
 			},
 		};
@@ -783,7 +805,11 @@ export class StmtsEmitter {
 				);
 				const mapInfo = this.mod.getMapType(keyType, valType);
 				const decomp = this._decomposeLhsBase(baseNode);
-				if (decomp.steps.length > 0) {
+				if (
+					decomp.steps.length > 0 ||
+					this._exprMayPanic(baseNode) ||
+					this._exprMayPanic(l.index)
+				) {
 					this._emitDeferredMapIndexAssign(l, r, mapInfo, valType, decomp);
 					return;
 				}
@@ -816,7 +842,12 @@ export class StmtsEmitter {
 			const sliceInfo = isSlice ? this.mod.getSliceType(elemGoType) : null;
 
 			const decomp = this._decomposeLhsBase(baseNode);
-			if (isPtrToArr || decomp.steps.length > 0) {
+			if (
+				isPtrToArr ||
+				decomp.steps.length > 0 ||
+				this._exprMayPanic(baseNode) ||
+				this._exprMayPanic(l.index)
+			) {
 				this._emitDeferredIndexAssign(
 					l,
 					r,
@@ -1519,6 +1550,158 @@ export class StmtsEmitter {
 		return step.arrInfo.elemWType;
 	}
 
+	_isOrderedExprBoundary(node) {
+		if (!node) return false;
+		if (node.kind === "CallExpr" && !node._isTypeConversion) return true;
+		if (node.kind === "UnaryExpr" && node.op === "<-") return true;
+		return node.kind === "BinaryExpr" && (node.op === "&&" || node.op === "||");
+	}
+
+	_isSliceToArrayConversion(fromType, targetType) {
+		if (!isSliceType(fromType, this.mod.checker)) return false;
+		const ptrBase = this._ptrBaseType(targetType);
+		return isArrayType(ptrBase ?? targetType, this.mod.checker);
+	}
+
+	_selectorMayPanic(node) {
+		if (node.expr?._isNamespace || node.expr?._type?.kind === "namespace")
+			return false;
+		if (this._isPointerGoType(this._exprGoType(node.expr))) return true;
+		const structInfo = this._resolveStructInfo(node.expr);
+		const path = structInfo
+			? this._resolveFieldPath(structInfo, node.field)
+			: null;
+		if (path?.slice(0, -1).some((s) => this._isPointerGoType(s.field.goType)))
+			return true;
+		return this._exprMayPanic(node.expr);
+	}
+
+	_conversionMayPanic(node) {
+		const isCall = node.kind === "CallExpr";
+		const arg = isCall ? node.args?.[0] : node.expr;
+		const target = isCall
+			? (node._conversionTargetType ?? node._type)
+			: node.targetType;
+		return (
+			this._isSliceToArrayConversion(this._exprGoType(arg), target) ||
+			this._exprMayPanic(arg)
+		);
+	}
+
+	_binaryMayPanic(node) {
+		if (
+			(node.op === "/" || node.op === "%") &&
+			!isFloat(this._exprGoType(node))
+		)
+			return true;
+		return this._exprMayPanic(node.left) || this._exprMayPanic(node.right);
+	}
+
+	_compositeLitMayPanic(node) {
+		return (node.elems ?? []).some((e) =>
+			e?.kind === "KeyValueExpr"
+				? this._exprMayPanic(e.key) || this._exprMayPanic(e.value)
+				: this._exprMayPanic(e),
+		);
+	}
+
+	_exprMayPanic(node) {
+		if (!node || node._const || this._isOrderedExprBoundary(node)) return false;
+		if (ALWAYS_PANIC_EXPR_KINDS.has(node.kind)) return true;
+		if (node.kind === "UnaryExpr")
+			return node.op === "*" || this._exprMayPanic(node.operand);
+		if (node.kind === "SelectorExpr") return this._selectorMayPanic(node);
+		if (node.kind === "BinaryExpr") return this._binaryMayPanic(node);
+		if (node.kind === "ParenExpr") return this._exprMayPanic(node.expr);
+		if (node.kind === "TypeConversion" || node.kind === "CallExpr")
+			return this._conversionMayPanic(node);
+		if (node.kind === "CompositeLit") return this._compositeLitMayPanic(node);
+		return false;
+	}
+
+	_hoistOrderedSlot(parent, key, undo, names) {
+		const sub = parent[key];
+		if (!sub || sub._const) return;
+		if (this._isOrderedExprBoundary(sub)) {
+			const rawGoType = this._exprGoType(sub);
+			const goType =
+				rawGoType?.kind === "untyped"
+					? { kind: "basic", name: rawGoType.base }
+					: rawGoType;
+			const wType = this.toWasmType(goType);
+			const name = `__lhs_call_${this.tempCounter++}`;
+			const idx = this.allocLocal(name, wType, goType, true);
+			this.emitExpr(sub, wType);
+			this.pushInstruction({ op: "local.set", index: idx });
+			undo.push([parent, key, sub]);
+			names.push(name);
+			parent[key] = { kind: "Ident", name, _type: goType, _parTmp: true };
+			return;
+		}
+		this._hoistOrderedChildren(sub, undo, names);
+	}
+
+	_hoistOrderedChildren(node, undo, names) {
+		const keys = ORDERED_CHILD_KEYS[node.kind];
+		if (keys) {
+			for (const k of keys) {
+				if (node[k]) this._hoistOrderedSlot(node, k, undo, names);
+			}
+			return;
+		}
+		if (
+			node.kind === "SelectorExpr" &&
+			!node.expr?._isNamespace &&
+			node.expr?._type?.kind !== "namespace"
+		) {
+			this._hoistOrderedSlot(node, "expr", undo, names);
+		} else if (
+			node.kind === "CallExpr" &&
+			node._isTypeConversion &&
+			node.args?.length === 1
+		) {
+			this._hoistOrderedSlot(node.args, 0, undo, names);
+		} else if (node.kind === "CompositeLit") {
+			this._hoistOrderedCompositeElems(node.elems, undo, names);
+		}
+	}
+
+	_hoistOrderedCompositeElems(elems, undo, names) {
+		for (let i = 0; i < (elems?.length ?? 0); i++) {
+			const e = elems[i];
+			if (e?.kind === "KeyValueExpr") {
+				this._hoistOrderedSlot(e, "key", undo, names);
+				this._hoistOrderedSlot(e, "value", undo, names);
+			} else {
+				this._hoistOrderedSlot(elems, i, undo, names);
+			}
+		}
+	}
+
+	_prepareDeferredExpr(expr, targetWType = null, raw = false) {
+		const undo = [];
+		const names = [];
+		return {
+			steps: [],
+			okTmp: null,
+			resolvedTmp: null,
+			emitPreRhs: () => {
+				this._hoistOrderedChildren(expr, undo, names);
+			},
+			emitAddr: () => {
+				if (raw) this._emitRawExpr(expr, targetWType);
+				else this.emitExpr(expr, targetWType);
+			},
+			release: () => {
+				for (let i = undo.length - 1; i >= 0; i--) {
+					const [parent, key, orig] = undo[i];
+					parent[key] = orig;
+				}
+				for (const n of names) this.locals.delete(n);
+			},
+		};
+	}
+
 	_prepareLhsBase(expr, targetWType = null) {
 		return this._prepareLhsBaseFrom(this._decomposeLhsBase(expr), targetWType);
 	}
@@ -1531,6 +1714,9 @@ export class StmtsEmitter {
 			sameWasmType(idxWType, this.toWasmType(idxGoType))
 		) {
 			return this._prepareLhsBaseFrom(idxDecomp, idxWType);
+		}
+		if (this._exprMayPanic(indexNode)) {
+			return this._prepareDeferredExpr(indexNode, idxWType);
 		}
 		return null;
 	}
@@ -1571,29 +1757,62 @@ export class StmtsEmitter {
 		}
 	}
 
+	_emitLhsBaseSpeculative(okTmp, resolvedTmp, replaySteps) {
+		this.pushInstruction({ op: "i32.const", value: 0 });
+		this.pushInstruction({ op: "local.set", index: okTmp });
+		this.pushInstruction({ op: "block", blockType: "void" });
+		this.pushControl("block");
+		replaySteps(true);
+		this.pushInstruction({ op: "local.set", index: resolvedTmp });
+		this.pushInstruction({ op: "i32.const", value: 1 });
+		this.pushInstruction({ op: "local.set", index: okTmp });
+		this.pushInstruction("end");
+	}
+
+	_emitLhsBaseResolved(okTmp, resolvedTmp, replaySteps) {
+		this.pushInstruction({ op: "local.get", index: okTmp });
+		this.pushInstruction("i32.eqz");
+		this.pushInstruction({ op: "if", blockType: "void" });
+		this.pushControl("if");
+		replaySteps(false);
+		this.pushInstruction({ op: "local.set", index: resolvedTmp });
+		this.pushInstruction("end");
+		this.pushInstruction({ op: "local.get", index: resolvedTmp });
+	}
+
 	_prepareLhsBaseFrom({ root, steps }, targetWType = null) {
 		const rootGoType = this._exprGoType(root);
-		const rootWType =
-			steps.length > 0
-				? this._stepInputWType(steps[0])
-				: (targetWType ?? this.toWasmType(rootGoType));
-		const rootTmp = this.acquireTemp(rootWType);
-		const acquired = [[rootTmp, rootWType]];
-		this._prepareLhsStepIndices(steps, acquired);
 		const hasSteps = steps.length > 0;
+		const rootWType = hasSteps
+			? this._stepInputWType(steps[0])
+			: (targetWType ?? this.toWasmType(rootGoType));
+		const rootDefer = this._exprMayPanic(root)
+			? this._prepareDeferredExpr(root, rootWType, true)
+			: null;
+		const rootTmp = rootDefer ? null : this.acquireTemp(rootWType);
+		const acquired = rootDefer ? [] : [[rootTmp, rootWType]];
+		this._prepareLhsStepIndices(steps, acquired);
+		const speculative =
+			hasSteps &&
+			!rootDefer &&
+			!steps.some((s) => s.idxBase && s.idxBase.okTmp === null);
 		const resWType = hasSteps
 			? (targetWType ?? this._stepOutputWType(steps[steps.length - 1]))
 			: rootWType;
-		const resolvedTmp = hasSteps ? this.acquireTemp(resWType) : rootTmp;
-		const okTmp = hasSteps ? this.acquireTemp("i32") : null;
-		if (hasSteps) {
+		const resolvedTmp = speculative ? this.acquireTemp(resWType) : rootTmp;
+		const okTmp = speculative ? this.acquireTemp("i32") : null;
+		if (speculative) {
 			acquired.push([resolvedTmp, resWType], [okTmp, "i32"]);
 		}
-		const replaySteps = (speculative) => {
-			this.pushInstruction({ op: "local.get", index: rootTmp });
+		const emitRoot = () => {
+			if (rootDefer) rootDefer.emitAddr();
+			else this.pushInstruction({ op: "local.get", index: rootTmp });
+		};
+		const replaySteps = (isSpec) => {
+			emitRoot();
 			let curWType = rootWType;
 			for (const step of steps) {
-				curWType = speculative
+				curWType = isSpec
 					? this._emitLhsStepSpeculative(step, curWType)
 					: this._emitLhsStep(step, curWType);
 			}
@@ -1604,39 +1823,28 @@ export class StmtsEmitter {
 			okTmp,
 			resolvedTmp,
 			emitPreRhs: () => {
-				this._emitRawExpr(root, rootWType);
-				this.pushInstruction({ op: "local.set", index: rootTmp });
+				if (rootDefer) rootDefer.emitPreRhs();
+				else {
+					this._emitRawExpr(root, rootWType);
+					this.pushInstruction({ op: "local.set", index: rootTmp });
+				}
 				this._emitLhsStepIndexPreRhs(steps);
-				if (!hasSteps) return;
-				this.pushInstruction({ op: "i32.const", value: 0 });
-				this.pushInstruction({ op: "local.set", index: okTmp });
-				this.pushInstruction({ op: "block", blockType: "void" });
-				this.pushControl("block");
-				replaySteps(true);
-				this.pushInstruction({ op: "local.set", index: resolvedTmp });
-				this.pushInstruction({ op: "i32.const", value: 1 });
-				this.pushInstruction({ op: "local.set", index: okTmp });
-				this.pushInstruction("end");
+				if (speculative)
+					this._emitLhsBaseSpeculative(okTmp, resolvedTmp, replaySteps);
 			},
 			emitAddr: () => {
 				if (!hasSteps) {
-					this.pushInstruction({ op: "local.get", index: rootTmp });
+					emitRoot();
 					if (targetWType) this._coerceLhsRef(rootWType, targetWType);
 					return;
 				}
-				this.pushInstruction({ op: "local.get", index: okTmp });
-				this.pushInstruction("i32.eqz");
-				this.pushInstruction({ op: "if", blockType: "void" });
-				this.pushControl("if");
-				replaySteps(false);
-				this.pushInstruction({ op: "local.set", index: resolvedTmp });
-				this.pushInstruction("end");
-				this.pushInstruction({ op: "local.get", index: resolvedTmp });
+				if (speculative)
+					this._emitLhsBaseResolved(okTmp, resolvedTmp, replaySteps);
+				else replaySteps(false);
 			},
 			release: () => {
-				for (let i = steps.length - 1; i >= 0; i--) {
-					steps[i].idxBase?.release();
-				}
+				for (let i = steps.length - 1; i >= 0; i--) steps[i].idxBase?.release();
+				rootDefer?.release();
 				for (let i = acquired.length - 1; i >= 0; i--) {
 					this.releaseTemp(acquired[i][0], acquired[i][1]);
 				}

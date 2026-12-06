@@ -1471,3 +1471,497 @@ func main() {
 		].join("\n"),
 	);
 });
+
+test("descended aggregate bases and compound LHS index expressions defer panics after RHS in base-before-index order", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type K struct {
+	X int
+}
+
+type Sub struct {
+	X      int
+	PElems []Elem
+	Mat    [2][2]int
+}
+
+type Elem struct {
+	X   int
+	Arr [2]int
+}
+
+type Inner struct {
+	X   int
+	Arr [2]int
+}
+
+type OuterPtr struct {
+	*Inner
+}
+
+type S struct {
+	A       int
+	Xs      []int
+	P       *Sub
+	Mat     [2][2]int
+	Cube    [2][2][2]int
+	ArrElem [2]Elem
+	PElems  []Elem
+	M       map[int]int
+	mk      map[K]int
+	Cs      []complex128
+	PInts   []*int
+}
+
+type GMat[T any] struct {
+	Mat [2][2]T
+	Xs  []T
+}
+
+var gPS2 *S
+var gXS2 []int
+
+func fInt(label string) int {
+	fmt.Println("rhs:" + label)
+	return 7
+}
+
+func twoInt(label string) (int, int) {
+	fmt.Println("rhs:" + label)
+	return 7, 1
+}
+
+func fAny(label string) any {
+	fmt.Println("rhs:" + label)
+	return 7
+}
+
+func fComplex(label string) complex128 {
+	fmt.Println("rhs:" + label)
+	return 3 + 4i
+}
+
+func setGenMat[T any](gm *GMat[T], ps2 *S, xs2 []int, f func() T) {
+	var x int
+	gm.Mat[ps2.A][xs2[0]], x = f(), 1
+	_ = x
+}
+
+func setGenBin[T any](gm *GMat[T], xs2 []int, f func() T) {
+	gm.Xs[xs2[0]+1] = f()
+}
+
+func try(name string, f func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Println(name, r)
+		} else {
+			fmt.Println(name, "ok")
+		}
+	}()
+	f()
+}
+
+func main() {
+	// 1. Descended aggregate bases with deferred outer temps.
+	try("mat-m", func() {
+		ps := &S{}
+		ps2 := &S{A: 9}
+		var xs2 []int
+		var x int
+		ps.Mat[ps2.A][xs2[0]], x = fInt("mat-m"), 1
+		_ = x
+	})
+	try("mat-c", func() {
+		ps := &S{}
+		ps2 := &S{A: 9}
+		var xs2 []int
+		ps.Mat[ps2.A][xs2[0]] += fInt("mat-c")
+	})
+	try("aea-oob", func() {
+		ps := &S{}
+		ps2 := &S{A: 9}
+		var xs2 []int
+		var x int
+		ps.ArrElem[ps2.A].Arr[xs2[0]], x = fInt("aea-oob"), 1
+		_ = x
+	})
+	try("sa-oob", func() {
+		xs := [][2]int{{1, 2}, {3, 4}}
+		ps2 := &S{A: 9}
+		var xs2 []int
+		var x int
+		xs[ps2.A][xs2[0]], x = fInt("sa-oob"), 1
+		_ = x
+	})
+	try("mat-tuple", func() {
+		ps := &S{}
+		ps2 := &S{A: 9}
+		var xs2 []int
+		var x int
+		ps.Mat[ps2.A][xs2[0]], x = twoInt("mat-tuple")
+		_ = x
+	})
+	try("p-mat-ok", func() {
+		ps := &S{P: &Sub{}}
+		xs2 := []int{0}
+		var x int
+		ps.P.Mat[0][xs2[0]], x = fInt("p-mat-ok"), 1
+		fmt.Println("p-mat-val:", ps.P.Mat[0][0], x)
+	})
+	try("p-mat-nil", func() {
+		ps := &S{}
+		var xs2 []int
+		var x int
+		ps.P.Mat[0][xs2[0]], x = fInt("p-mat-nil"), 1
+		_ = x
+	})
+	try("o-arr-ok", func() {
+		o := &OuterPtr{Inner: &Inner{}}
+		xs2 := []int{1}
+		var x int
+		o.Arr[xs2[0]], x = fInt("o-arr-ok"), 1
+		fmt.Println("o-arr-val:", o.Arr[1], x)
+	})
+	try("o-arr-nil", func() {
+		o := &OuterPtr{}
+		var xs2 []int
+		var x int
+		o.Arr[xs2[0]], x = fInt("o-arr-nil"), 1
+		_ = x
+	})
+	try("pmat-oob", func() {
+		var m [2][2]int
+		pMat := &m
+		ps2 := &S{A: 9}
+		var xs2 []int
+		var x int
+		(*pMat)[ps2.A][xs2[0]], x = fInt("pmat-oob"), 1
+		_ = x
+	})
+	try("mat-bin-inner", func() {
+		ps := &S{}
+		ps2 := &S{A: 9}
+		var xs2 []int
+		var x int
+		ps.Mat[ps2.A][xs2[0]+1], x = fInt("mat-bin-inner"), 1
+		_ = x
+	})
+	try("mat-bin-outer", func() {
+		ps := &S{}
+		ps2 := &S{A: 9}
+		var xs2 []int
+		var x int
+		ps.Mat[ps2.A+0][xs2[0]], x = fInt("mat-bin-outer"), 1
+		_ = x
+	})
+
+	// 2. Non-chain compound index expressions and panicky bases.
+	try("bin-m", func() {
+		var ps *S
+		var xs2 []int
+		var x int
+		ps.Xs[xs2[0]+1], x = fInt("bin-m"), 1
+		_ = x
+	})
+	try("bin-s", func() {
+		var ps *S
+		var xs2 []int
+		ps.Xs[xs2[0]+1] = fInt("bin-s")
+	})
+	try("bin-s-nn", func() {
+		ps := &S{Xs: []int{1, 2}}
+		var xs2 []int
+		ps.Xs[xs2[0]+1] = fInt("bin-s-nn")
+	})
+	try("bin-m-nn", func() {
+		ps := &S{Xs: []int{1, 2}}
+		var xs2 []int
+		var x int
+		ps.Xs[xs2[0]+1], x = fInt("bin-m-nn"), 1
+		_ = x
+	})
+	try("bin-c", func() {
+		var ps *S
+		var xs2 []int
+		ps.Xs[xs2[0]+1] += fInt("bin-c")
+	})
+	try("unary-s", func() {
+		var ps *S
+		var xs2 []int
+		ps.Xs[-xs2[0]] = fInt("unary-s")
+	})
+	try("conv-s", func() {
+		var ps *S
+		var xs32 []int32
+		ps.Xs[int(xs32[0])] = fInt("conv-s")
+	})
+	try("deref-bin-s", func() {
+		var ps *S
+		var pi *int
+		ps.Xs[*pi+1] = fInt("deref-bin-s")
+	})
+	try("div-s", func() {
+		ps := &S{Xs: []int{1, 2}}
+		z := 0
+		ps.Xs[1/z] = fInt("div-s")
+	})
+	try("map-bin-s", func() {
+		var ps *S
+		var xs2 []int
+		ps.M[xs2[0]+1] = fInt("map-bin-s")
+	})
+	try("i32-bin-s", func() {
+		var ps *S
+		var xs32 []int32
+		ps.Xs[xs32[0]+1] = fInt("i32-bin-s")
+	})
+	try("parr-bin-s", func() {
+		var pArr *[2]int
+		var xs2 []int
+		pArr[xs2[0]+1] = fInt("parr-bin-s")
+	})
+	try("step-bin-s", func() {
+		var ps *S
+		var xs2 []int
+		ps.PElems[xs2[0]+1].X = fInt("step-bin-s")
+	})
+	try("step-bin-ok", func() {
+		ps := &S{PElems: []Elem{{X: 1}, {X: 2}}}
+		xs2 := []int{0}
+		ps.PElems[xs2[0]+1].X = fInt("step-bin-ok")
+		fmt.Println("step-bin-val:", ps.PElems[1].X)
+	})
+	try("plain-bin-s", func() {
+		xs := []int{1, 2}
+		var xs2 []int
+		xs[xs2[0]+1] = fInt("plain-bin-s")
+	})
+	try("lhs-call-bin", func() {
+		var ps *S
+		var xs2 []int
+		ps.Xs[fInt("lhs-call")+xs2[0]] = fInt("rhs-call")
+	})
+	try("lhs-idx-call-bin", func() {
+		ps := &S{Xs: []int{1, 2}}
+		var xs2 []int
+		ps.Xs[xs2[fInt("lhs-idx")]+1] = fInt("rhs-idx")
+	})
+	try("emb-val-bin", func() {
+		var o OuterPtr
+		ps := &S{Xs: []int{1, 2}}
+		ps.Xs[o.X+1] = fInt("emb-val-bin")
+	})
+	try("ta-field", func() {
+		var v any
+		v.(*S).A = fInt("ta-field")
+	})
+	try("aliased-bin-ok", func() {
+		xs := []int{10, 20, 30}
+		i := 0
+		i, xs[xs[i]-9] = 99, 77
+		fmt.Println("aliased-bin-val:", i, xs[0], xs[1], xs[2])
+	})
+	// 3. Siblings: 3D cube, composite-lit map keys, aliased skipSpeculative,
+	// comma-ok, for-post, generics, globals, boxed, parens, complex, deref, multi-call.
+	try("cube-lvl1", func() {
+		ps := &S{}
+		ps2 := &S{A: 0}
+		ps3 := &S{A: 9}
+		var xs2 []int
+		var x int
+		ps.Cube[ps2.A][ps3.A][xs2[0]], x = fInt("cube-lvl1"), 1
+		_ = x
+	})
+	try("klit-nil", func() {
+		var ps *S
+		var xs2 []int
+		ps.mk[K{X: xs2[0]}] = fInt("klit-nil")
+	})
+	try("klit-call", func() {
+		ps := &S{mk: map[K]int{}}
+		var xs2 []int
+		ps.mk[K{X: fInt("kcall") + xs2[0]}] = fInt("krhs")
+	})
+	try("alias-step-bin-ok", func() {
+		oldSub := &Sub{PElems: []Elem{{X: 10}, {X: 20}}}
+		nwSub := &Sub{PElems: []Elem{{X: 30}, {X: 40}}}
+		ps := &S{P: oldSub}
+		xs2 := []int{0}
+		ps.P, ps.P.PElems[xs2[0]+1].X = nwSub, fInt("alias-step-bin")
+		fmt.Println("alias-step-bin-val:", oldSub.PElems[1].X, nwSub.PElems[1].X)
+	})
+	try("co-ta-bin", func() {
+		var ps *S
+		var xs2 []int
+		var ok bool
+		ps.Xs[xs2[0]+1], ok = fAny("co-ta-bin").(int)
+		_ = ok
+	})
+	try("fp-mat", func() {
+		ps := &S{}
+		ps2 := &S{A: 9}
+		var xs2 []int
+		for k := 0; k < 1; ps.Mat[ps2.A][xs2[0]], k = fInt("fp-mat"), k+1 {
+		}
+	})
+	try("gen-mat", func() {
+		gm := &GMat[int]{}
+		ps2 := &S{A: 9}
+		var xs2 []int
+		setGenMat(gm, ps2, xs2, func() int { return fInt("gen-mat") })
+	})
+	try("gen-bin", func() {
+		var gm *GMat[int]
+		var xs2 []int
+		setGenBin(gm, xs2, func() int { return fInt("gen-bin") })
+	})
+	try("global-mat", func() {
+		gPS2 = &S{}
+		gXS2 = nil
+		ps2 := &S{A: 9}
+		var x int
+		gPS2.Mat[ps2.A][gXS2[0]], x = fInt("global-mat"), 1
+		_ = x
+	})
+	try("boxed-bin", func() {
+		var ps *S
+		var xs2 []int
+		_ = &ps
+		_ = &xs2
+		ps.Xs[xs2[0]+1] = fInt("boxed-bin")
+	})
+	try("paren-mat", func() {
+		ps := &S{}
+		ps2 := &S{A: 9}
+		var xs2 []int
+		var x int
+		(ps.Mat[ps2.A])[xs2[0]], x = fInt("paren-mat"), 1
+		_ = x
+	})
+	try("complex-bin", func() {
+		ps := &S{Cs: []complex128{1 + 2i}}
+		var xs2 []int
+		ps.Cs[xs2[0]+1] += fComplex("complex-bin")
+	})
+	try("deref-idx-bin", func() {
+		var ps *S
+		var xs2 []int
+		*ps.PInts[xs2[0]+1] = fInt("deref-idx-bin")
+	})
+	try("multi-call-bin", func() {
+		ps := &S{Xs: []int{1, 2}}
+		var xs2 []int
+		ps.Xs[fInt("mc1")+xs2[fInt("mc2")]] = fInt("mc3")
+	})
+}
+`,
+		[
+			"rhs:mat-m",
+			"mat-m runtime error: index out of range [9] with length 2",
+			"rhs:mat-c",
+			"mat-c runtime error: index out of range [9] with length 2",
+			"rhs:aea-oob",
+			"aea-oob runtime error: index out of range [9] with length 2",
+			"rhs:sa-oob",
+			"sa-oob runtime error: index out of range [9] with length 2",
+			"rhs:mat-tuple",
+			"mat-tuple runtime error: index out of range [9] with length 2",
+			"rhs:p-mat-ok",
+			"p-mat-val: 7 1",
+			"p-mat-ok ok",
+			"rhs:p-mat-nil",
+			"p-mat-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:o-arr-ok",
+			"o-arr-val: 7 1",
+			"o-arr-ok ok",
+			"rhs:o-arr-nil",
+			"o-arr-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:pmat-oob",
+			"pmat-oob runtime error: index out of range [9] with length 2",
+			"rhs:mat-bin-inner",
+			"mat-bin-inner runtime error: index out of range [9] with length 2",
+			"rhs:mat-bin-outer",
+			"mat-bin-outer runtime error: index out of range [9] with length 2",
+			"rhs:bin-m",
+			"bin-m runtime error: invalid memory address or nil pointer dereference",
+			"rhs:bin-s",
+			"bin-s runtime error: invalid memory address or nil pointer dereference",
+			"rhs:bin-s-nn",
+			"bin-s-nn runtime error: index out of range [0] with length 0",
+			"rhs:bin-m-nn",
+			"bin-m-nn runtime error: index out of range [0] with length 0",
+			"rhs:bin-c",
+			"bin-c runtime error: invalid memory address or nil pointer dereference",
+			"rhs:unary-s",
+			"unary-s runtime error: invalid memory address or nil pointer dereference",
+			"rhs:conv-s",
+			"conv-s runtime error: invalid memory address or nil pointer dereference",
+			"rhs:deref-bin-s",
+			"deref-bin-s runtime error: invalid memory address or nil pointer dereference",
+			"rhs:div-s",
+			"div-s runtime error: integer divide by zero",
+			"rhs:map-bin-s",
+			"map-bin-s runtime error: invalid memory address or nil pointer dereference",
+			"rhs:i32-bin-s",
+			"i32-bin-s runtime error: invalid memory address or nil pointer dereference",
+			"rhs:parr-bin-s",
+			"parr-bin-s runtime error: invalid memory address or nil pointer dereference",
+			"rhs:step-bin-s",
+			"step-bin-s runtime error: invalid memory address or nil pointer dereference",
+			"rhs:step-bin-ok",
+			"step-bin-val: 7",
+			"step-bin-ok ok",
+			"rhs:plain-bin-s",
+			"plain-bin-s runtime error: index out of range [0] with length 0",
+			"rhs:lhs-call",
+			"rhs:rhs-call",
+			"lhs-call-bin runtime error: invalid memory address or nil pointer dereference",
+			"rhs:lhs-idx",
+			"rhs:rhs-idx",
+			"lhs-idx-call-bin runtime error: index out of range [7] with length 0",
+			"rhs:emb-val-bin",
+			"emb-val-bin runtime error: invalid memory address or nil pointer dereference",
+			"rhs:ta-field",
+			"ta-field interface conversion: interface {} is nil, not *main.S",
+			"aliased-bin-val: 99 10 77 30",
+			"aliased-bin-ok ok",
+			"rhs:cube-lvl1",
+			"cube-lvl1 runtime error: index out of range [9] with length 2",
+			"rhs:klit-nil",
+			"klit-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:kcall",
+			"rhs:krhs",
+			"klit-call runtime error: index out of range [0] with length 0",
+			"rhs:alias-step-bin",
+			"alias-step-bin-val: 7 40",
+			"alias-step-bin-ok ok",
+			"rhs:co-ta-bin",
+			"co-ta-bin runtime error: invalid memory address or nil pointer dereference",
+			"rhs:fp-mat",
+			"fp-mat runtime error: index out of range [9] with length 2",
+			"rhs:gen-mat",
+			"gen-mat runtime error: index out of range [9] with length 2",
+			"rhs:gen-bin",
+			"gen-bin runtime error: invalid memory address or nil pointer dereference",
+			"rhs:global-mat",
+			"global-mat runtime error: index out of range [9] with length 2",
+			"rhs:boxed-bin",
+			"boxed-bin runtime error: invalid memory address or nil pointer dereference",
+			"rhs:paren-mat",
+			"paren-mat runtime error: index out of range [9] with length 2",
+			"rhs:complex-bin",
+			"complex-bin runtime error: index out of range [0] with length 0",
+			"rhs:deref-idx-bin",
+			"deref-idx-bin runtime error: invalid memory address or nil pointer dereference",
+			"rhs:mc1",
+			"rhs:mc2",
+			"rhs:mc3",
+			"multi-call-bin runtime error: index out of range [7] with length 0",
+			"",
+		].join("\n"),
+	);
+});
