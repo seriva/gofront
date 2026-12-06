@@ -170,6 +170,14 @@ function funcTypeNode(t) {
 // `Box[E]`) by their type arguments; the result mixes checker types and the
 // AST type nodes of the substitution, which `typeKey` and `typeToTypeNode`
 // both accept.
+function substituteInterfaceType(t, sub) {
+	if (t.name) return t;
+	return {
+		...t,
+		methods: new Map([...(t.methods ?? [])].map(([k, v]) => [k, sub(v)])),
+	};
+}
+
 function substituteInType(t, map) {
 	if (!t || typeof t !== "object") return t;
 	const sub = (x) => substituteInType(x, map);
@@ -189,6 +197,10 @@ function substituteInType(t, map) {
 				params: (t.params ?? []).map(sub),
 				returns: (t.returns ?? []).map(sub),
 			};
+		case "tuple":
+			return { ...t, types: (t.types ?? []).map(sub) };
+		case "interface":
+			return substituteInterfaceType(t, sub);
 		case "named":
 			return t.typeArgs?.length ? { ...t, typeArgs: t.typeArgs.map(sub) } : t;
 		case "struct":
@@ -209,10 +221,11 @@ function substituteInType(t, map) {
 	}
 }
 
-// A partial instantiation (`Grow[S](nil, n)`) lists only the explicit type
-// arguments; the checker recorded the complete list, which replaces it.
-function completeTypeArgs(node, typeSubstMap) {
-	if (node._typeArgs?.length > (node.typeArgs?.length ?? 0))
+// Prefer the checker's resolved type arguments over raw AST nodes: they
+// already expand user-defined and generic type aliases, fold embedded
+// interfaces into their method sets, and complete partial instantiations.
+function resolvedTypeArgs(node, typeSubstMap) {
+	if (node._typeArgs?.length > 0)
 		return node._typeArgs.map((t) => substituteInType(t, typeSubstMap));
 	return node.typeArgs;
 }
@@ -236,6 +249,7 @@ const KEPT_CLONE_KEYS = new Set([
 	"_spread",
 	"_isMethodExpr",
 	"_namesTypeParam",
+	"_typeParamRecv",
 ]);
 
 function cloneAst(node, open = new Set()) {
@@ -267,6 +281,15 @@ function cloneAstNode(node, open) {
 	// are substituted.
 	const named = node.returnType?._namedReturns;
 	if (named) copy._resultNames = named.map((r) => r.name);
+	// A method value `t.M` on a type-parameter receiver binds `t` as is even
+	// after re-checking substitutes `T = *S` and sets `_derefRecv`.
+	if (
+		node.kind === "SelectorExpr" &&
+		node._isMethodValue &&
+		node.expr?._type?.kind === "typeParam"
+	) {
+		copy._typeParamRecv = true;
+	}
 	return copy;
 }
 
@@ -371,12 +394,13 @@ function substituteTypesInAst(
 				),
 			);
 		}
-		const sName = getSpecializedName(node.name, node.typeArgs);
+		const typeArgs = resolvedTypeArgs(node, typeSubstMap);
+		const sName = getSpecializedName(node.name, typeArgs);
 		if (onGenericUsage) {
 			onGenericUsage({
 				kind: "type",
 				genericName: node.name,
-				typeArgs: node.typeArgs,
+				typeArgs,
 				specializedName: sName,
 			});
 		}
@@ -398,7 +422,7 @@ function substituteTypesInAst(
 		}
 		const baseName = node.expr?.name;
 		if (baseName) {
-			node.typeArgs = completeTypeArgs(node, typeSubstMap);
+			node.typeArgs = resolvedTypeArgs(node, typeSubstMap);
 			const sName = getSpecializedName(baseName, node.typeArgs);
 			const isType = genericTypes ? genericTypes.has(baseName) : false;
 			if (onGenericUsage) {
@@ -494,13 +518,7 @@ function substituteTypesInAst(
 		if (node.func?.kind === "Ident") {
 			let typeArgs = node._typeArgs ?? node.func._typeArgs;
 			if (typeArgs) {
-				typeArgs = typeArgs.map((t) => {
-					const name = t?.name ?? (t?.kind === "typeParam" ? t.name : null);
-					if (name && typeSubstMap.has(name)) {
-						return typeSubstMap.get(name);
-					}
-					return substituteInType(t, typeSubstMap);
-				});
+				typeArgs = typeArgs.map((t) => substituteInType(t, typeSubstMap));
 				const baseName = node.func.name;
 				const sName = getSpecializedName(baseName, typeArgs);
 				if (onGenericUsage) {

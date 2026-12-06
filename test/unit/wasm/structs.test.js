@@ -839,6 +839,69 @@ test("goTypeKey gives distinct identifier-safe keys to distinct types", () => {
 	);
 });
 
+test("goTypeKey canonicalizes embedded interfaces and type aliases when checker is given", () => {
+	const int = { kind: "basic", name: "int" };
+	const fn = (params, returns, variadic = false) => ({
+		kind: "func",
+		params,
+		returns,
+		variadic,
+	});
+	const iUnderlying = {
+		kind: "interface",
+		name: "I",
+		methods: new Map([["M", fn([], [])]]),
+	};
+	const iNamed = { kind: "named", name: "I", underlying: iUnderlying };
+	const emptyNamed = {
+		kind: "named",
+		name: "Empty",
+		underlying: { kind: "interface", name: "Empty", methods: new Map() },
+	};
+	const defInt = { kind: "named", name: "DefInt", underlying: int };
+	const checker = {
+		types: new Map([
+			["I", iNamed],
+			["Empty", emptyNamed],
+			["MyInt", int],
+			["DefInt", defInt],
+		]),
+	};
+
+	const astEmbed = {
+		kind: "InterfaceType",
+		methods: [
+			{
+				name: "N",
+				params: [{ name: "_", type: { kind: "TypeName", name: "MyInt" } }],
+				returnType: null,
+			},
+		],
+		embeds: [{ kind: "TypeName", name: "I" }],
+	};
+	const checkerFlat = {
+		kind: "interface",
+		methods: new Map([
+			["M", fn([], [])],
+			["N", fn([int], [])],
+		]),
+	};
+	assertEqual(goTypeKey(astEmbed, checker), goTypeKey(checkerFlat, checker));
+
+	const astEmptyEmbed = {
+		kind: "InterfaceType",
+		methods: [],
+		embeds: [{ kind: "TypeName", name: "Empty" }],
+	};
+	assertEqual(goTypeKey(astEmptyEmbed, checker), "any");
+
+	assertEqual(goTypeKey({ kind: "TypeName", name: "MyInt" }, checker), "int");
+	assertEqual(
+		goTypeKey({ kind: "TypeName", name: "DefInt" }, checker),
+		"DefInt",
+	);
+});
+
 test("anonymous structs differing only in underscores keep distinct layouts", async () => {
 	await assertAllTargetsOutput(
 		`package main
@@ -876,5 +939,116 @@ func main() {
 }
 `,
 		"1 s\n",
+	);
+});
+
+section("WASM Structs — Promoted Value-Receiver Copies & *Arr Dispatch");
+
+test("promoted value-receiver calls copy arrays and structs; *Arr dispatches value method", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type Arr [2]int
+
+func (a Arr) Mut() int {
+	a[0] = 99
+	return a[0]
+}
+
+type A1 struct{ Arr }
+type A2 struct{ *Arr }
+type A3 struct{ A1 }
+
+type In struct{ n int }
+
+func (i In) Mut() int {
+	i.n = 99
+	return i.n
+}
+
+type Out struct{ In }
+type Deep struct{ Out }
+type OutP struct{ *In }
+
+type Muter interface {
+	Mut() int
+}
+
+func main() {
+	// F118: promoted array value receiver
+	a1 := A1{Arr{7, 8}}
+	fmt.Println(a1.Mut(), a1.Arr[0])
+
+	// F118: *Arr in interface
+	var arr Arr
+	var iArr Muter = &arr
+	fmt.Println(iArr.Mut(), arr[0])
+
+	// S-wb6: array via embedded *Arr
+	arr2 := Arr{7, 8}
+	a2 := A2{&arr2}
+	fmt.Println(a2.Mut(), arr2[0])
+
+	// S-wb7: array promoted two levels
+	a3 := A3{A1{Arr{7, 8}}}
+	fmt.Println(a3.Mut(), a3.Arr[0])
+
+	// S-wb8: &a1 (promoted array method) in interface
+	a1b := A1{Arr{7, 8}}
+	var iA1Ptr Muter = &a1b
+	fmt.Println(iA1Ptr.Mut(), a1b.Arr[0])
+
+	// S-wb9: struct value receiver promoted (Out{In}, Deep{Out}, OutP{&in})
+	out := Out{In{7}}
+	fmt.Println(out.Mut(), out.n)
+	deep := Deep{Out{In{7}}}
+	fmt.Println(deep.Mut(), deep.n)
+	in := In{7}
+	outP := OutP{&in}
+	fmt.Println(outP.Mut(), in.n)
+
+	// Controls: direct, pointer, method expr, method value, value-in-iface, &struct-in-iface
+	arr3 := Arr{7, 8}
+	pArr3 := &arr3
+	fmt.Println(arr3.Mut(), arr3[0])
+	fmt.Println(pArr3.Mut(), arr3[0])
+	fmt.Println((*Arr).Mut(&arr3), arr3[0])
+	fmt.Println(Arr.Mut(arr3), arr3[0])
+	mv := a1.Mut
+	fmt.Println(mv(), a1.Arr[0])
+	pA1 := &a1
+	mvP := pA1.Mut
+	fmt.Println(mvP(), a1.Arr[0])
+	var iA1Val Muter = a1
+	fmt.Println(iA1Val.Mut(), a1.Arr[0])
+	in2 := In{7}
+	var iInPtr Muter = &in2
+	fmt.Println(iInPtr.Mut(), in2.n)
+	out2 := Out{In{7}}
+	var iOutPtr Muter = &out2
+	fmt.Println(iOutPtr.Mut(), out2.n)
+}
+`,
+		`${[
+			"99 7",
+			"99 0",
+			"99 7",
+			"99 7",
+			"99 7",
+			"99 7",
+			"99 7",
+			"99 7",
+			"99 7",
+			"99 7",
+			"99 7",
+			"99 7",
+			"99 7",
+			"99 7",
+			"99 7",
+			"99 7",
+			"99 7",
+		].join("\n")}\n`,
 	);
 });

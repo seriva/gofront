@@ -18,6 +18,7 @@ import { BOOL } from "../../typechecker/types.js";
 import {
 	getMapKeyValTypes,
 	isArrayType,
+	isBarePointerToStruct,
 	isComplex,
 	isComplex64,
 	isEmptyInterface,
@@ -1619,7 +1620,7 @@ export class StmtsEmitter {
 
 		// `*T` lives in `any` as the bare struct ref; a `T` value as a boxed
 		// clone (see emitExpr).  Fall through to the scalar box for values.
-		if (isPointerToStruct(targetGoType, this.mod.checker, this.mod)) {
+		if (isBarePointerToStruct(targetGoType, this.mod.checker, this.mod)) {
 			const sInfo = this._structInfoOfType(targetGoType);
 			if (sInfo) {
 				this._emitRefTestOrNil(targetGoType, sInfo.typeIndex);
@@ -1759,7 +1760,7 @@ export class StmtsEmitter {
 			return;
 		}
 
-		if (isPointerToStruct(targetGoType, this.mod.checker, this.mod)) {
+		if (isBarePointerToStruct(targetGoType, this.mod.checker, this.mod)) {
 			const sInfo = this._structInfoOfType(targetGoType);
 			if (sInfo) {
 				this._emitRefCastOrNil(targetGoType, sInfo.typeIndex);

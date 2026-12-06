@@ -2413,3 +2413,61 @@ func main() {
 		assertEqual(`${target}: ${lines.join("|")}`, `${target}: 5 127 hi 127`);
 	}
 });
+
+test("method values on type-parameter receivers bind receiver as is", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ X int }
+
+func (s S) Val() int { return s.X }
+
+type Valer interface {
+	Val() int
+}
+
+func getVal[T Valer](t T) func() int {
+	mv := t.Val
+	return mv
+}
+
+func getValUnion[T interface {
+	*S
+	Val() int
+}](t T) func() int {
+	mv := t.Val
+	return mv
+}
+
+func main() {
+	// F123b: T=*S with interface constraint
+	s1 := &S{X: 7}
+	mv1 := getVal(s1)
+	s1.X = 99
+	fmt.Println(mv1())
+
+	// S-wb10: T=*S with union constraint
+	s2 := &S{X: 7}
+	mv2 := getValUnion(s2)
+	s2.X = 99
+	fmt.Println(mv2())
+
+	// Control: T instantiated with interface Valer
+	s3 := &S{X: 7}
+	var v Valer = s3
+	mv3 := getVal(v)
+	s3.X = 99
+	fmt.Println(mv3())
+
+	// Control: T instantiated with value S
+	s4 := S{X: 7}
+	mv4 := getVal(s4)
+	s4.X = 99
+	fmt.Println(mv4())
+}
+`,
+		"99\n99\n99\n7\n",
+	);
+});

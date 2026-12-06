@@ -114,7 +114,11 @@ function methodValueLit(sel) {
 			_line: sel._line,
 			_col: sel._col,
 		};
-	} else if (sel._derefRecv && recvType?.kind === "pointer") {
+	} else if (
+		sel._derefRecv &&
+		!sel._typeParamRecv &&
+		recvType?.kind === "pointer"
+	) {
 		// `p.M` with a value receiver binds a copy of `*p` now.
 		recvType = recvType.base;
 		recvArg = {

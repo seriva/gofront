@@ -803,7 +803,7 @@ export const resolveMethods = {
 			this._useQualifiedTypeName(node.name ? node : node.expr, base);
 		if (base.kind === "named" && base._generic?.isAlias) {
 			const aliasArgs = typeArgs.map((n) => this.resolveTypeNode(n, scope));
-			node._typeArgs = aliasArgs;
+			if (!this._inAliasExpand) node._typeArgs = aliasArgs;
 			return this._instantiateGenericAlias(base._generic, aliasArgs, node);
 		}
 		if (base.kind === "named" && base._generic) {
@@ -813,7 +813,7 @@ export const resolveMethods = {
 				scope,
 				node,
 			);
-			node._typeArgs = res.typeArgs;
+			if (!this._inAliasExpand) node._typeArgs = res.typeArgs;
 			node._genericType = base;
 			return res;
 		}
@@ -939,6 +939,7 @@ export const resolveMethods = {
 				type: ft,
 				tag: f.tag ?? null,
 				embedded: Boolean(f.embedded),
+				...(f.embeddedName && { embeddedName: f.embeddedName }),
 				astType: f.type,
 			});
 			if (f.embedded) {
@@ -1276,9 +1277,14 @@ export const resolveMethods = {
 			const tp = typeParams[i];
 			aliasScope.define(tp.name, { kind: "aliasArg", type: typeArgs[i] });
 		}
-		return this._inDeclContext(declNode, () =>
-			this.resolveTypeNode(declNode.type, aliasScope),
-		);
+		this._inAliasExpand = (this._inAliasExpand ?? 0) + 1;
+		try {
+			return this._inDeclContext(declNode, () =>
+				this.resolveTypeNode(declNode.type, aliasScope),
+			);
+		} finally {
+			this._inAliasExpand--;
+		}
 	},
 
 	// `explicit` seeds the leading type arguments of a partial instantiation

@@ -184,15 +184,15 @@ Fix the `wasm`-only internal compiler errors, invalid modules and wrong results 
   - Done when: `11 10 20 12 10 9 30` (one per line as in the probe)
 
 ### Phase 3: Receiver copies and canonical assertion keys (root `wasm-receiver-copies`)
-- [ ] Task 3.1: Promoted value-receiver calls copy the receiver (arrays and structs); `*Arr` dispatches the value method (F118, S-wb6–S-wb9)
+- [x] Task 3.1: Promoted value-receiver calls copy the receiver (arrays and structs); `*Arr` dispatches the value method (F118, S-wb6–S-wb9)
   - Files: `src/backend/wasm/emit-builtins.js` (`_emitEmbeddedMethodCall`), `src/backend/wasm/emit.js` (interface dispatcher)
   - Test: `test/unit/wasm/structs.test.js` — F118 both repros, S-wb6, S-wb7, S-wb8, S-wb9 (three struct forms); direct/method-value controls
   - Done when: every row prints Go's `99 7` / `99 0` on `both` and `wasm`
-- [ ] Task 3.2: Method values on type-parameter receivers bind the receiver as is (F123b, S-wb10)
+- [x] Task 3.2: Method values on type-parameter receivers bind the receiver as is (F123b, S-wb10)
   - Files: `src/backend/wasm/monomorph.js` (mark the selector), `src/backend/wasm/method-expr.js` (`methodValueLit`)
   - Test: `test/unit/wasm/generics.test.js` — F123b, S-wb10; interface-instantiated and value-`S` controls (`99`, `7`)
   - Done when: Go's output on `both` and `wasm`
-- [ ] Task 3.3: Assertion type keys canonicalise aliases, struct tags, defined pointer types, slice element pointers, and substituted type params in func and interface-literal args (F115, S-wb11, S-wb12; plus 2026-12-02 follow-ups: `[]T` vs `[]*N`/`[]*int`, defined pointer `SP` vs `*S` in `any`, struct tags in `G[struct{ X int \`json:"..."\` }]`, and `struct{ byte }` vs `struct{ uint8 }`)
+- [x] Task 3.3: Assertion type keys canonicalise aliases, struct tags, defined pointer types, slice element pointers, and substituted type params in func and interface-literal args (F115, S-wb11, S-wb12; plus 2026-12-02 follow-ups: `[]T` vs `[]*N`/`[]*int`, defined pointer `SP` vs `*S` in `any`, struct tags in `G[struct{ X int \`json:"..."\` }]`, and `struct{ byte }` vs `struct{ uint8 }`)
   - Files: `src/backend/wasm/types.js`, `src/backend/wasm/monomorph.js`
   - Test: `test/unit/wasm/iface-assert.test.js` — F115 form 1 with `assertProgramOutput`; S-wb11, S-wb12 and the 4 folded assertion-key repros with `assertWasmProgramOutput`; `f115d` controls
   - Done when: wasm matches Go for all rows
