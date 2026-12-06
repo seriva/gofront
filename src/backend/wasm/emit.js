@@ -817,7 +817,8 @@ export class FunctionEmitter {
 		if (node.kind === "FuncLit") return false;
 		if (
 			node.kind === "SelectorExpr" &&
-			this._isCheckerPointer(node.expr?._type)
+			(this._isCheckerPointer(node.expr?._type) ||
+				_embedsPointer(node.expr?._type))
 		)
 			return true;
 		if (this._isNilTrapSite(node)) return true;
@@ -846,7 +847,7 @@ export class FunctionEmitter {
 			node.kind === "SliceExpr" ||
 			node.kind === "RangeExpr"
 		)
-			return node.expr?._type?.kind === "pointer";
+			return this._isPointerGoType(node.expr?._type);
 		const star =
 			(node.kind === "UnaryExpr" && node.op === "*") ||
 			node.kind === "StarExpr";

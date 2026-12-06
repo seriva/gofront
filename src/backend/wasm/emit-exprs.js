@@ -770,7 +770,7 @@ export class ExprsEmitter {
 	// With a pointer on the stack, branches to the function's `nil` block
 	// (_openNilBlock) when it is null.  Outside one, the access traps.
 	_emitNilCheck(goType) {
-		if (!this._isCheckerPointer(goType)) return;
+		if (!this._isPointerGoType(goType)) return;
 		this._emitNilBranch();
 	}
 
@@ -833,6 +833,9 @@ export class ExprsEmitter {
 				typeIndex: step.structInfo.typeIndex,
 				fieldIndex: step.fieldIndex,
 			});
+			if (i < path.length - 1) {
+				this._emitNilCheck(step.field.goType);
+			}
 		}
 	}
 

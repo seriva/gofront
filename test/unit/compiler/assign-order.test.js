@@ -97,3 +97,29 @@ test("assign-order: a single target binds nothing", () => {
 	const b = binds("xs := []int{1, 2}\nxs[xs[0]] = 5", { single: true });
 	assert.deepStrictEqual(b, []);
 });
+
+test("assign-order: descendChains descends through non-mentioned pointer chains", () => {
+	const b = binds(
+		"type S struct{ P *S; X int }\nvar ps *S\nvar x int\nps.P.X, x = f(), 5",
+		{ descendChains: true },
+	);
+	assert.deepStrictEqual(
+		b.map(({ node, key }) => `${node.kind}.${key}:${node[key].name}`),
+		["SelectorExpr.expr:ps"],
+	);
+	const b2 = binds("var pp **int\nvar x int\n**pp, x = f(), 5", {
+		descendChains: true,
+	});
+	assert.deepStrictEqual(
+		b2.map(({ node, key }) => `${node.kind}.${key}:${node[key].name}`),
+		["UnaryExpr.operand:pp"],
+	);
+});
+
+test("assign-order: descendChains still binds an operand that reads an assigned field", () => {
+	const b = binds(
+		"a, c := 1, 2\ntype SP struct{ P *int }\nsp := SP{P: &a}\nsp.P, *sp.P = &c, f()",
+		{ descendChains: true },
+	);
+	assert.deepStrictEqual(slotNames(b), ["UnaryExpr.operand"]);
+});

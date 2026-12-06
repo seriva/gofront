@@ -460,3 +460,297 @@ func main() {
 		].join("\n"),
 	);
 });
+
+test("chained pointer-target stores evaluate RHS before intermediate nil checks", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type Sub struct {
+	X   int
+	Arr [2]int
+}
+
+type S struct {
+	A     int
+	Arr   [2]int
+	Sub   Sub
+	PSub  *Sub
+	PInt  *int
+	Slice []int
+	Map   map[int]int
+}
+
+type Emb struct {
+	*Sub
+}
+
+type Box[T any] struct {
+	V T
+}
+
+type PA *[2]Sub
+type PS *S
+type PP **int
+
+func fInt(label string) int {
+	fmt.Println("rhs:" + label)
+	return 7
+}
+
+func fArr(label string) [2]int {
+	fmt.Println("rhs:" + label)
+	return [2]int{1, 2}
+}
+
+func fSub(label string) Sub {
+	fmt.Println("rhs:" + label)
+	return Sub{X: 3}
+}
+
+func idx(label string, v int) int {
+	fmt.Println("idx:" + label)
+	return v
+}
+
+func getPS(label string, p *S) *S {
+	fmt.Println("getPS:" + label)
+	return p
+}
+
+func getPArrS(label string, p *[2]Sub) *[2]Sub {
+	fmt.Println("getPArrS:" + label)
+	return p
+}
+
+func getPP(label string, p **int) **int {
+	fmt.Println("getPP:" + label)
+	return p
+}
+
+func setGeneric[T any](p *[2]Box[T], f func() T) {
+	p[0].V = f()
+}
+
+func try(name string, f func()) {
+	defer func() {
+		fmt.Println(name, recover())
+	}()
+	f()
+}
+
+func main() {
+	var pArrS *[2]Sub
+	var pArr2 *[2][2]int
+	var ps *S
+	psNonNil := &S{}
+	var pp **int
+	var pNil *int
+	ppNonNil := &pNil
+	var ppp ***int
+	var ppS **S
+	var psNil *S
+	ppSNonNil := &psNil
+	var ppArr **[2]int
+	var pSlice *[]int
+	var pMap *map[int]int
+	var pe *Emb
+	peNonNil := &Emb{}
+	var eVal Emb
+	var pa PA
+	var dps PS
+	var dpp PP
+
+	// 1. Field stores through pointer index or selector chains.
+	try("parrs-field", func() { pArrS[0].X = fInt("1") })
+	try("deref-parrs-field", func() { (*pArrS)[0].X = fInt("2") })
+	try("ps-sub-field", func() { ps.Sub.X = fInt("6") })
+	try("deref-ps-sub-field", func() { (*ps).Sub.X = fInt("6b") })
+	try("ps-psub-nil-ps", func() { ps.PSub.X = fInt("7") })
+	try("ps-psub-nil-sub", func() { psNonNil.PSub.X = fInt("7b") })
+	try("parrs-dyn-field", func() { pArrS[idx("15", 0)].X = fInt("15") })
+	try("call-parrs-field", func() { getPArrS("c1", nil)[idx("c1", 0)].X = fInt("c1") })
+	try("call-ps-sub", func() { getPS("c2", nil).Sub.X = fInt("c2") })
+	try("call-ps-psub", func() { getPS("c3", nil).PSub.X = fInt("c3") })
+	try("emb-nil-pe", func() { pe.X = fInt("e1") })
+	try("emb-nil-sub", func() { peNonNil.X = fInt("e2") })
+	try("emb-val-nil-sub", func() { eVal.X = fInt("e3") })
+	try("emb-cmp-nil-sub", func() { peNonNil.X += fInt("e4") })
+	try("emb-inc-nil-sub", func() { eVal.X++ })
+	try("paren-ps-sub", func() { (ps.Sub.X) = fInt("p1") })
+	try("paren-pp", func() { (*(*pp)) = fInt("p2") })
+
+	// 2. Index stores through struct pointer fields or nested array pointers.
+	try("parr2-idx", func() { pArr2[0][0] = fInt("3") })
+	try("deref-parr2-idx", func() { (*pArr2)[0][0] = fInt("4") })
+	try("parr2-dyn", func() { pArr2[idx("16a", 0)][idx("16b", 0)] = fInt("16") })
+	try("ps-arr-idx", func() { ps.Arr[0] = fInt("5") })
+	try("deref-ps-arr-idx", func() { (*ps).Arr[0] = fInt("5b") })
+	try("ps-arr-dyn", func() { ps.Arr[idx("17", 0)] = fInt("17") })
+	try("parrs-arr-idx", func() { pArrS[0].Arr[0] = fInt("18") })
+	try("ps-slice-nil-ps", func() { ps.Slice[0] = fInt("s1") })
+	try("ps-slice-nil-sl", func() { psNonNil.Slice[0] = fInt("s2") })
+	try("deref-pslice", func() { (*pSlice)[0] = fInt("s3") })
+	try("ps-map-nil-ps", func() { ps.Map[0] = fInt("m1") })
+	try("deref-pmap", func() { (*pMap)[0] = fInt("m2") })
+	try("call-ps-arr", func() { getPS("c4", nil).Arr[idx("c4", 0)] = fInt("c4") })
+
+	// 3. Multi-level pointer dereference stores.
+	try("pp-nil", func() { **pp = fInt("d1") })
+	try("pp-inner-nil", func() { **ppNonNil = fInt("d2") })
+	try("ppp-nil", func() { ***ppp = fInt("d3") })
+	try("pps-nil", func() { **ppS = S{A: fInt("d4")} })
+	try("pps-inner-nil", func() { **ppSNonNil = S{A: fInt("d5")} })
+	try("pparr-nil", func() { **ppArr = fArr("d6") })
+	try("deref-ps-pint", func() { *ps.PInt = fInt("d7") })
+	try("call-pp-nil", func() { **getPP("c5", nil) = fInt("c5") })
+
+	// 4. Defined pointers, generic, stable store, and multi/compound assign.
+	try("def-pa", func() { pa[0].X = fInt("def1") })
+	try("def-ps", func() { dps.Arr[0] = fInt("def2") })
+	try("def-pp", func() { **dpp = fInt("def3") })
+	var gArr *[2]Box[int]
+	try("generic", func() { setGeneric(gArr, func() int { return fInt("gen") }) })
+	try("stable-parrs", func() { pArrS[0] = fSub("st1") })
+	var x int
+	try("multi-psub", func() { ps.PSub.X, x = fInt("ma"), fInt("mb") })
+	try("multi-pp", func() { **pp, x = fInt("mc"), fInt("md") })
+	try("multi-slice", func() { ps.Slice[0], x = fInt("me"), fInt("mf") })
+	try("cmp-psub", func() { ps.PSub.X += fInt("cmp1") })
+	try("cmp-pp", func() { **pp += fInt("cmp2") })
+	_ = x
+
+	// 5. Happy-path writes through chained pointers.
+	var arrS [2]Sub
+	pValid := &arrS
+	pValid[1].X = 11
+	pValid[0].Arr[1] = 22
+	sub1 := &Sub{X: 1}
+	sObj := &S{PSub: sub1}
+	sObj.PSub.X = 99
+	a := 1
+	paInt := &a
+	ppOk := &paInt
+	**ppOk = 88
+	var arr2 [2][2]int
+	pValid2 := &arr2
+	pValid2[1][0] = 33
+	fmt.Println("ok", arrS[1].X, arrS[0].Arr[1], sub1.X, a, arr2[1][0])
+}
+`,
+		[
+			"rhs:1",
+			"parrs-field runtime error: invalid memory address or nil pointer dereference",
+			"rhs:2",
+			"deref-parrs-field runtime error: invalid memory address or nil pointer dereference",
+			"rhs:6",
+			"ps-sub-field runtime error: invalid memory address or nil pointer dereference",
+			"rhs:6b",
+			"deref-ps-sub-field runtime error: invalid memory address or nil pointer dereference",
+			"rhs:7",
+			"ps-psub-nil-ps runtime error: invalid memory address or nil pointer dereference",
+			"rhs:7b",
+			"ps-psub-nil-sub runtime error: invalid memory address or nil pointer dereference",
+			"idx:15",
+			"rhs:15",
+			"parrs-dyn-field runtime error: invalid memory address or nil pointer dereference",
+			"getPArrS:c1",
+			"idx:c1",
+			"rhs:c1",
+			"call-parrs-field runtime error: invalid memory address or nil pointer dereference",
+			"getPS:c2",
+			"rhs:c2",
+			"call-ps-sub runtime error: invalid memory address or nil pointer dereference",
+			"getPS:c3",
+			"rhs:c3",
+			"call-ps-psub runtime error: invalid memory address or nil pointer dereference",
+			"rhs:e1",
+			"emb-nil-pe runtime error: invalid memory address or nil pointer dereference",
+			"rhs:e2",
+			"emb-nil-sub runtime error: invalid memory address or nil pointer dereference",
+			"rhs:e3",
+			"emb-val-nil-sub runtime error: invalid memory address or nil pointer dereference",
+			"rhs:e4",
+			"emb-cmp-nil-sub runtime error: invalid memory address or nil pointer dereference",
+			"emb-inc-nil-sub runtime error: invalid memory address or nil pointer dereference",
+			"rhs:p1",
+			"paren-ps-sub runtime error: invalid memory address or nil pointer dereference",
+			"rhs:p2",
+			"paren-pp runtime error: invalid memory address or nil pointer dereference",
+			"rhs:3",
+			"parr2-idx runtime error: invalid memory address or nil pointer dereference",
+			"rhs:4",
+			"deref-parr2-idx runtime error: invalid memory address or nil pointer dereference",
+			"idx:16a",
+			"idx:16b",
+			"rhs:16",
+			"parr2-dyn runtime error: invalid memory address or nil pointer dereference",
+			"rhs:5",
+			"ps-arr-idx runtime error: invalid memory address or nil pointer dereference",
+			"rhs:5b",
+			"deref-ps-arr-idx runtime error: invalid memory address or nil pointer dereference",
+			"idx:17",
+			"rhs:17",
+			"ps-arr-dyn runtime error: invalid memory address or nil pointer dereference",
+			"rhs:18",
+			"parrs-arr-idx runtime error: invalid memory address or nil pointer dereference",
+			"rhs:s1",
+			"ps-slice-nil-ps runtime error: invalid memory address or nil pointer dereference",
+			"rhs:s2",
+			"ps-slice-nil-sl runtime error: index out of range [0] with length 0",
+			"rhs:s3",
+			"deref-pslice runtime error: invalid memory address or nil pointer dereference",
+			"rhs:m1",
+			"ps-map-nil-ps runtime error: invalid memory address or nil pointer dereference",
+			"rhs:m2",
+			"deref-pmap runtime error: invalid memory address or nil pointer dereference",
+			"getPS:c4",
+			"idx:c4",
+			"rhs:c4",
+			"call-ps-arr runtime error: invalid memory address or nil pointer dereference",
+			"rhs:d1",
+			"pp-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:d2",
+			"pp-inner-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:d3",
+			"ppp-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:d4",
+			"pps-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:d5",
+			"pps-inner-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:d6",
+			"pparr-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:d7",
+			"deref-ps-pint runtime error: invalid memory address or nil pointer dereference",
+			"getPP:c5",
+			"rhs:c5",
+			"call-pp-nil runtime error: invalid memory address or nil pointer dereference",
+			"rhs:def1",
+			"def-pa runtime error: invalid memory address or nil pointer dereference",
+			"rhs:def2",
+			"def-ps runtime error: invalid memory address or nil pointer dereference",
+			"rhs:def3",
+			"def-pp runtime error: invalid memory address or nil pointer dereference",
+			"rhs:gen",
+			"generic runtime error: invalid memory address or nil pointer dereference",
+			"rhs:st1",
+			"stable-parrs runtime error: invalid memory address or nil pointer dereference",
+			"rhs:ma",
+			"rhs:mb",
+			"multi-psub runtime error: invalid memory address or nil pointer dereference",
+			"rhs:mc",
+			"rhs:md",
+			"multi-pp runtime error: invalid memory address or nil pointer dereference",
+			"rhs:me",
+			"rhs:mf",
+			"multi-slice runtime error: invalid memory address or nil pointer dereference",
+			"rhs:cmp1",
+			"cmp-psub runtime error: invalid memory address or nil pointer dereference",
+			"rhs:cmp2",
+			"cmp-pp runtime error: invalid memory address or nil pointer dereference",
+			"ok 11 22 99 88 33",
+			"",
+		].join("\n"),
+	);
+});

@@ -22,10 +22,40 @@ import { hasCallOrReceive, someChild } from "./walk.js";
  * - `isAggregate(node)`: the operand is a struct or array value naming
  *   storage; the operands inside it are considered instead.
  */
+function isLhsChainBase(n) {
+	let cur = n;
+	while (cur?.kind === "ParenExpr") cur = cur.expr;
+	if (!cur) return false;
+	if (cur.kind === "IndexExpr") return true;
+	if (cur.kind === "SelectorExpr")
+		return (
+			!cur._isMethodExpr &&
+			cur.expr?._type?.kind !== "namespace" &&
+			!cur.expr?._isNamespace
+		);
+	return (
+		(cur.kind === "UnaryExpr" && cur.op === "*") || cur.kind === "StarExpr"
+	);
+}
+
+function lhsTargetKeys(cur) {
+	if (cur.kind === "IndexExpr") return ["expr", "index"];
+	if (cur.kind === "SelectorExpr" && !cur._isMethodExpr) return ["expr"];
+	if (cur.kind === "UnaryExpr" && cur.op === "*") return ["operand"];
+	if (cur.kind === "StarExpr") return ["expr"];
+	return null;
+}
+
 export function lhsOperandBinds(
 	lhs,
 	rhs,
-	{ single = false, callOnly = false, isConst, isAggregate },
+	{
+		single = false,
+		callOnly = false,
+		descendChains = false,
+		isConst,
+		isAggregate,
+	},
 ) {
 	if (lhs.length < 2 && !single) return [];
 	const ordered = hasCallOrReceive(rhs) || hasCallOrReceive(lhs);
@@ -50,21 +80,23 @@ export function lhsOperandBinds(
 		if (callOnly) return hasCallOrReceive(n) || mentions(n);
 		return !isConst(n);
 	};
+	const shouldDescend = (key, operand) =>
+		(key === "expr" && isAggregate(operand)) ||
+		(descendChains &&
+			(key === "expr" || key === "operand") &&
+			!mentions(operand) &&
+			isLhsChainBase(operand));
 	const binds = [];
 	const visit = (l) => {
-		let keys;
-		if (l.kind === "IndexExpr") keys = ["expr", "index"];
-		else if (l.kind === "SelectorExpr" && !l._isMethodExpr) keys = ["expr"];
-		else if (l.kind === "UnaryExpr" && l.op === "*") keys = ["operand"];
-		else return;
+		let cur = l;
+		while (cur?.kind === "ParenExpr") cur = cur.expr;
+		const keys = cur ? lhsTargetKeys(cur) : null;
+		if (!keys) return;
 		for (const key of keys) {
-			const operand = l[key];
+			const operand = cur[key];
 			if (!needsTemp(operand)) continue;
-			if (key === "expr" && isAggregate(operand)) {
-				visit(operand);
-				continue;
-			}
-			binds.push({ node: l, key });
+			if (shouldDescend(key, operand)) visit(operand);
+			else binds.push({ node: cur, key });
 		}
 	};
 	for (const l of lhs) {
