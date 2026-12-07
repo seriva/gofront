@@ -418,6 +418,23 @@ export class TypeChecker {
 		this._generatedKeys.add(name);
 	}
 
+	// Whether any file of the package can see a binding of `name`: a
+	// declaration (at package level or in a function), an import, a
+	// predeclared name, or a type the table lists under it. The generated Go
+	// gives its own names only to what no such binding has.
+	bindsName(name) {
+		if (
+			this.types.has(name) ||
+			this._localTypes.has(name) ||
+			this.globals.objects.has(name) ||
+			this.universe.objects.has(name)
+		)
+			return true;
+		for (const scope of this.fileScopes.values())
+			if (scope.objects.has(name) || scope.importedTypes.has(name)) return true;
+		return false;
+	}
+
 	// Whether `name` is a type declared inside a function or block.
 	isFunctionLocalType(name) {
 		return this._localTypes.has(name);
@@ -704,11 +721,13 @@ export class TypeChecker {
 	// The types the package declares. A type an import registered (`leaf.T`,
 	// or `T` through a dot import) belongs to the imported package, so an
 	// importer of this package does not see it by name; a local declaration of
-	// the same name replaces the entry in the table and stays.
+	// the same name replaces the entry in the table and stays. A name only the
+	// generated Go uses is no declaration.
 	getExportedTypes() {
 		const out = new Map();
 		for (const [key, type] of this.types) {
 			if (this._universeTypes.get(key) === type) continue;
+			if (this._generatedKeys.has(key)) continue;
 			if (!this._isImportRegistered(key, type)) out.set(key, type);
 		}
 		return out;

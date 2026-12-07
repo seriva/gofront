@@ -90,6 +90,10 @@ const ENSURE = "{{ensure}}";
 // The key the lookup registers under: a hash of the generated source.
 const KEY = "{{key}}";
 
+// The stem of the names the generated file gives local `.d.ts` types (see
+// `spellNamespace`): its leading `_` keeps it unexported under Go's rule.
+const HOST_NAME = "_gf_dts_";
+
 const ALIAS = { byte: "uint8", rune: "int32" };
 const unalias = (n) => ALIAS[n] ?? n;
 const q = (s) => JSON.stringify(s);
@@ -356,14 +360,25 @@ class FmtGen extends TypeSpeller {
 	// generated file. One a local declaration file declares is bound in the
 	// generated file under a name of its own (`checkGeneratedGo`): the name the
 	// file gives it may be another file's type or need its namespace (`N.Item`).
+	// Go source can spell any identifier, so the name is one nothing of the
+	// package binds (`bindsName`): no declaration, import or dot import can
+	// stand for it, and it is never exported (`getExportedTypes`).
 	spellNamespace(t) {
 		if (t._pkg) return `${this.qualifierFor(`gofront/${t._pkg}`)}.${t.name}`;
 		let name = this.hostNames.get(t);
 		if (!name) {
-			name = `${t.name.replace(/[^\p{L}\p{Nd}_]/gu, "_")}__DTS_${this.hostNames.size}`;
+			const free = (n) => !this.isTaken(n) && !this.checker?.bindsName(n);
+			let i = 0;
+			while (!free(`${HOST_NAME}${i}`)) i++;
+			name = `${HOST_NAME}${i}`;
 			this.hostNames.set(t, name);
 		}
 		return name;
+	}
+
+	// A qualifier never takes a name a local `.d.ts` type was given.
+	isTaken(n) {
+		return super.isTaken(n) || [...this.hostNames.values()].includes(n);
 	}
 
 	// A field of an interface type is described by its value. A field of a

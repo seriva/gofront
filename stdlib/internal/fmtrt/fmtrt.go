@@ -169,8 +169,19 @@ func ptrID(v any) uint64
 func HostType(v any) string
 
 // HostValue is the %v text of a `.d.ts` object, slice or map held in an
-// interface ("" when v is not one, so that it prints as nil). host says v is a
-// `.d.ts` object by its static type, which tags nothing on it.
+// interface, and whether v is one (one that is not prints as nil). The text of
+// a host object is its toString, which may be empty. host says v is a `.d.ts`
+// object by its static type, which tags nothing on it.
+func HostValue(v any, host bool) (string, bool) {
+	s := hostValue(v, host)
+	if s == "" {
+		return "", false
+	}
+	return s[1:], true
+}
+
+// hostValue is "" when v is no `.d.ts` object, slice or map, and its text
+// after a one-byte mark when it is one.
 //
 //gofront:intrinsic fmt_host_value
-func HostValue(v any, host bool) string
+func hostValue(v any, host bool) string

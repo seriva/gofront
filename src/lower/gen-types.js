@@ -341,6 +341,12 @@ export class TypeSpeller {
 		return this.ownerOf(t)?.pkgName ?? this.pkgName;
 	}
 
+	// Whether the generated file has a use for the name `n` already: the
+	// package declares it or a qualifier took it.
+	isTaken(n) {
+		return this.declared.has(n) || this.qualifiers.has(n);
+	}
+
 	// The name the generated file uses for the package at `modPath`: its
 	// package name, or `_gf_<name>` when the package declares that name itself
 	// or another path took it.
@@ -348,7 +354,7 @@ export class TypeSpeller {
 		for (const [name, path] of this.qualifiers)
 			if (path === modPath) return name;
 		const base = canonicalName(modPath);
-		const taken = (n) => this.declared.has(n) || this.qualifiers.has(n);
+		const taken = (n) => this.isTaken(n);
 		let name = base;
 		for (let i = 1; taken(name); i++) name = `_gf_${base}${i > 1 ? i : ""}`;
 		this.qualifiers.set(name, modPath);
@@ -361,7 +367,7 @@ export class TypeSpeller {
 		const path = LOCAL_PACKAGE + pkgName;
 		for (const [name, p] of this.qualifiers) if (p === path) return name;
 		const base = LOCAL_QUALIFIER + pkgName.replace(/[^A-Za-z0-9_]/g, "_");
-		const taken = (n) => this.declared.has(n) || this.qualifiers.has(n);
+		const taken = (n) => this.isTaken(n);
 		let name = base;
 		for (let i = 2; taken(name); i++) name = `${base}_${i}`;
 		this.qualifiers.set(name, path);

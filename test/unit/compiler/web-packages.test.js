@@ -1733,6 +1733,7 @@ declare const plainObj: Plain;
 declare const plainList: Plain[];
 declare const frozenObj: Plain;
 declare const crossWin: Plain;
+declare const emptyObj: Plain;
 `;
 
 const hostObj = (name) => ({
@@ -2189,6 +2190,270 @@ declare const otherObj: Plain;
 			"{[[object Plain]]}|struct { L []Plain } &{[object Item]}|*struct { I Item }",
 			"&[[object Plain]]|*[]Plain",
 			"{[object Other]}|struct { P Plain }",
+		].join("\n"),
+	);
+});
+
+// A package `lib` that formats a value of a local `.d.ts` type (so its
+// generated file names that type), with `main.go` as given.
+function withFmtLib(main, run) {
+	return withTempDir(
+		{
+			"main.go": main,
+			"lib/lib.go": `package lib
+
+import (
+	"fmt"
+	"js:../types.d.ts"
+)
+
+func Show() { var a any = []Plain{plainObj}; fmt.Printf("%v|%T\\n", a, a) }
+`,
+			"types.d.ts": HOST_DTS,
+		},
+		(dir) => run(toCompileResult(() => compileDir(dir))),
+	);
+}
+
+// The names fmt's generated file gave a local `.d.ts` type: the current one
+// and an earlier spelling.
+const HOST_NAMES = ["_gf_dts_0", "Plain__DTS_0"];
+
+test("the name fmt gives a local .d.ts type is not exported to importers", () => {
+	for (const name of HOST_NAMES) {
+		const errors = withFmtLib(
+			`package main
+
+import (
+	"fmt"
+	"./lib"
+)
+
+func main() {
+	lib.Show()
+	var x lib.${name}
+	fmt.Printf("%v|%T\\n", x, x)
+}
+`,
+			({ errors }) => errors,
+		);
+		assertErrorContains(errors, name);
+	}
+});
+
+test("the name fmt gives a local .d.ts type is not dot-imported", () => {
+	for (const name of HOST_NAMES) {
+		const errors = withFmtLib(
+			`package main
+
+import (
+	"fmt"
+	. "./lib"
+)
+
+func main() {
+	Show()
+	var x ${name}
+	fmt.Printf("%v|%T\\n", x, x)
+}
+`,
+			({ errors }) => errors,
+		);
+		assertErrorContains(errors, `Unknown type '${name}'`);
+		const out = withFmtLib(
+			`package main
+
+import (
+	"fmt"
+	. "./lib"
+)
+
+type ${name} struct{ X int }
+
+func main() {
+	Show()
+	var x ${name} = ${name}{X: 7}
+	fmt.Printf("%v|%T\\n", x, x)
+}
+`,
+			({ res, errors }) => {
+				assertEqual(errors.map((e) => e.message).join(), "");
+				return runJs(res.js, { plainObj: hostObj("Plain") });
+			},
+		);
+		assertEqual(out, `[[object Plain]]|[]Plain\n{7}|main.${name}`);
+	}
+});
+
+test("the name fmt gives a local .d.ts type never takes a name the package declares", () => {
+	const out = runHost(`${FMT_HEAD}
+	var a any = []Plain{plainObj}
+	var b any = []Plain__DTS_0{{X: 7}}
+	var c any = []_gf_dts_0{{Y: 8}}
+	type _gf_dts_1 struct{ Z int }
+	var d any = []_gf_dts_1{{Z: 9}}
+	var _gf_dts_2 = 3
+	fmt.Printf("%v|%T\\n", a, a)
+	fmt.Printf("%v|%T\\n", b, b)
+	fmt.Printf("%v|%T\\n", c, c)
+	fmt.Printf("%v|%T|%v\\n", d, d, _gf_dts_2+_gf_dts_3)
+}
+
+type Plain__DTS_0 struct{ X int }
+type _gf_dts_0 struct{ Y int }
+
+const _gf_dts_3 = 1
+`);
+	assertEqual(
+		out,
+		[
+			"[[object Plain]]|[]Plain",
+			"[{7}]|[]main.Plain__DTS_0",
+			"[{8}]|[]main._gf_dts_0",
+			"[{9}]|[]main._gf_dts_1|4",
+		].join("\n"),
+	);
+});
+
+// Compiles `main.go` (FMT_HEAD's imports plus `./printer`) whose values reach
+// fmt through another package's `Log(v any)` and generic `Wrap[T]`, and runs
+// it. A struct prints there when `main` formats an `any` itself (its lookup
+// describes the types it boxes).
+function runViaPrinter(body, globals = {}) {
+	const main = FMT_HEAD.replace('"fmt"\n', '"fmt"\n\t"./printer"\n').replace(
+		"func p(a ...any) { fmt.Println(a...) }\n",
+		"",
+	);
+	const { res, errors } = withTempDir(
+		{
+			"main.go": `${main}${body}`,
+			"printer/printer.go": `package printer
+
+import "fmt"
+
+func Log(v any) { fmt.Printf("%v|%+v|%s\\n", v, v, v) }
+
+func Wrap[T any](v T) any { return v }
+`,
+			"types.d.ts": HOST_DTS,
+		},
+		(dir) => toCompileResult(() => compileDir(dir)),
+	);
+	assertEqual(errors.map((e) => e.message).join(), "");
+	return runJs(res.js, {
+		document: { getElementById: () => hostObj("HTMLDivElement") },
+		plainObj: hostObj("Plain"),
+		plainList: [hostObj("Plain")],
+		...globals,
+	});
+}
+
+test("fmt through another package prints nil .d.ts slices and maps nested in an any as empty and sorts number keys", () => {
+	// Without and with a lookup of the types main boxes.
+	for (const [lookup, head] of [
+		[false, "\t_ = fmt.Sprint()\n"],
+		[true, "\tvar z any = 0\n\tfmt.Println(z)\n"],
+	]) {
+		const out = runViaPrinter(`${head}	printer.Log([][]Plain{nil, plainList})
+	printer.Log(map[string][]Plain{"a": nil, "b": plainList})
+	printer.Log(map[string]map[string]Plain{"a": nil})
+	printer.Log(map[int]Plain{10: plainObj, 2: plainObj})
+	printer.Log(map[float64]Plain{10.5: plainObj, 2: plainObj})
+	printer.Log(map[bool]Plain{true: plainObj, false: plainObj})
+	printer.Log(map[string]Plain{"b": plainObj, "a": plainObj})
+	printer.Log([]*Plain{nil})
+	printer.Log(printer.Wrap([][]dom.Element{nil, {el}}))
+	printer.Log(printer.Wrap(map[int][]dom.Element{10: nil, 2: {el}}))
+}
+`);
+		// %v, %+v and %s. Without a lookup the value is undescribed (as a
+		// []*int's is): %s prints what %v does, keys and nil pointers alike.
+		const row = (v, s = v) => `${v}|${v}|${lookup ? s : v}`;
+		const P = "[object Plain]";
+		const E = "[object HTMLDivElement]";
+		assertEqual(
+			out.replace(/^0\n/, ""),
+			[
+				row(`[[] [${P}]]`),
+				row(`map[a:[] b:[${P}]]`),
+				row("map[a:map[]]"),
+				row(`map[2:${P} 10:${P}]`, `map[%!s(int=2):${P} %!s(int=10):${P}]`),
+				row(
+					`map[2:${P} 10.5:${P}]`,
+					`map[%!s(float64=2):${P} %!s(float64=10.5):${P}]`,
+				),
+				row(
+					`map[false:${P} true:${P}]`,
+					`map[%!s(bool=false):${P} %!s(bool=true):${P}]`,
+				),
+				row(`map[a:${P} b:${P}]`),
+				row("[<nil>]", "[%!s(*Plain=<nil>)]"),
+				row(`[[] [${E}]]`),
+				row(`map[2:[${E}] 10:[]]`),
+			].join("\n"),
+		);
+	}
+});
+
+test("fmt through another package prints nested forms of .d.ts values", () => {
+	const forms = [
+		["[]*[]Plain{&pl}", "[]*[]dom.Element{&elList}"],
+		[
+			'map[string]struct{ L []Plain }{"m": {plainList}}',
+			'map[string]struct{ L []dom.Element }{"m": {elList}}',
+		],
+		["[]struct{ P Plain }{{plainObj}}", "[]struct{ P dom.Element }{{el}}"],
+		["struct{ L []Plain }{plainList}", "struct{ L []dom.Element }{elList}"],
+		["&struct{ P Plain }{plainObj}", "&struct{ P dom.Element }{el}"],
+		["&pl", "&elList"],
+	];
+	const out = runViaPrinter(`	elList := []dom.Element{el}
+	pl := plainList
+	var z any = 0
+	_, _ = elList, pl
+	fmt.Println(z)
+${forms.map(([a, b]) => `\tprinter.Log(${a})\n\tprinter.Log(${b})\n`).join("")}}
+`)
+		.replace(/0x[0-9a-f]+/g, "0x?")
+		.split("\n")
+		.slice(1);
+	const P = "[object Plain]";
+	const E = "[object HTMLDivElement]";
+	const want = (o) => [
+		`[0x?]|[0x?]|[%!s(*[]${o === P ? "Plain" : "dom.Element"}=&[${o}])]`,
+		`map[m:{[${o}]}]|map[m:{L:[${o}]}]|map[m:{[${o}]}]`,
+		`[{${o}}]|[{P:${o}}]|[{${o}}]`,
+		`{[${o}]}|{L:[${o}]}|{[${o}]}`,
+		`&{${o}}|&{P:${o}}|&{${o}}`,
+		`&[${o}]|&[${o}]|&[${o}]`,
+	];
+	const w = want(P);
+	const we = want(E);
+	assertEqual(out.join("\n"), w.flatMap((line, i) => [line, we[i]]).join("\n"));
+});
+
+test("a .d.ts object whose toString is empty is still a host value for %v, %s and %p", () => {
+	const out = runHost(
+		`${FMT_HEAD}
+	var a any = emptyObj
+	fmt.Printf("%v|%s|%T|%p\\n", emptyObj, emptyObj, emptyObj, emptyObj)
+	fmt.Printf("%v|%s|%T|%p\\n", a, a, a, a)
+	fmt.Printf("%d|%x\\n", emptyObj, a)
+	fmt.Println(emptyObj, a, []Plain{emptyObj})
+	var b any = Box{el, emptyObj}
+	fmt.Printf("%v|%+v\\n", b, b)
+}
+`,
+		{ emptyObj: { toString: () => "" } },
+	);
+	assertEqual(
+		out.replace(/0x[0-9a-f]+/g, "0x?"),
+		[
+			"||Plain|0x?",
+			"||Plain|0x?",
+			"%!d(Plain=)|%!x(Plain=)",
+			"  []",
+			"{[object HTMLDivElement] }|{E:[object HTMLDivElement] P:}",
 		].join("\n"),
 	);
 });

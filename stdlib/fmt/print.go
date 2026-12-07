@@ -483,7 +483,7 @@ func (p *pp) fmtPointer(a fmtrt.Arg, verb rune) {
 		}
 	case fmtrt.KNone:
 		// A `.d.ts` object, slice or map: the host's identity number.
-		if a.V == nil || fmtrt.HostValue(a.V, a.T != "") == "" {
+		if _, ok := fmtrt.HostValue(a.V, a.T != ""); a.V == nil || !ok {
 			p.badVerb(verb, a)
 			return
 		}
@@ -724,7 +724,7 @@ func (p *pp) printDesc(a fmtrt.Arg, verb rune, depth int, ro bool) {
 		// A value of a type no generated description covers. What reaches
 		// here is a nil func in an interface, which has no type to look up,
 		// and prints as nil.
-		if s := fmtrt.HostValue(a.V, a.T != ""); s != "" {
+		if s, ok := fmtrt.HostValue(a.V, a.T != ""); ok {
 			// A `.d.ts` object, slice or map prints as the host spells it
 			// (its toString text); a verb that reads a number is a bad verb.
 			if verb == 'v' || verb == 's' {
