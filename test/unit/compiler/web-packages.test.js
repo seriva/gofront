@@ -1946,6 +1946,253 @@ test("fmt prints nested composites of .d.ts elements held in an any", () => {
 	);
 });
 
+// One nested form of `.d.ts` elements held in an any, printed with %v, %+v,
+// %s and %T: a local type's form (`Plain`), then the same form of
+// dom.Element. Addresses print as 0x?.
+function nestedForm(plainForm, elForm) {
+	const out = runHost(`${FMT_HEAD}
+	elList := []dom.Element{el}
+	pl := plainList
+	_, _ = elList, pl
+	var a any = ${plainForm}
+	var b any = ${elForm}
+	fmt.Printf("%v|%+v|%s|%T\\n", a, a, a, a)
+	fmt.Printf("%v|%+v|%s|%T\\n", b, b, b, b)
+}
+`);
+	return out.replace(/0x[0-9a-f]+/g, "0x?").split("\n");
+}
+
+test("fmt prints a slice of pointers to .d.ts slices held in an any", () => {
+	const [a, b] = nestedForm("[]*[]Plain{&pl}", "[]*[]dom.Element{&elList}");
+	assertEqual(a, "[0x?]|[0x?]|[%!s(*[]Plain=&[[object Plain]])]|[]*[]Plain");
+	assertEqual(
+		b,
+		"[0x?]|[0x?]|[%!s(*[]dom.Element=&[[object HTMLDivElement]])]|[]*[]dom.Element",
+	);
+});
+
+test("fmt prints a map of structs holding .d.ts slices held in an any", () => {
+	const [a, b] = nestedForm(
+		'map[string]struct{ L []Plain }{"m": {plainList}}',
+		'map[string]struct{ L []dom.Element }{"m": {elList}}',
+	);
+	assertEqual(
+		a,
+		"map[m:{[[object Plain]]}]|map[m:{L:[[object Plain]]}]|map[m:{[[object Plain]]}]|map[string]struct { L []Plain }",
+	);
+	assertEqual(
+		b,
+		"map[m:{[[object HTMLDivElement]]}]|map[m:{L:[[object HTMLDivElement]]}]|map[m:{[[object HTMLDivElement]]}]|map[string]struct { L []dom.Element }",
+	);
+});
+
+test("fmt prints a slice of structs holding a .d.ts object held in an any", () => {
+	const [a, b] = nestedForm(
+		"[]struct{ P Plain }{{plainObj}}",
+		"[]struct{ P dom.Element }{{el}}",
+	);
+	assertEqual(
+		a,
+		"[{[object Plain]}]|[{P:[object Plain]}]|[{[object Plain]}]|[]struct { P Plain }",
+	);
+	assertEqual(
+		b,
+		"[{[object HTMLDivElement]}]|[{P:[object HTMLDivElement]}]|[{[object HTMLDivElement]}]|[]struct { P dom.Element }",
+	);
+});
+
+test("fmt prints an anonymous struct holding a .d.ts slice held in an any", () => {
+	const [a, b] = nestedForm(
+		"struct{ L []Plain }{plainList}",
+		"struct{ L []dom.Element }{elList}",
+	);
+	assertEqual(
+		a,
+		"{[[object Plain]]}|{L:[[object Plain]]}|{[[object Plain]]}|struct { L []Plain }",
+	);
+	assertEqual(
+		b,
+		"{[[object HTMLDivElement]]}|{L:[[object HTMLDivElement]]}|{[[object HTMLDivElement]]}|struct { L []dom.Element }",
+	);
+});
+
+test("fmt prints a pointer to a struct holding a .d.ts object held in an any", () => {
+	const [a, b] = nestedForm(
+		"&struct{ P Plain }{plainObj}",
+		"&struct{ P dom.Element }{el}",
+	);
+	assertEqual(
+		a,
+		"&{[object Plain]}|&{P:[object Plain]}|&{[object Plain]}|*struct { P Plain }",
+	);
+	assertEqual(
+		b,
+		"&{[object HTMLDivElement]}|&{P:[object HTMLDivElement]}|&{[object HTMLDivElement]}|*struct { P dom.Element }",
+	);
+});
+
+test("fmt prints a pointer to a .d.ts slice held in an any", () => {
+	const [a, b] = nestedForm("&pl", "&elList");
+	assertEqual(
+		a,
+		"&[[object Plain]]|&[[object Plain]]|&[[object Plain]]|*[]Plain",
+	);
+	assertEqual(
+		b,
+		"&[[object HTMLDivElement]]|&[[object HTMLDivElement]]|&[[object HTMLDivElement]]|*[]dom.Element",
+	);
+});
+
+test("fmt prints named composites of .d.ts values and cross-origin elements in an any", () => {
+	const head = FMT_HEAD.replace(
+		"type Box struct",
+		"type S struct{ L []Plain }\ntype MySL []Plain\n\ntype Box struct",
+	);
+	const out = runHost(
+		`${head}
+	var s any = S{plainList}
+	var ps any = &S{plainList}
+	var c any = struct{ P Plain }{crossWin}
+	var m any = map[string][]Plain{"c": {crossWin}}
+	fmt.Printf("%v|%+v|%d|%T\\n", s, s, s, s)
+	fmt.Printf("%v|%T\\n", ps, ps)
+	fmt.Printf("%v|%+v|%T\\n", c, c, c)
+	fmt.Printf("%v|%T\\n", m, m)
+	var l any = MySL{plainObj}
+	fmt.Printf("%v|%d|%T\\n", l, l, l)
+}
+`,
+		{ crossWin: crossOrigin() },
+	);
+	assertEqual(
+		out,
+		[
+			"{[[object Plain]]}|{L:[[object Plain]]}|{[%!d(Plain=[object Plain])]}|main.S",
+			"&{[[object Plain]]}|*main.S",
+			"{[object]}|{P:[object]}|struct { P Plain }",
+			"map[c:[[object]]]|map[string][]Plain",
+			"[[object Plain]]|[%!d(Plain=[object Plain])]|main.MySL",
+		].join("\n"),
+	);
+});
+
+test("%p of a .d.ts object is its address, direct and in an any", () => {
+	const out = runHost(
+		`${FMT_HEAD}
+	var a any = plainObj
+	p1, p2, pe := fmt.Sprintf("%p", plainObj), fmt.Sprintf("%p", a), fmt.Sprintf("%p", el)
+	pc := fmt.Sprintf("%p", crossWin)
+	fmt.Println(p1[:2], pe[:2], pc[:2], p1 == p2, p1 != pe, pc != p1)
+}
+`,
+		{ crossWin: crossOrigin() },
+	);
+	assertEqual(out, "0x 0x 0x true true true");
+});
+
+test("%p of a nil .d.ts slice or map in an any is 0x0", () => {
+	const out = runHost(`${FMT_HEAD}
+	var nl []Plain
+	var nm map[string]Plain
+	var nel []dom.Element
+	var nem map[string]dom.Element
+	var a, b, c, d any = nl, nm, nel, nem
+	fmt.Println(fmt.Sprintf("%p %p %p %p", a, b, c, d))
+	fmt.Printf("%v %v %#v\\n", a, b, a)
+}
+`);
+	assertEqual(out, ["0x0 0x0 0x0 0x0", "[] map[] []Plain(nil)"].join("\n"));
+});
+
+test("fmt prints nil .d.ts slices nested in an any as [] and sorts number keys", () => {
+	const out = runHost(`${FMT_HEAD}
+	var s any = [][]Plain{nil, plainList}
+	var m any = map[string][]Plain{"a": nil, "b": plainList}
+	var k any = map[int]Plain{10: plainObj, 2: plainObj}
+	var n any = map[string]map[string]Plain{"a": nil}
+	var ps any = []*Plain{nil}
+	fmt.Println(s)
+	fmt.Println(m)
+	fmt.Println(k)
+	fmt.Println(n, ps)
+}
+`);
+	assertEqual(
+		out,
+		[
+			"[[] [[object Plain]]]",
+			"map[a:[] b:[[object Plain]]]",
+			"map[2:[object Plain] 10:[object Plain]]",
+			"map[a:map[]] [<nil>]",
+		].join("\n"),
+	);
+});
+
+test("fmt names local .d.ts types another file or a namespace declares, and another package's", () => {
+	const out = withTempDir(
+		{
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./lib"
+	"js:./types.d.ts"
+)
+
+func main() {
+	var a any = struct{ L []Plain }{plainList}
+	var b any = &struct{ I N.Item }{item}
+	fmt.Printf("%v|%T %v|%T\\n", a, a, b, b)
+	fmt.Printf("%v|%T\\n", lib.Get(), lib.Get())
+	other()
+}
+`,
+			"other.go": `package main
+
+import (
+	"fmt"
+	"js:./other.d.ts"
+)
+
+func other() {
+	var o any = struct{ P Plain }{otherObj}
+	fmt.Printf("%v|%T\\n", o, o)
+}
+`,
+			"lib/lib.go": `package lib
+
+import "js:../types.d.ts"
+
+func Get() any { return &plainList }
+`,
+			"types.d.ts": `${HOST_DTS}declare namespace N { interface Item { y: number; } }
+declare const item: N.Item;
+`,
+			"other.d.ts": `interface Plain { z: string; }
+declare const otherObj: Plain;
+`,
+		},
+		(dir) => {
+			const { res, errors } = toCompileResult(() => compileDir(dir));
+			assertEqual(errors.map((e) => e.message).join(), "");
+			return runJs(res.js, {
+				plainList: [hostObj("Plain")],
+				item: hostObj("Item"),
+				otherObj: hostObj("Other"),
+			});
+		},
+	);
+	assertEqual(
+		out,
+		[
+			"{[[object Plain]]}|struct { L []Plain } &{[object Item]}|*struct { I Item }",
+			"&[[object Plain]]|*[]Plain",
+			"{[object Other]}|struct { P Plain }",
+		].join("\n"),
+	);
+});
+
 test("== on structs and arrays holding a cross-origin .d.ts object compares it by identity", () => {
 	const out = runHost(
 		`${FMT_HEAD}
@@ -2108,7 +2355,6 @@ func main() { take(plainObj) }
 test("the host fmt intrinsics are declared and compile on js and wasm", () => {
 	assertEqual(INTRINSICS.get("fmt_host_type"), "func(any) string");
 	assertEqual(INTRINSICS.get("fmt_host_value"), "func(any, bool) string");
-	assertEqual(INTRINSICS.get("fmt_deref"), "func(any) any");
 	const main = `package main
 
 import "fmt"

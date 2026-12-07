@@ -624,6 +624,12 @@ func (p *pp) printArg(a fmtrt.Arg, verb rune) {
 		return
 	}
 
+	// A `.d.ts` object named by its static type is the host object it is (see
+	// printDesc), for %p as for the other verbs.
+	if a.K == fmtrt.KInterface && a.T != "" {
+		a = fmtrt.Arg{K: fmtrt.KNone, T: a.T, V: a.V}
+	}
+
 	// Special processing considerations.
 	// %T (the value's type) and %p (its address) are special; we always do them first.
 	switch verb {

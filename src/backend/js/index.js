@@ -232,7 +232,6 @@ const JS_INTRINSICS = {
 		`const r = ${f}(${t}); return r && typeof r.then === "function" ? r : null;`,
 	fmt_ptr_id: ([v]) =>
 		`if (${v} === null || ${v} === undefined || (typeof ${v} !== "object" && typeof ${v} !== "function")) return 0n; const t = (globalThis.__fmtptr ??= { m: new WeakMap(), n: 1 }); let id = t.m.get(${v}); if (!id) { id = t.n++; t.m.set(${v}, id); } return BigInt(id);`,
-	fmt_deref: ([p]) => `return ${p}.value;`,
 	fmt_host_type: ([v]) =>
 		`if (${v} === null || ${v} === undefined || (typeof ${v} !== "object" && typeof ${v} !== "function")) return ""; const h = globalThis.__gfHostT?.get(${v}); if (h !== undefined) return h; try { const t = ${v}.__t; return typeof t === "string" && (t.charCodeAt(0) === 91 || t.startsWith("map[")) ? t : ""; } catch { return ""; }`,
 	// A Go struct (it has `__clone`) is none of these: its toString is its

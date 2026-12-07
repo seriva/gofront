@@ -162,15 +162,6 @@ func (r *registry) remember(p any, id uint64) {
 //gofront:intrinsic fmt_ptr_id
 func ptrID(v any) uint64
 
-// Deref is the value the pointer p points to, as an interface value that
-// keeps the type tag it has. The description of a slice or map of local
-// `.d.ts` types, which the generated file spells with `any` for them, keeps
-// its identity in Ptr this way: converting it to `any` there would tag it
-// `[]interface {}` over the tag of its real type.
-//
-//gofront:intrinsic fmt_deref
-func Deref(p any) any
-
 // HostType is the Go type a `.d.ts` object, slice or map held in an interface
 // was tagged with ("" when it has none).
 //

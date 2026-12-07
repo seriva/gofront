@@ -410,6 +410,14 @@ export class TypeChecker {
 		}
 	}
 
+	// Binds in the generated `file` the name `name` it gives the type `type`
+	// (a local declaration file's type, which no file binds by a name every
+	// file's imports agree on).
+	bindGeneratedType(file, name, type) {
+		this._bindImportedType(file, name, type);
+		this._generatedKeys.add(name);
+	}
+
 	// Whether `name` is a type declared inside a function or block.
 	isFunctionLocalType(name) {
 		return this._localTypes.has(name);
