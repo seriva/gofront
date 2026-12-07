@@ -221,7 +221,7 @@ Re-probed on `main` `5dd68224` (no `src/` change since `51365840`) via `.probes/
   - Done when: all match Go
 
 ### Phase 5: Generic expression forms and local generic types (root `generic-expr-forms`)
-- [ ] Task 5.1: Instantiated aliases as conversion, method-expression (incl. generic type aliases `type A[T any] = Box[T]; A[int].Get(...)`, folded 2026-12-02 PR #361) and type-argument expressions (F15, R-gx1)
+- [x] Task 5.1: Instantiated aliases as conversion, method-expression (incl. generic type aliases `type A[T any] = Box[T]; A[int].Get(...)`, folded 2026-12-02 PR #361) and type-argument expressions (F15, R-gx1)
   - Files: `src/typechecker/expressions.js` (`_genericTypeRef`), `src/typechecker/resolve.js`
   - Test: `test/unit/types/generics.test.js`: F15 (`{5}`), R-gx1 (`6`), and `type A[T any] = Box[T]; _ = A[int].Get(Box[int]{1})` (`1`) on all targets; controls `x.(Alias[int])`, `Alias[int]{5}`
   - Done when: all three run on all targets

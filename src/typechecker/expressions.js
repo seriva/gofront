@@ -1371,12 +1371,11 @@ export const expressionCheckMethods = {
 			// `iter.Seq[int]`: a generic type behind a package qualifier.
 			if (scope.lookup(base.expr.name)?.kind !== "namespace") return null;
 			t = this._typeNamed(`${base.expr.name}.${base.field}`);
-			if (!t?._generic || t._generic.isAlias) return null;
+			if (!t?._generic) return null;
 		} else {
 			if (base?.kind !== "Ident") return null;
 			t = this.types.get(base.name);
-			if (!t?._generic || t._generic.isAlias || scope.lookup(base.name) !== t)
-				return null;
+			if (!t?._generic || scope.lookup(base.name) !== t) return null;
 		}
 		if (expr.kind === "IndexExpr") {
 			// `Box[*int]`, `Box[Box[int]]`, `Box[strings.Builder]`: one type
