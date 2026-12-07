@@ -3,7 +3,12 @@
 
 import { parseJsonTag } from "../parser/struct-tag.js";
 import { foldConstExpr } from "./const-fold.js";
-import { exprText, operandKind, typeNodeText } from "./operand-text.js";
+import {
+	constValueText,
+	exprText,
+	operandKind,
+	typeNodeText,
+} from "./operand-text.js";
 import { EXCLUDED_STDLIB_MEMBERS } from "./stdlib/excluded.js";
 import {
 	ANY,
@@ -26,6 +31,11 @@ import {
 	TAINTED_ANY,
 	typedArrayConstructorForElem,
 	typeStr,
+	UNTYPED_BOOL,
+	UNTYPED_COMPLEX,
+	UNTYPED_FLOAT,
+	UNTYPED_INT,
+	UNTYPED_STRING,
 	underlyingOf,
 	VOID,
 	WASM_STDLIB_MEMBERS,
@@ -37,6 +47,22 @@ import {
 // Nesting depth of in-progress instances of one generic type before the
 // instantiation is reported as a cycle.
 const MAX_INSTANTIATION_DEPTH = 32;
+
+// The operands of an array length expression that may hold a call.
+const LENGTH_OPERANDS = {
+	ParenExpr: (e) => [e.expr],
+	UnaryExpr: (e) => [e.operand],
+	BinaryExpr: (e) => [e.left, e.right],
+};
+
+// The untyped type of a folded constant value, by its kind.
+const UNTYPED_OF_CONST = {
+	INT: UNTYPED_INT,
+	FLOAT: UNTYPED_FLOAT,
+	STRING: UNTYPED_STRING,
+	BOOL: UNTYPED_BOOL,
+	COMPLEX: UNTYPED_COMPLEX,
+};
 
 // Type nodes in a constraint position, where a constraint interface may
 // appear. A property of the AST node, so it is shared by every checker: an
@@ -291,14 +317,8 @@ export const resolveMethods = {
 					const fromScope = scope.lookup(node.name);
 					if (fromScope?.kind === "typeParam") return fromScope;
 					if (fromScope?.kind === "aliasArg") return fromScope.type;
-					// Generated Go names predeclared types whatever the user bound.
-					const valueKind =
-						this._ungated === 0
-							? (scope.valueKindOf(node.name) ??
-								this._packageValueKind(node.name, scope))
-							: null;
-					if (valueKind)
-						return this.err(`${node.name} (${valueKind}) is not a type`, node);
+					const notAType = this._valueNamedAsType(node.name, node, scope);
+					if (notAType) return notAType;
 				}
 				if (BASIC_TYPES[node.name])
 					return node.name === "any" ? DECLARED_ANY : BASIC_TYPES[node.name];
@@ -657,7 +677,7 @@ export const resolveMethods = {
 			const e = depth < 16 ? scope.lookupConstExpr(name) : null;
 			return e ? foldConstExpr(e, (n) => resolve(n, depth + 1)) : undefined;
 		};
-		if (this._reportShadowedConversionLen(size, scope)) return size;
+		if (this._reportValueCallLen(size, scope)) return size;
 		let n = Number.NaN;
 		try {
 			const lit = foldConstExpr(size, resolve);
@@ -681,10 +701,27 @@ export const resolveMethods = {
 		return 0;
 	},
 
+	// `name` written where a type is meant while its nearest binding is a
+	// value: Go's `x (local variable) is not a type`. Reports it and returns
+	// the error type, or returns null. Generated Go names predeclared types
+	// whatever the user bound.
+	_valueNamedAsType(name, node, scope) {
+		if (!name || !scope || this._ungated !== 0) return null;
+		const kind = this._valueKind(name, scope);
+		return kind ? this.err(`${name} (${kind}) is not a type`, node) : null;
+	},
+
+	// What a diagnostic calls the value `name` names in `scope` (`parameter`,
+	// `constant`, ...), or null when its nearest binding is no value. A
+	// package-level value counts before it is collected.
+	_valueKind(name, scope) {
+		return scope.valueKindOf(name) ?? this._packageValueKind(name, scope);
+	},
+
 	// What the package declares `name` as, when it is a value and no binding
 	// below the package scope (a local type) is nearer; null otherwise.
 	_packageValueKind(name, scope) {
-		const kind = this._pkgValueKinds?.get(name);
+		const kind = this._pkgValues?.get(name)?.kind;
 		if (!kind) return null;
 		const owner = scope.lookupScope(name);
 		return !owner || owner === this.universe || owner === this.globals
@@ -692,41 +729,119 @@ export const resolveMethods = {
 			: null;
 	},
 
-	// `[int(5)]T` where the package declares `func int`: the call is no
-	// conversion, so the length is not constant. Reports it and returns true.
-	_reportShadowedConversionLen(size, scope) {
-		const call = this._packageFuncCall(size, scope);
+	// `[int(5)]T` or `[len("abc")]T` where `int` or `len` names a function,
+	// variable or constant: the call is no conversion or builtin, so the
+	// length is not constant. Reports it and returns true.
+	_reportValueCallLen(size, scope) {
+		const call = this._valueCall(size, scope);
 		if (!call) return false;
-		const decl = this._pkgFuncDecls.get(call.func.name);
-		const type = decl.returnType
-			? this.resolveTypeNode(decl.returnType, this.globals)
-			: VOID;
-		this.err(
-			`invalid array length ${exprText(size)} (${operandKind(size, typeStr(type), false)}): must be constant`,
-			size,
-		);
+		const name = call.func.name;
+		const owner = scope.lookupScope(name);
+		if (owner && owner !== this.universe) {
+			// Declared already: the call's own error (calling a constant) is
+			// the only one, as in Go.
+			if (size._type === undefined) this.checkExpr(size, scope);
+			if (!call._type?._tainted) this._reportNonConstantArrayLen(size, scope);
+			return true;
+		}
+		this.err(this._earlyValueCallLenText(size, call), size);
 		return true;
 	},
 
-	// The first call of a package-level func that no nearer binding shadows
-	// within the operands of `expr`, or null.
-	_packageFuncCall(expr, scope) {
-		if (expr?.kind === "ParenExpr")
-			return this._packageFuncCall(expr.expr, scope);
-		if (expr?.kind === "UnaryExpr")
-			return this._packageFuncCall(expr.operand, scope);
-		if (expr?.kind === "BinaryExpr")
-			return (
-				this._packageFuncCall(expr.left, scope) ??
-				this._packageFuncCall(expr.right, scope)
-			);
-		const name = expr?.kind === "CallExpr" ? expr.func?.name : null;
-		if (!name || expr.func.kind !== "Ident" || !this._pkgFuncDecls?.has(name))
-			return null;
+	// The first call within `expr` (its operands, and the arguments of a
+	// conversion or builtin call) whose callee names a value, or null.
+	_valueCall(expr, scope) {
+		let parts = LENGTH_OPERANDS[expr?.kind]?.(expr);
+		if (!parts) {
+			if (expr?.kind !== "CallExpr" || expr.func?.kind !== "Ident") return null;
+			if (this._callsValue(expr.func.name, scope)) return expr;
+			parts = expr.args ?? [];
+		}
+		for (const part of parts) {
+			const inner = this._valueCall(part, scope);
+			if (inner) return inner;
+		}
+		return null;
+	},
+
+	// Whether the nearest binding of `name` is a value: a variable, constant
+	// or function a block or the package declares (the package's before they
+	// are collected), not a type or builtin.
+	_callsValue(name, scope) {
 		const owner = scope.lookupScope(name);
-		return !owner || owner === this.universe || owner === this.globals
-			? expr
-			: null;
+		if (owner && owner !== this.universe)
+			return ["var", "const", "func"].includes(owner.object(name)?.kind);
+		return this._pkgValues?.has(name) ?? false;
+	},
+
+	// The diagnostic for an array length that calls the package-level value
+	// `call.func` while types are collected, before the value is declared.
+	_earlyValueCallLenText(size, call) {
+		const name = call.func.name;
+		const entry = this._pkgValues.get(name);
+		const type = this._earlyPackageValueType(name, entry);
+		if (entry.kind === "constant")
+			return this._earlyConstCallText(name, entry, type);
+		const fn = type ? this._deepUnderlying(this.resolveType(type)) : null;
+		if (type && fn?.kind !== "func")
+			return `invalid operation: cannot call ${name} (variable of type ${typeStr(type)}): ${typeStr(type)} is not a function`;
+		return this._nonConstantCallLenText(
+			size,
+			call,
+			entry.decl?.typeParams ? null : fn,
+		);
+	},
+
+	// `invalid array length f(5) (value of type T): must be constant`, where
+	// the result of `fn` types the length only when the call is the length.
+	_nonConstantCallLenText(size, call, fn) {
+		let whole = size;
+		while (whole?.kind === "ParenExpr") whole = whole.expr;
+		const ret = whole === call ? fn?.returns?.[0] : null;
+		const what = ret ? ` (${operandKind(size, typeStr(ret), false)})` : "";
+		return `invalid array length ${exprText(size)}${what}: must be constant`;
+	},
+
+	// The type of a package-level value before it is collected: a function's
+	// signature, a variable's declared or early-known type, a constant's
+	// declared type or the untyped type of its value; null when unknown.
+	_earlyPackageValueType(name, entry) {
+		if (entry.kind === "function") {
+			const s = new Scope(this.globals);
+			this._injectTypeParams(entry.decl, s, this.globals);
+			return this._resolveFuncTypeNode(entry.decl, s);
+		}
+		if (entry.spec.type)
+			return this.resolveTypeNode(entry.spec.type, this.globals);
+		if (entry.kind === "package-level variable") {
+			const at = entry.spec.names.indexOf(name);
+			const init = entry.spec.value?.[at];
+			const known = this._earlyExprType(init, this.globals);
+			if (known || !init) return known;
+			const v = this._constValue(init, this.globals);
+			return v ? defaultType(UNTYPED_OF_CONST[v.k]) : null;
+		}
+		const v = this._earlyConstValue(name);
+		return v ? UNTYPED_OF_CONST[v.k] : null;
+	},
+
+	// The value of the package-level constant `name` before it is collected
+	// (a universe name such as `len` would answer for it), or null.
+	_earlyConstValue(name) {
+		const init = this.globals.lookupConstExpr(name);
+		return init ? this._constValue(init, this.globals) : null;
+	},
+
+	// `cannot call len (untyped int constant 1)`, `(constant 1 of type int8)`:
+	// a call of a package-level constant described before it is collected.
+	_earlyConstCallText(name, entry, type) {
+		const v = this._earlyConstValue(name);
+		const value = v ? ` ${constValueText(v)}` : "";
+		const typeText = type ? typeStr(type) : "constant";
+		let what = `constant${value}`;
+		if (type && entry.spec.type) what = `constant${value} of type ${typeText}`;
+		else if (type) what = `${typeText} constant${value}`;
+		return `invalid operation: cannot call ${name} (${what}): ${typeText} is not a function`;
 	},
 
 	// A length that is not a constant at all (`[len(s)]T` with a slice, `[n]T`
@@ -839,6 +954,8 @@ export const resolveMethods = {
 			(node.expr?.kind === "Ident" ? node.expr.name : null) ??
 			qualified;
 		const typeArgs = node.typeArgs ?? (node.index ? [node.index] : []);
+		const notAType = !qualified && this._valueNamedAsType(name, node, scope);
+		if (notAType) return notAType;
 		const base = name
 			? this._typeOfName(name, node, scope)
 			: node.expr

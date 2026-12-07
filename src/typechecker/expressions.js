@@ -1842,18 +1842,17 @@ export const expressionCheckMethods = {
 			);
 		}
 		const inner = new Scope(scope);
-		for (const p of expr.params)
-			inner.define(
-				p.name,
-				p.type ? this._paramType(p, scope) : ANY,
-				"parameter",
-			);
+		const params = expr.params.map((p) => ({
+			name: p.name,
+			type: p.type ? this._paramType(p, scope) : ANY,
+			varKind: "parameter",
+		}));
 		const ret = expr.returnType
 			? this.resolveTypeNode(expr.returnType, scope)
 			: VOID;
-		const bodyRet = this._injectNamedReturns(expr.returnType, inner)
-			? copyType(ret, { _hasNamedReturns: true })
-			: ret;
+		const results = this._namedResults(expr.returnType, scope);
+		this._bindSignature(inner, [...params, ...(results ?? [])], expr);
+		const bodyRet = results ? copyType(ret, { _hasNamedReturns: true }) : ret;
 		const savedDefer = this._deferCount;
 		const savedLabels = this._labels;
 		const savedJsBody = this._jsCallbackBody;

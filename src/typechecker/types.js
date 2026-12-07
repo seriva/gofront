@@ -1411,8 +1411,12 @@ export class Scope {
 	}
 	// Binds `name` to a type declaration (`type T ...`, `type T = ...`): a
 	// reference to it names a type, whatever other bindings share its name.
-	defineType(name, type) {
+	// `implicit`: a generic receiver's type parameter the receiver does not
+	// spell (`func (b Box[U])` of `Box[T]` still binds T); no declaration of
+	// the block, so a parameter or local of its name is no redeclaration.
+	defineType(name, type, implicit = false) {
 		this._bind(name, "type", type);
+		if (implicit) this.objects.get(name).implicit = true;
 	}
 	// What a use of `name` as a type is reported as when the nearest binding is
 	// a value (`local variable`, `constant`, `function`, ...), else null: a
@@ -1429,6 +1433,19 @@ export class Scope {
 		// Predeclared host globals (`Element`, `Response`) carry no kind: the
 		// same name is also a type.
 		return obj.varKind;
+	}
+	// Records that this block declares a type the source spells `name`,
+	// whatever name it is bound under (a local type renamed apart, `x__L1`).
+	noteWrittenType(name) {
+		this._writtenTypes ??= new Set();
+		this._writtenTypes.add(name);
+	}
+	// Whether this block itself declares `name`: any binding of it, or a
+	// local type the source spells `name`.
+	declaresHere(name) {
+		const own = this.objects.get(name);
+		if (own) return !own.implicit;
+		return this._writtenTypes?.has(name) ?? false;
 	}
 	// True when the binding `name` resolves to is a type declaration, not a
 	// variable, constant, function, parameter or package that shares the name.
