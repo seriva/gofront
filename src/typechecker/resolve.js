@@ -1951,6 +1951,43 @@ export const resolveMethods = {
 		const base = this._deepUnderlying(constraint);
 		if (base?.kind === "interface")
 			this._checkInterfaceConstraint(typeArg, base, constraint, node);
+		else if (base && constraint.kind !== "typeParam")
+			this._checkExactConstraint(typeArg, constraint, node);
+	},
+
+	// A type parameter has no type set to constrain with: `[T T]`, `[T any, U T]`.
+	_rejectTypeParamConstraints(typeParams, scope) {
+		for (const tp of typeParams ?? []) {
+			const c = tp.constraint;
+			if (c?.kind === "TypeName" && scope.lookup(c.name)?.kind === "typeParam")
+				this.err("cannot use a type parameter as constraint", c);
+		}
+	},
+
+	// A constraint that is not an interface (`[T X]`, `[U []T]`) is shorthand
+	// for `interface{ X }`: its type set is the one type. A type parameter
+	// argument satisfies it when every type of its own set is that type.
+	_checkExactConstraint(typeArg, constraint, node) {
+		if (typeArg?._tainted || constraint._tainted) return;
+		const ok =
+			typeArg?.kind === "typeParam"
+				? this._typeParamTermsAll(typeArg, (t) => identical(t, constraint))
+				: identical(typeArg, constraint);
+		if (!ok)
+			this.err(
+				`${typeStr(typeArg)} does not satisfy ${typeStr(constraint)}`,
+				node,
+			);
+	},
+
+	// Whether the type set of type parameter `tp` is a non-empty list of types
+	// that all satisfy `pred`; an unrestricted constraint has no list.
+	_typeParamTermsAll(tp, pred) {
+		const terms = this._constraintTerms(
+			this._resolvedTypeParamConstraint(tp),
+			new Set(),
+		);
+		return Boolean(terms?.length) && terms.every(pred);
 	},
 
 	// The registry's entry for the bare-named type `t`. Two imported packages

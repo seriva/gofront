@@ -690,7 +690,7 @@ import "fmt"
 
 type Alias[int32 any] = []int32
 
-type Any[any any] = []any
+type Any[any comparable] = []any
 
 func main() {
 	a := Alias[string]{"hi"}

@@ -1721,6 +1721,7 @@ export class TypeChecker {
 				return t;
 			});
 			bindTypeParamPeers(typeParamTypes);
+			this._rejectTypeParamConstraints(decl.typeParams, typeScope);
 			const pkgName = this._currentPkgName ?? this.pkgName;
 			const existing = this.types.get(decl.name);
 			const named =
@@ -1866,6 +1867,7 @@ export class TypeChecker {
 			return t;
 		});
 		bindTypeParamPeers(typeParamTypes);
+		this._rejectTypeParamConstraints(decl.typeParams, typeScope);
 		// Resolve once with the parameters in scope to report errors in the
 		// aliased type at the declaration.
 		const underlying = this.resolveTypeNode(decl.type, typeScope);
@@ -1896,6 +1898,7 @@ export class TypeChecker {
 				return t;
 			});
 			bindTypeParamPeers(typeParamTypes);
+			this._rejectTypeParamConstraints(decl.typeParams, resolveScope);
 		}
 		if (decl.kind === "MethodDecl") {
 			const recvNamedType = this.types.get(decl.recvType.name);

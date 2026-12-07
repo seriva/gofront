@@ -544,8 +544,7 @@ export const expressionCheckMethods = {
 			c.kind === "IndexExpr"
 		)
 			return this._constraintTerms(this.resolveTypeNode(c, scope), seen, scope);
-		if (c.kind === "named")
-			return this._constraintTerms(c.underlying, seen, scope);
+		if (c.kind === "named") return this._namedConstraintTerms(c, seen, scope);
 		if (c.kind === "interface") return this._interfaceTerms(c, seen, scope);
 		if (c.kind === "typeParam")
 			return this._constraintTerms(c.constraint, seen, scope);
@@ -562,6 +561,15 @@ export const expressionCheckMethods = {
 			out.push(...inner);
 		}
 		return out;
+	},
+
+	// A named constraint: an interface contributes its type set, and a defined
+	// non-interface `X` (`[T X]`) the set `{X}`.
+	_namedConstraintTerms(c, seen, scope) {
+		const under = this.resolveType(c.underlying);
+		if (under && under.kind !== "interface" && under.kind !== "typeParam")
+			return [c];
+		return this._constraintTerms(c.underlying, seen, scope);
 	},
 
 	// An interface's type set is the intersection of its own union and the

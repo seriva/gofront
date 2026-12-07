@@ -207,7 +207,7 @@ Re-probed on `main` `5dd68224` (no `src/` change since `51365840`) via `.probes/
   - Done when: valid module and Go's output on wasm (no `Unknown field` ICE)
 
 ### Phase 4: One constraint-satisfaction rule (root `constraint-satisfaction`)
-- [ ] Task 4.1: `typeSet` + `satisfies` for every constraint kind; a type parameter as constraint rejected (F138, F141, F82, R-con3, R-con4, R-con5)
+- [x] Task 4.1: `typeSet` + `satisfies` for every constraint kind; a type parameter as constraint rejected (F138, F141, F82, R-con3, R-con4, R-con5)
   - Files: `src/typechecker/resolve.js`
   - Test: `test/unit/types/generics.test.js`: F138, F141, R-con3, R-con4 (`does not satisfy`), F82, R-con5 (`cannot use a type parameter as constraint`); S-con1/S-con2 controls still rejected
   - Done when: Go's substrings on every target

@@ -5980,6 +5980,105 @@ func main() {
 	assertErrorContains(errors, "Foo");
 });
 
+section("Constraint satisfaction — every constraint kind");
+
+// Compile errors of `src` on `js`, `both` and `wasm`.
+const rejectedOnAllTargets = (src, want) => {
+	for (const target of ["js", "both", "wasm"]) {
+		const { errors } =
+			target === "wasm" ? compileWasm(src) : compile(src, { target });
+		try {
+			assertErrorContains(errors ?? [], want);
+		} catch (e) {
+			throw new Error(`${target}: ${e.message}`);
+		}
+	}
+};
+
+for (const [name, src, want] of [
+	[
+		"a type argument outside an exact-type constraint of a generic type",
+		`package main
+type S[T any, U []T] struct{}
+func main() { var x S[int, []string]; _ = x }
+`,
+		"[]string does not satisfy []int",
+	],
+	[
+		"a type argument outside an exact-type constraint of a generic function",
+		`package main
+func G[T any, U []T](u U) {}
+func main() { G[int, []string](nil) }
+`,
+		"[]string does not satisfy []int",
+	],
+	[
+		"a defined type outside a plain type constraint of a function",
+		`package main
+type X int
+type Y int
+func Show[T X](v T) {}
+func main() { Show(Y(1)) }
+`,
+		"Y does not satisfy X",
+	],
+	[
+		"a defined type outside a plain type constraint of a generic type",
+		`package main
+type X int
+type Y int
+type B[T X] struct{}
+func main() { var b B[Y]; _ = b }
+`,
+		"Y does not satisfy X",
+	],
+	[
+		"a type parameter as the constraint of a generic type",
+		`package main
+type Box[T T] struct{}
+func main() {}
+`,
+		"cannot use a type parameter as constraint",
+	],
+	[
+		"a type parameter as the constraint of a generic function",
+		`package main
+func F[T any, U T]() {}
+func main() {}
+`,
+		"cannot use a type parameter as constraint",
+	],
+	[
+		"a type parameter with a wider constraint than the plain type",
+		`package main
+type X int
+func Show[T X](v T) {}
+func Wrap[U any](u U) { Show(u) }
+func main() {}
+`,
+		"does not satisfy",
+	],
+]) {
+	test(`${name} is rejected`, () => rejectedOnAllTargets(src, want));
+}
+
+test("a type argument identical to an exact-type constraint satisfies it", async () => {
+	await assertAllTargetsOutput(
+		`package main
+type X int
+type S[T any, U []T] struct{ u U }
+func Show[T X](v T) { println(v) }
+func Wrap[U X](u U) { Show(u) }
+func main() {
+	_ = S[int, []int]{}
+	Show(X(2))
+	Wrap(X(3))
+}
+`,
+		"2\n3\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
