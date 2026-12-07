@@ -434,4 +434,41 @@ func main() {
 	);
 });
 
+const PTR_DECLS = `package main
+type P1 *int
+type P2 P1
+`;
+
+test("distinct defined pointer types are not assignable (F52)", () => {
+	const { errors } = compile(`${PTR_DECLS}
+func main() { x := 1; var a P1 = &x; var b P2 = a; _ = b }
+`);
+	assertErrorContains(
+		errors,
+		"cannot use a (variable of pointer type P1) as P2 value",
+	);
+});
+
+test("distinct defined pointer types are not assignable as arguments (R-ms7)", () => {
+	const { errors } = compile(`${PTR_DECLS}
+func g(p P2) {}
+func main() { x := 1; var a P1 = &x; g(a) }
+`);
+	assertErrorContains(
+		errors,
+		"cannot use a (variable of pointer type P1) as P2 value in argument to g",
+	);
+});
+
+test("a defined pointer type is assignable to its unnamed underlying pointer", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import "fmt"
+type P1 *int
+func main() { x := 1; var a P1 = &x; var b *int = a; fmt.Println(b == &x) }
+`,
+		"true\n",
+	);
+});
+
 summarize();

@@ -194,7 +194,9 @@ function valueSuffix(node, val) {
 // same way. An untyped operand is recognised by `isUntypedConst` (the caller
 // then passes the base name as `typeName`) or, when it is omitted, by
 // `node._type`.
-export function operandKind(node, typeName, isUntypedConst) {
+// `typeKind` ("pointer") names the kind of a defined type: "variable of
+// pointer type P".
+export function operandKind(node, typeName, isUntypedConst, typeKind = "") {
 	const val = node?._const ?? node?._cconst ?? node?._typedComplexConst;
 	const t = node?._type;
 	const untyped = isUntypedConst ?? t?.kind === "untyped";
@@ -205,8 +207,9 @@ export function operandKind(node, typeName, isUntypedConst) {
 		if (val) return `untyped ${word} constant${valueSuffix(node, val)}`;
 		return `untyped ${word} value`;
 	}
-	if (val) return `constant${valueSuffix(node, val)} of type ${typeName}`;
+	const type = typeKind ? `${typeKind} type` : "type";
+	if (val) return `constant${valueSuffix(node, val)} of ${type} ${typeName}`;
 	return node?.kind === "Ident"
-		? `variable of type ${typeName}`
-		: `value of type ${typeName}`;
+		? `variable of ${type} ${typeName}`
+		: `value of ${type} ${typeName}`;
 }
