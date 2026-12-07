@@ -19,7 +19,6 @@
 
 import {
 	boxedGlobalNames,
-	computeAnonStructStubs,
 	computeEmbeddedStubs,
 	hasDirectRecover,
 	lowerEmbeds,
@@ -1362,6 +1361,16 @@ export class CodeGen {
 		// The field is named after the type without its package suffix
 		// (`Mutex$$sync` is the field `Mutex`), or after the alias it embeds.
 		const field = jsMemberName(fieldName || embedName.replace(/\$\$.*$/, ""));
+		// An embedded anonymous struct is a plain object: it gets the methods
+		// its own embeds promote before the call.
+		if (stub.anonEmbed) {
+			const recv = this._withAnonMethods(
+				stub.anonEmbed,
+				`this.${field}`,
+				method,
+			);
+			return `${jm}(...__a) { return ${recv}.${jm}(...__a); }`;
+		}
 		// A named non-struct type is boxed: its methods are static, taking
 		// the value (or `{ value }` box for a pointer receiver) as the receiver.
 		if (valueEmbed)

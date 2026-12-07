@@ -1260,7 +1260,7 @@ export class BuiltinsEmitter {
 					return { chain: step, ifaceType };
 				if (this.mod.resolveFuncIndex(methodName) !== null)
 					return { chain: step, methodName };
-				const inner = this.mod.getStructType(typeName);
+				const inner = this.mod.embeddedStructInfo(info, embed);
 				if (inner && !seen.has(inner)) next.push({ info: inner, chain: step });
 			}
 		}

@@ -724,6 +724,20 @@ export const expressionGenMethods = {
 				expr._mapKeying = false;
 			}
 		}
+		// An anonymous struct entering an interface gets the methods its embeds
+		// promote, on the value the interface holds (a typed nil included).
+		if (
+			expr._ifaceSrc &&
+			!expr._anonmWrapping &&
+			this._anonPromotedStubs(expr._ifaceSrc)
+		) {
+			expr._anonmWrapping = true;
+			try {
+				return this._withAnonMethods(expr._ifaceSrc, this.genExpr(expr));
+			} finally {
+				expr._anonmWrapping = false;
+			}
+		}
 		if (
 			expr._ifaceSrc?.kind === "pointer" &&
 			expr._ifaceSrc.base?.kind === "typeParam" &&
@@ -1253,8 +1267,23 @@ export const expressionGenMethods = {
 
 	// Array and struct fields of an anonymous struct, embedded ones included.
 	_anonCloneFields(base) {
+		return this._anonOwnFields(base).filter(([, ft]) =>
+			this._aggregateBase(ft),
+		);
+	},
+
+	// The fields an anonymous struct object holds, in declaration order: an
+	// embedded field once, under its type's name. The fields it promotes are
+	// reached through that field and are not properties of the object.
+	_anonOwnFields(base) {
+		if (Array.isArray(base._structFields))
+			return base._structFields.flatMap((f) =>
+				f.embedded
+					? [[embeddedFieldName(f), f.type]]
+					: (f.names ?? []).map((n) => [n, f.type]),
+			);
 		if (!(base.fields instanceof Map)) return [];
-		return [...base.fields].filter(([, ft]) => this._aggregateBase(ft));
+		return [...base.fields];
 	},
 
 	// Copy of an anonymous struct (no class). Array and struct fields are
@@ -1274,6 +1303,14 @@ export const expressionGenMethods = {
 				this._cloneJs(ft, `__v.${jsMemberName(name)}`),
 			]),
 		);
+		// A copy keeps the source's own properties and deep-copies the
+		// declared array and struct fields. A field an embedded struct promotes
+		// is read through that field, so it is never deep-copied: the object
+		// may not hold it at all.
+		if (!plain) {
+			const props = [...cloned].map(([n, c]) => `${jsMemberName(n)}: ${c}`);
+			return `((__v) => ({ ...__v, ${props.join(", ")} }))(${js})`;
+		}
 		const props = [...base.fields.keys()].map((name) =>
 			cloned.has(name)
 				? `${jsMemberName(name)}: ${cloned.get(name)}`
@@ -1315,7 +1352,7 @@ export const expressionGenMethods = {
 			(isGenericComposite(expr._ifaceSrc) &&
 				!expr._gmapTagging &&
 				Boolean(this._dynTypeKeyExpr(expr._ifaceSrc)));
-		const js = this._withAnonMethods(expr._ifaceSrc, this.genExpr(expr));
+		const js = this.genExpr(expr);
 		if (expr._ifaceBox || tagged) return js;
 		if (
 			!(
@@ -1931,7 +1968,9 @@ export const expressionGenMethods = {
 			const tp = this._genTypeParamMethodExpr(rt, expr.field);
 			if (tp) return tp;
 		}
-		return `((recv, ...args) => recv.${jsMemberName(expr.field)}(...args))`;
+		// An anonymous struct receiver gets the methods its embeds promote.
+		const recv = this._withAnonMethods(rt, "recv", expr.field);
+		return `((recv, ...args) => ${recv}.${jsMemberName(expr.field)}(...args))`;
 	},
 
 	// `x.M` used as a value: binds the receiver now, as Go does.

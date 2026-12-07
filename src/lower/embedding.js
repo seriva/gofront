@@ -81,6 +81,9 @@ function pushStructEmbedStubs(stubs, declared, ctx) {
 			methodName: mName,
 			embedName,
 			fieldName,
+			// An anonymous struct (`type A = struct{ Base }`) has no class: the
+			// stub reaches the method through the struct's own promotions.
+			...(!embedName && { anonEmbed: rawEmbed }),
 			ptrOnly: isPtrOnlyPromotion(rawEmbed, embed, mName, mType),
 			nilPtrRecv: isNilablePtrRecv(rawEmbed, mType),
 			scalarInterior: Boolean(
@@ -132,7 +135,7 @@ function structStubs(resolvedType, ownNames, checker) {
 			continue;
 		}
 		const embedName = embed.kind === "named" ? embed.name : null;
-		if (!embedName) continue;
+		if (!embedName && (!embedBase?.methods?.size || !fieldName)) continue;
 		if (embedBase?.kind !== "struct" || !embedBase.methods) {
 			// A named non-struct type (`time.Duration`, `Num`, `*Num`) promotes
 			// its methods; the stub passes the embedded value, box, or pointer.

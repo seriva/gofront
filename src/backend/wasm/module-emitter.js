@@ -1526,7 +1526,9 @@ export class ModuleEmitter {
 	}
 
 	// A pointer to an anonymous struct is held boxed in an interface (see
-	// isBarePointerToStruct), so its candidates test the pointer box.
+	// isBarePointerToStruct), so its candidates test the pointer box. Its
+	// methods are all promoted, so a nil pointer in the box panics as a nil
+	// dereference before the embedded field is read.
 	_boxAnonPtrCandidates(candidates) {
 		for (const cand of candidates) {
 			const info = this.structTypes.get(cand.recvTypeName);
@@ -1536,7 +1538,21 @@ export class ModuleEmitter {
 				base: info.goStruct,
 			}).typeIndex;
 			cand.isBoxedValue = true;
+			cand.nilPtrPanic = true;
 		}
+	}
+
+	// The layout of the struct an embedded field of `info` holds: a declared
+	// struct, or an anonymous one reached through an alias (`type A =
+	// struct{ Base }`), which has no type name of its own.
+	embeddedStructInfo(info, embed) {
+		const named = this.structTypes.get(embed.typeName ?? embed.name);
+		if (named) return named;
+		let t = info.fields?.[embed.fieldIndex]?.goType;
+		if (t?.kind === "PointerType" || t?.kind === "pointer") t = t.base;
+		if (t?.kind === "TypeName") t = this.checker?.types?.get(t.name);
+		if (t?.kind !== "struct") return null;
+		return this.getAnonStructType(structFieldList(t, this.checker), t);
 	}
 
 	// Interface method dispatch is a `ref.test` chain over every concrete type
@@ -1904,7 +1920,7 @@ export class ModuleEmitter {
 		let fieldBelow = false;
 		for (const embed of info.embeds ?? []) {
 			const embedType = embed.typeName ?? embed.name;
-			const inner = this.structTypes.get(embedType);
+			const inner = this.embeddedStructInfo(info, embed);
 			if (hasFieldNamed(inner, methodName)) fieldBelow = true;
 			const goType = info.fields?.[embed.fieldIndex]?.goType;
 			const isPtr =

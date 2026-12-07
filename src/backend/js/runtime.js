@@ -323,11 +323,14 @@ export const HELPER_SCLONE = `var __sclone = __sclone || function(x) {
 // (hidden from enumeration, so printing and comparison are unaffected).
 // `po` names the methods outside the value's method set (pointer-receiver
 // ones promoted from an embedded value), which interface checks skip.
+// A typed nil pointer in an interface still has the methods, but each reads
+// its embedded field through the nil pointer and panics.
 export const HELPER_ANONM = `var __anonm = __anonm || function(o, m, po) {
   if (o === null || typeof o !== "object") return o;
+  const nilp = o.__nilp === true;
   for (const k of Object.keys(m))
     if (!Object.hasOwn(o, k))
-      Object.defineProperty(o, k, { value: m[k], configurable: true, writable: true });
+      Object.defineProperty(o, k, { value: nilp ? function() { throw new Error("runtime error: invalid memory address or nil pointer dereference"); } : m[k], configurable: true, writable: true });
   if (po && !Object.hasOwn(o, "__pmo"))
     Object.defineProperty(o, "__pmo", { value: po, configurable: true });
   return o;
