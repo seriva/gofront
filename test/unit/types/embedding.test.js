@@ -859,3 +859,113 @@ func main() {
 		"field field field field field\n",
 	);
 });
+
+section("Promoted methods for local named and anonymous structs");
+
+test("local struct embedding a package struct promotes its methods (F13)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Base struct{ N int }
+
+func (b Base) Get() int { return b.N }
+
+func main() {
+	type Sub struct{ Base }
+	s := Sub{Base{12}}
+	fmt.Println(s.Get())
+}
+`,
+		"12\n",
+	);
+});
+
+test("two local struct levels promote methods through both (R-ms3)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Base struct{ N int }
+
+func (b Base) Get() int { return b.N }
+
+func main() {
+	type Mid struct{ Base }
+	type Top struct{ Mid }
+	t := Top{Mid{Base{9}}}
+	fmt.Println(t.Get())
+}
+`,
+		"9\n",
+	);
+});
+
+test("anonymous struct embedding an interface passes the checker", () => {
+	const { errors } = compile(
+		`package main
+
+import "fmt"
+
+type I interface{ M() int }
+type L struct{ N int }
+
+func (l L) M() int { return l.N }
+
+func main() {
+	fmt.Println(struct {
+		I
+		X int
+	}{L{N: 2}, 1}.M())
+}
+`,
+	);
+	assertEqual(errors.length, 0, errors.join("\n"));
+});
+
+test("ambiguous same-depth promotion on a local struct is rejected", () => {
+	const { errors } = compile(`package main
+
+type A struct{}
+
+func (A) M() {}
+
+type B struct{}
+
+func (B) M() {}
+
+func main() {
+	type C struct {
+		A
+		B
+	}
+	var c C
+	c.M()
+}
+`);
+	assertErrorContains(errors, "ambiguous selector");
+});
+
+test("anonymous structs with promoted methods pass the checker", () => {
+	const { errors } = compile(`package main
+
+type Num struct{ N int }
+
+func (n *Num) Inc() { n.N++ }
+func (n Num) Get() int { return n.N }
+
+type G interface{ Get() int }
+
+func main() {
+	var s struct{ Num }
+	s.Inc()
+	var p struct{ *Num }
+	_ = p.Get
+	var g G = struct{ Num }{Num{4}}
+	_ = g
+}
+`);
+	assertEqual(errors.length, 0, errors.join("\n"));
+});

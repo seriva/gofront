@@ -1546,7 +1546,9 @@ export class TypeChecker {
 	// over `Base`) needs the inner promotion first, so repeat until nothing
 	// new is promoted.
 	_promoteEmbeddedMethods() {
-		const structs = [];
+		this._embedderStructs ??= new Set();
+		const structs = [...this._embedderStructs];
+		this._embeddersPromoted = true;
 		for (const type of this.types.values()) {
 			structs.push(type.underlying);
 			const instances = this._genericState.get(type._generic)?.instances;
@@ -1565,6 +1567,21 @@ export class TypeChecker {
 			for (const st of structs)
 				if (this._promoteEmbeddedInto(st)) changed = true;
 		} while (changed || count() !== before);
+	}
+
+	// Every struct type with embedded fields (package-level, local named or
+	// anonymous) needs promoted methods. Those resolved before the pass above
+	// are promoted by it; later ones (function bodies) are promoted here, as
+	// the types they embed are complete by then.
+	_registerEmbedder(struct) {
+		this._embedderStructs ??= new Set();
+		this._embedderStructs.add(struct);
+		if (!this._embeddersPromoted) return;
+		let n;
+		do {
+			n = struct.fields.size;
+			this._promoteEmbeddedInto(struct);
+		} while (struct.fields.size !== n);
 	}
 
 	// Recomputes the methods `struct` gets from its embedded fields, as Go's
@@ -1767,6 +1784,9 @@ export class TypeChecker {
 			underlying.name = decl.name;
 			if (named._pkgName) underlying._pkgName = named._pkgName;
 			underlying.methods = new Map();
+			// Resolving the struct promoted into the map just replaced.
+			promotedMethods.delete(underlying);
+			if (underlying._embeds?.length) this._registerEmbedder(underlying);
 		} else if (underlying.kind !== "interface") {
 			named.methods = new Map();
 		}
