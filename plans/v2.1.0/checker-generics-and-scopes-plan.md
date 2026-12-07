@@ -1,7 +1,7 @@
 # Checker: Scopes, Method Sets & Generics — Design Plan
 
 **Version:** v2.1.0  
-**Status:** Draft  
+**Status:** In Progress  
 **Base branch:** main  
 **Related:** Scheduled from `plans/follow-ups.md` on 2026-12-01 (`/bs-plan follow-ups`, all clusters scheduled by user). Origin PRs #253, #258, #259, #264, #289, #290, #297, #299, #318, #329, #338, #339, #340, #342, #343, #348, #349. Phase 5 reverses the 2.0.0 rule that rejected function-local generic types (pre-release-fixes Task 1.2): Go 1.26 accepts them (probe below). Also unblocks F113, listed in [wasm-backend-fixes-plan.md](wasm-backend-fixes-plan.md) Related.  
 **Release note:** The compiler now follows Go's scope rules for names that shadow types, imports and packages, enforces every kind of type-parameter constraint, and accepts more valid Go: methods promoted through structs declared inside functions and through anonymous structs, renamed receiver type parameters, constraint methods inside generic methods, instantiated generic aliases as conversions, and generic types declared inside functions. Code that used a variable or constant as if it were the type it shadows, or declared a package-level name that an import in the package already uses, is now a compile error, as in Go.
