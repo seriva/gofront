@@ -415,6 +415,67 @@ func main() {}
 	assertErrorContains(errors, "error in union (error contains methods)");
 });
 
+const GENERIC_I = "type I[T any] interface { M(T) }";
+
+for (const [name, decls, want] of [
+	["an instantiated", "func f[T I[int] | int](x T) {}", "I[int]"],
+	["a type-parameter", "func f[T any, U I[T] | int](x U) {}", "I[T]"],
+	["a later type-parameter", "func f[T I[U] | int, U any](x T) {}", "I[U]"],
+	["a parenthesized", "func f[T (I[int]) | int](x T) {}", "I[int]"],
+	["an interface-element", "type C interface { int | I[string] }", "I[string]"],
+	["an aliased", "type A = I[int]\nfunc f[T A | int](x T) {}", "I[int]"],
+	[
+		"a generic-alias",
+		"type A[T any] = I[T]\nfunc f[T A[int] | int](x T) {}",
+		"I[int]",
+	],
+	[
+		"a generic type's",
+		"type S[T I[int] | int] struct{ x T }\nvar _ S[int]",
+		"I[int]",
+	],
+]) {
+	test(`${name} generic interface with methods in a union is rejected`, () => {
+		const { errors } = compile(
+			`package main\n${GENERIC_I}\n${decls}\nfunc main() {}\n`,
+		);
+		assertErrorContains(
+			errors,
+			`cannot use ${want} in union (${want} contains methods)`,
+		);
+	});
+}
+
+test("an unresolved generic union term reports only the unknown type", () => {
+	const { errors } = compile(`package main
+${GENERIC_I}
+func f[T I[Undef] | int](x T) {}
+func main() {}
+`);
+	assertErrorContains(errors, "Unknown type 'Undef'");
+	assertEqual(errors.length, 1);
+});
+
+test("generic method-free and non-interface union terms keep working", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import "fmt"
+${GENERIC_I}
+type B[T any] struct{ x T }
+type J[T any] interface { ~int | ~string }
+type E[T any] interface{}
+type X struct{}
+func (X) M(int) {}
+func f[T B[int] | int](x T) T { return x }
+func g[T J[int] | float64](x T) T { return x }
+func h[T E[int] | int](x T) T { return x }
+func k[T I[int]](x T) { x.M(1) }
+func main() { k(X{}); fmt.Println(f(1), g(2), g(2.5), h(3), f(B[int]{4}).x) }
+`,
+		"1 2 2.5 3 4\n",
+	);
+});
+
 test("embedding by name, any and a plain union keep working", async () => {
 	await assertAllTargetsOutput(
 		`package main
