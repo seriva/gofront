@@ -9,6 +9,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Changed
 - **Breaking:** Like Go, a variable that is only assigned and never read, a `defer` of a builtin that only computes a value, and `break` or `continue` to the outer label of stacked labels are now compile errors. Read or remove the variable, drop the `defer` or use the result, and branch to the innermost label.
+- **Breaking:** Like Go, a variable, parameter, result, constant or function that shadows a type is no longer accepted where the type is meant (`int := 1; var x int` is `int (local variable) is not a type`), and `var v` that redeclares a name of its own block, such as a type switch binding, is an error. Rename the value or the type, or move the declaration into an inner block.
 
 ### Fixed
 - **`//go:embed` errors match Go**: a directive that does not start its line is reported as a misplaced compiler directive, empty, `./` and trailing-slash patterns report `invalid pattern syntax`, a pattern with no match reports `no matching files found`, and `ReadFile` of a directory reports `is a directory`.

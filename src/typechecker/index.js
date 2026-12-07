@@ -866,6 +866,7 @@ export class TypeChecker {
 		this._checkDirectivesAndImportsPass(programs);
 		this._registerConstExprs(programs);
 		this._registerVarSpecs(programs);
+		this._registerPackageFuncs(programs);
 		this._markConstraintPositions(programs);
 		this._collectingTypes = true;
 		this._methodsPending = true;
@@ -1358,6 +1359,30 @@ export class TypeChecker {
 						spec.names.forEach((name, index) => {
 							this._pkgVarSpecs.set(name, { spec, index, busy: false });
 						});
+	}
+
+	// Package-level funcs by name, so an array length that calls one (a func
+	// named `int` shadows the conversion) is known to be no constant while
+	// types are resolved, before the functions are collected.
+	// Also records every package-level value name with the kind a diagnostic
+	// calls it, so a type position that names one is "not a type" however
+	// early it is resolved.
+	_registerPackageFuncs(programs) {
+		this._pkgFuncDecls = new Map();
+		this._pkgValueKinds = new Map();
+		for (const p of programs)
+			for (const d of p.decls) {
+				if (d.kind === "FuncDecl") {
+					this._pkgFuncDecls.set(d.name, d);
+					this._pkgValueKinds.set(d.name, "function");
+				}
+				if (d.kind === "ConstDecl" || d.kind === "VarDecl") {
+					const kind =
+						d.kind === "ConstDecl" ? "constant" : "package-level variable";
+					for (const spec of d.decls)
+						for (const name of spec.names) this._pkgValueKinds.set(name, kind);
+				}
+			}
 	}
 
 	_collectVarsConstsPass(programs) {
@@ -2472,6 +2497,7 @@ export class TypeChecker {
 		this._sharedAllocOk = scope === this.globals;
 		for (const spec of decl.decls) {
 			let type = spec.type ? this.resolveTypeNode(spec.type, scope) : null;
+			this._reportLocalRedeclared(spec, scope);
 			if (spec._embeds && scope === this.globals)
 				this._checkEmbedSpec(spec, type ?? ANY);
 			if (spec.value) {
@@ -2528,6 +2554,16 @@ export class TypeChecker {
 			}
 		}
 		this._sharedAllocOk = savedSharedAlloc;
+	}
+
+	// `var v` where the block already binds `v` (a variable, parameter, or a
+	// type switch clause's binding): Go rejects the second declaration.
+	_reportLocalRedeclared(spec, scope) {
+		if (scope === this.globals) return;
+		spec.names.forEach((name, i) => {
+			if (name === "_" || scope.object(name)?.kind !== "var") return;
+			this.err(`${name} redeclared in this block`, spec._namePos?.[i] ?? spec);
+		});
 	}
 
 	// What a variable declared in `scope` is called in a diagnostic.

@@ -297,3 +297,45 @@ func main() {
 		"3 4\n",
 	);
 });
+
+// A package func named like a conversion is no conversion in an array length.
+for (const target of ["js", "both", "wasm"]) {
+	test(`a package func named int in an array length is not constant (${target})`, () => {
+		assertErrorContains(
+			errorsOn(
+				target,
+				`package main
+
+func int(x float64) float64 { return x }
+
+type A [int(5)]float64
+
+func main() {
+	var a A
+	_ = a
+}
+`,
+			),
+			"array length int(5) (value of type float64): must be constant",
+		);
+	});
+}
+
+test("an array length conversion not shadowed by a package func stays constant", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func helper(x float64) float64 { return x }
+
+type A [int(5)]float64
+
+func main() {
+	var a A
+	fmt.Println(len(a), helper(1))
+}
+`,
+		"5 1\n",
+	);
+});

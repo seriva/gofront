@@ -20,3 +20,9 @@ func main() {
 	f(1)
 	g()
 }
+
+const K = 1
+
+type S struct {
+	a K // ERROR "K (constant) is not a type"
+}

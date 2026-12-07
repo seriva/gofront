@@ -3682,6 +3682,16 @@ const NOT_A_TYPE = [
 		"T (function) is not a type",
 	],
 	[
+		"struct field typed by a package-level function name",
+		"func int() {}\n\ntype S struct{ a int }\n\nfunc main() { _ = S{} }",
+		"int (function) is not a type",
+	],
+	[
+		"struct field typed by a package-level constant name",
+		"const T = 1\n\ntype S struct{ a T }\n\nfunc main() { _ = S{} }",
+		"T (constant) is not a type",
+	],
+	[
 		"function literal parameter",
 		"type T struct{}\n\nfunc main() {\n\t_ = func(T int) {\n\t\tvar x T\n\t\t_ = x\n\t}\n}",
 		"T (parameter) is not a type",
@@ -3836,5 +3846,66 @@ func main() {
 }
 `,
 		"7\n1\n",
+	);
+});
+
+// ── A var cannot redeclare a name of its own block ───────────
+
+section("Redeclared variables in one block");
+
+const REDECLARED = [
+	[
+		"type switch clause binding",
+		"v",
+		"func main() {\n\tvar a any = 1\n\tswitch v := a.(type) {\n\tcase int:\n\t\tvar v = v * 2\n\t\t_ = v\n\t}\n}",
+	],
+	["local variable", "x", "func main() {\n\tx := 1\n\tvar x = 2\n\t_ = x\n}"],
+	[
+		"parameter",
+		"x",
+		"func f(x int) {\n\tvar x = 2\n\t_ = x\n}\n\nfunc main() { f(1) }",
+	],
+];
+
+for (const target of ["js", "both", "wasm"]) {
+	for (const [what, name, src] of REDECLARED) {
+		test(`var redeclaring a ${what} is rejected (${target})`, () => {
+			const full = `package main\n\n${src}\n`;
+			const errors =
+				target === "wasm"
+					? (compileWasm(full).errors ?? [])
+					: (compile(full, { target }).errors ?? []);
+			assertErrorContains(errors, `${name} redeclared in this block`);
+		});
+	}
+}
+
+test("a var in an inner block or another clause may reuse the name", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	var a any = 1
+	switch v := a.(type) {
+	case int:
+		{
+			var v = v * 2
+			fmt.Println(v)
+		}
+	case string:
+		var w = 1
+		fmt.Println(v, w)
+	}
+	x := 1
+	{
+		var x = 2
+		fmt.Println(x)
+	}
+	fmt.Println(x)
+}
+`,
+		"2\n2\n1\n",
 	);
 });

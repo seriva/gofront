@@ -293,7 +293,10 @@ export const resolveMethods = {
 					if (fromScope?.kind === "aliasArg") return fromScope.type;
 					// Generated Go names predeclared types whatever the user bound.
 					const valueKind =
-						this._ungated === 0 ? scope.valueKindOf(node.name) : null;
+						this._ungated === 0
+							? (scope.valueKindOf(node.name) ??
+								this._packageValueKind(node.name, scope))
+							: null;
 					if (valueKind)
 						return this.err(`${node.name} (${valueKind}) is not a type`, node);
 				}
@@ -654,6 +657,7 @@ export const resolveMethods = {
 			const e = depth < 16 ? scope.lookupConstExpr(name) : null;
 			return e ? foldConstExpr(e, (n) => resolve(n, depth + 1)) : undefined;
 		};
+		if (this._reportShadowedConversionLen(size, scope)) return size;
 		let n = Number.NaN;
 		try {
 			const lit = foldConstExpr(size, resolve);
@@ -675,6 +679,54 @@ export const resolveMethods = {
 			size,
 		);
 		return 0;
+	},
+
+	// What the package declares `name` as, when it is a value and no binding
+	// below the package scope (a local type) is nearer; null otherwise.
+	_packageValueKind(name, scope) {
+		const kind = this._pkgValueKinds?.get(name);
+		if (!kind) return null;
+		const owner = scope.lookupScope(name);
+		return !owner || owner === this.universe || owner === this.globals
+			? kind
+			: null;
+	},
+
+	// `[int(5)]T` where the package declares `func int`: the call is no
+	// conversion, so the length is not constant. Reports it and returns true.
+	_reportShadowedConversionLen(size, scope) {
+		const call = this._packageFuncCall(size, scope);
+		if (!call) return false;
+		const decl = this._pkgFuncDecls.get(call.func.name);
+		const type = decl.returnType
+			? this.resolveTypeNode(decl.returnType, this.globals)
+			: VOID;
+		this.err(
+			`invalid array length ${exprText(size)} (${operandKind(size, typeStr(type), false)}): must be constant`,
+			size,
+		);
+		return true;
+	},
+
+	// The first call of a package-level func that no nearer binding shadows
+	// within the operands of `expr`, or null.
+	_packageFuncCall(expr, scope) {
+		if (expr?.kind === "ParenExpr")
+			return this._packageFuncCall(expr.expr, scope);
+		if (expr?.kind === "UnaryExpr")
+			return this._packageFuncCall(expr.operand, scope);
+		if (expr?.kind === "BinaryExpr")
+			return (
+				this._packageFuncCall(expr.left, scope) ??
+				this._packageFuncCall(expr.right, scope)
+			);
+		const name = expr?.kind === "CallExpr" ? expr.func?.name : null;
+		if (!name || expr.func.kind !== "Ident" || !this._pkgFuncDecls?.has(name))
+			return null;
+		const owner = scope.lookupScope(name);
+		return !owner || owner === this.universe || owner === this.globals
+			? expr
+			: null;
 	},
 
 	// A length that is not a constant at all (`[len(s)]T` with a slice, `[n]T`
