@@ -139,11 +139,11 @@ Root: `resolveJsonFields` (`src/typechecker/resolve.js:2240-2278`) handles an em
 > Scheduled from review follow-ups (2026-12-01). Restructured in `/bs-plan review` 2026-12-01 before execution (no phase started).
 
 ### Phase 1: One Go spelling for runtime type names (root `go-type-spelling`)
-- [ ] Task 1.1: Move `goTypeName` to `src/lower/go-type-name.js` (re-exported by `fmt-types.js`); spell grouped fields per name, struct tags, unnamed interface method sets; `pkgOf` hook (restored 2026-12-02)
+- [x] Task 1.1: Move `goTypeName` to `src/lower/go-type-name.js` (re-exported by `fmt-types.js`); spell grouped fields per name, struct tags, unnamed interface method sets; `pkgOf` hook (restored 2026-12-02)
   - Files: `src/lower/go-type-name.js` (new), `src/backend/shared/fmt-types.js`
   - Test: `test/unit/builtins/fmt-verbs.test.js` — F26, S-sp1, S-sp2, F27 slice/map spelling (`[]interface { M() int }`) on all targets
   - Done when: those rows match Go; `npm run check` layer rule passes
-- [ ] Task 1.2: `FmtGen.typeName` and `JsonCodecGen.refl` delegate to `goTypeName` (restored 2026-12-02)
+- [x] Task 1.2: `FmtGen.typeName` and `JsonCodecGen.refl` delegate to `goTypeName` (restored 2026-12-02)
   - Files: `src/lower/fmt-formatters.js`, `src/lower/json-codecs.js`
   - Test: `test/unit/builtins/json.test.js` — S-sp3 (`struct { X int; Y int }`, `main.Box[struct { X int; Y int }]`) on all targets
   - Done when: S-sp3 matches; no other speller of struct/interface text left in `src/lower/`

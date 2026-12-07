@@ -31,6 +31,7 @@ import {
 	under,
 	walkNodes,
 } from "./gen-types.js";
+import { goTypeName, structTypeKey } from "./go-type-name.js";
 
 const JSON_PATH = "encoding/json";
 const SITE_FUNCS = new Set(["Marshal", "MarshalIndent", "Unmarshal"]);
@@ -179,62 +180,50 @@ export class JsonCodecGen extends TypeSpeller {
 			slice: () => `[]${k(t.elem)}`,
 			array: () => `[${t.size}]${k(t.elem)}`,
 			map: () => `map[${k(t.key)}]${k(t.value)}`,
-			struct: () => this.structKey(t),
+			struct: () => structTypeKey(t, k),
 			interface: () => (isEmptyIface(t) ? "any" : `iface:${t.name ?? ""}`),
 			func: () => this.funcString(t, k),
 		};
 		return (byKind[t.kind] ?? (() => `?${t.kind}`))();
 	}
 
-	structKey(t) {
-		const fields = (t._structFields ?? []).map(
-			(f) =>
-				`${(f.names ?? []).join(",")}:${this.key(f.type)}:${f.tag ?? ""}:${f.embedded ? 1 : 0}`,
-		);
-		return `struct{${fields.join(";")}}`;
-	}
-
 	// reflect's Type.String() of the type, for error messages.
 	refl(t) {
-		switch (t.kind) {
-			case "basic":
-				return REFLECT_NAME[t.name] ?? unalias(t.name);
-			case "named": {
-				let name = t.name.replace(LOCAL_TYPE_SUFFIX, "");
-				const at = name.indexOf("$$");
-				if (at >= 0) {
-					const orig = name.slice(0, at);
-					const suffix = name.slice(at + 2);
-					const modPath = suffix.includes("$")
-						? suffix.replaceAll("$", "/")
-						: suffixPackageName(suffix);
-					name = `${modPath}.${orig}`;
-				} else if (!name.includes(".")) {
-					name = `${this.declaringPackage(t)}.${name}`;
+		return goTypeName(t, null, true, (x, go) => {
+			switch (x.kind) {
+				case "basic":
+					return REFLECT_NAME[x.name] ?? unalias(x.name);
+				case "named": {
+					let name = x.name.replace(LOCAL_TYPE_SUFFIX, "");
+					const at = name.indexOf("$$");
+					if (at >= 0) {
+						const orig = name.slice(0, at);
+						const suffix = name.slice(at + 2);
+						const modPath = suffix.includes("$")
+							? suffix.replaceAll("$", "/")
+							: suffixPackageName(suffix);
+						name = `${modPath}.${orig}`;
+					} else if (!name.includes(".")) {
+						name = `${this.declaringPackage(x)}.${name}`;
+					}
+					return x.typeArgs?.length
+						? `${name}[${x.typeArgs.map(go).join(",")}]`
+						: name;
 				}
-				return t.typeArgs?.length
-					? `${name}[${t.typeArgs.map((a) => this.refl(a)).join(",")}]`
-					: name;
+				case "interface":
+					// A package's own `type error` is renamed before checking, so the
+					// name is the universe interface and the spelling cannot be shadowed.
+					return x.name === "error"
+						? "error"
+						: x.name
+							? "interface {}"
+							: undefined;
+				case "namespace":
+					return x.name;
+				default:
+					return undefined;
 			}
-			case "pointer":
-				return `*${this.refl(t.base)}`;
-			case "slice":
-				return `[]${this.refl(t.elem)}`;
-			case "array":
-				return `[${t.size}]${this.refl(t.elem)}`;
-			case "map":
-				return `map[${this.refl(t.key)}]${this.refl(t.value)}`;
-			case "interface":
-				// A package's own `type error` is renamed before checking, so the
-				// name is the universe interface and the spelling cannot be shadowed.
-				return t.name === "error" ? "error" : "interface {}";
-			case "namespace":
-				return t.name;
-			case "func":
-				return this.funcString(t, (x) => this.refl(x));
-			default:
-				return "struct {}";
-		}
+		});
 	}
 
 	// A struct's own name in decode errors.

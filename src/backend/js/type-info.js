@@ -16,7 +16,7 @@ import {
 	typedArrayConstructorForElem,
 	typeStr,
 } from "../../typechecker/types.js";
-import { goTypeName } from "../shared/fmt-types.js";
+import { goTypeName, quoteTag } from "../shared/fmt-types.js";
 import { isGenericComposite, mentionsTypeParam } from "./expressions.js";
 import { jsMemberName } from "./names.js";
 
@@ -862,7 +862,9 @@ export const typeInfoGenMethods = {
 			t._structFields ??
 			[...(t.fields ?? [])].map(([name, type]) => ({ names: [name], type }));
 		return fields.flatMap((f) => {
-			const tail = `${f.tag ? ` ${JSON.stringify(f.tag)}` : ""}${f.embedded ? " embedded" : ""}`;
+			// A tag is quoted as `reflect` prints it, so a generic instance
+			// key matches the one a wasm package records.
+			const tail = `${f.tag ? ` ${quoteTag(f.tag)}` : ""}${f.embedded ? " embedded" : ""}`;
 			// An embedded field is named after the type as written: `struct{
 			// byte }` and `struct{ uint8 }` differ.
 			if (f.embedded)

@@ -3723,6 +3723,76 @@ func main() {
 	);
 });
 
+section("encoding/json — error names of anonymous structs");
+
+test("a JSON type error names an anonymous struct as Go does", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"encoding/json"
+	"fmt"
+)
+
+type Box[T any] struct{ V T }
+
+func main() {
+	var v struct{ X, Y int }
+	fmt.Println(json.Unmarshal([]byte(\`"s"\`), &v))
+	var b Box[struct{ X, Y int }]
+	fmt.Println(json.Unmarshal([]byte(\`"s"\`), &b))
+}
+`,
+		"json: cannot unmarshal string into Go value of type struct { X int; Y int }\njson: cannot unmarshal string into Go value of type main.Box[struct { X int; Y int }]\n",
+	);
+});
+
+test("a JSON type error quotes a field tag like strconv.Quote", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"encoding/json"
+	"fmt"
+)
+
+type Box[T any] struct{ V T }
+
+func main() {
+	var v struct{ X int "a\\vb\\x01" }
+	fmt.Println(json.Unmarshal([]byte(\`"s"\`), &v))
+	var b Box[struct{ X int "a\\tb\\x02" }]
+	fmt.Println(json.Unmarshal([]byte(\`"s"\`), &b))
+}
+`,
+		'json: cannot unmarshal string into Go value of type struct { X int "a\\vb\\x01" }\njson: cannot unmarshal string into Go value of type main.Box[struct { X int "a\\tb\\x02" }]\n',
+	);
+});
+
+test("JSON codecs tell apart anonymous structs whose tag spells another field list", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"encoding/json"
+	"fmt"
+)
+
+func main() {
+	var a struct{ X int "a:0;Y:int:" }
+	var b struct{ X int "a"; Y int }
+	fmt.Println(json.Unmarshal([]byte(\`"s"\`), &a))
+	fmt.Println(json.Unmarshal([]byte(\`"s"\`), &b))
+	fmt.Println(json.Unmarshal([]byte(\`{"X":1,"Y":2}\`), &b), b.X, b.Y)
+	ja, _ := json.Marshal(a)
+	jb, _ := json.Marshal(b)
+	fmt.Println(string(ja), string(jb))
+}
+`,
+		'json: cannot unmarshal string into Go value of type struct { X int "a:0;Y:int:" }\njson: cannot unmarshal string into Go value of type struct { X int "a"; Y int }\n<nil> 1 2\n{"X":0} {"X":1,"Y":2}\n',
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

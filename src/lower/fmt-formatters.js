@@ -37,6 +37,7 @@ import {
 	under,
 	walkNodes,
 } from "./gen-types.js";
+import { goTypeName, structTypeKey } from "./go-type-name.js";
 import { holdsFunc } from "./json-codecs.js";
 
 const FMT_PATH = "fmt";
@@ -253,7 +254,7 @@ class FmtGen extends TypeSpeller {
 			slice: () => `[]${k(t.elem)}`,
 			array: () => `[${t.size}]${k(t.elem)}`,
 			map: () => `map[${k(t.key)}]${k(t.value)}`,
-			struct: () => this.structKey(t),
+			struct: () => structTypeKey(t, k),
 			interface: () => (isEmptyIface(t) ? "any" : `iface:${t.name ?? ""}`),
 			func: () => this.funcString(t, k),
 			namespace: () => `ns:${nsName(t)}`,
@@ -261,55 +262,39 @@ class FmtGen extends TypeSpeller {
 		return (byKind[t.kind] ?? (() => `?${t.kind}`))();
 	}
 
-	structKey(t) {
-		const fields = (t._structFields ?? []).map(
-			(f) =>
-				`${(f.names ?? []).join(",")}:${this.key(f.type)}:${f.embedded ? 1 : 0}`,
-		);
-		return `struct{${fields.join(";")}}`;
-	}
-
 	// How %T prints the type.
 	typeName(t) {
-		const n = (x) => this.typeName(x);
-		switch (t?.kind) {
-			case "basic":
-				return t.name === "any" ? "interface {}" : unalias(t.name);
-			case "named": {
-				let name = t.name.replace(LOCAL_TYPE_SUFFIX, "");
-				const at = name.indexOf("$$");
-				if (at >= 0)
-					name = `${suffixPackageName(name.slice(at + 2))}.${name.slice(0, at)}`;
-				else if (!name.includes("."))
-					name = `${this.declaringPackage(t)}.${name}`;
-				return t.typeArgs?.length
-					? `${name}[${t.typeArgs.map(n).join(",")}]`
-					: name;
+		return goTypeName(t, null, true, (x, go) => {
+			switch (x?.kind) {
+				case "basic":
+					return x.name === "any" ? "interface {}" : unalias(x.name);
+				case "named": {
+					let name = x.name.replace(LOCAL_TYPE_SUFFIX, "");
+					const at = name.indexOf("$$");
+					if (at >= 0)
+						name = `${suffixPackageName(name.slice(at + 2))}.${name.slice(0, at)}`;
+					else if (!name.includes("."))
+						name = `${this.declaringPackage(x)}.${name}`;
+					return x.typeArgs?.length
+						? `${name}[${x.typeArgs.map(go).join(",")}]`
+						: name;
+				}
+				case "interface":
+					// `error` is the universe interface; see RESULT.
+					return x.name ? x.name : undefined;
+				case "namespace":
+					return nsName(x);
+				case "struct":
+				case "pointer":
+				case "slice":
+				case "array":
+				case "map":
+				case "func":
+					return undefined;
+				default:
+					return "?";
 			}
-			case "pointer":
-				return `*${n(t.base)}`;
-			case "slice":
-				return `[]${n(t.elem)}`;
-			case "array":
-				return `[${t.size}]${n(t.elem)}`;
-			case "map":
-				return `map[${n(t.key)}]${n(t.value)}`;
-			case "interface":
-				// `error` is the universe interface; see RESULT.
-				return t.name === "error" || t.name ? t.name : "interface {}";
-			case "namespace":
-				return nsName(t);
-			case "func":
-				return this.funcString(t, n).replace(/^func\(/, "func(");
-			case "struct": {
-				const fs = (t._structFields ?? []).map((f) =>
-					f.embedded ? n(f.type) : `${f.names.join(", ")} ${n(f.type)}`,
-				);
-				return fs.length ? `struct { ${fs.join("; ")} }` : "struct {}";
-			}
-			default:
-				return "?";
-		}
+		});
 	}
 
 	// A type the generated file can name: declared at package level or by
