@@ -266,7 +266,12 @@ class FmtGen extends TypeSpeller {
 			array: () => `[${t.size}]${k(t.elem)}`,
 			map: () => `map[${k(t.key)}]${k(t.value)}`,
 			struct: () => structTypeKey(t, k),
-			interface: () => (isEmptyIface(t) ? "any" : `iface:${t.name ?? ""}`),
+			interface: () =>
+				isEmptyIface(t)
+					? "any"
+					: t.name
+						? `iface:${t.name}`
+						: `iface:${this.interfaceMethods(t, k)}`,
 			func: () => this.funcString(t, k),
 			namespace: () => `ns:${nsName(t)}`,
 		};
@@ -339,9 +344,36 @@ class FmtGen extends TypeSpeller {
 		return this.spellableStruct(u, ok);
 	}
 
+	// An unnamed interface is spellable when every method is exported (an
+	// unexported name belongs to the package that declared it) and its
+	// signature is.
 	spellableInterface(t) {
 		// `error` is the universe interface; see RESULT.
-		return t.name === "error" || isEmptyIface(t);
+		if (t.name === "error" || isEmptyIface(t)) return true;
+		if (t.name || t.unionConstraint || t._typeSetEmbeds?.length) return false;
+		return [...(t.methods ?? [])].every(
+			([name, m]) =>
+				/^\p{Lu}/u.test(name) && this.spellable({ ...m, kind: "func" }),
+		);
+	}
+
+	// The methods of an unnamed interface, in name order, each signature
+	// spelled by `go`.
+	interfaceMethods(t, go) {
+		return [...(t.methods ?? [])]
+			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+			.map(
+				([name, m]) =>
+					`${name}${this.funcString({ ...m, kind: "func" }, go).slice("func".length)}`,
+			)
+			.join("; ");
+	}
+
+	// `interface{ M() int }`.
+	spellInterface(t) {
+		if (t.name || !t.methods || t.methods.size === 0)
+			return super.spellInterface(t);
+		return `interface{ ${this.interfaceMethods(t, (x) => this.spell(x))} }`;
 	}
 
 	// A `.d.ts` type is described by its name, and the generated file only
@@ -536,7 +568,7 @@ class FmtGen extends TypeSpeller {
 		for (const f of u._structFields ?? []) {
 			const names = f.embedded ? [embeddedFieldName(f)] : f.names;
 			for (const name of names) {
-				const sel = `${x}.${name}`;
+				const sel = `${x}.${f.embedded ? this.embeddedSelector(f) : name}`;
 				const desc = this.describe(f.type, sel);
 				cases.push(`\t\tcase ${n}:\n\t\t\treturn ${q(name)}, ${desc}`);
 				n++;
@@ -797,7 +829,7 @@ class FmtGen extends TypeSpeller {
 		if (!this.spellable(t) || mentionsTypeParam(t)) return false;
 		if (isInterface(t) || under(t)?.kind === "interface") return false;
 		if (t.kind === "basic") return false;
-		if (t.kind === "func") return true;
+		if (t.kind === "func" || under(t)?.kind === "func") return true;
 		// An array, map or slice is boxed by its Go type, so one with small
 		// integer or boolean keys or elements no longer shadows its look-alikes in
 		// the type switch. One holding funcs is described too, so `%T` names it.

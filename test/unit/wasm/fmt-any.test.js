@@ -4,6 +4,7 @@
 
 import {
 	assert,
+	assertAllTargetsOutput,
 	assertEqual,
 	assertWasmProgramOutput,
 	compileHybrid,
@@ -717,6 +718,61 @@ func main() {
 }
 `,
 		"(1+2i) (5+6i)\nmain.C64 main.C2\n",
+	);
+});
+
+test("a defined func type, an anonymous interface type argument and tags in an any (F112, F27)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type F func(int) int
+type GF[T any] func(T) T
+type Box[T any] struct{ V T }
+type Shower interface{ Show() string }
+
+func main() {
+	var a any = GF[int](nil)
+	var b any = F(nil)
+	fmt.Printf("%T|%T\\n", a, b)
+	var c any = Box[interface{ M() int }]{}
+	fmt.Printf("%T\\n", c)
+	var d any = []Shower{}
+	fmt.Printf("%T\\n", d)
+	var e any = struct {
+		A int \`json:"uint8"\`
+	}{1}
+	var f any = struct {
+		A int \`json:"byte"\`
+	}{2}
+	fmt.Printf("%T %T %v %v\\n", e, f, e, f)
+}
+`,
+		'main.GF[int]|main.F\nmain.Box[interface { M() int }]\n[]main.Shower\nstruct { A int "json:\\"uint8\\"" } struct { A int "json:\\"byte\\"" } {1} {2}\n',
+	);
+});
+
+test("an embedded byte and an alias embedded in an anonymous struct (F112 siblings)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type L struct{ N int }
+type LA = L
+
+func main() {
+	fmt.Printf("%T\\n", struct{ byte }{})
+	var x any = struct {
+		LA
+		X []int
+	}{}
+	fmt.Println(x)
+	fmt.Printf("%T\\n", x)
+}
+`,
+		"struct { uint8 }\n{{0} []}\nstruct { main.L; X []int }\n",
 	);
 });
 

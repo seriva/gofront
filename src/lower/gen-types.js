@@ -4,7 +4,11 @@
 // src/lower/fmt-formatters.js), and holds what those generators share: the
 // imports the spelled code needs and the enumeration of the program's types.
 
-import { defaultType, suffixPackageName } from "../typechecker/types.js";
+import {
+	defaultType,
+	embeddedFieldName,
+	suffixPackageName,
+} from "../typechecker/types.js";
 import { forEachChild } from "./walk.js";
 
 export function under(t) {
@@ -226,7 +230,7 @@ export class TypeSpeller {
 			struct: () => this.spellStruct(t),
 			// A package's own `type error` is renamed before checking, so the
 			// name is the universe interface and the spelling cannot be shadowed.
-			interface: () => (t.name === "error" ? "error" : "any"),
+			interface: () => this.spellInterface(t),
 			func: () => this.funcString(t, sp),
 			namespace: () => this.spellNamespace(t),
 		};
@@ -363,10 +367,46 @@ export class TypeSpeller {
 	spellStruct(t) {
 		const fields = (t._structFields ?? []).map((f) => {
 			const tag = f.tag ? ` \`${f.tag}\`` : "";
-			if (f.embedded) return `${this.spell(f.type)}${tag}`;
+			if (f.embedded) return `${this.spellEmbedded(f)}${tag}`;
 			return `${f.names.join(", ")} ${this.spell(f.type)}${tag}`;
 		});
 		return `struct { ${fields.join("; ")} }`;
+	}
+
+	// An embedded field is named after the type as the source wrote it: an
+	// alias (`LA = L`) names the field `LA`, which is not the same type as one
+	// embedding `L`. The alias is spelled when this file can name it.
+	spellEmbedded(f) {
+		const spelled = this.spell(f.type);
+		const isPtr = f.type?.kind === "pointer";
+		const base = isPtr ? f.type.base : f.type;
+		if (base?.kind !== "named" || !f.embeddedName) return spelled;
+		const declared = embeddedFieldName(f);
+		const bare = spelled.replace(/^\*/, "").replace(/\[.*$/, "");
+		const last = restoredTypeName(bare.split(".").pop()).replace(/\$\$.*$/, "");
+		if (last === declared) return spelled;
+		const dot = f.embeddedName.indexOf(".");
+		let alias = null;
+		if (dot < 0) alias = this.declared.has(declared) ? declared : null;
+		else {
+			const modPath = this.importPaths.get(f.embeddedName.slice(0, dot));
+			if (modPath) alias = `${this.qualifierFor(modPath)}.${declared}`;
+		}
+		return alias ? `${isPtr ? "*" : ""}${alias}` : spelled;
+	}
+
+	// The field name the generated file selects an embedded field by: the name
+	// its spelled type gives it (`byte` spells `uint8`). `%+v` and `reflect`
+	// print the declared name instead (`embeddedFieldName`).
+	embeddedSelector(f) {
+		const spelled = this.spellEmbedded(f)
+			.replace(/^\*/, "")
+			.replace(/\[.*$/, "");
+		const last = restoredTypeName(spelled.split(".").pop());
+		return last
+			.replace(/\$\$.*$/, "")
+			.replace(/^byte$/, "uint8")
+			.replace(/^rune$/, "int32");
 	}
 
 	funcString(t, name) {
@@ -410,6 +450,13 @@ export class TypeSpeller {
 
 	spellableInterface(_t) {
 		return true;
+	}
+
+	// A package's own `type error` is renamed before checking, so the name is
+	// the universe interface and the spelling cannot be shadowed. Any other
+	// interface is carried as `any` unless a generator spells its methods.
+	spellInterface(t) {
+		return t.name === "error" ? "error" : "any";
 	}
 
 	spellableNamespace(_t) {

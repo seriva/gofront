@@ -3,7 +3,7 @@
 // (`backend/shared/fmt-types.js` re-exports it).  It lives in `lower` so the
 // generators can use it without importing a backend.
 
-import { displayTypeName } from "../typechecker/types.js";
+import { displayTypeName, embeddedFieldName } from "../typechecker/types.js";
 
 const stripHead = (name) => {
 	const bracket = name.indexOf("[");
@@ -89,7 +89,7 @@ export const quoteTag = (tag) => {
 export const structTypeKey = (t, key) => {
 	const fields = (t._structFields ?? []).map(
 		(f) =>
-			`${(f.names ?? []).join(",")}:${key(f.type)}:${f.tag ? quoteTag(f.tag) : ""}:${f.embedded ? 1 : 0}`,
+			`${f.embedded ? `~${embeddedFieldName(f)}` : (f.names ?? []).join(",")}:${key(f.type)}:${f.tag ? quoteTag(f.tag) : ""}:${f.embedded ? 1 : 0}`,
 	);
 	return `struct{${fields.join(";")}}`;
 };

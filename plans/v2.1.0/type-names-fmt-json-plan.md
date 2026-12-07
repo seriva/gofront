@@ -154,7 +154,7 @@ Root: `resolveJsonFields` (`src/typechecker/resolve.js:2240-2278`) handles an em
   - Files: `src/lower/fmt-formatters.js`, `src/lower/gen-types.js` (`collectProgramTypes`)
   - Test: `test/unit/builtins/fmt-verbs.test.js` — F71 (`{5} main.Q[int]`), S-c1; `test/unit/compiler/pkg-collisions.test.js` — F88, S-c2, F88 controls on all targets
   - Done when: all match Go
-- [ ] Task 2.2: `usable` accepts named func types; `spellableInterface` accepts spellable unnamed interfaces; fix `FmtGen.structKey` ignoring `f.tag`, `FmtGen.structArg` for embedded `byte`, and alias embedded in anonymous struct (F112, F27 candidate; plus folded 2026-12-02 PR #357/#358 `fmt` ICE follow-ups)
+- [x] Task 2.2: `usable` accepts named func types; `spellableInterface` accepts spellable unnamed interfaces; fix `FmtGen.structKey` ignoring `f.tag`, `FmtGen.structArg` for embedded `byte`, and alias embedded in anonymous struct (F112, F27 candidate; plus folded 2026-12-02 PR #357/#358 `fmt` ICE follow-ups)
   - Files: `src/lower/fmt-formatters.js`
   - Test: `test/unit/wasm/fmt-any.test.js` — F112 (`main.GF[int]|main.F`), F27 (`main.Box[interface { M() int }]`), distinct struct field tags (`json:"uint8"` vs `json:"byte"`), `fmt.Printf("%T\n", struct{ byte }{})` (`struct { uint8 }`), `type LA = L; fmt.Println(any(struct{ LA; X []int }{}))` (`{{0} []}`) on all targets
   - Done when: no empty `%T` line and no generated-Go ICE
