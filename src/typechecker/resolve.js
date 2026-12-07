@@ -465,6 +465,18 @@ export const resolveMethods = {
 	_checkApproxTerms(union, scope) {
 		for (const term of union.terms)
 			if (term.approx) this._checkApproxTerm(term, scope);
+			else if (union.terms.length > 1) this._checkUnionTermMethods(term, scope);
+	},
+
+	// An interface with methods (literal or named) cannot be one term of a union.
+	_checkUnionTermMethods(term, scope) {
+		const kind = term.type?.kind;
+		if (kind !== "InterfaceType" && kind !== "TypeName") return;
+		const t = this.resolveTypeNode(term.type, scope);
+		const base = this._deepUnderlying(t);
+		if (base?.kind !== "interface" || base.methods.size === 0) return;
+		const text = typeStr(t);
+		this.err(`cannot use ${text} in union (${text} contains methods)`, term);
 	},
 
 	_checkApproxTerm(term, scope) {

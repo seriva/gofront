@@ -287,6 +287,18 @@ export const typeParserMethods = {
 		return { kind: "TypeName", name };
 	},
 
+	// A type-set element that is not a bare name; a lone interface literal is
+	// an embedded interface, not a term.
+	_parseTypeSetElement(embeds, addUnion) {
+		const terms = [{ approx: false, type: this.parseType() }];
+		if (terms[0].type.kind === "InterfaceType" && !this.check(T.PIPE)) {
+			embeds.push(terms[0].type);
+			return;
+		}
+		while (this.match(T.PIPE)) terms.push(this._parseUnionTerm());
+		addUnion({ kind: "UnionConstraint", terms });
+	},
+
 	parseInterfaceType() {
 		this.expect(T.INTERFACE);
 		this.expect(T.LBRACE);
@@ -308,9 +320,7 @@ export const typeParserMethods = {
 			}
 			// Type-set element that is not a bare name: *T, []int, map[K]V, ...
 			if (!this.check(T.IDENT)) {
-				const terms = [{ approx: false, type: this.parseType() }];
-				while (this.match(T.PIPE)) terms.push(this._parseUnionTerm());
-				addUnion({ kind: "UnionConstraint", terms });
+				this._parseTypeSetElement(embeds, addUnion);
 				this.semi();
 				continue;
 			}

@@ -16,7 +16,16 @@ import {
 	TAINTED_ANY,
 	typeStr,
 } from "../../../src/typechecker/types.js";
-import { assert, assertEqual, section, summarize, test } from "../helpers.js";
+import {
+	assert,
+	assertAllTargetsOutput,
+	assertEqual,
+	assertErrorContains,
+	compile,
+	section,
+	summarize,
+	test,
+} from "../helpers.js";
 
 function check(source) {
 	const tokens = new Lexer(source, "test.go").tokenize();
@@ -360,6 +369,69 @@ func main() {}
 		`names ${names} must be Q__L<n>`,
 	);
 	assert(names[0] !== names[1], `names ${names} must differ`);
+});
+
+section("Interface literal elements and defined pointer identity");
+
+test("an embedded interface{} literal is an embed (F50)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import "fmt"
+type E interface { interface{} }
+func main() { var x any = 1; fmt.Println(x.(E)) }
+`,
+		"1\n",
+	);
+});
+
+test("an embedded interface literal with methods supplies them (R-ms5)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import "fmt"
+type F interface { interface{ M() string } }
+type X struct{}
+func (X) M() string { return "m" }
+func main() { var f F = X{}; fmt.Println(f.M()) }
+`,
+		"m\n",
+	);
+});
+
+test("an interface literal with methods in a union is rejected (R-ms6)", () => {
+	const { errors } = compile(`package main
+type C interface { interface{ M() } | int }
+func f[T C](x T) {}
+func main() {}
+`);
+	assertErrorContains(errors, "contains methods");
+});
+
+test("a named interface with methods in a union is rejected", () => {
+	const { errors } = compile(`package main
+type C interface { error | int }
+func f[T C](x T) {}
+func main() {}
+`);
+	assertErrorContains(errors, "error in union (error contains methods)");
+});
+
+test("embedding by name, any and a plain union keep working", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import "fmt"
+type Empty interface{}
+type A interface { Empty }
+type B interface { any }
+type U interface { ~int | string }
+func f[T U](x T) T { return x }
+func main() {
+	var a A = 1
+	var b B = 2
+	fmt.Println(a, b, f(3), f("s"))
+}
+`,
+		"1 2 3 s\n",
+	);
 });
 
 summarize();
