@@ -174,11 +174,11 @@ Root: `resolveJsonFields` (`src/typechecker/resolve.js:2240-2278`) handles an em
   - Done when: as stated; `docs/hybrid-wasm.md` lists `json.Marshal(&o)` under the promoted-method rule
 
 ### Phase 4: `.d.ts` values in fmt (root `dts-fmt-desc`)
-- [ ] Task 4.1: `KHost` descriptor for `%v`/`%s`/`%d`/`%p` (F158, F160, S-d1)
+- [x] Task 4.1: `KHost` descriptor for `%v`/`%s`/`%d`/`%p` (F158, F160, S-d1)
   - Files: `stdlib/fmt/print.go`, `stdlib/internal/fmtrt/fmtrt.go` (descriptor kinds), `src/backend/js/index.js` (`fmt_host_value`)
   - Test: `test/unit/compiler/web-packages.test.js` — F158 (direct and in `any`), F160, S-d1
   - Done when: `toString()` text, Go's `%!d(…)` form, a `0x` pointer
-- [ ] Task 4.2: Boxed composites of `.d.ts` elements recurse with host descriptors, cross-origin safe (F161, F162)
+- [x] Task 4.2: Boxed composites of `.d.ts` elements recurse with host descriptors, cross-origin safe (F161, F162)
   - Files: `stdlib/fmt/print.go`, `src/lower/fmt-formatters.js`
   - Test: same file — F161, F162 (all six nested forms)
   - Done when: Go-style element output, no `<nil>`

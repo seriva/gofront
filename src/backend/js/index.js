@@ -238,7 +238,20 @@ const JS_INTRINSICS = {
 	// A Go struct (it has `__clone`) is none of these: its toString is its
 	// map key encoding, and it prints as nil like any undescribed value.
 	fmt_host_value: ([v, h]) =>
-		`if (typeof ${v} !== "object" || ${v} === null) return ""; const g = ${h} || globalThis.__gfHostT?.has(${v}); try { if (${v}.__nils) return "[]"; if (${v}.__nilm) return "map[]"; if (${v}.__nilp) return ""; const m = (x) => x.__map || x.__t?.startsWith("map["); const f = (x) => x == null || typeof x.__clone === "function" ? "<nil>" : typeof x !== "object" ? String(x) : Array.isArray(x) ? "[" + x.map(f).join(" ") + "]" : m(x) ? "map[" + Object.keys(x).sort().map((k) => k + ":" + f(x[k])).join(" ") + "]" : String(x); return g || Array.isArray(${v}) || m(${v}) ? f(${v}) : ""; } catch { if (!g) return ""; try { return String(${v}); } catch { return "[object]"; } }`,
+		`if (typeof ${v} !== "object" || ${v} === null) return ""; const g = ${h} || globalThis.__gfHostT?.has(${v}); ` +
+		// The type tag of a slice or map, which says what its elements are (a
+		// nested Go map has no tag of its own); "" when it cannot be read.
+		`const tag = (x) => { try { const t = globalThis.__gfHostT?.get(x); return t !== undefined ? t : typeof x.__t === "string" ? x.__t : ""; } catch { return ""; } }; ` +
+		`const end = (s, i) => { let d = 0; for (; i < s.length; i++) { if (s[i] === "[") d++; else if (s[i] === "]" && --d === 0) return i; } return -1; }; ` +
+		// An element no read may touch (a cross-origin object) prints as [object].
+		`const f = (x, t) => { try { if (x == null || typeof x.__clone === "function") return "<nil>"; if (typeof x !== "object") return String(x); const u = t ?? tag(x); ` +
+		`if (u.startsWith("map[") || x.__map) { const e = end(u, 3); const vt = e < 0 ? undefined : u.slice(e + 1); return "map[" + Object.keys(x).sort().map((k) => k + ":" + f(x[k], vt)).join(" ") + "]"; } ` +
+		`if (Array.isArray(x)) { const e = u[0] === "[" ? end(u, 0) : -1; const et = e < 0 ? undefined : u.slice(e + 1); return "[" + x.map((y) => f(y, et)).join(" ") + "]"; } ` +
+		`return String(x); } catch { return "[object]"; } }; ` +
+		// A Go struct (it has `__clone`) is none of these: its toString is its
+		// map key encoding, and it prints as nil like any undescribed value.
+		`let m = false; try { if (${v}.__nils) return "[]"; if (${v}.__nilm) return "map[]"; if (${v}.__nilp) return ""; m = !!(${v}.__map || ${v}.__t?.startsWith("map[")); } catch { return g ? "[object]" : ""; } ` +
+		`return g || m || Array.isArray(${v}) ? f(${v}) : "";`,
 	math_float64bits: ([f]) =>
 		`const $b = new ArrayBuffer(8); new Float64Array($b)[0] = ${f}; return new BigUint64Array($b)[0];`,
 	math_float64frombits: ([u]) =>

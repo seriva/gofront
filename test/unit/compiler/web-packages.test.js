@@ -1897,6 +1897,55 @@ test("fmt of a frozen or cross-origin .d.ts object neither mutates nor throws", 
 	assertEqual(Object.getOwnPropertyNames(frozen).join(), "toString");
 });
 
+test("fmt %s, %d and %p of a .d.ts object, direct and in an any", () => {
+	const out = runHost(`${FMT_HEAD}
+	var a any = plainObj
+	var l any = plainList
+	fmt.Println(fmt.Sprintf("%s|%s", plainObj, a))
+	fmt.Println(fmt.Sprintf("%d|%d", plainObj, a))
+	fmt.Println(fmt.Sprintf("%p", l)[:2], fmt.Sprintf("%p", plainList)[:2])
+	fmt.Println(fmt.Sprintf("%p", l) == fmt.Sprintf("%p", plainList))
+	var e any = map[string]Plain{"k": plainObj}
+	fmt.Println(fmt.Sprintf("%s", e))
+}
+`);
+	assertEqual(
+		out,
+		[
+			"[object Plain]|[object Plain]",
+			"%!d(Plain=[object Plain])|%!d(Plain=[object Plain])",
+			"0x 0x",
+			"true",
+			"map[k:[object Plain]]",
+		].join("\n"),
+	);
+});
+
+test("fmt prints nested composites of .d.ts elements held in an any", () => {
+	const frozen = Object.freeze(hostObj("Frozen"));
+	const out = runHost(
+		`${FMT_HEAD}
+	type S struct{ L []Plain }
+	var a any = []Plain{crossWin, frozenObj}
+	fmt.Println(a)
+	var b any = []map[string]Plain{{"k": plainObj}}
+	var c any = S{[]Plain{plainObj}}
+	fmt.Println(b, c)
+	fmt.Printf("%v %s\\n", b, c)
+}
+`,
+		{ crossWin: crossOrigin(), frozenObj: frozen },
+	);
+	assertEqual(
+		out,
+		[
+			"[[object] [object Frozen]]",
+			"[map[k:[object Plain]]] {[[object Plain]]}",
+			"[map[k:[object Plain]]] {[[object Plain]]}",
+		].join("\n"),
+	);
+});
+
 test("== on structs and arrays holding a cross-origin .d.ts object compares it by identity", () => {
 	const out = runHost(
 		`${FMT_HEAD}
