@@ -395,7 +395,10 @@ export function toWasmType(goType, checker = null, mod = null) {
 			};
 		}
 		if (mod?.getAnonStructType && goType.fields) {
-			const info = mod.getAnonStructType(structFieldList(goType, checker));
+			const info = mod.getAnonStructType(
+				structFieldList(goType, checker),
+				goType,
+			);
 			return { kind: "ref", nullable: true, typeIndex: info.typeIndex };
 		}
 		return { kind: "ref", nullable: true, heapType: "struct" };

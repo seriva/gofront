@@ -1374,8 +1374,10 @@ func main() {
 	var v any = 10
 	switch y := v.(type) {
 	case int:
-		var y = y * 2
-		fmt.Println(y)
+		{
+			var y = y * 2
+			fmt.Println(y)
+		}
 	}
 	{
 		var y, z = y + 2, y

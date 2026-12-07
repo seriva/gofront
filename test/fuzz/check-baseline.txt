@@ -2,25 +2,7 @@
 # Written by `node test/fuzz/checkfuzz.js --write-baseline`: a new line gets
 # the tag of its template (TAG_RULES), and a tag edited here is kept.
 # See test/fuzz/checkfuzz.js for the format.
-binary:<:I,Tnum:go-reject/gf-accept # R9
-binary:<:I2,Tnum:go-reject/gf-accept # R9
-binary:<:Tnum,I2:go-reject/gf-accept # R9
-binary:<:Tnum,I:go-reject/gf-accept # R9
-binary:<:Tnum,error:go-reject/gf-accept # R9
-binary:<:error,Tnum:go-reject/gf-accept # R9
-binary:==:I,Tcomparable:go-reject/gf-accept # R9
-binary:==:I,Tnum:go-reject/gf-accept # R9
-binary:==:I2,Tcomparable:go-reject/gf-accept # R9
-binary:==:I2,Tnum:go-reject/gf-accept # R9
 binary:==:P,struct:invalid-wasm # W1
-binary:==:Tcomparable,I2:go-reject/gf-accept # R9
-binary:==:Tcomparable,I:go-reject/gf-accept # R9
-binary:==:Tcomparable,error:go-reject/gf-accept # R9
-binary:==:Tnum,I2:go-reject/gf-accept # R9
-binary:==:Tnum,I:go-reject/gf-accept # R9
-binary:==:Tnum,error:go-reject/gf-accept # R9
-binary:==:error,Tcomparable:go-reject/gf-accept # R9
-binary:==:error,Tnum:go-reject/gf-accept # R9
 binary:==:struct,P:invalid-wasm # W1
 builtins:complex:MI2:go-reject/gf-accept # builtin-complex-operands
 builtins:complex:MI:go-reject/gf-accept # builtin-complex-operands
@@ -50,17 +32,5 @@ names:addr:func-var:wasm-reject # excluded: wasm takes no address of a scalar va
 names:addr:pkg-var:wasm-reject # excluded: wasm takes no address of a scalar variable or field
 names:addr:shadow-builtin-pkg-var:wasm-reject # excluded: wasm takes no address of a scalar variable or field
 names:type:shadow-type-var:go-reject/gf-accept # R8
-switch:tag:I,Tcomparable:go-reject/gf-accept # R9
-switch:tag:I,Tnum:go-reject/gf-accept # R9
-switch:tag:I2,Tcomparable:go-reject/gf-accept # R9
-switch:tag:I2,Tnum:go-reject/gf-accept # R9
 switch:tag:P,struct:invalid-wasm # W1
-switch:tag:Tcomparable,I2:go-reject/gf-accept # R9
-switch:tag:Tcomparable,I:go-reject/gf-accept # R9
-switch:tag:Tcomparable,error:go-reject/gf-accept # R9
-switch:tag:Tnum,I2:go-reject/gf-accept # R9
-switch:tag:Tnum,I:go-reject/gf-accept # R9
-switch:tag:Tnum,error:go-reject/gf-accept # R9
-switch:tag:error,Tcomparable:go-reject/gf-accept # R9
-switch:tag:error,Tnum:go-reject/gf-accept # R9
 switch:tag:struct,P:invalid-wasm # W1

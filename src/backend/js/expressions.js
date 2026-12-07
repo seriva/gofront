@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { decodeRawBytes } from "../../lexer/lexer.js";
 import {
 	closureMutates,
+	computeAnonStructStubs,
 	declaresVar,
 	fnMutates,
 	nodeMutatesVar,
@@ -723,6 +724,20 @@ export const expressionGenMethods = {
 				expr._mapKeying = false;
 			}
 		}
+		// An anonymous struct entering an interface gets the methods its embeds
+		// promote, on the value the interface holds (a typed nil included).
+		if (
+			expr._ifaceSrc &&
+			!expr._anonmWrapping &&
+			this._anonPromotedStubs(expr._ifaceSrc)
+		) {
+			expr._anonmWrapping = true;
+			try {
+				return this._withAnonMethods(expr._ifaceSrc, this.genExpr(expr));
+			} finally {
+				expr._anonmWrapping = false;
+			}
+		}
 		if (
 			expr._ifaceSrc?.kind === "pointer" &&
 			expr._ifaceSrc.base?.kind === "typeParam" &&
@@ -1117,6 +1132,30 @@ export const expressionGenMethods = {
 		return b?.kind === "struct" || b?.kind === "array" ? b : null;
 	},
 
+	// An anonymous struct type that promotes methods from its embedded fields
+	// (`struct{ Num }`): the object is plain, so those methods are attached
+	// where a selector reaches them or an interface boxes the value.
+	_anonPromotedStubs(t) {
+		const ptr = namedBase(t);
+		const st = ptr?.kind === "pointer" ? namedBase(ptr.base) : null;
+		const base = t?.kind === "pointer" ? t.base : t;
+		const struct = base?.kind === "struct" ? base : st;
+		if (struct?.kind !== "struct" || !struct._embeds?.length) return null;
+		if (this._structClassName(struct) || !struct.methods?.size) return null;
+		const stubs = computeAnonStructStubs(struct, this.checker);
+		return stubs.length > 0 ? stubs : null;
+	},
+
+	_withAnonMethods(t, js, field = null) {
+		const stubs = this._anonPromotedStubs(t);
+		if (!stubs || (field && !stubs.some((s) => s.methodName === field)))
+			return js;
+		this.useHelper("anonm");
+		const body = stubs.map((s) => this._embedStub(s)).join(", ");
+		const po = stubs.filter((s) => s.ptrOnly).map((s) => s.methodName);
+		return `__anonm(${js}, { ${body} }${po.length ? `, ${JSON.stringify(po)}` : ""})`;
+	},
+
 	_structClassName(t) {
 		const name =
 			typeof t?.name === "string" ? t.name.replace(/\[.*$/, "") : null;
@@ -1228,8 +1267,23 @@ export const expressionGenMethods = {
 
 	// Array and struct fields of an anonymous struct, embedded ones included.
 	_anonCloneFields(base) {
+		return this._anonOwnFields(base).filter(([, ft]) =>
+			this._aggregateBase(ft),
+		);
+	},
+
+	// The fields an anonymous struct object holds, in declaration order: an
+	// embedded field once, under its type's name. The fields it promotes are
+	// reached through that field and are not properties of the object.
+	_anonOwnFields(base) {
+		if (Array.isArray(base._structFields))
+			return base._structFields.flatMap((f) =>
+				f.embedded
+					? [[embeddedFieldName(f), f.type]]
+					: (f.names ?? []).map((n) => [n, f.type]),
+			);
 		if (!(base.fields instanceof Map)) return [];
-		return [...base.fields].filter(([, ft]) => this._aggregateBase(ft));
+		return [...base.fields];
 	},
 
 	// Copy of an anonymous struct (no class). Array and struct fields are
@@ -1249,6 +1303,14 @@ export const expressionGenMethods = {
 				this._cloneJs(ft, `__v.${jsMemberName(name)}`),
 			]),
 		);
+		// A copy keeps the source's own properties and deep-copies the
+		// declared array and struct fields. A field an embedded struct promotes
+		// is read through that field, so it is never deep-copied: the object
+		// may not hold it at all.
+		if (!plain) {
+			const props = [...cloned].map(([n, c]) => `${jsMemberName(n)}: ${c}`);
+			return `((__v) => ({ ...__v, ${props.join(", ")} }))(${js})`;
+		}
 		const props = [...base.fields.keys()].map((name) =>
 			cloned.has(name)
 				? `${jsMemberName(name)}: ${cloned.get(name)}`
@@ -1588,7 +1650,8 @@ export const expressionGenMethods = {
 				return nsConst;
 			}
 		}
-		const base = this.genExpr(expr.expr);
+		const rawBase = this.genExpr(expr.expr);
+		const base = this._withAnonMethods(expr.expr._type, rawBase, expr.field);
 		// Bundled GoFront package member; browser-global names carry the `$`
 		// suffix of their declaration (see jsBindingName).
 		if (this.bundledPackages.has(base))
@@ -1610,7 +1673,7 @@ export const expressionGenMethods = {
 				}
 			}
 			if (!expr._type?._ptrRecv && this._aggregateBase(t))
-				return `((__r) => __r.${this._jsMemberName(expr)}.bind(__r))(${this._cloneJs(t, base)})`;
+				return `((__r) => __r.${this._jsMemberName(expr)}.bind(__r))(${this._withAnonMethods(t, this._cloneJs(t, rawBase), expr.field)})`;
 			return `${sel}.bind(${base})`;
 		}
 		return sel;
@@ -1905,7 +1968,9 @@ export const expressionGenMethods = {
 			const tp = this._genTypeParamMethodExpr(rt, expr.field);
 			if (tp) return tp;
 		}
-		return `((recv, ...args) => recv.${jsMemberName(expr.field)}(...args))`;
+		// An anonymous struct receiver gets the methods its embeds promote.
+		const recv = this._withAnonMethods(rt, "recv", expr.field);
+		return `((recv, ...args) => ${recv}.${jsMemberName(expr.field)}(...args))`;
 	},
 
 	// `x.M` used as a value: binds the receiver now, as Go does.
@@ -2090,9 +2155,13 @@ export const expressionGenMethods = {
 			if (expr._isMethodValue && !expr._callee) {
 				// `p.M` with a value receiver binds a copy of `*p` now.
 				if (expr._derefRecv) {
-					const copy = this._cloneJs(
+					const copy = this._withAnonMethods(
 						expr.expr._type.base,
-						this.strict ? this._genNilChecked(base) : base,
+						this._cloneJs(
+							expr.expr._type.base,
+							this.strict ? this._genNilChecked(base) : base,
+						),
+						expr.field,
 					);
 					return `((__r) => __r.${jsMemberName(expr.field)}.bind(__r))(${copy})`;
 				}
@@ -2576,7 +2645,12 @@ export const expressionGenMethods = {
 		const arg = this.genExpr(srcExpr);
 		const anonConv = this._genAnonStructConversion(targetType, arg);
 		if (anonConv) return anonConv;
-		const viaParam = this._genTypeParamConversion(targetType?.name, arg);
+		const viaParam = this._genTypeParamConversion(
+			targetType?.name,
+			arg,
+			targetType,
+			srcExpr,
+		);
 		if (targetType?.kind === "typeParam" && viaParam) return viaParam;
 		const structConv = this._genStructClassConversion(
 			targetType?.kind === "named" ? targetType.name : undefined,
@@ -2787,7 +2861,7 @@ export const expressionGenMethods = {
 	},
 
 	_isErrorMethodCall(expr) {
-		if (expr.func.field !== "Error") return false;
+		if (expr.func.field !== "Error" || expr.func._isMethodExpr) return false;
 		return this._isErrorType(expr.func.expr._type);
 	},
 
@@ -4403,12 +4477,45 @@ export const expressionGenMethods = {
 		return expr.op;
 	},
 
-	// `T(x)` with T a type parameter: converts by the instantiated type.
-	_genTypeParamConversion(name, inner) {
+	// `T(x)` with T a type parameter: converts by the instantiated type. A
+	// slice `x` converted to a T whose type set holds arrays or array
+	// pointers copies or shares its elements by the type argument's length.
+	_genTypeParamConversion(name, inner, target, srcExpr) {
 		const factory = name ? this._typeParamZeroFactory(name) : null;
 		if (!factory) return null;
+		const viaArray = this._genTypeParamSliceToArray(
+			factory,
+			inner,
+			target,
+			srcExpr,
+		);
+		if (viaArray) return viaArray;
 		this.useHelper("generics");
 		return `__tconv(${factory}, ${inner})`;
+	},
+
+	// `__ts2a(f, s, clone, sourceFactory)` for `P(s)` with a slice `s` and a
+	// P whose type set holds an array or a pointer to one; null otherwise.
+	_genTypeParamSliceToArray(factory, inner, target, srcExpr) {
+		if (target?.kind !== "typeParam" || !this._isSliceSource(srcExpr))
+			return null;
+		const arrays = (this.checker?._constraintTerms(target, new Set()) ?? [])
+			.map((u) => {
+				const t = this._underlyingOf(u);
+				return t?.kind === "pointer" ? this._underlyingOf(t.base) : t;
+			})
+			.filter((t) => t?.kind === "array");
+		if (!arrays.length) return null;
+		this.useHelper("ts2a");
+		const clone = this._cloneJs(arrays[0].elem, "__e");
+		const src = srcExpr._type;
+		const srcFactory =
+			src?.kind === "typeParam" ? this._typeParamZeroFactory(src.name) : null;
+		const args = [factory, inner];
+		if (clone !== "__e" || srcFactory)
+			args.push(clone === "__e" ? "null" : `(__e) => ${clone}`);
+		if (srcFactory) args.push(srcFactory);
+		return `__ts2a(${args.join(", ")})`;
 	},
 
 	_genTaggedFuncConv(t, arg) {
@@ -4431,7 +4538,12 @@ export const expressionGenMethods = {
 	_genTypeConversion(expr, preInner = null) {
 		const inner = preInner ?? this.genExpr(expr.expr);
 		const t = expr.targetType;
-		const viaParam = this._genTypeParamConversion(t?.name, inner);
+		const viaParam = this._genTypeParamConversion(
+			t?.name,
+			inner,
+			expr._type,
+			expr.expr,
+		);
 		if (viaParam) return viaParam;
 		if (t?.name === "complex128" || t?.name === "complex64") {
 			return isComplex(expr.expr._type) ? inner : `{ re: ${inner}, im: 0 }`;
@@ -4741,7 +4853,7 @@ export const expressionGenMethods = {
 	// integer, or a type parameter whose type set holds one (`~int | ~int64`).
 	_mayBeBigInt(t) {
 		if (t?.kind !== "typeParam") return is64BitInt(t);
-		const terms = this.checker?._constraintTerms(t.constraint, new Set());
+		const terms = this.checker?._constraintTerms(t, new Set());
 		return terms?.some(is64BitInt) === true;
 	},
 
@@ -4879,7 +4991,7 @@ export const expressionGenMethods = {
 		if (!countType || countType.kind === "untyped") return r;
 		const terms =
 			countType.kind === "typeParam"
-				? this.checker?._constraintTerms(countType.constraint, new Set())
+				? this.checker?._constraintTerms(countType, new Set())
 				: [countType];
 		if (!terms?.some((t) => this._isSignedName(this._typeName(t)))) return r;
 		this.useHelper("shift");

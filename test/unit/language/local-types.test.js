@@ -690,7 +690,7 @@ import "fmt"
 
 type Alias[int32 any] = []int32
 
-type Any[any any] = []any
+type Any[any comparable] = []any
 
 func main() {
 	a := Alias[string]{"hi"}
@@ -863,7 +863,9 @@ func main() { g(); f() }
 
 // A value an `if`/`for`/`switch` header, a type switch, an enclosing block or
 // a function literal declares is in scope in the nested body, so a local type
-// of the same name there is renamed apart from it.
+// of the same name there is renamed apart from it. A type switch clause and a
+// function literal's body share their block with the binding, so the type
+// goes in a block of its own (declaring it in that block redeclares the name).
 const HEADER_SHADOW_CASES = [
 	[
 		"an if header variable",
@@ -888,7 +890,7 @@ const HEADER_SHADOW_CASES = [
 	[
 		"a type switch variable",
 		`var i any = 1
-	switch Q := i.(type) { case int: _ = Q; type Q struct{ X int }; fmt.Println(Q{2}.X) }`,
+	switch Q := i.(type) { case int: _ = Q; { type Q struct{ X int }; fmt.Println(Q{2}.X) } }`,
 	],
 	[
 		"a var of an enclosing block",
@@ -903,11 +905,11 @@ const HEADER_SHADOW_CASES = [
 	],
 	[
 		"a func literal parameter",
-		`func(Q int) { type Q struct{ X int }; fmt.Println(Q{2}.X) }(1)`,
+		`func(Q int) { { type Q struct{ X int }; fmt.Println(Q{2}.X) } }(1)`,
 	],
 	[
 		"a func literal named result",
-		`_ = func() (Q int) { type Q struct{ X int }; fmt.Println(Q{2}.X); return }()`,
+		`_ = func() (Q int) { { type Q struct{ X int }; fmt.Println(Q{2}.X) }; return }()`,
 	],
 ];
 

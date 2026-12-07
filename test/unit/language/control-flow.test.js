@@ -934,6 +934,65 @@ func main() {
 	);
 });
 
+section("defer of a method expression");
+
+// A method expression's base is a type, not a receiver: the receiver is an
+// argument, evaluated at the defer statement like any other.
+test("defer of a method expression runs on every target", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+)
+
+type I interface{ M() }
+
+type S struct{ v int }
+
+func (s S) M()  { fmt.Println("S.M", s.v) }
+func (s *S) P() { fmt.Println("S.P", s.v) }
+
+type Box[T any] struct{ v T }
+
+func (b Box[T]) Show() { fmt.Println("Box", b.v) }
+
+type Shower interface{ Show() }
+
+func G[T Shower](x T) {
+	defer T.Show(x)
+	fmt.Println("G body")
+}
+
+type Str struct{}
+
+func (Str) String() string { return "str" }
+
+func main() {
+	var b strings.Builder
+	e := errors.New("def")
+	var i I = S{3}
+	p := &S{9}
+	defer fmt.Println("end", b.String())
+	defer error.Error(e)
+	defer I.M(i)
+	defer S.M(S{7})
+	defer (*S).P(p)
+	defer (*S).M(p)
+	defer fmt.Stringer.String(Str{})
+	defer (*strings.Builder).WriteString(&b, "x")
+	defer Box[int].Show(Box[int]{6})
+	defer (S.M)(S{2})
+	G(Box[string]{"g"})
+	p.v = 10
+}
+`,
+		"G body\nBox g\nS.M 2\nBox 6\nS.M 10\nS.P 10\nS.M 7\nS.M 3\nend \n",
+	);
+});
+
 section("stacked labels");
 
 for (const [name, body, msg] of [

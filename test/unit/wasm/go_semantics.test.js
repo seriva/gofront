@@ -458,7 +458,10 @@ func Main() int {
 }
 `);
 	assertEqual(errors.length > 0, true);
-	assertEqual(errors[0].message.includes("Unknown type 'T'"), true);
+	assertEqual(
+		errors[0].message.includes("T (local variable) is not a type"),
+		true,
+	);
 });
 
 section("Go semantics — package constant expressions");

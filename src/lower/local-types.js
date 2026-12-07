@@ -169,6 +169,7 @@ export function renameTypeRefs(
 		// A statement list: each declaration shadows the statements after it.
 		let vals = values;
 		for (const n of node) {
+			vals = withoutShadowedValue(vals, n);
 			walk(n, vals);
 			if (n && typeof n === "object")
 				vals = withNames(vals, declaredHere(n, valueMode));
@@ -193,6 +194,12 @@ export function renameTypeRefs(
 		if (!isFieldKey(node, child)) walk(child, values, tp);
 	});
 	forEachTemplGo(node, (child) => walk(child, values, tp));
+}
+
+// A local type shadows a value of its name from its declaration on.
+function withoutShadowedValue(values, stmt) {
+	if (stmt?.kind !== "TypeDecl" || !values.has(stmt.name)) return values;
+	return new Set([...values].filter((v) => v !== stmt.name));
 }
 
 // The names a statement declares in its scope: values, and in `valueMode` a
@@ -426,6 +433,7 @@ export const TYPE_REF_KINDS = new Set([
 ]);
 
 function isTypeRef(node, values) {
-	if (node.kind === "Ident") return !values.has(node.name);
+	if (node.kind === "Ident" || node.kind === "TypeName")
+		return !values.has(node.name);
 	return TYPE_REF_KINDS.has(node.kind);
 }

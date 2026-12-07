@@ -297,3 +297,140 @@ func main() {
 		"3 4\n",
 	);
 });
+
+// A package func named like a conversion is no conversion in an array length.
+for (const target of ["js", "both", "wasm"]) {
+	test(`a package func named int in an array length is not constant (${target})`, () => {
+		assertErrorContains(
+			errorsOn(
+				target,
+				`package main
+
+func int(x float64) float64 { return x }
+
+type A [int(5)]float64
+
+func main() {
+	var a A
+	_ = a
+}
+`,
+			),
+			"array length int(5) (value of type float64): must be constant",
+		);
+	});
+}
+
+test("an array length conversion not shadowed by a package func stays constant", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func helper(x float64) float64 { return x }
+
+type A [int(5)]float64
+
+func main() {
+	var a A
+	fmt.Println(len(a), helper(1))
+}
+`,
+		"5 1\n",
+	);
+});
+
+// A package-level var or const named like a conversion or builtin is no
+// conversion or builtin in an array length, though types are resolved before
+// the package's values are declared.
+const VALUE_CALL_LENGTHS = [
+	[
+		"const int",
+		"const int = 1\n\ntype A [int(5)]float64",
+		"invalid operation: cannot call int (untyped int constant 1): untyped int is not a function",
+	],
+	[
+		"var int of func type",
+		"var int = func(x float64) float64 { return x }\n\ntype A [int(5)]float64",
+		"invalid array length int(5) (value of type float64): must be constant",
+	],
+	[
+		"var int of int type",
+		"var int = 3\n\ntype A [int(5)]float64",
+		"invalid operation: cannot call int (variable of type int): int is not a function",
+	],
+	[
+		"const len",
+		'const len = 1\n\ntype A [len("abc")]float64',
+		"invalid operation: cannot call len (untyped int constant 1): untyped int is not a function",
+	],
+	[
+		"typed const len",
+		'const len int8 = 1\n\ntype A [len("abc")]float64',
+		"invalid operation: cannot call len (constant 1 of type int8): int8 is not a function",
+	],
+	[
+		"var len",
+		'var len = func(s string) int { return 99 }\n\ntype A [len("abc")]float64',
+		'invalid array length len("abc") (value of type int): must be constant',
+	],
+	[
+		"generic func int",
+		"func int[T any](x T) T { return x }\n\ntype A [int(5)]float64",
+		"invalid array length int(5): must be constant",
+	],
+	[
+		"var len inside a conversion",
+		'var len = func(s string) int { return 99 }\n\ntype A [int(len("abc"))]float64',
+		'invalid array length int(len("abc")): must be constant',
+	],
+];
+
+for (const [name, decls, want] of VALUE_CALL_LENGTHS) {
+	for (const target of ["js", "both", "wasm"]) {
+		test(`a package ${name} in an array length is no conversion or builtin (${target})`, () => {
+			const errors = errorsOn(
+				target,
+				`package main\n\n${decls}\n\nfunc main() {\n\tvar a A\n\t_ = a\n}\n`,
+			);
+			assertErrorContains(errors, want);
+		});
+	}
+}
+
+test("a local func named len in an array length is not constant", () => {
+	assertErrorContains(
+		errorsOn(
+			"js",
+			'package main\n\nfunc main() {\n\tlen := func(s string) int { return 99 }\n\tvar a [len("abc")]int\n\t_ = a\n}\n',
+		),
+		'invalid array length len("abc") (value of type int): must be constant',
+	);
+});
+
+test("an array length conversion or len shadowed only in another scope stays constant", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func f() {
+	len := 1
+	_ = len
+}
+
+func g(int int) int { return int }
+
+type A [int(5) + len("ab")]int
+
+func main() {
+	var a A
+	f()
+	type int = float64
+	var b [len("abc")]int
+	fmt.Println(len(a), len(b), g(1))
+}
+`,
+		"7 3 1\n",
+	);
+});

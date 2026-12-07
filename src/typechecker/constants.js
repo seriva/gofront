@@ -438,7 +438,7 @@ export const constantCheckMethods = {
 	// The type of `expr` before package variables declared later are typed,
 	// for the forms whose type follows from their operands' alone: names,
 	// composite literals, conversions, `new(T)`, calls of declared functions,
-	// `&x`, `*x`, `x[i]` and `x.f`.  Null for anything
+	// func literals, `&x`, `*x`, `x[i]` and `x.f`.  Null for anything
 	// else.
 	_earlyExprType(expr, scope) {
 		let e = expr;
@@ -460,6 +460,8 @@ export const constantCheckMethods = {
 			}
 			case "TypeConversion":
 				return this.resolveTypeNode(e.targetType, scope);
+			case "FuncLit":
+				return this._resolveFuncTypeNode(e, scope);
 			case "UnaryExpr":
 				return this._earlyUnaryType(e, scope);
 			case "IndexExpr":

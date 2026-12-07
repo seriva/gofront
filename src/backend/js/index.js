@@ -32,6 +32,7 @@ import {
 } from "../../lower/index.js";
 import { orderPackageInits } from "../../typechecker/init-order.js";
 import {
+	blankTypeParamName,
 	isComplex,
 	isMethodPromotedOverField,
 	isNumeric,
@@ -55,6 +56,7 @@ import {
 	jsSafeName,
 } from "./names.js";
 import {
+	HELPER_ANONM,
 	HELPER_APPEND,
 	HELPER_B64,
 	HELPER_BIT64,
@@ -98,6 +100,7 @@ import {
 	HELPER_STRUCT_KEY,
 	HELPER_SV,
 	HELPER_TO64,
+	HELPER_TS2A,
 	HELPER_U8DEC,
 	HELPER_U8ENC,
 	HELPER_UHN,
@@ -136,12 +139,14 @@ const HELPER_MAP = [
 	["sslice", HELPER_SSLICE],
 	["s2a", HELPER_S2A],
 	["s2ap", HELPER_S2AP],
+	["ts2a", HELPER_TS2A],
 	["mklen", HELPER_MKLEN],
 	["runestr", HELPER_RUNESTR],
 	["append", HELPER_APPEND],
 	["sliceGuard", HELPER_S],
 	["pushs", HELPER_PUSHS],
 	["sclone", HELPER_SCLONE],
+	["anonm", HELPER_ANONM],
 	["va", HELPER_VA],
 	["hva", HELPER_HVA],
 	["vclone", HELPER_VCLONE],
@@ -778,6 +783,11 @@ export class CodeGen {
 		}
 		if (name === "sslice") this._helpers.add("slicefail");
 		if (name === "s2ap") this.useHelper("slice");
+		if (name === "ts2a") {
+			this.useHelper("generics");
+			this.useHelper("s2a");
+			this.useHelper("s2ap");
+		}
 		if (name === "generics") {
 			this._helpers.add("u8enc");
 			this._helpers.add("u8dec");
@@ -1246,6 +1256,20 @@ export class CodeGen {
 		return generic.typeParams.map((tp) => tp.name);
 	}
 
+	// The type parameter names a method body uses for its receiver's type
+	// arguments: the ones its receiver spells (`func (b Box[U]) M()`), where
+	// the type declared another name. `_` binds the checker's name for it,
+	// which no Go identifier spells, so the declared one stays the package's.
+	_receiverTypeParamNames(decl) {
+		const declared = this._genericTypeParamNames(decl.recvType?.name);
+		const spelled = decl.recvType?.typeArgs ?? [];
+		return declared?.map((n, i) => {
+			const name = spelled[i]?.name;
+			if (name === "_") return blankTypeParamName(i);
+			return name ?? n;
+		});
+	}
+
 	genStruct(name, structTypeAst, methodDecls) {
 		const tpNames = this._genericTypeParamNames(name);
 		if (tpNames) this.useHelper("generics");
@@ -1359,6 +1383,16 @@ export class CodeGen {
 		// The field is named after the type without its package suffix
 		// (`Mutex$$sync` is the field `Mutex`), or after the alias it embeds.
 		const field = jsMemberName(fieldName || embedName.replace(/\$\$.*$/, ""));
+		// An embedded anonymous struct is a plain object: it gets the methods
+		// its own embeds promote before the call.
+		if (stub.anonEmbed) {
+			const recv = this._withAnonMethods(
+				stub.anonEmbed,
+				`this.${field}`,
+				method,
+			);
+			return `${jm}(...__a) { return ${recv}.${jm}(...__a); }`;
+		}
 		// A named non-struct type is boxed: its methods are static, taking
 		// the value (or `{ value }` box for a pointer receiver) as the receiver.
 		if (valueEmbed)
@@ -1420,7 +1454,7 @@ export class CodeGen {
 		const staticNamed = Boolean(opts?.staticNamed);
 		const recvParam =
 			decl.recvName && decl.recvName !== "_" ? decl.recvName : "__recv";
-		const tpNames = this._genericTypeParamNames(decl.recvType?.name);
+		const tpNames = this._receiverTypeParamNames(decl);
 		this.line(
 			this._methodSignature(decl, staticNamed, recvParam, tpNames),
 			decl._line ?? null,

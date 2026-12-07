@@ -520,7 +520,7 @@ export const expressionCheckMethods = {
 	// satisfies `pred`.  A constraint without a type set (any, comparable,
 	// method-only interfaces) allows nothing.
 	_typeParamAllows(tp, pred) {
-		const terms = this._constraintTerms(tp.constraint, new Set());
+		const terms = this._constraintTerms(tp, new Set());
 		return terms !== null && terms.length > 0 && terms.every(pred);
 	},
 
@@ -530,9 +530,17 @@ export const expressionCheckMethods = {
 		return t?.kind === "typeParam" ? this._typeParamAllows(t, pred) : pred(t);
 	},
 
-	// `scope` resolves the type parameters a term mentions (`~[]E`); it
-	// defaults to the package scope.
+	// The types of a constraint's type set (`~int | string` gives int and
+	// string); null when it has none. A type parameter contributes the set of
+	// its own constraint. `scope` resolves the type parameters a term mentions
+	// (`~[]E`); it defaults to the package scope.
 	_constraintTerms(c, seen, scope = this.globals) {
+		return this._typeSetTerms(c, seen, scope)?.map((t) => t.type) ?? null;
+	},
+
+	// The terms of a constraint's type set, each `{ type, approx }`: `~int` is
+	// every type whose underlying type is int, `int` only int itself.
+	_typeSetTerms(c, seen, scope = this.globals) {
 		if (!c || seen.has(c)) return null;
 		seen.add(c);
 		// Receiver type parameters keep their constraint as an AST node.
@@ -543,40 +551,62 @@ export const expressionCheckMethods = {
 			c.kind === "InstantiationExpr" ||
 			c.kind === "IndexExpr"
 		)
-			return this._constraintTerms(this.resolveTypeNode(c, scope), seen, scope);
-		if (c.kind === "named")
-			return this._constraintTerms(c.underlying, seen, scope);
+			return this._typeSetTerms(this.resolveTypeNode(c, scope), seen, scope);
+		if (c.kind === "named") return this._namedConstraintTerms(c, seen, scope);
 		if (c.kind === "interface") return this._interfaceTerms(c, seen, scope);
+		// A generic type's parameters keep their constraint unresolved; it
+		// names its peers (`B interface{ ~[]A }`).
 		if (c.kind === "typeParam")
-			return this._constraintTerms(c.constraint, seen, scope);
-		if (c.kind !== "UnionConstraint") return isAny(c) ? null : [c];
+			return this._typeSetTerms(
+				this._resolvedTypeParamConstraint(c),
+				seen,
+				scope,
+			);
+		if (c.kind !== "UnionConstraint")
+			return isAny(c) ? null : [{ type: c, approx: false }];
 		scope = c._scope ?? scope;
 		const out = [];
 		for (const term of c.terms) {
 			const t = term.resolved ?? this.resolveTypeNode(term.type, scope);
 			const inner =
 				this._deepUnderlying(t)?.kind === "interface"
-					? this._constraintTerms(t, seen, scope)
-					: [t];
+					? this._typeSetTerms(t, seen, scope)
+					: [{ type: t, approx: Boolean(term.approx) }];
 			if (inner === null) return null;
 			out.push(...inner);
 		}
 		return out;
 	},
 
+	// A named constraint: an interface contributes its type set, and a defined
+	// non-interface `X` (`[T X]`) the set `{X}`.
+	_namedConstraintTerms(c, seen, scope) {
+		const under = this.resolveType(c.underlying);
+		if (under && under.kind !== "interface" && under.kind !== "typeParam")
+			return [{ type: c, approx: false }];
+		return this._typeSetTerms(c.underlying, seen, scope);
+	},
+
 	// An interface's type set is the intersection of its own union and the
-	// type sets of the interfaces it embeds; null when it has none.
+	// type sets of the interfaces it embeds; null when it has none. A term is
+	// an approximation only when every set has it as one.
 	_interfaceTerms(iface, seen, outer) {
 		// Terms such as `~[]E` resolve in the scope that declared `E`.
 		const scope = iface._unionScope ?? outer;
 		const sets = [iface.unionConstraint, ...(iface._typeSetEmbeds ?? [])]
 			.filter(Boolean)
-			.map((s) => this._constraintTerms(s, new Set(seen), scope));
+			.map((s) => this._typeSetTerms(s, new Set(seen), scope));
 		if (sets.length === 0 || sets.includes(null)) return null;
 		const [first, ...rest] = sets;
-		return first.filter((t) =>
-			rest.every((set) => set.some((u) => identical(u, t))),
-		);
+		return first.flatMap((t) => {
+			const same = rest.map((set) =>
+				set.find((u) => identical(u.type, t.type)),
+			);
+			if (same.includes(undefined)) return [];
+			return [
+				{ type: t.type, approx: t.approx && same.every((u) => u.approx) },
+			];
+		});
 	},
 
 	// Only structs and arrays are their own managed objects in wasm; every other
@@ -1210,21 +1240,52 @@ export const expressionCheckMethods = {
 		return expr.name === "any" ? DECLARED_ANY : BASIC_TYPES[expr.name];
 	},
 
+	// The predeclared `error` named as a selector base is a type: its methods
+	// make method expressions and values.
+	_isErrorTypeBase(base, scope) {
+		if (base.kind !== "Ident" || base.name !== "error") return false;
+		if (scope?.lookupObject("error")?.kind !== "builtin") return false;
+		base._isTypeRef = true;
+		base._type = ERROR;
+		return true;
+	},
+
+	// A built-in function (not the type `error`) cannot be a selector base.
+	_checkBuiltinSelectorBase(expr, scope) {
+		const base = expr.expr;
+		if (base.kind !== "Ident" || base._isTypeRef) return null;
+		if (scope?.lookupObject(base.name)?.kind !== "builtin") return null;
+		return this.err(
+			`invalid use of ${base.name} (built-in) in selector expression`,
+			expr,
+		);
+	},
+
+	// Whether the selector base `base` (of type `baseType`) has already been
+	// reported: a tainted operand, or a package-level declaration that clashes
+	// with an import of the current file (reported at the declaration; in Go
+	// the import wins in that file, so selecting through it is no second error).
+	_isReportedSelectorBase(base, baseType, scope) {
+		if (baseType?._tainted) return true;
+		return (
+			base.kind === "Ident" &&
+			this._importClashes?.get(base.name)?.has(this._currentFile ?? null) ===
+				true &&
+			scope?.lookupScope(base.name) === this.globals
+		);
+	},
+
 	_checkSelectorExpr(expr, scope) {
 		expr.expr._typeRefOk = true;
 		expr.expr._selectorBase = true;
-		const baseType = this.checkExpr(expr.expr, scope);
-		if (baseType?._tainted) return TAINTED_ANY;
+		let baseType = this.checkExpr(expr.expr, scope);
+		if (this._isReportedSelectorBase(expr.expr, baseType, scope))
+			return TAINTED_ANY;
+		if (this._isErrorTypeBase(expr.expr, scope)) baseType = ERROR;
 		const exclErr = this._checkExcludedSelectorExpr(expr, baseType);
 		if (exclErr) return exclErr;
-		if (
-			expr.expr.kind === "Ident" &&
-			scope?.lookupObject(expr.expr.name)?.kind === "builtin"
-		)
-			return this.err(
-				`invalid use of ${expr.expr.name} (built-in) in selector expression`,
-				expr,
-			);
+		const builtinErr = this._checkBuiltinSelectorBase(expr, scope);
+		if (builtinErr) return builtinErr;
 		if (expr.expr._isTypeRef) {
 			const valueErr = this._checkDtsTypeSelector(expr, baseType);
 			if (valueErr) return valueErr;
@@ -1310,12 +1371,11 @@ export const expressionCheckMethods = {
 			// `iter.Seq[int]`: a generic type behind a package qualifier.
 			if (scope.lookup(base.expr.name)?.kind !== "namespace") return null;
 			t = this._typeNamed(`${base.expr.name}.${base.field}`);
-			if (!t?._generic || t._generic.isAlias) return null;
+			if (!t?._generic) return null;
 		} else {
 			if (base?.kind !== "Ident") return null;
 			t = this.types.get(base.name);
-			if (!t?._generic || t._generic.isAlias || scope.lookup(base.name) !== t)
-				return null;
+			if (!t?._generic || scope.lookup(base.name) !== t) return null;
 		}
 		if (expr.kind === "IndexExpr") {
 			// `Box[*int]`, `Box[Box[int]]`, `Box[strings.Builder]`: one type
@@ -1344,7 +1404,7 @@ export const expressionCheckMethods = {
 	// type in its constraint (`~[]E`, `~map[K]V`), or null when there is none.
 	_coreType(tp, scope) {
 		if (tp?.kind !== "typeParam") return null;
-		const terms = this._constraintTerms(tp.constraint, new Set(), scope);
+		const terms = this._constraintTerms(tp, new Set(), scope);
 		if (!terms || terms.length === 0) return null;
 		const unders = terms.map((t) => this._deepUnderlying(this.resolveType(t)));
 		if (unders.some((u) => !u || !identical(u, unders[0]))) return null;
@@ -1372,7 +1432,7 @@ export const expressionCheckMethods = {
 	// constraint's type set on the operand.
 	_markTypeParamConvSource(srcType, operand, scope) {
 		if (srcType?.kind !== "typeParam" || !operand) return;
-		const terms = this._constraintTerms(srcType.constraint, new Set(), scope);
+		const terms = this._constraintTerms(srcType, new Set(), scope);
 		if (!terms?.length) return;
 		operand._convTerms = terms.map((t) =>
 			this._deepUnderlying(this.resolveType(t)),
@@ -1670,7 +1730,7 @@ export const expressionCheckMethods = {
 	// type parameter `t`'s type set share: `{ type, other }`, where `other` is
 	// the first one that differs from `type` (undefined when they all agree).
 	_typeSetPart(t, kind, part, scope) {
-		const parts = (this._constraintTerms(t.constraint, new Set(), scope) ?? [])
+		const parts = (this._constraintTerms(t, new Set(), scope) ?? [])
 			.map((u) => this._deepUnderlying(this.resolveType(u)))
 			.filter((u) => u?.kind === kind)
 			.map((u) => this.resolveType(u[part]));
@@ -1782,7 +1842,7 @@ export const expressionCheckMethods = {
 		// is (`~int | ~uint8`); `any`, `comparable` and method-only
 		// constraints have no integer type set.
 		if (t.kind === "typeParam") {
-			const terms = this._constraintTerms(t.constraint, new Set(), scope);
+			const terms = this._constraintTerms(t, new Set(), scope);
 			return !(terms?.length > 0 && terms.every(isInteger));
 		}
 		if (t.kind === "untyped")
@@ -1842,14 +1902,17 @@ export const expressionCheckMethods = {
 			);
 		}
 		const inner = new Scope(scope);
-		for (const p of expr.params)
-			inner.define(p.name, p.type ? this._paramType(p, scope) : ANY);
+		const params = expr.params.map((p) => ({
+			name: p.name,
+			type: p.type ? this._paramType(p, scope) : ANY,
+			varKind: "parameter",
+		}));
 		const ret = expr.returnType
 			? this.resolveTypeNode(expr.returnType, scope)
 			: VOID;
-		const bodyRet = this._injectNamedReturns(expr.returnType, inner)
-			? copyType(ret, { _hasNamedReturns: true })
-			: ret;
+		const results = this._namedResults(expr.returnType, scope);
+		this._bindSignature(inner, [...params, ...(results ?? [])], expr);
+		const bodyRet = results ? copyType(ret, { _hasNamedReturns: true }) : ret;
 		const savedDefer = this._deferCount;
 		const savedLabels = this._labels;
 		const savedJsBody = this._jsCallbackBody;
@@ -2009,6 +2072,7 @@ export const expressionCheckMethods = {
 	// WasmGC has no array of its own behind a slice with an offset or spare
 	// capacity, so a pointer to its elements cannot alias the slice.
 	_errSliceArrayPointer(node) {
+		this._sliceArrayPointerHit = true;
 		return this.err(
 			"cannot convert a slice to an array pointer in a wasm package; convert to an array ([N]T(s)) instead",
 			this._positioned(node),
@@ -2407,6 +2471,7 @@ export const expressionCheckMethods = {
 					typeArgs,
 					name: tp.name,
 					scope,
+					typeSets: true,
 				});
 		}
 	},
@@ -2602,6 +2667,7 @@ export const expressionCheckMethods = {
 			inst._typeArgs,
 			scope,
 		);
+		if (this._reportInferConflict(expr, generic.name)) return null;
 		if (!typeArgs) {
 			this.err(
 				`Cannot infer type arguments for generic function '${generic.name}'`,
@@ -2634,6 +2700,7 @@ export const expressionCheckMethods = {
 			);
 		}
 		this._retypeUntypedShift(tp, argTypes[0], expr.args[0]);
+		this._markTypeParamConvSource(argTypes[0], expr.args[0], scope);
 		this._checkTypeParamConv(argTypes[0], tp, expr, expr.args[0], scope);
 		return tp;
 	},
@@ -2692,11 +2759,20 @@ export const expressionCheckMethods = {
 	},
 
 	// The first (source type, target type) pair of two type sets that does not
-	// convert, or null.
+	// convert, or null. The wasm slice-to-array-pointer restriction is a
+	// diagnostic on an otherwise valid conversion: it is reported, once per
+	// conversion, only when every pair converts.
 	_firstUnconvertible(sTerms, tTerms, expr, operand) {
+		const restricted = [];
 		for (const s of sTerms)
 			for (const t of tTerms)
-				if (!this._termConvertible(s, t, expr, operand)) return [s, t];
+				if (!this._termConvertible(s, t, expr, operand, restricted))
+					return [s, t];
+		for (const e of restricted)
+			if (
+				!this.errors.some((x) => x.message === e.message && x.line === e.line)
+			)
+				this.errors.push(e);
 		return null;
 	},
 
@@ -2713,12 +2789,13 @@ export const expressionCheckMethods = {
 	// The types a conversion operand or target ranges over.
 	_convTerms(t, scope) {
 		if (t.kind !== "typeParam") return [t];
-		return this._constraintTerms(t.constraint, new Set(), scope) ?? [];
+		return this._constraintTerms(t, new Set(), scope) ?? [];
 	},
 
 	// Whether a value of type `s` (or the untyped constant `operand`) converts
-	// to `t`, judged without reporting.
-	_termConvertible(s, t, expr, operand) {
+	// to `t`, judged without reporting; the wasm slice-to-array-pointer
+	// restriction it hits goes on `restricted`.
+	_termConvertible(s, t, expr, operand, restricted) {
 		if (s.kind === "untyped") {
 			const u = this._deepUnderlying(t) ?? t;
 			if (
@@ -2732,8 +2809,11 @@ export const expressionCheckMethods = {
 		}
 		const saved = this.errors;
 		this.errors = [];
+		this._sliceArrayPointerHit = false;
 		this._checkConversionValidity(s, t, expr);
-		const ok = this.errors.length === 0;
+		const hit = this._sliceArrayPointerHit;
+		const ok = this.errors.length === 0 || hit;
+		if (hit) restricted.push(...this.errors);
 		this.errors = saved;
 		return ok;
 	},
@@ -3027,6 +3107,7 @@ export const expressionCheckMethods = {
 			[],
 			scope,
 		);
+		if (this._reportInferConflict(expr, fnType.name)) return null;
 		if (!typeArgs) {
 			this.err(
 				`Cannot infer type arguments for generic function '${fnType.name}'`,
@@ -3034,25 +3115,7 @@ export const expressionCheckMethods = {
 			);
 			return null;
 		}
-		// Check constraints
-		for (let i = 0; i < fnType.typeParams.length && i < typeArgs.length; i++) {
-			const tp = fnType.typeParams[i];
-			const constraint = tp.constraint
-				? this._inGenericDecl(fnType, () =>
-						this.resolveTypeNode(
-							tp.constraint,
-							this._typeArgScope(fnType.typeParams, typeArgs, scope),
-						),
-					)
-				: null;
-			if (constraint)
-				this.checkConstraint(typeArgs[i], constraint, expr, {
-					typeParams: fnType.typeParams,
-					typeArgs,
-					name: tp.name,
-					scope,
-				});
-		}
+		this._checkTypeArgConstraints(fnType, typeArgs, scope, expr);
 		expr._typeArgs = typeArgs;
 		if (expr.func) expr.func._typeArgs = typeArgs;
 		expr._genericFnType = fnType;
@@ -3506,7 +3569,7 @@ export const expressionCheckMethods = {
 			return null;
 		}
 		if (typed.kind === "typeParam") {
-			const terms = this._constraintTerms(typed.constraint, new Set());
+			const terms = this._constraintTerms(typed, new Set());
 			if (
 				terms?.length > 0 &&
 				terms.every((t) => isFloat(this._deepUnderlying(t)))

@@ -319,6 +319,23 @@ export const HELPER_SCLONE = `var __sclone = __sclone || function(x) {
   return Object.assign(Object.create(Object.getPrototypeOf(x)), x);
 };`;
 
+// Gives an anonymous struct value the methods its embedded fields promote
+// (hidden from enumeration, so printing and comparison are unaffected).
+// `po` names the methods outside the value's method set (pointer-receiver
+// ones promoted from an embedded value), which interface checks skip.
+// A typed nil pointer in an interface still has the methods, but each reads
+// its embedded field through the nil pointer and panics.
+export const HELPER_ANONM = `var __anonm = __anonm || function(o, m, po) {
+  if (o === null || typeof o !== "object") return o;
+  const nilp = o.__nilp === true;
+  for (const k of Object.keys(m))
+    if (!Object.hasOwn(o, k))
+      Object.defineProperty(o, k, { value: nilp ? function() { throw new Error("runtime error: invalid memory address or nil pointer dereference"); } : m[k], configurable: true, writable: true });
+  if (po && !Object.hasOwn(o, "__pmo"))
+    Object.defineProperty(o, "__pmo", { value: po, configurable: true });
+  return o;
+};`;
+
 // Variadic prologue.  `f(xs...)` to a Go-compiled variadic function passes
 // `{ __sp: xs }`, so the parameter is the caller's slice itself (or nil).
 export const HELPER_VA = `var __va = __va || function(a, nilEmpty) {
@@ -615,7 +632,7 @@ var __hasm = __hasm || function(v, ms, mu, sc) {
     for (const [m, jm] of ms) {
       if (typeof v[jm] !== "function") return false;
       if (m === "Unwrap" && mu !== null && mu !== undefined && (v[jm].__multi === true) !== mu) return false;
-      if (v.__v === true && v.constructor.__pm?.includes(m)) return false;
+      if (v.__v === true && (v.constructor.__pm ?? v.__pmo)?.includes(m)) return false;
       if (sc && v.constructor?.__sm?.includes(m)) return false;
     }
     return true;
@@ -694,7 +711,7 @@ ${
 var __tafail = __tafail || function(src, v, target, methods) {
   if (methods) {
     if (v === null || v === undefined) return new Error("interface conversion: interface is nil, not " + target);
-    const m = methods.find((n) => typeof v[n] !== "function" || (v.__v === true && v.constructor?.__pm?.includes(n)))
+    const m = methods.find((n) => typeof v[n] !== "function" || (v.__v === true && (v.constructor?.__pm ?? v.__pmo)?.includes(n)))
       ?? methods.find((n) => v.constructor?.__sm?.includes(n))
       ?? methods[0];
     return new Error("interface conversion: " + __dtn(v) + " is not " + target + ": missing method " + m);
@@ -873,6 +890,17 @@ var __s2ap = __s2ap || function(s, n) {
   let p = byOff.get(key);
   if (p === undefined) byOff.set(key, p = { value: __slice(s, 0, n, n) });
   return p;
+};`;
+
+// `P(s)` with `s` a slice and P a type parameter: an array type argument
+// copies the first `f.al` elements (each through `c` when given), a pointer
+// to an array shares them (`__s2ap`). Any other type argument, or a source
+// type argument `sf` that is a pointer, converts through `__tconv`.
+export const HELPER_TS2A = `var __ts2a = __ts2a || function(f, v, c, sf) {
+  if (f?.al == null || sf?.k === "ptr") return __tconv(f, v);
+  if (f.k === "ptr") return __s2ap(v, f.al);
+  const a = __s2a(v, f.al);
+  return c ? a.map(c) : a;
 };`;
 
 // Checked string slice of a `both` package (`s[lo:hi]`, `hi` undefined for
