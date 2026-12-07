@@ -108,6 +108,13 @@ export function mentionsTypeParam(t, seen = new Set()) {
 	}
 }
 
+// The predeclared aliases an embedded field may be named after, and the
+// basic type each stands for.
+const PREDECLARED_ALIASES = new Map([
+	["byte", "uint8"],
+	["rune", "int32"],
+]);
+
 // The last element of an import path: the package's name.
 const canonicalName = (modPath) => modPath.split("/").pop();
 
@@ -408,39 +415,46 @@ export class TypeSpeller {
 	}
 
 	// An embedded field is named after the type as the source wrote it: an
-	// alias (`LA = L`) names the field `LA`, which is not the same type as one
-	// embedding `L`. The alias is spelled when this file can name it.
+	// alias (`LA = L`, `byte`) names the field `LA`, which is not the same type
+	// as one embedding `L`. The alias is spelled when this file can name it.
 	spellEmbedded(f) {
-		const spelled = this.spell(f.type);
 		const isPtr = f.type?.kind === "pointer";
-		const base = isPtr ? f.type.base : f.type;
-		if (base?.kind !== "named" || !f.embeddedName) return spelled;
+		const alias = this.embeddedAlias(f, isPtr ? f.type.base : f.type);
+		return alias ? `${isPtr ? "*" : ""}${alias}` : this.spell(f.type);
+	}
+
+	// How this file spells the alias the source embedded `base` by, or null
+	// when the source named `base` itself or this file cannot name the alias
+	// (then the field takes the name of `base`). It names no package it does
+	// not spell.
+	embeddedAlias(f, base) {
+		if (!f.embeddedName || (base?.kind !== "named" && base?.kind !== "basic"))
+			return null;
 		const declared = embeddedFieldName(f);
-		const bare = spelled.replace(/^\*/, "").replace(/\[.*$/, "");
-		const last = restoredTypeName(bare.split(".").pop()).replace(/\$\$.*$/, "");
-		if (last === declared) return spelled;
+		const own = base.name
+			.replace(/\[.*$/, "")
+			.split(".")
+			.pop()
+			.replace(/\$\$.*$/, "");
+		if (own === declared) return null;
 		const dot = f.embeddedName.indexOf(".");
-		let alias = null;
-		if (dot < 0) alias = this.declared.has(declared) ? declared : null;
-		else {
-			const modPath = this.importPaths.get(f.embeddedName.slice(0, dot));
-			if (modPath) alias = `${this.qualifierFor(modPath)}.${declared}`;
-		}
-		return alias ? `${isPtr ? "*" : ""}${alias}` : spelled;
+		if (dot < 0)
+			return this.declared.has(declared) ||
+				PREDECLARED_ALIASES.get(declared) === base.name
+				? declared
+				: null;
+		const modPath = this.importPaths.get(f.embeddedName.slice(0, dot));
+		return modPath ? `${this.qualifierFor(modPath)}.${declared}` : null;
 	}
 
 	// The field name the generated file selects an embedded field by: the name
-	// its spelled type gives it (`byte` spells `uint8`). `%+v` and `reflect`
-	// print the declared name instead (`embeddedFieldName`).
+	// its spelled type gives it. `%+v` and `reflect` print the declared name
+	// (`embeddedFieldName`), which differs when the alias cannot be spelled.
 	embeddedSelector(f) {
 		const spelled = this.spellEmbedded(f)
 			.replace(/^\*/, "")
 			.replace(/\[.*$/, "");
-		const last = restoredTypeName(spelled.split(".").pop());
-		return last
-			.replace(/\$\$.*$/, "")
-			.replace(/^byte$/, "uint8")
-			.replace(/^rune$/, "int32");
+		return restoredTypeName(spelled.split(".").pop()).replace(/\$\$.*$/, "");
 	}
 
 	funcString(t, name) {

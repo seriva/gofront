@@ -223,6 +223,15 @@ class FmtGen extends TypeSpeller {
 		// into `any` and `error` that reach this package's formatting only
 		// through those interfaces.
 		this.depPrograms = deps;
+		// The type declarations inside their functions: such a type cannot be
+		// named here.
+		this.depLocalDecls = new Set();
+		for (const p of deps)
+			for (const d of p.decls ?? [])
+				if (d.kind !== "TypeDecl")
+					walkNodes(d, (n) => {
+						if (n.kind === "TypeDecl") this.depLocalDecls.add(n);
+					});
 		// A package with a format call: %d and %+v call no methods, so an
 		// error or Stringer in an interface is described by its type too.
 		this.formatted = formatted;
@@ -309,8 +318,9 @@ class FmtGen extends TypeSpeller {
 	// A type the generated file can name: declared at package level or by
 	// another package (an instance of an imported generic type included), or a
 	// function-local type, which the checker keeps in its type table under its
-	// name.
+	// name. A type declared in a function of another package is not.
 	isNamedInScope(t) {
+		if (t._declNode && this.depLocalDecls.has(t._declNode)) return false;
 		return (
 			t.name.includes("$$") ||
 			t.name.includes(".") ||
@@ -1022,6 +1032,32 @@ function markCall(call, { name, kinds, skip, types, exact }) {
 	});
 }
 
+// The source programs of the local packages `programs` imports, directly or
+// through one another: the packages whose values reach this one's formatting.
+// A package the build compiles beside this one names types this package
+// cannot reach, and a generated file boxes the runtime's own types.
+function importedPrograms(programs, units) {
+	const byKey = new Map(units.map((u) => [u.key, u]));
+	const seen = new Set();
+	const out = [];
+	const visit = (progs) => {
+		for (const p of progs)
+			for (const key of [
+				...(p._localImports?.values() ?? []),
+				...(p._dotImports ?? []),
+			]) {
+				const unit = byKey.get(key);
+				if (seen.has(key) || !unit) continue;
+				seen.add(key);
+				const own = (unit.programs ?? []).filter((q) => !q._generated);
+				out.push(...own);
+				visit(own);
+			}
+	};
+	visit(programs);
+	return out;
+}
+
 // Generates the formatters for a package's Print-family calls.  Returns null
 // when it needs none; otherwise { body, imports, diagnostics } and redirects
 // each call that needs a wrapper with `_genEntry`.
@@ -1045,9 +1081,7 @@ export function generateFmtFormatters(
 		qualifiers,
 		programs,
 		testing.formatted || sites.some((s) => isFormatted(s.call.func.field)),
-		(options.userUnits ?? [])
-			.filter((u) => !programs.some((p) => u.programs?.includes(p)))
-			.flatMap((u) => u.programs ?? []),
+		importedPrograms(programs, options.userUnits ?? []),
 	);
 	const diagnostics = [];
 	const marks = [];

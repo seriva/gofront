@@ -1225,6 +1225,131 @@ func Hi()      { fmt.Println("hi") }
 		"sub.Impl {3}",
 	));
 
+test("a dependency that prints a type itself still boxes it for main (F88 control)", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./sub"
+)
+
+func main() {
+	sub.Hi()
+	fmt.Printf("%T %v\\n", sub.New(), sub.New())
+}
+`,
+			"sub/sub.go": `package sub
+
+import "fmt"
+
+type Impl struct{ N int }
+
+func New() any { return Impl{3} }
+func Hi()      { fmt.Println(Impl{1}) }
+`,
+		},
+		"{1}|sub.Impl {3}",
+	));
+
+test("a package that prints a value of a package it does not import (F88 sibling)", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./a"
+	"./b"
+)
+
+func main() { fmt.Println(b.Run(a.Make())) }
+`,
+			"a/a.go": `package a
+
+type Secret struct{ N int }
+
+func Make() any { return Secret{7} }
+`,
+			"b/b.go": `package b
+
+import "fmt"
+
+func Run(x any) string { return fmt.Sprintf("%T %v", x, x) }
+`,
+		},
+		// b cannot name a.Secret, so its lookup does not describe it.
+		" <nil>",
+	));
+
+test("types a dependency boxes through another package print in main (F88)", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./mid"
+)
+
+func main() {
+	a, e := mid.Get()
+	fmt.Printf("%T %v|%T %v\\n", a, a, e, e)
+}
+`,
+			"mid/mid.go": `package mid
+
+import "../leaf"
+
+func Get() (any, error) { return leaf.Make(), leaf.Fail() }
+`,
+			"leaf/leaf.go": `package leaf
+
+type T struct{ N int }
+type e struct{}
+
+func (*e) Error() string { return "bad" }
+func Make() any          { return T{5} }
+func Fail() error        { return &e{} }
+`,
+		},
+		"leaf.T {5}|*leaf.e bad",
+	));
+
+test("a type a dependency declares in a function is no fmt candidate (F88 sibling)", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./sub"
+)
+
+func main() {
+	type local struct{ N int }
+	a, b, c := sub.Locals()
+	d := any(local{1})
+	fmt.Printf("%T %v|%v|%v\\n", a, a, b, c)
+	fmt.Printf("%T %v\\n", d, d)
+}
+`,
+			"sub/sub.go": `package sub
+
+type T struct{ N int }
+
+func Locals() (any, any, any) {
+	type local struct{ N int }
+	type T struct{ S string }
+	return local{4}, &local{5}, T{"x"}
+}
+`,
+		},
+		// main cannot name a type declared in sub's function.
+		" <nil>|<nil>|<nil>|main.local {1}",
+	));
+
 section("Package collisions — fmt of stdlib structs and shadowed names");
 
 test("%T of bytes.Buffer in every form (F90, S-c3)", () =>

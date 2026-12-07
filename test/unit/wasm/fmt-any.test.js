@@ -784,4 +784,33 @@ func main() {
 	);
 });
 
+test("an embedded byte, rune and foreign alias in an anonymous struct", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"fmt"
+	"time"
+)
+
+type D = time.Duration
+type Box[T any] struct{ V T }
+
+func main() {
+	fmt.Printf("%T %v\\n", struct{ byte }{}, any(struct{ byte }{97}))
+	fmt.Printf("%T %v\\n", struct{ rune }{}, any(struct{ rune }{97}))
+	var a any = struct{ byte }{97}
+	var r any = struct {
+		rune
+		S string
+	}{98, "x"}
+	fmt.Printf("%T %v|%T %+v\\n", a, a, r, r)
+	fmt.Printf("%T %v\\n", any(struct{ D }{1}), any(struct{ D }{1}))
+	_ = Box[int]{}
+}
+`,
+		"struct { uint8 } {97}\nstruct { int32 } {97}\nstruct { uint8 } {97}|struct { int32; S string } {rune:98 S:x}\nstruct { time.Duration } 1ns\n",
+	);
+});
+
 summarize();

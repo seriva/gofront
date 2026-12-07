@@ -3870,6 +3870,42 @@ func NewBox() box { return box{1} }
 	});
 }
 
+test("anonymous structs embedding byte, rune and a foreign alias encode and decode", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+)
+
+type D = time.Duration
+
+func main() {
+	b, err := json.Marshal(struct {
+		byte
+		X int
+	}{1, 2})
+	fmt.Println(string(b), err)
+	var r struct {
+		rune
+		Y int
+	}
+	err = json.Unmarshal([]byte(\`{"Y":3}\`), &r)
+	fmt.Println(r, err)
+	var d struct {
+		D
+		Y int
+	}
+	err = json.Unmarshal([]byte(\`{"Y":4}\`), &d)
+	fmt.Println(d.Y, err)
+}
+`,
+		'{"X":2} <nil>\n{0 3} <nil>\n4 <nil>\n',
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
