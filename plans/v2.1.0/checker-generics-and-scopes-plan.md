@@ -173,7 +173,7 @@ Re-probed on `main` `5dd68224` (no `src/` change since `51365840`) via `.probes/
   - Files: `src/typechecker/resolve.js`, `src/typechecker/types.js` (`Scope`), `src/typechecker/index.js` (param/result/package-var binders)
   - Test: `test/unit/types/shadowing.test.js`: the 15 rejected programs with Go's substrings (`local variable`, `parameter`, `result variable`, `package-level variable`, `constant`, `function`); controls F57 (`2.5`) and `sn5_conv` (`2`)
   - Done when: all rejected with Go's text; controls print; `npm run check` (examples) passes
-- [ ] Task 1.2: `isTypeRef` applies `values` shadowing to `TypeName`; a nested local `TypeDecl` re-shadows (F93)
+- [x] Task 1.2: `isTypeRef` applies `values` shadowing to `TypeName`; a nested local `TypeDecl` re-shadows (F93)
   - Files: `src/lower/local-types.js`
   - Test: same file: F93 exact (with `func a`), the `if P := 5; … { var x P }` form, and `x := 1; { type x int; var y x }` still compiles
   - Done when: F93 forms report `P (local variable) is not a type`

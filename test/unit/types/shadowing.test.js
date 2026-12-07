@@ -3753,3 +3753,88 @@ func main() {
 		"3 4\n",
 	);
 });
+
+const LOCAL_TYPE_SHADOW = [
+	[
+		"switch-init value shadows a local type of another function (F93)",
+		`func a() {
+	type P int
+	var v P = 1
+	_ = v
+}
+
+func b() {
+	type P int
+	var v any = 1
+	switch P := 5; v.(type) {
+	case P:
+		_ = P
+	}
+}
+
+func main() { a(); b() }`,
+	],
+	[
+		"if-init value shadows a local type",
+		`func b() {
+	type P int
+	if P := 5; P > 1 {
+		var x P
+		_ = x
+	}
+}
+
+func main() { b() }`,
+	],
+	[
+		"if-init value shadows a local type of another function",
+		`func a() {
+	type P int
+	var v P = 1
+	_ = v
+}
+
+func b() {
+	type P int
+	if P := 5; P > 1 {
+		var x P
+		_ = x
+	}
+}
+
+func main() { a(); b() }`,
+	],
+];
+
+for (const target of ["js", "both", "wasm"]) {
+	for (const [what, src] of LOCAL_TYPE_SHADOW) {
+		test(`${what} reports P as a local variable (${target})`, () => {
+			const full = `package main\n\n${src}\n`;
+			const errors =
+				target === "wasm"
+					? (compileWasm(full).errors ?? [])
+					: (compile(full, { target }).errors ?? []);
+			assertErrorContains(errors, "P (local variable) is not a type");
+		});
+	}
+}
+
+test("a nested local type shadows the value again", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	x := 1
+	{
+		type x int
+		var y x = 7
+		fmt.Println(y)
+	}
+	fmt.Println(x)
+}
+`,
+		"7\n1\n",
+	);
+});
