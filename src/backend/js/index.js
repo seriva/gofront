@@ -32,6 +32,7 @@ import {
 } from "../../lower/index.js";
 import { orderPackageInits } from "../../typechecker/init-order.js";
 import {
+	blankTypeParamName,
 	isComplex,
 	isMethodPromotedOverField,
 	isNumeric,
@@ -1248,6 +1249,20 @@ export class CodeGen {
 		return generic.typeParams.map((tp) => tp.name);
 	}
 
+	// The type parameter names a method body uses for its receiver's type
+	// arguments: the ones its receiver spells (`func (b Box[U]) M()`), where
+	// the type declared another name. `_` binds the checker's name for it,
+	// which no Go identifier spells, so the declared one stays the package's.
+	_receiverTypeParamNames(decl) {
+		const declared = this._genericTypeParamNames(decl.recvType?.name);
+		const spelled = decl.recvType?.typeArgs ?? [];
+		return declared?.map((n, i) => {
+			const name = spelled[i]?.name;
+			if (name === "_") return blankTypeParamName(i);
+			return name ?? n;
+		});
+	}
+
 	genStruct(name, structTypeAst, methodDecls) {
 		const tpNames = this._genericTypeParamNames(name);
 		if (tpNames) this.useHelper("generics");
@@ -1432,7 +1447,7 @@ export class CodeGen {
 		const staticNamed = Boolean(opts?.staticNamed);
 		const recvParam =
 			decl.recvName && decl.recvName !== "_" ? decl.recvName : "__recv";
-		const tpNames = this._genericTypeParamNames(decl.recvType?.name);
+		const tpNames = this._receiverTypeParamNames(decl);
 		this.line(
 			this._methodSignature(decl, staticNamed, recvParam, tpNames),
 			decl._line ?? null,

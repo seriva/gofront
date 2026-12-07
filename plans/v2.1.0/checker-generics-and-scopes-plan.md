@@ -207,15 +207,15 @@ Re-probed on `main` `5dd68224` (no `src/` change since `51365840`) via `.probes/
   - Done when: valid module and Go's output on wasm (no `Unknown field` ICE)
 
 ### Phase 4: One constraint-satisfaction rule (root `constraint-satisfaction`)
-- [ ] Task 4.1: `typeSet` + `satisfies` for every constraint kind; a type parameter as constraint rejected (F138, F141, F82, R-con3, R-con4, R-con5)
+- [x] Task 4.1: `typeSet` + `satisfies` for every constraint kind; a type parameter as constraint rejected (F138, F141, F82, R-con3, R-con4, R-con5)
   - Files: `src/typechecker/resolve.js`
   - Test: `test/unit/types/generics.test.js`: F138, F141, R-con3, R-con4 (`does not satisfy`), F82, R-con5 (`cannot use a type parameter as constraint`); S-con1/S-con2 controls still rejected
   - Done when: Go's substrings on every target
-- [ ] Task 4.2: Type-parameter arguments checked by type-set inclusion; a type-parameter comparison operand must be assignable to the interface operand; embedding `G[T]` inside `GG[T]` does not break `G[T]` comparability for `T comparable`; reject invalid generic key inference from `*S` into `map[any]int` (F142, F18, R-con1, R-con2; plus folded 2026-12-02 PR #358/#359 follow-ups)
+- [x] Task 4.2: Type-parameter arguments checked by type-set inclusion; a type-parameter comparison operand must be assignable to the interface operand; embedding `G[T]` inside `GG[T]` does not break `G[T]` comparability for `T comparable`; reject invalid generic key inference from `*S` into `map[any]int` (F142, F18, R-con1, R-con2; plus folded 2026-12-02 PR #358/#359 follow-ups)
   - Files: `src/typechecker/expressions.js` (`_checkTypeArgConstraints`, type inference), `src/typechecker/assignability.js` (`_matchTypeParamOperands`, comparability)
   - Test: same file: F142, F18, R-con1 (`invalid case b in switch on a`), R-con2 (no wasm ICE), `type G[T any] struct{ V T }; type GG[T any] struct{ In G[T] }` (`a != a` compiles and prints `false`), `put(m, &S{})` rejected; controls `b any` (`true`), `b int` rejected, `f142c_ctrl_ok` (`3`)
   - Done when: all match Go on every target
-- [ ] Task 4.3: One helper binds receiver type parameters by their spelled names, positionally, with the declared constraints, at both sites (F75, F139, R-con6, R-con7, R-con8)
+- [x] Task 4.3: One helper binds receiver type parameters by their spelled names, positionally, with the declared constraints, at both sites (F75, F139, R-con6, R-con7, R-con8)
   - Files: `src/typechecker/index.js` (`_buildCollectFuncScope`, `_injectGenericReceiverTypeParams`), `src/typechecker/resolve.js`
   - Test: same file: F75 (`3`), R-con6 (`3`), F139 and R-con8 (`foo`) on all targets; R-con7 rejected with `B does not satisfy comparable`
   - Done when: all match Go
