@@ -483,6 +483,106 @@ for (const target of ["wasm", "both"]) {
 	});
 }
 
+// Conversions to a type parameter whose type set holds array pointers: the
+// result shares the slice's storage, as `(*[2]int)(s)` does.
+const TP_TO_ARRAY_PTR = `package main
+
+import "fmt"
+
+func ptr[S ~[]int, P ~*[2]int](s S) int { p := P(s); (*p)[0] = 7; return (*p)[1]*10 + s[0] }
+func ptr2[P ~*[2]int](s []int) int { p := (P)(s); return (*p)[1] }
+func mixed[P ~[2]int | ~*[2]int | ~[]int](s []int) P { return P(s) }
+func srcPtr[S ~[]int | ~*[2]int, P ~*[2]int](s S) P { return P(s) }
+
+func main() {
+	fmt.Println(ptr[[]int, *[2]int]([]int{4, 5}), ptr2[*[2]int]([]int{4, 5}))
+	s := []int{1, 2}
+	a := mixed[[2]int](s)
+	p := mixed[*[2]int](s)
+	q := mixed[[]int](s)
+	s[1] = 8
+	fmt.Println(a[1], (*p)[1], q[1])
+	x := &[2]int{3, 4}
+	fmt.Println(srcPtr[*[2]int, *[2]int](x) == x, (*srcPtr[[]int, *[2]int]([]int{6, 7}))[1])
+}
+`;
+
+test("js: a slice converts to a type parameter constrained to array pointers", async () => {
+	await assertOutput(TP_TO_ARRAY_PTR, "57 5\n2 8 8\ntrue 7\n", {
+		targets: ["js"],
+	});
+});
+
+for (const target of ["wasm", "both"]) {
+	test(`${target}: a slice to a type parameter constrained to array pointers reports the slice restriction`, () => {
+		const { errors } = compile(
+			`package main
+func f[S ~[]int, P ~*[2]int](s S) int { p := P(s); return (*p)[0] }
+func main() { println(f[[]int, *[2]int]([]int{4, 5})) }
+`,
+			{ target },
+		);
+		assertErrorContains(errors, SLICE_PTR_MSG);
+		assertEqual(errors.length, 1);
+	});
+
+	test(`${target}: an invalid union conversion to an array pointer reports only Go's error`, () => {
+		const { errors } = compile(
+			`package main
+func f[S ~[]int | ~[]string](s S) { _ = (*[2]int)(s) }
+func main() { f([]int{1, 2}) }
+`,
+			{ target },
+		);
+		assertErrorContains(
+			errors,
+			"cannot convert []string (in S) to type *[2]int",
+		);
+		assertEqual(errors.length, 1);
+	});
+}
+
+// Conversions to a type parameter whose type set holds arrays copy the
+// slice's elements, as `[2]int(s)` does.
+test("a slice converted to a type parameter constrained to arrays is a copy", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type T struct{ X int }
+
+func arr[S ~[]int, P ~[2]int](s S) int { p := P(s); s[0] = 99; return p[0] }
+func arrT[P ~[1]T](s []T) int { p := P(s); s[0].X = 9; return p[0].X }
+func bytes[P ~[2]byte](s []byte) P { p := P(s); s[0] = 'z'; return p }
+func nest[P ~[1][2]int](s [][2]int) P { p := P(s); s[0][0] = 9; return p }
+func mix[S ~[]int | ~[2]int, P ~[2]int](s S) P { return P(s) }
+
+type B[P ~[2]int] struct{}
+
+func (B[P]) M(s []int) P { return P(s) }
+
+func short[P ~[3]int](s []int) (r P) {
+	defer func() { fmt.Println(recover()) }()
+	return P(s)
+}
+
+func main() {
+	fmt.Println(arr[[]int, [2]int]([]int{4, 5}), arrT[[1]T]([]T{{1}}))
+	fmt.Println(B[[2]int]{}.M([]int{5, 6}))
+	b := bytes[[2]byte]([]byte("ab"))
+	fmt.Println(string(b[:]), nest[[1][2]int]([][2]int{{1, 2}}))
+	x := [2]int{7, 8}
+	m := mix[[2]int, [2]int](x)
+	x[0] = 0
+	fmt.Println(m)
+	short[[3]int]([]int{1})
+}
+`,
+		"4 1\n[5 6]\nab [[1 2]]\n[7 8]\nruntime error: cannot convert slice with length 1 to array or pointer to array with length 3\n",
+	);
+});
+
 test("(*[0]int)(nil) is a nil pointer conversion and runs on every target", async () => {
 	await assertAllTargetsOutput(
 		`package main
