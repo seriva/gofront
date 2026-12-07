@@ -1693,6 +1693,42 @@ func main() {
 	);
 });
 
+test("%T quotes a field tag like strconv.Quote", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Box[T any] struct{ V T }
+
+func main() {
+	fmt.Printf("%T\\n", struct{ X int "a\\vb\\x01\\u00a0\\U0001f600" }{})
+	fmt.Printf("%T\\n", Box[struct{ X int "\\a\\x7f\\\\é" }]{})
+	fmt.Printf("%#v\\n", struct{ X int "a\\vb\\x01" }{})
+}
+`,
+		'struct { X int "a\\vb\\x01\\u00a0😀" }\nmain.Box[struct { X int "\\a\\x7f\\\\é" }]\nstruct { X int "a\\vb\\x01" }{X:0}\n',
+	);
+});
+
+test("%T tells anonymous structs that differ only in tags apart", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	fmt.Printf("%T\\n", struct{ X int "a" }{})
+	fmt.Printf("%T\\n", struct{ X int "b" }{})
+	var c any = []struct{ X int "c" }{{3}}
+	var d any = &struct{ X int "d" }{4}
+	fmt.Printf("%T %T %v\\n", c, d, d)
+}
+`,
+		'struct { X int "a" }\nstruct { X int "b" }\n[]struct { X int "c" } *struct { X int "d" } &{4}\n',
+	);
+});
+
 // `wasm` prints an empty line here until the fmt lookup accepts unnamed
 // interfaces (`spellableInterface`, scheduled for Phase 2).
 test("%T of slices and maps of an anonymous interface spells the method set (js)", async () => {

@@ -2489,6 +2489,54 @@ func main() {
 	assertEqual(res.lines.join("\n"), "9 3");
 });
 
+test("a generic instance with a control character in a field tag resolves from a js main", async () => {
+	const res = await compileHybridProject({
+		"g/g.go": `//gofront:target wasm
+package g
+
+type Box[T any] struct{ V T }
+
+func Get(b Box[struct{ X int "a\\vb" }]) int { return b.V.X }
+func Get2(b Box[int]) int { return b.V }
+`,
+		"main.go": `package main
+
+import "./g"
+
+func main() {
+	b := g.Box[struct{ X int "a\\vb" }]{V: struct{ X int "a\\vb" }{X: 7}}
+	println(g.Get(b))
+}
+`,
+	});
+	assertEqual(res.lines.join("\n"), "7");
+});
+
+test("a generic instance made inside a generic function from an interface literal resolves from a js main", async () => {
+	const res = await compileHybridProject({
+		"g/g.go": `//gofront:target wasm
+package g
+
+type Box[T any] struct{ V T }
+
+func G[T any]() bool { var b Box[T]; _ = b; return true }
+
+func Use() bool { return G[interface{ L(x int, y ...string) (int, error); error }]() }
+func Get2(b Box[int]) int { return b.V }
+`,
+		"main.go": `package main
+
+import "./g"
+
+func main() {
+	b := g.Box[interface{ Error() string; L(int, ...string) (int, error) }]{}
+	println(b.V == nil, g.Use())
+}
+`,
+	});
+	assertEqual(res.lines.join("\n"), "true true");
+});
+
 test("an explicit unmatched generic instance throws instead of using the sole instance", async () => {
 	const res = await compileHybridProject({
 		"g/g.go": `//gofront:target wasm

@@ -49,8 +49,39 @@ const PREDECLARED = new Set([
 // bare `Plain` of a local declaration file) as `%T` prints the type.
 const declarationTypeName = (alias) => alias.slice(alias.lastIndexOf("/") + 1);
 
-// A struct tag as `reflect` prints it: a Go quoted string.
-const quoteTag = (tag) => JSON.stringify(tag);
+// The escapes `strconv.Quote` writes for control characters.
+const QUOTE_ESCAPES = {
+	"\x07": "\\a",
+	"\b": "\\b",
+	"\f": "\\f",
+	"\n": "\\n",
+	"\r": "\\r",
+	"\t": "\\t",
+	"\v": "\\v",
+	"\\": "\\\\",
+	'"': '\\"',
+};
+
+// What `unicode.IsPrint` accepts: letters, marks, numbers, punctuation,
+// symbols and the ASCII space.
+const PRINTABLE = /^[\p{L}\p{M}\p{N}\p{P}\p{S} ]$/u;
+
+const hex = (n, width) => n.toString(16).padStart(width, "0");
+
+// A struct tag as `reflect` prints it: quoted like `strconv.Quote`, with
+// printable characters kept and the others escaped (`\v`, `\x01`, `\u00a0`).
+export const quoteTag = (tag) => {
+	let out = '"';
+	for (const c of tag) {
+		const cp = c.codePointAt(0);
+		if (QUOTE_ESCAPES[c]) out += QUOTE_ESCAPES[c];
+		else if (PRINTABLE.test(c)) out += c;
+		else if (cp < 0x80) out += `\\x${hex(cp, 2)}`;
+		else if (cp < 0x10000) out += `\\u${hex(cp, 4)}`;
+		else out += `\\U${hex(cp, 8)}`;
+	}
+	return `${out}"`;
+};
 
 // `M() int`: a method's signature without the `func` keyword.
 const methodText = (name, sig, go) => `${name}${go(sig).slice("func".length)}`;
@@ -102,6 +133,18 @@ export function goTypeName(
 			if (t.name)
 				return PREDECLARED.has(t.name) ? t.name : q(t.name, t._pkgName);
 			return interfaceText(t, go);
+		case "InterfaceType":
+			// A parsed interface literal: its methods, embedded ones included
+			// once the monomorphiser has flattened them.
+			return interfaceText(
+				{
+					methods: (t.methods ?? []).map((m) => [
+						m.name,
+						{ kind: "FuncType", params: m.params, returnType: m.returnType },
+					]),
+				},
+				go,
+			);
 		case "struct":
 		case "StructType": {
 			if (t.name) return q(t.name, t._pkgName);

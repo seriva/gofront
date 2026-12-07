@@ -3747,6 +3747,28 @@ func main() {
 	);
 });
 
+test("a JSON type error quotes a field tag like strconv.Quote", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"encoding/json"
+	"fmt"
+)
+
+type Box[T any] struct{ V T }
+
+func main() {
+	var v struct{ X int "a\\vb\\x01" }
+	fmt.Println(json.Unmarshal([]byte(\`"s"\`), &v))
+	var b Box[struct{ X int "a\\tb\\x02" }]
+	fmt.Println(json.Unmarshal([]byte(\`"s"\`), &b))
+}
+`,
+		'json: cannot unmarshal string into Go value of type struct { X int "a\\vb\\x01" }\njson: cannot unmarshal string into Go value of type main.Box[struct { X int "a\\tb\\x02" }]\n',
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

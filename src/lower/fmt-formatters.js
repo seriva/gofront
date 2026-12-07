@@ -265,7 +265,7 @@ class FmtGen extends TypeSpeller {
 	structKey(t) {
 		const fields = (t._structFields ?? []).map(
 			(f) =>
-				`${(f.names ?? []).join(",")}:${this.key(f.type)}:${f.embedded ? 1 : 0}`,
+				`${(f.names ?? []).join(",")}:${this.key(f.type)}:${f.tag ?? ""}:${f.embedded ? 1 : 0}`,
 		);
 		return `struct{${fields.join(";")}}`;
 	}

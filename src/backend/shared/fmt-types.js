@@ -3,4 +3,4 @@
 // backends.  The speller itself lives in `lower`, which the fmt and JSON
 // generators also use.
 
-export { goTypeName } from "../../lower/go-type-name.js";
+export { goTypeName, quoteTag } from "../../lower/go-type-name.js";
