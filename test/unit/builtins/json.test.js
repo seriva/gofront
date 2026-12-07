@@ -4337,6 +4337,220 @@ test("F120: wasm and both report a value reaching json through an interface at r
 	}
 });
 
+// The stream and indent calls, whose codec argument sits at a different
+// position from json.Unmarshal's.
+const F120_STREAM_DECLS = `${F120_DECLS.replace(
+	'import (\n\t"encoding/json"',
+	'import (\n\t"bytes"\n\t"encoding/json"\n\t"strings"',
+)}
+var _ = strings.NewReader
+var _ bytes.Buffer
+
+// Its own MarshalJSON needs an address, so a plain PW value visits O.
+type PW struct{ O *Outer }
+
+func (*PW) MarshalJSON() ([]byte, error) { return []byte("8"), nil }
+`;
+
+test("F120: js keeps Go's output for json.Decoder, json.Encoder and MarshalIndent", async () => {
+	await assertOutput(
+		`${F120_STREAM_DECLS}
+func main() {
+	var o Outer
+	fmt.Println(json.NewDecoder(strings.NewReader("5")).Decode(&o), o.Num)
+	var s []Outer
+	fmt.Println(json.NewDecoder(strings.NewReader("[5]")).Decode(&s), s)
+	var buf bytes.Buffer
+	fmt.Println(json.NewEncoder(&buf).Encode(&Outer{}), strings.TrimSpace(buf.String()))
+	b, err := json.MarshalIndent(&Outer{}, "", " ")
+	fmt.Println(string(b), err)
+}
+`,
+		`<nil> 1
+<nil> [{1}]
+<nil> 7
+7 <nil>
+`,
+		{ targets: ["js"] },
+	);
+});
+
+test("F120: wasm and both report json.Decoder, json.Encoder and MarshalIndent calls", () => {
+	for (const target of ["both", "wasm"]) {
+		for (const [fn, body] of [
+			[
+				"Decode",
+				"var o Outer\n\tjson.NewDecoder(strings.NewReader(`5`)).Decode(&o)",
+			],
+			[
+				"Decode",
+				"var o struct{ Num }\n\tjson.NewDecoder(strings.NewReader(`5`)).Decode(&o)",
+			],
+			[
+				"Decode",
+				"var m map[string]Outer\n\tjson.NewDecoder(strings.NewReader(`{}`)).Decode(&m)",
+			],
+			[
+				"Encode",
+				"var buf bytes.Buffer\n\tjson.NewEncoder(&buf).Encode(&Outer{})",
+			],
+			[
+				"Encode",
+				"var buf bytes.Buffer\n\tjson.NewEncoder(&buf).Encode([]Outer{{}})",
+			],
+			["MarshalIndent", "json.MarshalIndent(&Outer{}, ``, ``)"],
+			["Marshal", "json.Marshal(PW{})"],
+		]) {
+			let errors;
+			try {
+				({ errors } = compile(
+					`${F120_STREAM_DECLS}\nfunc main() {\n\t${body}\n\tfmt.Println()\n}\n`,
+					{ target },
+				));
+			} catch (e) {
+				throw new Error(`${target}: ${body}: ${e.message}`);
+			}
+			assertErrorContains(
+				errors,
+				`json.${fn} would call a pointer-receiver method promoted from a value-embedded scalar (Num) in a ${target} package`,
+			);
+		}
+	}
+});
+
+test("F120: wasm and both report json.Decoder and json.Encoder through an interface at run time", async () => {
+	const src = `${F120_STREAM_DECLS}
+func dec[T any](v T) error { return json.NewDecoder(strings.NewReader("5")).Decode(v) }
+
+func main() {
+	var o Outer
+	var a any = &o
+	fmt.Println(json.NewDecoder(strings.NewReader("5")).Decode(a), o.Num)
+	var o2 Outer
+	fmt.Println(dec(&o2), o2.Num)
+	var buf bytes.Buffer
+	fmt.Println(json.NewEncoder(&buf).Encode(a), strings.TrimSpace(buf.String()))
+}
+`;
+	await assertOutput(src, "<nil> 1\n<nil> 1\n<nil> 7\n", { targets: ["js"] });
+	for (const target of ["both", "wasm"]) {
+		const got = await runProgram(src, { target });
+		const msg = (op) =>
+			`json: ${op} *main.Outer would call a pointer-receiver method promoted from a value-embedded scalar (Num), which a ${target} package cannot address; embed *Num instead`;
+		assertEqual(
+			got,
+			`${msg("decoding into")} 0\n${msg("decoding into")} 0\n${msg("encoding")} \n`,
+		);
+	}
+});
+
+// A type whose codec calls its own marshaler or unmarshaler never visits its
+// fields, so an affected type inside it is never reached.
+test("F120: a type's own MarshalJSON, MarshalText or UnmarshalJSON hides an affected field", async () => {
+	await assertAllTargetsOutput(
+		`${F120_STREAM_DECLS}
+type TNum int
+
+func (n *TNum) MarshalText() ([]byte, error) { return []byte("t"), nil }
+
+type WV struct{ O Outer }
+
+func (WV) MarshalJSON() ([]byte, error) { return []byte("9"), nil }
+
+type WP struct{ O *Outer }
+
+func (*WP) MarshalJSON() ([]byte, error) { return []byte("8"), nil }
+func (*WP) UnmarshalJSON(b []byte) error { return nil }
+
+type WT struct{ O Outer }
+
+func (WT) MarshalText() ([]byte, error) { return []byte("x"), nil }
+
+type WPT struct{ O Outer }
+
+func (*WPT) MarshalText() ([]byte, error) { return []byte("y"), nil }
+
+type DV struct{ O Outer }
+
+func (DV) UnmarshalJSON(b []byte) error { return nil }
+
+type Own struct{ TNum }
+
+func (Own) MarshalJSON() ([]byte, error) { return []byte("6"), nil }
+
+type OwnD struct{ Num }
+
+func (*OwnD) UnmarshalJSON(b []byte) error { return nil }
+
+type Wrap struct{ O *Outer }
+
+func (Wrap) MarshalJSON() ([]byte, error) { return []byte("9"), nil }
+func (w *Wrap) UnmarshalJSON(b []byte) error { return nil }
+
+func main() {
+	p := func(b []byte, err error) { fmt.Println(string(b), err) }
+	p(json.Marshal(Wrap{&Outer{}}))
+	var w Wrap
+	fmt.Println(json.Unmarshal([]byte("5"), &w))
+	var aw any = Wrap{&Outer{}}
+	p(json.Marshal(aw))
+	aw = &w
+	fmt.Println(json.Unmarshal([]byte("5"), aw))
+	p(json.Marshal(WV{}))
+	p(json.Marshal(&WV{}))
+	p(json.Marshal([]WV{{}}))
+	p(json.Marshal(&WP{&Outer{}}))
+	p(json.Marshal([]WP{{}}))
+	p(json.Marshal(WT{}))
+	p(json.Marshal(&WPT{}))
+	p(json.Marshal([]WPT{{}}))
+	p(json.MarshalIndent(&WV{}, "", " "))
+	p(json.Marshal(&Own{}))
+	var buf bytes.Buffer
+	fmt.Println(json.NewEncoder(&buf).Encode(&WV{}), strings.TrimSpace(buf.String()))
+	var wp WP
+	fmt.Println(json.Unmarshal([]byte("5"), &wp))
+	var ws []WP
+	fmt.Println(json.Unmarshal([]byte("[5]"), &ws), len(ws))
+	var m map[string]WP
+	fmt.Println(json.Unmarshal([]byte(\`{"k":5}\`), &m), len(m))
+	var dv DV
+	fmt.Println(json.Unmarshal([]byte("5"), &dv))
+	var od OwnD
+	fmt.Println(json.Unmarshal([]byte("5"), &od), od.Num)
+	fmt.Println(json.NewDecoder(strings.NewReader("5")).Decode(&wp))
+	var b any = &wp
+	fmt.Println(json.NewDecoder(strings.NewReader("5")).Decode(b))
+	p(json.Marshal(struct{ W WPT }{}))
+}
+`,
+		`9 <nil>
+<nil>
+9 <nil>
+<nil>
+9 <nil>
+9 <nil>
+[9] <nil>
+8 <nil>
+[8] <nil>
+"x" <nil>
+"y" <nil>
+["y"] <nil>
+9 <nil>
+6 <nil>
+<nil> 9
+<nil>
+<nil> 1
+<nil> 1
+<nil>
+<nil> 0
+<nil>
+<nil>
+{"W":{"O":{"Num":0}}} <nil>
+`,
+	);
+});
+
 for (const target of ["js", "both", "wasm"]) {
 	test(`F120: another package's json.Marshal of an any (${target})`, async () => {
 		const res = await compileHybridProject(
