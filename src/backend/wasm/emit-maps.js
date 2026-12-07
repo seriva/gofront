@@ -32,7 +32,7 @@ function _resolveStructType(mod, goType) {
 	if (t?.kind === "named") return mod.getStructType(t.name) ?? null;
 	if (t?.kind === "struct" || t?.kind === "StructType") {
 		if (t.name) return mod.getStructType(t.name) ?? null;
-		return mod.getAnonStructType(structFieldList(t, mod.checker));
+		return mod.getAnonStructType(structFieldList(t, mod.checker), t);
 	}
 	return null;
 }

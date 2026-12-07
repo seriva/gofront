@@ -390,10 +390,15 @@ export class ModuleEmitter {
 		return this.structTypes.get(name) ?? null;
 	}
 
-	getAnonStructType(fields) {
+	// `goStruct` is the checked struct type, whose method set says what its
+	// embedded fields promote.
+	getAnonStructType(fields, goStruct = null) {
 		const name = `__anon_${structFieldsKey(fields, this.checker)}`;
 		if (this.structTypes.has(name)) {
-			return this.structTypes.get(name);
+			const known = this.structTypes.get(name);
+			if (goStruct?.kind === "struct" && !known.goStruct)
+				known.goStruct = goStruct;
+			return known;
 		}
 		const fieldWTypes = fields.map((f) =>
 			toWasmType(f.goType, this.checker, this),
@@ -433,6 +438,7 @@ export class ModuleEmitter {
 			pkgName: null,
 			pkgTarget: "wasm",
 			isAnon: true,
+			...(goStruct?.kind === "struct" && { goStruct }),
 		};
 		this.structTypes.set(name, info);
 		return info;
@@ -1497,6 +1503,42 @@ export class ModuleEmitter {
 		return this.nonLiteralConsts.has(name);
 	}
 
+	// The Go type of a struct layout in implementor searches: the declared
+	// type, or the checked struct itself for an anonymous one.
+	_implementorGoType(sName, sInfo) {
+		if (sInfo.isAnon && sInfo.goStruct) return sInfo.goStruct;
+		return this.checker?.types?.get(sName) ?? { kind: "named", name: sName };
+	}
+
+	// The runtime type a `*S` is tested by: the struct itself, except that a
+	// pointer to an anonymous struct is held in a pointer box.
+	_ptrImplementorIndex(sInfo, ptrType) {
+		if (sInfo.isAnon && sInfo.goStruct)
+			return this.getIfaceBoxType(ptrType).typeIndex;
+		return sInfo.typeIndex;
+	}
+
+	// The Go type a struct layout stands for: the named type, or for an
+	// anonymous struct the checked struct itself (its boxes are keyed by it).
+	_structGoType(sName, sInfo) {
+		if (sInfo?.isAnon && sInfo.goStruct) return sInfo.goStruct;
+		return { kind: "named", name: sName };
+	}
+
+	// A pointer to an anonymous struct is held boxed in an interface (see
+	// isBarePointerToStruct), so its candidates test the pointer box.
+	_boxAnonPtrCandidates(candidates) {
+		for (const cand of candidates) {
+			const info = this.structTypes.get(cand.recvTypeName);
+			if (!info?.isAnon || !info.goStruct || cand.isBoxedValue) continue;
+			cand.testTypeIndex = this.getIfaceBoxType({
+				kind: "pointer",
+				base: info.goStruct,
+			}).typeIndex;
+			cand.isBoxedValue = true;
+		}
+	}
+
 	// Interface method dispatch is a `ref.test` chain over every concrete type
 	// that declares `methodName` (no itabs); the static interface type is not
 	// needed to build the candidate list.
@@ -1546,7 +1588,7 @@ export class ModuleEmitter {
 							structInfo: sInfo,
 						});
 					}
-					const box = this.getIfaceBoxType({ kind: "named", name: sName });
+					const box = this.getIfaceBoxType(this._structGoType(sName, sInfo));
 					const valKey = `val:${sName}`;
 					if (box && !seenKeys.has(valKey)) {
 						seenKeys.add(valKey);
@@ -1624,7 +1666,7 @@ export class ModuleEmitter {
 				// A pointer-receiver method is in the value's method set only
 				// when it is reached through an embedded pointer.
 				if (!isPtrRecv || viaPointer) {
-					const box = this.getIfaceBoxType({ kind: "named", name: sName });
+					const box = this.getIfaceBoxType(this._structGoType(sName, sInfo));
 					const valKey = `val:${sName}`;
 					if (box && !seenKeys.has(valKey)) {
 						seenKeys.add(valKey);
@@ -1646,6 +1688,8 @@ export class ModuleEmitter {
 				}
 			}
 		}
+
+		this._boxAnonPtrCandidates(candidates);
 
 		// 2. Named non-struct types
 		for (const [fnName, fIdx] of this.funcMap.entries()) {
@@ -1808,7 +1852,7 @@ export class ModuleEmitter {
 				isBoxedValue: false,
 			});
 		}
-		const box = this.getIfaceBoxType({ kind: "named", name: sName });
+		const box = this.getIfaceBoxType(this._structGoType(sName, sInfo));
 		const valKey = `val:${sName}`;
 		if (box && !seenKeys.has(valKey)) {
 			seenKeys.add(valKey);
@@ -1964,20 +2008,18 @@ export class ModuleEmitter {
 
 		// 1. Struct types
 		for (const [sName, sInfo] of this.structTypes.entries()) {
-			const namedType = this.checker?.types?.get(sName) ?? {
-				kind: "named",
-				name: sName,
-			};
+			const namedType = this._implementorGoType(sName, sInfo);
 			const ptrType = { kind: "pointer", base: namedType };
 
 			// Check pointer to struct
 			if (this.checker?.implements?.(ptrType, ifaceResolved)) {
-				if (!seen.has(sInfo.typeIndex)) {
-					seen.add(sInfo.typeIndex);
+				const ptrIndex = this._ptrImplementorIndex(sInfo, ptrType);
+				if (!seen.has(ptrIndex)) {
+					seen.add(ptrIndex);
 					// A typed nil `*S` is a marker object, which also satisfies it.
 					candidates.push({
 						name: `*${sName}`,
-						typeIndex: sInfo.typeIndex,
+						typeIndex: ptrIndex,
 						nilTypeIndex: this.getNilBoxType(ptrType).typeIndex,
 					});
 				}

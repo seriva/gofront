@@ -1103,7 +1103,7 @@ export class BuiltinsEmitter {
 			this.emitSharedSubarray(func.expr, args, recvShared);
 			return true;
 		}
-		const recvTypeName = this._getReceiverTypeName(recvType, func.expr);
+		const recvTypeName = this._methodReceiverName(recvType, func.expr);
 		if (
 			recvTypeName === "simd.F32x4" ||
 			recvTypeName === "gofront/simd.F32x4" ||
@@ -1177,6 +1177,22 @@ export class BuiltinsEmitter {
 			}
 		}
 		return false;
+	}
+
+	_methodReceiverName(recvType, expr) {
+		return (
+			this._getReceiverTypeName(recvType, expr) ??
+			this._anonStructReceiverName(expr)
+		);
+	}
+
+	// The layout name of an anonymous struct receiver (`struct{ Num }`), which
+	// has no type name; its promoted methods are found through its embeds.
+	_anonStructReceiverName(expr) {
+		const t = expr?._type;
+		const st = t?.kind === "pointer" ? t.base : t;
+		if (st?.kind !== "struct" || !st._embeds?.length) return null;
+		return this._resolveStructInfo(expr)?.name ?? null;
 	}
 
 	// The receiver operand of a method call: `p.Get()` with a value receiver

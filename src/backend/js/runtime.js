@@ -321,11 +321,15 @@ export const HELPER_SCLONE = `var __sclone = __sclone || function(x) {
 
 // Gives an anonymous struct value the methods its embedded fields promote
 // (hidden from enumeration, so printing and comparison are unaffected).
-export const HELPER_PM = `var __pm = __pm || function(o, m) {
+// `po` names the methods outside the value's method set (pointer-receiver
+// ones promoted from an embedded value), which interface checks skip.
+export const HELPER_ANONM = `var __anonm = __anonm || function(o, m, po) {
   if (o === null || typeof o !== "object") return o;
   for (const k of Object.keys(m))
     if (!Object.hasOwn(o, k))
       Object.defineProperty(o, k, { value: m[k], configurable: true, writable: true });
+  if (po && !Object.hasOwn(o, "__pmo"))
+    Object.defineProperty(o, "__pmo", { value: po, configurable: true });
   return o;
 };`;
 
@@ -625,7 +629,7 @@ var __hasm = __hasm || function(v, ms, mu, sc) {
     for (const [m, jm] of ms) {
       if (typeof v[jm] !== "function") return false;
       if (m === "Unwrap" && mu !== null && mu !== undefined && (v[jm].__multi === true) !== mu) return false;
-      if (v.__v === true && v.constructor.__pm?.includes(m)) return false;
+      if (v.__v === true && (v.constructor.__pm ?? v.__pmo)?.includes(m)) return false;
       if (sc && v.constructor?.__sm?.includes(m)) return false;
     }
     return true;
@@ -704,7 +708,7 @@ ${
 var __tafail = __tafail || function(src, v, target, methods) {
   if (methods) {
     if (v === null || v === undefined) return new Error("interface conversion: interface is nil, not " + target);
-    const m = methods.find((n) => typeof v[n] !== "function" || (v.__v === true && v.constructor?.__pm?.includes(n)))
+    const m = methods.find((n) => typeof v[n] !== "function" || (v.__v === true && (v.constructor?.__pm ?? v.__pmo)?.includes(n)))
       ?? methods.find((n) => v.constructor?.__sm?.includes(n))
       ?? methods[0];
     return new Error("interface conversion: " + __dtn(v) + " is not " + target + ": missing method " + m);

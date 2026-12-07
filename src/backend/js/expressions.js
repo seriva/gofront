@@ -1136,9 +1136,10 @@ export const expressionGenMethods = {
 		const stubs = this._anonPromotedStubs(t);
 		if (!stubs || (field && !stubs.some((s) => s.methodName === field)))
 			return js;
-		this.useHelper("pm");
+		this.useHelper("anonm");
 		const body = stubs.map((s) => this._embedStub(s)).join(", ");
-		return `__pm(${js}, { ${body} })`;
+		const po = stubs.filter((s) => s.ptrOnly).map((s) => s.methodName);
+		return `__anonm(${js}, { ${body} }${po.length ? `, ${JSON.stringify(po)}` : ""})`;
 	},
 
 	_structClassName(t) {

@@ -282,7 +282,7 @@ function classifySimd(t, mod, name = "") {
 }
 
 function classifyAnonStruct(t, mod) {
-	const info = mod.getAnonStructType(structFieldList(t, mod.checker));
+	const info = mod.getAnonStructType(structFieldList(t, mod.checker), t);
 	const fields = [];
 	for (const f of info.fields) {
 		if (f.blank || f.name === "_") {

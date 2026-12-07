@@ -201,7 +201,7 @@ Re-probed on `main` `5dd68224` (no `src/` change since `51365840`) via `.probes/
   - Files: `src/backend/js/expressions.js` (`_promotedPath`/`_embedPath`), `src/lower/embedding.js` (`computeEmbeddedStubs` by struct type), `src/backend/js/index.js`
   - Test: same file: F119 (`1`), R-ms1 (`7`), R-ms2 (`4`), R-ms4 (`5`) on `js`/`both`; `%T` of the anonymous struct unchanged
   - Done when: all print Go's output on js/both
-- [ ] Task 3.3: `wasm`: the same anonymous-struct promotion (F119, R-ms1, R-ms2, R-ms4)
+- [x] Task 3.3: `wasm`: the same anonymous-struct promotion (F119, R-ms1, R-ms2, R-ms4)
   - Files: `src/backend/wasm/emit-exprs.js`, `src/lower/index.js` (stubs)
   - Test: same file: the Task 3.2 programs on `wasm`
   - Done when: valid module and Go's output on wasm (no `Unknown field` ICE)

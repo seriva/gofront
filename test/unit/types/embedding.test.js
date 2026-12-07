@@ -4,7 +4,6 @@ import {
 	assertAllTargetsOutput,
 	assertEqual,
 	assertErrorContains,
-	assertJsTargetsOutput,
 	assertOutput,
 	compile,
 	compileHybrid,
@@ -1061,6 +1060,35 @@ func main() {
 `,
 		"2\n",
 	],
+	"a pointer boxed in an interface and asserted back": [
+		`package main
+
+import "fmt"
+
+type Num struct{ N int }
+
+func (n *Num) Inc() { n.N++ }
+func (n Num) Get() int { return n.N }
+
+type G interface{ Get() int }
+type I interface{ Inc() }
+
+func main() {
+	s := struct{ Num }{Num{1}}
+	var a any = &s
+	a.(I).Inc()
+	_, isG := a.(G)
+	var v any = s
+	_, valI := v.(I)
+	fmt.Println(s.Get(), isG, valI)
+	switch a.(type) {
+	case I:
+		fmt.Println("I")
+	}
+}
+`,
+		"2 true false\nI\n",
+	],
 	"%T of the anonymous struct": [
 		`package main
 
@@ -1081,6 +1109,6 @@ func main() {
 
 for (const [name, [src, want]] of Object.entries(ANON_PROMOTION)) {
 	test(`anonymous struct promotes ${name}`, async () => {
-		await assertJsTargetsOutput(src, want);
+		await assertAllTargetsOutput(src, want);
 	});
 }
