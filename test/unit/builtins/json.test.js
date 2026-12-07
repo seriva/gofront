@@ -4400,6 +4400,20 @@ test("F120: wasm and both report json.Decoder, json.Encoder and MarshalIndent ca
 			],
 			["MarshalIndent", "json.MarshalIndent(&Outer{}, ``, ``)"],
 			["Marshal", "json.Marshal(PW{})"],
+			[
+				"Decode",
+				"var o Outer\n\tq := &o\n\tjson.NewDecoder(strings.NewReader(`5`)).Decode(&q)",
+			],
+			[
+				"Decode",
+				"json.NewDecoder(strings.NewReader(`5`)).Decode((*Outer)(nil))",
+			],
+			["Unmarshal", "var s []Outer\n\tjson.Unmarshal([]byte(`[5]`), &s)"],
+			[
+				"Unmarshal",
+				"var m map[string]Outer\n\tjson.Unmarshal([]byte(`{}`), &m)",
+			],
+			["Unmarshal", "var r [1]Outer\n\tjson.Unmarshal([]byte(`[5]`), &r)"],
 		]) {
 			let errors;
 			try {
@@ -4442,6 +4456,55 @@ func main() {
 			`${msg("decoding into")} 0\n${msg("decoding into")} 0\n${msg("encoding")} \n`,
 		);
 	}
+});
+
+// A decode target that is not a pointer gets no decoder: the call fails with
+// Go's InvalidUnmarshalError, so the affected type is never reached.
+test("F120: decoding into a non-pointer affected type fails as in Go", async () => {
+	await assertAllTargetsOutput(
+		`${F120_STREAM_DECLS}
+type OS []Outer
+
+func main() {
+	var o Outer
+	fmt.Println(json.NewDecoder(strings.NewReader("5")).Decode(o))
+	fmt.Println(json.Unmarshal([]byte("5"), o))
+	var s []Outer
+	fmt.Println(json.Unmarshal([]byte("[5]"), s))
+	fmt.Println(json.NewDecoder(strings.NewReader("[5]")).Decode(s))
+	var m map[string]Outer
+	fmt.Println(json.Unmarshal([]byte("{}"), m))
+	fmt.Println(json.NewDecoder(strings.NewReader("{}")).Decode(m))
+	var r [1]Outer
+	fmt.Println(json.Unmarshal([]byte("[5]"), r))
+	var os OS
+	fmt.Println(json.NewDecoder(strings.NewReader("[5]")).Decode(os))
+	var a any = o
+	fmt.Println(json.Unmarshal([]byte("5"), a))
+	fmt.Println(json.Unmarshal([]byte("5"), nil))
+	b, err := json.Marshal(o)
+	fmt.Println(string(b), err)
+	b, err = json.MarshalIndent(m, "", "")
+	fmt.Println(string(b), err)
+	var buf bytes.Buffer
+	fmt.Println(json.NewEncoder(&buf).Encode(r), strings.TrimSpace(buf.String()))
+}
+`,
+		`json: Unmarshal(non-pointer main.Outer)
+json: Unmarshal(non-pointer main.Outer)
+json: Unmarshal(non-pointer []main.Outer)
+json: Unmarshal(non-pointer []main.Outer)
+json: Unmarshal(non-pointer map[string]main.Outer)
+json: Unmarshal(non-pointer map[string]main.Outer)
+json: Unmarshal(non-pointer [1]main.Outer)
+json: Unmarshal(non-pointer main.OS)
+json: Unmarshal(non-pointer main.Outer)
+json: Unmarshal(nil)
+{"Num":0} <nil>
+null <nil>
+<nil> [{"Num":0}]
+`,
+	);
 });
 
 // A type whose codec calls its own marshaler or unmarshaler never visits its

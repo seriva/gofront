@@ -989,7 +989,7 @@ export class JsonCodecGen extends TypeSpeller {
 			`func ${name}(v any) ([]byte, error) {`,
 			"\te := jsonrt.NewEnc()",
 		];
-		if (dynamicEntryArg(argType)) {
+		if (entryArgKind(argType, false) === "dynamic") {
 			this.flagDynamic();
 			lines.push(`\t${this.prefix}encAny(e, v)`);
 		} else {
@@ -1017,7 +1017,7 @@ export class JsonCodecGen extends TypeSpeller {
 			`func ${name}(v any, prefix, indent string) ([]byte, error) {`,
 			"\te := jsonrt.NewEnc()",
 		];
-		if (dynamicEntryArg(argType)) {
+		if (entryArgKind(argType, false) === "dynamic") {
 			this.flagDynamic();
 			lines.push(`\t${this.prefix}encAny(e, v)`);
 		} else {
@@ -1048,7 +1048,8 @@ export class JsonCodecGen extends TypeSpeller {
 			"\t\treturn err",
 			"\t}",
 		];
-		if (argType?.kind === "pointer" && !dynamicEntryArg(argType)) {
+		const kind = entryArgKind(argType, true);
+		if (kind === "static") {
 			this.decTargets.push(argType);
 			lines.push(
 				`\tp, _ := v.(${this.spell(argType)})`,
@@ -1058,7 +1059,7 @@ export class JsonCodecGen extends TypeSpeller {
 				...this.rootDecode(argType, "p").map((l) => `\t${l}`),
 				"\treturn d.Done()",
 			);
-		} else if (dynamicEntryArg(argType)) {
+		} else if (kind === "dynamic") {
 			lines.push(`\treturn ${this.prefix}decAny(d, v)`);
 			this.dynamicDecode = true;
 		} else {
@@ -1084,7 +1085,7 @@ export class JsonCodecGen extends TypeSpeller {
 			"\te := jsonrt.NewEnc()",
 			"\te.EscapeHTML = enc.EscapeHTML()",
 		];
-		if (dynamicEntryArg(argType)) {
+		if (entryArgKind(argType, false) === "dynamic") {
 			this.flagDynamic();
 			lines.push(`\t${this.prefix}encAny(e, v)`);
 		} else {
@@ -1120,7 +1121,8 @@ export class JsonCodecGen extends TypeSpeller {
 			"\t}",
 			"\tdec.SetupDec(d)",
 		];
-		if (argType?.kind === "pointer" && !dynamicEntryArg(argType)) {
+		const kind = entryArgKind(argType, true);
+		if (kind === "static") {
 			this.decTargets.push(argType);
 			lines.push(
 				`\tp, _ := v.(${this.spell(argType)})`,
@@ -1130,7 +1132,7 @@ export class JsonCodecGen extends TypeSpeller {
 				...this.rootDecode(argType, "p").map((l) => `\t${l}`),
 				"\treturn d.Done()",
 			);
-		} else if (dynamicEntryArg(argType)) {
+		} else if (kind === "dynamic") {
 			lines.push(`\treturn ${this.prefix}decAny(d, v)`);
 			this.dynamicDecode = true;
 		} else {
@@ -1334,6 +1336,16 @@ const isTaggedSlice = (t) =>
 // `reachesInterop`).
 const dynamicEntryArg = (t) => !t || isInterface(t) || holdsInterop(t);
 
+// How a json entry point handles its codec argument of type `t`: "dynamic"
+// (see `dynamicEntryArg`), "invalid" for a decode target that is not a
+// pointer (the call fails with InvalidUnmarshalError and decodes nothing), or
+// "static" when a codec is generated for `t`.
+function entryArgKind(t, decode) {
+	if (dynamicEntryArg(t)) return "dynamic";
+	if (decode && t.kind !== "pointer") return "invalid";
+	return "static";
+}
+
 // A value of a `.d.ts` type: an interface or class, or a `Promise<T>`.
 const isInteropValue = (u) => u.kind === "namespace" || u.kind === "promise";
 
@@ -1512,12 +1524,11 @@ const CODEC_CALLS = {
 };
 
 // The scalar a `wasm`/`both` codec for this call would need an address into
-// (`promotedScalar`), when the call's argument `t` leads to one.
+// (`promotedScalar`), when the call's argument `t` leads to one.  Only a codec
+// the entry point generates for `t` counts (see `entryArgKind`).
 function unsupportedPromotion(gen, spec, t) {
-	if (!t) return null;
-	if (spec.decode) return gen.promotedScalar(t, true, true);
-	if (!isInterface(t)) return gen.promotedScalar(t, false, false);
-	return null;
+	if (entryArgKind(t, spec.decode) !== "static") return null;
+	return gen.promotedScalar(t, false, spec.decode);
 }
 
 const scalarName = (t) => (t?.name ?? "scalar").split(".").pop();
