@@ -164,11 +164,11 @@ Root: `resolveJsonFields` (`src/typechecker/resolve.js:2240-2278`) handles an em
   - Done when: all match Go, no internal error
 
 ### Phase 3: JSON codecs see Go's fields (root `json-embedded-nonstruct`, F120)
-- [ ] Task 3.1: `resolveJsonFields` encodes/decodes untagged embedded non-struct fields as a field named after the type (S-j1, S-j2)
+- [x] Task 3.1: `resolveJsonFields` encodes/decodes untagged embedded non-struct fields as a field named after the type (S-j1, S-j2)
   - Files: `src/typechecker/resolve.js`
   - Test: `test/unit/builtins/json.test.js` — S-j1, S-j2 (encode and decode) on all targets; unexported embedded scalar stays omitted
   - Done when: `{"N2":5}`, `{"S2":[1]}`, `{"Num":0}`, decoded `9`
-- [ ] Task 3.2: `wasm`/`both` JSON codec reports the documented error for a promoted pointer `MarshalJSON`/`UnmarshalJSON` of a value-embedded scalar (F120)
+- [x] Task 3.2: `wasm`/`both` JSON codec reports the documented error for a promoted pointer `MarshalJSON`/`UnmarshalJSON` of a value-embedded scalar (F120)
   - Files: `src/lower/json-codecs.js`, `docs/hybrid-wasm.md`
   - Test: `test/unit/builtins/json.test.js` — F120: js prints `7`; `both` and `wasm` `assertErrorContains(…, "promoted from a value-embedded scalar")`, no `internal error`; `json.Marshal(o)` (value) compiles and prints `{"Num":0}` on all targets
   - Done when: as stated; `docs/hybrid-wasm.md` lists `json.Marshal(&o)` under the promoted-method rule

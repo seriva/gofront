@@ -2671,6 +2671,7 @@ function _processJsonField(
 					goName: embedName,
 					type: f.type,
 					omitempty: tagInfo.omitempty,
+					quoted: tagInfo.options.includes("string"),
 					depth,
 					tagged: true,
 					isEmbedded: true,
@@ -2678,7 +2679,24 @@ function _processJsonField(
 					path: [...path, { name: embedName, isPtr, typeName: embedName }],
 				});
 			}
-		} else if (embedStruct?.kind === "struct") {
+		} else if (embedStruct?.kind !== "struct") {
+			// Go encodes an untagged embedded non-struct as a field named after
+			// its type; an unexported type name is skipped.
+			if (isExported(embedName)) {
+				candidates.push({
+					jsonKey: embedName,
+					goName: embedName,
+					type: f.type,
+					omitempty: tagInfo.omitempty,
+					quoted: tagInfo.options.includes("string"),
+					depth,
+					tagged: false,
+					isEmbedded: true,
+					index: [...index, pos],
+					path: [...path, { name: embedName, isPtr, typeName: embedName }],
+				});
+			}
+		} else {
 			if (!visited.has(embedStruct)) {
 				const nextVisited = new Set(visited);
 				nextVisited.add(embedStruct);
