@@ -31,7 +31,7 @@ import {
 	under,
 	walkNodes,
 } from "./gen-types.js";
-import { goTypeName } from "./go-type-name.js";
+import { goTypeName, structTypeKey } from "./go-type-name.js";
 
 const JSON_PATH = "encoding/json";
 const SITE_FUNCS = new Set(["Marshal", "MarshalIndent", "Unmarshal"]);
@@ -180,19 +180,11 @@ export class JsonCodecGen extends TypeSpeller {
 			slice: () => `[]${k(t.elem)}`,
 			array: () => `[${t.size}]${k(t.elem)}`,
 			map: () => `map[${k(t.key)}]${k(t.value)}`,
-			struct: () => this.structKey(t),
+			struct: () => structTypeKey(t, k),
 			interface: () => (isEmptyIface(t) ? "any" : `iface:${t.name ?? ""}`),
 			func: () => this.funcString(t, k),
 		};
 		return (byKind[t.kind] ?? (() => `?${t.kind}`))();
-	}
-
-	structKey(t) {
-		const fields = (t._structFields ?? []).map(
-			(f) =>
-				`${(f.names ?? []).join(",")}:${this.key(f.type)}:${f.tag ?? ""}:${f.embedded ? 1 : 0}`,
-		);
-		return `struct{${fields.join(";")}}`;
 	}
 
 	// reflect's Type.String() of the type, for error messages.

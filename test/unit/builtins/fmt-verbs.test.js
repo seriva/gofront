@@ -1729,6 +1729,45 @@ func main() {
 	);
 });
 
+test("%T tells apart anonymous structs whose tag spells another field list", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	fmt.Printf("%T\\n", struct{ X int "a:0;Y:int:" }{})
+	fmt.Printf("%T\\n", struct{ X int "a"; Y int }{})
+	fmt.Printf("%T\\n", struct{ X struct{ A int "p:0}:1;Q:int" } }{})
+	fmt.Printf("%T\\n", struct{ X struct{ A int "p"; Q int } }{})
+}
+`,
+		'struct { X int "a:0;Y:int:" }\nstruct { X int "a"; Y int }\nstruct { X struct { A int "p:0}:1;Q:int" } }\nstruct { X struct { A int "p"; Q int } }\n',
+	);
+});
+
+test("anonymous structs whose tags differ only in a trailing $ stay distinct types", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Box[T any] struct{ V T }
+
+func main() {
+	var a any = struct{ X int "ptr" }{1}
+	var b any = struct{ X int "ptr$" }{2}
+	_, ok := b.(struct{ X int "ptr" })
+	fmt.Printf("%T %T %v\\n", a, b, ok)
+	var c any = Box[struct{ X int "sl$" }]{}
+	_, ok = c.(Box[struct{ X int "sl" }])
+	fmt.Printf("%T %v\\n", c, ok)
+}
+`,
+		'struct { X int "ptr" } struct { X int "ptr$" } false\nmain.Box[struct { X int "sl$" }] false\n',
+	);
+});
+
 // `wasm` prints an empty line here until the fmt lookup accepts unnamed
 // interfaces (`spellableInterface`, scheduled for Phase 2).
 test("%T of slices and maps of an anonymous interface spells the method set (js)", async () => {

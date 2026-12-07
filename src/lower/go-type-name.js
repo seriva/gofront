@@ -83,6 +83,17 @@ export const quoteTag = (tag) => {
 	return `${out}"`;
 };
 
+// The builder-cache key of an unnamed struct, given the key of each field
+// type. Tags are quoted so a tag holding the key's own delimiters (`:`, `;`,
+// `}`) cannot make two different field lists share a key.
+export const structTypeKey = (t, key) => {
+	const fields = (t._structFields ?? []).map(
+		(f) =>
+			`${(f.names ?? []).join(",")}:${key(f.type)}:${f.tag ? quoteTag(f.tag) : ""}:${f.embedded ? 1 : 0}`,
+	);
+	return `struct{${fields.join(";")}}`;
+};
+
 // `M() int`: a method's signature without the `func` keyword.
 const methodText = (name, sig, go) => `${name}${go(sig).slice("func".length)}`;
 
