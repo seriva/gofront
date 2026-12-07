@@ -1488,3 +1488,91 @@ func main() {
 		},
 		'{[] 0 0} hi hi|{[] 0 0} {buf:[] off:0 lastRead:0} main.W|{"B":{},"N":2} <nil>',
 	));
+
+test("a dependency's anonymous struct embedding its own alias prints in main beside a same-named main declaration", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./sub"
+	"./other"
+)
+
+type A = int
+
+var D = 1
+
+type Item struct{ A int }
+
+func main() {
+	for _, x := range []any{sub.Make(), sub.Unexported(), sub.Dur(), sub.Byte(), sub.Boxed(), other.Make()} {
+		fmt.Printf("%T %+v\\n", x, x)
+	}
+	_ = Item{}
+}
+`,
+			"sub/sub.go": `package sub
+
+import "time"
+
+type S struct{ X int }
+type A = S
+type a = S
+type D = time.Duration
+type byte = int
+type Item struct{ B string }
+
+func Make() any       { return struct{ A }{S{7}} }
+func Unexported() any { return struct{ a }{S{8}} }
+func Dur() any        { return struct{ D }{1} }
+func Byte() any       { return struct{ byte }{300} }
+func Boxed() any      { return struct{ Item }{Item{"hi"}} }
+`,
+			"other/other.go": `package other
+
+import "time"
+
+func Make() any { return any(struct{ time.Duration }{2}) }
+`,
+		},
+		"struct { sub.S } {A:{X:7}}|struct { sub.S } {a:{X:8}}|struct { time.Duration } 1ns|struct { int } {byte:300}|struct { sub.Item } {Item:{B:hi}}|struct { time.Duration } 2ns",
+	));
+
+test("an alias a local package exports, embedded through its qualifier, formats and encodes", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"encoding/json"
+	"fmt"
+	s "./sub"
+)
+
+type L struct{ Y int }
+type LA = L
+
+func main() {
+	fmt.Printf("%T %+v\\n", any(struct{ s.D }{1}), any(struct{ s.D }{1}))
+	fmt.Printf("%T %+v\\n", struct{ s.LA }{s.L{2}}, struct{ s.LA }{s.L{2}})
+	b, err := json.Marshal(struct{ s.LA }{s.L{1}})
+	fmt.Println(string(b), err)
+	var v struct{ *s.LA }
+	err = json.Unmarshal([]byte(\`{"X":3}\`), &v)
+	fmt.Println(v.X, err)
+	_ = LA{}
+}
+`,
+			"sub/sub.go": `package sub
+
+import "time"
+
+type D = time.Duration
+type L struct{ X int }
+type LA = L
+`,
+		},
+		'struct { time.Duration } 1ns|struct { sub.L } {LA:{X:2}}|{"X":1} <nil>|3 <nil>',
+	));

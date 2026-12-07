@@ -44,11 +44,14 @@ export class ParseError extends Error {
 }
 
 export class Parser {
-	constructor(tokens, filename = null, source = null) {
+	// `generated`: the source is the compiler's own generated Go, which may
+	// write an embedded field as `Name = Type` (see `parseStructType`).
+	constructor(tokens, filename = null, source = null, { generated } = {}) {
 		this.tokens = tokens;
 		this.pos = 0;
 		this.filename = filename;
 		this.source = source;
+		this.generated = Boolean(generated);
 		this._claimedEmbeds = new Set(); // //go:embed directives given to a var
 	}
 

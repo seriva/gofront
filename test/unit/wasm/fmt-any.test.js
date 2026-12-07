@@ -813,4 +813,64 @@ func main() {
 	);
 });
 
+test("an alias embedded in a function or shadowed at package level prints like Go", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"fmt"
+	"time"
+)
+
+var D = 1
+
+type A = int
+
+type byte = int
+
+func main() {
+	type D = time.Duration
+	type B = int
+	type A = string
+	x := any(struct{ D }{1})
+	fmt.Printf("%T %v\\n", x, x)
+	fmt.Printf("%T %+v\\n", struct{ B }{300}, struct{ B }{300})
+	fmt.Printf("%T %+v\\n", struct{ D }{300}, struct{ D }{300})
+	fmt.Printf("%T %+v\\n", struct{ byte }{300}, struct{ byte }{300})
+	b, y, a := any(struct{ B }{300}), any(struct{ byte }{300}), any(struct{ A }{"s"})
+	fmt.Printf("%T %+v|%T %+v|%T %+v\\n", b, b, y, y, a, a)
+	s := []struct{ B }{{1}, {2}}
+	p := &struct{ B }{3}
+	fmt.Printf("%T %+v %T %+v\\n", s, any(s), p, any(p))
+}
+`,
+		"struct { time.Duration } 1ns\nstruct { int } {B:300}\nstruct { time.Duration } 300ns\nstruct { int } {byte:300}\nstruct { int } {B:300}|struct { int } {byte:300}|struct { string } {A:s}\n[]struct { int } [{B:1} {B:2}] *struct { int } &{B:3}\n",
+	);
+});
+
+test("pointer, generic and tagged aliases embedded in an anonymous struct", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type L struct{ X int }
+type Pair[T any] struct{ A, B T }
+type P = Pair[int]
+
+func main() {
+	type B = L
+	v := struct{ *B }{&L{1}}
+	g := struct{ P }{P{1, 2}}
+	t := struct {
+		B \`json:"b"\`
+	}{L{1}}
+	fmt.Printf("%T %+v|%T %v\\n", v, *v.B, any(v), any(g))
+	fmt.Printf("%T %+v|%T %+v\\n", g, g, t, any(t))
+}
+`,
+		'struct { *main.L } {X:1}|struct { *main.L } {{1 2}}\nstruct { main.Pair[int] } {P:{A:1 B:2}}|struct { main.L "json:\\"b\\"" } {B:{X:1}}\n',
+	);
+});
+
 summarize();

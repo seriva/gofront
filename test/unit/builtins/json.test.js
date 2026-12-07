@@ -3906,6 +3906,49 @@ func main() {
 	);
 });
 
+test("anonymous structs embedding a local or shadowed alias encode and decode", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"encoding/json"
+	"fmt"
+)
+
+type L struct{ X int }
+
+type byte = L
+
+type N struct{ byte }
+
+func main() {
+	type B = L
+	b, err := json.Marshal(struct{ B }{L{1}})
+	fmt.Println(string(b), err)
+	b, err = json.Marshal(struct{ *B }{&L{2}})
+	fmt.Println(string(b), err)
+	b, err = json.Marshal(struct{ byte }{L{3}})
+	fmt.Println(string(b), err)
+	b, err = json.Marshal(N{L{4}})
+	fmt.Println(string(b), err)
+	var v struct{ B }
+	err = json.Unmarshal([]uint8(\`{"X":5}\`), &v)
+	fmt.Println(v.B.X, err)
+	var p struct{ P *struct{ *B } }
+	err = json.Unmarshal([]uint8(\`{"P":{"X":6}}\`), &p)
+	fmt.Println(p.P.X, err)
+	var s []struct{ B }
+	err = json.Unmarshal([]uint8(\`[{"X":7},{}]\`), &s)
+	fmt.Println(len(s), s[0].X, s[1].X, err)
+	var m map[string]struct{ byte }
+	err = json.Unmarshal([]uint8(\`{"a":{"X":8}}\`), &m)
+	fmt.Println(m["a"].X, err)
+}
+`,
+		'{"X":1} <nil>\n{"X":2} <nil>\n{"X":3} <nil>\n{"X":4} <nil>\n5 <nil>\n6 <nil>\n2 7 0 <nil>\n8 <nil>\n',
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

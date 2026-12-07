@@ -16,6 +16,7 @@
 import { resolveJsonFields } from "../typechecker/resolve.js";
 import {
 	defaultType,
+	embeddedFieldName,
 	LOCAL_TYPE_SUFFIX,
 	suffixPackageName,
 } from "../typechecker/types.js";
@@ -905,19 +906,12 @@ export class JsonCodecGen extends TypeSpeller {
 		let ty = null;
 		for (const seg of path) {
 			const fl = (cur._structFields ?? []).find(
-				(f) => f.embedded && this.embeddedName(f) === seg.name,
+				(f) => f.embedded && embeddedFieldName(f) === seg.name,
 			);
 			ty = fl.type.kind === "pointer" ? fl.type.base : fl.type;
 			cur = under(ty);
 		}
 		return ty;
-	}
-
-	embeddedName(f) {
-		const t = f.type.kind === "pointer" ? f.type.base : f.type;
-		return (f.astType?.name ?? f.astType?.base?.name ?? t.name ?? "")
-			.split(".")
-			.pop();
 	}
 
 	decField(f, lv) {

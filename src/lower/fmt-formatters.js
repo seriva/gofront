@@ -550,7 +550,7 @@ class FmtGen extends TypeSpeller {
 		const m = this.methodFields(t, "x");
 		const u = under(t);
 		const body = {
-			struct: () => this.structArg(u, T, m, "x", t.kind === "named"),
+			struct: () => this.structArg(u, T, m),
 			array: () => this.elemsArg("KArray", u, T, m, `${u.size}`),
 			slice: () => this.elemsArg("KSlice", u, T, m, "len(x)"),
 			simd: () => this.simdArg(u, T, m),
@@ -571,16 +571,13 @@ class FmtGen extends TypeSpeller {
 		);
 	}
 
-	// `named`: `x` has a declared struct type, whose fields keep the names the
-	// source gave them; an unnamed one is spelled, so its embedded fields take
-	// the names of their spelled types.
-	structArg(u, T, m, x = "x", named = false) {
+	structArg(u, T, m, x = "x") {
 		const cases = [];
 		let n = 0;
 		for (const f of u._structFields ?? []) {
 			const names = f.embedded ? [embeddedFieldName(f)] : f.names;
 			for (const name of names) {
-				const sel = `${x}.${f.embedded && !named ? this.embeddedSelector(f) : name}`;
+				const sel = `${x}.${name}`;
 				const desc = this.describe(this.fieldType(f.type), sel);
 				cases.push(`\t\tcase ${n}:\n\t\t\treturn ${q(name)}, ${desc}`);
 				n++;
