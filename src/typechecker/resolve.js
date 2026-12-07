@@ -1230,7 +1230,9 @@ export const resolveMethods = {
 		const base = this._deepUnderlying(resolved);
 		if (base === COMPARABLE) return true;
 		if (base?.kind !== "interface") {
-			if (!isAny(resolved))
+			if (resolved?.kind === "typeParam")
+				this.err("term cannot be a type parameter", embed);
+			else if (!isAny(resolved))
 				this.err(`cannot embed non-interface type ${typeStr(resolved)}`, embed);
 			return false;
 		}
@@ -1520,11 +1522,19 @@ export const resolveMethods = {
 		for (let i = 0; i < explicit.length; i++)
 			map.set(genericType.typeParams[i].name, explicit[i]);
 		const params = genericType.underlying.params;
+		// Every argument past the last parameter is one of a variadic one's.
+		const count = genericType.underlying.variadic
+			? argTypes.length
+			: Math.min(params.length, argTypes.length);
 		this._inferConflict = null;
 		map.fixed = new Set(map.keys());
 		map.collecting = true;
-		for (let i = 0; i < params.length && i < argTypes.length; i++) {
-			this._inferFromPair(params[i], argTypes[i], map);
+		for (let i = 0; i < count; i++) {
+			this._inferFromPair(
+				params[Math.min(i, params.length - 1)],
+				argTypes[i],
+				map,
+			);
 			if (map.conflict && map.conflict.index === undefined)
 				map.conflict.index = i;
 		}
@@ -1554,7 +1564,7 @@ export const resolveMethods = {
 					this._inferFromPointerCore(tp, typeParams, map, scope);
 					continue;
 				}
-				const terms = this._constraintTerms(tp.constraint, new Set(), scope);
+				const terms = this._constraintTerms(tp, new Set(), scope);
 				if (terms?.length !== 1) continue;
 				const argUnder =
 					this._coreOfTypeParam(arg) ??
@@ -1568,7 +1578,7 @@ export const resolveMethods = {
 	// An unbound type parameter whose constraint has the single exact term
 	// `*T` (`P interface{ *T; M() }`) is the pointer type, once `T` is known.
 	_inferFromPointerCore(tp, typeParams, map, scope) {
-		const terms = this._constraintTerms(tp.constraint, new Set(), scope);
+		const terms = this._constraintTerms(tp, new Set(), scope);
 		if (terms?.length !== 1 || terms[0]?.kind !== "pointer") return;
 		const free = new Set(
 			typeParams.filter((p) => !map.has(p.name)).map((p) => p.name),
@@ -1708,7 +1718,8 @@ export const resolveMethods = {
 		this._inferFromStructuredPair(paramType, argType, map);
 	},
 
-	_checkUnionConstraint(typeArg, constraint, node) {
+	// `label` names a defined constraint (`Exact`) the union belongs to.
+	_checkUnionConstraint(typeArg, constraint, node, label = null) {
 		if (typeArg?._tainted || this._unionAccepts(typeArg, constraint, new Set()))
 			return;
 		const pattern = this._lonePatternTerm(constraint);
@@ -1725,13 +1736,23 @@ export const resolveMethods = {
 		}
 		const spelled = constraint.terms.map((t) => this._termText(t));
 		if (typeArg?.kind === "typeParam" && spelled.every(Boolean)) {
-			this.err(
-				`${this._approxCtx?.name ?? typeArg.name} (type ${typeStr(typeArg)}) does not satisfy ${spelled.join(" | ")}`,
-				node,
-			);
+			// Go names the callee's parameter when the constraint has a core
+			// type (inference unifies with it), else only the argument.
+			const who = this._hasCoreType(constraint)
+				? `${this._approxCtx?.name ?? typeArg.name} (type ${typeStr(typeArg)})`
+				: typeStr(typeArg);
+			this.err(`${who} does not satisfy ${label ?? spelled.join(" | ")}`, node);
 			return;
 		}
 		this.err(`type ${typeStr(typeArg)} does not satisfy constraint`, node);
+	},
+
+	// Whether every type of a constraint's type set has one underlying type.
+	_hasCoreType(constraint) {
+		const unders = (this._constraintTerms(constraint, new Set()) ?? []).map(
+			(t) => this._deepUnderlying(t),
+		);
+		return unders.length > 0 && unders.every((u) => identical(u, unders[0]));
 	},
 
 	// A union term as written (`~int`, `string`); null for a composite one.
@@ -1827,10 +1848,12 @@ export const resolveMethods = {
 	},
 
 	// Whether `typeArg` is in the type set of a union: some term holds it.
-	// `scope` resolves the names its terms mention.
-	_unionAccepts(typeArg, union, active, scope = this.globals) {
-		const inside = this._typeParamInside(typeArg, (t) =>
-			this._unionAccepts(t, union, active, scope),
+	// `scope` resolves the names its terms mention. `approx` asks for every
+	// type with `typeArg`'s underlying type (a `~int` term of a type parameter
+	// argument's own set).
+	_unionAccepts(typeArg, union, active, scope = this.globals, approx = false) {
+		const inside = this._typeParamInside(typeArg, (t, a) =>
+			this._unionAccepts(t, union, active, scope, a),
 		);
 		if (inside !== undefined) return inside;
 		return union.terms.some((term) => {
@@ -1844,21 +1867,23 @@ export const resolveMethods = {
 				return this._structMatches(under, this._approxPattern(term, ctx));
 			}
 			const t = term.resolved ?? this.resolveTypeNode(term.type, scope);
-			return this._termAccepts(typeArg, t, term.approx, active);
+			return this._termAccepts(typeArg, t, term.approx, active, approx);
 		});
 	},
 
 	// One union term: a named interface contributes its own type set
 	// (`S | U` with `type S interface{ ~int }`), `~T` any type with the
-	// underlying type of `T`, and `T` exactly `T`.
-	_termAccepts(typeArg, t, approx, active) {
+	// underlying type of `T`, and `T` exactly `T`. With `argApprox` the
+	// argument stands for every type with its underlying type, which only an
+	// approximation term holds.
+	_termAccepts(typeArg, t, approx, active, argApprox = false) {
 		const base =
 			t?.kind === "named"
 				? (this.resolveType(t.underlying) ?? t.underlying)
 				: t;
 		if (base?.kind === "interface")
-			return this._interfaceAccepts(typeArg, base, active);
-		if (!approx) return identical(typeArg, t);
+			return this._interfaceAccepts(typeArg, base, active, argApprox);
+		if (!approx) return !argApprox && identical(typeArg, t);
 		const want = this._deepUnderlying(t);
 		if (typeArg?.kind === "typeParam") return true;
 		const under = this._deepUnderlying(typeArg);
@@ -1868,24 +1893,21 @@ export const resolveMethods = {
 	},
 
 	// Whether the type set of type parameter `typeArg` lies inside a set that
-	// `accepts` tests term by term; undefined when `typeArg` is no type
-	// parameter or the check is not asked to compare type sets (a generic type's
-	// arguments are, see `_checkTypeArgConstraint`).
+	// `accepts(type, approx)` tests term by term; undefined when `typeArg` is
+	// no type parameter or the check is not asked to compare type sets (a
+	// generic type's arguments are, see `_checkTypeArgConstraint`).
 	_typeParamInside(typeArg, accepts) {
 		if (typeArg?.kind !== "typeParam" || !this._approxCtx?.typeSets)
 			return undefined;
-		const terms = this._constraintTerms(
-			this._resolvedTypeParamConstraint(typeArg),
-			new Set(),
-		);
-		return Boolean(terms?.every(accepts));
+		const terms = this._typeSetTerms(typeArg, new Set());
+		return Boolean(terms?.every((t) => accepts(t.type, t.approx)));
 	},
 
 	// An interface's type set is the intersection of its own union and the
 	// type sets of the interfaces it embeds; one with neither holds every type.
-	_interfaceAccepts(typeArg, iface, active) {
-		const inside = this._typeParamInside(typeArg, (t) =>
-			this._interfaceAccepts(t, iface, active),
+	_interfaceAccepts(typeArg, iface, active, approx = false) {
+		const inside = this._typeParamInside(typeArg, (t, a) =>
+			this._interfaceAccepts(t, iface, active, a),
 		);
 		if (inside !== undefined) return inside;
 		if (active.has(iface)) return true;
@@ -1897,9 +1919,10 @@ export const resolveMethods = {
 					iface.unionConstraint,
 					active,
 					iface._unionScope ?? this.globals,
+					approx,
 				)) &&
 			(iface._typeSetEmbeds ?? []).every((e) =>
-				this._interfaceAccepts(typeArg, e, active),
+				this._interfaceAccepts(typeArg, e, active, approx),
 			);
 		active.delete(iface);
 		return ok;
@@ -1937,15 +1960,13 @@ export const resolveMethods = {
 	// A type parameter is comparable when every type in its constraint's type
 	// set is; without a type set the constraint must be `comparable`.
 	_typeSetComparable(tp, seen) {
-		const terms = this._constraintTerms(tp.constraint, new Set());
+		const terms = this._constraintTerms(tp, new Set());
 		if (terms?.length)
 			return terms.every(
 				(t) => t.name === "comparable" || this._isComparable(t, seen),
 			);
 		if (terms) return false;
-		let c = tp.constraint;
-		if (c?.kind === "TypeName" || c?.kind === "InterfaceType")
-			c = this.resolveTypeNode(c, this.globals);
+		let c = this._resolvedTypeParamConstraint(tp);
 		while (c?.kind === "named") c = c.underlying;
 		return c === COMPARABLE || Boolean(c?._comparable);
 	},
@@ -1980,7 +2001,7 @@ export const resolveMethods = {
 			);
 			return;
 		}
-		if (this._unsatisfiedInterface(typeArg, base, node))
+		if (this._unsatisfiedInterface(typeArg, base, constraint, node))
 			this.err(
 				`type ${typeStr(typeArg)} does not satisfy constraint ${typeStr(constraint)}`,
 				node,
@@ -1989,11 +2010,16 @@ export const resolveMethods = {
 
 	// Whether `typeArg` is outside the type set of `base` or lacks its methods.
 	// A lone union reports its own, more precise, error and counts as satisfied.
-	_unsatisfiedInterface(typeArg, base, node) {
+	_unsatisfiedInterface(typeArg, base, constraint, node) {
 		const embeds = base._typeSetEmbeds?.length ?? 0;
 		const hasMethods = base.methods.size > 0;
 		if (base.unionConstraint && !embeds && !hasMethods) {
-			this._checkUnionConstraint(typeArg, base.unionConstraint, node);
+			this._checkUnionConstraint(
+				typeArg,
+				base.unionConstraint,
+				node,
+				constraint.kind === "named" ? typeStr(constraint) : null,
+			);
 			return false;
 		}
 		const inSet =
@@ -2041,12 +2067,35 @@ export const resolveMethods = {
 			this._checkExactConstraint(typeArg, constraint, node);
 	},
 
-	// A type parameter has no type set to constrain with: `[T T]`, `[T any, U T]`.
+	// A type parameter has no type set to constrain with: `[T T]`, `[T any, U T]`,
+	// nor can it be a term of one (`[T ~int | T]`, `[T interface{ T }]`).
 	_rejectTypeParamConstraints(typeParams, scope) {
+		const isTypeParam = (node) =>
+			node?.kind === "TypeName" &&
+			scope.lookup(node.name)?.kind === "typeParam";
+		const checkUnion = (union) => {
+			for (const term of union?.terms ?? []) {
+				if (!isTypeParam(term.type)) continue;
+				this.err(
+					term.approx
+						? `invalid use of ~ (type in term ~${term.type.name} cannot be a type parameter)`
+						: "term cannot be a type parameter",
+					term.approx ? term : term.type,
+				);
+			}
+		};
 		for (const tp of typeParams ?? []) {
 			const c = tp.constraint;
-			if (c?.kind === "TypeName" && scope.lookup(c.name)?.kind === "typeParam")
+			if (isTypeParam(c))
 				this.err("cannot use a type parameter as constraint", c);
+			else if (c?.kind === "UnionConstraint") checkUnion(c);
+			else if (c?.kind === "InterfaceType") {
+				for (const embed of c.embeds ?? [])
+					if (isTypeParam(embed))
+						this.err("term cannot be a type parameter", embed);
+				for (const union of [c.unionConstraint, ...(c.extraUnions ?? [])])
+					checkUnion(union);
+			}
 		}
 	},
 
@@ -2057,7 +2106,10 @@ export const resolveMethods = {
 		if (typeArg?._tainted || constraint._tainted) return;
 		const ok =
 			typeArg?.kind === "typeParam"
-				? this._typeParamTermsAll(typeArg, (t) => identical(t, constraint))
+				? this._typeParamTermsAll(
+						typeArg,
+						(t, approx) => !approx && identical(t, constraint),
+					)
 				: identical(typeArg, constraint);
 		if (!ok)
 			this.err(
@@ -2066,14 +2118,12 @@ export const resolveMethods = {
 			);
 	},
 
-	// Whether the type set of type parameter `tp` is a non-empty list of types
-	// that all satisfy `pred`; an unrestricted constraint has no list.
+	// Whether the type set of type parameter `tp` is a non-empty list of terms
+	// that all satisfy `pred(type, approx)`; an unrestricted constraint has no
+	// list.
 	_typeParamTermsAll(tp, pred) {
-		const terms = this._constraintTerms(
-			this._resolvedTypeParamConstraint(tp),
-			new Set(),
-		);
-		return Boolean(terms?.length) && terms.every(pred);
+		const terms = this._typeSetTerms(tp, new Set());
+		return Boolean(terms?.length) && terms.every((t) => pred(t.type, t.approx));
 	},
 
 	// The registry's entry for the bare-named type `t`. Two imported packages

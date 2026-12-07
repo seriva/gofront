@@ -4810,7 +4810,7 @@ export const expressionGenMethods = {
 	// integer, or a type parameter whose type set holds one (`~int | ~int64`).
 	_mayBeBigInt(t) {
 		if (t?.kind !== "typeParam") return is64BitInt(t);
-		const terms = this.checker?._constraintTerms(t.constraint, new Set());
+		const terms = this.checker?._constraintTerms(t, new Set());
 		return terms?.some(is64BitInt) === true;
 	},
 
@@ -4948,7 +4948,7 @@ export const expressionGenMethods = {
 		if (!countType || countType.kind === "untyped") return r;
 		const terms =
 			countType.kind === "typeParam"
-				? this.checker?._constraintTerms(countType.constraint, new Set())
+				? this.checker?._constraintTerms(countType, new Set())
 				: [countType];
 		if (!terms?.some((t) => this._isSignedName(this._typeName(t)))) return r;
 		this.useHelper("shift");

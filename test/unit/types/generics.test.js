@@ -6279,6 +6279,251 @@ func main() {}
 		"B does not satisfy comparable",
 	));
 
+section("Type sets — approximation terms, peer constraints, blank receivers");
+
+for (const [name, src, want] of [
+	[
+		"a ~int type parameter passed to an int | string constraint",
+		`package main
+func IdA[T int | string](x T) T { return x }
+func IdB[U ~int](x U) U { return IdA(x) }
+func main() {}
+`,
+		"U does not satisfy int | string",
+	],
+	[
+		"a ~int type parameter passed to an int constraint",
+		`package main
+func Show[T int](v T) {}
+func Wrap[U ~int](u U) { Show(u) }
+func main() {}
+`,
+		"U does not satisfy int",
+	],
+	[
+		"a ~int type parameter as the argument of a generic type constrained by int",
+		`package main
+type B[T int | string] struct{}
+func Wrap[U ~int]() { var b B[U]; _ = b }
+func main() {}
+`,
+		"U does not satisfy int | string",
+	],
+	[
+		"the declared name of a blank receiver type parameter",
+		`package main
+type Box[T any] struct{ V T }
+func (b Box[_]) M() T { return b.V }
+func main() {}
+`,
+		"Unknown type 'T'",
+	],
+	[
+		"a type parameter ordered against an interface on the right",
+		`package main
+type I interface{ Foo() }
+func f[T interface{ ~int; Foo() }](a T, b I) bool { return a < b }
+func main() {}
+`,
+		"invalid operation: a < b (type parameter I cannot use operator <)",
+	],
+	[
+		"an interface ordered against a type parameter on the right",
+		`package main
+type I interface{ Foo() }
+func f[T interface{ ~int; Foo() }](a I, b T) bool { return a >= b }
+func main() {}
+`,
+		"invalid operation: a >= b (type parameter T cannot use operator >=)",
+	],
+	[
+		"a type parameter embedded in its own interface constraint",
+		`package main
+type Box[T interface{ T }] struct{}
+func main() {}
+`,
+		"term cannot be a type parameter",
+	],
+	[
+		"a type parameter as a union term of its own constraint",
+		`package main
+type Box[T ~int | T] struct{}
+func main() {}
+`,
+		"term cannot be a type parameter",
+	],
+	[
+		"a peer type parameter as a union term of an interface constraint",
+		`package main
+func F[T any, U interface{ int | T }]() {}
+func main() {}
+`,
+		"term cannot be a type parameter",
+	],
+	[
+		"a peer type parameter embedded in a function's interface constraint",
+		`package main
+func F[T any, U interface{ T; M() }]() {}
+func main() {}
+`,
+		"term cannot be a type parameter",
+	],
+	[
+		"a type parameter as an approximation term of a generic type",
+		`package main
+type Box[T any, U ~T] struct{}
+func main() {}
+`,
+		"type in term ~T cannot be a type parameter",
+	],
+	[
+		"two blank receiver type parameters compared with each other",
+		`package main
+type Pair[A comparable, B comparable] struct{ a A; b B }
+func (p Pair[_, _]) M() bool { return p.a == p.b }
+func main() {}
+`,
+		"mismatched types _ and _",
+	],
+	[
+		"a variadic argument that does not match the inferred type",
+		`package main
+type S struct{}
+func f[T any](a ...T) {}
+func main() { var x any = 1; f(x, &S{}) }
+`,
+		"in call to f, type *S of &S{} does not match inferred type any for T",
+	],
+	[
+		"a trailing variadic argument that does not match the inferred type",
+		`package main
+type S struct{}
+func f[T any](a T, b ...T) {}
+func main() { var x any = 1; f(x, x, &S{}) }
+`,
+		"in call to f, type *S of &S{} does not match inferred type any for T",
+	],
+]) {
+	test(`${name} is rejected`, () => rejectedOnAllTargets(src, want));
+}
+
+for (const [name, src, out] of [
+	[
+		"type parameters whose ~int set lies inside the callee's set",
+		`package main
+import "fmt"
+func Show[T ~int](v T) { fmt.Println(v) }
+func Wrap[U int](u U) { Show(u) }
+func IdA[T ~int | string](x T) T { return x }
+func IdB[U int](x U) U { return IdA(x) }
+func IdC[U ~int](x U) U { return IdA(x) }
+type N int
+func main() { Wrap(3); fmt.Println(IdB(4), IdC(N(5))) }
+`,
+		"3\n4 5\n",
+	],
+	[
+		"a renamed receiver next to a package type of the declared name",
+		`package main
+import "fmt"
+type T string
+type Box[T any] struct{ V T }
+func (b Box[U]) M(x T) { var y T = x; fmt.Println(b.V, y) }
+func main() { Box[int]{42}.M("hello") }
+`,
+		"42 hello\n",
+	],
+	[
+		"a blank receiver next to a package type of the declared name",
+		`package main
+import "fmt"
+type T string
+type Box[T any] struct{ V T }
+func (b Box[_]) M(x T) { fmt.Println(b.V, x) }
+func (b Box[_]) Is(x any) bool { _, ok := x.(T); return ok }
+func main() { Box[int]{42}.M("hello"); fmt.Println(Box[int]{}.Is(T("a")), Box[int]{}.Is(1)) }
+`,
+		"42 hello\ntrue false\n",
+	],
+	[
+		"blank and renamed receiver type parameters of one type",
+		`package main
+import "fmt"
+type Pair[A any, B any] struct{ a A; b B }
+func (p Pair[_, _]) M() { fmt.Println(p.a, p.b) }
+func (p Pair[X, _]) F() X { return p.a }
+func (p Pair[_, Y]) K() Pair[Y, Y] { return Pair[Y, Y]{p.b, p.b} }
+func main() { p := Pair[int, string]{1, "s"}; p.M(); fmt.Println(p.F(), p.K()) }
+`,
+		"1 s\n1 {s s}\n",
+	],
+	[
+		"generic calls inferred from blank receiver type parameters",
+		`package main
+import "fmt"
+func Zero[T any](x T) T { var z T; return z }
+type Pair[A any, B any] struct{ a A; b B }
+func (p Pair[_, _]) M() { fmt.Printf("%q %v\\n", Zero(p.b), Zero(p.a)) }
+func (p *Pair[_, Y]) Set(y Y) { p.b = y; p.a = Zero(p.a) }
+func main() { p := Pair[int, string]{1, "s"}; p.M(); p.Set("t"); fmt.Println(p) }
+`,
+		'"" 0\n{0 t}\n',
+	],
+	[
+		"swapped receiver type parameter names with a peer constraint",
+		`package main
+import "fmt"
+type Pair[A any, B interface{ ~[]A }] struct{ a A; b B }
+func (p Pair[B, A]) M() B { return p.b[0] }
+func main() { fmt.Println(Pair[int, []int]{1, []int{99}}.M()) }
+`,
+		"99\n",
+	],
+	[
+		"a peer constraint used inside a method of a generic type",
+		`package main
+import "fmt"
+type Pair[A any, B interface{ ~[]A }] struct{ a A; b B }
+func (p Pair[A, B]) M() int { var x B = p.b; return len(x) }
+func main() { fmt.Println(Pair[int, []int]{1, []int{99}}.M()) }
+`,
+		"1\n",
+	],
+	[
+		"a type parameter compared with an interface it implements",
+		`package main
+import "fmt"
+type I interface{ Foo() }
+type X int
+func (X) Foo() {}
+func f[T interface{ ~int; Foo() }](a T, b I) bool { return a == b }
+func g[T interface{ ~int; Foo() }](a I, b T) bool { return a != b }
+func main() { fmt.Println(f(X(1), X(1)), g(X(1), X(2))) }
+`,
+		"true true\n",
+	],
+	[
+		"a variadic call inferring from every argument",
+		`package main
+import "fmt"
+func f[T any](a ...T) T { var z T; if len(a) > 0 { z = a[len(a)-1] }; return z }
+func g[T any](a T, b ...T) T { return a }
+type MyInt int
+func main() {
+	fmt.Printf("%T %v\\n", f(1, 2.5), f(1, 2.5))
+	fmt.Printf("%T\\n", g(1, 2.5, 3))
+	var m MyInt = 3
+	fmt.Printf("%T %T\\n", f(m, 4), f(4, m))
+	xs := []int{1, 2}
+	fmt.Printf("%T %T\\n", f(xs...), g(1, xs...))
+}
+`,
+		"float64 2.5\nfloat64\nmain.MyInt main.MyInt\nint int\n",
+	],
+]) {
+	test(`${name} works`, () => assertAllTargetsOutput(src, out));
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

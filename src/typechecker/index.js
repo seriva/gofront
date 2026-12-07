@@ -26,6 +26,7 @@ import {
 	anyKind,
 	BOOL,
 	bindTypeParamPeers,
+	blankTypeParamName,
 	copyFieldOwner,
 	copyType,
 	declaredName,
@@ -1908,7 +1909,8 @@ export class TypeChecker {
 			if (recvNamedType?._generic) {
 				resolveScope = new Scope(this.globals);
 				const params = this._receiverTypeParams(decl, recvNamedType._generic);
-				for (const tp of params) resolveScope.defineType(tp.name, tp);
+				for (const tp of params)
+					if (!tp._blank) resolveScope.defineType(tp.name, tp);
 				recvRename = this._receiverRenames(
 					params,
 					recvNamedType._generic.typeParams,
@@ -1919,38 +1921,47 @@ export class TypeChecker {
 	}
 
 	// The type parameters a method receiver `Box[U, V]` binds: its own spelled
-	// names, positionally, each with the constraint the type declared. A name
-	// that spells the declared one (or `_`) keeps the declared parameter. One
-	// helper serves the signature (`_buildCollectFuncScope`) and the body
+	// names, positionally, each with the constraint the type declared. When
+	// every name spells the declared one the receiver binds the declared
+	// parameters; otherwise it binds its own, a `_` one under a name nothing
+	// in the method spells (`blankTypeParamName`). One helper serves the
+	// signature (`_buildCollectFuncScope`) and the body
 	// (`_injectGenericReceiverTypeParams`), so both see the same parameters.
 	_receiverTypeParams(decl, generic) {
 		const cached = this._recvParamCache.get(decl);
 		if (cached) return cached;
 		const spelled = (decl.recvType?.typeArgs ?? []).map((a) => a?.name);
-		const params = generic.typeParams.map((tp, i) => {
-			const name = spelled[i];
-			if (!name || name === "_" || name === tp.name) return tp;
-			return {
-				kind: "typeParam",
-				name,
-				constraint: tp.constraint,
-				_declaredAs: tp.name,
-			};
-		});
-		if (params.some((p, i) => p !== generic.typeParams[i]))
-			bindTypeParamPeers(params);
+		const own = generic.typeParams.some(
+			(tp, i) => spelled[i] && spelled[i] !== tp.name,
+		);
+		// The receiver's own parameters are peers of each other only: a
+		// constraint written with the declared names (`B interface{ ~[]A }`)
+		// reaches them through `_declaredAs`.
+		const params = own
+			? bindTypeParamPeers(
+					generic.typeParams.map((tp, i) => {
+						const blank = spelled[i] === "_";
+						const p = {
+							kind: "typeParam",
+							name: blank ? blankTypeParamName(i) : (spelled[i] ?? tp.name),
+							constraint: tp.constraint,
+							_declaredAs: tp.name,
+						};
+						if (blank) p._blank = true;
+						return p;
+					}),
+				)
+			: generic.typeParams;
 		this._recvParamCache.set(decl, params);
 		return params;
 	}
 
-	// Renamed receiver parameter -> the declared one, by spelled name; null when
-	// none is renamed. A method stored on the generic type speaks the declared
-	// names, which instantiation substitutes.
+	// Receiver parameter -> the declared one, by name; null when the receiver
+	// binds the declared parameters. A method stored on the generic type
+	// speaks the declared names, which instantiation substitutes.
 	_receiverRenames(params, declared) {
-		const renames = params.flatMap((p, i) =>
-			p === declared[i] ? [] : [[p.name, declared[i]]],
-		);
-		return renames.length ? new Map(renames) : null;
+		if (params === declared) return null;
+		return new Map(params.map((p, i) => [p.name, declared[i]]));
 	}
 
 	_registerFuncDecl(decl, funcType, typeParamTypes) {
@@ -2512,7 +2523,7 @@ export class TypeChecker {
 			(decl.recvType?.typeArgs ?? []).map((a) => a?.name),
 		);
 		for (const tp of this._receiverTypeParams(decl, recvNamedType._generic))
-			inner.defineType(tp.name, tp, !spelled.has(tp.name));
+			if (!tp._blank) inner.defineType(tp.name, tp, !spelled.has(tp.name));
 	}
 
 	// The function's result type, and its named results to bind (none when

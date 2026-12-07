@@ -14,7 +14,11 @@ import {
 } from "../../lower/local-types.js";
 import { declaredTypeNames, forEachChild } from "../../lower/walk.js";
 import { TypeChecker } from "../../typechecker/index.js";
-import { embeddedFieldName, PackageScope } from "../../typechecker/types.js";
+import {
+	blankTypeParamName,
+	embeddedFieldName,
+	PackageScope,
+} from "../../typechecker/types.js";
 import { goTypeName } from "../shared/fmt-types.js";
 import { goTypeKey } from "./types.js";
 
@@ -231,15 +235,19 @@ function resolvedTypeArgs(node, typeSubstMap) {
 }
 
 // The substitution for a method of a generic type: the receiver spells its own
-// type-parameter names (`func (b Box[U]) M()`), positionally.
+// type-parameter names (`func (b Box[U]) M()`), positionally, and `_` the
+// checker's name for it that no Go identifier spells, so a declared name the
+// receiver does not spell stays the package's.
 function receiverSubstMap(method, typeDecl, byDeclared) {
 	const spelled = method.recvType?.typeArgs ?? [];
-	let map = byDeclared;
+	if (spelled.length === 0) return byDeclared;
+	const map = new Map();
 	typeDecl.typeParams.forEach((tp, i) => {
-		const name = spelled[i]?.name;
-		if (!name || name === "_" || name === tp.name) return;
-		if (map === byDeclared) map = new Map(byDeclared);
-		map.set(name, byDeclared.get(tp.name));
+		const name = spelled[i]?.name ?? tp.name;
+		map.set(
+			name === "_" ? blankTypeParamName(i) : name,
+			byDeclared.get(tp.name),
+		);
 	});
 	return map;
 }

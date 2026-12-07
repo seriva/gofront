@@ -881,7 +881,7 @@ export function typeStr(t) {
 		case "pointer":
 			return `*${typeStr(t.base)}`;
 		case "typeParam":
-			return t.name;
+			return t._blank ? "_" : t.name;
 		case "generic":
 			return t.name || `generic(${typeStr(t.underlying)})`;
 		default:
@@ -1289,6 +1289,14 @@ const typeParamPeers = new WeakMap();
 export function bindTypeParamPeers(typeParams) {
 	for (const tp of typeParams) typeParamPeers.set(tp, typeParams);
 	return typeParams;
+}
+
+// The name of the type parameter a receiver binds at position `i` with `_`
+// (`func (b Pair[_, V]) M()`): no Go identifier spells it, so nothing in the
+// method reaches it, and each blank stays a distinct type. Backends bind the
+// type argument under the same name.
+export function blankTypeParamName(i) {
+	return `_$${i}`;
 }
 
 export function peersOf(typeParam) {

@@ -32,6 +32,7 @@ import {
 } from "../../lower/index.js";
 import { orderPackageInits } from "../../typechecker/init-order.js";
 import {
+	blankTypeParamName,
 	isComplex,
 	isMethodPromotedOverField,
 	isNumeric,
@@ -1250,12 +1251,15 @@ export class CodeGen {
 
 	// The type parameter names a method body uses for its receiver's type
 	// arguments: the ones its receiver spells (`func (b Box[U]) M()`), where
-	// the type declared another name.
+	// the type declared another name. `_` binds the checker's name for it,
+	// which no Go identifier spells, so the declared one stays the package's.
 	_receiverTypeParamNames(decl) {
 		const declared = this._genericTypeParamNames(decl.recvType?.name);
+		const spelled = decl.recvType?.typeArgs ?? [];
 		return declared?.map((n, i) => {
-			const spelled = decl.recvType?.typeArgs?.[i]?.name;
-			return spelled && spelled !== "_" ? spelled : n;
+			const name = spelled[i]?.name;
+			if (name === "_") return blankTypeParamName(i);
+			return name ?? n;
 		});
 	}
 

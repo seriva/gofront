@@ -243,6 +243,17 @@ export const assignabilityMethods = {
 		);
 	},
 
+	// Whether operand type `t` is an interface type. A Go `any` operand is
+	// reported on its own and a JS-dynamic one stays permissive.
+	_isInterfaceOperand(t) {
+		return (
+			Boolean(t) &&
+			!t._tainted &&
+			!isAny(t) &&
+			this._deepUnderlying(t)?.kind === "interface"
+		);
+	},
+
 	// An untyped constant `c` (operand `cNode`) meets type parameter `tp`. Go
 	// converts it only when its kind (number, bool, string) is the kind of
 	// every type in the type set, else the types are mismatched; the constant
@@ -266,7 +277,7 @@ export const assignabilityMethods = {
 			report.call(this, lt, rt, node);
 			return false;
 		}
-		const terms = this._constraintTerms(tp.constraint, new Set()) ?? [];
+		const terms = this._constraintTerms(tp, new Set()) ?? [];
 		if (terms.every((t) => this._untypedFitsTerm(c, cNode, t))) {
 			this._realizeForRealTerms(cNode, terms);
 			return true;
@@ -336,7 +347,17 @@ export const assignabilityMethods = {
 			this._checkTypeParamShiftCount(rt, node);
 			return;
 		}
-		if (this._operatorDefined(op, tp)) return;
+		if (this._operatorDefined(op, tp)) {
+			// An interface operand is assignable but never ordered; Go names
+			// the right operand's type when the left one is the type parameter.
+			const other = left ? rt : lt;
+			if (CMP_OPS.has(op) && this._isInterfaceOperand(other))
+				this.err(
+					`invalid operation: ${exprText(node)} (type parameter ${typeStr(left ? other : tp)} cannot use operator ${op})`,
+					node,
+				);
+			return;
+		}
 		if (CMP_OPS.has(op))
 			this.err(
 				`invalid operation: ${exprText(node)} (type parameter ${typeStr(tp)} cannot use operator ${op})`,
@@ -352,7 +373,7 @@ export const assignabilityMethods = {
 		return operatorDefined(op, t, {
 			unary,
 			under: (u) => this._deepUnderlying(u),
-			terms: (tp) => this._constraintTerms(tp.constraint, new Set()),
+			terms: (tp) => this._constraintTerms(tp, new Set()),
 		});
 	},
 
@@ -416,8 +437,7 @@ export const assignabilityMethods = {
 			[rt, node.right],
 		]) {
 			if (t?.kind !== "typeParam" || this._isComparable(t)) continue;
-			const empty =
-				this._constraintTerms(t.constraint, new Set())?.length === 0;
+			const empty = this._constraintTerms(t, new Set())?.length === 0;
 			this.err(
 				`invalid operation: ${exprText(node)} (${empty ? "empty type set" : "incomparable types in type set"})`,
 				operand,
@@ -427,7 +447,10 @@ export const assignabilityMethods = {
 	},
 
 	_constraintText(tp) {
-		const c = tp.constraint;
+		const c =
+			tp.constraint?.kind === "TypeName"
+				? tp.constraint
+				: this._resolvedTypeParamConstraint(tp);
 		if (!c || isAny(c)) return "any";
 		if (c.kind === "TypeName") return c.name;
 		try {
@@ -979,7 +1002,7 @@ export const assignabilityMethods = {
 		if (!tp && !isFloat(r) && !isComplex(r)) return;
 		if (tp) {
 			// A constraint without a type set is left to the assignability error.
-			const terms = this._constraintTerms(target.constraint, new Set());
+			const terms = this._constraintTerms(target, new Set());
 			if (
 				!terms?.length ||
 				terms.every((t) => isInteger(this._deepUnderlying(t) ?? t))
@@ -1494,7 +1517,7 @@ export const assignabilityMethods = {
 	},
 
 	_toTypeParamOk(target, source, node) {
-		const terms = this._constraintTerms(target.constraint, new Set());
+		const terms = this._constraintTerms(target, new Set());
 		if (!terms || terms.length === 0) return false;
 		if (source.kind === "untyped") {
 			const fits = terms.every((t) => this._untypedFitsKind(source, node, t));
@@ -1528,7 +1551,7 @@ export const assignabilityMethods = {
 			return !!c && this.implements(c, base, null);
 		}
 		if (this._isNamedType(target)) return false;
-		const terms = this._constraintTerms(source.constraint, new Set());
+		const terms = this._constraintTerms(source, new Set());
 		if (!terms || terms.length === 0) return false;
 		return terms.every((t) => this._assignableQuietly(target, t));
 	},
@@ -1554,12 +1577,10 @@ export const assignabilityMethods = {
 		)
 			return c;
 		const scope = new Scope(this.globals);
-		for (const peer of peersOf(tp)) {
-			scope.defineType(peer.name, peer);
-			// A renamed receiver parameter's constraint is written with the
-			// declared name.
-			if (peer._declaredAs) scope.defineType(peer._declaredAs, peer);
-		}
+		// A receiver's own parameter has the constraint its type declared,
+		// written with the declared names.
+		for (const peer of peersOf(tp))
+			scope.defineType(peer._declaredAs ?? peer.name, peer);
 		const saved = this.errors;
 		this.errors = [];
 		try {
