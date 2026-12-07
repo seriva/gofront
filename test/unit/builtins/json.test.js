@@ -3793,6 +3793,83 @@ func main() {
 	);
 });
 
+section("encoding/json — types reached through a collision rename");
+
+const BOX_FILES = {
+	"a/a.go": `package a
+
+type Box struct{ V int }
+`,
+	"b/b.go": `package b
+
+type Box struct{ V int }
+`,
+};
+
+for (const target of ["js", "both", "wasm"]) {
+	test(`json.Marshal of a collision-renamed type held in an any (F89, ${target})`, async () => {
+		const res = await compileHybridProject(
+			{
+				"main.go": `package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"./a"
+	"./b"
+)
+
+func main() {
+	x, e1 := json.Marshal(any(a.Box{V: 3}))
+	y, e2 := json.Marshal(any(b.Box{V: 4}))
+	fmt.Println(string(x), e1)
+	fmt.Println(string(y), e2)
+	fmt.Printf("%T %v %T\\n", b.Box{V: 4}, any(b.Box{V: 4}), a.Box{})
+}
+`,
+				...BOX_FILES,
+			},
+			{ target },
+		);
+		assertEqual(
+			res.lines.join("|"),
+			'{"V":3} <nil>|{"V":4} <nil>|b.Box {4} a.Box',
+		);
+	});
+
+	test(`json.Marshal of a dependency's unexported type beside a dot import and a same-named local type (F59, ${target})`, async () => {
+		const res = await compileHybridProject(
+			{
+				"main.go": `package main
+
+import (
+	"encoding/json"
+	"fmt"
+	. "./util"
+)
+
+type box struct{ M string }
+
+func main() {
+	b, err := json.Marshal(NewBox())
+	fmt.Println(string(b), err)
+	b, err = json.Marshal(box{"m"})
+	fmt.Println(string(b), err)
+}
+`,
+				"util/util.go": `package util
+
+type box struct{ N int }
+
+func NewBox() box { return box{1} }
+`,
+			},
+			{ target },
+		);
+		assertEqual(res.lines.join("|"), '{"N":1} <nil>|{"M":"m"} <nil>');
+	});
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

@@ -761,8 +761,16 @@ import "fmt"
 
 type L struct{ N int }
 type LA = L
+type NB struct{ byte }
+type NA struct {
+	LA
+	X []int
+}
 
 func main() {
+	var n any = NB{}
+	var m any = NA{}
+	fmt.Printf("%+v %+v\\n", n, m)
 	fmt.Printf("%T\\n", struct{ byte }{})
 	var x any = struct {
 		LA
@@ -772,7 +780,7 @@ func main() {
 	fmt.Printf("%T\\n", x)
 }
 `,
-		"struct { uint8 }\n{{0} []}\nstruct { main.L; X []int }\n",
+		"{byte:0} {LA:{N:0} X:[]}\nstruct { uint8 }\n{{0} []}\nstruct { main.L; X []int }\n",
 	);
 });
 

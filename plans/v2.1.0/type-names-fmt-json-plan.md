@@ -158,7 +158,7 @@ Root: `resolveJsonFields` (`src/typechecker/resolve.js:2240-2278`) handles an em
   - Files: `src/lower/fmt-formatters.js`
   - Test: `test/unit/wasm/fmt-any.test.js` — F112 (`main.GF[int]|main.F`), F27 (`main.Box[interface { M() int }]`), distinct struct field tags (`json:"uint8"` vs `json:"byte"`), `fmt.Printf("%T\n", struct{ byte }{})` (`struct { uint8 }`), `type LA = L; fmt.Println(any(struct{ LA; X []int }{}))` (`{{0} []}`) on all targets
   - Done when: no empty `%T` line and no generated-Go ICE
-- [ ] Task 2.3: `spellableStruct`/`spellableNamed` (fmt and JSON) accept stdlib structs with unexported stdlib field types, `$$` collision names and dot-import-shadowed names (F90 `bytes.Buffer`, S-c3, F89, F59, S-c4)
+- [x] Task 2.3: `spellableStruct`/`spellableNamed` (fmt and JSON) accept stdlib structs with unexported stdlib field types, `$$` collision names and dot-import-shadowed names (F90 `bytes.Buffer`, S-c3, F89, F59, S-c4)
   - Files: `src/lower/fmt-formatters.js`, `src/lower/json-codecs.js`
   - Test: `test/unit/builtins/json.test.js` — F89 (`{"V":4} <nil>`), F59 (`{"N":1}`); `test/unit/compiler/pkg-collisions.test.js` — F90 `bytes.Buffer` forms, S-c3, S-c4, controls on all targets
   - Done when: all match Go, no internal error

@@ -1224,3 +1224,142 @@ func Hi()      { fmt.Println("hi") }
 		},
 		"sub.Impl {3}",
 	));
+
+section("Package collisions — fmt of stdlib structs and shadowed names");
+
+test("%T of bytes.Buffer in every form (F90, S-c3)", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"bytes"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+)
+
+func mk() any { return bytes.Buffer{} }
+
+func main() {
+	fmt.Printf("%T\\n", bytes.Buffer{})
+	fmt.Printf("%T\\n", &bytes.Buffer{})
+	fmt.Printf("%T\\n", bytes.NewBufferString("x"))
+	fmt.Printf("%T\\n", mk())
+	fmt.Printf("%T %T %T %T\\n", strings.Builder{}, sync.Mutex{}, time.Second, &sync.Mutex{})
+}
+`,
+		},
+		"bytes.Buffer|*bytes.Buffer|*bytes.Buffer|bytes.Buffer|strings.Builder sync.Mutex time.Duration *sync.Mutex",
+	));
+
+test("%T of bytes.Buffer reached through another package's alias (F90)", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./mid"
+)
+
+func main() {
+	fmt.Printf("%T\\n", mid.Mk())
+	fmt.Printf("%T\\n", mid.H{}.B)
+}
+`,
+			"mid/mid.go": `package mid
+
+import b "bytes"
+
+type H struct{ B *b.Buffer }
+
+func Mk() b.Buffer { return b.Buffer{} }
+`,
+		},
+		"bytes.Buffer|*bytes.Buffer",
+	));
+
+const BOX_DEP = {
+	"util/util.go": `package util
+
+type box struct{ N int }
+
+func NewBox() box { return box{1} }
+`,
+};
+
+test("fmt prints a dependency's unexported type beside a dot import and a same-named local type (S-c4)", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"fmt"
+	. "./util"
+)
+
+type box struct{ M string }
+
+func main() {
+	fmt.Printf("%v\\n", NewBox())
+	var x any = NewBox()
+	fmt.Printf("%T %v\\n", x, x)
+	fmt.Printf("%T %v\\n", box{"m"}, box{"m"})
+}
+`,
+			...BOX_DEP,
+		},
+		"{1}|util.box {1}|main.box {m}",
+	));
+
+test("fmt of a dot-imported unexported type with no local clash stays as before (S-c4 control)", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"fmt"
+	. "./util"
+)
+
+func main() {
+	var x any = NewBox()
+	fmt.Printf("%T %v\\n", x, x)
+}
+`,
+			...BOX_DEP,
+		},
+		"util.box {1}",
+	));
+
+test("fmt and json of a bytes.Buffer held in an any print like Go (F90)", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+)
+
+type W struct {
+	B bytes.Buffer
+	N int
+}
+
+func main() {
+	var a any = bytes.Buffer{}
+	b := bytes.NewBufferString("hi")
+	var c any = b
+	fmt.Println(a, c, b)
+	fmt.Printf("%v %+v %T\\n", a, a, W{})
+	y, err := json.Marshal(W{N: 2})
+	fmt.Println(string(y), err)
+}
+`,
+		},
+		'{[] 0 0} hi hi|{[] 0 0} {buf:[] off:0 lastRead:0} main.W|{"B":{},"N":2} <nil>',
+	));

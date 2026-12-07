@@ -1169,7 +1169,7 @@ export class JsonCodecGen extends TypeSpeller {
 	spellableNamed(t, ok) {
 		if (isJsonValue(t)) return true;
 		return (
-			!t.name.includes("$$") &&
+			!this.unnameable(t) &&
 			!t.name.includes("[") &&
 			(t.typeArgs ?? []).every(ok) &&
 			!reachesInterop(t)

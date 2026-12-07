@@ -105,13 +105,6 @@ const UINT_KINDS = new Set([
 ]);
 const FORMAT_METHODS = { Err: "Error", Str: "String", GoStr: "GoString" };
 
-// A type of another package that has no exported name: the generated file
-// cannot spell it.
-function isUnexportedForeign(name) {
-	const at = name.indexOf("$$");
-	return at > 0 && !/^\p{Lu}/u.test(name);
-}
-
 // The types of package testing: the lookup of a package that logs through a
 // *testing.T never describes the test state itself.
 const HOST_TYPE = /^testing\.|\$\$testing$/;
@@ -332,7 +325,7 @@ class FmtGen extends TypeSpeller {
 			t.name.includes("[") ||
 			!(t.typeArgs ?? []).every(ok) ||
 			!this.isNamedInScope(t) ||
-			isUnexportedForeign(t.name) ||
+			this.unnameable(t) ||
 			HOST_TYPE.test(t.name)
 		)
 			return false;
@@ -392,11 +385,17 @@ class FmtGen extends TypeSpeller {
 			: "any";
 	}
 
-	// A field of an interface type is described by its value.
+	// A field of an interface type is described by its value. A field of a
+	// standard library type with no exported name (`bytes.Buffer`'s `readOp`)
+	// is described by its underlying type: the generated file cannot name it.
 	spellableStruct(t, ok) {
 		return (t._structFields ?? []).every(
-			(f) => isInterface(f.type) || ok(f.type),
+			(f) => isInterface(f.type) || ok(this.fieldType(f.type)),
 		);
+	}
+
+	fieldType(t) {
+		return t?.kind === "named" && this.unnameable(t) ? under(t) : t;
 	}
 
 	// ── Descriptions ────────────────────────────────────────────
@@ -541,7 +540,7 @@ class FmtGen extends TypeSpeller {
 		const m = this.methodFields(t, "x");
 		const u = under(t);
 		const body = {
-			struct: () => this.structArg(u, T, m),
+			struct: () => this.structArg(u, T, m, "x", t.kind === "named"),
 			array: () => this.elemsArg("KArray", u, T, m, `${u.size}`),
 			slice: () => this.elemsArg("KSlice", u, T, m, "len(x)"),
 			simd: () => this.simdArg(u, T, m),
@@ -562,14 +561,17 @@ class FmtGen extends TypeSpeller {
 		);
 	}
 
-	structArg(u, T, m, x = "x") {
+	// `named`: `x` has a declared struct type, whose fields keep the names the
+	// source gave them; an unnamed one is spelled, so its embedded fields take
+	// the names of their spelled types.
+	structArg(u, T, m, x = "x", named = false) {
 		const cases = [];
 		let n = 0;
 		for (const f of u._structFields ?? []) {
 			const names = f.embedded ? [embeddedFieldName(f)] : f.names;
 			for (const name of names) {
-				const sel = `${x}.${f.embedded ? this.embeddedSelector(f) : name}`;
-				const desc = this.describe(f.type, sel);
+				const sel = `${x}.${f.embedded && !named ? this.embeddedSelector(f) : name}`;
+				const desc = this.describe(this.fieldType(f.type), sel);
 				cases.push(`\t\tcase ${n}:\n\t\t\treturn ${q(name)}, ${desc}`);
 				n++;
 			}

@@ -124,6 +124,17 @@ function declaredNames(programs) {
 	return names;
 }
 
+// The package names of the local packages (relative import paths) the
+// programs import, however they alias them.
+function localImportNames(programs) {
+	const names = new Set();
+	for (const p of programs)
+		for (const imp of p.imports ?? [])
+			for (const spec of imp.imports)
+				if (spec.path.startsWith(".")) names.add(canonicalName(spec.path));
+	return names;
+}
+
 // Every name an import answers to (its alias, its package name) -> its path.
 function importPaths(programs) {
 	const paths = new Map();
@@ -214,6 +225,7 @@ export class TypeSpeller {
 		this.programs = programs;
 		this.importPaths = importPaths(programs);
 		this.declared = declaredNames(programs);
+		this.localImports = localImportNames(programs);
 		this.owners = new Map(); // type name -> `ownerOf` answer
 	}
 
@@ -261,10 +273,19 @@ export class TypeSpeller {
 		const at = name.indexOf("$$");
 		if (at >= 0) return this.renamedOwner(t, at);
 		const dot = name.indexOf(".");
-		if (dot > 0) {
-			const modPath = this.importPaths.get(name.slice(0, dot));
-			return modPath ? { modPath, pkgName: canonicalName(modPath) } : null;
-		}
+		if (dot > 0) return this.qualifiedOwner(t, dot);
+		return this.checker && t._pkgName
+			? { pkgName: t._pkgName, modPath: null }
+			: null;
+	}
+
+	// The owner of the type `t` named `pkg.Name`: the package the import
+	// `pkg` names, or, when no import answers to `pkg` (a dot import, whose
+	// names carry the package when this package declares the same name), the
+	// local package `t` belongs to.
+	qualifiedOwner(t, dot) {
+		const modPath = this.importPaths.get(t.name.slice(0, dot));
+		if (modPath) return { modPath, pkgName: canonicalName(modPath) };
 		return this.checker && t._pkgName
 			? { pkgName: t._pkgName, modPath: null }
 			: null;
@@ -290,7 +311,8 @@ export class TypeSpeller {
 		const through = `.${pkg}.${orig}`;
 		const viaAlias = (key) =>
 			t._pkgName === pkg && key.slice(key.lastIndexOf(".") + 1) === orig;
-		let indirect = false;
+		// A dot import of a local package leaves no qualified key at all.
+		let indirect = this.localImports.has(pkg);
 		for (const [key, v] of this.checker.types) {
 			if (v !== t && !(t._genericOf && v?._generic === t._genericOf)) continue;
 			const dot = key.indexOf(".");
@@ -354,7 +376,19 @@ export class TypeSpeller {
 				: name.slice(name.indexOf(".") + 1);
 			return `${this.qualifierFor(owner.modPath)}.${rest}`;
 		}
-		return `${this.localQualifier(owner.pkgName)}.${renamed ? renamedStandIn(name) : name}`;
+		const bare = name.includes(".") ? name.slice(name.indexOf(".") + 1) : name;
+		return `${this.localQualifier(owner.pkgName)}.${renamed ? renamedStandIn(name) : bare}`;
+	}
+
+	// A type of a standard library package that has no exported name: the
+	// generated file cannot spell it (a local package's unexported type is
+	// reached through its synthetic qualifier).
+	unnameable(t) {
+		return (
+			t.name.includes("$$") &&
+			!/^\p{Lu}/u.test(t.name) &&
+			Boolean(this.ownerOf(t)?.modPath)
+		);
 	}
 
 	spellNamed(t) {
