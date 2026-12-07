@@ -232,13 +232,29 @@ const JS_INTRINSICS = {
 		`const r = ${f}(${t}); return r && typeof r.then === "function" ? r : null;`,
 	fmt_ptr_id: ([v]) =>
 		`if (${v} === null || ${v} === undefined || (typeof ${v} !== "object" && typeof ${v} !== "function")) return 0n; const t = (globalThis.__fmtptr ??= { m: new WeakMap(), n: 1 }); let id = t.m.get(${v}); if (!id) { id = t.n++; t.m.set(${v}, id); } return BigInt(id);`,
-	fmt_deref: ([p]) => `return ${p}.value;`,
 	fmt_host_type: ([v]) =>
 		`if (${v} === null || ${v} === undefined || (typeof ${v} !== "object" && typeof ${v} !== "function")) return ""; const h = globalThis.__gfHostT?.get(${v}); if (h !== undefined) return h; try { const t = ${v}.__t; return typeof t === "string" && (t.charCodeAt(0) === 91 || t.startsWith("map[")) ? t : ""; } catch { return ""; }`,
-	// A Go struct (it has `__clone`) is none of these: its toString is its
-	// map key encoding, and it prints as nil like any undescribed value.
+	// "" when the value is no `.d.ts` object, slice or map; else "=" and the
+	// text it prints as (fmtrt.HostValue).
 	fmt_host_value: ([v, h]) =>
-		`if (typeof ${v} !== "object" || ${v} === null) return ""; const g = ${h} || globalThis.__gfHostT?.has(${v}); try { if (${v}.__nils) return "[]"; if (${v}.__nilm) return "map[]"; if (${v}.__nilp) return ""; const m = (x) => x.__map || x.__t?.startsWith("map["); const f = (x) => x == null || typeof x.__clone === "function" ? "<nil>" : typeof x !== "object" ? String(x) : Array.isArray(x) ? "[" + x.map(f).join(" ") + "]" : m(x) ? "map[" + Object.keys(x).sort().map((k) => k + ":" + f(x[k])).join(" ") + "]" : String(x); return g || Array.isArray(${v}) || m(${v}) ? f(${v}) : ""; } catch { if (!g) return ""; try { return String(${v}); } catch { return "[object]"; } }`,
+		`if (typeof ${v} !== "object" || ${v} === null) return ""; const g = ${h} || globalThis.__gfHostT?.has(${v}); ` +
+		// The type tag of a slice or map, which says what its elements are (a
+		// nested Go map has no tag of its own); "" when it cannot be read.
+		`const tag = (x) => { try { const t = globalThis.__gfHostT?.get(x); return t !== undefined ? t : typeof x.__t === "string" ? x.__t : ""; } catch { return ""; } }; ` +
+		`const end = (s, i) => { let d = 0; for (; i < s.length; i++) { if (s[i] === "[") d++; else if (s[i] === "]" && --d === 0) return i; } return -1; }; ` +
+		// fmt's order of the keys (JS property names) of a map keyed by the
+		// basic type `k`: numbers by value (NaN first), the rest as strings.
+		`const order = (k) => /^(u?int(8|16|32|64)?|uintptr|byte|rune)$/.test(k) ? (a, b) => { const x = BigInt(a), y = BigInt(b); return x < y ? -1 : x > y ? 1 : 0; } : /^float(32|64)$/.test(k) ? (a, b) => { const x = Number(a), y = Number(b); return x !== x ? (y !== y ? 0 : -1) : y !== y ? 1 : x - y; } : undefined; ` +
+		// A nil element prints by its type: a slice as [], a map as map[].
+		// An element no read may touch (a cross-origin object) prints as [object].
+		`const f = (x, t) => { try { if (x == null || x.__nils || x.__nilm || x.__nilp) { const u = t ?? (x ? tag(x) : ""); return x?.__nils || u.startsWith("[]") ? "[]" : x?.__nilm || u.startsWith("map[") ? "map[]" : "<nil>"; } if (typeof x.__clone === "function") return "<nil>"; if (typeof x !== "object") return String(x); const u = t ?? tag(x); ` +
+		`if (u.startsWith("map[") || x.__map) { const e = u.startsWith("map[") ? end(u, 3) : -1; const vt = e < 0 ? undefined : u.slice(e + 1); return "map[" + Object.keys(x).sort(order(e < 0 ? "" : u.slice(4, e))).map((k) => k + ":" + f(x[k], vt)).join(" ") + "]"; } ` +
+		`if (Array.isArray(x)) { const e = u[0] === "[" ? end(u, 0) : -1; const et = e < 0 ? undefined : u.slice(e + 1); return "[" + x.map((y) => f(y, et)).join(" ") + "]"; } ` +
+		`return String(x); } catch { return "[object]"; } }; ` +
+		// A Go struct (it has `__clone`) is none of these: its toString is its
+		// map key encoding, and it prints as nil like any undescribed value.
+		`let m = false; try { if (${v}.__nils) return "=[]"; if (${v}.__nilm) return "=map[]"; if (${v}.__nilp) return ""; m = !!(${v}.__map || ${v}.__t?.startsWith("map[")); } catch { return g ? "=[object]" : ""; } ` +
+		`return g || m || Array.isArray(${v}) ? "=" + f(${v}) : "";`,
 	math_float64bits: ([f]) =>
 		`const $b = new ArrayBuffer(8); new Float64Array($b)[0] = ${f}; return new BigUint64Array($b)[0];`,
 	math_float64frombits: ([u]) =>

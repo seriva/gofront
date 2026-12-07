@@ -90,6 +90,10 @@ const ENSURE = "{{ensure}}";
 // The key the lookup registers under: a hash of the generated source.
 const KEY = "{{key}}";
 
+// The stem of the names the generated file gives local `.d.ts` types (see
+// `spellNamespace`): its leading `_` keeps it unexported under Go's rule.
+const HOST_NAME = "_gf_dts_";
+
 const ALIAS = { byte: "uint8", rune: "int32" };
 const unalias = (n) => ALIAS[n] ?? n;
 const q = (s) => JSON.stringify(s);
@@ -126,47 +130,13 @@ function hasNamespace(t, pred, depth = 0) {
 	return (parts ?? []).some((x) => hasNamespace(x, pred, depth + 1));
 }
 
-// A type of a local declaration file, which the generated file cannot import.
-const isLocalNamespace = (t) => !t._pkg;
-
-// Whether the generated file spells `t` differently from the Go type it is: a
-// type built from a local declaration file's types (`[]Plain`, `func(Plain)`)
-// is spelled with `any` for them. A bare one is not: it is only ever passed on
-// as a value.
-function spellsApart(t) {
-	return t?.kind !== "namespace" && mentionsLocalNamespace(t, 0);
-}
-
-function mentionsLocalNamespace(t, depth) {
-	if (!t || depth > 8) return false;
-	const sub = (x) => mentionsLocalNamespace(x, depth + 1);
-	switch (t.kind) {
-		case "namespace":
-			return isLocalNamespace(t);
-		case "pointer":
-			return sub(t.base);
-		case "slice":
-		case "array":
-			return sub(t.elem);
-		case "map":
-			return sub(t.key) || sub(t.value);
-		case "func":
-			return t.params.some(sub) || results(t).some(sub);
-		case "struct":
-			return (t._structFields ?? []).some((f) => sub(f.type));
-		default:
-			return false;
-	}
-}
-
 // Whether a type built from `.d.ts` types can be a case of the lookup: a
 // slice or map of them is told apart by the tag it gets on entering an
 // interface, so only one that does is a case. A host object itself carries no
-// tag (a case for it would match any value), and a local declaration file's
-// type is spelled `any`.
+// tag (a case for it would match any value).
 function isLookupCase(t, boxed) {
 	if (!hasNamespace(t, () => true)) return true;
-	return boxed && !isHostLeaf(t) && !hasNamespace(t, isLocalNamespace);
+	return boxed && !isHostLeaf(t);
 }
 
 // A `.d.ts` type: a host object no run-time tag tells from another, so a type
@@ -235,9 +205,9 @@ class FmtGen extends TypeSpeller {
 		// A package with a format call: %d and %+v call no methods, so an
 		// error or Stringer in an interface is described by its type too.
 		this.formatted = formatted;
-		// Whether the builder being generated reads its members as their real
-		// Go types (see `genBuilder`).
-		this.realTyped = false;
+		// The names the generated file gives the types of local declaration
+		// files (see `spellNamespace`).
+		this.hostNames = new Map(); // type -> name
 		this.prefix = `gff_${String(pkgName).replace(/[^A-Za-z0-9_]/g, "_")}_`;
 		this.builders = new Map(); // key -> function name
 		this.wrappers = new Map(); // signature -> function name
@@ -387,12 +357,28 @@ class FmtGen extends TypeSpeller {
 	}
 
 	// A type of a declaration package (`gofront/dom`) is imported by the
-	// generated file; one a local declaration file declares has no Go name, so
-	// its values are carried as `any`.
+	// generated file. One a local declaration file declares is bound in the
+	// generated file under a name of its own (`checkGeneratedGo`): the name the
+	// file gives it may be another file's type or need its namespace (`N.Item`).
+	// Go source can spell any identifier, so the name is one nothing of the
+	// package binds (`bindsName`): no declaration, import or dot import can
+	// stand for it, and it is never exported (`getExportedTypes`).
 	spellNamespace(t) {
-		return t._pkg
-			? `${this.qualifierFor(`gofront/${t._pkg}`)}.${t.name}`
-			: "any";
+		if (t._pkg) return `${this.qualifierFor(`gofront/${t._pkg}`)}.${t.name}`;
+		let name = this.hostNames.get(t);
+		if (!name) {
+			const free = (n) => !this.isTaken(n) && !this.checker?.bindsName(n);
+			let i = 0;
+			while (!free(`${HOST_NAME}${i}`)) i++;
+			name = `${HOST_NAME}${i}`;
+			this.hostNames.set(t, name);
+		}
+		return name;
+	}
+
+	// A qualifier never takes a name a local `.d.ts` type was given.
+	isTaken(n) {
+		return super.isTaken(n) || [...this.hostNames.values()].includes(n);
 	}
 
 	// A field of an interface type is described by its value. A field of a
@@ -484,7 +470,6 @@ class FmtGen extends TypeSpeller {
 		// A host object tells nothing of its own type: the description names it.
 		if (t?.kind === "namespace")
 			return `fmtrt.Arg{K: fmtrt.KInterface, T: ${T}, V: ${x}}`;
-		if (this.realTyped && spellsApart(t)) return this.describeApart(t, T, x);
 		if (isInterface(t) || t?.kind === "typeParam") {
 			if (this.formatted || !isMethodOnly(t)) this.needsLookup = true;
 			return `fmtrt.Arg{K: fmtrt.KInterface, V: ${x}}`;
@@ -493,24 +478,6 @@ class FmtGen extends TypeSpeller {
 		const u = under(t);
 		if (u?.kind === "basic") return this.describeBasic(u.name, T, x, m);
 		return `${this.builder(t)}(${x})`;
-	}
-
-	// A member of a named type that is built from a local declaration file's
-	// types (`[]Plain`): `x` has its real Go type, which the builders, taking
-	// the type spelled with `any`, would not take. A slice, array or map
-	// converted to `any` here gets the tag of its real type, which fmt prints
-	// it by.
-	describeApart(t, T, x) {
-		switch (t.kind) {
-			case "struct":
-				return this.structArg(t, T, this.methodFields(t, x), x);
-			case "pointer":
-				return `fmtrt.Arg{K: fmtrt.KPtr, T: ${T}, Nil: ${x} == nil, Ptr: ${x}, Boxed: true}`;
-			case "func":
-				return `fmtrt.Arg{K: fmtrt.KFunc, T: ${T}, Nil: ${x} == nil, Ptr: ${x}}`;
-			default:
-				return `fmtrt.Arg{K: fmtrt.KInterface, T: ${T}, V: ${x}}`;
-		}
 	}
 
 	describeBasic(name, T, x, m) {
@@ -559,13 +526,7 @@ class FmtGen extends TypeSpeller {
 			func: () =>
 				`fmtrt.Arg{K: fmtrt.KFunc, T: ${T}, Nil: x == nil, Ptr: x${m}}`,
 		}[u.kind];
-		// A builder of a type spelled with `any` for a local declaration file's
-		// types reads its members as spelled; any other reads them as the real
-		// Go types (see `describeApart`).
-		const prev = this.realTyped;
-		this.realTyped = !spellsApart(t);
 		const expr = body ? body() : `fmtrt.Arg{K: fmtrt.KInterface, V: x}`;
-		this.realTyped = prev;
 		this.out.push(
 			`func ${name}(x ${this.spell(t)}) fmtrt.Arg {\n\treturn ${expr}\n}`,
 		);
@@ -607,22 +568,14 @@ class FmtGen extends TypeSpeller {
 				? ", IsBytes: true, Bytes: []byte(x)"
 				: ", IsBytes: true, Bytes: x[:]"
 			: "";
-		const nil = kind === "KSlice" ? `, Nil: x == nil${this.ptrField()}` : "";
+		const nil = kind === "KSlice" ? ", Nil: x == nil, Ptr: x" : "";
 		return `fmtrt.Arg{K: fmtrt.${kind}, T: ${T}, N: ${len}${nil}${bytes}, Elem: func(i int) fmtrt.Arg {\n\t\treturn ${this.describe(u.elem, "x[i]")}\n\t}${m}}`;
-	}
-
-	// The Ptr field of the description of the slice or map `x`. A builder that
-	// spells a local `.d.ts` element `any` would tag the slice `[]interface {}`
-	// over the tag of its real type by converting it to `any`: it reads it
-	// through a pointer instead, which is what gets the tag.
-	ptrField() {
-		return this.realTyped ? ", Ptr: x" : ", Ptr: fmtrt.Deref(&x)";
 	}
 
 	mapArg(u, T, m) {
 		const key = this.describe(u.key, "k");
 		const val = this.describe(u.value, "v");
-		return `fmtrt.Arg{K: fmtrt.KMap, T: ${T}, Nil: x == nil${this.ptrField()}, N: len(x), Entries: func() []fmtrt.Entry {\n\t\tif x == nil {\n\t\t\treturn nil\n\t\t}\n\t\tes := make([]fmtrt.Entry, 0, len(x))\n\t\tfor k, v := range x {\n\t\t\tes = append(es, fmtrt.Entry{Key: ${key}, Val: ${val}})\n\t\t}\n\t\treturn es\n\t}${m}}`;
+		return `fmtrt.Arg{K: fmtrt.KMap, T: ${T}, Nil: x == nil, Ptr: x, N: len(x), Entries: func() []fmtrt.Entry {\n\t\tif x == nil {\n\t\t\treturn nil\n\t\t}\n\t\tes := make([]fmtrt.Entry, 0, len(x))\n\t\tfor k, v := range x {\n\t\t\tes = append(es, fmtrt.Entry{Key: ${key}, Val: ${val}})\n\t\t}\n\t\treturn es\n\t}${m}}`;
 	}
 
 	pointerArg(u, T, m, t) {
@@ -1149,5 +1102,7 @@ export function generateFmtFormatters(
 		imports.add(FMT_PATH);
 	if (body.includes("fmtrt.")) imports.add(RT_PATH);
 	for (const p of importsFor(qualifiers)) imports.add(p);
-	return { body, imports: [...imports], diagnostics };
+	// The names the generated file gives the local declaration files' types.
+	const types = new Map([...gen.hostNames].map(([t, name]) => [name, t]));
+	return { body, imports: [...imports], diagnostics, types };
 }

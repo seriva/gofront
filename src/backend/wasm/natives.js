@@ -192,8 +192,6 @@ const WASM_INTRINSICS = {
 			e.pushInstruction("i64.extend_i32_u");
 		},
 	},
-	// fmt: local `.d.ts` types exist only on js, so nothing calls it here.
-	fmt_deref: { emit: (e) => e.pushInstruction({ op: "local.get", index: 0 }) },
 	// fmt: `.d.ts` host objects exist only on js; an empty string through the
 	// existing string table adds no host import.
 	...Object.fromEntries(

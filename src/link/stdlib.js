@@ -743,6 +743,9 @@ export function checkGeneratedGo(
 	for (const { alias, pkgName } of locals)
 		checker.bindGeneratedPackage(filename, alias, pkgName);
 	bindGeneratedDeclarationImports(imports, checker, filename);
+	for (const { types } of parts)
+		for (const [name, type] of types ?? [])
+			checker.bindGeneratedType(filename, name, type);
 	const before = checker.errors.length;
 	checker.checkAll([ast]);
 	if (checker.errors.length > before) {
