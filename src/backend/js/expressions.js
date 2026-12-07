@@ -2645,7 +2645,12 @@ export const expressionGenMethods = {
 		const arg = this.genExpr(srcExpr);
 		const anonConv = this._genAnonStructConversion(targetType, arg);
 		if (anonConv) return anonConv;
-		const viaParam = this._genTypeParamConversion(targetType?.name, arg);
+		const viaParam = this._genTypeParamConversion(
+			targetType?.name,
+			arg,
+			targetType,
+			srcExpr,
+		);
 		if (targetType?.kind === "typeParam" && viaParam) return viaParam;
 		const structConv = this._genStructClassConversion(
 			targetType?.kind === "named" ? targetType.name : undefined,
@@ -4472,12 +4477,45 @@ export const expressionGenMethods = {
 		return expr.op;
 	},
 
-	// `T(x)` with T a type parameter: converts by the instantiated type.
-	_genTypeParamConversion(name, inner) {
+	// `T(x)` with T a type parameter: converts by the instantiated type. A
+	// slice `x` converted to a T whose type set holds arrays or array
+	// pointers copies or shares its elements by the type argument's length.
+	_genTypeParamConversion(name, inner, target, srcExpr) {
 		const factory = name ? this._typeParamZeroFactory(name) : null;
 		if (!factory) return null;
+		const viaArray = this._genTypeParamSliceToArray(
+			factory,
+			inner,
+			target,
+			srcExpr,
+		);
+		if (viaArray) return viaArray;
 		this.useHelper("generics");
 		return `__tconv(${factory}, ${inner})`;
+	},
+
+	// `__ts2a(f, s, clone, sourceFactory)` for `P(s)` with a slice `s` and a
+	// P whose type set holds an array or a pointer to one; null otherwise.
+	_genTypeParamSliceToArray(factory, inner, target, srcExpr) {
+		if (target?.kind !== "typeParam" || !this._isSliceSource(srcExpr))
+			return null;
+		const arrays = (this.checker?._constraintTerms(target, new Set()) ?? [])
+			.map((u) => {
+				const t = this._underlyingOf(u);
+				return t?.kind === "pointer" ? this._underlyingOf(t.base) : t;
+			})
+			.filter((t) => t?.kind === "array");
+		if (!arrays.length) return null;
+		this.useHelper("ts2a");
+		const clone = this._cloneJs(arrays[0].elem, "__e");
+		const src = srcExpr._type;
+		const srcFactory =
+			src?.kind === "typeParam" ? this._typeParamZeroFactory(src.name) : null;
+		const args = [factory, inner];
+		if (clone !== "__e" || srcFactory)
+			args.push(clone === "__e" ? "null" : `(__e) => ${clone}`);
+		if (srcFactory) args.push(srcFactory);
+		return `__ts2a(${args.join(", ")})`;
 	},
 
 	_genTaggedFuncConv(t, arg) {
@@ -4500,7 +4538,12 @@ export const expressionGenMethods = {
 	_genTypeConversion(expr, preInner = null) {
 		const inner = preInner ?? this.genExpr(expr.expr);
 		const t = expr.targetType;
-		const viaParam = this._genTypeParamConversion(t?.name, inner);
+		const viaParam = this._genTypeParamConversion(
+			t?.name,
+			inner,
+			expr._type,
+			expr.expr,
+		);
 		if (viaParam) return viaParam;
 		if (t?.name === "complex128" || t?.name === "complex64") {
 			return isComplex(expr.expr._type) ? inner : `{ re: ${inner}, im: 0 }`;

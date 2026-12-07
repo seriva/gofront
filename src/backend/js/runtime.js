@@ -892,6 +892,17 @@ var __s2ap = __s2ap || function(s, n) {
   return p;
 };`;
 
+// `P(s)` with `s` a slice and P a type parameter: an array type argument
+// copies the first `f.al` elements (each through `c` when given), a pointer
+// to an array shares them (`__s2ap`). Any other type argument, or a source
+// type argument `sf` that is a pointer, converts through `__tconv`.
+export const HELPER_TS2A = `var __ts2a = __ts2a || function(f, v, c, sf) {
+  if (f?.al == null || sf?.k === "ptr") return __tconv(f, v);
+  if (f.k === "ptr") return __s2ap(v, f.al);
+  const a = __s2a(v, f.al);
+  return c ? a.map(c) : a;
+};`;
+
 // Checked string slice of a `both` package (`s[lo:hi]`, `hi` undefined for
 // `s[lo:]`): Go's bounds text instead of JavaScript's silent clamping.
 export const HELPER_SSLICE = `var __sslice = __sslice || function(s, lo, hi = s.length) {

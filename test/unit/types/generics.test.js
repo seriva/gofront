@@ -6524,6 +6524,82 @@ func main() {
 	test(`${name} works`, () => assertAllTargetsOutput(src, out));
 }
 
+// Instantiated generic aliases in expression position.
+for (const [name, src, out] of [
+	[
+		"an instantiated alias converts a value",
+		`package main
+import "fmt"
+type B[T any] struct{ V T }
+type Alias[T any] = B[T]
+func main() {
+	b := B[int]{5}
+	fmt.Println(Alias[int](b))
+}
+`,
+		"{5}\n",
+	],
+	[
+		"an instantiated alias is a method-expression base",
+		`package main
+import "fmt"
+type B[T any] struct{ V T }
+func (b B[T]) Get() T { return b.V }
+type Alias[T any] = B[T]
+func main() {
+	fmt.Println(Alias[int].Get(B[int]{6}))
+}
+`,
+		"6\n",
+	],
+	[
+		"a generic alias of a generic type is a method-expression base",
+		`package main
+import "fmt"
+type Box[T any] struct{ V T }
+func (b Box[T]) Get() T { return b.V }
+type A[T any] = Box[T]
+func main() {
+	f := A[int].Get
+	_ = A[int].Get(Box[int]{1})
+	fmt.Println(f(Box[int]{1}))
+}
+`,
+		"1\n",
+	],
+	[
+		"a pointer to an instantiated alias is a method-expression base",
+		`package main
+import "fmt"
+type B[T any] struct{ V T }
+func (b *B[T]) Set(v T) { b.V = v }
+type Alias[T any] = B[T]
+func main() {
+	b := &B[int]{}
+	(*Alias[int]).Set(b, 4)
+	fmt.Println(b.V)
+}
+`,
+		"4\n",
+	],
+	[
+		"an instantiated alias stays usable in assertions and literals",
+		`package main
+import "fmt"
+type B[T any] struct{ V T }
+type Alias[T any] = B[T]
+func main() {
+	var x any = Alias[int]{5}
+	_, ok := x.(Alias[int])
+	fmt.Println(ok, Alias[int]{5})
+}
+`,
+		"true {5}\n",
+	],
+]) {
+	test(`${name}`, () => assertAllTargetsOutput(src, out));
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

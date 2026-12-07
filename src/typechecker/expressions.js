@@ -1371,12 +1371,11 @@ export const expressionCheckMethods = {
 			// `iter.Seq[int]`: a generic type behind a package qualifier.
 			if (scope.lookup(base.expr.name)?.kind !== "namespace") return null;
 			t = this._typeNamed(`${base.expr.name}.${base.field}`);
-			if (!t?._generic || t._generic.isAlias) return null;
+			if (!t?._generic) return null;
 		} else {
 			if (base?.kind !== "Ident") return null;
 			t = this.types.get(base.name);
-			if (!t?._generic || t._generic.isAlias || scope.lookup(base.name) !== t)
-				return null;
+			if (!t?._generic || scope.lookup(base.name) !== t) return null;
 		}
 		if (expr.kind === "IndexExpr") {
 			// `Box[*int]`, `Box[Box[int]]`, `Box[strings.Builder]`: one type
@@ -2073,6 +2072,7 @@ export const expressionCheckMethods = {
 	// WasmGC has no array of its own behind a slice with an offset or spare
 	// capacity, so a pointer to its elements cannot alias the slice.
 	_errSliceArrayPointer(node) {
+		this._sliceArrayPointerHit = true;
 		return this.err(
 			"cannot convert a slice to an array pointer in a wasm package; convert to an array ([N]T(s)) instead",
 			this._positioned(node),
@@ -2700,6 +2700,7 @@ export const expressionCheckMethods = {
 			);
 		}
 		this._retypeUntypedShift(tp, argTypes[0], expr.args[0]);
+		this._markTypeParamConvSource(argTypes[0], expr.args[0], scope);
 		this._checkTypeParamConv(argTypes[0], tp, expr, expr.args[0], scope);
 		return tp;
 	},
@@ -2758,11 +2759,20 @@ export const expressionCheckMethods = {
 	},
 
 	// The first (source type, target type) pair of two type sets that does not
-	// convert, or null.
+	// convert, or null. The wasm slice-to-array-pointer restriction is a
+	// diagnostic on an otherwise valid conversion: it is reported, once per
+	// conversion, only when every pair converts.
 	_firstUnconvertible(sTerms, tTerms, expr, operand) {
+		const restricted = [];
 		for (const s of sTerms)
 			for (const t of tTerms)
-				if (!this._termConvertible(s, t, expr, operand)) return [s, t];
+				if (!this._termConvertible(s, t, expr, operand, restricted))
+					return [s, t];
+		for (const e of restricted)
+			if (
+				!this.errors.some((x) => x.message === e.message && x.line === e.line)
+			)
+				this.errors.push(e);
 		return null;
 	},
 
@@ -2783,8 +2793,9 @@ export const expressionCheckMethods = {
 	},
 
 	// Whether a value of type `s` (or the untyped constant `operand`) converts
-	// to `t`, judged without reporting.
-	_termConvertible(s, t, expr, operand) {
+	// to `t`, judged without reporting; the wasm slice-to-array-pointer
+	// restriction it hits goes on `restricted`.
+	_termConvertible(s, t, expr, operand, restricted) {
 		if (s.kind === "untyped") {
 			const u = this._deepUnderlying(t) ?? t;
 			if (
@@ -2798,8 +2809,11 @@ export const expressionCheckMethods = {
 		}
 		const saved = this.errors;
 		this.errors = [];
+		this._sliceArrayPointerHit = false;
 		this._checkConversionValidity(s, t, expr);
-		const ok = this.errors.length === 0;
+		const hit = this._sliceArrayPointerHit;
+		const ok = this.errors.length === 0 || hit;
+		if (hit) restricted.push(...this.errors);
 		this.errors = saved;
 		return ok;
 	},

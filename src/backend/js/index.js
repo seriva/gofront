@@ -100,6 +100,7 @@ import {
 	HELPER_STRUCT_KEY,
 	HELPER_SV,
 	HELPER_TO64,
+	HELPER_TS2A,
 	HELPER_U8DEC,
 	HELPER_U8ENC,
 	HELPER_UHN,
@@ -138,6 +139,7 @@ const HELPER_MAP = [
 	["sslice", HELPER_SSLICE],
 	["s2a", HELPER_S2A],
 	["s2ap", HELPER_S2AP],
+	["ts2a", HELPER_TS2A],
 	["mklen", HELPER_MKLEN],
 	["runestr", HELPER_RUNESTR],
 	["append", HELPER_APPEND],
@@ -781,6 +783,11 @@ export class CodeGen {
 		}
 		if (name === "sslice") this._helpers.add("slicefail");
 		if (name === "s2ap") this.useHelper("slice");
+		if (name === "ts2a") {
+			this.useHelper("generics");
+			this.useHelper("s2a");
+			this.useHelper("s2ap");
+		}
 		if (name === "generics") {
 			this._helpers.add("u8enc");
 			this._helpers.add("u8dec");
