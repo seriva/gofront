@@ -35,6 +35,7 @@ import {
 	_someNode,
 	_usesAnyEq,
 	containsInterfaceType,
+	registerAnonEmbedders,
 } from "./prescan.js";
 import { pruneUnusedFuncs } from "./prune-funcs.js";
 import {
@@ -1081,6 +1082,10 @@ export function compileWasmModule(
 			});
 		}
 	}
+
+	// Anonymous structs with promoted methods are known before any body
+	// tests an interface against them.
+	for (const fn of funcDecls) registerAnonEmbedders(fn.body, mod);
 
 	// 4. Emit function bodies
 	for (const fn of funcDecls) {

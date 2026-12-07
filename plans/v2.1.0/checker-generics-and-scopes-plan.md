@@ -193,15 +193,15 @@ Re-probed on `main` `5dd68224` (no `src/` change since `51365840`) via `.probes/
   - Done when: both match Go on all targets
 
 ### Phase 3: Promoted methods for every struct type (root `method-sets-identity`)
-- [ ] Task 3.1: Checker promotes methods for every struct type (local named, anonymous, nested local, including embedded interfaces on anonymous structs), shared by selectors and `implements` (F13, R-ms3; checker half of F119, R-ms1, R-ms2, R-ms4; plus folded 2026-12-02 `struct{ I; X int }{L{N: 2}, 1}.M()`)
+- [x] Task 3.1: Checker promotes methods for every struct type (local named, anonymous, nested local, including embedded interfaces on anonymous structs), shared by selectors and `implements` (F13, R-ms3; checker half of F119, R-ms1, R-ms2, R-ms4; plus folded 2026-12-02 `struct{ I; X int }{L{N: 2}, 1}.M()`)
   - Files: `src/typechecker/index.js` (`_promoteEmbeddedMethods` / `_promoteEmbeddedInto`), `src/typechecker/resolve.js` (struct resolution)
   - Test: `test/unit/types/embedding.test.js`: F13 (`12`), R-ms3 (`9`), and `struct{ I; X int }{L{N: 2}, 1}.M()` (`2`) on all targets; ambiguous same-depth promotion on a local struct still rejected
   - Done when: F13/R-ms3 run on js/both/wasm; anonymous-struct programs pass the checker (their backend tests land in 3.2/3.3)
-- [ ] Task 3.2: JS: promoted methods of anonymous structs: selector and method value through the embed path, and interface boxing with the promoted methods (F119, R-ms1, R-ms2, R-ms4)
+- [x] Task 3.2: JS: promoted methods of anonymous structs: selector and method value through the embed path, and interface boxing with the promoted methods (F119, R-ms1, R-ms2, R-ms4)
   - Files: `src/backend/js/expressions.js` (`_promotedPath`/`_embedPath`), `src/lower/embedding.js` (`computeEmbeddedStubs` by struct type), `src/backend/js/index.js`
   - Test: same file: F119 (`1`), R-ms1 (`7`), R-ms2 (`4`), R-ms4 (`5`) on `js`/`both`; `%T` of the anonymous struct unchanged
   - Done when: all print Go's output on js/both
-- [ ] Task 3.3: `wasm`: the same anonymous-struct promotion (F119, R-ms1, R-ms2, R-ms4)
+- [x] Task 3.3: `wasm`: the same anonymous-struct promotion (F119, R-ms1, R-ms2, R-ms4)
   - Files: `src/backend/wasm/emit-exprs.js`, `src/lower/index.js` (stubs)
   - Test: same file: the Task 3.2 programs on `wasm`
   - Done when: valid module and Go's output on wasm (no `Unknown field` ICE)

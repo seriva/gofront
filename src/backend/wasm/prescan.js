@@ -250,6 +250,35 @@ export function _scanImportsInBody(node, mod) {
 	}
 }
 
+// An anonymous struct type that promotes methods (`struct{ Num }`), or a
+// pointer to one: it can implement an interface.
+function anonEmbedderType(t) {
+	const st = t?.kind === "pointer" ? t.base : t;
+	if (st?.kind !== "struct" || st.name || !st._embeds?.length) return null;
+	if (!st.methods?.size) return null;
+	const fields = st._structFields ?? [];
+	return fields.some((f) => f.type?.kind === "typeParam") ? null : st;
+}
+
+// Registers every anonymous struct type with promoted methods that a body
+// uses, before any body is emitted: type assertions and switches test a
+// list of implementing struct types, which must not depend on whether the
+// function creating such a value is emitted first.
+export function registerAnonEmbedders(node, mod) {
+	if (!node || typeof node !== "object") return;
+	if (Array.isArray(node)) {
+		for (const item of node) registerAnonEmbedders(item, mod);
+		return;
+	}
+	const st = anonEmbedderType(node._type);
+	if (st) mod.getAnonStructType(structFieldList(st, mod.checker), st);
+	for (const key of Object.keys(node)) {
+		if (key.startsWith("_")) continue;
+		const child = node[key];
+		if (child && typeof child === "object") registerAnonEmbedders(child, mod);
+	}
+}
+
 export function _scanInterfaceCallNodes(node, interfaceCalls, checker) {
 	if (!node || typeof node !== "object") return;
 	if (Array.isArray(node)) {

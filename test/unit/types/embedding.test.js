@@ -859,3 +859,466 @@ func main() {
 		"field field field field field\n",
 	);
 });
+
+section("Promoted methods for local named and anonymous structs");
+
+test("local struct embedding a package struct promotes its methods (F13)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Base struct{ N int }
+
+func (b Base) Get() int { return b.N }
+
+func main() {
+	type Sub struct{ Base }
+	s := Sub{Base{12}}
+	fmt.Println(s.Get())
+}
+`,
+		"12\n",
+	);
+});
+
+test("two local struct levels promote methods through both (R-ms3)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Base struct{ N int }
+
+func (b Base) Get() int { return b.N }
+
+func main() {
+	type Mid struct{ Base }
+	type Top struct{ Mid }
+	t := Top{Mid{Base{9}}}
+	fmt.Println(t.Get())
+}
+`,
+		"9\n",
+	);
+});
+
+test("anonymous struct embedding an interface passes the checker", () => {
+	const { errors } = compile(
+		`package main
+
+import "fmt"
+
+type I interface{ M() int }
+type L struct{ N int }
+
+func (l L) M() int { return l.N }
+
+func main() {
+	fmt.Println(struct {
+		I
+		X int
+	}{L{N: 2}, 1}.M())
+}
+`,
+	);
+	assertEqual(errors.length, 0, errors.join("\n"));
+});
+
+test("ambiguous same-depth promotion on a local struct is rejected", () => {
+	const { errors } = compile(`package main
+
+type A struct{}
+
+func (A) M() {}
+
+type B struct{}
+
+func (B) M() {}
+
+func main() {
+	type C struct {
+		A
+		B
+	}
+	var c C
+	c.M()
+}
+`);
+	assertErrorContains(errors, "ambiguous selector");
+});
+
+test("anonymous structs with promoted methods pass the checker", () => {
+	const { errors } = compile(`package main
+
+type Num struct{ N int }
+
+func (n *Num) Inc() { n.N++ }
+func (n Num) Get() int { return n.N }
+
+type G interface{ Get() int }
+
+func main() {
+	var s struct{ Num }
+	s.Inc()
+	var p struct{ *Num }
+	_ = p.Get
+	var g G = struct{ Num }{Num{4}}
+	_ = g
+}
+`);
+	assertEqual(errors.length, 0, errors.join("\n"));
+});
+
+section("Promoted methods of anonymous structs at run time");
+
+const ANON_PROMOTION = {
+	"a value-embedded method call (F119)": [
+		`package main
+
+import "fmt"
+
+type Num struct{ N int }
+
+func (n *Num) Inc() { n.N++ }
+
+func main() {
+	var s struct{ Num }
+	s.Inc()
+	fmt.Println(s.N)
+}
+`,
+		"1\n",
+	],
+	"an embedded pointer (R-ms1)": [
+		`package main
+
+import "fmt"
+
+type Base struct{ N int }
+
+func (b *Base) Get() int { return b.N }
+
+func main() {
+	s := struct{ *Base }{&Base{7}}
+	fmt.Println(s.Get())
+}
+`,
+		"7\n",
+	],
+	"interface boxing (R-ms2)": [
+		`package main
+
+import "fmt"
+
+type Base struct{ N int }
+
+func (b Base) Get() int { return b.N }
+
+type G interface{ Get() int }
+
+func main() {
+	var g G = struct{ Base }{Base{4}}
+	fmt.Println(g.Get())
+}
+`,
+		"4\n",
+	],
+	"a method value (R-ms4)": [
+		`package main
+
+import "fmt"
+
+type Num struct{ N int }
+
+func (n Num) Get() int { return n.N }
+
+func main() {
+	s := struct{ Num }{Num{5}}
+	f := s.Get
+	fmt.Println(f())
+}
+`,
+		"5\n",
+	],
+	"an embedded interface": [
+		`package main
+
+import "fmt"
+
+type I interface{ M() int }
+type L struct{ N int }
+
+func (l L) M() int { return l.N }
+
+func main() {
+	fmt.Println(struct {
+		I
+		X int
+	}{L{N: 2}, 1}.M())
+}
+`,
+		"2\n",
+	],
+	"a pointer boxed in an interface and asserted back": [
+		`package main
+
+import "fmt"
+
+type Num struct{ N int }
+
+func (n *Num) Inc() { n.N++ }
+func (n Num) Get() int { return n.N }
+
+type G interface{ Get() int }
+type I interface{ Inc() }
+
+func main() {
+	s := struct{ Num }{Num{1}}
+	var a any = &s
+	a.(I).Inc()
+	_, isG := a.(G)
+	var v any = s
+	_, valI := v.(I)
+	fmt.Println(s.Get(), isG, valI)
+	switch a.(type) {
+	case I:
+		fmt.Println("I")
+	}
+}
+`,
+		"2 true false\nI\n",
+	],
+	"%T of the anonymous struct": [
+		`package main
+
+import "fmt"
+
+type Num struct{ N int }
+
+func (n Num) Get() int { return n.N }
+
+func main() {
+	s := struct{ Num }{Num{5}}
+	fmt.Printf("%T %v\\n", s, s.Get())
+}
+`,
+		"struct { main.Num } 5\n",
+	],
+};
+
+for (const [name, [src, want]] of Object.entries(ANON_PROMOTION)) {
+	test(`anonymous struct promotes ${name}`, async () => {
+		await assertAllTargetsOutput(src, want);
+	});
+}
+
+const ANON_PROMOTION_EDGES = {
+	"a pointer asserted to an interface before the function creating it": [
+		`package main
+
+import "fmt"
+
+type Num struct{ N int }
+
+func (n *Num) Inc() { n.N++ }
+
+type I interface{ Inc() }
+
+func check(a any) bool {
+	_, ok := a.(I)
+	return ok
+}
+
+func makePtr() any {
+	s := struct{ Num }{Num{1}}
+	return &s
+}
+
+func main() { fmt.Println(check(makePtr())) }
+`,
+		"true\n",
+	],
+	"a value switched on before the function creating it": [
+		`package main
+
+import "fmt"
+
+type Num struct{ N int }
+
+func (n Num) Get() int { return n.N }
+
+type G interface{ Get() int }
+
+func check(a any) int {
+	if g, ok := a.(G); ok {
+		return g.Get()
+	}
+	return -1
+}
+
+func sw(a any) int {
+	switch v := a.(type) {
+	case G:
+		return v.Get()
+	}
+	return -1
+}
+
+func makeVal() any { return struct{ Num }{Num{9}} }
+
+func main() { fmt.Println(check(makeVal()), sw(makeVal())) }
+`,
+		"9 9\n",
+	],
+	"an embedded interface asserted before the function creating it": [
+		`package main
+
+import "fmt"
+
+type I interface{ M() int }
+type L struct{ N int }
+
+func (l L) M() int { return l.N }
+
+func check(a any) int {
+	if g, ok := a.(I); ok {
+		return g.M()
+	}
+	return -1
+}
+
+func makeVal() any { return struct{ I }{L{N: 7}} }
+
+func main() { fmt.Println(check(makeVal())) }
+`,
+		"7\n",
+	],
+	"a typed nil pointer in an interface panics on a promoted call": [
+		`package main
+
+import "fmt"
+
+type Num struct{ N int }
+
+func (n *Num) Who() string { return "num" }
+func (n Num) Get() int     { return n.N }
+
+type W interface{ Who() string }
+type G interface{ Get() int }
+
+func try(name string, f func()) {
+	defer func() { fmt.Println(name, "recovered:", recover() != nil) }()
+	f()
+}
+
+func main() {
+	var p *struct{ Num }
+	var a any = p
+	_, ok := a.(W)
+	fmt.Println(ok)
+	try("ptr", func() { var w W = p; fmt.Println(w.Who()) })
+	try("val", func() { var g G = p; fmt.Println(g.Get()) })
+	var pp *struct{ *Num }
+	try("embedded pointer", func() { var w W = pp; fmt.Println(w.Who()) })
+}
+`,
+		"true\nptr recovered: true\nval recovered: true\nembedded pointer recovered: true\n",
+	],
+	"method expressions": [
+		`package main
+
+import "fmt"
+
+type Num struct{ N int }
+
+func (n *Num) Inc()    { n.N++ }
+func (n Num) Get() int { return n.N }
+func (n Num) Set()     { n.N = 50 }
+
+func main() {
+	s := struct{ Num }{Num{3}}
+	fmt.Println((struct{ Num }).Get(s))
+	(struct{ Num }).Set(s)
+	(*struct{ Num }).Inc(&s)
+	f := (struct{ Num }).Get
+	fmt.Println(f(s))
+	g := (*struct{ Num }).Get
+	fmt.Println(g(&s))
+	func() {
+		defer (*struct{ Num }).Inc(&s)
+	}()
+	fmt.Println(s.N)
+}
+`,
+		"3\n4\n4\n5\n",
+	],
+	"through an alias embedded in a named and an anonymous struct": [
+		`package main
+
+import "fmt"
+
+type Base struct{ N int }
+
+func (b Base) Get() int { return b.N }
+func (b *Base) Inc()    { b.N++ }
+
+type G interface{ Get() int }
+type I interface{ Inc() }
+
+type A = struct{ Base }
+type Outer struct{ A }
+
+func main() {
+	var o Outer
+	o.N = 7
+	fmt.Println(o.Get())
+	o.Inc()
+	var g G = o
+	var a any = o
+	_, valI := a.(I)
+	var p any = &o
+	p.(I).Inc()
+	fmt.Println(g.Get(), valI, o.N)
+	var s struct{ A }
+	s.N = 8
+	s.Inc()
+	fmt.Println(s.Get())
+}
+`,
+		"7\n8 false 9\n9\n",
+	],
+	"copies of a struct embedding a struct that embeds another": [
+		`package main
+
+import "fmt"
+
+type Base struct{ N int }
+
+func (b Base) Get() int { return b.N }
+
+type Mid struct{ Base }
+type G interface{ Get() int }
+
+func main() {
+	var s struct{ Mid }
+	s2 := s
+	s2.N = 3
+	fmt.Println(s.N, s2.N, s == s2, any(s) == any(s2))
+	s3 := s
+	fmt.Println(s == s3, any(s) == any(s3))
+	t := struct{ Mid }{Mid{Base{4}}}
+	var g G = t
+	t.N = 5
+	fmt.Println(g.Get(), t.Get())
+}
+`,
+		"0 3 false false\ntrue true\n4 5\n",
+	],
+};
+
+for (const [name, [src, want]] of Object.entries(ANON_PROMOTION_EDGES)) {
+	test(`anonymous struct promotes ${name}`, async () => {
+		await assertAllTargetsOutput(src, want);
+	});
+}

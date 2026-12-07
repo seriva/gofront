@@ -1186,7 +1186,10 @@ export class FunctionEmitter {
 		}
 		if (t.kind === "struct" || t.kind === "StructType") {
 			if (this.mod.getAnonStructType) {
-				return this.mod.getAnonStructType(structFieldList(t, this.mod.checker));
+				return this.mod.getAnonStructType(
+					structFieldList(t, this.mod.checker),
+					t,
+				);
 			}
 		}
 		return null;

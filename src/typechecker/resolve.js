@@ -1148,7 +1148,7 @@ export const resolveMethods = {
 				}
 			}
 		}
-		return {
+		const struct = {
 			kind: "struct",
 			fields,
 			_fieldOwner: owners,
@@ -1156,6 +1156,8 @@ export const resolveMethods = {
 			_embeds: embeds,
 			_structFields: structFields,
 		};
+		if (embeds.length > 0) this._registerEmbedder(struct);
+		return struct;
 	},
 
 	_resolveInterfaceType(node, scope) {

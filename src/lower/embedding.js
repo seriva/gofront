@@ -81,6 +81,9 @@ function pushStructEmbedStubs(stubs, declared, ctx) {
 			methodName: mName,
 			embedName,
 			fieldName,
+			// An anonymous struct (`type A = struct{ Base }`) has no class: the
+			// stub reaches the method through the struct's own promotions.
+			...(!embedName && { anonEmbed: rawEmbed }),
 			ptrOnly: isPtrOnlyPromotion(rawEmbed, embed, mName, mType),
 			nilPtrRecv: isNilablePtrRecv(rawEmbed, mType),
 			scalarInterior: Boolean(
@@ -94,17 +97,31 @@ function pushStructEmbedStubs(stubs, declared, ctx) {
 export function computeEmbeddedStubs(name, methodDecls, checker) {
 	if (!checker) return [];
 	const resolvedType = checker.types.get(name)?.underlying;
+	return structStubs(
+		resolvedType,
+		[
+			...methodDecls.map((m) => m.name),
+			...(checker.types.get(name)?.methods?.keys() ?? []),
+		],
+		checker,
+	);
+}
+
+// The stubs of an anonymous struct type: it declares no methods of its own,
+// so every method its embedded fields promote gets one.
+export function computeAnonStructStubs(struct, checker) {
+	if (!checker) return [];
+	return structStubs(struct, [], checker);
+}
+
+function structStubs(resolvedType, ownNames, checker) {
 	if (resolvedType?.kind !== "struct" || !resolvedType._embeds) return [];
 
 	// A method two embeds declare at the same depth is in neither method set:
 	// no stub, so the value does not satisfy an interface that needs it.
 	// The type's own methods come from the checker as well: a method the
 	// backend left out must still shadow what an embedded type promotes.
-	const declared = new Set([
-		...methodDecls.map((m) => m.name),
-		...(checker.types.get(name)?.methods?.keys() ?? []),
-		...ambiguousPromotions(resolvedType),
-	]);
+	const declared = new Set([...ownNames, ...ambiguousPromotions(resolvedType)]);
 	const stubs = [];
 
 	const embedded = (resolvedType._structFields ?? []).filter((f) => f.embedded);
@@ -118,7 +135,7 @@ export function computeEmbeddedStubs(name, methodDecls, checker) {
 			continue;
 		}
 		const embedName = embed.kind === "named" ? embed.name : null;
-		if (!embedName) continue;
+		if (!embedName && (!embedBase?.methods?.size || !fieldName)) continue;
 		if (embedBase?.kind !== "struct" || !embedBase.methods) {
 			// A named non-struct type (`time.Duration`, `Num`, `*Num`) promotes
 			// its methods; the stub passes the embedded value, box, or pointer.
