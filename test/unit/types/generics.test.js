@@ -6079,6 +6079,115 @@ func main() {
 	);
 });
 
+section("Constraint satisfaction — type parameters as arguments and operands");
+
+for (const [name, src, want] of [
+	[
+		"a type parameter argument whose set is outside the callee's set",
+		`package main
+func IdA[T ~int](x T) T { return x }
+func IdB[T ~string](x T) T { return IdA(x) }
+func main() {}
+`,
+		"does not satisfy ~int",
+	],
+	[
+		"a type parameter argument over a wider union than the callee's",
+		`package main
+func IdA[T ~int](x T) T { return x }
+func IdB[T ~int | ~int8](x T) T { return IdA(x) }
+func main() {}
+`,
+		"does not satisfy ~int",
+	],
+	[
+		"a type parameter compared with an error operand",
+		`package main
+func f[T comparable](a T, b error) bool { return a == b }
+func main() {}
+`,
+		"mismatched types T and error",
+	],
+	[
+		"a type parameter compared with a method interface operand",
+		`package main
+import "fmt"
+func f[T comparable](a T, b fmt.Stringer) bool { return a == b }
+func main() {}
+`,
+		"mismatched types T and fmt.Stringer",
+	],
+	[
+		"a switch case of an interface type on a type parameter",
+		`package main
+func f[T comparable](a T, b error) bool {
+	switch a {
+	case b:
+		return true
+	}
+	return false
+}
+func main() {}
+`,
+		"invalid case b in switch on a",
+	],
+	[
+		"a type parameter compared with a concrete type",
+		`package main
+func f[T comparable](a T, b int) bool { return a == b }
+func main() {}
+`,
+		"mismatched types T and int",
+	],
+	[
+		"a pointer argument beside a map key of another type",
+		`package main
+type S struct{}
+func put[K comparable](m map[K]int, k K) { m[k] = 1 }
+func main() { m := map[any]int{}; put(m, &S{}) }
+`,
+		"type *S of &S{} does not match inferred type any for K",
+	],
+]) {
+	test(`${name} is rejected`, () => rejectedOnAllTargets(src, want));
+}
+
+test("a type parameter argument whose set lies inside the callee's set is accepted", async () => {
+	await assertAllTargetsOutput(
+		`package main
+func IdA[T ~int | ~string](x T) T { return x }
+func IdB[T ~int](x T) T { return IdA(x) }
+func main() { println(IdB(3)) }
+`,
+		"3\n",
+	);
+});
+
+test("a type parameter compared with an any operand", async () => {
+	await assertAllTargetsOutput(
+		`package main
+func f[T comparable](a T, b any) bool { return a == b }
+func main() { println(f(1, 1), f(1, "x")) }
+`,
+		"true false\n",
+	);
+});
+
+test("embedding G[T] in GG[T] keeps comparability for a comparable T", async () => {
+	await assertAllTargetsOutput(
+		`package main
+type G[T any] struct{ V T }
+type GG[T any] struct{ In G[T] }
+func eq[T comparable](a GG[T]) bool { return a != a }
+func main() {
+	var a GG[int]
+	println(a != a, eq(a))
+}
+`,
+		"false false\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

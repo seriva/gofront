@@ -227,10 +227,20 @@ export const assignabilityMethods = {
 		if (identical(lt, rt)) return true;
 		const other = lt?.kind === "typeParam" ? rt : lt;
 		if (!other || other._tainted || isAny(other)) return true;
-		if (CMP_OPS.has(op) && this._deepUnderlying(other)?.kind === "interface")
+		if (this._comparesWithInterface(op, other, lt === other ? rt : lt, node))
 			return true;
 		this._reportMismatch(lt, rt, node);
 		return false;
+	},
+
+	// A comparison of type parameter `tp` with an interface needs `tp` assignable
+	// to it (`T comparable` is not assignable to `error`).
+	_comparesWithInterface(op, other, tp, node) {
+		return (
+			CMP_OPS.has(op) &&
+			this._deepUnderlying(other)?.kind === "interface" &&
+			this._typeParamAssignable(other, tp, node)
+		);
 	},
 
 	// An untyped constant `c` (operand `cNode`) meets type parameter `tp`. Go

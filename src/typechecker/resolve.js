@@ -26,6 +26,7 @@ import {
 	isAny,
 	isExported,
 	isMethodPromotedOverField,
+	isNil,
 	isTypedArraySlice,
 	Scope,
 	TAINTED_ANY,
@@ -166,8 +167,23 @@ function structInstanceKey(t) {
 	return `struct{${parts.join("; ")}}`;
 }
 
+// Two type parameters spelled `T` are different types (their constraints
+// differ), so an instance over one is not an instance over the other.
+const TYPE_PARAM_IDS = new WeakMap();
+let nextTypeParamId = 0;
+function typeParamId(tp) {
+	let id = TYPE_PARAM_IDS.get(tp);
+	if (id === undefined) {
+		id = nextTypeParamId++;
+		TYPE_PARAM_IDS.set(tp, id);
+	}
+	return id;
+}
+
 function instanceKey(t) {
 	switch (t?.kind) {
+		case "typeParam":
+			return `${t.name}@${typeParamId(t)}`;
 		case "named":
 			return t.typeArgs?.length
 				? `${displayTypeName(t.name)}[${t.typeArgs.map(instanceKey).join(", ")}]`
@@ -1502,8 +1518,19 @@ export const resolveMethods = {
 		for (let i = 0; i < explicit.length; i++)
 			map.set(genericType.typeParams[i].name, explicit[i]);
 		const params = genericType.underlying.params;
-		for (let i = 0; i < params.length && i < argTypes.length; i++)
+		this._inferConflict = null;
+		map.fixed = new Set(map.keys());
+		map.collecting = true;
+		for (let i = 0; i < params.length && i < argTypes.length; i++) {
 			this._inferFromPair(params[i], argTypes[i], map);
+			if (map.conflict && map.conflict.index === undefined)
+				map.conflict.index = i;
+		}
+		map.collecting = false;
+		this._inferConflict = map.conflict && {
+			...map.conflict,
+			argCount: argTypes.length,
+		};
 		this._inferFromCoreTypes(genericType.typeParams, map);
 		for (const tp of genericType.typeParams) {
 			if (!map.has(tp.name)) return null;
@@ -1613,12 +1640,54 @@ export const resolveMethods = {
 		return this._coreType(argType, this._inferScope);
 	},
 
+	// Two typed arguments bound to one type parameter must have the same type
+	// (a defined type and a literal of its underlying type, or channels that
+	// differ in direction only, unify too). The first mismatch is kept for
+	// `_reportInferConflict`.
+	_noteInferConflict(tp, prev, arg, map) {
+		if (!map.collecting || map.conflict || map.fixed.has(tp.name)) return;
+		if (!this._unifies(prev, arg)) map.conflict = { name: tp.name, prev, arg };
+	},
+
+	// Whether two argument types may bind the same type parameter. Anything
+	// untyped, nil, unknown or JS-dynamic is left to the assignment check.
+	_unifies(prev, arg) {
+		const open = (t) =>
+			t.kind === "untyped" ||
+			t._tainted ||
+			isNil(t) ||
+			(isAny(t) && !t._declared) ||
+			t.kind === "chan";
+		if (open(prev) || open(arg) || identical(prev, arg)) return true;
+		const [def, lit] = prev.kind === "named" ? [prev, arg] : [arg, prev];
+		return (
+			def.kind === "named" &&
+			lit.kind !== "named" &&
+			identical(this._deepUnderlying(def), lit)
+		);
+	},
+
+	// Reports the argument that did not match the type already inferred for a
+	// type parameter of the call `expr`; false when the inference had none.
+	_reportInferConflict(expr, callee) {
+		const c = this._inferConflict;
+		const arg =
+			c && expr.args?.length === c.argCount ? expr.args[c.index] : null;
+		if (!c || !arg || arg._spread) return false;
+		this.err(
+			`in call to ${callee}, type ${typeStr(c.arg)} of ${exprText(arg)} does not match inferred type ${typeStr(c.prev)} for ${c.name}`,
+			arg,
+		);
+		return true;
+	},
+
 	_inferFromPair(paramType, argType, map) {
 		if (!paramType || !argType) return;
 		argType = this._coreOfTypeParam(argType, paramType) ?? argType;
 		if (paramType.kind === "typeParam") {
 			const prev = map.get(paramType.name);
 			if (!prev || untypedWins(prev, argType)) map.set(paramType.name, argType);
+			else this._noteInferConflict(paramType, prev, argType, map);
 			return;
 		}
 		if (paramType.kind === "named" && paramType.typeArgs) {
@@ -1652,7 +1721,22 @@ export const resolveMethods = {
 			);
 			return;
 		}
+		const spelled = constraint.terms.map((t) => this._termText(t));
+		if (typeArg?.kind === "typeParam" && spelled.every(Boolean)) {
+			this.err(
+				`${this._approxCtx?.name ?? typeArg.name} (type ${typeStr(typeArg)}) does not satisfy ${spelled.join(" | ")}`,
+				node,
+			);
+			return;
+		}
 		this.err(`type ${typeStr(typeArg)} does not satisfy constraint`, node);
+	},
+
+	// A union term as written (`~int`, `string`); null for a composite one.
+	_termText(term) {
+		const t = term.resolved ?? (term.type?.kind === "TypeName" && term.type);
+		const name = t && (t.kind === "TypeName" ? t.name : typeStr(t));
+		return name ? `${term.approx ? "~" : ""}${name}` : null;
 	},
 
 	// The one approximation term over a composite type that a constraint

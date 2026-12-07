@@ -2449,6 +2449,7 @@ export const expressionCheckMethods = {
 					typeArgs,
 					name: tp.name,
 					scope,
+					typeSets: true,
 				});
 		}
 	},
@@ -2644,6 +2645,7 @@ export const expressionCheckMethods = {
 			inst._typeArgs,
 			scope,
 		);
+		if (this._reportInferConflict(expr, generic.name)) return null;
 		if (!typeArgs) {
 			this.err(
 				`Cannot infer type arguments for generic function '${generic.name}'`,
@@ -3069,6 +3071,7 @@ export const expressionCheckMethods = {
 			[],
 			scope,
 		);
+		if (this._reportInferConflict(expr, fnType.name)) return null;
 		if (!typeArgs) {
 			this.err(
 				`Cannot infer type arguments for generic function '${fnType.name}'`,
@@ -3076,25 +3079,7 @@ export const expressionCheckMethods = {
 			);
 			return null;
 		}
-		// Check constraints
-		for (let i = 0; i < fnType.typeParams.length && i < typeArgs.length; i++) {
-			const tp = fnType.typeParams[i];
-			const constraint = tp.constraint
-				? this._inGenericDecl(fnType, () =>
-						this.resolveTypeNode(
-							tp.constraint,
-							this._typeArgScope(fnType.typeParams, typeArgs, scope),
-						),
-					)
-				: null;
-			if (constraint)
-				this.checkConstraint(typeArgs[i], constraint, expr, {
-					typeParams: fnType.typeParams,
-					typeArgs,
-					name: tp.name,
-					scope,
-				});
-		}
+		this._checkTypeArgConstraints(fnType, typeArgs, scope, expr);
 		expr._typeArgs = typeArgs;
 		if (expr.func) expr.func._typeArgs = typeArgs;
 		expr._genericFnType = fnType;
