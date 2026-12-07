@@ -11,6 +11,7 @@ import {
 	assertFourWay,
 	assertJsProgramOutput,
 	assertJsTargetsOutput,
+	assertOutput,
 	assertProgramOutput,
 	compile,
 	compileHybridProject,
@@ -3946,6 +3947,159 @@ func main() {
 }
 `,
 		'{"X":1} <nil>\n{"X":2} <nil>\n{"X":3} <nil>\n{"X":4} <nil>\n5 <nil>\n6 <nil>\n2 7 0 <nil>\n8 <nil>\n',
+	);
+});
+
+section("encoding/json — embedded non-struct fields");
+
+test("json encodes and decodes untagged embedded non-struct fields (S-j1, S-j2)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+)
+
+type N2 int
+type S2 []int
+type n3 int
+type O3 struct{ N2 }
+type O5 struct{ S2 }
+type O6 struct {
+	n3
+	A int
+}
+type B = int
+type Num int
+
+func (n *Num) MarshalJSON() ([]byte, error) { return []byte("7"), nil }
+
+type O4 struct{ Num }
+
+func main() {
+	b, _ := json.Marshal(O3{5})
+	fmt.Println(string(b))
+	b, _ = json.Marshal(O5{S2{1}})
+	fmt.Println(string(b))
+	b, _ = json.Marshal(O6{1, 2})
+	fmt.Println(string(b))
+	b, _ = json.Marshal(O4{})
+	fmt.Println(string(b))
+	var a any = O3{6}
+	b, _ = json.Marshal(a)
+	fmt.Println(string(b))
+	var o O3
+	err := json.Unmarshal([]byte(\`{"N2":9}\`), &o)
+	fmt.Println(err, o.N2)
+	var o5 O5
+	err = json.Unmarshal([]byte(\`{"S2":[3,4]}\`), &o5)
+	fmt.Println(err, o5.S2)
+	b, _ = json.Marshal(struct{ time.Duration }{1})
+	fmt.Println(string(b))
+	b, _ = json.Marshal(struct{ X struct{ B } }{struct{ B }{3}})
+	fmt.Println(string(b))
+}
+`,
+		`{"N2":5}
+{"S2":[1]}
+{"A":2}
+{"Num":0}
+{"N2":6}
+<nil> 9
+<nil> [3 4]
+{"Duration":1}
+{"X":{"B":3}}
+`,
+	);
+});
+
+section("encoding/json — promoted pointer methods of embedded scalars (F120)");
+
+const F120_DECLS = `package main
+
+import (
+	"encoding/json"
+	"fmt"
+)
+
+type Num int
+
+func (n *Num) MarshalJSON() ([]byte, error) { return []byte("7"), nil }
+func (n *Num) UnmarshalJSON(b []byte) error { *n = 1; return nil }
+
+type Outer struct{ Num }
+type Outer2 struct{ N Num }
+`;
+
+test("F120: js keeps Go's output for a promoted pointer MarshalJSON", async () => {
+	await assertOutput(
+		`${F120_DECLS}
+func main() {
+	o := Outer{}
+	b, _ := json.Marshal(&o)
+	fmt.Println(string(b))
+	o2 := Outer2{}
+	b, _ = json.Marshal(&o2)
+	fmt.Println(string(b))
+	b, _ = json.Marshal([]Outer{{}})
+	fmt.Println(string(b))
+	fmt.Println(json.Unmarshal([]byte("5"), &o), o.Num)
+}
+`,
+		`7
+{"N":7}
+[7]
+<nil> 1
+`,
+		{ targets: ["js"] },
+	);
+});
+
+test("F120: wasm and both report the call, not an internal error", () => {
+	for (const target of ["both", "wasm"]) {
+		for (const body of [
+			"o := Outer{}\n\tjson.Marshal(&o)",
+			"json.Marshal([]Outer{{}})",
+			"var a any = &Outer{}\n\tjson.Marshal(a)",
+			"var o Outer\n\tjson.Unmarshal([]byte(`5`), &o)",
+		]) {
+			let errors;
+			try {
+				({ errors } = compile(
+					`${F120_DECLS}\nfunc main() {\n\t${body}\n\tfmt.Println()\n}\n`,
+					{ target },
+				));
+			} catch (e) {
+				throw new Error(`${target}: ${body}: ${e.message}`);
+			}
+			assertErrorContains(errors, "promoted from a value-embedded scalar");
+			assert(
+				!errors.some((e) => String(e.message ?? e).includes("internal error")),
+				`${target}: ${body}: internal error`,
+			);
+		}
+	}
+});
+
+test("F120: encoding the value, or a scalar field, still works everywhere", async () => {
+	await assertAllTargetsOutput(
+		`${F120_DECLS}
+func main() {
+	b, _ := json.Marshal(Outer{})
+	fmt.Println(string(b))
+	var a any = Outer{}
+	b, _ = json.Marshal(a)
+	fmt.Println(string(b))
+	b, _ = json.Marshal(map[string]Outer{"k": {}})
+	fmt.Println(string(b))
+}
+`,
+		`{"Num":0}
+{"Num":0}
+{"k":{"Num":0}}
+`,
 	);
 });
 

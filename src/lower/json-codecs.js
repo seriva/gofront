@@ -144,6 +144,9 @@ function unmarshalerOf(t) {
 	return m;
 }
 
+const ENC_NAMES = ["MarshalJSON", "MarshalText"];
+const DEC_NAMES = ["UnmarshalJSON", "UnmarshalText"];
+
 function isSimpleKey(s) {
 	return /^[A-Za-z0-9_ .-]*$/.test(s);
 }
@@ -246,6 +249,51 @@ export class JsonCodecGen extends TypeSpeller {
 			return resolveJsonFields(u).some((f) => this.needsAddr(f.type, seen));
 		if (u?.kind === "array") return this.needsAddr(u.elem, seen);
 		return false;
+	}
+
+	// The value-embedded scalar a codec for `t` would call a pointer-receiver
+	// method on, through a method promoted from it, or null.  `wasm` and `both`
+	// packages cannot take the address of a scalar inside a struct, so the
+	// generated Go would not build.  `addr` is whether `t` sits at an
+	// addressable place; `names` are the methods the codec calls.
+	promotedScalar(t, addr, names, seen = new Set()) {
+		if (this.checker.target === "js" || !t) return null;
+		const key = `${this.key(t)}${addr ? "&" : ""}`;
+		if (seen.has(key)) return null;
+		seen.add(key);
+		const u = under(t);
+		if (u?.kind === "pointer")
+			return this.promotedScalar(u.base, true, names, seen);
+		const own = addr ? this.ownPromotedScalar(t, names) : null;
+		if (own) return own;
+		const inner = this.jsonChildren(u, addr, names);
+		for (const [x, a] of inner) {
+			const hit = this.promotedScalar(x, a, names, seen);
+			if (hit) return hit;
+		}
+		return null;
+	}
+
+	// The scalar `t` itself reaches through a promoted codec method.
+	ownPromotedScalar(t, names) {
+		if (t.kind !== "named" || under(t)?.kind !== "struct") return null;
+		for (const name of names) {
+			if (!methodOf(t, name)) continue;
+			const hit = this.checker._promotedScalarInteriorType(t, name);
+			if (hit) return hit;
+		}
+		return null;
+	}
+
+	// The types a codec for `u` visits inside it, with whether each sits at an
+	// addressable place.
+	jsonChildren(u, addr, names) {
+		if (u?.kind === "struct")
+			return resolveJsonFields(u).map((f) => [f.type, addr]);
+		if (u?.kind === "array") return [[u.elem, addr]];
+		if (u?.kind === "slice") return [[u.elem, true]];
+		if (u?.kind === "map") return [[u.value, addr && names === DEC_NAMES]];
+		return [];
 	}
 
 	encFn(t, addr = false) {
@@ -1145,16 +1193,24 @@ export class JsonCodecGen extends TypeSpeller {
 				value: anyT,
 			});
 		}
+		// A type the generated Go cannot encode (see promotedScalar) is left out
+		// of the dynamic cases; one a value is boxed as is reported at the call.
+		const encodable = (t) => !this.promotedScalar(t, false, ENC_NAMES);
 		for (const t of this.programTypes()) {
-			this.encFn(t, false);
+			if (encodable(t)) this.encFn(t, false);
 		}
 		for (const { type: t, via } of this.collectedTypes()) {
 			if (via !== "boxed" || !t || mentionsTypeParam(t)) continue;
 			if (!this.spellable(t)) continue;
 			const u = under(t);
 			if (!u || u.kind === "interface" || u.kind === "func") continue;
+			if (!encodable(t)) {
+				this.boxedUnencodable ??= this.promotedScalar(t, false, ENC_NAMES);
+				continue;
+			}
 			this.encFn(t, false);
-			this.encFn({ kind: "pointer", base: t }, false);
+			const ptr = { kind: "pointer", base: t };
+			if (encodable(ptr)) this.encFn(ptr, false);
 		}
 	}
 
@@ -1417,6 +1473,57 @@ function findSites(programs) {
 	return { sites, diagnostics };
 }
 
+// The scalar a `wasm`/`both` codec for this call would need an address into
+// (`promotedScalar`), when the call's argument leads to one.
+function unsupportedPromotion(gen, fn, t) {
+	if (!t) return null;
+	if (isDecode(fn)) return gen.promotedScalar(t, true, DEC_NAMES);
+	if (!isInterface(t)) return gen.promotedScalar(t, false, ENC_NAMES);
+	return null;
+}
+
+const scalarName = (t) => (t?.name ?? "scalar").split(".").pop();
+
+function promotionDiagnostic(program, node, fn, scalar, checker) {
+	const name = scalarName(scalar);
+	return {
+		program,
+		node,
+		message: `json.${fn} would call a pointer-receiver method promoted from a value-embedded scalar (${name}) in a ${checker.target} package; WebAssembly has no pointer into a struct field`,
+		hint: `embed *${name} instead, or pass the value instead of its address`,
+	};
+}
+
+const isDecode = (fn) => fn === "Unmarshal" || fn === "Decode";
+
+// Reports a call whose codec the generated Go cannot build (see
+// `promotedScalar`); true when it did, so the call gets no entry point.
+function notePromotion(gen, checker, site, argType, diagnostics, dynamicSites) {
+	const { call, fn, program } = site;
+	const arg = argType(isDecode(fn) ? 1 : 0);
+	const scalar = unsupportedPromotion(gen, fn, arg);
+	if (scalar)
+		diagnostics.push(
+			promotionDiagnostic(program, call.func.expr, fn, scalar, checker),
+		);
+	else if (arg && isInterface(arg) && !isDecode(fn)) dynamicSites.push(site);
+	return Boolean(scalar);
+}
+
+// Encoding an `any` whose program boxes a type the dynamic encoder had to skip.
+function boxedPromotions(gen, checker, dynamicSites) {
+	if (!gen.boxedUnencodable) return [];
+	return dynamicSites.map(({ program, call, fn }) =>
+		promotionDiagnostic(
+			program,
+			call.func.expr,
+			fn,
+			gen.boxedUnencodable,
+			checker,
+		),
+	);
+}
+
 function selectCodecEntry(gen, fn, argType) {
 	if (fn === "Marshal") return gen.entryMarshal(argType(0));
 	if (fn === "MarshalIndent") return gen.entryMarshalIndent(argType(0));
@@ -1457,7 +1564,9 @@ export function generateJsonCodecs(programs, checker, pkgName, options = {}) {
 		gen.flagDynamic();
 	}
 	const pending = [];
-	for (const { call, fn, program } of sites) {
+	const dynamicSites = [];
+	for (const site of sites) {
+		const { call, fn, program } = site;
 		// A site inside a generic function is shared by every instance, so a type
 		// that mentions a type parameter takes the dynamic entry.
 		const argType = (i) => {
@@ -1476,10 +1585,14 @@ export function generateJsonCodecs(programs, checker, pkgName, options = {}) {
 					"json.Unmarshal into a pointer to a pointer is not yet available in wasm packages",
 				hint: "declare the value and pass its address, or pass the pointer itself",
 			});
+		if (notePromotion(gen, checker, site, argType, diagnostics, dynamicSites))
+			continue;
 		const entry = selectCodecEntry(gen, fn, argType);
 		pending.push([call.func, entry, fn === "Encode" || fn === "Decode"]);
 	}
 	gen.finish();
+	for (const d of boxedPromotions(gen, checker, dynamicSites))
+		diagnostics.push(d);
 	if (registerOnly && !gen.out.some((o) => o.includes("RegisterEncoder")))
 		return null;
 	for (const [sel, entry, isStream] of pending) {
