@@ -13,7 +13,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **Breaking:** Like Go, a package-level function, type, variable or constant whose name is also an import name in any file of the package (`import "strings"` in one file, `func strings()` in another) is now a compile error at the declaration. Rename the declaration or the import alias.
 
 ### Fixed
-- **`error` as a method expression or value**: `error.Error(err)` and `f := error.Error` now compile and run like Go on every target.
+- **Method expressions**: `error.Error(err)` and `f := error.Error` now compile, and deferring a method expression (`defer I.M(i)`, `defer T.M(v)`) now runs like Go on every target instead of failing at run time or compile time.
 - **`//go:embed` errors match Go**: a directive that does not start its line is reported as a misplaced compiler directive, empty, `./` and trailing-slash patterns report `invalid pattern syntax`, a pattern with no match reports `no matching files found`, and `ReadFile` of a directory reports `is a directory`.
 - **Package loading and rebuilds**: `import "."` and `import ".."` resolve as local packages like `./x`, and `gofront dev` no longer serves a stale build after an edit that keeps a file's size and modification time.
 - **Types in a `.d.ts` `declare namespace`**: Go code can now name, convert to and declare variables of a type a namespace holds (`var p N.Point`, `N.Point(x)`), and a type a namespace refers to by its bare name is now checked as that member instead of falling back to `any`.

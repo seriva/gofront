@@ -764,7 +764,10 @@ function resolveImports(
 					dep.foreignTypes,
 					dep.exportedBoxed,
 				);
-				checker.trackImport(nameUsed, { _line }, p._filename, p._source);
+				checker.trackImport(nameUsed, { _line }, p._filename, p._source, {
+					name: dep.pkgName,
+					path,
+				});
 			}
 		}
 	}

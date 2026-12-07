@@ -1231,11 +1231,26 @@ export const expressionCheckMethods = {
 		);
 	},
 
+	// Whether the selector base `base` (of type `baseType`) has already been
+	// reported: a tainted operand, or a package-level declaration that clashes
+	// with an import of the current file (reported at the declaration; in Go
+	// the import wins in that file, so selecting through it is no second error).
+	_isReportedSelectorBase(base, baseType, scope) {
+		if (baseType?._tainted) return true;
+		return (
+			base.kind === "Ident" &&
+			this._importClashes?.get(base.name)?.has(this._currentFile ?? null) ===
+				true &&
+			scope?.lookupScope(base.name) === this.globals
+		);
+	},
+
 	_checkSelectorExpr(expr, scope) {
 		expr.expr._typeRefOk = true;
 		expr.expr._selectorBase = true;
 		let baseType = this.checkExpr(expr.expr, scope);
-		if (baseType?._tainted) return TAINTED_ANY;
+		if (this._isReportedSelectorBase(expr.expr, baseType, scope))
+			return TAINTED_ANY;
 		if (this._isErrorTypeBase(expr.expr, scope)) baseType = ERROR;
 		const exclErr = this._checkExcludedSelectorExpr(expr, baseType);
 		if (exclErr) return exclErr;

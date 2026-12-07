@@ -908,26 +908,18 @@ test('import "." from main reports the import cycle', () => {
 	);
 });
 
-// ── Entry point ───────────────────────────────────────────────
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-	process.exit((await summarize()) > 0 ? 1 : 0);
-}
-
 // ═════════════════════════════════════════════════════════════
 // Package-level names against file-scoped import names
 // ═════════════════════════════════════════════════════════════
 
 section("compiler.js — declaration vs import name");
 
-// The clash is reported once, at `want`'s file, and the import it hits is not
-// also reported unused.
+// The clash is the only error, at `want`'s file: the import it hits is not
+// also reported unused, and selecting through the import in its own file is
+// no second error (the import wins there in Go).
 function assertClash(errors, want) {
+	assertEqual(errors.length, 1);
 	assertContains(errors[0], want);
-	assertEqual(errors.filter((e) => e.includes("already declared")).length, 1);
-	assertEqual(
-		errors.some((e) => e.includes("imported and not used")),
-		false,
-	);
 }
 
 const IMPORTS_STRINGS = `package main
@@ -1036,3 +1028,164 @@ func main() {
 	});
 	assertEqual(errors.length, 0);
 });
+
+// `./sub` declares `package other`: the import binds `other`, not `sub`.
+const SUB_OTHER = "package other\n\nfunc F() int { return 1 }\n";
+const IMPORTS_SUB = `package main
+
+import "./sub"
+
+func A() int { return other.F() }
+`;
+
+test("a declaration named like an import's path, not its package, compiles", () => {
+	for (const forceTarget of TARGETS) {
+		const errors = errorsOf(
+			{
+				"sub/sub.go": SUB_OTHER,
+				"a.go": IMPORTS_SUB,
+				"b.go": `package main
+
+func sub() int { return 2 }
+
+func main() { println(A(), sub()) }
+`,
+			},
+			{ forceTarget },
+		);
+		assertEqual(errors.length, 0);
+	}
+});
+
+test("a declaration named like an imported package's own name is rejected", () => {
+	for (const forceTarget of TARGETS) {
+		const errors = errorsOf(
+			{
+				"sub/sub.go": SUB_OTHER,
+				"a.go": IMPORTS_SUB,
+				"b.go": `package main
+
+func other() {}
+
+func main() { println(A()) }
+`,
+			},
+			{ forceTarget },
+		);
+		assertClash(
+			errors,
+			'b.go: other already declared through import of package other ("./sub")',
+		);
+	}
+});
+
+test("an alias clash names the imported package, not the alias", () => {
+	const errors = errorsOf({
+		"sub/sub.go": SUB_OTHER,
+		"a.go": `package main
+
+import s "./sub"
+
+func A() int { return s.F() }
+`,
+		"b.go": `package main
+
+func s() {}
+
+func main() { println(A()) }
+`,
+	});
+	assertClash(
+		errors,
+		'b.go: s already declared through import of package other ("./sub")',
+	);
+	const aliased = errorsOf({
+		"sub/sub.go": SUB_OTHER,
+		"a.go": `package main
+
+import s "./sub"
+
+func A() int { return s.F() }
+`,
+		"b.go": `package main
+
+func other() int { return 3 }
+
+func main() { println(A(), other()) }
+`,
+	});
+	assertEqual(aliased.length, 0);
+});
+
+test('a declaration named like the package `import ".."` binds is rejected', () => {
+	const errors = withTempDir(
+		{
+			"a/a.go": "package parent\n\nfunc F() int { return 1 }\n",
+			"a/b/b.go": `package main
+
+import ".."
+
+func main() { println(parent.F()) }
+`,
+			"a/b/c.go": "package main\n\nfunc parent() {}\n",
+		},
+		(dir) =>
+			toCompileResult(() => compileDir(join(dir, "a/b"))).errors.map(
+				(e) => e.message,
+			),
+	);
+	assertEqual(errors.length, 1);
+	assertContains(
+		errors[0],
+		'parent already declared through import of package parent ("..")',
+	);
+});
+
+test("a declaration named like the name an npm import binds is rejected", () => {
+	const errors = errorsOf({
+		"a.go": `package main
+
+import "my-pkg"
+
+func A() { my_pkg.x() }
+`,
+		"b.go": `package main
+
+func my_pkg() {}
+
+func main() { A() }
+`,
+	});
+	assertClash(
+		errors,
+		'b.go: my_pkg already declared through import of package my_pkg ("my-pkg")',
+	);
+});
+
+test("a declaration named like a built-in package import is rejected", () => {
+	const errors = errorsOf({
+		"a.go": `//gofront:target wasm
+package main
+
+import "gofront/shared"
+
+var B = shared.NewFloat32Buffer(4)
+`,
+		"b.go": `//gofront:target wasm
+package main
+
+func shared() {}
+
+func main() { _ = B }
+`,
+	});
+	assertClash(
+		errors,
+		'b.go: shared already declared through import of package shared ("gofront/shared")',
+	);
+});
+
+// ── Entry point ───────────────────────────────────────────────
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+	process.exit((await summarize()) > 0 ? 1 : 0);
+}

@@ -45,6 +45,7 @@ import {
 	PackageScope,
 	promotedMethods,
 	Scope,
+	STDLIB_PACKAGES,
 	signalOf,
 	TAINTED_ANY,
 	TypeCheckError,
@@ -186,6 +187,9 @@ export class TypeChecker {
 		this._deferCount = 0; // tracks defer usage in current function body
 		this._labels = newLabelScope(); // labels of the current function body
 		this._imports = []; // tracked imports for unused-import detection
+		// { name, filename, pkg } of each name an import binds in a file:
+		// a package-level declaration may not reuse it (`noteImportBinding`).
+		this._importBindings = [];
 		// Imports are bound per file, as in Go: each file's scope holds its own
 		// package qualifiers, `.d.ts` bindings and dot-imported names, and sits
 		// between `globals` (the package's own declarations) and the universe
@@ -425,7 +429,7 @@ export class TypeChecker {
 		this._fileScope(file).define(name, ANY);
 		this._externalNames.add(name);
 		this._untypedImports.add(name);
-		if (at) this.trackImport(name, at.node, file, at.source);
+		if (at) this.trackImport(name, at.node, file, at.source, at.pkg);
 	}
 
 	// Add an imported GoFront package as a qualified namespace.
@@ -617,8 +621,18 @@ export class TypeChecker {
 	// `name` is the package name or alias used in code.
 	// `node` carries _line for error reporting.
 	// `filename` / `source` identify the file containing the import.
-	trackImport(name, node, filename, source) {
+	// `pkg` ({ name, path }): the package imported, by its declared name and
+	// import path; given, the import's binding is noted (`noteImportBinding`).
+	trackImport(name, node, filename, source, pkg = null) {
 		this._imports.push({ name, node, filename, source });
+		if (pkg) this.noteImportBinding(name, filename, pkg);
+	}
+
+	// Notes that an import of `filename` binds `name` to package `pkg`
+	// ({ name, path }: its declared name and import path). A package-level
+	// declaration of `name` then clashes with it (`_checkImportNameClashes`).
+	noteImportBinding(name, filename, pkg) {
+		this._importBindings.push({ name, filename: filename ?? null, pkg });
 	}
 
 	// Report any tracked imports whose package name was never referenced in
@@ -975,6 +989,7 @@ export class TypeChecker {
 			for (const imp of p.imports ?? []) {
 				for (const spec of imp.imports ?? []) {
 					this._importedPaths.add(spec.path);
+					this._noteBuiltinImport(spec);
 					names.set(
 						spec.alias ??
 							spec.path
@@ -995,37 +1010,51 @@ export class TypeChecker {
 		this._checkImportNameClashes(programs);
 	}
 
-	// A package-level name may not be an import name of any file of the
-	// package (Go's file scope and package scope share one namespace there).
+	// A built-in package (`gofront/simd`) is bound in the universe, not by its
+	// import; the import still names it in the file, under its last element.
+	_noteBuiltinImport(spec) {
+		if (!STDLIB_PACKAGES.has(spec.path) || spec.alias === "_") return;
+		if (spec.alias === ".") return;
+		const name = spec.path.slice(spec.path.lastIndexOf("/") + 1);
+		this.noteImportBinding(spec.alias ?? name, this._currentFile, {
+			name,
+			path: spec.path,
+		});
+	}
+
+	// A package-level name may not be the name an import binds in any file of
+	// the package (Go's file scope and package scope share one namespace
+	// there): its alias, else the imported package's declared name, as
+	// `noteImportBinding` recorded it.
 	_checkImportNameClashes(programs) {
-		const imported = new Map(); // name -> import path
-		for (const names of this._fileImports.values())
-			for (const [name, path] of names)
-				if (name !== "_" && name !== "." && !imported.has(name))
-					imported.set(name, path);
+		const own = programs.filter((p) => !p._generated && !p._stdlib);
+		const files = new Set(own.map((p) => p._filename ?? null));
+		const imported = new Map(); // bound name -> { name, path } of the package
+		// Bound name -> the files whose import of it a declaration clashes with.
+		this._importClashes = new Map();
+		for (const { name, filename, pkg } of this._importBindings)
+			if (files.has(filename) && !imported.has(name)) imported.set(name, pkg);
 		if (imported.size === 0) return;
-		for (const p of programs) {
-			if (p._generated || p._stdlib) continue;
+		for (const p of own) {
 			this._setCurrentFile(p);
 			for (const [name, node] of packageLevelNames(p.decls)) {
-				const path = imported.get(name);
-				if (path !== undefined) this._reportImportClash(name, path, node);
+				const pkg = imported.get(name);
+				if (pkg) this._reportImportClash(name, pkg, node);
 			}
 		}
 	}
 
-	_reportImportClash(name, path, node) {
-		const pkg = path
-			.split("/")
-			.filter((s) => !/^v\d+$/.test(s))
-			.at(-1);
+	_reportImportClash(name, pkg, node) {
 		this.err(
-			`${name} already declared through import of package ${pkg} ("${path}")`,
+			`${name} already declared through import of package ${pkg.name} ("${pkg.path}")`,
 			node,
 		);
+		const files = new Set();
+		for (const b of this._importBindings)
+			if (b.name === name) files.add(b.filename);
+		this._importClashes.set(name, files);
 		// The clash is the diagnostic; the import is not also "unused".
-		for (const [file, names] of this._fileImports)
-			if (names.has(name)) this._fileScope(file)._used.add(name);
+		for (const file of files) this._fileScope(file)._used.add(name);
 	}
 
 	_checkMutablePackageVars(programs) {
