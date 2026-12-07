@@ -1655,6 +1655,61 @@ func main() {
 	);
 });
 
+section("fmt %T spelling of anonymous types (all targets)");
+
+test("%T of an anonymous struct spells one field per name", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Box[T any] struct{ V T }
+
+func main() {
+	fmt.Printf("%T\\n", struct{ X, Y int }{})
+	var a any = struct{ X, Y int }{}
+	fmt.Printf("%T\\n", a)
+	fmt.Printf("%T\\n", []struct{ X, Y int }{})
+	fmt.Printf("%T\\n", Box[struct{ X, Y int }]{})
+}
+`,
+		"struct { X int; Y int }\nstruct { X int; Y int }\n[]struct { X int; Y int }\nmain.Box[struct { X int; Y int }]\n",
+	);
+});
+
+test("%T of an anonymous struct keeps field tags", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Box[T any] struct{ V T }
+
+func main() {
+	fmt.Printf("%T\\n", Box[struct{ X int \`json:"x"\` }]{})
+}
+`,
+		'main.Box[struct { X int "json:\\"x\\"" }]\n',
+	);
+});
+
+// `wasm` prints an empty line here until the fmt lookup accepts unnamed
+// interfaces (`spellableInterface`, scheduled for Phase 2).
+test("%T of slices and maps of an anonymous interface spells the method set (js)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	fmt.Printf("%T\\n", []interface{ M() int }{})
+	fmt.Printf("%T\\n", map[string]interface{ M() int }{})
+}
+`,
+		"[]interface { M() int }\nmap[string]interface { M() int }\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

@@ -3723,6 +3723,30 @@ func main() {
 	);
 });
 
+section("encoding/json — error names of anonymous structs");
+
+test("a JSON type error names an anonymous struct as Go does", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"encoding/json"
+	"fmt"
+)
+
+type Box[T any] struct{ V T }
+
+func main() {
+	var v struct{ X, Y int }
+	fmt.Println(json.Unmarshal([]byte(\`"s"\`), &v))
+	var b Box[struct{ X, Y int }]
+	fmt.Println(json.Unmarshal([]byte(\`"s"\`), &b))
+}
+`,
+		"json: cannot unmarshal string into Go value of type struct { X int; Y int }\njson: cannot unmarshal string into Go value of type main.Box[struct { X int; Y int }]\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
