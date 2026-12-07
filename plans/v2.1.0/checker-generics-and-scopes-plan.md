@@ -234,11 +234,11 @@ Re-probed on `main` `5dd68224` (no `src/` change since `51365840`) via `.probes/
 
 ### Phase 6: Interface elements and pointer identity (root `method-sets-identity`, independent of Phases 3–5)
 > Split from Phase 3 in review (file-count limit); separate mechanisms from promotion. Appended rather than inserted so the "Phase 5" references in other v2.1.0 plans stay valid.
-- [ ] Task 6.1: A single non-`~` interface-literal element is an embed, not a union term; an interface with methods inside a multi-term union is rejected (F50, R-ms5, R-ms6)
+- [x] Task 6.1: A single non-`~` interface-literal element is an embed, not a union term; an interface with methods inside a multi-term union is rejected (F50, R-ms5, R-ms6)
   - Files: `src/parser/types.js` (`parseInterfaceType`, `:368`), `src/typechecker/resolve.js` (`_mergeInterfaceEmbed` for an `InterfaceType` embed; union-term check)
   - Test: `test/unit/types/identity.test.js`: F50 (`1`), R-ms5 (`m`) on all targets; R-ms6 rejected with `contains methods`; controls `interface{ Empty }`, `interface{ any }`, `interface{ ~int | string }` unchanged
   - Done when: all match Go
-- [ ] Task 6.2: Distinct defined pointer types are not assignable (F52, R-ms7)
+- [x] Task 6.2: Distinct defined pointer types are not assignable (F52, R-ms7)
   - Files: `src/typechecker/assignability.js` (`assertAssignable` pointer branch `:1137`)
   - Test: same file: F52 and R-ms7 rejected with `cannot use a (variable of pointer type P1) as P2 value`; control `var b *int = a` prints `true`
   - Done when: both rejected with Go's text on every target

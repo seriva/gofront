@@ -1171,11 +1171,7 @@ export const assignabilityMethods = {
 				ctx,
 			);
 		if (isPointer(target) && isPointer(source)) {
-			this._assertNestedAssignable(
-				target.base ?? target.underlying?.base,
-				source.base ?? source.underlying?.base,
-				mismatch,
-			);
+			this._assertPointerAssignable(target, source, mismatch);
 			return;
 		}
 		if (isUntyped(source) && this._isUntypedAssignable(target, source)) return;
@@ -1186,6 +1182,20 @@ export const assignabilityMethods = {
 			return;
 		if (this._checkFuncAssignable(target, source, mismatch)) return;
 		this._checkNominalAssignable(target, source, operand ?? node, mismatch);
+	},
+
+	// Two defined pointer types are assignable only when identical; otherwise
+	// the bases must be identical.
+	_assertPointerAssignable(target, source, mismatch) {
+		if (target.kind === "named" && source.kind === "named") {
+			if (!identical(target, source)) mismatch();
+			return;
+		}
+		this._assertNestedAssignable(
+			target.base ?? target.underlying?.base,
+			source.base ?? source.underlying?.base,
+			mismatch,
+		);
 	},
 
 	// Identical types, a `.d.ts` interface whose chain of `extends` reaches
@@ -1623,12 +1633,22 @@ export const assignabilityMethods = {
 	_assignError(source, target, operand, ctx, node, hint) {
 		const what = isUntyped(source)
 			? operandKind(operand, source.base, true)
-			: operandKind(operand, typeStr(source), false);
+			: operandKind(
+					operand,
+					typeStr(source),
+					false,
+					this._definedKindWord(source),
+				);
 		this.err(
 			`cannot use ${exprText(operand)} (${what}) as ${typeStr(target)} value in ${ctx}`,
 			node,
 			hint,
 		);
+	},
+
+	// "pointer" for a defined pointer type, as Go words its operands.
+	_definedKindWord(t) {
+		return t.kind === "named" && isPointer(t) ? "pointer" : "";
 	},
 
 	_assertAssignableTypeMismatch(

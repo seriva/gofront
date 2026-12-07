@@ -16,7 +16,16 @@ import {
 	TAINTED_ANY,
 	typeStr,
 } from "../../../src/typechecker/types.js";
-import { assert, assertEqual, section, summarize, test } from "../helpers.js";
+import {
+	assert,
+	assertAllTargetsOutput,
+	assertEqual,
+	assertErrorContains,
+	compile,
+	section,
+	summarize,
+	test,
+} from "../helpers.js";
 
 function check(source) {
 	const tokens = new Lexer(source, "test.go").tokenize();
@@ -360,6 +369,167 @@ func main() {}
 		`names ${names} must be Q__L<n>`,
 	);
 	assert(names[0] !== names[1], `names ${names} must differ`);
+});
+
+section("Interface literal elements and defined pointer identity");
+
+test("an embedded interface{} literal is an embed (F50)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import "fmt"
+type E interface { interface{} }
+func main() { var x any = 1; fmt.Println(x.(E)) }
+`,
+		"1\n",
+	);
+});
+
+test("an embedded interface literal with methods supplies them (R-ms5)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import "fmt"
+type F interface { interface{ M() string } }
+type X struct{}
+func (X) M() string { return "m" }
+func main() { var f F = X{}; fmt.Println(f.M()) }
+`,
+		"m\n",
+	);
+});
+
+test("an interface literal with methods in a union is rejected (R-ms6)", () => {
+	const { errors } = compile(`package main
+type C interface { interface{ M() } | int }
+func f[T C](x T) {}
+func main() {}
+`);
+	assertErrorContains(errors, "contains methods");
+});
+
+test("a named interface with methods in a union is rejected", () => {
+	const { errors } = compile(`package main
+type C interface { error | int }
+func f[T C](x T) {}
+func main() {}
+`);
+	assertErrorContains(errors, "error in union (error contains methods)");
+});
+
+const GENERIC_I = "type I[T any] interface { M(T) }";
+
+for (const [name, decls, want] of [
+	["an instantiated", "func f[T I[int] | int](x T) {}", "I[int]"],
+	["a type-parameter", "func f[T any, U I[T] | int](x U) {}", "I[T]"],
+	["a later type-parameter", "func f[T I[U] | int, U any](x T) {}", "I[U]"],
+	["a parenthesized", "func f[T (I[int]) | int](x T) {}", "I[int]"],
+	["an interface-element", "type C interface { int | I[string] }", "I[string]"],
+	["an aliased", "type A = I[int]\nfunc f[T A | int](x T) {}", "I[int]"],
+	[
+		"a generic-alias",
+		"type A[T any] = I[T]\nfunc f[T A[int] | int](x T) {}",
+		"I[int]",
+	],
+	[
+		"a generic type's",
+		"type S[T I[int] | int] struct{ x T }\nvar _ S[int]",
+		"I[int]",
+	],
+]) {
+	test(`${name} generic interface with methods in a union is rejected`, () => {
+		const { errors } = compile(
+			`package main\n${GENERIC_I}\n${decls}\nfunc main() {}\n`,
+		);
+		assertErrorContains(
+			errors,
+			`cannot use ${want} in union (${want} contains methods)`,
+		);
+	});
+}
+
+test("an unresolved generic union term reports only the unknown type", () => {
+	const { errors } = compile(`package main
+${GENERIC_I}
+func f[T I[Undef] | int](x T) {}
+func main() {}
+`);
+	assertErrorContains(errors, "Unknown type 'Undef'");
+	assertEqual(errors.length, 1);
+});
+
+test("generic method-free and non-interface union terms keep working", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import "fmt"
+${GENERIC_I}
+type B[T any] struct{ x T }
+type J[T any] interface { ~int | ~string }
+type E[T any] interface{}
+type X struct{}
+func (X) M(int) {}
+func f[T B[int] | int](x T) T { return x }
+func g[T J[int] | float64](x T) T { return x }
+func h[T E[int] | int](x T) T { return x }
+func k[T I[int]](x T) { x.M(1) }
+func main() { k(X{}); fmt.Println(f(1), g(2), g(2.5), h(3), f(B[int]{4}).x) }
+`,
+		"1 2 2.5 3 4\n",
+	);
+});
+
+test("embedding by name, any and a plain union keep working", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import "fmt"
+type Empty interface{}
+type A interface { Empty }
+type B interface { any }
+type U interface { ~int | string }
+func f[T U](x T) T { return x }
+func main() {
+	var a A = 1
+	var b B = 2
+	fmt.Println(a, b, f(3), f("s"))
+}
+`,
+		"1 2 3 s\n",
+	);
+});
+
+const PTR_DECLS = `package main
+type P1 *int
+type P2 P1
+`;
+
+test("distinct defined pointer types are not assignable (F52)", () => {
+	const { errors } = compile(`${PTR_DECLS}
+func main() { x := 1; var a P1 = &x; var b P2 = a; _ = b }
+`);
+	assertErrorContains(
+		errors,
+		"cannot use a (variable of pointer type P1) as P2 value",
+	);
+});
+
+test("distinct defined pointer types are not assignable as arguments (R-ms7)", () => {
+	const { errors } = compile(`${PTR_DECLS}
+func g(p P2) {}
+func main() { x := 1; var a P1 = &x; g(a) }
+`);
+	assertErrorContains(
+		errors,
+		"cannot use a (variable of pointer type P1) as P2 value in argument to g",
+	);
+});
+
+test("a defined pointer type is assignable to its unnamed underlying pointer", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import "fmt"
+type P1 *int
+func main() { x := 1; var a P1 = &x; var b *int = a; fmt.Println(b == &x) }
+`,
+		"true\n",
+	);
 });
 
 summarize();

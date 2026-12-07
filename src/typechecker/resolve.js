@@ -70,6 +70,18 @@ const UNTYPED_OF_CONST = {
 // importing package resolves the constraints of the imported generics.
 const CONSTRAINT_POS = new WeakSet();
 
+// Union-term spellings that can name an interface: a literal, a (qualified)
+// name, or an instantiation in any of the forms the parser produces.
+// Composite terms (`[]E`) never do and may mention type parameters that are
+// not in scope yet, so they are not resolved here.
+const UNION_INTERFACE_TERM_KINDS = new Set([
+	"InterfaceType",
+	"TypeName",
+	"GenericTypeName",
+	"InstantiationExpr",
+	"IndexExpr",
+]);
+
 // Two imported packages may both declare `Pt`, so the cache key of an
 // instance tells declarations apart by identity instead of by display name.
 const declIds = new WeakMap();
@@ -465,6 +477,21 @@ export const resolveMethods = {
 	_checkApproxTerms(union, scope) {
 		for (const term of union.terms)
 			if (term.approx) this._checkApproxTerm(term, scope);
+			else if (union.terms.length > 1) this._checkUnionTermMethods(term, scope);
+	},
+
+	// An interface with methods (literal, named or instantiated) cannot be
+	// one term of a union.
+	_checkUnionTermMethods(term, scope) {
+		if (!UNION_INTERFACE_TERM_KINDS.has(term.type?.kind)) return;
+		const errorCount = this.errors.length;
+		const t = this.resolveTypeNode(term.type, scope);
+		// A term that failed to resolve (`I[Undef]`) was already reported.
+		if (this.errors.length > errorCount) return;
+		const base = this._deepUnderlying(t);
+		if (base?.kind !== "interface" || base.methods.size === 0) return;
+		const text = typeStr(t);
+		this.err(`cannot use ${text} in union (${text} contains methods)`, term);
 	},
 
 	_checkApproxTerm(term, scope) {
