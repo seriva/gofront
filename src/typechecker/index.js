@@ -142,6 +142,16 @@ let nextPkgId = 0;
 // The declaration packages that declare the classes among the Web API globals.
 const WEB_CLASS_PACKAGES = ["dom", "fetch", "websocket"];
 
+// The [name, node] of each package-level func, type, var and const.
+function* packageLevelNames(decls) {
+	for (const d of decls) {
+		if (d.kind === "FuncDecl" || d.kind === "TypeDecl") yield [d.name, d];
+		else if (d.kind === "VarDecl" || d.kind === "ConstDecl")
+			for (const spec of d.decls ?? [])
+				for (const name of spec.names) yield [name, d];
+	}
+}
+
 export class TypeChecker {
 	constructor() {
 		// The identity of the package this checker checks: stamped on the
@@ -982,6 +992,40 @@ export class TypeChecker {
 				}
 			}
 		}
+		this._checkImportNameClashes(programs);
+	}
+
+	// A package-level name may not be an import name of any file of the
+	// package (Go's file scope and package scope share one namespace there).
+	_checkImportNameClashes(programs) {
+		const imported = new Map(); // name -> import path
+		for (const names of this._fileImports.values())
+			for (const [name, path] of names)
+				if (name !== "_" && name !== "." && !imported.has(name))
+					imported.set(name, path);
+		if (imported.size === 0) return;
+		for (const p of programs) {
+			if (p._generated || p._stdlib) continue;
+			this._setCurrentFile(p);
+			for (const [name, node] of packageLevelNames(p.decls)) {
+				const path = imported.get(name);
+				if (path !== undefined) this._reportImportClash(name, path, node);
+			}
+		}
+	}
+
+	_reportImportClash(name, path, node) {
+		const pkg = path
+			.split("/")
+			.filter((s) => !/^v\d+$/.test(s))
+			.at(-1);
+		this.err(
+			`${name} already declared through import of package ${pkg} ("${path}")`,
+			node,
+		);
+		// The clash is the diagnostic; the import is not also "unused".
+		for (const [file, names] of this._fileImports)
+			if (names.has(name)) this._fileScope(file)._used.add(name);
 	}
 
 	_checkMutablePackageVars(programs) {

@@ -912,3 +912,127 @@ test('import "." from main reports the import cycle', () => {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
+
+// ═════════════════════════════════════════════════════════════
+// Package-level names against file-scoped import names
+// ═════════════════════════════════════════════════════════════
+
+section("compiler.js — declaration vs import name");
+
+// The clash is reported once, at `want`'s file, and the import it hits is not
+// also reported unused.
+function assertClash(errors, want) {
+	assertContains(errors[0], want);
+	assertEqual(errors.filter((e) => e.includes("already declared")).length, 1);
+	assertEqual(
+		errors.some((e) => e.includes("imported and not used")),
+		false,
+	);
+}
+
+const IMPORTS_STRINGS = `package main
+
+import "strings"
+
+func A() string { return strings.ToUpper("a") }
+`;
+
+test("a func named like another file's import is rejected (F58)", () => {
+	for (const forceTarget of TARGETS) {
+		const errors = errorsOf(
+			{
+				"a.go": IMPORTS_STRINGS,
+				"b.go": `package main
+
+func strings() int { return 1 }
+
+func main() { println(A(), strings()) }
+`,
+			},
+			{ forceTarget },
+		);
+		assertClash(
+			errors,
+			"b.go: strings already declared through import of package strings",
+		);
+	}
+});
+
+test("a func named like an import of its own file is rejected (R-pfs1)", () => {
+	const errors = errorsOf({
+		"a.go": `package main
+
+import "strings"
+
+func strings() {}
+
+func main() { _ = strings.ToUpper("a") }
+`,
+	});
+	assertClash(errors, "strings already declared through import of package");
+});
+
+test("a type or var named like an import is rejected (F62, R-pfs2)", () => {
+	for (const decl of [
+		"type strings int",
+		"var strings = 1",
+		"const strings = 1",
+	]) {
+		const errors = errorsOf({
+			"a.go": IMPORTS_STRINGS,
+			"b.go": `package main
+
+${decl}
+
+func main() { println(A()) }
+`,
+		});
+		assertClash(
+			errors,
+			"b.go: strings already declared through import of package strings",
+		);
+	}
+	const same = errorsOf({
+		"a.go": `package main
+
+import "strings"
+
+type strings int
+
+func main() {}
+`,
+	});
+	assertClash(same, "strings already declared through import of package");
+});
+
+test("a declaration named like an import alias is rejected (R-pfs3)", () => {
+	const errors = errorsOf({
+		"a.go": `package main
+
+import s "strings"
+
+func A() string { return s.ToUpper("a") }
+`,
+		"b.go": `package main
+
+func s() {}
+
+func main() { println(A()) }
+`,
+	});
+	assertClash(errors, "b.go: s already declared through import of package");
+});
+
+test("a local named like another file's import compiles (control)", () => {
+	const errors = errorsOf({
+		"a.go": IMPORTS_STRINGS,
+		"b.go": `package main
+
+func main() {
+	strings := 1
+	println(A(), strings)
+}
+`,
+	});
+	assertEqual(errors.length, 0);
+});
