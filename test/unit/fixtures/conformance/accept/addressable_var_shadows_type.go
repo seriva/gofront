@@ -10,8 +10,10 @@ func main() {
 	_ = p
 	{
 		type Q int
-		var Q int
-		Q = 3
-		_ = &Q
+		{
+			var Q int
+			Q = 3
+			_ = &Q
+		}
 	}
 }

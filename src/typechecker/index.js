@@ -803,7 +803,8 @@ export class TypeChecker {
 			const type = spec.type
 				? this.resolveTypeNode(spec.type, this.globals)
 				: ANY;
-			for (const name of spec.names) this.globals.define(name, type);
+			for (const name of spec.names)
+				this.globals.define(name, type, "package-level variable");
 		}
 	}
 
@@ -865,6 +866,7 @@ export class TypeChecker {
 		this._checkDirectivesAndImportsPass(programs);
 		this._registerConstExprs(programs);
 		this._registerVarSpecs(programs);
+		this._registerPackageFuncs(programs);
 		this._markConstraintPositions(programs);
 		this._collectingTypes = true;
 		this._methodsPending = true;
@@ -1359,6 +1361,27 @@ export class TypeChecker {
 						});
 	}
 
+	// Every package-level value (func, var, const) by name, with the kind a
+	// diagnostic calls it and its declaration, before any of them is
+	// collected: a type position that names one is "not a type", and an
+	// array length that calls one (a func or var named `int`, a const named
+	// `len`) is no conversion or builtin, however early types are resolved.
+	_registerPackageFuncs(programs) {
+		this._pkgValues = new Map();
+		for (const p of programs)
+			for (const d of p.decls) {
+				if (d.kind === "FuncDecl")
+					this._pkgValues.set(d.name, { kind: "function", decl: d });
+				if (d.kind === "ConstDecl" || d.kind === "VarDecl") {
+					const kind =
+						d.kind === "ConstDecl" ? "constant" : "package-level variable";
+					for (const spec of d.decls)
+						for (const name of spec.names)
+							this._pkgValues.set(name, { kind, spec });
+				}
+			}
+	}
+
 	_collectVarsConstsPass(programs) {
 		for (const p of programs) {
 			this._setCurrentFile(p);
@@ -1571,13 +1594,14 @@ export class TypeChecker {
 	}
 
 	collectType(decl, scope = null) {
+		this._reportLocalTypeRedeclared(decl, scope);
 		if (
 			scope &&
 			!this._collectingTypes &&
 			this._precollectedLocalDecls?.has(decl) &&
 			this.types.has(decl.name)
 		) {
-			this._defineTypeBinding(decl.name, this.types.get(decl.name), scope);
+			this._defineTypeBinding(decl, this.types.get(decl.name), scope);
 			return;
 		}
 		if (this._rejectLocalGeneric(decl, scope)) return;
@@ -1637,7 +1661,7 @@ export class TypeChecker {
 				underlying.methods = new Map();
 			}
 			this.types.set(decl.name, named);
-			this._defineTypeBinding(decl.name, named, scope);
+			this._defineTypeBinding(decl, named, scope);
 			return;
 		}
 		// A type declared inside a function is registered before its fields
@@ -1651,7 +1675,7 @@ export class TypeChecker {
 		if (decl.isAlias) {
 			// type A = B — transparent alias, A and B are identical types
 			this.types.set(decl.name, underlying);
-			this._defineTypeBinding(decl.name, underlying, scope);
+			this._defineTypeBinding(decl, underlying, scope);
 			return;
 		}
 		const pkgName = this._currentPkgName ?? this.pkgName;
@@ -1678,7 +1702,7 @@ export class TypeChecker {
 			if (named._pkgName) underlying._pkgName = named._pkgName;
 		}
 		this.types.set(decl.name, named);
-		this._defineTypeBinding(decl.name, named, scope);
+		this._defineTypeBinding(decl, named, scope);
 	}
 
 	// The underlying type of a type declared over the defined type `base`
@@ -1714,9 +1738,14 @@ export class TypeChecker {
 	// binds the name in that block's scope only (`_localTypes` lets type
 	// resolution tell it from a package-level type); the package scope is never
 	// touched, so a package-level name of any kind stays what it is.
-	_defineTypeBinding(name, type, scope) {
-		if (scope && scope !== this.globals) this._localTypes.add(name);
-		(scope ?? this.globals).defineType(name, type);
+	// A local type renamed apart (`T__L1`) is also noted under the name the
+	// source spells, so a declaration of that name in its block redeclares it.
+	_defineTypeBinding(decl, type, scope) {
+		if (scope && scope !== this.globals) {
+			this._localTypes.add(decl.name);
+			scope.noteWrittenType(decl._written ?? decl.name);
+		}
+		(scope ?? this.globals).defineType(decl.name, type);
 	}
 
 	_registerLocalTypePlaceholder(decl, scope) {
@@ -1730,7 +1759,7 @@ export class TypeChecker {
 			...(pkgName && { _pkgName: pkgName }),
 		};
 		this.types.set(decl.name, placeholder);
-		this._defineTypeBinding(decl.name, placeholder, scope);
+		this._defineTypeBinding(decl, placeholder, scope);
 	}
 
 	// type A[P any] = T[P] — Go 1.24 generic alias. The declaration is a
@@ -1989,8 +2018,8 @@ export class TypeChecker {
 	// attribute `expr`, `forStmt`) is type-checked in the enclosing scope.
 	_checkTemplDecl(decl, outer) {
 		const inner = new Scope(outer);
-		for (const p of decl.params)
-			inner.define(p.name, this._paramType(p, inner));
+		const params = this._paramBindings(decl.params, inner);
+		this._bindSignature(inner, params, decl);
 		this._checkTemplNodes(decl.body, inner);
 	}
 
@@ -2223,10 +2252,11 @@ export class TypeChecker {
 		}
 		const inner = new Scope(outer);
 		this._injectTypeParams(decl, inner, outer);
-		for (const p of decl.params) {
-			inner.define(p.name, this._paramType(p, inner));
-		}
-		const returnType = this._setupFuncReturnType(decl, inner);
+		// Signature types resolve before the parameters are bound: a parameter
+		// named like a type does not shadow it there.
+		const params = this._paramBindings(decl.params, inner);
+		const { returnType, results } = this._setupFuncReturnType(decl, inner);
+		this._bindSignature(inner, [...params, ...results], decl);
 		const savedSharedAlloc = this._sharedAllocOk;
 		this._sharedAllocOk = decl.name === "init";
 		this._runFuncBody(decl, inner, returnType);
@@ -2253,16 +2283,16 @@ export class TypeChecker {
 				? decl.recvType.name
 				: decl.recvType.name;
 		const recvNamedType = this.types.get(recvTypeName);
-		this._injectGenericReceiverTypeParams(inner, recvNamedType);
+		this._injectGenericReceiverTypeParams(inner, recvNamedType, decl.recvType);
 		const recvType = this._methodReceiverType(decl, recvNamedType, outer);
-		inner.define(
-			decl.recvName,
-			decl.recvPointer ? { kind: "pointer", base: recvType } : recvType,
-		);
-		for (const p of decl.params) {
-			inner.define(p.name, this._paramType(p, inner));
-		}
-		const returnType = this._setupFuncReturnType(decl, inner);
+		const params = this._paramBindings(decl.params, inner);
+		const { returnType, results } = this._setupFuncReturnType(decl, inner);
+		const recv = {
+			name: decl.recvName,
+			type: decl.recvPointer ? { kind: "pointer", base: recvType } : recvType,
+			varKind: "parameter",
+		};
+		this._bindSignature(inner, [recv, ...params, ...results], decl);
 		const savedRecvGeneric = this._recvGeneric;
 		this._recvGeneric = recvNamedType?._generic;
 		try {
@@ -2271,6 +2301,29 @@ export class TypeChecker {
 			this._recvGeneric = savedRecvGeneric;
 		}
 		this._checkMissingReturn(decl, returnType, "method");
+	}
+
+	// The parameters of a signature to bind, their types resolved in `scope`.
+	_paramBindings(params, scope) {
+		return params.map((p) => ({
+			name: p.name,
+			type: this._paramType(p, scope),
+			varKind: "parameter",
+		}));
+	}
+
+	// Binds a signature's receiver, parameters and named results in the
+	// function scope once every type in the signature is resolved, so a
+	// parameter named like a type does not shadow it there. They share the
+	// block with the type parameters: a name repeated among them is
+	// redeclared, as in Go, and the first declaration stays.
+	_bindSignature(inner, bindings, at) {
+		for (const { name, type, varKind } of bindings) {
+			if (!name) continue;
+			if (name !== "_" && inner.declaresHere(name))
+				this.err(`${name} redeclared in this block`, at);
+			else inner.define(name, type, varKind);
+		}
 	}
 
 	// A variadic parameter `xs ...T` is a `[]T` inside the body (the signature
@@ -2305,21 +2358,24 @@ export class TypeChecker {
 		return this.instantiateGenericWithArgs(generic, generic.typeParams);
 	}
 
-	_injectGenericReceiverTypeParams(inner, recvNamedType) {
+	_injectGenericReceiverTypeParams(inner, recvNamedType, recvTypeNode) {
 		if (!recvNamedType?._generic) return;
+		const spelled = new Set((recvTypeNode?.typeArgs ?? []).map((a) => a?.name));
 		for (const tp of recvNamedType._generic.typeParams) {
-			inner.defineType(tp.name, tp);
+			inner.defineType(tp.name, tp, !spelled.has(tp.name));
 		}
 	}
 
+	// The function's result type, and its named results to bind (none when
+	// they are unnamed).
 	_setupFuncReturnType(decl, inner) {
 		let returnType = decl.returnType
 			? this.resolveTypeNode(decl.returnType, inner)
 			: VOID;
-		const hasNamedReturns = this._injectNamedReturns(decl.returnType, inner);
-		if (hasNamedReturns && returnType)
+		const results = this._namedResults(decl.returnType, inner);
+		if (results && returnType)
 			returnType = copyType(returnType, { _hasNamedReturns: true });
-		return returnType;
+		return { returnType, results: results ?? [] };
 	}
 
 	_runFuncBody(decl, inner, returnType) {
@@ -2353,14 +2409,16 @@ export class TypeChecker {
 		}
 	}
 
-	// Named result types resolve in the function scope, so a result of a type
-	// parameter's type (`(r T)`) sees T.
-	_injectNamedReturns(returnTypeNode, scope) {
-		if (!returnTypeNode?._namedReturns) return false;
-		for (const { name, type } of returnTypeNode._namedReturns) {
-			if (name) scope.define(name, this.resolveTypeNode(type, scope));
-		}
-		return true;
+	// The named results to bind, or null when the results are unnamed. Their
+	// types resolve in the function scope, so a result of a type parameter's
+	// type (`(r T)`) sees T.
+	_namedResults(returnTypeNode, scope) {
+		if (!returnTypeNode?._namedReturns) return null;
+		return returnTypeNode._namedReturns.map(({ name, type }) => ({
+			name,
+			type: this.resolveTypeNode(type, scope),
+			varKind: "result variable",
+		}));
 	}
 
 	// The type of a variable declared without one from a value of type `t`.
@@ -2461,6 +2519,7 @@ export class TypeChecker {
 		this._sharedAllocOk = scope === this.globals;
 		for (const spec of decl.decls) {
 			let type = spec.type ? this.resolveTypeNode(spec.type, scope) : null;
+			this._reportLocalRedeclared(spec, scope);
 			if (spec._embeds && scope === this.globals)
 				this._checkEmbedSpec(spec, type ?? ANY);
 			if (spec.value) {
@@ -2498,15 +2557,51 @@ export class TypeChecker {
 							undefined,
 							spec.names.length === spec.value.length,
 						);
-					scope.defineLocal(spec.names[i], varType, spec._namePos?.[i]);
+					scope.defineLocal(
+						spec.names[i],
+						varType,
+						spec._namePos?.[i],
+						this._varKindOf(scope),
+					);
 				}
 			} else {
 				if (!type) type = ANY;
 				for (let i = 0; i < spec.names.length; i++)
-					scope.defineLocal(spec.names[i], type, spec._namePos?.[i]);
+					scope.defineLocal(
+						spec.names[i],
+						type,
+						spec._namePos?.[i],
+						this._varKindOf(scope),
+					);
 			}
 		}
 		this._sharedAllocOk = savedSharedAlloc;
+	}
+
+	// `var v` or `const v` where the block already binds `v` (a variable,
+	// constant, type, parameter, or a type switch clause's binding), or the
+	// spec names `v` twice: Go rejects the second declaration.
+	_reportLocalRedeclared(spec, scope) {
+		if (scope === this.globals) return;
+		spec.names.forEach((name, i) => {
+			if (name === "_") return;
+			if (!scope.declaresHere(name) && spec.names.indexOf(name) === i) return;
+			this.err(`${name} redeclared in this block`, spec._namePos?.[i] ?? spec);
+		});
+	}
+
+	// `type T` where the block already binds `T` (a variable, constant or
+	// another type): Go rejects the second declaration.
+	_reportLocalTypeRedeclared(decl, scope) {
+		if (!scope || scope === this.globals || this._collectingTypes) return;
+		const name = decl._written ?? decl.name;
+		if (name !== "_" && scope.declaresHere(name))
+			this.err(`${name} redeclared in this block`, decl);
+	}
+
+	// What a variable declared in `scope` is called in a diagnostic.
+	_varKindOf(scope) {
+		return scope === this.globals ? "package-level variable" : "local variable";
 	}
 
 	// The type of each value a `var` spec binds (a multi-value call or a
@@ -2563,6 +2658,7 @@ export class TypeChecker {
 
 	checkConstDecl(decl, scope) {
 		for (const spec of decl.decls) {
+			this._reportLocalRedeclared(spec, scope);
 			const failed = [];
 			const valTypes = spec.value.map((v) => {
 				const errorCount = this.errors.length;

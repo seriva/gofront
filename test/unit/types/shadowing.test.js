@@ -2492,7 +2492,7 @@ func main() {
 }`),
 		{ target: "js" },
 	);
-	assertErrorContains(errors, "Unknown type 'nil'");
+	assertErrorContains(errors, "nil (local variable) is not a type");
 });
 
 test("labels and branches named true or false compile", async () => {
@@ -3605,3 +3605,307 @@ func main() {
 		assertEqual(errors.length, 0);
 	});
 }
+
+// ── A nearer value binding is not a type ─────────────────────
+
+section("Type names resolve through scope");
+
+const NOT_A_TYPE = [
+	[
+		"type switch case (local int)",
+		"func main() {\n\tint := 1\n\tswitch any(1).(type) {\n\tcase int:\n\t}\n\t_ = int\n}",
+		"int (local variable) is not a type",
+	],
+	[
+		"var decl (local int32)",
+		"func main() {\n\tint32 := 1\n\tvar x int32 = 2\n\t_, _ = x, int32\n}",
+		"int32 (local variable) is not a type",
+	],
+	[
+		"constant shadows a predeclared type",
+		"const int32 = 1\n\nfunc main() {\n\tvar x int32\n\t_ = x\n}",
+		"int32 (constant) is not a type",
+	],
+	[
+		"local variable shadows a named type",
+		"type T struct{}\n\nfunc main() {\n\tT := 1\n\tvar x T\n\t_, _ = x, T\n}",
+		"T (local variable) is not a type",
+	],
+	[
+		"local string used in a slice type",
+		'func main() {\n\tstring := "a"\n\t_ = []string{}\n\t_ = string\n}',
+		"string (local variable) is not a type",
+	],
+	[
+		"parameter shadows a named type",
+		"type T struct{}\n\nfunc f(T int) {\n\tvar x T\n\t_ = x\n}\n\nfunc main() { f(1) }",
+		"T (parameter) is not a type",
+	],
+	[
+		"result variable shadows a named type",
+		"type T struct{}\n\nfunc f() (T int) {\n\tvar x T\n\t_ = x\n\treturn\n}\n\nfunc main() { f() }",
+		"T (result variable) is not a type",
+	],
+	[
+		"package-level variable shadows int",
+		"var int = 3\n\nfunc main() {\n\tvar x int\n\t_ = x\n}",
+		"int (package-level variable) is not a type",
+	],
+	[
+		"composite literal of a local variable",
+		"type T struct{ A int }\n\nfunc main() {\n\tT := 1\n\t_ = T{A: 1}\n}",
+		"T (local variable) is not a type",
+	],
+	[
+		"func signature type",
+		"type T struct{}\n\nfunc main() {\n\tT := 1\n\tvar f func(T)\n\t_, _ = f, T\n}",
+		"T (local variable) is not a type",
+	],
+	[
+		"explicit type argument",
+		"func id[T any](x T) T { return x }\n\nfunc main() {\n\tint := 2\n\t_ = id[int](3)\n\t_ = int\n}",
+		"int (local variable) is not a type",
+	],
+	[
+		"make element type",
+		"func main() {\n\tint := 2\n\t_ = make([]int, 1)\n\t_ = int\n}",
+		"int (local variable) is not a type",
+	],
+	[
+		"local constant named like a type",
+		"type T struct{}\n\nfunc main() {\n\tconst T = 1\n\tvar x T\n\t_ = x\n}",
+		"T (constant) is not a type",
+	],
+	[
+		"package-level function named like a type",
+		"func T() {}\n\nfunc main() {\n\tvar x T\n\t_ = x\n}",
+		"T (function) is not a type",
+	],
+	[
+		"struct field typed by a package-level function name",
+		"func int() {}\n\ntype S struct{ a int }\n\nfunc main() { _ = S{} }",
+		"int (function) is not a type",
+	],
+	[
+		"struct field typed by a package-level constant name",
+		"const T = 1\n\ntype S struct{ a T }\n\nfunc main() { _ = S{} }",
+		"T (constant) is not a type",
+	],
+	[
+		"function literal parameter",
+		"type T struct{}\n\nfunc main() {\n\t_ = func(T int) {\n\t\tvar x T\n\t\t_ = x\n\t}\n}",
+		"T (parameter) is not a type",
+	],
+];
+
+for (const target of ["js", "both", "wasm"]) {
+	for (const [what, src, want] of NOT_A_TYPE) {
+		test(`${what} is not a type (${target})`, () => {
+			const full = `package main\n\n${src}\n`;
+			const errors =
+				target === "wasm"
+					? (compileWasm(full).errors ?? [])
+					: (compile(full, { target }).errors ?? []);
+			assertErrorContains(errors, want);
+		});
+	}
+}
+
+test("a type parameter spelled int32 still shadows the type (F57)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func half[int32 any](x float64, _ int32) float64 { return x / 2 }
+
+func main() {
+	fmt.Println(half(5, "a"))
+}
+`,
+		"2.5\n",
+	);
+});
+
+test("a local function value named like a type is still called (sn5)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type T int
+
+func main() {
+	T := func(x int) int { return x }
+	fmt.Println(T(2))
+}
+`,
+		"2\n",
+	);
+});
+
+test("parameter types and results resolve before the parameters bind", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type T int
+
+func f(T T, x T) T { return T + x }
+
+func g(a int) (r T) { r = T(a); return }
+
+func main() {
+	fmt.Println(f(1, 2), g(4))
+}
+`,
+		"3 4\n",
+	);
+});
+
+const LOCAL_TYPE_SHADOW = [
+	[
+		"switch-init value shadows a local type of another function (F93)",
+		`func a() {
+	type P int
+	var v P = 1
+	_ = v
+}
+
+func b() {
+	type P int
+	var v any = 1
+	switch P := 5; v.(type) {
+	case P:
+		_ = P
+	}
+}
+
+func main() { a(); b() }`,
+	],
+	[
+		"if-init value shadows a local type",
+		`func b() {
+	type P int
+	if P := 5; P > 1 {
+		var x P
+		_ = x
+	}
+}
+
+func main() { b() }`,
+	],
+	[
+		"if-init value shadows a local type of another function",
+		`func a() {
+	type P int
+	var v P = 1
+	_ = v
+}
+
+func b() {
+	type P int
+	if P := 5; P > 1 {
+		var x P
+		_ = x
+	}
+}
+
+func main() { a(); b() }`,
+	],
+];
+
+for (const target of ["js", "both", "wasm"]) {
+	for (const [what, src] of LOCAL_TYPE_SHADOW) {
+		test(`${what} reports P as a local variable (${target})`, () => {
+			const full = `package main\n\n${src}\n`;
+			const errors =
+				target === "wasm"
+					? (compileWasm(full).errors ?? [])
+					: (compile(full, { target }).errors ?? []);
+			assertErrorContains(errors, "P (local variable) is not a type");
+		});
+	}
+}
+
+test("a nested local type shadows the value again", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	x := 1
+	{
+		type x int
+		var y x = 7
+		fmt.Println(y)
+	}
+	fmt.Println(x)
+}
+`,
+		"7\n1\n",
+	);
+});
+
+// ── A var cannot redeclare a name of its own block ───────────
+
+section("Redeclared variables in one block");
+
+const REDECLARED = [
+	[
+		"type switch clause binding",
+		"v",
+		"func main() {\n\tvar a any = 1\n\tswitch v := a.(type) {\n\tcase int:\n\t\tvar v = v * 2\n\t\t_ = v\n\t}\n}",
+	],
+	["local variable", "x", "func main() {\n\tx := 1\n\tvar x = 2\n\t_ = x\n}"],
+	[
+		"parameter",
+		"x",
+		"func f(x int) {\n\tvar x = 2\n\t_ = x\n}\n\nfunc main() { f(1) }",
+	],
+];
+
+for (const target of ["js", "both", "wasm"]) {
+	for (const [what, name, src] of REDECLARED) {
+		test(`var redeclaring a ${what} is rejected (${target})`, () => {
+			const full = `package main\n\n${src}\n`;
+			const errors =
+				target === "wasm"
+					? (compileWasm(full).errors ?? [])
+					: (compile(full, { target }).errors ?? []);
+			assertErrorContains(errors, `${name} redeclared in this block`);
+		});
+	}
+}
+
+test("a var in an inner block or another clause may reuse the name", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	var a any = 1
+	switch v := a.(type) {
+	case int:
+		{
+			var v = v * 2
+			fmt.Println(v)
+		}
+	case string:
+		var w = 1
+		fmt.Println(v, w)
+	}
+	x := 1
+	{
+		var x = 2
+		fmt.Println(x)
+	}
+	fmt.Println(x)
+}
+`,
+		"2\n2\n1\n",
+	);
+});

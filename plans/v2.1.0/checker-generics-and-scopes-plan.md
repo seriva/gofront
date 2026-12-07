@@ -169,15 +169,15 @@ Re-probed on `main` `5dd68224` (no `src/` change since `51365840`) via `.probes/
 > Scheduled from review follow-ups (2026-12-01); tightened by `/bs-plan review` (2026-12-01). Every task also adds one fixture per fixed row under `test/unit/fixtures/conformance/{reject,accept}/` (Done means 2). Valid-Go `Test:` rows run on `js`, `both`, `wasm`.
 
 ### Phase 1: Type names resolve through scope (root `type-name-scope`)
-- [ ] Task 1.1: `resolveTypeNode` reports a nearer value binding as Go's `X (<kind>) is not a type`; `var` bindings record their sub-kind (param/result/local/package) (F12, F81, S-name1–S-name3, R-name1–R-name7)
+- [x] Task 1.1: `resolveTypeNode` reports a nearer value binding as Go's `X (<kind>) is not a type`; `var` bindings record their sub-kind (param/result/local/package) (F12, F81, S-name1–S-name3, R-name1–R-name7)
   - Files: `src/typechecker/resolve.js`, `src/typechecker/types.js` (`Scope`), `src/typechecker/index.js` (param/result/package-var binders)
   - Test: `test/unit/types/shadowing.test.js`: the 15 rejected programs with Go's substrings (`local variable`, `parameter`, `result variable`, `package-level variable`, `constant`, `function`); controls F57 (`2.5`) and `sn5_conv` (`2`)
   - Done when: all rejected with Go's text; controls print; `npm run check` (examples) passes
-- [ ] Task 1.2: `isTypeRef` applies `values` shadowing to `TypeName`; a nested local `TypeDecl` re-shadows (F93)
+- [x] Task 1.2: `isTypeRef` applies `values` shadowing to `TypeName`; a nested local `TypeDecl` re-shadows (F93)
   - Files: `src/lower/local-types.js`
   - Test: same file: F93 exact (with `func a`), the `if P := 5; … { var x P }` form, and `x := 1; { type x int; var y x }` still compiles
   - Done when: F93 forms report `P (local variable) is not a type`
-- [ ] Task 1.3: Package-level array lengths fold with package names bound (F101); reject `var v = ...` in a type-switch clause redeclaring the switch variable (folded 2026-12-02)
+- [x] Task 1.3: Package-level array lengths fold with package names bound (F101); reject `var v = ...` in a type-switch clause redeclaring the switch variable (folded 2026-12-02)
   - Files: `src/typechecker/resolve.js`, `src/typechecker/constants.js`, `src/typechecker/statements.js`
   - Test: `test/unit/types/array-length.test.js`: F101 (`must be constant`); `test/unit/types/shadowing.test.js`: `switch v := a.(type) { case int: var v = v * 2 }` (`v redeclared in this block`)
   - Done when: both rejected with Go's text
