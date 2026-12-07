@@ -803,7 +803,8 @@ export class TypeChecker {
 			const type = spec.type
 				? this.resolveTypeNode(spec.type, this.globals)
 				: ANY;
-			for (const name of spec.names) this.globals.define(name, type);
+			for (const name of spec.names)
+				this.globals.define(name, type, "package-level variable");
 		}
 	}
 
@@ -1989,8 +1990,10 @@ export class TypeChecker {
 	// attribute `expr`, `forStmt`) is type-checked in the enclosing scope.
 	_checkTemplDecl(decl, outer) {
 		const inner = new Scope(outer);
-		for (const p of decl.params)
-			inner.define(p.name, this._paramType(p, inner));
+		const types = decl.params.map((p) => this._paramType(p, inner));
+		decl.params.forEach((p, i) => {
+			inner.define(p.name, types[i], "parameter");
+		});
 		this._checkTemplNodes(decl.body, inner);
 	}
 
@@ -2223,10 +2226,13 @@ export class TypeChecker {
 		}
 		const inner = new Scope(outer);
 		this._injectTypeParams(decl, inner, outer);
-		for (const p of decl.params) {
-			inner.define(p.name, this._paramType(p, inner));
-		}
+		// Signature types resolve before the parameters are bound: a parameter
+		// named like a type does not shadow it there.
+		const paramTypes = decl.params.map((p) => this._paramType(p, inner));
 		const returnType = this._setupFuncReturnType(decl, inner);
+		decl.params.forEach((p, i) => {
+			inner.define(p.name, paramTypes[i], "parameter");
+		});
 		const savedSharedAlloc = this._sharedAllocOk;
 		this._sharedAllocOk = decl.name === "init";
 		this._runFuncBody(decl, inner, returnType);
@@ -2255,14 +2261,16 @@ export class TypeChecker {
 		const recvNamedType = this.types.get(recvTypeName);
 		this._injectGenericReceiverTypeParams(inner, recvNamedType);
 		const recvType = this._methodReceiverType(decl, recvNamedType, outer);
+		const paramTypes = decl.params.map((p) => this._paramType(p, inner));
+		const returnType = this._setupFuncReturnType(decl, inner);
 		inner.define(
 			decl.recvName,
 			decl.recvPointer ? { kind: "pointer", base: recvType } : recvType,
+			"parameter",
 		);
-		for (const p of decl.params) {
-			inner.define(p.name, this._paramType(p, inner));
-		}
-		const returnType = this._setupFuncReturnType(decl, inner);
+		decl.params.forEach((p, i) => {
+			inner.define(p.name, paramTypes[i], "parameter");
+		});
 		const savedRecvGeneric = this._recvGeneric;
 		this._recvGeneric = recvNamedType?._generic;
 		try {
@@ -2357,9 +2365,12 @@ export class TypeChecker {
 	// parameter's type (`(r T)`) sees T.
 	_injectNamedReturns(returnTypeNode, scope) {
 		if (!returnTypeNode?._namedReturns) return false;
-		for (const { name, type } of returnTypeNode._namedReturns) {
-			if (name) scope.define(name, this.resolveTypeNode(type, scope));
-		}
+		const resolved = returnTypeNode._namedReturns.map(({ type }) =>
+			this.resolveTypeNode(type, scope),
+		);
+		returnTypeNode._namedReturns.forEach(({ name }, i) => {
+			if (name) scope.define(name, resolved[i], "result variable");
+		});
 		return true;
 	}
 
@@ -2498,15 +2509,30 @@ export class TypeChecker {
 							undefined,
 							spec.names.length === spec.value.length,
 						);
-					scope.defineLocal(spec.names[i], varType, spec._namePos?.[i]);
+					scope.defineLocal(
+						spec.names[i],
+						varType,
+						spec._namePos?.[i],
+						this._varKindOf(scope),
+					);
 				}
 			} else {
 				if (!type) type = ANY;
 				for (let i = 0; i < spec.names.length; i++)
-					scope.defineLocal(spec.names[i], type, spec._namePos?.[i]);
+					scope.defineLocal(
+						spec.names[i],
+						type,
+						spec._namePos?.[i],
+						this._varKindOf(scope),
+					);
 			}
 		}
 		this._sharedAllocOk = savedSharedAlloc;
+	}
+
+	// What a variable declared in `scope` is called in a diagnostic.
+	_varKindOf(scope) {
+		return scope === this.globals ? "package-level variable" : "local variable";
 	}
 
 	// The type of each value a `var` spec binds (a multi-value call or a

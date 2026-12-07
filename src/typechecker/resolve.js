@@ -291,6 +291,11 @@ export const resolveMethods = {
 					const fromScope = scope.lookup(node.name);
 					if (fromScope?.kind === "typeParam") return fromScope;
 					if (fromScope?.kind === "aliasArg") return fromScope.type;
+					// Generated Go names predeclared types whatever the user bound.
+					const valueKind =
+						this._ungated === 0 ? scope.valueKindOf(node.name) : null;
+					if (valueKind)
+						return this.err(`${node.name} (${valueKind}) is not a type`, node);
 				}
 				if (BASIC_TYPES[node.name])
 					return node.name === "any" ? DECLARED_ANY : BASIC_TYPES[node.name];

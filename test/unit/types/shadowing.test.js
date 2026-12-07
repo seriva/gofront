@@ -2492,7 +2492,7 @@ func main() {
 }`),
 		{ target: "js" },
 	);
-	assertErrorContains(errors, "Unknown type 'nil'");
+	assertErrorContains(errors, "nil (local variable) is not a type");
 });
 
 test("labels and branches named true or false compile", async () => {
@@ -3605,3 +3605,151 @@ func main() {
 		assertEqual(errors.length, 0);
 	});
 }
+
+// ── A nearer value binding is not a type ─────────────────────
+
+section("Type names resolve through scope");
+
+const NOT_A_TYPE = [
+	[
+		"type switch case (local int)",
+		"func main() {\n\tint := 1\n\tswitch any(1).(type) {\n\tcase int:\n\t}\n\t_ = int\n}",
+		"int (local variable) is not a type",
+	],
+	[
+		"var decl (local int32)",
+		"func main() {\n\tint32 := 1\n\tvar x int32 = 2\n\t_, _ = x, int32\n}",
+		"int32 (local variable) is not a type",
+	],
+	[
+		"constant shadows a predeclared type",
+		"const int32 = 1\n\nfunc main() {\n\tvar x int32\n\t_ = x\n}",
+		"int32 (constant) is not a type",
+	],
+	[
+		"local variable shadows a named type",
+		"type T struct{}\n\nfunc main() {\n\tT := 1\n\tvar x T\n\t_, _ = x, T\n}",
+		"T (local variable) is not a type",
+	],
+	[
+		"local string used in a slice type",
+		'func main() {\n\tstring := "a"\n\t_ = []string{}\n\t_ = string\n}',
+		"string (local variable) is not a type",
+	],
+	[
+		"parameter shadows a named type",
+		"type T struct{}\n\nfunc f(T int) {\n\tvar x T\n\t_ = x\n}\n\nfunc main() { f(1) }",
+		"T (parameter) is not a type",
+	],
+	[
+		"result variable shadows a named type",
+		"type T struct{}\n\nfunc f() (T int) {\n\tvar x T\n\t_ = x\n\treturn\n}\n\nfunc main() { f() }",
+		"T (result variable) is not a type",
+	],
+	[
+		"package-level variable shadows int",
+		"var int = 3\n\nfunc main() {\n\tvar x int\n\t_ = x\n}",
+		"int (package-level variable) is not a type",
+	],
+	[
+		"composite literal of a local variable",
+		"type T struct{ A int }\n\nfunc main() {\n\tT := 1\n\t_ = T{A: 1}\n}",
+		"T (local variable) is not a type",
+	],
+	[
+		"func signature type",
+		"type T struct{}\n\nfunc main() {\n\tT := 1\n\tvar f func(T)\n\t_, _ = f, T\n}",
+		"T (local variable) is not a type",
+	],
+	[
+		"explicit type argument",
+		"func id[T any](x T) T { return x }\n\nfunc main() {\n\tint := 2\n\t_ = id[int](3)\n\t_ = int\n}",
+		"int (local variable) is not a type",
+	],
+	[
+		"make element type",
+		"func main() {\n\tint := 2\n\t_ = make([]int, 1)\n\t_ = int\n}",
+		"int (local variable) is not a type",
+	],
+	[
+		"local constant named like a type",
+		"type T struct{}\n\nfunc main() {\n\tconst T = 1\n\tvar x T\n\t_ = x\n}",
+		"T (constant) is not a type",
+	],
+	[
+		"package-level function named like a type",
+		"func T() {}\n\nfunc main() {\n\tvar x T\n\t_ = x\n}",
+		"T (function) is not a type",
+	],
+	[
+		"function literal parameter",
+		"type T struct{}\n\nfunc main() {\n\t_ = func(T int) {\n\t\tvar x T\n\t\t_ = x\n\t}\n}",
+		"T (parameter) is not a type",
+	],
+];
+
+for (const target of ["js", "both", "wasm"]) {
+	for (const [what, src, want] of NOT_A_TYPE) {
+		test(`${what} is not a type (${target})`, () => {
+			const full = `package main\n\n${src}\n`;
+			const errors =
+				target === "wasm"
+					? (compileWasm(full).errors ?? [])
+					: (compile(full, { target }).errors ?? []);
+			assertErrorContains(errors, want);
+		});
+	}
+}
+
+test("a type parameter spelled int32 still shadows the type (F57)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func half[int32 any](x float64, _ int32) float64 { return x / 2 }
+
+func main() {
+	fmt.Println(half(5, "a"))
+}
+`,
+		"2.5\n",
+	);
+});
+
+test("a local function value named like a type is still called (sn5)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type T int
+
+func main() {
+	T := func(x int) int { return x }
+	fmt.Println(T(2))
+}
+`,
+		"2\n",
+	);
+});
+
+test("parameter types and results resolve before the parameters bind", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type T int
+
+func f(T T, x T) T { return T + x }
+
+func g(a int) (r T) { r = T(a); return }
+
+func main() {
+	fmt.Println(f(1, 2), g(4))
+}
+`,
+		"3 4\n",
+	);
+});

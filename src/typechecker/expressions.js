@@ -1843,7 +1843,11 @@ export const expressionCheckMethods = {
 		}
 		const inner = new Scope(scope);
 		for (const p of expr.params)
-			inner.define(p.name, p.type ? this._paramType(p, scope) : ANY);
+			inner.define(
+				p.name,
+				p.type ? this._paramType(p, scope) : ANY,
+				"parameter",
+			);
 		const ret = expr.returnType
 			? this.resolveTypeNode(expr.returnType, scope)
 			: VOID;

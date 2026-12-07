@@ -1372,12 +1372,14 @@ export class Scope {
 		this._constExprs = new Map(); // name -> AST initializer expr
 		this._used = new Set(); // names referenced in this scope
 	}
-	_bind(name, kind, type, node = null, local = false) {
-		this.objects.set(name, { kind, type, node, local });
+	_bind(name, kind, type, node = null, local = false, varKind = null) {
+		this.objects.set(name, { kind, type, node, local, varKind });
 	}
-	// Binds `name` to a value: a variable, parameter or result.
-	define(name, type) {
-		this._bind(name, "var", type);
+	// Binds `name` to a value: a variable, parameter or result. `varKind` is
+	// what a diagnostic calls it when it is used as a type (`parameter`,
+	// `result variable`, `package-level variable`, `local variable`).
+	define(name, type, varKind = null) {
+		this._bind(name, "var", type, null, false, varKind);
 	}
 	// Binds `name` to a value whose type `typeOf()` supplies on first use, so a
 	// type that is costly to build is built only for a program that reads it.
@@ -1412,15 +1414,31 @@ export class Scope {
 	defineType(name, type) {
 		this._bind(name, "type", type);
 	}
+	// What a use of `name` as a type is reported as when the nearest binding is
+	// a value (`local variable`, `constant`, `function`, ...), else null: a
+	// type declaration, type parameter, generic alias argument, package or
+	// predeclared name is not a value.
+	valueKindOf(name) {
+		const obj = this.lookupObject(name);
+		if (!obj) return null;
+		if (obj.kind === "const") return "constant";
+		if (obj.kind === "func") return "function";
+		if (obj.kind !== "var") return null;
+		if (obj.type?.kind === "typeParam" || obj.type?.kind === "aliasArg")
+			return null;
+		// Predeclared host globals (`Element`, `Response`) carry no kind: the
+		// same name is also a type.
+		return obj.varKind;
+	}
 	// True when the binding `name` resolves to is a type declaration, not a
 	// variable, constant, function, parameter or package that shares the name.
 	bindsType(name) {
 		return this.lookupObject(name)?.kind === "type";
 	}
 	// `node` (optional) carries the position of the declaring identifier.
-	defineLocal(name, type, node = null) {
+	defineLocal(name, type, node = null, varKind = "local variable") {
 		const at = node && typeof node === "object" ? node : null;
-		this._bind(name, "var", type, at, name !== "_");
+		this._bind(name, "var", type, at, name !== "_", varKind);
 	}
 	// The node a local was declared at, or null when none was recorded.
 	localNode(name) {
