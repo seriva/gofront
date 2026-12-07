@@ -217,8 +217,19 @@ function isMapSliceOrArray(t) {
 }
 
 class FmtGen extends TypeSpeller {
-	constructor(checker, pkgName, qualifiers, programs, formatted = false) {
+	constructor(
+		checker,
+		pkgName,
+		qualifiers,
+		programs,
+		formatted = false,
+		deps = [],
+	) {
 		super(pkgName, qualifiers, programs, checker);
+		// The programs of the local packages this one imports: they box types
+		// into `any` and `error` that reach this package's formatting only
+		// through those interfaces.
+		this.depPrograms = deps;
 		// A package with a format call: %d and %+v call no methods, so an
 		// error or Stringer in an interface is described by its type too.
 		this.formatted = formatted;
@@ -694,6 +705,11 @@ class FmtGen extends TypeSpeller {
 			if (via === "declared" && !this.topLevel.has(type.name)) continue;
 			add(type, via === "boxed");
 		}
+		for (const { type } of collectProgramTypes(
+			this.depPrograms,
+			this.checker,
+		).filter((e) => e.via === "boxed"))
+			add(type, true);
 		// Only instances of generic types (and pointers to them), and maps, slices and
 		// arrays a generic body boxes into an interface: they are the types a package
 		// never spells, and any other type here would take the place of the
@@ -975,7 +991,12 @@ function markCall(call, { name, kinds, skip, types, exact }) {
 // Generates the formatters for a package's Print-family calls.  Returns null
 // when it needs none; otherwise { body, imports, diagnostics } and redirects
 // each call that needs a wrapper with `_genEntry`.
-export function generateFmtFormatters(programs, checker, pkgName) {
+export function generateFmtFormatters(
+	programs,
+	checker,
+	pkgName,
+	options = {},
+) {
 	const { sites, values } = findSites(programs);
 	// encoding/json names the type of a target that is not a pointer with %T,
 	// an operand that arrives through an interface.
@@ -990,6 +1011,9 @@ export function generateFmtFormatters(programs, checker, pkgName) {
 		qualifiers,
 		programs,
 		testing.formatted || sites.some((s) => isFormatted(s.call.func.field)),
+		(options.userUnits ?? [])
+			.filter((u) => !programs.some((p) => u.programs?.includes(p)))
+			.flatMap((u) => u.programs ?? []),
 	);
 	const diagnostics = [];
 	const marks = [];

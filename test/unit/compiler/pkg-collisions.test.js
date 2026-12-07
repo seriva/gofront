@@ -1156,3 +1156,71 @@ func main() {
 		"11 22 true false true",
 	);
 });
+
+section("Package collisions — fmt candidates from dependencies");
+
+const BOXED_DEP = {
+	"sub/sub.go": `package sub
+
+type Impl struct{ N int }
+type myErr struct{ s string }
+
+func (e *myErr) Error() string { return e.s }
+
+func New() any     { return Impl{3} }
+func Ptr() any     { return &Impl{4} }
+func Slice() any   { return []Impl{{5}} }
+func Fail2() error { return &myErr{"boom"} }
+`,
+};
+
+test("types a dependency boxes into any or error print in main (F88, S-c2)", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./sub"
+)
+
+func main() {
+	a, b, c, e := sub.New(), sub.Ptr(), sub.Slice(), sub.Fail2()
+	fmt.Printf("%T %v\\n", a, a)
+	fmt.Printf("%T %v\\n", b, b)
+	fmt.Printf("%T %v\\n", c, c)
+	fmt.Printf("%T %v\\n", e, e)
+}
+`,
+			...BOXED_DEP,
+		},
+		"sub.Impl {3}|*sub.Impl &{4}|[]sub.Impl [{5}]|*sub.myErr boom",
+	));
+
+test("a dependency that imports fmt but prints nothing still boxes (F88 control)", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./sub"
+)
+
+func main() {
+	a := sub.New()
+	fmt.Printf("%T %v\\n", a, a)
+}
+`,
+			"sub/sub.go": `package sub
+
+import "fmt"
+
+type Impl struct{ N int }
+
+func New() any { return Impl{3} }
+func Hi()      { fmt.Println("hi") }
+`,
+		},
+		"sub.Impl {3}",
+	));
