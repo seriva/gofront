@@ -1768,10 +1768,8 @@ func main() {
 	);
 });
 
-// `wasm` prints an empty line here until the fmt lookup accepts unnamed
-// interfaces (`spellableInterface`, scheduled for Phase 2).
-test("%T of slices and maps of an anonymous interface spells the method set (js)", async () => {
-	await assertJsTargetsOutput(
+test("%T of slices and maps of an anonymous interface spells the method set", async () => {
+	await assertAllTargetsOutput(
 		`package main
 
 import "fmt"

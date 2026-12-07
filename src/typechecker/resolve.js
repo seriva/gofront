@@ -2662,14 +2662,7 @@ function _processJsonField(
 		const isPtr = f.type.kind === "pointer" || f.type.kind === "PointerType";
 		const inner = isPtr ? f.type.base : f.type;
 		const embedStruct = underlyingOf(inner);
-		const embedName = (
-			f.astType?.name ??
-			f.astType?.base?.name ??
-			inner.name ??
-			""
-		)
-			.split(".")
-			.pop();
+		const embedName = embeddedFieldName(f);
 
 		if (tagInfo.name !== null) {
 			if (isExported(embedName)) {

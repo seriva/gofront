@@ -1199,7 +1199,10 @@ export const expressionGenMethods = {
 		const fields = new Map();
 		for (const f of node.fields) {
 			if (f.embedded) {
-				const en = embeddedFieldName({ astType: f.type });
+				const en = embeddedFieldName({
+					embeddedName: f.embeddedName,
+					astType: f.type,
+				});
 				if (!en) continue;
 				fields.set(en, this._typeFromNode(f.type));
 				for (const k of this._promotedFieldKeys(f.type))
@@ -3895,7 +3898,10 @@ export const expressionGenMethods = {
 				const parts = [];
 				for (const f of typeNode.fields) {
 					if (f.embedded) {
-						const en = embeddedFieldName({ astType: f.type });
+						const en = embeddedFieldName({
+							embeddedName: f.embeddedName,
+							astType: f.type,
+						});
 						if (en)
 							parts.push(
 								`${jsMemberName(en)}: ${this.zeroValueForTypeNode(f.type)}`,

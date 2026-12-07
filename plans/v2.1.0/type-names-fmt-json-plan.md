@@ -4,7 +4,7 @@
 **Status:** In Progress  
 **Base branch:** main  
 **Related:** Scheduled from `plans/follow-ups.md` on 2026-12-01 (`/bs-plan follow-ups`, all clusters scheduled by user). Origin PRs #278 (wasm-struct-types P2), #289, #299 (package-scope P3), #329, #335, #341, #342, #354. Run after [js-dynamic-types-plan.md](js-dynamic-types-plan.md) Phase 1 (both plans touch `src/backend/js/expressions.js`). Its `dynTypeKey` (`src/backend/js/type-info.js`) is the JS runtime identity key: it keeps mangled names (`$$`, `__L<n>`) on purpose, so it is not this plan's display speller and is not changed here. Reviewed 2026-12-01 (`/bs-plan review`): user decisions F120 → clear compile error on `wasm`/`both`; root `json-embedded-nonstruct` added.  
-**Release note:** `%T`, `%v`, panic messages and JSON errors now name types exactly as Go does in many more cases, including anonymous struct and interface types, local types in generic functions, defined function types, `bytes.Buffer`, and another package's types held in an `any` or `error`. `encoding/json` now encodes and decodes embedded fields of non-struct type and handles types that two packages both declare, and browser objects print with `%s`, `%d` and `%p` and inside nested slices and maps.
+**Release note:** `%T`, `%v`, panic messages and JSON errors now name types exactly as Go does in many more cases, including anonymous struct and interface types, defined function types, `bytes.Buffer`, and another package's types held in an `any` or `error`. `encoding/json` now encodes and decodes embedded fields of non-struct type and handles types that two packages both declare, and browser objects print with `%s`, `%d` and `%p` and inside nested slices and maps.
 
 ---
 
@@ -150,15 +150,15 @@ Root: `resolveJsonFields` (`src/typechecker/resolve.js:2240-2278`) handles an em
 - ~~Task 1.3–1.4~~ *(Dropped 2026-12-02: cosmetic `Q__L1` `_declName`, `json.Number` vs `jsonrt.Number`, and empty-interface `interface is nil` panic wording)*
 
 ### Phase 2: Complete fmt and JSON candidate types (root `fmt-json-candidates`)
-- [ ] Task 2.1: Candidates include types every linked unit boxes into `any`/`error`, and local types of generic bodies per instantiation (F71, S-c1, F88, S-c2)
+- [x] Task 2.1: Candidates include types every linked unit boxes into `any`/`error` (F88, S-c2). *(F71 and S-c1, local types of generic bodies per instantiation, dropped from this task by user decision 2026-12-07: they need per-instance type identity in the JS backend and wasm monomorph; recorded in `plans/follow-ups.md`)*
   - Files: `src/lower/fmt-formatters.js`, `src/lower/gen-types.js` (`collectProgramTypes`)
-  - Test: `test/unit/builtins/fmt-verbs.test.js` — F71 (`{5} main.Q[int]`), S-c1; `test/unit/compiler/pkg-collisions.test.js` — F88, S-c2, F88 controls on all targets
+  - Test: `test/unit/compiler/pkg-collisions.test.js` — F88, S-c2, F88 controls on all targets
   - Done when: all match Go
-- [ ] Task 2.2: `usable` accepts named func types; `spellableInterface` accepts spellable unnamed interfaces; fix `FmtGen.structKey` ignoring `f.tag`, `FmtGen.structArg` for embedded `byte`, and alias embedded in anonymous struct (F112, F27 candidate; plus folded 2026-12-02 PR #357/#358 `fmt` ICE follow-ups)
+- [x] Task 2.2: `usable` accepts named func types; `spellableInterface` accepts spellable unnamed interfaces; fix `FmtGen.structKey` ignoring `f.tag`, `FmtGen.structArg` for embedded `byte`, and alias embedded in anonymous struct (F112, F27 candidate; plus folded 2026-12-02 PR #357/#358 `fmt` ICE follow-ups)
   - Files: `src/lower/fmt-formatters.js`
   - Test: `test/unit/wasm/fmt-any.test.js` — F112 (`main.GF[int]|main.F`), F27 (`main.Box[interface { M() int }]`), distinct struct field tags (`json:"uint8"` vs `json:"byte"`), `fmt.Printf("%T\n", struct{ byte }{})` (`struct { uint8 }`), `type LA = L; fmt.Println(any(struct{ LA; X []int }{}))` (`{{0} []}`) on all targets
   - Done when: no empty `%T` line and no generated-Go ICE
-- [ ] Task 2.3: `spellableStruct`/`spellableNamed` (fmt and JSON) accept stdlib structs with unexported stdlib field types, `$$` collision names and dot-import-shadowed names (F90 `bytes.Buffer`, S-c3, F89, F59, S-c4)
+- [x] Task 2.3: `spellableStruct`/`spellableNamed` (fmt and JSON) accept stdlib structs with unexported stdlib field types, `$$` collision names and dot-import-shadowed names (F90 `bytes.Buffer`, S-c3, F89, F59, S-c4)
   - Files: `src/lower/fmt-formatters.js`, `src/lower/json-codecs.js`
   - Test: `test/unit/builtins/json.test.js` — F89 (`{"V":4} <nil>`), F59 (`{"N":1}`); `test/unit/compiler/pkg-collisions.test.js` — F90 `bytes.Buffer` forms, S-c3, S-c4, controls on all targets
   - Done when: all match Go, no internal error

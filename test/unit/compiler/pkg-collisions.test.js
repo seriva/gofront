@@ -1156,3 +1156,423 @@ func main() {
 		"11 22 true false true",
 	);
 });
+
+section("Package collisions — fmt candidates from dependencies");
+
+const BOXED_DEP = {
+	"sub/sub.go": `package sub
+
+type Impl struct{ N int }
+type myErr struct{ s string }
+
+func (e *myErr) Error() string { return e.s }
+
+func New() any     { return Impl{3} }
+func Ptr() any     { return &Impl{4} }
+func Slice() any   { return []Impl{{5}} }
+func Fail2() error { return &myErr{"boom"} }
+`,
+};
+
+test("types a dependency boxes into any or error print in main (F88, S-c2)", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./sub"
+)
+
+func main() {
+	a, b, c, e := sub.New(), sub.Ptr(), sub.Slice(), sub.Fail2()
+	fmt.Printf("%T %v\\n", a, a)
+	fmt.Printf("%T %v\\n", b, b)
+	fmt.Printf("%T %v\\n", c, c)
+	fmt.Printf("%T %v\\n", e, e)
+}
+`,
+			...BOXED_DEP,
+		},
+		"sub.Impl {3}|*sub.Impl &{4}|[]sub.Impl [{5}]|*sub.myErr boom",
+	));
+
+test("a dependency that imports fmt but prints nothing still boxes (F88 control)", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./sub"
+)
+
+func main() {
+	a := sub.New()
+	fmt.Printf("%T %v\\n", a, a)
+}
+`,
+			"sub/sub.go": `package sub
+
+import "fmt"
+
+type Impl struct{ N int }
+
+func New() any { return Impl{3} }
+func Hi()      { fmt.Println("hi") }
+`,
+		},
+		"sub.Impl {3}",
+	));
+
+test("a dependency that prints a type itself still boxes it for main (F88 control)", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./sub"
+)
+
+func main() {
+	sub.Hi()
+	fmt.Printf("%T %v\\n", sub.New(), sub.New())
+}
+`,
+			"sub/sub.go": `package sub
+
+import "fmt"
+
+type Impl struct{ N int }
+
+func New() any { return Impl{3} }
+func Hi()      { fmt.Println(Impl{1}) }
+`,
+		},
+		"{1}|sub.Impl {3}",
+	));
+
+test("a package that prints a value of a package it does not import (F88 sibling)", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./a"
+	"./b"
+)
+
+func main() { fmt.Println(b.Run(a.Make())) }
+`,
+			"a/a.go": `package a
+
+type Secret struct{ N int }
+
+func Make() any { return Secret{7} }
+`,
+			"b/b.go": `package b
+
+import "fmt"
+
+func Run(x any) string { return fmt.Sprintf("%T %v", x, x) }
+`,
+		},
+		// b cannot name a.Secret, so its lookup does not describe it.
+		" <nil>",
+	));
+
+test("types a dependency boxes through another package print in main (F88)", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./mid"
+)
+
+func main() {
+	a, e := mid.Get()
+	fmt.Printf("%T %v|%T %v\\n", a, a, e, e)
+}
+`,
+			"mid/mid.go": `package mid
+
+import "../leaf"
+
+func Get() (any, error) { return leaf.Make(), leaf.Fail() }
+`,
+			"leaf/leaf.go": `package leaf
+
+type T struct{ N int }
+type e struct{}
+
+func (*e) Error() string { return "bad" }
+func Make() any          { return T{5} }
+func Fail() error        { return &e{} }
+`,
+		},
+		"leaf.T {5}|*leaf.e bad",
+	));
+
+test("a type a dependency declares in a function is no fmt candidate (F88 sibling)", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./sub"
+)
+
+func main() {
+	type local struct{ N int }
+	a, b, c := sub.Locals()
+	d := any(local{1})
+	fmt.Printf("%T %v|%v|%v\\n", a, a, b, c)
+	fmt.Printf("%T %v\\n", d, d)
+}
+`,
+			"sub/sub.go": `package sub
+
+type T struct{ N int }
+
+func Locals() (any, any, any) {
+	type local struct{ N int }
+	type T struct{ S string }
+	return local{4}, &local{5}, T{"x"}
+}
+`,
+		},
+		// main cannot name a type declared in sub's function.
+		" <nil>|<nil>|<nil>|main.local {1}",
+	));
+
+section("Package collisions — fmt of stdlib structs and shadowed names");
+
+test("%T of bytes.Buffer in every form (F90, S-c3)", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"bytes"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+)
+
+func mk() any { return bytes.Buffer{} }
+
+func main() {
+	fmt.Printf("%T\\n", bytes.Buffer{})
+	fmt.Printf("%T\\n", &bytes.Buffer{})
+	fmt.Printf("%T\\n", bytes.NewBufferString("x"))
+	fmt.Printf("%T\\n", mk())
+	fmt.Printf("%T %T %T %T\\n", strings.Builder{}, sync.Mutex{}, time.Second, &sync.Mutex{})
+}
+`,
+		},
+		"bytes.Buffer|*bytes.Buffer|*bytes.Buffer|bytes.Buffer|strings.Builder sync.Mutex time.Duration *sync.Mutex",
+	));
+
+test("%T of bytes.Buffer reached through another package's alias (F90)", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./mid"
+)
+
+func main() {
+	fmt.Printf("%T\\n", mid.Mk())
+	fmt.Printf("%T\\n", mid.H{}.B)
+}
+`,
+			"mid/mid.go": `package mid
+
+import b "bytes"
+
+type H struct{ B *b.Buffer }
+
+func Mk() b.Buffer { return b.Buffer{} }
+`,
+		},
+		"bytes.Buffer|*bytes.Buffer",
+	));
+
+const BOX_DEP = {
+	"util/util.go": `package util
+
+type box struct{ N int }
+
+func NewBox() box { return box{1} }
+`,
+};
+
+test("fmt prints a dependency's unexported type beside a dot import and a same-named local type (S-c4)", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"fmt"
+	. "./util"
+)
+
+type box struct{ M string }
+
+func main() {
+	fmt.Printf("%v\\n", NewBox())
+	var x any = NewBox()
+	fmt.Printf("%T %v\\n", x, x)
+	fmt.Printf("%T %v\\n", box{"m"}, box{"m"})
+}
+`,
+			...BOX_DEP,
+		},
+		"{1}|util.box {1}|main.box {m}",
+	));
+
+test("fmt of a dot-imported unexported type with no local clash stays as before (S-c4 control)", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"fmt"
+	. "./util"
+)
+
+func main() {
+	var x any = NewBox()
+	fmt.Printf("%T %v\\n", x, x)
+}
+`,
+			...BOX_DEP,
+		},
+		"util.box {1}",
+	));
+
+test("fmt and json of a bytes.Buffer held in an any print like Go (F90)", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+)
+
+type W struct {
+	B bytes.Buffer
+	N int
+}
+
+func main() {
+	var a any = bytes.Buffer{}
+	b := bytes.NewBufferString("hi")
+	var c any = b
+	fmt.Println(a, c, b)
+	fmt.Printf("%v %+v %T\\n", a, a, W{})
+	y, err := json.Marshal(W{N: 2})
+	fmt.Println(string(y), err)
+}
+`,
+		},
+		'{[] 0 0} hi hi|{[] 0 0} {buf:[] off:0 lastRead:0} main.W|{"B":{},"N":2} <nil>',
+	));
+
+test("a dependency's anonymous struct embedding its own alias prints in main beside a same-named main declaration", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./sub"
+	"./other"
+)
+
+type A = int
+
+var D = 1
+
+type Item struct{ A int }
+
+func main() {
+	for _, x := range []any{sub.Make(), sub.Unexported(), sub.Dur(), sub.Byte(), sub.Boxed(), other.Make()} {
+		fmt.Printf("%T %+v\\n", x, x)
+	}
+	_ = Item{}
+}
+`,
+			"sub/sub.go": `package sub
+
+import "time"
+
+type S struct{ X int }
+type A = S
+type a = S
+type D = time.Duration
+type byte = int
+type Item struct{ B string }
+
+func Make() any       { return struct{ A }{S{7}} }
+func Unexported() any { return struct{ a }{S{8}} }
+func Dur() any        { return struct{ D }{1} }
+func Byte() any       { return struct{ byte }{300} }
+func Boxed() any      { return struct{ Item }{Item{"hi"}} }
+`,
+			"other/other.go": `package other
+
+import "time"
+
+func Make() any { return any(struct{ time.Duration }{2}) }
+`,
+		},
+		"struct { sub.S } {A:{X:7}}|struct { sub.S } {a:{X:8}}|struct { time.Duration } 1ns|struct { int } {byte:300}|struct { sub.Item } {Item:{B:hi}}|struct { time.Duration } 2ns",
+	));
+
+test("an alias a local package exports, embedded through its qualifier, formats and encodes", () =>
+	allTargets(
+		{
+			"main.go": `package main
+
+import (
+	"encoding/json"
+	"fmt"
+	s "./sub"
+)
+
+type L struct{ Y int }
+type LA = L
+
+func main() {
+	fmt.Printf("%T %+v\\n", any(struct{ s.D }{1}), any(struct{ s.D }{1}))
+	fmt.Printf("%T %+v\\n", struct{ s.LA }{s.L{2}}, struct{ s.LA }{s.L{2}})
+	b, err := json.Marshal(struct{ s.LA }{s.L{1}})
+	fmt.Println(string(b), err)
+	var v struct{ *s.LA }
+	err = json.Unmarshal([]byte(\`{"X":3}\`), &v)
+	fmt.Println(v.X, err)
+	_ = LA{}
+}
+`,
+			"sub/sub.go": `package sub
+
+import "time"
+
+type D = time.Duration
+type L struct{ X int }
+type LA = L
+`,
+		},
+		'struct { time.Duration } 1ns|struct { sub.L } {LA:{X:2}}|{"X":1} <nil>|3 <nil>',
+	));

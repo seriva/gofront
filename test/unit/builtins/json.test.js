@@ -3793,6 +3793,162 @@ func main() {
 	);
 });
 
+section("encoding/json — types reached through a collision rename");
+
+const BOX_FILES = {
+	"a/a.go": `package a
+
+type Box struct{ V int }
+`,
+	"b/b.go": `package b
+
+type Box struct{ V int }
+`,
+};
+
+for (const target of ["js", "both", "wasm"]) {
+	test(`json.Marshal of a collision-renamed type held in an any (F89, ${target})`, async () => {
+		const res = await compileHybridProject(
+			{
+				"main.go": `package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"./a"
+	"./b"
+)
+
+func main() {
+	x, e1 := json.Marshal(any(a.Box{V: 3}))
+	y, e2 := json.Marshal(any(b.Box{V: 4}))
+	fmt.Println(string(x), e1)
+	fmt.Println(string(y), e2)
+	fmt.Printf("%T %v %T\\n", b.Box{V: 4}, any(b.Box{V: 4}), a.Box{})
+}
+`,
+				...BOX_FILES,
+			},
+			{ target },
+		);
+		assertEqual(
+			res.lines.join("|"),
+			'{"V":3} <nil>|{"V":4} <nil>|b.Box {4} a.Box',
+		);
+	});
+
+	test(`json.Marshal of a dependency's unexported type beside a dot import and a same-named local type (F59, ${target})`, async () => {
+		const res = await compileHybridProject(
+			{
+				"main.go": `package main
+
+import (
+	"encoding/json"
+	"fmt"
+	. "./util"
+)
+
+type box struct{ M string }
+
+func main() {
+	b, err := json.Marshal(NewBox())
+	fmt.Println(string(b), err)
+	b, err = json.Marshal(box{"m"})
+	fmt.Println(string(b), err)
+}
+`,
+				"util/util.go": `package util
+
+type box struct{ N int }
+
+func NewBox() box { return box{1} }
+`,
+			},
+			{ target },
+		);
+		assertEqual(res.lines.join("|"), '{"N":1} <nil>|{"M":"m"} <nil>');
+	});
+}
+
+test("anonymous structs embedding byte, rune and a foreign alias encode and decode", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+)
+
+type D = time.Duration
+
+func main() {
+	b, err := json.Marshal(struct {
+		byte
+		X int
+	}{1, 2})
+	fmt.Println(string(b), err)
+	var r struct {
+		rune
+		Y int
+	}
+	err = json.Unmarshal([]byte(\`{"Y":3}\`), &r)
+	fmt.Println(r, err)
+	var d struct {
+		D
+		Y int
+	}
+	err = json.Unmarshal([]byte(\`{"Y":4}\`), &d)
+	fmt.Println(d.Y, err)
+}
+`,
+		'{"X":2} <nil>\n{0 3} <nil>\n4 <nil>\n',
+	);
+});
+
+test("anonymous structs embedding a local or shadowed alias encode and decode", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"encoding/json"
+	"fmt"
+)
+
+type L struct{ X int }
+
+type byte = L
+
+type N struct{ byte }
+
+func main() {
+	type B = L
+	b, err := json.Marshal(struct{ B }{L{1}})
+	fmt.Println(string(b), err)
+	b, err = json.Marshal(struct{ *B }{&L{2}})
+	fmt.Println(string(b), err)
+	b, err = json.Marshal(struct{ byte }{L{3}})
+	fmt.Println(string(b), err)
+	b, err = json.Marshal(N{L{4}})
+	fmt.Println(string(b), err)
+	var v struct{ B }
+	err = json.Unmarshal([]uint8(\`{"X":5}\`), &v)
+	fmt.Println(v.B.X, err)
+	var p struct{ P *struct{ *B } }
+	err = json.Unmarshal([]uint8(\`{"P":{"X":6}}\`), &p)
+	fmt.Println(p.P.X, err)
+	var s []struct{ B }
+	err = json.Unmarshal([]uint8(\`[{"X":7},{}]\`), &s)
+	fmt.Println(len(s), s[0].X, s[1].X, err)
+	var m map[string]struct{ byte }
+	err = json.Unmarshal([]uint8(\`{"a":{"X":8}}\`), &m)
+	fmt.Println(m["a"].X, err)
+}
+`,
+		'{"X":1} <nil>\n{"X":2} <nil>\n{"X":3} <nil>\n{"X":4} <nil>\n5 <nil>\n6 <nil>\n2 7 0 <nil>\n8 <nil>\n',
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

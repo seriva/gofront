@@ -4,6 +4,7 @@
 
 import {
 	assert,
+	assertAllTargetsOutput,
 	assertEqual,
 	assertWasmProgramOutput,
 	compileHybrid,
@@ -717,6 +718,158 @@ func main() {
 }
 `,
 		"(1+2i) (5+6i)\nmain.C64 main.C2\n",
+	);
+});
+
+test("a defined func type, an anonymous interface type argument and tags in an any (F112, F27)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type F func(int) int
+type GF[T any] func(T) T
+type Box[T any] struct{ V T }
+type Shower interface{ Show() string }
+
+func main() {
+	var a any = GF[int](nil)
+	var b any = F(nil)
+	fmt.Printf("%T|%T\\n", a, b)
+	var c any = Box[interface{ M() int }]{}
+	fmt.Printf("%T\\n", c)
+	var d any = []Shower{}
+	fmt.Printf("%T\\n", d)
+	var e any = struct {
+		A int \`json:"uint8"\`
+	}{1}
+	var f any = struct {
+		A int \`json:"byte"\`
+	}{2}
+	fmt.Printf("%T %T %v %v\\n", e, f, e, f)
+}
+`,
+		'main.GF[int]|main.F\nmain.Box[interface { M() int }]\n[]main.Shower\nstruct { A int "json:\\"uint8\\"" } struct { A int "json:\\"byte\\"" } {1} {2}\n',
+	);
+});
+
+test("an embedded byte and an alias embedded in an anonymous struct (F112 siblings)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type L struct{ N int }
+type LA = L
+type NB struct{ byte }
+type NA struct {
+	LA
+	X []int
+}
+
+func main() {
+	var n any = NB{}
+	var m any = NA{}
+	fmt.Printf("%+v %+v\\n", n, m)
+	fmt.Printf("%T\\n", struct{ byte }{})
+	var x any = struct {
+		LA
+		X []int
+	}{}
+	fmt.Println(x)
+	fmt.Printf("%T\\n", x)
+}
+`,
+		"{byte:0} {LA:{N:0} X:[]}\nstruct { uint8 }\n{{0} []}\nstruct { main.L; X []int }\n",
+	);
+});
+
+test("an embedded byte, rune and foreign alias in an anonymous struct", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"fmt"
+	"time"
+)
+
+type D = time.Duration
+type Box[T any] struct{ V T }
+
+func main() {
+	fmt.Printf("%T %v\\n", struct{ byte }{}, any(struct{ byte }{97}))
+	fmt.Printf("%T %v\\n", struct{ rune }{}, any(struct{ rune }{97}))
+	var a any = struct{ byte }{97}
+	var r any = struct {
+		rune
+		S string
+	}{98, "x"}
+	fmt.Printf("%T %v|%T %+v\\n", a, a, r, r)
+	fmt.Printf("%T %v\\n", any(struct{ D }{1}), any(struct{ D }{1}))
+	_ = Box[int]{}
+}
+`,
+		"struct { uint8 } {97}\nstruct { int32 } {97}\nstruct { uint8 } {97}|struct { int32; S string } {rune:98 S:x}\nstruct { time.Duration } 1ns\n",
+	);
+});
+
+test("an alias embedded in a function or shadowed at package level prints like Go", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"fmt"
+	"time"
+)
+
+var D = 1
+
+type A = int
+
+type byte = int
+
+func main() {
+	type D = time.Duration
+	type B = int
+	type A = string
+	x := any(struct{ D }{1})
+	fmt.Printf("%T %v\\n", x, x)
+	fmt.Printf("%T %+v\\n", struct{ B }{300}, struct{ B }{300})
+	fmt.Printf("%T %+v\\n", struct{ D }{300}, struct{ D }{300})
+	fmt.Printf("%T %+v\\n", struct{ byte }{300}, struct{ byte }{300})
+	b, y, a := any(struct{ B }{300}), any(struct{ byte }{300}), any(struct{ A }{"s"})
+	fmt.Printf("%T %+v|%T %+v|%T %+v\\n", b, b, y, y, a, a)
+	s := []struct{ B }{{1}, {2}}
+	p := &struct{ B }{3}
+	fmt.Printf("%T %+v %T %+v\\n", s, any(s), p, any(p))
+}
+`,
+		"struct { time.Duration } 1ns\nstruct { int } {B:300}\nstruct { time.Duration } 300ns\nstruct { int } {byte:300}\nstruct { int } {B:300}|struct { int } {byte:300}|struct { string } {A:s}\n[]struct { int } [{B:1} {B:2}] *struct { int } &{B:3}\n",
+	);
+});
+
+test("pointer, generic and tagged aliases embedded in an anonymous struct", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type L struct{ X int }
+type Pair[T any] struct{ A, B T }
+type P = Pair[int]
+
+func main() {
+	type B = L
+	v := struct{ *B }{&L{1}}
+	g := struct{ P }{P{1, 2}}
+	t := struct {
+		B \`json:"b"\`
+	}{L{1}}
+	fmt.Printf("%T %+v|%T %v\\n", v, *v.B, any(v), any(g))
+	fmt.Printf("%T %+v|%T %+v\\n", g, g, t, any(t))
+}
+`,
+		'struct { *main.L } {X:1}|struct { *main.L } {{1 2}}\nstruct { main.Pair[int] } {P:{A:1 B:2}}|struct { main.L "json:\\"b\\"" } {B:{X:1}}\n',
 	);
 });
 
