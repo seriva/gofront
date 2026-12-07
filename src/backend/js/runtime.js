@@ -319,6 +319,16 @@ export const HELPER_SCLONE = `var __sclone = __sclone || function(x) {
   return Object.assign(Object.create(Object.getPrototypeOf(x)), x);
 };`;
 
+// Gives an anonymous struct value the methods its embedded fields promote
+// (hidden from enumeration, so printing and comparison are unaffected).
+export const HELPER_PM = `var __pm = __pm || function(o, m) {
+  if (o === null || typeof o !== "object") return o;
+  for (const k of Object.keys(m))
+    if (!Object.hasOwn(o, k))
+      Object.defineProperty(o, k, { value: m[k], configurable: true, writable: true });
+  return o;
+};`;
+
 // Variadic prologue.  `f(xs...)` to a Go-compiled variadic function passes
 // `{ __sp: xs }`, so the parameter is the caller's slice itself (or nil).
 export const HELPER_VA = `var __va = __va || function(a, nilEmpty) {

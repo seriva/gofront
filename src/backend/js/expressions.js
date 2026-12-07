@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { decodeRawBytes } from "../../lexer/lexer.js";
 import {
 	closureMutates,
+	computeAnonStructStubs,
 	declaresVar,
 	fnMutates,
 	nodeMutatesVar,
@@ -1117,6 +1118,29 @@ export const expressionGenMethods = {
 		return b?.kind === "struct" || b?.kind === "array" ? b : null;
 	},
 
+	// An anonymous struct type that promotes methods from its embedded fields
+	// (`struct{ Num }`): the object is plain, so those methods are attached
+	// where a selector reaches them or an interface boxes the value.
+	_anonPromotedStubs(t) {
+		const ptr = namedBase(t);
+		const st = ptr?.kind === "pointer" ? namedBase(ptr.base) : null;
+		const base = t?.kind === "pointer" ? t.base : t;
+		const struct = base?.kind === "struct" ? base : st;
+		if (struct?.kind !== "struct" || !struct._embeds?.length) return null;
+		if (this._structClassName(struct) || !struct.methods?.size) return null;
+		const stubs = computeAnonStructStubs(struct, this.checker);
+		return stubs.length > 0 ? stubs : null;
+	},
+
+	_withAnonMethods(t, js, field = null) {
+		const stubs = this._anonPromotedStubs(t);
+		if (!stubs || (field && !stubs.some((s) => s.methodName === field)))
+			return js;
+		this.useHelper("pm");
+		const body = stubs.map((s) => this._embedStub(s)).join(", ");
+		return `__pm(${js}, { ${body} })`;
+	},
+
 	_structClassName(t) {
 		const name =
 			typeof t?.name === "string" ? t.name.replace(/\[.*$/, "") : null;
@@ -1290,7 +1314,7 @@ export const expressionGenMethods = {
 			(isGenericComposite(expr._ifaceSrc) &&
 				!expr._gmapTagging &&
 				Boolean(this._dynTypeKeyExpr(expr._ifaceSrc)));
-		const js = this.genExpr(expr);
+		const js = this._withAnonMethods(expr._ifaceSrc, this.genExpr(expr));
 		if (expr._ifaceBox || tagged) return js;
 		if (
 			!(
@@ -1588,7 +1612,8 @@ export const expressionGenMethods = {
 				return nsConst;
 			}
 		}
-		const base = this.genExpr(expr.expr);
+		const rawBase = this.genExpr(expr.expr);
+		const base = this._withAnonMethods(expr.expr._type, rawBase, expr.field);
 		// Bundled GoFront package member; browser-global names carry the `$`
 		// suffix of their declaration (see jsBindingName).
 		if (this.bundledPackages.has(base))
@@ -1610,7 +1635,7 @@ export const expressionGenMethods = {
 				}
 			}
 			if (!expr._type?._ptrRecv && this._aggregateBase(t))
-				return `((__r) => __r.${this._jsMemberName(expr)}.bind(__r))(${this._cloneJs(t, base)})`;
+				return `((__r) => __r.${this._jsMemberName(expr)}.bind(__r))(${this._withAnonMethods(t, this._cloneJs(t, rawBase), expr.field)})`;
 			return `${sel}.bind(${base})`;
 		}
 		return sel;
@@ -2090,9 +2115,13 @@ export const expressionGenMethods = {
 			if (expr._isMethodValue && !expr._callee) {
 				// `p.M` with a value receiver binds a copy of `*p` now.
 				if (expr._derefRecv) {
-					const copy = this._cloneJs(
+					const copy = this._withAnonMethods(
 						expr.expr._type.base,
-						this.strict ? this._genNilChecked(base) : base,
+						this._cloneJs(
+							expr.expr._type.base,
+							this.strict ? this._genNilChecked(base) : base,
+						),
+						expr.field,
 					);
 					return `((__r) => __r.${jsMemberName(expr.field)}.bind(__r))(${copy})`;
 				}

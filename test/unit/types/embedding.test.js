@@ -4,6 +4,7 @@ import {
 	assertAllTargetsOutput,
 	assertEqual,
 	assertErrorContains,
+	assertJsTargetsOutput,
 	assertOutput,
 	compile,
 	compileHybrid,
@@ -969,3 +970,117 @@ func main() {
 `);
 	assertEqual(errors.length, 0, errors.join("\n"));
 });
+
+section("Promoted methods of anonymous structs at run time");
+
+const ANON_PROMOTION = {
+	"a value-embedded method call (F119)": [
+		`package main
+
+import "fmt"
+
+type Num struct{ N int }
+
+func (n *Num) Inc() { n.N++ }
+
+func main() {
+	var s struct{ Num }
+	s.Inc()
+	fmt.Println(s.N)
+}
+`,
+		"1\n",
+	],
+	"an embedded pointer (R-ms1)": [
+		`package main
+
+import "fmt"
+
+type Base struct{ N int }
+
+func (b *Base) Get() int { return b.N }
+
+func main() {
+	s := struct{ *Base }{&Base{7}}
+	fmt.Println(s.Get())
+}
+`,
+		"7\n",
+	],
+	"interface boxing (R-ms2)": [
+		`package main
+
+import "fmt"
+
+type Base struct{ N int }
+
+func (b Base) Get() int { return b.N }
+
+type G interface{ Get() int }
+
+func main() {
+	var g G = struct{ Base }{Base{4}}
+	fmt.Println(g.Get())
+}
+`,
+		"4\n",
+	],
+	"a method value (R-ms4)": [
+		`package main
+
+import "fmt"
+
+type Num struct{ N int }
+
+func (n Num) Get() int { return n.N }
+
+func main() {
+	s := struct{ Num }{Num{5}}
+	f := s.Get
+	fmt.Println(f())
+}
+`,
+		"5\n",
+	],
+	"an embedded interface": [
+		`package main
+
+import "fmt"
+
+type I interface{ M() int }
+type L struct{ N int }
+
+func (l L) M() int { return l.N }
+
+func main() {
+	fmt.Println(struct {
+		I
+		X int
+	}{L{N: 2}, 1}.M())
+}
+`,
+		"2\n",
+	],
+	"%T of the anonymous struct": [
+		`package main
+
+import "fmt"
+
+type Num struct{ N int }
+
+func (n Num) Get() int { return n.N }
+
+func main() {
+	s := struct{ Num }{Num{5}}
+	fmt.Printf("%T %v\\n", s, s.Get())
+}
+`,
+		"struct { main.Num } 5\n",
+	],
+};
+
+for (const [name, [src, want]] of Object.entries(ANON_PROMOTION)) {
+	test(`anonymous struct promotes ${name}`, async () => {
+		await assertJsTargetsOutput(src, want);
+	});
+}

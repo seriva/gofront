@@ -197,7 +197,7 @@ Re-probed on `main` `5dd68224` (no `src/` change since `51365840`) via `.probes/
   - Files: `src/typechecker/index.js` (`_promoteEmbeddedMethods` / `_promoteEmbeddedInto`), `src/typechecker/resolve.js` (struct resolution)
   - Test: `test/unit/types/embedding.test.js`: F13 (`12`), R-ms3 (`9`), and `struct{ I; X int }{L{N: 2}, 1}.M()` (`2`) on all targets; ambiguous same-depth promotion on a local struct still rejected
   - Done when: F13/R-ms3 run on js/both/wasm; anonymous-struct programs pass the checker (their backend tests land in 3.2/3.3)
-- [ ] Task 3.2: JS: promoted methods of anonymous structs: selector and method value through the embed path, and interface boxing with the promoted methods (F119, R-ms1, R-ms2, R-ms4)
+- [x] Task 3.2: JS: promoted methods of anonymous structs: selector and method value through the embed path, and interface boxing with the promoted methods (F119, R-ms1, R-ms2, R-ms4)
   - Files: `src/backend/js/expressions.js` (`_promotedPath`/`_embedPath`), `src/lower/embedding.js` (`computeEmbeddedStubs` by struct type), `src/backend/js/index.js`
   - Test: same file: F119 (`1`), R-ms1 (`7`), R-ms2 (`4`), R-ms4 (`5`) on `js`/`both`; `%T` of the anonymous struct unchanged
   - Done when: all print Go's output on js/both

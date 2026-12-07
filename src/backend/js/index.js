@@ -19,6 +19,7 @@
 
 import {
 	boxedGlobalNames,
+	computeAnonStructStubs,
 	computeEmbeddedStubs,
 	hasDirectRecover,
 	lowerEmbeds,
@@ -83,6 +84,7 @@ import {
 	HELPER_NM,
 	HELPER_PANIC,
 	HELPER_PKGVARS,
+	HELPER_PM,
 	HELPER_PTREQ,
 	HELPER_PUSHS,
 	HELPER_RUNESTR,
@@ -142,6 +144,7 @@ const HELPER_MAP = [
 	["sliceGuard", HELPER_S],
 	["pushs", HELPER_PUSHS],
 	["sclone", HELPER_SCLONE],
+	["pm", HELPER_PM],
 	["va", HELPER_VA],
 	["hva", HELPER_HVA],
 	["vclone", HELPER_VCLONE],
