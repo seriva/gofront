@@ -16,6 +16,7 @@ import {
 	compile,
 	compileHybridProject,
 	runJs,
+	runProgram,
 	section,
 	summarize,
 	test,
@@ -4015,6 +4016,143 @@ func main() {
 	);
 });
 
+test("json honours ,string on an embedded non-struct field", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"encoding/json"
+	"fmt"
+)
+
+type N2 int
+type Str string
+type B bool
+type S struct {
+	N2 \`json:",string"\`
+}
+type T struct {
+	N2 \`json:"n,string"\`
+}
+type P struct {
+	*N2 \`json:",string"\`
+}
+type Q struct {
+	Str \`json:",string"\`
+}
+type U struct {
+	B  \`json:",string,omitempty"\`
+	N2 \`json:",omitempty,string"\`
+}
+
+func main() {
+	b, err := json.Marshal(S{5})
+	fmt.Println(string(b), err)
+	var s S
+	err = json.Unmarshal([]byte(\`{"N2":"9"}\`), &s)
+	fmt.Println(err, s.N2)
+	b, err = json.Marshal(T{5})
+	fmt.Println(string(b), err)
+	var t T
+	err = json.Unmarshal([]byte(\`{"n":"9"}\`), &t)
+	fmt.Println(err, t.N2)
+	n := N2(4)
+	b, err = json.Marshal(P{&n})
+	fmt.Println(string(b), err)
+	var p P
+	err = json.Unmarshal([]byte(\`{"N2":"6"}\`), &p)
+	fmt.Println(err, *p.N2)
+	b, err = json.Marshal(Q{"x"})
+	fmt.Println(string(b), err)
+	var q Q
+	err = json.Unmarshal([]byte(\`{"Str":"\\"y\\""}\`), &q)
+	fmt.Println(err, q.Str)
+	var a any = U{true, 3}
+	b, err = json.Marshal(a)
+	fmt.Println(string(b), err)
+}
+`,
+		`{"N2":"5"} <nil>
+<nil> 9
+{"n":"5"} <nil>
+<nil> 9
+{"N2":"4"} <nil>
+<nil> 6
+{"Str":"\\"x\\""} <nil>
+<nil> y
+{"B":"true","N2":"3"} <nil>
+`,
+	);
+});
+
+test("json calls the MarshalJSON and UnmarshalJSON an anonymous struct promotes", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"time"
+)
+
+type VNum int
+
+func (n VNum) MarshalJSON() ([]byte, error) { return []byte("8"), nil }
+
+type Inner struct{ A int }
+
+func (Inner) MarshalJSON() ([]byte, error) { return []byte("9"), nil }
+
+type I2 struct{ B int }
+
+func (I2) MarshalJSON() ([]byte, error) { return []byte("10"), nil }
+
+type In struct{ A int }
+
+func (i *In) UnmarshalJSON(b []byte) error { i.A = 3; return nil }
+
+type M interface{ MarshalJSON() ([]byte, error) }
+
+func main() {
+	b, err := json.Marshal(struct{ VNum }{})
+	fmt.Println(string(b), err)
+	b, err = json.Marshal(any(&struct{ VNum }{}))
+	fmt.Println(string(b), err)
+	b, err = json.Marshal(struct{ X struct{ VNum } }{})
+	fmt.Println(string(b), err)
+	b, err = json.Marshal(struct{ Inner }{})
+	fmt.Println(string(b), err)
+	b, err = json.Marshal(struct {
+		Inner
+		I2
+	}{})
+	fmt.Println(string(b), err)
+	b, err = json.Marshal(struct{ M }{Inner{}})
+	fmt.Println(string(b), err)
+	var o struct{ In }
+	err = json.Unmarshal([]byte("5"), &o)
+	fmt.Println(err, o.A)
+	t := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	b, err = json.Marshal(any(struct{ time.Time }{t}))
+	fmt.Println(string(b), err)
+	var x struct{ time.Time }
+	err = json.Unmarshal([]byte(\`"2021-01-02T03:04:05Z"\`), &x)
+	fmt.Println(err, x.Year())
+}
+`,
+		`8 <nil>
+8 <nil>
+{"X":8} <nil>
+9 <nil>
+{"A":0,"B":0} <nil>
+9 <nil>
+<nil> 3
+"2020-01-02T03:04:05Z" <nil>
+<nil> 2021
+`,
+	);
+});
+
 section("encoding/json — promoted pointer methods of embedded scalars (F120)");
 
 const F120_DECLS = `package main
@@ -4046,11 +4184,18 @@ func main() {
 	b, _ = json.Marshal([]Outer{{}})
 	fmt.Println(string(b))
 	fmt.Println(json.Unmarshal([]byte("5"), &o), o.Num)
+	o3 := struct{ Num }{}
+	b, _ = json.Marshal(&o3)
+	fmt.Println(string(b))
+	var o4 struct{ Num }
+	fmt.Println(json.Unmarshal([]byte("5"), &o4), o4.Num)
 }
 `,
 		`7
 {"N":7}
 [7]
+<nil> 1
+7
 <nil> 1
 `,
 		{ targets: ["js"] },
@@ -4062,8 +4207,9 @@ test("F120: wasm and both report the call, not an internal error", () => {
 		for (const body of [
 			"o := Outer{}\n\tjson.Marshal(&o)",
 			"json.Marshal([]Outer{{}})",
-			"var a any = &Outer{}\n\tjson.Marshal(a)",
 			"var o Outer\n\tjson.Unmarshal([]byte(`5`), &o)",
+			"o := struct{ Num }{}\n\tjson.Marshal(&o)",
+			"var o struct{ Num }\n\tjson.Unmarshal([]byte(`5`), &o)",
 		]) {
 			let errors;
 			try {
@@ -4102,6 +4248,137 @@ func main() {
 `,
 	);
 });
+
+test("F120: an unrelated dynamic encode or decode still works beside an affected type", async () => {
+	await assertAllTargetsOutput(
+		`${F120_DECLS}
+func main() {
+	o := Outer{}
+	fmt.Println(&o)
+	var a any = &o
+	_ = a
+	_ = &Outer{}
+	var x any = 1
+	b, err := json.Marshal(x)
+	fmt.Println(string(b), err)
+	b, err = json.Marshal(any("ok"))
+	fmt.Println(string(b), err)
+	var n int
+	var p any = &n
+	err = json.Unmarshal([]byte("5"), p)
+	fmt.Println(err, n)
+}
+`,
+		`&{0}
+1 <nil>
+"ok" <nil>
+<nil> 5
+`,
+	);
+});
+
+// Each body reaches the promoted method through an interface, which no
+// compile-time check can follow: js prints Go's output, wasm and both fail at
+// run time naming the rule.
+const F120_DYNAMIC = [
+	[
+		"var a any = &Outer{}\n\tb, err := json.Marshal(a)\n\tfmt.Println(string(b), err)",
+		"7 <nil>",
+	],
+	["b, err := enc(&Outer{})\n\tfmt.Println(string(b), err)", "7 <nil>"],
+	[
+		'b, err := json.Marshal(map[string]any{"k": &Outer{}})\n\tfmt.Println(string(b), err)',
+		'{"k":7} <nil>',
+	],
+	[
+		"b, err := json.Marshal(struct{ A any }{&Outer{}})\n\tfmt.Println(string(b), err)",
+		'{"A":7} <nil>',
+	],
+	[
+		"b, err := json.Marshal(any([]Outer{{}}))\n\tfmt.Println(string(b), err)",
+		"[7] <nil>",
+	],
+	[
+		"var o Outer\n\tvar a any = &o\n\tfmt.Println(json.Unmarshal([]byte(`5`), a), o.Num)",
+		"<nil> 1",
+	],
+	["var o Outer\n\tfmt.Println(dec([]byte(`5`), &o), o.Num)", "<nil> 1"],
+	[
+		"var s []Outer\n\tvar a any = &s\n\tfmt.Println(json.Unmarshal([]byte(`[5]`), a), s)",
+		"<nil> [{1}]",
+	],
+];
+
+const f120Dynamic = (body) => `${F120_DECLS}
+func enc[T any](v T) ([]byte, error) { return json.Marshal(v) }
+func dec[T any](b []byte, v T) error { return json.Unmarshal(b, v) }
+
+func main() {
+	${body}
+}
+`;
+
+test("F120: a value reaching json through an interface keeps Go's output on js", async () => {
+	for (const [body, want] of F120_DYNAMIC)
+		await assertOutput(f120Dynamic(body), `${want}\n`, { targets: ["js"] });
+});
+
+test("F120: wasm and both report a value reaching json through an interface at run time", async () => {
+	for (const target of ["both", "wasm"]) {
+		for (const [body] of F120_DYNAMIC) {
+			const got = await runProgram(f120Dynamic(body), { target });
+			assert(
+				got.includes(
+					"would call a pointer-receiver method promoted from a value-embedded scalar (Num)",
+				) && got.includes(`which a ${target} package cannot address`),
+				`${target}: ${body}: got ${JSON.stringify(got)}`,
+			);
+		}
+	}
+});
+
+for (const target of ["js", "both", "wasm"]) {
+	test(`F120: another package's json.Marshal of an any (${target})`, async () => {
+		const res = await compileHybridProject(
+			{
+				"main.go": `package main
+
+import (
+	"fmt"
+	"./pkg"
+)
+
+type Num int
+
+func (n *Num) MarshalJSON() ([]byte, error) { return []byte("7"), nil }
+
+type Outer struct{ Num }
+
+func main() {
+	b, err := pkg.Encode(&Outer{})
+	fmt.Println(string(b), err)
+	b, err = pkg.Encode(Outer{})
+	fmt.Println(string(b), err)
+}
+`,
+				"pkg/pkg.go": `package pkg
+
+import "encoding/json"
+
+func Encode(v any) ([]byte, error) { return json.Marshal(v) }
+`,
+			},
+			{ target },
+		);
+		const out = res.lines.join("|");
+		if (target === "js") assertEqual(out, '7 <nil>|{"Num":0} <nil>');
+		else
+			assertContains(
+				out,
+				` json: encoding *main.Outer would call a pointer-receiver method promoted from a value-embedded scalar (Num), which a ${target} package cannot address; embed *Num instead|{"Num":0} <nil>`,
+			);
+	});
+}
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
