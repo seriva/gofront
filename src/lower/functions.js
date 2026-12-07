@@ -229,7 +229,8 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 	// observe later mutations of the original variable — copying the struct
 	// into a temp would break that.  The receiver expression itself is then
 	// re-evaluated at run time, which matches Go for the common `defer x.M()`
-	// / `defer s.f.M()` cases.
+	// / `defer s.f.M()` cases. A method expression (`defer T.M(x)`) has no
+	// receiver to hoist: its base is a type, and the receiver is an argument.
 	const recvIsAddressableValue =
 		call.func?._type?._ptrRecv === true &&
 		call.func.expr?._type?.kind !== "pointer";
@@ -237,6 +238,7 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 		parentList &&
 		index >= 0 &&
 		call.func?.kind === "SelectorExpr" &&
+		!call.func._isMethodExpr &&
 		!isPackageQualifier(call.func.expr?._type) &&
 		!recvIsAddressableValue
 	) {

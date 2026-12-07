@@ -183,11 +183,11 @@ Re-probed on `main` `5dd68224` (no `src/` change since `51365840`) via `.probes/
   - Done when: both rejected with Go's text
 
 ### Phase 2: Package and file scope (root `package-file-scope`)
-- [ ] Task 2.1: Reject a package-level declaration whose name is an import name of any file in the package (F58, F62, R-pfs1–R-pfs3)
+- [x] Task 2.1: Reject a package-level declaration whose name is an import name of any file in the package (F58, F62, R-pfs1–R-pfs3)
   - Files: `src/typechecker/index.js`
   - Test: `test/unit/compiler/imports.test.js`: F58 (two files), F62, same-file `func`, cross-file `type`/`var`, alias import; control: a local `strings := 1` in another file compiles
   - Done when: each reports `<name> already declared through import of package` at the declaration (F62 included: the ledger's `0 errors` was wrong, Go rejects it)
-- [ ] Task 2.2: `error` as a method-expression / method-value base (F121, R-pfs4)
+- [x] Task 2.2: `error` as a method-expression / method-value base (F121, R-pfs4)
   - Files: `src/typechecker/expressions.js`
   - Test: `test/unit/types/generics.test.js`: `error.Error(err)` prints `boom`, `f := error.Error` prints `x`; `len.X` still `invalid use of len (built-in)`
   - Done when: both match Go on all targets

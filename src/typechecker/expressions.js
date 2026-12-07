@@ -1210,21 +1210,52 @@ export const expressionCheckMethods = {
 		return expr.name === "any" ? DECLARED_ANY : BASIC_TYPES[expr.name];
 	},
 
+	// The predeclared `error` named as a selector base is a type: its methods
+	// make method expressions and values.
+	_isErrorTypeBase(base, scope) {
+		if (base.kind !== "Ident" || base.name !== "error") return false;
+		if (scope?.lookupObject("error")?.kind !== "builtin") return false;
+		base._isTypeRef = true;
+		base._type = ERROR;
+		return true;
+	},
+
+	// A built-in function (not the type `error`) cannot be a selector base.
+	_checkBuiltinSelectorBase(expr, scope) {
+		const base = expr.expr;
+		if (base.kind !== "Ident" || base._isTypeRef) return null;
+		if (scope?.lookupObject(base.name)?.kind !== "builtin") return null;
+		return this.err(
+			`invalid use of ${base.name} (built-in) in selector expression`,
+			expr,
+		);
+	},
+
+	// Whether the selector base `base` (of type `baseType`) has already been
+	// reported: a tainted operand, or a package-level declaration that clashes
+	// with an import of the current file (reported at the declaration; in Go
+	// the import wins in that file, so selecting through it is no second error).
+	_isReportedSelectorBase(base, baseType, scope) {
+		if (baseType?._tainted) return true;
+		return (
+			base.kind === "Ident" &&
+			this._importClashes?.get(base.name)?.has(this._currentFile ?? null) ===
+				true &&
+			scope?.lookupScope(base.name) === this.globals
+		);
+	},
+
 	_checkSelectorExpr(expr, scope) {
 		expr.expr._typeRefOk = true;
 		expr.expr._selectorBase = true;
-		const baseType = this.checkExpr(expr.expr, scope);
-		if (baseType?._tainted) return TAINTED_ANY;
+		let baseType = this.checkExpr(expr.expr, scope);
+		if (this._isReportedSelectorBase(expr.expr, baseType, scope))
+			return TAINTED_ANY;
+		if (this._isErrorTypeBase(expr.expr, scope)) baseType = ERROR;
 		const exclErr = this._checkExcludedSelectorExpr(expr, baseType);
 		if (exclErr) return exclErr;
-		if (
-			expr.expr.kind === "Ident" &&
-			scope?.lookupObject(expr.expr.name)?.kind === "builtin"
-		)
-			return this.err(
-				`invalid use of ${expr.expr.name} (built-in) in selector expression`,
-				expr,
-			);
+		const builtinErr = this._checkBuiltinSelectorBase(expr, scope);
+		if (builtinErr) return builtinErr;
 		if (expr.expr._isTypeRef) {
 			const valueErr = this._checkDtsTypeSelector(expr, baseType);
 			if (valueErr) return valueErr;

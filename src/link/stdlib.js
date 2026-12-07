@@ -623,7 +623,10 @@ function bindStdlibImport(checker, p, spec, pkg) {
 		else checker._bindImportedType(file, `${name}${k.slice(dot)}`, t);
 	}
 	if (!spec._implicit)
-		checker.trackImport(name, importNode(spec), p._filename, p._source);
+		checker.trackImport(name, importNode(spec), p._filename, p._source, {
+			name: pkg.pkgName,
+			path,
+		});
 }
 
 // The generators behind the package's `gofront_gen.go`: each scans the

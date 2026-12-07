@@ -193,6 +193,7 @@ export function bindUntypedImports(programs, resolved, checker) {
 		checker.defineUntypedImport(name, p._filename ?? null, {
 			node: { _line, _col, line: line ?? _line, col: col ?? _col ?? 1 },
 			source: p._source,
+			pkg: { name: untypedImportName(path), path },
 		});
 	}
 }
@@ -244,7 +245,10 @@ export function bindDeclarationImports(programs, checker, target, root = null) {
 				bound,
 				p._filename ?? null,
 			);
-			checker.trackImport(bound, node, p._filename ?? null, p._source);
+			checker.trackImport(bound, node, p._filename ?? null, p._source, {
+				name: pkg,
+				path,
+			});
 		}
 		[checker._currentFile, checker._currentSource] = saved;
 	}

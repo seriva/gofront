@@ -1771,15 +1771,15 @@ ${body}
 		assertEqual(out, "4 leaf.Num <nil>");
 	});
 
-	test(`json.Unmarshal when a sibling file's variable shares the import's name (${target})`, async () => {
+	test(`json.Unmarshal when a sibling file's local variable shares the import's name (${target})`, async () => {
 		const out = await run({
 			"sub/sub.go": SUB_MYINT,
 			"a.go": 'package main\nimport s "./sub"\ntype A struct{ B s.MyInt }\n',
-			"b.go": "package main\nvar s = 99\n",
+			"b.go": "package main\nfunc S() int { s := 99; return s }\n",
 			"main.go": decode(
 				"",
 				"",
-				'var a A\n\terr := json.Unmarshal([]byte(`{"B":5}`), &a)\n\tfmt.Println(a.B, s, err)',
+				'var a A\n\terr := json.Unmarshal([]byte(`{"B":5}`), &a)\n\tfmt.Println(a.B, S(), err)',
 			),
 		});
 		assertEqual(out, "5 99 <nil>");
