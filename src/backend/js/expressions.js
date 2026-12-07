@@ -2787,7 +2787,7 @@ export const expressionGenMethods = {
 	},
 
 	_isErrorMethodCall(expr) {
-		if (expr.func.field !== "Error") return false;
+		if (expr.func.field !== "Error" || expr.func._isMethodExpr) return false;
 		return this._isErrorType(expr.func.expr._type);
 	},
 

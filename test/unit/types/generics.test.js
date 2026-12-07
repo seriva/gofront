@@ -5922,6 +5922,64 @@ func main() {
 	);
 });
 
+section("error as a method-expression / method-value base");
+
+test("error.Error(err) is a method expression on every target", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"errors"
+	"fmt"
+)
+
+func main() {
+	err := errors.New("boom")
+	fmt.Println(error.Error(err))
+}
+`,
+		"boom\n",
+	);
+});
+
+test("f := error.Error is a method value of the interface type on every target", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"errors"
+	"fmt"
+)
+
+func main() {
+	f := error.Error
+	fmt.Println(f(errors.New("x")))
+}
+`,
+		"x\n",
+	);
+});
+
+test("a built-in function is still not a selector base", () => {
+	const { errors } = compile(`package main
+
+func main() {
+	_ = len.X
+}
+`);
+	assertErrorContains(errors, "invalid use of len (built-in)");
+});
+
+test("error has no method other than Error", () => {
+	const { errors } = compile(`package main
+
+func main() {
+	_ = error.Foo
+}
+`);
+	assertErrorContains(errors, "Foo");
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
