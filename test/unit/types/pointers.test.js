@@ -2,6 +2,7 @@ import {
 	assertAllTargetsOutput,
 	assertEqual,
 	assertErrorContains,
+	assertOutput,
 	assertWasmProgramOutput,
 	compile,
 	compileWasm,
@@ -458,6 +459,29 @@ test("js: (*[2]int)(s) still compiles", () => {
 func main() { s := []int{1, 2}; p := (*[2]int)(s); println(p[0]) }`);
 	assertEqual(errors.length, 0);
 });
+
+const TP_SLICE_PTR = `package main
+import "fmt"
+func f[S ~[]int](s S) int { p := (*[2]int)(s); return p[1] }
+func main() { fmt.Println(f([]int{1, 2})) }
+`;
+
+test("js: a type-parameter slice converts to an array pointer", async () => {
+	await assertOutput(TP_SLICE_PTR, "2\n", { targets: ["js"] });
+});
+
+for (const target of ["wasm", "both"]) {
+	test(`${target}: a type-parameter slice to an array pointer reports the slice restriction`, () => {
+		const { errors } = compile(TP_SLICE_PTR, { target });
+		assertErrorContains(errors, SLICE_PTR_MSG);
+		assertEqual(
+			errors.some((e) =>
+				String(e.message ?? e).includes("cannot convert []int"),
+			),
+			false,
+		);
+	});
+}
 
 test("(*[0]int)(nil) is a nil pointer conversion and runs on every target", async () => {
 	await assertAllTargetsOutput(

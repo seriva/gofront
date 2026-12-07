@@ -2072,6 +2072,7 @@ export const expressionCheckMethods = {
 	// WasmGC has no array of its own behind a slice with an offset or spare
 	// capacity, so a pointer to its elements cannot alias the slice.
 	_errSliceArrayPointer(node) {
+		this._sliceArrayPointerHit = true;
 		return this.err(
 			"cannot convert a slice to an array pointer in a wasm package; convert to an array ([N]T(s)) instead",
 			this._positioned(node),
@@ -2797,9 +2798,17 @@ export const expressionCheckMethods = {
 		}
 		const saved = this.errors;
 		this.errors = [];
+		this._sliceArrayPointerHit = false;
 		this._checkConversionValidity(s, t, expr);
-		const ok = this.errors.length === 0;
+		const restricted = this._sliceArrayPointerHit;
+		const ok = this.errors.length === 0 || restricted;
+		// The wasm slice-to-array-pointer restriction is a diagnostic on an
+		// otherwise valid conversion: keep it, once per conversion.
+		const kept = restricted ? this.errors : [];
 		this.errors = saved;
+		for (const e of kept)
+			if (!saved.some((x) => x.message === e.message && x.line === e.line))
+				saved.push(e);
 		return ok;
 	},
 

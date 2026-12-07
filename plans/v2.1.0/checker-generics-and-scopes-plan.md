@@ -225,7 +225,7 @@ Re-probed on `main` `5dd68224` (no `src/` change since `51365840`) via `.probes/
   - Files: `src/typechecker/expressions.js` (`_genericTypeRef`), `src/typechecker/resolve.js`
   - Test: `test/unit/types/generics.test.js`: F15 (`{5}`), R-gx1 (`6`), and `type A[T any] = Box[T]; _ = A[int].Get(Box[int]{1})` (`1`) on all targets; controls `x.(Alias[int])`, `Alias[int]{5}`
   - Done when: all three run on all targets
-- [ ] Task 5.2: Type-parameter slice → array-pointer conversion: accepted on js, the documented `wasm`/`both` restriction error otherwise (F104)
+- [x] Task 5.2: Type-parameter slice → array-pointer conversion: accepted on js, the documented `wasm`/`both` restriction error otherwise (F104)
   - Files: `src/typechecker/expressions.js` (`_checkConversionValidity`)
   - Test: `test/unit/types/pointers.test.js`: F104 js `2`; both/wasm report `cannot convert a slice to an array pointer in a wasm package`
   - Done when: matches the non-generic behaviour on each target
