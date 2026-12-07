@@ -2364,6 +2364,10 @@ test("fmt through another package prints nil .d.ts slices and maps nested in an 
 	printer.Log([]*Plain{nil})
 	printer.Log(printer.Wrap([][]dom.Element{nil, {el}}))
 	printer.Log(printer.Wrap(map[int][]dom.Element{10: nil, 2: {el}}))
+	var nl []Plain
+	var nm map[string]Plain
+	printer.Log(nl)
+	printer.Log(nm)
 }
 `);
 		// %v, %+v and %s. Without a lookup the value is undescribed (as a
@@ -2390,6 +2394,8 @@ test("fmt through another package prints nil .d.ts slices and maps nested in an 
 				row("[<nil>]", "[%!s(*Plain=<nil>)]"),
 				row(`[[] [${E}]]`),
 				row(`map[2:[${E}] 10:[]]`),
+				row("[]"),
+				row("map[]"),
 			].join("\n"),
 		);
 	}

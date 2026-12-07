@@ -253,7 +253,7 @@ const JS_INTRINSICS = {
 		`return String(x); } catch { return "[object]"; } }; ` +
 		// A Go struct (it has `__clone`) is none of these: its toString is its
 		// map key encoding, and it prints as nil like any undescribed value.
-		`let m = false; try { if (${v}.__nilp) return ""; if (${v}.__nils) return "=[]"; if (${v}.__nilm) return "=map[]"; m = !!(${v}.__map || ${v}.__t?.startsWith("map[")); } catch { return g ? "=[object]" : ""; } ` +
+		`let m = false; try { if (${v}.__nils) return "=[]"; if (${v}.__nilm) return "=map[]"; if (${v}.__nilp) return ""; m = !!(${v}.__map || ${v}.__t?.startsWith("map[")); } catch { return g ? "=[object]" : ""; } ` +
 		`return g || m || Array.isArray(${v}) ? "=" + f(${v}) : "";`,
 	math_float64bits: ([f]) =>
 		`const $b = new ArrayBuffer(8); new Float64Array($b)[0] = ${f}; return new BigUint64Array($b)[0];`,
