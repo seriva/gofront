@@ -1,7 +1,7 @@
 # Type Names in `fmt`, `%T`, Panics & JSON — Design Plan
 
 **Version:** v2.1.0  
-**Status:** Draft  
+**Status:** In Progress  
 **Base branch:** main  
 **Related:** Scheduled from `plans/follow-ups.md` on 2026-12-01 (`/bs-plan follow-ups`, all clusters scheduled by user). Origin PRs #278 (wasm-struct-types P2), #289, #299 (package-scope P3), #329, #335, #341, #342, #354. Run after [js-dynamic-types-plan.md](js-dynamic-types-plan.md) Phase 1 (both plans touch `src/backend/js/expressions.js`). Its `dynTypeKey` (`src/backend/js/type-info.js`) is the JS runtime identity key: it keeps mangled names (`$$`, `__L<n>`) on purpose, so it is not this plan's display speller and is not changed here. Reviewed 2026-12-01 (`/bs-plan review`): user decisions F120 → clear compile error on `wasm`/`both`; root `json-embedded-nonstruct` added.  
 **Release note:** `%T`, `%v`, panic messages and JSON errors now name types exactly as Go does in many more cases, including anonymous struct and interface types, local types in generic functions, defined function types, `bytes.Buffer`, and another package's types held in an `any` or `error`. `encoding/json` now encodes and decodes embedded fields of non-struct type and handles types that two packages both declare, and browser objects print with `%s`, `%d` and `%p` and inside nested slices and maps.
