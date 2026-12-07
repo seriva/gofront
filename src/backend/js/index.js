@@ -1248,6 +1248,17 @@ export class CodeGen {
 		return generic.typeParams.map((tp) => tp.name);
 	}
 
+	// The type parameter names a method body uses for its receiver's type
+	// arguments: the ones its receiver spells (`func (b Box[U]) M()`), where
+	// the type declared another name.
+	_receiverTypeParamNames(decl) {
+		const declared = this._genericTypeParamNames(decl.recvType?.name);
+		return declared?.map((n, i) => {
+			const spelled = decl.recvType?.typeArgs?.[i]?.name;
+			return spelled && spelled !== "_" ? spelled : n;
+		});
+	}
+
 	genStruct(name, structTypeAst, methodDecls) {
 		const tpNames = this._genericTypeParamNames(name);
 		if (tpNames) this.useHelper("generics");
@@ -1432,7 +1443,7 @@ export class CodeGen {
 		const staticNamed = Boolean(opts?.staticNamed);
 		const recvParam =
 			decl.recvName && decl.recvName !== "_" ? decl.recvName : "__recv";
-		const tpNames = this._genericTypeParamNames(decl.recvType?.name);
+		const tpNames = this._receiverTypeParamNames(decl);
 		this.line(
 			this._methodSignature(decl, staticNamed, recvParam, tpNames),
 			decl._line ?? null,

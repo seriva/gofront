@@ -1554,7 +1554,12 @@ export const assignabilityMethods = {
 		)
 			return c;
 		const scope = new Scope(this.globals);
-		for (const peer of peersOf(tp)) scope.defineType(peer.name, peer);
+		for (const peer of peersOf(tp)) {
+			scope.defineType(peer.name, peer);
+			// A renamed receiver parameter's constraint is written with the
+			// declared name.
+			if (peer._declaredAs) scope.defineType(peer._declaredAs, peer);
+		}
 		const saved = this.errors;
 		this.errors = [];
 		try {

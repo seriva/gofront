@@ -165,6 +165,8 @@ export class TypeChecker {
 		this._ownerPkg = this._pkgId;
 		this._ownerFile = null; // and the file of that declaration
 		this.types = new Map(); // named types
+		// The type parameters each generic method receiver binds.
+		this._recvParamCache = new WeakMap();
 		// Instantiation state per generic type (see `_instState`).
 		this._genericState = new Map();
 		// Go's universe scope: builtins, browser globals and built-in package
@@ -1900,15 +1902,55 @@ export class TypeChecker {
 			bindTypeParamPeers(typeParamTypes);
 			this._rejectTypeParamConstraints(decl.typeParams, resolveScope);
 		}
+		let recvRename = null;
 		if (decl.kind === "MethodDecl") {
 			const recvNamedType = this.types.get(decl.recvType.name);
 			if (recvNamedType?._generic) {
 				resolveScope = new Scope(this.globals);
-				for (const tp of recvNamedType._generic.typeParams)
-					resolveScope.defineType(tp.name, tp);
+				const params = this._receiverTypeParams(decl, recvNamedType._generic);
+				for (const tp of params) resolveScope.defineType(tp.name, tp);
+				recvRename = this._receiverRenames(
+					params,
+					recvNamedType._generic.typeParams,
+				);
 			}
 		}
-		return { resolveScope, typeParamTypes };
+		return { resolveScope, typeParamTypes, recvRename };
+	}
+
+	// The type parameters a method receiver `Box[U, V]` binds: its own spelled
+	// names, positionally, each with the constraint the type declared. A name
+	// that spells the declared one (or `_`) keeps the declared parameter. One
+	// helper serves the signature (`_buildCollectFuncScope`) and the body
+	// (`_injectGenericReceiverTypeParams`), so both see the same parameters.
+	_receiverTypeParams(decl, generic) {
+		const cached = this._recvParamCache.get(decl);
+		if (cached) return cached;
+		const spelled = (decl.recvType?.typeArgs ?? []).map((a) => a?.name);
+		const params = generic.typeParams.map((tp, i) => {
+			const name = spelled[i];
+			if (!name || name === "_" || name === tp.name) return tp;
+			return {
+				kind: "typeParam",
+				name,
+				constraint: tp.constraint,
+				_declaredAs: tp.name,
+			};
+		});
+		if (params.some((p, i) => p !== generic.typeParams[i]))
+			bindTypeParamPeers(params);
+		this._recvParamCache.set(decl, params);
+		return params;
+	}
+
+	// Renamed receiver parameter -> the declared one, by spelled name; null when
+	// none is renamed. A method stored on the generic type speaks the declared
+	// names, which instantiation substitutes.
+	_receiverRenames(params, declared) {
+		const renames = params.flatMap((p, i) =>
+			p === declared[i] ? [] : [[p.name, declared[i]]],
+		);
+		return renames.length ? new Map(renames) : null;
 	}
 
 	_registerFuncDecl(decl, funcType, typeParamTypes) {
@@ -1981,7 +2023,8 @@ export class TypeChecker {
 
 	collectFunc(decl) {
 		if (decl.kind === "MethodDecl") this._canonicalizeAliasReceiver(decl);
-		const { resolveScope, typeParamTypes } = this._buildCollectFuncScope(decl);
+		const { resolveScope, typeParamTypes, recvRename } =
+			this._buildCollectFuncScope(decl);
 		const paramTypes = decl.params.map((p) =>
 			this.resolveTypeNode(p.type, resolveScope),
 		);
@@ -1990,13 +2033,14 @@ export class TypeChecker {
 			: VOID;
 		const isVariadic =
 			decl.params.length > 0 && decl.params[decl.params.length - 1].variadic;
-		const funcType = {
+		let funcType = {
 			kind: "func",
 			params: paramTypes,
 			returns: [returnType],
 			variadic: isVariadic,
 			async: decl.async ?? false,
 		};
+		if (recvRename) funcType = this.substituteType(funcType, recvRename);
 		if (decl.kind === "FuncDecl")
 			this._registerFuncDecl(decl, funcType, typeParamTypes);
 		else this._attachMethod(decl, funcType);
@@ -2379,7 +2423,7 @@ export class TypeChecker {
 				? decl.recvType.name
 				: decl.recvType.name;
 		const recvNamedType = this.types.get(recvTypeName);
-		this._injectGenericReceiverTypeParams(inner, recvNamedType, decl.recvType);
+		this._injectGenericReceiverTypeParams(inner, recvNamedType, decl);
 		const recvType = this._methodReceiverType(decl, recvNamedType, outer);
 		const params = this._paramBindings(decl.params, inner);
 		const { returnType, results } = this._setupFuncReturnType(decl, inner);
@@ -2390,11 +2434,16 @@ export class TypeChecker {
 		};
 		this._bindSignature(inner, [recv, ...params, ...results], decl);
 		const savedRecvGeneric = this._recvGeneric;
+		const savedRecvParams = this._recvParams;
 		this._recvGeneric = recvNamedType?._generic;
+		this._recvParams = recvNamedType?._generic
+			? this._receiverTypeParams(decl, recvNamedType._generic)
+			: undefined;
 		try {
 			this._runFuncBody(decl, inner, returnType);
 		} finally {
 			this._recvGeneric = savedRecvGeneric;
+			this._recvParams = savedRecvParams;
 		}
 		this._checkMissingReturn(decl, returnType, "method");
 	}
@@ -2451,15 +2500,19 @@ export class TypeChecker {
 		const generic = recvNamedType?._generic;
 		if (!generic || generic.isAlias || !generic.typeParams?.length)
 			return this.resolveTypeNodeName(decl.recvType, outer);
-		return this.instantiateGenericWithArgs(generic, generic.typeParams);
+		return this.instantiateGenericWithArgs(
+			generic,
+			this._receiverTypeParams(decl, generic),
+		);
 	}
 
-	_injectGenericReceiverTypeParams(inner, recvNamedType, recvTypeNode) {
+	_injectGenericReceiverTypeParams(inner, recvNamedType, decl) {
 		if (!recvNamedType?._generic) return;
-		const spelled = new Set((recvTypeNode?.typeArgs ?? []).map((a) => a?.name));
-		for (const tp of recvNamedType._generic.typeParams) {
+		const spelled = new Set(
+			(decl.recvType?.typeArgs ?? []).map((a) => a?.name),
+		);
+		for (const tp of this._receiverTypeParams(decl, recvNamedType._generic))
 			inner.defineType(tp.name, tp, !spelled.has(tp.name));
-		}
 	}
 
 	// The function's result type, and its named results to bind (none when

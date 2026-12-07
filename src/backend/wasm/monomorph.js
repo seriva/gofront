@@ -230,6 +230,20 @@ function resolvedTypeArgs(node, typeSubstMap) {
 	return node.typeArgs;
 }
 
+// The substitution for a method of a generic type: the receiver spells its own
+// type-parameter names (`func (b Box[U]) M()`), positionally.
+function receiverSubstMap(method, typeDecl, byDeclared) {
+	const spelled = method.recvType?.typeArgs ?? [];
+	let map = byDeclared;
+	typeDecl.typeParams.forEach((tp, i) => {
+		const name = spelled[i]?.name;
+		if (!name || name === "_" || name === tp.name) return;
+		if (map === byDeclared) map = new Map(byDeclared);
+		map.set(name, byDeclared.get(tp.name));
+	});
+	return map;
+}
+
 function getSpecializedName(baseName, typeArgs) {
 	if (!typeArgs || typeArgs.length === 0) return baseName;
 	const keys = typeArgs.map(typeKey).join("$");
@@ -869,12 +883,13 @@ export function monomorphise(programs, checker) {
 			const genDecl = genericTypes.get(item.genericName);
 			if (!genDecl) continue;
 
-			const typeSubstMap = new Map();
+			const declaredMap = new Map();
 			for (let i = 0; i < genDecl.typeParams.length; i++) {
 				const tp = genDecl.typeParams[i];
 				const concrete = item.typeArgs[i];
-				typeSubstMap.set(tp.name, typeToTypeNode(concrete));
+				declaredMap.set(tp.name, typeToTypeNode(concrete));
 			}
+			const typeSubstMap = declaredMap;
 
 			const isLocalInst = usesLocalType(item.typeArgs);
 			const monoTypeDecl = cloneAst(genDecl);
@@ -899,6 +914,7 @@ export function monomorphise(programs, checker) {
 			// Specialize all methods declared on this generic type
 			const methods = genericMethods.get(item.genericName) ?? [];
 			for (const m of methods) {
+				const typeSubstMap = receiverSubstMap(m, genDecl, declaredMap);
 				const monoMethod = cloneAst(m);
 				monoMethod.recvType = {
 					kind: "TypeName",

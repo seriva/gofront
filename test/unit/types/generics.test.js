@@ -6188,6 +6188,97 @@ func main() {
 	);
 });
 
+section("Receiver type parameters — spelled names and declared constraints");
+
+for (const [name, src, out] of [
+	[
+		"a value receiver that renames the type parameter",
+		`package main
+type Box[T any] struct{ V T }
+func (b Box[U]) M() U { return b.V }
+func main() { println(Box[int]{3}.M()) }
+`,
+		"3\n",
+	],
+	[
+		"a pointer receiver that renames the type parameter",
+		`package main
+type Box[T any] struct{ V T }
+func (b *Box[U]) M() U { return b.V }
+func main() { println((&Box[int]{3}).M()) }
+`,
+		"3\n",
+	],
+	[
+		"a constraint method called on a field in a value receiver method",
+		`package main
+type I interface{ Foo() string }
+type A struct{}
+func (A) Foo() string { return "foo" }
+type Box[T I] struct{ V T }
+func (b Box[T]) M() { println(b.V.Foo()) }
+func main() { Box[A]{}.M() }
+`,
+		"foo\n",
+	],
+	[
+		"a constraint method called on a field in a pointer receiver method",
+		`package main
+type I interface{ Foo() string }
+type A struct{}
+func (A) Foo() string { return "foo" }
+type Box[T I] struct{ V T }
+func (b *Box[T]) M() { println(b.V.Foo()) }
+func main() { (&Box[A]{}).M() }
+`,
+		"foo\n",
+	],
+	[
+		"a renamed type parameter that keeps its zero value",
+		`package main
+type Num interface{ ~int | ~float64 }
+type Acc[T Num] struct{ S T }
+func (a *Acc[N]) Add(x N) { a.S += x }
+func (a Acc[N]) Zero() N { var z N; return z }
+func main() { a := Acc[int]{}; a.Add(3); a.Add(4); println(a.S, a.Zero()) }
+`,
+		"7 0\n",
+	],
+	[
+		"a renamed type parameter in a swapped instance",
+		`package main
+type Pair[K comparable, V comparable] struct{ K K; V V }
+func (p Pair[A, B]) Swap() Pair[B, A] { return Pair[B, A]{p.V, p.K} }
+func main() { q := Pair[int, string]{1, "a"}.Swap(); println(q.K, q.V) }
+`,
+		"a 1\n",
+	],
+	[
+		"a renamed type parameter that keeps its constraint method",
+		`package main
+type I interface{ Foo() string }
+type A struct{}
+func (A) Foo() string { return "foo" }
+type Box[T I] struct{ V T }
+func (b Box[U]) M() string { return b.V.Foo() }
+func main() { println(Box[A]{}.M()) }
+`,
+		"foo\n",
+	],
+]) {
+	test(`${name} works`, () => assertAllTargetsOutput(src, out));
+}
+
+test("renamed receiver type parameters keep the declared constraints", () =>
+	rejectedOnAllTargets(
+		`package main
+type Pair[K comparable, V any] struct{ K K; V V }
+func (p Pair[A, B]) Swap() Pair[B, A] { return Pair[B, A]{p.V, p.K} }
+func main() {}
+`,
+		"B does not satisfy comparable",
+	));
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

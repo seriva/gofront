@@ -1364,7 +1364,9 @@ export const resolveMethods = {
 		// larger one, even if the method is never called.
 		const growsReceiver =
 			this._recvGeneric === generic &&
-			typeArgs.some((a) => nestsTypeParam(a, generic.typeParams));
+			typeArgs.some((a) =>
+				nestsTypeParam(a, this._recvParams ?? generic.typeParams),
+			);
 		if (
 			growsReceiver ||
 			building.length >= MAX_INSTANTIATION_DEPTH ||
@@ -2222,7 +2224,9 @@ export const resolveMethods = {
 
 	// A type parameter has the methods of its constraint and nothing else.
 	_fieldTypeTypeParam(param, baseType, field, node) {
-		const c = this._deepUnderlying(this.resolveType(param.constraint));
+		const c = this._deepUnderlying(
+			this.resolveType(this._resolvedTypeParamConstraint(param)),
+		);
 		if (c?._tainted || c?._isOpen) return ANY;
 		if (baseType === param && c?.kind === "interface") {
 			if (c.methods?.has(field))

@@ -215,7 +215,7 @@ Re-probed on `main` `5dd68224` (no `src/` change since `51365840`) via `.probes/
   - Files: `src/typechecker/expressions.js` (`_checkTypeArgConstraints`, type inference), `src/typechecker/assignability.js` (`_matchTypeParamOperands`, comparability)
   - Test: same file: F142, F18, R-con1 (`invalid case b in switch on a`), R-con2 (no wasm ICE), `type G[T any] struct{ V T }; type GG[T any] struct{ In G[T] }` (`a != a` compiles and prints `false`), `put(m, &S{})` rejected; controls `b any` (`true`), `b int` rejected, `f142c_ctrl_ok` (`3`)
   - Done when: all match Go on every target
-- [ ] Task 4.3: One helper binds receiver type parameters by their spelled names, positionally, with the declared constraints, at both sites (F75, F139, R-con6, R-con7, R-con8)
+- [x] Task 4.3: One helper binds receiver type parameters by their spelled names, positionally, with the declared constraints, at both sites (F75, F139, R-con6, R-con7, R-con8)
   - Files: `src/typechecker/index.js` (`_buildCollectFuncScope`, `_injectGenericReceiverTypeParams`), `src/typechecker/resolve.js`
   - Test: same file: F75 (`3`), R-con6 (`3`), F139 and R-con8 (`foo`) on all targets; R-con7 rejected with `B does not satisfy comparable`
   - Done when: all match Go

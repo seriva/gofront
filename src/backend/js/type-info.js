@@ -295,9 +295,12 @@ export const typeInfoGenMethods = {
 	_genericTypeNeedsTypeInfo(named) {
 		const generic = named?._generic;
 		if (!generic?.methods) return false;
-		const names = generic.typeParams.map((tp) => tp.name);
 		for (const m of generic.methods.values())
-			if (m?._decl && this._declNeedsTypeInfo(m._decl, names)) return true;
+			if (
+				m?._decl &&
+				this._declNeedsTypeInfo(m._decl, this._receiverTypeParamNames(m._decl))
+			)
+				return true;
 		return false;
 	},
 
