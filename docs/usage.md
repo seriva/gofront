@@ -434,6 +434,29 @@ declare function h(type: any, props?: any, ...children: any[]): VNode;
 count, setCount := useState(0) // assigning to a single variable is a compile error
 ```
 
+### Declaration merging
+
+A name a `.d.ts` file declares more than once merges as it does in TypeScript, whether the
+declarations are in one file, in two files one Go file imports, or inside a namespace:
+
+| Declarations of one name | What Go code can use |
+|---|---|
+| `namespace` and `namespace` | one namespace with the members of both (nested namespaces merge too) |
+| `interface` or `type` and `namespace` | the type (`var m mat4`), and the namespace's functions and values (`mat4.create()`) |
+| `class` and `namespace` | the class as a type, and the namespace's members (`N.mk()`) |
+| `function` and `namespace` | the call `f()` and the namespace's members (`f.v`) |
+| `const` or `enum` and `namespace` | the value's own members and the namespace's members |
+| `interface` and `const` or `function` | the type where a type stands (`var f N.Foo`) and the value in an expression (`N.Foo + 1`, `N.Foo(1)`) |
+
+```ts
+type mat4 = number[];
+declare namespace mat4 { function create(): mat4; }
+```
+
+```go
+var m mat4 = mat4.create()
+```
+
 ### Typed browser globals
 
 `document`, `window`, `fetch`, `console`, `localStorage`, `setTimeout`, `requestAnimationFrame`

@@ -41,7 +41,7 @@ import {
 } from "node:path";
 import { compileWasmModule, optimizeWasm } from "./backend/wasm/index.js";
 import { log } from "./cli/colors.js";
-import { parseDts } from "./dts-parser.js";
+import { mergeDts, parseDts } from "./dts-parser.js";
 import { Lexer } from "./lexer/lexer.js";
 import {
 	defaultPackageCache,
@@ -584,6 +584,9 @@ function resolveImports(
 
 	// js: prefix — local .d.ts files, bound in the file that imports them
 	const localDts = new Map();
+	// What each file's imports declare, merged into one set of definitions per
+	// file (a name declared by two imports merges as TypeScript merges it).
+	const declared = new Map();
 	for (const p of programs) {
 		for (const imp of p.imports) {
 			for (const { path, alias } of imp.imports) {
@@ -598,8 +601,7 @@ function resolveImports(
 						]);
 					}
 				}
-				const { types, values } = localDts.get(dtsPath);
-				checker.addDefinitions(types, values, { file: p._filename ?? null });
+				declared.set(p, [...(declared.get(p) ?? []), localDts.get(dtsPath)]);
 			}
 		}
 	}
@@ -612,11 +614,12 @@ function resolveImports(
 		for (const imp of p.imports) {
 			for (const { path, alias } of imp.imports) {
 				const info = alias === "_" ? null : resolved.get(path);
-				if (info)
-					checker.addDefinitions(info.types, info.values, {
-						file: p._filename ?? null,
-					});
+				if (info) declared.set(p, [...(declared.get(p) ?? []), info]);
 			}
+		}
+		if (declared.has(p)) {
+			const { types, values } = mergeDts(declared.get(p));
+			checker.addDefinitions(types, values, { file: p._filename ?? null });
 		}
 	}
 	bindUntypedImports(programs, resolved, checker);

@@ -1011,6 +1011,28 @@ function mergeNamespaces(a, b) {
 	return out;
 }
 
+// The declarations of several parsed files (each `{ types, values }`) as one
+// `{ types, values }`: a name more than one declares merges as in
+// `mergeDeclaration`, in file order. A single file is returned as it is.
+export function mergeDts(parts) {
+	const files = [...new Set(parts)];
+	if (files.length === 1) return files[0];
+	const types = new Map();
+	const values = new Map();
+	for (const file of files) {
+		const names = new Set([...file.types.keys(), ...file.values.keys()]);
+		for (const name of names) {
+			const merged = mergeDeclaration(
+				{ type: types.get(name), value: values.get(name) },
+				{ type: file.types.get(name), value: file.values.get(name) },
+			);
+			if (merged.type) types.set(name, merged.type);
+			if (merged.value) values.set(name, merged.value);
+		}
+	}
+	return { types, values };
+}
+
 // The marks of a namespace that carry over to a merge of it (not its tables).
 function pickMarks(ns) {
 	const marks = {};

@@ -687,6 +687,87 @@ test("a package type with no value of its name is still not an expression", () =
 	assertErrorContains(errors, "pkga.Foo (type) is not an expression");
 });
 
+section(".d.ts — declarations merge across the files one file imports");
+
+const twoDts = (a, b, body) =>
+	withTempDir(
+		{
+			"a.d.ts": a,
+			"b.d.ts": b,
+			"main.go": `package main
+
+import "js:./a.d.ts"
+import "js:./b.d.ts"
+
+${body}
+`,
+		},
+		(dir) => toCompileResult(() => compileDir(dir)).errors,
+	);
+
+test("C1: a namespace and a class of one name in two files, either order", () => {
+	const ns =
+		"declare namespace N { interface Foo { a: number; } function mk(): Foo; }";
+	const cls = "declare class N { Foo: number }";
+	for (const [a, b] of [
+		[ns, cls],
+		[cls, ns],
+	]) {
+		const errors = twoDts(
+			a,
+			b,
+			`func main() {
+	var m N
+	_ = m.Foo + 1
+	_ = N.mk().a + 1
+}`,
+		);
+		assertEqual(errors.length, 0);
+	}
+});
+
+test("C3: a namespace split across two files has the members of both", () => {
+	const errors = twoDts(
+		"declare namespace N { function a(): number; }",
+		"declare namespace N { function b(): number; }",
+		`func main() { _ = N.a() + N.b() }`,
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("a nested namespace split across two files has the members of both", () => {
+	const errors = twoDts(
+		"declare namespace A { namespace B { interface T { x: number; } function a(): number; } }",
+		"declare namespace A { namespace B { function b(): A.B.T; } }",
+		`func main() {
+	t := A.B.b()
+	_ = A.B.a() + t.x
+}`,
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("C2: a namespace in one file and an interface of its name in another (control)", () => {
+	const errors = twoDts(
+		"declare namespace N { function mk(): number; }",
+		"interface N { x: number; }",
+		`func main() {
+	var m N
+	_ = m.x + N.mk()
+}`,
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("a name declared in one file stays as it is (control)", () => {
+	const errors = twoDts(
+		"declare namespace N { function a(): number; }",
+		"declare function other(): number;",
+		`func main() { _ = N.a() + other() }`,
+	);
+	assertEqual(errors.length, 0);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

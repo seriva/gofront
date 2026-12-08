@@ -111,7 +111,7 @@ Scheduled from review follow-ups (2026-12-04): PR #364 entries (namespace interf
   - Files: `src/typechecker/index.js`, `src/typechecker/expressions.js`
   - Test: `test/unit/types/dts-namespaces.test.js` (failing tests written first: E1, E2, E3 via `parseDeclarationPackage` + `bindDeclarationPackage`; A3 type position `var f N.Foo; _ = f.a` and value position `N.Foo + 1` in one program)
   - Done when: type position reads the type table and expression position the value members for both local namespaces and declaration packages, and `node test/unit/run.js test/unit/types/*.test.js test/unit/compiler/web-packages.test.js` + `npm run check` pass.
-- [ ] Task 2.3: Merge same-name declarations across the `.d.ts` files one Go file imports
+- [x] Task 2.3: Merge same-name declarations across the `.d.ts` files one Go file imports
   - Files: `src/compiler.js`, `src/dts-parser.js` (export `mergeDeclaration`), `docs/usage.md`
   - Test: `test/unit/types/dts-namespaces.test.js` (failing tests written first via `withTempDir` + `compileDir`: C1, C3, and a nested `namespace A { namespace B }` split across two files; control C2)
   - Done when: `compiler.js` merges every `js:` `.d.ts` and npm-typed import of one Go file before one `addDefinitions` call, the docs list the supported declaration-merging forms, and `node test/unit/run.js test/unit/types/*.test.js test/unit/compiler/*.test.js` + `npm run check` pass.
