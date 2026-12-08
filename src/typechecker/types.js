@@ -536,14 +536,6 @@ export function is64BitInt(t) {
 	);
 }
 
-export function is64BitSigned(t) {
-	if (!t) return false;
-	if (t.kind === "untyped") return t.base === "int64";
-	let cur = t;
-	while (cur?.kind === "named") cur = cur.underlying;
-	return cur?.kind === "basic" && cur.name === "int64";
-}
-
 export function is64BitUnsigned(t) {
 	if (!t) return false;
 	if (t.kind === "untyped") return t.base === "uint64";

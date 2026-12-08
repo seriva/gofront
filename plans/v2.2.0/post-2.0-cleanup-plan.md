@@ -97,7 +97,7 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02; re-verified on `5c7ab6d5`,
 ## Implementation Tasks
 
 ### Phase 1: Dead code removal & export/void predicate consolidation
-- [ ] Task 1.1: Remove dead WASM emitter methods and dead type export
+- [x] Task 1.1: Remove dead WASM emitter methods and dead type export
   - Files: `src/backend/wasm/emit-stmts.js`, `src/backend/wasm/emit.js`, `src/typechecker/types.js`
   - Test: no new test (pure deletion; a "prototype has no method" test would only restate it). Existing suites `test/unit/wasm/structs.test.js`, `test/unit/wasm/go_semantics.test.js`, `test/unit/wasm/pointers.test.js` must stay green.
   - Done when: `grep -rn '_emitAssignToTarget\|_isPkgExpr\|is64BitSigned' src test` prints nothing, and `npm run check && node test/unit/run.js wasm/structs.test.js wasm/go_semantics.test.js wasm/pointers.test.js` passes.
