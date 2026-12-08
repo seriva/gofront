@@ -133,7 +133,7 @@ Scheduled from review follow-ups (2026-12-08): PR #372 and PR #377 entries in `s
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js` (`type Base struct{ X int }; type Box struct{ Base; Name string }` with `w.Box{Base: w.Base{X: 7}, Name: "b"}` → `7 b`, and `both` `Pair{Base; B string}` → `15 hi!`)
   - Done when: fields declared after an embedded struct keep their values across the JS↔WASM boundary on `wasm` and `both`, and `node test/unit/run.js test/unit/wasm/boundary.test.js` + `npm run check` pass.
-- [ ] Task 4.2: Include promoted methods in `concreteCandidates` for JS interface assertions on WASM structs (PR #372)
+- [x] Task 4.2: Include promoted methods in `concreteCandidates` for JS interface assertions on WASM structs (PR #372)
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js` (wasm `lib.go` `type Inner struct{ N int }; func (i *Inner) Name() string { return "inner" }; type OuterS struct{ *Inner }; func MakeAny() any { return &OuterS{&Inner{42}} }`, js `main.go` `_, ok := lib.MakeAny().(interface{ Name() string })` → `true`)
   - Done when: JS interface assertions recognize `wasm` structs whose methods are promoted from embedded types, and `node test/unit/run.js test/unit/wasm/boundary.test.js` + `npm run check` pass.

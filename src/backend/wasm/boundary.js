@@ -875,11 +875,16 @@ function visitNeed(desc, needs, errors, mod) {
 // `ref.test`, so a struct is only chosen for values that really hold it.
 function concreteCandidates(desc, needs, meta, mod) {
 	const out = [];
-	for (const [name, { info }] of needs.structs) {
+	for (const [name, { info, fields }] of needs.structs) {
 		const both = info.pkgTarget === "both";
+		const own = meta.structByName.get(name)?.methods ?? [];
 		const names = both
 			? [...(mod.checker?.types?.get(name)?.underlying?.methods?.keys() ?? [])]
-			: (meta.structByName.get(name)?.methods ?? []).map((m) => m.name);
+			: [
+					...own.map((m) => m.name),
+					// The facade class forwards promoted methods too.
+					...promotedMethods(info, fields, own, meta).map((m) => m.name),
+				];
 		const have = new Set(names);
 		if (!desc.methods.every((m) => have.has(m.name))) continue;
 		out.push({ name, typeIndex: info.typeIndex, both });

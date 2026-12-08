@@ -3916,3 +3916,36 @@ func main() {
 	});
 	assertEqual(res.lines.join("\n"), "15 hi!");
 });
+
+test("JS interface assertion sees methods promoted from embedded wasm types", async () => {
+	const res = await compileHybridProject({
+		"lib/lib.go": `//gofront:target wasm
+package lib
+
+type Namer interface{ Name() string }
+
+type Inner struct{ N int }
+
+func (i *Inner) Name() string { return "inner" }
+
+type OuterS struct{ *Inner }
+
+func Make() Namer { return &OuterS{&Inner{42}} }
+`,
+		"main.go": `package main
+
+import "./lib"
+
+func main() {
+	n := lib.Make()
+	_, ok := n.(interface{ Name() string })
+	o, isOuter := n.(*lib.OuterS)
+	println(ok, isOuter, n.Name())
+	if isOuter {
+		println(o.Name(), o.N)
+	}
+}
+`,
+	});
+	assertEqual(res.lines.join("\n"), "true true inner\ninner 42");
+});
