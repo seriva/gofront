@@ -249,18 +249,18 @@ func main() {
 	assertEqual(buf[11], 110.5);
 
 	// Bounds checks: len is 16. Reading at index 13 needs 13+4=17 > 16 -> out of bounds!
-	assertThrows(() => res.mod.BadLoad(13));
+	assertThrows(() => res.mod.BadLoad(13), "index out of range");
 	// Reading at negative index -> out of bounds!
-	assertThrows(() => res.mod.BadLoad(-1));
+	assertThrows(() => res.mod.BadLoad(-1), "index out of range");
 	// Storing at index 14 -> out of bounds!
-	assertThrows(() => res.mod.BadStore(14));
+	assertThrows(() => res.mod.BadStore(14), "index out of range");
 	// Storing at negative index -> out of bounds!
-	assertThrows(() => res.mod.BadStore(-2));
+	assertThrows(() => res.mod.BadStore(-2), "index out of range");
 	// 64-bit bounds check: integer wrap-around (e.g. 1n << 32n) must throw!
-	assertThrows(() => res.mod.BadLoad(4294967296n));
-	assertThrows(() => res.mod.BadStore(4294967296n));
-	assertThrows(() => res.mod.BadLoad(4294967297n));
-	assertThrows(() => res.mod.BadStore(4294967297n));
+	assertThrows(() => res.mod.BadLoad(4294967296n), "index out of range");
+	assertThrows(() => res.mod.BadStore(4294967296n), "index out of range");
+	assertThrows(() => res.mod.BadLoad(4294967297n), "index out of range");
+	assertThrows(() => res.mod.BadStore(4294967297n), "index out of range");
 });
 
 test("simd.F32x4 parity between WASM and JS targets", async () => {
@@ -422,10 +422,10 @@ func main() {
 	);
 
 	assertEqual(res.mod.TestLoadStore(), 11.0);
-	assertThrows(() => res.mod.BadLoad(-1));
-	assertThrows(() => res.mod.BadLoad(13));
-	assertThrows(() => res.mod.BadStore(-1));
-	assertThrows(() => res.mod.BadStore(13));
+	assertThrows(() => res.mod.BadLoad(-1), "index out of range");
+	assertThrows(() => res.mod.BadLoad(13), "index out of range");
+	assertThrows(() => res.mod.BadStore(-1), "index out of range");
+	assertThrows(() => res.mod.BadStore(13), "index out of range");
 });
 
 test("Lane index with constant lexical scoping across functions", () => {
@@ -1174,11 +1174,11 @@ func main() { _ = sim.Fill }
 		m.AddAt(3);
 		const xs = Array.from(m.Sub(0));
 		assertDeep(xs, [0, 1.5, 7, 7, 7, 7, 109, 10.5, 12, 13.5]);
-		assertThrows(() => m.Bad(7));
-		assertThrows(() => m.Bad(-1));
-		assertThrows(() => m.BadStore(7));
-		assertThrows(() => m.BadStore(-1));
-		assertThrows(() => m.Nil());
+		assertThrows(() => m.Bad(7), "index out of range");
+		assertThrows(() => m.Bad(-1), "index out of range");
+		assertThrows(() => m.BadStore(7), "index out of range");
+		assertThrows(() => m.BadStore(-1), "index out of range");
+		assertThrows(() => m.Nil(), "index out of range");
 		assertEqual(Number(m.Pad(0)), 0);
 		assertEqual(Number(m.Pad(1)), 4);
 		assertEqual(Number(m.Pad(4)), 4);

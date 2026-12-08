@@ -150,7 +150,7 @@ An empirical baseline audit on `main` (`e1a5cef5`, 2026-12-02; re-verified in pl
   - Done when: every E2E spec imports `test` from `test/e2e/helpers.js` with the automatic zero-error teardown assertion, `global-setup.js` checks `chromium.executablePath()` before installing, and `npm run test:e2e` passes all 6 projects.
 
 ### Phase 5: Convention guardrails & plan-path coverage
-- [ ] Task 5.1: Tighten all 24 bare 1-arg `assertThrows` calls and remove the duplicate test in `value-semantics.test.js`
+- [x] Task 5.1: Tighten all 24 bare 1-arg `assertThrows` calls and remove the duplicate test in `value-semantics.test.js`
   - Files: `test/unit/wasm/simd.test.js`, `test/unit/language/value-semantics.test.js`, `test/unit/compiler/imports.test.js` (plus 1-line message assertions in `test/unit/cli/cli-core.test.js`, `test/unit/language/expressions.test.js`, and `test/unit/types/errors.test.js`; this plan runs before `post-2.0-cleanup-plan.md`, whose Task 3.1 rewrites `types/errors.test.js` under the conventions enforced by Task 5.2)
   - Test: `node test/unit/run.js wasm/simd.test.js language/value-semantics.test.js compiler/imports.test.js cli/cli-core.test.js language/expressions.test.js types/errors.test.js` (each `assertThrows` checks the error substring/regex it actually throws; rename the `compiler/imports.test.js:30` test to what it compiles (`fixtures/missing_go`); remove the weaker duplicate at `value-semantics.test.js:1562-1575`)
   - Done when: zero 1-arg `assertThrows` calls remain under `test/unit/` (re-run the scan at task time: `correctness-fixes` and Phases 1–4 add tests first, so fix any new ones too), zero duplicate static test names exist within a file, and the touched files pass.
