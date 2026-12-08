@@ -1714,7 +1714,10 @@ type Gen[T any] struct {
 	v T
 }
 
-func (g Gen[T]) Get() T { return g.v }
+func (g Gen[T]) Get() T {
+	var z T
+	return z
+}
 
 func main() {
 	a := OuterPtr{&HasF{"p"}}
@@ -1723,9 +1726,11 @@ func main() {
 	fmt.Println(t.Get(), t.Mid.Deep.Get)
 	gg := Gen[int]{HasF{"g"}, 5}
 	fmt.Println(gg.Get(), gg.HasF.Get, gg.v)
+	var c Gen[int]
+	fmt.Println(c.v, c.Get(), Gen[int]{v: 5}.v)
 }
 `,
-		"1 p\n2 d\n5 g 5\n",
+		"1 p\n2 d\n0 g 5\n0 0 5\n",
 	);
 });
 
@@ -1755,6 +1760,68 @@ func main() {
 }
 `,
 		"true false 42 42 y\nS!\n",
+	);
+});
+
+test("a declared method hides a promoted field in struct assignment and copy", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type HasF struct{ Get string }
+type Outer struct{ HasF }
+
+func (Outer) Get() int { return 42 }
+
+type S struct {
+	Outer
+	N int
+}
+
+func main() {
+	p := &Outer{HasF{"p"}}
+	*p = Outer{HasF{"q"}}
+	fmt.Println(*p == Outer{HasF{"q"}}, p.Get())
+	s := S{Outer{HasF{"s"}}, 1}
+	s2 := S{}
+	s2 = s
+	fmt.Println(s2 == s, s2.Get())
+	pp := &s2
+	*pp = S{Outer{HasF{"t"}}, 2}
+	fmt.Println(*pp == S{Outer{HasF{"t"}}, 2})
+	xs := []Outer{{HasF{"m"}}}
+	ys := make([]Outer, 1)
+	copy(ys, xs)
+	fmt.Println(ys[0] == xs[0], ys[0].Get())
+}
+`,
+		"true 42\ntrue 42\ntrue\ntrue 42\n",
+	);
+});
+
+test("converting to a struct whose method hides a promoted field keeps the method", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type HasF struct{ Get string }
+type Outer struct{ HasF }
+
+func (Outer) Get() int { return 42 }
+
+type Other struct{ HasF }
+
+func main() {
+	o := Other{HasF{"o"}}
+	q := Outer(o)
+	fmt.Println(q.Get(), q.HasF.Get, q == Outer{HasF{"o"}})
+	back := Other(q)
+	fmt.Println(back.Get, back == o)
+}
+`,
+		"42 o true\no true\n",
 	);
 });
 

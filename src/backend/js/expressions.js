@@ -21,7 +21,9 @@ import {
 	isAny,
 	isComplex,
 	isComplex64,
+	isMethodPromotedOverField,
 	isTypedArraySlice,
+	liveStructFields,
 	mentionsTypeParam as sharedMentionsTypeParam,
 	typedArrayConstructorForElem,
 	typeStr,
@@ -1196,8 +1198,8 @@ export const expressionGenMethods = {
 			this.checker?.types.get(this.getTypeName(inner)) ??
 			this.checker?.types.get(inner?.name);
 		const st = named?.kind === "named" ? namedBase(named, this.checker) : null;
-		return st?.kind === "struct" && st.fields instanceof Map
-			? [...st.fields.keys()]
+		return st?.kind === "struct"
+			? liveStructFields(st).map(([name]) => name)
 			: [];
 	},
 
@@ -1256,8 +1258,7 @@ export const expressionGenMethods = {
 					? [[embeddedFieldName(f), f.type]]
 					: (f.names ?? []).map((n) => [n, f.type]),
 			);
-		if (!(base.fields instanceof Map)) return [];
-		return [...base.fields];
+		return liveStructFields(base);
 	},
 
 	// Copy of an anonymous struct (no class). Array and struct fields are
@@ -1285,7 +1286,7 @@ export const expressionGenMethods = {
 			const props = [...cloned].map(([n, c]) => `${jsMemberName(n)}: ${c}`);
 			return `((__v) => ({ ...__v, ${props.join(", ")} }))(${js})`;
 		}
-		const props = [...base.fields.keys()].map((name) =>
+		const props = liveStructFields(base).map(([name]) =>
 			cloned.has(name)
 				? `${jsMemberName(name)}: ${cloned.get(name)}`
 				: `${jsMemberName(name)}: __v.${jsMemberName(name)}`,
@@ -2561,7 +2562,10 @@ export const expressionGenMethods = {
 		const srcU = srcType?.kind === "named" ? srcType.underlying : srcType;
 		if (srcU?.kind !== "struct") return null;
 		const cls = this._dequalify(targetName);
-		const clone = this._cloneJs(srcType, inner);
+		const clone = this._withoutHiddenFields(
+			target.underlying,
+			this._cloneJs(srcType, inner),
+		);
 		const typed = targetType?.typeArgs?.length
 			? this._genericStructNew(targetName, targetType.typeArgs)
 			: null;
@@ -2570,6 +2574,21 @@ export const expressionGenMethods = {
 			return `((s, o) => Object.assign(o, s, { [__tz]: o[__tz] }))(${clone}, ${typed})`;
 		}
 		return `Object.assign(new ${jsClassName(cls)}(), ${clone})`;
+	},
+
+	// `js`, a copy of a struct value, without the properties of the fields
+	// struct type `st` hides behind a method (`liveStructFields`): the source
+	// type may hold them, and copied onto an instance of `st`'s class they
+	// would shadow that method.
+	_withoutHiddenFields(st, js) {
+		const hidden = [...(st?.fields?.keys() ?? [])].filter((name) =>
+			isMethodPromotedOverField(st, name),
+		);
+		if (hidden.length === 0) return js;
+		const drop = hidden.map(
+			(name, i) => `${JSON.stringify(jsMemberName(name))}: __h${i}`,
+		);
+		return `(({ ${drop.join(", ")}, ...__s }) => __s)(${js})`;
 	},
 
 	// Conversion to an anonymous struct type: the result is a plain object
@@ -3274,7 +3293,9 @@ export const expressionGenMethods = {
 			if (e._isEmbedInit) {
 				const embedType = this.checker?.types.get(k)?.underlying;
 				const embedFields =
-					embedType?.kind === "struct" ? [...embedType.fields.keys()] : [];
+					embedType?.kind === "struct"
+						? liveStructFields(embedType).map(([name]) => name)
+						: [];
 				for (const ef of embedFields) {
 					const idx = this._fillEmbedField(fields, ef, e, values);
 					if (idx > maxIdx) maxIdx = idx;
@@ -3507,7 +3528,7 @@ export const expressionGenMethods = {
 			else if (e.kind === "KeyValueExpr")
 				values.set(e.key.name, this.genValueExpr(e.value));
 		}
-		const fields = [...st.fields].map(
+		const fields = liveStructFields(st).map(
 			([name, ft]) =>
 				`${jsMemberName(name)}: ${values.get(name) ?? this.zeroValueForType(ft)}`,
 		);
@@ -3768,8 +3789,9 @@ export const expressionGenMethods = {
 		if (st?.kind !== "struct") return null;
 		if (!this.structNames.has(cls)) return null;
 		const tps = generic._generic.typeParams;
+		// One argument per constructor parameter (`_collectStructFields`).
 		const vals = Array.from(
-			{ length: st.fields.size },
+			{ length: liveStructFields(st).length },
 			(_, i) => args[i] ?? "undefined",
 		);
 		const tz = this._typeArgFactories(
@@ -3978,7 +4000,7 @@ export const expressionGenMethods = {
 			case "map":
 				return this._nilMapZero();
 			case "struct": {
-				const fields = [...t.fields.entries()]
+				const fields = liveStructFields(t)
 					.map(
 						([name, ft]) =>
 							`${jsMemberName(name)}: ${this.zeroValueForType(ft)}`,

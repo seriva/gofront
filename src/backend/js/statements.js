@@ -18,6 +18,7 @@ import {
 	isComplex,
 	isComplex64,
 	isTypedArraySlice,
+	liveStructFields,
 } from "../../typechecker/types.js";
 import { jsMemberName, jsSafeName } from "./names.js";
 
@@ -1375,7 +1376,7 @@ export const statementGenMethods = {
 	_emitCopyInto(dst, src, type) {
 		const base = this._aggregateBase(type);
 		if (base.kind === "struct") {
-			for (const [name, ft] of base.fields) {
+			for (const [name, ft] of liveStructFields(base)) {
 				if (name === "_") continue;
 				const f = `.${jsMemberName(name)}`;
 				if (this._aggregateBase(ft))

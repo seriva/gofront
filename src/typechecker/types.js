@@ -1290,6 +1290,17 @@ export function isMethodPromotedOverField(struct, name) {
 	return field !== null && promoted.depth < field.depth;
 }
 
+// The `[name, type]` entries of `struct`'s flattened field map that a value
+// of it holds: every field but those a method hides
+// (`isMethodPromotedOverField`), which stay reachable only through the
+// embedded struct that declares them.
+export function liveStructFields(struct) {
+	if (!(struct?.fields instanceof Map)) return [];
+	return [...struct.fields].filter(
+		([name]) => !isMethodPromotedOverField(struct, name),
+	);
+}
+
 // Whether `x.name` on a value of type `t` (a struct or a pointer to one)
 // selects a field: the struct has a field of that name, and no method is
 // promoted at a shallower depth. Such a field hides a method of the same

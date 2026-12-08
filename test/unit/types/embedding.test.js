@@ -5,6 +5,7 @@ import { Parser } from "../../../src/parser/index.js";
 import { TypeChecker } from "../../../src/typechecker/index.js";
 import {
 	isMethodPromotedOverField,
+	liveStructFields,
 	selectsField,
 } from "../../../src/typechecker/types.js";
 import {
@@ -54,6 +55,19 @@ func main() {}
 	assertEqual(selectsField(types.get("Mid"), "Get"), false);
 	// the promoted field stays selectable through its embedded struct
 	assertEqual(selectsField(types.get("HasF"), "Get"), true);
+	// a value holds only the fields no method hides
+	assertEqual(
+		liveStructFields(outer)
+			.map(([name]) => name)
+			.join(","),
+		"HasF",
+	);
+	assertEqual(
+		liveStructFields(types.get("Top").underlying)
+			.map(([name]) => name)
+			.join(","),
+		"Mid,Deep",
+	);
 });
 
 test("a field declared on the struct itself still wins over its own-name method check", () => {
