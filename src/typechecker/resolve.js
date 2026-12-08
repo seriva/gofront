@@ -708,7 +708,8 @@ export const resolveMethods = {
 				: null;
 		if (bound.type?._gofront && this._unexportedForeign(member))
 			return this._errNotExported(qual, member, node);
-		const isValue = !["pkg", "type"].includes(bound.kind);
+		// A function that also names a `declare namespace` (`_ns`) names its types.
+		const isValue = !["pkg", "type"].includes(bound.kind) && !bound.type?._ns;
 		if (isValue && (literal || owner !== this.universe))
 			return this.err(`${qual}.${member} is not a type`, node);
 		return null;

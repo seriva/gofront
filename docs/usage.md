@@ -436,7 +436,7 @@ count, setCount := useState(0) // assigning to a single variable is a compile er
 
 ### Declaration merging
 
-A name a `.d.ts` file declares more than once merges as it does in TypeScript, whether the
+These combinations of declarations of one name merge as they do in TypeScript, whether the
 declarations are in one file, in two files one Go file imports, or inside a namespace:
 
 | Declarations of one name | What Go code can use |
@@ -448,13 +448,22 @@ declarations are in one file, in two files one Go file imports, or inside a name
 | `const` or `enum` and `namespace` | the value's own members and the namespace's members |
 | `interface` and `const` or `function` | the type where a type stands (`var f N.Foo`) and the value in an expression (`N.Foo + 1`, `N.Foo(1)`) |
 
+In every row with a `namespace`, the types the namespace declares keep their qualified names
+(`var o mat4.Opts`). Any other two declarations of one name, such as two `interface Foo`
+declarations, an `interface` and a `class`, or two `function` overloads, do not merge: the later
+one replaces the earlier.
+
 ```ts
 type mat4 = number[];
-declare namespace mat4 { function create(): mat4; }
+declare namespace mat4 {
+  type Opts = number;
+  function create(o?: Opts): mat4;
+}
 ```
 
 ```go
-var m mat4 = mat4.create()
+var o mat4.Opts = 1
+var m mat4 = mat4.create(o)
 ```
 
 ### Typed browser globals

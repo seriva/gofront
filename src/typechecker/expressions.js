@@ -1276,10 +1276,9 @@ export const expressionCheckMethods = {
 		const ft = this.fieldType(baseType, expr.field, expr);
 		if (ft?.kind === "func")
 			this._markMethodValueSelector(expr, baseType, ft, scope);
-		if (
-			baseType?.kind === "namespace" &&
-			this._namesNamespaceType(baseType, expr.field)
-		) {
+		// A function that also names a `declare namespace` holds it as `_ns`.
+		const ns = baseType?._ns ?? baseType;
+		if (ns?.kind === "namespace" && this._namesNamespaceType(ns, expr.field)) {
 			expr._isTypeRef = true;
 			if (!expr._typeRefOk && !expr._nameOk)
 				return this.err(`${exprText(expr)} (type) is not an expression`, expr);

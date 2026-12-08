@@ -279,6 +279,10 @@ export class TypeChecker {
 			// A variable the declaring package boxes (see `boxedGlobalNames`).
 			if (boxed?.has(name)) scope.objects.get(name).boxed = true;
 			if (external) this._externalNames.add(name);
+			// A namespace that shares its name with another declaration (`type
+			// mat4` and `namespace mat4`) is held by the value, so its types are
+			// bound from there.
+			if (type !== types.get(name)) this._bindNamespaceTypes(file, name, type);
 		}
 		for (const [name, v] of consts ?? []) {
 			if (!v || !values.has(name)) continue;
@@ -293,7 +297,7 @@ export class TypeChecker {
 	_bindNamespaceTypes(file, name, ns) {
 		// A function that also names a namespace holds it as `_ns`.
 		ns = ns?._ns ?? ns;
-		if (ns?.kind !== "namespace" || !ns._kinds) return;
+		if (ns?.kind !== "namespace" || !ns._kinds || !ns.types) return;
 		for (const [member, kind] of ns._kinds) {
 			const key = `${name}.${member}`;
 			if (kind === "type") this._bindImportedType(file, key, ns.types[member]);

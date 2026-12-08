@@ -687,6 +687,137 @@ test("a package type with no value of its name is still not an expression", () =
 	assertErrorContains(errors, "pkga.Foo (type) is not an expression");
 });
 
+section(
+	".d.ts — a namespace keeps its types when another declaration shares its name",
+);
+
+const MERGE_NS =
+	"declare namespace N { interface T { a: number; } type Opts = number; function g(): T; }";
+
+// Each declaration that may share a name with a namespace.
+const MERGE_OTHERS = {
+	interface: "interface N { z: number; }",
+	alias: "type N = number[];",
+	class: "declare class N { z: number }",
+	enum: "declare enum N { A }",
+	function: "declare function N(): number;",
+	const: "declare const N: { z: number };",
+};
+
+// Each kind with the namespace, in both orders.
+const mergeCases = (ns, others = MERGE_OTHERS) =>
+	Object.entries(others).flatMap(([kind, other]) => [
+		[`${kind} first`, `${other}\n${ns}`],
+		[`namespace first, then ${kind}`, `${ns}\n${other}`],
+	]);
+
+// The cases of `cases` (`[label, input]`) `check` reports errors for, each as
+// `label: errors`.
+const failingCases = (cases, check) =>
+	cases
+		.map(([label, input]) => [label, check(input)])
+		.filter(([, errors]) => errors.length > 0)
+		.map(
+			([label, errors]) =>
+				`${label}: ${errors.map((e) => e.message ?? e).join("; ")}`,
+		)
+		.join("\n");
+
+// Go code naming the types `T` and `Opts` of namespace `q`: in a declaration,
+// or (a path Go cannot write as a type, `O.N.T`) in a conversion.
+const nsTypesBody = (q) =>
+	q.includes(".")
+		? `func main() {
+	t := ${q}.T(${q}.g())
+	_ = t.a + 1
+	o := ${q}.Opts(1)
+	_ = o
+}`
+		: `func main() {
+	var t ${q}.T
+	_ = t.a + 1
+	var o ${q}.Opts = 1
+	_ = o
+	_ = ${q}.g().a + 1
+}`;
+
+test("N.T names the namespace's type whatever else N declares, in either order", () => {
+	const failing = failingCases(
+		mergeCases(MERGE_NS),
+		(dts) => compile(nsTypesBody("N"), dts).errors,
+	);
+	assertEqual(failing, "");
+});
+
+test("O.N.T names the nested namespace's type whatever else O.N declares", () => {
+	const nested = Object.fromEntries(
+		Object.entries(MERGE_OTHERS).map(([k, v]) => [
+			k,
+			v.replace(/^declare /, ""),
+		]),
+	);
+	const failing = failingCases(
+		mergeCases(MERGE_NS.replace(/^declare /, ""), nested),
+		(body) =>
+			compile(nsTypesBody("O.N"), `declare namespace O { ${body} }`).errors,
+	);
+	assertEqual(failing, "");
+});
+
+test("pkga.N.T names the namespace's type whatever else N declares", () => {
+	const failing = failingCases(mergeCases(MERGE_NS), (dts) =>
+		checkPackages(nsTypesBody("pkga.N"), [
+			parseDeclarationPackage(dts, "pkga"),
+		]),
+	);
+	assertEqual(failing, "");
+});
+
+test("a type of mat4 is named next to the alias mat4, in either order", () => {
+	const ns =
+		"declare namespace mat4 { type Opts = number; function create(o: Opts): mat4; }";
+	for (const dts of [
+		`type mat4 = number[];\n${ns}`,
+		`${ns}\ntype mat4 = number[];`,
+	]) {
+		const { errors } = compile(
+			`func main() {
+	var o mat4.Opts = 1
+	var m mat4 = mat4.create(o)
+	_ = m[0]
+}`,
+			dts,
+		);
+		assertEqual(errors.length, 0);
+	}
+});
+
+test("E.T names the namespace's type next to an enum E, in either order", () => {
+	const ns = "declare namespace E { interface T { a: number; } }";
+	for (const dts of [
+		`declare enum E { A }\n${ns}`,
+		`${ns}\ndeclare enum E { A }`,
+	]) {
+		const { errors } = compile(
+			`func main() {
+	var t E.T
+	_ = t.a + 1
+	_ = E.A
+}`,
+			dts,
+		);
+		assertEqual(errors.length, 0);
+	}
+});
+
+test("a namespace type is still not an expression next to a merged name", () => {
+	const { errors } = compile(
+		`func main() { _ = N.T }`,
+		`interface N { z: number; }\n${MERGE_NS}`,
+	);
+	assertErrorContains(errors, "N.T (type) is not an expression");
+});
+
 section(".d.ts — declarations merge across the files one file imports");
 
 const twoDts = (a, b, body) =>
