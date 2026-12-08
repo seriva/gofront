@@ -112,19 +112,19 @@ An empirical baseline audit on `main` (`e1a5cef5`, 2026-12-02; re-verified in pl
   - Done when: `runProgramModule`, `compileHybridProject`, and the `cli-core.test.js` `--emit-wat` minified-bundle test all call `evalGeneratedModule`; `compileHybridProject`'s return shape (`{ ...result, mod, lines }`) is unchanged; `PROGRAM_SINKS` and every `globalThis.__GOFRONT_WASM_BYTES` write are gone from `helpers.js`; `node test/unit/run.js compiler/test-helpers.test.js cli/cli-core.test.js wasm/boundary.test.js wasm/generics.test.js wasm/simd.test.js stdlib/bytes.test.js` passes.
 
 ### Phase 2: Runner — serialized async tests, timeouts, recorded scheduling & quiet output
-- [ ] Task 2.1: Serialize tests within each file via a queue in `helpers.js`
+- [x] Task 2.1: Serialize tests within each file via a queue in `helpers.js`
   - Files: `test/unit/helpers.js`, `test/unit/fixtures/harness/async-order.test.js`
   - Test: `test/unit/compiler/runner.test.js` (failing test written first using `fixtures/harness/async-order.test.js`: two async tests sharing a counter never overlap, a sync test registered between them runs after the first settles, output stays in registration order; `fixtures/harness/hang-async.test.js` still fails after `TEST_TIMEOUT_MS=200` while `still reports` passes; with `TEST_TIMEOUT_MS=200`, two async tests that each `await` one tick and then busy-wait 150 ms synchronously both pass (each timer starts when its test starts; today both start at registration, the CPU work serializes, and the second times out at 200 ms of a 300 ms span))
   - Done when: at most one test runs at a time per file once an async test is outstanding, timers start when `fn` starts, `resetTestStats()` resets the queue, `waitForPending()` awaits it, and `node test/unit/run.js compiler/runner.test.js wasm/stdlib.test.js stdlib/time.test.js types/dynamic-types.test.js` passes in both parallel and `TEST_PARALLEL=0` modes.
-- [ ] Task 2.2: Tighten default test/file timeouts and update `AGENTS.md`
+- [x] Task 2.2: Tighten default test/file timeouts and update `AGENTS.md`
   - Files: `test/unit/helpers.js`, `test/unit/run.js`, `AGENTS.md`
   - Test: `test/unit/compiler/runner.test.js` (assert default `TEST_TIMEOUT_MS` is `30_000` and `TEST_FILE_TIMEOUT_MS` is `300_000` while env overrides still win)
   - Done when: defaults are 30 s / 300 s in `helpers.js` (comment rewritten: timers now measure one test), `run.js`, and `AGENTS.md` **Timeouts**, and a full `node test/unit/run.js` passes with 0 timeouts.
-- [ ] Task 2.3: Schedule files from recorded durations, falling back to a refreshed `HEAVIEST_TEST_FILES`
+- [x] Task 2.3: Schedule files from recorded durations, falling back to a refreshed `HEAVIEST_TEST_FILES`
   - Files: `test/unit/discover.js`, `test/unit/run.js`
   - Test: `test/unit/compiler/runner.test.js` (failing tests written first: `scheduleOrder` puts recorded files slowest-first, then unrecorded `HEAVIEST_TEST_FILES` entries, then the rest alphabetically; a missing/corrupt cache yields the static order; a parallel run of two fixture files writes both durations to a cache path overridden by `TEST_TIMINGS_FILE`; a `--grep` run does not write)
   - Done when: `run.js` orders its default queue with `scheduleOrder` and atomically merges `fileTimings` into `node_modules/.cache/gofront/test-timings.json` (env override `TEST_TIMINGS_FILE` for tests), `HEAVIEST_TEST_FILES` holds the top 10 measured by a `DEBUG_TIMINGS=1` run at task time (at `5c7ab6d5`: `builtins/json`, `compiler/packages`, `wasm/stdlib`, `builtins/fmt-verbs`, `language/value-semantics`, `compiler/templ`, `types/dynamic-types`, `language/local-types`, `wasm/boundary`, `types/generics`), and `node test/unit/run.js compiler/runner.test.js` passes.
-- [ ] Task 2.4: Add `--quiet` / `-q` to `run.js` and fix its directory header
+- [x] Task 2.4: Add `--quiet` / `-q` to `run.js` and fix its directory header
   - Files: `test/unit/run.js`, `test/unit/worker.js`
   - Test: `test/unit/compiler/runner.test.js` (failing tests written first: `--quiet` and `-q` suppress `✓` and section lines on pass but print the summary; on failure they print each failing test's `✗` block + summary; same in `TEST_PARALLEL=0`)
   - Done when: `run.js` supports `--quiet`/`-q` (usage comment updated), its header lists `parser/` and `stdlib/`, and `node test/unit/run.js compiler/runner.test.js` passes.

@@ -643,7 +643,9 @@ let passed = 0,
 	failed = 0,
 	skipped = 0;
 const failures = [];
-const pending = [];
+// Tail of the chain of queued tests, and how many of them have not finished.
+let tail = Promise.resolve();
+let outstanding = 0;
 let summarized = false;
 let exitHookInstalled = false;
 
@@ -667,9 +669,13 @@ function fillSlot(i, text) {
 	flush();
 }
 
+// TEST_QUIET (run.js --quiet) hides passing tests and section titles; failures
+// and the summary still print.
+const quiet = () => Boolean(process.env.TEST_QUIET);
+
 function reportPass(slot, name) {
 	passed++;
-	fillSlot(slot, `  \x1b[32m✓\x1b[0m ${name}\n`);
+	fillSlot(slot, quiet() ? "" : `  \x1b[32m✓\x1b[0m ${name}\n`);
 }
 
 function reportFail(slot, name, e) {
@@ -682,14 +688,22 @@ function reportFail(slot, name, e) {
 	);
 }
 
-// The default is generous: a file's async tests all start together and share
-// one thread, so under full-suite load one test can wait minutes for its turn.
-// Both knobs are read per call: run.js sets TEST_GREP after this module has
-// already been imported.
-function testTimeoutMs() {
-	const n = Number(process.env.TEST_TIMEOUT_MS);
-	return n > 0 ? n : 600_000;
-}
+// One test gets 30 s: its timer starts when it starts, and tests in a file run
+// one at a time, so the time spent waiting for other tests never counts. A
+// whole file gets 300 s. Both knobs are read per call: run.js sets TEST_GREP
+// after this module has already been imported.
+export const DEFAULT_TEST_TIMEOUT_MS = 30_000;
+export const DEFAULT_FILE_TIMEOUT_MS = 300_000;
+
+const envMs = (name, fallback) => {
+	const n = Number(process.env[name]);
+	return n > 0 ? n : fallback;
+};
+
+export const testTimeoutMs = () =>
+	envMs("TEST_TIMEOUT_MS", DEFAULT_TEST_TIMEOUT_MS);
+export const fileTimeoutMs = () =>
+	envMs("TEST_FILE_TIMEOUT_MS", DEFAULT_FILE_TIMEOUT_MS);
 
 function matchesGrep(name) {
 	const grep = process.env.TEST_GREP;
@@ -714,6 +728,50 @@ function installExitHook() {
 	});
 }
 
+// Runs one test body now. A synchronous test reports at once and returns
+// undefined; an async one returns a promise that settles once it has reported.
+// Its timeout starts here, when `fn` starts.
+function runTest(slot, name, fn) {
+	let result;
+	try {
+		result = fn();
+	} catch (e) {
+		reportFail(slot, name, e);
+		return undefined;
+	}
+	if (!(result && typeof result.then === "function")) {
+		reportPass(slot, name);
+		return undefined;
+	}
+	const ms = testTimeoutMs();
+	return new Promise((done) => {
+		// The slot is filled once: a timed-out test that settles later must not
+		// be counted again.
+		let settled = false;
+		const settle = (report) => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			report();
+			done();
+		};
+		const timer = setTimeout(
+			() =>
+				settle(() =>
+					reportFail(slot, name, new Error(`timed out after ${ms}ms`)),
+				),
+			ms,
+		);
+		result.then(
+			() => settle(() => reportPass(slot, name)),
+			(e) => settle(() => reportFail(slot, name, e)),
+		);
+	});
+}
+
+// Tests run one at a time. While no async test is outstanding a test runs at
+// registration, so a file of sync tests behaves as before; once one is, every
+// later test waits its turn behind it.
 export function test(name, fn) {
 	installExitHook();
 	if (!matchesGrep(name)) {
@@ -721,47 +779,23 @@ export function test(name, fn) {
 		return;
 	}
 	const slot = reserveSlot();
-	let result;
-	try {
-		result = fn();
-	} catch (e) {
-		reportFail(slot, name, e);
+	if (outstanding === 0) {
+		const running = runTest(slot, name, fn);
+		if (!running) return;
+		outstanding++;
+		tail = running.then(finishOne);
 		return;
 	}
-	if (result && typeof result.then === "function") {
-		const ms = testTimeoutMs();
-		pending.push(
-			new Promise((done) => {
-				// The slot is filled once: a timed-out test that settles later
-				// must not be counted again.
-				let settled = false;
-				const settle = (report) => {
-					if (settled) return;
-					settled = true;
-					clearTimeout(timer);
-					report();
-					done();
-				};
-				const timer = setTimeout(
-					() =>
-						settle(() =>
-							reportFail(slot, name, new Error(`timed out after ${ms}ms`)),
-						),
-					ms,
-				);
-				result.then(
-					() => settle(() => reportPass(slot, name)),
-					(e) => settle(() => reportFail(slot, name, e)),
-				);
-			}),
-		);
-		return;
-	}
-	reportPass(slot, name);
+	outstanding++;
+	tail = tail.then(() => runTest(slot, name, fn)).then(finishOne);
+}
+
+function finishOne() {
+	outstanding--;
 }
 
 export function section(title) {
-	fillSlot(reserveSlot(), `\n\x1b[1m── ${title}\x1b[0m\n`);
+	fillSlot(reserveSlot(), quiet() ? "" : `\n\x1b[1m── ${title}\x1b[0m\n`);
 }
 
 export function assert(cond, msg) {
@@ -842,7 +876,12 @@ export function assertErrorContains(errors, needle) {
 }
 
 export async function waitForPending() {
-	await Promise.all(pending);
+	// A test registered while the chain drains extends it.
+	let seen;
+	do {
+		seen = tail;
+		await seen;
+	} while (seen !== tail);
 	flush();
 }
 
@@ -851,7 +890,8 @@ export function resetTestStats() {
 	failed = 0;
 	skipped = 0;
 	failures.length = 0;
-	pending.length = 0;
+	tail = Promise.resolve();
+	outstanding = 0;
 	slots.length = 0;
 	flushed = 0;
 }
