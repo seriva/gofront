@@ -130,11 +130,11 @@ An empirical baseline audit on `main` (`e1a5cef5`, 2026-12-02; re-verified in pl
   - Done when: `run.js` supports `--quiet`/`-q` (usage comment updated), its header lists `parser/` and `stdlib/`, and `node test/unit/run.js compiler/runner.test.js` passes.
 
 ### Phase 3: Concurrent bundle-size measurement (`test/perf/bundle-size.js`)
-- [ ] Task 3.1: Build fixtures/examples with bounded concurrency and `try/finally` cleanup
+- [x] Task 3.1: Build fixtures/examples with bounded concurrency and `try/finally` cleanup
   - Files: `test/perf/bundle-size.js`
   - Test: `test/unit/cli/bundle-size.test.js` (failing tests written first: `measureAll({ cases, concurrency: 2 })` with injected async measurers returns every case, never runs more than 2 at once, removes each temp dir even when one measurer throws, and rejects naming the failing case)
   - Done when: `measureFixture`/`measureExample` use async `spawn`, `measureAll` is async with bounded concurrency and `try/finally` `rmSync`, the CLI `await`s it, and `node test/unit/run.js cli/bundle-size.test.js && node test/perf/bundle-size.js` passes faster than the 18.5 s baseline.
-- [ ] Task 3.2: Run the ceiling self-check on measured sizes and drop the rebuild from `npm test`
+- [x] Task 3.2: Run the ceiling self-check on measured sizes and drop the rebuild from `npm test`
   - Files: `test/perf/bundle-size.js`, `package.json`
   - Test: `test/unit/cli/bundle-size.test.js` (failing test written first: exported `selfCheck(sizes, names)` returns no problems when a ceiling 1 B too low yields exactly one violation per name and an equal ceiling yields none, and returns a problem when `checkBudgets` would let either through)
   - Done when: the default `bundle-size.js` run calls `selfCheck` on the first fixture and first example it measured, `--self-test` reuses `selfCheck`, `scripts.test` no longer runs `bundle-size.js --self-test`, and `node test/perf/bundle-size.js && node test/perf/bundle-size.js --self-test` pass.
