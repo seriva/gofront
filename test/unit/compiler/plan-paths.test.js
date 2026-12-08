@@ -14,87 +14,38 @@ const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
 const ROOTS = ["src", "stdlib", "test", "scripts"];
 
-// Plans checked against the real tree, with the paths each one creates itself.
-// An exempt entry is a glob (braces allowed) matched against the normalized path; keep each
-// list as small as the plan allows and say why.
-const PLANS = [
-	{
-		file: "plans/roadmap.md",
-		exempt: [
-			// Files Phase 3 of the runtime-pruning plan dissolved.
-			"src/backend/wasm/stdlib/{core,io}.js",
-			"src/backend/js/stdlib/{shared,simd}.js",
-			// Typechecker files collapsed into stdlib/index.js.
+// Pinned files checked even though they are not plans with a Status line.
+const PINNED = ["plans/roadmap.md"];
+
+// Every active plan (see discoverActivePlans) plus the pinned files is checked
+// against the real tree.  EXEMPT lists, per plan, the paths it cites that do
+// not exist yet; each entry is a glob (braces allowed) matched against the
+// normalized path, with the reason.  Keep each list as small as the plan allows.
+const EXEMPT = {
+	"plans/roadmap.md": [
+		["src/backend/wasm/stdlib/{core,io}.js", "dissolved by runtime-pruning"],
+		["src/backend/js/stdlib/{shared,simd}.js", "dissolved by runtime-pruning"],
+		[
 			"src/typechecker/stdlib/{core,extended}.js",
+			"collapsed into stdlib/index.js",
 		],
-	},
-	{
-		file: "plans/v1.9.0/compiler-shrinking-plan.md",
-		exempt: [
-			// Files Phase 3 of the runtime-pruning plan dissolved.
-			"src/backend/wasm/stdlib/{core,io}.js",
-			// Typechecker files collapsed into stdlib/index.js.
-			"src/typechecker/stdlib/{core,extended}.js",
-			// Files the shrinking tasks deleted or moved.
-			"src/backend/js/stdlib/{binary,builder,json,math,fmt}.js",
-			"src/backend/wasm/stdlib/{fmt,packages}.js",
-			"stdlib/internal/jsonrt/{decode,encode}.go",
-			"src/link/reachability.js",
-			"src/lower/stdlib-refs.js",
-			"test/unit/stdlib/{encodings-crypto,math-bits-rand,strings-bytes}.test.js",
+	],
+	"plans/v2.2.0/js-codegen-semantics-plan.md": [
+		["src/backend/shared/elided-ptr.js", "created by this plan"],
+	],
+	"plans/v2.2.0/test-suite-hardening-plan.md": [
+		[
+			"src/backend/shared/elided-ptr.js",
+			"created by js-codegen-semantics-plan.md; cited here",
 		],
-	},
-	{
-		file: "plans/v1.9.0/overlays-to-go-plan.md",
-		exempt: [
-			// Files Phase 3 of the runtime-pruning plan dissolved.
-			"src/backend/wasm/stdlib/{core,io}.js",
-			// Typechecker files collapsed into stdlib/index.js.
-			"src/typechecker/stdlib/{core,extended}.js",
-			// The Go sources, generator and tests the plan's tasks add.
-			"src/lower/stdlib-refs.js",
-			"src/backend/js/stdlib/{errors,cryptorand,os,unicode,time,regexp,gom,testing,fmt}.js",
-			"src/backend/js/fmt-runtime.js",
-			"src/backend/wasm/stdlib/pure.js",
-			"src/backend/shared/errorf.js",
+		[
+			"test/unit/compiler/dead-exports.test.js",
+			"created by post-2.0-cleanup-plan.md; cited here",
 		],
-	},
-	{
-		file: "plans/v1.9.0/stdlib-in-go-plan.md",
-		exempt: [
-			// Files Phase 3 of the runtime-pruning plan dissolved.
-			"src/backend/wasm/stdlib/{core,io}.js",
-			// Typechecker files collapsed into stdlib/index.js.
-			"src/typechecker/stdlib/{core,extended}.js",
-			// The Go files each migration task adds under stdlib/.  Files that
-			// exist today (for example stdlib/sort/sort.go) are not listed.
-			// Files that completed tasks removed (their "Removes" lines still cite them).
-			"src/backend/js/stdlib/{slices,sort,time}.js",
-			"stdlib/slices/{extra,iter}.go",
-			"src/backend/js/stdlib/maps.js",
-			"src/backend/js/fmt-runtime.js",
-			"stdlib/maps/iter.go",
-			"stdlib/errors/overlay.go",
-			"src/backend/js/stdlib/{html,path}.js",
-			"src/backend/js/stdlib/utf8.js",
-			"src/backend/js/stdlib/errors.js",
-			"src/backend/wasm/stdlib/pure.js",
-			"stdlib/unicode/utf8/bytes.go",
-			"src/backend/js/stdlib/io.js",
-			"stdlib/bytes/{iter,search,split}.go",
-			"src/backend/{js,wasm}/stdlib/bytes.js",
-			"src/backend/js/stdlib/strings.js",
-			"stdlib/strings/{extra,iter}.go",
-			"src/backend/js/stdlib/{base64,hex,sha256}.js",
-			"src/backend/js/stdlib/{bits,math,rand,sync}.js",
-			"stdlib/sync/extra.go",
-			"src/backend/wasm/stdlib/time.js",
-			"src/backend/js/stdlib/strconv.js",
-			"src/backend/js/stdlib/binary.js",
-			"src/backend/wasm/stdlib/packages.js",
-		],
-	},
-];
+	],
+};
+
+const PLANS = discoverActivePlans(REPO_ROOT, PINNED);
 
 // ── Path extraction ──────────────────────────────────────────
 
@@ -218,6 +169,36 @@ export function findStaleExempt(paths, root, exempt) {
 			stale.push(`${e} (every cited path exists)`);
 	}
 	return stale;
+}
+
+// Active plans under `<root>/plans/` (Draft or In Progress, never `archive/`)
+// plus the `pinned` files, as sorted repo-relative paths.
+export function discoverActivePlans(root, pinned = []) {
+	const found = new Set(pinned);
+	const walk = (rel) => {
+		if (!existsSync(join(root, rel))) return;
+		for (const e of readdirSync(join(root, rel), { withFileTypes: true })) {
+			const p = `${rel}/${e.name}`;
+			if (e.isDirectory()) {
+				if (e.name !== "archive") walk(p);
+			} else if (e.name.endsWith(".md") && isActivePlan(join(root, p))) {
+				found.add(p);
+			}
+		}
+	};
+	walk("plans");
+	return [...found].sort();
+}
+
+function isActivePlan(file) {
+	return /^\*\*Status:\*\*\s*(?:Draft|In Progress)\b(?!\s*\|)/m.test(
+		readFileSync(file, "utf8"),
+	);
+}
+
+// EXEMPT keys naming a plan that is not among the `checked` plan files.
+export function findStaleExemptKeys(checked, keys) {
+	return keys.filter((k) => !checked.includes(k));
 }
 
 // ── Extraction ───────────────────────────────────────────────
@@ -359,9 +340,62 @@ test("an exempt entry that cites nothing is stale", () => {
 	});
 });
 
+// ── Plan discovery ───────────────────────────────────────────
+
+section("Plan paths — discovery");
+
+const planDoc = (status) => `# P\n\n**Version:** v9\n**Status:** ${status}  \n`;
+
+test("discoverActivePlans returns Draft and In Progress plans plus pinned files", () => {
+	withTempDir(
+		{
+			"plans/roadmap.md": "# Roadmap\n",
+			"plans/template.md": planDoc(
+				"Draft | In Progress | Completed (YYYY-MM-DD)",
+			),
+			"plans/v9/a-plan.md": planDoc("Draft"),
+			"plans/v9/b-plan.md": planDoc("In Progress"),
+			"plans/v9/c-plan.md": planDoc("Completed (2026-01-01)"),
+			"plans/archive/d-plan.md": planDoc("Draft"),
+			"plans/v9/notes.txt": "**Status:** Draft\n",
+		},
+		(dir) => {
+			assertEqual(
+				discoverActivePlans(dir, ["plans/roadmap.md"]).join(","),
+				"plans/roadmap.md,plans/v9/a-plan.md,plans/v9/b-plan.md",
+			);
+		},
+	);
+});
+
+test("discoverActivePlans tolerates a missing plans directory and pinned duplicates", () => {
+	withTempDir((dir) => {
+		assertEqual(
+			discoverActivePlans(dir, ["plans/roadmap.md"]).join(","),
+			"plans/roadmap.md",
+		);
+	});
+	withTempDir({ "plans/roadmap.md": planDoc("Draft") }, (dir) => {
+		assertEqual(
+			discoverActivePlans(dir, ["plans/roadmap.md"]).join(","),
+			"plans/roadmap.md",
+		);
+	});
+});
+
+test("an exempt key for a plan that is not checked is stale", () => {
+	const checked = ["plans/a.md", "plans/b.md"];
+	assertEqual(
+		findStaleExemptKeys(checked, ["plans/b.md", "plans/gone.md"]).join(","),
+		"plans/gone.md",
+	);
+	assertEqual(findStaleExemptKeys(checked, ["plans/a.md"]).join(","), "");
+});
+
 // ── The real plans ───────────────────────────────────────────
 
-for (const { file, exempt } of PLANS) {
+for (const file of PLANS) {
+	const exempt = (EXEMPT[file] ?? []).map(([glob]) => glob);
 	section(`Plan paths — ${file}`);
 
 	test(`every path cited in ${file} exists`, () => {
@@ -380,3 +414,13 @@ for (const { file, exempt } of PLANS) {
 		);
 	});
 }
+
+section("Plan paths — exempt keys");
+
+test("every EXEMPT key names a plan that is checked", () => {
+	const stale = findStaleExemptKeys(PLANS, Object.keys(EXEMPT));
+	assert(
+		stale.length === 0,
+		`EXEMPT keys for unchecked plans: ${stale.join(", ")}`,
+	);
+});
