@@ -189,6 +189,43 @@ test("a hung async test fails after TEST_TIMEOUT_MS and the rest still report", 
 	assertContains(r.out, "› async hangs");
 });
 
+test("async tests in one file never overlap and keep registration order", () => {
+	for (const env of [{}, { TEST_PARALLEL: "0" }]) {
+		const r = node([RUN_JS, "fixtures/harness/async-order.test.js"], env);
+		assertEqual(r.status, 0);
+		assertContains(r.out, "3 tests: 3 passed");
+		const at = (n) => r.out.indexOf(n);
+		assert(
+			at("async one") < at("sync between") &&
+				at("sync between") < at("async two"),
+			"output must follow registration order",
+		);
+	}
+});
+
+test("a hung async test times out without taking the next one with it", () => {
+	for (const env of [{}, { TEST_PARALLEL: "0" }]) {
+		const r = node([RUN_JS, "fixtures/harness/hang-async.test.js"], {
+			...env,
+			TEST_TIMEOUT_MS: "200",
+		});
+		assertEqual(r.status, 1);
+		assertContains(r.out, "✓ still reports");
+		assertContains(r.out, "1 passed, 1 failed");
+	}
+});
+
+test("each timeout starts when its test starts, not at registration", () => {
+	for (const env of [{}, { TEST_PARALLEL: "0" }]) {
+		const r = node([RUN_JS, "fixtures/harness/busy-async.test.js"], {
+			...env,
+			TEST_TIMEOUT_MS: "200",
+		});
+		assertEqual(r.status, 0);
+		assertContains(r.out, "2 tests: 2 passed");
+	}
+});
+
 test("a file stuck in a sync loop is reported as timed out after TEST_FILE_TIMEOUT_MS", () => {
 	const r = node([RUN_JS, "fixtures/harness/hang-sync.test.js"], {
 		TEST_FILE_TIMEOUT_MS: "1000",
