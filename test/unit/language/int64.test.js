@@ -460,6 +460,64 @@ func main() {
 	);
 });
 
+test("named untyped constants in 64-bit slots", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type MyI64 int64
+const k = 3
+const x2 int64 = 3
+func f(v int64) int64 { return v + 1 }
+func main() {
+	var x MyI64 = k
+	var a, b int64 = 1, k
+	var c, d MyI64 = 1, k
+	fmt.Println(x+1, a+b, c+d, f(k), append([]int64{}, k)[0]+1, -k+x2)
+}
+`,
+		"4 4 4 4 4 0\n",
+	);
+});
+
+test("named untyped constants spelled as floats", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type MyI64 int64
+const k2 = 3.0
+const k3 = 2e0
+func f(v int64) int64 { return v + 1 }
+func main() {
+	var y int64 = 1
+	var x MyI64 = k2
+	fmt.Println(x+1, y+k3, f(k2))
+}
+`,
+		"4 3 4\n",
+	);
+});
+
+test("constant whose name ends in n beside an int64", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+const horizon = 3
+func main() {
+	var x int64 = 1
+	x += horizon
+	fmt.Println(x+horizon, min(x, horizon), append([]int64{}, horizon)[0])
+}
+`,
+		"7 3 3\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

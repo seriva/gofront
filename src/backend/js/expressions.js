@@ -518,15 +518,7 @@ function genMinMax(s, e, fn, cmp) {
 	const is64 = s._is64BitInt(e._type);
 	const args = e.args.map((a) => {
 		const js = s.genExpr(a);
-		if (
-			is64 &&
-			a._type?.kind === "untyped" &&
-			!js.endsWith("n") &&
-			/^-?\d+$/.test(js)
-		) {
-			return `${js}n`;
-		}
-		return js;
+		return is64 && a._type?.kind === "untyped" ? s._const64Js(a, js) : js;
 	});
 	const fold = (xs) => `${xs}.reduce((a, b) => (b ${cmp} a ? b : a))`;
 	if (args.length === 1) return args[0];
@@ -892,6 +884,17 @@ export const expressionGenMethods = {
 			if (n !== null) return n < 0n ? `(${n}n)` : `${n}n`;
 		}
 		return null;
+	},
+
+	// `js` of an untyped operand in a 64-bit slot, as a BigInt: an integral
+	// constant becomes its exact `<n>n` literal (also a named constant, whose
+	// declaration holds a Number); an operand already generated as a BigInt
+	// stays; anything else becomes `BigInt(js)` when `fallbackBigInt`.
+	_const64Js(node, js, { fallbackBigInt = false } = {}) {
+		const n = constIntValue(node?._const);
+		if (n !== null) return n < 0n ? `(${n}n)` : `${n}n`;
+		if (node?._is64Bit || this._is64BitInt(node?._type)) return js;
+		return fallbackBigInt ? `BigInt(${js})` : js;
 	},
 
 	// An untyped constant converted to float32 (`var c float32 = 0.01`) is
@@ -1554,10 +1557,7 @@ export const expressionGenMethods = {
 		}
 		const code = this.genExpr(expr.operand);
 		if (this._is64BitInt(expr._type) || expr._is64Bit) {
-			let operandCode = code;
-			if (!operandCode.endsWith("n") && /^-?\d+$/.test(operandCode)) {
-				operandCode = `${operandCode}n`;
-			}
+			const operandCode = this._const64Js(expr.operand, code);
 			if (op === "+") return operandCode;
 			const wrap = this._is64BitUnsigned(expr._type)
 				? "BigInt.asUintN"
@@ -3059,15 +3059,9 @@ export const expressionGenMethods = {
 		const elems = expr.args.slice(1).map((a) => {
 			if (a._spread) return spreadOf(a);
 			const val = this.genValueExpr(a);
-			if (
-				is64Elem &&
-				a._type?.kind === "untyped" &&
-				!val.endsWith("n") &&
-				/^-?\d+$/.test(val)
-			) {
-				return `${val}n`;
-			}
-			return val;
+			return is64Elem && a._type?.kind === "untyped"
+				? this._const64Js(a, val)
+				: val;
 		});
 		if (elems.length === 0) return slice;
 		this.useHelper("append");
@@ -4195,10 +4189,12 @@ export const expressionGenMethods = {
 		let r = this.genExpr(expr.right);
 		// An untyped operand is a literal (`3` -> `3n`) or a named constant,
 		// which holds a Number.
-		const lit = (js) => (/^-?\d+$/.test(js) ? `${js}n` : `BigInt(${js})`);
-		if (expr.left._type?.kind === "untyped" && !l.endsWith("n")) l = lit(l);
+		const opts = { fallbackBigInt: true };
+		if (expr.left._type?.kind === "untyped")
+			l = this._const64Js(expr.left, l, opts);
 		else if (!this._is64BitInt(expr.left?._type)) l = `BigInt(${l})`;
-		if (expr.right._type?.kind === "untyped" && !r.endsWith("n")) r = lit(r);
+		if (expr.right._type?.kind === "untyped")
+			r = this._const64Js(expr.right, r, opts);
 		else if (!this._is64BitInt(expr.right?._type)) r = `BigInt(${r})`;
 		return this._gen64BitBinary(expr.op, l, r, expr._type);
 	},
@@ -4231,9 +4227,9 @@ export const expressionGenMethods = {
 	_coerceUntyped64(expr, l, r, isLeft64, isRight64) {
 		if (expr.op === "<<" || expr.op === ">>") return [l, r];
 		if (isLeft64 && expr.right?._type?.kind === "untyped") {
-			if (!r.endsWith("n") && /^-?\d+$/.test(r)) return [l, `${r}n`];
+			return [l, this._const64Js(expr.right, r)];
 		} else if (isRight64 && expr.left?._type?.kind === "untyped") {
-			if (!l.endsWith("n") && /^-?\d+$/.test(l)) return [`${l}n`, r];
+			return [this._const64Js(expr.left, l), r];
 		}
 		return [l, r];
 	},

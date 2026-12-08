@@ -869,9 +869,8 @@ export const statementGenMethods = {
 	// An untyped constant operand of a 64-bit compound assignment is a Number
 	// in the output; the operator needs it as a BigInt.
 	_untypedTo64(rhsVal, rhsNode) {
-		if (rhsNode?._type?.kind !== "untyped" || rhsVal.endsWith("n"))
-			return rhsVal;
-		return /^-?\d+$/.test(rhsVal) ? `${rhsVal}n` : `BigInt(${rhsVal})`;
+		if (rhsNode?._type?.kind !== "untyped") return rhsVal;
+		return this._const64Js(rhsNode, rhsVal, { fallbackBigInt: true });
 	},
 
 	_genAssignStmt(stmt) {
