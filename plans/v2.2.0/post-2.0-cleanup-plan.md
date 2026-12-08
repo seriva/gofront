@@ -147,7 +147,7 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02; re-verified on `5c7ab6d5`,
   - Done when: the test parses all 49 helpers and `npm run check && node test/unit/run.js compiler/shared-helpers.test.js` passes.
 
 ### Phase 4: Table-drive standalone reject tests
-- [ ] Task 4.1: Table-drive standalone reject tests in `checks.test.js` and `errors.test.js`
+- [x] Task 4.1: Table-drive standalone reject tests in `checks.test.js` and `errors.test.js`
   - Files: `test/unit/types/checks.test.js`, `test/unit/types/errors.test.js`
   - Test: `node test/unit/run.js types/checks.test.js types/errors.test.js` (record each file's passing-test count first; post-edit counts are identical and every `assertErrorContains` substring is preserved)
   - Done when: the 39 standalone single-reject blocks are rows of `controlFlowErrorCases` / `typeErrorCases` (or a new same-shape table per section), test names unchanged, counts equal, and `npm run check` passes.
