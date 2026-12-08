@@ -5,6 +5,7 @@
 // a namespace member belongs to the package that declares it.
 
 import { fileURLToPath } from "node:url";
+import { mergeDeclaration, parseDts } from "../../../src/dts-parser.js";
 import { Lexer } from "../../../src/lexer/lexer.js";
 import { Parser } from "../../../src/parser/index.js";
 import { TypeChecker } from "../../../src/typechecker/index.js";
@@ -395,6 +396,643 @@ test("a type of a package is still not an expression (control)", () => {
 		valuePkg(),
 	]);
 	assertErrorContains(errors, "pkga.Foo (type) is not an expression");
+});
+
+section(".d.ts — a name that is both a type and a value (controls)");
+
+test("A1: a top-level interface and a const of one name, either order", () => {
+	for (const dts of [
+		"interface Foo { a: number; }\ndeclare const Foo: number;",
+		"declare const Foo: number;\ninterface Foo { a: number; }",
+	]) {
+		const { errors } = compile(
+			`func main() {
+	var f Foo
+	_ = f.a
+	_ = Foo + 1
+}`,
+			dts,
+		);
+		assertEqual(errors.length, 0);
+	}
+});
+
+test("A1c: a top-level interface and a function of one name", () => {
+	const { errors } = compile(
+		`func main() {
+	var f Foo
+	_ = f.a
+	_ = Foo(1)
+}`,
+		"interface Foo { a: number; }\ndeclare function Foo(n: number): number;",
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("B3c: a class then a namespace names the namespace member", () => {
+	const { errors } = compile(
+		`func main() { _ = N.mk() }`,
+		"declare class N { x: number }\ndeclare namespace N { function mk(): number; }",
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("B5c: a const object then a namespace names the namespace member", () => {
+	const { errors } = compile(
+		`func main() { _ = E.b + 1 }`,
+		"declare const E: { a: number };\ndeclare namespace E { const b: number; }",
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("B6c: an enum then a namespace names the namespace member", () => {
+	const { errors } = compile(
+		`func main() { _ = Color.parse("x") }`,
+		"declare enum Color { Red, Green }\ndeclare namespace Color { function parse(s: string): number; }",
+	);
+	assertEqual(errors.length, 0);
+});
+
+section(".d.ts — a namespace body keeps a type and a value per name");
+
+test("A3: a namespace interface and const share one name", () => {
+	const { types } = parseDts(
+		"declare namespace N { interface Foo { a: number; } const Foo: number; }",
+	);
+	const ns = types.get("N");
+	assertEqual(ns.types.Foo._dtsType, true);
+	assertEqual(ns.members.Foo.name, "float64");
+	assertEqual(ns._kinds.get("Foo"), "type");
+});
+
+test("A3b: a namespace interface and function share one name", () => {
+	const { types } = parseDts(
+		"declare namespace N { interface Foo { a: number; } function Foo(n: number): number; }",
+	);
+	const ns = types.get("N");
+	assertEqual(ns.types.Foo._dtsType, true);
+	assertEqual(ns.members.Foo.kind, "func");
+});
+
+test("A3c: a namespace function names the interface its const shadows", () => {
+	const { errors } = compile(
+		`func main() { _ = N.mk().a[0] }`,
+		"declare namespace N { interface Foo { a: number; } const Foo: number; function mk(): Foo; }",
+	);
+	assertErrorContains(errors, "Cannot index type float64");
+});
+
+test("B1: a type alias and a namespace of one name", () => {
+	const { errors } = compile(
+		`func main() { _ = mat4.create()[0] }`,
+		"type mat4 = number[];\ndeclare namespace mat4 { function create(): mat4; }",
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("B1: the alias still names its type, in either order", () => {
+	for (const dts of [
+		"type mat4 = number[];\ndeclare namespace mat4 { function create(): mat4; }",
+		"declare namespace mat4 { function create(): mat4; }\ntype mat4 = number[];",
+	]) {
+		const { errors } = compile(
+			`func main() {
+	var m mat4 = mat4.create()
+	_ = m[0]
+}`,
+			dts,
+		);
+		assertEqual(errors.length, 0);
+	}
+});
+
+test("B2: an interface and a namespace of one name", () => {
+	const { errors } = compile(
+		`func main() { _ = Foo.mk().a + 1 }`,
+		"interface Foo { a: number; }\ndeclare namespace Foo { function mk(): Foo; }",
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("B3: a class and a namespace of one name, in both orders", () => {
+	for (const dts of [
+		"declare class N { x: number }\ndeclare namespace N { function mk(): N; }",
+		"declare namespace N { function mk(): N; }\ndeclare class N { x: number }",
+	]) {
+		const { errors } = compile(
+			`func main() {
+	var m N
+	_ = m.x + 1
+	_ = N.mk().x + 1
+}`,
+			dts,
+		);
+		assertEqual(errors.length, 0);
+	}
+});
+
+test("B4: a function and a namespace of one name", () => {
+	const { errors } = compile(
+		`func main() { _ = f() + f.v }`,
+		"declare function f(): number;\ndeclare namespace f { const v: number; }",
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("B5: a const object and a namespace of one name", () => {
+	const { errors } = compile(
+		`func main() { _ = E.a; _ = E.b + 1 }`,
+		"declare const E: { a: number };\ndeclare namespace E { const b: number; }",
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("B6: an enum and a namespace of one name", () => {
+	const { errors } = compile(
+		`func main() {
+	_ = Color.Red
+	_ = Color.parse("x")
+}`,
+		"declare enum Color { Red, Green }\ndeclare namespace Color { function parse(s: string): number; }",
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("B7: a class and a namespace of one name inside a namespace", () => {
+	const { errors } = compile(
+		`func main() {
+	var n O.N
+	_ = n.x + 1
+	_ = O.N.mk() + 1
+}`,
+		"declare namespace O { class N { x: number } namespace N { function mk(): number; } }",
+	);
+	assertEqual(errors.length, 0);
+});
+
+section(".d.ts — mergeDeclaration");
+
+test("two namespaces of one name union their members without changing either", () => {
+	const a = parseDts(
+		"declare namespace N { function a(): number; }",
+	).values.get("N");
+	const b = parseDts(
+		"declare namespace N { function b(): number; }",
+	).values.get("N");
+	const merged = mergeDeclaration({ type: a, value: a }, { type: b, value: b });
+	assertEqual(Object.keys(merged.value.members).sort().join(), "a,b");
+	assertEqual(Object.keys(a.members).join(), "a");
+	assertEqual(Object.keys(b.members).join(), "b");
+});
+
+test("nested namespaces of one name merge recursively", () => {
+	const { values } = parseDts(
+		`declare namespace A { namespace B { function x(): number; } }
+declare namespace A { namespace B { function y(): number; } }`,
+	);
+	assertEqual(
+		Object.keys(values.get("A").members.B.members).sort().join(),
+		"x,y",
+	);
+});
+
+section(".d.ts — selectors are resolved by position");
+
+test("A3: N.Foo is the type in a type position and the value in an expression", () => {
+	const { errors } = compile(
+		`func main() {
+	var f N.Foo
+	_ = f.a
+	_ = N.Foo + 1
+}`,
+		"declare namespace N { interface Foo { a: number; } const Foo: number; }",
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("A3b: N.Foo is called as the function and names the type", () => {
+	const { errors } = compile(
+		`func main() {
+	var f N.Foo
+	_ = f.a
+	_ = N.Foo(1) + 1
+}`,
+		"declare namespace N { interface Foo { a: number; } function Foo(n: number): number; }",
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("a namespace type with no value of its name is still not an expression", () => {
+	const { errors } = compile(
+		`func main() { _ = N.Foo + 1 }`,
+		"declare namespace N { interface Foo { a: number; } const Bar: number; }",
+	);
+	assertErrorContains(errors, "N.Foo (type) is not an expression");
+});
+
+test("E1: a package interface and const of one name", () => {
+	const pkg = parseDeclarationPackage(
+		"interface Foo { a: number; }\ndeclare const Foo: number;",
+		"pkga",
+	);
+	const errors = checkPackages(
+		`func main() {
+	var f pkga.Foo
+	_ = f.a
+	_ = pkga.Foo + 1
+}`,
+		[pkg],
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("E2: a package interface and function of one name", () => {
+	const pkg = parseDeclarationPackage(
+		"interface Foo { a: number; }\ndeclare function Foo(n: number): number;",
+		"pkga",
+	);
+	const errors = checkPackages(
+		`func main() {
+	var f pkga.Foo
+	_ = f.a
+	_ = pkga.Foo(1) + 1
+}`,
+		[pkg],
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("E3: a package type alias and namespace of one name", () => {
+	const pkg = parseDeclarationPackage(
+		"type mat4 = number[];\ndeclare namespace mat4 { function create(): mat4; }",
+		"pkga",
+	);
+	const errors = checkPackages(
+		`func main() {
+	var m pkga.mat4 = pkga.mat4.create()
+	_ = m[0]
+	_ = pkga.mat4.create()[0]
+}`,
+		[pkg],
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("a package type with no value of its name is still not an expression", () => {
+	const pkg = parseDeclarationPackage(
+		"interface Foo { a: number; }\ndeclare const Bar: number;",
+		"pkga",
+	);
+	const errors = checkPackages(`func main() { _ = pkga.Foo + 1 }`, [pkg]);
+	assertErrorContains(errors, "pkga.Foo (type) is not an expression");
+});
+
+section(
+	".d.ts — a namespace keeps its types when another declaration shares its name",
+);
+
+const MERGE_NS =
+	"declare namespace N { interface T { a: number; } type Opts = number; function g(): T; }";
+
+// Each declaration that may share a name with a namespace.
+const MERGE_OTHERS = {
+	interface: "interface N { z: number; }",
+	alias: "type N = number[];",
+	class: "declare class N { z: number }",
+	enum: "declare enum N { A }",
+	function: "declare function N(): number;",
+	const: "declare const N: { z: number };",
+};
+
+// Each kind with the namespace, in both orders.
+const mergeCases = (ns, others = MERGE_OTHERS) =>
+	Object.entries(others).flatMap(([kind, other]) => [
+		[`${kind} first`, `${other}\n${ns}`],
+		[`namespace first, then ${kind}`, `${ns}\n${other}`],
+	]);
+
+// The cases of `cases` (`[label, input]`) `check` reports errors for, each as
+// `label: errors`.
+const failingCases = (cases, check) =>
+	cases
+		.map(([label, input]) => [label, check(input)])
+		.filter(([, errors]) => errors.length > 0)
+		.map(
+			([label, errors]) =>
+				`${label}: ${errors.map((e) => e.message ?? e).join("; ")}`,
+		)
+		.join("\n");
+
+// Go code naming the types `T` and `Opts` of namespace `q`: in a declaration,
+// or (a path Go cannot write as a type, `O.N.T`) in a conversion.
+const nsTypesBody = (q) =>
+	q.includes(".")
+		? `func main() {
+	t := ${q}.T(${q}.g())
+	_ = t.a + 1
+	o := ${q}.Opts(1)
+	_ = o
+}`
+		: `func main() {
+	var t ${q}.T
+	_ = t.a + 1
+	var o ${q}.Opts = 1
+	_ = o
+	_ = ${q}.g().a + 1
+}`;
+
+test("N.T names the namespace's type whatever else N declares, in either order", () => {
+	const failing = failingCases(
+		mergeCases(MERGE_NS),
+		(dts) => compile(nsTypesBody("N"), dts).errors,
+	);
+	assertEqual(failing, "");
+});
+
+test("O.N.T names the nested namespace's type whatever else O.N declares", () => {
+	const nested = Object.fromEntries(
+		Object.entries(MERGE_OTHERS).map(([k, v]) => [
+			k,
+			v.replace(/^declare /, ""),
+		]),
+	);
+	const failing = failingCases(
+		mergeCases(MERGE_NS.replace(/^declare /, ""), nested),
+		(body) =>
+			compile(nsTypesBody("O.N"), `declare namespace O { ${body} }`).errors,
+	);
+	assertEqual(failing, "");
+});
+
+test("pkga.N.T names the namespace's type whatever else N declares", () => {
+	const failing = failingCases(mergeCases(MERGE_NS), (dts) =>
+		checkPackages(nsTypesBody("pkga.N"), [
+			parseDeclarationPackage(dts, "pkga"),
+		]),
+	);
+	assertEqual(failing, "");
+});
+
+test("a type of mat4 is named next to the alias mat4, in either order", () => {
+	const ns =
+		"declare namespace mat4 { type Opts = number; function create(o: Opts): mat4; }";
+	for (const dts of [
+		`type mat4 = number[];\n${ns}`,
+		`${ns}\ntype mat4 = number[];`,
+	]) {
+		const { errors } = compile(
+			`func main() {
+	var o mat4.Opts = 1
+	var m mat4 = mat4.create(o)
+	_ = m[0]
+}`,
+			dts,
+		);
+		assertEqual(errors.length, 0);
+	}
+});
+
+test("E.T names the namespace's type next to an enum E, in either order", () => {
+	const ns = "declare namespace E { interface T { a: number; } }";
+	for (const dts of [
+		`declare enum E { A }\n${ns}`,
+		`${ns}\ndeclare enum E { A }`,
+	]) {
+		const { errors } = compile(
+			`func main() {
+	var t E.T
+	_ = t.a + 1
+	_ = E.A
+}`,
+			dts,
+		);
+		assertEqual(errors.length, 0);
+	}
+});
+
+test("a namespace type is still not an expression next to a merged name", () => {
+	const { errors } = compile(
+		`func main() { _ = N.T }`,
+		`interface N { z: number; }\n${MERGE_NS}`,
+	);
+	assertErrorContains(errors, "N.T (type) is not an expression");
+});
+
+// The namespace `ns` and two overloads `f1`, `f2` of a function of its name,
+// in each order, as `[label, input]`.
+const overloadCases = (ns, f1, f2) => [
+	["namespace, then both overloads", `${ns}\n${f1}\n${f2}`],
+	["an overload, the namespace, an overload", `${f1}\n${ns}\n${f2}`],
+	["both overloads, then the namespace", `${f1}\n${f2}\n${ns}`],
+];
+
+const OVERLOAD_1 = "declare function N(a: string): string;";
+const OVERLOAD_2 = "declare function N(): number;";
+
+test("N.T names the namespace's type next to two overloads of N, in any order", () => {
+	const failing = failingCases(
+		overloadCases(MERGE_NS, OVERLOAD_1, OVERLOAD_2),
+		(dts) =>
+			compile(
+				`${nsTypesBody("N").slice(0, -2)}
+	_ = N() + 1
+}`,
+				dts,
+			).errors,
+	);
+	assertEqual(failing, "");
+});
+
+test("O.N.T names the nested namespace's type next to two overloads of O.N", () => {
+	const strip = (s) => s.replace(/^declare /, "");
+	const failing = failingCases(
+		overloadCases(strip(MERGE_NS), strip(OVERLOAD_1), strip(OVERLOAD_2)),
+		(body) =>
+			compile(
+				`${nsTypesBody("O.N").slice(0, -2)}
+	_ = O.N() + 1
+}`,
+				`declare namespace O { ${body} }`,
+			).errors,
+	);
+	assertEqual(failing, "");
+});
+
+test("pkga.N.T names the namespace's type next to two overloads of N", () => {
+	const failing = failingCases(
+		overloadCases(MERGE_NS, OVERLOAD_1, OVERLOAD_2),
+		(dts) =>
+			checkPackages(nsTypesBody("pkga.N"), [
+				parseDeclarationPackage(dts, "pkga"),
+			]),
+	);
+	assertEqual(failing, "");
+});
+
+test("N.T and N.U name the types of two namespaces next to a function N", () => {
+	const ns2 = "declare namespace N { interface U { b: number; } }";
+	const failing = failingCases(
+		[
+			["function first", `${OVERLOAD_2}\n${MERGE_NS}\n${ns2}`],
+			["function between", `${MERGE_NS}\n${OVERLOAD_2}\n${ns2}`],
+			["function last", `${MERGE_NS}\n${ns2}\n${OVERLOAD_2}`],
+		],
+		(dts) =>
+			compile(
+				`func main() {
+	var t N.T
+	var u N.U
+	_ = t.a + u.b + N.g().a + N()
+}`,
+				dts,
+			).errors,
+	);
+	assertEqual(failing, "");
+});
+
+section(".d.ts — declarations merge across the files one file imports");
+
+const twoDts = (a, b, body) =>
+	withTempDir(
+		{
+			"a.d.ts": a,
+			"b.d.ts": b,
+			"main.go": `package main
+
+import "js:./a.d.ts"
+import "js:./b.d.ts"
+
+${body}
+`,
+		},
+		(dir) => toCompileResult(() => compileDir(dir)).errors,
+	);
+
+test("C1: a namespace and a class of one name in two files, either order", () => {
+	const ns =
+		"declare namespace N { interface Foo { a: number; } function mk(): Foo; }";
+	const cls = "declare class N { Foo: number }";
+	for (const [a, b] of [
+		[ns, cls],
+		[cls, ns],
+	]) {
+		const errors = twoDts(
+			a,
+			b,
+			`func main() {
+	var m N
+	_ = m.Foo + 1
+	_ = N.mk().a + 1
+}`,
+		);
+		assertEqual(errors.length, 0);
+	}
+});
+
+test("C3: a namespace split across two files has the members of both", () => {
+	const errors = twoDts(
+		"declare namespace N { function a(): number; }",
+		"declare namespace N { function b(): number; }",
+		`func main() { _ = N.a() + N.b() }`,
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("a namespace and an overload in one file keep N.T next to an overload in another", () => {
+	for (const [a, b] of [
+		[`${MERGE_NS}\n${OVERLOAD_1}`, OVERLOAD_2],
+		[OVERLOAD_1, `${MERGE_NS}\n${OVERLOAD_2}`],
+		[
+			`${OVERLOAD_1}\n${MERGE_NS}`,
+			`declare namespace N { interface U { b: number; } }\n${OVERLOAD_2}`,
+		],
+	]) {
+		const errors = twoDts(
+			a,
+			b,
+			`func main() {
+	var t N.T
+	_ = t.a + N.g().a + N()
+}`,
+		);
+		assertEqual(errors.map((e) => e.message ?? e).join("; "), "");
+	}
+});
+
+test("a nested namespace split across two files has the members of both", () => {
+	const errors = twoDts(
+		"declare namespace A { namespace B { interface T { x: number; } function a(): number; } }",
+		"declare namespace A { namespace B { function b(): A.B.T; } }",
+		`func main() {
+	t := A.B.b()
+	_ = A.B.a() + t.x
+}`,
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("C2: a namespace in one file and an interface of its name in another (control)", () => {
+	const errors = twoDts(
+		"declare namespace N { function mk(): number; }",
+		"interface N { x: number; }",
+		`func main() {
+	var m N
+	_ = m.x + N.mk()
+}`,
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("a name declared in one file stays as it is (control)", () => {
+	const errors = twoDts(
+		"declare namespace N { function a(): number; }",
+		"declare function other(): number;",
+		`func main() { _ = N.a() + other() }`,
+	);
+	assertEqual(errors.length, 0);
+});
+
+section(".d.ts — a pointer to an interface value");
+
+const PTR_DTS = `interface N { Foo: number; bar(): string; }
+declare const x: N;`;
+
+test("a field of a pointer to a .d.ts interface value is selected", () => {
+	const { errors } = compile(
+		`func main() {
+	y := &x
+	_ = y.Foo + 1
+}`,
+		PTR_DTS,
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("a method of a pointer to a .d.ts interface value is called", () => {
+	const { errors } = compile(
+		`func main() {
+	y := &x
+	_ = y.bar() + "s"
+}`,
+		PTR_DTS,
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("a missing member of a pointer to a .d.ts interface value is an error", () => {
+	const { errors } = compile(
+		`func main() {
+	y := &x
+	_ = y.Nope
+}`,
+		PTR_DTS,
+	);
+	assertErrorContains(errors, "Nope");
+});
+
+test("a field of a pointer to a .d.ts value is the field of the value (control)", () => {
+	const { errors } = compile(`func main() { _ = x.Foo + 1 }`, PTR_DTS);
+	assertEqual(errors.length, 0);
 });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

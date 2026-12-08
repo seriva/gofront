@@ -662,7 +662,9 @@ namespace MyLib {
 	assert(values.has("MyLib"), "expected MyLib namespace");
 	const ns = values.get("MyLib");
 	assert("Utils" in ns.members, "expected Utils sub-namespace");
-	assert("Connection" in ns.members, "expected Connection class");
+	assert("Connection" in ns.types, "expected Connection class");
+	assert("Handler" in ns.types, "expected Handler alias");
+	assert("Options" in ns.types, "expected Options interface");
 });
 
 test("parseDts: interface body with index signature (non-identifier start)", () => {

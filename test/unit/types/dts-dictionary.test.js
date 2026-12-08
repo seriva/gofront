@@ -77,9 +77,9 @@ test("a dictionary inside a namespace is marked", () => {
 	interface D { x: number; }
 	interface E { y: number; }
 }`);
-	const members = types.get("N").members;
-	assertEqual(members.D._dictionary, true);
-	assertEqual(members.E._dictionary, undefined);
+	const declared = types.get("N").types;
+	assertEqual(declared.D._dictionary, true);
+	assertEqual(declared.E._dictionary, undefined);
 });
 
 section(".d.ts — parenthesised types");

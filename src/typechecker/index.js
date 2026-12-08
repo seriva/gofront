@@ -279,6 +279,10 @@ export class TypeChecker {
 			// A variable the declaring package boxes (see `boxedGlobalNames`).
 			if (boxed?.has(name)) scope.objects.get(name).boxed = true;
 			if (external) this._externalNames.add(name);
+			// A namespace that shares its name with another declaration (`type
+			// mat4` and `namespace mat4`) is held by the value, so its types are
+			// bound from there.
+			if (type !== types.get(name)) this._bindNamespaceTypes(file, name, type);
 		}
 		for (const [name, v] of consts ?? []) {
 			if (!v || !values.has(name)) continue;
@@ -291,14 +295,17 @@ export class TypeChecker {
 	// `type`) `N.Name`, as a qualified identifier does in Go, and each type of a
 	// namespace `Inner` it holds `N.Inner.Name`.
 	_bindNamespaceTypes(file, name, ns) {
-		if (ns?.kind !== "namespace" || !ns._kinds) return;
+		// A function that also names a namespace holds it as `_ns`.
+		ns = ns?._ns ?? ns;
+		if (ns?.kind !== "namespace" || !ns._kinds || !ns.types) return;
 		for (const [member, kind] of ns._kinds) {
 			const key = `${name}.${member}`;
-			if (kind === "type")
-				this._bindImportedType(file, key, ns.members[member]);
-			else if (kind === "pkg")
-				this._bindNamespaceTypes(file, key, ns.members[member]);
+			if (kind === "type") this._bindImportedType(file, key, ns.types[member]);
 		}
+		// A nested namespace, whether or not a type of the same name hides it
+		// from `types`, holds types of its own.
+		for (const [member, value] of Object.entries(ns.members))
+			this._bindNamespaceTypes(file, `${name}.${member}`, value);
 	}
 
 	// The scope holding the imports of `file` (null: those of every file).
