@@ -16,6 +16,37 @@ export function under(t) {
 	return t?.kind === "named" ? under(t.underlying) : t;
 }
 
+export const INT_KINDS = new Set(["int", "int8", "int16", "int32", "int64"]);
+export const UINT_KINDS = new Set([
+	"uint",
+	"uint8",
+	"uint16",
+	"uint32",
+	"uint64",
+	"uintptr",
+]);
+export const ALIAS = { byte: "uint8", rune: "int32" };
+export const unalias = (n) => ALIAS[n] ?? n;
+export const q = (s) => JSON.stringify(s);
+
+// A method of a named type (declared on it or on its underlying type).
+export function methodOf(t, name) {
+	if (t?.kind !== "named") return null;
+	return t.methods?.get(name) ?? t.underlying?.methods?.get(name) ?? null;
+}
+
+// Func values are not JSON-encodable, and `case []func():` does not parse.
+export function holdsFunc(t, depth = 0) {
+	if (!t || depth > 8) return false;
+	const u = under(t);
+	if (u?.kind === "func") return true;
+	if (u?.kind === "slice" || u?.kind === "array")
+		return holdsFunc(u.elem, depth + 1);
+	if (u?.kind === "map")
+		return holdsFunc(u.key, depth + 1) || holdsFunc(u.value, depth + 1);
+	return false;
+}
+
 export const isEmptyIface = (t) =>
 	(t?.kind === "basic" && t.name === "any") ||
 	(under(t)?.kind === "interface" && under(t).methods?.size === 0);

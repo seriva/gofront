@@ -1,7 +1,9 @@
 // GoFront test suite — each runtime helper is defined once per JS bundle
 
 import { join } from "node:path";
+import vm from "node:vm";
 import { CodeGen } from "../../../src/backend/js/index.js";
+import * as runtime from "../../../src/backend/js/runtime.js";
 import { compileDir } from "../../../src/compiler.js";
 import { Lexer } from "../../../src/lexer/lexer.js";
 import { Parser } from "../../../src/parser/index.js";
@@ -224,4 +226,20 @@ func main() {
 	checker.checkAll([ast]);
 	const js = new CodeGen(checker, new Map(), new Set(), {}).generate(ast);
 	assert(helperDefinitions(js).has("__append"), "helpers are prepended");
+});
+
+test("every embedded runtime helper string is syntactically valid JS", () => {
+	const helpers = Object.entries(runtime).filter(([name]) =>
+		name.startsWith("HELPER_"),
+	);
+	assert(helpers.length > 0, "runtime.js exports HELPER_* strings");
+	const bad = [];
+	for (const [name, src] of helpers) {
+		try {
+			new vm.Script(src, { filename: name });
+		} catch (e) {
+			bad.push(`${name}: ${e.message}`);
+		}
+	}
+	assertEqual(bad.join("\n"), "");
 });

@@ -133,15 +133,15 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02; re-verified on `5c7ab6d5`,
   - Done when: both files export `mentionsTypeParam` as a one-line call to the shared helper with their preset, no other `mentionsTypeParam` implementation remains outside `types.js` and `resolve.js#_mentionsTypeParam`, and `npm run check && node test/unit/run.js types/generics.test.js wasm/generics.test.js stdlib/fmt.test.js types/dynamic-types.test.js` passes.
 
 ### Phase 3: `.d.ts` type singletons, lowering helper dedup & runtime string validation
-- [ ] Task 3.1: Reuse canonical `src/typechecker/types.js` basic singletons in `src/dts-parser.js`
+- [x] Task 3.1: Reuse canonical `src/typechecker/types.js` basic singletons in `src/dts-parser.js`
   - Files: `src/dts-parser.js`
   - Test: `test/unit/types/dts-dictionary.test.js` (failing test written first: `parseDts("export function f(x: number, y: string, z: any): void;")` returns `FLOAT64`, `STRING`, `ANY`, and `VOID` by identity from `src/typechecker/types.js`, and an aliased `any` (`:423` path) is not `ANY`)
   - Done when: the local `ANY`/`VOID`, the basic literals in `TS_PRIMITIVES`, and the inline basic literals at `:400,405,414,449` are imports from `./typechecker/types.js`; `npm run check` (incl. `scripts/check-layers.js`) passes; and `node test/unit/run.js types/dts-dictionary.test.js types/dts-extends.test.js types/dts-keyword-members.test.js types/dts-namespaces.test.js types/dts-optional.test.js types/webgl.test.js compiler/web-packages.test.js stdlib/web-apis-typed.test.js stdlib/webgpu-typed.test.js cli/gen-web-types.test.js` passes.
-- [ ] Task 3.2: Move shared lowering helpers (`methodOf`, `holdsFunc`, constants) into `src/lower/gen-types.js`
+- [x] Task 3.2: Move shared lowering helpers (`methodOf`, `holdsFunc`, constants) into `src/lower/gen-types.js`
   - Files: `src/lower/gen-types.js`, `src/lower/fmt-formatters.js`, `src/lower/json-codecs.js`
   - Test: `test/unit/compiler/lower.test.js` (failing test written first: `fmt-formatters.js` source has no `./json-codecs.js` import, and `gen-types.js` exports `methodOf`, `holdsFunc`, `INT_KINDS`, `UINT_KINDS`, `ALIAS`, `unalias`, `q`)
   - Done when: `fmt-formatters.js` and `json-codecs.js` import all 7 from `./gen-types.js` with no local copies and no sibling import, and `npm run check && node test/unit/run.js compiler/lower.test.js builtins/json.test.js stdlib/fmt.test.js builtins/fmt-verbs.test.js` passes.
-- [ ] Task 3.3: Syntax-check every embedded JS runtime helper string
+- [x] Task 3.3: Syntax-check every embedded JS runtime helper string
   - Files: `test/unit/compiler/shared-helpers.test.js`
   - Test: `test/unit/compiler/shared-helpers.test.js` (new test: parse every `HELPER_*` export of `src/backend/js/runtime.js` with `new vm.Script(...)`, assert the count is > 0, and report every name that throws)
   - Done when: the test parses all 49 helpers and `npm run check && node test/unit/run.js compiler/shared-helpers.test.js` passes.

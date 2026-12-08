@@ -2,7 +2,9 @@
 // Unit tests for lowering analyses: captures, escape analysis, boxing, and side-tables.
 
 import assert from "node:assert";
+import { readFileSync } from "node:fs";
 import { Lexer } from "../../../src/lexer/lexer.js";
+import * as genTypes from "../../../src/lower/gen-types.js";
 import {
 	analyzeCaptures,
 	lower,
@@ -390,4 +392,35 @@ func (c *Counter) Run() {
 	assert.ok(caps.mutatedCaptures.has("step"));
 	assert.ok(res.ownership.has(run));
 	assert.ok(res.functions.has(run));
+});
+
+test("lower/gen-types: fmt and json generators share helpers from gen-types", () => {
+	for (const name of [
+		"methodOf",
+		"holdsFunc",
+		"INT_KINDS",
+		"UINT_KINDS",
+		"ALIAS",
+		"unalias",
+		"q",
+	]) {
+		assert.ok(name in genTypes, `gen-types exports ${name}`);
+	}
+	const fmt = readFileSync(
+		new URL("../../../src/lower/fmt-formatters.js", import.meta.url),
+		"utf8",
+	);
+	assert.ok(!fmt.includes("./json-codecs.js"), "no sibling import");
+	for (const f of ["fmt-formatters.js", "json-codecs.js"]) {
+		const src = readFileSync(
+			new URL(`../../../src/lower/${f}`, import.meta.url),
+			"utf8",
+		);
+		assert.ok(
+			!/^(const|function) (ALIAS|unalias|q|INT_KINDS|UINT_KINDS|methodOf)\b/m.test(
+				src,
+			),
+			`${f} has no local copy`,
+		);
+	}
 });
