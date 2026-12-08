@@ -1,5 +1,4 @@
-import { expect, test } from "@playwright/test";
-import { gotoApp, seedStorage } from "./helpers.js";
+import { expect, gotoApp, seedStorage, test } from "./helpers.js";
 import { S } from "./selectors.js";
 
 test.beforeEach(async ({ page }) => {

@@ -140,11 +140,11 @@ An empirical baseline audit on `main` (`e1a5cef5`, 2026-12-02; re-verified in pl
   - Done when: the default `bundle-size.js` run calls `selfCheck` on the first fixture and first example it measured, `--self-test` reuses `selfCheck`, `scripts.test` no longer runs `bundle-size.js --self-test`, and `node test/perf/bundle-size.js && node test/perf/bundle-size.js --self-test` pass.
 
 ### Phase 4: E2E completeness & reliability (`test/e2e/`)
-- [ ] Task 4.1: Wire `example/webgl` into `playwright.config.js` and make `webgl.spec.js` deterministic
+- [x] Task 4.1: Wire `example/webgl` into `playwright.config.js` and make `webgl.spec.js` deterministic
   - Files: `playwright.config.js`, `test/e2e/webgl.spec.js`
   - Test: `npx playwright test --project=webgl` (`example/webgl` served on `127.0.0.2:3006`, `webgl2` context obtained, two `requestAnimationFrame` ticks awaited via `page.evaluate`, `gl.getError() === 0`, canvas 600×600, zero `waitForTimeout`)
   - Done when: `playwright.config.js` registers the `webgl` project (`testMatch: ["**/webgl.spec.js"]`) and its `webServer`, `webgl.spec.js` has no `waitForTimeout`, and `npx playwright test --project=webgl` passes.
-- [ ] Task 4.2: Enforce zero `pageerror`/`console.error` across all E2E specs and skip redundant Chromium installs
+- [x] Task 4.2: Enforce zero `pageerror`/`console.error` across all E2E specs and skip redundant Chromium installs
   - Files: `test/e2e/helpers.js`, `test/e2e/global-setup.js`, `test/e2e/shared.spec.js` (plus switching the `test`/`expect` import in `gom.spec.js`, `hybrid.spec.js`, `preact.spec.js`, `simple.spec.js`, `templ.spec.js`, `webgl.spec.js` to `./helpers.js` and deleting the hand-written listeners in `hybrid.spec.js`/`webgl.spec.js`)
   - Test: `npm run test:e2e`, plus a temporary spec (not committed) that calls `console.error("x")` in `page.evaluate` and must fail; `global-setup.js` skips the install when `existsSync(chromium.executablePath())`
   - Done when: every E2E spec imports `test` from `test/e2e/helpers.js` with the automatic zero-error teardown assertion, `global-setup.js` checks `chromium.executablePath()` before installing, and `npm run test:e2e` passes all 6 projects.

@@ -1,5 +1,26 @@
-import { expect } from "@playwright/test";
+import { test as base, expect } from "@playwright/test";
 import { S } from "./selectors.js";
+
+export { expect };
+
+/**
+ * `test` with an automatic fixture: every page error and `console.error`
+ * raised during a test fails it at teardown.
+ */
+export const test = base.extend({
+	pageErrors: [
+		async ({ page }, use) => {
+			const errors = [];
+			page.on("pageerror", (err) => errors.push(`pageerror: ${err.message}`));
+			page.on("console", (msg) => {
+				if (msg.type() === "error") errors.push(`console.error: ${msg.text()}`);
+			});
+			await use(errors);
+			expect(errors, "unexpected page errors").toEqual([]);
+		},
+		{ auto: true },
+	],
+});
 
 export const INITIAL_TODOS = [
 	{ id: 1, text: "Buy groceries", done: false, priority: 0 },

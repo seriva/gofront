@@ -41,6 +41,11 @@ export default defineConfig({
 			use: { baseURL: "http://127.0.0.2:3005" },
 			testMatch: ["**/hybrid.spec.js"],
 		},
+		{
+			name: "webgl",
+			use: { baseURL: "http://127.0.0.2:3006" },
+			testMatch: ["**/webgl.spec.js"],
+		},
 	],
 	webServer: [
 		{
@@ -66,6 +71,11 @@ export default defineConfig({
 		{
 			command: "npx serve example/hybrid -l 3005 -n",
 			url: "http://127.0.0.2:3005",
+			reuseExistingServer: !process.env.CI,
+		},
+		{
+			command: "npx serve example/webgl -l 3006 -n",
+			url: "http://127.0.0.2:3006",
 			reuseExistingServer: !process.env.CI,
 		},
 	],
