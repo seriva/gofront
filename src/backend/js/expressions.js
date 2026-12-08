@@ -23,6 +23,7 @@ import {
 	isComplex64,
 	isTypedArraySlice,
 	liveStructFields,
+	ownStructFields,
 	mentionsTypeParam as sharedMentionsTypeParam,
 	typedArrayConstructorForElem,
 	typeStr,
@@ -1286,10 +1287,9 @@ export const expressionGenMethods = {
 	// the fields `base` declares, embedded ones included, which every such
 	// type holds. A promoted field is read through its embedded field and is
 	// never read off the source, which may not hold it or may hold a method
-	// under its name. `promoted` adds a property per promoted field
-	// `base` holds (`liveStructFields`), set to its zero value as in a
-	// literal; a class target gets them from its constructor instead.
-	_structCopyAs(base, srcType, js, promoted) {
+	// under its name; no struct value holds it (see
+	// `_genPromotedFieldAccessors`).
+	_structCopyAs(base, srcType, js) {
 		// The source's own copy, or, when its type gives none, each field
 		// copied by its type in `base`.
 		const copy = this._cloneJs(srcType, js);
@@ -1303,7 +1303,6 @@ export const expressionGenMethods = {
 				props.push(
 					`${key}: ${copy === js ? this._cloneJs(ft, `__v.${key}`) : `__v.${key}`}`,
 				);
-			else if (promoted) props.push(`${key}: ${this.zeroValueForType(ft)}`);
 		}
 		return `((__v) => ({ ${props.join(", ")} }))(${copy})`;
 	},
@@ -1759,9 +1758,9 @@ export const expressionGenMethods = {
 		return `((${[...names, `...${rest}`].join(", ")}) => ${body})`;
 	},
 
-	// A promoted field (`o.A` with embedded `In`) lives on the embedded value:
-	// the class also carries a flattened copy, so reads and writes go through
-	// the embedded path (`.In`) to stay in sync.  Returns "" for direct fields.
+	// A promoted field (`o.A` with embedded `In`) lives on the embedded value
+	// only, so reads and writes go through the embedded path (`.In`).
+	// Returns "" for direct fields.
 	_promotedPath(expr) {
 		if (expr._isMethodValue || expr._isMethodExpr) return "";
 		let t = expr.expr._type;
@@ -2576,7 +2575,7 @@ export const expressionGenMethods = {
 		const srcU = srcType?.kind === "named" ? srcType.underlying : srcType;
 		if (srcU?.kind !== "struct") return null;
 		const cls = this._dequalify(targetName);
-		const clone = this._structCopyAs(target.underlying, srcType, inner, false);
+		const clone = this._structCopyAs(target.underlying, srcType, inner);
 		const typed = targetType?.typeArgs?.length
 			? this._genericStructNew(targetName, targetType.typeArgs)
 			: null;
@@ -2593,7 +2592,7 @@ export const expressionGenMethods = {
 		const base = targetType?.kind === "named" ? null : targetType;
 		if (base?.kind !== "struct" || this._structClassName(base)) return null;
 		if (!(base.fields instanceof Map)) return null;
-		return this._structCopyAs(base, srcType, inner, true);
+		return this._structCopyAs(base, srcType, inner);
 	},
 
 	_resolvedConversionTargetNode(base, srcExpr) {
@@ -3267,50 +3266,17 @@ export const expressionGenMethods = {
 		return maxIdx;
 	},
 
-	_fillEmbedField(fields, ef, e, values) {
-		const idx = fields.findIndex((f) => f.name === ef);
-		if (idx < 0) return -1;
-		if (e.value.kind === "CompositeLit") {
-			const match = e.value.elems.find(
-				(ce) => (ce._positionalField ?? ce.key?.name) === ef,
-			);
-			values[idx] = match
-				? this.genValueExpr(match.kind === "KeyValueExpr" ? match.value : match)
-				: fields[idx].zero;
-		} else {
-			const valExpr = this.genExpr(e.value);
-			values[idx] =
-				`(${valExpr} != null ? ${valExpr}.${jsMemberName(ef)} : ${fields[idx].zero})`;
-		}
-		return idx;
-	},
-
 	_fillKeyedStructElems(fields, expr, values) {
 		let maxIdx = -1;
 		for (const e of expr.elems) {
 			if (e.kind !== "KeyValueExpr") continue;
+			// An embedded field's value is the only copy of the fields it
+			// promotes (see `_genPromotedFieldAccessors`).
 			const k = e.key.name ?? this.genExpr(e.key);
-			if (e._isEmbedInit) {
-				const embedType = this.checker?.types.get(k)?.underlying;
-				const embedFields =
-					embedType?.kind === "struct"
-						? liveStructFields(embedType).map(([name]) => name)
-						: [];
-				for (const ef of embedFields) {
-					const idx = this._fillEmbedField(fields, ef, e, values);
-					if (idx > maxIdx) maxIdx = idx;
-				}
-				const embedIdx = fields.findIndex((f) => f.name === k);
-				if (embedIdx >= 0) {
-					values[embedIdx] = this.genValueExpr(e.value);
-					if (embedIdx > maxIdx) maxIdx = embedIdx;
-				}
-			} else {
-				const idx = fields.findIndex((f) => f.name === k);
-				if (idx >= 0) {
-					values[idx] = this.genValueExpr(e.value);
-					if (idx > maxIdx) maxIdx = idx;
-				}
+			const idx = fields.findIndex((f) => f.name === k);
+			if (idx >= 0) {
+				values[idx] = this.genValueExpr(e.value);
+				if (idx > maxIdx) maxIdx = idx;
 			}
 		}
 		return maxIdx;
@@ -3528,7 +3494,7 @@ export const expressionGenMethods = {
 			else if (e.kind === "KeyValueExpr")
 				values.set(e.key.name, this.genValueExpr(e.value));
 		}
-		const fields = liveStructFields(st).map(
+		const fields = ownStructFields(st).map(
 			([name, ft]) =>
 				`${jsMemberName(name)}: ${values.get(name) ?? this.zeroValueForType(ft)}`,
 		);
@@ -4000,7 +3966,7 @@ export const expressionGenMethods = {
 			case "map":
 				return this._nilMapZero();
 			case "struct": {
-				const fields = liveStructFields(t)
+				const fields = ownStructFields(t)
 					.map(
 						([name, ft]) =>
 							`${jsMemberName(name)}: ${this.zeroValueForType(ft)}`,

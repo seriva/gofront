@@ -3748,7 +3748,6 @@ export const expressionCheckMethods = {
 				const embed = base._structFields?.find(
 					(f) => f.embedded && embeddedFieldName(f) === keyName,
 				)?.type;
-				if (embed) elem._isEmbedInit = true;
 				this._checkLiteralField(base, keyName, t, elem.key, "cannot refer to");
 				const fieldType = base.fields?.get(keyName) ?? embed;
 				if (fieldType) {

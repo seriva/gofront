@@ -3917,6 +3917,63 @@ func main() {
 	assertEqual(res.lines.join("\n"), "15 hi!");
 });
 
+test("both struct with an embedded struct equals the original after crossing wasm", async () => {
+	const res = await compileHybridProject({
+		"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+func Echo(p sh.Pair) sh.Pair { return p }
+
+func EchoDeep(d sh.Deep) sh.Deep { return d }
+
+func Mut(p *sh.Pair) { p.X = 99 }
+`,
+		"sh/sh.go": `//gofront:target both
+package sh
+
+type Base struct{ X, Y int }
+
+type Pair struct {
+	Base
+	B string
+}
+
+type Mid struct {
+	Base
+	M int
+}
+
+type Deep struct {
+	A int
+	Mid
+	B string
+}
+`,
+		"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	a := sh.Pair{Base: sh.Base{X: 7, Y: 8}, B: "hi!"}
+	p := w.Echo(a)
+	println(p == a, p.Base == a.Base)
+	m := map[sh.Pair]int{a: 1}
+	println(m[p])
+	d := sh.Deep{A: 1, Mid: sh.Mid{Base: sh.Base{X: 2, Y: 3}, M: 4}, B: "d"}
+	println(w.EchoDeep(d) == d)
+	w.Mut(&a)
+	println(a == sh.Pair{Base: sh.Base{X: 99, Y: 8}, B: "hi!"}, a.X)
+}
+`,
+	});
+	assertEqual(res.lines.join("\n"), "true true\n1\ntrue\ntrue 99");
+});
+
 test("JS interface assertion sees methods promoted from embedded wasm types", async () => {
 	const res = await compileHybridProject({
 		"lib/lib.go": `//gofront:target wasm
