@@ -105,7 +105,7 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02; re-verified on `5c7ab6d5`,
   - Files: `src/lower/ownership.js`, `src/typechecker/resolve.js`, `src/link/package-cache.js`
   - Test: no new test (pure deletion). Existing `test/unit/compiler/package-cache.test.js`, `test/unit/builtins/json.test.js`, `test/unit/language/value-semantics.test.js` must stay green.
   - Done when: the `Ownership#closureMutates` and `TypeChecker#resolveJsonFields` methods and `readableSignature` are deleted (the free functions `closureMutates` and `resolveJsonFields` stay), and `npm run check && node test/unit/run.js compiler/package-cache.test.js builtins/json.test.js language/value-semantics.test.js` passes.
-- [ ] Task 1.3: WASM export decision uses Go's Unicode rule at every site
+- [x] Task 1.3: WASM export decision uses Go's Unicode rule at every site
   - Files: `src/backend/wasm/boundary.js` (`isExported` → import from `../../typechecker/types.js`; `bindExports` Unicode regex), `src/backend/wasm/index.js` (module export list), `src/backend/wasm/prescan.js` (`isExportedName`)
   - Test: `test/unit/wasm/boundary.test.js` (failing test written first: a `wasm` package `p` with `func Über() int`, a method `(*C) Über()`, `type Ära struct{ N int }`, a struct field `Ö`, `var Größe = 3`, and `const Ñ = 4`, each used from `main` through `compileHybridProject`, prints the expected values; ASCII `func Ascii()` as control)
   - Done when: `grep -nE '>= "A"|\^\[A-Z\]' src/backend/wasm/*.js` prints nothing, all 3 sites call the shared `isExported`, the new test passes, and `npm run check && node test/unit/run.js wasm/boundary.test.js wasm/golden.test.js wasm/structs.test.js` passes.
