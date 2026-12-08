@@ -97,6 +97,34 @@ test("measureAll removes every temp dir even when a measurer throws", async () =
 	for (const d of dirs) assert(!existsSync(d), `${d} removed`);
 });
 
+test("measureAll rejects a concurrency below one or not a whole number", async () => {
+	for (const concurrency of [0, -1, Number.NaN, 1.5, "2", Infinity]) {
+		let ran = false;
+		const cases = [
+			{
+				name: "a",
+				measure: async () => {
+					ran = true;
+					return 100;
+				},
+			},
+		];
+		await assertRejects(
+			() => measureAll({ cases, concurrency }),
+			`concurrency must be a whole number of at least 1, got ${String(concurrency)}`,
+		);
+		assert(!ran, `no case measured for concurrency ${String(concurrency)}`);
+	}
+});
+
+test("measureAll accepts a concurrency larger than the number of cases", async () => {
+	const cases = [{ name: "a", measure: async () => 7 }];
+	assertEqual(
+		JSON.stringify(await measureAll({ cases, concurrency: 8 })),
+		'{"a":7}',
+	);
+});
+
 test("selfCheck passes for the real budget check", () => {
 	assertEqual(selfCheck({ a: 100, b: 7 }, ["a", "b"]).length, 0);
 });

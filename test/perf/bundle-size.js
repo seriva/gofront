@@ -248,11 +248,18 @@ export function defaultCases() {
 // Measures every case with at most `concurrency` running at once, each in its
 // own temp dir that is removed even when the measurer throws. Sizes come back
 // in case order. On a failure no new case starts, the running ones finish, and
-// the first failure rejects naming its case.
+// the first failure rejects naming its case. A concurrency that is not a whole
+// number of at least 1 is rejected, since it would start no worker and leave
+// every size unmeasured.
 export async function measureAll({
 	cases = defaultCases(),
 	concurrency = Math.min(4, availableParallelism()),
 } = {}) {
+	if (!Number.isInteger(concurrency) || concurrency < 1) {
+		throw new RangeError(
+			`concurrency must be a whole number of at least 1, got ${String(concurrency)}`,
+		);
+	}
 	const sizes = new Array(cases.length);
 	let next = 0;
 	let failure;
