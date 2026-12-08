@@ -115,7 +115,7 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02; re-verified on `5c7ab6d5`,
   - Done when: `method-expr.js` has no local `isVoid` and uses `const noResult = (t) => !t || isVoid(t)` (shared `isVoid`) at all 5 sites, `src/link/stdlib.js` has no `/^[A-Z]/` and calls `isExported` at its 3 sites, and `npm run check && node test/unit/run.js wasm/closures.test.js wasm/interfaces.test.js compiler/stdlib-go.test.js` passes.
 
 ### Phase 2: Unify `mentionsTypeParam` & backend emission loops
-- [ ] Task 2.1: Add the shared `mentionsTypeParam` to `types.js` and use it in the checker
+- [x] Task 2.1: Add the shared `mentionsTypeParam` to `types.js` and use it in the checker
   - Files: `src/typechecker/types.js`, `src/typechecker/expressions.js`
   - Test: `test/unit/types/generics.test.js` (failing unit test written first, importing `mentionsTypeParam` from `src/typechecker/types.js`: a table of shapes — bare `typeParam`, `[]T`, `*T`, `map[K]V`, `func(T)`, `named` with `typeArgs`, `named` whose only mention is in `underlying`, anonymous and named `struct` with a `T` field (incl. an embedded `Inner[T]`), named and anonymous `interface{ M(T) }`, a self-referential named type — checked under the default, `{ followUnderlying: true, skipNamedComposite: true }`, and `{ skipNamedComposite: true }` options; expected values are what the 3 old copies return, recorded before the edit)
   - Done when: `src/typechecker/expressions.js` has no local `mentionsTypeParam` and calls the shared one with default options, and `npm run check && node test/unit/run.js types/generics.test.js wasm/generics.test.js` passes.
