@@ -8,7 +8,6 @@
 // cache, one table per stdlib root.
 
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { fileStamp } from "../file-stamp.js";
 import * as typeTable from "../typechecker/types.js";
 import { underDir } from "./under-dir.js";
@@ -227,15 +226,6 @@ export function embedSignature(programs) {
 				}
 		}
 	return parts.join("|");
-}
-
-// Whether the file at `path` can be read (the `.d.ts` files a package names).
-export function readableSignature(path) {
-	try {
-		return createHash("sha1").update(readFileSync(path)).digest("hex");
-	} catch {
-		return "missing";
-	}
 }
 
 // ── Summaries ────────────────────────────────────────────────

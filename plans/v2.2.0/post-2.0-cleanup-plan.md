@@ -101,7 +101,7 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02; re-verified on `5c7ab6d5`,
   - Files: `src/backend/wasm/emit-stmts.js`, `src/backend/wasm/emit.js`, `src/typechecker/types.js`
   - Test: no new test (pure deletion; a "prototype has no method" test would only restate it). Existing suites `test/unit/wasm/structs.test.js`, `test/unit/wasm/go_semantics.test.js`, `test/unit/wasm/pointers.test.js` must stay green.
   - Done when: `grep -rn '_emitAssignToTarget\|_isPkgExpr\|is64BitSigned' src test` prints nothing, and `npm run check && node test/unit/run.js wasm/structs.test.js wasm/go_semantics.test.js wasm/pointers.test.js` passes.
-- [ ] Task 1.2: Remove dead lowering, checker, and package-cache wrappers
+- [x] Task 1.2: Remove dead lowering, checker, and package-cache wrappers
   - Files: `src/lower/ownership.js`, `src/typechecker/resolve.js`, `src/link/package-cache.js`
   - Test: no new test (pure deletion). Existing `test/unit/compiler/package-cache.test.js`, `test/unit/builtins/json.test.js`, `test/unit/language/value-semantics.test.js` must stay green.
   - Done when: the `Ownership#closureMutates` and `TypeChecker#resolveJsonFields` methods and `readableSignature` are deleted (the free functions `closureMutates` and `resolveJsonFields` stay), and `npm run check && node test/unit/run.js compiler/package-cache.test.js builtins/json.test.js language/value-semantics.test.js` passes.
