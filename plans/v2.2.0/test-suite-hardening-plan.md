@@ -124,7 +124,7 @@ An empirical baseline audit on `main` (`e1a5cef5`, 2026-12-02; re-verified in pl
   - Files: `test/unit/discover.js`, `test/unit/run.js`
   - Test: `test/unit/compiler/runner.test.js` (failing tests written first: `scheduleOrder` puts recorded files slowest-first, then unrecorded `HEAVIEST_TEST_FILES` entries, then the rest alphabetically; a missing/corrupt cache yields the static order; a parallel run of two fixture files writes both durations to a cache path overridden by `TEST_TIMINGS_FILE`; a `--grep` run does not write)
   - Done when: `run.js` orders its default queue with `scheduleOrder` and atomically merges `fileTimings` into `node_modules/.cache/gofront/test-timings.json` (env override `TEST_TIMINGS_FILE` for tests), `HEAVIEST_TEST_FILES` holds the top 10 measured by a `DEBUG_TIMINGS=1` run at task time (at `5c7ab6d5`: `builtins/json`, `compiler/packages`, `wasm/stdlib`, `builtins/fmt-verbs`, `language/value-semantics`, `compiler/templ`, `types/dynamic-types`, `language/local-types`, `wasm/boundary`, `types/generics`), and `node test/unit/run.js compiler/runner.test.js` passes.
-- [ ] Task 2.4: Add `--quiet` / `-q` to `run.js` and fix its directory header
+- [x] Task 2.4: Add `--quiet` / `-q` to `run.js` and fix its directory header
   - Files: `test/unit/run.js`, `test/unit/worker.js`
   - Test: `test/unit/compiler/runner.test.js` (failing tests written first: `--quiet` and `-q` suppress `✓` and section lines on pass but print the summary; on failure they print each failing test's `✗` block + summary; same in `TEST_PARALLEL=0`)
   - Done when: `run.js` supports `--quiet`/`-q` (usage comment updated), its header lists `parser/` and `stdlib/`, and `node test/unit/run.js compiler/runner.test.js` passes.

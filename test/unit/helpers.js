@@ -669,9 +669,13 @@ function fillSlot(i, text) {
 	flush();
 }
 
+// TEST_QUIET (run.js --quiet) hides passing tests and section titles; failures
+// and the summary still print.
+const quiet = () => Boolean(process.env.TEST_QUIET);
+
 function reportPass(slot, name) {
 	passed++;
-	fillSlot(slot, `  \x1b[32m✓\x1b[0m ${name}\n`);
+	fillSlot(slot, quiet() ? "" : `  \x1b[32m✓\x1b[0m ${name}\n`);
 }
 
 function reportFail(slot, name, e) {
@@ -791,7 +795,7 @@ function finishOne() {
 }
 
 export function section(title) {
-	fillSlot(reserveSlot(), `\n\x1b[1m── ${title}\x1b[0m\n`);
+	fillSlot(reserveSlot(), quiet() ? "" : `\n\x1b[1m── ${title}\x1b[0m\n`);
 }
 
 export function assert(cond, msg) {

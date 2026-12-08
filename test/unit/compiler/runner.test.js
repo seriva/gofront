@@ -335,6 +335,33 @@ test("a parallel run records file durations, a --grep run does not", () => {
 	});
 });
 
+test("--quiet and -q hide passes and sections but keep the summary", () => {
+	for (const flag of ["--quiet", "-q"]) {
+		for (const env of [{}, { TEST_PARALLEL: "0" }]) {
+			const r = node([RUN_JS, flag, "fixtures/harness/pass.test.js"], env);
+			assertEqual(r.status, 0);
+			assert(!r.out.includes("✓"), "passing tests must stay hidden");
+			assert(!r.out.includes("harness pass"), "section title must stay hidden");
+			assertContains(r.out, "2 tests: 2 passed");
+		}
+	}
+});
+
+test("--quiet and -q print each failing test and the summary", () => {
+	for (const flag of ["--quiet", "-q"]) {
+		for (const env of [{}, { TEST_PARALLEL: "0" }]) {
+			const r = node([RUN_JS, flag, "fixtures/harness/fail.test.js"], env);
+			assertEqual(r.status, 1);
+			assert(!r.out.includes("✓"), "passing tests must stay hidden");
+			assertContains(r.out, "✗ delta fails on purpose");
+			assertContains(
+				r.out,
+				"  • fixtures/harness/fail.test.js › delta fails on purpose",
+			);
+		}
+	}
+});
+
 test("a file stuck in a sync loop is reported as timed out after TEST_FILE_TIMEOUT_MS", () => {
 	const r = node([RUN_JS, "fixtures/harness/hang-sync.test.js"], {
 		TEST_FILE_TIMEOUT_MS: "1000",

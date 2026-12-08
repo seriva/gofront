@@ -11,6 +11,8 @@
 //   types/    — type errors, type checks, type inference, generics, typed arrays
 //   builtins/ — built-in functions, operators, stdlib shims, bytes, gom, dom
 //   compiler/ — multi-file packages, imports, targets, templ, lexer-parser, lower, link, minifier, layers, runner
+//   parser/   — parser and AST shapes, directives and constraint elements
+//   stdlib/   — Go-source standard library packages (fmt, time, strings, …)
 //   cli/      — CLI, cli-core, dev server, test-runner, prep, pwa, assets, example build
 //   wasm/     — WebAssembly backend, GC semantics, stdlib parity, optimizations
 
@@ -40,7 +42,8 @@ export { HEAVIEST_TEST_FILES, TEST_FILES };
 // helpers.js checks this when it fires its standalone exit hook.
 globalThis.__GOFRONT_TEST_RUNNER = true;
 
-// Usage: node test/unit/run.js [--grep <re>] [file...]
+// Usage: node test/unit/run.js [--quiet|-q] [--grep <re>] [file...]
+// --quiet hides passing tests and section titles; failures and the summary stay.
 // Files are relative to the cwd or to test/unit/. TEST_GREP is the env form
 // of --grep. TEST_TIMEOUT_MS bounds one async test and TEST_FILE_TIMEOUT_MS
 // one file (parallel mode only).
@@ -51,6 +54,8 @@ function parseArgs(argv) {
 		if (arg === "--grep") {
 			if (i + 1 >= argv.length) usageError("--grep needs a pattern");
 			process.env.TEST_GREP = argv[++i];
+		} else if (arg === "--quiet" || arg === "-q") {
+			process.env.TEST_QUIET = "1";
 		} else if (arg.startsWith("--grep=")) {
 			process.env.TEST_GREP = arg.slice("--grep=".length);
 		} else if (arg.startsWith("-")) {
