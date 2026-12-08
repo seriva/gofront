@@ -51,14 +51,14 @@
 		"prepare": "lefthook install"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "^2.6.9",
-		"@playwright/test": "^1.65.1",
-		"@webref/idl": "3.88.0",
+		"@biomejs/biome": "^2.6.10",
+		"@playwright/test": "^1.65.2",
+		"@webref/idl": "3.88.1",
 		"c8": "^12.0.0",
 		"esbuild": "^0.28.2",
 		"jsdom": "^31.0.1",
-		"lefthook": "^2.2.4",
-		"preact": "^11.0.1",
+		"lefthook": "^2.3.2",
+		"preact": "^11.3.0",
 		"serve": "^14.2.8",
 		"webidl2": "24.5.0"
 	},
