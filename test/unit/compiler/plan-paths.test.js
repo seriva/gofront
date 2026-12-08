@@ -120,16 +120,6 @@ const EXEMPT = {
 	"plans/v2.2.0/js-codegen-semantics-plan.md": [
 		["src/backend/shared/elided-ptr.js", "created by this plan"],
 	],
-	"plans/v2.2.0/test-suite-hardening-plan.md": [
-		[
-			"src/backend/shared/elided-ptr.js",
-			"created by js-codegen-semantics-plan.md; cited here",
-		],
-		[
-			"test/unit/compiler/dead-exports.test.js",
-			"created by post-2.0-cleanup-plan.md; cited here",
-		],
-	],
 };
 
 const PLANS = discoverActivePlans(REPO_ROOT, PINNED);
