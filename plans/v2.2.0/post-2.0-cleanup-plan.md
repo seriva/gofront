@@ -109,7 +109,7 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02; re-verified on `5c7ab6d5`,
   - Files: `src/backend/wasm/boundary.js` (`isExported` → import from `../../typechecker/types.js`; `bindExports` Unicode regex), `src/backend/wasm/index.js` (module export list), `src/backend/wasm/prescan.js` (`isExportedName`)
   - Test: `test/unit/wasm/boundary.test.js` (failing test written first: a `wasm` package `p` with `func Über() int`, a method `(*C) Über()`, `type Ära struct{ N int }`, a struct field `Ö`, `var Größe = 3`, and `const Ñ = 4`, each used from `main` through `compileHybridProject`, prints the expected values; ASCII `func Ascii()` as control)
   - Done when: `grep -nE '>= "A"|\^\[A-Z\]' src/backend/wasm/*.js` prints nothing, all 3 sites call the shared `isExported`, the new test passes, and `npm run check && node test/unit/run.js wasm/boundary.test.js wasm/golden.test.js wasm/structs.test.js` passes.
-- [ ] Task 1.4: Reuse shared `isVoid` and `isExported` in `method-expr.js` and `link/stdlib.js`
+- [x] Task 1.4: Reuse shared `isVoid` and `isExported` in `method-expr.js` and `link/stdlib.js`
   - Files: `src/backend/wasm/method-expr.js`, `src/link/stdlib.js`
   - Test: existing `test/unit/wasm/closures.test.js` and `test/unit/wasm/interfaces.test.js` (method values/expressions with and without results) and `test/unit/compiler/stdlib-go.test.js` stay green; no new behaviour.
   - Done when: `method-expr.js` has no local `isVoid` and uses `const noResult = (t) => !t || isVoid(t)` (shared `isVoid`) at all 5 sites, `src/link/stdlib.js` has no `/^[A-Z]/` and calls `isExported` at its 3 sites, and `npm run check && node test/unit/run.js wasm/closures.test.js wasm/interfaces.test.js compiler/stdlib-go.test.js` passes.

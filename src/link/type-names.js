@@ -21,6 +21,8 @@ import { isExported } from "../typechecker/types.js";
 
 export { renameLocalTypes } from "../lower/local-types.js";
 export { declaredTypeNames } from "../lower/walk.js";
+// Re-exported so `stdlib.js` shares the checker's exported-name rule.
+export { isExported };
 
 function topLevelTypeDecls(programs) {
 	const decls = [];

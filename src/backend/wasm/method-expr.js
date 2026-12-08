@@ -10,6 +10,7 @@
 // receiver and method types are concrete, on the WASM pipeline's own copy of
 // the programs.
 
+import { isVoid } from "../../typechecker/types.js";
 import { typeToTypeNode as toNode } from "./monomorph.js";
 
 // Func types stay semantic types: `typeToTypeNode` has no func form and
@@ -18,12 +19,10 @@ function typeToTypeNode(t) {
 	return t?.kind === "func" ? t : toNode(t);
 }
 
-function isVoid(t) {
-	return !t || (t.kind === "basic" && t.name === "void");
-}
+const noResult = (t) => !t || isVoid(t);
 
 function returnTypeNode(t) {
-	if (isVoid(t)) return null;
+	if (noResult(t)) return null;
 	if (t.kind === "tuple")
 		return { kind: "TupleType", types: t.types.map(typeToTypeNode) };
 	return typeToTypeNode(t);
@@ -52,7 +51,7 @@ function methodCall(sel, recvExpr, args, fnType) {
 			_col: sel._col,
 		},
 		args,
-		_type: isVoid(result) ? { kind: "basic", name: "void" } : result,
+		_type: noResult(result) ? { kind: "basic", name: "void" } : result,
 		_line: sel._line,
 		_col: sel._col,
 	};
@@ -82,7 +81,7 @@ function forwardingFuncLit(sel, recvName = "recv$") {
 	});
 	const call = methodCall(sel, ident(recvName, recvType, sel), args, fnType);
 	const result = fnType.returns?.[0];
-	const stmts = isVoid(result)
+	const stmts = noResult(result)
 		? [{ kind: "ExprStmt", expr: call }]
 		: [{ kind: "ReturnStmt", values: [call] }];
 	return {
@@ -218,9 +217,9 @@ function typedCall(func, args, type, at) {
 // The statements calling `sel(args)` and returning its result.
 function callStmts(sel, args) {
 	const result = sel._type.returns?.[0];
-	const type = isVoid(result) ? { kind: "basic", name: "void" } : result;
+	const type = noResult(result) ? { kind: "basic", name: "void" } : result;
 	const call = typedCall(sel, args, type, sel);
-	return isVoid(result)
+	return noResult(result)
 		? [
 				{ kind: "ExprStmt", expr: call },
 				{ kind: "ReturnStmt", values: [] },
