@@ -29,16 +29,21 @@ import {
 } from "../typechecker/types.js";
 import {
 	collectProgramTypes,
+	holdsFunc,
+	INT_KINDS,
 	importsFor,
 	isEmptyIface,
 	mentionsTypeParam,
+	methodOf,
+	q,
 	results,
 	TypeSpeller,
+	UINT_KINDS,
+	unalias,
 	under,
 	walkNodes,
 } from "./gen-types.js";
 import { goTypeName, structTypeKey } from "./go-type-name.js";
-import { holdsFunc } from "./json-codecs.js";
 
 const FMT_PATH = "fmt";
 const RT_PATH = "internal/fmtrt";
@@ -94,19 +99,6 @@ const KEY = "{{key}}";
 // `spellNamespace`): its leading `_` keeps it unexported under Go's rule.
 const HOST_NAME = "_gf_dts_";
 
-const ALIAS = { byte: "uint8", rune: "int32" };
-const unalias = (n) => ALIAS[n] ?? n;
-const q = (s) => JSON.stringify(s);
-
-const INT_KINDS = new Set(["int", "int8", "int16", "int32", "int64"]);
-const UINT_KINDS = new Set([
-	"uint",
-	"uint8",
-	"uint16",
-	"uint32",
-	"uint64",
-	"uintptr",
-]);
 const FORMAT_METHODS = { Err: "Error", Str: "String", GoStr: "GoString" };
 
 // The types of package testing: the lookup of a package that logs through a
@@ -156,11 +148,6 @@ function isMethodOnly(t) {
 	if (u?.kind !== "interface" || !u.methods || u.methods.size === 0)
 		return false;
 	return [...u.methods.keys()].every((m) => m in { Error: 1, String: 1 });
-}
-
-function methodOf(t, name) {
-	if (t?.kind !== "named") return null;
-	return t.methods?.get(name) ?? t.underlying?.methods?.get(name) ?? null;
 }
 
 const returnsString = (m) => {
