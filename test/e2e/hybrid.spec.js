@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./helpers.js";
 
 // example/hybrid — a `//gofront:target wasm` particle simulation whose
 // `gofront/shared` buffers are rendered to a canvas from the JS side.
@@ -7,12 +7,6 @@ test.describe("Hybrid JS + WasmGC particle example", () => {
 	test("loads app.wasm, renders particles and reacts to controls", async ({
 		page,
 	}) => {
-		const errors = [];
-		page.on("pageerror", (err) => errors.push(err.message));
-		page.on("console", (msg) => {
-			if (msg.type() === "error") errors.push(msg.text());
-		});
-
 		await page.goto("/");
 
 		const canvas = page.locator("#sim");
@@ -54,7 +48,5 @@ test.describe("Hybrid JS + WasmGC particle example", () => {
 
 		await page.locator('[data-action="pause"]').click();
 		await expect(page.locator('[data-action="pause"]')).toHaveText("Resume");
-
-		expect(errors).toEqual([]);
 	});
 });
