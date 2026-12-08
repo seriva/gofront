@@ -23,12 +23,15 @@ import {
 	assertErrorContains,
 	assertThrows,
 	compile,
+	compileDts,
+	compileHybridProject,
 	FIXTURES,
 	firstDiff,
 	runProgram,
 	section,
 	test,
 	toCompileResult,
+	withTempDir,
 } from "../helpers.js";
 
 // A temp dir that, unlike `withTempDir`, evicts nothing on cleanup.
@@ -162,4 +165,89 @@ test("eviction leaves the bundled stdlib table and fixture units alone", () => {
 	evictParseCacheUnder(tmpdir());
 	assertEqual(keysUnder(defaultPackageCache.units, FIXTURES).length, before);
 	assert(defaultPackageCache.stdlibTables.has(""), "bundled table kept");
+});
+
+section("temp-compile helpers evict what they cached");
+
+// Entries of every process-wide path-keyed cache under the OS temp dir.
+function tempCacheKeys() {
+	const t = tmpdir();
+	return [
+		...keysUnder(defaultPackageCache.units, t),
+		...keysUnder(defaultPackageCache.stats.packages, t),
+		...keysUnder(defaultPackageCache.stdlibTables, t),
+	];
+}
+
+function assertNoTempEntries(what) {
+	assertEqual(parseCacheSize(), 0);
+	const keys = tempCacheKeys();
+	assert(keys.length === 0, `${what} left cache keys: ${keys.join(", ")}`);
+}
+
+const cold = () => {
+	clearParseCache();
+	resetPackageCache();
+};
+
+for (const target of ["both", "wasm"]) {
+	test(`runProgram (${target}) leaves no temp entries in the caches`, async () => {
+		cold();
+		await runProgram(HELLO, { target });
+		assertNoTempEntries(`runProgram ${target}`);
+	});
+}
+
+test("compileDts leaves no temp entries in the caches", () => {
+	cold();
+	const { errors } = compileDts(
+		"export declare function f(): number;\n",
+		'package main\n\nimport "js:./types.d.ts"\n\nfunc main() {}\n',
+	);
+	assertEqual(errors.length, 0);
+	assertNoTempEntries("compileDts");
+});
+
+test("compileHybridProject leaves no temp entries in the caches", async () => {
+	cold();
+	await compileHybridProject({ "main.go": HELLO });
+	assertNoTempEntries("compileHybridProject");
+});
+
+test("a withTempDir callback that compiles leaves no temp entries", () => {
+	cold();
+	withTempDir({ "main.go": HELLO }, (dir) => {
+		compileDir(dir);
+	});
+	assertNoTempEntries("withTempDir");
+});
+
+test("a withTempDir callback with a temp stdlibRoot leaves no temp entries", () => {
+	cold();
+	withTempDir(
+		{ "app/main.go": APP_SRC, "std/strutil/strutil.go": STD_PKG },
+		(dir) => {
+			compileDir(join(dir, "app"), { stdlibRoot: join(dir, "std") });
+		},
+	);
+	assertNoTempEntries("withTempDir stdlibRoot");
+});
+
+test("an async withTempDir callback evicts after it settles", async () => {
+	cold();
+	await withTempDir({ "main.go": HELLO }, async (dir) => {
+		await Promise.resolve();
+		compileDir(dir);
+	});
+	assertNoTempEntries("async withTempDir");
+});
+
+test("compile() keeps its single fixtures unit and evicts nothing there", () => {
+	cold();
+	compile(HELLO);
+	const first = keysUnder(defaultPackageCache.units, FIXTURES).length;
+	assert(first > 0, "compile() stored a fixtures unit");
+	compile(HELLO);
+	assertEqual(keysUnder(defaultPackageCache.units, FIXTURES).length, first);
+	assertNoTempEntries("compile");
 });

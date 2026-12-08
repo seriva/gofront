@@ -19,7 +19,6 @@ import {
 	compileDir,
 	compileFiles,
 	compileWasm as compileWasmSource,
-	evictParseCache,
 } from "../../src/compiler.js";
 import {
 	DtsParser,
@@ -27,6 +26,9 @@ import {
 	parseDts,
 } from "../../src/dts-parser.js";
 import { Lexer } from "../../src/lexer/lexer.js";
+import { evictPackageUnitsUnder } from "../../src/link/package-cache.js";
+import { evictParseCacheUnder } from "../../src/link/parse-cache.js";
+import { evictStdlibTargetsUnder } from "../../src/link/stdlib.js";
 import { Parser } from "../../src/parser/index.js";
 import { isBuiltinPackage, resolveStdlibSource } from "../../src/resolver.js";
 
@@ -48,7 +50,12 @@ export function withTempDir(files, fn) {
 		files = {};
 	}
 	const dir = mkdtempSync(join(tmpdir(), "gofront-test-"));
+	// What a compile of `dir` left in the process-wide caches is dead once the
+	// dir is gone.
 	const cleanup = () => {
+		evictParseCacheUnder(dir);
+		evictPackageUnitsUnder(dir);
+		evictStdlibTargetsUnder(dir);
 		try {
 			rmSync(dir, { recursive: true, force: true });
 		} catch {}
@@ -112,20 +119,14 @@ export function toCompileResult(fn) {
 // temp dir. Imports resolve from `options.fromDir` when given.
 function compileSourceFile(source, target, options = {}) {
 	const { fileName = "main.go", ...rest } = options;
-	const dir = mkdtempSync(join(tmpdir(), "gofront-source-"));
-	const goPath = join(dir, fileName);
-	try {
-		writeFileSync(goPath, source);
-		return toCompileResult(() =>
-			compileFiles([goPath], {
+	return withTempDir({ [fileName]: source }, (dir) =>
+		toCompileResult(() =>
+			compileFiles([join(dir, fileName)], {
 				...(target ? { forceTarget: target } : {}),
 				...rest,
 			}),
-		);
-	} finally {
-		evictParseCache(goPath);
-		rmSync(dir, { recursive: true, force: true });
-	}
+		),
+	);
 }
 
 export function compileWasm(source, options = {}) {
@@ -443,13 +444,7 @@ export async function compileHybridProject(
 	files,
 	{ exports = [], ...compileOptions } = {},
 ) {
-	const root = mkdtempSync(join(tmpdir(), "gofront-hybrid-"));
-	try {
-		for (const [rel, src] of Object.entries(files)) {
-			const full = join(root, rel);
-			mkdirSync(dirname(full), { recursive: true });
-			writeFileSync(full, src);
-		}
+	return withTempDir(files, async (root) => {
 		// The bundle re-exports `exports`, so the build keeps them.
 		const result = compileDir(root, { jsRoots: exports, ...compileOptions });
 		const parts = [];
@@ -479,9 +474,7 @@ export async function compileHybridProject(
 			`${pathToFileURL(bundlePath).href}?t=${Date.now()}`
 		);
 		return { ...result, mod, lines: mod.__lines, root };
-	} finally {
-		rmSync(root, { recursive: true, force: true });
-	}
+	});
 }
 
 // ── Whole-program parity (expected output captured from real Go) ──
@@ -543,17 +536,10 @@ export async function runProgram(
 	source,
 	{ target = "both", natives = true, stdlibRoot, files = {} } = {},
 ) {
-	const dir = mkdtempSync(join(tmpdir(), "gofront-program-src-"));
-	try {
-		const goPath = join(dir, "main.go");
-		for (const [rel, content] of Object.entries(files)) {
-			mkdirSync(dirname(join(dir, rel)), { recursive: true });
-			writeFileSync(join(dir, rel), content);
-		}
-		writeFileSync(goPath, source);
+	return withTempDir({ ...files, "main.go": source }, async (dir) => {
 		let res;
 		try {
-			res = compileFiles([goPath], {
+			res = compileFiles([join(dir, "main.go")], {
 				forceTarget: target,
 				natives,
 				...(stdlibRoot && { stdlibRoot }),
@@ -563,9 +549,7 @@ export async function runProgram(
 		}
 		if (target === "wasm") assertValidWasm(res.wasm);
 		return await runProgramModule(res.js, res.wasm ?? null);
-	} finally {
-		rmSync(dir, { recursive: true, force: true });
-	}
+	});
 }
 
 // `both` as the JS side, `wasm`, or a plain `js` package.
