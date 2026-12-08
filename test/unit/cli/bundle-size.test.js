@@ -1,16 +1,18 @@
 // GoFront test suite — bundle size budget logic (test/perf/bundle-size.js)
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	caseNames,
 	ceilingsFor,
 	checkBudgets,
+	measureAll,
 } from "../../perf/bundle-size.js";
 import {
 	assert,
 	assertContains,
 	assertEqual,
+	assertRejects,
 	ROOT,
 	section,
 	test,
@@ -56,4 +58,40 @@ test("the baseline file has a ceiling for every fixture and example", () => {
 	for (const [name, ceiling] of Object.entries(baseline)) {
 		assert(Number.isInteger(ceiling) && ceiling > 0, `${name} ceiling`);
 	}
+});
+
+const delay = (ms) => new Promise((r) => setTimeout(r, ms));
+
+test("measureAll returns every case and never exceeds the concurrency", async () => {
+	let running = 0;
+	let peak = 0;
+	const cases = ["a", "b", "c", "d", "e"].map((name, i) => ({
+		name,
+		measure: async () => {
+			running++;
+			peak = Math.max(peak, running);
+			await delay(10);
+			running--;
+			return i + 1;
+		},
+	}));
+	const sizes = await measureAll({ cases, concurrency: 2 });
+	assertEqual(JSON.stringify(sizes), '{"a":1,"b":2,"c":3,"d":4,"e":5}');
+	assertEqual(peak, 2);
+});
+
+test("measureAll removes every temp dir even when a measurer throws", async () => {
+	const dirs = [];
+	const cases = ["ok1", "bad", "ok2"].map((name) => ({
+		name,
+		measure: async (tmp) => {
+			dirs.push(tmp);
+			assert(existsSync(tmp), "temp dir exists while measuring");
+			if (name === "bad") throw new Error("boom");
+			return 1;
+		},
+	}));
+	await assertRejects(() => measureAll({ cases, concurrency: 2 }), "bad: boom");
+	assert(dirs.length >= 2, "measurers ran");
+	for (const d of dirs) assert(!existsSync(d), `${d} removed`);
 });

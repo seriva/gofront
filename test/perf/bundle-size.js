@@ -9,7 +9,7 @@
 //   node test/perf/bundle-size.js --update     rewrite the ceilings (measured size x 1.05)
 //   node test/perf/bundle-size.js --self-test  prove a ceiling 1 byte too low fails
 
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import {
 	mkdirSync,
 	mkdtempSync,
@@ -18,7 +18,7 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { listExamples } from "../../scripts/build-examples.js";
@@ -170,19 +170,39 @@ func Count() int {
 	},
 };
 
+// Runs the gofront CLI and resolves with { status, stdout, stderr }.
+function runCli(args, cwd) {
+	return new Promise((resolve, reject) => {
+		const child = spawn(
+			process.execPath,
+			[join(ROOT, "src/index.js"), ...args],
+			{
+				cwd,
+				stdio: ["ignore", "pipe", "pipe"],
+			},
+		);
+		let stdout = "";
+		let stderr = "";
+		child.stdout.setEncoding("utf8").on("data", (d) => {
+			stdout += d;
+		});
+		child.stderr.setEncoding("utf8").on("data", (d) => {
+			stderr += d;
+		});
+		child.on("error", reject);
+		child.on("close", (status) => resolve({ status, stdout, stderr }));
+	});
+}
+
 // Builds one fixture with --release and returns the byte size of its app.js.
-export function measureFixture(files, tmp) {
+export async function measureFixture(files, tmp) {
 	const src = join(tmp, "src");
 	for (const [path, source] of Object.entries(files)) {
 		mkdirSync(dirname(join(src, path)), { recursive: true });
 		writeFileSync(join(src, path), source);
 	}
 	const out = join(tmp, "out");
-	const res = spawnSync(
-		process.execPath,
-		[join(ROOT, "src/index.js"), "build", src, "-o", out, "--release"],
-		{ encoding: "utf8" },
-	);
+	const res = await runCli(["build", src, "-o", out, "--release"]);
 	if (res.status !== 0) {
 		throw new Error(`build failed:\n${res.stderr || res.stdout}`);
 	}
@@ -199,12 +219,11 @@ export function caseNames() {
 
 // Builds example `name` from its project directory (so a vendored import
 // resolves as it does for its users) and returns the size of its app.js.
-export function measureExample(name, tmp) {
+export async function measureExample(name, tmp) {
 	const out = join(tmp, "out");
-	const res = spawnSync(
-		process.execPath,
-		[join(ROOT, "src/index.js"), "build", ".", "-o", out, "--release"],
-		{ cwd: join(ROOT, "example", name), encoding: "utf8" },
+	const res = await runCli(
+		["build", ".", "-o", out, "--release"],
+		join(ROOT, "example", name),
 	);
 	if (res.status !== 0) {
 		throw new Error(`build failed:\n${res.stderr || res.stdout}`);
@@ -212,27 +231,50 @@ export function measureExample(name, tmp) {
 	return statSync(join(out, "app.js")).size;
 }
 
-export function measureAll() {
-	const sizes = {};
-	for (const [name, files] of Object.entries(FIXTURES)) {
-		const tmp = mkdtempSync(join(tmpdir(), "gofront-size-"));
-		try {
-			sizes[name] = measureFixture(files, tmp);
-		} catch (e) {
-			throw new Error(`${name}: ${e.message}`);
+// Every case the budget measures, as { name, measure(tmp) }.
+export function defaultCases() {
+	return [
+		...Object.entries(FIXTURES).map(([name, files]) => ({
+			name,
+			measure: (tmp) => measureFixture(files, tmp),
+		})),
+		...listExamples(ROOT).map((name) => ({
+			name: exampleCase(name),
+			measure: (tmp) => measureExample(name, tmp),
+		})),
+	];
+}
+
+// Measures every case with at most `concurrency` running at once, each in its
+// own temp dir that is removed even when the measurer throws. Sizes come back
+// in case order. On a failure no new case starts, the running ones finish, and
+// the first failure rejects naming its case.
+export async function measureAll({
+	cases = defaultCases(),
+	concurrency = Math.min(4, availableParallelism()),
+} = {}) {
+	const sizes = new Array(cases.length);
+	let next = 0;
+	let failure;
+	const worker = async () => {
+		while (failure === undefined && next < cases.length) {
+			const i = next++;
+			const { name, measure } = cases[i];
+			const tmp = mkdtempSync(join(tmpdir(), "gofront-size-"));
+			try {
+				sizes[i] = await measure(tmp);
+			} catch (e) {
+				failure ??= new Error(`${name}: ${e.message}`);
+			} finally {
+				rmSync(tmp, { recursive: true, force: true });
+			}
 		}
-		rmSync(tmp, { recursive: true, force: true });
-	}
-	for (const name of listExamples(ROOT)) {
-		const tmp = mkdtempSync(join(tmpdir(), "gofront-size-"));
-		try {
-			sizes[exampleCase(name)] = measureExample(name, tmp);
-		} catch (e) {
-			throw new Error(`${exampleCase(name)}: ${e.message}`);
-		}
-		rmSync(tmp, { recursive: true, force: true });
-	}
-	return sizes;
+	};
+	await Promise.all(
+		Array.from({ length: Math.min(concurrency, cases.length) }, worker),
+	);
+	if (failure) throw failure;
+	return Object.fromEntries(cases.map(({ name }, i) => [name, sizes[i]]));
 }
 
 // Compares measured sizes with ceilings. Returns one message per violation:
@@ -274,7 +316,7 @@ function printTable(sizes, ceilings) {
 	}
 }
 
-function main() {
+async function main() {
 	const arg = process.argv[2];
 
 	if (arg === "--self-test") {
@@ -289,7 +331,7 @@ function main() {
 			const tmp = mkdtempSync(join(tmpdir(), "gofront-size-"));
 			let bytes;
 			try {
-				bytes = measure(tmp);
+				bytes = await measure(tmp);
 			} finally {
 				rmSync(tmp, { recursive: true, force: true });
 			}
@@ -312,7 +354,7 @@ function main() {
 		return;
 	}
 
-	const sizes = measureAll();
+	const sizes = await measureAll();
 
 	if (arg === "--update") {
 		const ceilings = ceilingsFor(sizes);
@@ -335,4 +377,7 @@ function main() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
-	main();
+	main().catch((e) => {
+		console.error(e.message);
+		process.exit(1);
+	});

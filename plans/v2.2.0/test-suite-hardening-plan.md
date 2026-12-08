@@ -130,7 +130,7 @@ An empirical baseline audit on `main` (`e1a5cef5`, 2026-12-02; re-verified in pl
   - Done when: `run.js` supports `--quiet`/`-q` (usage comment updated), its header lists `parser/` and `stdlib/`, and `node test/unit/run.js compiler/runner.test.js` passes.
 
 ### Phase 3: Concurrent bundle-size measurement (`test/perf/bundle-size.js`)
-- [ ] Task 3.1: Build fixtures/examples with bounded concurrency and `try/finally` cleanup
+- [x] Task 3.1: Build fixtures/examples with bounded concurrency and `try/finally` cleanup
   - Files: `test/perf/bundle-size.js`
   - Test: `test/unit/cli/bundle-size.test.js` (failing tests written first: `measureAll({ cases, concurrency: 2 })` with injected async measurers returns every case, never runs more than 2 at once, removes each temp dir even when one measurer throws, and rejects naming the failing case)
   - Done when: `measureFixture`/`measureExample` use async `spawn`, `measureAll` is async with bounded concurrency and `try/finally` `rmSync`, the CLI `await`s it, and `node test/unit/run.js cli/bundle-size.test.js && node test/perf/bundle-size.js` passes faster than the 18.5 s baseline.
