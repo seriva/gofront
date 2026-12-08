@@ -107,7 +107,7 @@ Scheduled from review follow-ups (2026-12-04): PR #364 entries (namespace interf
   - Files: `src/dts-parser.js`
   - Test: `test/unit/types/dts-namespaces.test.js` (failing tests written first: A3, A3b, A3c, B1, B2, B3 (both orders), B4, B5, B6, B7 compile and type-check as listed in Verified Gaps; controls A1, A1b, A1c, A2, B3c, B5c, B6c pinned first)
   - Done when: a namespace body and a file's top level keep one type and one value entry per name, `mergeDeclaration` merges namespace + namespace/function/class/enum/const/alias/interface in either order without mutating its inputs, and `node test/unit/run.js test/unit/types/*.test.js test/unit/compiler/web-packages.test.js` + `npm run check` pass.
-- [ ] Task 2.2: Resolve `X.Name` on `.d.ts` namespaces and declaration packages by position
+- [x] Task 2.2: Resolve `X.Name` on `.d.ts` namespaces and declaration packages by position
   - Files: `src/typechecker/index.js`, `src/typechecker/expressions.js`
   - Test: `test/unit/types/dts-namespaces.test.js` (failing tests written first: E1, E2, E3 via `parseDeclarationPackage` + `bindDeclarationPackage`; A3 type position `var f N.Foo; _ = f.a` and value position `N.Foo + 1` in one program)
   - Done when: type position reads the type table and expression position the value members for both local namespaces and declaration packages, and `node test/unit/run.js test/unit/types/*.test.js test/unit/compiler/web-packages.test.js` + `npm run check` pass.

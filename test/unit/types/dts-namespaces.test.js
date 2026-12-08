@@ -596,6 +596,97 @@ declare namespace A { namespace B { function y(): number; } }`,
 	);
 });
 
+section(".d.ts — selectors are resolved by position");
+
+test("A3: N.Foo is the type in a type position and the value in an expression", () => {
+	const { errors } = compile(
+		`func main() {
+	var f N.Foo
+	_ = f.a
+	_ = N.Foo + 1
+}`,
+		"declare namespace N { interface Foo { a: number; } const Foo: number; }",
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("A3b: N.Foo is called as the function and names the type", () => {
+	const { errors } = compile(
+		`func main() {
+	var f N.Foo
+	_ = f.a
+	_ = N.Foo(1) + 1
+}`,
+		"declare namespace N { interface Foo { a: number; } function Foo(n: number): number; }",
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("a namespace type with no value of its name is still not an expression", () => {
+	const { errors } = compile(
+		`func main() { _ = N.Foo + 1 }`,
+		"declare namespace N { interface Foo { a: number; } const Bar: number; }",
+	);
+	assertErrorContains(errors, "N.Foo (type) is not an expression");
+});
+
+test("E1: a package interface and const of one name", () => {
+	const pkg = parseDeclarationPackage(
+		"interface Foo { a: number; }\ndeclare const Foo: number;",
+		"pkga",
+	);
+	const errors = checkPackages(
+		`func main() {
+	var f pkga.Foo
+	_ = f.a
+	_ = pkga.Foo + 1
+}`,
+		[pkg],
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("E2: a package interface and function of one name", () => {
+	const pkg = parseDeclarationPackage(
+		"interface Foo { a: number; }\ndeclare function Foo(n: number): number;",
+		"pkga",
+	);
+	const errors = checkPackages(
+		`func main() {
+	var f pkga.Foo
+	_ = f.a
+	_ = pkga.Foo(1) + 1
+}`,
+		[pkg],
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("E3: a package type alias and namespace of one name", () => {
+	const pkg = parseDeclarationPackage(
+		"type mat4 = number[];\ndeclare namespace mat4 { function create(): mat4; }",
+		"pkga",
+	);
+	const errors = checkPackages(
+		`func main() {
+	var m pkga.mat4 = pkga.mat4.create()
+	_ = m[0]
+	_ = pkga.mat4.create()[0]
+}`,
+		[pkg],
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("a package type with no value of its name is still not an expression", () => {
+	const pkg = parseDeclarationPackage(
+		"interface Foo { a: number; }\ndeclare const Bar: number;",
+		"pkga",
+	);
+	const errors = checkPackages(`func main() { _ = pkga.Foo + 1 }`, [pkg]);
+	assertErrorContains(errors, "pkga.Foo (type) is not an expression");
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

@@ -1287,13 +1287,27 @@ export const expressionCheckMethods = {
 		return ft;
 	},
 
-	// Whether member `field` of namespace `ns` is a type. A package or a `declare
-	// namespace` says what each member is (`_kinds`); any other qualifier (a
-	// declaration package's) names one when the file being checked binds
-	// `ns.field` as a type. A `.d.ts` interface or class value names none.
+	// Whether member `field` of namespace `ns` is a type in an expression. A
+	// package or a `declare namespace` says what each member is (`_kinds`); any
+	// other qualifier (a declaration package's) names one when the file being
+	// checked binds `ns.field` as a type. A `.d.ts` interface or class value names
+	// none. A name that is also a value (`interface Foo` and `const Foo`) is that
+	// value here: the type is named where a type stands (`var f N.Foo`).
 	_namesNamespaceType(ns, field) {
-		if (ns._kinds) return ns._kinds.get(field) === "type";
-		return this._qualifiedType(ns, field) !== undefined;
+		const named = ns._kinds
+			? ns._kinds.get(field) === "type"
+			: this._qualifiedType(ns, field) !== undefined;
+		if (!named) return false;
+		const declared = ns._kinds
+			? ns.types?.[field]
+			: this._qualifiedType(ns, field);
+		const value = ns.members[field];
+		const isValue =
+			value !== undefined &&
+			declared !== undefined &&
+			value !== declared &&
+			!value._dtsType;
+		return !isValue;
 	},
 
 	// `dom.Element.id`: a `.d.ts` type has no methods or fields to select, it is

@@ -1279,8 +1279,14 @@ export function parseDeclarationPackage(source, name) {
 	for (const t of values.values())
 		qualifyReferences(t, name, names, required, seen);
 	const marked = new Set();
+	// A name that is one declaration as a type and as a value (an `enum`) stays
+	// one after the marking, which copies a plain `any`.
+	const same = new Set(
+		[...types.keys()].filter((k) => values.get(k) === types.get(k)),
+	);
 	for (const [k, t] of types) types.set(k, markHostAny(t, marked));
-	for (const [k, t] of values) values.set(k, markHostAny(t, marked));
+	for (const [k, t] of values)
+		values.set(k, same.has(k) ? types.get(k) : markHostAny(t, marked));
 	const keys = new Map([...names].map((n) => [n, declarationTypeKey(name, n)]));
 	return { name, types, values, keys, requires };
 }
