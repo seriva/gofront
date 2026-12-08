@@ -158,7 +158,7 @@ An empirical baseline audit on `main` (`e1a5cef5`, 2026-12-02; re-verified in pl
   - Files: `test/unit/compiler/test-conventions.test.js`
   - Test: `test/unit/compiler/test-conventions.test.js` (unit-test the exported predicates on synthetic 1-arg `assertThrows` incl. trailing-comma multiline calls, 2-arg controls, `function assertThrows(` declarations ignored, and duplicate vs distinct test names incl. apostrophes; then run them over `test/unit/`)
   - Done when: `test-conventions.test.js` fails on any 1-arg `assertThrows` or same-file duplicate static test name and passes across `test/unit/`.
-- [ ] Task 5.3: Normalize every line/symbol suffix form and `run.js` shorthand in `extractPlanPaths`
+- [x] Task 5.3: Normalize every line/symbol suffix form and `run.js` shorthand in `extractPlanPaths`
   - Files: `test/unit/compiler/plan-paths.test.js`
   - Test: `test/unit/compiler/plan-paths.test.js` (failing extraction tests written first: `src/compiler.js:10,20-25,30`, `src/backend/js/index.js:508–559`, `src/backend/wasm/monomorph.js:~425-460`, `src/backend/wasm/emit-exprs.js:emitBinaryExpr`, `src/compiler.js#L5-L9` all normalize to the bare file; in `node test/unit/run.js stdlib/fmt.test.js wasm/simd.test.js` both args map to `test/unit/…`; `stdlib/fmt/print.go` outside a `run.js` span and brace/placeholder forms unchanged)
   - Done when: the 7 comma-list exemptions in the `compiler-shrinking-plan.md` entry are removed (their normalized files either exist or are already exempt), `findStaleExempt` reports none, and `node test/unit/run.js compiler/plan-paths.test.js` passes.

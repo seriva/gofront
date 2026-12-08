@@ -35,17 +35,9 @@ const PLANS = [
 			"src/backend/wasm/stdlib/{core,io}.js",
 			// Typechecker files collapsed into stdlib/index.js.
 			"src/typechecker/stdlib/{core,extended}.js",
-			// Files the shrinking tasks deleted or moved, and line ranges cited
-			// as comma lists (which the extractor does not normalize).
+			// Files the shrinking tasks deleted or moved.
 			"src/backend/js/stdlib/{binary,builder,json,math,fmt}.js",
 			"src/backend/wasm/stdlib/{fmt,packages}.js",
-			"src/backend/js/expressions.js:892-894,2082-2094,3255-3257",
-			"src/backend/js/index.js:625-628,953-964,1237-1239",
-			"src/backend/wasm/module-emitter.js:787-789,1589-1591",
-			"src/backend/wasm/stdlib/core.js:12-55,1514-1808",
-			"src/backend/wasm/stdlib/io.js:12-111,215-289,677-860",
-			"src/backend/wasm/types.js:58-67,491-493",
-			"stdlib/internal/jsonrt/decode.go:33-53,234-345",
 			"stdlib/internal/jsonrt/{decode,encode}.go",
 			"src/link/reachability.js",
 			"src/lower/stdlib-refs.js",
@@ -120,26 +112,42 @@ function expandBraces(s) {
 // A span may hold a command (`git mv a b`), so it is split on whitespace.
 // Fenced code blocks are skipped: they hold commands and sample output, not
 // references.  Handled forms: trailing punctuation, `./` prefix, `:12` or
-// `#L12` suffixes, `{a,b}` alternatives and `<name>` placeholders (both
+// `#L12` suffixes (also ranges, comma lists and symbol names), `{a,b}` alternatives and `<name>` placeholders (both
 // become wildcards).  Excluded on purpose: tokens that do not start with one
 // of ROOTS (`*/stdlib/`, bare `wasm/index.js` shorthand) and `…`/`...`
-// elisions, which are not paths.
+// elisions, which are not paths.  Arguments of a `node test/unit/run.js`
+// span are mapped under `test/unit/`.
 export function extractPlanPaths(markdown) {
 	const prose = markdown.replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[^\n]*$/gm, "");
 	const out = new Set();
 	for (const span of prose.matchAll(/`([^`\n]+)`/g)) {
-		for (let word of span[1].split(/\s+/)) {
-			word = word
-				.replace(/^[("'[]+/, "")
-				.replace(/[)"',;.\]]+$/, "")
-				.replace(/^\.\//, "")
-				.replace(/(:\d+(-\d+)?|#L\d+.*)$/, "");
-			if (!ROOTS.some((r) => word === r || word.startsWith(`${r}/`))) continue;
-			if (word.includes("…") || word.includes("...")) continue;
-			for (const p of expandBraces(word)) out.add(p.replace(/<[^>/]+>/g, "*"));
+		const words = span[1].split(/\s+/);
+		const runner = words.some((w) => w.endsWith("test/unit/run.js"));
+		for (const word of words) {
+			const cleaned = cleanWord(word);
+			const rel =
+				runner && isRunnerArg(cleaned) ? `test/unit/${cleaned}` : cleaned;
+			if (!ROOTS.some((r) => rel === r || rel.startsWith(`${r}/`))) continue;
+			if (rel.includes("…") || rel.includes("...")) continue;
+			for (const p of expandBraces(rel)) out.add(p.replace(/<[^>/]+>/g, "*"));
 		}
 	}
 	return [...out].sort();
+}
+
+// Strip quoting, trailing punctuation, `./` and any line or symbol suffix:
+// `:10,20-25`, `:508–559`, `:~425-460`, `:emitBinaryExpr`, `#L5-L9`.
+function cleanWord(word) {
+	return word
+		.replace(/^[("'[]+/, "")
+		.replace(/[)"',;.\]]+$/, "")
+		.replace(/^\.\//, "")
+		.replace(/(:[~\d][\d,~–-]*|:[A-Za-z_]\w*|#L\d+.*)$/, "");
+}
+
+// An argument of `node test/unit/run.js`: a test file path relative to test/unit/.
+function isRunnerArg(word) {
+	return word.endsWith(".test.js") && !word.startsWith("test/");
 }
 
 // ── Matching ─────────────────────────────────────────────────
@@ -227,6 +235,29 @@ test("splits commands, strips punctuation, line numbers and ./", () => {
 	assertEqual(
 		extractPlanPaths(md).join(","),
 		"scripts/x.js,src/y.js,test/e2e/perf,test/perf",
+	);
+});
+
+test("normalizes every line and symbol suffix form to the bare file", () => {
+	const md = [
+		"`src/compiler.js:10,20-25,30`",
+		"`src/backend/js/index.js:508–559`",
+		"`src/backend/wasm/monomorph.js:~425-460`",
+		"`src/backend/wasm/emit-exprs.js:emitBinaryExpr`",
+		"`src/link/x.js#L5-L9`",
+	].join(" ");
+	assertEqual(
+		extractPlanPaths(md).join(","),
+		"src/backend/js/index.js,src/backend/wasm/emit-exprs.js,src/backend/wasm/monomorph.js,src/compiler.js,src/link/x.js",
+	);
+});
+
+test("maps run.js shorthand arguments to test/unit and leaves other spans alone", () => {
+	const md =
+		"`node test/unit/run.js stdlib/fmt.test.js wasm/simd.test.js` `stdlib/fmt/print.go` `node test/unit/run.js --grep foo test/unit/cli/a.test.js`";
+	assertEqual(
+		extractPlanPaths(md).join(","),
+		"stdlib/fmt/print.go,test/unit/cli/a.test.js,test/unit/run.js,test/unit/stdlib/fmt.test.js,test/unit/wasm/simd.test.js",
 	);
 });
 
