@@ -7,6 +7,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-08
+
+GoFront 2.1 fixes the correctness gaps found after 2.0: valid Go that failed to parse, compile or run correctly on JavaScript or WebAssembly now behaves as Go does. The **Breaking** entries below only reject code that Go itself rejects; the error message names the line to fix.
+
 ### Changed
 - **Breaking:** Like Go, a variable that is only assigned and never read, a `defer` of a builtin that only computes a value, and `break` or `continue` to the outer label of stacked labels are now compile errors. Read or remove the variable, drop the `defer` or use the result, and branch to the innermost label.
 - **Breaking:** Like Go, a variable, parameter, result, constant or function that shadows a type is no longer accepted where the type is meant (`int := 1; var x int` is `int (local variable) is not a type`, also in `Box[int]`), nor as a conversion or builtin in an array length (`const len = 1; type A [len("abc")]int`). A name declared twice in one block is an error too, including a parameter and a result of the same name, `var x, x`, and a local `var`, `const` or `type` that repeats a name of its block; rename the value or the type, or move the declaration into an inner block.
