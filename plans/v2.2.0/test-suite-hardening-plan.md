@@ -1,7 +1,7 @@
 # Test Suite Hardening & Speed — Design Plan
 
 **Version:** v2.2.0  
-**Status:** In Progress  
+**Status:** Completed (2026-12-08)  
 **Base branch:** main  
 **Related:** Predecessor: v2.0.0 [test-harness-hardening-plan.md](../v2.0.0/test-harness-hardening-plan.md) (deferred suite speed until `PackageCache` landed in [incremental-builds-plan.md](../v2.0.0/incremental-builds-plan.md)); Siblings: [post-2.0-cleanup-plan.md](post-2.0-cleanup-plan.md) (owns table-driven SLOC consolidation of 8 unit test files) and [compiler-architecture-hardening-plan.md](compiler-architecture-hardening-plan.md) (owns the 3 Biome test warnings and lint rule promotion)  
 **Release note:** None. This is internal test tooling with no user-facing change, so `/bs-loop` skips `CHANGELOG.md` for every phase.  
