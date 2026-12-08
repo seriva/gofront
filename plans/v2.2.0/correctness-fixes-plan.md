@@ -1,7 +1,8 @@
 # Correctness Fixes: JS `make`, 64-bit Constants, `.d.ts` Merging & Method Shadowing — Design Plan
 
 **Version:** v2.2.0  
-**Status:** Draft  
+**Status:** In Progress  
+**Base branch:** main  
 **Related:** Created 2026-12-04 (user decision: keep the bug fixes in v2.2.0, in their own plan, first in the v2.2.0 order: this plan → [test-suite-hardening-plan.md](test-suite-hardening-plan.md) → [post-2.0-cleanup-plan.md](post-2.0-cleanup-plan.md) → [compiler-architecture-hardening-plan.md](compiler-architecture-hardening-plan.md) → [compiler-pipeline-and-ir-plan.md](compiler-pipeline-and-ir-plan.md)). Phase 1 is the former hardening Phase 4 (audit and 2026-12-02 review on `e1a5cef5`, re-probed 2026-12-04 on `3e694cd0`). Phases 2–3 are scheduled from `plans/follow-ups.md` entries logged by the v2.1.0 `tooling-dts-templ` PRs #364 and #372 (re-probed and widened 2026-12-04). Siblings: v2.1.0 `checker-generics-and-scopes-plan.md` owns method promotion through local and anonymous structs.  
 **Release note:** Fixes JavaScript output where `make` gave every element of a slice of anonymous structs or of struct arrays one shared value (and, in `js` packages, one shared nil map), where 64-bit integer values written with a float constant such as `1.0`, `1e3` or `-1.0` crashed at run time, and where a method declared on a struct was replaced by a same-named field of a struct it embeds. `.d.ts` files now follow TypeScript declaration merging: a namespace member that is both a type and a value (`interface Foo` plus `const Foo`), a type alias, interface, function, class, enum or constant that shares its name with a namespace (`type mat4 = number[]` plus `namespace mat4`), and a namespace split across files or declared next to a class in another file all work.  
 
