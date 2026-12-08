@@ -230,6 +230,36 @@ func main() {
 type Widget struct { Child Ghost }`,
 		"Ghost",
 	],
+	[
+		"type assertion on non-interface source is a compile error",
+		"package main\nfunc main() {\n  x := 42\n  _ = x.(string)\n}",
+		"is not an interface",
+	],
+	[
+		"error is not assignable from struct without Error()",
+		"package main\ntype Plain struct { X int }\nfunc main() {\n  var e error = Plain{X: 1}\n  _ = e\n}",
+		"does not implement",
+	],
+	[
+		"assigning multi-value return to single variable with := fails typecheck",
+		'package main\nfunc getPair() (int, string) { return 1, "ok" }\nfunc main() {\n  x := getPair()\n}',
+		"assignment mismatch: 1 variable but returns 2 values",
+	],
+	[
+		"assigning multi-value return to too many variables with := fails typecheck",
+		'package main\nfunc getPair() (int, string) { return 1, "ok" }\nfunc main() {\n  a, b, c := getPair()\n}',
+		"assignment mismatch: 3 variables but returns 2 values",
+	],
+	[
+		"assigning multi-value return to single variable with var fails typecheck",
+		'package main\nfunc getPair() (int, string) { return 1, "ok" }\nfunc main() {\n  var x = getPair()\n}',
+		"assignment mismatch: 1 variable but returns 2 values",
+	],
+	[
+		"assigning multi-value return to single variable with = fails typecheck",
+		'package main\nfunc getPair() (int, string) { return 1, "ok" }\nfunc main() {\n  var x int\n  x = getPair()\n}',
+		"assignment mismatch: 1 variable but returns 2 values",
+	],
 ];
 
 for (const [name, code, expected] of typeErrorCases) {
@@ -278,15 +308,6 @@ func main() {
   console.log(ok)
 }`);
 	assertEqual(runJs(js), "false");
-});
-
-test("type assertion on non-interface source is a compile error", () => {
-	const { errors } = compile(`package main
-func main() {
-  x := 42
-  _ = x.(string)
-}`);
-	assertErrorContains(errors, "is not an interface");
 });
 
 test("type assertion on interface source is allowed", () => {
@@ -389,16 +410,6 @@ func main() {
 }`);
 	assertEqual(errors.length, 0);
 	assertEqual(runJs(js), "custom");
-});
-
-test("error is not assignable from struct without Error()", () => {
-	const { errors } = compile(`package main
-type Plain struct { X int }
-func main() {
-  var e error = Plain{X: 1}
-  _ = e
-}`);
-	assertErrorContains(errors, "does not implement");
 });
 
 test("error return type accepts nil", () => {
@@ -749,55 +760,6 @@ func main() {
 });
 
 section("Multi-value returns and assignment mismatch");
-
-test("assigning multi-value return to single variable with := fails typecheck", () => {
-	const { errors } = compile(`package main
-func getPair() (int, string) { return 1, "ok" }
-func main() {
-  x := getPair()
-}`);
-	assertErrorContains(
-		errors,
-		"assignment mismatch: 1 variable but returns 2 values",
-	);
-});
-
-test("assigning multi-value return to too many variables with := fails typecheck", () => {
-	const { errors } = compile(`package main
-func getPair() (int, string) { return 1, "ok" }
-func main() {
-  a, b, c := getPair()
-}`);
-	assertErrorContains(
-		errors,
-		"assignment mismatch: 3 variables but returns 2 values",
-	);
-});
-
-test("assigning multi-value return to single variable with var fails typecheck", () => {
-	const { errors } = compile(`package main
-func getPair() (int, string) { return 1, "ok" }
-func main() {
-  var x = getPair()
-}`);
-	assertErrorContains(
-		errors,
-		"assignment mismatch: 1 variable but returns 2 values",
-	);
-});
-
-test("assigning multi-value return to single variable with = fails typecheck", () => {
-	const { errors } = compile(`package main
-func getPair() (int, string) { return 1, "ok" }
-func main() {
-  var x int
-  x = getPair()
-}`);
-	assertErrorContains(
-		errors,
-		"assignment mismatch: 1 variable but returns 2 values",
-	);
-});
 
 test(".d.ts tuple return maps to multi-value return and enforces assignment count", () => {
 	// Valid tuple destructuring

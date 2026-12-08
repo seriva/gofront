@@ -206,8 +206,4 @@ export class OwnershipContext {
 	fnMutates(name, addrOnly = false) {
 		return fnMutates(this.body, name, addrOnly, this.mut);
 	}
-
-	closureMutates(name) {
-		return closureMutates(this.body, name, this.mut);
-	}
 }

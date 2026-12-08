@@ -34,6 +34,7 @@
 
 import {
 	declaredName,
+	isExported,
 	promotesMethod,
 	UnsupportedError,
 } from "../../typechecker/types.js";
@@ -538,10 +539,6 @@ function classifyNamedInterface(t, mod) {
 }
 
 // ── Export metadata ──────────────────────────────────────────
-
-function isExported(name) {
-	return name[0] >= "A" && name[0] <= "Z";
-}
 
 function returnDescs(returnType, mod) {
 	if (!returnType) return [];
@@ -2754,7 +2751,7 @@ function bindExports(src) {
 	const head = src.slice(0, eol + 1);
 	let tail = src.slice(eol + 1);
 	const names = new Set();
-	tail = tail.replace(/__w\.([A-Za-z_$][\w$]*)/g, (_, n) => {
+	tail = tail.replace(/__w\.([\p{L}_$][\p{L}\p{N}_$]*)/gu, (_, n) => {
 		names.add(n);
 		return `__w$${n}`;
 	});

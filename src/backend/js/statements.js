@@ -1460,12 +1460,7 @@ export const statementGenMethods = {
 		}
 		if (stmt.values.length === 0) {
 			if (this.namedReturnVars?.length > 0) {
-				const vars = this.namedReturnVars;
-				this.line(
-					vars.length === 1
-						? `return ${vars[0]};`
-						: `return [${vars.join(", ")}];`,
-				);
+				this.line(this._namedReturnExpr());
 			} else {
 				this.line("return;");
 			}
@@ -1480,11 +1475,7 @@ export const statementGenMethods = {
 				const temps = stmt.values.map((v) => this._genReturnValue(v));
 				this.line(`[${vars.join(", ")}] = [${temps.join(", ")}];`);
 			}
-			this.line(
-				vars.length === 1
-					? `return ${vars[0]};`
-					: `return [${vars.join(", ")}];`,
-			);
+			this.line(this._namedReturnExpr());
 		} else if (stmt.values.length === 1) {
 			this.line(`return ${this._genReturnValue(stmt.values[0])};`);
 		} else {
@@ -2649,10 +2640,23 @@ export const statementGenMethods = {
 		return t?.kind === "map" || tag._coreType?.kind === "map";
 	},
 
+	// A fresh `__swN` name for a switch's tag temporary.
+	_allocSwitchTemp() {
+		this._swCounter = (this._swCounter ?? 0) + 1;
+		return `__sw${this._swCounter}`;
+	},
+
+	// The `return` statement that yields the current function's named results.
+	_namedReturnExpr() {
+		const vars = this.namedReturnVars;
+		return vars.length === 1
+			? `return ${vars[0]};`
+			: `return [${vars.join(", ")}];`;
+	},
+
 	_complexSwitchCases(tag) {
 		// A complex tag is an object: cases compare its parts.
-		this._swCounter = (this._swCounter ?? 0) + 1;
-		const tmp = `__sw${this._swCounter}`;
+		const tmp = this._allocSwitchTemp();
 		this.line(`const ${tmp} = ${tag};`);
 		return {
 			tag: "true",
@@ -2679,8 +2683,7 @@ export const statementGenMethods = {
 		// Type-parameter tags may be structs, arrays, or interfaces at run time.
 		this.useHelper("equal");
 		this.useHelper("geq");
-		this._swCounter = (this._swCounter ?? 0) + 1;
-		const tmp = `__sw${this._swCounter}`;
+		const tmp = this._allocSwitchTemp();
 		this.line(`const ${tmp} = ${tag};`);
 		return {
 			tag: "true",
@@ -2714,8 +2717,7 @@ export const statementGenMethods = {
 		if (!this._needsPointerOrIfaceCaseSwitch(stmt)) return null;
 		const tagType = stmt.tag._type;
 		const scalarPtr = this._isScalarPointerType(tagType);
-		this._swCounter = (this._swCounter ?? 0) + 1;
-		const tmp = `__sw${this._swCounter}`;
+		const tmp = this._allocSwitchTemp();
 		this.line(`const ${tmp} = ${tag};`);
 		return {
 			tag: "true",
@@ -2737,8 +2739,7 @@ export const statementGenMethods = {
 	_structSwitchCases(stmt, tag, namedTag) {
 		// Struct and array tags compare by value, not by reference.
 		this.useHelper("equal");
-		this._swCounter = (this._swCounter ?? 0) + 1;
-		const tmp = `__sw${this._swCounter}`;
+		const tmp = this._allocSwitchTemp();
 		this.line(`const ${tmp} = ${tag};`);
 		return {
 			tag: "true",
@@ -2759,8 +2760,7 @@ export const statementGenMethods = {
 		// A nil map is a sentinel object in JS, not `null`: `case nil`
 		// goes through `__isnm`, as `m == nil` does.
 		this.useHelper(this.strict ? "nilMap" : "nm");
-		this._swCounter = (this._swCounter ?? 0) + 1;
-		const tmp = `__sw${this._swCounter}`;
+		const tmp = this._allocSwitchTemp();
 		this.line(`const ${tmp} = ${tag};`);
 		return {
 			tag: "true",
@@ -2773,8 +2773,7 @@ export const statementGenMethods = {
 
 	_ifaceSwitchCases(tag) {
 		this.useHelper("ifeq");
-		this._swCounter = (this._swCounter ?? 0) + 1;
-		const tmp = `__sw${this._swCounter}`;
+		const tmp = this._allocSwitchTemp();
 		this.line(`const ${tmp} = ${tag};`);
 		return {
 			tag: "true",

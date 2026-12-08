@@ -1681,24 +1681,14 @@ export class CodeGen {
 			// Runs defers LIFO and rethrows an unrecovered panic.
 			this.line("__runDefers(__defers, __frame);");
 			if (this.namedReturnVars?.length > 0) {
-				const vars = this.namedReturnVars;
-				this.line(
-					vars.length === 1
-						? `return ${vars[0]};`
-						: `return [${vars.join(", ")}];`,
-				);
+				this.line(this._namedReturnExpr());
 			}
 		});
 		this.line("}");
 		// If a recover() cleared the panic, execution reaches here.
 		// Return named return vars so deferred mutations are visible to the caller.
 		if (this.namedReturnVars?.length > 0) {
-			const vars = this.namedReturnVars;
-			this.line(
-				vars.length === 1
-					? `return ${vars[0]};`
-					: `return [${vars.join(", ")}];`,
-			);
+			this.line(this._namedReturnExpr());
 		} else if (this._currentDecl?.returnType) {
 			this.line(
 				`return ${this.zeroValueForTypeNode(this._currentDecl.returnType)};`,

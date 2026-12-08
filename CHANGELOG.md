@@ -7,6 +7,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+- **Non-ASCII exports from `wasm` packages**: Go names that start with a non-ASCII uppercase letter, such as `Über`, are now exported from `wasm` packages and reachable from JavaScript, as in Go.
+
 ## [2.1.0] - 2026-12-08
 
 GoFront 2.1 fixes the correctness gaps found after 2.0: valid Go that failed to parse, compile or run correctly on JavaScript or WebAssembly now behaves as Go does. The **Breaking** entries below only reject code that Go itself rejects; the error message names the line to fix.

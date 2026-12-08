@@ -3812,3 +3812,45 @@ func main() {
 	);
 	assert(!caught.message.includes("$$"), `leaked $$ in: ${caught.message}`);
 });
+
+section("WASM Boundary — Unicode exported names");
+
+test("wasm package exports Unicode-capitalised names like Go does", async () => {
+	const res = await compileHybridProject({
+		"p/p.go": `//gofront:target wasm
+package p
+
+type C struct{ n int }
+
+func (c *C) Über() int { return c.n * 2 }
+
+type Ära struct{ N int }
+
+type Box struct {
+	Ö int
+}
+
+var Größe = 3
+
+const Ñ = 4
+
+func Über() int { return 7 }
+
+func Ascii() int { return 1 }
+
+func NewC(n int) *C { return &C{n: n} }
+`,
+		"main.go": `package main
+
+import "./p"
+
+func main() {
+	c := p.NewC(5)
+	a := p.Ära{N: 9}
+	b := p.Box{Ö: 6}
+	println(p.Über(), c.Über(), a.N, b.Ö, p.Größe, p.Ñ, p.Ascii())
+}
+`,
+	});
+	assertEqual(res.lines.join("\n"), "7 10 9 6 3 4 1");
+});

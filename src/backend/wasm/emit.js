@@ -2078,13 +2078,6 @@ export class FunctionEmitter {
 				break;
 		}
 	}
-
-	_isPkgExpr(expr, pkgName) {
-		if (expr.expr?.kind !== "Ident") return false;
-		const name = expr.expr.name;
-		if (pkgName !== undefined && name !== pkgName) return false;
-		return !this.resolveLocal(name) && !this.mod.resolveGlobal(name);
-	}
 }
 
 export function copyMethods(target, source) {

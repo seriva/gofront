@@ -6,7 +6,7 @@ import {
 	getOrCreateIteratorFuncLit,
 	isIteratorRangeFor,
 } from "../../lower/range.js";
-import { ERROR } from "../../typechecker/types.js";
+import { ERROR, isExported } from "../../typechecker/types.js";
 import {
 	addBoundaryHelpers,
 	collectBoundaryMeta,
@@ -1057,10 +1057,8 @@ export function compileWasmModule(
 				!fn._isFmtInt &&
 				(options.exportAll ||
 					fn.name === "main" ||
-					(fn.name[0] >= "A" && fn.name[0] <= "Z") ||
-					(fn._isMethod &&
-						fn._methodName[0] >= "A" &&
-						fn._methodName[0] <= "Z")))
+					isExported(fn.name) ||
+					(fn._isMethod && isExported(fn._methodName))))
 		) {
 			mod.exports.push({ name: fn.name, kind: "func", index: globalIdx });
 			if (fn._isMethod && fn._exportName) {

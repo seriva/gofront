@@ -536,14 +536,6 @@ export function is64BitInt(t) {
 	);
 }
 
-export function is64BitSigned(t) {
-	if (!t) return false;
-	if (t.kind === "untyped") return t.base === "int64";
-	let cur = t;
-	while (cur?.kind === "named") cur = cur.underlying;
-	return cur?.kind === "basic" && cur.name === "int64";
-}
-
 export function is64BitUnsigned(t) {
 	if (!t) return false;
 	if (t.kind === "untyped") return t.base === "uint64";
@@ -717,6 +709,49 @@ function emptyInterfaceKind(t, viaNamed) {
 	if (!viaNamed && t.name) return null;
 	const empty = t.methods.size === 0 && !t.unionConstraint;
 	return empty && !t._typeSetEmbeds && !t._comparable ? "go" : null;
+}
+
+// True when `t` is, or is built from, a type parameter.  The traversal is
+// cycle-safe (a `seen` set).  `followUnderlying` also looks through a named
+// type's underlying type; `skipNamedComposite` treats a named struct or
+// interface as opaque (only its type arguments count).
+export function mentionsTypeParam(
+	t,
+	{ followUnderlying = false, skipNamedComposite = false } = {},
+	seen = new Set(),
+) {
+	if (!t || typeof t !== "object" || seen.has(t)) return false;
+	if (t.kind === "typeParam") return true;
+	seen.add(t);
+	const m = (x) =>
+		mentionsTypeParam(x, { followUnderlying, skipNamedComposite }, seen);
+	const any = (list) => [...(list ?? [])].some(m);
+	switch (t.kind) {
+		case "pointer":
+			return m(t.base);
+		case "slice":
+		case "array":
+			return m(t.elem);
+		case "map":
+			return m(t.key) || m(t.value);
+		case "named":
+			return any(t.typeArgs) || (followUnderlying && m(t.underlying));
+		case "struct":
+			if (skipNamedComposite && t.name) return false;
+			return (
+				any(t.typeArgs) ||
+				(t._structFields
+					? t._structFields.some((f) => m(f.type))
+					: any(t.fields?.values()))
+			);
+		case "func":
+			return any(t.params) || any(t.returns);
+		case "interface":
+			if (skipNamedComposite && t.name) return false;
+			return any(t.methods?.values());
+		default:
+			return false;
+	}
 }
 
 export function isNil(t) {

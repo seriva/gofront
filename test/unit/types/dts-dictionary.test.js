@@ -5,6 +5,7 @@
 // keys are members and a struct whose fields are members.
 
 import { fileURLToPath } from "node:url";
+import { ANY, FLOAT64, STRING, VOID } from "../../../src/typechecker/types.js";
 import {
 	assert,
 	assertEqual,
@@ -384,6 +385,44 @@ func main() {
 	assertErrorContains(errors, "missing type in composite literal");
 	assertErrorContains(errors, "invalid composite literal type *int");
 	assertEqual(errors.length, 3);
+});
+
+test("basic .d.ts types are the canonical singletons, except an aliased any", () => {
+	const { values } = parseDts(
+		"export function f(x: number, y: string, z: any): void;\nexport function g(a: Foo): void;",
+	);
+	const f = values.get("f");
+	assert(f.params[0] === FLOAT64, "number is FLOAT64");
+	assert(f.params[1] === STRING, "string is STRING");
+	assert(f.params[2] === ANY, "any is ANY");
+	assert(f.returns[0] === VOID, "void is VOID");
+	assert(values.get("g").params[0] !== ANY, "an aliased any is its own type");
+});
+
+test("a .d.ts name that stands for any is its own type, not the checker's ANY", () => {
+	const { types } = parseDts(
+		"export enum Color { Red }\ntype U = unknown;\ntype B;\ndeclare namespace N { type T = any; }",
+	);
+	for (const name of ["Color", "U", "B"])
+		assert(types.get(name) !== ANY, `${name} is its own type`);
+	assert(types.get("N").members.T !== ANY, "N.T is its own type");
+});
+
+test("make of a .d.ts enum or unknown type reports that it cannot make any", () => {
+	const dts =
+		"export enum Color { Red }\ntype U = unknown;\ndeclare namespace N { type T = any; }";
+	for (const call of [
+		"make(Color)",
+		"make(Color, 3)",
+		"make(U, 1)",
+		"make(N.T)",
+	]) {
+		const { errors } = compile(`func main() { s := ${call}; println(s) }`, dts);
+		assertErrorContains(
+			errors,
+			"cannot make any: type must be slice, map, or channel",
+		);
+	}
 });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

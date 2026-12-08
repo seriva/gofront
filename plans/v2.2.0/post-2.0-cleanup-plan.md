@@ -1,7 +1,8 @@
 # Post-2.0.0 Cleanup & Shrinking — Design Plan
 
 **Version:** v2.2.0  
-**Status:** Draft  
+**Status:** Completed (2026-12-08)  
+**Base branch:** main  
 **Related:** Predecessor: v2.0.0 plans (`checker-operand-rules`, `typed-web-platform`, `wasm-struct-types`, `value-stores`, `js-dead-code-elimination`); Siblings: [compiler-architecture-hardening-plan.md](compiler-architecture-hardening-plan.md) (owns module-level state, AST mutations / `._*` tags, WASM mega-function decomposition, package cache hardening, and Biome lint tightening; its Task 5.2 builds on this plan's Task 2.2 `_emitMapBucketProbe`), [correctness-fixes-plan.md](correctness-fixes-plan.md) (owns JS zero-value/BigInt regex heuristics), [compiler-pipeline-and-ir-plan.md](compiler-pipeline-and-ir-plan.md) (owns WASM `ByteWriter`, canonical WASM IR operands, `HELPER_FBITS`, `BuildSession`, and read-only JS `CodeGen`; cites this plan's Task 2.3 helpers). Reviewed 2026-12-04 (`/bs-plan review`, `main` `5c7ab6d5`): Unicode WASM export widened from 1 to 4 sites (7 failing forms), `isVoid` call-site count corrected, `mentionsTypeParam` parity spelled out (resolver variant excluded), `.d.ts` inline literals and identity sites added, `WASM_IMPORTS_JS` dropped (already parsed on load), map-loop helper scope corrected, JS dup counts corrected, directory-argument test commands replaced by file lists, and test consolidation cut to a probe-backed ≥ 300-line target across 6 files (user decision 2026-12-04).  
 **Release note:** Internal compiler cleanup and test-suite consolidation; no user-facing language or CLI changes, except that Go names starting with a non-ASCII uppercase letter (such as `Über`) exported from a `wasm` package now reach JavaScript callers instead of failing at run time.
 
@@ -96,65 +97,65 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02; re-verified on `5c7ab6d5`,
 ## Implementation Tasks
 
 ### Phase 1: Dead code removal & export/void predicate consolidation
-- [ ] Task 1.1: Remove dead WASM emitter methods and dead type export
+- [x] Task 1.1: Remove dead WASM emitter methods and dead type export
   - Files: `src/backend/wasm/emit-stmts.js`, `src/backend/wasm/emit.js`, `src/typechecker/types.js`
   - Test: no new test (pure deletion; a "prototype has no method" test would only restate it). Existing suites `test/unit/wasm/structs.test.js`, `test/unit/wasm/go_semantics.test.js`, `test/unit/wasm/pointers.test.js` must stay green.
   - Done when: `grep -rn '_emitAssignToTarget\|_isPkgExpr\|is64BitSigned' src test` prints nothing, and `npm run check && node test/unit/run.js wasm/structs.test.js wasm/go_semantics.test.js wasm/pointers.test.js` passes.
-- [ ] Task 1.2: Remove dead lowering, checker, and package-cache wrappers
+- [x] Task 1.2: Remove dead lowering, checker, and package-cache wrappers
   - Files: `src/lower/ownership.js`, `src/typechecker/resolve.js`, `src/link/package-cache.js`
   - Test: no new test (pure deletion). Existing `test/unit/compiler/package-cache.test.js`, `test/unit/builtins/json.test.js`, `test/unit/language/value-semantics.test.js` must stay green.
   - Done when: the `Ownership#closureMutates` and `TypeChecker#resolveJsonFields` methods and `readableSignature` are deleted (the free functions `closureMutates` and `resolveJsonFields` stay), and `npm run check && node test/unit/run.js compiler/package-cache.test.js builtins/json.test.js language/value-semantics.test.js` passes.
-- [ ] Task 1.3: WASM export decision uses Go's Unicode rule at every site
+- [x] Task 1.3: WASM export decision uses Go's Unicode rule at every site
   - Files: `src/backend/wasm/boundary.js` (`isExported` → import from `../../typechecker/types.js`; `bindExports` Unicode regex), `src/backend/wasm/index.js` (module export list), `src/backend/wasm/prescan.js` (`isExportedName`)
   - Test: `test/unit/wasm/boundary.test.js` (failing test written first: a `wasm` package `p` with `func Über() int`, a method `(*C) Über()`, `type Ära struct{ N int }`, a struct field `Ö`, `var Größe = 3`, and `const Ñ = 4`, each used from `main` through `compileHybridProject`, prints the expected values; ASCII `func Ascii()` as control)
   - Done when: `grep -nE '>= "A"|\^\[A-Z\]' src/backend/wasm/*.js` prints nothing, all 3 sites call the shared `isExported`, the new test passes, and `npm run check && node test/unit/run.js wasm/boundary.test.js wasm/golden.test.js wasm/structs.test.js` passes.
-- [ ] Task 1.4: Reuse shared `isVoid` and `isExported` in `method-expr.js` and `link/stdlib.js`
+- [x] Task 1.4: Reuse shared `isVoid` and `isExported` in `method-expr.js` and `link/stdlib.js`
   - Files: `src/backend/wasm/method-expr.js`, `src/link/stdlib.js`
   - Test: existing `test/unit/wasm/closures.test.js` and `test/unit/wasm/interfaces.test.js` (method values/expressions with and without results) and `test/unit/compiler/stdlib-go.test.js` stay green; no new behaviour.
   - Done when: `method-expr.js` has no local `isVoid` and uses `const noResult = (t) => !t || isVoid(t)` (shared `isVoid`) at all 5 sites, `src/link/stdlib.js` has no `/^[A-Z]/` and calls `isExported` at its 3 sites, and `npm run check && node test/unit/run.js wasm/closures.test.js wasm/interfaces.test.js compiler/stdlib-go.test.js` passes.
 
 ### Phase 2: Unify `mentionsTypeParam` & backend emission loops
-- [ ] Task 2.1: Add the shared `mentionsTypeParam` to `types.js` and use it in the checker
+- [x] Task 2.1: Add the shared `mentionsTypeParam` to `types.js` and use it in the checker
   - Files: `src/typechecker/types.js`, `src/typechecker/expressions.js`
   - Test: `test/unit/types/generics.test.js` (failing unit test written first, importing `mentionsTypeParam` from `src/typechecker/types.js`: a table of shapes — bare `typeParam`, `[]T`, `*T`, `map[K]V`, `func(T)`, `named` with `typeArgs`, `named` whose only mention is in `underlying`, anonymous and named `struct` with a `T` field (incl. an embedded `Inner[T]`), named and anonymous `interface{ M(T) }`, a self-referential named type — checked under the default, `{ followUnderlying: true, skipNamedComposite: true }`, and `{ skipNamedComposite: true }` options; expected values are what the 3 old copies return, recorded before the edit)
   - Done when: `src/typechecker/expressions.js` has no local `mentionsTypeParam` and calls the shared one with default options, and `npm run check && node test/unit/run.js types/generics.test.js wasm/generics.test.js` passes.
-- [ ] Task 2.2: Extract shared WASM map bucket-probe / entry-walk and indexed copy-loop helpers
+- [x] Task 2.2: Extract shared WASM map bucket-probe / entry-walk and indexed copy-loop helpers
   - Files: `src/backend/wasm/emit-maps.js`, `src/backend/wasm/emit-exprs.js`
   - Test: `test/unit/wasm/map-keys.test.js`, `test/unit/wasm/maps.test.js`, `test/unit/wasm/arrays.test.js`, `test/unit/wasm/slices.test.js` (lookup, comma-ok, set incl. growth, delete, the `keys`/`values` map projection helpers, `copy` incl. overlapping, `[]byte(s)`, `string(b)`; outputs unchanged and modules pass `WebAssembly.validate`)
   - Done when: `emitMapLookup`, `emitMapSet`, and `emitMapDelete` share one `_emitMapBucketProbe`, which with `emitMapProject` shares one `_emitMapEntryWalk`; `_emitArrayCopy`, `_emitStringToByteSlice`, and `_emitByteSliceToString` share one `_emitIndexedCopyLoop`; and `node test/unit/run.js wasm/map-keys.test.js wasm/maps.test.js wasm/arrays.test.js wasm/slices.test.js wasm/golden.test.js` passes.
-- [ ] Task 2.3: Extract shared JS switch-temp and named-return helpers
+- [x] Task 2.3: Extract shared JS switch-temp and named-return helpers
   - Files: `src/backend/js/statements.js`, `src/backend/js/index.js`
   - Test: `test/unit/language/switches.test.js`, `test/unit/language/control-flow.test.js`, `test/unit/language/value-semantics.test.js` (complex, type-param, pointer/interface, struct, map, and interface switches; named returns with 1 and several results, bare `return`, and `defer`+`recover` paths; output unchanged)
   - Done when: the 6 switch-case builders share one `_allocSwitchTemp()` helper, `_genBody` (2 sites) and `_genReturnStmt` (2 sites) share one `_namedReturnExpr()` helper, and `npm run check && node test/unit/run.js language/switches.test.js language/control-flow.test.js language/value-semantics.test.js` passes.
-- [ ] Task 2.4: Turn the lowering and JS-backend `mentionsTypeParam` copies into presets
+- [x] Task 2.4: Turn the lowering and JS-backend `mentionsTypeParam` copies into presets
   - Files: `src/lower/gen-types.js`, `src/backend/js/expressions.js`
   - Test: the Task 2.1 table in `test/unit/types/generics.test.js` extended with the two presets imported from `src/lower/gen-types.js` and `src/backend/js/expressions.js` (failing first: a type parameter nested 17 levels deep is found by the JS preset)
   - Done when: both files export `mentionsTypeParam` as a one-line call to the shared helper with their preset, no other `mentionsTypeParam` implementation remains outside `types.js` and `resolve.js#_mentionsTypeParam`, and `npm run check && node test/unit/run.js types/generics.test.js wasm/generics.test.js stdlib/fmt.test.js types/dynamic-types.test.js` passes.
 
 ### Phase 3: `.d.ts` type singletons, lowering helper dedup & runtime string validation
-- [ ] Task 3.1: Reuse canonical `src/typechecker/types.js` basic singletons in `src/dts-parser.js`
+- [x] Task 3.1: Reuse canonical `src/typechecker/types.js` basic singletons in `src/dts-parser.js`
   - Files: `src/dts-parser.js`
   - Test: `test/unit/types/dts-dictionary.test.js` (failing test written first: `parseDts("export function f(x: number, y: string, z: any): void;")` returns `FLOAT64`, `STRING`, `ANY`, and `VOID` by identity from `src/typechecker/types.js`, and an aliased `any` (`:423` path) is not `ANY`)
   - Done when: the local `ANY`/`VOID`, the basic literals in `TS_PRIMITIVES`, and the inline basic literals at `:400,405,414,449` are imports from `./typechecker/types.js`; `npm run check` (incl. `scripts/check-layers.js`) passes; and `node test/unit/run.js types/dts-dictionary.test.js types/dts-extends.test.js types/dts-keyword-members.test.js types/dts-namespaces.test.js types/dts-optional.test.js types/webgl.test.js compiler/web-packages.test.js stdlib/web-apis-typed.test.js stdlib/webgpu-typed.test.js cli/gen-web-types.test.js` passes.
-- [ ] Task 3.2: Move shared lowering helpers (`methodOf`, `holdsFunc`, constants) into `src/lower/gen-types.js`
+- [x] Task 3.2: Move shared lowering helpers (`methodOf`, `holdsFunc`, constants) into `src/lower/gen-types.js`
   - Files: `src/lower/gen-types.js`, `src/lower/fmt-formatters.js`, `src/lower/json-codecs.js`
   - Test: `test/unit/compiler/lower.test.js` (failing test written first: `fmt-formatters.js` source has no `./json-codecs.js` import, and `gen-types.js` exports `methodOf`, `holdsFunc`, `INT_KINDS`, `UINT_KINDS`, `ALIAS`, `unalias`, `q`)
   - Done when: `fmt-formatters.js` and `json-codecs.js` import all 7 from `./gen-types.js` with no local copies and no sibling import, and `npm run check && node test/unit/run.js compiler/lower.test.js builtins/json.test.js stdlib/fmt.test.js builtins/fmt-verbs.test.js` passes.
-- [ ] Task 3.3: Syntax-check every embedded JS runtime helper string
+- [x] Task 3.3: Syntax-check every embedded JS runtime helper string
   - Files: `test/unit/compiler/shared-helpers.test.js`
   - Test: `test/unit/compiler/shared-helpers.test.js` (new test: parse every `HELPER_*` export of `src/backend/js/runtime.js` with `new vm.Script(...)`, assert the count is > 0, and report every name that throws)
   - Done when: the test parses all 49 helpers and `npm run check && node test/unit/run.js compiler/shared-helpers.test.js` passes.
 
 ### Phase 4: Table-drive standalone reject tests
-- [ ] Task 4.1: Table-drive standalone reject tests in `checks.test.js` and `errors.test.js`
+- [x] Task 4.1: Table-drive standalone reject tests in `checks.test.js` and `errors.test.js`
   - Files: `test/unit/types/checks.test.js`, `test/unit/types/errors.test.js`
   - Test: `node test/unit/run.js types/checks.test.js types/errors.test.js` (record each file's passing-test count first; post-edit counts are identical and every `assertErrorContains` substring is preserved)
   - Done when: the 39 standalone single-reject blocks are rows of `controlFlowErrorCases` / `typeErrorCases` (or a new same-shape table per section), test names unchanged, counts equal, and `npm run check` passes.
-- [ ] Task 4.2: Table-drive standalone reject tests in `generics.test.js` and `arrays.test.js`
+- [x] Task 4.2: Table-drive standalone reject tests in `generics.test.js` and `arrays.test.js`
   - Files: `test/unit/types/generics.test.js`, `test/unit/types/arrays.test.js`
   - Test: `node test/unit/run.js types/generics.test.js types/arrays.test.js` (same count/substring check as Task 4.1)
   - Done when: the 49 standalone single-reject blocks are table rows, test names unchanged, counts equal, and `npm run check` passes.
-- [ ] Task 4.3: Table-drive standalone reject tests in `web-packages.test.js` and `wasm/pointers.test.js`
+- [x] Task 4.3: Table-drive standalone reject tests in `web-packages.test.js` and `wasm/pointers.test.js`
   - Files: `test/unit/compiler/web-packages.test.js`, `test/unit/wasm/pointers.test.js`
   - Test: `node test/unit/run.js compiler/web-packages.test.js wasm/pointers.test.js` (same count/substring check as Task 4.1)
   - Done when: the 46 standalone single-reject blocks are table rows, test names unchanged, counts equal, the 6 Phase 4 files show ≥ 300 net lines removed (`git diff --stat <phase base> -- test/unit/`), and `npm run check` passes.

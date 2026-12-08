@@ -23,12 +23,18 @@ import {
 import {
 	collectProgramTypes,
 	hasSharedRepr,
+	holdsFunc,
+	INT_KINDS,
 	importsFor,
 	isEmptyIface,
 	mentionsTypeParam,
+	methodOf,
+	q,
 	results,
 	SHARED_REPR,
 	TypeSpeller,
+	UINT_KINDS,
+	unalias,
 	under,
 	walkNodes,
 } from "./gen-types.js";
@@ -37,15 +43,6 @@ import { goTypeName, structTypeKey } from "./go-type-name.js";
 const JSON_PATH = "encoding/json";
 const SITE_FUNCS = new Set(["Marshal", "MarshalIndent", "Unmarshal"]);
 
-const INT_KINDS = new Set(["int", "int8", "int16", "int32", "int64"]);
-const UINT_KINDS = new Set([
-	"uint",
-	"uint8",
-	"uint16",
-	"uint32",
-	"uint64",
-	"uintptr",
-]);
 const FLOAT_KINDS = new Set(["float32", "float64"]);
 const INT_BITS = {
 	int: 64,
@@ -60,7 +57,6 @@ const INT_BITS = {
 	uint64: 64,
 	uintptr: 64,
 };
-const ALIAS = { byte: "uint8", rune: "int32" };
 const REFLECT_NAME = { any: "interface {}" };
 // The types the dynamic entry always handles: what decoding into `any` yields
 // plus the other basic kinds a program may store in an interface.
@@ -80,9 +76,6 @@ const DYNAMIC_BASICS = [
 	"float32",
 	"float64",
 ];
-
-const unalias = (n) => ALIAS[n] ?? n;
-const q = (s) => JSON.stringify(s);
 
 function isBasic(t, set) {
 	const u = under(t);
@@ -117,16 +110,15 @@ const isInterface = (t) =>
 
 // A method of a named type, or one an anonymous struct promotes from its
 // embedded fields (`struct{ Num }`).
-function methodOf(t, name) {
+function methodOfType(t, name) {
 	if (t?.kind === "struct") return t.methods?.get(name) ?? null;
-	if (t?.kind !== "named") return null;
-	return t.methods?.get(name) ?? t.underlying?.methods?.get(name) ?? null;
+	return methodOf(t, name);
 }
 
 // MarshalJSON() ([]byte, error)
 function marshalerOf(t) {
 	if (isRaw(t)) return null;
-	const m = methodOf(t, "MarshalJSON");
+	const m = methodOfType(t, "MarshalJSON");
 	if (m?.params?.length !== 0 || results(m).length !== 2) return null;
 	return m;
 }
@@ -134,7 +126,7 @@ function marshalerOf(t) {
 // MarshalText() ([]byte, error), used when the type has no MarshalJSON.
 function textMarshalerOf(t) {
 	if (isRaw(t) || marshalerOf(t)) return null;
-	const m = methodOf(t, "MarshalText");
+	const m = methodOfType(t, "MarshalText");
 	if (m?.params?.length !== 0 || results(m).length !== 2) return null;
 	return m;
 }
@@ -142,7 +134,7 @@ function textMarshalerOf(t) {
 // UnmarshalJSON([]byte) error
 function unmarshalerOf(t) {
 	if (isRaw(t)) return null;
-	const m = methodOf(t, "UnmarshalJSON");
+	const m = methodOfType(t, "UnmarshalJSON");
 	if (m?.params?.length !== 1 || results(m).length !== 1) return null;
 	return m;
 }
@@ -1417,18 +1409,6 @@ export const isFuncComposite = (t) => {
 		!hasSharedRepr(t)
 	);
 };
-
-// Func values are not JSON-encodable, and `case []func():` does not parse.
-export function holdsFunc(t, depth = 0) {
-	if (!t || depth > 8) return false;
-	const u = under(t);
-	if (u?.kind === "func") return true;
-	if (u?.kind === "slice" || u?.kind === "array")
-		return holdsFunc(u.elem, depth + 1);
-	if (u?.kind === "map")
-		return holdsFunc(u.key, depth + 1) || holdsFunc(u.value, depth + 1);
-	return false;
-}
 
 // A composite literal, `&x`, make or new: an expression that builds a value.
 function buildsValue(node) {

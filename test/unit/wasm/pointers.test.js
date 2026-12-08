@@ -19,422 +19,140 @@ const SCALAR_ADDR_MSG =
 
 section("WASM Pointers — Scalar Interior Addresses Are Rejected");
 
-test("set(&s.X, 7) mutates struct scalar field through pointer parameter (rejected in wasm)", () => {
-	const src = `
-package main
+const compileWasmRejectCases = [
+	[
+		"set(&s.X, 7) mutates struct scalar field through pointer parameter (rejected in wasm)",
+		"\npackage main\n\ntype S struct {\n\tX int\n\tY int\n}\n\nfunc set(p *int, v int) {\n\t*p = v\n}\n\nfunc Main() int {\n\ts := S{X: 1, Y: 2}\n\tset(&s.X, 7)\n\treturn s.X*10 + s.Y\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+	[
+		"*(&xs[1]) = 9 mutates slice element through dereference assignment (rejected in wasm)",
+		"\npackage main\n\nfunc Main() int {\n\txs := []int{10, 20, 30}\n\t*(&xs[1]) = 9\n\treturn xs[0] + xs[1] + xs[2]\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+	[
+		"&s.Inner.X mutates nested struct scalar field through accessor ref (rejected in wasm)",
+		"\npackage main\n\ntype Inner struct {\n\tX int\n}\n\ntype Outer struct {\n\tInner Inner\n\tY     int\n}\n\nfunc set(p *int, v int) {\n\t*p = v\n}\n\nfunc Main() int {\n\ts := Outer{Inner: Inner{X: 1}, Y: 2}\n\tset(&s.Inner.X, 7)\n\treturn s.Inner.X*10 + s.Y\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+	[
+		"&arr[0].X and *(&arr[1].Y) mutate array element fields (rejected in wasm)",
+		"\npackage main\n\ntype Item struct {\n\tX int\n\tY int\n}\n\nfunc set(p *int, v int) {\n\t*p = v\n}\n\nfunc Main() int {\n\tarr := [2]Item{{X: 1, Y: 2}, {X: 3, Y: 4}}\n\tset(&arr[0].X, 7)\n\t*(&arr[1].Y) = 9\n\treturn arr[0].X*1000 + arr[0].Y*100 + arr[1].X*10 + arr[1].Y\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+	[
+		"p := &xs[1]; xs = xs[1:]; *p = 9 preserves backing array aliasing after reslicing (rejected in wasm)",
+		"\npackage main\n\nfunc Main() int32 {\n\txs := []int32{10, 20, 30}\n\tp := &xs[1]\n\txs = xs[1:]\n\t*p = 9\n\treturn xs[0]\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+	[
+		"reading *p through accessor ref reads struct field (rejected in wasm)",
+		"\npackage main\n\ntype S struct {\n\tX int\n}\n\nfunc get(p *int) int {\n\treturn *p\n}\n\nfunc Main() int {\n\ts := S{X: 42}\n\treturn get(&s.X)\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+	[
+		"reading *p through accessor ref reads slice element (rejected in wasm)",
+		"\npackage main\n\nfunc get(p *int32) int32 {\n\treturn *p\n}\n\nfunc Main() int32 {\n\txs := []int32{10, 20, 30}\n\treturn get(&xs[2])\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+	[
+		"*(&arr[1]) = 99 on fixed-size array element (rejected in wasm)",
+		"\npackage main\n\nfunc Main() int {\n\tarr := [3]int{10, 20, 30}\n\t*(&arr[1]) = 99\n\treturn arr[1]\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+	[
+		"p == q for two separate &s.X evaluates to true (rejected in wasm)",
+		"\npackage main\n\ntype S struct {\n\tX int\n\tY int\n}\n\nfunc Main() int {\n\ts := S{X: 1, Y: 2}\n\tp := &s.X\n\tq := &s.X\n\tif p == q {\n\t\treturn 1\n\t}\n\treturn 0\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+	[
+		"p == q for &s.X and &s.Y evaluates to false (rejected in wasm)",
+		"\npackage main\n\ntype S struct {\n\tX int\n\tY int\n}\n\nfunc Main() int {\n\ts := S{X: 1, Y: 2}\n\tp := &s.X\n\tq := &s.Y\n\tif p == q {\n\t\treturn 1\n\t}\n\treturn 0\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+	[
+		"p != q for &s.X and &s.Y evaluates to true (rejected in wasm)",
+		"\npackage main\n\ntype S struct {\n\tX int\n\tY int\n}\n\nfunc Main() int {\n\ts := S{X: 1, Y: 2}\n\tp := &s.X\n\tq := &s.Y\n\tif p != q {\n\t\treturn 1\n\t}\n\treturn 0\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+	[
+		"p == q for &s.X and &x (box) evaluates to false (rejected in wasm)",
+		"\npackage main\n\ntype S struct {\n\tX int\n}\n\nfunc Main() int {\n\ts := S{X: 1}\n\tx := 1\n\tp := &s.X\n\tq := &x\n\tif p == q {\n\t\treturn 1\n\t}\n\treturn 0\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+	[
+		"p := &xs[1]; xs = append(xs, 4); *p = 9 preserves old backing array (rejected in wasm)",
+		"\npackage main\n\nfunc Main() int {\n\txs := []int{10, 20, 30}\n\tp := &xs[1]\n\txs = append(xs, 4)\n\t*p = 99\n\t// xs was reallocated on append; p points to the old backing array.\n\t// xs[1] should still be 20, not 99.\n\treturn xs[1]\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+	[
+		"struct field of type *int holding accessor ref survives struct copy (rejected in wasm)",
+		"\npackage main\n\ntype Other struct {\n\tX int\n}\n\ntype Holder struct {\n\tP *int\n}\n\nfunc Main() int {\n\tother := Other{X: 10}\n\ts1 := Holder{P: &other.X}\n\ts2 := s1\n\t*s2.P = 99\n\treturn other.X\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+	[
+		"struct equality when fields are scalar pointers holding accessor refs (rejected in wasm)",
+		"\npackage main\n\ntype Target struct {\n\tX int\n\tY int\n}\n\ntype RefHolder struct {\n\tP *int\n}\n\nfunc Main() int {\n\tt := Target{X: 1, Y: 2}\n\th1 := RefHolder{P: &t.X}\n\th2 := RefHolder{P: &t.X}\n\th3 := RefHolder{P: &t.Y}\n\n\teq12 := h1 == h2\n\teq13 := h1 == h3\n\n\tres := 0\n\tif eq12 {\n\t\tres += 1\n\t}\n\tif !eq13 {\n\t\tres += 10\n\t}\n\treturn res\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+	[
+		"*p += 5 compound assignment on accessor ref to struct scalar field &s.X (rejected in wasm)",
+		"\npackage main\n\ntype S struct {\n\tX int\n\tY int\n}\n\nfunc Main() int {\n\ts := S{X: 10, Y: 20}\n\tp := &s.X\n\t*p += 5\n\treturn s.X*100 + s.Y\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+	[
+		"(*p)++ and (*p)-- increment/decrement on accessor ref to struct scalar field &s.X (rejected in wasm)",
+		"\npackage main\n\ntype S struct {\n\tX int\n\tY int\n}\n\nfunc Main() int {\n\ts := S{X: 10, Y: 20}\n\tp := &s.X\n\t(*p)++\n\tq := &s.Y\n\t(*q)--\n\treturn s.X*100 + s.Y\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+	[
+		"*p += 5 compound assignment on accessor ref to slice element &xs[1] (rejected in wasm)",
+		"\npackage main\n\nfunc Main() int {\n\txs := []int{10, 20, 30}\n\tp := &xs[1]\n\t*p += 5\n\treturn xs[0] + xs[1] + xs[2]\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+	[
+		"&s.Slice takes address of struct slice field without invalid accessor ref (rejected in wasm)",
+		"\npackage main\n\ntype S struct {\n\tX     int\n\tSlice []int\n}\n\nfunc Main() int {\n\ts := S{X: 42, Slice: []int{1, 2, 3}}\n\tp := &s.Slice\n\treturn s.X + len(*p) + (*p)[1]\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+	[
+		"whole array assignment writes into storage seen by &a[1] (P20) (rejected in wasm)",
+		"\npackage main\n\nfunc Main() int {\n\ta := [3]int{1, 2, 3}\n\tp := &a[1]\n\ta = [3]int{4, 5, 6}\n\treturn *p\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+	[
+		"whole struct assignment keeps field pointer &s.A valid (rejected in wasm)",
+		"\npackage main\n\ntype S struct{ A, B int }\n\nfunc Main() int {\n\ts := S{1, 2}\n\tp := &s.B\n\ts = S{5, 7}\n\treturn *p\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+	[
+		"whole struct assignment through a field array pointer &w.arr[0] (rejected in wasm)",
+		"\npackage main\n\ntype W struct{ arr [2]int }\n\nfunc Main() int {\n\tw := W{[2]int{1, 2}}\n\tp := &w.arr[0]\n\tw = W{[2]int{8, 9}}\n\treturn *p\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+	[
+		"assigning a field array wholesale keeps &w.arr[1] valid (rejected in wasm)",
+		"\npackage main\n\ntype W struct{ arr [2]int }\n\nfunc Main() int {\n\tvar w W\n\tp := &w.arr[1]\n\tw.arr = [2]int{3, 4}\n\treturn *p\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+	[
+		"tuple swap of address-taken arrays reads before it writes (rejected in wasm)",
+		"\npackage main\n\nfunc Main() int {\n\ta := [2]int{1, 2}\n\tb := [2]int{3, 4}\n\tp := &a[0]\n\ta, b = b, a\n\treturn *p*10 + b[0]\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+	[
+		"package-level array assignment keeps &g[0] valid (rejected in wasm)",
+		"\npackage main\n\nvar g [2]int\n\nfunc Main() int {\n\tp := &g[0]\n\tg = [2]int{4, 5}\n\treturn *p\n}\n",
+		SCALAR_ADDR_MSG,
+	],
+];
 
-type S struct {
-	X int
-	Y int
+for (const [name, code, expected] of compileWasmRejectCases) {
+	test(name, () => {
+		const { errors } = compileWasm(code);
+		assertErrorContains(errors, expected);
+	});
 }
-
-func set(p *int, v int) {
-	*p = v
-}
-
-func Main() int {
-	s := S{X: 1, Y: 2}
-	set(&s.X, 7)
-	return s.X*10 + s.Y
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
-});
-
-test("*(&xs[1]) = 9 mutates slice element through dereference assignment (rejected in wasm)", () => {
-	const src = `
-package main
-
-func Main() int {
-	xs := []int{10, 20, 30}
-	*(&xs[1]) = 9
-	return xs[0] + xs[1] + xs[2]
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
-});
-
-test("&s.Inner.X mutates nested struct scalar field through accessor ref (rejected in wasm)", () => {
-	const src = `
-package main
-
-type Inner struct {
-	X int
-}
-
-type Outer struct {
-	Inner Inner
-	Y     int
-}
-
-func set(p *int, v int) {
-	*p = v
-}
-
-func Main() int {
-	s := Outer{Inner: Inner{X: 1}, Y: 2}
-	set(&s.Inner.X, 7)
-	return s.Inner.X*10 + s.Y
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
-});
-
-test("&arr[0].X and *(&arr[1].Y) mutate array element fields (rejected in wasm)", () => {
-	const src = `
-package main
-
-type Item struct {
-	X int
-	Y int
-}
-
-func set(p *int, v int) {
-	*p = v
-}
-
-func Main() int {
-	arr := [2]Item{{X: 1, Y: 2}, {X: 3, Y: 4}}
-	set(&arr[0].X, 7)
-	*(&arr[1].Y) = 9
-	return arr[0].X*1000 + arr[0].Y*100 + arr[1].X*10 + arr[1].Y
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
-});
-
-test("p := &xs[1]; xs = xs[1:]; *p = 9 preserves backing array aliasing after reslicing (rejected in wasm)", () => {
-	const src = `
-package main
-
-func Main() int32 {
-	xs := []int32{10, 20, 30}
-	p := &xs[1]
-	xs = xs[1:]
-	*p = 9
-	return xs[0]
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
-});
-
-test("reading *p through accessor ref reads struct field (rejected in wasm)", () => {
-	const src = `
-package main
-
-type S struct {
-	X int
-}
-
-func get(p *int) int {
-	return *p
-}
-
-func Main() int {
-	s := S{X: 42}
-	return get(&s.X)
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
-});
-
-test("reading *p through accessor ref reads slice element (rejected in wasm)", () => {
-	const src = `
-package main
-
-func get(p *int32) int32 {
-	return *p
-}
-
-func Main() int32 {
-	xs := []int32{10, 20, 30}
-	return get(&xs[2])
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
-});
-
-test("*(&arr[1]) = 99 on fixed-size array element (rejected in wasm)", () => {
-	const src = `
-package main
-
-func Main() int {
-	arr := [3]int{10, 20, 30}
-	*(&arr[1]) = 99
-	return arr[1]
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
-});
-
-test("p == q for two separate &s.X evaluates to true (rejected in wasm)", () => {
-	const src = `
-package main
-
-type S struct {
-	X int
-	Y int
-}
-
-func Main() int {
-	s := S{X: 1, Y: 2}
-	p := &s.X
-	q := &s.X
-	if p == q {
-		return 1
-	}
-	return 0
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
-});
-
-test("p == q for &s.X and &s.Y evaluates to false (rejected in wasm)", () => {
-	const src = `
-package main
-
-type S struct {
-	X int
-	Y int
-}
-
-func Main() int {
-	s := S{X: 1, Y: 2}
-	p := &s.X
-	q := &s.Y
-	if p == q {
-		return 1
-	}
-	return 0
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
-});
-
-test("p != q for &s.X and &s.Y evaluates to true (rejected in wasm)", () => {
-	const src = `
-package main
-
-type S struct {
-	X int
-	Y int
-}
-
-func Main() int {
-	s := S{X: 1, Y: 2}
-	p := &s.X
-	q := &s.Y
-	if p != q {
-		return 1
-	}
-	return 0
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
-});
-
-test("p == q for &s.X and &x (box) evaluates to false (rejected in wasm)", () => {
-	const src = `
-package main
-
-type S struct {
-	X int
-}
-
-func Main() int {
-	s := S{X: 1}
-	x := 1
-	p := &s.X
-	q := &x
-	if p == q {
-		return 1
-	}
-	return 0
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
-});
-
-test("p := &xs[1]; xs = append(xs, 4); *p = 9 preserves old backing array (rejected in wasm)", () => {
-	const src = `
-package main
-
-func Main() int {
-	xs := []int{10, 20, 30}
-	p := &xs[1]
-	xs = append(xs, 4)
-	*p = 99
-	// xs was reallocated on append; p points to the old backing array.
-	// xs[1] should still be 20, not 99.
-	return xs[1]
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
-});
-
-test("struct field of type *int holding accessor ref survives struct copy (rejected in wasm)", () => {
-	const src = `
-package main
-
-type Other struct {
-	X int
-}
-
-type Holder struct {
-	P *int
-}
-
-func Main() int {
-	other := Other{X: 10}
-	s1 := Holder{P: &other.X}
-	s2 := s1
-	*s2.P = 99
-	return other.X
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
-});
-
-test("struct equality when fields are scalar pointers holding accessor refs (rejected in wasm)", () => {
-	const src = `
-package main
-
-type Target struct {
-	X int
-	Y int
-}
-
-type RefHolder struct {
-	P *int
-}
-
-func Main() int {
-	t := Target{X: 1, Y: 2}
-	h1 := RefHolder{P: &t.X}
-	h2 := RefHolder{P: &t.X}
-	h3 := RefHolder{P: &t.Y}
-
-	eq12 := h1 == h2
-	eq13 := h1 == h3
-
-	res := 0
-	if eq12 {
-		res += 1
-	}
-	if !eq13 {
-		res += 10
-	}
-	return res
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
-});
-
-test("*p += 5 compound assignment on accessor ref to struct scalar field &s.X (rejected in wasm)", () => {
-	const src = `
-package main
-
-type S struct {
-	X int
-	Y int
-}
-
-func Main() int {
-	s := S{X: 10, Y: 20}
-	p := &s.X
-	*p += 5
-	return s.X*100 + s.Y
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
-});
-
-test("(*p)++ and (*p)-- increment/decrement on accessor ref to struct scalar field &s.X (rejected in wasm)", () => {
-	const src = `
-package main
-
-type S struct {
-	X int
-	Y int
-}
-
-func Main() int {
-	s := S{X: 10, Y: 20}
-	p := &s.X
-	(*p)++
-	q := &s.Y
-	(*q)--
-	return s.X*100 + s.Y
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
-});
-
-test("*p += 5 compound assignment on accessor ref to slice element &xs[1] (rejected in wasm)", () => {
-	const src = `
-package main
-
-func Main() int {
-	xs := []int{10, 20, 30}
-	p := &xs[1]
-	*p += 5
-	return xs[0] + xs[1] + xs[2]
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
-});
-
-test("&s.Slice takes address of struct slice field without invalid accessor ref (rejected in wasm)", () => {
-	const src = `
-package main
-
-type S struct {
-	X     int
-	Slice []int
-}
-
-func Main() int {
-	s := S{X: 42, Slice: []int{1, 2, 3}}
-	p := &s.Slice
-	return s.X + len(*p) + (*p)[1]
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
-});
-
-test("whole array assignment writes into storage seen by &a[1] (P20) (rejected in wasm)", () => {
-	const src = `
-package main
-
-func Main() int {
-	a := [3]int{1, 2, 3}
-	p := &a[1]
-	a = [3]int{4, 5, 6}
-	return *p
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
-});
 
 test("whole struct assignment writes into storage seen by &s (P25)", () => {
 	const src = `
@@ -452,57 +170,6 @@ func Main() int {
 	const res = compileHybrid(src).run("Main");
 	assertEqual(res.wasmRes, 5n);
 	assertEqual(res.jsRes, 5);
-});
-
-test("whole struct assignment keeps field pointer &s.A valid (rejected in wasm)", () => {
-	const src = `
-package main
-
-type S struct{ A, B int }
-
-func Main() int {
-	s := S{1, 2}
-	p := &s.B
-	s = S{5, 7}
-	return *p
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
-});
-
-test("whole struct assignment through a field array pointer &w.arr[0] (rejected in wasm)", () => {
-	const src = `
-package main
-
-type W struct{ arr [2]int }
-
-func Main() int {
-	w := W{[2]int{1, 2}}
-	p := &w.arr[0]
-	w = W{[2]int{8, 9}}
-	return *p
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
-});
-
-test("assigning a field array wholesale keeps &w.arr[1] valid (rejected in wasm)", () => {
-	const src = `
-package main
-
-type W struct{ arr [2]int }
-
-func Main() int {
-	var w W
-	p := &w.arr[1]
-	w.arr = [2]int{3, 4}
-	return *p
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
 });
 
 test("tuple swap of address-taken structs reads before it writes", () => {
@@ -524,22 +191,6 @@ func Main() int {
 	assertEqual(runWasm(wasm, { stringTable }).exports.Main(), 221n);
 });
 
-test("tuple swap of address-taken arrays reads before it writes (rejected in wasm)", () => {
-	const src = `
-package main
-
-func Main() int {
-	a := [2]int{1, 2}
-	b := [2]int{3, 4}
-	p := &a[0]
-	a, b = b, a
-	return *p*10 + b[0]
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
-});
-
 test("whole array of structs assignment keeps &a[i] valid", () => {
 	const src = `
 package main
@@ -556,22 +207,6 @@ func Main() int {
 	const res = compileHybrid(src).run("Main");
 	assertEqual(res.wasmRes, 6n);
 	assertEqual(res.jsRes, 6);
-});
-
-test("package-level array assignment keeps &g[0] valid (rejected in wasm)", () => {
-	const src = `
-package main
-
-var g [2]int
-
-func Main() int {
-	p := &g[0]
-	g = [2]int{4, 5}
-	return *p
-}
-`;
-	const { errors } = compileWasm(src);
-	assertErrorContains(errors, SCALAR_ADDR_MSG);
 });
 
 test("package-level struct assignment keeps &g valid", () => {
