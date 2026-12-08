@@ -2,8 +2,9 @@
 // Runs unit tests across worker threads in parallel (or sequentially if TEST_PARALLEL=0).
 //
 // Test files are discovered by ./discover.js: every *.test.js below this
-// directory except fixtures/. HEAVIEST_TEST_FILES there only schedules the slow
-// files first.
+// directory except fixtures/. The default queue starts the slowest files first:
+// recorded durations from node_modules/.cache/gofront/test-timings.json
+// (override: TEST_TIMINGS_FILE), then HEAVIEST_TEST_FILES from ./discover.js.
 //
 // Test directories:
 //   language/ — core language features, control flow, declarations, expressions, structs
@@ -18,7 +19,13 @@ import os from "node:os";
 import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
-import { HEAVIEST_TEST_FILES, TEST_FILES } from "./discover.js";
+import {
+	HEAVIEST_TEST_FILES,
+	mergeTimings,
+	readTimings,
+	scheduleOrder,
+	TEST_FILES,
+} from "./discover.js";
 import {
 	getTestStats,
 	resetTestStats,
@@ -72,6 +79,9 @@ let totalFailed = 0;
 let totalSkipped = 0;
 const allFailures = [];
 const fileTimings = [];
+// Only parallel runs time files without contending with each other, and a
+// filtered run times only the tests that matched.
+let recordTimings = false;
 
 function recordFailures(file, failures = []) {
 	for (const f of failures) allFailures.push({ ...f, file });
@@ -102,6 +112,12 @@ function finish() {
 		}
 	}
 
+	if (recordTimings && !process.env.TEST_GREP) {
+		mergeTimings(
+			Object.fromEntries(fileTimings.map((t) => [`./${t.file}`, t.ms])),
+		);
+	}
+
 	if (total === 0 && process.env.TEST_GREP) {
 		process.stderr.write(`no tests matched ${process.env.TEST_GREP}\n`);
 		process.exit(1);
@@ -112,10 +128,9 @@ function finish() {
 const queue =
 	requestedFiles.length > 0
 		? requestedFiles
-		: [
-				...HEAVIEST_TEST_FILES,
-				...TEST_FILES.filter((f) => !HEAVIEST_TEST_FILES.includes(f)),
-			].map((f) => resolve(__dirname, f));
+		: scheduleOrder(TEST_FILES, HEAVIEST_TEST_FILES, readTimings()).map((f) =>
+				resolve(__dirname, f),
+			);
 
 // Sequential fallback for debugging or constrained single-thread environments
 if (process.env.TEST_PARALLEL === "0") {
@@ -134,6 +149,7 @@ if (process.env.TEST_PARALLEL === "0") {
 }
 
 // Parallel execution across CPU cores via a persistent worker pool
+recordTimings = true;
 const workerPath = resolve(__dirname, "worker.js");
 const concurrency = Math.max(
 	1,

@@ -120,7 +120,7 @@ An empirical baseline audit on `main` (`e1a5cef5`, 2026-12-02; re-verified in pl
   - Files: `test/unit/helpers.js`, `test/unit/run.js`, `AGENTS.md`
   - Test: `test/unit/compiler/runner.test.js` (assert default `TEST_TIMEOUT_MS` is `30_000` and `TEST_FILE_TIMEOUT_MS` is `300_000` while env overrides still win)
   - Done when: defaults are 30 s / 300 s in `helpers.js` (comment rewritten: timers now measure one test), `run.js`, and `AGENTS.md` **Timeouts**, and a full `node test/unit/run.js` passes with 0 timeouts.
-- [ ] Task 2.3: Schedule files from recorded durations, falling back to a refreshed `HEAVIEST_TEST_FILES`
+- [x] Task 2.3: Schedule files from recorded durations, falling back to a refreshed `HEAVIEST_TEST_FILES`
   - Files: `test/unit/discover.js`, `test/unit/run.js`
   - Test: `test/unit/compiler/runner.test.js` (failing tests written first: `scheduleOrder` puts recorded files slowest-first, then unrecorded `HEAVIEST_TEST_FILES` entries, then the rest alphabetically; a missing/corrupt cache yields the static order; a parallel run of two fixture files writes both durations to a cache path overridden by `TEST_TIMINGS_FILE`; a `--grep` run does not write)
   - Done when: `run.js` orders its default queue with `scheduleOrder` and atomically merges `fileTimings` into `node_modules/.cache/gofront/test-timings.json` (env override `TEST_TIMINGS_FILE` for tests), `HEAVIEST_TEST_FILES` holds the top 10 measured by a `DEBUG_TIMINGS=1` run at task time (at `5c7ab6d5`: `builtins/json`, `compiler/packages`, `wasm/stdlib`, `builtins/fmt-verbs`, `language/value-semantics`, `compiler/templ`, `types/dynamic-types`, `language/local-types`, `wasm/boundary`, `types/generics`), and `node test/unit/run.js compiler/runner.test.js` passes.
