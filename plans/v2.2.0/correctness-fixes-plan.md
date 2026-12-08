@@ -103,7 +103,7 @@ Fix the live correctness bugs that matter most for GoFront programs, each once a
 
 ### Phase 2: `.d.ts` declaration merging
 Scheduled from review follow-ups (2026-12-04): PR #364 entries (namespace interface + value, declaration package interface + value, `type mat4` + `namespace mat4`, class/interface vs namespace in another file).
-- [ ] Task 2.1: Separate type and value tables in namespace bodies and merge top-level same-name declarations
+- [x] Task 2.1: Separate type and value tables in namespace bodies and merge top-level same-name declarations
   - Files: `src/dts-parser.js`
   - Test: `test/unit/types/dts-namespaces.test.js` (failing tests written first: A3, A3b, A3c, B1, B2, B3 (both orders), B4, B5, B6, B7 compile and type-check as listed in Verified Gaps; controls A1, A1b, A1c, A2, B3c, B5c, B6c pinned first)
   - Done when: a namespace body and a file's top level keep one type and one value entry per name, `mergeDeclaration` merges namespace + namespace/function/class/enum/const/alias/interface in either order without mutating its inputs, and `node test/unit/run.js test/unit/types/*.test.js test/unit/compiler/web-packages.test.js` + `npm run check` pass.

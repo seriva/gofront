@@ -2332,6 +2332,12 @@ export const resolveMethods = {
 				return this._resolveDtsAlias(
 					this._fieldTypeNamespace(base, field, node),
 				);
+			case "func":
+				// A function that also names a `declare namespace` (`function f` and
+				// `namespace f`) has the namespace's members.
+				if (base._ns)
+					return this._dispatchFieldType(base._ns, baseType, field, node);
+				break;
 			case "shared":
 			case "simd":
 				if (base.methods?.has(field)) return base.methods.get(field);
@@ -2513,10 +2519,16 @@ export const resolveMethods = {
 		);
 		if (dot < 0) return undefined;
 		let cur = this.types.get(alias.slice(0, dot));
-		for (const part of alias.slice(dot + 1).split(".")) {
-			if (cur?.kind !== "namespace" || !Object.hasOwn(cur.members, part))
-				return undefined;
-			cur = cur.members[part];
+		const parts = alias.slice(dot + 1).split(".");
+		for (const [i, part] of parts.entries()) {
+			// A step into a nested namespace takes the namespace even where a type of
+			// the same name hides it from the type table.
+			const step =
+				i < parts.length - 1 && cur?.members?.[part]?._kinds
+					? cur.members[part]
+					: cur?.types?.[part];
+			if (cur?.kind !== "namespace" || step === undefined) return undefined;
+			cur = step;
 		}
 		return cur;
 	},
@@ -2575,13 +2587,17 @@ export const resolveMethods = {
 			node._stdName = field;
 			return base.members[field];
 		}
-		if (field in base.members) {
+		if (field in base.members || Object.hasOwn(base.types ?? {}, field)) {
 			return this._namespaceMemberType(base, field, node);
 		}
 		const inherited = base._dtsType
 			? this._dtsInheritedMember(base, field)
 			: undefined;
 		if (inherited !== undefined) return inherited;
+		// A namespace that also names a value (`const E` and `namespace E`) has the
+		// members of that value's type besides its own.
+		if (base._valueType)
+			return this.fieldType(this.resolveType(base._valueType), field, node);
 		const excluded = EXCLUDED_STDLIB_MEMBERS.get(`${base.name}.${field}`);
 		if (excluded)
 			return this.err(
@@ -2634,7 +2650,7 @@ export const resolveMethods = {
 				);
 			}
 		}
-		const member = base.members[field];
+		const member = base.members[field] ?? base.types?.[field];
 		if (this._namesNamespaceType(base, field))
 			this._useQualifiedTypeName(node, member);
 		return member;

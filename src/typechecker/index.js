@@ -291,14 +291,17 @@ export class TypeChecker {
 	// `type`) `N.Name`, as a qualified identifier does in Go, and each type of a
 	// namespace `Inner` it holds `N.Inner.Name`.
 	_bindNamespaceTypes(file, name, ns) {
+		// A function that also names a namespace holds it as `_ns`.
+		ns = ns?._ns ?? ns;
 		if (ns?.kind !== "namespace" || !ns._kinds) return;
 		for (const [member, kind] of ns._kinds) {
 			const key = `${name}.${member}`;
-			if (kind === "type")
-				this._bindImportedType(file, key, ns.members[member]);
-			else if (kind === "pkg")
-				this._bindNamespaceTypes(file, key, ns.members[member]);
+			if (kind === "type") this._bindImportedType(file, key, ns.types[member]);
 		}
+		// A nested namespace, whether or not a type of the same name hides it
+		// from `types`, holds types of its own.
+		for (const [member, value] of Object.entries(ns.members))
+			this._bindNamespaceTypes(file, `${name}.${member}`, value);
 	}
 
 	// The scope holding the imports of `file` (null: those of every file).

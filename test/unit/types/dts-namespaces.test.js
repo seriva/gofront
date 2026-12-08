@@ -5,6 +5,7 @@
 // a namespace member belongs to the package that declares it.
 
 import { fileURLToPath } from "node:url";
+import { mergeDeclaration, parseDts } from "../../../src/dts-parser.js";
 import { Lexer } from "../../../src/lexer/lexer.js";
 import { Parser } from "../../../src/parser/index.js";
 import { TypeChecker } from "../../../src/typechecker/index.js";
@@ -395,6 +396,204 @@ test("a type of a package is still not an expression (control)", () => {
 		valuePkg(),
 	]);
 	assertErrorContains(errors, "pkga.Foo (type) is not an expression");
+});
+
+section(".d.ts — a name that is both a type and a value (controls)");
+
+test("A1: a top-level interface and a const of one name, either order", () => {
+	for (const dts of [
+		"interface Foo { a: number; }\ndeclare const Foo: number;",
+		"declare const Foo: number;\ninterface Foo { a: number; }",
+	]) {
+		const { errors } = compile(
+			`func main() {
+	var f Foo
+	_ = f.a
+	_ = Foo + 1
+}`,
+			dts,
+		);
+		assertEqual(errors.length, 0);
+	}
+});
+
+test("A1c: a top-level interface and a function of one name", () => {
+	const { errors } = compile(
+		`func main() {
+	var f Foo
+	_ = f.a
+	_ = Foo(1)
+}`,
+		"interface Foo { a: number; }\ndeclare function Foo(n: number): number;",
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("B3c: a class then a namespace names the namespace member", () => {
+	const { errors } = compile(
+		`func main() { _ = N.mk() }`,
+		"declare class N { x: number }\ndeclare namespace N { function mk(): number; }",
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("B5c: a const object then a namespace names the namespace member", () => {
+	const { errors } = compile(
+		`func main() { _ = E.b + 1 }`,
+		"declare const E: { a: number };\ndeclare namespace E { const b: number; }",
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("B6c: an enum then a namespace names the namespace member", () => {
+	const { errors } = compile(
+		`func main() { _ = Color.parse("x") }`,
+		"declare enum Color { Red, Green }\ndeclare namespace Color { function parse(s: string): number; }",
+	);
+	assertEqual(errors.length, 0);
+});
+
+section(".d.ts — a namespace body keeps a type and a value per name");
+
+test("A3: a namespace interface and const share one name", () => {
+	const { types } = parseDts(
+		"declare namespace N { interface Foo { a: number; } const Foo: number; }",
+	);
+	const ns = types.get("N");
+	assertEqual(ns.types.Foo._dtsType, true);
+	assertEqual(ns.members.Foo.name, "float64");
+	assertEqual(ns._kinds.get("Foo"), "type");
+});
+
+test("A3b: a namespace interface and function share one name", () => {
+	const { types } = parseDts(
+		"declare namespace N { interface Foo { a: number; } function Foo(n: number): number; }",
+	);
+	const ns = types.get("N");
+	assertEqual(ns.types.Foo._dtsType, true);
+	assertEqual(ns.members.Foo.kind, "func");
+});
+
+test("A3c: a namespace function names the interface its const shadows", () => {
+	const { errors } = compile(
+		`func main() { _ = N.mk().a[0] }`,
+		"declare namespace N { interface Foo { a: number; } const Foo: number; function mk(): Foo; }",
+	);
+	assertErrorContains(errors, "Cannot index type float64");
+});
+
+test("B1: a type alias and a namespace of one name", () => {
+	const { errors } = compile(
+		`func main() { _ = mat4.create()[0] }`,
+		"type mat4 = number[];\ndeclare namespace mat4 { function create(): mat4; }",
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("B1: the alias still names its type, in either order", () => {
+	for (const dts of [
+		"type mat4 = number[];\ndeclare namespace mat4 { function create(): mat4; }",
+		"declare namespace mat4 { function create(): mat4; }\ntype mat4 = number[];",
+	]) {
+		const { errors } = compile(
+			`func main() {
+	var m mat4 = mat4.create()
+	_ = m[0]
+}`,
+			dts,
+		);
+		assertEqual(errors.length, 0);
+	}
+});
+
+test("B2: an interface and a namespace of one name", () => {
+	const { errors } = compile(
+		`func main() { _ = Foo.mk().a + 1 }`,
+		"interface Foo { a: number; }\ndeclare namespace Foo { function mk(): Foo; }",
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("B3: a class and a namespace of one name, in both orders", () => {
+	for (const dts of [
+		"declare class N { x: number }\ndeclare namespace N { function mk(): N; }",
+		"declare namespace N { function mk(): N; }\ndeclare class N { x: number }",
+	]) {
+		const { errors } = compile(
+			`func main() {
+	var m N
+	_ = m.x + 1
+	_ = N.mk().x + 1
+}`,
+			dts,
+		);
+		assertEqual(errors.length, 0);
+	}
+});
+
+test("B4: a function and a namespace of one name", () => {
+	const { errors } = compile(
+		`func main() { _ = f() + f.v }`,
+		"declare function f(): number;\ndeclare namespace f { const v: number; }",
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("B5: a const object and a namespace of one name", () => {
+	const { errors } = compile(
+		`func main() { _ = E.a; _ = E.b + 1 }`,
+		"declare const E: { a: number };\ndeclare namespace E { const b: number; }",
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("B6: an enum and a namespace of one name", () => {
+	const { errors } = compile(
+		`func main() {
+	_ = Color.Red
+	_ = Color.parse("x")
+}`,
+		"declare enum Color { Red, Green }\ndeclare namespace Color { function parse(s: string): number; }",
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("B7: a class and a namespace of one name inside a namespace", () => {
+	const { errors } = compile(
+		`func main() {
+	var n O.N
+	_ = n.x + 1
+	_ = O.N.mk() + 1
+}`,
+		"declare namespace O { class N { x: number } namespace N { function mk(): number; } }",
+	);
+	assertEqual(errors.length, 0);
+});
+
+section(".d.ts — mergeDeclaration");
+
+test("two namespaces of one name union their members without changing either", () => {
+	const a = parseDts(
+		"declare namespace N { function a(): number; }",
+	).values.get("N");
+	const b = parseDts(
+		"declare namespace N { function b(): number; }",
+	).values.get("N");
+	const merged = mergeDeclaration({ type: a, value: a }, { type: b, value: b });
+	assertEqual(Object.keys(merged.value.members).sort().join(), "a,b");
+	assertEqual(Object.keys(a.members).join(), "a");
+	assertEqual(Object.keys(b.members).join(), "b");
+});
+
+test("nested namespaces of one name merge recursively", () => {
+	const { values } = parseDts(
+		`declare namespace A { namespace B { function x(): number; } }
+declare namespace A { namespace B { function y(): number; } }`,
+	);
+	assertEqual(
+		Object.keys(values.get("A").members.B.members).sort().join(),
+		"x,y",
+	);
 });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
