@@ -1,7 +1,8 @@
 # Post-2.0.0 Cleanup & Shrinking — Design Plan
 
 **Version:** v2.2.0  
-**Status:** Draft  
+**Status:** In Progress  
+**Base branch:** main  
 **Related:** Predecessor: v2.0.0 plans (`checker-operand-rules`, `typed-web-platform`, `wasm-struct-types`, `value-stores`, `js-dead-code-elimination`); Siblings: [compiler-architecture-hardening-plan.md](compiler-architecture-hardening-plan.md) (owns module-level state, AST mutations / `._*` tags, WASM mega-function decomposition, package cache hardening, and Biome lint tightening; its Task 5.2 builds on this plan's Task 2.2 `_emitMapBucketProbe`), [correctness-fixes-plan.md](correctness-fixes-plan.md) (owns JS zero-value/BigInt regex heuristics), [compiler-pipeline-and-ir-plan.md](compiler-pipeline-and-ir-plan.md) (owns WASM `ByteWriter`, canonical WASM IR operands, `HELPER_FBITS`, `BuildSession`, and read-only JS `CodeGen`; cites this plan's Task 2.3 helpers). Reviewed 2026-12-04 (`/bs-plan review`, `main` `5c7ab6d5`): Unicode WASM export widened from 1 to 4 sites (7 failing forms), `isVoid` call-site count corrected, `mentionsTypeParam` parity spelled out (resolver variant excluded), `.d.ts` inline literals and identity sites added, `WASM_IMPORTS_JS` dropped (already parsed on load), map-loop helper scope corrected, JS dup counts corrected, directory-argument test commands replaced by file lists, and test consolidation cut to a probe-backed ≥ 300-line target across 6 files (user decision 2026-12-04).  
 **Release note:** Internal compiler cleanup and test-suite consolidation; no user-facing language or CLI changes, except that Go names starting with a non-ASCII uppercase letter (such as `Über`) exported from a `wasm` package now reach JavaScript callers instead of failing at run time.
 
