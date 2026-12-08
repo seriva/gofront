@@ -1825,6 +1825,65 @@ func main() {
 	);
 });
 
+test("converting between a struct whose method hides a promoted field and an anonymous struct", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type HasF struct{ Get string }
+type Outer struct{ HasF }
+
+func (Outer) Get() int { return 42 }
+
+type A = struct{ HasF }
+
+func main() {
+	q := Outer{HasF{"o"}}
+	b2 := A{HasF{"o"}}
+	back := struct{ HasF }(q)
+	fmt.Println(back == b2, back.Get, back.HasF.Get)
+	o := Outer(struct{ HasF }{HasF{"o"}})
+	fmt.Println(o == q, o.Get(), o.HasF.Get)
+	fmt.Println(A(A(q)) == b2, A(b2) == b2, Outer(A(q)) == q)
+}
+`,
+		"true o o\ntrue 42 o\ntrue true true\n",
+	);
+});
+
+test("an anonymous struct converted from a struct whose method hides a promoted field works as a key and element", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type HasF struct{ Get string }
+type Outer struct{ HasF }
+
+func (Outer) Get() int { return 42 }
+
+type A = struct{ HasF }
+
+func main() {
+	q := Outer{HasF{"o"}}
+	b2 := A{HasF{"o"}}
+	m := map[A]int{b2: 1}
+	fmt.Println(m[A(q)], len(m))
+	m[A(q)] = 2
+	fmt.Println(m[b2], len(m))
+	arr := [2]A{A(q), b2}
+	fmt.Println(arr == [2]A{b2, b2}, arr[0] == arr[1])
+	s := []A{A(q)}
+	fmt.Println(s[0] == b2)
+	var x, y any = A(q), b2
+	fmt.Println(x == y)
+}
+`,
+		"1 1\n2 1\ntrue true\ntrue\ntrue\n",
+	);
+});
+
 test("defined pointer type keeps selecting the embedded field (control)", async () => {
 	await assertAllTargetsOutput(
 		`package main

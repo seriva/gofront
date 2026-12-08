@@ -21,7 +21,6 @@ import {
 	isAny,
 	isComplex,
 	isComplex64,
-	isMethodPromotedOverField,
 	isTypedArraySlice,
 	liveStructFields,
 	mentionsTypeParam as sharedMentionsTypeParam,
@@ -1264,34 +1263,49 @@ export const expressionGenMethods = {
 	// Copy of an anonymous struct (no class). Array and struct fields are
 	// cloned one by one, so the copy shares no storage with the original;
 	// pointer, slice, map and other fields are copied as references.
-	// `plain` forces a fresh plain object even when no field needs a deep copy,
-	// for a source that may be an instance of a struct class.
-	_cloneAnonStruct(base, js, plain = false) {
+	_cloneAnonStruct(base, js) {
 		const fields = this._anonCloneFields(base);
-		if (fields.length === 0 && !plain) {
+		if (fields.length === 0) {
 			this.useHelper("sclone");
 			return `__sclone(${js})`;
 		}
-		const cloned = new Map(
-			fields.map(([name, ft]) => [
-				name,
-				this._cloneJs(ft, `__v.${jsMemberName(name)}`),
-			]),
-		);
 		// A copy keeps the source's own properties and deep-copies the
 		// declared array and struct fields. A field an embedded struct promotes
 		// is read through that field, so it is never deep-copied: the object
 		// may not hold it at all.
-		if (!plain) {
-			const props = [...cloned].map(([n, c]) => `${jsMemberName(n)}: ${c}`);
-			return `((__v) => ({ ...__v, ${props.join(", ")} }))(${js})`;
-		}
-		const props = liveStructFields(base).map(([name]) =>
-			cloned.has(name)
-				? `${jsMemberName(name)}: ${cloned.get(name)}`
-				: `${jsMemberName(name)}: __v.${jsMemberName(name)}`,
+		const props = fields.map(
+			([name, ft]) =>
+				`${jsMemberName(name)}: ${this._cloneJs(ft, `__v.${jsMemberName(name)}`)}`,
 		);
-		return `((__v) => ({ ${props.join(", ")} }))(${js})`;
+		return `((__v) => ({ ...__v, ${props.join(", ")} }))(${js})`;
+	},
+
+	// The value `js` of struct type `srcType` converted to struct type
+	// `base` (same underlying type, but each may hide different promoted
+	// fields behind its own methods): a fresh plain object holding a copy of
+	// the fields `base` declares, embedded ones included, which every such
+	// type holds. A promoted field is read through its embedded field and is
+	// never read off the source, which may not hold it or may hold a method
+	// under its name. `promoted` adds a property per promoted field
+	// `base` holds (`liveStructFields`), set to its zero value as in a
+	// literal; a class target gets them from its constructor instead.
+	_structCopyAs(base, srcType, js, promoted) {
+		// The source's own copy, or, when its type gives none, each field
+		// copied by its type in `base`.
+		const copy = this._cloneJs(srcType, js);
+		const own = Array.isArray(base._structFields)
+			? new Set(this._anonOwnFields(base).map(([name]) => name))
+			: null;
+		const props = [];
+		for (const [name, ft] of liveStructFields(base)) {
+			const key = jsMemberName(name);
+			if (!own || own.has(name))
+				props.push(
+					`${key}: ${copy === js ? this._cloneJs(ft, `__v.${key}`) : `__v.${key}`}`,
+				);
+			else if (promoted) props.push(`${key}: ${this.zeroValueForType(ft)}`);
+		}
+		return `((__v) => ({ ${props.join(", ")} }))(${copy})`;
 	},
 
 	_isAddressableExpr(e) {
@@ -2562,10 +2576,7 @@ export const expressionGenMethods = {
 		const srcU = srcType?.kind === "named" ? srcType.underlying : srcType;
 		if (srcU?.kind !== "struct") return null;
 		const cls = this._dequalify(targetName);
-		const clone = this._withoutHiddenFields(
-			target.underlying,
-			this._cloneJs(srcType, inner),
-		);
+		const clone = this._structCopyAs(target.underlying, srcType, inner, false);
 		const typed = targetType?.typeArgs?.length
 			? this._genericStructNew(targetName, targetType.typeArgs)
 			: null;
@@ -2576,28 +2587,13 @@ export const expressionGenMethods = {
 		return `Object.assign(new ${jsClassName(cls)}(), ${clone})`;
 	},
 
-	// `js`, a copy of a struct value, without the properties of the fields
-	// struct type `st` hides behind a method (`liveStructFields`): the source
-	// type may hold them, and copied onto an instance of `st`'s class they
-	// would shadow that method.
-	_withoutHiddenFields(st, js) {
-		const hidden = [...(st?.fields?.keys() ?? [])].filter((name) =>
-			isMethodPromotedOverField(st, name),
-		);
-		if (hidden.length === 0) return js;
-		const drop = hidden.map(
-			(name, i) => `${JSON.stringify(jsMemberName(name))}: __h${i}`,
-		);
-		return `(({ ${drop.join(", ")}, ...__s }) => __s)(${js})`;
-	},
-
 	// Conversion to an anonymous struct type: the result is a plain object
 	// holding a copy of the source's fields, never the source instance itself.
-	_genAnonStructConversion(targetType, inner) {
+	_genAnonStructConversion(targetType, srcType, inner) {
 		const base = targetType?.kind === "named" ? null : targetType;
 		if (base?.kind !== "struct" || this._structClassName(base)) return null;
 		if (!(base.fields instanceof Map)) return null;
-		return this._cloneAnonStruct(base, inner, true);
+		return this._structCopyAs(base, srcType, inner, true);
 	},
 
 	_resolvedConversionTargetNode(base, srcExpr) {
@@ -2633,7 +2629,11 @@ export const expressionGenMethods = {
 		const targetType = expr._conversionTargetType;
 		const srcExpr = expr.args[0];
 		const arg = this.genExpr(srcExpr);
-		const anonConv = this._genAnonStructConversion(targetType, arg);
+		const anonConv = this._genAnonStructConversion(
+			targetType,
+			srcExpr?._type,
+			arg,
+		);
 		if (anonConv) return anonConv;
 		const viaParam = this._genTypeParamConversion(
 			targetType?.name,
@@ -4593,7 +4593,7 @@ export const expressionGenMethods = {
 		}
 		if (t?.kind === "StructType")
 			return (
-				this._genAnonStructConversion(expr._type, inner) ??
+				this._genAnonStructConversion(expr._type, expr.expr?._type, inner) ??
 				this._cloneJs(expr._type, inner)
 			);
 		if (t?.kind === "ArrayType")
