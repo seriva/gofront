@@ -14,95 +14,115 @@ const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
 const ROOTS = ["src", "stdlib", "test", "scripts"];
 
-// Plans checked against the real tree, with the paths each one creates itself.
-// An exempt entry is a glob (braces allowed) matched against the normalized path; keep each
-// list as small as the plan allows and say why.
-const PLANS = [
-	{
-		file: "plans/roadmap.md",
-		exempt: [
-			// Files Phase 3 of the runtime-pruning plan dissolved.
-			"src/backend/wasm/stdlib/{core,io}.js",
-			"src/backend/js/stdlib/{shared,simd}.js",
-			// Typechecker files collapsed into stdlib/index.js.
-			"src/typechecker/stdlib/{core,extended}.js",
-		],
-	},
-	{
-		file: "plans/v1.9.0/compiler-shrinking-plan.md",
-		exempt: [
-			// Files Phase 3 of the runtime-pruning plan dissolved.
-			"src/backend/wasm/stdlib/{core,io}.js",
-			// Typechecker files collapsed into stdlib/index.js.
-			"src/typechecker/stdlib/{core,extended}.js",
-			// Files the shrinking tasks deleted or moved, and line ranges cited
-			// as comma lists (which the extractor does not normalize).
-			"src/backend/js/stdlib/{binary,builder,json,math,fmt}.js",
-			"src/backend/wasm/stdlib/{fmt,packages}.js",
-			"src/backend/js/expressions.js:892-894,2082-2094,3255-3257",
-			"src/backend/js/index.js:625-628,953-964,1237-1239",
-			"src/backend/wasm/module-emitter.js:787-789,1589-1591",
-			"src/backend/wasm/stdlib/core.js:12-55,1514-1808",
-			"src/backend/wasm/stdlib/io.js:12-111,215-289,677-860",
-			"src/backend/wasm/types.js:58-67,491-493",
-			"stdlib/internal/jsonrt/decode.go:33-53,234-345",
-			"stdlib/internal/jsonrt/{decode,encode}.go",
-			"src/link/reachability.js",
-			"src/lower/stdlib-refs.js",
-			"test/unit/stdlib/{encodings-crypto,math-bits-rand,strings-bytes}.test.js",
-		],
-	},
-	{
-		file: "plans/v1.9.0/overlays-to-go-plan.md",
-		exempt: [
-			// Files Phase 3 of the runtime-pruning plan dissolved.
-			"src/backend/wasm/stdlib/{core,io}.js",
-			// Typechecker files collapsed into stdlib/index.js.
-			"src/typechecker/stdlib/{core,extended}.js",
-			// The Go sources, generator and tests the plan's tasks add.
-			"src/lower/stdlib-refs.js",
-			"src/backend/js/stdlib/{errors,cryptorand,os,unicode,time,regexp,gom,testing,fmt}.js",
-			"src/backend/js/fmt-runtime.js",
-			"src/backend/wasm/stdlib/pure.js",
-			"src/backend/shared/errorf.js",
-		],
-	},
-	{
-		file: "plans/v1.9.0/stdlib-in-go-plan.md",
-		exempt: [
-			// Files Phase 3 of the runtime-pruning plan dissolved.
-			"src/backend/wasm/stdlib/{core,io}.js",
-			// Typechecker files collapsed into stdlib/index.js.
-			"src/typechecker/stdlib/{core,extended}.js",
-			// The Go files each migration task adds under stdlib/.  Files that
-			// exist today (for example stdlib/sort/sort.go) are not listed.
-			// Files that completed tasks removed (their "Removes" lines still cite them).
-			"src/backend/js/stdlib/{slices,sort,time}.js",
-			"stdlib/slices/{extra,iter}.go",
-			"src/backend/js/stdlib/maps.js",
-			"src/backend/js/fmt-runtime.js",
-			"stdlib/maps/iter.go",
-			"stdlib/errors/overlay.go",
-			"src/backend/js/stdlib/{html,path}.js",
-			"src/backend/js/stdlib/utf8.js",
-			"src/backend/js/stdlib/errors.js",
-			"src/backend/wasm/stdlib/pure.js",
-			"stdlib/unicode/utf8/bytes.go",
-			"src/backend/js/stdlib/io.js",
-			"stdlib/bytes/{iter,search,split}.go",
-			"src/backend/{js,wasm}/stdlib/bytes.js",
-			"src/backend/js/stdlib/strings.js",
-			"stdlib/strings/{extra,iter}.go",
-			"src/backend/js/stdlib/{base64,hex,sha256}.js",
-			"src/backend/js/stdlib/{bits,math,rand,sync}.js",
-			"stdlib/sync/extra.go",
-			"src/backend/wasm/stdlib/time.js",
-			"src/backend/js/stdlib/strconv.js",
-			"src/backend/js/stdlib/binary.js",
-			"src/backend/wasm/stdlib/packages.js",
-		],
-	},
+// Pinned files checked even though they are not active plans: the roadmap
+// (no Status line) and the completed v1.9.0 plans, kept in sync with the tree.
+const PINNED = [
+	"plans/roadmap.md",
+	"plans/v1.9.0/compiler-shrinking-plan.md",
+	"plans/v1.9.0/overlays-to-go-plan.md",
+	"plans/v1.9.0/stdlib-in-go-plan.md",
 ];
+
+// Every active plan (see discoverActivePlans) plus the pinned files is checked
+// against the real tree.  EXEMPT lists, per plan, the paths it cites that do
+// not exist (not yet, or no longer); each entry is a glob (braces allowed) matched against the
+// normalized path, with the reason.  Keep each list as small as the plan allows.
+const EXEMPT = {
+	"plans/roadmap.md": [
+		["src/backend/wasm/stdlib/{core,io}.js", "dissolved by runtime-pruning"],
+		["src/backend/js/stdlib/{shared,simd}.js", "dissolved by runtime-pruning"],
+		[
+			"src/typechecker/stdlib/{core,extended}.js",
+			"collapsed into stdlib/index.js",
+		],
+	],
+	"plans/v1.9.0/compiler-shrinking-plan.md": [
+		["src/backend/wasm/stdlib/{core,io}.js", "dissolved by runtime-pruning"],
+		[
+			"src/typechecker/stdlib/{core,extended}.js",
+			"collapsed into stdlib/index.js",
+		],
+		[
+			"src/backend/js/stdlib/{binary,builder,json,math,fmt}.js",
+			"deleted or moved by this plan",
+		],
+		[
+			"src/backend/wasm/stdlib/{fmt,packages}.js",
+			"deleted or moved by this plan",
+		],
+		[
+			"stdlib/internal/jsonrt/{decode,encode}.go",
+			"deleted or moved by this plan",
+		],
+		["src/link/reachability.js", "deleted or moved by this plan"],
+		["src/lower/stdlib-refs.js", "deleted or moved by this plan"],
+		[
+			"test/unit/stdlib/{encodings-crypto,math-bits-rand,strings-bytes}.test.js",
+			"deleted or moved by this plan",
+		],
+	],
+	"plans/v1.9.0/overlays-to-go-plan.md": [
+		["src/backend/wasm/stdlib/{core,io}.js", "dissolved by runtime-pruning"],
+		[
+			"src/typechecker/stdlib/{core,extended}.js",
+			"collapsed into stdlib/index.js",
+		],
+		["src/lower/stdlib-refs.js", "cited by this plan's tasks, not in the tree"],
+		[
+			"src/backend/js/stdlib/{errors,cryptorand,os,unicode,time,regexp,gom,testing,fmt}.js",
+			"cited by this plan's tasks, not in the tree",
+		],
+		[
+			"src/backend/js/fmt-runtime.js",
+			"cited by this plan's tasks, not in the tree",
+		],
+		[
+			"src/backend/wasm/stdlib/pure.js",
+			"cited by this plan's tasks, not in the tree",
+		],
+		[
+			"src/backend/shared/errorf.js",
+			"cited by this plan's tasks, not in the tree",
+		],
+	],
+	"plans/v1.9.0/stdlib-in-go-plan.md": [
+		["src/backend/wasm/stdlib/{core,io}.js", "dissolved by runtime-pruning"],
+		[
+			"src/typechecker/stdlib/{core,extended}.js",
+			"collapsed into stdlib/index.js",
+		],
+		// Go files the migration tasks add, and files completed tasks removed
+		// (their "Removes" lines still cite them).
+		["src/backend/js/stdlib/{slices,sort,time}.js", "removed by a task"],
+		["stdlib/slices/{extra,iter}.go", "Go file a migration task adds"],
+		["src/backend/js/stdlib/maps.js", "removed by a task"],
+		["src/backend/js/fmt-runtime.js", "removed by a task"],
+		["stdlib/maps/iter.go", "Go file a migration task adds"],
+		["stdlib/errors/overlay.go", "Go file a migration task adds"],
+		["src/backend/js/stdlib/{html,path}.js", "removed by a task"],
+		["src/backend/js/stdlib/utf8.js", "removed by a task"],
+		["src/backend/js/stdlib/errors.js", "removed by a task"],
+		["src/backend/wasm/stdlib/pure.js", "removed by a task"],
+		["stdlib/unicode/utf8/bytes.go", "Go file a migration task adds"],
+		["src/backend/js/stdlib/io.js", "removed by a task"],
+		["stdlib/bytes/{iter,search,split}.go", "Go file a migration task adds"],
+		["src/backend/{js,wasm}/stdlib/bytes.js", "removed by a task"],
+		["src/backend/js/stdlib/strings.js", "removed by a task"],
+		["stdlib/strings/{extra,iter}.go", "Go file a migration task adds"],
+		["src/backend/js/stdlib/{base64,hex,sha256}.js", "removed by a task"],
+		["src/backend/js/stdlib/{bits,math,rand,sync}.js", "removed by a task"],
+		["stdlib/sync/extra.go", "Go file a migration task adds"],
+		["src/backend/wasm/stdlib/time.js", "removed by a task"],
+		["src/backend/js/stdlib/strconv.js", "removed by a task"],
+		["src/backend/js/stdlib/binary.js", "removed by a task"],
+		["src/backend/wasm/stdlib/packages.js", "removed by a task"],
+	],
+	"plans/v2.2.0/js-codegen-semantics-plan.md": [
+		["src/backend/shared/elided-ptr.js", "created by this plan"],
+	],
+};
+
+const PLANS = discoverActivePlans(REPO_ROOT, PINNED);
 
 // ── Path extraction ──────────────────────────────────────────
 
@@ -119,27 +139,45 @@ function expandBraces(s) {
 // Normalized path candidates from the inline code spans of a markdown text.
 // A span may hold a command (`git mv a b`), so it is split on whitespace.
 // Fenced code blocks are skipped: they hold commands and sample output, not
-// references.  Handled forms: trailing punctuation, `./` prefix, `:12` or
-// `#L12` suffixes, `{a,b}` alternatives and `<name>` placeholders (both
+// references.  Handled forms: trailing punctuation, `./` prefix, any `:` or
+// `#` suffix after the file extension (lines, ranges, comma lists, symbol
+// names, anchors), `{a,b}` alternatives and `<name>` placeholders (both
 // become wildcards).  Excluded on purpose: tokens that do not start with one
 // of ROOTS (`*/stdlib/`, bare `wasm/index.js` shorthand) and `…`/`...`
-// elisions, which are not paths.
+// elisions, which are not paths.  Arguments of a `node test/unit/run.js`
+// span are mapped under `test/unit/`.
 export function extractPlanPaths(markdown) {
 	const prose = markdown.replace(/^(```|~~~)[^\n]*\n[\s\S]*?^\1[^\n]*$/gm, "");
 	const out = new Set();
 	for (const span of prose.matchAll(/`([^`\n]+)`/g)) {
-		for (let word of span[1].split(/\s+/)) {
-			word = word
-				.replace(/^[("'[]+/, "")
-				.replace(/[)"',;.\]]+$/, "")
-				.replace(/^\.\//, "")
-				.replace(/(:\d+(-\d+)?|#L\d+.*)$/, "");
-			if (!ROOTS.some((r) => word === r || word.startsWith(`${r}/`))) continue;
-			if (word.includes("…") || word.includes("...")) continue;
-			for (const p of expandBraces(word)) out.add(p.replace(/<[^>/]+>/g, "*"));
+		const words = span[1].split(/\s+/);
+		const runner = words.some((w) => w.endsWith("test/unit/run.js"));
+		for (const word of words) {
+			const cleaned = cleanWord(word);
+			const rel =
+				runner && isRunnerArg(cleaned) ? `test/unit/${cleaned}` : cleaned;
+			if (!ROOTS.some((r) => rel === r || rel.startsWith(`${r}/`))) continue;
+			if (rel.includes("…") || rel.includes("...")) continue;
+			for (const p of expandBraces(rel)) out.add(p.replace(/<[^>/]+>/g, "*"));
 		}
 	}
 	return [...out].sort();
+}
+
+// Strip quoting, trailing punctuation, `./` and whatever follows the first
+// file extension after a `:` or `#`: `:10,20-25`, `:508–559`, `:12:5`,
+// `:emitBinaryExpr`, `:Foo.Bar`, `#L5-L9`, `#section`.
+function cleanWord(word) {
+	return word
+		.replace(/^[("'[]+/, "")
+		.replace(/[)"',;.\]]+$/, "")
+		.replace(/^\.\//, "")
+		.replace(/^(.*?\.[A-Za-z0-9]+)[:#].*$/, "$1");
+}
+
+// An argument of `node test/unit/run.js`: a test file path relative to test/unit/.
+function isRunnerArg(word) {
+	return word.endsWith(".test.js") && !word.startsWith("test/");
 }
 
 // ── Matching ─────────────────────────────────────────────────
@@ -212,6 +250,36 @@ export function findStaleExempt(paths, root, exempt) {
 	return stale;
 }
 
+// Active plans under `<root>/plans/` (Draft or In Progress, never `archive/`)
+// plus the `pinned` files, as sorted repo-relative paths.
+export function discoverActivePlans(root, pinned = []) {
+	const found = new Set(pinned);
+	const walk = (rel) => {
+		if (!existsSync(join(root, rel))) return;
+		for (const e of readdirSync(join(root, rel), { withFileTypes: true })) {
+			const p = `${rel}/${e.name}`;
+			if (e.isDirectory()) {
+				if (e.name !== "archive") walk(p);
+			} else if (e.name.endsWith(".md") && isActivePlan(join(root, p))) {
+				found.add(p);
+			}
+		}
+	};
+	walk("plans");
+	return [...found].sort();
+}
+
+function isActivePlan(file) {
+	return /^\*\*Status:\*\*\s*(?:Draft|In Progress)\b(?!\s*\|)/m.test(
+		readFileSync(file, "utf8"),
+	);
+}
+
+// EXEMPT keys naming a plan that is not among the `checked` plan files.
+export function findStaleExemptKeys(checked, keys) {
+	return keys.filter((k) => !checked.includes(k));
+}
+
 // ── Extraction ───────────────────────────────────────────────
 
 section("Plan paths — extraction");
@@ -227,6 +295,51 @@ test("splits commands, strips punctuation, line numbers and ./", () => {
 	assertEqual(
 		extractPlanPaths(md).join(","),
 		"scripts/x.js,src/y.js,test/e2e/perf,test/perf",
+	);
+});
+
+test("normalizes every line and symbol suffix form to the bare file", () => {
+	const md = [
+		"`src/compiler.js:10,20-25,30`",
+		"`src/backend/js/index.js:508–559`",
+		"`src/backend/wasm/monomorph.js:~425-460`",
+		"`src/backend/wasm/emit-exprs.js:emitBinaryExpr`",
+		"`src/link/x.js#L5-L9`",
+	].join(" ");
+	assertEqual(
+		extractPlanPaths(md).join(","),
+		"src/backend/js/index.js,src/backend/wasm/emit-exprs.js,src/backend/wasm/monomorph.js,src/compiler.js,src/link/x.js",
+	);
+});
+
+test("cuts any suffix after the file extension, whatever follows it", () => {
+	const md = [
+		"`src/compiler.js:12:5`",
+		"`src/backend/js/index.js:Foo.Bar`",
+		"`src/link/x.js#section`",
+		"`src/lower/y.js:12-15,emitFoo`",
+		"`stdlib/fmt/print.go:pkg.Sprintf:3`",
+	].join(" ");
+	assertEqual(
+		extractPlanPaths(md).join(","),
+		"src/backend/js/index.js,src/compiler.js,src/link/x.js,src/lower/y.js,stdlib/fmt/print.go",
+	);
+});
+
+test("brace and placeholder forms keep working with a suffix", () => {
+	const md = "`src/b/{js,wasm}/n.js:12` `stdlib/<pkg>/*.go:Foo` `test/unit/`";
+	assertEqual(
+		extractPlanPaths(md).join(","),
+		"src/b/js/n.js,src/b/wasm/n.js,stdlib/*/*.go,test/unit/",
+	);
+});
+
+test("maps run.js shorthand arguments to test/unit and leaves other spans alone", () => {
+	const md =
+		"`node test/unit/run.js stdlib/fmt.test.js wasm/simd.test.js` `stdlib/fmt/print.go` `node test/unit/run.js --grep foo test/unit/cli/a.test.js`";
+	assertEqual(
+		extractPlanPaths(md).join(","),
+		"stdlib/fmt/print.go,test/unit/cli/a.test.js,test/unit/run.js,test/unit/stdlib/fmt.test.js,test/unit/wasm/simd.test.js",
 	);
 });
 
@@ -328,9 +441,62 @@ test("an exempt entry that cites nothing is stale", () => {
 	});
 });
 
+// ── Plan discovery ───────────────────────────────────────────
+
+section("Plan paths — discovery");
+
+const planDoc = (status) => `# P\n\n**Version:** v9\n**Status:** ${status}  \n`;
+
+test("discoverActivePlans returns Draft and In Progress plans plus pinned files", () => {
+	withTempDir(
+		{
+			"plans/roadmap.md": "# Roadmap\n",
+			"plans/template.md": planDoc(
+				"Draft | In Progress | Completed (YYYY-MM-DD)",
+			),
+			"plans/v9/a-plan.md": planDoc("Draft"),
+			"plans/v9/b-plan.md": planDoc("In Progress"),
+			"plans/v9/c-plan.md": planDoc("Completed (2026-01-01)"),
+			"plans/archive/d-plan.md": planDoc("Draft"),
+			"plans/v9/notes.txt": "**Status:** Draft\n",
+		},
+		(dir) => {
+			assertEqual(
+				discoverActivePlans(dir, ["plans/roadmap.md"]).join(","),
+				"plans/roadmap.md,plans/v9/a-plan.md,plans/v9/b-plan.md",
+			);
+		},
+	);
+});
+
+test("discoverActivePlans tolerates a missing plans directory and pinned duplicates", () => {
+	withTempDir((dir) => {
+		assertEqual(
+			discoverActivePlans(dir, ["plans/roadmap.md"]).join(","),
+			"plans/roadmap.md",
+		);
+	});
+	withTempDir({ "plans/roadmap.md": planDoc("Draft") }, (dir) => {
+		assertEqual(
+			discoverActivePlans(dir, ["plans/roadmap.md"]).join(","),
+			"plans/roadmap.md",
+		);
+	});
+});
+
+test("an exempt key for a plan that is not checked is stale", () => {
+	const checked = ["plans/a.md", "plans/b.md"];
+	assertEqual(
+		findStaleExemptKeys(checked, ["plans/b.md", "plans/gone.md"]).join(","),
+		"plans/gone.md",
+	);
+	assertEqual(findStaleExemptKeys(checked, ["plans/a.md"]).join(","), "");
+});
+
 // ── The real plans ───────────────────────────────────────────
 
-for (const { file, exempt } of PLANS) {
+for (const file of PLANS) {
+	const exempt = (EXEMPT[file] ?? []).map(([glob]) => glob);
 	section(`Plan paths — ${file}`);
 
 	test(`every path cited in ${file} exists`, () => {
@@ -349,3 +515,13 @@ for (const { file, exempt } of PLANS) {
 		);
 	});
 }
+
+section("Plan paths — exempt keys");
+
+test("every EXEMPT key names a plan that is checked", () => {
+	const stale = findStaleExemptKeys(PLANS, Object.keys(EXEMPT));
+	assert(
+		stale.length === 0,
+		`EXEMPT keys for unchecked plans: ${stale.join(", ")}`,
+	);
+});

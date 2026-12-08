@@ -27,9 +27,9 @@ import {
 
 section("compiler.js — error paths");
 
-test("compileDir throws on mixed package names", () => {
+test("compileDir throws when the directory does not exist (fixtures/missing_go)", () => {
 	const dir = join(FIXTURES, "missing_go");
-	assertThrows(() => compileDir(dir));
+	assertThrows(() => compileDir(dir), "ENOENT");
 });
 
 // ═════════════════════════════════════════════════════════════
@@ -47,7 +47,7 @@ test("compileDir throws on parse error in a .go file", () => {
 	const tmpDir = mkdtempSync(join(tmpdir(), "gofront-test-"));
 	try {
 		writeFileSync(join(tmpDir, "bad.go"), "package main\nfunc (( {}", "utf8");
-		assertThrows(() => compileDir(tmpDir));
+		assertThrows(() => compileDir(tmpDir), "Parse error");
 	} finally {
 		rmSync(tmpDir, { recursive: true, force: true });
 	}
@@ -65,7 +65,7 @@ func main() {
 }`,
 			"utf8",
 		);
-		assertThrows(() => compileDir(tmpDir));
+		assertThrows(() => compileDir(tmpDir), "Type error");
 	} finally {
 		rmSync(tmpDir, { recursive: true, force: true });
 	}
