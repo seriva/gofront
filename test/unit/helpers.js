@@ -9,7 +9,7 @@ import {
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { isMainThread } from "node:worker_threads";
 import { checkSyntax } from "../../scripts/build-examples.js";
@@ -19,7 +19,6 @@ import {
 	compileDir,
 	compileFiles,
 	compileWasm as compileWasmSource,
-	evictParseCache,
 } from "../../src/compiler.js";
 import {
 	DtsParser,
@@ -27,6 +26,9 @@ import {
 	parseDts,
 } from "../../src/dts-parser.js";
 import { Lexer } from "../../src/lexer/lexer.js";
+import { evictPackageUnitsUnder } from "../../src/link/package-cache.js";
+import { evictParseCacheUnder } from "../../src/link/parse-cache.js";
+import { evictStdlibTargetsUnder } from "../../src/link/stdlib.js";
 import { Parser } from "../../src/parser/index.js";
 import { isBuiltinPackage, resolveStdlibSource } from "../../src/resolver.js";
 
@@ -48,7 +50,12 @@ export function withTempDir(files, fn) {
 		files = {};
 	}
 	const dir = mkdtempSync(join(tmpdir(), "gofront-test-"));
+	// What a compile of `dir` left in the process-wide caches is dead once the
+	// dir is gone.
 	const cleanup = () => {
+		evictParseCacheUnder(dir);
+		evictPackageUnitsUnder(dir);
+		evictStdlibTargetsUnder(dir);
 		try {
 			rmSync(dir, { recursive: true, force: true });
 		} catch {}
@@ -112,30 +119,25 @@ export function toCompileResult(fn) {
 // temp dir. Imports resolve from `options.fromDir` when given.
 function compileSourceFile(source, target, options = {}) {
 	const { fileName = "main.go", ...rest } = options;
-	const dir = mkdtempSync(join(tmpdir(), "gofront-source-"));
-	const goPath = join(dir, fileName);
-	try {
-		writeFileSync(goPath, source);
-		return toCompileResult(() =>
-			compileFiles([goPath], {
+	return withTempDir({ [fileName]: source }, (dir) =>
+		toCompileResult(() =>
+			compileFiles([join(dir, fileName)], {
 				...(target ? { forceTarget: target } : {}),
 				...rest,
 			}),
-		);
-	} finally {
-		evictParseCache(goPath);
-		rmSync(dir, { recursive: true, force: true });
-	}
+		),
+	);
 }
 
 export function compileWasm(source, options = {}) {
+	const filename = options.filename ?? "main.go";
 	const ast = new Parser(
-		new Lexer(source, "main.go").tokenize(),
-		"main.go",
+		new Lexer(source, filename).tokenize(),
+		filename,
 		source,
 	).parse();
 	if (!importsGoSourceStdlib(ast, source))
-		return compileWasmSource(source, options);
+		return compileWasmSource(source, { ...options, ast });
 	const { res, errors } = compileSourceFile(source, "wasm", {
 		exportAll: options.exportAll ?? true,
 		emitWat: options.emitWat,
@@ -431,6 +433,80 @@ export function compileHybrid(source, options = {}) {
 	};
 }
 
+// ── Generated modules, evaluated in memory ──────────────────
+//
+// Runs the ES module `js` a compile produced without writing it to disk or
+// importing it (Node never unloads an imported module).  Top-level `import`
+// lines are dropped and `export` is stripped from declarations; the linked
+// wasm bytes (`wasm`) replace the `__GOFRONT_WASM_BYTES` global, `process` and
+// `console` are local collectors, and `"use strict"` stays on.  Returns
+// `out` (everything written, as text), `lines` (whole lines, a live array that
+// keeps filling when `exports` are called later) and `exports` (the named
+// top-level bindings).
+
+const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+
+export async function evalGeneratedModule(js, { wasm, exports = [] } = {}) {
+	if (wasm) assertValidWasm(wasm);
+	let out = "";
+	let partial = "";
+	// Once the module has run, `lines` ends with the unfinished line (if any),
+	// which later output extends instead of starting a new one.
+	let settled = false;
+	let open = false;
+	const lines = [];
+	const write = (text) => {
+		out += text;
+		if (open) lines.pop();
+		partial += text;
+		let i = partial.indexOf("\n");
+		while (i >= 0) {
+			lines.push(partial.slice(0, i));
+			partial = partial.slice(i + 1);
+			i = partial.indexOf("\n");
+		}
+		open = settled && partial !== "";
+		if (open) lines.push(partial);
+	};
+	const process = {
+		stdout: {
+			write(chunk) {
+				write(String(chunk));
+			},
+		},
+	};
+	// Node's console.log writes to stdout too, so it finishes an open line.
+	const console = {
+		log(...args) {
+			write(`${args.map((x) => String(x)).join(" ")}\n`);
+		},
+	};
+	const body = js
+		.replace(/^import\s[^;]+;\n?/gm, "")
+		.replace(
+			/^export (?=(?:async\s+)?function\b|class\b|const\b|let\b|var\b)/gm,
+			"",
+		)
+		.replaceAll("globalThis.__GOFRONT_WASM_BYTES", "__wasmBytes")
+		.replaceAll("import.meta.url", '"file:///bundle.mjs"');
+	const run = new AsyncFunction(
+		"__wasmBytes",
+		"process",
+		"console",
+		`"use strict";\n${body}\nreturn { ${exports.join(", ")} };`,
+	);
+	const bound = await run(wasm ?? undefined, process, console);
+	settled = true;
+	write("");
+	return {
+		get out() {
+			return out;
+		},
+		lines,
+		exports: bound,
+	};
+}
+
 // ── Hybrid projects (JS root + wasm/both packages) ───────────
 //
 // `files` maps relative paths (e.g. "mathx/vec.go", "main.go") to sources.
@@ -443,45 +519,15 @@ export async function compileHybridProject(
 	files,
 	{ exports = [], ...compileOptions } = {},
 ) {
-	const root = mkdtempSync(join(tmpdir(), "gofront-hybrid-"));
-	try {
-		for (const [rel, src] of Object.entries(files)) {
-			const full = join(root, rel);
-			mkdirSync(dirname(full), { recursive: true });
-			writeFileSync(full, src);
-		}
+	return withTempDir(files, async (root) => {
 		// The bundle re-exports `exports`, so the build keeps them.
 		const result = compileDir(root, { jsRoots: exports, ...compileOptions });
-		const parts = [];
-		if (result.wasm) {
-			assertValidWasm(result.wasm);
-			parts.push(
-				`globalThis.__GOFRONT_WASM_BYTES = new Uint8Array([${Array.from(result.wasm).join(",")}]);`,
-			);
-		}
-		parts.push("const __out = [];");
-		// Module-scoped `console` shadow so concurrently running tests don't share output.
-		parts.push(
-			"const console = { log: (...a) => __out.push(a.map((x) => String(x)).join(' ')) };",
-		);
-		// os.Stdout (fmt.Print*) writes to the host's stream when there is one:
-		// collect its whole lines like console.log's.
-		parts.push(
-			'let __buf = ""; const process = { stdout: { write: (s) => { __buf += String(s); let i; while ((i = __buf.indexOf("\\n")) >= 0) { __out.push(__buf.slice(0, i)); __buf = __buf.slice(i + 1); } } } };',
-		);
-		parts.push(stripImports(result.js));
-		parts.push("if (__buf) __out.push(__buf);");
-		parts.push(`export const __lines = __out;`);
-		if (exports.length > 0) parts.push(`export { ${exports.join(", ")} };`);
-		const bundlePath = join(root, "bundle.mjs");
-		writeFileSync(bundlePath, parts.join("\n"));
-		const mod = await import(
-			`${pathToFileURL(bundlePath).href}?t=${Date.now()}`
-		);
-		return { ...result, mod, lines: mod.__lines, root };
-	} finally {
-		rmSync(root, { recursive: true, force: true });
-	}
+		const { lines, exports: mod } = await evalGeneratedModule(result.js, {
+			wasm: result.wasm,
+			exports,
+		});
+		return { ...result, mod: { ...mod, __lines: lines }, lines, root };
+	});
 }
 
 // ── Whole-program parity (expected output captured from real Go) ──
@@ -491,37 +537,10 @@ export async function compileHybridProject(
 // returns the stdout of both.  `assertProgramOutput` compares both with the
 // text real Go printed for the same program.
 
-const PROGRAM_SINKS = "__gofrontProgramSinks";
-let nextProgramSink = 0;
-
+// Runs the JS (and linked wasm) of one generated program in memory and
+// returns its stdout.
 async function runProgramModule(js, wasm) {
-	const id = nextProgramSink++;
-	let out = "";
-	globalThis[PROGRAM_SINKS] ??= new Map();
-	globalThis[PROGRAM_SINKS].set(id, (s) => {
-		out += s;
-	});
-	const prelude = [
-		`const __sink = globalThis.${PROGRAM_SINKS}.get(${id});`,
-		"const process = { stdout: { write: (s) => __sink(String(s)) } };",
-		'const console = { log: (...a) => __sink(a.map(String).join(" ") + "\\n") };',
-		wasm
-			? `const __wasmBytes = new Uint8Array(Buffer.from("${Buffer.from(wasm).toString("base64")}", "base64"));`
-			: "",
-	];
-	const body = js
-		.replace(/^import\s[^;]+;\n?/gm, "")
-		.replaceAll("globalThis.__GOFRONT_WASM_BYTES", "__wasmBytes");
-	const dir = mkdtempSync(join(tmpdir(), "gofront-program-"));
-	try {
-		const file = join(dir, "bundle.mjs");
-		writeFileSync(file, `${prelude.join("\n")}\n${body}`);
-		await import(pathToFileURL(file).href);
-		return out;
-	} finally {
-		globalThis[PROGRAM_SINKS].delete(id);
-		rmSync(dir, { recursive: true, force: true });
-	}
+	return (await evalGeneratedModule(js, { wasm })).out;
 }
 
 // First line where `got` differs from `want`, as a ready-to-print message part:
@@ -543,17 +562,10 @@ export async function runProgram(
 	source,
 	{ target = "both", natives = true, stdlibRoot, files = {} } = {},
 ) {
-	const dir = mkdtempSync(join(tmpdir(), "gofront-program-src-"));
-	try {
-		const goPath = join(dir, "main.go");
-		for (const [rel, content] of Object.entries(files)) {
-			mkdirSync(dirname(join(dir, rel)), { recursive: true });
-			writeFileSync(join(dir, rel), content);
-		}
-		writeFileSync(goPath, source);
+	return withTempDir({ ...files, "main.go": source }, async (dir) => {
 		let res;
 		try {
-			res = compileFiles([goPath], {
+			res = compileFiles([join(dir, "main.go")], {
 				forceTarget: target,
 				natives,
 				...(stdlibRoot && { stdlibRoot }),
@@ -563,9 +575,7 @@ export async function runProgram(
 		}
 		if (target === "wasm") assertValidWasm(res.wasm);
 		return await runProgramModule(res.js, res.wasm ?? null);
-	} finally {
-		rmSync(dir, { recursive: true, force: true });
-	}
+	});
 }
 
 // `both` as the JS side, `wasm`, or a plain `js` package.

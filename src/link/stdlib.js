@@ -30,6 +30,7 @@ import {
 	filesSignature,
 	freezeStdlibPackage,
 	freezesStoredUnits,
+	underDir,
 } from "./package-cache.js";
 import { mangleBody, mangleStdlibAst } from "./pkg-names.js";
 import { spliceUserChunk, userMarkerKey } from "./user-js.js";
@@ -88,6 +89,13 @@ function parseStdlibFiles(dir, deps, variant = "js", target = "both") {
 // Targets of the package's files, read without parsing.  The answer is kept
 // until a file of the package changes.
 const targetsMemo = new Map();
+
+// Test hook: drops the entries of stdlib packages at or below `dir` (a temp
+// `stdlibRoot` that is about to be deleted).
+export function evictStdlibTargetsUnder(dir) {
+	const under = underDir(dir);
+	for (const k of [...targetsMemo.keys()]) if (under(k)) targetsMemo.delete(k);
+}
 
 function stdlibFileTargets(dir, deps) {
 	const files = deps.gwFilesIn(dir);

@@ -1510,9 +1510,16 @@ function mangleLocalTypes(programs, pkgKey, suffix, owners, pkgTarget) {
 }
 
 export function compileWasm(source, options = {}) {
-	const filename = options.filename ?? "main.go";
-	const tokens = new Lexer(source, filename).tokenize();
-	const ast = new Parser(tokens, filename, source).parse();
+	// `ast`: the caller's own parse of `source`, so it is not parsed twice.
+	const { ast: given, ...rest } = options;
+	const filename = rest.filename ?? "main.go";
+	const ast =
+		given ??
+		new Parser(
+			new Lexer(source, filename).tokenize(),
+			filename,
+			source,
+		).parse();
 
 	const checker = new TypeChecker();
 	checker.target = "wasm";
@@ -1526,8 +1533,8 @@ export function compileWasm(source, options = {}) {
 	const res = asInternalError(() => {
 		const lowerRes = lower([ast], checker);
 		return compileWasmModule([ast], checker, lowerRes, {
-			...options,
-			exportAll: options.exportAll ?? true,
+			...rest,
+			exportAll: rest.exportAll ?? true,
 		});
 	});
 

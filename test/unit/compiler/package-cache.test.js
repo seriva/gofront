@@ -13,7 +13,7 @@ import {
 	compilePackageTests,
 	compileSingleFile,
 } from "../../../src/compiler.js";
-import { PackageCache } from "../../../src/link/package-cache.js";
+import { PackageCache, underDir } from "../../../src/link/package-cache.js";
 import {
 	assert,
 	assertContains,
@@ -798,4 +798,55 @@ func N() float64 { return helper() }
 			assertContains(msg, "string");
 		},
 	);
+});
+
+section("package cache — eviction under a directory");
+
+test("evictUnder drops units, package stats and stdlib tables under a directory only", () => {
+	const dir = resolve("/tmp/x-ab");
+	const cache = new PackageCache();
+	const unit = { link: {} };
+	for (const key of [
+		`${dir}\0a`,
+		`${dir}/sub\0b`,
+		`${dir}-c\0keep`,
+		`${dir}c\0keep`,
+	])
+		cache.setUnit(key, unit);
+	for (const d of [dir, `${dir}/sub`, `${dir}c`]) cache.count(d, false);
+	cache.stdlibFor(`${dir}/std`).set("k", 1);
+	cache.stdlibFor(`${dir}c/std`).set("k", 1);
+	cache.stdlibFor(undefined).set("k", 1);
+
+	cache.evictUnder(dir);
+
+	assertEqual(
+		JSON.stringify([...cache.units.keys()]),
+		JSON.stringify([`${dir}-c\0keep`, `${dir}c\0keep`]),
+	);
+	assertEqual(
+		JSON.stringify([...cache.stats.packages.keys()]),
+		JSON.stringify([`${dir}c`]),
+	);
+	assertEqual(
+		JSON.stringify([...cache.stdlibTables.keys()].sort()),
+		JSON.stringify(["", `${dir}c/std`]),
+	);
+});
+
+test("underDir matches relative keys by their resolved path", () => {
+	const under = underDir(resolve("rel-root"));
+	assert(under("rel-root"), "the dir itself");
+	assert(under("rel-root/std/strutil"), "a relative path below it");
+	assert(under("./rel-root/std"), "a dotted relative path below it");
+	assert(!under("rel-rootc/std"), "a sibling with a longer name");
+	assert(!under(""), "the bundled stdlib key");
+	assert(underDir("rel-root")(resolve("rel-root/std")), "a relative dir");
+});
+
+test("evictUnder resolves a relative stdlib root", () => {
+	const cache = new PackageCache();
+	cache.stdlibFor("rel-root/std").set("k", 1);
+	cache.evictUnder(resolve("rel-root"));
+	assertEqual(cache.stdlibTables.size, 0);
 });

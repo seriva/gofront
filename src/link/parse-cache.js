@@ -13,6 +13,7 @@ import { TemplLexer } from "../lexer/templ-lexer.js";
 import { cloneAst } from "../lower/walk.js";
 import { Parser } from "../parser/index.js";
 import { TemplParser } from "../parser/templ.js";
+import { underDir } from "./under-dir.js";
 
 // Map<filePath, { mtime: string, ast: object }>
 const _parseCache = new Map();
@@ -45,6 +46,14 @@ export function clearParseCache() {
 // Drops one file, e.g. a throwaway source that was deleted after its build.
 export function evictParseCache(filePath) {
 	_parseCache.delete(resolve(filePath));
+}
+
+// Drops every file at or below `dir`, e.g. what a throwaway project's compile
+// left behind once the project is deleted.
+export function evictParseCacheUnder(dir) {
+	const under = underDir(dir);
+	for (const key of [..._parseCache.keys()])
+		if (under(key)) _parseCache.delete(key);
 }
 
 export function parseCacheSize() {

@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileStamp } from "../file-stamp.js";
 import * as typeTable from "../typechecker/types.js";
+import { underDir } from "./under-dir.js";
 
 const { isExported } = typeTable;
 
@@ -71,6 +72,18 @@ export class PackageCache {
 		s.packages.set(dir, per);
 	}
 
+	// Drops what builds of `dir` and of the directories below it stored: their
+	// units, per-package counts and Go-source stdlib tables (a temp `stdlibRoot`).
+	// The bundled stdlib's table (key "") stays.
+	evictUnder(dir) {
+		const under = underDir(dir);
+		for (const k of [...this.units.keys()]) if (under(k)) this.units.delete(k);
+		for (const k of [...this.stats.packages.keys()])
+			if (under(k)) this.stats.packages.delete(k);
+		for (const k of [...this.stdlibTables.keys()])
+			if (under(k)) this.stdlibTables.delete(k);
+	}
+
 	clear() {
 		this.units.clear();
 		this.stdlibTables.clear();
@@ -82,6 +95,13 @@ export class PackageCache {
 
 // What `compileFiles` uses unless it is given another cache.
 export const defaultPackageCache = new PackageCache();
+
+export { underDir };
+
+// Test hook: drops what builds of `dir` left in the default cache.
+export function evictPackageUnitsUnder(dir) {
+	defaultPackageCache.evictUnder(dir);
+}
 
 // ── Freezing (a test flag) ───────────────────────────────────
 //

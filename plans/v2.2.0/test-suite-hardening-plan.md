@@ -94,19 +94,19 @@ An empirical baseline audit on `main` (`e1a5cef5`, 2026-12-02; re-verified in pl
 ## Implementation Tasks
 
 ### Phase 1: Harness cache & module hygiene (`test/unit/helpers.js` + cache hooks)
-- [ ] Task 1.1: Add dir-prefix eviction hooks to every path-keyed link cache
+- [x] Task 1.1: Add dir-prefix eviction hooks to every path-keyed link cache
   - Files: `src/link/parse-cache.js`, `src/link/package-cache.js`, `src/link/stdlib.js`
   - Test: `test/unit/compiler/package-cache.test.js` (failing tests written first: `PackageCache#evictUnder(dir)` drops `units` keyed `` `${dir}\0…` `` and `` `${dir}/sub\0…` ``, `stats.packages` entries for `dir` and `dir/sub`, and `stdlibTables` keyed `dir/std`, while `/tmp/x-ab` never evicts `/tmp/x-abc` keys and the bundled-stdlib table (`""` key) survives); `test/unit/compiler/test-helpers.test.js` (`evictParseCacheUnder(dir)` after a `compileDir` of a temp dir with a temp `stdlibRoot` leaves `parseCacheSize() === 0`, and a second compile of the same temp `stdlibRoot` after `evictStdlibTargetsUnder(dir)` still compiles — `targetsMemo` is module-private, so its eviction is proven by behaviour plus a code-read in review)
   - Done when: `evictParseCacheUnder`, `PackageCache#evictUnder` + `evictPackageUnitsUnder`, and `evictStdlibTargetsUnder` share one key-under-dir rule (exact, `+ sep`, or `+ "\0"`), and `node test/unit/run.js compiler/package-cache.test.js compiler/test-helpers.test.js compiler/ast-reusability.test.js` passes.
-- [ ] Task 1.2: Evict throwaway temp-dir compiles in `withTempDir` and route every temp-compile helper through it
+- [x] Task 1.2: Evict throwaway temp-dir compiles in `withTempDir` and route every temp-compile helper through it
   - Files: `test/unit/helpers.js`
   - Test: `test/unit/compiler/test-helpers.test.js` (failing tests written first: from `clearParseCache()` + `resetPackageCache()`, each of `runProgram` (`both`, `wasm`), `compileDts`, `compileHybridProject`, a `withTempDir` callback that calls `compileDir`, and one with a temp `stdlibRoot` leaves `parseCacheSize() === 0` and no `defaultPackageCache.units`, `stats.packages`, or `stdlibTables` key under `tmpdir()`; control: `compile()` still reuses its `test/unit/fixtures` unit)
   - Done when: `withTempDir` cleanup calls the three Task 1.1 hooks before `rmSync`; `compileSourceFile`, `runProgram`, and `compileHybridProject` use `withTempDir`; `node test/unit/run.js compiler/test-helpers.test.js compiler/stdlib-go.test.js compiler/web-packages.test.js` passes.
-- [ ] Task 1.3: Parse once in the `compileWasm` helper via an optional `options.ast`
+- [x] Task 1.3: Parse once in the `compileWasm` helper via an optional `options.ast`
   - Files: `src/compiler.js`, `test/unit/helpers.js`
   - Test: `test/unit/compiler/test-helpers.test.js` (failing test written first: `compileWasm(source, { ast })` from `src/compiler.js` with a pre-parsed AST produces the same bytes as without it and does not construct a second `Parser` (count via a wrapped `Parser.prototype.parse`); `ast` is not passed into `compileWasmModule`'s options)
   - Done when: the helper parses with `options.filename ?? "main.go"` and passes `{ ...options, ast }` on the in-memory path (the Go-source-stdlib path still goes through `compileSourceFile`), and `node test/unit/run.js compiler/test-helpers.test.js wasm/simd.test.js` passes.
-- [ ] Task 1.4: Replace disk `bundle.mjs` + dynamic `import()` with shared in-memory `evalGeneratedModule`
+- [x] Task 1.4: Replace disk `bundle.mjs` + dynamic `import()` with shared in-memory `evalGeneratedModule`
   - Files: `test/unit/helpers.js`, `test/unit/cli/cli-core.test.js`
   - Test: `test/unit/compiler/test-helpers.test.js` (failing tests written first: `runProgram` on `js`/`both`/`wasm` and `compileHybridProject` with `exports` run without writing any `bundle.mjs` (spy `writeFileSync` / count `/tmp` entries), leave `globalThis.__GOFRONT_WASM_BYTES` and `globalThis.__gofrontProgramSinks` undefined, keep `"use strict"` (assigning an undeclared name throws), capture `fmt.Println` + `println` output in order, and `compileHybridProject` still returns `mod.<Export>` callables whose output lands in the returned `lines` after load)
   - Done when: `runProgramModule`, `compileHybridProject`, and the `cli-core.test.js` `--emit-wat` minified-bundle test all call `evalGeneratedModule`; `compileHybridProject`'s return shape (`{ ...result, mod, lines }`) is unchanged; `PROGRAM_SINKS` and every `globalThis.__GOFRONT_WASM_BYTES` write are gone from `helpers.js`; `node test/unit/run.js compiler/test-helpers.test.js cli/cli-core.test.js wasm/boundary.test.js wasm/generics.test.js wasm/simd.test.js stdlib/bytes.test.js` passes.

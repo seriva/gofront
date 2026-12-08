@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import {
 	devReporters,
 	ensureDir,
@@ -60,6 +60,7 @@ import {
 	assertEqual,
 	assertRejects,
 	assertThrows,
+	evalGeneratedModule,
 	FIXTURES,
 	ROOT,
 	section,
@@ -579,19 +580,7 @@ test("handleBuild --emit-wat also writes app.wat; minified bundle still runs", a
 		// Run the built bundle with the wasm bytes preloaded (no fetch in Node).
 		const js = readFileSync(join(outDir, "app.js"), "utf8");
 		const wasm = readFileSync(join(outDir, "app.wasm"));
-		const lines = [];
-		const runner = join(dir, "run.mjs");
-		writeFileSync(
-			runner,
-			`globalThis.__GOFRONT_WASM_BYTES = new Uint8Array(${JSON.stringify(Array.from(wasm))});
-const __out = [];
-const console = { log: (...a) => __out.push(a.join(" ")) };
-${js}
-export const __lines = __out;
-`,
-		);
-		const mod = await import(`${pathToFileURL(runner).href}?t=${Date.now()}`);
-		lines.push(...mod.__lines);
+		const { lines } = await evalGeneratedModule(js, { wasm });
 		assertEqual(lines[0], "speed 2 mass 1.5");
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
