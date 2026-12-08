@@ -129,7 +129,7 @@ Scheduled from review follow-ups (2026-12-04): PR #372 entry (struct's own metho
 
 ### Phase 4: WASM boundary embedded structs and promoted interface methods
 Scheduled from review follow-ups (2026-12-08): PR #372 and PR #377 entries in `src/backend/wasm/boundary.js` (lands before `compiler-architecture-hardening-plan.md` Phase 4 decomposes `addBoundaryHelpers`).
-- [ ] Task 4.1: Align `genHandleStruct` and `genBothStruct` constructor arguments with promoted embedded struct fields (PR #377)
+- [x] Task 4.1: Align `genHandleStruct` and `genBothStruct` constructor arguments with promoted embedded struct fields (PR #377)
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js` (`type Base struct{ X int }; type Box struct{ Base; Name string }` with `w.Box{Base: w.Base{X: 7}, Name: "b"}` → `7 b`, and `both` `Pair{Base; B string}` → `15 hi!`)
   - Done when: fields declared after an embedded struct keep their values across the JS↔WASM boundary on `wasm` and `both`, and `node test/unit/run.js test/unit/wasm/boundary.test.js` + `npm run check` pass.

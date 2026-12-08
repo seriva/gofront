@@ -3854,3 +3854,65 @@ func main() {
 	});
 	assertEqual(res.lines.join("\n"), "7 10 9 6 3 4 1");
 });
+
+section("WASM Boundary — embedded structs and promoted methods");
+
+test("wasm struct keeps fields declared after an embedded struct", async () => {
+	const res = await compileHybridProject({
+		"w/w.go": `//gofront:target wasm
+package w
+
+type Base struct{ X int }
+
+type Box struct {
+	Base
+	Name string
+}
+`,
+		"main.go": `package main
+
+import "./w"
+
+func main() {
+	b := w.Box{Base: w.Base{X: 7}, Name: "b"}
+	println(b.X, b.Name)
+}
+`,
+	});
+	assertEqual(res.lines.join("\n"), "7 b");
+});
+
+test("both struct keeps fields declared after an embedded struct", async () => {
+	const res = await compileHybridProject({
+		"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+func Echo(p sh.Pair) sh.Pair { return p }
+`,
+		"sh/sh.go": `//gofront:target both
+package sh
+
+type Base struct{ X, Y int }
+
+type Pair struct {
+	Base
+	B string
+}
+`,
+		"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	p := w.Echo(sh.Pair{Base: sh.Base{X: 7, Y: 8}, B: "hi!"})
+	println(p.X+p.Y, p.B)
+}
+`,
+	});
+	assertEqual(res.lines.join("\n"), "15 hi!");
+});

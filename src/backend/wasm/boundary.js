@@ -35,6 +35,7 @@
 import {
 	declaredName,
 	isExported,
+	liveStructFields,
 	promotesMethod,
 	UnsupportedError,
 } from "../../typechecker/types.js";
@@ -2434,11 +2435,11 @@ export function generateFacade(
 	);
 
 	for (const [name, { info, fields }] of needs.structs) {
-		if (info.pkgTarget === "both") genBothStruct(out, name, fields);
+		if (info.pkgTarget === "both") genBothStruct(out, name, fields, info);
 		else {
 			const methods = meta.structByName.get(name)?.methods ?? [];
 			const promoted = promotedMethods(info, fields, methods, meta);
-			genHandleStruct(out, name, fields, methods, promoted);
+			genHandleStruct(out, name, fields, methods, promoted, info);
 		}
 	}
 	genGenericClasses(out, needs, meta);
@@ -2762,10 +2763,25 @@ function bindExports(src) {
 // Positional slots matching the JS backend's struct constructor: `_resolveStructType`
 // stores fields in a Map keyed by name, so repeated `_` fields overwrite the first
 // `_` slot with the last `_` field's entry.
-function jsCtorFields(fields) {
+function jsCtorFields(fields, info = null) {
 	const byName = new Map();
 	for (const f of fields) byName.set(f.blank ? "_" : f.name, f);
-	return [...byName.values()];
+	// The JS class constructor of a struct takes one argument per live field,
+	// the ones promoted through an embedded struct included (`Box{Base; Name}`
+	// is `(Base, X, Name)`): a promoted slot is a placeholder, since JS code
+	// reads the value through the embedded field.
+	const live = info?.goStruct ? liveStructFields(info.goStruct) : [];
+	if (
+		live.length === 0 ||
+		[...byName.keys()].some((n) => !info.goStruct.fields.has(n))
+	)
+		return [...byName.values()];
+	const slots = live.map(
+		([name]) =>
+			byName.get(name) ?? { name, promoted: true, desc: { k: "hidden" } },
+	);
+	const placed = new Set(slots);
+	return [...slots, ...[...byName.values()].filter((f) => !placed.has(f))];
 }
 
 // WASM-side zero value for a visible struct field shadowed in JS by a later
@@ -2778,9 +2794,9 @@ function zeroInExpr(desc, m = null) {
 	return inExpr(desc, zeroExpr(desc));
 }
 
-function genBothStruct(out, name, fields) {
+function genBothStruct(out, name, fields, info) {
 	const visible = fields.filter((f) => f.desc?.k !== "hidden");
-	const ctorFields = jsCtorFields(fields);
+	const ctorFields = jsCtorFields(fields, info);
 	const ctorSet = new Set(ctorFields);
 	const exposed = visible.filter((f) => ctorSet.has(f));
 	const cls = jsClassName(name);
@@ -2987,9 +3003,16 @@ function genGenericClasses(out, needs, meta) {
 	}
 }
 
-function genHandleStruct(out, name, fields, methods, promoted = []) {
+function genHandleStruct(
+	out,
+	name,
+	fields,
+	methods,
+	promoted = [],
+	info = null,
+) {
 	const visible = fields.filter((f) => f.desc?.k !== "hidden");
-	const ctorFields = jsCtorFields(fields);
+	const ctorFields = jsCtorFields(fields, info);
 	const ctorSet = new Set(ctorFields);
 	const exposed = visible.filter((f) => ctorSet.has(f));
 	const cls = jsClassName(name);
