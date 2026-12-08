@@ -8,6 +8,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ## [Unreleased]
 
 ### Fixed
+- **JavaScript slices of structs and 64-bit constants**: `make` no longer gives every element of a slice of anonymous structs or of struct arrays one shared value, and 64-bit integers written with a float constant such as `1.0`, `1e3` or `-1.0` no longer crash at run time.
 - **Non-ASCII exports from `wasm` packages**: Go names that start with a non-ASCII uppercase letter, such as `Über`, are now exported from `wasm` packages and reachable from JavaScript, as in Go.
 
 ## [2.1.0] - 2026-12-08

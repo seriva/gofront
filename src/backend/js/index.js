@@ -1804,15 +1804,11 @@ export class CodeGen {
 					return `{ re: ${js}, im: 0 }`;
 				}
 			}
-			if (spec.type?.name === "int64" || spec.type?.name === "uint64") {
-				if (
-					v._type?.kind === "untyped" &&
-					!js.endsWith("n") &&
-					/^-?\d+$/.test(js)
-				) {
-					return `${js}n`;
-				}
-			}
+			if (
+				v._type?.kind === "untyped" &&
+				(this._is64BitInt(v._type) || v._is64Bit)
+			)
+				return this._const64Js(v, js);
 			return js;
 		});
 		return { vals, paired };

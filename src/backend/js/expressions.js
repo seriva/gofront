@@ -518,15 +518,7 @@ function genMinMax(s, e, fn, cmp) {
 	const is64 = s._is64BitInt(e._type);
 	const args = e.args.map((a) => {
 		const js = s.genExpr(a);
-		if (
-			is64 &&
-			a._type?.kind === "untyped" &&
-			!js.endsWith("n") &&
-			/^-?\d+$/.test(js)
-		) {
-			return `${js}n`;
-		}
-		return js;
+		return is64 && a._type?.kind === "untyped" ? s._const64Js(a, js) : js;
 	});
 	const fold = (xs) => `${xs}.reduce((a, b) => (b ${cmp} a ? b : a))`;
 	if (args.length === 1) return args[0];
@@ -815,11 +807,16 @@ export const expressionGenMethods = {
 		switch (expr.kind) {
 			case "BasicLit":
 				if (expr.litKind === "STRING") return JSON.stringify(expr.value);
-				if (
-					(this._is64BitInt(expr._type) || expr._is64Bit) &&
-					(expr.litKind === "INT" || expr._const?.k === "INT")
-				) {
-					return `${expr.value}n`;
+				{
+					const lit64 = expr._const
+						? this._gen64BitFoldedConst(expr, expr._const)
+						: null;
+					if (lit64 !== null) return lit64;
+					if (
+						(this._is64BitInt(expr._type) || expr._is64Bit) &&
+						expr.litKind === "INT"
+					)
+						return `${expr.value}n`;
 				}
 				if (expr._const?.k === "INT")
 					this._warnConstPrecision(expr._const, expr);
@@ -882,14 +879,22 @@ export const expressionGenMethods = {
 	},
 
 	_gen64BitFoldedConst(expr, val) {
-		if (
-			(this._is64BitInt(expr._type) || expr._is64Bit) &&
-			(val.k === "INT" || expr._intConst)
-		) {
+		if (this._is64BitInt(expr._type) || expr._is64Bit) {
 			const n = constIntValue(val);
 			if (n !== null) return n < 0n ? `(${n}n)` : `${n}n`;
 		}
 		return null;
+	},
+
+	// `js` of an untyped operand in a 64-bit slot, as a BigInt: an integral
+	// constant becomes its exact `<n>n` literal (also a named constant, whose
+	// declaration holds a Number); an operand already generated as a BigInt
+	// stays; anything else becomes `BigInt(js)` when `fallbackBigInt`.
+	_const64Js(node, js, { fallbackBigInt = false } = {}) {
+		const n = constIntValue(node?._const);
+		if (n !== null) return n < 0n ? `(${n}n)` : `${n}n`;
+		if (node?._is64Bit || this._is64BitInt(node?._type)) return js;
+		return fallbackBigInt ? `BigInt(${js})` : js;
 	},
 
 	// An untyped constant converted to float32 (`var c float32 = 0.01`) is
@@ -1552,10 +1557,7 @@ export const expressionGenMethods = {
 		}
 		const code = this.genExpr(expr.operand);
 		if (this._is64BitInt(expr._type) || expr._is64Bit) {
-			let operandCode = code;
-			if (!operandCode.endsWith("n") && /^-?\d+$/.test(operandCode)) {
-				operandCode = `${operandCode}n`;
-			}
+			const operandCode = this._const64Js(expr.operand, code);
 			if (op === "+") return operandCode;
 			const wrap = this._is64BitUnsigned(expr._type)
 				? "BigInt.asUintN"
@@ -3003,7 +3005,7 @@ export const expressionGenMethods = {
 		// A slice: every element goes back to its zero value (the length stays).
 		const st = t?.kind === "named" ? t.underlying : t;
 		const zero = this.zeroValueForType(st?.elem);
-		if (/^(new |\{|\[|Array|__nm\()|\$z_/.test(zero))
+		if (this._needsFreshZero(st?.elem))
 			return `((__s) => { if (__s) for (let __i = 0; __i < __s.length; __i++) __s[__i] = ${zero}; })(${js})`;
 		return `(${js})?.fill(${zero})`;
 	},
@@ -3057,15 +3059,9 @@ export const expressionGenMethods = {
 		const elems = expr.args.slice(1).map((a) => {
 			if (a._spread) return spreadOf(a);
 			const val = this.genValueExpr(a);
-			if (
-				is64Elem &&
-				a._type?.kind === "untyped" &&
-				!val.endsWith("n") &&
-				/^-?\d+$/.test(val)
-			) {
-				return `${val}n`;
-			}
-			return val;
+			return is64Elem && a._type?.kind === "untyped"
+				? this._const64Js(a, val)
+				: val;
 		});
 		if (elems.length === 0) return slice;
 		this.useHelper("append");
@@ -3153,8 +3149,8 @@ export const expressionGenMethods = {
 				zero = this.zeroValueForTypeNode(elemNode);
 			}
 			// If zero value is a constructor call, use a factory function so each element is distinct
-			if (zero.startsWith("new ") || zero.includes("$z_")) {
-				return withCap((k) => `Array.from({length: ${k}}, () => ${zero})`);
+			if (this._needsFreshZero(elemResolved, elemNode)) {
+				return withCap((k) => `Array.from({length: ${k}}, () => (${zero}))`);
 			}
 			return withCap((k) => `new Array(${k}).fill(${zero})`);
 		}
@@ -3854,6 +3850,7 @@ export const expressionGenMethods = {
 					n,
 					ctor,
 					this.zeroValueForTypeNode(typeNode.elem),
+					this._needsFreshZero(null, typeNode.elem),
 				);
 			}
 			case "MapType":
@@ -3906,11 +3903,60 @@ export const expressionGenMethods = {
 		return this.strict ? "__nilmap" : "__nm()";
 	},
 
-	_arrayZero(n, ctor, elemZero) {
+	// Whether the zero value of a type is a mutable object that every element
+	// of a slice or array needs its own copy of. Decided from the Go type (or,
+	// when only the AST type node is known, from the node), never from the
+	// emitted JS text. Immutable zeros (numbers, strings, nil, the frozen
+	// complex zero, the frozen strict-mode nil map) may be shared.
+	_needsFreshZero(t, node) {
+		if (t) {
+			switch (t.kind) {
+				case "basic":
+					return false;
+				case "slice":
+				case "pointer":
+				case "func":
+				case "interface":
+				case "chan":
+					return false;
+				case "map":
+					return !this.strict;
+				case "named":
+					return t.underlying?.kind === "basic" ||
+						t.underlying?.kind === "slice" ||
+						t.underlying?.kind === "pointer" ||
+						t.underlying?.kind === "func" ||
+						t.underlying?.kind === "interface" ||
+						t.underlying?.kind === "chan" ||
+						(t.underlying?.kind === "map" && this.strict)
+						? false
+						: true;
+				default:
+					return true;
+			}
+		}
+		if (!node) return false;
+		switch (node.kind) {
+			case "SliceType":
+			case "PointerType":
+			case "FuncType":
+			case "InterfaceType":
+			case "ChanType":
+				return false;
+			case "MapType":
+				return !this.strict;
+			case "Ident":
+			case "TypeName":
+				return this._zeroForBasicName(node.name) === null;
+			default:
+				return true;
+		}
+	},
+
+	_arrayZero(n, ctor, elemZero, elemFresh) {
 		if (ctor) return `new ${ctor}(${n})`;
 		if (n === 0) return "[]";
-		if (/^(new |\{|\[|Array|__nm\()|\$z_/.test(elemZero))
-			return `Array.from({ length: ${n} }, () => (${elemZero}))`;
+		if (elemFresh) return `Array.from({ length: ${n} }, () => (${elemZero}))`;
 		return `new Array(${n}).fill(${elemZero})`;
 	},
 
@@ -3927,6 +3973,7 @@ export const expressionGenMethods = {
 					Number(t.size ?? 0) || 0,
 					typedArrayConstructorForElem(t.elem),
 					this.zeroValueForType(t.elem),
+					this._needsFreshZero(t.elem),
 				);
 			case "map":
 				return this._nilMapZero();
@@ -4142,10 +4189,12 @@ export const expressionGenMethods = {
 		let r = this.genExpr(expr.right);
 		// An untyped operand is a literal (`3` -> `3n`) or a named constant,
 		// which holds a Number.
-		const lit = (js) => (/^-?\d+$/.test(js) ? `${js}n` : `BigInt(${js})`);
-		if (expr.left._type?.kind === "untyped" && !l.endsWith("n")) l = lit(l);
+		const opts = { fallbackBigInt: true };
+		if (expr.left._type?.kind === "untyped")
+			l = this._const64Js(expr.left, l, opts);
 		else if (!this._is64BitInt(expr.left?._type)) l = `BigInt(${l})`;
-		if (expr.right._type?.kind === "untyped" && !r.endsWith("n")) r = lit(r);
+		if (expr.right._type?.kind === "untyped")
+			r = this._const64Js(expr.right, r, opts);
 		else if (!this._is64BitInt(expr.right?._type)) r = `BigInt(${r})`;
 		return this._gen64BitBinary(expr.op, l, r, expr._type);
 	},
@@ -4178,9 +4227,9 @@ export const expressionGenMethods = {
 	_coerceUntyped64(expr, l, r, isLeft64, isRight64) {
 		if (expr.op === "<<" || expr.op === ">>") return [l, r];
 		if (isLeft64 && expr.right?._type?.kind === "untyped") {
-			if (!r.endsWith("n") && /^-?\d+$/.test(r)) return [l, `${r}n`];
+			return [l, this._const64Js(expr.right, r)];
 		} else if (isRight64 && expr.left?._type?.kind === "untyped") {
-			if (!l.endsWith("n") && /^-?\d+$/.test(l)) return [`${l}n`, r];
+			return [this._const64Js(expr.left, l), r];
 		}
 		return [l, r];
 	},
