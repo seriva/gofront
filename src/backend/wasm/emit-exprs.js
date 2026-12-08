@@ -1189,6 +1189,42 @@ export class ExprsEmitter {
 		});
 	}
 
+	// Emits `i = 0; while i < n { body; i++ }`, or with `backward` the mirror
+	// `i = n - 1; while i >= 0 { body; i-- }` (for overlapping copies). The
+	// helper owns the block/loop pair, so `body` never sees branch depths.
+	_emitIndexedCopyLoop(iTmp, nTmp, body, { backward = false } = {}) {
+		if (backward) {
+			this.pushInstruction({ op: "local.get", index: nTmp });
+			this.pushInstruction({ op: "i32.const", value: 1 });
+			this.pushInstruction("i32.sub");
+		} else {
+			this.pushInstruction({ op: "i32.const", value: 0 });
+		}
+		this.pushInstruction({ op: "local.set", index: iTmp });
+
+		this.pushInstruction({ op: "block", blockType: "void" });
+		this.pushInstruction({ op: "loop", blockType: "void" });
+		this.pushInstruction({ op: "local.get", index: iTmp });
+		if (backward) {
+			this.pushInstruction({ op: "i32.const", value: 0 });
+			this.pushInstruction("i32.lt_s");
+		} else {
+			this.pushInstruction({ op: "local.get", index: nTmp });
+			this.pushInstruction("i32.ge_s");
+		}
+		this.pushInstruction({ op: "br_if", depth: 1 });
+
+		body();
+
+		this.pushInstruction({ op: "local.get", index: iTmp });
+		this.pushInstruction({ op: "i32.const", value: 1 });
+		this.pushInstruction(backward ? "i32.sub" : "i32.add");
+		this.pushInstruction({ op: "local.set", index: iTmp });
+		this.pushInstruction({ op: "br", depth: 0 });
+		this.pushInstruction("end");
+		this.pushInstruction("end");
+	}
+
 	_emitArrayCopy(arrInfo, elemGoType) {
 		const isValStruct =
 			isStructType(elemGoType, this.mod.checker, this.mod) &&
@@ -1246,85 +1282,34 @@ export class ExprsEmitter {
 		this.pushInstruction("i32.and");
 		this.pushInstruction({ op: "if", blockType: "void" });
 
+		const copyElem = () => {
+			this.pushInstruction({ op: "local.get", index: dstArrTmp });
+			this.pushInstruction({ op: "local.get", index: dstOffTmp });
+			this.pushInstruction({ op: "local.get", index: iTmp });
+			this.pushInstruction("i32.add");
+
+			this.pushInstruction({ op: "local.get", index: srcArrTmp });
+			this.pushInstruction({ op: "local.get", index: srcOffTmp });
+			this.pushInstruction({ op: "local.get", index: iTmp });
+			this.pushInstruction("i32.add");
+			this.pushInstruction({ op: "array.get", typeIndex: arrInfo.typeIndex });
+
+			if (isValArray) {
+				this.emitCopyArray(elemGoType);
+			} else if (sInfo) {
+				this.emitCloneStruct(sInfo, arrInfo.elemWType);
+			}
+
+			this.pushInstruction({ op: "array.set", typeIndex: arrInfo.typeIndex });
+		};
+
 		// Backwards copy: i from lenTmp - 1 down to 0
-		this.pushInstruction({ op: "local.get", index: lenTmp });
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("i32.sub");
-		this.pushInstruction({ op: "local.set", index: iTmp });
-
-		this.pushInstruction({ op: "block", blockType: "void" });
-		this.pushInstruction({ op: "loop", blockType: "void" });
-		this.pushInstruction({ op: "local.get", index: iTmp });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction("i32.lt_s");
-		this.pushInstruction({ op: "br_if", depth: 1 });
-
-		this.pushInstruction({ op: "local.get", index: dstArrTmp });
-		this.pushInstruction({ op: "local.get", index: dstOffTmp });
-		this.pushInstruction({ op: "local.get", index: iTmp });
-		this.pushInstruction("i32.add");
-
-		this.pushInstruction({ op: "local.get", index: srcArrTmp });
-		this.pushInstruction({ op: "local.get", index: srcOffTmp });
-		this.pushInstruction({ op: "local.get", index: iTmp });
-		this.pushInstruction("i32.add");
-		this.pushInstruction({ op: "array.get", typeIndex: arrInfo.typeIndex });
-
-		if (isValArray) {
-			this.emitCopyArray(elemGoType);
-		} else if (sInfo) {
-			this.emitCloneStruct(sInfo, arrInfo.elemWType);
-		}
-
-		this.pushInstruction({ op: "array.set", typeIndex: arrInfo.typeIndex });
-
-		this.pushInstruction({ op: "local.get", index: iTmp });
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("i32.sub");
-		this.pushInstruction({ op: "local.set", index: iTmp });
-		this.pushInstruction({ op: "br", depth: 0 });
-		this.pushInstruction("end");
-		this.pushInstruction("end");
+		this._emitIndexedCopyLoop(iTmp, lenTmp, copyElem, { backward: true });
 
 		this.pushInstruction("else");
 
 		// Forwards copy: i from 0 up to lenTmp - 1
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.set", index: iTmp });
-
-		this.pushInstruction({ op: "block", blockType: "void" });
-		this.pushInstruction({ op: "loop", blockType: "void" });
-		this.pushInstruction({ op: "local.get", index: iTmp });
-		this.pushInstruction({ op: "local.get", index: lenTmp });
-		this.pushInstruction("i32.ge_s");
-		this.pushInstruction({ op: "br_if", depth: 1 });
-
-		this.pushInstruction({ op: "local.get", index: dstArrTmp });
-		this.pushInstruction({ op: "local.get", index: dstOffTmp });
-		this.pushInstruction({ op: "local.get", index: iTmp });
-		this.pushInstruction("i32.add");
-
-		this.pushInstruction({ op: "local.get", index: srcArrTmp });
-		this.pushInstruction({ op: "local.get", index: srcOffTmp });
-		this.pushInstruction({ op: "local.get", index: iTmp });
-		this.pushInstruction("i32.add");
-		this.pushInstruction({ op: "array.get", typeIndex: arrInfo.typeIndex });
-
-		if (isValArray) {
-			this.emitCopyArray(elemGoType);
-		} else if (sInfo) {
-			this.emitCloneStruct(sInfo, arrInfo.elemWType);
-		}
-
-		this.pushInstruction({ op: "array.set", typeIndex: arrInfo.typeIndex });
-
-		this.pushInstruction({ op: "local.get", index: iTmp });
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("i32.add");
-		this.pushInstruction({ op: "local.set", index: iTmp });
-		this.pushInstruction({ op: "br", depth: 0 });
-		this.pushInstruction("end");
-		this.pushInstruction("end");
+		this._emitIndexedCopyLoop(iTmp, lenTmp, copyElem);
 
 		this.pushInstruction("end");
 
@@ -3535,32 +3520,16 @@ export class ExprsEmitter {
 		});
 		this.pushInstruction({ op: "local.set", index: arrTmp });
 		const iTmp = this.acquireTemp("i32");
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.set", index: iTmp });
-
-		this.pushInstruction({ op: "block", blockType: "void" });
-		this.pushInstruction({ op: "loop", blockType: "void" });
-		this.pushInstruction({ op: "local.get", index: iTmp });
-		this.pushInstruction({ op: "local.get", index: lenTmp });
-		this.pushInstruction("i32.ge_s");
-		this.pushInstruction({ op: "br_if", depth: 1 });
-
-		this.pushInstruction({ op: "local.get", index: arrTmp });
-		this.pushInstruction({ op: "local.get", index: iTmp });
-		this.pushInstruction({ op: "local.get", index: iTmp });
-		this.pushInstruction({
-			op: "call",
-			funcIndex: this.mod.getStrByteAtImportIndex(),
+		this._emitIndexedCopyLoop(iTmp, lenTmp, () => {
+			this.pushInstruction({ op: "local.get", index: arrTmp });
+			this.pushInstruction({ op: "local.get", index: iTmp });
+			this.pushInstruction({ op: "local.get", index: iTmp });
+			this.pushInstruction({
+				op: "call",
+				funcIndex: this.mod.getStrByteAtImportIndex(),
+			});
+			this.pushInstruction({ op: "array.set", typeIndex: arrInfo.typeIndex });
 		});
-		this.pushInstruction({ op: "array.set", typeIndex: arrInfo.typeIndex });
-
-		this.pushInstruction({ op: "local.get", index: iTmp });
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("i32.add");
-		this.pushInstruction({ op: "local.set", index: iTmp });
-		this.pushInstruction({ op: "br", depth: 0 });
-		this.pushInstruction("end");
-		this.pushInstruction("end");
 
 		this.pushInstruction({ op: "local.get", index: arrTmp });
 		this.pushInstruction({ op: "i32.const", value: 0 });
@@ -3773,33 +3742,17 @@ export class ExprsEmitter {
 		});
 
 		const iTmp = this.acquireTemp("i32");
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.set", index: iTmp });
-
-		this.pushInstruction({ op: "block", blockType: "void" });
-		this.pushInstruction({ op: "loop", blockType: "void" });
-		this.pushInstruction({ op: "local.get", index: iTmp });
-		this.pushInstruction({ op: "local.get", index: lenTmp });
-		this.pushInstruction("i32.ge_s");
-		this.pushInstruction({ op: "br_if", depth: 1 });
-
-		this.pushInstruction({ op: "local.get", index: arrTmp });
-		this.pushInstruction({ op: "local.get", index: offTmp });
-		this.pushInstruction({ op: "local.get", index: iTmp });
-		this.pushInstruction("i32.add");
-		this.pushInstruction({ op: "array.get", typeIndex: arrInfo.typeIndex });
-		this.pushInstruction({
-			op: "call",
-			funcIndex: this.mod.getBytesToStrPushImportIndex(),
+		this._emitIndexedCopyLoop(iTmp, lenTmp, () => {
+			this.pushInstruction({ op: "local.get", index: arrTmp });
+			this.pushInstruction({ op: "local.get", index: offTmp });
+			this.pushInstruction({ op: "local.get", index: iTmp });
+			this.pushInstruction("i32.add");
+			this.pushInstruction({ op: "array.get", typeIndex: arrInfo.typeIndex });
+			this.pushInstruction({
+				op: "call",
+				funcIndex: this.mod.getBytesToStrPushImportIndex(),
+			});
 		});
-
-		this.pushInstruction({ op: "local.get", index: iTmp });
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("i32.add");
-		this.pushInstruction({ op: "local.set", index: iTmp });
-		this.pushInstruction({ op: "br", depth: 0 });
-		this.pushInstruction("end");
-		this.pushInstruction("end");
 
 		this.pushInstruction({
 			op: "call",

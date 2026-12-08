@@ -1,6 +1,9 @@
 // GoFront test suite — generics (type parameters, inference, constraints)
 
 import { fileURLToPath } from "node:url";
+import { mentionsTypeParam as jsMentionsTypeParam } from "../../../src/backend/js/expressions.js";
+import { mentionsTypeParam as loweringMentionsTypeParam } from "../../../src/lower/gen-types.js";
+import { mentionsTypeParam } from "../../../src/typechecker/types.js";
 import {
 	assert,
 	assertAllTargetsOutput,
@@ -6598,6 +6601,110 @@ func main() {
 	],
 ]) {
 	test(`${name}`, () => assertAllTargetsOutput(src, out));
+}
+
+// ═════════════════════════════════════════════════════════════
+// mentionsTypeParam: one traversal, three option sets
+// ═════════════════════════════════════════════════════════════
+
+section("Generics — mentionsTypeParam");
+
+{
+	const T = { kind: "typeParam", name: "T" };
+	const INT = { kind: "basic", name: "int" };
+	const fn = (...params) => ({ kind: "func", params, returns: [] });
+	const inner = {
+		kind: "named",
+		name: "Inner",
+		typeArgs: [T],
+		underlying: { kind: "struct", fields: new Map([["v", T]]) },
+	};
+	const node = { kind: "named", name: "Node", typeArgs: [], underlying: null };
+	node.underlying = {
+		kind: "struct",
+		fields: new Map([["next", { kind: "pointer", base: node }]]),
+	};
+	let deep = T;
+	for (let i = 0; i < 17; i++) deep = { kind: "slice", elem: deep };
+	const iface = (name) => ({
+		kind: "interface",
+		...(name ? { name } : {}),
+		methods: new Map([["M", fn(T)]]),
+	});
+	const struct = (name, fields) => ({
+		kind: "struct",
+		...(name ? { name } : {}),
+		fields: new Map(Object.entries(fields)),
+	});
+	// [name, type, default, followUnderlying+skipNamedComposite, skipNamedComposite]
+	const shapes = [
+		["bare typeParam", T, true, true, true],
+		["basic int", INT, false, false, false],
+		["[]T", { kind: "slice", elem: T }, true, true, true],
+		["*T", { kind: "pointer", base: T }, true, true, true],
+		["map[int]T", { kind: "map", key: INT, value: T }, true, true, true],
+		["func(T)", fn(T), true, true, true],
+		["func(int)", fn(INT), false, false, false],
+		[
+			"named with typeArgs",
+			{ kind: "named", name: "G", typeArgs: [T], underlying: INT },
+			true,
+			true,
+			true,
+		],
+		[
+			"named, only underlying mentions T",
+			{
+				kind: "named",
+				name: "Box",
+				typeArgs: [],
+				underlying: { kind: "slice", elem: T },
+			},
+			false,
+			true,
+			false,
+		],
+		["anonymous struct with T field", struct(null, { a: T }), true, true, true],
+		[
+			"anonymous struct without T",
+			struct(null, { a: INT }),
+			false,
+			false,
+			false,
+		],
+		["named struct with T field", struct("S", { a: T }), true, false, false],
+		[
+			"named struct embedding Inner[T]",
+			struct("S2", { Inner: inner }),
+			true,
+			false,
+			false,
+		],
+		["anonymous interface{ M(T) }", iface(null), true, true, true],
+		["named interface{ M(T) }", iface("I"), true, false, false],
+		["self-referential named type", node, false, false, false],
+		["T nested 17 levels deep", deep, true, true, true],
+	];
+	for (const [name, t, dflt, lowering, js] of shapes) {
+		test(`mentionsTypeParam: ${name}`, () => {
+			assertEqual(mentionsTypeParam(t), dflt, "default");
+			assertEqual(
+				mentionsTypeParam(t, {
+					followUnderlying: true,
+					skipNamedComposite: true,
+				}),
+				lowering,
+				"followUnderlying + skipNamedComposite",
+			);
+			assertEqual(
+				mentionsTypeParam(t, { skipNamedComposite: true }),
+				js,
+				"skipNamedComposite",
+			);
+			assertEqual(loweringMentionsTypeParam(t), lowering, "lowering preset");
+			assertEqual(jsMentionsTypeParam(t), js, "JS backend preset");
+		});
+	}
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

@@ -115,19 +115,19 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02; re-verified on `5c7ab6d5`,
   - Done when: `method-expr.js` has no local `isVoid` and uses `const noResult = (t) => !t || isVoid(t)` (shared `isVoid`) at all 5 sites, `src/link/stdlib.js` has no `/^[A-Z]/` and calls `isExported` at its 3 sites, and `npm run check && node test/unit/run.js wasm/closures.test.js wasm/interfaces.test.js compiler/stdlib-go.test.js` passes.
 
 ### Phase 2: Unify `mentionsTypeParam` & backend emission loops
-- [ ] Task 2.1: Add the shared `mentionsTypeParam` to `types.js` and use it in the checker
+- [x] Task 2.1: Add the shared `mentionsTypeParam` to `types.js` and use it in the checker
   - Files: `src/typechecker/types.js`, `src/typechecker/expressions.js`
   - Test: `test/unit/types/generics.test.js` (failing unit test written first, importing `mentionsTypeParam` from `src/typechecker/types.js`: a table of shapes — bare `typeParam`, `[]T`, `*T`, `map[K]V`, `func(T)`, `named` with `typeArgs`, `named` whose only mention is in `underlying`, anonymous and named `struct` with a `T` field (incl. an embedded `Inner[T]`), named and anonymous `interface{ M(T) }`, a self-referential named type — checked under the default, `{ followUnderlying: true, skipNamedComposite: true }`, and `{ skipNamedComposite: true }` options; expected values are what the 3 old copies return, recorded before the edit)
   - Done when: `src/typechecker/expressions.js` has no local `mentionsTypeParam` and calls the shared one with default options, and `npm run check && node test/unit/run.js types/generics.test.js wasm/generics.test.js` passes.
-- [ ] Task 2.2: Extract shared WASM map bucket-probe / entry-walk and indexed copy-loop helpers
+- [x] Task 2.2: Extract shared WASM map bucket-probe / entry-walk and indexed copy-loop helpers
   - Files: `src/backend/wasm/emit-maps.js`, `src/backend/wasm/emit-exprs.js`
   - Test: `test/unit/wasm/map-keys.test.js`, `test/unit/wasm/maps.test.js`, `test/unit/wasm/arrays.test.js`, `test/unit/wasm/slices.test.js` (lookup, comma-ok, set incl. growth, delete, the `keys`/`values` map projection helpers, `copy` incl. overlapping, `[]byte(s)`, `string(b)`; outputs unchanged and modules pass `WebAssembly.validate`)
   - Done when: `emitMapLookup`, `emitMapSet`, and `emitMapDelete` share one `_emitMapBucketProbe`, which with `emitMapProject` shares one `_emitMapEntryWalk`; `_emitArrayCopy`, `_emitStringToByteSlice`, and `_emitByteSliceToString` share one `_emitIndexedCopyLoop`; and `node test/unit/run.js wasm/map-keys.test.js wasm/maps.test.js wasm/arrays.test.js wasm/slices.test.js wasm/golden.test.js` passes.
-- [ ] Task 2.3: Extract shared JS switch-temp and named-return helpers
+- [x] Task 2.3: Extract shared JS switch-temp and named-return helpers
   - Files: `src/backend/js/statements.js`, `src/backend/js/index.js`
   - Test: `test/unit/language/switches.test.js`, `test/unit/language/control-flow.test.js`, `test/unit/language/value-semantics.test.js` (complex, type-param, pointer/interface, struct, map, and interface switches; named returns with 1 and several results, bare `return`, and `defer`+`recover` paths; output unchanged)
   - Done when: the 6 switch-case builders share one `_allocSwitchTemp()` helper, `_genBody` (2 sites) and `_genReturnStmt` (2 sites) share one `_namedReturnExpr()` helper, and `npm run check && node test/unit/run.js language/switches.test.js language/control-flow.test.js language/value-semantics.test.js` passes.
-- [ ] Task 2.4: Turn the lowering and JS-backend `mentionsTypeParam` copies into presets
+- [x] Task 2.4: Turn the lowering and JS-backend `mentionsTypeParam` copies into presets
   - Files: `src/lower/gen-types.js`, `src/backend/js/expressions.js`
   - Test: the Task 2.1 table in `test/unit/types/generics.test.js` extended with the two presets imported from `src/lower/gen-types.js` and `src/backend/js/expressions.js` (failing first: a type parameter nested 17 levels deep is found by the JS preset)
   - Done when: both files export `mentionsTypeParam` as a one-line call to the shared helper with their preset, no other `mentionsTypeParam` implementation remains outside `types.js` and `resolve.js#_mentionsTypeParam`, and `npm run check && node test/unit/run.js types/generics.test.js wasm/generics.test.js stdlib/fmt.test.js types/dynamic-types.test.js` passes.

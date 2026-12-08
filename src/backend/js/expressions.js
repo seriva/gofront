@@ -22,6 +22,7 @@ import {
 	isComplex,
 	isComplex64,
 	isTypedArraySlice,
+	mentionsTypeParam as sharedMentionsTypeParam,
 	typedArrayConstructorForElem,
 	typeStr,
 } from "../../typechecker/types.js";
@@ -149,43 +150,8 @@ export function isGenericComposite(t) {
 const COMPOSITE_KINDS = new Set(["slice", "array", "map"]);
 
 // True when type `t` mentions a type parameter anywhere.
-export function mentionsTypeParam(t, depth = 0) {
-	if (!t || depth > 16) return false;
-	switch (t.kind) {
-		case "typeParam":
-			return true;
-		case "slice":
-		case "array":
-			return mentionsTypeParam(t.elem, depth + 1);
-		case "pointer":
-			return mentionsTypeParam(t.base, depth + 1);
-		case "map":
-			return (
-				mentionsTypeParam(t.key, depth + 1) ||
-				mentionsTypeParam(t.value, depth + 1)
-			);
-		case "func":
-			return [...(t.params ?? []), ...(t.returns ?? [])].some((x) =>
-				mentionsTypeParam(x, depth + 1),
-			);
-		case "named":
-			return (t.typeArgs ?? []).some((x) => mentionsTypeParam(x, depth + 1));
-		case "struct":
-			if (t.name) return false;
-			return t._structFields
-				? t._structFields.some((f) => mentionsTypeParam(f.type, depth + 1))
-				: [...(t.fields?.values() ?? [])].some((x) =>
-						mentionsTypeParam(x, depth + 1),
-					);
-		case "interface":
-			if (t.name) return false;
-			return [...(t.methods?.values() ?? [])].some((f) =>
-				mentionsTypeParam({ ...f, kind: "func" }, depth + 1),
-			);
-		default:
-			return false;
-	}
-}
+export const mentionsTypeParam = (t) =>
+	sharedMentionsTypeParam(t, { skipNamedComposite: true });
 
 // How an instance of a generic struct is identified at run time: the type
 // arguments' printed form, kept after the zero-value factories in the
