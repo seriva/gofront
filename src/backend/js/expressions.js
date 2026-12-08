@@ -815,11 +815,16 @@ export const expressionGenMethods = {
 		switch (expr.kind) {
 			case "BasicLit":
 				if (expr.litKind === "STRING") return JSON.stringify(expr.value);
-				if (
-					(this._is64BitInt(expr._type) || expr._is64Bit) &&
-					(expr.litKind === "INT" || expr._const?.k === "INT")
-				) {
-					return `${expr.value}n`;
+				{
+					const lit64 = expr._const
+						? this._gen64BitFoldedConst(expr, expr._const)
+						: null;
+					if (lit64 !== null) return lit64;
+					if (
+						(this._is64BitInt(expr._type) || expr._is64Bit) &&
+						expr.litKind === "INT"
+					)
+						return `${expr.value}n`;
 				}
 				if (expr._const?.k === "INT")
 					this._warnConstPrecision(expr._const, expr);
@@ -882,10 +887,7 @@ export const expressionGenMethods = {
 	},
 
 	_gen64BitFoldedConst(expr, val) {
-		if (
-			(this._is64BitInt(expr._type) || expr._is64Bit) &&
-			(val.k === "INT" || expr._intConst)
-		) {
+		if (this._is64BitInt(expr._type) || expr._is64Bit) {
 			const n = constIntValue(val);
 			if (n !== null) return n < 0n ? `(${n}n)` : `${n}n`;
 		}
