@@ -1070,10 +1070,10 @@ export function mergeDeclaration(prior, next) {
 		return merge(ns, other, a, b);
 	};
 	// The type of a namespace and another type: the other one.
-	const type = side(prior.type, next.type, (ns, other, a, b) =>
+	const type = side(prior.type, next.type, (ns, other, _a, b) =>
 		isPackageNs(ns) && ns !== other ? other : b,
 	);
-	const value = side(prior.value, next.value, (ns, other, a, b) =>
+	const value = side(prior.value, next.value, (ns, other, _a, b) =>
 		isPackageNs(ns) ? withNamespaceMembers(other, ns) : b,
 	);
 	return { type, value };
