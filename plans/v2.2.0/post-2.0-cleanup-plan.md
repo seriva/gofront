@@ -141,7 +141,7 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02; re-verified on `5c7ab6d5`,
   - Files: `src/lower/gen-types.js`, `src/lower/fmt-formatters.js`, `src/lower/json-codecs.js`
   - Test: `test/unit/compiler/lower.test.js` (failing test written first: `fmt-formatters.js` source has no `./json-codecs.js` import, and `gen-types.js` exports `methodOf`, `holdsFunc`, `INT_KINDS`, `UINT_KINDS`, `ALIAS`, `unalias`, `q`)
   - Done when: `fmt-formatters.js` and `json-codecs.js` import all 7 from `./gen-types.js` with no local copies and no sibling import, and `npm run check && node test/unit/run.js compiler/lower.test.js builtins/json.test.js stdlib/fmt.test.js builtins/fmt-verbs.test.js` passes.
-- [ ] Task 3.3: Syntax-check every embedded JS runtime helper string
+- [x] Task 3.3: Syntax-check every embedded JS runtime helper string
   - Files: `test/unit/compiler/shared-helpers.test.js`
   - Test: `test/unit/compiler/shared-helpers.test.js` (new test: parse every `HELPER_*` export of `src/backend/js/runtime.js` with `new vm.Script(...)`, assert the count is > 0, and report every name that throws)
   - Done when: the test parses all 49 helpers and `npm run check && node test/unit/run.js compiler/shared-helpers.test.js` passes.
