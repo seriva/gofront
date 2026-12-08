@@ -115,12 +115,35 @@ func f(b webgpu.Buffer, u Buffer) int {
 	assertEqual(errors.length, 0);
 });
 
-test("a user type named like a package type keeps its own members", () => {
-	const { errors } = check(`type Buffer struct{ n int }
+const checkRejectCases = [
+	[
+		"a user type named like a package type keeps its own members",
+		"type Buffer struct{ n int }\n\nfunc f(u Buffer) int { return u.size }",
+		"size",
+	],
+	[
+		"a member type is checked against its package type",
+		"func f(d dom.Document) {\n\tvar b webgpu.Buffer = d.documentElement\n\t_ = b\n}",
+		"(value of type dom.Element) as webgpu.Buffer",
+	],
+	[
+		"a misspelled member of a package type is rejected",
+		"func f(e dom.Element) string { return e.idd }",
+		"idd",
+	],
+	[
+		"a base type is not assignable to the package type that extends it",
+		"func f(t dom.EventTarget) {\n\tvar d webgpu.Device = t\n\t_ = d\n}",
+		"cannot use",
+	],
+];
 
-func f(u Buffer) int { return u.size }`);
-	assertErrorContains(errors, "size");
-});
+for (const [name, code, expected] of checkRejectCases) {
+	test(name, () => {
+		const { errors } = check(code);
+		assertErrorContains(errors, expected);
+	});
+}
 
 test("an unbound package qualifier is undefined", () => {
 	const { errors } = check("func f(b webgpu.Buffer) {}", [gpuPkg()], false);
@@ -185,14 +208,6 @@ test("a member type resolves through slices and nullable unions", () => {
 	assertEqual(errors.length, 0);
 });
 
-test("a member type is checked against its package type", () => {
-	const { errors } = check(`func f(d dom.Document) {
-	var b webgpu.Buffer = d.documentElement
-	_ = b
-}`);
-	assertErrorContains(errors, "(value of type dom.Element) as webgpu.Buffer");
-});
-
 test("a function result resolves in its package", () => {
 	const { errors } = check(`func f(d dom.Document) string {
 	e := d.getElementById("x")
@@ -211,11 +226,6 @@ test("a method of a package type takes a package type argument", () => {
 	q.submit()
 }`);
 	assertEqual(errors.length, 0);
-});
-
-test("a misspelled member of a package type is rejected", () => {
-	const { errors } = check(`func f(e dom.Element) string { return e.idd }`);
-	assertErrorContains(errors, "idd");
 });
 
 test("a package value is a member of the qualifier", () => {
@@ -248,14 +258,6 @@ test("a type extending another package's type is assignable to it", () => {
 	_ = t
 }`);
 	assertEqual(errors.length, 0);
-});
-
-test("a base type is not assignable to the package type that extends it", () => {
-	const { errors } = check(`func f(t dom.EventTarget) {
-	var d webgpu.Device = t
-	_ = d
-}`);
-	assertErrorContains(errors, "cannot use");
 });
 
 test("an assertion to a package type passes the value through", () => {
@@ -394,15 +396,40 @@ func main() {
 	assert(!/\bdom\./.test(res.js), "emitted the qualifier");
 });
 
-test("an unused declaration import is reported", () => {
-	const { errors } = build(`package main
+const buildRejectCases = [
+	[
+		"an unused declaration import is reported",
+		'package main\n\nimport "gofront/dom"\n\nfunc main() { println("x") }\n',
+		"'dom' imported and not used",
+	],
+	[
+		"an unknown gofront package is an unsupported-package error",
+		'package main\n\nimport "gofront/unknown"\n\nfunc main() { println(unknown.X) }\n',
+		"unsupported package 'gofront/unknown'",
+	],
+	[
+		"a declaration import from a wasm package is rejected",
+		'//gofront:target wasm\npackage main\n\nimport "gofront/dom"\n\nfunc main() { var e dom.Element; println(e == nil) }\n',
+		"'gofront/dom' is only available in js packages",
+	],
+	[
+		"a declaration import from a both package is rejected",
+		'//gofront:target both\npackage main\n\nimport "gofront/dom"\n\nfunc main() { var e dom.Element; println(e == nil) }\n',
+		"'gofront/dom' is only available in js packages",
+	],
+	[
+		"an unknown gofront package is rejected in a wasm package",
+		'//gofront:target wasm\npackage main\n\nimport "gofront/unknown"\n\nfunc main() { println(unknown.X) }\n',
+		"unsupported package 'gofront/unknown'",
+	],
+];
 
-import "gofront/dom"
-
-func main() { println("x") }
-`);
-	assertErrorContains(errors, "'dom' imported and not used");
-});
+for (const [name, code, expected] of buildRejectCases) {
+	test(name, () => {
+		const { errors } = build(code);
+		assertErrorContains(errors, expected);
+	});
+}
 
 test("a declaration import can take an alias", () => {
 	const { errors } = build(`package main
@@ -461,55 +488,6 @@ func main() {
 `);
 	assertEqual(errors.length, 0);
 	assertEqual(parsed, 2);
-});
-
-test("a declaration import from a wasm package is rejected", () => {
-	const { errors } = build(
-		`//gofront:target wasm
-package main
-
-import "gofront/dom"
-
-func main() { var e dom.Element; println(e == nil) }
-`,
-	);
-	assertErrorContains(errors, "'gofront/dom' is only available in js packages");
-});
-
-test("a declaration import from a both package is rejected", () => {
-	const { errors } = build(
-		`//gofront:target both
-package main
-
-import "gofront/dom"
-
-func main() { var e dom.Element; println(e == nil) }
-`,
-	);
-	assertErrorContains(errors, "'gofront/dom' is only available in js packages");
-});
-
-test("an unknown gofront package is an unsupported-package error", () => {
-	const { errors } = build(`package main
-
-import "gofront/unknown"
-
-func main() { println(unknown.X) }
-`);
-	assertErrorContains(errors, "unsupported package 'gofront/unknown'");
-});
-
-test("an unknown gofront package is rejected in a wasm package", () => {
-	const { errors } = build(
-		`//gofront:target wasm
-package main
-
-import "gofront/unknown"
-
-func main() { println(unknown.X) }
-`,
-	);
-	assertErrorContains(errors, "unsupported package 'gofront/unknown'");
 });
 
 test("a package missing from the stdlib tree is unsupported", () => {
@@ -1086,16 +1064,25 @@ func main() {}`);
 	assertErrorContains(errors, "member entries");
 });
 
-test("a dictionary member of the declared element type still checks its keys", () => {
-	const { errors } = gpuLists(`func f(dev webgpu.Device) {
-	dev.createBindGroupLayout(map[string]any{
-		"entries": []webgpu.BindGroupLayoutEntry{map[string]any{"bindin": 0}},
-	})
-}
+const gpuListsRejectCases = [
+	[
+		"a dictionary member of the declared element type still checks its keys",
+		'func f(dev webgpu.Device) {\n\tdev.createBindGroupLayout(map[string]any{\n\t\t"entries": []webgpu.BindGroupLayoutEntry{map[string]any{"bindin": 0}},\n\t})\n}\n\nfunc main() {}',
+		"unknown member 'bindin'",
+	],
+	[
+		"a parenthesised union list member checks the keys of its elements",
+		'func f(dev webgpu.Device) {\n\tdev.createFragment(map[string]any{\n\t\t"targets": []webgpu.ColorTargetState{map[string]any{"formt": "bgra8unorm"}},\n\t})\n}\n\nfunc main() {}',
+		"unknown member 'formt'",
+	],
+];
 
-func main() {}`);
-	assertErrorContains(errors, "unknown member 'bindin'");
-});
+for (const [name, code, expected] of gpuListsRejectCases) {
+	test(name, () => {
+		const { errors } = gpuLists(code);
+		assertErrorContains(errors, expected);
+	});
+}
 
 test("a parenthesised union list member takes a slice of its element type", () => {
 	const { errors } = gpuLists(`func f(dev webgpu.Device) {
@@ -1106,17 +1093,6 @@ test("a parenthesised union list member takes a slice of its element type", () =
 
 func main() {}`);
 	assertEqual(errors.map((e) => e.message).join(), "");
-});
-
-test("a parenthesised union list member checks the keys of its elements", () => {
-	const { errors } = gpuLists(`func f(dev webgpu.Device) {
-	dev.createFragment(map[string]any{
-		"targets": []webgpu.ColorTargetState{map[string]any{"formt": "bgra8unorm"}},
-	})
-}
-
-func main() {}`);
-	assertErrorContains(errors, "unknown member 'formt'");
 });
 
 test("a parenthesised union list member rejects a slice of any", () => {
