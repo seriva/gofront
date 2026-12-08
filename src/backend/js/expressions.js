@@ -3003,7 +3003,7 @@ export const expressionGenMethods = {
 		// A slice: every element goes back to its zero value (the length stays).
 		const st = t?.kind === "named" ? t.underlying : t;
 		const zero = this.zeroValueForType(st?.elem);
-		if (/^(new |\{|\[|Array|__nm\()|\$z_/.test(zero))
+		if (this._needsFreshZero(st?.elem))
 			return `((__s) => { if (__s) for (let __i = 0; __i < __s.length; __i++) __s[__i] = ${zero}; })(${js})`;
 		return `(${js})?.fill(${zero})`;
 	},
@@ -3153,8 +3153,8 @@ export const expressionGenMethods = {
 				zero = this.zeroValueForTypeNode(elemNode);
 			}
 			// If zero value is a constructor call, use a factory function so each element is distinct
-			if (zero.startsWith("new ") || zero.includes("$z_")) {
-				return withCap((k) => `Array.from({length: ${k}}, () => ${zero})`);
+			if (this._needsFreshZero(elemResolved, elemNode)) {
+				return withCap((k) => `Array.from({length: ${k}}, () => (${zero}))`);
 			}
 			return withCap((k) => `new Array(${k}).fill(${zero})`);
 		}
@@ -3854,6 +3854,7 @@ export const expressionGenMethods = {
 					n,
 					ctor,
 					this.zeroValueForTypeNode(typeNode.elem),
+					this._needsFreshZero(null, typeNode.elem),
 				);
 			}
 			case "MapType":
@@ -3906,11 +3907,60 @@ export const expressionGenMethods = {
 		return this.strict ? "__nilmap" : "__nm()";
 	},
 
-	_arrayZero(n, ctor, elemZero) {
+	// Whether the zero value of a type is a mutable object that every element
+	// of a slice or array needs its own copy of. Decided from the Go type (or,
+	// when only the AST type node is known, from the node), never from the
+	// emitted JS text. Immutable zeros (numbers, strings, nil, the frozen
+	// complex zero, the frozen strict-mode nil map) may be shared.
+	_needsFreshZero(t, node) {
+		if (t) {
+			switch (t.kind) {
+				case "basic":
+					return false;
+				case "slice":
+				case "pointer":
+				case "func":
+				case "interface":
+				case "chan":
+					return false;
+				case "map":
+					return !this.strict;
+				case "named":
+					return t.underlying?.kind === "basic" ||
+						t.underlying?.kind === "slice" ||
+						t.underlying?.kind === "pointer" ||
+						t.underlying?.kind === "func" ||
+						t.underlying?.kind === "interface" ||
+						t.underlying?.kind === "chan" ||
+						(t.underlying?.kind === "map" && this.strict)
+						? false
+						: true;
+				default:
+					return true;
+			}
+		}
+		if (!node) return false;
+		switch (node.kind) {
+			case "SliceType":
+			case "PointerType":
+			case "FuncType":
+			case "InterfaceType":
+			case "ChanType":
+				return false;
+			case "MapType":
+				return !this.strict;
+			case "Ident":
+			case "TypeName":
+				return this._zeroForBasicName(node.name) === null;
+			default:
+				return true;
+		}
+	},
+
+	_arrayZero(n, ctor, elemZero, elemFresh) {
 		if (ctor) return `new ${ctor}(${n})`;
 		if (n === 0) return "[]";
-		if (/^(new |\{|\[|Array|__nm\()|\$z_/.test(elemZero))
-			return `Array.from({ length: ${n} }, () => (${elemZero}))`;
+		if (elemFresh) return `Array.from({ length: ${n} }, () => (${elemZero}))`;
 		return `new Array(${n}).fill(${elemZero})`;
 	},
 
@@ -3927,6 +3977,7 @@ export const expressionGenMethods = {
 					Number(t.size ?? 0) || 0,
 					typedArrayConstructorForElem(t.elem),
 					this.zeroValueForType(t.elem),
+					this._needsFreshZero(t.elem),
 				);
 			case "map":
 				return this._nilMapZero();

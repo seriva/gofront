@@ -88,7 +88,7 @@ Fix the live correctness bugs that matter most for GoFront programs, each once a
 ## Implementation Tasks
 
 ### Phase 1: JS zero-value freshness and 64-bit constant emission
-- [ ] Task 1.1: Replace JS zero-value string regexes with one type-driven `_needsFreshZero` predicate
+- [x] Task 1.1: Replace JS zero-value string regexes with one type-driven `_needsFreshZero` predicate
   - Files: `src/backend/js/expressions.js`
   - Test: `test/unit/language/slices.test.js` (failing tests written first, `assertProgramOutput` unless noted: `make([]struct{ X int }, 2)`, `make([]struct{ X int }, 1, 3)` resliced to `s[:3]`, `make([][2]struct{ X int }, 2)`, and `make([]struct{ P *int; A [1]int }, 2)` — mutating element 0 leaves element 1 at zero; `js`-package only (`assertOutput(…, { targets: ["js"] })`): `make([]map[string]int, 2); s[0]["a"] = 1` → `1 0`; controls: `make([][2]int, 2)`, `make([]P, 2)`, `clear([]struct{ X int })`, `var a [2][2]struct{ X int }`, `new([2]struct{ X int })`)
   - Done when: `genClear`, `genMake`, and `_arrayZero` all use `this._needsFreshZero(type, typeNode)`, zero `/^(new |\{|\[|Array|__nm\()|\$z_/` or `zero.startsWith("new ")` regexes remain in `src/backend/js/`, and `node test/unit/run.js language/slices.test.js types/arrays.test.js language/arrays.test.js` + `npm run check` pass.
