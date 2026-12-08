@@ -4,7 +4,11 @@
 // src/lower/fmt-formatters.js), and holds what those generators share: the
 // imports the spelled code needs and the enumeration of the program's types.
 
-import { defaultType, suffixPackageName } from "../typechecker/types.js";
+import {
+	defaultType,
+	embeddedFieldName,
+	suffixPackageName,
+} from "../typechecker/types.js";
 import { forEachChild } from "./walk.js";
 
 export function under(t) {
@@ -120,6 +124,17 @@ function declaredNames(programs) {
 	return names;
 }
 
+// The package names of the local packages (relative import paths) the
+// programs import, however they alias them.
+function localImportNames(programs) {
+	const names = new Set();
+	for (const p of programs)
+		for (const imp of p.imports ?? [])
+			for (const spec of imp.imports)
+				if (spec.path.startsWith(".")) names.add(canonicalName(spec.path));
+	return names;
+}
+
 // Every name an import answers to (its alias, its package name) -> its path.
 function importPaths(programs) {
 	const paths = new Map();
@@ -200,6 +215,13 @@ export function restoredTypeName(name) {
 	return m ? `${m[1]}$$${m[2]}` : name;
 }
 
+// The name of the field that embeds the spelled type `spelled` (`*q.T[A]`
+// embeds `T`).
+const fieldNameOf = (spelled) =>
+	restoredTypeName(
+		spelled.replace(/^\*/, "").replace(/\[.*$/, "").split(".").pop(),
+	).replace(/\$\$.*$/, "");
+
 export class TypeSpeller {
 	// `qualifiers` receives name -> import path for each package the spelled
 	// code names.
@@ -210,6 +232,7 @@ export class TypeSpeller {
 		this.programs = programs;
 		this.importPaths = importPaths(programs);
 		this.declared = declaredNames(programs);
+		this.localImports = localImportNames(programs);
 		this.owners = new Map(); // type name -> `ownerOf` answer
 	}
 
@@ -226,7 +249,7 @@ export class TypeSpeller {
 			struct: () => this.spellStruct(t),
 			// A package's own `type error` is renamed before checking, so the
 			// name is the universe interface and the spelling cannot be shadowed.
-			interface: () => (t.name === "error" ? "error" : "any"),
+			interface: () => this.spellInterface(t),
 			func: () => this.funcString(t, sp),
 			namespace: () => this.spellNamespace(t),
 		};
@@ -257,10 +280,19 @@ export class TypeSpeller {
 		const at = name.indexOf("$$");
 		if (at >= 0) return this.renamedOwner(t, at);
 		const dot = name.indexOf(".");
-		if (dot > 0) {
-			const modPath = this.importPaths.get(name.slice(0, dot));
-			return modPath ? { modPath, pkgName: canonicalName(modPath) } : null;
-		}
+		if (dot > 0) return this.qualifiedOwner(t, dot);
+		return this.checker && t._pkgName
+			? { pkgName: t._pkgName, modPath: null }
+			: null;
+	}
+
+	// The owner of the type `t` named `pkg.Name`: the package the import
+	// `pkg` names, or, when no import answers to `pkg` (a dot import, whose
+	// names carry the package when this package declares the same name), the
+	// local package `t` belongs to.
+	qualifiedOwner(t, dot) {
+		const modPath = this.importPaths.get(t.name.slice(0, dot));
+		if (modPath) return { modPath, pkgName: canonicalName(modPath) };
 		return this.checker && t._pkgName
 			? { pkgName: t._pkgName, modPath: null }
 			: null;
@@ -286,7 +318,8 @@ export class TypeSpeller {
 		const through = `.${pkg}.${orig}`;
 		const viaAlias = (key) =>
 			t._pkgName === pkg && key.slice(key.lastIndexOf(".") + 1) === orig;
-		let indirect = false;
+		// A dot import of a local package leaves no qualified key at all.
+		let indirect = this.localImports.has(pkg);
 		for (const [key, v] of this.checker.types) {
 			if (v !== t && !(t._genericOf && v?._generic === t._genericOf)) continue;
 			const dot = key.indexOf(".");
@@ -308,6 +341,12 @@ export class TypeSpeller {
 		return this.ownerOf(t)?.pkgName ?? this.pkgName;
 	}
 
+	// Whether the generated file has a use for the name `n` already: the
+	// package declares it or a qualifier took it.
+	isTaken(n) {
+		return this.declared.has(n) || this.qualifiers.has(n);
+	}
+
 	// The name the generated file uses for the package at `modPath`: its
 	// package name, or `_gf_<name>` when the package declares that name itself
 	// or another path took it.
@@ -315,7 +354,7 @@ export class TypeSpeller {
 		for (const [name, path] of this.qualifiers)
 			if (path === modPath) return name;
 		const base = canonicalName(modPath);
-		const taken = (n) => this.declared.has(n) || this.qualifiers.has(n);
+		const taken = (n) => this.isTaken(n);
 		let name = base;
 		for (let i = 1; taken(name); i++) name = `_gf_${base}${i > 1 ? i : ""}`;
 		this.qualifiers.set(name, modPath);
@@ -328,7 +367,7 @@ export class TypeSpeller {
 		const path = LOCAL_PACKAGE + pkgName;
 		for (const [name, p] of this.qualifiers) if (p === path) return name;
 		const base = LOCAL_QUALIFIER + pkgName.replace(/[^A-Za-z0-9_]/g, "_");
-		const taken = (n) => this.declared.has(n) || this.qualifiers.has(n);
+		const taken = (n) => this.isTaken(n);
 		let name = base;
 		for (let i = 2; taken(name); i++) name = `${base}_${i}`;
 		this.qualifiers.set(name, path);
@@ -350,7 +389,19 @@ export class TypeSpeller {
 				: name.slice(name.indexOf(".") + 1);
 			return `${this.qualifierFor(owner.modPath)}.${rest}`;
 		}
-		return `${this.localQualifier(owner.pkgName)}.${renamed ? renamedStandIn(name) : name}`;
+		const bare = name.includes(".") ? name.slice(name.indexOf(".") + 1) : name;
+		return `${this.localQualifier(owner.pkgName)}.${renamed ? renamedStandIn(name) : bare}`;
+	}
+
+	// A type of a standard library package that has no exported name: the
+	// generated file cannot spell it (a local package's unexported type is
+	// reached through its synthetic qualifier).
+	unnameable(t) {
+		return (
+			t.name.includes("$$") &&
+			!/^\p{Lu}/u.test(t.name) &&
+			Boolean(this.ownerOf(t)?.modPath)
+		);
 	}
 
 	spellNamed(t) {
@@ -363,10 +414,22 @@ export class TypeSpeller {
 	spellStruct(t) {
 		const fields = (t._structFields ?? []).map((f) => {
 			const tag = f.tag ? ` \`${f.tag}\`` : "";
-			if (f.embedded) return `${this.spell(f.type)}${tag}`;
+			if (f.embedded) return `${this.spellEmbedded(f)}${tag}`;
 			return `${f.names.join(", ")} ${this.spell(f.type)}${tag}`;
 		});
 		return `struct { ${fields.join("; ")} }`;
+	}
+
+	// An embedded field is named after the type as the source wrote it: an
+	// alias (`B = L`, `byte`) names the field `B`, which is not the same type
+	// as one embedding `L`. When the spelled type would give the field another
+	// name, the field is written `B = L`, which only the generated file may
+	// (see `parseStructType`): the alias itself may be declared in a function
+	// or another package, or shadowed where the generated file is.
+	spellEmbedded(f) {
+		const spelled = this.spell(f.type);
+		const name = embeddedFieldName(f);
+		return fieldNameOf(spelled) === name ? spelled : `${name} = ${spelled}`;
 	}
 
 	funcString(t, name) {
@@ -410,6 +473,13 @@ export class TypeSpeller {
 
 	spellableInterface(_t) {
 		return true;
+	}
+
+	// A package's own `type error` is renamed before checking, so the name is
+	// the universe interface and the spelling cannot be shadowed. Any other
+	// interface is carried as `any` unless a generator spells its methods.
+	spellInterface(t) {
+		return t.name === "error" ? "error" : "any";
 	}
 
 	spellableNamespace(_t) {

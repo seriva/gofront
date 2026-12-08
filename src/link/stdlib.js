@@ -640,12 +640,18 @@ const GENERATORS = [
 
 // The generated Go names the package's own `Name$$pkg` types with a lexable
 // stand-in (see `renamedStandIn`); the parsed references get the declared
-// name back.
+// name back. An embedded field keeps the name the declared type gives it
+// (`Name`).
 function restoreRenamedTypes(node) {
 	if (!node || typeof node !== "object") return;
 	if (Array.isArray(node)) return node.forEach(restoreRenamedTypes);
 	if (typeof node.name === "string" && RENAMEABLE.has(node.kind))
 		node.name = restoredTypeName(node.name);
+	else if (node.embedded && typeof node.embeddedName === "string")
+		node.embeddedName = restoredTypeName(node.embeddedName).replace(
+			/\$\$.*$/,
+			"",
+		);
 	// `_gf_pkg_x.Name__PKG_x(v)`: a conversion names the type as a selector.
 	else if (
 		node.kind === "SelectorExpr" &&
@@ -715,6 +721,9 @@ export function checkGeneratedGo(
 		new Lexer(source, filename).tokenize(),
 		filename,
 		source,
+		{
+			generated: true,
+		},
 	).parse();
 	restoreRenamedTypes(ast.decls);
 	ast._source = source;
@@ -734,6 +743,9 @@ export function checkGeneratedGo(
 	for (const { alias, pkgName } of locals)
 		checker.bindGeneratedPackage(filename, alias, pkgName);
 	bindGeneratedDeclarationImports(imports, checker, filename);
+	for (const { types } of parts)
+		for (const [name, type] of types ?? [])
+			checker.bindGeneratedType(filename, name, type);
 	const before = checker.errors.length;
 	checker.checkAll([ast]);
 	if (checker.errors.length > before) {

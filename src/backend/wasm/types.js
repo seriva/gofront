@@ -548,16 +548,27 @@ const KEY_WORDS = new Set([
 	"iface",
 ]);
 
-function keyName(name) {
+// `text` with `_`, `.` and every ASCII character `kept` rejects escaped.
+function escapeKey(text, kept) {
 	let out = "";
-	for (const ch of String(name)) {
+	for (const ch of String(text)) {
 		if (ch === "_") out += "__";
 		else if (ch === ".") out += "_d";
-		else if (/[A-Za-z0-9$]/.test(ch) || ch.charCodeAt(0) > 127) out += ch;
+		else if (kept.test(ch) || ch.charCodeAt(0) > 127) out += ch;
 		else out += `_x${ch.codePointAt(0).toString(16)}_`;
 	}
+	return out;
+}
+
+function keyName(name) {
+	const out = escapeKey(name, /[A-Za-z0-9$]/);
 	return KEY_WORDS.has(out) ? `${out}$` : out;
 }
+
+// A field tag inside a type key. A tag is any string, so it may itself end
+// in `$` (`"ptr$"`): `$` is escaped and no constructor word gets a `$`, so
+// the tags `"ptr"` and `"ptr$"` keep their structs distinct.
+const tagKey = (tag) => escapeKey(tag, /[A-Za-z0-9]/);
 
 const keyList = (keys) => `_o${keys.join("_s")}_q`;
 
@@ -567,7 +578,7 @@ export function structFieldsKey(fields, checker = null, seen = null) {
 	return `struct${keyList(
 		fields.map(
 			(f) =>
-				`${f.embedded ? "E" : f.blank ? "B" : "F"}${keyName(f.name)}_c${goTypeKey(f.goType, checker, seen)}${f.tag ? `_t${keyName(f.tag)}` : ""}`,
+				`${f.embedded ? "E" : f.blank ? "B" : "F"}${keyName(f.name)}_c${goTypeKey(f.goType, checker, seen)}${f.tag ? `_t${tagKey(f.tag)}` : ""}`,
 		),
 	)}`;
 }

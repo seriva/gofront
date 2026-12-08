@@ -1655,6 +1655,134 @@ func main() {
 	);
 });
 
+section("fmt %T spelling of anonymous types (all targets)");
+
+test("%T of an anonymous struct spells one field per name", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Box[T any] struct{ V T }
+
+func main() {
+	fmt.Printf("%T\\n", struct{ X, Y int }{})
+	var a any = struct{ X, Y int }{}
+	fmt.Printf("%T\\n", a)
+	fmt.Printf("%T\\n", []struct{ X, Y int }{})
+	fmt.Printf("%T\\n", Box[struct{ X, Y int }]{})
+}
+`,
+		"struct { X int; Y int }\nstruct { X int; Y int }\n[]struct { X int; Y int }\nmain.Box[struct { X int; Y int }]\n",
+	);
+});
+
+test("%T of an anonymous struct keeps field tags", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Box[T any] struct{ V T }
+
+func main() {
+	fmt.Printf("%T\\n", Box[struct{ X int \`json:"x"\` }]{})
+}
+`,
+		'main.Box[struct { X int "json:\\"x\\"" }]\n',
+	);
+});
+
+test("%T quotes a field tag like strconv.Quote", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Box[T any] struct{ V T }
+
+func main() {
+	fmt.Printf("%T\\n", struct{ X int "a\\vb\\x01\\u00a0\\U0001f600" }{})
+	fmt.Printf("%T\\n", Box[struct{ X int "\\a\\x7f\\\\é" }]{})
+	fmt.Printf("%#v\\n", struct{ X int "a\\vb\\x01" }{})
+}
+`,
+		'struct { X int "a\\vb\\x01\\u00a0😀" }\nmain.Box[struct { X int "\\a\\x7f\\\\é" }]\nstruct { X int "a\\vb\\x01" }{X:0}\n',
+	);
+});
+
+test("%T tells anonymous structs that differ only in tags apart", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	fmt.Printf("%T\\n", struct{ X int "a" }{})
+	fmt.Printf("%T\\n", struct{ X int "b" }{})
+	var c any = []struct{ X int "c" }{{3}}
+	var d any = &struct{ X int "d" }{4}
+	fmt.Printf("%T %T %v\\n", c, d, d)
+}
+`,
+		'struct { X int "a" }\nstruct { X int "b" }\n[]struct { X int "c" } *struct { X int "d" } &{4}\n',
+	);
+});
+
+test("%T tells apart anonymous structs whose tag spells another field list", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	fmt.Printf("%T\\n", struct{ X int "a:0;Y:int:" }{})
+	fmt.Printf("%T\\n", struct{ X int "a"; Y int }{})
+	fmt.Printf("%T\\n", struct{ X struct{ A int "p:0}:1;Q:int" } }{})
+	fmt.Printf("%T\\n", struct{ X struct{ A int "p"; Q int } }{})
+}
+`,
+		'struct { X int "a:0;Y:int:" }\nstruct { X int "a"; Y int }\nstruct { X struct { A int "p:0}:1;Q:int" } }\nstruct { X struct { A int "p"; Q int } }\n',
+	);
+});
+
+test("anonymous structs whose tags differ only in a trailing $ stay distinct types", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Box[T any] struct{ V T }
+
+func main() {
+	var a any = struct{ X int "ptr" }{1}
+	var b any = struct{ X int "ptr$" }{2}
+	_, ok := b.(struct{ X int "ptr" })
+	fmt.Printf("%T %T %v\\n", a, b, ok)
+	var c any = Box[struct{ X int "sl$" }]{}
+	_, ok = c.(Box[struct{ X int "sl" }])
+	fmt.Printf("%T %v\\n", c, ok)
+}
+`,
+		'struct { X int "ptr" } struct { X int "ptr$" } false\nmain.Box[struct { X int "sl$" }] false\n',
+	);
+});
+
+test("%T of slices and maps of an anonymous interface spells the method set", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	fmt.Printf("%T\\n", []interface{ M() int }{})
+	fmt.Printf("%T\\n", map[string]interface{ M() int }{})
+}
+`,
+		"[]interface { M() int }\nmap[string]interface { M() int }\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

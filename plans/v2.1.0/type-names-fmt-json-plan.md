@@ -1,10 +1,10 @@
 # Type Names in `fmt`, `%T`, Panics & JSON — Design Plan
 
 **Version:** v2.1.0  
-**Status:** Draft  
+**Status:** Completed (2026-12-07)  
 **Base branch:** main  
 **Related:** Scheduled from `plans/follow-ups.md` on 2026-12-01 (`/bs-plan follow-ups`, all clusters scheduled by user). Origin PRs #278 (wasm-struct-types P2), #289, #299 (package-scope P3), #329, #335, #341, #342, #354. Run after [js-dynamic-types-plan.md](js-dynamic-types-plan.md) Phase 1 (both plans touch `src/backend/js/expressions.js`). Its `dynTypeKey` (`src/backend/js/type-info.js`) is the JS runtime identity key: it keeps mangled names (`$$`, `__L<n>`) on purpose, so it is not this plan's display speller and is not changed here. Reviewed 2026-12-01 (`/bs-plan review`): user decisions F120 → clear compile error on `wasm`/`both`; root `json-embedded-nonstruct` added.  
-**Release note:** `%T`, `%v`, panic messages and JSON errors now name types exactly as Go does in many more cases, including anonymous struct and interface types, local types in generic functions, defined function types, `bytes.Buffer`, and another package's types held in an `any` or `error`. `encoding/json` now encodes and decodes embedded fields of non-struct type and handles types that two packages both declare, and browser objects print with `%s`, `%d` and `%p` and inside nested slices and maps.
+**Release note:** `%T`, `%v`, panic messages and JSON errors now name types exactly as Go does in many more cases, including anonymous struct and interface types, defined function types, `bytes.Buffer`, and another package's types held in an `any` or `error`. `encoding/json` now encodes and decodes embedded fields of non-struct type and handles types that two packages both declare, and browser objects print with `%s`, `%d` and `%p` and inside nested slices and maps.
 
 ---
 
@@ -139,46 +139,46 @@ Root: `resolveJsonFields` (`src/typechecker/resolve.js:2240-2278`) handles an em
 > Scheduled from review follow-ups (2026-12-01). Restructured in `/bs-plan review` 2026-12-01 before execution (no phase started).
 
 ### Phase 1: One Go spelling for runtime type names (root `go-type-spelling`)
-- [ ] Task 1.1: Move `goTypeName` to `src/lower/go-type-name.js` (re-exported by `fmt-types.js`); spell grouped fields per name, struct tags, unnamed interface method sets; `pkgOf` hook (restored 2026-12-02)
+- [x] Task 1.1: Move `goTypeName` to `src/lower/go-type-name.js` (re-exported by `fmt-types.js`); spell grouped fields per name, struct tags, unnamed interface method sets; `pkgOf` hook (restored 2026-12-02)
   - Files: `src/lower/go-type-name.js` (new), `src/backend/shared/fmt-types.js`
   - Test: `test/unit/builtins/fmt-verbs.test.js` — F26, S-sp1, S-sp2, F27 slice/map spelling (`[]interface { M() int }`) on all targets
   - Done when: those rows match Go; `npm run check` layer rule passes
-- [ ] Task 1.2: `FmtGen.typeName` and `JsonCodecGen.refl` delegate to `goTypeName` (restored 2026-12-02)
+- [x] Task 1.2: `FmtGen.typeName` and `JsonCodecGen.refl` delegate to `goTypeName` (restored 2026-12-02)
   - Files: `src/lower/fmt-formatters.js`, `src/lower/json-codecs.js`
   - Test: `test/unit/builtins/json.test.js` — S-sp3 (`struct { X int; Y int }`, `main.Box[struct { X int; Y int }]`) on all targets
   - Done when: S-sp3 matches; no other speller of struct/interface text left in `src/lower/`
 - ~~Task 1.3–1.4~~ *(Dropped 2026-12-02: cosmetic `Q__L1` `_declName`, `json.Number` vs `jsonrt.Number`, and empty-interface `interface is nil` panic wording)*
 
 ### Phase 2: Complete fmt and JSON candidate types (root `fmt-json-candidates`)
-- [ ] Task 2.1: Candidates include types every linked unit boxes into `any`/`error`, and local types of generic bodies per instantiation (F71, S-c1, F88, S-c2)
+- [x] Task 2.1: Candidates include types every linked unit boxes into `any`/`error` (F88, S-c2). *(F71 and S-c1, local types of generic bodies per instantiation, dropped from this task by user decision 2026-12-07: they need per-instance type identity in the JS backend and wasm monomorph; recorded in `plans/follow-ups.md`)*
   - Files: `src/lower/fmt-formatters.js`, `src/lower/gen-types.js` (`collectProgramTypes`)
-  - Test: `test/unit/builtins/fmt-verbs.test.js` — F71 (`{5} main.Q[int]`), S-c1; `test/unit/compiler/pkg-collisions.test.js` — F88, S-c2, F88 controls on all targets
+  - Test: `test/unit/compiler/pkg-collisions.test.js` — F88, S-c2, F88 controls on all targets
   - Done when: all match Go
-- [ ] Task 2.2: `usable` accepts named func types; `spellableInterface` accepts spellable unnamed interfaces; fix `FmtGen.structKey` ignoring `f.tag`, `FmtGen.structArg` for embedded `byte`, and alias embedded in anonymous struct (F112, F27 candidate; plus folded 2026-12-02 PR #357/#358 `fmt` ICE follow-ups)
+- [x] Task 2.2: `usable` accepts named func types; `spellableInterface` accepts spellable unnamed interfaces; fix `FmtGen.structKey` ignoring `f.tag`, `FmtGen.structArg` for embedded `byte`, and alias embedded in anonymous struct (F112, F27 candidate; plus folded 2026-12-02 PR #357/#358 `fmt` ICE follow-ups)
   - Files: `src/lower/fmt-formatters.js`
   - Test: `test/unit/wasm/fmt-any.test.js` — F112 (`main.GF[int]|main.F`), F27 (`main.Box[interface { M() int }]`), distinct struct field tags (`json:"uint8"` vs `json:"byte"`), `fmt.Printf("%T\n", struct{ byte }{})` (`struct { uint8 }`), `type LA = L; fmt.Println(any(struct{ LA; X []int }{}))` (`{{0} []}`) on all targets
   - Done when: no empty `%T` line and no generated-Go ICE
-- [ ] Task 2.3: `spellableStruct`/`spellableNamed` (fmt and JSON) accept stdlib structs with unexported stdlib field types, `$$` collision names and dot-import-shadowed names (F90 `bytes.Buffer`, S-c3, F89, F59, S-c4)
+- [x] Task 2.3: `spellableStruct`/`spellableNamed` (fmt and JSON) accept stdlib structs with unexported stdlib field types, `$$` collision names and dot-import-shadowed names (F90 `bytes.Buffer`, S-c3, F89, F59, S-c4)
   - Files: `src/lower/fmt-formatters.js`, `src/lower/json-codecs.js`
   - Test: `test/unit/builtins/json.test.js` — F89 (`{"V":4} <nil>`), F59 (`{"N":1}`); `test/unit/compiler/pkg-collisions.test.js` — F90 `bytes.Buffer` forms, S-c3, S-c4, controls on all targets
   - Done when: all match Go, no internal error
 
 ### Phase 3: JSON codecs see Go's fields (root `json-embedded-nonstruct`, F120)
-- [ ] Task 3.1: `resolveJsonFields` encodes/decodes untagged embedded non-struct fields as a field named after the type (S-j1, S-j2)
+- [x] Task 3.1: `resolveJsonFields` encodes/decodes untagged embedded non-struct fields as a field named after the type (S-j1, S-j2)
   - Files: `src/typechecker/resolve.js`
   - Test: `test/unit/builtins/json.test.js` — S-j1, S-j2 (encode and decode) on all targets; unexported embedded scalar stays omitted
   - Done when: `{"N2":5}`, `{"S2":[1]}`, `{"Num":0}`, decoded `9`
-- [ ] Task 3.2: `wasm`/`both` JSON codec reports the documented error for a promoted pointer `MarshalJSON`/`UnmarshalJSON` of a value-embedded scalar (F120)
+- [x] Task 3.2: `wasm`/`both` JSON codec reports the documented error for a promoted pointer `MarshalJSON`/`UnmarshalJSON` of a value-embedded scalar (F120)
   - Files: `src/lower/json-codecs.js`, `docs/hybrid-wasm.md`
   - Test: `test/unit/builtins/json.test.js` — F120: js prints `7`; `both` and `wasm` `assertErrorContains(…, "promoted from a value-embedded scalar")`, no `internal error`; `json.Marshal(o)` (value) compiles and prints `{"Num":0}` on all targets
   - Done when: as stated; `docs/hybrid-wasm.md` lists `json.Marshal(&o)` under the promoted-method rule
 
 ### Phase 4: `.d.ts` values in fmt (root `dts-fmt-desc`)
-- [ ] Task 4.1: `KHost` descriptor for `%v`/`%s`/`%d`/`%p` (F158, F160, S-d1)
+- [x] Task 4.1: `KHost` descriptor for `%v`/`%s`/`%d`/`%p` (F158, F160, S-d1)
   - Files: `stdlib/fmt/print.go`, `stdlib/internal/fmtrt/fmtrt.go` (descriptor kinds), `src/backend/js/index.js` (`fmt_host_value`)
   - Test: `test/unit/compiler/web-packages.test.js` — F158 (direct and in `any`), F160, S-d1
   - Done when: `toString()` text, Go's `%!d(…)` form, a `0x` pointer
-- [ ] Task 4.2: Boxed composites of `.d.ts` elements recurse with host descriptors, cross-origin safe (F161, F162)
+- [x] Task 4.2: Boxed composites of `.d.ts` elements recurse with host descriptors, cross-origin safe (F161, F162)
   - Files: `stdlib/fmt/print.go`, `src/lower/fmt-formatters.js`
   - Test: same file — F161, F162 (all six nested forms)
   - Done when: Go-style element output, no `<nil>`

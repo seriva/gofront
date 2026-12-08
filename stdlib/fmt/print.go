@@ -481,6 +481,13 @@ func (p *pp) fmtPointer(a fmtrt.Arg, verb rune) {
 		if !a.Nil {
 			u = fmtrt.ArgPtrID(a)
 		}
+	case fmtrt.KNone:
+		// A `.d.ts` object, slice or map: the host's identity number.
+		if _, ok := fmtrt.HostValue(a.V, a.T != ""); a.V == nil || !ok {
+			p.badVerb(verb, a)
+			return
+		}
+		u = fmtrt.PtrID(a.V)
 	default:
 		p.badVerb(verb, a)
 		return
@@ -617,6 +624,12 @@ func (p *pp) printArg(a fmtrt.Arg, verb rune) {
 		return
 	}
 
+	// A `.d.ts` object named by its static type is the host object it is (see
+	// printDesc), for %p as for the other verbs.
+	if a.K == fmtrt.KInterface && a.T != "" {
+		a = fmtrt.Arg{K: fmtrt.KNone, T: a.T, V: a.V}
+	}
+
 	// Special processing considerations.
 	// %T (the value's type) and %p (its address) are special; we always do them first.
 	switch verb {
@@ -711,11 +724,15 @@ func (p *pp) printDesc(a fmtrt.Arg, verb rune, depth int, ro bool) {
 		// A value of a type no generated description covers. What reaches
 		// here is a nil func in an interface, which has no type to look up,
 		// and prints as nil.
-		if verb == 'v' {
-			if s := fmtrt.HostValue(a.V, a.T != ""); s != "" {
+		if s, ok := fmtrt.HostValue(a.V, a.T != ""); ok {
+			// A `.d.ts` object, slice or map prints as the host spells it
+			// (its toString text); a verb that reads a number is a bad verb.
+			if verb == 'v' || verb == 's' {
 				p.writeString(s)
-				return
+			} else {
+				p.badVerb(verb, a)
 			}
+			return
 		}
 		if a.V == nil || verb == 'v' {
 			p.writeString(nilAngleString)

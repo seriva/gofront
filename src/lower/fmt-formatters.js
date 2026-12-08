@@ -37,6 +37,7 @@ import {
 	under,
 	walkNodes,
 } from "./gen-types.js";
+import { goTypeName, structTypeKey } from "./go-type-name.js";
 import { holdsFunc } from "./json-codecs.js";
 
 const FMT_PATH = "fmt";
@@ -89,6 +90,10 @@ const ENSURE = "{{ensure}}";
 // The key the lookup registers under: a hash of the generated source.
 const KEY = "{{key}}";
 
+// The stem of the names the generated file gives local `.d.ts` types (see
+// `spellNamespace`): its leading `_` keeps it unexported under Go's rule.
+const HOST_NAME = "_gf_dts_";
+
 const ALIAS = { byte: "uint8", rune: "int32" };
 const unalias = (n) => ALIAS[n] ?? n;
 const q = (s) => JSON.stringify(s);
@@ -103,13 +108,6 @@ const UINT_KINDS = new Set([
 	"uintptr",
 ]);
 const FORMAT_METHODS = { Err: "Error", Str: "String", GoStr: "GoString" };
-
-// A type of another package that has no exported name: the generated file
-// cannot spell it.
-function isUnexportedForeign(name) {
-	const at = name.indexOf("$$");
-	return at > 0 && !/^\p{Lu}/u.test(name);
-}
 
 // The types of package testing: the lookup of a package that logs through a
 // *testing.T never describes the test state itself.
@@ -132,47 +130,13 @@ function hasNamespace(t, pred, depth = 0) {
 	return (parts ?? []).some((x) => hasNamespace(x, pred, depth + 1));
 }
 
-// A type of a local declaration file, which the generated file cannot import.
-const isLocalNamespace = (t) => !t._pkg;
-
-// Whether the generated file spells `t` differently from the Go type it is: a
-// type built from a local declaration file's types (`[]Plain`, `func(Plain)`)
-// is spelled with `any` for them. A bare one is not: it is only ever passed on
-// as a value.
-function spellsApart(t) {
-	return t?.kind !== "namespace" && mentionsLocalNamespace(t, 0);
-}
-
-function mentionsLocalNamespace(t, depth) {
-	if (!t || depth > 8) return false;
-	const sub = (x) => mentionsLocalNamespace(x, depth + 1);
-	switch (t.kind) {
-		case "namespace":
-			return isLocalNamespace(t);
-		case "pointer":
-			return sub(t.base);
-		case "slice":
-		case "array":
-			return sub(t.elem);
-		case "map":
-			return sub(t.key) || sub(t.value);
-		case "func":
-			return t.params.some(sub) || results(t).some(sub);
-		case "struct":
-			return (t._structFields ?? []).some((f) => sub(f.type));
-		default:
-			return false;
-	}
-}
-
 // Whether a type built from `.d.ts` types can be a case of the lookup: a
 // slice or map of them is told apart by the tag it gets on entering an
 // interface, so only one that does is a case. A host object itself carries no
-// tag (a case for it would match any value), and a local declaration file's
-// type is spelled `any`.
+// tag (a case for it would match any value).
 function isLookupCase(t, boxed) {
 	if (!hasNamespace(t, () => true)) return true;
-	return boxed && !isHostLeaf(t) && !hasNamespace(t, isLocalNamespace);
+	return boxed && !isHostLeaf(t);
 }
 
 // A `.d.ts` type: a host object no run-time tag tells from another, so a type
@@ -216,14 +180,34 @@ function isMapSliceOrArray(t) {
 }
 
 class FmtGen extends TypeSpeller {
-	constructor(checker, pkgName, qualifiers, programs, formatted = false) {
+	constructor(
+		checker,
+		pkgName,
+		qualifiers,
+		programs,
+		formatted = false,
+		deps = [],
+	) {
 		super(pkgName, qualifiers, programs, checker);
+		// The programs of the local packages this one imports: they box types
+		// into `any` and `error` that reach this package's formatting only
+		// through those interfaces.
+		this.depPrograms = deps;
+		// The type declarations inside their functions: such a type cannot be
+		// named here.
+		this.depLocalDecls = new Set();
+		for (const p of deps)
+			for (const d of p.decls ?? [])
+				if (d.kind !== "TypeDecl")
+					walkNodes(d, (n) => {
+						if (n.kind === "TypeDecl") this.depLocalDecls.add(n);
+					});
 		// A package with a format call: %d and %+v call no methods, so an
 		// error or Stringer in an interface is described by its type too.
 		this.formatted = formatted;
-		// Whether the builder being generated reads its members as their real
-		// Go types (see `genBuilder`).
-		this.realTyped = false;
+		// The names the generated file gives the types of local declaration
+		// files (see `spellNamespace`).
+		this.hostNames = new Map(); // type -> name
 		this.prefix = `gff_${String(pkgName).replace(/[^A-Za-z0-9_]/g, "_")}_`;
 		this.builders = new Map(); // key -> function name
 		this.wrappers = new Map(); // signature -> function name
@@ -253,70 +237,60 @@ class FmtGen extends TypeSpeller {
 			slice: () => `[]${k(t.elem)}`,
 			array: () => `[${t.size}]${k(t.elem)}`,
 			map: () => `map[${k(t.key)}]${k(t.value)}`,
-			struct: () => this.structKey(t),
-			interface: () => (isEmptyIface(t) ? "any" : `iface:${t.name ?? ""}`),
+			struct: () => structTypeKey(t, k),
+			interface: () =>
+				isEmptyIface(t)
+					? "any"
+					: t.name
+						? `iface:${t.name}`
+						: `iface:${this.interfaceMethods(t, k)}`,
 			func: () => this.funcString(t, k),
 			namespace: () => `ns:${nsName(t)}`,
 		};
 		return (byKind[t.kind] ?? (() => `?${t.kind}`))();
 	}
 
-	structKey(t) {
-		const fields = (t._structFields ?? []).map(
-			(f) =>
-				`${(f.names ?? []).join(",")}:${this.key(f.type)}:${f.embedded ? 1 : 0}`,
-		);
-		return `struct{${fields.join(";")}}`;
-	}
-
 	// How %T prints the type.
 	typeName(t) {
-		const n = (x) => this.typeName(x);
-		switch (t?.kind) {
-			case "basic":
-				return t.name === "any" ? "interface {}" : unalias(t.name);
-			case "named": {
-				let name = t.name.replace(LOCAL_TYPE_SUFFIX, "");
-				const at = name.indexOf("$$");
-				if (at >= 0)
-					name = `${suffixPackageName(name.slice(at + 2))}.${name.slice(0, at)}`;
-				else if (!name.includes("."))
-					name = `${this.declaringPackage(t)}.${name}`;
-				return t.typeArgs?.length
-					? `${name}[${t.typeArgs.map(n).join(",")}]`
-					: name;
+		return goTypeName(t, null, true, (x, go) => {
+			switch (x?.kind) {
+				case "basic":
+					return x.name === "any" ? "interface {}" : unalias(x.name);
+				case "named": {
+					let name = x.name.replace(LOCAL_TYPE_SUFFIX, "");
+					const at = name.indexOf("$$");
+					if (at >= 0)
+						name = `${suffixPackageName(name.slice(at + 2))}.${name.slice(0, at)}`;
+					else if (!name.includes("."))
+						name = `${this.declaringPackage(x)}.${name}`;
+					return x.typeArgs?.length
+						? `${name}[${x.typeArgs.map(go).join(",")}]`
+						: name;
+				}
+				case "interface":
+					// `error` is the universe interface; see RESULT.
+					return x.name ? x.name : undefined;
+				case "namespace":
+					return nsName(x);
+				case "struct":
+				case "pointer":
+				case "slice":
+				case "array":
+				case "map":
+				case "func":
+					return undefined;
+				default:
+					return "?";
 			}
-			case "pointer":
-				return `*${n(t.base)}`;
-			case "slice":
-				return `[]${n(t.elem)}`;
-			case "array":
-				return `[${t.size}]${n(t.elem)}`;
-			case "map":
-				return `map[${n(t.key)}]${n(t.value)}`;
-			case "interface":
-				// `error` is the universe interface; see RESULT.
-				return t.name === "error" || t.name ? t.name : "interface {}";
-			case "namespace":
-				return nsName(t);
-			case "func":
-				return this.funcString(t, n).replace(/^func\(/, "func(");
-			case "struct": {
-				const fs = (t._structFields ?? []).map((f) =>
-					f.embedded ? n(f.type) : `${f.names.join(", ")} ${n(f.type)}`,
-				);
-				return fs.length ? `struct { ${fs.join("; ")} }` : "struct {}";
-			}
-			default:
-				return "?";
-		}
+		});
 	}
 
 	// A type the generated file can name: declared at package level or by
 	// another package (an instance of an imported generic type included), or a
 	// function-local type, which the checker keeps in its type table under its
-	// name.
+	// name. A type declared in a function of another package is not.
 	isNamedInScope(t) {
+		if (t._declNode && this.depLocalDecls.has(t._declNode)) return false;
 		return (
 			t.name.includes("$$") ||
 			t.name.includes(".") ||
@@ -331,7 +305,7 @@ class FmtGen extends TypeSpeller {
 			t.name.includes("[") ||
 			!(t.typeArgs ?? []).every(ok) ||
 			!this.isNamedInScope(t) ||
-			isUnexportedForeign(t.name) ||
+			this.unnameable(t) ||
 			HOST_TYPE.test(t.name)
 		)
 			return false;
@@ -343,9 +317,36 @@ class FmtGen extends TypeSpeller {
 		return this.spellableStruct(u, ok);
 	}
 
+	// An unnamed interface is spellable when every method is exported (an
+	// unexported name belongs to the package that declared it) and its
+	// signature is.
 	spellableInterface(t) {
 		// `error` is the universe interface; see RESULT.
-		return t.name === "error" || isEmptyIface(t);
+		if (t.name === "error" || isEmptyIface(t)) return true;
+		if (t.name || t.unionConstraint || t._typeSetEmbeds?.length) return false;
+		return [...(t.methods ?? [])].every(
+			([name, m]) =>
+				/^\p{Lu}/u.test(name) && this.spellable({ ...m, kind: "func" }),
+		);
+	}
+
+	// The methods of an unnamed interface, in name order, each signature
+	// spelled by `go`.
+	interfaceMethods(t, go) {
+		return [...(t.methods ?? [])]
+			.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+			.map(
+				([name, m]) =>
+					`${name}${this.funcString({ ...m, kind: "func" }, go).slice("func".length)}`,
+			)
+			.join("; ");
+	}
+
+	// `interface{ M() int }`.
+	spellInterface(t) {
+		if (t.name || !t.methods || t.methods.size === 0)
+			return super.spellInterface(t);
+		return `interface{ ${this.interfaceMethods(t, (x) => this.spell(x))} }`;
 	}
 
 	// A `.d.ts` type is described by its name, and the generated file only
@@ -356,19 +357,41 @@ class FmtGen extends TypeSpeller {
 	}
 
 	// A type of a declaration package (`gofront/dom`) is imported by the
-	// generated file; one a local declaration file declares has no Go name, so
-	// its values are carried as `any`.
+	// generated file. One a local declaration file declares is bound in the
+	// generated file under a name of its own (`checkGeneratedGo`): the name the
+	// file gives it may be another file's type or need its namespace (`N.Item`).
+	// Go source can spell any identifier, so the name is one nothing of the
+	// package binds (`bindsName`): no declaration, import or dot import can
+	// stand for it, and it is never exported (`getExportedTypes`).
 	spellNamespace(t) {
-		return t._pkg
-			? `${this.qualifierFor(`gofront/${t._pkg}`)}.${t.name}`
-			: "any";
+		if (t._pkg) return `${this.qualifierFor(`gofront/${t._pkg}`)}.${t.name}`;
+		let name = this.hostNames.get(t);
+		if (!name) {
+			const free = (n) => !this.isTaken(n) && !this.checker?.bindsName(n);
+			let i = 0;
+			while (!free(`${HOST_NAME}${i}`)) i++;
+			name = `${HOST_NAME}${i}`;
+			this.hostNames.set(t, name);
+		}
+		return name;
 	}
 
-	// A field of an interface type is described by its value.
+	// A qualifier never takes a name a local `.d.ts` type was given.
+	isTaken(n) {
+		return super.isTaken(n) || [...this.hostNames.values()].includes(n);
+	}
+
+	// A field of an interface type is described by its value. A field of a
+	// standard library type with no exported name (`bytes.Buffer`'s `readOp`)
+	// is described by its underlying type: the generated file cannot name it.
 	spellableStruct(t, ok) {
 		return (t._structFields ?? []).every(
-			(f) => isInterface(f.type) || ok(f.type),
+			(f) => isInterface(f.type) || ok(this.fieldType(f.type)),
 		);
+	}
+
+	fieldType(t) {
+		return t?.kind === "named" && this.unnameable(t) ? under(t) : t;
 	}
 
 	// ── Descriptions ────────────────────────────────────────────
@@ -447,7 +470,6 @@ class FmtGen extends TypeSpeller {
 		// A host object tells nothing of its own type: the description names it.
 		if (t?.kind === "namespace")
 			return `fmtrt.Arg{K: fmtrt.KInterface, T: ${T}, V: ${x}}`;
-		if (this.realTyped && spellsApart(t)) return this.describeApart(t, T, x);
 		if (isInterface(t) || t?.kind === "typeParam") {
 			if (this.formatted || !isMethodOnly(t)) this.needsLookup = true;
 			return `fmtrt.Arg{K: fmtrt.KInterface, V: ${x}}`;
@@ -456,24 +478,6 @@ class FmtGen extends TypeSpeller {
 		const u = under(t);
 		if (u?.kind === "basic") return this.describeBasic(u.name, T, x, m);
 		return `${this.builder(t)}(${x})`;
-	}
-
-	// A member of a named type that is built from a local declaration file's
-	// types (`[]Plain`): `x` has its real Go type, which the builders, taking
-	// the type spelled with `any`, would not take. A slice, array or map
-	// converted to `any` here gets the tag of its real type, which fmt prints
-	// it by.
-	describeApart(t, T, x) {
-		switch (t.kind) {
-			case "struct":
-				return this.structArg(t, T, this.methodFields(t, x), x);
-			case "pointer":
-				return `fmtrt.Arg{K: fmtrt.KPtr, T: ${T}, Nil: ${x} == nil, Ptr: ${x}, Boxed: true}`;
-			case "func":
-				return `fmtrt.Arg{K: fmtrt.KFunc, T: ${T}, Nil: ${x} == nil, Ptr: ${x}}`;
-			default:
-				return `fmtrt.Arg{K: fmtrt.KInterface, T: ${T}, V: ${x}}`;
-		}
 	}
 
 	describeBasic(name, T, x, m) {
@@ -522,13 +526,7 @@ class FmtGen extends TypeSpeller {
 			func: () =>
 				`fmtrt.Arg{K: fmtrt.KFunc, T: ${T}, Nil: x == nil, Ptr: x${m}}`,
 		}[u.kind];
-		// A builder of a type spelled with `any` for a local declaration file's
-		// types reads its members as spelled; any other reads them as the real
-		// Go types (see `describeApart`).
-		const prev = this.realTyped;
-		this.realTyped = !spellsApart(t);
 		const expr = body ? body() : `fmtrt.Arg{K: fmtrt.KInterface, V: x}`;
-		this.realTyped = prev;
 		this.out.push(
 			`func ${name}(x ${this.spell(t)}) fmtrt.Arg {\n\treturn ${expr}\n}`,
 		);
@@ -541,7 +539,7 @@ class FmtGen extends TypeSpeller {
 			const names = f.embedded ? [embeddedFieldName(f)] : f.names;
 			for (const name of names) {
 				const sel = `${x}.${name}`;
-				const desc = this.describe(f.type, sel);
+				const desc = this.describe(this.fieldType(f.type), sel);
 				cases.push(`\t\tcase ${n}:\n\t\t\treturn ${q(name)}, ${desc}`);
 				n++;
 			}
@@ -570,22 +568,14 @@ class FmtGen extends TypeSpeller {
 				? ", IsBytes: true, Bytes: []byte(x)"
 				: ", IsBytes: true, Bytes: x[:]"
 			: "";
-		const nil = kind === "KSlice" ? `, Nil: x == nil${this.ptrField()}` : "";
+		const nil = kind === "KSlice" ? ", Nil: x == nil, Ptr: x" : "";
 		return `fmtrt.Arg{K: fmtrt.${kind}, T: ${T}, N: ${len}${nil}${bytes}, Elem: func(i int) fmtrt.Arg {\n\t\treturn ${this.describe(u.elem, "x[i]")}\n\t}${m}}`;
-	}
-
-	// The Ptr field of the description of the slice or map `x`. A builder that
-	// spells a local `.d.ts` element `any` would tag the slice `[]interface {}`
-	// over the tag of its real type by converting it to `any`: it reads it
-	// through a pointer instead, which is what gets the tag.
-	ptrField() {
-		return this.realTyped ? ", Ptr: x" : ", Ptr: fmtrt.Deref(&x)";
 	}
 
 	mapArg(u, T, m) {
 		const key = this.describe(u.key, "k");
 		const val = this.describe(u.value, "v");
-		return `fmtrt.Arg{K: fmtrt.KMap, T: ${T}, Nil: x == nil${this.ptrField()}, N: len(x), Entries: func() []fmtrt.Entry {\n\t\tif x == nil {\n\t\t\treturn nil\n\t\t}\n\t\tes := make([]fmtrt.Entry, 0, len(x))\n\t\tfor k, v := range x {\n\t\t\tes = append(es, fmtrt.Entry{Key: ${key}, Val: ${val}})\n\t\t}\n\t\treturn es\n\t}${m}}`;
+		return `fmtrt.Arg{K: fmtrt.KMap, T: ${T}, Nil: x == nil, Ptr: x, N: len(x), Entries: func() []fmtrt.Entry {\n\t\tif x == nil {\n\t\t\treturn nil\n\t\t}\n\t\tes := make([]fmtrt.Entry, 0, len(x))\n\t\tfor k, v := range x {\n\t\t\tes = append(es, fmtrt.Entry{Key: ${key}, Val: ${val}})\n\t\t}\n\t\treturn es\n\t}${m}}`;
 	}
 
 	pointerArg(u, T, m, t) {
@@ -709,6 +699,11 @@ class FmtGen extends TypeSpeller {
 			if (via === "declared" && !this.topLevel.has(type.name)) continue;
 			add(type, via === "boxed");
 		}
+		for (const { type } of collectProgramTypes(
+			this.depPrograms,
+			this.checker,
+		).filter((e) => e.via === "boxed"))
+			add(type, true);
 		// Only instances of generic types (and pointers to them), and maps, slices and
 		// arrays a generic body boxes into an interface: they are the types a package
 		// never spells, and any other type here would take the place of the
@@ -796,7 +791,7 @@ class FmtGen extends TypeSpeller {
 		if (!this.spellable(t) || mentionsTypeParam(t)) return false;
 		if (isInterface(t) || under(t)?.kind === "interface") return false;
 		if (t.kind === "basic") return false;
-		if (t.kind === "func") return true;
+		if (t.kind === "func" || under(t)?.kind === "func") return true;
 		// An array, map or slice is boxed by its Go type, so one with small
 		// integer or boolean keys or elements no longer shadows its look-alikes in
 		// the type switch. One holding funcs is described too, so `%T` names it.
@@ -987,10 +982,41 @@ function markCall(call, { name, kinds, skip, types, exact }) {
 	});
 }
 
+// The source programs of the local packages `programs` imports, directly or
+// through one another: the packages whose values reach this one's formatting.
+// A package the build compiles beside this one names types this package
+// cannot reach, and a generated file boxes the runtime's own types.
+function importedPrograms(programs, units) {
+	const byKey = new Map(units.map((u) => [u.key, u]));
+	const seen = new Set();
+	const out = [];
+	const visit = (progs) => {
+		for (const p of progs)
+			for (const key of [
+				...(p._localImports?.values() ?? []),
+				...(p._dotImports ?? []),
+			]) {
+				const unit = byKey.get(key);
+				if (seen.has(key) || !unit) continue;
+				seen.add(key);
+				const own = (unit.programs ?? []).filter((q) => !q._generated);
+				out.push(...own);
+				visit(own);
+			}
+	};
+	visit(programs);
+	return out;
+}
+
 // Generates the formatters for a package's Print-family calls.  Returns null
 // when it needs none; otherwise { body, imports, diagnostics } and redirects
 // each call that needs a wrapper with `_genEntry`.
-export function generateFmtFormatters(programs, checker, pkgName) {
+export function generateFmtFormatters(
+	programs,
+	checker,
+	pkgName,
+	options = {},
+) {
 	const { sites, values } = findSites(programs);
 	// encoding/json names the type of a target that is not a pointer with %T,
 	// an operand that arrives through an interface.
@@ -1005,6 +1031,7 @@ export function generateFmtFormatters(programs, checker, pkgName) {
 		qualifiers,
 		programs,
 		testing.formatted || sites.some((s) => isFormatted(s.call.func.field)),
+		importedPrograms(programs, options.userUnits ?? []),
 	);
 	const diagnostics = [];
 	const marks = [];
@@ -1075,5 +1102,7 @@ export function generateFmtFormatters(programs, checker, pkgName) {
 		imports.add(FMT_PATH);
 	if (body.includes("fmtrt.")) imports.add(RT_PATH);
 	for (const p of importsFor(qualifiers)) imports.add(p);
-	return { body, imports: [...imports], diagnostics };
+	// The names the generated file gives the local declaration files' types.
+	const types = new Map([...gen.hostNames].map(([t, name]) => [name, t]));
+	return { body, imports: [...imports], diagnostics, types };
 }

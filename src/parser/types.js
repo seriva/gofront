@@ -187,6 +187,24 @@ export const typeParserMethods = {
 			}
 
 			const names = this.parseIdentList();
+			// `Name = Type`, in the compiler's generated Go only: an embedded
+			// field of type `Type` named `Name`, as embedding an alias of
+			// `Type` declares it. No Go type literal spells such a field, and
+			// the generated file cannot always name the alias.
+			if (this.generated && names.length === 1 && this.check(T.ASSIGN)) {
+				this.advance();
+				const type = this.parseType();
+				const tag = this.check(T.STRING) ? this.advance().value : null;
+				fields.push({
+					names: [],
+					type,
+					embedded: true,
+					embeddedName: names[0],
+					tag,
+				});
+				this.semi();
+				continue;
+			}
 			// Check if this is a qualified embedded field: pkg.Base
 			if (names.length === 1 && this.check(T.DOT)) {
 				this.advance();

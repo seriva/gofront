@@ -162,15 +162,6 @@ func (r *registry) remember(p any, id uint64) {
 //gofront:intrinsic fmt_ptr_id
 func ptrID(v any) uint64
 
-// Deref is the value the pointer p points to, as an interface value that
-// keeps the type tag it has. The description of a slice or map of local
-// `.d.ts` types, which the generated file spells with `any` for them, keeps
-// its identity in Ptr this way: converting it to `any` there would tag it
-// `[]interface {}` over the tag of its real type.
-//
-//gofront:intrinsic fmt_deref
-func Deref(p any) any
-
 // HostType is the Go type a `.d.ts` object, slice or map held in an interface
 // was tagged with ("" when it has none).
 //
@@ -178,8 +169,19 @@ func Deref(p any) any
 func HostType(v any) string
 
 // HostValue is the %v text of a `.d.ts` object, slice or map held in an
-// interface ("" when v is not one, so that it prints as nil). host says v is a
-// `.d.ts` object by its static type, which tags nothing on it.
+// interface, and whether v is one (one that is not prints as nil). The text of
+// a host object is its toString, which may be empty. host says v is a `.d.ts`
+// object by its static type, which tags nothing on it.
+func HostValue(v any, host bool) (string, bool) {
+	s := hostValue(v, host)
+	if s == "" {
+		return "", false
+	}
+	return s[1:], true
+}
+
+// hostValue is "" when v is no `.d.ts` object, slice or map, and its text
+// after a one-byte mark when it is one.
 //
 //gofront:intrinsic fmt_host_value
-func HostValue(v any, host bool) string
+func hostValue(v any, host bool) string

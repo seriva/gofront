@@ -16,6 +16,7 @@
 import { resolveJsonFields } from "../typechecker/resolve.js";
 import {
 	defaultType,
+	embeddedFieldName,
 	LOCAL_TYPE_SUFFIX,
 	suffixPackageName,
 } from "../typechecker/types.js";
@@ -31,6 +32,7 @@ import {
 	under,
 	walkNodes,
 } from "./gen-types.js";
+import { goTypeName, structTypeKey } from "./go-type-name.js";
 
 const JSON_PATH = "encoding/json";
 const SITE_FUNCS = new Set(["Marshal", "MarshalIndent", "Unmarshal"]);
@@ -113,7 +115,10 @@ const isInterface = (t) =>
 	isEmptyIface(t) ||
 	(t?.kind !== "basic" && under(t)?.kind === "interface");
 
+// A method of a named type, or one an anonymous struct promotes from its
+// embedded fields (`struct{ Num }`).
 function methodOf(t, name) {
+	if (t?.kind === "struct") return t.methods?.get(name) ?? null;
 	if (t?.kind !== "named") return null;
 	return t.methods?.get(name) ?? t.underlying?.methods?.get(name) ?? null;
 }
@@ -140,6 +145,16 @@ function unmarshalerOf(t) {
 	const m = methodOf(t, "UnmarshalJSON");
 	if (m?.params?.length !== 1 || results(m).length !== 1) return null;
 	return m;
+}
+
+// The method a codec calls on `t` in place of visiting its contents, or null:
+// for an encoder MarshalJSON, else MarshalText, a pointer-receiver one only at
+// an addressable place (`addr`); for a decoder (`decode`) UnmarshalJSON.
+function codecMethod(t, addr, decode) {
+	if (decode) return unmarshalerOf(t) ? "UnmarshalJSON" : null;
+	const m = marshalerOf(t) ?? textMarshalerOf(t);
+	if (!m || (m._ptrRecv && !addr)) return null;
+	return m === marshalerOf(t) ? "MarshalJSON" : "MarshalText";
 }
 
 function isSimpleKey(s) {
@@ -179,62 +194,50 @@ export class JsonCodecGen extends TypeSpeller {
 			slice: () => `[]${k(t.elem)}`,
 			array: () => `[${t.size}]${k(t.elem)}`,
 			map: () => `map[${k(t.key)}]${k(t.value)}`,
-			struct: () => this.structKey(t),
+			struct: () => structTypeKey(t, k),
 			interface: () => (isEmptyIface(t) ? "any" : `iface:${t.name ?? ""}`),
 			func: () => this.funcString(t, k),
 		};
 		return (byKind[t.kind] ?? (() => `?${t.kind}`))();
 	}
 
-	structKey(t) {
-		const fields = (t._structFields ?? []).map(
-			(f) =>
-				`${(f.names ?? []).join(",")}:${this.key(f.type)}:${f.tag ?? ""}:${f.embedded ? 1 : 0}`,
-		);
-		return `struct{${fields.join(";")}}`;
-	}
-
 	// reflect's Type.String() of the type, for error messages.
 	refl(t) {
-		switch (t.kind) {
-			case "basic":
-				return REFLECT_NAME[t.name] ?? unalias(t.name);
-			case "named": {
-				let name = t.name.replace(LOCAL_TYPE_SUFFIX, "");
-				const at = name.indexOf("$$");
-				if (at >= 0) {
-					const orig = name.slice(0, at);
-					const suffix = name.slice(at + 2);
-					const modPath = suffix.includes("$")
-						? suffix.replaceAll("$", "/")
-						: suffixPackageName(suffix);
-					name = `${modPath}.${orig}`;
-				} else if (!name.includes(".")) {
-					name = `${this.declaringPackage(t)}.${name}`;
+		return goTypeName(t, null, true, (x, go) => {
+			switch (x.kind) {
+				case "basic":
+					return REFLECT_NAME[x.name] ?? unalias(x.name);
+				case "named": {
+					let name = x.name.replace(LOCAL_TYPE_SUFFIX, "");
+					const at = name.indexOf("$$");
+					if (at >= 0) {
+						const orig = name.slice(0, at);
+						const suffix = name.slice(at + 2);
+						const modPath = suffix.includes("$")
+							? suffix.replaceAll("$", "/")
+							: suffixPackageName(suffix);
+						name = `${modPath}.${orig}`;
+					} else if (!name.includes(".")) {
+						name = `${this.declaringPackage(x)}.${name}`;
+					}
+					return x.typeArgs?.length
+						? `${name}[${x.typeArgs.map(go).join(",")}]`
+						: name;
 				}
-				return t.typeArgs?.length
-					? `${name}[${t.typeArgs.map((a) => this.refl(a)).join(",")}]`
-					: name;
+				case "interface":
+					// A package's own `type error` is renamed before checking, so the
+					// name is the universe interface and the spelling cannot be shadowed.
+					return x.name === "error"
+						? "error"
+						: x.name
+							? "interface {}"
+							: undefined;
+				case "namespace":
+					return x.name;
+				default:
+					return undefined;
 			}
-			case "pointer":
-				return `*${this.refl(t.base)}`;
-			case "slice":
-				return `[]${this.refl(t.elem)}`;
-			case "array":
-				return `[${t.size}]${this.refl(t.elem)}`;
-			case "map":
-				return `map[${this.refl(t.key)}]${this.refl(t.value)}`;
-			case "interface":
-				// A package's own `type error` is renamed before checking, so the
-				// name is the universe interface and the spelling cannot be shadowed.
-				return t.name === "error" ? "error" : "interface {}";
-			case "namespace":
-				return t.name;
-			case "func":
-				return this.funcString(t, (x) => this.refl(x));
-			default:
-				return "struct {}";
-		}
+		});
 	}
 
 	// A struct's own name in decode errors.
@@ -256,6 +259,40 @@ export class JsonCodecGen extends TypeSpeller {
 			return resolveJsonFields(u).some((f) => this.needsAddr(f.type, seen));
 		if (u?.kind === "array") return this.needsAddr(u.elem, seen);
 		return false;
+	}
+
+	// The value-embedded scalar a codec for `t` would call a pointer-receiver
+	// method on, through a method promoted from it, or null.  `wasm` and `both`
+	// packages cannot take the address of a scalar inside a struct, so the
+	// generated Go would not build.  `addr` is whether `t` sits at an
+	// addressable place; `decode` picks the decoder over the encoder.  A type
+	// whose codec calls its own method (see codecMethod) is not visited further.
+	promotedScalar(t, addr, decode, seen = new Set()) {
+		if (this.checker.target === "js" || !t) return null;
+		const key = `${this.key(t)}${addr ? "&" : ""}`;
+		if (seen.has(key)) return null;
+		seen.add(key);
+		const u = under(t);
+		if (u?.kind === "pointer")
+			return this.promotedScalar(u.base, true, decode, seen);
+		const method = codecMethod(t, addr, decode);
+		if (method) return this.checker._promotedScalarInteriorType(t, method);
+		for (const [x, a] of this.jsonChildren(u, addr, decode)) {
+			const hit = this.promotedScalar(x, a, decode, seen);
+			if (hit) return hit;
+		}
+		return null;
+	}
+
+	// The types a codec for `u` visits inside it, with whether each sits at an
+	// addressable place.
+	jsonChildren(u, addr, decode) {
+		if (u?.kind === "struct")
+			return resolveJsonFields(u).map((f) => [f.type, addr]);
+		if (u?.kind === "array") return [[u.elem, addr]];
+		if (u?.kind === "slice") return [[u.elem, true]];
+		if (u?.kind === "map") return [[u.value, addr && decode]];
+		return [];
 	}
 
 	encFn(t, addr = false) {
@@ -349,8 +386,7 @@ export class JsonCodecGen extends TypeSpeller {
 	encSpecial(t, addr) {
 		if (isRaw(t)) return ["e.Raw([]byte(v))"];
 		if (isNumber(t)) return ["e.Number(string(v))"];
-		const m = marshalerOf(t) ?? textMarshalerOf(t);
-		if (m && (!m._ptrRecv || addr)) return this.marshalCall("v", t);
+		if (codecMethod(t, addr, false)) return this.marshalCall("v", t);
 		if (isBytes(t)) return ["e.Bytes([]byte(v))"];
 		if (isInterface(t)) {
 			this.flagDynamic();
@@ -570,6 +606,14 @@ export class JsonCodecGen extends TypeSpeller {
 				src: `\tcase ${this.spell(e.t)}:\n${body}\n\t\treturn true`,
 			});
 		}
+		for (const { t, scalar } of this.unsupportedEnc?.values() ?? []) {
+			if (this.registerOnly && !isNamedOrPointer(t)) continue;
+			const err = this.promotionError(t, scalar, "encoding");
+			cases.push({
+				t,
+				src: `\tcase ${this.spell(t)}:\n\t\te.Fail(${err})\n\t\treturn true`,
+			});
+		}
 		// JS numbers do not tell an int from a float64 or float32: whole numbers
 		// take the int cases, then float64, then float32.
 		const rank = ({ t }) =>
@@ -676,7 +720,7 @@ export class JsonCodecGen extends TypeSpeller {
 				"}",
 				`return ${this.spell(t)}(s)`,
 			];
-		if (unmarshalerOf(t)) return this.decUnmarshaler(t);
+		if (codecMethod(t, true, true)) return this.decUnmarshaler(t);
 		if (isBytes(t)) return this.decBytes(t, typ);
 		return null;
 	}
@@ -916,19 +960,12 @@ export class JsonCodecGen extends TypeSpeller {
 		let ty = null;
 		for (const seg of path) {
 			const fl = (cur._structFields ?? []).find(
-				(f) => f.embedded && this.embeddedName(f) === seg.name,
+				(f) => f.embedded && embeddedFieldName(f) === seg.name,
 			);
 			ty = fl.type.kind === "pointer" ? fl.type.base : fl.type;
 			cur = under(ty);
 		}
 		return ty;
-	}
-
-	embeddedName(f) {
-		const t = f.type.kind === "pointer" ? f.type.base : f.type;
-		return (f.astType?.name ?? f.astType?.base?.name ?? t.name ?? "")
-			.split(".")
-			.pop();
 	}
 
 	decField(f, lv) {
@@ -952,7 +989,7 @@ export class JsonCodecGen extends TypeSpeller {
 			`func ${name}(v any) ([]byte, error) {`,
 			"\te := jsonrt.NewEnc()",
 		];
-		if (dynamicEntryArg(argType)) {
+		if (entryArgKind(argType, false) === "dynamic") {
 			this.flagDynamic();
 			lines.push(`\t${this.prefix}encAny(e, v)`);
 		} else {
@@ -980,7 +1017,7 @@ export class JsonCodecGen extends TypeSpeller {
 			`func ${name}(v any, prefix, indent string) ([]byte, error) {`,
 			"\te := jsonrt.NewEnc()",
 		];
-		if (dynamicEntryArg(argType)) {
+		if (entryArgKind(argType, false) === "dynamic") {
 			this.flagDynamic();
 			lines.push(`\t${this.prefix}encAny(e, v)`);
 		} else {
@@ -1011,7 +1048,8 @@ export class JsonCodecGen extends TypeSpeller {
 			"\t\treturn err",
 			"\t}",
 		];
-		if (argType?.kind === "pointer" && !dynamicEntryArg(argType)) {
+		const kind = entryArgKind(argType, true);
+		if (kind === "static") {
 			this.decTargets.push(argType);
 			lines.push(
 				`\tp, _ := v.(${this.spell(argType)})`,
@@ -1021,7 +1059,7 @@ export class JsonCodecGen extends TypeSpeller {
 				...this.rootDecode(argType, "p").map((l) => `\t${l}`),
 				"\treturn d.Done()",
 			);
-		} else if (dynamicEntryArg(argType)) {
+		} else if (kind === "dynamic") {
 			lines.push(`\treturn ${this.prefix}decAny(d, v)`);
 			this.dynamicDecode = true;
 		} else {
@@ -1047,7 +1085,7 @@ export class JsonCodecGen extends TypeSpeller {
 			"\te := jsonrt.NewEnc()",
 			"\te.EscapeHTML = enc.EscapeHTML()",
 		];
-		if (dynamicEntryArg(argType)) {
+		if (entryArgKind(argType, false) === "dynamic") {
 			this.flagDynamic();
 			lines.push(`\t${this.prefix}encAny(e, v)`);
 		} else {
@@ -1083,7 +1121,8 @@ export class JsonCodecGen extends TypeSpeller {
 			"\t}",
 			"\tdec.SetupDec(d)",
 		];
-		if (argType?.kind === "pointer" && !dynamicEntryArg(argType)) {
+		const kind = entryArgKind(argType, true);
+		if (kind === "static") {
 			this.decTargets.push(argType);
 			lines.push(
 				`\tp, _ := v.(${this.spell(argType)})`,
@@ -1093,7 +1132,7 @@ export class JsonCodecGen extends TypeSpeller {
 				...this.rootDecode(argType, "p").map((l) => `\t${l}`),
 				"\treturn d.Done()",
 			);
-		} else if (dynamicEntryArg(argType)) {
+		} else if (kind === "dynamic") {
 			lines.push(`\treturn ${this.prefix}decAny(d, v)`);
 			this.dynamicDecode = true;
 		} else {
@@ -1126,6 +1165,15 @@ export class JsonCodecGen extends TypeSpeller {
 			const k = this.key(pt);
 			if (seen.has(k)) continue;
 			seen.add(k);
+			// The generated Go cannot decode into it (see promotedScalar).
+			const scalar = this.promotedScalar(pt, false, true);
+			if (scalar) {
+				cases.push(
+					`\tcase ${this.spell(pt)}:`,
+					`\t\treturn ${this.promotionError(pt, scalar, "decoding into")}`,
+				);
+				continue;
+			}
 			cases.push(
 				`\tcase ${this.spell(pt)}:`,
 				"\t\tif x == nil {",
@@ -1162,17 +1210,37 @@ export class JsonCodecGen extends TypeSpeller {
 				value: anyT,
 			});
 		}
-		for (const t of this.programTypes()) {
-			this.encFn(t, false);
-		}
+		for (const t of this.programTypes()) this.encDynamic(t);
 		for (const { type: t, via } of this.collectedTypes()) {
 			if (via !== "boxed" || !t || mentionsTypeParam(t)) continue;
 			if (!this.spellable(t)) continue;
 			const u = under(t);
 			if (!u || u.kind === "interface" || u.kind === "func") continue;
-			this.encFn(t, false);
-			this.encFn({ kind: "pointer", base: t }, false);
+			this.encDynamic(t);
+			this.encDynamic({ kind: "pointer", base: t });
 		}
+	}
+
+	// Adds `t` to the dynamic encoder.  A type the generated Go cannot encode
+	// (see promotedScalar) gets a case that fails with the reason instead: no
+	// static check can tell whether such a value reaches an `any` that is
+	// encoded, so the error waits for one that does.
+	encDynamic(t) {
+		const scalar = this.promotedScalar(t, false, false);
+		if (!scalar) {
+			this.encFn(t, false);
+			return;
+		}
+		this.unsupportedEnc ??= new Map();
+		this.unsupportedEnc.set(this.key(t), { t, scalar });
+	}
+
+	// The Go expression of the error a dynamic codec returns for `t`, whose
+	// codec would need a pointer into the value-embedded `scalar`.
+	promotionError(t, scalar, op) {
+		const name = scalarName(scalar);
+		const msg = `json: ${op} ${this.refl(t)} would call a pointer-receiver method promoted from a value-embedded scalar (${name}), which a ${this.checker.target} package cannot address; embed *${name} instead`;
+		return `${this.qualifierFor("errors")}.New(${q(msg)})`;
 	}
 
 	// A struct holding a JS-interop value (a `.d.ts` interface) cannot be
@@ -1180,7 +1248,7 @@ export class JsonCodecGen extends TypeSpeller {
 	spellableNamed(t, ok) {
 		if (isJsonValue(t)) return true;
 		return (
-			!t.name.includes("$$") &&
+			!this.unnameable(t) &&
 			!t.name.includes("[") &&
 			(t.typeArgs ?? []).every(ok) &&
 			!reachesInterop(t)
@@ -1267,6 +1335,16 @@ const isTaggedSlice = (t) =>
 // written as Go source: an interface, or a JS-interop value (see
 // `reachesInterop`).
 const dynamicEntryArg = (t) => !t || isInterface(t) || holdsInterop(t);
+
+// How a json entry point handles its codec argument of type `t`: "dynamic"
+// (see `dynamicEntryArg`), "invalid" for a decode target that is not a
+// pointer (the call fails with InvalidUnmarshalError and decodes nothing), or
+// "static" when a codec is generated for `t`.
+function entryArgKind(t, decode) {
+	if (dynamicEntryArg(t)) return "dynamic";
+	if (decode && t.kind !== "pointer") return "invalid";
+	return "static";
+}
 
 // A value of a `.d.ts` type: an interface or class, or a `Promise<T>`.
 const isInteropValue = (u) => u.kind === "namespace" || u.kind === "promise";
@@ -1434,12 +1512,51 @@ function findSites(programs) {
 	return { sites, diagnostics };
 }
 
-function selectCodecEntry(gen, fn, argType) {
-	if (fn === "Marshal") return gen.entryMarshal(argType(0));
-	if (fn === "MarshalIndent") return gen.entryMarshalIndent(argType(0));
-	if (fn === "Unmarshal") return gen.entryUnmarshal(argType(1));
-	if (fn === "Encode") return gen.entryEncode(argType(0));
-	if (fn === "Decode") return gen.entryDecode(argType(0));
+// Each `json` call that gets a generated entry point: which argument holds the
+// value it encodes or the pointer it decodes into, whether it decodes, and
+// its entry point.  Every check of a call's argument reads it from here.
+const CODEC_CALLS = {
+	Marshal: { arg: 0, decode: false, entry: "entryMarshal" },
+	MarshalIndent: { arg: 0, decode: false, entry: "entryMarshalIndent" },
+	Unmarshal: { arg: 1, decode: true, entry: "entryUnmarshal" },
+	Encode: { arg: 0, decode: false, entry: "entryEncode" },
+	Decode: { arg: 0, decode: true, entry: "entryDecode" },
+};
+
+// The scalar a `wasm`/`both` codec for this call would need an address into
+// (`promotedScalar`), when the call's argument `t` leads to one.  Only a codec
+// the entry point generates for `t` counts (see `entryArgKind`).
+function unsupportedPromotion(gen, spec, t) {
+	if (entryArgKind(t, spec.decode) !== "static") return null;
+	return gen.promotedScalar(t, false, spec.decode);
+}
+
+const scalarName = (t) => (t?.name ?? "scalar").split(".").pop();
+
+function promotionDiagnostic(program, node, fn, scalar, checker) {
+	const name = scalarName(scalar);
+	return {
+		program,
+		node,
+		message: `json.${fn} would call a pointer-receiver method promoted from a value-embedded scalar (${name}) in a ${checker.target} package; WebAssembly has no pointer into a struct field`,
+		hint: CODEC_CALLS[fn].decode
+			? `embed *${name} instead`
+			: `embed *${name} instead, or pass the value instead of its address`,
+	};
+}
+
+// Reports a call whose codec the generated Go cannot build (see
+// `promotedScalar`); true when it did, so the call gets no entry point.  A
+// value that reaches such a codec through an interface fails at run time
+// instead (see `encDynamic`).  `t` is the call's codec argument.
+function notePromotion(gen, checker, site, t, diagnostics) {
+	const { call, fn, program } = site;
+	const scalar = unsupportedPromotion(gen, CODEC_CALLS[fn], t);
+	if (scalar)
+		diagnostics.push(
+			promotionDiagnostic(program, call.func.expr, fn, scalar, checker),
+		);
+	return Boolean(scalar);
 }
 
 // Records that the build uses `json` when this package calls it; returns
@@ -1474,17 +1591,17 @@ export function generateJsonCodecs(programs, checker, pkgName, options = {}) {
 		gen.flagDynamic();
 	}
 	const pending = [];
-	for (const { call, fn, program } of sites) {
+	for (const site of sites) {
+		const { call, fn, program } = site;
 		// A site inside a generic function is shared by every instance, so a type
 		// that mentions a type parameter takes the dynamic entry.
-		const argType = (i) => {
-			const t = defaultType(call.args[i]?._type);
-			return mentionsTypeParam(t) ? null : t;
-		};
+		const spec = CODEC_CALLS[fn];
+		const t = defaultType(call.args[spec.arg]?._type);
+		const argType = mentionsTypeParam(t) ? null : t;
 		if (
 			fn === "Unmarshal" &&
 			checker.target !== "js" &&
-			argType(1)?.base?.kind === "pointer"
+			argType?.base?.kind === "pointer"
 		)
 			diagnostics.push({
 				program,
@@ -1493,7 +1610,8 @@ export function generateJsonCodecs(programs, checker, pkgName, options = {}) {
 					"json.Unmarshal into a pointer to a pointer is not yet available in wasm packages",
 				hint: "declare the value and pass its address, or pass the pointer itself",
 			});
-		const entry = selectCodecEntry(gen, fn, argType);
+		if (notePromotion(gen, checker, site, argType, diagnostics)) continue;
+		const entry = gen[spec.entry](argType);
 		pending.push([call.func, entry, fn === "Encode" || fn === "Decode"]);
 	}
 	gen.finish();
