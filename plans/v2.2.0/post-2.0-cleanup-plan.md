@@ -151,7 +151,7 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02; re-verified on `5c7ab6d5`,
   - Files: `test/unit/types/checks.test.js`, `test/unit/types/errors.test.js`
   - Test: `node test/unit/run.js types/checks.test.js types/errors.test.js` (record each file's passing-test count first; post-edit counts are identical and every `assertErrorContains` substring is preserved)
   - Done when: the 39 standalone single-reject blocks are rows of `controlFlowErrorCases` / `typeErrorCases` (or a new same-shape table per section), test names unchanged, counts equal, and `npm run check` passes.
-- [ ] Task 4.2: Table-drive standalone reject tests in `generics.test.js` and `arrays.test.js`
+- [x] Task 4.2: Table-drive standalone reject tests in `generics.test.js` and `arrays.test.js`
   - Files: `test/unit/types/generics.test.js`, `test/unit/types/arrays.test.js`
   - Test: `node test/unit/run.js types/generics.test.js types/arrays.test.js` (same count/substring check as Task 4.1)
   - Done when: the 49 standalone single-reject blocks are table rows, test names unchanged, counts equal, and `npm run check` passes.
