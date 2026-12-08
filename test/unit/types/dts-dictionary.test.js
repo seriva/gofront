@@ -399,6 +399,32 @@ test("basic .d.ts types are the canonical singletons, except an aliased any", ()
 	assert(values.get("g").params[0] !== ANY, "an aliased any is its own type");
 });
 
+test("a .d.ts name that stands for any is its own type, not the checker's ANY", () => {
+	const { types } = parseDts(
+		"export enum Color { Red }\ntype U = unknown;\ntype B;\ndeclare namespace N { type T = any; }",
+	);
+	for (const name of ["Color", "U", "B"])
+		assert(types.get(name) !== ANY, `${name} is its own type`);
+	assert(types.get("N").members.T !== ANY, "N.T is its own type");
+});
+
+test("make of a .d.ts enum or unknown type reports that it cannot make any", () => {
+	const dts =
+		"export enum Color { Red }\ntype U = unknown;\ndeclare namespace N { type T = any; }";
+	for (const call of [
+		"make(Color)",
+		"make(Color, 3)",
+		"make(U, 1)",
+		"make(N.T)",
+	]) {
+		const { errors } = compile(`func main() { s := ${call}; println(s) }`, dts);
+		assertErrorContains(
+			errors,
+			"cannot make any: type must be slice, map, or channel",
+		);
+	}
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

@@ -92,6 +92,12 @@ const TS_PRIMITIVES = {
 	bigint: ANY,
 };
 
+// The type a declared name (an `enum`, or a `type` alias of `any`,
+// `unknown`, `object`, ...) stands for: an `any` of its own, never the
+// checker's `ANY`, which marks an unresolved or interop type the checker stays
+// silent about (e.g. `make(Color)` of an enum reports that it cannot make any).
+const declaredAny = () => ({ kind: "basic", name: "any" });
+
 const DICTIONARY_MARK = "@dictionary";
 
 const SKIP_MODIFIERS = new Set([
@@ -609,7 +615,7 @@ export class DtsParser {
 			type = this.parseType();
 		}
 		this.consume(";");
-		return { name, type };
+		return { name, type: type === ANY ? declaredAny() : type };
 	}
 
 	// `A`, `a.B` or `A<T>`: a heritage clause entry, as its dotted name.
@@ -757,7 +763,7 @@ export class DtsParser {
 			case "enum": {
 				const name = this.readIdent();
 				this._skipEnumBody();
-				if (name) out[name] = ANY;
+				if (name) out[name] = declaredAny();
 				break;
 			}
 			case "const":
@@ -902,8 +908,9 @@ export class DtsParser {
 				this.skipBlock();
 				this.consume(";");
 				if (name) {
-					types.set(name, ANY);
-					values.set(name, ANY);
+					const type = declaredAny();
+					types.set(name, type);
+					values.set(name, type);
 				}
 				break;
 			}
