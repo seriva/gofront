@@ -34,9 +34,9 @@ import { orderPackageInits } from "../../typechecker/init-order.js";
 import {
 	blankTypeParamName,
 	isComplex,
-	isMethodPromotedOverField,
 	isNumeric,
 	isPlainBoxUnderlying,
+	liveStructFields,
 } from "../../typechecker/types.js";
 import { goTypeName } from "../shared/fmt-types.js";
 import {
@@ -1095,9 +1095,9 @@ export class CodeGen {
 		if (this.checker) {
 			const resolved = this.checker.types.get(name)?.underlying;
 			if (resolved?.kind === "struct") {
-				for (const [fName, fType] of resolved.fields.entries()) {
-					// A method promoted shallower shadows the deeper field.
-					if (isMethodPromotedOverField(resolved, fName)) continue;
+				// A method declared on the type, or promoted shallower,
+				// shadows the deeper field: it is no property of the class.
+				for (const [fName, fType] of liveStructFields(resolved)) {
 					fields.push({ name: fName, zero: this.zeroValueForType(fType) });
 				}
 			}
@@ -1119,8 +1119,7 @@ export class CodeGen {
 			const fields = [];
 			// Cached per type name, so never bound to the current generic body.
 			this._withTypeParamZeros(null, () => {
-				for (const [name, type] of resolved.fields.entries()) {
-					if (isMethodPromotedOverField(resolved, name)) continue;
+				for (const [name, type] of liveStructFields(resolved)) {
 					fields.push({ name, zero: this.zeroValueForType(type) });
 				}
 			});
