@@ -768,6 +768,49 @@ test("a name declared in one file stays as it is (control)", () => {
 	assertEqual(errors.length, 0);
 });
 
+section(".d.ts — a pointer to an interface value");
+
+const PTR_DTS = `interface N { Foo: number; bar(): string; }
+declare const x: N;`;
+
+test("a field of a pointer to a .d.ts interface value is selected", () => {
+	const { errors } = compile(
+		`func main() {
+	y := &x
+	_ = y.Foo + 1
+}`,
+		PTR_DTS,
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("a method of a pointer to a .d.ts interface value is called", () => {
+	const { errors } = compile(
+		`func main() {
+	y := &x
+	_ = y.bar() + "s"
+}`,
+		PTR_DTS,
+	);
+	assertEqual(errors.length, 0);
+});
+
+test("a missing member of a pointer to a .d.ts interface value is an error", () => {
+	const { errors } = compile(
+		`func main() {
+	y := &x
+	_ = y.Nope
+}`,
+		PTR_DTS,
+	);
+	assertErrorContains(errors, "Nope");
+});
+
+test("a field of a pointer to a .d.ts value is the field of the value (control)", () => {
+	const { errors } = compile(`func main() { _ = x.Foo + 1 }`, PTR_DTS);
+	assertEqual(errors.length, 0);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

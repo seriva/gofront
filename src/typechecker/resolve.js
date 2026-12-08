@@ -2312,11 +2312,15 @@ export const resolveMethods = {
 		return this._errUndefinedSelector(baseType, field, node);
 	},
 
+	// Whether `p.field` reads through the pointer `p`, as it does for a pointer to
+	// a Go struct: a pointer to a `.d.ts` interface or class value does too.
 	_isTransparentPointerField(baseType, field) {
 		return (
 			baseType.kind === "pointer" &&
 			field !== "value" &&
-			(baseType.base?.kind === "named" || baseType.base?.kind === "struct")
+			(baseType.base?.kind === "named" ||
+				baseType.base?.kind === "struct" ||
+				this.resolveType(baseType.base)?._dtsType === true)
 		);
 	},
 
