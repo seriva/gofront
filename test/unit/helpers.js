@@ -130,13 +130,14 @@ function compileSourceFile(source, target, options = {}) {
 }
 
 export function compileWasm(source, options = {}) {
+	const filename = options.filename ?? "main.go";
 	const ast = new Parser(
-		new Lexer(source, "main.go").tokenize(),
-		"main.go",
+		new Lexer(source, filename).tokenize(),
+		filename,
 		source,
 	).parse();
 	if (!importsGoSourceStdlib(ast, source))
-		return compileWasmSource(source, options);
+		return compileWasmSource(source, { ...options, ast });
 	const { res, errors } = compileSourceFile(source, "wasm", {
 		exportAll: options.exportAll ?? true,
 		emitWat: options.emitWat,

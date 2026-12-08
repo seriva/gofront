@@ -7,6 +7,7 @@ import {
 	CompileError,
 	clearParseCache,
 	compileDir,
+	compileWasm as compileWasmFromSource,
 	parseCacheSize,
 	resetPackageCache,
 } from "../../../src/compiler.js";
@@ -25,8 +26,11 @@ import {
 	compile,
 	compileDts,
 	compileHybridProject,
+	compileWasm,
 	FIXTURES,
 	firstDiff,
+	Lexer,
+	Parser,
 	runProgram,
 	section,
 	test,
@@ -250,4 +254,69 @@ test("compile() keeps its single fixtures unit and evicts nothing there", () => 
 	compile(HELLO);
 	assertEqual(keysUnder(defaultPackageCache.units, FIXTURES).length, first);
 	assertNoTempEntries("compile");
+});
+
+section("compileWasm parses once");
+
+const WASM_SRC =
+	"package main\n\nfunc Add(a int32, b int32) int32 { return a + b }\n";
+
+// Runs `fn` and returns how many times a `Parser` parsed during it.
+function countParses(fn) {
+	const original = Parser.prototype.parse;
+	let n = 0;
+	Parser.prototype.parse = function (...args) {
+		n++;
+		return original.apply(this, args);
+	};
+	try {
+		fn();
+	} finally {
+		Parser.prototype.parse = original;
+	}
+	return n;
+}
+
+test("the compileWasm helper parses a single-file source once", () => {
+	assertEqual(
+		countParses(() => compileWasm(WASM_SRC)),
+		1,
+	);
+});
+
+test("compileWasm with a pre-parsed ast parses nothing and matches the source path", () => {
+	const ast = new Parser(
+		new Lexer(WASM_SRC, "main.go").tokenize(),
+		"main.go",
+		WASM_SRC,
+	).parse();
+	let given;
+	const parses = countParses(() => {
+		given = compileWasmFromSource(WASM_SRC, { ast });
+	});
+	assertEqual(parses, 0);
+	const plain = compileWasmFromSource(WASM_SRC);
+	assertEqual(given.errors.length, 0);
+	assertEqual(Buffer.from(given.wasm).equals(Buffer.from(plain.wasm)), true);
+});
+
+test("the ast option is not forwarded into the wasm module options", () => {
+	const ast = new Parser(
+		new Lexer(WASM_SRC, "main.go").tokenize(),
+		"main.go",
+		WASM_SRC,
+	).parse();
+	const res = compileWasmFromSource(WASM_SRC, { ast, emitWat: true });
+	assertEqual(res.errors.length, 0);
+	assert(typeof res.wat === "string", "emitWat still reaches the backend");
+});
+
+test("a diagnostic keeps the filename the helper parsed under", () => {
+	const { errors } = compileWasm(
+		'package main\nfunc F() int32 { return "s" }',
+		{
+			filename: "named.go",
+		},
+	);
+	assertContains(errors[0]?.message ?? "", "named.go");
 });

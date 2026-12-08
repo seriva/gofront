@@ -102,7 +102,7 @@ An empirical baseline audit on `main` (`e1a5cef5`, 2026-12-02; re-verified in pl
   - Files: `test/unit/helpers.js`
   - Test: `test/unit/compiler/test-helpers.test.js` (failing tests written first: from `clearParseCache()` + `resetPackageCache()`, each of `runProgram` (`both`, `wasm`), `compileDts`, `compileHybridProject`, a `withTempDir` callback that calls `compileDir`, and one with a temp `stdlibRoot` leaves `parseCacheSize() === 0` and no `defaultPackageCache.units`, `stats.packages`, or `stdlibTables` key under `tmpdir()`; control: `compile()` still reuses its `test/unit/fixtures` unit)
   - Done when: `withTempDir` cleanup calls the three Task 1.1 hooks before `rmSync`; `compileSourceFile`, `runProgram`, and `compileHybridProject` use `withTempDir`; `node test/unit/run.js compiler/test-helpers.test.js compiler/stdlib-go.test.js compiler/web-packages.test.js` passes.
-- [ ] Task 1.3: Parse once in the `compileWasm` helper via an optional `options.ast`
+- [x] Task 1.3: Parse once in the `compileWasm` helper via an optional `options.ast`
   - Files: `src/compiler.js`, `test/unit/helpers.js`
   - Test: `test/unit/compiler/test-helpers.test.js` (failing test written first: `compileWasm(source, { ast })` from `src/compiler.js` with a pre-parsed AST produces the same bytes as without it and does not construct a second `Parser` (count via a wrapped `Parser.prototype.parse`); `ast` is not passed into `compileWasmModule`'s options)
   - Done when: the helper parses with `options.filename ?? "main.go"` and passes `{ ...options, ast }` on the in-memory path (the Go-source-stdlib path still goes through `compileSourceFile`), and `node test/unit/run.js compiler/test-helpers.test.js wasm/simd.test.js` passes.
