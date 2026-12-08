@@ -17,10 +17,14 @@ import {
 	assertContains,
 	assertEqual,
 	assertThrows,
+	DEFAULT_FILE_TIMEOUT_MS,
+	DEFAULT_TEST_TIMEOUT_MS,
 	FIXTURES,
+	fileTimeoutMs,
 	ROOT,
 	section,
 	test,
+	testTimeoutMs,
 	withTempDir,
 } from "../helpers.js";
 
@@ -223,6 +227,32 @@ test("each timeout starts when its test starts, not at registration", () => {
 		});
 		assertEqual(r.status, 0);
 		assertContains(r.out, "2 tests: 2 passed");
+	}
+});
+
+test("timeouts default to 30 s per test and 300 s per file, and env overrides win", () => {
+	const saved = {
+		t: process.env.TEST_TIMEOUT_MS,
+		f: process.env.TEST_FILE_TIMEOUT_MS,
+	};
+	const restore = (k, v) => {
+		if (v === undefined) delete process.env[k];
+		else process.env[k] = v;
+	};
+	try {
+		delete process.env.TEST_TIMEOUT_MS;
+		delete process.env.TEST_FILE_TIMEOUT_MS;
+		assertEqual(DEFAULT_TEST_TIMEOUT_MS, 30_000);
+		assertEqual(DEFAULT_FILE_TIMEOUT_MS, 300_000);
+		assertEqual(testTimeoutMs(), 30_000);
+		assertEqual(fileTimeoutMs(), 300_000);
+		process.env.TEST_TIMEOUT_MS = "123";
+		process.env.TEST_FILE_TIMEOUT_MS = "456";
+		assertEqual(testTimeoutMs(), 123);
+		assertEqual(fileTimeoutMs(), 456);
+	} finally {
+		restore("TEST_TIMEOUT_MS", saved.t);
+		restore("TEST_FILE_TIMEOUT_MS", saved.f);
 	}
 });
 

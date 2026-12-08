@@ -684,12 +684,22 @@ function reportFail(slot, name, e) {
 	);
 }
 
-// The default is generous. Both knobs are read per call: run.js sets TEST_GREP after this module has
-// already been imported.
-function testTimeoutMs() {
-	const n = Number(process.env.TEST_TIMEOUT_MS);
-	return n > 0 ? n : 600_000;
-}
+// One test gets 30 s: its timer starts when it starts, and tests in a file run
+// one at a time, so the time spent waiting for other tests never counts. A
+// whole file gets 300 s. Both knobs are read per call: run.js sets TEST_GREP
+// after this module has already been imported.
+export const DEFAULT_TEST_TIMEOUT_MS = 30_000;
+export const DEFAULT_FILE_TIMEOUT_MS = 300_000;
+
+const envMs = (name, fallback) => {
+	const n = Number(process.env[name]);
+	return n > 0 ? n : fallback;
+};
+
+export const testTimeoutMs = () =>
+	envMs("TEST_TIMEOUT_MS", DEFAULT_TEST_TIMEOUT_MS);
+export const fileTimeoutMs = () =>
+	envMs("TEST_FILE_TIMEOUT_MS", DEFAULT_FILE_TIMEOUT_MS);
 
 function matchesGrep(name) {
 	const grep = process.env.TEST_GREP;

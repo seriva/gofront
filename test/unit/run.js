@@ -19,7 +19,12 @@ import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { HEAVIEST_TEST_FILES, TEST_FILES } from "./discover.js";
-import { getTestStats, resetTestStats, waitForPending } from "./helpers.js";
+import {
+	getTestStats,
+	resetTestStats,
+	fileTimeoutMs as resolveFileTimeoutMs,
+	waitForPending,
+} from "./helpers.js";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 
@@ -58,7 +63,7 @@ function usageError(message) {
 }
 
 const requestedFiles = parseArgs(process.argv.slice(2));
-const fileTimeoutMs = Number(process.env.TEST_FILE_TIMEOUT_MS) || 900_000;
+const fileTimeoutMs = resolveFileTimeoutMs();
 
 const displayName = (path) => relative(__dirname, path).split("\\").join("/");
 
