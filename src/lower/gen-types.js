@@ -7,6 +7,7 @@
 import {
 	defaultType,
 	embeddedFieldName,
+	mentionsTypeParam as sharedMentionsTypeParam,
 	suffixPackageName,
 } from "../typechecker/types.js";
 import { forEachChild } from "./walk.js";
@@ -75,38 +76,11 @@ const TEMPL_EXPR_PROPS = ["expr", "exprs", "forStmt"];
 
 // True when `t` mentions a type parameter (a generic declaration, or a type
 // built from one inside a generic function).
-export function mentionsTypeParam(t, seen = new Set()) {
-	if (!t || seen.has(t)) return false;
-	seen.add(t);
-	const m = (x) => mentionsTypeParam(x, seen);
-	switch (t.kind) {
-		case "typeParam":
-			return true;
-		case "named":
-			return (t.typeArgs ?? []).some(m) || m(t.underlying);
-		case "pointer":
-			return m(t.base);
-		case "slice":
-		case "array":
-			return m(t.elem);
-		case "map":
-			return m(t.key) || m(t.value);
-		case "struct":
-			if (t.name) return false;
-			return t._structFields
-				? t._structFields.some((f) => m(f.type))
-				: [...(t.fields?.values() ?? [])].some(m);
-		case "func":
-			return [...(t.params ?? []), ...(t.returns ?? [])].some(m);
-		case "interface":
-			if (t.name) return false;
-			return [...(t.methods?.values() ?? [])].some((f) =>
-				m({ ...f, kind: "func" }),
-			);
-		default:
-			return false;
-	}
-}
+export const mentionsTypeParam = (t) =>
+	sharedMentionsTypeParam(t, {
+		followUnderlying: true,
+		skipNamedComposite: true,
+	});
 
 // The last element of an import path: the package's name.
 const canonicalName = (modPath) => modPath.split("/").pop();

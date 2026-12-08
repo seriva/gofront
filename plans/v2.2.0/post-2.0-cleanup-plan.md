@@ -127,7 +127,7 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02; re-verified on `5c7ab6d5`,
   - Files: `src/backend/js/statements.js`, `src/backend/js/index.js`
   - Test: `test/unit/language/switches.test.js`, `test/unit/language/control-flow.test.js`, `test/unit/language/value-semantics.test.js` (complex, type-param, pointer/interface, struct, map, and interface switches; named returns with 1 and several results, bare `return`, and `defer`+`recover` paths; output unchanged)
   - Done when: the 6 switch-case builders share one `_allocSwitchTemp()` helper, `_genBody` (2 sites) and `_genReturnStmt` (2 sites) share one `_namedReturnExpr()` helper, and `npm run check && node test/unit/run.js language/switches.test.js language/control-flow.test.js language/value-semantics.test.js` passes.
-- [ ] Task 2.4: Turn the lowering and JS-backend `mentionsTypeParam` copies into presets
+- [x] Task 2.4: Turn the lowering and JS-backend `mentionsTypeParam` copies into presets
   - Files: `src/lower/gen-types.js`, `src/backend/js/expressions.js`
   - Test: the Task 2.1 table in `test/unit/types/generics.test.js` extended with the two presets imported from `src/lower/gen-types.js` and `src/backend/js/expressions.js` (failing first: a type parameter nested 17 levels deep is found by the JS preset)
   - Done when: both files export `mentionsTypeParam` as a one-line call to the shared helper with their preset, no other `mentionsTypeParam` implementation remains outside `types.js` and `resolve.js#_mentionsTypeParam`, and `npm run check && node test/unit/run.js types/generics.test.js wasm/generics.test.js stdlib/fmt.test.js types/dynamic-types.test.js` passes.

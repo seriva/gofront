@@ -1,6 +1,8 @@
 // GoFront test suite — generics (type parameters, inference, constraints)
 
 import { fileURLToPath } from "node:url";
+import { mentionsTypeParam as jsMentionsTypeParam } from "../../../src/backend/js/expressions.js";
+import { mentionsTypeParam as loweringMentionsTypeParam } from "../../../src/lower/gen-types.js";
 import { mentionsTypeParam } from "../../../src/typechecker/types.js";
 import {
 	assert,
@@ -6699,6 +6701,8 @@ section("Generics — mentionsTypeParam");
 				js,
 				"skipNamedComposite",
 			);
+			assertEqual(loweringMentionsTypeParam(t), lowering, "lowering preset");
+			assertEqual(jsMentionsTypeParam(t), js, "JS backend preset");
 		});
 	}
 }
