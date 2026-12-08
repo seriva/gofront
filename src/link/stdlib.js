@@ -33,6 +33,7 @@ import {
 	underDir,
 } from "./package-cache.js";
 import { mangleBody, mangleStdlibAst } from "./pkg-names.js";
+import { isExported } from "./type-names.js";
 import { spliceUserChunk, userMarkerKey } from "./user-js.js";
 import { lowerStdlibRefs, registerWasmUnit } from "./wasm.js";
 
@@ -117,7 +118,7 @@ function stdlibJsOnlyNames(dir, deps) {
 		(p) => p._fileTarget === "js",
 	);
 	const { values, types } = stdlibTopLevelNames(programs);
-	return new Set([...values, ...types].filter((n) => /^[A-Z]/.test(n)));
+	return new Set([...values, ...types].filter(isExported));
 }
 
 // Whether every file of the package is `js`-only.
@@ -251,7 +252,7 @@ function stdlibNamespace(checker, { pkgName, values, types, suffix }, jsOnly) {
 	const kinds = new Map();
 	for (const name of [...values, ...types]) {
 		const obj = checker.globals.object(name + suffix);
-		if (!/^[A-Z]/.test(name) || obj?.type === undefined) continue;
+		if (!isExported(name) || obj?.type === undefined) continue;
 		members[name] = obj.type;
 		kinds.set(name, obj.kind);
 		mangle.set(name, name + suffix);
@@ -282,7 +283,7 @@ function stdlibExportedTypes(checker, { pkgName, suffix }) {
 		if (at < 0) continue;
 		out.set(k, t);
 		const orig = k.slice(0, at);
-		if (k === orig + suffix && /^[A-Z]/.test(orig))
+		if (k === orig + suffix && isExported(orig))
 			out.set(`${pkgName}.${orig}`, t);
 	}
 	return out;

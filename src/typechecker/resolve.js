@@ -2639,10 +2639,6 @@ export const resolveMethods = {
 			this._useQualifiedTypeName(node, member);
 		return member;
 	},
-
-	resolveJsonFields(structType) {
-		return resolveJsonFields(structType);
-	},
 };
 
 function _processJsonField(

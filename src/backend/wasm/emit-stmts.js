@@ -622,31 +622,6 @@ export class StmtsEmitter {
 		return this._independentOf(node.args[0], roots);
 	}
 
-	_emitAssignToTarget(target, wasmType, goType, emitValue) {
-		const tempName = `__assign_tmp_${this.tempCounter++}`;
-		const effectiveGoType = goType ??
-			target._type ?? {
-				kind: "basic",
-				name: wasmType === "i64" ? "int64" : "int",
-			};
-		const effectiveWasmType = wasmType ?? this.toWasmType(effectiveGoType);
-		const tempIdx = this.allocLocal(
-			tempName,
-			effectiveWasmType,
-			effectiveGoType,
-			true,
-		);
-		emitValue();
-		this.pushInstruction({ op: "local.set", index: tempIdx });
-		const rNode = {
-			kind: "Ident",
-			name: tempName,
-			_type: effectiveGoType,
-		};
-		this._emitAssignSingle(target, rNode, "=");
-		this.locals.delete(tempName);
-	}
-
 	// The one store into a variable (a plain local, a boxed local that a
 	// closure captures or whose address is taken, or a global).  A struct or
 	// array value is copied unless `r` is already a fresh value, and written

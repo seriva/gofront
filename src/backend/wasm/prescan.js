@@ -2,6 +2,7 @@
 // Pre-scan helpers: walk the lowered AST to decide which imports, runtime helpers
 // and interface dispatchers a module needs before emission starts.
 
+import { isExported } from "../../typechecker/types.js";
 import { prepareWasmNative } from "./natives.js";
 import {
 	anonIfaceName,
@@ -385,8 +386,6 @@ function _registerAnonIface(t, interfaceCalls, checker, mod) {
 	return true;
 }
 
-const isExportedName = (name) => /^[A-Z]/.test(name ?? "");
-
 // The exported names of a package `var` declaration with their types: the
 // declared type, else the global's resolved type (which covers multi-value
 // initializers such as `var B, ok = m[k]`), else the initializer's type.  The
@@ -397,7 +396,7 @@ export function exportedVarTypes(d, mod) {
 		const names = spec.names ?? (spec.name ? [spec.name] : []);
 		const values = spec.value ?? (spec.init ? [spec.init] : []);
 		names.forEach((name, i) => {
-			if (!isExportedName(name)) return;
+			if (!isExported(name)) return;
 			const goType =
 				spec.type ?? mod.resolveGlobal(name)?.goType ?? values[i]?._type;
 			out.push({ name, goType });
@@ -444,8 +443,7 @@ export function _scanFuncSigInterfaces(
 	for (const p of progs) {
 		for (const d of p.decls ?? []) {
 			if (d.kind === "FuncDecl") scanSig(d);
-			else if (d.kind === "TypeDecl" && isExportedName(d.name))
-				scanType(d.type);
+			else if (d.kind === "TypeDecl" && isExported(d.name)) scanType(d.type);
 			else if (d.kind === "VarDecl")
 				for (const { goType } of exportedVarTypes(d, mod)) scanType(goType);
 		}
