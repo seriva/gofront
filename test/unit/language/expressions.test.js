@@ -477,7 +477,7 @@ func main() {
 	println(v)
 }`);
 	assertEqual(errors.length, 0);
-	assertThrows(() => runJs(js));
+	assertThrows(() => runJs(js), "interface conversion");
 });
 
 test("comma-ok type assertion on wrong type returns false safely", () => {

@@ -936,7 +936,10 @@ test("single file with unreadable js: import path throws", () => {
 				'package main\nimport "js:nonexistent.d.ts"\nfunc main() {}\n',
 		},
 		(dir) => {
-			assertThrows(() => runCompile(join(dir, "bad_dts.go"), false, {}));
+			assertThrows(
+				() => runCompile(join(dir, "bad_dts.go"), false, {}),
+				"Cannot read",
+			);
 		},
 	);
 });
@@ -945,12 +948,14 @@ test("writeCompileOutput throws on write failure", () => {
 	withTempDir((dir) => {
 		chmodSync(dir, 0o555);
 		try {
-			assertThrows(() =>
-				writeCompileOutput(
-					join(dir, "out.js"),
-					{ js: "console.log(1);" },
-					"console.log(1);",
-				),
+			assertThrows(
+				() =>
+					writeCompileOutput(
+						join(dir, "out.js"),
+						{ js: "console.log(1);" },
+						"console.log(1);",
+					),
+				"EACCES",
 			);
 		} finally {
 			try {

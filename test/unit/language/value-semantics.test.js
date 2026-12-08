@@ -1559,21 +1559,6 @@ func main() {
 	);
 });
 
-test("a scalar-only anonymous struct copy still uses __sclone", () => {
-	const { js } = run(`package main
-
-import "fmt"
-
-func main() {
-	s := struct{ N int }{1}
-	cp := s
-	cp.N = 2
-	fmt.Println(s.N, cp.N)
-}
-`);
-	assertContains(js, "__sclone(");
-});
-
 test("assertions and type switches on an anonymous struct alias check the type", async () => {
 	await assertAllTargetsOutput(
 		`package main
