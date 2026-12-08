@@ -3,12 +3,13 @@
 import fs, { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import {
 	CompileError,
 	clearParseCache,
 	compileDir,
 	compileWasm as compileWasmFromSource,
+	gwFilesIn,
 	parseCacheSize,
 	resetPackageCache,
 } from "../../../src/compiler.js";
@@ -17,7 +18,10 @@ import {
 	evictPackageUnitsUnder,
 } from "../../../src/link/package-cache.js";
 import { evictParseCacheUnder } from "../../../src/link/parse-cache.js";
-import { evictStdlibTargetsUnder } from "../../../src/link/stdlib.js";
+import {
+	evictStdlibTargetsUnder,
+	stdlibIsJsOnly,
+} from "../../../src/link/stdlib.js";
 import {
 	assert,
 	assertContains,
@@ -171,6 +175,38 @@ test("evictParseCacheUnder, evictPackageUnitsUnder and evictStdlibTargetsUnder c
 			assert(second.js.length > 0, "second compile produced output");
 		},
 	);
+});
+
+// How many files the target check of the stdlib package in `dir` reads.
+function targetReads(dir) {
+	const original = fs.readFileSync;
+	let reads = 0;
+	fs.readFileSync = (...args) => {
+		reads++;
+		return original(...args);
+	};
+	syncBuiltinESMExports();
+	try {
+		stdlibIsJsOnly(dir, { gwFilesIn });
+	} finally {
+		fs.readFileSync = original;
+		syncBuiltinESMExports();
+	}
+	return reads;
+}
+
+test("evictStdlibTargetsUnder drops a package read through a relative stdlibRoot", () => {
+	withRawDir({ "std/strutil/strutil.go": STD_PKG }, (dir) => {
+		const relRoot = relative(process.cwd(), join(dir, "std"));
+		const pkg = join(relRoot, "strutil");
+		assertEqual(targetReads(pkg), 1);
+		assertEqual(targetReads(pkg), 0, "the second check is memoised");
+		evictStdlibTargetsUnder(dir);
+		assertEqual(targetReads(pkg), 1, "an absolute dir evicts the entry");
+		evictStdlibTargetsUnder(relRoot);
+		assertEqual(targetReads(pkg), 1, "a relative dir evicts the entry");
+		evictStdlibTargetsUnder(dir);
+	});
 });
 
 test("eviction leaves the bundled stdlib table and fixture units alone", () => {
@@ -394,7 +430,21 @@ test("evalGeneratedModule collects console and process output in order", async (
 		'console.log("a", 1);\nprocess.stdout.write("b\\nc");\nconsole.log("d");',
 	);
 	assertEqual(out, "a 1\nb\ncd\n");
-	assertEqual(lines.join("|"), "a 1|b|d|c");
+	assertEqual(lines.join("|"), "a 1|b|cd");
+});
+
+test("evalGeneratedModule keeps a trailing partial line open for later output", async () => {
+	const m = await evalGeneratedModule(
+		'process.stdout.write("head");\nexport function after() { process.stdout.write("after\\nx"); }\nexport function log() { console.log("y"); }',
+		{ exports: ["after", "log"] },
+	);
+	assertEqual(m.lines.join("|"), "head");
+	m.exports.after();
+	assertEqual(m.out, "headafter\nx");
+	assertEqual(m.lines.join("|"), "headafter|x");
+	m.exports.log();
+	assertEqual(m.out, "headafter\nxy\n");
+	assertEqual(m.lines.join("|"), "headafter|xy");
 });
 
 test("evalGeneratedModule does not write globalThis", async () => {

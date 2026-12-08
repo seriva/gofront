@@ -450,27 +450,35 @@ export async function evalGeneratedModule(js, { wasm, exports = [] } = {}) {
 	if (wasm) assertValidWasm(wasm);
 	let out = "";
 	let partial = "";
+	// Once the module has run, `lines` ends with the unfinished line (if any),
+	// which later output extends instead of starting a new one.
+	let settled = false;
+	let open = false;
 	const lines = [];
+	const write = (text) => {
+		out += text;
+		if (open) lines.pop();
+		partial += text;
+		let i = partial.indexOf("\n");
+		while (i >= 0) {
+			lines.push(partial.slice(0, i));
+			partial = partial.slice(i + 1);
+			i = partial.indexOf("\n");
+		}
+		open = settled && partial !== "";
+		if (open) lines.push(partial);
+	};
 	const process = {
 		stdout: {
 			write(chunk) {
-				const text = String(chunk);
-				out += text;
-				partial += text;
-				let i = partial.indexOf("\n");
-				while (i >= 0) {
-					lines.push(partial.slice(0, i));
-					partial = partial.slice(i + 1);
-					i = partial.indexOf("\n");
-				}
+				write(String(chunk));
 			},
 		},
 	};
+	// Node's console.log writes to stdout too, so it finishes an open line.
 	const console = {
 		log(...args) {
-			const line = args.map((x) => String(x)).join(" ");
-			out += `${line}\n`;
-			lines.push(line);
+			write(`${args.map((x) => String(x)).join(" ")}\n`);
 		},
 	};
 	const body = js
@@ -488,7 +496,8 @@ export async function evalGeneratedModule(js, { wasm, exports = [] } = {}) {
 		`"use strict";\n${body}\nreturn { ${exports.join(", ")} };`,
 	);
 	const bound = await run(wasm ?? undefined, process, console);
-	if (partial) lines.push(partial);
+	settled = true;
+	write("");
 	return {
 		get out() {
 			return out;

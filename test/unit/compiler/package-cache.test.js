@@ -13,7 +13,7 @@ import {
 	compilePackageTests,
 	compileSingleFile,
 } from "../../../src/compiler.js";
-import { PackageCache } from "../../../src/link/package-cache.js";
+import { PackageCache, underDir } from "../../../src/link/package-cache.js";
 import {
 	assert,
 	assertContains,
@@ -832,6 +832,16 @@ test("evictUnder drops units, package stats and stdlib tables under a directory 
 		JSON.stringify([...cache.stdlibTables.keys()].sort()),
 		JSON.stringify(["", `${dir}c/std`]),
 	);
+});
+
+test("underDir matches relative keys by their resolved path", () => {
+	const under = underDir(resolve("rel-root"));
+	assert(under("rel-root"), "the dir itself");
+	assert(under("rel-root/std/strutil"), "a relative path below it");
+	assert(under("./rel-root/std"), "a dotted relative path below it");
+	assert(!under("rel-rootc/std"), "a sibling with a longer name");
+	assert(!under(""), "the bundled stdlib key");
+	assert(underDir("rel-root")(resolve("rel-root/std")), "a relative dir");
 });
 
 test("evictUnder resolves a relative stdlib root", () => {

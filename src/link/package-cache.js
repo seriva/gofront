@@ -9,7 +9,6 @@
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { fileStamp } from "../file-stamp.js";
 import * as typeTable from "../typechecker/types.js";
 import { underDir } from "./under-dir.js";
@@ -82,7 +81,7 @@ export class PackageCache {
 		for (const k of [...this.stats.packages.keys()])
 			if (under(k)) this.stats.packages.delete(k);
 		for (const k of [...this.stdlibTables.keys()])
-			if (under(k === "" ? k : resolve(k))) this.stdlibTables.delete(k);
+			if (under(k)) this.stdlibTables.delete(k);
 	}
 
 	clear() {
