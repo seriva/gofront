@@ -1,6 +1,7 @@
 // GoFront test suite — the unit-test helpers themselves
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import fs, { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -27,16 +28,29 @@ import {
 	compileDts,
 	compileHybridProject,
 	compileWasm,
+	evalGeneratedModule,
 	FIXTURES,
 	firstDiff,
 	Lexer,
 	Parser,
+	test as registerTest,
 	runProgram,
 	section,
-	test,
 	toCompileResult,
 	withTempDir,
 } from "../helpers.js";
+
+// The tests here assert on process-wide caches, so the async ones run one
+// after another instead of interleaving.
+let tail = Promise.resolve();
+function test(name, fn) {
+	if (fn.constructor.name !== "AsyncFunction") return registerTest(name, fn);
+	return registerTest(name, () => {
+		const run = tail.then(fn);
+		tail = run.catch(() => {});
+		return run;
+	});
+}
 
 // A temp dir that, unlike `withTempDir`, evicts nothing on cleanup.
 function withRawDir(files, fn) {
@@ -319,4 +333,111 @@ test("a diagnostic keeps the filename the helper parsed under", () => {
 		},
 	);
 	assertContains(errors[0]?.message ?? "", "named.go");
+});
+
+section("generated programs run in memory");
+
+// Paths of every `.mjs` file written while `fn` runs.
+async function mjsWritesDuring(fn) {
+	const original = fs.writeFileSync;
+	const written = [];
+	fs.writeFileSync = (path, ...rest) => {
+		if (String(path).endsWith(".mjs")) written.push(String(path));
+		return original(path, ...rest);
+	};
+	syncBuiltinESMExports();
+	try {
+		await fn();
+	} finally {
+		fs.writeFileSync = original;
+		syncBuiltinESMExports();
+	}
+	return written;
+}
+
+const MIXED_OUTPUT = `package main
+
+import "fmt"
+
+func main() {
+	fmt.Println("first")
+	println("second")
+	fmt.Print("third")
+}
+`;
+
+test("runProgram runs js, both and wasm without a bundle file or a global", async () => {
+	const written = await mjsWritesDuring(async () => {
+		for (const target of ["js", "both", "wasm"])
+			assertEqual(
+				await runProgram(MIXED_OUTPUT, { target }),
+				"first\nsecond\nthird",
+			);
+	});
+	assertEqual(written.length, 0);
+	assertEqual(globalThis.__GOFRONT_WASM_BYTES, undefined);
+	assertEqual(globalThis.__gofrontProgramSinks, undefined);
+});
+
+test("evalGeneratedModule keeps strict mode", async () => {
+	let message = "";
+	try {
+		await evalGeneratedModule("undeclaredName = 1;");
+	} catch (e) {
+		message = String(e);
+	}
+	assertContains(message, "undeclaredName");
+});
+
+test("evalGeneratedModule collects console and process output in order", async () => {
+	const { out, lines } = await evalGeneratedModule(
+		'console.log("a", 1);\nprocess.stdout.write("b\\nc");\nconsole.log("d");',
+	);
+	assertEqual(out, "a 1\nb\ncd\n");
+	assertEqual(lines.join("|"), "a 1|b|d|c");
+});
+
+test("evalGeneratedModule does not write globalThis", async () => {
+	await evalGeneratedModule("var leaked = 1; function leakedFn() {}", {
+		wasm: new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]),
+	});
+	assertEqual(globalThis.leaked, undefined);
+	assertEqual(globalThis.leakedFn, undefined);
+	assertEqual(globalThis.__GOFRONT_WASM_BYTES, undefined);
+});
+
+test("evalGeneratedModule rejects invalid wasm bytes", async () => {
+	let failed = false;
+	try {
+		await evalGeneratedModule("", { wasm: new Uint8Array([1, 2, 3]) });
+	} catch {
+		failed = true;
+	}
+	assert(failed, "invalid wasm must be rejected");
+});
+
+test("compileHybridProject writes no bundle and its exports still log after load", async () => {
+	let res;
+	const written = await mjsWritesDuring(async () => {
+		res = await compileHybridProject(
+			{
+				"calc/calc.go":
+					"//gofront:target wasm\npackage calc\n\nfunc Add(a int32, b int32) int32 { return a + b }\n",
+				"main.go": `package main
+
+import "./calc"
+
+func Run() { println("sum", calc.Add(2, 3)) }
+
+func main() { println("loaded") }
+`,
+			},
+			{ exports: ["Run"] },
+		);
+	});
+	assertEqual(written.length, 0);
+	assertEqual(globalThis.__GOFRONT_WASM_BYTES, undefined);
+	assertEqual(res.lines.join("|"), "loaded");
+	res.mod.Run();
+	assertEqual(res.lines.join("|"), "loaded|sum 5");
 });
