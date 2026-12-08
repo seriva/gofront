@@ -287,19 +287,150 @@ func main() {
 	assertEqual(runJs(js), "Alice");
 });
 
-test("constraint violation produces type error", () => {
-	const { errors } = compile(`package main
-type Stringer interface {
-	String() string
+const compileRejectCases = [
+	[
+		"constraint violation produces type error",
+		"package main\ntype Stringer interface {\n\tString() string\n}\nfunc Show[T Stringer](x T) string {\n\treturn x.String()\n}\nfunc main() {\n\tShow(42)\n}",
+		"does not satisfy constraint",
+	],
+	[
+		"named-type union constraint violated when arg does not match",
+		"package main\ntype Cat struct{}\ntype Dog struct{}\ntype Pet interface { Cat | Dog }\nfunc adopt[T Pet](p T) {}\ntype Fish struct{}\nfunc main() { adopt(Fish{}) }",
+		"does not satisfy constraint",
+	],
+	[
+		"No method error when calling undefined method on interface variable",
+		'package main\ntype Reader interface { Read() string }\nfunc consume(r Reader) {\n  r.Write("x")\n}\nfunc main() {}',
+		"No method",
+	],
+	[
+		"generic alias with the wrong number of type arguments is an error",
+		"package main\ntype Set[T comparable] = map[T]struct{}\nfunc main() { s := Set[int, string]{}; _ = s }",
+		"got 2 type arguments but Set has 1 type parameters",
+	],
+	[
+		"core type: several underlying types keep Cannot index type",
+		'package main\nfunc F[T int | string](x T) { _ = x[0] }\nfunc main() { F[string]("a") }',
+		"Cannot index type T",
+	],
+	[
+		"core type: several underlying types cannot be sliced",
+		"package main\nfunc F[T ~[]int | ~[]string](x T) { _ = x[1:] }\nfunc main() {}",
+		"Cannot slice type T",
+	],
+	[
+		"T(n) in an unconstrained generic function still errors",
+		"package main\nfunc a[T any](n int) T { return T(n) }\nfunc main() { _ = a[int](1) }",
+		"cannot convert",
+	],
+	[
+		"inferred type argument that fails its constraint is rejected",
+		'package main\n\nimport "slices"\n\nfunc main() {\n\t_ = slices.Sort[[]func()]\n}\n',
+		"does not satisfy",
+	],
+	[
+		"partial instantiation with an uninferable type parameter is rejected as a value",
+		"package main\n\nfunc G[A, B any](a A) B {\n\tvar b B\n\treturn b\n}\n\nfunc main() {\n\tf := G[int]\n\t_ = f\n}\n",
+		"cannot infer B",
+	],
+	[
+		"string type parameter cannot be incremented",
+		"package main\n\nfunc F[T ~string](a T) T {\n\ta++\n\treturn a\n}\n",
+		"non-numeric type",
+	],
+	[
+		"mixed string/int type parameter cannot be incremented",
+		"package main\n\nfunc F[T ~int | ~string](a T) T {\n\ta++\n\treturn a\n}\n",
+		"non-numeric type",
+	],
+	[
+		"&& on an any type parameter is rejected",
+		"package main\n\nfunc F[T any](a, b T) bool {\n\treturn a && b\n}\n",
+		"operator && not defined on a",
+	],
+	[
+		"|| on an int type parameter is rejected",
+		"package main\n\nfunc F[T ~int](a, b T) bool {\n\treturn a || b\n}\n",
+		"operator || not defined on a",
+	],
+	[
+		"shift count of an any type parameter is rejected",
+		"package main\n\nfunc F[T any](x int, s T) int {\n\treturn x << s\n}\n",
+		"shift count",
+	],
+	[
+		"compound shift count of an any type parameter is rejected",
+		"package main\n\nfunc F[T any](x int, s T) int {\n\tx <<= s\n\treturn x\n}\n",
+		"shift count",
+	],
+	[
+		"shift count type parameter that is not integer is rejected",
+		"package main\n\nfunc F[T ~int, U any](a T, b U) T {\n\treturn a << b\n}\n",
+		"shift count",
+	],
+	[
+		"shift of a type parameter by a fractional constant is rejected",
+		"package main\n\nfunc F[T ~int](a T) T {\n\treturn a << 1.5\n}\n",
+		"not an integer",
+	],
+	[
+		"shift of a type parameter by a negative constant is rejected",
+		"package main\n\nfunc F[T ~int](a T) T {\n\treturn a << -1\n}\n",
+		"negative",
+	],
+	[
+		"== on an any type parameter is rejected",
+		"package main\n\nfunc F[T any](a, b T) bool {\n\treturn a == b\n}\n",
+		"incomparable types in type set",
+	],
+	[
+		"== on a slice-constrained type parameter is rejected",
+		"package main\n\nfunc F[T ~[]int](a, b T) bool {\n\treturn a == b\n}\n",
+		"incomparable types in type set",
+	],
+	[
+		"!= on a mixed type set with a slice is rejected",
+		"package main\n\nfunc F[T ~int | ~[]int](a, b T) bool {\n\treturn a != b\n}\n",
+		"incomparable types in type set",
+	],
+	[
+		"== on a method-only constraint is rejected",
+		"package main\n\nfunc F[T interface{ M() }](a, b T) bool {\n\treturn a == b\n}\n",
+		"incomparable types in type set",
+	],
+	[
+		"generic slice type instantiation enforces comparable",
+		"package main\ntype List[T comparable] []T\nfunc main() { var x List[[]int]; _ = x }",
+		"does not satisfy",
+	],
+	[
+		"a dependent constraint is still enforced",
+		"package main\ntype Cmp[T any] interface{ Less(T) bool }\ntype Tree[T Cmp[T]] struct{ v T }\ntype N int\nfunc main() { var x Tree[N]; _ = x }",
+		"does not satisfy constraint",
+	],
+	[
+		"a function-local generic type inside a nested block is rejected",
+		"package main\nfunc main() {\n\tif true {\n\t\ttype L[T any] struct{ k T }\n\t}\n}",
+		"cannot have type parameters",
+	],
+	[
+		"a built-in function is still not a selector base",
+		"package main\n\nfunc main() {\n\t_ = len.X\n}\n",
+		"invalid use of len (built-in)",
+	],
+	[
+		"error has no method other than Error",
+		"package main\n\nfunc main() {\n\t_ = error.Foo\n}\n",
+		"Foo",
+	],
+];
+
+for (const [name, code, expected] of compileRejectCases) {
+	test(name, () => {
+		const { errors } = compile(code);
+		assertErrorContains(errors, expected);
+	});
 }
-func Show[T Stringer](x T) string {
-	return x.String()
-}
-func main() {
-	Show(42)
-}`);
-	assertErrorContains(errors, "does not satisfy constraint");
-});
 
 // ═════════════════════════════════════════════════════════════
 // Phase 7: End-to-end output
@@ -438,33 +569,12 @@ func main() { adopt(Cat{}) }`);
 	assertEqual(errors.length, 0);
 });
 
-test("named-type union constraint violated when arg does not match", () => {
-	const { errors } = compile(`package main
-type Cat struct{}
-type Dog struct{}
-type Pet interface { Cat | Dog }
-func adopt[T Pet](p T) {}
-type Fish struct{}
-func main() { adopt(Fish{}) }`);
-	assertErrorContains(errors, "does not satisfy constraint");
-});
-
 test("approx constraint (~int) accepts a matching type — no error", () => {
 	const { errors } = compile(`package main
 type Num interface { ~int }
 func double[T Num](v T) T { return v + v }
 func main() { console.log(double(7)) }`);
 	assertEqual(errors.length, 0);
-});
-
-test("No method error when calling undefined method on interface variable", () => {
-	const { errors } = compile(`package main
-type Reader interface { Read() string }
-func consume(r Reader) {
-  r.Write("x")
-}
-func main() {}`);
-	assertErrorContains(errors, "No method");
 });
 
 test("slice indexed by uppercase field selector as call arg is an index, not type args", () => {
@@ -574,16 +684,6 @@ func Main() int {
 	return y.V + len(y.K)*10
 }`);
 	assertEqual(Number(h.run("Main").wasmRes), 17);
-});
-
-test("generic alias with the wrong number of type arguments is an error", () => {
-	const { errors } = compile(`package main
-type Set[T comparable] = map[T]struct{}
-func main() { s := Set[int, string]{}; _ = s }`);
-	assertErrorContains(
-		errors,
-		"got 2 type arguments but Set has 1 type parameters",
-	);
 });
 
 test("generic alias does not hit the CompositeLit internal error", () => {
@@ -1563,20 +1663,6 @@ func main() {
 	await assertProgramOutput(src, "true 1 1\n1\n");
 });
 
-test("core type: several underlying types keep Cannot index type", () => {
-	const { errors } = compile(`package main
-func F[T int | string](x T) { _ = x[0] }
-func main() { F[string]("a") }`);
-	assertErrorContains(errors, "Cannot index type T");
-});
-
-test("core type: several underlying types cannot be sliced", () => {
-	const { errors } = compile(`package main
-func F[T ~[]int | ~[]string](x T) { _ = x[1:] }
-func main() {}`);
-	assertErrorContains(errors, "Cannot slice type T");
-});
-
 test("inference through core types derives E, K and V", async () => {
 	const src = `${CORE_PRELUDE}
 func First[S ~[]E, E any](s S) E { return s[0] }
@@ -1719,13 +1805,6 @@ func main() {
 `,
 		"6\n",
 	);
-});
-
-test("T(n) in an unconstrained generic function still errors", () => {
-	const { errors } = compile(`package main
-func a[T any](n int) T { return T(n) }
-func main() { _ = a[int](1) }`);
-	assertErrorContains(errors, "cannot convert");
 });
 
 test("methods promote through an embedded generic instance", async () => {
@@ -2683,76 +2762,6 @@ func main() {
 	);
 });
 
-test("inferred type argument that fails its constraint is rejected", () => {
-	const { errors } = compile(`package main
-
-import "slices"
-
-func main() {
-	_ = slices.Sort[[]func()]
-}
-`);
-	assertErrorContains(errors, "does not satisfy");
-});
-
-test("partial instantiation with an uninferable type parameter is rejected as a value", () => {
-	const { errors } = compile(`package main
-
-func G[A, B any](a A) B {
-	var b B
-	return b
-}
-
-func main() {
-	f := G[int]
-	_ = f
-}
-`);
-	assertErrorContains(errors, "cannot infer B");
-});
-
-test("string type parameter cannot be incremented", () => {
-	const { errors } = compile(`package main
-
-func F[T ~string](a T) T {
-	a++
-	return a
-}
-`);
-	assertErrorContains(errors, "non-numeric type");
-});
-
-test("mixed string/int type parameter cannot be incremented", () => {
-	const { errors } = compile(`package main
-
-func F[T ~int | ~string](a T) T {
-	a++
-	return a
-}
-`);
-	assertErrorContains(errors, "non-numeric type");
-});
-
-test("&& on an any type parameter is rejected", () => {
-	const { errors } = compile(`package main
-
-func F[T any](a, b T) bool {
-	return a && b
-}
-`);
-	assertErrorContains(errors, "operator && not defined on a");
-});
-
-test("|| on an int type parameter is rejected", () => {
-	const { errors } = compile(`package main
-
-func F[T ~int](a, b T) bool {
-	return a || b
-}
-`);
-	assertErrorContains(errors, "operator || not defined on a");
-});
-
 test("&& on a ~bool type parameter has the type parameter's type", () => {
 	const { errors } = compile(`package main
 
@@ -2767,57 +2776,6 @@ func main() {
 	assert(errors.length === 0, errors.map((e) => e.message ?? e).join("\n"));
 });
 
-test("shift count of an any type parameter is rejected", () => {
-	const { errors } = compile(`package main
-
-func F[T any](x int, s T) int {
-	return x << s
-}
-`);
-	assertErrorContains(errors, "shift count");
-});
-
-test("compound shift count of an any type parameter is rejected", () => {
-	const { errors } = compile(`package main
-
-func F[T any](x int, s T) int {
-	x <<= s
-	return x
-}
-`);
-	assertErrorContains(errors, "shift count");
-});
-
-test("shift count type parameter that is not integer is rejected", () => {
-	const { errors } = compile(`package main
-
-func F[T ~int, U any](a T, b U) T {
-	return a << b
-}
-`);
-	assertErrorContains(errors, "shift count");
-});
-
-test("shift of a type parameter by a fractional constant is rejected", () => {
-	const { errors } = compile(`package main
-
-func F[T ~int](a T) T {
-	return a << 1.5
-}
-`);
-	assertErrorContains(errors, "not an integer");
-});
-
-test("shift of a type parameter by a negative constant is rejected", () => {
-	const { errors } = compile(`package main
-
-func F[T ~int](a T) T {
-	return a << -1
-}
-`);
-	assertErrorContains(errors, "negative");
-});
-
 test("shift of a concrete operand by an integer type parameter is valid", () => {
 	const { errors } = compile(`package main
 
@@ -2830,46 +2788,6 @@ func main() {
 }
 `);
 	assert(errors.length === 0, errors.map((e) => e.message ?? e).join("\n"));
-});
-
-test("== on an any type parameter is rejected", () => {
-	const { errors } = compile(`package main
-
-func F[T any](a, b T) bool {
-	return a == b
-}
-`);
-	assertErrorContains(errors, "incomparable types in type set");
-});
-
-test("== on a slice-constrained type parameter is rejected", () => {
-	const { errors } = compile(`package main
-
-func F[T ~[]int](a, b T) bool {
-	return a == b
-}
-`);
-	assertErrorContains(errors, "incomparable types in type set");
-});
-
-test("!= on a mixed type set with a slice is rejected", () => {
-	const { errors } = compile(`package main
-
-func F[T ~int | ~[]int](a, b T) bool {
-	return a != b
-}
-`);
-	assertErrorContains(errors, "incomparable types in type set");
-});
-
-test("== on a method-only constraint is rejected", () => {
-	const { errors } = compile(`package main
-
-func F[T interface{ M() }](a, b T) bool {
-	return a == b
-}
-`);
-	assertErrorContains(errors, "incomparable types in type set");
 });
 
 test("== on comparable, ordered and nil-comparable type parameters stays valid", () => {
@@ -5688,13 +5606,6 @@ func main() { var b Box[int]; _ = b }`);
 	assertErrorContains(errors, "does not satisfy constraint");
 });
 
-test("generic slice type instantiation enforces comparable", () => {
-	const { errors } = compile(`package main
-type List[T comparable] []T
-func main() { var x List[[]int]; _ = x }`);
-	assertErrorContains(errors, "does not satisfy");
-});
-
 test("generic type instantiation checks the type argument count", () => {
 	const { errors } = compile(`${BOX_I}
 func main() { var b Box[int, int]; _ = b }`);
@@ -5770,15 +5681,6 @@ func main() {
 	_ = Mk[X, *X]()
 }`);
 	assertEqual(errors.length, 0);
-});
-
-test("a dependent constraint is still enforced", () => {
-	const { errors } = compile(`package main
-type Cmp[T any] interface{ Less(T) bool }
-type Tree[T Cmp[T]] struct{ v T }
-type N int
-func main() { var x Tree[N]; _ = x }`);
-	assertErrorContains(errors, "does not satisfy constraint");
 });
 
 const TYPE_PARAM_ARG_PRELUDE = `package main
@@ -5864,16 +5766,6 @@ func main() {
 		});
 	}
 }
-
-test("a function-local generic type inside a nested block is rejected", () => {
-	const { errors } = compile(`package main
-func main() {
-	if true {
-		type L[T any] struct{ k T }
-	}
-}`);
-	assertErrorContains(errors, "cannot have type parameters");
-});
 
 test("package-level generic types and non-generic local types still compile", () => {
 	const { errors } = compile(`package main
@@ -5961,26 +5853,6 @@ func main() {
 `,
 		"x\n",
 	);
-});
-
-test("a built-in function is still not a selector base", () => {
-	const { errors } = compile(`package main
-
-func main() {
-	_ = len.X
-}
-`);
-	assertErrorContains(errors, "invalid use of len (built-in)");
-});
-
-test("error has no method other than Error", () => {
-	const { errors } = compile(`package main
-
-func main() {
-	_ = error.Foo
-}
-`);
-	assertErrorContains(errors, "Foo");
 });
 
 section("Constraint satisfaction — every constraint kind");

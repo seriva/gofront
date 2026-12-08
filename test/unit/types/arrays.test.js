@@ -60,30 +60,60 @@ func main() {
 
 section("Reject append on arrays");
 
-test("error: append on [3]int", () => {
-	const { errors } = compile(`
-package main
-func main() {
-	arr := [3]int{1, 2, 3}
-	arr = append(arr, 4)
-	_ = arr
-}
-`);
-	assertErrorContains(errors, "cannot append to array");
-});
+const compileRejectCases = [
+	[
+		"error: append on [3]int",
+		"\npackage main\nfunc main() {\n\tarr := [3]int{1, 2, 3}\n\tarr = append(arr, 4)\n\t_ = arr\n}\n",
+		"cannot append to array",
+	],
+	[
+		"error: append on named array type",
+		"\npackage main\ntype Trio [3]int\nfunc main() {\n\tvar t Trio\n\tt = append(t, 4)\n\t_ = t\n}\n",
+		"cannot append to array",
+	],
+	[
+		"error: assign [4]int to [3]int",
+		"\npackage main\nfunc main() {\n\tvar a [3]int\n\tvar b [4]int\n\ta = b\n\t_ = a\n}\n",
+		"cannot use b (variable of type [4]int) as [3]int value in assignment",
+	],
+	[
+		"error: assign []int to [3]int",
+		"\npackage main\nfunc main() {\n\tvar a [3]int\n\ts := []int{1, 2, 3}\n\ta = s\n\t_ = a\n}\n",
+		"(variable of type []int) as [3]int value in assignment",
+	],
+	[
+		"error: assign [3]int to []int",
+		"\npackage main\nfunc main() {\n\tvar s []int\n\ta := [3]int{1, 2, 3}\n\ts = a\n\t_ = s\n}\n",
+		"(variable of type [3]int) as []int value in assignment",
+	],
+	[
+		"error: [3]int(stringVal) rejected",
+		'\npackage main\nfunc main() {\n\ts := "hello"\n\ta := [3]int(s)\n\t_ = a\n}\n',
+		"cannot convert",
+	],
+	[
+		"error: [3]int([]string{...}) element type mismatch",
+		'\npackage main\nfunc main() {\n\ts := []string{"a", "b", "c"}\n\ta := [3]int(s)\n\t_ = a\n}\n',
+		"cannot convert",
+	],
+	[
+		"error: variable array key is still rejected",
+		"package main\n\nfunc main() {\n\tk := 1\n\ta := [3]int{k: 2}\n\t_ = a\n}\n",
+		"index k must be integer constant",
+	],
+	[
+		"error: non-builtin call array key is rejected",
+		"package main\n\nfunc f() int { return 1 }\n\nfunc main() {\n\ta := [3]int{f(): 2}\n\t_ = a\n}\n",
+		"must be integer constant",
+	],
+];
 
-test("error: append on named array type", () => {
-	const { errors } = compile(`
-package main
-type Trio [3]int
-func main() {
-	var t Trio
-	t = append(t, 4)
-	_ = t
+for (const [name, code, expected] of compileRejectCases) {
+	test(name, () => {
+		const { errors } = compile(code);
+		assertErrorContains(errors, expected);
+	});
 }
-`);
-	assertErrorContains(errors, "cannot append to array");
-});
 
 test("append on []int still works", () => {
 	const { js, errors } = compile(`
@@ -264,54 +294,6 @@ func main() {
 
 section("Array assignment compatibility");
 
-test("error: assign [4]int to [3]int", () => {
-	const { errors } = compile(`
-package main
-func main() {
-	var a [3]int
-	var b [4]int
-	a = b
-	_ = a
-}
-`);
-	assertErrorContains(
-		errors,
-		"cannot use b (variable of type [4]int) as [3]int value in assignment",
-	);
-});
-
-test("error: assign []int to [3]int", () => {
-	const { errors } = compile(`
-package main
-func main() {
-	var a [3]int
-	s := []int{1, 2, 3}
-	a = s
-	_ = a
-}
-`);
-	assertErrorContains(
-		errors,
-		"(variable of type []int) as [3]int value in assignment",
-	);
-});
-
-test("error: assign [3]int to []int", () => {
-	const { errors } = compile(`
-package main
-func main() {
-	var s []int
-	a := [3]int{1, 2, 3}
-	s = a
-	_ = s
-}
-`);
-	assertErrorContains(
-		errors,
-		"(variable of type [3]int) as []int value in assignment",
-	);
-});
-
 test("no error: assign [3]int to [3]int", () => {
 	const { js, errors } = compile(`
 package main
@@ -433,30 +415,6 @@ func main() {
 	assertEqual(errors.length, 0);
 	assertContains(js, "__s2a(s, 2)");
 	assertEqual(runJs(js), "10 20");
-});
-
-test("error: [3]int(stringVal) rejected", () => {
-	const { errors } = compile(`
-package main
-func main() {
-	s := "hello"
-	a := [3]int(s)
-	_ = a
-}
-`);
-	assertErrorContains(errors, "cannot convert");
-});
-
-test("error: [3]int([]string{...}) element type mismatch", () => {
-	const { errors } = compile(`
-package main
-func main() {
-	s := []string{"a", "b", "c"}
-	a := [3]int(s)
-	_ = a
-}
-`);
-	assertErrorContains(errors, "cannot convert");
 });
 
 test("array to slice conversion is rejected, slicing works", () => {
@@ -648,31 +606,6 @@ func main() {
 }
 `);
 	assertEqual(errors.length, 0);
-});
-
-test("error: variable array key is still rejected", () => {
-	const { errors } = compile(`package main
-
-func main() {
-	k := 1
-	a := [3]int{k: 2}
-	_ = a
-}
-`);
-	assertErrorContains(errors, "index k must be integer constant");
-});
-
-test("error: non-builtin call array key is rejected", () => {
-	const { errors } = compile(`package main
-
-func f() int { return 1 }
-
-func main() {
-	a := [3]int{f(): 2}
-	_ = a
-}
-`);
-	assertErrorContains(errors, "must be integer constant");
 });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

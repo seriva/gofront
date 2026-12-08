@@ -172,17 +172,6 @@ func main() {
 	assertEqual(runJs(js), "6");
 });
 
-test("int8 + int16 + int64 without conversions is a mismatch", () => {
-	const { errors } = compile(`package main
-func main() {
-	var a int8 = 1
-	var b int16 = 2
-	var c int64 = 3
-	console.log(a + b + c)
-}`);
-	assertErrorContains(errors, "mismatched types int8 and int16");
-});
-
 // ── Struct tags ───────────────────────────────────────────────
 
 section("Type switch");
@@ -338,25 +327,6 @@ func main() {
 
 section("Sized integer types — type safety");
 
-test("passing string to uint param is a type error", () => {
-	const { errors } = compile(`package main
-func f(n uint) { console.log(n) }
-func main() { f("oops") }`);
-	assertErrorContains(
-		errors,
-		'cannot use "oops" (untyped string constant) as uint value in argument to f',
-	);
-});
-
-test("uint return type mismatch caught", () => {
-	const { errors } = compile(`package main
-func f() uint { return "bad" }`);
-	assertErrorContains(
-		errors,
-		'cannot use "bad" (untyped string constant) as uint value in return statement',
-	);
-});
-
 test("uintptr accepted as type annotation", () => {
 	const js = compile(`package main
 func main() {
@@ -385,20 +355,6 @@ func process(rw ReadWriter) { console.log(rw.Read()) }
 func main() { process(File{Name: "test.txt"}) }`);
 	assertEqual(errors.length, 0);
 	assertEqual(runJs(js), "data");
-});
-
-test("embedded interface — struct missing embedded method fails", () => {
-	const { errors } = compile(`package main
-type Reader interface { Read() string }
-type ReadWriter interface {
-	Reader
-	Write(s string)
-}
-type Broken struct {}
-func (b Broken) Write(s string) {}
-func process(rw ReadWriter) {}
-func main() { process(Broken{}) }`);
-	assertErrorContains(errors, "does not implement");
 });
 
 test("embedded interface — own methods plus embedded", () => {
@@ -452,16 +408,6 @@ func show(b Both) { console.log(b.Name()) }
 func main() { show(Thing{}) }`);
 	assertEqual(errors.length, 0);
 	assertEqual(runJs(js), "thing");
-});
-
-test("embedding non-interface type is an error", () => {
-	const { errors } = compile(`package main
-type Point struct { X int; Y int }
-type Bad interface {
-	Point
-}
-func main() {}`);
-	assertErrorContains(errors, "cannot embed non-interface type");
 });
 
 test("interface body union constraint (IDENT | IDENT) parses and is used as constraint", () => {
@@ -521,19 +467,6 @@ func main() {
 	assertEqual(errors.length, 0);
 });
 
-test("pointer to struct missing a method does not satisfy interface", () => {
-	const { errors } = compile(`package main
-type Sizer interface { Area() int; Perimeter() int }
-type Shape struct { V int }
-func (s *Shape) Area() int { return s.V }
-func use(z Sizer) {}
-func main() {
-  s := &Shape{V: 3}
-  use(s)
-}`);
-	assertErrorContains(errors, "does not implement");
-});
-
 test("interface value satisfies a narrower interface", () => {
 	const { errors } = compile(`package main
 type Drawable interface { Draw() int }
@@ -546,18 +479,6 @@ func main() {
   _ = d
 }`);
 	assertEqual(errors.length, 0);
-});
-
-test("interface value does not satisfy an interface with extra methods", () => {
-	const { errors } = compile(`package main
-type Drawable interface { Draw() int }
-type Entity interface { Draw() int; Update() bool }
-func main() {
-  var d Drawable
-  var e Entity = d
-  _ = e
-}`);
-	assertErrorContains(errors, "does not implement");
 });
 
 test("untyped constants are assignable to named basic types", () => {
@@ -576,19 +497,6 @@ func main() {
   _ = map[Mode]int{"x": 1}
 }`);
 	assertEqual(errors.length, 0);
-});
-
-test("untyped constant of the wrong kind is rejected for a named basic type", () => {
-	const { errors } = compile(`package main
-type Mode string
-func main() {
-  var m Mode = 3
-  _ = m
-}`);
-	assertErrorContains(
-		errors,
-		"cannot use 3 (untyped int constant) as Mode value in variable declaration",
-	);
 });
 
 const interfaceMismatchCases = [
@@ -901,16 +809,6 @@ func main() { f(1) }`);
 
 section("Terminating statement analysis");
 
-test("function missing return is a type error", () => {
-	const { errors } = compile(`package main
-func f(x int) int {
-  if x > 0 {
-    return x
-  }
-}`);
-	assertErrorContains(errors, "missing return");
-});
-
 test("function with all paths returning is valid", () => {
 	const { js, errors } = compile(`package main
 func abs(x int) int {
@@ -940,19 +838,6 @@ func sign(x int) string {
 func main() { console.log(sign(1), sign(-1), sign(0)) }`);
 	assertEqual(errors.length, 0);
 	assertEqual(runJs(js), "positive negative zero");
-});
-
-test("switch without default is not terminating", () => {
-	const { errors } = compile(`package main
-func sign(x int) string {
-  switch {
-  case x > 0:
-    return "positive"
-  case x < 0:
-    return "negative"
-  }
-}`);
-	assertErrorContains(errors, "missing return");
 });
 
 test("void function does not need terminating analysis", () => {
@@ -988,14 +873,6 @@ func forever() int {
 	assertEqual(errors.length, 0);
 });
 
-test("infinite for loop with break is not terminating", () => {
-	const { errors } = compile(`package main
-func f() int {
-  for { break }
-}`);
-	assertErrorContains(errors, "missing return");
-});
-
 test("labeled return statement is terminating", () => {
 	const { errors } = compile(`package main
 func f(x int) int {
@@ -1009,28 +886,6 @@ result:
 }
 func main() { console.log(f(5)) }`);
 	assertEqual(errors.length, 0);
-});
-
-test("switch case ending in break (not return) is not terminating", () => {
-	const { errors } = compile(`package main
-func f(x int) string {
-  switch x {
-  case 1:
-    break
-  default:
-    return "other"
-  }
-}`);
-	assertErrorContains(errors, "missing return");
-});
-
-test("IncDecStmt as last statement is not terminating", () => {
-	const { errors } = compile(`package main
-func f() int {
-  x := 0
-  x++
-}`);
-	assertErrorContains(errors, "missing return");
 });
 
 // ═════════════════════════════════════════════════════════════
@@ -1156,15 +1011,6 @@ func main() {
 	);
 });
 
-test("composite literal: elided key of a non-composite key type is an error", () => {
-	const { errors } = compile(`package main
-func main() {
-	_ = map[string]int{{1}: 1}
-}
-`);
-	assertErrorContains(errors, "invalid composite literal type string");
-});
-
 section("Multi-value returns, grouped results, interface{} identity");
 
 test("return forwards a multi-value call from an interface field", async () => {
@@ -1258,17 +1104,6 @@ func main() {
 	);
 });
 
-test("return forwarding a call with the wrong result count still errors", () => {
-	const { errors } = compile(`package main
-func two() (int, int) { return 1, 2 }
-func f() (int, int, int) { return two() }
-func main() { _, _, _ = f() }`);
-	assertErrorContains(
-		errors,
-		"not enough return values (have (int, int), want (int, int, int))",
-	);
-});
-
 test("a forwarded return reports its count error at the call", () => {
 	const few = compile(`package main
 func pair() (int, string) { return 1, "a" }
@@ -1359,15 +1194,6 @@ func main() {
 	);
 });
 
-test("a real method signature mismatch still reports does not implement", () => {
-	const { errors } = compile(`package main
-type Bag interface{ Do(func(uint8) any) []any }
-type impl struct{}
-func (impl) Do(f func(uint8) int) []any { return nil }
-func main() { var b Bag = impl{}; _ = b }`);
-	assertErrorContains(errors, "does not implement");
-});
-
 section("Named results in function literals");
 
 test("function literals with named results run on every target", async () => {
@@ -1405,15 +1231,6 @@ func main() {
 `,
 		"[1]\n4\nx\n1 2 <nil>\n6\n7\n0 \n",
 	);
-});
-
-test("a function literal without named results still needs a return value", () => {
-	const { errors } = compile(`package main
-func main() {
-	f := func() int { return }
-	_ = f
-}`);
-	assertErrorContains(errors, "Missing return value");
 });
 
 section("Comma-ok in var declarations");
@@ -1480,16 +1297,6 @@ func main() {
 	);
 });
 
-test("var v, ok with a non-comma-ok value is still a mismatch", () => {
-	const { errors } = compile(`package main
-func main() {
-	x := 1
-	var v, ok = x
-	_, _ = v, ok
-}`);
-	assertErrorContains(errors, "assignment mismatch: 2 variables but 1 value");
-});
-
 section("Self-referential local types");
 
 test("a type declared inside a function may refer to itself", async () => {
@@ -1529,15 +1336,6 @@ func main() {
 	);
 });
 
-test("an unknown name in a local type is still reported", () => {
-	const { errors } = compile(`package main
-func main() {
-	type L struct{ next *M }
-	_ = L{}
-}`);
-	assertErrorContains(errors, "Unknown type 'M'");
-});
-
 section("Termination analysis follows fallthrough");
 
 test("a switch whose clause falls through into a returning clause terminates", async () => {
@@ -1565,38 +1363,6 @@ func main() {
 `,
 		"0 1 1 2\n",
 	);
-});
-
-test("a switch whose last clause falls off the end is still missing a return", () => {
-	const { errors } = compile(`package main
-func f(n int) int {
-	switch n {
-	case 0:
-		return 0
-	case 1:
-		fallthrough
-	default:
-		n++
-	}
-}
-func main() { _ = f(1) }`);
-	assertErrorContains(errors, "missing return at end of function 'f'");
-});
-
-test("a fallthrough into a clause that falls off the end is still missing a return", () => {
-	const { errors } = compile(`package main
-func f(n int) int {
-	switch n {
-	case 0:
-		fallthrough
-	case 1:
-		n++
-	default:
-		return 2
-	}
-}
-func main() { _ = f(1) }`);
-	assertErrorContains(errors, "missing return at end of function 'f'");
 });
 
 test("a float64 variable is not assignable to int", () => {
@@ -1920,20 +1686,6 @@ func main() {
 	);
 });
 
-test("cap on a map is rejected", () => {
-	const { errors } = compile(
-		`package main
-func main() {
-	var m map[string]int
-	_ = cap(m)
-}`,
-	);
-	assertErrorContains(
-		errors,
-		"invalid argument: m (variable of type map[string]int) for cap",
-	);
-});
-
 test("len on a map and cap on a slice stay valid", () => {
 	const { errors } = compile(
 		`package main
@@ -1979,6 +1731,151 @@ const stmtErrorCases = [
 		"comma-ok assertion with no new variables",
 		"package main\nfunc main() { var a any = 1; var x int; var ok bool; _, _ = x, ok; x, ok := a.(int) }",
 		"no new variables on left side of :=",
+	],
+	[
+		"int8 + int16 + int64 without conversions is a mismatch",
+		"package main\nfunc main() {\n\tvar a int8 = 1\n\tvar b int16 = 2\n\tvar c int64 = 3\n\tconsole.log(a + b + c)\n}",
+		"mismatched types int8 and int16",
+	],
+	[
+		"passing string to uint param is a type error",
+		'package main\nfunc f(n uint) { console.log(n) }\nfunc main() { f("oops") }',
+		'cannot use "oops" (untyped string constant) as uint value in argument to f',
+	],
+	[
+		"uint return type mismatch caught",
+		'package main\nfunc f() uint { return "bad" }',
+		'cannot use "bad" (untyped string constant) as uint value in return statement',
+	],
+	[
+		"embedded interface — struct missing embedded method fails",
+		"package main\ntype Reader interface { Read() string }\ntype ReadWriter interface {\n\tReader\n\tWrite(s string)\n}\ntype Broken struct {}\nfunc (b Broken) Write(s string) {}\nfunc process(rw ReadWriter) {}\nfunc main() { process(Broken{}) }",
+		"does not implement",
+	],
+	[
+		"embedding non-interface type is an error",
+		"package main\ntype Point struct { X int; Y int }\ntype Bad interface {\n\tPoint\n}\nfunc main() {}",
+		"cannot embed non-interface type",
+	],
+	[
+		"pointer to struct missing a method does not satisfy interface",
+		"package main\ntype Sizer interface { Area() int; Perimeter() int }\ntype Shape struct { V int }\nfunc (s *Shape) Area() int { return s.V }\nfunc use(z Sizer) {}\nfunc main() {\n  s := &Shape{V: 3}\n  use(s)\n}",
+		"does not implement",
+	],
+	[
+		"interface value does not satisfy an interface with extra methods",
+		"package main\ntype Drawable interface { Draw() int }\ntype Entity interface { Draw() int; Update() bool }\nfunc main() {\n  var d Drawable\n  var e Entity = d\n  _ = e\n}",
+		"does not implement",
+	],
+	[
+		"untyped constant of the wrong kind is rejected for a named basic type",
+		"package main\ntype Mode string\nfunc main() {\n  var m Mode = 3\n  _ = m\n}",
+		"cannot use 3 (untyped int constant) as Mode value in variable declaration",
+	],
+	[
+		"function missing return is a type error",
+		"package main\nfunc f(x int) int {\n  if x > 0 {\n    return x\n  }\n}",
+		"missing return",
+	],
+	[
+		"switch without default is not terminating",
+		'package main\nfunc sign(x int) string {\n  switch {\n  case x > 0:\n    return "positive"\n  case x < 0:\n    return "negative"\n  }\n}',
+		"missing return",
+	],
+	[
+		"infinite for loop with break is not terminating",
+		"package main\nfunc f() int {\n  for { break }\n}",
+		"missing return",
+	],
+	[
+		"switch case ending in break (not return) is not terminating",
+		'package main\nfunc f(x int) string {\n  switch x {\n  case 1:\n    break\n  default:\n    return "other"\n  }\n}',
+		"missing return",
+	],
+	[
+		"IncDecStmt as last statement is not terminating",
+		"package main\nfunc f() int {\n  x := 0\n  x++\n}",
+		"missing return",
+	],
+	[
+		"composite literal: elided key of a non-composite key type is an error",
+		"package main\nfunc main() {\n\t_ = map[string]int{{1}: 1}\n}\n",
+		"invalid composite literal type string",
+	],
+	[
+		"return forwarding a call with the wrong result count still errors",
+		"package main\nfunc two() (int, int) { return 1, 2 }\nfunc f() (int, int, int) { return two() }\nfunc main() { _, _, _ = f() }",
+		"not enough return values (have (int, int), want (int, int, int))",
+	],
+	[
+		"a real method signature mismatch still reports does not implement",
+		"package main\ntype Bag interface{ Do(func(uint8) any) []any }\ntype impl struct{}\nfunc (impl) Do(f func(uint8) int) []any { return nil }\nfunc main() { var b Bag = impl{}; _ = b }",
+		"does not implement",
+	],
+	[
+		"a function literal without named results still needs a return value",
+		"package main\nfunc main() {\n\tf := func() int { return }\n\t_ = f\n}",
+		"Missing return value",
+	],
+	[
+		"var v, ok with a non-comma-ok value is still a mismatch",
+		"package main\nfunc main() {\n\tx := 1\n\tvar v, ok = x\n\t_, _ = v, ok\n}",
+		"assignment mismatch: 2 variables but 1 value",
+	],
+	[
+		"an unknown name in a local type is still reported",
+		"package main\nfunc main() {\n\ttype L struct{ next *M }\n\t_ = L{}\n}",
+		"Unknown type 'M'",
+	],
+	[
+		"a switch whose last clause falls off the end is still missing a return",
+		"package main\nfunc f(n int) int {\n\tswitch n {\n\tcase 0:\n\t\treturn 0\n\tcase 1:\n\t\tfallthrough\n\tdefault:\n\t\tn++\n\t}\n}\nfunc main() { _ = f(1) }",
+		"missing return at end of function 'f'",
+	],
+	[
+		"a fallthrough into a clause that falls off the end is still missing a return",
+		"package main\nfunc f(n int) int {\n\tswitch n {\n\tcase 0:\n\t\tfallthrough\n\tcase 1:\n\t\tn++\n\tdefault:\n\t\treturn 2\n\t}\n}\nfunc main() { _ = f(1) }",
+		"missing return at end of function 'f'",
+	],
+	[
+		"a non-constant array key is still rejected",
+		"package main\nfunc main() {\n\tn := 1\n\t_ = [2]int{n: 1}\n}",
+		"must be integer constant",
+	],
+	[
+		"cap on a map is rejected",
+		"package main\nfunc main() {\n\tvar m map[string]int\n\t_ = cap(m)\n}",
+		"invalid argument: m (variable of type map[string]int) for cap",
+	],
+	[
+		"a constant statement names the value of a string constant",
+		'package main\nfunc main() {\nconst s = "a"\ns\n}',
+		's (untyped string constant "a") is not used',
+	],
+	[
+		"a mismatched value reports its operand and kind",
+		"package main\nfunc main() {\nvar a int32 = 1\nvar b int64 = a\n_ = b\n}",
+		"cannot use a (variable of type int32) as int64 value in variable declaration",
+	],
+	[
+		"a variable of a local variable's qualified type is not a type (I2.2)",
+		"package main\nfunc main() { v := 1; var x v.T; _ = x }\n",
+		"v.T is not a type",
+	],
+	[
+		"a variable of a browser global's qualified type stays an unknown type (control)",
+		"package main\nfunc main() { var x console.T; _ = x }\n",
+		"Unknown type 'console.T'",
+	],
+	[
+		"a local variable named like an import hides the package in a type (I2.2)",
+		'package main\nimport "strings"\nfunc main() {\n\tstrings := 1\n\tvar b strings.Builder\n\t_, _ = strings, b\n}\n',
+		"strings.Builder is not a type",
+	],
+	[
+		"an array index from a browser global is an error (J2.1)",
+		"package main\nvar a = [...]int{window.innerWidth: 2}\nfunc main() { _ = a }\n",
+		"index window.innerWidth must be integer constant",
 	],
 ];
 
@@ -2260,13 +2157,6 @@ for (const [name, body, want] of constantKindCases)
 		}
 	});
 
-test("a constant statement names the value of a string constant", () => {
-	const { errors } = compile(
-		'package main\nfunc main() {\nconst s = "a"\ns\n}',
-	);
-	assertErrorContains(errors, 's (untyped string constant "a") is not used');
-});
-
 section("Conversion errors name the operand");
 
 const convertErrorCases = [
@@ -2385,16 +2275,6 @@ for (const [name, body, want] of assignContextCases)
 			assertErrorContains(errors, "cannot use");
 		}
 	});
-
-test("a mismatched value reports its operand and kind", () => {
-	const { errors } = compile(
-		"package main\nfunc main() {\nvar a int32 = 1\nvar b int64 = a\n_ = b\n}",
-	);
-	assertErrorContains(
-		errors,
-		"cannot use a (variable of type int32) as int64 value in variable declaration",
-	);
-});
 
 section("Spread arguments");
 
@@ -2547,20 +2427,6 @@ for (const target of ["js", "both", "wasm"]) {
 	}
 }
 
-test("a variable of a local variable's qualified type is not a type (I2.2)", () => {
-	const { errors } = compile(
-		"package main\nfunc main() { v := 1; var x v.T; _ = x }\n",
-	);
-	assertErrorContains(errors, "v.T is not a type");
-});
-
-test("a variable of a browser global's qualified type stays an unknown type (control)", () => {
-	const { errors } = compile(
-		"package main\nfunc main() { var x console.T; _ = x }\n",
-	);
-	assertErrorContains(errors, "Unknown type 'console.T'");
-});
-
 test("a typed package's qualified type and literal still resolve (control)", () => {
 	const { js, errors } = compile(
 		`package main
@@ -2575,20 +2441,6 @@ func main() {
 	);
 	assertEqual(errors.length, 0);
 	assertEqual(runJs(js).trim(), "a");
-});
-
-test("a local variable named like an import hides the package in a type (I2.2)", () => {
-	const { errors } = compile(
-		`package main
-import "strings"
-func main() {
-	strings := 1
-	var b strings.Builder
-	_, _ = strings, b
-}
-`,
-	);
-	assertErrorContains(errors, "strings.Builder is not a type");
 });
 
 section("Struct literals of another package's types");
@@ -2985,16 +2837,6 @@ for (const [what, expr, want] of [
 	});
 }
 
-test("an array index from a browser global is an error (J2.1)", () => {
-	const { errors } = compile(
-		"package main\nvar a = [...]int{window.innerWidth: 2}\nfunc main() { _ = a }\n",
-	);
-	assertErrorContains(
-		errors,
-		"index window.innerWidth must be integer constant",
-	);
-});
-
 test("a member of a JavaScript namespace is not a constant (J2.1)", () => {
 	const dts = "declare namespace NS { const K: number; }";
 	const { errors } = compileDts(
@@ -3083,15 +2925,6 @@ func main() {
 	_ = []int{2: 1}
 }`);
 	assertEqual(errors.length, 0);
-});
-
-test("a non-constant array key is still rejected", () => {
-	const { errors } = compile(`package main
-func main() {
-	n := 1
-	_ = [2]int{n: 1}
-}`);
-	assertErrorContains(errors, "must be integer constant");
 });
 
 section("Assigned-only variables");
