@@ -303,6 +303,36 @@ export function ceilingsFor(sizes) {
 	);
 }
 
+// Proves the budget check bites on the sizes just measured: for each name a
+// ceiling 1 B too low must give exactly one violation and an equal ceiling
+// none. Returns one message per way `check` got that wrong.
+export function selfCheck(sizes, names, check = checkBudgets) {
+	const problems = [];
+	for (const name of names) {
+		const bytes = sizes[name];
+		const one = { [name]: bytes };
+		const low = check(one, { [name]: bytes - 1 });
+		if (low.length !== 1 || !low[0].includes(`${name}: ${bytes} B`)) {
+			problems.push(
+				`expected one violation for ${name}, got: ${low.join("; ") || "(none)"}`,
+			);
+		}
+		if (check(one, { [name]: bytes }).length !== 0) {
+			problems.push(`a ceiling equal to the size of ${name} must pass`);
+		}
+	}
+	return problems;
+}
+
+function runSelfCheck(sizes, names) {
+	const problems = selfCheck(sizes, names);
+	if (problems.length > 0) {
+		console.error(`bundle-size self-check failed:\n  ${problems.join("\n  ")}`);
+		process.exit(1);
+	}
+	console.log(`bundle-size self-check ok: ${names.join(", ")}`);
+}
+
 function printTable(sizes, ceilings) {
 	const width = Math.max(...Object.keys(sizes).map((n) => n.length));
 	console.log(
@@ -321,36 +351,12 @@ async function main() {
 
 	if (arg === "--self-test") {
 		// One fixture and one example, so both ways of building are exercised.
-		const [fixture, files] = Object.entries(FIXTURES)[0];
+		const [fixture] = Object.keys(FIXTURES);
 		const [example] = listExamples(ROOT);
-		const cases = {
-			[fixture]: (tmp) => measureFixture(files, tmp),
-			[exampleCase(example)]: (tmp) => measureExample(example, tmp),
-		};
-		for (const [name, measure] of Object.entries(cases)) {
-			const tmp = mkdtempSync(join(tmpdir(), "gofront-size-"));
-			let bytes;
-			try {
-				bytes = await measure(tmp);
-			} finally {
-				rmSync(tmp, { recursive: true, force: true });
-			}
-			const sizes = { [name]: bytes };
-			const problems = checkBudgets(sizes, { [name]: bytes - 1 });
-			if (
-				problems.length !== 1 ||
-				!problems[0].includes(`${name}: ${bytes} B`)
-			) {
-				console.error(`self-test: expected one violation for ${name}, got:`);
-				console.error(problems.join("\n") || "(none)");
-				process.exit(1);
-			}
-			if (checkBudgets(sizes, { [name]: bytes }).length !== 0) {
-				console.error("self-test: a ceiling equal to the size must pass");
-				process.exit(1);
-			}
-			console.log(`bundle-size self-test ok: ${problems[0]}`);
-		}
+		const names = [fixture, exampleCase(example)];
+		const cases = defaultCases().filter((c) => names.includes(c.name));
+		const sizes = await measureAll({ cases });
+		runSelfCheck(sizes, names);
 		return;
 	}
 
@@ -366,6 +372,10 @@ async function main() {
 
 	const ceilings = JSON.parse(readFileSync(BASELINE, "utf8"));
 	printTable(sizes, ceilings);
+	runSelfCheck(sizes, [
+		Object.keys(FIXTURES)[0],
+		exampleCase(listExamples(ROOT)[0]),
+	]);
 	const problems = checkBudgets(sizes, ceilings);
 	if (problems.length > 0) {
 		console.error(`\nbundle size budget failed:\n  ${problems.join("\n  ")}`);

@@ -7,6 +7,7 @@ import {
 	ceilingsFor,
 	checkBudgets,
 	measureAll,
+	selfCheck,
 } from "../../perf/bundle-size.js";
 import {
 	assert,
@@ -94,4 +95,24 @@ test("measureAll removes every temp dir even when a measurer throws", async () =
 	await assertRejects(() => measureAll({ cases, concurrency: 2 }), "bad: boom");
 	assert(dirs.length >= 2, "measurers ran");
 	for (const d of dirs) assert(!existsSync(d), `${d} removed`);
+});
+
+test("selfCheck passes for the real budget check", () => {
+	assertEqual(selfCheck({ a: 100, b: 7 }, ["a", "b"]).length, 0);
+});
+
+test("selfCheck reports a check that lets a low ceiling through", () => {
+	const problems = selfCheck({ a: 100 }, ["a"], () => []);
+	assertEqual(problems.length, 1);
+	assertContains(problems[0], "expected one violation for a, got: (none)");
+});
+
+test("selfCheck reports a check that rejects an equal ceiling", () => {
+	const strict = (sizes, ceilings) =>
+		Object.entries(sizes)
+			.filter(([n, b]) => b >= ceilings[n])
+			.map(([n, b]) => `${n}: ${b} B`);
+	const problems = selfCheck({ a: 100 }, ["a"], strict);
+	assertEqual(problems.length, 1);
+	assertContains(problems[0], "a ceiling equal to the size of a must pass");
 });
