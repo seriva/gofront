@@ -1,5 +1,12 @@
 // GoFront test suite — embedded fields and scalar method promotions
 
+import { Lexer } from "../../../src/lexer/lexer.js";
+import { Parser } from "../../../src/parser/index.js";
+import { TypeChecker } from "../../../src/typechecker/index.js";
+import {
+	isMethodPromotedOverField,
+	selectsField,
+} from "../../../src/typechecker/types.js";
 import {
 	assertAllTargetsOutput,
 	assertEqual,
@@ -11,6 +18,60 @@ import {
 	section,
 	test,
 } from "../helpers.js";
+
+function checkedTypes(source) {
+	const tokens = new Lexer(source, "test.go").tokenize();
+	const ast = new Parser(tokens, "test.go", source).parse();
+	const checker = new TypeChecker();
+	checker.check(ast);
+	return checker.types;
+}
+
+section("Declared method versus promoted field");
+
+test("a method declared on the struct hides a promoted field of the same name", () => {
+	const types = checkedTypes(`package main
+
+type HasF struct{ Get string }
+type Outer struct{ HasF }
+
+func (Outer) Get() int { return 42 }
+
+type Deep struct{ Get string }
+type Mid struct{ Deep }
+
+func (Mid) Get() int { return 1 }
+
+type Top struct{ Mid }
+
+func main() {}
+`);
+	const outer = types.get("Outer").underlying;
+	assertEqual(isMethodPromotedOverField(outer, "Get"), true);
+	assertEqual(selectsField(types.get("Outer"), "Get"), false);
+	const mid = types.get("Mid").underlying;
+	assertEqual(isMethodPromotedOverField(mid, "Get"), true);
+	assertEqual(selectsField(types.get("Mid"), "Get"), false);
+	// the promoted field stays selectable through its embedded struct
+	assertEqual(selectsField(types.get("HasF"), "Get"), true);
+});
+
+test("a field declared on the struct itself still wins over its own-name method check", () => {
+	const types = checkedTypes(`package main
+
+type Inner struct{}
+
+func (Inner) Get() int { return 1 }
+
+type Outer struct{ Inner; Other string }
+
+func main() {}
+`);
+	assertEqual(
+		isMethodPromotedOverField(types.get("Outer").underlying, "Other"),
+		false,
+	);
+});
 
 section("Embedded anonymous-struct aliases and multi-level embeds");
 

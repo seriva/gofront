@@ -122,7 +122,7 @@ Scheduled from review follow-ups (2026-12-04): PR #364 entries (namespace interf
 
 ### Phase 3: A method declared on a struct hides a promoted field of the same name (JS)
 Scheduled from review follow-ups (2026-12-04): PR #372 entry (struct's own method vs embedded field on JS). One task: the review's root check showed the predicate change alone fixes every path (no backend edit), and splitting it would only pad the phase.
-- [ ] Task 3.1: Count methods declared on the type itself in `isMethodPromotedOverField`
+- [x] Task 3.1: Count methods declared on the type itself in `isMethodPromotedOverField`
   - Files: `src/typechecker/types.js`
   - Test: `test/unit/types/embedding.test.js` (failing tests written first: for `Outer{ HasF }` with `func (Outer) Get()`, `isMethodPromotedOverField(Outer, "Get")` is true and `selectsField` false; for `Mid{ Deep }` with `func (Mid) Get()` likewise; existing promoted-method-over-field and field-hides-promoted-method cases unchanged) and `test/unit/language/structs.test.js` (failing tests written first via `assertAllTargetsOutput` (`both`, `wasm`, `js`): D1–D8, the generic `Outer[T]`, `==`/copy and `String()` siblings print Go's output; control: defined pointer `type P *Outer; p.HasF.Get`)
   - Done when: the predicate treats a declared method as depth 0 using `struct.methods` (no new parameter), the generated D1 class has no `Get` own property, every listed program matches Go on all three targets, and `node test/unit/run.js test/unit/types/*.test.js test/unit/language/*.test.js test/unit/builtins/*.test.js` + `npm run check` pass.

@@ -1656,6 +1656,130 @@ func main() {
 	);
 });
 
+section("Declared method versus promoted field");
+
+test("a method declared on the struct hides a promoted field of the same name (value and pointer receiver)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type HasF struct{ Get string }
+type Outer struct{ HasF }
+
+func (Outer) Get() int { return 42 }
+
+type HasP struct{ Put string }
+type OuterP struct{ HasP }
+
+func (o *OuterP) Put() int { return 7 }
+
+type Getter interface{ Get() int }
+
+func main() {
+	o := Outer{HasF{"x"}}
+	fmt.Println(o.Get(), o.HasF.Get)
+	f := o.Get
+	fmt.Println(f())
+	var g Getter = o
+	fmt.Println(g.Get())
+	p := &OuterP{HasP{"y"}}
+	fmt.Println(p.Put(), p.HasP.Put)
+}
+`,
+		"42 x\n42\n42\n7 y\n",
+	);
+});
+
+test("a declared method hides a promoted field through pointer embeds, deep embeds and generics", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type HasF struct{ Get string }
+type OuterPtr struct{ *HasF }
+
+func (OuterPtr) Get() int { return 1 }
+
+type Deep struct{ Get string }
+type Mid struct{ Deep }
+
+func (Mid) Get() int { return 2 }
+
+type Top struct{ Mid }
+
+type Gen[T any] struct {
+	HasF
+	v T
+}
+
+func (g Gen[T]) Get() T { return g.v }
+
+func main() {
+	a := OuterPtr{&HasF{"p"}}
+	fmt.Println(a.Get(), a.HasF.Get)
+	t := Top{Mid{Deep{"d"}}}
+	fmt.Println(t.Get(), t.Mid.Deep.Get)
+	gg := Gen[int]{HasF{"g"}, 5}
+	fmt.Println(gg.Get(), gg.HasF.Get, gg.v)
+}
+`,
+		"1 p\n2 d\n5 g 5\n",
+	);
+});
+
+test("a declared method hides a promoted field in ==, copies and String()", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type HasF struct{ Get string }
+type Outer struct{ HasF }
+
+func (Outer) Get() int { return 42 }
+
+type HasS struct{ String string }
+type OuterS struct{ HasS }
+
+func (OuterS) String() string { return "S!" }
+
+func main() {
+	a := Outer{HasF{"x"}}
+	b := Outer{HasF{"x"}}
+	c := a
+	c.HasF.Get = "y"
+	fmt.Println(a == b, a == c, a.Get(), c.Get(), c.HasF.Get)
+	fmt.Println(OuterS{HasS{"f"}})
+}
+`,
+		"true false 42 42 y\nS!\n",
+	);
+});
+
+test("defined pointer type keeps selecting the embedded field (control)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type HasF struct{ Get string }
+type Outer struct{ HasF }
+
+func (Outer) Get() int { return 42 }
+
+type P *Outer
+
+func main() {
+	var p P = &Outer{HasF{"x"}}
+	fmt.Println(p.HasF.Get)
+}
+`,
+		"x\n",
+	);
+});
+
 // ── Entry point ───────────────────────────────────────────────
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
