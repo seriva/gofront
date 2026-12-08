@@ -123,7 +123,7 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02; re-verified on `5c7ab6d5`,
   - Files: `src/backend/wasm/emit-maps.js`, `src/backend/wasm/emit-exprs.js`
   - Test: `test/unit/wasm/map-keys.test.js`, `test/unit/wasm/maps.test.js`, `test/unit/wasm/arrays.test.js`, `test/unit/wasm/slices.test.js` (lookup, comma-ok, set incl. growth, delete, the `keys`/`values` map projection helpers, `copy` incl. overlapping, `[]byte(s)`, `string(b)`; outputs unchanged and modules pass `WebAssembly.validate`)
   - Done when: `emitMapLookup`, `emitMapSet`, and `emitMapDelete` share one `_emitMapBucketProbe`, which with `emitMapProject` shares one `_emitMapEntryWalk`; `_emitArrayCopy`, `_emitStringToByteSlice`, and `_emitByteSliceToString` share one `_emitIndexedCopyLoop`; and `node test/unit/run.js wasm/map-keys.test.js wasm/maps.test.js wasm/arrays.test.js wasm/slices.test.js wasm/golden.test.js` passes.
-- [ ] Task 2.3: Extract shared JS switch-temp and named-return helpers
+- [x] Task 2.3: Extract shared JS switch-temp and named-return helpers
   - Files: `src/backend/js/statements.js`, `src/backend/js/index.js`
   - Test: `test/unit/language/switches.test.js`, `test/unit/language/control-flow.test.js`, `test/unit/language/value-semantics.test.js` (complex, type-param, pointer/interface, struct, map, and interface switches; named returns with 1 and several results, bare `return`, and `defer`+`recover` paths; output unchanged)
   - Done when: the 6 switch-case builders share one `_allocSwitchTemp()` helper, `_genBody` (2 sites) and `_genReturnStmt` (2 sites) share one `_namedReturnExpr()` helper, and `npm run check && node test/unit/run.js language/switches.test.js language/control-flow.test.js language/value-semantics.test.js` passes.
