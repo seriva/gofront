@@ -14,12 +14,18 @@ const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
 const ROOTS = ["src", "stdlib", "test", "scripts"];
 
-// Pinned files checked even though they are not plans with a Status line.
-const PINNED = ["plans/roadmap.md"];
+// Pinned files checked even though they are not active plans: the roadmap
+// (no Status line) and the completed v1.9.0 plans, kept in sync with the tree.
+const PINNED = [
+	"plans/roadmap.md",
+	"plans/v1.9.0/compiler-shrinking-plan.md",
+	"plans/v1.9.0/overlays-to-go-plan.md",
+	"plans/v1.9.0/stdlib-in-go-plan.md",
+];
 
 // Every active plan (see discoverActivePlans) plus the pinned files is checked
 // against the real tree.  EXEMPT lists, per plan, the paths it cites that do
-// not exist yet; each entry is a glob (braces allowed) matched against the
+// not exist (not yet, or no longer); each entry is a glob (braces allowed) matched against the
 // normalized path, with the reason.  Keep each list as small as the plan allows.
 const EXEMPT = {
 	"plans/roadmap.md": [
@@ -29,6 +35,87 @@ const EXEMPT = {
 			"src/typechecker/stdlib/{core,extended}.js",
 			"collapsed into stdlib/index.js",
 		],
+	],
+	"plans/v1.9.0/compiler-shrinking-plan.md": [
+		["src/backend/wasm/stdlib/{core,io}.js", "dissolved by runtime-pruning"],
+		[
+			"src/typechecker/stdlib/{core,extended}.js",
+			"collapsed into stdlib/index.js",
+		],
+		[
+			"src/backend/js/stdlib/{binary,builder,json,math,fmt}.js",
+			"deleted or moved by this plan",
+		],
+		[
+			"src/backend/wasm/stdlib/{fmt,packages}.js",
+			"deleted or moved by this plan",
+		],
+		[
+			"stdlib/internal/jsonrt/{decode,encode}.go",
+			"deleted or moved by this plan",
+		],
+		["src/link/reachability.js", "deleted or moved by this plan"],
+		["src/lower/stdlib-refs.js", "deleted or moved by this plan"],
+		[
+			"test/unit/stdlib/{encodings-crypto,math-bits-rand,strings-bytes}.test.js",
+			"deleted or moved by this plan",
+		],
+	],
+	"plans/v1.9.0/overlays-to-go-plan.md": [
+		["src/backend/wasm/stdlib/{core,io}.js", "dissolved by runtime-pruning"],
+		[
+			"src/typechecker/stdlib/{core,extended}.js",
+			"collapsed into stdlib/index.js",
+		],
+		["src/lower/stdlib-refs.js", "cited by this plan's tasks, not in the tree"],
+		[
+			"src/backend/js/stdlib/{errors,cryptorand,os,unicode,time,regexp,gom,testing,fmt}.js",
+			"cited by this plan's tasks, not in the tree",
+		],
+		[
+			"src/backend/js/fmt-runtime.js",
+			"cited by this plan's tasks, not in the tree",
+		],
+		[
+			"src/backend/wasm/stdlib/pure.js",
+			"cited by this plan's tasks, not in the tree",
+		],
+		[
+			"src/backend/shared/errorf.js",
+			"cited by this plan's tasks, not in the tree",
+		],
+	],
+	"plans/v1.9.0/stdlib-in-go-plan.md": [
+		["src/backend/wasm/stdlib/{core,io}.js", "dissolved by runtime-pruning"],
+		[
+			"src/typechecker/stdlib/{core,extended}.js",
+			"collapsed into stdlib/index.js",
+		],
+		// Go files the migration tasks add, and files completed tasks removed
+		// (their "Removes" lines still cite them).
+		["src/backend/js/stdlib/{slices,sort,time}.js", "removed by a task"],
+		["stdlib/slices/{extra,iter}.go", "Go file a migration task adds"],
+		["src/backend/js/stdlib/maps.js", "removed by a task"],
+		["src/backend/js/fmt-runtime.js", "removed by a task"],
+		["stdlib/maps/iter.go", "Go file a migration task adds"],
+		["stdlib/errors/overlay.go", "Go file a migration task adds"],
+		["src/backend/js/stdlib/{html,path}.js", "removed by a task"],
+		["src/backend/js/stdlib/utf8.js", "removed by a task"],
+		["src/backend/js/stdlib/errors.js", "removed by a task"],
+		["src/backend/wasm/stdlib/pure.js", "removed by a task"],
+		["stdlib/unicode/utf8/bytes.go", "Go file a migration task adds"],
+		["src/backend/js/stdlib/io.js", "removed by a task"],
+		["stdlib/bytes/{iter,search,split}.go", "Go file a migration task adds"],
+		["src/backend/{js,wasm}/stdlib/bytes.js", "removed by a task"],
+		["src/backend/js/stdlib/strings.js", "removed by a task"],
+		["stdlib/strings/{extra,iter}.go", "Go file a migration task adds"],
+		["src/backend/js/stdlib/{base64,hex,sha256}.js", "removed by a task"],
+		["src/backend/js/stdlib/{bits,math,rand,sync}.js", "removed by a task"],
+		["stdlib/sync/extra.go", "Go file a migration task adds"],
+		["src/backend/wasm/stdlib/time.js", "removed by a task"],
+		["src/backend/js/stdlib/strconv.js", "removed by a task"],
+		["src/backend/js/stdlib/binary.js", "removed by a task"],
+		["src/backend/wasm/stdlib/packages.js", "removed by a task"],
 	],
 	"plans/v2.2.0/js-codegen-semantics-plan.md": [
 		["src/backend/shared/elided-ptr.js", "created by this plan"],
@@ -62,8 +149,9 @@ function expandBraces(s) {
 // Normalized path candidates from the inline code spans of a markdown text.
 // A span may hold a command (`git mv a b`), so it is split on whitespace.
 // Fenced code blocks are skipped: they hold commands and sample output, not
-// references.  Handled forms: trailing punctuation, `./` prefix, `:12` or
-// `#L12` suffixes (also ranges, comma lists and symbol names), `{a,b}` alternatives and `<name>` placeholders (both
+// references.  Handled forms: trailing punctuation, `./` prefix, any `:` or
+// `#` suffix after the file extension (lines, ranges, comma lists, symbol
+// names, anchors), `{a,b}` alternatives and `<name>` placeholders (both
 // become wildcards).  Excluded on purpose: tokens that do not start with one
 // of ROOTS (`*/stdlib/`, bare `wasm/index.js` shorthand) and `…`/`...`
 // elisions, which are not paths.  Arguments of a `node test/unit/run.js`
@@ -86,14 +174,15 @@ export function extractPlanPaths(markdown) {
 	return [...out].sort();
 }
 
-// Strip quoting, trailing punctuation, `./` and any line or symbol suffix:
-// `:10,20-25`, `:508–559`, `:~425-460`, `:emitBinaryExpr`, `#L5-L9`.
+// Strip quoting, trailing punctuation, `./` and whatever follows the first
+// file extension after a `:` or `#`: `:10,20-25`, `:508–559`, `:12:5`,
+// `:emitBinaryExpr`, `:Foo.Bar`, `#L5-L9`, `#section`.
 function cleanWord(word) {
 	return word
 		.replace(/^[("'[]+/, "")
 		.replace(/[)"',;.\]]+$/, "")
 		.replace(/^\.\//, "")
-		.replace(/(:[~\d][\d,~–-]*|:[A-Za-z_]\w*|#L\d+.*)$/, "");
+		.replace(/^(.*?\.[A-Za-z0-9]+)[:#].*$/, "$1");
 }
 
 // An argument of `node test/unit/run.js`: a test file path relative to test/unit/.
@@ -230,6 +319,28 @@ test("normalizes every line and symbol suffix form to the bare file", () => {
 	assertEqual(
 		extractPlanPaths(md).join(","),
 		"src/backend/js/index.js,src/backend/wasm/emit-exprs.js,src/backend/wasm/monomorph.js,src/compiler.js,src/link/x.js",
+	);
+});
+
+test("cuts any suffix after the file extension, whatever follows it", () => {
+	const md = [
+		"`src/compiler.js:12:5`",
+		"`src/backend/js/index.js:Foo.Bar`",
+		"`src/link/x.js#section`",
+		"`src/lower/y.js:12-15,emitFoo`",
+		"`stdlib/fmt/print.go:pkg.Sprintf:3`",
+	].join(" ");
+	assertEqual(
+		extractPlanPaths(md).join(","),
+		"src/backend/js/index.js,src/compiler.js,src/link/x.js,src/lower/y.js,stdlib/fmt/print.go",
+	);
+});
+
+test("brace and placeholder forms keep working with a suffix", () => {
+	const md = "`src/b/{js,wasm}/n.js:12` `stdlib/<pkg>/*.go:Foo` `test/unit/`";
+	assertEqual(
+		extractPlanPaths(md).join(","),
+		"src/b/js/n.js,src/b/wasm/n.js,stdlib/*/*.go,test/unit/",
 	);
 });
 
