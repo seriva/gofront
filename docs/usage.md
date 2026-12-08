@@ -451,7 +451,8 @@ declarations are in one file, in two files one Go file imports, or inside a name
 In every row with a `namespace`, the types the namespace declares keep their qualified names
 (`var o mat4.Opts`). Any other two declarations of one name, such as two `interface Foo`
 declarations, an `interface` and a `class`, or two `function` overloads, do not merge: the later
-one replaces the earlier.
+one replaces the earlier. Of two overloads, Go calls the later signature; a namespace of the same
+name keeps its members and types whichever order the overloads and the namespace come in.
 
 ```ts
 type mat4 = number[];

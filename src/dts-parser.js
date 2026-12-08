@@ -1053,6 +1053,10 @@ function withNamespaceMembers(v, ns) {
 	return { ...ns, _valueType: v };
 }
 
+// The `declare namespace` value `v` holds: `v` itself, or the namespace a
+// function of its name holds (`_ns`, see `withNamespaceMembers`).
+const namespaceIn = (v) => (isPackageNs(v) ? v : v._ns);
+
 // The one declaration of a name that results from declaring it twice, as
 // TypeScript merges them. An entry is `{ type, value }` (either may be absent):
 // the type a name names and the value it stands for. A `declare namespace` is
@@ -1060,7 +1064,9 @@ function withNamespaceMembers(v, ns) {
 // namespace and any other declaration keep that declaration's type or value and
 // add the namespace's members to the value (see `withNamespaceMembers`), in
 // either declaration order; two declarations of the same kind keep the later
-// one. Neither entry nor anything they hold is changed.
+// one. A value that already holds a namespace (a function declared next to
+// one) keeps it, unioned with any namespace the other value holds. Neither
+// entry nor anything they hold is changed.
 export function mergeDeclaration(prior, next) {
 	const side = (a, b, merge) => {
 		if (!a) return b;
@@ -1073,9 +1079,14 @@ export function mergeDeclaration(prior, next) {
 	const type = side(prior.type, next.type, (ns, other, _a, b) =>
 		isPackageNs(ns) && ns !== other ? other : b,
 	);
-	const value = side(prior.value, next.value, (ns, other, _a, b) =>
-		isPackageNs(ns) ? withNamespaceMembers(other, ns) : b,
-	);
+	// The value of a namespace and another value: the other one, holding the
+	// namespaces both carry, in declaration order.
+	const value = side(prior.value, next.value, (ns, other, a, b) => {
+		const [nsA, nsB] = [namespaceIn(a), namespaceIn(b)];
+		if (!nsA && !nsB) return b;
+		const held = nsA && nsB ? mergeNamespaces(nsA, nsB) : (nsA ?? nsB);
+		return withNamespaceMembers(isPackageNs(ns) ? other : b, held);
+	});
 	return { type, value };
 }
 

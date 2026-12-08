@@ -818,6 +818,78 @@ test("a namespace type is still not an expression next to a merged name", () => 
 	assertErrorContains(errors, "N.T (type) is not an expression");
 });
 
+// The namespace `ns` and two overloads `f1`, `f2` of a function of its name,
+// in each order, as `[label, input]`.
+const overloadCases = (ns, f1, f2) => [
+	["namespace, then both overloads", `${ns}\n${f1}\n${f2}`],
+	["an overload, the namespace, an overload", `${f1}\n${ns}\n${f2}`],
+	["both overloads, then the namespace", `${f1}\n${f2}\n${ns}`],
+];
+
+const OVERLOAD_1 = "declare function N(a: string): string;";
+const OVERLOAD_2 = "declare function N(): number;";
+
+test("N.T names the namespace's type next to two overloads of N, in any order", () => {
+	const failing = failingCases(
+		overloadCases(MERGE_NS, OVERLOAD_1, OVERLOAD_2),
+		(dts) =>
+			compile(
+				`${nsTypesBody("N").slice(0, -2)}
+	_ = N() + 1
+}`,
+				dts,
+			).errors,
+	);
+	assertEqual(failing, "");
+});
+
+test("O.N.T names the nested namespace's type next to two overloads of O.N", () => {
+	const strip = (s) => s.replace(/^declare /, "");
+	const failing = failingCases(
+		overloadCases(strip(MERGE_NS), strip(OVERLOAD_1), strip(OVERLOAD_2)),
+		(body) =>
+			compile(
+				`${nsTypesBody("O.N").slice(0, -2)}
+	_ = O.N() + 1
+}`,
+				`declare namespace O { ${body} }`,
+			).errors,
+	);
+	assertEqual(failing, "");
+});
+
+test("pkga.N.T names the namespace's type next to two overloads of N", () => {
+	const failing = failingCases(
+		overloadCases(MERGE_NS, OVERLOAD_1, OVERLOAD_2),
+		(dts) =>
+			checkPackages(nsTypesBody("pkga.N"), [
+				parseDeclarationPackage(dts, "pkga"),
+			]),
+	);
+	assertEqual(failing, "");
+});
+
+test("N.T and N.U name the types of two namespaces next to a function N", () => {
+	const ns2 = "declare namespace N { interface U { b: number; } }";
+	const failing = failingCases(
+		[
+			["function first", `${OVERLOAD_2}\n${MERGE_NS}\n${ns2}`],
+			["function between", `${MERGE_NS}\n${OVERLOAD_2}\n${ns2}`],
+			["function last", `${MERGE_NS}\n${ns2}\n${OVERLOAD_2}`],
+		],
+		(dts) =>
+			compile(
+				`func main() {
+	var t N.T
+	var u N.U
+	_ = t.a + u.b + N.g().a + N()
+}`,
+				dts,
+			).errors,
+	);
+	assertEqual(failing, "");
+});
+
 section(".d.ts — declarations merge across the files one file imports");
 
 const twoDts = (a, b, body) =>
@@ -864,6 +936,27 @@ test("C3: a namespace split across two files has the members of both", () => {
 		`func main() { _ = N.a() + N.b() }`,
 	);
 	assertEqual(errors.length, 0);
+});
+
+test("a namespace and an overload in one file keep N.T next to an overload in another", () => {
+	for (const [a, b] of [
+		[`${MERGE_NS}\n${OVERLOAD_1}`, OVERLOAD_2],
+		[OVERLOAD_1, `${MERGE_NS}\n${OVERLOAD_2}`],
+		[
+			`${OVERLOAD_1}\n${MERGE_NS}`,
+			`declare namespace N { interface U { b: number; } }\n${OVERLOAD_2}`,
+		],
+	]) {
+		const errors = twoDts(
+			a,
+			b,
+			`func main() {
+	var t N.T
+	_ = t.a + N.g().a + N()
+}`,
+		);
+		assertEqual(errors.map((e) => e.message ?? e).join("; "), "");
+	}
 });
 
 test("a nested namespace split across two files has the members of both", () => {
