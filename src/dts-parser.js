@@ -40,37 +40,54 @@
 //
 //   /// <reference types="gofront/dom" />
 
-const ANY = { kind: "basic", name: "any" };
-const VOID = { kind: "basic", name: "void" };
+import {
+	ANY,
+	BOOL,
+	FLOAT32,
+	FLOAT64,
+	INT,
+	INT8,
+	INT16,
+	INT32,
+	INT64,
+	NIL,
+	STRING,
+	UINT,
+	UINT8,
+	UINT16,
+	UINT32,
+	UINT64,
+	VOID,
+} from "./typechecker/types.js";
 
 const TS_PRIMITIVES = {
 	// `number` is a float64; a declaration that returns or takes a whole
 	// number names the GoFront integer type instead.
-	number: { kind: "basic", name: "float64" },
-	int: { kind: "basic", name: "int" },
-	int8: { kind: "basic", name: "int8" },
-	int16: { kind: "basic", name: "int16" },
-	int32: { kind: "basic", name: "int32" },
-	int64: { kind: "basic", name: "int64" },
-	uint: { kind: "basic", name: "uint" },
-	uint8: { kind: "basic", name: "uint8" },
-	uint16: { kind: "basic", name: "uint16" },
-	uint32: { kind: "basic", name: "uint32" },
-	uint64: { kind: "basic", name: "uint64" },
-	byte: { kind: "basic", name: "uint8" },
-	rune: { kind: "basic", name: "int32" },
-	float32: { kind: "basic", name: "float32" },
-	float64: { kind: "basic", name: "float64" },
-	string: { kind: "basic", name: "string" },
-	boolean: { kind: "basic", name: "bool" },
-	bool: { kind: "basic", name: "bool" },
+	number: FLOAT64,
+	int: INT,
+	int8: INT8,
+	int16: INT16,
+	int32: INT32,
+	int64: INT64,
+	uint: UINT,
+	uint8: UINT8,
+	uint16: UINT16,
+	uint32: UINT32,
+	uint64: UINT64,
+	byte: UINT8,
+	rune: INT32,
+	float32: FLOAT32,
+	float64: FLOAT64,
+	string: STRING,
+	boolean: BOOL,
+	bool: BOOL,
 	void: VOID,
 	any: ANY,
 	never: ANY,
 	unknown: ANY,
 	object: ANY,
-	null: { kind: "basic", name: "nil" },
-	undefined: { kind: "basic", name: "nil" },
+	null: NIL,
+	undefined: NIL,
 	symbol: ANY,
 	bigint: ANY,
 };
@@ -396,12 +413,12 @@ export class DtsParser {
 	_parseTemplateLit() {
 		while (!this.eof() && this.ch() !== "`") this.pos++;
 		this.pos++;
-		return { kind: "basic", name: "string" };
+		return STRING;
 	}
 
 	_parseNumericLit() {
 		while (!this.eof() && /[0-9._-]/.test(this.ch())) this.pos++;
-		return { kind: "basic", name: "float64" };
+		return FLOAT64;
 	}
 
 	_parseNamedType(name) {
@@ -409,8 +426,7 @@ export class DtsParser {
 			this.skipGenerics();
 			return TS_PRIMITIVES[name];
 		}
-		if (name === "true" || name === "false")
-			return { kind: "basic", name: "bool" };
+		if (name === "true" || name === "false") return BOOL;
 		if (name === "Promise" && this.peek() === "<") return this._parsePromise();
 		this.skipGenerics();
 		// `pkg.T` names the type T of another declaration package or namespace.
@@ -445,7 +461,7 @@ export class DtsParser {
 		if (c === "(") return this._parseParenType(inReturn);
 		if (c === '"' || c === "'") {
 			this.skipStringLit();
-			return { kind: "basic", name: "string" };
+			return STRING;
 		}
 		if (c === "`") return this._parseTemplateLit();
 		if (/[0-9]/.test(c) || (c === "-" && /[0-9]/.test(this.src[this.pos + 1])))

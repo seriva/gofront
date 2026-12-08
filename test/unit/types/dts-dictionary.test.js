@@ -5,6 +5,7 @@
 // keys are members and a struct whose fields are members.
 
 import { fileURLToPath } from "node:url";
+import { ANY, FLOAT64, STRING, VOID } from "../../../src/typechecker/types.js";
 import {
 	assert,
 	assertEqual,
@@ -384,6 +385,18 @@ func main() {
 	assertErrorContains(errors, "missing type in composite literal");
 	assertErrorContains(errors, "invalid composite literal type *int");
 	assertEqual(errors.length, 3);
+});
+
+test("basic .d.ts types are the canonical singletons, except an aliased any", () => {
+	const { values } = parseDts(
+		"export function f(x: number, y: string, z: any): void;\nexport function g(a: Foo): void;",
+	);
+	const f = values.get("f");
+	assert(f.params[0] === FLOAT64, "number is FLOAT64");
+	assert(f.params[1] === STRING, "string is STRING");
+	assert(f.params[2] === ANY, "any is ANY");
+	assert(f.returns[0] === VOID, "void is VOID");
+	assert(values.get("g").params[0] !== ANY, "an aliased any is its own type");
 });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

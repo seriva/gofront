@@ -133,7 +133,7 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02; re-verified on `5c7ab6d5`,
   - Done when: both files export `mentionsTypeParam` as a one-line call to the shared helper with their preset, no other `mentionsTypeParam` implementation remains outside `types.js` and `resolve.js#_mentionsTypeParam`, and `npm run check && node test/unit/run.js types/generics.test.js wasm/generics.test.js stdlib/fmt.test.js types/dynamic-types.test.js` passes.
 
 ### Phase 3: `.d.ts` type singletons, lowering helper dedup & runtime string validation
-- [ ] Task 3.1: Reuse canonical `src/typechecker/types.js` basic singletons in `src/dts-parser.js`
+- [x] Task 3.1: Reuse canonical `src/typechecker/types.js` basic singletons in `src/dts-parser.js`
   - Files: `src/dts-parser.js`
   - Test: `test/unit/types/dts-dictionary.test.js` (failing test written first: `parseDts("export function f(x: number, y: string, z: any): void;")` returns `FLOAT64`, `STRING`, `ANY`, and `VOID` by identity from `src/typechecker/types.js`, and an aliased `any` (`:423` path) is not `ANY`)
   - Done when: the local `ANY`/`VOID`, the basic literals in `TS_PRIMITIVES`, and the inline basic literals at `:400,405,414,449` are imports from `./typechecker/types.js`; `npm run check` (incl. `scripts/check-layers.js`) passes; and `node test/unit/run.js types/dts-dictionary.test.js types/dts-extends.test.js types/dts-keyword-members.test.js types/dts-namespaces.test.js types/dts-optional.test.js types/webgl.test.js compiler/web-packages.test.js stdlib/web-apis-typed.test.js stdlib/webgpu-typed.test.js cli/gen-web-types.test.js` passes.
