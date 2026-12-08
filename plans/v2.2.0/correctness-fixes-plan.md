@@ -30,7 +30,6 @@ Fix the live correctness bugs that matter most for GoFront programs, each once a
 | **In scope: core** | One type-driven zero-value freshness rule for JS `make`/`clear`/array zeros; one 64-bit constant emission rule for every integral constant in a 64-bit JS slot; one `.d.ts` merge rule (separate type and value spaces per name, a namespace merges into a same-name type/function/class/enum/const/namespace, at namespace-body, file and multi-file level, and position-based resolution of `X.Name`); one field-vs-method selection rule that counts methods declared on the type itself | `_needsFreshZero`; `_gen64BitFoldedConst` + `_const64Js`; `parseBody`/`_parseMember`/top-level `namespace` case in `src/dts-parser.js`, `bindDeclarationPackage`/`addDefinitions`/`_bindNamespaceTypes`; `isMethodPromotedOverField`/`selectsField` (`src/typechecker/types.js`) | |
 | **In scope: target-specific** | JS backend only for Phases 1 and 3 (every failing form already matches Go on `wasm`); Phase 2 is checker/parser (target-independent) | `src/backend/js/{expressions,index,statements}.js` | |
 | **Excluded: owned by other plans** | Structural hardening and `summaryHash`; method promotion through local/anonymous structs | `compiler-architecture-hardening-plan.md`; v2.1.0 `checker-generics-and-scopes-plan.md` | Avoid double-scheduling |
-| **Excluded: deferred (low impact)** | Remaining `plans/follow-ups.md` entries: `&x` of a `.d.ts` interface value, `wasm` boundary promoted-method interface assertion | `plans/follow-ups.md` | User decision 2026-12-04: uncommon in real programs (6 rarer entries were dropped from the ledger the same day) |
 
 ---
 
@@ -115,6 +114,10 @@ Scheduled from review follow-ups (2026-12-04): PR #364 entries (namespace interf
   - Files: `src/compiler.js`, `src/dts-parser.js` (export `mergeDeclaration`), `docs/usage.md`
   - Test: `test/unit/types/dts-namespaces.test.js` (failing tests written first via `withTempDir` + `compileDir`: C1, C3, and a nested `namespace A { namespace B }` split across two files; control C2)
   - Done when: `compiler.js` merges every `js:` `.d.ts` and npm-typed import of one Go file before one `addDefinitions` call, the docs list the supported declaration-merging forms, and `node test/unit/run.js test/unit/types/*.test.js test/unit/compiler/*.test.js` + `npm run check` pass.
+- [ ] Task 2.4: Resolve fields and methods through a pointer to a `.d.ts` interface value (folded 2026-12-08, PR #364)
+  - Files: `src/typechecker/expressions.js`
+  - Test: `test/unit/types/dts-namespaces.test.js` (`interface N { Foo: number; } declare const x: N;` with `y := &x; _ = y.Foo` compiles and type-checks)
+  - Done when: selector lookup auto-dereferences pointers to `.d.ts` interface types as with Go structs, and `node test/unit/run.js test/unit/types/*.test.js` + `npm run check` pass.
 
 ### Phase 3: A method declared on a struct hides a promoted field of the same name (JS)
 Scheduled from review follow-ups (2026-12-04): PR #372 entry (struct's own method vs embedded field on JS). One task: the review's root check showed the predicate change alone fixes every path (no backend edit), and splitting it would only pad the phase.
@@ -122,3 +125,14 @@ Scheduled from review follow-ups (2026-12-04): PR #372 entry (struct's own metho
   - Files: `src/typechecker/types.js`
   - Test: `test/unit/types/embedding.test.js` (failing tests written first: for `Outer{ HasF }` with `func (Outer) Get()`, `isMethodPromotedOverField(Outer, "Get")` is true and `selectsField` false; for `Mid{ Deep }` with `func (Mid) Get()` likewise; existing promoted-method-over-field and field-hides-promoted-method cases unchanged) and `test/unit/language/structs.test.js` (failing tests written first via `assertAllTargetsOutput` (`both`, `wasm`, `js`): D1–D8, the generic `Outer[T]`, `==`/copy and `String()` siblings print Go's output; control: defined pointer `type P *Outer; p.HasF.Get`)
   - Done when: the predicate treats a declared method as depth 0 using `struct.methods` (no new parameter), the generated D1 class has no `Get` own property, every listed program matches Go on all three targets, and `node test/unit/run.js test/unit/types/*.test.js test/unit/language/*.test.js test/unit/builtins/*.test.js` + `npm run check` pass.
+
+### Phase 4: WASM boundary embedded structs and promoted interface methods
+Scheduled from review follow-ups (2026-12-08): PR #372 and PR #377 entries in `src/backend/wasm/boundary.js` (lands before `compiler-architecture-hardening-plan.md` Phase 4 decomposes `addBoundaryHelpers`).
+- [ ] Task 4.1: Align `genHandleStruct` and `genBothStruct` constructor arguments with promoted embedded struct fields (PR #377)
+  - Files: `src/backend/wasm/boundary.js`
+  - Test: `test/unit/wasm/boundary.test.js` (`type Base struct{ X int }; type Box struct{ Base; Name string }` with `w.Box{Base: w.Base{X: 7}, Name: "b"}` → `7 b`, and `both` `Pair{Base; B string}` → `15 hi!`)
+  - Done when: fields declared after an embedded struct keep their values across the JS↔WASM boundary on `wasm` and `both`, and `node test/unit/run.js test/unit/wasm/boundary.test.js` + `npm run check` pass.
+- [ ] Task 4.2: Include promoted methods in `concreteCandidates` for JS interface assertions on WASM structs (PR #372)
+  - Files: `src/backend/wasm/boundary.js`
+  - Test: `test/unit/wasm/boundary.test.js` (wasm `lib.go` `type Inner struct{ N int }; func (i *Inner) Name() string { return "inner" }; type OuterS struct{ *Inner }; func MakeAny() any { return &OuterS{&Inner{42}} }`, js `main.go` `_, ok := lib.MakeAny().(interface{ Name() string })` → `true`)
+  - Done when: JS interface assertions recognize `wasm` structs whose methods are promoted from embedded types, and `node test/unit/run.js test/unit/wasm/boundary.test.js` + `npm run check` pass.

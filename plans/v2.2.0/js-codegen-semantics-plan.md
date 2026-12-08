@@ -181,6 +181,10 @@ Root: the JS emitter decides "package qualifier" by `this.bundledPackages.has(ba
   - Files: `src/backend/js/index.js`, `src/backend/js/runtime.js`
   - Test: `test/unit/language/named-type-methods.test.js` — F124, value-receiver `toString`
   - Done when: `nilS` and `custom` on js/both; struct map keys and `%v` unchanged
+- [ ] Task 2.4: Shadowing comma-ok `var` and multi-value interface `var` declarations (folded 2026-12-08, PR #375)
+  - Files: `src/backend/js/index.js` (`_definesShadowedRead` handles `d._commaOk` specs; `_varSpecValues` destructures multi-value tuple returns before wrapping each non-empty interface element in `__ifv(...)`)
+  - Test: `test/unit/language/declarations.test.js` — `a := 10; m := map[int]int{10: 42}; { var a, ok = m[a]; fmt.Println(a, ok) }` → `42 true`, and `a := 10; { var a, b I = pairS(a); fmt.Println(a.Val(), b.Val()) }` → `pairS(a)` field values on js/both/wasm
+  - Done when: both programs match Go on js, both, and wasm with no TDZ `ReferenceError` or nil-pointer panic
 
 ### Phase 3: Boxing by declaration (root `js-boxing-by-name`)
 - [ ] Task 3.1: `ident._decl` = the checker's scope binding object; `scanAddressTaken` collects declarations (name fallback for Idents without `_decl`)
@@ -243,3 +247,7 @@ Root: the JS emitter decides "package qualifier" by `this.bundledPackages.has(ba
   - Files: `src/backend/js/runtime.js` (`__ifeq` func classification, only if js-dynamic-types does not already cover host functions), `docs/go-compatibility.md` (`cap()` row `:326`: JS `cap == len` after growth, `wasm` doubling, gc's escape-dependent caps; browser-function comparison)
   - Test: same file — F157 `a == interface{}(onEv)`, `a != I(onEv)`, `switch a { case I(onEv): }` each under `recover()` print `runtime error: comparing uncomparable type func(...interface {})`
   - Done when: all three panic with that text; docs state both differences
+- [ ] Task 7.5: Maps keyed by `.d.ts` namespace/interface object types preserve object identity instead of coercing keys to strings (folded 2026-12-08, PR #391)
+  - Files: `src/backend/js/expressions.js`, `src/backend/js/runtime.js`
+  - Test: `test/unit/types/browser-globals.test.js` — `m := map[Plain]string{plainObj: "v"}; fmt.Printf("%v\n", m)` prints `map[[object Plain]:v]` (and two distinct `dom.Element` keys stay distinct in `map[dom.Element]string`)
+  - Done when: `.d.ts` object map keys do not coerce to strings or collide across distinct host objects
