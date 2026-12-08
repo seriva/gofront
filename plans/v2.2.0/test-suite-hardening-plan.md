@@ -94,7 +94,7 @@ An empirical baseline audit on `main` (`e1a5cef5`, 2026-12-02; re-verified in pl
 ## Implementation Tasks
 
 ### Phase 1: Harness cache & module hygiene (`test/unit/helpers.js` + cache hooks)
-- [ ] Task 1.1: Add dir-prefix eviction hooks to every path-keyed link cache
+- [x] Task 1.1: Add dir-prefix eviction hooks to every path-keyed link cache
   - Files: `src/link/parse-cache.js`, `src/link/package-cache.js`, `src/link/stdlib.js`
   - Test: `test/unit/compiler/package-cache.test.js` (failing tests written first: `PackageCache#evictUnder(dir)` drops `units` keyed `` `${dir}\0…` `` and `` `${dir}/sub\0…` ``, `stats.packages` entries for `dir` and `dir/sub`, and `stdlibTables` keyed `dir/std`, while `/tmp/x-ab` never evicts `/tmp/x-abc` keys and the bundled-stdlib table (`""` key) survives); `test/unit/compiler/test-helpers.test.js` (`evictParseCacheUnder(dir)` after a `compileDir` of a temp dir with a temp `stdlibRoot` leaves `parseCacheSize() === 0`, and a second compile of the same temp `stdlibRoot` after `evictStdlibTargetsUnder(dir)` still compiles — `targetsMemo` is module-private, so its eviction is proven by behaviour plus a code-read in review)
   - Done when: `evictParseCacheUnder`, `PackageCache#evictUnder` + `evictPackageUnitsUnder`, and `evictStdlibTargetsUnder` share one key-under-dir rule (exact, `+ sep`, or `+ "\0"`), and `node test/unit/run.js compiler/package-cache.test.js compiler/test-helpers.test.js compiler/ast-reusability.test.js` passes.

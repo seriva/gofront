@@ -1,7 +1,21 @@
 // GoFront test suite — the unit-test helpers themselves
 
-import { join } from "node:path";
-import { CompileError } from "../../../src/compiler.js";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import {
+	CompileError,
+	clearParseCache,
+	compileDir,
+	parseCacheSize,
+	resetPackageCache,
+} from "../../../src/compiler.js";
+import {
+	defaultPackageCache,
+	evictPackageUnitsUnder,
+} from "../../../src/link/package-cache.js";
+import { evictParseCacheUnder } from "../../../src/link/parse-cache.js";
+import { evictStdlibTargetsUnder } from "../../../src/link/stdlib.js";
 import {
 	assert,
 	assertContains,
@@ -16,6 +30,25 @@ import {
 	test,
 	toCompileResult,
 } from "../helpers.js";
+
+// A temp dir that, unlike `withTempDir`, evicts nothing on cleanup.
+function withRawDir(files, fn) {
+	const dir = mkdtempSync(join(tmpdir(), "gofront-raw-"));
+	try {
+		for (const [rel, content] of Object.entries(files)) {
+			mkdirSync(dirname(join(dir, rel)), { recursive: true });
+			writeFileSync(join(dir, rel), content);
+		}
+		return fn(dir);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+// Keys of `map` at or below `dir` (key forms: path, `path\0…`).
+function keysUnder(map, dir) {
+	return [...map.keys()].filter((k) => k.startsWith(dir));
+}
 
 section("compile() on the production path");
 
@@ -82,3 +115,51 @@ for (const target of ["js", "both", "wasm"]) {
 		assertEqual(await runProgram(HELLO, { target }), "hello\n");
 	});
 }
+
+section("temp-dir eviction hooks");
+
+const STD_PKG = "package strutil\n\nfunc Up(s string) string { return s }\n";
+const APP_SRC =
+	'package main\n\nimport "strutil"\n\nfunc main() { println(strutil.Up("a")) }\n';
+
+test("evictParseCacheUnder, evictPackageUnitsUnder and evictStdlibTargetsUnder clear a temp project and its stdlibRoot", () => {
+	clearParseCache();
+	resetPackageCache();
+	withRawDir(
+		{ "app/main.go": APP_SRC, "std/strutil/strutil.go": STD_PKG },
+		(dir) => {
+			compileDir(join(dir, "app"), { stdlibRoot: join(dir, "std") });
+			assert(parseCacheSize() > 0, "the compile cached the app file");
+			assert(
+				[...defaultPackageCache.stdlibTables.keys()].some((k) =>
+					k.startsWith(dir),
+				),
+				"the compile built a table for the temp stdlibRoot",
+			);
+			evictParseCacheUnder(dir);
+			evictPackageUnitsUnder(dir);
+			evictStdlibTargetsUnder(dir);
+			assertEqual(parseCacheSize(), 0);
+			assertEqual(keysUnder(defaultPackageCache.units, dir).length, 0);
+			assertEqual(keysUnder(defaultPackageCache.stats.packages, dir).length, 0);
+			assertEqual(keysUnder(defaultPackageCache.stdlibTables, dir).length, 0);
+			// A second compile of the same stdlibRoot still works after eviction.
+			const second = compileDir(join(dir, "app"), {
+				stdlibRoot: join(dir, "std"),
+			});
+			assert(second.js.length > 0, "second compile produced output");
+		},
+	);
+});
+
+test("eviction leaves the bundled stdlib table and fixture units alone", () => {
+	resetPackageCache();
+	compile("package main\nfunc main() { println(1) }\n");
+	const before = keysUnder(defaultPackageCache.units, FIXTURES).length;
+	assert(before > 0, "compile() stored a fixtures unit");
+	defaultPackageCache.stdlibFor(undefined).set("k", 1);
+	evictPackageUnitsUnder(tmpdir());
+	evictParseCacheUnder(tmpdir());
+	assertEqual(keysUnder(defaultPackageCache.units, FIXTURES).length, before);
+	assert(defaultPackageCache.stdlibTables.has(""), "bundled table kept");
+});
