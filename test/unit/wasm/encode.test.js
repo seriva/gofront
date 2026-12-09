@@ -3,6 +3,7 @@
 
 import { readFileSync } from "node:fs";
 import {
+	ByteWriter,
 	encodeF32,
 	encodeF64,
 	encodeI32LEB,
@@ -24,6 +25,7 @@ import {
 } from "../../../src/backend/wasm/types.js";
 import { compileWasm } from "../../../src/compiler.js";
 import { assert, assertEqual, section, test } from "../helpers.js";
+import { MALFORMED_OPERANDS } from "./operand-cases.js";
 
 section("WASM Encoder — LEB128 and Floats");
 
@@ -576,5 +578,569 @@ test("wasmSigKey and wasmTypesEqual compare type lists", () => {
 	assert(!wasmTypesEqual(a, [a[0]]));
 	assert(
 		!wasmTypesEqual(a, [{ kind: "ref", nullable: false, typeIndex: 2 }, "i32"]),
+	);
+});
+
+section("WASM Encoder — ByteWriter");
+
+function toArr(w) {
+	return Array.from(w.toUint8Array());
+}
+
+test("ByteWriter primitives match the standalone encoders", () => {
+	const w = new ByteWriter();
+	w.u8(0xab);
+	w.u32leb(624485);
+	w.i32leb(-123456);
+	w.i64leb(-(2n ** 40n));
+	w.f32(1.5);
+	w.f64(-0.1);
+	const expected = [
+		0xab,
+		...encodeU32LEB(624485),
+		...encodeI32LEB(-123456),
+		...encodeI64LEB(-(2n ** 40n)),
+		...encodeF32(1.5),
+		...encodeF64(-0.1),
+	];
+	assertArrayEqual(toArr(w), expected);
+});
+
+test("ByteWriter bytes accepts arrays and typed arrays; utf8 is length-prefixed", () => {
+	const w = new ByteWriter();
+	w.bytes([1, 2]);
+	w.bytes(new Uint8Array([3, 4]));
+	w.utf8("é!");
+	assertArrayEqual(toArr(w), [1, 2, 3, 4, 3, 0xc3, 0xa9, 0x21]);
+});
+
+test("ByteWriter grows past its initial capacity", () => {
+	const w = new ByteWriter();
+	for (let i = 0; i < 20000; i++) w.u8(i & 0xff);
+	w.bytes(new Uint8Array(100000).fill(7));
+	const out = w.toUint8Array();
+	assertEqual(out.length, 120000);
+	assertEqual(out[19999], 19999 & 0xff);
+	assertEqual(out[119999], 7);
+});
+
+test("ByteWriter vector and section length-prefix their contents", () => {
+	const w = new ByteWriter();
+	w.section(5, (s) => s.vector([1, 2, 300], (v, x) => v.u32leb(x)));
+	assertArrayEqual(toArr(w), [5, 5, 3, 1, 2, 0xac, 0x02]);
+	const empty = new ByteWriter();
+	empty.section(9, () => {});
+	assertEqual(empty.toUint8Array().length, 0);
+});
+
+test("ByteWriter nested sections do not corrupt the parent", () => {
+	const w = new ByteWriter();
+	w.u8(0xff);
+	w.section(1, (s) => {
+		s.u8(1);
+		s.section(2, (t) => t.u8(9));
+		s.u8(3);
+	});
+	assertArrayEqual(toArr(w), [0xff, 1, 5, 1, 2, 1, 9, 3]);
+});
+
+section("WASM Encoder — metadata sections golden");
+
+test("encodeModule golden bytes across every metadata section", () => {
+	const mod = {
+		types: [
+			{
+				form: "rec",
+				types: [
+					{
+						form: "struct",
+						fields: [
+							{ type: "i32", mutable: true },
+							{ type: { kind: "ref", nullable: true, typeIndex: 0 } },
+						],
+						sub: true,
+						superTypeIndices: [],
+					},
+					{ form: "array", elemType: "i8", mutable: true },
+				],
+			},
+			{ form: "func", params: ["i32", "f64"], results: ["i64"] },
+			{
+				form: "struct",
+				fields: [{ type: "f32" }],
+				sub: true,
+				superTypeIndex: 0,
+			},
+		],
+		imports: [
+			{ module: "env", name: "f", kind: "func", typeIndex: 1 },
+			{
+				module: "env",
+				name: "t",
+				kind: "table",
+				elemType: "funcref",
+				min: 1,
+				max: 5,
+			},
+			{ module: "env", name: "m", kind: "memory", min: 1 },
+			{ module: "env", name: "g", kind: "global", type: "i32", mutable: true },
+			{ module: "env", name: "\u00e9", kind: "tag", typeIndex: 1 },
+		],
+		funcs: [
+			{
+				typeIndex: 1,
+				locals: ["i32", "i32", "f64"],
+				body: [{ op: "i64.const", value: 5n }, { op: "return" }],
+			},
+			{ typeIndex: 1, body: [{ op: "i64.const", value: 1 }, { op: "end" }] },
+		],
+		memory: { min: 1, max: 3 },
+		tags: [{ typeIndex: 1 }],
+		globals: [
+			{ type: "i32", mutable: true, init: [{ op: "i32.const", value: -300 }] },
+			{ type: "f64", init: [{ op: "f64.const", value: 1.5 }] },
+		],
+		exports: [
+			{ name: "main", kind: "func", index: 1 },
+			{ name: "mem", kind: "memory", index: 0 },
+			{ name: "g", kind: "global", index: 0 },
+			{ name: "t", kind: "tag", index: 0 },
+			{ name: "tb", kind: "table", index: 0 },
+		],
+		start: 1,
+		elements: [0, 1],
+		data: [{ bytes: new Uint8Array([1, 2, 3]) }, { bytes: [4, 5] }],
+		sourceMappingURL: "a.map",
+	};
+	const bytes = encodeModule(mod);
+	assertEqual(
+		Buffer.from(bytes).toString("hex"),
+		"0061736d01000000000807676f66726f6e74011c034e0250005f027f016300005e780160027f7c017e5001005f017d0002300503656e760166000103656e760174017001010503656e76016d02000103656e760167037f0103656e7602c3a904000103030201010504010101030d030100010613027f0141d47d0b7c0044000000000000f83f0b071b05046d61696e0001036d656d02000167030001740400027462010008010109060103000200010c01020a10020902027f017c42050f0b040042010b0b0a02010301020301020405001710736f757263654d617070696e6755524c05612e6d6170",
+	);
+	assertArrayEqual(mod.codeOffsets, [187, 193]);
+});
+
+test("compiled module with every metadata section validates", () => {
+	const res = compileWasm(
+		'package main\ntype S struct{ a int }\nfunc (s *S) M() int { return s.a }\nvar tbl = map[string]int{"a": 1}\nfunc main() { s := &S{1}; println(s.M(), len(tbl), 1.5) }\n',
+	);
+	assertEqual(res.errors.length, 0);
+	assert(WebAssembly.validate(res.wasm), "module validates");
+});
+
+section("WASM Encoder — code and data sections");
+
+test("encodeModule handles a 2 MB passive data segment quickly", () => {
+	const big = new Uint8Array(2 * 1024 * 1024);
+	for (let i = 0; i < big.length; i++) big[i] = i & 0xff;
+	const mod = {
+		types: [{ form: "func", params: [], results: [] }],
+		funcs: [{ typeIndex: 0, body: [] }],
+		data: [{ bytes: big }, { bytes: [9, 8, 7] }],
+	};
+	const start = performance.now();
+	const bytes = encodeModule(mod);
+	const ms = performance.now() - start;
+	assert(WebAssembly.validate(bytes), "module validates");
+	assert(bytes.length > 2_000_000, `length ${bytes.length}`);
+	assert(ms < 50, `encode took ${ms.toFixed(1)}ms`);
+	// Segment bytes are copied verbatim; the last segment ends the module.
+	assertArrayEqual(
+		Array.from(bytes.subarray(bytes.length - 5)),
+		[1, 3, 9, 8, 7],
+	);
+	assertEqual(bytes[bytes.length - 5 - 1], big[big.length - 1]);
+});
+
+test("codeOffsets point at each body's first instruction", () => {
+	const mod = {
+		types: [{ form: "func", params: [], results: [] }],
+		funcs: [
+			{ typeIndex: 0, locals: ["i32", "i32", "f64"], body: [{ op: "nop" }] },
+			{ typeIndex: 0, body: [{ op: "i32.const", value: 1 }, { op: "drop" }] },
+			{ typeIndex: 0, locals: ["i64"], body: [{ op: "unreachable" }] },
+		],
+		sourceMappingURL: "m.map",
+	};
+	const bytes = encodeModule(mod);
+	assert(WebAssembly.validate(bytes), "module validates");
+	assertEqual(mod.codeOffsets.length, 3);
+	assertEqual(bytes[mod.codeOffsets[0]], 0x01);
+	assertEqual(bytes[mod.codeOffsets[1]], 0x41);
+	assertEqual(bytes[mod.codeOffsets[2]], 0x00);
+	const tail = new TextDecoder().decode(bytes.subarray(bytes.length - 5));
+	assertEqual(tail, "m.map");
+});
+
+test("encodeModule rejects unknown export kinds, including Object.prototype keys", () => {
+	for (const kind of [
+		"constructor",
+		"toString",
+		"__proto__",
+		"hasOwnProperty",
+		"bogus",
+		undefined,
+	]) {
+		let message = "";
+		try {
+			encodeModule({ exports: [{ name: "x", kind, index: 0 }] });
+		} catch (e) {
+			message = e.message;
+		}
+		assertEqual(message, `Unknown export kind: ${kind}`);
+	}
+	for (const [kind, byte] of [
+		["func", 0],
+		["table", 1],
+		["memory", 2],
+		["global", 3],
+		["tag", 4],
+	]) {
+		const bytes = encodeModule({ exports: [{ name: "x", kind, index: 0 }] });
+		// Export section last: id, size, count, name ("x"), kind byte, index.
+		assertArrayEqual(Array.from(bytes.subarray(bytes.length - 7)), [
+			7,
+			5,
+			1,
+			1,
+			0x78,
+			byte,
+			0,
+		]);
+	}
+});
+
+section("WASM Encoder — canonical array.copy operands");
+
+function collectArrayCopies(source) {
+	const res = compileWasm(source);
+	assert(res.moduleIR, `compile failed: ${JSON.stringify(res.errors)}`);
+	const copies = [];
+	for (const fn of res.moduleIR.funcs) {
+		for (const inst of fn.body ?? []) {
+			if (inst && typeof inst === "object" && inst.op === "array.copy") {
+				copies.push(inst);
+			}
+		}
+	}
+	return copies;
+}
+
+for (const [name, source] of [
+	[
+		"copy() on slices",
+		`package main
+func main() {
+	a := []int{1, 2, 3}
+	b := make([]int, 3)
+	copy(b, a)
+	println(b[0])
+}
+`,
+	],
+	[
+		"array assignment copies",
+		`package main
+type P struct{ x, y int }
+func main() {
+	a := [3]int{1, 2, 3}
+	var b [3]int
+	b = a
+	var c [2]P
+	var d [2]P
+	d = c
+	var e [2][2]int
+	var f [2][2]int
+	f = e
+	println(b[0], d[0].x, f[0][0])
+}
+`,
+	],
+	[
+		"append growth",
+		`package main
+func main() {
+	var s []int
+	for i := 0; i < 20; i++ {
+		s = append(s, i)
+	}
+	t := append(s, s...)
+	println(len(t))
+}
+`,
+	],
+]) {
+	test(`array.copy emitters use typeIndexDst/typeIndexSrc: ${name}`, () => {
+		const copies = collectArrayCopies(source);
+		assert(copies.length > 0, "expected at least one array.copy");
+		for (const inst of copies) {
+			assert(
+				inst.typeIndexDst !== undefined && inst.typeIndexSrc !== undefined,
+				`array.copy missing typeIndexDst/typeIndexSrc: ${JSON.stringify(inst)}`,
+			);
+			assert(
+				!("typeIndex" in inst),
+				`array.copy has bare typeIndex: ${JSON.stringify(inst)}`,
+			);
+		}
+	});
+}
+
+section("WASM Encoder — required operands fail fast");
+
+function encodeBody(body) {
+	return encodeModule({
+		types: [{ kind: "func", params: [], results: [] }],
+		funcs: [{ typeIndex: 0, locals: [], body }],
+	});
+}
+
+for (const [label, inst, expected] of [
+	["local.get", { op: "local.get" }, "missing required operand 'index'"],
+	["call", { op: "call" }, "missing required operand 'funcIndex'"],
+	["br", { op: "br" }, "missing required operand 'depth'"],
+	[
+		"array.new_fixed",
+		{ op: "array.new_fixed", typeIndex: 0 },
+		"missing required operand 'size'",
+	],
+	[
+		"array.copy",
+		{ op: "array.copy", typeIndex: 0 },
+		"missing required operand 'typeIndexDst'",
+	],
+	[
+		"try_table catch without tagIndex",
+		{ op: "try_table", catches: [{ kind: "catch", label: 0 }] },
+		"missing required operand 'tagIndex'",
+	],
+	[
+		"try_table catch without kind",
+		{ op: "try_table", catches: [{ op: "catch_all", label: 0 }] },
+		"missing required operand 'kind'",
+	],
+	[
+		"try_table catch_all without label",
+		{ op: "try_table", catches: [{ kind: "catch_all" }] },
+		"missing required operand 'label'",
+	],
+	[
+		"i8x16.shuffle wrong length",
+		{ op: "i8x16.shuffle", lanes: [0] },
+		"16 lane",
+	],
+	[
+		"i8x16.shuffle without lanes",
+		{ op: "i8x16.shuffle" },
+		"missing required operand 'lanes'",
+	],
+	[
+		"extract_lane",
+		{ op: "i32x4.extract_lane" },
+		"missing required operand 'lane'",
+	],
+	["call_ref", { op: "call_ref" }, "missing required operand 'typeIndex'"],
+	[
+		"call_ref with only typeName",
+		{ op: "call_ref", typeName: "$fn" },
+		"missing required operand 'typeIndex'",
+	],
+	[
+		"return_call_ref",
+		{ op: "return_call_ref" },
+		"missing required operand 'typeIndex'",
+	],
+	[
+		"call_indirect",
+		{ op: "call_indirect" },
+		"missing required operand 'typeIndex'",
+	],
+	[
+		"return_call_indirect without tableIndex",
+		{ op: "return_call_indirect", typeIndex: 0 },
+		"missing required operand 'tableIndex'",
+	],
+	[
+		"br_table without targets",
+		{ op: "br_table", defaultTarget: 0 },
+		"missing required operand 'targets'",
+	],
+	[
+		"br_table without defaultTarget",
+		{ op: "br_table", targets: [0] },
+		"missing required operand 'defaultTarget'",
+	],
+	[
+		"br_table with non-array targets",
+		{ op: "br_table", targets: 0, defaultTarget: 0 },
+		"array of label depths",
+	],
+	["throw", { op: "throw" }, "missing required operand 'index'"],
+	["ref.func", { op: "ref.func" }, "missing required operand 'funcIndex'"],
+	["global.get", { op: "global.get" }, "missing required operand 'index'"],
+	["i32.const", { op: "i32.const" }, "missing required operand 'value'"],
+	["f64.const", { op: "f64.const" }, "missing required operand 'value'"],
+	[
+		"v128.const",
+		{ op: "v128.const" },
+		"missing required operand 'bytes' or 'values'",
+	],
+	[
+		"replace_lane",
+		{ op: "f32x4.replace_lane" },
+		"missing required operand 'lane'",
+	],
+	[
+		"struct.new_default",
+		{ op: "struct.new_default" },
+		"missing required operand 'typeIndex'",
+	],
+	[
+		"struct.get without fieldIndex",
+		{ op: "struct.get", typeIndex: 0 },
+		"missing required operand 'fieldIndex'",
+	],
+	[
+		"struct.get with only typeName",
+		{ op: "struct.get", typeName: "$p", fieldIndex: 0 },
+		"missing required operand 'typeIndex'",
+	],
+	["array.get", { op: "array.get" }, "missing required operand 'typeIndex'"],
+	["array.set", { op: "array.set" }, "missing required operand 'typeIndex'"],
+	[
+		"array.new_data without dataIndex",
+		{ op: "array.new_data", typeIndex: 0 },
+		"missing required operand 'dataIndex'",
+	],
+	[
+		"ref.null without heap type",
+		{ op: "ref.null" },
+		"missing required operand 'heapType' or 'typeIndex'",
+	],
+	[
+		"ref.cast without heap type",
+		{ op: "ref.cast" },
+		"missing required operand 'heapType' or 'typeIndex'",
+	],
+	[
+		"try_table catch_ref without label",
+		{ op: "try_table", catches: [{ kind: "catch_ref", tagIndex: 0 }] },
+		"missing required operand 'label'",
+	],
+	[
+		"old alias: br index",
+		{ op: "br", index: 1 },
+		"missing required operand 'depth'",
+	],
+	[
+		"old alias: local.get localIndex",
+		{ op: "local.get", localIndex: 1 },
+		"missing required operand 'index'",
+	],
+	...MALFORMED_OPERANDS,
+]) {
+	test(`encoding rejects ${label}`, () => {
+		let msg = null;
+		try {
+			encodeBody([inst, "end"]);
+		} catch (e) {
+			msg = e.message;
+		}
+		assert(msg !== null, `expected throw for ${label}`);
+		assert(msg.includes(expected), `got: ${msg}`);
+	});
+}
+
+test("operand forms every emitter uses still encode", () => {
+	const bytes = encodeBody([
+		{ op: "i64.const", value: -4n },
+		"drop",
+		{ op: "i64.const", value: 5 },
+		"drop",
+		{ op: "i32.const", value: 4294967299 },
+		"drop",
+		{ op: "f64.const", value: Number.NaN },
+		"drop",
+		{ op: "f32.const", value: 1.5 },
+		"drop",
+		{ op: "ref.null", heapType: "any" },
+		"drop",
+		{ op: "ref.null", heapType: "externref" },
+		"drop",
+		{ op: "v128.const", values: [1, 2.5, Number.NaN, -1] },
+		"drop",
+	]);
+	assert(WebAssembly.validate(bytes), "module validates");
+});
+
+test("v128.load and v128.store default to a 4-byte alignment", () => {
+	const bytes = encodeModule({
+		memory: { min: 1 },
+		types: [{ form: "func", params: [], results: [] }],
+		funcs: [
+			{
+				typeIndex: 0,
+				locals: [],
+				body: [
+					{ op: "i32.const", value: 0 },
+					{ op: "i32.const", value: 0 },
+					{ op: "v128.load" },
+					{ op: "v128.store" },
+				],
+			},
+		],
+	});
+	assert(WebAssembly.validate(bytes), "module validates");
+	const hex = Buffer.from(bytes).toString("hex");
+	// 0xFD 0x00 (v128.load) and 0xFD 0x0B (v128.store), each with align=2, offset=0.
+	assert(hex.includes("fd000200fd0b0200"), `memargs: ${hex}`);
+});
+
+test("v128.const encodes its 16 bytes as given", () => {
+	const bytes = encodeBody([
+		{ op: "v128.const", bytes: Array.from({ length: 16 }, (_, i) => i + 1) },
+		"drop",
+	]);
+	assert(WebAssembly.validate(bytes), "module validates");
+	assert(
+		Buffer.from(bytes)
+			.toString("hex")
+			.includes("fd0c0102030405060708090a0b0c0d0e0f10"),
+		"v128.const immediate",
+	);
+});
+
+test("block/loop/if/try_table default blockType to void", () => {
+	const bytes = encodeBody([
+		{ op: "block" },
+		"end",
+		{ op: "try_table", catches: [{ kind: "catch_all", label: 0 }] },
+		"end",
+	]);
+	assert(WebAssembly.validate(bytes), "module validates");
+});
+
+test("call_indirect, ref.null and struct.new_default encode the given operands", () => {
+	const enc = (inst) => Array.from(encodeBody([inst]));
+	const tail = (bytes, n) =>
+		bytes.slice(bytes.length - n - 1, bytes.length - 1);
+	// The encoder closes the body with a single 0x0b (end) after the instruction.
+	const cut = (inst, n) => tail(enc(inst), n);
+	assertArrayEqual(
+		cut({ op: "call_indirect", typeIndex: 3, tableIndex: 1 }, 3),
+		[0x11, 3, 1],
+	);
+	assertArrayEqual(
+		cut({ op: "ref.null", heapType: "extern" }, 2),
+		[0xd0, 0x6f],
+	);
+	assertArrayEqual(cut({ op: "ref.null", typeIndex: 2 }, 2), [0xd0, 2]);
+	assertArrayEqual(
+		cut({ op: "struct.new_default", typeIndex: 5 }, 3),
+		[0xfb, 0x01, 5],
+	);
+	assertArrayEqual(
+		cut({ op: "br_table", targets: [], defaultTarget: 0 }, 3),
+		[0x0e, 0, 0],
 	);
 });

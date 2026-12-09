@@ -16,9 +16,13 @@ import {
 	localPackageOf,
 	restoredTypeName,
 } from "../lower/gen-types.js";
+import {
+	cloneAst,
+	forEachChild,
+	prepareLoweredPrograms,
+} from "../lower/index.js";
 import { generateJsonCodecs } from "../lower/json-codecs.js";
 import { BuildReach, checkedDecl, StdlibReach } from "../lower/reachability.js";
-import { cloneAst, forEachChild } from "../lower/walk.js";
 import { Parser } from "../parser/index.js";
 import {
 	declarationsCurrent,
@@ -231,6 +235,10 @@ function installLazyBodies(info, programs, checker) {
 					mangleBody(checked, p._filename, info);
 					checker.checkBody(checked, decl);
 					lowerStdlibRefs(checked);
+					prepareLoweredPrograms([{ decls: [checked] }], {
+						strict: true,
+						context: programs,
+					});
 				}
 				const errors = [
 					...probe.errors.slice(before[0]),
@@ -384,6 +392,17 @@ function buildStdlibPackage(importPath, dir, options, deps, v) {
 	throwStdlibErrors(checker.checkAll(programs));
 	lowerStdlibRefs(programs);
 	installLazyBodies(info, programs, checker);
+	// Function bodies are checked (and lowered) lazily, on their own copies; the
+	// rest of the package is checked now and lowered before it is stored.
+	prepareLoweredPrograms(
+		programs.map((p) => ({
+			...p,
+			decls: p.decls.filter(
+				(d) => d.kind !== "FuncDecl" && d.kind !== "MethodDecl",
+			),
+		})),
+		{ strict: true },
+	);
 
 	// A user reference to a member checks the bodies it reaches, so a type
 	// error in the standard library surfaces at the call.  Failures from other
@@ -447,9 +466,8 @@ function markerKey(line) {
 }
 
 // The package's emitted JS for a reached set, memoized per package by the
-// reached declarations and `natives`.  Stored declarations are frozen-safe:
-// code generation rewrites its input, so it gets a copy of the checked
-// declarations.  `stats` counts the memo's hits and misses when given.  The
+// reached declarations and `natives`.  Code generation only reads the stored
+// (possibly frozen) checked declarations.  `stats` counts the memo's hits and misses when given.  The
 // result is `{ js, helpers }`: the runtime helpers the code needs are left to
 // the root compile (see `helperPrelude`).
 function stdlibJs(pkg, reached, natives, stats) {
@@ -467,12 +485,10 @@ function stdlibJs(pkg, reached, natives, stats) {
 		return hit;
 	}
 	if (stats) stats.stdlibJsMisses = (stats.stdlibJsMisses ?? 0) + 1;
-	const programs = cloneAst(
-		pkg.unit.programs.map((p) => ({
-			...p,
-			decls: p.decls.filter((d) => reached.has(d)).map(checkedDecl),
-		})),
-	);
+	const programs = pkg.unit.programs.map((p) => ({
+		...p,
+		decls: p.decls.filter((d) => reached.has(d)).map(checkedDecl),
+	}));
 	const codegen = new CodeGen(pkg.checker, new Map(), new Set(), {
 		target: pkg.checker.target,
 		strict: true,

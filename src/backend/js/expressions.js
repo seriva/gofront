@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { decodeRawBytes } from "../../lexer/lexer.js";
 import {
 	closureMutates,
+	comparesToNil,
 	computeAnonStructStubs,
 	declaresVar,
 	fnMutates,
@@ -35,26 +36,6 @@ import { goTypeName } from "../shared/fmt-types.js";
 import { namedBase, namedUnderlying } from "../shared/named-underlying.js";
 import { jsBindingName, jsClassName, jsMemberName } from "./names.js";
 import { jsNativeCall, NATIVE_HELPERS } from "./natives.js";
-
-// True when `node` compares the identifier `name` with nil (`l == nil`): a
-// pointer-receiver method that does so is meant to run on a nil receiver.
-export function comparesToNil(node, name) {
-	if (Array.isArray(node)) return node.some((n) => comparesToNil(n, name));
-	if (!node || typeof node !== "object") return false;
-	if (node.kind === "BinaryExpr" && (node.op === "==" || node.op === "!=")) {
-		const isRecv = (e) => e?.kind === "Ident" && e.name === name;
-		// Receivers are scanned before the checker has turned `nil` into a literal.
-		const isNil = (e) =>
-			(e?.kind === "Ident" && e.name === "nil") ||
-			(e?.kind === "BasicLit" && e.litKind === "NIL");
-		if (
-			(isRecv(node.left) && isNil(node.right)) ||
-			(isRecv(node.right) && isNil(node.left))
-		)
-			return true;
-	}
-	return someChild(node, (c) => comparesToNil(c, name));
-}
 
 // True when evaluating `node` reads through the receiver `name` (`r.f`,
 // `r[i]`, `*r`), which panics on a nil receiver anyway. Calling a method of
@@ -628,31 +609,31 @@ export const expressionGenMethods = {
 	genExpr(expr) {
 		// A key is encoded around the complex value, not inside it.
 		const keying =
-			(expr._mapKeyEnc && !expr._mapKeying) ||
-			(expr._ifaceKey && !expr._ifaceKeying);
-		if (expr._asComplex && !expr._complexWrapping && !keying) {
-			expr._complexWrapping = true;
-			try {
-				return `{ re: ${this.genExpr(expr)}, im: 0 }`;
-			} finally {
-				expr._complexWrapping = false;
-			}
+			(expr._mapKeyEnc && !this._nodeFlag("mapKeying", expr)) ||
+			(expr._ifaceKey && !this._nodeFlag("ifaceKeying", expr));
+		if (
+			expr._asComplex &&
+			!this._nodeFlag("complexWrapping", expr) &&
+			!keying
+		) {
+			return this._withNodeFlag(
+				"complexWrapping",
+				expr,
+				() => `{ re: ${this.genExpr(expr)}, im: 0 }`,
+			);
 		}
-		if (expr._ifaceKeyDyn && !expr._ifaceKeying) {
+		if (expr._ifaceKeyDyn && !this._nodeFlag("ifaceKeying", expr)) {
 			// A key typed by a type parameter: encode it for the instantiated type.
 			const f = this._typeParamZeroFactory(expr._ifaceKeyParam);
 			if (f) {
-				expr._ifaceKeying = true;
-				try {
+				return this._withNodeFlag("ifaceKeying", expr, () => {
 					this.useHelper("ik");
 					const box = expr._ifaceKeyDyn === "box" ? ", true" : "";
 					return `__ikt(${f}, ${this.genExpr(expr)}${box})`;
-				} finally {
-					expr._ifaceKeying = false;
-				}
+				});
 			}
 		}
-		if (expr._ifaceKey && !expr._ifaceKeying) {
+		if (expr._ifaceKey && !this._nodeFlag("ifaceKeying", expr)) {
 			// A string literal that does not start with the `\x01` encoding
 			// prefix is its own property key; any other value goes through `__ik`.
 			const plain =
@@ -662,113 +643,98 @@ export const expressionGenMethods = {
 				typeof expr.value === "string" &&
 				expr.value.charCodeAt(0) !== 1;
 			if (!plain) {
-				expr._ifaceKeying = true;
-				try {
+				return this._withNodeFlag("ifaceKeying", expr, () => {
 					this.useHelper("ik");
 					const tag = this._ifaceKeyTag(expr._ifaceKeyType);
 					return `__ik(${this.genExpr(expr)}${tag ? `, ${JSON.stringify(tag)}` : ""})`;
-				} finally {
-					expr._ifaceKeying = false;
-				}
+				});
 			}
 		}
-		if (expr._mapKeyEnc && !expr._mapKeying) {
+		if (expr._mapKeyEnc && !this._nodeFlag("mapKeying", expr)) {
 			// Array, anonymous struct and pointer keys: see HELPER_STRUCT_KEY.
-			expr._mapKeying = true;
-			try {
+			return this._withNodeFlag("mapKeying", expr, () => {
 				this.useHelper("structKey");
 				if (expr._mapKeyEnc === "pk") return `__pk(${this.genExpr(expr)})`;
 				const d = this._useKeyDesc(this._keyDesc(expr._mapKeyType));
 				return `__sk(${this.genExpr(expr)}${d ? `, ${d}` : ""})`;
-			} finally {
-				expr._mapKeying = false;
-			}
+			});
 		}
 		// An anonymous struct entering an interface gets the methods its embeds
 		// promote, on the value the interface holds (a typed nil included).
 		if (
 			expr._ifaceSrc &&
-			!expr._anonmWrapping &&
+			!this._nodeFlag("anonmWrapping", expr) &&
 			this._anonPromotedStubs(expr._ifaceSrc)
 		) {
-			expr._anonmWrapping = true;
-			try {
-				return this._withAnonMethods(expr._ifaceSrc, this.genExpr(expr));
-			} finally {
-				expr._anonmWrapping = false;
-			}
+			return this._withNodeFlag("anonmWrapping", expr, () =>
+				this._withAnonMethods(expr._ifaceSrc, this.genExpr(expr)),
+			);
 		}
 		if (
 			expr._ifaceSrc?.kind === "pointer" &&
 			expr._ifaceSrc.base?.kind === "typeParam" &&
-			!expr._pbsWrapping
+			!this._nodeFlag("pbsWrapping", expr)
 		) {
 			// `&v` of a type parameter's variable is a box; a struct behind it
 			// is its own pointer, and the instantiated type tags `*T` for interfaces.
-			expr._pbsWrapping = true;
-			try {
+			return this._withNodeFlag("pbsWrapping", expr, () => {
 				this.useHelper("ifaceBox");
 				const f = this._typeParamZeroFactory(expr._ifaceSrc.base.name);
 				return f
 					? `__pbs(${this.genExpr(expr)}, ${f})`
 					: `__pbs(${this.genExpr(expr)})`;
-			} finally {
-				expr._pbsWrapping = false;
-			}
+			});
 		}
 		if (
 			expr._ifaceSrc?.kind === "typeParam" &&
-			!expr._tpBoxing &&
+			!this._nodeFlag("tpBoxing", expr) &&
 			!expr._ifaceKeyDyn &&
 			this._typeParamZeroFactory(expr._ifaceSrc.name)
 		) {
 			// A type parameter's value entering an interface is boxed and
 			// tagged by the instantiated type (see `__ti`).
-			expr._tpBoxing = true;
-			try {
+			return this._withNodeFlag("tpBoxing", expr, () => {
 				const f = this._typeParamZeroFactory(expr._ifaceSrc.name);
 				return `(${f}.b ?? ${f}.fb ?? ((__v) => __v))(${this.genExpr(expr)})`;
-			} finally {
-				expr._tpBoxing = false;
-			}
+			});
 		}
 		if (this._isNamedIfaceBox(expr)) return this._genNamedIfaceBoxExpr(expr);
 		const taggedFn = this._genIfaceTaggedFuncExpr(expr);
 		if (taggedFn) return taggedFn;
-		if (isGenericComposite(expr._ifaceSrc) && !expr._gmapTagging) {
+		if (
+			isGenericComposite(expr._ifaceSrc) &&
+			!this._nodeFlag("gmapTagging", expr)
+		) {
 			const tag = this._dynTypeKeyExpr(expr._ifaceSrc);
 			if (tag) {
-				expr._gmapTagging = true;
-				try {
+				return this._withNodeFlag("gmapTagging", expr, () =>
 					// An array is copied before it is tagged: a copy made after
 					// `__ity` (`.map`) would drop the tag.
-					return this._ityCall(this.genValueExpr(expr), tag, expr._ifaceSrc);
-				} finally {
-					expr._gmapTagging = false;
-				}
+					this._ityCall(this.genValueExpr(expr), tag, expr._ifaceSrc),
+				);
 			}
 		}
 		{
 			const tag = this._ityTag(expr);
 			if (tag) {
-				expr._ityTagging = true;
-				try {
+				return this._withNodeFlag("ityTagging", expr, () =>
 					// An array is copied before it is tagged: the copy is the value
 					// the interface holds, and it must keep the tag.
-					return this._ityCall(
+					this._ityCall(
 						this.genValueExpr(expr),
 						JSON.stringify(tag),
 						expr._ifaceSrc,
 						this._isHostFuncExpr(expr),
-					);
-				} finally {
-					expr._ityTagging = false;
-				}
+					),
+				);
 			}
 		}
-		if (expr._ifaceBox && !expr._ifaceBoxing && !this._isNamedBoxKind(expr)) {
-			expr._ifaceBoxing = true;
-			try {
+		if (
+			expr._ifaceBox &&
+			!this._nodeFlag("ifaceBoxing", expr) &&
+			!this._isNamedBoxKind(expr)
+		) {
+			return this._withNodeFlag("ifaceBoxing", expr, () => {
 				this.useHelper("ifaceBox");
 				// `__ifv` copies an anonymous struct shallowly, so an addressable
 				// one with array or struct fields is cloned field by field first.
@@ -784,21 +750,16 @@ export const expressionGenMethods = {
 					own || expr.kind === "CompositeLit",
 				);
 				return this._typedNilWrap(boxed, expr);
-			} finally {
-				expr._ifaceBoxing = false;
-			}
+			});
 		}
 		if (this._needsHostVariadicWrap(expr)) {
 			// A variadic browser function held as a Go func value is called as
 			// Go calls a variadic func: `{ __sp }` for `f(xs...)`.
-			expr._hvaWrapping = true;
-			try {
+			return this._withNodeFlag("hvaWrapping", expr, () => {
 				this.useHelper("hva");
 				const nFixed = Math.max(0, (expr._type.params?.length ?? 1) - 1);
 				return `__hva(${this.genExpr(expr)}, ${nFixed})`;
-			} finally {
-				expr._hvaWrapping = false;
-			}
+			});
 		}
 		const f32 = this._genFloat32Const(expr);
 		if (f32 !== null) return f32;
@@ -826,7 +787,10 @@ export const expressionGenMethods = {
 			case "ImagLit":
 				return `{ re: 0, im: ${expr.value} }`;
 			case "Ident": {
-				if (this._boxedVars.has(expr.name) && !expr._isAddressOf)
+				if (
+					this._boxedVars.has(expr.name) &&
+					!this._nodeFlag("addressOf", expr)
+				)
 					return this._boxedReadJs(expr.name);
 				// A named untyped constant used as an int64 operand: its
 				// declaration holds a Number, so emit the exact BigInt.
@@ -1022,35 +986,31 @@ export const expressionGenMethods = {
 
 	_isNamedIfaceBox(expr) {
 		return (
-			this._isNamedBoxKind(expr) && !expr._ifaceBoxing && !expr._noNamedBox
+			this._isNamedBoxKind(expr) &&
+			!this._nodeFlag("ifaceBoxing", expr) &&
+			!this._nodeFlag("noNamedBox", expr)
 		);
 	},
 
 	_genIfaceTaggedFuncExpr(expr) {
-		if (!expr._ifaceSrc || expr._tfnTagging) return null;
+		if (!expr._ifaceSrc || this._nodeFlag("tfnTagging", expr)) return null;
 		const fnTag = this._taggedFuncTagExpr(expr._ifaceSrc);
 		if (!fnTag) return null;
 		// A value of a defined func type keeps that type in an interface.
-		expr._tfnTagging = true;
-		try {
+		return this._withNodeFlag("tfnTagging", expr, () => {
 			this.useHelper("ifaceBox");
 			return `__tfn(${this.genExpr(expr)}, ${fnTag}, true)`;
-		} finally {
-			expr._tfnTagging = false;
-		}
+		});
 	},
 
 	_genNamedIfaceBoxExpr(expr) {
-		expr._ifaceBoxing = true;
-		try {
-			return this._genNamedIfaceBox(
+		return this._withNodeFlag("ifaceBoxing", expr, () =>
+			this._genNamedIfaceBox(
 				this.genExpr(expr),
 				expr._ifaceNamedType,
 				expr._ifaceBox === "named_ptr",
-			);
-		} finally {
-			expr._ifaceBoxing = false;
-		}
+			),
+		);
 	},
 
 	_isStructType(t) {
@@ -1328,7 +1288,11 @@ export const expressionGenMethods = {
 
 	// The type tag `expr` takes on entering an interface, or null.
 	_ityTag(expr) {
-		if (!expr._ifaceSrc || expr._ityTagging || this._isNamedBoxKind(expr))
+		if (
+			!expr._ifaceSrc ||
+			this._nodeFlag("ityTagging", expr) ||
+			this._isNamedBoxKind(expr)
+		)
 			return null;
 		return this._dynTypeTag(expr._ifaceSrc);
 	},
@@ -1338,7 +1302,7 @@ export const expressionGenMethods = {
 		const tagged =
 			Boolean(this._ityTag(expr)) ||
 			(isGenericComposite(expr._ifaceSrc) &&
-				!expr._gmapTagging &&
+				!this._nodeFlag("gmapTagging", expr) &&
 				Boolean(this._dynTypeKeyExpr(expr._ifaceSrc)));
 		const js = this.genExpr(expr);
 		if (expr._ifaceBox || tagged) return js;
@@ -1471,7 +1435,7 @@ export const expressionGenMethods = {
 	// package declares boxed (`let X = { value: 1 }`) reads as its value, or as
 	// the box itself under `&`.
 	_importedBoxRead(expr, name) {
-		if (!expr._boxedImport || expr._isAddressOf) return name;
+		if (!expr._boxedImport || this._nodeFlag("addressOf", expr)) return name;
 		return `${name}.value`;
 	},
 
@@ -1484,8 +1448,8 @@ export const expressionGenMethods = {
 		// A struct pointer is the struct object itself.
 		if (this._isStructType(node._type)) return null;
 		// The declaring package boxes the variable: its box is the pointer.
-		node._isAddressOf = node._boxedImport;
-		if (node._boxedImport) return this.genExpr(node);
+		if (node._boxedImport)
+			return this._withNodeFlag("addressOf", node, () => this.genExpr(node));
 		const ref = this.genExpr(node);
 		this.useHelper("pkgvars");
 		return `Object.defineProperties({ get value() { return ${ref}; }, set value(v) { ${ref} = v; } }, { __target: { value: __pkgvars }, __index: { value: ${JSON.stringify(ref)} } })`;
@@ -1507,48 +1471,12 @@ export const expressionGenMethods = {
 				const js = this.genExpr(deref.operand);
 				return deref._nonNil ? js : this._genNilChecked(js);
 			}
-			if (operand.kind === "Ident") {
-				// Mark so Ident codegen does NOT append .value
-				operand._isAddressOf = true;
-				// For boxed vars, &x returns the box itself
-				if (this._boxedVars.has(operand.name)) {
-					const js = this.genExpr(operand);
-					// A struct type argument's variable is the struct itself: the
-					// pointer to it is marked as `new(T)` marks it.
-					const tp = operand._type;
-					if (tp?.kind !== "typeParam") return js;
-					this.useHelper("ifaceBox");
-					return `((__v) => (${this._typeParamIsStructJs(tp.name)} ? __ifp(__v) : __v))(${js})`;
-				}
-			}
-			if (this._isStructType(operand._type) || this._isStructExpr(operand)) {
-				return this._markAnonStructPtr(operand._type, this.genExpr(operand));
-			}
-			if (operand.kind === "IndexExpr") {
-				const obj = this.genExpr(operand.expr);
-				const idx = this.genExpr(operand.index);
-				const check = this._genStrictIndex(
-					{ ...operand, _lvalue: false },
-					"__o",
-					"__i",
+			// The flag makes Ident codegen not append .value.
+			if (operand.kind === "Ident")
+				return this._withNodeFlag("addressOf", operand, () =>
+					this._genAddressOfOperand(operand),
 				);
-				// Erased generic element: a struct instantiation is its own
-				// pointer, anything else gets the get/set wrapper.
-				if (operand._type?.kind === "typeParam") {
-					this.useHelper("ifaceBox");
-					return `((__o, __i) => { ${check ? `${check}; ` : ""}if (${this._typeParamIsStructJs(operand._type.name)}) return __ifp(__o[__i]); return Object.defineProperties({ get value() { return __o[__i]; }, set value(v) { __o[__i] = v; } }, { __target: { value: __o }, __index: { value: __i } }); })(${obj}, ${idx})`;
-				}
-				if (check)
-					return `((__o, __i) => (${check}, Object.defineProperties({ get value() { return __o[__i]; }, set value(v) { __o[__i] = v; } }, { __target: { value: __o }, __index: { value: __i } })))(${obj}, ${idx})`;
-				return `((__o, __i) => Object.defineProperties({ get value() { return __o[__i]; }, set value(v) { __o[__i] = v; } }, { __target: { value: __o }, __index: { value: __i } }))(${obj}, ${idx})`;
-			}
-			if (operand.kind === "SelectorExpr") {
-				const obj = this.genExpr(operand.expr);
-				const field = jsMemberName(operand.field);
-				return `((__o) => Object.defineProperties({ get value() { return __o.${field}; }, set value(v) { __o.${field} = v; } }, { __target: { value: __o }, __index: { value: "${field}" } }))(${obj})`;
-			}
-			// For non-boxed vars (primitives, etc.), wrap in { value: x }
-			return `{ value: ${this.genExpr(operand)} }`;
+			return this._genAddressOfOperand(operand);
 		}
 		// Dereference: *p
 		if (op === "*") {
@@ -1558,7 +1486,8 @@ export const expressionGenMethods = {
 					: this._genNilChecked(this.genExpr(expr.operand));
 			}
 			if (expr.operand._type?.base?.kind === "typeParam") {
-				if (expr._derefOpTarget) return `${this.genExpr(expr.operand)}.value`;
+				if (this._tagged(this._derefOpTargets, expr))
+					return `${this.genExpr(expr.operand)}.value`;
 				return `((__p) => (${this._typeParamIsStructJs(expr.operand._type.base.name)} ? __p : __p.value))(${this.genExpr(expr.operand)})`;
 			}
 			return `${this.genExpr(expr.operand)}.value`;
@@ -1596,6 +1525,47 @@ export const expressionGenMethods = {
 			this._emittedBinaryOp(expr.operand) !== null ||
 			((op === "-" || op === "+") && /^[-+]/.test(code));
 		return needsParens ? `${op}(${code})` : `${op}${code}`;
+	},
+
+	// `&operand` once the operand is neither a dereference nor imported.
+	_genAddressOfOperand(operand) {
+		if (operand.kind === "Ident") {
+			// For boxed vars, &x returns the box itself
+			if (this._boxedVars.has(operand.name)) {
+				const js = this.genExpr(operand);
+				// A struct type argument's variable is the struct itself: the
+				// pointer to it is marked as `new(T)` marks it.
+				const tp = operand._type;
+				if (tp?.kind !== "typeParam") return js;
+				this.useHelper("ifaceBox");
+				return `((__v) => (${this._typeParamIsStructJs(tp.name)} ? __ifp(__v) : __v))(${js})`;
+			}
+		}
+		if (this._isStructType(operand._type) || this._isStructExpr(operand)) {
+			return this._markAnonStructPtr(operand._type, this.genExpr(operand));
+		}
+		if (operand.kind === "IndexExpr") {
+			const obj = this.genExpr(operand.expr);
+			const idx = this.genExpr(operand.index);
+			// A plain copy, not `_derive`d: the element is read, not stored.
+			const check = this._genStrictIndex({ ...operand }, "__o", "__i");
+			// Erased generic element: a struct instantiation is its own
+			// pointer, anything else gets the get/set wrapper.
+			if (operand._type?.kind === "typeParam") {
+				this.useHelper("ifaceBox");
+				return `((__o, __i) => { ${check ? `${check}; ` : ""}if (${this._typeParamIsStructJs(operand._type.name)}) return __ifp(__o[__i]); return Object.defineProperties({ get value() { return __o[__i]; }, set value(v) { __o[__i] = v; } }, { __target: { value: __o }, __index: { value: __i } }); })(${obj}, ${idx})`;
+			}
+			if (check)
+				return `((__o, __i) => (${check}, Object.defineProperties({ get value() { return __o[__i]; }, set value(v) { __o[__i] = v; } }, { __target: { value: __o }, __index: { value: __i } })))(${obj}, ${idx})`;
+			return `((__o, __i) => Object.defineProperties({ get value() { return __o[__i]; }, set value(v) { __o[__i] = v; } }, { __target: { value: __o }, __index: { value: __i } }))(${obj}, ${idx})`;
+		}
+		if (operand.kind === "SelectorExpr") {
+			const obj = this.genExpr(operand.expr);
+			const field = jsMemberName(operand.field);
+			return `((__o) => Object.defineProperties({ get value() { return __o.${field}; }, set value(v) { __o.${field} = v; } }, { __target: { value: __o }, __index: { value: "${field}" } }))(${obj})`;
+		}
+		// For non-boxed vars (primitives, etc.), wrap in { value: x }
+		return `{ value: ${this.genExpr(operand)} }`;
 	},
 
 	_genUnaryBitNot(expr, code) {
@@ -1646,7 +1616,7 @@ export const expressionGenMethods = {
 		const sel = `${base}${this._promotedPath(expr)}.${this._jsMemberName(expr)}`;
 		if (this._isHostMethodValue(expr))
 			return this._genHostMethodValue(sel, base);
-		if (expr._isMethodValue && !expr._callee) {
+		if (expr._isMethodValue && !this._nodeFlag("callee", expr)) {
 			// A value receiver is copied when the method value is evaluated.
 			const t = expr.expr._type;
 			if (t?.kind === "typeParam") {
@@ -1684,7 +1654,7 @@ export const expressionGenMethods = {
 		const t = expr._type;
 		return (
 			expr._goDest === true &&
-			!expr._hvaWrapping &&
+			!this._nodeFlag("hvaWrapping", expr) &&
 			t?._hostFunc === true &&
 			t.variadic === true
 		);
@@ -1695,7 +1665,7 @@ export const expressionGenMethods = {
 	_isHostMethodValue(expr) {
 		const t = expr._type;
 		return (
-			!expr._callee &&
+			!this._nodeFlag("callee", expr) &&
 			t?._hostFunc === true &&
 			!t._dts &&
 			expr.expr?._type?.kind === "namespace"
@@ -1718,7 +1688,12 @@ export const expressionGenMethods = {
 	// stdlib packages, so `window.matchMedia != nil` must read the property.
 	_isStdlibFuncValue(expr) {
 		const t = expr._type;
-		if (expr._callee || t?.kind !== "func" || expr._isMethodExpr) return false;
+		if (
+			this._nodeFlag("callee", expr) ||
+			t?.kind !== "func" ||
+			expr._isMethodExpr
+		)
+			return false;
 		// A function a `.d.ts` declares is JavaScript, never inlined.
 		if (t._hostFunc) return false;
 		const ns = expr.expr;
@@ -1737,13 +1712,16 @@ export const expressionGenMethods = {
 		const nFixed = t.variadic && ps.length > 0 ? ps.length - 1 : ps.length;
 		const fixed = ps.slice(0, nFixed).map((p, i) => stdIdent(`__a${i}`, p));
 		const names = fixed.map((a) => a.name);
+		const callee = this._derive(expr);
 		const callJs = (args) =>
-			this.genExpr({
-				kind: "CallExpr",
-				func: { ...expr, _callee: true },
-				args,
-				_type: t.returns?.[0] ?? { kind: "basic", name: "void" },
-			});
+			this._withNodeFlag("callee", callee, () =>
+				this.genExpr({
+					kind: "CallExpr",
+					func: callee,
+					args,
+					_type: t.returns?.[0] ?? { kind: "basic", name: "void" },
+				}),
+			);
 		if (nFixed === ps.length)
 			return `((${names.join(", ")}) => ${callJs(fixed)})`;
 		// Stdlib calls are inlined per operand count, so dispatch on it.
@@ -1960,7 +1938,8 @@ export const expressionGenMethods = {
 
 	// `x.M` used as a value: binds the receiver now, as Go does.
 	_genNamedMethodValue(expr) {
-		if (!expr._isMethodValue || expr._callee) return undefined;
+		if (!expr._isMethodValue || this._nodeFlag("callee", expr))
+			return undefined;
 		const target = this._namedMethodTarget(expr);
 		if (!target) return undefined;
 		// A value receiver (a named array) is copied when the value is evaluated.
@@ -2016,7 +1995,7 @@ export const expressionGenMethods = {
 	// `F[int]` as a value is a function that passes F its zero-value factories.
 	_genInstantiationExpr(expr) {
 		const fn = this.genExpr(expr.expr);
-		if (!expr._genericFnType || expr._callee) return fn;
+		if (!expr._genericFnType || this._nodeFlag("callee", expr)) return fn;
 		const { typeParams } = expr._genericFnType;
 		const zeros = this._typeArgFactories(
 			typeParams,
@@ -2048,10 +2027,7 @@ export const expressionGenMethods = {
 	// the type argument boxes it as converting it to an `any` does.
 	_genTypeParamBox(a) {
 		// Boxed below: skip the boxing of a value entering an interface.
-		const wasBoxing = a._tpBoxing;
-		a._tpBoxing = true;
-		const js = this.genExpr(a);
-		a._tpBoxing = wasBoxing;
+		const js = this._withNodeFlag("tpBoxing", a, () => this.genExpr(a));
 		const tpf = this._typeParamZeroFactory(a._type.name);
 		return tpf ? `(${tpf}.b ?? ${tpf}.fb ?? ((__v) => __v))(${js})` : js;
 	},
@@ -2137,7 +2113,7 @@ export const expressionGenMethods = {
 					? this._genNilChecked(base)
 					: base;
 			const sel = `${recv}${this._promotedPath(expr)}.${jsMemberName(expr.field)}`;
-			if (expr._isMethodValue && !expr._callee) {
+			if (expr._isMethodValue && !this._nodeFlag("callee", expr)) {
 				// `p.M` with a value receiver binds a copy of `*p` now.
 				if (expr._derefRecv) {
 					const copy = this._withAnonMethods(
@@ -2164,7 +2140,7 @@ export const expressionGenMethods = {
 			return sel;
 		}
 		const sel = `${base}.value.${jsMemberName(expr.field)}`;
-		if (expr._isMethodValue && !expr._callee)
+		if (expr._isMethodValue && !this._nodeFlag("callee", expr))
 			return `${sel}.bind(${base}.value)`;
 		return sel;
 	},
@@ -2177,13 +2153,14 @@ export const expressionGenMethods = {
 			: this.genExpr(expr.expr);
 		let idx = this.genExpr(expr.index);
 		if (expr._mapValueType) {
-			if (!expr._lvalue) return this._genMapIndexExpr(expr, base, idx);
+			if (!this._tagged(this._lvalues, expr))
+				return this._genMapIndexExpr(expr, base, idx);
 			return `${this._genMapWriteBase(base)}[${idx}]`;
 		}
 		idx = this._asIndexNumber(idx, expr.index?._type);
 		const checked = this._genStrictIndex(expr, base, idx);
 		if (checked) return checked;
-		if (this._isStringExprType(exprType) && !expr._lvalue)
+		if (this._isStringExprType(exprType) && !this._tagged(this._lvalues, expr))
 			return `${base}.charCodeAt(${idx})`;
 		return `${base}[${idx}]`;
 	},
@@ -2212,11 +2189,14 @@ export const expressionGenMethods = {
 		const isStr = this._isStringExprType(t);
 		if (!isStr && u?.kind !== "slice" && u?.kind !== "array") return null;
 		this.useHelper("bounds");
-		if (!expr._lvalue && !isStr) return `__at(${base}, ${idx})`;
+		if (!this._tagged(this._lvalues, expr) && !isStr)
+			return `__at(${base}, ${idx})`;
 		const once = this._hasCallExpr(expr.expr);
 		const obj = once ? `(__lv = ${base})` : base;
 		const at = `__ix(${once ? "__lv" : base}, ${idx})`;
-		return expr._lvalue ? `${obj}[${at}]` : `${obj}.charCodeAt(${at})`;
+		return this._tagged(this._lvalues, expr)
+			? `${obj}[${at}]`
+			: `${obj}.charCodeAt(${at})`;
 	},
 
 	_genMapIndexExpr(expr, base, idx) {
@@ -2258,7 +2238,10 @@ export const expressionGenMethods = {
 		this.useHelper("slice");
 		// `x = x[lo:hi]` (see `_markSelfReslice`) copies a plain array when
 		// the result stays within `len(x)`; typed arrays always share.
-		if (expr._selfReslice && !isTypedArraySlice(expr.expr._type))
+		if (
+			this._tagged(this._selfReslices, expr) &&
+			!isTypedArraySlice(expr.expr._type)
+		)
 			return `__reslice(${base}, ${lo}, ${hi})`;
 		const max = expr.max
 			? `, ${this._asIndexNumber(this.genExpr(expr.max), expr.max._type)}`
@@ -2669,7 +2652,7 @@ export const expressionGenMethods = {
 		const sel = expr.func;
 		const func = { kind: "Ident", name: sel._genEntry, _type: sel._type };
 		const args = sel._jsonStream ? [sel.expr, ...expr.args] : expr.args;
-		return { ...expr, func, args };
+		return this._derive(expr, { func, args });
 	},
 
 	// `min(f())`, `append(f())`: the builtin was checked against one operand
@@ -2682,7 +2665,9 @@ export const expressionGenMethods = {
 			kind: "Ident",
 			name: `__fwdbi$${this._fwdBuiltinCounter}$${i}`,
 		}));
-		const body = this.genCall({ ...expr, args, _multiForward: false });
+		const body = this.genCall(
+			this._derive(expr, { args, _multiForward: false }),
+		);
 		const names = args.map((a) => a.name).join(", ");
 		return `((${names}) => (${body}))(...${this.genExpr(expr.args[0])})`;
 	},
@@ -2727,8 +2712,9 @@ export const expressionGenMethods = {
 			return viaProto(recv);
 		}
 
-		expr.func._callee = true;
-		const rawFn = this.genExpr(expr.func);
+		const rawFn = this._withNodeFlag("callee", expr.func, () =>
+			this.genExpr(expr.func),
+		);
 		const fn = expr.func.kind === "FuncLit" ? `(${rawFn})` : rawFn;
 		const args = this._genCallArgs(expr);
 		const zeros = this._genericCallZeros(expr);
@@ -3424,7 +3410,9 @@ export const expressionGenMethods = {
 	genCompositeLit(expr) {
 		const t = expr.typeExpr;
 		if (t === null) {
-			const addr = elidedAddressOf(expr, this.checker);
+			const addr = elidedAddressOf(expr, this.checker, (n, p) =>
+				this._derive(n, p),
+			);
 			return addr ? this.genExpr(addr) : this._genImplicitCompositeLit(expr);
 		}
 		const typeName = this.getTypeName(t);

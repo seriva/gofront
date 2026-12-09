@@ -87,7 +87,12 @@ import {
 	registerPackageUnit,
 	wasmMarker,
 } from "./link/wasm.js";
-import { boxedGlobalNames, lower, takesElementAddress } from "./lower/index.js";
+import {
+	boxedGlobalNames,
+	lower,
+	prepareLoweredPrograms,
+	takesElementAddress,
+} from "./lower/index.js";
 import { ParseError, Parser } from "./parser/index.js";
 import {
 	bindDeclarationImports,
@@ -1353,6 +1358,10 @@ function compileOwnUnit(ctx) {
 
 	// ── Code generation ───────────────────────────────────────────
 	const rootPrograms = [...programs, ...codecs];
+	// The in-place lowering passes run here, once, before the unit is stored
+	// (and possibly frozen); code generation only reads the result.
+	const isStrict = Boolean(options.strict || pkgTarget === "both");
+	prepareLoweredPrograms(rootPrograms, { strict: isStrict });
 	const link = {
 		key: resolve(fromDir),
 		pkgName,
@@ -1368,7 +1377,6 @@ function compileOwnUnit(ctx) {
 
 	// The JS is generated at the root compile, once the build knows what its
 	// packages reach (see link/user-js.js); the chunk is a marker until then.
-	const isStrict = Boolean(options.strict || pkgTarget === "both");
 	// The variables the package declares boxed, whatever of it a build reaches:
 	// what its importers read through `.value`.
 	const boxedGlobals = boxedGlobalNames(

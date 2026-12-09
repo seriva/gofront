@@ -1,7 +1,8 @@
 # Compiler Pipeline, IR & Encoder Improvements — Design Plan
 
 **Version:** v2.2.0  
-**Status:** Draft  
+**Status:** Completed (2026-12-09)
+**Base branch:** main  
 **Related:** Siblings: [post-2.0-cleanup-plan.md](post-2.0-cleanup-plan.md) (owns dead symbols, cross-layer predicates, lowering/dts/runtime hygiene, and `test/unit/` consolidation), [compiler-architecture-hardening-plan.md](compiler-architecture-hardening-plan.md) (owns module-level compile state, `PackageCache` freezing/hashing, `wasmTypeKey`, WASM monolith decomposition, and Biome lint tightening), [correctness-fixes-plan.md](correctness-fixes-plan.md) (owns JS `make` zero-value freshness, 64-bit constants, `.d.ts` declaration merging and JS method-vs-promoted-field), [test-suite-hardening-plan.md](test-suite-hardening-plan.md) (owns test harness speed and isolation).  
 **Release note:** Faster WebAssembly binary encoding with far lower memory usage on large builds and embedded assets, zero-allocation JavaScript float-bit and random intrinsics, and cleaner internal pipeline boundaries with no user-facing language or CLI changes.
 
@@ -106,57 +107,57 @@ Close four empirically verified internal performance and boundary weaknesses acr
 ## Implementation Tasks
 
 ### Phase 1: Growable `Uint8Array` `ByteWriter` in WASM binary encoder
-- [ ] Task 1.1: Implement `ByteWriter` and migrate metadata section encoders in `src/backend/wasm/encode.js`
+- [x] Task 1.1: Implement `ByteWriter` and migrate metadata section encoders in `src/backend/wasm/encode.js`
   - Files: `src/backend/wasm/encode.js`
   - Test: `test/unit/wasm/encode.test.js` (verify all primitive encoders `encodeU32LEB`, `encodeI32LEB`, `encodeI64LEB`, `encodeF32`, `encodeF64`, type/rec/sub/import/func/memory/tag/global/export/element sections, and `WebAssembly.validate` produce byte-identical output)
   - Done when: `ByteWriter` handles `u8`, `u32leb`, `i32leb`, `i64leb`, `f32`, `f64`, `bytes`, `utf8`, `section`, and `vector`, all non-code/data sections write through `ByteWriter`, and `node test/unit/run.js wasm/encode.test.js` + `npm run check` pass.
-- [ ] Task 1.2: Migrate `encodeCodeSection`, `encodeDataSection`, and `encodeModule` onto `ByteWriter`
+- [x] Task 1.2: Migrate `encodeCodeSection`, `encodeDataSection`, and `encodeModule` onto `ByteWriter`
   - Files: `src/backend/wasm/encode.js`
   - Test: `test/unit/wasm/encode.test.js` (failing performance/scalability test written first: encode a module with a 2 MB passive data segment and assert `WebAssembly.validate(bytes)` is `true`, `bytes.length > 2_000_000`, and encoding completes in `< 50 ms`; plus verify `mod.codeOffsets` and `sourceMappingURL` on multi-function modules)
   - Done when: Zero `[...seg.bytes]`, `[...count, ...bytes]`, or `[...sizeBytes, ...fullBody]` array spreads remain in `src/backend/wasm/encode.js`, `mod.codeOffsets` matches exact body byte offsets, and `node test/unit/run.js test/unit/wasm/*.test.js` + `npm run check` pass.
 
 ### Phase 2: Canonical WASM IR instruction operand schema
-- [ ] Task 2.1: Emit canonical `array.copy` operands from every WASM emitter
+- [x] Task 2.1: Emit canonical `array.copy` operands from every WASM emitter
   - Files: `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/emit.js`, `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/wasm/encode.test.js` (failing test written first: compile Go programs reaching `copy(dst, src)` on slices, array assignment copies and `append` growth on the `wasm` target, walk every `mod.funcs[*].body` and assert each `array.copy` instruction has both `typeIndexDst` and `typeIndexSrc` and no bare `typeIndex`)
   - Done when: `emit-exprs.js:3421`, `emit.js:1314` and `emit-stmts.js:941` emit `{ op: "array.copy", typeIndexDst, typeIndexSrc }`, encoded bytes are unchanged, and `node test/unit/run.js test/unit/wasm/*.test.js` + `npm run check` pass.
-- [ ] Task 2.2: Enforce canonical instruction operand names and fail-fast checks in `src/backend/wasm/encode.js`
+- [x] Task 2.2: Enforce canonical instruction operand names and fail-fast checks in `src/backend/wasm/encode.js`
   - Files: `src/backend/wasm/encode.js`
   - Test: `test/unit/wasm/encode.test.js` (failing negative tests written first: encoding `{ op: "local.get" }`, `{ op: "call" }`, `{ op: "br" }`, `{ op: "array.new_fixed", typeIndex: 0 }`, `{ op: "array.copy", typeIndex: 0 }`, `{ op: "try_table", catches: [{ op: "catch_all", label: 0 }] }`, and `{ op: "i8x16.shuffle", lanes: [0] }` throws a descriptive error mentioning the missing/invalid operand instead of silently encoding `0`)
   - Done when: All 12 dual-field fallbacks (`depth ?? index`, `funcIndex ?? index`, `localIndex ?? index`, `globalIndex ?? index`, `tagIndex ?? index`, `blockType ?? resultType`, `lane ?? index`, `lanes ?? indices`, `size ?? count`, `typeIndexDst ?? typeIndex`, `typeIndexSrc ?? typeIndex`, `c.kind ?? c.op`) and `c.tagIndex ?? c.tag` / `c.label ?? c.depth` are removed from `encode.js`, required operands throw when absent, and `node test/unit/run.js test/unit/wasm/*.test.js` + `npm run check` pass.
-- [ ] Task 2.3: Align `src/backend/wasm/wat.js` to the canonical WASM IR operand schema
+- [x] Task 2.3: Align `src/backend/wasm/wat.js` to the canonical WASM IR operand schema
   - Files: `src/backend/wasm/wat.js`
   - Test: `test/unit/wasm/wat.test.js` (failing negative tests written first: formatting `{ op: "local.get" }`, `{ op: "call" }`, `{ op: "br" }`, and `{ op: "array.copy", typeIndexDst: 0 }` throws a descriptive error instead of printing `0`; positive golden tests pass unchanged)
   - Done when: All mirrored dual-field fallbacks (incl. `c.kind ?? c.op`) and silent `?? 0` defaults on required operands are removed from `wat.js`, `encode.js` and `wat.js` enforce the exact same operand names, and `node test/unit/run.js wasm/wat.test.js wasm/golden.test.js` + `npm run check` pass.
 
 ### Phase 3: Zero-allocation JS numeric & RNG intrinsics
-- [ ] Task 3.1: Add tree-shaken `HELPER_FBITS` scratch buffer and helper-aware `JS_INTRINSICS` dispatch
+- [x] Task 3.1: Add tree-shaken `HELPER_FBITS` scratch buffer and helper-aware `JS_INTRINSICS` dispatch
   - Files: `src/backend/js/runtime.js`, `src/backend/js/index.js`
   - Test: `test/unit/stdlib/math.test.js` (verify programs not calling float-bit/crypto intrinsics do not emit `HELPER_FBITS`, while `JS_INTRINSICS` can mark helpers via `useHelper`)
   - Done when: `HELPER_FBITS` is defined in `src/backend/js/runtime.js`, registered in `HELPER_MAP`, and `src/backend/js/index.js:1546` passes `(args, (h) => this.useHelper(h))` to `JS_INTRINSICS[decl.intrinsic]`, with `npm run check` passing.
-- [ ] Task 3.2: Migrate `math_float{64,32}[from]bits` and `crypto_rand_u32` onto `HELPER_FBITS`
+- [x] Task 3.2: Migrate `math_float{64,32}[from]bits` and `crypto_rand_u32` onto `HELPER_FBITS`
   - Files: `src/backend/js/index.js`
   - Test: `test/unit/stdlib/math.test.js` and `test/unit/stdlib/crypto.test.js` (failing tests written first asserting compiled JS for `math.Float64bits`, `math.Float64frombits`, `math.Float32bits`, `math.Float32frombits`, and `crypto/rand.Read` contains no per-call `new ArrayBuffer(` or `new Uint32Array(1)` inside the generated functions, plus runtime round-trip checks for `NaN`, `-0`, subnormals, `Inf`, and `crypto/rand` output)
   - Done when: All five intrinsics reuse `HELPER_FBITS`, zero per-call `ArrayBuffer`/`TypedArray` allocations remain in `JS_INTRINSICS`, and `node test/unit/run.js stdlib/math.test.js stdlib/crypto.test.js && node test/perf/bundle-size.js` + `npm run check` pass.
 
 ### Phase 4: Read-only JS `CodeGen` & unified pre-lowering boundary
-- [ ] Task 4.1: Move `comparesToNil` to `src/lower/bounds.js` and add per-unit `prepareLoweredPrograms` in `src/lower/index.js`
+- [x] Task 4.1: Move `comparesToNil` to `src/lower/bounds.js` and add per-unit `prepareLoweredPrograms` in `src/lower/index.js`
   - Files: `src/lower/bounds.js`, `src/lower/index.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/compiler/lower.test.js` (failing test written first: call `prepareLoweredPrograms(programs, { strict: true })`, freeze the programs with `Object.freeze`, then call `prepareLoweredPrograms(programs, { strict: true })` a second time — and on shallow `{ ...p, decls }` and `{ ...varDecl, decls: [spec] }` wrappers, with a `//go:embed` var spec and a `var f = func() { defer g() }` spec — verifying it is a no-op that does not throw on frozen nodes; also verify `comparesToNil` is exported from `src/lower/bounds.js`)
   - Done when: `comparesToNil` lives in `src/lower/bounds.js` (re-imported in `src/backend/js/expressions.js`), `prepareLoweredPrograms` tracks lowered decls (and `var`/`const` specs) in `WeakSet`s, `scripts/check-layers.js` passes, and `node test/unit/run.js compiler/lower.test.js compiler/bounds.test.js` + `npm run check` pass.
-- [ ] Task 4.2: Run `prepareLoweredPrograms` once before caching and move `_srcFileIdx`/`_pkgName` to `CodeGen` maps
+- [x] Task 4.2: Run `prepareLoweredPrograms` once before caching and move `_srcFileIdx`/`_pkgName` to `CodeGen` maps
   - Files: `src/compiler.js`, `src/link/stdlib.js`, `src/backend/js/index.js`
   - Test: `test/unit/compiler/ast-reusability.test.js` (failing test written first: freeze `programs` after `compileOwnUnit` / lazy stdlib check, and a stored stdlib package with reached `var`/`const` decls, and assert `CodeGen.generateAll` no longer writes `_srcFileIdx` or `_pkgName` onto decl nodes and does not re-mutate ASTs in lowering)
   - Done when: `compileOwnUnit` calls `prepareLoweredPrograms` before the unit is stored, `src/link/stdlib.js` calls it on each stored package's programs before `freezeStdlibPackage` and on each lazily checked copy in `installLazyBodies`'s `_ensure`, `CodeGen.generate`/`generateAll` track per-decl file index and package name in `this._declFileIdx`/`this._declPkgName` maps (incl. the `{ ...e.decl, decls: [e.spec] }` reader at `index.js:406-407`), and `node test/unit/run.js test/unit/compiler/*.test.js test/unit/language/*.test.js` + `npm run check` pass.
-- [ ] Task 4.3: Replace transient `CodeGen` AST-node mutation flags with instance side tables
+- [x] Task 4.3: Replace transient `CodeGen` AST-node mutation flags with instance side tables
   - Files: `src/backend/js/expressions.js`, `src/backend/js/statements.js`, `src/backend/js/stdlib/index.js`
   - Test: `test/unit/compiler/ast-reusability.test.js` (failing test written first: run `CodeGen.generateAll` on a pre-lowered, `deepFreeze`-frozen program exercising complex wrapping, interface/map keying, type-param boxing, host variadic wrapping, imported var `&` and `&x` on boxed operands, callee position (`_callee`), index lvalues, self-reslice, hoisted `for` init, `type switch` `break`, a switch on a named tag (`_noNamedBox`), and stdlib namespace calls, asserting zero mutations to frozen expression/statement nodes)
   - Done when: Zero transient `expr._*` / `stmt._*` writes remain in `src/backend/js/expressions.js`, `src/backend/js/statements.js`, and `src/backend/js/stdlib/index.js`, all replaced by `CodeGen` instance `Set`/`Map` side tables, and `node test/unit/run.js compiler/ast-reusability.test.js test/unit/language/*.test.js test/unit/builtins/*.test.js` + `npm run check` pass.
-- [ ] Task 4.4: Make `_renameReservedIdents` copy-on-write and move `_className` to a `CodeGen` side table
+- [x] Task 4.4: Make `_renameReservedIdents` copy-on-write and move `_className` to a `CodeGen` side table
   - Files: `src/backend/js/index.js`, `src/backend/js/templ.js`
   - Test: `test/unit/compiler/ast-reusability.test.js` (failing tests written first: (1) pass a `deepFreeze`-frozen program containing JS reserved names (`class`, `eval`, `document`, `yield`), struct keys matching reserved names (`S{eval: 1}`), class-shadowing locals, `.templ` `{ class }`, and `css` declarations into `CodeGen.generateAll`, asserting zero mutation errors and identical JS output; (2) verify a clean program with no reserved/shadowing names returns the exact original decl references without cloning)
   - Done when: `_renameReservedIdents` is pure copy-on-write (storing `_structKeys` and `_jsRenamed` in `WeakSet`s, setting `_goName` only on copies, and preserving non-enumerable `.templ` properties on copied nodes), `getCssClassName` uses a `CodeGen` `Map` instead of mutating `decl._className`, and `node test/unit/run.js compiler/ast-reusability.test.js compiler/templ.test.js test/unit/language/*.test.js` + `npm run check` pass.
-- [ ] Task 4.5: Delete full-AST `cloneAst` calls in JS user and stdlib emission
+- [x] Task 4.5: Delete full-AST `cloneAst` calls in JS user and stdlib emission
   - Files: `src/link/user-js.js`, `src/link/stdlib.js`
   - Test: `test/unit/compiler/ast-reusability.test.js` and `test/unit/compiler/reachability-user.test.js` (failing-first under the removed clone: with `freezePackageCache(true)`, build then warm-rebuild across `js`, `both`, and `wasm` targets a package with a reached `//go:embed` var, a reached `var` holding a func literal with `defer` and a ranged index, reserved-name identifiers, and a reached stdlib `var` (e.g. `errors`/`io.EOF`), asserting identical JS to a cold unfrozen build)
   - Done when: `cloneAst` is removed from `src/link/user-js.js:162` (and its unused import deleted) and from `src/link/stdlib.js:461` (its import stays: `installLazyBodies` still clones at `stdlib.js:215,218`), and `npm run check && npm test && npm run test:e2e` pass.

@@ -3,7 +3,11 @@
 // Every case runs four ways (JS and WASM, natives on and off) and must print
 // what the real Go toolchain printed for the same program.
 
-import { assertFourWay, section, test } from "../helpers.js";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { compileFiles } from "../../../src/compiler.js";
+import { assert, assertFourWay, section, test } from "../helpers.js";
 
 section("crypto/sha256 (Go-source)");
 
@@ -97,4 +101,32 @@ ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
 cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0
 `,
 	);
+});
+
+test("crypto/rand.Read reuses the shared scratch buffer", () => {
+	const dir = mkdtempSync(join(tmpdir(), "gofront-crand-"));
+	try {
+		const goPath = join(dir, "main.go");
+		writeFileSync(
+			goPath,
+			`package main
+
+import (
+	"crypto/rand"
+	"fmt"
+)
+
+func main() {
+	b := make([]byte, 16)
+	n, err := rand.Read(b)
+	fmt.Println(n, err)
+}
+`,
+		);
+		const r = compileFiles([goPath], { forceTarget: "js", natives: false });
+		assert(r.js.includes("__fb_r32"), "uses the shared 4-byte view");
+		assert(!r.js.includes("new Uint32Array(1)"), "no per-call Uint32Array");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });

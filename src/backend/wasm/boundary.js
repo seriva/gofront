@@ -1050,7 +1050,7 @@ function zeroFieldInstrs(goType, wType, mod, structsByTypeIndex) {
 	}
 	if (goType && isArrayType(goType, mod.checker)) {
 		const arr = resolvedType(goType, mod.checker);
-		const len = arr?.size ?? arr?.len ?? 0;
+		const len = arr ? arraySize(arr) : 0;
 		const elem = arr?.elem ?? goType.elem;
 		const arrInfo = mod.getArrayType(elem);
 		return [

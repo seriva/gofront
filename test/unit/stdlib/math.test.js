@@ -227,3 +227,94 @@ func main() {
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test("float-bit intrinsics share one scratch buffer and are tree-shaken", () => {
+	const dir = mkdtempSync(join(tmpdir(), "gofront-fbits-"));
+	try {
+		const goPath = join(dir, "main.go");
+		writeFileSync(
+			goPath,
+			`package main
+
+import (
+	"fmt"
+	"math"
+)
+
+func main() {
+	fmt.Println(math.Float64bits(1.5), math.Float64frombits(0x4000000000000000), math.Float32bits(1.5), math.Float32frombits(0x3fc00000))
+}
+`,
+		);
+		const r = compileFiles([goPath], { forceTarget: "js", natives: false });
+		assertContains(r.js, "__fb_f64");
+		assertContains(r.js, "__fb_u64");
+		assertContains(r.js, "__fb_f32");
+		assertContains(r.js, "__fb_u32");
+		assert(!r.js.includes("new ArrayBuffer(4)"), "no per-call 4-byte buffer");
+		assert(
+			(r.js.match(/new ArrayBuffer\(/g) ?? []).length === 1,
+			"exactly one ArrayBuffer (the shared scratch buffer)",
+		);
+		assert(!r.js.includes("new Uint32Array(1)"), "no per-call Uint32Array");
+
+		const plain = join(dir, "plain.go");
+		writeFileSync(
+			plain,
+			`package main
+
+func main() {
+	println("hi")
+}
+`,
+		);
+		const q = compileFiles([plain], { forceTarget: "js", natives: false });
+		assert(!q.js.includes("__fb_"), "HELPER_FBITS only when reached");
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("float-bit intrinsics round-trip NaN, -0, subnormals and Inf", async () => {
+	await assertFourWay(
+		`package main
+
+import (
+	"fmt"
+	"math"
+)
+
+func main() {
+	vals := []float64{0, math.Copysign(0, -1), math.Inf(1), math.Inf(-1), 5e-324, 2.2250738585072014e-308, 1.5, -2.75}
+	for _, v := range vals {
+		b := math.Float64bits(v)
+		fmt.Println(b, math.Float64frombits(b) == v)
+	}
+	fmt.Println(math.IsNaN(math.Float64frombits(math.Float64bits(math.NaN()))))
+	for _, v := range []float32{0, 1.5, -2.75, 1e-45, float32(math.Inf(1))} {
+		b := math.Float32bits(v)
+		fmt.Println(b, math.Float32frombits(b) == v)
+	}
+	fmt.Println(math.IsNaN(float64(math.Float32frombits(0x7fc00000))))
+	fmt.Println(math.Float64bits(1.5), math.Float32bits(1.5))
+}
+`,
+		`0 true
+9223372036854775808 true
+9218868437227405312 true
+18442240474082181120 true
+1 true
+4503599627370496 true
+4609434218613702656 true
+13836746905142427648 true
+true
+0 true
+1069547520 true
+3224371200 true
+1 true
+2139095040 true
+true
+4609434218613702656 1069547520
+`,
+	);
+});

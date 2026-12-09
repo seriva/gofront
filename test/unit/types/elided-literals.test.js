@@ -6,6 +6,7 @@
 
 import { fileURLToPath } from "node:url";
 import {
+	assertAllTargetsOutput,
 	assertEqual,
 	assertErrorContains,
 	assertJsProgramOutput,
@@ -194,6 +195,32 @@ func main() {
 }
 `,
 		"3\n",
+	);
+});
+
+test("elided pointer map keys are encoded once", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+type T struct{ a int }
+
+type P[V any] struct{ v V }
+
+func main() {
+	m := map[*T]int{{a: 1}: 10, {a: 2}: 20}
+	n, s := 0, 0
+	for k, v := range m {
+		n++
+		s += k.a*100 + v
+	}
+	g := map[*P[int]]string{{v: 3}: "x"}
+	for k, v := range g {
+		println(k.v, v)
+	}
+	println(n, s, len(m))
+}
+`,
+		"3 x\n2 330 2\n",
 	);
 });
 

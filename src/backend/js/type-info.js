@@ -137,7 +137,7 @@ export const typeInfoGenMethods = {
 		const t = node.expr?._type;
 		return (
 			Boolean(node._isMethodValue) &&
-			!node._callee &&
+			!this._nodeFlag("callee", node) &&
 			t?.kind === "typeParam" &&
 			names.has(t.name)
 		);
