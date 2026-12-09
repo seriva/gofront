@@ -172,7 +172,7 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02) showed that several items 
   - Done when: `compileWasmModule` is under 120 lines and delegates cleanly to `collectModuleDecls`, `prescanModuleImports`, `registerModuleFuncs`, `emitModuleBodies`, and `emitModuleBoundary`, and `node test/unit/run.js wasm/` + `npm run check` pass.
 
 ### Phase 5: Decompose `emitRangeForStmt` & `emitMapSet`
-- [ ] Task 5.1: Decompose `emitRangeForStmt` (706L) into per-iterable emitters
+- [x] Task 5.1: Decompose `emitRangeForStmt` (706L) into per-iterable emitters
   - Files: `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/wasm/arrays.test.js` and `test/unit/language/range-assign.test.js` (verify integer range incl. wide `i64`/`uint32`, UTF-8 string rune range, map range with nil-map/deleted-entry handling, shared-buffer range, and slice/array range with `break`/`continue`/labels and variable shadowing all pass)
   - Done when: `emitRangeForStmt` dispatches to `_emitRangeIntForStmt`, `_emitRangeStringForStmt`, `_emitRangeMapForStmt`, and `_emitRangeSeqForStmt` (each focused and under 200 lines), and `node test/unit/run.js wasm/ language/range-assign.test.js` + `npm run check` pass.
