@@ -466,9 +466,8 @@ function markerKey(line) {
 }
 
 // The package's emitted JS for a reached set, memoized per package by the
-// reached declarations and `natives`.  Stored declarations are frozen-safe:
-// code generation rewrites its input, so it gets a copy of the checked
-// declarations.  `stats` counts the memo's hits and misses when given.  The
+// reached declarations and `natives`.  Code generation only reads the stored
+// (possibly frozen) checked declarations.  `stats` counts the memo's hits and misses when given.  The
 // result is `{ js, helpers }`: the runtime helpers the code needs are left to
 // the root compile (see `helperPrelude`).
 function stdlibJs(pkg, reached, natives, stats) {
@@ -486,12 +485,10 @@ function stdlibJs(pkg, reached, natives, stats) {
 		return hit;
 	}
 	if (stats) stats.stdlibJsMisses = (stats.stdlibJsMisses ?? 0) + 1;
-	const programs = cloneAst(
-		pkg.unit.programs.map((p) => ({
-			...p,
-			decls: p.decls.filter((d) => reached.has(d)).map(checkedDecl),
-		})),
-	);
+	const programs = pkg.unit.programs.map((p) => ({
+		...p,
+		decls: p.decls.filter((d) => reached.has(d)).map(checkedDecl),
+	}));
 	const codegen = new CodeGen(pkg.checker, new Map(), new Set(), {
 		target: pkg.checker.target,
 		strict: true,

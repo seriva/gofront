@@ -357,6 +357,21 @@ export class CodeGen {
 		// because the generated programs are shared and never written to.
 		this._declFileIdx = new Map();
 		this._declPkgName = new Map();
+		// Code generation never writes to the AST it reads (units are shared and
+		// may be frozen): what it learns about a node lives in these tables.
+		// `_activeWraps` holds, per wrapper kind, the nodes being generated under
+		// it, so the wrapper is not applied again to its own operand.
+		this._activeWraps = new Map();
+		this._lvalues = new Set(); // IndexExpr assigned to
+		this._derefOpTargets = new Set(); // `*p` op-assign targets of a type parameter
+		this._selfReslices = new Set(); // `x = x[lo:hi]` slice expressions
+		this._initPre = new Map(); // ForStmt -> hoisted init temporaries
+		this._breakLabels = new Map(); // BranchStmt -> label
+		this._forLabels = new Map(); // ForStmt -> every label naming it
+		this._cssClassNames = new Map(); // CssDecl -> class name
+		this._structKeys = new WeakSet(); // struct literal keys, never renamed
+		this._jsRenamed = new WeakSet(); // nodes the rename pass has produced
+		this._renameMemo = new WeakMap(); // node -> its renamed node
 		this._boxedVars = new Set(); // address-taken scalar variables that need boxing
 		this._boxedTypeParams = new Map(); // boxed var name -> typeParam name
 		this._hoistedLocals = new Set(); // function-local classes the json codecs name
@@ -378,6 +393,31 @@ export class CodeGen {
 
 	emit(s) {
 		this.out.push(s);
+	}
+
+	// True while `node` is generated under the `flag` wrapper.
+	_nodeFlag(flag, node) {
+		return this._activeWraps.get(flag)?.has(node) === true;
+	}
+
+	// Runs `fn` with `node` marked under the `flag` wrapper.
+	_withNodeFlag(flag, node, fn) {
+		return this._withNodeFlags(flag, [node], fn);
+	}
+
+	_withNodeFlags(flag, nodes, fn) {
+		let active = this._activeWraps.get(flag);
+		if (!active) {
+			active = new Set();
+			this._activeWraps.set(flag, active);
+		}
+		const added = nodes.filter((n) => !active.has(n));
+		for (const n of added) active.add(n);
+		try {
+			return fn();
+		} finally {
+			for (const n of added) active.delete(n);
+		}
 	}
 	line(s = "", srcLine = null) {
 		if (srcLine != null) {
@@ -476,7 +516,15 @@ export class CodeGen {
 				if (!this._declPkgName.get(d)) this._declPkgName.set(d, pkgName);
 		}
 		this._classBindings = this._collectClassBindings(program);
-		this._renameReservedIdents(program.decls);
+		const decls = this._renameReservedIdents(program.decls);
+		// A renamed declaration is a copy: it keeps its original's place.
+		decls.forEach((d, i) => {
+			const orig = program.decls[i];
+			if (d === orig) return;
+			this._declFileIdx.set(d, this._declFileIdx.get(orig));
+			this._declPkgName.set(d, this._declPkgName.get(orig));
+		});
+		program = { ...program, decls };
 		this._elemAddrTaken =
 			takesElementAddress(program.decls) ||
 			this.checker?.depElemAddrTaken === true;
@@ -545,13 +593,70 @@ export class CodeGen {
 		return initNames;
 	}
 
-	_renameParams(params) {
-		for (const p of params ?? []) p.name = this._bindingName(p.name);
+	// A shallow copy of `node`, keeping its non-enumerable props (a templ node
+	// holds its parsed expressions there).
+	_copyNode(node) {
+		const copy = { ...node };
+		for (const k of Object.getOwnPropertyNames(node)) {
+			if (Object.prototype.propertyIsEnumerable.call(node, k)) continue;
+			Object.defineProperty(copy, k, {
+				value: node[k],
+				writable: true,
+				configurable: true,
+				enumerable: false,
+			});
+		}
+		return copy;
 	}
 
-	_renameNamedReturns(node) {
-		for (const r of node.returnType?._namedReturns ?? [])
-			r.name = this._bindingName(r.name);
+	// `node` with `props` set: the node itself when none of them changes it,
+	// else a copy.  A prop that was non-enumerable on `node` stays so.
+	_patched(node, props) {
+		let copy = null;
+		for (const [k, v] of Object.entries(props)) {
+			if (node[k] === v) continue;
+			copy ??= this._copyNode(node);
+			if (Object.prototype.propertyIsEnumerable.call(node, k) || !(k in node))
+				copy[k] = v;
+			else
+				Object.defineProperty(copy, k, {
+					value: v,
+					writable: true,
+					configurable: true,
+					enumerable: false,
+				});
+		}
+		return copy ?? node;
+	}
+
+	// The same array when no element changes, else a copy with `fn`'s results.
+	_mapKeep(list, fn) {
+		if (!list) return list;
+		let out = null;
+		for (let i = 0; i < list.length; i++) {
+			const r = fn(list[i]);
+			if (r === list[i]) continue;
+			out ??= list.slice();
+			out[i] = r;
+		}
+		return out ?? list;
+	}
+
+	_renameParams(params) {
+		return this._mapKeep(params, (p) => {
+			const name = this._bindingName(p.name);
+			return name === p.name ? p : { ...p, name };
+		});
+	}
+
+	_renameNamedReturns(returnType) {
+		const named = this._mapKeep(returnType?._namedReturns, (r) => {
+			const name = this._bindingName(r.name);
+			return name === r.name ? r : { ...r, name };
+		});
+		return named === returnType?._namedReturns
+			? returnType
+			: this._patched(returnType, { _namedReturns: named });
 	}
 
 	// Package-level types whose JS class is reached by its Go name (static
@@ -587,33 +692,40 @@ export class CodeGen {
 		return b === n || b === jsClassName(n) ? `${b}$` : b;
 	}
 
-	_renameSignature(node) {
-		this._renameParams(node.params);
-		this._renameNamedReturns(node);
+	// `node` with its parameters and named results renamed, plus `props`.
+	_renameSignature(node, props = {}) {
+		return this._patched(node, {
+			...props,
+			params: this._renameParams(node.params),
+			returnType: this._renameNamedReturns(node.returnType),
+		});
 	}
 
 	_renameIdentNode(node) {
-		if (node._isStructKey || node._type?.kind === "builtin") return;
+		if (
+			node._isStructKey ||
+			this._structKeys.has(node) ||
+			node._type?.kind === "builtin"
+		)
+			return node;
 		// Package namespaces are selected by their import name, never renamed.
-		if (node._isNamespace || node._type?.kind === "namespace") return;
+		if (node._isNamespace || node._type?.kind === "namespace") return node;
 		// A type parameter is looked up by its Go name (`$z___T`), so a
 		// reference to it keeps that name.
-		if (node._namesTypeParam) return;
+		if (node._namesTypeParam) return node;
 		// A type declaration is emitted under its Go name (`class __T`), so a
 		// reference to it keeps that name.  Only an Ident whose name binds the
 		// type is skipped: a variable that shares the name is renamed like its
 		// declaration.
-		if (node._namesDeclType) return;
+		if (node._namesDeclType) return node;
 		const orig = node.name;
-		node.name = node._shadowsGlobal
-			? jsBindingName(node.name)
-			: jsSafeName(node.name);
-		if (this._classBindings.has(orig)) node.name = this._bindingName(orig);
+		let name = node._shadowsGlobal ? jsBindingName(orig) : jsSafeName(orig);
+		if (this._classBindings.has(orig)) name = this._bindingName(orig);
+		return this._patched(node, { name });
 	}
 
 	_renameFuncDeclNode(node) {
-		node.name = jsBindingName(node.name);
-		this._renameSignature(node);
+		return this._renameSignature(node, { name: jsBindingName(node.name) });
 	}
 
 	// A templ or css component is a top-level function of the bundle, so its
@@ -621,41 +733,54 @@ export class CodeGen {
 	// for the generated CSS class, which cannot contain `$`.
 	_renameCompDeclNode(node) {
 		const renamed = jsBindingName(node.name);
-		if (renamed !== node.name) node._goName = node.name;
-		node.name = renamed;
-		this._renameSignature(node);
+		return this._renameSignature(
+			node,
+			renamed === node.name ? {} : { name: renamed, _goName: node.name },
+		);
 	}
 
 	_renameMethodDeclNode(node) {
-		node.recvName = this._bindingName(node.recvName);
-		this._renameSignature(node);
+		return this._renameSignature(node, {
+			recvName: this._bindingName(node.recvName),
+		});
 	}
 
 	_renameDeclSpecs(node) {
-		for (const spec of node.decls ?? [])
-			spec.names = spec.names.map((n) => this._bindingName(n));
+		return this._patched(node, {
+			decls: this._mapKeep(node.decls, (spec) =>
+				this._patched(spec, {
+					names: spec.names.map((n) => this._bindingName(n)),
+				}),
+			),
+		});
 	}
 
 	// `document := 1` declares a binding that shadows the browser global.  A
 	// `:=` redeclaration (`x, document := 2, 3`) always targets a local of the
 	// same scope, which carries the same suffix.
 	_renameDefineNode(node) {
-		for (const l of node.lhs ?? [])
-			if (l.kind === "Ident") l.name = this._bindingName(l.name);
+		return this._patched(node, {
+			lhs: this._mapKeep(node.lhs, (l) => {
+				if (l.kind !== "Ident") return l;
+				const name = this._bindingName(l.name);
+				return name === l.name ? l : { ...l, name };
+			}),
+		});
 	}
 
 	_renameTypeSwitchNode(node) {
-		node.assign = this._bindingName(node.assign);
+		return this._patched(node, { assign: this._bindingName(node.assign) });
 	}
 
 	_markStructKeys(node) {
 		const isStruct =
 			this._isStructType(node._type) ||
 			node.elems?.some((e) => e._positionalField);
-		if (!isStruct) return;
-		for (const e of node.elems ?? [])
-			if (e.kind === "KeyValueExpr" && e.key?.kind === "Ident")
-				e.key._isStructKey = true;
+		if (isStruct)
+			for (const e of node.elems ?? [])
+				if (e.kind === "KeyValueExpr" && e.key?.kind === "Ident")
+					this._structKeys.add(e.key);
+		return node;
 	}
 
 	static _RENAME_HANDLERS = {
@@ -680,20 +805,32 @@ export class CodeGen {
 		CompositeLit: "_markStructKeys",
 	};
 
+	// The AST with JS-reserved names and names that shadow browser globals
+	// renamed.  The input is never written to: a subtree with nothing to rename
+	// comes back as the same node, and only the nodes on a path to a renamed one
+	// are copied.
 	_renameReservedIdents(node) {
-		if (!node || typeof node !== "object") return;
-		if (Array.isArray(node)) {
-			for (const n of node) this._renameReservedIdents(n);
-			return;
-		}
-		if (node._jsRenamed) return;
-		node._jsRenamed = true;
+		if (!node || typeof node !== "object") return node;
+		if (Array.isArray(node))
+			return this._mapKeep(node, (n) => this._renameReservedIdents(n));
+		if (this._jsRenamed.has(node)) return node;
+		const done = this._renameMemo.get(node);
+		if (done) return done;
+		// A node reached again while its own subtree is renamed stays as it is.
+		this._renameMemo.set(node, node);
 		const handler = CodeGen._RENAME_HANDLERS[node.kind];
-		if (handler) this[handler](node);
-		for (const key of Object.keys(node)) {
+		let cur = handler ? this[handler](node) : node;
+		const props = {};
+		for (const key of Object.keys(cur)) {
 			if (key.startsWith("_")) continue;
-			this._renameReservedIdents(node[key]);
+			const v = cur[key];
+			const r = this._renameReservedIdents(v);
+			if (r !== v) props[key] = r;
 		}
+		cur = this._patched(cur, props);
+		this._jsRenamed.add(cur);
+		this._renameMemo.set(node, cur);
+		return cur;
 	}
 
 	// Collects struct names, method map, and named wrapper names from program decls.

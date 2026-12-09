@@ -490,10 +490,7 @@ export const statementGenMethods = {
 					labels.push(body.label);
 					body = body.body;
 				}
-				if (body?.kind === "ForStmt") {
-					body.label = labels[labels.length - 1];
-					body.labels = labels;
-				}
+				if (body?.kind === "ForStmt") this._forLabels.set(body, labels);
 				const hoisted = this._hoistForInit(body);
 				for (const label of labels) this.line(`${jsSafeName(label)}:`);
 				// Labels in scope of the JS function being emitted (see
@@ -716,14 +713,14 @@ export const statementGenMethods = {
 	},
 
 	_markIndexLvalues(exprs) {
-		for (const e of exprs) if (e.kind === "IndexExpr") e._lvalue = true;
+		for (const e of exprs) if (e.kind === "IndexExpr") this._lvalues.add(e);
 	},
 
 	// Op-assign / inc-dec through a type-parameter pointer needs a settable
 	// target: the erased pointer is a get/set wrapper (struct instantiations
 	// cannot be op-assigned), so target `.value` directly.
 	_markDerefOpTarget(e) {
-		if (this._isTypeParamDerefTarget(e)) e._derefOpTarget = true;
+		if (this._isTypeParamDerefTarget(e)) this._derefOpTargets.add(e);
 	},
 
 	_isStructDerefTarget(l) {
@@ -757,7 +754,7 @@ export const statementGenMethods = {
 		// view.  Field chains (`n.Children = n.Children[:k]`) still copy.
 		const lhs = stmt.lhs[0];
 		if (lhs.kind === "Ident" && this._fnCtx?.params.has(lhs.name)) return;
-		if (sameChain(stmt.lhs[0], r.expr)) r._selfReslice = true;
+		if (sameChain(stmt.lhs[0], r.expr)) this._selfReslices.add(r);
 	},
 
 	// Names of the variables and fields (`.F`) that some `x = x[lo:hi]` in the
@@ -1526,8 +1523,8 @@ export const statementGenMethods = {
 	},
 
 	_genBranchStmt(stmt) {
-		if (stmt._breakLabel) {
-			this.line(`break ${stmt._breakLabel};`);
+		if (this._breakLabels.has(stmt)) {
+			this.line(`break ${this._breakLabels.get(stmt)};`);
 			return;
 		}
 		if (this._inIteratorBody) {
@@ -1636,7 +1633,7 @@ export const statementGenMethods = {
 		const init = stmt.kind === "ForStmt" && stmt.init;
 		if (
 			!init ||
-			stmt._initPre ||
+			this._initPre.has(stmt) ||
 			init.kind !== "DefineStmt" ||
 			this.isRangeFor(stmt) ||
 			stmt.cond?.kind === "RangeExpr" ||
@@ -1651,7 +1648,7 @@ export const statementGenMethods = {
 		this.line(
 			`const ${values.map((v, i) => `${names[i]} = ${v}`).join(", ")};`,
 		);
-		stmt._initPre = names;
+		this._initPre.set(stmt, names);
 		return true;
 	},
 
@@ -1665,7 +1662,7 @@ export const statementGenMethods = {
 		try {
 			this._genForLoop(stmt);
 		} finally {
-			delete stmt._initPre;
+			this._initPre.delete(stmt);
 		}
 		if (hoisted) this._closeHoistedForInit();
 	},
@@ -1689,7 +1686,9 @@ export const statementGenMethods = {
 				this._genSimpleWhileFor(stmt);
 				return;
 			}
-			const init = stmt.init ? this.stmtInline(stmt.init, stmt._initPre) : "";
+			const init = stmt.init
+				? this.stmtInline(stmt.init, this._initPre.get(stmt))
+				: "";
 			const cond = stmt.cond ? this.genExpr(stmt.cond) : "";
 			const post = this._perIterationClones(
 				stmt,
@@ -2202,7 +2201,7 @@ export const statementGenMethods = {
 
 	// Every label of a loop: stacked labels (`a: b: for ...`) all name it.
 	_loopLabels(stmt) {
-		return stmt.labels ?? (stmt.label ? [stmt.label] : []);
+		return this._forLabels.get(stmt) ?? (stmt.label ? [stmt.label] : []);
 	},
 
 	_emitIterTargetDispatch(targetFlag, ownLabels = []) {
@@ -2790,13 +2789,10 @@ export const statementGenMethods = {
 			this._isNamedBoxKind(stmt.tag);
 		// A struct or array tag stays unboxed: concrete cases compare it by
 		// value, and interface cases box the saved copy.
-		if (namedTag) stmt.tag._noNamedBox = true;
-		let tag;
-		try {
-			tag = stmt.tag ? this.genExpr(stmt.tag) : "true";
-		} finally {
-			if (namedTag) delete stmt.tag._noNamedBox;
-		}
+		const genTag = () => (stmt.tag ? this.genExpr(stmt.tag) : "true");
+		const tag = namedTag
+			? this._withNodeFlag("noNamedBox", stmt.tag, genTag)
+			: genTag();
 		if (!stmt.tag) return { tag, caseExpr: (e) => this.genExpr(e) };
 		const t = stmt.tag._type;
 		if (this._isStructOrArrayType(t))
@@ -2932,7 +2928,7 @@ export const statementGenMethods = {
 			) {
 				this._tswBreakCounter = (this._tswBreakCounter ?? 0) + 1;
 				label ??= `__tswb${this._tswBreakCounter}`;
-				node._breakLabel = label;
+				this._breakLabels.set(node, label);
 				return;
 			}
 			forEachChild(node, visit);

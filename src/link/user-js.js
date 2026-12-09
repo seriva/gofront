@@ -10,7 +10,7 @@
 import { resolve } from "node:path";
 import { CodeGen } from "../backend/js/index.js";
 import { log } from "../cli/colors.js";
-import { cloneAst, forEachChild } from "../lower/walk.js";
+import { forEachChild } from "../lower/walk.js";
 
 const USER_MARKER_RE = /^\/\*__GOFRONT_USER:([^*]*)\*\/$/;
 
@@ -194,7 +194,7 @@ function userJs(unit, reach) {
 			boxedGlobals,
 		},
 	);
-	const js = codegen.generateAll(cloneAst(programs), { isTest });
+	const js = codegen.generateAll(programs, { isTest });
 	const out = {
 		js,
 		css: codegen.getCss(),

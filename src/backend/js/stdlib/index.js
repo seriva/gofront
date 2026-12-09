@@ -74,15 +74,11 @@ const dispatchMethods = {
 		if (expr.func?._stdName) return undefined;
 		// Stdlib shims take raw values, not the interface box of a named value.
 		const isNamespace = expr.func?.expr?._type?.kind === "namespace";
-		if (isNamespace) {
-			for (const e of expr.args) if (e) e._noNamedBox = true;
-		}
 		const a = () => expr.args.map((e) => this.genExpr(e));
-		const res = this[method](fn, a, expr);
-		if (res === undefined && isNamespace) {
-			for (const e of expr.args) if (e) delete e._noNamedBox;
-		}
-		return res;
+		if (!isNamespace) return this[method](fn, a, expr);
+		return this._withNodeFlags("noNamedBox", expr.args.filter(Boolean), () =>
+			this[method](fn, a, expr),
+		);
 	},
 };
 

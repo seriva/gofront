@@ -730,7 +730,7 @@ section("code generation reads prepared, frozen programs");
 // programs the way a compile does, freezes them and generates JS from them.
 function generateFrozen(
 	files,
-	{ strict = false, target = "js", freeze = false } = {},
+	{ strict = false, target = "js", freeze = true } = {},
 ) {
 	const programs = Object.entries(files).map(([name, source]) => {
 		const ast = new Parser(
@@ -743,7 +743,7 @@ function generateFrozen(
 	});
 	const checker = new TypeChecker();
 	const errors = checker.checkAll(programs);
-	assertEqual(errors.length, 0, JSON.stringify(errors));
+	assertEqual(errors.map((e) => e.message).join("; "), "");
 	prepareLoweredPrograms(programs, { strict });
 	if (freeze) deepFreezeAll(programs);
 	const gen = () => {
@@ -800,3 +800,304 @@ func main() { println(f()) }
 	);
 	assertEqual(second, first);
 });
+
+const TRANSIENT_FLAGS = [
+	"_complexWrapping",
+	"_ifaceKeying",
+	"_mapKeying",
+	"_anonmWrapping",
+	"_pbsWrapping",
+	"_tpBoxing",
+	"_gmapTagging",
+	"_ityTagging",
+	"_ifaceBoxing",
+	"_hvaWrapping",
+	"_tfnTagging",
+	"_isAddressOf",
+	"_callee",
+	"_noNamedBox",
+	"_lvalue",
+	"_derefOpTarget",
+	"_selfReslice",
+	"_initPre",
+	"_breakLabel",
+	"labels",
+];
+
+// The transient `_flag` properties left on the nodes under `root`.
+function transientFlagsOn(root) {
+	const found = new Set();
+	const seen = new Set();
+	const walk = (n) => {
+		if (!n || typeof n !== "object" || seen.has(n)) return;
+		seen.add(n);
+		for (const k of Object.keys(n)) {
+			if (TRANSIENT_FLAGS.includes(k) && n[k] !== undefined) found.add(k);
+			if (!k.startsWith("_")) walk(n[k]);
+		}
+	};
+	walk(root);
+	return [...found];
+}
+
+test("code generation keeps its transient wrapper flags off the AST", () => {
+	const { programs, first, second } = generateFrozen({
+		"a.go": `package main
+
+type Named int
+type S struct{ a int }
+
+func (s S) Get() int { return s.a }
+
+func show[T any](v T) {
+	println(v)
+	var a any = v
+	_ = a
+}
+
+func pick(a any) int {
+	switch v := a.(type) {
+	case int:
+		for i := 0; i < 3; i++ {
+			if i == v {
+				break
+			}
+		}
+		return v
+	case string:
+		return len(v)
+	}
+	return 0
+}
+
+func main() {
+	var c complex128 = 1
+	m := map[any]int{}
+	m[1] = 2
+	m[Named(3)] += 1
+	arr := map[[2]int]int{}
+	arr[[2]int{1, 2}] = 1
+	xs := []int{1, 2, 3}
+	xs[0] = 5
+	xs = xs[1:]
+	n := 0
+	for n := n; n < 3; n++ {
+	}
+outer:
+	for i := 0; i < 2; i++ {
+	inner:
+		for j := 0; j < 2; j++ {
+			if j == 1 {
+				continue outer
+			}
+			break inner
+		}
+	}
+second:
+	for k := range xs {
+		if k == 1 {
+			break second
+		}
+		continue second
+	}
+	x := S{1}
+	switch x {
+	case S{1}:
+		println("one")
+	}
+	f := x.Get
+	g := func(s string) string { return s }
+	p := &n
+	q := &xs[0]
+	*p = 2
+	var nm Named = 4
+	println(c, f(), g("a"), *q, pick(1), nm, len(m), len(arr))
+	show(1)
+	show("s")
+}
+`,
+	});
+	assertEqual(transientFlagsOn(programs).join(","), "");
+	assertEqual(second, first);
+	assert(first.includes("main"), "generated");
+});
+
+test("stdlib namespace calls and named values generate repeatably from frozen caches", () => {
+	withTempDir(
+		{
+			"main.go": `package main
+import (
+	"fmt"
+	"strings"
+)
+type Named int
+type Pair struct{ a, b int }
+func main() {
+	var n Named = 4
+	var p Pair
+	fmt.Println(n, p, strings.ToUpper("a"))
+	fmt.Printf("%v %d\\n", n, n)
+	var a any = n
+	switch a {
+	case Named(4):
+		fmt.Println("four")
+	}
+}
+`,
+		},
+		(dir) => {
+			const [a, b] = compileTwice(dir);
+			assertEqual(b.js, a.js);
+			assert(a.js.includes("ToUpperCase") || a.js.includes("toUpperCase"));
+		},
+	);
+});
+
+section("code generation renames reserved names without writing to the AST");
+
+test("reserved names, struct keys and shadowing locals generate from frozen programs", () => {
+	const { first, second } = generateFrozen({
+		"a.go": `package main
+
+type S struct{ eval int }
+type Box struct{ class int }
+
+func (b Box) Get() int { return b.class }
+
+func yield(class int) int { return class + 1 }
+
+func main() {
+	s := S{eval: 1}
+	document := 2
+	var Box2 Box
+	class := 3
+	Box2.class = class
+	f := func(eval int) int { return eval + document }
+	println(s.eval, f(yield(1)), Box2.Get())
+	x, document := 4, 5
+	println(x, document)
+	switch v := any(x).(type) {
+	case int:
+		println(v)
+	}
+}
+`,
+	});
+	assertEqual(second, first);
+	assert(/\bclass\$/.test(first) || /\bclass_/.test(first), "class renamed");
+	assert(/\.eval\b/.test(first), "struct key kept");
+});
+
+test("a program with nothing to rename keeps its declarations as they are", () => {
+	const { programs } = generateFrozen({
+		"a.go": `package main
+func add(a, b int) int { return a + b }
+func main() { println(add(1, 2)) }
+`,
+	});
+	const codegen = new CodeGen(new TypeChecker(), new Map(), new Set(), {});
+	codegen._classBindings = new Set();
+	const decls = programs[0].decls;
+	const renamed = codegen._renameReservedIdents(decls);
+	assert(renamed === decls, "the declaration list is the original");
+	for (let i = 0; i < decls.length; i++)
+		assert(renamed[i] === decls[i], "declaration is the original node");
+});
+
+test("templ and css components with reserved names generate from frozen caches", () => {
+	withTempDir(
+		{
+			"main.go": `package main
+func main() {
+	gom.Mount("#app", Card("x"))
+}`,
+			"card.templ": `package main
+
+css cardStyle() {
+	color: red;
+}
+
+templ Card(class string) {
+	<div class={ cardStyle() } id={ class }>{ class }</div>
+}`,
+		},
+		(dir) => {
+			const [a, b] = compileTwice(dir);
+			assertEqual(b.js, a.js);
+		},
+	);
+});
+
+section("generated JS never copies the AST");
+
+for (const target of ["js", "both", "wasm"]) {
+	test(`warm rebuilds on frozen caches match a cold build: embed, defer, reserved names, stdlib vars (${target})`, () => {
+		withTempDir(
+			{
+				"a.txt": "hello",
+				"main.go": `//gofront:target ${target}
+package main
+import "./lib"
+func main() { println(lib.Run(), lib.Text(), lib.Fail()) }
+`,
+				"lib/lib.go": `//gofront:target ${target}
+package lib
+
+import (
+	_ "embed"
+	"errors"
+	"io"
+)
+
+//go:embed t.txt
+var text string
+
+func g() {}
+
+var f = func() int {
+	${target === "wasm" ? "" : "defer g()"}
+	s := []int{1, 2, 3}
+	n := 0
+	for i := range s {
+		n += s[i]
+	}
+	return n
+}
+
+var bad = errors.New("bad")
+
+func Run() int {
+	class := f()
+	document := class + 1
+	return document
+}
+
+func Text() string { return text }
+
+func Fail() bool { return bad != nil && io.EOF != nil }
+`,
+				"lib/t.txt": "hello",
+			},
+			(dir) => {
+				const build = (options = {}) => {
+					const res = compileDir(dir, options);
+					return {
+						js: res.js,
+						wasm: res.wasm ? Buffer.from(res.wasm).toString("hex") : "",
+					};
+				};
+				withFrozenDefaultCache(() =>
+					withFrozenParseCache(() => {
+						const first = build();
+						const again = build();
+						assertEqual(again.js, first.js);
+						assertEqual(again.wasm, first.wasm);
+						const cold = build({ packageCache: new PackageCache() });
+						assertEqual(cold.js, first.js);
+						assertEqual(cold.wasm, first.wasm);
+					}),
+				);
+			},
+		);
+	});
+}
