@@ -3549,7 +3549,7 @@ export class StmtsEmitter {
 		}
 
 		if (isStringType(iterType, this.mod.checker)) {
-			this._emitRangeStringForStmt(stmt, iterExpr, iterType, lhs, isAssign);
+			this._emitRangeStringForStmt(stmt, iterExpr, lhs, isAssign);
 			restoreShadowed();
 			return;
 		}
@@ -3697,7 +3697,7 @@ export class StmtsEmitter {
 	}
 
 	// Range over a string by UTF-16 code point.
-	_emitRangeStringForStmt(stmt, iterExpr, iterType, lhs, isAssign) {
+	_emitRangeStringForStmt(stmt, iterExpr, lhs, isAssign) {
 		const strTmp = this.acquireTemp("externref");
 		this.emitExpr(iterExpr, "externref");
 		this.pushInstruction({ op: "local.set", index: strTmp });

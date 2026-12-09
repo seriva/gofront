@@ -3910,15 +3910,15 @@ export const expressionGenMethods = {
 				case "map":
 					return !this.strict;
 				case "named":
-					return t.underlying?.kind === "basic" ||
+					return !(
+						t.underlying?.kind === "basic" ||
 						t.underlying?.kind === "slice" ||
 						t.underlying?.kind === "pointer" ||
 						t.underlying?.kind === "func" ||
 						t.underlying?.kind === "interface" ||
 						t.underlying?.kind === "chan" ||
 						(t.underlying?.kind === "map" && this.strict)
-						? false
-						: true;
+					);
 				default:
 					return true;
 			}
