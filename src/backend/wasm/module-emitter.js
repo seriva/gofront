@@ -3,7 +3,6 @@
 
 import { promotesMethod } from "../../typechecker/types.js";
 import { namedUnderlying } from "../shared/named-underlying.js";
-import { wTypeKey } from "./boundary.js";
 import { hasErrorUsage, hasPanicNilUsage } from "./prescan.js";
 import {
 	ERROR_STRUCT,
@@ -18,6 +17,8 @@ import {
 	structFieldList,
 	structFieldsKey,
 	toWasmType,
+	wasmSigKey,
+	wasmTypeKey,
 } from "./types.js";
 
 // Whether the wasm struct `info` has a field (embedded or not) named `name`.
@@ -611,8 +612,7 @@ export class ModuleEmitter {
 
 	getArrayType(elemGoType) {
 		const elemWType = toWasmType(elemGoType, this.checker, this);
-		const key =
-			typeof elemWType === "string" ? elemWType : JSON.stringify(elemWType);
+		const key = wasmTypeKey(elemWType);
 		if (this.arrayTypes.has(key)) {
 			return this.arrayTypes.get(key);
 		}
@@ -629,8 +629,7 @@ export class ModuleEmitter {
 			this.arrayTypes,
 			key,
 			arrInfo,
-			() =>
-				typeof elemWType === "string" ? elemWType : JSON.stringify(elemWType),
+			() => wasmTypeKey(elemWType),
 			() => !hasBackRef(elemWType),
 		);
 		return arrInfo;
@@ -649,8 +648,7 @@ export class ModuleEmitter {
 
 	getSliceType(elemGoType) {
 		const elemWType = toWasmType(elemGoType, this.checker, this);
-		const key =
-			typeof elemWType === "string" ? elemWType : JSON.stringify(elemWType);
+		const key = wasmTypeKey(elemWType);
 		if (this.sliceTypes.has(key)) {
 			return this.sliceTypes.get(key);
 		}
@@ -709,8 +707,7 @@ export class ModuleEmitter {
 			this.sliceTypes,
 			key,
 			sliceInfo,
-			() =>
-				typeof elemWType === "string" ? elemWType : JSON.stringify(elemWType),
+			() => wasmTypeKey(elemWType),
 			() => !hasBackRef(elemWType),
 		);
 		return sliceInfo;
@@ -785,9 +782,9 @@ export class ModuleEmitter {
 			keyWType === "v128" ||
 			pointerBase(keyGoType, this.checker) ||
 			isArrayType(keyGoType, this.checker)
-				? `${wTypeKey(keyWType)}_${goTypeKey(keyGoType, this.checker)}`
-				: wTypeKey(keyWType);
-		const key = `${keyPart}:${wTypeKey(valWType)}`;
+				? `${wasmTypeKey(keyWType)}_${goTypeKey(keyGoType, this.checker)}`
+				: wasmTypeKey(keyWType);
+		const key = `${keyPart}:${wasmTypeKey(valWType)}`;
 		if (this.mapTypes.has(key)) {
 			return this.mapTypes.get(key);
 		}
@@ -891,9 +888,9 @@ export class ModuleEmitter {
 					keyWType === "v128" ||
 					pointerBase(keyGoType, this.checker) ||
 					isArrayType(keyGoType, this.checker)
-						? `${wTypeKey(keyWType)}_${goTypeKey(keyGoType, this.checker)}`
-						: wTypeKey(keyWType);
-				return `${kp}:${wTypeKey(valWType)}`;
+						? `${wasmTypeKey(keyWType)}_${goTypeKey(keyGoType, this.checker)}`
+						: wasmTypeKey(keyWType);
+				return `${kp}:${wasmTypeKey(valWType)}`;
 			},
 			() => !hasBackRef(keyWType) && !hasBackRef(valWType),
 			setMapKey,
@@ -962,11 +959,7 @@ export class ModuleEmitter {
 	}
 
 	getEnvType(fieldTypes) {
-		const key = fieldTypes
-			.map((f) =>
-				typeof f.wType === "object" ? JSON.stringify(f.wType) : f.wType,
-			)
-			.join(",");
+		const key = fieldTypes.map((f) => wasmTypeKey(f.wType)).join(",");
 		if (this.envTypes.has(key)) {
 			return this.envTypes.get(key);
 		}
@@ -1160,7 +1153,7 @@ export class ModuleEmitter {
 	}
 
 	_sigKey(params, results) {
-		return `${params.map((p) => (typeof p === "object" ? JSON.stringify(p) : p)).join(",")}=>${results.map((r) => (typeof r === "object" ? JSON.stringify(r) : r)).join(",")}`;
+		return `${wasmSigKey(params)}=>${wasmSigKey(results)}`;
 	}
 
 	getTypeIndex(params, results) {

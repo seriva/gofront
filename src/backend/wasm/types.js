@@ -15,6 +15,32 @@ export { isComplex, isComplex64 };
 
 // The interface an uncaught `panic` value is tested against to print its
 // `String()` (after `error`), and the dispatcher that calls it.
+// Canonical, identifier-safe key for one wasm value type.  Independent of
+// object key order; nullable refs spell `r<idx>` / `h<heap>` (facade names
+// depend on that), non-nullable refs `R<idx>` / `H<heap>`, unresolved
+// recursive back-refs `b<id>`, numeric valtypes `n<n>`.
+export function wasmTypeKey(wType) {
+	if (typeof wType === "string") return wType;
+	if (typeof wType === "number") return `n${wType}`;
+	if (wType && wType._backRef !== undefined) return `b${wType._backRef}`;
+	const nn = wType?.nullable === false;
+	if (wType && typeof wType.typeIndex === "number")
+		return `${nn ? "R" : "r"}${wType.typeIndex}`;
+	return `${nn ? "H" : "h"}${wType?.heapType ?? "any"}`;
+}
+
+// Key for a list of wasm types.
+export function wasmSigKey(wTypes) {
+	return wTypes.map(wasmTypeKey).join("_");
+}
+
+export function wasmTypesEqual(a, b) {
+	return (
+		a.length === b.length &&
+		a.every((t, i) => wasmTypeKey(t) === wasmTypeKey(b[i]))
+	);
+}
+
 export const PANIC_STRINGER = {
 	kind: "interface",
 	methods: new Map([

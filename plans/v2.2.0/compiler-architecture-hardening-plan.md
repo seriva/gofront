@@ -154,19 +154,19 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02) showed that several items 
   - Done when: Zero `.kind =` and `delete node.expr`/`delete node.field` mutations remain in `src/link/wasm.js`, `_liftedName` is removed from `src/backend/wasm/index.js`, and `node test/unit/run.js compiler/link.test.js wasm/` + `npm run check` pass.
 
 ### Phase 4: Canonical WASM type keys & `addBoundaryHelpers` / `compileWasmModule` decomposition
-- [ ] Task 4.1: Add `wasmTypeKey`, `wasmSigKey`, and `wasmTypesEqual` and replace all 7 `JSON.stringify` WASM type-key sites
+- [x] Task 4.1: Add `wasmTypeKey`, `wasmSigKey`, and `wasmTypesEqual` and replace all 7 `JSON.stringify` WASM type-key sites
   - Files: `src/backend/wasm/types.js`, `src/backend/wasm/module-emitter.js`, `src/backend/wasm/emit.js`
   - Test: `test/unit/wasm/encode.test.js` (failing unit tests written first for `wasmTypeKey`, `wasmSigKey`, and `wasmTypesEqual`: primitive strings, numeric valtypes (`n<n>`), nullable vs non-nullable `typeIndex` and `heapType` refs give distinct keys, nullable refs spell `r<idx>`/`h<heap>`, every key matches `/^[A-Za-z0-9_]+$/`, and key-order independence `{ kind: "ref", nullable: true, typeIndex: 4 }` vs `{ typeIndex: 4, nullable: true, kind: "ref" }`)
   - Done when: All 7 `JSON.stringify` `wType` keying/comparison sites in `module-emitter.js` and `emit.js` use `wasmTypeKey`/`wasmSigKey`/`wasmTypesEqual`, `node test/unit/run.js wasm/` passes, and `npm run check` passes.
-- [ ] Task 4.2: Replace `boundary.js` `wTypeKey` with `wasmTypeKey`
+- [x] Task 4.2: Replace `boundary.js` `wTypeKey` with `wasmTypeKey`
   - Files: `src/backend/wasm/boundary.js`, `src/backend/wasm/module-emitter.js`
   - Test: `test/unit/wasm/boundary.test.js` (failing test written first: `boundary.js` no longer exports `wTypeKey`; a boundary module exporting `[]Point`, `[3]Point`, `map[string]Point`, and `map[int][]float32` produces the same facade identifiers (`mapin_*`, `__impl$*`, slice/array helper names) as before — hard-code the names captured on `main` before the change)
   - Done when: `grep -rn "wTypeKey" src` prints nothing, `classifySlice`/`classifyArray` keys and `getMapType` keys use `wasmTypeKey`, and `node test/unit/run.js wasm/` + `npm run check` pass.
-- [ ] Task 4.3: Decompose `addBoundaryHelpers` (576L) into per-category helper builders
+- [x] Task 4.3: Decompose `addBoundaryHelpers` (576L) into per-category helper builders
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js` (verify SIMD, struct, anonymous struct, array, slice, map, closure, interface, shared buffer, error, and const/var boundary exports compile to valid WASM and pass all assertions)
   - Done when: `addBoundaryHelpers` is under 120 lines and delegates to `addSimdBoundaryHelpers`, `addAggregateBoundaryHelpers`, and `addCallableAndGlobalBoundaryHelpers`, and `node test/unit/run.js wasm/boundary.test.js wasm/simd.test.js` + `npm run check` pass.
-- [ ] Task 4.4: Decompose `compileWasmModule` (877L) into its 5 pipeline stage helpers
+- [x] Task 4.4: Decompose `compileWasmModule` (877L) into its 5 pipeline stage helpers
   - Files: `src/backend/wasm/index.js`
   - Test: `test/unit/wasm/closures.test.js` and `test/unit/wasm/generics.test.js` (verify multi-function, closure-lifting, generic, interface-dispatch, and boundary-linked WASM modules pass `WebAssembly.validate` and produce identical output)
   - Done when: `compileWasmModule` is under 120 lines and delegates cleanly to `collectModuleDecls`, `prescanModuleImports`, `registerModuleFuncs`, `emitModuleBodies`, and `emitModuleBoundary`, and `node test/unit/run.js wasm/` + `npm run check` pass.

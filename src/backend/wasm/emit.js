@@ -25,6 +25,9 @@ import {
 	resolvedType,
 	structFieldList,
 	toWasmType,
+	wasmSigKey,
+	wasmTypeKey,
+	wasmTypesEqual,
 } from "./types.js";
 
 // The emitter is one class split over several files by concern. Methods from
@@ -43,7 +46,10 @@ const SCOPED_STMTS = new Set([
 // whose parameters or results have other types (csv.Writer.Write(record
 // []string) error vs io.Writer.Write(p []byte) (int, error)).
 function sameTypes(a, b) {
-	return JSON.stringify(a) === JSON.stringify(b);
+	if (a == null || b == null) return a === b;
+	if (Array.isArray(a) || Array.isArray(b))
+		return Array.isArray(a) && Array.isArray(b) && wasmTypesEqual(a, b);
+	return wasmTypeKey(a) === wasmTypeKey(b);
 }
 
 function sameParams(c, params, paramTypes) {
@@ -1442,10 +1448,7 @@ export class FunctionEmitter {
 			// Only methods with the dispatcher's own result shape are callable
 			// (e.g. `Unwrap() []error` is not an `Unwrap() error`).
 			const want = this.mod.funcReturnTypesByIdx.get(fn._globalFuncIndex);
-			const key = (ts) =>
-				ts
-					.map((t) => (typeof t === "object" ? JSON.stringify(t) : t))
-					.join(",");
+			const key = wasmSigKey;
 			candidates = candidates.filter((c) => {
 				const got = this.mod.funcReturnTypesByIdx.get(c.funcIndex);
 				return (

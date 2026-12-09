@@ -17,6 +17,11 @@ import {
 	hasNativeWasmOpt,
 	optimizeWasm,
 } from "../../../src/backend/wasm/optimize.js";
+import {
+	wasmSigKey,
+	wasmTypeKey,
+	wasmTypesEqual,
+} from "../../../src/backend/wasm/types.js";
 import { compileWasm } from "../../../src/compiler.js";
 import { assert, assertEqual, section, test } from "../helpers.js";
 
@@ -530,4 +535,46 @@ test("_orderConstInits orders dependent constants topologically", () => {
 	];
 	const names = _orderConstInits(entries).map((e) => e.name);
 	assertArrayEqual(names, ["C", "B", "A", "D"]);
+});
+
+test("wasmTypeKey: primitives, numeric valtypes and identifier safety", () => {
+	assertEqual(wasmTypeKey("i32"), "i32");
+	assertEqual(wasmTypeKey(0x7f), "n127");
+	const keys = [
+		"i64",
+		0x7f,
+		{ kind: "ref", nullable: true, typeIndex: 4 },
+		{ kind: "ref", nullable: false, typeIndex: 4 },
+		{ kind: "ref", nullable: true, heapType: "any" },
+		{ kind: "ref", nullable: false, heapType: "any" },
+		{ kind: "ref", nullable: true, heapType: "any", _backRef: 3 },
+	].map(wasmTypeKey);
+	for (const k of keys) assert(/^[A-Za-z0-9_]+$/.test(k), `unsafe key ${k}`);
+	assertEqual(new Set(keys).size, keys.length);
+});
+
+test("wasmTypeKey: nullable refs keep r<idx>/h<heap> spelling", () => {
+	assertEqual(wasmTypeKey({ kind: "ref", nullable: true, typeIndex: 4 }), "r4");
+	assertEqual(
+		wasmTypeKey({ kind: "ref", nullable: true, heapType: "eq" }),
+		"heq",
+	);
+});
+
+test("wasmTypeKey: independent of object key order", () => {
+	assertEqual(
+		wasmTypeKey({ kind: "ref", nullable: true, typeIndex: 4 }),
+		wasmTypeKey({ typeIndex: 4, nullable: true, kind: "ref" }),
+	);
+});
+
+test("wasmSigKey and wasmTypesEqual compare type lists", () => {
+	const a = [{ kind: "ref", nullable: true, typeIndex: 2 }, "i32"];
+	const b = [{ typeIndex: 2, nullable: true, kind: "ref" }, "i32"];
+	assertEqual(wasmSigKey(a), wasmSigKey(b));
+	assert(wasmTypesEqual(a, b));
+	assert(!wasmTypesEqual(a, [a[0]]));
+	assert(
+		!wasmTypesEqual(a, [{ kind: "ref", nullable: false, typeIndex: 2 }, "i32"]),
+	);
 });
