@@ -108,19 +108,19 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02) showed that several items 
 ## Implementation Tasks
 
 ### Phase 1: Eliminate per-compile module-level mutable state
-- [ ] Task 1.1: Move `v128Conv` off module scope in `src/backend/wasm/boundary.js`
+- [x] Task 1.1: Move `v128Conv` off module scope in `src/backend/wasm/boundary.js`
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js` (regression test, passes before and after — the hazard is latent: compile a SIMD module with `v128` boundary exports, then a non-SIMD module, then a second SIMD module with a different import count in the same process, asserting valid WASM and expected results)
   - Done when: `const v128Conv = { from: null, to: null }` at module scope is removed, `v128Conv` is created per `addBoundaryHelpers` call with `fromExt`/`toExt` built as closures over it, `grep -n "^const v128Conv\|^function fromExt\|^function toExt" src/backend/wasm/boundary.js` prints nothing, and `node test/unit/run.js wasm/boundary.test.js wasm/simd.test.js` + `npm run check` pass.
-- [ ] Task 1.2: Replace module-level `recvCounter` and `bundled` in `src/backend/wasm/method-expr.js` with per-call context
+- [x] Task 1.2: Replace module-level `recvCounter` and `bundled` in `src/backend/wasm/method-expr.js` with per-call context
   - Files: `src/backend/wasm/method-expr.js`
   - Test: `test/unit/wasm/closures.test.js` (regression test, passes before and after — both globals are reset on entry today: trigger the `assertForwardable` error on a stdlib callback value in WASM, then compile a separate valid WASM program using method values and assert clean compilation and identical deterministic output across repeated compiles)
   - Done when: `let recvCounter` and `let bundled` are removed from module scope, `desugarMethodExprs` passes a fresh `{ recvCounter: 0, bundled: bundledPackages }` context through its helpers, and `node test/unit/run.js wasm/closures.test.js wasm/generics.test.js` + `npm run check` pass.
-- [ ] Task 1.3: Replace module-level `defargCounter` and `fwdCounter` with per-call contexts
+- [x] Task 1.3: Replace module-level `defargCounter` and `fwdCounter` with per-call contexts
   - Files: `src/lower/functions.js`
   - Test: `test/unit/compiler/lower.test.js` (regression test: `normalizeDefers` and `splitForwardedTuples` on two fresh parses of the same program with `defer f(x)`, deferred method values, and forwarded tuples yield identical `__defarg$N`/`__defrecv$N`/`__deffn$N`/`__fwd$N` names, also after a first call that throws mid-walk)
   - Done when: `grep -nE "^let (defargCounter|fwdCounter)" src/lower/functions.js` prints nothing, both counters live on per-call context objects, and `node test/unit/run.js compiler/lower.test.js wasm/defer_recover.test.js` + `npm run check` pass.
-- [ ] Task 1.4: Thread `iterStateCounter` through `lower()` → `analyzeCaptures` → `getOrCreateIteratorFuncLit`
+- [x] Task 1.4: Thread `iterStateCounter` through `lower()` → `analyzeCaptures` → `getOrCreateIteratorFuncLit`
   - Files: `src/lower/range.js`, `src/lower/captures.js`, `src/lower/index.js`
   - Test: `test/unit/compiler/lower.test.js` (failing test written first: `range.js` no longer exports `resetIterStateCounter`; `getOrCreateIteratorFuncLit(stmt)` without a context on a range-over-func `ForStmt` lacking `_iterStateName` throws an internal-error message (assert the substring), while with a memoized `_iterStateName` it returns the cached literal; two `lower()` calls on fresh parses of a program with range-over-func in `main`, a closure, and a generic function produce identical `_iterStateName`s starting at `__iterState$1`)
   - Done when: zero module-level `let *Counter` remain in `src/lower/`, `lower()` owns the iterator-state counter, no WASM backend call mints a name (the backend call sites are unchanged), and `node test/unit/run.js compiler/lower.test.js wasm/` + `npm run check` pass.

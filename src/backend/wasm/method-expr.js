@@ -59,9 +59,8 @@ function methodCall(sel, recvExpr, args, fnType) {
 
 // Each method value's outer literal gets its own receiver name: captures are
 // resolved by name, so two method values of different receiver types in one
-// function must not share `recv$`.
-let recvCounter = 0;
-let bundled = null;
+// function must not share `recv$`. The counter lives on the per-call `ctx`
+// ({ recvCounter, bundled }) created by desugarMethodExprs.
 
 function forwardingFuncLit(sel, recvName = "recv$") {
 	const fnType = sel._type;
@@ -99,7 +98,7 @@ function isInterfaceRecv(t) {
 	return (t?.underlying ?? t)?.kind === "interface";
 }
 
-function methodValueLit(sel) {
+function methodValueLit(sel, ctx) {
 	const fnType = sel._type;
 	let recvType = sel.expr._type;
 	let recvArg = sel.expr;
@@ -130,7 +129,7 @@ function methodValueLit(sel) {
 		};
 	}
 	const params = fnType.params ?? [];
-	const recvName = `recv$${recvCounter++}`;
+	const recvName = `recv$${ctx.recvCounter++}`;
 	const inner = forwardingFuncLit(
 		{
 			...sel,
@@ -173,12 +172,12 @@ function methodValueLit(sel) {
 // True for a stdlib function used as a value: `pkg.Fn` on an imported
 // package that is not bundled GoFront source (those resolve as plain
 // functions), with a concrete (non-generic) func type.
-function isStdlibFuncValue(node) {
+function isStdlibFuncValue(node, ctx) {
 	if (node?.kind !== "SelectorExpr" || node._type?.kind !== "func")
 		return false;
 	const ns = node.expr;
 	if (ns?.kind !== "Ident" || ns._type?.kind !== "namespace") return false;
-	return !bundled?.has(ns.name) && !hasTypeParam(node._type);
+	return !ctx.bundled?.has(ns.name) && !hasTypeParam(node._type);
 }
 
 function hasTypeParam(t) {
@@ -309,8 +308,11 @@ function stdlibFuncLit(sel) {
 	};
 }
 
-function rewrite(node, isCallee) {
-	return rewriteMethods(node, isCallee) ?? rewriteStdlibValue(node, isCallee);
+function rewrite(node, isCallee, ctx) {
+	return (
+		rewriteMethods(node, isCallee, ctx) ??
+		rewriteStdlibValue(node, isCallee, ctx)
+	);
 }
 
 // The forwarder passes plain operands and returns one value, so a stdlib
@@ -329,8 +331,8 @@ function assertForwardable(sel) {
 		);
 }
 
-function rewriteStdlibValue(node, isCallee) {
-	if (isCallee || !isStdlibFuncValue(node)) return null;
+function rewriteStdlibValue(node, isCallee, ctx) {
+	if (isCallee || !isStdlibFuncValue(node, ctx)) return null;
 	assertForwardable(node);
 	return stdlibFuncLit(node);
 }
@@ -343,7 +345,7 @@ function typedNilReceiver(recv, recvType) {
 		: recv;
 }
 
-function rewriteMethods(node, isCallee) {
+function rewriteMethods(node, isCallee, ctx) {
 	if (node?.kind === "SelectorExpr" && node._isMethodExpr && node._type)
 		return forwardingFuncLit(node);
 	if (
@@ -352,7 +354,7 @@ function rewriteMethods(node, isCallee) {
 		node._type?.kind === "func" &&
 		!isCallee
 	)
-		return methodValueLit(node);
+		return methodValueLit(node, ctx);
 	if (
 		node?.kind === "CallExpr" &&
 		node.func?.kind === "SelectorExpr" &&
@@ -376,33 +378,35 @@ function rewriteMethods(node, isCallee) {
 
 /** Rewrites method expressions in place; true if anything changed. */
 export function desugarMethodExprs(node, bundledPackages = null) {
-	recvCounter = 0;
-	bundled = bundledPackages;
-	return desugar(node);
+	return desugar(node, { recvCounter: 0, bundled: bundledPackages });
 }
 
-function desugar(node) {
+function desugar(node, ctx) {
 	if (!node || typeof node !== "object") return false;
 	let changed = false;
 	if (Array.isArray(node)) {
 		for (let i = 0; i < node.length; i++) {
-			const r = rewrite(node[i]);
+			const r = rewrite(node[i], undefined, ctx);
 			if (r) {
 				node[i] = r;
 				changed = true;
 			}
-			changed = desugar(node[i]) || changed;
+			changed = desugar(node[i], ctx) || changed;
 		}
 		return changed;
 	}
 	for (const key of Object.keys(node)) {
 		if (key.charCodeAt(0) === 95) continue; // "_" side tables
-		const r = rewrite(node[key], node.kind === "CallExpr" && key === "func");
+		const r = rewrite(
+			node[key],
+			node.kind === "CallExpr" && key === "func",
+			ctx,
+		);
 		if (r) {
 			node[key] = r;
 			changed = true;
 		}
-		changed = desugar(node[key]) || changed;
+		changed = desugar(node[key], ctx) || changed;
 	}
 	return changed;
 }

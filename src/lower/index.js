@@ -25,7 +25,6 @@ import {
 } from "./functions.js";
 import { computeGlobalAnalysis, lowerEmbeds } from "./globals.js";
 import { OwnershipContext, takesElementAddress } from "./ownership.js";
-import { resetIterStateCounter } from "./range.js";
 
 export { takesElementAddress };
 
@@ -51,6 +50,9 @@ class LowerResult {
 		this.cachedGlobalsByFunc = new Map();
 		// True when some code takes `&xs[i]` (see takesElementAddress)
 		this.elemAddrTaken = false;
+		// Numbers this result's iterator state variables from 1. Owned here (not
+		// module state) so synthesized functions lowered later share the sequence.
+		this.iterCtx = { iterStateCounter: 0 };
 	}
 }
 
@@ -67,7 +69,7 @@ export function lowerFunction(res, d) {
 		hasDefer: hasDefer(d.body),
 		namedReturns: extractNamedReturns(d),
 	});
-	res.captures.set(d, analyzeCaptures(d));
+	res.captures.set(d, analyzeCaptures(d, res.iterCtx));
 
 	const escapingParams = new Set();
 	for (const p of d.params ?? []) {
@@ -90,7 +92,6 @@ export function lower(programOrPrograms, checker = null) {
 		? programOrPrograms
 		: [programOrPrograms];
 
-	resetIterStateCounter();
 	splitForwardedTuples(programs);
 	normalizeDefers(programs);
 	lowerEmbeds(programs);

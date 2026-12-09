@@ -967,8 +967,8 @@ function isGcRef(wType) {
 	return wType === "anyref" || (typeof wType === "object" && wType !== null);
 }
 // A v128 crosses as an externref holding a GC array of its four i32 lanes;
-// the converting helpers are registered first thing in addBoundaryHelpers.
-const v128Conv = { from: null, to: null };
+// the converting helpers are registered first thing in addBoundaryHelpers,
+// which owns the per-call `v128Conv` slots that extConverters closes over.
 
 function extType(wType, is64 = false) {
 	if (wType === "v128") return "externref";
@@ -981,25 +981,30 @@ function needsConv(wTypes, descs = []) {
 		(w, i) => (w === "i64" && !descs[i]?.is64) || w === "v128" || isGcRef(w),
 	);
 }
-// Instructions converting the value on the stack from its boundary form.
-function fromExt(wType, is64 = false) {
-	if (wType === "v128") return [{ op: "call", funcIndex: v128Conv.from }];
-	if (wType === "i64") return is64 ? [] : [{ op: "i64.trunc_sat_f64_s" }];
-	if (wType === "anyref") return [{ op: "any.convert_extern" }];
-	if (isGcRef(wType)) {
-		const out = [{ op: "any.convert_extern" }];
-		if (wType.typeIndex !== undefined)
-			out.push({ op: "ref.cast_null", typeIndex: wType.typeIndex });
-		return out;
+// Boundary converters closed over one call's `v128Conv` ({ from, to } function
+// indices, filled in once the v128 helpers are registered).
+function extConverters(v128Conv) {
+	// Instructions converting the value on the stack from its boundary form.
+	function fromExt(wType, is64 = false) {
+		if (wType === "v128") return [{ op: "call", funcIndex: v128Conv.from }];
+		if (wType === "i64") return is64 ? [] : [{ op: "i64.trunc_sat_f64_s" }];
+		if (wType === "anyref") return [{ op: "any.convert_extern" }];
+		if (isGcRef(wType)) {
+			const out = [{ op: "any.convert_extern" }];
+			if (wType.typeIndex !== undefined)
+				out.push({ op: "ref.cast_null", typeIndex: wType.typeIndex });
+			return out;
+		}
+		return [];
 	}
-	return [];
-}
-// Instructions converting the value on the stack to its boundary form.
-function toExt(wType, is64 = false) {
-	if (wType === "v128") return [{ op: "call", funcIndex: v128Conv.to }];
-	if (wType === "i64") return is64 ? [] : [{ op: "f64.convert_i64_s" }];
-	if (isGcRef(wType)) return [{ op: "extern.convert_any" }];
-	return [];
+	// Instructions converting the value on the stack to its boundary form.
+	function toExt(wType, is64 = false) {
+		if (wType === "v128") return [{ op: "call", funcIndex: v128Conv.to }];
+		if (wType === "i64") return is64 ? [] : [{ op: "f64.convert_i64_s" }];
+		if (isGcRef(wType)) return [{ op: "extern.convert_any" }];
+		return [];
+	}
+	return { fromExt, toExt };
 }
 // Rewrites the values on top of the stack (types `wTypes`) with `conv`,
 // spilling through locals starting at `localBase` when more than one.
@@ -1079,6 +1084,8 @@ function typeAt(mod, index) {
 export function addBoundaryHelpers(mod, meta) {
 	const needs = meta._needs ?? collectNeeds(meta);
 	const importFuncCount = mod.imports.filter((i) => i.kind === "func").length;
+	const v128Conv = { from: null, to: null };
+	const { fromExt, toExt } = extConverters(v128Conv);
 
 	const addFunc = (
 		name,

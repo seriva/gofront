@@ -2031,6 +2031,43 @@ func main() { _ = sim.Scale }
 	assert(Object.is(out[1], -0), "-0 survives");
 });
 
+test("v128 boundary state does not leak between sequential compiles", async () => {
+	const main = `package main
+
+import "./sim"
+
+func main() { _ = sim.Scale }
+`;
+	const plain = `//gofront:target wasm
+package sim
+
+func Scale(a int32, k int32) int32 { return a * k }
+`;
+	const simdWithImports = `//gofront:target wasm
+package sim
+
+import "gofront/simd"
+
+func Scale(v simd.F32x4, k float32) simd.F32x4 { return v.Mul(simd.Splat(k)) }
+`;
+	const run = async (src, call) => {
+		const res = await compileHybridProject(
+			{ "sim/sim.go": src, "main.go": main },
+			{ exports: ["Scale"] },
+		);
+		call(res.mod);
+	};
+	const simdCall = (m) =>
+		assertEqual(
+			JSON.stringify(Array.from(m.Scale(new Float32Array([1, 2, 3, 4]), 2))),
+			"[2,4,6,8]",
+		);
+	await run(SIMD_BOUNDARY("wasm"), simdCall);
+	await run(plain, (m) => assertEqual(m.Scale(3, 4), 12));
+	await run(simdWithImports, simdCall);
+	await run(SIMD_BOUNDARY("wasm"), simdCall);
+});
+
 section("JS <-> WASM boundary — []simd.F32x4");
 
 for (const target of ["wasm"]) {
