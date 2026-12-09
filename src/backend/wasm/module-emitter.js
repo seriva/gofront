@@ -3,7 +3,6 @@
 
 import { promotesMethod } from "../../typechecker/types.js";
 import { namedUnderlying } from "../shared/named-underlying.js";
-import { wTypeKey } from "./boundary.js";
 import { hasErrorUsage, hasPanicNilUsage } from "./prescan.js";
 import {
 	ERROR_STRUCT,
@@ -783,9 +782,9 @@ export class ModuleEmitter {
 			keyWType === "v128" ||
 			pointerBase(keyGoType, this.checker) ||
 			isArrayType(keyGoType, this.checker)
-				? `${wTypeKey(keyWType)}_${goTypeKey(keyGoType, this.checker)}`
-				: wTypeKey(keyWType);
-		const key = `${keyPart}:${wTypeKey(valWType)}`;
+				? `${wasmTypeKey(keyWType)}_${goTypeKey(keyGoType, this.checker)}`
+				: wasmTypeKey(keyWType);
+		const key = `${keyPart}:${wasmTypeKey(valWType)}`;
 		if (this.mapTypes.has(key)) {
 			return this.mapTypes.get(key);
 		}
@@ -889,9 +888,9 @@ export class ModuleEmitter {
 					keyWType === "v128" ||
 					pointerBase(keyGoType, this.checker) ||
 					isArrayType(keyGoType, this.checker)
-						? `${wTypeKey(keyWType)}_${goTypeKey(keyGoType, this.checker)}`
-						: wTypeKey(keyWType);
-				return `${kp}:${wTypeKey(valWType)}`;
+						? `${wasmTypeKey(keyWType)}_${goTypeKey(keyGoType, this.checker)}`
+						: wasmTypeKey(keyWType);
+				return `${kp}:${wasmTypeKey(valWType)}`;
 			},
 			() => !hasBackRef(keyWType) && !hasBackRef(valWType),
 			setMapKey,

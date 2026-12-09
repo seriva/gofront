@@ -60,6 +60,7 @@ import {
 	isStructType,
 	resolvedType,
 	structFieldList,
+	wasmTypeKey,
 } from "./types.js";
 
 // ── Type classification ──────────────────────────────────────
@@ -84,14 +85,6 @@ const UNSIGNED = new Set([
 	"uintptr",
 	"byte",
 ]);
-
-export function wTypeKey(wType) {
-	if (typeof wType === "string") return wType;
-	if (wType && typeof wType.typeIndex === "number")
-		return `r${wType.typeIndex}`;
-	if (wType && wType._backRef !== undefined) return `b${wType._backRef}`;
-	return `h${wType?.heapType ?? "any"}`;
-}
 
 function toRef(info) {
 	return { kind: "ref", nullable: true, typeIndex: info.typeIndex };
@@ -405,7 +398,7 @@ function classifySlice(t, mod) {
 		// []F32x4 and []Mask32x4 share a wasm slice type but cross differently,
 		// so they get separate helper keys.
 		key:
-			wTypeKey(sliceInfo.elemWType) +
+			wasmTypeKey(sliceInfo.elemWType) +
 			(elem.k === "f32x4" || elem.k === "mask4"
 				? `_${elem.k}`
 				: elem.is64
@@ -430,7 +423,7 @@ function classifyArray(t, mod) {
 		elem,
 		size: arraySize(t),
 		arrInfo,
-		key: wTypeKey(arrInfo.elemWType) + (elem.is64 ? "_i64" : ""),
+		key: wasmTypeKey(arrInfo.elemWType) + (elem.is64 ? "_i64" : ""),
 		wType: { kind: "ref", nullable: true, typeIndex: arrInfo.typeIndex },
 	};
 }

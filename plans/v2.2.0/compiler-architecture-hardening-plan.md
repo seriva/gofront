@@ -158,7 +158,7 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02) showed that several items 
   - Files: `src/backend/wasm/types.js`, `src/backend/wasm/module-emitter.js`, `src/backend/wasm/emit.js`
   - Test: `test/unit/wasm/encode.test.js` (failing unit tests written first for `wasmTypeKey`, `wasmSigKey`, and `wasmTypesEqual`: primitive strings, numeric valtypes (`n<n>`), nullable vs non-nullable `typeIndex` and `heapType` refs give distinct keys, nullable refs spell `r<idx>`/`h<heap>`, every key matches `/^[A-Za-z0-9_]+$/`, and key-order independence `{ kind: "ref", nullable: true, typeIndex: 4 }` vs `{ typeIndex: 4, nullable: true, kind: "ref" }`)
   - Done when: All 7 `JSON.stringify` `wType` keying/comparison sites in `module-emitter.js` and `emit.js` use `wasmTypeKey`/`wasmSigKey`/`wasmTypesEqual`, `node test/unit/run.js wasm/` passes, and `npm run check` passes.
-- [ ] Task 4.2: Replace `boundary.js` `wTypeKey` with `wasmTypeKey`
+- [x] Task 4.2: Replace `boundary.js` `wTypeKey` with `wasmTypeKey`
   - Files: `src/backend/wasm/boundary.js`, `src/backend/wasm/module-emitter.js`
   - Test: `test/unit/wasm/boundary.test.js` (failing test written first: `boundary.js` no longer exports `wTypeKey`; a boundary module exporting `[]Point`, `[3]Point`, `map[string]Point`, and `map[int][]float32` produces the same facade identifiers (`mapin_*`, `__impl$*`, slice/array helper names) as before — hard-code the names captured on `main` before the change)
   - Done when: `grep -rn "wTypeKey" src` prints nothing, `classifySlice`/`classifyArray` keys and `getMapType` keys use `wasmTypeKey`, and `node test/unit/run.js wasm/` + `npm run check` pass.
