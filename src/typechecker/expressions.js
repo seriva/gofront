@@ -1634,7 +1634,6 @@ export const expressionCheckMethods = {
 			return btu.value;
 		}
 		if (btu.kind === "shared") {
-			expr._sharedElem = btu.elem;
 			const idx = this._constIntValue(expr.index, scope);
 			if (idx !== null && idx < 0)
 				this.err(`invalid index ${idx} (index must not be negative)`, expr);
