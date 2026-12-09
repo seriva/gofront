@@ -117,7 +117,7 @@ Close four empirically verified internal performance and boundary weaknesses acr
   - Done when: Zero `[...seg.bytes]`, `[...count, ...bytes]`, or `[...sizeBytes, ...fullBody]` array spreads remain in `src/backend/wasm/encode.js`, `mod.codeOffsets` matches exact body byte offsets, and `node test/unit/run.js test/unit/wasm/*.test.js` + `npm run check` pass.
 
 ### Phase 2: Canonical WASM IR instruction operand schema
-- [ ] Task 2.1: Emit canonical `array.copy` operands from every WASM emitter
+- [x] Task 2.1: Emit canonical `array.copy` operands from every WASM emitter
   - Files: `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/emit.js`, `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/wasm/encode.test.js` (failing test written first: compile Go programs reaching `copy(dst, src)` on slices, array assignment copies and `append` growth on the `wasm` target, walk every `mod.funcs[*].body` and assert each `array.copy` instruction has both `typeIndexDst` and `typeIndexSrc` and no bare `typeIndex`)
   - Done when: `emit-exprs.js:3421`, `emit.js:1314` and `emit-stmts.js:941` emit `{ op: "array.copy", typeIndexDst, typeIndexSrc }`, encoded bytes are unchanged, and `node test/unit/run.js test/unit/wasm/*.test.js` + `npm run check` pass.

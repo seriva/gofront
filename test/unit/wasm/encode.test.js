@@ -808,3 +808,79 @@ test("encodeModule rejects unknown export kinds, including Object.prototype keys
 		]);
 	}
 });
+
+section("WASM Encoder — canonical array.copy operands");
+
+function collectArrayCopies(source) {
+	const res = compileWasm(source);
+	assert(res.moduleIR, `compile failed: ${JSON.stringify(res.errors)}`);
+	const copies = [];
+	for (const fn of res.moduleIR.funcs) {
+		for (const inst of fn.body ?? []) {
+			if (inst && typeof inst === "object" && inst.op === "array.copy") {
+				copies.push(inst);
+			}
+		}
+	}
+	return copies;
+}
+
+for (const [name, source] of [
+	[
+		"copy() on slices",
+		`package main
+func main() {
+	a := []int{1, 2, 3}
+	b := make([]int, 3)
+	copy(b, a)
+	println(b[0])
+}
+`,
+	],
+	[
+		"array assignment copies",
+		`package main
+type P struct{ x, y int }
+func main() {
+	a := [3]int{1, 2, 3}
+	var b [3]int
+	b = a
+	var c [2]P
+	var d [2]P
+	d = c
+	var e [2][2]int
+	var f [2][2]int
+	f = e
+	println(b[0], d[0].x, f[0][0])
+}
+`,
+	],
+	[
+		"append growth",
+		`package main
+func main() {
+	var s []int
+	for i := 0; i < 20; i++ {
+		s = append(s, i)
+	}
+	t := append(s, s...)
+	println(len(t))
+}
+`,
+	],
+]) {
+	test(`array.copy emitters use typeIndexDst/typeIndexSrc: ${name}`, () => {
+		const copies = collectArrayCopies(source);
+		assert(copies.length > 0, "expected at least one array.copy");
+		for (const inst of copies) {
+			assert(
+				inst.typeIndexDst !== undefined && inst.typeIndexSrc !== undefined,
+				`array.copy missing typeIndexDst/typeIndexSrc: ${JSON.stringify(inst)}`,
+			);
+			assert(
+				!("typeIndex" in inst),
+				`array.copy has bare typeIndex: ${JSON.stringify(inst)}`,
+			);
+		}
+	});
+}

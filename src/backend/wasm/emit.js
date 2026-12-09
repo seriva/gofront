@@ -1341,7 +1341,8 @@ export class FunctionEmitter {
 			this.pushInstruction("array.len");
 			this.pushInstruction({
 				op: "array.copy",
-				typeIndex: arrInfo.typeIndex,
+				typeIndexDst: arrInfo.typeIndex,
+				typeIndexSrc: arrInfo.typeIndex,
 			});
 		}
 		this.pushInstruction({ op: "local.get", index: dst });
