@@ -154,7 +154,7 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02) showed that several items 
   - Done when: Zero `.kind =` and `delete node.expr`/`delete node.field` mutations remain in `src/link/wasm.js`, `_liftedName` is removed from `src/backend/wasm/index.js`, and `node test/unit/run.js compiler/link.test.js wasm/` + `npm run check` pass.
 
 ### Phase 4: Canonical WASM type keys & `addBoundaryHelpers` / `compileWasmModule` decomposition
-- [ ] Task 4.1: Add `wasmTypeKey`, `wasmSigKey`, and `wasmTypesEqual` and replace all 7 `JSON.stringify` WASM type-key sites
+- [x] Task 4.1: Add `wasmTypeKey`, `wasmSigKey`, and `wasmTypesEqual` and replace all 7 `JSON.stringify` WASM type-key sites
   - Files: `src/backend/wasm/types.js`, `src/backend/wasm/module-emitter.js`, `src/backend/wasm/emit.js`
   - Test: `test/unit/wasm/encode.test.js` (failing unit tests written first for `wasmTypeKey`, `wasmSigKey`, and `wasmTypesEqual`: primitive strings, numeric valtypes (`n<n>`), nullable vs non-nullable `typeIndex` and `heapType` refs give distinct keys, nullable refs spell `r<idx>`/`h<heap>`, every key matches `/^[A-Za-z0-9_]+$/`, and key-order independence `{ kind: "ref", nullable: true, typeIndex: 4 }` vs `{ typeIndex: 4, nullable: true, kind: "ref" }`)
   - Done when: All 7 `JSON.stringify` `wType` keying/comparison sites in `module-emitter.js` and `emit.js` use `wasmTypeKey`/`wasmSigKey`/`wasmTypesEqual`, `node test/unit/run.js wasm/` passes, and `npm run check` passes.
