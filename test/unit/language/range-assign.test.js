@@ -5,7 +5,6 @@ import {
 	assertAllTargetsOutput,
 	assertEqual,
 	assertErrorContains,
-	assertJsProgramOutput,
 	assertProgramOutput,
 	assertValidWasm,
 	assertWasmProgramOutput,

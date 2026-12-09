@@ -182,15 +182,15 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02) showed that several items 
   - Done when: `emitMapSet` is under 150 lines and delegates to `_emitMapGrowEntries`, `_emitMapGrowAndRehashBuckets`, and `_emitMapInsertEntry` (preserving any shared bucket-probe helper from `post-2.0-cleanup-plan.md`), and `node test/unit/run.js wasm/` + `npm run check` pass.
 
 ### Phase 6: Zero Biome warnings & promote unused-symbol rules to errors
-- [ ] Task 6.1: Clear all 5 Biome warnings in `src/`
+- [x] Task 6.1: Clear all 5 Biome warnings in `src/`
   - Files: `src/backend/wasm/emit-builtins.js`, `src/typechecker/assignability.js`
   - Test: `npm run check` (verify 0 Biome warnings in `src/`) and `node test/unit/run.js types/ wasm/`
   - Done when: Unused import `isComplex` and unused variable `func` in `emit-builtins.js`, and unused import `constValueText` and unused parameters `op`/`node` in `assignability.js` (whichever remain after the earlier v2.2.0 plans; re-run `npx biome check src` first and clear any new ones the same way) are resolved with zero warnings in `src/`.
-- [ ] Task 6.2: Clear all 3 Biome warnings in `test/unit/`
+- [x] Task 6.2: Clear all 3 Biome warnings in `test/unit/`
   - Files: `test/unit/language/range-assign.test.js`, `test/unit/language/slices.test.js`, `test/unit/wasm/simd.test.js`
   - Test: `node test/unit/run.js language/range-assign.test.js language/slices.test.js wasm/simd.test.js` and `npm run check`
   - Done when: Unused import `assertJsProgramOutput`, useless escape `\"`, and `useMathMinMax` ternary warnings (plus any new `test/` warning an earlier v2.2.0 plan introduced) are cleared and `npx biome check .` reports `Found 0 warnings`.
-- [ ] Task 6.3: Promote Biome unused-symbol rules to `"error"` in `biome.json`
+- [x] Task 6.3: Promote Biome unused-symbol rules to `"error"` in `biome.json`
   - Files: `biome.json`
   - Test: `npm run check` (plus negative probe confirming an unused import in a temporary file fails `npx biome check` with non-zero exit code)
   - Done when: `biome.json` sets `correctness.noUnusedImports`, `correctness.noUnusedVariables`, and `correctness.noUnusedFunctionParameters` to `"error"`, and `npm run check && npm test` passes with 0 warnings.

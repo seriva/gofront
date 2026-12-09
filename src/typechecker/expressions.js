@@ -680,7 +680,7 @@ export const expressionCheckMethods = {
 	_checkAnyEquality(expr, lt, rt) {
 		if (expr.op !== "==" && expr.op !== "!=") return null;
 		if (lt?.kind === "typeParam" || rt?.kind === "typeParam") {
-			this._checkTypeParamComparable(expr.op, lt, rt, expr);
+			this._checkTypeParamComparable(lt, rt, expr);
 			return null;
 		}
 		// Only a Go `any` beside a typed value is checked; a JS-dynamic operand
