@@ -1074,32 +1074,89 @@ function typeAt(mod, index) {
 }
 
 // Post user functions: appends marshalling helper functions and exports them.
-export function addBoundaryHelpers(mod, meta) {
-	const needs = meta._needs ?? collectNeeds(meta);
-	const importFuncCount = mod.imports.filter((i) => i.kind === "func").length;
-	const v128Conv = { from: null, to: null };
-	const { fromExt, toExt } = extConverters(v128Conv);
+const EXT = "externref";
 
-	const addFunc = (
-		name,
-		params,
-		results,
-		body,
-		exported = true,
-		locals = [],
-	) => {
-		const idx = importFuncCount + mod.funcs.length;
-		const typeIndex = mod.getTypeIndex(params, results);
-		mod.funcs.push({
-			typeIndex,
-			locals,
-			body: [...body, { op: "return" }],
-		});
-		mod.funcMap.set(name, idx);
-		if (exported) mod.exports.push({ name, kind: "func", index: idx });
-		return idx;
-	};
-	const get = (i) => ({ op: "local.get", index: i });
+// `__new_`/`__zero_`/(`__clone_`)/`__get_`/`__set_` helpers of one struct.
+function addStructHelpers(ctx, name, info, fields, ref, withClone) {
+	const { mod, addFunc, getIn, toExt, structsByTypeIndex } = ctx;
+	const ti = info.typeIndex;
+	const fieldWTypes = info.fields.map((f) => f.wType);
+	let newArgIdx = 0;
+	addFunc(
+		`__new_${name}`,
+		fieldWTypes.flatMap((w, i) =>
+			fields[i]?.desc?.k === "hidden"
+				? []
+				: [extType(w, fields[i]?.desc?.is64)],
+		),
+		[EXT],
+		[
+			...fieldWTypes.flatMap((w, i) =>
+				fields[i]?.desc?.k === "hidden"
+					? zeroFieldInstrs(info.fields[i].goType, w, mod, structsByTypeIndex)
+					: getIn(newArgIdx++, w, fields[i]?.desc?.is64),
+			),
+			{ op: "struct.new", typeIndex: ti },
+			...toExt(ref),
+		],
+	);
+	addFunc(
+		`__zero_${name}`,
+		[],
+		[EXT],
+		[
+			...fieldWTypes.flatMap((w, i) =>
+				zeroFieldInstrs(info.fields[i].goType, w, mod, structsByTypeIndex),
+			),
+			{ op: "struct.new", typeIndex: ti },
+			...toExt(ref),
+		],
+	);
+	if (withClone) {
+		addFunc(
+			`__clone_${name}`,
+			[EXT],
+			[EXT],
+			[
+				...fieldWTypes.flatMap((_, i) => [
+					...getIn(0, ref),
+					{ op: "struct.get", typeIndex: ti, fieldIndex: i },
+				]),
+				{ op: "struct.new", typeIndex: ti },
+				...toExt(ref),
+			],
+		);
+	}
+	for (let i = 0; i < info.fields.length; i++) {
+		if (fields[i]?.desc?.k === "hidden") continue;
+		const f = info.fields[i];
+		const is64 = Boolean(fields[i]?.desc?.is64);
+		addFunc(
+			`__get_${name}_${f.name}`,
+			[EXT],
+			[extType(f.wType, is64)],
+			[
+				...getIn(0, ref),
+				{ op: "struct.get", typeIndex: ti, fieldIndex: i },
+				...toExt(f.wType, is64),
+			],
+		);
+		addFunc(
+			`__set_${name}_${f.name}`,
+			[EXT, extType(f.wType, is64)],
+			[],
+			[
+				...getIn(0, ref),
+				...getIn(1, f.wType, is64),
+				{ op: "struct.set", typeIndex: ti, fieldIndex: i },
+			],
+		);
+	}
+}
+
+// `__v128_to`/`__v128_from`, which the other helpers call through `ctx.v128Conv`.
+function addSimdBoundaryHelpers(ctx) {
+	const { needs, addFunc, get, v128Conv } = ctx;
 	if (needs.simd) {
 		const { arrInfo } = needs.simd;
 		const arrRef = needs.simd.wType;
@@ -1141,89 +1198,13 @@ export function addBoundaryHelpers(mod, meta) {
 			[arrRef],
 		);
 	}
-	// Parameter `i` converted from its boundary form.
-	const getIn = (i, wType, is64 = false) => [get(i), ...fromExt(wType, is64)];
-	const EXT = "externref";
-	const structsByTypeIndex = new Map();
-	for (const sInfo of mod.structTypes.values()) {
-		if (!structsByTypeIndex.has(sInfo.typeIndex)) {
-			structsByTypeIndex.set(sInfo.typeIndex, sInfo);
-		}
-	}
+}
 
+// Helpers for struct, array, slice, shared-buffer, box and map values.
+function addAggregateBoundaryHelpers(ctx) {
+	const { mod, meta, needs, addFunc, get, getIn, toExt } = ctx;
 	for (const [name, { info, fields }] of needs.structs) {
-		const ref = toRef(info);
-		const ti = info.typeIndex;
-		const fieldWTypes = info.fields.map((f) => f.wType);
-		let newArgIdx = 0;
-		addFunc(
-			`__new_${name}`,
-			fieldWTypes.flatMap((w, i) =>
-				fields[i]?.desc?.k === "hidden"
-					? []
-					: [extType(w, fields[i]?.desc?.is64)],
-			),
-			[EXT],
-			[
-				...fieldWTypes.flatMap((w, i) =>
-					fields[i]?.desc?.k === "hidden"
-						? zeroFieldInstrs(info.fields[i].goType, w, mod, structsByTypeIndex)
-						: getIn(newArgIdx++, w, fields[i]?.desc?.is64),
-				),
-				{ op: "struct.new", typeIndex: ti },
-				...toExt(ref),
-			],
-		);
-		addFunc(
-			`__zero_${name}`,
-			[],
-			[EXT],
-			[
-				...fieldWTypes.flatMap((w, i) =>
-					zeroFieldInstrs(info.fields[i].goType, w, mod, structsByTypeIndex),
-				),
-				{ op: "struct.new", typeIndex: ti },
-				...toExt(ref),
-			],
-		);
-		addFunc(
-			`__clone_${name}`,
-			[EXT],
-			[EXT],
-			[
-				...fieldWTypes.flatMap((_, i) => [
-					...getIn(0, ref),
-					{ op: "struct.get", typeIndex: ti, fieldIndex: i },
-				]),
-				{ op: "struct.new", typeIndex: ti },
-				...toExt(ref),
-			],
-		);
-		for (let i = 0; i < info.fields.length; i++) {
-			if (fields[i]?.desc?.k === "hidden") continue;
-			const f = info.fields[i];
-			const is64 = Boolean(fields[i]?.desc?.is64);
-			addFunc(
-				`__get_${name}_${f.name}`,
-				[EXT],
-				[extType(f.wType, is64)],
-				[
-					...getIn(0, ref),
-					{ op: "struct.get", typeIndex: ti, fieldIndex: i },
-					...toExt(f.wType, is64),
-				],
-			);
-			addFunc(
-				`__set_${name}_${f.name}`,
-				[EXT, extType(f.wType, is64)],
-				[],
-				[
-					...getIn(0, ref),
-					...getIn(1, f.wType, is64),
-					{ op: "struct.set", typeIndex: ti, fieldIndex: i },
-				],
-			);
-		}
+		addStructHelpers(ctx, name, info, fields, toRef(info), true);
 	}
 
 	for (const [key, desc] of needs.arrays) {
@@ -1342,101 +1323,6 @@ export function addBoundaryHelpers(mod, meta) {
 		);
 	}
 
-	for (const [key, desc] of needs.funcs) {
-		const ci = desc.closureInfo;
-		const invokeIdx = mod.importCache.get(`env.__invoke$${key}`);
-		const nParams = ci.paramWTypes.length;
-		const paramDescs = desc.params ?? [];
-		const returnDescs = desc.returns ?? [];
-		// Thunk: wasm closure body calling the JS callback (boundary forms out, back in).
-		const thunkIdx = addFunc(
-			`__jsthunk$${key}`,
-			["anyref", ...ci.paramWTypes],
-			ci.returnWTypes,
-			[
-				get(0),
-				{ op: "extern.convert_any" },
-				...ci.paramWTypes.flatMap((w, i) => [
-					get(i + 1),
-					...toExt(w, paramDescs[i]?.is64),
-				]),
-				{ op: "call", funcIndex: invokeIdx },
-				...convertResults(ci.returnWTypes, fromExt, nParams + 1, returnDescs),
-			],
-			false,
-			ci.returnWTypes.length > 1
-				? ci.returnWTypes.map((w, i) => extType(w, returnDescs[i]?.is64))
-				: [],
-		);
-		mod.addRefFuncElement(thunkIdx);
-		addFunc(
-			`__wrap_fn$${key}`,
-			[EXT],
-			[EXT],
-			[
-				{ op: "ref.func", funcIndex: thunkIdx },
-				get(0),
-				{ op: "any.convert_extern" },
-				{ op: "struct.new", typeIndex: ci.typeIndex },
-				...toExt(desc.wType),
-			],
-		);
-		// JS calling a wasm closure (boundary forms in, results out).
-		addFunc(
-			`__call_fn$${key}`,
-			[EXT, ...ci.paramWTypes.map((w, i) => extType(w, paramDescs[i]?.is64))],
-			ci.returnWTypes.map((w, i) => extType(w, returnDescs[i]?.is64)),
-			[
-				...getIn(0, desc.wType),
-				{ op: "struct.get", typeIndex: ci.typeIndex, fieldIndex: 1 },
-				...ci.paramWTypes.flatMap((w, i) =>
-					getIn(i + 1, w, paramDescs[i]?.is64),
-				),
-				...getIn(0, desc.wType),
-				{ op: "struct.get", typeIndex: ci.typeIndex, fieldIndex: 0 },
-				{ op: "call_ref", typeIndex: ci.funcTypeIndex },
-				...convertResults(ci.returnWTypes, toExt, nParams + 1, returnDescs),
-			],
-			true,
-			ci.returnWTypes.length > 1 ? ci.returnWTypes : [],
-		);
-	}
-
-	// Exported user functions / methods whose signature carries i64 or GC refs
-	// get a trampoline (`__x_<export>`) with the boundary signature; the facade
-	// calls that instead of the raw export.
-	const addTrampoline = (entry) => {
-		// Methods are keyed `T.M` in funcMap but exported as `T_M`.
-		const fnIdx = mod.funcMap.get(entry.fnName ?? entry.exportName);
-		if (fnIdx === undefined) return;
-		const sig = typeAt(mod, mod.funcs[fnIdx - importFuncCount]?.typeIndex);
-		if (sig?.form !== "func") return;
-		const paramW = sig.params;
-		const resultW = sig.results;
-		const paramDescs = entry.params ?? [];
-		const resultDescs = entry.returns ?? [];
-		if (!needsConv(paramW, paramDescs) && !needsConv(resultW, resultDescs))
-			return;
-		// Exported names become JS identifiers: no dot of a qualified type.
-		entry.callName = `__x_${entry.exportName}`.replaceAll(".", "_");
-		addFunc(
-			entry.callName,
-			paramW.map((w, i) => extType(w, paramDescs[i]?.is64)),
-			resultW.map((w, i) => extType(w, resultDescs[i]?.is64)),
-			[
-				...paramW.flatMap((w, i) => getIn(i, w, paramDescs[i]?.is64)),
-				{ op: "call", funcIndex: fnIdx },
-				...convertResults(resultW, toExt, paramW.length, resultDescs),
-			],
-			true,
-			resultW.length > 1 ? resultW : [],
-		);
-	};
-	for (const s of meta.structs) for (const m of s.methods) addTrampoline(m);
-	for (const f of meta.funcs) addTrampoline(f);
-	for (const desc of needs.ifaces.values())
-		addIfaceHelpers(desc, mod, addFunc, addTrampoline);
-
 	if (needs.shared) {
 		const { wType, typeIndex } = mod.getSharedType();
 		addFunc(
@@ -1471,66 +1357,7 @@ export function addBoundaryHelpers(mod, meta) {
 	}
 
 	for (const [name, desc] of needs.anonStructs) {
-		const { info, fields } = desc;
-		const ref = desc.wType;
-		const ti = info.typeIndex;
-		const fieldWTypes = info.fields.map((f) => f.wType);
-		let newArgIdx = 0;
-		addFunc(
-			`__new_${name}`,
-			fieldWTypes.flatMap((w, i) =>
-				fields[i]?.desc?.k === "hidden"
-					? []
-					: [extType(w, fields[i]?.desc?.is64)],
-			),
-			[EXT],
-			[
-				...fieldWTypes.flatMap((w, i) =>
-					fields[i]?.desc?.k === "hidden"
-						? zeroFieldInstrs(info.fields[i].goType, w, mod, structsByTypeIndex)
-						: getIn(newArgIdx++, w, fields[i]?.desc?.is64),
-				),
-				{ op: "struct.new", typeIndex: ti },
-				...toExt(ref),
-			],
-		);
-		addFunc(
-			`__zero_${name}`,
-			[],
-			[EXT],
-			[
-				...fieldWTypes.flatMap((w, i) =>
-					zeroFieldInstrs(info.fields[i].goType, w, mod, structsByTypeIndex),
-				),
-				{ op: "struct.new", typeIndex: ti },
-				...toExt(ref),
-			],
-		);
-		for (let i = 0; i < info.fields.length; i++) {
-			if (fields[i]?.desc?.k === "hidden") continue;
-			const f = info.fields[i];
-			const is64 = Boolean(fields[i]?.desc?.is64);
-			addFunc(
-				`__get_${name}_${f.name}`,
-				[EXT],
-				[extType(f.wType, is64)],
-				[
-					...getIn(0, ref),
-					{ op: "struct.get", typeIndex: ti, fieldIndex: i },
-					...toExt(f.wType, is64),
-				],
-			);
-			addFunc(
-				`__set_${name}_${f.name}`,
-				[EXT, extType(f.wType, is64)],
-				[],
-				[
-					...getIn(0, ref),
-					...getIn(1, f.wType, is64),
-					{ op: "struct.set", typeIndex: ti, fieldIndex: i },
-				],
-			);
-		}
+		addStructHelpers(ctx, name, desc.info, desc.fields, desc.wType, false);
 	}
 
 	for (const [key, desc] of needs.boxes) {
@@ -1626,6 +1453,116 @@ export function addBoundaryHelpers(mod, meta) {
 			],
 		);
 	}
+}
+
+// Helpers for closures, exported-function trampolines, interfaces, errors and
+// package-level consts and vars.
+function addCallableAndGlobalBoundaryHelpers(ctx) {
+	const {
+		mod,
+		meta,
+		needs,
+		importFuncCount,
+		addFunc,
+		get,
+		getIn,
+		toExt,
+		fromExt,
+	} = ctx;
+	for (const [key, desc] of needs.funcs) {
+		const ci = desc.closureInfo;
+		const invokeIdx = mod.importCache.get(`env.__invoke$${key}`);
+		const nParams = ci.paramWTypes.length;
+		const paramDescs = desc.params ?? [];
+		const returnDescs = desc.returns ?? [];
+		// Thunk: wasm closure body calling the JS callback (boundary forms out, back in).
+		const thunkIdx = addFunc(
+			`__jsthunk$${key}`,
+			["anyref", ...ci.paramWTypes],
+			ci.returnWTypes,
+			[
+				get(0),
+				{ op: "extern.convert_any" },
+				...ci.paramWTypes.flatMap((w, i) => [
+					get(i + 1),
+					...toExt(w, paramDescs[i]?.is64),
+				]),
+				{ op: "call", funcIndex: invokeIdx },
+				...convertResults(ci.returnWTypes, fromExt, nParams + 1, returnDescs),
+			],
+			false,
+			ci.returnWTypes.length > 1
+				? ci.returnWTypes.map((w, i) => extType(w, returnDescs[i]?.is64))
+				: [],
+		);
+		mod.addRefFuncElement(thunkIdx);
+		addFunc(
+			`__wrap_fn$${key}`,
+			[EXT],
+			[EXT],
+			[
+				{ op: "ref.func", funcIndex: thunkIdx },
+				get(0),
+				{ op: "any.convert_extern" },
+				{ op: "struct.new", typeIndex: ci.typeIndex },
+				...toExt(desc.wType),
+			],
+		);
+		// JS calling a wasm closure (boundary forms in, results out).
+		addFunc(
+			`__call_fn$${key}`,
+			[EXT, ...ci.paramWTypes.map((w, i) => extType(w, paramDescs[i]?.is64))],
+			ci.returnWTypes.map((w, i) => extType(w, returnDescs[i]?.is64)),
+			[
+				...getIn(0, desc.wType),
+				{ op: "struct.get", typeIndex: ci.typeIndex, fieldIndex: 1 },
+				...ci.paramWTypes.flatMap((w, i) =>
+					getIn(i + 1, w, paramDescs[i]?.is64),
+				),
+				...getIn(0, desc.wType),
+				{ op: "struct.get", typeIndex: ci.typeIndex, fieldIndex: 0 },
+				{ op: "call_ref", typeIndex: ci.funcTypeIndex },
+				...convertResults(ci.returnWTypes, toExt, nParams + 1, returnDescs),
+			],
+			true,
+			ci.returnWTypes.length > 1 ? ci.returnWTypes : [],
+		);
+	}
+
+	// Exported user functions / methods whose signature carries i64 or GC refs
+	// get a trampoline (`__x_<export>`) with the boundary signature; the facade
+	// calls that instead of the raw export.
+	const addTrampoline = (entry) => {
+		// Methods are keyed `T.M` in funcMap but exported as `T_M`.
+		const fnIdx = mod.funcMap.get(entry.fnName ?? entry.exportName);
+		if (fnIdx === undefined) return;
+		const sig = typeAt(mod, mod.funcs[fnIdx - importFuncCount]?.typeIndex);
+		if (sig?.form !== "func") return;
+		const paramW = sig.params;
+		const resultW = sig.results;
+		const paramDescs = entry.params ?? [];
+		const resultDescs = entry.returns ?? [];
+		if (!needsConv(paramW, paramDescs) && !needsConv(resultW, resultDescs))
+			return;
+		// Exported names become JS identifiers: no dot of a qualified type.
+		entry.callName = `__x_${entry.exportName}`.replaceAll(".", "_");
+		addFunc(
+			entry.callName,
+			paramW.map((w, i) => extType(w, paramDescs[i]?.is64)),
+			resultW.map((w, i) => extType(w, resultDescs[i]?.is64)),
+			[
+				...paramW.flatMap((w, i) => getIn(i, w, paramDescs[i]?.is64)),
+				{ op: "call", funcIndex: fnIdx },
+				...convertResults(resultW, toExt, paramW.length, resultDescs),
+			],
+			true,
+			resultW.length > 1 ? resultW : [],
+		);
+	};
+	for (const s of meta.structs) for (const m of s.methods) addTrampoline(m);
+	for (const f of meta.funcs) addTrampoline(f);
+	for (const desc of needs.ifaces.values())
+		addIfaceHelpers(desc, mod, addFunc, addTrampoline);
 
 	if (needs.error) {
 		const errDispatcherIdx = mod.funcMap.get("__dispatch_error_Error");
@@ -1681,6 +1618,58 @@ export function addBoundaryHelpers(mod, meta) {
 			[{ op: "global.get", index: g.index }, ...toExt(v.desc.wType, is64)],
 		);
 	}
+}
+
+export function addBoundaryHelpers(mod, meta) {
+	const needs = meta._needs ?? collectNeeds(meta);
+	const importFuncCount = mod.imports.filter((i) => i.kind === "func").length;
+	const v128Conv = { from: null, to: null };
+	const { fromExt, toExt } = extConverters(v128Conv);
+
+	const addFunc = (
+		name,
+		params,
+		results,
+		body,
+		exported = true,
+		locals = [],
+	) => {
+		const idx = importFuncCount + mod.funcs.length;
+		const typeIndex = mod.getTypeIndex(params, results);
+		mod.funcs.push({
+			typeIndex,
+			locals,
+			body: [...body, { op: "return" }],
+		});
+		mod.funcMap.set(name, idx);
+		if (exported) mod.exports.push({ name, kind: "func", index: idx });
+		return idx;
+	};
+	const get = (i) => ({ op: "local.get", index: i });
+	// Parameter `i` converted from its boundary form.
+	const getIn = (i, wType, is64 = false) => [get(i), ...fromExt(wType, is64)];
+	const structsByTypeIndex = new Map();
+	for (const sInfo of mod.structTypes.values()) {
+		if (!structsByTypeIndex.has(sInfo.typeIndex)) {
+			structsByTypeIndex.set(sInfo.typeIndex, sInfo);
+		}
+	}
+	const ctx = {
+		mod,
+		meta,
+		needs,
+		importFuncCount,
+		v128Conv,
+		fromExt,
+		toExt,
+		addFunc,
+		get,
+		getIn,
+		structsByTypeIndex,
+	};
+	addSimdBoundaryHelpers(ctx);
+	addAggregateBoundaryHelpers(ctx);
+	addCallableAndGlobalBoundaryHelpers(ctx);
 }
 
 // `(externref) -> i32`: `ref.test`s param 0 against each type index and

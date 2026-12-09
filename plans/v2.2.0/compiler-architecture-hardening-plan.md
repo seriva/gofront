@@ -162,7 +162,7 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02) showed that several items 
   - Files: `src/backend/wasm/boundary.js`, `src/backend/wasm/module-emitter.js`
   - Test: `test/unit/wasm/boundary.test.js` (failing test written first: `boundary.js` no longer exports `wTypeKey`; a boundary module exporting `[]Point`, `[3]Point`, `map[string]Point`, and `map[int][]float32` produces the same facade identifiers (`mapin_*`, `__impl$*`, slice/array helper names) as before — hard-code the names captured on `main` before the change)
   - Done when: `grep -rn "wTypeKey" src` prints nothing, `classifySlice`/`classifyArray` keys and `getMapType` keys use `wasmTypeKey`, and `node test/unit/run.js wasm/` + `npm run check` pass.
-- [ ] Task 4.3: Decompose `addBoundaryHelpers` (576L) into per-category helper builders
+- [x] Task 4.3: Decompose `addBoundaryHelpers` (576L) into per-category helper builders
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js` (verify SIMD, struct, anonymous struct, array, slice, map, closure, interface, shared buffer, error, and const/var boundary exports compile to valid WASM and pass all assertions)
   - Done when: `addBoundaryHelpers` is under 120 lines and delegates to `addSimdBoundaryHelpers`, `addAggregateBoundaryHelpers`, and `addCallableAndGlobalBoundaryHelpers`, and `node test/unit/run.js wasm/boundary.test.js wasm/simd.test.js` + `npm run check` pass.
