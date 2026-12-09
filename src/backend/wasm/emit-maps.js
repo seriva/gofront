@@ -727,6 +727,26 @@ export class MapsEmitter {
 		});
 
 		// 4. Key not found: insert
+		this._emitMapGrowEntries(mapInfo, { tempLoc, newEntriesLoc });
+		this._emitMapGrowAndRehashBuckets(mapInfo, {
+			hLoc,
+			bLoc,
+			entryLoc,
+			tempLoc,
+			newBucketsLoc,
+			currLoc,
+		});
+		this._emitMapInsertEntry(mapInfo, {
+			bLoc,
+			entryLoc,
+			newIdxLoc,
+			oldTailLoc,
+			tempLoc,
+		});
+	}
+
+	// Insert path step 1: double the entries array once it is full and the free list is empty.
+	_emitMapGrowEntries(mapInfo, { tempLoc, newEntriesLoc }) {
 		// Check grow entries: count >= cap && free_head == -1
 		this.pushInstruction({ op: "local.get", index: 0 });
 		this.pushInstruction({
@@ -805,7 +825,13 @@ export class MapsEmitter {
 			fieldIndex: 3,
 		});
 		this.pushInstruction("end");
+	}
 
+	// Insert path step 2: double the bucket array when len >= num_buckets, rehash active entries in insertion order and recompute the bucket of the pending key.
+	_emitMapGrowAndRehashBuckets(
+		mapInfo,
+		{ hLoc, bLoc, entryLoc, tempLoc, newBucketsLoc, currLoc },
+	) {
 		// Check grow buckets: len >= num_buckets
 		this.pushInstruction({ op: "local.get", index: 0 });
 		this.pushInstruction({
@@ -948,7 +974,13 @@ export class MapsEmitter {
 		this.pushInstruction("i32.and");
 		this.pushInstruction({ op: "local.set", index: bLoc });
 		this.pushInstruction("end"); // end if len >= num_buckets
+	}
 
+	// Insert path step 3: take a slot (free list or append), build the entry, link bucket and insertion order, bump len.
+	_emitMapInsertEntry(
+		mapInfo,
+		{ bLoc, entryLoc, newIdxLoc, oldTailLoc, tempLoc },
+	) {
 		// Slot index newIdx
 		this.pushInstruction({ op: "local.get", index: 0 });
 		this.pushInstruction({
