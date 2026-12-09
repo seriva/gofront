@@ -107,11 +107,11 @@ Close four empirically verified internal performance and boundary weaknesses acr
 ## Implementation Tasks
 
 ### Phase 1: Growable `Uint8Array` `ByteWriter` in WASM binary encoder
-- [ ] Task 1.1: Implement `ByteWriter` and migrate metadata section encoders in `src/backend/wasm/encode.js`
+- [x] Task 1.1: Implement `ByteWriter` and migrate metadata section encoders in `src/backend/wasm/encode.js`
   - Files: `src/backend/wasm/encode.js`
   - Test: `test/unit/wasm/encode.test.js` (verify all primitive encoders `encodeU32LEB`, `encodeI32LEB`, `encodeI64LEB`, `encodeF32`, `encodeF64`, type/rec/sub/import/func/memory/tag/global/export/element sections, and `WebAssembly.validate` produce byte-identical output)
   - Done when: `ByteWriter` handles `u8`, `u32leb`, `i32leb`, `i64leb`, `f32`, `f64`, `bytes`, `utf8`, `section`, and `vector`, all non-code/data sections write through `ByteWriter`, and `node test/unit/run.js wasm/encode.test.js` + `npm run check` pass.
-- [ ] Task 1.2: Migrate `encodeCodeSection`, `encodeDataSection`, and `encodeModule` onto `ByteWriter`
+- [x] Task 1.2: Migrate `encodeCodeSection`, `encodeDataSection`, and `encodeModule` onto `ByteWriter`
   - Files: `src/backend/wasm/encode.js`
   - Test: `test/unit/wasm/encode.test.js` (failing performance/scalability test written first: encode a module with a 2 MB passive data segment and assert `WebAssembly.validate(bytes)` is `true`, `bytes.length > 2_000_000`, and encoding completes in `< 50 ms`; plus verify `mod.codeOffsets` and `sourceMappingURL` on multi-function modules)
   - Done when: Zero `[...seg.bytes]`, `[...count, ...bytes]`, or `[...sizeBytes, ...fullBody]` array spreads remain in `src/backend/wasm/encode.js`, `mod.codeOffsets` matches exact body byte offsets, and `node test/unit/run.js test/unit/wasm/*.test.js` + `npm run check` pass.
