@@ -107,7 +107,7 @@ Close four empirically verified internal performance and boundary weaknesses acr
 ## Implementation Tasks
 
 ### Phase 1: Growable `Uint8Array` `ByteWriter` in WASM binary encoder
-- [ ] Task 1.1: Implement `ByteWriter` and migrate metadata section encoders in `src/backend/wasm/encode.js`
+- [x] Task 1.1: Implement `ByteWriter` and migrate metadata section encoders in `src/backend/wasm/encode.js`
   - Files: `src/backend/wasm/encode.js`
   - Test: `test/unit/wasm/encode.test.js` (verify all primitive encoders `encodeU32LEB`, `encodeI32LEB`, `encodeI64LEB`, `encodeF32`, `encodeF64`, type/rec/sub/import/func/memory/tag/global/export/element sections, and `WebAssembly.validate` produce byte-identical output)
   - Done when: `ByteWriter` handles `u8`, `u32leb`, `i32leb`, `i64leb`, `f32`, `f64`, `bytes`, `utf8`, `section`, and `vector`, all non-code/data sections write through `ByteWriter`, and `node test/unit/run.js wasm/encode.test.js` + `npm run check` pass.

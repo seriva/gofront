@@ -3,6 +3,7 @@
 
 import { readFileSync } from "node:fs";
 import {
+	ByteWriter,
 	encodeF32,
 	encodeF64,
 	encodeI32LEB,
@@ -577,4 +578,151 @@ test("wasmSigKey and wasmTypesEqual compare type lists", () => {
 	assert(
 		!wasmTypesEqual(a, [{ kind: "ref", nullable: false, typeIndex: 2 }, "i32"]),
 	);
+});
+
+section("WASM Encoder — ByteWriter");
+
+function toArr(w) {
+	return Array.from(w.toUint8Array());
+}
+
+test("ByteWriter primitives match the standalone encoders", () => {
+	const w = new ByteWriter();
+	w.u8(0xab);
+	w.u32leb(624485);
+	w.i32leb(-123456);
+	w.i64leb(-(2n ** 40n));
+	w.f32(1.5);
+	w.f64(-0.1);
+	const expected = [
+		0xab,
+		...encodeU32LEB(624485),
+		...encodeI32LEB(-123456),
+		...encodeI64LEB(-(2n ** 40n)),
+		...encodeF32(1.5),
+		...encodeF64(-0.1),
+	];
+	assertArrayEqual(toArr(w), expected);
+});
+
+test("ByteWriter bytes accepts arrays and typed arrays; utf8 is length-prefixed", () => {
+	const w = new ByteWriter();
+	w.bytes([1, 2]);
+	w.bytes(new Uint8Array([3, 4]));
+	w.utf8("é!");
+	assertArrayEqual(toArr(w), [1, 2, 3, 4, 3, 0xc3, 0xa9, 0x21]);
+});
+
+test("ByteWriter grows past its initial capacity", () => {
+	const w = new ByteWriter();
+	for (let i = 0; i < 20000; i++) w.u8(i & 0xff);
+	w.bytes(new Uint8Array(100000).fill(7));
+	const out = w.toUint8Array();
+	assertEqual(out.length, 120000);
+	assertEqual(out[19999], 19999 & 0xff);
+	assertEqual(out[119999], 7);
+});
+
+test("ByteWriter vector and section length-prefix their contents", () => {
+	const w = new ByteWriter();
+	w.section(5, (s) => s.vector([1, 2, 300], (v, x) => v.u32leb(x)));
+	assertArrayEqual(toArr(w), [5, 5, 3, 1, 2, 0xac, 0x02]);
+	const empty = new ByteWriter();
+	empty.section(9, () => {});
+	assertEqual(empty.toUint8Array().length, 0);
+});
+
+test("ByteWriter nested sections do not corrupt the parent", () => {
+	const w = new ByteWriter();
+	w.u8(0xff);
+	w.section(1, (s) => {
+		s.u8(1);
+		s.section(2, (t) => t.u8(9));
+		s.u8(3);
+	});
+	assertArrayEqual(toArr(w), [0xff, 1, 5, 1, 2, 1, 9, 3]);
+});
+
+section("WASM Encoder — metadata sections golden");
+
+test("encodeModule golden bytes across every metadata section", () => {
+	const mod = {
+		types: [
+			{
+				form: "rec",
+				types: [
+					{
+						form: "struct",
+						fields: [
+							{ type: "i32", mutable: true },
+							{ type: { kind: "ref", nullable: true, typeIndex: 0 } },
+						],
+						sub: true,
+						superTypeIndices: [],
+					},
+					{ form: "array", elemType: "i8", mutable: true },
+				],
+			},
+			{ form: "func", params: ["i32", "f64"], results: ["i64"] },
+			{
+				form: "struct",
+				fields: [{ type: "f32" }],
+				sub: true,
+				superTypeIndex: 0,
+			},
+		],
+		imports: [
+			{ module: "env", name: "f", kind: "func", typeIndex: 1 },
+			{
+				module: "env",
+				name: "t",
+				kind: "table",
+				elemType: "funcref",
+				min: 1,
+				max: 5,
+			},
+			{ module: "env", name: "m", kind: "memory", min: 1 },
+			{ module: "env", name: "g", kind: "global", type: "i32", mutable: true },
+			{ module: "env", name: "\u00e9", kind: "tag", typeIndex: 1 },
+		],
+		funcs: [
+			{
+				typeIndex: 1,
+				locals: ["i32", "i32", "f64"],
+				body: [{ op: "i64.const", value: 5n }, { op: "return" }],
+			},
+			{ typeIndex: 1, body: [{ op: "i64.const", value: 1 }, { op: "end" }] },
+		],
+		memory: { min: 1, max: 3 },
+		tags: [{ typeIndex: 1 }],
+		globals: [
+			{ type: "i32", mutable: true, init: [{ op: "i32.const", value: -300 }] },
+			{ type: "f64", init: [{ op: "f64.const", value: 1.5 }] },
+		],
+		exports: [
+			{ name: "main", kind: "func", index: 1 },
+			{ name: "mem", kind: "memory", index: 0 },
+			{ name: "g", kind: "global", index: 0 },
+			{ name: "t", kind: "tag", index: 0 },
+			{ name: "tb", kind: "table", index: 0 },
+		],
+		start: 1,
+		elements: [0, 1],
+		data: [{ bytes: new Uint8Array([1, 2, 3]) }, { bytes: [4, 5] }],
+		sourceMappingURL: "a.map",
+	};
+	const bytes = encodeModule(mod);
+	assertEqual(
+		Buffer.from(bytes).toString("hex"),
+		"0061736d01000000000807676f66726f6e74011c034e0250005f027f016300005e780160027f7c017e5001005f017d0002300503656e760166000103656e760174017001010503656e76016d02000103656e760167037f0103656e7602c3a904000103030201010504010101030d030100010613027f0141d47d0b7c0044000000000000f83f0b071b05046d61696e0001036d656d02000167030001740400027462010008010109060103000200010c01020a10020902027f017c42050f0b040042010b0b0a02010301020301020405001710736f757263654d617070696e6755524c05612e6d6170",
+	);
+	assertArrayEqual(mod.codeOffsets, [187, 193]);
+});
+
+test("compiled module with every metadata section validates", () => {
+	const res = compileWasm(
+		'package main\ntype S struct{ a int }\nfunc (s *S) M() int { return s.a }\nvar tbl = map[string]int{"a": 1}\nfunc main() { s := &S{1}; println(s.M(), len(tbl), 1.5) }\n',
+	);
+	assertEqual(res.errors.length, 0);
+	assert(WebAssembly.validate(res.wasm), "module validates");
 });

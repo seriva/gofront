@@ -93,6 +93,142 @@ function encodeVector(items, encodeItem) {
 	return [...count, ...bytes];
 }
 
+// ── ByteWriter ───────────────────────────────────────────────
+
+// Growable byte sink backed by a Uint8Array (4 KiB to start, doubling on
+// growth). Length-prefixed payloads are written into a per-depth scratch
+// writer and copied once with `Uint8Array.prototype.set`, so no byte is ever
+// boxed into an intermediate JS array.
+const BYTE_WRITER_INITIAL = 4096;
+export class ByteWriter {
+	constructor(capacity = BYTE_WRITER_INITIAL) {
+		this.buf = new Uint8Array(capacity);
+		this.view = new DataView(this.buf.buffer);
+		this.length = 0;
+		this._scratch = [];
+		this._depth = 0;
+	}
+
+	_reserve(extra) {
+		const need = this.length + extra;
+		if (need <= this.buf.length) return;
+		let cap = this.buf.length * 2;
+		while (cap < need) cap *= 2;
+		const next = new Uint8Array(cap);
+		next.set(this.buf.subarray(0, this.length));
+		this.buf = next;
+		this.view = new DataView(next.buffer);
+	}
+
+	u8(b) {
+		this._reserve(1);
+		this.buf[this.length++] = b;
+	}
+
+	u32leb(val) {
+		let v = val >>> 0;
+		this._reserve(5);
+		do {
+			let byte = v & 0x7f;
+			v >>>= 7;
+			if (v !== 0) byte |= 0x80;
+			this.buf[this.length++] = byte;
+		} while (v !== 0);
+	}
+
+	i32leb(val) {
+		let v = val | 0;
+		this._reserve(5);
+		let more = true;
+		while (more) {
+			let byte = v & 0x7f;
+			v >>= 7;
+			if (
+				(v === 0 && (byte & 0x40) === 0) ||
+				(v === -1 && (byte & 0x40) !== 0)
+			) {
+				more = false;
+			} else {
+				byte |= 0x80;
+			}
+			this.buf[this.length++] = byte;
+		}
+	}
+
+	i64leb(val) {
+		let v = BigInt.asIntN(64, typeof val === "bigint" ? val : BigInt(val));
+		this._reserve(10);
+		let more = true;
+		while (more) {
+			let byte = Number(v & 0x7fn);
+			v >>= 7n;
+			if (
+				(v === 0n && (byte & 0x40) === 0) ||
+				(v === -1n && (byte & 0x40) !== 0)
+			) {
+				more = false;
+			} else {
+				byte |= 0x80;
+			}
+			this.buf[this.length++] = byte;
+		}
+	}
+
+	f32(val) {
+		this._reserve(4);
+		this.view.setFloat32(this.length, Number(val), true);
+		this.length += 4;
+	}
+
+	f64(val) {
+		this._reserve(8);
+		this.view.setFloat64(this.length, Number(val), true);
+		this.length += 8;
+	}
+
+	// `arr` is a number array or any Uint8Array.
+	bytes(arr) {
+		const n = arr.length;
+		this._reserve(n);
+		this.buf.set(arr, this.length);
+		this.length += n;
+	}
+
+	utf8(str) {
+		const encoded = _textEncoder.encode(str);
+		this.u32leb(encoded.length);
+		this.bytes(encoded);
+	}
+
+	// Writes `count` then each item through `writeItem(writer, item)`.
+	vector(items, writeItem) {
+		this.u32leb(items.length);
+		for (const item of items) writeItem(this, item);
+	}
+
+	// Writes `id`, the payload size and the payload produced by
+	// `writePayload(writer)`. An empty payload writes nothing.
+	section(id, writePayload) {
+		const sub = this._scratch[this._depth] ?? new ByteWriter();
+		this._scratch[this._depth] = sub;
+		sub.length = 0;
+		this._depth++;
+		try {
+			writePayload(sub);
+		} finally {
+			this._depth--;
+		}
+		if (sub.length === 0) return;
+		this.u8(id);
+		this.u32leb(sub.length);
+		this.bytes(sub.buf.subarray(0, sub.length));
+	}
+
+	toUint8Array() {
+		return this.buf.slice(0, this.length);
+	}
+}
+
 // ── Value Types & Heap Types ─────────────────────────────────
 
 const ValType = {
@@ -713,46 +849,30 @@ function encodeInstruction(inst) {
 
 // ── Section Encoders ─────────────────────────────────────────
 
+// Each metadata section encoder returns its complete section (id, size and
+// payload) as a Uint8Array, empty when the section is absent.
+function writeSection(id, writePayload) {
+	const w = new ByteWriter();
+	w.section(id, writePayload);
+	return w.toUint8Array();
+}
+
+// Array-based section framing, still used by the code and data sections.
 function encodeSection(id, payload) {
 	if (payload.length === 0) return [];
 	return [id, ...encodeU32LEB(payload.length), ...payload];
 }
 
-function encodeTypeEntry(t) {
+function writeValType(w, type) {
+	w.bytes(encodeValType(type));
+}
+
+function writeTypeEntry(w, t) {
 	if (t.form === "rec") {
 		// Recursive type group: 0x4E, count, types
-		const count = encodeU32LEB(t.types.length);
-		const innerBytes = t.types.flatMap((sub) => encodeTypeEntry(sub));
-		return [0x4e, ...count, ...innerBytes];
-	}
-
-	let compositeBytes;
-	if (t.form === "struct") {
-		// Struct type: 0x5F, vector of fields [valtype, mutability]
-		const fields = t.fields ?? [];
-		compositeBytes = [
-			0x5f,
-			...encodeVector(fields, (f) => [
-				...encodeValType(f.type),
-				f.mutable ? 0x01 : 0x00,
-			]),
-		];
-	} else if (t.form === "array") {
-		// Array type: 0x5E, field [valtype, mutability]
-		compositeBytes = [
-			0x5e,
-			...encodeValType(t.elemType ?? t.type),
-			t.mutable ? 0x01 : 0x00,
-		];
-	} else {
-		// Function type: 0x60, params vector, results vector
-		const params = t.params ?? [];
-		const results = t.results ?? [];
-		compositeBytes = [
-			0x60,
-			...encodeVector(params, encodeValType),
-			...encodeVector(results, encodeValType),
-		];
+		w.u8(0x4e);
+		w.vector(t.types, writeTypeEntry);
+		return;
 	}
 
 	if (t.sub) {
@@ -760,77 +880,92 @@ function encodeTypeEntry(t) {
 			t.superTypeIndex !== undefined
 				? [t.superTypeIndex]
 				: (t.superTypeIndices ?? []);
-		return [
-			0x50,
-			...encodeVector(superIndices, encodeU32LEB),
-			...compositeBytes,
-		];
+		w.u8(0x50);
+		w.vector(superIndices, (v, i) => v.u32leb(i));
 	}
 
-	return compositeBytes;
+	if (t.form === "struct") {
+		// Struct type: 0x5F, vector of fields [valtype, mutability]
+		w.u8(0x5f);
+		w.vector(t.fields ?? [], (v, f) => {
+			writeValType(v, f.type);
+			v.u8(f.mutable ? 0x01 : 0x00);
+		});
+	} else if (t.form === "array") {
+		// Array type: 0x5E, field [valtype, mutability]
+		w.u8(0x5e);
+		writeValType(w, t.elemType ?? t.type);
+		w.u8(t.mutable ? 0x01 : 0x00);
+	} else {
+		// Function type: 0x60, params vector, results vector
+		w.u8(0x60);
+		w.vector(t.params ?? [], writeValType);
+		w.vector(t.results ?? [], writeValType);
+	}
 }
 
 function encodeTypeSection(types) {
-	if (!types || types.length === 0) return [];
-	return encodeSection(1, encodeVector(types, encodeTypeEntry));
+	if (!types || types.length === 0) return new Uint8Array(0);
+	return writeSection(1, (w) => w.vector(types, writeTypeEntry));
+}
+
+function writeLimits(w, min, max) {
+	w.u8(max !== undefined ? 0x01 : 0x00);
+	w.u32leb(min);
+	if (max !== undefined) w.u32leb(max);
+}
+
+function writeImport(w, imp) {
+	w.utf8(imp.module);
+	w.utf8(imp.name);
+	switch (imp.kind) {
+		case "func":
+			w.u8(0x00);
+			w.u32leb(imp.typeIndex ?? 0);
+			break;
+		case "table":
+			w.u8(0x01);
+			writeValType(w, imp.elemType ?? "funcref");
+			writeLimits(w, imp.min ?? 0, imp.max);
+			break;
+		case "memory":
+			w.u8(0x02);
+			writeLimits(w, imp.min ?? 1, imp.max);
+			break;
+		case "global":
+			w.u8(0x03);
+			writeValType(w, imp.type);
+			w.u8(imp.mutable ? 0x01 : 0x00);
+			break;
+		case "tag":
+			w.u8(0x04);
+			w.u8(0x00);
+			w.u32leb(imp.typeIndex ?? 0);
+			break;
+		default:
+			throw new Error(`Unknown import kind: ${imp.kind}`);
+	}
 }
 
 function encodeImportSection(imports) {
-	if (!imports || imports.length === 0) return [];
-	return encodeSection(
-		2,
-		encodeVector(imports, (imp) => {
-			const mod = encodeString(imp.module);
-			const name = encodeString(imp.name);
-			let desc = [];
-			switch (imp.kind) {
-				case "func":
-					desc = [0x00, ...encodeU32LEB(imp.typeIndex ?? 0)];
-					break;
-				case "table":
-					desc = [
-						0x01,
-						...encodeValType(imp.elemType ?? "funcref"),
-						imp.max !== undefined ? 0x01 : 0x00,
-						...encodeU32LEB(imp.min ?? 0),
-						...(imp.max !== undefined ? encodeU32LEB(imp.max) : []),
-					];
-					break;
-				case "memory":
-					desc = [
-						0x02,
-						imp.max !== undefined ? 0x01 : 0x00,
-						...encodeU32LEB(imp.min ?? 1),
-						...(imp.max !== undefined ? encodeU32LEB(imp.max) : []),
-					];
-					break;
-				case "global":
-					desc = [0x03, ...encodeValType(imp.type), imp.mutable ? 0x01 : 0x00];
-					break;
-				case "tag":
-					desc = [0x04, 0x00, ...encodeU32LEB(imp.typeIndex ?? 0)];
-					break;
-				default:
-					throw new Error(`Unknown import kind: ${imp.kind}`);
-			}
-			return [...mod, ...name, ...desc];
-		}),
-	);
+	if (!imports || imports.length === 0) return new Uint8Array(0);
+	return writeSection(2, (w) => w.vector(imports, writeImport));
 }
 
 function encodeFunctionSection(funcs) {
-	if (!funcs || funcs.length === 0) return [];
-	return encodeSection(
-		3,
-		encodeVector(funcs, (fn) => encodeU32LEB(fn.typeIndex ?? 0)),
+	if (!funcs || funcs.length === 0) return new Uint8Array(0);
+	return writeSection(3, (w) =>
+		w.vector(funcs, (v, fn) => v.u32leb(fn.typeIndex ?? 0)),
 	);
 }
 
 function encodeTagSection(tags) {
-	if (!tags || tags.length === 0) return [];
-	return encodeSection(
-		13,
-		encodeVector(tags, (tag) => [0x00, ...encodeU32LEB(tag.typeIndex ?? 0)]),
+	if (!tags || tags.length === 0) return new Uint8Array(0);
+	return writeSection(13, (w) =>
+		w.vector(tags, (v, tag) => {
+			v.u8(0x00);
+			v.u32leb(tag.typeIndex ?? 0);
+		}),
 	);
 }
 
@@ -838,68 +973,49 @@ function encodeTagSection(tags) {
 // the shared-buffer runtime only grows the memory inside the start function,
 // before any JS TypedArray view exists.
 function encodeMemorySection(memory) {
-	if (!memory) return [];
-	const limits =
-		memory.max != null
-			? [0x01, ...encodeU32LEB(memory.min), ...encodeU32LEB(memory.max)]
-			: [0x00, ...encodeU32LEB(memory.min)];
-	return encodeSection(
-		5,
-		encodeVector([limits], (b) => b),
+	if (!memory) return new Uint8Array(0);
+	return writeSection(5, (w) =>
+		w.vector([memory], (v, m) => writeLimits(v, m.min, m.max ?? undefined)),
 	);
 }
 
 function encodeGlobalSection(globals) {
-	if (!globals || globals.length === 0) return [];
-	return encodeSection(
-		6,
-		encodeVector(globals, (g) => {
-			const typeBytes = encodeValType(g.type);
-			const mutByte = g.mutable ? 0x01 : 0x00;
+	if (!globals || globals.length === 0) return new Uint8Array(0);
+	return writeSection(6, (w) =>
+		w.vector(globals, (v, g) => {
+			writeValType(v, g.type);
+			v.u8(g.mutable ? 0x01 : 0x00);
 			const initInsts = g.init ?? [{ op: "i32.const", value: 0 }];
-			const exprBytes = [];
-			for (const inst of initInsts) {
-				const chunk = encodeInstruction(inst);
-				for (let i = 0; i < chunk.length; i++) exprBytes.push(chunk[i]);
-			}
+			for (const inst of initInsts) v.bytes(encodeInstruction(inst));
 			if (
 				initInsts.length === 0 ||
 				initInsts[initInsts.length - 1].op !== "end"
 			) {
-				exprBytes.push(0x0b);
+				v.u8(0x0b);
 			}
-			return [...typeBytes, mutByte, ...exprBytes];
 		}),
 	);
 }
 
+const EXPORT_KINDS = {
+	func: 0x00,
+	table: 0x01,
+	memory: 0x02,
+	global: 0x03,
+	tag: 0x04,
+};
+
 function encodeExportSection(exports) {
-	if (!exports || exports.length === 0) return [];
-	return encodeSection(
-		7,
-		encodeVector(exports, (exp) => {
-			const name = encodeString(exp.name);
-			let kindByte = 0x00;
-			switch (exp.kind) {
-				case "func":
-					kindByte = 0x00;
-					break;
-				case "table":
-					kindByte = 0x01;
-					break;
-				case "memory":
-					kindByte = 0x02;
-					break;
-				case "global":
-					kindByte = 0x03;
-					break;
-				case "tag":
-					kindByte = 0x04;
-					break;
-				default:
-					throw new Error(`Unknown export kind: ${exp.kind}`);
+	if (!exports || exports.length === 0) return new Uint8Array(0);
+	return writeSection(7, (w) =>
+		w.vector(exports, (v, exp) => {
+			const kindByte = EXPORT_KINDS[exp.kind];
+			if (kindByte === undefined) {
+				throw new Error(`Unknown export kind: ${exp.kind}`);
 			}
-			return [...name, kindByte, ...encodeU32LEB(exp.index ?? 0)];
+			v.utf8(exp.name);
+			v.u8(kindByte);
+			v.u32leb(exp.index ?? 0);
 		}),
 	);
 }
@@ -923,11 +1039,13 @@ function sameValType(a, b) {
 }
 
 function encodeElementSection(elements) {
-	if (!elements || elements.length === 0) return [];
-	const segment = [0x03, 0x00, ...encodeVector(elements, encodeU32LEB)];
-	return encodeSection(
-		9,
-		encodeVector([segment], (bytes) => bytes),
+	if (!elements || elements.length === 0) return new Uint8Array(0);
+	return writeSection(9, (w) =>
+		w.vector([elements], (v, segment) => {
+			v.u8(0x03);
+			v.u8(0x00);
+			v.vector(segment, (x, idx) => x.u32leb(idx));
+		}),
 	);
 }
 
@@ -949,8 +1067,8 @@ function encodeDataSection(data) {
 // The segment count, which must precede the code section when code uses
 // `array.new_data`.
 function encodeDataCountSection(data) {
-	if (!data || data.length === 0) return [];
-	return encodeSection(12, encodeU32LEB(data.length));
+	if (!data || data.length === 0) return new Uint8Array(0);
+	return writeSection(12, (w) => w.u32leb(data.length));
 }
 
 // Encodes the code section.  `bodyOffsets` (when given) receives, per
@@ -1056,8 +1174,8 @@ export function encodeModule(mod) {
 	const exportSec = encodeExportSection(mod.exports);
 	const startSec =
 		typeof mod.start === "number"
-			? encodeSection(8, encodeU32LEB(mod.start))
-			: [];
+			? writeSection(8, (w) => w.u32leb(mod.start))
+			: new Uint8Array(0);
 	const elemSec = encodeElementSection(mod.elements);
 	const dataCountSec = encodeDataCountSection(mod.data);
 	const dataSec = encodeDataSection(mod.data);
@@ -1086,10 +1204,10 @@ export function encodeModule(mod) {
 	totalLen += codeSec.length + dataSec.length;
 	let smSec = null;
 	if (mod.sourceMappingURL) {
-		smSec = encodeSection(0, [
-			...encodeString("sourceMappingURL"),
-			...encodeString(mod.sourceMappingURL),
-		]);
+		smSec = writeSection(0, (w) => {
+			w.utf8("sourceMappingURL");
+			w.utf8(mod.sourceMappingURL);
+		});
 		totalLen += smSec.length;
 	}
 
