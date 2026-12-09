@@ -166,7 +166,7 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02) showed that several items 
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js` (verify SIMD, struct, anonymous struct, array, slice, map, closure, interface, shared buffer, error, and const/var boundary exports compile to valid WASM and pass all assertions)
   - Done when: `addBoundaryHelpers` is under 120 lines and delegates to `addSimdBoundaryHelpers`, `addAggregateBoundaryHelpers`, and `addCallableAndGlobalBoundaryHelpers`, and `node test/unit/run.js wasm/boundary.test.js wasm/simd.test.js` + `npm run check` pass.
-- [ ] Task 4.4: Decompose `compileWasmModule` (877L) into its 5 pipeline stage helpers
+- [x] Task 4.4: Decompose `compileWasmModule` (877L) into its 5 pipeline stage helpers
   - Files: `src/backend/wasm/index.js`
   - Test: `test/unit/wasm/closures.test.js` and `test/unit/wasm/generics.test.js` (verify multi-function, closure-lifting, generic, interface-dispatch, and boundary-linked WASM modules pass `WebAssembly.validate` and produce identical output)
   - Done when: `compileWasmModule` is under 120 lines and delegates cleanly to `collectModuleDecls`, `prescanModuleImports`, `registerModuleFuncs`, `emitModuleBodies`, and `emitModuleBoundary`, and `node test/unit/run.js wasm/` + `npm run check` pass.

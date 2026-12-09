@@ -358,6 +358,59 @@ export function compileWasmModule(
 		natives: options.natives,
 	});
 
+	const decls = collectModuleDecls(
+		progs,
+		checker,
+		lowerResult,
+		mod,
+		options,
+		genericStructs,
+	);
+	if (decls.errors) {
+		return {
+			wasm: null,
+			facade: null,
+			stringTable: null,
+			errors: decls.errors,
+		};
+	}
+	const { funcDecls, globalInitFn, boundaryMeta } = decls;
+	const importFuncCount = prescanModuleImports(funcDecls, boundaryMeta, mod);
+	registerModuleFuncs(funcDecls, mod, checker, options, importFuncCount);
+	emitModuleBodies(funcDecls, mod);
+	const facade = emitModuleBoundary(mod, boundaryMeta, options);
+	return buildModuleResult(mod, globalInitFn, facade, options);
+}
+
+// A method as a plain `FuncDecl` with its receiver as the first parameter.
+function normalizeMethodDecl(d, p, pkgName, pkgTarget) {
+	const recvTypeName =
+		d.recvType?.name ??
+		(d.recvType?.kind === "TypeName" ? d.recvType.name : "Recv");
+	const recvGoType = d.recvPointer
+		? { kind: "pointer", base: { kind: "named", name: recvTypeName } }
+		: { kind: "named", name: recvTypeName };
+	return {
+		kind: "FuncDecl",
+		name: `${recvTypeName}.${d.name}`,
+		params: [{ name: d.recvName, type: recvGoType }, ...(d.params ?? [])],
+		returnType: d.returnType,
+		body: d.body,
+		_isMethod: true,
+		_recvTypeName: recvTypeName,
+		_methodName: d.name,
+		_exportName: `${recvTypeName}_${d.name}`,
+		_sourceDecl: d,
+		_pkgName: pkgName,
+		_pkgTarget: pkgTarget,
+		_srcFile: p._path ?? p._filename ?? null,
+		_line: d._line,
+	};
+}
+
+// Step 1: every function and method (inits renamed `init`, `init$1`, ...)
+// as a flat `FuncDecl` list.
+function collectFuncDecls(progs) {
 	// 1. Collect all functions, methods, and package-level globals
 	const funcDecls = [];
 	let initCount = 0;
@@ -378,33 +431,16 @@ export function compileWasmModule(
 				}
 				funcDecls.push(d);
 			} else if (d.kind === "MethodDecl") {
-				const recvTypeName =
-					d.recvType?.name ??
-					(d.recvType?.kind === "TypeName" ? d.recvType.name : "Recv");
-				const recvGoType = d.recvPointer
-					? { kind: "pointer", base: { kind: "named", name: recvTypeName } }
-					: { kind: "named", name: recvTypeName };
-				const normFn = {
-					kind: "FuncDecl",
-					name: `${recvTypeName}.${d.name}`,
-					params: [{ name: d.recvName, type: recvGoType }, ...(d.params ?? [])],
-					returnType: d.returnType,
-					body: d.body,
-					_isMethod: true,
-					_recvTypeName: recvTypeName,
-					_methodName: d.name,
-					_exportName: `${recvTypeName}_${d.name}`,
-					_sourceDecl: d,
-					_pkgName: pkgName,
-					_pkgTarget: pkgTarget,
-					_srcFile: p._path ?? p._filename ?? null,
-					_line: d._line,
-				};
-				funcDecls.push(normFn);
+				funcDecls.push(normalizeMethodDecl(d, p, pkgName, pkgTarget));
 			}
 		}
 	}
 
+	return { funcDecls, initNames };
+}
+
+// Step 1b: scanner that lifts each FuncLit into a closure `FuncDecl`.
+function createClosureLifter() {
 	// 1b. Scan and lift all closures (FuncLits)
 	let closureCounter = 0;
 	const closures = [];
@@ -466,6 +502,11 @@ export function compileWasmModule(
 		}
 	}
 
+	return { closures, scanClosures };
+}
+
+// Lifts the closures of every function collected so far.
+function liftClosures(funcDecls, { closures, scanClosures }) {
 	for (const fn of funcDecls) {
 		fn._rootFuncDecl = fn;
 		if (fn.body) {
@@ -473,7 +514,10 @@ export function compileWasmModule(
 		}
 	}
 	funcDecls.push(...closures);
+}
 
+// Step 1c: `_tramp$<name>` closures for named functions used as values.
+function addFuncTrampolines(funcDecls, mod) {
 	// 1c. Add trampolines for named functions (for when they are passed as function values)
 	const topLevelFuncs = new Map();
 	for (const fn of funcDecls) {
@@ -534,34 +578,10 @@ export function compileWasmModule(
 		trampolines.push(trampFn);
 	}
 	funcDecls.push(...trampolines);
+}
 
-	_collectPackageConsts(progs, mod, checker);
-	if (checker?.errors?.length > 0) {
-		if (options.boundary) {
-			throw new Error(checker.errors.map((e) => e.message).join("\n"));
-		}
-		return {
-			wasm: null,
-			facade: null,
-			stringTable: null,
-			errors: checker.errors,
-		};
-	}
-	const pendingInits = _collectPackageGlobals(progs, mod, checker);
-	const globalInitFn =
-		pendingInits.length > 0 || initNames.length > 0
-			? _makeGlobalInitFunc(pendingInits, initNames)
-			: null;
-	if (globalInitFn) {
-		// Func literals in package-level initializers are lifted like any other.
-		globalInitFn._rootFuncDecl = globalInitFn;
-		// Captured variables of those literals need the same analysis.
-		lowerFunction(lowerResult, globalInitFn);
-		const before = closures.length;
-		scanClosures(globalInitFn.body, globalInitFn);
-		funcDecls.push(globalInitFn, ...closures.slice(before));
-	}
-
+// Runtime panic and formatting helpers every module carries.
+function addRuntimePanicDecls(funcDecls) {
 	const boundsPanicFn = {
 		kind: "FuncDecl",
 		name: "__bounds_panic",
@@ -645,48 +665,45 @@ export function compileWasmModule(
 		_isPushPanic: true,
 	};
 	funcDecls.push(pushPanicFn);
+}
 
-	mod.usesPanicText = funcDecls.some((fn) =>
-		_someNode(fn.body, (n) => _panicsWithValue(n, checker)),
-	);
-
-	// 1d. Interface dispatchers
-	_collectInterfaceDispatchers(progs, funcDecls, mod, checker);
-
-	// 1e. Map helpers
-	function scanMapTypes(node) {
-		if (!node || typeof node !== "object") return;
-		if (Array.isArray(node)) {
-			for (const item of node) scanMapTypes(item);
-			return;
-		}
-		if (node._type && isMapType(node._type, checker)) {
-			const { keyType, valType } = getMapKeyValTypes(node._type, checker);
-			if (keyType && valType) {
-				mod.getMapType(keyType, valType);
-			}
-		}
-		if (node.kind === "MapType") {
-			const keyGoType = node.key;
-			const valGoType = node.value ?? node.elem;
-			if (keyGoType && valGoType) {
-				mod.getMapType(keyGoType, valGoType);
-			}
-		}
-		for (const key of Object.keys(node)) {
-			if (key.startsWith("_")) continue;
-			scanMapTypes(node[key]);
+// Registers the map type of every typed or `MapType` node under `node`.
+function scanMapTypes(node, mod, checker) {
+	if (!node || typeof node !== "object") return;
+	if (Array.isArray(node)) {
+		for (const item of node) scanMapTypes(item, mod, checker);
+		return;
+	}
+	if (node._type && isMapType(node._type, checker)) {
+		const { keyType, valType } = getMapKeyValTypes(node._type, checker);
+		if (keyType && valType) {
+			mod.getMapType(keyType, valType);
 		}
 	}
+	if (node.kind === "MapType") {
+		const keyGoType = node.key;
+		const valGoType = node.value ?? node.elem;
+		if (keyGoType && valGoType) {
+			mod.getMapType(keyGoType, valGoType);
+		}
+	}
+	for (const key of Object.keys(node)) {
+		if (key.startsWith("_")) continue;
+		scanMapTypes(node[key], mod, checker);
+	}
+}
 
+// Step 1e: per-map-type helper functions.
+function addMapHelperDecls(funcDecls, progs, mod, checker) {
+	// 1e. Map helpers
 	for (const fn of funcDecls) {
-		if (fn.params) scanMapTypes(fn.params);
-		if (fn.returnType) scanMapTypes(fn.returnType);
-		if (fn.body) scanMapTypes(fn.body);
+		if (fn.params) scanMapTypes(fn.params, mod, checker);
+		if (fn.returnType) scanMapTypes(fn.returnType, mod, checker);
+		if (fn.body) scanMapTypes(fn.body, mod, checker);
 	}
 	for (const p of progs) {
 		for (const d of p.decls ?? []) {
-			scanMapTypes(d);
+			scanMapTypes(d, mod, checker);
 		}
 	}
 
@@ -816,7 +833,10 @@ export function compileWasmModule(
 			_rootFuncDecl: null,
 		});
 	}
+}
 
+// Step 1e2: `gofront/shared` linear-memory helpers.
+function addSharedHelperDecls(funcDecls, progs, mod) {
 	// 1e2. `gofront/shared` linear-memory helpers (only when imported).
 	const usesShared = progs.some((p) =>
 		(p.imports ?? []).some((decl) =>
@@ -861,7 +881,10 @@ export function compileWasmModule(
 			_rootFuncDecl: null,
 		});
 	}
+}
 
+// Step 1e3: error values, interface equality and panic-text helpers.
+function addRuntimeHelperDecls(funcDecls, mod, checker) {
 	// 1e3. Runtime helpers: error values and interface equality.
 	mod.usesAnyEq = _usesAnyEq(funcDecls, mod);
 	const ANY_T = { kind: "basic", name: "any" };
@@ -984,12 +1007,71 @@ export function compileWasmModule(
 			);
 		}
 	}
+}
+
+// Steps 1-1f: collects every function declaration the module emits (user
+// functions, lifted closures, trampolines, runtime and map helpers) and the
+// boundary metadata.  Returns `{ errors }` when the checker reported errors.
+function collectModuleDecls(
+	progs,
+	checker,
+	lowerResult,
+	mod,
+	options,
+	genericStructs,
+) {
+	const { funcDecls, initNames } = collectFuncDecls(progs);
+	const lifter = createClosureLifter();
+	const { closures, scanClosures } = lifter;
+	liftClosures(funcDecls, lifter);
+	addFuncTrampolines(funcDecls, mod);
+
+	_collectPackageConsts(progs, mod, checker);
+	if (checker?.errors?.length > 0) {
+		if (options.boundary) {
+			throw new Error(checker.errors.map((e) => e.message).join("\n"));
+		}
+		return { errors: checker.errors };
+	}
+	const pendingInits = _collectPackageGlobals(progs, mod, checker);
+	const globalInitFn =
+		pendingInits.length > 0 || initNames.length > 0
+			? _makeGlobalInitFunc(pendingInits, initNames)
+			: null;
+	if (globalInitFn) {
+		// Func literals in package-level initializers are lifted like any other.
+		globalInitFn._rootFuncDecl = globalInitFn;
+		// Captured variables of those literals need the same analysis.
+		lowerFunction(lowerResult, globalInitFn);
+		const before = closures.length;
+		scanClosures(globalInitFn.body, globalInitFn);
+		funcDecls.push(globalInitFn, ...closures.slice(before));
+	}
+
+	addRuntimePanicDecls(funcDecls);
+
+	mod.usesPanicText = funcDecls.some((fn) =>
+		_someNode(fn.body, (n) => _panicsWithValue(n, checker)),
+	);
+
+	// 1d. Interface dispatchers
+	_collectInterfaceDispatchers(progs, funcDecls, mod, checker);
+
+	addMapHelperDecls(funcDecls, progs, mod, checker);
+	addSharedHelperDecls(funcDecls, progs, mod);
+	addRuntimeHelperDecls(funcDecls, mod, checker);
 
 	// 1f. Boundary metadata (exported surface of wasm packages)
 	const boundaryMeta = options.boundary
 		? collectBoundaryMeta(progs, funcDecls, mod, genericStructs)
 		: null;
 
+	return { funcDecls, globalInitFn, boundaryMeta };
+}
+
+// Step 2: scans for needed imports so import function indices are fixed.
+// Returns the import function count.
+function prescanModuleImports(funcDecls, boundaryMeta, mod) {
 	// 2. Pre-scan for needed imports so import func indices are fixed
 	for (const fn of funcDecls) {
 		if (fn.intrinsic) prepareWasmIntrinsic(mod, fn);
@@ -1000,6 +1082,52 @@ export function compileWasmModule(
 	const importFuncCount = mod.imports.filter((i) => i.kind === "func").length;
 	mod._importsLocked = true;
 
+	return importFuncCount;
+}
+
+// Runtime-internal helpers never export; user functions export when public.
+const INTERNAL_FUNC_FLAGS = [
+	"_isGlobalInit",
+	"_isRuntimeHelper",
+	"_isMapHelper",
+	"_isInterfaceDispatcher",
+	"_isSharedHelper",
+	"_isRuntimePanic",
+	"_isIndexPanic",
+	"_isSliceBoundsPanic",
+	"_isNarrowBound",
+	"_isFmtInt",
+];
+
+function shouldExportFunc(fn, options) {
+	if (fn._forceExport) return true;
+	if (INTERNAL_FUNC_FLAGS.some((flag) => fn[flag])) return false;
+	return (
+		options.exportAll ||
+		fn.name === "main" ||
+		isExported(fn.name) ||
+		(fn._isMethod && isExported(fn._methodName))
+	);
+}
+
+// The wasm result types of `fn` (a tuple return gives one per element).
+function wasmReturnTypes(fn, checker, mod) {
+	if (!fn.returnType) return [];
+	const goTypes =
+		fn.returnType.kind === "TupleType" || fn.returnType.kind === "tuple"
+			? fn.returnType.types
+			: [fn.returnType];
+	return goTypes.map((t) => toWasmType(t, checker, mod)).filter((wt) => wt);
+}
+
+// Step 3: registers every internal function and its type signature.
+function registerModuleFuncs(
+	funcDecls,
+	mod,
+	checker,
+	options,
+	importFuncCount,
+) {
 	// 3. Register all internal functions and their type signatures
 	for (let i = 0; i < funcDecls.length; i++) {
 		const fn = funcDecls[i];
@@ -1020,21 +1148,7 @@ export function compileWasmModule(
 			fn.name,
 			(fn.params ?? []).map((p) => p.type),
 		);
-		const returnTypes = [];
-		if (fn.returnType) {
-			if (
-				fn.returnType.kind === "TupleType" ||
-				fn.returnType.kind === "tuple"
-			) {
-				for (const t of fn.returnType.types) {
-					const wt = toWasmType(t, checker, mod);
-					if (wt) returnTypes.push(wt);
-				}
-			} else {
-				const wt = toWasmType(fn.returnType, checker, mod);
-				if (wt) returnTypes.push(wt);
-			}
-		}
+		const returnTypes = wasmReturnTypes(fn, checker, mod);
 
 		const typeIndex = mod.getTypeIndex(paramTypes, returnTypes);
 		fn._typeIndex = typeIndex;
@@ -1042,23 +1156,7 @@ export function compileWasmModule(
 		mod.funcReturnTypesByIdx.set(globalIdx, returnTypes);
 
 		// Export if public (capitalized) or main
-		if (
-			fn._forceExport ||
-			(!fn._isGlobalInit &&
-				!fn._isRuntimeHelper &&
-				!fn._isMapHelper &&
-				!fn._isInterfaceDispatcher &&
-				!fn._isSharedHelper &&
-				!fn._isRuntimePanic &&
-				!fn._isIndexPanic &&
-				!fn._isSliceBoundsPanic &&
-				!fn._isNarrowBound &&
-				!fn._isFmtInt &&
-				(options.exportAll ||
-					fn.name === "main" ||
-					isExported(fn.name) ||
-					(fn._isMethod && isExported(fn._methodName))))
-		) {
+		if (shouldExportFunc(fn, options)) {
 			mod.exports.push({ name: fn.name, kind: "func", index: globalIdx });
 			if (fn._isMethod && fn._exportName) {
 				mod.exports.push({
@@ -1083,50 +1181,58 @@ export function compileWasmModule(
 	// Anonymous structs with promoted methods are known before any body
 	// tests an interface against them.
 	for (const fn of funcDecls) registerAnonEmbedders(fn.body, mod);
+}
 
+// Emits the body of one function by its kind (runtime helper, intrinsic, user code).
+function emitFuncBody(mod, emitter, fn) {
+	if (fn._isIndexPanic) {
+		emitIndexPanicBody(mod, emitter);
+	} else if (fn._isSliceBoundsPanic) {
+		emitSliceBoundsPanicBody(mod, emitter);
+	} else if (fn._isNarrowBound) {
+		emitNarrowBoundBody(emitter);
+	} else if (fn._isFmtInt) {
+		emitFmtIntBody(mod, emitter);
+	} else if (fn._isRuntimePanic) {
+		const strIdx = mod.internString(fn._panicMsg);
+		const funcIdx = mod.getStringImportIndex();
+		emitter.pushInstruction({ op: "i32.const", value: strIdx });
+		emitter.pushInstruction({ op: "call", funcIndex: funcIdx });
+		emitter.emitRuntimePanicThrow();
+	} else if (fn._isPushPanic) {
+		const panicNodeTypeIndex = mod.getPanicNodeTypeIndex();
+		const panicGlobal = mod.getPanicGlobalIndex();
+		emitter.pushInstruction({ op: "local.get", index: 0 });
+		emitter.pushInstruction("any.convert_extern");
+		emitter.pushInstruction({ op: "i32.const", value: 0 });
+		emitter.pushInstruction({ op: "global.get", index: panicGlobal });
+		emitter.pushInstruction({
+			op: "struct.new",
+			typeIndex: panicNodeTypeIndex,
+		});
+		emitter.pushInstruction({ op: "global.set", index: panicGlobal });
+		emitter.pushInstruction("return");
+	} else if (fn._isInterfaceDispatcher) {
+		emitter.emitInterfaceDispatcher(fn);
+	} else if (fn._isMapHelper) {
+		emitter.emitMapHelper(fn);
+	} else if (fn._isSharedHelper) {
+		emitter.emitSharedHelper(fn);
+	} else if (fn._isRuntimeHelper) {
+		emitter.emitRuntimeHelper(fn);
+	} else if (fn.intrinsic) {
+		emitWasmIntrinsic(emitter, fn);
+	} else if (fn.body) {
+		emitter.emitFunctionBody(fn.body);
+	}
+}
+
+// Step 4: emits every function body into `mod.funcs`.
+function emitModuleBodies(funcDecls, mod) {
 	// 4. Emit function bodies
 	for (const fn of funcDecls) {
 		const emitter = new FunctionEmitter(mod, fn, fn._globalFuncIndex);
-		if (fn._isIndexPanic) {
-			emitIndexPanicBody(mod, emitter);
-		} else if (fn._isSliceBoundsPanic) {
-			emitSliceBoundsPanicBody(mod, emitter);
-		} else if (fn._isNarrowBound) {
-			emitNarrowBoundBody(emitter);
-		} else if (fn._isFmtInt) {
-			emitFmtIntBody(mod, emitter);
-		} else if (fn._isRuntimePanic) {
-			const strIdx = mod.internString(fn._panicMsg);
-			const funcIdx = mod.getStringImportIndex();
-			emitter.pushInstruction({ op: "i32.const", value: strIdx });
-			emitter.pushInstruction({ op: "call", funcIndex: funcIdx });
-			emitter.emitRuntimePanicThrow();
-		} else if (fn._isPushPanic) {
-			const panicNodeTypeIndex = mod.getPanicNodeTypeIndex();
-			const panicGlobal = mod.getPanicGlobalIndex();
-			emitter.pushInstruction({ op: "local.get", index: 0 });
-			emitter.pushInstruction("any.convert_extern");
-			emitter.pushInstruction({ op: "i32.const", value: 0 });
-			emitter.pushInstruction({ op: "global.get", index: panicGlobal });
-			emitter.pushInstruction({
-				op: "struct.new",
-				typeIndex: panicNodeTypeIndex,
-			});
-			emitter.pushInstruction({ op: "global.set", index: panicGlobal });
-			emitter.pushInstruction("return");
-		} else if (fn._isInterfaceDispatcher) {
-			emitter.emitInterfaceDispatcher(fn);
-		} else if (fn._isMapHelper) {
-			emitter.emitMapHelper(fn);
-		} else if (fn._isSharedHelper) {
-			emitter.emitSharedHelper(fn);
-		} else if (fn._isRuntimeHelper) {
-			emitter.emitRuntimeHelper(fn);
-		} else if (fn.intrinsic) {
-			emitWasmIntrinsic(emitter, fn);
-		} else if (fn.body) {
-			emitter.emitFunctionBody(fn.body);
-		}
+		emitFuncBody(mod, emitter, fn);
 		// If last instruction is not return or unreachable, auto-emit return or unreachable
 		let body = emitter.body;
 		if (
@@ -1153,7 +1259,10 @@ export function compileWasmModule(
 					: null,
 		});
 	}
+}
 
+// Step 5: boundary marshalling helpers and the JS facade.
+function emitModuleBoundary(mod, boundaryMeta, options) {
 	// 5. Boundary marshalling helpers + JS facade
 	let facade = null;
 	if (boundaryMeta) {
@@ -1164,6 +1273,11 @@ export function compileWasmModule(
 		});
 	}
 
+	return facade;
+}
+
+// Assembles the module IR and encodes it with its source map.
+function buildModuleResult(mod, globalInitFn, facade, options) {
 	const moduleIR = {
 		types: mod.types,
 		imports: mod.imports,
