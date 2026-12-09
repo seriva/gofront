@@ -13,7 +13,12 @@ import {
 	compilePackageTests,
 	compileSingleFile,
 } from "../../../src/compiler.js";
-import { PackageCache, underDir } from "../../../src/link/package-cache.js";
+import {
+	freezeUnit,
+	PackageCache,
+	summaryHash,
+	underDir,
+} from "../../../src/link/package-cache.js";
 import {
 	assert,
 	assertContains,
@@ -849,4 +854,102 @@ test("evictUnder resolves a relative stdlib root", () => {
 	cache.stdlibFor("rel-root/std").set("k", 1);
 	cache.evictUnder(resolve("rel-root"));
 	assertEqual(cache.stdlibTables.size, 0);
+});
+
+section("package cache — frozen units and summaries");
+
+function throwsType(fn, what) {
+	let err;
+	try {
+		fn();
+	} catch (e) {
+		err = e;
+	}
+	assert(err instanceof TypeError, `${what} throws a TypeError`);
+	assertContains(err.message, "frozen");
+}
+
+test("a frozen Map and Set reject mutators but still read", () => {
+	const m = new Map([["a", { x: 1 }]]);
+	const s = new Set([1, 2]);
+	freezeUnit({ m, s });
+	throwsType(() => m.set("b", 1), "Map.set");
+	throwsType(() => m.delete("a"), "Map.delete");
+	throwsType(() => m.clear(), "Map.clear");
+	throwsType(() => s.add(3), "Set.add");
+	throwsType(() => s.delete(1), "Set.delete");
+	throwsType(() => s.clear(), "Set.clear");
+	assert(m.has("a") && m.get("a").x === 1, "Map reads work");
+	assertEqual(m.size, 1);
+	assertEqual([...m.keys()].join(), "a");
+	assertEqual(s.size, 2);
+	assert(s.has(2), "Set.has works");
+	assertEqual([...s].join(), "1,2");
+	let n = 0;
+	m.forEach(() => {
+		n++;
+	});
+	assertEqual(n, 1);
+});
+
+test("freezing two units that share a Map does not redefine its stubs", () => {
+	const shared = new Map([["k", 1]]);
+	freezeUnit({ shared });
+	freezeUnit({ other: shared, again: { shared } });
+	assertEqual(shared.get("k"), 1);
+});
+
+function summary(over = {}) {
+	return summaryHash({
+		pkgName: "p",
+		target: "js",
+		elemAddrTaken: false,
+		exportedSymbols: new Map(),
+		exportedTypes: new Map(),
+		reachedTypes: [],
+		exportedConsts: new Map(),
+		exportedKinds: new Map(),
+		...over,
+	});
+}
+
+test("summaryHash frames tokens so joined strings cannot collide", () => {
+	assert(
+		summary({ exportedSymbols: new Map([["A", "x,sB,sy"]]) }) !==
+			summary({
+				exportedSymbols: new Map([
+					["A", "x"],
+					["B", "y"],
+				]),
+			}),
+		"map entries with commas collide",
+	);
+	assert(
+		summary({ reachedTypes: ["a,sb"] }) !==
+			summary({ reachedTypes: ["a", "b"] }),
+		"array entries with commas collide",
+	);
+});
+
+test("summaryHash ignores Set insertion order", () => {
+	assertEqual(
+		summary({ reachedTypes: new Set(["b", "a"]) }),
+		summary({ reachedTypes: new Set(["a", "b"]) }),
+	);
+});
+
+test("summaryHash sorts Map keys with equal string forms stably", () => {
+	const a = summary({
+		reachedTypes: new Map([
+			[1, "x"],
+			["1", "y"],
+		]),
+	});
+	const b = summary({
+		reachedTypes: new Map([
+			["1", "y"],
+			[1, "x"],
+		]),
+	});
+	assertEqual(a, b);
 });

@@ -136,6 +136,33 @@ const FROZEN_PROTOTYPES = new Set([
 	null,
 ]);
 
+function frozenStub(kind, name) {
+	return {
+		configurable: false,
+		writable: false,
+		value() {
+			throw new TypeError(`Cannot mutate frozen ${kind} (${name})`);
+		},
+	};
+}
+
+// `Object.freeze` leaves a Map's or Set's entries writable; this makes the
+// mutators throw instead.
+function guardMutators(value) {
+	if (value instanceof Map)
+		Object.defineProperties(value, {
+			set: frozenStub("Map", "set"),
+			delete: frozenStub("Map", "delete"),
+			clear: frozenStub("Map", "clear"),
+		});
+	else if (value instanceof Set)
+		Object.defineProperties(value, {
+			add: frozenStub("Set", "add"),
+			delete: frozenStub("Set", "delete"),
+			clear: frozenStub("Set", "clear"),
+		});
+}
+
 // Freezes `value` and what it holds, entries of maps and sets included.
 // Class instances (a checker's scopes) are live checker state and stay as
 // they are.
@@ -143,6 +170,9 @@ function deepFreeze(value, seen = new Set(sharedObjects())) {
 	if (!value || typeof value !== "object" || seen.has(value)) return;
 	seen.add(value);
 	if (!FROZEN_PROTOTYPES.has(Object.getPrototypeOf(value))) return;
+	// Stubs go in before the freeze; a Map or Set a second deepFreeze reaches
+	// (each call has its own `seen`) is frozen already and keeps its stubs.
+	if (!Object.isFrozen(value)) guardMutators(value);
 	Object.freeze(value);
 	if (value instanceof Map)
 		for (const [k, v] of value) {
@@ -247,21 +277,48 @@ function exportedOnly(map) {
 // where importers cannot tell (function bodies, unexported functions,
 // comments, positions) have the same digest, so importers need no re-check.
 export function summaryHash(res) {
+	const hash = createHash("sha1");
+	hash.update(
+		serialize([
+			res.pkgName,
+			res.target,
+			res.elemAddrTaken,
+			exportedOnly(res.exportedSymbols),
+			res.exportedTypes,
+			res.reachedTypes,
+			exportedOnly(res.exportedConsts),
+			exportedOnly(res.exportedKinds),
+			res.exportedBoxed ? [...res.exportedBoxed].sort() : null,
+		]),
+	);
+	return hash.digest("hex");
+}
+
+// 3-way string order (`<`/`>` on code units, never 0 for unequal strings).
+function compareStrings(a, b) {
+	return a < b ? -1 : a > b ? 1 : 0;
+}
+
+// `value` as an unambiguous token string: every scalar is `<tag><length>:<text>`
+// so no text can pass for the framing around it, and `Map`/`Set` entries are
+// visited in the order of their own tokens, not their insertion order.
+function serialize(value) {
 	const ids = new Map();
 	const out = [];
+	const tok = (tag, text) => out.push(`${tag}${text.length}:${text}`);
 	const walk = (v) => {
-		if (v === null || v === undefined) return out.push(String(v));
+		if (v === null || v === undefined) return tok("z", String(v));
 		const t = typeof v;
-		if (t === "function") return out.push("fn");
-		if (t !== "object") return out.push(`${t[0]}${String(v)}`);
+		if (t === "function") return tok("f", "");
+		if (t !== "object") return tok(t === "bigint" ? "I" : t[0], String(v));
 		const seen = ids.get(v);
-		if (seen !== undefined) return out.push(`#${seen}`);
+		if (seen !== undefined) return tok("r", String(seen));
 		ids.set(v, ids.size);
 		if (v instanceof Map) {
 			out.push("M{");
-			for (const [k, e] of [...v].sort(([a], [b]) =>
-				String(a) < String(b) ? -1 : 1,
-			)) {
+			const entries = [...v].map(([k, e]) => [serialize(k), k, e]);
+			entries.sort((x, y) => compareStrings(x[0], y[0]));
+			for (const [, k, e] of entries) {
 				walk(k);
 				walk(e);
 			}
@@ -269,7 +326,9 @@ export function summaryHash(res) {
 		}
 		if (v instanceof Set) {
 			out.push("S{");
-			for (const e of v) walk(e);
+			const items = [...v].map((e) => [serialize(e), e]);
+			items.sort((x, y) => compareStrings(x[0], y[0]));
+			for (const [, e] of items) walk(e);
 			return out.push("}");
 		}
 		if (Array.isArray(v)) {
@@ -278,27 +337,17 @@ export function summaryHash(res) {
 			return out.push("]");
 		}
 		// A class instance is live checker state (a scope), not a type.
-		if (!PLAIN_PROTOTYPES.has(Object.getPrototypeOf(v))) return out.push("obj");
+		if (!PLAIN_PROTOTYPES.has(Object.getPrototypeOf(v))) return tok("o", "");
 		out.push("{");
 		for (const k of Object.keys(v).sort()) {
 			if (POSITION_KEYS.has(k)) continue;
-			out.push(k);
+			tok("k", k);
 			walk(v[k]);
 		}
 		return out.push("}");
 	};
-	walk([
-		res.pkgName,
-		res.target,
-		res.elemAddrTaken,
-		exportedOnly(res.exportedSymbols),
-		res.exportedTypes,
-		res.reachedTypes,
-		exportedOnly(res.exportedConsts),
-		exportedOnly(res.exportedKinds),
-		res.exportedBoxed ? [...res.exportedBoxed].sort() : null,
-	]);
-	return createHash("sha1").update(out.join(",")).digest("hex");
+	walk(value);
+	return out.join("");
 }
 
 // Keyed on the unit's link record, which every reuse of a stored unit shares.

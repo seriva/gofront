@@ -3,6 +3,7 @@
 import { resolve } from "node:path";
 import { compileDir, compilePackageTests } from "../../../src/compiler.js";
 import { reachOfBuild } from "../../../src/link/stdlib.js";
+import { MAX_USER_JS_MEMO, userEmitter } from "../../../src/link/user-js.js";
 import { assert, assertEqual, section, test, withTempDir } from "../helpers.js";
 
 section("reachability.js — closure over user and stdlib packages");
@@ -504,4 +505,21 @@ func main() {}
 			assertEqual(reach.namesOf(root).join(), "dead,main");
 		},
 	);
+});
+
+test("userEmitter memo is a bounded LRU that deepFreeze leaves live", () => {
+	const { memo } = userEmitter(null, new Map(), new Set(), {}, []);
+	assertEqual(MAX_USER_JS_MEMO, 64);
+	assert(
+		Object.getPrototypeOf(memo) !== Map.prototype,
+		"memo is a class instance, not a plain Map",
+	);
+	for (let i = 0; i < MAX_USER_JS_MEMO; i++) memo.set(`k${i}`, i);
+	assertEqual(memo.size, MAX_USER_JS_MEMO);
+	assertEqual(memo.get("k0"), 0); // refresh the oldest
+	memo.set("extra", 1);
+	assertEqual(memo.size, MAX_USER_JS_MEMO);
+	assertEqual(memo.get("k0"), 0);
+	assertEqual(memo.get("k1"), undefined);
+	assertEqual(memo.get("extra"), 1);
 });
