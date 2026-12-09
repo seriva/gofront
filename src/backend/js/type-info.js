@@ -13,6 +13,7 @@ import {
 	isAny,
 	isComplex64,
 	isTypedArraySlice,
+	ownStructFields,
 	typedArrayConstructorForElem,
 	typeStr,
 } from "../../typechecker/types.js";
@@ -553,7 +554,7 @@ export const typeInfoGenMethods = {
 			u.fields instanceof Map
 		) {
 			const entries = [];
-			for (const [name, ft] of u.fields) {
+			for (const [name, ft] of ownStructFields(u)) {
 				const d = this._anonStructPtrDescExpr(ft, depth + 1);
 				if (d) entries.push(`${JSON.stringify(jsMemberName(name))}: ${d}`);
 			}
@@ -694,7 +695,7 @@ export const typeInfoGenMethods = {
 			case "struct":
 				return t.name || u.name
 					? null
-					: this._keyDescFields(u.fields?.entries(), depth, tp);
+					: this._keyDescFields(ownStructFields(u), depth, tp);
 			default:
 				return null;
 		}

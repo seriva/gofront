@@ -1188,6 +1188,14 @@ function declaresField(st, name) {
 	);
 }
 
+// Whether `name` is a field `st` only promotes from an embedded struct (its
+// `fields` lists those too). A struct value holds only the fields its type
+// declares; a promoted one is read through the embedded field. A struct type
+// without its declared field list (`_structFields`) promotes none.
+export function isPromotedStructField(st, name) {
+	return Array.isArray(st?._structFields) && !declaresField(st, name);
+}
+
 function embeddedStructOf(f) {
 	if (!f.embedded) return null;
 	const name = embeddedFieldName(f);
@@ -1275,14 +1283,38 @@ export function isAmbiguousFieldSelector(struct, name) {
 
 // Whether selecting `name` on `struct`, whose flattened field map has it,
 // reaches a method promoted at a shallower depth than the field (Go's depth
-// rule): the method is selected and the deeper field is shadowed.
+// rule): the method is selected and the deeper field is shadowed. A method
+// declared on the struct's own named type sits at depth 0, so it hides any
+// promoted field of that name.
 export function isMethodPromotedOverField(struct, name) {
 	if (declaresField(struct, name)) return false;
 	const promoted = promotedMethods.get(struct)?.get(name);
+	const declared = struct.methods?.get(name);
+	if (declared && declared !== promoted?.mType)
+		return promotedFieldDepth(struct, name) !== null;
 	if (!promoted?.mType || promoted.ambiguous) return false;
 	if (struct.methods?.get(name) !== promoted.mType) return false;
 	const field = promotedFieldDepth(struct, name);
 	return field !== null && promoted.depth < field.depth;
+}
+
+// The `[name, type]` entries of `struct`'s flattened field map that a value
+// of it holds: every field but those a method hides
+// (`isMethodPromotedOverField`), which stay reachable only through the
+// embedded struct that declares them.
+export function liveStructFields(struct) {
+	if (!(struct?.fields instanceof Map)) return [];
+	return [...struct.fields].filter(
+		([name]) => !isMethodPromotedOverField(struct, name),
+	);
+}
+
+// The live fields a value of struct type `struct` holds itself: the ones it
+// declares, embedded fields included, but not those it promotes from them.
+export function ownStructFields(struct) {
+	return liveStructFields(struct).filter(
+		([name]) => !isPromotedStructField(struct, name),
+	);
 }
 
 // Whether `x.name` on a value of type `t` (a struct or a pointer to one)

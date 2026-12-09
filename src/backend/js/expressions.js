@@ -22,6 +22,8 @@ import {
 	isComplex,
 	isComplex64,
 	isTypedArraySlice,
+	liveStructFields,
+	ownStructFields,
 	mentionsTypeParam as sharedMentionsTypeParam,
 	typedArrayConstructorForElem,
 	typeStr,
@@ -518,15 +520,7 @@ function genMinMax(s, e, fn, cmp) {
 	const is64 = s._is64BitInt(e._type);
 	const args = e.args.map((a) => {
 		const js = s.genExpr(a);
-		if (
-			is64 &&
-			a._type?.kind === "untyped" &&
-			!js.endsWith("n") &&
-			/^-?\d+$/.test(js)
-		) {
-			return `${js}n`;
-		}
-		return js;
+		return is64 && a._type?.kind === "untyped" ? s._const64Js(a, js) : js;
 	});
 	const fold = (xs) => `${xs}.reduce((a, b) => (b ${cmp} a ? b : a))`;
 	if (args.length === 1) return args[0];
@@ -815,11 +809,16 @@ export const expressionGenMethods = {
 		switch (expr.kind) {
 			case "BasicLit":
 				if (expr.litKind === "STRING") return JSON.stringify(expr.value);
-				if (
-					(this._is64BitInt(expr._type) || expr._is64Bit) &&
-					(expr.litKind === "INT" || expr._const?.k === "INT")
-				) {
-					return `${expr.value}n`;
+				{
+					const lit64 = expr._const
+						? this._gen64BitFoldedConst(expr, expr._const)
+						: null;
+					if (lit64 !== null) return lit64;
+					if (
+						(this._is64BitInt(expr._type) || expr._is64Bit) &&
+						expr.litKind === "INT"
+					)
+						return `${expr.value}n`;
 				}
 				if (expr._const?.k === "INT")
 					this._warnConstPrecision(expr._const, expr);
@@ -882,14 +881,22 @@ export const expressionGenMethods = {
 	},
 
 	_gen64BitFoldedConst(expr, val) {
-		if (
-			(this._is64BitInt(expr._type) || expr._is64Bit) &&
-			(val.k === "INT" || expr._intConst)
-		) {
+		if (this._is64BitInt(expr._type) || expr._is64Bit) {
 			const n = constIntValue(val);
 			if (n !== null) return n < 0n ? `(${n}n)` : `${n}n`;
 		}
 		return null;
+	},
+
+	// `js` of an untyped operand in a 64-bit slot, as a BigInt: an integral
+	// constant becomes its exact `<n>n` literal (also a named constant, whose
+	// declaration holds a Number); an operand already generated as a BigInt
+	// stays; anything else becomes `BigInt(js)` when `fallbackBigInt`.
+	_const64Js(node, js, { fallbackBigInt = false } = {}) {
+		const n = constIntValue(node?._const);
+		if (n !== null) return n < 0n ? `(${n}n)` : `${n}n`;
+		if (node?._is64Bit || this._is64BitInt(node?._type)) return js;
+		return fallbackBigInt ? `BigInt(${js})` : js;
 	},
 
 	// An untyped constant converted to float32 (`var c float32 = 0.01`) is
@@ -1191,8 +1198,8 @@ export const expressionGenMethods = {
 			this.checker?.types.get(this.getTypeName(inner)) ??
 			this.checker?.types.get(inner?.name);
 		const st = named?.kind === "named" ? namedBase(named, this.checker) : null;
-		return st?.kind === "struct" && st.fields instanceof Map
-			? [...st.fields.keys()]
+		return st?.kind === "struct"
+			? liveStructFields(st).map(([name]) => name)
 			: [];
 	},
 
@@ -1251,41 +1258,53 @@ export const expressionGenMethods = {
 					? [[embeddedFieldName(f), f.type]]
 					: (f.names ?? []).map((n) => [n, f.type]),
 			);
-		if (!(base.fields instanceof Map)) return [];
-		return [...base.fields];
+		return liveStructFields(base);
 	},
 
 	// Copy of an anonymous struct (no class). Array and struct fields are
 	// cloned one by one, so the copy shares no storage with the original;
 	// pointer, slice, map and other fields are copied as references.
-	// `plain` forces a fresh plain object even when no field needs a deep copy,
-	// for a source that may be an instance of a struct class.
-	_cloneAnonStruct(base, js, plain = false) {
+	_cloneAnonStruct(base, js) {
 		const fields = this._anonCloneFields(base);
-		if (fields.length === 0 && !plain) {
+		if (fields.length === 0) {
 			this.useHelper("sclone");
 			return `__sclone(${js})`;
 		}
-		const cloned = new Map(
-			fields.map(([name, ft]) => [
-				name,
-				this._cloneJs(ft, `__v.${jsMemberName(name)}`),
-			]),
-		);
 		// A copy keeps the source's own properties and deep-copies the
 		// declared array and struct fields. A field an embedded struct promotes
 		// is read through that field, so it is never deep-copied: the object
 		// may not hold it at all.
-		if (!plain) {
-			const props = [...cloned].map(([n, c]) => `${jsMemberName(n)}: ${c}`);
-			return `((__v) => ({ ...__v, ${props.join(", ")} }))(${js})`;
-		}
-		const props = [...base.fields.keys()].map((name) =>
-			cloned.has(name)
-				? `${jsMemberName(name)}: ${cloned.get(name)}`
-				: `${jsMemberName(name)}: __v.${jsMemberName(name)}`,
+		const props = fields.map(
+			([name, ft]) =>
+				`${jsMemberName(name)}: ${this._cloneJs(ft, `__v.${jsMemberName(name)}`)}`,
 		);
-		return `((__v) => ({ ${props.join(", ")} }))(${js})`;
+		return `((__v) => ({ ...__v, ${props.join(", ")} }))(${js})`;
+	},
+
+	// The value `js` of struct type `srcType` converted to struct type
+	// `base` (same underlying type, but each may hide different promoted
+	// fields behind its own methods): a fresh plain object holding a copy of
+	// the fields `base` declares, embedded ones included, which every such
+	// type holds. A promoted field is read through its embedded field and is
+	// never read off the source, which may not hold it or may hold a method
+	// under its name; no struct value holds it (see
+	// `_genPromotedFieldAccessors`).
+	_structCopyAs(base, srcType, js) {
+		// The source's own copy, or, when its type gives none, each field
+		// copied by its type in `base`.
+		const copy = this._cloneJs(srcType, js);
+		const own = Array.isArray(base._structFields)
+			? new Set(this._anonOwnFields(base).map(([name]) => name))
+			: null;
+		const props = [];
+		for (const [name, ft] of liveStructFields(base)) {
+			const key = jsMemberName(name);
+			if (!own || own.has(name))
+				props.push(
+					`${key}: ${copy === js ? this._cloneJs(ft, `__v.${key}`) : `__v.${key}`}`,
+				);
+		}
+		return `((__v) => ({ ${props.join(", ")} }))(${copy})`;
 	},
 
 	_isAddressableExpr(e) {
@@ -1552,10 +1571,7 @@ export const expressionGenMethods = {
 		}
 		const code = this.genExpr(expr.operand);
 		if (this._is64BitInt(expr._type) || expr._is64Bit) {
-			let operandCode = code;
-			if (!operandCode.endsWith("n") && /^-?\d+$/.test(operandCode)) {
-				operandCode = `${operandCode}n`;
-			}
+			const operandCode = this._const64Js(expr.operand, code);
 			if (op === "+") return operandCode;
 			const wrap = this._is64BitUnsigned(expr._type)
 				? "BigInt.asUintN"
@@ -1742,9 +1758,9 @@ export const expressionGenMethods = {
 		return `((${[...names, `...${rest}`].join(", ")}) => ${body})`;
 	},
 
-	// A promoted field (`o.A` with embedded `In`) lives on the embedded value:
-	// the class also carries a flattened copy, so reads and writes go through
-	// the embedded path (`.In`) to stay in sync.  Returns "" for direct fields.
+	// A promoted field (`o.A` with embedded `In`) lives on the embedded value
+	// only, so reads and writes go through the embedded path (`.In`).
+	// Returns "" for direct fields.
 	_promotedPath(expr) {
 		if (expr._isMethodValue || expr._isMethodExpr) return "";
 		let t = expr.expr._type;
@@ -2559,7 +2575,7 @@ export const expressionGenMethods = {
 		const srcU = srcType?.kind === "named" ? srcType.underlying : srcType;
 		if (srcU?.kind !== "struct") return null;
 		const cls = this._dequalify(targetName);
-		const clone = this._cloneJs(srcType, inner);
+		const clone = this._structCopyAs(target.underlying, srcType, inner);
 		const typed = targetType?.typeArgs?.length
 			? this._genericStructNew(targetName, targetType.typeArgs)
 			: null;
@@ -2572,11 +2588,11 @@ export const expressionGenMethods = {
 
 	// Conversion to an anonymous struct type: the result is a plain object
 	// holding a copy of the source's fields, never the source instance itself.
-	_genAnonStructConversion(targetType, inner) {
+	_genAnonStructConversion(targetType, srcType, inner) {
 		const base = targetType?.kind === "named" ? null : targetType;
 		if (base?.kind !== "struct" || this._structClassName(base)) return null;
 		if (!(base.fields instanceof Map)) return null;
-		return this._cloneAnonStruct(base, inner, true);
+		return this._structCopyAs(base, srcType, inner);
 	},
 
 	_resolvedConversionTargetNode(base, srcExpr) {
@@ -2612,7 +2628,11 @@ export const expressionGenMethods = {
 		const targetType = expr._conversionTargetType;
 		const srcExpr = expr.args[0];
 		const arg = this.genExpr(srcExpr);
-		const anonConv = this._genAnonStructConversion(targetType, arg);
+		const anonConv = this._genAnonStructConversion(
+			targetType,
+			srcExpr?._type,
+			arg,
+		);
 		if (anonConv) return anonConv;
 		const viaParam = this._genTypeParamConversion(
 			targetType?.name,
@@ -3003,7 +3023,7 @@ export const expressionGenMethods = {
 		// A slice: every element goes back to its zero value (the length stays).
 		const st = t?.kind === "named" ? t.underlying : t;
 		const zero = this.zeroValueForType(st?.elem);
-		if (/^(new |\{|\[|Array|__nm\()|\$z_/.test(zero))
+		if (this._needsFreshZero(st?.elem))
 			return `((__s) => { if (__s) for (let __i = 0; __i < __s.length; __i++) __s[__i] = ${zero}; })(${js})`;
 		return `(${js})?.fill(${zero})`;
 	},
@@ -3057,15 +3077,9 @@ export const expressionGenMethods = {
 		const elems = expr.args.slice(1).map((a) => {
 			if (a._spread) return spreadOf(a);
 			const val = this.genValueExpr(a);
-			if (
-				is64Elem &&
-				a._type?.kind === "untyped" &&
-				!val.endsWith("n") &&
-				/^-?\d+$/.test(val)
-			) {
-				return `${val}n`;
-			}
-			return val;
+			return is64Elem && a._type?.kind === "untyped"
+				? this._const64Js(a, val)
+				: val;
 		});
 		if (elems.length === 0) return slice;
 		this.useHelper("append");
@@ -3153,8 +3167,8 @@ export const expressionGenMethods = {
 				zero = this.zeroValueForTypeNode(elemNode);
 			}
 			// If zero value is a constructor call, use a factory function so each element is distinct
-			if (zero.startsWith("new ") || zero.includes("$z_")) {
-				return withCap((k) => `Array.from({length: ${k}}, () => ${zero})`);
+			if (this._needsFreshZero(elemResolved, elemNode)) {
+				return withCap((k) => `Array.from({length: ${k}}, () => (${zero}))`);
 			}
 			return withCap((k) => `new Array(${k}).fill(${zero})`);
 		}
@@ -3252,48 +3266,17 @@ export const expressionGenMethods = {
 		return maxIdx;
 	},
 
-	_fillEmbedField(fields, ef, e, values) {
-		const idx = fields.findIndex((f) => f.name === ef);
-		if (idx < 0) return -1;
-		if (e.value.kind === "CompositeLit") {
-			const match = e.value.elems.find(
-				(ce) => (ce._positionalField ?? ce.key?.name) === ef,
-			);
-			values[idx] = match
-				? this.genValueExpr(match.kind === "KeyValueExpr" ? match.value : match)
-				: fields[idx].zero;
-		} else {
-			const valExpr = this.genExpr(e.value);
-			values[idx] =
-				`(${valExpr} != null ? ${valExpr}.${jsMemberName(ef)} : ${fields[idx].zero})`;
-		}
-		return idx;
-	},
-
 	_fillKeyedStructElems(fields, expr, values) {
 		let maxIdx = -1;
 		for (const e of expr.elems) {
 			if (e.kind !== "KeyValueExpr") continue;
+			// An embedded field's value is the only copy of the fields it
+			// promotes (see `_genPromotedFieldAccessors`).
 			const k = e.key.name ?? this.genExpr(e.key);
-			if (e._isEmbedInit) {
-				const embedType = this.checker?.types.get(k)?.underlying;
-				const embedFields =
-					embedType?.kind === "struct" ? [...embedType.fields.keys()] : [];
-				for (const ef of embedFields) {
-					const idx = this._fillEmbedField(fields, ef, e, values);
-					if (idx > maxIdx) maxIdx = idx;
-				}
-				const embedIdx = fields.findIndex((f) => f.name === k);
-				if (embedIdx >= 0) {
-					values[embedIdx] = this.genValueExpr(e.value);
-					if (embedIdx > maxIdx) maxIdx = embedIdx;
-				}
-			} else {
-				const idx = fields.findIndex((f) => f.name === k);
-				if (idx >= 0) {
-					values[idx] = this.genValueExpr(e.value);
-					if (idx > maxIdx) maxIdx = idx;
-				}
+			const idx = fields.findIndex((f) => f.name === k);
+			if (idx >= 0) {
+				values[idx] = this.genValueExpr(e.value);
+				if (idx > maxIdx) maxIdx = idx;
 			}
 		}
 		return maxIdx;
@@ -3511,7 +3494,7 @@ export const expressionGenMethods = {
 			else if (e.kind === "KeyValueExpr")
 				values.set(e.key.name, this.genValueExpr(e.value));
 		}
-		const fields = [...st.fields].map(
+		const fields = ownStructFields(st).map(
 			([name, ft]) =>
 				`${jsMemberName(name)}: ${values.get(name) ?? this.zeroValueForType(ft)}`,
 		);
@@ -3772,8 +3755,9 @@ export const expressionGenMethods = {
 		if (st?.kind !== "struct") return null;
 		if (!this.structNames.has(cls)) return null;
 		const tps = generic._generic.typeParams;
+		// One argument per constructor parameter (`_collectStructFields`).
 		const vals = Array.from(
-			{ length: st.fields.size },
+			{ length: liveStructFields(st).length },
 			(_, i) => args[i] ?? "undefined",
 		);
 		const tz = this._typeArgFactories(
@@ -3854,6 +3838,7 @@ export const expressionGenMethods = {
 					n,
 					ctor,
 					this.zeroValueForTypeNode(typeNode.elem),
+					this._needsFreshZero(null, typeNode.elem),
 				);
 			}
 			case "MapType":
@@ -3906,11 +3891,60 @@ export const expressionGenMethods = {
 		return this.strict ? "__nilmap" : "__nm()";
 	},
 
-	_arrayZero(n, ctor, elemZero) {
+	// Whether the zero value of a type is a mutable object that every element
+	// of a slice or array needs its own copy of. Decided from the Go type (or,
+	// when only the AST type node is known, from the node), never from the
+	// emitted JS text. Immutable zeros (numbers, strings, nil, the frozen
+	// complex zero, the frozen strict-mode nil map) may be shared.
+	_needsFreshZero(t, node) {
+		if (t) {
+			switch (t.kind) {
+				case "basic":
+					return false;
+				case "slice":
+				case "pointer":
+				case "func":
+				case "interface":
+				case "chan":
+					return false;
+				case "map":
+					return !this.strict;
+				case "named":
+					return t.underlying?.kind === "basic" ||
+						t.underlying?.kind === "slice" ||
+						t.underlying?.kind === "pointer" ||
+						t.underlying?.kind === "func" ||
+						t.underlying?.kind === "interface" ||
+						t.underlying?.kind === "chan" ||
+						(t.underlying?.kind === "map" && this.strict)
+						? false
+						: true;
+				default:
+					return true;
+			}
+		}
+		if (!node) return false;
+		switch (node.kind) {
+			case "SliceType":
+			case "PointerType":
+			case "FuncType":
+			case "InterfaceType":
+			case "ChanType":
+				return false;
+			case "MapType":
+				return !this.strict;
+			case "Ident":
+			case "TypeName":
+				return this._zeroForBasicName(node.name) === null;
+			default:
+				return true;
+		}
+	},
+
+	_arrayZero(n, ctor, elemZero, elemFresh) {
 		if (ctor) return `new ${ctor}(${n})`;
 		if (n === 0) return "[]";
-		if (/^(new |\{|\[|Array|__nm\()|\$z_/.test(elemZero))
-			return `Array.from({ length: ${n} }, () => (${elemZero}))`;
+		if (elemFresh) return `Array.from({ length: ${n} }, () => (${elemZero}))`;
 		return `new Array(${n}).fill(${elemZero})`;
 	},
 
@@ -3927,11 +3961,12 @@ export const expressionGenMethods = {
 					Number(t.size ?? 0) || 0,
 					typedArrayConstructorForElem(t.elem),
 					this.zeroValueForType(t.elem),
+					this._needsFreshZero(t.elem),
 				);
 			case "map":
 				return this._nilMapZero();
 			case "struct": {
-				const fields = [...t.fields.entries()]
+				const fields = ownStructFields(t)
 					.map(
 						([name, ft]) =>
 							`${jsMemberName(name)}: ${this.zeroValueForType(ft)}`,
@@ -4142,10 +4177,12 @@ export const expressionGenMethods = {
 		let r = this.genExpr(expr.right);
 		// An untyped operand is a literal (`3` -> `3n`) or a named constant,
 		// which holds a Number.
-		const lit = (js) => (/^-?\d+$/.test(js) ? `${js}n` : `BigInt(${js})`);
-		if (expr.left._type?.kind === "untyped" && !l.endsWith("n")) l = lit(l);
+		const opts = { fallbackBigInt: true };
+		if (expr.left._type?.kind === "untyped")
+			l = this._const64Js(expr.left, l, opts);
 		else if (!this._is64BitInt(expr.left?._type)) l = `BigInt(${l})`;
-		if (expr.right._type?.kind === "untyped" && !r.endsWith("n")) r = lit(r);
+		if (expr.right._type?.kind === "untyped")
+			r = this._const64Js(expr.right, r, opts);
 		else if (!this._is64BitInt(expr.right?._type)) r = `BigInt(${r})`;
 		return this._gen64BitBinary(expr.op, l, r, expr._type);
 	},
@@ -4178,9 +4215,9 @@ export const expressionGenMethods = {
 	_coerceUntyped64(expr, l, r, isLeft64, isRight64) {
 		if (expr.op === "<<" || expr.op === ">>") return [l, r];
 		if (isLeft64 && expr.right?._type?.kind === "untyped") {
-			if (!r.endsWith("n") && /^-?\d+$/.test(r)) return [l, `${r}n`];
+			return [l, this._const64Js(expr.right, r)];
 		} else if (isRight64 && expr.left?._type?.kind === "untyped") {
-			if (!l.endsWith("n") && /^-?\d+$/.test(l)) return [`${l}n`, r];
+			return [this._const64Js(expr.left, l), r];
 		}
 		return [l, r];
 	},
@@ -4522,7 +4559,7 @@ export const expressionGenMethods = {
 		}
 		if (t?.kind === "StructType")
 			return (
-				this._genAnonStructConversion(expr._type, inner) ??
+				this._genAnonStructConversion(expr._type, expr.expr?._type, inner) ??
 				this._cloneJs(expr._type, inner)
 			);
 		if (t?.kind === "ArrayType")

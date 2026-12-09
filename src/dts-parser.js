@@ -520,12 +520,14 @@ export class DtsParser {
 
 	// Parse the interior of a namespace/class/interface/module block.
 	// Returns a plain object: { memberName: GoFrontType }
-	// `kinds` (a namespace body) receives the members that name a type or a
-	// nested namespace; values and functions stay JavaScript properties.
-	parseBody(kinds = null) {
-		const members = {};
+	// `ns` (a namespace body) receives the declarations: its values, functions
+	// and nested namespaces go to `ns.members` (JavaScript properties) and the
+	// types it names to `ns.types`, so one name may be both (see
+	// `mergeDeclaration`).
+	parseBody(ns = null) {
+		const members = ns ? ns.members : {};
 		while (!this.eof() && this.peek() !== "}") {
-			this._parseMember(members, kinds);
+			this._parseMember(members, ns);
 		}
 		return members;
 	}
@@ -671,19 +673,19 @@ export class DtsParser {
 		const name = this.readIdent() || this._readStringLit();
 		this.skip();
 		this.consume("{");
-		const kinds = new Map();
+		const ns = newNamespace(name);
 		const path = [...this._nsPath, name].join(".");
 		this._nsPath.push(name);
-		const body = this.parseBody(kinds);
+		this.parseBody(ns);
 		this._nsPath.pop();
 		this.consume("}");
 		this.consume(";");
-		linkBases(Object.values(body), (n) => body[n]);
-		const ns = { kind: "namespace", name, members: body, _kinds: kinds };
+		linkBases(Object.values(ns.types), (n) => ns.types[n]);
 		// A type of this namespace is not one of the same name elsewhere, nor
 		// one of a namespace of the same name another namespace holds.
-		for (const [member, kind] of kinds)
-			if (kind === "type" && body[member]?._dtsType) body[member]._scope = path;
+		for (const [member, kind] of ns._kinds)
+			if (kind === "type" && ns.types[member]?._dtsType)
+				ns.types[member]._scope = path;
 		// The outermost namespace qualifies the references of those it holds,
 		// as only it knows each one's full path.
 		if (this._nsPath.length === 0) qualifyNamespaceReferences(ns);
@@ -708,15 +710,16 @@ export class DtsParser {
 		return { name, type };
 	}
 
-	// Stores a member that names a type or a nested namespace and, in a
-	// namespace body, records which of the two it is.
-	_setTypeMember(out, kinds, name, type, kind) {
+	// Stores the declaration `entry` (`{ type, value }`) of `name`: in a
+	// namespace body it merges with what the body already declares under that
+	// name; in a class or interface body the member is its type or value.
+	_declareMember(out, ns, name, entry) {
 		if (!name) return;
-		out[name] = type;
-		kinds?.set(name, kind);
+		if (ns) declareInNamespace(ns, name, entry);
+		else out[name] = entry.value ?? entry.type;
 	}
 
-	_parseMember(out, kinds = null) {
+	_parseMember(out, ns = null) {
 		this.skip();
 		if (this.eof() || this.ch() === "}") return;
 		const dictionary = this._followsDictMark(this.pos);
@@ -737,7 +740,7 @@ export class DtsParser {
 		switch (kw) {
 			case "function": {
 				const { name, val } = this._parseFuncDecl();
-				if (name) out[name] = val;
+				this._declareMember(out, ns, name, { value: val });
 				break;
 			}
 			case "new":
@@ -745,32 +748,33 @@ export class DtsParser {
 				break;
 			case "type": {
 				const { name, type } = this._parseTypeDecl();
-				this._setTypeMember(out, kinds, name, type, "type");
+				this._declareMember(out, ns, name, { type });
 				break;
 			}
 			case "interface":
 			case "class": {
-				const { name, ns } = this._parseClassDecl(dictionary);
-				this._setTypeMember(out, kinds, name, ns, "type");
+				const { name, ns: decl } = this._parseClassDecl(dictionary);
+				this._declareMember(out, ns, name, { type: decl });
 				break;
 			}
 			case "namespace":
 			case "module": {
-				const { name, ns } = this._parseNamespaceDecl();
-				this._setTypeMember(out, kinds, name, ns, "pkg");
+				const { name, ns: decl } = this._parseNamespaceDecl();
+				this._declareMember(out, ns, name, { type: decl, value: decl });
 				break;
 			}
 			case "enum": {
 				const name = this.readIdent();
 				this._skipEnumBody();
-				if (name) out[name] = declaredAny();
+				const type = declaredAny();
+				this._declareMember(out, ns, name, { type, value: type });
 				break;
 			}
 			case "const":
 			case "let":
 			case "var": {
 				const { name, type } = this._parseVarDecl();
-				if (name) out[name] = type;
+				this._declareMember(out, ns, name, { value: type });
 				break;
 			}
 			default:
@@ -873,7 +877,21 @@ export class DtsParser {
 		return { types, values };
 	}
 
+	// Declares `name` at the top level: a declaration of a name already
+	// declared merges with it as TypeScript does (see `mergeDeclaration`).
+	_declareTop(types, values, name, entry) {
+		if (!name) return;
+		const merged = mergeDeclaration(
+			{ type: types.get(name), value: values.get(name) },
+			entry,
+		);
+		if (merged.type) types.set(name, merged.type);
+		if (merged.value) values.set(name, merged.value);
+	}
+
 	_parseTopLevelDecl(kw, types, values, dictionary = false) {
+		const declare = (name, entry) =>
+			this._declareTop(types, values, name, entry);
 		switch (kw) {
 			case "import":
 			case "export":
@@ -882,48 +900,39 @@ export class DtsParser {
 				break;
 			case "type": {
 				const { name, type } = this._parseTypeDecl();
-				if (name) types.set(name, type);
+				declare(name, { type });
 				break;
 			}
 			case "interface":
 			case "class": {
 				const { name, ns } = this._parseClassDecl(dictionary);
-				if (name) {
-					types.set(name, ns);
-					if (kw === "class") values.set(name, ns);
-				}
+				declare(name, kw === "class" ? { type: ns, value: ns } : { type: ns });
 				break;
 			}
 			case "namespace":
 			case "module": {
 				const { name, ns } = this._parseNamespaceDecl();
-				if (name) {
-					types.set(name, ns);
-					values.set(name, ns);
-				}
+				declare(name, { type: ns, value: ns });
 				break;
 			}
 			case "enum": {
 				const name = this.readIdent();
 				this.skipBlock();
 				this.consume(";");
-				if (name) {
-					const type = declaredAny();
-					types.set(name, type);
-					values.set(name, type);
-				}
+				const type = declaredAny();
+				declare(name, { type, value: type });
 				break;
 			}
 			case "function": {
 				const { name, val } = this._parseFuncDecl();
-				if (name) values.set(name, val);
+				declare(name, { value: val });
 				break;
 			}
 			case "const":
 			case "let":
 			case "var": {
 				const { name, type } = this._parseVarDecl();
-				if (name) values.set(name, type);
+				declare(name, { value: type });
 				break;
 			}
 			default:
@@ -932,6 +941,153 @@ export class DtsParser {
 				break;
 		}
 	}
+}
+
+// ── Declaration merging ──────────────────────────────────────
+
+// A `declare namespace` body: `members` holds its values, functions and nested
+// namespaces (the JavaScript side), `types` its interfaces, classes, aliases,
+// enums and nested namespaces (the type side), and `_kinds` says what each
+// `types` entry is (`"type"`, or `"pkg"` for a namespace alone). A name may be
+// in both tables.
+function newNamespace(name) {
+	return {
+		kind: "namespace",
+		name,
+		members: {},
+		types: {},
+		_kinds: new Map(),
+	};
+}
+
+// Whether `t` is a `declare namespace`: a namespace-kind type that is not an
+// interface or class (`_dtsType`).
+const isPackageNs = (t) => t?.kind === "namespace" && !t._dtsType;
+
+const kindOfType = (t) => (isPackageNs(t) ? "pkg" : "type");
+
+// The types a namespace holds, on either side: its members and its type table.
+const namespaceEntries = (ns) => [
+	...Object.values(ns.members),
+	...Object.values(ns.types ?? {}),
+];
+
+// Stores `entry` (`{ type, value }`) as `name` of namespace body `ns`, merged
+// with what `ns` already holds under that name. Only for a namespace being
+// parsed, which it mutates.
+function declareInNamespace(ns, name, entry) {
+	const merged = mergeDeclaration(
+		{ type: ns.types[name], value: ns.members[name] },
+		entry,
+	);
+	if (merged.type) {
+		ns.types[name] = merged.type;
+		ns._kinds.set(name, kindOfType(merged.type));
+	}
+	if (merged.value) ns.members[name] = merged.value;
+}
+
+// The union of namespaces `a` and `b` as a new namespace: each name they both
+// declare merges recursively, in the declaration order. Neither input changes.
+function mergeNamespaces(a, b) {
+	const out = { ...newNamespace(a.name), ...pickMarks(a), ...pickMarks(b) };
+	const names = new Set([
+		...Object.keys(a.types),
+		...Object.keys(b.types),
+		...Object.keys(a.members),
+		...Object.keys(b.members),
+	]);
+	for (const name of names) {
+		const merged = mergeDeclaration(
+			{ type: a.types[name], value: a.members[name] },
+			{ type: b.types[name], value: b.members[name] },
+		);
+		if (merged.type) {
+			out.types[name] = merged.type;
+			out._kinds.set(name, kindOfType(merged.type));
+		}
+		if (merged.value) out.members[name] = merged.value;
+	}
+	return out;
+}
+
+// The declarations of several parsed files (each `{ types, values }`) as one
+// `{ types, values }`: a name more than one declares merges as in
+// `mergeDeclaration`, in file order. A single file is returned as it is.
+export function mergeDts(parts) {
+	const files = [...new Set(parts)];
+	if (files.length === 1) return files[0];
+	const types = new Map();
+	const values = new Map();
+	for (const file of files) {
+		const names = new Set([...file.types.keys(), ...file.values.keys()]);
+		for (const name of names) {
+			const merged = mergeDeclaration(
+				{ type: types.get(name), value: values.get(name) },
+				{ type: file.types.get(name), value: file.values.get(name) },
+			);
+			if (merged.type) types.set(name, merged.type);
+			if (merged.value) values.set(name, merged.value);
+		}
+	}
+	return { types, values };
+}
+
+// The marks of a namespace that carry over to a merge of it (not its tables).
+function pickMarks(ns) {
+	const marks = {};
+	for (const [k, v] of Object.entries(ns))
+		if (k.startsWith("_") && k !== "_kinds") marks[k] = v;
+	return marks;
+}
+
+// The value `v` of a declaration that a `declare namespace` `ns` also names:
+// `v` keeps what it is and gains the namespace's members, in a form the
+// checker reads a selector through. A function keeps its call type (`_ns`
+// holds the namespace); a class is only a type, so the namespace is the value;
+// any other value (a constant, an enum) becomes the namespace, whose unknown
+// members the value's own type answers (`_valueType`).
+function withNamespaceMembers(v, ns) {
+	if (v._dtsType) return ns;
+	if (v.kind === "func") return { ...v, _ns: ns };
+	return { ...ns, _valueType: v };
+}
+
+// The `declare namespace` value `v` holds: `v` itself, or the namespace a
+// function of its name holds (`_ns`, see `withNamespaceMembers`).
+const namespaceIn = (v) => (isPackageNs(v) ? v : v._ns);
+
+// The one declaration of a name that results from declaring it twice, as
+// TypeScript merges them. An entry is `{ type, value }` (either may be absent):
+// the type a name names and the value it stands for. A `declare namespace` is
+// both (the same object). Merging two namespaces unions their members; a
+// namespace and any other declaration keep that declaration's type or value and
+// add the namespace's members to the value (see `withNamespaceMembers`), in
+// either declaration order; two declarations of the same kind keep the later
+// one. A value that already holds a namespace (a function declared next to
+// one) keeps it, unioned with any namespace the other value holds. Neither
+// entry nor anything they hold is changed.
+export function mergeDeclaration(prior, next) {
+	const side = (a, b, merge) => {
+		if (!a) return b;
+		if (!b) return a;
+		const [ns, other] = isPackageNs(a) ? [a, b] : [b, a];
+		if (isPackageNs(a) && isPackageNs(b)) return mergeNamespaces(a, b);
+		return merge(ns, other, a, b);
+	};
+	// The type of a namespace and another type: the other one.
+	const type = side(prior.type, next.type, (ns, other, _a, b) =>
+		isPackageNs(ns) && ns !== other ? other : b,
+	);
+	// The value of a namespace and another value: the other one, holding the
+	// namespaces both carry, in declaration order.
+	const value = side(prior.value, next.value, (ns, other, a, b) => {
+		const [nsA, nsB] = [namespaceIn(a), namespaceIn(b)];
+		if (!nsA && !nsB) return b;
+		const held = nsA && nsB ? mergeNamespaces(nsA, nsB) : (nsA ?? nsB);
+		return withNamespaceMembers(isPackageNs(ns) ? other : b, held);
+	});
+	return { type, value };
 }
 
 // The `func` type of a signature with parameters `params` (parseParams) and
@@ -1001,7 +1157,7 @@ function tagPackage(type, pkg, seen) {
 	if (type?.kind !== "namespace" || seen.has(type)) return;
 	seen.add(type);
 	if (type._dtsType) type._pkg = pkg;
-	for (const m of Object.values(type.members)) tagPackage(m, pkg, seen);
+	for (const m of namespaceEntries(type)) tagPackage(m, pkg, seen);
 }
 
 // The type-table key of type `name` of declaration package `pkg`. It holds a
@@ -1045,12 +1201,14 @@ function rewriteReferences(type, rename, seen) {
 			if (type.alias) type.alias = rename(type.alias);
 			break;
 		case "namespace":
-			for (const m of Object.values(type.members)) walk(m);
+			for (const m of namespaceEntries(type)) walk(m);
+			walk(type._valueType);
 			if (type.extends) type.extends = type.extends.map(rename);
 			break;
 		case "func":
 			type.params.forEach(walk);
 			type.returns.forEach(walk);
+			walk(type._ns);
 			break;
 		case "slice":
 		case "promise":
@@ -1068,21 +1226,26 @@ function rewriteReferences(type, rename, seen) {
 // body (and in the bodies of the namespaces it holds) becomes the full path of
 // what it names (`ns.T`, `ns.Inner.T`). `outer` lists the namespaces around
 // `ns`, outermost first, each as `{ path, kinds }`.
-function qualifyNamespaceReferences(ns, outer = []) {
+function qualifyNamespaceReferences(ns, outer = [], done = new Set()) {
+	if (done.has(ns)) return;
+	done.add(ns);
 	const path = outer.length > 0 ? `${outer.at(-1).path}.${ns.name}` : ns.name;
-	const scopes = [...outer, { path, kinds: ns._kinds }];
+	const scopes = [...outer, { path, ns }];
+	// `T` names a type the namespace declares; `Inner.T` a namespace it holds.
+	const declares = (scope, first, dotted) =>
+		dotted
+			? scope.ns.members[first]?._kinds !== undefined
+			: scope.ns._kinds.get(first) === "type";
 	const rename = (n) => {
 		const dot = n.indexOf(".");
 		const first = dot < 0 ? n : n.slice(0, dot);
-		const want = dot < 0 ? "type" : "pkg";
 		for (let i = scopes.length - 1; i >= 0; i--)
-			if (scopes[i].kinds.get(first) === want) return `${scopes[i].path}.${n}`;
+			if (declares(scopes[i], first, dot >= 0)) return `${scopes[i].path}.${n}`;
 		return n;
 	};
 	const seen = new Set();
-	for (const [member, m] of Object.entries(ns.members)) {
-		if (ns._kinds.get(member) === "pkg" && m?._kinds)
-			qualifyNamespaceReferences(m, scopes);
+	for (const m of namespaceEntries(ns)) {
+		if (m?._kinds) qualifyNamespaceReferences(m, scopes, done);
 		else rewriteReferences(m, rename, seen);
 	}
 }
@@ -1112,10 +1275,14 @@ function markHostAny(type, seen) {
 		case "namespace":
 			for (const [k, m] of Object.entries(type.members))
 				type.members[k] = walk(m);
+			for (const [k, m] of Object.entries(type.types ?? {}))
+				type.types[k] = walk(m);
+			if (type._valueType) type._valueType = walk(type._valueType);
 			break;
 		case "func":
 			type.params = type.params.map(walk);
 			type.returns = type.returns.map(walk);
+			if (type._ns) type._ns = walk(type._ns);
 			break;
 		case "slice":
 		case "promise":
@@ -1145,8 +1312,14 @@ export function parseDeclarationPackage(source, name) {
 	for (const t of values.values())
 		qualifyReferences(t, name, names, required, seen);
 	const marked = new Set();
+	// A name that is one declaration as a type and as a value (an `enum`) stays
+	// one after the marking, which copies a plain `any`.
+	const same = new Set(
+		[...types.keys()].filter((k) => values.get(k) === types.get(k)),
+	);
 	for (const [k, t] of types) types.set(k, markHostAny(t, marked));
-	for (const [k, t] of values) values.set(k, markHostAny(t, marked));
+	for (const [k, t] of values)
+		values.set(k, same.has(k) ? types.get(k) : markHostAny(t, marked));
 	const keys = new Map([...names].map((n) => [n, declarationTypeKey(name, n)]));
 	return { name, types, values, keys, requires };
 }

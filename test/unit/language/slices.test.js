@@ -3,6 +3,8 @@
 import { fileURLToPath } from "node:url";
 import {
 	assertAllTargetsOutput,
+	assertOutput,
+	assertProgramOutput,
 	section,
 	summarize,
 	test,
@@ -235,6 +237,79 @@ test("unkeyed named slice, named array and plain slice literals are unchanged", 
 			"type Vec []string\ntype A [3]string",
 		),
 		"[a b] [  ok] [  ok] 0\n",
+	);
+});
+
+section("make and clear — each element owns its zero value");
+
+test("make of anonymous structs gives each element its own value", async () => {
+	await assertProgramOutput(
+		prog(`	s := make([]struct{ X int }, 2)
+	s[0].X = 9
+	fmt.Println(s[0].X, s[1].X)`),
+		"9 0\n",
+	);
+});
+
+test("make with capacity then reslice gives each element its own value", async () => {
+	await assertProgramOutput(
+		prog(`	s := make([]struct{ X int }, 1, 3)
+	s = s[:3]
+	s[1].X = 9
+	fmt.Println(s[0].X, s[1].X, s[2].X)`),
+		"0 9 0\n",
+	);
+});
+
+test("make of struct arrays gives each element its own value", async () => {
+	await assertProgramOutput(
+		prog(`	s := make([][2]struct{ X int }, 2)
+	s[0][0].X = 9
+	fmt.Println(s[0][0].X, s[1][0].X)`),
+		"9 0\n",
+	);
+});
+
+test("make of structs holding arrays gives each element its own array", async () => {
+	await assertProgramOutput(
+		prog(`	s := make([]struct {
+		P *int
+		A [1]int
+	}, 2)
+	s[0].A[0] = 9
+	fmt.Println(s[0].A[0], s[1].A[0])`),
+		"9 0\n",
+	);
+});
+
+test("make of nil maps in a js package gives each element its own map", async () => {
+	await assertOutput(
+		prog(`	s := make([]map[string]int, 2)
+	s[0]["a"] = 1
+	fmt.Println(len(s[0]), len(s[1]))`),
+		"1 0\n",
+		{ targets: ["js"] },
+	);
+});
+
+test("make, clear and array zeros of already-fresh types still work", async () => {
+	await assertAllTargetsOutput(
+		prog(
+			`	a := make([][2]int, 2)
+	a[0][0] = 5
+	p := make([]P, 2)
+	p[0].V = 5
+	c := []struct{ X int }{{1}, {2}}
+	clear(c)
+	c[0].X = 7
+	var g [2][2]struct{ X int }
+	g[0][0].X = 3
+	n := new([2]struct{ X int })
+	n[0].X = 4
+	fmt.Println(a[0][0], a[1][0], p[0].V, p[1].V, c[0].X, c[1].X, g[0][0].X, g[1][0].X, n[0].X, n[1].X)`,
+			"type P struct{ V int }",
+		),
+		"5 0 5 0 7 0 3 0 4 0\n",
 	);
 });
 

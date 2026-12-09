@@ -18,6 +18,7 @@ import {
 	isComplex,
 	isComplex64,
 	isTypedArraySlice,
+	ownStructFields,
 } from "../../typechecker/types.js";
 import { jsMemberName, jsSafeName } from "./names.js";
 
@@ -869,9 +870,8 @@ export const statementGenMethods = {
 	// An untyped constant operand of a 64-bit compound assignment is a Number
 	// in the output; the operator needs it as a BigInt.
 	_untypedTo64(rhsVal, rhsNode) {
-		if (rhsNode?._type?.kind !== "untyped" || rhsVal.endsWith("n"))
-			return rhsVal;
-		return /^-?\d+$/.test(rhsVal) ? `${rhsVal}n` : `BigInt(${rhsVal})`;
+		if (rhsNode?._type?.kind !== "untyped") return rhsVal;
+		return this._const64Js(rhsNode, rhsVal, { fallbackBigInt: true });
 	},
 
 	_genAssignStmt(stmt) {
@@ -1376,7 +1376,8 @@ export const statementGenMethods = {
 	_emitCopyInto(dst, src, type) {
 		const base = this._aggregateBase(type);
 		if (base.kind === "struct") {
-			for (const [name, ft] of base.fields) {
+			// A promoted field is copied with the embedded value that holds it.
+			for (const [name, ft] of ownStructFields(base)) {
 				if (name === "_") continue;
 				const f = `.${jsMemberName(name)}`;
 				if (this._aggregateBase(ft))
