@@ -136,6 +136,33 @@ const FROZEN_PROTOTYPES = new Set([
 	null,
 ]);
 
+function frozenStub(kind, name) {
+	return {
+		configurable: false,
+		writable: false,
+		value() {
+			throw new TypeError(`Cannot mutate frozen ${kind} (${name})`);
+		},
+	};
+}
+
+// `Object.freeze` leaves a Map's or Set's entries writable; this makes the
+// mutators throw instead.
+function guardMutators(value) {
+	if (value instanceof Map)
+		Object.defineProperties(value, {
+			set: frozenStub("Map", "set"),
+			delete: frozenStub("Map", "delete"),
+			clear: frozenStub("Map", "clear"),
+		});
+	else if (value instanceof Set)
+		Object.defineProperties(value, {
+			add: frozenStub("Set", "add"),
+			delete: frozenStub("Set", "delete"),
+			clear: frozenStub("Set", "clear"),
+		});
+}
+
 // Freezes `value` and what it holds, entries of maps and sets included.
 // Class instances (a checker's scopes) are live checker state and stay as
 // they are.
@@ -143,6 +170,9 @@ function deepFreeze(value, seen = new Set(sharedObjects())) {
 	if (!value || typeof value !== "object" || seen.has(value)) return;
 	seen.add(value);
 	if (!FROZEN_PROTOTYPES.has(Object.getPrototypeOf(value))) return;
+	// Stubs go in before the freeze; a Map or Set a second deepFreeze reaches
+	// (each call has its own `seen`) is frozen already and keeps its stubs.
+	if (!Object.isFrozen(value)) guardMutators(value);
 	Object.freeze(value);
 	if (value instanceof Map)
 		for (const [k, v] of value) {
