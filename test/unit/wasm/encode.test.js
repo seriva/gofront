@@ -25,6 +25,7 @@ import {
 } from "../../../src/backend/wasm/types.js";
 import { compileWasm } from "../../../src/compiler.js";
 import { assert, assertEqual, section, test } from "../helpers.js";
+import { MALFORMED_OPERANDS } from "./operand-cases.js";
 
 section("WASM Encoder — LEB128 and Floats");
 
@@ -1036,6 +1037,7 @@ for (const [label, inst, expected] of [
 		{ op: "local.get", localIndex: 1 },
 		"missing required operand 'index'",
 	],
+	...MALFORMED_OPERANDS,
 ]) {
 	test(`encoding rejects ${label}`, () => {
 		let msg = null;
@@ -1048,6 +1050,65 @@ for (const [label, inst, expected] of [
 		assert(msg.includes(expected), `got: ${msg}`);
 	});
 }
+
+test("operand forms every emitter uses still encode", () => {
+	const bytes = encodeBody([
+		{ op: "i64.const", value: -4n },
+		"drop",
+		{ op: "i64.const", value: 5 },
+		"drop",
+		{ op: "i32.const", value: 4294967299 },
+		"drop",
+		{ op: "f64.const", value: Number.NaN },
+		"drop",
+		{ op: "f32.const", value: 1.5 },
+		"drop",
+		{ op: "ref.null", heapType: "any" },
+		"drop",
+		{ op: "ref.null", heapType: "externref" },
+		"drop",
+		{ op: "v128.const", values: [1, 2.5, Number.NaN, -1] },
+		"drop",
+	]);
+	assert(WebAssembly.validate(bytes), "module validates");
+});
+
+test("v128.load and v128.store default to a 4-byte alignment", () => {
+	const bytes = encodeModule({
+		memory: { min: 1 },
+		types: [{ form: "func", params: [], results: [] }],
+		funcs: [
+			{
+				typeIndex: 0,
+				locals: [],
+				body: [
+					{ op: "i32.const", value: 0 },
+					{ op: "i32.const", value: 0 },
+					{ op: "v128.load" },
+					{ op: "v128.store" },
+				],
+			},
+		],
+	});
+	assert(WebAssembly.validate(bytes), "module validates");
+	const hex = Buffer.from(bytes).toString("hex");
+	// 0xFD 0x00 (v128.load) and 0xFD 0x0B (v128.store), each with align=2, offset=0.
+	assert(hex.includes("fd000200fd0b0200"), `memargs: ${hex}`);
+});
+
+test("v128.const encodes its 16 bytes as given", () => {
+	const bytes = encodeBody([
+		{ op: "v128.const", bytes: Array.from({ length: 16 }, (_, i) => i + 1) },
+		"drop",
+	]);
+	assert(WebAssembly.validate(bytes), "module validates");
+	assert(
+		Buffer.from(bytes)
+			.toString("hex")
+			.includes("fd0c0102030405060708090a0b0c0d0e0f10"),
+		"v128.const immediate",
+	);
+});
 
 test("block/loop/if/try_table default blockType to void", () => {
 	const bytes = encodeBody([

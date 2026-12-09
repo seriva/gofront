@@ -3,6 +3,7 @@
 
 import { emitWat } from "../../../src/backend/wasm/wat.js";
 import { assert, compileWasm, section, test } from "../helpers.js";
+import { MALFORMED_OPERANDS } from "./operand-cases.js";
 
 section("WASM WAT Writer");
 
@@ -103,7 +104,7 @@ test("Emits WAT for SIMD instructions (v128.const, f32x4.add, extract_lane)", ()
 	);
 });
 
-test("Emits WAT for v128.const with partial bytes and integer extract_lane", () => {
+test("Emits WAT for v128.const bytes and integer extract_lane", () => {
 	const mod = {
 		types: [{ form: "func", params: [], results: ["i32"] }],
 		funcs: [
@@ -111,7 +112,10 @@ test("Emits WAT for v128.const with partial bytes and integer extract_lane", () 
 				typeIndex: 0,
 				locals: [],
 				body: [
-					{ op: "v128.const", bytes: [1, 2] },
+					{
+						op: "v128.const",
+						bytes: [1, 2, 0, 0, 3, 0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255],
+					},
 					{ op: "i32x4.extract_lane", lane: 0 },
 				],
 			},
@@ -120,7 +124,10 @@ test("Emits WAT for v128.const with partial bytes and integer extract_lane", () 
 	};
 
 	const wat = emitWat(mod);
-	assert(wat.includes("v128.const i32x4"), "WAT v128.const with short bytes");
+	assert(
+		wat.includes("v128.const i32x4 513 3 0 -1"),
+		"WAT v128.const bytes as i32x4 lanes",
+	);
 	assert(wat.includes("i32x4.extract_lane 0"), "WAT i32x4.extract_lane");
 });
 
@@ -306,6 +313,7 @@ for (const [label, inst, expected] of [
 		{ op: "i32x4.extract_lane" },
 		"missing required operand 'lane'",
 	],
+	...MALFORMED_OPERANDS,
 ]) {
 	test(`WAT rejects ${label}`, () => {
 		let msg = null;

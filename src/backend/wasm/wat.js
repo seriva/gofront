@@ -143,18 +143,11 @@ function formatInstruction(inst) {
 			return parts.join(" ");
 		}
 		case "v128.const": {
-			if (inst.values) {
-				const vals = inst.values.slice(0, 4);
-				while (vals.length < 4) vals.push(0);
-				return `${op} f32x4 ${vals.join(" ")}`;
+			if (inst.values !== undefined) {
+				return `${op} f32x4 ${inst.values.join(" ")}`;
 			}
-			if (inst.bytes) {
-				const b = new Uint8Array(16);
-				b.set(inst.bytes.slice(0, 16));
-				const dv = new DataView(b.buffer);
-				return `${op} i32x4 ${dv.getInt32(0, true)} ${dv.getInt32(4, true)} ${dv.getInt32(8, true)} ${dv.getInt32(12, true)}`;
-			}
-			return `${op} i32x4 0 0 0 0`;
+			const dv = new DataView(Uint8Array.from(inst.bytes).buffer);
+			return `${op} i32x4 ${dv.getInt32(0, true)} ${dv.getInt32(4, true)} ${dv.getInt32(8, true)} ${dv.getInt32(12, true)}`;
 		}
 		case "i8x16.shuffle": {
 			return `${op} ${inst.lanes.join(" ")}`;
