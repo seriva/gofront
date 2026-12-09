@@ -670,3 +670,55 @@ for (const target of ["js", "both", "wasm"]) {
 		);
 	});
 }
+
+section("typechecker — write-only checker tags are not left on the AST");
+
+test("shared indexing, generic type refs, comma-ok and multi-value assignments leave no dead tags", () => {
+	const source = `//gofront:target wasm
+package main
+
+import "gofront/shared"
+
+type Box[T any] struct{ v T }
+
+var Buf = shared.NewInt32(4)
+
+func pair() (int, string) { return 1, "a" }
+
+func main() {
+	Buf[1] = 2
+	x := Buf[1]
+	var b Box[int]
+	m := map[string]int{"a": 1}
+	v, ok := m["a"]
+	var a any = 1
+	n, ok2 := a.(int)
+	i, s := pair()
+	var j int
+	var t string
+	j, t = pair()
+	println(x, b.v, v, ok, n, ok2, i, s, j, t)
+}
+`;
+	const ast = new Parser(
+		new Lexer(source, "main.go").tokenize(),
+		"main.go",
+		source,
+	).parse();
+	const checker = new TypeChecker();
+	checker.check(ast);
+	assertEqual(checker.errors.length, 0, JSON.stringify(checker.errors));
+	const dead = new Set(["_sharedElem", "_genericType", "_rhsTypes"]);
+	const found = new Set();
+	const seen = new Set();
+	const walk = (n) => {
+		if (!n || typeof n !== "object" || seen.has(n)) return;
+		seen.add(n);
+		for (const k of Object.keys(n)) {
+			if (dead.has(k)) found.add(k);
+			if (!k.startsWith("_")) walk(n[k]);
+		}
+	};
+	walk(ast);
+	assertEqual([...found].join(","), "", "dead tags present");
+});

@@ -1032,7 +1032,6 @@ export const resolveMethods = {
 				node,
 			);
 			if (!this._inAliasExpand) node._typeArgs = res.typeArgs;
-			node._genericType = base;
 			return res;
 		}
 		return this.err(`Type '${name ?? "?"}' is not generic`, node);

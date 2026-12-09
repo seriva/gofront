@@ -140,15 +140,15 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02) showed that several items 
   - Done when: `summaryHash` uses length-prefixed framing, a 3-way `Map` comparator returning `0` on equality, and deterministic `Set` ordering, and `node test/unit/run.js compiler/package-cache.test.js` + `npm run check` pass.
 
 ### Phase 3: Targeted AST hygiene — clone helper, dead `._*` tags & WASM link rewrites
-- [ ] Task 3.1: Replace `JSON.parse(JSON.stringify(target))` in `_expandGenericStructDefs` and remove dead `decl._returnType`
+- [x] Task 3.1: Replace `JSON.parse(JSON.stringify(target))` in `_expandGenericStructDefs` and remove dead `decl._returnType`
   - Files: `src/typechecker/index.js`
   - Test: `test/unit/types/generics.test.js` (failing test written first: no compile path reaches the hazard today (review probe: cached-AST rebuild passes), so build the case directly — parse `type Base struct{ Next *Base; N int64 }` and `type S[T any] Base`, attach a cyclic `_type` and a `BigInt` `_const` to the `Base` `StructType` node, then call the checker's `_expandGenericStructDefs(decls)` → no `Converting circular structure to JSON` / `Do not know how to serialize a BigInt`, the clone keeps `_line`/`_col` but has no other `_*` keys, and it shares no node objects with `Base`; also assert `decl._returnType` is undefined after checking)
   - Done when: Zero `JSON.parse(JSON.stringify(...))` calls remain in `src/`, `_expandGenericStructDefs` uses a structural `StructType` AST clone helper, `decl._returnType` is removed, and `node test/unit/run.js types/generics.test.js` + `npm run check` pass.
-- [ ] Task 3.2: Remove remaining dead write-only checker `._*` tags (`_sharedElem`, `_genericType`, `_rhsTypes`)
+- [x] Task 3.2: Remove remaining dead write-only checker `._*` tags (`_sharedElem`, `_genericType`, `_rhsTypes`)
   - Files: `src/typechecker/expressions.js`, `src/typechecker/resolve.js`, `src/typechecker/statements.js`
   - Test: `test/unit/compiler/ast-reusability.test.js` (failing test written first: compile a program exercising shared buffer indexing, generic type refs, comma-ok assignments, and multi-value assignments, and assert none of `_sharedElem`, `_genericType`, or `_rhsTypes` appear on the checked AST)
   - Done when: All writes to `_sharedElem`, `_genericType`, and `_rhsTypes` are removed, `grep` confirms 0 occurrences in `src/`, and `node test/unit/run.js types/ compiler/ast-reusability.test.js` + `npm run check` pass.
-- [ ] Task 3.3: Convert `link/wasm.js` in-place `.kind =` + `delete` rewrites to parent-slot node replacement and remove dead `_liftedName`
+- [x] Task 3.3: Convert `link/wasm.js` in-place `.kind =` + `delete` rewrites to parent-slot node replacement and remove dead `_liftedName`
   - Files: `src/link/wasm.js`, `src/backend/wasm/index.js`
   - Test: `test/unit/compiler/link.test.js` (failing test written first: call `lowerStdlibRefs` and linked WASM compilation on bundled cross-package calls, stdlib generic calls, and `json.NewDecoder` stream calls; keep a reference to each original `SelectorExpr` before the call and assert it is still a `SelectorExpr` afterwards, while the parent slot now holds an `Ident` with no `expr`/`field` keys that keeps the selector's `_type`/`_line`/`_col`; the existing `link.test.js:442-480` assertions on `call.func` stay as they are; also assert `_liftedName` is not written)
   - Done when: Zero `.kind =` and `delete node.expr`/`delete node.field` mutations remain in `src/link/wasm.js`, `_liftedName` is removed from `src/backend/wasm/index.js`, and `node test/unit/run.js compiler/link.test.js wasm/` + `npm run check` pass.
