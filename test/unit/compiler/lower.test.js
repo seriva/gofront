@@ -4,6 +4,7 @@
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { Lexer } from "../../../src/lexer/lexer.js";
+import * as boundsMod from "../../../src/lower/bounds.js";
 import {
 	normalizeDefers,
 	splitForwardedTuples,
@@ -11,8 +12,10 @@ import {
 import * as genTypes from "../../../src/lower/gen-types.js";
 import {
 	analyzeCaptures,
+	comparesToNil,
 	lower,
 	paramEscapes,
+	prepareLoweredPrograms,
 	scanAddressTaken,
 } from "../../../src/lower/index.js";
 import * as rangeMod from "../../../src/lower/range.js";
@@ -592,4 +595,77 @@ func main() {
 `,
 		"3 30\n",
 	);
+});
+
+// ── prepareLoweredPrograms ───────────────────────────────────
+
+function deepFreeze(node) {
+	if (!node || typeof node !== "object" || Object.isFrozen(node)) return;
+	Object.freeze(node);
+	for (const k of Object.getOwnPropertyNames(node))
+		deepFreeze(Object.getOwnPropertyDescriptor(node, k).value);
+}
+
+test("lower/prepare: runs once per unit and is a no-op on frozen and wrapped units", () => {
+	const { ast } = parseSnippet(`
+func g() {}
+var f = func() {
+	defer g()
+}
+var s string
+func main() { _ = f; _ = s }
+`);
+	const embedDecl = ast.decls.find(
+		(d) => d.kind === "VarDecl" && d.decls[0].names?.[0] === "s",
+	);
+	const embedSpec = embedDecl.decls[0];
+	embedSpec._embeds = [{ _embedFiles: [{ path: "a.txt" }] }];
+	embedSpec._embedKind = "string";
+	const programs = [ast];
+	prepareLoweredPrograms(programs, { strict: true });
+	const data = embedSpec._embedData;
+	assert.ok(data, "embed data prepared");
+	deepFreeze(programs);
+	assert.doesNotThrow(() => prepareLoweredPrograms(programs, { strict: true }));
+	const fDecl = ast.decls.find((d) => d.kind === "VarDecl" && d !== embedDecl);
+	const wrapped = programs.map((p) => ({
+		...p,
+		decls: p.decls.map((d) =>
+			d.kind === "VarDecl" ? { ...d, decls: [d.decls[0]] } : d,
+		),
+	}));
+	assert.doesNotThrow(() => prepareLoweredPrograms(wrapped, { strict: true }));
+	assert.strictEqual(embedSpec._embedData, data, "embed data not reallocated");
+	assert.ok(fDecl);
+});
+
+test("lower/prepare: a unit prepared without strict is still prepared strictly later", () => {
+	const { ast } = parseSnippet(`
+func main() {
+	xs := []int{1, 2}
+	for i := range xs { _ = xs[i] }
+}
+`);
+	const find = (n, out = []) => {
+		if (!n || typeof n !== "object") return out;
+		if (n.kind === "IndexExpr") out.push(n);
+		for (const v of Object.values(n))
+			if (v && typeof v === "object") find(v, out);
+		return out;
+	};
+	prepareLoweredPrograms([ast], { strict: false });
+	assert.ok(
+		find(ast).every((e) => !e._inBounds),
+		"no strict marks yet",
+	);
+	prepareLoweredPrograms([ast], { strict: true });
+	assert.ok(
+		find(ast).some((e) => e._inBounds),
+		"strict marks added",
+	);
+});
+
+test("lower/bounds: comparesToNil lives with the nil-check passes", () => {
+	assert.strictEqual(typeof boundsMod.comparesToNil, "function");
+	assert.strictEqual(comparesToNil, boundsMod.comparesToNil);
 });

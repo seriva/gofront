@@ -7,6 +7,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+- **Faster, leaner builds**: WebAssembly output is encoded with far less memory on large builds and large embedded assets, `math.Float64bits` and the other float-bit functions and `crypto/rand` no longer allocate on every call in generated JavaScript, and cached packages are no longer copied before each emit. There are no language or CLI changes.
+
 ### Fixed
 - **Package-cache keys and compiler internals**: two different packages can no longer end up with the same package-cache key, and the compiler's internal state, cache immutability, memory use and WebAssembly emitter structure are hardened; there are no language or CLI changes.
 - **JavaScript slices of structs and 64-bit constants**: `make` no longer gives every element of a slice of anonymous structs or of struct arrays one shared value, and 64-bit integers written with a float constant such as `1.0`, `1e3` or `-1.0` no longer crash at run time.

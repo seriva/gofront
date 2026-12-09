@@ -1,6 +1,7 @@
 // GoFront test suite — cached ASTs survive consecutive builds untouched
 
 import { resolve } from "node:path";
+import { CodeGen } from "../../../src/backend/js/index.js";
 import {
 	clearParseCache,
 	compileDir,
@@ -9,7 +10,7 @@ import {
 	PackageCache,
 	resetPackageCache,
 } from "../../../src/compiler.js";
-import { lower } from "../../../src/lower/index.js";
+import { lower, prepareLoweredPrograms } from "../../../src/lower/index.js";
 import { cloneAst } from "../../../src/lower/walk.js";
 import { TypeChecker } from "../../../src/typechecker/index.js";
 import * as typeTable from "../../../src/typechecker/types.js";
@@ -18,6 +19,7 @@ import {
 	assertEqual,
 	Lexer,
 	Parser,
+	runJs,
 	section,
 	test,
 	withTempDir,
@@ -721,4 +723,468 @@ func main() {
 	};
 	walk(ast);
 	assertEqual([...found].join(","), "", "dead tags present");
+});
+
+section("code generation reads prepared, frozen programs");
+
+// Parses and checks `files` ({ name: source }) as one package, prepares the
+// programs the way a compile does, freezes them and generates JS from them.
+function generateFrozen(
+	files,
+	{ strict = false, target = "js", freeze = true } = {},
+) {
+	const programs = Object.entries(files).map(([name, source]) => {
+		const ast = new Parser(
+			new Lexer(source, name).tokenize(),
+			name,
+			source,
+		).parse();
+		ast._filename = name;
+		return ast;
+	});
+	const checker = new TypeChecker();
+	const errors = checker.checkAll(programs);
+	assertEqual(errors.map((e) => e.message).join("; "), "");
+	prepareLoweredPrograms(programs, { strict });
+	if (freeze) deepFreezeAll(programs);
+	const gen = () => {
+		const codegen = new CodeGen(checker, new Map(), new Set(), {
+			target,
+			strict,
+		});
+		return codegen.generateAll(programs, { isTest: false });
+	};
+	return { programs, first: gen(), second: gen() };
+}
+
+function declMarks(programs) {
+	const marks = [];
+	for (const p of programs)
+		for (const d of p.decls)
+			for (const k of ["_srcFileIdx", "_pkgName"])
+				if (k in d) marks.push(`${d.name ?? d.kind}.${k}`);
+	return marks;
+}
+
+test("generating from frozen programs leaves file index and package name off the decls", () => {
+	const { programs, first, second } = generateFrozen({
+		"a.go": `package main
+var total = 1
+const k = 2
+type T struct{ n int }
+func (t T) Get() int { return t.n + total + k }
+func main() { println(T{n: 1}.Get()) }
+`,
+		"b.go": `package main
+func helper() int { return 3 }
+`,
+	});
+	assertEqual(declMarks(programs).join(","), "");
+	assertEqual(second, first);
+});
+
+test("generating a frozen //go:embed var and a func-literal var with defer is repeatable", () => {
+	const { first, second } = generateFrozen(
+		{
+			"a.go": `package main
+func g() {}
+var f = func() int {
+	defer g()
+	s := []int{1, 2}
+	for i := range s { _ = s[i] }
+	return len(s)
+}
+func main() { println(f()) }
+`,
+		},
+		{ strict: true },
+	);
+	assertEqual(second, first);
+});
+
+const TRANSIENT_FLAGS = [
+	"_complexWrapping",
+	"_ifaceKeying",
+	"_mapKeying",
+	"_anonmWrapping",
+	"_pbsWrapping",
+	"_tpBoxing",
+	"_gmapTagging",
+	"_ityTagging",
+	"_ifaceBoxing",
+	"_hvaWrapping",
+	"_tfnTagging",
+	"_isAddressOf",
+	"_callee",
+	"_noNamedBox",
+	"_lvalue",
+	"_derefOpTarget",
+	"_selfReslice",
+	"_initPre",
+	"_breakLabel",
+	"labels",
+];
+
+// The transient `_flag` properties left on the nodes under `root`.
+function transientFlagsOn(root) {
+	const found = new Set();
+	const seen = new Set();
+	const walk = (n) => {
+		if (!n || typeof n !== "object" || seen.has(n)) return;
+		seen.add(n);
+		for (const k of Object.keys(n)) {
+			if (TRANSIENT_FLAGS.includes(k) && n[k] !== undefined) found.add(k);
+			if (!k.startsWith("_")) walk(n[k]);
+		}
+	};
+	walk(root);
+	return [...found];
+}
+
+test("code generation keeps its transient wrapper flags off the AST", () => {
+	const { programs, first, second } = generateFrozen({
+		"a.go": `package main
+
+type Named int
+type S struct{ a int }
+
+func (s S) Get() int { return s.a }
+
+func show[T any](v T) {
+	println(v)
+	var a any = v
+	_ = a
+}
+
+func pick(a any) int {
+	switch v := a.(type) {
+	case int:
+		for i := 0; i < 3; i++ {
+			if i == v {
+				break
+			}
+		}
+		return v
+	case string:
+		return len(v)
+	}
+	return 0
+}
+
+func main() {
+	var c complex128 = 1
+	m := map[any]int{}
+	m[1] = 2
+	m[Named(3)] += 1
+	arr := map[[2]int]int{}
+	arr[[2]int{1, 2}] = 1
+	xs := []int{1, 2, 3}
+	xs[0] = 5
+	xs = xs[1:]
+	n := 0
+	for n := n; n < 3; n++ {
+	}
+outer:
+	for i := 0; i < 2; i++ {
+	inner:
+		for j := 0; j < 2; j++ {
+			if j == 1 {
+				continue outer
+			}
+			break inner
+		}
+	}
+second:
+	for k := range xs {
+		if k == 1 {
+			break second
+		}
+		continue second
+	}
+	x := S{1}
+	switch x {
+	case S{1}:
+		println("one")
+	}
+	f := x.Get
+	g := func(s string) string { return s }
+	p := &n
+	q := &xs[0]
+	*p = 2
+	var nm Named = 4
+	println(c, f(), g("a"), *q, pick(1), nm, len(m), len(arr))
+	show(1)
+	show("s")
+}
+`,
+	});
+	assertEqual(transientFlagsOn(programs).join(","), "");
+	assertEqual(second, first);
+	assert(first.includes("main"), "generated");
+});
+
+test("stdlib namespace calls and named values generate repeatably from frozen caches", () => {
+	withTempDir(
+		{
+			"main.go": `package main
+import (
+	"fmt"
+	"strings"
+)
+type Named int
+type Pair struct{ a, b int }
+func main() {
+	var n Named = 4
+	var p Pair
+	fmt.Println(n, p, strings.ToUpper("a"))
+	fmt.Printf("%v %d\\n", n, n)
+	var a any = n
+	switch a {
+	case Named(4):
+		fmt.Println("four")
+	}
+}
+`,
+		},
+		(dir) => {
+			const [a, b] = compileTwice(dir);
+			assertEqual(b.js, a.js);
+			assert(a.js.includes("ToUpperCase") || a.js.includes("toUpperCase"));
+		},
+	);
+});
+
+section("code generation renames reserved names without writing to the AST");
+
+test("reserved names, struct keys and shadowing locals generate from frozen programs", () => {
+	const { first, second } = generateFrozen({
+		"a.go": `package main
+
+type S struct{ eval int }
+type Box struct{ class int }
+
+func (b Box) Get() int { return b.class }
+
+func yield(class int) int { return class + 1 }
+
+func main() {
+	s := S{eval: 1}
+	document := 2
+	var Box2 Box
+	class := 3
+	Box2.class = class
+	f := func(eval int) int { return eval + document }
+	println(s.eval, f(yield(1)), Box2.Get())
+	x, document := 4, 5
+	println(x, document)
+	switch v := any(x).(type) {
+	case int:
+		println(v)
+	}
+}
+`,
+	});
+	assertEqual(second, first);
+	assert(/\bclass\$/.test(first) || /\bclass_/.test(first), "class renamed");
+	assert(/\.eval\b/.test(first), "struct key kept");
+});
+
+test("a program with nothing to rename keeps its declarations as they are", () => {
+	const { programs } = generateFrozen({
+		"a.go": `package main
+func add(a, b int) int { return a + b }
+func main() { println(add(1, 2)) }
+`,
+	});
+	const codegen = new CodeGen(new TypeChecker(), new Map(), new Set(), {});
+	codegen._classBindings = new Set();
+	const decls = programs[0].decls;
+	const renamed = codegen._renameReservedIdents(decls);
+	assert(renamed === decls, "the declaration list is the original");
+	for (let i = 0; i < decls.length; i++)
+		assert(renamed[i] === decls[i], "declaration is the original node");
+});
+
+test("templ and css components with reserved names generate from frozen caches", () => {
+	withTempDir(
+		{
+			"main.go": `package main
+func main() {
+	gom.Mount("#app", Card("x"))
+}`,
+			"card.templ": `package main
+
+css cardStyle() {
+	color: red;
+}
+
+templ Card(class string) {
+	<div class={ cardStyle() } id={ class }>{ class }</div>
+}`,
+		},
+		(dir) => {
+			const [a, b] = compileTwice(dir);
+			assertEqual(b.js, a.js);
+		},
+	);
+});
+
+section("generated JS never copies the AST");
+
+for (const target of ["js", "both", "wasm"]) {
+	test(`warm rebuilds on frozen caches match a cold build: embed, defer, reserved names, stdlib vars (${target})`, () => {
+		withTempDir(
+			{
+				"a.txt": "hello",
+				"main.go": `//gofront:target ${target}
+package main
+import "./lib"
+func main() { println(lib.Run(), lib.Text(), lib.Fail()) }
+`,
+				"lib/lib.go": `//gofront:target ${target}
+package lib
+
+import (
+	_ "embed"
+	"errors"
+	"io"
+)
+
+//go:embed t.txt
+var text string
+
+func g() {}
+
+var f = func() int {
+	${target === "wasm" ? "" : "defer g()"}
+	s := []int{1, 2, 3}
+	n := 0
+	for i := range s {
+		n += s[i]
+	}
+	return n
+}
+
+var bad = errors.New("bad")
+
+func Run() int {
+	class := f()
+	document := class + 1
+	return document
+}
+
+func Text() string { return text }
+
+func Fail() bool { return bad != nil && io.EOF != nil }
+`,
+				"lib/t.txt": "hello",
+			},
+			(dir) => {
+				const build = (options = {}) => {
+					const res = compileDir(dir, options);
+					return {
+						js: res.js,
+						wasm: res.wasm ? Buffer.from(res.wasm).toString("hex") : "",
+					};
+				};
+				withFrozenDefaultCache(() =>
+					withFrozenParseCache(() => {
+						const first = build();
+						const again = build();
+						assertEqual(again.js, first.js);
+						assertEqual(again.wasm, first.wasm);
+						const cold = build({ packageCache: new PackageCache() });
+						assertEqual(cold.js, first.js);
+						assertEqual(cold.wasm, first.wasm);
+					}),
+				);
+			},
+		);
+	});
+}
+
+section("code generation binds target operands without writing to the AST");
+
+// Each function assigns to targets whose operands code generation binds to
+// temporaries first (an index the statement reassigns, a call in a
+// compound target, a field promoted through an embedded pointer, a
+// resliced slice).
+const BOUND_TARGETS = `package main
+
+type In struct{ X, Y int }
+type O struct{ *In }
+
+var n int
+
+func idx() int { n++; return 1 }
+func val() int { return 10 }
+
+func reassignedIndex() {
+	xs := []int{0, 0, 0}
+	k := 1
+	xs[k], k = 5, 2
+	println(xs[0], xs[1], xs[2], k)
+}
+
+func compoundCall() {
+	xs := []int{1, 2, 3}
+	xs[idx()] += val()
+	println(xs[0], xs[1], xs[2])
+}
+
+func promoted() {
+	o := O{&In{}}
+	p := &o
+	o.X, p.Y = 1, 2
+	println(o.X, o.Y)
+}
+
+func resliced() {
+	xs := []int{1, 2, 3}
+	ys := []int{0, 0}
+	ys = ys[1:]
+	xs, ys[0] = xs[1:], 9
+	i := 0
+	xs[i], i = 7, 1
+	xs[idx()]++
+	println(len(xs), xs[0], xs[1], ys[0], i)
+}
+
+func commaOk() {
+	m := map[int]int{1: 2}
+	var a any = 3
+	xs := []int{0, 0}
+	var ok bool
+	xs[idx()], ok = m[1]
+	println(xs[1], ok)
+	xs[idx()], ok = a.(int)
+	println(xs[1], ok)
+}
+
+func main() {
+	reassignedIndex()
+	compoundCall()
+	promoted()
+	resliced()
+	commaOk()
+}
+`;
+
+test("bound assignment targets compile on frozen caches like a cold build", () => {
+	withTempDir({ "main.go": BOUND_TARGETS }, (dir) => {
+		const cold = compileDir(dir, { packageCache: new PackageCache() });
+		assertEqual(cold.errors?.length ?? 0, 0);
+		withFrozenDefaultCache(() =>
+			withFrozenParseCache(() => {
+				const first = compileDir(dir);
+				const again = compileDir(dir);
+				assertEqual(first.js, cold.js);
+				assertEqual(again.js, cold.js);
+			}),
+		);
+		assertEqual(
+			runJs(cold.js),
+			"0 5 0 2\n1 12 3\n1 2\n2 7 4 9 1\n2 true\n3 true",
+		);
+	});
 });

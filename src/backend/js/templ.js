@@ -103,18 +103,19 @@ export const templGenMethods = {
 	},
 
 	getCssClassName(decl) {
-		if (decl._className) return decl._className;
+		if (this._cssClassNames.has(decl)) return this._cssClassNames.get(decl);
 		let h = 2166136261 >>> 0;
 		const goName = decl._goName ?? decl.name;
-		const str = `${decl._pkgName || ""}_${goName}_${decl.cssText}`;
+		const str = `${this._declPkgName.get(decl) || ""}_${goName}_${decl.cssText}`;
 		for (let i = 0; i < str.length; i++) {
 			h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0;
 		}
 		const hash = (h >>> 0).toString(36);
 		// A renamed class (`card$$a`) keeps its declared name: `$` cannot appear
 		// in a CSS class, and the hash already tells the packages' classes apart.
-		decl._className = `gfc_${declaredName(goName)}_${hash}`;
-		return decl._className;
+		const className = `gfc_${declaredName(goName)}_${hash}`;
+		this._cssClassNames.set(decl, className);
+		return className;
 	},
 
 	// Emit mount statements for an array of TemplNodes into parent variable `p`.
@@ -349,17 +350,25 @@ export const templGenMethods = {
 	// expressions in non-enumerable props (see parser/templ.js), which its
 	// generic walk does not visit, so `class` in `{ class }` would stay unsafe.
 	_renameTemplExprNode(node) {
-		this._renameReservedIdents(node.expr);
 		// `case a, b:` keeps every expression in `exprs`, not only the first.
-		this._renameReservedIdents(node.exprs);
+		return this._patched(node, {
+			expr: this._renameReservedIdents(node.expr),
+			exprs: this._renameReservedIdents(node.exprs),
+		});
 	},
 
 	_renameTemplForNode(node) {
-		this._renameReservedIdents(node.forStmt);
+		return this._patched(node, {
+			forStmt: this._renameReservedIdents(node.forStmt),
+		});
 	},
 
 	_renameTemplElementNode(node) {
-		for (const attr of node.attrs ?? []) this._renameReservedIdents(attr.expr);
+		return this._patched(node, {
+			attrs: this._mapKeep(node.attrs, (attr) =>
+				this._patched(attr, { expr: this._renameReservedIdents(attr.expr) }),
+			),
+		});
 	},
 
 	// Fresh variable name counter

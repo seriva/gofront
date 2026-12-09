@@ -3,7 +3,8 @@
 // operands of every index, field and pointer-dereference target before any
 // store of the same statement; a backend that stores target by target must
 // bind those operands to temporaries first.  This module decides which
-// operand slots to bind; the backends own the emission and the slot swap.
+// operand slots to bind and rebuilds the targets with them bound; the
+// backends own the emission.
 
 import { promotedFieldPath } from "../typechecker/types.js";
 import { hasCallOrReceive, someChild } from "./walk.js";
@@ -54,11 +55,78 @@ function lhsTargetKeys(cur) {
 	return null;
 }
 
+// The chain `sel.expr` of a selector promoted through an embedded pointer
+// field, spelled out (`o.X` -> `o.Inner.X` gives `o.Inner`), or null when
+// no pointer field is on its path.
+function promotedSelectorBase(sel) {
+	const path = promotedFieldPath(sel.expr?._type, sel.field);
+	if (!path?.slice(0, -1).some((s) => s.isPtr)) return null;
+	let base = sel.expr;
+	for (let i = 0; i < path.length - 1; i++) {
+		base = {
+			kind: "SelectorExpr",
+			expr: base,
+			field: path[i].name,
+			_type: path[i].type,
+		};
+	}
+	return base;
+}
+
+const shallowCopy = (node, props) => ({ ...node, ...props });
+
+// `lhs` with each target operand slot (`node[key]`, along the `expr` and
+// `operand` chains; an index is a leaf) replaced by `slot(node, key,
+// operand)`, and each target node by `after(node)`.  Undefined keeps the
+// operand as it is, walked further.  A node with a replaced operand is
+// copied with `copy(node, props)`; the AST is never written.
+function mapLhsTargets(
+	lhs,
+	{ slot = () => undefined, after = (n) => n, copy },
+) {
+	const walk = (n) => {
+		if (n?.kind === "ParenExpr") {
+			const e = walk(n.expr);
+			return e === n.expr ? n : copy(n, { expr: e });
+		}
+		const keys = n ? lhsTargetKeys(n) : null;
+		if (!keys) return n;
+		let props = null;
+		for (const key of keys) {
+			const operand = n[key];
+			let r = slot(n, key, operand);
+			if (r === undefined) r = key === "index" ? operand : walk(operand);
+			if (r === operand) continue;
+			props ??= {};
+			props[key] = r;
+		}
+		return after(props ? copy(n, props) : n, n);
+	};
+	return lhs.map(walk);
+}
+
 /**
- * Temporarily expands LHS `SelectorExpr` nodes promoted through an embedded
- * pointer field (e.g. `o.X` -> `(o.Inner).X`) so `lhsOperandBinds` can
+ * `lhs` with every target `SelectorExpr` promoted through an embedded pointer
+ * field spelled out (e.g. `o.X` -> `(o.Inner).X`), so `lhsOperandBinds` can
  * evaluate and preserve the intermediate pointer before an earlier target
- * overwrites it. Returns a restore callback.
+ * overwrites it.  The nodes on the path to an expanded selector are copies
+ * (`copy(node, props)`); the AST is never written.
+ */
+export function expandPromotedLhs(lhs, copy = shallowCopy) {
+	return mapLhsTargets(lhs, {
+		copy,
+		after: (n) => {
+			if (n.kind !== "SelectorExpr" || n._isMethodExpr) return n;
+			const base = promotedSelectorBase(n);
+			return base ? copy(n, { expr: base }) : n;
+		},
+	});
+}
+
+/**
+ * Temporarily expands LHS `SelectorExpr` nodes in place, as
+ * `expandPromotedLhs` does, for a backend that works on its own copy of the
+ * AST. Returns a restore callback.
  */
 export function expandPromotedLhsSelectors(lhs) {
 	const undo = [];
@@ -70,19 +138,9 @@ export function expandPromotedLhsSelectors(lhs) {
 			if (key !== "index") walk(cur[key]);
 		}
 		if (cur.kind === "SelectorExpr" && !cur._isMethodExpr) {
-			const path = promotedFieldPath(cur.expr?._type, cur.field);
-			if (path?.slice(0, -1).some((s) => s.isPtr)) {
-				const orig = cur.expr;
-				let base = orig;
-				for (let i = 0; i < path.length - 1; i++) {
-					base = {
-						kind: "SelectorExpr",
-						expr: base,
-						field: path[i].name,
-						_type: path[i].type,
-					};
-				}
-				undo.push([cur, "expr", orig]);
+			const base = promotedSelectorBase(cur);
+			if (base) {
+				undo.push([cur, "expr", cur.expr]);
 				cur.expr = base;
 			}
 		}
@@ -94,6 +152,18 @@ export function expandPromotedLhsSelectors(lhs) {
 			node[key] = orig;
 		}
 	};
+}
+
+/**
+ * `lhs` with the operand slots in `bound` (target node -> key -> operand)
+ * replaced, copying the targets on the path to each (`copy(node, props)`).
+ * The AST is never written.
+ */
+export function bindLhsOperands(lhs, bound, copy = shallowCopy) {
+	return mapLhsTargets(lhs, {
+		copy,
+		slot: (n, key) => bound.get(n)?.get(key),
+	});
 }
 
 function recordTargetWrite(cur, state, isAggregate) {
