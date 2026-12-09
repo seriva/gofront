@@ -15,6 +15,7 @@ import {
 	paramEscapes,
 	scanAddressTaken,
 } from "../../../src/lower/index.js";
+import * as rangeMod from "../../../src/lower/range.js";
 import { Parser } from "../../../src/parser/index.js";
 import { TypeChecker } from "../../../src/typechecker/index.js";
 import { test } from "../helpers.js";
@@ -498,4 +499,97 @@ test("lower: defer and forward temp names are identical across fresh runs, also 
 	assert.throws(() => normalizeDefers(bad));
 	assert.deepStrictEqual(runDeferAndForward(), first);
 	assert.deepStrictEqual(runDeferAndForward(), first);
+});
+
+const ITER_SRC = `
+func seq(yield func(int) bool) { yield(1) }
+func Sum[T any](x T) int {
+	t := 0
+	for v := range seq { t += v }
+	return t
+}
+func main() {
+	t := 0
+	for v := range seq { t += v }
+	f := func() {
+		for v := range seq { t += v }
+	}
+	f()
+	_ = Sum(1)
+}
+`;
+
+function iterStateNames(ast) {
+	const names = [];
+	const walk = (n) => {
+		if (!n || typeof n !== "object") return;
+		if (Array.isArray(n)) return n.forEach(walk);
+		if (n.kind === "ForStmt" && n._iterStateName) names.push(n._iterStateName);
+		for (const k of Object.keys(n)) if (k[0] !== "_") walk(n[k]);
+	};
+	walk(ast);
+	return names;
+}
+
+function lowerIter() {
+	const { ast, checker } = parseSnippet(ITER_SRC);
+	lower(ast, checker);
+	return iterStateNames(ast);
+}
+
+test("lower/range: iterator state names come from the lower() call, not module state", () => {
+	assert.strictEqual("resetIterStateCounter" in rangeMod, false);
+	const first = lowerIter();
+	assert.deepStrictEqual(first, [
+		"__iterState$1",
+		"__iterState$2",
+		"__iterState$3",
+	]);
+	assert.deepStrictEqual(lowerIter(), first);
+});
+
+test("lower/range: getOrCreateIteratorFuncLit without a context only serves memoized loops", () => {
+	const { ast } = parseSnippet(ITER_SRC);
+	const main = ast.decls.find((d) => d.name === "main");
+	const loop = main.body.stmts.find((s) => s.kind === "ForStmt");
+	assert.throws(
+		() => rangeMod.getOrCreateIteratorFuncLit(loop),
+		/internal compiler error: iterator state counter/,
+	);
+	const ctx = { iterStateCounter: 0 };
+	const lit = rangeMod.getOrCreateIteratorFuncLit(loop, ctx);
+	assert.strictEqual(loop._iterStateName, "__iterState$1");
+	assert.strictEqual(rangeMod.getOrCreateIteratorFuncLit(loop), lit);
+});
+
+test("lower/range: a func literal in a package initializer gets its own iterator state name", async () => {
+	const { assertWasmProgramOutput } = await import("../helpers.js");
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+func seq(yield func(int) bool) {
+	yield(1)
+	yield(2)
+}
+
+var total = func() int {
+	t := 0
+	for v := range seq {
+		t += v
+	}
+	return t
+}()
+
+func main() {
+	t := 0
+	for v := range seq {
+		t += v * 10
+	}
+	fmt.Println(total, t)
+}
+`,
+		"3 30\n",
+	);
 });
