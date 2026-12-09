@@ -106,7 +106,7 @@ export const templGenMethods = {
 		if (decl._className) return decl._className;
 		let h = 2166136261 >>> 0;
 		const goName = decl._goName ?? decl.name;
-		const str = `${decl._pkgName || ""}_${goName}_${decl.cssText}`;
+		const str = `${this._declPkgName.get(decl) || ""}_${goName}_${decl.cssText}`;
 		for (let i = 0; i < str.length; i++) {
 			h = Math.imul(h ^ str.charCodeAt(i), 16777619) >>> 0;
 		}

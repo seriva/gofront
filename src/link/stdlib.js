@@ -16,9 +16,13 @@ import {
 	localPackageOf,
 	restoredTypeName,
 } from "../lower/gen-types.js";
+import {
+	cloneAst,
+	forEachChild,
+	prepareLoweredPrograms,
+} from "../lower/index.js";
 import { generateJsonCodecs } from "../lower/json-codecs.js";
 import { BuildReach, checkedDecl, StdlibReach } from "../lower/reachability.js";
-import { cloneAst, forEachChild } from "../lower/walk.js";
 import { Parser } from "../parser/index.js";
 import {
 	declarationsCurrent,
@@ -231,6 +235,10 @@ function installLazyBodies(info, programs, checker) {
 					mangleBody(checked, p._filename, info);
 					checker.checkBody(checked, decl);
 					lowerStdlibRefs(checked);
+					prepareLoweredPrograms([{ decls: [checked] }], {
+						strict: true,
+						context: programs,
+					});
 				}
 				const errors = [
 					...probe.errors.slice(before[0]),
@@ -384,6 +392,17 @@ function buildStdlibPackage(importPath, dir, options, deps, v) {
 	throwStdlibErrors(checker.checkAll(programs));
 	lowerStdlibRefs(programs);
 	installLazyBodies(info, programs, checker);
+	// Function bodies are checked (and lowered) lazily, on their own copies; the
+	// rest of the package is checked now and lowered before it is stored.
+	prepareLoweredPrograms(
+		programs.map((p) => ({
+			...p,
+			decls: p.decls.filter(
+				(d) => d.kind !== "FuncDecl" && d.kind !== "MethodDecl",
+			),
+		})),
+		{ strict: true },
+	);
 
 	// A user reference to a member checks the bodies it reaches, so a type
 	// error in the standard library surfaces at the call.  Failures from other

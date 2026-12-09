@@ -27,6 +27,20 @@ export function hasDefer(body) {
 	return walk(body);
 }
 
+// A `recover()` call: marked as the builtin by the checker, or, in a body the
+// checker has not reached yet (a lazily checked stdlib function), a bare
+// `recover` that nothing resolved.
+function isRecoverCall(call) {
+	if (call._builtinName === "recover") return true;
+	const f = call.func;
+	return (
+		f?.kind === "Ident" &&
+		f.name === "recover" &&
+		!f._type &&
+		!call._builtinName
+	);
+}
+
 /**
  * True when `body` contains a direct `recover()` call (not nested inside a
  * FuncLit).  Used to decide which functions may legitimately observe an
@@ -40,16 +54,16 @@ export function hasDirectRecover(body) {
 		if (!node || typeof node !== "object") return false;
 		if (Array.isArray(node)) return node.some(walk);
 		if (node.kind === "FuncLit") return false;
-		if (node.kind === "CallExpr" && node._builtinName === "recover")
-			return true;
+		if (node.kind === "CallExpr" && isRecoverCall(node)) return true;
 		return someChild(node, walk);
 	};
 	const result = walk(body);
-	body._hasDirectRecover = result;
+	// A stored (frozen) body cannot take the cache.
+	if (!Object.isFrozen(body)) body._hasDirectRecover = result;
 	return result;
 }
 
-export function normalizeDefers(programOrPrograms) {
+export function normalizeDefers(programOrPrograms, contextPrograms = null) {
 	const programs = Array.isArray(programOrPrograms)
 		? programOrPrograms
 		: [programOrPrograms];
@@ -59,7 +73,9 @@ export function normalizeDefers(programOrPrograms) {
 	// `defer f()` whose callee is one of these must keep recover armed when the
 	// synthesized wrapper forwards the call.
 	const recoverFuncs = new Set();
-	for (const program of programs) {
+	// The callee names come from the whole package when only some of its
+	// functions are rewritten.
+	for (const program of contextPrograms ?? programs) {
 		for (const d of program?.decls ?? []) {
 			if (d.kind === "FuncDecl") pkgFuncNames.add(d.name);
 			if (

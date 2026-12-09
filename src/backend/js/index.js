@@ -22,13 +22,9 @@ import {
 	comparesToNil,
 	computeEmbeddedStubs,
 	hasDirectRecover,
-	lowerEmbeds,
-	markInBoundsIndexes,
-	markRedundantNilChecks,
-	normalizeDefers,
+	prepareLoweredPrograms,
 	ptrRecvMethod,
 	scanAddressTaken,
-	splitForwardedTuples,
 	takesElementAddress,
 } from "../../lower/index.js";
 import { orderPackageInits } from "../../typechecker/init-order.js";
@@ -357,6 +353,10 @@ export class CodeGen {
 		this.namedReturnVars = null; // names of current function's named return vars
 		this._srcMappings = []; // { genLine, srcLine, srcFileIdx } for source map
 		this._currentSrcFileIdx = 0; // updated as each top-level decl is generated
+		// Source file index and package name per top-level declaration: kept here
+		// because the generated programs are shared and never written to.
+		this._declFileIdx = new Map();
+		this._declPkgName = new Map();
 		this._boxedVars = new Set(); // address-taken scalar variables that need boxing
 		this._boxedTypeParams = new Map(); // boxed var name -> typeParam name
 		this._hoistedLocals = new Set(); // function-local classes the json codecs name
@@ -413,7 +413,7 @@ export class CodeGen {
 			if (d.kind === "TypeDecl") this._typeDeclsByName.set(d.name, d);
 		for (const d of program.decls) {
 			if (d.kind === "TypeDecl") {
-				this._currentSrcFileIdx = d._srcFileIdx ?? 0;
+				this._currentSrcFileIdx = this._declFileIdx.get(d) ?? 0;
 				this.genTypeDeclWithMethods(d, methods.get(d.name) ?? []);
 				this.blank();
 			}
@@ -427,7 +427,7 @@ export class CodeGen {
 			const inOrder = ordered.every((e, i) => e.spec === natural[i]);
 			if (inOrder) {
 				for (const d of decls) {
-					this._currentSrcFileIdx = d._srcFileIdx ?? 0;
+					this._currentSrcFileIdx = this._declFileIdx.get(d) ?? 0;
 					gen.call(this, d);
 					this.blank();
 				}
@@ -435,7 +435,7 @@ export class CodeGen {
 			}
 			// Initialisers depend on declarations that come later (Go allows it).
 			for (const e of ordered) {
-				this._currentSrcFileIdx = e.decl._srcFileIdx ?? 0;
+				this._currentSrcFileIdx = this._declFileIdx.get(e.decl) ?? 0;
 				gen.call(this, { ...e.decl, decls: [e.spec] });
 				this.blank();
 			}
@@ -461,27 +461,19 @@ export class CodeGen {
 	generate(program, options = {}) {
 		const isTest = options.isTest ?? false;
 		this._precisionWarned = new Set();
-		// Defer lowering (argument/receiver hoisting, recover-target marking) is
-		// idempotent and owned by the backends: the wasm path runs it via
-		// `lower()`, the JS path here.  So is splitting multi-value calls
-		// forwarded into interfaces into temps.
-		splitForwardedTuples(program);
-		normalizeDefers(program);
-		lowerEmbeds([program]);
-		// Strict mode: index checks the loop shape proves unnecessary are elided.
-		if (this.strict) {
-			markInBoundsIndexes(program);
-			markRedundantNilChecks(program, (d) => comparesToNil(d.body, d.recvName));
-		}
+		// Lowering that rewrites the AST (defer hoisting, forwarded-tuple
+		// splitting, embeds, strict-mode check elision) runs before units are
+		// stored; for a program nobody prepared this is the fallback, and a no-op
+		// on prepared units.
+		prepareLoweredPrograms([program], { strict: this.strict });
 		if (program._filename) this._srcFileNames = [program._filename];
 		// Ensure _pkgName is set on all decls (generateAll sets it for
 		// multi-file; for single-file compiles we derive it from the AST).
 		const pkgName = program.pkg?.name;
 		if (pkgName) {
 			this.pkgName = pkgName;
-			for (const d of program.decls) {
-				if (!d._pkgName) d._pkgName = pkgName;
-			}
+			for (const d of program.decls)
+				if (!this._declPkgName.get(d)) this._declPkgName.set(d, pkgName);
 		}
 		this._classBindings = this._collectClassBindings(program);
 		this._renameReservedIdents(program.decls);
@@ -529,7 +521,7 @@ export class CodeGen {
 		const initNames = [];
 		for (const d of program.decls) {
 			if (d.kind === "FuncDecl") {
-				this._currentSrcFileIdx = d._srcFileIdx ?? 0;
+				this._currentSrcFileIdx = this._declFileIdx.get(d) ?? 0;
 				if (d.name === "init") {
 					const base = this.initSuffix ? `init${this.initSuffix}` : "init";
 					const renamed = initCount === 0 ? base : `${base}$${initCount}`;
@@ -541,11 +533,11 @@ export class CodeGen {
 				}
 				this.blank();
 			} else if (d.kind === "TemplDecl") {
-				this._currentSrcFileIdx = d._srcFileIdx ?? 0;
+				this._currentSrcFileIdx = this._declFileIdx.get(d) ?? 0;
 				this.genTemplDecl(d);
 				this.blank();
 			} else if (d.kind === "CssDecl") {
-				this._currentSrcFileIdx = d._srcFileIdx ?? 0;
+				this._currentSrcFileIdx = this._declFileIdx.get(d) ?? 0;
 				this.genCssDecl(d);
 				this.blank();
 			}
@@ -844,8 +836,8 @@ export class CodeGen {
 		this._hasJsonCodecs = this._jsonCodecFileIdx >= 0;
 		for (let i = 0; i < programs.length; i++) {
 			for (const decl of programs[i].decls) {
-				decl._srcFileIdx = i;
-				decl._pkgName = programs[i].pkg?.name;
+				this._declFileIdx.set(decl, i);
+				this._declPkgName.set(decl, programs[i].pkg?.name);
 			}
 		}
 		const merged = {
@@ -1519,7 +1511,8 @@ export class CodeGen {
 
 	genMethod(decl, opts = null) {
 		const prevFileIdx = this._currentSrcFileIdx;
-		if (decl._srcFileIdx != null) this._currentSrcFileIdx = decl._srcFileIdx;
+		if (this._declFileIdx.has(decl))
+			this._currentSrcFileIdx = this._declFileIdx.get(decl);
 		const staticNamed = Boolean(opts?.staticNamed);
 		const recvParam =
 			decl.recvName && decl.recvName !== "_" ? decl.recvName : "__recv";

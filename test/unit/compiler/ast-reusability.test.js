@@ -1,6 +1,7 @@
 // GoFront test suite — cached ASTs survive consecutive builds untouched
 
 import { resolve } from "node:path";
+import { CodeGen } from "../../../src/backend/js/index.js";
 import {
 	clearParseCache,
 	compileDir,
@@ -9,7 +10,7 @@ import {
 	PackageCache,
 	resetPackageCache,
 } from "../../../src/compiler.js";
-import { lower } from "../../../src/lower/index.js";
+import { lower, prepareLoweredPrograms } from "../../../src/lower/index.js";
 import { cloneAst } from "../../../src/lower/walk.js";
 import { TypeChecker } from "../../../src/typechecker/index.js";
 import * as typeTable from "../../../src/typechecker/types.js";
@@ -721,4 +722,81 @@ func main() {
 	};
 	walk(ast);
 	assertEqual([...found].join(","), "", "dead tags present");
+});
+
+section("code generation reads prepared, frozen programs");
+
+// Parses and checks `files` ({ name: source }) as one package, prepares the
+// programs the way a compile does, freezes them and generates JS from them.
+function generateFrozen(
+	files,
+	{ strict = false, target = "js", freeze = false } = {},
+) {
+	const programs = Object.entries(files).map(([name, source]) => {
+		const ast = new Parser(
+			new Lexer(source, name).tokenize(),
+			name,
+			source,
+		).parse();
+		ast._filename = name;
+		return ast;
+	});
+	const checker = new TypeChecker();
+	const errors = checker.checkAll(programs);
+	assertEqual(errors.length, 0, JSON.stringify(errors));
+	prepareLoweredPrograms(programs, { strict });
+	if (freeze) deepFreezeAll(programs);
+	const gen = () => {
+		const codegen = new CodeGen(checker, new Map(), new Set(), {
+			target,
+			strict,
+		});
+		return codegen.generateAll(programs, { isTest: false });
+	};
+	return { programs, first: gen(), second: gen() };
+}
+
+function declMarks(programs) {
+	const marks = [];
+	for (const p of programs)
+		for (const d of p.decls)
+			for (const k of ["_srcFileIdx", "_pkgName"])
+				if (k in d) marks.push(`${d.name ?? d.kind}.${k}`);
+	return marks;
+}
+
+test("generating from frozen programs leaves file index and package name off the decls", () => {
+	const { programs, first, second } = generateFrozen({
+		"a.go": `package main
+var total = 1
+const k = 2
+type T struct{ n int }
+func (t T) Get() int { return t.n + total + k }
+func main() { println(T{n: 1}.Get()) }
+`,
+		"b.go": `package main
+func helper() int { return 3 }
+`,
+	});
+	assertEqual(declMarks(programs).join(","), "");
+	assertEqual(second, first);
+});
+
+test("generating a frozen //go:embed var and a func-literal var with defer is repeatable", () => {
+	const { first, second } = generateFrozen(
+		{
+			"a.go": `package main
+func g() {}
+var f = func() int {
+	defer g()
+	s := []int{1, 2}
+	for i := range s { _ = s[i] }
+	return len(s)
+}
+func main() { println(f()) }
+`,
+		},
+		{ strict: true },
+	);
+	assertEqual(second, first);
 });

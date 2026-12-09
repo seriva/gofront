@@ -194,13 +194,18 @@ function markDone(programs, done) {
  * defer normalisation, embed lowering and, with `strict`, the index and nil
  * check elision marks) once per lowering unit.  Call it before the programs are
  * stored or frozen: later calls, also on shallow wrappers of the same decls and
- * specs, find the units done and touch nothing.
+ * specs, find the units done and touch nothing.  `context` lists the programs
+ * whose function names `defer` normalisation resolves callees against, when
+ * `programs` holds only some of them.
  */
-export function prepareLoweredPrograms(programs, { strict = false } = {}) {
+export function prepareLoweredPrograms(
+	programs,
+	{ strict = false, context = null } = {},
+) {
 	const shared = pendingPrograms(programs, lowered);
 	if (shared) {
 		splitForwardedTuples(shared);
-		normalizeDefers(shared);
+		normalizeDefers(shared, context);
 		lowerEmbeds(shared);
 		markDone(shared, lowered);
 	}
