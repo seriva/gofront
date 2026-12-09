@@ -11,6 +11,7 @@ import { mergeCompilationChunks } from "../../../src/link/sourcemap.js";
 import { checkGeneratedGo, mangleStdlibAst } from "../../../src/link/stdlib.js";
 import {
 	checkLinkCollisions,
+	dequalifyBundledRefs,
 	lowerStdlibRefs,
 } from "../../../src/link/wasm.js";
 import { forEachChild } from "../../../src/lower/walk.js";
@@ -475,4 +476,84 @@ test("a stream method's receiver becomes the first argument", () => {
 	assertEqual(call.func.name, "gfj_main_encode");
 	assert(call.args[0] === recv, "receiver first");
 	assertEqual(call.args.length, 2);
+});
+
+section(
+	"Link — rewrites replace the parent slot instead of mutating the selector",
+);
+
+const TYPE = { kind: "basic", name: "int" };
+const sel = (extra) => ({
+	kind: "SelectorExpr",
+	expr: { kind: "Ident", name: "pkg" },
+	field: "F",
+	_type: TYPE,
+	_line: 3,
+	_col: 7,
+	...extra,
+});
+
+function assertReplacedIdent(original, replacement, name) {
+	assertEqual(original.kind, "SelectorExpr", "the original stays a selector");
+	assert(original.expr !== undefined, "the original keeps its operand");
+	assertEqual(replacement.kind, "Ident");
+	assertEqual(replacement.name, name);
+	assert(!("expr" in replacement), "no expr key");
+	assert(!("field" in replacement), "no field key");
+	assert(replacement._type === TYPE, "_type survives");
+	assertEqual(replacement._line, 3);
+	assertEqual(replacement._col, 7);
+}
+
+test("lowerStdlibRefs swaps a _stdName selector for an Ident in its parent slot", () => {
+	const original = sel({ _stdName: "cmp_Compare" });
+	const call = { kind: "CallExpr", func: original, args: [] };
+	lowerStdlibRefs(call);
+	assertReplacedIdent(original, call.func, "cmp_Compare");
+	assert(!("_stdName" in call.func), "consumed tag is dropped");
+});
+
+test("lowerStdlibRefs swaps a _genEntry selector in an array slot", () => {
+	const original = sel({ _genEntry: "gfe_main_as_0" });
+	const list = [original];
+	lowerStdlibRefs(list);
+	assertReplacedIdent(original, list[0], "gfe_main_as_0");
+	assert(!("_genEntry" in list[0]), "consumed tag is dropped");
+});
+
+test("lowerStdlibRefs swaps a json stream method selector and moves its receiver", () => {
+	const recv = { kind: "Ident", name: "dec" };
+	const original = sel({
+		expr: recv,
+		_genEntry: "gfj_main_decode",
+		_jsonStream: true,
+	});
+	const call = { kind: "CallExpr", func: original, args: [] };
+	lowerStdlibRefs({ kind: "Program", decls: [call] });
+	assertReplacedIdent(
+		{ ...original, expr: recv },
+		call.func,
+		"gfj_main_decode",
+	);
+	assertEqual(original.kind, "SelectorExpr");
+	assert(call.args[0] === recv, "receiver first");
+	assert(!("_jsonStream" in call.func), "consumed tag is dropped");
+});
+
+test("lowerStdlibRefs renames an existing Ident in place", () => {
+	const id = { kind: "Ident", name: "Compare", _stdName: "cmp_Compare" };
+	const call = { kind: "CallExpr", func: id, args: [] };
+	lowerStdlibRefs(call);
+	assert(call.func === id, "same node");
+	assertEqual(id.name, "cmp_Compare");
+});
+
+test("dequalifyBundledRefs swaps a bundled-package selector for an Ident in its parent slot", () => {
+	const original = sel({
+		expr: { kind: "Ident", name: "pkg" },
+		field: "Helper",
+	});
+	const call = { kind: "CallExpr", func: original, args: [] };
+	dequalifyBundledRefs({ kind: "Program", decls: [call] }, new Set(["pkg"]));
+	assertReplacedIdent(original, call.func, "Helper");
 });

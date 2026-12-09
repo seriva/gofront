@@ -4,7 +4,7 @@
 import { compileWasmModule } from "../backend/wasm/index.js";
 import { lower } from "../lower/index.js";
 import { checkedDecl, reachableStdlibDecls } from "../lower/reachability.js";
-import { cloneAst, forEachChild } from "../lower/walk.js";
+import { cloneAst } from "../lower/walk.js";
 import { TypeCheckError, TypeChecker } from "../typechecker/index.js";
 import { UnsupportedError } from "../typechecker/types.js";
 
@@ -157,23 +157,53 @@ function isBundledSelector(node, bundled) {
 	);
 }
 
-function dequalifyBundledRefs(node, bundled) {
-	if (!node || typeof node !== "object") return;
-	if (Array.isArray(node)) {
-		for (const n of node) dequalifyBundledRefs(n, bundled);
-		return;
+// A selector the rewrite turns into an identifier is replaced in its parent's
+// slot by a new `Ident` that keeps every side key (`_type`, positions, …) of
+// the selector, so the selector node itself is never retyped in place.
+const CONSUMED_REF_TAGS = new Set([
+	"kind",
+	"expr",
+	"field",
+	"_stdName",
+	"_genEntry",
+	"_jsonStream",
+]);
+
+function identFromSelector(sel, name) {
+	const id = { kind: "Ident", name };
+	for (const key of Object.keys(sel))
+		if (!CONSUMED_REF_TAGS.has(key)) id[key] = sel[key];
+	return id;
+}
+
+// Rewrites the children of `node` through `visit`, assigning a slot only when
+// the visitor returned a replacement.
+function visitSlots(node, visit) {
+	for (const key of Object.keys(node)) {
+		if (key.charCodeAt(0) === 95) continue; // "_" side tables
+		const child = node[key];
+		const next = visit(child);
+		if (next !== child) node[key] = next;
 	}
-	if (node.kind === "SelectorExpr" && isBundledSelector(node, bundled)) {
-		node.kind = "Ident";
-		node.name = node.field;
-		delete node.expr;
-		delete node.field;
-	} else if (node.kind === "TypeName" || node.kind === "GenericTypeName") {
+}
+
+// Returns the node that takes `node`'s place (`node` itself when unchanged).
+export function dequalifyBundledRefs(node, bundled) {
+	if (!node || typeof node !== "object") return node;
+	if (Array.isArray(node)) {
+		for (let i = 0; i < node.length; i++)
+			node[i] = dequalifyBundledRefs(node[i], bundled);
+		return node;
+	}
+	if (node.kind === "SelectorExpr" && isBundledSelector(node, bundled))
+		return identFromSelector(node, node.field);
+	if (node.kind === "TypeName" || node.kind === "GenericTypeName") {
 		const dot = node.name?.indexOf(".") ?? -1;
 		if (dot > 0 && bundled.has(node.name.slice(0, dot)))
 			node.name = node.name.slice(dot + 1);
 	}
-	forEachChild(node, (child) => dequalifyBundledRefs(child, bundled));
+	visitSlots(node, (child) => dequalifyBundledRefs(child, bundled));
+	return node;
 }
 
 // The linked module is one flat namespace (like the JS bundle), so a top-level
@@ -288,37 +318,31 @@ export function linkIntoBundle(
 // are not cached: a stdlib package's own parse and the WASM link copy (user
 // ASTs are re-checked on the next build; the JS backend reads `_stdName`).
 export function lowerStdlibRefs(node) {
-	if (!node || typeof node !== "object") return;
+	lowerRefs(node);
+}
+
+// Returns the node that takes `node`'s place (`node` itself when unchanged).
+function lowerRefs(node) {
+	if (!node || typeof node !== "object") return node;
 	if (Array.isArray(node)) {
-		for (const n of node) lowerStdlibRefs(n);
-		return;
+		for (let i = 0; i < node.length; i++) node[i] = lowerRefs(node[i]);
+		return node;
 	}
 	// A generated entry replaces the stdlib declaration the checker resolved
 	// (errors.As) the call to.
 	if (node._genEntry && node._stdName) delete node._stdName;
 	if (node._stdName) {
-		if (node.kind === "SelectorExpr") {
-			delete node.expr;
-			delete node.field;
-			node.kind = "Ident";
-		}
+		if (node.kind === "SelectorExpr")
+			return identFromSelector(node, node._stdName);
 		node.name = node._stdName;
 		delete node._stdName;
 	}
 	if (node.kind === "CallExpr" && node.func?._jsonStream) {
-		const entry = node.func._genEntry;
 		node.args.unshift(node.func.expr);
-		delete node.func.expr;
-		delete node.func.field;
-		delete node.func._jsonStream;
-		delete node.func._genEntry;
-		node.func.kind = "Ident";
-		node.func.name = entry;
+		node.func = identFromSelector(node.func, node.func._genEntry);
 	} else if (node._genEntry && node.kind === "SelectorExpr") {
-		delete node.expr;
-		delete node.field;
-		node.kind = "Ident";
-		node.name = node._genEntry;
+		return identFromSelector(node, node._genEntry);
 	}
-	forEachChild(node, lowerStdlibRefs);
+	visitSlots(node, lowerRefs);
+	return node;
 }

@@ -429,7 +429,6 @@ export function compileWasmModule(
 		if (node.kind === "FuncLit") {
 			closureCounter++;
 			const closureName = `_closure$${closureCounter}`;
-			node._liftedName = closureName;
 			node._rootFuncDecl = rootFn;
 
 			const liftedFn = {
