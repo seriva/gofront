@@ -16,6 +16,7 @@ import {
 import {
 	freezeUnit,
 	PackageCache,
+	summaryHash,
 	underDir,
 } from "../../../src/link/package-cache.js";
 import {
@@ -896,4 +897,59 @@ test("freezing two units that share a Map does not redefine its stubs", () => {
 	freezeUnit({ shared });
 	freezeUnit({ other: shared, again: { shared } });
 	assertEqual(shared.get("k"), 1);
+});
+
+function summary(over = {}) {
+	return summaryHash({
+		pkgName: "p",
+		target: "js",
+		elemAddrTaken: false,
+		exportedSymbols: new Map(),
+		exportedTypes: new Map(),
+		reachedTypes: [],
+		exportedConsts: new Map(),
+		exportedKinds: new Map(),
+		...over,
+	});
+}
+
+test("summaryHash frames tokens so joined strings cannot collide", () => {
+	assert(
+		summary({ exportedSymbols: new Map([["A", "x,sB,sy"]]) }) !==
+			summary({
+				exportedSymbols: new Map([
+					["A", "x"],
+					["B", "y"],
+				]),
+			}),
+		"map entries with commas collide",
+	);
+	assert(
+		summary({ reachedTypes: ["a,sb"] }) !==
+			summary({ reachedTypes: ["a", "b"] }),
+		"array entries with commas collide",
+	);
+});
+
+test("summaryHash ignores Set insertion order", () => {
+	assertEqual(
+		summary({ reachedTypes: new Set(["b", "a"]) }),
+		summary({ reachedTypes: new Set(["a", "b"]) }),
+	);
+});
+
+test("summaryHash sorts Map keys with equal string forms stably", () => {
+	const a = summary({
+		reachedTypes: new Map([
+			[1, "x"],
+			["1", "y"],
+		]),
+	});
+	const b = summary({
+		reachedTypes: new Map([
+			["1", "y"],
+			[1, "x"],
+		]),
+	});
+	assertEqual(a, b);
 });
