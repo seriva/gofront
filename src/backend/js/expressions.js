@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { decodeRawBytes } from "../../lexer/lexer.js";
 import {
 	closureMutates,
+	comparesToNil,
 	computeAnonStructStubs,
 	declaresVar,
 	fnMutates,
@@ -35,26 +36,6 @@ import { goTypeName } from "../shared/fmt-types.js";
 import { namedBase, namedUnderlying } from "../shared/named-underlying.js";
 import { jsBindingName, jsClassName, jsMemberName } from "./names.js";
 import { jsNativeCall, NATIVE_HELPERS } from "./natives.js";
-
-// True when `node` compares the identifier `name` with nil (`l == nil`): a
-// pointer-receiver method that does so is meant to run on a nil receiver.
-export function comparesToNil(node, name) {
-	if (Array.isArray(node)) return node.some((n) => comparesToNil(n, name));
-	if (!node || typeof node !== "object") return false;
-	if (node.kind === "BinaryExpr" && (node.op === "==" || node.op === "!=")) {
-		const isRecv = (e) => e?.kind === "Ident" && e.name === name;
-		// Receivers are scanned before the checker has turned `nil` into a literal.
-		const isNil = (e) =>
-			(e?.kind === "Ident" && e.name === "nil") ||
-			(e?.kind === "BasicLit" && e.litKind === "NIL");
-		if (
-			(isRecv(node.left) && isNil(node.right)) ||
-			(isRecv(node.right) && isNil(node.left))
-		)
-			return true;
-	}
-	return someChild(node, (c) => comparesToNil(c, name));
-}
 
 // True when evaluating `node` reads through the receiver `name` (`r.f`,
 // `r[i]`, `*r`), which panics on a nil receiver anyway. Calling a method of

@@ -141,7 +141,7 @@ Close four empirically verified internal performance and boundary weaknesses acr
   - Done when: All five intrinsics reuse `HELPER_FBITS`, zero per-call `ArrayBuffer`/`TypedArray` allocations remain in `JS_INTRINSICS`, and `node test/unit/run.js stdlib/math.test.js stdlib/crypto.test.js && node test/perf/bundle-size.js` + `npm run check` pass.
 
 ### Phase 4: Read-only JS `CodeGen` & unified pre-lowering boundary
-- [ ] Task 4.1: Move `comparesToNil` to `src/lower/bounds.js` and add per-unit `prepareLoweredPrograms` in `src/lower/index.js`
+- [x] Task 4.1: Move `comparesToNil` to `src/lower/bounds.js` and add per-unit `prepareLoweredPrograms` in `src/lower/index.js`
   - Files: `src/lower/bounds.js`, `src/lower/index.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/compiler/lower.test.js` (failing test written first: call `prepareLoweredPrograms(programs, { strict: true })`, freeze the programs with `Object.freeze`, then call `prepareLoweredPrograms(programs, { strict: true })` a second time — and on shallow `{ ...p, decls }` and `{ ...varDecl, decls: [spec] }` wrappers, with a `//go:embed` var spec and a `var f = func() { defer g() }` spec — verifying it is a no-op that does not throw on frozen nodes; also verify `comparesToNil` is exported from `src/lower/bounds.js`)
   - Done when: `comparesToNil` lives in `src/lower/bounds.js` (re-imported in `src/backend/js/expressions.js`), `prepareLoweredPrograms` tracks lowered decls (and `var`/`const` specs) in `WeakSet`s, `scripts/check-layers.js` passes, and `node test/unit/run.js compiler/lower.test.js compiler/bounds.test.js` + `npm run check` pass.

@@ -19,6 +19,7 @@
 
 import {
 	boxedGlobalNames,
+	comparesToNil,
 	computeEmbeddedStubs,
 	hasDirectRecover,
 	lowerEmbeds,
@@ -46,11 +47,7 @@ import {
 	unicodeToLowerJs,
 	unicodeToUpperJs,
 } from "../shared/host-unicode.js";
-import {
-	comparesToNil,
-	derefsReceiverFirst,
-	expressionGenMethods,
-} from "./expressions.js";
+import { derefsReceiverFirst, expressionGenMethods } from "./expressions.js";
 import {
 	jsBindingName,
 	jsClassName,

@@ -13,6 +13,11 @@ export * from "./ownership.js";
 export * from "./range.js";
 export * from "./walk.js";
 
+import {
+	comparesToNil,
+	markInBoundsIndexes,
+	markRedundantNilChecks,
+} from "./bounds.js";
 import { scanAddressTaken } from "./boxing.js";
 import { analyzeCaptures } from "./captures.js";
 import { computeEmbeddedStubs } from "./embedding.js";
@@ -140,4 +145,71 @@ export function lower(programOrPrograms, checker = null) {
 	res.cachedGlobalsByFunc = cachedGlobalsByFunc;
 
 	return res;
+}
+
+// Lowering units already prepared: a declaration, or one spec of a `var` /
+// `const` block (the shallow wrappers the linker builds around reached specs
+// share their specs with the original).  `strictLowered` tracks the strict-mode
+// passes separately: a unit prepared without `strict` may be prepared again
+// with it.
+const lowered = new WeakSet();
+const strictLowered = new WeakSet();
+
+const isBlockDecl = (d) => d.kind === "VarDecl" || d.kind === "ConstDecl";
+
+function unitsOf(d) {
+	return isBlockDecl(d) ? (d.decls ?? []) : [d];
+}
+
+// A copy of `programs` holding only the declarations (and block specs) that
+// `done` has not seen.  Null when everything has been.
+function pendingPrograms(programs, done) {
+	let any = false;
+	const pending = programs.map((p) => {
+		const decls = [];
+		for (const d of p?.decls ?? []) {
+			if (!isBlockDecl(d)) {
+				if (!done.has(d)) decls.push(d);
+				continue;
+			}
+			const specs = (d.decls ?? []).filter((s) => !done.has(s));
+			if (specs.length === 0) continue;
+			decls.push(
+				specs.length === (d.decls ?? []).length ? d : { ...d, decls: specs },
+			);
+		}
+		if (decls.length > 0) any = true;
+		return { ...p, decls };
+	});
+	return any ? pending : null;
+}
+
+function markDone(programs, done) {
+	for (const p of programs)
+		for (const d of p?.decls ?? []) for (const u of unitsOf(d)) done.add(u);
+}
+
+/**
+ * Runs the passes that rewrite the AST in place (forwarded-tuple splitting,
+ * defer normalisation, embed lowering and, with `strict`, the index and nil
+ * check elision marks) once per lowering unit.  Call it before the programs are
+ * stored or frozen: later calls, also on shallow wrappers of the same decls and
+ * specs, find the units done and touch nothing.
+ */
+export function prepareLoweredPrograms(programs, { strict = false } = {}) {
+	const shared = pendingPrograms(programs, lowered);
+	if (shared) {
+		splitForwardedTuples(shared);
+		normalizeDefers(shared);
+		lowerEmbeds(shared);
+		markDone(shared, lowered);
+	}
+	if (!strict) return;
+	const marks = pendingPrograms(programs, strictLowered);
+	if (!marks) return;
+	for (const p of marks) {
+		markInBoundsIndexes(p);
+		markRedundantNilChecks(p, (d) => comparesToNil(d.body, d.recvName));
+	}
+	markDone(marks, strictLowered);
 }

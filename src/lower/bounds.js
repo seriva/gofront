@@ -18,7 +18,7 @@
 // a closure may run after the loop, when `xs` has changed.
 
 import { constIntValue } from "../typechecker/const-fold.js";
-import { forEachChild } from "./walk.js";
+import { forEachChild, someChild } from "./walk.js";
 
 function underlying(t) {
 	return t?.kind === "named" ? underlying(t.underlying) : t;
@@ -545,4 +545,24 @@ export function markInBoundsIndexes(program) {
 		if ((d.kind === "FuncDecl" || d.kind === "MethodDecl") && d.body)
 			analyzeFunc(paramNames(d), d.body);
 	}
+}
+
+// True when `node` compares the identifier `name` with nil (`l == nil`): a
+// pointer-receiver method that does so is meant to run on a nil receiver.
+export function comparesToNil(node, name) {
+	if (Array.isArray(node)) return node.some((n) => comparesToNil(n, name));
+	if (!node || typeof node !== "object") return false;
+	if (node.kind === "BinaryExpr" && (node.op === "==" || node.op === "!=")) {
+		const isRecv = (e) => e?.kind === "Ident" && e.name === name;
+		// Receivers are scanned before the checker has turned `nil` into a literal.
+		const isNil = (e) =>
+			(e?.kind === "Ident" && e.name === "nil") ||
+			(e?.kind === "BasicLit" && e.litKind === "NIL");
+		if (
+			(isRecv(node.left) && isNil(node.right)) ||
+			(isRecv(node.right) && isNil(node.left))
+		)
+			return true;
+	}
+	return someChild(node, (c) => comparesToNil(c, name));
 }
