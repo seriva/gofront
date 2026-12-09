@@ -155,7 +155,7 @@ Root: the JS emitter decides "package qualifier" by `this.bundledPackages.has(ba
 > Scheduled from review follow-ups (2026-12-01).
 
 ### Phase 1: Package members by binding (root `pkg-member-by-spelling`)
-- [ ] Task 1.1: JS selector recognises a package qualifier by its `namespace` type, not `bundledPackages.has(base)` (L147b, L147c)
+- [x] Task 1.1: JS selector recognises a package qualifier by its `namespace` type, not `bundledPackages.has(base)` (L147b, L147c)
   - Files: `src/backend/js/expressions.js` (`:1523`, `:3439`)
   - Test: `test/unit/compiler/packages.test.js` — L147b, L147c on js/both/wasm
   - Done when: `3` then `1 1`, and `5 1`, on every target

@@ -2491,6 +2491,44 @@ func main() { p := &a.St.V; *p = 7; q := &a.Arr[1]; *q = 99; s := &a.St; s.V++; 
 	assertEqual(lines.join("\n"), "8 8 99 [0 99 0]");
 });
 
+section("package members by binding");
+
+const PKG_MEMBER_CASES = [
+	[
+		"block-local named like the package",
+		`{ var a struct{ X int }; a.X = 3; fmt.Println(a.X) }; fmt.Println(a.X, a.Get())`,
+		"3\n1 1",
+	],
+	[
+		"parameter named like the package",
+		`fmt.Println(f(struct{ X int }{5}), a.X)`,
+		"5 1",
+		"func f(a struct{ X int }) int { return a.X }",
+	],
+	[
+		"loop variable named like the package",
+		`for a := 0; a < 1; a++ { fmt.Println(a) }; fmt.Println(a.X)`,
+		"0\n1",
+	],
+];
+
+for (const target of ["js", "both", "wasm"]) {
+	for (const [name, body, want, extra = ""] of PKG_MEMBER_CASES) {
+		test(`${name} (${target})`, async () => {
+			const { lines } = await compileHybridProject({
+				"a/a.go": `//gofront:target ${target}\npackage a\nvar X = 1\nfunc Get() int { return X }\n`,
+				"main.go": `//gofront:target ${target}
+package main
+import ("fmt"; "./a")
+${extra}
+func main() { ${body} }
+`,
+			});
+			assertEqual(lines.join("\n"), want);
+		});
+	}
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
