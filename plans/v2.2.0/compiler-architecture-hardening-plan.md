@@ -140,7 +140,7 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02) showed that several items 
   - Done when: `summaryHash` uses length-prefixed framing, a 3-way `Map` comparator returning `0` on equality, and deterministic `Set` ordering, and `node test/unit/run.js compiler/package-cache.test.js` + `npm run check` pass.
 
 ### Phase 3: Targeted AST hygiene — clone helper, dead `._*` tags & WASM link rewrites
-- [ ] Task 3.1: Replace `JSON.parse(JSON.stringify(target))` in `_expandGenericStructDefs` and remove dead `decl._returnType`
+- [x] Task 3.1: Replace `JSON.parse(JSON.stringify(target))` in `_expandGenericStructDefs` and remove dead `decl._returnType`
   - Files: `src/typechecker/index.js`
   - Test: `test/unit/types/generics.test.js` (failing test written first: no compile path reaches the hazard today (review probe: cached-AST rebuild passes), so build the case directly — parse `type Base struct{ Next *Base; N int64 }` and `type S[T any] Base`, attach a cyclic `_type` and a `BigInt` `_const` to the `Base` `StructType` node, then call the checker's `_expandGenericStructDefs(decls)` → no `Converting circular structure to JSON` / `Do not know how to serialize a BigInt`, the clone keeps `_line`/`_col` but has no other `_*` keys, and it shares no node objects with `Base`; also assert `decl._returnType` is undefined after checking)
   - Done when: Zero `JSON.parse(JSON.stringify(...))` calls remain in `src/`, `_expandGenericStructDefs` uses a structural `StructType` AST clone helper, `decl._returnType` is removed, and `node test/unit/run.js types/generics.test.js` + `npm run check` pass.
