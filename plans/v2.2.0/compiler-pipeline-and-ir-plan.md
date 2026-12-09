@@ -1,7 +1,8 @@
 # Compiler Pipeline, IR & Encoder Improvements — Design Plan
 
 **Version:** v2.2.0  
-**Status:** Draft  
+**Status:** In Progress  
+**Base branch:** main  
 **Related:** Siblings: [post-2.0-cleanup-plan.md](post-2.0-cleanup-plan.md) (owns dead symbols, cross-layer predicates, lowering/dts/runtime hygiene, and `test/unit/` consolidation), [compiler-architecture-hardening-plan.md](compiler-architecture-hardening-plan.md) (owns module-level compile state, `PackageCache` freezing/hashing, `wasmTypeKey`, WASM monolith decomposition, and Biome lint tightening), [correctness-fixes-plan.md](correctness-fixes-plan.md) (owns JS `make` zero-value freshness, 64-bit constants, `.d.ts` declaration merging and JS method-vs-promoted-field), [test-suite-hardening-plan.md](test-suite-hardening-plan.md) (owns test harness speed and isolation).  
 **Release note:** Faster WebAssembly binary encoding with far lower memory usage on large builds and embedded assets, zero-allocation JavaScript float-bit and random intrinsics, and cleaner internal pipeline boundaries with no user-facing language or CLI changes.
 
