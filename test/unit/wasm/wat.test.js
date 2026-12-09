@@ -169,3 +169,64 @@ test("Emits WAT for SIMD comparison, mask and rounding opcodes", () => {
 	const wat = emitWat(mod);
 	for (const op of ops) assert(wat.includes(`    ${op}\n`), `WAT ${op}`);
 });
+
+section("WAT — required operands fail fast");
+
+function watOf(...body) {
+	return emitWat({
+		types: [{ kind: "func", params: [], results: [] }],
+		funcs: [{ typeIndex: 0, locals: [], body }],
+	});
+}
+
+for (const [label, inst, expected] of [
+	["local.get", { op: "local.get" }, "missing required operand 'index'"],
+	["call", { op: "call" }, "missing required operand 'funcIndex'"],
+	["br", { op: "br" }, "missing required operand 'depth'"],
+	[
+		"array.copy without typeIndexSrc",
+		{ op: "array.copy", typeIndexDst: 0 },
+		"missing required operand 'typeIndexSrc'",
+	],
+	[
+		"array.copy with bare typeIndex",
+		{ op: "array.copy", typeIndex: 0 },
+		"missing required operand 'typeIndexDst'",
+	],
+	[
+		"array.new_fixed without size",
+		{ op: "array.new_fixed", typeIndex: 0 },
+		"missing required operand 'size'",
+	],
+	[
+		"try_table catch without kind",
+		{ op: "try_table", catches: [{ op: "catch_all", label: 0 }] },
+		"missing required operand 'kind'",
+	],
+	[
+		"try_table catch without tagIndex",
+		{ op: "try_table", catches: [{ kind: "catch", label: 0 }] },
+		"missing required operand 'tagIndex'",
+	],
+	[
+		"i8x16.shuffle wrong length",
+		{ op: "i8x16.shuffle", lanes: [0] },
+		"16 lane",
+	],
+	[
+		"extract_lane",
+		{ op: "i32x4.extract_lane" },
+		"missing required operand 'lane'",
+	],
+]) {
+	test(`WAT rejects ${label}`, () => {
+		let msg = null;
+		try {
+			watOf(inst, "end");
+		} catch (e) {
+			msg = e.message;
+		}
+		assert(msg !== null, `expected throw for ${label}`);
+		assert(msg.includes(expected), `got: ${msg}`);
+	});
+}

@@ -1,6 +1,8 @@
 // src/backend/wasm/wat.js
 // Emits WebAssembly Text (WAT) format from Module IR.
 
+import { requireOperand } from "./encode.js";
+
 function formatValType(t) {
 	if (typeof t === "string") return t;
 	if (typeof t === "number") return `(type ${t})`;
@@ -76,7 +78,7 @@ function formatInstruction(inst) {
 		case "block":
 		case "loop":
 		case "if": {
-			const bt = inst.blockType ?? inst.resultType;
+			const bt = inst.blockType;
 			if (typeof bt === "number") return `${op} (type $t${bt})`;
 			const res = bt && bt !== "void" ? ` (result ${formatValType(bt)})` : "";
 			return `${op}${res}`;
@@ -84,28 +86,28 @@ function formatInstruction(inst) {
 		case "br":
 		case "br_if":
 		case "br_on_null":
-			return `${op} ${inst.depth ?? inst.index ?? 0}`;
+			return `${op} ${requireOperand(inst, "depth")}`;
 		case "br_table": {
 			const targets = (inst.targets ?? []).join(" ");
 			return `${op} ${targets} ${inst.defaultTarget ?? 0}`;
 		}
 		case "call":
 		case "return_call":
-			return `${op} ${inst.funcIndex ?? inst.index ?? 0}`;
+			return `${op} ${requireOperand(inst, "funcIndex")}`;
 		case "call_indirect":
 			return `${op} (type $t${inst.typeIndex ?? 0})`;
 		case "call_ref":
 		case "return_call_ref":
 			return `${op} ${inst.typeName ? (inst.typeName.startsWith("$") ? inst.typeName : `$${inst.typeName}`) : `$t${inst.typeIndex ?? 0}`}`;
 		case "ref.func":
-			return `ref.func ${inst.funcIndex ?? inst.index ?? 0}`;
+			return `ref.func ${requireOperand(inst, "funcIndex")}`;
 		case "local.get":
 		case "local.set":
 		case "local.tee":
-			return `${op} ${inst.localIndex ?? inst.index ?? 0}`;
+			return `${op} ${requireOperand(inst, "index")}`;
 		case "global.get":
 		case "global.set":
-			return `${op} ${inst.globalIndex ?? inst.index ?? 0}`;
+			return `${op} ${requireOperand(inst, "index")}`;
 		case "i32.load":
 		case "i64.load":
 		case "f32.load":
@@ -141,8 +143,12 @@ function formatInstruction(inst) {
 			return `${op} i32x4 0 0 0 0`;
 		}
 		case "i8x16.shuffle": {
-			const lanes = (inst.lanes ?? inst.indices ?? []).slice(0, 16);
-			while (lanes.length < 16) lanes.push(0);
+			const lanes = requireOperand(inst, "lanes");
+			if (!Array.isArray(lanes) || lanes.length !== 16) {
+				throw new Error(
+					"WASM instruction 'i8x16.shuffle' operand 'lanes' must be an array of 16 lane indices",
+				);
+			}
 			return `${op} ${lanes.join(" ")}`;
 		}
 		case "i8x16.extract_lane_s":
@@ -157,7 +163,7 @@ function formatInstruction(inst) {
 		case "i64x2.replace_lane":
 		case "f32x4.extract_lane":
 		case "f32x4.replace_lane":
-			return `${op} ${inst.lane ?? inst.index ?? 0}`;
+			return `${op} ${requireOperand(inst, "lane")}`;
 		case "i32.const":
 		case "i64.const":
 			return `${op} ${inst.value ?? 0}`;
@@ -170,24 +176,23 @@ function formatInstruction(inst) {
 			return `${op} ${v}`;
 		}
 		case "throw":
-			return `${op} ${inst.tagIndex ?? inst.index ?? 0}`;
+			return `${op} ${requireOperand(inst, "index")}`;
 		case "throw_ref":
 			return "throw_ref";
 		case "try_table": {
-			const bt = inst.blockType ?? inst.resultType;
+			const bt = inst.blockType;
 			const res = bt && bt !== "void" ? ` (result ${formatValType(bt)})` : "";
 			const catches = (inst.catches ?? [])
 				.map((c) => {
-					const k = c.kind ?? c.op;
-					if (k === "catch")
-						return `(catch ${c.tagIndex ?? 0} ${c.label ?? 0})`;
-					if (k === "catch_ref")
-						return `(catch_ref ${c.tagIndex ?? 0} ${c.label ?? 0})`;
-					if (k === "catch_all") return `(catch_all ${c.label ?? 0})`;
-					if (k === "catch_all_ref") return `(catch_all_ref ${c.label ?? 0})`;
-					return "";
+					const k = requireOperand(c, "kind", "try_table catch");
+					const what = `try_table ${k}`;
+					const label = requireOperand(c, "label", what);
+					if (k === "catch" || k === "catch_ref")
+						return `(${k} ${requireOperand(c, "tagIndex", what)} ${label})`;
+					if (k === "catch_all" || k === "catch_all_ref")
+						return `(${k} ${label})`;
+					throw new Error(`Unknown catch kind: ${k}`);
 				})
-				.filter(Boolean)
 				.join(" ");
 			return `${op}${res}${catches ? ` ${catches}` : ""}`;
 		}
@@ -206,11 +211,11 @@ function formatInstruction(inst) {
 		case "array.set":
 			return `${op} ${inst.typeIndex !== undefined ? `$t${inst.typeIndex}` : 0}`;
 		case "array.new_data":
-			return `${op} ${inst.typeIndex !== undefined ? `$t${inst.typeIndex}` : 0} $d${inst.dataIndex ?? 0}`;
+			return `${op} $t${requireOperand(inst, "typeIndex")} $d${requireOperand(inst, "dataIndex")}`;
 		case "array.new_fixed":
-			return `${op} ${inst.typeIndex !== undefined ? `$t${inst.typeIndex}` : 0} ${inst.size ?? inst.count ?? 0}`;
+			return `${op} $t${requireOperand(inst, "typeIndex")} ${requireOperand(inst, "size")}`;
 		case "array.copy":
-			return `${op} ${inst.typeIndexDst !== undefined ? `$t${inst.typeIndexDst}` : `$t${inst.typeIndex ?? 0}`} ${inst.typeIndexSrc !== undefined ? `$t${inst.typeIndexSrc}` : `$t${inst.typeIndex ?? 0}`}`;
+			return `${op} $t${requireOperand(inst, "typeIndexDst")} $t${requireOperand(inst, "typeIndexSrc")}`;
 		case "array.len":
 			return "array.len";
 		case "ref.test":
