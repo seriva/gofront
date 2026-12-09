@@ -126,7 +126,7 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02) showed that several items 
   - Done when: zero module-level `let *Counter` remain in `src/lower/`, `lower()` owns the iterator-state counter, no WASM backend call mints a name (the backend call sites are unchanged), and `node test/unit/run.js compiler/lower.test.js wasm/` + `npm run check` pass.
 
 ### Phase 2: Package cache immutability, canonical hashing & bounded memo
-- [ ] Task 2.1: Make `userEmitter.memo` a bounded `LruMemo` class instance
+- [x] Task 2.1: Make `userEmitter.memo` a bounded `LruMemo` class instance
   - Files: `src/link/user-js.js`
   - Test: `test/unit/compiler/reachability-user.test.js` (failing test written first, on a standalone emitter `userEmitter(null, new Map(), new Set(), {}, [])` — `userJs` is private and the constructor needs no checker: `memo.set` of 65 distinct keys leaves `memo.size === 64` and evicts the oldest, a `memo.get` hit refreshes a key so it survives the next eviction, and `Object.getPrototypeOf(memo) !== Map.prototype` so `deepFreeze` leaves it live)
   - Done when: `userEmitter()` returns `memo: new LruMemo(MAX_USER_JS_MEMO)` (cap 64, LRU eviction), `userJs` uses `memo.get`/`memo.set`, and `node test/unit/run.js compiler/reachability-user.test.js compiler/dce-funcs.test.js compiler/ast-reusability.test.js` + `npm run check` pass.

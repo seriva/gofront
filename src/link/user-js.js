@@ -25,6 +25,41 @@ export function userMarkerKey(line) {
 		: undefined;
 }
 
+// Most entries one stored unit's memo keeps: each importer's reach is a key,
+// so a long-lived process would otherwise grow it without bound.
+export const MAX_USER_JS_MEMO = 64;
+
+// A bounded least-recently-used map.  It is a class instance so a frozen
+// unit's graph leaves it live (the one cache a stored unit still writes).
+export class LruMemo {
+	#map = new Map();
+	#limit;
+
+	constructor(limit) {
+		this.#limit = limit;
+	}
+
+	get size() {
+		return this.#map.size;
+	}
+
+	get(key) {
+		if (!this.#map.has(key)) return undefined;
+		const value = this.#map.get(key);
+		this.#map.delete(key);
+		this.#map.set(key, value);
+		return value;
+	}
+
+	set(key, value) {
+		this.#map.delete(key);
+		if (this.#map.size >= this.#limit)
+			this.#map.delete(this.#map.keys().next().value);
+		this.#map.set(key, value);
+		return this;
+	}
+}
+
 // What the code generator needs of a package besides its programs.  It lives
 // on the stored unit, so every build that reuses the unit shares the memo.
 export function userEmitter(
@@ -40,7 +75,7 @@ export function userEmitter(
 		bundledPackages,
 		options,
 		embedders: embeddingTypes(checker, programs),
-		memo: new Map(),
+		memo: new LruMemo(MAX_USER_JS_MEMO),
 	};
 }
 
