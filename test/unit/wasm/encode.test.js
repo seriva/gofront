@@ -726,3 +726,47 @@ test("compiled module with every metadata section validates", () => {
 	assertEqual(res.errors.length, 0);
 	assert(WebAssembly.validate(res.wasm), "module validates");
 });
+
+section("WASM Encoder — code and data sections");
+
+test("encodeModule handles a 2 MB passive data segment quickly", () => {
+	const big = new Uint8Array(2 * 1024 * 1024);
+	for (let i = 0; i < big.length; i++) big[i] = i & 0xff;
+	const mod = {
+		types: [{ form: "func", params: [], results: [] }],
+		funcs: [{ typeIndex: 0, body: [] }],
+		data: [{ bytes: big }, { bytes: [9, 8, 7] }],
+	};
+	const start = performance.now();
+	const bytes = encodeModule(mod);
+	const ms = performance.now() - start;
+	assert(WebAssembly.validate(bytes), "module validates");
+	assert(bytes.length > 2_000_000, `length ${bytes.length}`);
+	assert(ms < 50, `encode took ${ms.toFixed(1)}ms`);
+	// Segment bytes are copied verbatim; the last segment ends the module.
+	assertArrayEqual(
+		Array.from(bytes.subarray(bytes.length - 5)),
+		[1, 3, 9, 8, 7],
+	);
+	assertEqual(bytes[bytes.length - 5 - 1], big[big.length - 1]);
+});
+
+test("codeOffsets point at each body's first instruction", () => {
+	const mod = {
+		types: [{ form: "func", params: [], results: [] }],
+		funcs: [
+			{ typeIndex: 0, locals: ["i32", "i32", "f64"], body: [{ op: "nop" }] },
+			{ typeIndex: 0, body: [{ op: "i32.const", value: 1 }, { op: "drop" }] },
+			{ typeIndex: 0, locals: ["i64"], body: [{ op: "unreachable" }] },
+		],
+		sourceMappingURL: "m.map",
+	};
+	const bytes = encodeModule(mod);
+	assert(WebAssembly.validate(bytes), "module validates");
+	assertEqual(mod.codeOffsets.length, 3);
+	assertEqual(bytes[mod.codeOffsets[0]], 0x01);
+	assertEqual(bytes[mod.codeOffsets[1]], 0x41);
+	assertEqual(bytes[mod.codeOffsets[2]], 0x00);
+	const tail = new TextDecoder().decode(bytes.subarray(bytes.length - 5));
+	assertEqual(tail, "m.map");
+});
