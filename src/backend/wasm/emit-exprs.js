@@ -3421,7 +3421,11 @@ export class ExprsEmitter {
 				fieldIndex: 1,
 			});
 			this.pushInstruction({ op: "i32.const", value: size });
-			this.pushInstruction({ op: "array.copy", typeIndex: arrInfo.typeIndex });
+			this.pushInstruction({
+				op: "array.copy",
+				typeIndexDst: arrInfo.typeIndex,
+				typeIndexSrc: arrInfo.typeIndex,
+			});
 		}
 		this.pushInstruction({ op: "local.get", index: dst });
 		const elemType = this._getArrayElemType(targetType);

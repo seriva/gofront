@@ -1,6 +1,8 @@
 // src/backend/wasm/wat.js
 // Emits WebAssembly Text (WAT) format from Module IR.
 
+import { catchOperands, checkOperands, heapTypeOperand } from "./encode.js";
+
 function formatValType(t) {
 	if (typeof t === "string") return t;
 	if (typeof t === "number") return `(type ${t})`;
@@ -69,14 +71,28 @@ function formatTypeEntry(t, id) {
 	return `(type${typeId} ${body})`;
 }
 
+// `$name` for a type label (with or without its leading `$`).
+function formatTypeName(name) {
+	return name.startsWith("$") ? name : `$${name}`;
+}
+
+// The type an instruction references: its `typeIndex`, printed as the
+// optional `typeName` label when the emitter supplied one.
+function formatTypeRef(inst) {
+	return inst.typeName !== undefined
+		? formatTypeName(inst.typeName)
+		: `$t${inst.typeIndex}`;
+}
+
 function formatInstruction(inst) {
 	if (typeof inst === "string") return inst;
+	checkOperands(inst);
 	const { op } = inst;
 	switch (op) {
 		case "block":
 		case "loop":
 		case "if": {
-			const bt = inst.blockType ?? inst.resultType;
+			const bt = inst.blockType;
 			if (typeof bt === "number") return `${op} (type $t${bt})`;
 			const res = bt && bt !== "void" ? ` (result ${formatValType(bt)})` : "";
 			return `${op}${res}`;
@@ -84,28 +100,27 @@ function formatInstruction(inst) {
 		case "br":
 		case "br_if":
 		case "br_on_null":
-			return `${op} ${inst.depth ?? inst.index ?? 0}`;
-		case "br_table": {
-			const targets = (inst.targets ?? []).join(" ");
-			return `${op} ${targets} ${inst.defaultTarget ?? 0}`;
-		}
+			return `${op} ${inst.depth}`;
+		case "br_table":
+			return [op, ...inst.targets, inst.defaultTarget].join(" ");
 		case "call":
 		case "return_call":
-			return `${op} ${inst.funcIndex ?? inst.index ?? 0}`;
+			return `${op} ${inst.funcIndex}`;
 		case "call_indirect":
-			return `${op} (type $t${inst.typeIndex ?? 0})`;
+		case "return_call_indirect":
+			return `${op} ${inst.tableIndex} (type $t${inst.typeIndex})`;
 		case "call_ref":
 		case "return_call_ref":
-			return `${op} ${inst.typeName ? (inst.typeName.startsWith("$") ? inst.typeName : `$${inst.typeName}`) : `$t${inst.typeIndex ?? 0}`}`;
+			return `${op} ${formatTypeRef(inst)}`;
 		case "ref.func":
-			return `ref.func ${inst.funcIndex ?? inst.index ?? 0}`;
+			return `ref.func ${inst.funcIndex}`;
 		case "local.get":
 		case "local.set":
 		case "local.tee":
-			return `${op} ${inst.localIndex ?? inst.index ?? 0}`;
+			return `${op} ${inst.index}`;
 		case "global.get":
 		case "global.set":
-			return `${op} ${inst.globalIndex ?? inst.index ?? 0}`;
+			return `${op} ${inst.index}`;
 		case "i32.load":
 		case "i64.load":
 		case "f32.load":
@@ -120,7 +135,6 @@ function formatInstruction(inst) {
 		case "f64.store":
 		case "i32.store8":
 		case "i32.store16":
-			return inst.offset ? `${op} offset=${inst.offset}` : op;
 		case "v128.load":
 		case "v128.store": {
 			const parts = [op];
@@ -129,21 +143,14 @@ function formatInstruction(inst) {
 			return parts.join(" ");
 		}
 		case "v128.const": {
-			if (inst.values && inst.values.length === 4) {
+			if (inst.values !== undefined) {
 				return `${op} f32x4 ${inst.values.join(" ")}`;
 			}
-			if (inst.bytes) {
-				const b = new Uint8Array(16);
-				b.set(inst.bytes.slice(0, 16));
-				const dv = new DataView(b.buffer);
-				return `${op} i32x4 ${dv.getInt32(0, true)} ${dv.getInt32(4, true)} ${dv.getInt32(8, true)} ${dv.getInt32(12, true)}`;
-			}
-			return `${op} i32x4 0 0 0 0`;
+			const dv = new DataView(Uint8Array.from(inst.bytes).buffer);
+			return `${op} i32x4 ${dv.getInt32(0, true)} ${dv.getInt32(4, true)} ${dv.getInt32(8, true)} ${dv.getInt32(12, true)}`;
 		}
 		case "i8x16.shuffle": {
-			const lanes = (inst.lanes ?? inst.indices ?? []).slice(0, 16);
-			while (lanes.length < 16) lanes.push(0);
-			return `${op} ${lanes.join(" ")}`;
+			return `${op} ${inst.lanes.join(" ")}`;
 		}
 		case "i8x16.extract_lane_s":
 		case "i8x16.extract_lane_u":
@@ -157,77 +164,65 @@ function formatInstruction(inst) {
 		case "i64x2.replace_lane":
 		case "f32x4.extract_lane":
 		case "f32x4.replace_lane":
-			return `${op} ${inst.lane ?? inst.index ?? 0}`;
+			return `${op} ${inst.lane}`;
 		case "i32.const":
 		case "i64.const":
-			return `${op} ${inst.value ?? 0}`;
+			return `${op} ${inst.value}`;
 		case "f32.const":
 		case "f64.const": {
-			const v = inst.value ?? 0;
+			const v = inst.value;
 			if (Number.isNaN(v)) return `${op} nan`;
 			if (v === Infinity) return `${op} inf`;
 			if (v === -Infinity) return `${op} -inf`;
 			return `${op} ${v}`;
 		}
 		case "throw":
-			return `${op} ${inst.tagIndex ?? inst.index ?? 0}`;
+			return `${op} ${inst.index}`;
 		case "throw_ref":
 			return "throw_ref";
 		case "try_table": {
-			const bt = inst.blockType ?? inst.resultType;
+			const bt = inst.blockType;
 			const res = bt && bt !== "void" ? ` (result ${formatValType(bt)})` : "";
 			const catches = (inst.catches ?? [])
 				.map((c) => {
-					const k = c.kind ?? c.op;
-					if (k === "catch")
-						return `(catch ${c.tagIndex ?? 0} ${c.label ?? 0})`;
-					if (k === "catch_ref")
-						return `(catch_ref ${c.tagIndex ?? 0} ${c.label ?? 0})`;
-					if (k === "catch_all") return `(catch_all ${c.label ?? 0})`;
-					if (k === "catch_all_ref") return `(catch_all_ref ${c.label ?? 0})`;
-					return "";
+					const { kind, tagIndex, label } = catchOperands(c);
+					return tagIndex === undefined
+						? `(${kind} ${label})`
+						: `(${kind} ${tagIndex} ${label})`;
 				})
-				.filter(Boolean)
 				.join(" ");
 			return `${op}${res}${catches ? ` ${catches}` : ""}`;
 		}
 		case "struct.new":
-			return `struct.new ${inst.typeName ? (inst.typeName.startsWith("$") ? inst.typeName : `$${inst.typeName}`) : inst.typeIndex !== undefined ? `$t${inst.typeIndex}` : 0}`;
+		case "struct.new_default":
+			return `${op} ${formatTypeRef(inst)}`;
 		case "struct.get":
 		case "struct.get_s":
 		case "struct.get_u":
 		case "struct.set":
-			return `${op} ${inst.typeName ? (inst.typeName.startsWith("$") ? inst.typeName : `$${inst.typeName}`) : inst.typeIndex !== undefined ? `$t${inst.typeIndex}` : 0} ${inst.fieldIndex ?? 0}`;
+			return `${op} ${formatTypeRef(inst)} ${inst.fieldIndex}`;
 		case "array.new":
 		case "array.new_default":
 		case "array.get":
 		case "array.get_s":
 		case "array.get_u":
 		case "array.set":
-			return `${op} ${inst.typeIndex !== undefined ? `$t${inst.typeIndex}` : 0}`;
+			return `${op} $t${inst.typeIndex}`;
 		case "array.new_data":
-			return `${op} ${inst.typeIndex !== undefined ? `$t${inst.typeIndex}` : 0} $d${inst.dataIndex ?? 0}`;
+			return `${op} $t${inst.typeIndex} $d${inst.dataIndex}`;
 		case "array.new_fixed":
-			return `${op} ${inst.typeIndex !== undefined ? `$t${inst.typeIndex}` : 0} ${inst.size ?? inst.count ?? 0}`;
+			return `${op} $t${inst.typeIndex} ${inst.size}`;
 		case "array.copy":
-			return `${op} ${inst.typeIndexDst !== undefined ? `$t${inst.typeIndexDst}` : `$t${inst.typeIndex ?? 0}`} ${inst.typeIndexSrc !== undefined ? `$t${inst.typeIndexSrc}` : `$t${inst.typeIndex ?? 0}`}`;
+			return `${op} $t${inst.typeIndexDst} $t${inst.typeIndexSrc}`;
 		case "array.len":
 			return "array.len";
+		case "ref.null":
 		case "ref.test":
 		case "ref.test_null":
 		case "ref.cast":
 		case "ref.cast_null": {
-			const ht =
-				inst.typeName !== undefined
-					? inst.typeName.startsWith("$")
-						? inst.typeName
-						: `$${inst.typeName}`
-					: inst.typeIndex !== undefined
-						? `$t${inst.typeIndex}`
-						: inst.heapType !== undefined
-							? String(inst.heapType)
-							: 0;
-			return `${op} ${ht}`;
+			const ht = heapTypeOperand(inst);
+			return `${op} ${inst.heapType !== undefined ? String(ht) : formatTypeRef(inst)}`;
 		}
 		case "any.convert_extern":
 		case "extern.convert_any":

@@ -117,15 +117,15 @@ Close four empirically verified internal performance and boundary weaknesses acr
   - Done when: Zero `[...seg.bytes]`, `[...count, ...bytes]`, or `[...sizeBytes, ...fullBody]` array spreads remain in `src/backend/wasm/encode.js`, `mod.codeOffsets` matches exact body byte offsets, and `node test/unit/run.js test/unit/wasm/*.test.js` + `npm run check` pass.
 
 ### Phase 2: Canonical WASM IR instruction operand schema
-- [ ] Task 2.1: Emit canonical `array.copy` operands from every WASM emitter
+- [x] Task 2.1: Emit canonical `array.copy` operands from every WASM emitter
   - Files: `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/emit.js`, `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/wasm/encode.test.js` (failing test written first: compile Go programs reaching `copy(dst, src)` on slices, array assignment copies and `append` growth on the `wasm` target, walk every `mod.funcs[*].body` and assert each `array.copy` instruction has both `typeIndexDst` and `typeIndexSrc` and no bare `typeIndex`)
   - Done when: `emit-exprs.js:3421`, `emit.js:1314` and `emit-stmts.js:941` emit `{ op: "array.copy", typeIndexDst, typeIndexSrc }`, encoded bytes are unchanged, and `node test/unit/run.js test/unit/wasm/*.test.js` + `npm run check` pass.
-- [ ] Task 2.2: Enforce canonical instruction operand names and fail-fast checks in `src/backend/wasm/encode.js`
+- [x] Task 2.2: Enforce canonical instruction operand names and fail-fast checks in `src/backend/wasm/encode.js`
   - Files: `src/backend/wasm/encode.js`
   - Test: `test/unit/wasm/encode.test.js` (failing negative tests written first: encoding `{ op: "local.get" }`, `{ op: "call" }`, `{ op: "br" }`, `{ op: "array.new_fixed", typeIndex: 0 }`, `{ op: "array.copy", typeIndex: 0 }`, `{ op: "try_table", catches: [{ op: "catch_all", label: 0 }] }`, and `{ op: "i8x16.shuffle", lanes: [0] }` throws a descriptive error mentioning the missing/invalid operand instead of silently encoding `0`)
   - Done when: All 12 dual-field fallbacks (`depth ?? index`, `funcIndex ?? index`, `localIndex ?? index`, `globalIndex ?? index`, `tagIndex ?? index`, `blockType ?? resultType`, `lane ?? index`, `lanes ?? indices`, `size ?? count`, `typeIndexDst ?? typeIndex`, `typeIndexSrc ?? typeIndex`, `c.kind ?? c.op`) and `c.tagIndex ?? c.tag` / `c.label ?? c.depth` are removed from `encode.js`, required operands throw when absent, and `node test/unit/run.js test/unit/wasm/*.test.js` + `npm run check` pass.
-- [ ] Task 2.3: Align `src/backend/wasm/wat.js` to the canonical WASM IR operand schema
+- [x] Task 2.3: Align `src/backend/wasm/wat.js` to the canonical WASM IR operand schema
   - Files: `src/backend/wasm/wat.js`
   - Test: `test/unit/wasm/wat.test.js` (failing negative tests written first: formatting `{ op: "local.get" }`, `{ op: "call" }`, `{ op: "br" }`, and `{ op: "array.copy", typeIndexDst: 0 }` throws a descriptive error instead of printing `0`; positive golden tests pass unchanged)
   - Done when: All mirrored dual-field fallbacks (incl. `c.kind ?? c.op`) and silent `?? 0` defaults on required operands are removed from `wat.js`, `encode.js` and `wat.js` enforce the exact same operand names, and `node test/unit/run.js wasm/wat.test.js wasm/golden.test.js` + `npm run check` pass.

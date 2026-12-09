@@ -3360,6 +3360,44 @@ func main() {
 	assertEqual(ms, 8);
 });
 
+test("a struct built from JS gets full-length hidden array fields", async () => {
+	const res = await compileHybridProject(
+		{
+			"w/w.go": `//gofront:target wasm
+package w
+
+const N = 3
+
+type Box struct {
+	grid [2]int
+	rows [N]int
+	Name string
+}
+
+func ReadBox(b Box) int {
+	b.grid[1] = 5
+	b.rows[2] = 7
+	return b.grid[1] + b.rows[2] + len(b.Name)
+}
+`,
+			"main.go": `package main
+
+import (
+	"fmt"
+	"./w"
+)
+
+func main() { fmt.Println(w.ReadBox(w.Box{Name: "ab"})) }
+`,
+		},
+		{ exports: ["Box", "ReadBox"] },
+	);
+	assertEqual(res.lines.join("\n"), "14");
+	assertEqual(res.mod.ReadBox({ Name: "xyz" }), 15);
+	// A nil value param is the zero Box, whose arrays keep their length.
+	assertEqual(res.mod.ReadBox(null), 12);
+});
+
 test("exported generic wasm struct literal aligns fields past hidden unexported fields", async () => {
 	const res = await compileHybridProject({
 		"c/c.go": `//gofront:target wasm

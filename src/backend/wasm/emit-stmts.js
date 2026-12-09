@@ -2015,7 +2015,11 @@ export class StmtsEmitter {
 			this.pushInstruction({ op: "i32.const", value: 0 });
 			this.pushInstruction({ op: "local.get", index: dst });
 			this.pushInstruction("array.len");
-			this.pushInstruction({ op: "array.copy", typeIndex: arrInfo.typeIndex });
+			this.pushInstruction({
+				op: "array.copy",
+				typeIndexDst: arrInfo.typeIndex,
+				typeIndexSrc: arrInfo.typeIndex,
+			});
 			return;
 		}
 		const elemInfo = elemStruct

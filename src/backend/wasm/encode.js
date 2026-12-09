@@ -88,6 +88,250 @@ function encodeString(str) {
 // writer and copied once with `Uint8Array.prototype.set`, so no byte is ever
 // boxed into an intermediate JS array.
 const BYTE_WRITER_INITIAL = 4096;
+
+// Operand kinds of the canonical schema. A scalar kind checks the value with
+// `ok`; an array kind checks its length (`len`, when fixed) and each element
+// with `elem`. `want` names the expected form in the error.
+const isU32 = (v) => Number.isInteger(v) && v >= 0 && v <= 0xffffffff;
+const U32 = { want: "a non-negative integer", ok: isU32 };
+const LABEL_DEPTHS = {
+	want: "an array of label depths (non-negative integers)",
+	elem: isU32,
+};
+const SHUFFLE_LANES = {
+	want: "an array of 16 lane indices (integers 0-31)",
+	len: 16,
+	elem: (x) => Number.isInteger(x) && x >= 0 && x < 32,
+};
+const V128_BYTES = {
+	want: "an array of 16 bytes (integers 0-255)",
+	len: 16,
+	elem: (x) => Number.isInteger(x) && x >= 0 && x <= 255,
+};
+const V128_VALUES = {
+	want: "an array of 4 numbers",
+	len: 4,
+	elem: (x) => typeof x === "number",
+};
+const I32_VALUE = { want: "an integer", ok: Number.isInteger };
+const I64_VALUE = {
+	want: "an integer or BigInt",
+	ok: (v) => typeof v === "bigint" || Number.isInteger(v),
+};
+const FLOAT_VALUE = { want: "a number", ok: (v) => typeof v === "number" };
+// A heap type: a concrete type index or an abstract heap type name, with or
+// without its `ref` suffix (`any`, `anyref`, `struct`, `extern`, ...).
+const HEAP_TYPE = {
+	want: "a type index or an abstract heap type name",
+	ok: (v) => isU32(v) || abstractHeapTypeCode(v) !== undefined,
+};
+
+function laneIndex(count) {
+	return {
+		want: `a lane index (integer 0-${count - 1})`,
+		ok: (v) => Number.isInteger(v) && v >= 0 && v < count,
+	};
+}
+
+// The value type code of an abstract heap type name; undefined when `name` is
+// not one.
+export function abstractHeapTypeCode(name) {
+	if (typeof name !== "string") return undefined;
+	const code = ValType[name.endsWith("ref") ? name : `${name}ref`];
+	return code === undefined || code < 0x69 || code > 0x75 ? undefined : code;
+}
+
+function describeOperand(v) {
+	if (Array.isArray(v)) return `an array of length ${v.length}`;
+	if (typeof v === "string") return JSON.stringify(v);
+	if (typeof v === "bigint") return `${v}n`;
+	if (v !== null && typeof v === "object") return "an object";
+	return String(v);
+}
+
+// What is wrong with operand value `v` of `kind`, or null when it is valid.
+function operandProblem(kind, v) {
+	if (!kind.elem) return kind.ok(v) ? null : describeOperand(v);
+	if (!Array.isArray(v)) return describeOperand(v);
+	if (kind.len !== undefined && v.length !== kind.len) {
+		return `an array of length ${v.length}`;
+	}
+	for (let i = 0; i < v.length; i++) {
+		if (!kind.elem(v[i])) return `element ${i} = ${describeOperand(v[i])}`;
+	}
+	return null;
+}
+
+// Required operand of an instruction: throws instead of encoding a silent 0
+// when it is missing or, given its `kind`, malformed. `what` names the
+// construct when it is not the instruction's own op.
+export function requireOperand(inst, field, what = inst.op, kind = null) {
+	if (inst[field] === undefined) {
+		throw new Error(
+			`WASM instruction '${what}' missing required operand '${field}'`,
+		);
+	}
+	const problem = kind && operandProblem(kind, inst[field]);
+	if (problem) {
+		throw new Error(
+			`WASM instruction '${what}' operand '${field}' must be ${kind.want}, got ${problem}`,
+		);
+	}
+	return inst[field];
+}
+
+// Canonical operand schema shared by the encoder and the WAT printer: the
+// operands each instruction must carry and the form of each. Both check it on
+// entry, so neither can silently print or encode a default for one that is
+// missing or malformed.
+const REQUIRED_OPERANDS = {
+	br: { depth: U32 },
+	br_if: { depth: U32 },
+	br_on_null: { depth: U32 },
+	br_table: { targets: LABEL_DEPTHS, defaultTarget: U32 },
+	throw: { index: U32 },
+	call: { funcIndex: U32 },
+	return_call: { funcIndex: U32 },
+	call_indirect: { typeIndex: U32, tableIndex: U32 },
+	return_call_indirect: { typeIndex: U32, tableIndex: U32 },
+	call_ref: { typeIndex: U32 },
+	return_call_ref: { typeIndex: U32 },
+	"ref.func": { funcIndex: U32 },
+	"local.get": { index: U32 },
+	"local.set": { index: U32 },
+	"local.tee": { index: U32 },
+	"global.get": { index: U32 },
+	"global.set": { index: U32 },
+	"i32.const": { value: I32_VALUE },
+	"i64.const": { value: I64_VALUE },
+	"f32.const": { value: FLOAT_VALUE },
+	"f64.const": { value: FLOAT_VALUE },
+	"struct.new": { typeIndex: U32 },
+	"struct.new_default": { typeIndex: U32 },
+	"struct.get": { typeIndex: U32, fieldIndex: U32 },
+	"struct.get_s": { typeIndex: U32, fieldIndex: U32 },
+	"struct.get_u": { typeIndex: U32, fieldIndex: U32 },
+	"struct.set": { typeIndex: U32, fieldIndex: U32 },
+	"array.new": { typeIndex: U32 },
+	"array.new_default": { typeIndex: U32 },
+	"array.get": { typeIndex: U32 },
+	"array.get_s": { typeIndex: U32 },
+	"array.get_u": { typeIndex: U32 },
+	"array.set": { typeIndex: U32 },
+	"array.new_fixed": { typeIndex: U32, size: U32 },
+	"array.new_data": { typeIndex: U32, dataIndex: U32 },
+	"array.copy": { typeIndexDst: U32, typeIndexSrc: U32 },
+	"i8x16.shuffle": { lanes: SHUFFLE_LANES },
+};
+for (const [shape, count] of [
+	["i8x16", 16],
+	["i16x8", 8],
+	["i32x4", 4],
+	["i64x2", 2],
+	["f32x4", 4],
+]) {
+	const lane = { lane: laneIndex(count) };
+	const signed = shape === "i8x16" || shape === "i16x8";
+	for (const op of signed
+		? [`${shape}.extract_lane_s`, `${shape}.extract_lane_u`]
+		: [`${shape}.extract_lane`]) {
+		REQUIRED_OPERANDS[op] = lane;
+	}
+	REQUIRED_OPERANDS[`${shape}.replace_lane`] = lane;
+}
+
+// Optional memory-argument operands: defaulted when absent, but checked like
+// required ones when present.
+const MEMARG_OPERANDS = { align: U32, offset: U32 };
+
+// Ops whose heap type is given as `heapType` (abstract name or type index) or
+// as a concrete `typeIndex`; one of the two is required.
+const HEAP_TYPE_OPS = new Set([
+	"ref.null",
+	"ref.test",
+	"ref.test_null",
+	"ref.cast",
+	"ref.cast_null",
+]);
+
+// Throws when `inst` lacks an operand the canonical schema requires, or
+// carries one in the wrong form.
+export function checkOperands(inst) {
+	const { op } = inst;
+	const required = Object.hasOwn(REQUIRED_OPERANDS, op)
+		? REQUIRED_OPERANDS[op]
+		: null;
+	if (required) {
+		for (const field in required) {
+			requireOperand(inst, field, op, required[field]);
+		}
+	}
+	if (
+		Object.hasOwn(MEM_ALIGN, op) ||
+		op === "v128.load" ||
+		op === "v128.store"
+	) {
+		for (const field in MEMARG_OPERANDS) {
+			if (inst[field] !== undefined) {
+				requireOperand(inst, field, op, MEMARG_OPERANDS[field]);
+			}
+		}
+	}
+	if (op === "v128.const") v128ConstOperands(inst);
+	if (HEAP_TYPE_OPS.has(op)) heapTypeOperand(inst);
+	if (op === "try_table") for (const c of inst.catches ?? []) catchOperands(c);
+}
+
+// A v128.const takes exactly one of `bytes` (16 bytes) and `values` (4 f32
+// lanes).
+function v128ConstOperands(inst) {
+	const hasBytes = inst.bytes !== undefined;
+	if (hasBytes === (inst.values !== undefined)) {
+		throw new Error(
+			hasBytes
+				? "WASM instruction 'v128.const' takes operand 'bytes' or 'values', not both"
+				: "WASM instruction 'v128.const' missing required operand 'bytes' or 'values'",
+		);
+	}
+	if (hasBytes) requireOperand(inst, "bytes", "v128.const", V128_BYTES);
+	else requireOperand(inst, "values", "v128.const", V128_VALUES);
+}
+
+// The heap type of a ref.null / ref.test / ref.cast: `heapType` when given,
+// else the concrete `typeIndex`.
+export function heapTypeOperand(inst) {
+	if (inst.heapType !== undefined) {
+		return requireOperand(inst, "heapType", inst.op, HEAP_TYPE);
+	}
+	if (inst.typeIndex !== undefined) {
+		return requireOperand(inst, "typeIndex", inst.op, U32);
+	}
+	throw new Error(
+		`WASM instruction '${inst.op}' missing required operand 'heapType' or 'typeIndex'`,
+	);
+}
+
+// A try_table catch clause's operands: `kind`, `label`, and `tagIndex` for the
+// tagged kinds.
+export function catchOperands(c) {
+	const kind = requireOperand(c, "kind", "try_table catch");
+	const what = `try_table ${kind}`;
+	switch (kind) {
+		case "catch":
+		case "catch_ref":
+			return {
+				kind,
+				tagIndex: requireOperand(c, "tagIndex", what, U32),
+				label: requireOperand(c, "label", what, U32),
+			};
+		case "catch_all":
+		case "catch_all_ref":
+			return { kind, label: requireOperand(c, "label", what, U32) };
+		default:
+			throw new Error(`Unknown catch kind: ${kind}`);
+	}
+}
+
 export class ByteWriter {
 	constructor(capacity = BYTE_WRITER_INITIAL) {
 		this.buf = new Uint8Array(capacity);
@@ -598,10 +842,18 @@ const MEM_ALIGN = {
 	"i32.store16": 1,
 };
 
+const CATCH_KIND = {
+	catch: 0x00,
+	catch_ref: 0x01,
+	catch_all: 0x02,
+	catch_all_ref: 0x03,
+};
+
 function encodeInstruction(inst) {
 	if (typeof inst === "string") {
 		inst = { op: inst };
 	}
+	checkOperands(inst);
 	const { op } = inst;
 
 	if (MEM_ALIGN[op] !== undefined) {
@@ -630,33 +882,16 @@ function encodeInstruction(inst) {
 			return bytes;
 		}
 		if (op === "v128.const") {
-			const prefixLen = bytes.length;
-			if (inst.bytes) {
-				for (let i = 0; i < 16; i++) {
-					bytes.push(inst.bytes[i] ?? 0);
-				}
-			} else if (inst.values) {
-				const vals = inst.values.slice(0, 4);
-				for (const val of vals) {
-					bytes.push(...encodeF32(val));
-				}
-				while (bytes.length < prefixLen + 16) {
-					bytes.push(0);
-				}
-			} else {
-				for (let i = 0; i < 16; i++) bytes.push(0);
-			}
+			if (inst.bytes !== undefined) bytes.push(...inst.bytes);
+			else for (const val of inst.values) bytes.push(...encodeF32(val));
 			return bytes;
 		}
 		if (op === "i8x16.shuffle") {
-			const lanes = inst.lanes ?? inst.indices ?? [];
-			for (let i = 0; i < 16; i++) {
-				bytes.push(lanes[i] ?? 0);
-			}
+			for (let i = 0; i < 16; i++) bytes.push(inst.lanes[i]);
 			return bytes;
 		}
 		if (op.includes("extract_lane") || op.includes("replace_lane")) {
-			bytes.push((inst.lane ?? inst.index ?? 0) & 0xff);
+			bytes.push(inst.lane & 0xff);
 			return bytes;
 		}
 		return bytes;
@@ -667,18 +902,18 @@ function encodeInstruction(inst) {
 		const subOp = GC_OPCODES[op];
 		const bytes = [0xfb, ...encodeU32LEB(subOp)];
 		if (op === "array.copy") {
-			bytes.push(...encodeU32LEB(inst.typeIndexDst ?? inst.typeIndex ?? 0));
-			bytes.push(...encodeU32LEB(inst.typeIndexSrc ?? inst.typeIndex ?? 0));
+			bytes.push(...encodeU32LEB(inst.typeIndexDst));
+			bytes.push(...encodeU32LEB(inst.typeIndexSrc));
 			return bytes;
 		}
 		if (op === "array.new_data") {
-			bytes.push(...encodeU32LEB(inst.typeIndex ?? 0));
-			bytes.push(...encodeU32LEB(inst.dataIndex ?? 0));
+			bytes.push(...encodeU32LEB(inst.typeIndex));
+			bytes.push(...encodeU32LEB(inst.dataIndex));
 			return bytes;
 		}
 		if (op === "array.new_fixed") {
-			bytes.push(...encodeU32LEB(inst.typeIndex ?? 0));
-			bytes.push(...encodeU32LEB(inst.size ?? inst.count ?? 0));
+			bytes.push(...encodeU32LEB(inst.typeIndex));
+			bytes.push(...encodeU32LEB(inst.size));
 			return bytes;
 		}
 		if (
@@ -694,24 +929,19 @@ function encodeInstruction(inst) {
 			op === "ref.test" ||
 			op === "ref.test_null"
 		) {
-			const ht =
-				inst.heapType !== undefined
-					? inst.heapType
-					: inst.typeIndex !== undefined
-						? inst.typeIndex
-						: "any";
+			const ht = heapTypeOperand(inst);
 			if (typeof ht === "number") {
 				bytes.push(...encodeI32LEB(ht));
 			} else {
-				const code = ValType[ht] ?? ValType[`${ht}ref`] ?? 0x6e;
+				const code = abstractHeapTypeCode(ht);
 				bytes.push(code);
 			}
 			return bytes;
 		}
-		if (inst.typeIndex !== undefined) {
-			bytes.push(...encodeU32LEB(inst.typeIndex));
-		}
-		if (inst.fieldIndex !== undefined) {
+		// struct.* and array.new/get/set: type index, plus field index for
+		// struct accessors.
+		bytes.push(...encodeU32LEB(inst.typeIndex));
+		if (op.startsWith("struct.get") || op === "struct.set") {
 			bytes.push(...encodeU32LEB(inst.fieldIndex));
 		}
 		return bytes;
@@ -724,56 +954,37 @@ function encodeInstruction(inst) {
 			case "block":
 			case "loop":
 			case "if":
-				return [byte, ...encodeBlockType(inst.blockType ?? inst.resultType)];
+				return [byte, ...encodeBlockType(inst.blockType)];
 
 			case "br":
 			case "br_if":
 			case "br_on_null":
-				return [byte, ...encodeU32LEB(inst.depth ?? inst.index ?? 0)];
+				return [byte, ...encodeU32LEB(inst.depth)];
 
 			case "br_table": {
-				const targets = inst.targets ?? [];
-				const defaultTarget = inst.defaultTarget ?? 0;
+				const { targets, defaultTarget } = inst;
 				const count = encodeU32LEB(targets.length);
 				const targetBytes = targets.flatMap((t) => encodeU32LEB(t));
 				return [byte, ...count, ...targetBytes, ...encodeU32LEB(defaultTarget)];
 			}
 
 			case "throw":
-				return [byte, ...encodeU32LEB(inst.tagIndex ?? inst.index ?? 0)];
+				return [byte, ...encodeU32LEB(inst.index)];
 
 			case "throw_ref":
 				return [byte];
 
 			case "try_table": {
-				const blockTypeBytes = encodeBlockType(
-					inst.blockType ?? inst.resultType,
-				);
+				const blockTypeBytes = encodeBlockType(inst.blockType);
 				const catches = inst.catches ?? [];
 				const catchBytes = [
 					...encodeU32LEB(catches.length),
 					...catches.flatMap((c) => {
-						const kind = c.kind ?? c.op;
-						switch (kind) {
-							case "catch":
-								return [
-									0x00,
-									...encodeU32LEB(c.tagIndex ?? c.tag ?? 0),
-									...encodeU32LEB(c.label ?? c.depth ?? 0),
-								];
-							case "catch_ref":
-								return [
-									0x01,
-									...encodeU32LEB(c.tagIndex ?? c.tag ?? 0),
-									...encodeU32LEB(c.label ?? c.depth ?? 0),
-								];
-							case "catch_all":
-								return [0x02, ...encodeU32LEB(c.label ?? c.depth ?? 0)];
-							case "catch_all_ref":
-								return [0x03, ...encodeU32LEB(c.label ?? c.depth ?? 0)];
-							default:
-								throw new Error(`Unknown catch kind: ${kind}`);
-						}
+						const { kind, tagIndex, label } = catchOperands(c);
+						const code = CATCH_KIND[kind];
+						return tagIndex === undefined
+							? [code, ...encodeU32LEB(label)]
+							: [code, ...encodeU32LEB(tagIndex), ...encodeU32LEB(label)];
 					}),
 				];
 				return [byte, ...blockTypeBytes, ...catchBytes];
@@ -781,55 +992,50 @@ function encodeInstruction(inst) {
 
 			case "call":
 			case "return_call":
-				return [byte, ...encodeU32LEB(inst.funcIndex ?? inst.index ?? 0)];
+				return [byte, ...encodeU32LEB(inst.funcIndex)];
 
 			case "call_indirect":
 			case "return_call_indirect":
 				return [
 					byte,
-					...encodeU32LEB(inst.typeIndex ?? 0),
-					...encodeU32LEB(inst.tableIndex ?? 0),
+					...encodeU32LEB(inst.typeIndex),
+					...encodeU32LEB(inst.tableIndex),
 				];
 
 			case "call_ref":
 			case "return_call_ref":
-				return [byte, ...encodeU32LEB(inst.typeIndex ?? 0)];
+				return [byte, ...encodeU32LEB(inst.typeIndex)];
 
 			case "ref.func":
-				return [byte, ...encodeU32LEB(inst.funcIndex ?? inst.index ?? 0)];
+				return [byte, ...encodeU32LEB(inst.funcIndex)];
 
 			case "local.get":
 			case "local.set":
 			case "local.tee":
-				return [byte, ...encodeU32LEB(inst.localIndex ?? inst.index ?? 0)];
+				return [byte, ...encodeU32LEB(inst.index)];
 
 			case "global.get":
 			case "global.set":
-				return [byte, ...encodeU32LEB(inst.globalIndex ?? inst.index ?? 0)];
+				return [byte, ...encodeU32LEB(inst.index)];
 
 			case "i32.const":
-				return [byte, ...encodeI32LEB(inst.value ?? 0)];
+				return [byte, ...encodeI32LEB(inst.value)];
 
 			case "i64.const":
-				return [byte, ...encodeI64LEB(inst.value ?? 0n)];
+				return [byte, ...encodeI64LEB(inst.value)];
 
 			case "f32.const":
-				return [byte, ...encodeF32(inst.value ?? 0)];
+				return [byte, ...encodeF32(inst.value)];
 
 			case "f64.const":
-				return [byte, ...encodeF64(inst.value ?? 0)];
+				return [byte, ...encodeF64(inst.value)];
 
 			case "ref.null": {
-				const ht =
-					inst.heapType !== undefined
-						? inst.heapType
-						: inst.typeIndex !== undefined
-							? inst.typeIndex
-							: "any";
+				const ht = heapTypeOperand(inst);
 				if (typeof ht === "number") {
 					return [byte, ...encodeI32LEB(ht)];
 				}
-				const code = ValType[ht] ?? ValType[`${ht}ref`] ?? 0x6e;
+				const code = abstractHeapTypeCode(ht);
 				return [byte, code];
 			}
 
