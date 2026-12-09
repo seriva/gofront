@@ -1697,3 +1697,13 @@ var __simd_store_slice = __simd_store_slice || function(xs, i, v) {
   if (xs == null || i < 0 || i + 4 > xs.length) throw new Error("panic: runtime error: index out of range");
   xs[i] = v[0]; xs[i + 1] = v[1]; xs[i + 2] = v[2]; xs[i + 3] = v[3];
 };`;
+
+// One 8-byte scratch buffer for the float-bit and crypto/rand intrinsics.  They
+// are synchronous leaf calls that return a primitive before anything else
+// runs, so the views never alias across calls.
+export const HELPER_FBITS = `var __fb_ab = __fb_ab || new ArrayBuffer(8);
+var __fb_f64 = __fb_f64 || new Float64Array(__fb_ab);
+var __fb_u64 = __fb_u64 || new BigUint64Array(__fb_ab);
+var __fb_f32 = __fb_f32 || new Float32Array(__fb_ab);
+var __fb_u32 = __fb_u32 || new Uint32Array(__fb_ab);
+var __fb_r32 = __fb_r32 || new Uint32Array(__fb_ab, 0, 1);`;
