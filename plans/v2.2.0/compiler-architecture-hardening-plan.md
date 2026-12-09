@@ -112,7 +112,7 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02) showed that several items 
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js` (regression test, passes before and after — the hazard is latent: compile a SIMD module with `v128` boundary exports, then a non-SIMD module, then a second SIMD module with a different import count in the same process, asserting valid WASM and expected results)
   - Done when: `const v128Conv = { from: null, to: null }` at module scope is removed, `v128Conv` is created per `addBoundaryHelpers` call with `fromExt`/`toExt` built as closures over it, `grep -n "^const v128Conv\|^function fromExt\|^function toExt" src/backend/wasm/boundary.js` prints nothing, and `node test/unit/run.js wasm/boundary.test.js wasm/simd.test.js` + `npm run check` pass.
-- [ ] Task 1.2: Replace module-level `recvCounter` and `bundled` in `src/backend/wasm/method-expr.js` with per-call context
+- [x] Task 1.2: Replace module-level `recvCounter` and `bundled` in `src/backend/wasm/method-expr.js` with per-call context
   - Files: `src/backend/wasm/method-expr.js`
   - Test: `test/unit/wasm/closures.test.js` (regression test, passes before and after — both globals are reset on entry today: trigger the `assertForwardable` error on a stdlib callback value in WASM, then compile a separate valid WASM program using method values and assert clean compilation and identical deterministic output across repeated compiles)
   - Done when: `let recvCounter` and `let bundled` are removed from module scope, `desugarMethodExprs` passes a fresh `{ recvCounter: 0, bundled: bundledPackages }` context through its helpers, and `node test/unit/run.js wasm/closures.test.js wasm/generics.test.js` + `npm run check` pass.
