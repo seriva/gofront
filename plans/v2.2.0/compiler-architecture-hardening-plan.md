@@ -190,7 +190,7 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02) showed that several items 
   - Files: `test/unit/language/range-assign.test.js`, `test/unit/language/slices.test.js`, `test/unit/wasm/simd.test.js`
   - Test: `node test/unit/run.js language/range-assign.test.js language/slices.test.js wasm/simd.test.js` and `npm run check`
   - Done when: Unused import `assertJsProgramOutput`, useless escape `\"`, and `useMathMinMax` ternary warnings (plus any new `test/` warning an earlier v2.2.0 plan introduced) are cleared and `npx biome check .` reports `Found 0 warnings`.
-- [ ] Task 6.3: Promote Biome unused-symbol rules to `"error"` in `biome.json`
+- [x] Task 6.3: Promote Biome unused-symbol rules to `"error"` in `biome.json`
   - Files: `biome.json`
   - Test: `npm run check` (plus negative probe confirming an unused import in a temporary file fails `npx biome check` with non-zero exit code)
   - Done when: `biome.json` sets `correctness.noUnusedImports`, `correctness.noUnusedVariables`, and `correctness.noUnusedFunctionParameters` to `"error"`, and `npm run check && npm test` passes with 0 warnings.

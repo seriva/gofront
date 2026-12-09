@@ -8,6 +8,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ## [Unreleased]
 
 ### Fixed
+- **Package-cache keys and compiler internals**: two different packages can no longer end up with the same package-cache key, and the compiler's internal state, cache immutability, memory use and WebAssembly emitter structure are hardened; there are no language or CLI changes.
 - **JavaScript slices of structs and 64-bit constants**: `make` no longer gives every element of a slice of anonymous structs or of struct arrays one shared value, and 64-bit integers written with a float constant such as `1.0`, `1e3` or `-1.0` no longer crash at run time.
 - **`.d.ts` declaration merging**: a name a `.d.ts` file declares as both a type and a value, such as `type mat4` plus `namespace mat4`, `interface Foo` plus `const Foo`, or a namespace next to a class, function or enum, now merges as in TypeScript, so the type, the value and the namespace's own types (`mat4.Opts`) are all usable, including when two imported `.d.ts` files declare it. Two declarations of the same kind still keep only the later one; see the declaration-merging table in the usage guide.
 - **Methods versus embedded fields on JavaScript**: a method declared on a struct, or promoted from a shallower embedded struct, now wins over a field of the same name in a struct it embeds, as in Go, including in generic structs, assignments, comparisons and conversions; the field stays reachable through the embedded struct (`o.HasF.Get`).
