@@ -116,7 +116,7 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02) showed that several items 
   - Files: `src/backend/wasm/method-expr.js`
   - Test: `test/unit/wasm/closures.test.js` (regression test, passes before and after — both globals are reset on entry today: trigger the `assertForwardable` error on a stdlib callback value in WASM, then compile a separate valid WASM program using method values and assert clean compilation and identical deterministic output across repeated compiles)
   - Done when: `let recvCounter` and `let bundled` are removed from module scope, `desugarMethodExprs` passes a fresh `{ recvCounter: 0, bundled: bundledPackages }` context through its helpers, and `node test/unit/run.js wasm/closures.test.js wasm/generics.test.js` + `npm run check` pass.
-- [ ] Task 1.3: Replace module-level `defargCounter` and `fwdCounter` with per-call contexts
+- [x] Task 1.3: Replace module-level `defargCounter` and `fwdCounter` with per-call contexts
   - Files: `src/lower/functions.js`
   - Test: `test/unit/compiler/lower.test.js` (regression test: `normalizeDefers` and `splitForwardedTuples` on two fresh parses of the same program with `defer f(x)`, deferred method values, and forwarded tuples yield identical `__defarg$N`/`__defrecv$N`/`__deffn$N`/`__fwd$N` names, also after a first call that throws mid-walk)
   - Done when: `grep -nE "^let (defargCounter|fwdCounter)" src/lower/functions.js` prints nothing, both counters live on per-call context objects, and `node test/unit/run.js compiler/lower.test.js wasm/defer_recover.test.js` + `npm run check` pass.

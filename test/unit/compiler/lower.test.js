@@ -4,6 +4,10 @@
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { Lexer } from "../../../src/lexer/lexer.js";
+import {
+	normalizeDefers,
+	splitForwardedTuples,
+} from "../../../src/lower/functions.js";
 import * as genTypes from "../../../src/lower/gen-types.js";
 import {
 	analyzeCaptures,
@@ -423,4 +427,75 @@ test("lower/gen-types: fmt and json generators share helpers from gen-types", ()
 			`${f} has no local copy`,
 		);
 	}
+});
+
+// ── Per-call lowering counters ───────────────────────────────
+
+const COUNTER_SRC = `
+type R struct{ n int }
+func (r *R) Close() {}
+func (r R) Val(a int) {}
+func f(a int, b string) {}
+func pair() (int, error) { return 1, nil }
+func take(a int, e error) {}
+func fwd() (int, error) { return pair() }
+func main() {
+	x := 1
+	r := &R{}
+	defer f(x, "a")
+	defer r.Close()
+	defer R{}.Val(x)
+	g := f
+	defer g(x, "b")
+	take(pair())
+}
+`;
+
+function lowerTempNames(ast) {
+	const names = [];
+	const walk = (n) => {
+		if (!n || typeof n !== "object") return;
+		if (Array.isArray(n)) return n.forEach(walk);
+		if (n.kind === "Ident" && /^__(defarg|defrecv|deffn|fwd)\$/.test(n.name))
+			names.push(n.name);
+		for (const k of Object.keys(n)) if (k[0] !== "_") walk(n[k]);
+	};
+	walk(ast);
+	return names;
+}
+
+function runDeferAndForward() {
+	const { ast } = parseSnippet(COUNTER_SRC);
+	normalizeDefers(ast);
+	splitForwardedTuples(ast);
+	return lowerTempNames(ast);
+}
+
+test("lower: defer and forward temp names are identical across fresh runs, also after a throw", () => {
+	const first = runDeferAndForward();
+	assert.ok(first.some((n) => n.startsWith("__defarg$")));
+	assert.ok(first.some((n) => n.startsWith("__defrecv$")));
+	assert.ok(first.some((n) => n.startsWith("__deffn$")));
+	assert.ok(first.some((n) => n.startsWith("__fwd$")));
+	const bad = {
+		kind: "Program",
+		decls: [
+			{
+				kind: "FuncDecl",
+				name: "bad",
+				body: {
+					kind: "Block",
+					stmts: [
+						{
+							kind: "DeferStmt",
+							call: { kind: "CallExpr", func: null, args: [{ _type: null }] },
+						},
+					],
+				},
+			},
+		],
+	};
+	assert.throws(() => normalizeDefers(bad));
+	assert.deepStrictEqual(runDeferAndForward(), first);
+	assert.deepStrictEqual(runDeferAndForward(), first);
 });

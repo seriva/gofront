@@ -27,8 +27,6 @@ export function hasDefer(body) {
 	return walk(body);
 }
 
-let defargCounter = 0;
-
 /**
  * True when `body` contains a direct `recover()` call (not nested inside a
  * FuncLit).  Used to decide which functions may legitimately observe an
@@ -52,7 +50,6 @@ export function hasDirectRecover(body) {
 }
 
 export function normalizeDefers(programOrPrograms) {
-	defargCounter = 0;
 	const programs = Array.isArray(programOrPrograms)
 		? programOrPrograms
 		: [programOrPrograms];
@@ -72,7 +69,7 @@ export function normalizeDefers(programOrPrograms) {
 				recoverFuncs.add(d.name);
 		}
 	}
-	const ctx = { pkgFuncNames, recoverFuncs };
+	const ctx = { pkgFuncNames, recoverFuncs, defargCounter: 0 };
 
 	for (const program of programs) {
 		if (!program?.decls) continue;
@@ -243,8 +240,8 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 		!recvIsAddressableValue
 	) {
 		const recv = call.func.expr;
-		defargCounter++;
-		const recvName = `__defrecv$${defargCounter}`;
+		ctx.defargCounter++;
+		const recvName = `__defrecv$${ctx.defargCounter}`;
 		const recvIdent = {
 			kind: "Ident",
 			name: recvName,
@@ -268,8 +265,8 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 		!pkgFuncNames.has(call.func.name)
 	) {
 		// Hoist local function variable (e.g. fn := f1; defer fn(); fn = f2)
-		defargCounter++;
-		const fnName = `__deffn$${defargCounter}`;
+		ctx.defargCounter++;
+		const fnName = `__deffn$${ctx.defargCounter}`;
 		const fnIdent = {
 			kind: "Ident",
 			name: fnName,
@@ -293,8 +290,8 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 				const tupleTypes = arg._type.types;
 				const tupleLhs = [];
 				for (let t = 0; t < tupleTypes.length; t++) {
-					defargCounter++;
-					const tempName = `__defarg$${defargCounter}`;
+					ctx.defargCounter++;
+					const tempName = `__defarg$${ctx.defargCounter}`;
 					const ident = {
 						kind: "Ident",
 						name: tempName,
@@ -311,8 +308,8 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 			} else if (isDeferConstant(arg)) {
 				tempIdents.push(arg);
 			} else {
-				defargCounter++;
-				const tempName = `__defarg$${defargCounter}`;
+				ctx.defargCounter++;
+				const tempName = `__defarg$${ctx.defargCounter}`;
 				const tempType = deferTempType(call.func?._type, a, arg);
 				tempIdents.push({
 					kind: "Ident",
@@ -387,8 +384,6 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 	return tempStmts.length;
 }
 
-let fwdCounter = 0;
-
 /**
  * Splits a multi-value call forwarded into interfaces into temps:
  * `return f()` where some result is an interface becomes
@@ -403,33 +398,33 @@ let fwdCounter = 0;
  * no call, so hoisting `f()` keeps Go's evaluation order.
  */
 export function splitForwardedTuples(programOrPrograms) {
-	fwdCounter = 0;
+	const ctx = { fwdCounter: 0 };
 	const programs = Array.isArray(programOrPrograms)
 		? programOrPrograms
 		: [programOrPrograms];
 	for (const program of programs)
-		for (const d of program?.decls ?? []) splitForwardsIn(d);
+		for (const d of program?.decls ?? []) splitForwardsIn(d, ctx);
 }
 
-function splitForwardsIn(node) {
+function splitForwardsIn(node, ctx) {
 	if (!node || typeof node !== "object") return;
 	if (Array.isArray(node)) {
 		for (let i = 0; i < node.length; i++) {
 			const item = node[i];
-			splitForwardsIn(item);
-			const defines = splitForwardsInStmt(item);
+			splitForwardsIn(item, ctx);
+			const defines = splitForwardsInStmt(item, ctx);
 			if (defines.length === 0) continue;
 			node.splice(i, 0, ...defines);
 			i += defines.length;
 		}
 		return;
 	}
-	forEachChild(node, splitForwardsIn);
+	forEachChild(node, (child) => splitForwardsIn(child, ctx));
 }
 
 // The `:=` statements to insert before `stmt` (in order) after rewriting its
 // forwarded calls to read the temps.
-function splitForwardsInStmt(stmt) {
+function splitForwardsInStmt(stmt, ctx) {
 	const defines = [];
 	const operand = statementOperand(stmt);
 	if (
@@ -438,7 +433,7 @@ function splitForwardsInStmt(stmt) {
 		operand.args?.length === 1 &&
 		!hasCallOrReceive(operand.func)
 	) {
-		const split = forwardTemps(operand.args[0]);
+		const split = forwardTemps(operand.args[0], ctx);
 		if (split) {
 			operand.args = split.operands;
 			operand._multiForward = false;
@@ -446,7 +441,7 @@ function splitForwardsInStmt(stmt) {
 		}
 	}
 	if (stmt?.kind === "ReturnStmt") {
-		const define = splitForwardedReturn(stmt);
+		const define = splitForwardedReturn(stmt, ctx);
 		if (define) defines.push(define);
 	}
 	return defines;
@@ -477,12 +472,12 @@ function statementOperand(stmt) {
 // Splits one forwarded call into temps: returns the `:=` statement defining
 // them and the operand idents (carrying each element's interface-box marks),
 // or null when the call needs no split.
-function forwardTemps(call) {
+function forwardTemps(call, ctx) {
 	const holders = call?._fwdIface;
 	const types = call?._type?.types;
 	if (!holders || !Array.isArray(types) || types.length !== holders.length)
 		return null;
-	const names = types.map(() => `__fwd$${++fwdCounter}`);
+	const names = types.map(() => `__fwd$${++ctx.fwdCounter}`);
 	const define = {
 		kind: "DefineStmt",
 		lhs: names.map((name, i) => ({ kind: "Ident", name, _type: types[i] })),
@@ -499,9 +494,9 @@ function forwardTemps(call) {
 	return { define, operands };
 }
 
-function splitForwardedReturn(stmt) {
+function splitForwardedReturn(stmt, ctx) {
 	if (stmt.values?.length !== 1) return null;
-	const split = forwardTemps(stmt.values[0]);
+	const split = forwardTemps(stmt.values[0], ctx);
 	if (!split) return null;
 	stmt.values = split.operands;
 	if (Array.isArray(stmt._types))
