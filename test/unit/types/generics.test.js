@@ -3,6 +3,7 @@
 import { fileURLToPath } from "node:url";
 import { mentionsTypeParam as jsMentionsTypeParam } from "../../../src/backend/js/expressions.js";
 import { mentionsTypeParam as loweringMentionsTypeParam } from "../../../src/lower/gen-types.js";
+import { TypeChecker } from "../../../src/typechecker/index.js";
 import { mentionsTypeParam } from "../../../src/typechecker/types.js";
 import {
 	assert,
@@ -19,6 +20,7 @@ import {
 	compileHybridProject,
 	compileWasm,
 	Lexer,
+	Parser,
 	runJs,
 	section,
 	summarize,
@@ -6578,6 +6580,71 @@ section("Generics — mentionsTypeParam");
 		});
 	}
 }
+
+section("Generics — struct definition expansion clones the AST");
+
+test("_expandGenericStructDefs clones a base StructType holding cyclic and BigInt annotations", () => {
+	const source = `package main
+type Base struct{ Next *Base; N int64 }
+type S[T any] Base
+`;
+	const ast = new Parser(
+		new Lexer(source, "test.go").tokenize(),
+		"test.go",
+		source,
+	).parse();
+	const decls = ast.decls.filter((d) => d.kind === "TypeDecl");
+	const base = decls.find((d) => d.name === "Base");
+	const gen = decls.find((d) => d.name === "S");
+	base.type._type = { self: null };
+	base.type._type.self = base.type._type;
+	base.type._const = 10n;
+	base.type.fields[0]._extra = { x: 1 };
+	new TypeChecker()._expandGenericStructDefs(decls);
+	const copy = gen.type;
+	assertEqual(copy.kind, "StructType");
+	assert(copy !== base.type, "copy is a new node");
+	assertEqual(copy._line, base.type._line);
+	assertEqual(copy._col, base.type._col);
+	const stray = [];
+	const seen = new Set();
+	const shared = [];
+	const walk = (n, o) => {
+		if (!n || typeof n !== "object" || seen.has(n)) return;
+		seen.add(n);
+		if (n === o) shared.push(n);
+		for (const k of Object.keys(n)) {
+			if (k.startsWith("_") && k !== "_line" && k !== "_col") stray.push(k);
+			walk(n[k], o);
+		}
+	};
+	walk(copy, null);
+	assertEqual(stray.length, 0, `stray keys: ${stray}`);
+	const baseNodes = new Set();
+	const collect = (n) => {
+		if (!n || typeof n !== "object" || baseNodes.has(n)) return;
+		baseNodes.add(n);
+		for (const k of Object.keys(n)) if (!k.startsWith("_")) collect(n[k]);
+	};
+	collect(base.type);
+	for (const n of seen)
+		assert(!baseNodes.has(n), "copy shares a node with Base");
+});
+
+test("a checked function declaration carries no _returnType tag", () => {
+	const source = `package main
+func f() int { return 1 }
+func main() { println(f()) }
+`;
+	const ast = new Parser(
+		new Lexer(source, "test.go").tokenize(),
+		"test.go",
+		source,
+	).parse();
+	new TypeChecker().check(ast);
+	for (const d of ast.decls)
+		assertEqual(d._returnType, undefined, "no _returnType");
+});
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);

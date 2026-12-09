@@ -3543,469 +3543,19 @@ export class StmtsEmitter {
 		};
 
 		if (isIntRangeType(iterType)) {
-			const idxGoType =
-				iterType?.kind === "untyped"
-					? { kind: "basic", name: "int" }
-					: iterType;
-			// A count `_isI32IndexExpr` cannot prove below 2^31 keeps an i64
-			// counter and limit, so it is neither wrapped nor capped.  Every
-			// other count counts in an i32, unsigned when it is a uint32.
-			const wideCount =
-				!this._isI32IndexExpr(iterExpr) &&
-				this.toWasmType(iterExpr._type) === "i64";
-			const cWType = wideCount ? "i64" : "i32";
-			const unsignedCount = wideCount
-				? !isSigned(idxGoType)
-				: this._isWideUnsigned32(iterExpr);
-
-			const limitTmp = this.acquireTemp(cWType);
-			if (wideCount) {
-				this.emitExpr(iterExpr, "i64");
-				this.pushInstruction({ op: "local.set", index: limitTmp });
-			} else {
-				this._emitIndexExprToI32(iterExpr, limitTmp);
-			}
-
-			const idxTmp = this.acquireTemp(cWType);
-			this.pushInstruction(
-				wideCount
-					? { op: "i64.const", value: 0n }
-					: { op: "i32.const", value: 0 },
-			);
-			this.pushInstruction({ op: "local.set", index: idxTmp });
-
-			let idxLocalInfo = null;
-			if (lhs[0] && lhs[0].name !== "_") {
-				if (!isAssign) {
-					const bodyBlock = stmt.body ?? stmt.block;
-					const isNonEscaping =
-						!this.mutatedCaptures?.has(lhs[0].name) &&
-						!this.capturedNames?.includes(lhs[0].name) &&
-						!this._varMutatesOrEscapes(bodyBlock, lhs[0].name);
-					const wType = wideCount
-						? "i64"
-						: isNonEscaping
-							? "i32"
-							: this.toWasmType(idxGoType);
-					const lIdx = this._allocRangeVar(lhs[0].name, wType, idxGoType);
-					idxLocalInfo = { index: lIdx, type: wType };
-				} else {
-					idxLocalInfo =
-						this.resolveLocal(lhs[0].name) ??
-						this.mod.resolveGlobal(lhs[0].name);
-				}
-			}
-
-			// Outer block for break
-			this.pushInstruction({ op: "block", blockType: "void" });
-			this.pushControl("break", stmt.label);
-
-			// Middle loop
-			this.pushInstruction({ op: "loop", blockType: "void" });
-			this.pushControl("loop", stmt.label);
-
-			// Condition: idx >= limit -> break
-			this.pushInstruction({ op: "local.get", index: idxTmp });
-			this.pushInstruction({ op: "local.get", index: limitTmp });
-			this.pushInstruction(`${cWType}.ge_${unsignedCount ? "u" : "s"}`);
-			const breakDepth = this.resolveBranchDepth(stmt.label, false);
-			this.pushInstruction({ op: "br_if", depth: breakDepth });
-
-			// Inner block for continue
-			this.pushInstruction({ op: "block", blockType: "void" });
-			this.pushControl("continue", stmt.label);
-
-			// Assign loop var if present
-			if (idxLocalInfo) {
-				const name = lhs[0].name;
-				const wType = this._rangeStoreWType(name, idxLocalInfo);
-				this._emitRangeAssignStore(
-					name,
-					idxLocalInfo,
-					(want = wType) => {
-						this.pushInstruction({ op: "local.get", index: idxTmp });
-						if (cWType === "i32" && want === "i64") {
-							this.pushInstruction(
-								unsignedCount ? "i64.extend_i32_u" : "i64.extend_i32_s",
-							);
-						} else if (cWType === "i64" && want === "i32") {
-							this.pushInstruction("i32.wrap_i64");
-						}
-					},
-					idxGoType,
-				);
-			}
-
-			// Emit body
-			const bodyBlock = stmt.body ?? stmt.block;
-			if (bodyBlock) {
-				this._emitRangeBoxes();
-				this.emitBlock(bodyBlock);
-			}
-
-			// End continue
-			this.pushInstruction("end");
-
-			// Post: idx++
-			this.pushInstruction({ op: "local.get", index: idxTmp });
-			this.pushInstruction(
-				wideCount
-					? { op: "i64.const", value: 1n }
-					: { op: "i32.const", value: 1 },
-			);
-			this.pushInstruction(`${cWType}.add`);
-			this.pushInstruction({ op: "local.set", index: idxTmp });
-
-			// Loop back
-			this.pushInstruction({ op: "br", depth: 0 });
-
-			// End loop
-			this.pushInstruction("end");
-
-			// End break
-			this.pushInstruction("end");
-
-			this.releaseTemp(idxTmp, cWType);
-			this.releaseTemp(limitTmp, cWType);
+			this._emitRangeIntForStmt(stmt, iterExpr, iterType, lhs, isAssign);
 			restoreShadowed();
 			return;
 		}
 
 		if (isStringType(iterType, this.mod.checker)) {
-			const strTmp = this.acquireTemp("externref");
-			this.emitExpr(iterExpr, "externref");
-			this.pushInstruction({ op: "local.set", index: strTmp });
-
-			const lenTmp = this.acquireTemp("i32");
-			this.pushInstruction({ op: "local.get", index: strTmp });
-			this.pushInstruction({
-				op: "call",
-				funcIndex: this.mod.getStringLenImportIndex(),
-			});
-			this.pushInstruction({ op: "local.set", index: lenTmp });
-
-			const idxTmp = this.acquireTemp("i32");
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction({ op: "local.set", index: idxTmp });
-
-			let idxLocalInfo = null;
-			if (lhs[0] && lhs[0].name !== "_") {
-				if (!isAssign) {
-					const lIdx = this._allocRangeVar(lhs[0].name, "i64", {
-						kind: "basic",
-						name: "int",
-					});
-					idxLocalInfo = { index: lIdx, type: "i64" };
-				} else {
-					idxLocalInfo =
-						this.resolveLocal(lhs[0].name) ??
-						this.mod.resolveGlobal(lhs[0].name);
-				}
-			}
-
-			let valLocalInfo = null;
-			if (lhs[1] && lhs[1].name !== "_") {
-				if (!isAssign) {
-					const lIdx = this._allocRangeVar(lhs[1].name, "i32", {
-						kind: "basic",
-						name: "rune",
-					});
-					valLocalInfo = { index: lIdx, type: "i32" };
-				} else {
-					valLocalInfo =
-						this.resolveLocal(lhs[1].name) ??
-						this.mod.resolveGlobal(lhs[1].name);
-				}
-			}
-
-			// Outer block for break
-			this.pushInstruction({ op: "block", blockType: "void" });
-			this.pushControl("break", stmt.label);
-
-			// Middle loop
-			this.pushInstruction({ op: "loop", blockType: "void" });
-			this.pushControl("loop", stmt.label);
-
-			// Condition: idx >= len -> break
-			this.pushInstruction({ op: "local.get", index: idxTmp });
-			this.pushInstruction({ op: "local.get", index: lenTmp });
-			this.pushInstruction("i32.ge_s");
-			const breakDepth = this.resolveBranchDepth(stmt.label, false);
-			this.pushInstruction({ op: "br_if", depth: breakDepth });
-
-			// Inner block for continue
-			this.pushInstruction({ op: "block", blockType: "void" });
-			this.pushControl("continue", stmt.label);
-
-			const runeTmp = this.acquireTemp("i32");
-			this.pushInstruction({ op: "local.get", index: strTmp });
-			this.pushInstruction({ op: "local.get", index: idxTmp });
-			this.pushInstruction({
-				op: "call",
-				funcIndex: this.mod.getStringCodePointAtImportIndex(),
-			});
-			this.pushInstruction({ op: "local.set", index: runeTmp });
-
-			// Assign index variable
-			if (idxLocalInfo) {
-				this._emitRangeAssignStore(
-					lhs[0].name,
-					idxLocalInfo,
-					() => {
-						this.pushInstruction({ op: "local.get", index: idxTmp });
-						this.pushInstruction("i64.extend_i32_s");
-					},
-					{ kind: "basic", name: "int" },
-				);
-			}
-
-			// Assign rune variable
-			if (valLocalInfo) {
-				const name = lhs[1].name;
-				const wType = this._rangeStoreWType(name, valLocalInfo);
-				this._emitRangeAssignStore(
-					name,
-					valLocalInfo,
-					(want = wType) => {
-						this.pushInstruction({ op: "local.get", index: runeTmp });
-						if (want === "i64") this.pushInstruction("i64.extend_i32_u");
-					},
-					{ kind: "basic", name: "int32" },
-				);
-			}
-
-			// Body
-			const bodyBlock = stmt.body ?? stmt.block;
-			if (bodyBlock) {
-				this._emitRangeBoxes();
-				this.emitBlock(bodyBlock);
-			}
-
-			// End continue block
-			this.pushInstruction("end");
-
-			// Advance idxTmp: idx += (rune > 0xffff ? 2 : 1)
-			this.pushInstruction({ op: "local.get", index: idxTmp });
-			this.pushInstruction({ op: "local.get", index: runeTmp });
-			this.pushInstruction({ op: "i32.const", value: 65535 });
-			this.pushInstruction("i32.gt_u");
-			this.pushInstruction({ op: "if", blockType: "i32" });
-			this.pushInstruction({ op: "i32.const", value: 2 });
-			this.pushInstruction("else");
-			this.pushInstruction({ op: "i32.const", value: 1 });
-			this.pushInstruction("end");
-			this.pushInstruction("i32.add");
-			this.pushInstruction({ op: "local.set", index: idxTmp });
-
-			// Repeat loop
-			this.pushInstruction({ op: "br", depth: 0 });
-
-			// End loop
-			this.pushInstruction("end");
-
-			// End break block
-			this.pushInstruction("end");
-
-			this.releaseTemp(runeTmp, "i32");
-			this.releaseTemp(idxTmp, "i32");
-			this.releaseTemp(lenTmp, "i32");
-			this.releaseTemp(strTmp, "externref");
+			this._emitRangeStringForStmt(stmt, iterExpr, lhs, isAssign);
 			restoreShadowed();
 			return;
 		}
 
 		if (isMapType(iterType, this.mod.checker)) {
-			const { keyType, valType } = getMapKeyValTypes(
-				iterType,
-				this.mod.checker,
-			);
-			const mapInfo = this.mod.getMapType(keyType, valType);
-
-			const mapTmp = this.acquireTemp(mapInfo.wType);
-			this.emitExpr(iterExpr, mapInfo.wType);
-			this.pushInstruction({ op: "local.set", index: mapTmp });
-
-			// Outer block for break
-			this.pushInstruction({ op: "block", blockType: "void" });
-			this.pushControl("break", stmt.label);
-
-			// If map is nil: break immediately
-			this.pushInstruction({ op: "local.get", index: mapTmp });
-			this.pushInstruction("ref.is_null");
-			const earlyBreakDepth = this.resolveBranchDepth(stmt.label, false);
-			this.pushInstruction({ op: "br_if", depth: earlyBreakDepth });
-
-			const currIdxTmp = this.acquireTemp("i32");
-			const nextIdxTmp = this.acquireTemp("i32");
-			const entryTmp = this.acquireTemp({
-				kind: "ref",
-				nullable: true,
-				typeIndex: mapInfo.entryTypeIndex,
-			});
-
-			// currIdx = map.head (field 5)
-			this.pushInstruction({ op: "local.get", index: mapTmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: mapInfo.typeIndex,
-				fieldIndex: 5,
-			});
-			this.pushInstruction({ op: "local.set", index: currIdxTmp });
-
-			let keyLocalInfo = null;
-			if (lhs[0] && lhs[0].name !== "_") {
-				if (!isAssign) {
-					const lIdx = this._allocRangeVar(
-						lhs[0].name,
-						mapInfo.keyWType,
-						keyType,
-					);
-					keyLocalInfo = { index: lIdx, type: mapInfo.keyWType };
-				} else {
-					keyLocalInfo =
-						this.resolveLocal(lhs[0].name) ??
-						this.mod.resolveGlobal(lhs[0].name);
-				}
-			}
-
-			let valLocalInfo = null;
-			if (lhs[1] && lhs[1].name !== "_") {
-				if (!isAssign) {
-					const lIdx = this._allocRangeVar(
-						lhs[1].name,
-						mapInfo.valWType,
-						valType,
-					);
-					valLocalInfo = { index: lIdx, type: mapInfo.valWType };
-				} else {
-					valLocalInfo =
-						this.resolveLocal(lhs[1].name) ??
-						this.mod.resolveGlobal(lhs[1].name);
-				}
-			}
-
-			// Loop block
-			this.pushInstruction({ op: "loop", blockType: "void" });
-			this.pushControl("loop", stmt.label);
-
-			// Condition: currIdx == -1 -> break
-			this.pushInstruction({ op: "local.get", index: currIdxTmp });
-			this.pushInstruction({ op: "i32.const", value: -1 });
-			this.pushInstruction("i32.eq");
-			const breakDepth = this.resolveBranchDepth(stmt.label, false);
-			this.pushInstruction({ op: "br_if", depth: breakDepth });
-
-			// entry = map.entries[currIdx]
-			this.pushInstruction({ op: "local.get", index: mapTmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: mapInfo.typeIndex,
-				fieldIndex: 1,
-			});
-			this.pushInstruction({ op: "local.get", index: currIdxTmp });
-			this.pushInstruction({
-				op: "array.get",
-				typeIndex: mapInfo.entriesTypeIndex,
-			});
-			this.pushInstruction({ op: "local.set", index: entryTmp });
-
-			// nextIdx = entry.order_next (field 4)
-			this.pushInstruction({ op: "local.get", index: entryTmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: mapInfo.entryTypeIndex,
-				fieldIndex: 4,
-			});
-			this.pushInstruction({ op: "local.set", index: nextIdxTmp });
-
-			// If entry.active == 0 (field 5): currIdx = nextIdx; br 0 (continue next iteration)
-			this.pushInstruction({ op: "local.get", index: entryTmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: mapInfo.entryTypeIndex,
-				fieldIndex: 5,
-			});
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction("i32.eq");
-			this.pushInstruction({ op: "if", blockType: "void" });
-			this.pushInstruction({ op: "local.get", index: nextIdxTmp });
-			this.pushInstruction({ op: "local.set", index: currIdxTmp });
-			this.pushInstruction({ op: "br", depth: 1 });
-			this.pushInstruction("end");
-
-			// Inner block for continue
-			this.pushInstruction({ op: "block", blockType: "void" });
-			this.pushControl("continue", stmt.label);
-
-			// Assign key variable
-			if (keyLocalInfo) {
-				this._emitRangeAssignStore(
-					lhs[0].name,
-					keyLocalInfo,
-					() => {
-						this.pushInstruction({ op: "local.get", index: entryTmp });
-						this.pushInstruction({
-							op: "struct.get",
-							typeIndex: mapInfo.entryTypeIndex,
-							fieldIndex: 0,
-						});
-						this._emitCopyMapEntry(keyType, mapInfo.keyWType);
-					},
-					keyType,
-					isAssign,
-				);
-			}
-
-			// Assign val variable
-			if (valLocalInfo) {
-				this._emitRangeAssignStore(
-					lhs[1].name,
-					valLocalInfo,
-					() => {
-						this.pushInstruction({ op: "local.get", index: entryTmp });
-						this.pushInstruction({
-							op: "struct.get",
-							typeIndex: mapInfo.entryTypeIndex,
-							fieldIndex: 1,
-						});
-						this._emitCopyMapEntry(valType, mapInfo.valWType);
-					},
-					valType,
-					isAssign,
-				);
-			}
-
-			// Body
-			const bodyBlock = stmt.body ?? stmt.block;
-			if (bodyBlock) {
-				this._emitRangeBoxes();
-				this.emitBlock(bodyBlock);
-			}
-
-			// End continue block
-			this.pushInstruction("end");
-
-			// Advance: currIdx = nextIdx
-			this.pushInstruction({ op: "local.get", index: nextIdxTmp });
-			this.pushInstruction({ op: "local.set", index: currIdxTmp });
-
-			// Loop back
-			this.pushInstruction({ op: "br", depth: 0 });
-
-			// End loop
-			this.pushInstruction("end");
-
-			// End break
-			this.pushInstruction("end");
-
-			this.releaseTemp(entryTmp, {
-				kind: "ref",
-				nullable: true,
-				typeIndex: mapInfo.entryTypeIndex,
-			});
-			this.releaseTemp(nextIdxTmp, "i32");
-			this.releaseTemp(currIdxTmp, "i32");
-			this.releaseTemp(mapTmp, mapInfo.wType);
+			this._emitRangeMapForStmt(stmt, iterExpr, iterType, lhs, isAssign);
 			restoreShadowed();
 			return;
 		}
@@ -4017,28 +3567,480 @@ export class StmtsEmitter {
 			return;
 		}
 
-		// Slice or Array range
-		const isSlice = isSliceType(iterType, this.mod.checker);
-		const isPtrToArr =
-			iterType?.kind === "pointer" &&
-			isArrayType(iterType.base, this.mod.checker);
+		this._emitRangeSeqForStmt(stmt, iterExpr, iterType, lhs, isAssign);
+		restoreShadowed();
+	}
 
-		const elemGoType = this._getArrayElemType(
-			isPtrToArr ? iterType.base : iterType,
+	// Range over an integer count.
+	_emitRangeIntForStmt(stmt, iterExpr, iterType, lhs, isAssign) {
+		const idxGoType =
+			iterType?.kind === "untyped" ? { kind: "basic", name: "int" } : iterType;
+		// A count `_isI32IndexExpr` cannot prove below 2^31 keeps an i64
+		// counter and limit, so it is neither wrapped nor capped.  Every
+		// other count counts in an i32, unsigned when it is a uint32.
+		const wideCount =
+			!this._isI32IndexExpr(iterExpr) &&
+			this.toWasmType(iterExpr._type) === "i64";
+		const cWType = wideCount ? "i64" : "i32";
+		const unsignedCount = wideCount
+			? !isSigned(idxGoType)
+			: this._isWideUnsigned32(iterExpr);
+
+		const limitTmp = this.acquireTemp(cWType);
+		if (wideCount) {
+			this.emitExpr(iterExpr, "i64");
+			this.pushInstruction({ op: "local.set", index: limitTmp });
+		} else {
+			this._emitIndexExprToI32(iterExpr, limitTmp);
+		}
+
+		const idxTmp = this.acquireTemp(cWType);
+		this.pushInstruction(
+			wideCount
+				? { op: "i64.const", value: 0n }
+				: { op: "i32.const", value: 0 },
 		);
-		const arrInfo = this.mod.getArrayType(elemGoType);
-		const sliceInfo = isSlice ? this.mod.getSliceType(elemGoType) : null;
+		this.pushInstruction({ op: "local.set", index: idxTmp });
 
-		const arrWType = {
+		let idxLocalInfo = null;
+		if (lhs[0] && lhs[0].name !== "_") {
+			if (!isAssign) {
+				const bodyBlock = stmt.body ?? stmt.block;
+				const isNonEscaping =
+					!this.mutatedCaptures?.has(lhs[0].name) &&
+					!this.capturedNames?.includes(lhs[0].name) &&
+					!this._varMutatesOrEscapes(bodyBlock, lhs[0].name);
+				const wType = wideCount
+					? "i64"
+					: isNonEscaping
+						? "i32"
+						: this.toWasmType(idxGoType);
+				const lIdx = this._allocRangeVar(lhs[0].name, wType, idxGoType);
+				idxLocalInfo = { index: lIdx, type: wType };
+			} else {
+				idxLocalInfo =
+					this.resolveLocal(lhs[0].name) ?? this.mod.resolveGlobal(lhs[0].name);
+			}
+		}
+
+		// Outer block for break
+		this.pushInstruction({ op: "block", blockType: "void" });
+		this.pushControl("break", stmt.label);
+
+		// Middle loop
+		this.pushInstruction({ op: "loop", blockType: "void" });
+		this.pushControl("loop", stmt.label);
+
+		// Condition: idx >= limit -> break
+		this.pushInstruction({ op: "local.get", index: idxTmp });
+		this.pushInstruction({ op: "local.get", index: limitTmp });
+		this.pushInstruction(`${cWType}.ge_${unsignedCount ? "u" : "s"}`);
+		const breakDepth = this.resolveBranchDepth(stmt.label, false);
+		this.pushInstruction({ op: "br_if", depth: breakDepth });
+
+		// Inner block for continue
+		this.pushInstruction({ op: "block", blockType: "void" });
+		this.pushControl("continue", stmt.label);
+
+		// Assign loop var if present
+		if (idxLocalInfo) {
+			const name = lhs[0].name;
+			const wType = this._rangeStoreWType(name, idxLocalInfo);
+			this._emitRangeAssignStore(
+				name,
+				idxLocalInfo,
+				(want = wType) => {
+					this.pushInstruction({ op: "local.get", index: idxTmp });
+					if (cWType === "i32" && want === "i64") {
+						this.pushInstruction(
+							unsignedCount ? "i64.extend_i32_u" : "i64.extend_i32_s",
+						);
+					} else if (cWType === "i64" && want === "i32") {
+						this.pushInstruction("i32.wrap_i64");
+					}
+				},
+				idxGoType,
+			);
+		}
+
+		// Emit body
+		const bodyBlock = stmt.body ?? stmt.block;
+		if (bodyBlock) {
+			this._emitRangeBoxes();
+			this.emitBlock(bodyBlock);
+		}
+
+		// End continue
+		this.pushInstruction("end");
+
+		// Post: idx++
+		this.pushInstruction({ op: "local.get", index: idxTmp });
+		this.pushInstruction(
+			wideCount
+				? { op: "i64.const", value: 1n }
+				: { op: "i32.const", value: 1 },
+		);
+		this.pushInstruction(`${cWType}.add`);
+		this.pushInstruction({ op: "local.set", index: idxTmp });
+
+		// Loop back
+		this.pushInstruction({ op: "br", depth: 0 });
+
+		// End loop
+		this.pushInstruction("end");
+
+		// End break
+		this.pushInstruction("end");
+
+		this.releaseTemp(idxTmp, cWType);
+		this.releaseTemp(limitTmp, cWType);
+	}
+
+	// Range over a string by UTF-16 code point.
+	_emitRangeStringForStmt(stmt, iterExpr, lhs, isAssign) {
+		const strTmp = this.acquireTemp("externref");
+		this.emitExpr(iterExpr, "externref");
+		this.pushInstruction({ op: "local.set", index: strTmp });
+
+		const lenTmp = this.acquireTemp("i32");
+		this.pushInstruction({ op: "local.get", index: strTmp });
+		this.pushInstruction({
+			op: "call",
+			funcIndex: this.mod.getStringLenImportIndex(),
+		});
+		this.pushInstruction({ op: "local.set", index: lenTmp });
+
+		const idxTmp = this.acquireTemp("i32");
+		this.pushInstruction({ op: "i32.const", value: 0 });
+		this.pushInstruction({ op: "local.set", index: idxTmp });
+
+		let idxLocalInfo = null;
+		if (lhs[0] && lhs[0].name !== "_") {
+			if (!isAssign) {
+				const lIdx = this._allocRangeVar(lhs[0].name, "i64", {
+					kind: "basic",
+					name: "int",
+				});
+				idxLocalInfo = { index: lIdx, type: "i64" };
+			} else {
+				idxLocalInfo =
+					this.resolveLocal(lhs[0].name) ?? this.mod.resolveGlobal(lhs[0].name);
+			}
+		}
+
+		let valLocalInfo = null;
+		if (lhs[1] && lhs[1].name !== "_") {
+			if (!isAssign) {
+				const lIdx = this._allocRangeVar(lhs[1].name, "i32", {
+					kind: "basic",
+					name: "rune",
+				});
+				valLocalInfo = { index: lIdx, type: "i32" };
+			} else {
+				valLocalInfo =
+					this.resolveLocal(lhs[1].name) ?? this.mod.resolveGlobal(lhs[1].name);
+			}
+		}
+
+		// Outer block for break
+		this.pushInstruction({ op: "block", blockType: "void" });
+		this.pushControl("break", stmt.label);
+
+		// Middle loop
+		this.pushInstruction({ op: "loop", blockType: "void" });
+		this.pushControl("loop", stmt.label);
+
+		// Condition: idx >= len -> break
+		this.pushInstruction({ op: "local.get", index: idxTmp });
+		this.pushInstruction({ op: "local.get", index: lenTmp });
+		this.pushInstruction("i32.ge_s");
+		const breakDepth = this.resolveBranchDepth(stmt.label, false);
+		this.pushInstruction({ op: "br_if", depth: breakDepth });
+
+		// Inner block for continue
+		this.pushInstruction({ op: "block", blockType: "void" });
+		this.pushControl("continue", stmt.label);
+
+		const runeTmp = this.acquireTemp("i32");
+		this.pushInstruction({ op: "local.get", index: strTmp });
+		this.pushInstruction({ op: "local.get", index: idxTmp });
+		this.pushInstruction({
+			op: "call",
+			funcIndex: this.mod.getStringCodePointAtImportIndex(),
+		});
+		this.pushInstruction({ op: "local.set", index: runeTmp });
+
+		// Assign index variable
+		if (idxLocalInfo) {
+			this._emitRangeAssignStore(
+				lhs[0].name,
+				idxLocalInfo,
+				() => {
+					this.pushInstruction({ op: "local.get", index: idxTmp });
+					this.pushInstruction("i64.extend_i32_s");
+				},
+				{ kind: "basic", name: "int" },
+			);
+		}
+
+		// Assign rune variable
+		if (valLocalInfo) {
+			const name = lhs[1].name;
+			const wType = this._rangeStoreWType(name, valLocalInfo);
+			this._emitRangeAssignStore(
+				name,
+				valLocalInfo,
+				(want = wType) => {
+					this.pushInstruction({ op: "local.get", index: runeTmp });
+					if (want === "i64") this.pushInstruction("i64.extend_i32_u");
+				},
+				{ kind: "basic", name: "int32" },
+			);
+		}
+
+		// Body
+		const bodyBlock = stmt.body ?? stmt.block;
+		if (bodyBlock) {
+			this._emitRangeBoxes();
+			this.emitBlock(bodyBlock);
+		}
+
+		// End continue block
+		this.pushInstruction("end");
+
+		// Advance idxTmp: idx += (rune > 0xffff ? 2 : 1)
+		this.pushInstruction({ op: "local.get", index: idxTmp });
+		this.pushInstruction({ op: "local.get", index: runeTmp });
+		this.pushInstruction({ op: "i32.const", value: 65535 });
+		this.pushInstruction("i32.gt_u");
+		this.pushInstruction({ op: "if", blockType: "i32" });
+		this.pushInstruction({ op: "i32.const", value: 2 });
+		this.pushInstruction("else");
+		this.pushInstruction({ op: "i32.const", value: 1 });
+		this.pushInstruction("end");
+		this.pushInstruction("i32.add");
+		this.pushInstruction({ op: "local.set", index: idxTmp });
+
+		// Repeat loop
+		this.pushInstruction({ op: "br", depth: 0 });
+
+		// End loop
+		this.pushInstruction("end");
+
+		// End break block
+		this.pushInstruction("end");
+
+		this.releaseTemp(runeTmp, "i32");
+		this.releaseTemp(idxTmp, "i32");
+		this.releaseTemp(lenTmp, "i32");
+		this.releaseTemp(strTmp, "externref");
+	}
+
+	// Range over a map in insertion order.
+	_emitRangeMapForStmt(stmt, iterExpr, iterType, lhs, isAssign) {
+		const { keyType, valType } = getMapKeyValTypes(iterType, this.mod.checker);
+		const mapInfo = this.mod.getMapType(keyType, valType);
+
+		const mapTmp = this.acquireTemp(mapInfo.wType);
+		this.emitExpr(iterExpr, mapInfo.wType);
+		this.pushInstruction({ op: "local.set", index: mapTmp });
+
+		// Outer block for break
+		this.pushInstruction({ op: "block", blockType: "void" });
+		this.pushControl("break", stmt.label);
+
+		// If map is nil: break immediately
+		this.pushInstruction({ op: "local.get", index: mapTmp });
+		this.pushInstruction("ref.is_null");
+		const earlyBreakDepth = this.resolveBranchDepth(stmt.label, false);
+		this.pushInstruction({ op: "br_if", depth: earlyBreakDepth });
+
+		const currIdxTmp = this.acquireTemp("i32");
+		const nextIdxTmp = this.acquireTemp("i32");
+		const entryTmp = this.acquireTemp({
 			kind: "ref",
 			nullable: true,
-			typeIndex: arrInfo.typeIndex,
-		};
-		const hasVal = Boolean(lhs[1] && lhs[1].name !== "_");
-		const arrTmp = hasVal ? this.acquireTemp(arrWType) : null;
-		const offTmp = hasVal ? this.acquireTemp("i32") : null;
-		const lenTmp = this.acquireTemp("i32");
+			typeIndex: mapInfo.entryTypeIndex,
+		});
 
+		// currIdx = map.head (field 5)
+		this.pushInstruction({ op: "local.get", index: mapTmp });
+		this.pushInstruction({
+			op: "struct.get",
+			typeIndex: mapInfo.typeIndex,
+			fieldIndex: 5,
+		});
+		this.pushInstruction({ op: "local.set", index: currIdxTmp });
+
+		let keyLocalInfo = null;
+		if (lhs[0] && lhs[0].name !== "_") {
+			if (!isAssign) {
+				const lIdx = this._allocRangeVar(
+					lhs[0].name,
+					mapInfo.keyWType,
+					keyType,
+				);
+				keyLocalInfo = { index: lIdx, type: mapInfo.keyWType };
+			} else {
+				keyLocalInfo =
+					this.resolveLocal(lhs[0].name) ?? this.mod.resolveGlobal(lhs[0].name);
+			}
+		}
+
+		let valLocalInfo = null;
+		if (lhs[1] && lhs[1].name !== "_") {
+			if (!isAssign) {
+				const lIdx = this._allocRangeVar(
+					lhs[1].name,
+					mapInfo.valWType,
+					valType,
+				);
+				valLocalInfo = { index: lIdx, type: mapInfo.valWType };
+			} else {
+				valLocalInfo =
+					this.resolveLocal(lhs[1].name) ?? this.mod.resolveGlobal(lhs[1].name);
+			}
+		}
+
+		// Loop block
+		this.pushInstruction({ op: "loop", blockType: "void" });
+		this.pushControl("loop", stmt.label);
+
+		// Condition: currIdx == -1 -> break
+		this.pushInstruction({ op: "local.get", index: currIdxTmp });
+		this.pushInstruction({ op: "i32.const", value: -1 });
+		this.pushInstruction("i32.eq");
+		const breakDepth = this.resolveBranchDepth(stmt.label, false);
+		this.pushInstruction({ op: "br_if", depth: breakDepth });
+
+		// entry = map.entries[currIdx]
+		this.pushInstruction({ op: "local.get", index: mapTmp });
+		this.pushInstruction({
+			op: "struct.get",
+			typeIndex: mapInfo.typeIndex,
+			fieldIndex: 1,
+		});
+		this.pushInstruction({ op: "local.get", index: currIdxTmp });
+		this.pushInstruction({
+			op: "array.get",
+			typeIndex: mapInfo.entriesTypeIndex,
+		});
+		this.pushInstruction({ op: "local.set", index: entryTmp });
+
+		// nextIdx = entry.order_next (field 4)
+		this.pushInstruction({ op: "local.get", index: entryTmp });
+		this.pushInstruction({
+			op: "struct.get",
+			typeIndex: mapInfo.entryTypeIndex,
+			fieldIndex: 4,
+		});
+		this.pushInstruction({ op: "local.set", index: nextIdxTmp });
+
+		// If entry.active == 0 (field 5): currIdx = nextIdx; br 0 (continue next iteration)
+		this.pushInstruction({ op: "local.get", index: entryTmp });
+		this.pushInstruction({
+			op: "struct.get",
+			typeIndex: mapInfo.entryTypeIndex,
+			fieldIndex: 5,
+		});
+		this.pushInstruction({ op: "i32.const", value: 0 });
+		this.pushInstruction("i32.eq");
+		this.pushInstruction({ op: "if", blockType: "void" });
+		this.pushInstruction({ op: "local.get", index: nextIdxTmp });
+		this.pushInstruction({ op: "local.set", index: currIdxTmp });
+		this.pushInstruction({ op: "br", depth: 1 });
+		this.pushInstruction("end");
+
+		// Inner block for continue
+		this.pushInstruction({ op: "block", blockType: "void" });
+		this.pushControl("continue", stmt.label);
+
+		// Assign key variable
+		if (keyLocalInfo) {
+			this._emitRangeAssignStore(
+				lhs[0].name,
+				keyLocalInfo,
+				() => {
+					this.pushInstruction({ op: "local.get", index: entryTmp });
+					this.pushInstruction({
+						op: "struct.get",
+						typeIndex: mapInfo.entryTypeIndex,
+						fieldIndex: 0,
+					});
+					this._emitCopyMapEntry(keyType, mapInfo.keyWType);
+				},
+				keyType,
+				isAssign,
+			);
+		}
+
+		// Assign val variable
+		if (valLocalInfo) {
+			this._emitRangeAssignStore(
+				lhs[1].name,
+				valLocalInfo,
+				() => {
+					this.pushInstruction({ op: "local.get", index: entryTmp });
+					this.pushInstruction({
+						op: "struct.get",
+						typeIndex: mapInfo.entryTypeIndex,
+						fieldIndex: 1,
+					});
+					this._emitCopyMapEntry(valType, mapInfo.valWType);
+				},
+				valType,
+				isAssign,
+			);
+		}
+
+		// Body
+		const bodyBlock = stmt.body ?? stmt.block;
+		if (bodyBlock) {
+			this._emitRangeBoxes();
+			this.emitBlock(bodyBlock);
+		}
+
+		// End continue block
+		this.pushInstruction("end");
+
+		// Advance: currIdx = nextIdx
+		this.pushInstruction({ op: "local.get", index: nextIdxTmp });
+		this.pushInstruction({ op: "local.set", index: currIdxTmp });
+
+		// Loop back
+		this.pushInstruction({ op: "br", depth: 0 });
+
+		// End loop
+		this.pushInstruction("end");
+
+		// End break
+		this.pushInstruction("end");
+
+		this.releaseTemp(entryTmp, {
+			kind: "ref",
+			nullable: true,
+			typeIndex: mapInfo.entryTypeIndex,
+		});
+		this.releaseTemp(nextIdxTmp, "i32");
+		this.releaseTemp(currIdxTmp, "i32");
+		this.releaseTemp(mapTmp, mapInfo.wType);
+	}
+
+	// Evaluate the sliced/array range expression once into arr/off/len temps.
+	_emitRangeSeqSource(
+		iterExpr,
+		iterType,
+		{
+			isSlice,
+			isPtrToArr,
+			sliceInfo,
+			arrWType,
+			hasVal,
+			arrTmp,
+			offTmp,
+			lenTmp,
+		},
+	) {
 		if (isSlice) {
 			const sliceWType = {
 				kind: "ref",
@@ -4085,6 +4087,41 @@ export class StmtsEmitter {
 			this.pushInstruction("array.len");
 			this.pushInstruction({ op: "local.set", index: lenTmp });
 		}
+	}
+
+	// Range over a slice, array or pointer to array.
+	_emitRangeSeqForStmt(stmt, iterExpr, iterType, lhs, isAssign) {
+		const isSlice = isSliceType(iterType, this.mod.checker);
+		const isPtrToArr =
+			iterType?.kind === "pointer" &&
+			isArrayType(iterType.base, this.mod.checker);
+
+		const elemGoType = this._getArrayElemType(
+			isPtrToArr ? iterType.base : iterType,
+		);
+		const arrInfo = this.mod.getArrayType(elemGoType);
+		const sliceInfo = isSlice ? this.mod.getSliceType(elemGoType) : null;
+
+		const arrWType = {
+			kind: "ref",
+			nullable: true,
+			typeIndex: arrInfo.typeIndex,
+		};
+		const hasVal = Boolean(lhs[1] && lhs[1].name !== "_");
+		const arrTmp = hasVal ? this.acquireTemp(arrWType) : null;
+		const offTmp = hasVal ? this.acquireTemp("i32") : null;
+		const lenTmp = this.acquireTemp("i32");
+
+		this._emitRangeSeqSource(iterExpr, iterType, {
+			isSlice,
+			isPtrToArr,
+			sliceInfo,
+			arrWType,
+			hasVal,
+			arrTmp,
+			offTmp,
+			lenTmp,
+		});
 
 		const idxTmp = this.acquireTemp("i32");
 		this.pushInstruction({ op: "i32.const", value: 0 });
@@ -4222,8 +4259,6 @@ export class StmtsEmitter {
 		this.releaseTemp(lenTmp, "i32");
 		if (offTmp !== null) this.releaseTemp(offTmp, "i32");
 		if (arrTmp !== null) this.releaseTemp(arrTmp, arrWType);
-
-		restoreShadowed();
 	}
 
 	_initIterState(stmt) {

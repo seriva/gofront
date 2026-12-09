@@ -4,14 +4,6 @@
 import { isNumeric, iteratorYieldParams } from "../typechecker/types.js";
 import { someChild } from "./walk.js";
 
-let iterStateCounter = 0;
-
-// Numbers a `lower()` call's iterator state variables from 1 again, so a
-// build's names do not depend on the compiles before it.
-export function resetIterStateCounter() {
-	iterStateCounter = 0;
-}
-
 export function isIteratorRangeFor(stmt) {
 	if (stmt?.kind !== "ForStmt") return false;
 	const rangeExpr =
@@ -46,7 +38,10 @@ function buildYieldParamsAndAssignments(lhs, yieldTypes, isAssign) {
 	return { params, assignStmts };
 }
 
-export function getOrCreateIteratorFuncLit(stmt) {
+// `ctx` is the owning `lower()` call's `{ iterStateCounter }`, which numbers
+// its iterator state variables from 1 so a build's names do not depend on the
+// compiles before it. Backend callers pass none: they only read the memo.
+export function getOrCreateIteratorFuncLit(stmt, ctx) {
 	if (stmt._yieldFuncLit) return stmt._yieldFuncLit;
 
 	const rangeExpr =
@@ -56,7 +51,11 @@ export function getOrCreateIteratorFuncLit(stmt) {
 	const yieldTypes = rangeExpr?._yieldParams ?? info?.yieldParams ?? [];
 
 	if (!stmt._iterStateName) {
-		stmt._iterStateName = `__iterState$${++iterStateCounter}`;
+		if (!ctx)
+			throw new Error(
+				"internal compiler error: iterator state counter missing for an unlowered range-over-func loop",
+			);
+		stmt._iterStateName = `__iterState$${++ctx.iterStateCounter}`;
 	}
 
 	const isAssign = stmt.init?.kind === "AssignStmt";

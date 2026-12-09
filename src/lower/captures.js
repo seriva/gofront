@@ -185,7 +185,7 @@ function hasReturnInNode(n) {
 	return found;
 }
 
-function hasIteratorWithReturn(body) {
+function hasIteratorWithReturn(body, ctx) {
 	let found = false;
 	const check = (x) => {
 		if (!x || typeof x !== "object" || found) return;
@@ -195,7 +195,7 @@ function hasIteratorWithReturn(body) {
 		}
 		if (x.kind === "FuncLit") return;
 		if (isIteratorRangeFor(x)) {
-			const lit = getOrCreateIteratorFuncLit(x);
+			const lit = getOrCreateIteratorFuncLit(x, ctx);
 			if (hasReturnInNode(lit?.body)) {
 				found = true;
 				return;
@@ -210,11 +210,11 @@ function hasIteratorWithReturn(body) {
 	return found;
 }
 
-function synthesizeNamedReturns(fn) {
+function synthesizeNamedReturns(fn, ctx) {
 	if (
 		fn.returnType &&
 		!fn.returnType._namedReturns &&
-		hasIteratorWithReturn(fn.body)
+		hasIteratorWithReturn(fn.body, ctx)
 	) {
 		const ret = fn.returnType;
 		if (ret.name !== "void") {
@@ -243,14 +243,15 @@ export function namedReturnSlotName(r, index) {
 /**
  * Analyzes a function or method declaration for closures and their captured variables.
  * @param {Object} fnDecl AST FuncDecl or FuncLit node
+ * @param {{ iterStateCounter: number }} [ctx] the owning lower() call's counter
  * @returns {CaptureAnalysis}
  */
-export function analyzeCaptures(fnDecl) {
+export function analyzeCaptures(fnDecl, ctx = { iterStateCounter: 0 }) {
 	const result = new CaptureAnalysis();
 	if (!fnDecl?.body) return result;
 
 	// Synthesize named returns if not already present, so iterator returns can share boxed slots
-	synthesizeNamedReturns(fnDecl);
+	synthesizeNamedReturns(fnDecl, ctx);
 
 	// Collect parameters, receiver and named returns of the root function.
 	// Block-local declarations are added lexically as walkClosures traverses.
@@ -269,7 +270,7 @@ export function analyzeCaptures(fnDecl) {
 	const mutatedVars = collectMutatedVars(fnDecl.body);
 
 	const handleIteratorRange = (node, scopeStack, enclosingFn) => {
-		const funcLit = getOrCreateIteratorFuncLit(node);
+		const funcLit = getOrCreateIteratorFuncLit(node, ctx);
 		if (node._iterStateName) {
 			scopeStack[scopeStack.length - 1].add(node._iterStateName);
 			result.mutatedCaptures.add(node._iterStateName);
@@ -309,7 +310,7 @@ export function analyzeCaptures(fnDecl) {
 
 	const handleFuncLit = (node, scopeStack, enclosingFn) => {
 		if (!node._isYieldClosure) {
-			synthesizeNamedReturns(node);
+			synthesizeNamedReturns(node, ctx);
 		}
 		const paramScope = new Set();
 		for (const p of node.params ?? []) {

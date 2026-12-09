@@ -1,7 +1,8 @@
 # Compiler Architecture Hardening — Design Plan
 
 **Version:** v2.2.0  
-**Status:** Draft  
+**Status:** Completed (2026-12-09)  
+**Base branch:** main  
 **Related:** Predecessor: v2.0.0 plans (`incremental-builds`, `wasm-struct-types`, `js-dead-code-elimination`); Siblings: [post-2.0-cleanup-plan.md](post-2.0-cleanup-plan.md) (owns dead methods/exports, shared predicates `isExported`/`isVoid`/`methodOf`/`mentionsTypeParam`, WASM bucket-probe/copy-loop extraction, and `test/unit/` consolidation), v2.1.0 [tooling-dts-templ-plan.md](../v2.1.0/tooling-dts-templ-plan.md) (owns `filesSignature` ctime), v2.1.0 [checker-generics-and-scopes-plan.md](../v2.1.0/checker-generics-and-scopes-plan.md) (owns `check-baseline.txt` `R8`/`R9`), v2.1.0 [wasm-backend-fixes-plan.md](../v2.1.0/wasm-backend-fixes-plan.md) (defers `v128Conv` and `compileWasmModule` here). Cross-plan order: Phase 5 Task 5.2 and `post-2.0-cleanup-plan.md` Task 2.2 both rewrite `emitMapSet`; `post-2.0-cleanup-plan.md` runs first (roadmap v2.2.0 order: correctness-fixes → test-suite-hardening → post-2.0-cleanup → this plan → compiler-pipeline-and-ir), so Task 5.2 builds on its `_emitMapBucketProbe` (see Invariants). Reviewed 2026-12-02 (`/bs-plan review`): JS BigInt root moved to the constant emitter, Phase 2 reordered around the live `userEmitter.memo`, `make` aliasing siblings added. Split 2026-12-04: former Phase 4 (JS `make` freshness, 64-bit constants) moved to [correctness-fixes-plan.md](correctness-fixes-plan.md); later phases renumbered. Reviewed 2026-12-04 (`/bs-plan review`, `main` `5c7ab6d5`): `boundary.js` `wTypeKey` folded into the `wasmTypeKey` root (new Task 4.2), `iterStateCounter` threaded through `lower/captures.js` (Task 1.3 split into 1.3/1.4), latent Phase 1 hazards get regression tests, clone keeps `_line`/`_col`, line refs refreshed.  
 **Release note:** Fixes package-cache keys that could be identical for two different packages, and hardens internal compiler isolation, package-cache immutability and memory use, and WebAssembly emitter structure; no language or CLI changes.  
 
@@ -107,89 +108,89 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02) showed that several items 
 ## Implementation Tasks
 
 ### Phase 1: Eliminate per-compile module-level mutable state
-- [ ] Task 1.1: Move `v128Conv` off module scope in `src/backend/wasm/boundary.js`
+- [x] Task 1.1: Move `v128Conv` off module scope in `src/backend/wasm/boundary.js`
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js` (regression test, passes before and after — the hazard is latent: compile a SIMD module with `v128` boundary exports, then a non-SIMD module, then a second SIMD module with a different import count in the same process, asserting valid WASM and expected results)
   - Done when: `const v128Conv = { from: null, to: null }` at module scope is removed, `v128Conv` is created per `addBoundaryHelpers` call with `fromExt`/`toExt` built as closures over it, `grep -n "^const v128Conv\|^function fromExt\|^function toExt" src/backend/wasm/boundary.js` prints nothing, and `node test/unit/run.js wasm/boundary.test.js wasm/simd.test.js` + `npm run check` pass.
-- [ ] Task 1.2: Replace module-level `recvCounter` and `bundled` in `src/backend/wasm/method-expr.js` with per-call context
+- [x] Task 1.2: Replace module-level `recvCounter` and `bundled` in `src/backend/wasm/method-expr.js` with per-call context
   - Files: `src/backend/wasm/method-expr.js`
   - Test: `test/unit/wasm/closures.test.js` (regression test, passes before and after — both globals are reset on entry today: trigger the `assertForwardable` error on a stdlib callback value in WASM, then compile a separate valid WASM program using method values and assert clean compilation and identical deterministic output across repeated compiles)
   - Done when: `let recvCounter` and `let bundled` are removed from module scope, `desugarMethodExprs` passes a fresh `{ recvCounter: 0, bundled: bundledPackages }` context through its helpers, and `node test/unit/run.js wasm/closures.test.js wasm/generics.test.js` + `npm run check` pass.
-- [ ] Task 1.3: Replace module-level `defargCounter` and `fwdCounter` with per-call contexts
+- [x] Task 1.3: Replace module-level `defargCounter` and `fwdCounter` with per-call contexts
   - Files: `src/lower/functions.js`
   - Test: `test/unit/compiler/lower.test.js` (regression test: `normalizeDefers` and `splitForwardedTuples` on two fresh parses of the same program with `defer f(x)`, deferred method values, and forwarded tuples yield identical `__defarg$N`/`__defrecv$N`/`__deffn$N`/`__fwd$N` names, also after a first call that throws mid-walk)
   - Done when: `grep -nE "^let (defargCounter|fwdCounter)" src/lower/functions.js` prints nothing, both counters live on per-call context objects, and `node test/unit/run.js compiler/lower.test.js wasm/defer_recover.test.js` + `npm run check` pass.
-- [ ] Task 1.4: Thread `iterStateCounter` through `lower()` → `analyzeCaptures` → `getOrCreateIteratorFuncLit`
+- [x] Task 1.4: Thread `iterStateCounter` through `lower()` → `analyzeCaptures` → `getOrCreateIteratorFuncLit`
   - Files: `src/lower/range.js`, `src/lower/captures.js`, `src/lower/index.js`
   - Test: `test/unit/compiler/lower.test.js` (failing test written first: `range.js` no longer exports `resetIterStateCounter`; `getOrCreateIteratorFuncLit(stmt)` without a context on a range-over-func `ForStmt` lacking `_iterStateName` throws an internal-error message (assert the substring), while with a memoized `_iterStateName` it returns the cached literal; two `lower()` calls on fresh parses of a program with range-over-func in `main`, a closure, and a generic function produce identical `_iterStateName`s starting at `__iterState$1`)
   - Done when: zero module-level `let *Counter` remain in `src/lower/`, `lower()` owns the iterator-state counter, no WASM backend call mints a name (the backend call sites are unchanged), and `node test/unit/run.js compiler/lower.test.js wasm/` + `npm run check` pass.
 
 ### Phase 2: Package cache immutability, canonical hashing & bounded memo
-- [ ] Task 2.1: Make `userEmitter.memo` a bounded `LruMemo` class instance
+- [x] Task 2.1: Make `userEmitter.memo` a bounded `LruMemo` class instance
   - Files: `src/link/user-js.js`
   - Test: `test/unit/compiler/reachability-user.test.js` (failing test written first, on a standalone emitter `userEmitter(null, new Map(), new Set(), {}, [])` — `userJs` is private and the constructor needs no checker: `memo.set` of 65 distinct keys leaves `memo.size === 64` and evicts the oldest, a `memo.get` hit refreshes a key so it survives the next eviction, and `Object.getPrototypeOf(memo) !== Map.prototype` so `deepFreeze` leaves it live)
   - Done when: `userEmitter()` returns `memo: new LruMemo(MAX_USER_JS_MEMO)` (cap 64, LRU eviction), `userJs` uses `memo.get`/`memo.set`, and `node test/unit/run.js compiler/reachability-user.test.js compiler/dce-funcs.test.js compiler/ast-reusability.test.js` + `npm run check` pass.
-- [ ] Task 2.2: Guard `Map` and `Set` mutators in `deepFreeze` (idempotently)
+- [x] Task 2.2: Guard `Map` and `Set` mutators in `deepFreeze` (idempotently)
   - Files: `src/link/package-cache.js`
   - Test: `test/unit/compiler/package-cache.test.js` (failing tests written first: (1) `freezeUnit` on an object holding a `Map` and a `Set` → `.set()`/`.delete()`/`.clear()` and `.add()`/`.delete()`/`.clear()` throw `TypeError` while `.get()`, `.has()`, `.size`, and iteration still work; (2) `freezeUnit` twice on two objects sharing one `Map` does not throw `Cannot redefine property`)
   - Done when: `deepFreeze` installs mutator stubs only on not-yet-frozen `Map`/`Set` instances before `Object.freeze`, the `ast-reusability.test.js` frozen default-cache tests pass on `js`/`both`/`wasm` (no `Cannot mutate frozen Map` from `userJs`), and `node test/unit/run.js compiler/package-cache.test.js compiler/ast-reusability.test.js` + `npm run check` pass.
-- [ ] Task 2.3: Fix `summaryHash` length-prefixed framing, `Map` sort comparator, and deterministic `Set` order
+- [x] Task 2.3: Fix `summaryHash` length-prefixed framing, `Map` sort comparator, and deterministic `Set` order
   - Files: `src/link/package-cache.js`
   - Test: `test/unit/compiler/package-cache.test.js` (failing tests written first: (1) `exportedSymbols` `new Map([["A", "x,sB,sy"]])` vs `new Map([["A", "x"], ["B", "y"]])` produce distinct hashes (identical today), and `reachedTypes` `["a,sb"]` vs `["a", "b"]` likewise; (2) a `Set` with entries inserted in order `["b", "a"]` vs `["a", "b"]` produces the same hash (different today); (3) `Map` keys with equal string forms sort without comparator violations)
   - Done when: `summaryHash` uses length-prefixed framing, a 3-way `Map` comparator returning `0` on equality, and deterministic `Set` ordering, and `node test/unit/run.js compiler/package-cache.test.js` + `npm run check` pass.
 
 ### Phase 3: Targeted AST hygiene — clone helper, dead `._*` tags & WASM link rewrites
-- [ ] Task 3.1: Replace `JSON.parse(JSON.stringify(target))` in `_expandGenericStructDefs` and remove dead `decl._returnType`
+- [x] Task 3.1: Replace `JSON.parse(JSON.stringify(target))` in `_expandGenericStructDefs` and remove dead `decl._returnType`
   - Files: `src/typechecker/index.js`
   - Test: `test/unit/types/generics.test.js` (failing test written first: no compile path reaches the hazard today (review probe: cached-AST rebuild passes), so build the case directly — parse `type Base struct{ Next *Base; N int64 }` and `type S[T any] Base`, attach a cyclic `_type` and a `BigInt` `_const` to the `Base` `StructType` node, then call the checker's `_expandGenericStructDefs(decls)` → no `Converting circular structure to JSON` / `Do not know how to serialize a BigInt`, the clone keeps `_line`/`_col` but has no other `_*` keys, and it shares no node objects with `Base`; also assert `decl._returnType` is undefined after checking)
   - Done when: Zero `JSON.parse(JSON.stringify(...))` calls remain in `src/`, `_expandGenericStructDefs` uses a structural `StructType` AST clone helper, `decl._returnType` is removed, and `node test/unit/run.js types/generics.test.js` + `npm run check` pass.
-- [ ] Task 3.2: Remove remaining dead write-only checker `._*` tags (`_sharedElem`, `_genericType`, `_rhsTypes`)
+- [x] Task 3.2: Remove remaining dead write-only checker `._*` tags (`_sharedElem`, `_genericType`, `_rhsTypes`)
   - Files: `src/typechecker/expressions.js`, `src/typechecker/resolve.js`, `src/typechecker/statements.js`
   - Test: `test/unit/compiler/ast-reusability.test.js` (failing test written first: compile a program exercising shared buffer indexing, generic type refs, comma-ok assignments, and multi-value assignments, and assert none of `_sharedElem`, `_genericType`, or `_rhsTypes` appear on the checked AST)
   - Done when: All writes to `_sharedElem`, `_genericType`, and `_rhsTypes` are removed, `grep` confirms 0 occurrences in `src/`, and `node test/unit/run.js types/ compiler/ast-reusability.test.js` + `npm run check` pass.
-- [ ] Task 3.3: Convert `link/wasm.js` in-place `.kind =` + `delete` rewrites to parent-slot node replacement and remove dead `_liftedName`
+- [x] Task 3.3: Convert `link/wasm.js` in-place `.kind =` + `delete` rewrites to parent-slot node replacement and remove dead `_liftedName`
   - Files: `src/link/wasm.js`, `src/backend/wasm/index.js`
   - Test: `test/unit/compiler/link.test.js` (failing test written first: call `lowerStdlibRefs` and linked WASM compilation on bundled cross-package calls, stdlib generic calls, and `json.NewDecoder` stream calls; keep a reference to each original `SelectorExpr` before the call and assert it is still a `SelectorExpr` afterwards, while the parent slot now holds an `Ident` with no `expr`/`field` keys that keeps the selector's `_type`/`_line`/`_col`; the existing `link.test.js:442-480` assertions on `call.func` stay as they are; also assert `_liftedName` is not written)
   - Done when: Zero `.kind =` and `delete node.expr`/`delete node.field` mutations remain in `src/link/wasm.js`, `_liftedName` is removed from `src/backend/wasm/index.js`, and `node test/unit/run.js compiler/link.test.js wasm/` + `npm run check` pass.
 
 ### Phase 4: Canonical WASM type keys & `addBoundaryHelpers` / `compileWasmModule` decomposition
-- [ ] Task 4.1: Add `wasmTypeKey`, `wasmSigKey`, and `wasmTypesEqual` and replace all 7 `JSON.stringify` WASM type-key sites
+- [x] Task 4.1: Add `wasmTypeKey`, `wasmSigKey`, and `wasmTypesEqual` and replace all 7 `JSON.stringify` WASM type-key sites
   - Files: `src/backend/wasm/types.js`, `src/backend/wasm/module-emitter.js`, `src/backend/wasm/emit.js`
   - Test: `test/unit/wasm/encode.test.js` (failing unit tests written first for `wasmTypeKey`, `wasmSigKey`, and `wasmTypesEqual`: primitive strings, numeric valtypes (`n<n>`), nullable vs non-nullable `typeIndex` and `heapType` refs give distinct keys, nullable refs spell `r<idx>`/`h<heap>`, every key matches `/^[A-Za-z0-9_]+$/`, and key-order independence `{ kind: "ref", nullable: true, typeIndex: 4 }` vs `{ typeIndex: 4, nullable: true, kind: "ref" }`)
   - Done when: All 7 `JSON.stringify` `wType` keying/comparison sites in `module-emitter.js` and `emit.js` use `wasmTypeKey`/`wasmSigKey`/`wasmTypesEqual`, `node test/unit/run.js wasm/` passes, and `npm run check` passes.
-- [ ] Task 4.2: Replace `boundary.js` `wTypeKey` with `wasmTypeKey`
+- [x] Task 4.2: Replace `boundary.js` `wTypeKey` with `wasmTypeKey`
   - Files: `src/backend/wasm/boundary.js`, `src/backend/wasm/module-emitter.js`
   - Test: `test/unit/wasm/boundary.test.js` (failing test written first: `boundary.js` no longer exports `wTypeKey`; a boundary module exporting `[]Point`, `[3]Point`, `map[string]Point`, and `map[int][]float32` produces the same facade identifiers (`mapin_*`, `__impl$*`, slice/array helper names) as before — hard-code the names captured on `main` before the change)
   - Done when: `grep -rn "wTypeKey" src` prints nothing, `classifySlice`/`classifyArray` keys and `getMapType` keys use `wasmTypeKey`, and `node test/unit/run.js wasm/` + `npm run check` pass.
-- [ ] Task 4.3: Decompose `addBoundaryHelpers` (576L) into per-category helper builders
+- [x] Task 4.3: Decompose `addBoundaryHelpers` (576L) into per-category helper builders
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js` (verify SIMD, struct, anonymous struct, array, slice, map, closure, interface, shared buffer, error, and const/var boundary exports compile to valid WASM and pass all assertions)
   - Done when: `addBoundaryHelpers` is under 120 lines and delegates to `addSimdBoundaryHelpers`, `addAggregateBoundaryHelpers`, and `addCallableAndGlobalBoundaryHelpers`, and `node test/unit/run.js wasm/boundary.test.js wasm/simd.test.js` + `npm run check` pass.
-- [ ] Task 4.4: Decompose `compileWasmModule` (877L) into its 5 pipeline stage helpers
+- [x] Task 4.4: Decompose `compileWasmModule` (877L) into its 5 pipeline stage helpers
   - Files: `src/backend/wasm/index.js`
   - Test: `test/unit/wasm/closures.test.js` and `test/unit/wasm/generics.test.js` (verify multi-function, closure-lifting, generic, interface-dispatch, and boundary-linked WASM modules pass `WebAssembly.validate` and produce identical output)
   - Done when: `compileWasmModule` is under 120 lines and delegates cleanly to `collectModuleDecls`, `prescanModuleImports`, `registerModuleFuncs`, `emitModuleBodies`, and `emitModuleBoundary`, and `node test/unit/run.js wasm/` + `npm run check` pass.
 
 ### Phase 5: Decompose `emitRangeForStmt` & `emitMapSet`
-- [ ] Task 5.1: Decompose `emitRangeForStmt` (706L) into per-iterable emitters
+- [x] Task 5.1: Decompose `emitRangeForStmt` (706L) into per-iterable emitters
   - Files: `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/wasm/arrays.test.js` and `test/unit/language/range-assign.test.js` (verify integer range incl. wide `i64`/`uint32`, UTF-8 string rune range, map range with nil-map/deleted-entry handling, shared-buffer range, and slice/array range with `break`/`continue`/labels and variable shadowing all pass)
   - Done when: `emitRangeForStmt` dispatches to `_emitRangeIntForStmt`, `_emitRangeStringForStmt`, `_emitRangeMapForStmt`, and `_emitRangeSeqForStmt` (each focused and under 200 lines), and `node test/unit/run.js wasm/ language/range-assign.test.js` + `npm run check` pass.
-- [ ] Task 5.2: Decompose `emitMapSet` (534L) into growth, rehash, and entry-insertion helpers
+- [x] Task 5.2: Decompose `emitMapSet` (534L) into growth, rehash, and entry-insertion helpers
   - Files: `src/backend/wasm/emit-maps.js`
   - Test: `test/unit/wasm/map-keys.test.js` (verify map insert, overwrite, growth past initial capacity, bucket rehash preserving insertion order, delete+reinsert via free list, and struct/array key copying on insert all pass `WebAssembly.validate` and runtime assertions)
   - Done when: `emitMapSet` is under 150 lines and delegates to `_emitMapGrowEntries`, `_emitMapGrowAndRehashBuckets`, and `_emitMapInsertEntry` (preserving any shared bucket-probe helper from `post-2.0-cleanup-plan.md`), and `node test/unit/run.js wasm/` + `npm run check` pass.
 
 ### Phase 6: Zero Biome warnings & promote unused-symbol rules to errors
-- [ ] Task 6.1: Clear all 5 Biome warnings in `src/`
+- [x] Task 6.1: Clear all 5 Biome warnings in `src/`
   - Files: `src/backend/wasm/emit-builtins.js`, `src/typechecker/assignability.js`
   - Test: `npm run check` (verify 0 Biome warnings in `src/`) and `node test/unit/run.js types/ wasm/`
   - Done when: Unused import `isComplex` and unused variable `func` in `emit-builtins.js`, and unused import `constValueText` and unused parameters `op`/`node` in `assignability.js` (whichever remain after the earlier v2.2.0 plans; re-run `npx biome check src` first and clear any new ones the same way) are resolved with zero warnings in `src/`.
-- [ ] Task 6.2: Clear all 3 Biome warnings in `test/unit/`
+- [x] Task 6.2: Clear all 3 Biome warnings in `test/unit/`
   - Files: `test/unit/language/range-assign.test.js`, `test/unit/language/slices.test.js`, `test/unit/wasm/simd.test.js`
   - Test: `node test/unit/run.js language/range-assign.test.js language/slices.test.js wasm/simd.test.js` and `npm run check`
   - Done when: Unused import `assertJsProgramOutput`, useless escape `\"`, and `useMathMinMax` ternary warnings (plus any new `test/` warning an earlier v2.2.0 plan introduced) are cleared and `npx biome check .` reports `Found 0 warnings`.
-- [ ] Task 6.3: Promote Biome unused-symbol rules to `"error"` in `biome.json`
+- [x] Task 6.3: Promote Biome unused-symbol rules to `"error"` in `biome.json`
   - Files: `biome.json`
   - Test: `npm run check` (plus negative probe confirming an unused import in a temporary file fails `npx biome check` with non-zero exit code)
   - Done when: `biome.json` sets `correctness.noUnusedImports`, `correctness.noUnusedVariables`, and `correctness.noUnusedFunctionParameters` to `"error"`, and `npm run check && npm test` passes with 0 warnings.

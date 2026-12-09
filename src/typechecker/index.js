@@ -11,6 +11,7 @@
 //   assignability.js  — assertAssignable, binaryResultType, implements
 
 import { assignabilityMethods } from "./assignability.js";
+import { cloneStructTypeNode } from "./clone-ast.js";
 import { constantCheckMethods } from "./constants.js";
 import { expressionCheckMethods } from "./expressions.js";
 import { commaOkOperand, goFuncType, scanStores } from "./host-func.js";
@@ -1368,7 +1369,7 @@ export class TypeChecker {
 			// cloning it would also choke on an AST a previous target pass
 			// annotated with cycles.
 			if (target?.kind === "StructType" && target !== d.type)
-				d.type = JSON.parse(JSON.stringify(target));
+				d.type = cloneStructTypeNode(target);
 		}
 	}
 
@@ -2585,7 +2586,6 @@ export class TypeChecker {
 		if (this._deferCount > 0) decl.body._hasDefer = true;
 		this._deferCount = savedDefer;
 		this._labels = savedLabels;
-		decl._returnType = returnType;
 	}
 
 	_checkMissingReturn(decl, returnType, kind) {

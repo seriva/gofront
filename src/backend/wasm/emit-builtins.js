@@ -12,7 +12,6 @@ import {
 	ERROR_STRUCT,
 	getMapKeyValTypes,
 	isArrayType,
-	isComplex,
 	isComplex64,
 	isFuncType,
 	isMapType,
@@ -733,7 +732,7 @@ export class BuiltinsEmitter {
 	}
 
 	_emitBuiltinPrint(call) {
-		const { func, args } = call;
+		const { args } = call;
 		const isPrintln = call._builtinName === "println";
 		if (args.length === 0 && isPrintln) {
 			const logIdx = this.mod.getPrintlnEmptyIndex();

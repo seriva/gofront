@@ -793,7 +793,11 @@ test("F32x4 operations match a scalar [4]float32 reference on both backends", as
 				}
 				assertLanes(
 					mod.Select(...fa, ...fb),
-					fa.map((v, i) => (v < fb[i] ? v : fb[i])),
+					fa.map((v, i) => {
+						// Not Math.min: it orders -0 before +0, Select keeps fb[i].
+						if (v < fb[i]) return v;
+						return fb[i];
+					}),
 					`${target} select`,
 				);
 			}

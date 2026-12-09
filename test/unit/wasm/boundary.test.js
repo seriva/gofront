@@ -2,6 +2,7 @@
 // Phase 5a/5b: JS <-> WASM boundary (values, slices, handles) and
 // Phase 5c: single app.wasm linking through the compiler pipeline.
 
+import * as boundaryModule from "../../../src/backend/wasm/boundary.js";
 import { CompileError, InternalCompilerError } from "../../../src/compiler.js";
 import {
 	assert,
@@ -2031,6 +2032,43 @@ func main() { _ = sim.Scale }
 	assert(Object.is(out[1], -0), "-0 survives");
 });
 
+test("v128 boundary state does not leak between sequential compiles", async () => {
+	const main = `package main
+
+import "./sim"
+
+func main() { _ = sim.Scale }
+`;
+	const plain = `//gofront:target wasm
+package sim
+
+func Scale(a int32, k int32) int32 { return a * k }
+`;
+	const simdWithImports = `//gofront:target wasm
+package sim
+
+import "gofront/simd"
+
+func Scale(v simd.F32x4, k float32) simd.F32x4 { return v.Mul(simd.Splat(k)) }
+`;
+	const run = async (src, call) => {
+		const res = await compileHybridProject(
+			{ "sim/sim.go": src, "main.go": main },
+			{ exports: ["Scale"] },
+		);
+		call(res.mod);
+	};
+	const simdCall = (m) =>
+		assertEqual(
+			JSON.stringify(Array.from(m.Scale(new Float32Array([1, 2, 3, 4]), 2))),
+			"[2,4,6,8]",
+		);
+	await run(SIMD_BOUNDARY("wasm"), simdCall);
+	await run(plain, (m) => assertEqual(m.Scale(3, 4), 12));
+	await run(simdWithImports, simdCall);
+	await run(SIMD_BOUNDARY("wasm"), simdCall);
+});
+
 section("JS <-> WASM boundary — []simd.F32x4");
 
 for (const target of ["wasm"]) {
@@ -4005,4 +4043,59 @@ func main() {
 `,
 	});
 	assertEqual(res.lines.join("\n"), "true true inner\ninner 42");
+});
+
+section("WASM Boundary — canonical type keys");
+
+test("boundary.js has no private wTypeKey and facade identifiers are stable", async () => {
+	assertEqual("wTypeKey" in boundaryModule, false);
+	const res = await compileHybridProject({
+		"shapes/shapes.go": `//gofront:target wasm
+package shapes
+
+type Point struct { X, Y float64 }
+
+func Pts(ps []Point) float64 { return ps[0].X }
+func Arr(ps [3]Point) float64 { return ps[0].X }
+func M(m map[string]Point) float64 { return m["a"].X }
+func N(m map[int][]float32) int { return len(m[1]) }
+func Mk() []Point { return []Point{{1, 2}} }
+func MkM() map[string]Point { return map[string]Point{"a": {1, 2}} }
+func MkN() map[int][]float32 { return map[int][]float32{1: {1}} }
+`,
+		"main.go": `package main
+
+import "./shapes"
+
+func main() {
+	println(shapes.Pts([]shapes.Point{{1, 2}}), shapes.Arr([3]shapes.Point{}), shapes.M(map[string]shapes.Point{"a": {3, 4}}), shapes.N(map[int][]float32{1: {2}}))
+	_ = shapes.Mk()
+	_ = shapes.MkM()
+	_ = shapes.MkN()
+}
+`,
+	});
+	assertEqual(res.lines.join("\n"), "1 0 3 1");
+	for (const name of [
+		"__gfw_arrin_r0",
+		"__gfw_arrout_r0",
+		"__gfw_arrview_r0",
+		"__gfw_arrzero_r0",
+		"__gfw_mapin_m_externref_r0",
+		"__gfw_mapin_m_i64_r24",
+		"__gfw_mapout_m_externref_r0",
+		"__gfw_mapout_m_i64_r24",
+		"__gfw_slin_externref",
+		"__gfw_slin_f32",
+		"__gfw_slin_i64",
+		"__gfw_slin_r0",
+		"__gfw_slin_r24",
+		"__map_keys_m_externref_r0",
+		"__map_new_m_i64_r24",
+		"__array_get_r0",
+		"__slice_get_r24",
+		"__slice_new_f32",
+	]) {
+		assert(res.js.includes(name), `missing facade identifier ${name}`);
+	}
 });

@@ -182,7 +182,6 @@ export const statementCheckMethods = {
 		this._declareDefineVars(stmt, [rhs[0], BOOL], scope);
 		if (stmt.lhs.every((e) => e._redecl || (e.name ?? e) === "_"))
 			this.err("no new variables on left side of :=", stmt.lhs[0]);
-		stmt._rhsTypes = [rhs[0], BOOL];
 		return true;
 	},
 
@@ -266,7 +265,6 @@ export const statementCheckMethods = {
 		if (allRedecl && stmt.lhs.length > 0) {
 			this.err("no new variables on left side of :=", stmt.lhs[0]);
 		}
-		stmt._rhsTypes = [resolvedBase.value, BOOL];
 		return true;
 	},
 
@@ -303,7 +301,6 @@ export const statementCheckMethods = {
 		if (allRedecl && stmt.lhs.length > 0) {
 			this.err("no new variables on left side of :=", stmt.lhs[0]);
 		}
-		stmt._rhsTypes = rhsFlat.map((t) => defaultType(t) ?? ANY);
 	},
 
 	_checkAssignCommaOkMap(stmt, scope) {

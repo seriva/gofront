@@ -121,7 +121,7 @@ test("append growth zero-fills string array elements", async () => {
 			`	s := make([][1]string, 3)
 	s = append(s, [1]string{})
 	s2 := s[:cap(s)]
-	fmt.Println(s2[len(s2)-1][0] == \"\")`,
+	fmt.Println(s2[len(s2)-1][0] == "")`,
 		),
 		"true\n",
 	);

@@ -2,7 +2,7 @@
 // Installed as a mixin on TypeChecker.prototype.
 
 import { constIntValue, floatConstOf, realOfConst } from "./const-fold.js";
-import { constValueText, exprText, operandKind } from "./operand-text.js";
+import { exprText, operandKind } from "./operand-text.js";
 import { operandKindOf, operatorDefined } from "./operators.js";
 import { sharedInfo } from "./stdlib/shared.js";
 import {
@@ -322,7 +322,7 @@ export const assignabilityMethods = {
 	_checkTypeParamOperator(op, lt, rt, node) {
 		if (!node) return;
 		if (op === "==" || op === "!=") {
-			this._checkTypeParamComparable(op, lt, rt, node);
+			this._checkTypeParamComparable(lt, rt, node);
 			return;
 		}
 		const isShift = op === "<<" || op === ">>";
@@ -430,7 +430,7 @@ export const assignabilityMethods = {
 	// `==` and `!=` need every type in the type set to be comparable; a
 	// constraint without a type set must itself be `comparable`. A comparison
 	// with `nil` follows the nil rule instead.
-	_checkTypeParamComparable(op, lt, rt, node) {
+	_checkTypeParamComparable(lt, rt, node) {
 		if (isNil(lt) || isNil(rt)) return;
 		for (const [t, operand] of [
 			[lt, node.left],
@@ -1177,7 +1177,7 @@ export const assignabilityMethods = {
 		if (isUntyped(source) && this._isUntypedAssignable(target, source)) return;
 		if (this._checkNumericCoercion(target, source, at, ctx, operand ?? at))
 			return;
-		if (this._checkArrayAssignable(target, source, at, mismatch)) return;
+		if (this._checkArrayAssignable(target, source, mismatch)) return;
 		if (this._checkTypedArrayAssignable(target, source, at, operand ?? at, ctx))
 			return;
 		if (this._checkFuncAssignable(target, source, mismatch)) return;
@@ -1901,7 +1901,7 @@ export const assignabilityMethods = {
 		);
 	},
 
-	_checkArrayAssignable(target, source, node, mismatch) {
+	_checkArrayAssignable(target, source, mismatch) {
 		if (target.kind === "array" && source.kind === "array") {
 			if (
 				target.size != null &&

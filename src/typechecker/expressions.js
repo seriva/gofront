@@ -680,7 +680,7 @@ export const expressionCheckMethods = {
 	_checkAnyEquality(expr, lt, rt) {
 		if (expr.op !== "==" && expr.op !== "!=") return null;
 		if (lt?.kind === "typeParam" || rt?.kind === "typeParam") {
-			this._checkTypeParamComparable(expr.op, lt, rt, expr);
+			this._checkTypeParamComparable(lt, rt, expr);
 			return null;
 		}
 		// Only a Go `any` beside a typed value is checked; a JS-dynamic operand
@@ -1634,7 +1634,6 @@ export const expressionCheckMethods = {
 			return btu.value;
 		}
 		if (btu.kind === "shared") {
-			expr._sharedElem = btu.elem;
 			const idx = this._constIntValue(expr.index, scope);
 			if (idx !== null && idx < 0)
 				this.err(`invalid index ${idx} (index must not be negative)`, expr);
