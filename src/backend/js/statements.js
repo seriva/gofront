@@ -18,7 +18,7 @@ import {
 	isComplex,
 	isComplex64,
 	isTypedArraySlice,
-	liveStructFields,
+	ownStructFields,
 } from "../../typechecker/types.js";
 import { jsMemberName, jsSafeName } from "./names.js";
 
@@ -1376,7 +1376,8 @@ export const statementGenMethods = {
 	_emitCopyInto(dst, src, type) {
 		const base = this._aggregateBase(type);
 		if (base.kind === "struct") {
-			for (const [name, ft] of liveStructFields(base)) {
+			// A promoted field is copied with the embedded value that holds it.
+			for (const [name, ft] of ownStructFields(base)) {
 				if (name === "_") continue;
 				const f = `.${jsMemberName(name)}`;
 				if (this._aggregateBase(ft))

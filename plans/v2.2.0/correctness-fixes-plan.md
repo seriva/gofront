@@ -129,11 +129,11 @@ Scheduled from review follow-ups (2026-12-04): PR #372 entry (struct's own metho
 
 ### Phase 4: WASM boundary embedded structs and promoted interface methods
 Scheduled from review follow-ups (2026-12-08): PR #372 and PR #377 entries in `src/backend/wasm/boundary.js` (lands before `compiler-architecture-hardening-plan.md` Phase 4 decomposes `addBoundaryHelpers`).
-- [ ] Task 4.1: Align `genHandleStruct` and `genBothStruct` constructor arguments with promoted embedded struct fields (PR #377)
+- [x] Task 4.1: Align `genHandleStruct` and `genBothStruct` constructor arguments with promoted embedded struct fields (PR #377)
+  - Files: `src/backend/wasm/boundary.js`, `src/backend/js/{index,expressions,statements,type-info,runtime}.js`, `src/typechecker/{types,expressions}.js`
+  - Test: `test/unit/wasm/boundary.test.js` (`type Base struct{ X int }; type Box struct{ Base; Name string }` with `w.Box{Base: w.Base{X: 7}, Name: "b"}` → `7 b`, `both` `Pair{Base; B string}` → `15 hi!`, and `w.Echo(a) == a` + `map[sh.Pair]int{a: 1}[w.Echo(a)]` + nested `Deep{A; Mid{Base; M}; B}` + `w.Mut(&a)` → `true true\n1\ntrue\ntrue 99`); `test/unit/language/structs.test.js` § "Promoted fields live in the embedded value" (keyed == positional literal, writes through promoted fields vs `==`/map keys/`any`, nil embedded pointer copies, anonymous embedding structs)
+  - Done when: fields declared after an embedded struct keep their values across the JS↔WASM boundary on `wasm` and `both`; JS struct values hold no mirrored promoted-field slots (prototype accessors read through the embedded value), so `==`, map keys and copies agree however the value was built, written or passed through wasm; and `node test/unit/run.js test/unit/wasm/boundary.test.js test/unit/language/structs.test.js` + `npm run check` pass.
+- [x] Task 4.2: Include promoted methods in `concreteCandidates` for JS interface assertions on WASM structs (PR #372)
   - Files: `src/backend/wasm/boundary.js`
-  - Test: `test/unit/wasm/boundary.test.js` (`type Base struct{ X int }; type Box struct{ Base; Name string }` with `w.Box{Base: w.Base{X: 7}, Name: "b"}` → `7 b`, and `both` `Pair{Base; B string}` → `15 hi!`)
-  - Done when: fields declared after an embedded struct keep their values across the JS↔WASM boundary on `wasm` and `both`, and `node test/unit/run.js test/unit/wasm/boundary.test.js` + `npm run check` pass.
-- [ ] Task 4.2: Include promoted methods in `concreteCandidates` for JS interface assertions on WASM structs (PR #372)
-  - Files: `src/backend/wasm/boundary.js`
-  - Test: `test/unit/wasm/boundary.test.js` (wasm `lib.go` `type Inner struct{ N int }; func (i *Inner) Name() string { return "inner" }; type OuterS struct{ *Inner }; func MakeAny() any { return &OuterS{&Inner{42}} }`, js `main.go` `_, ok := lib.MakeAny().(interface{ Name() string })` → `true`)
+  - Test: `test/unit/wasm/boundary.test.js` (wasm `lib.go` `type Inner struct{ N int }; func (i *Inner) Name() string { return "inner" }; type OuterS struct{ *Inner }; type Namer interface{ Name() string }; func Make() Namer { return &OuterS{&Inner{42}} }`, js `main.go` `_, ok := n.(interface{ Name() string }); o, isOuter := n.(*lib.OuterS)` with `n := lib.Make()` → `true true inner\ninner 42`; an `any` result reaches JS opaque, see `docs/hybrid-wasm.md`)
   - Done when: JS interface assertions recognize `wasm` structs whose methods are promoted from embedded types, and `node test/unit/run.js test/unit/wasm/boundary.test.js` + `npm run check` pass.

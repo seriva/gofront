@@ -36,7 +36,9 @@ import {
 	isComplex,
 	isNumeric,
 	isPlainBoxUnderlying,
+	isPromotedStructField,
 	liveStructFields,
+	promotedFieldPath,
 } from "../../typechecker/types.js";
 import { goTypeName } from "../shared/fmt-types.js";
 import {
@@ -1098,7 +1100,11 @@ export class CodeGen {
 				// A method declared on the type, or promoted shallower,
 				// shadows the deeper field: it is no property of the class.
 				for (const [fName, fType] of liveStructFields(resolved)) {
-					fields.push({ name: fName, zero: this.zeroValueForType(fType) });
+					fields.push({
+						name: fName,
+						zero: this.zeroValueForType(fType),
+						promoted: isPromotedStructField(resolved, fName),
+					});
 				}
 			}
 		} else {
@@ -1120,7 +1126,11 @@ export class CodeGen {
 			// Cached per type name, so never bound to the current generic body.
 			this._withTypeParamZeros(null, () => {
 				for (const [name, type] of liveStructFields(resolved)) {
-					fields.push({ name, zero: this.zeroValueForType(type) });
+					fields.push({
+						name,
+						zero: this.zeroValueForType(type),
+						promoted: isPromotedStructField(resolved, name),
+					});
 				}
 			});
 			this.structFields.set(typeName, fields);
@@ -1150,10 +1160,40 @@ export class CodeGen {
 				);
 			}
 			for (const f of fields) {
-				this.line(`this.${prop(f)} = ${binding(f)};`);
+				if (!f.promoted) this.line(`this.${prop(f)} = ${binding(f)};`);
 			}
 		});
 		this.line("}");
+	}
+
+	// A struct value holds only the fields its type declares: a field it
+	// promotes from an embedded struct lives in that embedded value, where Go
+	// code reads and writes it, so `==`, map keys and copies, which look at the
+	// value's own properties, never see a second copy of it. The constructor
+	// keeps a parameter for each promoted field, so its signature lists every
+	// field, and ignores it; JS code reading `o.X` reaches the embedded value
+	// through an accessor on the prototype. Methods of the same name win.
+	_genPromotedFieldAccessors(name, fields, methodDecls) {
+		const resolved = this.checker?.types.get(name)?.underlying;
+		if (resolved?.kind !== "struct") return;
+		const taken = new Set([
+			...methodDecls.map((m) => m.name),
+			...this._embeddedStubs(name, methodDecls).map((s) => s.methodName),
+		]);
+		const props = [];
+		for (const f of fields) {
+			if (!f.promoted || taken.has(f.name)) continue;
+			const path = promotedFieldPath(resolved, f.name);
+			if (!path) continue;
+			const sel = path.map((p) => `.${jsMemberName(p.name)}`).join("");
+			props.push(
+				`${JSON.stringify(jsMemberName(f.name))}: { get() { return this${sel}; }, set(v) { this${sel} = v; }, configurable: true }`,
+			);
+		}
+		if (props.length > 0)
+			this.line(
+				`Object.defineProperties(${jsClassName(name)}.prototype, { ${props.join(", ")} });`,
+			);
 	}
 
 	// A generic struct's constructor takes the instance's zero-value factories
@@ -1175,6 +1215,7 @@ export class CodeGen {
 			this.line("this[__tz] = $tz;");
 			if (fields.some(usesTz)) this._genTypeParamBindings(tpNames, "$tz");
 			for (const f of fields) {
+				if (f.promoted) continue;
 				const v = usesTz(f)
 					? `${f.name}$ === undefined ? ${f.zero} : ${f.name}$`
 					: `${f.name}$`;
@@ -1202,7 +1243,9 @@ export class CodeGen {
 		const resolved = this.checker?.types.get(name)?.underlying;
 		if (resolved?.kind !== "struct") return null;
 		const tp = this._genericTypeParamNames(name);
-		const entries = fields.map((f) => [f.name, resolved.fields.get(f.name)]);
+		const entries = fields
+			.filter((f) => !f.promoted)
+			.map((f) => [f.name, resolved.fields.get(f.name)]);
 		return this._keyDescFields(entries, 0, tp);
 	}
 
@@ -1240,6 +1283,7 @@ export class CodeGen {
 		let args;
 		try {
 			args = fields.map((f) => {
+				if (f.promoted) return "undefined";
 				const t =
 					resolved?.fields?.get(f.name) ??
 					this._typeFromNode(astTypes.get(f.name));
@@ -1313,6 +1357,7 @@ export class CodeGen {
 			this._noteStructKeyDesc(name, fields);
 		});
 		this.line("}");
+		this._genPromotedFieldAccessors(name, fields, methodDecls);
 		// Lets generic `p.value` dereferences resolve to the struct itself.
 		if (!this._structDefinesValue(name, fields, methodDecls)) {
 			this.line(

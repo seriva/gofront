@@ -1906,6 +1906,157 @@ func main() {
 	);
 });
 
+section("Promoted fields live in the embedded value");
+
+test("keyed and positional literals of a struct with an embedded struct are equal", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type HasF struct{ Get string }
+type P struct {
+	V int
+	HasF
+}
+
+type Base struct{ X, Y int }
+type Pair struct {
+	Base
+	B string
+}
+
+func main() {
+	fmt.Println(P{V: 3, HasF: HasF{"g"}} == P{3, HasF{"g"}})
+	fmt.Println(Pair{Base: Base{X: 7, Y: 8}, B: "hi!"} == Pair{Base{7, 8}, "hi!"})
+	n := 0
+	mk := func() Base { n++; return Base{n, 8} }
+	k := Pair{Base: mk(), B: "x"}
+	fmt.Println(n, k.X, k.Y)
+}
+`,
+		"true\ntrue\n1 1 8\n",
+	);
+});
+
+test("a write through a promoted field keeps ==, map keys and interfaces consistent", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Base struct{ X, Y int }
+type Pair struct {
+	Base
+	B string
+}
+type Mid struct {
+	Base
+	M int
+}
+type Deep struct {
+	A int
+	Mid
+	B string
+}
+
+func main() {
+	a := Pair{Base: Base{X: 7, Y: 8}, B: "hi!"}
+	a.X = 99
+	b := Pair{Base{99, 8}, "hi!"}
+	fmt.Println(a == b, a.X, b.X)
+	m := map[Pair]int{b: 1}
+	fmt.Println(m[a], len(m))
+	m[a] = 2
+	fmt.Println(m[b], len(m))
+	pa := &a
+	pa.Y = 5
+	fmt.Println(a == Pair{Base{99, 5}, "hi!"})
+	var x, y any = a, Pair{Base{99, 5}, "hi!"}
+	fmt.Println(x == y)
+	d := Deep{A: 1, Mid: Mid{Base: Base{X: 2}, M: 3}, B: "d"}
+	d.Y = 4
+	e := Deep{1, Mid{Base{2, 4}, 3}, "d"}
+	fmt.Println(d == e, d.X, d.Y)
+	c := d
+	c.X = 9
+	fmt.Println(c == d, d.X, c.X)
+	pp := &a
+	*pp = Pair{Base: Base{X: 3}, B: "c"}
+	a.Y = 4
+	fmt.Println(a == Pair{Base{3, 4}, "c"})
+	fmt.Printf("%v %+v\\n", a, d)
+}
+`,
+		"true 99 99\n1 1\n2 1\ntrue\ntrue\ntrue 2 4\nfalse 2 9\ntrue\n{{3 4} c} {A:1 Mid:{Base:{X:2 Y:4} M:3} B:d}\n",
+	);
+});
+
+test("a struct embedding a nil pointer copies and compares through its embedded field", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Base struct{ X, Y int }
+type Q struct {
+	*Base
+	N int
+}
+
+func main() {
+	var q Q
+	r := q
+	fmt.Println(r == q, r.Base == nil)
+	pq := &q
+	*pq = Q{N: 1}
+	fmt.Println(q.N, q.Base == nil)
+	bb := &Base{1, 2}
+	*pq = Q{Base: bb, N: 2}
+	q.X = 5
+	fmt.Println(bb.X, q == Q{bb, 2})
+}
+`,
+		"true true\n1 true\n5 true\n",
+	);
+});
+
+test("an anonymous struct with an embedded struct compares by its fields", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Base struct{ X, Y int }
+type Pair struct {
+	Base
+	B string
+}
+type Anon = struct {
+	Base
+	B string
+}
+
+func main() {
+	a := Pair{Base{3, 4}, "c"}
+	an := Anon(a)
+	an2 := Anon{Base: Base{3, 4}, B: "c"}
+	fmt.Println(an == an2, Pair(an2) == a)
+	an.X = 6
+	an2.X = 6
+	var zero Anon
+	zero.Base = Base{6, 4}
+	zero.B = "c"
+	fmt.Println(an == an2, zero == an, Anon(Pair(an)) == an)
+	am := map[Anon]int{an: 1}
+	fmt.Println(am[zero], am[Anon(Pair{Base{6, 4}, "c"})])
+	fmt.Printf("%v\\n", an)
+}
+`,
+		"true true\ntrue true true\n1 1\n{{6 4} c}\n",
+	);
+});
+
 // ── Entry point ───────────────────────────────────────────────
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);

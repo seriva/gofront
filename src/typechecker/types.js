@@ -1188,6 +1188,14 @@ function declaresField(st, name) {
 	);
 }
 
+// Whether `name` is a field `st` only promotes from an embedded struct (its
+// `fields` lists those too). A struct value holds only the fields its type
+// declares; a promoted one is read through the embedded field. A struct type
+// without its declared field list (`_structFields`) promotes none.
+export function isPromotedStructField(st, name) {
+	return Array.isArray(st?._structFields) && !declaresField(st, name);
+}
+
 function embeddedStructOf(f) {
 	if (!f.embedded) return null;
 	const name = embeddedFieldName(f);
@@ -1298,6 +1306,14 @@ export function liveStructFields(struct) {
 	if (!(struct?.fields instanceof Map)) return [];
 	return [...struct.fields].filter(
 		([name]) => !isMethodPromotedOverField(struct, name),
+	);
+}
+
+// The live fields a value of struct type `struct` holds itself: the ones it
+// declares, embedded fields included, but not those it promotes from them.
+export function ownStructFields(struct) {
+	return liveStructFields(struct).filter(
+		([name]) => !isPromotedStructField(struct, name),
 	);
 }
 
