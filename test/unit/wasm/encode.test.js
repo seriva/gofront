@@ -770,3 +770,41 @@ test("codeOffsets point at each body's first instruction", () => {
 	const tail = new TextDecoder().decode(bytes.subarray(bytes.length - 5));
 	assertEqual(tail, "m.map");
 });
+
+test("encodeModule rejects unknown export kinds, including Object.prototype keys", () => {
+	for (const kind of [
+		"constructor",
+		"toString",
+		"__proto__",
+		"hasOwnProperty",
+		"bogus",
+		undefined,
+	]) {
+		let message = "";
+		try {
+			encodeModule({ exports: [{ name: "x", kind, index: 0 }] });
+		} catch (e) {
+			message = e.message;
+		}
+		assertEqual(message, `Unknown export kind: ${kind}`);
+	}
+	for (const [kind, byte] of [
+		["func", 0],
+		["table", 1],
+		["memory", 2],
+		["global", 3],
+		["tag", 4],
+	]) {
+		const bytes = encodeModule({ exports: [{ name: "x", kind, index: 0 }] });
+		// Export section last: id, size, count, name ("x"), kind byte, index.
+		assertArrayEqual(Array.from(bytes.subarray(bytes.length - 7)), [
+			7,
+			5,
+			1,
+			1,
+			0x78,
+			byte,
+			0,
+		]);
+	}
+});

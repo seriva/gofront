@@ -997,12 +997,12 @@ function encodeExportSection(exports) {
 	if (!exports || exports.length === 0) return new Uint8Array(0);
 	return writeSection(7, (w) =>
 		w.vector(exports, (v, exp) => {
-			const kindByte = EXPORT_KINDS[exp.kind];
-			if (kindByte === undefined) {
+			// Own-property check: `Object.prototype` keys are not export kinds.
+			if (!Object.hasOwn(EXPORT_KINDS, exp.kind)) {
 				throw new Error(`Unknown export kind: ${exp.kind}`);
 			}
 			v.utf8(exp.name);
-			v.u8(kindByte);
+			v.u8(EXPORT_KINDS[exp.kind]);
 			v.u32leb(exp.index ?? 0);
 		}),
 	);
