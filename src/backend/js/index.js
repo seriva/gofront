@@ -362,6 +362,12 @@ export class CodeGen {
 		// `_activeWraps` holds, per wrapper kind, the nodes being generated under
 		// it, so the wrapper is not applied again to its own operand.
 		this._activeWraps = new Map();
+		// A copy made to generate the same expression or target another way
+		// (`_derive`: an elided `&T{…}` operand, a callee, a target whose
+		// operands are bound to temporaries) -> the node it was copied from.
+		// The wrappers and tags of the original hold for the copy, as the
+		// `_flag` props a spread copy carried did.
+		this._derivedFrom = new WeakMap();
 		this._lvalues = new Set(); // IndexExpr assigned to
 		this._derefOpTargets = new Set(); // `*p` op-assign targets of a type parameter
 		this._selfReslices = new Set(); // `x = x[lo:hi]` slice expressions
@@ -397,7 +403,24 @@ export class CodeGen {
 
 	// True while `node` is generated under the `flag` wrapper.
 	_nodeFlag(flag, node) {
-		return this._activeWraps.get(flag)?.has(node) === true;
+		const active = this._activeWraps.get(flag);
+		return active ? this._tagged(active, node) : false;
+	}
+
+	// True when `set` holds `node` or a node it was derived from.
+	_tagged(set, node) {
+		for (let n = node; n; n = this._derivedFrom.get(n))
+			if (set.has(n)) return true;
+		return false;
+	}
+
+	// A shallow copy of `node` with `props`, standing for the same node: its
+	// wrappers and tags carry over (see `_derivedFrom`).  The AST is never
+	// written.
+	_derive(node, props = {}) {
+		const copy = { ...node, ...props };
+		this._derivedFrom.set(copy, node);
+		return copy;
 	}
 
 	// Runs `fn` with `node` marked under the `flag` wrapper.

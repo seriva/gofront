@@ -1,6 +1,7 @@
 import {
+	bindLhsOperands,
 	bodyRedeclares,
-	expandPromotedLhsSelectors,
+	expandPromotedLhs,
 	forEachChild,
 	hasCallOrReceive,
 	isIntRangeType,
@@ -324,8 +325,7 @@ export const statementGenMethods = {
 		for (const l of hoisted?.lines ?? []) this.line(l);
 		const mapExpr = pre?.map ?? this.genExpr(rhsNode.expr);
 		const keyExpr = pre?.key ?? this.genExpr(rhsNode.index);
-		const targets = stmt.lhs.map((l) => this._storeTarget(l));
-		hoisted?.restore();
+		const targets = (hoisted?.lhs ?? stmt.lhs).map((l) => this._storeTarget(l));
 		// A name `:=` reuses is stored into, not declared again; an
 		// address-taken variable lives in a `{ value }` box.
 		const bind = (i, js) => {
@@ -381,13 +381,16 @@ export const statementGenMethods = {
 		// Record source mapping for the first line this statement produces
 		const srcLine = stmt._line ?? null;
 		const _line0 = this.out.length;
-		const restore = [];
+		const bound = new Map();
 		const syncs =
 			stmt.kind === "AssignStmt"
-				? this._resliceSyncs(stmt.lhs, stmt, false, restore)
+				? this._resliceSyncs(stmt.lhs, stmt, false, bound)
 				: stmt.kind === "IncDecStmt"
-					? this._resliceSyncs([stmt.expr], stmt, false, restore)
+					? this._resliceSyncs([stmt.expr], stmt, false, bound)
 					: null;
+		// The statement is generated with the targets whose operands
+		// `_resliceSyncs` bound to temporaries.
+		if (bound.size) stmt = this._withBoundTargets(stmt, bound);
 		switch (stmt.kind) {
 			case "TypeDecl":
 				{
@@ -524,8 +527,6 @@ export const statementGenMethods = {
 			}
 		}
 		this._emitResliceSyncs(syncs);
-		// The AST is shared with the WASM backend: undo the temporaries.
-		for (const [node, key, v] of restore) node[key] = v;
 		// Record source mapping: first output line this statement produced
 		if (srcLine != null && this.out.length > _line0) {
 			this._srcMappings.push({
@@ -675,6 +676,7 @@ export const statementGenMethods = {
 		const names = stmt.lhs.map((_, i) => `__t${i}`);
 		this.line("{");
 		const hoisted = this._hoistLhsOperands(stmt);
+		const targets = hoisted?.lhs ?? stmt.lhs;
 		this.indented(() => {
 			for (const l of hoisted?.lines ?? []) this.line(l);
 			if (stmt.rhs.length === n) {
@@ -687,12 +689,11 @@ export const statementGenMethods = {
 					`const [${names.join(", ")}] = ${this.genExpr(stmt.rhs[0])};`,
 				);
 			}
-			stmt.lhs.forEach((l, i) => {
+			targets.forEach((l, i) => {
 				this._storeInto(this._storeTarget(l), names[i]);
 			});
 		});
 		this.line("}");
-		hoisted?.restore();
 	},
 
 	_isStructDerefAssign(stmt) {
@@ -789,8 +790,9 @@ export const statementGenMethods = {
 	// of a synced write in a statement with a call or one that may reassign
 	// the chain through a field or `*p` (`reassignsChains`; inline statements
 	// skip that sync) — Go evaluates both before the right-hand side.
-	// `restore` collects the replaced nodes for the caller to put back.
-	_resliceSyncs(lhs, stmt, inline = false, restore = []) {
+	// `bound` maps each target whose operands are bound to its copy with the
+	// temporaries, for the caller to generate the statement with.
+	_resliceSyncs(lhs, stmt, inline = false, bound = new Map()) {
 		if (!this._resliceNames?.size) return null;
 		const targets = this._resliceTargets(lhs, stmt);
 		if (targets.size === 0) return null;
@@ -801,10 +803,11 @@ export const statementGenMethods = {
 		const out = [...targets].filter((e) => !inline || (!moved && reusable(e)));
 		const operands = called || moved;
 		if (!inline && (operands || out.some((e) => !reusable(e))))
-			this._bindResliceOperands(lhs, targets, operands, reusable, restore);
+			this._bindResliceOperands(lhs, targets, operands, reusable, bound);
 		if (out.length === 0) return null;
 		this.useHelper("slice");
-		return out.map((e) => {
+		return out.map((target) => {
+			const e = bound.get(target) ?? target;
 			const wrapField = this._namedWrapperField(e.expr._type, e.expr);
 			const base = wrapField
 				? `${this.genExpr(e.expr)}.${wrapField}`
@@ -823,22 +826,37 @@ export const statementGenMethods = {
 
 	// Binds the left-hand operands that `_resliceSyncs` must not evaluate
 	// twice to temporaries, in source order: an index after its operand, and
-	// the operand of every synced write when `operands`.
-	_bindResliceOperands(lhs, targets, operands, reusable, restore) {
-		const bind = (e, key) => {
-			this._tmpCounter = (this._tmpCounter ?? 0) + 1;
-			const tmp = `__rci${this._tmpCounter}`;
-			this.line(`const ${tmp} = ${this.genExpr(e[key])};`);
-			restore.push([e, key, e[key]]);
-			e[key] = { kind: "Ident", name: tmp, _type: e[key]._type };
-		};
+	// the operand of every synced write when `operands`.  Each such target
+	// goes into `bound`, mapped to its copy that reads the temporaries.
+	_bindResliceOperands(lhs, targets, operands, reusable, bound) {
 		for (const e of lhs) {
 			if (e.kind !== "IndexExpr") continue;
+			const props = {};
+			const bind = (key) => {
+				this._tmpCounter = (this._tmpCounter ?? 0) + 1;
+				const tmp = `__rci${this._tmpCounter}`;
+				this.line(`const ${tmp} = ${this.genExpr(e[key])};`);
+				props[key] = { kind: "Ident", name: tmp, _type: e[key]._type };
+			};
 			const t = targets.has(e);
 			const index = (t && !reusable(e)) || hasCall(e.index);
-			if ((t && operands) || index) bind(e, "expr");
-			if (index) bind(e, "index");
+			if ((t && operands) || index) bind("expr");
+			if (index) bind("index");
+			if (props.expr || props.index) bound.set(e, this._derive(e, props));
 		}
+	},
+
+	// `stmt` (an assignment or `x++`) with the targets in `bound` replaced by
+	// their copies.
+	_withBoundTargets(stmt, bound) {
+		const swap = (l) => bound.get(l) ?? l;
+		if (stmt.kind === "AssignStmt")
+			return this._derive(stmt, { lhs: stmt.lhs.map(swap) });
+		const c = stmt._complexIncDec;
+		return this._derive(stmt, {
+			expr: swap(stmt.expr),
+			...(c && { _complexIncDec: this._derive(c, { lhs: c.lhs.map(swap) }) }),
+		});
 	},
 
 	// `x[i]` on a plain slice held by a chain in `_resliceNames` whose root
@@ -919,19 +937,19 @@ export const statementGenMethods = {
 					: this.genExpr(e),
 		);
 		const hoisted = this._hoistLhsOperands(stmt, this._inForPost);
-		const lhs = stmt.lhs.map((e) => this._genAssignLhsExpr(e));
+		const targets = hoisted?.lhs ?? stmt.lhs;
+		const lhs = targets.map((e) => this._genAssignLhsExpr(e));
 		// A struct pointer target is the struct itself: `_storeInto` writes
 		// into the pointee's storage, which a destructuring target cannot
 		// express.
 		const derefs =
 			lhs.length > 1
-				? stmt.lhs.map((l) =>
+				? targets.map((l) =>
 						this._isStructDerefTarget(l)
 							? { ptr: this.genExpr(l.operand), type: l._type }
 							: null,
 					)
 				: null;
-		hoisted?.restore();
 		const pairs = lhs.map((l, i) => ({ l, r: rhs[i] ?? rhs[0] }));
 		const active = pairs.filter((p) => p.l !== "_");
 		if (active.length === 0) {
@@ -1069,38 +1087,38 @@ export const statementGenMethods = {
 	// Target operands that contain a call run first, in source order, then the
 	// right-hand call, then the read and the store.
 	_genCompoundWithCall(stmt) {
-		const undo = [];
 		this.line("{");
 		this.indented(() => {
-			const bind = (node, key) => {
-				const operand = node[key];
+			const l = stmt.lhs[0];
+			const props = {};
+			const bind = (key) => {
+				const operand = l[key];
 				if (!hasCallOrReceive(operand)) return;
 				this._tmpCounter = (this._tmpCounter ?? 0) + 1;
 				const name = `__h${this._tmpCounter}`;
 				this.line(`const ${name} = ${this.genExpr(operand)};`);
-				undo.push([node, key, operand]);
-				node[key] = { kind: "Ident", name, _type: operand._type };
+				props[key] = { kind: "Ident", name, _type: operand._type };
 			};
-			const l = stmt.lhs[0];
 			if (l.kind === "IndexExpr") {
-				bind(l, "expr");
-				bind(l, "index");
+				bind("expr");
+				bind("index");
 			} else if (l.kind === "SelectorExpr" && !l._isMethodExpr) {
-				bind(l, "expr");
+				bind("expr");
 			} else if (l.kind === "UnaryExpr" && l.op === "*") {
-				bind(l, "operand");
+				bind("operand");
 			}
 			const r = stmt.rhs[0];
 			this._tmpCounter = (this._tmpCounter ?? 0) + 1;
 			const name = `__r${this._tmpCounter}`;
 			this.line(`const ${name} = ${this.genExpr(r)};`);
-			this._genAssignStmt({
-				...stmt,
-				rhs: [{ kind: "Ident", name, _type: r._type }],
-			});
+			this._genAssignStmt(
+				this._derive(stmt, {
+					lhs: Object.keys(props).length ? [this._derive(l, props)] : stmt.lhs,
+					rhs: [{ kind: "Ident", name, _type: r._type }],
+				}),
+			);
 		});
 		this.line("}");
-		for (const [node, key, v] of undo) node[key] = v;
 	},
 
 	// `k, xs[k] = 1, 5`: Go evaluates the operands of every index and field
@@ -1112,10 +1130,13 @@ export const statementGenMethods = {
 	// non-constant operand is bound, in source order.  With `callOnly`, only
 	// operands that contain a call or receive (or mention an assigned
 	// variable) are bound: plain variables are read after the right-hand side.
+	// Returns the lines that bind them and `lhs`: the targets reading the
+	// temporaries (copies; the AST is never written), or null.
 	_hoistLhsOperands(stmt, callOnly = false) {
 		if (stmt.op !== "=" || stmt.lhs.length < 2) return null;
-		const restorePromoted = expandPromotedLhsSelectors(stmt.lhs);
-		const binds = lhsOperandBinds(stmt.lhs, stmt.rhs, {
+		const derive = (n, props) => this._derive(n, props);
+		const expanded = expandPromotedLhs(stmt.lhs, derive);
+		const binds = lhsOperandBinds(expanded, stmt.rhs, {
 			callOnly,
 			isConst: (n) =>
 				n.kind === "BasicLit" ||
@@ -1123,27 +1144,18 @@ export const statementGenMethods = {
 				n._type?.kind === "namespace",
 			isAggregate: (n) => !!this._aggregateBase(n._type),
 		});
-		if (binds.length === 0) {
-			restorePromoted();
-			return null;
-		}
+		if (binds.length === 0) return null;
 		const lines = [];
-		const undo = [];
+		const bound = new Map();
 		for (const { node, key } of binds) {
 			const operand = node[key];
 			this._tmpCounter = (this._tmpCounter ?? 0) + 1;
 			const name = `__h${this._tmpCounter}`;
 			lines.push(`const ${name} = ${this.genExpr(operand)};`);
-			undo.push([node, key, operand]);
-			node[key] = { kind: "Ident", name, _type: operand._type };
+			if (!bound.has(node)) bound.set(node, new Map());
+			bound.get(node).set(key, { kind: "Ident", name, _type: operand._type });
 		}
-		return {
-			lines,
-			restore: () => {
-				for (const [node, key, v] of undo) node[key] = v;
-				restorePromoted();
-			},
-		};
+		return { lines, lhs: bindLhsOperands(expanded, bound, derive) };
 	},
 
 	_genCommaOkTypeAssert(stmt) {
@@ -1151,8 +1163,7 @@ export const statementGenMethods = {
 		const hoisted = this._hoistLhsOperands(stmt, true);
 		for (const l of hoisted?.lines ?? []) this.line(l);
 		const val = this.genExpr(stmt.rhs[0]);
-		const targets = stmt.lhs.map((l) => this._storeTarget(l));
-		hoisted?.restore();
+		const targets = (hoisted?.lhs ?? stmt.lhs).map((l) => this._storeTarget(l));
 		this._tmpCounter = (this._tmpCounter ?? 0) + 1;
 		const tmp = `__ta${this._tmpCounter}`;
 		this.line(`const ${tmp} = ${val};`);
@@ -1219,7 +1230,7 @@ export const statementGenMethods = {
 
 	_genStableTupleAssign(stmt) {
 		const hoisted = this._hoistLhsOperands(stmt);
-		const targets = stmt.lhs.map((l) => this._storeTarget(l));
+		const targets = (hoisted?.lhs ?? stmt.lhs).map((l) => this._storeTarget(l));
 		this.line("{");
 		this.indented(() => {
 			for (const l of hoisted?.lines ?? []) this.line(l);
@@ -1248,7 +1259,6 @@ export const statementGenMethods = {
 			});
 		});
 		this.line("}");
-		hoisted?.restore();
 	},
 
 	_genStableWholeAssign(stmt) {
@@ -2625,7 +2635,6 @@ export const statementGenMethods = {
 		// statement assigns) and `*p` struct targets need statements: lift them
 		// into an immediately-invoked arrow, as `_inlineStrictCompound` does.
 		const hoisted = this._hoistLhsOperands(stmt, true);
-		hoisted?.restore();
 		if (hoisted) return this._inlineStatementAssign(stmt);
 		// `i, j = i+1, j-1`: every right-hand side is evaluated first.
 		const lhs = stmt.lhs.map((e) =>

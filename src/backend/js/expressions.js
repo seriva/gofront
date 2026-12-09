@@ -1486,7 +1486,7 @@ export const expressionGenMethods = {
 					: this._genNilChecked(this.genExpr(expr.operand));
 			}
 			if (expr.operand._type?.base?.kind === "typeParam") {
-				if (this._derefOpTargets.has(expr))
+				if (this._tagged(this._derefOpTargets, expr))
 					return `${this.genExpr(expr.operand)}.value`;
 				return `((__p) => (${this._typeParamIsStructJs(expr.operand._type.base.name)} ? __p : __p.value))(${this.genExpr(expr.operand)})`;
 			}
@@ -1547,6 +1547,7 @@ export const expressionGenMethods = {
 		if (operand.kind === "IndexExpr") {
 			const obj = this.genExpr(operand.expr);
 			const idx = this.genExpr(operand.index);
+			// A plain copy, not `_derive`d: the element is read, not stored.
 			const check = this._genStrictIndex({ ...operand }, "__o", "__i");
 			// Erased generic element: a struct instantiation is its own
 			// pointer, anything else gets the get/set wrapper.
@@ -1711,7 +1712,7 @@ export const expressionGenMethods = {
 		const nFixed = t.variadic && ps.length > 0 ? ps.length - 1 : ps.length;
 		const fixed = ps.slice(0, nFixed).map((p, i) => stdIdent(`__a${i}`, p));
 		const names = fixed.map((a) => a.name);
-		const callee = { ...expr };
+		const callee = this._derive(expr);
 		const callJs = (args) =>
 			this._withNodeFlag("callee", callee, () =>
 				this.genExpr({
@@ -2152,14 +2153,14 @@ export const expressionGenMethods = {
 			: this.genExpr(expr.expr);
 		let idx = this.genExpr(expr.index);
 		if (expr._mapValueType) {
-			if (!this._lvalues.has(expr))
+			if (!this._tagged(this._lvalues, expr))
 				return this._genMapIndexExpr(expr, base, idx);
 			return `${this._genMapWriteBase(base)}[${idx}]`;
 		}
 		idx = this._asIndexNumber(idx, expr.index?._type);
 		const checked = this._genStrictIndex(expr, base, idx);
 		if (checked) return checked;
-		if (this._isStringExprType(exprType) && !this._lvalues.has(expr))
+		if (this._isStringExprType(exprType) && !this._tagged(this._lvalues, expr))
 			return `${base}.charCodeAt(${idx})`;
 		return `${base}[${idx}]`;
 	},
@@ -2188,11 +2189,12 @@ export const expressionGenMethods = {
 		const isStr = this._isStringExprType(t);
 		if (!isStr && u?.kind !== "slice" && u?.kind !== "array") return null;
 		this.useHelper("bounds");
-		if (!this._lvalues.has(expr) && !isStr) return `__at(${base}, ${idx})`;
+		if (!this._tagged(this._lvalues, expr) && !isStr)
+			return `__at(${base}, ${idx})`;
 		const once = this._hasCallExpr(expr.expr);
 		const obj = once ? `(__lv = ${base})` : base;
 		const at = `__ix(${once ? "__lv" : base}, ${idx})`;
-		return this._lvalues.has(expr)
+		return this._tagged(this._lvalues, expr)
 			? `${obj}[${at}]`
 			: `${obj}.charCodeAt(${at})`;
 	},
@@ -2236,7 +2238,10 @@ export const expressionGenMethods = {
 		this.useHelper("slice");
 		// `x = x[lo:hi]` (see `_markSelfReslice`) copies a plain array when
 		// the result stays within `len(x)`; typed arrays always share.
-		if (this._selfReslices.has(expr) && !isTypedArraySlice(expr.expr._type))
+		if (
+			this._tagged(this._selfReslices, expr) &&
+			!isTypedArraySlice(expr.expr._type)
+		)
 			return `__reslice(${base}, ${lo}, ${hi})`;
 		const max = expr.max
 			? `, ${this._asIndexNumber(this.genExpr(expr.max), expr.max._type)}`
@@ -2647,7 +2652,7 @@ export const expressionGenMethods = {
 		const sel = expr.func;
 		const func = { kind: "Ident", name: sel._genEntry, _type: sel._type };
 		const args = sel._jsonStream ? [sel.expr, ...expr.args] : expr.args;
-		return { ...expr, func, args };
+		return this._derive(expr, { func, args });
 	},
 
 	// `min(f())`, `append(f())`: the builtin was checked against one operand
@@ -2660,7 +2665,9 @@ export const expressionGenMethods = {
 			kind: "Ident",
 			name: `__fwdbi$${this._fwdBuiltinCounter}$${i}`,
 		}));
-		const body = this.genCall({ ...expr, args, _multiForward: false });
+		const body = this.genCall(
+			this._derive(expr, { args, _multiForward: false }),
+		);
 		const names = args.map((a) => a.name).join(", ");
 		return `((${names}) => (${body}))(...${this.genExpr(expr.args[0])})`;
 	},
@@ -3403,7 +3410,9 @@ export const expressionGenMethods = {
 	genCompositeLit(expr) {
 		const t = expr.typeExpr;
 		if (t === null) {
-			const addr = elidedAddressOf(expr, this.checker);
+			const addr = elidedAddressOf(expr, this.checker, (n, p) =>
+				this._derive(n, p),
+			);
 			return addr ? this.genExpr(addr) : this._genImplicitCompositeLit(expr);
 		}
 		const typeName = this.getTypeName(t);

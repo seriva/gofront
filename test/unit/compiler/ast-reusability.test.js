@@ -19,6 +19,7 @@ import {
 	assertEqual,
 	Lexer,
 	Parser,
+	runJs,
 	section,
 	test,
 	withTempDir,
@@ -1101,3 +1102,89 @@ func Fail() bool { return bad != nil && io.EOF != nil }
 		);
 	});
 }
+
+section("code generation binds target operands without writing to the AST");
+
+// Each function assigns to targets whose operands code generation binds to
+// temporaries first (an index the statement reassigns, a call in a
+// compound target, a field promoted through an embedded pointer, a
+// resliced slice).
+const BOUND_TARGETS = `package main
+
+type In struct{ X, Y int }
+type O struct{ *In }
+
+var n int
+
+func idx() int { n++; return 1 }
+func val() int { return 10 }
+
+func reassignedIndex() {
+	xs := []int{0, 0, 0}
+	k := 1
+	xs[k], k = 5, 2
+	println(xs[0], xs[1], xs[2], k)
+}
+
+func compoundCall() {
+	xs := []int{1, 2, 3}
+	xs[idx()] += val()
+	println(xs[0], xs[1], xs[2])
+}
+
+func promoted() {
+	o := O{&In{}}
+	p := &o
+	o.X, p.Y = 1, 2
+	println(o.X, o.Y)
+}
+
+func resliced() {
+	xs := []int{1, 2, 3}
+	ys := []int{0, 0}
+	ys = ys[1:]
+	xs, ys[0] = xs[1:], 9
+	i := 0
+	xs[i], i = 7, 1
+	xs[idx()]++
+	println(len(xs), xs[0], xs[1], ys[0], i)
+}
+
+func commaOk() {
+	m := map[int]int{1: 2}
+	var a any = 3
+	xs := []int{0, 0}
+	var ok bool
+	xs[idx()], ok = m[1]
+	println(xs[1], ok)
+	xs[idx()], ok = a.(int)
+	println(xs[1], ok)
+}
+
+func main() {
+	reassignedIndex()
+	compoundCall()
+	promoted()
+	resliced()
+	commaOk()
+}
+`;
+
+test("bound assignment targets compile on frozen caches like a cold build", () => {
+	withTempDir({ "main.go": BOUND_TARGETS }, (dir) => {
+		const cold = compileDir(dir, { packageCache: new PackageCache() });
+		assertEqual(cold.errors?.length ?? 0, 0);
+		withFrozenDefaultCache(() =>
+			withFrozenParseCache(() => {
+				const first = compileDir(dir);
+				const again = compileDir(dir);
+				assertEqual(first.js, cold.js);
+				assertEqual(again.js, cold.js);
+			}),
+		);
+		assertEqual(
+			runJs(cold.js),
+			"0 5 0 2\n1 12 3\n1 2\n2 7 4 9 1\n2 true\n3 true",
+		);
+	});
+});
