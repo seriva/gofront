@@ -213,6 +213,94 @@ for (const [label, inst, expected] of [
 		{ op: "i8x16.shuffle", lanes: [0] },
 		"16 lane",
 	],
+	["call_ref", { op: "call_ref" }, "missing required operand 'typeIndex'"],
+	[
+		"call_ref with only typeName",
+		{ op: "call_ref", typeName: "$fn" },
+		"missing required operand 'typeIndex'",
+	],
+	[
+		"return_call_ref",
+		{ op: "return_call_ref" },
+		"missing required operand 'typeIndex'",
+	],
+	[
+		"call_indirect",
+		{ op: "call_indirect" },
+		"missing required operand 'typeIndex'",
+	],
+	[
+		"return_call_indirect without tableIndex",
+		{ op: "return_call_indirect", typeIndex: 0 },
+		"missing required operand 'tableIndex'",
+	],
+	[
+		"br_table without targets",
+		{ op: "br_table", defaultTarget: 0 },
+		"missing required operand 'targets'",
+	],
+	[
+		"br_table without defaultTarget",
+		{ op: "br_table", targets: [0] },
+		"missing required operand 'defaultTarget'",
+	],
+	[
+		"br_table with non-array targets",
+		{ op: "br_table", targets: 0, defaultTarget: 0 },
+		"array of label depths",
+	],
+	["throw", { op: "throw" }, "missing required operand 'index'"],
+	["ref.func", { op: "ref.func" }, "missing required operand 'funcIndex'"],
+	["global.get", { op: "global.get" }, "missing required operand 'index'"],
+	["i32.const", { op: "i32.const" }, "missing required operand 'value'"],
+	["f64.const", { op: "f64.const" }, "missing required operand 'value'"],
+	[
+		"v128.const",
+		{ op: "v128.const" },
+		"missing required operand 'bytes' or 'values'",
+	],
+	[
+		"replace_lane",
+		{ op: "f32x4.replace_lane" },
+		"missing required operand 'lane'",
+	],
+	[
+		"struct.new_default",
+		{ op: "struct.new_default" },
+		"missing required operand 'typeIndex'",
+	],
+	[
+		"struct.get without fieldIndex",
+		{ op: "struct.get", typeIndex: 0 },
+		"missing required operand 'fieldIndex'",
+	],
+	[
+		"struct.get with only typeName",
+		{ op: "struct.get", typeName: "$p", fieldIndex: 0 },
+		"missing required operand 'typeIndex'",
+	],
+	["array.get", { op: "array.get" }, "missing required operand 'typeIndex'"],
+	["array.set", { op: "array.set" }, "missing required operand 'typeIndex'"],
+	[
+		"array.new_data without dataIndex",
+		{ op: "array.new_data", typeIndex: 0 },
+		"missing required operand 'dataIndex'",
+	],
+	[
+		"ref.null without heap type",
+		{ op: "ref.null" },
+		"missing required operand 'heapType' or 'typeIndex'",
+	],
+	[
+		"ref.cast without heap type",
+		{ op: "ref.cast" },
+		"missing required operand 'heapType' or 'typeIndex'",
+	],
+	[
+		"try_table catch_ref without label",
+		{ op: "try_table", catches: [{ kind: "catch_ref", tagIndex: 0 }] },
+		"missing required operand 'label'",
+	],
 	[
 		"extract_lane",
 		{ op: "i32x4.extract_lane" },
@@ -230,3 +318,27 @@ for (const [label, inst, expected] of [
 		assert(msg.includes(expected), `got: ${msg}`);
 	});
 }
+
+test("WAT prints every required operand of indirect calls, ref.null and br_table", () => {
+	const wat = watOf(
+		{ op: "call_indirect", typeIndex: 2, tableIndex: 0 },
+		{ op: "return_call_indirect", typeIndex: 3, tableIndex: 1 },
+		{ op: "ref.null", heapType: "extern" },
+		{ op: "ref.null", typeIndex: 4 },
+		{ op: "struct.new_default", typeIndex: 5 },
+		{ op: "br_table", targets: [1, 2], defaultTarget: 0 },
+		{ op: "call_ref", typeIndex: 6, typeName: "fn" },
+		"end",
+	);
+	for (const line of [
+		"call_indirect 0 (type $t2)",
+		"return_call_indirect 1 (type $t3)",
+		"ref.null extern",
+		"ref.null $t4",
+		"struct.new_default $t5",
+		"br_table 1 2 0",
+		"call_ref $fn",
+	]) {
+		assert(wat.includes(`    ${line}\n`), `WAT missing '${line}':\n${wat}`);
+	}
+});
