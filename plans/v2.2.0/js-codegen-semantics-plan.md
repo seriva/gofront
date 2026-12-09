@@ -163,7 +163,7 @@ Root: the JS emitter decides "package qualifier" by `this.bundledPackages.has(ba
   - Files: `src/backend/js/index.js`
   - Test: same file — F147a, L147d on js/both; L147e as control
   - Done when: js/both print `11 2` and `7 1`
-- [ ] Task 1.3: `wasm` resolves dequalified members to the global: `dequalifyBundledRefs` tags `_pkgMember`; one local-lookup helper skips locals for tagged Idents (read, store, `&`)
+- [x] Task 1.3: `wasm` resolves dequalified members to the global: `dequalifyBundledRefs` tags `_pkgMember`; one local-lookup helper skips locals for tagged Idents (read, store, `&`)
   - Files: `src/link/wasm.js`, `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/emit-stmts.js`
   - Test: same file — F147a, L147d on wasm
   - Done when: wasm prints `11 2` and `7 1`

@@ -799,12 +799,15 @@ export class CodeGen {
 	}
 
 	_renameDeclSpecs(node) {
-		// A package-level declaration keeps its Go name.
-		if (this._topLevelDecls.has(node)) return node;
+		// A package-level declaration is never hidden by a local, so it only
+		// avoids the JS names it would shadow.
+		const topLevel = this._topLevelDecls.has(node);
 		return this._patched(node, {
 			decls: this._mapKeep(node.decls, (spec) =>
 				this._patched(spec, {
-					names: spec.names.map((n) => this._bindingName(n)),
+					names: spec.names.map((n) =>
+						topLevel ? jsBindingName(n) : this._bindingName(n),
+					),
 				}),
 			),
 		});

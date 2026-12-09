@@ -2493,12 +2493,6 @@ func main() { p := &a.St.V; *p = 7; q := &a.Arr[1]; *q = 99; s := &a.St; s.V++; 
 
 section("package members by binding");
 
-const PENDING = new Set([
-	"local named like a member keeps its own value",
-	"local func named like a member",
-	"address of a local named like a member",
-	"qualified stores and compound assignments beside same-named locals",
-]);
 const PKG_MEMBER_CASES = [
 	[
 		"local named like a member keeps its own value",
@@ -2540,7 +2534,6 @@ const PKG_MEMBER_CASES = [
 
 for (const target of ["js", "both", "wasm"]) {
 	for (const [name, body, want, extra = ""] of PKG_MEMBER_CASES) {
-		if (target === "wasm" && PENDING.has(name)) continue;
 		test(`${name} (${target})`, async () => {
 			const { lines } = await compileHybridProject({
 				"a/a.go": `//gofront:target ${target}\npackage a\nvar X = 1\nfunc Get() int { return X }\n`,
@@ -2556,7 +2549,7 @@ func main() { ${body} }
 	}
 }
 
-for (const target of ["js", "both"]) {
+for (const target of ["js", "both", "wasm"]) {
 	test(`dot-imported member beside same-named locals (${target})`, async () => {
 		const { lines } = await compileHybridProject({
 			"a/a.go": `//gofront:target ${target}\npackage a\nvar X = 1\nfunc Get() int { return X }\n`,

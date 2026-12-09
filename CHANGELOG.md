@@ -19,6 +19,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **`--emit-wat` output**: `app.wat` now shows the heap type of every `ref.null` instruction (`ref.null any`, `ref.null extern`, or the struct type), matching what `app.wasm` contains.
 - **Embedded structs on JavaScript and across the WebAssembly boundary**: a struct that embeds another struct now compares equal and finds the same map entry however it was built, changed or passed through a `wasm` package, and a keyed literal evaluates the embedded value once, as in Go. A struct with fields after an embedded struct keeps them when JavaScript builds it from a `wasm` or `both` package, and JavaScript type assertions to an interface now accept `wasm` structs whose methods come from an embedded type.
 - **Unexported array fields of `wasm` structs passed as `null`**: when JavaScript passes `null` for a `wasm` struct parameter, the zero struct's unexported array fields now have their declared length instead of trapping with an out-of-bounds error on first use.
+- **Local names that match an imported package or its members**: a local variable, parameter or function named like an imported package (`a`) or one of its variables and functions (`X`, `Get`) no longer captures the package or its members, on JavaScript and WebAssembly, so `a.X` and `a.Get()` still reach the package.
 
 ## [2.1.0] - 2026-12-08
 
