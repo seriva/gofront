@@ -2493,7 +2493,18 @@ func main() { p := &a.St.V; *p = 7; q := &a.Arr[1]; *q = 99; s := &a.St; s.V++; 
 
 section("package members by binding");
 
+const PENDING = new Set([
+	"local named like a member keeps its own value",
+	"local func named like a member",
+	"address of a local named like a member",
+	"qualified stores and compound assignments beside same-named locals",
+]);
 const PKG_MEMBER_CASES = [
+	[
+		"local named like a member keeps its own value",
+		`X := 10; X++; a.X++; fmt.Println(X, a.X)`,
+		"11 2",
+	],
 	[
 		"block-local named like the package",
 		`{ var a struct{ X int }; a.X = 3; fmt.Println(a.X) }; fmt.Println(a.X, a.Get())`,
@@ -2506,14 +2517,30 @@ const PKG_MEMBER_CASES = [
 		"func f(a struct{ X int }) int { return a.X }",
 	],
 	[
+		"local func named like a member",
+		`Get := func() int { return 7 }; fmt.Println(Get(), a.Get())`,
+		"7 1",
+	],
+	[
 		"loop variable named like the package",
 		`for a := 0; a < 1; a++ { fmt.Println(a) }; fmt.Println(a.X)`,
 		"0\n1",
+	],
+	[
+		"address of a local named like a member",
+		`X := 10; p := &X; *p = 20; a.X = 5; fmt.Println(X, a.X)`,
+		"20 5",
+	],
+	[
+		"qualified stores and compound assignments beside same-named locals",
+		`X := 3; a.X *= 7; X += 5; for a.X = range 2 { X += a.X }; fmt.Println(X, a.X)`,
+		"9 1",
 	],
 ];
 
 for (const target of ["js", "both", "wasm"]) {
 	for (const [name, body, want, extra = ""] of PKG_MEMBER_CASES) {
+		if (target === "wasm" && PENDING.has(name)) continue;
 		test(`${name} (${target})`, async () => {
 			const { lines } = await compileHybridProject({
 				"a/a.go": `//gofront:target ${target}\npackage a\nvar X = 1\nfunc Get() int { return X }\n`,
@@ -2527,6 +2554,20 @@ func main() { ${body} }
 			assertEqual(lines.join("\n"), want);
 		});
 	}
+}
+
+for (const target of ["js", "both"]) {
+	test(`dot-imported member beside same-named locals (${target})`, async () => {
+		const { lines } = await compileHybridProject({
+			"a/a.go": `//gofront:target ${target}\npackage a\nvar X = 1\nfunc Get() int { return X }\n`,
+			"main.go": `//gofront:target ${target}
+package main
+import ("fmt"; . "./a")
+func main() { X := 10; X++; fmt.Println(X, Get()); { Get := 5; fmt.Println(Get) } }
+`,
+		});
+		assertEqual(lines.join("\n"), "11 1\n5");
+	});
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

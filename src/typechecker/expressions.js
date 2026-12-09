@@ -381,6 +381,18 @@ export const expressionCheckMethods = {
 					)
 						expr._shadowsGlobal = true;
 				}
+				// A name bound by a function, block or parameter scope (not the
+				// package, its imports or the universe): JS output may rename it
+				// when it shares a name with another package's top-level value.
+				{
+					const owner = scope.lookupScope(expr.name);
+					if (
+						owner !== this.universe &&
+						owner !== this.globals &&
+						!this._isImportScope(owner)
+					)
+						expr._boundLocal = true;
+				}
 				// Go-source stdlib loading: record package-scope references so the
 				// loader can mangle them (see compiler.js loadStdlibPackage).
 				if (this._pkgRefs && scope.lookupScope(expr.name) === this.globals)

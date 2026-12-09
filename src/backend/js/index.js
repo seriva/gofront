@@ -343,6 +343,8 @@ export class CodeGen {
 		this._uhKeys = new Map();
 		this._kdKeys = new Map();
 		this.namedWrapperNames = new Set();
+		this._topLevelDecls = new Set();
+		this._foreignValues = new Set(); // top-level values of other bundled packages a local could capture
 		this._classBindings = new Set(); // package-level type names whose class a local could hide
 		this.collectedCss = [];
 		this.warnings = []; // non-fatal diagnostics; the compiler prints them
@@ -539,6 +541,8 @@ export class CodeGen {
 				if (!this._declPkgName.get(d)) this._declPkgName.set(d, pkgName);
 		}
 		this._classBindings = this._collectClassBindings(program);
+		this._foreignValues = this._collectForeignValues();
+		this._topLevelDecls = new Set(program.decls);
 		const decls = this._renameReservedIdents(program.decls);
 		// A renamed declaration is a copy: it keeps its original's place.
 		decls.forEach((d, i) => {
@@ -708,10 +712,32 @@ export class CodeGen {
 		return names;
 	}
 
+	// Variables, constants and functions the file scopes import from other
+	// bundled packages (`pkg.X`, or `X` through a dot import). An imported
+	// member is emitted under its bare name, so a local of the importer with
+	// that name would capture it; locals get a `$` suffix.
+	_collectForeignValues() {
+		const names = new Set();
+		for (const scope of this.checker?.fileScopes.values() ?? []) {
+			for (const [name, obj] of scope.objects) {
+				if (obj.kind === "pkg") {
+					if (obj.type?._gofront)
+						for (const member of Object.keys(obj.type.members))
+							names.add(member);
+				} else if (
+					(obj.kind === "var" || obj.kind === "func") &&
+					!this.checker._externalNames.has(name)
+				)
+					names.add(name);
+			}
+		}
+		return names;
+	}
+
 	// Binding name of a local, parameter or result.
 	_bindingName(n) {
 		const b = jsBindingName(n);
-		if (!this._classBindings.has(n)) return b;
+		if (!this._classBindings.has(n) && !this._foreignValues.has(n)) return b;
 		return b === n || b === jsClassName(n) ? `${b}$` : b;
 	}
 
@@ -743,7 +769,11 @@ export class CodeGen {
 		if (node._namesDeclType) return node;
 		const orig = node.name;
 		let name = node._shadowsGlobal ? jsBindingName(orig) : jsSafeName(orig);
-		if (this._classBindings.has(orig)) name = this._bindingName(orig);
+		if (
+			this._classBindings.has(orig) ||
+			(node._boundLocal && this._foreignValues.has(orig))
+		)
+			name = this._bindingName(orig);
 		return this._patched(node, { name });
 	}
 
@@ -769,6 +799,8 @@ export class CodeGen {
 	}
 
 	_renameDeclSpecs(node) {
+		// A package-level declaration keeps its Go name.
+		if (this._topLevelDecls.has(node)) return node;
 		return this._patched(node, {
 			decls: this._mapKeep(node.decls, (spec) =>
 				this._patched(spec, {
