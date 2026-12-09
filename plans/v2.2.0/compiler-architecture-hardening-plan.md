@@ -176,7 +176,7 @@ An empirical audit on `main` (`e1a5cef5`, 2026-12-02) showed that several items 
   - Files: `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/wasm/arrays.test.js` and `test/unit/language/range-assign.test.js` (verify integer range incl. wide `i64`/`uint32`, UTF-8 string rune range, map range with nil-map/deleted-entry handling, shared-buffer range, and slice/array range with `break`/`continue`/labels and variable shadowing all pass)
   - Done when: `emitRangeForStmt` dispatches to `_emitRangeIntForStmt`, `_emitRangeStringForStmt`, `_emitRangeMapForStmt`, and `_emitRangeSeqForStmt` (each focused and under 200 lines), and `node test/unit/run.js wasm/ language/range-assign.test.js` + `npm run check` pass.
-- [ ] Task 5.2: Decompose `emitMapSet` (534L) into growth, rehash, and entry-insertion helpers
+- [x] Task 5.2: Decompose `emitMapSet` (534L) into growth, rehash, and entry-insertion helpers
   - Files: `src/backend/wasm/emit-maps.js`
   - Test: `test/unit/wasm/map-keys.test.js` (verify map insert, overwrite, growth past initial capacity, bucket rehash preserving insertion order, delete+reinsert via free list, and struct/array key copying on insert all pass `WebAssembly.validate` and runtime assertions)
   - Done when: `emitMapSet` is under 150 lines and delegates to `_emitMapGrowEntries`, `_emitMapGrowAndRehashBuckets`, and `_emitMapInsertEntry` (preserving any shared bucket-probe helper from `post-2.0-cleanup-plan.md`), and `node test/unit/run.js wasm/` + `npm run check` pass.
