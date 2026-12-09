@@ -884,3 +884,89 @@ func main() {
 		}
 	});
 }
+
+section("WASM Encoder — required operands fail fast");
+
+function encodeBody(body) {
+	return encodeModule({
+		types: [{ kind: "func", params: [], results: [] }],
+		funcs: [{ typeIndex: 0, locals: [], body }],
+	});
+}
+
+for (const [label, inst, expected] of [
+	["local.get", { op: "local.get" }, "missing required operand 'index'"],
+	["call", { op: "call" }, "missing required operand 'funcIndex'"],
+	["br", { op: "br" }, "missing required operand 'depth'"],
+	[
+		"array.new_fixed",
+		{ op: "array.new_fixed", typeIndex: 0 },
+		"missing required operand 'size'",
+	],
+	[
+		"array.copy",
+		{ op: "array.copy", typeIndex: 0 },
+		"missing required operand 'typeIndexDst'",
+	],
+	[
+		"try_table catch without tagIndex",
+		{ op: "try_table", catches: [{ kind: "catch", label: 0 }] },
+		"missing required operand 'tagIndex'",
+	],
+	[
+		"try_table catch without kind",
+		{ op: "try_table", catches: [{ op: "catch_all", label: 0 }] },
+		"missing required operand 'kind'",
+	],
+	[
+		"try_table catch_all without label",
+		{ op: "try_table", catches: [{ kind: "catch_all" }] },
+		"missing required operand 'label'",
+	],
+	[
+		"i8x16.shuffle wrong length",
+		{ op: "i8x16.shuffle", lanes: [0] },
+		"16 lane",
+	],
+	[
+		"i8x16.shuffle without lanes",
+		{ op: "i8x16.shuffle" },
+		"missing required operand 'lanes'",
+	],
+	[
+		"extract_lane",
+		{ op: "i32x4.extract_lane" },
+		"missing required operand 'lane'",
+	],
+	[
+		"old alias: br index",
+		{ op: "br", index: 1 },
+		"missing required operand 'depth'",
+	],
+	[
+		"old alias: local.get localIndex",
+		{ op: "local.get", localIndex: 1 },
+		"missing required operand 'index'",
+	],
+]) {
+	test(`encoding rejects ${label}`, () => {
+		let msg = null;
+		try {
+			encodeBody([inst, "end"]);
+		} catch (e) {
+			msg = e.message;
+		}
+		assert(msg !== null, `expected throw for ${label}`);
+		assert(msg.includes(expected), `got: ${msg}`);
+	});
+}
+
+test("block/loop/if/try_table default blockType to void", () => {
+	const bytes = encodeBody([
+		{ op: "block" },
+		"end",
+		{ op: "try_table", catches: [{ kind: "catch_all", label: 0 }] },
+		"end",
+	]);
+	assert(WebAssembly.validate(bytes), "module validates");
+});

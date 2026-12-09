@@ -88,6 +88,18 @@ function encodeString(str) {
 // writer and copied once with `Uint8Array.prototype.set`, so no byte is ever
 // boxed into an intermediate JS array.
 const BYTE_WRITER_INITIAL = 4096;
+
+// Required operand of an instruction: throws instead of encoding a silent 0.
+// `what` names the construct when it is not the instruction's own op.
+export function requireOperand(inst, field, what = inst.op) {
+	if (inst[field] === undefined) {
+		throw new Error(
+			`WASM instruction '${what}' missing required operand '${field}'`,
+		);
+	}
+	return inst[field];
+}
+
 export class ByteWriter {
 	constructor(capacity = BYTE_WRITER_INITIAL) {
 		this.buf = new Uint8Array(capacity);
@@ -649,14 +661,17 @@ function encodeInstruction(inst) {
 			return bytes;
 		}
 		if (op === "i8x16.shuffle") {
-			const lanes = inst.lanes ?? inst.indices ?? [];
-			for (let i = 0; i < 16; i++) {
-				bytes.push(lanes[i] ?? 0);
+			const lanes = requireOperand(inst, "lanes");
+			if (!Array.isArray(lanes) || lanes.length !== 16) {
+				throw new Error(
+					"WASM instruction 'i8x16.shuffle' operand 'lanes' must be an array of 16 lane indices",
+				);
 			}
+			for (let i = 0; i < 16; i++) bytes.push(lanes[i]);
 			return bytes;
 		}
 		if (op.includes("extract_lane") || op.includes("replace_lane")) {
-			bytes.push((inst.lane ?? inst.index ?? 0) & 0xff);
+			bytes.push(requireOperand(inst, "lane") & 0xff);
 			return bytes;
 		}
 		return bytes;
@@ -667,18 +682,18 @@ function encodeInstruction(inst) {
 		const subOp = GC_OPCODES[op];
 		const bytes = [0xfb, ...encodeU32LEB(subOp)];
 		if (op === "array.copy") {
-			bytes.push(...encodeU32LEB(inst.typeIndexDst ?? inst.typeIndex ?? 0));
-			bytes.push(...encodeU32LEB(inst.typeIndexSrc ?? inst.typeIndex ?? 0));
+			bytes.push(...encodeU32LEB(requireOperand(inst, "typeIndexDst")));
+			bytes.push(...encodeU32LEB(requireOperand(inst, "typeIndexSrc")));
 			return bytes;
 		}
 		if (op === "array.new_data") {
-			bytes.push(...encodeU32LEB(inst.typeIndex ?? 0));
-			bytes.push(...encodeU32LEB(inst.dataIndex ?? 0));
+			bytes.push(...encodeU32LEB(requireOperand(inst, "typeIndex")));
+			bytes.push(...encodeU32LEB(requireOperand(inst, "dataIndex")));
 			return bytes;
 		}
 		if (op === "array.new_fixed") {
-			bytes.push(...encodeU32LEB(inst.typeIndex ?? 0));
-			bytes.push(...encodeU32LEB(inst.size ?? inst.count ?? 0));
+			bytes.push(...encodeU32LEB(requireOperand(inst, "typeIndex")));
+			bytes.push(...encodeU32LEB(requireOperand(inst, "size")));
 			return bytes;
 		}
 		if (
@@ -724,12 +739,12 @@ function encodeInstruction(inst) {
 			case "block":
 			case "loop":
 			case "if":
-				return [byte, ...encodeBlockType(inst.blockType ?? inst.resultType)];
+				return [byte, ...encodeBlockType(inst.blockType)];
 
 			case "br":
 			case "br_if":
 			case "br_on_null":
-				return [byte, ...encodeU32LEB(inst.depth ?? inst.index ?? 0)];
+				return [byte, ...encodeU32LEB(requireOperand(inst, "depth"))];
 
 			case "br_table": {
 				const targets = inst.targets ?? [];
@@ -740,37 +755,53 @@ function encodeInstruction(inst) {
 			}
 
 			case "throw":
-				return [byte, ...encodeU32LEB(inst.tagIndex ?? inst.index ?? 0)];
+				return [byte, ...encodeU32LEB(requireOperand(inst, "index"))];
 
 			case "throw_ref":
 				return [byte];
 
 			case "try_table": {
-				const blockTypeBytes = encodeBlockType(
-					inst.blockType ?? inst.resultType,
-				);
+				const blockTypeBytes = encodeBlockType(inst.blockType);
 				const catches = inst.catches ?? [];
 				const catchBytes = [
 					...encodeU32LEB(catches.length),
 					...catches.flatMap((c) => {
-						const kind = c.kind ?? c.op;
+						const kind = requireOperand(c, "kind", "try_table catch");
 						switch (kind) {
 							case "catch":
 								return [
 									0x00,
-									...encodeU32LEB(c.tagIndex ?? c.tag ?? 0),
-									...encodeU32LEB(c.label ?? c.depth ?? 0),
+									...encodeU32LEB(
+										requireOperand(c, "tagIndex", `try_table ${kind}`),
+									),
+									...encodeU32LEB(
+										requireOperand(c, "label", `try_table ${kind}`),
+									),
 								];
 							case "catch_ref":
 								return [
 									0x01,
-									...encodeU32LEB(c.tagIndex ?? c.tag ?? 0),
-									...encodeU32LEB(c.label ?? c.depth ?? 0),
+									...encodeU32LEB(
+										requireOperand(c, "tagIndex", `try_table ${kind}`),
+									),
+									...encodeU32LEB(
+										requireOperand(c, "label", `try_table ${kind}`),
+									),
 								];
 							case "catch_all":
-								return [0x02, ...encodeU32LEB(c.label ?? c.depth ?? 0)];
+								return [
+									0x02,
+									...encodeU32LEB(
+										requireOperand(c, "label", `try_table ${kind}`),
+									),
+								];
 							case "catch_all_ref":
-								return [0x03, ...encodeU32LEB(c.label ?? c.depth ?? 0)];
+								return [
+									0x03,
+									...encodeU32LEB(
+										requireOperand(c, "label", `try_table ${kind}`),
+									),
+								];
 							default:
 								throw new Error(`Unknown catch kind: ${kind}`);
 						}
@@ -781,7 +812,7 @@ function encodeInstruction(inst) {
 
 			case "call":
 			case "return_call":
-				return [byte, ...encodeU32LEB(inst.funcIndex ?? inst.index ?? 0)];
+				return [byte, ...encodeU32LEB(requireOperand(inst, "funcIndex"))];
 
 			case "call_indirect":
 			case "return_call_indirect":
@@ -796,16 +827,16 @@ function encodeInstruction(inst) {
 				return [byte, ...encodeU32LEB(inst.typeIndex ?? 0)];
 
 			case "ref.func":
-				return [byte, ...encodeU32LEB(inst.funcIndex ?? inst.index ?? 0)];
+				return [byte, ...encodeU32LEB(requireOperand(inst, "funcIndex"))];
 
 			case "local.get":
 			case "local.set":
 			case "local.tee":
-				return [byte, ...encodeU32LEB(inst.localIndex ?? inst.index ?? 0)];
+				return [byte, ...encodeU32LEB(requireOperand(inst, "index"))];
 
 			case "global.get":
 			case "global.set":
-				return [byte, ...encodeU32LEB(inst.globalIndex ?? inst.index ?? 0)];
+				return [byte, ...encodeU32LEB(requireOperand(inst, "index"))];
 
 			case "i32.const":
 				return [byte, ...encodeI32LEB(inst.value ?? 0)];
