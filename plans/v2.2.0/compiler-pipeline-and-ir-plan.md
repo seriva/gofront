@@ -131,11 +131,11 @@ Close four empirically verified internal performance and boundary weaknesses acr
   - Done when: All mirrored dual-field fallbacks (incl. `c.kind ?? c.op`) and silent `?? 0` defaults on required operands are removed from `wat.js`, `encode.js` and `wat.js` enforce the exact same operand names, and `node test/unit/run.js wasm/wat.test.js wasm/golden.test.js` + `npm run check` pass.
 
 ### Phase 3: Zero-allocation JS numeric & RNG intrinsics
-- [ ] Task 3.1: Add tree-shaken `HELPER_FBITS` scratch buffer and helper-aware `JS_INTRINSICS` dispatch
+- [x] Task 3.1: Add tree-shaken `HELPER_FBITS` scratch buffer and helper-aware `JS_INTRINSICS` dispatch
   - Files: `src/backend/js/runtime.js`, `src/backend/js/index.js`
   - Test: `test/unit/stdlib/math.test.js` (verify programs not calling float-bit/crypto intrinsics do not emit `HELPER_FBITS`, while `JS_INTRINSICS` can mark helpers via `useHelper`)
   - Done when: `HELPER_FBITS` is defined in `src/backend/js/runtime.js`, registered in `HELPER_MAP`, and `src/backend/js/index.js:1546` passes `(args, (h) => this.useHelper(h))` to `JS_INTRINSICS[decl.intrinsic]`, with `npm run check` passing.
-- [ ] Task 3.2: Migrate `math_float{64,32}[from]bits` and `crypto_rand_u32` onto `HELPER_FBITS`
+- [x] Task 3.2: Migrate `math_float{64,32}[from]bits` and `crypto_rand_u32` onto `HELPER_FBITS`
   - Files: `src/backend/js/index.js`
   - Test: `test/unit/stdlib/math.test.js` and `test/unit/stdlib/crypto.test.js` (failing tests written first asserting compiled JS for `math.Float64bits`, `math.Float64frombits`, `math.Float32bits`, `math.Float32frombits`, and `crypto/rand.Read` contains no per-call `new ArrayBuffer(` or `new Uint32Array(1)` inside the generated functions, plus runtime round-trip checks for `NaN`, `-0`, subnormals, `Inf`, and `crypto/rand` output)
   - Done when: All five intrinsics reuse `HELPER_FBITS`, zero per-call `ArrayBuffer`/`TypedArray` allocations remain in `JS_INTRINSICS`, and `node test/unit/run.js stdlib/math.test.js stdlib/crypto.test.js && node test/perf/bundle-size.js` + `npm run check` pass.

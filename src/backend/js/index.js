@@ -68,6 +68,7 @@ import {
 	HELPER_COPYINTO,
 	HELPER_EQUAL,
 	HELPER_ERROR,
+	HELPER_FBITS,
 	HELPER_GENERICS,
 	HELPER_GEQ,
 	HELPER_HVA,
@@ -182,6 +183,7 @@ const HELPER_MAP = [
 	["error", HELPER_ERROR],
 	["jsonrt", HELPER_JSONRT],
 	["simd", HELPER_SIMD],
+	["fbits", HELPER_FBITS],
 ];
 
 // The name of the helper that injects collected CSS (it has no `useHelper` key).
@@ -224,8 +226,10 @@ const JS_INTRINSICS = {
 	unicode_is: ([r, class_]) => unicodeIsJs(r, class_),
 	unicode_to_upper: ([r]) => unicodeToUpperJs(r),
 	unicode_to_lower: ([r]) => unicodeToLowerJs(r),
-	crypto_rand_u32: () =>
-		'const c = typeof crypto !== "undefined" ? crypto : globalThis.crypto; if (c?.getRandomValues) return c.getRandomValues(new Uint32Array(1))[0]; return Math.floor(Math.random() * 4294967296);',
+	crypto_rand_u32: (_args, useHelper) => {
+		useHelper("fbits");
+		return 'const c = typeof crypto !== "undefined" ? crypto : globalThis.crypto; if (c?.getRandomValues) return c.getRandomValues(__fb_r32)[0]; return Math.floor(Math.random() * 4294967296);';
+	},
 	// A number per object for the whole run, from 1 (pointers print as 0x<id>).
 	testing_nanotime: () => "return BigInt(Math.round(performance.now() * 1e6));",
 	testing_match: ([pattern, s]) =>
@@ -257,14 +261,22 @@ const JS_INTRINSICS = {
 		// map key encoding, and it prints as nil like any undescribed value.
 		`let m = false; try { if (${v}.__nils) return "=[]"; if (${v}.__nilm) return "=map[]"; if (${v}.__nilp) return ""; m = !!(${v}.__map || ${v}.__t?.startsWith("map[")); } catch { return g ? "=[object]" : ""; } ` +
 		`return g || m || Array.isArray(${v}) ? "=" + f(${v}) : "";`,
-	math_float64bits: ([f]) =>
-		`const $b = new ArrayBuffer(8); new Float64Array($b)[0] = ${f}; return new BigUint64Array($b)[0];`,
-	math_float64frombits: ([u]) =>
-		`const $b = new ArrayBuffer(8); new BigUint64Array($b)[0] = BigInt(${u}); return new Float64Array($b)[0];`,
-	math_float32bits: ([f]) =>
-		`const $b = new ArrayBuffer(4); new Float32Array($b)[0] = ${f}; return new Uint32Array($b)[0];`,
-	math_float32frombits: ([u]) =>
-		`const $b = new ArrayBuffer(4); new Uint32Array($b)[0] = ${u} >>> 0; return new Float32Array($b)[0];`,
+	math_float64bits: ([f], useHelper) => {
+		useHelper("fbits");
+		return `__fb_f64[0] = ${f}; return __fb_u64[0];`;
+	},
+	math_float64frombits: ([u], useHelper) => {
+		useHelper("fbits");
+		return `__fb_u64[0] = BigInt(${u}); return __fb_f64[0];`;
+	},
+	math_float32bits: ([f], useHelper) => {
+		useHelper("fbits");
+		return `__fb_f32[0] = ${f}; return __fb_u32[0];`;
+	},
+	math_float32frombits: ([u], useHelper) => {
+		useHelper("fbits");
+		return `__fb_u32[0] = ${u} >>> 0; return __fb_f32[0];`;
+	},
 	math_mod: ([x, y]) => `return ${x} % ${y};`,
 	...Object.fromEntries(
 		[
@@ -1637,7 +1649,11 @@ export class CodeGen {
 		this.line(`${asyncPrefix}function ${name}(${params}) {`, srcLine);
 		if (decl.intrinsic) {
 			const args = decl.params.map((p) => p.name);
-			this.indented(() => this.line(JS_INTRINSICS[decl.intrinsic](args)));
+			this.indented(() =>
+				this.line(
+					JS_INTRINSICS[decl.intrinsic](args, (h) => this.useHelper(h)),
+				),
+			);
 			this.line("}");
 			return;
 		}
