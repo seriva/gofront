@@ -221,11 +221,11 @@ Root: the JS emitter decides "package qualifier" by `this.bundledPackages.has(ba
   - Done when: all match Go; controls unchanged
 
 ### Phase 6: Elided pointer literals (root `elided-ptr-nonstruct-lit`)
-- [ ] Task 6.1: Shared rule + JS: an elided `{…}` with `_type` `*T` goes through the explicit `&T{…}` path for every `T` (F67, siblings), and `_markStructKeys` unwraps pointer types so reserved JS field names in elided `*Struct` literals (`[]*JS{{eval: 10, undefined: 30}}`) are not mis-renamed (folded 2026-12-02, PR #370)
+- [x] Task 6.1: Shared rule + JS: an elided `{…}` with `_type` `*T` goes through the explicit `&T{…}` path for every `T` (F67, siblings), and `_markStructKeys` unwraps pointer types so reserved JS field names in elided `*Struct` literals (`[]*JS{{eval: 10, undefined: 30}}`) are not mis-renamed (folded 2026-12-02, PR #370)
   - Files: `src/backend/shared/elided-ptr.js` (new), `src/backend/js/expressions.js` (`_genImplicitCompositeLit`; drop struct-only branch), `src/backend/js/index.js` (`_markStructKeys`)
   - Test: `test/unit/types/elided-literals.test.js` — both F67 forms + v1, v3, v4, v5 + `[]*JS{{eval: 10, undefined: 30}}` (`10 30`) on js/both; v2 as control
   - Done when: js/both print `2`, `2`, `3`, `s`, `5`, `7`, and `10 30`
-- [ ] Task 6.2: `wasm` composite-literal emission uses the same rule (F68)
+- [x] Task 6.2: `wasm` composite-literal emission uses the same rule (F68)
   - Files: `src/backend/wasm/emit-exprs.js` (`:630–650`)
   - Test: same file — the same programs on wasm
   - Done when: same output on wasm, module validates, no `Unknown struct in CompositeLit`

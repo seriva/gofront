@@ -224,6 +224,75 @@ func main() {
 	);
 });
 
+section(
+	"Elided literals: pointer to a non-struct builds its pointee on every target",
+);
+
+for (const [name, decls, body, want] of [
+	[
+		"a pointer to an array (F67)",
+		"",
+		"xs := []*[2]int{{1, 2}}\n\tprintln(len(xs[0]), xs[0][1])",
+		"2 2\n",
+	],
+	[
+		"a pointer to a slice (F67)",
+		"",
+		"xs := []*[]int{{1, 2}}\n\tprintln(len(*xs[0]))",
+		"2\n",
+	],
+	[
+		"a map value pointer to a map",
+		"type M map[string]int",
+		'm := map[string]*M{"a": {"k": 3}}\n\tprintln((*m["a"])["k"])',
+		"3\n",
+	],
+	[
+		"an array element pointer to an array",
+		"",
+		'a := [1]*[1]string{{"s"}}\n\tprintln(a[0][0])',
+		"s\n",
+	],
+	[
+		"a map key pointer to an array",
+		"",
+		"m := map[*[1]int]int{{5}: 1}\n\tfor k := range m {\n\t\tprintln(k[0])\n\t}",
+		"5\n",
+	],
+	[
+		"a pointer to a named array",
+		"type N [2]int",
+		"xs := []*N{{6, 7}}\n\tprintln(xs[0][1])",
+		"7\n",
+	],
+	[
+		"a pointer to a struct (control)",
+		"type P struct{ a int }",
+		"xs := []*P{{4}}\n\tprintln(xs[0].a)",
+		"4\n",
+	],
+	[
+		"a pointer to a struct with reserved JS field names",
+		"type JS struct {\n\teval      int\n\tundefined int\n}",
+		'xs := []*JS{{eval: 10, undefined: 30}}\n\tm := map[string]*JS{"k": {eval: 1, undefined: 2}}\n\tprintln(xs[0].eval, xs[0].undefined, m["k"].eval, m["k"].undefined)',
+		"10 30 1 2\n",
+	],
+]) {
+	test(`${name} prints the Go output`, async () => {
+		await assertAllTargetsOutput(
+			`package main
+
+${decls}
+
+func main() {
+	${body}
+}
+`,
+			want,
+		);
+	});
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
