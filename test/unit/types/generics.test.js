@@ -6646,6 +6646,55 @@ func main() { println(f()) }
 		assertEqual(d._returnType, undefined, "no _returnType");
 });
 
+// ═════════════════════════════════════════════════════════════
+// Local names by binding
+// ═════════════════════════════════════════════════════════════
+
+section("Generics — renamed bindings of type-parameter type");
+
+test("a local named like a JS literal and typed T reads back as itself", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import "fmt"
+func f[T any](x T) T { true := x; return true }
+func g[T any](x T) T { yield := x; return yield }
+func h[T any](x T) T { var true T = x; return true }
+func k[T any](true T) T { return true }
+func main() {
+	fmt.Println(f(42), g(43), h(44), k(45))
+}`,
+		"42 43 44 45\n",
+	);
+});
+
+test("control: a renamed local of a concrete type reads back as itself", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import "fmt"
+func f(x int) int { true := x; return true }
+func g(x []int) []int { true := x; return true }
+func main() {
+	fmt.Println(f(7), g([]int{1, 2}))
+}`,
+		"7 [1 2]\n",
+	);
+});
+
+test("a renamed struct local of type T is still cloned on read", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import "fmt"
+type P struct{ A int }
+func f[T any](x T) (T, T) { true := x; y := true; return true, y }
+func main() {
+	a, b := f(P{3})
+	a2, b2 := f(P{4})
+	fmt.Println(a, b, a2, b2)
+}`,
+		"{3} {3} {4} {4}\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

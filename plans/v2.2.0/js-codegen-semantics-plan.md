@@ -169,7 +169,7 @@ Root: the JS emitter decides "package qualifier" by `this.bundledPackages.has(ba
   - Done when: wasm prints `11 2` and `7 1`
 
 ### Phase 2: Local names by binding (root `js-name-by-spelling`)
-- [ ] Task 2.1: Every read of a renamed binding uses the renamed name, including type-parameter-typed reads (F11, `yield`, `var true T`, param `true T`)
+- [x] Task 2.1: Every read of a renamed binding uses the renamed name, including type-parameter-typed reads (F11, `yield`, `var true T`, param `true T`)
   - Files: `src/backend/js/index.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/types/generics.test.js` — F11 and the three siblings; non-generic `true := x` as control
   - Done when: js/both print `42`, `43`, `44`, `45`
