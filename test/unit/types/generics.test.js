@@ -6851,6 +6851,77 @@ func main() {
 	);
 });
 
+test("make on a type-parameter slice allocates by the instantiated element kind", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import "fmt"
+type St struct{ A int }
+func mk[E any](n int) []E { return make([]E, n) }
+func mkc[E any](n, c int) []E { return make([]E, n, c) }
+func mkS[S ~[]E, E any](n int) S { return make(S, n) }
+func mkSc[S ~[]E, E any](n int) S { return make(S, n, n+2) }
+func outer[E any](n int) []E { return mk[E](n) }
+type Buf[E any] struct{ b []E }
+func (b *Buf[E]) Init(n int) { b.b = make([]E, n) }
+func main() {
+	c := mk[int16](1)
+	c[0] = -32768
+	c[0]--
+	fmt.Println(c)
+	d := mkc[uint8](1, 4)
+	d[0]--
+	d = append(d, 255)
+	d[1]++
+	fmt.Println(d, len(d), cap(d))
+	e := mkS[[]int32](1)
+	e[0]--
+	e[0] -= 2147483647
+	e[0]--
+	fmt.Println(e)
+	f := mkSc[[]uint16](1)
+	f[0]--
+	fmt.Println(f, cap(f))
+	g := outer[int8](2)
+	g[1] -= 127
+	g[1] -= 2
+	fmt.Println(g)
+	var bb Buf[uint32]
+	bb.Init(1)
+	bb.b[0]--
+	fmt.Println(bb.b)
+	s := mk[St](2)
+	s[0].A = 5
+	a := mk[[2]int](2)
+	a[0][1] = 5
+	fmt.Println(s, a, mk[int](1), mk[string](1), mk[*int](1))
+}`,
+		"[32767]\n[255 0] 2 4\n[2147483647]\n[65535] 3\n[0 127]\n[4294967295]\n[{5} {0}] [[0 5] [0 0]] [0] [] [<nil>]\n",
+	);
+});
+
+test("slices.Repeat, Grow and Concat keep the element kind", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import (
+	"fmt"
+	"slices"
+)
+func main() {
+	w := slices.Repeat([]uint8{200}, 2)
+	w[0] += 100
+	fmt.Println(w)
+	gr := slices.Grow([]int16(nil), 3)
+	gr = append(gr, 32767)
+	gr[0]++
+	fmt.Println(gr)
+	cc := slices.Concat([]uint8{255}, []uint8{1})
+	cc[0]++
+	fmt.Println(cc)
+}`,
+		"[44 200]\n[-32768]\n[0 1]\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

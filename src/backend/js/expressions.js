@@ -3171,6 +3171,16 @@ export const expressionGenMethods = {
 			if (typedCtor) {
 				return withCap((k) => `new ${typedCtor}(${k})`);
 			}
+			// A type-parameter element: the instantiation's factory says whether
+			// its slices are typed arrays (see `__zt`).
+			const elemFactory =
+				elemResolved?.kind === "typeParam"
+					? this._typeParamZeroFactory(elemResolved.name)
+					: null;
+			if (elemFactory) {
+				this.useHelper("generics");
+				return withCap((k) => `__mkt(${elemFactory}, ${k})`);
+			}
 			// Use the proper zero value for the element type (e.g. new Point() not 0)
 			let zero = "null";
 			if (elemResolved) {

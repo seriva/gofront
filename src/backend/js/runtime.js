@@ -941,6 +941,11 @@ var __z64 = __z64 || Object.assign(() => 0n, { k: "int64" });
 var __zu64 = __zu64 || Object.assign(() => 0n, { k: "uint64" });
 var __zt = __zt || Object.fromEntries([Int8Array, Int16Array, Int32Array, Uint8Array, Uint16Array, Uint32Array, Float32Array].map((c) => [c.name, Object.assign(() => 0, { tc: c })]));
 var __zc = __zc || Object.assign(() => Object.freeze({ re: 0, im: 0 }), { k: "complex128" });
+// \`make([]E, k)\` for type parameter E with zero factory f: a typed array
+// when E's slices are one, else k fresh zero values.
+var __mkt = __mkt || function(f, k) {
+  return f.tc ? new f.tc(k) : Array.from({ length: k }, () => f());
+};
 var __tbox = __tbox || function(f, x) {
   if (f && f.b) return f.b(x);
   if (x === null && f && f.fb) {
