@@ -3253,6 +3253,7 @@ export const expressionGenMethods = {
 			// A named array or slice type without methods (`type V [3]int; V{1}`,
 			// `type S []string; S{2: "x"}`).
 			const elems = this._genArrayLitElems(at, expr);
+			if (!this._litArrayType(expr)) return this._sliceLitJs(at.elem, elems);
 			const ctor = typedArrayConstructorForElem(at.elem);
 			return ctor ? `new ${ctor}([${elems}])` : `[${elems}]`;
 		}
@@ -3341,9 +3342,10 @@ export const expressionGenMethods = {
 		return this._genericStructNew(t.name, t.typeArgs, values);
 	},
 
-	// The array type of a literal (through named types), or null.
+	// The array type of a literal (through named types and a type
+	// parameter's core type), or null.
 	_litArrayType(expr) {
-		let t = expr._type;
+		let t = expr._coreType ?? expr._type;
 		while (t?.kind === "named") t = t.underlying;
 		return t?.kind === "array" && typeof t.size === "number" ? t : null;
 	},
@@ -3374,7 +3376,7 @@ export const expressionGenMethods = {
 	_litIndexedShape(expr) {
 		const at = this._litArrayType(expr);
 		if (at) return at;
-		let t = expr._type;
+		let t = expr._coreType ?? expr._type;
 		while (t?.kind === "named") t = t.underlying;
 		if (t?.kind !== "slice") return null;
 		// A loop, not a spread: huge literals would overflow the call stack.
@@ -3401,7 +3403,9 @@ export const expressionGenMethods = {
 			return `__mkn(${at.size})`;
 		}
 		if (expr.elems.length * 2 >= at.size) return null;
-		const zero = this.zeroValueForType({ kind: "array", ...at });
+		const zero = this._litArrayType(expr)
+			? this.zeroValueForType({ kind: "array", ...at })
+			: this._sliceZeroJs(at.elem, at.size);
 		if (expr.elems.length === 0) return zero;
 		const indices = compositeLitIndices(expr.elems);
 		const sets = expr.elems.map((e, i) => {
@@ -3433,6 +3437,8 @@ export const expressionGenMethods = {
 		if (typedCtor) {
 			return `new ${typedCtor}([${elems}])`;
 		}
+		if (expr._type?.kind === "slice")
+			return this._sliceLitJs(expr._type.elem, elems);
 		return `[${elems}]`;
 	},
 
@@ -3547,11 +3553,8 @@ export const expressionGenMethods = {
 		const sparse = this._genSparseArrayLit(expr);
 		if (sparse) return sparse;
 		const elems = this._genLitElems(expr);
-		if (isTypedArraySlice(expr._type)) {
-			const typedCtor = typedArrayConstructorForElem(expr._type.elem);
-			if (typedCtor) return `new ${typedCtor}([${elems}])`;
-		}
-		return `[${elems}]`;
+		const slice = this._litSliceType(expr);
+		return slice ? this._sliceLitJs(slice.elem, elems) : `[${elems}]`;
 	},
 
 	_genNamedWrapperLit(typeName, expr) {
@@ -3563,7 +3566,39 @@ export const expressionGenMethods = {
 		// Default: slice or array
 		const sparse = this._genSparseArrayLit(expr);
 		if (sparse) return sparse;
-		return `[${this._genLitElems(expr)}]`;
+		const elems = this._genLitElems(expr);
+		const slice = this._litSliceType(expr);
+		return slice ? this._sliceLitJs(slice.elem, elems) : `[${elems}]`;
+	},
+
+	// The slice type of a literal (through named types and a type
+	// parameter's core type), or null.
+	_litSliceType(expr) {
+		let t = expr._coreType ?? expr._type;
+		while (t?.kind === "named") t = t.underlying;
+		return t?.kind === "slice" ? t : null;
+	},
+
+	// A slice literal's backing array from its elements: a typed array when
+	// slices of `elem` are one, which for a type parameter the instantiation
+	// decides (see `__zt`), as `make` and `append` do.
+	_sliceLitJs(elem, elemsJs) {
+		const ctor = typedArrayConstructorForElem(elem);
+		if (ctor) return `new ${ctor}([${elemsJs}])`;
+		const f =
+			elem?.kind === "typeParam" ? this._typeParamZeroFactory(elem.name) : null;
+		if (!f) return `[${elemsJs}]`;
+		this.useHelper("generics");
+		return `__tlit(${f}, [${elemsJs}])`;
+	},
+
+	// `n` zero elements of a slice of `elem`.
+	_sliceZeroJs(elem, n) {
+		const f =
+			elem?.kind === "typeParam" ? this._typeParamZeroFactory(elem.name) : null;
+		if (!f) return this.zeroValueForType({ kind: "array", size: n, elem });
+		this.useHelper("generics");
+		return `__mkt(${f}, ${n})`;
 	},
 
 	// ── Helpers ───────────────────────────────────────────────────

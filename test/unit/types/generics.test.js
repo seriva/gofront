@@ -6899,6 +6899,87 @@ func main() {
 	);
 });
 
+test("slice literals of type-parameter elements use the instantiated element kind", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import "fmt"
+type St struct{ A int }
+func lit[E any](a, b E) []E { return []E{a, b} }
+func empty[E any](a E) []E { s := []E{}; s = append(s, a); return s }
+func litS[S ~[]E, E any](a E) S { return S{a} }
+func keyedS[S ~[]E, E any](a E) S { return S{1: a} }
+func nested[E any](a E) [][]E { return [][]E{{a}} }
+func keyed[E any](a E) []E { return []E{2: a, 0: a} }
+func sparse[E any](a E) []E { return []E{40: a} }
+func inMap[E any](a E) map[string][]E { return map[string][]E{"x": {a}} }
+type Box[E any] struct{ s []E }
+func boxes[E any](a E) []Box[E] { return []Box[E]{{s: []E{a}}} }
+func main() {
+	l := lit[uint8](255, 0)
+	l[0]++
+	fmt.Println(l)
+	e := empty[uint8](255)
+	e[0]++
+	fmt.Println(e)
+	s := litS[[]int16](32767)
+	s[0]++
+	ks := keyedS[[]uint16](65535)
+	ks[1]++
+	ks[0]--
+	fmt.Println(s, ks)
+	n := nested[uint8](255)
+	n[0][0]++
+	fmt.Println(n)
+	k := keyed[int8](127)
+	k[2]++
+	k[1]--
+	fmt.Println(k)
+	sp := sparse[uint8](255)
+	sp[40]++
+	sp[0]--
+	fmt.Println(sp[0], sp[40], len(sp))
+	m := inMap[int32](2147483647)
+	m["x"][0]++
+	b := boxes[uint8](255)
+	b[0].s[0]++
+	fmt.Println(m, b[0].s)
+	f := lit[float32](16777216, 0.1)
+	f[0]++
+	fmt.Println(f)
+	st := lit(St{1}, St{2})
+	st[0].A = 9
+	fmt.Println(st, lit(1, 2), lit("a", "b"), lit([2]int{1, 2}, [2]int{}))
+}`,
+		"[0 0]\n[0]\n[-32768] [65535 0]\n[[0]]\n[127 -1 -128]\n255 0 41\nmap[x:[-2147483648]] [0]\n[1.6777216e+07 0.1]\n[{9} {2}] [1 2] [a b] [[1 2] [0 0]]\n",
+	);
+});
+
+test("literals of named slice types with methods keep the element kind", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import "fmt"
+type B []uint8
+func (b B) M() int { return len(b) }
+type V[E any] []E
+func (v V[E]) Len() int { return len(v) }
+func vlit[E any](a E) V[E] { return V[E]{a} }
+func vkey[E any](a E) V[E] { return V[E]{1: a} }
+func main() {
+	b := B{255}
+	b[0]++
+	v := vlit[uint8](255)
+	v[0]++
+	w := vkey[int16](32767)
+	w[1]++
+	fmt.Println(b, b.M(), v, v.Len(), w)
+	x := V[int16]{32767}
+	x[0]++
+	fmt.Println(x, vlit("s"))
+}`,
+		"[0] 1 [0] 1 [0 -32768]\n[-32768] [s]\n",
+	);
+});
+
 test("slices.Repeat, Grow and Concat keep the element kind", async () => {
 	await assertJsTargetsOutput(
 		`package main

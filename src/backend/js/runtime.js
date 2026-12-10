@@ -946,6 +946,11 @@ var __zc = __zc || Object.assign(() => Object.freeze({ re: 0, im: 0 }), { k: "co
 var __mkt = __mkt || function(f, k) {
   return f.tc ? new f.tc(k) : Array.from({ length: k }, () => f());
 };
+// \`[]E{…}\` for type parameter E with zero factory f: the elements \`a\` in
+// a typed array when E's slices are one.
+var __tlit = __tlit || function(f, a) {
+  return f.tc ? new f.tc(a) : a;
+};
 var __tbox = __tbox || function(f, x) {
   if (f && f.b) return f.b(x);
   if (x === null && f && f.fb) {

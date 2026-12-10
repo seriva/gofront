@@ -3646,8 +3646,11 @@ export const expressionCheckMethods = {
 			base = this._deepUnderlying(type);
 		}
 		const lit = base?.kind === "typeParam" ? this._coreType(base, scope) : base;
-		if (["struct", "array", "slice", "map", "simd"].includes(lit?.kind))
+		if (["struct", "array", "slice", "map", "simd"].includes(lit?.kind)) {
+			// `S{…}` for `S ~[]E`: the backends build the core type's value.
+			expr._coreType = lit !== base ? lit : undefined;
 			return { type, lit };
+		}
 		return { type, lit: null, tainted: !!(t?._tainted || base?._tainted) };
 	},
 
