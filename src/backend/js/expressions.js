@@ -431,11 +431,16 @@ const BUILTIN_GEN = {
 		// Array and struct elements are values: the copied elements must not
 		// alias src.
 		const t = e.args[1]._type;
-		const elem = (t?.kind === "named" ? t.underlying : t)?.elem;
+		const elem = (t?.kind === "named" ? t.underlying : t)?.elem ?? e._elemType;
+		const factory =
+			elem?.kind === "typeParam" ? s._typeParamZeroFactory(elem.name) : null;
 		const clone = s._aggregateBase(elem) ? s._cloneJs(elem, "__e") : "__e";
-		const items =
-			clone === "__e"
-				? "(__cs.slice ? __cs.slice(0, n) : __cs.subarray(0, n))"
+		if (factory) s.useHelper("vclone");
+		const whole = "(__cs.slice ? __cs.slice(0, n) : __cs.subarray(0, n))";
+		const items = factory
+			? `__vclonea(${factory}, ${whole})`
+			: clone === "__e"
+				? whole
 				: `__cs.slice(0, n).map((__e) => ${clone})`;
 		return `((__cd, __cs) => { if (!__cd || !__cs) return 0; const n = Math.min(__cd.length, __cs.length); if (__cd.set) { __cd.set(__cs.length === n ? __cs : (__cs.subarray ? __cs.subarray(0, n) : __cs.slice(0, n))); } else { __cd.splice(0, n, ...${items}); } return n; })(${dst}, ${src})`;
 	},
@@ -3065,11 +3070,20 @@ export const expressionGenMethods = {
 		const slice = this.genExpr(expr.args[0]);
 		// Spread elements of array type are values: append copies them.
 		const st = expr._type ?? expr.args[0]._type;
-		const elemT = (st?.kind === "named" ? st.underlying : st)?.elem;
-		const spreadOf = (a) =>
-			this._aggregateBase(elemT)
-				? `...(${this.genExpr(a)} ?? []).map((__e) => ${this._cloneJs(elemT, "__e")})`
-				: `...(${this._genSliceSource(a)} ?? [])`;
+		const elemT =
+			(st?.kind === "named" ? st.underlying : st)?.elem ?? expr._elemType;
+		const elemFactory =
+			elemT?.kind === "typeParam"
+				? this._typeParamZeroFactory(elemT.name)
+				: null;
+		if (elemFactory) this.useHelper("vclone");
+		const spreadOf = (a) => {
+			if (this._aggregateBase(elemT))
+				return `...(${this.genExpr(a)} ?? []).map((__e) => ${this._cloneJs(elemT, "__e")})`;
+			if (elemFactory)
+				return `...__vclonea(${elemFactory}, ${this._genSliceSource(a)})`;
+			return `...(${this._genSliceSource(a)} ?? [])`;
+		};
 		const is64Elem = this._is64BitInt(elemT);
 		const elems = expr.args.slice(1).map((a) => {
 			if (a._spread) return spreadOf(a);
@@ -3085,7 +3099,11 @@ export const expressionGenMethods = {
 			? typedArrayConstructorForElem(
 					(sliceType.kind === "named" ? sliceType.underlying : sliceType).elem,
 				)
-			: null;
+			: // A type-parameter slice: the core type's element, else the one the
+				// instantiation chooses (`__tnz`).
+				sliceType?.kind === "typeParam"
+				? typedArrayConstructorForElem(elemT)
+				: null;
 		if (typedCtor) {
 			const single = expr.args.length === 2 && expr.args[1]._spread;
 			// One source slice or string: append it as it is, not spread.
@@ -3103,6 +3121,10 @@ export const expressionGenMethods = {
 		) {
 			this.useHelper("pushs");
 			return `__pushs(${slice}, ${elems[0]})`;
+		}
+		if (elemFactory) {
+			this.useHelper("generics");
+			return `__append((${slice}) ?? __tnz(${elemFactory}), ${elems.join(", ")})`;
 		}
 		return `__append(${slice}, ${elems.join(", ")})`;
 	},
@@ -3698,6 +3720,9 @@ export const expressionGenMethods = {
 		const u = this._underlyingOf(t);
 		if (u?.kind === "pointer") return "__zp";
 		if (isAny(u) || u?.kind === "interface") return "__zi";
+		// A type whose slices are typed arrays says which (see `__tnz`).
+		const typedCtor = typedArrayConstructorForElem(t);
+		if (typedCtor) return `__zt.${typedCtor}`;
 		const zero = this.zeroValueForType(t);
 		return Object.hasOwn(SHARED_ZERO_FACTORIES, zero)
 			? SHARED_ZERO_FACTORIES[zero]

@@ -6725,6 +6725,132 @@ func main() {
 	);
 });
 
+test("append on a type-parameter byte slice allocates a typed array", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import "fmt"
+func doAppendTp[S ~[]byte](s S, x string) S { return append(s, x...) }
+func appv[S ~[]byte](s S, v []byte) S { return append(s, v...) }
+func main() {
+	var nilB []byte
+	a := doAppendTp(nilB, "hi")
+	a[0] += 200
+	a[1] += 200
+	fmt.Println(a)
+	b := appv([]byte(nil), []byte{255, 2})
+	b[0]++
+	fmt.Println(b)
+	var c []byte
+	c = appv(c, []byte{255})
+	c[0]++
+	fmt.Println(c)
+}`,
+		"[48 49]\n[0 2]\n[0]\n",
+	);
+});
+
+test("append of an element on S ~[]E allocates by the instantiated element kind", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import "fmt"
+func app1[S ~[]E, E any](s S, e E) S { return append(s, e) }
+func main() {
+	a := app1([]int32(nil), int32(2147483647))
+	a[0]++
+	fmt.Println(a)
+	b := app1([]byte(nil), byte(255))
+	b[0]++
+	fmt.Println(b)
+	c := app1([]int(nil), 5)
+	fmt.Println(c)
+}`,
+		"[-2147483648]\n[0]\n[5]\n",
+	);
+});
+
+test("copy on a type-parameter slice clones struct and array elements", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import "fmt"
+type St struct{ A int }
+func cpS[S ~[]St](dst, src S) { copy(dst, src) }
+func cp[E any](dst, src []E) { copy(dst, src) }
+func main() {
+	a := []St{{1}, {2}}
+	b := []St{{99}, {2}}
+	cpS(b, a)
+	a[0].A = 99
+	fmt.Println(a, b)
+	x := [][1]int{{1}}
+	y := [][1]int{{7}}
+	cp(x, y)
+	y[0][0] = 0
+	fmt.Println(x, y)
+	p := []int{1, 2}
+	q := []int{9, 8, 7}
+	cp(p, q)
+	fmt.Println(p)
+}`,
+		"[{99} {2}] [{1} {2}]\n[[7]] [[0]]\n[9 8]\n",
+	);
+});
+
+test("append(dst, src...) on a type parameter clones struct elements", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import "fmt"
+type St struct{ A int }
+func ap[E any](dst, src []E) []E { return append(dst, src...) }
+func apS[S ~[]E, E any](dst, src S) S { return append(dst, src...) }
+func main() {
+	t := []St{{5}}
+	r := ap([]St{{1}}, t)
+	t[0].A = 0
+	fmt.Println(r, t)
+	u := []St{{6}}
+	r2 := apS([]St(nil), u)
+	u[0].A = 0
+	fmt.Println(r2, u)
+	v := [][1]int{{3}}
+	r3 := ap([][1]int(nil), v)
+	v[0][0] = 0
+	fmt.Println(r3, v)
+}`,
+		"[{1} {5}] [{0}]\n[{6}] [{0}]\n[[3]] [[0]]\n",
+	);
+});
+
+test("append and copy in generic struct methods size and clone by the element type", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import "fmt"
+type St struct{ A int }
+type Stack[E any] struct{ items []E }
+func (s *Stack[E]) Push(e E) { s.items = append(s.items, e) }
+func (s *Stack[E]) PushAll(es []E) { s.items = append(s.items, es...) }
+func (s *Stack[E]) Fill(es []E) { copy(s.items, es) }
+func wrap[E any](e E) []E { var r []E; r = append(r, e); return r }
+func two[E any](e E) []E { return wrap(e) }
+func main() {
+	var a Stack[int16]
+	a.Push(32767)
+	a.items[0]++
+	fmt.Println(a.items)
+	var c Stack[St]
+	t := []St{{1}}
+	c.PushAll(t)
+	t[0].A = 5
+	c.Fill([]St{{8}})
+	fmt.Println(c.items, t)
+	x := two(uint16(65535))
+	x[0]++
+	fmt.Println(x)
+	fmt.Println(two(300), two("s"))
+}`,
+		"[-32768]\n[{8}] [{5}]\n[0]\n[300] [s]\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

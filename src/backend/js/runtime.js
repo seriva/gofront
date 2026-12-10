@@ -280,6 +280,12 @@ var __tapp = __tapp || function(a, b) {
   __tcap.set(res, cap);
   return res;
 };
+// The nil typed array for a type argument whose slices are typed arrays (its
+// factory carries the constructor, see \`__zt\`); null for any other.
+var __tnz = __tnz || function(f) {
+  const c = f?.tc;
+  return c ? __tn(c) : null;
+};
 var __append = __append || function(a, ...b) {
   if (b.length === 0) return a !== null && a !== undefined && a.__nilt === true ? null : a;
   if (a && ArrayBuffer.isView(a)) return __tapp(a, b);
@@ -402,6 +408,14 @@ export const HELPER_VCLONE = `var __vclone = __vclone || function __vclone(z, x)
     return keep(v, c);
   };
   return cp(x, zero);
+};
+// The elements of slice a, each copied by __vclone; a itself when its elements
+// are scalars, pointers or interfaces (nothing to copy), [] for nil.
+var __vclonea = __vclonea || function(z, a) {
+  if (a == null) return [];
+  const zero = z?.();
+  if (zero === null || zero === undefined || typeof zero !== "object") return a;
+  return Array.from(a, (e) => __vclone(z, e));
 };`;
 
 // `*p = v` through a type-parameter pointer to a struct: copies `v` into the
@@ -925,6 +939,7 @@ var __zs = __zs || (() => "");
 var __zf = __zf || (() => false);
 var __z64 = __z64 || Object.assign(() => 0n, { k: "int64" });
 var __zu64 = __zu64 || Object.assign(() => 0n, { k: "uint64" });
+var __zt = __zt || Object.fromEntries([Int8Array, Int16Array, Int32Array, Uint8Array, Uint16Array, Uint32Array, Float32Array].map((c) => [c.name, Object.assign(() => 0, { tc: c })]));
 var __zc = __zc || Object.assign(() => Object.freeze({ re: 0, im: 0 }), { k: "complex128" });
 var __tbox = __tbox || function(f, x) {
   if (f && f.b) return f.b(x);
@@ -936,7 +951,7 @@ var __tbox = __tbox || function(f, x) {
 };
 var __ti = __ti || function(f, k, id, is, u, b, fb, nm, ez, al, pb) {
   const g = () => f();
-  g.k = k; g.id = id; g.is = is; g.u = u; g.b = b; g.fb = fb; g.nm = nm; g.ez = ez; g.al = al; g.pb = pb;
+  g.tc = f.tc; g.k = k; g.id = id; g.is = is; g.u = u; g.b = b; g.fb = fb; g.nm = nm; g.ez = ez; g.al = al; g.pb = pb;
   return g;
 };
 var __clear = __clear || function(v, ez) {

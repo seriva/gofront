@@ -151,6 +151,8 @@ const BUILTIN_CHECK = {
 		}
 		if (s._reportSliceElemMismatch("append", e.args[0], st, e)) return st;
 		const sb = s._builtinSliceType(st, sc);
+		// A type-parameter slice: the backend sizes and clones by this element.
+		if (sb?.kind === "slice" && st?.kind === "typeParam") e._elemType = sb.elem;
 		if (sb?.kind === "slice") s._checkAppendArgs(sb, e, at);
 		return st;
 	},
@@ -1760,6 +1762,9 @@ export const expressionCheckMethods = {
 		if (!this._checkCopyOperands(e, dt, st)) return INT;
 		const de = elemOf(dt);
 		const se = elemOf(st);
+		// A type-parameter slice: the backend clones by this element.
+		if (dt?.kind === "typeParam" || st?.kind === "typeParam")
+			e._elemType = de ?? se;
 		if (!sharedInfo(dt) && !sharedInfo(st)) {
 			if (de && se && !isAny(de) && !isAny(se) && !identical(de, se))
 				this.err(

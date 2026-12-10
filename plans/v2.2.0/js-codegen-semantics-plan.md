@@ -197,11 +197,11 @@ Root: the JS emitter decides "package qualifier" by `this.bundledPackages.has(ba
   - Done when: all five F150 programs and the controls match Go
 
 ### Phase 4: Type-parameter slice element operations (root `tp-slice-elem-ops`)
-- [ ] Task 4.1: Generic `append` allocates by the instantiated element kind (typed arrays for byte/int kinds) (F125, `S ~[]E` siblings)
+- [x] Task 4.1: Generic `append` allocates by the instantiated element kind (typed arrays for byte/int kinds) (F125, `S ~[]E` siblings)
   - Files: `src/backend/js/runtime.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/types/generics.test.js` — F125 (string and `[]byte` sources), `app1` with `E=int32`/`byte`, via `assertJsTargetsOutput`
   - Done when: js prints `[4 49]`, `[0 2]`, `[-2147483648]`, `[0]`
-- [ ] Task 4.2: Generic `copy` and `append(dst, src...)` clone struct/array elements via the element factory (F126, siblings)
+- [x] Task 4.2: Generic `copy` and `append(dst, src...)` clone struct/array elements via the element factory (F126, siblings)
   - Files: `src/backend/js/runtime.js`, `src/backend/js/expressions.js`
   - Test: same file — F126, `cp` over `[][1]int`, `ap` over `[]St`
   - Done when: js/both print `[{1} {2}] [{99} {2}]`, `[[1]] [[7]]`, `[{1}] [{5}]`
