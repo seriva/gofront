@@ -1364,6 +1364,159 @@ func main() {
 	);
 });
 
+test("address-taken variadic parameters in functions, methods, closures and function literals", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ a int }
+
+func sum(xs ...int) int {
+	p := &xs
+	t := 0
+	for _, x := range *p {
+		t += x
+	}
+	return t
+}
+
+func structs(xs ...S) int {
+	p := &xs
+	(*p)[0].a = 10
+	return xs[0].a + len(*p)
+}
+
+func arrs(xs ...[2]int) int {
+	p := &xs
+	*p = append(*p, [2]int{5, 6})
+	return len(xs) + xs[len(xs)-1][1]
+}
+
+
+func reassign(xs ...int) int {
+	p := &xs
+	xs = []int{7}
+	return (*p)[0]
+}
+
+
+type T struct{}
+
+func (T) M(pre string, xs ...int) string {
+	p := &xs
+	return fmt.Sprint(pre, len(*p), *p)
+}
+
+func closure(xs ...int) func() int {
+	p := &xs
+	return func() int { return len(*p) + len(xs) }
+}
+
+func capt(xs ...int) int {
+	f := func() { xs = append(xs, 9) }
+	p := &xs
+	f()
+	return len(*p)
+}
+
+func spread(xs ...int) int {
+	p := &xs
+	(*p)[0] = 42
+	return xs[0]
+}
+
+func gen[T any](xs ...T) int {
+	p := &xs
+	*p = append(*p, xs[0])
+	return len(xs)
+}
+
+type P struct{ n int }
+
+func (q *P) Add(xs ...int) {
+	p := &xs
+	for _, x := range *p {
+		q.n += x
+	}
+}
+
+func deferred(xs ...int) (r int) {
+	p := &xs
+	defer func() { r = len(*p) }()
+	xs = append(xs, 1, 2)
+	return 0
+}
+
+func shadow(xs ...int) int {
+	n := 0
+	{
+		xs := 5
+		q := &xs
+		*q++
+		n += xs
+	}
+	return n + len(xs)
+}
+
+func main() {
+	fmt.Println(sum(1, 2, 3), sum())
+	fmt.Println(structs(S{1}, S{2}))
+	fmt.Println(arrs([2]int{1, 2}))
+	fmt.Println(reassign(1, 2))
+	fmt.Println(T{}.M("m", 1, 2))
+	fmt.Println(closure(1, 2)())
+	fmt.Println(capt(1))
+	s := []int{1, 2}
+	fmt.Println(spread(s...), s[0])
+	fmt.Println(gen(S{1}, S{2}), gen("a"))
+	pp := &P{}
+	pp.Add(1, 2, 3)
+	fmt.Println(pp.n, deferred(1), shadow(1, 2))
+	lit := func(xs ...string) string {
+		p := &xs
+		return fmt.Sprint(len(*p), *p)
+	}
+	fmt.Println(lit("a", "b"))
+	g := func(xs ...int) func() int {
+		p := &xs
+		return func() int { (*p)[0]++; return xs[0] }
+	}
+	fmt.Println(g(5)())
+}
+`,
+		`6 0
+12
+8
+7
+m2 [1 2]
+4
+2
+42 42
+3 2
+6 3 8
+2 [a b]
+6
+`,
+	);
+});
+
+test("address of an element of a variadic parameter on JavaScript", () => {
+	assertEqual(
+		runJs(
+			compile(`package main
+import "fmt"
+func elem(xs ...int) int {
+	q := &xs[0]
+	*q = 100
+	return xs[0]
+}
+func main() { fmt.Println(elem(1, 2)) }`).js,
+		),
+		"100",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

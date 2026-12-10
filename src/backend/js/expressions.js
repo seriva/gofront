@@ -1390,15 +1390,17 @@ export const expressionGenMethods = {
 				const nilTested = comparesToNil(this._fnCtx?.body, p.name);
 				this.line(`${p.name} = __va(${p.name}${nilTested ? ", true" : ""});`);
 			}
-			if (p.variadic || !p.name || p.name === "_") continue;
+			if (!p.name || p.name === "_") continue;
 			if (this._isBoxed(p)) {
 				// Address-taken parameter: rebind it to a { value } box (or clone
-				// directly when an erased type parameter is a struct).
-				const t = this._typeFromNode(p.type);
+				// directly when an erased type parameter is a struct). A variadic
+				// parameter is a slice and is boxed as is.
+				const t = p.variadic ? null : this._typeFromNode(p.type);
 				const cloned = t ? this._cloneJs(t, p.name) : p.name;
 				this.line(`${p.name} = ${this._boxInitJs(p, p.name, cloned)};`);
 				continue;
 			}
+			if (p.variadic) continue;
 			const t = this._typeFromNode(p.type);
 			if (!t) continue;
 			if (this._fnMutates(p.name)) {
