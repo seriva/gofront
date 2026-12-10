@@ -10,6 +10,7 @@ import {
 	assertProgramOutput,
 	compile,
 	compileHybridProject,
+	evalGeneratedModule,
 	runJs,
 	section,
 	test,
@@ -3848,5 +3849,232 @@ func main() {
 }
 `,
 		"i ps.Arr[i]++ true\ni pa[i]-- true\ng i g.Arr[i]++ true\ng g.X++ true\ni [1 9]\n",
+	);
+});
+
+section("Arguments and receivers read from shared storage are copies");
+
+test("an argument read through a pointer, array element or address-taken variable keeps its value (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+type O struct {
+	F   S
+	Arr [2]int
+}
+
+func showp(s S, pa *[2]S) { pa[0] = S{9}; fmt.Println(s) }
+func f1(s S, p *O)         { p.F = S{9}; fmt.Println(s) }
+func f2(a [2]int, p *O)    { p.Arr = [2]int{9, 9}; fmt.Println(a) }
+func (s S) rv(p *O)        { p.F = S{9}; fmt.Println(s) }
+func show(s S, m []S)      { m[0] = S{9}; fmt.Println(s) }
+func f4(s S, p *S)         { *p = S{5}; fmt.Println(s) }
+func showq(s S, q []*S)    { *q[0] = S{9}; fmt.Println(s) }
+func keep(s S) func()      { return func() { fmt.Println("keep", s) } }
+
+func main() {
+	arr := [2]S{{1}, {2}}
+	showp(arr[0], &arr)
+	o := O{F: S{1}, Arr: [2]int{1, 1}}
+	f1(o.F, &o)
+	o = O{F: S{1}, Arr: [2]int{1, 1}}
+	f2(o.Arr, &o)
+	o = O{F: S{1}}
+	o.F.rv(&o)
+	arr2 := [2]S{{1}, {2}}
+	p := &arr2[1]
+	show(arr2[0], arr2[:])
+	s := S{1}
+	f4(s, &s)
+	ps := []*S{{1}}
+	showq(*ps[0], ps)
+	r := &O{F: S{1}}
+	k := keep(r.F)
+	r.F = S{8}
+	k()
+	ff := func(s S) { r.F = S{11}; fmt.Println("closure", s) }
+	ff(r.F)
+	pa := &[2]O{}
+	ak := keep(pa[0].F)
+	pa[0] = O{F: S{9}}
+	ak()
+	fmt.Println(p.A)
+}
+`,
+		"{1}\n{1}\n[1 1]\n{1}\n{1}\n{1}\n{1}\nkeep {1}\nclosure {8}\nkeep {0}\n2\n",
+	);
+});
+
+test("a value receiver reached through a pointer or embedded pointer is a copy (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+type V [2]int
+type O2 struct{ *S }
+type O3 struct{ S }
+type O5 struct{ O2 }
+
+func (s *S) Inc()        { s.A++ }
+func (s S) Get() int     { return s.A }
+func (s S) Show(p *S)    { *p = S{9}; fmt.Println("Show", s) }
+func (v V) Sum(p *V) int { *p = V{9, 9}; return v[0] + v[1] }
+
+func main() {
+	ptr := &S{1}
+	ptr.Show(ptr)
+	pv := &V{1, 2}
+	fmt.Println(pv.Sum(pv))
+	o := O2{&S{1}}
+	o.Show(o.S)
+	po := &O3{S{1}}
+	po.Show(&po.S)
+	o5 := &O5{O2{&S{1}}}
+	o5.Inc()
+	o5.Show(o5.S)
+	xs := []O2{{&S{1}}}
+	xp := &xs[0]
+	xs[0].Inc()
+	fmt.Println(xs[0].A, xp.A, xs[0].Get())
+}
+`,
+		"Show {1}\n3\nShow {1}\nShow {1}\nShow {2}\n2 2 2\n",
+	);
+});
+
+test("an argument or receiver read from a package-level variable is a copy (js, wasm)", async () => {
+	await assertOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+type O struct{ F S }
+
+var G O
+
+func keep(s S) func() { return func() { fmt.Println("keep", s) } }
+func show(s S)        { G.F = S{7}; fmt.Println("show", s) }
+func (s S) M()        { G = O{F: S{6}}; fmt.Println("M", s) }
+
+func main() {
+	G.F = S{1}
+	k := keep(G.F)
+	G.F = S{2}
+	k()
+	show(G.F)
+	G.F.M()
+	fmt.Println(G.F)
+}
+`,
+		"keep {1}\nshow {2}\nM {7}\n{6}\n",
+		{ targets: ["js", "wasm"] },
+	);
+});
+
+test("await in the arguments of a copied receiver or of a for post store stays valid (js)", async () => {
+	const { js, errors } = compile(`package main
+
+import "fmt"
+
+type S struct{ A int }
+type O struct{ F S }
+type N struct{ M map[int]int }
+
+func (s S) Add(n int, m []S) int { return s.A + n + m[1].A }
+func show(s S, n int)            { fmt.Println(s, n) }
+
+async func later(n int) int { return n }
+
+async func main() {
+	xs := []S{{1}, {2}}
+	p := &xs[1]
+	r := xs[0].Add(await later(5), xs)
+	po := &O{F: S{3}}
+	r2 := po.F.Add(await later(1), xs)
+	show(po.F, await later(7))
+	n := &N{M: map[int]int{}}
+	for i := 0; i < 2; n.M[0] = await later(i) {
+		i++
+	}
+	for i := 0; i < 1; n.M[await later(3)]++ {
+		i++
+	}
+	fmt.Println(r, r2, p.A, n.M)
+}
+`);
+	assertEqual(errors.map((e) => e.message).join("\n"), "");
+	const mod = await evalGeneratedModule(js);
+	await new Promise((r) => setTimeout(r, 20));
+	assertEqual(mod.out, "{3} 7\n8 6 2 map[0:2 3:1]\n");
+});
+
+test("map stores through a nil struct pointer run their calls before the panic (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type In struct{ A int }
+type N struct {
+	A  int
+	M  map[int]int
+	MS map[int]In
+	P  *N
+}
+
+func gsn() *N { fmt.Print("g "); return nil }
+func fi() int { fmt.Print("i "); return 0 }
+func fj() int { fmt.Print("j "); return 1 }
+
+func try(name string, f func()) {
+	defer func() { fmt.Println(name, recover() != nil) }()
+	f()
+}
+
+func main() {
+	var ps *N
+	try("ps.M[i]=j", func() { ps.M[fi()] = fj() })
+	try("ps.MS[i]=", func() { ps.MS[fi()] = In{fj()} })
+	try("g.M[i]=j", func() { gsn().M[fi()] = fj() })
+	try("ps.P.M[i]", func() { ps.P.M[fi()] = fj() })
+	try("ps.M[i]+=", func() { ps.M[fi()] += fj() })
+	try("tuple", func() { ps.M[fi()], ps.A = fj(), 1 })
+	try("g tuple", func() { gsn().M[fi()], ps.A = fj(), 1 })
+	n := &N{M: map[int]int{}}
+	n.M, n.M[fi()] = nil, 1
+	fmt.Println(n.M == nil)
+}
+`,
+		"i j ps.M[i]=j true\ni j ps.MS[i]= true\ng i j g.M[i]=j true\ni j ps.P.M[i] true\ni j ps.M[i]+= true\ni j tuple true\ng i j g tuple true\ni true\n",
+	);
+});
+
+test("map ++ through a nil struct pointer runs a call index first (js targets)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type N struct{ M map[int]int }
+
+func fi() int { fmt.Print("i "); return 0 }
+
+func try(name string, f func()) {
+	defer func() { fmt.Println(name, recover() != nil) }()
+	f()
+}
+
+func main() {
+	var ps *N
+	try("ps.M[i]++", func() { ps.M[fi()]++ })
+}
+`,
+		"i ps.M[i]++ true\n",
 	);
 });

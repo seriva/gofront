@@ -25,6 +25,7 @@ import {
 	isTypedArraySlice,
 	liveStructFields,
 	ownStructFields,
+	promotedMethods,
 	mentionsTypeParam as sharedMentionsTypeParam,
 	typedArrayConstructorForElem,
 	typeStr,
@@ -2108,46 +2109,111 @@ export const expressionGenMethods = {
 		)?.kind;
 	},
 
-	// Whether `e` reads (a part of) a slice element, not through a pointer,
-	// that a whole-element store writes into (`_elemTypeShared`): a parameter
-	// or receiver the callee does not copy would then see a store into the
-	// element made during the call.
-	_readsSharedElement(e) {
+	// Whether `e` reads (a part of) an array or struct whose storage a
+	// whole-value store reached another way writes into in place (the
+	// storage `_isStableStore` keeps): a value behind a pointer, a slice
+	// element of a type some code points into (`_elemTypeShared`), or a
+	// variable that other code may reach (`_rootMayBeShared`, or a variable
+	// of another package).  A parameter or receiver the callee does not copy
+	// would see such a store made during the call, or after it by whatever
+	// keeps the value, so the caller passes a copy.
+	_readsSharedStorage(e) {
 		while (e) {
 			if (e.kind === "ParenExpr") e = e.expr;
 			else if (e.kind === "SelectorExpr") {
-				if (this._refKind(e.expr._type) === "pointer") return false;
+				if (e.expr._type?.kind === "namespace") return true;
+				if (this._refKind(e.expr._type) === "pointer") return true;
 				e = e.expr;
-			} else if (e.kind === "IndexExpr" && !e._mapValueType) {
+			} else if (e.kind === "IndexExpr") {
+				if (e._mapValueType) return false;
 				const k = this._refKind(e.expr._type);
-				if (k === "slice") return this._elemTypeShared(e._type);
-				if (k !== "array") return false;
+				if (k === "pointer") return true;
+				if (k === "slice" && this._elemTypeShared(e._type)) return true;
 				e = e.expr;
-			} else return false;
+			} else if (e.kind === "UnaryExpr") return e.op === "*";
+			else if (e.kind === "Ident") return this._rootMayBeShared(e);
+			else return false;
 		}
 		return false;
 	},
 
-	// `xs[i].M(…)` with value receiver M on a slice element that a store may
-	// write in place (`_readsSharedElement`): M gets a copy of the element,
-	// made before the arguments are evaluated, as Go does.
-	_genSharedElemRecvCall(expr) {
+	// `x.M(…)` (or `p.M(…)`, receiving `*p`) with value receiver M on
+	// storage that a store may write in place (`_readsSharedStorage`): M
+	// gets a copy of `x`, made before the arguments are evaluated, as Go
+	// does.  The copy stands where the receiver is read, which JS evaluates
+	// before the arguments, so an `await` among them stays in the enclosing
+	// function.
+	_genSharedRecvCall(expr) {
 		const sel = expr.func;
 		if (
 			sel?.kind !== "SelectorExpr" ||
 			sel._isMethodExpr ||
 			sel._type?._ptrRecv !== false ||
-			!this._aggregateBase(sel.expr._type) ||
-			!this._readsSharedElement(sel.expr)
+			sel.expr._recvCopy
 		)
 			return null;
-		this._tmpCounter = (this._tmpCounter ?? 0) + 1;
-		const name = `__rv${this._tmpCounter}`;
-		const recv = { kind: "Ident", name, _type: sel.expr._type };
-		const call = this.genCall(
+		const operand = this._valueRecvOperand(sel.expr, sel.field);
+		if (
+			!operand ||
+			!this._aggregateBase(operand._type) ||
+			!this._readsSharedStorage(operand)
+		)
+			return null;
+		// A synthetic operand whose JS is the copy itself.
+		const copy = this._cloneJs(operand._type, this.genExpr(operand));
+		const recv = {
+			kind: "Ident",
+			name: `(${copy})`,
+			_type: operand._type,
+			_recvCopy: true,
+		};
+		return this.genCall(
 			this._derive(expr, { func: this._derive(sel, { expr: recv }) }),
 		);
-		return `((${name}) => ${call})(${this._cloneJs(sel.expr._type, this.genExpr(sel.expr))})`;
+	},
+
+	// The receiver that value method `name` selected on `x` gets: `*x` for a
+	// pointer `x`, and the embedded value that declares the method when
+	// `x`'s struct promotes it (`x.In`, `*x.P`).  Null when the declaring
+	// method has a pointer receiver (reached through an embedded pointer).
+	_valueRecvOperand(x, name) {
+		const deref = (e) => {
+			const u = this._underlyingOf(e._type);
+			return u?.kind === "pointer"
+				? { kind: "UnaryExpr", op: "*", operand: e, _type: u.base }
+				: e;
+		};
+		let operand = deref(x);
+		for (let depth = 0; depth < 16; depth++) {
+			const st = this._underlyingOf(operand._type);
+			const source =
+				st?.kind === "struct"
+					? promotedMethods.get(st)?.get(name)?.source
+					: null;
+			if (!source) return operand;
+			const declares = (sf) => {
+				const u = this._underlyingOf(sf.type);
+				const ist = this._underlyingOf(
+					u?.kind === "pointer" ? u.base : sf.type,
+				);
+				return (
+					ist?.methods?.get(name) === source ||
+					promotedMethods.get(ist)?.get(name)?.source === source
+				);
+			};
+			const f = (st._structFields ?? []).find(
+				(sf) => sf.embedded && declares(sf),
+			);
+			if (!f) return source._ptrRecv ? null : operand;
+			if (source._ptrRecv) return null;
+			operand = deref({
+				kind: "SelectorExpr",
+				expr: operand,
+				field: embeddedFieldName(f),
+				_type: f.type,
+			});
+		}
+		return operand;
 	},
 
 	// A callee copies its mutated array and struct parameters on entry, except
@@ -2159,10 +2225,11 @@ export const expressionGenMethods = {
 		if (!this._aggregateBase(argT) && !this._typeParamClone(argT, ""))
 			return false;
 		if (this._calleeIsBrowserApi(expr)) return false;
-		if (this._readsSharedElement(expr.args[i])) return true;
 		let ft = expr.func?._type ?? expr.func?.expr?._type;
 		if (ft?.kind === "generic") ft = ft.underlying;
+		// A dynamic call (a method of an `any` value) calls JavaScript.
 		if (ft?.kind !== "func") return false;
+		if (this._readsSharedStorage(expr.args[i])) return true;
 		const params = ft.params ?? [];
 		if (ft.variadic && i >= params.length - 1) return true;
 		return params[i]?.kind === "typeParam";
@@ -2752,7 +2819,7 @@ export const expressionGenMethods = {
 	genCall(expr) {
 		if (expr.func._genEntry) return this.genCall(this._jsonEntryCall(expr));
 		if (expr._isTypeConversion) return this._genTypeConversionCall(expr);
-		const sharedRecv = this._genSharedElemRecvCall(expr);
+		const sharedRecv = this._genSharedRecvCall(expr);
 		if (sharedRecv !== null) return sharedRecv;
 
 		const native = this._genNativeCall(expr);

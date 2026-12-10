@@ -4,6 +4,7 @@ import {
 	assert,
 	assertAllTargetsOutput,
 	assertEqual,
+	assertJsTargetsOutput,
 	assertProgramOutput,
 	assertWasmProgramOutput,
 	compile,
@@ -612,5 +613,131 @@ func main() {
 }
 `,
 		"none 3\nblank 3\nkey 3\nassign 2\nnamed 3\nfield 2\nptfield 2\nderef 3\nf call 3\nf callkey 3\nf derefcall panic\nvalue panic\nf callvalue panic\n",
+	);
+});
+
+test("for init and post stores through a nil pointer run their calls before the panic (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type N struct {
+	A   int
+	Arr [2]int
+	M   map[int]int
+}
+
+func fi() int    { fmt.Print("i "); return 0 }
+func fj() int    { fmt.Print("j "); return 1 }
+func fa() [2]int { fmt.Print("a "); return [2]int{} }
+
+func try(name string, f func()) {
+	defer func() { fmt.Println(name, recover() != nil) }()
+	f()
+}
+
+func main() {
+	var ps *N
+	try("init", func() {
+		for ps.A = fi(); false; {
+		}
+	})
+	try("post", func() {
+		for i := 0; i < 1; ps.A = fi() {
+			i++
+		}
+	})
+	try("init arr", func() {
+		for ps.Arr[fi()] = fj(); false; {
+		}
+	})
+	try("init whole", func() {
+		for ps.Arr = fa(); false; {
+		}
+	})
+	try("post +=", func() {
+		for i := 0; i < 1; ps.A += fi() {
+			i++
+		}
+	})
+	try("post map", func() {
+		for i := 0; i < 1; ps.M[fi()] = fj() {
+			i++
+		}
+	})
+	try("if init", func() {
+		if ps.A = fi(); true {
+		}
+	})
+	try("switch init", func() {
+		switch ps.Arr[fi()] = fj(); {
+		}
+	})
+	try("range arr", func() {
+		for ps.Arr[fi()] = range 2 {
+		}
+	})
+	try("range map", func() {
+		for ps.M[fi()] = range []int{1} {
+		}
+	})
+	try("range iter", func() {
+		for ps.Arr[fi()] = range func(y func(int) bool) { y(1) } {
+		}
+	})
+	try("range string", func() {
+		for ps.Arr[fi()], _ = range "a" {
+		}
+	})
+	try("range over map", func() {
+		for ps.Arr[fi()] = range map[int]int{1: 1} {
+		}
+	})
+	n := &N{M: map[int]int{}}
+	for i := 0; i < 2; n.M[fi()] = fj() {
+		i++
+	}
+	for n.M[5] = range []int{7, 8} {
+	}
+	fmt.Println(n.M)
+}
+`,
+		"i init true\ni post true\ni j init arr true\na init whole true\ni post += true\ni j post map true\ni if init true\ni j switch init true\ni range arr true\ni range map true\ni range iter true\ni range string true\ni range over map true\ni j i j map[0:1 5:1]\n",
+	);
+});
+
+test("++ in a for post and range assignment to two targets through a nil pointer run every call first (js targets)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type N struct {
+	A   int
+	Arr [2]int
+}
+
+func fi() int { fmt.Print("i "); return 0 }
+
+func try(name string, f func()) {
+	defer func() { fmt.Println(name, recover() != nil) }()
+	f()
+}
+
+func main() {
+	var ps *N
+	try("post ++", func() {
+		for i := 0; i < 1; ps.Arr[fi()]++ {
+			i++
+		}
+	})
+	try("range kv", func() {
+		for ps.A, ps.Arr[fi()] = range []int{5} {
+		}
+	})
+}
+`,
+		"i post ++ true\ni range kv true\n",
 	);
 });

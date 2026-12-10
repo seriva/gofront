@@ -4,6 +4,7 @@ import {
 	expandPromotedLhs,
 	forEachChild,
 	hasCallOrReceive,
+	hasOrderedOp,
 	isIntRangeType,
 	isMapRangeType,
 	isRangeFor,
@@ -94,6 +95,15 @@ const hasCall = (n) => {
 		return true;
 	if (n.kind === "UnaryExpr" && n.op === "<-") return true;
 	return someChild(n, hasCall);
+};
+
+// An `await` in `n` (not inside a function literal).
+const hasAwait = (n) => {
+	if (Array.isArray(n)) return n.some(hasAwait);
+	if (!n || typeof n !== "object" || typeof n.kind !== "string") return false;
+	if (n.kind === "FuncLit") return false;
+	if (n.kind === "AwaitExpr") return true;
+	return someChild(n, hasAwait);
 };
 
 // A call in a left-hand index or on the right-hand side of the statement.
@@ -1086,8 +1096,8 @@ export const statementGenMethods = {
 	// (`(*p).f` included).  A plain `p.f = v` store in a `js` package needs
 	// no binding: JS reads `p`, then `v`, and faults on the write, as Go
 	// does; a store reading the destination (an in-place array or struct
-	// store, `p.f.g`, `p.f[i]`) faults first.  Innermost first: Go
-	// evaluates it first.
+	// store, `p.f.g`, `p.f[i]`, `p.m[k]`) faults first.  Innermost first:
+	// Go evaluates it first.
 	_nilFaultOperand(l) {
 		let found = null;
 		let outer = l;
@@ -1095,7 +1105,7 @@ export const statementGenMethods = {
 		const plainField = !this.strict && !this._aggregateBase(l._type);
 		for (let e = l; e; ) {
 			if (e.kind === "ParenExpr") e = e.expr;
-			else if (e.kind === "IndexExpr" && !e._mapValueType) e = e.expr;
+			else if (e.kind === "IndexExpr") e = e.expr;
 			else if (e.kind === "SelectorExpr") {
 				found = this._faultingPointer(e, outer, plainField) ?? found;
 				e = e.expr;
@@ -1139,7 +1149,8 @@ export const statementGenMethods = {
 	// `l++`) binds so that a nil pointer on the way faults at the store, as
 	// in Go, instead of when JS reads through it: the pointer
 	// (`_nilFaultOperand`) and the indexes applied after it that contain a
-	// call or receive, innermost first (a variable index is read at the
+	// call, receive, `&&` or `||` (Go orders those with the right-hand
+	// side's calls), innermost first (a variable index is read at the
 	// store, as Go's compiler reads it).  Null when nothing with an effect
 	// (such an index or a right-hand call) runs after that read.
 	_nilFaultBinds(l, rhs) {
@@ -1151,8 +1162,7 @@ export const statementGenMethods = {
 			e && e !== ptr;
 			e = e.kind === "UnaryExpr" ? e.operand : e.expr
 		)
-			if (e.kind === "IndexExpr" && hasCallOrReceive(e.index))
-				indexes.unshift(e);
+			if (e.kind === "IndexExpr" && hasOrderedOp(e.index)) indexes.unshift(e);
 		if (!(rhs && hasCallOrReceive(rhs)) && indexes.length === 0) return null;
 		return { ptr, indexes };
 	},
@@ -1171,22 +1181,27 @@ export const statementGenMethods = {
 		return this._replaceLvalueOperand(l, ptr, ref, bound);
 	},
 
-	// `p.A = f()` / `p[i] = f()` / `g().Arr[h()] op= v` through a nil
-	// pointer: Go evaluates the pointer, the indexes and the right-hand side,
-	// and only then panics on the store, while the generated target faults
-	// reading through the pointer first.  The pointer, the indexes and a
-	// right-hand call are bound before the store.
-	_genNilFaultStore(stmt) {
+	// The bindings (`_nilFaultBinds`) the single store `stmt` needs, or null.
+	_nilFaultStmtBinds(stmt) {
 		if (
 			stmt.op === ":=" ||
 			stmt.lhs.length !== 1 ||
 			stmt.rhs.length !== 1 ||
 			stmt._nilBound
 		)
-			return false;
-		const r = stmt.rhs[0];
-		const binds = this._nilFaultBinds(stmt.lhs[0], r);
+			return null;
+		return this._nilFaultBinds(stmt.lhs[0], stmt.rhs[0]);
+	},
+
+	// `p.A = f()` / `p[i] = f()` / `g().Arr[h()] op= v` through a nil
+	// pointer: Go evaluates the pointer, the indexes and the right-hand side,
+	// and only then panics on the store, while the generated target faults
+	// reading through the pointer first.  The pointer, the indexes and a
+	// right-hand call are bound before the store.
+	_genNilFaultStore(stmt) {
+		const binds = this._nilFaultStmtBinds(stmt);
 		if (!binds) return false;
+		const r = stmt.rhs[0];
 		this.line("{");
 		this.indented(() => {
 			const lhs = this._emitNilFaultBinds(stmt.lhs[0], binds);
@@ -1203,6 +1218,18 @@ export const statementGenMethods = {
 		});
 		this.line("}");
 		return true;
+	},
+
+	// The range assignment `for k, v = range x` storing `valueJs` of each
+	// `[target, valueJs]` pair, as the assignment `k, v = …`: the operands
+	// a store through a nil pointer binds (`_nilFaultBinds`) are evaluated
+	// for every target before the first store.
+	_emitRangeAssigns(pairs) {
+		const bound = pairs.map(([e, js]) => {
+			const binds = e ? this._nilFaultBinds(e, null) : null;
+			return [binds ? this._emitNilFaultBinds(e, binds) : e, js];
+		});
+		for (const [e, js] of bound) this._emitRangeVar(e, js, true);
 	},
 
 	// `g().Arr[h()]++` through a nil pointer: as `_genNilFaultStore`.
@@ -1288,6 +1315,15 @@ export const statementGenMethods = {
 		const expanded = expandPromotedLhs(stmt.lhs, derive);
 		const binds = lhsOperandBinds(expanded, stmt.rhs, {
 			callOnly,
+			// A field read through a struct pointer (`p.m` of `p.m[k]`) binds
+			// the pointer: a nil one faults at the store, after the
+			// right-hand side, as in Go.
+			descendChains: (n) => {
+				while (n.kind === "ParenExpr") n = n.expr;
+				return (
+					n.kind === "SelectorExpr" && this._isStructPointerType(n.expr._type)
+				);
+			},
 			isConst: (n) =>
 				n.kind === "BasicLit" ||
 				n._type?.kind === "untyped" ||
@@ -2064,6 +2100,13 @@ export const statementGenMethods = {
 		return this._ifaceBoxWrap(valueJs, box._ifaceBox, box._ifacePtrFields);
 	},
 
+	// `_emitRangeVar` for each `[target, valueJs]` pair; a range assignment
+	// as `_emitRangeAssigns`.
+	_emitRangeVars(pairs, isAssign) {
+		if (isAssign) this._emitRangeAssigns(pairs);
+		else for (const [e, js] of pairs) this._emitRangeVar(e, js, false);
+	},
+
 	_emitRangeVar(e, valueJs, isAssign) {
 		if (!e) return;
 		if (isAssign) {
@@ -2127,10 +2170,11 @@ export const statementGenMethods = {
 			);
 		}
 		this.indented(() => {
-			this._emitRangeVar(idxNode, i, isAssign);
-			this._emitRangeVar(
-				valNode,
-				this._rangeElemValue(stmt, valNode, elem, isAssign),
+			this._emitRangeVars(
+				[
+					[idxNode, i],
+					[valNode, this._rangeElemValue(stmt, valNode, elem, isAssign)],
+				],
 				isAssign,
 			);
 			const declared = isAssign
@@ -2195,7 +2239,7 @@ export const statementGenMethods = {
 			`for (let ${n} = ${iteree}, ${i} = ${start}; ${i} < ${n}; ${i}++) {`,
 		);
 		this.indented(() => {
-			this._emitRangeVar(varNode, i, isAssign);
+			this._emitRangeVars([[varNode, i]], isAssign);
 			this._genIntRangeBody(stmt, name, isAssign);
 		});
 		this.line("}");
@@ -2218,10 +2262,15 @@ export const statementGenMethods = {
 		this.indented(() => {
 			this.line(`const ${cp} = ${s}.codePointAt(${i});`);
 			this.line(`${w} = ${cp} > 0xffff ? 2 : 1;`);
-			this._emitRangeVar(idxNode, i, isAssign);
-			if (valNode && valNode.name !== "_") {
-				this._emitRangeVar(valNode, cp, isAssign);
-			}
+			this._emitRangeVars(
+				valNode && valNode.name !== "_"
+					? [
+							[idxNode, i],
+							[valNode, cp],
+						]
+					: [[idxNode, i]],
+				isAssign,
+			);
 			const declared = isAssign
 				? []
 				: [idxNode, valNode]
@@ -2334,7 +2383,7 @@ export const statementGenMethods = {
 						: `${lhs[0]} = Number(${lhs[0]});`,
 				);
 			this._cloneMapRangeValue(init, iterType, lhs[1], declared[1]);
-			for (const [e, tmp] of stores) this._emitRangeVar(e, tmp, true);
+			this._emitRangeAssigns(stores);
 			this._emitRangeBoxes(boxes);
 			this.genBlock(body);
 		});
@@ -2632,6 +2681,7 @@ export const statementGenMethods = {
 			const cbParams = lhs.map((_, i) => `__p${i}`);
 			const params = yieldTypes.length === 0 ? "" : cbParams.join(", ");
 			const assignPreamble = () => {
+				const pairs = [];
 				for (let i = 0; i < lhs.length; i++) {
 					if (lhs[i] !== "_") {
 						const yType = yieldTypes[i];
@@ -2641,9 +2691,10 @@ export const statementGenMethods = {
 						const value = isStruct
 							? this._yieldClone(yType, stmt.init.lhs[i]._type, cbParams[i])
 							: cbParams[i];
-						this._emitRangeVar(stmt.init.lhs[i], value, true);
+						pairs.push([stmt.init.lhs[i], value]);
 					}
 				}
+				this._emitRangeAssigns(pairs);
 			};
 			this._genIteratorLoop(
 				range.expr,
@@ -2706,15 +2757,13 @@ export const statementGenMethods = {
 			case "IncDecStmt": {
 				if (stmt._complexIncDec)
 					return this.stmtInline(stmt._complexIncDec, pre);
+				if (this._nilFaultBinds(stmt.expr, null))
+					return this._inlineStmtsJs(stmt, () => this.genStmt(stmt));
 				const syncs = this._resliceSyncs([stmt.expr], stmt, true);
 				this._markIndexLvalues([stmt.expr]);
 				this._markDerefOpTarget(stmt.expr);
-				if (stmt.expr.kind === "IndexExpr" && stmt.expr._mapValueType) {
-					const mark = this.out.length;
-					this.genStmt(stmt);
-					const body = this.out.splice(mark).map((l) => l.trim());
-					return `(() => { ${body.join(" ")} })()`;
-				}
+				if (stmt.expr.kind === "IndexExpr" && stmt.expr._mapValueType)
+					return this._inlineStmtsJs(stmt, () => this.genStmt(stmt));
 				if (is64BitInt(stmt.expr._type)) {
 					const l = this.genExpr(stmt.expr);
 					const binOp = stmt.op === "++" ? "+" : "-";
@@ -2867,16 +2916,27 @@ export const statementGenMethods = {
 	// `_genAssignStmt` lifted into an immediately-invoked arrow, as
 	// `_inlineStrictCompound` does for a `for` post statement.
 	_inlineStatementAssign(stmt) {
+		return this._inlineStmtsJs(stmt, () => {
+			const prev = this._inForPost;
+			this._inForPost = true;
+			try {
+				this._genAssignStmt(stmt);
+			} finally {
+				this._inForPost = prev;
+			}
+		});
+	},
+
+	// The statements `gen` emits for `stmt`, as one expression: an
+	// immediately-invoked arrow, awaited when `stmt` contains an `await` (so
+	// it stays in the enclosing async function).
+	_inlineStmtsJs(stmt, gen) {
 		const mark = this.out.length;
-		const prev = this._inForPost;
-		this._inForPost = true;
-		try {
-			this._genAssignStmt(stmt);
-		} finally {
-			this._inForPost = prev;
-		}
+		gen();
 		const body = this.out.splice(mark).map((l) => l.trim());
-		return `(() => { ${body.join(" ")} })()`;
+		return hasAwait(stmt)
+			? `(await (async () => { ${body.join(" ")} })())`
+			: `(() => { ${body.join(" ")} })()`;
 	},
 
 	_isMapCompoundAssign(stmt) {
@@ -2892,6 +2952,7 @@ export const statementGenMethods = {
 		this._markIndexLvalues(stmt.lhs);
 		if (
 			this._needsStatementStore(stmt) ||
+			this._nilFaultStmtBinds(stmt) ||
 			this._isMapCompoundAssign(stmt) ||
 			this._isCompoundWithCall(stmt) ||
 			this._isComplexCompoundAssign(stmt)
