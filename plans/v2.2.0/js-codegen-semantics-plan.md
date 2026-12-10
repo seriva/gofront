@@ -169,19 +169,19 @@ Root: the JS emitter decides "package qualifier" by `this.bundledPackages.has(ba
   - Done when: wasm prints `11 2` and `7 1`
 
 ### Phase 2: Local names by binding (root `js-name-by-spelling`)
-- [ ] Task 2.1: Every read of a renamed binding uses the renamed name, including type-parameter-typed reads (F11, `yield`, `var true T`, param `true T`)
+- [x] Task 2.1: Every read of a renamed binding uses the renamed name, including type-parameter-typed reads (F11, `yield`, `var true T`, param `true T`)
   - Files: `src/backend/js/index.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/types/generics.test.js` — F11 and the three siblings; non-generic `true := x` as control
   - Done when: js/both print `42`, `43`, `44`, `45`
-- [ ] Task 2.2: Typed-array choice uses the resolved element type (F77)
+- [x] Task 2.2: Typed-array choice uses the resolved element type (F77)
   - Files: `src/backend/js/type-info.js`, `src/backend/js/expressions.js`
   - Test: same file — F77 (`[]int32{x}`, `make`, `[1]int32{x}`)
   - Done when: js/both print `ok ok2 ok3`
-- [ ] Task 2.3: Struct key method moves off `toString` (F124, value-receiver sibling)
+- [x] Task 2.3: Struct key method moves off `toString` (F124, value-receiver sibling)
   - Files: `src/backend/js/index.js`, `src/backend/js/runtime.js`
   - Test: `test/unit/language/named-type-methods.test.js` — F124, value-receiver `toString`
   - Done when: `nilS` and `custom` on js/both; struct map keys and `%v` unchanged
-- [ ] Task 2.4: Shadowing comma-ok `var` and multi-value interface `var` declarations (folded 2026-12-08, PR #375)
+- [x] Task 2.4: Shadowing comma-ok `var` and multi-value interface `var` declarations (folded 2026-12-08, PR #375)
   - Files: `src/backend/js/index.js` (`_definesShadowedRead` handles `d._commaOk` specs; `_varSpecValues` destructures multi-value tuple returns before wrapping each non-empty interface element in `__ifv(...)`)
   - Test: `test/unit/language/declarations.test.js` — `a := 10; m := map[int]int{10: 42}; { var a, ok = m[a]; fmt.Println(a, ok) }` → `42 true`, and `a := 10; { var a, b I = pairS(a); fmt.Println(a.Val(), b.Val()) }` → `pairS(a)` field values on js/both/wasm
   - Done when: both programs match Go on js, both, and wasm with no TDZ `ReferenceError` or nil-pointer panic

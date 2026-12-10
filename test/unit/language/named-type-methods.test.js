@@ -1719,6 +1719,93 @@ func main() {
 	);
 });
 
+section("Struct methods named toString");
+
+test("a pointer-receiver toString method is an ordinary method", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import "fmt"
+type S struct{ A int }
+func (s *S) toString() string {
+	if s == nil { return "nilS" }
+	return "S"
+}
+func main() {
+	var p *S
+	fmt.Println(p.toString())
+	m := map[S]int{{1}: 2}
+	fmt.Println(m, S{3})
+}`,
+		"nilS\nmap[{1}:2] {3}\n",
+	);
+});
+
+test("a value-receiver toString method is an ordinary method", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import "fmt"
+type S struct{ A int }
+func (s S) toString() string { return "custom" }
+func main() {
+	s := S{3}
+	m := map[S]string{s: "v"}
+	fmt.Println(s.toString(), m[S{3}], s, m)
+}`,
+		"custom v {3} map[{3}:v]\n",
+	);
+});
+
+test("an empty struct's toString method is an ordinary method", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import "fmt"
+type E struct{}
+func (e E) toString() string { return "custom" }
+type F struct{}
+func (e *F) toString() string {
+	if e == nil { return "nilF" }
+	return "F"
+}
+func main() {
+	fmt.Println(E{}.toString())
+	var f F
+	fmt.Println(f.toString())
+	var p *F
+	fmt.Println(p.toString())
+	m := map[E]int{E{}: 1}
+	n := map[F]string{{}: "v"}
+	fmt.Println(m, n, E{}, f, m[E{}], n[F{}])
+}`,
+		"custom\nF\nnilF\nmap[{}:1] map[{}:v] {} {} 1 v\n",
+	);
+});
+
+test("a nil pointer's toString method runs through an interface", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import "fmt"
+type S struct{ A int }
+func (s *S) toString() string {
+	if s == nil { return "nilS" }
+	return "S"
+}
+type F struct{}
+func (e *F) toString() string {
+	if e == nil { return "nilF" }
+	return "F"
+}
+type I interface{ toString() string }
+func main() {
+	var p *S
+	var q *F
+	var i I = p
+	var j I = q
+	fmt.Println(i.toString(), j.toString(), I(&S{}).toString())
+}`,
+		"nilS nilF S\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

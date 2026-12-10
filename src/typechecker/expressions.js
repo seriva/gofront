@@ -364,8 +364,10 @@ export const expressionCheckMethods = {
 				// class under that name, and a type parameter is looked up by it.
 				// Decided from the binding the name resolves to, so a variable,
 				// function or parameter is never one, whatever its type is.
-				if (t.kind === "typeParam") expr._namesTypeParam = true;
-				else if (scope.bindsType(expr.name)) expr._namesDeclType = true;
+				if (scope.bindsType(expr.name)) {
+					if (t.kind === "typeParam") expr._namesTypeParam = true;
+					else expr._namesDeclType = true;
+				}
 				// A Go declaration that shadows a browser global: JS output renames
 				// it so generated code keeps reaching the real global.  Package
 				// namespaces (`import console "./util"`) are never renamed: JS

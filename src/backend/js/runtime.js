@@ -503,7 +503,7 @@ var __mknil = __mknil || function(C) {
   for (const k of Object.getOwnPropertyNames(C.prototype)) {
     // A descriptor read: an accessor (a promoted field) is no method to wrap.
     const f = Object.getOwnPropertyDescriptor(C.prototype, k).value;
-    if (k === "constructor" || k === "toString" || (k.startsWith("__") && !k.endsWith("$")) || typeof f !== "function") continue;
+    if (k === "constructor" || (k.startsWith("__") && !k.endsWith("$")) || typeof f !== "function") continue;
     Object.defineProperty(s, k, { value: (vm.includes(k) || vm.includes(k.endsWith("$") ? k.slice(0, -1) : k))
       ? function() { throw new Error("runtime error: invalid memory address or nil pointer dereference"); }
       : function(...a) { return f.apply(null, a); } });
