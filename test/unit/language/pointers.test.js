@@ -1111,6 +1111,412 @@ func main() {
 	);
 });
 
+section("Boxing by declaration");
+
+test("range variable shadowing an address-taken scalar reads the outer binding in the range expression", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type P struct{ n int }
+
+func main() {
+	v := 1
+	q := &v
+	*q = 1
+	ps := []P{{1}, {2}, {3}}
+	for _, v := range ps[v:] {
+		p := &v
+		fmt.Println(p.n)
+	}
+}
+`,
+		`2
+3
+`,
+	);
+});
+
+test("an address-taken scalar in a nested range leaves the outer struct unboxed", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ a int }
+
+func main() {
+	x := S{1}
+	n := 0
+	q := &x
+	q.a++
+	for _, s := range []int{1, 2} {
+		x := s
+		r := &x
+		*r += 1
+		n += x
+	}
+	n += x.a
+	fmt.Println(n, x)
+}
+`,
+		`7 {2}
+`,
+	);
+});
+
+test("an address-taken block variable beside a struct range variable of the same name", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ a int }
+
+func main() {
+	x := 1
+	n := 0
+	for _, s := range []S{{1}, {2}} {
+		x := s
+		q := &x
+		q.a++
+		n += x.a
+		{
+			x := 3
+			r := &x
+			*r += 1
+			n += x
+		}
+		n += x.a
+	}
+	fmt.Println(n, x)
+}
+`,
+		`18 1
+`,
+	);
+});
+
+test("a scalar range variable beside an address-taken one of the same name", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	x := 1
+	n := 0
+	for i := 0; i < 2; i++ {
+		for _, x := range []int{1, 2} {
+			p := &x
+			*p += 1
+			n += x
+		}
+		n += x
+	}
+	fmt.Println(n, x)
+}
+`,
+		`12 1
+`,
+	);
+});
+
+test("an address-taken block variable in a struct range leaves the outer scalar unboxed", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ a int }
+
+func main() {
+	x := 1
+	n := 0
+	for _, s := range []S{{1}, {2}} {
+		{
+			x := s.a
+			q := &x
+			*q += 1
+			n += x
+		}
+		n += x
+	}
+	fmt.Println(n, x)
+}
+`,
+		`7 1
+`,
+	);
+});
+
+test("an address-taken block variable in a map range leaves the outer scalar unboxed", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	x := 10
+	n := 0
+	for k, v := range map[int]int{1: 1} {
+		{
+			x := v
+			r := &x
+			*r += 1
+			n += x + k
+		}
+		n += x
+	}
+	fmt.Println(n, x)
+}
+`,
+		`13 10
+`,
+	);
+});
+
+test("boxing is decided per declaration, not per name (controls)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func boxed(v int) int {
+	p := &v
+	*p += 1
+	return v
+}
+
+func plain(v string) string { return v + "!" }
+
+func main() {
+	x := 1
+	p := &x
+	*p = 2
+	f := func() string {
+		x := "s"
+		return x
+	}
+	a := 1
+	{
+		a := 2.5
+		q := &a
+		*q += 1
+		fmt.Println(a)
+	}
+	fmt.Println(x, f(), a, boxed(4), plain("v"))
+}
+`,
+		`3.5
+2 s 1 5 v!
+`,
+	);
+});
+
+test("boxed and unboxed declarations of one name through every declaring form", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ a int }
+
+func two() (int, int) { return 4, 5 }
+
+func main() {
+	x := 1
+	p := &x
+	*p = 2
+	n := 0
+	m := map[int]int{1: 7}
+	{
+		x, ok := m[1]
+		n += x
+		_ = ok
+	}
+	{
+		x, y := two()
+		n += x + y
+	}
+	{
+		var i interface{} = 9
+		switch x := i.(type) {
+		case int:
+			q := &x
+			*q += 1
+			n += x
+		}
+	}
+	for _, x := range []S{{1}, {2}} {
+		q := &x
+		q.a++
+		n += x.a
+	}
+	f := func(x int) int { return x + 1 }
+	n += f(3)
+	fmt.Println(n, x)
+}
+`,
+		`35 2
+`,
+	);
+});
+
+test("address-taken variadic parameters in functions, methods, closures and function literals", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ a int }
+
+func sum(xs ...int) int {
+	p := &xs
+	t := 0
+	for _, x := range *p {
+		t += x
+	}
+	return t
+}
+
+func structs(xs ...S) int {
+	p := &xs
+	(*p)[0].a = 10
+	return xs[0].a + len(*p)
+}
+
+func arrs(xs ...[2]int) int {
+	p := &xs
+	*p = append(*p, [2]int{5, 6})
+	return len(xs) + xs[len(xs)-1][1]
+}
+
+
+func reassign(xs ...int) int {
+	p := &xs
+	xs = []int{7}
+	return (*p)[0]
+}
+
+
+type T struct{}
+
+func (T) M(pre string, xs ...int) string {
+	p := &xs
+	return fmt.Sprint(pre, len(*p), *p)
+}
+
+func closure(xs ...int) func() int {
+	p := &xs
+	return func() int { return len(*p) + len(xs) }
+}
+
+func capt(xs ...int) int {
+	f := func() { xs = append(xs, 9) }
+	p := &xs
+	f()
+	return len(*p)
+}
+
+func spread(xs ...int) int {
+	p := &xs
+	(*p)[0] = 42
+	return xs[0]
+}
+
+func gen[T any](xs ...T) int {
+	p := &xs
+	*p = append(*p, xs[0])
+	return len(xs)
+}
+
+type P struct{ n int }
+
+func (q *P) Add(xs ...int) {
+	p := &xs
+	for _, x := range *p {
+		q.n += x
+	}
+}
+
+func deferred(xs ...int) (r int) {
+	p := &xs
+	defer func() { r = len(*p) }()
+	xs = append(xs, 1, 2)
+	return 0
+}
+
+func shadow(xs ...int) int {
+	n := 0
+	{
+		xs := 5
+		q := &xs
+		*q++
+		n += xs
+	}
+	return n + len(xs)
+}
+
+func main() {
+	fmt.Println(sum(1, 2, 3), sum())
+	fmt.Println(structs(S{1}, S{2}))
+	fmt.Println(arrs([2]int{1, 2}))
+	fmt.Println(reassign(1, 2))
+	fmt.Println(T{}.M("m", 1, 2))
+	fmt.Println(closure(1, 2)())
+	fmt.Println(capt(1))
+	s := []int{1, 2}
+	fmt.Println(spread(s...), s[0])
+	fmt.Println(gen(S{1}, S{2}), gen("a"))
+	pp := &P{}
+	pp.Add(1, 2, 3)
+	fmt.Println(pp.n, deferred(1), shadow(1, 2))
+	lit := func(xs ...string) string {
+		p := &xs
+		return fmt.Sprint(len(*p), *p)
+	}
+	fmt.Println(lit("a", "b"))
+	g := func(xs ...int) func() int {
+		p := &xs
+		return func() int { (*p)[0]++; return xs[0] }
+	}
+	fmt.Println(g(5)())
+}
+`,
+		`6 0
+12
+8
+7
+m2 [1 2]
+4
+2
+42 42
+3 2
+6 3 8
+2 [a b]
+6
+`,
+	);
+});
+
+test("address of an element of a variadic parameter on JavaScript", () => {
+	assertEqual(
+		runJs(
+			compile(`package main
+import "fmt"
+func elem(xs ...int) int {
+	q := &xs[0]
+	*q = 100
+	return xs[0]
+}
+func main() { fmt.Println(elem(1, 2)) }`).js,
+		),
+		"100",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

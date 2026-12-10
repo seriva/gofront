@@ -787,11 +787,8 @@ export const expressionGenMethods = {
 			case "ImagLit":
 				return `{ re: 0, im: ${expr.value} }`;
 			case "Ident": {
-				if (
-					this._boxedVars.has(expr.name) &&
-					!this._nodeFlag("addressOf", expr)
-				)
-					return this._boxedReadJs(expr.name);
+				if (this._isBoxed(expr) && !this._nodeFlag("addressOf", expr))
+					return this._boxedReadJs(expr);
 				// A named untyped constant used as an int64 operand: its
 				// declaration holds a Number, so emit the exact BigInt.
 				const lit64 =
@@ -1393,15 +1390,17 @@ export const expressionGenMethods = {
 				const nilTested = comparesToNil(this._fnCtx?.body, p.name);
 				this.line(`${p.name} = __va(${p.name}${nilTested ? ", true" : ""});`);
 			}
-			if (p.variadic || !p.name || p.name === "_") continue;
-			if (this._boxedVars.has(p.name)) {
+			if (!p.name || p.name === "_") continue;
+			if (this._isBoxed(p)) {
 				// Address-taken parameter: rebind it to a { value } box (or clone
-				// directly when an erased type parameter is a struct).
-				const t = this._typeFromNode(p.type);
+				// directly when an erased type parameter is a struct). A variadic
+				// parameter is a slice and is boxed as is.
+				const t = p.variadic ? null : this._typeFromNode(p.type);
 				const cloned = t ? this._cloneJs(t, p.name) : p.name;
-				this.line(`${p.name} = ${this._boxInitJs(p.name, p.name, cloned)};`);
+				this.line(`${p.name} = ${this._boxInitJs(p, p.name, cloned)};`);
 				continue;
 			}
+			if (p.variadic) continue;
 			const t = this._typeFromNode(p.type);
 			if (!t) continue;
 			if (this._fnMutates(p.name)) {
@@ -1543,7 +1542,7 @@ export const expressionGenMethods = {
 	_genAddressOfOperand(operand) {
 		if (operand.kind === "Ident") {
 			// For boxed vars, &x returns the box itself
-			if (this._boxedVars.has(operand.name)) {
+			if (this._isBoxed(operand)) {
 				const js = this.genExpr(operand);
 				// A struct type argument's variable is the struct itself: the
 				// pointer to it is marked as `new(T)` marks it.
@@ -3609,21 +3608,22 @@ export const expressionGenMethods = {
 	// JS condition: type parameter `name` was instantiated with a struct (its
 	// zero value is a mutable struct object, which is its own pointer when
 	// erased; maps are empty or frozen, and complex numbers are frozen).
-	_boxedTypeParamCond(name) {
-		const tpName = this._boxedTypeParams?.get(name);
+	_boxedTypeParamCond(ref) {
+		const tpName = this._boxedTypeParams?.get(ref?._decl ?? ref?.name ?? ref);
 		if (!tpName || !this._typeParamZeroFactory(tpName)) return null;
 		return this._typeParamIsStructJs(tpName);
 	},
 
-	_boxInitJs(name, valJs, structValJs = valJs) {
-		const cond = this._boxedTypeParamCond(name);
+	_boxInitJs(ref, valJs, structValJs = valJs) {
+		const cond = this._boxedTypeParamCond(ref);
 		return cond
 			? `(${cond} ? ${structValJs} : { value: ${valJs} })`
 			: `{ value: ${valJs} }`;
 	},
 
-	_boxedReadJs(name) {
-		const cond = this._boxedTypeParamCond(name);
+	_boxedReadJs(ref) {
+		const name = ref.name ?? ref;
+		const cond = this._boxedTypeParamCond(ref);
 		return cond ? `(${cond} ? ${name} : ${name}.value)` : `${name}.value`;
 	},
 

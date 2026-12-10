@@ -391,8 +391,12 @@ export const expressionCheckMethods = {
 				{
 					const owner = scope.lookupScope(expr.name);
 					if (this._isImportScope(owner)) expr._importBound = true;
-					else if (owner !== this.universe && owner !== this.globals)
+					else if (owner !== this.universe && owner !== this.globals) {
 						expr._boundLocal = true;
+						// The binding itself: address-taken boxing is decided per
+						// declaration, not per name.
+						expr._decl = owner.objects.get(expr.name).id;
+					}
 				}
 				// Go-source stdlib loading: record package-scope references so the
 				// loader can mangle them (see compiler.js loadStdlibPackage).
@@ -1904,6 +1908,7 @@ export const expressionCheckMethods = {
 			name: p.name,
 			type: p.type ? this._paramType(p, scope) : ANY,
 			varKind: "parameter",
+			node: p,
 		}));
 		const ret = expr.returnType
 			? this.resolveTypeNode(expr.returnType, scope)

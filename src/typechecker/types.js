@@ -1446,7 +1446,16 @@ export class Scope {
 		this._used = new Set(); // names referenced in this scope
 	}
 	_bind(name, kind, type, node = null, local = false, varKind = null) {
-		this.objects.set(name, { kind, type, node, local, varKind });
+		// `id` tells this declaration from another of the same name; being a
+		// primitive it survives any copy of the AST that refers to it.
+		this.objects.set(name, {
+			kind,
+			type,
+			node,
+			local,
+			varKind,
+			id: Symbol(name),
+		});
 	}
 	// Binds `name` to a value: a variable, parameter or result. `varKind` is
 	// what a diagnostic calls it when it is used as a type (`parameter`,
@@ -1525,10 +1534,13 @@ export class Scope {
 	bindsType(name) {
 		return this.lookupObject(name)?.kind === "type";
 	}
-	// `node` (optional) carries the position of the declaring identifier.
+	// `node` (optional) carries the position of the declaring identifier. Returns
+	// the declaration's `id`, which the declaring node keeps as `_decl` so a later
+	// pass can tell it from another declaration of the same name.
 	defineLocal(name, type, node = null, varKind = "local variable") {
 		const at = node && typeof node === "object" ? node : null;
 		this._bind(name, "var", type, at, name !== "_", varKind);
+		return this.objects.get(name).id;
 	}
 	// The node a local was declared at, or null when none was recorded.
 	localNode(name) {
