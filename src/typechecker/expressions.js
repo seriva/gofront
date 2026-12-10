@@ -1462,7 +1462,9 @@ export const expressionCheckMethods = {
 			return false;
 		// Arrays, complex numbers, structs and pointers are not JS property
 		// names: the backend encodes them by value (`sk`) or by identity (`pk`).
-		if (kb?.kind === "pointer") node._mapKeyEnc = "pk";
+		// A `.d.ts` object is a JavaScript object: it keys by identity.
+		if (kb?.kind === "pointer" || (kb?.kind === "namespace" && kb._dtsType))
+			node._mapKeyEnc = "pk";
 		else if (kb?.kind === "array" || kb?.kind === "struct" || isComplex(kb)) {
 			node._mapKeyEnc = "sk";
 			node._mapKeyType = key;

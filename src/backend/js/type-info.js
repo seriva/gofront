@@ -319,6 +319,8 @@ export const typeInfoGenMethods = {
 		if (isAny(u) || u?.kind === "interface") k = "iface";
 		else if (u?.kind === "basic") k = u.name;
 		else if (u?.kind === "pointer") k = "ptr";
+		// A `.d.ts` object keys a map by identity, as a pointer does.
+		else if (u?.kind === "namespace" && u._dtsType) k = "obj";
 		else if (u?.kind === "slice") {
 			const elem = u.elem?.kind === "basic" ? u.elem.name : null;
 			if (elem === "byte" || elem === "uint8") k = "[]byte";
@@ -684,6 +686,9 @@ export const typeInfoGenMethods = {
 		switch (u.kind) {
 			case "pointer":
 				return 1;
+			// A `.d.ts` object keys by identity, as a pointer does.
+			case "namespace":
+				return u._dtsType ? 1 : null;
 			case "interface":
 				return 2;
 			case "array": {

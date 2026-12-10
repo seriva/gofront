@@ -1264,7 +1264,7 @@ var __ke = __ke || function(v, d, o) {
   // A type parameter's type: the instance's type argument says what it is.
   if (typeof d === "number" && d > 9) {
     const f = o?.[Symbol.for("gofront.typeArgs")]?.[d - 10];
-    d = f?.k === "iface" ? 2 : f?.k === "ptr" ? 1 : __kdr.get(f?.nm ?? f?.id);
+    d = f?.k === "iface" ? 2 : f?.k === "ptr" || f?.k === "obj" ? 1 : __kdr.get(f?.nm ?? f?.id);
   }
   if (d === 1) return __pe(v);
   if (d === 2) return __ki(v);
@@ -1349,7 +1349,7 @@ var __ik = __ik || function(k, tag) {
 var __ikt = __ikt || function(f, k, box) {
   if (f?.k === "iface") return __ik(k);
   if (box) return __ik((f?.b ?? f?.fb)?.(k) ?? k);
-  if (f?.k === "ptr") return __pk(k);
+  if (f?.k === "ptr" || f?.k === "obj") return __pk(k);
   return k !== null && typeof k === "object" ? __sk(k, __kdr.get(f?.nm ?? f?.id)) : k;
 };`;
 

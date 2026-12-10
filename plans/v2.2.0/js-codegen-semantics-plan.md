@@ -247,7 +247,7 @@ Root: the JS emitter decides "package qualifier" by `this.bundledPackages.has(ba
   - Files: `src/backend/js/runtime.js` (`__ifeq` func classification, only if js-dynamic-types does not already cover host functions), `docs/go-compatibility.md` (`cap()` row `:326`: JS `cap == len` after growth, `wasm` doubling, gc's escape-dependent caps; browser-function comparison)
   - Test: same file — F157 `a == interface{}(onEv)`, `a != I(onEv)`, `switch a { case I(onEv): }` each under `recover()` print `runtime error: comparing uncomparable type func(...interface {})`
   - Done when: all three panic with that text; docs state both differences
-- [ ] Task 7.5: Maps keyed by `.d.ts` namespace/interface object types preserve object identity instead of coercing keys to strings (folded 2026-12-08, PR #391)
+- [x] Task 7.5: Maps keyed by `.d.ts` namespace/interface object types preserve object identity instead of coercing keys to strings (folded 2026-12-08, PR #391)
   - Files: `src/backend/js/expressions.js`, `src/backend/js/runtime.js`
   - Test: `test/unit/types/browser-globals.test.js` — `m := map[Plain]string{plainObj: "v"}; fmt.Printf("%v\n", m)` prints `map[[object Plain]:v]` (and two distinct `dom.Element` keys stay distinct in `map[dom.Element]string`)
   - Done when: `.d.ts` object map keys do not coerce to strings or collide across distinct host objects

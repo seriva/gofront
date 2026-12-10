@@ -2105,6 +2105,85 @@ func main() {
 	assertEqual(seen.join("\n"), [panic, panic, panic, "false"].join("\n"));
 });
 
+section("Maps keyed by browser objects");
+
+// Runs `src` against a host with two distinct objects of one declared type.
+const runObjectKeys = (src) => {
+	const r = compileDts(
+		`interface Plain { a: number }
+declare namespace dom { interface Element { id: string } }
+declare var plainObj: Plain;
+declare var e1: dom.Element;
+declare var e2: dom.Element;
+declare function note(s: string): void;`,
+		body(`import "fmt"
+import "maps"
+import "js:./types.d.ts"
+
+var _ = maps.Clone[map[int]int]
+
+${src}`),
+	);
+	assertEqual((r.errors ?? []).map((e) => e.message).join(), "");
+	const seen = [];
+	runJs(r.js, {
+		plainObj: { a: 1, [Symbol.toStringTag]: "Plain" },
+		e1: { id: "x" },
+		e2: { id: "x" },
+		note: (s) => seen.push(s),
+	});
+	return seen.join("|");
+};
+
+test("a map keyed by a declared object type prints and keeps the object as its key", () => {
+	assertEqual(
+		runObjectKeys(`func main() {
+	m := map[Plain]string{plainObj: "v"}
+	note(fmt.Sprintf("%v", m))
+	for k := range m {
+		note(fmt.Sprint(k == plainObj))
+	}
+}`),
+		"map[[object Plain]:v]|true",
+	);
+});
+
+test("two distinct objects of a declared type are distinct map keys", () => {
+	assertEqual(
+		runObjectKeys(`func main() {
+	m := map[dom.Element]string{e1: "a", e2: "b"}
+	note(fmt.Sprint(len(m), m[e1], m[e2]))
+	m[e1] = "c"
+	delete(m, e2)
+	for k, v := range m {
+		note(fmt.Sprint(k == e1, v, k.id))
+	}
+	c := maps.Clone(map[dom.Element]string{e1: "a", e2: "b"})
+	note(fmt.Sprint(len(c)))
+	for k := range c {
+		note(fmt.Sprint(k == e1 || k == e2))
+	}
+}`),
+		"2ab|truecx|2|true|true",
+	);
+});
+
+test("a struct or array key holding a declared object keeps distinct objects distinct", () => {
+	assertEqual(
+		runObjectKeys(`type K struct{ E dom.Element }
+
+func main() {
+	m := map[K]int{{e1}: 1, {e2}: 2}
+	a := map[[1]dom.Element]int{{e1}: 1, {e2}: 2}
+	note(fmt.Sprint(len(m), len(a)))
+	for k := range m {
+		note(fmt.Sprint(k.E == e1 || k.E == e2))
+	}
+}`),
+		"2 2|true|true",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
