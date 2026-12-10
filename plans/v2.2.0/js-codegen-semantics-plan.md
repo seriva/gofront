@@ -243,7 +243,7 @@ Root: the JS emitter decides "package qualifier" by `this.bundledPackages.has(ba
   - Files: `src/backend/js/statements.js`
   - Test: same file — F155 prints `go 2`
   - Done when: no syntax error and the Go closure is called
-- [ ] Task 7.4: A host function in an interface compares as an uncomparable `func` (F157); document Excluded `append` growth and the panic. Needs js-dynamic-types Phase 2 merged
+- [x] Task 7.4: A host function in an interface compares as an uncomparable `func` (F157); document Excluded `append` growth and the panic. Needs js-dynamic-types Phase 2 merged
   - Files: `src/backend/js/runtime.js` (`__ifeq` func classification, only if js-dynamic-types does not already cover host functions), `docs/go-compatibility.md` (`cap()` row `:326`: JS `cap == len` after growth, `wasm` doubling, gc's escape-dependent caps; browser-function comparison)
   - Test: same file — F157 `a == interface{}(onEv)`, `a != I(onEv)`, `switch a { case I(onEv): }` each under `recover()` print `runtime error: comparing uncomparable type func(...interface {})`
   - Done when: all three panic with that text; docs state both differences

@@ -13,6 +13,7 @@ import {
 import { hasCallOrReceive } from "../../lower/walk.js";
 import { constIntValue } from "../../typechecker/const-fold.js";
 import {
+	anyKind,
 	BROWSER_GLOBALS,
 	compositeLitIndices,
 	ERROR,
@@ -731,7 +732,6 @@ export const expressionGenMethods = {
 						this.genValueExpr(expr),
 						JSON.stringify(tag),
 						expr._ifaceSrc,
-						this._isHostFuncExpr(expr),
 					),
 				);
 			}
@@ -1665,19 +1665,6 @@ export const expressionGenMethods = {
 			return `${sel}.bind(${base})`;
 		}
 		return sel;
-	},
-
-	// A function a `.d.ts` declares, possibly converted to a Go func type:
-	// the JavaScript function itself, which compares by identity.
-	_isHostFuncExpr(expr) {
-		let e = expr;
-		for (let i = 0; i < 16 && e; i++) {
-			if (e._type?._hostFunc === true) return true;
-			if (e.kind === "ParenExpr" || e.kind === "TypeConversion") e = e.expr;
-			else if (e.kind === "CallExpr" && e._isTypeConversion) e = e.args?.[0];
-			else return false;
-		}
-		return false;
 	},
 
 	// A variadic browser function stored where Go code may call it with
@@ -4642,7 +4629,14 @@ export const expressionGenMethods = {
 
 	_genIfaceEquality(expr) {
 		this.useHelper("ifeq");
-		const cmp = `__ifeq(${this._genIfaceOperand(expr.left)}, ${this._genIfaceOperand(expr.right)})`;
+		// A JS-dynamic operand holds a JavaScript value: functions compare by
+		// identity there.
+		const dyn =
+			anyKind(expr.left._type) === "dynamic" ||
+			anyKind(expr.right._type) === "dynamic"
+				? ", true"
+				: "";
+		const cmp = `__ifeq(${this._genIfaceOperand(expr.left)}, ${this._genIfaceOperand(expr.right)}${dyn})`;
 		return expr.op === "==" ? cmp : `!${cmp}`;
 	},
 

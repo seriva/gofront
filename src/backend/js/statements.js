@@ -15,6 +15,7 @@ import {
 	someChild,
 } from "../../lower/index.js";
 import {
+	anyKind,
 	is64BitInt,
 	isComplex,
 	isComplex64,
@@ -3132,13 +3133,21 @@ export const statementGenMethods = {
 		};
 	},
 
-	_ifaceSwitchCases(tag) {
+	_ifaceSwitchCases(stmt, tag) {
 		this.useHelper("ifeq");
 		const tmp = this._allocSwitchTemp();
 		this.line(`const ${tmp} = ${tag};`);
 		return {
 			tag: "true",
-			caseExpr: (e) => `__ifeq(${tmp}, ${this._genIfaceOperand(e)})`,
+			// A JS-dynamic operand holds a JavaScript value: functions compare
+			// by identity there.
+			caseExpr: (e) =>
+				`__ifeq(${tmp}, ${this._genIfaceOperand(e)}${
+					anyKind(stmt.tag._type) === "dynamic" ||
+					anyKind(e._type) === "dynamic"
+						? ", true"
+						: ""
+				})`,
 		};
 	},
 
@@ -3162,7 +3171,7 @@ export const statementGenMethods = {
 		if (this._isMapTag(stmt.tag)) return this._mapSwitchCases(tag);
 		return (
 			this._typeParamSwitchCases(stmt, tag) ??
-			(this._isIfaceType(t) ? this._ifaceSwitchCases(tag) : null) ??
+			(this._isIfaceType(t) ? this._ifaceSwitchCases(stmt, tag) : null) ??
 			this._pointerOrIfaceSwitchCases(stmt, tag) ?? {
 				tag,
 				caseExpr: (e) => this.genExpr(e),

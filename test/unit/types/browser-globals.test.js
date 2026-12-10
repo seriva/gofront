@@ -2063,6 +2063,48 @@ func main() {
 	assertEqual(seen.join(), "go 2");
 });
 
+section("Browser functions in interfaces");
+
+test("a browser function in an interface is uncomparable as a Go func is", () => {
+	const r = compileDts(
+		`declare function onEv(...a: any[]): void;
+declare function note(s: string): void;`,
+		body(`import "fmt"
+import "js:./types.d.ts"
+
+type I interface{}
+
+func try(f func() bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			note(fmt.Sprint(r))
+		}
+	}()
+	note(fmt.Sprint(f()))
+}
+
+func main() {
+	var a interface{} = onEv
+	try(func() bool { return a == interface{}(onEv) })
+	try(func() bool { return a != I(onEv) })
+	try(func() bool {
+		switch a {
+		case I(onEv):
+			return true
+		}
+		return false
+	})
+	try(func() bool { return a == nil })
+}`),
+	);
+	assertEqual((r.errors ?? []).map((e) => e.message).join(), "");
+	const seen = [];
+	runJs(r.js, { onEv: () => {}, note: (s) => seen.push(s) });
+	const panic =
+		"runtime error: comparing uncomparable type func(...interface {})";
+	assertEqual(seen.join("\n"), [panic, panic, panic, "false"].join("\n"));
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

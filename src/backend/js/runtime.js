@@ -640,9 +640,7 @@ var __tnm = __tnm || function(f) {
   // The type name of a type argument's info factory, spelled as a static tag.
   return f?.nm ?? f?.id;
 };
-// \`h\`: \`x\` is a JavaScript function (a \`.d.ts\` one), which compares by
-// identity where a Go func value is uncomparable.
-var __ity = __ity || function(x, t, ptr, sl, fn, h) {
+var __ity = __ity || function(x, t, ptr, sl, fn) {
   if (t === undefined) return x;
   // The frozen nil map cannot carry a tag: a copy of it keeps its map type.
   if (x !== null && x !== undefined && x.__nilm === true && x.__t === undefined)
@@ -662,7 +660,6 @@ var __ity = __ity || function(x, t, ptr, sl, fn, h) {
   if (typeof x === "function" && x.__t !== undefined && x.__t !== t) x = __tfn(x, undefined);
   if ((typeof x === "object" || typeof x === "function") && Object.isExtensible(x)) {
     Object.defineProperty(x, "__t", { value: t, configurable: true, writable: true });
-    if (h) Object.defineProperty(x, "__h", { value: true, configurable: true });
     // An array marked \`ptr\` holds pointers (a pointer to an array is not one).
     if (ptr && Array.isArray(x)) Object.defineProperty(x, "__pe", { value: 1 });
   }${
@@ -1137,8 +1134,8 @@ export const HELPER_UHN = `var __uht = __uht || new Map();`;
 // the dynamic type of interface value \`a\` (a struct class or a box of a
 // defined type carries \`__uh\`: its name, or for a generic type whose type
 // arguments decide, the name and the indexes of those arguments). A function
-// no Go code tagged, or one marked as JavaScript's (\`__h\`), compares by
-// identity. A cross-origin window throws on any property read.
+// no Go code tagged compares by identity. A cross-origin window throws on any
+// property read.
 export const HELPER_UHX = `// The instantiation id of a generic instance (the last of its type arguments).
 var __ifid = __ifid || function(o) {
   return o[Symbol.for("gofront.typeArgs")]?.at(-1);
@@ -1175,7 +1172,7 @@ var __uhs = __uhs || function(t) {
 };
 var __uhx = __uhx || function(a) {
   try {
-    if (Object(a) !== a || a.__h) return;
+    if (Object(a) !== a) return;
     if (a.__t !== undefined) return __uhs(a.__t);
     const u = (a.__v || a.__gfUnbox) && a.constructor?.__uh, id = __ifid(a),
       n = typeof u === "string" ? u : u && typeof id === "string" && u.some((x, j) => j && __uhs(__uha(id)[x])) && u[0];
@@ -1190,11 +1187,10 @@ var __ifsame = __ifsame || function(a, b) {
   } catch { return false; }
 };
 // Two values of one uncomparable dynamic type cannot be compared, not even a
-// value with itself; a JavaScript function (\`__h\`) on either side compares
-// by identity.
+// value with itself.
 var __uhc = __uhc || function(a, b) {
   const x = __uhx(a);
-  if (x !== undefined && __ifsame(a, b) && !b.__h)
+  if (x !== undefined && __ifsame(a, b))
     throw Object.assign(new Error("runtime error: comparing uncomparable type " + x), { __cmp: true });
 };
 // A copy of \`a\` to compare it with itself, when its identity must not decide:
@@ -1359,9 +1355,12 @@ var __ikt = __ikt || function(f, k, box) {
 
 // Interface equality: named non-struct values are boxed in interfaces, so two
 // boxes are equal when they share a type and hold the same value (as in Go).
-export const HELPER_IFEQ = `var __ifeq = __ifeq || function(a, b) {
+// \`d\`: an operand is JS-dynamic, so two functions compare by identity as
+// JavaScript compares them.
+export const HELPER_IFEQ = `var __ifeq = __ifeq || function(a, b, d) {
   if (a === null || a === undefined || b === null || b === undefined) return a == null && b == null;
   if (typeof a !== "object" && typeof a !== "function") return a === b;
+  if (d === true && typeof a === "function" && typeof b === "function") return a === b;
   // A cross-origin window throws on any property read: only identity equates it.
   try { return __ifeq1(a, b); } catch (e) { if (e?.__cmp === true) throw e; return a === b; }
 };

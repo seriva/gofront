@@ -466,8 +466,7 @@ export const typeInfoGenMethods = {
 
 	// The call tagging the value `js` with the type tag `tag` (JS source) as
 	// it enters an interface from static type `t`.
-	// `host`: the value is a function JavaScript implements (see `__ity`).
-	_ityCall(js, tag, t, host = false) {
+	_ityCall(js, tag, t) {
 		this.useHelper("ifaceBox");
 		// A `.d.ts` object is tagged in a side table, never on the object, and
 		// so is a frozen slice or map of them.
@@ -476,7 +475,6 @@ export const typeInfoGenMethods = {
 		// A complex value is a shared immutable object: the box that carries
 		// the tag is a copy, so another box of the same object keeps its type.
 		if (isPlainComplex64(t)) js = `{ ...${js} }`;
-		if (host) return `__ity(${js}, ${tag}, 0, 0, 0, 1)`;
 		const ptrDesc = this._arrayAnonPtrDescExpr(t);
 		if (ptrDesc) {
 			this.useHelper("ifap");
