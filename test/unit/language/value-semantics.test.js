@@ -3183,3 +3183,145 @@ func main() {
 		"(1+2i) (3+4i) (1+2i) (3+4i)\n(1+2i) (5+6i) (7+8i) (9+10i)\n(1+1i) (2+3i) (4+5i)\n11 12\n",
 	);
 });
+
+section("Whole-array stores keep the destination array");
+
+test("whole-array stores into fields and elements write in place (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type H struct {
+	M [2]int
+}
+
+type G[E any] struct {
+	M [2]E
+}
+
+func setH(h *H, v [2]int)         { h.M = v }
+func setG[E any](g *G[E], v [2]E) { g.M = v }
+func setP(p *[2]int, v [2]int)    { *p = v }
+func setE(s [][2]int, v [2]int)   { s[0] = v }
+
+func main() {
+	var h H
+	hs := h.M[:]
+	setH(&h, [2]int{3, 4})
+	fmt.Println(hs)
+
+	var g G[int]
+	gs := g.M[:]
+	setG(&g, [2]int{5, 6})
+	fmt.Println(gs)
+
+	var a [2]int
+	as := a[:]
+	setP(&a, [2]int{7, 8})
+	fmt.Println(as)
+
+	e := [][2]int{{0, 0}, {0, 0}}
+	es := e[0][:]
+	setE(e, [2]int{9, 1})
+	fmt.Println(es)
+
+	var b [2]int
+	bs := b[:]
+	b = [2]int{2, 3}
+	fmt.Println(bs)
+
+	m := map[int]*[2]int{1: new([2]int)}
+	ms := m[1][:]
+	*m[1] = [2]int{4, 4}
+	fmt.Println(ms)
+}
+`,
+		"[3 4]\n[5 6]\n[7 8]\n[9 1]\n[2 3]\n[4 4]\n",
+	);
+});
+
+test("whole-struct and nested array stores through a pointer keep identity (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ X int }
+type H struct {
+	S S
+	N struct{ A [2]int }
+}
+
+func setS(h *H, v S)       { h.S = v }
+func setN(h *H, a [2]int)  { h.N.A = a }
+
+func main() {
+	var h H
+	p := &h.S
+	setS(&h, S{5})
+	fmt.Println(p.X)
+	q := h.N.A[:]
+	setN(&h, [2]int{1, 2})
+	fmt.Println(q)
+}
+`,
+		"5\n[1 2]\n",
+	);
+});
+
+section("Stores through nil pointers evaluate the right-hand side first");
+
+test("p[0] = f() and *q = f() through nil pointers call f before the panic (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func fi() int { fmt.Println("fi"); return 1 }
+
+func try(name string, f func()) {
+	defer func() { fmt.Println(name, recover() != nil) }()
+	f()
+}
+
+func main() {
+	var p *[2]int
+	var q *int
+	try("p0", func() { p[0] = fi() })
+	try("q", func() { *q = fi() })
+}
+`,
+		"fi\np0 true\nfi\nq true\n",
+	);
+});
+
+test("field stores through a nil struct pointer call the right-hand side first (both, wasm)", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type S struct {
+	A   int
+	Arr [2]int
+}
+
+func fi() int     { fmt.Println("fi"); return 1 }
+func fa() [2]int  { fmt.Println("fa"); return [2]int{1, 2} }
+
+func try(name string, f func()) {
+	defer func() { fmt.Println(name, recover() != nil) }()
+	f()
+}
+
+func main() {
+	var ps *S
+	try("A", func() { ps.A = fi() })
+	try("Arr", func() { ps.Arr = fa() })
+	try("Arr0", func() { ps.Arr[0] = fi() })
+}
+`,
+		"fi\nA true\nfa\nArr true\nfi\nArr0 true\n",
+	);
+});

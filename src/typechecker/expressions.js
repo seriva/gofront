@@ -1799,6 +1799,7 @@ export const expressionCheckMethods = {
 			if (under?.kind !== "array") return t;
 			holder[key] = { kind: "UnaryExpr", op: "*", operand: holder[key] };
 			holder[key]._type = core.base;
+			holder[key]._implicitDeref = true;
 			return core.base;
 		}
 		// A defined pointer type (`type PA *[3]int`) shorthands like its pointer.
@@ -1810,6 +1811,7 @@ export const expressionCheckMethods = {
 		if (under?.kind !== "array") return t;
 		holder[key] = { kind: "UnaryExpr", op: "*", operand: holder[key] };
 		holder[key]._type = ptr.base;
+		holder[key]._implicitDeref = true;
 		return ptr.base;
 	},
 

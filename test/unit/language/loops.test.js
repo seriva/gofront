@@ -517,3 +517,56 @@ func Main(n int) int {
 	assert(errors.length === 0, "compiles");
 	assert(wat.includes("i64.ge_s"), "expected an i64 signed loop test");
 });
+
+section("Range over an array pointer reads the pointee live");
+
+test("range over *[N]T iterates the pointee, range over an array value a copy (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type T struct{ A [3]int }
+type PA *[3]int
+
+func main() {
+	a := [3]int{1, 2, 3}
+	p := &a
+	for i, v := range p {
+		p[2-i] = v * 10
+	}
+	fmt.Println(a)
+
+	t := T{[3]int{1, 2, 3}}
+	for i, v := range &t.A {
+		t.A[2-i] = v * 10
+	}
+	fmt.Println(t.A)
+
+	b := [3]int{1, 2, 3}
+	for i, v := range b {
+		b[2-i] = v * 10
+	}
+	fmt.Println(b)
+
+	c := [3]int{1, 2, 3}
+	var pa PA = &c
+	for i, v := range pa {
+		c[2-i] = v * 10
+	}
+	fmt.Println(c)
+
+	var np *[3]int
+	for i := range np {
+		fmt.Print(i)
+	}
+	fmt.Println()
+	defer func() { fmt.Println(recover() != nil) }()
+	for _, v := range np {
+		fmt.Println(v)
+	}
+}
+`,
+		"[100 20 10]\n[100 20 10]\n[30 20 10]\n[100 20 10]\n012\ntrue\n",
+	);
+});

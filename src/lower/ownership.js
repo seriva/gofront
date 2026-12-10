@@ -24,8 +24,9 @@ function isElementPath(e) {
 	return false;
 }
 
-// True when `node` contains `&xs[i]` (or `&xs[i].f`): some code may then hold a
-// pointer to an element, so a whole-element store must write into it.
+// True when `node` contains `&xs[i]` (or `&xs[i].f`), or slices an array
+// element (`xs[i][:]`): some code may then hold a pointer to an element, so a
+// whole-element store must write into it.
 export function takesElementAddress(node) {
 	if (!node || typeof node !== "object") return false;
 	if (Array.isArray(node)) return node.some(takesElementAddress);
@@ -33,6 +34,12 @@ export function takesElementAddress(node) {
 		node.kind === "UnaryExpr" &&
 		node.op === "&" &&
 		isElementPath(node.operand)
+	)
+		return true;
+	if (
+		node.kind === "SliceExpr" &&
+		isArrayTyped(node.expr?._type) &&
+		isElementPath(node.expr)
 	)
 		return true;
 	return someChild(node, takesElementAddress);

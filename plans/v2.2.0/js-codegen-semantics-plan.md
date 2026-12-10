@@ -207,15 +207,15 @@ Root: the JS emitter decides "package qualifier" by `this.bundledPackages.has(ba
   - Done when: js/both print `[{1} {2}] [{99} {2}]`, `[[1]] [[7]]`, `[{1}] [{5}]`
 
 ### Phase 5: Arrays in place and map inc/dec (roots `array-identity`, `map-incdec-wrap`; shared store emission in `statements.js`)
-- [ ] Task 5.1: Whole-array stores into addressable arrays (field, element) copy in place on JS and `wasm` (F107, generic and element siblings)
+- [x] Task 5.1: Whole-array stores into addressable arrays (field, element) copy in place on JS and `wasm` (F107, generic and element siblings)
   - Files: `src/backend/js/statements.js`, `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/language/value-semantics.test.js` — f107 (all six lines), all targets
   - Done when: `[3 4] [5 6] [7 8] [9 1] [2 3] [4 4]` on js/both/wasm
-- [ ] Task 5.2: `range` over `*[N]T` iterates the pointee live on JS and `wasm` (F148, `range &t.A`)
+- [x] Task 5.2: `range` over `*[N]T` iterates the pointee live on JS and `wasm` (F148, `range &t.A`)
   - Files: `src/backend/js/statements.js`, `src/backend/wasm/emit-stmts.js` (`emitRangeForStmt`, `:2385`)
   - Test: `test/unit/language/loops.test.js` — f148 (incl. nil-pointer lines), all targets
   - Done when: `[100 20 10]` for both pointer forms everywhere; `range b` stays `[30 20 10]`
-- [ ] Task 5.3: `m[k]++`/`--` apply strict wrapping in `both` (F109, `int8 --`); plain stores through nil pointer targets (`p[0] = fi()`, `both`-target `ps.A = fi()` / `ps.Arr = fa()`) evaluate RHS before nil-dereference panic; copying an anonymous struct embedding a qualified generic struct (`struct{ pkga.G[int]; F float64 }`) clones the embedded value (folded 2026-12-02)
+- [x] Task 5.3: `m[k]++`/`--` apply strict wrapping in `both` (F109, `int8 --`); plain stores through nil pointer targets (`p[0] = fi()`, `both`-target `ps.A = fi()` / `ps.Arr = fa()`) evaluate RHS before nil-dereference panic; copying an anonymous struct embedding a qualified generic struct (`struct{ pkga.G[int]; F float64 }`) clones the embedded value (folded 2026-12-02)
   - Files: `src/backend/js/statements.js`, `src/backend/js/expressions.js` (`getTypeName` / `_anonCloneFields`)
   - Test: `test/unit/language/int64.test.js` — f109 on both; `test/unit/language/value-semantics.test.js` — nil pointer store order (`fi` runs before panic) and `paramG(a)` prints `99 1 1` on js/both
   - Done when: all match Go; controls unchanged

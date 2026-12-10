@@ -518,6 +518,28 @@ func main() {
 	);
 });
 
+test("map element ++ and -- wrap to the element type", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	mu8 := map[string]uint8{"a": 255}
+	mu8["a"]++
+	mi8 := map[string]int8{"a": -128}
+	mi8["a"]--
+	mi := map[int]uint8{1: 255}
+	mi[1] += 1
+	s := []uint8{255}
+	s[0]++
+	fmt.Println(mu8["a"], mi8["a"], mi[1], s[0])
+}
+`,
+		"0 127 0 0\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
