@@ -1763,13 +1763,52 @@ export const expressionGenMethods = {
 	// only, so reads and writes go through the embedded path (`.In`).
 	// Returns "" for direct fields.
 	_promotedPath(expr) {
-		if (expr._isMethodValue || expr._isMethodExpr) return "";
+		const path = this._promotedFields(expr);
+		return path
+			? path.map((sf) => `.${jsMemberName(embeddedFieldName(sf))}`).join("")
+			: "";
+	},
+
+	// The embedded fields (outermost first) that the field selector `expr`
+	// passes through to reach a promoted field, or null for a direct field,
+	// a method or a package member.
+	_promotedFields(expr) {
+		if (expr._isMethodValue || expr._isMethodExpr) return null;
 		let t = expr.expr._type;
 		// A defined pointer type (`type PO *Outer`) reaches the same fields.
 		const ptr = namedBase(t);
 		if (ptr?.kind === "pointer") t = ptr.base;
-		const path = this._embedPath(t, expr.field, 0);
-		return path ? path.map((n) => `.${jsMemberName(n)}`).join("") : "";
+		return this._embedPath(t, expr.field, 0);
+	},
+
+	// The explicit form of the field selector `e`: a promoted field is read
+	// through each embedded field on its path (`w.F` with `F` promoted from
+	// an embedded `*Base` is `(*w.Base).F`), so code that walks a storage
+	// path sees every pointer on it.  `e` itself for a direct field.
+	_explicitSelector(e) {
+		const path = this._promotedFields(e);
+		if (!path) return e;
+		const expr = path.reduce((x, sf) => this._embeddedOperand(x, sf), e.expr);
+		return { ...e, expr };
+	},
+
+	// The embedded field `sf` of the struct `x` evaluates to (`x.In`), read
+	// through the pointer when it is an embedded pointer (`*x.P`); `x` itself
+	// is read through its pointer first.
+	_embeddedOperand(x, sf) {
+		return this._derefOperand({
+			kind: "SelectorExpr",
+			expr: this._derefOperand(x),
+			field: embeddedFieldName(sf),
+			_type: sf.type,
+		});
+	},
+
+	_derefOperand(e) {
+		const u = this._underlyingOf(e._type);
+		return u?.kind === "pointer"
+			? { kind: "UnaryExpr", op: "*", operand: e, _type: u.base }
+			: e;
 	},
 
 	_embeddedStructType(inner) {
@@ -1800,11 +1839,10 @@ export const expressionGenMethods = {
 			const inner = sf.type?.kind === "pointer" ? sf.type.base : sf.type;
 			const ist = this._embeddedStructType(inner);
 			if (!ist?.fields?.has(field)) continue;
-			const name = embeddedFieldName(sf);
-			if (!name) continue;
-			if (hasDirect(ist)) return [name];
+			if (!embeddedFieldName(sf)) continue;
+			if (hasDirect(ist)) return [sf];
 			const sub = this._embedPath(inner, field, depth + 1);
-			if (sub && (!best || 1 + sub.length < best.length)) best = [name, ...sub];
+			if (sub && (!best || 1 + sub.length < best.length)) best = [sf, ...sub];
 		}
 		return best;
 	},
@@ -2122,6 +2160,8 @@ export const expressionGenMethods = {
 			if (e.kind === "ParenExpr") e = e.expr;
 			else if (e.kind === "SelectorExpr") {
 				if (e.expr._type?.kind === "namespace") return true;
+				// A promoted field reached through an embedded pointer.
+				e = this._explicitSelector(e);
 				if (this._refKind(e.expr._type) === "pointer") return true;
 				e = e.expr;
 			} else if (e.kind === "IndexExpr") {
@@ -2177,13 +2217,7 @@ export const expressionGenMethods = {
 	// `x`'s struct promotes it (`x.In`, `*x.P`).  Null when the declaring
 	// method has a pointer receiver (reached through an embedded pointer).
 	_valueRecvOperand(x, name) {
-		const deref = (e) => {
-			const u = this._underlyingOf(e._type);
-			return u?.kind === "pointer"
-				? { kind: "UnaryExpr", op: "*", operand: e, _type: u.base }
-				: e;
-		};
-		let operand = deref(x);
+		let operand = this._derefOperand(x);
 		for (let depth = 0; depth < 16; depth++) {
 			const st = this._underlyingOf(operand._type);
 			const source =
@@ -2206,12 +2240,7 @@ export const expressionGenMethods = {
 			);
 			if (!f) return source._ptrRecv ? null : operand;
 			if (source._ptrRecv) return null;
-			operand = deref({
-				kind: "SelectorExpr",
-				expr: operand,
-				field: embeddedFieldName(f),
-				_type: f.type,
-			});
+			operand = this._embeddedOperand(operand, f);
 		}
 		return operand;
 	},

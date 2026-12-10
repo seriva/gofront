@@ -1476,6 +1476,8 @@ export const statementGenMethods = {
 		for (let e = l; e; ) {
 			if (e.kind === "ParenExpr") e = e.expr;
 			else if (e.kind === "SelectorExpr") {
+				// A promoted field reached through an embedded pointer.
+				e = this._explicitSelector(e);
 				if (ptr(e.expr._type)) return true;
 				e = e.expr;
 			} else if (e.kind === "IndexExpr") {

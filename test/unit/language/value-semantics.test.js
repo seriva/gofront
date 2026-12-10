@@ -3947,6 +3947,161 @@ func main() {
 	);
 });
 
+test("an argument or receiver read from a field promoted through an embedded pointer is a copy (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+type Base struct {
+	F   S
+	Arr [2]S
+}
+type W struct{ *Base }
+type W2 struct{ W }
+type W3 struct{ W2 }
+type G[T any] struct{ *Base }
+
+func f(s S, b *Base)     { b.F = S{9}; fmt.Println(s) }
+func fa(a [2]S, b *Base) { b.Arr = [2]S{{9}, {9}}; fmt.Println(a) }
+func (s S) rv(b *Base)   { b.F = S{9}; fmt.Println(s) }
+func keep(s S) func()    { return func() { fmt.Println("keep", s) } }
+
+func main() {
+	w := W{&Base{F: S{1}}}
+	f(w.F, w.Base)
+	w = W{&Base{Arr: [2]S{{1}, {2}}}}
+	fa(w.Arr, w.Base)
+	w = W{&Base{F: S{1}}}
+	w.F.rv(w.Base)
+	w2 := W2{W{&Base{F: S{1}}}}
+	f(w2.F, w2.Base)
+	w3 := W3{W2{W{&Base{F: S{1}}}}}
+	f(w3.F, w3.Base)
+	w3 = W3{W2{W{&Base{Arr: [2]S{{1}, {2}}}}}}
+	f(w3.Arr[0], w3.Base)
+	g := G[int]{&Base{F: S{1}}}
+	f(g.F, g.Base)
+	w = W{&Base{F: S{1}}}
+	k := keep(w.F)
+	w.F = S{5}
+	k()
+	w = W{&Base{F: S{1}}}
+	mv := w.F.rv
+	mv(w.Base)
+	w = W{&Base{F: S{1}}}
+	func() {
+		defer w.F.rv(w.Base)
+		defer f(w.F, w.Base)
+		w.F = S{3}
+	}()
+	ws := []W{{&Base{F: S{1}}}}
+	f(ws[0].F, ws[0].Base)
+	m := map[string]W{"a": {&Base{F: S{1}}}}
+	f(m["a"].F, m["a"].Base)
+}
+`,
+		"{1}\n[{1} {2}]\n{1}\n{1}\n{1}\n{1}\n{1}\nkeep {1}\n{1}\n{1}\n{1}\n{1}\n{1}\n",
+	);
+});
+
+test("whole-value stores into a field promoted through an embedded pointer write in place (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+type Base struct {
+	F   S
+	Arr [2]S
+}
+type W struct{ *Base }
+type W2 struct{ W }
+type V struct{ Base }
+type WV struct{ *V }
+type G[T any] struct{ *Base }
+
+func set(w W) {
+	w.F = S{9}
+	w.Arr = [2]S{{7}, {7}}
+}
+func set2(w W2)         { w.F = S{8}; w.Arr[1] = S{6} }
+func setv(w WV)         { w.F = S{4} }
+func setg(w G[int])     { w.F = S{5} }
+func setpw(w *W)        { w.F = S{3} }
+func tuple(w W, s S)    { w.F, w.Arr = s, [2]S{{5}, {5}} }
+
+func main() {
+	b := &Base{F: S{1}, Arr: [2]S{{1}, {2}}}
+	p := &b.F
+	pa := &b.Arr
+	pe := &b.Arr[1]
+	set(W{b})
+	fmt.Println(*p, *pa, *pe)
+	set2(W2{W{b}})
+	fmt.Println(*p, *pa, *pe)
+	setg(G[int]{b})
+	fmt.Println(*p)
+	setpw(&W{b})
+	fmt.Println(*p)
+	tuple(W{b}, S{2})
+	fmt.Println(*p, *pa, *pe)
+	v := &V{Base{F: S{1}}}
+	pv := &v.F
+	setv(WV{v})
+	fmt.Println(*pv)
+}
+`,
+		"{9} [{7} {7}] {7}\n{8} [{7} {6}] {6}\n{5}\n{3}\n{2} [{5} {5}] {5}\n{4}\n",
+	);
+});
+
+test("a field promoted through an embedded pointer of another package is shared storage (all targets)", async () => {
+	for (const forceTarget of ["js", "both", "wasm"]) {
+		const { lines } = await compileHybridProject(
+			{
+				"pkga/a.go": `package pkga
+type S struct{ A int }
+type Base struct{ F S }
+type Gen[T any] struct {
+	F S
+	V T
+}
+`,
+				"main.go": `package main
+import (
+	"fmt"
+	"./pkga"
+)
+type W struct{ *pkga.Base }
+type WG struct{ *pkga.Gen[int] }
+func f(s pkga.S, b *pkga.Base)      { b.F = pkga.S{9}; fmt.Println(s) }
+func fg(s pkga.S, b *pkga.Gen[int]) { b.F = pkga.S{9}; fmt.Println(s) }
+func set(w W)                       { w.F = pkga.S{7} }
+func setg(w WG)                     { w.F = pkga.S{6} }
+func main() {
+	w := W{&pkga.Base{F: pkga.S{1}}}
+	f(w.F, w.Base)
+	wg := WG{&pkga.Gen[int]{F: pkga.S{1}}}
+	fg(wg.F, wg.Gen)
+	b := &pkga.Base{F: pkga.S{1}}
+	p := &b.F
+	set(W{b})
+	g := &pkga.Gen[int]{F: pkga.S{1}}
+	pg := &g.F
+	setg(WG{g})
+	fmt.Println(*p, *pg)
+}
+`,
+			},
+			{ forceTarget },
+		);
+		assertEqual(lines.join("\n"), "{1}\n{1}\n{7} {6}", forceTarget);
+	}
+});
+
 test("an argument or receiver read from a package-level variable is a copy (js, wasm)", async () => {
 	await assertOutput(
 		`package main

@@ -2096,7 +2096,7 @@ export class StmtsEmitter {
 		for (let e = l; e; ) {
 			if (e.kind === "ParenExpr") e = e.expr;
 			else if (e.kind === "SelectorExpr") {
-				if (ptr(e.expr)) return true;
+				if (ptr(e.expr) || this._promotedThroughPointer(e)) return true;
 				e = e.expr;
 			} else if (e.kind === "IndexExpr") {
 				if (e._mapValueType) return false;
@@ -2113,6 +2113,18 @@ export class StmtsEmitter {
 			else return false;
 		}
 		return false;
+	}
+
+	// Whether the field selector `e` reaches a promoted field through an
+	// embedded pointer (`w.F` with `F` promoted from an embedded `*Base`).
+	_promotedThroughPointer(e) {
+		const path = this._resolveFieldPath(
+			this._resolveStructInfo(e.expr),
+			e.field,
+		);
+		// An embedded field is `T` or `*T`, never a defined pointer type.
+		const ptr = (t) => t?.kind === "pointer" || t?.kind === "PointerType";
+		return !!path?.slice(0, -1).some((step) => ptr(step.field.goType));
 	}
 
 	// `xs[i] = v` into a slice element in place.  Capacity beyond the length
