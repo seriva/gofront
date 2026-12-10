@@ -25,6 +25,7 @@ import {
 	isTypedArraySlice,
 	liveStructFields,
 	ownStructFields,
+	promotedMethods,
 	mentionsTypeParam as sharedMentionsTypeParam,
 	typedArrayConstructorForElem,
 	typeStr,
@@ -442,7 +443,8 @@ const BUILTIN_GEN = {
 			: clone === "__e"
 				? whole
 				: `__cs.slice(0, n).map((__e) => ${clone})`;
-		return `((__cd, __cs) => { if (!__cd || !__cs) return 0; const n = Math.min(__cd.length, __cs.length); if (__cd.set) { __cd.set(__cs.length === n ? __cs : (__cs.subarray ? __cs.subarray(0, n) : __cs.slice(0, n))); } else { __cd.splice(0, n, ...${items}); } return n; })(${dst}, ${src})`;
+		const store = s._copyIntoElements(elem, factory, items);
+		return `((__cd, __cs) => { if (!__cd || !__cs) return 0; const n = Math.min(__cd.length, __cs.length); if (__cd.set) { __cd.set(__cs.length === n ? __cs : (__cs.subarray ? __cs.subarray(0, n) : __cs.slice(0, n))); } else { ${store} } return n; })(${dst}, ${src})`;
 	},
 	new: (s, e) => {
 		const arg = e.args[0];
@@ -1322,6 +1324,11 @@ export const expressionGenMethods = {
 		return rootIdentName(e);
 	},
 
+	// A JS place `o.f` / `o[k]` split into its object and its last access.
+	_splitLastAccess(js) {
+		return splitLastAccess(js);
+	},
+
 	// True when `node` may modify (or take the address of) the value held by variable `name`.
 	_nodeMutatesVar(node, name, addrOnly = false) {
 		return nodeMutatesVar(node, name, addrOnly);
@@ -1756,13 +1763,52 @@ export const expressionGenMethods = {
 	// only, so reads and writes go through the embedded path (`.In`).
 	// Returns "" for direct fields.
 	_promotedPath(expr) {
-		if (expr._isMethodValue || expr._isMethodExpr) return "";
+		const path = this._promotedFields(expr);
+		return path
+			? path.map((sf) => `.${jsMemberName(embeddedFieldName(sf))}`).join("")
+			: "";
+	},
+
+	// The embedded fields (outermost first) that the field selector `expr`
+	// passes through to reach a promoted field, or null for a direct field,
+	// a method or a package member.
+	_promotedFields(expr) {
+		if (expr._isMethodValue || expr._isMethodExpr) return null;
 		let t = expr.expr._type;
 		// A defined pointer type (`type PO *Outer`) reaches the same fields.
 		const ptr = namedBase(t);
 		if (ptr?.kind === "pointer") t = ptr.base;
-		const path = this._embedPath(t, expr.field, 0);
-		return path ? path.map((n) => `.${jsMemberName(n)}`).join("") : "";
+		return this._embedPath(t, expr.field, 0);
+	},
+
+	// The explicit form of the field selector `e`: a promoted field is read
+	// through each embedded field on its path (`w.F` with `F` promoted from
+	// an embedded `*Base` is `(*w.Base).F`), so code that walks a storage
+	// path sees every pointer on it.  `e` itself for a direct field.
+	_explicitSelector(e) {
+		const path = this._promotedFields(e);
+		if (!path) return e;
+		const expr = path.reduce((x, sf) => this._embeddedOperand(x, sf), e.expr);
+		return { ...e, expr };
+	},
+
+	// The embedded field `sf` of the struct `x` evaluates to (`x.In`), read
+	// through the pointer when it is an embedded pointer (`*x.P`); `x` itself
+	// is read through its pointer first.
+	_embeddedOperand(x, sf) {
+		return this._derefOperand({
+			kind: "SelectorExpr",
+			expr: this._derefOperand(x),
+			field: embeddedFieldName(sf),
+			_type: sf.type,
+		});
+	},
+
+	_derefOperand(e) {
+		const u = this._underlyingOf(e._type);
+		return u?.kind === "pointer"
+			? { kind: "UnaryExpr", op: "*", operand: e, _type: u.base }
+			: e;
 	},
 
 	_embeddedStructType(inner) {
@@ -1793,11 +1839,10 @@ export const expressionGenMethods = {
 			const inner = sf.type?.kind === "pointer" ? sf.type.base : sf.type;
 			const ist = this._embeddedStructType(inner);
 			if (!ist?.fields?.has(field)) continue;
-			const name = embeddedFieldName(sf);
-			if (!name) continue;
-			if (hasDirect(ist)) return [name];
+			if (!embeddedFieldName(sf)) continue;
+			if (hasDirect(ist)) return [sf];
 			const sub = this._embedPath(inner, field, depth + 1);
-			if (sub && (!best || 1 + sub.length < best.length)) best = [name, ...sub];
+			if (sub && (!best || 1 + sub.length < best.length)) best = [sf, ...sub];
 		}
 		return best;
 	},
@@ -2090,6 +2135,116 @@ export const expressionGenMethods = {
 		return !!recv && !!this.variadicFns?.has(`${recv}.${f.field}`);
 	},
 
+	// The kind of the underlying type of `t`; a type parameter stands for its
+	// core type (`S ~[]E`).
+	_refKind(t) {
+		return (
+			t?.kind === "named"
+				? t.underlying
+				: t?.kind === "typeParam"
+					? this.checker?._coreType(t)
+					: t
+		)?.kind;
+	},
+
+	// Whether `e` reads (a part of) an array or struct whose storage a
+	// whole-value store reached another way writes into in place (the
+	// storage `_isStableStore` keeps): a value behind a pointer, a slice
+	// element of a type some code points into (`_elemTypeShared`), or a
+	// variable that other code may reach (`_rootMayBeShared`, or a variable
+	// of another package).  A parameter or receiver the callee does not copy
+	// would see such a store made during the call, or after it by whatever
+	// keeps the value, so the caller passes a copy.
+	_readsSharedStorage(e) {
+		while (e) {
+			if (e.kind === "ParenExpr") e = e.expr;
+			else if (e.kind === "SelectorExpr") {
+				if (e.expr._type?.kind === "namespace") return true;
+				// A promoted field reached through an embedded pointer.
+				e = this._explicitSelector(e);
+				if (this._refKind(e.expr._type) === "pointer") return true;
+				e = e.expr;
+			} else if (e.kind === "IndexExpr") {
+				if (e._mapValueType) return false;
+				const k = this._refKind(e.expr._type);
+				if (k === "pointer") return true;
+				if (k === "slice" && this._elemTypeShared(e._type)) return true;
+				e = e.expr;
+			} else if (e.kind === "UnaryExpr") return e.op === "*";
+			else if (e.kind === "Ident") return this._rootMayBeShared(e);
+			else return false;
+		}
+		return false;
+	},
+
+	// `x.M(…)` (or `p.M(…)`, receiving `*p`) with value receiver M on
+	// storage that a store may write in place (`_readsSharedStorage`): M
+	// gets a copy of `x`, made before the arguments are evaluated, as Go
+	// does.  The copy stands where the receiver is read, which JS evaluates
+	// before the arguments, so an `await` among them stays in the enclosing
+	// function.
+	_genSharedRecvCall(expr) {
+		const sel = expr.func;
+		if (
+			sel?.kind !== "SelectorExpr" ||
+			sel._isMethodExpr ||
+			sel._type?._ptrRecv !== false ||
+			sel.expr._recvCopy
+		)
+			return null;
+		const operand = this._valueRecvOperand(sel.expr, sel.field);
+		if (
+			!operand ||
+			!this._aggregateBase(operand._type) ||
+			!this._readsSharedStorage(operand)
+		)
+			return null;
+		// A synthetic operand whose JS is the copy itself.
+		const copy = this._cloneJs(operand._type, this.genExpr(operand));
+		const recv = {
+			kind: "Ident",
+			name: `(${copy})`,
+			_type: operand._type,
+			_recvCopy: true,
+		};
+		return this.genCall(
+			this._derive(expr, { func: this._derive(sel, { expr: recv }) }),
+		);
+	},
+
+	// The receiver that value method `name` selected on `x` gets: `*x` for a
+	// pointer `x`, and the embedded value that declares the method when
+	// `x`'s struct promotes it (`x.In`, `*x.P`).  Null when the declaring
+	// method has a pointer receiver (reached through an embedded pointer).
+	_valueRecvOperand(x, name) {
+		let operand = this._derefOperand(x);
+		for (let depth = 0; depth < 16; depth++) {
+			const st = this._underlyingOf(operand._type);
+			const source =
+				st?.kind === "struct"
+					? promotedMethods.get(st)?.get(name)?.source
+					: null;
+			if (!source) return operand;
+			const declares = (sf) => {
+				const u = this._underlyingOf(sf.type);
+				const ist = this._underlyingOf(
+					u?.kind === "pointer" ? u.base : sf.type,
+				);
+				return (
+					ist?.methods?.get(name) === source ||
+					promotedMethods.get(ist)?.get(name)?.source === source
+				);
+			};
+			const f = (st._structFields ?? []).find(
+				(sf) => sf.embedded && declares(sf),
+			);
+			if (!f) return source._ptrRecv ? null : operand;
+			if (source._ptrRecv) return null;
+			operand = this._embeddedOperand(operand, f);
+		}
+		return operand;
+	},
+
 	// A callee copies its mutated array and struct parameters on entry, except
 	// when the parameter is a type parameter (generics are erased in JS) or
 	// part of a variadic rest array.  For those the caller passes aggregate
@@ -2101,7 +2256,9 @@ export const expressionGenMethods = {
 		if (this._calleeIsBrowserApi(expr)) return false;
 		let ft = expr.func?._type ?? expr.func?.expr?._type;
 		if (ft?.kind === "generic") ft = ft.underlying;
+		// A dynamic call (a method of an `any` value) calls JavaScript.
 		if (ft?.kind !== "func") return false;
+		if (this._readsSharedStorage(expr.args[i])) return true;
 		const params = ft.params ?? [];
 		if (ft.variadic && i >= params.length - 1) return true;
 		return params[i]?.kind === "typeParam";
@@ -2691,6 +2848,8 @@ export const expressionGenMethods = {
 	genCall(expr) {
 		if (expr.func._genEntry) return this.genCall(this._jsonEntryCall(expr));
 		if (expr._isTypeConversion) return this._genTypeConversionCall(expr);
+		const sharedRecv = this._genSharedRecvCall(expr);
+		if (sharedRecv !== null) return sharedRecv;
 
 		const native = this._genNativeCall(expr);
 		if (native !== null) return native;
@@ -3122,11 +3281,42 @@ export const expressionGenMethods = {
 			this.useHelper("pushs");
 			return `__pushs(${slice}, ${elems[0]})`;
 		}
+		const call = this._appendCallStart(elemT);
 		if (elemFactory) {
 			this.useHelper("generics");
-			return `__append((${slice}) ?? __tnz(${elemFactory}), ${elems.join(", ")})`;
+			return `${call}(${slice}) ?? __tnz(${elemFactory}), ${elems.join(", ")})`;
 		}
-		return `__append(${slice}, ${elems.join(", ")})`;
+		return `${call}${slice}, ${elems.join(", ")})`;
+	},
+
+	// The statement of `copy` that stores the copied elements `items` (src's
+	// first `n`, already copies) into `__cd`.  Elements that a pointer or
+	// slice may hold (`_elemTypeShared`) are written into, as other
+	// whole-element stores are; a type parameter `factory` decides at run
+	// time.
+	_copyIntoElements(elem, factory, items) {
+		if (!this._elemTypeShared(elem) || (!factory && !this._aggregateBase(elem)))
+			return `__cd.splice(0, n, ...${items});`;
+		this.useHelper("copyInto");
+		if (factory) {
+			this.useHelper("storeAt");
+			return `const __ci = ${items}; for (let __i = 0; __i < n; __i++) __storeAt(${factory}, __cd, __i, __ci[__i]);`;
+		}
+		const zero = this.zeroValueForType(elem);
+		return `const __ci = ${items}; for (let __i = 0; __i < n; __i++) __copyInto(() => ${zero}, __cd[__i], __ci[__i]);`;
+	},
+
+	// The start of the append helper call, up to its slice operand, for
+	// elements of type `elemT`.  Where a whole-element store writes into the
+	// element (`_elemTypeShared`), the old elements of a slice that append
+	// grows are copied, as Go copies them into the new backing array.
+	_appendCallStart(elemT) {
+		const clone = this._elemTypeShared(elemT)
+			? this._cloneJs(elemT, "__e")
+			: "__e";
+		if (clone === "__e") return "__append(";
+		this.useHelper("appendc");
+		return `__appendc((__e) => ${clone}, `;
 	},
 
 	// A `make` length or capacity expression wrapped in its negative-value

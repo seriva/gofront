@@ -4,6 +4,7 @@ import {
 	expandPromotedLhs,
 	forEachChild,
 	hasCallOrReceive,
+	hasOrderedOp,
 	isIntRangeType,
 	isMapRangeType,
 	isRangeFor,
@@ -94,6 +95,15 @@ const hasCall = (n) => {
 		return true;
 	if (n.kind === "UnaryExpr" && n.op === "<-") return true;
 	return someChild(n, hasCall);
+};
+
+// An `await` in `n` (not inside a function literal).
+const hasAwait = (n) => {
+	if (Array.isArray(n)) return n.some(hasAwait);
+	if (!n || typeof n !== "object" || typeof n.kind !== "string") return false;
+	if (n.kind === "FuncLit") return false;
+	if (n.kind === "AwaitExpr") return true;
+	return someChild(n, hasAwait);
 };
 
 // A call in a left-hand index or on the right-hand side of the statement.
@@ -404,6 +414,7 @@ export const statementGenMethods = {
 					this._genAssignStmt(stmt._complexIncDec);
 					break;
 				}
+				if (this._genNilFaultIncDec(stmt)) break;
 				this._markIndexLvalues([stmt.expr]);
 				this._markDerefOpTarget(stmt.expr);
 				if (stmt.expr.kind === "IndexExpr" && stmt.expr._mapValueType) {
@@ -430,7 +441,7 @@ export const statementGenMethods = {
 									delta,
 									stmt.expr._mapValueType,
 								)
-							: `(__m[__k] ?? ${zero}) ${op} 1`;
+							: this._mapIncDecValue(op, `(__m[__k] ?? ${zero})`, stmt.expr);
 						this.line(
 							`((__m, __k) => { ${this._genMapWriteBase("__m")}[__k] = ${rhs}; })(${base}, ${idx});`,
 							srcLine,
@@ -443,7 +454,11 @@ export const statementGenMethods = {
 									delta,
 									stmt.expr._mapValueType,
 								)
-							: `(${base}[${idx}] ?? ${zero}) ${op} 1`;
+							: this._mapIncDecValue(
+									op,
+									`(${base}[${idx}] ?? ${zero})`,
+									stmt.expr,
+								);
 						this.line(
 							`${this._genMapWriteBase(base)}[${idx}] = ${rhs};`,
 							srcLine,
@@ -898,6 +913,7 @@ export const statementGenMethods = {
 		this._markIndexLvalues(stmt.lhs);
 		if (stmt.op !== "=") for (const l of stmt.lhs) this._markDerefOpTarget(l);
 		this._markSelfReslice(stmt);
+		if (this._genNilFaultStore(stmt)) return;
 		// A right-hand call is bound first, so the complex path sees a temp.
 		if (this._isCompoundWithCall(stmt)) {
 			this._genCompoundWithCall(stmt);
@@ -1074,6 +1090,162 @@ export const statementGenMethods = {
 		this.line(`${l} = ${result};`);
 	},
 
+	// The operand of the pointer a store `l = …` writes through whose nil
+	// check JS performs before the right-hand side: the pointer of `*p` /
+	// `p[i]` on a pointer to a non-struct, or of a field of a struct pointer
+	// (`(*p).f` included).  A plain `p.f = v` store in a `js` package needs
+	// no binding: JS reads `p`, then `v`, and faults on the write, as Go
+	// does; a store reading the destination (an in-place array or struct
+	// store, `p.f.g`, `p.f[i]`, `p.m[k]`) faults first.  Innermost first:
+	// Go evaluates it first.
+	_nilFaultOperand(l) {
+		let found = null;
+		let outer = l;
+		while (outer.kind === "ParenExpr") outer = outer.expr;
+		const plainField = !this.strict && !this._aggregateBase(l._type);
+		for (let e = l; e; ) {
+			if (e.kind === "ParenExpr") e = e.expr;
+			else if (e.kind === "IndexExpr") e = e.expr;
+			else if (e.kind === "SelectorExpr") {
+				found = this._faultingPointer(e, outer, plainField) ?? found;
+				e = e.expr;
+			} else if (e.kind === "UnaryExpr" && e.op === "*") {
+				found = this._faultingPointer(e, outer, plainField) ?? found;
+				e = e.operand;
+			} else break;
+		}
+		return found;
+	},
+
+	// The pointer of the field selector or `*p` step `e` of a store's lvalue
+	// (`outer`, parentheses stripped) that `_nilFaultOperand` binds, or null.
+	_faultingPointer(e, outer, plainField) {
+		if (e.kind === "SelectorExpr")
+			return this._isStructPointerType(e.expr._type) &&
+				!(plainField && e === outer)
+				? e.expr
+				: null;
+		const t = e.operand._type;
+		return e !== outer ||
+			(!this._isStructPointerType(t) && t?.base?.kind !== "typeParam")
+			? e.operand
+			: null;
+	},
+
+	// Replaces `target` in the lvalue path `l` by `repl`, and the index of
+	// each IndexExpr on the way that `indexes` maps by its bound operand
+	// (copies; the AST is never written).
+	_replaceLvalueOperand(l, target, repl, indexes = new Map()) {
+		if (l === target) return repl;
+		const key = l.kind === "UnaryExpr" ? "operand" : "expr";
+		const props = {
+			[key]: this._replaceLvalueOperand(l[key], target, repl, indexes),
+		};
+		if (indexes.has(l)) props.index = indexes.get(l);
+		return this._derive(l, props);
+	},
+
+	// The operands a store into `l` (with right-hand side `rhs`, null for
+	// `l++`) binds so that a nil pointer on the way faults at the store, as
+	// in Go, instead of when JS reads through it: the pointer
+	// (`_nilFaultOperand`) and the indexes applied after it that contain a
+	// call, receive, `&&` or `||` (Go orders those with the right-hand
+	// side's calls), innermost first (a variable index is read at the
+	// store, as Go's compiler reads it).  Null when nothing with an effect
+	// (such an index or a right-hand call) runs after that read.
+	_nilFaultBinds(l, rhs) {
+		const ptr = this._nilFaultOperand(l);
+		if (!ptr || ptr.kind === "UnaryExpr") return null;
+		const indexes = [];
+		for (
+			let e = l;
+			e && e !== ptr;
+			e = e.kind === "UnaryExpr" ? e.operand : e.expr
+		)
+			if (e.kind === "IndexExpr" && hasOrderedOp(e.index)) indexes.unshift(e);
+		if (!(rhs && hasCallOrReceive(rhs)) && indexes.length === 0) return null;
+		return { ptr, indexes };
+	},
+
+	// Emits the bindings of `binds` (`_nilFaultBinds`) and returns the
+	// lvalue `l` reading them.
+	_emitNilFaultBinds(l, { ptr, indexes }) {
+		const bind = (node) => {
+			this._tmpCounter = (this._tmpCounter ?? 0) + 1;
+			const name = `__np${this._tmpCounter}`;
+			this.line(`const ${name} = ${this.genExpr(node)};`);
+			return { kind: "Ident", name, _type: node._type };
+		};
+		const ref = bind(ptr);
+		const bound = new Map(indexes.map((e) => [e, bind(e.index)]));
+		return this._replaceLvalueOperand(l, ptr, ref, bound);
+	},
+
+	// The bindings (`_nilFaultBinds`) the single store `stmt` needs, or null.
+	_nilFaultStmtBinds(stmt) {
+		if (
+			stmt.op === ":=" ||
+			stmt.lhs.length !== 1 ||
+			stmt.rhs.length !== 1 ||
+			stmt._nilBound
+		)
+			return null;
+		return this._nilFaultBinds(stmt.lhs[0], stmt.rhs[0]);
+	},
+
+	// `p.A = f()` / `p[i] = f()` / `g().Arr[h()] op= v` through a nil
+	// pointer: Go evaluates the pointer, the indexes and the right-hand side,
+	// and only then panics on the store, while the generated target faults
+	// reading through the pointer first.  The pointer, the indexes and a
+	// right-hand call are bound before the store.
+	_genNilFaultStore(stmt) {
+		const binds = this._nilFaultStmtBinds(stmt);
+		if (!binds) return false;
+		const r = stmt.rhs[0];
+		this.line("{");
+		this.indented(() => {
+			const lhs = this._emitNilFaultBinds(stmt.lhs[0], binds);
+			let rhs = r;
+			if (hasCallOrReceive(r)) {
+				this._tmpCounter = (this._tmpCounter ?? 0) + 1;
+				const val = `__nv${this._tmpCounter}`;
+				this.line(`const ${val} = ${this.genExpr(r)};`);
+				rhs = { kind: "Ident", name: val, _type: r._type };
+			}
+			this._genAssignStmt(
+				this._derive(stmt, { _nilBound: true, lhs: [lhs], rhs: [rhs] }),
+			);
+		});
+		this.line("}");
+		return true;
+	},
+
+	// The range assignment `for k, v = range x` storing `valueJs` of each
+	// `[target, valueJs]` pair, as the assignment `k, v = …`: the operands
+	// a store through a nil pointer binds (`_nilFaultBinds`) are evaluated
+	// for every target before the first store.
+	_emitRangeAssigns(pairs) {
+		const bound = pairs.map(([e, js]) => {
+			const binds = e ? this._nilFaultBinds(e, null) : null;
+			return [binds ? this._emitNilFaultBinds(e, binds) : e, js];
+		});
+		for (const [e, js] of bound) this._emitRangeVar(e, js, true);
+	},
+
+	// `g().Arr[h()]++` through a nil pointer: as `_genNilFaultStore`.
+	_genNilFaultIncDec(stmt) {
+		if (stmt._nilBound) return false;
+		const binds = this._nilFaultBinds(stmt.expr, null);
+		if (!binds) return false;
+		this.line("{");
+		this.indented(() => {
+			const expr = this._emitNilFaultBinds(stmt.expr, binds);
+			this.genStmt(this._derive(stmt, { _nilBound: true, expr }));
+		});
+		this.line("}");
+		return true;
+	},
+
 	// `x op= f()` where `f` may change `x`: Go runs the call before it reads
 	// the target (`x = x op f()`), so the call's value is bound first.  A
 	// complex target that contains a call is bound the same way: the complex
@@ -1143,6 +1315,15 @@ export const statementGenMethods = {
 		const expanded = expandPromotedLhs(stmt.lhs, derive);
 		const binds = lhsOperandBinds(expanded, stmt.rhs, {
 			callOnly,
+			// A field read through a struct pointer (`p.m` of `p.m[k]`) binds
+			// the pointer: a nil one faults at the store, after the
+			// right-hand side, as in Go.
+			descendChains: (n) => {
+				while (n.kind === "ParenExpr") n = n.expr;
+				return (
+					n.kind === "SelectorExpr" && this._isStructPointerType(n.expr._type)
+				);
+			},
 			isConst: (n) =>
 				n.kind === "BasicLit" ||
 				n._type?.kind === "untyped" ||
@@ -1153,14 +1334,40 @@ export const statementGenMethods = {
 		const lines = [];
 		const bound = new Map();
 		for (const { node, key } of binds) {
-			const operand = node[key];
 			this._tmpCounter = (this._tmpCounter ?? 0) + 1;
-			const name = `__h${this._tmpCounter}`;
-			lines.push(`const ${name} = ${this.genExpr(operand)};`);
 			if (!bound.has(node)) bound.set(node, new Map());
-			bound.get(node).set(key, { kind: "Ident", name, _type: operand._type });
+			bound
+				.get(node)
+				.set(
+					key,
+					this._bindStoreOperand(node[key], `__h${this._tmpCounter}`, lines),
+				);
 		}
 		return { lines, lhs: bindLhsOperands(expanded, bound, derive) };
+	},
+
+	// Binds the operand `node` of a store target to the temporary `name`
+	// (its declaration is pushed onto `lines`) and returns the operand that
+	// reads it.  A dereference of an array or struct pointer (`p[i]`,
+	// `(*p).f`) binds the pointer: its nil check runs at the store, after
+	// the right-hand side, as in Go.
+	_bindStoreOperand(node, name, lines) {
+		const derefs = [];
+		let operand = node;
+		for (
+			let o = operand;
+			o?.kind === "ParenExpr" ||
+			(o?.kind === "UnaryExpr" && o.op === "*" && this._aggregateBase(o._type));
+			o = o.kind === "ParenExpr" ? o.expr : o.operand
+		)
+			if (o.kind === "UnaryExpr") {
+				derefs.push(o);
+				operand = o.operand;
+			}
+		lines.push(`const ${name} = ${this.genExpr(operand)};`);
+		let repl = { kind: "Ident", name, _type: operand._type };
+		for (const d of derefs.reverse()) repl = this._derive(d, { operand: repl });
+		return repl;
 	},
 
 	_genCommaOkTypeAssert(stmt) {
@@ -1175,6 +1382,19 @@ export const statementGenMethods = {
 		for (const [i, t] of targets.entries()) this._storeInto(t, `${tmp}[${i}]`);
 	},
 
+	// The new value of `m[k]++` / `m[k]--` for an element read `cur` of a
+	// non-64-bit type: wrapped to the element type where the package wraps
+	// (as `x++`).  A `uint` / `uintptr` below zero stays negative: the number
+	// form prints and converts it as the wrapped value.
+	_mapIncDecValue(op, cur, expr) {
+		const type = expr._mapValueType;
+		return this.strict &&
+			!this._isUintWord(type) &&
+			this._needsStrictOp(op, type)
+			? this._genStrictBinary(op, cur, "1", type)
+			: `${cur} ${op} 1`;
+	},
+
 	// `a = [3]int{...}` / `s = S{...}` on a variable whose address (or an
 	// element's or field's address) is taken must write into the existing
 	// storage so those pointers see the new value (Task 0.33).
@@ -1185,10 +1405,33 @@ export const statementGenMethods = {
 	},
 
 	// `l = rhs` writes into the existing storage of `l` (see above).  When the
-	// program takes `&xs[i]` anywhere, an element of a slice does too: any
-	// callee may hold the pointer.
+	// build takes `&xs[i]` of an element of its type anywhere, an element of a
+	// slice does too: any callee may hold the pointer.
 	_isStableTarget(l, rhs) {
-		return this._isStableStore(l) && !!this._aggregateBase(rhs._type);
+		return (
+			this._isStableStore(l) &&
+			(!!this._aggregateBase(rhs._type) || this._isTypeParamPlace(l))
+		);
+	},
+
+	// A field or element of a type-parameter type in a generic body whose
+	// constraint admits a struct or array (stored in place) type argument.
+	_isTypeParamPlace(l) {
+		const t = l._type;
+		if (
+			l.kind === "Ident" ||
+			t?.kind !== "typeParam" ||
+			this._typeParamZeroFactory(t.name) == null
+		)
+			return false;
+		const terms = this.checker?._constraintTerms(t, new Set());
+		return (
+			!terms ||
+			terms.some((u) => {
+				const k = this._underlyingOf(u)?.kind;
+				return k === "struct" || k === "array" || k === "typeParam";
+			})
+		);
 	},
 
 	// A struct or array target whose storage must keep its identity: a pointer
@@ -1206,18 +1449,50 @@ export const statementGenMethods = {
 		)
 			return false;
 		if (l.kind === "Ident" && l.name === "_") return false;
-		if (!this._aggregateBase(l._type)) return false;
-		if (this._elemAddrTaken && this._isSliceElemTarget(l)) return true;
-		const root = this._rootIdentName(l);
-		return root !== null && this._fnMutates(root, true);
+		if (!this._aggregateBase(l._type) && !this._isTypeParamPlace(l))
+			return false;
+		// An array or struct behind a pointer or slice: any holder of a slice
+		// or pointer to it (in another function or package) must see the store.
+		return this._reachedThroughRef(l) || this._rootMayBeShared(l);
 	},
 
-	// `xs[i]` on a plain slice (not a typed array, array or map).
-	_isSliceElemTarget(l) {
-		if (l.kind !== "IndexExpr" || l._mapValueType) return false;
-		const u =
-			l.expr._type?.kind === "named" ? l.expr._type.underlying : l.expr._type;
-		return u?.kind === "slice" && !isTypedArraySlice(l.expr._type);
+	// Whether the variable at the root of the lvalue path `l` may be reached
+	// from elsewhere: a package-level variable (any code may hold its
+	// address) or a local whose address the function takes.
+	_rootMayBeShared(l) {
+		let root = l;
+		while (root && root.kind !== "Ident")
+			root = root.kind === "UnaryExpr" ? root.operand : root.expr;
+		if (!root) return false;
+		if (!root._boundLocal && this._pkgVarNames?.has(root.name)) return true;
+		return this._fnMutates(root.name, true);
+	},
+
+	// Whether the lvalue path goes through a pointer or slice, so its storage
+	// is shared with other holders instead of owned by a local variable.
+	_reachedThroughRef(l) {
+		const ptr = (t) => this._refKind(t) === "pointer";
+		const slice = (t) => this._refKind(t) === "slice";
+		for (let e = l; e; ) {
+			if (e.kind === "ParenExpr") e = e.expr;
+			else if (e.kind === "SelectorExpr") {
+				// A promoted field reached through an embedded pointer.
+				e = this._explicitSelector(e);
+				if (ptr(e.expr._type)) return true;
+				e = e.expr;
+			} else if (e.kind === "IndexExpr") {
+				if (e._mapValueType) return false;
+				if (ptr(e.expr._type)) return true;
+				// A slice element is shared only where some package of the
+				// build slices or points into an element of its type
+				// (`_elemTypeShared`): otherwise a whole-element store replaces
+				// the element.
+				if (slice(e.expr._type) && this._elemTypeShared(e._type)) return true;
+				e = e.expr;
+			} else if (e.kind === "UnaryExpr" && e.op === "*") return true;
+			else return false;
+		}
+		return false;
 	},
 
 	// `a, b = x, y` (or `a, b = f()`) where a target is stored in place: every
@@ -1235,7 +1510,8 @@ export const statementGenMethods = {
 
 	_genStableTupleAssign(stmt) {
 		const hoisted = this._hoistLhsOperands(stmt);
-		const targets = (hoisted?.lhs ?? stmt.lhs).map((l) => this._storeTarget(l));
+		const lhs = hoisted?.lhs ?? stmt.lhs;
+		const targets = lhs.map((l) => this._storeTarget(l));
 		this.line("{");
 		this.indented(() => {
 			for (const l of hoisted?.lines ?? []) this.line(l);
@@ -1256,6 +1532,8 @@ export const statementGenMethods = {
 			// Every target operand is evaluated before the first store.
 			targets.forEach((t, i) => {
 				if (t.kind !== "stable") return;
+				if (this._bindStableTupleTarget(t, lhs[i], dst(i), `__dk${base + i}`))
+					return;
 				this.line(`const ${dst(i)} = ${t.js};`);
 				t.js = dst(i);
 			});
@@ -1264,6 +1542,23 @@ export const statementGenMethods = {
 			});
 		});
 		this.line("}");
+	},
+
+	// Binds the operands of the field or element target `t` (lvalue `l`) of
+	// a tuple store to `name` and `keyName`, not its value: a nil pointer on
+	// the way faults at this target's store, after the earlier targets are
+	// assigned, and a type-parameter place may be assigned instead of copied
+	// into.  False for another target.
+	_bindStableTupleTarget(t, l, name, keyName) {
+		if (t.deref || (l.kind !== "SelectorExpr" && l.kind !== "IndexExpr"))
+			return false;
+		const lines = [];
+		const props = { expr: this._bindStoreOperand(l.expr, name, lines) };
+		if (l.kind === "IndexExpr")
+			props.index = this._bindStoreOperand(l.index, keyName, lines);
+		for (const line of lines) this.line(line);
+		t.js = this._genAssignLhsExpr(this._derive(l, props));
+		return true;
 	},
 
 	_genStableWholeAssign(stmt) {
@@ -1376,6 +1671,10 @@ export const statementGenMethods = {
 			this.line(`const ${name} = ${js};`);
 			return name;
 		};
+		if (type?.kind === "typeParam") {
+			this._copyIntoTypeParamPlace(dstJs, srcJs, type.name);
+			return;
+		}
 		const srcIsPath = /^[\w$.[\]]+$/.test(srcJs);
 		const dst =
 			srcIsPath && /^[\w$.]+$/.test(dstJs) ? dstJs : bind("__d", dstJs);
@@ -1383,10 +1682,30 @@ export const statementGenMethods = {
 		this._emitCopyInto(deref ? `${dst}.value` : dst, from, type);
 	},
 
+	// A store into the field or element `dstJs` of type parameter `name`:
+	// copied into the existing value when the type argument is a struct or
+	// array, else assigned (`__storeAt`).  The place's operands are evaluated
+	// before `srcJs`, as arguments in order.
+	_copyIntoTypeParamPlace(dstJs, srcJs, name) {
+		const split = this._splitLastAccess(dstJs);
+		if (!split) throw new Error(`cannot store in place into ${dstJs}`);
+		const key = split.key ?? JSON.stringify(split.prop);
+		this.useHelper("copyInto");
+		this.useHelper("storeAt");
+		this.line(
+			`__storeAt(${this._typeParamZeroFactory(name)}, ${split.obj}, ${key}, ${srcJs});`,
+		);
+	},
+
 	// Copies aggregate `src` into the storage `dst` element by element, going
 	// into nested arrays and structs so pointers to inner parts stay valid.
 	_emitCopyInto(dst, src, type) {
 		const base = this._aggregateBase(type);
+		// A struct of plain fields is copied in one step, as a `*p = v` store.
+		if (base.kind === "struct" && !this._hasAggregateField(type)) {
+			this.line(`Object.assign(${dst}, ${src});`);
+			return;
+		}
 		if (base.kind === "struct") {
 			// A promoted field is copied with the embedded value that holds it.
 			for (const [name, ft] of ownStructFields(base)) {
@@ -1601,10 +1920,15 @@ export const statementGenMethods = {
 			return;
 		}
 		const iterType = stmt.cond.expr._coreType ?? stmt.cond.expr._type;
-		const wrapField = this._namedWrapperField(iterType, stmt.cond.expr);
-		const iteree = wrapField
-			? `${this.genExpr(stmt.cond.expr)}.${wrapField}`
-			: this.genExpr(stmt.cond.expr);
+		const count = this._arrayRangeCount(stmt.cond.expr, iterType);
+		const wrapField =
+			count === null && this._namedWrapperField(iterType, stmt.cond.expr);
+		const iteree =
+			count !== null
+				? null
+				: wrapField
+					? `${this.genExpr(stmt.cond.expr)}.${wrapField}`
+					: this.genExpr(stmt.cond.expr);
 		if (this._isStringRangeType(iterType)) {
 			// One iteration per code point, as the one- and two-variable forms.
 			this.line(`for (const _$ of ${iteree} ?? "") {`);
@@ -1616,7 +1940,7 @@ export const statementGenMethods = {
 		const d = this._loopDepth++;
 		const i = `__i${d}`;
 		const n = `__n${d}`;
-		const limit = this._rangeExprLimit(iterType, iteree);
+		const limit = count ?? this._rangeExprLimit(iterType, iteree);
 		const isBig = is64BitInt(iterType);
 		const isTypeParam = stmt.cond.expr._type?.kind === "typeParam";
 		const start = isBig
@@ -1778,6 +2102,13 @@ export const statementGenMethods = {
 		return this._ifaceBoxWrap(valueJs, box._ifaceBox, box._ifacePtrFields);
 	},
 
+	// `_emitRangeVar` for each `[target, valueJs]` pair; a range assignment
+	// as `_emitRangeAssigns`.
+	_emitRangeVars(pairs, isAssign) {
+		if (isAssign) this._emitRangeAssigns(pairs);
+		else for (const [e, js] of pairs) this._emitRangeVar(e, js, false);
+	},
+
 	_emitRangeVar(e, valueJs, isAssign) {
 		if (!e) return;
 		if (isAssign) {
@@ -1841,10 +2172,11 @@ export const statementGenMethods = {
 			);
 		}
 		this.indented(() => {
-			this._emitRangeVar(idxNode, i, isAssign);
-			this._emitRangeVar(
-				valNode,
-				this._rangeElemValue(stmt, valNode, elem, isAssign),
+			this._emitRangeVars(
+				[
+					[idxNode, i],
+					[valNode, this._rangeElemValue(stmt, valNode, elem, isAssign)],
+				],
 				isAssign,
 			);
 			const declared = isAssign
@@ -1909,7 +2241,7 @@ export const statementGenMethods = {
 			`for (let ${n} = ${iteree}, ${i} = ${start}; ${i} < ${n}; ${i}++) {`,
 		);
 		this.indented(() => {
-			this._emitRangeVar(varNode, i, isAssign);
+			this._emitRangeVars([[varNode, i]], isAssign);
 			this._genIntRangeBody(stmt, name, isAssign);
 		});
 		this.line("}");
@@ -1932,10 +2264,15 @@ export const statementGenMethods = {
 		this.indented(() => {
 			this.line(`const ${cp} = ${s}.codePointAt(${i});`);
 			this.line(`${w} = ${cp} > 0xffff ? 2 : 1;`);
-			this._emitRangeVar(idxNode, i, isAssign);
-			if (valNode && valNode.name !== "_") {
-				this._emitRangeVar(valNode, cp, isAssign);
-			}
+			this._emitRangeVars(
+				valNode && valNode.name !== "_"
+					? [
+							[idxNode, i],
+							[valNode, cp],
+						]
+					: [[idxNode, i]],
+				isAssign,
+			);
 			const declared = isAssign
 				? []
 				: [idxNode, valNode]
@@ -2048,7 +2385,7 @@ export const statementGenMethods = {
 						: `${lhs[0]} = Number(${lhs[0]});`,
 				);
 			this._cloneMapRangeValue(init, iterType, lhs[1], declared[1]);
-			for (const [e, tmp] of stores) this._emitRangeVar(e, tmp, true);
+			this._emitRangeAssigns(stores);
 			this._emitRangeBoxes(boxes);
 			this.genBlock(body);
 		});
@@ -2124,6 +2461,22 @@ export const statementGenMethods = {
 		const range = init.rhs[0];
 		const lhs = init.lhs.map((e) => e.name ?? this.genExpr(e));
 		const iterType = range.expr._coreType ?? range.expr._type;
+		// Ranging over an array for its indexes only reads no element: the
+		// length is the type's.
+		const valNode = init.lhs[1];
+		const indexCount =
+			!valNode || valNode.name === "_"
+				? this._arrayRangeCount(range.expr, iterType)
+				: null;
+		if (indexCount !== null) {
+			this._genSliceRangeFor(
+				stmt,
+				`({ length: ${indexCount} })`,
+				init.kind === "AssignStmt",
+				false,
+			);
+			return;
+		}
 		const wrapField = this._namedWrapperField(iterType, range.expr);
 		const iteree = wrapField
 			? `${this.genExpr(range.expr)}.${wrapField}`
@@ -2146,11 +2499,13 @@ export const statementGenMethods = {
 
 		// Go ranges over a copy of an array: the range expression is evaluated
 		// once, so writes to the array inside the body do not reach `v`.
-		const valNode = init.lhs[1];
+		// Through a pointer the array is the pointee itself: it is read live,
+		// and only the pointer is evaluated once.
 		const rangesArrayValue =
 			valNode &&
 			valNode.name !== "_" &&
-			this._aggregateBase(iterType)?.kind === "array";
+			this._aggregateBase(iterType)?.kind === "array" &&
+			!range.expr._implicitDeref;
 		const iterBase =
 			iterType?.kind === "named" ? iterType.underlying : iterType;
 		const unwrapView =
@@ -2158,25 +2513,25 @@ export const statementGenMethods = {
 			!!valNode &&
 			iterBase?.kind === "slice" &&
 			!isTypedArraySlice(iterType);
-		// Ranging over an array for its indexes only does not evaluate the
-		// array (`range p` on a nil array pointer is valid): the length is the
-		// type's.
-		const arrayLen = this._aggregateBase(iterType)?.size;
-		const indexOnlyArray =
-			(!valNode || valNode.name === "_") &&
-			typeof arrayLen === "number" &&
-			this._aggregateBase(iterType)?.kind === "array" &&
-			!hasCallOrReceive(range.expr);
 		this._genSliceRangeFor(
 			stmt,
-			indexOnlyArray
-				? `({ length: ${arrayLen} })`
-				: rangesArrayValue
-					? this._cloneJs(iterType, iteree)
-					: iteree,
+			rangesArrayValue ? this._cloneJs(iterType, iteree) : iteree,
 			init.kind === "AssignStmt",
 			unwrapView,
 		);
+	},
+
+	// The iteration count of a range over an array (or array pointer) that
+	// reads no element, or null.  Go does not evaluate the operand unless it
+	// has a call, and through a pointer then evaluates only the pointer, so a
+	// nil `*[N]T` ranges N times (`range p`, `range f()`).
+	_arrayRangeCount(expr, iterType) {
+		const arr = this._aggregateBase(iterType);
+		if (arr?.kind !== "array" || typeof arr.size !== "number") return null;
+		if (!hasCallOrReceive(expr)) return `${arr.size}`;
+		if (expr._implicitDeref)
+			return `(${this.genExpr(expr.operand)}, ${arr.size})`;
+		return null;
 	},
 
 	_genRangeIterExpr(iterType, iteree, lhs) {
@@ -2328,6 +2683,7 @@ export const statementGenMethods = {
 			const cbParams = lhs.map((_, i) => `__p${i}`);
 			const params = yieldTypes.length === 0 ? "" : cbParams.join(", ");
 			const assignPreamble = () => {
+				const pairs = [];
 				for (let i = 0; i < lhs.length; i++) {
 					if (lhs[i] !== "_") {
 						const yType = yieldTypes[i];
@@ -2337,9 +2693,10 @@ export const statementGenMethods = {
 						const value = isStruct
 							? this._yieldClone(yType, stmt.init.lhs[i]._type, cbParams[i])
 							: cbParams[i];
-						this._emitRangeVar(stmt.init.lhs[i], value, true);
+						pairs.push([stmt.init.lhs[i], value]);
 					}
 				}
+				this._emitRangeAssigns(pairs);
 			};
 			this._genIteratorLoop(
 				range.expr,
@@ -2402,15 +2759,13 @@ export const statementGenMethods = {
 			case "IncDecStmt": {
 				if (stmt._complexIncDec)
 					return this.stmtInline(stmt._complexIncDec, pre);
+				if (this._nilFaultBinds(stmt.expr, null))
+					return this._inlineStmtsJs(stmt, () => this.genStmt(stmt));
 				const syncs = this._resliceSyncs([stmt.expr], stmt, true);
 				this._markIndexLvalues([stmt.expr]);
 				this._markDerefOpTarget(stmt.expr);
-				if (stmt.expr.kind === "IndexExpr" && stmt.expr._mapValueType) {
-					const mark = this.out.length;
-					this.genStmt(stmt);
-					const body = this.out.splice(mark).map((l) => l.trim());
-					return `(() => { ${body.join(" ")} })()`;
-				}
+				if (stmt.expr.kind === "IndexExpr" && stmt.expr._mapValueType)
+					return this._inlineStmtsJs(stmt, () => this.genStmt(stmt));
 				if (is64BitInt(stmt.expr._type)) {
 					const l = this.genExpr(stmt.expr);
 					const binOp = stmt.op === "++" ? "+" : "-";
@@ -2563,16 +2918,27 @@ export const statementGenMethods = {
 	// `_genAssignStmt` lifted into an immediately-invoked arrow, as
 	// `_inlineStrictCompound` does for a `for` post statement.
 	_inlineStatementAssign(stmt) {
+		return this._inlineStmtsJs(stmt, () => {
+			const prev = this._inForPost;
+			this._inForPost = true;
+			try {
+				this._genAssignStmt(stmt);
+			} finally {
+				this._inForPost = prev;
+			}
+		});
+	},
+
+	// The statements `gen` emits for `stmt`, as one expression: an
+	// immediately-invoked arrow, awaited when `stmt` contains an `await` (so
+	// it stays in the enclosing async function).
+	_inlineStmtsJs(stmt, gen) {
 		const mark = this.out.length;
-		const prev = this._inForPost;
-		this._inForPost = true;
-		try {
-			this._genAssignStmt(stmt);
-		} finally {
-			this._inForPost = prev;
-		}
+		gen();
 		const body = this.out.splice(mark).map((l) => l.trim());
-		return `(() => { ${body.join(" ")} })()`;
+		return hasAwait(stmt)
+			? `(await (async () => { ${body.join(" ")} })())`
+			: `(() => { ${body.join(" ")} })()`;
 	},
 
 	_isMapCompoundAssign(stmt) {
@@ -2588,6 +2954,7 @@ export const statementGenMethods = {
 		this._markIndexLvalues(stmt.lhs);
 		if (
 			this._needsStatementStore(stmt) ||
+			this._nilFaultStmtBinds(stmt) ||
 			this._isMapCompoundAssign(stmt) ||
 			this._isCompoundWithCall(stmt) ||
 			this._isComplexCompoundAssign(stmt)

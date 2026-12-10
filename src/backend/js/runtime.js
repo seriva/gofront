@@ -310,6 +310,15 @@ var __appendv = __appendv || function(a, b) {
   return __tapp(a, b);
 };`;
 
+// append(a, ...b) of array or struct elements in a build that points into
+// slice elements, where an element store writes into the element: a grown
+// slice has its own backing array, so its old elements are copies (\`cl\`).
+export const HELPER_APPENDC = `var __appendc = __appendc || function(cl, a, ...b) {
+  const r = __append(a, ...b);
+  if (a && r !== a && r[__sv] === undefined) for (let i = 0; i < a.length; i++) r[i] = cl(r[i]);
+  return r;
+};`;
+
 // `s = append(s, x)` in the json codecs, where the slice is a local that no
 // other slice shares: a plain array grows in place.  A view with spare
 // capacity, a reslice copy or a typed array takes the general __append.
@@ -439,6 +448,17 @@ export const HELPER_COPYINTO = `var __copyInto = __copyInto || function(z, dst, 
     }
   };
   cp(dst, src, z?.());
+};`;
+
+// A store into the field or element \`o[k]\` of a type-parameter type: a
+// struct or array type argument (decided from the zero-value factory, as
+// \`__copyInto\` does) is copied into the existing value, so pointers and
+// slices into it see the store; any other value is assigned.
+export const HELPER_STOREAT = `var __storeAt = __storeAt || function(z, o, k, v) {
+  const zero = z();
+  if (z.k !== "complex64" && z.k !== "complex128" && zero !== null && typeof zero === "object" && !Object.isFrozen(zero) &&
+    (Array.isArray(zero) || ArrayBuffer.isView(zero) || Object.getPrototypeOf(Object.getPrototypeOf(zero)) !== null || Object.keys(zero).length > 0)) __copyInto(z, o[k], v);
+  else o[k] = v;
 };`;
 
 // == on type-parameter operands: structs and arrays compare by value, other

@@ -89,6 +89,7 @@ import {
 } from "./link/wasm.js";
 import {
 	boxedGlobalNames,
+	elementAddressTypes,
 	lower,
 	prepareLoweredPrograms,
 	takesElementAddress,
@@ -1414,6 +1415,11 @@ function compileOwnUnit(ctx) {
 		elemAddrTaken:
 			checker.depElemAddrTaken === true ||
 			programs.some((p) => takesElementAddress(p.decls)),
+		// The element types whose elements this package points into (the
+		// linker joins every package's: `elementAddressTypes`).
+		elemAddrTypes: [
+			...elementAddressTypes(programs.map((p) => p.decls)),
+		].sort(),
 		rootPrograms,
 		link,
 		codecs,

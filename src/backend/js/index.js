@@ -22,13 +22,14 @@ import {
 	boxKey,
 	comparesToNil,
 	computeEmbeddedStubs,
+	elementAddressTypes,
+	elementTypeKey,
 	forEachChild,
 	forEachTemplGo,
 	hasDirectRecover,
 	prepareLoweredPrograms,
 	ptrRecvMethod,
 	scanAddressTaken,
-	takesElementAddress,
 } from "../../lower/index.js";
 import { orderPackageInits } from "../../typechecker/init-order.js";
 import {
@@ -56,6 +57,7 @@ import {
 import {
 	HELPER_ANONM,
 	HELPER_APPEND,
+	HELPER_APPENDC,
 	HELPER_B64,
 	HELPER_BIT64,
 	HELPER_BOUNDS,
@@ -96,6 +98,7 @@ import {
 	HELPER_SLICE,
 	HELPER_SLICEFAIL,
 	HELPER_SSLICE,
+	HELPER_STOREAT,
 	HELPER_STRUCT_KEY,
 	HELPER_SV,
 	HELPER_TO64,
@@ -142,6 +145,7 @@ const HELPER_MAP = [
 	["mklen", HELPER_MKLEN],
 	["runestr", HELPER_RUNESTR],
 	["append", HELPER_APPEND],
+	["appendc", HELPER_APPENDC],
 	["sliceGuard", HELPER_S],
 	["pushs", HELPER_PUSHS],
 	["sclone", HELPER_SCLONE],
@@ -150,6 +154,7 @@ const HELPER_MAP = [
 	["hva", HELPER_HVA],
 	["vclone", HELPER_VCLONE],
 	["copyInto", HELPER_COPYINTO],
+	["storeAt", HELPER_STOREAT],
 	["ifaceBox", HELPER_IFACE_BOX],
 	// Replaces `ifaceBox` in a program that boxes `.d.ts` objects.
 	["hostBox", HELPER_IFACE_BOX_HOST],
@@ -337,6 +342,11 @@ export class CodeGen {
 		// A bundle's helpers are defined once by whoever links the chunks
 		// (`helperNames`, `helperPrelude`) instead of at the top of each chunk.
 		this.deferHelpers = options.deferHelpers ?? false;
+		// The element types (`elementTypeKey`) whose slice or array elements
+		// some package of the build points into or slices
+		// (`elementAddressTypes`), when the linker knows them; else decided
+		// from this package and its imports.
+		this._buildElemAddrTypes = options.elemAddrTypes;
 		this.out = [];
 		this.indent = 0;
 		this.structNames = new Set();
@@ -417,6 +427,19 @@ export class CodeGen {
 		for (let n = node; n; n = this._derivedFrom.get(n))
 			if (set.has(n)) return true;
 		return false;
+	}
+
+	// Whether a whole-value store into a slice element of type `t` writes into
+	// the element, because some code may hold a pointer into, or a slice of,
+	// such an element (`_elemAddrTypes`).  Copies of such an element that JS
+	// would otherwise share (an argument, the old elements of a slice that
+	// `append` grows) are then made as Go makes them.  A type built from a
+	// type parameter may stand for any of them.
+	_elemTypeShared(t) {
+		const types = this._elemAddrTypes;
+		if (!types || types.size === 0) return false;
+		const key = elementTypeKey(t);
+		return key === "*" || types.has("*") || types.has(key);
 	}
 
 	// A shallow copy of `node` with `props`, standing for the same node: its
@@ -560,10 +583,17 @@ export class CodeGen {
 			this._declPkgName.set(d, this._declPkgName.get(orig));
 		});
 		program = { ...program, decls };
-		this._elemAddrTaken =
-			takesElementAddress(program.decls) ||
-			this.checker?.depElemAddrTaken === true;
+		this._elemAddrTypes = new Set(
+			this._buildElemAddrTypes ?? elementAddressTypes(program.decls),
+		);
+		if (!this._buildElemAddrTypes && this.checker?.depElemAddrTaken === true)
+			this._elemAddrTypes.add("*");
 		this._boxedGlobals = this._collectBoxedGlobals(program);
+		this._pkgVarNames = new Set(
+			program.decls
+				.filter((d) => d.kind === "VarDecl")
+				.flatMap((d) => d.decls.flatMap((spec) => spec.names)),
+		);
 		this._boxedVars = new Set(this._boxedGlobals);
 		this._collectResliceNames(program);
 		const methods = this._collectDecls(program);
@@ -1016,6 +1046,7 @@ export class CodeGen {
 		}
 		if (name === "panicRt") this._helpers.add("error");
 		if (name === "append") this.useHelper("slice");
+		if (name === "appendc") this.useHelper("append");
 		if (name === "generics") {
 			this.useHelper("shift");
 			this.useHelper("bit64");

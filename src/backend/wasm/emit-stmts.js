@@ -2074,6 +2074,9 @@ export class StmtsEmitter {
 		// takes one, a whole-value store into an element writes in place.
 		if (this.mod.lowerResult?.elemAddrTaken && this._isSliceElemTarget(l))
 			return true;
+		// An array or struct behind a pointer or slice: any holder of a slice
+		// or pointer to it sees the store.
+		if (this._reachedThroughRef(l)) return true;
 		const root = rootIdentName(l);
 		if (!root) return false;
 		// Any code may hold the address of a package-level variable.
@@ -2081,6 +2084,47 @@ export class StmtsEmitter {
 		const decl = this.rootFuncDecl._sourceDecl ?? this.rootFuncDecl;
 		const ctx = this.mod.lowerResult?.ownership?.get(decl);
 		return Boolean(ctx?.fnMutates(root, true));
+	}
+
+	// Whether the lvalue path goes through a pointer or slice, so its storage
+	// is shared with other holders instead of owned by a local variable.
+	_reachedThroughRef(l) {
+		const ptr = (e) =>
+			(e._type ?? this._resolveExprGoType(e))?.kind === "pointer";
+		const slice = (e) =>
+			isSliceType(e._type ?? this._resolveExprGoType(e), this.mod.checker);
+		for (let e = l; e; ) {
+			if (e.kind === "ParenExpr") e = e.expr;
+			else if (e.kind === "SelectorExpr") {
+				if (ptr(e.expr) || this._promotedThroughPointer(e)) return true;
+				e = e.expr;
+			} else if (e.kind === "IndexExpr") {
+				if (e._mapValueType) return false;
+				if (ptr(e.expr)) return true;
+				// A slice element is shared only where some code slices or
+				// points into an element.
+				if (slice(e.expr) && this.mod.lowerResult?.elemAddrTaken) return true;
+				e = e.expr;
+			} else if (
+				(e.kind === "UnaryExpr" && e.op === "*") ||
+				e.kind === "StarExpr"
+			)
+				return true;
+			else return false;
+		}
+		return false;
+	}
+
+	// Whether the field selector `e` reaches a promoted field through an
+	// embedded pointer (`w.F` with `F` promoted from an embedded `*Base`).
+	_promotedThroughPointer(e) {
+		const path = this._resolveFieldPath(
+			this._resolveStructInfo(e.expr),
+			e.field,
+		);
+		// An embedded field is `T` or `*T`, never a defined pointer type.
+		const ptr = (t) => t?.kind === "pointer" || t?.kind === "PointerType";
+		return !!path?.slice(0, -1).some((step) => ptr(step.field.goType));
 	}
 
 	// `xs[i] = v` into a slice element in place.  Capacity beyond the length
@@ -4068,10 +4112,18 @@ export class StmtsEmitter {
 				});
 			}
 			this.releaseTemp(sliceTmp, sliceWType);
-		} else if (!hasVal && !hasCallOrReceive(iterExpr)) {
+		} else if (
+			!hasVal &&
+			(!hasCallOrReceive(iterExpr) || iterExpr._implicitDeref)
+		) {
 			// Ranging over an array for its indexes only does not evaluate it
 			// (`range p` on a nil array pointer is valid): the length is the
-			// type's.
+			// type's.  Through a pointer (`range f()`) only the pointer is
+			// evaluated, for its effects.
+			if (hasCallOrReceive(iterExpr)) {
+				this.emitExpr(iterExpr.operand);
+				this.pushInstruction("drop");
+			}
 			this.pushInstruction({
 				op: "i32.const",
 				value: this._getArraySize(isPtrToArr ? iterType.base : iterType),
@@ -4081,7 +4133,9 @@ export class StmtsEmitter {
 			this.emitExpr(iterExpr, arrWType);
 			// Go ranges over a copy of an array (the range expression is
 			// evaluated once), so body writes to the array do not reach `v`.
-			if (hasVal && !isPtrToArr)
+			// Through a pointer (`range p`, the checker's implicit `*p`) the
+			// pointee itself is read live.
+			if (hasVal && !isPtrToArr && !iterExpr._implicitDeref)
 				this._emitCopyIfValue(iterExpr, iterType, arrWType);
 			if (hasVal) {
 				this.pushInstruction({ op: "local.set", index: arrTmp });
