@@ -177,7 +177,7 @@ Root: the JS emitter decides "package qualifier" by `this.bundledPackages.has(ba
   - Files: `src/backend/js/type-info.js`, `src/backend/js/expressions.js`
   - Test: same file — F77 (`[]int32{x}`, `make`, `[1]int32{x}`)
   - Done when: js/both print `ok ok2 ok3`
-- [ ] Task 2.3: Struct key method moves off `toString` (F124, value-receiver sibling)
+- [x] Task 2.3: Struct key method moves off `toString` (F124, value-receiver sibling)
   - Files: `src/backend/js/index.js`, `src/backend/js/runtime.js`
   - Test: `test/unit/language/named-type-methods.test.js` — F124, value-receiver `toString`
   - Done when: `nilS` and `custom` on js/both; struct map keys and `%v` unchanged

@@ -1719,6 +1719,42 @@ func main() {
 	);
 });
 
+section("Struct methods named toString");
+
+test("a pointer-receiver toString method is an ordinary method", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import "fmt"
+type S struct{ A int }
+func (s *S) toString() string {
+	if s == nil { return "nilS" }
+	return "S"
+}
+func main() {
+	var p *S
+	fmt.Println(p.toString())
+	m := map[S]int{{1}: 2}
+	fmt.Println(m, S{3})
+}`,
+		"nilS\nmap[{1}:2] {3}\n",
+	);
+});
+
+test("a value-receiver toString method is an ordinary method", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import "fmt"
+type S struct{ A int }
+func (s S) toString() string { return "custom" }
+func main() {
+	s := S{3}
+	m := map[S]string{s: "v"}
+	fmt.Println(s.toString(), m[S{3}], s, m)
+}`,
+		"custom v {3} map[{3}:v]\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
