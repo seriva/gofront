@@ -29,9 +29,14 @@ import {
 	splitForwardedTuples,
 } from "./functions.js";
 import { computeGlobalAnalysis, lowerEmbeds } from "./globals.js";
-import { OwnershipContext, takesElementAddress } from "./ownership.js";
+import {
+	elementAddressTypes,
+	elementTypeKey,
+	OwnershipContext,
+	takesElementAddress,
+} from "./ownership.js";
 
-export { takesElementAddress };
+export { elementAddressTypes, elementTypeKey, takesElementAddress };
 
 class LowerResult {
 	constructor() {

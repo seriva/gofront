@@ -1,6 +1,7 @@
 // src/lower/ownership.js
 // Tracks variable ownership, mutation and clone elision for Go value semantics.
 
+import { mentionsTypeParam, typeStr } from "../typechecker/types.js";
 import { forEachChild, someChild } from "./walk.js";
 
 export function rootIdentName(e) {
@@ -43,6 +44,41 @@ export function takesElementAddress(node) {
 	)
 		return true;
 	return someChild(node, takesElementAddress);
+}
+
+// The key `elementAddressTypes` records for element type `t`: its printed
+// form without package qualifiers (two types that print alike share a key,
+// which only makes more stores write in place), or "*" for a type built from
+// a type parameter, which may stand for any element type.
+export function elementTypeKey(t) {
+	if (mentionsTypeParam(t, { followUnderlying: true })) return "*";
+	return typeStr(t).replace(/[\w$]+\./g, "");
+}
+
+// The element types (`elementTypeKey`) of the slice and array elements whose
+// address `node` takes or whose array it slices (`takesElementAddress`), each
+// element on the way included (`&xs[i][j]` records the types of `xs[i]` and
+// `xs[i][j]`), added to `out`: a whole-value store into an element of such a
+// type must write into it.
+export function elementAddressTypes(node, out = new Set()) {
+	if (!node || typeof node !== "object") return out;
+	if (Array.isArray(node)) {
+		for (const n of node) elementAddressTypes(n, out);
+		return out;
+	}
+	const path =
+		node.kind === "UnaryExpr" && node.op === "&"
+			? node.operand
+			: node.kind === "SliceExpr" && isArrayTyped(node.expr?._type)
+				? node.expr
+				: null;
+	if (path && isElementPath(path))
+		for (let e = path; e; e = e.expr) {
+			if (e.kind === "IndexExpr") out.add(elementTypeKey(e._type));
+			else if (e.kind !== "SelectorExpr" && e.kind !== "ParenExpr") break;
+		}
+	forEachChild(node, (c) => elementAddressTypes(c, out));
+	return out;
 }
 
 // True when `node` itself (not its children) writes to variable `name`.

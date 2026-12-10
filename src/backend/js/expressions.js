@@ -442,7 +442,8 @@ const BUILTIN_GEN = {
 			: clone === "__e"
 				? whole
 				: `__cs.slice(0, n).map((__e) => ${clone})`;
-		return `((__cd, __cs) => { if (!__cd || !__cs) return 0; const n = Math.min(__cd.length, __cs.length); if (__cd.set) { __cd.set(__cs.length === n ? __cs : (__cs.subarray ? __cs.subarray(0, n) : __cs.slice(0, n))); } else { __cd.splice(0, n, ...${items}); } return n; })(${dst}, ${src})`;
+		const store = s._copyIntoElements(elem, factory, items);
+		return `((__cd, __cs) => { if (!__cd || !__cs) return 0; const n = Math.min(__cd.length, __cs.length); if (__cd.set) { __cd.set(__cs.length === n ? __cs : (__cs.subarray ? __cs.subarray(0, n) : __cs.slice(0, n))); } else { ${store} } return n; })(${dst}, ${src})`;
 	},
 	new: (s, e) => {
 		const arg = e.args[0];
@@ -2095,6 +2096,60 @@ export const expressionGenMethods = {
 		return !!recv && !!this.variadicFns?.has(`${recv}.${f.field}`);
 	},
 
+	// The kind of the underlying type of `t`; a type parameter stands for its
+	// core type (`S ~[]E`).
+	_refKind(t) {
+		return (
+			t?.kind === "named"
+				? t.underlying
+				: t?.kind === "typeParam"
+					? this.checker?._coreType(t)
+					: t
+		)?.kind;
+	},
+
+	// Whether `e` reads (a part of) a slice element, not through a pointer,
+	// that a whole-element store writes into (`_elemTypeShared`): a parameter
+	// or receiver the callee does not copy would then see a store into the
+	// element made during the call.
+	_readsSharedElement(e) {
+		while (e) {
+			if (e.kind === "ParenExpr") e = e.expr;
+			else if (e.kind === "SelectorExpr") {
+				if (this._refKind(e.expr._type) === "pointer") return false;
+				e = e.expr;
+			} else if (e.kind === "IndexExpr" && !e._mapValueType) {
+				const k = this._refKind(e.expr._type);
+				if (k === "slice") return this._elemTypeShared(e._type);
+				if (k !== "array") return false;
+				e = e.expr;
+			} else return false;
+		}
+		return false;
+	},
+
+	// `xs[i].M(…)` with value receiver M on a slice element that a store may
+	// write in place (`_readsSharedElement`): M gets a copy of the element,
+	// made before the arguments are evaluated, as Go does.
+	_genSharedElemRecvCall(expr) {
+		const sel = expr.func;
+		if (
+			sel?.kind !== "SelectorExpr" ||
+			sel._isMethodExpr ||
+			sel._type?._ptrRecv !== false ||
+			!this._aggregateBase(sel.expr._type) ||
+			!this._readsSharedElement(sel.expr)
+		)
+			return null;
+		this._tmpCounter = (this._tmpCounter ?? 0) + 1;
+		const name = `__rv${this._tmpCounter}`;
+		const recv = { kind: "Ident", name, _type: sel.expr._type };
+		const call = this.genCall(
+			this._derive(expr, { func: this._derive(sel, { expr: recv }) }),
+		);
+		return `((${name}) => ${call})(${this._cloneJs(sel.expr._type, this.genExpr(sel.expr))})`;
+	},
+
 	// A callee copies its mutated array and struct parameters on entry, except
 	// when the parameter is a type parameter (generics are erased in JS) or
 	// part of a variadic rest array.  For those the caller passes aggregate
@@ -2104,6 +2159,7 @@ export const expressionGenMethods = {
 		if (!this._aggregateBase(argT) && !this._typeParamClone(argT, ""))
 			return false;
 		if (this._calleeIsBrowserApi(expr)) return false;
+		if (this._readsSharedElement(expr.args[i])) return true;
 		let ft = expr.func?._type ?? expr.func?.expr?._type;
 		if (ft?.kind === "generic") ft = ft.underlying;
 		if (ft?.kind !== "func") return false;
@@ -2696,6 +2752,8 @@ export const expressionGenMethods = {
 	genCall(expr) {
 		if (expr.func._genEntry) return this.genCall(this._jsonEntryCall(expr));
 		if (expr._isTypeConversion) return this._genTypeConversionCall(expr);
+		const sharedRecv = this._genSharedElemRecvCall(expr);
+		if (sharedRecv !== null) return sharedRecv;
 
 		const native = this._genNativeCall(expr);
 		if (native !== null) return native;
@@ -3127,11 +3185,42 @@ export const expressionGenMethods = {
 			this.useHelper("pushs");
 			return `__pushs(${slice}, ${elems[0]})`;
 		}
+		const call = this._appendCallStart(elemT);
 		if (elemFactory) {
 			this.useHelper("generics");
-			return `__append((${slice}) ?? __tnz(${elemFactory}), ${elems.join(", ")})`;
+			return `${call}(${slice}) ?? __tnz(${elemFactory}), ${elems.join(", ")})`;
 		}
-		return `__append(${slice}, ${elems.join(", ")})`;
+		return `${call}${slice}, ${elems.join(", ")})`;
+	},
+
+	// The statement of `copy` that stores the copied elements `items` (src's
+	// first `n`, already copies) into `__cd`.  Elements that a pointer or
+	// slice may hold (`_elemTypeShared`) are written into, as other
+	// whole-element stores are; a type parameter `factory` decides at run
+	// time.
+	_copyIntoElements(elem, factory, items) {
+		if (!this._elemTypeShared(elem) || (!factory && !this._aggregateBase(elem)))
+			return `__cd.splice(0, n, ...${items});`;
+		this.useHelper("copyInto");
+		if (factory) {
+			this.useHelper("storeAt");
+			return `const __ci = ${items}; for (let __i = 0; __i < n; __i++) __storeAt(${factory}, __cd, __i, __ci[__i]);`;
+		}
+		const zero = this.zeroValueForType(elem);
+		return `const __ci = ${items}; for (let __i = 0; __i < n; __i++) __copyInto(() => ${zero}, __cd[__i], __ci[__i]);`;
+	},
+
+	// The start of the append helper call, up to its slice operand, for
+	// elements of type `elemT`.  Where a whole-element store writes into the
+	// element (`_elemTypeShared`), the old elements of a slice that append
+	// grows are copied, as Go copies them into the new backing array.
+	_appendCallStart(elemT) {
+		const clone = this._elemTypeShared(elemT)
+			? this._cloneJs(elemT, "__e")
+			: "__e";
+		if (clone === "__e") return "__append(";
+		this.useHelper("appendc");
+		return `__appendc((__e) => ${clone}, `;
 	},
 
 	// A `make` length or capacity expression wrapped in its negative-value

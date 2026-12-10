@@ -470,7 +470,7 @@ function markerKey(line) {
 // (possibly frozen) checked declarations.  `stats` counts the memo's hits and misses when given.  The
 // result is `{ js, helpers }`: the runtime helpers the code needs are left to
 // the root compile (see `helperPrelude`).
-function stdlibJs(pkg, reached, natives, stats) {
+function stdlibJs(pkg, reached, natives, elemAddrTypes, stats) {
 	const ids = [];
 	pkg.unit.programs.forEach((p, pi) => {
 		p.decls.forEach((d, di) => {
@@ -478,7 +478,7 @@ function stdlibJs(pkg, reached, natives, stats) {
 		});
 	});
 	if (ids.length === 0) return NO_JS;
-	const key = `${natives !== false}|${ids.join(",")}`;
+	const key = `${natives !== false}|${elemAddrTypes.join(";")}|${ids.join(",")}`;
 	const hit = pkg.jsMemo.get(key);
 	if (hit !== undefined) {
 		if (stats) stats.stdlibJsHits = (stats.stdlibJsHits ?? 0) + 1;
@@ -494,6 +494,7 @@ function stdlibJs(pkg, reached, natives, stats) {
 		strict: true,
 		natives,
 		deferHelpers: true,
+		elemAddrTypes,
 	});
 	const js = codegen.generateAll(programs, { isTest: false });
 	const out = { js, helpers: codegen.helperNames() };
@@ -523,6 +524,11 @@ function spliceStdlibJs(merged, options) {
 		options,
 		pkgs.filter(emitted).flatMap((pkg) => pkg.unit.programs),
 	);
+	// A package compiled before its importer cannot see the importer's
+	// element addresses: the build's decide whole-element slice stores.
+	const elemAddrTypes = [
+		...new Set(options.userUnits.flatMap((u) => u.elemAddrTypes)),
+	].sort();
 	const css = [];
 	const out = [];
 	const helpers = new Set();
@@ -547,13 +553,25 @@ function spliceStdlibJs(merged, options) {
 		if (path) {
 			const pkg = options.stdlibCache.get(path);
 			const chunk = emitted(pkg)
-				? stdlibJs(pkg, reach.reached, options.natives, options.cacheStats)
+				? stdlibJs(
+						pkg,
+						reach.reached,
+						options.natives,
+						elemAddrTypes,
+						options.cacheStats,
+					)
 				: NO_JS;
 			for (const h of chunk.helpers) helpers.add(h);
 			place(chunk.js === "" ? [] : chunk.js.split("\n"));
 			continue;
 		}
-		const chunk = spliceUserChunk(users.get(userKey), reach, merged, css);
+		const chunk = spliceUserChunk(
+			users.get(userKey),
+			reach,
+			merged,
+			css,
+			elemAddrTypes,
+		);
 		for (const h of chunk.helpers) helpers.add(h);
 		if (userKey === options.rootKey) merged.rootWarnings = chunk.warnings;
 		place(chunk.lines, chunk.mappings);
@@ -590,6 +608,7 @@ export function finishStdlibJs(merged, options, unit) {
 		emitTarget: unit.emitTarget,
 		emitted: unit.emitTarget !== "wasm",
 		emitter: unit.emitter,
+		elemAddrTypes: unit.elemAddrTypes ?? [],
 		renamedTypes: unit.link.renamedTypes,
 		renamedValues: unit.link.renamedValues,
 	});

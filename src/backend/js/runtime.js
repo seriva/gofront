@@ -310,6 +310,15 @@ var __appendv = __appendv || function(a, b) {
   return __tapp(a, b);
 };`;
 
+// append(a, ...b) of array or struct elements in a build that points into
+// slice elements, where an element store writes into the element: a grown
+// slice has its own backing array, so its old elements are copies (\`cl\`).
+export const HELPER_APPENDC = `var __appendc = __appendc || function(cl, a, ...b) {
+  const r = __append(a, ...b);
+  if (a && r !== a && r[__sv] === undefined) for (let i = 0; i < a.length; i++) r[i] = cl(r[i]);
+  return r;
+};`;
+
 // `s = append(s, x)` in the json codecs, where the slice is a local that no
 // other slice shares: a plain array grows in place.  A view with spare
 // capacity, a reslice copy or a typed array takes the general __append.

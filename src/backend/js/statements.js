@@ -404,6 +404,7 @@ export const statementGenMethods = {
 					this._genAssignStmt(stmt._complexIncDec);
 					break;
 				}
+				if (this._genNilFaultIncDec(stmt)) break;
 				this._markIndexLvalues([stmt.expr]);
 				this._markDerefOpTarget(stmt.expr);
 				if (stmt.expr.kind === "IndexExpr" && stmt.expr._mapValueType) {
@@ -1121,48 +1122,98 @@ export const statementGenMethods = {
 			: null;
 	},
 
-	// Replaces `target` in the lvalue path `l` by `repl` (copies; the AST is
-	// never written).
-	_replaceLvalueOperand(l, target, repl) {
+	// Replaces `target` in the lvalue path `l` by `repl`, and the index of
+	// each IndexExpr on the way that `indexes` maps by its bound operand
+	// (copies; the AST is never written).
+	_replaceLvalueOperand(l, target, repl, indexes = new Map()) {
 		if (l === target) return repl;
 		const key = l.kind === "UnaryExpr" ? "operand" : "expr";
-		return this._derive(l, {
-			[key]: this._replaceLvalueOperand(l[key], target, repl),
-		});
+		const props = {
+			[key]: this._replaceLvalueOperand(l[key], target, repl, indexes),
+		};
+		if (indexes.has(l)) props.index = indexes.get(l);
+		return this._derive(l, props);
 	},
 
-	// `p.A = f()` / `p[i] = f()` / `*q = f()` through a nil pointer: Go
-	// evaluates the pointer, then `f()`, and only then panics on the store,
-	// while the generated target faults reading the pointer first.  The
-	// pointer and the value are bound before the store.
+	// The operands a store into `l` (with right-hand side `rhs`, null for
+	// `l++`) binds so that a nil pointer on the way faults at the store, as
+	// in Go, instead of when JS reads through it: the pointer
+	// (`_nilFaultOperand`) and the indexes applied after it that contain a
+	// call or receive, innermost first (a variable index is read at the
+	// store, as Go's compiler reads it).  Null when nothing with an effect
+	// (such an index or a right-hand call) runs after that read.
+	_nilFaultBinds(l, rhs) {
+		const ptr = this._nilFaultOperand(l);
+		if (!ptr || ptr.kind === "UnaryExpr") return null;
+		const indexes = [];
+		for (
+			let e = l;
+			e && e !== ptr;
+			e = e.kind === "UnaryExpr" ? e.operand : e.expr
+		)
+			if (e.kind === "IndexExpr" && hasCallOrReceive(e.index))
+				indexes.unshift(e);
+		if (!(rhs && hasCallOrReceive(rhs)) && indexes.length === 0) return null;
+		return { ptr, indexes };
+	},
+
+	// Emits the bindings of `binds` (`_nilFaultBinds`) and returns the
+	// lvalue `l` reading them.
+	_emitNilFaultBinds(l, { ptr, indexes }) {
+		const bind = (node) => {
+			this._tmpCounter = (this._tmpCounter ?? 0) + 1;
+			const name = `__np${this._tmpCounter}`;
+			this.line(`const ${name} = ${this.genExpr(node)};`);
+			return { kind: "Ident", name, _type: node._type };
+		};
+		const ref = bind(ptr);
+		const bound = new Map(indexes.map((e) => [e, bind(e.index)]));
+		return this._replaceLvalueOperand(l, ptr, ref, bound);
+	},
+
+	// `p.A = f()` / `p[i] = f()` / `g().Arr[h()] op= v` through a nil
+	// pointer: Go evaluates the pointer, the indexes and the right-hand side,
+	// and only then panics on the store, while the generated target faults
+	// reading through the pointer first.  The pointer, the indexes and a
+	// right-hand call are bound before the store.
 	_genNilFaultStore(stmt) {
 		if (
-			stmt.op !== "=" ||
+			stmt.op === ":=" ||
 			stmt.lhs.length !== 1 ||
 			stmt.rhs.length !== 1 ||
-			stmt._nilBound ||
-			!hasCallOrReceive(stmt.rhs[0]) ||
-			hasCallOrReceive(stmt.lhs[0])
+			stmt._nilBound
 		)
 			return false;
-		const ptr = this._nilFaultOperand(stmt.lhs[0]);
-		if (!ptr || ptr.kind === "UnaryExpr") return false;
-		this._tmpCounter = (this._tmpCounter ?? 0) + 1;
-		const name = `__np${this._tmpCounter}`;
+		const r = stmt.rhs[0];
+		const binds = this._nilFaultBinds(stmt.lhs[0], r);
+		if (!binds) return false;
 		this.line("{");
 		this.indented(() => {
-			this.line(`const ${name} = ${this.genExpr(ptr)};`);
-			const ref = { kind: "Ident", name, _type: ptr._type };
-			const r = stmt.rhs[0];
-			const val = `__nv${this._tmpCounter}`;
-			this.line(`const ${val} = ${this.genExpr(r)};`);
+			const lhs = this._emitNilFaultBinds(stmt.lhs[0], binds);
+			let rhs = r;
+			if (hasCallOrReceive(r)) {
+				this._tmpCounter = (this._tmpCounter ?? 0) + 1;
+				const val = `__nv${this._tmpCounter}`;
+				this.line(`const ${val} = ${this.genExpr(r)};`);
+				rhs = { kind: "Ident", name: val, _type: r._type };
+			}
 			this._genAssignStmt(
-				this._derive(stmt, {
-					_nilBound: true,
-					lhs: [this._replaceLvalueOperand(stmt.lhs[0], ptr, ref)],
-					rhs: [{ kind: "Ident", name: val, _type: r._type }],
-				}),
+				this._derive(stmt, { _nilBound: true, lhs: [lhs], rhs: [rhs] }),
 			);
+		});
+		this.line("}");
+		return true;
+	},
+
+	// `g().Arr[h()]++` through a nil pointer: as `_genNilFaultStore`.
+	_genNilFaultIncDec(stmt) {
+		if (stmt._nilBound) return false;
+		const binds = this._nilFaultBinds(stmt.expr, null);
+		if (!binds) return false;
+		this.line("{");
+		this.indented(() => {
+			const expr = this._emitNilFaultBinds(stmt.expr, binds);
+			this.genStmt(this._derive(stmt, { _nilBound: true, expr }));
 		});
 		this.line("}");
 		return true;
@@ -1318,8 +1369,8 @@ export const statementGenMethods = {
 	},
 
 	// `l = rhs` writes into the existing storage of `l` (see above).  When the
-	// program takes `&xs[i]` anywhere, an element of a slice does too: any
-	// callee may hold the pointer.
+	// build takes `&xs[i]` of an element of its type anywhere, an element of a
+	// slice does too: any callee may hold the pointer.
 	_isStableTarget(l, rhs) {
 		return (
 			this._isStableStore(l) &&
@@ -1384,10 +1435,8 @@ export const statementGenMethods = {
 	// Whether the lvalue path goes through a pointer or slice, so its storage
 	// is shared with other holders instead of owned by a local variable.
 	_reachedThroughRef(l) {
-		const ptr = (t) =>
-			(t?.kind === "named" ? t.underlying : t)?.kind === "pointer";
-		const slice = (t) =>
-			(t?.kind === "named" ? t.underlying : t)?.kind === "slice";
+		const ptr = (t) => this._refKind(t) === "pointer";
+		const slice = (t) => this._refKind(t) === "slice";
 		for (let e = l; e; ) {
 			if (e.kind === "ParenExpr") e = e.expr;
 			else if (e.kind === "SelectorExpr") {
@@ -1395,9 +1444,12 @@ export const statementGenMethods = {
 				e = e.expr;
 			} else if (e.kind === "IndexExpr") {
 				if (e._mapValueType) return false;
-				// A slice element: code in any package may hold a slice of it
-				// or a pointer into it.
-				if (ptr(e.expr._type) || slice(e.expr._type)) return true;
+				if (ptr(e.expr._type)) return true;
+				// A slice element is shared only where some package of the
+				// build slices or points into an element of its type
+				// (`_elemTypeShared`): otherwise a whole-element store replaces
+				// the element.
+				if (slice(e.expr._type) && this._elemTypeShared(e._type)) return true;
 				e = e.expr;
 			} else if (e.kind === "UnaryExpr" && e.op === "*") return true;
 			else return false;
