@@ -768,6 +768,16 @@ export const expressionGenMethods = {
 				return `__hva(${this.genExpr(expr)}, ${nFixed})`;
 			});
 		}
+		if (this._needsHostSliceWrap(expr)) {
+			// A slice of variadic browser functions held as a Go slice of func
+			// values: reading an element yields the cached adapter.
+			return this._withNodeFlag("hvsWrapping", expr, () => {
+				this.useHelper("hva");
+				this.useHelper("hvs");
+				const nFixed = Math.max(0, (expr._type.elem.params?.length ?? 1) - 1);
+				return `__hvs(${this.genExpr(expr)}, ${nFixed})`;
+			});
+		}
 		const f32 = this._genFloat32Const(expr);
 		if (f32 !== null) return f32;
 		const c64 = this._genComplex64Const(expr);
@@ -1680,6 +1690,19 @@ export const expressionGenMethods = {
 			!this._nodeFlag("hvaWrapping", expr) &&
 			t?._hostFunc === true &&
 			t.variadic === true
+		);
+	},
+
+	// A slice or array of variadic browser functions stored where Go code reads
+	// its elements as Go func values (`_goDest`).
+	_needsHostSliceWrap(expr) {
+		const t = expr._type;
+		return (
+			expr._goDest === true &&
+			!this._nodeFlag("hvsWrapping", expr) &&
+			(t?.kind === "slice" || t?.kind === "array") &&
+			t.elem?._hostFunc === true &&
+			t.elem.variadic === true
 		);
 	},
 

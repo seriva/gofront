@@ -235,7 +235,7 @@ Root: the JS emitter decides "package qualifier" by `this.bundledPackages.has(ba
   - Files: `src/typechecker/host-func.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/types/browser-globals.test.js` — F70 both repros
   - Done when: `main.MyInt [1 2]`
-- [ ] Task 7.2: Cached `__hva` adapter on every read from Go-typed storage; slices of host functions stay unwrapped (F156)
+- [x] Task 7.2: Cached `__hva` adapter on every read from Go-typed storage; slices of host functions stay unwrapped (F156)
   - Files: `src/backend/js/runtime.js`, `src/backend/js/expressions.js`
   - Test: same file — F156 (`["a","b"]`), the generic `run(hs, …)` form, and an aliasing check (a write through one slice is seen through its alias)
   - Done when: host receives `["a","b"]` in both forms; aliasing preserved

@@ -1964,6 +1964,80 @@ test("a direct call of a variadic browser function stays unwrapped", () => {
 	absent(js, "__hva");
 });
 
+section("Slices of variadic browser functions");
+
+// Runs `src` against a host whose `hs` holds two functions that record what
+// they are called with.
+const runHostSlice = (src) => {
+	const r = compileDts(
+		`declare var hs: ((...a: any[]) => void)[];
+declare function check(hs: ((...a: any[]) => void)[]): void;
+declare function note(n: number): void;`,
+		body(`import "js:./types.d.ts"
+
+${src}`),
+	);
+	assertEqual((r.errors ?? []).map((e) => e.message).join(), "");
+	const seen = [];
+	const mk =
+		(name) =>
+		(...a) =>
+			seen.push(`${name}${JSON.stringify(a)}`);
+	const fns = [mk("f0"), mk("f1")];
+	const host = [...fns];
+	runJs(r.js, {
+		hs: host,
+		note: (n) => seen.push(`kept=${n}`),
+		check: (h) => seen.push(`same=${h[0] === fns[0]} ${h[1] === fns[0]}`),
+	});
+	return seen.join(" ");
+};
+
+test("a variadic browser function read from a Go slice of func values receives its spread arguments", () => {
+	assertEqual(
+		runHostSlice(`func call(gs []func(...any), xs []any) {
+	for _, g := range gs {
+		g(xs...)
+	}
+	h := gs[1]
+	h(xs...)
+}
+
+func main() { call(hs, []any{"a", "b"}) }`),
+		'f0["a","b"] f1["a","b"] f1["a","b"]',
+	);
+});
+
+test("a variadic browser function of a slice passed for a type parameter receives its spread arguments", () => {
+	assertEqual(
+		runHostSlice(`func run[T any](h []T, f func(T)) { f(h[0]) }
+
+func main() {
+	xs := []any{"a", "b"}
+	run(hs, func(g func(...any)) { g(xs...) })
+}`),
+		'f0["a","b"]',
+	);
+});
+
+test("a write through a Go slice of func values is seen through the host slice", () => {
+	assertEqual(
+		runHostSlice(`func set(gs []func(...any), f func(...any)) {
+	gs[1] = gs[0]
+	gs[0] = f
+}
+
+func main() {
+	var kept []any
+	set(hs, func(a ...any) { kept = a })
+	check(hs)
+	hs[0]("x")
+	note(float64(len(kept)))
+}`),
+		"same=false true kept=1",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

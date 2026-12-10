@@ -367,8 +367,9 @@ export const HELPER_VA = `var __va = __va || function(a, nilEmpty) {
 // adapter per function and arity, so a listener added and removed is one,
 // and it passes on the \`this\` a browser API calls it with.
 export const HELPER_HVA = `var __hvc = __hvc || new WeakMap();
+var __hvo = __hvo || new WeakMap();
 var __hva = __hva || function(f, n) {
-  if (typeof f !== "function") return f;
+  if (typeof f !== "function" || __hvo.has(f)) return f;
   let byN = __hvc.get(f);
   if (byN === undefined) __hvc.set(f, byN = new Map());
   let w = byN.get(n);
@@ -378,7 +379,29 @@ var __hva = __hva || function(f, n) {
     if (s !== null && typeof s === "object") { try { sp = "__sp" in s; } catch {} }
     return f.apply(this, sp ? [...a.slice(0, n), ...(s.__sp ?? [])] : a);
   });
+  __hvo.set(w, f);
   return w;
+};`;
+
+// A slice or array of variadic browser functions that Go code holds as a
+// \`[]func(...T)\`: a view of the same elements that hands out the cached
+// adapter of each function read, and stores the function itself when an
+// adapter is written, so a write through either name is seen through the
+// other and JavaScript still sees its own functions.
+export const HELPER_HVS = `var __hvx = __hvx || new WeakMap();
+var __hvs = __hvs || function(a, n) {
+  if (a === null || typeof a !== "object") return a;
+  let byN = __hvx.get(a);
+  if (byN === undefined) __hvx.set(a, byN = new Map());
+  let p = byN.get(n);
+  if (p === undefined) byN.set(n, p = new Proxy(a, {
+    get(t, k) {
+      const v = Reflect.get(t, k, t);
+      return typeof k === "string" && typeof v === "function" && k >>> 0 == k ? __hva(v, n) : v;
+    },
+    set(t, k, v) { t[k] = __hvo.get(v) ?? v; return true; },
+  }));
+  return p;
 };`;
 
 // Copy of a value whose type is a type parameter.  `z` is the argument's
