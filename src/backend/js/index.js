@@ -252,8 +252,8 @@ const JS_INTRINSICS = {
 		`if (u.startsWith("map[") || x.__map) { const e = u.startsWith("map[") ? end(u, 3) : -1; const vt = e < 0 ? undefined : u.slice(e + 1); return "map[" + Object.keys(x).sort(order(e < 0 ? "" : u.slice(4, e))).map((k) => k + ":" + f(x[k], vt)).join(" ") + "]"; } ` +
 		`if (Array.isArray(x)) { const e = u[0] === "[" ? end(u, 0) : -1; const et = e < 0 ? undefined : u.slice(e + 1); return "[" + x.map((y) => f(y, et)).join(" ") + "]"; } ` +
 		`return String(x); } catch { return "[object]"; } }; ` +
-		// A Go struct (it has `__clone`) is none of these: its toString is its
-		// map key encoding, and it prints as nil like any undescribed value.
+		// A Go struct (it has `__clone`) is none of these: it prints as nil like
+		// any undescribed value.
 		`let m = false; try { if (${v}.__nils) return "=[]"; if (${v}.__nilm) return "=map[]"; if (${v}.__nilp) return ""; m = !!(${v}.__map || ${v}.__t?.startsWith("map[")); } catch { return g ? "=[object]" : ""; } ` +
 		`return g || m || Array.isArray(${v}) ? "=" + f(${v}) : "";`,
 	math_float64bits: ([f], useHelper) => {
@@ -1451,11 +1451,12 @@ export class CodeGen {
 
 	// A struct used as a map key is encoded by value at the key site (see
 	// HELPER_STRUCT_KEY); the class's descriptor is registered under its name.
-	// An empty struct prints as `{}`.
-	_noteStructKeyDesc(name, fields) {
+	// An empty struct prints as `{}` in a JS string context, unless it declares
+	// a `toString` method of its own: that one is an ordinary Go method.
+	_noteStructKeyDesc(name, fields, methodDecls) {
 		const desc = this._structKeyDesc(name, fields);
 		if (desc) this._kdKeys.set(jsClassName(name), desc);
-		if (fields.length === 0 && !fields.some((f) => f.name === "toString"))
+		if (fields.length === 0 && !methodDecls.some((m) => m.name === "toString"))
 			this.line('toString() { return "{}"; }');
 	}
 
@@ -1578,7 +1579,7 @@ export class CodeGen {
 			}
 			this._genEmbeddedMethodStubs(name, methodDecls);
 			this._genStructClone(name, structTypeAst, fields);
-			this._noteStructKeyDesc(name, fields);
+			this._noteStructKeyDesc(name, fields, methodDecls);
 		});
 		this.line("}");
 		this._genPromotedFieldAccessors(name, fields, methodDecls);

@@ -21,6 +21,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **Unexported array fields of `wasm` structs passed as `null`**: when JavaScript passes `null` for a `wasm` struct parameter, the zero struct's unexported array fields now have their declared length instead of trapping with an out-of-bounds error on first use.
 - **Local names that match an imported package or its members**: a local variable, parameter or function named like an imported package (`a`) or one of its variables and functions (`X`, `Get`, `Map`) no longer hides the package or that member, so `a.X` and `a.Get()` reach the package on JavaScript and WebAssembly, in closures and deferred calls too, and generic functions that use such a member beside a same-named local of type-parameter type read the right value.
 - **Local names in generic code on JavaScript**: a local, variable or parameter of type-parameter type named `true`, `yield` or the like now reads back as itself, and a type parameter named like a basic type (`func F[int32 any]`) no longer makes `[]int32{x}`, `make([]int32, n)` or `[1]int32{x}` allocate a typed array. `var a, ok = m[a]` and `var a, b I = f()` inside a block that shadows `a` now read the outer `a`, and the latter boxes each result for the interface.
+- **Struct methods named `toString` on JavaScript**: such a method now runs as written on an empty struct, where it used to return `{}`, and on a nil pointer called through an interface, where it used to skip its nil check.
 
 ## [2.1.0] - 2026-12-08
 
