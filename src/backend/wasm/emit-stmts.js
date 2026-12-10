@@ -203,7 +203,7 @@ export class StmtsEmitter {
 			this.pushInstruction("drop");
 			return;
 		}
-		if (l._redecl && this.resolveLocal(l.name)) {
+		if (l._redecl && this.resolveLocal(l)) {
 			this._emitAssignSingle(l, r, "=");
 			return;
 		}
@@ -527,7 +527,7 @@ export class StmtsEmitter {
 	// element of an array.
 	_isInPlaceArrayStore(l) {
 		if (l.kind === "Ident") {
-			const info = this.resolveLocal(l.name);
+			const info = this.resolveLocal(l);
 			return !!info?.isBoxed && this._isValueArray(info.goType);
 		}
 		if ((l.kind === "UnaryExpr" && l.op === "*") || l.kind === "StarExpr") {
@@ -557,7 +557,7 @@ export class StmtsEmitter {
 		if (n.kind === "BasicLit" || n._type?.kind === "untyped") return true;
 		return (
 			n.kind === "Ident" &&
-			!this.resolveLocal(n.name) &&
+			!this.resolveLocal(n) &&
 			!this.mod.resolveGlobal(n.name)
 		);
 	}
@@ -609,7 +609,7 @@ export class StmtsEmitter {
 	_independentIdent(node, roots) {
 		if (node._const) return true;
 		if (roots.has(node.name)) return false;
-		const local = this.resolveLocal(node.name);
+		const local = this.resolveLocal(node);
 		return !!local && !local.isBoxed;
 	}
 
@@ -618,7 +618,7 @@ export class StmtsEmitter {
 		const fn = node.func;
 		if (fn?.kind !== "Ident" || (fn.name !== "len" && fn.name !== "cap"))
 			return false;
-		if (this.resolveLocal(fn.name) || node.args?.length !== 1) return false;
+		if (this.resolveLocal(fn) || node.args?.length !== 1) return false;
 		return this._independentOf(node.args[0], roots);
 	}
 
@@ -700,7 +700,7 @@ export class StmtsEmitter {
 				this.pushInstruction("drop");
 				return;
 			}
-			let localInfo = this.resolveLocal(l.name);
+			let localInfo = this.resolveLocal(l);
 			if (!localInfo && op === ":=") {
 				const wType = this.toWasmType(r._type);
 				this.allocLocal(l.name, wType, r._type);
@@ -893,13 +893,14 @@ export class StmtsEmitter {
 	// element and the value is boxed into the interface representation;
 	// `emitValue` is then called with the wasm type of `valueGoType`.
 	_emitRangeAssignStore(
-		name,
+		target,
 		info,
 		emitValue,
 		valueGoType = null,
 		isAssign = false,
 	) {
-		const local = this.resolveLocal(name);
+		const name = target.name;
+		const local = this.resolveLocal(target);
 		const destGoType = (local ?? this.mod.resolveGlobal(name))?.goType;
 		if (
 			isAssign &&
@@ -914,7 +915,7 @@ export class StmtsEmitter {
 			emitValue(wType);
 			this.pushInstruction({ op: "local.set", index: idx });
 			this.emitStoreValue(
-				{ kind: "Ident", name, _type: valueGoType },
+				{ ...target, _type: valueGoType },
 				{ kind: "Ident", name: tmpName, _type: valueGoType, _fresh: true },
 				local,
 			);
@@ -922,7 +923,7 @@ export class StmtsEmitter {
 			return;
 		}
 		const boxIface =
-			valueGoType && this._rangeStoreWType(name, info) === "anyref";
+			valueGoType && this._rangeStoreWType(target, info) === "anyref";
 		const pushValue = () => {
 			if (boxIface) this._emitRangeValueToAny(emitValue, valueGoType);
 			else emitValue();
@@ -968,8 +969,8 @@ export class StmtsEmitter {
 
 	// The wasm type of the value a range assignment stores into `info`: the
 	// box's field type when the target local is boxed.
-	_rangeStoreWType(name, info) {
-		const local = this.resolveLocal(name);
+	_rangeStoreWType(target, info) {
+		const local = this.resolveLocal(target);
 		return local?.isBoxed ? local.boxInfo.wType : info.type;
 	}
 
@@ -1056,7 +1057,7 @@ export class StmtsEmitter {
 	_exprGoType(node) {
 		return (
 			node?._type ??
-			(node?.kind === "Ident" ? this.resolveLocal(node.name)?.goType : null) ??
+			(node?.kind === "Ident" ? this.resolveLocal(node)?.goType : null) ??
 			this._resolveExprGoType(node)
 		);
 	}
@@ -2311,7 +2312,7 @@ export class StmtsEmitter {
 	_needsTupleConversion(lhsNodes, tupleTypes) {
 		return lhsNodes.some((l, i) => {
 			if (l.kind !== "Ident" || l.name === "_") return false;
-			const dest = this.resolveLocal(l.name) ?? this.mod.resolveGlobal(l.name);
+			const dest = this.resolveLocal(l) ?? this.mod.resolveGlobal(l.name);
 			const checker = this.mod.checker;
 			return (
 				isInterfaceType(dest?.goType ?? l._type, checker) &&
@@ -2352,7 +2353,7 @@ export class StmtsEmitter {
 		for (let i = 0; i < lhsNodes.length; i++) {
 			const l = lhsNodes[i];
 			if (l.kind === "Ident" && l.name !== "_") {
-				let localInfo = this.resolveLocal(l.name);
+				let localInfo = this.resolveLocal(l);
 				if (!localInfo && op === ":=") {
 					const wType = this.toWasmType(tupleTypes[i]);
 					this.allocLocal(l.name, wType, tupleTypes[i]);
@@ -2380,7 +2381,7 @@ export class StmtsEmitter {
 						fieldIndex: 0,
 					});
 					this.releaseTemp(valTmp, dest.boxInfo.wType);
-				} else if (this.resolveLocal(lhsNodes[i].name)) {
+				} else if (this.resolveLocal(lhsNodes[i])) {
 					this.pushInstruction({ op: "local.set", index: dest.index });
 				} else {
 					this.pushInstruction({ op: "global.set", index: dest.index });
@@ -2480,7 +2481,7 @@ export class StmtsEmitter {
 
 	_storeTargetWType(lhsNode) {
 		if (lhsNode.kind !== "Ident") return null;
-		const local = this.resolveLocal(lhsNode.name);
+		const local = this.resolveLocal(lhsNode);
 		if (local)
 			return local.isBoxed
 				? local.boxInfo?.typeEntry?.fields?.[0]?.type
@@ -2495,7 +2496,7 @@ export class StmtsEmitter {
 	// in place (its address or a slice of it may be held).
 	_commaOkNeedsAssign(lhsNode, wType, goType, isDefine) {
 		if (lhsNode.kind !== "Ident") return true;
-		if (isDefine) return !!(lhsNode._redecl && this.resolveLocal(lhsNode.name));
+		if (isDefine) return !!(lhsNode._redecl && this.resolveLocal(lhsNode));
 		if (this._storeTargetWType(lhsNode) === "anyref" && wType !== "anyref")
 			return true;
 		return (
@@ -2557,7 +2558,7 @@ export class StmtsEmitter {
 			this.pushInstruction({ op: "local.set", index: idx });
 			return;
 		}
-		const local = this.resolveLocal(lhsNode.name);
+		const local = this.resolveLocal(lhsNode);
 		if (local) {
 			if (local.isBoxed) {
 				this.pushInstruction({ op: "local.get", index: local.index });
@@ -2945,7 +2946,7 @@ export class StmtsEmitter {
 				typeName: info.name,
 			};
 			if (l.kind === "Ident") {
-				const localInfo = this.resolveLocal(l.name);
+				const localInfo = this.resolveLocal(l);
 				const globalInfo = !localInfo ? this.mod.resolveGlobal(l.name) : null;
 				if (localInfo?.isBoxed) {
 					this.pushInstruction({ op: "local.get", index: localInfo.index });
@@ -3114,7 +3115,7 @@ export class StmtsEmitter {
 			const operandGoType =
 				operand._type ??
 				(operand.kind === "Ident"
-					? this.resolveLocal(operand.name)?.goType
+					? this.resolveLocal(operand)?.goType
 					: null) ??
 				this._resolveExprGoType(operand);
 			const baseGoType = this._derefBaseType(operandGoType);
@@ -3168,7 +3169,7 @@ export class StmtsEmitter {
 
 		if (l.kind !== "Ident") return;
 
-		const localInfo = this.resolveLocal(l.name);
+		const localInfo = this.resolveLocal(l);
 		const globalInfo = !localInfo ? this.mod.resolveGlobal(l.name) : null;
 		if (!localInfo && !globalInfo) return;
 
@@ -3258,7 +3259,7 @@ export class StmtsEmitter {
 				const operandGoType =
 					operand._type ??
 					(operand.kind === "Ident"
-						? this.resolveLocal(operand.name)?.goType
+						? this.resolveLocal(operand)?.goType
 						: null) ??
 					this._resolveExprGoType(operand);
 				const baseGoType = this._derefBaseType(operandGoType);
@@ -3447,7 +3448,7 @@ export class StmtsEmitter {
 		}
 
 		if (expr.kind === "Ident") {
-			const localInfo = this.resolveLocal(expr.name);
+			const localInfo = this.resolveLocal(expr);
 			const globalInfo = !localInfo ? this.mod.resolveGlobal(expr.name) : null;
 			if (!localInfo && !globalInfo) return;
 
@@ -3623,7 +3624,7 @@ export class StmtsEmitter {
 				idxLocalInfo = { index: lIdx, type: wType };
 			} else {
 				idxLocalInfo =
-					this.resolveLocal(lhs[0].name) ?? this.mod.resolveGlobal(lhs[0].name);
+					this.resolveLocal(lhs[0]) ?? this.mod.resolveGlobal(lhs[0].name);
 			}
 		}
 
@@ -3648,7 +3649,7 @@ export class StmtsEmitter {
 
 		// Assign loop var if present
 		if (idxLocalInfo) {
-			const name = lhs[0].name;
+			const name = lhs[0];
 			const wType = this._rangeStoreWType(name, idxLocalInfo);
 			this._emitRangeAssignStore(
 				name,
@@ -3728,7 +3729,7 @@ export class StmtsEmitter {
 				idxLocalInfo = { index: lIdx, type: "i64" };
 			} else {
 				idxLocalInfo =
-					this.resolveLocal(lhs[0].name) ?? this.mod.resolveGlobal(lhs[0].name);
+					this.resolveLocal(lhs[0]) ?? this.mod.resolveGlobal(lhs[0].name);
 			}
 		}
 
@@ -3742,7 +3743,7 @@ export class StmtsEmitter {
 				valLocalInfo = { index: lIdx, type: "i32" };
 			} else {
 				valLocalInfo =
-					this.resolveLocal(lhs[1].name) ?? this.mod.resolveGlobal(lhs[1].name);
+					this.resolveLocal(lhs[1]) ?? this.mod.resolveGlobal(lhs[1].name);
 			}
 		}
 
@@ -3777,7 +3778,7 @@ export class StmtsEmitter {
 		// Assign index variable
 		if (idxLocalInfo) {
 			this._emitRangeAssignStore(
-				lhs[0].name,
+				lhs[0],
 				idxLocalInfo,
 				() => {
 					this.pushInstruction({ op: "local.get", index: idxTmp });
@@ -3789,7 +3790,7 @@ export class StmtsEmitter {
 
 		// Assign rune variable
 		if (valLocalInfo) {
-			const name = lhs[1].name;
+			const name = lhs[1];
 			const wType = this._rangeStoreWType(name, valLocalInfo);
 			this._emitRangeAssignStore(
 				name,
@@ -3887,7 +3888,7 @@ export class StmtsEmitter {
 				keyLocalInfo = { index: lIdx, type: mapInfo.keyWType };
 			} else {
 				keyLocalInfo =
-					this.resolveLocal(lhs[0].name) ?? this.mod.resolveGlobal(lhs[0].name);
+					this.resolveLocal(lhs[0]) ?? this.mod.resolveGlobal(lhs[0].name);
 			}
 		}
 
@@ -3902,7 +3903,7 @@ export class StmtsEmitter {
 				valLocalInfo = { index: lIdx, type: mapInfo.valWType };
 			} else {
 				valLocalInfo =
-					this.resolveLocal(lhs[1].name) ?? this.mod.resolveGlobal(lhs[1].name);
+					this.resolveLocal(lhs[1]) ?? this.mod.resolveGlobal(lhs[1].name);
 			}
 		}
 
@@ -3962,7 +3963,7 @@ export class StmtsEmitter {
 		// Assign key variable
 		if (keyLocalInfo) {
 			this._emitRangeAssignStore(
-				lhs[0].name,
+				lhs[0],
 				keyLocalInfo,
 				() => {
 					this.pushInstruction({ op: "local.get", index: entryTmp });
@@ -3981,7 +3982,7 @@ export class StmtsEmitter {
 		// Assign val variable
 		if (valLocalInfo) {
 			this._emitRangeAssignStore(
-				lhs[1].name,
+				lhs[1],
 				valLocalInfo,
 				() => {
 					this.pushInstruction({ op: "local.get", index: entryTmp });
@@ -4147,7 +4148,7 @@ export class StmtsEmitter {
 				idxLocalInfo = { index: lIdx, type: wType };
 			} else {
 				idxLocalInfo =
-					this.resolveLocal(lhs[0].name) ?? this.mod.resolveGlobal(lhs[0].name);
+					this.resolveLocal(lhs[0]) ?? this.mod.resolveGlobal(lhs[0].name);
 			}
 		}
 
@@ -4162,7 +4163,7 @@ export class StmtsEmitter {
 				valLocalInfo = { index: lIdx, type: arrInfo.elemWType };
 			} else {
 				valLocalInfo =
-					this.resolveLocal(lhs[1].name) ?? this.mod.resolveGlobal(lhs[1].name);
+					this.resolveLocal(lhs[1]) ?? this.mod.resolveGlobal(lhs[1].name);
 			}
 		}
 
@@ -4187,7 +4188,7 @@ export class StmtsEmitter {
 
 		// Assign idx
 		if (idxLocalInfo) {
-			const name = lhs[0].name;
+			const name = lhs[0];
 			const wType = this._rangeStoreWType(name, idxLocalInfo);
 			this._emitRangeAssignStore(
 				name,
@@ -4203,7 +4204,7 @@ export class StmtsEmitter {
 		// Assign val
 		if (valLocalInfo) {
 			this._emitRangeAssignStore(
-				lhs[1].name,
+				lhs[1],
 				valLocalInfo,
 				() => {
 					this.pushInstruction({ op: "local.get", index: arrTmp });

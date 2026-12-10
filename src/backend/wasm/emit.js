@@ -1145,7 +1145,7 @@ export class FunctionEmitter {
 			expr?.kind === "SelectorExpr" &&
 			expr.expr?.kind === "Ident" &&
 			this.mod.bundledPackages?.has(expr.expr.name) &&
-			!this.resolveLocal(expr.expr.name) &&
+			!this.resolveLocal(expr.expr) &&
 			!this.mod.resolveGlobal(expr.expr.name)
 		) {
 			return {
@@ -1163,7 +1163,7 @@ export class FunctionEmitter {
 		if (!expr) return null;
 		let t = expr._type;
 		if (!t && expr.kind === "Ident") {
-			const local = this.resolveLocal(expr.name);
+			const local = this.resolveLocal(expr);
 			if (local) t = local.goType;
 			if (!t && this.cachedGlobals.has(expr.name)) {
 				t = this.cachedGlobals.get(expr.name).globalInfo.goType;
@@ -1411,7 +1411,7 @@ export class FunctionEmitter {
 			if (t.kind === "TypeName" || t.kind === "Ident") return t.name;
 		}
 		if (node && node.kind === "Ident") {
-			const loc = this.resolveLocal(node.name);
+			const loc = this.resolveLocal(node);
 			if (loc?.goType) {
 				return this._getReceiverTypeName(loc.goType);
 			}
@@ -1899,8 +1899,14 @@ export class FunctionEmitter {
 		list.push(idx);
 	}
 
-	resolveLocal(name) {
-		return this.locals.get(name) ?? null;
+	// The local a name or Ident binds. An Ident tagged `_pkgMember` is another
+	// package's top-level value (`a.X` dequalified by the link), which no local
+	// of the same name hides.
+	resolveLocal(nameOrIdent) {
+		if (typeof nameOrIdent === "string")
+			return this.locals.get(nameOrIdent) ?? null;
+		if (nameOrIdent._pkgMember) return null;
+		return this.locals.get(nameOrIdent.name) ?? null;
 	}
 
 	// The control stack mirrors every block/loop/if so `br_if` depths to the

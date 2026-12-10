@@ -170,7 +170,7 @@ const CONSUMED_REF_TAGS = new Set([
 ]);
 
 function identFromSelector(sel, name) {
-	const id = { kind: "Ident", name };
+	const id = { kind: "Ident", name, _pkgMember: true };
 	for (const key of Object.keys(sel))
 		if (!CONSUMED_REF_TAGS.has(key)) id[key] = sel[key];
 	return id;

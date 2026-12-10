@@ -1434,6 +1434,18 @@ export const expressionGenMethods = {
 	// A member of another local package, `name` in the bundle. A variable its
 	// package declares boxed (`let X = { value: 1 }`) reads as its value, or as
 	// the box itself under `&`.
+	// `ns` is a qualifier naming a bundled GoFront package. Decided from the
+	// checker's binding (a `namespace` type), never from the generated spelling,
+	// so a local that shares the package's name is not a qualifier.
+	_isBundledQualifier(ns) {
+		return (
+			ns?.kind === "Ident" &&
+			ns._type?.kind === "namespace" &&
+			!ns._type._dtsType &&
+			this.bundledPackages.has(ns.name)
+		);
+	},
+
 	_importedBoxRead(expr, name) {
 		if (!expr._boxedImport || this._nodeFlag("addressOf", expr)) return name;
 		return `${name}.value`;
@@ -1609,7 +1621,7 @@ export const expressionGenMethods = {
 		const base = this._withAnonMethods(expr.expr._type, rawBase, expr.field);
 		// Bundled GoFront package member; browser-global names carry the `$`
 		// suffix of their declaration (see jsBindingName).
-		if (this.bundledPackages.has(base))
+		if (this._isBundledQualifier(expr.expr))
 			return this._importedBoxRead(expr, jsBindingName(expr.field));
 		if (expr.expr._type?.kind === "pointer" && expr.field !== "value")
 			return this._genPointerSelectorField(expr, base);

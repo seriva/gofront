@@ -284,7 +284,7 @@ export class ExprsEmitter {
 			return { kind: "untyped", base: "complex128" };
 		}
 		if (expr.kind === "Ident") {
-			const local = this.resolveLocal(expr.name);
+			const local = this.resolveLocal(expr);
 			if (local) return local.goType;
 			if (this.cachedGlobals.has(expr.name)) {
 				return this.cachedGlobals.get(expr.name).globalInfo.goType;
@@ -320,7 +320,7 @@ export class ExprsEmitter {
 		if (
 			expr.kind === "Ident" &&
 			expr._const &&
-			this.resolveLocal(expr.name) &&
+			this.resolveLocal(expr) &&
 			this._emitLocalConst(expr, targetWasmType)
 		)
 			return;
@@ -547,7 +547,7 @@ export class ExprsEmitter {
 			const envInfo = this.mod.getEnvType(envFields);
 
 			for (const field of envFields) {
-				const local = this.resolveLocal(field.name);
+				const local = this.resolveLocal(field);
 				if (!local) {
 					throw new Error(
 						`Captured variable '${field.name}' not found in locals`,
@@ -1339,7 +1339,7 @@ export class ExprsEmitter {
 		if (!expr) return false;
 		switch (expr.kind) {
 			case "Ident": {
-				const local = this.resolveLocal(expr.name);
+				const local = this.resolveLocal(expr);
 				if (local) return local.type === "i32";
 				break;
 			}
@@ -1387,7 +1387,7 @@ export class ExprsEmitter {
 					? [0n, MAX]
 					: null;
 			case "Ident": {
-				const local = this.resolveLocal(expr.name);
+				const local = this.resolveLocal(expr);
 				if (local?.type !== "i32") return null;
 				if (this.toWasmType(expr._type) !== "i32") return [0n, MAX];
 				return isSigned(expr._type) ? [MIN, MAX] : [0n, 2n ** 32n - 1n];
@@ -1843,7 +1843,7 @@ export class ExprsEmitter {
 			return;
 		}
 
-		const localInfo = this.resolveLocal(ident.name);
+		const localInfo = this.resolveLocal(ident);
 		if (localInfo) {
 			if (localInfo.isBoxed) {
 				this.pushInstruction({ op: "local.get", index: localInfo.index });
@@ -2066,7 +2066,7 @@ export class ExprsEmitter {
 			return;
 		}
 		if (operand.kind === "Ident") {
-			const loc = this.resolveLocal(operand.name);
+			const loc = this.resolveLocal(operand);
 			if (loc?.isBoxed) {
 				this.pushInstruction({ op: "local.get", index: loc.index });
 				// A pointer to an array or struct is its reference itself.
@@ -2142,9 +2142,7 @@ export class ExprsEmitter {
 		}
 		const operandGoType =
 			operand._type ??
-			(operand.kind === "Ident"
-				? this.resolveLocal(operand.name)?.goType
-				: null) ??
+			(operand.kind === "Ident" ? this.resolveLocal(operand)?.goType : null) ??
 			this._resolveExprGoType(operand);
 		const baseGoType = this._derefBaseType(operandGoType);
 		if (!isScalarType(baseGoType, this.mod.checker, this.mod)) {

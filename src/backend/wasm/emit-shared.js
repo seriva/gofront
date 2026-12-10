@@ -327,7 +327,7 @@ export class SharedEmitter {
 				const lIdx = this.allocLocal(node.name, wTypeNew, goTypeNew);
 				return { index: lIdx, type: wTypeNew };
 			}
-			return this.resolveLocal(node.name) ?? this.mod.resolveGlobal(node.name);
+			return this.resolveLocal(node) ?? this.mod.resolveGlobal(node.name);
 		};
 		let idxWType = "i64";
 		if (lhs[0] && lhs[0].name !== "_" && !isAssign) {
@@ -343,7 +343,7 @@ export class SharedEmitter {
 		});
 		const valLocalInfo = bindVar(lhs[1], elemW, info.elem);
 		const store = (node, localInfo) => {
-			if (this.resolveLocal(node.name)) {
+			if (this.resolveLocal(node)) {
 				this.pushInstruction({ op: "local.set", index: localInfo.index });
 			} else {
 				this.pushInstruction({ op: "global.set", index: localInfo.index });
