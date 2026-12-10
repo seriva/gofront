@@ -2563,6 +2563,129 @@ func main() { X := 10; X++; fmt.Println(X, Get()); { Get := 5; fmt.Println(Get) 
 	});
 }
 
+section("imported member names beside locals");
+
+const SHARED_NAMES_PKG = `package a
+import "fmt"
+var X = 1
+var Q = 2
+var cnt = 1
+var S = "s"
+var Map = 1
+func Add(v int) int { return v + cnt }
+func Error() int { return 1 }
+func Set(v int) { fmt.Println("set", v) }
+`;
+
+// [name, main body, want, extra declarations, extra imports]
+const SHARED_NAME_CASES = [
+	[
+		"generic local named like a member main never uses",
+		"fmt.Println(g(5), a.Q)",
+		"5 2",
+		"func g[V any](v V) V { X := v; return X }",
+	],
+	[
+		"generic parameter named like a member main never uses",
+		"fmt.Println(g(5), a.Q)",
+		"5 2",
+		"func g[V any](X V) V { return X }",
+	],
+	[
+		"generic range variable named like a member main never uses",
+		"fmt.Println(g([]int{4, 5}), a.Q)",
+		"5 2",
+		"func g[V any](vs []V) V { var r V; for _, X := range vs { r = X }; return r }",
+	],
+	[
+		"generic method local named like a member main never uses",
+		"fmt.Println(B[int]{5}.m(), a.Q)",
+		"5 2",
+		"type B[V any] struct{ v V }\nfunc (b B[V]) m() V { X := b.v; return X }",
+	],
+	[
+		"generic local named like an unexported member",
+		"fmt.Println(g(5), a.Q)",
+		"5 2",
+		"func g[V any](v V) V { cnt := v; return cnt }",
+	],
+	[
+		"generic locals named like standard library functions",
+		'fmt.Println(g(5), a.Q, strings.Join([]string{"x"}, ""))',
+		"5 2 x",
+		"func g[V any](v V) V { Println := v; Join := Println; return Join }",
+		'; "strings"',
+	],
+	[
+		"closure reads a member beside a same-named local",
+		"S := 3; g := func() string { return a.S }; fmt.Println(S, g())",
+		"3 s",
+	],
+	[
+		"closure calls a member beside a same-named local",
+		"Add := 3; g := func() int { return a.Add(4) }; fmt.Println(Add, g())",
+		"3 5",
+	],
+	[
+		"closure stores a member beside a same-named local",
+		'S := 3; g := func() { a.S = "t" }; g(); fmt.Println(S, a.S)',
+		"3 t",
+	],
+	[
+		"deferred member call beside a same-named local",
+		"Set := 3; defer fmt.Println(Set); defer a.Set(4)",
+		"set 4\n3",
+	],
+	[
+		"nested deferred closure calls a member beside a same-named local",
+		'Add := "x"; func() { defer func() { fmt.Println(a.Add(1)) }() }(); fmt.Println(Add)',
+		"2\nx",
+	],
+	[
+		"closure in a loop reads a member named like the loop variable",
+		"for S := 0; S < 2; S++ { f := func() string { return a.S }; fmt.Println(S, f()) }",
+		"0 s\n1 s",
+	],
+	[
+		"local named like a member that shadows a JS global",
+		"Map := 10; Map++; fmt.Println(Map, a.Map)",
+		"11 1",
+	],
+	[
+		"local func named like a member that shadows a JS global",
+		"Error := func() int { return 7 }; fmt.Println(Error(), a.Error())",
+		"7 1",
+	],
+	[
+		"member call beside a same-named local that shadows a JS global",
+		"Set := 3; a.Set(4); fmt.Println(Set)",
+		"set 4\n3",
+	],
+];
+
+for (const target of ["js", "both", "wasm"]) {
+	for (const [
+		name,
+		body,
+		want,
+		extra = "",
+		imports = "",
+	] of SHARED_NAME_CASES) {
+		test(`${name} (${target})`, async () => {
+			const { lines } = await compileHybridProject({
+				"a/a.go": `//gofront:target ${target}\n${SHARED_NAMES_PKG}`,
+				"main.go": `//gofront:target ${target}
+package main
+import ("fmt"; "./a"${imports})
+${extra}
+func main() { ${body} }
+`,
+			});
+			assertEqual(lines.join("\n"), want);
+		});
+	}
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

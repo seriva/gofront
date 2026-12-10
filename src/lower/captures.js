@@ -150,6 +150,9 @@ function collectReferencedNames(node, scopes, refs = new Set(), types) {
 			scoped(() => forEachChild(node, walk));
 			return refs;
 		case "Ident":
+			// Another package's member (`a.X` dequalified by the link) is never
+			// one of the enclosing function's variables.
+			if (node._pkgMember) return refs;
 			if (node.name !== "_" && !scopes.some((sc) => sc.has(node.name))) {
 				refs.add(node.name);
 				if (node._type && types && !types.has(node.name))
@@ -451,7 +454,12 @@ export function loopVarsCapturedInLoop(stmt) {
 			for (const n of node) walk(n, inClosure);
 			return;
 		}
-		if (inClosure && node.kind === "Ident" && names.has(node.name))
+		if (
+			inClosure &&
+			node.kind === "Ident" &&
+			!node._pkgMember &&
+			names.has(node.name)
+		)
 			out.add(node.name);
 		const nowIn = inClosure || node.kind === "FuncLit";
 		forEachChild(node, (child) => walk(child, nowIn));

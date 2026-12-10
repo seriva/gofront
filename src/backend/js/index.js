@@ -21,6 +21,8 @@ import {
 	boxedGlobalNames,
 	comparesToNil,
 	computeEmbeddedStubs,
+	forEachChild,
+	forEachTemplGo,
 	hasDirectRecover,
 	prepareLoweredPrograms,
 	ptrRecvMethod,
@@ -344,7 +346,7 @@ export class CodeGen {
 		this._kdKeys = new Map();
 		this.namedWrapperNames = new Set();
 		this._topLevelDecls = new Set();
-		this._foreignValues = new Set(); // top-level values of other bundled packages a local could capture
+		this._foreignValues = new Set(); // other packages' values the declaration being renamed names
 		this._classBindings = new Set(); // package-level type names whose class a local could hide
 		this.collectedCss = [];
 		this.warnings = []; // non-fatal diagnostics; the compiler prints them
@@ -541,9 +543,14 @@ export class CodeGen {
 				if (!this._declPkgName.get(d)) this._declPkgName.set(d, pkgName);
 		}
 		this._classBindings = this._collectClassBindings(program);
-		this._foreignValues = this._collectForeignValues();
 		this._topLevelDecls = new Set(program.decls);
-		const decls = this._renameReservedIdents(program.decls);
+		// A local is visible only inside its top-level declaration, so it is
+		// renamed only for the members that declaration names.
+		const decls = this._mapKeep(program.decls, (d) => {
+			this._foreignValues = this._collectForeignValues(d);
+			return this._renameReservedIdents(d);
+		});
+		this._foreignValues = new Set();
 		// A renamed declaration is a copy: it keeps its original's place.
 		decls.forEach((d, i) => {
 			const orig = program.decls[i];
@@ -712,32 +719,53 @@ export class CodeGen {
 		return names;
 	}
 
-	// Variables, constants and functions the file scopes import from other
-	// bundled packages (`pkg.X`, or `X` through a dot import). An imported
-	// member is emitted under its bare name, so a local of the importer with
-	// that name would capture it; locals get a `$` suffix.
-	_collectForeignValues() {
-		const names = new Set();
+	// Variables, constants and functions of other bundled packages that
+	// top-level declaration `decl` refers to (`pkg.X`, or `X` through a dot
+	// import). Such a member is emitted under its bare name, so a local of
+	// `decl` with that name would capture it; those locals get a `$` suffix.
+	// A member `decl` never names, or one emitted under a mangled name
+	// (`Join$$strings`), cannot be captured.
+	_collectForeignValues(decl) {
+		const dotImported = new Set();
 		for (const scope of this.checker?.fileScopes.values() ?? []) {
-			for (const [name, obj] of scope.objects) {
-				if (obj.kind === "pkg") {
-					if (obj.type?._gofront)
-						for (const member of Object.keys(obj.type.members))
-							names.add(member);
-				} else if (
+			for (const [name, obj] of scope.objects)
+				if (
 					(obj.kind === "var" || obj.kind === "func") &&
 					!this.checker._externalNames.has(name)
 				)
-					names.add(name);
-			}
+					dotImported.add(name);
 		}
+		const names = new Set();
+		const visit = (node) => {
+			if (!node || typeof node !== "object") return;
+			if (Array.isArray(node)) return node.forEach(visit);
+			if (
+				node.kind === "SelectorExpr" &&
+				!node._stdName &&
+				this._isBundledQualifier(node.expr) &&
+				Object.hasOwn(node.expr._type.members ?? {}, node.field)
+			)
+				names.add(node.field);
+			else if (
+				node.kind === "Ident" &&
+				node._importBound &&
+				dotImported.has(node.name)
+			)
+				names.add(node.name);
+			forEachChild(node, visit);
+			forEachTemplGo(node, visit);
+		};
+		visit(decl);
 		return names;
 	}
 
 	// Binding name of a local, parameter or result.
 	_bindingName(n) {
 		const b = jsBindingName(n);
-		if (!this._classBindings.has(n) && !this._foreignValues.has(n)) return b;
+		// Another package's member is emitted as `jsBindingName(n)` itself
+		// (`Map$` for `Map`), so the local always takes one more `$`.
+		if (this._foreignValues.has(n)) return `${b}$`;
+		if (!this._classBindings.has(n)) return b;
 		return b === n || b === jsClassName(n) ? `${b}$` : b;
 	}
 
