@@ -173,7 +173,7 @@ Root: the JS emitter decides "package qualifier" by `this.bundledPackages.has(ba
   - Files: `src/backend/js/index.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/types/generics.test.js` — F11 and the three siblings; non-generic `true := x` as control
   - Done when: js/both print `42`, `43`, `44`, `45`
-- [ ] Task 2.2: Typed-array choice uses the resolved element type (F77)
+- [x] Task 2.2: Typed-array choice uses the resolved element type (F77)
   - Files: `src/backend/js/type-info.js`, `src/backend/js/expressions.js`
   - Test: same file — F77 (`[]int32{x}`, `make`, `[1]int32{x}`)
   - Done when: js/both print `ok ok2 ok3`

@@ -6695,6 +6695,36 @@ func main() {
 	);
 });
 
+section("Generics — typed arrays by resolved element type");
+
+test("a type parameter named int32 is not the int32 element type", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import "fmt"
+func F[int32 any](x int32) []int32 { return []int32{x} }
+func G[int32 any](x int32) []int32 { s := make([]int32, 1); s[0] = x; return s }
+func H[int32 any](x int32) [1]int32 { return [1]int32{x} }
+func main() {
+	fmt.Println(F("ok")[0], G("ok2")[0], H("ok3")[0])
+}`,
+		"ok ok2 ok3\n",
+	);
+});
+
+test("control: a real int32 slice stays a typed array", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import "fmt"
+func F[T any](x T) []int32 { return []int32{2147483647} }
+func main() {
+	s := F(1)
+	s[0]++
+	fmt.Println(s[0])
+}`,
+		"-2147483648\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

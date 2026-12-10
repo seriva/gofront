@@ -3135,14 +3135,7 @@ export const expressionGenMethods = {
 			n = this._guardMakeSize(n, "__mkn");
 			const elemNode = typeNode.kind === "SliceType" ? typeNode.elem : null;
 			const elemResolved = madeType?.kind === "slice" ? madeType.elem : null;
-			const typedCtor =
-				typedArrayConstructorForElem(elemResolved) ??
-				(elemNode?.name
-					? typedArrayConstructorForElem({
-							kind: "basic",
-							name: elemNode.name,
-						})
-					: null);
+			const typedCtor = this._typedCtorForElem(elemResolved, elemNode);
 			// make([]T, n, cap) allocates cap elements and returns a view of
 			// the first n (`__mkslice`), so append within cap shares them.
 			let capArg = expr.args[2] ? this.genExpr(expr.args[2]) : null;
@@ -3405,14 +3398,7 @@ export const expressionGenMethods = {
 			expr._type?.kind === "slice" || expr._type?.kind === "array"
 				? expr._type.elem
 				: null;
-		const typedCtor =
-			typedArrayConstructorForElem(elemResolved) ??
-			(elemNode?.name
-				? typedArrayConstructorForElem({
-						kind: "basic",
-						name: elemNode.name,
-					})
-				: null);
+		const typedCtor = this._typedCtorForElem(elemResolved, elemNode);
 		if (typedCtor) {
 			return `new ${typedCtor}([${elems}])`;
 		}
@@ -3665,6 +3651,16 @@ export const expressionGenMethods = {
 		return this._typeParamZeros?.get(name) ?? null;
 	},
 
+	// The typed-array constructor for a slice or array element: from its
+	// resolved type, else from the spelling of its type node.  A spelling that
+	// a type parameter in scope binds (`func F[int32 any]`) names no basic type.
+	_typedCtorForElem(resolved, node) {
+		const byType = typedArrayConstructorForElem(resolved);
+		if (byType || resolved || !node?.name) return byType;
+		if (this._typeParamZeroFactory(node.name)) return null;
+		return typedArrayConstructorForElem({ kind: "basic", name: node.name });
+	},
+
 	// Runs `fn` with type parameters `names` bound to the factories `$z_<name>`.
 	_withoutNatives(fn) {
 		const saved = this.natives;
@@ -3828,12 +3824,7 @@ export const expressionGenMethods = {
 				return "null";
 			case "ArrayType": {
 				const n = Number(typeNode.size?.value ?? 0) || 0;
-				const ctor = typeNode.elem?.name
-					? typedArrayConstructorForElem({
-							kind: "basic",
-							name: typeNode.elem.name,
-						})
-					: null;
+				const ctor = this._typedCtorForElem(null, typeNode.elem);
 				return this._arrayZero(
 					n,
 					ctor,
@@ -4650,9 +4641,7 @@ export const expressionGenMethods = {
 				? (this.checker?.types.get(t.elem.name) ?? t.elem)
 				: t.elem;
 		const elem = this._underlyingOf(elemType)?.name;
-		const typedCtor = typedArrayConstructorForElem(
-			t.elem ? { kind: "basic", name: t.elem.name } : null,
-		);
+		const typedCtor = this._typedCtorForElem(null, t.elem);
 		// A slice-to-slice conversion (including from a type parameter whose
 		// terms are all slices) shares the backing array and keeps a nil slice
 		// nil; only a string or dynamic source builds a new slice.
