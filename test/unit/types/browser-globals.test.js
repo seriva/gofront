@@ -940,6 +940,52 @@ func main() {
 	assertEqual(runJs(js), "true");
 });
 
+test("a stored browser function assigned a parameter an inner block's variable shadows is called as Go calls", () => {
+	const js = compiled(`import "fmt"
+
+type MyInt int
+
+func run(other func(...any), x MyInt, arr [2]int) {
+	fn := console.log
+	fn = other
+	if false {
+		other := console.warn
+		_ = other
+	}
+	fn(x, arr)
+}
+
+func main() {
+	var kept []any
+	arr := [2]int{1, 2}
+	run(func(a ...any) { kept = a }, 5, arr)
+	arr[0] = 9
+	fmt.Printf("%T %v\\n", kept[0], kept[1])
+}`);
+	assertEqual(runJs(js), "main.MyInt [1 2]");
+});
+
+test("a stored browser function assigned a member of a local that shadows the browser global is called as Go calls", () => {
+	const js = compiled(`import "fmt"
+
+type MyInt int
+
+type FakeConsole struct{ log func(...any) }
+
+func main() {
+	var x MyInt = 5
+	arr := [2]int{1, 2}
+	var kept []any
+	fn := console.error
+	console := FakeConsole{log: func(a ...any) { kept = a }}
+	fn = console.log
+	fn(x, arr)
+	arr[0] = 9
+	fmt.Printf("%T %v\\n", kept[0], kept[1])
+}`);
+	assertEqual(runJs(js), "main.MyInt [1 2]");
+});
+
 test("a stored browser function a short variable redeclaration assigns is called as Go calls", () => {
 	const js = compiled(`type MyInt int
 

@@ -231,7 +231,7 @@ Root: the JS emitter decides "package qualifier" by `this.bundledPackages.has(ba
   - Done when: same output on wasm, module validates, no `Unknown struct in CompositeLit`
 
 ### Phase 7: Browser function values (root `browser-func-values`)
-- [ ] Task 7.1: Reassignment scan for stored browser functions keys on `_decl` (F70)
+- [x] Task 7.1: Reassignment scan for stored browser functions keys on `_decl` (F70)
   - Files: `src/typechecker/host-func.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/types/browser-globals.test.js` — F70 both repros
   - Done when: `main.MyInt [1 2]`

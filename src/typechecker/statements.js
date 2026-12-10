@@ -235,7 +235,11 @@ export const statementCheckMethods = {
 					"variable declaration",
 				);
 			const varType =
-				this._inferredVarType(defaultType(rhsFlat[i]), name, scope) ?? ANY;
+				this._inferredVarType(
+					defaultType(rhsFlat[i]),
+					{ ident: stmt.lhs[i], name },
+					scope,
+				) ?? ANY;
 			this._markGoDest(varType, commaOkOperand(stmt.lhs, stmt.rhs, i));
 			const id = scope.defineLocal(name, varType, stmt.lhs[i]);
 			if (typeof stmt.lhs[i] === "object") stmt.lhs[i]._decl = id;
