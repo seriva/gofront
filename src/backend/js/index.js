@@ -19,6 +19,7 @@
 
 import {
 	boxedGlobalNames,
+	boxKey,
 	comparesToNil,
 	computeEmbeddedStubs,
 	forEachChild,
@@ -1788,13 +1789,14 @@ export class CodeGen {
 			if (
 				rt &&
 				this._aggregateBase(rt) &&
-				(this._fnMutates(decl.recvName) || this._boxedVars.has(recvParam))
+				(this._fnMutates(decl.recvName) ||
+					this._isBoxed({ _decl: decl._recvDecl }, recvParam))
 			) {
 				this.line(`${recvParam} = ${this._cloneJs(rt, recvParam)};`);
 				this._markOwnership(decl.recvName, true);
 			}
 		}
-		if (this._boxedVars.has(recvParam)) {
+		if (this._isBoxed({ _decl: decl._recvDecl }, recvParam)) {
 			this.line(`${recvParam} = { value: ${recvParam} };`);
 		}
 	}
@@ -1901,8 +1903,8 @@ export class CodeGen {
 				this._fnCtx?.params.add(varName);
 				const zero = this.zeroValueForTypeNode(type);
 				// An address-taken result lives in a { value } box.
-				const init = this._boxedVars.has(varName)
-					? this._boxInitJs(varName, zero)
+				const init = this._isBoxed(named[i], varName)
+					? this._boxInitJs(this._varRef(named[i], varName), zero)
 					: zero;
 				this.line(`let ${varName} = ${init};`);
 			}
@@ -1910,7 +1912,7 @@ export class CodeGen {
 			// reads and assigns through `.value`.
 			this.namedReturnVars = named.map((r, i) => {
 				const v = !r.name || r.name === "_" ? `__ret_blank$${i}` : r.name;
-				return this._boxedVars.has(v) ? `${v}.value` : v;
+				return this._isBoxed(r, v) ? `${v}.value` : v;
 			});
 		} else {
 			this.namedReturnVars = null;
@@ -1991,6 +1993,23 @@ export class CodeGen {
 		return boxed;
 	}
 
+	// Whether the variable `ref` names is boxed: `ref` is an identifier or the
+	// node declaring it (a parameter, result, receiver, define target), which
+	// carry their binding as `_decl`; `name` serves a declaration that has none.
+	_isBoxed(ref, name = ref?.name ?? ref) {
+		return this._boxedVars.has(ref?._decl ?? name);
+	}
+
+	// The declaring references of a `var` spec's names, as `_isBoxed` takes them.
+	_specDecls(spec) {
+		return spec.names.map((_, i) => ({ _decl: spec._decls?.[i] }));
+	}
+
+	// `node`'s binding under the JS name `name`, for the boxing helpers.
+	_varRef(node, name) {
+		return { name, _decl: node?._decl };
+	}
+
 	// Scan AST node for _addressTaken idents on scalars and populate _boxedVars.
 	// A pointer-receiver method call on a named non-struct local (`l.Set(5)`)
 	// takes the variable's address too, so the variable must be boxed.
@@ -1999,7 +2018,7 @@ export class CodeGen {
 		into = this._boxedVars,
 		tpInto = this._boxedTypeParams,
 	) {
-		scanAddressTaken(node, into);
+		scanAddressTaken(node, into, boxKey);
 		const visit = (n) => {
 			if (!n || typeof n !== "object") return;
 			if (Array.isArray(n)) {
@@ -2011,7 +2030,7 @@ export class CodeGen {
 				n._addressTaken &&
 				n._type?.kind === "typeParam"
 			) {
-				tpInto.set(n.name, n._type.name);
+				tpInto.set(boxKey(n), n._type.name);
 			}
 			if (n.kind === "CallExpr" && n.func?.kind === "SelectorExpr") {
 				const recv = n.func.expr;
@@ -2019,7 +2038,7 @@ export class CodeGen {
 					recv?.kind === "Ident" &&
 					this._namedPtrMethodOn(recv, n.func.field)
 				)
-					into.add(recv.name);
+					into.add(boxKey(recv));
 			}
 			for (const key of Object.keys(n)) {
 				if (key.startsWith("_") || key === "kind") continue;
@@ -2053,12 +2072,17 @@ export class CodeGen {
 		const [name] = spec.names;
 		if (name === "_") return;
 		this._markOwnership(name, true);
-		this._emitVarBindings(spec.names, [this.genExpr(spec._embedData)], true);
+		this._emitVarBindings(
+			spec.names,
+			[this.genExpr(spec._embedData)],
+			true,
+			this._specDecls(spec),
+		);
 	}
 
 	_genVarSpecValues(spec) {
 		const { vals, paired } = this._varSpecValues(spec);
-		this._emitVarBindings(spec.names, vals, paired);
+		this._emitVarBindings(spec.names, vals, paired, this._specDecls(spec));
 	}
 
 	// The JS value of each initializer of `spec`; `paired` when there is one per name.
@@ -2119,11 +2143,11 @@ export class CodeGen {
 
 	_genVarSpecZero(spec) {
 		const zero = spec.type ? this.zeroValueForTypeNode(spec.type) : "null";
-		for (const name of spec.names) {
+		for (const [i, name] of spec.names.entries()) {
 			if (name === "_") continue;
 			this._markOwnership(name, true);
-			const val = this._boxedVars.has(name)
-				? this._boxInitJs(name, zero)
+			const val = this._isBoxed({ _decl: spec._decls?.[i] }, name)
+				? this._boxInitJs(this._varRef({ _decl: spec._decls?.[i] }, name), zero)
 				: zero;
 			this.line(`let ${name} = ${val};`);
 		}
@@ -2133,21 +2157,25 @@ export class CodeGen {
 	_varSpecAsDefine(spec) {
 		return {
 			kind: "DefineStmt",
-			lhs: spec.names.map((name) => ({ kind: "Ident", name })),
+			lhs: spec.names.map((name, i) => ({
+				kind: "Ident",
+				name,
+				_decl: spec._decls?.[i],
+			})),
 			rhs: spec.value,
 		};
 	}
 
 	// `var a = v` / `var a, b = v1, v2` / `var a, b = f()`, boxing address-taken names.
-	_emitVarBindings(names, vals, paired) {
+	_emitVarBindings(names, vals, paired, decls = []) {
 		if (names.length === 1 && names[0] === "_") {
 			// A blank binding only runs its initialiser (`var _ = f()` may repeat).
 			this.line(`void (${vals[0]});`);
 			return;
 		}
 		if (names.length === 1) {
-			const val = this._boxedVars.has(names[0])
-				? this._boxInitJs(names[0], vals[0])
+			const val = this._isBoxed(decls[0], names[0])
+				? this._boxInitJs(this._varRef(decls[0], names[0]), vals[0])
 				: vals[0];
 			this.line(`let ${names[0]} = ${val};`);
 			return;
@@ -2155,7 +2183,7 @@ export class CodeGen {
 		const rhs = paired ? `[${vals.join(", ")}]` : vals[0];
 		const targets = names.map((n) => (n === "_" ? "" : n));
 		this.line(`let [${targets.join(", ")}] = ${rhs};`);
-		this._boxDeclaredNames(names);
+		this._boxDeclaredNames(names, decls);
 	}
 
 	genConstDecl(decl) {

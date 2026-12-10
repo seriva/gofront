@@ -187,11 +187,11 @@ Root: the JS emitter decides "package qualifier" by `this.bundledPackages.has(ba
   - Done when: both programs match Go on js, both, and wasm with no TDZ `ReferenceError` or nil-pointer panic
 
 ### Phase 3: Boxing by declaration (root `js-boxing-by-name`)
-- [ ] Task 3.1: `ident._decl` = the checker's scope binding object; `scanAddressTaken` collects declarations (name fallback for Idents without `_decl`)
+- [x] Task 3.1: `ident._decl` = the checker's scope binding object; `scanAddressTaken` collects declarations (name fallback for Idents without `_decl`)
   - Files: `src/typechecker/expressions.js` (sets `_addressTaken`; add `_decl`), `src/typechecker/types.js` (`Scope` lookup returns the binding), `src/lower/boxing.js`
   - Test: `test/unit/language/pointers.test.js` — F150 sibling c and d
   - Done when: both print Go's output on js/both
-- [ ] Task 3.2: `_boxedVars` producers and readers in the JS emitter key on the declaration (F150 e, f and the original repro as control)
+- [x] Task 3.2: `_boxedVars` producers and readers in the JS emitter key on the declaration (F150 e, f and the original repro as control)
   - Files: `src/backend/js/index.js` (`_scanAddressTaken`, `:1576`), `src/backend/js/statements.js`, `src/backend/js/expressions.js` (also `templ.js`'s 3 reads and `src/lower/index.js:63` if they still pass names)
   - Test: same file — F150 e, f; controls f150g/h/i
   - Done when: all five F150 programs and the controls match Go

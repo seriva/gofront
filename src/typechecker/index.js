@@ -2477,6 +2477,8 @@ export class TypeChecker {
 			name: decl.recvName,
 			type: decl.recvPointer ? { kind: "pointer", base: recvType } : recvType,
 			varKind: "parameter",
+			node: decl,
+			declKey: "_recvDecl",
 		};
 		this._bindSignature(inner, [recv, ...params, ...results], decl);
 		const savedRecvGeneric = this._recvGeneric;
@@ -2500,6 +2502,7 @@ export class TypeChecker {
 			name: p.name,
 			type: this._paramType(p, scope),
 			varKind: "parameter",
+			node: p,
 		}));
 	}
 
@@ -2509,11 +2512,15 @@ export class TypeChecker {
 	// block with the type parameters: a name repeated among them is
 	// redeclared, as in Go, and the first declaration stays.
 	_bindSignature(inner, bindings, at) {
-		for (const { name, type, varKind } of bindings) {
+		for (const { name, type, varKind, node, declKey = "_decl" } of bindings) {
 			if (!name) continue;
 			if (name !== "_" && inner.declaresHere(name))
 				this.err(`${name} redeclared in this block`, at);
-			else inner.define(name, type, varKind);
+			else {
+				inner.define(name, type, varKind);
+				// The declaring node carries its binding (see `defineLocal`).
+				if (node) node[declKey] = inner.objects.get(name).id;
+			}
 		}
 	}
 
@@ -2608,10 +2615,11 @@ export class TypeChecker {
 	// type (`(r T)`) sees T.
 	_namedResults(returnTypeNode, scope) {
 		if (!returnTypeNode?._namedReturns) return null;
-		return returnTypeNode._namedReturns.map(({ name, type }) => ({
-			name,
-			type: this.resolveTypeNode(type, scope),
+		return returnTypeNode._namedReturns.map((entry) => ({
+			name: entry.name,
+			type: this.resolveTypeNode(entry.type, scope),
 			varKind: "result variable",
+			node: entry,
 		}));
 	}
 
@@ -2751,25 +2759,31 @@ export class TypeChecker {
 							undefined,
 							spec.names.length === spec.value.length,
 						);
-					scope.defineLocal(
-						spec.names[i],
-						varType,
-						spec._namePos?.[i],
-						this._varKindOf(scope),
-					);
+					this._defineSpecName(spec, i, varType, scope);
 				}
 			} else {
 				if (!type) type = ANY;
 				for (let i = 0; i < spec.names.length; i++)
-					scope.defineLocal(
-						spec.names[i],
-						type,
-						spec._namePos?.[i],
-						this._varKindOf(scope),
-					);
+					this._defineSpecName(spec, i, type, scope);
 			}
 		}
 		this._sharedAllocOk = savedSharedAlloc;
+	}
+
+	// Binds the `i`th name of a `var` spec, which keeps the binding's id as
+	// `_decls[i]`, except a package-level variable, which is keyed by its name.
+	// Each check makes its own list: a side-table list is shared by every copy
+	// of the AST.
+	_defineSpecName(spec, i, type, scope) {
+		const id = scope.defineLocal(
+			spec.names[i],
+			type,
+			spec._namePos?.[i],
+			this._varKindOf(scope),
+		);
+		if (scope === this.globals) return;
+		if (i === 0) spec._decls = [];
+		spec._decls[i] = id;
 	}
 
 	// `var v` or `const v` where the block already binds `v` (a variable,

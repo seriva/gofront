@@ -7,7 +7,6 @@ import {
 	isIntRangeType,
 	isMapRangeType,
 	isRangeFor,
-	isReferenceType,
 	isSimpleIntRange,
 	isStringRangeType,
 	lhsOperandBinds,
@@ -116,26 +115,26 @@ const reassignsChains = (lhs, stmt) =>
 // constants, and, when `vars` (a single-LHS statement without calls), unboxed
 // variables, with `len`/`cap` and arithmetic over those.  Any other index
 // is bound to a temporary first, so the write and the sync use one value.
-const isReusableIndex = (e, vars, boxed) => {
+const isReusableIndex = (e, vars, isBoxed) => {
 	if (e?._const || e?.kind === "BasicLit") return true;
 	switch (e?.kind) {
 		case "Ident":
-			return vars && !boxed.has(e.name);
+			return vars && !isBoxed(e);
 		case "ParenExpr":
-			return isReusableIndex(e.expr, vars, boxed);
+			return isReusableIndex(e.expr, vars, isBoxed);
 		case "UnaryExpr":
 			return (
 				(e.op === "-" || e.op === "+" || e.op === "^") &&
-				isReusableIndex(e.operand, vars, boxed)
+				isReusableIndex(e.operand, vars, isBoxed)
 			);
 		case "BinaryExpr":
 			return (
-				isReusableIndex(e.left, vars, boxed) &&
-				isReusableIndex(e.right, vars, boxed)
+				isReusableIndex(e.left, vars, isBoxed) &&
+				isReusableIndex(e.right, vars, isBoxed)
 			);
 		case "CallExpr":
 			return (
-				isLenCap(e) && e.args.every((a) => isReusableIndex(a, vars, boxed))
+				isLenCap(e) && e.args.every((a) => isReusableIndex(a, vars, isBoxed))
 			);
 		default:
 			return false;
@@ -299,7 +298,8 @@ export const statementGenMethods = {
 		this.line("{");
 		this.indent++;
 		const refs = vals.length === 1 ? [tmp] : vals.map((_, i) => `${tmp}[${i}]`);
-		if (isVar) this._emitVarBindings(spec.names, refs, paired);
+		if (isVar)
+			this._emitVarBindings(spec.names, refs, paired, this._specDecls(spec));
 		else this._emitConstBindings(spec.names, refs);
 	},
 
@@ -332,8 +332,8 @@ export const statementGenMethods = {
 			const l = stmt.lhs[i];
 			if (collect) return collect.push([i, js]);
 			if (!isDefine || l._redecl) return this._storeInto(targets[i], js);
-			const boxed = this._boxedVars.has(l.name);
-			this.line(`let ${l.name} = ${boxed ? this._boxInitJs(l.name, js) : js};`);
+			const boxed = this._isBoxed(l);
+			this.line(`let ${l.name} = ${boxed ? this._boxInitJs(l, js) : js};`);
 		};
 		const [vL, okL] = stmt.lhs;
 		// A struct or array map value is a copy, not the stored value.
@@ -549,22 +549,20 @@ export const statementGenMethods = {
 		);
 	},
 
-	_genDefineSingleVar(lhs, rhs, redecls) {
-		const isBoxed = this._boxedVars.has(lhs[0]);
+	_genDefineSingleVar(lhs, rhs, redecls, nodes) {
+		const ref = this._varRef(nodes?.[0], lhs[0]);
+		const isBoxed = this._isBoxed(ref);
 		if (redecls[0]) {
 			if (isBoxed)
-				this._storeInto(
-					this._storeTarget({ kind: "Ident", name: lhs[0] }),
-					rhs[0],
-				);
+				this._storeInto(this._storeTarget({ kind: "Ident", ...ref }), rhs[0]);
 			else this.line(`${lhs[0]} = ${rhs[0]};`);
 		} else {
-			const val = isBoxed ? this._boxInitJs(lhs[0], rhs[0]) : rhs[0];
+			const val = isBoxed ? this._boxInitJs(ref, rhs[0]) : rhs[0];
 			this.line(`let ${lhs[0]} = ${val};`);
 		}
 	},
 
-	_genDefineMixedRedecl(lhs, rhs, redecls) {
+	_genDefineMixedRedecl(lhs, rhs, redecls, nodes) {
 		// `x, y := 2, x` reads the old `x`: evaluate every value first.
 		this._tmpCounter = (this._tmpCounter ?? 0) + 1;
 		const tmp = `__t${this._tmpCounter}`;
@@ -572,16 +570,22 @@ export const statementGenMethods = {
 		this.line(`const ${tmp} = ${all};`);
 		for (let i = 0; i < lhs.length; i++) {
 			if (lhs[i] === "_") continue;
-			this._genDefineSingleVar([lhs[i]], [`${tmp}[${i}]`], [redecls[i]]);
+			this._genDefineSingleVar(
+				[lhs[i]],
+				[`${tmp}[${i}]`],
+				[redecls[i]],
+				[nodes[i]],
+			);
 		}
 	},
 
 	// Address-taken variables introduced by a destructuring declaration are
 	// re-bound to their { value } box.
-	_boxDeclaredNames(names) {
-		for (const n of names) {
-			if (n && n !== "_" && this._boxedVars.has(n))
-				this.line(`${n} = ${this._boxInitJs(n, n)};`);
+	_boxDeclaredNames(names, nodes = []) {
+		for (const [i, n] of names.entries()) {
+			if (!n || n === "_") continue;
+			const ref = this._varRef(nodes[i], n);
+			if (this._isBoxed(ref)) this.line(`${n} = ${this._boxInitJs(ref, n)};`);
 		}
 	},
 
@@ -606,14 +610,14 @@ export const statementGenMethods = {
 		const redecls = stmt.lhs.map((e) => !!e._redecl);
 		const anyRedecl = redecls.some((r) => r);
 		if (lhs.length === 1) {
-			this._genDefineSingleVar(lhs, rhs, redecls);
+			this._genDefineSingleVar(lhs, rhs, redecls, stmt.lhs);
 		} else if (!anyRedecl) {
 			const rhsStr = rhs.length === 1 ? rhs[0] : `[${rhs.join(", ")}]`;
 			const names = lhs.map((n) => (n === "_" ? "" : n));
 			this.line(`let [${names.join(", ")}] = ${rhsStr};`);
-			this._boxDeclaredNames(names);
+			this._boxDeclaredNames(names, stmt.lhs);
 		} else {
-			this._genDefineMixedRedecl(lhs, rhs, redecls);
+			this._genDefineMixedRedecl(lhs, rhs, redecls, stmt.lhs);
 		}
 	},
 
@@ -637,8 +641,8 @@ export const statementGenMethods = {
 	_isTypeParamBoxedTarget(l) {
 		return (
 			l.kind === "Ident" &&
-			this._boxedVars.has(l.name) &&
-			Boolean(this._boxedTypeParamCond(l.name))
+			this._isBoxed(l) &&
+			Boolean(this._boxedTypeParamCond(l))
 		);
 	},
 
@@ -708,7 +712,7 @@ export const statementGenMethods = {
 	},
 
 	_genAssignLhsExpr(e) {
-		if (e.kind === "Ident" && e.name !== "_" && this._boxedVars.has(e.name))
+		if (e.kind === "Ident" && e.name !== "_" && this._isBoxed(e))
 			return `${e.name}.value`;
 		return e.name ?? this.genExpr(e);
 	},
@@ -799,7 +803,8 @@ export const statementGenMethods = {
 		const called = stmtHasCall(lhs, stmt);
 		const moved = reassignsChains(lhs, stmt);
 		const vars = lhs.length === 1 && !called;
-		const reusable = (e) => isReusableIndex(e.index, vars, this._boxedVars);
+		const reusable = (e) =>
+			isReusableIndex(e.index, vars, (id) => this._isBoxed(id));
 		const out = [...targets].filter((e) => !inline || (!moved && reusable(e)));
 		const operands = called || moved;
 		if (!inline && (operands || out.some((e) => !reusable(e))))
@@ -1273,8 +1278,8 @@ export const statementGenMethods = {
 	// store itself can be emitted later by `_storeInto`.
 	_storeTarget(l) {
 		if (l.kind === "Ident" && l.name === "_") return { kind: "blank" };
-		if (l.kind === "Ident" && this._boxedVars.has(l.name)) {
-			const cond = this._boxedTypeParamCond(l.name);
+		if (l.kind === "Ident" && this._isBoxed(l)) {
+			const cond = this._boxedTypeParamCond(l);
 			if (cond) {
 				return { kind: "typeParamPtr", ptr: l.name, isStruct: cond };
 			}
@@ -1682,10 +1687,8 @@ export const statementGenMethods = {
 		if (isInner) this._iterLoopDepth++;
 		try {
 			if (this.isRangeFor(stmt)) {
-				this._withRangeStructsUnboxed(stmt.init, () => {
-					if (stmt.init.rhs[0]._isIterator) this.genIteratorFor(stmt);
-					else this.genRangeFor(stmt);
-				});
+				if (stmt.init.rhs[0]._isIterator) this.genIteratorFor(stmt);
+				else this.genRangeFor(stmt);
 				return;
 			}
 			if (stmt.cond?.kind === "RangeExpr") {
@@ -1726,10 +1729,11 @@ export const statementGenMethods = {
 		for (const name of loopVarsCapturedInLoop(stmt)) {
 			const i = stmt.init.lhs.findIndex((e) => e.name === name);
 			const t = stmt.init.lhs[i]?._type ?? stmt.init.rhs?.[i]?._type;
-			if (this._boxedVars?.has(name)) {
-				const v = this._boxedReadJs(name);
+			const ref = this._varRef(stmt.init.lhs[i], name);
+			if (this._boxedVars && this._isBoxed(ref)) {
+				const v = this._boxedReadJs(ref);
 				const copy = this._copyValueJs(t, v);
-				clones.push(`${name} = ${this._boxInitJs(name, copy)}`);
+				clones.push(`${name} = ${this._boxInitJs(ref, copy)}`);
 				continue;
 			}
 			if (!this._aggregateBase(t)) continue;
@@ -1755,8 +1759,8 @@ export const statementGenMethods = {
 	// The `let` binding a range declaration makes for `e`, or null for a blank.
 	_rangeVarTarget(e) {
 		if (e.name === "_") return null;
-		const boxed = this._boxedVars.has(e.name);
-		return boxed ? { name: e.name, boxed } : { name: e.name };
+		const boxed = this._isBoxed(e);
+		return boxed ? { name: e.name, boxed, ref: e } : { name: e.name };
 	},
 
 	// The value a range assignment stores into an interface-typed variable,
@@ -1783,7 +1787,7 @@ export const statementGenMethods = {
 		}
 		const target = this._rangeVarTarget(e);
 		if (target === null) return;
-		const v = target.boxed ? this._boxInitJs(target.name, valueJs) : valueJs;
+		const v = target.boxed ? this._boxInitJs(target.ref, valueJs) : valueJs;
 		this.line(`let ${target.name} = ${v};`);
 	},
 
@@ -1862,7 +1866,8 @@ export const statementGenMethods = {
 
 	// Whether `for i := range n` can be emitted as a plain `for (let i = 0; …)` without hidden registers.
 	_isSimpleIntRange(stmt, name, isAssign) {
-		return isSimpleIntRange(stmt, name, isAssign, this._boxedVars);
+		const boxed = this._isBoxed(stmt.init?.lhs?.[0], name);
+		return isSimpleIntRange(stmt, name, isAssign, boxed);
 	},
 
 	_genIntRangeBody(stmt, name, isAssign) {
@@ -1959,9 +1964,7 @@ export const statementGenMethods = {
 		const needs = (n, i) => {
 			const e = init.lhs[i];
 			const plain =
-				e.kind === "Ident" &&
-				!this._boxedVars.has(e.name) &&
-				!this._isStableStore(e);
+				e.kind === "Ident" && !this._isBoxed(e) && !this._isStableStore(e);
 			return n !== "_" && (e._rangeBox || !plain);
 		};
 		const any = names.some(needs);
@@ -1970,29 +1973,6 @@ export const statementGenMethods = {
 			stores.push([init.lhs[i], `__r${i}$`]);
 			return `__r${i}$`;
 		});
-	},
-
-	// A struct range variable is never boxed (`&v` is the struct itself), even
-	// when an unrelated scalar of the same name is address-taken: its name
-	// leaves `_boxedVars` while the loop is generated.
-	_withRangeStructsUnboxed(init, fn) {
-		if (init.kind === "AssignStmt") return fn();
-		const types = this._rangeVarTypes(init.rhs[0]);
-		const dropped = init.lhs
-			.filter(
-				(e, i) =>
-					e.kind === "Ident" &&
-					e.name !== "_" &&
-					isReferenceType(types[i]) &&
-					this._boxedVars.has(e.name),
-			)
-			.map((e) => e.name);
-		for (const n of dropped) this._boxedVars.delete(n);
-		try {
-			return fn();
-		} finally {
-			for (const n of dropped) this._boxedVars.add(n);
-		}
 	},
 
 	// The types of the key and value variables of a `range` expression.
@@ -2010,11 +1990,12 @@ export const statementGenMethods = {
 
 	// A short-declared, address-taken range variable binds a temporary and
 	// gets a fresh { value } box per iteration.
-	_boxRangeNames(names) {
+	_boxRangeNames(names, nodes) {
 		const boxes = [];
 		const renamed = names.map((n, i) => {
-			if (n === "_" || !this._boxedVars.has(n)) return n;
-			boxes.push([n, `__rv${i}$`]);
+			const ref = this._varRef(nodes?.[i], n);
+			if (n === "_" || !this._isBoxed(ref)) return n;
+			boxes.push([ref, `__rv${i}$`]);
 			return `__rv${i}$`;
 		});
 		// Declared names, for checks that must not see the temporaries.
@@ -2022,8 +2003,8 @@ export const statementGenMethods = {
 	},
 
 	_emitRangeBoxes(boxes) {
-		for (const [name, tmp] of boxes)
-			this.line(`let ${name} = ${this._boxInitJs(name, tmp)};`);
+		for (const [ref, tmp] of boxes)
+			this.line(`let ${ref.name} = ${this._boxInitJs(ref, tmp)};`);
 	},
 
 	_genIterFor(init, iterType, iteree, lhsNames, body) {
@@ -2036,7 +2017,7 @@ export const statementGenMethods = {
 			declared,
 		} = isAssign
 			? { names: assigned, boxes: [], declared: assigned }
-			: this._boxRangeNames(assigned);
+			: this._boxRangeNames(assigned, init.lhs);
 		const iterExpr = this._genRangeIterExpr(iterType, iteree, lhs);
 		const keyDecode = this._structKeyRange(iterType);
 		const paramKey = this._typeParamKeyRange(iterType);
@@ -2369,7 +2350,7 @@ export const statementGenMethods = {
 			);
 			return;
 		}
-		const { names: bound, boxes } = this._boxRangeNames(lhs);
+		const { names: bound, boxes } = this._boxRangeNames(lhs, stmt.init.lhs);
 		const cbParams = bound.map((n, i) => (n === "_" ? `_$${i}` : n));
 		const params = yieldTypes.length === 0 ? "" : cbParams.join(", ");
 		const clonePreamble = () => {
@@ -2463,8 +2444,8 @@ export const statementGenMethods = {
 		const temps = this.out.splice(mark).map((l) => l.trim());
 		// An `in` test must be parenthesised in a `for` initializer.
 		const decl = (i, js) => {
-			const name = stmt.lhs[i].name;
-			return `${name} = ${this._boxedVars.has(name) ? this._boxInitJs(name, js) : `(${js})`}`;
+			const ref = stmt.lhs[i];
+			return `${ref.name} = ${this._isBoxed(ref) ? this._boxInitJs(ref, js) : `(${js})`}`;
 		};
 		if (temps.length === 0)
 			return `let ${reads.map(([i, js]) => decl(i, js)).join(", ")}`;
@@ -2485,9 +2466,9 @@ export const statementGenMethods = {
 		const boxed =
 			stmt.lhs.length === 1 &&
 			stmt.rhs.length === 1 &&
-			this._boxedVars.has(stmt.lhs[0].name);
+			this._isBoxed(stmt.lhs[0]);
 		if (boxed)
-			return `let ${stmt.lhs[0].name} = ${this._boxInitJs(stmt.lhs[0].name, pre ? pre[0] : this.genValueExpr(stmt.rhs[0]))}`;
+			return `let ${stmt.lhs[0].name} = ${this._boxInitJs(stmt.lhs[0], pre ? pre[0] : this.genValueExpr(stmt.rhs[0]))}`;
 		const paired = stmt.rhs.length === stmt.lhs.length;
 		const rhs =
 			pre ??
@@ -2501,20 +2482,20 @@ export const statementGenMethods = {
 		// `for i, j := 0, 10`: one declarator per variable.
 		if (rhs.length === lhs.length) {
 			const decls = lhs.map((n, i) =>
-				this._boxedVars.has(n)
-					? `${n} = ${this._boxInitJs(n, rhs[i])}`
+				this._isBoxed(stmt.lhs[i], n)
+					? `${n} = ${this._boxInitJs(stmt.lhs[i], rhs[i])}`
 					: `${n} = ${rhs[i]}`,
 			);
 			return `let ${decls.join(", ")}`;
 		}
-		if (lhs.some((n) => n !== "_" && this._boxedVars.has(n))) {
+		if (lhs.some((n, i) => n !== "_" && this._isBoxed(stmt.lhs[i], n))) {
 			this._tmpCounter = (this._tmpCounter ?? 0) + 1;
 			const tmp = `__c${this._tmpCounter}`;
 			const decls = lhs
 				.map((n, i) =>
 					n === "_"
 						? null
-						: `${n} = ${this._boxedVars.has(n) ? this._boxInitJs(n, `${tmp}[${i}]`) : `${tmp}[${i}]`}`,
+						: `${n} = ${this._isBoxed(stmt.lhs[i], n) ? this._boxInitJs(stmt.lhs[i], `${tmp}[${i}]`) : `${tmp}[${i}]`}`,
 				)
 				.filter(Boolean);
 			return `let ${tmp} = ${rhs[0]}, ${decls.join(", ")}`;
@@ -2897,28 +2878,13 @@ export const statementGenMethods = {
 			return;
 		}
 		const name = stmt.assign;
-		const hadBoxed = this._boxedVars.has(name);
-		const hadTp = this._boxedTypeParams.has(name);
-		const prevTp = this._boxedTypeParams.get(name);
-		const caseBoxed = new Set();
-		const caseTp = new Map();
-		this._scanAddressTaken(clause.stmts, caseBoxed, caseTp);
-		const clauseBoxed = caseBoxed.has(name);
-		if (clauseBoxed) this._boxedVars.add(name);
-		else this._boxedVars.delete(name);
-		const tpName = caseTp.get(name);
-		if (clauseBoxed && tpName) this._boxedTypeParams.set(name, tpName);
-		else this._boxedTypeParams.delete(name);
-		try {
-			const init = clauseBoxed ? this._boxInitJs(name, valueJs) : valueJs;
-			this.line(`let ${name} = ${init};`);
-			this.genBlock(clause);
-		} finally {
-			if (hadBoxed) this._boxedVars.add(name);
-			else this._boxedVars.delete(name);
-			if (hadTp) this._boxedTypeParams.set(name, prevTp);
-			else this._boxedTypeParams.delete(name);
-		}
+		// The clause's own variable: boxed when the function scan found its
+		// address taken (`_boxedVars` and `_boxedTypeParams` hold every
+		// declaration, each clause's included).
+		const ref = this._varRef(clause, name);
+		const init = this._isBoxed(ref) ? this._boxInitJs(ref, valueJs) : valueJs;
+		this.line(`let ${name} = ${init};`);
+		this.genBlock(clause);
 	},
 
 	// Labels the type switch's `{ … }` when a clause has an unlabeled `break`:
