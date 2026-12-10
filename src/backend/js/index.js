@@ -28,7 +28,6 @@ import {
 	prepareLoweredPrograms,
 	ptrRecvMethod,
 	scanAddressTaken,
-	takesElementAddress,
 } from "../../lower/index.js";
 import { orderPackageInits } from "../../typechecker/init-order.js";
 import {
@@ -96,6 +95,7 @@ import {
 	HELPER_SLICE,
 	HELPER_SLICEFAIL,
 	HELPER_SSLICE,
+	HELPER_STOREAT,
 	HELPER_STRUCT_KEY,
 	HELPER_SV,
 	HELPER_TO64,
@@ -150,6 +150,7 @@ const HELPER_MAP = [
 	["hva", HELPER_HVA],
 	["vclone", HELPER_VCLONE],
 	["copyInto", HELPER_COPYINTO],
+	["storeAt", HELPER_STOREAT],
 	["ifaceBox", HELPER_IFACE_BOX],
 	// Replaces `ifaceBox` in a program that boxes `.d.ts` objects.
 	["hostBox", HELPER_IFACE_BOX_HOST],
@@ -560,10 +561,12 @@ export class CodeGen {
 			this._declPkgName.set(d, this._declPkgName.get(orig));
 		});
 		program = { ...program, decls };
-		this._elemAddrTaken =
-			takesElementAddress(program.decls) ||
-			this.checker?.depElemAddrTaken === true;
 		this._boxedGlobals = this._collectBoxedGlobals(program);
+		this._pkgVarNames = new Set(
+			program.decls
+				.filter((d) => d.kind === "VarDecl")
+				.flatMap((d) => d.decls.flatMap((spec) => spec.names)),
+		);
 		this._boxedVars = new Set(this._boxedGlobals);
 		this._collectResliceNames(program);
 		const methods = this._collectDecls(program);

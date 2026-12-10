@@ -518,6 +518,28 @@ func main() {
 	);
 });
 
+test("map element -- below zero on uint, uintptr and uint64 wraps to the maximum (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	mu := map[int]uint{1: 0}
+	mu[1]--
+	mp := map[int]uintptr{1: 0}
+	mp[1]--
+	m64 := map[int]uint64{1: 0}
+	m64[1]--
+	mi := map[int]int{1: 0}
+	mi[1]--
+	fmt.Println(mu, mp, m64, mi)
+}
+`,
+		"map[1:18446744073709551615] map[1:18446744073709551615] map[1:18446744073709551615] map[1:-1]\n",
+	);
+});
+
 test("map element ++ and -- wrap to the element type", async () => {
 	await assertProgramOutput(
 		`package main

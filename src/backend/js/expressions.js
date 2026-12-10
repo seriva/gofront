@@ -1322,6 +1322,11 @@ export const expressionGenMethods = {
 		return rootIdentName(e);
 	},
 
+	// A JS place `o.f` / `o[k]` split into its object and its last access.
+	_splitLastAccess(js) {
+		return splitLastAccess(js);
+	},
+
 	// True when `node` may modify (or take the address of) the value held by variable `name`.
 	_nodeMutatesVar(node, name, addrOnly = false) {
 		return nodeMutatesVar(node, name, addrOnly);

@@ -4100,10 +4100,18 @@ export class StmtsEmitter {
 				});
 			}
 			this.releaseTemp(sliceTmp, sliceWType);
-		} else if (!hasVal && !hasCallOrReceive(iterExpr)) {
+		} else if (
+			!hasVal &&
+			(!hasCallOrReceive(iterExpr) || iterExpr._implicitDeref)
+		) {
 			// Ranging over an array for its indexes only does not evaluate it
 			// (`range p` on a nil array pointer is valid): the length is the
-			// type's.
+			// type's.  Through a pointer (`range f()`) only the pointer is
+			// evaluated, for its effects.
+			if (hasCallOrReceive(iterExpr)) {
+				this.emitExpr(iterExpr.operand);
+				this.pushInstruction("drop");
+			}
 			this.pushInstruction({
 				op: "i32.const",
 				value: this._getArraySize(isPtrToArr ? iterType.base : iterType),

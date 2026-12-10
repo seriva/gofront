@@ -570,3 +570,47 @@ func main() {
 		"[100 20 10]\n[100 20 10]\n[30 20 10]\n[100 20 10]\n012\ntrue\n",
 	);
 });
+
+test("range over a nil *[N]T without a value runs N times; with one it panics (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type PA *[3]int
+type T struct{ A *[2]int }
+
+func f() *[3]int { fmt.Print("f "); return nil }
+
+func try(name string, g func()) {
+	defer func() {
+		if recover() != nil {
+			fmt.Println(name, "panic")
+		}
+	}()
+	g()
+}
+
+func main() {
+	var np *[3]int
+	var pa PA
+	var t T
+	var pt *T
+	try("none", func() { n := 0; for range np { n++ }; fmt.Println("none", n) })
+	try("blank", func() { n := 0; for _, _ = range np { n++ }; fmt.Println("blank", n) })
+	try("key", func() { n := 0; for i := range np { n += i }; fmt.Println("key", n) })
+	try("assign", func() { var i int; for i = range np {}; fmt.Println("assign", i) })
+	try("named", func() { n := 0; for range pa { n++ }; fmt.Println("named", n) })
+	try("field", func() { n := 0; for range t.A { n++ }; fmt.Println("field", n) })
+	try("ptfield", func() { n := 0; for range pt.A { n++ }; fmt.Println("ptfield", n) })
+	try("deref", func() { n := 0; for range *np { n++ }; fmt.Println("deref", n) })
+	try("call", func() { n := 0; for range f() { n++ }; fmt.Println("call", n) })
+	try("callkey", func() { n := 0; for i := range f() { n += i }; fmt.Println("callkey", n) })
+	try("derefcall", func() { for range *f() {} })
+	try("value", func() { for _, v := range np { fmt.Println(v) } })
+	try("callvalue", func() { for _, v := range f() { fmt.Println(v) } })
+}
+`,
+		"none 3\nblank 3\nkey 3\nassign 2\nnamed 3\nfield 2\nptfield 2\nderef 3\nf call 3\nf callkey 3\nf derefcall panic\nvalue panic\nf callvalue panic\n",
+	);
+});

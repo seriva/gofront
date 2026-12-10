@@ -6,6 +6,7 @@ import {
 	assertContains,
 	assertEqual,
 	assertJsTargetsOutput,
+	assertOutput,
 	assertProgramOutput,
 	compile,
 	compileHybridProject,
@@ -3270,6 +3271,149 @@ func main() {
 	);
 });
 
+test("generic field and element stores of an array or struct write in place (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ X int }
+type G[E any] struct{ V, W E }
+
+func setV[E any](g *G[E], v E)   { g.V = v }
+func setEl[E any](s []E, v E)    { s[0] = v }
+func setArr[E any](s *[1]E, v E) { s[0] = v }
+func swapGV[E any](g *G[E])      { g.V, g.W = g.W, g.V }
+func setLocalArr[E any](v E) E {
+	var a [1]E
+	p := &a[0]
+	a[0] = v
+	return *p
+}
+
+func main() {
+	var g G[[2]int]
+	gv := g.V[:]
+	setV(&g, [2]int{6, 7})
+	fmt.Println(gv)
+
+	var h G[S]
+	hp := &h.V
+	setV(&h, S{8})
+	fmt.Println(hp.X)
+
+	sa := [][2]int{{0, 0}}
+	sav := sa[0][:]
+	setEl(sa, [2]int{3, 4})
+	fmt.Println(sav)
+
+	ss := []S{{}}
+	ssp := &ss[0]
+	setEl(ss, S{9})
+	fmt.Println(ssp.X)
+
+	var arr [1]S
+	ap := &arr[0]
+	setArr(&arr, S{11})
+	fmt.Println(ap.X)
+
+	k := &G[S]{V: S{1}, W: S{2}}
+	kp := &k.V
+	swapGV(k)
+	fmt.Println(k.V, k.W, kp.X)
+
+	fmt.Println(setLocalArr(S{14}))
+
+	ints := []int{1, 2}
+	setEl(ints, 5)
+	strs := []string{"a"}
+	setEl(strs, "z")
+	ms := []map[int]int{nil}
+	setEl(ms, map[int]int{1: 1})
+	var gp G[*S]
+	setV(&gp, &S{3})
+	fmt.Println(ints, strs, ms, gp.V.X)
+}
+`,
+		"[6 7]\n8\n[3 4]\n9\n11\n{2} {1} 2\n{14}\n[5 2] [z] [map[1:1]] 3\n",
+	);
+});
+
+test("whole-value stores into package-level variables write in place (js and wasm)", async () => {
+	// A \`both\` package may not mutate a package-level variable.
+	await assertOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ X int }
+type H struct{ M [2]int }
+
+var ga [2]int
+var gh H
+var gs S
+var gss [2]S
+
+func setGA(v [2]int) { ga = v }
+func setGH(v [2]int) { gh.M = v }
+func setGS(v S)      { gs = v }
+func setGSS(v S)     { gss[1] = v }
+
+func main() {
+	gv := ga[:]
+	hv := gh.M[:]
+	gp := &gs
+	sp := &gss[1]
+	setGA([2]int{1, 2})
+	setGH([2]int{3, 4})
+	setGS(S{5})
+	setGSS(S{6})
+	fmt.Println(gv, hv, gp.X, sp.X)
+	ga, gs = [2]int{7, 7}, S{8}
+	fmt.Println(gv, gp.X)
+}
+`,
+		"[1 2] [3 4] 5 6\n[7 7] 8\n",
+		{ targets: ["js", "wasm"] },
+	);
+});
+
+test("slice element stores in another package write in place (all targets)", async () => {
+	for (const forceTarget of ["js", "both", "wasm"]) {
+		const { lines } = await compileHybridProject(
+			{
+				"pkga/a.go": `package pkga
+
+type S struct{ X int }
+
+func SetEl(s [][2]int, v [2]int) { s[0] = v }
+func SetS(s []S, v S)            { s[0] = v }
+`,
+				"main.go": `package main
+
+import (
+	"fmt"
+
+	"./pkga"
+)
+
+func main() {
+	sl := [][2]int{{0, 0}}
+	sv := sl[0][:]
+	pkga.SetEl(sl, [2]int{1, 2})
+	ss := []pkga.S{{}}
+	sp := &ss[0]
+	pkga.SetS(ss, pkga.S{X: 3})
+	fmt.Println(sv, sp.X)
+}
+`,
+			},
+			{ forceTarget },
+		);
+		assertEqual(lines.join("\n"), "[1 2] 3", forceTarget);
+	}
+});
+
 section("Stores through nil pointers evaluate the right-hand side first");
 
 test("p[0] = f() and *q = f() through nil pointers call f before the panic (all targets)", async () => {
@@ -3323,5 +3467,69 @@ func main() {
 }
 `,
 		"fi\nA true\nfa\nArr true\nfi\nArr0 true\n",
+	);
+});
+
+test("stores through nil struct pointers call the right-hand side before the panic (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type In struct {
+	A   int
+	Arr [2]int
+}
+type S struct {
+	A   int
+	Arr [2]int
+	In  In
+	P   *In
+}
+type O struct{ P *S }
+
+func fi() int    { fmt.Print("f "); return 1 }
+func fa() [2]int { fmt.Print("f "); return [2]int{1, 2} }
+func fs() In     { fmt.Print("f "); return In{} }
+
+func try(name string, f func()) {
+	defer func() { fmt.Println(name, recover() != nil) }()
+	f()
+}
+
+func main() {
+	var ps *S
+	var pi *In
+	var o O
+	sp := []*S{nil}
+	s := &S{}
+	try("ps.A", func() { ps.A = fi() })
+	try("ps.Arr", func() { ps.Arr = fa() })
+	try("ps.In", func() { ps.In = fs() })
+	try("pi.Arr", func() { pi.Arr = fa() })
+	try("o.P.Arr", func() { o.P.Arr = fa() })
+	try("sp[0].Arr", func() { sp[0].Arr = fa() })
+	try("ps.Arr[0]", func() { ps.Arr[0] = fi() })
+	try("ps.In.A", func() { ps.In.A = fi() })
+	try("ps.In.Arr", func() { ps.In.Arr = fa() })
+	try("o.P.Arr[0]", func() { o.P.Arr[0] = fi() })
+	try("ps.P.A", func() { ps.P.A = fi() })
+	try("s.P.A", func() { s.P.A = fi() })
+	try("(*ps).A", func() { (*ps).A = fi() })
+	try("(*ps).Arr", func() { (*ps).Arr = fa() })
+	var p *[2]int
+	x := 0
+	try("p[0],x", func() { p[0], x = fi(), 2 })
+	try("(*ps).A,x", func() { (*ps).A, x = fi(), 2 })
+	try("x,ps.Arr", func() { x, ps.Arr = 2, fa() })
+	t := &S{P: &In{}}
+	t.In.A = fi()
+	t.Arr = fa()
+	t.P.Arr = fa()
+	(*t).In.Arr = fa()
+	fmt.Println(t.A, t.Arr, t.In, *t.P, x)
+}
+`,
+		"f ps.A true\nf ps.Arr true\nf ps.In true\nf pi.Arr true\nf o.P.Arr true\nf sp[0].Arr true\nf ps.Arr[0] true\nf ps.In.A true\nf ps.In.Arr true\nf o.P.Arr[0] true\nf ps.P.A true\nf s.P.A true\nf (*ps).A true\nf (*ps).Arr true\nf p[0],x true\nf (*ps).A,x true\nf x,ps.Arr true\nf f f f 0 [1 2] {1 [1 2]} {0 [1 2]} 2\n",
 	);
 });

@@ -441,6 +441,17 @@ export const HELPER_COPYINTO = `var __copyInto = __copyInto || function(z, dst, 
   cp(dst, src, z?.());
 };`;
 
+// A store into the field or element \`o[k]\` of a type-parameter type: a
+// struct or array type argument (decided from the zero-value factory, as
+// \`__copyInto\` does) is copied into the existing value, so pointers and
+// slices into it see the store; any other value is assigned.
+export const HELPER_STOREAT = `var __storeAt = __storeAt || function(z, o, k, v) {
+  const zero = z();
+  if (z.k !== "complex64" && z.k !== "complex128" && zero !== null && typeof zero === "object" && !Object.isFrozen(zero) &&
+    (Array.isArray(zero) || ArrayBuffer.isView(zero) || Object.getPrototypeOf(Object.getPrototypeOf(zero)) !== null || Object.keys(zero).length > 0)) __copyInto(z, o[k], v);
+  else o[k] = v;
+};`;
+
 // == on type-parameter operands: structs and arrays compare by value, other
 // type arguments with ===.  Decided at run time from the zero-value factory.
 export const HELPER_GEQ = `var __geq = __geq || function(z, a, b) {
