@@ -181,7 +181,7 @@ Root: the JS emitter decides "package qualifier" by `this.bundledPackages.has(ba
   - Files: `src/backend/js/index.js`, `src/backend/js/runtime.js`
   - Test: `test/unit/language/named-type-methods.test.js` — F124, value-receiver `toString`
   - Done when: `nilS` and `custom` on js/both; struct map keys and `%v` unchanged
-- [ ] Task 2.4: Shadowing comma-ok `var` and multi-value interface `var` declarations (folded 2026-12-08, PR #375)
+- [x] Task 2.4: Shadowing comma-ok `var` and multi-value interface `var` declarations (folded 2026-12-08, PR #375)
   - Files: `src/backend/js/index.js` (`_definesShadowedRead` handles `d._commaOk` specs; `_varSpecValues` destructures multi-value tuple returns before wrapping each non-empty interface element in `__ifv(...)`)
   - Test: `test/unit/language/declarations.test.js` — `a := 10; m := map[int]int{10: 42}; { var a, ok = m[a]; fmt.Println(a, ok) }` → `42 true`, and `a := 10; { var a, b I = pairS(a); fmt.Println(a.Val(), b.Val()) }` → `pairS(a)` field values on js/both/wasm
   - Done when: both programs match Go on js, both, and wasm with no TDZ `ReferenceError` or nil-pointer panic

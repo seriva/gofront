@@ -236,9 +236,7 @@ export const statementGenMethods = {
 		const names = new Set(this._declaredNames(stmt));
 		if (names.size === 0) return false;
 		if (stmt.kind === "DefineStmt") return readsAny(stmt.rhs, names);
-		return stmt.decls.some(
-			(d) => !d._embedData && !d._commaOk && readsAny(d.value, names),
-		);
+		return stmt.decls.some((d) => !d._embedData && readsAny(d.value, names));
 	},
 
 	// Emits an `if`/`switch` init statement, then `body`; an init that reads the
@@ -287,6 +285,8 @@ export const statementGenMethods = {
 	// `var y = y + 1` / `const y = y * 2`: the same, for a one-spec declaration.
 	_genShadowingDecl(stmt) {
 		const spec = stmt.decls[0];
+		if (spec._commaOk)
+			return this._genShadowingDefine(this._varSpecAsDefine(spec));
 		const isVar = stmt.kind === "VarDecl";
 		const { vals, paired } = isVar
 			? this._varSpecValues(spec)

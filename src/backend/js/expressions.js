@@ -4404,6 +4404,16 @@ export const expressionGenMethods = {
 		return tag ? this._ityCall(js, JSON.stringify(tag), t) : js;
 	},
 
+	// `js`, one element of a multi-value call whose static type is `t`, as the
+	// interface variable it initialises holds it.
+	_boxTupleElemForIface(js, t) {
+		if (!t || this._isIfaceType(t)) return js;
+		const boxed = this._boxForIface(js, t);
+		if (boxed !== js) return boxed;
+		const meta = this.checker?._ifaceBoxMeta(t);
+		return meta ? this._ifaceBoxWrap(js, meta.box, meta.ptrFields) : js;
+	},
+
 	_isPreboxedIfaceOperand(e) {
 		const src = e._ifaceSrc;
 		if (!src) return false;

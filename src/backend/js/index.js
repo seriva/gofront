@@ -2062,6 +2062,8 @@ export class CodeGen {
 
 	// The JS value of each initializer of `spec`; `paired` when there is one per name.
 	_varSpecValues(spec) {
+		const tuple = this._tupleToIfaceSpec(spec);
+		if (tuple) return tuple;
 		const paired = spec.value.length === spec.names.length;
 		const vals = spec.value.map((v, i) => {
 			const js = paired
@@ -2085,6 +2087,33 @@ export class CodeGen {
 			return js;
 		});
 		return { vals, paired };
+	}
+
+	// `var a, b I = f()` with `f` returning several concrete values: the call
+	// is evaluated once and each result is boxed for the interface on its own
+	// (the checker marks the call node, `_ifaceSrc`, for its first result only).
+	_tupleToIfaceSpec(spec) {
+		const call = spec.value?.[0];
+		if (
+			spec.value.length !== 1 ||
+			spec.names.length < 2 ||
+			call._type?.kind !== "tuple" ||
+			!call._ifaceSrc
+		)
+			return null;
+		const bare = this._patched(call, {
+			_ifaceBox: undefined,
+			_ifaceSrc: undefined,
+			_ifaceNamedType: undefined,
+			_ifacePtrFields: undefined,
+		});
+		const elems = call._type.types.map((t, i) =>
+			this._boxTupleElemForIface(`__r[${i}]`, t),
+		);
+		return {
+			vals: [`((__r) => [${elems.join(", ")}])(${this.genExpr(bare)})`],
+			paired: false,
+		};
 	}
 
 	_genVarSpecZero(spec) {
