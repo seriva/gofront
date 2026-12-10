@@ -1712,6 +1712,7 @@ export const expressionGenMethods = {
 		const t = expr._type;
 		return (
 			!this._nodeFlag("callee", expr) &&
+			!this._nodeFlag("assignTarget", expr) &&
 			t?._hostFunc === true &&
 			!t._dts &&
 			expr.expr?._type?.kind === "namespace"

@@ -239,7 +239,7 @@ Root: the JS emitter decides "package qualifier" by `this.bundledPackages.has(ba
   - Files: `src/backend/js/runtime.js`, `src/backend/js/expressions.js`
   - Test: same file — F156 (`["a","b"]`), the generic `run(hs, …)` form, and an aliasing check (a write through one slice is seen through its alias)
   - Done when: host receives `["a","b"]` in both forms; aliasing preserved
-- [ ] Task 7.3: Assignment to a `.d.ts` method member emits a plain store (F155)
+- [x] Task 7.3: Assignment to a `.d.ts` method member emits a plain store (F155)
   - Files: `src/backend/js/statements.js`
   - Test: same file — F155 prints `go 2`
   - Done when: no syntax error and the Go closure is called

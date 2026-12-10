@@ -729,6 +729,10 @@ export const statementGenMethods = {
 	_genAssignLhsExpr(e) {
 		if (e.kind === "Ident" && e.name !== "_" && this._isBoxed(e))
 			return `${e.name}.value`;
+		// A member a `.d.ts` declares as a method is stored to as the property it
+		// is, not read as a bound method value.
+		if (e.kind === "SelectorExpr")
+			return this._withNodeFlag("assignTarget", e, () => this.genExpr(e));
 		return e.name ?? this.genExpr(e);
 	},
 

@@ -2038,6 +2038,31 @@ func main() {
 	);
 });
 
+section("Assignment to a browser method");
+
+test("a Go function is stored to a method a declaration file lists", () => {
+	const r = compileDts(
+		`declare namespace NS { function fn(...a: any[]): void }
+declare function note(s: string): void;`,
+		body(`import "fmt"
+import "js:./types.d.ts"
+
+func main() {
+	n := 0
+	NS.fn = func(a ...any) { n++ }
+	NS.fn()
+	NS.fn()
+	note(fmt.Sprint("go ", n))
+}`),
+	);
+	assertEqual((r.errors ?? []).map((e) => e.message).join(), "");
+	absent(r.js, "?.bind(NS) =");
+	const seen = [];
+	const NS = { fn: () => seen.push("host") };
+	runJs(r.js, { NS, note: (s) => seen.push(s) });
+	assertEqual(seen.join(), "go 2");
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
