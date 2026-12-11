@@ -10,10 +10,11 @@ features (e.g. `plans/v1.8.0/`).
 
 ## v2.3.0
 
-**Theme: Post-2.2.0 follow-up cleanup.** A single follow-ups pass scheduled from `plans/follow-ups.md` on 2026-12-11, re-probed on `main` `50e34336`. Of 46 open entries, 30 still reproduce as real product defects and are scheduled into one plan grouped by root cause; 16 are dropped (documented evaluation-order differences, WASM-encoder hardening unreachable from real compilation, test-only helpers, non-reproducing or ambiguous repros, and one entry needing a representation design choice). Runs after the 2.2.0 release.
+**Theme: Post-2.2.0 follow-up cleanup.** A single follow-ups pass scheduled from `plans/follow-ups.md` on 2026-12-11, re-probed on `main` `50e34336`. Of 46 open entries, 30 still reproduce as real product defects and are scheduled into one plan grouped by root cause; 16 are dropped (documented evaluation-order differences, WASM-encoder hardening unreachable from real compilation, test-only helpers, non-reproducing or ambiguous repros, and one entry needing a representation design choice). Runs after the 2.2.0 release. A second plan, [build-and-test-speed-plan.md](v2.3.0/build-and-test-speed-plan.md), cuts WASM build and test-suite time with byte-identical output gates.
 
 | Area | Difficulty | Status | Notes |
 |---|---|---|---|
+| Build & test speed | Medium | Draft | 4 phases: link copies only pre-reached stdlib decls and `compileWasmModule` lowers exactly once; one fast AST traversal in `src/lower/walk.js` replaces the hot `Object.keys` walkers on the WASM path; a coverage-selected `run.js --fast` tier with a committed manifest; one parse-checked example build replacing the duplicated full-build unit test. See [build-and-test-speed-plan.md](v2.3.0/build-and-test-speed-plan.md). |
 | Follow-ups 2026-12-11 | High | Draft | 30 entries across 12 phases: checker duplicate declarations and type-parameter/`.d.ts` resolution; WASM boundary `any`/null values, embedded & by-value structs, held element addresses, package-level nil pointers, class facade, monomorphisation and function-literal `defer`; JS typed-array element kinds, `json` generic slices, `append` growth, argument copy, generics codegen, `fmt`/templ; and `encoding/json` cross-package `any`. See [follow-ups-2026-12-11-plan.md](v2.3.0/follow-ups-2026-12-11-plan.md). |
 
 ---
