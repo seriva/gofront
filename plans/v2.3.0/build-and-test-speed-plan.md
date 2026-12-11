@@ -155,11 +155,11 @@ Probes ran at `main` `f400f78e` (2026-12-09) on a 24-core WSL2 machine, Node 25.
   - Files: `test/perf/dev-rebuild.js`
   - Test: `test/unit/cli/dev-rebuild.test.js` (new; failing first: the exported case list contains `hybrid` with declared targets and a 200 ms gate next to the JS cases' 35 ms; `parseArgs(["--only", "hybrid"])` selects one case; an unknown `--only` name is a usage error)
   - Done when: `node test/perf/dev-rebuild.js --only hybrid` runs the declared-target `example/hybrid` rebuild and reports its median against its own gate, and `node test/unit/run.js cli/dev-rebuild.test.js` passes.
-- [ ] Task 1.2: Copy only the reached stdlib declarations into the link
+- [x] Task 1.2: Copy only the reached stdlib declarations into the link
   - Files: `src/link/wasm.js`
   - Test: `test/unit/compiler/link.test.js` (failing first: linking a `fmt.Println` program copies as many stdlib decls as `reachableStdlibDecls` reports — asserted through an exported `copyLinkPrograms(units, reached)` — and the copied programs contain no decl outside `reached`); `compiler/ast-reusability.test.js` stays green
   - Done when: `linkWasmUnits` copies only pre-copy-reached stdlib decls, `pruneStdlibPrograms` still runs after the rewrites and `keepType` drops the same type names as before (pre-copy-dropped `TypeDecl` names unioned into its `dropped` set), the example hash check is unchanged, and `node test/unit/run.js compiler/link.test.js compiler/ast-reusability.test.js wasm/stdlib.test.js` passes.
-- [ ] Task 1.3: `compileWasmModule` lowers exactly once
+- [ ] Task 1.3: `compileWasmModule` lowers exactly once (code done and verified; the 200 ms gate is **not** met: `hybrid` median 306.9 ms warm / 1585 ms cold at this commit against 373.8 ms / 1955 ms with Phase 1's `src/` stashed, same session, load 6–9 on 12 cores — the remaining gap is Phase 2's `reflective-walk`, and Task 2.4 tightens the gate to 180 ms)
   - Files: `src/backend/wasm/index.js`, `src/link/wasm.js`, `src/compiler.js`
   - Test: `test/unit/wasm/encode.test.js` (failing first: `compileWasmModule.length === 3` — `(programs, checker, options)` with no default on `options` — and `compileWasmModule([ast], checker, { exportAll: true })` on a variadic + generic program exports its functions; a static check that neither `src/link/wasm.js` nor `src/compiler.js` imports `lower` from their `lower/index.js` import — the other symbols of those imports stay)
   - Done when: `lower()` is called only inside `compileWasmModule` after monomorphisation and desugaring, both callers pass options as the third argument, the example hash check is unchanged, and `node test/perf/dev-rebuild.js --only hybrid` passes its 200 ms gate.

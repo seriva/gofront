@@ -90,7 +90,6 @@ import {
 import {
 	boxedGlobalNames,
 	elementAddressTypes,
-	lower,
 	prepareLoweredPrograms,
 	takesElementAddress,
 } from "./lower/index.js";
@@ -1547,13 +1546,12 @@ export function compileWasm(source, options = {}) {
 		return { wasm: null, errors };
 	}
 
-	const res = asInternalError(() => {
-		const lowerRes = lower([ast], checker);
-		return compileWasmModule([ast], checker, lowerRes, {
+	const res = asInternalError(() =>
+		compileWasmModule([ast], checker, {
 			...rest,
 			exportAll: rest.exportAll ?? true,
-		});
-	});
+		}),
+	);
 
 	if (checker.errors?.length > 0) {
 		return { wasm: null, errors: checker.errors };

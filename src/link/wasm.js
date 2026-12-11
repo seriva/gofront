@@ -2,7 +2,6 @@
 // registration, collision checks, link-copy AST rewrites and the facade splice.
 
 import { compileWasmModule } from "../backend/wasm/index.js";
-import { lower } from "../lower/index.js";
 import { checkedDecl, reachableStdlibDecls } from "../lower/reachability.js";
 import { cloneAst } from "../lower/walk.js";
 import { TypeCheckError, TypeChecker } from "../typechecker/index.js";
@@ -106,8 +105,7 @@ function linkWasmUnits(
 			return e;
 		},
 	});
-	const lowerRes = lower(programs, checker);
-	return compileWasmModule(programs, checker, lowerRes, {
+	return compileWasmModule(programs, checker, {
 		boundary: true,
 		bundledPackages,
 		natives,
@@ -148,15 +146,19 @@ export function copyLinkPrograms(
 // returns a filter that drops their (mangled) named types.  `preDropped` are
 // the type names the pre-copy filter already removed: the copies no longer
 // hold them, so the prune must still drop them from the linked types.
-function pruneStdlibPrograms(programs, stdlibPrograms, preDropped = null) {
-	if (stdlibPrograms.length === 0) return () => preDropped == null;
+//
+// A build with no Go-source stdlib copies nothing and drops nothing, so every
+// type stays: the linked checker needs the user's own types (a `TypeName` it
+// cannot resolve falls back to an integer width).
+function pruneStdlibPrograms(programs, stdlibPrograms, preDropped) {
+	if (stdlibPrograms.length === 0) return () => true;
 	const std = new Set(stdlibPrograms);
 	const reached = reachableStdlibDecls(
 		programs.filter((p) => !std.has(p)),
 		stdlibPrograms,
 	);
 	const types = new Set();
-	const dropped = new Set(preDropped ?? []);
+	const dropped = new Set(preDropped);
 	for (const p of stdlibPrograms) {
 		for (const d of p.decls)
 			if (d.kind === "TypeDecl" && !reached.has(d)) dropped.add(d.name);

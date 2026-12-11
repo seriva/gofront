@@ -4,11 +4,12 @@
 import { Lexer } from "../../../src/lexer/lexer.js";
 import {
 	mangleCollidingValues,
+	mangleStdlibAst,
 	pkgSuffix,
 	renameDotImportedValues,
 } from "../../../src/link/pkg-names.js";
 import { mergeCompilationChunks } from "../../../src/link/sourcemap.js";
-import { checkGeneratedGo, mangleStdlibAst } from "../../../src/link/stdlib.js";
+import { checkGeneratedGo } from "../../../src/link/stdlib.js";
 import {
 	checkLinkCollisions,
 	copyLinkPrograms,
@@ -562,24 +563,47 @@ test("dequalifyBundledRefs swaps a bundled-package selector for an Ident in its 
 
 section("Link — copyLinkPrograms");
 
-// Parses `source` as one Go file.
-function parseSource(source, filename = "main.go") {
-	return new Parser(
-		new Lexer(source, filename).tokenize(),
-		filename,
-		source,
-	).parse();
+// One program holding `decls`, the shape `copyLinkPrograms` and the reach
+// operate on.
+function programOf(decls) {
+	return { kind: "Program", pkg: { name: "p" }, imports: [], decls };
 }
 
 test("only the reached stdlib declarations are copied into the link", () => {
-	const user = parseSource(
-		`package main\n\nimport "fmt"\n\nfunc main() {\n\tfmt.Println("hi")\n}\n`,
-		"main.go",
+	// A mangled stdlib package: the user file selects `Println` by its mangled
+	// name, the way a linked user program references stdlib declarations.
+	const std = programOf([
+		{ kind: "FuncDecl", name: "Println", params: [], body: null },
+		{ kind: "FuncDecl", name: "Unused", params: [], body: null },
+		{ kind: "TypeDecl", name: "Dead", type: { kind: "StructType" } },
+	]);
+	mangleStdlibAst(
+		[std],
+		{
+			suffix: "$$fmt",
+			values: new Set(["Println", "Unused"]),
+			types: new Set(["Dead"]),
+			refs: new Map(),
+		},
+		{ lazy: false },
 	);
-	const std = parseSource(
-		`package fmt\n\nfunc Println(a ...any) {}\n\nfunc Unused() {}\n\ntype Dead struct{ n int }\n`,
-		"fmt.go",
-	);
+	const user = programOf([
+		{
+			kind: "FuncDecl",
+			name: "main",
+			params: [],
+			body: {
+				kind: "BlockStmt",
+				stmts: [
+					{
+						kind: "CallExpr",
+						func: { kind: "Ident", name: "Println$$fmt" },
+						args: [],
+					},
+				],
+			},
+		},
+	]);
 	const programs = [user, std];
 	const reached = reachableStdlibDecls([user], [std]);
 	const preDropped = new Set();
@@ -588,25 +612,40 @@ test("only the reached stdlib declarations are copied into the link", () => {
 	const stdCopy = copies[1];
 	assertEqual(
 		stdCopy.decls.map((d) => d.name).join(","),
-		"Println",
+		"Println$$fmt",
 		"unreached decls are filtered out before the copy",
 	);
 	assert(stdCopy.decls[0] !== std.decls[0], "the copy is a fresh AST");
 	assert(stdCopy !== std, "the program itself is copied");
 	assert(copies[0] !== user, "the user program is copied too");
-	assert(preDropped.has("Dead"), "the dropped TypeDecl name is recorded");
+	assert(preDropped.has("Dead$$fmt"), "the dropped TypeDecl name is recorded");
 });
 
 test("user programs are copied whole when they are not stdlib", () => {
-	const user = parseSource("package main\n\nfunc main() {}\n", "main.go");
+	const user = programOf([{ kind: "FuncDecl", name: "main", params: [] }]);
 	const copies = copyLinkPrograms([user], new Set(user.decls), false);
 	assertEqual(copies[0].decls.length, 1);
 	assert(copies[0] !== user, "the user program is copied too");
 });
 
 test("a checked lazy body keeps its checked copy in the link", () => {
-	const user = parseSource("package main\n\nfunc main() { f() }\n", "main.go");
-	const std = parseSource("package s\n\nfunc f() {}\n\nfunc g() {}\n", "s.go");
+	const user = programOf([
+		{
+			kind: "FuncDecl",
+			name: "main",
+			params: [],
+			body: {
+				kind: "BlockStmt",
+				stmts: [
+					{ kind: "CallExpr", func: { kind: "Ident", name: "f" }, args: [] },
+				],
+			},
+		},
+	]);
+	const std = programOf([
+		{ kind: "FuncDecl", name: "f", params: [] },
+		{ kind: "FuncDecl", name: "g", params: [] },
+	]);
 	let ensured = 0;
 	std.decls[0]._ensure = () => {
 		ensured++;
@@ -620,6 +659,11 @@ test("a checked lazy body keeps its checked copy in the link", () => {
 	const reached = reachableStdlibDecls([user], [std]);
 	assertEqual(ensured, 1, "the reach lazily checked the reached decl");
 	const copies = copyLinkPrograms([user, std], reached, true);
-	const fCopy = copies[1].decls[0];
+	const fCopy = copies[1].decls.find((d) => d.name === "f");
 	assertEqual(fCopy.checked, true, "checkedDecl hands out the checked copy");
+	assertEqual(
+		std.decls[0].checked,
+		undefined,
+		"the stored decl stays unchecked",
+	);
 });

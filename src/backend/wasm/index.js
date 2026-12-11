@@ -324,15 +324,12 @@ function peepholeOptimize(instructions) {
 	return current;
 }
 
-export function compileWasmModule(
-	programs,
-	checker,
-	lowerResult = null,
-	options = {},
-) {
+// Compiles one linked module.  Lowering happens here, once, after
+// monomorphisation and the desugarings (a caller's `lower()` would be stale):
+// `programs` are parsed-and-checked ASTs, `options` carries the module options.
+export function compileWasmModule(programs, checker, options) {
 	let progs = Array.isArray(programs) ? programs : [programs];
 	let resolvedChecker = checker;
-	let resolvedLowerResult = lowerResult;
 
 	const genericStructs = options.boundary
 		? exportedGenericStructs(progs)
@@ -341,26 +338,24 @@ export function compileWasmModule(
 		const mono = monomorphise(progs, checker);
 		progs = mono.programs;
 		resolvedChecker = mono.checker;
-		resolvedLowerResult = null;
 	}
 	// Variadic parameters become slices (after monomorphisation: concrete types).
 	// Method expressions become method calls or forwarding func literals,
 	// before variadics so a variadic method's forwarder packs its arguments.
-	const methodExprs = desugarMethodExprs(progs, options.bundledPackages);
-	if (desugarVariadics(progs) || methodExprs || !resolvedLowerResult) {
-		resolvedLowerResult = lower(progs, resolvedChecker);
-	}
-	checker = resolvedChecker;
-	lowerResult = resolvedLowerResult;
+	desugarMethodExprs(progs, options.bundledPackages);
+	desugarVariadics(progs);
+	const lowerResult = lower(progs, resolvedChecker);
 
-	const mod = new ModuleEmitter(resolvedChecker, resolvedLowerResult, progs, {
+	const mod = new ModuleEmitter(resolvedChecker, lowerResult, progs, {
 		bundledPackages: options.bundledPackages,
 		natives: options.natives,
 	});
 
+	// The monomorphised checker carries the instance types (`Seq$$iter$int`) the
+	// emitted signatures name; the caller's checker does not.
 	const decls = collectModuleDecls(
 		progs,
-		checker,
+		resolvedChecker,
 		lowerResult,
 		mod,
 		options,
@@ -376,7 +371,13 @@ export function compileWasmModule(
 	}
 	const { funcDecls, globalInitFn, boundaryMeta } = decls;
 	const importFuncCount = prescanModuleImports(funcDecls, boundaryMeta, mod);
-	registerModuleFuncs(funcDecls, mod, checker, options, importFuncCount);
+	registerModuleFuncs(
+		funcDecls,
+		mod,
+		resolvedChecker,
+		options,
+		importFuncCount,
+	);
 	emitModuleBodies(funcDecls, mod);
 	const facade = emitModuleBoundary(mod, boundaryMeta, options);
 	return buildModuleResult(mod, globalInitFn, facade, options);

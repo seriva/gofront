@@ -24,6 +24,9 @@ import {
 	wasmTypesEqual,
 } from "../../../src/backend/wasm/types.js";
 import { compileWasm } from "../../../src/compiler.js";
+import { Lexer } from "../../../src/lexer/lexer.js";
+import { Parser } from "../../../src/parser/index.js";
+import { TypeChecker } from "../../../src/typechecker/index.js";
 import { assert, assertEqual, section, test } from "../helpers.js";
 import { MALFORMED_OPERANDS } from "./operand-cases.js";
 
@@ -505,6 +508,76 @@ test("wasm/index.js export list is unchanged", () => {
 	assertEqual(wasmIndex.isGoFrontWasm, isGoFrontWasm);
 	assertEqual(wasmIndex.optimizeWasm, optimizeWasm);
 	assertEqual(typeof wasmIndex.compileWasmModule, "function");
+});
+
+// A variadic call plus a generic instantiation: both desugarings the module
+// must lower after, and exported so the facade names them.
+const LOWER_ONCE_SOURCE = `package main
+
+type Box[T any] struct{ v T }
+
+func Get[T any](b Box[T]) T { return b.v }
+
+func Sum(xs ...int) int {
+	total := 0
+	for _, x := range xs {
+		total += x
+	}
+	return total
+}
+
+func main() {
+	b := Box[int]{v: 1}
+	_ = Get(b)
+	_ = Sum(1, 2, 3)
+}
+`;
+
+test("compileWasmModule takes (programs, checker, options) and lowers once", () => {
+	// `fn.length` ignores defaulted parameters: the signature must be exactly
+	// `(programs, checker, options)` with no default on `options`.
+	assertEqual(wasmIndex.compileWasmModule.length, 3);
+	const ast = new Parser(
+		new Lexer(LOWER_ONCE_SOURCE, "main.go").tokenize(),
+		"main.go",
+		LOWER_ONCE_SOURCE,
+	).parse();
+	const checker = new TypeChecker();
+	checker.target = "wasm";
+	checker.pkgName = "main";
+	assertEqual(checker.check(ast).length, 0, "the program type-checks");
+	const res = wasmIndex.compileWasmModule([ast], checker, {
+		boundary: true,
+		exportAll: true,
+	});
+	assert(res.wasm instanceof Uint8Array, "the module compiled");
+	assert(WebAssembly.validate(res.wasm), "the module validates");
+	assertEqual(typeof res.facade, "string", "the boundary facade is emitted");
+	for (const name of ["Get", "Sum"]) {
+		assert(
+			res.facade.includes(name),
+			`the facade exports ${name}: ${res.facade.slice(0, 200)}`,
+		);
+	}
+});
+
+test("neither link/wasm.js nor compiler.js imports lower", () => {
+	for (const file of [
+		"../../../src/link/wasm.js",
+		"../../../src/compiler.js",
+	]) {
+		const src = readFileSync(new URL(file, import.meta.url), "utf8");
+		for (const m of src.matchAll(/^import[^;]*?from\s+"([^"]+)";/gms)) {
+			const spec = m[1];
+			if (!/lower\/index\.js$/.test(spec)) continue;
+			// The symbols of the import stay; only `lower` itself must be gone.
+			const clause = m[0].slice("import".length, -`from "${spec}";`.length);
+			assert(
+				!/(^|[,{\s])lower([,\s}]|$)/.test(clause),
+				`${file} must not import lower from ${spec}`,
+			);
+		}
+	}
 });
 
 test("wasm/index.js does not import the lexer, parser or typechecker", () => {
