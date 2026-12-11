@@ -183,7 +183,7 @@ Probes ran at `main` `f400f78e` (2026-12-09) on a 24-core WSL2 machine, Node 25.
   - Done when: the six `emit.js` scans and the two `captures.js` child loops (`hasReturnInNode`, `hasIteratorWithReturn`) iterate children via `walk.js`, the example hash check is unchanged, `node test/perf/dev-rebuild.js --only hybrid` passes with its gate tightened to 180 ms, and unit-suite CPU is ≥ 15% below `B-cpu`.
 
 ### Phase 3: Coverage-selected fast tier (root `no-fast-tier`)
-- [ ] Task 3.1: Per-test `src/` line coverage recorder
+- [x] Task 3.1: Per-test `src/` line coverage recorder
   - Files: `test/unit/coverage.js` (new), `test/unit/helpers.js`, `test/unit/worker.js`
   - Test: `test/unit/compiler/fast-tier.test.js` (new; failing first: running `fixtures/harness/pass.test.js` through `run.js` with `TEST_COVERAGE_OUT` writes one record per test with `file`, `name`, `ms`, `ok` and a bitset whose lines include the body of a `src/` function the test calls and exclude an uncalled one; without the env var no inspector session is opened)
   - Done when: records are written per test for worker and sequential runs and `node test/unit/run.js compiler/fast-tier.test.js compiler/runner.test.js` passes.

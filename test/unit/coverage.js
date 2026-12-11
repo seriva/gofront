@@ -1,0 +1,162 @@
+// Per-test `src/` line coverage recorder for the fast-tier generator
+// (build-and-test-speed Phase 3).
+//
+// helpers.js starts a recorder only when TEST_COVERAGE_OUT is set: every test
+// body is bracketed by a discard (before) and a take (after), and the run
+// appends one JSONL record per test to `<TEST_COVERAGE_OUT>/<pid>-<threadId>.jsonl`.
+//
+// The bitset covers one bit per line of every `src/**/*.js` file, in sorted
+// path order (`files`, with each file's first line at `lineBase[i]`).  A line
+// is set when a precise-coverage byte range with a positive count covers any
+// byte of it.  Detailed coverage nests ranges (a block range inside a function
+// range); the innermost enclosing range's count decides, and a range inside an
+// uncalled function has count 0, so marking every range with count > 0 marks
+// exactly the executed bytes.
+//
+// `Profiler.takePreciseCoverage` is synchronous when posted with a callback:
+// the callback fires before `post` returns (probed 2026-12-12, Node 24).
+
+import { readdirSync, readFileSync } from "node:fs";
+import { Session } from "node:inspector";
+import { join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const UNIT_DIR = fileURLToPath(new URL(".", import.meta.url));
+const SRC_DIR = resolve(UNIT_DIR, "../../src");
+
+// Every `src/**/*.js`, sorted by path — the bitset's file order.
+export function srcFiles() {
+	const out = [];
+	const walk = (dir) => {
+		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+			const path = join(dir, entry.name);
+			if (entry.isDirectory()) walk(path);
+			else if (entry.name.endsWith(".js")) out.push(path);
+		}
+	};
+	walk(SRC_DIR);
+	return out.sort();
+}
+
+// Byte offset where each 0-based line of `source` starts; `[]` for no source.
+function lineStartOffsets(source) {
+	if (!source) return [];
+	const offsets = [0];
+	for (let i = 0; i < source.length; i++) {
+		if (source[i] === "\n") offsets.push(i + 1);
+	}
+	return offsets;
+}
+
+// Index of the line containing `offset` (binary search over line starts).
+function lineOf(lineStarts, offset) {
+	let lo = 0;
+	let hi = lineStarts.length - 1;
+	while (lo < hi) {
+		const mid = (lo + hi + 1) >> 1;
+		if (lineStarts[mid] <= offset) lo = mid;
+		else hi = mid - 1;
+	}
+	return lo;
+}
+
+// `session.post` with a callback runs synchronously and hands back the result.
+function postSync(session, method, params = {}) {
+	let result;
+	session.post(method, params, (err, res) => {
+		if (err) throw err;
+		result = res;
+	});
+	return result;
+}
+
+let state = null;
+
+// Opens the inspector session and starts precise coverage.  Returns the file
+// list the bitset is laid out over.
+export function startCoverage() {
+	const files = srcFiles();
+	const sources = files.map((f) => readFileSync(f, "utf8"));
+	const lineStarts = sources.map(lineStartOffsets);
+	const lineBase = [];
+	let totalLines = 0;
+	for (const starts of lineStarts) {
+		lineBase.push(totalLines);
+		totalLines += starts.length;
+	}
+	const urlToIndex = new Map(files.map((f, i) => [pathToFileURL(f).href, i]));
+	const session = new Session();
+	session.connect();
+	postSync(session, "Profiler.enable");
+	postSync(session, "Profiler.startPreciseCoverage", {
+		callCount: true,
+		detailed: true,
+	});
+	state = {
+		session,
+		files,
+		sources,
+		lineStarts,
+		lineBase,
+		totalLines,
+		urlToIndex,
+	};
+	return files;
+}
+
+// Throws away everything covered since the last take (or since start).
+export function discardCoverage() {
+	postSync(state.session, "Profiler.takePreciseCoverage");
+}
+
+// The lines covered since the last take/discard, as a base64 bitset over the
+// sorted `src/**/*.js` line layout.
+export function takeLines() {
+	const cov = postSync(state.session, "Profiler.takePreciseCoverage");
+	const bits = new Uint8Array(Math.ceil(state.totalLines / 8));
+	const set = (i) => {
+		bits[i >> 3] |= 1 << (i & 7);
+	};
+	for (const script of cov.result) {
+		const idx = state.urlToIndex.get(script.url);
+		if (idx === undefined) continue;
+		const starts = state.lineStarts[idx];
+		const base = state.lineBase[idx];
+		for (const fn of script.functions) {
+			for (const range of fn.ranges ?? []) {
+				if (range.count <= 0) continue;
+				const from = lineOf(
+					starts,
+					Math.min(range.startOffset, state.sources[idx].length),
+				);
+				const to = lineOf(
+					starts,
+					Math.min(
+						Math.max(range.endOffset - 1, range.startOffset),
+						state.sources[idx].length - 1,
+					),
+				);
+				for (let line = from; line <= to; line++) set(base + line);
+			}
+		}
+	}
+	return Buffer.from(bits).toString("base64");
+}
+
+// Decodes a recorded bitset back into the layout it was taken over:
+// `{ files, lineBase, lines }` with `lines` the set of flat line indices.
+export function decodeCoverage(b64) {
+	const files = srcFiles();
+	const lineBase = [];
+	let totalLines = 0;
+	for (const f of files) {
+		lineBase.push(totalLines);
+		totalLines += lineStartOffsets(readFileSync(f, "utf8")).length;
+	}
+	const bits = Buffer.from(b64, "base64");
+	const lines = new Set();
+	for (let i = 0; i < totalLines; i++) {
+		if (bits[i >> 3] & (1 << (i & 7))) lines.add(i);
+	}
+	return { files, lineBase, lines };
+}

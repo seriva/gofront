@@ -1,5 +1,6 @@
 // GoFront test helpers — shared across all test files
 import {
+	appendFileSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
@@ -8,10 +9,10 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
-import { isMainThread } from "node:worker_threads";
+import { isMainThread, threadId } from "node:worker_threads";
 import { checkSyntax } from "../../scripts/build-examples.js";
 import { instantiateWasm } from "../../src/backend/wasm/glue.js";
 import {
@@ -31,6 +32,7 @@ import { evictParseCacheUnder } from "../../src/link/parse-cache.js";
 import { evictStdlibTargetsUnder } from "../../src/link/stdlib.js";
 import { Parser } from "../../src/parser/index.js";
 import { isBuiltinPackage, resolveStdlibSource } from "../../src/resolver.js";
+import { discardCoverage, startCoverage, takeLines } from "./coverage.js";
 
 export {
 	checkSyntax,
@@ -728,18 +730,74 @@ function installExitHook() {
 	});
 }
 
+// ── Per-test src/ line coverage (TEST_COVERAGE_OUT) ─────────────
+//
+// scripts/gen-fast-tier.js runs the suite with TEST_COVERAGE_OUT set and
+// collects one JSONL record per test.  The session opens lazily on the first
+// test() call, so the run.js orchestrator (which never registers tests) never
+// opens one; worker threads and direct file runs each get their own.
+
+let coverage = null;
+let coverageOff = false;
+
+function coverageSession() {
+	if (coverage || coverageOff) return coverage;
+	const out = process.env.TEST_COVERAGE_OUT;
+	if (!out) {
+		coverageOff = true;
+		return null;
+	}
+	mkdirSync(out, { recursive: true });
+	coverage = startCoverage();
+	return coverage;
+}
+
+// The test file a record names: run.js and worker.js set __GOFRONT_TEST_FILE
+// (a "./"-relative path under test/unit); a direct file run falls back to
+// argv[1].
+function currentTestFile() {
+	if (globalThis.__GOFRONT_TEST_FILE) return globalThis.__GOFRONT_TEST_FILE;
+	const argv1 = process.argv[1];
+	if (!argv1) return "./unknown.test.js";
+	const rel = relative(__dirname, resolve(argv1)).split("\\").join("/");
+	return rel.startsWith("..") ? `./${basename(argv1)}` : `./${rel}`;
+}
+
+function recordCoverage(name, ok, ms) {
+	try {
+		const rec = {
+			file: currentTestFile(),
+			name,
+			ms: Math.round(ms * 100) / 100,
+			ok,
+			lines: takeLines(),
+		};
+		appendFileSync(
+			join(process.env.TEST_COVERAGE_OUT, `${process.pid}-${threadId}.jsonl`),
+			`${JSON.stringify(rec)}\n`,
+		);
+	} catch {
+		// A broken recorder must never fail the test it measures.
+	}
+}
+
 // Runs one test body now. A synchronous test reports at once and returns
 // undefined; an async one returns a promise that settles once it has reported.
 // Its timeout starts here, when `fn` starts.
 function runTest(slot, name, fn) {
+	const recording = coverageSession();
+	if (recording) discardCoverage();
+	const t0 = performance.now();
 	let result;
 	try {
 		result = fn();
 	} catch (e) {
+		if (recording) recordCoverage(name, false, performance.now() - t0);
 		reportFail(slot, name, e);
 		return undefined;
 	}
 	if (!(result && typeof result.then === "function")) {
+		if (recording) recordCoverage(name, true, performance.now() - t0);
 		reportPass(slot, name);
 		return undefined;
 	}
@@ -757,14 +815,23 @@ function runTest(slot, name, fn) {
 		};
 		const timer = setTimeout(
 			() =>
-				settle(() =>
-					reportFail(slot, name, new Error(`timed out after ${ms}ms`)),
-				),
+				settle(() => {
+					if (recording) recordCoverage(name, false, performance.now() - t0);
+					reportFail(slot, name, new Error(`timed out after ${ms}ms`));
+				}),
 			ms,
 		);
 		result.then(
-			() => settle(() => reportPass(slot, name)),
-			(e) => settle(() => reportFail(slot, name, e)),
+			() =>
+				settle(() => {
+					if (recording) recordCoverage(name, true, performance.now() - t0);
+					reportPass(slot, name);
+				}),
+			(e) =>
+				settle(() => {
+					if (recording) recordCoverage(name, false, performance.now() - t0);
+					reportFail(slot, name, e);
+				}),
 		);
 	});
 }

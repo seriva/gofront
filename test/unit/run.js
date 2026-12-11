@@ -141,6 +141,9 @@ const queue =
 if (process.env.TEST_PARALLEL === "0") {
 	for (const path of queue) {
 		const file = displayName(path);
+		// The coverage recorder (TEST_COVERAGE_OUT) names each record with the
+		// test file it belongs to, relative to test/unit.
+		globalThis.__GOFRONT_TEST_FILE = `./${file}`;
 		resetTestStats();
 		await import(path);
 		await waitForPending();
