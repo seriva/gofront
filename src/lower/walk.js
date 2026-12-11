@@ -70,13 +70,14 @@ export function someChild(node, pred) {
 /**
  * Rewrites the children of `node` through `visit`, assigning a slot only when
  * the visitor returned a replacement node.  Side-table (`_`) keys are skipped,
- * so a rewrite never touches `_type` and friends.
+ * so a rewrite never touches `_type` and friends.  The visitor is called as
+ * `visit(child, key)`; walkers that only need the child ignore `key`.
  */
 export function mapChildren(node, visit) {
 	for (const key in node) {
 		if (isSideTableKey(key)) continue;
 		const child = node[key];
-		const next = visit(child);
+		const next = visit(child, key);
 		if (next !== child) node[key] = next;
 	}
 }

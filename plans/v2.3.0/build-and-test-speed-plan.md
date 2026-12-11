@@ -173,7 +173,7 @@ Probes ran at `main` `f400f78e` (2026-12-09) on a 24-core WSL2 machine, Node 25.
   - Files: `src/link/wasm.js`, `src/backend/wasm/prescan.js`
   - Test: `test/unit/compiler/link.test.js` (failing first: `visitSlots` is gone — `lowerStdlibRefs`/`dequalifyBundledRefs` rewrite a nested `SelectorExpr` through `mapChildren`; a static check that neither file contains `Object.keys(node)`/`Object.keys(n)` child loops)
   - Done when: both files use `forEachChild`/`someChild`/`mapChildren` for child iteration, the example hash check is unchanged, and `node test/unit/run.js compiler/link.test.js wasm/stdlib.test.js types/generics.test.js` passes.
-- [ ] Task 2.3: Route the WASM backend scans through `walk.js`
+- [x] Task 2.3: Route the WASM backend scans through `walk.js`
   - Files: `src/backend/wasm/index.js`, `src/backend/wasm/method-expr.js`, `src/backend/wasm/variadic.js`
   - Test: `test/unit/wasm/encode.test.js` (failing first: static check that the three files contain no `Object.keys(node)` child loops); existing `wasm/` method-expression, variadic and map tests stay green
   - Done when: `scanMapTypes`, the `index.js:499` walker, `desugar` and `desugarVariadics` iterate children via `walk.js`, the example hash check is unchanged, and `node test/unit/run.js wasm/maps.test.js wasm/generics.test.js language/value-semantics.test.js` passes.

@@ -10,6 +10,7 @@
 // receiver and method types are concrete, on the WASM pipeline's own copy of
 // the programs.
 
+import { mapChildren } from "../../lower/walk.js";
 import { isVoid } from "../../typechecker/types.js";
 import { typeToTypeNode as toNode } from "./monomorph.js";
 
@@ -395,18 +396,13 @@ function desugar(node, ctx) {
 		}
 		return changed;
 	}
-	for (const key of Object.keys(node)) {
-		if (key.charCodeAt(0) === 95) continue; // "_" side tables
-		const r = rewrite(
-			node[key],
-			node.kind === "CallExpr" && key === "func",
-			ctx,
-		);
-		if (r) {
-			node[key] = r;
-			changed = true;
-		}
-		changed = desugar(node[key], ctx) || changed;
-	}
+	mapChildren(node, (child, key) => {
+		const r = rewrite(child, node.kind === "CallExpr" && key === "func", ctx);
+		if (r) changed = true;
+		// The replacement is desugared before `mapChildren` assigns it, so the
+		// assigned node is already desugared like the old in-place rewrite.
+		changed = desugar(r ?? child, ctx) || changed;
+		return r ?? child;
+	});
 	return changed;
 }

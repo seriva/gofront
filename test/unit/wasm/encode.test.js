@@ -580,6 +580,24 @@ test("neither link/wasm.js nor compiler.js imports lower", () => {
 	}
 });
 
+test("wasm backend child loops iterate via walk.js, not Object.keys", () => {
+	for (const file of [
+		"../../../src/backend/wasm/index.js",
+		"../../../src/backend/wasm/method-expr.js",
+		"../../../src/backend/wasm/variadic.js",
+	]) {
+		const src = readFileSync(new URL(file, import.meta.url), "utf8");
+		assert(
+			!/(^|[^.\w])Object\.keys\(\s*node\s*\)/.test(src),
+			`${file} must not iterate children with an Object.keys(node) loop`,
+		);
+		assert(
+			/lower\/walk\.js/.test(src),
+			`${file} must route child iteration through walk.js`,
+		);
+	}
+});
+
 test("wasm/index.js does not import the lexer, parser or typechecker", () => {
 	const src = readFileSync(
 		new URL("../../../src/backend/wasm/index.js", import.meta.url),
