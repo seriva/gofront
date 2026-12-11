@@ -11,9 +11,11 @@ import { mergeCompilationChunks } from "../../../src/link/sourcemap.js";
 import { checkGeneratedGo, mangleStdlibAst } from "../../../src/link/stdlib.js";
 import {
 	checkLinkCollisions,
+	copyLinkPrograms,
 	dequalifyBundledRefs,
 	lowerStdlibRefs,
 } from "../../../src/link/wasm.js";
+import { reachableStdlibDecls } from "../../../src/lower/reachability.js";
 import { forEachChild } from "../../../src/lower/walk.js";
 import { Parser } from "../../../src/parser/index.js";
 import {
@@ -556,4 +558,68 @@ test("dequalifyBundledRefs swaps a bundled-package selector for an Ident in its 
 	const call = { kind: "CallExpr", func: original, args: [] };
 	dequalifyBundledRefs({ kind: "Program", decls: [call] }, new Set(["pkg"]));
 	assertReplacedIdent(original, call.func, "Helper");
+});
+
+section("Link — copyLinkPrograms");
+
+// Parses `source` as one Go file.
+function parseSource(source, filename = "main.go") {
+	return new Parser(
+		new Lexer(source, filename).tokenize(),
+		filename,
+		source,
+	).parse();
+}
+
+test("only the reached stdlib declarations are copied into the link", () => {
+	const user = parseSource(
+		`package main\n\nimport "fmt"\n\nfunc main() {\n\tfmt.Println("hi")\n}\n`,
+		"main.go",
+	);
+	const std = parseSource(
+		`package fmt\n\nfunc Println(a ...any) {}\n\nfunc Unused() {}\n\ntype Dead struct{ n int }\n`,
+		"fmt.go",
+	);
+	const programs = [user, std];
+	const reached = reachableStdlibDecls([user], [std]);
+	const preDropped = new Set();
+	const copies = copyLinkPrograms(programs, reached, true, preDropped);
+	assertEqual(reached.size, 1, "Println is the only reached stdlib decl");
+	const stdCopy = copies[1];
+	assertEqual(
+		stdCopy.decls.map((d) => d.name).join(","),
+		"Println",
+		"unreached decls are filtered out before the copy",
+	);
+	assert(stdCopy.decls[0] !== std.decls[0], "the copy is a fresh AST");
+	assert(stdCopy !== std, "the program itself is copied");
+	assert(copies[0] !== user, "the user program is copied too");
+	assert(preDropped.has("Dead"), "the dropped TypeDecl name is recorded");
+});
+
+test("user programs are copied whole when they are not stdlib", () => {
+	const user = parseSource("package main\n\nfunc main() {}\n", "main.go");
+	const copies = copyLinkPrograms([user], new Set(user.decls), false);
+	assertEqual(copies[0].decls.length, 1);
+	assert(copies[0] !== user, "the user program is copied too");
+});
+
+test("a checked lazy body keeps its checked copy in the link", () => {
+	const user = parseSource("package main\n\nfunc main() { f() }\n", "main.go");
+	const std = parseSource("package s\n\nfunc f() {}\n\nfunc g() {}\n", "s.go");
+	let ensured = 0;
+	std.decls[0]._ensure = () => {
+		ensured++;
+		return null;
+	};
+	std.decls[0]._checked = () => ({
+		...std.decls[0],
+		kind: "FuncDecl",
+		checked: true,
+	});
+	const reached = reachableStdlibDecls([user], [std]);
+	assertEqual(ensured, 1, "the reach lazily checked the reached decl");
+	const copies = copyLinkPrograms([user, std], reached, true);
+	const fCopy = copies[1].decls[0];
+	assertEqual(fCopy.checked, true, "checkedDecl hands out the checked copy");
 });
