@@ -8,6 +8,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ## [Unreleased]
 
 ### Changed
+- **Breaking:** comparing a browser function held in an `any` or interface with `==`, `!=` or a `switch` case now panics as Go does for uncomparable func values; compare the function with `nil` or keep the original reference instead (see the compatibility table in the Go compatibility guide).
 - **Faster, leaner builds**: WebAssembly output is encoded with far less memory on large builds and large embedded assets, `math.Float64bits` and the other float-bit functions and `crypto/rand` no longer allocate on every call in generated JavaScript, and cached packages are no longer copied before each emit. There are no language or CLI changes.
 
 ### Fixed
