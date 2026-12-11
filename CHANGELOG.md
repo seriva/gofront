@@ -7,6 +7,10 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-11
+
+GoFront 2.2 closes the correctness gaps left after 2.0 and 2.1: valid Go that failed to compile or run correctly on JavaScript or WebAssembly now behaves as Go does, and builds are faster and use less memory. The **Breaking** entry below makes comparing an uncomparable function panic, as Go does.
+
 ### Changed
 - **Breaking:** comparing a browser function held in an `any` or interface with `==`, `!=` or a `switch` case now panics as Go does for uncomparable func values; compare the function with `nil` or keep the original reference instead (see the compatibility table in the Go compatibility guide).
 - **Faster, leaner builds**: WebAssembly output is encoded with far less memory on large builds and large embedded assets, `math.Float64bits` and the other float-bit functions and `crypto/rand` no longer allocate on every call in generated JavaScript, and cached packages are no longer copied before each emit. There are no language or CLI changes.

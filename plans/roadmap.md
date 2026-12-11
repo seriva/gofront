@@ -20,7 +20,7 @@ features (e.g. `plans/v1.8.0/`).
 
 ## v2.2.0
 
-**Theme: Post-2.0.0 cleanup & compiler shrinking (Idea).** Follow-up pass after v2.0.0 ships to trim accumulated SLOC in `test/` and `src/` once the v2.0.0 checker, WASM, and typed-web-platform refactors have settled.
+**Theme: Post-2.0.0 cleanup & compiler shrinking (Released 2026-12-11).** Follow-up pass after v2.0.0 ships to trim accumulated SLOC in `test/` and `src/` once the v2.0.0 checker, WASM, and typed-web-platform refactors have settled.
 
 **Order (2026-12-07).** After v2.1.0 (at least `wasm-backend-fixes` and `checker-generics-and-scopes`, which hand `v128Conv`, `compileWasmModule` and `R8`/`R9` to these plans). One plan at a time, each run end to end: `test-suite-hardening` (faster suite and guardrails first) → `post-2.0-cleanup` (dead code and shared helpers before refactors; its `_emitMapBucketProbe` lands before hardening Task 5.2) → `correctness-fixes` → `js-codegen-semantics` (user-visible bug fixes) → `compiler-architecture-hardening` (module state, `PackageCache`, `link/` rewrites, then Biome rules to `"error"`) → `compiler-pipeline-and-ir` (read-only `CodeGen` builds on hardening's `link/` and compile-state changes). Each plan that creates a file listed in `plan-paths.test.js` `EXEMPT` removes that entry in the same task.
 
