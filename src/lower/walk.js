@@ -9,7 +9,11 @@ function isSideTableKey(key) {
 
 /** Calls `fn(child)` for every non-side-table property of `node`. */
 export function forEachChild(node, fn) {
-	for (const key of Object.keys(node)) {
+	// `for…in` walks the same own enumerable string keys as `Object.keys`
+	// without the array allocation; AST nodes are plain objects, so no
+	// inherited enumerable keys can sneak in (tokens and other class
+	// instances keep their methods on the prototype, which is not enumerable).
+	for (const key in node) {
 		if (isSideTableKey(key)) continue;
 		fn(node[key]);
 	}
@@ -56,11 +60,25 @@ export function declaredTypeNames(programs) {
 
 /** True when `pred(child)` holds for some non-side-table property of `node`. */
 export function someChild(node, pred) {
-	for (const key of Object.keys(node)) {
+	for (const key in node) {
 		if (isSideTableKey(key)) continue;
 		if (pred(node[key])) return true;
 	}
 	return false;
+}
+
+/**
+ * Rewrites the children of `node` through `visit`, assigning a slot only when
+ * the visitor returned a replacement node.  Side-table (`_`) keys are skipped,
+ * so a rewrite never touches `_type` and friends.
+ */
+export function mapChildren(node, visit) {
+	for (const key in node) {
+		if (isSideTableKey(key)) continue;
+		const child = node[key];
+		const next = visit(child);
+		if (next !== child) node[key] = next;
+	}
 }
 
 /**
@@ -94,17 +112,42 @@ const STRUCTURAL_SIDE_KEYS = new Set(["_namedReturns"]);
  * well (the parse-time structures of a pristine AST, e.g. `_embeds`). Values
  * that hold internal state (an `Error`, a `Map`, …) are shared; other class
  * instances (tokens) are copied with their prototype.
+ *
+ * Plain objects (the AST nodes the passes rewrite) take a fast path: an
+ * object literal copy through `for…in`, falling back to the descriptor-based
+ * path below when a node hides own properties (templ nodes keep their parsed
+ * Go on non-enumerable keys).
  */
 export function cloneAst(node, { cloneSide = false } = {}, seen = new Map()) {
+	return cloneValue(node, cloneSide, seen);
+}
+
+function cloneValue(node, cloneSide, seen) {
 	if (!node || typeof node !== "object") return node;
 	const prev = seen.get(node);
 	if (prev) return prev;
 	const isArray = Array.isArray(node);
 	if (!isArray && isOpaque(node)) return node;
+	if (!isArray && Object.getPrototypeOf(node) === Object.prototype) {
+		const copy = {};
+		seen.set(node, copy);
+		let enumerated = 0;
+		for (const k in node) {
+			enumerated++;
+			if (isSideTableKey(k) && !cloneSide && !STRUCTURAL_SIDE_KEYS.has(k)) {
+				copy[k] = node[k];
+			} else {
+				copy[k] = cloneValue(node[k], cloneSide, seen);
+			}
+		}
+		// A count mismatch means hidden own properties exist; redo the copy
+		// through the descriptor-based path (the partial copy is discarded).
+		if (enumerated === Object.getOwnPropertyNames(node).length) return copy;
+	}
 	const copy = isArray ? [] : Object.create(Object.getPrototypeOf(node));
 	seen.set(node, copy);
 	if (isArray) {
-		for (const n of node) copy.push(cloneAst(n, { cloneSide }, seen));
+		for (const n of node) copy.push(cloneValue(n, cloneSide, seen));
 		return copy;
 	}
 	// Own non-enumerable properties (templ nodes keep their parsed Go
@@ -114,7 +157,7 @@ export function cloneAst(node, { cloneSide = false } = {}, seen = new Map()) {
 		const v =
 			isSideTableKey(k) && !cloneSide && !STRUCTURAL_SIDE_KEYS.has(k)
 				? d.value
-				: cloneAst(d.value, { cloneSide }, seen);
+				: cloneValue(d.value, cloneSide, seen);
 		if (d.enumerable) copy[k] = v;
 		else
 			Object.defineProperty(copy, k, {

@@ -165,7 +165,7 @@ Probes ran at `main` `f400f78e` (2026-12-09) on a 24-core WSL2 machine, Node 25.
   - Done when: `lower()` is called only inside `compileWasmModule` after monomorphisation and desugaring, both callers pass options as the third argument, the example hash check is unchanged, and `node test/perf/dev-rebuild.js --only hybrid` passes its 200 ms gate.
 
 ### Phase 2: One fast AST traversal (root `reflective-walk`)
-- [ ] Task 2.1: Fast `forEachChild`/`someChild`, `mapChildren`, plain-object `cloneAst`
+- [x] Task 2.1: Fast `forEachChild`/`someChild`, `mapChildren`, plain-object `cloneAst`
   - Files: `src/lower/walk.js`
   - Test: `test/unit/compiler/walk.test.js` (new; failing first: `mapChildren` replaces only changed slots and skips `_` keys; `forEachChild` visits the same children in the same order as `Object.keys` minus `_` keys on parsed stdlib ASTs; `cloneAst` of parsed + checked ASTs deep-equals the previous algorithm's output (kept in the test as a reference implementation), preserves shared-node identity, shares `_type` by reference, clones `_namedReturns`, and copies token/templ nodes with their prototype and non-enumerable keys)
   - Done when: the new tests and `node test/unit/run.js compiler/ast-reusability.test.js compiler/lower.test.js compiler/templ.test.js` pass.
