@@ -7,6 +7,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+- **Faster WebAssembly builds**: builds and `gofront dev` rebuilds of projects with `wasm` packages are faster — the standard library code a program uses is no longer copied in full and analysed twice on every build, and the compiler's AST traversals are leaner. There are no language or CLI changes.
+
 ## [2.2.0] - 2026-12-11
 
 GoFront 2.2 closes the correctness gaps left after 2.0 and 2.1: valid Go that failed to compile or run correctly on JavaScript or WebAssembly now behaves as Go does, and builds are faster and use less memory. The **Breaking** entry below makes comparing an uncomparable function panic, as Go does.

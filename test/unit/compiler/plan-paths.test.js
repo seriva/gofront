@@ -39,7 +39,6 @@ const EXEMPT = {
 	"plans/v2.3.0/build-and-test-speed-plan.md": [
 		["scripts/gen-fast-tier.js", "created by this plan (Task 3.2)"],
 		["test/unit/compiler/fast-tier.test.js", "created by this plan (Task 3.1)"],
-		["test/unit/compiler/walk.test.js", "created by this plan (Task 2.1)"],
 		["test/unit/coverage.js", "created by this plan (Task 3.1)"],
 		["test/unit/fast-tier.json", "created by this plan (Task 3.2)"],
 	],

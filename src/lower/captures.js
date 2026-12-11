@@ -179,10 +179,7 @@ function hasReturnInNode(n) {
 			return;
 		}
 		if (x.kind === "FuncLit" && !x._isYieldClosure) return;
-		for (const k of Object.keys(x)) {
-			if (k.startsWith("_")) continue;
-			check(x[k]);
-		}
+		forEachChild(x, check);
 	};
 	check(n);
 	return found;
@@ -204,10 +201,7 @@ function hasIteratorWithReturn(body, ctx) {
 				return;
 			}
 		}
-		for (const k of Object.keys(x)) {
-			if (k.startsWith("_")) continue;
-			check(x[k]);
-		}
+		forEachChild(x, check);
 	};
 	check(body);
 	return found;

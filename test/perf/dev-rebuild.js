@@ -5,7 +5,7 @@
 // filled.  Gate: every case's median warm rebuild stays under its own gate.
 // The `gom`/`simple` cases build the JS target (`forceTarget: "js"`, 35 ms);
 // the `hybrid` case builds the example's declared targets (`sim` is `wasm`),
-// gated at 200 ms.
+// gated at 180 ms.
 //
 // Usage:
 //   node test/perf/dev-rebuild.js [--runs 20] [--json] [--only <name>]
@@ -30,7 +30,7 @@ import { PackageCache } from "../../src/link/package-cache.js";
 export const CASES = [
 	{ name: "gom", forceTarget: "js", gateMs: 35 },
 	{ name: "simple", forceTarget: "js", gateMs: 35 },
-	{ name: "hybrid", forceTarget: undefined, gateMs: 200 },
+	{ name: "hybrid", forceTarget: undefined, gateMs: 180 },
 ];
 
 const exampleDir = (name) =>

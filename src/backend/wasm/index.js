@@ -6,6 +6,7 @@ import {
 	getOrCreateIteratorFuncLit,
 	isIteratorRangeFor,
 } from "../../lower/range.js";
+import { forEachChild } from "../../lower/walk.js";
 import { ERROR, isExported } from "../../typechecker/types.js";
 import {
 	addBoundaryHelpers,
@@ -497,10 +498,7 @@ function createClosureLifter() {
 			);
 			return;
 		}
-		for (const key of Object.keys(node)) {
-			if (key.startsWith("_")) continue;
-			scanClosures(node[key], rootFn, enclosingFn);
-		}
+		forEachChild(node, (child) => scanClosures(child, rootFn, enclosingFn));
 	}
 
 	return { closures, scanClosures };
@@ -688,10 +686,7 @@ function scanMapTypes(node, mod, checker) {
 			mod.getMapType(keyGoType, valGoType);
 		}
 	}
-	for (const key of Object.keys(node)) {
-		if (key.startsWith("_")) continue;
-		scanMapTypes(node[key], mod, checker);
-	}
+	forEachChild(node, (child) => scanMapTypes(child, mod, checker));
 }
 
 // Step 1e: per-map-type helper functions.

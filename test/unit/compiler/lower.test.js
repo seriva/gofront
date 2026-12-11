@@ -402,6 +402,23 @@ func (c *Counter) Run() {
 	assert.ok(res.functions.has(run));
 });
 
+test("lower/walk: emit.js and captures.js iterate children via walk.js", () => {
+	for (const file of [
+		"../../../src/backend/wasm/emit.js",
+		"../../../src/lower/captures.js",
+	]) {
+		const src = readFileSync(new URL(file, import.meta.url), "utf8");
+		assert(
+			!/(^|[^.\w])Object\.keys\(\s*(x|node)\s*\)/.test(src),
+			`${file} must not iterate children with an Object.keys(x/node) loop`,
+		);
+		assert(
+			/from\s+"[^"]*walk\.js"/.test(src),
+			`${file} must route child iteration through walk.js`,
+		);
+	}
+});
+
 test("lower/gen-types: fmt and json generators share helpers from gen-types", () => {
 	for (const name of [
 		"methodOf",

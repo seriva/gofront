@@ -1,6 +1,8 @@
 // GoFront test suite — src/link/ (source-map merging, wasm unit linking,
 // Go-source stdlib name mangling)
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { Lexer } from "../../../src/lexer/lexer.js";
 import {
 	mangleCollidingValues,
@@ -23,6 +25,7 @@ import {
 	assert,
 	assertEqual,
 	assertThrows,
+	ROOT,
 	section,
 	test,
 } from "../helpers.js";
@@ -666,4 +669,53 @@ test("a checked lazy body keeps its checked copy in the link", () => {
 		undefined,
 		"the stored decl stays unchecked",
 	);
+});
+
+section("Link — child iteration routes through src/lower/walk.js");
+
+test("link/wasm.js and backend/wasm/prescan.js have no hand-rolled Object.keys child loops", () => {
+	for (const rel of ["src/link/wasm.js", "src/backend/wasm/prescan.js"]) {
+		const source = readFileSync(join(ROOT, rel), "utf8");
+		assert(
+			!/Object\.keys\((node|n)\)/.test(source),
+			`${rel} still iterates children with an Object.keys loop`,
+		);
+	}
+	const linkSource = readFileSync(join(ROOT, "src/link/wasm.js"), "utf8");
+	assert(
+		!linkSource.includes("visitSlots"),
+		"visitSlots is gone; mapChildren from walk.js replaces it",
+	);
+});
+
+test("lowerStdlibRefs rewrites a selector nested two slots deep through mapChildren", () => {
+	const original = sel({ _stdName: "cmp_Option" });
+	const bin = {
+		kind: "BinaryExpr",
+		op: "+",
+		left: original,
+		right: { kind: "Ident", name: "y" },
+	};
+	const call = {
+		kind: "CallExpr",
+		func: { kind: "Ident", name: "use" },
+		args: [bin],
+	};
+	lowerStdlibRefs(call);
+	assertReplacedIdent(original, call.args[0].left, "cmp_Option");
+});
+
+test("dequalifyBundledRefs rewrites a bundled selector nested in an array slot through mapChildren", () => {
+	const original = sel({
+		expr: { kind: "Ident", name: "pkg" },
+		field: "Helper",
+	});
+	const list = { kind: "ArrayLit", elements: [original] };
+	const call = {
+		kind: "CallExpr",
+		func: { kind: "Ident", name: "use" },
+		args: [list],
+	};
+	dequalifyBundledRefs(call, new Set(["pkg"]));
+	assertReplacedIdent(original, call.args[0].elements[0], "Helper");
 });
