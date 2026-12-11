@@ -1,7 +1,7 @@
 # JS Codegen Value Semantics — Design Plan
 
 **Version:** v2.2.0  
-**Status:** In Progress  
+**Status:** Completed (2026-12-11)  
 **Base branch:** main  
 **Related:** Scheduled from `plans/follow-ups.md` on 2026-12-01 (`/bs-plan follow-ups`, all clusters scheduled by user); moved from v2.1.0 to v2.2.0 on 2026-12-07. Origin PRs #253, #325, #326, #329, #340, #341, #343, #344, #349, #350, #351, #353. Run after [js-dynamic-types-plan.md](../v2.1.0/js-dynamic-types-plan.md) Phase 1 (both touch `src/backend/js/expressions.js`); Phase 7 Task 7.4 needs js-dynamic-types Phase 2 (`__ifeq` panics on uncomparable dynamic types). Phases 1, 5 and 6 also fix the matching `wasm` paths (one root per backend pair). Reviewed 2026-12-01 (`/bs-plan review`): F143–F145 moved to Excluded and F157 set to Go's panic by user decision.  
 **Release note:** More valid Go behaves the same in JavaScript as in Go: local names that match an imported package or its members, `true`/`yield`/`int32` used as names in generic code, taking the address of loop variables, `range` over an array pointer, whole-array stores through pointers, `&T{…}` elided in literals of array, slice and map pointers, and generic byte-slice `append`/struct `copy` now match Go, and so does WebAssembly for package member names, array stores, `range` over array pointers and elided pointer literals. Browser functions stored in Go variables or slices are now called as in Go, and comparing two of them inside interfaces panics as it does in Go.
