@@ -319,6 +319,8 @@ export const typeInfoGenMethods = {
 		if (isAny(u) || u?.kind === "interface") k = "iface";
 		else if (u?.kind === "basic") k = u.name;
 		else if (u?.kind === "pointer") k = "ptr";
+		// A `.d.ts` object keys a map by identity, as a pointer does.
+		else if (u?.kind === "namespace" && u._dtsType) k = "obj";
 		else if (u?.kind === "slice") {
 			const elem = u.elem?.kind === "basic" ? u.elem.name : null;
 			if (elem === "byte" || elem === "uint8") k = "[]byte";
@@ -466,8 +468,7 @@ export const typeInfoGenMethods = {
 
 	// The call tagging the value `js` with the type tag `tag` (JS source) as
 	// it enters an interface from static type `t`.
-	// `host`: the value is a function JavaScript implements (see `__ity`).
-	_ityCall(js, tag, t, host = false) {
+	_ityCall(js, tag, t) {
 		this.useHelper("ifaceBox");
 		// A `.d.ts` object is tagged in a side table, never on the object, and
 		// so is a frozen slice or map of them.
@@ -476,7 +477,6 @@ export const typeInfoGenMethods = {
 		// A complex value is a shared immutable object: the box that carries
 		// the tag is a copy, so another box of the same object keeps its type.
 		if (isPlainComplex64(t)) js = `{ ...${js} }`;
-		if (host) return `__ity(${js}, ${tag}, 0, 0, 0, 1)`;
 		const ptrDesc = this._arrayAnonPtrDescExpr(t);
 		if (ptrDesc) {
 			this.useHelper("ifap");
@@ -686,6 +686,9 @@ export const typeInfoGenMethods = {
 		switch (u.kind) {
 			case "pointer":
 				return 1;
+			// A `.d.ts` object keys by identity, as a pointer does.
+			case "namespace":
+				return u._dtsType ? 1 : null;
 			case "interface":
 				return 2;
 			case "array": {

@@ -940,6 +940,52 @@ func main() {
 	assertEqual(runJs(js), "true");
 });
 
+test("a stored browser function assigned a parameter an inner block's variable shadows is called as Go calls", () => {
+	const js = compiled(`import "fmt"
+
+type MyInt int
+
+func run(other func(...any), x MyInt, arr [2]int) {
+	fn := console.log
+	fn = other
+	if false {
+		other := console.warn
+		_ = other
+	}
+	fn(x, arr)
+}
+
+func main() {
+	var kept []any
+	arr := [2]int{1, 2}
+	run(func(a ...any) { kept = a }, 5, arr)
+	arr[0] = 9
+	fmt.Printf("%T %v\\n", kept[0], kept[1])
+}`);
+	assertEqual(runJs(js), "main.MyInt [1 2]");
+});
+
+test("a stored browser function assigned a member of a local that shadows the browser global is called as Go calls", () => {
+	const js = compiled(`import "fmt"
+
+type MyInt int
+
+type FakeConsole struct{ log func(...any) }
+
+func main() {
+	var x MyInt = 5
+	arr := [2]int{1, 2}
+	var kept []any
+	fn := console.error
+	console := FakeConsole{log: func(a ...any) { kept = a }}
+	fn = console.log
+	fn(x, arr)
+	arr[0] = 9
+	fmt.Printf("%T %v\\n", kept[0], kept[1])
+}`);
+	assertEqual(runJs(js), "main.MyInt [1 2]");
+});
+
 test("a stored browser function a short variable redeclaration assigns is called as Go calls", () => {
 	const js = compiled(`type MyInt int
 
@@ -1916,6 +1962,226 @@ test("a direct call of a variadic browser function stays unwrapped", () => {
 	console.log(xs...)
 }`);
 	absent(js, "__hva");
+});
+
+section("Slices of variadic browser functions");
+
+// Runs `src` against a host whose `hs` holds two functions that record what
+// they are called with.
+const runHostSlice = (src) => {
+	const r = compileDts(
+		`declare var hs: ((...a: any[]) => void)[];
+declare function check(hs: ((...a: any[]) => void)[]): void;
+declare function note(n: number): void;`,
+		body(`import "js:./types.d.ts"
+
+${src}`),
+	);
+	assertEqual((r.errors ?? []).map((e) => e.message).join(), "");
+	const seen = [];
+	const mk =
+		(name) =>
+		(...a) =>
+			seen.push(`${name}${JSON.stringify(a)}`);
+	const fns = [mk("f0"), mk("f1")];
+	const host = [...fns];
+	runJs(r.js, {
+		hs: host,
+		note: (n) => seen.push(`kept=${n}`),
+		check: (h) => seen.push(`same=${h[0] === fns[0]} ${h[1] === fns[0]}`),
+	});
+	return seen.join(" ");
+};
+
+test("a variadic browser function read from a Go slice of func values receives its spread arguments", () => {
+	assertEqual(
+		runHostSlice(`func call(gs []func(...any), xs []any) {
+	for _, g := range gs {
+		g(xs...)
+	}
+	h := gs[1]
+	h(xs...)
+}
+
+func main() { call(hs, []any{"a", "b"}) }`),
+		'f0["a","b"] f1["a","b"] f1["a","b"]',
+	);
+});
+
+test("a variadic browser function of a slice passed for a type parameter receives its spread arguments", () => {
+	assertEqual(
+		runHostSlice(`func run[T any](h []T, f func(T)) { f(h[0]) }
+
+func main() {
+	xs := []any{"a", "b"}
+	run(hs, func(g func(...any)) { g(xs...) })
+}`),
+		'f0["a","b"]',
+	);
+});
+
+test("a write through a Go slice of func values is seen through the host slice", () => {
+	assertEqual(
+		runHostSlice(`func set(gs []func(...any), f func(...any)) {
+	gs[1] = gs[0]
+	gs[0] = f
+}
+
+func main() {
+	var kept []any
+	set(hs, func(a ...any) { kept = a })
+	check(hs)
+	hs[0]("x")
+	note(float64(len(kept)))
+}`),
+		"same=false true kept=1",
+	);
+});
+
+section("Assignment to a browser method");
+
+test("a Go function is stored to a method a declaration file lists", () => {
+	const r = compileDts(
+		`declare namespace NS { function fn(...a: any[]): void }
+declare function note(s: string): void;`,
+		body(`import "fmt"
+import "js:./types.d.ts"
+
+func main() {
+	n := 0
+	NS.fn = func(a ...any) { n++ }
+	NS.fn()
+	NS.fn()
+	note(fmt.Sprint("go ", n))
+}`),
+	);
+	assertEqual((r.errors ?? []).map((e) => e.message).join(), "");
+	absent(r.js, "?.bind(NS) =");
+	const seen = [];
+	const NS = { fn: () => seen.push("host") };
+	runJs(r.js, { NS, note: (s) => seen.push(s) });
+	assertEqual(seen.join(), "go 2");
+});
+
+section("Browser functions in interfaces");
+
+test("a browser function in an interface is uncomparable as a Go func is", () => {
+	const r = compileDts(
+		`declare function onEv(...a: any[]): void;
+declare function note(s: string): void;`,
+		body(`import "fmt"
+import "js:./types.d.ts"
+
+type I interface{}
+
+func try(f func() bool) {
+	defer func() {
+		if r := recover(); r != nil {
+			note(fmt.Sprint(r))
+		}
+	}()
+	note(fmt.Sprint(f()))
+}
+
+func main() {
+	var a interface{} = onEv
+	try(func() bool { return a == interface{}(onEv) })
+	try(func() bool { return a != I(onEv) })
+	try(func() bool {
+		switch a {
+		case I(onEv):
+			return true
+		}
+		return false
+	})
+	try(func() bool { return a == nil })
+}`),
+	);
+	assertEqual((r.errors ?? []).map((e) => e.message).join(), "");
+	const seen = [];
+	runJs(r.js, { onEv: () => {}, note: (s) => seen.push(s) });
+	const panic =
+		"runtime error: comparing uncomparable type func(...interface {})";
+	assertEqual(seen.join("\n"), [panic, panic, panic, "false"].join("\n"));
+});
+
+section("Maps keyed by browser objects");
+
+// Runs `src` against a host with two distinct objects of one declared type.
+const runObjectKeys = (src) => {
+	const r = compileDts(
+		`interface Plain { a: number }
+declare namespace dom { interface Element { id: string } }
+declare var plainObj: Plain;
+declare var e1: dom.Element;
+declare var e2: dom.Element;
+declare function note(s: string): void;`,
+		body(`import "fmt"
+import "maps"
+import "js:./types.d.ts"
+
+var _ = maps.Clone[map[int]int]
+
+${src}`),
+	);
+	assertEqual((r.errors ?? []).map((e) => e.message).join(), "");
+	const seen = [];
+	runJs(r.js, {
+		plainObj: { a: 1, [Symbol.toStringTag]: "Plain" },
+		e1: { id: "x" },
+		e2: { id: "x" },
+		note: (s) => seen.push(s),
+	});
+	return seen.join("|");
+};
+
+test("a map keyed by a declared object type prints and keeps the object as its key", () => {
+	assertEqual(
+		runObjectKeys(`func main() {
+	m := map[Plain]string{plainObj: "v"}
+	note(fmt.Sprintf("%v", m))
+	for k := range m {
+		note(fmt.Sprint(k == plainObj))
+	}
+}`),
+		"map[[object Plain]:v]|true",
+	);
+});
+
+test("two distinct objects of a declared type are distinct map keys", () => {
+	assertEqual(
+		runObjectKeys(`func main() {
+	m := map[dom.Element]string{e1: "a", e2: "b"}
+	note(fmt.Sprint(len(m), m[e1], m[e2]))
+	m[e1] = "c"
+	delete(m, e2)
+	for k, v := range m {
+		note(fmt.Sprint(k == e1, v, k.id))
+	}
+	c := maps.Clone(map[dom.Element]string{e1: "a", e2: "b"})
+	note(fmt.Sprint(len(c)))
+	for k := range c {
+		note(fmt.Sprint(k == e1 || k == e2))
+	}
+}`),
+		"2ab|truecx|2|true|true",
+	);
+});
+
+test("a struct or array key holding a declared object keeps distinct objects distinct", () => {
+	assertEqual(
+		runObjectKeys(`type K struct{ E dom.Element }
+
+func main() {
+	m := map[K]int{{e1}: 1, {e2}: 2}
+	a := map[[1]dom.Element]int{{e1}: 1, {e2}: 2}
+	note(fmt.Sprint(len(m), len(a)))
+	for k := range m {
+		note(fmt.Sprint(k.E == e1 || k.E == e2))
+	}
+}`),
+		"2 2|true|true",
+	);
 });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

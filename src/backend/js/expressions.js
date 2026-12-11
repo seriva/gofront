@@ -13,6 +13,7 @@ import {
 import { hasCallOrReceive } from "../../lower/walk.js";
 import { constIntValue } from "../../typechecker/const-fold.js";
 import {
+	anyKind,
 	BROWSER_GLOBALS,
 	compositeLitIndices,
 	ERROR,
@@ -731,7 +732,6 @@ export const expressionGenMethods = {
 						this.genValueExpr(expr),
 						JSON.stringify(tag),
 						expr._ifaceSrc,
-						this._isHostFuncExpr(expr),
 					),
 				);
 			}
@@ -766,6 +766,16 @@ export const expressionGenMethods = {
 				this.useHelper("hva");
 				const nFixed = Math.max(0, (expr._type.params?.length ?? 1) - 1);
 				return `__hva(${this.genExpr(expr)}, ${nFixed})`;
+			});
+		}
+		if (this._needsHostSliceWrap(expr)) {
+			// A slice of variadic browser functions held as a Go slice of func
+			// values: reading an element yields the cached adapter.
+			return this._withNodeFlag("hvsWrapping", expr, () => {
+				this.useHelper("hva");
+				this.useHelper("hvs");
+				const nFixed = Math.max(0, (expr._type.elem.params?.length ?? 1) - 1);
+				return `__hvs(${this.genExpr(expr)}, ${nFixed})`;
 			});
 		}
 		const f32 = this._genFloat32Const(expr);
@@ -1657,19 +1667,6 @@ export const expressionGenMethods = {
 		return sel;
 	},
 
-	// A function a `.d.ts` declares, possibly converted to a Go func type:
-	// the JavaScript function itself, which compares by identity.
-	_isHostFuncExpr(expr) {
-		let e = expr;
-		for (let i = 0; i < 16 && e; i++) {
-			if (e._type?._hostFunc === true) return true;
-			if (e.kind === "ParenExpr" || e.kind === "TypeConversion") e = e.expr;
-			else if (e.kind === "CallExpr" && e._isTypeConversion) e = e.args?.[0];
-			else return false;
-		}
-		return false;
-	},
-
 	// A variadic browser function stored where Go code may call it with
 	// `f(xs...)` (`_goDest`: a Go func type, a Go interface or a type
 	// parameter). Anywhere else JavaScript gets the function itself.
@@ -1683,12 +1680,26 @@ export const expressionGenMethods = {
 		);
 	},
 
+	// A slice or array of variadic browser functions stored where Go code reads
+	// its elements as Go func values (`_goDest`).
+	_needsHostSliceWrap(expr) {
+		const t = expr._type;
+		return (
+			expr._goDest === true &&
+			!this._nodeFlag("hvsWrapping", expr) &&
+			(t?.kind === "slice" || t?.kind === "array") &&
+			t.elem?._hostFunc === true &&
+			t.elem.variadic === true
+		);
+	},
+
 	// `el.method`, `window.fn` or `MyNS.fn` read as a value: a function of a
 	// `.d.ts` object or namespace (a callback-typed property is read as it is).
 	_isHostMethodValue(expr) {
 		const t = expr._type;
 		return (
 			!this._nodeFlag("callee", expr) &&
+			!this._nodeFlag("assignTarget", expr) &&
 			t?._hostFunc === true &&
 			!t._dts &&
 			expr.expr?._type?.kind === "namespace"
@@ -4618,7 +4629,14 @@ export const expressionGenMethods = {
 
 	_genIfaceEquality(expr) {
 		this.useHelper("ifeq");
-		const cmp = `__ifeq(${this._genIfaceOperand(expr.left)}, ${this._genIfaceOperand(expr.right)})`;
+		// A JS-dynamic operand holds a JavaScript value: functions compare by
+		// identity there.
+		const dyn =
+			anyKind(expr.left._type) === "dynamic" ||
+			anyKind(expr.right._type) === "dynamic"
+				? ", true"
+				: "";
+		const cmp = `__ifeq(${this._genIfaceOperand(expr.left)}, ${this._genIfaceOperand(expr.right)}${dyn})`;
 		return expr.op === "==" ? cmp : `!${cmp}`;
 	},
 
