@@ -8,6 +8,16 @@ features (e.g. `plans/v1.8.0/`).
 
 ---
 
+## v2.3.0
+
+**Theme: Post-2.2.0 follow-up cleanup.** A single follow-ups pass scheduled from `plans/follow-ups.md` on 2026-12-11, re-probed on `main` `50e34336`. Of 46 open entries, 30 still reproduce as real product defects and are scheduled into one plan grouped by root cause; 16 are dropped (documented evaluation-order differences, WASM-encoder hardening unreachable from real compilation, test-only helpers, non-reproducing or ambiguous repros, and one entry needing a representation design choice). Runs after the 2.2.0 release.
+
+| Area | Difficulty | Status | Notes |
+|---|---|---|---|
+| Follow-ups 2026-12-11 | High | Draft | 30 entries across 12 phases: checker duplicate declarations and type-parameter/`.d.ts` resolution; WASM boundary `any`/null values, embedded & by-value structs, held element addresses, package-level nil pointers, class facade, monomorphisation and function-literal `defer`; JS typed-array element kinds, `json` generic slices, `append` growth, argument copy, generics codegen, `fmt`/templ; and `encoding/json` cross-package `any`. See [follow-ups-2026-12-11-plan.md](v2.3.0/follow-ups-2026-12-11-plan.md). |
+
+---
+
 ## v2.2.0
 
 **Theme: Post-2.0.0 cleanup & compiler shrinking (Idea).** Follow-up pass after v2.0.0 ships to trim accumulated SLOC in `test/` and `src/` once the v2.0.0 checker, WASM, and typed-web-platform refactors have settled.
