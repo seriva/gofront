@@ -3,7 +3,7 @@
 
 import { compileWasmModule } from "../backend/wasm/index.js";
 import { checkedDecl, reachableStdlibDecls } from "../lower/reachability.js";
-import { cloneAst } from "../lower/walk.js";
+import { cloneAst, mapChildren } from "../lower/walk.js";
 import { TypeCheckError, TypeChecker } from "../typechecker/index.js";
 import { UnsupportedError } from "../typechecker/types.js";
 
@@ -206,17 +206,6 @@ function identFromSelector(sel, name) {
 	return id;
 }
 
-// Rewrites the children of `node` through `visit`, assigning a slot only when
-// the visitor returned a replacement.
-function visitSlots(node, visit) {
-	for (const key of Object.keys(node)) {
-		if (key.charCodeAt(0) === 95) continue; // "_" side tables
-		const child = node[key];
-		const next = visit(child);
-		if (next !== child) node[key] = next;
-	}
-}
-
 // Returns the node that takes `node`'s place (`node` itself when unchanged).
 export function dequalifyBundledRefs(node, bundled) {
 	if (!node || typeof node !== "object") return node;
@@ -232,7 +221,7 @@ export function dequalifyBundledRefs(node, bundled) {
 		if (dot > 0 && bundled.has(node.name.slice(0, dot)))
 			node.name = node.name.slice(dot + 1);
 	}
-	visitSlots(node, (child) => dequalifyBundledRefs(child, bundled));
+	mapChildren(node, (child) => dequalifyBundledRefs(child, bundled));
 	return node;
 }
 
@@ -373,6 +362,6 @@ function lowerRefs(node) {
 	} else if (node._genEntry && node.kind === "SelectorExpr") {
 		return identFromSelector(node, node._genEntry);
 	}
-	visitSlots(node, lowerRefs);
+	mapChildren(node, lowerRefs);
 	return node;
 }

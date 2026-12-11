@@ -169,7 +169,7 @@ Probes ran at `main` `f400f78e` (2026-12-09) on a 24-core WSL2 machine, Node 25.
   - Files: `src/lower/walk.js`
   - Test: `test/unit/compiler/walk.test.js` (new; failing first: `mapChildren` replaces only changed slots and skips `_` keys; `forEachChild` visits the same children in the same order as `Object.keys` minus `_` keys on parsed stdlib ASTs; `cloneAst` of parsed + checked ASTs deep-equals the previous algorithm's output (kept in the test as a reference implementation), preserves shared-node identity, shares `_type` by reference, clones `_namedReturns`, and copies token/templ nodes with their prototype and non-enumerable keys)
   - Done when: the new tests and `node test/unit/run.js compiler/ast-reusability.test.js compiler/lower.test.js compiler/templ.test.js` pass.
-- [ ] Task 2.2: Route the link and prescan walkers through `walk.js`
+- [x] Task 2.2: Route the link and prescan walkers through `walk.js`
   - Files: `src/link/wasm.js`, `src/backend/wasm/prescan.js`
   - Test: `test/unit/compiler/link.test.js` (failing first: `visitSlots` is gone — `lowerStdlibRefs`/`dequalifyBundledRefs` rewrite a nested `SelectorExpr` through `mapChildren`; a static check that neither file contains `Object.keys(node)`/`Object.keys(n)` child loops)
   - Done when: both files use `forEachChild`/`someChild`/`mapChildren` for child iteration, the example hash check is unchanged, and `node test/unit/run.js compiler/link.test.js wasm/stdlib.test.js types/generics.test.js` passes.

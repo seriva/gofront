@@ -2,6 +2,7 @@
 // Pre-scan helpers: walk the lowered AST to decide which imports, runtime helpers
 // and interface dispatchers a module needs before emission starts.
 
+import { forEachChild, someChild } from "../../lower/walk.js";
 import { isExported } from "../../typechecker/types.js";
 import { prepareWasmNative } from "./natives.js";
 import {
@@ -16,32 +17,14 @@ import {
 } from "./types.js";
 
 export function hasErrorUsage(programs) {
-	return (programs ?? []).some((p) => {
-		let found = false;
-		const scan = (n) => {
-			if (!n || found || typeof n !== "object") return;
-			if (Array.isArray(n)) {
-				for (const x of n) scan(x);
-				return;
-			}
-			// `error` is the universe interface by name (see `isErrorType`).
-			if (
-				(n.kind === "Ident" ||
-					n.kind === "TypeName" ||
-					n.kind === "basic" ||
-					n.kind === "interface") &&
-				n.name === "error"
-			) {
-				found = true;
-				return;
-			}
-			for (const k of Object.keys(n)) {
-				if (!k.startsWith("_")) scan(n[k]);
-			}
-		};
-		scan(p);
-		return found;
-	});
+	// `error` is the universe interface by name (see `isErrorType`).
+	const isError = (n) =>
+		(n.kind === "Ident" ||
+			n.kind === "TypeName" ||
+			n.kind === "basic" ||
+			n.kind === "interface") &&
+		n.name === "error";
+	return (programs ?? []).some((p) => _someNode(p, isError));
 }
 
 // Whether `node` is a `panic` whose value may be a nil interface (the `nil`
@@ -61,11 +44,7 @@ export function _someNode(node, pred) {
 	if (!node || typeof node !== "object") return false;
 	if (Array.isArray(node)) return node.some((n) => _someNode(n, pred));
 	if (pred(node)) return true;
-	for (const key of Object.keys(node)) {
-		if (key.startsWith("_")) continue;
-		if (_someNode(node[key], pred)) return true;
-	}
-	return false;
+	return someChild(node, (child) => _someNode(child, pred));
 }
 
 export function hasPanicNilUsage(programs, checker) {
@@ -240,15 +219,13 @@ export function _scanImportsInBody(node, mod) {
 	}
 
 	// Recurse child properties
-	for (const key of Object.keys(node)) {
-		if (key.startsWith("_")) continue;
-		const child = node[key];
+	forEachChild(node, (child) => {
 		if (Array.isArray(child)) {
 			for (const item of child) _scanImportsInBody(item, mod);
 		} else if (child && typeof child === "object") {
 			_scanImportsInBody(child, mod);
 		}
-	}
+	});
 }
 
 // An anonymous struct type that promotes methods (`struct{ Num }`), or a
@@ -273,11 +250,9 @@ export function registerAnonEmbedders(node, mod) {
 	}
 	const st = anonEmbedderType(node._type);
 	if (st) mod.getAnonStructType(structFieldList(st, mod.checker), st);
-	for (const key of Object.keys(node)) {
-		if (key.startsWith("_")) continue;
-		const child = node[key];
+	forEachChild(node, (child) => {
 		if (child && typeof child === "object") registerAnonEmbedders(child, mod);
-	}
+	});
 }
 
 export function _scanInterfaceCallNodes(node, interfaceCalls, checker) {
@@ -305,10 +280,9 @@ export function _scanInterfaceCallNodes(node, interfaceCalls, checker) {
 			}
 		}
 	}
-	for (const key of Object.keys(node)) {
-		if (!key.startsWith("_"))
-			_scanInterfaceCallNodes(node[key], interfaceCalls, checker);
-	}
+	forEachChild(node, (child) =>
+		_scanInterfaceCallNodes(child, interfaceCalls, checker),
+	);
 }
 
 export function _scanInterfaceTypeDecls(progs, interfaceCalls, checker) {
