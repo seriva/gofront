@@ -2,11 +2,13 @@
 //
 // Measures what `gofront dev` does on a save: one file of the example's
 // package is edited and the build reruns against the cache the earlier builds
-// filled.  Gate: the median rebuild of `example/gom` and `example/simple`
-// (JS target, source maps on, output written) takes under 35 ms.
+// filled.  Gate: every case's median warm rebuild stays under its own gate.
+// The `gom`/`simple` cases build the JS target (`forceTarget: "js"`, 35 ms);
+// the `hybrid` case builds the example's declared targets (`sim` is `wasm`),
+// gated at 200 ms.
 //
 // Usage:
-//   node test/perf/dev-rebuild.js [--runs 20] [--json]
+//   node test/perf/dev-rebuild.js [--runs 20] [--json] [--only <name>]
 
 import {
 	appendFileSync,
@@ -23,28 +25,46 @@ import { fileURLToPath } from "node:url";
 import { runDevBuild } from "../../src/cli/cli-core.js";
 import { PackageCache } from "../../src/link/package-cache.js";
 
-const args = process.argv.slice(2);
-const flag = (name, dflt) => {
-	const i = args.indexOf(`--${name}`);
-	return i === -1 ? dflt : args[i + 1];
-};
-const RUNS = Number(flag("runs", 20));
-const JSON_OUT = args.includes("--json");
-const GATE_MS = 35;
-const WARMUP = 3;
-const EXAMPLES = ["gom", "simple"];
+// One benchmark case. `forceTarget: undefined` builds the example's declared
+// targets (the WASM path); the JS cases pin `forceTarget: "js"`.
+export const CASES = [
+	{ name: "gom", forceTarget: "js", gateMs: 35 },
+	{ name: "simple", forceTarget: "js", gateMs: 35 },
+	{ name: "hybrid", forceTarget: undefined, gateMs: 200 },
+];
 
 const exampleDir = (name) =>
 	fileURLToPath(new URL(`../../example/${name}/`, import.meta.url));
+
+export function parseArgs(argv) {
+	const flag = (name, dflt) => {
+		const i = argv.indexOf(`--${name}`);
+		return i === -1 ? dflt : argv[i + 1];
+	};
+	const runs = Number(flag("runs", 20));
+	const json = argv.includes("--json");
+	const onlyIndex = argv.indexOf("--only");
+	if (onlyIndex !== -1) {
+		const name = argv[onlyIndex + 1];
+		if (!name || name.startsWith("--"))
+			throw new Error("--only needs a case name");
+		if (!CASES.some((c) => c.name === name))
+			throw new Error(`--only: unknown example '${name}'`);
+		return { runs, json, only: name };
+	}
+	return { runs, json, only: undefined };
+}
 
 const median = (xs) => {
 	const s = [...xs].sort((a, b) => a - b);
 	return s[Math.floor(s.length / 2)];
 };
 
+const WARMUP = 3;
+
 // Rebuilds a copy of the example after appending a comment to `main.go`, the
 // way a save changes a file: new size and a new modification time.
-function measure(name) {
+function measure({ name, forceTarget, gateMs }, runs) {
 	const work = mkdtempSync(join(tmpdir(), "gofront-dev-rebuild-"));
 	try {
 		const srcDir = join(work, "src");
@@ -57,7 +77,7 @@ function measure(name) {
 			sourceMap: true,
 			minify: false,
 			mangle: false,
-			forceTarget: "js",
+			forceTarget,
 			packageCache: new PackageCache(),
 		};
 		const coldStart = performance.now();
@@ -65,7 +85,7 @@ function measure(name) {
 		const coldMs = performance.now() - coldStart;
 		const times = [];
 		let clock = Date.now() + 10_000;
-		for (let i = 0; i < WARMUP + RUNS; i++) {
+		for (let i = 0; i < WARMUP + runs; i++) {
 			appendFileSync(edited, `\n// edit ${i}\n`);
 			clock += 1000;
 			utimesSync(edited, new Date(clock), new Date(clock));
@@ -75,26 +95,44 @@ function measure(name) {
 			if (i >= WARMUP) times.push(ms);
 		}
 		const warm = readFileSync(config.outputFile, "utf8");
-		return { name, coldMs, medianMs: median(times), bytes: warm.length };
+		return {
+			name,
+			coldMs,
+			medianMs: median(times),
+			bytes: warm.length,
+			gateMs,
+		};
 	} finally {
 		rmSync(work, { recursive: true, force: true });
 	}
 }
 
-const results = EXAMPLES.map(measure);
-if (JSON_OUT) {
-	console.log(JSON.stringify(results));
-} else {
-	console.log("Dev rebuild (median of warm rebuilds, JS target)");
-	for (const r of results)
-		console.log(
-			`  ${r.name.padEnd(8)} ${r.medianMs.toFixed(1).padStart(6)} ms  (cold ${r.coldMs.toFixed(0)} ms)`,
+export function run(argv = process.argv.slice(2)) {
+	const { runs, json, only } = parseArgs(argv);
+	const cases = CASES.filter((c) => only === undefined || c.name === only);
+	const results = cases.map((c) => measure(c, runs));
+	if (json) {
+		console.log(JSON.stringify(results));
+	} else {
+		console.log("Dev rebuild (median of warm rebuilds)");
+		for (const r of results)
+			console.log(
+				`  ${r.name.padEnd(8)} ${r.medianMs.toFixed(1).padStart(6)} ms  (cold ${r.coldMs.toFixed(0)} ms, gate ${r.gateMs} ms)`,
+			);
+	}
+	const slow = results.filter((r) => r.medianMs >= r.gateMs);
+	if (slow.length > 0) {
+		console.error(
+			`FAIL: median rebuild must stay under its gate: ${slow.map((r) => `${r.name} ${r.medianMs.toFixed(1)} ms (gate ${r.gateMs})`).join(", ")}`,
 		);
+		process.exitCode = 1;
+	}
 }
-const slow = results.filter((r) => r.medianMs >= GATE_MS);
-if (slow.length > 0) {
-	console.error(
-		`FAIL: median rebuild must stay under ${GATE_MS} ms: ${slow.map((r) => `${r.name} ${r.medianMs.toFixed(1)} ms`).join(", ")}`,
-	);
-	process.exit(1);
+
+// Direct run: `node test/perf/dev-rebuild.js …`.
+if (
+	process.argv[1]?.endsWith("dev-rebuild.js") &&
+	import.meta.url === `file://${process.argv[1]}`
+) {
+	run();
 }

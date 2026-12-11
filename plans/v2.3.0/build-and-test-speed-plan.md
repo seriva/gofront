@@ -151,7 +151,7 @@ Probes ran at `main` `f400f78e` (2026-12-09) on a 24-core WSL2 machine, Node 25.
 ## Implementation Tasks
 
 ### Phase 1: Link once, lower once (roots `link-copy-before-prune`, `double-lower`)
-- [ ] Task 1.1: WASM case and `--only` in the dev-rebuild benchmark
+- [x] Task 1.1: WASM case and `--only` in the dev-rebuild benchmark
   - Files: `test/perf/dev-rebuild.js`
   - Test: `test/unit/cli/dev-rebuild.test.js` (new; failing first: the exported case list contains `hybrid` with declared targets and a 200 ms gate next to the JS cases' 35 ms; `parseArgs(["--only", "hybrid"])` selects one case; an unknown `--only` name is a usage error)
   - Done when: `node test/perf/dev-rebuild.js --only hybrid` runs the declared-target `example/hybrid` rebuild and reports its median against its own gate, and `node test/unit/run.js cli/dev-rebuild.test.js` passes.
