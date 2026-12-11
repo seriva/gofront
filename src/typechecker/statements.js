@@ -222,6 +222,7 @@ export const statementCheckMethods = {
 			if (name === "_") continue;
 			if (scope.has(name)) {
 				stmt.lhs[i]._redecl = true;
+				stmt.lhs[i]._decl = scope.objects.get(name).id;
 				// Redeclared variables keep their type; the value must be assignable
 				// (so nil is fine for nilable types, as in plain assignment).
 				this._checkRedeclAssign(scope.get(name), rhsFlat[i], stmt, i);
@@ -234,9 +235,14 @@ export const statementCheckMethods = {
 					"variable declaration",
 				);
 			const varType =
-				this._inferredVarType(defaultType(rhsFlat[i]), name, scope) ?? ANY;
+				this._inferredVarType(
+					defaultType(rhsFlat[i]),
+					{ ident: stmt.lhs[i], name },
+					scope,
+				) ?? ANY;
 			this._markGoDest(varType, commaOkOperand(stmt.lhs, stmt.rhs, i));
-			scope.defineLocal(name, varType, stmt.lhs[i]);
+			const id = scope.defineLocal(name, varType, stmt.lhs[i]);
+			if (typeof stmt.lhs[i] === "object") stmt.lhs[i]._decl = id;
 		}
 	},
 
@@ -1094,6 +1100,8 @@ export const statementCheckMethods = {
 				? this.resolveTypeNode(only, inner)
 				: (stmt.expr._type ?? ANY);
 		caseScope.defineLocal(stmt.assign, bindType, stmt._assignNode);
+		// Each clause binds its own variable.
+		clause._decl = caseScope.objects.get(stmt.assign).id;
 	},
 
 	// `case T:` in a switch on an interface value `x` needs a T that can be
@@ -1168,7 +1176,8 @@ export const statementCheckMethods = {
 			const name = lhs[i].name ?? lhs[i];
 			if (name === "_") continue;
 			const varType = info.yieldParams[i] ?? ANY;
-			scope.defineLocal(name, varType, lhs[i]);
+			const id = scope.defineLocal(name, varType, lhs[i]);
+			if (typeof lhs[i] === "object") lhs[i]._decl = id;
 		}
 	},
 

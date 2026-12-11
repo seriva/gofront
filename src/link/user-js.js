@@ -171,11 +171,11 @@ const EMPTY = { js: "", css: "", warnings: [], mappings: [], helpers: [] };
 // The JS, CSS, warnings, source-map lines (relative to the first line of
 // `js`) and runtime helpers (not part of `js`, see `helperPrelude`) of
 // `unit`'s reached code.
-function userJs(unit, reach) {
+function userJs(unit, reach, elemAddrTypes) {
 	const emitter = unit.emitter;
 	const { programs, ids } = reachedPrograms(unit, reach);
 	if (ids.length === 0) return EMPTY;
-	const key = `${ids.join(",")}|${promotionKey(emitter, reach)}`;
+	const key = `${ids.join(",")}|${promotionKey(emitter, reach)}|${elemAddrTypes.join(";")}`;
 	const hit = emitter.memo.get(key);
 	if (hit) return hit;
 	const { target, strict, natives, isTest, initSuffix, boxedGlobals } =
@@ -192,6 +192,7 @@ function userJs(unit, reach) {
 			deferHelpers: true,
 			initSuffix,
 			boxedGlobals,
+			elemAddrTypes,
 		},
 	);
 	const js = codegen.generateAll(programs, { isTest });
@@ -210,8 +211,8 @@ function userJs(unit, reach) {
 // the mappings pointing into the bundle's source files, relative to the first
 // line, and the `helpers` it needs.  The package's warnings are printed and
 // its CSS is added to `css`.
-export function spliceUserChunk(unit, reach, merged, css) {
-	const out = userJs(unit, reach);
+export function spliceUserChunk(unit, reach, merged, css, elemAddrTypes) {
+	const out = userJs(unit, reach, elemAddrTypes);
 	for (const w of out.warnings) log.warn(w);
 	if (out.css) css.push(out.css);
 	const files = new Map(merged.sourceFiles.map((f, i) => [f, i]));

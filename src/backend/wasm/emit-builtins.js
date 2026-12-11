@@ -1075,8 +1075,7 @@ export class BuiltinsEmitter {
 		if (func.kind !== "SelectorExpr") return false;
 		if (
 			func.expr?.name &&
-			(this.resolveLocal(func.expr.name) ||
-				this.mod.resolveGlobal(func.expr.name))
+			(this.resolveLocal(func.expr) || this.mod.resolveGlobal(func.expr.name))
 		)
 			return false;
 		const pkgName = func.expr?.name;
@@ -1350,7 +1349,7 @@ export class BuiltinsEmitter {
 		const { func, args } = call;
 		if (func.kind !== "Ident") return false;
 
-		const isLocal = this.resolveLocal(func.name) !== null;
+		const isLocal = this.resolveLocal(func) !== null;
 		if (!isLocal) {
 			const targetFuncIdx = this.mod.resolveFuncIndex(func.name);
 			if (targetFuncIdx !== null) {

@@ -1477,6 +1477,52 @@ func main() {
 	);
 });
 
+test("a comma-ok var declaration reads the outer variable it shadows", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	a := 10
+	m := map[int]int{10: 42}
+	{
+		var a, ok = m[a]
+		fmt.Println(a, ok)
+	}
+	fmt.Println(a)
+}
+`,
+		"42 true\n10\n",
+	);
+});
+
+test("a multi-value interface var declaration reads the outer variable it shadows", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type I interface{ Val() int }
+type S struct{ n int }
+
+func (s S) Val() int { return s.n }
+
+func pairS(n int) (S, S) { return S{n}, S{n + 1} }
+
+func main() {
+	a := 10
+	{
+		var a, b I = pairS(a)
+		fmt.Println(a.Val(), b.Val())
+	}
+	fmt.Println(a)
+}
+`,
+		"10 11\n10\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

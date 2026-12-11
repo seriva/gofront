@@ -9,22 +9,36 @@ export function isReferenceType(t) {
 	return base?.kind === "struct";
 }
 
-// Scan AST node for _addressTaken idents on scalars and populate a Set of boxed variable names.
-export function scanAddressTaken(node, boxedVars = new Set()) {
+// What the boxed set holds for the variable `ident` names: the declaration the
+// checker bound it to (two variables of one name in one function box
+// independently), or its name where it has no binding (an identifier lowering
+// synthesised, a package-level variable).
+export function boxKey(ident) {
+	return ident._decl ?? ident.name;
+}
+
+// Scan AST node for _addressTaken idents on scalars and populate a Set of
+// boxed variables, each as `key(ident)`: its name by default, `boxKey` for the
+// JS backend, which boxes per declaration.
+export function scanAddressTaken(
+	node,
+	boxedVars = new Set(),
+	key = (ident) => ident.name,
+) {
 	if (!node || typeof node !== "object") return boxedVars;
 	if (Array.isArray(node)) {
-		for (const child of node) scanAddressTaken(child, boxedVars);
+		for (const child of node) scanAddressTaken(child, boxedVars, key);
 		return boxedVars;
 	}
 	// &x — the operand ident will have _addressTaken set by typechecker
 	if (node.kind === "Ident" && node._addressTaken) {
 		const t = node._type;
 		if (t && !isReferenceType(t)) {
-			boxedVars.add(node.name);
+			boxedVars.add(key(node));
 		}
 	}
 	// Recurse into FuncLit too — closures may take address of outer vars
-	forEachChild(node, (child) => scanAddressTaken(child, boxedVars));
+	forEachChild(node, (child) => scanAddressTaken(child, boxedVars, key));
 	return boxedVars;
 }
 
@@ -46,13 +60,13 @@ function ptrRecvTarget(n) {
 	if (n.kind !== "CallExpr" || n.func?.kind !== "SelectorExpr") return null;
 	const recv = n.func.expr;
 	if (recv?.kind !== "Ident" || recv._importedVar) return null;
-	return ptrRecvMethod(recv._type, n.func.field) ? recv.name : null;
+	return ptrRecvMethod(recv._type, n.func.field) ? boxKey(recv) : null;
 }
 
-// Names of the variables `node` takes the address of, `x.M()` on a pointer
+// Keys (see `boxKey`) of the variables `node` takes the address of, `x.M()` on a pointer
 // receiver method of a defined non-struct type included.
 export function scanAddressedNames(node, into = new Set()) {
-	scanAddressTaken(node, into);
+	scanAddressTaken(node, into, boxKey);
 	const visit = (n) => {
 		if (!n || typeof n !== "object") return;
 		if (Array.isArray(n)) return n.forEach(visit);

@@ -151,6 +151,8 @@ const BUILTIN_CHECK = {
 		}
 		if (s._reportSliceElemMismatch("append", e.args[0], st, e)) return st;
 		const sb = s._builtinSliceType(st, sc);
+		// A type-parameter slice: the backend sizes and clones by this element.
+		if (sb?.kind === "slice" && st?.kind === "typeParam") e._elemType = sb.elem;
 		if (sb?.kind === "slice") s._checkAppendArgs(sb, e, at);
 		return st;
 	},
@@ -364,8 +366,10 @@ export const expressionCheckMethods = {
 				// class under that name, and a type parameter is looked up by it.
 				// Decided from the binding the name resolves to, so a variable,
 				// function or parameter is never one, whatever its type is.
-				if (t.kind === "typeParam") expr._namesTypeParam = true;
-				else if (scope.bindsType(expr.name)) expr._namesDeclType = true;
+				if (scope.bindsType(expr.name)) {
+					if (t.kind === "typeParam") expr._namesTypeParam = true;
+					else expr._namesDeclType = true;
+				}
 				// A Go declaration that shadows a browser global: JS output renames
 				// it so generated code keeps reaching the real global.  Package
 				// namespaces (`import console "./util"`) are never renamed: JS
@@ -380,6 +384,21 @@ export const expressionCheckMethods = {
 						!(this._isImportScope(owner) && this._externalNames.has(expr.name))
 					)
 						expr._shadowsGlobal = true;
+				}
+				// A name bound by a function, block or parameter scope (not the
+				// package, its imports or the universe): JS output may rename it
+				// when it shares a name with another package's top-level value.
+				// A name a file's imports bind (a dot-imported member) is one
+				// such value the package reaches.
+				{
+					const owner = scope.lookupScope(expr.name);
+					if (this._isImportScope(owner)) expr._importBound = true;
+					else if (owner !== this.universe && owner !== this.globals) {
+						expr._boundLocal = true;
+						// The binding itself: address-taken boxing is decided per
+						// declaration, not per name.
+						expr._decl = owner.objects.get(expr.name).id;
+					}
 				}
 				// Go-source stdlib loading: record package-scope references so the
 				// loader can mangle them (see compiler.js loadStdlibPackage).
@@ -1443,7 +1462,9 @@ export const expressionCheckMethods = {
 			return false;
 		// Arrays, complex numbers, structs and pointers are not JS property
 		// names: the backend encodes them by value (`sk`) or by identity (`pk`).
-		if (kb?.kind === "pointer") node._mapKeyEnc = "pk";
+		// A `.d.ts` object is a JavaScript object: it keys by identity.
+		if (kb?.kind === "pointer" || (kb?.kind === "namespace" && kb._dtsType))
+			node._mapKeyEnc = "pk";
 		else if (kb?.kind === "array" || kb?.kind === "struct" || isComplex(kb)) {
 			node._mapKeyEnc = "sk";
 			node._mapKeyType = key;
@@ -1743,6 +1764,9 @@ export const expressionCheckMethods = {
 		if (!this._checkCopyOperands(e, dt, st)) return INT;
 		const de = elemOf(dt);
 		const se = elemOf(st);
+		// A type-parameter slice: the backend clones by this element.
+		if (dt?.kind === "typeParam" || st?.kind === "typeParam")
+			e._elemType = de ?? se;
 		if (!sharedInfo(dt) && !sharedInfo(st)) {
 			if (de && se && !isAny(de) && !isAny(se) && !identical(de, se))
 				this.err(
@@ -1777,6 +1801,7 @@ export const expressionCheckMethods = {
 			if (under?.kind !== "array") return t;
 			holder[key] = { kind: "UnaryExpr", op: "*", operand: holder[key] };
 			holder[key]._type = core.base;
+			holder[key]._implicitDeref = true;
 			return core.base;
 		}
 		// A defined pointer type (`type PA *[3]int`) shorthands like its pointer.
@@ -1788,6 +1813,7 @@ export const expressionCheckMethods = {
 		if (under?.kind !== "array") return t;
 		holder[key] = { kind: "UnaryExpr", op: "*", operand: holder[key] };
 		holder[key]._type = ptr.base;
+		holder[key]._implicitDeref = true;
 		return ptr.base;
 	},
 
@@ -1891,6 +1917,7 @@ export const expressionCheckMethods = {
 			name: p.name,
 			type: p.type ? this._paramType(p, scope) : ANY,
 			varKind: "parameter",
+			node: p,
 		}));
 		const ret = expr.returnType
 			? this.resolveTypeNode(expr.returnType, scope)
@@ -3623,8 +3650,11 @@ export const expressionCheckMethods = {
 			base = this._deepUnderlying(type);
 		}
 		const lit = base?.kind === "typeParam" ? this._coreType(base, scope) : base;
-		if (["struct", "array", "slice", "map", "simd"].includes(lit?.kind))
+		if (["struct", "array", "slice", "map", "simd"].includes(lit?.kind)) {
+			// `S{…}` for `S ~[]E`: the backends build the core type's value.
+			expr._coreType = lit !== base ? lit : undefined;
 			return { type, lit };
+		}
 		return { type, lit: null, tainted: !!(t?._tainted || base?._tainted) };
 	},
 

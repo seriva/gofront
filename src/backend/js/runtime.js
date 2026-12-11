@@ -280,6 +280,12 @@ var __tapp = __tapp || function(a, b) {
   __tcap.set(res, cap);
   return res;
 };
+// The nil typed array for a type argument whose slices are typed arrays (its
+// factory carries the constructor, see \`__zt\`); null for any other.
+var __tnz = __tnz || function(f) {
+  const c = f?.tc;
+  return c ? __tn(c) : null;
+};
 var __append = __append || function(a, ...b) {
   if (b.length === 0) return a !== null && a !== undefined && a.__nilt === true ? null : a;
   if (a && ArrayBuffer.isView(a)) return __tapp(a, b);
@@ -302,6 +308,15 @@ var __append = __append || function(a, ...b) {
 var __appendv = __appendv || function(a, b) {
   if (b.length === 0) return a !== null && a !== undefined && a.__nilt === true ? null : a;
   return __tapp(a, b);
+};`;
+
+// append(a, ...b) of array or struct elements in a build that points into
+// slice elements, where an element store writes into the element: a grown
+// slice has its own backing array, so its old elements are copies (\`cl\`).
+export const HELPER_APPENDC = `var __appendc = __appendc || function(cl, a, ...b) {
+  const r = __append(a, ...b);
+  if (a && r !== a && r[__sv] === undefined) for (let i = 0; i < a.length; i++) r[i] = cl(r[i]);
+  return r;
 };`;
 
 // `s = append(s, x)` in the json codecs, where the slice is a local that no
@@ -352,8 +367,9 @@ export const HELPER_VA = `var __va = __va || function(a, nilEmpty) {
 // adapter per function and arity, so a listener added and removed is one,
 // and it passes on the \`this\` a browser API calls it with.
 export const HELPER_HVA = `var __hvc = __hvc || new WeakMap();
+var __hvo = __hvo || new WeakMap();
 var __hva = __hva || function(f, n) {
-  if (typeof f !== "function") return f;
+  if (typeof f !== "function" || __hvo.has(f)) return f;
   let byN = __hvc.get(f);
   if (byN === undefined) __hvc.set(f, byN = new Map());
   let w = byN.get(n);
@@ -363,7 +379,29 @@ var __hva = __hva || function(f, n) {
     if (s !== null && typeof s === "object") { try { sp = "__sp" in s; } catch {} }
     return f.apply(this, sp ? [...a.slice(0, n), ...(s.__sp ?? [])] : a);
   });
+  __hvo.set(w, f);
   return w;
+};`;
+
+// A slice or array of variadic browser functions that Go code holds as a
+// \`[]func(...T)\`: a view of the same elements that hands out the cached
+// adapter of each function read, and stores the function itself when an
+// adapter is written, so a write through either name is seen through the
+// other and JavaScript still sees its own functions.
+export const HELPER_HVS = `var __hvx = __hvx || new WeakMap();
+var __hvs = __hvs || function(a, n) {
+  if (a === null || typeof a !== "object") return a;
+  let byN = __hvx.get(a);
+  if (byN === undefined) __hvx.set(a, byN = new Map());
+  let p = byN.get(n);
+  if (p === undefined) byN.set(n, p = new Proxy(a, {
+    get(t, k) {
+      const v = Reflect.get(t, k, t);
+      return typeof k === "string" && typeof v === "function" && k >>> 0 == k ? __hva(v, n) : v;
+    },
+    set(t, k, v) { t[k] = __hvo.get(v) ?? v; return true; },
+  }));
+  return p;
 };`;
 
 // Copy of a value whose type is a type parameter.  `z` is the argument's
@@ -402,6 +440,14 @@ export const HELPER_VCLONE = `var __vclone = __vclone || function __vclone(z, x)
     return keep(v, c);
   };
   return cp(x, zero);
+};
+// The elements of slice a, each copied by __vclone; a itself when its elements
+// are scalars, pointers or interfaces (nothing to copy), [] for nil.
+var __vclonea = __vclonea || function(z, a) {
+  if (a == null) return [];
+  const zero = z?.();
+  if (zero === null || zero === undefined || typeof zero !== "object") return a;
+  return Array.from(a, (e) => __vclone(z, e));
 };`;
 
 // `*p = v` through a type-parameter pointer to a struct: copies `v` into the
@@ -425,6 +471,17 @@ export const HELPER_COPYINTO = `var __copyInto = __copyInto || function(z, dst, 
     }
   };
   cp(dst, src, z?.());
+};`;
+
+// A store into the field or element \`o[k]\` of a type-parameter type: a
+// struct or array type argument (decided from the zero-value factory, as
+// \`__copyInto\` does) is copied into the existing value, so pointers and
+// slices into it see the store; any other value is assigned.
+export const HELPER_STOREAT = `var __storeAt = __storeAt || function(z, o, k, v) {
+  const zero = z();
+  if (z.k !== "complex64" && z.k !== "complex128" && zero !== null && typeof zero === "object" && !Object.isFrozen(zero) &&
+    (Array.isArray(zero) || ArrayBuffer.isView(zero) || Object.getPrototypeOf(Object.getPrototypeOf(zero)) !== null || Object.keys(zero).length > 0)) __copyInto(z, o[k], v);
+  else o[k] = v;
 };`;
 
 // == on type-parameter operands: structs and arrays compare by value, other
@@ -503,7 +560,7 @@ var __mknil = __mknil || function(C) {
   for (const k of Object.getOwnPropertyNames(C.prototype)) {
     // A descriptor read: an accessor (a promoted field) is no method to wrap.
     const f = Object.getOwnPropertyDescriptor(C.prototype, k).value;
-    if (k === "constructor" || k === "toString" || (k.startsWith("__") && !k.endsWith("$")) || typeof f !== "function") continue;
+    if (k === "constructor" || (k.startsWith("__") && !k.endsWith("$")) || typeof f !== "function") continue;
     Object.defineProperty(s, k, { value: (vm.includes(k) || vm.includes(k.endsWith("$") ? k.slice(0, -1) : k))
       ? function() { throw new Error("runtime error: invalid memory address or nil pointer dereference"); }
       : function(...a) { return f.apply(null, a); } });
@@ -583,9 +640,7 @@ var __tnm = __tnm || function(f) {
   // The type name of a type argument's info factory, spelled as a static tag.
   return f?.nm ?? f?.id;
 };
-// \`h\`: \`x\` is a JavaScript function (a \`.d.ts\` one), which compares by
-// identity where a Go func value is uncomparable.
-var __ity = __ity || function(x, t, ptr, sl, fn, h) {
+var __ity = __ity || function(x, t, ptr, sl, fn) {
   if (t === undefined) return x;
   // The frozen nil map cannot carry a tag: a copy of it keeps its map type.
   if (x !== null && x !== undefined && x.__nilm === true && x.__t === undefined)
@@ -605,7 +660,6 @@ var __ity = __ity || function(x, t, ptr, sl, fn, h) {
   if (typeof x === "function" && x.__t !== undefined && x.__t !== t) x = __tfn(x, undefined);
   if ((typeof x === "object" || typeof x === "function") && Object.isExtensible(x)) {
     Object.defineProperty(x, "__t", { value: t, configurable: true, writable: true });
-    if (h) Object.defineProperty(x, "__h", { value: true, configurable: true });
     // An array marked \`ptr\` holds pointers (a pointer to an array is not one).
     if (ptr && Array.isArray(x)) Object.defineProperty(x, "__pe", { value: 1 });
   }${
@@ -925,7 +979,18 @@ var __zs = __zs || (() => "");
 var __zf = __zf || (() => false);
 var __z64 = __z64 || Object.assign(() => 0n, { k: "int64" });
 var __zu64 = __zu64 || Object.assign(() => 0n, { k: "uint64" });
+var __zt = __zt || Object.fromEntries([Int8Array, Int16Array, Int32Array, Uint8Array, Uint16Array, Uint32Array, Float32Array].map((c) => [c.name, Object.assign(() => 0, { tc: c })]));
 var __zc = __zc || Object.assign(() => Object.freeze({ re: 0, im: 0 }), { k: "complex128" });
+// \`make([]E, k)\` for type parameter E with zero factory f: a typed array
+// when E's slices are one, else k fresh zero values.
+var __mkt = __mkt || function(f, k) {
+  return f.tc ? new f.tc(k) : Array.from({ length: k }, () => f());
+};
+// \`[]E{…}\` for type parameter E with zero factory f: the elements \`a\` in
+// a typed array when E's slices are one.
+var __tlit = __tlit || function(f, a) {
+  return f.tc ? new f.tc(a) : a;
+};
 var __tbox = __tbox || function(f, x) {
   if (f && f.b) return f.b(x);
   if (x === null && f && f.fb) {
@@ -936,7 +1001,7 @@ var __tbox = __tbox || function(f, x) {
 };
 var __ti = __ti || function(f, k, id, is, u, b, fb, nm, ez, al, pb) {
   const g = () => f();
-  g.k = k; g.id = id; g.is = is; g.u = u; g.b = b; g.fb = fb; g.nm = nm; g.ez = ez; g.al = al; g.pb = pb;
+  g.tc = f.tc; g.k = k; g.id = id; g.is = is; g.u = u; g.b = b; g.fb = fb; g.nm = nm; g.ez = ez; g.al = al; g.pb = pb;
   return g;
 };
 var __clear = __clear || function(v, ez) {
@@ -1069,8 +1134,8 @@ export const HELPER_UHN = `var __uht = __uht || new Map();`;
 // the dynamic type of interface value \`a\` (a struct class or a box of a
 // defined type carries \`__uh\`: its name, or for a generic type whose type
 // arguments decide, the name and the indexes of those arguments). A function
-// no Go code tagged, or one marked as JavaScript's (\`__h\`), compares by
-// identity. A cross-origin window throws on any property read.
+// no Go code tagged compares by identity. A cross-origin window throws on any
+// property read.
 export const HELPER_UHX = `// The instantiation id of a generic instance (the last of its type arguments).
 var __ifid = __ifid || function(o) {
   return o[Symbol.for("gofront.typeArgs")]?.at(-1);
@@ -1107,7 +1172,7 @@ var __uhs = __uhs || function(t) {
 };
 var __uhx = __uhx || function(a) {
   try {
-    if (Object(a) !== a || a.__h) return;
+    if (Object(a) !== a) return;
     if (a.__t !== undefined) return __uhs(a.__t);
     const u = (a.__v || a.__gfUnbox) && a.constructor?.__uh, id = __ifid(a),
       n = typeof u === "string" ? u : u && typeof id === "string" && u.some((x, j) => j && __uhs(__uha(id)[x])) && u[0];
@@ -1122,11 +1187,10 @@ var __ifsame = __ifsame || function(a, b) {
   } catch { return false; }
 };
 // Two values of one uncomparable dynamic type cannot be compared, not even a
-// value with itself; a JavaScript function (\`__h\`) on either side compares
-// by identity.
+// value with itself.
 var __uhc = __uhc || function(a, b) {
   const x = __uhx(a);
-  if (x !== undefined && __ifsame(a, b) && !b.__h)
+  if (x !== undefined && __ifsame(a, b))
     throw Object.assign(new Error("runtime error: comparing uncomparable type " + x), { __cmp: true });
 };
 // A copy of \`a\` to compare it with itself, when its identity must not decide:
@@ -1200,7 +1264,7 @@ var __ke = __ke || function(v, d, o) {
   // A type parameter's type: the instance's type argument says what it is.
   if (typeof d === "number" && d > 9) {
     const f = o?.[Symbol.for("gofront.typeArgs")]?.[d - 10];
-    d = f?.k === "iface" ? 2 : f?.k === "ptr" ? 1 : __kdr.get(f?.nm ?? f?.id);
+    d = f?.k === "iface" ? 2 : f?.k === "ptr" || f?.k === "obj" ? 1 : __kdr.get(f?.nm ?? f?.id);
   }
   if (d === 1) return __pe(v);
   if (d === 2) return __ki(v);
@@ -1285,15 +1349,18 @@ var __ik = __ik || function(k, tag) {
 var __ikt = __ikt || function(f, k, box) {
   if (f?.k === "iface") return __ik(k);
   if (box) return __ik((f?.b ?? f?.fb)?.(k) ?? k);
-  if (f?.k === "ptr") return __pk(k);
+  if (f?.k === "ptr" || f?.k === "obj") return __pk(k);
   return k !== null && typeof k === "object" ? __sk(k, __kdr.get(f?.nm ?? f?.id)) : k;
 };`;
 
 // Interface equality: named non-struct values are boxed in interfaces, so two
 // boxes are equal when they share a type and hold the same value (as in Go).
-export const HELPER_IFEQ = `var __ifeq = __ifeq || function(a, b) {
+// \`d\`: an operand is JS-dynamic, so two functions compare by identity as
+// JavaScript compares them.
+export const HELPER_IFEQ = `var __ifeq = __ifeq || function(a, b, d) {
   if (a === null || a === undefined || b === null || b === undefined) return a == null && b == null;
   if (typeof a !== "object" && typeof a !== "function") return a === b;
+  if (d === true && typeof a === "function" && typeof b === "function") return a === b;
   // A cross-origin window throws on any property read: only identity equates it.
   try { return __ifeq1(a, b); } catch (e) { if (e?.__cmp === true) throw e; return a === b; }
 };

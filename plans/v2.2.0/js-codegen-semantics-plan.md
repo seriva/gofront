@@ -1,7 +1,7 @@
 # JS Codegen Value Semantics — Design Plan
 
 **Version:** v2.2.0  
-**Status:** Draft  
+**Status:** Completed (2026-12-11)  
 **Base branch:** main  
 **Related:** Scheduled from `plans/follow-ups.md` on 2026-12-01 (`/bs-plan follow-ups`, all clusters scheduled by user); moved from v2.1.0 to v2.2.0 on 2026-12-07. Origin PRs #253, #325, #326, #329, #340, #341, #343, #344, #349, #350, #351, #353. Run after [js-dynamic-types-plan.md](../v2.1.0/js-dynamic-types-plan.md) Phase 1 (both touch `src/backend/js/expressions.js`); Phase 7 Task 7.4 needs js-dynamic-types Phase 2 (`__ifeq` panics on uncomparable dynamic types). Phases 1, 5 and 6 also fix the matching `wasm` paths (one root per backend pair). Reviewed 2026-12-01 (`/bs-plan review`): F143–F145 moved to Excluded and F157 set to Go's panic by user decision.  
 **Release note:** More valid Go behaves the same in JavaScript as in Go: local names that match an imported package or its members, `true`/`yield`/`int32` used as names in generic code, taking the address of loop variables, `range` over an array pointer, whole-array stores through pointers, `&T{…}` elided in literals of array, slice and map pointers, and generic byte-slice `append`/struct `copy` now match Go, and so does WebAssembly for package member names, array stores, `range` over array pointers and elided pointer literals. Browser functions stored in Go variables or slices are now called as in Go, and comparing two of them inside interfaces panics as it does in Go.
@@ -155,99 +155,99 @@ Root: the JS emitter decides "package qualifier" by `this.bundledPackages.has(ba
 > Scheduled from review follow-ups (2026-12-01).
 
 ### Phase 1: Package members by binding (root `pkg-member-by-spelling`)
-- [ ] Task 1.1: JS selector recognises a package qualifier by its `namespace` type, not `bundledPackages.has(base)` (L147b, L147c)
+- [x] Task 1.1: JS selector recognises a package qualifier by its `namespace` type, not `bundledPackages.has(base)` (L147b, L147c)
   - Files: `src/backend/js/expressions.js` (`:1523`, `:3439`)
   - Test: `test/unit/compiler/packages.test.js` — L147b, L147c on js/both/wasm
   - Done when: `3` then `1 1`, and `5 1`, on every target
-- [ ] Task 1.2: JS renames importer locals that collide with a bundled package's top-level value names through `_classBindings`/`_bindingName` (F147a, L147d)
+- [x] Task 1.2: JS renames importer locals that collide with a bundled package's top-level value names through `_classBindings`/`_bindingName` (F147a, L147d)
   - Files: `src/backend/js/index.js`
   - Test: same file — F147a, L147d on js/both; L147e as control
   - Done when: js/both print `11 2` and `7 1`
-- [ ] Task 1.3: `wasm` resolves dequalified members to the global: `dequalifyBundledRefs` tags `_pkgMember`; one local-lookup helper skips locals for tagged Idents (read, store, `&`)
+- [x] Task 1.3: `wasm` resolves dequalified members to the global: `dequalifyBundledRefs` tags `_pkgMember`; one local-lookup helper skips locals for tagged Idents (read, store, `&`)
   - Files: `src/link/wasm.js`, `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/emit-stmts.js`
   - Test: same file — F147a, L147d on wasm
   - Done when: wasm prints `11 2` and `7 1`
 
 ### Phase 2: Local names by binding (root `js-name-by-spelling`)
-- [ ] Task 2.1: Every read of a renamed binding uses the renamed name, including type-parameter-typed reads (F11, `yield`, `var true T`, param `true T`)
+- [x] Task 2.1: Every read of a renamed binding uses the renamed name, including type-parameter-typed reads (F11, `yield`, `var true T`, param `true T`)
   - Files: `src/backend/js/index.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/types/generics.test.js` — F11 and the three siblings; non-generic `true := x` as control
   - Done when: js/both print `42`, `43`, `44`, `45`
-- [ ] Task 2.2: Typed-array choice uses the resolved element type (F77)
+- [x] Task 2.2: Typed-array choice uses the resolved element type (F77)
   - Files: `src/backend/js/type-info.js`, `src/backend/js/expressions.js`
   - Test: same file — F77 (`[]int32{x}`, `make`, `[1]int32{x}`)
   - Done when: js/both print `ok ok2 ok3`
-- [ ] Task 2.3: Struct key method moves off `toString` (F124, value-receiver sibling)
+- [x] Task 2.3: Struct key method moves off `toString` (F124, value-receiver sibling)
   - Files: `src/backend/js/index.js`, `src/backend/js/runtime.js`
   - Test: `test/unit/language/named-type-methods.test.js` — F124, value-receiver `toString`
   - Done when: `nilS` and `custom` on js/both; struct map keys and `%v` unchanged
-- [ ] Task 2.4: Shadowing comma-ok `var` and multi-value interface `var` declarations (folded 2026-12-08, PR #375)
+- [x] Task 2.4: Shadowing comma-ok `var` and multi-value interface `var` declarations (folded 2026-12-08, PR #375)
   - Files: `src/backend/js/index.js` (`_definesShadowedRead` handles `d._commaOk` specs; `_varSpecValues` destructures multi-value tuple returns before wrapping each non-empty interface element in `__ifv(...)`)
   - Test: `test/unit/language/declarations.test.js` — `a := 10; m := map[int]int{10: 42}; { var a, ok = m[a]; fmt.Println(a, ok) }` → `42 true`, and `a := 10; { var a, b I = pairS(a); fmt.Println(a.Val(), b.Val()) }` → `pairS(a)` field values on js/both/wasm
   - Done when: both programs match Go on js, both, and wasm with no TDZ `ReferenceError` or nil-pointer panic
 
 ### Phase 3: Boxing by declaration (root `js-boxing-by-name`)
-- [ ] Task 3.1: `ident._decl` = the checker's scope binding object; `scanAddressTaken` collects declarations (name fallback for Idents without `_decl`)
+- [x] Task 3.1: `ident._decl` = the checker's scope binding object; `scanAddressTaken` collects declarations (name fallback for Idents without `_decl`)
   - Files: `src/typechecker/expressions.js` (sets `_addressTaken`; add `_decl`), `src/typechecker/types.js` (`Scope` lookup returns the binding), `src/lower/boxing.js`
   - Test: `test/unit/language/pointers.test.js` — F150 sibling c and d
   - Done when: both print Go's output on js/both
-- [ ] Task 3.2: `_boxedVars` producers and readers in the JS emitter key on the declaration (F150 e, f and the original repro as control)
+- [x] Task 3.2: `_boxedVars` producers and readers in the JS emitter key on the declaration (F150 e, f and the original repro as control)
   - Files: `src/backend/js/index.js` (`_scanAddressTaken`, `:1576`), `src/backend/js/statements.js`, `src/backend/js/expressions.js` (also `templ.js`'s 3 reads and `src/lower/index.js:63` if they still pass names)
   - Test: same file — F150 e, f; controls f150g/h/i
   - Done when: all five F150 programs and the controls match Go
 
 ### Phase 4: Type-parameter slice element operations (root `tp-slice-elem-ops`)
-- [ ] Task 4.1: Generic `append` allocates by the instantiated element kind (typed arrays for byte/int kinds) (F125, `S ~[]E` siblings)
+- [x] Task 4.1: Generic `append` allocates by the instantiated element kind (typed arrays for byte/int kinds) (F125, `S ~[]E` siblings)
   - Files: `src/backend/js/runtime.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/types/generics.test.js` — F125 (string and `[]byte` sources), `app1` with `E=int32`/`byte`, via `assertJsTargetsOutput`
   - Done when: js prints `[4 49]`, `[0 2]`, `[-2147483648]`, `[0]`
-- [ ] Task 4.2: Generic `copy` and `append(dst, src...)` clone struct/array elements via the element factory (F126, siblings)
+- [x] Task 4.2: Generic `copy` and `append(dst, src...)` clone struct/array elements via the element factory (F126, siblings)
   - Files: `src/backend/js/runtime.js`, `src/backend/js/expressions.js`
   - Test: same file — F126, `cp` over `[][1]int`, `ap` over `[]St`
   - Done when: js/both print `[{1} {2}] [{99} {2}]`, `[[1]] [[7]]`, `[{1}] [{5}]`
 
 ### Phase 5: Arrays in place and map inc/dec (roots `array-identity`, `map-incdec-wrap`; shared store emission in `statements.js`)
-- [ ] Task 5.1: Whole-array stores into addressable arrays (field, element) copy in place on JS and `wasm` (F107, generic and element siblings)
+- [x] Task 5.1: Whole-array stores into addressable arrays (field, element) copy in place on JS and `wasm` (F107, generic and element siblings)
   - Files: `src/backend/js/statements.js`, `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/language/value-semantics.test.js` — f107 (all six lines), all targets
   - Done when: `[3 4] [5 6] [7 8] [9 1] [2 3] [4 4]` on js/both/wasm
-- [ ] Task 5.2: `range` over `*[N]T` iterates the pointee live on JS and `wasm` (F148, `range &t.A`)
+- [x] Task 5.2: `range` over `*[N]T` iterates the pointee live on JS and `wasm` (F148, `range &t.A`)
   - Files: `src/backend/js/statements.js`, `src/backend/wasm/emit-stmts.js` (`emitRangeForStmt`, `:2385`)
   - Test: `test/unit/language/loops.test.js` — f148 (incl. nil-pointer lines), all targets
   - Done when: `[100 20 10]` for both pointer forms everywhere; `range b` stays `[30 20 10]`
-- [ ] Task 5.3: `m[k]++`/`--` apply strict wrapping in `both` (F109, `int8 --`); plain stores through nil pointer targets (`p[0] = fi()`, `both`-target `ps.A = fi()` / `ps.Arr = fa()`) evaluate RHS before nil-dereference panic; copying an anonymous struct embedding a qualified generic struct (`struct{ pkga.G[int]; F float64 }`) clones the embedded value (folded 2026-12-02)
+- [x] Task 5.3: `m[k]++`/`--` apply strict wrapping in `both` (F109, `int8 --`); plain stores through nil pointer targets (`p[0] = fi()`, `both`-target `ps.A = fi()` / `ps.Arr = fa()`) evaluate RHS before nil-dereference panic; copying an anonymous struct embedding a qualified generic struct (`struct{ pkga.G[int]; F float64 }`) clones the embedded value (folded 2026-12-02)
   - Files: `src/backend/js/statements.js`, `src/backend/js/expressions.js` (`getTypeName` / `_anonCloneFields`)
   - Test: `test/unit/language/int64.test.js` — f109 on both; `test/unit/language/value-semantics.test.js` — nil pointer store order (`fi` runs before panic) and `paramG(a)` prints `99 1 1` on js/both
   - Done when: all match Go; controls unchanged
 
 ### Phase 6: Elided pointer literals (root `elided-ptr-nonstruct-lit`)
-- [ ] Task 6.1: Shared rule + JS: an elided `{…}` with `_type` `*T` goes through the explicit `&T{…}` path for every `T` (F67, siblings), and `_markStructKeys` unwraps pointer types so reserved JS field names in elided `*Struct` literals (`[]*JS{{eval: 10, undefined: 30}}`) are not mis-renamed (folded 2026-12-02, PR #370)
+- [x] Task 6.1: Shared rule + JS: an elided `{…}` with `_type` `*T` goes through the explicit `&T{…}` path for every `T` (F67, siblings), and `_markStructKeys` unwraps pointer types so reserved JS field names in elided `*Struct` literals (`[]*JS{{eval: 10, undefined: 30}}`) are not mis-renamed (folded 2026-12-02, PR #370)
   - Files: `src/backend/shared/elided-ptr.js` (new), `src/backend/js/expressions.js` (`_genImplicitCompositeLit`; drop struct-only branch), `src/backend/js/index.js` (`_markStructKeys`)
   - Test: `test/unit/types/elided-literals.test.js` — both F67 forms + v1, v3, v4, v5 + `[]*JS{{eval: 10, undefined: 30}}` (`10 30`) on js/both; v2 as control
   - Done when: js/both print `2`, `2`, `3`, `s`, `5`, `7`, and `10 30`
-- [ ] Task 6.2: `wasm` composite-literal emission uses the same rule (F68)
+- [x] Task 6.2: `wasm` composite-literal emission uses the same rule (F68)
   - Files: `src/backend/wasm/emit-exprs.js` (`:630–650`)
   - Test: same file — the same programs on wasm
   - Done when: same output on wasm, module validates, no `Unknown struct in CompositeLit`
 
 ### Phase 7: Browser function values (root `browser-func-values`)
-- [ ] Task 7.1: Reassignment scan for stored browser functions keys on `_decl` (F70)
+- [x] Task 7.1: Reassignment scan for stored browser functions keys on `_decl` (F70)
   - Files: `src/typechecker/host-func.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/types/browser-globals.test.js` — F70 both repros
   - Done when: `main.MyInt [1 2]`
-- [ ] Task 7.2: Cached `__hva` adapter on every read from Go-typed storage; slices of host functions stay unwrapped (F156)
+- [x] Task 7.2: Cached `__hva` adapter on every read from Go-typed storage; slices of host functions stay unwrapped (F156)
   - Files: `src/backend/js/runtime.js`, `src/backend/js/expressions.js`
   - Test: same file — F156 (`["a","b"]`), the generic `run(hs, …)` form, and an aliasing check (a write through one slice is seen through its alias)
   - Done when: host receives `["a","b"]` in both forms; aliasing preserved
-- [ ] Task 7.3: Assignment to a `.d.ts` method member emits a plain store (F155)
+- [x] Task 7.3: Assignment to a `.d.ts` method member emits a plain store (F155)
   - Files: `src/backend/js/statements.js`
   - Test: same file — F155 prints `go 2`
   - Done when: no syntax error and the Go closure is called
-- [ ] Task 7.4: A host function in an interface compares as an uncomparable `func` (F157); document Excluded `append` growth and the panic. Needs js-dynamic-types Phase 2 merged
+- [x] Task 7.4: A host function in an interface compares as an uncomparable `func` (F157); document Excluded `append` growth and the panic. Needs js-dynamic-types Phase 2 merged
   - Files: `src/backend/js/runtime.js` (`__ifeq` func classification, only if js-dynamic-types does not already cover host functions), `docs/go-compatibility.md` (`cap()` row `:326`: JS `cap == len` after growth, `wasm` doubling, gc's escape-dependent caps; browser-function comparison)
   - Test: same file — F157 `a == interface{}(onEv)`, `a != I(onEv)`, `switch a { case I(onEv): }` each under `recover()` print `runtime error: comparing uncomparable type func(...interface {})`
   - Done when: all three panic with that text; docs state both differences
-- [ ] Task 7.5: Maps keyed by `.d.ts` namespace/interface object types preserve object identity instead of coercing keys to strings (folded 2026-12-08, PR #391)
+- [x] Task 7.5: Maps keyed by `.d.ts` namespace/interface object types preserve object identity instead of coercing keys to strings (folded 2026-12-08, PR #391)
   - Files: `src/backend/js/expressions.js`, `src/backend/js/runtime.js`
   - Test: `test/unit/types/browser-globals.test.js` — `m := map[Plain]string{plainObj: "v"}; fmt.Printf("%v\n", m)` prints `map[[object Plain]:v]` (and two distinct `dom.Element` keys stay distinct in `map[dom.Element]string`)
   - Done when: `.d.ts` object map keys do not coerce to strings or collide across distinct host objects

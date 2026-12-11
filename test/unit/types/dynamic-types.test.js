@@ -3500,7 +3500,13 @@ func main() {
 	assertEqual((r.errors ?? []).map((e) => e.message).join(), "");
 	assertEqual(
 		runJs(r.js, { onEv() {}, dyn: {} }),
-		"false\ntrue\nfalse\ntrue\ntrue\nruntime error: comparing uncomparable type func(...interface {})",
+		[
+			...Array(4).fill(
+				"runtime error: comparing uncomparable type func(...interface {})",
+			),
+			"true",
+			"runtime error: comparing uncomparable type func(...interface {})",
+		].join("\n"),
 	);
 });
 

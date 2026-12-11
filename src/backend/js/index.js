@@ -19,13 +19,17 @@
 
 import {
 	boxedGlobalNames,
+	boxKey,
 	comparesToNil,
 	computeEmbeddedStubs,
+	elementAddressTypes,
+	elementTypeKey,
+	forEachChild,
+	forEachTemplGo,
 	hasDirectRecover,
 	prepareLoweredPrograms,
 	ptrRecvMethod,
 	scanAddressTaken,
-	takesElementAddress,
 } from "../../lower/index.js";
 import { orderPackageInits } from "../../typechecker/init-order.js";
 import {
@@ -53,6 +57,7 @@ import {
 import {
 	HELPER_ANONM,
 	HELPER_APPEND,
+	HELPER_APPENDC,
 	HELPER_B64,
 	HELPER_BIT64,
 	HELPER_BOUNDS,
@@ -65,6 +70,7 @@ import {
 	HELPER_GENERICS,
 	HELPER_GEQ,
 	HELPER_HVA,
+	HELPER_HVS,
 	HELPER_IFACE_BOX,
 	HELPER_IFACE_BOX_HOST,
 	HELPER_IFAP,
@@ -93,6 +99,7 @@ import {
 	HELPER_SLICE,
 	HELPER_SLICEFAIL,
 	HELPER_SSLICE,
+	HELPER_STOREAT,
 	HELPER_STRUCT_KEY,
 	HELPER_SV,
 	HELPER_TO64,
@@ -139,14 +146,17 @@ const HELPER_MAP = [
 	["mklen", HELPER_MKLEN],
 	["runestr", HELPER_RUNESTR],
 	["append", HELPER_APPEND],
+	["appendc", HELPER_APPENDC],
 	["sliceGuard", HELPER_S],
 	["pushs", HELPER_PUSHS],
 	["sclone", HELPER_SCLONE],
 	["anonm", HELPER_ANONM],
 	["va", HELPER_VA],
 	["hva", HELPER_HVA],
+	["hvs", HELPER_HVS],
 	["vclone", HELPER_VCLONE],
 	["copyInto", HELPER_COPYINTO],
+	["storeAt", HELPER_STOREAT],
 	["ifaceBox", HELPER_IFACE_BOX],
 	// Replaces `ifaceBox` in a program that boxes `.d.ts` objects.
 	["hostBox", HELPER_IFACE_BOX_HOST],
@@ -250,8 +260,8 @@ const JS_INTRINSICS = {
 		`if (u.startsWith("map[") || x.__map) { const e = u.startsWith("map[") ? end(u, 3) : -1; const vt = e < 0 ? undefined : u.slice(e + 1); return "map[" + Object.keys(x).sort(order(e < 0 ? "" : u.slice(4, e))).map((k) => k + ":" + f(x[k], vt)).join(" ") + "]"; } ` +
 		`if (Array.isArray(x)) { const e = u[0] === "[" ? end(u, 0) : -1; const et = e < 0 ? undefined : u.slice(e + 1); return "[" + x.map((y) => f(y, et)).join(" ") + "]"; } ` +
 		`return String(x); } catch { return "[object]"; } }; ` +
-		// A Go struct (it has `__clone`) is none of these: its toString is its
-		// map key encoding, and it prints as nil like any undescribed value.
+		// A Go struct (it has `__clone`) is none of these: it prints as nil like
+		// any undescribed value.
 		`let m = false; try { if (${v}.__nils) return "=[]"; if (${v}.__nilm) return "=map[]"; if (${v}.__nilp) return ""; m = !!(${v}.__map || ${v}.__t?.startsWith("map[")); } catch { return g ? "=[object]" : ""; } ` +
 		`return g || m || Array.isArray(${v}) ? "=" + f(${v}) : "";`,
 	math_float64bits: ([f], useHelper) => {
@@ -334,6 +344,11 @@ export class CodeGen {
 		// A bundle's helpers are defined once by whoever links the chunks
 		// (`helperNames`, `helperPrelude`) instead of at the top of each chunk.
 		this.deferHelpers = options.deferHelpers ?? false;
+		// The element types (`elementTypeKey`) whose slice or array elements
+		// some package of the build points into or slices
+		// (`elementAddressTypes`), when the linker knows them; else decided
+		// from this package and its imports.
+		this._buildElemAddrTypes = options.elemAddrTypes;
 		this.out = [];
 		this.indent = 0;
 		this.structNames = new Set();
@@ -343,6 +358,8 @@ export class CodeGen {
 		this._uhKeys = new Map();
 		this._kdKeys = new Map();
 		this.namedWrapperNames = new Set();
+		this._topLevelDecls = new Set();
+		this._foreignValues = new Set(); // other packages' values the declaration being renamed names
 		this._classBindings = new Set(); // package-level type names whose class a local could hide
 		this.collectedCss = [];
 		this.warnings = []; // non-fatal diagnostics; the compiler prints them
@@ -412,6 +429,19 @@ export class CodeGen {
 		for (let n = node; n; n = this._derivedFrom.get(n))
 			if (set.has(n)) return true;
 		return false;
+	}
+
+	// Whether a whole-value store into a slice element of type `t` writes into
+	// the element, because some code may hold a pointer into, or a slice of,
+	// such an element (`_elemAddrTypes`).  Copies of such an element that JS
+	// would otherwise share (an argument, the old elements of a slice that
+	// `append` grows) are then made as Go makes them.  A type built from a
+	// type parameter may stand for any of them.
+	_elemTypeShared(t) {
+		const types = this._elemAddrTypes;
+		if (!types || types.size === 0) return false;
+		const key = elementTypeKey(t);
+		return key === "*" || types.has("*") || types.has(key);
 	}
 
 	// A shallow copy of `node` with `props`, standing for the same node: its
@@ -539,7 +569,14 @@ export class CodeGen {
 				if (!this._declPkgName.get(d)) this._declPkgName.set(d, pkgName);
 		}
 		this._classBindings = this._collectClassBindings(program);
-		const decls = this._renameReservedIdents(program.decls);
+		this._topLevelDecls = new Set(program.decls);
+		// A local is visible only inside its top-level declaration, so it is
+		// renamed only for the members that declaration names.
+		const decls = this._mapKeep(program.decls, (d) => {
+			this._foreignValues = this._collectForeignValues(d);
+			return this._renameReservedIdents(d);
+		});
+		this._foreignValues = new Set();
 		// A renamed declaration is a copy: it keeps its original's place.
 		decls.forEach((d, i) => {
 			const orig = program.decls[i];
@@ -548,10 +585,17 @@ export class CodeGen {
 			this._declPkgName.set(d, this._declPkgName.get(orig));
 		});
 		program = { ...program, decls };
-		this._elemAddrTaken =
-			takesElementAddress(program.decls) ||
-			this.checker?.depElemAddrTaken === true;
+		this._elemAddrTypes = new Set(
+			this._buildElemAddrTypes ?? elementAddressTypes(program.decls),
+		);
+		if (!this._buildElemAddrTypes && this.checker?.depElemAddrTaken === true)
+			this._elemAddrTypes.add("*");
 		this._boxedGlobals = this._collectBoxedGlobals(program);
+		this._pkgVarNames = new Set(
+			program.decls
+				.filter((d) => d.kind === "VarDecl")
+				.flatMap((d) => d.decls.flatMap((spec) => spec.names)),
+		);
 		this._boxedVars = new Set(this._boxedGlobals);
 		this._collectResliceNames(program);
 		const methods = this._collectDecls(program);
@@ -708,9 +752,52 @@ export class CodeGen {
 		return names;
 	}
 
+	// Variables, constants and functions of other bundled packages that
+	// top-level declaration `decl` refers to (`pkg.X`, or `X` through a dot
+	// import). Such a member is emitted under its bare name, so a local of
+	// `decl` with that name would capture it; those locals get a `$` suffix.
+	// A member `decl` never names, or one emitted under a mangled name
+	// (`Join$$strings`), cannot be captured.
+	_collectForeignValues(decl) {
+		const dotImported = new Set();
+		for (const scope of this.checker?.fileScopes.values() ?? []) {
+			for (const [name, obj] of scope.objects)
+				if (
+					(obj.kind === "var" || obj.kind === "func") &&
+					!this.checker._externalNames.has(name)
+				)
+					dotImported.add(name);
+		}
+		const names = new Set();
+		const visit = (node) => {
+			if (!node || typeof node !== "object") return;
+			if (Array.isArray(node)) return node.forEach(visit);
+			if (
+				node.kind === "SelectorExpr" &&
+				!node._stdName &&
+				this._isBundledQualifier(node.expr) &&
+				Object.hasOwn(node.expr._type.members ?? {}, node.field)
+			)
+				names.add(node.field);
+			else if (
+				node.kind === "Ident" &&
+				node._importBound &&
+				dotImported.has(node.name)
+			)
+				names.add(node.name);
+			forEachChild(node, visit);
+			forEachTemplGo(node, visit);
+		};
+		visit(decl);
+		return names;
+	}
+
 	// Binding name of a local, parameter or result.
 	_bindingName(n) {
 		const b = jsBindingName(n);
+		// Another package's member is emitted as `jsBindingName(n)` itself
+		// (`Map$` for `Map`), so the local always takes one more `$`.
+		if (this._foreignValues.has(n)) return `${b}$`;
 		if (!this._classBindings.has(n)) return b;
 		return b === n || b === jsClassName(n) ? `${b}$` : b;
 	}
@@ -743,7 +830,11 @@ export class CodeGen {
 		if (node._namesDeclType) return node;
 		const orig = node.name;
 		let name = node._shadowsGlobal ? jsBindingName(orig) : jsSafeName(orig);
-		if (this._classBindings.has(orig)) name = this._bindingName(orig);
+		if (
+			this._classBindings.has(orig) ||
+			(node._boundLocal && this._foreignValues.has(orig))
+		)
+			name = this._bindingName(orig);
 		return this._patched(node, { name });
 	}
 
@@ -769,10 +860,15 @@ export class CodeGen {
 	}
 
 	_renameDeclSpecs(node) {
+		// A package-level declaration is never hidden by a local, so it only
+		// avoids the JS names it would shadow.
+		const topLevel = this._topLevelDecls.has(node);
 		return this._patched(node, {
 			decls: this._mapKeep(node.decls, (spec) =>
 				this._patched(spec, {
-					names: spec.names.map((n) => this._bindingName(n)),
+					names: spec.names.map((n) =>
+						topLevel ? jsBindingName(n) : this._bindingName(n),
+					),
 				}),
 			),
 		});
@@ -798,6 +894,7 @@ export class CodeGen {
 	_markStructKeys(node) {
 		const isStruct =
 			this._isStructType(node._type) ||
+			this._isStructPointerType(node._type) ||
 			node.elems?.some((e) => e._positionalField);
 		if (isStruct)
 			for (const e of node.elems ?? [])
@@ -952,6 +1049,7 @@ export class CodeGen {
 		}
 		if (name === "panicRt") this._helpers.add("error");
 		if (name === "append") this.useHelper("slice");
+		if (name === "appendc") this.useHelper("append");
 		if (name === "generics") {
 			this.useHelper("shift");
 			this.useHelper("bit64");
@@ -1388,11 +1486,12 @@ export class CodeGen {
 
 	// A struct used as a map key is encoded by value at the key site (see
 	// HELPER_STRUCT_KEY); the class's descriptor is registered under its name.
-	// An empty struct prints as `{}`.
-	_noteStructKeyDesc(name, fields) {
+	// An empty struct prints as `{}` in a JS string context, unless it declares
+	// a `toString` method of its own: that one is an ordinary Go method.
+	_noteStructKeyDesc(name, fields, methodDecls) {
 		const desc = this._structKeyDesc(name, fields);
 		if (desc) this._kdKeys.set(jsClassName(name), desc);
-		if (fields.length === 0 && !fields.some((f) => f.name === "toString"))
+		if (fields.length === 0 && !methodDecls.some((m) => m.name === "toString"))
 			this.line('toString() { return "{}"; }');
 	}
 
@@ -1515,7 +1614,7 @@ export class CodeGen {
 			}
 			this._genEmbeddedMethodStubs(name, methodDecls);
 			this._genStructClone(name, structTypeAst, fields);
-			this._noteStructKeyDesc(name, fields);
+			this._noteStructKeyDesc(name, fields, methodDecls);
 		});
 		this.line("}");
 		this._genPromotedFieldAccessors(name, fields, methodDecls);
@@ -1724,13 +1823,14 @@ export class CodeGen {
 			if (
 				rt &&
 				this._aggregateBase(rt) &&
-				(this._fnMutates(decl.recvName) || this._boxedVars.has(recvParam))
+				(this._fnMutates(decl.recvName) ||
+					this._isBoxed({ _decl: decl._recvDecl }, recvParam))
 			) {
 				this.line(`${recvParam} = ${this._cloneJs(rt, recvParam)};`);
 				this._markOwnership(decl.recvName, true);
 			}
 		}
-		if (this._boxedVars.has(recvParam)) {
+		if (this._isBoxed({ _decl: decl._recvDecl }, recvParam)) {
 			this.line(`${recvParam} = { value: ${recvParam} };`);
 		}
 	}
@@ -1837,8 +1937,8 @@ export class CodeGen {
 				this._fnCtx?.params.add(varName);
 				const zero = this.zeroValueForTypeNode(type);
 				// An address-taken result lives in a { value } box.
-				const init = this._boxedVars.has(varName)
-					? this._boxInitJs(varName, zero)
+				const init = this._isBoxed(named[i], varName)
+					? this._boxInitJs(this._varRef(named[i], varName), zero)
 					: zero;
 				this.line(`let ${varName} = ${init};`);
 			}
@@ -1846,7 +1946,7 @@ export class CodeGen {
 			// reads and assigns through `.value`.
 			this.namedReturnVars = named.map((r, i) => {
 				const v = !r.name || r.name === "_" ? `__ret_blank$${i}` : r.name;
-				return this._boxedVars.has(v) ? `${v}.value` : v;
+				return this._isBoxed(r, v) ? `${v}.value` : v;
 			});
 		} else {
 			this.namedReturnVars = null;
@@ -1927,6 +2027,23 @@ export class CodeGen {
 		return boxed;
 	}
 
+	// Whether the variable `ref` names is boxed: `ref` is an identifier or the
+	// node declaring it (a parameter, result, receiver, define target), which
+	// carry their binding as `_decl`; `name` serves a declaration that has none.
+	_isBoxed(ref, name = ref?.name ?? ref) {
+		return this._boxedVars.has(ref?._decl ?? name);
+	}
+
+	// The declaring references of a `var` spec's names, as `_isBoxed` takes them.
+	_specDecls(spec) {
+		return spec.names.map((_, i) => ({ _decl: spec._decls?.[i] }));
+	}
+
+	// `node`'s binding under the JS name `name`, for the boxing helpers.
+	_varRef(node, name) {
+		return { name, _decl: node?._decl };
+	}
+
 	// Scan AST node for _addressTaken idents on scalars and populate _boxedVars.
 	// A pointer-receiver method call on a named non-struct local (`l.Set(5)`)
 	// takes the variable's address too, so the variable must be boxed.
@@ -1935,7 +2052,7 @@ export class CodeGen {
 		into = this._boxedVars,
 		tpInto = this._boxedTypeParams,
 	) {
-		scanAddressTaken(node, into);
+		scanAddressTaken(node, into, boxKey);
 		const visit = (n) => {
 			if (!n || typeof n !== "object") return;
 			if (Array.isArray(n)) {
@@ -1947,7 +2064,7 @@ export class CodeGen {
 				n._addressTaken &&
 				n._type?.kind === "typeParam"
 			) {
-				tpInto.set(n.name, n._type.name);
+				tpInto.set(boxKey(n), n._type.name);
 			}
 			if (n.kind === "CallExpr" && n.func?.kind === "SelectorExpr") {
 				const recv = n.func.expr;
@@ -1955,7 +2072,7 @@ export class CodeGen {
 					recv?.kind === "Ident" &&
 					this._namedPtrMethodOn(recv, n.func.field)
 				)
-					into.add(recv.name);
+					into.add(boxKey(recv));
 			}
 			for (const key of Object.keys(n)) {
 				if (key.startsWith("_") || key === "kind") continue;
@@ -1989,16 +2106,23 @@ export class CodeGen {
 		const [name] = spec.names;
 		if (name === "_") return;
 		this._markOwnership(name, true);
-		this._emitVarBindings(spec.names, [this.genExpr(spec._embedData)], true);
+		this._emitVarBindings(
+			spec.names,
+			[this.genExpr(spec._embedData)],
+			true,
+			this._specDecls(spec),
+		);
 	}
 
 	_genVarSpecValues(spec) {
 		const { vals, paired } = this._varSpecValues(spec);
-		this._emitVarBindings(spec.names, vals, paired);
+		this._emitVarBindings(spec.names, vals, paired, this._specDecls(spec));
 	}
 
 	// The JS value of each initializer of `spec`; `paired` when there is one per name.
 	_varSpecValues(spec) {
+		const tuple = this._tupleToIfaceSpec(spec);
+		if (tuple) return tuple;
 		const paired = spec.value.length === spec.names.length;
 		const vals = spec.value.map((v, i) => {
 			const js = paired
@@ -2024,13 +2148,40 @@ export class CodeGen {
 		return { vals, paired };
 	}
 
+	// `var a, b I = f()` with `f` returning several concrete values: the call
+	// is evaluated once and each result is boxed for the interface on its own
+	// (the checker marks the call node, `_ifaceSrc`, for its first result only).
+	_tupleToIfaceSpec(spec) {
+		const call = spec.value?.[0];
+		if (
+			spec.value.length !== 1 ||
+			spec.names.length < 2 ||
+			call._type?.kind !== "tuple" ||
+			!call._ifaceSrc
+		)
+			return null;
+		const bare = this._patched(call, {
+			_ifaceBox: undefined,
+			_ifaceSrc: undefined,
+			_ifaceNamedType: undefined,
+			_ifacePtrFields: undefined,
+		});
+		const elems = call._type.types.map((t, i) =>
+			this._boxTupleElemForIface(`__r[${i}]`, t),
+		);
+		return {
+			vals: [`((__r) => [${elems.join(", ")}])(${this.genExpr(bare)})`],
+			paired: false,
+		};
+	}
+
 	_genVarSpecZero(spec) {
 		const zero = spec.type ? this.zeroValueForTypeNode(spec.type) : "null";
-		for (const name of spec.names) {
+		for (const [i, name] of spec.names.entries()) {
 			if (name === "_") continue;
 			this._markOwnership(name, true);
-			const val = this._boxedVars.has(name)
-				? this._boxInitJs(name, zero)
+			const val = this._isBoxed({ _decl: spec._decls?.[i] }, name)
+				? this._boxInitJs(this._varRef({ _decl: spec._decls?.[i] }, name), zero)
 				: zero;
 			this.line(`let ${name} = ${val};`);
 		}
@@ -2040,21 +2191,25 @@ export class CodeGen {
 	_varSpecAsDefine(spec) {
 		return {
 			kind: "DefineStmt",
-			lhs: spec.names.map((name) => ({ kind: "Ident", name })),
+			lhs: spec.names.map((name, i) => ({
+				kind: "Ident",
+				name,
+				_decl: spec._decls?.[i],
+			})),
 			rhs: spec.value,
 		};
 	}
 
 	// `var a = v` / `var a, b = v1, v2` / `var a, b = f()`, boxing address-taken names.
-	_emitVarBindings(names, vals, paired) {
+	_emitVarBindings(names, vals, paired, decls = []) {
 		if (names.length === 1 && names[0] === "_") {
 			// A blank binding only runs its initialiser (`var _ = f()` may repeat).
 			this.line(`void (${vals[0]});`);
 			return;
 		}
 		if (names.length === 1) {
-			const val = this._boxedVars.has(names[0])
-				? this._boxInitJs(names[0], vals[0])
+			const val = this._isBoxed(decls[0], names[0])
+				? this._boxInitJs(this._varRef(decls[0], names[0]), vals[0])
 				: vals[0];
 			this.line(`let ${names[0]} = ${val};`);
 			return;
@@ -2062,7 +2217,7 @@ export class CodeGen {
 		const rhs = paired ? `[${vals.join(", ")}]` : vals[0];
 		const targets = names.map((n) => (n === "_" ? "" : n));
 		this.line(`let [${targets.join(", ")}] = ${rhs};`);
-		this._boxDeclaredNames(names);
+		this._boxDeclaredNames(names, decls);
 	}
 
 	genConstDecl(decl) {

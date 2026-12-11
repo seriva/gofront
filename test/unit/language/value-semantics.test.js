@@ -6,9 +6,11 @@ import {
 	assertContains,
 	assertEqual,
 	assertJsTargetsOutput,
+	assertOutput,
 	assertProgramOutput,
 	compile,
 	compileHybridProject,
+	evalGeneratedModule,
 	runJs,
 	section,
 	test,
@@ -3181,5 +3183,1053 @@ func main() {
 }
 `,
 		"(1+2i) (3+4i) (1+2i) (3+4i)\n(1+2i) (5+6i) (7+8i) (9+10i)\n(1+1i) (2+3i) (4+5i)\n11 12\n",
+	);
+});
+
+section("Whole-array stores keep the destination array");
+
+test("whole-array stores into fields and elements write in place (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type H struct {
+	M [2]int
+}
+
+type G[E any] struct {
+	M [2]E
+}
+
+func setH(h *H, v [2]int)         { h.M = v }
+func setG[E any](g *G[E], v [2]E) { g.M = v }
+func setP(p *[2]int, v [2]int)    { *p = v }
+func setE(s [][2]int, v [2]int)   { s[0] = v }
+
+func main() {
+	var h H
+	hs := h.M[:]
+	setH(&h, [2]int{3, 4})
+	fmt.Println(hs)
+
+	var g G[int]
+	gs := g.M[:]
+	setG(&g, [2]int{5, 6})
+	fmt.Println(gs)
+
+	var a [2]int
+	as := a[:]
+	setP(&a, [2]int{7, 8})
+	fmt.Println(as)
+
+	e := [][2]int{{0, 0}, {0, 0}}
+	es := e[0][:]
+	setE(e, [2]int{9, 1})
+	fmt.Println(es)
+
+	var b [2]int
+	bs := b[:]
+	b = [2]int{2, 3}
+	fmt.Println(bs)
+
+	m := map[int]*[2]int{1: new([2]int)}
+	ms := m[1][:]
+	*m[1] = [2]int{4, 4}
+	fmt.Println(ms)
+}
+`,
+		"[3 4]\n[5 6]\n[7 8]\n[9 1]\n[2 3]\n[4 4]\n",
+	);
+});
+
+test("whole-struct and nested array stores through a pointer keep identity (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ X int }
+type H struct {
+	S S
+	N struct{ A [2]int }
+}
+
+func setS(h *H, v S)       { h.S = v }
+func setN(h *H, a [2]int)  { h.N.A = a }
+
+func main() {
+	var h H
+	p := &h.S
+	setS(&h, S{5})
+	fmt.Println(p.X)
+	q := h.N.A[:]
+	setN(&h, [2]int{1, 2})
+	fmt.Println(q)
+}
+`,
+		"5\n[1 2]\n",
+	);
+});
+
+test("generic field and element stores of an array or struct write in place (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ X int }
+type G[E any] struct{ V, W E }
+
+func setV[E any](g *G[E], v E)   { g.V = v }
+func setEl[E any](s []E, v E)    { s[0] = v }
+func setArr[E any](s *[1]E, v E) { s[0] = v }
+func swapGV[E any](g *G[E])      { g.V, g.W = g.W, g.V }
+func setLocalArr[E any](v E) E {
+	var a [1]E
+	p := &a[0]
+	a[0] = v
+	return *p
+}
+
+func main() {
+	var g G[[2]int]
+	gv := g.V[:]
+	setV(&g, [2]int{6, 7})
+	fmt.Println(gv)
+
+	var h G[S]
+	hp := &h.V
+	setV(&h, S{8})
+	fmt.Println(hp.X)
+
+	sa := [][2]int{{0, 0}}
+	sav := sa[0][:]
+	setEl(sa, [2]int{3, 4})
+	fmt.Println(sav)
+
+	ss := []S{{}}
+	ssp := &ss[0]
+	setEl(ss, S{9})
+	fmt.Println(ssp.X)
+
+	var arr [1]S
+	ap := &arr[0]
+	setArr(&arr, S{11})
+	fmt.Println(ap.X)
+
+	k := &G[S]{V: S{1}, W: S{2}}
+	kp := &k.V
+	swapGV(k)
+	fmt.Println(k.V, k.W, kp.X)
+
+	fmt.Println(setLocalArr(S{14}))
+
+	ints := []int{1, 2}
+	setEl(ints, 5)
+	strs := []string{"a"}
+	setEl(strs, "z")
+	ms := []map[int]int{nil}
+	setEl(ms, map[int]int{1: 1})
+	var gp G[*S]
+	setV(&gp, &S{3})
+	fmt.Println(ints, strs, ms, gp.V.X)
+}
+`,
+		"[6 7]\n8\n[3 4]\n9\n11\n{2} {1} 2\n{14}\n[5 2] [z] [map[1:1]] 3\n",
+	);
+});
+
+test("whole-value stores into package-level variables write in place (js and wasm)", async () => {
+	// A \`both\` package may not mutate a package-level variable.
+	await assertOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ X int }
+type H struct{ M [2]int }
+
+var ga [2]int
+var gh H
+var gs S
+var gss [2]S
+
+func setGA(v [2]int) { ga = v }
+func setGH(v [2]int) { gh.M = v }
+func setGS(v S)      { gs = v }
+func setGSS(v S)     { gss[1] = v }
+
+func main() {
+	gv := ga[:]
+	hv := gh.M[:]
+	gp := &gs
+	sp := &gss[1]
+	setGA([2]int{1, 2})
+	setGH([2]int{3, 4})
+	setGS(S{5})
+	setGSS(S{6})
+	fmt.Println(gv, hv, gp.X, sp.X)
+	ga, gs = [2]int{7, 7}, S{8}
+	fmt.Println(gv, gp.X)
+}
+`,
+		"[1 2] [3 4] 5 6\n[7 7] 8\n",
+		{ targets: ["js", "wasm"] },
+	);
+});
+
+test("slice element stores in another package write in place (all targets)", async () => {
+	for (const forceTarget of ["js", "both", "wasm"]) {
+		const { lines } = await compileHybridProject(
+			{
+				"pkga/a.go": `package pkga
+
+type S struct{ X int }
+
+func SetEl(s [][2]int, v [2]int) { s[0] = v }
+func SetS(s []S, v S)            { s[0] = v }
+`,
+				"main.go": `package main
+
+import (
+	"fmt"
+
+	"./pkga"
+)
+
+func main() {
+	sl := [][2]int{{0, 0}}
+	sv := sl[0][:]
+	pkga.SetEl(sl, [2]int{1, 2})
+	ss := []pkga.S{{}}
+	sp := &ss[0]
+	pkga.SetS(ss, pkga.S{X: 3})
+	fmt.Println(sv, sp.X)
+}
+`,
+			},
+			{ forceTarget },
+		);
+		assertEqual(lines.join("\n"), "[1 2] 3", forceTarget);
+	}
+});
+
+test("whole-element slice stores leave arguments, closures and grown slices alone (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct {
+	A int
+	B [2]int
+}
+
+func show(s S, m []S) {
+	m[0] = S{A: 9}
+	fmt.Println(s)
+}
+
+func showArr(a [2]int, m [][2]int) {
+	m[0] = [2]int{9, 9}
+	fmt.Println(a)
+}
+
+func (s S) Show(m []S) {
+	m[0] = S{A: 9}
+	fmt.Println(s)
+}
+
+func keep(s S) func() { return func() { fmt.Println(s) } }
+
+func main() {
+	m := []S{{A: 1}}
+	show(m[0], m)
+	a := [][2]int{{1, 1}}
+	showArr(a[0], a)
+	r := []S{{A: 1}}
+	r[0].Show(r)
+	k := []S{{A: 1}}
+	f := keep(k[0])
+	k[0] = S{A: 9}
+	f()
+	func() {
+		d := []S{{A: 1}}
+		defer func(s S) { fmt.Println(s) }(d[0])
+		d[0] = S{A: 5}
+	}()
+	x := []S{{A: 1}}
+	n := append(x, S{A: 2})
+	n[0] = S{A: 7}
+	y := []S{{A: 1}}
+	old := y
+	y = append(y, S{A: 3})
+	y[0] = S{A: 8}
+	z := make([]S, 2, 2)
+	w := append(z, S{})
+	w[1] = S{A: 5}
+	fmt.Println(x, n, old, y, z)
+	src := []S{{A: 1}}
+	dst := make([]S, 1)
+	copy(dst, src)
+	dst[0] = S{A: 2}
+	q := []S{{A: 1}, {A: 2}}
+	q[0] = q[1]
+	q[1] = S{A: 4}
+	fmt.Println(src, dst, q)
+}
+`,
+		"{1 [0 0]}\n[1 1]\n{1 [0 0]}\n{1 [0 0]}\n{1 [0 0]}\n[{1 [0 0]}] [{7 [0 0]} {2 [0 0]}] [{1 [0 0]}] [{8 [0 0]} {3 [0 0]}] [{0 [0 0]} {0 [0 0]}]\n[{1 [0 0]}] [{2 [0 0]}] [{2 [0 0]} {4 [0 0]}]\n",
+	);
+});
+
+test("with an element pointer held, element copies stay copies and the pointer sees stores (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"fmt"
+	"slices"
+)
+
+type S struct {
+	A int
+	B [2]int
+}
+
+type V [2]int
+
+func show(s S, m []S) {
+	m[0] = S{A: 9}
+	fmt.Println(s)
+}
+
+func (s S) Show(m []S) {
+	m[0] = S{A: 9}
+	fmt.Println(s)
+}
+
+func (v V) Show(m []V) {
+	m[0] = V{9, 9}
+	fmt.Println(v)
+}
+
+func set[E any](m []E, v E) { m[0] = v }
+
+func main() {
+	m := []S{{A: 1}}
+	mp := &m[0]
+	show(m[0], m)
+	m[0] = S{A: 1}
+	m[0].Show(m)
+	m[0] = S{A: 1}
+	g := S.Show
+	g(m[0], m)
+	fmt.Println(mp.A)
+	vs := []V{{1, 1}}
+	vv := vs[0][:]
+	vs[0].Show(vs)
+	fmt.Println(vv)
+	x := []S{{A: 1}}
+	xp := &x[0]
+	n := append(x, S{A: 2})
+	n[0] = S{A: 7}
+	x[0] = S{A: 3}
+	fmt.Println(x, n, xp.A)
+	dst := []S{{}}
+	dp := &dst[0]
+	set(dst, S{A: 12})
+	fmt.Println(dp.A)
+	r := []S{{A: 1}, {A: 2}, {A: 3}}
+	rp := &r[0]
+	slices.Reverse(r)
+	fmt.Println(rp.A, r)
+	w := []S{{A: 1}, {A: 2}}
+	wp := &w[0]
+	w[0], w[1] = w[1], w[0]
+	fmt.Println(wp.A, w)
+}
+`,
+		"{1 [0 0]}\n{1 [0 0]}\n{1 [0 0]}\n9\n[1 1]\n[9 9]\n[{3 [0 0]}] [{7 [0 0]} {2 [0 0]}] 3\n12\n3 [{3 [0 0]} {2 [0 0]} {1 [0 0]}]\n2 [{2 [0 0]} {1 [0 0]}]\n",
+	);
+});
+
+test("copy into slice elements writes into them where an element pointer is held (js targets)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+func set[E any](m []E, v E) { m[0] = v }
+
+func main() {
+	dst := []S{{}, {}}
+	dp := &dst[0]
+	copy(dst, []S{{A: 11}, {A: 12}})
+	fmt.Println(dp.A, dst)
+	set(dst, S{A: 13})
+	fmt.Println(dp.A)
+	ar := [][2]int{{1, 2}, {3, 4}}
+	av := ar[1][:]
+	copy(ar, ar[1:])
+	fmt.Println(av, ar)
+	ar[0] = [2]int{5, 6}
+	fmt.Println(av, ar)
+}
+`,
+		"11 [{11} {12}]\n13\n[3 4] [[3 4] [3 4]]\n[3 4] [[5 6] [3 4]]\n",
+	);
+});
+
+test("element pointers taken in one package reach stores in another, and copies stay copies (all targets)", async () => {
+	for (const forceTarget of ["js", "both", "wasm"]) {
+		const { lines } = await compileHybridProject(
+			{
+				"pkga/a.go": `package pkga
+
+type S struct{ X int }
+
+func SetS(s []S, v S)   { s[0] = v }
+func Show(s S, m []S) S { m[0] = S{X: 9}; return s }
+func Grow(s []S) []S    { return append(s, S{X: 5}) }
+`,
+				"pkgb/b.go": `package pkgb
+
+import "../pkga"
+
+func Run() (int, pkga.S, []pkga.S) {
+	ss := []pkga.S{{}}
+	sp := &ss[0]
+	pkga.SetS(ss, pkga.S{X: 3})
+	m := []pkga.S{{X: 1}}
+	got := pkga.Show(m[0], m)
+	g := []pkga.S{{X: 1}}
+	n := pkga.Grow(g)
+	n[0] = pkga.S{X: 7}
+	return sp.X, got, g
+}
+`,
+				"main.go": `package main
+
+import (
+	"fmt"
+
+	"./pkga"
+	"./pkgb"
+)
+
+func main() {
+	fmt.Println(pkgb.Run())
+	m := []pkga.S{{X: 1}}
+	fmt.Println(pkga.Show(m[0], m))
+}
+`,
+			},
+			{ forceTarget },
+		);
+		assertEqual(lines.join("\n"), "3 {1} [{1}]\n{1}", forceTarget);
+	}
+});
+
+section("Stores through nil pointers evaluate the right-hand side first");
+
+test("p[0] = f() and *q = f() through nil pointers call f before the panic (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func fi() int { fmt.Println("fi"); return 1 }
+
+func try(name string, f func()) {
+	defer func() { fmt.Println(name, recover() != nil) }()
+	f()
+}
+
+func main() {
+	var p *[2]int
+	var q *int
+	try("p0", func() { p[0] = fi() })
+	try("q", func() { *q = fi() })
+}
+`,
+		"fi\np0 true\nfi\nq true\n",
+	);
+});
+
+test("field stores through a nil struct pointer call the right-hand side first (both, wasm)", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type S struct {
+	A   int
+	Arr [2]int
+}
+
+func fi() int     { fmt.Println("fi"); return 1 }
+func fa() [2]int  { fmt.Println("fa"); return [2]int{1, 2} }
+
+func try(name string, f func()) {
+	defer func() { fmt.Println(name, recover() != nil) }()
+	f()
+}
+
+func main() {
+	var ps *S
+	try("A", func() { ps.A = fi() })
+	try("Arr", func() { ps.Arr = fa() })
+	try("Arr0", func() { ps.Arr[0] = fi() })
+}
+`,
+		"fi\nA true\nfa\nArr true\nfi\nArr0 true\n",
+	);
+});
+
+test("stores through nil struct pointers call the right-hand side before the panic (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type In struct {
+	A   int
+	Arr [2]int
+}
+type S struct {
+	A   int
+	Arr [2]int
+	In  In
+	P   *In
+}
+type O struct{ P *S }
+
+func fi() int    { fmt.Print("f "); return 1 }
+func fa() [2]int { fmt.Print("f "); return [2]int{1, 2} }
+func fs() In     { fmt.Print("f "); return In{} }
+
+func try(name string, f func()) {
+	defer func() { fmt.Println(name, recover() != nil) }()
+	f()
+}
+
+func main() {
+	var ps *S
+	var pi *In
+	var o O
+	sp := []*S{nil}
+	s := &S{}
+	try("ps.A", func() { ps.A = fi() })
+	try("ps.Arr", func() { ps.Arr = fa() })
+	try("ps.In", func() { ps.In = fs() })
+	try("pi.Arr", func() { pi.Arr = fa() })
+	try("o.P.Arr", func() { o.P.Arr = fa() })
+	try("sp[0].Arr", func() { sp[0].Arr = fa() })
+	try("ps.Arr[0]", func() { ps.Arr[0] = fi() })
+	try("ps.In.A", func() { ps.In.A = fi() })
+	try("ps.In.Arr", func() { ps.In.Arr = fa() })
+	try("o.P.Arr[0]", func() { o.P.Arr[0] = fi() })
+	try("ps.P.A", func() { ps.P.A = fi() })
+	try("s.P.A", func() { s.P.A = fi() })
+	try("(*ps).A", func() { (*ps).A = fi() })
+	try("(*ps).Arr", func() { (*ps).Arr = fa() })
+	var p *[2]int
+	x := 0
+	try("p[0],x", func() { p[0], x = fi(), 2 })
+	try("(*ps).A,x", func() { (*ps).A, x = fi(), 2 })
+	try("x,ps.Arr", func() { x, ps.Arr = 2, fa() })
+	t := &S{P: &In{}}
+	t.In.A = fi()
+	t.Arr = fa()
+	t.P.Arr = fa()
+	(*t).In.Arr = fa()
+	fmt.Println(t.A, t.Arr, t.In, *t.P, x)
+}
+`,
+		"f ps.A true\nf ps.Arr true\nf ps.In true\nf pi.Arr true\nf o.P.Arr true\nf sp[0].Arr true\nf ps.Arr[0] true\nf ps.In.A true\nf ps.In.Arr true\nf o.P.Arr[0] true\nf ps.P.A true\nf s.P.A true\nf (*ps).A true\nf (*ps).Arr true\nf p[0],x true\nf (*ps).A,x true\nf x,ps.Arr true\nf f f f 0 [1 2] {1 [1 2]} {0 [1 2]} 2\n",
+	);
+});
+
+test("stores through a nil pointer from a call, or with a call index, run every call first (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type In struct{ Arr [2]int }
+type P struct{ A int }
+type N struct {
+	Arr [2]int
+	In  In
+	Sl  []int
+	P   *P
+	X   int
+	I64 int64
+}
+
+func gsn() *N      { fmt.Print("g "); return nil }
+func gpa() *[2]int { fmt.Print("g "); return nil }
+func fa() [2]int   { fmt.Print("f "); return [2]int{1, 2} }
+func fi() int      { fmt.Print("i "); return 0 }
+func fj() int      { fmt.Print("j "); return 1 }
+
+func try(name string, f func()) {
+	defer func() { fmt.Println(name, recover() != nil) }()
+	f()
+}
+
+func main() {
+	var pa *[2]int
+	var ps *N
+	x := 0
+	try("g.Arr", func() { gsn().Arr = fa() })
+	try("g.In.Arr", func() { gsn().In.Arr = fa() })
+	try("(*g).Arr", func() { (*gsn()).Arr = fa() })
+	try("g.In", func() { gsn().In = In{Arr: fa()} })
+	try("g.Arr[i]", func() { gsn().Arr[fi()] = fj() })
+	try("g.In.Arr[i]", func() { gsn().In.Arr[fi()] = fj() })
+	try("g.Sl[i]", func() { gsn().Sl[fi()] = fj() })
+	try("g.P.A", func() { gsn().P.A = fi() })
+	try("g.X", func() { gsn().X = fi() })
+	try("gpa[i]", func() { gpa()[fi()] = fj() })
+	try("*gpa", func() { *gpa() = fa() })
+	try("pa[i]", func() { pa[fi()] = fj() })
+	try("ps.Arr[i]", func() { ps.Arr[fi()] = fj() })
+	try("ps.Sl[i]", func() { ps.Sl[fi()] = fj() })
+	try("ps.In.Arr[i]", func() { ps.In.Arr[fi()] = 3 })
+	try("pa[i]+=", func() { pa[fi()] += fj() })
+	try("g.Arr[i]+=", func() { gsn().Arr[fi()] += fj() })
+	try("g.X+=", func() { gsn().X += fi() })
+	try("g.I64-=", func() { gsn().I64 -= int64(fi()) })
+	try("g.Arr[i],x", func() { gsn().Arr[fi()], x = fj(), 2 })
+	try("ps.X,ps.Arr[i]", func() { ps.X, ps.Arr[fi()] = fj(), 3 })
+	fmt.Println(x)
+}
+`,
+		"g f g.Arr true\ng f g.In.Arr true\ng f (*g).Arr true\ng f g.In true\ng i j g.Arr[i] true\ng i j g.In.Arr[i] true\ng i j g.Sl[i] true\ng i g.P.A true\ng i g.X true\ng i j gpa[i] true\ng f *gpa true\ni j pa[i] true\ni j ps.Arr[i] true\ni j ps.Sl[i] true\ni ps.In.Arr[i] true\ni j pa[i]+= true\ng i j g.Arr[i]+= true\ng i g.X+= true\ng i g.I64-= true\ng i j g.Arr[i],x true\ni j ps.X,ps.Arr[i] true\n0\n",
+	);
+});
+
+test("++ through a nil pointer runs a call index first; a variable index is read at the store (js targets)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type N struct {
+	Arr [2]int
+	X   int
+}
+
+func gsn() *N { fmt.Print("g "); return nil }
+func fi() int { fmt.Print("i "); return 0 }
+
+func try(name string, f func()) {
+	defer func() { fmt.Println(name, recover() != nil) }()
+	f()
+}
+
+func main() {
+	var ps *N
+	var pa *[2]int
+	try("ps.Arr[i]++", func() { ps.Arr[fi()]++ })
+	try("pa[i]--", func() { pa[fi()]-- })
+	try("g.Arr[i]++", func() { gsn().Arr[fi()]++ })
+	try("g.X++", func() { gsn().X++ })
+	n := &N{}
+	n.Arr[fi()]++
+	k := 0
+	bump := func() int { k = 1; return 9 }
+	n.Arr[k] = bump()
+	fmt.Println(n.Arr)
+}
+`,
+		"i ps.Arr[i]++ true\ni pa[i]-- true\ng i g.Arr[i]++ true\ng g.X++ true\ni [1 9]\n",
+	);
+});
+
+section("Arguments and receivers read from shared storage are copies");
+
+test("an argument read through a pointer, array element or address-taken variable keeps its value (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+type O struct {
+	F   S
+	Arr [2]int
+}
+
+func showp(s S, pa *[2]S) { pa[0] = S{9}; fmt.Println(s) }
+func f1(s S, p *O)         { p.F = S{9}; fmt.Println(s) }
+func f2(a [2]int, p *O)    { p.Arr = [2]int{9, 9}; fmt.Println(a) }
+func (s S) rv(p *O)        { p.F = S{9}; fmt.Println(s) }
+func show(s S, m []S)      { m[0] = S{9}; fmt.Println(s) }
+func f4(s S, p *S)         { *p = S{5}; fmt.Println(s) }
+func showq(s S, q []*S)    { *q[0] = S{9}; fmt.Println(s) }
+func keep(s S) func()      { return func() { fmt.Println("keep", s) } }
+
+func main() {
+	arr := [2]S{{1}, {2}}
+	showp(arr[0], &arr)
+	o := O{F: S{1}, Arr: [2]int{1, 1}}
+	f1(o.F, &o)
+	o = O{F: S{1}, Arr: [2]int{1, 1}}
+	f2(o.Arr, &o)
+	o = O{F: S{1}}
+	o.F.rv(&o)
+	arr2 := [2]S{{1}, {2}}
+	p := &arr2[1]
+	show(arr2[0], arr2[:])
+	s := S{1}
+	f4(s, &s)
+	ps := []*S{{1}}
+	showq(*ps[0], ps)
+	r := &O{F: S{1}}
+	k := keep(r.F)
+	r.F = S{8}
+	k()
+	ff := func(s S) { r.F = S{11}; fmt.Println("closure", s) }
+	ff(r.F)
+	pa := &[2]O{}
+	ak := keep(pa[0].F)
+	pa[0] = O{F: S{9}}
+	ak()
+	fmt.Println(p.A)
+}
+`,
+		"{1}\n{1}\n[1 1]\n{1}\n{1}\n{1}\n{1}\nkeep {1}\nclosure {8}\nkeep {0}\n2\n",
+	);
+});
+
+test("a value receiver reached through a pointer or embedded pointer is a copy (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+type V [2]int
+type O2 struct{ *S }
+type O3 struct{ S }
+type O5 struct{ O2 }
+
+func (s *S) Inc()        { s.A++ }
+func (s S) Get() int     { return s.A }
+func (s S) Show(p *S)    { *p = S{9}; fmt.Println("Show", s) }
+func (v V) Sum(p *V) int { *p = V{9, 9}; return v[0] + v[1] }
+
+func main() {
+	ptr := &S{1}
+	ptr.Show(ptr)
+	pv := &V{1, 2}
+	fmt.Println(pv.Sum(pv))
+	o := O2{&S{1}}
+	o.Show(o.S)
+	po := &O3{S{1}}
+	po.Show(&po.S)
+	o5 := &O5{O2{&S{1}}}
+	o5.Inc()
+	o5.Show(o5.S)
+	xs := []O2{{&S{1}}}
+	xp := &xs[0]
+	xs[0].Inc()
+	fmt.Println(xs[0].A, xp.A, xs[0].Get())
+}
+`,
+		"Show {1}\n3\nShow {1}\nShow {1}\nShow {2}\n2 2 2\n",
+	);
+});
+
+test("an argument or receiver read from a field promoted through an embedded pointer is a copy (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+type Base struct {
+	F   S
+	Arr [2]S
+}
+type W struct{ *Base }
+type W2 struct{ W }
+type W3 struct{ W2 }
+type G[T any] struct{ *Base }
+
+func f(s S, b *Base)     { b.F = S{9}; fmt.Println(s) }
+func fa(a [2]S, b *Base) { b.Arr = [2]S{{9}, {9}}; fmt.Println(a) }
+func (s S) rv(b *Base)   { b.F = S{9}; fmt.Println(s) }
+func keep(s S) func()    { return func() { fmt.Println("keep", s) } }
+
+func main() {
+	w := W{&Base{F: S{1}}}
+	f(w.F, w.Base)
+	w = W{&Base{Arr: [2]S{{1}, {2}}}}
+	fa(w.Arr, w.Base)
+	w = W{&Base{F: S{1}}}
+	w.F.rv(w.Base)
+	w2 := W2{W{&Base{F: S{1}}}}
+	f(w2.F, w2.Base)
+	w3 := W3{W2{W{&Base{F: S{1}}}}}
+	f(w3.F, w3.Base)
+	w3 = W3{W2{W{&Base{Arr: [2]S{{1}, {2}}}}}}
+	f(w3.Arr[0], w3.Base)
+	g := G[int]{&Base{F: S{1}}}
+	f(g.F, g.Base)
+	w = W{&Base{F: S{1}}}
+	k := keep(w.F)
+	w.F = S{5}
+	k()
+	w = W{&Base{F: S{1}}}
+	mv := w.F.rv
+	mv(w.Base)
+	w = W{&Base{F: S{1}}}
+	func() {
+		defer w.F.rv(w.Base)
+		defer f(w.F, w.Base)
+		w.F = S{3}
+	}()
+	ws := []W{{&Base{F: S{1}}}}
+	f(ws[0].F, ws[0].Base)
+	m := map[string]W{"a": {&Base{F: S{1}}}}
+	f(m["a"].F, m["a"].Base)
+}
+`,
+		"{1}\n[{1} {2}]\n{1}\n{1}\n{1}\n{1}\n{1}\nkeep {1}\n{1}\n{1}\n{1}\n{1}\n{1}\n",
+	);
+});
+
+test("whole-value stores into a field promoted through an embedded pointer write in place (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+type Base struct {
+	F   S
+	Arr [2]S
+}
+type W struct{ *Base }
+type W2 struct{ W }
+type V struct{ Base }
+type WV struct{ *V }
+type G[T any] struct{ *Base }
+
+func set(w W) {
+	w.F = S{9}
+	w.Arr = [2]S{{7}, {7}}
+}
+func set2(w W2)         { w.F = S{8}; w.Arr[1] = S{6} }
+func setv(w WV)         { w.F = S{4} }
+func setg(w G[int])     { w.F = S{5} }
+func setpw(w *W)        { w.F = S{3} }
+func tuple(w W, s S)    { w.F, w.Arr = s, [2]S{{5}, {5}} }
+
+func main() {
+	b := &Base{F: S{1}, Arr: [2]S{{1}, {2}}}
+	p := &b.F
+	pa := &b.Arr
+	pe := &b.Arr[1]
+	set(W{b})
+	fmt.Println(*p, *pa, *pe)
+	set2(W2{W{b}})
+	fmt.Println(*p, *pa, *pe)
+	setg(G[int]{b})
+	fmt.Println(*p)
+	setpw(&W{b})
+	fmt.Println(*p)
+	tuple(W{b}, S{2})
+	fmt.Println(*p, *pa, *pe)
+	v := &V{Base{F: S{1}}}
+	pv := &v.F
+	setv(WV{v})
+	fmt.Println(*pv)
+}
+`,
+		"{9} [{7} {7}] {7}\n{8} [{7} {6}] {6}\n{5}\n{3}\n{2} [{5} {5}] {5}\n{4}\n",
+	);
+});
+
+test("a field promoted through an embedded pointer of another package is shared storage (all targets)", async () => {
+	for (const forceTarget of ["js", "both", "wasm"]) {
+		const { lines } = await compileHybridProject(
+			{
+				"pkga/a.go": `package pkga
+type S struct{ A int }
+type Base struct{ F S }
+type Gen[T any] struct {
+	F S
+	V T
+}
+`,
+				"main.go": `package main
+import (
+	"fmt"
+	"./pkga"
+)
+type W struct{ *pkga.Base }
+type WG struct{ *pkga.Gen[int] }
+func f(s pkga.S, b *pkga.Base)      { b.F = pkga.S{9}; fmt.Println(s) }
+func fg(s pkga.S, b *pkga.Gen[int]) { b.F = pkga.S{9}; fmt.Println(s) }
+func set(w W)                       { w.F = pkga.S{7} }
+func setg(w WG)                     { w.F = pkga.S{6} }
+func main() {
+	w := W{&pkga.Base{F: pkga.S{1}}}
+	f(w.F, w.Base)
+	wg := WG{&pkga.Gen[int]{F: pkga.S{1}}}
+	fg(wg.F, wg.Gen)
+	b := &pkga.Base{F: pkga.S{1}}
+	p := &b.F
+	set(W{b})
+	g := &pkga.Gen[int]{F: pkga.S{1}}
+	pg := &g.F
+	setg(WG{g})
+	fmt.Println(*p, *pg)
+}
+`,
+			},
+			{ forceTarget },
+		);
+		assertEqual(lines.join("\n"), "{1}\n{1}\n{7} {6}", forceTarget);
+	}
+});
+
+test("an argument or receiver read from a package-level variable is a copy (js, wasm)", async () => {
+	await assertOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+type O struct{ F S }
+
+var G O
+
+func keep(s S) func() { return func() { fmt.Println("keep", s) } }
+func show(s S)        { G.F = S{7}; fmt.Println("show", s) }
+func (s S) M()        { G = O{F: S{6}}; fmt.Println("M", s) }
+
+func main() {
+	G.F = S{1}
+	k := keep(G.F)
+	G.F = S{2}
+	k()
+	show(G.F)
+	G.F.M()
+	fmt.Println(G.F)
+}
+`,
+		"keep {1}\nshow {2}\nM {7}\n{6}\n",
+		{ targets: ["js", "wasm"] },
+	);
+});
+
+test("await in the arguments of a copied receiver or of a for post store stays valid (js)", async () => {
+	const { js, errors } = compile(`package main
+
+import "fmt"
+
+type S struct{ A int }
+type O struct{ F S }
+type N struct{ M map[int]int }
+
+func (s S) Add(n int, m []S) int { return s.A + n + m[1].A }
+func show(s S, n int)            { fmt.Println(s, n) }
+
+async func later(n int) int { return n }
+
+async func main() {
+	xs := []S{{1}, {2}}
+	p := &xs[1]
+	r := xs[0].Add(await later(5), xs)
+	po := &O{F: S{3}}
+	r2 := po.F.Add(await later(1), xs)
+	show(po.F, await later(7))
+	n := &N{M: map[int]int{}}
+	for i := 0; i < 2; n.M[0] = await later(i) {
+		i++
+	}
+	for i := 0; i < 1; n.M[await later(3)]++ {
+		i++
+	}
+	fmt.Println(r, r2, p.A, n.M)
+}
+`);
+	assertEqual(errors.map((e) => e.message).join("\n"), "");
+	const mod = await evalGeneratedModule(js);
+	await new Promise((r) => setTimeout(r, 20));
+	assertEqual(mod.out, "{3} 7\n8 6 2 map[0:2 3:1]\n");
+});
+
+test("map stores through a nil struct pointer run their calls before the panic (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type In struct{ A int }
+type N struct {
+	A  int
+	M  map[int]int
+	MS map[int]In
+	P  *N
+}
+
+func gsn() *N { fmt.Print("g "); return nil }
+func fi() int { fmt.Print("i "); return 0 }
+func fj() int { fmt.Print("j "); return 1 }
+
+func try(name string, f func()) {
+	defer func() { fmt.Println(name, recover() != nil) }()
+	f()
+}
+
+func main() {
+	var ps *N
+	try("ps.M[i]=j", func() { ps.M[fi()] = fj() })
+	try("ps.MS[i]=", func() { ps.MS[fi()] = In{fj()} })
+	try("g.M[i]=j", func() { gsn().M[fi()] = fj() })
+	try("ps.P.M[i]", func() { ps.P.M[fi()] = fj() })
+	try("ps.M[i]+=", func() { ps.M[fi()] += fj() })
+	try("tuple", func() { ps.M[fi()], ps.A = fj(), 1 })
+	try("g tuple", func() { gsn().M[fi()], ps.A = fj(), 1 })
+	n := &N{M: map[int]int{}}
+	n.M, n.M[fi()] = nil, 1
+	fmt.Println(n.M == nil)
+}
+`,
+		"i j ps.M[i]=j true\ni j ps.MS[i]= true\ng i j g.M[i]=j true\ni j ps.P.M[i] true\ni j ps.M[i]+= true\ni j tuple true\ng i j g tuple true\ni true\n",
+	);
+});
+
+test("map ++ through a nil struct pointer runs a call index first (js targets)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type N struct{ M map[int]int }
+
+func fi() int { fmt.Print("i "); return 0 }
+
+func try(name string, f func()) {
+	defer func() { fmt.Println(name, recover() != nil) }()
+	f()
+}
+
+func main() {
+	var ps *N
+	try("ps.M[i]++", func() { ps.M[fi()]++ })
+}
+`,
+		"i ps.M[i]++ true\n",
 	);
 });

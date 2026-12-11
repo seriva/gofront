@@ -117,9 +117,6 @@ const EXEMPT = {
 		["src/backend/js/stdlib/binary.js", "removed by a task"],
 		["src/backend/wasm/stdlib/packages.js", "removed by a task"],
 	],
-	"plans/v2.2.0/js-codegen-semantics-plan.md": [
-		["src/backend/shared/elided-ptr.js", "created by this plan"],
-	],
 };
 
 const PLANS = discoverActivePlans(REPO_ROOT, PINNED);

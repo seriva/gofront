@@ -2477,6 +2477,8 @@ export class TypeChecker {
 			name: decl.recvName,
 			type: decl.recvPointer ? { kind: "pointer", base: recvType } : recvType,
 			varKind: "parameter",
+			node: decl,
+			declKey: "_recvDecl",
 		};
 		this._bindSignature(inner, [recv, ...params, ...results], decl);
 		const savedRecvGeneric = this._recvGeneric;
@@ -2500,6 +2502,7 @@ export class TypeChecker {
 			name: p.name,
 			type: this._paramType(p, scope),
 			varKind: "parameter",
+			node: p,
 		}));
 	}
 
@@ -2509,11 +2512,15 @@ export class TypeChecker {
 	// block with the type parameters: a name repeated among them is
 	// redeclared, as in Go, and the first declaration stays.
 	_bindSignature(inner, bindings, at) {
-		for (const { name, type, varKind } of bindings) {
+		for (const { name, type, varKind, node, declKey = "_decl" } of bindings) {
 			if (!name) continue;
 			if (name !== "_" && inner.declaresHere(name))
 				this.err(`${name} redeclared in this block`, at);
-			else inner.define(name, type, varKind);
+			else {
+				inner.define(name, type, varKind);
+				// The declaring node carries its binding (see `defineLocal`).
+				if (node) node[declKey] = inner.objects.get(name).id;
+			}
 		}
 	}
 
@@ -2608,42 +2615,46 @@ export class TypeChecker {
 	// type (`(r T)`) sees T.
 	_namedResults(returnTypeNode, scope) {
 		if (!returnTypeNode?._namedReturns) return null;
-		return returnTypeNode._namedReturns.map(({ name, type }) => ({
-			name,
-			type: this.resolveTypeNode(type, scope),
+		return returnTypeNode._namedReturns.map((entry) => ({
+			name: entry.name,
+			type: this.resolveTypeNode(entry.type, scope),
 			varKind: "result variable",
+			node: entry,
 		}));
 	}
 
 	// The type of a variable declared without one from a value of type `t`.
 	// One that holds a function JavaScript implements keeps calling it as
 	// JavaScript does unless a Go value may be stored into it.
-	_inferredVarType(t, name, scope) {
+	_inferredVarType(t, ref, scope) {
 		if (t?._hostFunc !== true) return t;
 		const scan =
 			scope !== this.globals && this._bodyAssigned
 				? this._bodyAssigned
 				: this._assignedInPackage();
-		return this._storesOnlyHost(name, scope, scan, new Set([name]))
+		const key = scan.keyOf(ref);
+		return this._storesOnlyHost(key, scope, scan, new Set([key]))
 			? t
 			: goFuncType(t);
 	}
 
-	// Whether everything stored into the variable `name` is `nil` or a function
-	// JavaScript implements. `seen` holds the variables under test, so stores
-	// that pass a value around a cycle (`a = b; b = a`) add nothing.
-	_storesOnlyHost(name, scope, scan, seen) {
-		return (scan.stores.get(name) ?? []).every((v) =>
+	// Whether everything stored into the variable keyed `key` is `nil` or a
+	// function JavaScript implements. `seen` holds the variables under test, so
+	// stores that pass a value around a cycle (`a = b; b = a`) add nothing.
+	_storesOnlyHost(key, scope, scan, seen) {
+		return (scan.stores.get(key) ?? []).every((v) =>
 			this._isHostValue(v, scope, scan, seen),
 		);
 	}
 
 	// Whether the expression `v`, stored into a variable, is `nil` or a
 	// function JavaScript implements: a name or a member chain (`console.warn`)
-	// whose root resolves to one. A plain name that one declaration of the
-	// scanned code binds is that declaration's variable, found by its value, as
-	// it may be declared after the variable stored into; any other root
-	// resolves in the scope where that variable is declared.
+	// whose root resolves to one. The root is the variable its identifier
+	// refers to (`scan.keys`): one the scanned code declares is known by its
+	// value, as it may be declared after the variable stored into, and one that
+	// holds a value that cannot be told (a parameter, a range variable) is
+	// not a host function; any other root resolves in the scope where that
+	// variable is declared.
 	_isHostValue(v, scope, scan, seen) {
 		const chain = [];
 		let root = v;
@@ -2652,23 +2663,25 @@ export class TypeChecker {
 			root = root.expr;
 		}
 		if (root?.kind !== "Ident") return false;
-		const name = root.name;
-		if (root === v && name === "nil") return !scan.bound.has("nil");
-		const bound = scan.bound.get(name) ?? 0;
+		const key = scan.keys.get(root) ?? root.name;
+		if (root === v && key === "nil") return !scan.bound.has("nil");
+		const local = typeof key === "object";
+		const bound = scan.bound.get(key) ?? 0;
 		if (bound > 1) return false;
-		const def = bound === 1 ? scan.defs.get(name) : undefined;
+		const def = bound === 1 ? scan.defs.get(key) : undefined;
+		if (local && !def) return false;
 		if (def && !chain.length) {
-			if (seen.has(name)) return true;
-			seen.add(name);
+			if (seen.has(key)) return true;
+			seen.add(key);
 			return (
 				this._isHostValue(def, scope, scan, seen) &&
-				this._storesOnlyHost(name, scope, scan, seen)
+				this._storesOnlyHost(key, scope, scan, seen)
 			);
 		}
 		const errorCount = this.errors.length;
 		const base = def
-			? this._declaredRootType(def, scope, scan, new Set([name]))
-			: scope.lookup(name);
+			? this._declaredRootType(def, scope, scan, new Set([key]))
+			: scope.lookup(root.name);
 		let t = this._resolveDtsAlias(base);
 		for (const field of chain) if (t) t = this.fieldType(t, field, {});
 		this.errors.length = errorCount;
@@ -2687,13 +2700,15 @@ export class TypeChecker {
 			root = root.expr;
 		}
 		if (root?.kind !== "Ident") return null;
-		const bound = scan.bound.get(root.name) ?? 0;
-		if (bound > 1 || seen.has(root.name)) return null;
-		const inner = bound === 1 ? scan.defs.get(root.name) : undefined;
+		const key = scan.keys.get(root) ?? root.name;
+		const bound = scan.bound.get(key) ?? 0;
+		if (bound > 1 || seen.has(key)) return null;
+		const inner = bound === 1 ? scan.defs.get(key) : undefined;
+		if (typeof key === "object" && !inner) return null;
 		const errorCount = this.errors.length;
 		let t = this._resolveDtsAlias(
 			inner
-				? this._declaredRootType(inner, scope, scan, seen.add(root.name))
+				? this._declaredRootType(inner, scope, scan, seen.add(key))
 				: scope.lookup(root.name),
 		);
 		for (const field of chain) if (t) t = this.fieldType(t, field, {});
@@ -2728,7 +2743,11 @@ export class TypeChecker {
 						vt = ANY;
 					const varType =
 						type ??
-						this._inferredVarType(defaultType(vt), spec.names[i], scope) ??
+						this._inferredVarType(
+							defaultType(vt),
+							{ spec, i, name: spec.names[i] },
+							scope,
+						) ??
 						ANY;
 					if (!type) {
 						if (spec.names.length === spec.value.length)
@@ -2751,25 +2770,31 @@ export class TypeChecker {
 							undefined,
 							spec.names.length === spec.value.length,
 						);
-					scope.defineLocal(
-						spec.names[i],
-						varType,
-						spec._namePos?.[i],
-						this._varKindOf(scope),
-					);
+					this._defineSpecName(spec, i, varType, scope);
 				}
 			} else {
 				if (!type) type = ANY;
 				for (let i = 0; i < spec.names.length; i++)
-					scope.defineLocal(
-						spec.names[i],
-						type,
-						spec._namePos?.[i],
-						this._varKindOf(scope),
-					);
+					this._defineSpecName(spec, i, type, scope);
 			}
 		}
 		this._sharedAllocOk = savedSharedAlloc;
+	}
+
+	// Binds the `i`th name of a `var` spec, which keeps the binding's id as
+	// `_decls[i]`, except a package-level variable, which is keyed by its name.
+	// Each check makes its own list: a side-table list is shared by every copy
+	// of the AST.
+	_defineSpecName(spec, i, type, scope) {
+		const id = scope.defineLocal(
+			spec.names[i],
+			type,
+			spec._namePos?.[i],
+			this._varKindOf(scope),
+		);
+		if (scope === this.globals) return;
+		if (i === 0) spec._decls = [];
+		spec._decls[i] = id;
 	}
 
 	// `var v` or `const v` where the block already binds `v` (a variable,

@@ -516,6 +516,20 @@ func main() {
 	assertEqual(got, "true {{0} 0}\n4 [9 2] [1 2]\n{{4} []} {{0} []}\ntrue\n6");
 });
 
+test("a copy of an anonymous struct embedding a qualified generic struct clones the embedded value", async () => {
+	const got =
+		await runWithPkga(`func paramG(a struct{ pkga.G[int]; F float64 }) int {
+	a.V = 99
+	return a.V
+}
+
+func main() {
+	a := struct{ pkga.G[int]; F float64 }{pkga.G[int]{V: 1}, 1}
+	fmt.Println(paramG(a), a.V, a.F)
+}`);
+	assertEqual(got, "99 1 1");
+});
+
 test("JSON round trip of an anonymous struct embedding another package's type", async () => {
 	const got = await runWithPkga(
 		`func main() {

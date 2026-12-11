@@ -190,7 +190,7 @@ function selectorTouchesFields(n, fields) {
 // Per the Go spec (Order of evaluation), non-constant calls, receives, and
 // binary logical operations (&& / ||) are evaluated in lexical left-to-right
 // order.
-function hasOrderedOp(n) {
+export function hasOrderedOp(n) {
 	if (!n || typeof n !== "object") return false;
 	if (Array.isArray(n)) return n.some(hasOrderedOp);
 	if (n._const) return false;
@@ -200,6 +200,11 @@ function hasOrderedOp(n) {
 	return someChild(n, hasOrderedOp);
 }
 
+// The operands of the targets `lhs` (with right-hand sides `rhs`) that a
+// tuple assignment binds before its first store, as `{ node, key }` slots.
+// `descendChains` (true, or a predicate on the operand) binds the operands
+// of a selector or index chain base that no earlier target writes instead
+// of the base's value.
 export function lhsOperandBinds(
 	lhs,
 	rhs,
@@ -252,7 +257,8 @@ export function lhsOperandBinds(
 		(key === "expr" &&
 			!isDerefNode(unwrapParen(operand)) &&
 			isAggregate(operand)) ||
-		(descendChains &&
+		((descendChains === true ||
+			(typeof descendChains === "function" && descendChains(operand))) &&
 			(key === "expr" || key === "operand") &&
 			!mentions(operand) &&
 			isLhsChainBase(operand));

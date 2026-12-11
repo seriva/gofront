@@ -152,13 +152,13 @@ export function bodyRedeclares(body, names) {
 }
 
 // Whether `for i := range n` can be emitted as a plain `for (let i = 0; …)` without hidden registers.
-export function isSimpleIntRange(stmt, name, isAssign, boxedVars = new Set()) {
+export function isSimpleIntRange(stmt, name, isAssign, boxed = false) {
 	if (isAssign) return false;
 	const rangeExpr = stmt.init?.rhs?.[0]?.expr;
 	if (rangeExpr?.kind !== "IntLit") return false;
 	if (!name || name === "_") return true;
 	return (
-		!boxedVars.has(name) &&
+		!boxed &&
 		!nodeAssigns(stmt.body, name) &&
 		!bodyRedeclares(stmt.body, [name])
 	);

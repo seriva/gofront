@@ -518,6 +518,50 @@ func main() {
 	);
 });
 
+test("map element -- below zero on uint, uintptr and uint64 wraps to the maximum (all targets)", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	mu := map[int]uint{1: 0}
+	mu[1]--
+	mp := map[int]uintptr{1: 0}
+	mp[1]--
+	m64 := map[int]uint64{1: 0}
+	m64[1]--
+	mi := map[int]int{1: 0}
+	mi[1]--
+	fmt.Println(mu, mp, m64, mi)
+}
+`,
+		"map[1:18446744073709551615] map[1:18446744073709551615] map[1:18446744073709551615] map[1:-1]\n",
+	);
+});
+
+test("map element ++ and -- wrap to the element type", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	mu8 := map[string]uint8{"a": 255}
+	mu8["a"]++
+	mi8 := map[string]int8{"a": -128}
+	mi8["a"]--
+	mi := map[int]uint8{1: 255}
+	mi[1] += 1
+	s := []uint8{255}
+	s[0]++
+	fmt.Println(mu8["a"], mi8["a"], mi[1], s[0])
+}
+`,
+		"0 127 0 0\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
