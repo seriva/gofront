@@ -14,14 +14,14 @@ import {
 
 section("Dev rebuild benchmark — case list");
 
-test("declared-target hybrid case carries the 200 ms wasm gate", () => {
+test("declared-target hybrid case carries the 180 ms wasm gate", () => {
 	const wasmCases = CASES.filter((c) => c.forceTarget === undefined);
 	assertEqual(
 		wasmCases.map((c) => c.name).join(","),
 		"hybrid",
 		"exactly one case builds the declared targets",
 	);
-	assertEqual(wasmCases[0].gateMs, 200);
+	assertEqual(wasmCases[0].gateMs, 180);
 });
 
 test("the JS cases keep forceTarget js and the 35 ms gate", () => {

@@ -177,7 +177,7 @@ Probes ran at `main` `f400f78e` (2026-12-09) on a 24-core WSL2 machine, Node 25.
   - Files: `src/backend/wasm/index.js`, `src/backend/wasm/method-expr.js`, `src/backend/wasm/variadic.js`
   - Test: `test/unit/wasm/encode.test.js` (failing first: static check that the three files contain no `Object.keys(node)` child loops); existing `wasm/` method-expression, variadic and map tests stay green
   - Done when: `scanMapTypes`, the `index.js:499` walker, `desugar` and `desugarVariadics` iterate children via `walk.js`, the example hash check is unchanged, and `node test/unit/run.js wasm/maps.test.js wasm/generics.test.js language/value-semantics.test.js` passes.
-- [ ] Task 2.4: Route the emitter and capture scans through `walk.js`
+- [x] Task 2.4: Route the emitter and capture scans through `walk.js`
   - Files: `src/backend/wasm/emit.js`, `src/lower/captures.js`
   - Test: `test/unit/compiler/lower.test.js` (failing first: static check that neither file contains `Object.keys(x)`/`Object.keys(node)` child loops; existing capture tests stay green)
   - Done when: the six `emit.js` scans and the two `captures.js` child loops (`hasReturnInNode`, `hasIteratorWithReturn`) iterate children via `walk.js`, the example hash check is unchanged, `node test/perf/dev-rebuild.js --only hybrid` passes with its gate tightened to 180 ms, and unit-suite CPU is ≥ 15% below `B-cpu`.

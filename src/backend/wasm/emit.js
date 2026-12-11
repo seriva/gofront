@@ -5,6 +5,7 @@
 
 import { namedReturnSlotName } from "../../lower/captures.js";
 import { hasDefer, hasDirectRecover } from "../../lower/functions.js";
+import { forEachChild, someChild } from "../../lower/walk.js";
 import { namedBase } from "../shared/named-underlying.js";
 import { BuiltinsEmitter } from "./emit-builtins.js";
 import { ExprsEmitter } from "./emit-exprs.js";
@@ -215,10 +216,7 @@ export class FunctionEmitter {
 				targets.set(bTag, { tag: bTag, label: node.label, role: "break" });
 				targets.set(cTag, { tag: cTag, label: node.label, role: "continue" });
 			}
-			for (const k of Object.keys(node)) {
-				if (k.startsWith("_")) continue;
-				scan(node[k]);
-			}
+			forEachChild(node, scan);
 		};
 		scan(body);
 		return targets;
@@ -242,10 +240,7 @@ export class FunctionEmitter {
 					while (inner.body?.kind === "LabeledStmt") inner = inner.body;
 					aliases.set(node.label, inner.label);
 				}
-				for (const k of Object.keys(node)) {
-					if (k.startsWith("_")) continue;
-					scan(node[k]);
-				}
+				forEachChild(node, scan);
 			};
 			scan(root.body);
 			root._labelAliases = aliases;
@@ -809,11 +804,7 @@ export class FunctionEmitter {
 		}
 		if (node.kind === "FuncLit") return false;
 		if (node.kind === "Ident") return node.name === name;
-		for (const key of Object.keys(node)) {
-			if (key.startsWith("_")) continue;
-			if (this._bodyReadsIdent(node[key], name)) return true;
-		}
-		return false;
+		return someChild(node, (child) => this._bodyReadsIdent(child, name));
 	}
 
 	// True when the body reads or writes a field or the target of a pointer.
@@ -828,11 +819,7 @@ export class FunctionEmitter {
 		)
 			return true;
 		if (this._isNilTrapSite(node)) return true;
-		for (const key of Object.keys(node)) {
-			if (key.startsWith("_")) continue;
-			if (this._needsNilBlock(node[key])) return true;
-		}
-		return false;
+		return someChild(node, (child) => this._needsNilBlock(child));
 	}
 
 	// A pointer dereference or a call through a func value: sites whose nil
@@ -897,11 +884,7 @@ export class FunctionEmitter {
 			}
 			return true;
 		}
-		for (const key of Object.keys(node)) {
-			if (key.startsWith("_")) continue;
-			if (this._needsOobBlock(node[key])) return true;
-		}
-		return false;
+		return someChild(node, (child) => this._needsOobBlock(child));
 	}
 
 	_findCapturedVarGoType(name) {
@@ -975,12 +958,13 @@ export class FunctionEmitter {
 		if (node.kind === "Ident" && node.name === varName && node._type) {
 			return node._type;
 		}
-		for (const key of Object.keys(node)) {
-			if (key.startsWith("_")) continue;
-			const t = this._findGoTypeInAST(node[key], varName);
-			if (t) return t;
-		}
-		return null;
+		let found = null;
+		forEachChild(node, (child) => {
+			if (found) return;
+			const t = this._findGoTypeInAST(child, varName);
+			if (t) found = t;
+		});
+		return found;
 	}
 
 	_buildEnvFields(capturedNames, funcLit) {
