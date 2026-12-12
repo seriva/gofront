@@ -869,7 +869,7 @@ export function test(name, fn) {
 	const select = selectionMap();
 	if (select) {
 		const names = select.get(currentTestFile());
-		if (!names || !names.has(name)) {
+		if (!names?.has(name)) {
 			skipped++;
 			return;
 		}
