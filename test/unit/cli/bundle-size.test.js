@@ -6,6 +6,7 @@ import {
 	caseNames,
 	ceilingsFor,
 	checkBudgets,
+	checkedSize,
 	measureAll,
 	selfCheck,
 } from "../../perf/bundle-size.js";
@@ -17,6 +18,7 @@ import {
 	ROOT,
 	section,
 	test,
+	withTempDir,
 } from "../helpers.js";
 
 section("Bundle size budgets");
@@ -59,6 +61,46 @@ test("the baseline file has a ceiling for every fixture and example", () => {
 	for (const [name, ceiling] of Object.entries(baseline)) {
 		assert(Number.isInteger(ceiling) && ceiling > 0, `${name} ceiling`);
 	}
+});
+
+test("checkedSize returns the app.js size of a valid bundle", () => {
+	withTempDir(
+		{ "app.js": "export const a = 1;\n", "note.txt": "not js" },
+		(dir) => {
+			assertEqual(checkedSize(dir), "export const a = 1;\n".length);
+		},
+	);
+});
+
+test("checkedSize throws naming the file for a syntactically invalid bundle", () => {
+	withTempDir({ "app.js": "const a=0 b00000000;\n" }, (dir) => {
+		let thrown = null;
+		try {
+			checkedSize(dir);
+		} catch (e) {
+			thrown = e;
+		}
+		assert(thrown, "checkedSize should throw for an invalid bundle");
+		assertContains(thrown.message, join(dir, "app.js"));
+		assertContains(thrown.message, "SyntaxError");
+		assertContains(thrown.message, "b00000000");
+	});
+});
+
+test("checkedSize parse-checks every .js file in the bundle, not just app.js", () => {
+	withTempDir(
+		{ "app.js": "export const a = 1;\n", "chunk.js": "a = = 1;\n" },
+		(dir) => {
+			let thrown = null;
+			try {
+				checkedSize(dir);
+			} catch (e) {
+				thrown = e;
+			}
+			assert(thrown, "checkedSize should throw for an invalid chunk");
+			assertContains(thrown.message, join(dir, "chunk.js"));
+		},
+	);
 });
 
 const delay = (ms) => new Promise((r) => setTimeout(r, ms));
