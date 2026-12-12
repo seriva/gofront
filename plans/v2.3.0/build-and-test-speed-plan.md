@@ -197,11 +197,11 @@ Probes ran at `main` `f400f78e` (2026-12-09) on a 24-core WSL2 machine, Node 25.
   - Done when: `node test/unit/run.js --fast` passes with 0 stale entries, `AGENTS.md` **Commands** documents `--fast` and `npm run gen:fast-tier`, and `node test/unit/run.js compiler/runner.test.js compiler/fast-tier.test.js` passes.
 
 ### Phase 4: One parse-checked example build (root `duplicate-example-builds`)
-- [ ] Task 4.1: Parse-check every bundle `bundle-size.js` builds
+- [x] Task 4.1: Parse-check every bundle `bundle-size.js` builds
   - Files: `test/perf/bundle-size.js`
   - Test: `test/unit/cli/bundle-size.test.js` (failing first: an exported `checkedSize(out)` returns the `app.js` size for a valid bundle and throws naming the file for a temp out dir holding syntactically invalid `.js`)
   - Done when: `measureFixture` and `measureExample` return `checkedSize(out)`, and `node test/unit/run.js cli/bundle-size.test.js && node test/perf/bundle-size.js` passes.
-- [ ] Task 4.2: Drop the duplicated full example build from the unit suite
+- [x] Task 4.2: Drop the duplicated full example build from the unit suite
   - Files: `test/unit/cli/build-examples.test.js`
   - Test: `test/unit/cli/build-examples.test.js` (its `listExamples`, `checkBundle` and git-tracking tests stay; the removed test's coverage is named in the commit body: `scripts/build-examples.js` in `npm run build`/E2E, `bundle-size.js` in `npm test`)
   - Done when: "every repository example builds minified and parses" is removed, `npm test` passes, and `npm run build` still builds and checks every example.
