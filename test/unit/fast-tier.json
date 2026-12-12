@@ -1,0 +1,776 @@
+{
+	"generated": "2026-12-12T00:49:42.238Z",
+	"commit": "48d46543",
+	"tests": {
+		"./builtins/arity.test.js": ["new(int, int) is rejected on every target"],
+		"./builtins/bytes.test.js": [
+			"bytes.HasPrefix",
+			"bytes.Index byte offset with non-ASCII input (P48)",
+			"bytes.ToLower",
+			"real Go output: bytes/search on JS and WASM"
+		],
+		"./builtins/cap.test.js": [
+			"cap of a pointer to a struct is rejected (wasm)"
+		],
+		"./builtins/core.test.js": [
+			"a multi-value call as a builtin's only argument supplies its operands",
+			"print() compiles and runs",
+			"recover outside defer returns nil",
+			"|= on slice element"
+		],
+		"./builtins/dom.test.js": [
+			"variadic function from .d.ts emits spread rather than { __sp: ... }"
+		],
+		"./builtins/fmt-stringer.test.js": [
+			"a declared Error wins over the embedded one",
+			"slices of structs and of errors"
+		],
+		"./builtins/fmt-verbs.test.js": [
+			"%T of slices and maps of an anonymous interface spells the method set",
+			"%T quotes a field tag like strconv.Quote"
+		],
+		"./builtins/iter.test.js": [
+			"a js package uses iter.Seq only in type positions",
+			"assigning maps.Values(m) to a slice reports the hint"
+		],
+		"./builtins/json.test.js": [
+			"F120: another package's json.Marshal of an any (both)",
+			"F120: js keeps Go's output for json.Decoder, json.Encoder and MarshalIndent",
+			"F120: wasm and both report the call, not an internal error",
+			"Probe 14: Numeric slices decode to typed arrays and []byte accepts number arrays",
+			"Probe: Embedded pointer struct unmarshaling preserves prototype chain for method calls",
+			"dynamic json.Marshal site with an interop-field struct compiles",
+			"func, chan, complex and unsupported map keys report an unsupported type (js)",
+			"function-local structs with tags marshal in js, methods, closures and generics",
+			"interop pointer, slice and map fields compile and encode nil as null",
+			"json ,string tag option quotes and unquotes scalar fields",
+			"json.Marshal 64-bit integers serialized as exact numbers",
+			"json.Unmarshal into a map keyed by an interop type is a compile error",
+			"json.Unmarshal into a typed nil pointer names the declaring package (both)",
+			"json.Unmarshal preserves exact RawMessage values in structs, slices, and maps",
+			"real Go output: json/unmarshal parity on JS and WASM",
+			"typed json.Marshal rejects a non-nil interop field by name"
+		],
+		"./builtins/minmax-operands.test.js": [
+			"min(a, 200) with ~int8 is rejected on every target"
+		],
+		"./builtins/operators.test.js": [
+			"^uint8 and -uint32 wrap to the unsigned range",
+			"int64 shifts by 64 or more follow Go"
+		],
+		"./builtins/stdlib.test.js": [
+			"math.Trunc",
+			"os.Exit compiles without error",
+			"os.File.Write returns byte slice length for multi-byte UTF-8",
+			"os.Getenv compiles without error",
+			"slices.Clone",
+			"slices.Contains",
+			"slices.Insert variadic",
+			"slices.Reverse",
+			"sort.Ints",
+			"sort.Strings",
+			"strings.Contains",
+			"strings.NewReplacer",
+			"strings.Replace and ReplaceAll",
+			"time.Now().Year() Month() Day()",
+			"unicode.IsLetter recognizes letters"
+		],
+		"./cli/asset-manager.test.js": [
+			"gracefully skips non-existent source paths"
+		],
+		"./cli/check-all-packages.test.js": [
+			"check never runs a test function",
+			"dependent of a package with an invalid target override is skipped"
+		],
+		"./cli/cli-core.test.js": [
+			"colorEnabled, logging, and time stamp helpers",
+			"devReporters copyAssets copies project assets after a build",
+			"devReporters onBuild without an output file prints the JS",
+			"formatDiagnostic colorizes labels, gutters, carets, warnings and no-color mode",
+			"formatPrepSummary reports vendor-only with string dest",
+			"handleBuild warns when bundleVendor throws",
+			"handleCheck and parseBuildArgs error and edge conditions",
+			"handleDev handles initial error and calls onError",
+			"handleDev with watch and serve starts watchers and closes cleanly",
+			"handleInit failure when target directory cannot be created",
+			"handleInit throws if main.go or package.json already exists",
+			"handleTest on file target runs tests in containing package directory",
+			"handleTest recursive error condition",
+			"maybeMinify returns js unchanged when minify false",
+			"parseCheckArgs / parseTestArgs: --target value is not a positional",
+			"parseLegacyArgs: --release implies --minify --mangle --wasm-opt",
+			"parsePrepArgs ignores single-dash flags like parseTestArgs",
+			"parseTestArgs: -run value is not mistaken for the target dir",
+			"reportBuild logs every summary line",
+			"reportCheck prints each package and a total for dir/...",
+			"resolveAssetExtensions merges, normalizes and ignores junk entries",
+			"runSingleShot --tokens dumps tokens and returns 0",
+			"runSingleShot returns 1 and logs the compile error",
+			"wasm packages with sourceMap write a function-level app.wasm.map"
+		],
+		"./cli/dev-server-embed.test.js": [
+			"an embedded file created after a failed build triggers the rebuild"
+		],
+		"./cli/dev-server.test.js": [
+			"SSE endpoint connects and notifies clients",
+			"createDevServer starts and closes cleanly and handles notification methods",
+			"dev server broadcasts css-update event on CSS changes",
+			"injectLiveReload appends script when </body> is missing",
+			"serves static files when requested without leading slash"
+		],
+		"./cli/prep.test.js": [
+			"bundleVendor throws error on destination directory traversal",
+			"findNodePolyfills and NODE_BUILTINS constants",
+			"generateVendorEntry supports submodule packaging and named export assignments",
+			"handlePrep orchestrates asset copy and vendor bundling",
+			"isNodeBuiltinError detects missing Node built-in imports",
+			"loadNodePolyfillsPlugin returns null when not installed or disabled",
+			"loadVendorConfig resolves the preact example with its own dest"
+		],
+		"./cli/pwa.test.js": [
+			"collectPwaAssets collects files and ignores sw.js and .map files",
+			"generatePwa emits sw.js and injects into index.html",
+			"generateServiceWorkerSource creates valid SW script",
+			"injectPwaRegistration does not duplicate if already present"
+		],
+		"./cli/test-runner.test.js": [
+			"a failing async subtest fails its parent before the summary",
+			"async tests cannot be combined with TestMain",
+			"checkWasmRuntime rejects Node versions without WasmGC with a clear hint",
+			"discoverTests treats programs without _filename as test files",
+			"generateTestDriver writes the tests table and the run call per package kind",
+			"generateTestHarness calls only the generated driver and avoids eval",
+			"handleTest reports [no test files] for directories without tests",
+			"resolveJsdomPath finds jsdom from a directory without local node_modules",
+			"runTests reports a both package failing on either target",
+			"type-checks subtests with t.Run",
+			"type-checks testing.T methods without errors"
+		],
+		"./compiler/assign-order.test.js": [
+			"assign-order: descendChains descends through non-mentioned pointer chains",
+			"assign-order: parenthesized LHS targets are tracked for aliasing"
+		],
+		"./compiler/ast-reusability.test.js": [
+			"bound assignment targets compile on frozen caches like a cold build",
+			"code generation keeps its transient wrapper flags off the AST",
+			"strict-mode slice indexing on frozen ASTs",
+			"warm rebuilds on frozen caches match a cold build: embed, defer, reserved names, stdlib vars (both)"
+		],
+		"./compiler/bounds.test.js": [
+			"if len(xs) > K elides xs[0]..xs[K] in the body only"
+		],
+		"./compiler/compile-result.test.js": [
+			"compileWasm still returns a valid module"
+		],
+		"./compiler/dce-stdlib-methods.test.js": [
+			"a call through a type parameter keeps the method on every reached type"
+		],
+		"./compiler/embed-glob.test.js": [
+			"embed-glob: a directory without embeddable files is an error",
+			"embed-glob: a reversed class range is a no-match, not a syntax error"
+		],
+		"./compiler/embed-js.test.js": [
+			"embed-js: an empty file is an empty []byte"
+		],
+		"./compiler/embed-lower.test.js": [
+			"embed-lower: spec.value stays null and the spec keeps its directive"
+		],
+		"./compiler/embed-manifest.test.js": [
+			"embed-manifest: JS output after --minify --mangle behaves the same",
+			"embed-manifest: a file embedded by two variables is one wasm segment"
+		],
+		"./compiler/embed-wasm.test.js": [
+			"embed-wasm: a string uses the string table and no data segment"
+		],
+		"./compiler/imports.test.js": [
+			"a declaration named like the name an npm import binds is rejected",
+			"a type's generic instance resolves in its declaring file",
+			"addPackageNamespace does not leak a bare type name to other files",
+			"compileDir throws on type-check error",
+			"generated code compiles when the files import different packages",
+			"gofront/shared and gofront/simd imports stay used when their qualifier is",
+			"import \".\" from main reports the import cycle"
+		],
+		"./compiler/internal-errors.test.js": [
+			"an InternalCompilerError is not wrapped twice"
+		],
+		"./compiler/lexer-parser.test.js": [
+			"lexer: a dot after an integer stays a separate token before selectors and ranges",
+			"parseDts: complex generic types with nested <> () [] {}",
+			"parseDts: const with assignment value is skipped gracefully",
+			"parseDts: interface with constructor signature (new)",
+			"parseDts: namespace body with nested enum with = values",
+			"parseDts: numeric literal type resolves to float64",
+			"parseDts: skipBlock handles string literal inside block body",
+			"parseDts: template literal type resolves to string",
+			"parseDts: type alias with = initializer in namespace body",
+			"parseDts: union type simplifies to first type",
+			"parseStructTag unquotes escape sequences in tag values",
+			"string and rune escapes decode every Go form",
+			"unknown rune escape \\q throws a lex error",
+			"unnamed and func-type params with interface literal arguments (R-pr4, R-pr5)"
+		],
+		"./compiler/link.test.js": [
+			"a dot import renames the exported names the importer does not declare",
+			"a type parameter that shadows a package type is left alone",
+			"every package may declare init",
+			"lowerStdlibRefs swaps a _genEntry selector in an array slot",
+			"only names another package owns are renamed, and every reference follows",
+			"two units of one package name in different directories collide by directory",
+			"user programs are copied whole when they are not stdlib"
+		],
+		"./compiler/lower.test.js": [
+			"lower/captures: method receiver is captured and tracked for mutation",
+			"lower/prepare: a unit prepared without strict is still prepared strictly later",
+			"lower: defer and forward temp names are identical across fresh runs, also after a throw"
+		],
+		"./compiler/minifier.test.js": [
+			"folds chained constant additions",
+			"mangling does not collide with existing unrenamed identifiers",
+			"numeric literal survives minify with mangle: 1..toString()",
+			"numeric literal survives minify with mangle: 1E-3",
+			"preserves SVG path strings with minus-separated numbers",
+			"preserves keyword spacing: typeof x",
+			"preserves regex literals",
+			"preserves template literals with minus-separated numbers"
+		],
+		"./compiler/optimize-build.test.js": [
+			"handleBuild with --release optimizes WASM and outputs app.wasm"
+		],
+		"./compiler/package-cache.test.js": [
+			"evictUnder resolves a relative stdlib root",
+			"freezing two units that share a Map does not redefine its stubs",
+			"summaryHash sorts Map keys with equal string forms stably"
+		],
+		"./compiler/packages.test.js": [
+			"a function-local type shadowing a dot import takes a name no other type uses",
+			"a package named only in the constraint of an alias is used (wasm)",
+			"exportedSymbols contains package functions",
+			"multi-file package maps methods in second file to second file in source map",
+			"passing another package's same-named type to a dot-imported function is rejected (both)",
+			"preact utils.Plural formats correctly"
+		],
+		"./compiler/reachability-user.test.js": [
+			"every declaration is reached when nothing is pruned",
+			"userEmitter memo is a bounded LRU that deepFreeze leaves live"
+		],
+		"./compiler/semantics.test.js": [
+			"errors.As interface target and errors.Join traversal"
+		],
+		"./compiler/shared-helpers.test.js": [
+			"styles are injected by one helper definition"
+		],
+		"./compiler/stdlib-go.test.js": [
+			"a body reached through another body is checked and reported",
+			"a native on a body-less func is rejected",
+			"a wasm or both importer gets the shared files and a diagnostic for the rest",
+			"slices.Sort/Index/Max with explicit instantiation (emitter-backed)"
+		],
+		"./compiler/strict-panics.test.js": [
+			"a slice literal with a huge key compiles, and panics only when executed (js)"
+		],
+		"./compiler/targets.test.js": [
+			"js package calling a wasm package inside a loop gets a boundary hint",
+			"os, unicode and crypto/rand compile in wasm packages",
+			"wasm package importing regexp reports a diagnostic, not an internal error",
+			"wasm package may use the shared half of time"
+		],
+		"./compiler/templ-reactive-detect.test.js": [
+			"a Get that shadows or sits beside an embedded signal is not a read",
+			"a bool signal or computed is accepted by a conditional attribute",
+			"a function literal called in the expression reads what it reads"
+		],
+		"./compiler/templ.test.js": [
+			"@component call with no args",
+			"a malformed expression is kept on the node, not thrown",
+			"a slot that names no parameter is an error",
+			"attribute expressions are parsed on the attribute",
+			"css declaration preserves strings with braces and comments",
+			"for headers are parsed into forStmt",
+			"if, switch, case and component expressions are parsed",
+			"inline spacing: comment across lines emits no text node",
+			"templ block: 'if n<a >> 1' is Go",
+			"templ block: a spaced shift in a Go header is type-checked as Go",
+			"templ case header with a comment holding ':'",
+			"templ switch: 'default:' inside a nested for block is text",
+			"templ switch: a header without ':' at the switch level is an error",
+			"tokens after an expression are a parse error"
+		],
+		"./compiler/test-helpers.test.js": [
+			"a diagnostic keeps the filename the helper parsed under",
+			"compileDts leaves no temp entries in the caches",
+			"warnings are returned"
+		],
+		"./compiler/web-packages.test.js": [
+			"a method of a package type takes a package type argument",
+			"a pointer to a declaration type held in an interface names its type",
+			"a struct literal with an elided keyed field of a package type is rejected",
+			"extends reaches a base declared in another package",
+			"fmt prints a slice of structs holding a .d.ts object held in an any",
+			"goTypeName spells an unresolved declaration reference by its name",
+			"gofront/shared is still a built-in package"
+		],
+		"./language/codegen-regressions.test.js": [
+			"a call-free comma-ok define keeps the unbound fast path",
+			"a for init comma-ok map define keeps one variable per iteration",
+			"range over sized integer types"
+		],
+		"./language/constants.test.js": [
+			"a complex constant with an imaginary part is not a real number",
+			"a negated integral product overflows float64",
+			"error: x := 1 << 63 overflows int (M2)",
+			"len of a later package variable stays non-constant when Go's is",
+			"len of a later package variable through a dereference folds",
+			"shift-assign counts beyond the operand type do not overflow",
+			"typed constants follow their type: ^uint8(0), uint64 above 2^63",
+			"typed float overflow: a float64 product",
+			"untyped float at the float64 limits: a product just below float64 range"
+		],
+		"./language/control-flow.test.js": [
+			"a single label still breaks its loop",
+			"defer inside nested block inside switch case",
+			"for o := Other{...}; o.val < 3; o.val++ must be parenthesized (wasm)",
+			"goto is rejected by the WASM compile too",
+			"if s := &Other{...}; in a plain function must be parenthesized (wasm)",
+			"switch ok {}; then a block still compiles (both)",
+			"switch ok {}; then a block still compiles (wasm)"
+		],
+		"./language/declarations.test.js": [
+			"a multi-value interface var declaration reads the outer variable it shadows",
+			"min/max with float64",
+			"min/max with two args",
+			"short variable re-declaration (:=)",
+			"var shadowing an outer variable reads the outer one in its initializer",
+			"x, _ = f() discards second return value"
+		],
+		"./language/expressions.test.js": [
+			"0x1.8p1 equals 3",
+			"binary with separators 0b1111_0000",
+			"method expressions on a generic type (parity)",
+			"octal literal 0o777"
+		],
+		"./language/init-order.test.js": [
+			"a declaration's initialiser still sees the outer variable"
+		],
+		"./language/loops.test.js": [
+			"for range both blank for _, _ = range items",
+			"map range still uses Object.keys / Object.entries",
+			"range over an unproven 64-bit count uses an i64 loop"
+		],
+		"./language/named-type-methods.test.js": [
+			"assigning an unnamed type literal to a named type with the same underlying type",
+			"named slice type: append returns named type",
+			"named string errors compare like Go values (==, switch, errors.Is, errors.As)"
+		],
+		"./language/parity-matrix.test.js": [
+			"Method expressions with value receiver (`T.Method`) / method values (`x.Method`)",
+			"Struct and array equality (`a == b`)"
+		],
+		"./language/pointers.test.js": [
+			"address of an element of a variadic parameter on JavaScript",
+			"len and cap of a nil array pointer evaluate the call and return N",
+			"tuple assignment through type-parameter pointers swaps values"
+		],
+		"./language/range-assign.test.js": [
+			"an unused pointer next to a range-over-func loop on another target still reports it (wasm)",
+			"range assignment into an element builds a valid WASM module"
+		],
+		"./language/range-iter.test.js": [
+			"return inside iterator loop returns from outer function"
+		],
+		"./language/struct_unboxing.test.js": [
+			"*ptr = other dereference assignment copies fields in place"
+		],
+		"./language/structs.test.js": [
+			"a copy of an anonymous struct embedding a qualified generic struct clones the embedded value",
+			"copies of anonymous structs embedding package types compare equal to literals",
+			"method expression passed to higher-order function",
+			"positional struct literal in slice []Point{{1,2},{3,4}}"
+		],
+		"./language/switches.test.js": [
+			"a type switch init that reads the receiver keeps the direct method call",
+			"an unused type switch init variable with a binding is rejected (wasm)",
+			"type switch init names resolve in every clause (js)"
+		],
+		"./language/value-semantics.test.js": [
+			"a pointer into another package's slice sees a later element store (wasm)",
+			"an interface compares equal to a struct or array value on the JS targets (O8.1, O8.2)",
+			"await in the arguments of a copied receiver or of a for post store stays valid (js)",
+			"conversions from a slice-or-string type parameter follow the type argument"
+		],
+		"./parser/constraint-elements.test.js": [
+			"multi-line interface with *T and a method parses"
+		],
+		"./parser/embed-directives.test.js": [
+			"embed: a directive after imports attaches to the first var",
+			"embed: a directive in a raw string or block comment is not lexed",
+			"embed: decodeRawBytes maps invalid UTF-8 bytes to lone surrogates",
+			"embed: double-quoted patterns decode Go escapes"
+		],
+		"./parser/positions.test.js": [
+			"a binary type error reports the line of the expression"
+		],
+		"./parser/type-args.test.js": [
+			"a dereference becomes PointerType",
+			"an index of a function that is not generic checks the index",
+			"pointers, calls and composite literals in union terms stay array lengths, as in Go"
+		],
+		"./stdlib/crypto.test.js": [
+			"crypto/rand.Read reuses the shared scratch buffer"
+		],
+		"./stdlib/errors.test.js": [
+			"errors.As rejects an anonymous interface target",
+			"wasm output carries no dead errors.Is / errors.Unwrap helpers"
+		],
+		"./stdlib/math.test.js": [
+			"float-bit intrinsics share one scratch buffer and are tree-shaken"
+		],
+		"./stdlib/time.test.js": [
+			"sub-millisecond durations round to the nearest millisecond"
+		],
+		"./types/any-assertion.test.js": [
+			"(*int)(x) with x any is rejected (wasm)",
+			"I(T2{}) with T2 missing M is rejected (wasm)",
+			"an interface literal conversion of a declared any is rejected (wasm)",
+			"any to any, asserted any to error, concrete to error compiles (wasm)",
+			"any(x), error(nil) and interface conversions compiles (wasm)",
+			"fresh comma-ok := from map[string]any compiles (both)",
+			"fresh comma-ok := from map[string]any compiles (wasm)",
+			"mixed := redeclaration from (any, error) is rejected (wasm)",
+			"multi-type capture to any compiles (wasm)"
+		],
+		"./types/array-length.test.js": [
+			"a local func named len in an array length is not constant",
+			"a negated typed complex constant keeps its type: real of a negated complex64",
+			"a negated typed complex constant keeps its value and type",
+			"a negative array length is reported on recompiles",
+			"a package typed const len in an array length is no conversion or builtin (wasm)",
+			"a package var len in an array length is no conversion or builtin (wasm)",
+			"a typed complex constant is not an integer: a slice literal index",
+			"literal [-1]int is rejected (wasm)",
+			"named constant -1 is rejected (wasm)"
+		],
+		"./types/arrays.test.js": [
+			"[2]int(slice) codegen copies the first 2 elements with a length check",
+			"typed uint8 const index from ^uint8(0) compiles"
+		],
+		"./types/browser-globals.test.js": [
+			"a converted variadic browser function asserted or type-switched to a Go func type still spreads",
+			"a stored browser function assigned a method of an alias declared later stays a browser call",
+			"a stored browser function assigned a method of an unresolved name is called as Go calls",
+			"ranging over an element or a collection parameter is rejected",
+			"struct and array keys without a window key by value"
+		],
+		"./types/checks.test.js": [
+			"a composite literal of an untyped npm import is js-only in a both package (I2.1)",
+			"a constant initialized from min of variables is an error in a wasm package (J2.1)",
+			"a fallthrough into a clause that falls off the end is still missing a return",
+			"a typed case value must match the switch tag type",
+			"a typed package's qualified type and literal still resolve (control)",
+			"complex of a ~float64 type parameter is an error as in Go in a js package (J2.2)",
+			"constants converted to constant types compile in a both package (J2.1 control)",
+			"field target still counts as a use",
+			"function missing return is a type error",
+			"infinite for loop with break is not terminating",
+			"operand text of [2]int{1, 2}[0]",
+			"operand text of a type argument and of every type form",
+			"operand text of await f()",
+			"operand text of f(P{}, i.(T))",
+			"operand text of f[int]",
+			"operand text of func() {}",
+			"operand text of i.(map[string]int)",
+			"operand text of interface{ M(int) string }(v)",
+			"operand text of struct{ E }(a)",
+			"operand text of xs[:]",
+			"user-declared any is permissive — no cascade suppression via taint",
+			"v, ok = x.(T) type assertion with = fails",
+			"var v, ok with a non-comma-ok value is still a mismatch"
+		],
+		"./types/complex.test.js": [
+			"a named complex constant takes float32 components in complex64",
+			"complex equality",
+			"real + imaginary literal produces complex"
+		],
+		"./types/conformance.test.js": [
+			"accept/address_package_var",
+			"accept/append_assignable_elems",
+			"accept/complex_const_to_int",
+			"accept/iface_cmp_impl",
+			"reject/addr_dts_type_name",
+			"reject/any_index",
+			"reject/any_unary_minus",
+			"reject/complex_ordering",
+			"reject/error_cmp_string",
+			"reject/generic_func_value",
+			"reject/minmax_untyped_mismatch",
+			"reject/shift_nonconst_typeparam_ctx",
+			"reject/untyped_string_minus"
+		],
+		"./types/dts-dictionary.test.js": [
+			"a // comment marks too, and the mark does not reach the next declaration",
+			"a struct field of the wrong type is rejected"
+		],
+		"./types/dts-extends.test.js": [
+			"a struct with a .d.ts alias field converts to one with the aliased type"
+		],
+		"./types/dts-keyword-members.test.js": [
+			"a keyword-named member is optional like any other"
+		],
+		"./types/dts-namespaces.test.js": [
+			"A3b: a namespace interface and function share one name",
+			"B6c: an enum then a namespace names the namespace member",
+			"a value converts to a namespace type of a package",
+			"nested namespaces of one name merge recursively"
+		],
+		"./types/dts-optional.test.js": [
+			"a Promise<T> and a .d.ts interface value reach json.Marshal",
+			"a callback returning Promise<number> rejects a func with no result",
+			"a parenthesized tuple in a return position stays a tuple"
+		],
+		"./types/dynamic-types.test.js": [
+			"an assertion to a type argument checks pointers, anonymous structs and defined composites like a direct assertion",
+			"type switches on composite types of a type parameter match the instantiated type"
+		],
+		"./types/elided-literals.test.js": [
+			"a pointer to a struct compiles",
+			"a pointer to an array compiles"
+		],
+		"./types/embedding.test.js": [
+			"ambiguous same-depth promotion on a local struct is rejected",
+			"anonymous structs with promoted methods pass the checker",
+			"both: value-embedded scalar pointer promotion multi-level *Mid embedding Num is rejected (J4.3)",
+			"value-embedded scalar promotes pointer-receiver methods on js (J4.3)"
+		],
+		"./types/generics.test.js": [
+			"== on an any type parameter is rejected",
+			"[]int against interface{ comparable; ~[]int } is rejected (wasm)",
+			"_expandGenericStructDefs clones a base StructType holding cyclic and BigInt annotations",
+			"a float for a union of named interfaces does not satisfy the constraint (wasm)",
+			"a function-local generic type inside a nested block is rejected",
+			"a package-level var of constraint type is rejected (both)",
+			"a pointer-receiver method promoted into a generic struct writes the embedded value",
+			"a result of constraint type is rejected (wasm)",
+			"a type parameter argument must satisfy the constraint (a narrower type set)",
+			"a ~int type parameter passed to an int constraint is rejected",
+			"a[foo, bar] on a non-generic value is an error, not an instantiation",
+			"an array term of another length is rejected on every target",
+			"an instantiation cycle in a method body is diagnosed on wasm",
+			"an interface ordered against a type parameter on the right is rejected",
+			"constraint violation produces type error",
+			"error has no method other than Error",
+			"generic alias as the value of a map keyed by another generic's parameter",
+			"generic alias does not hit the CompositeLit internal error",
+			"generic type constraints may name the declaration's own type parameters",
+			"lexer emits TILDE token for ~",
+			"mentionsTypeParam: *T",
+			"partial instantiation with an uninferable type parameter is rejected as a value",
+			"shift of a concrete operand by an integer type parameter is valid",
+			"struct approximation patterns and generic aliases of ~ terms compile",
+			"the declared name of a blank receiver type parameter is rejected",
+			"valid explicit instantiations still compile",
+			"|| on an int type parameter is rejected"
+		],
+		"./types/identity.test.js": [
+			"a chain of defined types type-checks in len, range, index, conversion and append",
+			"a generic-alias generic interface with methods in a union is rejected",
+			"an interface-element generic interface with methods in a union is rejected",
+			"identical: equal anonymous structs match",
+			"identical: interface method signatures differ",
+			"typeStr: a self-referential unnamed struct stops at the repeat"
+		],
+		"./types/inference.test.js": [
+			"invalid binary op — string minus string is an error",
+			"new(string) zero value is empty string"
+		],
+		"./types/pointers.test.js": [
+			"both: &g (func local) is accepted",
+			"both: &m[k] is rejected",
+			"both: a slice to a type parameter constrained to array pointers reports the slice restriction",
+			"both: f.Set() (pointer method on a named func local) is accepted",
+			"pointers to structs differing only in tags convert in a js package"
+		],
+		"./types/shadowing.test.js": [
+			"F30: a both package with type Map int is usable from js main",
+			"a variable of an unexported generic type of a js package is not exported (E1, E3, E6)",
+			"dot-imported package: a variable that shares its name with the dot-imported type",
+			"named type with methods named after a JS built-in is rejected",
+			"new(delete) of a type parameter",
+			"package var __n of an imported type named differently",
+			"shadowed global is used in place of the browser global",
+			"type alias named after a browser global is allowed"
+		],
+		"./types/switch-cases.test.js": [
+			"R24 type switch binding used in default clause",
+			"case nil matches a nil map tag on all targets",
+			"switch true { case nil: } is rejected (wasm)",
+			"switch x { case nil: } on T comparable is rejected (wasm)",
+			"tagless case of a non-empty interface is rejected (wasm)"
+		],
+		"./types/webgl.test.js": [
+			"TypedArray slices have typed property and method access"
+		],
+		"./wasm/arrays.test.js": [
+			"&g on a package-level array aliases it (P21)",
+			"[0]int of a nil slice is an empty array",
+			"a bound LHS index is evaluated after its operand",
+			"copy() between slices of arrays copies the elements",
+			"s.A = a stores a copy into a struct field",
+			"swap of address-taken arrays",
+			"switch on a [2]any tag",
+			"x = x[:n] within the length copies a plain array in JS (documented)",
+			"x, y = y, x swaps scalars"
+		],
+		"./wasm/boundary.test.js": [
+			"JS interface assertion sees methods promoted from embedded wasm types",
+			"[]F32x4 argument is copied, not shared with the caller",
+			"a generic instance made inside a generic function from an interface literal resolves from a js main",
+			"a generic instance with a control character in a field tag resolves from a js main",
+			"both struct keeps fields declared after an embedded struct",
+			"exported struct fields with unsupported types are rejected at the boundary"
+		],
+		"./wasm/closures.test.js": [
+			"a failed desugar leaves no state behind for the next compile",
+			"method value on a value receiver copies the receiver"
+		],
+		"./wasm/complex.test.js": [
+			"complex equality and inequality with float rules",
+			"complex64 variable and constant initializers keep the complex64 layout",
+			"compound assignment on complex variable",
+			"nested arrays of a defined complex type are zero-filled",
+			"switch on a complex tag with constant and complex cases",
+			"unary minus on complex"
+		],
+		"./wasm/data-section.test.js": [
+			"data-section: --emit-wat prints segments and array.new_data"
+		],
+		"./wasm/defer_recover.test.js": [
+			"a host import that throws is recoverable and returns the message",
+			"an uncaught panic of func() {} held in an any reaches the host as [panic object]",
+			"an uncaught panic(C(1 + 2i)) reaches the host as main.C(1+2i)",
+			"an uncaught panic([]int{1}) reaches the host as [panic object]",
+			"an uncaught rune panic still reaches the host as an Error with its text",
+			"defer f(1 << n) takes int8, uint8, int64 and any parameters",
+			"uncaught panic of simd and shared values reports [panic object] on wasm"
+		],
+		"./wasm/encode.test.js": [
+			"ByteWriter primitives match the standalone encoders",
+			"encoding rejects i32x4.extract_lane past the last lane",
+			"wasmSigKey and wasmTypesEqual compare type lists"
+		],
+		"./wasm/generics.test.js": [
+			"Conversion to a type parameter rejects a non-numeric operand",
+			"Nested generic structs Box[Box[int]]",
+			"Pair generic function with multiple type params and multi-value returns",
+			"WASM strict distinction between Box[int] and Box[string] in assertions and type switches",
+			"a func parameter named like a per-instantiation type keeps an independent local type shared",
+			"function returning Seq[int] ranged over in a parity test",
+			"local slice, alias and generic-instance types per instantiation",
+			"main `const min = 42` beside a linked package calling the builtins"
+		],
+		"./wasm/go_semantics.test.js": [
+			"array map keys with -0 and +0 hash equal and NaN never matches"
+		],
+		"./wasm/iface-assert.test.js": [
+			"assertion on generic type with interface-literal arg matches Go (F115 form 1)"
+		],
+		"./wasm/interfaces.test.js": [
+			"an embedded interface's methods are called directly and through the interface",
+			"method call on a field of a local named fmt (control)"
+		],
+		"./wasm/json.test.js": [
+			"Marshal 64-bit integers keep every digit",
+			"Slices and arrays that share a representation encode by their own type in any in a both package",
+			"Unmarshal into a pointer to a pointer reports a diagnostic"
+		],
+		"./wasm/map-keys.test.js": [
+			"complex keys print and range as themselves (F73)",
+			"control: map[any]int without fmt"
+		],
+		"./wasm/maps.test.js": [
+			"Reading, len, delete, clear, and comma-ok on nil map"
+		],
+		"./wasm/mixins.test.js": [
+			"copyMethods copies new methods and skips the constructor"
+		],
+		"./wasm/named-underlying.test.js": [
+			"a two-type named cycle does not overflow the stack"
+		],
+		"./wasm/optimize.test.js": [
+			"Empty / null wasm returns graceful fallback result",
+			"Validation error handling for corrupted WASM",
+			"hasNativeWasmOpt returns a boolean",
+			"injectGoFrontSection handles edge cases cleanly"
+		],
+		"./wasm/pointers.test.js": [
+			"*(&arr[1]) = 99 on fixed-size array element (rejected in wasm)",
+			"a defined pointer type has no methods, not even those of the pointee",
+			"recursive named types store and read values",
+			"whole array of structs assignment keeps &a[i] valid"
+		],
+		"./wasm/range_func.test.js": [
+			"Seq2 with struct values copies values",
+			"labeled continue outer crosses yield closure",
+			"nested range-over-func return with blank named return on wasm",
+			"plain continue skips body but continues iterator"
+		],
+		"./wasm/scalars.test.js": ["print writes its operands without separators"],
+		"./wasm/shared.test.js": ["copy() between shared buffers and GC slices"],
+		"./wasm/simd.test.js": [
+			"F32x4 Dot3 and Dot4",
+			"F32x4 Lane and WithLane",
+			"F32x4 LoadF32x4 and StoreF32x4 with shared.Float32 linear memory",
+			"F32x4 Min/Max and Splat preserve NaN and signed zero in WASM and JS",
+			"F32x4 and Mask32x4 stay distinct inside any (type switch and assertion)",
+			"F32x4 operations match a scalar [4]float32 reference on both backends",
+			"F32x4 zero value, composite literal, and Splat in WASM",
+			"LoadF32x4Slice, StoreF32x4Slice and Pad4 on a []float32 in wasm"
+		],
+		"./wasm/slices.test.js": [
+			"narrow-int index expressions that are not locals use the i32 path"
+		],
+		"./wasm/stdlib.test.js": [
+			"Phase 6 negative bounds panics parity",
+			"slices out of bounds error parity",
+			"strings Split/Fields/Join/Trim*/Replace/Title/Index*",
+			"time.Now and Zone run through the facade; the facade carries no dead stdlib block"
+		],
+		"./wasm/strings_any.test.js": [
+			"Any holding struct pointer and slice",
+			"Any type assertion failure traps with panic",
+			"String conversion from rune and string range loop",
+			"[]rune slices support append, index writes, range and slicing",
+			"a named byte slice converts to and from string like []byte"
+		],
+		"./wasm/structs.test.js": [
+			"goTypeKey canonicalizes embedded interfaces and type aliases when checker is given",
+			"goTypeKey gives distinct identifier-safe keys to distinct types",
+			"multi-value initialisers, blank variables and large zero arrays",
+			"promoted value-receiver calls copy arrays and structs; *Arr dispatches value method"
+		],
+		"./wasm/traps.test.js": [
+			"math package native opcodes and transcendental functions",
+			"math.Mod/Round/Hypot/Cbrt match Go semantics on WASM and JS-strict",
+			"math/bits bitwise operations map to instructions",
+			"short-circuit logical ops in LHS indices evaluate before RHS across all targets"
+		],
+		"./wasm/variadic.test.js": [
+			"a variadic func value may not cross the JS boundary",
+			"generic variadic function"
+		],
+		"./wasm/wat.test.js": [
+			"WAT prints every required operand of indirect calls, ref.null and br_table",
+			"WAT rejects f32.const with a BigInt value",
+			"WAT rejects i8x16.shuffle with lane 32",
+			"WAT rejects v128.const",
+			"WAT rejects v128.const with an out-of-range byte"
+		]
+	},
+	"stats": {
+		"files": 124,
+		"tests": 520,
+		"totalTests": 9421,
+		"testShare": 0.0552,
+		"timeShare": 0.0166,
+		"lines": 68143
+	}
+}

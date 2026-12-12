@@ -71,19 +71,30 @@ function postSync(session, method, params = {}) {
 }
 
 let state = null;
+let layoutCache = null;
+
+// The bitset layout: every `src/**/*.js` in sorted path order, each file's
+// first line's flat index, and the total line count.  Computed once; the
+// recorder and the decoder share it.
+export function coverageLayout() {
+	if (layoutCache) return layoutCache;
+	const files = srcFiles();
+	const lineBase = [];
+	let totalLines = 0;
+	for (const f of files) {
+		lineBase.push(totalLines);
+		totalLines += lineStartOffsets(readFileSync(f, "utf8")).length;
+	}
+	layoutCache = { files, lineBase, totalLines };
+	return layoutCache;
+}
 
 // Opens the inspector session and starts precise coverage.  Returns the file
 // list the bitset is laid out over.
 export function startCoverage() {
-	const files = srcFiles();
+	const { files, lineBase } = coverageLayout();
 	const sources = files.map((f) => readFileSync(f, "utf8"));
 	const lineStarts = sources.map(lineStartOffsets);
-	const lineBase = [];
-	let totalLines = 0;
-	for (const starts of lineStarts) {
-		lineBase.push(totalLines);
-		totalLines += starts.length;
-	}
 	const urlToIndex = new Map(files.map((f, i) => [pathToFileURL(f).href, i]));
 	const session = new Session();
 	session.connect();
@@ -94,11 +105,9 @@ export function startCoverage() {
 	});
 	state = {
 		session,
-		files,
 		sources,
 		lineStarts,
 		lineBase,
-		totalLines,
 		urlToIndex,
 	};
 	return files;
@@ -113,7 +122,7 @@ export function discardCoverage() {
 // sorted `src/**/*.js` line layout.
 export function takeLines() {
 	const cov = postSync(state.session, "Profiler.takePreciseCoverage");
-	const bits = new Uint8Array(Math.ceil(state.totalLines / 8));
+	const bits = new Uint8Array(Math.ceil(coverageLayout().totalLines / 8));
 	const set = (i) => {
 		bits[i >> 3] |= 1 << (i & 7);
 	};
@@ -122,18 +131,16 @@ export function takeLines() {
 		if (idx === undefined) continue;
 		const starts = state.lineStarts[idx];
 		const base = state.lineBase[idx];
+		const length = state.sources[idx].length;
 		for (const fn of script.functions) {
 			for (const range of fn.ranges ?? []) {
 				if (range.count <= 0) continue;
-				const from = lineOf(
-					starts,
-					Math.min(range.startOffset, state.sources[idx].length),
-				);
+				const from = lineOf(starts, Math.min(range.startOffset, length));
 				const to = lineOf(
 					starts,
 					Math.min(
 						Math.max(range.endOffset - 1, range.startOffset),
-						state.sources[idx].length - 1,
+						length - 1,
 					),
 				);
 				for (let line = from; line <= to; line++) set(base + line);
@@ -146,17 +153,18 @@ export function takeLines() {
 // Decodes a recorded bitset back into the layout it was taken over:
 // `{ files, lineBase, lines }` with `lines` the set of flat line indices.
 export function decodeCoverage(b64) {
-	const files = srcFiles();
-	const lineBase = [];
-	let totalLines = 0;
-	for (const f of files) {
-		lineBase.push(totalLines);
-		totalLines += lineStartOffsets(readFileSync(f, "utf8")).length;
-	}
+	const { files, lineBase, totalLines } = coverageLayout();
 	const bits = Buffer.from(b64, "base64");
 	const lines = new Set();
-	for (let i = 0; i < totalLines; i++) {
-		if (bits[i >> 3] & (1 << (i & 7))) lines.add(i);
+	for (let byte = 0; byte * 8 < totalLines; byte++) {
+		let b = bits[byte] ?? 0;
+		while (b !== 0) {
+			const bit = b & -b;
+			let k = 0;
+			while (((1 << k) & bit) === 0) k++;
+			lines.add(byte * 8 + k);
+			b ^= bit;
+		}
 	}
 	return { files, lineBase, lines };
 }

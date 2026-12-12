@@ -7,8 +7,15 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
+import { coverSet, generate } from "../../../scripts/gen-fast-tier.js";
 import { decodeCoverage } from "../coverage.js";
-import { assert, assertEqual, section, test } from "../helpers.js";
+import {
+	assert,
+	assertEqual,
+	assertThrows,
+	section,
+	test,
+} from "../helpers.js";
 
 const RUN_JS = fileURLToPath(new URL("../run.js", import.meta.url));
 const ROOT = resolve(fileURLToPath(new URL("..", import.meta.url)), "../..");
@@ -121,4 +128,75 @@ test("without TEST_COVERAGE_OUT no inspector session is opened", () => {
 	} finally {
 		rmSync(out, { recursive: true, force: true });
 	}
+});
+
+section("Fast tier — greedy cover");
+
+const covRecord = (file, name, ms, lines) => ({
+	file,
+	name,
+	ms,
+	ok: true,
+	lines,
+});
+
+test("coverSet picks the cheaper of two equal-coverage tests and skips one that adds nothing", () => {
+	const records = [
+		covRecord("./a.test.js", "expensive", 100, new Set([1, 2, 3])),
+		covRecord("./a.test.js", "cheap", 10, new Set([1, 2, 3])),
+		covRecord("./b.test.js", "unique", 5, new Set([4])),
+	];
+	const picked = coverSet(records);
+	// 'extra'-style add-nothing records never appear; 'cheap' beats 'expensive'.
+	assertEqual(picked.map((r) => r.name).join(","), "cheap,unique");
+	const covered = new Set();
+	for (const r of picked) for (const l of r.lines) covered.add(l);
+	const total = new Set();
+	for (const r of records) for (const l of r.lines) total.add(l);
+	assertEqual(covered.size, total.size);
+});
+
+test("coverSet is deterministic regardless of record order", () => {
+	const records = [
+		covRecord("./b.test.js", "z", 10, new Set([1])),
+		covRecord("./a.test.js", "a", 10, new Set([1, 2])),
+		covRecord("./c.test.js", "c", 1, new Set([3])),
+	];
+	const forward = coverSet(records)
+		.map((r) => r.name)
+		.join(",");
+	const backward = coverSet([...records].reverse())
+		.map((r) => r.name)
+		.join(",");
+	assertEqual(forward, backward);
+	// 'c' has the best ratio (1 line / 1 ms), then 'a' covers two lines.
+	assertEqual(forward, "c,a");
+});
+
+test("generate refuses to build a manifest when a test failed", () => {
+	const records = [
+		covRecord("./a.test.js", "fine", 1, new Set([1])),
+		{
+			file: "./a.test.js",
+			name: "broken",
+			ms: 1,
+			ok: false,
+			lines: new Set([2]),
+		},
+	];
+	assertThrows(() => generate(records), "broken");
+});
+
+test("generate sorts the manifest's files and test names", () => {
+	const records = [
+		covRecord("./z.test.js", "late", 1, new Set([2])),
+		covRecord("./a.test.js", "second", 1, new Set([3])),
+		covRecord("./a.test.js", "first", 1, new Set([1])),
+	];
+	const { tests, stats } = generate(records);
+	assertEqual(Object.keys(tests).join(","), "./a.test.js,./z.test.js");
+	assertEqual(tests["./a.test.js"].join(","), "first,second");
+	assertEqual(stats.tests, 3);
+	assertEqual(stats.totalTests, 3);
+	assertEqual(stats.lines, 3);
 });

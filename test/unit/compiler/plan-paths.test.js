@@ -36,10 +36,6 @@ const EXEMPT = {
 			"collapsed into stdlib/index.js",
 		],
 	],
-	"plans/v2.3.0/build-and-test-speed-plan.md": [
-		["scripts/gen-fast-tier.js", "created by this plan (Task 3.2)"],
-		["test/unit/fast-tier.json", "created by this plan (Task 3.2)"],
-	],
 	"plans/v1.9.0/compiler-shrinking-plan.md": [
 		["src/backend/wasm/stdlib/{core,io}.js", "dissolved by runtime-pruning"],
 		[

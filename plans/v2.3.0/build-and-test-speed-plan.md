@@ -187,7 +187,7 @@ Probes ran at `main` `f400f78e` (2026-12-09) on a 24-core WSL2 machine, Node 25.
   - Files: `test/unit/coverage.js` (new), `test/unit/helpers.js`, `test/unit/worker.js`
   - Test: `test/unit/compiler/fast-tier.test.js` (new; failing first: running `fixtures/harness/pass.test.js` through `run.js` with `TEST_COVERAGE_OUT` writes one record per test with `file`, `name`, `ms`, `ok` and a bitset whose lines include the body of a `src/` function the test calls and exclude an uncalled one; without the env var no inspector session is opened)
   - Done when: records are written per test for worker and sequential runs and `node test/unit/run.js compiler/fast-tier.test.js compiler/runner.test.js` passes.
-- [ ] Task 3.2: Greedy cover generator and committed manifest
+- [x] Task 3.2: Greedy cover generator and committed manifest
   - Files: `scripts/gen-fast-tier.js` (new), `package.json`, `test/unit/fast-tier.json` (generated)
   - Test: `test/unit/compiler/fast-tier.test.js` (failing first: `coverSet` on synthetic records picks the cheaper of two equal-coverage tests, reaches the union of all lines, skips tests that add nothing, and is deterministic; the generator refuses to write when a record has `ok: false`)
   - Done when: `npm run gen:fast-tier` writes a sorted manifest selecting ≤ 15% of tests with ≤ 10% of recorded time and full line coverage (stats in the manifest), and the manifest is committed.
