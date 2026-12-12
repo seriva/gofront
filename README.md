@@ -472,9 +472,12 @@ For detailed command flags, project configuration (`gofront.json`), multi-file p
 
 ```sh
 npm test                  # unit, zero-alloc perf, and example tests (~9,800 tests, no browser required)
+node test/unit/run.js --fast  # fast unit tier: the coverage-selected ~5% of unit tests (~10 s)
 npm run test:e2e          # E2E browser tests (Playwright, headless Chromium)
 npm run bench             # Raycast, JSON, and SIMD particle benchmarks (pure JS vs hybrid WASM)
 ```
+
+The fast tier runs the unit tests that cover every `src/` line the full suite executes; regenerate it with `npm run gen:fast-tier` after changing tests. `npm test`, CI and the pre-commit gate always run everything.
 
 **Unit tests** (~9,400) cover language features, type errors, edge cases, DOM (jsdom),
 external `.d.ts`, npm resolver, TypeScript tuple return signatures, multi-file compilation,

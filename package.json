@@ -46,6 +46,7 @@
 		"check:layers": "node scripts/check-layers.js",
 		"gen:pdq": "node scripts/gen-pdq.js",
 		"gen:web": "node scripts/gen-web-types.js",
+		"gen:fast-tier": "node scripts/gen-fast-tier.js",
 		"format": "biome format --write .",
 		"check": "biome check . && node scripts/gen-pdq.js --check && node scripts/gen-web-types.js --check && node scripts/check-layers.js && sentrux check && sentrux gate && node src/index.js check example/...",
 		"prepare": "lefthook install"

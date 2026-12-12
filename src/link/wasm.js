@@ -2,9 +2,8 @@
 // registration, collision checks, link-copy AST rewrites and the facade splice.
 
 import { compileWasmModule } from "../backend/wasm/index.js";
-import { lower } from "../lower/index.js";
 import { checkedDecl, reachableStdlibDecls } from "../lower/reachability.js";
-import { cloneAst } from "../lower/walk.js";
+import { cloneAst, mapChildren } from "../lower/walk.js";
 import { TypeCheckError, TypeChecker } from "../typechecker/index.js";
 import { UnsupportedError } from "../typechecker/types.js";
 
@@ -68,28 +67,27 @@ function linkWasmUnits(
 	const stdlibPrograms = [];
 	// Check the stdlib bodies the linked code reaches before the ASTs are
 	// copied; a lazily checked body keeps its stored declaration and hands out
-	// a checked copy (`checkedDecl`).
-	reachableStdlibDecls(
+	// a checked copy (`checkedDecl`).  The reached set is captured: a stdlib
+	// unit is copied as only its reached declarations (see `copyLinkPrograms`).
+	const reached = reachableStdlibDecls(
 		units
 			.filter((u) => !u.key.startsWith("stdlib:"))
 			.flatMap((u) => u.programs),
 		units.filter((u) => u.key.startsWith("stdlib:")).flatMap((u) => u.programs),
 	);
+	// Type names dropped here are absent from the copy the post-rewrite prune
+	// walks, so `pruneStdlibPrograms` must still drop them from the types.
+	const preDropped = new Set();
 	for (const u of units) {
 		for (const b of u.bundledPackages) bundledPackages.add(b);
-		// The WASM pipeline rewrites ASTs in place (package dequalification,
-		// monomorphisation, variadic desugaring), so the link works on a
-		// structural copy; side tables (`_type`, …) are shared by reference.
 		const isStdlib = u.key.startsWith("stdlib:");
-		const copies = u.programs.map((p) =>
-			cloneAst(isStdlib ? { ...p, decls: p.decls.map(checkedDecl) } : p),
-		);
+		const copies = copyLinkPrograms(u.programs, reached, isStdlib, preDropped);
 		programs.push(...copies);
 		if (isStdlib) stdlibPrograms.push(...copies);
 	}
 	lowerStdlibRefs(programs);
 	dequalifyBundledRefs(programs, bundledPackages);
-	const keepType = pruneStdlibPrograms(programs, stdlibPrograms);
+	const keepType = pruneStdlibPrograms(programs, stdlibPrograms, preDropped);
 	for (const u of units)
 		for (const [k, v] of u.types) if (keepType(v)) types.set(k, v);
 	const checker = Object.assign(new TypeChecker(), {
@@ -107,8 +105,7 @@ function linkWasmUnits(
 			return e;
 		},
 	});
-	const lowerRes = lower(programs, checker);
-	return compileWasmModule(programs, checker, lowerRes, {
+	return compileWasmModule(programs, checker, {
 		boundary: true,
 		bundledPackages,
 		natives,
@@ -118,9 +115,42 @@ function linkWasmUnits(
 	});
 }
 
+// Structural copies of the link's programs: the WASM pipeline rewrites ASTs
+// in place (package dequalification, monomorphisation, variadic desugaring),
+// so the link works on a copy; side tables (`_type`, …) are shared by
+// reference.  A stdlib program copies only the declarations `reached` holds
+// (the pre-copy reach, a superset of the post-rewrite reach), which hands out
+// the checked copies the reach already produced (`checkedDecl`).  Type names
+// filtered out here are recorded in `preDropped` for the post-rewrite prune.
+export function copyLinkPrograms(
+	programs,
+	reached,
+	isStdlib,
+	preDropped = null,
+) {
+	return programs.map((p) => {
+		if (!isStdlib) return cloneAst(p);
+		const decls = [];
+		for (const d of p.decls) {
+			if (!reached.has(d)) {
+				if (preDropped && d.kind === "TypeDecl") preDropped.add(d.name);
+				continue;
+			}
+			decls.push(checkedDecl(d));
+		}
+		return cloneAst({ ...p, decls });
+	});
+}
+
 // Drops unreachable Go-source stdlib declarations from the link copy and
-// returns a filter that drops their (mangled) named types.
-function pruneStdlibPrograms(programs, stdlibPrograms) {
+// returns a filter that drops their (mangled) named types.  `preDropped` are
+// the type names the pre-copy filter already removed: the copies no longer
+// hold them, so the prune must still drop them from the linked types.
+//
+// A build with no Go-source stdlib copies nothing and drops nothing, so every
+// type stays: the linked checker needs the user's own types (a `TypeName` it
+// cannot resolve falls back to an integer width).
+function pruneStdlibPrograms(programs, stdlibPrograms, preDropped) {
 	if (stdlibPrograms.length === 0) return () => true;
 	const std = new Set(stdlibPrograms);
 	const reached = reachableStdlibDecls(
@@ -128,7 +158,7 @@ function pruneStdlibPrograms(programs, stdlibPrograms) {
 		stdlibPrograms,
 	);
 	const types = new Set();
-	const dropped = new Set();
+	const dropped = new Set(preDropped);
 	for (const p of stdlibPrograms) {
 		for (const d of p.decls)
 			if (d.kind === "TypeDecl" && !reached.has(d)) dropped.add(d.name);
@@ -176,17 +206,6 @@ function identFromSelector(sel, name) {
 	return id;
 }
 
-// Rewrites the children of `node` through `visit`, assigning a slot only when
-// the visitor returned a replacement.
-function visitSlots(node, visit) {
-	for (const key of Object.keys(node)) {
-		if (key.charCodeAt(0) === 95) continue; // "_" side tables
-		const child = node[key];
-		const next = visit(child);
-		if (next !== child) node[key] = next;
-	}
-}
-
 // Returns the node that takes `node`'s place (`node` itself when unchanged).
 export function dequalifyBundledRefs(node, bundled) {
 	if (!node || typeof node !== "object") return node;
@@ -202,7 +221,7 @@ export function dequalifyBundledRefs(node, bundled) {
 		if (dot > 0 && bundled.has(node.name.slice(0, dot)))
 			node.name = node.name.slice(dot + 1);
 	}
-	visitSlots(node, (child) => dequalifyBundledRefs(child, bundled));
+	mapChildren(node, (child) => dequalifyBundledRefs(child, bundled));
 	return node;
 }
 
@@ -343,6 +362,6 @@ function lowerRefs(node) {
 	} else if (node._genEntry && node.kind === "SelectorExpr") {
 		return identFromSelector(node, node._genEntry);
 	}
-	visitSlots(node, lowerRefs);
+	mapChildren(node, lowerRefs);
 	return node;
 }

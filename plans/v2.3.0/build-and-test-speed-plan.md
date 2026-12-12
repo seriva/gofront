@@ -1,7 +1,7 @@
 # WASM Build & Test Suite Speed — Design Plan
 
 **Version:** v2.3.0  
-**Status:** Draft  
+**Status:** Completed (2026-12-12)  
 **Base branch:** main  
 **Related:** Predecessor: v2.2.0 [test-suite-hardening-plan.md](../v2.2.0/test-suite-hardening-plan.md) (harness leaks, scheduling, in-memory evaluation; left suite CPU dominated by compilation). Predecessor (done, merged in #420): v2.2.0 [compiler-pipeline-and-ir-plan.md](../v2.2.0/compiler-pipeline-and-ir-plan.md) (canonical WASM IR operand schema, `ByteWriter`; this plan does not touch `encode.js` or IR operands). Code citations re-checked against `main` `663f63e9` (2026-12-11, v2.2.0 release). Audit: 2026-12-09 per-test timing + per-test coverage run of the full unit suite at `f400f78e`.  
 **Release note:** Builds and `gofront dev` rebuilds of projects with `wasm` packages are faster: the standard library code a program uses is no longer copied in full and analysed twice on every build.  
@@ -151,57 +151,57 @@ Probes ran at `main` `f400f78e` (2026-12-09) on a 24-core WSL2 machine, Node 25.
 ## Implementation Tasks
 
 ### Phase 1: Link once, lower once (roots `link-copy-before-prune`, `double-lower`)
-- [ ] Task 1.1: WASM case and `--only` in the dev-rebuild benchmark
+- [x] Task 1.1: WASM case and `--only` in the dev-rebuild benchmark
   - Files: `test/perf/dev-rebuild.js`
   - Test: `test/unit/cli/dev-rebuild.test.js` (new; failing first: the exported case list contains `hybrid` with declared targets and a 200 ms gate next to the JS cases' 35 ms; `parseArgs(["--only", "hybrid"])` selects one case; an unknown `--only` name is a usage error)
   - Done when: `node test/perf/dev-rebuild.js --only hybrid` runs the declared-target `example/hybrid` rebuild and reports its median against its own gate, and `node test/unit/run.js cli/dev-rebuild.test.js` passes.
-- [ ] Task 1.2: Copy only the reached stdlib declarations into the link
+- [x] Task 1.2: Copy only the reached stdlib declarations into the link
   - Files: `src/link/wasm.js`
   - Test: `test/unit/compiler/link.test.js` (failing first: linking a `fmt.Println` program copies as many stdlib decls as `reachableStdlibDecls` reports — asserted through an exported `copyLinkPrograms(units, reached)` — and the copied programs contain no decl outside `reached`); `compiler/ast-reusability.test.js` stays green
   - Done when: `linkWasmUnits` copies only pre-copy-reached stdlib decls, `pruneStdlibPrograms` still runs after the rewrites and `keepType` drops the same type names as before (pre-copy-dropped `TypeDecl` names unioned into its `dropped` set), the example hash check is unchanged, and `node test/unit/run.js compiler/link.test.js compiler/ast-reusability.test.js wasm/stdlib.test.js` passes.
-- [ ] Task 1.3: `compileWasmModule` lowers exactly once
+- [x] Task 1.3: `compileWasmModule` lowers exactly once (user decision: the 200 ms gate deviation is accepted as a phase boundary and recorded in `plans/follow-ups.md`; the remaining speedup lands with Phase 2's `reflective-walk`, whose Task 2.4 tightens the gate to 180 ms; code done and verified; the 200 ms gate is **not** met: `hybrid` median 306.9 ms warm / 1585 ms cold at this commit against 373.8 ms / 1955 ms with Phase 1's `src/` stashed, same session, load 6–9 on 12 cores)
   - Files: `src/backend/wasm/index.js`, `src/link/wasm.js`, `src/compiler.js`
   - Test: `test/unit/wasm/encode.test.js` (failing first: `compileWasmModule.length === 3` — `(programs, checker, options)` with no default on `options` — and `compileWasmModule([ast], checker, { exportAll: true })` on a variadic + generic program exports its functions; a static check that neither `src/link/wasm.js` nor `src/compiler.js` imports `lower` from their `lower/index.js` import — the other symbols of those imports stay)
   - Done when: `lower()` is called only inside `compileWasmModule` after monomorphisation and desugaring, both callers pass options as the third argument, the example hash check is unchanged, and `node test/perf/dev-rebuild.js --only hybrid` passes its 200 ms gate.
 
 ### Phase 2: One fast AST traversal (root `reflective-walk`)
-- [ ] Task 2.1: Fast `forEachChild`/`someChild`, `mapChildren`, plain-object `cloneAst`
+- [x] Task 2.1: Fast `forEachChild`/`someChild`, `mapChildren`, plain-object `cloneAst`
   - Files: `src/lower/walk.js`
   - Test: `test/unit/compiler/walk.test.js` (new; failing first: `mapChildren` replaces only changed slots and skips `_` keys; `forEachChild` visits the same children in the same order as `Object.keys` minus `_` keys on parsed stdlib ASTs; `cloneAst` of parsed + checked ASTs deep-equals the previous algorithm's output (kept in the test as a reference implementation), preserves shared-node identity, shares `_type` by reference, clones `_namedReturns`, and copies token/templ nodes with their prototype and non-enumerable keys)
   - Done when: the new tests and `node test/unit/run.js compiler/ast-reusability.test.js compiler/lower.test.js compiler/templ.test.js` pass.
-- [ ] Task 2.2: Route the link and prescan walkers through `walk.js`
+- [x] Task 2.2: Route the link and prescan walkers through `walk.js`
   - Files: `src/link/wasm.js`, `src/backend/wasm/prescan.js`
   - Test: `test/unit/compiler/link.test.js` (failing first: `visitSlots` is gone — `lowerStdlibRefs`/`dequalifyBundledRefs` rewrite a nested `SelectorExpr` through `mapChildren`; a static check that neither file contains `Object.keys(node)`/`Object.keys(n)` child loops)
   - Done when: both files use `forEachChild`/`someChild`/`mapChildren` for child iteration, the example hash check is unchanged, and `node test/unit/run.js compiler/link.test.js wasm/stdlib.test.js types/generics.test.js` passes.
-- [ ] Task 2.3: Route the WASM backend scans through `walk.js`
+- [x] Task 2.3: Route the WASM backend scans through `walk.js`
   - Files: `src/backend/wasm/index.js`, `src/backend/wasm/method-expr.js`, `src/backend/wasm/variadic.js`
   - Test: `test/unit/wasm/encode.test.js` (failing first: static check that the three files contain no `Object.keys(node)` child loops); existing `wasm/` method-expression, variadic and map tests stay green
   - Done when: `scanMapTypes`, the `index.js:499` walker, `desugar` and `desugarVariadics` iterate children via `walk.js`, the example hash check is unchanged, and `node test/unit/run.js wasm/maps.test.js wasm/generics.test.js language/value-semantics.test.js` passes.
-- [ ] Task 2.4: Route the emitter and capture scans through `walk.js`
+- [x] Task 2.4: Route the emitter and capture scans through `walk.js`
   - Files: `src/backend/wasm/emit.js`, `src/lower/captures.js`
   - Test: `test/unit/compiler/lower.test.js` (failing first: static check that neither file contains `Object.keys(x)`/`Object.keys(node)` child loops; existing capture tests stay green)
   - Done when: the six `emit.js` scans and the two `captures.js` child loops (`hasReturnInNode`, `hasIteratorWithReturn`) iterate children via `walk.js`, the example hash check is unchanged, `node test/perf/dev-rebuild.js --only hybrid` passes with its gate tightened to 180 ms, and unit-suite CPU is ≥ 15% below `B-cpu`.
 
 ### Phase 3: Coverage-selected fast tier (root `no-fast-tier`)
-- [ ] Task 3.1: Per-test `src/` line coverage recorder
+- [x] Task 3.1: Per-test `src/` line coverage recorder
   - Files: `test/unit/coverage.js` (new), `test/unit/helpers.js`, `test/unit/worker.js`
   - Test: `test/unit/compiler/fast-tier.test.js` (new; failing first: running `fixtures/harness/pass.test.js` through `run.js` with `TEST_COVERAGE_OUT` writes one record per test with `file`, `name`, `ms`, `ok` and a bitset whose lines include the body of a `src/` function the test calls and exclude an uncalled one; without the env var no inspector session is opened)
   - Done when: records are written per test for worker and sequential runs and `node test/unit/run.js compiler/fast-tier.test.js compiler/runner.test.js` passes.
-- [ ] Task 3.2: Greedy cover generator and committed manifest
+- [x] Task 3.2: Greedy cover generator and committed manifest
   - Files: `scripts/gen-fast-tier.js` (new), `package.json`, `test/unit/fast-tier.json` (generated)
   - Test: `test/unit/compiler/fast-tier.test.js` (failing first: `coverSet` on synthetic records picks the cheaper of two equal-coverage tests, reaches the union of all lines, skips tests that add nothing, and is deterministic; the generator refuses to write when a record has `ok: false`)
   - Done when: `npm run gen:fast-tier` writes a sorted manifest selecting ≤ 15% of tests with ≤ 10% of recorded time and full line coverage (stats in the manifest), and the manifest is committed.
-- [ ] Task 3.3: `run.js --fast` selection and stale report
+- [x] Task 3.3: `run.js --fast` selection and stale report
   - Files: `test/unit/run.js`, `test/unit/helpers.js`, `AGENTS.md`
   - Test: `test/unit/compiler/runner.test.js` (failing first: with a synthetic manifest over `fixtures/harness/` files, `--fast` (via `TEST_SELECT`) runs exactly the listed tests, counts the rest as skipped, and reports one stale entry for a listed name that does not exist)
   - Done when: `node test/unit/run.js --fast` passes with 0 stale entries, `AGENTS.md` **Commands** documents `--fast` and `npm run gen:fast-tier`, and `node test/unit/run.js compiler/runner.test.js compiler/fast-tier.test.js` passes.
 
 ### Phase 4: One parse-checked example build (root `duplicate-example-builds`)
-- [ ] Task 4.1: Parse-check every bundle `bundle-size.js` builds
+- [x] Task 4.1: Parse-check every bundle `bundle-size.js` builds
   - Files: `test/perf/bundle-size.js`
   - Test: `test/unit/cli/bundle-size.test.js` (failing first: an exported `checkedSize(out)` returns the `app.js` size for a valid bundle and throws naming the file for a temp out dir holding syntactically invalid `.js`)
   - Done when: `measureFixture` and `measureExample` return `checkedSize(out)`, and `node test/unit/run.js cli/bundle-size.test.js && node test/perf/bundle-size.js` passes.
-- [ ] Task 4.2: Drop the duplicated full example build from the unit suite
+- [x] Task 4.2: Drop the duplicated full example build from the unit suite
   - Files: `test/unit/cli/build-examples.test.js`
   - Test: `test/unit/cli/build-examples.test.js` (its `listExamples`, `checkBundle` and git-tracking tests stay; the removed test's coverage is named in the commit body: `scripts/build-examples.js` in `npm run build`/E2E, `bundle-size.js` in `npm test`)
   - Done when: "every repository example builds minified and parses" is removed, `npm test` passes, and `npm run build` still builds and checks every example.
