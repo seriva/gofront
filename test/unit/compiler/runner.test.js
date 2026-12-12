@@ -398,3 +398,46 @@ test("a script that imports the helpers but never calls test() stays silent", ()
 	assertEqual(r.status, 0);
 	assertEqual(r.out, "compiled with 0 errors\n");
 });
+
+section("Test runner — fast tier selection");
+
+// A manifest in the committed shape (`tests`: file → test names).
+const manifest = (tests) => JSON.stringify({ tests });
+
+test("--fast selection runs exactly the manifest's tests and reports stale entries", () => {
+	const m = manifest({
+		"./fixtures/harness/pass.test.js": ["alpha passes", "gone away"],
+	});
+	for (const env of [{}, { TEST_PARALLEL: "0" }]) {
+		withTempDir({ "manifest.json": m }, (dir) => {
+			const r = node([RUN_JS, "fixtures/harness/pass.test.js"], {
+				TEST_SELECT: join(dir, "manifest.json"),
+				...env,
+			});
+			assertEqual(r.status, 0);
+			assertContains(r.out, "alpha passes");
+			assert(!r.out.includes("beta passes"), "unlisted tests must be skipped");
+			assertContains(r.out, "1 tests: 1 passed, 1 skipped");
+			assertContains(r.out, "1 stale manifest entries");
+		});
+	}
+});
+
+test("--fast selection skips every test of a file the manifest does not list", () => {
+	withTempDir({ "manifest.json": manifest({}) }, (dir) => {
+		const r = node([RUN_JS, "fixtures/harness/pass.test.js"], {
+			TEST_SELECT: join(dir, "manifest.json"),
+		});
+		assertEqual(r.status, 0);
+		assertContains(r.out, "0 tests: 0 passed, 2 skipped");
+		assertContains(r.out, "0 stale manifest entries");
+	});
+});
+
+test("an unreadable TEST_SELECT manifest is a usage error", () => {
+	const r = node([RUN_JS, "fixtures/harness/pass.test.js"], {
+		TEST_SELECT: join(HARNESS, "no-such-manifest.json"),
+	});
+	assertEqual(r.status, 2);
+	assertContains(r.err, "cannot read fast-tier manifest");
+});

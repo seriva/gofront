@@ -7,6 +7,9 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+- **Fast unit-test tier**: `node test/unit/run.js --fast` runs the ~5% of unit tests that cover every `src/` line the full suite executes, in about a tenth of the time, for faster local iteration; `npm run gen:fast-tier` regenerates the selection after tests change. The full suite still runs in `npm test`, CI and the pre-commit gate.
+
 ### Changed
 - **Faster WebAssembly builds**: builds and `gofront dev` rebuilds of projects with `wasm` packages are faster — the standard library code a program uses is no longer copied in full and analysed twice on every build, and the compiler's AST traversals are leaner. There are no language or CLI changes.
 
