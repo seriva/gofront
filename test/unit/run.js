@@ -16,7 +16,7 @@
 //   cli/      — CLI, cli-core, dev server, test-runner, prep, pwa, assets, example build
 //   wasm/     — WebAssembly backend, GC semantics, stdlib parity, optimizations
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import os from "node:os";
 import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,8 +42,10 @@ export { HEAVIEST_TEST_FILES, TEST_FILES };
 // helpers.js checks this when it fires its standalone exit hook.
 globalThis.__GOFRONT_TEST_RUNNER = true;
 
-// Usage: node test/unit/run.js [--quiet|-q] [--grep <re>] [file...]
+// Usage: node test/unit/run.js [--quiet|-q] [--grep <re>] [--fast] [file...]
 // --quiet hides passing tests and section titles; failures and the summary stay.
+// --fast runs the tests listed in the fast-tier manifest (TEST_SELECT,
+// default test/unit/fast-tier.json) and reports stale manifest entries.
 // Files are relative to the cwd or to test/unit/. TEST_GREP is the env form
 // of --grep. TEST_TIMEOUT_MS bounds one async test and TEST_FILE_TIMEOUT_MS
 // one file (parallel mode only).
@@ -56,6 +58,10 @@ function parseArgs(argv) {
 			process.env.TEST_GREP = argv[++i];
 		} else if (arg === "--quiet" || arg === "-q") {
 			process.env.TEST_QUIET = "1";
+		} else if (arg === "--fast") {
+			if (!process.env.TEST_SELECT) {
+				process.env.TEST_SELECT = resolve(__dirname, "fast-tier.json");
+			}
 		} else if (arg.startsWith("--grep=")) {
 			process.env.TEST_GREP = arg.slice("--grep=".length);
 		} else if (arg.startsWith("-")) {
@@ -82,6 +88,7 @@ const displayName = (path) => relative(__dirname, path).split("\\").join("/");
 let totalPassed = 0;
 let totalFailed = 0;
 let totalSkipped = 0;
+let totalSelected = 0;
 const allFailures = [];
 const fileTimings = [];
 // Only parallel runs time files without contending with each other, and a
@@ -117,7 +124,7 @@ function finish() {
 		}
 	}
 
-	if (recordTimings && !process.env.TEST_GREP) {
+	if (recordTimings && !process.env.TEST_GREP && !process.env.TEST_SELECT) {
 		mergeTimings(
 			Object.fromEntries(fileTimings.map((t) => [`./${t.file}`, t.ms])),
 		);
@@ -127,15 +134,45 @@ function finish() {
 		process.stderr.write(`no tests matched ${process.env.TEST_GREP}\n`);
 		process.exit(1);
 	}
+	// Stale manifest entries are reported, never failed: a renamed or removed
+	// test only means the manifest needs regenerating.
+	if (process.env.TEST_SELECT) {
+		process.stdout.write(
+			`${manifestTotal - totalSelected} stale manifest entries\n`,
+		);
+	}
 	process.exit(totalFailed > 0 ? 1 : 0);
+}
+
+// Fast tier (TEST_SELECT): the manifest decides which tests run.  Its files
+// are scheduled like a full run's; entries whose file is gone count as stale.
+let manifestTotal = 0;
+let manifestPaths = null;
+if (process.env.TEST_SELECT) {
+	let manifest;
+	try {
+		manifest = JSON.parse(readFileSync(process.env.TEST_SELECT, "utf8"));
+	} catch {
+		usageError(`cannot read fast-tier manifest: ${process.env.TEST_SELECT}`);
+	}
+	const files = Object.keys(manifest.tests ?? {});
+	manifestTotal = files.reduce((n, f) => n + manifest.tests[f].length, 0);
+	manifestPaths = scheduleOrder(
+		files
+			.filter((f) => existsSync(resolve(__dirname, f)))
+			.map((f) => resolve(__dirname, f)),
+		HEAVIEST_TEST_FILES,
+		readTimings(),
+	);
 }
 
 const queue =
 	requestedFiles.length > 0
 		? requestedFiles
-		: scheduleOrder(TEST_FILES, HEAVIEST_TEST_FILES, readTimings()).map((f) =>
+		: (manifestPaths ??
+			scheduleOrder(TEST_FILES, HEAVIEST_TEST_FILES, readTimings()).map((f) =>
 				resolve(__dirname, f),
-			);
+			));
 
 // Sequential fallback for debugging or constrained single-thread environments
 if (process.env.TEST_PARALLEL === "0") {
@@ -151,6 +188,7 @@ if (process.env.TEST_PARALLEL === "0") {
 		totalPassed += stats.passed;
 		totalFailed += stats.failed;
 		totalSkipped += stats.skipped;
+		totalSelected += stats.selected || 0;
 		recordFailures(file, stats.failures);
 	}
 	finish();
@@ -209,6 +247,7 @@ async function runWorkerLoop(initialWorker) {
 				totalPassed += msg.ok ? msg.passed : 0;
 				totalFailed += msg.ok ? msg.failed : msg.failed || 1;
 				totalSkipped += msg.skipped || 0;
+				totalSelected += msg.selected || 0;
 				recordFailures(file, msg.failures);
 				resolveTask();
 			};

@@ -643,7 +643,8 @@ export const assertWasmProgramOutput = (source, expected) =>
 
 let passed = 0,
 	failed = 0,
-	skipped = 0;
+	skipped = 0,
+	selected = 0;
 const failures = [];
 // Tail of the chain of queued tests, and how many of them have not finished.
 let tail = Promise.resolve();
@@ -728,6 +729,30 @@ function installExitHook() {
 			process.exitCode = n > 0 ? 1 : 0;
 		});
 	});
+}
+
+// ── Fast-tier selection (TEST_SELECT) ────────────────────────
+//
+// run.js --fast points TEST_SELECT at the committed manifest
+// (test/unit/fast-tier.json) and schedules only its files.  test() then runs
+// exactly the manifest's tests for the current file and counts the rest as
+// skipped; the `selected` stat tells run.js how many entries matched, so it
+// can report stale ones.
+
+let selection = null;
+let selectionRead = false;
+
+function selectionMap() {
+	if (selectionRead) return selection;
+	selectionRead = true;
+	const path = process.env.TEST_SELECT;
+	if (!path) return null;
+	selection = new Map(
+		Object.entries(JSON.parse(readFileSync(path, "utf8")).tests).map(
+			([file, names]) => [file, new Set(names)],
+		),
+	);
+	return selection;
 }
 
 // ── Per-test src/ line coverage (TEST_COVERAGE_OUT) ─────────────
@@ -841,6 +866,15 @@ function runTest(slot, name, fn) {
 // later test waits its turn behind it.
 export function test(name, fn) {
 	installExitHook();
+	const select = selectionMap();
+	if (select) {
+		const names = select.get(currentTestFile());
+		if (!names || !names.has(name)) {
+			skipped++;
+			return;
+		}
+		selected++;
+	}
 	if (!matchesGrep(name)) {
 		skipped++;
 		return;
@@ -956,6 +990,7 @@ export function resetTestStats() {
 	passed = 0;
 	failed = 0;
 	skipped = 0;
+	selected = 0;
 	failures.length = 0;
 	tail = Promise.resolve();
 	outstanding = 0;
@@ -964,7 +999,7 @@ export function resetTestStats() {
 }
 
 export function getTestStats() {
-	return { passed, failed, skipped, failures: [...failures] };
+	return { passed, failed, skipped, selected, failures: [...failures] };
 }
 
 export async function summarize() {

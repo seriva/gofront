@@ -191,7 +191,7 @@ Probes ran at `main` `f400f78e` (2026-12-09) on a 24-core WSL2 machine, Node 25.
   - Files: `scripts/gen-fast-tier.js` (new), `package.json`, `test/unit/fast-tier.json` (generated)
   - Test: `test/unit/compiler/fast-tier.test.js` (failing first: `coverSet` on synthetic records picks the cheaper of two equal-coverage tests, reaches the union of all lines, skips tests that add nothing, and is deterministic; the generator refuses to write when a record has `ok: false`)
   - Done when: `npm run gen:fast-tier` writes a sorted manifest selecting ≤ 15% of tests with ≤ 10% of recorded time and full line coverage (stats in the manifest), and the manifest is committed.
-- [ ] Task 3.3: `run.js --fast` selection and stale report
+- [x] Task 3.3: `run.js --fast` selection and stale report
   - Files: `test/unit/run.js`, `test/unit/helpers.js`, `AGENTS.md`
   - Test: `test/unit/compiler/runner.test.js` (failing first: with a synthetic manifest over `fixtures/harness/` files, `--fast` (via `TEST_SELECT`) runs exactly the listed tests, counts the rest as skipped, and reports one stale entry for a listed name that does not exist)
   - Done when: `node test/unit/run.js --fast` passes with 0 stale entries, `AGENTS.md` **Commands** documents `--fast` and `npm run gen:fast-tier`, and `node test/unit/run.js compiler/runner.test.js compiler/fast-tier.test.js` passes.
