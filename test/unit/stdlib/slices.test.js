@@ -7,13 +7,14 @@ import { assertFourWay, section, test } from "../helpers.js";
 
 section("slices (Go-source)");
 
-test("nil, empty and named slices keep their type", async () => {
+test("nil, empty, named slices, mutations, Reverse and aliasing arguments", async () => {
 	await assertFourWay(
 		`package main
 
 import (
 	"fmt"
 	"slices"
+	"strings"
 )
 
 type IDs []int
@@ -26,7 +27,7 @@ func (x IDs) Sum() int {
 	return t
 }
 
-func main() {
+func testNilAndNamed() {
 	var nilS []int
 	fmt.Println(slices.Contains(nilS, 1), slices.Index(nilS, 1), slices.Clone(nilS) == nil, slices.Equal(nilS, []int{}))
 	fmt.Println(slices.Compact(nilS) == nil, slices.Delete(nilS, 0, 0) == nil, slices.Insert(nilS, 0) == nil)
@@ -44,22 +45,8 @@ func main() {
 	fmt.Printf("%T %v\\n", slices.Repeat(ids, 2), slices.Repeat(ids, 2))
 	fmt.Println(slices.Concat[[]int]() == nil, len(slices.Repeat([]int{1}, 0)))
 }
-`,
-		"false -1 true true\ntrue true true\nmain.IDs [1 9 8 2 3] 23\nmain.IDs [1 2 3] 6\nmain.IDs [1 2 3 1]\nmain.IDs 3 true\nmain.IDs [1 2 3]\nmain.IDs [1 2 3 4]\nmain.IDs [1 2 3 1 2 3]\ntrue 0\n",
-	);
-});
 
-test("Insert Delete Replace Compact Concat Clip Grow", async () => {
-	await assertFourWay(
-		`package main
-
-import (
-	"fmt"
-	"slices"
-	"strings"
-)
-
-func main() {
+func testMutations() {
 	fmt.Println(slices.Insert([]int{1, 2, 5}, 2, 3, 4), slices.Insert([]int{1}, 1, 2), slices.Insert([]int{1, 2}, 0))
 	fmt.Println(slices.Delete([]int{1, 2, 3, 4, 5, 6}, 1, 4), slices.Delete([]string{"a", "b"}, 0, 2), slices.DeleteFunc([]int{1, 2, 3, 4}, func(x int) bool { return x%2 == 0 }))
 	fmt.Println(slices.Replace([]int{1, 2, 3, 4, 5}, 1, 3, 7, 8, 9), slices.Replace([]int{1, 2, 3, 4, 5}, 1, 4, 7), slices.Replace([]int{1, 2}, 1, 1, 5))
@@ -77,21 +64,8 @@ func main() {
 	ps = slices.Replace(ps, 1, 2, P{7, 7}, P{8, 8})
 	fmt.Println(ps)
 }
-`,
-		"[1 2 3 4 5] [1 2] [1 2]\n[1 5 6] [] [1 3]\n[1 7 8 9 4 5] [1 7 5] [1 5 2]\n[1 2 3] [a b]\n[1 2 3] [1 2] [1 2 1 2 1 2]\n3 true true\n[1 4 5 6] [1 4 5 6 0 0]\n[{9 9} {7 7} {8 8} {3 4}]\n",
-	);
-});
 
-test("Insert and Replace with an argument that aliases the slice", async () => {
-	await assertFourWay(
-		`package main
-
-import (
-	"fmt"
-	"slices"
-)
-
-func main() {
+func testAliasing() {
 	s := []int{1, 2, 3, 4, 5, 6}
 	fmt.Println(slices.Insert(s[:3], 1, s[4:]...), s)
 	u := make([]int, 6, 20)
@@ -103,12 +77,42 @@ func main() {
 	x := []int{1, 2, 3, 4, 5, 6}
 	fmt.Println(slices.Replace(x, 0, 2, x[2:]...), x)
 }
+
+func testReverse() {
+	var n []int
+	slices.Reverse(n)
+	fmt.Println(n == nil)
+	r := []int{1, 2, 3, 4, 5}
+	slices.Reverse(r[1:4])
+	fmt.Println(r)
+	b := []byte("hello")
+	slices.Reverse(b)
+	fmt.Println(string(b))
+	f := []float32{1.5, 2.5}
+	slices.Reverse(f)
+	fmt.Println(f, slices.Index(f, 1.5))
+	d := slices.Delete(r[1:], 0, 1)
+	fmt.Println(d, r)
+	c := slices.Clone(r[1:3])
+	c[0] = 100
+	fmt.Println(c, r)
+}
+
+func main() {
+	testNilAndNamed()
+	testMutations()
+	testAliasing()
+	testReverse()
+}
 `,
-		"[1 5 6 2 3] [1 5 6 2 3 6]\n[1 2 4 5 3 4 5 6] [1 2 4 5 3 4 5 6]\n[1 4 5 6 3 4 5 6] [1 4 5 6 3 4 5 6]\n[3 4 5 6 3 4 5 6] [1 2 3 4 5 6]\n",
+		"false -1 true true\ntrue true true\nmain.IDs [1 9 8 2 3] 23\nmain.IDs [1 2 3] 6\nmain.IDs [1 2 3 1]\nmain.IDs 3 true\nmain.IDs [1 2 3]\nmain.IDs [1 2 3 4]\nmain.IDs [1 2 3 1 2 3]\ntrue 0\n" +
+			"[1 2 3 4 5] [1 2] [1 2]\n[1 5 6] [] [1 3]\n[1 7 8 9 4 5] [1 7 5] [1 5 2]\n[1 2 3] [a b]\n[1 2 3] [1 2] [1 2 1 2 1 2]\n3 true true\n[1 4 5 6] [1 4 5 6 0 0]\n[{9 9} {7 7} {8 8} {3 4}]\n" +
+			"[1 5 6 2 3] [1 5 6 2 3 6]\n[1 2 4 5 3 4 5 6] [1 2 4 5 3 4 5 6]\n[1 4 5 6 3 4 5 6] [1 4 5 6 3 4 5 6]\n[3 4 5 6 3 4 5 6] [1 2 3 4 5 6]\n" +
+			"true\n[1 4 3 2 5]\nolleh\n[2.5 1.5] 1\n[3 2 5] [1 3 2 5 0]\n[100 2] [1 3 2 5 0]\n",
 	);
 });
 
-test("Equal Compare Index Contains with structs, arrays and floats", async () => {
+test("Equal, Compare, Index, Contains, Min, Max and BinarySearch", async () => {
 	await assertFourWay(
 		`package main
 
@@ -124,7 +128,7 @@ type P struct {
 	A int
 }
 
-func main() {
+func testSearchCompare() {
 	fmt.Println(slices.Equal([]P{{"a", 1}}, []P{{"a", 1}}), slices.Index([]P{{"a", 1}, {"b", 2}}, P{"b", 2}), slices.Contains([][2]int{{1, 2}}, [2]int{1, 2}))
 	fmt.Println(slices.Equal([]float64{math.NaN()}, []float64{math.NaN()}), slices.Contains([]float64{math.NaN()}, math.NaN()), slices.Index([]float64{1, 2}, 2))
 	fmt.Println(slices.Compare([]int{1, 2}, []int{1, 3}), slices.Compare([]int{1, 2}, []int{1, 2, 0}), slices.Compare([]int{1, 2}, []int{1, 2}), slices.Compare([]float64{math.NaN()}, []float64{1}), slices.Compare([]float64{math.NaN()}, []float64{math.NaN()}))
@@ -132,27 +136,8 @@ func main() {
 	fmt.Println(slices.IndexFunc([]int{1, 2, 3}, func(x int) bool { return x > 1 }), slices.ContainsFunc([]int{1}, func(x int) bool { return x > 1 }))
 	fmt.Println(slices.Equal([]string{"a", "b"}, []string{"a", "b"}), slices.Index([]string{"a", "b"}, "b"), slices.Contains([]bool{true}, false), slices.Index([]uint8{1, 2, 3}, 3), slices.Contains([]int64{1 << 40}, 1<<40))
 }
-`,
-		"true 1 true\nfalse false 1\n-1 -1 0 -1 0\ntrue -1\n1 false\ntrue 1 false 2 true\n",
-	);
-});
 
-test("Min Max and their Func forms", async () => {
-	await assertFourWay(
-		`package main
-
-import (
-	"fmt"
-	"math"
-	"slices"
-)
-
-type P struct {
-	N string
-	A int
-}
-
-func main() {
+func testMinMax() {
 	fmt.Println(slices.Min([]int{3, 1, 2}), slices.Max([]int{3, 1, 2}), slices.Min([]string{"b", "a"}), slices.Max([]string{"b", "a"}))
 	fmt.Println(slices.Max([]float64{1, math.NaN(), 3}), slices.Min([]float64{1, math.NaN(), 3}), slices.Min([]float64{0, math.Copysign(0, -1)}), slices.Max([]float64{math.Copysign(0, -1), 0}))
 	byA := func(x, y P) int { return x.A - y.A }
@@ -170,12 +155,30 @@ func main() {
 		}()
 	}
 }
+
+func testBinarySearch() {
+	i, ok := slices.BinarySearch([]int{1, 3, 5}, 3)
+	j, ok2 := slices.BinarySearch([]int{1, 3, 5}, 4)
+	k, ok3 := slices.BinarySearch([]int{}, 4)
+	fmt.Println(i, ok, j, ok2, k, ok3)
+	m, ok4 := slices.BinarySearchFunc([]P{{"a", 1}, {"b", 2}, {"d", 3}}, "b", func(p P, s string) int { return strings.Compare(p.N, s) })
+	n, ok5 := slices.BinarySearchFunc([]P{{"a", 1}, {"b", 2}, {"d", 3}}, "c", func(p P, s string) int { return strings.Compare(p.N, s) })
+	fmt.Println(m, ok4, n, ok5)
+}
+
+func main() {
+	testSearchCompare()
+	testMinMax()
+	testBinarySearch()
+}
 `,
-		"1 3 a b\nNaN NaN -0 0\n{b 1} {a 3}\n1 2147483648 9223372036854775808\nslices.Min: empty list\nslices.Max: empty list\nslices.MinFunc: empty list\nslices.MaxFunc: empty list\n",
+		"true 1 true\nfalse false 1\n-1 -1 0 -1 0\ntrue -1\n1 false\ntrue 1 false 2 true\n" +
+			"1 3 a b\nNaN NaN -0 0\n{b 1} {a 3}\n1 2147483648 9223372036854775808\nslices.Min: empty list\nslices.Max: empty list\nslices.MinFunc: empty list\nslices.MaxFunc: empty list\n" +
+			"1 true 2 false 0 false\n1 true 2 false\n",
 	);
 });
 
-test("Sort orders NaN first and -0 with 0", async () => {
+test("Sort, SortFunc, SortStableFunc, NaN/-0 and pdqsort tie-breaking", async () => {
 	await assertFourWay(
 		`package main
 
@@ -185,7 +188,12 @@ import (
 	"slices"
 )
 
-func main() {
+type P struct {
+	N int
+	K int
+}
+
+func testSortBasics() {
 	f := []float64{3, math.NaN(), 1, math.Inf(-1), 2, math.Copysign(0, -1), 0}
 	slices.Sort(f)
 	fmt.Println(f, slices.IsSorted(f))
@@ -209,55 +217,8 @@ func main() {
 	slices.Sort(n)
 	fmt.Println(n == nil, slices.IsSorted(n))
 }
-`,
-		"[NaN -Inf -0 0 1 2 3] true\n[NaN NaN 1 2]\n3 true\n0 true\n[1 2147483648 4294967295] true\n[B a b é]\n[-1 3 5]\ntrue true\n",
-	);
-});
 
-test("BinarySearch and BinarySearchFunc", async () => {
-	await assertFourWay(
-		`package main
-
-import (
-	"fmt"
-	"slices"
-	"strings"
-)
-
-type P struct {
-	N string
-	A int
-}
-
-func main() {
-	i, ok := slices.BinarySearch([]int{1, 3, 5}, 3)
-	j, ok2 := slices.BinarySearch([]int{1, 3, 5}, 4)
-	k, ok3 := slices.BinarySearch([]int{}, 4)
-	fmt.Println(i, ok, j, ok2, k, ok3)
-	m, ok4 := slices.BinarySearchFunc([]P{{"a", 1}, {"b", 2}, {"d", 3}}, "b", func(p P, s string) int { return strings.Compare(p.N, s) })
-	n, ok5 := slices.BinarySearchFunc([]P{{"a", 1}, {"b", 2}, {"d", 3}}, "c", func(p P, s string) int { return strings.Compare(p.N, s) })
-	fmt.Println(m, ok4, n, ok5)
-}
-`,
-		"1 true 2 false 0 false\n1 true 2 false\n",
-	);
-});
-
-test("SortFunc ties follow Go's pdqsort", async () => {
-	await assertFourWay(
-		`package main
-
-import (
-	"fmt"
-	"slices"
-)
-
-type P struct {
-	N int
-	K int
-}
-
-func main() {
+func testSortFuncTies() {
 	for _, n := range []int{5, 13, 40, 1000} {
 		xs := make([]P, n)
 		for i := range xs {
@@ -277,26 +238,8 @@ func main() {
 	slices.SortFunc(ys, func(a, b int) int { return a%3 - b%3 })
 	fmt.Println(ys)
 }
-`,
-		"5 [{0 0} {3 0} {1 1} {4 1} {2 2}] 90460\n13 [{6 0} {3 0} {0 0} {9 0} {12 0} {1 1} {4 1} {7 1}] 895110\n40 [{15 0} {39 0} {36 0} {3 0} {33 0} {30 0} {6 0} {27 0}] 554792\n1000 [{336 0} {999 0} {996 0} {3 0} {993 0} {990 0} {6 0} {987 0}] 420388\n[15 39 36 3 33 30 6 27 24 9 0 21 12 18 10 4 16 1 13 19 37 34 22 31 28 25 7 14 8 29 5 23 32 26 11 35 2 20 38 17]\n",
-	);
-});
 
-test("SortStableFunc keeps equal elements in order", async () => {
-	await assertFourWay(
-		`package main
-
-import (
-	"fmt"
-	"slices"
-)
-
-type P struct {
-	N int
-	K int
-}
-
-func main() {
+func testSortStableFunc() {
 	for _, n := range []int{5, 13, 40, 1000} {
 		xs := make([]P, n)
 		for i := range xs {
@@ -312,21 +255,8 @@ func main() {
 		fmt.Println(n, ok, xs[:min(n, 6)])
 	}
 }
-`,
-		"5 true [{0 0} {3 0} {1 1} {4 1} {2 2}]\n13 true [{0 0} {3 0} {6 0} {9 0} {12 0} {1 1}]\n40 true [{0 0} {3 0} {6 0} {9 0} {12 0} {15 0}]\n1000 true [{0 0} {3 0} {6 0} {9 0} {12 0} {15 0}]\n",
-	);
-});
 
-test("large sorts and SortedFunc", async () => {
-	await assertFourWay(
-		`package main
-
-import (
-	"fmt"
-	"slices"
-)
-
-func main() {
+func testLargeSorts() {
 	n := 20000
 	xs := make([]int, n)
 	s := 1
@@ -349,45 +279,41 @@ func main() {
 	slices.Sort(same)
 	fmt.Println(slices.Equal(asc, desc), same[n-1])
 }
-`,
-		"true 0 999 999 0 true\ntrue 0\n",
-	);
-});
 
-test("Reverse on nil, empty and shared slices", async () => {
-	await assertFourWay(
-		`package main
-
-import (
-	"fmt"
-	"slices"
-)
+func testRandomPdqsortTies() {
+	for _, n := range []int{2000, 20000} {
+		xs := make([]P, n)
+		s := 7
+		for i := range xs {
+			s = (s*48271 + 12345) % 2147483647
+			xs[i] = P{i, s % 50}
+		}
+		slices.SortFunc(xs, func(a, b P) int { return a.K - b.K })
+		h := 0
+		for _, x := range xs {
+			h = (h*31 + x.N) % 1000003
+		}
+		fmt.Println(n, h, xs[:4])
+	}
+}
 
 func main() {
-	var n []int
-	slices.Reverse(n)
-	fmt.Println(n == nil)
-	r := []int{1, 2, 3, 4, 5}
-	slices.Reverse(r[1:4])
-	fmt.Println(r)
-	b := []byte("hello")
-	slices.Reverse(b)
-	fmt.Println(string(b))
-	f := []float32{1.5, 2.5}
-	slices.Reverse(f)
-	fmt.Println(f, slices.Index(f, 1.5))
-	d := slices.Delete(r[1:], 0, 1)
-	fmt.Println(d, r)
-	c := slices.Clone(r[1:3])
-	c[0] = 100
-	fmt.Println(c, r)
+	testSortBasics()
+	testSortFuncTies()
+	testSortStableFunc()
+	testLargeSorts()
+	testRandomPdqsortTies()
 }
 `,
-		"true\n[1 4 3 2 5]\nolleh\n[2.5 1.5] 1\n[3 2 5] [1 3 2 5 0]\n[100 2] [1 3 2 5 0]\n",
+		"[NaN -Inf -0 0 1 2 3] true\n[NaN NaN 1 2]\n3 true\n0 true\n[1 2147483648 4294967295] true\n[B a b é]\n[-1 3 5]\ntrue true\n" +
+			"5 [{0 0} {3 0} {1 1} {4 1} {2 2}] 90460\n13 [{6 0} {3 0} {0 0} {9 0} {12 0} {1 1} {4 1} {7 1}] 895110\n40 [{15 0} {39 0} {36 0} {3 0} {33 0} {30 0} {6 0} {27 0}] 554792\n1000 [{336 0} {999 0} {996 0} {3 0} {993 0} {990 0} {6 0} {987 0}] 420388\n[15 39 36 3 33 30 6 27 24 9 0 21 12 18 10 4 16 1 13 19 37 34 22 31 28 25 7 14 8 29 5 23 32 26 11 35 2 20 38 17]\n" +
+			"5 true [{0 0} {3 0} {1 1} {4 1} {2 2}]\n13 true [{0 0} {3 0} {6 0} {9 0} {12 0} {1 1}]\n40 true [{0 0} {3 0} {6 0} {9 0} {12 0} {15 0}]\n1000 true [{0 0} {3 0} {6 0} {9 0} {12 0} {15 0}]\n" +
+			"true 0 999 999 0 true\ntrue 0\n" +
+			"2000 875289 [{433 0} {688 0} {666 0} {122 0}]\n20000 55619 [{5651 0} {6816 0} {10767 0} {3195 0}]\n",
 	);
 });
 
-test("iterator members", async () => {
+test("iterator members and out of range panics", async () => {
 	await assertFourWay(
 		`package main
 
@@ -396,6 +322,11 @@ import (
 	"maps"
 	"slices"
 )
+
+func try(name string, f func()) {
+	defer func() { fmt.Println(name, recover() != nil) }()
+	f()
+}
 
 func main() {
 	for i, v := range slices.All([]string{"x", "y"}) {
@@ -412,27 +343,7 @@ func main() {
 	fmt.Println(slices.AppendSeq([]int{0}, slices.Values([]int{1, 2})), slices.SortedFunc(slices.Values([]int{3, 1, 2}), func(a, b int) int { return b - a }))
 	m := map[string]int{"b": 2, "a": 1, "c": 3}
 	fmt.Println(slices.Sorted(maps.Keys(m)), slices.Sorted(maps.Values(m)))
-}
-`,
-		"0x 1y 1y 0x [1 2] 2 2 [3 4] 2 2 [5] 1 1 \n[1 2] [1 2 3]\n[0 1 2] [3 2 1]\n[a b c] [1 2 3]\n",
-	);
-});
 
-test("out of range arguments panic", async () => {
-	await assertFourWay(
-		`package main
-
-import (
-	"fmt"
-	"slices"
-)
-
-func try(name string, f func()) {
-	defer func() { fmt.Println(name, recover() != nil) }()
-	f()
-}
-
-func main() {
 	try("insert", func() { slices.Insert([]int{1, 2}, 5, 99) })
 	try("delete", func() { slices.Delete([]int{1, 2}, 1, 5) })
 	try("delete-order", func() { slices.Delete([]int{1, 2, 3}, 2, 1) })
@@ -443,41 +354,7 @@ func main() {
 	try("ok", func() { slices.Insert([]int{1, 2}, 2, 99) })
 }
 `,
-		"insert true\ndelete true\ndelete-order true\nreplace true\ngrow true\nrepeat true\nchunk true\nok false\n",
-	);
-});
-
-test("ties on large random input follow Go's pdqsort", async () => {
-	await assertFourWay(
-		`package main
-
-import (
-	"fmt"
-	"slices"
-)
-
-type P struct {
-	N int
-	K int
-}
-
-func main() {
-	for _, n := range []int{2000, 20000} {
-		xs := make([]P, n)
-		s := 7
-		for i := range xs {
-			s = (s*48271 + 12345) % 2147483647
-			xs[i] = P{i, s % 50}
-		}
-		slices.SortFunc(xs, func(a, b P) int { return a.K - b.K })
-		h := 0
-		for _, x := range xs {
-			h = (h*31 + x.N) % 1000003
-		}
-		fmt.Println(n, h, xs[:4])
-	}
-}
-`,
-		"2000 875289 [{433 0} {688 0} {666 0} {122 0}]\n20000 55619 [{5651 0} {6816 0} {10767 0} {3195 0}]\n",
+		"0x 1y 1y 0x [1 2] 2 2 [3 4] 2 2 [5] 1 1 \n[1 2] [1 2 3]\n[0 1 2] [3 2 1]\n[a b c] [1 2 3]\n" +
+			"insert true\ndelete true\ndelete-order true\nreplace true\ngrow true\nrepeat true\nchunk true\nok false\n",
 	);
 });

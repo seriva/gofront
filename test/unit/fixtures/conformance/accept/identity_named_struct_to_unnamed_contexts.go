@@ -1,6 +1,5 @@
 package main
 
-import "fmt"
 
 type A struct{ X int }
 
@@ -26,7 +25,7 @@ func main() {
 	a.X = 7
 	var w any = z
 	_, ok3 := w.(A)
-	fmt.Println(ok, ok2, ok3, h.U.X, z.X)
+	println(ok, ok2, ok3, h.U.X, z.X)
 }
 
 // Output:

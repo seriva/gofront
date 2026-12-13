@@ -59,7 +59,10 @@ export function instantiateWasm(
 		extra: extraImports,
 	});
 
-	const module = new WebAssembly.Module(wasmBytes);
+	const module =
+		wasmBytes instanceof WebAssembly.Module
+			? wasmBytes
+			: new WebAssembly.Module(wasmBytes);
 	const instance = new WebAssembly.Instance(module, imports);
 	imports.__bind?.(instance.exports);
 

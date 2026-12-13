@@ -1,6 +1,5 @@
 package main
 
-import "fmt"
 
 type Arr [2]int
 
@@ -27,22 +26,22 @@ func main() {
 	for range p {
 		n++
 	}
-	fmt.Println(n)
+	println(n)
 
 	var b Box[int]
 	b.Set(1)
 	q := &b
 	q.Set(2)
-	fmt.Println(b.v)
+	println(b.v)
 
 	var x Num
 	(&x).Inc()
-	fmt.Println(x)
+	println(x)
 	var c Counter
 	pc := &c
 	(*pc).Inc()
 	(&c).Inc()
-	fmt.Println(c.n)
+	println(c.n)
 }
 
 // Output:

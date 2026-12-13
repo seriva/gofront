@@ -353,7 +353,6 @@ test("a pointer-receiver call on (*p) of a named number changes the pointee (V5.
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Num int
 
@@ -364,7 +363,7 @@ func main() {
 	p := &x
 	(*p).Inc()
 	(*p).Inc()
-	fmt.Println(x)
+	println(x)
 }
 `,
 		"2\n",
@@ -442,7 +441,6 @@ test("&(*p) through a pointer to a pointer is the inner pointer", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Num int
 
@@ -455,7 +453,7 @@ func main() {
 	(**pp).Inc()
 	q := &(**pp)
 	*q += 10
-	fmt.Println(x, q == p)
+	println(x, q == p)
 }
 `,
 		"11 true\n",
@@ -492,7 +490,6 @@ test("(*get()).Inc() calls get once", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Num int
 
@@ -506,7 +503,7 @@ func main() {
 		return &x
 	}
 	(*get()).Inc()
-	fmt.Println(x, calls)
+	println(x, calls)
 }
 `,
 		"1 1\n",
@@ -718,14 +715,13 @@ func main() {
 test("append with nothing to add keeps a nil slice nil", () => {
 	assertEqual(
 		runJsAndBoth(`package main
-import "fmt"
 func main() {
 	var ap []int
 	ap = append(ap, ap...)
-	fmt.Println(ap == nil)
-	fmt.Println(append([]int(nil), []int{}...) == nil, append([]byte(nil), ""...) == nil)
+	println(ap == nil)
+	println(append([]int(nil), []int{}...) == nil, append([]byte(nil), ""...) == nil)
 	b := append([]byte(nil), "hi"...)
-	fmt.Println(len(b), b[0])
+	println(len(b), b[0])
 }`),
 		"true\ntrue true\n2 104",
 	);
@@ -931,13 +927,12 @@ test("an anonymous struct copy clones its array field", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	st := struct{ A [2]int }{}
 	cp := st
 	cp.A[1] = 6
-	fmt.Println(st.A[1], cp.A[1])
+	println(st.A[1], cp.A[1])
 }
 `,
 		"0 6\n",
@@ -948,7 +943,6 @@ test("an anonymous struct copy clones its struct field", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type P struct{ N int }
 
@@ -956,7 +950,7 @@ func main() {
 	st := struct{ In P }{}
 	cp := st
 	cp.In.N = 5
-	fmt.Println(st.In.N, cp.In.N)
+	println(st.In.N, cp.In.N)
 }
 `,
 		"0 5\n",
@@ -967,7 +961,6 @@ test("an anonymous struct copy clones nested aggregates and shares pointers and 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type P struct{ N int }
 
@@ -984,8 +977,8 @@ func main() {
 	b.Ps[1].N = 10
 	b.Ptr.N = 8
 	b.S[0] = 7
-	fmt.Println(a.In.A[0], b.In.A[0], a.Ps[0].N, b.Ps[0].N, a.Ps[1].N, b.Ps[1].N)
-	fmt.Println(a.Ptr.N, a.S[0])
+	println(a.In.A[0], b.In.A[0], a.Ps[0].N, b.Ps[0].N, a.Ps[1].N, b.Ps[1].N)
+	println(a.Ptr.N, a.S[0])
 }
 `,
 		"0 7 0 9 0 10\n8 7\n",
@@ -996,7 +989,6 @@ test("anonymous struct params, returns, array elements and array copies are inde
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func param(t struct{ A [2]int }) struct{ A [2]int } {
 	t.A[0] = 1
@@ -1006,17 +998,17 @@ func param(t struct{ A [2]int }) struct{ A [2]int } {
 func main() {
 	var s struct{ A [2]int }
 	r := param(s)
-	fmt.Println(s.A[0], r.A[0])
+	println(s.A[0], r.A[0])
 	arr := [2]struct{ A [2]int }{}
 	e := arr[0]
 	e.A[0] = 3
 	c := arr
 	c[1].A[0] = 4
-	fmt.Println(arr[0].A[0], e.A[0], arr[1].A[0], c[1].A[0])
+	println(arr[0].A[0], e.A[0], arr[1].A[0], c[1].A[0])
 	g := func() struct{ A [2]int } { return s }
 	h := g()
 	h.A[1] = 5
-	fmt.Println(s.A[1], h.A[1])
+	println(s.A[1], h.A[1])
 }
 `,
 		"0 1\n0 3 0 4\n0 5\n",
@@ -1027,7 +1019,6 @@ test("a named struct with an anonymous struct field copies it", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type H struct{ In struct{ A [2]int } }
 
@@ -1035,7 +1026,7 @@ func main() {
 	h := H{}
 	g := h
 	g.In.A[1] = 5
-	fmt.Println(h.In.A[1], g.In.A[1])
+	println(h.In.A[1], g.In.A[1])
 }
 `,
 		"0 5\n",
@@ -1046,15 +1037,14 @@ test("an anonymous struct compares by value after a copy is modified", async () 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	st := struct{ A [2]int }{}
 	cp := st
 	cp.A[0] = 9
-	fmt.Println(cp == st)
+	println(cp == st)
 	cp.A[0] = 0
-	fmt.Println(cp == st)
+	println(cp == st)
 }
 `,
 		"false\ntrue\n",
@@ -1131,13 +1121,12 @@ func main() {
 test("a scalar-only anonymous struct copy still uses __sclone", () => {
 	const { js, out } = run(`package main
 
-import "fmt"
 
 func main() {
 	st := struct{ N int }{}
 	cp := st
 	cp.N = 5
-	fmt.Println(st.N, cp.N)
+	println(st.N, cp.N)
 }
 `);
 	assertContains(js, "__sclone(");
@@ -1148,7 +1137,6 @@ test("a defined array with methods compares with an interface structurally", asy
 	await assertJsTargetsOutput(
 		`package main
 
-import "fmt"
 
 type MyArr [2]int
 
@@ -1159,19 +1147,19 @@ type I interface{ M() }
 func main() {
 	var ia I = MyArr{1, 2}
 	ma := MyArr{1, 2}
-	fmt.Println(ia == ma, ma == ia, ia != ma, ma != ia)
+	println(ia == ma, ma == ia, ia != ma, ma != ia)
 	switch ma {
 	case ia:
-		fmt.Println("iface")
+		println("iface")
 	default:
-		fmt.Println("none")
+		println("none")
 	}
 	var ia1 I = MyArr{3, 4}
 	switch ma {
 	case ia1:
-		fmt.Println("ia1")
+		println("ia1")
 	case MyArr{1, 2}:
-		fmt.Println("concrete")
+		println("concrete")
 	}
 }
 `,
@@ -1183,7 +1171,6 @@ test("a defined struct with methods and a plain array keep matching Go against i
 	await assertJsTargetsOutput(
 		`package main
 
-import "fmt"
 
 type S struct{ A, B int }
 
@@ -1194,24 +1181,24 @@ type I interface{ M() }
 func main() {
 	var i I = S{1, 2}
 	s := S{1, 2}
-	fmt.Println(i == s, s == i, i != s, s != i)
+	println(i == s, s == i, i != s, s != i)
 	switch s {
 	case i:
-		fmt.Println("iface")
+		println("iface")
 	}
 	var j I = S{3, 4}
 	switch s {
 	case j:
-		fmt.Println("j")
+		println("j")
 	case S{1, 2}:
-		fmt.Println("concrete")
+		println("concrete")
 	}
 	var a any = [2]int{1, 2}
 	p := [2]int{1, 2}
-	fmt.Println(a == p, p == a)
+	println(a == p, p == a)
 	switch p {
 	case a:
-		fmt.Println("any")
+		println("any")
 	}
 }
 `,
@@ -1223,7 +1210,6 @@ test("a generic copy of an anonymous struct clones its array field", async () =>
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func dup[T any](v T) (T, T) { return v, v }
 
@@ -1231,7 +1217,7 @@ func main() {
 	st := struct{ A [2]int }{}
 	x, y := dup(st)
 	x.A[0] = 1
-	fmt.Println(st.A[0], x.A[0], y.A[0])
+	println(st.A[0], x.A[0], y.A[0])
 }
 `,
 		"0 1 0\n",
@@ -1242,7 +1228,6 @@ test("a generic identity of an anonymous struct returns an independent copy", as
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func id[T any](v T) T { return v }
 
@@ -1250,7 +1235,7 @@ func main() {
 	st := struct{ A [2]int }{}
 	a := id(st)
 	a.A[0] = 1
-	fmt.Println(st.A[0], a.A[0])
+	println(st.A[0], a.A[0])
 }
 `,
 		"0 1\n",
@@ -1261,7 +1246,6 @@ test("a generic copy of an anonymous struct keeps sharing the pointee", async ()
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type P struct{ N int }
 
@@ -1275,7 +1259,7 @@ func main() {
 	x, y := dup(st)
 	x.Ptr.N = 5
 	x.A[0] = 2
-	fmt.Println(st.Ptr.N, y.Ptr.N, st.A[0], x.A[0], y.A[0])
+	println(st.Ptr.N, y.Ptr.N, st.A[0], x.A[0], y.A[0])
 }
 `,
 		"5 5 0 2 0\n",
@@ -1301,12 +1285,11 @@ test("elided anonymous struct literals in maps and arrays fill zero values", asy
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	m := map[string]struct{ N int }{"k": {}}
 	arr := [2]struct{ S string }{{}, {"x"}}
-	fmt.Println(m["k"].N, len(arr), arr[0].S == "", arr[1].S)
+	println(m["k"].N, len(arr), arr[0].S == "", arr[1].S)
 }
 `,
 		"0 2 true x\n",
@@ -1317,13 +1300,12 @@ test("a value read from a map of anonymous structs is a copy", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	m := map[string]struct{ A [2]int }{"k": {}}
 	v := m["k"]
 	v.A[0] = 1
-	fmt.Println(m["k"].A[0], v.A[0])
+	println(m["k"].A[0], v.A[0])
 }
 `,
 		"0 1\n",
@@ -1334,14 +1316,13 @@ test("an elided anonymous struct pointer literal builds a struct", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	a := []*struct{ N int }{{}}
 	b := []*struct{ N int }{{N: 3}}
-	fmt.Println(a[0].N, b[0].N)
+	println(a[0].N, b[0].N)
 	a[0].N = 2
-	fmt.Println(a[0].N, b[0].N)
+	println(a[0].N, b[0].N)
 }
 `,
 		"0 3\n2 3\n",
@@ -1352,14 +1333,13 @@ test("elided named struct literals keep working", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type P struct{ N int }
 
 func main() {
 	a := []P{{}}
 	m := map[string]*P{"k": {}}
-	fmt.Println(a[0].N, m["k"].N)
+	println(a[0].N, m["k"].N)
 }
 `,
 		"0 0\n",
@@ -1370,7 +1350,6 @@ test("generic copies of anonymous structs share map fields", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func dup[T any](v T) (T, T) { return v, v }
 
@@ -1378,11 +1357,11 @@ func main() {
 	st := struct{ M map[string]int }{M: map[string]int{"a": 1}}
 	x, y := dup(st)
 	x.M["a"] = 9
-	fmt.Println(st.M["a"], x.M["a"], y.M["a"])
+	println(st.M["a"], x.M["a"], y.M["a"])
 	arr := [2]struct{ M map[string]int }{{M: map[string]int{"a": 1}}}
 	p, _ := dup(arr)
 	p[0].M["a"] = 5
-	fmt.Println(arr[0].M["a"], p[0].M["a"])
+	println(arr[0].M["a"], p[0].M["a"])
 }
 `,
 		"9 9 9\n5 5\n",
@@ -1414,7 +1393,6 @@ test("conversion to an embedding anonymous struct drops the source type", async 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type P struct{ N int }
 type S struct{ P }
@@ -1428,7 +1406,7 @@ func main() {
 	_, isS := a.(S)
 	_, isM := a.(interface{ M() })
 	u.P.N = 9
-	fmt.Println(isS, isM, u.N, s.N)
+	println(isS, isM, u.N, s.N)
 }
 `,
 		"false false 9 7\n",
@@ -1488,7 +1466,6 @@ test("anonymous struct copies are field-wise for embedded, defined-array and typ
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type P struct{ A [2]int }
 type Vec [2]int
@@ -1500,7 +1477,7 @@ func g[T any](a T) {
 	st.X[0] = a
 	cp := st
 	cp.X[0] = a
-	fmt.Println(len(cp.X))
+	println(len(cp.X))
 }
 
 func main() {
@@ -1510,17 +1487,17 @@ func main() {
 	}{}
 	cp := st
 	cp.P.A[0] = 7
-	fmt.Println(st.P.A[0], cp.P.A[0])
+	println(st.P.A[0], cp.P.A[0])
 
 	x := struct{ V Vec }{}
 	f(x)
-	fmt.Println(x.V[0])
+	println(x.V[0])
 
 	var a any = struct{ A [2]int }{}
 	switch v := a.(type) {
 	case struct{ A [2]int }:
 		v.A[0] = 5
-		fmt.Println(v.A[0], a.(struct{ A [2]int }).A[0])
+		println(v.A[0], a.(struct{ A [2]int }).A[0])
 	}
 
 	s := struct{ A [2]int }{}
@@ -1528,7 +1505,7 @@ func main() {
 	for v := range seq {
 		v.A[0] = 4
 	}
-	fmt.Println(s.A[0])
+	println(s.A[0])
 	g(1)
 }
 `,
@@ -1540,7 +1517,6 @@ test("generic copies keep maps shared and copy arrays", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func dup[T any](v T) (T, T) { return v, v }
 
@@ -1548,13 +1524,13 @@ func main() {
 	m := map[string]int{"a": 1}
 	x, y := dup(m)
 	x["a"] = 9
-	fmt.Println(x["a"], y["a"], m["a"])
+	println(x["a"], y["a"], m["a"])
 	b, _ := dup([4]byte{1, 2, 3, 4})
-	fmt.Println(len(b))
+	println(len(b))
 	s := []int{1}
 	c, d := dup([2][]int{s, s})
 	c[0][0] = 7
-	fmt.Println(d[0][0], s[0])
+	println(d[0][0], s[0])
 }
 `,
 		"9 9 9\n4\n7 7\n",
@@ -1565,27 +1541,26 @@ test("assertions and type switches on an anonymous struct alias check the type",
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type T = struct{ A [2]int }
 
 func main() {
 	var a any = 42
 	_, ok := a.(T)
-	fmt.Println(ok)
+	println(ok)
 	switch a.(type) {
 	case T:
-		fmt.Println("T")
+		println("T")
 	default:
-		fmt.Println("other")
+		println("other")
 	}
 	func() {
-		defer func() { fmt.Println(recover() != nil) }()
+		defer func() { println(recover() != nil) }()
 		_ = a.(T)
 	}()
 	var b any = T{}
 	_, ok = b.(T)
-	fmt.Println(ok)
+	println(ok)
 }
 `,
 		"false\nother\ntrue\ntrue\n",
@@ -1596,7 +1571,6 @@ test("a type-switch binding of an anonymous struct alias is a copy", async () =>
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type T = struct{ A [2]int }
 
@@ -1605,7 +1579,7 @@ func main() {
 	switch v := a.(type) {
 	case T:
 		v.A[0] = 5
-		fmt.Println(v.A[0], a.(T).A[0])
+		println(v.A[0], a.(T).A[0])
 	}
 }
 `,
@@ -1766,7 +1740,6 @@ test("an interface compares equal to a struct or array value on the JS targets (
 	await assertJsTargetsOutput(
 		`package main
 
-import "fmt"
 
 type I interface{}
 type P struct{ X int }
@@ -1774,21 +1747,21 @@ type Q struct{ X int }
 
 func main() {
 	var i I = P{1}
-	fmt.Println(i == P{1}, P{1} == i, i != P{1}, i != P{2})
+	println(i == P{1}, P{1} == i, i != P{1}, i != P{2})
 	var a any = [2]int{1, 2}
-	fmt.Println(a == [2]int{1, 2}, a != [2]int{1, 3})
+	println(a == [2]int{1, 2}, a != [2]int{1, 3})
 	var b any = P{1}
 	var a1 any = &P{1}
 	var a2 any = Q{1}
-	fmt.Println(b == P{1}, P{1} == b, P{1} == a1, P{1} == a2)
+	println(b == P{1}, P{1} == b, P{1} == a1, P{1} == a2)
 	p := &P{1}
 	var ip any = p
-	fmt.Println(ip == p, p == ip)
+	println(ip == p, p == ip)
 	switch b {
 	case P{2}:
-		fmt.Println("two")
+		println("two")
 	case P{1}:
-		fmt.Println("one")
+		println("one")
 	}
 }
 `,
@@ -1800,7 +1773,6 @@ test("a struct switch tag compares against interface cases by dynamic type on th
 	await assertJsTargetsOutput(
 		`package main
 
-import "fmt"
 
 type P struct{ X int }
 type Q struct{ X int }
@@ -1811,17 +1783,17 @@ func main() {
 	var a3 any = P{1}
 	switch (P{1}) {
 	case a1:
-		fmt.Println("a1")
+		println("a1")
 	case a2:
-		fmt.Println("a2")
+		println("a2")
 	default:
-		fmt.Println("none")
+		println("none")
 	}
 	switch (P{1}) {
 	case a3:
-		fmt.Println("a3")
+		println("a3")
 	default:
-		fmt.Println("none")
+		println("none")
 	}
 }
 `,
@@ -2217,7 +2189,6 @@ test("a struct self-conversion T(src) copies the value", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type T struct{ X, Y int }
 type G[V any] struct {
@@ -2229,11 +2200,11 @@ func main() {
 	src := T{1, 2}
 	dst := T(src)
 	dst.X = 2
-	fmt.Println(src.X, dst.X)
+	println(src.X, dst.X)
 	gs := G[int]{1, 2}
 	gdst := G[int](gs)
 	gdst.X = 2
-	fmt.Println(gs.X, gdst.X)
+	println(gs.X, gdst.X)
 }
 `,
 		"1 2\n1 2\n",
@@ -2244,7 +2215,6 @@ test("a conversion to a distinct struct type still copies", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type T struct{ X, Y int }
 type U struct{ X, Y int }
@@ -2253,7 +2223,7 @@ func main() {
 	src := T{1, 2}
 	u := U(src)
 	u.X = 2
-	fmt.Println(src.X, u.X)
+	println(src.X, u.X)
 }
 `,
 		"1 2\n",
@@ -2283,7 +2253,6 @@ test("slice-to-slice conversions share the backing array", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Ints []int
 type B []byte
@@ -2294,32 +2263,32 @@ func main() {
 	s := []int{1, 2}
 	t := []int(s)
 	t[0] = 99
-	fmt.Println(s[0], t[0])
+	println(s[0], t[0])
 
 	b := []byte("ab")
 	tb := []byte(b)
 	tb[0] = 'Z'
-	fmt.Println(string(b), string(tb))
+	println(string(b), string(tb))
 
 	n := Ints{7, 8}
 	m := []int(n)
 	m[0] = 9
-	fmt.Println(n[0], m[0])
+	println(n[0], m[0])
 
 	nb := B("ab")
 	xb := []byte(nb)
 	xb[0] = 'Z'
-	fmt.Println(string(nb))
+	println(string(nb))
 
 	g := Ints{1, 2}
 	gc := conv(g)
 	gc[1] = 8
-	fmt.Println(g[1])
+	println(g[1])
 
 	r := []rune("hé")
 	r2 := []rune(r)
 	r2[0] = 'X'
-	fmt.Println(string(r), string(r2))
+	println(string(r), string(r2))
 }
 `,
 		"99 99\nZb Zb\n9 9\nZb\n8\nXé Xé\n",
@@ -2330,7 +2299,6 @@ test("converting to a named slice shares and []byte(string) copies", async () =>
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Ints []int
 
@@ -2338,15 +2306,15 @@ func main() {
 	s := []int{1, 2}
 	n := Ints(s)
 	n[0] = 5
-	fmt.Println(s[0])
+	println(s[0])
 
 	str := "ab"
 	b := []byte(str)
 	b[0] = 'Z'
-	fmt.Println(str, string(b))
+	println(str, string(b))
 
 	var ns []int
-	fmt.Println([]int(ns) == nil)
+	println([]int(ns) == nil)
 }
 `,
 		"5\nab Zb\ntrue\n",
@@ -2700,7 +2668,6 @@ test("conversions from a slice-or-string type parameter follow the type argument
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type B []byte
 type R []rune
@@ -2727,43 +2694,43 @@ func main() {
 	tb[0] = 'Z'
 	sb := conv("ab")
 	sb[0] = 'Z'
-	fmt.Println(string(b), string(tb))
-	fmt.Println(string(sb), len(sb))
+	println(string(b), string(tb))
+	println(string(sb), len(sb))
 	var nb []byte
-	fmt.Println(conv(nb) == nil, len(conv("")))
+	println(conv(nb) == nil, len(conv("")))
 
 	r := []rune("hé")
 	tr := convR(r)
 	tr[0] = 'X'
 	sr := convR("hé")
 	sr[0] = 'Y'
-	fmt.Println(string(r), string(tr), string(sr), len(sr))
-	fmt.Println(strR(r), strR("ok"), strB(b), strB("ok2"))
+	println(string(r), string(tr), string(sr), len(sr))
+	println(strR(r), strR("ok"), strB(b), strB("ok2"))
 
 	u := []uint8("cd")
 	tu := convU(u)
 	tu[0] = 'Q'
-	fmt.Println(string(u))
+	println(string(u))
 
 	nbv := B("ef")
 	tn := convN(nbv)
 	tn[0] = 'W'
-	fmt.Println(string(nbv), string(convN("gh")))
+	println(string(nbv), string(convN("gh")))
 
 	x := []byte("ij")
 	y := convNB(x)
 	y[0] = 'V'
-	fmt.Println(string(x))
+	println(string(x))
 
-	fmt.Println(string(convStr(Str("kl"))), string(convStrR("mn")))
-	fmt.Println(toStr(b), toStr("op"))
+	println(string(convStr(Str("kl"))), string(convStrR("mn")))
+	println(toStr(b), toStr("op"))
 
 	var nr []rune
 	var nb2 []byte
-	fmt.Println(string(nr) == "", strMix(nr) == "", strMix(nb2) == "", strR(nr) == "")
-	fmt.Println(strMix([]rune("xé")), strMix([]byte("y")), strMix("z"))
-	fmt.Println(strMixI(int32(65)), strMixI(int64(66)), strMixI("w"))
-	fmt.Println(runesOf("hé"), runesOf([]rune("abc")))
+	println(string(nr) == "", strMix(nr) == "", strMix(nb2) == "", strR(nr) == "")
+	println(strMix([]rune("xé")), strMix([]byte("y")), strMix("z"))
+	println(strMixI(int32(65)), strMixI(int64(66)), strMixI("w"))
+	println(runesOf("hé"), runesOf([]rune("abc")))
 }
 `,
 		"Zb Zb\nZb 2\ntrue 0\nXé Xé Yé 2\nXé ok Zb ok2\nQd\nWf gh\nVj\nkl mn\nZb op\ntrue true true true\nxé y z\nA B w\n2 3\n",

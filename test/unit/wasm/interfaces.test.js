@@ -581,7 +581,6 @@ test("type switch tells interfaces with the same method name apart", async () =>
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type one struct{}
 
@@ -618,18 +617,18 @@ func named(e error) string {
 }
 
 func main() {
-	fmt.Println(kind(one{}), kind(many{}), kind(plain{}), kind(&many{}), kind(&one{}))
-	fmt.Println(named(one{}), named(many{}), named(plain{}))
+	println(kind(one{}), kind(many{}), kind(plain{}), kind(&many{}), kind(&one{}))
+	println(named(one{}), named(many{}), named(plain{}))
 	var em error = many{}
 	_, ok := em.(interface{ Unwrap() []error })
 	_, ok2 := em.(interface{ Unwrap() error })
-	fmt.Println(ok, ok2)
+	println(ok, ok2)
 	var e error = one{}
 	switch x := e.(type) {
 	case interface{ Unwrap() []error }:
-		fmt.Println("multi", x.Unwrap() == nil)
+		println("multi", x.Unwrap() == nil)
 	case interface{ Unwrap() error }:
-		fmt.Println("single", x.Unwrap() == nil)
+		println("single", x.Unwrap() == nil)
 	}
 }
 `,
@@ -757,7 +756,6 @@ sizer 7
 test("type switch on any(int64(1)) with case int before case int64 (Task 1.3)", async () => {
 	const src = `package main
 
-import "fmt"
 
 func check(x any) string {
 	switch x.(type) {
@@ -771,8 +769,8 @@ func check(x any) string {
 }
 
 func main() {
-	fmt.Println(check(any(int64(1))))
-	fmt.Println(check(any(int(1))))
+	println(check(any(int64(1))))
+	println(check(any(int(1))))
 }
 `;
 	await assertProgramOutput(src, "int64\nint\n");
@@ -834,7 +832,6 @@ test("a defined string type is distinct from string in a type switch", async () 
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type L string
 
@@ -849,7 +846,7 @@ func desc(v any) string {
 }
 
 func main() {
-	fmt.Println(desc(L("a")), desc("a"), desc(3))
+	println(desc(L("a")), desc("a"), desc(3))
 }
 `,
 		"L string other\n",
@@ -860,7 +857,6 @@ test("a defined string type asserts to itself and not to string", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type L string
 
@@ -875,11 +871,11 @@ func desc(v any) string {
 }
 
 func main() {
-	fmt.Println(desc(L("a")), desc("a"))
+	println(desc(L("a")), desc("a"))
 	var x any = L("q")
 	_, ok := x.(string)
 	l, ok2 := x.(L)
-	fmt.Println(ok, ok2, l)
+	println(ok, ok2, l)
 }
 `,
 		"L string\nfalse true q\n",
@@ -890,7 +886,6 @@ test("a type parameter case matches the defined type it is instantiated with", a
 	await assertWasmProgramOutput(
 		`package main
 
-import "fmt"
 
 type Name string
 
@@ -915,7 +910,7 @@ func Kind2[T any](v T) string {
 }
 
 func main() {
-	fmt.Println(Kind[Name](Name("a")), Kind2[Name](Name("a")), Kind("a"))
+	println(Kind[Name](Name("a")), Kind2[Name](Name("a")), Kind("a"))
 }
 `,
 		"T T str\n",
@@ -926,14 +921,13 @@ test("converting to a defined int8 type parameter wraps like Go", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type Small int8
 
 func conv[T ~int8 | ~int16 | ~int](n int) T { return T(n) }
 
 func main() {
-	fmt.Println(conv[Small](130), conv[int16](130))
+	println(conv[Small](130), conv[int16](130))
 }
 `,
 		"-126 130\n",
@@ -990,7 +984,6 @@ test("a typed nil pointer in an error interface asserts to error and calls its m
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type E struct{}
 
@@ -999,7 +992,7 @@ func (e *E) Error() string { return "e" }
 func main() {
 	var err error = (*E)(nil)
 	_, ok := any(err).(error)
-	fmt.Println(ok, err.Error())
+	println(ok, err.Error())
 }
 `,
 		"true e\n",
@@ -1010,7 +1003,6 @@ test("a pointer-receiver method handles a nil receiver through an interface", as
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type T struct{ v int }
 
@@ -1026,7 +1018,7 @@ type G interface{ PGet() int }
 func main() {
 	var p *T
 	var g G = p
-	fmt.Println(g.PGet())
+	println(g.PGet())
 }
 `,
 		"-1\n",
@@ -1060,7 +1052,6 @@ test("nil receivers work through an interface, a method value and a method expre
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type L struct{}
 
@@ -1078,7 +1069,7 @@ func main() {
 	var li Lener = nl
 	f := nl.Len
 	g := (*L).Len
-	fmt.Println(li.Len(), f(), g(nl))
+	println(li.Len(), f(), g(nl))
 }
 `,
 		"0 0 0\n",
@@ -1113,7 +1104,6 @@ test("interface dispatch on defined func and map types", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type Getter interface{ Get() int }
 
@@ -1129,7 +1119,7 @@ func main() {
 	f := func() int { return 3 }
 	var g Getter = MyFn(f)
 	var h Getter = MyMap{"a": 1}
-	fmt.Println(g.Get(), h.Get())
+	println(g.Get(), h.Get())
 }
 `,
 		"3 1\n",
@@ -1140,7 +1130,6 @@ test("a method value taken from an interface value binds its dynamic method", as
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type N interface{ Name() string }
 
@@ -1151,7 +1140,7 @@ func (a *A) Name() string { return a.s }
 func main() {
 	var n N = &A{"a"}
 	f := n.Name
-	fmt.Println(f())
+	println(f())
 }
 `,
 		"a\n",
@@ -1210,32 +1199,31 @@ test("a nil pointer or slice stored in any keeps its dynamic type", async () => 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	var p1, p2 *int
 	var a1, a2 any = p1, p2
-	fmt.Println(a1 == a2)
+	println(a1 == a2)
 	var q *string
 	var a3 any = q
-	fmt.Println(a1 == a3)
+	println(a1 == a3)
 	var s []int
 	var a any = s
 	_, ok := a.([]int)
-	fmt.Println(ok)
+	println(ok)
 	_, ok = a.([]string)
-	fmt.Println(ok)
+	println(ok)
 	v, _ := a.([]int)
-	fmt.Println(v == nil, len(v))
+	println(v == nil, len(v))
 	switch a.(type) {
 	case nil:
-		fmt.Println("nil")
+		println("nil")
 	case []int:
-		fmt.Println("[]int")
+		println("[]int")
 	}
 	var empty any
 	_, ok = empty.([]int)
-	fmt.Println(ok)
+	println(ok)
 }
 `,
 		"true\nfalse\ntrue\nfalse\ntrue 0\n[]int\nfalse\n",
@@ -1246,7 +1234,6 @@ test("any(v) inside a generic function boxes by the type argument", async () => 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Name string
 
@@ -1276,11 +1263,11 @@ func Step[T Incer](p T) { p.Inc() }
 
 func main() {
 	var p *int
-	fmt.Println(IsNil(p), IsNil(Name("a")), IsNil(1))
-	fmt.Println(Kind(Name("a")), Kind(p), Kind(2), Kind("s"))
+	println(IsNil(p), IsNil(Name("a")), IsNil(1))
+	println(Kind(Name("a")), Kind(p), Kind(2), Kind("s"))
 	c := Counter(5)
 	Step(&c)
-	fmt.Println(c)
+	println(c)
 }
 `,
 		"false false false\nName *int int other\n6\n",
@@ -1477,7 +1464,6 @@ test("JS: a nil slice in any or interface{} compares equal to nil, a nil map, po
 	const src = `
 package main
 
-import "fmt"
 
 type S struct{}
 
@@ -1488,9 +1474,9 @@ func main() {
 	var f func()
 	var a1, a2, a3, a4 any = s, m, p, f
 	var b1, b2, b3, b4 interface{} = s, m, p, f
-	fmt.Println(a1 == nil, a2 == nil, a3 == nil, a4 == nil)
-	fmt.Println(b1 == nil, b2 == nil, b3 == nil, b4 == nil)
-	fmt.Println(b1 != nil)
+	println(a1 == nil, a2 == nil, a3 == nil, a4 == nil)
+	println(b1 == nil, b2 == nil, b3 == nil, b4 == nil)
+	println(b1 != nil)
 }
 `;
 	const { js, errors } = compile(src, { target: "js" });
@@ -1507,7 +1493,6 @@ test("an ambiguous promoted method fails the assertion on every target", async (
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Mer interface{ M() }
 
@@ -1527,7 +1512,7 @@ type C struct {
 func main() {
 	var v any = C{}
 	_, ok := v.(Mer)
-	fmt.Println(ok)
+	println(ok)
 }
 `,
 		"false\n",
@@ -1569,13 +1554,12 @@ section("Methods promoted from embedded interfaces");
 
 const IFACE_EMBED_PRELUDE = `package main
 
-import "fmt"
 
 type Mer interface{ M() }
 
 type T struct{}
 
-func (T) M() { fmt.Println("T.M") }
+func (T) M() { println("T.M") }
 
 type S struct{ Mer }
 `;
@@ -1591,11 +1575,11 @@ func main() {
 	p.M()
 	var v any = S{T{}}
 	_, ok := v.(Mer)
-	fmt.Println(ok)
+	println(ok)
 	v.(Mer).M()
 	v = &S{T{}}
 	_, ok = v.(Mer)
-	fmt.Println(ok)
+	println(ok)
 }
 `,
 		"T.M\nT.M\nT.M\ntrue\nT.M\ntrue\n",
@@ -1628,7 +1612,6 @@ test("embedded interface methods keep their arguments and results", async () => 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Adder interface {
 	Add(a, b int) int
@@ -1644,15 +1627,15 @@ type Wrapped struct{ Adder }
 
 type Outer struct{ Wrapped }
 
-func use(a Adder) { fmt.Println(a.Name(), a.Add(1, 2)) }
+func use(a Adder) { println(a.Name(), a.Add(1, 2)) }
 
 func main() {
 	w := Wrapped{Calc{10}}
 	use(w)
-	fmt.Println(w.Add(3, 4), w.Name())
+	println(w.Add(3, 4), w.Name())
 	o := Outer{w}
 	use(o)
-	fmt.Println(o.Add(5, 6), o.Name())
+	println(o.Add(5, 6), o.Name())
 }
 `,
 		"calc 13\n17 calc\ncalc 13\n21 calc\n",
@@ -1661,7 +1644,7 @@ func main() {
 
 test("a method promoted from a nil embedded interface is a nil dereference", async () => {
 	await assertAllTargetsOutput(
-		`${IFACE_EMBED_PRELUDE}
+		`${IFACE_EMBED_PRELUDE.replace("package main\n", 'package main\nimport "fmt"\n')}
 func main() {
 	defer func() { fmt.Println(recover()) }()
 	var m Mer = S{}
@@ -1674,7 +1657,7 @@ func main() {
 
 test("a method promoted through a nil embedded interface in a direct call is a nil dereference", async () => {
 	await assertAllTargetsOutput(
-		`${IFACE_EMBED_PRELUDE}
+		`${IFACE_EMBED_PRELUDE.replace("package main\n", 'package main\nimport "fmt"\n')}
 func main() {
 	defer func() { fmt.Println(recover()) }()
 	S{}.M()
@@ -1771,12 +1754,11 @@ test("a concrete int on the left of == with an interface is a valid comparison",
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	var a int
 	var b any
-	fmt.Println(a == b)
+	println(a == b)
 }
 `,
 		"false\n",
@@ -1787,18 +1769,17 @@ test("== and != box the concrete side for strings, arrays, pointers and complex 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	a := "x"
 	var b any = "x"
-	fmt.Println(a == b)
-	fmt.Println(a != b)
+	println(a == b)
+	println(a != b)
 	var arr any = [2]int{1, 2}
-	fmt.Println([2]int{1, 2} == arr)
+	println([2]int{1, 2} == arr)
 	x := 1
 	var p any = &x
-	fmt.Println(&x == p)
+	println(&x == p)
 }
 `,
 		"true\nfalse\ntrue\ntrue\n",
@@ -1809,15 +1790,14 @@ test("a complex value compares with an interface holding it", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	var c complex64 = 1 + 2i
 	var b any = c
-	fmt.Println(c == b, b == c, c != b, b != c)
+	println(c == b, b == c, c != b, b != c)
 	var d complex128 = 1 + 2i
 	var e any = d
-	fmt.Println(d == e, e == d, d != e, e != d)
+	println(d == e, e == d, d != e, e != d)
 }
 `,
 		"true true false false\ntrue true false false\n",
@@ -1828,21 +1808,20 @@ test("a complex value differs from an interface holding another value", async ()
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	var d complex128 = 1 + 2i
 	var e any = complex128(3 + 4i)
-	fmt.Println(d == e, e == d, d != e, e != d)
+	println(d == e, e == d, d != e, e != d)
 	var re any = complex128(1 + 3i)
-	fmt.Println(d == re, re != d)
+	println(d == re, re != d)
 	var n any = 1
-	fmt.Println(d == n, n == d, d != n)
+	println(d == n, n == d, d != n)
 	var s any = "x"
-	fmt.Println(d == s, s != d)
+	println(d == s, s != d)
 	var z any = complex64(1 + 2i)
 	var c complex64 = 1 + 2i
-	fmt.Println(c == z, z != c)
+	println(c == z, z != c)
 }
 `,
 		"false false true true\nfalse true\nfalse false true\nfalse true\ntrue false\n",
@@ -1853,30 +1832,29 @@ test("a complex switch tag matches an interface case by type and value", async (
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	var d complex128 = 1 + 2i
 	var e any = d
 	switch d {
 	case e:
-		fmt.Println("hit")
+		println("hit")
 	default:
-		fmt.Println("miss")
+		println("miss")
 	}
 	e = complex128(5)
 	switch d {
 	case e:
-		fmt.Println("hit")
+		println("hit")
 	default:
-		fmt.Println("miss")
+		println("miss")
 	}
 	e = 1
 	switch d {
 	case e:
-		fmt.Println("hit")
+		println("hit")
 	default:
-		fmt.Println("miss")
+		println("miss")
 	}
 }
 `,
@@ -1888,15 +1866,14 @@ test("a complex64 and a complex128 holding the same parts differ in an interface
 	await assertWasmProgramOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	var a complex64 = 1 + 2i
 	var b any = complex128(1 + 2i)
-	fmt.Println(a == b, b == a, a != b)
+	println(a == b, b == a, a != b)
 	var c complex128 = 1 + 2i
 	var d any = complex64(1 + 2i)
-	fmt.Println(c == d, d == c, c != d)
+	println(c == d, d == c, c != d)
 }
 `,
 		"false false true\nfalse false true\n",
@@ -1907,7 +1884,6 @@ test("a concrete value compares with a non-empty interface on either side", asyn
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type I interface{ M() int }
 
@@ -1919,7 +1895,7 @@ func main() {
 	var i I = T(3)
 	t := T(3)
 	u := T(4)
-	fmt.Println(t == i, i == t, u == i, i != u)
+	println(t == i, i == t, u == i, i != u)
 }
 `,
 		"true true false true\n",
@@ -1930,7 +1906,6 @@ test("a struct compares with an interface holding it on wasm", async () => {
 	await assertWasmProgramOutput(
 		`package main
 
-import "fmt"
 
 type S struct{ A int }
 
@@ -1940,7 +1915,7 @@ func main() {
 	s := S{1}
 	var i I = S{1}
 	var e any = S{2}
-	fmt.Println(s == i, s == e, i == s, s != e)
+	println(s == i, s == e, i == s, s != e)
 }
 `,
 		"true false true true\n",
@@ -1951,13 +1926,12 @@ test("comparisons between interfaces and with nil are unchanged", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	var a any = 1
 	var b any = 1
 	var n any
-	fmt.Println(a == b, a == 1, 1 == a, a == nil, n == nil, n != nil)
+	println(a == b, a == 1, 1 == a, a == nil, n == nil, n != nil)
 }
 `,
 		"true true true false true false\n",
@@ -1970,23 +1944,22 @@ test("a switch case of interface type matches a concrete tag", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	var b any = 2
 	switch 2 {
 	case b:
-		fmt.Println("hit")
+		println("hit")
 	default:
-		fmt.Println("miss")
+		println("miss")
 	}
 	s := "x"
 	var c any = "y"
 	switch s {
 	case c:
-		fmt.Println("hit")
+		println("hit")
 	default:
-		fmt.Println("miss")
+		println("miss")
 	}
 }
 `,
@@ -1998,16 +1971,15 @@ test("a switch case of interface type matches through fallthrough", async () => 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	var b any = 2
 	switch 2 {
 	case b:
-		fmt.Println("hit")
+		println("hit")
 		fallthrough
 	case 3:
-		fmt.Println("next")
+		println("next")
 	}
 }
 `,
@@ -2036,7 +2008,6 @@ test("a switch case of a non-empty interface type matches a struct tag on wasm",
 	await assertWasmProgramOutput(
 		`package main
 
-import "fmt"
 
 type I interface{}
 
@@ -2047,7 +2018,7 @@ func main() {
 	var i I = S{1}
 	switch s {
 	case i:
-		fmt.Println("hit")
+		println("hit")
 	}
 }
 `,
@@ -2059,13 +2030,12 @@ test("a switch with an interface tag and concrete cases is unchanged", async () 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	var b any = 2
 	switch b {
 	case 2:
-		fmt.Println("hit")
+		println("hit")
 	}
 }
 `,

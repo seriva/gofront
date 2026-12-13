@@ -2318,36 +2318,33 @@ test("function-local structs with tags marshal in both and wasm", async () => {
 	await assertProgramOutput(
 		`package main
 
-import (
-	"encoding/json"
-	"fmt"
-)
+import "encoding/json"
 
 type Top struct{ Q int \`json:"qq"\` }
 func f() {
 	type Dup struct{ X int }
 	b, _ := json.Marshal(Dup{1})
-	fmt.Println(string(b))
+	println(string(b))
 }
 
 func main() {
 	type Local struct{ Z int \`json:"zz"\` }
 	b, _ := json.Marshal(Local{1})
-	fmt.Println(string(b))
+	println(string(b))
 	var a any = Local{2}
 	b, _ = json.Marshal(a)
-	fmt.Println(string(b))
+	println(string(b))
 	b, _ = json.Marshal([]any{Local{3}, Top{4}})
-	fmt.Println(string(b))
+	println(string(b))
 	func() {
 		type InC struct{ Z int \`json:"zc"\` }
 		var a any = InC{8}
 		b, _ := json.Marshal(a)
-		fmt.Println(string(b))
+		println(string(b))
 	}()
 	f()
 	b, _ = json.Marshal(any(Top{9}))
-	fmt.Println(string(b))
+	println(string(b))
 }
 `,
 		`{"zz":1}
@@ -2398,10 +2395,7 @@ test("a package variable initialised by a function with a local struct marshals"
 	await assertAllTargetsOutput(
 		`package main
 
-import (
-	"encoding/json"
-	"fmt"
-)
+import "encoding/json"
 
 var x = helper()
 
@@ -2413,7 +2407,7 @@ func helper() string {
 	return string(b)
 }
 
-func main() { fmt.Println(x) }
+func main() { println(x) }
 `,
 		'{"a":42}\n',
 	);
@@ -2423,17 +2417,14 @@ test("same-named local structs in different functions marshal", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import (
-	"encoding/json"
-	"fmt"
-)
+import "encoding/json"
 
 func f1() {
 	type Config struct {
 		A int \`json:"a"\`
 	}
 	b, _ := json.Marshal(Config{A: 1})
-	fmt.Println(string(b))
+	println(string(b))
 }
 
 func f2() {
@@ -2441,7 +2432,7 @@ func f2() {
 		A int \`json:"a"\`
 	}
 	b, _ := json.Marshal(Config{A: 2})
-	fmt.Println(string(b))
+	println(string(b))
 }
 
 func main() { f1(); f2() }
@@ -2480,7 +2471,6 @@ test("a json.Encoder in main reaches local structs declared in earlier functions
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
 	"strings"
 )
 
@@ -2492,7 +2482,7 @@ func mk() any {
 func main() {
 	var buf bytes.Buffer
 	json.NewEncoder(&buf).Encode(mk())
-	fmt.Println(strings.TrimSpace(buf.String()))
+	println(strings.TrimSpace(buf.String()))
 }
 `,
 		'{"ze":5}\n',
@@ -2505,7 +2495,6 @@ test("Encoder.SetEscapeHTML(false) keeps RawMessage and Marshaler output unescap
 
 import (
 	"encoding/json"
-	"fmt"
 	"os"
 )
 
@@ -2524,7 +2513,7 @@ func main() {
 	e2.Encode(json.RawMessage(\`"<a>"\`))
 	e2.Encode(M{})
 	b, _ := json.Marshal(json.RawMessage(\`"<a>"\`))
-	fmt.Println(string(b))
+	println(string(b))
 }
 `,
 		`"<a>"
@@ -2753,7 +2742,6 @@ test("json.Marshal and Unmarshal with int64 Math.MaxInt64 (Task 1.3)", async () 
 
 import (
 	"encoding/json"
-	"fmt"
 	"math"
 )
 
@@ -2763,11 +2751,11 @@ type S struct {
 
 func main() {
 	b, _ := json.Marshal(S{N: math.MaxInt64})
-	fmt.Println(string(b))
+	println(string(b))
 
 	var out S
 	_ = json.Unmarshal(b, &out)
-	fmt.Println(out.N == math.MaxInt64)
+	println(out.N == math.MaxInt64)
 }
 `;
 	await assertProgramOutput(src, '{"N":9223372036854775807}\ntrue\n');
@@ -3139,32 +3127,37 @@ test("invalid Number literal and Unmarshal argument errors match Go on every tar
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 )
 
 type Item struct{ A int }
 
 func viaParam(b []byte, v any) error { return json.Unmarshal(b, v) }
+func errStr(err error) string {
+	if err == nil {
+		return "<nil>"
+	}
+	return err.Error()
+}
 
 func main() {
 	var n json.Number
-	fmt.Println(json.Unmarshal([]byte(\`"x"\`), &n))
+	println(errStr(json.Unmarshal([]byte(\`"x"\`), &n)))
 	var rs struct{ N json.Number }
-	fmt.Println(json.Unmarshal([]byte(\`{"N":"x"}\`), &rs))
-	fmt.Println(json.Unmarshal([]byte(\`1\`), any(5)))
-	fmt.Println(json.Unmarshal([]byte(\`1\`), any("s")))
-	fmt.Println(json.Unmarshal([]byte(\`1\`), any(2.5)))
+	println(errStr(json.Unmarshal([]byte(\`{"N":"x"}\`), &rs)))
+	println(errStr(json.Unmarshal([]byte(\`1\`), any(5))))
+	println(errStr(json.Unmarshal([]byte(\`1\`), any("s"))))
+	println(errStr(json.Unmarshal([]byte(\`1\`), any(2.5))))
 	var ip *Item
-	fmt.Println(json.Unmarshal([]byte(\`{}\`), any(ip)))
-	fmt.Println(json.Unmarshal([]byte(\`{}\`), ip))
-	fmt.Println(viaParam([]byte(\`{}\`), ip))
-	fmt.Println(viaParam([]byte(\`1\`), 7))
-	fmt.Println(viaParam([]byte(\`1\`), "s"))
-	fmt.Println(viaParam([]byte(\`1\`), []int{1}))
-	fmt.Println(viaParam([]byte(\`1\`), nil))
-	fmt.Println(json.NewDecoder(strings.NewReader(\`1\`)).Decode(any(5)))
-	fmt.Println(json.NewDecoder(strings.NewReader(\`{}\`)).Decode(any(ip)))
+	println(errStr(json.Unmarshal([]byte(\`{}\`), any(ip))))
+	println(errStr(json.Unmarshal([]byte(\`{}\`), ip)))
+	println(errStr(viaParam([]byte(\`{}\`), ip)))
+	println(errStr(viaParam([]byte(\`1\`), 7)))
+	println(errStr(viaParam([]byte(\`1\`), "s")))
+	println(errStr(viaParam([]byte(\`1\`), []int{1})))
+	println(errStr(viaParam([]byte(\`1\`), nil)))
+	println(errStr(json.NewDecoder(strings.NewReader(\`1\`)).Decode(any(5))))
+	println(errStr(json.NewDecoder(strings.NewReader(\`{}\`)).Decode(any(ip))))
 }
 `,
 		`json: invalid number literal, trying to unmarshal "\\"x\\"" into Number
@@ -3348,19 +3341,16 @@ section("encoding/json — call-site matching");
 test("a local variable named json is not a json call", async () => {
 	await assertAllTargetsOutput(
 		`package main
-import (
-	"encoding/json"
-	"fmt"
-)
+import "encoding/json"
 
 type S struct{}
 
 func (S) Marshal() int { return 7 }
 
 func main() {
-	fmt.Println(json.Valid(nil))
+	println(json.Valid(nil))
 	var json S
-	fmt.Println(json.Marshal())
+	println(json.Marshal())
 }
 `,
 		`false
@@ -3372,14 +3362,11 @@ func main() {
 test("json.Valid works as a value", async () => {
 	await assertAllTargetsOutput(
 		`package main
-import (
-	"encoding/json"
-	"fmt"
-)
+import "encoding/json"
 
 func main() {
 	f := json.Valid
-	fmt.Println(f([]byte("1")), f([]byte("{")))
+	println(f([]byte("1")), f([]byte("{")))
 }
 `,
 		`true false
@@ -3575,12 +3562,9 @@ test("json use in a WASM package does not leak codecs into JS output", async () 
 		"main.go": `//gofront:target js
 package main
 
-import (
-	"fmt"
-	"./sim"
-)
+import "./sim"
 
-func main() { fmt.Println(sim.Enc(1)) }
+func main() { println(sim.Enc(1)) }
 `,
 		"sim/sim.go": `//gofront:target wasm
 package sim
@@ -3611,21 +3595,18 @@ test("same-named local types marshal with their own fields and tags", async () =
 	await assertProgramOutput(
 		`package main
 
-import (
-	"encoding/json"
-	"fmt"
-)
+import "encoding/json"
 
 func f1() {
 	type Config struct{ A int \`json:"a"\` }
 	b, _ := json.Marshal(Config{1})
-	fmt.Println(string(b))
+	println(string(b))
 }
 
 func f2() {
 	type Config struct{ B string }
 	b, _ := json.Marshal(Config{"x"})
-	fmt.Println(string(b))
+	println(string(b))
 }
 
 func main() {
@@ -3643,10 +3624,7 @@ test("a struct returned through a forwarded call into any encodes", async () => 
 	await assertAllTargetsOutput(
 		`package main
 
-import (
-	"encoding/json"
-	"fmt"
-)
+import "encoding/json"
 
 type T struct{ A int }
 
@@ -3654,10 +3632,17 @@ func makePair() (T, int) { return T{1}, 1 }
 
 func getPair() (any, int) { return makePair() }
 
+func errStr(err error) string {
+	if err == nil {
+		return "<nil>"
+	}
+	return err.Error()
+}
+
 func main() {
 	v, _ := getPair()
 	b, err := json.Marshal(v)
-	fmt.Println(string(b), err)
+	println(string(b), errStr(err))
 }
 `,
 		'{"A":1} <nil>\n',
@@ -3668,10 +3653,7 @@ test("a struct passed through a forwarded call into an any parameter encodes", a
 	await assertAllTargetsOutput(
 		`package main
 
-import (
-	"encoding/json"
-	"fmt"
-)
+import "encoding/json"
 
 type T struct{ A int }
 
@@ -3679,7 +3661,11 @@ func makePair() (T, int) { return T{1}, 1 }
 
 func show2(v any, _ int) {
 	b, err := json.Marshal(v)
-	fmt.Println(string(b), err)
+	if err == nil {
+		println(string(b), "<nil>")
+	} else {
+		println(string(b), err.Error())
+	}
 }
 
 func main() {
@@ -3694,10 +3680,7 @@ test("a struct built only by a var reaches any through forwarded calls and encod
 	await assertAllTargetsOutput(
 		`package main
 
-import (
-	"encoding/json"
-	"fmt"
-)
+import "encoding/json"
 
 type T struct{ A int }
 
@@ -3709,15 +3692,22 @@ func makePair() (T, int) {
 
 func getPair() (any, int) { return makePair() }
 
+func errStr(err error) string {
+	if err == nil {
+		return "<nil>"
+	}
+	return err.Error()
+}
+
 func show2(v any, _ int) {
 	b, err := json.Marshal(v)
-	fmt.Println(string(b), err)
+	println(string(b), errStr(err))
 }
 
 func main() {
 	v, _ := getPair()
 	b, err := json.Marshal(v)
-	fmt.Println(string(b), err)
+	println(string(b), errStr(err))
 	show2(makePair())
 }
 `,
@@ -3731,18 +3721,15 @@ test("a JSON type error names an anonymous struct as Go does", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import (
-	"encoding/json"
-	"fmt"
-)
+import "encoding/json"
 
 type Box[T any] struct{ V T }
 
 func main() {
 	var v struct{ X, Y int }
-	fmt.Println(json.Unmarshal([]byte(\`"s"\`), &v))
+	println(json.Unmarshal([]byte(\`"s"\`), &v).Error())
 	var b Box[struct{ X, Y int }]
-	fmt.Println(json.Unmarshal([]byte(\`"s"\`), &b))
+	println(json.Unmarshal([]byte(\`"s"\`), &b).Error())
 }
 `,
 		"json: cannot unmarshal string into Go value of type struct { X int; Y int }\njson: cannot unmarshal string into Go value of type main.Box[struct { X int; Y int }]\n",
@@ -3753,18 +3740,15 @@ test("a JSON type error quotes a field tag like strconv.Quote", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import (
-	"encoding/json"
-	"fmt"
-)
+import "encoding/json"
 
 type Box[T any] struct{ V T }
 
 func main() {
 	var v struct{ X int "a\\vb\\x01" }
-	fmt.Println(json.Unmarshal([]byte(\`"s"\`), &v))
+	println(json.Unmarshal([]byte(\`"s"\`), &v).Error())
 	var b Box[struct{ X int "a\\tb\\x02" }]
-	fmt.Println(json.Unmarshal([]byte(\`"s"\`), &b))
+	println(json.Unmarshal([]byte(\`"s"\`), &b).Error())
 }
 `,
 		'json: cannot unmarshal string into Go value of type struct { X int "a\\vb\\x01" }\njson: cannot unmarshal string into Go value of type main.Box[struct { X int "a\\tb\\x02" }]\n',

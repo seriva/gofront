@@ -285,7 +285,6 @@ test("comma-ok map lookup, switch init, for init and case body read the outer na
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 func f(x int) int { return x * 3 }
 
@@ -294,23 +293,23 @@ func main() {
 	k := 4
 	{
 		k, ok := m[k]
-		fmt.Println(k, ok)
+		println(k, ok)
 	}
 	x := 1
 	switch x := x + 1; x {
 	case 1:
-		fmt.Println("one")
+		println("one")
 	case 2:
-		fmt.Println("two")
+		println("two")
 	}
 	n := 2
 	for n := n; n < 4; n++ {
-		fmt.Println("n", n)
+		println("n", n)
 	}
 	switch y := 5; y {
 	case 5:
 		x := f(x)
-		fmt.Println(x)
+		println(x)
 	}
 }
 `,
@@ -324,7 +323,6 @@ test("type assertion comma-ok with a reused name", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type L struct{}
 type N int
@@ -334,15 +332,15 @@ func main() {
 	var a, b any = 1, N(0)
 	_, ok2 := a.(L)
 	n, ok2 := b.(N)
-	fmt.Println(n, ok2)
+	println(n, ok2)
 	var x any = 1
 	var y any = &T{}
 	p, ok := x.(int)
 	q, ok := y.(*T)
-	fmt.Println(p, ok, q != nil)
+	println(p, ok, q != nil)
 	var z any = "s"
 	r, ok := z.(int)
-	fmt.Println(r, ok)
+	println(r, ok)
 }
 `,
 		"0 true\n1 true true\n0 false\n",
@@ -353,13 +351,12 @@ test("map comma-ok with a reused ok", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	m := map[string]int{"a": 1}
 	_, ok := m["z"]
 	v, ok := m["a"]
-	fmt.Println(v, ok)
+	println(v, ok)
 }
 `,
 		"1 true\n",
@@ -370,7 +367,6 @@ test("a labeled for whose init reads the outer name still continues the label", 
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	n := 1
@@ -380,10 +376,10 @@ outer:
 			if j == 1 {
 				continue outer
 			}
-			fmt.Println(n, j)
+			println(n, j)
 		}
 	}
-	fmt.Println(n)
+	println(n)
 }
 `,
 		"2 0\n3 0\n4 0\n1\n",
@@ -457,7 +453,6 @@ test("func BigInt keeps the runtime's BigInt (g03)", async () => {
 	await assertJsTargetsOutput(
 		`package main
 
-import "fmt"
 
 func BigInt(s string) int64 {
 	var n int64
@@ -469,7 +464,7 @@ func BigInt(s string) int64 {
 
 func main() {
 	var x int64 = 1 << 40
-	fmt.Println(BigInt("123"), x*3)
+	println(BigInt("123"), x*3)
 }
 `,
 		"123 3298534883328\n",
@@ -541,14 +536,13 @@ test("func WeakMap keeps typed slice capacity (n05)", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func WeakMap() int { return 4 }
 
 func main() {
 	b := make([]byte, 6)
 	c := b[1:3]
-	fmt.Println(WeakMap(), len(c), cap(c))
+	println(WeakMap(), len(c), cap(c))
 }
 `,
 		"4 2 5\n",
@@ -580,12 +574,11 @@ test("var globalThis is a plain variable (n07)", async () => {
 	await assertJsTargetsOutput(
 		`package main
 
-import "fmt"
 
 var globalThis = 5
 
 func main() {
-	fmt.Println(globalThis)
+	println(globalThis)
 }
 `,
 		"5\n",
@@ -671,13 +664,12 @@ test("local BigInt keeps int64 multiplication (n09)", async () => {
 	await assertJsTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	var x int64 = 1 << 40
 	BigInt := 2
 	y := x * int64(BigInt)
-	fmt.Println(y)
+	println(y)
 }
 `,
 		"2199023255552\n",
@@ -771,13 +763,12 @@ test("func Map(xs ...int) called with ys... passes the slice", async () => {
 	await assertJsTargetsOutput(
 		`package main
 
-import "fmt"
 
 func Map(xs ...int) int { return len(xs) }
 
 func main() {
 	ys := []int{1, 2, 3}
-	fmt.Println(Map(ys...), Map(1, 2), Map())
+	println(Map(ys...), Map(1, 2), Map())
 }
 `,
 		"3 2 0\n",
@@ -845,7 +836,6 @@ test("func Set, String, Object, Array and TypeError coexist with struct-key maps
 	await assertJsTargetsOutput(
 		`package main
 
-import "fmt"
 
 func Set(xs []int) int { return len(xs) }
 
@@ -861,7 +851,7 @@ type K struct{ A, B int }
 
 func main() {
 	seen := map[K]bool{{1, 2}: true}
-	fmt.Println(Set([]int{1, 2}), String(), Number(), Boolean(), Object(), Array(), TypeError(), RangeError(), len(seen))
+	println(Set([]int{1, 2}), String(), Number(), Boolean(), Object(), Array(), TypeError(), RangeError(), len(seen))
 }
 `,
 		"2 s 1 true 2 3 4 5 1\n",
@@ -895,7 +885,6 @@ test("a type parameter Map and a label Set are not renamed (n23)", async () => {
 	await assertJsTargetsOutput(
 		`package main
 
-import "fmt"
 
 func Keys[Map comparable](xs ...Map) int {
 	m := map[Map]bool{}
@@ -912,10 +901,10 @@ Set:
 			if j == 1 {
 				continue Set
 			}
-			fmt.Println(i, j)
+			println(i, j)
 		}
 	}
-	fmt.Println(Keys(1, 2, 2))
+	println(Keys(1, 2, 2))
 }
 `,
 		"0 0\n1 0\n2 0\n2\n",
@@ -1068,12 +1057,11 @@ test("func __len does not clash with the len helper (n17)", async () => {
 	await assertJsTargetsOutput(
 		`package main
 
-import "fmt"
 
 func __len(x []int) int { return len(x) * 10 }
 
 func main() {
-	fmt.Println(__len([]int{1, 2}), len("ab"))
+	println(__len([]int{1, 2}), len("ab"))
 }
 `,
 		"20 2\n",
@@ -1225,13 +1213,12 @@ test("a local variable named after a declared type is not treated as the type", 
 	await assertJsTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Proxy struct{ X int }
 
 func main() {
 	Proxy := 5
-	fmt.Println(Proxy)
+	println(Proxy)
 }
 `,
 		"5\n",
@@ -1239,13 +1226,12 @@ func main() {
 	await assertJsTargetsOutput(
 		`package main
 
-import "fmt"
 
 type __q struct{ A int }
 
 func main() {
 	__q := 7
-	fmt.Println(__q)
+	println(__q)
 }
 `,
 		"7\n",
@@ -1256,7 +1242,6 @@ test("a local type does not stop another function's variable of that name being 
 	await assertJsTargetsOutput(
 		`package main
 
-import "fmt"
 
 func other() int {
 	type __q struct{ A int }
@@ -1265,7 +1250,7 @@ func other() int {
 
 func main() {
 	__q := 7
-	fmt.Println(__q, other())
+	println(__q, other())
 }
 `,
 		"7 2\n",
@@ -1365,13 +1350,12 @@ test("var __n __n = 7 reads the variable after its declaration", async () => {
 	await assertJsTargetsOutput(
 		`package main
 
-import "fmt"
 
 type __n int
 
 func main() {
 	var __n __n = 7
-	fmt.Println(__n + 1)
+	println(__n + 1)
 }
 `,
 		"8\n",
@@ -1761,7 +1745,6 @@ test("type named arguments keeps its class declaration valid", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type arguments struct{ X int }
 
@@ -1769,7 +1752,7 @@ func main() {
 	a := arguments{3}
 	b := a
 	b.X++
-	fmt.Println(a.X, b.X)
+	println(a.X, b.X)
 }
 `,
 		"3 4\n",
@@ -1780,14 +1763,13 @@ test("type named undefined works with type assertions", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type undefined struct{ X int }
 
 func main() {
 	var a any = undefined{1}
 	_, ok := a.(undefined)
-	fmt.Println(ok)
+	println(ok)
 }
 `,
 		"true\n",
@@ -1798,7 +1780,6 @@ test("named non-struct type named yield with methods", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type yield int
 
@@ -1807,10 +1788,10 @@ func (y yield) Dbl() yield { return y * 2 }
 func main() {
 	var a any = yield(4).Dbl()
 	v, ok := a.(yield)
-	fmt.Println(v, ok)
+	println(v, ok)
 	p := new(yield)
 	*p = 3
-	fmt.Println(*p)
+	println(*p)
 }
 `,
 		"8 true\n3\n",
@@ -1823,7 +1804,6 @@ test("local named after its type calls static methods (F3)", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type T int
 
@@ -1831,7 +1811,7 @@ func (t T) Dbl() T { return t * 2 }
 
 func main() {
 	var T T = 4
-	fmt.Println(T.Dbl())
+	println(T.Dbl())
 }
 `,
 		"8\n",
@@ -1842,7 +1822,6 @@ test("parameter named after its type calls static methods", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type T int
 
@@ -1851,7 +1830,7 @@ func (t T) Dbl() T { return t * 2 }
 func g(T T) int { return int(T.Dbl()) }
 
 func main() {
-	fmt.Println(g(5))
+	println(g(5))
 }
 `,
 		"10\n",
@@ -1862,7 +1841,6 @@ test("local struct named after its struct type", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type R struct{ N int }
 
@@ -1871,10 +1849,10 @@ func (r R) M() int { return r.N + 1 }
 func main() {
 	var R R
 	R.N = 4
-	fmt.Println(R.M())
+	println(R.M())
 	var a any = R
 	_, ok := a.(struct{ N int })
-	fmt.Println(ok)
+	println(ok)
 }
 `,
 		"5\nfalse\n",
@@ -1885,7 +1863,6 @@ test("type switch binding and named result named after a type", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type T int
 
@@ -1905,7 +1882,7 @@ func h() (T T) {
 }
 
 func main() {
-	fmt.Println(f(T(4)), h())
+	println(f(T(4)), h())
 }
 `,
 		"8 12\n",
@@ -1916,7 +1893,6 @@ test("a variable named after a defined struct type without methods", async () =>
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Base struct{ X int }
 type Sub Base
@@ -1924,7 +1900,7 @@ type Sub Base
 func main() {
 	var Sub Sub
 	Sub.X = 7
-	fmt.Println(Sub.X)
+	println(Sub.X)
 }
 `,
 		"7\n",
@@ -3065,14 +3041,13 @@ test("zero-arg calls to shadowed type keywords (bool, string, error)", async () 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func bool() int { return 20 }
 func error() int { return 1 }
 
 func main() {
 	string := func() int { return 3 }
-	fmt.Println(bool(), string(), error())
+	println(bool(), string(), error())
 }
 `,
 		"20 3 1\n",
@@ -3083,12 +3058,11 @@ test("multi-arg call to a shadowed type keyword", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func float64(a, b int) int { return a + b }
 
 func main() {
-	fmt.Println(float64(2, 5))
+	println(float64(2, 5))
 }
 `,
 		"7\n",
@@ -3099,11 +3073,10 @@ test("unshadowed type keyword conversions still work", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	f := 1.5
-	fmt.Println(int(f), string(rune(65)), len([]byte("a")))
+	println(int(f), string(rune(65)), len([]byte("a")))
 }
 `,
 		"1 A 1\n",
@@ -3133,7 +3106,6 @@ test("1-arg calls to shadowed string, error, bool and any call the values", asyn
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func string(x int) int { return x + 1 }
 func error(x int) int { return x + 2 }
@@ -3141,7 +3113,7 @@ func error(x int) int { return x + 2 }
 func main() {
 	bool := func(x int) int { return x + 3 }
 	any := func(x int) int { return x + 4 }
-	fmt.Println(string(10), error(10), bool(10), any(10))
+	println(string(10), error(10), bool(10), any(10))
 }
 `,
 		"11 12 13 14\n",
@@ -3235,10 +3207,9 @@ test("defer allows calling a shadowed predeclared type name", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
-	int := func(x int64) { fmt.Println(x) }
+	int := func(x int64) { println(x) }
 	defer int(7)
 }
 `,
@@ -3250,13 +3221,12 @@ test("constant len() of array expressions with predeclared type conversions", as
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 var a [len([2][3]int{}[int(0)])]int
 var b [len([3]int{int(1)})]int
 
 func main() {
-	fmt.Println(len(a), len(b))
+	println(len(a), len(b))
 }
 `,
 		"3 3\n",
@@ -3731,13 +3701,12 @@ test("a local function value named like a type is still called (sn5)", async () 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type T int
 
 func main() {
 	T := func(x int) int { return x }
-	fmt.Println(T(2))
+	println(T(2))
 }
 `,
 		"2\n",
@@ -3748,7 +3717,6 @@ test("parameter types and results resolve before the parameters bind", async () 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type T int
 
@@ -3757,7 +3725,7 @@ func f(T T, x T) T { return T + x }
 func g(a int) (r T) { r = T(a); return }
 
 func main() {
-	fmt.Println(f(1, 2), g(4))
+	println(f(1, 2), g(4))
 }
 `,
 		"3 4\n",
@@ -3833,16 +3801,15 @@ test("a nested local type shadows the value again", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	x := 1
 	{
 		type x int
 		var y x = 7
-		fmt.Println(y)
+		println(y)
 	}
-	fmt.Println(x)
+	println(x)
 }
 `,
 		"7\n1\n",
@@ -3884,7 +3851,6 @@ test("a var in an inner block or another clause may reuse the name", async () =>
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	var a any = 1
@@ -3892,18 +3858,18 @@ func main() {
 	case int:
 		{
 			var v = v * 2
-			fmt.Println(v)
+			println(v)
 		}
 	case string:
 		var w = 1
-		fmt.Println(v, w)
+		println(v, w)
 	}
 	x := 1
 	{
 		var x = 2
-		fmt.Println(x)
+		println(x)
 	}
-	fmt.Println(x)
+	println(x)
 }
 `,
 		"2\n2\n1\n",

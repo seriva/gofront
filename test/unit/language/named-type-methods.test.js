@@ -516,7 +516,6 @@ test("type S3 Base keeps the fields of Base on every target", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type Base struct{ n int }
 type S3 Base
@@ -524,7 +523,7 @@ type S3 Base
 func (s S3) N() int { return s.n }
 
 func main() {
-	fmt.Println(S3{n: 5}.N())
+	println(S3{n: 5}.N())
 }
 `,
 		"5\n",
@@ -535,7 +534,6 @@ test("converting to a defined struct type uses its methods (value receiver)", as
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type Base struct{ n int }
 type S3 Base
@@ -544,7 +542,7 @@ func (s S3) M() int { return s.n * 2 }
 
 func main() {
 	b := Base{4}
-	fmt.Println(S3(b).M())
+	println(S3(b).M())
 }
 `,
 		"8\n",
@@ -555,7 +553,6 @@ test("converting to a defined struct type uses its methods (pointer receiver, co
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type Base struct{ n int }
 type S3 Base
@@ -566,10 +563,10 @@ func main() {
 	b := Base{7}
 	s := S3(b)
 	s.Inc()
-	fmt.Println(s.n, b.n)
+	println(s.n, b.n)
 	t := S3(Base{1})
 	t.Inc()
-	fmt.Println(t.n)
+	println(t.n)
 }
 `,
 		"8 7\n2\n",
@@ -580,7 +577,6 @@ test("promoted fields of an embedded struct through a defined type", async () =>
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type In struct{ v int }
 type Base struct {
@@ -591,7 +587,7 @@ type A Base
 
 func main() {
 	a := A{In{1}, 2}
-	fmt.Println(a.v, a.n)
+	println(a.v, a.n)
 }
 `,
 		"1 2\n",
@@ -618,39 +614,38 @@ func main() {
 
 test("interface-keyed maps keep named and plain keys distinct", () => {
 	const { js, errors } = compile(`package main
-import "fmt"
 type L string
 type N int
 func main() {
 	set := map[any]bool{}
 	set[any(L("a"))] = true
 	set[any(L("b"))] = true
-	fmt.Println(len(set), set[any(L("a"))])
+	println(len(set), set[any(L("a"))])
 	m := map[any]int{}
 	var k any = L("a")
 	m[k] = 1
 	m[any(N(1))] = 2
-	fmt.Println(len(m), m[k], m[any(L("a"))], m[any(N(1))])
+	println(len(m), m[k], m[any(L("a"))], m[any(N(1))])
 	m2 := map[any]int{}
 	m2[L("a")] = 1
 	var k2 any = L("a")
-	fmt.Println(m2[k2])
+	println(m2[k2])
 	m3 := map[any]int{L("a"): 1, N(1): 2, "1": 3, 1: 4, L("1"): 5}
-	fmt.Println(len(m3), m3[L("a")], m3[N(1)], m3["1"], m3[1], m3[L("1")])
+	println(len(m3), m3[L("a")], m3[N(1)], m3["1"], m3[1], m3[L("1")])
 	m3[L("a")] += 10
 	n := 0
 	for key, v := range m3 {
 		if l, ok := key.(L); ok && l == "a" { n += v }
 		if x, ok := key.(N); ok && x == 1 { n += v * 100 }
 	}
-	fmt.Println(n)
+	println(n)
 	v, ok := m3[any(L("a"))]
-	fmt.Println(v, ok)
+	println(v, ok)
 	delete(m3, L("a"))
 	_, ok = m3[L("a")]
-	fmt.Println(len(m3), ok)
+	println(len(m3), ok)
 	m4 := map[any]int{"x": 1, 2: 2, struct{ A int }{1}: 3}
-	fmt.Println(len(m4), m4["x"], m4[2], m4[struct{ A int }{1}])
+	println(len(m4), m4["x"], m4[2], m4[struct{ A int }{1}])
 }`);
 	assertEqual(errors.length, 0);
 	assertEqual(
@@ -866,7 +861,6 @@ func main() {
 test("named map literals with struct keys compile", () => {
 	const { js, errors } = compile(`package main
 
-import "fmt"
 
 type K struct {
 	A string
@@ -876,9 +870,9 @@ type KS map[K]int
 
 func main() {
 	x := KS{{"x", 1}: 9}
-	fmt.Println(x[K{"x", 1}], len(x))
+	println(x[K{"x", 1}], len(x))
 	y := map[string]KS{"a": {{"q", 2}: 3}}
-	fmt.Println(y["a"][K{"q", 2}])
+	println(y["a"][K{"q", 2}])
 }
 `);
 	assertEqual(errors.length, 0);
@@ -931,13 +925,12 @@ section("Methods promoted through embedded pointers");
 
 const PTR_EMBED_PRELUDE = `package main
 
-import "fmt"
 
 type Mer interface{ M() }
 
 type Inner struct{}
 
-func (i *Inner) M() { fmt.Println("inner") }
+func (i *Inner) M() { println("inner") }
 
 type PO struct{ *Inner }
 `;
@@ -985,17 +978,16 @@ section("Ambiguous promoted methods");
 
 const AMBIGUOUS_PRELUDE = `package main
 
-import "fmt"
 
 type Mer interface{ M() }
 
 type A struct{}
 
-func (A) M() { fmt.Println("a") }
+func (A) M() { println("a") }
 
 type B struct{}
 
-func (B) M() { fmt.Println("b") }
+func (B) M() { println("b") }
 
 type C struct {
 	A
@@ -1035,7 +1027,7 @@ test("a shallower method shadows ambiguous deeper ones", async () => {
 		`${AMBIGUOUS_PRELUDE}
 type D struct{ C }
 
-func (D) M() { fmt.Println("d") }
+func (D) M() { println("d") }
 
 type F struct{ B }
 
@@ -1139,7 +1131,6 @@ test("a shallower promoted field shadows a deeper method", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type In struct{}
 
@@ -1157,7 +1148,7 @@ type C struct {
 func main() {
 	c := C{}
 	c.M = 4
-	fmt.Println(c.M)
+	println(c.M)
 }
 `,
 		"4\n",
@@ -1193,7 +1184,6 @@ test("a field and a method at different depths through a named embed pick the sh
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Deep struct{ X int }
 
@@ -1208,7 +1198,7 @@ type FA struct{ X int }
 
 func main() {
 	t := Top{FA{7}, Mid{Deep{9}}}
-	fmt.Println(t.X, t.Mid.X)
+	println(t.X, t.Mid.X)
 }
 `,
 		"7 9\n",
@@ -1368,10 +1358,10 @@ type PO2 struct{ PO }
 func main() {
 	var v any = PO2{PO{&Inner{}}}
 	m, ok := v.(Mer)
-	fmt.Println(ok)
+	println(ok)
 	m.M()
 	_, ok = v.(interface{ M() })
-	fmt.Println(ok)
+	println(ok)
 }
 `,
 		"true\ninner\ntrue\n",
@@ -1393,13 +1383,13 @@ type Z struct {
 func main() {
 	var v any = C{}
 	_, ok := v.(Mer)
-	fmt.Println(ok)
+	println(ok)
 	v = &C{}
 	_, ok = v.(Mer)
-	fmt.Println(ok)
+	println(ok)
 	v = Z{}
 	_, ok = v.(Mer)
-	fmt.Println(ok)
+	println(ok)
 }
 `,
 		"false\nfalse\nfalse\n",
@@ -1476,7 +1466,6 @@ test("a field promoted shallower than a same-named method wins", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type In struct{}
 
@@ -1492,7 +1481,7 @@ type C struct {
 }
 
 func main() {
-	fmt.Println(C{}.M)
+	println(C{}.M)
 }
 `,
 		"0\n",
@@ -1531,7 +1520,6 @@ test("alias to *P is a pointer receiver of P on every target", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type P struct{ n int }
 type C = *P
@@ -1543,7 +1531,7 @@ func main() {
 	p.Inc()
 	var v P
 	v.Inc()
-	fmt.Println(p.n, v.n)
+	println(p.n, v.n)
 }
 `,
 		"2 1\n",
@@ -1603,7 +1591,6 @@ test("methods declared on local type aliases work on all targets (G3.1, G3.2, G3
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type P struct{ n int }
 type A = P
@@ -1629,11 +1616,11 @@ func main() {
 	var p P
 	p.Set(5)
 	var g G = p
-	fmt.Println(p.Get(), p.Get2(), g.Get(), use(p))
+	println(p.Get(), p.Get2(), g.Get(), use(p))
 	p.Add(2)
-	fmt.Println(p.Get())
+	println(p.Get())
 	var i I = 3
-	fmt.Println(i.Dbl())
+	println(i.Dbl())
 }`,
 		"5 6 5 5\n7\n6\n",
 	);
@@ -1663,7 +1650,6 @@ test("pointer-form method expressions for value-receiver methods on named non-st
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type MyInt int
 func (m MyInt) M() int        { return int(m) }
@@ -1697,23 +1683,23 @@ func main() {
 	mi := MyInt(5)
 	fMi := (*MyInt).M
 	fPa := PA.M
-	fmt.Println((*MyInt).M(&mi), fMi(&mi), PA.M(&mi), fPa(&mi))
+	println((*MyInt).M(&mi), fMi(&mi), PA.M(&mi), fPa(&mi))
 
 	var nilMi *MyInt
 	fIsNil := (*MyInt).IsNil
-	fmt.Println((*MyInt).IsNil(nilMi), fIsNil(nilMi), nilValueRecvPanics())
+	println((*MyInt).IsNil(nilMi), fIsNil(nilMi), nilValueRecvPanics())
 
 	w := W[int]{1, 2, 3}
 	fLen := (*W[int]).Len
 	fPush := (*W[int]).Push
-	fmt.Println((*W[int]).Len(&w), fLen(&w), callGeneric(w))
+	println((*W[int]).Len(&w), fLen(&w), callGeneric(w))
 	fPush(&w, 4)
-	fmt.Println((*W[int]).Len(&w))
+	println((*W[int]).Len(&w))
 
 	a := MyArr{1, 2}
 	fArr := (*MyArr).Mutate
 	fArrVal := MyArr.Mutate
-	fmt.Println((*MyArr).Mutate(&a), fArr(&a), MyArr.Mutate(a), fArrVal(a), a.Mutate(), a[0])
+	println((*MyArr).Mutate(&a), fArr(&a), MyArr.Mutate(a), fArrVal(a), a.Mutate(), a[0])
 }`,
 		"5 5 5 5\ntrue true true\n3 3 6\n4\n99 99 99 99 99 1\n",
 	);
@@ -1783,7 +1769,6 @@ func main() {
 test("a nil pointer's toString method runs through an interface", async () => {
 	await assertAllTargetsOutput(
 		`package main
-import "fmt"
 type S struct{ A int }
 func (s *S) toString() string {
 	if s == nil { return "nilS" }
@@ -1800,7 +1785,7 @@ func main() {
 	var q *F
 	var i I = p
 	var j I = q
-	fmt.Println(i.toString(), j.toString(), I(&S{}).toString())
+	println(i.toString(), j.toString(), I(&S{}).toString())
 }`,
 		"nilS nilF S\n",
 	);

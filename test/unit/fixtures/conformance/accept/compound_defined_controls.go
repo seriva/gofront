@@ -1,6 +1,5 @@
 package main
 
-import "fmt"
 
 type S string
 
@@ -13,7 +12,7 @@ func main() {
 	c2 %= 2
 	n := 1
 	n++
-	fmt.Println(a, d, c2, n)
+	println(a, d, c2, n)
 }
 
 // Output:

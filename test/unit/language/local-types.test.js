@@ -192,7 +192,6 @@ test("a nested local defined type of the same name keeps the outer one", async (
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	type T int
@@ -200,9 +199,9 @@ func main() {
 	if true {
 		type T string
 		var b T = "x"
-		fmt.Print(b, " ")
+		print(b, " ")
 	}
-	fmt.Println(a)
+	println(a)
 }
 `,
 		"x 1\n",
@@ -213,17 +212,16 @@ test("a local type is not renamed onto a sibling local value", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func g() {
 	type Q struct{ Y string }
 	Q__L1 := 42
-	fmt.Println(Q{"a"}.Y, Q__L1)
+	println(Q{"a"}.Y, Q__L1)
 }
 
 func f() {
 	type Q struct{ X int }
-	fmt.Println(Q{1}.X)
+	println(Q{1}.X)
 }
 
 func main() {
@@ -239,21 +237,20 @@ test("a local type is not renamed onto a named result", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func g() (Q__L1 int) {
 	type Q struct{ Y string }
-	fmt.Println(Q{"a"}.Y)
+	println(Q{"a"}.Y)
 	return
 }
 
 func f() {
 	type Q struct{ X int }
-	fmt.Println(Q{1}.X)
+	println(Q{1}.X)
 }
 
 func main() {
-	fmt.Println(g())
+	println(g())
 	f()
 }
 `,
@@ -291,23 +288,22 @@ test("a local type is not renamed onto a method's named result", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type S struct{}
 
 func (S) g() (Q__L1 int) {
 	type Q struct{ Y string }
-	fmt.Println(Q{"a"}.Y)
+	println(Q{"a"}.Y)
 	return
 }
 
 func f() {
 	type Q struct{ X int }
-	fmt.Println(Q{1}.X)
+	println(Q{1}.X)
 }
 
 func main() {
-	fmt.Println(S{}.g())
+	println(S{}.g())
 	f()
 }
 `,
@@ -319,12 +315,11 @@ test("a local type is not renamed onto a func literal's named result", async () 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func g() int {
 	h := func() (Q__L1 int) {
 		type Q struct{ Y string }
-		fmt.Println(Q{"a"}.Y)
+		println(Q{"a"}.Y)
 		return
 	}
 	return h()
@@ -332,11 +327,11 @@ func g() int {
 
 func f() {
 	type Q struct{ X int }
-	fmt.Println(Q{1}.X)
+	println(Q{1}.X)
 }
 
 func main() {
-	fmt.Println(g())
+	println(g())
 	f()
 }
 `,
@@ -377,7 +372,6 @@ test("a local type is not renamed onto a used type parameter", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func g[Q__L1 any](x Q__L1) Q__L1 {
 	type Q struct{ Y Q__L1 }
@@ -387,11 +381,11 @@ func g[Q__L1 any](x Q__L1) Q__L1 {
 
 func f() {
 	type Q struct{ X int }
-	fmt.Println(Q{1}.X)
+	println(Q{1}.X)
 }
 
 func main() {
-	fmt.Println(g(42))
+	println(g(42))
 	f()
 }
 `,
@@ -428,16 +422,15 @@ test("a local type is not renamed onto an unused type parameter", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func g[Q__L1 any]() {
 	type Q struct{ Y int }
-	fmt.Println(Q{3}.Y)
+	println(Q{3}.Y)
 }
 
 func f() {
 	type Q struct{ X int }
-	fmt.Println(Q{1}.X)
+	println(Q{1}.X)
 }
 
 func main() {
@@ -453,7 +446,6 @@ test("a method's local type is not renamed onto its generic type's parameter", a
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Box[Q__L1 any] struct{ v Q__L1 }
 
@@ -464,11 +456,11 @@ func (b Box[Q__L1]) M() Q__L1 {
 
 func f() {
 	type Q struct{ X int }
-	fmt.Println(Q{1}.X)
+	println(Q{1}.X)
 }
 
 func main() {
-	fmt.Println(Box[int]{3}.M())
+	println(Box[int]{3}.M())
 	f()
 }
 `,
@@ -480,7 +472,6 @@ test("a method's local type is not renamed onto an unused generic type parameter
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Box[Q__L1 any] struct{ v int }
 
@@ -491,11 +482,11 @@ func (b Box[_]) M() int {
 
 func f() {
 	type Q struct{ X int }
-	fmt.Println(Q{1}.X)
+	println(Q{1}.X)
 }
 
 func main() {
-	fmt.Println(Box[string]{3}.M())
+	println(Box[string]{3}.M())
 	f()
 }
 `,
@@ -573,18 +564,17 @@ test("a renamed local type is renamed in composite literal keys", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func g() {
 	type Q struct{ X int }
 	m := map[Q]int{Q{1}: 2}
-	fmt.Println(m[Q{1}])
+	println(m[Q{1}])
 }
 
 func f() {
 	type Q struct{ Y string }
 	m := map[Q]int{Q{"a"}: 3}
-	fmt.Println(m[Q{"a"}])
+	println(m[Q{"a"}])
 }
 
 func main() { g(); f() }
@@ -597,18 +587,17 @@ test("a renamed local type is renamed in conversion keys", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func g() {
 	type Q int
 	m := map[Q]int{Q(1): 2}
-	fmt.Println(m[Q(1)])
+	println(m[Q(1)])
 }
 
 func f() {
 	type Q string
 	m := map[Q]int{Q("a"): 3}
-	fmt.Println(m[Q("a")])
+	println(m[Q("a")])
 }
 
 func main() { g(); f() }
@@ -621,18 +610,17 @@ test("a struct literal field named like a renamed local type keeps its name", as
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type T struct{ Q int }
 
 func g() {
 	type Q struct{ X int }
-	fmt.Println(T{Q: 5}.Q, Q{1}.X)
+	println(T{Q: 5}.Q, Q{1}.X)
 }
 
 func f() {
 	type Q struct{ Y string }
-	fmt.Println(Q{"a"}.Y)
+	println(Q{"a"}.Y)
 }
 
 func main() { g(); f() }
@@ -686,7 +674,6 @@ test("a generic alias parameter may be spelled like a predeclared type", async (
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Alias[int32 any] = []int32
 
@@ -695,7 +682,7 @@ type Any[any comparable] = []any
 func main() {
 	a := Alias[string]{"hi"}
 	var s string = Any[string]{"there"}[0]
-	fmt.Println(a[0], s)
+	println(a[0], s)
 }
 `,
 		"hi there\n",
@@ -706,7 +693,6 @@ test("a type parameter or generic alias parameter may be spelled comparable", as
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func F[comparable any](x comparable) comparable { return x }
 
@@ -715,7 +701,7 @@ type Box[comparable any] struct{ v comparable }
 type Alias[comparable any] = []comparable
 
 func main() {
-	fmt.Println(F[int](7), Box[string]{"b"}.v, Alias[bool]{true}[0])
+	println(F[int](7), Box[string]{"b"}.v, Alias[bool]{true}[0])
 }
 `,
 		"7 b true\n",
@@ -726,10 +712,9 @@ test("a local type used in a closure before a variable of its name is renamed", 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
-func g() { type Q struct{ X int }; fn := func() { p := new(Q); p.X = 7; Q := 1; fmt.Println(p.X, Q) }; fn() }
-func f() { type Q struct{ Y string }; fmt.Println(Q{"hi"}.Y) }
+func g() { type Q struct{ X int }; fn := func() { p := new(Q); p.X = 7; Q := 1; println(p.X, Q) }; fn() }
+func f() { type Q struct{ Y string }; println(Q{"hi"}.Y) }
 func main() { g(); f() }
 `,
 		"7 1\nhi\n",

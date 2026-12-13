@@ -15,32 +15,23 @@ section("Untyped bool: a comparison fits a defined bool type");
 
 const PRELUDE = `package main
 
-import "fmt"
 
 type B bool
 type S struct{ v B }
 
-func f(b B) { fmt.Println(b) }
+func f(b B) { println(b) }
 `;
 
 for (const [name, body, want] of [
 	["plain call f(x == 1)", "x := 1\n\tf(x == 1)", "true\n"],
-	[
-		"var b B = x == 1",
-		"x := 1\n\tvar b B = x == 1\n\tfmt.Println(b)",
-		"true\n",
-	],
+	["var b B = x == 1", "x := 1\n\tvar b B = x == 1\n\tprintln(b)", "true\n"],
 	[
 		"assignment b = x < 2",
-		"x := 1\n\tvar b B\n\tb = x < 2\n\tfmt.Println(b)",
+		"x := 1\n\tvar b B\n\tb = x < 2\n\tprintln(b)",
 		"true\n",
 	],
-	["struct field S{x == 1}", "x := 1\n\tfmt.Println(S{x == 1}.v)", "true\n"],
-	[
-		"map value",
-		'x := 1\n\tfmt.Println(map[string]B{"a": x == 1}["a"])',
-		"true\n",
-	],
+	["struct field S{x == 1}", "x := 1\n\tprintln(S{x == 1}.v)", "true\n"],
+	["map value", 'x := 1\n\tprintln(map[string]B{"a": x == 1}["a"])', "true\n"],
 	["&& of comparisons", "x, y := 1, 2\n\tf(x == 1 && y == 2)", "true\n"],
 	["|| and ! of comparisons", "x := 1\n\tf(!(x == 2) || x == 3)", "true\n"],
 	[
@@ -55,13 +46,16 @@ for (const [name, body, want] of [
 	],
 	[
 		"if and for conditions",
-		'x := 1\n\tif x == 1 {\n\t\tfmt.Println("y")\n\t}\n\tfor i := 0; i < 1 && x == 1; i++ {\n\t\tfmt.Println("z")\n\t}',
+		'x := 1\n\tif x == 1 {\n\t\tprintln("y")\n\t}\n\tfor i := 0; i < 1 && x == 1; i++ {\n\t\tprintln("z")\n\t}',
 		"y\nz\n",
 	],
 ]) {
 	test(`${name} (js, both, wasm)`, async () => {
+		const header = body.includes("fmt.")
+			? PRELUDE.replace("package main\n", 'package main\nimport "fmt"\n')
+			: PRELUDE;
 		await assertAllTargetsOutput(
-			`${PRELUDE}\nfunc main() {\n\t${body}\n}\n`,
+			`${header}\nfunc main() {\n\t${body}\n}\n`,
 			want,
 		);
 	});
@@ -84,11 +78,10 @@ test("variadic ...B accepts comparisons", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type B bool
 
-func f(bs ...B) { fmt.Println(len(bs), bs[0], bs[1]) }
+func f(bs ...B) { println(len(bs), bs[0], bs[1]) }
 
 func main() {
 	x := 1
@@ -103,22 +96,21 @@ section("Defined bool: && and || keep the operand type");
 
 const LOGIC_PRELUDE = `package main
 
-import "fmt"
 
 type B bool
 
-func f(b B) { fmt.Println(b) }
+func f(b B) { println(b) }
 `;
 
 for (const [name, body, want] of [
 	[
 		"var b3 B = b1 && b2",
-		"var b1, b2 B = true, false\n\tvar b3 B = b1 && b2\n\tfmt.Println(b3)",
+		"var b1, b2 B = true, false\n\tvar b3 B = b1 && b2\n\tprintln(b3)",
 		"false\n",
 	],
 	[
 		"var b3 B = b1 || b2",
-		"var b1, b2 B = true, false\n\tvar b3 B = b1 || b2\n\tfmt.Println(b3)",
+		"var b1, b2 B = true, false\n\tvar b3 B = b1 || b2\n\tprintln(b3)",
 		"true\n",
 	],
 	[
@@ -133,8 +125,11 @@ for (const [name, body, want] of [
 	],
 ]) {
 	test(`${name} (js, both, wasm)`, async () => {
+		const header = body.includes("fmt.")
+			? LOGIC_PRELUDE.replace("package main\n", 'package main\nimport "fmt"\n')
+			: LOGIC_PRELUDE;
 		await assertAllTargetsOutput(
-			`${LOGIC_PRELUDE}\nfunc main() {\n\t${body}\n}\n`,
+			`${header}\nfunc main() {\n\t${body}\n}\n`,
 			want,
 		);
 	});

@@ -23,7 +23,6 @@ import {
 	assertErrorContains,
 	compile,
 	section,
-	summarize,
 	test,
 } from "../helpers.js";
 
@@ -531,5 +530,3 @@ func main() { x := 1; var a P1 = &x; var b *int = a; fmt.Println(b == &x) }
 		"true\n",
 	);
 });
-
-summarize();

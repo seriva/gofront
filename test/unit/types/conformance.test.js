@@ -34,7 +34,6 @@ import {
 	compileDir,
 	FIXTURES,
 	section,
-	summarize,
 	test,
 } from "../helpers.js";
 
@@ -214,5 +213,3 @@ for (const kind of ["reject", "accept"]) {
 		});
 	}
 }
-
-summarize();

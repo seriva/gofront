@@ -46,14 +46,14 @@ export const TEST_FILES = discoverTestFiles();
 // of silently losing its slot.
 export const HEAVIEST_TEST_FILES = [
 	"./builtins/json.test.js",
-	"./types/generics.test.js",
-	"./types/dynamic-types.test.js",
 	"./language/value-semantics.test.js",
-	"./builtins/fmt-verbs.test.js",
 	"./types/shadowing.test.js",
-	"./wasm/stdlib.test.js",
 	"./compiler/packages.test.js",
+	"./types/dynamic-types.test.js",
+	"./types/generics.test.js",
+	"./wasm/generics.test.js",
 	"./types/conformance.test.js",
+	"./wasm/defer_recover.test.js",
 	"./language/local-types.test.js",
 ];
 

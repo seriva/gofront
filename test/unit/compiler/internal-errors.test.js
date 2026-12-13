@@ -17,7 +17,6 @@ import {
 	assertEqual,
 	assertThrows,
 	section,
-	summarize,
 	test,
 } from "../helpers.js";
 
@@ -146,5 +145,3 @@ test("the result of the thunk is returned", () => {
 		"internal compiler error: x",
 	);
 });
-
-summarize();

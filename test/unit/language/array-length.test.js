@@ -18,19 +18,25 @@ function errorsOn(target, src) {
 
 const TARGETS = ["js", "both", "wasm"];
 
-function program(body, decls = "") {
+function program(body, decls = "", imports = []) {
+	const usesMath = body.includes("math.") || decls.includes("math.");
+	const usesFmt = body.includes("fmt.") || decls.includes("fmt.");
+	const allImports = [
+		...imports,
+		...(usesFmt ? ["fmt"] : []),
+		...(usesMath ? ["math"] : []),
+	];
+	const importBlock = allImports.map((p) => `import "${p}"`).join("\n");
 	return `package main
 
-import "fmt"
-import "math"
+${importBlock}
 
 const N = 3
 
 ${decls}
 func main() {
-	_ = math.MaxInt8
-	${body}
-	fmt.Println("ok")
+	${usesMath ? "_ = math.MaxInt8\n\t" : ""}${body}
+	println("ok")
 }
 `;
 }
@@ -59,12 +65,12 @@ for (const [name, body, decls] of [
 }
 
 for (const [name, body, want] of [
-	["[2.0]int", "var a [2.0]int\n\tfmt.Println(len(a))", "2\nok\n"],
-	["['\\x03']int", "var a ['\\x03']int\n\tfmt.Println(len(a))", "3\nok\n"],
-	["[N * 2]int", "var a [N * 2]int\n\tfmt.Println(len(a))", "6\nok\n"],
+	["[2.0]int", "var a [2.0]int\n\tprintln(len(a))", "2\nok\n"],
+	["['\\x03']int", "var a ['\\x03']int\n\tprintln(len(a))", "3\nok\n"],
+	["[N * 2]int", "var a [N * 2]int\n\tprintln(len(a))", "6\nok\n"],
 	[
 		"[math.MaxInt8]byte",
-		"var a [math.MaxInt8]byte\n\tfmt.Println(len(a))",
+		"var a [math.MaxInt8]byte\n\tprintln(len(a))",
 		"127\nok\n",
 	],
 ]) {
@@ -103,15 +109,15 @@ for (const [name, body] of [
 }
 
 for (const [name, body, want] of [
-	["s[1.0]", "fmt.Println(s[1.0])", "2\nok\n"],
-	["s['\\x01']", "fmt.Println(s['\\x01'])", "2\nok\n"],
-	["s[N - 1]", "fmt.Println(s[N-1])", "3\nok\n"],
+	["s[1.0]", "println(s[1.0])", "2\nok\n"],
+	["s['\\x01']", "println(s['\\x01'])", "2\nok\n"],
+	["s[N - 1]", "println(s[N-1])", "3\nok\n"],
 	["s[1.0:2.0]", "fmt.Println(s[1.0:2.0])", "[2]\nok\n"],
-	["make([]int, 2.0)", "fmt.Println(len(make([]int, 2.0)))", "2\nok\n"],
-	["make([]int, 1, 2.0)", "fmt.Println(cap(make([]int, 1, 2.0)))", "2\nok\n"],
+	["make([]int, 2.0)", "println(len(make([]int, 2.0)))", "2\nok\n"],
+	["make([]int, 1, 2.0)", "println(cap(make([]int, 1, 2.0)))", "2\nok\n"],
 	[
 		"a map keyed by a bool constant",
-		"m := map[bool]int{true: 4}\n\tfmt.Println(m[1 == 1])",
+		"m := map[bool]int{true: 4}\n\tprintln(m[1 == 1])",
 		"4\nok\n",
 	],
 ]) {
@@ -284,7 +290,6 @@ test("len and cap of package and local arrays size arrays (js, both, wasm)", asy
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 var base [3]int
 var a [len(base)]int
@@ -303,7 +308,7 @@ func main() {
 	var e [len(local)]int
 	p := &local
 	var f [len(p)]int
-	fmt.Println(len(a), len(b), len(c), len(d), len(e), len(f), len(later))
+	println(len(a), len(b), len(c), len(d), len(e), len(f), len(later))
 }
 `,
 		"3 3 2 3 4 4 2\n",
@@ -314,7 +319,6 @@ test("a constant built from cap of a later package array works (js, both, wasm)"
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 const k = cap(base)
 
@@ -323,7 +327,7 @@ type B [k * 2]int
 var base = [3]int{}
 
 func main() {
-	fmt.Println(len(B{}), k)
+	println(len(B{}), k)
 }
 `,
 		"6 3\n",

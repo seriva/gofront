@@ -2128,7 +2128,6 @@ test("shadowed type parameter in T(x) call is not substituted (F122)", async () 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type N interface{ ~int }
 type S int
@@ -2143,7 +2142,7 @@ func f[T N](x T) int {
 }
 
 func main() {
-	fmt.Println(f(S(1)))
+	println(f(S(1)))
 }
 `,
 		"16\n",
@@ -2154,7 +2153,6 @@ test("shadowed type parameter in (*T)(x) call is not substituted (S-wb2)", async
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func f[T any](t T) int {
 	{
@@ -2165,7 +2163,7 @@ func f[T any](t T) int {
 }
 
 func main() {
-	fmt.Println(f(1))
+	println(f(1))
 }
 `,
 		"6\n",
@@ -2176,7 +2174,6 @@ test("shadowed type parameter controls: local types and value shadows in generic
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func f1[T any](t T) int {
 	{
@@ -2220,7 +2217,7 @@ func f5[T any](t T) int {
 }
 
 func main() {
-	fmt.Println(f1(1), f2(1), f3(1), f4(1), f5("a"))
+	println(f1(1), f2(1), f3(1), f4(1), f5("a"))
 }
 `,
 		"3 4 7 6 14\n",
@@ -2231,7 +2228,6 @@ test("generic call with local type inside a generic function (F74)", async () =>
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func id[T any](v T) T { return v }
 
@@ -2243,8 +2239,8 @@ func g[T any](v T) T {
 }
 
 func main() {
-	fmt.Println(g(5))
-	fmt.Println(g("hi"))
+	println(g(5))
+	println(g("hi"))
 }
 `,
 		"5\nhi\n",
@@ -2255,14 +2251,13 @@ test("generic call with local type inside a non-generic function (S-wb1)", async
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func id[T any](v T) T { return v }
 
 func g() {
 	type Q struct{ X int }
 	q := id(Q{5})
-	fmt.Println(q.X)
+	println(q.X)
 }
 
 func main() {
@@ -2309,7 +2304,6 @@ test("nested generic types instantiated over local type", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Inner[T any] struct{ V T }
 type Outer[T any] struct{ In Inner[T] }
@@ -2317,7 +2311,7 @@ type Outer[T any] struct{ In Inner[T] }
 func g() {
 	type Q struct{ X int }
 	o := Outer[Q]{In: Inner[Q]{V: Q{X: 5}}}
-	fmt.Println(o.In.V.X)
+	println(o.In.V.X)
 }
 
 func main() {
@@ -2332,7 +2326,6 @@ test("methods on generic type instantiated over local type", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Box[T any] struct{ V T }
 
@@ -2342,9 +2335,9 @@ func (b *Box[T]) Set(v T)    { b.V = v }
 func g() {
 	type Q struct{ X int }
 	b := Box[Q]{V: Q{X: 5}}
-	fmt.Println(b.Get().X)
+	println(b.Get().X)
 	b.Set(Q{X: 9})
-	fmt.Println(b.Get().X)
+	println(b.Get().X)
 }
 
 func main() {
@@ -2418,7 +2411,6 @@ test("method values on type-parameter receivers bind receiver as is", async () =
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type S struct{ X int }
 
@@ -2446,26 +2438,26 @@ func main() {
 	s1 := &S{X: 7}
 	mv1 := getVal(s1)
 	s1.X = 99
-	fmt.Println(mv1())
+	println(mv1())
 
 	// S-wb10: T=*S with union constraint
 	s2 := &S{X: 7}
 	mv2 := getValUnion(s2)
 	s2.X = 99
-	fmt.Println(mv2())
+	println(mv2())
 
 	// Control: T instantiated with interface Valer
 	s3 := &S{X: 7}
 	var v Valer = s3
 	mv3 := getVal(v)
 	s3.X = 99
-	fmt.Println(mv3())
+	println(mv3())
 
 	// Control: T instantiated with value S
 	s4 := S{X: 7}
 	mv4 := getVal(s4)
 	s4.X = 99
-	fmt.Println(mv4())
+	println(mv4())
 }
 `,
 		"99\n99\n99\n7\n",

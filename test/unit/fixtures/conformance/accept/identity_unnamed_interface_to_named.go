@@ -1,6 +1,5 @@
 package main
 
-import "fmt"
 
 type Fooer interface{ Foo() int }
 
@@ -11,7 +10,7 @@ func (T) Foo() int { return 7 }
 func main() {
 	var a interface{ Foo() int } = T{}
 	var b Fooer = a
-	fmt.Println(b.Foo())
+	println(b.Foo())
 }
 
 // Output:

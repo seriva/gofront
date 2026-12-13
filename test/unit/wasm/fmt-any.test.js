@@ -7,100 +7,27 @@ import {
 	assertAllTargetsOutput,
 	assertEqual,
 	assertWasmProgramOutput,
-	compileHybrid,
 	compileHybridProject,
 	compileWasm,
 	instantiateWasm,
+	lazyHybridSuite,
 	section,
-	summarize,
 	test,
 } from "../helpers.js";
 
-function out(body, decls = "", imports = '"fmt"') {
-	const src = `package main
-import (${imports})
-${decls}
-func Main() {
-${body}
-}`;
-	return compileHybrid(src).run("Main").output;
-}
+const runFmtAny = lazyHybridSuite(`package main
+import (
+	"fmt"
+	"time"
+)
 
-section("fmt on WASM: any operands");
-
-test("any holding int, string, float, bool and nil", () => {
-	const o = out(`
-	var a any = 5
-	var s any = "hi"
-	var f any = 2.5
-	var b any = true
-	var n any
-	fmt.Println(a, s, f, b, n)
-	fmt.Println(fmt.Sprint(a), fmt.Sprintf("%v|%d", a, a))`);
-	assertEqual(o, "5 hi 2.5 true <nil>\n5 5|5");
-});
-
-test("time.Duration prints as a count for %d and as text for %v and %s", () => {
-	const o = out(
-		`
-	d := 1500 * time.Millisecond
-	fmt.Println(fmt.Sprintf("%d|%5d|%v|%s", d, d, d, d))`,
-		"",
-		'"fmt"; "time"',
-	);
-	assertEqual(o, "1500000000|1500000000|1.5s|1.5s");
-});
-
-test("any holding a slice, a map, a struct and a struct pointer", () => {
-	const o = out(
-		`
-	var s any = []int{1, 2}
-	var m any = map[string]int{"a": 1}
-	var p any = P{3}
-	var q any = &P{4}
-	fmt.Println(s, m, p, q)`,
-		"type P struct{ A int }",
-	);
-	assertEqual(o, "[1 2] map[a:1] {3} &{4}");
-});
-
-test("an interface-typed operand is formatted by its dynamic value", () => {
-	const o = out(
-		`
-	var s fmt.Stringer = Color(1)
-	fmt.Println(s)`,
-		'type Color int\nfunc (c Color) String() string { return "c" }',
-	);
-	assertEqual(o, "c");
-});
-
-test("Sprintf and Println with a spread []any", () => {
-	const o = out(`
-	xs := []any{1, "a", 2.5}
-	fmt.Println(fmt.Sprintf("%d %s %.1f", xs...))
-	fmt.Println(xs...)
-	fmt.Print(xs...)
-	fmt.Println()`);
-	assertEqual(o, "1 a 2.5\n1 a 2.5\n1a2.5");
-});
-
-test("a nil spread slice has no operands", () => {
-	const o = out(`
-	var xs []any
-	fmt.Println(xs...)
-	fmt.Println(fmt.Sprint(xs...) == "")`);
-	assertEqual(o, "\ntrue");
-});
-
-test("Sprintf with a nil operand prints <nil>", () => {
-	assertEqual(out(`fmt.Println(fmt.Sprintf("%v", nil))`), "<nil>");
-});
-
-section("fmt on WASM: Stringer and error dispatch");
-
-const TYPES = `
+type P struct{ A int }
 type Color int
 func (c Color) String() string { return "color" }
+type Color2 int
+func (c Color2) String() string { return "c" }
+type Color3 int
+func (c Color3) String() string { return "col" }
 type Point struct{ X, Y int }
 func (p Point) String() string { return fmt.Sprintf("(%d,%d)", p.X, p.Y) }
 type Counter struct{ N int }
@@ -109,137 +36,299 @@ type Plain struct{ N int }
 func (c *Plain) String() string { return "plain" }
 type MyErr struct{ Code int }
 func (e *MyErr) Error() string { return fmt.Sprintf("myerr %d", e.Code) }
-`;
+
+type T_u32 struct{}
+func (T_u32) F() uint32 { return ^uint32(0) }
+type S_u struct{ A uint32; B uint64 }
+func two_mv() (int, string) { return 1, "x" }
+type K_map struct{ A int }
+type L_map struct{ S string; N int }
+type Colors_doc []int
+type Pair_doc [2]int
+type Doc_struct struct {
+	C Colors_doc
+	P Pair_doc
+}
+type A_sl struct{ X int }
+type Er_sl struct{ s string }
+func (e Er_sl) Error() string { return "er:" + e.s }
+type Vs_sl struct{}
+func (Vs_sl) String() string { return "vs" }
+type A_ptr struct{}
+func (*A_ptr) String() string { return "ps" }
+type S_any struct{ X any }
+type In_any struct{ V any }
+type Outer_any struct{ In In_any }
+type Wrap_any struct{ O Outer_any }
+type S_slice_any struct {
+	Xs []any
+	U  uint64
+	A  any
+}
+
+func CaseAnyPrimitives() {
+	var a any = 5
+	var s any = "hi"
+	var f any = 2.5
+	var b any = true
+	var n any
+	fmt.Println(a, s, f, b, n)
+	fmt.Println(fmt.Sprint(a), fmt.Sprintf("%v|%d", a, a))
+}
+func CaseDuration() {
+	d := 1500 * time.Millisecond
+	fmt.Println(fmt.Sprintf("%d|%5d|%v|%s", d, d, d, d))
+}
+func CaseAnyContainers() {
+	var s any = []int{1, 2}
+	var m any = map[string]int{"a": 1}
+	var p any = P{3}
+	var q any = &P{4}
+	fmt.Println(s, m, p, q)
+}
+func CaseIfaceDynamic() {
+	var s fmt.Stringer = Color2(1)
+	fmt.Println(s)
+}
+func CaseSpreadAny() {
+	xs := []any{1, "a", 2.5}
+	fmt.Println(fmt.Sprintf("%d %s %.1f", xs...))
+	fmt.Println(xs...)
+	fmt.Print(xs...)
+	fmt.Println()
+}
+func CaseNilSpread() {
+	var xs []any
+	fmt.Println(xs...)
+	fmt.Println(fmt.Sprint(xs...) == "")
+}
+func CaseSprintfNil() {
+	fmt.Println(fmt.Sprintf("%v", nil))
+}
+func CaseColorVerbs() {
+	fmt.Printf("%v|%s|%d\\n", Color(3), Color(3), Color(3))
+}
+func CaseValString() {
+	p := Point{1, 2}
+	fmt.Println(p, &p)
+}
+func CasePtrString() {
+	c := Counter{5}
+	fmt.Println(c, &c)
+}
+func CaseContainerString() {
+	type H struct {
+		C Color
+		c Color
+	}
+	fmt.Println([]Color{1, 2}, map[string]Point{"a": {1, 2}}, H{1, 2})
+}
+func CaseErrAny() {
+	var e any = &MyErr{7}
+	fmt.Println(e, fmt.Errorf("w: %w", &MyErr{8}))
+}
+func CaseNilPtrString() {
+	var c *Plain
+	var p *Point
+	fmt.Println(fmt.Sprint(c), p)
+}
+func CasePtrScalarString() {
+	x := Color3(1)
+	p := &x
+	fmt.Println(p, fmt.Sprint(p))
+}
+func CaseSep1() { fmt.Println("", "|") }
+func CaseSep2() { fmt.Println(0, "a ", true) }
+func CaseSep3() { fmt.Println(2, "", nil) }
+func CaseSep4() { fmt.Println("a", "", "b") }
+func CaseSep5() { fmt.Println("", "", "") }
+func CasePartialPrint() {
+	fmt.Print("x")
+	fmt.Println("a")
+}
+func CaseDirect1() { fmt.Println(1, "a", 2) }
+func CaseDirect2() { fmt.Println(int32(-5), int64(-5), -5, uint8(250), int8(-3)) }
+func CaseUnsigned1() { fmt.Println([1]uint32{3465168386}) }
+func CaseUnsigned2() { fmt.Println(T_u32{}.F(), uint32(3304433030)) }
+func CaseUnsigned3() { fmt.Println(any(uint64(1 << 63))) }
+func CaseUnsigned4() {
+	var u uint = 1 << 63
+	fmt.Println(u, []uint{u}, map[uint32]uint64{4000000000: 1 << 63})
+}
+func CaseUnsigned5() {
+	s := S_u{4000000000, 1 << 63}
+	fmt.Println(s, &s)
+	fmt.Printf("%+v %d\\n", s, s.A)
+}
+func CaseUnsigned6() {
+	var a any = uint32(4000000000)
+	fmt.Println(a, fmt.Sprint(a), fmt.Sprintf("%v|%d", a, a))
+}
+func CasePrintMv() {
+	fmt.Print(two_mv())
+	fmt.Println()
+}
+func CasePtrId1() {
+	x := 1
+	y := 2
+	fmt.Println(fmt.Sprintf("%p|%p|%p", &x, &x, &y))
+}
+func CasePtrId2() {
+	x := 5
+	p := &x
+	fmt.Println(p, p)
+	fmt.Println(fmt.Sprint(p, &x))
+}
+func CaseFuncVal1() { fmt.Println(func() {}) }
+func CaseFuncVal2() {
+	f := func(x int) int { return x }
+	var g func()
+	fmt.Println(f, g)
+	fmt.Println(fmt.Sprint(f))
+}
+func CaseStructMapKeys() {
+	m := map[K_map]int{K_map{2}: 2, K_map{1}: 3}
+	fmt.Println(m)
+	n := map[L_map]int{L_map{"b", 1}: 2, L_map{"a", 9}: 3, L_map{"a", 2}: 4}
+	fmt.Println(n)
+}
+func CaseDocStruct() string {
+	var a any = &Doc_struct{C: Colors_doc{1, 2}, P: Pair_doc{3, 4}}
+	return fmt.Sprint(a)
+}
+func CaseSliceAnyStruct() { fmt.Println([]any{A_sl{1}}) }
+func CaseSliceIfaceMethods() {
+	fmt.Println([]error{Er_sl{"x"}}, []fmt.Stringer{Vs_sl{}}, []any{Vs_sl{}})
+}
+func CaseSliceAnyPtrString() {
+	a := A_ptr{}
+	fmt.Println([]any{&a})
+}
+func CaseStructAnyField() {
+	fmt.Println(S_any{X: 123})
+	fmt.Println(struct{ X any }{123})
+}
+func CaseNestedAnyFields() {
+	fmt.Println(Outer_any{In: In_any{V: "a"}})
+	fmt.Println(&Outer_any{In: In_any{V: 2.5}})
+	fmt.Println(Wrap_any{Outer_any{In: In_any{V: true}}})
+	fmt.Println([]Outer_any{{In: In_any{V: 7}}})
+	fmt.Println(map[string]In_any{"k": {V: 8}})
+	fmt.Println([2]In_any{{V: 1}, {V: "z"}})
+}
+func CaseSliceAnyUint64Field() {
+	fmt.Println(S_slice_any{Xs: []any{1, "b"}, U: 5, A: uint64(9)})
+}
+type Box_wrap[T any] struct{ V T }
+func wrap_box[T any](v T) any { return Box_wrap[T]{v} }
+func CaseGenericWrap() {
+	fmt.Println(wrap_box(1.5))
+	fmt.Printf("%T\\n", wrap_box(2))
+}
+`);
+
+section("fmt on WASM: any operands");
+
+test("any holding int, string, float, bool and nil", () => {
+	assertEqual(
+		runFmtAny("CaseAnyPrimitives").output,
+		"5 hi 2.5 true <nil>\n5 5|5",
+	);
+});
+
+test("time.Duration prints as a count for %d and as text for %v and %s", () => {
+	assertEqual(
+		runFmtAny("CaseDuration").output,
+		"1500000000|1500000000|1.5s|1.5s",
+	);
+});
+
+test("any holding a slice, a map, a struct and a struct pointer", () => {
+	assertEqual(runFmtAny("CaseAnyContainers").output, "[1 2] map[a:1] {3} &{4}");
+});
+
+test("an interface-typed operand is formatted by its dynamic value", () => {
+	assertEqual(runFmtAny("CaseIfaceDynamic").output, "c");
+});
+
+test("Sprintf and Println with a spread []any", () => {
+	assertEqual(runFmtAny("CaseSpreadAny").output, "1 a 2.5\n1 a 2.5\n1a2.5");
+});
+
+test("a nil spread slice has no operands", () => {
+	assertEqual(runFmtAny("CaseNilSpread").output, "\ntrue");
+});
+
+test("Sprintf with a nil operand prints <nil>", () => {
+	assertEqual(runFmtAny("CaseSprintfNil").output, "<nil>");
+});
+
+section("fmt on WASM: Stringer and error dispatch");
 
 test("%v and %s call String, %d keeps the number", () => {
-	assertEqual(
-		out(`fmt.Printf("%v|%s|%d\\n", Color(3), Color(3), Color(3))`, TYPES),
-		"color|color|3",
-	);
+	assertEqual(runFmtAny("CaseColorVerbs").output, "color|color|3");
 });
 
 test("a value-receiver String applies to values and pointers", () => {
-	assertEqual(
-		out(
-			`p := Point{1, 2}
-	fmt.Println(p, &p)`,
-			TYPES,
-		),
-		"(1,2) (1,2)",
-	);
+	assertEqual(runFmtAny("CaseValString").output, "(1,2) (1,2)");
 });
 
 test("a pointer-receiver String applies to pointers only", () => {
-	assertEqual(
-		out(
-			`c := Counter{5}
-	fmt.Println(c, &c)`,
-			TYPES,
-		),
-		"{5} counter=5",
-	);
+	assertEqual(runFmtAny("CasePtrString").output, "{5} counter=5");
 });
 
 test("String is used inside slices, maps and exported fields", () => {
 	assertEqual(
-		out(
-			`type H struct { C Color; c Color }
-	fmt.Println([]Color{1, 2}, map[string]Point{"a": {1, 2}}, H{1, 2})`,
-			TYPES,
-		),
+		runFmtAny("CaseContainerString").output,
 		"[color color] map[a:(1,2)] {color 2}",
 	);
 });
 
 test("Error is used for an error value held in any", () => {
-	assertEqual(
-		out(
-			`var e any = &MyErr{7}
-	fmt.Println(e, fmt.Errorf("w: %w", &MyErr{8}))`,
-			TYPES,
-		),
-		"myerr 7 w: myerr 8",
-	);
+	assertEqual(runFmtAny("CaseErrAny").output, "myerr 7 w: myerr 8");
 });
 
 test("a nil pointer calls a pointer-receiver String", () => {
-	assertEqual(
-		out(
-			`var c *Plain
-	var p *Point
-	fmt.Println(fmt.Sprint(c), p)`,
-			TYPES,
-		),
-		"plain <nil>",
-	);
+	assertEqual(runFmtAny("CaseNilPtrString").output, "plain <nil>");
 });
 
 test("a pointer to a named scalar with a value-receiver String", () => {
-	assertEqual(
-		out(
-			`x := Color(1)
-	p := &x
-	fmt.Println(p, fmt.Sprint(p))`,
-			'type Color int\nfunc (c Color) String() string { return "col" }',
-		),
-		"col col",
-	);
+	assertEqual(runFmtAny("CasePtrScalarString").output, "col col");
 });
 
 section("fmt on WASM: Println separators, unsigned values, func values");
 
 test("Println separates empty and space-ended strings like Go", () => {
-	assertEqual(out(`fmt.Println("", "|")`), " |");
-	assertEqual(out(`fmt.Println(0, "a ", true)`), "0 a  true");
-	assertEqual(out(`fmt.Println(2, "", nil)`), "2  <nil>");
-	assertEqual(out(`fmt.Println("a", "", "b")`), "a  b");
-	assertEqual(out(`fmt.Println("", "", "")`), "  ");
+	assertEqual(runFmtAny("CaseSep1").output, " |");
+	assertEqual(runFmtAny("CaseSep2").output, "0 a  true");
+	assertEqual(runFmtAny("CaseSep3").output, "2  <nil>");
+	assertEqual(runFmtAny("CaseSep4").output, "a  b");
+	assertEqual(runFmtAny("CaseSep5").output, "  ");
 });
 
 test("Println after a partial Print line does not add a space", () => {
-	assertEqual(
-		out(`fmt.Print("x")
-	fmt.Println("a")`),
-		"xa",
-	);
+	assertEqual(runFmtAny("CasePartialPrint").output, "xa");
 });
 
 test("Println keeps plain int and string operands on the direct path", () => {
-	assertEqual(out(`fmt.Println(1, "a", 2)`), "1 a 2");
-	assertEqual(
-		out(`fmt.Println(int32(-5), int64(-5), -5, uint8(250), int8(-3))`),
-		"-5 -5 -5 250 -3",
-	);
+	assertEqual(runFmtAny("CaseDirect1").output, "1 a 2");
+	assertEqual(runFmtAny("CaseDirect2").output, "-5 -5 -5 250 -3");
 });
 
 test("unsigned 32 and 64-bit values print unsigned", () => {
-	assertEqual(out(`fmt.Println([1]uint32{3465168386})`), "[3465168386]");
+	assertEqual(runFmtAny("CaseUnsigned1").output, "[3465168386]");
+	assertEqual(runFmtAny("CaseUnsigned2").output, "4294967295 3304433030");
+	assertEqual(runFmtAny("CaseUnsigned3").output, "9223372036854775808");
 	assertEqual(
-		out(
-			`fmt.Println(T{}.F(), uint32(3304433030))`,
-			`type T struct{}
-func (T) F() uint32 { return ^uint32(0) }`,
-		),
-		"4294967295 3304433030",
-	);
-	assertEqual(out(`fmt.Println(any(uint64(1<<63)))`), "9223372036854775808");
-	assertEqual(
-		out(`var u uint = 1 << 63
-	fmt.Println(u, []uint{u}, map[uint32]uint64{4000000000: 1 << 63})`),
+		runFmtAny("CaseUnsigned4").output,
 		"9223372036854775808 [9223372036854775808] map[4000000000:9223372036854775808]",
 	);
 	assertEqual(
-		out(
-			`s := S{4000000000, 1 << 63}
-	fmt.Println(s, &s)
-	fmt.Printf("%+v %d\\n", s, s.A)`,
-			`type S struct{ A uint32; B uint64 }`,
-		),
+		runFmtAny("CaseUnsigned5").output,
 		"{4000000000 9223372036854775808} &{4000000000 9223372036854775808}\n{A:4000000000 B:9223372036854775808} 4000000000",
 	);
 	assertEqual(
-		out(`var a any = uint32(4000000000)
-	fmt.Println(a, fmt.Sprint(a), fmt.Sprintf("%v|%d", a, a))`),
+		runFmtAny("CaseUnsigned6").output,
 		"4000000000 4000000000 4000000000|4000000000",
 	);
 });
@@ -262,79 +351,31 @@ func Main() {
 });
 
 test("Print takes every result of a multi-value call", () => {
-	assertEqual(
-		out(
-			`fmt.Print(two())
-	fmt.Println()`,
-			`func two() (int, string) { return 1, "x" }`,
-		),
-		"1x",
-	);
+	assertEqual(runFmtAny("CasePrintMv").output, "1x");
 });
 
 test("a pointer to a scalar formats with a stable id per target", () => {
-	assertEqual(
-		out(`x := 1
-	y := 2
-	fmt.Println(fmt.Sprintf("%p|%p|%p", &x, &x, &y))`),
-		"0x1|0x1|0x2",
-	);
+	assertEqual(runFmtAny("CasePtrId1").output, "0x1|0x1|0x2");
 });
 
 test("the same scalar pointer printed twice has one id", () => {
-	assertEqual(
-		out(`x := 5
-	p := &x
-	fmt.Println(p, p)
-	fmt.Println(fmt.Sprint(p, &x))`),
-		"0x1 0x1\n0x1 0x1",
-	);
+	assertEqual(runFmtAny("CasePtrId2").output, "0x1 0x1\n0x1 0x1");
 });
 
 test("func values print as an address-style value, nil as <nil>", () => {
-	assertEqual(out(`fmt.Println(func() {})`), "0x1");
-	assertEqual(
-		out(`f := func(x int) int { return x }
-	var g func()
-	fmt.Println(f, g)
-	fmt.Println(fmt.Sprint(f))`),
-		"0x1 <nil>\n0x1",
-	);
+	assertEqual(runFmtAny("CaseFuncVal1").output, "0x1");
+	assertEqual(runFmtAny("CaseFuncVal2").output, "0x1 <nil>\n0x1");
 });
 
 test("struct map keys print in Go's key order", () => {
 	assertEqual(
-		out(
-			`m := map[K]int{K{2}: 2, K{1}: 3}
-	fmt.Println(m)
-	n := map[L]int{L{"b", 1}: 2, L{"a", 9}: 3, L{"a", 2}: 4}
-	fmt.Println(n)`,
-			`type K struct{ A int }
-type L struct{ S string; N int }`,
-		),
+		runFmtAny("CaseStructMapKeys").output,
 		"map[{1}:3 {2}:2]\nmap[{a 2}:4 {a 9}:3 {b 1}:2]",
 	);
 });
 
 test("fmt prints a struct whose field has a named slice or array type", () => {
-	const src = `
-package main
-
-import "fmt"
-
-type Colors []int
-type Pair [2]int
-type Doc struct {
-	C Colors
-	P Pair
-}
-
-func Main() string {
-	var a any = &Doc{C: Colors{1, 2}, P: Pair{3, 4}}
-	return fmt.Sprint(a)
-}
-`;
-	const { wasmRes, jsRes } = compileHybrid(src).run("Main");
+	const { wasmRes, jsRes } = runFmtAny("CaseDocStruct");
 	assertEqual(wasmRes, "&{[1 2] [3 4]}");
 	assertEqual(wasmRes, jsRes);
 });
@@ -482,63 +523,32 @@ func true
 section("fmt on WASM: interface values inside containers");
 
 test("a slice of any prints the dynamic struct value", () => {
-	const o = out(`fmt.Println([]any{A{1}})`, "type A struct{ X int }");
-	assertEqual(o, "[{1}]");
+	assertEqual(runFmtAny("CaseSliceAnyStruct").output, "[{1}]");
 });
 
 test("slices of error, Stringer and any call the dynamic String/Error method", () => {
-	const o = out(
-		`fmt.Println([]error{Er{"x"}}, []fmt.Stringer{Vs{}}, []any{Vs{}})`,
-		`type Er struct{ s string }
-func (e Er) Error() string { return "er:" + e.s }
-type Vs struct{}
-func (Vs) String() string { return "vs" }`,
-	);
-	assertEqual(o, "[er:x] [vs] [vs]");
+	assertEqual(runFmtAny("CaseSliceIfaceMethods").output, "[er:x] [vs] [vs]");
 });
 
 test("a slice of any holding a pointer calls the pointer receiver String", () => {
-	const o = out(
-		`a := A{}
-	fmt.Println([]any{&a})`,
-		`type A struct{}
-func (*A) String() string { return "ps" }`,
-	);
-	assertEqual(o, "[ps]");
+	assertEqual(runFmtAny("CaseSliceAnyPtrString").output, "[ps]");
 });
 
 section("fmt on WASM: interface fields inside structs");
 
 test("a struct with an any field prints the dynamic value", () => {
-	const o = out(
-		`fmt.Println(S{X: 123})
-	fmt.Println(struct{ X any }{123})`,
-		"type S struct{ X any }",
-	);
-	assertEqual(o, "{123}\n{123}");
+	assertEqual(runFmtAny("CaseStructAnyField").output, "{123}\n{123}");
 });
 
 test("any fields reached through nested structs, pointers and named types print", () => {
-	const o = out(
-		`fmt.Println(Outer{In: In{V: "a"}})
-	fmt.Println(&Outer{In: In{V: 2.5}})
-	fmt.Println(Wrap{Outer{In: In{V: true}}})
-	fmt.Println([]Outer{{In: In{V: 7}}})
-	fmt.Println(map[string]In{"k": {V: 8}})
-	fmt.Println([2]In{{V: 1}, {V: "z"}})`,
-		`type In struct{ V any }
-type Outer struct{ In In }
-type Wrap struct{ O Outer }`,
+	assertEqual(
+		runFmtAny("CaseNestedAnyFields").output,
+		"{{a}}\n&{{2.5}}\n{{{true}}}\n[{{7}}]\nmap[k:{8}]\n[{1} {z}]",
 	);
-	assertEqual(o, "{{a}}\n&{{2.5}}\n{{{true}}}\n[{{7}}]\nmap[k:{8}]\n[{1} {z}]");
 });
 
 test("a struct with a slice of any or an uint64 field printed with an any field", () => {
-	const o = out(
-		`fmt.Println(S{Xs: []any{1, "b"}, U: 5, A: uint64(9)})`,
-		"type S struct {\n\tXs []any\n\tU uint64\n\tA any\n}",
-	);
-	assertEqual(o, "{[1 b] 5 9}");
+	assertEqual(runFmtAny("CaseSliceAnyUint64Field").output, "{[1 b] 5 9}");
 });
 
 section("fmt: types of another package held in an any");
@@ -651,14 +661,7 @@ ${body}
 }
 
 test("generic struct instantiations built inside generic functions", () => {
-	const o = out(
-		`
-	fmt.Println(wrap(1.5))
-	fmt.Printf("%T\\n", wrap(2))`,
-		`type Box[T any] struct{ V T }
-func wrap[T any](v T) any { return Box[T]{v} }`,
-	);
-	assertEqual(o, "{1.5}\nmain.Box[int]");
+	assertEqual(runFmtAny("CaseGenericWrap").output, "{1.5}\nmain.Box_wrap[int]");
 });
 
 test("a wasm package that uses encoding/json and testing.T builds a valid module", () => {
@@ -872,5 +875,3 @@ func main() {
 		'struct { *main.L } {X:1}|struct { *main.L } {{1 2}}\nstruct { main.Pair[int] } {P:{A:1 B:2}}|struct { main.L "json:\\"b\\"" } {B:{X:1}}\n',
 	);
 });
-
-summarize();

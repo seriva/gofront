@@ -21,7 +21,6 @@ test("for _, v = range m with &v taken stores through the box", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	m := map[string]int{"a": 1}
@@ -29,7 +28,7 @@ func main() {
 	p := &v
 	for _, v = range m {
 	}
-	fmt.Println(*p)
+	println(*p)
 }
 `,
 		"1\n",
@@ -40,7 +39,6 @@ test("for k = range m with &k taken stores the key through the box", async () =>
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	m := map[string]int{"a": 1}
@@ -48,7 +46,7 @@ func main() {
 	p := &k
 	for k = range m {
 	}
-	fmt.Println(*p)
+	println(*p)
 }
 `,
 		"a\n",
@@ -59,7 +57,6 @@ test("key and value both assigned into address-taken variables", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	m := map[int]int{7: 9}
@@ -67,7 +64,7 @@ func main() {
 	pk, pv := &k, &v
 	for k, v = range m {
 	}
-	fmt.Println(*pk, *pv)
+	println(*pk, *pv)
 }
 `,
 		"7 9\n",
@@ -78,7 +75,6 @@ test("for k, v = range m with only &v taken still assigns k", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	m := map[string]int{"a": 1}
@@ -87,7 +83,7 @@ func main() {
 	p := &v
 	for k, v = range m {
 	}
-	fmt.Println(k, *p)
+	println(k, *p)
 }
 `,
 		"a 1\n",
@@ -98,7 +94,6 @@ test("for k, v = range m with only &k taken still assigns v", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	m := map[string]int{"a": 1}
@@ -107,7 +102,7 @@ func main() {
 	p := &k
 	for k, v = range m {
 	}
-	fmt.Println(*p, v)
+	println(*p, v)
 }
 `,
 		"a 1\n",
@@ -120,7 +115,6 @@ test("for _, v = range s with &v taken stores through the box", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	s := []int{10, 20}
@@ -128,7 +122,7 @@ func main() {
 	p := &v
 	for _, v = range s {
 	}
-	fmt.Println(*p)
+	println(*p)
 }
 `,
 		"20\n",
@@ -139,14 +133,13 @@ test("for _, r = range str with &r taken stores through the box", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	var r rune
 	p := &r
 	for _, r = range "ab" {
 	}
-	fmt.Println(*p)
+	println(*p)
 }
 `,
 		"98\n",
@@ -157,7 +150,6 @@ test("for i = range s with &i taken stores through the box", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	s := []int{10, 20}
@@ -165,7 +157,7 @@ func main() {
 	p := &i
 	for i = range s {
 	}
-	fmt.Println(*p)
+	println(*p)
 }
 `,
 		"1\n",
@@ -176,7 +168,6 @@ test("for i, v = range str with &i and &v taken stores both", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	var i int
@@ -184,7 +175,7 @@ func main() {
 	pi, pr := &i, &r
 	for i, r = range "xé" {
 	}
-	fmt.Println(*pi, *pr)
+	println(*pi, *pr)
 }
 `,
 		"1 233\n",
@@ -195,7 +186,6 @@ test("for i, v = range array with &v taken stores through the box", async () => 
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	a := [3]int{1, 2, 3}
@@ -203,7 +193,7 @@ func main() {
 	pi, pv := &i, &v
 	for i, v = range a {
 	}
-	fmt.Println(*pi, *pv)
+	println(*pi, *pv)
 }
 `,
 		"2 3\n",
@@ -214,14 +204,13 @@ test("for i = range n with &i taken stores through the box", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	var i int
 	p := &i
 	for i = range 3 {
 	}
-	fmt.Println(*p)
+	println(*p)
 }
 `,
 		"2\n",
@@ -268,21 +257,20 @@ test("range 3 into int32, a string range into int and map keys still assign", as
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	var i int32
 	for i = range 3 {
 	}
-	fmt.Println(i)
+	println(i)
 	var j int
 	for j = range "abc" {
 	}
-	fmt.Println(j)
+	println(j)
 	var k string
 	for k = range map[string]int{"a": 1} {
 	}
-	fmt.Println(k)
+	println(k)
 }
 `,
 		"2\n2\na\n",
@@ -764,7 +752,6 @@ test("range-over-func assignment through an int pointer used nowhere else compil
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func seq(yield func(int) bool) {
 	yield(5)
@@ -775,7 +762,7 @@ func main() {
 	p := &v
 	for *p = range seq {
 	}
-	fmt.Println(v)
+	println(v)
 }
 `,
 		"5\n",

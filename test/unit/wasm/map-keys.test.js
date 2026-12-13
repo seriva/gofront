@@ -121,14 +121,13 @@ test("a hashable struct key still works", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type S struct{ a int }
 
 func main() {
 	m := map[any]int{}
 	m[S{1}] = 7
-	fmt.Println(m[S{1}], len(m))
+	println(m[S{1}], len(m))
 }
 `,
 		"7 1\n",
@@ -169,24 +168,23 @@ test("array keys of a map[any] are found again by value", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	m := map[any]int{}
 	m[[2]int{1, 2}] = 1
-	fmt.Println(len(m), m[[2]int{1, 2}])
+	println(len(m), m[[2]int{1, 2}])
 	a, b := 1, 2
 	m[[2]int{a, b}]++
 	k := [2]int{a, b}
 	_, ok := m[[2]int{2, 1}]
-	fmt.Println(len(m), m[k], ok)
+	println(len(m), m[k], ok)
 	n := map[any]int{}
 	n[[2]string{"a", "b"}] = 3
 	n[[1]int{5}] = 2
 	n[5] = 3
-	fmt.Println(len(n), n[[1]int{5}], n[[2]string{"a", "b"}])
+	println(len(n), n[[1]int{5}], n[[2]string{"a", "b"}])
 	delete(n, [1]int{5})
-	fmt.Println(len(n), n[5])
+	println(len(n), n[5])
 }
 `,
 		"1 1\n1 2 false\n3 2 3\n2 3\n",
@@ -197,7 +195,6 @@ test("many array keys of a map[any] hash by their elements", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type P struct{ X, Y int }
 
@@ -209,7 +206,7 @@ func main() {
 	m[[1]P{{1, 2}}] = 7
 	m[[2]float64{0, 1}] = 8
 	m[[1]any{"x"}] = 9
-	fmt.Println(len(m), m[[2]int{150, 300}], m[[1]P{{1, 2}}], m[[2]float64{0, 1}], m[[1]any{"x"}])
+	println(len(m), m[[2]int{150, 300}], m[[1]P{{1, 2}}], m[[2]float64{0, 1}], m[[1]any{"x"}])
 }
 `,
 		"203 150 7 8 9\n",
@@ -279,7 +276,6 @@ test("an anonymous struct with an array field is a map key", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	a := struct {
@@ -292,13 +288,13 @@ func main() {
 		S string
 		A [2]int
 	}]int{a: 10}
-	fmt.Println(m[a])
+	println(m[a])
 	b := a
 	b.A[1] = 5
 	v, ok := m[b]
-	fmt.Println(v, ok, len(m))
+	println(v, ok, len(m))
 	m[b] = 20
-	fmt.Println(m[a], m[b], len(m))
+	println(m[a], m[b], len(m))
 }
 `,
 		"10\n0 false 1\n10 20 2\n",
@@ -309,15 +305,14 @@ test("an anonymous struct key set and read through a variable", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	m := map[struct{ X int }]int{}
 	u := struct{ X int }{1}
 	m[u] = 10
-	fmt.Println(m[u], m[struct{ X int }{1}], m[struct{ X int }{2}])
+	println(m[u], m[struct{ X int }{1}], m[struct{ X int }{2}])
 	delete(m, u)
-	fmt.Println(len(m))
+	println(len(m))
 }
 `,
 		"10 10 0\n0\n",
@@ -328,7 +323,6 @@ test("an anonymous struct with an embedded field is a map key", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type P struct{ N int }
 
@@ -341,13 +335,13 @@ func main() {
 		P
 		M int
 	}]int{k: 3}
-	fmt.Println(m[k], m[struct {
+	println(m[k], m[struct {
 		P
 		M int
 	}{P{1}, 2}])
 	k.N = 9
 	_, ok := m[k]
-	fmt.Println(ok)
+	println(ok)
 }
 `,
 		"3 3\nfalse\n",
@@ -358,7 +352,6 @@ test("an anonymous struct key keeps its identity inside map[any]", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type P struct{ S []int }
 
@@ -366,7 +359,7 @@ func main() {
 	p := &P{[]int{1}}
 	k := struct{ *P }{p}
 	m := map[any]int{k: 7}
-	fmt.Println(m[k])
+	println(m[k])
 }
 `,
 		"7\n",
@@ -452,7 +445,6 @@ test("an embedded struct field and a field of the same name are different key ty
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type P struct{ A int }
 type E struct{ P }
@@ -463,11 +455,11 @@ func main() {
 	m[struct{ P }{P{1}}] = 10
 	m[struct{ P P }{P{1}}] = 20
 	m[struct{ P }{P{1}}] += 0
-	fmt.Println(len(m))
+	println(len(m))
 	a, b := struct{ P }{P{1}}, struct{ P P }{P{1}}
 	m[a] = 10
 	m[b] = 20
-	fmt.Println(m[a], m[b], len(m))
+	println(m[a], m[b], len(m))
 }
 `,
 		"2\n10 20 2\n",
@@ -478,27 +470,26 @@ test("an array key in a map[any] differs from other types holding the same eleme
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	m := map[any]int{}
 	m[[2]int{1, 2}] = 1
 	m["1,2"] = 2
-	fmt.Println(len(m))
+	println(len(m))
 	m2 := map[any]int{}
 	m2[[2]any{1, "1"}] = 1
 	m2[[2]any{"1", 1}] = 2
-	fmt.Println(len(m2))
+	println(len(m2))
 	m3 := map[any]int{}
 	m3[[1]string{"a"}] = 1
 	m3["a"] = 2
 	m3[[1]any{"a"}] = 3
-	fmt.Println(len(m3))
+	println(len(m3))
 	m4 := map[any]int{}
 	m4[[2]int{1, 2}] = 1
 	m4[[2]int8{1, 2}] = 1
 	m4[[2]float64{1, 2}] = 1
-	fmt.Println(len(m4))
+	println(len(m4))
 }
 `,
 		"2\n2\n3\n3\n",
@@ -509,7 +500,6 @@ test("distinct struct types holding equal values are distinct map[any] keys (S-k
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type A struct{ X int }
 type B struct{ X int }
@@ -519,12 +509,12 @@ func main() {
 	m[A{1}] = 1
 	m[B{1}] = 2
 	m[struct{ X int }{1}] = 3
-	fmt.Println(len(m), m[A{1}], m[B{1}], m[struct{ X int }{1}])
+	println(len(m), m[A{1}], m[B{1}], m[struct{ X int }{1}])
 	n := map[any]int{}
 	n[struct{ X int }{1}] = 1
 	n[struct{ Y int }{1}] = 2
 	n[struct{ X string }{"1"}] = 3
-	fmt.Println(len(n))
+	println(len(n))
 }
 `,
 		"3 1 2 3\n3\n",
@@ -567,7 +557,6 @@ test("a struct key holding a pointer to itself is a key (F154)", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type N struct {
 	P *N
@@ -580,10 +569,10 @@ func main() {
 	v := *n
 	m := map[N]int{}
 	m[v] = 1
-	fmt.Println(len(m), m[v])
+	println(len(m), m[v])
 	a := map[any]int{}
 	a[v] = 2
-	fmt.Println(len(a), a[v])
+	println(len(a), a[v])
 }
 `,
 		"1 1\n1 2\n",
@@ -615,7 +604,6 @@ test("a struct pointer is one map[any] key with and without any(...)", async () 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type S struct{ X int }
 
@@ -623,15 +611,15 @@ func main() {
 	s := &S{1}
 	m := map[any]int{}
 	m[any(s)] = 2
-	fmt.Println(m[s], m[any(s)], len(m))
+	println(m[s], m[any(s)], len(m))
 	m[s] = 3
-	fmt.Println(len(m), m[s])
+	println(len(m), m[s])
 	v := *s
 	t := &S{1}
 	m[t] = 4
-	fmt.Println(len(m), m[s], m[t], m[v])
+	println(len(m), m[s], m[t], m[v])
 	m[v] = 9
-	fmt.Println(len(m), m[v])
+	println(len(m), m[v])
 }
 `,
 		"2 2 1\n1 3\n2 3 4 0\n3 9\n",
@@ -642,7 +630,6 @@ test("anonymous struct keys holding a struct value and defined array types stay 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type L struct{ N int }
 type MA2 [1][1]int
@@ -653,12 +640,12 @@ func main() {
 	m := map[any]int{}
 	m[struct{ L }{}] = 1
 	m[struct{ L }{L{N: 1}}] = 2
-	fmt.Println(len(m))
+	println(len(m))
 	k := map[any]int{}
 	k[any(MA2{{1}})] = 1
 	k[any(GA[SN]{{1}})] = 3
 	k[any([1][1]int{{1}})] = 4
-	fmt.Println(len(k), k[MA2{{1}}], k[GA[SN]{{1}}])
+	println(len(k), k[MA2{{1}}], k[GA[SN]{{1}}])
 }
 `,
 		"2\n3 1 3\n",
@@ -1022,7 +1009,6 @@ test("generic code keys a map[any] by the dynamic type of its type-parameter val
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type S struct{ X int }
 type MyInt int
@@ -1050,8 +1036,8 @@ func main() {
 	put[any](m, S{2}, 11)
 	put(m, struct{ Y int }{3}, 12)
 	put(m, 2+1i, 13)
-	fmt.Println(len(m), get(m, S{1}), get(m, s1), get(m, s2), get(m, [2]int{1, 2}), get(m, A2{1, 2}), get(m, MyInt(1)), get(m, 1), get(m, "1"), get(m, 1.5), get(m, S{2}), get(m, struct{ Y int }{3}), get(m, 2+1i))
-	fmt.Println(m[S{1}], m[s1], m[[2]int{1, 2}], m[A2{1, 2}], m[MyInt(1)], m[S{2}], m[struct{ Y int }{3}], m[2+1i])
+	println(len(m), get(m, S{1}), get(m, s1), get(m, s2), get(m, [2]int{1, 2}), get(m, A2{1, 2}), get(m, MyInt(1)), get(m, 1), get(m, "1"), get(m, 1.5), get(m, S{2}), get(m, struct{ Y int }{3}), get(m, 2+1i))
+	println(m[S{1}], m[s1], m[[2]int{1, 2}], m[A2{1, 2}], m[MyInt(1)], m[S{2}], m[struct{ Y int }{3}], m[2+1i])
 }
 `,
 		"12 2 3 4 5 6 7 8 9 10 11 12 13\n2 3 5 6 7 11 12 13\n",
@@ -1244,7 +1230,6 @@ test("a type parameter past the tenth keys its interface values by dynamic type"
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type G[T0, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10 comparable] struct{ K T10 }
 type H[T0, T1, T2, T3, T4, T5, T6, T7, T8, T9, T10, T11 comparable] struct {
@@ -1258,7 +1243,7 @@ func main() {
 	m := map[GA]int{}
 	m[GA{K: 1}] = 1
 	m[GA{K: "1"}] = 2
-	fmt.Println(len(m), m[GA{K: 1}], m[GA{K: "1"}])
+	println(len(m), m[GA{K: 1}], m[GA{K: "1"}])
 	n := map[HA]int{}
 	n[HA{}] = 1
 	n[HA{A: [2]any{1, 2}}] = 2
@@ -1266,7 +1251,7 @@ func main() {
 	n[HA{A: [2]any{"1", 2}}] = 4
 	n[HA{S: struct{ X any }{1}}] = 5
 	n[HA{S: struct{ X any }{"1"}}] = 6
-	fmt.Println(len(n), n[HA{A: [2]any{"1", 2}}], n[HA{S: struct{ X any }{"1"}}])
+	println(len(n), n[HA{A: [2]any{"1", 2}}], n[HA{S: struct{ X any }{"1"}}])
 }
 `,
 		"2 1 2\n5 4 6\n",
@@ -1277,7 +1262,6 @@ test("a generic instance is a different map[any] key type from a type named like
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Pair[T any] struct{ V T }
 type Pairint struct{ V int }
@@ -1286,16 +1270,16 @@ type Bint int
 
 func main() {
 	m := map[any]int{Pair[int]{1}: 1, Pairint{1}: 2}
-	fmt.Println(len(m), m[Pair[int]{1}], m[Pairint{1}])
+	println(len(m), m[Pair[int]{1}], m[Pairint{1}])
 	n := map[any]int{B[int](1): 1, Bint(1): 2}
-	fmt.Println(len(n), n[B[int](1)], n[Bint(1)])
+	println(len(n), n[B[int](1)], n[Bint(1)])
 	var p *Pair[int]
 	var q *Pair[string]
 	var r *Pairint
 	o := map[any]int{p: 1, q: 2, r: 3}
-	fmt.Println(len(o), o[p], o[q], o[r])
+	println(len(o), o[p], o[q], o[r])
 	s := map[any]int{Pair[Pair[int]]{}: 1, Pair[Pairint]{}: 2}
-	fmt.Println(len(s), s[Pair[Pair[int]]{}], s[Pair[Pairint]{}])
+	println(len(s), s[Pair[Pair[int]]{}], s[Pair[Pairint]{}])
 }
 `,
 		"2 1 2\n2 1 2\n3 1 2 3\n2 1 2\n",

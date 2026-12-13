@@ -445,24 +445,23 @@ test("a *p target mentioning an assigned pointer binds its operand first", async
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	a, b := 1, 2
 	p := &a
 	p, *p = &b, 0
-	fmt.Println(a, b)
+	println(a, b)
 
 	x, y := 10, 20
 	q := &x
 	q, *q = &y, 99
-	fmt.Println(x, y, *q)
+	println(x, y, *q)
 
 	c, d := 1, 2
 	r := &c
 	for k := 0; k < 1; r, *r, k = &d, 7, k+1 {
 	}
-	fmt.Println(c, d)
+	println(c, d)
 }
 `,
 		`0 2
@@ -476,7 +475,6 @@ test("a field or element target mentioned by a later dereference binds it first"
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type SP struct{ P *int }
 
@@ -484,18 +482,18 @@ func main() {
 	sa, sb := 1, 2
 	sp := SP{P: &sa}
 	sp.P, *sp.P = &sb, 99
-	fmt.Println(sa, sb)
+	println(sa, sb)
 
 	xa, xb := 1, 2
 	xs := []*int{&xa}
 	xs[0], *xs[0] = &xb, 99
-	fmt.Println(xa, xb)
+	println(xa, xb)
 
 	fa, fb := 1, 2
 	fp := SP{P: &fa}
 	for k := 0; k < 1; fp.P, *fp.P, k = &fb, 99, k+1 {
 	}
-	fmt.Println(fa, fb)
+	println(fa, fb)
 }
 `,
 		`99 2
@@ -624,14 +622,13 @@ test("a non-strict comma-ok define runs the key call once (C1)", async () => {
 	await assertJsTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	n := 0
 	k := func() string { n++; return "x" }
 	m := map[string]int{"x": 1}
 	v, ok := m[k()]
-	fmt.Println(v, ok, n)
+	println(v, ok, n)
 }
 `,
 		"1 true 1\n",
@@ -642,14 +639,13 @@ test("an if initializer comma-ok runs the key call once (C2)", async () => {
 	await assertJsTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	n := 0
 	k := func() string { n++; return "x" }
 	m := map[string]int{"x": 1}
 	if v, ok := m[k()]; ok {
-		fmt.Println(v, n)
+		println(v, n)
 	}
 }
 `,

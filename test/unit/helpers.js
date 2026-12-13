@@ -304,6 +304,16 @@ export function compileHybrid(source, options = {}) {
 	}
 	assertValidWasm(wasm);
 
+	const wasmModule = new WebAssembly.Module(wasm);
+	// A linked module imports the facade's closure callers for the
+	// exported functions that take or return a func.
+	const closureEnv = {};
+	for (const imp of WebAssembly.Module.imports(wasmModule))
+		if (imp.module === "env" && imp.name.startsWith("__invoke$"))
+			closureEnv[imp.name] = () => {
+				throw new Error("a closure crossed the host boundary");
+			};
+
 	return {
 		js,
 		wasm,
@@ -369,20 +379,10 @@ export function compileHybrid(source, options = {}) {
 			let wasmRes;
 			let wasmErr = null;
 			try {
-				// A linked module imports the facade's closure callers for the
-				// exported functions that take or return a func.
-				const env = {};
-				for (const imp of WebAssembly.Module.imports(
-					new WebAssembly.Module(wasm),
-				))
-					if (imp.module === "env" && imp.name.startsWith("__invoke$"))
-						env[imp.name] = () => {
-							throw new Error("a closure crossed the host boundary");
-						};
-				const { exports } = instantiateWasm(wasm, {
+				const { exports } = instantiateWasm(wasmModule, {
 					stringTable,
 					stdout: (msg) => wasmLines.push(msg),
-					extraImports: { env },
+					extraImports: { env: closureEnv },
 				});
 				if (typeof exports[fnName] === "function") {
 					wasmRes = exports[fnName](...args);
@@ -432,6 +432,17 @@ export function compileHybrid(source, options = {}) {
 				output: wasmLines.join("\n"),
 			};
 		},
+	};
+}
+
+// Compiles `source` lazily on first call and delegates to `.run(fnName, args)`
+// so a suite of independent test cases compiles once while skipping work when
+// filtered out by `--fast` or `--grep`.
+export function lazyHybridSuite(source, options = {}) {
+	let compiled = null;
+	return (fnName = "Main", args = []) => {
+		if (!compiled) compiled = compileHybrid(source, options);
+		return compiled.run(fnName, args);
 	};
 }
 
@@ -555,6 +566,24 @@ export function firstDiff(want, got) {
 	return `line ${i + 1}: want ${JSON.stringify(w[i] ?? "<EOF>")}, got ${JSON.stringify(g[i] ?? "<EOF>")}`;
 }
 
+async function runProgramInDir(
+	dir,
+	{ target = "both", natives = true, stdlibRoot } = {},
+) {
+	let res;
+	try {
+		res = compileFiles([join(dir, "main.go")], {
+			forceTarget: target,
+			natives,
+			...(stdlibRoot && { stdlibRoot }),
+		});
+	} catch (e) {
+		throw new Error(`${target} compile failed:\n${e.message}`);
+	}
+	if (target === "wasm") assertValidWasm(res.wasm);
+	return await runProgramModule(res.js, res.wasm ?? null);
+}
+
 // Compiles `source` as one package `target` (`js`, `both` or `wasm`), runs
 // `main` and returns its stdout.  `natives: false` compiles with the native
 // registries off (the Go bodies of `//gofront:native` functions run);
@@ -564,20 +593,9 @@ export async function runProgram(
 	source,
 	{ target = "both", natives = true, stdlibRoot, files = {} } = {},
 ) {
-	return withTempDir({ ...files, "main.go": source }, async (dir) => {
-		let res;
-		try {
-			res = compileFiles([join(dir, "main.go")], {
-				forceTarget: target,
-				natives,
-				...(stdlibRoot && { stdlibRoot }),
-			});
-		} catch (e) {
-			throw new Error(`${target} compile failed:\n${e.message}`);
-		}
-		if (target === "wasm") assertValidWasm(res.wasm);
-		return await runProgramModule(res.js, res.wasm ?? null);
-	});
+	return withTempDir({ ...files, "main.go": source }, (dir) =>
+		runProgramInDir(dir, { target, natives, stdlibRoot }),
+	);
 }
 
 // `both` as the JS side, `wasm`, or a plain `js` package.
@@ -590,22 +608,23 @@ const TARGET_LABELS = { both: "js", wasm: "wasm", js: "js package" };
 export async function assertOutput(
 	source,
 	expected,
-	{ targets = ["both", "wasm"], natives = [true], stdlibRoot, files } = {},
+	{ targets = ["both", "wasm"], natives = [true], stdlibRoot, files = {} } = {},
 ) {
-	for (const n of natives) {
-		for (const target of targets) {
-			const got = await runProgram(source, {
-				target,
-				natives: n,
-				stdlibRoot,
-				files,
-			});
-			if (got === expected) continue;
-			throw new Error(
-				`${TARGET_LABELS[target]} (natives ${n ? "on" : "off"}) output differs from real Go at ${firstDiff(expected, got)}`,
-			);
+	return withTempDir({ ...files, "main.go": source }, async (dir) => {
+		for (const n of natives) {
+			for (const target of targets) {
+				const got = await runProgramInDir(dir, {
+					target,
+					natives: n,
+					stdlibRoot,
+				});
+				if (got === expected) continue;
+				throw new Error(
+					`${TARGET_LABELS[target]} (natives ${n ? "on" : "off"}) output differs from real Go at ${firstDiff(expected, got)}`,
+				);
+			}
 		}
-	}
+	});
 }
 
 export async function compileHybridProgram(source, options = {}) {

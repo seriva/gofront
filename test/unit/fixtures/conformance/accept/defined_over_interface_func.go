@@ -1,6 +1,5 @@
 package main
 
-import "fmt"
 
 type S struct{}
 
@@ -17,8 +16,8 @@ func main() {
 	_, ok := a.(S)
 	var c A = S{}
 	_, ok2 := c.(S)
-	fmt.Println(ok, ok2)
-	var g G = func() { fmt.Println("hi") }
+	println(ok, ok2)
+	var g G = func() { println("hi") }
 	g()
 }
 

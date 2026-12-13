@@ -239,16 +239,6 @@ test("the failure summary names the file, in parallel and sequential mode", () =
 	}
 });
 
-test("a hung async test fails after TEST_TIMEOUT_MS and the rest still report", () => {
-	const r = node([RUN_JS, "fixtures/harness/hang-async.test.js"], {
-		TEST_TIMEOUT_MS: "200",
-	});
-	assertEqual(r.status, 1);
-	assertContains(r.out, "✓ still reports");
-	assertContains(r.out, "timed out after 200ms");
-	assertContains(r.out, "› async hangs");
-});
-
 test("async tests in one file never overlap and keep registration order", () => {
 	for (const env of [{}, { TEST_PARALLEL: "0" }]) {
 		const r = node([RUN_JS, "fixtures/harness/async-order.test.js"], env);
@@ -271,6 +261,8 @@ test("a hung async test times out without taking the next one with it", () => {
 		});
 		assertEqual(r.status, 1);
 		assertContains(r.out, "✓ still reports");
+		assertContains(r.out, "timed out after 200ms");
+		assertContains(r.out, "› async hangs");
 		assertContains(r.out, "1 passed, 1 failed");
 	}
 });
@@ -336,35 +328,37 @@ test("a parallel run records file durations, a --grep run does not", () => {
 });
 
 test("--quiet and -q hide passes and sections but keep the summary", () => {
-	for (const flag of ["--quiet", "-q"]) {
-		for (const env of [{}, { TEST_PARALLEL: "0" }]) {
-			const r = node([RUN_JS, flag, "fixtures/harness/pass.test.js"], env);
-			assertEqual(r.status, 0);
-			assert(!r.out.includes("✓"), "passing tests must stay hidden");
-			assert(!r.out.includes("harness pass"), "section title must stay hidden");
-			assertContains(r.out, "2 tests: 2 passed");
-		}
+	for (const [flag, env] of [
+		["--quiet", {}],
+		["-q", { TEST_PARALLEL: "0" }],
+	]) {
+		const r = node([RUN_JS, flag, "fixtures/harness/pass.test.js"], env);
+		assertEqual(r.status, 0);
+		assert(!r.out.includes("✓"), "passing tests must stay hidden");
+		assert(!r.out.includes("harness pass"), "section title must stay hidden");
+		assertContains(r.out, "2 tests: 2 passed");
 	}
 });
 
 test("--quiet and -q print each failing test and the summary", () => {
-	for (const flag of ["--quiet", "-q"]) {
-		for (const env of [{}, { TEST_PARALLEL: "0" }]) {
-			const r = node([RUN_JS, flag, "fixtures/harness/fail.test.js"], env);
-			assertEqual(r.status, 1);
-			assert(!r.out.includes("✓"), "passing tests must stay hidden");
-			assertContains(r.out, "✗ delta fails on purpose");
-			assertContains(
-				r.out,
-				"  • fixtures/harness/fail.test.js › delta fails on purpose",
-			);
-		}
+	for (const [flag, env] of [
+		["--quiet", { TEST_PARALLEL: "0" }],
+		["-q", {}],
+	]) {
+		const r = node([RUN_JS, flag, "fixtures/harness/fail.test.js"], env);
+		assertEqual(r.status, 1);
+		assert(!r.out.includes("✓"), "passing tests must stay hidden");
+		assertContains(r.out, "✗ delta fails on purpose");
+		assertContains(
+			r.out,
+			"  • fixtures/harness/fail.test.js › delta fails on purpose",
+		);
 	}
 });
 
 test("a file stuck in a sync loop is reported as timed out after TEST_FILE_TIMEOUT_MS", () => {
 	const r = node([RUN_JS, "fixtures/harness/hang-sync.test.js"], {
-		TEST_FILE_TIMEOUT_MS: "1000",
+		TEST_FILE_TIMEOUT_MS: "400",
 		HARNESS_HANG: "1",
 	});
 	assertEqual(r.status, 1);

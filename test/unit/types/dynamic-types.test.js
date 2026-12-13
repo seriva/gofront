@@ -24,7 +24,6 @@ test("defined func type is not an unnamed func; nil defined slice keeps its type
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type G func(s string) string
 type S []int
@@ -32,7 +31,7 @@ type S []int
 func main() {
 	_, ok := any(func(s string) string { return s }).(G)
 	_, ok2 := any(S(nil)).(S)
-	fmt.Println(ok, ok2)
+	println(ok, ok2)
 }
 `,
 		"false true\n",
@@ -43,7 +42,6 @@ test("converting a func to a defined type does not tag the shared func", async (
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type G func(s string) string
 
@@ -54,7 +52,7 @@ func main() {
 	var b any = id
 	_, ok1 := a.(G)
 	_, ok2 := b.(G)
-	fmt.Println(ok1, ok2)
+	println(ok1, ok2)
 }
 `,
 		"true false\n",
@@ -380,22 +378,21 @@ test("arrays in an any compare element by element", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type P struct{ X, Y int }
 
 func main() {
 	var k, k2 any = [2]int{1, 2}, [2]int{1, 2}
-	fmt.Println(k == k2)
+	println(k == k2)
 	var a, b any = [1]P{{1, 2}}, [1]P{{1, 2}}
-	fmt.Println(a == b)
+	println(a == b)
 	var c, d any = [2]int{1, 2}, [2]int{1, 3}
-	fmt.Println(c == d, c != d)
+	println(c == d, c != d)
 	var e, f any = [2]int{1, 2}, [2]int32{1, 2}
-	fmt.Println(e == f)
+	println(e == f)
 	var s, t any = [2]string{"a", "b"}, [2]string{"a", "b"}
 	var u, v any = [3]int{1, 2, 3}, [2]int{1, 2}
-	fmt.Println(s == t, u == v, k == s)
+	println(s == t, u == v, k == s)
 }
 `,
 		"true\ntrue\nfalse true\nfalse\ntrue false false\n",
@@ -408,7 +405,6 @@ test("a named array in an any is not the unnamed array", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type A [2]int
 
@@ -416,11 +412,11 @@ func main() {
 	var k any = A{1, 2}
 	_, ok := k.([2]int)
 	var j any = [2]int{1, 2}
-	fmt.Println(ok, k == j)
+	println(ok, k == j)
 	_, ok2 := k.(A)
-	fmt.Println(ok2, k == any(A{1, 2}), k == any(A{1, 3}))
+	println(ok2, k == any(A{1, 2}), k == any(A{1, 3}))
 	_, ok3 := j.(A)
-	fmt.Println(ok3)
+	println(ok3)
 }
 `,
 		"false false\ntrue true false\nfalse\n",
@@ -431,7 +427,6 @@ test("type switch tells a named array from its unnamed type", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type A [2]int
 
@@ -446,7 +441,7 @@ func name(v any) string {
 }
 
 func main() {
-	fmt.Println(name(A{1, 2}), name([2]int{1, 2}), name(1))
+	println(name(A{1, 2}), name([2]int{1, 2}), name(1))
 }
 `,
 		"A unnamed other\n",
@@ -457,7 +452,6 @@ test("a named slice in an any is not the unnamed slice", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type S []int
 
@@ -467,7 +461,7 @@ func main() {
 	_, ok2 := k.(S)
 	var j any = []int{1}
 	_, ok3 := j.(S)
-	fmt.Println(ok, ok2, ok3)
+	println(ok, ok2, ok3)
 }
 `,
 		"false true false\n",
@@ -502,7 +496,6 @@ test("a type switch tells a named slice from its unnamed type in either order", 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type S []int
 
@@ -527,7 +520,7 @@ func b(v any) string {
 }
 
 func main() {
-	fmt.Println(a(S{1}), a([]int{1}), b(S{1}), b([]int{1}), a(nil))
+	println(a(S{1}), a([]int{1}), b(S{1}), b([]int{1}), a(nil))
 }
 `,
 		"S []int S []int other\n",
@@ -540,13 +533,12 @@ test("named and unnamed arrays are distinct map[any] keys", async () => {
 	await assertWasmProgramOutput(
 		`package main
 
-import "fmt"
 
 type A [2]int
 
 func main() {
 	m := map[any]int{A{1, 2}: 1}
-	fmt.Println(m[[2]int{1, 2}], m[A{1, 2}])
+	println(m[[2]int{1, 2}], m[A{1, 2}])
 }
 `,
 		"0 1\n",
@@ -739,7 +731,6 @@ test("arrays that share a wasm type are distinct types in an any", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type A [2]int
 
@@ -756,7 +747,7 @@ func main() {
 	var d any = [2]int{1, 2}
 	_, ok7 := d.([2]int)
 	_, ok8 := d.([3]int)
-	fmt.Println(ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8)
+	println(ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8)
 }
 `,
 		"false true false true false true true false\n",
@@ -791,11 +782,10 @@ test("arrays of different element types are distinct map[any] keys", async () =>
 	await assertWasmProgramOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	m := map[any]int{[2]int{1, 2}: 1}
-	fmt.Println(m[[2]int{1, 2}], m[[2]int64{1, 2}], m[[2]int{1, 3}])
+	println(m[[2]int{1, 2}], m[[2]int64{1, 2}], m[[2]int{1, 3}])
 }
 `,
 		"1 0 0\n",
@@ -835,7 +825,6 @@ test("slices of 64-bit integers are tagged per Go type in an any", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	var a any = []int64{1}
@@ -850,8 +839,8 @@ func main() {
 	_, ok7 := c.([]int64)
 	var d any = []float32{1}
 	_, ok8 := d.([]float64)
-	fmt.Println(ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8)
-	fmt.Println(c.([]int)[0], a.([]int64)[0])
+	println(ok1, ok2, ok3, ok4, ok5, ok6, ok7, ok8)
+	println(c.([]int)[0], a.([]int64)[0])
 }
 `,
 		"false false true false true true false false\n1 1\n",
@@ -862,7 +851,6 @@ test("a type switch picks the slice of 64-bit integers by Go type", async () => 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func name(v any) string {
 	switch v.(type) {
@@ -877,7 +865,7 @@ func name(v any) string {
 }
 
 func main() {
-	fmt.Println(name([]int64{1}), name([]int{1}), name([]uint64{1}), name([]uint{1}))
+	println(name([]int64{1}), name([]int{1}), name([]uint64{1}), name([]uint{1}))
 }
 `,
 		"int64 int uint64 other\n",
@@ -906,7 +894,6 @@ test("maps with key or value types that share a wasm type are distinct in an any
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	var a any = map[string]int64{"a": 1}
@@ -918,8 +905,8 @@ func main() {
 	var c any = map[string]int{"a": 1}
 	_, ok5 := c.(map[string]int)
 	_, ok6 := c.(map[string]uint)
-	fmt.Println(ok1, ok2, ok3, ok4, ok5, ok6)
-	fmt.Println(a.(map[string]int64)["a"], b.(map[int]string)[1], c.(map[string]int)["a"])
+	println(ok1, ok2, ok3, ok4, ok5, ok6)
+	println(a.(map[string]int64)["a"], b.(map[int]string)[1], c.(map[string]int)["a"])
 }
 `,
 		"false true false true true false\n1 x 1\n",
@@ -958,14 +945,13 @@ test("a nil map in an any keeps its type", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	var m map[string]int64
 	var a any = m
 	_, ok1 := a.(map[string]int)
 	got, ok2 := a.(map[string]int64)
-	fmt.Println(a == nil, ok1, ok2, got == nil)
+	println(a == nil, ok1, ok2, got == nil)
 }
 `,
 		"false false true true\n",
@@ -1033,7 +1019,6 @@ test("a slice built in a generic function matches its type in a type switch", as
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func mk[V any](v V) any { return []V{v} }
 
@@ -1048,7 +1033,7 @@ func name(v any) string {
 }
 
 func main() {
-	fmt.Println(name(mk(1)), name(mk("a")), name(mk(1.5)), name([]int{1}))
+	println(name(mk(1)), name(mk("a")), name(mk(1.5)), name([]int{1}))
 }
 `,
 		"int string other int\n",
@@ -1061,7 +1046,6 @@ test("a nil defined slice asserted out of an any is nil", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type S []int
 type M map[string]int
@@ -1070,17 +1054,17 @@ func main() {
 	var s S
 	var a any = s
 	ns, _ := a.(S)
-	fmt.Println(ns == nil, len(ns))
+	println(ns == nil, len(ns))
 	ns2 := a.(S)
-	fmt.Println(ns2 == nil, len(ns2))
+	println(ns2 == nil, len(ns2))
 	switch v := a.(type) {
 	case S:
-		fmt.Println(v == nil, len(v))
+		println(v == nil, len(v))
 	}
 	var m M
 	var b any = m
 	nm, _ := b.(M)
-	fmt.Println(nm == nil, len(nm))
+	println(nm == nil, len(nm))
 }
 `,
 		"true 0\ntrue 0\ntrue 0\ntrue 0\n",
@@ -1091,17 +1075,16 @@ test("a non-nil defined slice asserted out of an any is not nil", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type S []int
 
 func main() {
 	var a any = S{1}
 	ns, _ := a.(S)
-	fmt.Println(ns == nil, len(ns))
+	println(ns == nil, len(ns))
 	var e any = S{}
 	es := e.(S)
-	fmt.Println(es == nil, len(es))
+	println(es == nil, len(es))
 }
 `,
 		"false 1\nfalse 0\n",
@@ -1372,14 +1355,13 @@ test("a map of funcs with a bool key keeps its exact type in assertions", async 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	var a any = map[bool]func(){}
 	_, ok := a.(map[bool]func())
 	_, ok2 := a.(map[bool]func(int))
 	_, ok3 := a.(map[string]func())
-	fmt.Println(ok, ok2, ok3)
+	println(ok, ok2, ok3)
 }
 `,
 		"true false false\n",
@@ -1666,7 +1648,6 @@ test("generic defined slice type arguments are part of its dynamic type (F110)",
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type GS[T any] []T
 
@@ -1675,7 +1656,7 @@ func main() {
 	var ags any = gs
 	_, ok := ags.(GS[string])
 	_, ok2 := ags.(GS[int])
-	fmt.Println(ok, ok2)
+	println(ok, ok2)
 }
 `,
 		"false true\n",
@@ -1686,7 +1667,6 @@ test("anonymous struct type arguments are substituted in generic assertions (F11
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type GF[T any] func(T)
 
@@ -1704,7 +1684,7 @@ func main() {
 	v := makeS[int]()
 	_, okC := v.(GF[struct{ a int }])
 	_, okW := v.(GF[struct{ a string }])
-	fmt.Println(okC, okW, checkS[int](v), checkS[string](v))
+	println(okC, okW, checkS[int](v), checkS[string](v))
 }
 `,
 		"true false true false\n",
@@ -1715,7 +1695,6 @@ test("anonymous interface type arguments tell generic func instances apart (F117
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type GF[T any] func(T)
 
@@ -1730,7 +1709,7 @@ func main() {
 	b1 := boxGF(g1)
 	_, ok1 := b1.(GF[interface{ Foo() int }])
 	_, ok2 := b1.(GF[interface{ Bar() string }])
-	fmt.Println(ok1, assertGFT[interface{ Foo() int }](b1), ok2, assertGFT[interface{ Bar() string }](b1))
+	println(ok1, assertGFT[interface{ Foo() int }](b1), ok2, assertGFT[interface{ Bar() string }](b1))
 }
 `,
 		"true true false false\n",
@@ -1741,7 +1720,6 @@ test("a pointer to a generic slice asserts with its substituted element type (F1
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Box struct{ N int }
 
@@ -1756,7 +1734,7 @@ func assertSlicePtr[T any](a any) bool {
 }
 
 func main() {
-	fmt.Println(assertSlicePtr[Box](boxAny(Box{1})), assertSlicePtr[int](boxAny(Box{1})))
+	println(assertSlicePtr[Box](boxAny(Box{1})), assertSlicePtr[int](boxAny(Box{1})))
 }
 `,
 		"true false\n",
@@ -1767,7 +1745,6 @@ test("unnamed interface element types with different method sets are different t
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type G[T any] []T
 
@@ -1778,7 +1755,7 @@ func main() {
 	var y any = G[interface{ Foo() }]{}
 	_, ok3 := y.(G[interface{ Bar() }])
 	_, ok4 := y.(G[interface{ Foo() }])
-	fmt.Println(ok1, ok2, ok3, ok4)
+	println(ok1, ok2, ok3, ok4)
 }
 `,
 		"false true false true\n",
@@ -1789,7 +1766,6 @@ test("a func type argument mentioning a type parameter is substituted (S-dyn7)",
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type G[T any] struct{ F func(T) }
 
@@ -1800,7 +1776,7 @@ func check[T any](x any) bool {
 
 func main() {
 	var x any = G[func(int)]{}
-	fmt.Println(check[int](x), check[string](x))
+	println(check[int](x), check[string](x))
 }
 `,
 		"true false\n",
@@ -1811,7 +1787,6 @@ test("same-type comparisons of boxed complex64, generic named and named pointer 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type IntM[T any] int
 type IP *int
@@ -1819,7 +1794,7 @@ type IP *int
 func main() {
 	var c complex64 = 1 + 2i
 	x := 3
-	fmt.Println(any(c) == any(c), any(IntM[int](7)) == any(IntM[int](7)), any(IP(&x)) == any(IP(&x)))
+	println(any(c) == any(c), any(IntM[int](7)) == any(IntM[int](7)), any(IP(&x)) == any(IP(&x)))
 }
 `,
 		"true true true\n",
@@ -2037,7 +2012,6 @@ test("a type switch tells complex128, complex64 and an re/im struct apart (F108)
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func kind(a any) string {
 	switch a.(type) {
@@ -2056,10 +2030,10 @@ func main() {
 	var c128 complex128
 	var c64 complex64
 	var ri struct{ re, im float64 }
-	fmt.Println(kind(c128), kind(c64), kind(ri), kind(struct{ x, y float64 }{}))
+	println(kind(c128), kind(c64), kind(ri), kind(struct{ x, y float64 }{}))
 	_, ok := any(ri).(complex128)
 	_, ok2 := any(c128).(struct{ re, im float64 })
-	fmt.Println(ok, ok2)
+	println(ok, ok2)
 }
 `,
 		"c128 c64 reim other\nfalse false\n",
@@ -2089,7 +2063,6 @@ test("an assertion to a pointer to a type parameter checks the instantiated poin
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Box struct{ N int }
 
@@ -2099,7 +2072,7 @@ func assertPtrT[T any](x any) bool {
 }
 
 func main() {
-	fmt.Println(assertPtrT[Box](any(&Box{1})), assertPtrT[Box](any(Box{1})), assertPtrT[int](any(new(int))), assertPtrT[int](any(new(string))), assertPtrT[Box](any(new(int))))
+	println(assertPtrT[Box](any(&Box{1})), assertPtrT[Box](any(Box{1})), assertPtrT[int](any(new(int))), assertPtrT[int](any(new(string))), assertPtrT[Box](any(new(int))))
 }
 `,
 		"true false true false false\n",
@@ -2110,7 +2083,6 @@ test("generic assertions to slice, map, array, func, struct and pointer types ch
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func as[V any](x any) bool {
 	_, ok := x.(V)
@@ -2124,16 +2096,16 @@ type S []int
 type M map[string]int
 
 func main() {
-	fmt.Println(as[[]int]([]int{1}), as[[]int]("s"), as[[]int]([]string{"a"}), as[[]int](5), as[[]int](nil))
-	fmt.Println(as[map[string]int](map[string]int{}), as[map[string]int](map[string]string{}), as[map[string]int](3), as[map[string]int]([]int{}))
-	fmt.Println(as[[2]int]([2]int{1, 2}), as[[2]int]([3]int{}), as[[2]int]([2]string{}), as[[2]int]("s"))
-	fmt.Println(as[Vec](Vec{}), as[Vec]([2]int{}), as[S](S{}), as[S]([]int{}), as[M](M{}), as[M](map[string]int{}))
-	fmt.Println(as[func()](func() {}), as[func()](3), as[func(int)](func() {}))
-	fmt.Println(as[struct{ X int }](struct{ X int }{}), as[struct{ X int }](struct{ Y int }{}), as[struct{ X int }](3))
+	println(as[[]int]([]int{1}), as[[]int]("s"), as[[]int]([]string{"a"}), as[[]int](5), as[[]int](nil))
+	println(as[map[string]int](map[string]int{}), as[map[string]int](map[string]string{}), as[map[string]int](3), as[map[string]int]([]int{}))
+	println(as[[2]int]([2]int{1, 2}), as[[2]int]([3]int{}), as[[2]int]([2]string{}), as[[2]int]("s"))
+	println(as[Vec](Vec{}), as[Vec]([2]int{}), as[S](S{}), as[S]([]int{}), as[M](M{}), as[M](map[string]int{}))
+	println(as[func()](func() {}), as[func()](3), as[func(int)](func() {}))
+	println(as[struct{ X int }](struct{ X int }{}), as[struct{ X int }](struct{ Y int }{}), as[struct{ X int }](3))
 	ps := &[]int{}
 	pa := &[2]int{}
 	pb := &[3]int{}
-	fmt.Println(as[*int](new(int)), as[*string](new(int)), as[PS](ps), as[PS](new(int)), as[PA](pa), as[PA](pb))
+	println(as[*int](new(int)), as[*string](new(int)), as[PS](ps), as[PS](new(int)), as[PA](pa), as[PA](pb))
 }
 `,
 		"true false false false false\ntrue false false false\ntrue false false false\ntrue false true false true false\ntrue false false\ntrue false false\ntrue false true false true false\n",
@@ -2350,7 +2322,6 @@ test("type switches on composite types of a type parameter match the instantiate
 	await assertJsTargetsOutput(
 		`package main
 
-import "fmt"
 
 type N struct{ A int }
 type Str string
@@ -2388,7 +2359,7 @@ func main() {
 		struct{ a byte }{}, struct{ a any }{}, struct{ a N }{}, struct{ a []int }{},
 	}
 	for i, x := range xs {
-		fmt.Println(i, kind[byte](x), kind[rune](x), kind[any](x), kind[error](x), kind[N](x), kind[Str](x), kind[int](x), kind[[]int](x), kind[*N](x), kind[*int](x))
+		println(i, kind[byte](x), kind[rune](x), kind[any](x), kind[error](x), kind[N](x), kind[Str](x), kind[int](x), kind[[]int](x), kind[*N](x), kind[*int](x))
 	}
 }
 `,
@@ -2400,7 +2371,6 @@ test("an assertion to *T for a type parameter checks the type arguments of a gen
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Wrap[T any] struct{ V T }
 type Pair[K comparable, V any] struct {
@@ -2419,9 +2389,9 @@ func nilPtrOf[T any]() any { var p *T; return p }
 func mk[T any]() any { return &Wrap[T]{} }
 
 func main() {
-	fmt.Println(assertPtrT[Wrap[int]](any(&Wrap[string]{"a"})), assertPtrT[Wrap[string]](nilPtrOf[Wrap[int]]()), assertPtrT[IntM[int]](any(new(IntM[string]))), assertPtrT[IntM[string]](nilPtrOf[IntM[int]]()))
-	fmt.Println(assertPtrT[Wrap[int]](any(&Wrap[int]{1})), assertPtrT[Wrap[int]](nilPtrOf[Wrap[int]]()), assertPtrT[IntM[int]](any(new(IntM[int]))), assertPtrT[IntM[string]](nilPtrOf[IntM[string]]()))
-	fmt.Println(assertPtrT[Pair[int, string]](any(&Pair[int, string]{})), assertPtrT[Pair[int, string]](any(&Pair[int, int]{})), assertPtrT[Wrap[int]](mk[int]()), assertPtrT[Wrap[int]](mk[string]()))
+	println(assertPtrT[Wrap[int]](any(&Wrap[string]{"a"})), assertPtrT[Wrap[string]](nilPtrOf[Wrap[int]]()), assertPtrT[IntM[int]](any(new(IntM[string]))), assertPtrT[IntM[string]](nilPtrOf[IntM[int]]()))
+	println(assertPtrT[Wrap[int]](any(&Wrap[int]{1})), assertPtrT[Wrap[int]](nilPtrOf[Wrap[int]]()), assertPtrT[IntM[int]](any(new(IntM[int]))), assertPtrT[IntM[string]](nilPtrOf[IntM[string]]()))
+	println(assertPtrT[Pair[int, string]](any(&Pair[int, string]{})), assertPtrT[Pair[int, string]](any(&Pair[int, int]{})), assertPtrT[Wrap[int]](mk[int]()), assertPtrT[Wrap[int]](mk[string]()))
 }
 `,
 		"false false false false\ntrue true true true\ntrue false true false\n",
@@ -2517,7 +2487,6 @@ test("struct field names and tags spelled like byte, rune or any are not type na
 	await assertJsTargetsOutput(
 		`package main
 
-import "fmt"
 
 type G[T any] struct{ V T }
 
@@ -2529,8 +2498,8 @@ func main() {
 	_, ok2 := y.(G[struct{ byte int }])
 	var z any = G[struct{ X int \`json:"any"\` }]{}
 	_, ok3 := z.(G[struct{ X int \`json:"interface {}"\` }])
-	fmt.Println(ok, ok2, ok3)
-	fmt.Println(as[struct{ rune rune }](struct{ rune int32 }{}), as[struct{ uint8 int }](struct{ byte int }{}), as[G[uint8]](G[byte]{}), as[G[interface{}]](G[any]{}))
+	println(ok, ok2, ok3)
+	println(as[struct{ rune rune }](struct{ rune int32 }{}), as[struct{ uint8 int }](struct{ byte int }{}), as[G[uint8]](G[byte]{}), as[G[interface{}]](G[any]{}))
 }
 `,
 		"false true false\ntrue false true true\n",
@@ -2578,7 +2547,6 @@ test("an assertion to a type argument checks pointers, anonymous structs and def
 	await assertJsTargetsOutput(
 		`package main
 
-import "fmt"
 
 type GS[T any] []T
 type GM[T any] map[string]T
@@ -2610,16 +2578,16 @@ func wrapG[T any](x any) bool       { return as[*G[T]](x) }
 func wrapIface[T any](x any) bool   { return as[interface{ M() }](x) }
 
 func main() {
-	fmt.Println(wrapPtr[string](any(new(int))), wrapPtr[int](any(new(int))), wrapPtr[S](any(&S{})), wrapPtr[S](any(new(int))), wrapPtr[MyInt](any(new(int))), wrapPtr[MyInt](any(new(MyInt))), wrapPtr[G[int]](any(&G[string]{})), wrapPtr[G[int]](any(&G[int]{})))
-	fmt.Println(wrapPtrPtr[int](any(new(*int))), wrapPtrPtr[string](any(new(*int))))
-	fmt.Println(as[struct{ byte }](struct{ uint8 }{}), as[G[struct{ byte }]](G[struct{ uint8 }]{}), as[struct{ byte }](struct{ byte }{}), as[*struct{ byte }](&struct{ uint8 }{}))
-	fmt.Println(as[*GS[int]](any(new(GS[string]))), as[*GM[int]](any(new(GM[string]))), as[*GA[int]](any(new(GA[string]))), as[*GF[int]](any(new(GF[string]))), as[*MySlice](any(new([]int))), as[*MyFunc](any(new(func(int) int))), as[*MyMap](any(new(map[string]int))), as[*MyArr](any(new([2]int))))
-	fmt.Println(as[*GS[int]](any(new(GS[int]))), as[*GM[int]](any(new(GM[int]))), as[*GA[int]](any(new(GA[int]))), as[*GF[int]](any(new(GF[int]))), as[*MySlice](any(new(MySlice))), as[*MyFunc](any(new(MyFunc))), as[*MyMap](any(new(MyMap))), as[*MyArr](any(new(MyArr))))
-	fmt.Println(wrapAnon[int](any(struct{ a int }{1})), wrapAnon[string](any(struct{ a int }{1})), wrapAnonPtr[int](any(&struct{ a int }{1})), wrapAnonPtr[string](any(&struct{ a int }{1})))
-	fmt.Println(wrapSlice[int](any([]*int{})), wrapSlice[string](any([]*int{})), wrapMap[int](any(map[string]*int{})), wrapMap[string](any(map[string]*int{})), wrapFunc[int](any(func(int) *int { return nil })), wrapFunc[string](any(func(int) *int { return nil })), wrapArr[int](any([2]*int{})), wrapArr[string](any([2]*int{})))
-	fmt.Println(wrapGS[int](any(new(GS[int]))), wrapGS[string](any(new(GS[int]))), wrapGSv[int](any(GS[int]{})), wrapGSv[string](any(GS[int]{})), wrapG[int](any(&G[int]{})), wrapG[string](any(&G[int]{})))
-	fmt.Println(wrapIface[int](any(MyInt(1))), wrapIface[int](any(1)))
-	fmt.Println(as[*MyInt](any(new(MyInt))), as[*MyInt](any(new(int))), as[*S](any(&S{})), as[*S](any(&G[int]{})), as[*G[int]](any(&G[int]{})), as[*G[int]](any(&G[string]{})), as[**int](any(new(*int))), as[**int](any(new(*string))))
+	println(wrapPtr[string](any(new(int))), wrapPtr[int](any(new(int))), wrapPtr[S](any(&S{})), wrapPtr[S](any(new(int))), wrapPtr[MyInt](any(new(int))), wrapPtr[MyInt](any(new(MyInt))), wrapPtr[G[int]](any(&G[string]{})), wrapPtr[G[int]](any(&G[int]{})))
+	println(wrapPtrPtr[int](any(new(*int))), wrapPtrPtr[string](any(new(*int))))
+	println(as[struct{ byte }](struct{ uint8 }{}), as[G[struct{ byte }]](G[struct{ uint8 }]{}), as[struct{ byte }](struct{ byte }{}), as[*struct{ byte }](&struct{ uint8 }{}))
+	println(as[*GS[int]](any(new(GS[string]))), as[*GM[int]](any(new(GM[string]))), as[*GA[int]](any(new(GA[string]))), as[*GF[int]](any(new(GF[string]))), as[*MySlice](any(new([]int))), as[*MyFunc](any(new(func(int) int))), as[*MyMap](any(new(map[string]int))), as[*MyArr](any(new([2]int))))
+	println(as[*GS[int]](any(new(GS[int]))), as[*GM[int]](any(new(GM[int]))), as[*GA[int]](any(new(GA[int]))), as[*GF[int]](any(new(GF[int]))), as[*MySlice](any(new(MySlice))), as[*MyFunc](any(new(MyFunc))), as[*MyMap](any(new(MyMap))), as[*MyArr](any(new(MyArr))))
+	println(wrapAnon[int](any(struct{ a int }{1})), wrapAnon[string](any(struct{ a int }{1})), wrapAnonPtr[int](any(&struct{ a int }{1})), wrapAnonPtr[string](any(&struct{ a int }{1})))
+	println(wrapSlice[int](any([]*int{})), wrapSlice[string](any([]*int{})), wrapMap[int](any(map[string]*int{})), wrapMap[string](any(map[string]*int{})), wrapFunc[int](any(func(int) *int { return nil })), wrapFunc[string](any(func(int) *int { return nil })), wrapArr[int](any([2]*int{})), wrapArr[string](any([2]*int{})))
+	println(wrapGS[int](any(new(GS[int]))), wrapGS[string](any(new(GS[int]))), wrapGSv[int](any(GS[int]{})), wrapGSv[string](any(GS[int]{})), wrapG[int](any(&G[int]{})), wrapG[string](any(&G[int]{})))
+	println(wrapIface[int](any(MyInt(1))), wrapIface[int](any(1)))
+	println(as[*MyInt](any(new(MyInt))), as[*MyInt](any(new(int))), as[*S](any(&S{})), as[*S](any(&G[int]{})), as[*G[int]](any(&G[int]{})), as[*G[int]](any(&G[string]{})), as[**int](any(new(*int))), as[**int](any(new(*string))))
 }
 `,
 		"false true true false false true false true\ntrue false\nfalse false true false\nfalse false false false false false false false\ntrue true true true true true true true\ntrue false true false\ntrue false true false true false true false\ntrue false true false true false\ntrue false\ntrue false true false true false true false\n",
@@ -2789,13 +2757,12 @@ test("a boxed defined complex type compares by value (F129)", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type MyC complex128
 type OtherC complex128
 
 func main() {
-	fmt.Println(any(MyC(1+2i)) == any(MyC(1+2i)), any(MyC(1+2i)) == any(MyC(2+2i)), any(MyC(1+2i)) == any(OtherC(1+2i)), any(MyC(1+2i)) == any(1+2i))
+	println(any(MyC(1+2i)) == any(MyC(1+2i)), any(MyC(1+2i)) == any(MyC(2+2i)), any(MyC(1+2i)) == any(OtherC(1+2i)), any(MyC(1+2i)) == any(1+2i))
 }
 `,
 		"true false false false\n",
@@ -2829,7 +2796,6 @@ test("generic named, typed nil and named pointer boxes compare through == and !=
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type IntM[T any] int
 type Wrap[T any] struct{ v T }
@@ -2837,9 +2803,9 @@ type IntPtr *int
 
 func main() {
 	var np IntPtr
-	fmt.Println(any(IntM[int](7)) == any(IntM[string](7)), any(IntM[int](7)) != any(IntM[string](7)), any(IntM[int](7)) == any(IntM[int](7)))
-	fmt.Println(any((*Wrap[int])(nil)) == any((*Wrap[string])(nil)), any((*Wrap[int])(nil)) == any((*Wrap[int])(nil)))
-	fmt.Println(any(np) == nil, any(np) != nil, any(np) == any(IntPtr(nil)), any(np) == any((*int)(nil)))
+	println(any(IntM[int](7)) == any(IntM[string](7)), any(IntM[int](7)) != any(IntM[string](7)), any(IntM[int](7)) == any(IntM[int](7)))
+	println(any((*Wrap[int])(nil)) == any((*Wrap[string])(nil)), any((*Wrap[int])(nil)) == any((*Wrap[int])(nil)))
+	println(any(np) == nil, any(np) != nil, any(np) == any(IntPtr(nil)), any(np) == any((*int)(nil)))
 }
 `,
 		"false true true\nfalse true\nfalse true true false\n",
@@ -3010,18 +2976,17 @@ test("anonymous struct types in an any differ by field types and tags", async ()
 	await assertJsTargetsOutput(
 		`package main
 
-import "fmt"
 
 type S struct{ X float64 }
 
 func main() {
-	fmt.Println(any(struct{ X int }{1}) == any(struct{ X any }{1}), any(struct{ X int }{1}) == any(struct{ X float64 }{1}))
-	fmt.Println(any(struct {
+	println(any(struct{ X int }{1}) == any(struct{ X any }{1}), any(struct{ X int }{1}) == any(struct{ X float64 }{1}))
+	println(any(struct {
 		X int \`json:"a"\`
 	}{1}) == any(struct {
 		X int \`json:"b"\`
 	}{1}), any(struct{ X int }{1}) == any(struct{ X int }{1}), any(struct{ X int }{1}) != any(struct{ X int }{2}))
-	fmt.Println(any(struct{ X []int }{}) == any(struct{ X any }{}), any(S{1}) == any(struct{ X float64 }{1}))
+	println(any(struct{ X []int }{}) == any(struct{ X any }{}), any(S{1}) == any(struct{ X float64 }{1}))
 }
 `,
 		"false false\nfalse true true\nfalse false\n",
@@ -3603,18 +3568,17 @@ test("string starting with key-encoding prefix does not collide in map[any]", as
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	m := map[any]int{1: 2, "\x01number:1": 7, "\x01nil": 9, "\x01\x01x": 11}
-	fmt.Println(len(m), m[1], m["\x01number:1"], m["\x01nil"], m["\x01\x01x"])
+	println(len(m), m[1], m["\x01number:1"], m["\x01nil"], m["\x01\x01x"])
 	found := 0
 	for k, v := range m {
 		if s, ok := k.(string); ok && s == "\x01number:1" {
 			found = v
 		}
 	}
-	fmt.Println(found)
+	println(found)
 }
 `,
 		"4 2 7 9 11\n7\n",
@@ -3625,7 +3589,6 @@ test("pointer to boxed defined non-struct keys by target in map[any]", async () 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type B[T any] int
 
@@ -3636,7 +3599,7 @@ func main() {
 	y := B[int](5)
 	var a, b, c any = &x, &x, &y
 	m := map[any]int{a: 1}
-	fmt.Println(m[b], m[c])
+	println(m[b], m[c])
 }
 `,
 		"1 0\n",

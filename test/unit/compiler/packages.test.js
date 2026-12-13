@@ -1940,12 +1940,11 @@ for (const target of ["js", "both", "wasm"]) {
 			{
 				"util/util.go": `package util
 
-import "fmt"
 
 var V = 3
 
-func init() { fmt.Println("util init", V) }
-func init() { fmt.Println("util init 2") }
+func init() { println("util init", V) }
+func init() { println("util init 2") }
 `,
 				"main.go": `package main
 
@@ -2566,7 +2565,6 @@ func main() { X := 10; X++; fmt.Println(X, Get()); { Get := 5; fmt.Println(Get) 
 section("imported member names beside locals");
 
 const SHARED_NAMES_PKG = `package a
-import "fmt"
 var X = 1
 var Q = 2
 var cnt = 1
@@ -2574,7 +2572,7 @@ var S = "s"
 var Map = 1
 func Add(v int) int { return v + cnt }
 func Error() int { return 1 }
-func Set(v int) { fmt.Println("set", v) }
+func Set(v int) { println("set", v) }
 `;
 
 // [name, main body, want, extra declarations, extra imports]

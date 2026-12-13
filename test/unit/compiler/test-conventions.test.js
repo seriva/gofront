@@ -21,12 +21,12 @@ function testFiles(dir) {
 // A negative test must check the message, not just that some error exists.
 const WEAK_NEGATIVE = /assert\(\s*[A-Za-z_.]*errors\.length\s*(>|!==)\s*0/;
 
-// Scan `source` for assertThrows( calls (declarations ignored) and return the
+// Scan `source` for calls to `fnName(` (declarations ignored) and return the
 // 1-based line of each call that passes fewer than two arguments.
-export function findBareAssertThrows(source) {
+function findBareAssertionCall(source, fnName) {
 	const code = maskNonCode(source);
 	const out = [];
-	const re = /(?<![\w.$])assertThrows\(/g;
+	const re = new RegExp(`(?<![\\w.$])${fnName}\\(`, "g");
 	let m = re.exec(code);
 	while (m !== null) {
 		const isDecl =
@@ -34,6 +34,40 @@ export function findBareAssertThrows(source) {
 		if (!isDecl && countArgs(code, m.index + m[0].length) < 2)
 			out.push(code.slice(0, m.index).split("\n").length);
 		m = re.exec(code);
+	}
+	return out;
+}
+
+export function findBareAssertThrows(source) {
+	return findBareAssertionCall(source, "assertThrows");
+}
+
+export function findBareAssertRejects(source) {
+	return findBareAssertionCall(source, "assertRejects");
+}
+
+// 1-based lines where `summarize(` is called outside an `argv[1]` or
+// `__GOFRONT_TEST_RUNNER` guard (unguarded calls double-print in workers).
+export function findUnguardedSummarize(source) {
+	const code = maskNonCode(source);
+	const lines = code.split("\n");
+	const out = [];
+	const re = /(?<![\w.$])summarize\(/g;
+	for (let m = re.exec(code); m !== null; m = re.exec(code)) {
+		const isDecl =
+			code.slice(Math.max(0, m.index - 9), m.index) === "function ";
+		if (isDecl) continue;
+		const lineNum = code.slice(0, m.index).split("\n").length;
+		let guarded = false;
+		for (let i = lineNum - 1; i >= Math.max(0, lineNum - 5); i--) {
+			const line = lines[i];
+			if (i < lineNum - 1 && (line.includes("}") || line.includes(";"))) break;
+			if (line.includes("argv[1]") || line.includes("__GOFRONT_TEST_RUNNER")) {
+				guarded = true;
+				break;
+			}
+		}
+		if (!guarded) out.push(lineNum);
 	}
 	return out;
 }
@@ -304,6 +338,24 @@ test("findDuplicateTestNames ignores names inside comments and strings", () => {
 	assertEqual(JSON.stringify(findDuplicateTestNames(src)), "[]");
 });
 
+test("findBareAssertRejects flags 1-arg calls and ignores 2-arg controls", () => {
+	const src = [
+		"async function assertRejects(fn, substring) {}",
+		"await assertRejects(async () => a());",
+		'await assertRejects(async () => b(), "boom");',
+	].join("\n");
+	assertEqual(JSON.stringify(findBareAssertRejects(src)), JSON.stringify([2]));
+});
+
+test("findUnguardedSummarize flags bare calls and allows argv[1] guards", () => {
+	const src = [
+		"if (process.argv[1] === fileURLToPath(import.meta.url)) summarize();",
+		"summarize();",
+		"// summarize();",
+	].join("\n");
+	assertEqual(JSON.stringify(findUnguardedSummarize(src)), JSON.stringify([2]));
+});
+
 test("every assertThrows call checks the thrown error message", () => {
 	const bare = [];
 	for (const file of testFiles(UNIT_DIR)) {
@@ -312,6 +364,26 @@ test("every assertThrows call checks the thrown error message", () => {
 			bare.push(`${relative(UNIT_DIR, file)}:${line}`);
 	}
 	assertEqual(bare.join("\n"), "");
+});
+
+test("every assertRejects call checks the rejected error message", () => {
+	const bare = [];
+	for (const file of testFiles(UNIT_DIR)) {
+		if (file.endsWith("test-conventions.test.js")) continue;
+		for (const line of findBareAssertRejects(readFileSync(file, "utf8")))
+			bare.push(`${relative(UNIT_DIR, file)}:${line}`);
+	}
+	assertEqual(bare.join("\n"), "");
+});
+
+test("no test file calls summarize() without a direct-run guard", () => {
+	const unguarded = [];
+	for (const file of testFiles(UNIT_DIR)) {
+		if (file.endsWith("test-conventions.test.js")) continue;
+		for (const line of findUnguardedSummarize(readFileSync(file, "utf8")))
+			unguarded.push(`${relative(UNIT_DIR, file)}:${line}`);
+	}
+	assertEqual(unguarded.join("\n"), "");
 });
 
 test("no test name is repeated within a file", () => {

@@ -9,7 +9,6 @@ import {
 	Lexer,
 	Parser,
 	section,
-	summarize,
 	test,
 } from "../helpers.js";
 
@@ -199,5 +198,3 @@ test("an iota literal sits where the iota (or the implied repeat) was", () => {
 	assertEqual(`${a.value}@${a._line}:${a._col}`, "0@4:6");
 	assertEqual(`${b.value}@${b._line}:${b._col}`, "1@4:6");
 });
-
-summarize();

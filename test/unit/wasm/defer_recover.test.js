@@ -618,7 +618,6 @@ test("nil dereferences, nil func calls and other traps are recoverable panics", 
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type N struct{ v int }
 
@@ -632,7 +631,7 @@ type St struct{ cb func() int }
 type H func()
 
 func try(name string, f func()) {
-	defer func() { fmt.Println(name, "recovered:", recover() != nil) }()
+	defer func() { println(name, "recovered:", recover() != nil) }()
 	f()
 }
 
@@ -648,13 +647,13 @@ func Bump(old int) (res int) {
 
 func main() {
 	var np *N
-	try("value method on nil pointer", func() { fmt.Println(np.Val()) })
+	try("value method on nil pointer", func() { println(np.Val()) })
 	try("pointer method on nil pointer", func() { np.Inc() })
 	var p *S
 	try("deref nil struct pointer", func() { _ = *p })
-	try("field of nil pointer", func() { fmt.Println(p.A) })
+	try("field of nil pointer", func() { println(p.A) })
 	var ip *int
-	try("deref nil int pointer", func() { fmt.Println(*ip) })
+	try("deref nil int pointer", func() { println(*ip) })
 	var fn func()
 	try("nil func", func() { fn() })
 	var h H
@@ -664,11 +663,11 @@ func main() {
 	fs := make([]func() int, 2)
 	try("nil func element", func() { fs[1]() })
 	z := 0
-	try("division by zero", func() { fmt.Println(1 / z) })
+	try("division by zero", func() { println(1 / z) })
 	try("index out of range", func() { var xs []int; _ = xs[3] })
 	try("nil map write", func() { var m map[string]int; m["a"] = 1 })
 	nested(func() { var q *S; _ = *q })
-	fmt.Println(Bump(1))
+	println(Bump(1))
 }
 `,
 		`value method on nil pointer recovered: true
@@ -694,20 +693,19 @@ test("a recovered index-out-of-range panic is an error with the Go message", asy
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	defer func() {
 		r := recover()
 		e, ok := r.(error)
-		fmt.Println(ok)
+		println(ok)
 		if ok {
-			fmt.Println(e.Error())
+			println(e.Error())
 		}
 	}()
 	a := []int{1}
 	i := 5
-	fmt.Println(a[i])
+	println(a[i])
 }
 `,
 		"true\nruntime error: index out of range [5] with length 1\n",
@@ -720,17 +718,16 @@ test("deferred closures capture clause locals of different types", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	for i := 1; i <= 2; i++ {
 		switch i {
 		case 1:
 			s := "zero"
-			defer func() { fmt.Println("deferred", s) }()
+			defer func() { println("deferred", s) }()
 		case 2:
 			s := i
-			defer func() { fmt.Println("deferred2", s-1) }()
+			defer func() { println("deferred2", s-1) }()
 		}
 	}
 }
@@ -743,7 +740,6 @@ test("deferred closure in a switch clause inside a loop", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	for i := 1; i <= 2; i++ {
@@ -752,9 +748,9 @@ func main() {
 			s := i
 			defer func() {
 				if s == 1 {
-					fmt.Println("deferred zero")
+					println("deferred zero")
 				} else {
-					fmt.Println("deferred2", s-1)
+					println("deferred2", s-1)
 				}
 			}()
 		}
@@ -1331,13 +1327,12 @@ test("the value of panic(nil) is a non-nil error", async () => {
 	await assertWasmProgramOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	defer func() {
 		r := recover()
 		e, ok := r.(error)
-		fmt.Println(r != nil, ok, e.Error())
+		println(r != nil, ok, e.Error())
 	}()
 	panic(nil)
 }
@@ -1603,9 +1598,8 @@ func main() {
 test("an untyped bool value is computed at the defer statement", async () => {
 	const src = `package main
 
-import "fmt"
 
-func f(b bool) { fmt.Println(b) }
+func f(b bool) { println(b) }
 
 func main() {
 	x := 1
@@ -1649,9 +1643,8 @@ func main() {
 test("a typed nil variable is still evaluated at the defer statement", async () => {
 	const src = `package main
 
-import "fmt"
 
-func f(p *int) { fmt.Println(p == nil) }
+func f(p *int) { println(p == nil) }
 
 func main() {
 	var p *int

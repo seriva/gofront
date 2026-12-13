@@ -41,14 +41,13 @@ test("three packages declare the same unexported function", () =>
 			"main.go": `package main
 
 import (
-	"fmt"
 	"./other"
 	"./util"
 )
 
 func helper() int { return 5 }
 
-func main() { fmt.Println(util.Get(), other.Get(), helper()) }
+func main() { println(util.Get(), other.Get(), helper()) }
 `,
 			"util/util.go": `package util
 
@@ -70,14 +69,13 @@ test("two packages export the same function, called and taken as a value", () =>
 			"main.go": `package main
 
 import (
-	"fmt"
 	"./a"
 	"./b"
 )
 
 func main() {
 	f, g := a.Make, b.Make
-	fmt.Println(a.Make(), b.Make(), f(), g())
+	println(a.Make(), b.Make(), f(), g())
 }
 `,
 			"a/a.go": `package a
@@ -98,7 +96,6 @@ test("a colliding function keeps its variadic and generic forms", () =>
 			"main.go": `package main
 
 import (
-	"fmt"
 	"./a"
 	"./b"
 )
@@ -108,8 +105,8 @@ func Id[T any](x T) T   { return x }
 
 func main() {
 	s := []int{1, 2, 3}
-	fmt.Println(a.Sum(s...), b.Sum(1, 2), Sum(5))
-	fmt.Println(a.Id(1), b.Id("s"), Id(2.5))
+	println(a.Sum(s...), b.Sum(1, 2), Sum(5))
+	println(a.Id(1), b.Id("s"), Id(2.5))
 }
 `,
 			"a/a.go": `package a
@@ -184,7 +181,6 @@ test("packages declare the same vars and consts, exported and not", () =>
 			"main.go": `package main
 
 import (
-	"fmt"
 	"./a"
 	"./b"
 )
@@ -194,7 +190,7 @@ const k = 7
 var x = 9
 
 func main() {
-	fmt.Println(a.K, b.K, a.X, b.X, k, x, a.Get(), b.Get())
+	println(a.K, b.K, a.X, b.X, k, x, a.Get(), b.Get())
 }
 `,
 			"a/a.go": `package a
@@ -229,14 +225,13 @@ test("package-level vars initialise from the package's own names", () =>
 			"main.go": `package main
 
 import (
-	"fmt"
 	"./a"
 )
 
 var x = 1
 var y = x + 1
 
-func main() { fmt.Println(x, y, a.Y) }
+func main() { println(x, y, a.Y) }
 `,
 			"a/a.go": `package a
 
@@ -253,7 +248,6 @@ test("a local, a parameter and a struct field keep the name of a renamed package
 			"main.go": `package main
 
 import (
-	"fmt"
 	"./a"
 )
 
@@ -267,7 +261,7 @@ func main() {
 	helper := 3
 	s := S{helper: 4}
 	m := map[int]int{}
-	fmt.Println(a.Run(), s.helper, helper, cfg["a"], len(m))
+	println(a.Run(), s.helper, helper, cfg["a"], len(m))
 }
 `,
 			"a/a.go": `package a
@@ -298,14 +292,13 @@ test("a map or slice literal key naming a renamed value is renamed", () =>
 			"main.go": `package main
 
 import (
-	"fmt"
 	"./a"
 )
 
 var k = 1
 var n = 2
 
-func main() { fmt.Println(k, n, a.Sum()) }
+func main() { println(k, n, a.Sum()) }
 `,
 			"a/a.go": `package a
 
@@ -333,13 +326,12 @@ test("a literal key naming a renamed value is renamed for an imported map type",
 			"main.go": `package main
 
 import (
-	"fmt"
 	"./a"
 )
 
 var k = 1
 
-func main() { fmt.Println(k, a.Get()) }
+func main() { println(k, a.Get()) }
 `,
 			"types/types.go": `package types
 
@@ -371,12 +363,11 @@ test("a literal key naming a renamed value is renamed for a function-local map t
 			"main.go": `package main
 
 import (
-	"fmt"
 	"./a"
 	"./b"
 )
 
-func main() { fmt.Println(a.K(), b.F()) }
+func main() { println(a.K(), b.F()) }
 `,
 			"a/a.go": `package a
 
@@ -484,7 +475,6 @@ test("a function or var of one package and a type of another share a name", () =
 			"main.go": `package main
 
 import (
-	"fmt"
 	"./sub"
 )
 
@@ -496,7 +486,7 @@ func main() {
 	var b sub.Box
 	b.V = 3
 	var m sub.MyInt = 4
-	fmt.Println(Box(), MyInt, b.V, m)
+	println(Box(), MyInt, b.V, m)
 }
 `,
 			"sub/s.go": `package sub
@@ -685,14 +675,13 @@ test("two init functions of one package still run in source order", () =>
 		{
 			"main.go": `package main
 
-import "fmt"
 
 var n int
 
 func init() { n = n*10 + 1 }
 func init() { n = n*10 + 2 }
 
-func main() { fmt.Println(n) }
+func main() { println(n) }
 `,
 		},
 		"12",
@@ -706,13 +695,12 @@ test("a dot import reaches renamed functions, vars and consts", () =>
 			"main.go": `package main
 
 import (
-	"fmt"
 	. "./b"
 )
 
 func main() {
 	f := Make
-	fmt.Println(Make(), K, X, f())
+	println(Make(), K, X, f())
 }
 `,
 			"a/a.go": `package a
@@ -1001,7 +989,6 @@ func Sum(p IntPair) int { return p.A + p.B }
 			"main.go": `package main
 
 import (
-	"fmt"
 	"./util"
 )
 
@@ -1010,7 +997,7 @@ type Pair[T any] struct{ X, Y T }
 func main() {
 	var p util.IntPair
 	var q Pair[int]
-	fmt.Println(util.Sum(p), q.X)
+	println(util.Sum(p), q.X)
 }
 `,
 		},
@@ -1031,7 +1018,6 @@ func Sum(p IntPair) int    { return p.A + p.B }
 			"main.go": `package main
 
 import (
-	"fmt"
 	"./util"
 )
 
@@ -1042,7 +1028,7 @@ func main() {
 	p1 := util.IntPair{A: 1, B: 2}
 	p2 := util.IntPair{4, 6}
 	q := IntPair{X: 3, Y: 5}
-	fmt.Println(util.Sum(p1), p1.First(), util.Sum(p2), q.X, q.Y)
+	println(util.Sum(p1), p1.First(), util.Sum(p2), q.X, q.Y)
 }
 `,
 		},
@@ -1214,12 +1200,11 @@ func main() {
 `,
 			"sub/sub.go": `package sub
 
-import "fmt"
 
 type Impl struct{ N int }
 
 func New() any { return Impl{3} }
-func Hi()      { fmt.Println("hi") }
+func Hi()      { println("hi") }
 `,
 		},
 		"sub.Impl {3}",

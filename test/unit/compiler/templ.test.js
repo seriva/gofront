@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { handleBuild, handleCheck } from "../../../src/cli/cli-core.js";
 import { TemplLexer } from "../../../src/lexer/templ-lexer.js";
 import { TemplParser } from "../../../src/parser/templ.js";
 import {
@@ -873,11 +874,26 @@ function cli(args) {
 	};
 }
 
-// Runs `build` and `check` on a package holding the given files.
+function formatCliError(e) {
+	return `gofront: ERROR\n  ${e.message.split("\n").join("\n  ")}\n`;
+}
+
+async function runCliLike(fn) {
+	try {
+		await fn();
+		return { stderr: "", code: 0 };
+	} catch (e) {
+		return { stderr: formatCliError(e), code: 1 };
+	}
+}
+
+// Runs `handleBuild` and `handleCheck` in-process on a package holding `files`.
 function runBoth(files) {
-	return withTempDir(files, (dir) => ({
-		build: cli(["build", dir, "-o", join(dir, "out")]),
-		check: cli(["check", dir]),
+	return withTempDir(files, async (dir) => ({
+		build: await runCliLike(() =>
+			handleBuild(dir, { outDir: join(dir, "out"), minify: false }),
+		),
+		check: await runCliLike(() => handleCheck(dir)),
 	}));
 }
 
@@ -886,6 +902,25 @@ const EOF_PARSE_ERROR =
 
 const MAIN_GO = "package main\nfunc main() {}\n";
 
+test("CLI build and check subprocesses report templ errors on stderr with exit code 1", () => {
+	withTempDir(
+		{
+			"main.go": MAIN_GO,
+			"bad.templ": `package main\ntempl Bad(a int) {\n\t<p>{ a + }</p>\n}`,
+		},
+		(dir) => {
+			for (const args of [
+				["build", dir, "-o", join(dir, "out")],
+				["check", dir],
+			]) {
+				const r = cli(args);
+				assertEqual(r.code, 1);
+				assertEqual(r.stderr, `gofront: ERROR\n  ${EOF_PARSE_ERROR}\n`);
+			}
+		},
+	);
+});
+
 for (const [name, body] of [
 	["text expression", "<p>{ a + }</p>"],
 	["attribute expression", "<p class={ a + }>x</p>"],
@@ -893,8 +928,8 @@ for (const [name, body] of [
 	["if condition", "if a + {\n\t\t<p>x</p>\n\t}"],
 	["switch expression", "switch a + {\n\tcase 1:\n\t\t<p>x</p>\n\t}"],
 ]) {
-	test(`malformed ${name} fails build and check with the synthetic EOF position`, () => {
-		const { build, check } = runBoth({
+	test(`malformed ${name} fails build and check with the synthetic EOF position`, async () => {
+		const { build, check } = await runBoth({
 			"main.go": MAIN_GO,
 			"bad.templ": `package main
 templ Bad(a int) {
@@ -919,8 +954,8 @@ for (const [name, body] of [
 		"if a {\n\t\t<p>a</p>\n\t} else if a {\n\t\t<p>b</p>\n\t} else if {\n\t\t<p>c</p>\n\t} else {\n\t\t<p>d</p>\n\t}",
 	],
 ]) {
-	test(`empty ${name} condition fails build and check with the synthetic EOF position`, () => {
-		const { build, check } = runBoth({
+	test(`empty ${name} condition fails build and check with the synthetic EOF position`, async () => {
+		const { build, check } = await runBoth({
 			"main.go": MAIN_GO,
 			"bad.templ": `package main
 templ Bad(a bool) {
@@ -934,8 +969,8 @@ templ Bad(a bool) {
 	});
 }
 
-test("malformed component call fails build and check at the real token position", () => {
-	const { build, check } = runBoth({
+test("malformed component call fails build and check at the real token position", async () => {
+	const { build, check } = await runBoth({
 		"main.go": MAIN_GO,
 		"bad.templ": `package main
 templ Bad(a int) {
@@ -954,8 +989,8 @@ templ Other(a int) {
 	}
 });
 
-test("malformed for header fails build and check with a parse error", () => {
-	const { build, check } = runBoth({
+test("malformed for header fails build and check with a parse error", async () => {
+	const { build, check } = await runBoth({
 		"main.go": MAIN_GO,
 		"bad.templ": `package main
 templ Bad(xs []int) {
@@ -970,8 +1005,8 @@ templ Bad(xs []int) {
 	}
 });
 
-test("malformed expression inside a for body fails build and check", () => {
-	const { build, check } = runBoth({
+test("malformed expression inside a for body fails build and check", async () => {
+	const { build, check } = await runBoth({
 		"main.go": MAIN_GO,
 		"bad.templ": `package main
 templ Bad(xs []int) {
@@ -1012,8 +1047,8 @@ templ L(xs []string) {
 	assertEqual(document.querySelectorAll("#app s").length, 0);
 });
 
-test("a type error is reported before a malformed templ expression", () => {
-	const { build, check } = runBoth({
+test("a type error is reported before a malformed templ expression", async () => {
+	const { build, check } = await runBoth({
 		"main.go": 'package main\nfunc main() { var x int = "s"; _ = x }\n',
 		"bad.templ": `package main
 templ Bad(a int) {
@@ -1194,17 +1229,17 @@ templ V(${params}) {
 	});
 }
 
-test("an undefined name in a templ expression is a type error", () => {
-	const { build, check } = checkTempl("<p>{ name + undefinedVar }</p>");
+test("an undefined name in a templ expression is a type error", async () => {
+	const { build, check } = await checkTempl("<p>{ name + undefinedVar }</p>");
 	for (const r of [build, check]) {
 		assertEqual(r.code, 1);
 		assertContains(r.stderr, "Undefined: 'undefinedVar'");
 	}
 });
 
-test("a Go any is not a boolean templ condition", () => {
+test("a Go any is not a boolean templ condition", async () => {
 	for (const body of ["if v {\n\t\t<p>x</p>\n\t}", "<p hidden?={ v }>x</p>"]) {
-		const { build, check } = checkTempl(body, "v any");
+		const { build, check } = await checkTempl(body, "v any");
 		for (const r of [build, check]) {
 			assertEqual(r.code, 1);
 			assertContains(r.stderr, "non-boolean condition");
@@ -1212,8 +1247,8 @@ test("a Go any is not a boolean templ condition", () => {
 	}
 });
 
-test("mismatched operand types in a templ expression are a type error", () => {
-	const { build, check } = checkTempl("<p>{ name + 5 }</p>");
+test("mismatched operand types in a templ expression are a type error", async () => {
+	const { build, check } = await checkTempl("<p>{ name + 5 }</p>");
 	for (const r of [build, check]) {
 		assertEqual(r.code, 1);
 		assertContains(
@@ -1234,8 +1269,8 @@ for (const [where, body] of [
 	["a for header", "for _, x := range nope {\n\t\t<p>{ x }</p>\n\t}"],
 	["a for body", "for _, x := range xs {\n\t\t<p>{ x + nope }</p>\n\t}"],
 ]) {
-	test(`an undefined name in ${where} is a type error`, () => {
-		const { build, check } = checkTempl(body);
+	test(`an undefined name in ${where} is a type error`, async () => {
+		const { build, check } = await checkTempl(body);
 		for (const r of [build, check]) {
 			assertEqual(r.code, 1);
 			assertContains(r.stderr, "Undefined: 'nope'");
@@ -1243,8 +1278,8 @@ for (const [where, body] of [
 	});
 }
 
-test("a templ switch case of the wrong type is a type error", () => {
-	const { build, check } = checkTempl(
+test("a templ switch case of the wrong type is a type error", async () => {
+	const { build, check } = await checkTempl(
 		"switch name {\n\tcase 5:\n\t\t<p>x</p>\n\t}",
 	);
 	for (const r of [build, check]) {
@@ -1256,24 +1291,24 @@ test("a templ switch case of the wrong type is a type error", () => {
 	}
 });
 
-test("a non-bool if condition is a type error", () => {
-	const { build, check } = checkTempl("if name {\n\t\t<p>x</p>\n\t}");
+test("a non-bool if condition is a type error", async () => {
+	const { build, check } = await checkTempl("if name {\n\t\t<p>x</p>\n\t}");
 	for (const r of [build, check]) {
 		assertEqual(r.code, 1);
 		assertContains(r.stderr, "non-boolean condition in if statement");
 	}
 });
 
-test("a wrong component argument type is a type error", () => {
-	const { build, check } = checkTempl("@V(5, xs)");
+test("a wrong component argument type is a type error", async () => {
+	const { build, check } = await checkTempl("@V(5, xs)");
 	for (const r of [build, check]) {
 		assertEqual(r.code, 1);
 		assertContains(r.stderr, "Type error");
 	}
 });
 
-test("loop variables are scoped to the templ for body", () => {
-	const { build, check } = checkTempl(
+test("loop variables are scoped to the templ for body", async () => {
+	const { build, check } = await checkTempl(
 		"for _, x := range xs {\n\t\t<p>{ x }</p>\n\t}\n\t<p>{ x }</p>",
 	);
 	for (const r of [build, check]) {
@@ -1282,8 +1317,8 @@ test("loop variables are scoped to the templ for body", () => {
 	}
 });
 
-test("an unused templ loop variable is reported as in Go", () => {
-	const { build, check } = checkTempl(
+test("an unused templ loop variable is reported as in Go", async () => {
+	const { build, check } = await checkTempl(
 		"for i, x := range xs {\n\t\t<p>{ x }</p>\n\t}",
 	);
 	for (const r of [build, check]) {
@@ -1292,8 +1327,8 @@ test("an unused templ loop variable is reported as in Go", () => {
 	}
 });
 
-test("well-typed templ expressions check clean", () => {
-	const { build, check } = runBoth({
+test("well-typed templ expressions check clean", async () => {
+	const { build, check } = await runBoth({
 		"main.go": `package main
 type Item struct{ Name string; N int }
 func label(i Item) string { return i.Name }
@@ -1327,8 +1362,8 @@ templ V(items []Item, title string, children ...gom.Node) {
 	}
 });
 
-test("example/templ checks clean", () => {
-	const r = cli(["check", join(ROOT, "example", "templ")]);
+test("example/templ checks clean", async () => {
+	const r = await runCliLike(() => handleCheck(join(ROOT, "example", "templ")));
 	assertEqual(r.code, 0);
 	assert(!r.stderr.includes("ERROR"), r.stderr);
 });
@@ -1537,8 +1572,8 @@ test("case values may be calls with commas", () => {
 	assertEqual(renderV("s string", body, 'V("c")', extra), "<p>d</p>");
 });
 
-test("a multi-value case with a mismatched value is a type error", () => {
-	const { build, check } = checkTempl(
+test("a multi-value case with a mismatched value is a type error", async () => {
+	const { build, check } = await checkTempl(
 		'switch name {\n\tcase "a", 1:\n\t\t<p>x</p>\n\t}',
 	);
 	for (const r of [build, check]) {
