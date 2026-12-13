@@ -8,7 +8,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { coverSet, generate } from "../../../scripts/gen-fast-tier.js";
-import { decodeCoverage } from "../coverage.js";
+import { decodeCoverage, executedSegments } from "../coverage.js";
 import {
 	assert,
 	assertEqual,
@@ -62,7 +62,7 @@ function coverageRun(args, env) {
 					.filter(Boolean)
 					.map((line) => JSON.parse(line)),
 			)
-			.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+			.sort((a, b) => a.name.localeCompare(b.name));
 		return { ...r, out, records };
 	} finally {
 		rmSync(out, { recursive: true, force: true });
@@ -116,6 +116,65 @@ test("recorded lines include the called src function and exclude an uncalled one
 	assert(
 		!covered('"Unterminated raw string",'),
 		"the uncalled readRawString body must not be covered",
+	);
+});
+
+test("a branch that did not run inside a called function is not covered", () => {
+	const r = coverageRun([RUN_JS, "fixtures/harness/coverage.test.js"], {});
+	assertEqual(r.status, 0);
+	const rec = r.records.find((x) => x.name === "tokenizes source");
+	assert(rec !== undefined, "no record for 'tokenizes source'");
+	const decoded = decodeCoverage(rec.lines);
+	const lexerPath = resolve(ROOT, "src/lexer/lexer.js");
+	const idx = decoded.files.indexOf(lexerPath);
+	const src = readFileSync(lexerPath, "utf8");
+	const lineOf = (needle) => {
+		const at = src.indexOf(needle);
+		assert(at >= 0, `marker not found: ${needle}`);
+		return src.slice(0, at).split("\n").length;
+	};
+	const covered = (needle) =>
+		decoded.lines.has(decoded.lineBase[idx] + lineOf(needle) - 1);
+	// The fixture source has no backtick: tokenize() runs, its raw-string
+	// branch does not, though both sit inside the same called function.
+	assert(covered('if (ch === "`") {'), "a branch test that ran is covered");
+	assert(
+		!covered("this.push(T.STRING, this.readRawString(), l, c);"),
+		"the raw-string branch of the called tokenize() must not be covered",
+	);
+});
+
+test("executedSegments lets the innermost range decide each byte", () => {
+	const segs = [];
+	const take = (ranges) => {
+		segs.length = 0;
+		executedSegments(ranges, (from, to, count) => {
+			if (count > 0) segs.push([from, to]);
+		});
+		return JSON.stringify(segs);
+	};
+	const r = (startOffset, endOffset, count) => ({
+		startOffset,
+		endOffset,
+		count,
+	});
+	// A ran function with a skipped block in the middle.
+	assertEqual(take([r(0, 100, 1), r(40, 60, 0)]), "[[0,40],[60,100]]");
+	// A skipped block and a ran block nested in the same outer function.
+	assertEqual(
+		take([r(0, 100, 1), r(10, 30, 0), r(70, 90, 1)]),
+		"[[0,10],[30,70],[70,90],[90,100]]",
+	);
+	// A ran inner range inside a skipped range stays executed, and the skipped
+	// surrounding bytes stay excluded.
+	assertEqual(
+		take([r(0, 100, 1), r(20, 80, 0), r(40, 60, 1)]),
+		"[[0,20],[40,60],[80,100]]",
+	);
+	// Order of the input does not matter.
+	assertEqual(
+		take([r(40, 60, 0), r(0, 100, 1)]),
+		take([r(0, 100, 1), r(40, 60, 0)]),
 	);
 });
 

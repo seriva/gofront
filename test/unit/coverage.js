@@ -7,11 +7,10 @@
 //
 // The bitset covers one bit per line of every `src/**/*.js` file, in sorted
 // path order (`files`, with each file's first line at `lineBase[i]`).  A line
-// is set when a precise-coverage byte range with a positive count covers any
-// byte of it.  Detailed coverage nests ranges (a block range inside a function
-// range); the innermost enclosing range's count decides, and a range inside an
-// uncalled function has count 0, so marking every range with count > 0 marks
-// exactly the executed bytes.
+// is set when an executed byte of code lies on it.  Detailed coverage nests
+// ranges (a block range inside a function range): the innermost enclosing
+// range's count decides a byte, so a branch that did not run inside a function
+// that did stays unmarked.
 //
 // `Profiler.takePreciseCoverage` is synchronous when posted with a callback:
 // the callback fires before `post` returns (probed 2026-12-12, Node 24).
@@ -118,8 +117,46 @@ export function discardCoverage() {
 	postSync(state.session, "Profiler.takePreciseCoverage");
 }
 
+// Executed byte segments `[from, to)` of one script: the innermost range
+// covering a byte decides its count, so a skipped branch (a nested range with
+// count 0) is not executed even though the function around it ran.  `ranges`
+// are every range of every function of the script; V8 nests them properly,
+// with a nested function's range inside its parent's.
+export function executedSegments(ranges, emit) {
+	const sorted = ranges
+		.map((r, i) => ({ r, i }))
+		.sort(
+			(a, b) =>
+				a.r.startOffset - b.r.startOffset ||
+				b.r.endOffset - a.r.endOffset ||
+				a.i - b.i,
+		)
+		.map((x) => x.r);
+	const stack = [];
+	let cursor = 0;
+	const popTo = (offset) => {
+		while (stack.length > 0 && stack[stack.length - 1].endOffset <= offset) {
+			const top = stack.pop();
+			if (top.endOffset > cursor) {
+				emit(cursor, top.endOffset, top.count);
+				cursor = top.endOffset;
+			}
+		}
+	};
+	for (const range of sorted) {
+		popTo(range.startOffset);
+		if (stack.length > 0 && range.startOffset > cursor) {
+			emit(cursor, range.startOffset, stack[stack.length - 1].count);
+		}
+		cursor = Math.max(cursor, range.startOffset);
+		stack.push(range);
+	}
+	popTo(Number.POSITIVE_INFINITY);
+}
+
 // The lines covered since the last take/discard, as a base64 bitset over the
-// sorted `src/**/*.js` line layout.
+// sorted `src/**/*.js` line layout.  A line is set when an executed byte of
+// code (not whitespace) lies on it.
 export function takeLines() {
 	const cov = postSync(state.session, "Profiler.takePreciseCoverage");
 	const bits = new Uint8Array(Math.ceil(coverageLayout().totalLines / 8));
@@ -131,21 +168,21 @@ export function takeLines() {
 		if (idx === undefined) continue;
 		const starts = state.lineStarts[idx];
 		const base = state.lineBase[idx];
-		const length = state.sources[idx].length;
-		for (const fn of script.functions) {
-			for (const range of fn.ranges ?? []) {
-				if (range.count <= 0) continue;
-				const from = lineOf(starts, Math.min(range.startOffset, length));
-				const to = lineOf(
-					starts,
-					Math.min(
-						Math.max(range.endOffset - 1, range.startOffset),
-						length - 1,
-					),
-				);
-				for (let line = from; line <= to; line++) set(base + line);
-			}
-		}
+		const source = state.sources[idx];
+		const markSegment = (from, to, count) => {
+			if (count <= 0) return;
+			let a = Math.min(from, source.length);
+			let b = Math.min(to, source.length);
+			while (a < b && /\s/.test(source[a])) a++;
+			while (b > a && /\s/.test(source[b - 1])) b--;
+			if (a >= b) return;
+			for (let line = lineOf(starts, a); line <= lineOf(starts, b - 1); line++)
+				set(base + line);
+		};
+		executedSegments(
+			script.functions.flatMap((fn) => fn.ranges ?? []),
+			markSegment,
+		);
 	}
 	return Buffer.from(bits).toString("base64");
 }

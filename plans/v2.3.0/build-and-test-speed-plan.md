@@ -1,7 +1,7 @@
 # WASM Build & Test Suite Speed — Design Plan
 
 **Version:** v2.3.0  
-**Status:** Completed (2026-12-12)  
+**Status:** Completed (2026-12-13; verified on 24-core plan machine: `hybrid` warm rebuild 171.9–175.2 ms vs `main` 261.2 ms; unit-suite CPU 2,822 s vs `main` 3,933 s = −28.2%, wall 147.0 s vs 192.5 s; fast tier 1,355/9,419 tests = 14.4%, 7.7% time, 65,821 `src/` lines, 0 stale)  
 **Base branch:** main  
 **Related:** Predecessor: v2.2.0 [test-suite-hardening-plan.md](../v2.2.0/test-suite-hardening-plan.md) (harness leaks, scheduling, in-memory evaluation; left suite CPU dominated by compilation). Predecessor (done, merged in #420): v2.2.0 [compiler-pipeline-and-ir-plan.md](../v2.2.0/compiler-pipeline-and-ir-plan.md) (canonical WASM IR operand schema, `ByteWriter`; this plan does not touch `encode.js` or IR operands). Code citations re-checked against `main` `663f63e9` (2026-12-11, v2.2.0 release). Audit: 2026-12-09 per-test timing + per-test coverage run of the full unit suite at `f400f78e`.  
 **Release note:** Builds and `gofront dev` rebuilds of projects with `wasm` packages are faster: the standard library code a program uses is no longer copied in full and analysed twice on every build.  

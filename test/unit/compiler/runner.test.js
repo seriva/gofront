@@ -434,6 +434,20 @@ test("--fast selection skips every test of a file the manifest does not list", (
 	});
 });
 
+test("--fast with explicit files counts only those files' entries as stale", () => {
+	const m = manifest({
+		"./fixtures/harness/pass.test.js": ["alpha passes"],
+		"./fixtures/harness/fail.test.js": ["listed but never scheduled"],
+	});
+	withTempDir({ "manifest.json": m }, (dir) => {
+		const r = node([RUN_JS, "fixtures/harness/pass.test.js"], {
+			TEST_SELECT: join(dir, "manifest.json"),
+		});
+		assertEqual(r.status, 0);
+		assertContains(r.out, "0 stale manifest entries");
+	});
+});
+
 test("an unreadable TEST_SELECT manifest is a usage error", () => {
 	const r = node([RUN_JS, "fixtures/harness/pass.test.js"], {
 		TEST_SELECT: join(HARNESS, "no-such-manifest.json"),

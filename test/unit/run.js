@@ -155,8 +155,13 @@ if (process.env.TEST_SELECT) {
 	} catch {
 		usageError(`cannot read fast-tier manifest: ${process.env.TEST_SELECT}`);
 	}
+	// With explicit file arguments only the entries of those files can match,
+	// so only they can be stale; a full `--fast` run counts every entry.
+	const requested = new Set(requestedFiles.map((p) => `./${displayName(p)}`));
 	const files = Object.keys(manifest.tests ?? {});
-	manifestTotal = files.reduce((n, f) => n + manifest.tests[f].length, 0);
+	manifestTotal = files
+		.filter((f) => requested.size === 0 || requested.has(f))
+		.reduce((n, f) => n + manifest.tests[f].length, 0);
 	manifestPaths = scheduleOrder(
 		files
 			.filter((f) => existsSync(resolve(__dirname, f)))

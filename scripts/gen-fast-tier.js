@@ -13,6 +13,7 @@
 
 import { execFileSync, spawnSync } from "node:child_process";
 import {
+	existsSync,
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
@@ -27,16 +28,8 @@ import { decodeCoverage } from "../test/unit/coverage.js";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MANIFEST_PATH = join(ROOT, "test/unit/fast-tier.json");
 
-const byFileThenName = (a, b) =>
-	a.file < b.file
-		? -1
-		: a.file > b.file
-			? 1
-			: a.name < b.name
-				? -1
-				: a.name > b.name
-					? 1
-					: 0;
+const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+const byFileThenName = (a, b) => cmp(a.file, b.file) || cmp(a.name, b.name);
 
 // Counts the lines of `lines` not yet set in the flat-line-index bitset `bits`.
 function countFresh(lines, bits) {
@@ -243,6 +236,13 @@ function main() {
 			stats,
 		};
 		writeFileSync(MANIFEST_PATH, `${JSON.stringify(manifest, null, "\t")}\n`);
+		const biome = join(ROOT, "node_modules/.bin/biome");
+		if (existsSync(biome)) {
+			execFileSync(biome, ["format", "--write", MANIFEST_PATH], {
+				cwd: ROOT,
+				stdio: "pipe",
+			});
+		}
 		console.log(`\nWrote ${MANIFEST_PATH}`);
 		console.log(
 			`  ${stats.tests}/${stats.totalTests} tests (${(stats.testShare * 100).toFixed(1)}%), ` +
