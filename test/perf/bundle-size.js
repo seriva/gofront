@@ -21,7 +21,7 @@ import {
 import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { listExamples } from "../../scripts/build-examples.js";
+import { checkBundle, listExamples } from "../../scripts/build-examples.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const BASELINE = join(ROOT, "test/perf/bundle-size.baseline.json");
@@ -194,6 +194,14 @@ function runCli(args, cwd) {
 	});
 }
 
+// Parse-checks every .js file of the bundle in `out` (so a minifier bug that
+// produces invalid JavaScript fails the budget) and returns the byte size of
+// its app.js.
+export function checkedSize(out) {
+	checkBundle(out);
+	return statSync(join(out, "app.js")).size;
+}
+
 // Builds one fixture with --release and returns the byte size of its app.js.
 export async function measureFixture(files, tmp) {
 	const src = join(tmp, "src");
@@ -206,7 +214,7 @@ export async function measureFixture(files, tmp) {
 	if (res.status !== 0) {
 		throw new Error(`build failed:\n${res.stderr || res.stdout}`);
 	}
-	return statSync(join(out, "app.js")).size;
+	return checkedSize(out);
 }
 
 // The key of an example's case in the baseline.
@@ -228,7 +236,7 @@ export async function measureExample(name, tmp) {
 	if (res.status !== 0) {
 		throw new Error(`build failed:\n${res.stderr || res.stdout}`);
 	}
-	return statSync(join(out, "app.js")).size;
+	return checkedSize(out);
 }
 
 // Every case the budget measures, as { name, measure(tmp) }.

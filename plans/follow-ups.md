@@ -7,3 +7,4 @@ A defect with the same root as the task being fixed is part of that task and nev
 <!-- Entry format (one line each):
 - **<Area>:** <defect in one sentence>. Repro: `<snippet or command>` → got `<actual>`, want `<expected>`. (<PR #N or branch>)
 -->
+- **bench:** The JS dev-rebuild cases of `npm run bench` exceed their 35 ms gate (pre-existing; JS build path, not the wasm path). Repro: `node test/perf/dev-rebuild.js --only gom` → got 40.7 ms, want <= 35 ms (`simple`: 40.8 ms). (PR #429, build-and-test-speed Phase 1)

@@ -1,25 +1,31 @@
 // GoFront test suite — src/link/ (source-map merging, wasm unit linking,
 // Go-source stdlib name mangling)
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { Lexer } from "../../../src/lexer/lexer.js";
 import {
 	mangleCollidingValues,
+	mangleStdlibAst,
 	pkgSuffix,
 	renameDotImportedValues,
 } from "../../../src/link/pkg-names.js";
 import { mergeCompilationChunks } from "../../../src/link/sourcemap.js";
-import { checkGeneratedGo, mangleStdlibAst } from "../../../src/link/stdlib.js";
+import { checkGeneratedGo } from "../../../src/link/stdlib.js";
 import {
 	checkLinkCollisions,
+	copyLinkPrograms,
 	dequalifyBundledRefs,
 	lowerStdlibRefs,
 } from "../../../src/link/wasm.js";
+import { reachableStdlibDecls } from "../../../src/lower/reachability.js";
 import { forEachChild } from "../../../src/lower/walk.js";
 import { Parser } from "../../../src/parser/index.js";
 import {
 	assert,
 	assertEqual,
 	assertThrows,
+	ROOT,
 	section,
 	test,
 } from "../helpers.js";
@@ -556,4 +562,160 @@ test("dequalifyBundledRefs swaps a bundled-package selector for an Ident in its 
 	const call = { kind: "CallExpr", func: original, args: [] };
 	dequalifyBundledRefs({ kind: "Program", decls: [call] }, new Set(["pkg"]));
 	assertReplacedIdent(original, call.func, "Helper");
+});
+
+section("Link — copyLinkPrograms");
+
+// One program holding `decls`, the shape `copyLinkPrograms` and the reach
+// operate on.
+function programOf(decls) {
+	return { kind: "Program", pkg: { name: "p" }, imports: [], decls };
+}
+
+test("only the reached stdlib declarations are copied into the link", () => {
+	// A mangled stdlib package: the user file selects `Println` by its mangled
+	// name, the way a linked user program references stdlib declarations.
+	const std = programOf([
+		{ kind: "FuncDecl", name: "Println", params: [], body: null },
+		{ kind: "FuncDecl", name: "Unused", params: [], body: null },
+		{ kind: "TypeDecl", name: "Dead", type: { kind: "StructType" } },
+	]);
+	mangleStdlibAst(
+		[std],
+		{
+			suffix: "$$fmt",
+			values: new Set(["Println", "Unused"]),
+			types: new Set(["Dead"]),
+			refs: new Map(),
+		},
+		{ lazy: false },
+	);
+	const user = programOf([
+		{
+			kind: "FuncDecl",
+			name: "main",
+			params: [],
+			body: {
+				kind: "BlockStmt",
+				stmts: [
+					{
+						kind: "CallExpr",
+						func: { kind: "Ident", name: "Println$$fmt" },
+						args: [],
+					},
+				],
+			},
+		},
+	]);
+	const programs = [user, std];
+	const reached = reachableStdlibDecls([user], [std]);
+	const preDropped = new Set();
+	const copies = copyLinkPrograms(programs, reached, true, preDropped);
+	assertEqual(reached.size, 1, "Println is the only reached stdlib decl");
+	const stdCopy = copies[1];
+	assertEqual(
+		stdCopy.decls.map((d) => d.name).join(","),
+		"Println$$fmt",
+		"unreached decls are filtered out before the copy",
+	);
+	assert(stdCopy.decls[0] !== std.decls[0], "the copy is a fresh AST");
+	assert(stdCopy !== std, "the program itself is copied");
+	assert(copies[0] !== user, "the user program is copied too");
+	assert(preDropped.has("Dead$$fmt"), "the dropped TypeDecl name is recorded");
+});
+
+test("user programs are copied whole when they are not stdlib", () => {
+	const user = programOf([{ kind: "FuncDecl", name: "main", params: [] }]);
+	const copies = copyLinkPrograms([user], new Set(user.decls), false);
+	assertEqual(copies[0].decls.length, 1);
+	assert(copies[0] !== user, "the user program is copied too");
+});
+
+test("a checked lazy body keeps its checked copy in the link", () => {
+	const user = programOf([
+		{
+			kind: "FuncDecl",
+			name: "main",
+			params: [],
+			body: {
+				kind: "BlockStmt",
+				stmts: [
+					{ kind: "CallExpr", func: { kind: "Ident", name: "f" }, args: [] },
+				],
+			},
+		},
+	]);
+	const std = programOf([
+		{ kind: "FuncDecl", name: "f", params: [] },
+		{ kind: "FuncDecl", name: "g", params: [] },
+	]);
+	let ensured = 0;
+	std.decls[0]._ensure = () => {
+		ensured++;
+		return null;
+	};
+	std.decls[0]._checked = () => ({
+		...std.decls[0],
+		kind: "FuncDecl",
+		checked: true,
+	});
+	const reached = reachableStdlibDecls([user], [std]);
+	assertEqual(ensured, 1, "the reach lazily checked the reached decl");
+	const copies = copyLinkPrograms([user, std], reached, true);
+	const fCopy = copies[1].decls.find((d) => d.name === "f");
+	assertEqual(fCopy.checked, true, "checkedDecl hands out the checked copy");
+	assertEqual(
+		std.decls[0].checked,
+		undefined,
+		"the stored decl stays unchecked",
+	);
+});
+
+section("Link — child iteration routes through src/lower/walk.js");
+
+test("link/wasm.js and backend/wasm/prescan.js have no hand-rolled Object.keys child loops", () => {
+	for (const rel of ["src/link/wasm.js", "src/backend/wasm/prescan.js"]) {
+		const source = readFileSync(join(ROOT, rel), "utf8");
+		assert(
+			!/Object\.keys\((node|n)\)/.test(source),
+			`${rel} still iterates children with an Object.keys loop`,
+		);
+	}
+	const linkSource = readFileSync(join(ROOT, "src/link/wasm.js"), "utf8");
+	assert(
+		!linkSource.includes("visitSlots"),
+		"visitSlots is gone; mapChildren from walk.js replaces it",
+	);
+});
+
+test("lowerStdlibRefs rewrites a selector nested two slots deep through mapChildren", () => {
+	const original = sel({ _stdName: "cmp_Option" });
+	const bin = {
+		kind: "BinaryExpr",
+		op: "+",
+		left: original,
+		right: { kind: "Ident", name: "y" },
+	};
+	const call = {
+		kind: "CallExpr",
+		func: { kind: "Ident", name: "use" },
+		args: [bin],
+	};
+	lowerStdlibRefs(call);
+	assertReplacedIdent(original, call.args[0].left, "cmp_Option");
+});
+
+test("dequalifyBundledRefs rewrites a bundled selector nested in an array slot through mapChildren", () => {
+	const original = sel({
+		expr: { kind: "Ident", name: "pkg" },
+		field: "Helper",
+	});
+	const list = { kind: "ArrayLit", elements: [original] };
+	const call = {
+		kind: "CallExpr",
+		func: { kind: "Ident", name: "use" },
+		args: [list],
+	};
+	dequalifyBundledRefs(call, new Set(["pkg"]));
+	assertReplacedIdent(original, call.args[0].elements[0], "Helper");
 });

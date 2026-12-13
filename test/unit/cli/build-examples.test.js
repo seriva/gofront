@@ -100,17 +100,3 @@ test("checkBundle accepts ES module syntax and ignores non-js files", () => {
 		},
 	);
 });
-
-test("every repository example builds minified and parses", () => {
-	withTempDir((tmp) => {
-		for (const name of listExamples(ROOT)) {
-			const out = join(tmp, name);
-			execFileSync(
-				process.execPath,
-				[join(ROOT, "src/index.js"), "build", `example/${name}`, "-o", out],
-				{ cwd: ROOT, stdio: "pipe" },
-			);
-			assert(checkBundle(out).length > 0, `${name}: no bundle emitted`);
-		}
-	});
-});

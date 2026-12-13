@@ -1,8 +1,11 @@
 // test/unit/worker.js
 // Persistent worker thread for parallel test execution.
-import { pathToFileURL } from "node:url";
+import { relative } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { parentPort } from "node:worker_threads";
 import { getTestStats, resetTestStats, waitForPending } from "./helpers.js";
+
+const UNIT_DIR = fileURLToPath(new URL(".", import.meta.url));
 
 // Intercept stdout and stderr so each test file's output is buffered per test file
 let capturedStdout = "";
@@ -26,6 +29,9 @@ parentPort.on("message", async (msg) => {
 	}
 
 	const { file } = msg;
+	// The coverage recorder (TEST_COVERAGE_OUT) names each record with the
+	// test file it belongs to, relative to test/unit.
+	globalThis.__GOFRONT_TEST_FILE = `./${relative(UNIT_DIR, file).split("\\").join("/")}`;
 	capturedStdout = "";
 	capturedStderr = "";
 	resetTestStats();

@@ -6,6 +6,7 @@
 // after monomorphisation, so callee types are concrete, on the WASM
 // pipeline's own copy of the programs.
 
+import { forEachChild } from "../../lower/walk.js";
 import { typeToTypeNode } from "./monomorph.js";
 
 function variadicFuncType(t) {
@@ -90,9 +91,8 @@ export function desugarVariadics(node) {
 	let changed = false;
 	if (Array.isArray(node.params)) changed = sliceVariadicParam(node.params);
 	if (node.kind === "CallExpr") changed = packCallArgs(node) || changed;
-	for (const key of Object.keys(node)) {
-		if (key.charCodeAt(0) === 95) continue; // "_" side tables
-		changed = desugarVariadics(node[key]) || changed;
-	}
+	forEachChild(node, (child) => {
+		changed = desugarVariadics(child) || changed;
+	});
 	return changed;
 }
