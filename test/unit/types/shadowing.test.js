@@ -10,12 +10,13 @@ import {
 	assertErrorContains,
 	assertJsTargetsOutput,
 	assertOutput,
-	assertProgramOutput,
 	compile,
 	compileDir,
 	compileHybrid,
 	compileHybridProject,
 	compileWasm,
+	lazyAllTargetsSuite,
+	lazyProgramSuite,
 	runInDom,
 	runWasm,
 	section,
@@ -281,14 +282,13 @@ test("interfaces, method-less named types and DOM names are allowed", () => {
 
 section("Declarations that read the name they shadow");
 
-test("comma-ok map lookup, switch init, for init and case body read the outer name", async () => {
-	await assertProgramOutput(
-		`package main
+const runShadowProgSuite = lazyProgramSuite(`package main
 
+import "fmt"
 
-func f(x int) int { return x * 3 }
+func fOuter(x int) int { return x * 3 }
 
-func main() {
+func CaseCommaOkSwitchFor() {
 	m := map[int]int{4: 7}
 	k := 4
 	{
@@ -308,67 +308,38 @@ func main() {
 	}
 	switch y := 5; y {
 	case 5:
-		x := f(x)
+		x := fOuter(x)
 		println(x)
 	}
 }
-`,
-		"7 true\ntwo\nn 2\nn 3\n3\n",
-	);
-});
-
-section("Comma-ok := that reuses a name");
-
-test("type assertion comma-ok with a reused name", async () => {
-	await assertProgramOutput(
-		`package main
-
 
 type L struct{}
 type N int
-type T struct{}
+type TP struct{}
 
-func main() {
+func CaseCommaOkReusedName() {
 	var a, b any = 1, N(0)
 	_, ok2 := a.(L)
 	n, ok2 := b.(N)
 	println(n, ok2)
 	var x any = 1
-	var y any = &T{}
+	var y any = &TP{}
 	p, ok := x.(int)
-	q, ok := y.(*T)
+	q, ok := y.(*TP)
 	println(p, ok, q != nil)
 	var z any = "s"
 	r, ok := z.(int)
 	println(r, ok)
 }
-`,
-		"0 true\n1 true true\n0 false\n",
-	);
-});
 
-test("map comma-ok with a reused ok", async () => {
-	await assertProgramOutput(
-		`package main
-
-
-func main() {
+func CaseMapCommaOkReused() {
 	m := map[string]int{"a": 1}
 	_, ok := m["z"]
 	v, ok := m["a"]
 	println(v, ok)
 }
-`,
-		"1 true\n",
-	);
-});
 
-test("a labeled for whose init reads the outer name still continues the label", async () => {
-	await assertProgramOutput(
-		`package main
-
-
-func main() {
+func CaseLabeledForInitReadsOuter() {
 	n := 1
 outer:
 	for n := n + 1; n < 5; n++ {
@@ -381,7 +352,50 @@ outer:
 	}
 	println(n)
 }
-`,
+
+func aDup() { type Dup struct{ X int }; fmt.Println(Dup{1}) }
+func bDup() { type Dup struct{ Y string }; fmt.Println(Dup{"y"}) }
+
+func CaseSameNamedLocalTypes() {
+	aDup()
+	bDup()
+	type Dup struct{ Z bool }
+	fmt.Printf("%T\\n", Dup{})
+}
+
+type T struct{ A int }
+
+func CaseLocalTypeShadowsPkg() {
+	type T struct{ B string }
+	fmt.Println(T{"x"})
+}
+
+func main() {}
+`);
+
+test("comma-ok map lookup, switch init, for init and case body read the outer name", async () => {
+	await runShadowProgSuite(
+		"CaseCommaOkSwitchFor",
+		"7 true\ntwo\nn 2\nn 3\n3\n",
+	);
+});
+
+section("Comma-ok := that reuses a name");
+
+test("type assertion comma-ok with a reused name", async () => {
+	await runShadowProgSuite(
+		"CaseCommaOkReusedName",
+		"0 true\n1 true true\n0 false\n",
+	);
+});
+
+test("map comma-ok with a reused ok", async () => {
+	await runShadowProgSuite("CaseMapCommaOkReused", "1 true\n");
+});
+
+test("a labeled for whose init reads the outer name still continues the label", async () => {
+	await runShadowProgSuite(
+		"CaseLabeledForInitReadsOuter",
 		"2 0\n3 0\n4 0\n1\n",
 	);
 });
@@ -389,40 +403,11 @@ outer:
 section("Function-local types sharing a name");
 
 test("same-named local types in two functions keep their own layout", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-func a() { type Dup struct{ X int }; fmt.Println(Dup{1}) }
-func b() { type Dup struct{ Y string }; fmt.Println(Dup{"y"}) }
-
-func main() {
-	a()
-	b()
-	type Dup struct{ Z bool }
-	fmt.Printf("%T\\n", Dup{})
-}
-`,
-		"{1}\n{y}\nmain.Dup\n",
-	);
+	await runShadowProgSuite("CaseSameNamedLocalTypes", "{1}\n{y}\nmain.Dup\n");
 });
 
 test("a local type shadows a package-level type of the same name", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-type T struct{ A int }
-
-func main() {
-	type T struct{ B string }
-	fmt.Println(T{"x"})
-}
-`,
-		"{x}\n",
-	);
+	await runShadowProgSuite("CaseLocalTypeShadowsPkg", "{x}\n");
 });
 
 section("Top-level names that shadow JS globals the output reads");
@@ -471,9 +456,7 @@ func main() {
 	);
 });
 
-test("func Uint8Array keeps the typed array constructor (g04)", async () => {
-	await assertAllTargetsOutput(
-		`package main
+const runShadowStrictAndJsGlobalSuite = lazyAllTargetsSuite(`package main
 
 import "fmt"
 
@@ -481,14 +464,52 @@ func Uint8Array(n int) []byte {
 	return make([]byte, n)
 }
 
-func main() {
+func CaseUint8ArrayFunc() {
 	b := Uint8Array(3)
 	b[1] = 7
 	fmt.Println(b, len(b))
 }
-`,
-		"[0 7 0] 3\n",
-	);
+
+func WeakMap() int { return 4 }
+
+func CaseWeakMapFunc() {
+	b := make([]byte, 6)
+	c := b[1:3]
+	println(WeakMap(), len(c), cap(c))
+}
+
+type yield struct{ X int }
+
+func CaseYieldStruct() {
+	y := yield{7}
+	var a any = y
+	_, ok := a.(yield)
+	fmt.Println(y.X, ok)
+	fmt.Printf("%T\\n", yield{})
+}
+
+type arguments struct{ X int }
+
+func CaseArgumentsStruct() {
+	a := arguments{3}
+	b := a
+	b.X++
+	println(a.X, b.X)
+}
+
+type undefined struct{ X int }
+
+func CaseUndefinedStruct() {
+	var a any = undefined{1}
+	_, ok := a.(undefined)
+	println(ok)
+}
+
+func main() {}
+`);
+
+test("func Uint8Array keeps the typed array constructor (g04)", async () => {
+	await runShadowStrictAndJsGlobalSuite("CaseUint8ArrayFunc", "[0 7 0] 3\n");
 });
 
 test("var Reflect keeps slice views writable (n01)", async () => {
@@ -533,20 +554,7 @@ func main() {
 });
 
 test("func WeakMap keeps typed slice capacity (n05)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-func WeakMap() int { return 4 }
-
-func main() {
-	b := make([]byte, 6)
-	c := b[1:3]
-	println(WeakMap(), len(c), cap(c))
-}
-`,
-		"4 2 5\n",
-	);
+	await runShadowStrictAndJsGlobalSuite("CaseWeakMapFunc", "4 2 5\n");
 });
 
 test("const NaN and var Infinity do not replace math.NaN and math.Inf (n06)", async () => {
@@ -1116,21 +1124,7 @@ func main() {
 });
 
 test("locals named __r, recv and args keep working (n19)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	__r := 1
-	recv := 2
-	args := []int{3}
-	args = append(args, __r+recv)
-	fmt.Println(__r, recv, args)
-}
-`,
-		"1 2 [3 3]\n",
-	);
+	await runShadowLocalSuiteA("CaseLocalsRRecvArgs", "1 2 [3 3]\n");
 });
 
 for (const target of ["both", "wasm"]) {
@@ -1722,58 +1716,18 @@ func Main() string {
 section("Class names that are JS strict-mode words");
 
 test("type named yield keeps its class declaration valid", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type yield struct{ X int }
-
-func main() {
-	y := yield{7}
-	var a any = y
-	_, ok := a.(yield)
-	fmt.Println(y.X, ok)
-	fmt.Printf("%T\\n", yield{})
-}
-`,
+	await runShadowStrictAndJsGlobalSuite(
+		"CaseYieldStruct",
 		"7 true\nmain.yield\n",
 	);
 });
 
 test("type named arguments keeps its class declaration valid", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-type arguments struct{ X int }
-
-func main() {
-	a := arguments{3}
-	b := a
-	b.X++
-	println(a.X, b.X)
-}
-`,
-		"3 4\n",
-	);
+	await runShadowStrictAndJsGlobalSuite("CaseArgumentsStruct", "3 4\n");
 });
 
 test("type named undefined works with type assertions", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-type undefined struct{ X int }
-
-func main() {
-	var a any = undefined{1}
-	_, ok := a.(undefined)
-	println(ok)
-}
-`,
-		"true\n",
-	);
+	await runShadowStrictAndJsGlobalSuite("CaseUndefinedStruct", "true\n");
 });
 
 test("named non-struct type named yield with methods", async () => {
@@ -1800,53 +1754,38 @@ func main() {
 
 section("Locals named after their own type");
 
-test("local named after its type calls static methods (F3)", async () => {
-	await assertAllTargetsOutput(
-		`package main
+const runShadowLocalSuiteA = lazyAllTargetsSuite(`package main
 
+import "fmt"
+
+func CaseLocalsRRecvArgs() {
+	__r := 1
+	recv := 2
+	args := []int{3}
+	args = append(args, __r+recv)
+	fmt.Println(__r, recv, args)
+}
 
 type T int
 
 func (t T) Dbl() T { return t * 2 }
 
-func main() {
+func CaseLocalNamedTypeMethod() {
 	var T T = 4
 	println(T.Dbl())
 }
-`,
-		"8\n",
-	);
-});
 
-test("parameter named after its type calls static methods", async () => {
-	await assertAllTargetsOutput(
-		`package main
+func gParamT(T T) int { return int(T.Dbl()) }
 
-
-type T int
-
-func (t T) Dbl() T { return t * 2 }
-
-func g(T T) int { return int(T.Dbl()) }
-
-func main() {
-	println(g(5))
+func CaseParamNamedTypeMethod() {
+	println(gParamT(5))
 }
-`,
-		"10\n",
-	);
-});
-
-test("local struct named after its struct type", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
 
 type R struct{ N int }
 
 func (r R) M() int { return r.N + 1 }
 
-func main() {
+func CaseLocalStructNamedType() {
 	var R R
 	R.N = 4
 	println(R.M())
@@ -1854,21 +1793,8 @@ func main() {
 	_, ok := a.(struct{ N int })
 	println(ok)
 }
-`,
-		"5\nfalse\n",
-	);
-});
 
-test("type switch binding and named result named after a type", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-type T int
-
-func (t T) Dbl() T { return t * 2 }
-
-func f(x any) T {
+func fSwitchT(x any) T {
 	switch T := x.(type) {
 	case T:
 		return T.Dbl()
@@ -1876,64 +1802,307 @@ func f(x any) T {
 	return 0
 }
 
-func h() (T T) {
+func hNamedT() (T T) {
 	T = 6
 	return T.Dbl()
 }
 
-func main() {
-	println(f(T(4)), h())
+func CaseSwitchAndNamedResultT() {
+	println(fSwitchT(T(4)), hNamedT())
 }
-`,
-		"8 12\n",
-	);
-});
-
-test("a variable named after a defined struct type without methods", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
 
 type Base struct{ X int }
 type Sub Base
 
-func main() {
+func CaseVarNamedSub() {
 	var Sub Sub
 	Sub.X = 7
 	println(Sub.X)
 }
-`,
-		"7\n",
-	);
+
+type MyErr struct{ Msg string }
+
+func (MyErr) Error() string { return "e" }
+
+func f1Err() {
+	type error struct{ Msg string }
+	_ = error{}
+}
+
+func f2Err() error { return MyErr{} }
+
+func CaseLocalErrorNoLeak() {
+	f1Err()
+	fmt.Println(f2Err())
+}
+
+func CaseLocalAnyInt() {
+	type any = int
+	var x any = 3
+	fmt.Println(x + 1)
+}
+
+func CaseLocalLenClosure() {
+	len := func() int { return 1 }
+	fmt.Println(len())
+}
+
+func fLenParam(len int) int { return len + 1 }
+
+func CaseParamLenCopyNew() {
+	copy := 5
+	new := 2
+	fmt.Println(fLenParam(1), copy, new)
+}
+
+func CaseLocalComparableAlias() {
+	type comparable = int
+	var x comparable = 7
+	fmt.Println(x + 1)
+}
+
+func CaseDeferBuiltinMapLen() {
+	m := map[string]int{"a": 1}
+	defer fmt.Println(len(m))
+	defer delete(m, "a")
+}
+
+func fPanicRecover() (s string) {
+	defer func() { s = fmt.Sprint(recover()) }()
+	defer panic("boom")
+	return "no"
+}
+
+func CaseDeferBuiltinPanicRecover() {
+	fmt.Println(fPanicRecover())
+}
+
+func CaseLocalsTrueFalseNil() {
+	true := 1
+	fmt.Println(true)
+	nil := 2
+	fmt.Println(nil)
+	false := "f"
+	fmt.Println(false)
+}
+
+func CaseUnshadowedTrueFalseNil() {
+	x := true
+	var y error = nil
+	var z *int = nil
+	fmt.Println(x, false, y == nil, z == nil)
+	switch v := any(1).(type) {
+	case nil:
+		fmt.Println("nil", v)
+	default:
+		fmt.Println("other")
+	}
+}
+
+func fLocalTrue() int {
+	true := 5
+	return true
+}
+
+func CaseLocalTrueNoLeak() {
+	fmt.Println(fLocalTrue(), true)
+}
+
+func main() {}
+`);
+
+const runShadowLocalSuiteB = lazyAllTargetsSuite(`package main
+
+import "fmt"
+
+func fLocalTypeTrue() int {
+	type true int
+	var x true = 7
+	{
+		type true string
+		var y true = "s"
+		_ = y
+	}
+	return int(x)
+}
+
+func CaseLocalTypeTrue() { fmt.Println(fLocalTypeTrue(), true) }
+
+func fLocalTypeFalse() int {
+	type false int
+	var x false = 7
+	{
+		type false string
+		var y false = "s"
+		_ = y
+	}
+	return int(x)
+}
+
+func CaseLocalTypeFalse() { fmt.Println(fLocalTypeFalse(), false) }
+
+func fLocalTypeNil() int {
+	type nil int
+	var x nil = 1
+	return int(x)
+}
+
+func CaseLocalTypeNil() {
+	var p *int = nil
+	fmt.Println(fLocalTypeNil(), p == nil)
+}
+
+func fLocalTypeNilAlias() int {
+	type nil = int
+	var x nil = 1
+	return int(x)
+}
+
+func CaseLocalTypeNilAlias() {
+	var p *int = nil
+	fmt.Println(fLocalTypeNilAlias(), p == nil)
+}
+
+func CaseLabelsTrueFalse() {
+true:
+	for {
+		break true
+	}
+false:
+	for i := 0; i < 2; i++ {
+		continue false
+	}
+	fmt.Println("ok")
+}
+
+type Q string
+
+func aBlockQ() {
+	type Q struct{ X int }
+	fmt.Println(Q{1})
+}
+
+func CaseBlockFuncOwnQ() {
+	aBlockQ()
+	{
+		type Q float64
+		fmt.Println(Q(2.5))
+	}
+	var q Q = "pkg"
+	fmt.Println(q)
+}
+
+func CaseLocalTypeMap() {
+	type Map struct{ N int }
+	fmt.Printf("%v %T\\n", Map{2}, Map{2})
+}
+
+func CaseUnshadowedTypeConvs() {
+	f := 1.5
+	println(int(f), string(rune(65)), len([]byte("a")))
+}
+
+func CaseShadowedIntOneArg() {
+	int := func(x float64) float64 { return x * 2 }
+	fmt.Println(int(1.5))
+}
+
+func CaseDeferShadowedInt() {
+	int := func(x int64) { println(x) }
+	defer int(7)
+}
+
+var arrLenA [len([2][3]int{}[int(0)])]int
+var arrLenB [len([3]int{int(1)})]int
+
+func CaseConstLenTypeConv() {
+	println(len(arrLenA), len(arrLenB))
+}
+
+func half[int32 any](x float64, _ int32) float64 { return x / 2 }
+
+func CaseTypeParamInt32() {
+	fmt.Println(half(5, "a"))
+}
+
+type T int
+
+func CaseLocalFuncNamedT() {
+	T := func(x int) int { return x }
+	println(T(2))
+}
+
+func fBindT(T T, x T) T    { return T + x }
+func gBindT(a int) (r T) { r = T(a); return }
+
+func CaseParamTypesBeforeBind() {
+	println(fBindT(1, 2), gBindT(4))
+}
+
+func CaseNestedLocalTypeShadowsValue() {
+	x := 1
+	{
+		type x int
+		var y x = 7
+		println(y)
+	}
+	println(x)
+}
+
+func CaseVarInnerBlockClause() {
+	var a any = 1
+	switch v := a.(type) {
+	case int:
+		{
+			var v = v * 2
+			println(v)
+		}
+	case string:
+		var w = 1
+		println(v, w)
+	}
+	x := 1
+	{
+		var x = 2
+		println(x)
+	}
+	println(x)
+}
+
+func main() {}
+`);
+
+test("local named after its type calls static methods (F3)", async () => {
+	await runShadowLocalSuiteA("CaseLocalNamedTypeMethod", "8\n");
+});
+
+test("parameter named after its type calls static methods", async () => {
+	await runShadowLocalSuiteA("CaseParamNamedTypeMethod", "10\n");
+});
+
+test("local struct named after its struct type", async () => {
+	await runShadowLocalSuiteA("CaseLocalStructNamedType", "5\nfalse\n");
+});
+
+test("type switch binding and named result named after a type", async () => {
+	await runShadowLocalSuiteA("CaseSwitchAndNamedResultT", "8 12\n");
+});
+
+test("a variable named after a defined struct type without methods", async () => {
+	await runShadowLocalSuiteA("CaseVarNamedSub", "7\n");
 });
 
 // ── Predeclared names shadowed by user declarations ──────────
 
 const prog = (body) => `package main\n\nimport "fmt"\n\n${body}\n`;
 
-test("a local type named error does not leak to other functions", async () => {
-	await assertAllTargetsOutput(
-		prog(`type MyErr struct{ Msg string }
+const runShadowInt32AliasSuite = lazyAllTargetsSuite(`package main
 
-func (MyErr) Error() string { return "e" }
+import "fmt"
 
-func f1() {
-	type error struct{ Msg string }
-	_ = error{}
-}
+type int32 = string
 
-func f2() error { return MyErr{} }
-
-func main() { fmt.Println(f2()) }`),
-		"e\n",
-	);
-});
-
-test("nested local types of one name keep their own scope", async () => {
-	await assertAllTargetsOutput(
-		prog(`type int32 = string
-
-func main() {
+func CaseNestedLocalInt32Alias() {
 	var a int32 = "hi"
 	{
 		type int32 = bool
@@ -1942,21 +2111,58 @@ func main() {
 	}
 	var c int32 = a
 	fmt.Println(c)
-}`),
-		"hi\n",
-	);
+}
+
+func CasePkgInt32Alias() {
+	var x int32 = "a"
+	fmt.Println(x)
+}
+
+func main() {}
+`);
+
+const runShadowErrorTypeSuite = lazyAllTargetsSuite(`package main
+
+import (
+	"fmt"
+	"strconv"
+)
+
+type error int
+
+func CasePkgErrorPrintln() {
+	var e error = 3
+	fmt.Println(e)
+}
+
+func CasePkgErrorPrintCompiles() {
+	var e error = 3
+	_ = e
+	fmt.Print("")
+}
+
+func CasePkgErrorWithStdlib() {
+	var e error = 3
+	_, err := strconv.Atoi("x")
+	fmt.Println(e, err != nil)
+	if err != nil {
+		fmt.Println(err.Error())
+	}
+}
+
+func main() {}
+`);
+
+test("a local type named error does not leak to other functions", async () => {
+	await runShadowLocalSuiteA("CaseLocalErrorNoLeak", "e\n");
+});
+
+test("nested local types of one name keep their own scope", async () => {
+	await runShadowInt32AliasSuite("CaseNestedLocalInt32Alias", "hi\n");
 });
 
 test("a package-level type int32 shadows the predeclared type", async () => {
-	await assertAllTargetsOutput(
-		prog(`type int32 = string
-
-func main() {
-	var x int32 = "a"
-	fmt.Println(x)
-}`),
-		"a\n",
-	);
+	await runShadowInt32AliasSuite("CasePkgInt32Alias", "a\n");
 });
 
 test("a package-level type any shadows the predeclared alias", async () => {
@@ -1972,63 +2178,22 @@ func main() {
 });
 
 test("a package-level type error prints through fmt.Println", async () => {
-	await assertAllTargetsOutput(
-		prog(`type error int
-
-func main() {
-	var e error = 3
-	fmt.Println(e)
-}`),
-		"3\n",
-	);
+	await runShadowErrorTypeSuite("CasePkgErrorPrintln", "3\n");
 });
 
 test("a package-level type error with fmt.Print compiles on every target", async () => {
-	await assertAllTargetsOutput(
-		prog(`type error int
-
-func main() {
-	var e error = 3
-	_ = e
-	fmt.Print("")
-}`),
-		"",
-	);
+	await runShadowErrorTypeSuite("CasePkgErrorPrintCompiles", "");
 });
 
 test("an error-returning stdlib call still works next to a package-level type error", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"fmt"
-	"strconv"
-)
-
-type error int
-
-func main() {
-	var e error = 3
-	_, err := strconv.Atoi("x")
-	fmt.Println(e, err != nil)
-	if err != nil {
-		fmt.Println(err.Error())
-	}
-}
-`,
+	await runShadowErrorTypeSuite(
+		"CasePkgErrorWithStdlib",
 		'3 true\nstrconv.Atoi: parsing "x": invalid syntax\n',
 	);
 });
 
 test("a local type any = int still works", async () => {
-	await assertAllTargetsOutput(
-		prog(`func main() {
-	type any = int
-	var x any = 3
-	fmt.Println(x + 1)
-}`),
-		"4\n",
-	);
+	await runShadowLocalSuiteA("CaseLocalAnyInt", "4\n");
 });
 
 test("func len shadows the builtin", async () => {
@@ -2041,13 +2206,7 @@ func main() { fmt.Println(len()) }`),
 });
 
 test("a local len closure shadows the builtin", async () => {
-	await assertAllTargetsOutput(
-		prog(`func main() {
-	len := func() int { return 1 }
-	fmt.Println(len())
-}`),
-		"1\n",
-	);
+	await runShadowLocalSuiteA("CaseLocalLenClosure", "1\n");
 });
 
 test("func max shadows the builtin", async () => {
@@ -2081,30 +2240,41 @@ func main() { println("x") }
 });
 
 test("parameter len and locals named copy and new are plain values", async () => {
-	await assertAllTargetsOutput(
-		prog(`func f(len int) int { return len + 1 }
-
-func main() {
-	copy := 5
-	new := 2
-	fmt.Println(f(1), copy, new)
-}`),
-		"2 5 2\n",
-	);
+	await runShadowLocalSuiteA("CaseParamLenCopyNew", "2 5 2\n");
 });
 
 // ── Defined package-level types named after predeclared types ──
 
-test("a defined type int32 string prints with %T and %v", async () => {
-	await assertAllTargetsOutput(
-		prog(`type int32 string
+const runShadowInt32StrSuite = lazyAllTargetsSuite(`package main
 
-func main() {
+import (
+	"encoding/json"
+	"fmt"
+)
+
+type int32 string
+
+func CaseDefInt32StrPrint() {
 	var x int32 = "hi"
 	fmt.Printf("%T %v\\n", x, x)
-}`),
-		"main.int32 hi\n",
-	);
+}
+
+type S struct{ X int32 }
+
+func CaseDefInt32StrJson() {
+	b, _ := json.Marshal(S{X: "hi"})
+	fmt.Println(string(b))
+}
+
+func fInt32() int32 { return "ok" }
+
+func CaseDefInt32StrResult() { fmt.Println(fInt32()) }
+
+func main() {}
+`);
+
+test("a defined type int32 string prints with %T and %v", async () => {
+	await runShadowInt32StrSuite("CaseDefInt32StrPrint", "main.int32 hi\n");
 });
 
 test("a defined type int32 int supports arithmetic and printing", async () => {
@@ -2132,36 +2302,11 @@ func main() {
 });
 
 test("a defined type int32 works as a struct field under json.Marshal", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"encoding/json"
-	"fmt"
-)
-
-type int32 string
-
-type S struct{ X int32 }
-
-func main() {
-	b, _ := json.Marshal(S{X: "hi"})
-	fmt.Println(string(b))
-}
-`,
-		'{"X":"hi"}\n',
-	);
+	await runShadowInt32StrSuite("CaseDefInt32StrJson", '{"X":"hi"}\n');
 });
 
 test("a defined type int32 as a function result", async () => {
-	await assertAllTargetsOutput(
-		prog(`type int32 string
-
-func f() int32 { return "ok" }
-
-func main() { fmt.Println(f()) }`),
-		"ok\n",
-	);
+	await runShadowInt32StrSuite("CaseDefInt32StrResult", "ok\n");
 });
 
 test("a package-level type comparable shadows the predeclared constraint", async () => {
@@ -2177,14 +2322,7 @@ func main() {
 });
 
 test("a local type comparable shadows the predeclared constraint", async () => {
-	await assertAllTargetsOutput(
-		prog(`func main() {
-	type comparable = int
-	var x comparable = 7
-	fmt.Println(x + 1)
-}`),
-		"8\n",
-	);
+	await runShadowLocalSuiteA("CaseLocalComparableAlias", "8\n");
 });
 
 // ── Calls to user declarations spelled like builtins ─────────
@@ -2260,70 +2398,23 @@ func main() {
 });
 
 test("deferred builtins are called directly, not hoisted into a variable", async () => {
-	await assertAllTargetsOutput(
-		prog(`func main() {
-	m := map[string]int{"a": 1}
-	defer fmt.Println(len(m))
-	defer delete(m, "a")
-}`),
-		"1\n",
-	);
-	await assertAllTargetsOutput(
-		prog(`func f() (s string) {
-	defer func() { s = fmt.Sprint(recover()) }()
-	defer panic("boom")
-	return "no"
-}
-
-func main() { fmt.Println(f()) }`),
-		"boom\n",
-	);
+	await runShadowLocalSuiteA("CaseDeferBuiltinMapLen", "1\n");
+	await runShadowLocalSuiteA("CaseDeferBuiltinPanicRecover", "boom\n");
 });
 
 test("true, false and nil can be declared as locals", async () => {
-	await assertAllTargetsOutput(
-		prog(`func main() {
-	true := 1
-	fmt.Println(true)
-	nil := 2
-	fmt.Println(nil)
-	false := "f"
-	fmt.Println(false)
-}`),
-		"1\n2\nf\n",
-	);
+	await runShadowLocalSuiteA("CaseLocalsTrueFalseNil", "1\n2\nf\n");
 });
 
 test("true, false and nil keep their universe meaning without a declaration", async () => {
-	await assertAllTargetsOutput(
-		prog(`func main() {
-	x := true
-	var y error = nil
-	var z *int = nil
-	fmt.Println(x, false, y == nil, z == nil)
-	switch v := any(1).(type) {
-	case nil:
-		fmt.Println("nil", v)
-	default:
-		fmt.Println("other")
-	}
-}`),
+	await runShadowLocalSuiteA(
+		"CaseUnshadowedTrueFalseNil",
 		"true false true true\nother\n",
 	);
 });
 
 test("a local true does not leak to the next function", async () => {
-	await assertAllTargetsOutput(
-		prog(`func f() int {
-	true := 5
-	return true
-}
-
-func main() {
-	fmt.Println(f(), true)
-}`),
-		"5 true\n",
-	);
+	await runShadowLocalSuiteA("CaseLocalTrueNoLeak", "5 true\n");
 });
 
 test("every declaration form accepts true, false and nil", async () => {
@@ -2350,39 +2441,13 @@ func main() {
 });
 
 test("a local type named true or false is mangled and does not leak", async () => {
-	for (const n of ["true", "false"])
-		await assertAllTargetsOutput(
-			prog(`func f() int {
-	type ${n} int
-	var x ${n} = 7
-	{
-		type ${n} string
-		var y ${n} = "s"
-		_ = y
-	}
-	return int(x)
-}
-
-func main() { fmt.Println(f(), ${n}) }`),
-			`7 ${n}\n`,
-		);
+	await runShadowLocalSuiteB("CaseLocalTypeTrue", "7 true\n");
+	await runShadowLocalSuiteB("CaseLocalTypeFalse", "7 false\n");
 });
 
 test("a local type named nil does not break nil", async () => {
-	for (const decl of ["type nil int", "type nil = int"])
-		await assertAllTargetsOutput(
-			prog(`func f() int {
-	${decl}
-	var x nil = 1
-	return int(x)
-}
-
-func main() {
-	var p *int = nil
-	fmt.Println(f(), p == nil)
-}`),
-			"1 true\n",
-		);
+	await runShadowLocalSuiteB("CaseLocalTypeNil", "1 true\n");
+	await runShadowLocalSuiteB("CaseLocalTypeNilAlias", "1 true\n");
 });
 
 test("a package-level type named nil keeps generated code working", async () => {
@@ -2421,28 +2486,31 @@ test("array lengths of unshadowed true, false and nil are non-integer constants"
 	}
 });
 
-test("nil in a type assertion or type switch honours a declared nil", async () => {
-	await assertAllTargetsOutput(
-		prog(`type nil int
+const runShadowNilIntSuite = lazyAllTargetsSuite(`package main
 
-func main() {
+import "fmt"
+
+type nil int
+
+func CaseNilTypeAssert() {
 	var v any = nil(5)
 	x, ok := v.(nil)
 	fmt.Println(x, ok)
-}`),
-		"5 true\n",
-	);
-	await assertAllTargetsOutput(
-		prog(`type nil int
+}
 
-func main() {
+func CaseNilTypeSwitch() {
 	switch x := any(nil(3)).(type) {
 	case nil:
 		fmt.Println("matched nil type:", x)
 	}
-}`),
-		"matched nil type: 3\n",
-	);
+}
+
+func main() {}
+`);
+
+test("nil in a type assertion or type switch honours a declared nil", async () => {
+	await runShadowNilIntSuite("CaseNilTypeAssert", "5 true\n");
+	await runShadowNilIntSuite("CaseNilTypeSwitch", "matched nil type: 3\n");
 	await assertAllTargetsOutput(
 		prog(`type nil interface{ M() }
 type S struct{}
@@ -2472,20 +2540,7 @@ func main() {
 });
 
 test("labels and branches named true or false compile", async () => {
-	await assertAllTargetsOutput(
-		prog(`func main() {
-true:
-	for {
-		break true
-	}
-false:
-	for i := 0; i < 2; i++ {
-		continue false
-	}
-	fmt.Println("ok")
-}`),
-		"ok\n",
-	);
+	await runShadowLocalSuiteB("CaseLabelsTrueFalse", "ok\n");
 });
 
 for (const target of ["js", "wasm"]) {
@@ -2528,23 +2583,7 @@ test("a block-scoped type is unknown outside its block, a function-local one out
 });
 
 test("each block and function keeps its own type of the same name", async () => {
-	await assertAllTargetsOutput(
-		prog(`type Q string
-func a() {
-	type Q struct{ X int }
-	fmt.Println(Q{1})
-}
-func main() {
-	a()
-	{
-		type Q float64
-		fmt.Println(Q(2.5))
-	}
-	var q Q = "pkg"
-	fmt.Println(q)
-}`),
-		"{1}\n2.5\npkg\n",
-	);
+	await runShadowLocalSuiteB("CaseBlockFuncOwnQ", "{1}\n2.5\npkg\n");
 });
 
 test("a generic use of an out-of-scope local type is an unknown type", () => {
@@ -2568,9 +2607,7 @@ func main() { var d WebGL2RenderingContext; _ = d.getExtension("x") }
 	assertEqual((errors ?? []).map((e) => e.message).join("\n"), "");
 });
 
-test("a package function named len leaves the generated Go's len alone (R8.12, R8.13)", async () => {
-	await assertAllTargetsOutput(
-		`package main
+const runShadowFuncLenSuite = lazyAllTargetsSuite(`package main
 
 import (
 	"fmt"
@@ -2579,27 +2616,22 @@ import (
 
 func len(x string) int { return 9 }
 
-func main() {
+func CaseLenSlicesSort() {
 	s := []int{3, 1}
 	slices.Sort(s)
 	fmt.Println(len("a"), s)
 }
-`,
-		"9 [1 3]\n",
-	);
-	await assertAllTargetsOutput(
-		`package main
 
-import "fmt"
-
-func len(x string) int { return 9 }
-
-func main() {
+func CaseLenMapLiteral() {
 	fmt.Println(map[string]int{"a": 1}, len("a"))
 }
-`,
-		"map[a:1] 9\n",
-	);
+
+func main() {}
+`);
+
+test("a package function named len leaves the generated Go's len alone (R8.12, R8.13)", async () => {
+	await runShadowFuncLenSuite("CaseLenSlicesSort", "9 [1 3]\n");
+	await runShadowFuncLenSuite("CaseLenMapLiteral", "map[a:1] 9\n");
 	await assertAllTargetsOutput(
 		`package main
 
@@ -2983,18 +3015,7 @@ func main() {
 });
 
 test("a function-local type named Map keeps a local name", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	type Map struct{ N int }
-	fmt.Printf("%v %T\\n", Map{2}, Map{2})
-}
-`,
-		"{2} main.Map\n",
-	);
+	await runShadowLocalSuiteB("CaseLocalTypeMap", "{2} main.Map\n");
 });
 
 for (const target of ["both", "wasm"]) {
@@ -3070,17 +3091,7 @@ func main() {
 });
 
 test("unshadowed type keyword conversions still work", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-func main() {
-	f := 1.5
-	println(int(f), string(rune(65)), len([]byte("a")))
-}
-`,
-		"1 A 1\n",
-	);
+	await runShadowLocalSuiteB("CaseUnshadowedTypeConvs", "1 A 1\n");
 	const { errors } = compile(`package main
 func main() { _ = int(1.5) }
 `);
@@ -3088,18 +3099,7 @@ func main() { _ = int(1.5) }
 });
 
 test("1-arg call to a shadowed type keyword resolves to the value in scope (L15i)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	int := func(x float64) float64 { return x * 2 }
-	fmt.Println(int(1.5))
-}
-`,
-		"3\n",
-	);
+	await runShadowLocalSuiteB("CaseShadowedIntOneArg", "3\n");
 });
 
 test("1-arg calls to shadowed string, error, bool and any call the values", async () => {
@@ -3204,33 +3204,11 @@ test("defer rejects predeclared, parenthesised and named type conversions", () =
 });
 
 test("defer allows calling a shadowed predeclared type name", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-func main() {
-	int := func(x int64) { println(x) }
-	defer int(7)
-}
-`,
-		"7\n",
-	);
+	await runShadowLocalSuiteB("CaseDeferShadowedInt", "7\n");
 });
 
 test("constant len() of array expressions with predeclared type conversions", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-var a [len([2][3]int{}[int(0)])]int
-var b [len([3]int{int(1)})]int
-
-func main() {
-	println(len(a), len(b))
-}
-`,
-		"3 3\n",
-	);
+	await runShadowLocalSuiteB("CaseConstLenTypeConv", "3 3\n");
 	const bad = compile(`package main
 func idx() int { return 0 }
 var a [len([2][3]int{}[idx()])]int
@@ -3682,54 +3660,15 @@ for (const target of ["js", "both", "wasm"]) {
 }
 
 test("a type parameter spelled int32 still shadows the type (F57)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func half[int32 any](x float64, _ int32) float64 { return x / 2 }
-
-func main() {
-	fmt.Println(half(5, "a"))
-}
-`,
-		"2.5\n",
-	);
+	await runShadowLocalSuiteB("CaseTypeParamInt32", "2.5\n");
 });
 
 test("a local function value named like a type is still called (sn5)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-type T int
-
-func main() {
-	T := func(x int) int { return x }
-	println(T(2))
-}
-`,
-		"2\n",
-	);
+	await runShadowLocalSuiteB("CaseLocalFuncNamedT", "2\n");
 });
 
 test("parameter types and results resolve before the parameters bind", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-type T int
-
-func f(T T, x T) T { return T + x }
-
-func g(a int) (r T) { r = T(a); return }
-
-func main() {
-	println(f(1, 2), g(4))
-}
-`,
-		"3 4\n",
-	);
+	await runShadowLocalSuiteB("CaseParamTypesBeforeBind", "3 4\n");
 });
 
 const LOCAL_TYPE_SHADOW = [
@@ -3798,22 +3737,7 @@ for (const target of ["js", "both", "wasm"]) {
 }
 
 test("a nested local type shadows the value again", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-func main() {
-	x := 1
-	{
-		type x int
-		var y x = 7
-		println(y)
-	}
-	println(x)
-}
-`,
-		"7\n1\n",
-	);
+	await runShadowLocalSuiteB("CaseNestedLocalTypeShadowsValue", "7\n1\n");
 });
 
 // ── A var cannot redeclare a name of its own block ───────────
@@ -3848,30 +3772,5 @@ for (const target of ["js", "both", "wasm"]) {
 }
 
 test("a var in an inner block or another clause may reuse the name", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-func main() {
-	var a any = 1
-	switch v := a.(type) {
-	case int:
-		{
-			var v = v * 2
-			println(v)
-		}
-	case string:
-		var w = 1
-		println(v, w)
-	}
-	x := 1
-	{
-		var x = 2
-		println(x)
-	}
-	println(x)
-}
-`,
-		"2\n2\n1\n",
-	);
+	await runShadowLocalSuiteB("CaseVarInnerBlockClause", "2\n2\n1\n");
 });

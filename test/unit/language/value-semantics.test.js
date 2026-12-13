@@ -7,10 +7,11 @@ import {
 	assertEqual,
 	assertJsTargetsOutput,
 	assertOutput,
-	assertProgramOutput,
 	compile,
 	compileHybridProject,
 	evalGeneratedModule,
+	lazyAllTargetsSuite,
+	lazyProgramSuite,
 	runJs,
 	section,
 	test,
@@ -181,246 +182,149 @@ func main() { println(sum([]Vec{{1, 2}})) }`);
 	assert(!/__arr0\[__i0\]\.__clone\(\)/.test(js), `unexpected copy:\n${js}`);
 });
 
-test("a store through a pointer copies array fields (V1)", async () => {
-	await assertAllTargetsOutput(
-		`package main
+const runValueCopyCases = lazyAllTargetsSuite(`package main
 
 import "fmt"
 
-type T struct{ A [2]int }
+type V1T struct{ A [2]int }
 
-func main() {
-	var s, s2 T
+func CaseV1PtrStore() {
+	var s, s2 V1T
 	ps := &s
 	*ps = s2
 	ps.A[0] = 9
 	fmt.Println(s2, s)
 }
-`,
-		"{[0 0]} {[9 0]}\n",
-	);
-});
 
-test("a multi-assignment through a pointer copies array fields (V2)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type T struct{ A [2]int }
-
-func main() {
-	var s, s2 T
+func CaseV2MultiAssignPtrStore() {
+	var s, s2 V1T
 	ps := &s
 	x := 0
 	*ps, x = s2, 1
 	ps.A[0] = 9
 	fmt.Println(s2, s, x)
-	p := &T{[2]int{5, 6}}
-	t2 := T{[2]int{1, 2}}
+	p := &V1T{[2]int{5, 6}}
+	t2 := V1T{[2]int{1, 2}}
 	*p, x = t2, 9
 	t2.A[0] = 99
 	fmt.Println(*p, t2)
 }
-`,
-		"{[0 0]} {[9 0]} 1\n{[1 2]} {[99 2]}\n",
-	);
-});
 
-test("a store through a pointer copies nested struct fields (V3)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type P struct{ M int }
-type W struct {
-	Q P
+type V3P struct{ M int }
+type V3W struct {
+	Q V3P
 	A [2]int
 }
 
-func main() {
-	var a, b W
+func CaseV3NestedPtrStore() {
+	var a, b V3W
 	pa := &a
 	*pa = b
 	pa.Q.M = 3
 	pa.A[1] = 4
 	fmt.Println(b, a)
-	*pa = W{P{1}, [2]int{7, 8}}
+	*pa = V3W{V3P{1}, [2]int{7, 8}}
 	fmt.Println(a)
 }
-`,
-		"{{0} [0 0]} {{3} [0 4]}\n{{1} [7 8]}\n",
-	);
-});
 
-test("a struct reassigned to a variable a closure reads keeps its own copy (V4.1)", async () => {
-	await assertAllTargetsOutput(
-		`package main
+type V41V struct{ M, K int }
 
-import "fmt"
-
-type V struct{ M, K int }
-
-func main() {
-	v := V{9, 5}
+func CaseV41ClosureReadReassign() {
+	v := V41V{9, 5}
 	w := v
 	w = v
 	v.K = 7
 	fmt.Println(w)
 	func() { _ = w.M }()
 }
-`,
-		"{9 5}\n",
-	);
-});
 
-test("a struct stored into a variable a closure mutates is a copy (V4.3)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type P struct{ M int }
-type V struct {
-	P
+type V43V struct {
+	V3P
 	K int
 }
 
-func main() {
-	v := V{P{-4}, 7}
+func CaseV43ClosureMutateCopy() {
+	v := V43V{V3P{-4}, 7}
 	w := v
 	f := func() { v.M = 5 }
 	v = w
 	f()
 	fmt.Println(w, v)
 }
-`,
-		"{{-4} 7} {{5} 7}\n",
-	);
-});
 
-test("a captured struct whose address is taken is stored in place and copies its source", async () => {
-	await assertAllTargetsOutput(
-		`package main
+type CapS struct{ N int }
 
-import "fmt"
-
-type S struct{ N int }
-
-func main() {
-	w := S{1}
-	src := S{2}
+func CaseCapturedAddrInPlace() {
+	w := CapS{1}
+	src := CapS{2}
 	pw := &w
 	f := func() { w.N += 10 }
 	w = src
 	f()
 	fmt.Println(*pw, pw == &w, src)
 }
-`,
-		"{12} true {2}\n",
-	);
-});
 
-test("struct fields of a composite literal are copies (V4.2)", async () => {
-	await assertAllTargetsOutput(
-		`package main
+type V42P2 struct{ A [2]int }
+type V42W struct{ Q V42P2 }
 
-import "fmt"
-
-type P2 struct{ A [2]int }
-type W struct{ Q P2 }
-
-func main() {
-	p := P2{[2]int{1, 2}}
-	var a W
+func CaseV42LitFieldCopies() {
+	p := V42P2{[2]int{1, 2}}
+	var a V42W
 	pa := &a
-	*pa = W{Q: p}
+	*pa = V42W{Q: p}
 	pa.Q.A[0] = 9
 	fmt.Println(p, a)
-	b := W{Q: p}
+	b := V42W{Q: p}
 	b.Q.A[1] = 8
 	fmt.Println(p, b)
 }
-`,
-		"{[1 2]} {{[9 2]}}\n{[1 2]} {{[1 8]}}\n",
-	);
-});
 
-section("Pointer identity");
+type PtrNum int
 
-test("a pointer-receiver call on (*p) of a named number changes the pointee (V5.1)", async () => {
-	await assertAllTargetsOutput(
-		`package main
+func (n *PtrNum) Inc() { *n++ }
 
-
-type Num int
-
-func (n *Num) Inc() { *n++ }
-
-func main() {
-	var x Num
+func CasePtrNumDeref() {
+	var x PtrNum
 	p := &x
 	(*p).Inc()
 	(*p).Inc()
 	println(x)
 }
-`,
-		"2\n",
-	);
-});
 
-test("a pointer-receiver call on (*p) of a named slice or string changes the pointee", async () => {
-	await assertAllTargetsOutput(
-		`package main
+type SliceL []int
+type PtrStr string
 
-import "fmt"
+func (l *SliceL) Add(n int) { *l = append(*l, n) }
+func (s *PtrStr) Bang()     { *s += "!" }
 
-type L []int
-type Str string
-
-func (l *L) Add(n int) { *l = append(*l, n) }
-func (s *Str) Bang()   { *s += "!" }
-
-func main() {
-	var l L
+func CasePtrSliceStringDeref() {
+	var l SliceL
 	pl := &l
 	(*pl).Add(1)
 	(*pl).Add(2)
-	var s Str = "hi"
+	var s PtrStr = "hi"
 	ps := &s
 	(*ps).Bang()
 	fmt.Println(l, s)
 }
-`,
-		"[1 2] hi!\n",
-	);
-});
 
-test("&(*p) is p itself for scalars, structs and arrays", async () => {
-	await assertAllTargetsOutput(
-		`package main
+type PtrS struct{ N int }
+type PtrA [2]int
 
-import "fmt"
-
-type Num int
-type S struct{ N int }
-type A [2]int
-
-func main() {
-	var x Num
+func CaseAddrDerefIdentity() {
+	var x PtrNum
 	p := &x
 	q := &(*p)
 	*q = 99
 	fmt.Println(x, q == p)
 
-	var s S
+	var s PtrS
 	ps := &s
 	qs := &(*ps)
 	qs.N = 7
 	fmt.Println(s, qs == ps)
 
-	var a A
+	var a PtrA
 	pa := &a
 	qa := &(*pa)
 	qa[1] = 5
@@ -432,22 +336,9 @@ func main() {
 	*qi = 3
 	fmt.Println(i, qi == pi)
 }
-`,
-		"99 true\n{7} true\n[0 5] true\n3 true\n",
-	);
-});
 
-test("&(*p) through a pointer to a pointer is the inner pointer", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-type Num int
-
-func (n *Num) Inc() { *n++ }
-
-func main() {
-	var x Num
+func CaseAddrDerefPtrPtr() {
+	var x PtrNum
 	p := &x
 	pp := &p
 	(**pp).Inc()
@@ -455,87 +346,205 @@ func main() {
 	*q += 10
 	println(x, q == p)
 }
-`,
-		"11 true\n",
-	);
-});
 
-test("struct and array pointer-receiver calls on (*p) still change the pointee", async () => {
-	await assertAllTargetsOutput(
-		`package main
+func (s *PtrS) Inc() { s.N++ }
+func (a *PtrA) Inc() { a[0]++ }
 
-import "fmt"
-
-type S struct{ N int }
-type A [2]int
-
-func (s *S) Inc() { s.N++ }
-func (a *A) Inc() { a[0]++ }
-
-func main() {
-	var s S
+func CaseStructArrayPtrDeref() {
+	var s PtrS
 	ps := &s
 	(*ps).Inc()
-	var a A
+	var a PtrA
 	pa := &a
 	(*pa).Inc()
 	fmt.Println(s, a)
 }
-`,
-		"{1} [1 0]\n",
-	);
-});
 
-test("(*get()).Inc() calls get once", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-type Num int
-
-func (n *Num) Inc() { *n++ }
-
-func main() {
-	var x Num
+func CaseGetOnceDeref() {
+	var x PtrNum
 	calls := 0
-	get := func() *Num {
+	get := func() *PtrNum {
 		calls++
 		return &x
 	}
 	(*get()).Inc()
 	println(x, calls)
 }
-`,
-		"1 1\n",
-	);
-});
 
-test("&(*p) and (*p).M() on a nil pointer panic", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type Num int
-type S struct{ N int }
-
-func (n *Num) Inc() { *n++ }
-func (s *S) Inc()   { s.N++ }
-
-func try(f func()) {
+func tryPanicPrint(f func()) {
 	defer func() { fmt.Println(recover()) }()
 	f()
 }
 
-func main() {
-	var pn *Num
-	var ps *S
-	try(func() { (*pn).Inc() })
-	try(func() { _ = &(*pn) })
-	try(func() { (*ps).Inc() })
-	try(func() { _ = &(*ps) })
+func CaseNilDerefPanic() {
+	var pn *PtrNum
+	var ps *PtrS
+	tryPanicPrint(func() { (*pn).Inc() })
+	tryPanicPrint(func() { _ = &(*pn) })
+	tryPanicPrint(func() { (*ps).Inc() })
+	tryPanicPrint(func() { _ = &(*ps) })
 }
-`,
+
+type CopyK struct {
+	S string
+	N int
+}
+
+func CaseRangeKeyCopy() {
+	m := map[CopyK]int{{"a", 1}: 2}
+	var k2 CopyK
+	for k2 = range m {
+	}
+	k2.N = 99
+	for k := range m {
+		k.N = 5
+	}
+	fmt.Println(m, k2)
+}
+
+func CaseRangeKeyValCopy() {
+	m := map[CopyK]CopyK{{"a", 1}: {"b", 2}}
+	var k2, v2 CopyK
+	for k2, v2 = range m {
+	}
+	k2.N = 98
+	v2.N = 97
+	for k, v := range m {
+		k.N = 5
+		v.N = 6
+	}
+	fmt.Println(m, k2, v2)
+}
+
+type CommaP struct{ X, Y int }
+
+func CaseCommaOkMapCopy() {
+	m := map[string]CommaP{"a": {1, 1}}
+	pt, _ := m["a"]
+	pt.X = 100
+	fmt.Println(m["a"])
+	q, ok := m["zz"]
+	q.X = 5
+	var r CommaP
+	var ok3 bool
+	r, ok3 = m["a"]
+	r.Y = 7
+	arrm := map[int][2]int{1: {1, 2}}
+	a, _ := arrm[1]
+	a[0] = 9
+	if w, ok := m["a"]; ok {
+		w.X = 3
+	}
+	fmt.Println(m, ok, q, r, ok3, arrm, a)
+}
+
+func CaseCommaOkAssertCopy() {
+	var x any = CopyK{"x", 1}
+	y, ok := x.(CopyK)
+	y.N = 50
+	var z CopyK
+	z, ok = x.(CopyK)
+	z.N = 51
+	fmt.Println(x, y, z, ok)
+}
+
+func CaseFmtPrintOrderSlice() {
+	w := make([]byte, 3)
+	p := []byte("abc")
+	fmt.Println(w, copy(w, p))
+	m := map[string]int{}
+	set := func() int { m["k"] = 1; return 2 }
+	fmt.Println(m, set())
+}
+
+type ElemP struct{ N, M int }
+
+func CaseAppendCopyClone() {
+	a := []ElemP{{1, 1}}
+	b := append([]ElemP(nil), a...)
+	b[0].N = 50
+	fmt.Println(a)
+	c := make([]ElemP, 1)
+	copy(c, a)
+	c[0].N = 7
+	fmt.Println(a, c)
+	d := append(a, a...)
+	d[1].N = 9
+	fmt.Println(a, d)
+}
+
+func main() {}
+`);
+
+test("a store through a pointer copies array fields (V1)", async () => {
+	await runValueCopyCases("CaseV1PtrStore", "{[0 0]} {[9 0]}\n");
+});
+
+test("a multi-assignment through a pointer copies array fields (V2)", async () => {
+	await runValueCopyCases(
+		"CaseV2MultiAssignPtrStore",
+		"{[0 0]} {[9 0]} 1\n{[1 2]} {[99 2]}\n",
+	);
+});
+
+test("a store through a pointer copies nested struct fields (V3)", async () => {
+	await runValueCopyCases(
+		"CaseV3NestedPtrStore",
+		"{{0} [0 0]} {{3} [0 4]}\n{{1} [7 8]}\n",
+	);
+});
+
+test("a struct reassigned to a variable a closure reads keeps its own copy (V4.1)", async () => {
+	await runValueCopyCases("CaseV41ClosureReadReassign", "{9 5}\n");
+});
+
+test("a struct stored into a variable a closure mutates is a copy (V4.3)", async () => {
+	await runValueCopyCases("CaseV43ClosureMutateCopy", "{{-4} 7} {{5} 7}\n");
+});
+
+test("a captured struct whose address is taken is stored in place and copies its source", async () => {
+	await runValueCopyCases("CaseCapturedAddrInPlace", "{12} true {2}\n");
+});
+
+test("struct fields of a composite literal are copies (V4.2)", async () => {
+	await runValueCopyCases(
+		"CaseV42LitFieldCopies",
+		"{[1 2]} {{[9 2]}}\n{[1 2]} {{[1 8]}}\n",
+	);
+});
+
+section("Pointer identity");
+
+test("a pointer-receiver call on (*p) of a named number changes the pointee (V5.1)", async () => {
+	await runValueCopyCases("CasePtrNumDeref", "2\n");
+});
+
+test("a pointer-receiver call on (*p) of a named slice or string changes the pointee", async () => {
+	await runValueCopyCases("CasePtrSliceStringDeref", "[1 2] hi!\n");
+});
+
+test("&(*p) is p itself for scalars, structs and arrays", async () => {
+	await runValueCopyCases(
+		"CaseAddrDerefIdentity",
+		"99 true\n{7} true\n[0 5] true\n3 true\n",
+	);
+});
+
+test("&(*p) through a pointer to a pointer is the inner pointer", async () => {
+	await runValueCopyCases("CaseAddrDerefPtrPtr", "11 true\n");
+});
+
+test("struct and array pointer-receiver calls on (*p) still change the pointee", async () => {
+	await runValueCopyCases("CaseStructArrayPtrDeref", "{1} [1 0]\n");
+});
+
+test("(*get()).Inc() calls get once", async () => {
+	await runValueCopyCases("CaseGetOnceDeref", "1 1\n");
+});
+
+test("&(*p) and (*p).M() on a nil pointer panic", async () => {
+	await runValueCopyCases(
+		"CaseNilDerefPanic",
 		"runtime error: invalid memory address or nil pointer dereference\nruntime error: invalid memory address or nil pointer dereference\nruntime error: invalid memory address or nil pointer dereference\nruntime error: invalid memory address or nil pointer dereference\n",
 	);
 });
@@ -607,15 +616,14 @@ func main() {
 
 section("Tuple assignment order");
 
-test("tuple targets that name struct or array storage are not copied", async () => {
-	const src = `package main
+const runValueProgramCases = lazyProgramSuite(`package main
 
 import "fmt"
 
-type S struct{ A, B int }
+type TupleS struct{ A, B int }
 
-func main() {
-	var s, t S = S{1, 2}, S{3, 4}
+func CaseTupleTargetsNoCopy() {
+	var s, t TupleS = TupleS{1, 2}, TupleS{3, 4}
 	s, s.A = t, 9
 	fmt.Println(s, t)
 	other := [2]int{7, 8}
@@ -623,18 +631,8 @@ func main() {
 	arr, arr[0] = other, 5
 	fmt.Println(arr)
 }
-`;
-	await assertProgramOutput(src, "{9 4} {3 4}\n[5 8]\n");
-});
 
-test("index operands are evaluated before the assignment", async () => {
-	const src = `package main
-
-import "fmt"
-
-type S struct{ A, B int }
-
-func main() {
+func CaseTupleIndexOrder() {
 	k := 0
 	xs := []int{0, 2}
 	k, xs[k] = 1, 5
@@ -649,37 +647,62 @@ func main() {
 	j := 1
 	j, m[j] = 4, 7
 	fmt.Println(j, m)
-	p := &S{1, 2}
-	q := &S{3, 4}
+	p := &TupleS{1, 2}
+	q := &TupleS{3, 4}
 	p, p.A = q, 9
 	fmt.Println(*p, *q)
 }
-`;
-	await assertProgramOutput(
-		src,
+
+type TupleP struct{ A int }
+
+func CaseTupleFieldIndex() {
+	ps := []TupleP{{0}, {0}}
+	n := 0
+	n, ps[n].A = 1, 50
+	fmt.Println(ps, n)
+	var arr [2]TupleP
+	k := 0
+	k, arr[k].A = 1, 7
+	fmt.Println(arr, k)
+}
+
+type NilS struct {
+	A   int
+	Arr [2]int
+}
+
+func nilFi() int    { fmt.Println("fi"); return 1 }
+func nilFa() [2]int { fmt.Println("fa"); return [2]int{1, 2} }
+
+func tryNilPrint(name string, f func()) {
+	defer func() { fmt.Println(name, recover() != nil) }()
+	f()
+}
+
+func CaseNilFieldStoreOrder() {
+	var ps *NilS
+	tryNilPrint("A", func() { ps.A = nilFi() })
+	tryNilPrint("Arr", func() { ps.Arr = nilFa() })
+	tryNilPrint("Arr0", func() { ps.Arr[0] = nilFi() })
+}
+
+func main() {}
+`);
+
+test("tuple targets that name struct or array storage are not copied", async () => {
+	await runValueProgramCases("CaseTupleTargetsNoCopy", "{9 4} {3 4}\n[5 8]\n");
+});
+
+test("index operands are evaluated before the assignment", async () => {
+	await runValueProgramCases(
+		"CaseTupleIndexOrder",
 		"1 [5 2]\n1 [10 2 3]\n[2 10 3]\n4 map[1:7]\n{3 4} {3 4}\n",
 	);
 });
 
 test("tuple assignment evaluates the index inside a field target first", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-type P struct{ A int }
-
-func main() {
-	ps := []P{{0}, {0}}
-	n := 0
-	n, ps[n].A = 1, 50
-	fmt.Println(ps, n)
-	var arr [2]P
-	k := 0
-	k, arr[k].A = 1, 7
-	fmt.Println(arr, k)
-}
-`,
+	await runValueProgramCases(
+		"CaseTupleFieldIndex",
 		"[{50} {0}] 1\n[{7} {0}] 1\n",
 	);
 });
@@ -732,133 +755,33 @@ func main() {
 section("Copies out of maps, range keys and interfaces");
 
 test("a range key assigned to an existing variable is a copy", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type K struct {
-	S string
-	N int
-}
-
-func main() {
-	m := map[K]int{{"a", 1}: 2}
-	var k2 K
-	for k2 = range m {
-	}
-	k2.N = 99
-	for k := range m {
-		k.N = 5
-	}
-	fmt.Println(m, k2)
-}
-`,
-		"map[{a 1}:2] {a 99}\n",
-	);
+	await runValueCopyCases("CaseRangeKeyCopy", "map[{a 1}:2] {a 99}\n");
 });
 
 test("range key and value of struct type are copies", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type K struct {
-	S string
-	N int
-}
-
-func main() {
-	m := map[K]K{{"a", 1}: {"b", 2}}
-	var k2, v2 K
-	for k2, v2 = range m {
-	}
-	k2.N = 98
-	v2.N = 97
-	for k, v := range m {
-		k.N = 5
-		v.N = 6
-	}
-	fmt.Println(m, k2, v2)
-}
-`,
+	await runValueCopyCases(
+		"CaseRangeKeyValCopy",
 		"map[{a 1}:{b 2}] {a 98} {b 97}\n",
 	);
 });
 
 test("comma-ok map reads of struct and array values are copies", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type P struct{ X, Y int }
-
-func main() {
-	m := map[string]P{"a": {1, 1}}
-	pt, _ := m["a"]
-	pt.X = 100
-	fmt.Println(m["a"])
-	q, ok := m["zz"]
-	q.X = 5
-	var r P
-	var ok3 bool
-	r, ok3 = m["a"]
-	r.Y = 7
-	arrm := map[int][2]int{1: {1, 2}}
-	a, _ := arrm[1]
-	a[0] = 9
-	if w, ok := m["a"]; ok {
-		w.X = 3
-	}
-	fmt.Println(m, ok, q, r, ok3, arrm, a)
-}
-`,
+	await runValueCopyCases(
+		"CaseCommaOkMapCopy",
 		"{1 1}\nmap[a:{1 1}] false {5 0} {1 7} true map[1:[1 2]] [9 2]\n",
 	);
 });
 
 test("comma-ok type assertions to a struct are copies", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type K struct {
-	S string
-	N int
-}
-
-func main() {
-	var x any = K{"x", 1}
-	y, ok := x.(K)
-	y.N = 50
-	var z K
-	z, ok = x.(K)
-	z.N = 51
-	fmt.Println(x, y, z, ok)
-}
-`,
+	await runValueCopyCases(
+		"CaseCommaOkAssertCopy",
 		"{x 1} {x 50} {x 51} true\n",
 	);
 });
 
 test("fmt prints the contents a slice holds after later operands run", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	w := make([]byte, 3)
-	p := []byte("abc")
-	fmt.Println(w, copy(w, p))
-	m := map[string]int{}
-	set := func() int { m["k"] = 1; return 2 }
-	fmt.Println(m, set())
-}
-`,
+	await runValueCopyCases(
+		"CaseFmtPrintOrderSlice",
 		"[97 98 99] 3\nmap[k:1] 2\n",
 	);
 });
@@ -866,27 +789,8 @@ func main() {
 section("Slice element copies");
 
 test("append and copy clone struct elements", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type P struct{ N, M int }
-
-func main() {
-	a := []P{{1, 1}}
-	b := append([]P(nil), a...)
-	b[0].N = 50
-	fmt.Println(a)
-	c := make([]P, 1)
-	copy(c, a)
-	c[0].N = 7
-	fmt.Println(a, c)
-	d := append(a, a...)
-	d[1].N = 9
-	fmt.Println(a, d)
-}
-`,
+	await runValueCopyCases(
+		"CaseAppendCopyClone",
 		"[{1 1}]\n[{1 1}] [{7 1}]\n[{1 1}] [{1 1} {9 1}]\n",
 	);
 });
@@ -923,54 +827,44 @@ func main() {
 
 section("Anonymous struct values");
 
-test("an anonymous struct copy clones its array field", async () => {
-	await assertAllTargetsOutput(
-		`package main
+const runAnonValueCases = lazyAllTargetsSuite(`package main
 
+import "fmt"
 
-func main() {
+type AnonP struct{ N int }
+type AnonH struct{ In struct{ A [2]int } }
+type AnonEmbedS struct{ AnonP }
+
+func (AnonEmbedS) M() {}
+
+type AnonConvS struct{ A [2]int }
+type AnonAliasT = struct{ A [2]int }
+type AnonAliasS = struct{ A [2]int }
+type AnonAliasU = AnonAliasT
+type AnonArrP struct{ A [2]int }
+type AnonVec [2]int
+
+func CaseAnonArrayField() {
 	st := struct{ A [2]int }{}
 	cp := st
 	cp.A[1] = 6
 	println(st.A[1], cp.A[1])
 }
-`,
-		"0 6\n",
-	);
-});
 
-test("an anonymous struct copy clones its struct field", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-type P struct{ N int }
-
-func main() {
-	st := struct{ In P }{}
+func CaseAnonStructField() {
+	st := struct{ In AnonP }{}
 	cp := st
 	cp.In.N = 5
 	println(st.In.N, cp.In.N)
 }
-`,
-		"0 5\n",
-	);
-});
 
-test("an anonymous struct copy clones nested aggregates and shares pointers and slices", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-type P struct{ N int }
-
-func main() {
+func CaseAnonNestedCopy() {
 	a := struct {
 		In  struct{ A [2]int }
-		Ps  [2]P
-		Ptr *P
+		Ps  [2]AnonP
+		Ptr *AnonP
 		S   []int
-	}{Ptr: &P{1}, S: []int{1, 2}}
+	}{Ptr: &AnonP{1}, S: []int{1, 2}}
 	b := a
 	b.In.A[0] = 7
 	b.Ps[0].N = 9
@@ -980,24 +874,15 @@ func main() {
 	println(a.In.A[0], b.In.A[0], a.Ps[0].N, b.Ps[0].N, a.Ps[1].N, b.Ps[1].N)
 	println(a.Ptr.N, a.S[0])
 }
-`,
-		"0 7 0 9 0 10\n8 7\n",
-	);
-});
 
-test("anonymous struct params, returns, array elements and array copies are independent", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-func param(t struct{ A [2]int }) struct{ A [2]int } {
+func anonParam(t struct{ A [2]int }) struct{ A [2]int } {
 	t.A[0] = 1
 	return t
 }
 
-func main() {
+func CaseAnonParamsReturns() {
 	var s struct{ A [2]int }
-	r := param(s)
+	r := anonParam(s)
 	println(s.A[0], r.A[0])
 	arr := [2]struct{ A [2]int }{}
 	e := arr[0]
@@ -1010,35 +895,15 @@ func main() {
 	h.A[1] = 5
 	println(s.A[1], h.A[1])
 }
-`,
-		"0 1\n0 3 0 4\n0 5\n",
-	);
-});
 
-test("a named struct with an anonymous struct field copies it", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-type H struct{ In struct{ A [2]int } }
-
-func main() {
-	h := H{}
+func CaseNamedWithAnonField() {
+	h := AnonH{}
 	g := h
 	g.In.A[1] = 5
 	println(h.In.A[1], g.In.A[1])
 }
-`,
-		"0 5\n",
-	);
-});
 
-test("an anonymous struct compares by value after a copy is modified", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-func main() {
+func CaseAnonEqAfterCopy() {
 	st := struct{ A [2]int }{}
 	cp := st
 	cp.A[0] = 9
@@ -1046,18 +911,8 @@ func main() {
 	cp.A[0] = 0
 	println(cp == st)
 }
-`,
-		"false\ntrue\n",
-	);
-});
 
-test("an anonymous struct boxed into any is a copy", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
+func CaseAnonBoxedAny() {
 	st := struct{ A [2]int }{[2]int{1, 2}}
 	var a any = st
 	st.A[0] = 7
@@ -1067,18 +922,8 @@ func main() {
 	b.A[0] = 5
 	fmt.Println(a.(struct{ A [2]int }).A, b.A)
 }
-`,
-		"[1 2]\n[1 2] [5 2]\n",
-	);
-});
 
-test("anonymous struct slice literal elements, append and range values are copies", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
+func CaseAnonSliceAppendRange() {
 	e := struct{ A [2]int }{}
 	sl := []struct{ A [2]int }{e}
 	e.A[0] = 9
@@ -1092,18 +937,8 @@ func main() {
 		fmt.Println(v.A)
 	}
 }
-`,
-		"[0 0] [9 0] [9 5]\n[0 0]\n[9 0]\n",
-	);
-});
 
-test("dereferencing and returning an anonymous struct copies it", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
+func CaseAnonDerefReturn() {
 	s := struct{ A [2]int }{}
 	p := &s
 	cp := *p
@@ -1113,9 +948,240 @@ func main() {
 	r.A[1] = 5
 	fmt.Println(s.A, cp.A, r.A)
 }
-`,
-		"[0 0] [4 0] [0 5]\n",
+
+func anonDup[T any](v T) (T, T) { return v, v }
+func anonId[T any](v T) T       { return v }
+
+func CaseGenericCopyAnonArray() {
+	st := struct{ A [2]int }{}
+	x, y := anonDup(st)
+	x.A[0] = 1
+	println(st.A[0], x.A[0], y.A[0])
+}
+
+func CaseGenericIdAnon() {
+	st := struct{ A [2]int }{}
+	a := anonId(st)
+	a.A[0] = 1
+	println(st.A[0], a.A[0])
+}
+
+func CaseGenericCopyAnonPtr() {
+	st := struct {
+		Ptr *AnonP
+		A   [2]int
+	}{&AnonP{1}, [2]int{}}
+	x, y := anonDup(st)
+	x.Ptr.N = 5
+	x.A[0] = 2
+	println(st.Ptr.N, y.Ptr.N, st.A[0], x.A[0], y.A[0])
+}
+
+func CaseElidedAnonSliceLit() {
+	sl := []struct{ A [2]int }{{}, {A: [2]int{1, 2}}}
+	fmt.Println(sl[0].A, sl[1].A, len(sl))
+}
+
+func CaseElidedAnonMapArrayLit() {
+	m := map[string]struct{ N int }{"k": {}}
+	arr := [2]struct{ S string }{{}, {"x"}}
+	println(m["k"].N, len(arr), arr[0].S == "", arr[1].S)
+}
+
+func CaseAnonMapReadCopy() {
+	m := map[string]struct{ A [2]int }{"k": {}}
+	v := m["k"]
+	v.A[0] = 1
+	println(m["k"].A[0], v.A[0])
+}
+
+func CaseElidedAnonPtrLit() {
+	a := []*struct{ N int }{{}}
+	b := []*struct{ N int }{{N: 3}}
+	println(a[0].N, b[0].N)
+	a[0].N = 2
+	println(a[0].N, b[0].N)
+}
+
+func CaseElidedNamedLit() {
+	a := []AnonP{{}}
+	m := map[string]*AnonP{"k": {}}
+	println(a[0].N, m["k"].N)
+}
+
+func CaseGenericCopyAnonMap() {
+	st := struct{ M map[string]int }{M: map[string]int{"a": 1}}
+	x, y := anonDup(st)
+	x.M["a"] = 9
+	println(st.M["a"], x.M["a"], y.M["a"])
+	arr := [2]struct{ M map[string]int }{{M: map[string]int{"a": 1}}}
+	p, _ := anonDup(arr)
+	p[0].M["a"] = 5
+	println(arr[0].M["a"], p[0].M["a"])
+}
+
+func CaseGenericCopyAnonByteArr() {
+	st := struct{ B [4]byte }{[4]byte{1, 2, 3, 4}}
+	x, y := anonDup(st)
+	x.B[0] = 7
+	fmt.Println(len(x.B), x.B[0], x.B, st.B, y.B)
+	s := x.B[1:3]
+	fmt.Println(s, len(s))
+}
+
+func CaseConvToEmbeddedAnon() {
+	s := AnonEmbedS{AnonP{7}}
+	u := struct{ AnonP }(s)
+	var a any = u
+	_, isS := a.(AnonEmbedS)
+	_, isM := a.(interface{ M() })
+	u.AnonP.N = 9
+	println(isS, isM, u.N, s.N)
+}
+
+func CaseConvToAnonStruct() {
+	s := AnonConvS{[2]int{1, 2}}
+	u := struct{ A [2]int }(s)
+	s.A[0] = 9
+	var a any = u
+	fmt.Printf("%T %v\\n", a, u)
+	v := struct{ A [2]int }{[2]int{3, 4}}
+	fmt.Println(v, s)
+}
+
+func CaseAliasAnonFields() {
+	var s AnonAliasT
+	s.A[0] = 1
+	fmt.Println(s.A[0])
+	var z AnonAliasS
+	fmt.Println(z.A[0])
+	var u AnonAliasU
+	u.A[1] = 5
+	cp := u
+	cp.A[0] = 2
+	fmt.Println(u.A, cp.A)
+}
+
+func vecMod(s struct{ V AnonVec }) { s.V[0] = 9 }
+
+func anonGenArr[T any](a T) {
+	st := struct{ X [2]T }{}
+	st.X[0] = a
+	cp := st
+	cp.X[0] = a
+	println(len(cp.X))
+}
+
+func CaseAnonFieldwiseCopies() {
+	st := struct {
+		AnonArrP
+		B [2]int
+	}{}
+	cp := st
+	cp.AnonArrP.A[0] = 7
+	println(st.AnonArrP.A[0], cp.AnonArrP.A[0])
+
+	x := struct{ V AnonVec }{}
+	vecMod(x)
+	println(x.V[0])
+
+	var a any = struct{ A [2]int }{}
+	switch v := a.(type) {
+	case struct{ A [2]int }:
+		v.A[0] = 5
+		println(v.A[0], a.(struct{ A [2]int }).A[0])
+	}
+
+	s := struct{ A [2]int }{}
+	seq := func(yield func(struct{ A [2]int }) bool) { yield(s) }
+	for v := range seq {
+		v.A[0] = 4
+	}
+	println(s.A[0])
+	anonGenArr(1)
+}
+
+func CaseGenericMapsSharedCopyArrays() {
+	m := map[string]int{"a": 1}
+	x, y := anonDup(m)
+	x["a"] = 9
+	println(x["a"], y["a"], m["a"])
+	b, _ := anonDup([4]byte{1, 2, 3, 4})
+	println(len(b))
+	s := []int{1}
+	c, d := anonDup([2][]int{s, s})
+	c[0][0] = 7
+	println(d[0][0], s[0])
+}
+
+func CaseAliasAnonAssertSwitch() {
+	var a any = 42
+	_, ok := a.(AnonAliasT)
+	println(ok)
+	switch a.(type) {
+	case AnonAliasT:
+		println("T")
+	default:
+		println("other")
+	}
+	func() {
+		defer func() { println(recover() != nil) }()
+		_ = a.(AnonAliasT)
+	}()
+	var b any = AnonAliasT{}
+	_, ok = b.(AnonAliasT)
+	println(ok)
+}
+
+func CaseAliasAnonSwitchBindCopy() {
+	var a any = AnonAliasT{}
+	switch v := a.(type) {
+	case AnonAliasT:
+		v.A[0] = 5
+		println(v.A[0], a.(AnonAliasT).A[0])
+	}
+}
+
+func main() {}
+`);
+
+test("an anonymous struct copy clones its array field", async () => {
+	await runAnonValueCases("CaseAnonArrayField", "0 6\n");
+});
+
+test("an anonymous struct copy clones its struct field", async () => {
+	await runAnonValueCases("CaseAnonStructField", "0 5\n");
+});
+
+test("an anonymous struct copy clones nested aggregates and shares pointers and slices", async () => {
+	await runAnonValueCases("CaseAnonNestedCopy", "0 7 0 9 0 10\n8 7\n");
+});
+
+test("anonymous struct params, returns, array elements and array copies are independent", async () => {
+	await runAnonValueCases("CaseAnonParamsReturns", "0 1\n0 3 0 4\n0 5\n");
+});
+
+test("a named struct with an anonymous struct field copies it", async () => {
+	await runAnonValueCases("CaseNamedWithAnonField", "0 5\n");
+});
+
+test("an anonymous struct compares by value after a copy is modified", async () => {
+	await runAnonValueCases("CaseAnonEqAfterCopy", "false\ntrue\n");
+});
+
+test("an anonymous struct boxed into any is a copy", async () => {
+	await runAnonValueCases("CaseAnonBoxedAny", "[1 2]\n[1 2] [5 2]\n");
+});
+
+test("anonymous struct slice literal elements, append and range values are copies", async () => {
+	await runAnonValueCases(
+		"CaseAnonSliceAppendRange",
+		"[0 0] [9 0] [9 5]\n[0 0]\n[9 0]\n",
 	);
+});
+
+test("dereferencing and returning an anonymous struct copies it", async () => {
+	await runAnonValueCases("CaseAnonDerefReturn", "[0 0] [4 0] [0 5]\n");
 });
 
 test("a scalar-only anonymous struct copy still uses __sclone", () => {
@@ -1207,404 +1273,105 @@ func main() {
 });
 
 test("a generic copy of an anonymous struct clones its array field", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-func dup[T any](v T) (T, T) { return v, v }
-
-func main() {
-	st := struct{ A [2]int }{}
-	x, y := dup(st)
-	x.A[0] = 1
-	println(st.A[0], x.A[0], y.A[0])
-}
-`,
-		"0 1 0\n",
-	);
+	await runAnonValueCases("CaseGenericCopyAnonArray", "0 1 0\n");
 });
 
 test("a generic identity of an anonymous struct returns an independent copy", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-func id[T any](v T) T { return v }
-
-func main() {
-	st := struct{ A [2]int }{}
-	a := id(st)
-	a.A[0] = 1
-	println(st.A[0], a.A[0])
-}
-`,
-		"0 1\n",
-	);
+	await runAnonValueCases("CaseGenericIdAnon", "0 1\n");
 });
 
 test("a generic copy of an anonymous struct keeps sharing the pointee", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-type P struct{ N int }
-
-func dup[T any](v T) (T, T) { return v, v }
-
-func main() {
-	st := struct {
-		Ptr *P
-		A   [2]int
-	}{&P{1}, [2]int{}}
-	x, y := dup(st)
-	x.Ptr.N = 5
-	x.A[0] = 2
-	println(st.Ptr.N, y.Ptr.N, st.A[0], x.A[0], y.A[0])
-}
-`,
-		"5 5 0 2 0\n",
-	);
+	await runAnonValueCases("CaseGenericCopyAnonPtr", "5 5 0 2 0\n");
 });
 
 test("an elided anonymous struct literal in a slice fills zero values", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	sl := []struct{ A [2]int }{{}, {A: [2]int{1, 2}}}
-	fmt.Println(sl[0].A, sl[1].A, len(sl))
-}
-`,
-		"[0 0] [1 2] 2\n",
-	);
+	await runAnonValueCases("CaseElidedAnonSliceLit", "[0 0] [1 2] 2\n");
 });
 
 test("elided anonymous struct literals in maps and arrays fill zero values", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-func main() {
-	m := map[string]struct{ N int }{"k": {}}
-	arr := [2]struct{ S string }{{}, {"x"}}
-	println(m["k"].N, len(arr), arr[0].S == "", arr[1].S)
-}
-`,
-		"0 2 true x\n",
-	);
+	await runAnonValueCases("CaseElidedAnonMapArrayLit", "0 2 true x\n");
 });
 
 test("a value read from a map of anonymous structs is a copy", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-func main() {
-	m := map[string]struct{ A [2]int }{"k": {}}
-	v := m["k"]
-	v.A[0] = 1
-	println(m["k"].A[0], v.A[0])
-}
-`,
-		"0 1\n",
-	);
+	await runAnonValueCases("CaseAnonMapReadCopy", "0 1\n");
 });
 
 test("an elided anonymous struct pointer literal builds a struct", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-func main() {
-	a := []*struct{ N int }{{}}
-	b := []*struct{ N int }{{N: 3}}
-	println(a[0].N, b[0].N)
-	a[0].N = 2
-	println(a[0].N, b[0].N)
-}
-`,
-		"0 3\n2 3\n",
-	);
+	await runAnonValueCases("CaseElidedAnonPtrLit", "0 3\n2 3\n");
 });
 
 test("elided named struct literals keep working", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-type P struct{ N int }
-
-func main() {
-	a := []P{{}}
-	m := map[string]*P{"k": {}}
-	println(a[0].N, m["k"].N)
-}
-`,
-		"0 0\n",
-	);
+	await runAnonValueCases("CaseElidedNamedLit", "0 0\n");
 });
 
 test("generic copies of anonymous structs share map fields", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-func dup[T any](v T) (T, T) { return v, v }
-
-func main() {
-	st := struct{ M map[string]int }{M: map[string]int{"a": 1}}
-	x, y := dup(st)
-	x.M["a"] = 9
-	println(st.M["a"], x.M["a"], y.M["a"])
-	arr := [2]struct{ M map[string]int }{{M: map[string]int{"a": 1}}}
-	p, _ := dup(arr)
-	p[0].M["a"] = 5
-	println(arr[0].M["a"], p[0].M["a"])
-}
-`,
-		"9 9 9\n5 5\n",
-	);
+	await runAnonValueCases("CaseGenericCopyAnonMap", "9 9 9\n5 5\n");
 });
 
 test("generic copies of anonymous structs copy byte array fields", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func dup[T any](v T) (T, T) { return v, v }
-
-func main() {
-	st := struct{ B [4]byte }{[4]byte{1, 2, 3, 4}}
-	x, y := dup(st)
-	x.B[0] = 7
-	fmt.Println(len(x.B), x.B[0], x.B, st.B, y.B)
-	s := x.B[1:3]
-	fmt.Println(s, len(s))
-}
-`,
+	await runAnonValueCases(
+		"CaseGenericCopyAnonByteArr",
 		"4 7 [7 2 3 4] [1 2 3 4] [1 2 3 4]\n[2 3] 2\n",
 	);
 });
 
 test("conversion to an embedding anonymous struct drops the source type", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-type P struct{ N int }
-type S struct{ P }
-
-func (S) M() {}
-
-func main() {
-	s := S{P{7}}
-	u := struct{ P }(s)
-	var a any = u
-	_, isS := a.(S)
-	_, isM := a.(interface{ M() })
-	u.P.N = 9
-	println(isS, isM, u.N, s.N)
-}
-`,
-		"false false 9 7\n",
-	);
+	await runAnonValueCases("CaseConvToEmbeddedAnon", "false false 9 7\n");
 });
 
 test("conversion to an anonymous struct type copies and parses", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type S struct{ A [2]int }
-
-func main() {
-	s := S{[2]int{1, 2}}
-	u := struct{ A [2]int }(s)
-	s.A[0] = 9
-	var a any = u
-	fmt.Printf("%T %v\\n", a, u)
-	v := struct{ A [2]int }{[2]int{3, 4}}
-	fmt.Println(v, s)
-}
-`,
+	await runAnonValueCases(
+		"CaseConvToAnonStruct",
 		"struct { A [2]int } {[1 2]}\n{[3 4]} {[9 2]}\n",
 	);
 });
 
 test("alias of an anonymous struct has fields and zero value", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type T = struct{ A [2]int }
-type S = struct{ A [2]int }
-type U = T
-
-func main() {
-	var s T
-	s.A[0] = 1
-	fmt.Println(s.A[0])
-	var z S
-	fmt.Println(z.A[0])
-	var u U
-	u.A[1] = 5
-	cp := u
-	cp.A[0] = 2
-	fmt.Println(u.A, cp.A)
-}
-`,
-		"1\n0\n[0 5] [2 5]\n",
-	);
+	await runAnonValueCases("CaseAliasAnonFields", "1\n0\n[0 5] [2 5]\n");
 });
 
 test("anonymous struct copies are field-wise for embedded, defined-array and type-parameter arrays", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-type P struct{ A [2]int }
-type Vec [2]int
-
-func f(s struct{ V Vec }) { s.V[0] = 9 }
-
-func g[T any](a T) {
-	st := struct{ X [2]T }{}
-	st.X[0] = a
-	cp := st
-	cp.X[0] = a
-	println(len(cp.X))
-}
-
-func main() {
-	st := struct {
-		P
-		B [2]int
-	}{}
-	cp := st
-	cp.P.A[0] = 7
-	println(st.P.A[0], cp.P.A[0])
-
-	x := struct{ V Vec }{}
-	f(x)
-	println(x.V[0])
-
-	var a any = struct{ A [2]int }{}
-	switch v := a.(type) {
-	case struct{ A [2]int }:
-		v.A[0] = 5
-		println(v.A[0], a.(struct{ A [2]int }).A[0])
-	}
-
-	s := struct{ A [2]int }{}
-	seq := func(yield func(struct{ A [2]int }) bool) { yield(s) }
-	for v := range seq {
-		v.A[0] = 4
-	}
-	println(s.A[0])
-	g(1)
-}
-`,
-		"0 7\n0\n5 0\n0\n2\n",
-	);
+	await runAnonValueCases("CaseAnonFieldwiseCopies", "0 7\n0\n5 0\n0\n2\n");
 });
 
 test("generic copies keep maps shared and copy arrays", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-func dup[T any](v T) (T, T) { return v, v }
-
-func main() {
-	m := map[string]int{"a": 1}
-	x, y := dup(m)
-	x["a"] = 9
-	println(x["a"], y["a"], m["a"])
-	b, _ := dup([4]byte{1, 2, 3, 4})
-	println(len(b))
-	s := []int{1}
-	c, d := dup([2][]int{s, s})
-	c[0][0] = 7
-	println(d[0][0], s[0])
-}
-`,
-		"9 9 9\n4\n7 7\n",
-	);
+	await runAnonValueCases("CaseGenericMapsSharedCopyArrays", "9 9 9\n4\n7 7\n");
 });
 
 test("assertions and type switches on an anonymous struct alias check the type", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-type T = struct{ A [2]int }
-
-func main() {
-	var a any = 42
-	_, ok := a.(T)
-	println(ok)
-	switch a.(type) {
-	case T:
-		println("T")
-	default:
-		println("other")
-	}
-	func() {
-		defer func() { println(recover() != nil) }()
-		_ = a.(T)
-	}()
-	var b any = T{}
-	_, ok = b.(T)
-	println(ok)
-}
-`,
+	await runAnonValueCases(
+		"CaseAliasAnonAssertSwitch",
 		"false\nother\ntrue\ntrue\n",
 	);
 });
 
 test("a type-switch binding of an anonymous struct alias is a copy", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-type T = struct{ A [2]int }
-
-func main() {
-	var a any = T{}
-	switch v := a.(type) {
-	case T:
-		v.A[0] = 5
-		println(v.A[0], a.(T).A[0])
-	}
-}
-`,
-		"5 0\n",
-	);
+	await runAnonValueCases("CaseAliasAnonSwitchBindCopy", "5 0\n");
 });
 
 section("Whole-value stores in closures");
 
-const closureCase = (name, body, want) =>
+const closureCases = [];
+let runClosureSuite = null;
+const closureCase = (name, body, want) => {
+	const fn = `CaseClosure${closureCases.length}`;
+	closureCases.push(`func ${fn}() {\n${body}\n}`);
 	test(name, async () => {
-		await assertAllTargetsOutput(
-			`package main
+		if (!runClosureSuite) {
+			runClosureSuite = lazyAllTargetsSuite(`package main
 
 import "fmt"
 
 type S struct{ N int }
 
-func main() {
-${body}
-}
-`,
-			want,
-		);
+${closureCases.join("\n\n")}
+
+func main() {}
+`);
+		}
+		await runClosureSuite(fn, want);
 	});
+};
 
 closureCase(
 	"a struct reassigned in a closure stays visible through its pointer",
@@ -1803,31 +1570,32 @@ func main() {
 
 section("Whole-value stores");
 
-// Each body runs in `main`; `S` is `struct{ N int }`.
-const storeCase = (
-	name,
-	decls,
-	body,
-	want,
-	assertFn = assertAllTargetsOutput,
-) =>
+// Each body runs in its own exported function; `S` is `struct{ N int }`.
+const storeDecls = new Set();
+const storeCases = [];
+let runStoreSuite = null;
+const storeCase = (name, decls, body, want) => {
+	if (decls) storeDecls.add(decls);
+	const fn = `CaseStore${storeCases.length}`;
+	storeCases.push(`func ${fn}() {\n${body}\n}`);
 	test(name, async () => {
-		await assertFn(
-			`package main
+		if (!runStoreSuite) {
+			runStoreSuite = lazyAllTargetsSuite(`package main
 
 import "fmt"
 
 type S struct{ N int }
 
-${decls}
+${[...storeDecls].join("\n\n")}
 
-func main() {
-${body}
-}
-`,
-			want,
-		);
+${storeCases.join("\n\n")}
+
+func main() {}
+`);
+		}
+		await runStoreSuite(fn, want);
 	});
+};
 
 storeCase(
 	"a comma-ok map read into an address-taken struct updates it in place",
@@ -1981,7 +1749,6 @@ storeCase(
 	}
 	fmt.Println(k, s)`,
 	"{5}\n{6}\n2 {7}\n",
-	assertAllTargetsOutput,
 );
 
 storeCase(
@@ -2020,7 +1787,7 @@ storeCase(
 	}
 }
 
-func fromMap[T any](p *T, m map[string]T) {
+func rangeFromMap[T any](p *T, m map[string]T) {
 	for _, *p = range m {
 	}
 }`,
@@ -2032,14 +1799,13 @@ func fromMap[T any](p *T, m map[string]T) {
 	fromSlice(&arr, xs)
 	fromSlice(&n, []int{5})
 	fmt.Println(s, arr, n)
-	fromMap(&s, map[string]S{"a": {6}})
+	rangeFromMap(&s, map[string]S{"a": {6}})
 	am := map[string][2]int{"a": {3, 4}}
-	fromMap(&arr, am)
-	fromMap(&n, map[string]int{"a": 6})
+	rangeFromMap(&arr, am)
+	rangeFromMap(&n, map[string]int{"a": 6})
 	arr[0] = 9
 	fmt.Println(s, arr, n, xs, am)`,
 	"{5} [1 2] 5\n{6} [9 4] 6 [[1 2]] map[a:[3 4]]\n",
-	assertAllTargetsOutput,
 );
 
 storeCase(
@@ -2051,7 +1817,6 @@ storeCase(
 	a, *q = S{3}, S{4}
 	fmt.Println(*pa, pa == &a, *pb, pb == &b)`,
 	"{3} true {4} true\n",
-	assertAllTargetsOutput,
 );
 
 section("Whole-value stores from calls and through array pointers");
@@ -2167,7 +1932,7 @@ storeCase(
 
 storeCase(
 	"a store into an array of arrays keeps the slice views of its rows",
-	"type T struct{ M [2][2]int }",
+	"type StoreT2D struct{ M [2][2]int }",
 	`	m := [2][2]int{{1, 2}, {3, 4}}
 	sl := m[0][:]
 	p := &m
@@ -2175,91 +1940,62 @@ storeCase(
 	fmt.Println(sl, m)
 	m = [2][2]int{{9, 10}, {11, 12}}
 	fmt.Println(sl, *p)
-	var t T
+	var t StoreT2D
 	ts := t.M[1][:]
 	pt := &t
-	t = T{M: [2][2]int{{5, 6}, {7, 8}}}
+	t = StoreT2D{M: [2][2]int{{5, 6}, {7, 8}}}
 	fmt.Println(ts, *pt)`,
 	"[5 6] [[5 6] [7 8]]\n[9 10] [[9 10] [11 12]]\n[7 8] {[[5 6] [7 8]]}\n",
 );
 
 section("Conversions share or copy like Go");
 
-test("a struct self-conversion T(src) copies the value", async () => {
-	await assertAllTargetsOutput(
-		`package main
+const runConvAndGenStoreCases = lazyAllTargetsSuite(`package main
 
+import (
+	"fmt"
+	"gofront/simd"
+)
 
-type T struct{ X, Y int }
-type G[V any] struct {
+type ConvT struct{ X, Y int }
+type ConvG[V any] struct {
 	X V
 	Y int
 }
+type ConvU struct{ X, Y int }
+type ConvArrT struct{ A [2]int }
 
-func main() {
-	src := T{1, 2}
-	dst := T(src)
+func CaseStructSelfConv() {
+	src := ConvT{1, 2}
+	dst := ConvT(src)
 	dst.X = 2
 	println(src.X, dst.X)
-	gs := G[int]{1, 2}
-	gdst := G[int](gs)
+	gs := ConvG[int]{1, 2}
+	gdst := ConvG[int](gs)
 	gdst.X = 2
 	println(gs.X, gdst.X)
 }
-`,
-		"1 2\n1 2\n",
-	);
-});
 
-test("a conversion to a distinct struct type still copies", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-type T struct{ X, Y int }
-type U struct{ X, Y int }
-
-func main() {
-	src := T{1, 2}
-	u := U(src)
+func CaseStructDistinctConv() {
+	src := ConvT{1, 2}
+	u := ConvU(src)
 	u.X = 2
 	println(src.X, u.X)
 }
-`,
-		"1 2\n",
-	);
-});
 
-test("a struct self-conversion copies array fields", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type T struct{ A [2]int }
-
-func main() {
-	src := T{[2]int{1, 2}}
-	dst := T(src)
+func CaseStructSelfConvArrays() {
+	src := ConvArrT{[2]int{1, 2}}
+	dst := ConvArrT(src)
 	dst.A[0] = 9
 	fmt.Println(src.A, dst.A)
 }
-`,
-		"[1 2] [9 2]\n",
-	);
-});
 
-test("slice-to-slice conversions share the backing array", async () => {
-	await assertAllTargetsOutput(
-		`package main
+type SliceInts []int
+type SliceB []byte
 
+func slConv[S ~[]int](s S) []int { return []int(s) }
 
-type Ints []int
-type B []byte
-
-func conv[S ~[]int](s S) []int { return []int(s) }
-
-func main() {
+func CaseSliceToSliceShare() {
 	s := []int{1, 2}
 	t := []int(s)
 	t[0] = 99
@@ -2270,18 +2006,18 @@ func main() {
 	tb[0] = 'Z'
 	println(string(b), string(tb))
 
-	n := Ints{7, 8}
+	n := SliceInts{7, 8}
 	m := []int(n)
 	m[0] = 9
 	println(n[0], m[0])
 
-	nb := B("ab")
+	nb := SliceB("ab")
 	xb := []byte(nb)
 	xb[0] = 'Z'
 	println(string(nb))
 
-	g := Ints{1, 2}
-	gc := conv(g)
+	g := SliceInts{1, 2}
+	gc := slConv(g)
 	gc[1] = 8
 	println(g[1])
 
@@ -2290,21 +2026,10 @@ func main() {
 	r2[0] = 'X'
 	println(string(r), string(r2))
 }
-`,
-		"99 99\nZb Zb\n9 9\nZb\n8\nXé Xé\n",
-	);
-});
 
-test("converting to a named slice shares and []byte(string) copies", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-type Ints []int
-
-func main() {
+func CaseNamedSliceAndByteString() {
 	s := []int{1, 2}
-	n := Ints(s)
+	n := SliceInts(s)
 	n[0] = 5
 	println(s[0])
 
@@ -2316,17 +2041,434 @@ func main() {
 	var ns []int
 	println([]int(ns) == nil)
 }
-`,
+
+type B []byte
+type R []rune
+type Str string
+
+func convTP[S ~[]byte | ~string](s S) []byte          { return []byte(s) }
+func convTPR[S ~[]rune | ~string](s S) []rune         { return []rune(s) }
+func strTPR[S ~[]rune | ~string](s S) string          { return string(s) }
+func strTPB[S ~[]byte | ~string](s S) string          { return string(s) }
+func convTPU[S interface{ []uint8 | B }](s S) []byte  { return []byte(s) }
+func convTPN[S B | ~string](s S) []byte               { return []byte(s) }
+func convTPNB[S B | []byte](s S) B                    { return B(s) }
+func convTPStr[S ~string](s S) []byte                 { return []byte(s) }
+func convTPStrR[S ~string](s S) []rune                { return []rune(s) }
+func toTPStr[S ~[]byte | ~string](s S) Str            { return Str(s) }
+func strMixTP[S ~[]byte | ~[]rune | ~string](s S) string { return string(s) }
+func strMixITP[S ~int32 | ~int64 | ~string](s S) string  { return string(s) }
+func runesOfTP[S ~[]rune | ~string](s S) int             { return len([]rune(s)) }
+
+func CaseTypeParamSliceStringConv() {
+	b := []byte("ab")
+	tb := convTP(b)
+	tb[0] = 'Z'
+	sb := convTP("ab")
+	sb[0] = 'Z'
+	println(string(b), string(tb))
+	println(string(sb), len(sb))
+	var nb []byte
+	println(convTP(nb) == nil, len(convTP("")))
+
+	r := []rune("hé")
+	tr := convTPR(r)
+	tr[0] = 'X'
+	sr := convTPR("hé")
+	sr[0] = 'Y'
+	println(string(r), string(tr), string(sr), len(sr))
+	println(strTPR(r), strTPR("ok"), strTPB(b), strTPB("ok2"))
+
+	u := []uint8("cd")
+	tu := convTPU(u)
+	tu[0] = 'Q'
+	println(string(u))
+
+	nbv := B("ef")
+	tn := convTPN(nbv)
+	tn[0] = 'W'
+	println(string(nbv), string(convTPN("gh")))
+
+	x := []byte("ij")
+	y := convTPNB(x)
+	y[0] = 'V'
+	println(string(x))
+
+	println(string(convTPStr(Str("kl"))), string(convTPStrR("mn")))
+	println(toTPStr(b), toTPStr("op"))
+
+	var nr []rune
+	var nb2 []byte
+	println(string(nr) == "", strMixTP(nr) == "", strMixTP(nb2) == "", strTPR(nr) == "")
+	println(strMixTP([]rune("xé")), strMixTP([]byte("y")), strMixTP("z"))
+	println(strMixITP(int32(65)), strMixITP(int64(66)), strMixITP("w"))
+	println(runesOfTP("hé"), runesOfTP([]rune("abc")))
+}
+
+func toArrTP[S ~[]int](s S) [2]int { return [2]int(s) }
+
+func CaseArrFromSliceTypeParam() {
+	s := []int{1, 2, 3}
+	a := toArrTP(s)
+	a[0] = 9
+	fmt.Println(s, a)
+}
+
+type StoreG[E any] struct{ M [2]E }
+type StoreN[E any] struct {
+	A  [2][2]E
+	In StoreG[E]
+}
+
+func genSet[V any](p *V, v V)    { *p = v }
+func zeroArr[E any]() [2]E        { var a [2]E; return a }
+func mkArr[E any](x, y E) [2]E    { return [2]E{x, y} }
+func mkG[E any](x, y E) StoreG[E] { return StoreG[E]{M: [2]E{x, y}} }
+
+func probeG[E any](x, y E) {
+	var g StoreG[E]
+	sg := g.M[:]
+	genSet(&g, StoreG[E]{M: [2]E{x, y}})
+	fmt.Println(sg)
+}
+
+func CaseGenericStoreInGenericStruct() {
+	var gb StoreG[byte]
+	sb := gb.M[:]
+	genSet(&gb, StoreG[byte]{M: [2]byte{10, 20}})
+	var gi StoreG[int]
+	si := gi.M[:]
+	genSet(&gi, StoreG[int]{M: [2]int{1, 2}})
+	var gf StoreG[float64]
+	sf := gf.M[:]
+	genSet(&gf, StoreG[float64]{M: [2]float64{1.5, 2.5}})
+	var gu StoreG[uint16]
+	su := gu.M[:]
+	genSet(&gu, StoreG[uint16]{M: [2]uint16{300, 400}})
+	var g8 StoreG[int8]
+	s8 := g8.M[:]
+	genSet(&g8, StoreG[int8]{M: [2]int8{-1, 5}})
+	var gbo StoreG[bool]
+	sbo := gbo.M[:]
+	genSet(&gbo, StoreG[bool]{M: [2]bool{true, false}})
+	var gs StoreG[string]
+	ss := gs.M[:]
+	genSet(&gs, StoreG[string]{M: [2]string{"a", "b"}})
+	var ga StoreG[[2]byte]
+	sa := ga.M[1][:]
+	genSet(&ga, StoreG[[2]byte]{M: [2][2]byte{{1, 2}, {3, 4}}})
+	fmt.Println(sb, si, sf, su, s8, sbo, ss, sa)
+
+	var n StoreN[byte]
+	na := n.A[1][:]
+	ni := n.In.M[:]
+	genSet(&n, StoreN[byte]{A: [2][2]byte{{1, 2}, {3, 4}}, In: StoreG[byte]{M: [2]byte{5, 6}}})
+	fmt.Println(na, ni)
+
+	var b [2]byte
+	bs := b[:]
+	genSet(&b, mkArr[byte](3, 4))
+	z := zeroArr[byte]()
+	zs := z[:]
+	genSet(&z, [2]byte{7, 8})
+	var g2 StoreG[byte]
+	g2s := g2.M[:]
+	genSet(&g2, mkG[byte](9, 10))
+	z16 := zeroArr[uint16]()
+	z16s := z16[:]
+	genSet(&z16, [2]uint16{11, 12})
+	zf := zeroArr[float32]()
+	zfs := zf[:]
+	genSet(&zf, [2]float32{1.25, 2})
+	fmt.Println(bs, zs, g2s, z16s, zfs)
+	var gi64 StoreG[int64]
+	si64 := gi64.M[:]
+	genSet(&gi64, StoreG[int64]{M: [2]int64{1 << 40, -3}})
+	fmt.Println(si64)
+
+	probeG[byte](1, 2)
+	probeG[int8](-3, 4)
+	probeG[string]("x", "y")
+	var g3 StoreG[byte]
+	g3s := g3.M[:]
+	g3 = StoreG[byte]{M: [2]byte{13, 14}}
+	pg := &g3
+	fmt.Println(g3s)
+	*pg = StoreG[byte]{M: [2]byte{15, 16}}
+	fmt.Println(g3s)
+	g3.M = [2]byte{17, 18}
+	fmt.Println(g3s)
+}
+
+func toBTP[S ~[]byte | ~string](s S) B    { return B(s) }
+func toRTP[S ~[]rune | ~string](s S) R    { return R(s) }
+func strBTP[S ~string](s S) B             { return B(s) }
+func strRTP[S ~string](s S) R             { return R(s) }
+func bytesBTP[S ~[]byte](s S) B           { return B(s) }
+func runesRTP[S ~[]rune](s S) R           { return R(s) }
+func toBUTP[S ~[]uint8 | ~string](s S) B  { return B(s) }
+
+func CaseNamedSliceFromStringTypeParam() {
+	b := toBTP("pq")
+	b[0] = 'P'
+	src := []byte("xy")
+	b2 := toBTP(src)
+	b2[0] = 'X'
+	b3 := toBTP(Str("ab"))
+	b3[1] = 'B'
+	var nb []byte
+	fmt.Println(string(b), string(src), string(b3), toBTP(nb) == nil, len(toBTP("")))
+	r := toRTP("hé")
+	r[0] = 'H'
+	rs := []rune("ok")
+	r2 := toRTP(rs)
+	r2[0] = 'O'
+	fmt.Println(string(r), string(rs), len(r))
+	c := strBTP(Str("mn"))
+	c[0] = 'M'
+	d := strRTP("ü!")
+	d[1] = '?'
+	fmt.Println(string(c), string(d), len(d))
+	e := bytesBTP(src)
+	e[1] = 'Y'
+	f := runesRTP(rs)
+	f[1] = 'K'
+	fmt.Println(string(src), string(rs))
+	g := toBUTP("uv")
+	g[0] = 'U'
+	fmt.Println(string(g))
+	fmt.Printf("%T %T\\n", b, r)
+}
+
+type CopyArrT struct{ M [2]int }
+type CopyArrP struct{ X *int }
+type CopyArrA2 [2]int
+
+func toArrMixC[S ~[]int | ~[2]int](s S) [2]int       { return [2]int(s) }
+func toArrC[S ~[]CopyArrT](s S) [2]CopyArrT          { return [2]CopyArrT(s) }
+func toArrTMixC[S ~[]CopyArrT | ~[2]CopyArrT](s S) [2]CopyArrT { return [2]CopyArrT(s) }
+func toNestedC[S ~[][2]int](s S) [2][2]int          { return [2][2]int(s) }
+func toElemC[E any](s []E) [2]E                      { return [2]E(s) }
+func toNamedC[S ~[]int | ~[2]int](s S) CopyArrA2     { return CopyArrA2(s) }
+func toBytesC[S ~[]byte | ~[2]byte](s S) [2]byte     { return [2]byte(s) }
+
+func CaseArrFromSliceCopiesElems() {
+	s := []int{1, 2, 3}
+	a := toArrMixC(s)
+	a[0] = 99
+	fmt.Println(s, a)
+	arr := [2]int{4, 5}
+	a2 := toArrMixC(arr)
+	a2[0] = 98
+	fmt.Println(arr, a2)
+	n := toNamedC(s[1:])
+	n[0] = 97
+	fmt.Println(s, n)
+	bs := []byte{1, 2, 3}
+	b := toBytesC(bs)
+	b[0] = 9
+	ba := [2]byte{7, 8}
+	b2 := toBytesC(ba)
+	b2[1] = 0
+	fmt.Println(bs, b, ba, b2)
+
+	ts := []CopyArrT{{M: [2]int{1, 2}}, {M: [2]int{3, 4}}}
+	ta := toArrC(ts)
+	ta[0].M[0] = 99
+	fmt.Println(ts[0].M, ta[0].M)
+	tm := toArrTMixC(ts)
+	tm[1].M[1] = 88
+	tarr := [2]CopyArrT{{M: [2]int{5, 6}}, {}}
+	tm2 := toArrTMixC(tarr)
+	tm2[0].M[0] = 77
+	fmt.Println(ts[1].M, tm[1].M, tarr[0].M, tm2[0].M)
+
+	ca := [2]CopyArrT(ts)
+	ca[0].M[1] = 66
+	fmt.Println(ts[0].M, ca[0].M)
+	ns := [][2]int{{1, 2}, {3, 4}}
+	cn := [2][2]int(ns)
+	cn[1][0] = 55
+	gn := toNestedC(ns)
+	gn[0][0] = 44
+	fmt.Println(ns, cn, gn)
+	ge := toElemC(ts)
+	ge[1].M[0] = 33
+	gi := toElemC([]int{6, 7})
+	fmt.Println(ts[1].M, ge[1].M, gi)
+	x := 1
+	ps := []CopyArrP{{&x}, {&x}}
+	pa := [2]CopyArrP(ps)
+	*pa[0].X = 5
+	fmt.Println(x, pa[0].X == ps[0].X)
+	sub := ts[1:]
+	one := [1]CopyArrT(sub)
+	one[0].M[0] = 11
+	fmt.Println(ts[1].M, one[0].M)
+	anon := []struct{ M [1]int }{{M: [1]int{1}}}
+	aa := [1]struct{ M [1]int }(anon)
+	aa[0].M[0] = 2
+	fmt.Println(anon[0].M, aa[0].M)
+}
+
+func tryShortConv(f func()) {
+	defer func() { fmt.Println(recover()) }()
+	f()
+}
+
+func CaseShortSliceConvPanic() {
+	tryShortConv(func() { fmt.Println([2]int([]int{1})) })
+	tryShortConv(func() { fmt.Println(toArrMixC([]int{7})) })
+	tryShortConv(func() { var nb []byte; fmt.Println([0]byte(nb), [2]byte([]byte("ab"))) })
+}
+
+type SimdS struct {
+	V simd.F32x4
+	M simd.Mask32x4
+}
+type SimdG[E any] struct {
+	M [2]E
+	X E
+}
+type SimdOuter struct {
+	In SimdS
+	A  [2][2]simd.F32x4
+}
+
+func simdSwap[V any](a, b *V) { *a, *b = *b, *a }
+func simdId[V any](v V) V     { return v }
+
+func CaseSimdGenericStore() {
+	v1 := simd.F32x4{1, 2, 3, 4}
+	v2 := simd.F32x4{5, 6, 7, 8}
+	m1 := v1.Equal(simd.F32x4{1, 0, 3, 0})
+	m2 := m1.Not()
+
+	var dv simd.F32x4
+	genSet(&dv, v1)
+	var dm simd.Mask32x4
+	genSet(&dm, m1)
+	fmt.Println(dv, dm)
+
+	var s SimdS
+	genSet(&s, SimdS{V: v1, M: m1})
+	var anon struct {
+		V simd.F32x4
+		M simd.Mask32x4
+	}
+	genSet(&anon, struct {
+		V simd.F32x4
+		M simd.Mask32x4
+	}{V: v2, M: m2})
+	fmt.Println(s.V, s.M, anon.V, anon.M)
+
+	var gf SimdG[simd.F32x4]
+	sf := gf.M[:]
+	genSet(&gf, SimdG[simd.F32x4]{M: [2]simd.F32x4{v1, v2}, X: v2})
+	var gm SimdG[simd.Mask32x4]
+	sm := gm.M[:]
+	genSet(&gm, SimdG[simd.Mask32x4]{M: [2]simd.Mask32x4{m1, m2}, X: m2})
+	fmt.Println(gf.M[0], sf[1], gf.X, gm.M[0], sm[1], gm.X)
+
+	var af [2]simd.F32x4
+	saf := af[:]
+	genSet(&af, [2]simd.F32x4{v1, v2})
+	var am [2]simd.Mask32x4
+	sam := am[:]
+	genSet(&am, [2]simd.Mask32x4{m1, m2})
+	fmt.Println(saf[0], saf[1], sam[0], sam[1])
+
+	var out SimdOuter
+	row := out.A[1][:]
+	genSet(&out, SimdOuter{In: SimdS{V: v1, M: m1}, A: [2][2]simd.F32x4{{v1, v2}, {v2, v1}}})
+	fmt.Println(out.In.V, out.In.M, row[0], row[1])
+
+	a, b := v1, v2
+	simdSwap(&a, &b)
+	ma, mb := m1, m2
+	simdSwap(&ma, &mb)
+	fmt.Println(a, b, ma, mb, simdId(v1), simdId(m1), simdId(s).V, simdId(gf).M[0])
+}
+
+type SC struct {
+	C128 complex128
+	C64  complex64
+}
+type GC[E any] struct {
+	M [2]E
+}
+
+func getComplex[V any](p *V) V { return *p }
+
+func CaseComplexGenericStore() {
+	var c complex128
+	genSet(&c, complex(1, 2))
+	var c64 complex64
+	genSet(&c64, complex(float32(3), float32(4)))
+	fmt.Println(c, c64, getComplex(&c), getComplex(&c64))
+
+	s := SC{C128: complex(1, 2), C64: complex(float32(5), float32(6))}
+	prev128, prev64 := s.C128, s.C64
+	genSet(&s, SC{C128: complex(7, 8), C64: complex(float32(9), float32(10))})
+	fmt.Println(prev128, prev64, s.C128, s.C64)
+
+	var gc GC[complex128]
+	gc.M[0] = complex(1, 1)
+	sl := gc.M[:]
+	prevElem := gc.M[0]
+	genSet(&gc, GC[complex128]{M: [2]complex128{complex(2, 3), complex(4, 5)}})
+	fmt.Println(prevElem, sl[0], sl[1])
+
+	var reIm struct {
+		re, im float64
+	}
+	genSet(&reIm, struct {
+		re, im float64
+	}{re: 11, im: 12})
+	fmt.Println(reIm.re, reIm.im)
+}
+
+func main() {}
+`);
+
+test("a struct self-conversion T(src) copies the value", async () => {
+	await runConvAndGenStoreCases("CaseStructSelfConv", "1 2\n1 2\n");
+});
+
+test("a conversion to a distinct struct type still copies", async () => {
+	await runConvAndGenStoreCases("CaseStructDistinctConv", "1 2\n");
+});
+
+test("a struct self-conversion copies array fields", async () => {
+	await runConvAndGenStoreCases("CaseStructSelfConvArrays", "[1 2] [9 2]\n");
+});
+
+test("slice-to-slice conversions share the backing array", async () => {
+	await runConvAndGenStoreCases(
+		"CaseSliceToSliceShare",
+		"99 99\nZb Zb\n9 9\nZb\n8\nXé Xé\n",
+	);
+});
+
+test("converting to a named slice shares and []byte(string) copies", async () => {
+	await runConvAndGenStoreCases(
+		"CaseNamedSliceAndByteString",
 		"5\nab Zb\ntrue\n",
 	);
 });
 
 section("Whole-struct stores through pointers");
 
-const ptrStoreCase = (name, decls, body, want) =>
+const ptrStoreDecls = new Set();
+const ptrStoreCases = [];
+let runPtrStoreSuite = null;
+const ptrStoreCase = (name, decls, body, want) => {
+	if (decls) ptrStoreDecls.add(decls);
+	const fn = `CasePtrStore${ptrStoreCases.length}`;
+	ptrStoreCases.push(`func ${fn}() {\n${body}\n}`);
 	test(name, async () => {
-		await assertAllTargetsOutput(
-			`package main
+		if (!runPtrStoreSuite) {
+			runPtrStoreSuite = lazyAllTargetsSuite(`package main
 
 import "fmt"
 
@@ -2334,15 +2476,16 @@ type T struct{ M [2]int }
 type Inner struct{ M [2]int }
 type Outer struct{ In Inner }
 
-${decls}
+${[...ptrStoreDecls].join("\n\n")}
 
-func main() {
-${body}
-}
-`,
-			want,
-		);
+${ptrStoreCases.join("\n\n")}
+
+func main() {}
+`);
+		}
+		await runPtrStoreSuite(fn, want);
 	});
+};
 
 ptrStoreCase(
 	"*pt = T{...} keeps slices of array fields live",
@@ -2665,534 +2808,94 @@ func main() {
 });
 
 test("conversions from a slice-or-string type parameter follow the type argument", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-type B []byte
-type R []rune
-type Str string
-
-func conv[S ~[]byte | ~string](s S) []byte { return []byte(s) }
-func convR[S ~[]rune | ~string](s S) []rune  { return []rune(s) }
-func strR[S ~[]rune | ~string](s S) string   { return string(s) }
-func strB[S ~[]byte | ~string](s S) string   { return string(s) }
-func convU[S interface{ []uint8 | B }](s S) []byte { return []byte(s) }
-func convN[S B | ~string](s S) []byte        { return []byte(s) }
-func convNB[S B | []byte](s S) B             { return B(s) }
-func convStr[S ~string](s S) []byte          { return []byte(s) }
-func convStrR[S ~string](s S) []rune         { return []rune(s) }
-func toStr[S ~[]byte | ~string](s S) Str      { return Str(s) }
-
-func strMix[S ~[]byte | ~[]rune | ~string](s S) string { return string(s) }
-func strMixI[S ~int32 | ~int64 | ~string](s S) string  { return string(s) }
-func runesOf[S ~[]rune | ~string](s S) int             { return len([]rune(s)) }
-
-func main() {
-	b := []byte("ab")
-	tb := conv(b)
-	tb[0] = 'Z'
-	sb := conv("ab")
-	sb[0] = 'Z'
-	println(string(b), string(tb))
-	println(string(sb), len(sb))
-	var nb []byte
-	println(conv(nb) == nil, len(conv("")))
-
-	r := []rune("hé")
-	tr := convR(r)
-	tr[0] = 'X'
-	sr := convR("hé")
-	sr[0] = 'Y'
-	println(string(r), string(tr), string(sr), len(sr))
-	println(strR(r), strR("ok"), strB(b), strB("ok2"))
-
-	u := []uint8("cd")
-	tu := convU(u)
-	tu[0] = 'Q'
-	println(string(u))
-
-	nbv := B("ef")
-	tn := convN(nbv)
-	tn[0] = 'W'
-	println(string(nbv), string(convN("gh")))
-
-	x := []byte("ij")
-	y := convNB(x)
-	y[0] = 'V'
-	println(string(x))
-
-	println(string(convStr(Str("kl"))), string(convStrR("mn")))
-	println(toStr(b), toStr("op"))
-
-	var nr []rune
-	var nb2 []byte
-	println(string(nr) == "", strMix(nr) == "", strMix(nb2) == "", strR(nr) == "")
-	println(strMix([]rune("xé")), strMix([]byte("y")), strMix("z"))
-	println(strMixI(int32(65)), strMixI(int64(66)), strMixI("w"))
-	println(runesOf("hé"), runesOf([]rune("abc")))
-}
-`,
+	await runConvAndGenStoreCases(
+		"CaseTypeParamSliceStringConv",
 		"Zb Zb\nZb 2\ntrue 0\nXé Xé Yé 2\nXé ok Zb ok2\nQd\nWf gh\nVj\nkl mn\nZb op\ntrue true true true\nxé y z\nA B w\n2 3\n",
 	);
 });
 
 test("an array conversion from a slice type parameter copies the elements", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func toArr[S ~[]int](s S) [2]int { return [2]int(s) }
-
-func main() {
-	s := []int{1, 2, 3}
-	a := toArr(s)
-	a[0] = 9
-	fmt.Println(s, a)
-}
-`,
-		"[1 2 3] [9 2]\n",
-	);
+	await runConvAndGenStoreCases("CaseArrFromSliceTypeParam", "[1 2 3] [9 2]\n");
 });
 
 test("a generic *p store into a generic struct copies its array fields into the existing storage", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type G[E any] struct{ M [2]E }
-type N[E any] struct {
-	A [2][2]E
-	In G[E]
-}
-
-func set[V any](p *V, v V) { *p = v }
-func zeroArr[E any]() [2]E     { var a [2]E; return a }
-func mkArr[E any](x, y E) [2]E { return [2]E{x, y} }
-func mkG[E any](x, y E) G[E]   { return G[E]{M: [2]E{x, y}} }
-
-func probe[E any](x, y E) {
-	var g G[E]
-	sg := g.M[:]
-	set(&g, G[E]{M: [2]E{x, y}})
-	fmt.Println(sg)
-}
-
-func main() {
-	var gb G[byte]
-	sb := gb.M[:]
-	set(&gb, G[byte]{M: [2]byte{10, 20}})
-	var gi G[int]
-	si := gi.M[:]
-	set(&gi, G[int]{M: [2]int{1, 2}})
-	var gf G[float64]
-	sf := gf.M[:]
-	set(&gf, G[float64]{M: [2]float64{1.5, 2.5}})
-	var gu G[uint16]
-	su := gu.M[:]
-	set(&gu, G[uint16]{M: [2]uint16{300, 400}})
-	var g8 G[int8]
-	s8 := g8.M[:]
-	set(&g8, G[int8]{M: [2]int8{-1, 5}})
-	var gbo G[bool]
-	sbo := gbo.M[:]
-	set(&gbo, G[bool]{M: [2]bool{true, false}})
-	var gs G[string]
-	ss := gs.M[:]
-	set(&gs, G[string]{M: [2]string{"a", "b"}})
-	var ga G[[2]byte]
-	sa := ga.M[1][:]
-	set(&ga, G[[2]byte]{M: [2][2]byte{{1, 2}, {3, 4}}})
-	fmt.Println(sb, si, sf, su, s8, sbo, ss, sa)
-
-	var n N[byte]
-	na := n.A[1][:]
-	ni := n.In.M[:]
-	set(&n, N[byte]{A: [2][2]byte{{1, 2}, {3, 4}}, In: G[byte]{M: [2]byte{5, 6}}})
-	fmt.Println(na, ni)
-
-	// generic-built values into concrete storage and back
-	var b [2]byte
-	bs := b[:]
-	set(&b, mkArr[byte](3, 4))
-	z := zeroArr[byte]()
-	zs := z[:]
-	set(&z, [2]byte{7, 8})
-	var g2 G[byte]
-	g2s := g2.M[:]
-	set(&g2, mkG[byte](9, 10))
-	z16 := zeroArr[uint16]()
-	z16s := z16[:]
-	set(&z16, [2]uint16{11, 12})
-	zf := zeroArr[float32]()
-	zfs := zf[:]
-	set(&zf, [2]float32{1.25, 2})
-	fmt.Println(bs, zs, g2s, z16s, zfs)
-	var gi64 G[int64]
-	si64 := gi64.M[:]
-	set(&gi64, G[int64]{M: [2]int64{1 << 40, -3}})
-	fmt.Println(si64)
-
-	probe[byte](1, 2)
-	probe[int8](-3, 4)
-	probe[string]("x", "y")
-	// direct store, no generic
-	var g3 G[byte]
-	g3s := g3.M[:]
-	g3 = G[byte]{M: [2]byte{13, 14}}
-	pg := &g3
-	fmt.Println(g3s)
-	*pg = G[byte]{M: [2]byte{15, 16}}
-	fmt.Println(g3s)
-	g3.M = [2]byte{17, 18}
-	fmt.Println(g3s)
-}
-`,
+	await runConvAndGenStoreCases(
+		"CaseGenericStoreInGenericStruct",
 		"[10 20] [1 2] [1.5 2.5] [300 400] [-1 5] [true false] [a b] [3 4]\n[3 4] [5 6]\n[3 4] [7 8] [9 10] [11 12] [1.25 2]\n[1099511627776 -3]\n[1 2]\n[-3 4]\n[x y]\n[13 14]\n[15 16]\n[17 18]\n",
 	);
 });
 
 test("a named slice conversion from a string type parameter builds a new slice", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type B []byte
-type R []rune
-type Str string
-
-func toB[S ~[]byte | ~string](s S) B    { return B(s) }
-func toR[S ~[]rune | ~string](s S) R    { return R(s) }
-func strB[S ~string](s S) B             { return B(s) }
-func strR[S ~string](s S) R             { return R(s) }
-func bytesB[S ~[]byte](s S) B           { return B(s) }
-func runesR[S ~[]rune](s S) R           { return R(s) }
-func toBU[S ~[]uint8 | ~string](s S) B  { return B(s) }
-
-func main() {
-	b := toB("pq")
-	b[0] = 'P'
-	src := []byte("xy")
-	b2 := toB(src)
-	b2[0] = 'X'
-	b3 := toB(Str("ab"))
-	b3[1] = 'B'
-	var nb []byte
-	fmt.Println(string(b), string(src), string(b3), toB(nb) == nil, len(toB("")))
-	r := toR("hé")
-	r[0] = 'H'
-	rs := []rune("ok")
-	r2 := toR(rs)
-	r2[0] = 'O'
-	fmt.Println(string(r), string(rs), len(r))
-	c := strB(Str("mn"))
-	c[0] = 'M'
-	d := strR("ü!")
-	d[1] = '?'
-	fmt.Println(string(c), string(d), len(d))
-	e := bytesB(src)
-	e[1] = 'Y'
-	f := runesR(rs)
-	f[1] = 'K'
-	fmt.Println(string(src), string(rs))
-	g := toBU("uv")
-	g[0] = 'U'
-	fmt.Println(string(g))
-	fmt.Printf("%T %T\\n", b, r)
-}
-`,
+	await runConvAndGenStoreCases(
+		"CaseNamedSliceFromStringTypeParam",
 		"Pq Xy aB true 0\nHé Ok 2\nMn ü? 2\nXY OK\nUv\nmain.B main.R\n",
 	);
 });
 
 test("an array conversion from a slice copies struct and array elements", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type T struct{ M [2]int }
-type P struct{ X *int }
-type A2 [2]int
-
-func toArrMix[S ~[]int | ~[2]int](s S) [2]int { return [2]int(s) }
-func toArr[S ~[]T](s S) [2]T                   { return [2]T(s) }
-func toArrTMix[S ~[]T | ~[2]T](s S) [2]T        { return [2]T(s) }
-func toNested[S ~[][2]int](s S) [2][2]int       { return [2][2]int(s) }
-func toElem[E any](s []E) [2]E                  { return [2]E(s) }
-func toNamed[S ~[]int | ~[2]int](s S) A2        { return A2(s) }
-func toBytes[S ~[]byte | ~[2]byte](s S) [2]byte { return [2]byte(s) }
-
-func main() {
-	s := []int{1, 2, 3}
-	a := toArrMix(s)
-	a[0] = 99
-	fmt.Println(s, a)
-	arr := [2]int{4, 5}
-	a2 := toArrMix(arr)
-	a2[0] = 98
-	fmt.Println(arr, a2)
-	n := toNamed(s[1:])
-	n[0] = 97
-	fmt.Println(s, n)
-	bs := []byte{1, 2, 3}
-	b := toBytes(bs)
-	b[0] = 9
-	ba := [2]byte{7, 8}
-	b2 := toBytes(ba)
-	b2[1] = 0
-	fmt.Println(bs, b, ba, b2)
-
-	ts := []T{{M: [2]int{1, 2}}, {M: [2]int{3, 4}}}
-	ta := toArr(ts)
-	ta[0].M[0] = 99
-	fmt.Println(ts[0].M, ta[0].M)
-	tm := toArrTMix(ts)
-	tm[1].M[1] = 88
-	tarr := [2]T{{M: [2]int{5, 6}}, {}}
-	tm2 := toArrTMix(tarr)
-	tm2[0].M[0] = 77
-	fmt.Println(ts[1].M, tm[1].M, tarr[0].M, tm2[0].M)
-
-	// concrete form
-	ca := [2]T(ts)
-	ca[0].M[1] = 66
-	fmt.Println(ts[0].M, ca[0].M)
-	ns := [][2]int{{1, 2}, {3, 4}}
-	cn := [2][2]int(ns)
-	cn[1][0] = 55
-	gn := toNested(ns)
-	gn[0][0] = 44
-	fmt.Println(ns, cn, gn)
-	ge := toElem(ts)
-	ge[1].M[0] = 33
-	gi := toElem([]int{6, 7})
-	fmt.Println(ts[1].M, ge[1].M, gi)
-	x := 1
-	ps := []P{{&x}, {&x}}
-	pa := [2]P(ps)
-	*pa[0].X = 5
-	fmt.Println(x, pa[0].X == ps[0].X)
-	sub := ts[1:]
-	one := [1]T(sub)
-	one[0].M[0] = 11
-	fmt.Println(ts[1].M, one[0].M)
-	anon := []struct{ M [1]int }{{M: [1]int{1}}}
-	aa := [1]struct{ M [1]int }(anon)
-	aa[0].M[0] = 2
-	fmt.Println(anon[0].M, aa[0].M)
-}
-`,
+	await runConvAndGenStoreCases(
+		"CaseArrFromSliceCopiesElems",
 		"[1 2 3] [99 2]\n[4 5] [98 5]\n[1 2 3] [97 3]\n[1 2 3] [9 2] [7 8] [7 0]\n[1 2] [99 2]\n[3 4] [3 88] [5 6] [77 6]\n[1 2] [1 66]\n[[1 2] [3 4]] [[1 2] [55 4]] [[44 2] [3 4]]\n[3 4] [33 4] [6 7]\n5 true\n[3 4] [11 4]\n[1] [2]\n",
 	);
 });
 
 test("an array conversion from a short slice panics and a nil slice converts to [0]T", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func toArrMix[S ~[]int | ~[2]int](s S) [2]int { return [2]int(s) }
-
-func try(f func()) {
-	defer func() { fmt.Println(recover()) }()
-	f()
-}
-
-func main() {
-	try(func() { fmt.Println([2]int([]int{1})) })
-	try(func() { fmt.Println(toArrMix([]int{7})) })
-	try(func() { var nb []byte; fmt.Println([0]byte(nb), [2]byte([]byte("ab"))) })
-}
-`,
+	await runConvAndGenStoreCases(
+		"CaseShortSliceConvPanic",
 		"runtime error: cannot convert slice with length 1 to array or pointer to array with length 2\nruntime error: cannot convert slice with length 1 to array or pointer to array with length 2\n[] [97 98]\n<nil>\n",
 	);
 });
 
 test("a generic *p store handles SIMD vectors and masks directly, in structs, and in arrays", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"fmt"
-	"gofront/simd"
-)
-
-type S struct {
-	V simd.F32x4
-	M simd.Mask32x4
-}
-
-type G[E any] struct {
-	M [2]E
-	X E
-}
-
-type Outer struct {
-	In S
-	A  [2][2]simd.F32x4
-}
-
-func set[V any](p *V, v V) { *p = v }
-func swap[V any](a, b *V)  { *a, *b = *b, *a }
-func id[V any](v V) V      { return v }
-
-func main() {
-	v1 := simd.F32x4{1, 2, 3, 4}
-	v2 := simd.F32x4{5, 6, 7, 8}
-	m1 := v1.Equal(simd.F32x4{1, 0, 3, 0})
-	m2 := m1.Not()
-
-	// direct *V
-	var dv simd.F32x4
-	set(&dv, v1)
-	var dm simd.Mask32x4
-	set(&dm, m1)
-	fmt.Println(dv, dm)
-
-	// struct fields (named & anonymous)
-	var s S
-	set(&s, S{V: v1, M: m1})
-	var anon struct {
-		V simd.F32x4
-		M simd.Mask32x4
-	}
-	set(&anon, struct {
-		V simd.F32x4
-		M simd.Mask32x4
-	}{V: v2, M: m2})
-	fmt.Println(s.V, s.M, anon.V, anon.M)
-
-	// generic struct [2]E and E fields keep array slice storage
-	var gf G[simd.F32x4]
-	sf := gf.M[:]
-	set(&gf, G[simd.F32x4]{M: [2]simd.F32x4{v1, v2}, X: v2})
-	var gm G[simd.Mask32x4]
-	sm := gm.M[:]
-	set(&gm, G[simd.Mask32x4]{M: [2]simd.Mask32x4{m1, m2}, X: m2})
-	fmt.Println(gf.M[0], sf[1], gf.X, gm.M[0], sm[1], gm.X)
-
-	// direct [2]simd.F32x4 / [2]simd.Mask32x4 keep slice storage
-	var af [2]simd.F32x4
-	saf := af[:]
-	set(&af, [2]simd.F32x4{v1, v2})
-	var am [2]simd.Mask32x4
-	sam := am[:]
-	set(&am, [2]simd.Mask32x4{m1, m2})
-	fmt.Println(saf[0], saf[1], sam[0], sam[1])
-
-	// nested struct + 2D array
-	var out Outer
-	row := out.A[1][:]
-	set(&out, Outer{In: S{V: v1, M: m1}, A: [2][2]simd.F32x4{{v1, v2}, {v2, v1}}})
-	fmt.Println(out.In.V, out.In.M, row[0], row[1])
-
-	// tuple swap and value copy
-	a, b := v1, v2
-	swap(&a, &b)
-	ma, mb := m1, m2
-	swap(&ma, &mb)
-	fmt.Println(a, b, ma, mb, id(v1), id(m1), id(s).V, id(gf).M[0])
-}
-`,
+	await runConvAndGenStoreCases(
+		"CaseSimdGenericStore",
 		"[1 2 3 4] [true false true false]\n[1 2 3 4] [true false true false] [5 6 7 8] [false true false true]\n[1 2 3 4] [5 6 7 8] [5 6 7 8] [true false true false] [false true false true] [false true false true]\n[1 2 3 4] [5 6 7 8] [true false true false] [false true false true]\n[1 2 3 4] [true false true false] [5 6 7 8] [1 2 3 4]\n[5 6 7 8] [1 2 3 4] [false true false true] [true false true false] [1 2 3 4] [true false true false] [1 2 3 4] [1 2 3 4]\n",
 	);
 });
 
 test("a generic *p store handles complex values without aliasing and keeps anonymous {re, im} structs mutable", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type SC struct {
-	C128 complex128
-	C64  complex64
-}
-
-type GC[E any] struct {
-	M [2]E
-}
-
-func set[V any](p *V, v V) { *p = v }
-func get[V any](p *V) V    { return *p }
-
-func main() {
-	var c complex128
-	set(&c, complex(1, 2))
-	var c64 complex64
-	set(&c64, complex(float32(3), float32(4)))
-	fmt.Println(c, c64, get(&c), get(&c64))
-
-	s := SC{C128: complex(1, 2), C64: complex(float32(5), float32(6))}
-	prev128, prev64 := s.C128, s.C64
-	set(&s, SC{C128: complex(7, 8), C64: complex(float32(9), float32(10))})
-	fmt.Println(prev128, prev64, s.C128, s.C64)
-
-	var gc GC[complex128]
-	gc.M[0] = complex(1, 1)
-	sl := gc.M[:]
-	prevElem := gc.M[0]
-	set(&gc, GC[complex128]{M: [2]complex128{complex(2, 3), complex(4, 5)}})
-	fmt.Println(prevElem, sl[0], sl[1])
-
-	var reIm struct {
-		re, im float64
-	}
-	set(&reIm, struct {
-		re, im float64
-	}{re: 11, im: 12})
-	fmt.Println(reIm.re, reIm.im)
-}
-`,
+	await runConvAndGenStoreCases(
+		"CaseComplexGenericStore",
 		"(1+2i) (3+4i) (1+2i) (3+4i)\n(1+2i) (5+6i) (7+8i) (9+10i)\n(1+1i) (2+3i) (4+5i)\n11 12\n",
 	);
 });
 
 section("Whole-array stores keep the destination array");
 
-test("whole-array stores into fields and elements write in place (all targets)", async () => {
-	await assertAllTargetsOutput(
-		`package main
+const runArrayNilAndArgsCases = lazyAllTargetsSuite(`package main
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
-type H struct {
-	M [2]int
-}
+type ArrH struct{ M [2]int }
+type ArrG[E any] struct{ M [2]E }
 
-type G[E any] struct {
-	M [2]E
-}
+func setArrH(h *ArrH, v [2]int)         { h.M = v }
+func setArrG[E any](g *ArrG[E], v [2]E) { g.M = v }
+func setArrP(p *[2]int, v [2]int)       { *p = v }
+func setArrE(s [][2]int, v [2]int)      { s[0] = v }
 
-func setH(h *H, v [2]int)         { h.M = v }
-func setG[E any](g *G[E], v [2]E) { g.M = v }
-func setP(p *[2]int, v [2]int)    { *p = v }
-func setE(s [][2]int, v [2]int)   { s[0] = v }
-
-func main() {
-	var h H
+func CaseWholeArrayFieldElemStores() {
+	var h ArrH
 	hs := h.M[:]
-	setH(&h, [2]int{3, 4})
+	setArrH(&h, [2]int{3, 4})
 	fmt.Println(hs)
 
-	var g G[int]
+	var g ArrG[int]
 	gs := g.M[:]
-	setG(&g, [2]int{5, 6})
+	setArrG(&g, [2]int{5, 6})
 	fmt.Println(gs)
 
 	var a [2]int
 	as := a[:]
-	setP(&a, [2]int{7, 8})
+	setArrP(&a, [2]int{7, 8})
 	fmt.Println(as)
 
 	e := [][2]int{{0, 0}, {0, 0}}
 	es := e[0][:]
-	setE(e, [2]int{9, 1})
+	setArrE(e, [2]int{9, 1})
 	fmt.Println(es)
 
 	var b [2]int
@@ -3205,53 +2908,32 @@ func main() {
 	*m[1] = [2]int{4, 4}
 	fmt.Println(ms)
 }
-`,
-		"[3 4]\n[5 6]\n[7 8]\n[9 1]\n[2 3]\n[4 4]\n",
-	);
-});
 
-test("whole-struct and nested array stores through a pointer keep identity (all targets)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type S struct{ X int }
-type H struct {
-	S S
+type IdS struct{ X int }
+type IdH struct {
+	S IdS
 	N struct{ A [2]int }
 }
 
-func setS(h *H, v S)       { h.S = v }
-func setN(h *H, a [2]int)  { h.N.A = a }
+func setIdS(h *IdH, v IdS)      { h.S = v }
+func setIdN(h *IdH, a [2]int)   { h.N.A = a }
 
-func main() {
-	var h H
+func CaseWholeStructNestedArrayIdent() {
+	var h IdH
 	p := &h.S
-	setS(&h, S{5})
+	setIdS(&h, IdS{5})
 	fmt.Println(p.X)
 	q := h.N.A[:]
-	setN(&h, [2]int{1, 2})
+	setIdN(&h, [2]int{1, 2})
 	fmt.Println(q)
 }
-`,
-		"5\n[1 2]\n",
-	);
-});
 
-test("generic field and element stores of an array or struct write in place (all targets)", async () => {
-	await assertAllTargetsOutput(
-		`package main
+type PairG[E any] struct{ V, W E }
 
-import "fmt"
-
-type S struct{ X int }
-type G[E any] struct{ V, W E }
-
-func setV[E any](g *G[E], v E)   { g.V = v }
-func setEl[E any](s []E, v E)    { s[0] = v }
-func setArr[E any](s *[1]E, v E) { s[0] = v }
-func swapGV[E any](g *G[E])      { g.V, g.W = g.W, g.V }
+func setGV[E any](g *PairG[E], v E)    { g.V = v }
+func setGEl[E any](s []E, v E)         { s[0] = v }
+func setGArr[E any](s *[1]E, v E)      { s[0] = v }
+func swapGV[E any](g *PairG[E])        { g.V, g.W = g.W, g.V }
 func setLocalArr[E any](v E) E {
 	var a [1]E
 	p := &a[0]
@@ -3259,50 +2941,438 @@ func setLocalArr[E any](v E) E {
 	return *p
 }
 
-func main() {
-	var g G[[2]int]
+func CaseGenericFieldElemStores() {
+	var g PairG[[2]int]
 	gv := g.V[:]
-	setV(&g, [2]int{6, 7})
+	setGV(&g, [2]int{6, 7})
 	fmt.Println(gv)
 
-	var h G[S]
+	var h PairG[IdS]
 	hp := &h.V
-	setV(&h, S{8})
+	setGV(&h, IdS{8})
 	fmt.Println(hp.X)
 
 	sa := [][2]int{{0, 0}}
 	sav := sa[0][:]
-	setEl(sa, [2]int{3, 4})
+	setGEl(sa, [2]int{3, 4})
 	fmt.Println(sav)
 
-	ss := []S{{}}
+	ss := []IdS{{}}
 	ssp := &ss[0]
-	setEl(ss, S{9})
+	setGEl(ss, IdS{9})
 	fmt.Println(ssp.X)
 
-	var arr [1]S
+	var arr [1]IdS
 	ap := &arr[0]
-	setArr(&arr, S{11})
+	setGArr(&arr, IdS{11})
 	fmt.Println(ap.X)
 
-	k := &G[S]{V: S{1}, W: S{2}}
+	k := &PairG[IdS]{V: IdS{1}, W: IdS{2}}
 	kp := &k.V
 	swapGV(k)
 	fmt.Println(k.V, k.W, kp.X)
 
-	fmt.Println(setLocalArr(S{14}))
+	fmt.Println(setLocalArr(IdS{14}))
 
 	ints := []int{1, 2}
-	setEl(ints, 5)
+	setGEl(ints, 5)
 	strs := []string{"a"}
-	setEl(strs, "z")
+	setGEl(strs, "z")
 	ms := []map[int]int{nil}
-	setEl(ms, map[int]int{1: 1})
-	var gp G[*S]
-	setV(&gp, &S{3})
+	setGEl(ms, map[int]int{1: 1})
+	var gp PairG[*IdS]
+	setGV(&gp, &IdS{3})
 	fmt.Println(ints, strs, ms, gp.V.X)
 }
-`,
+
+type SliceS struct {
+	A int
+	B [2]int
+}
+
+func showSliceS(s SliceS, m []SliceS)    { m[0] = SliceS{A: 9}; fmt.Println(s) }
+func showSliceA(a [2]int, m [][2]int)     { m[0] = [2]int{9, 9}; fmt.Println(a) }
+func (s SliceS) Show(m []SliceS)          { m[0] = SliceS{A: 9}; fmt.Println(s) }
+func keepSliceS(s SliceS) func()          { return func() { fmt.Println(s) } }
+
+func CaseWholeElemSliceLeaveAlone() {
+	m := []SliceS{{A: 1}}
+	showSliceS(m[0], m)
+	a := [][2]int{{1, 1}}
+	showSliceA(a[0], a)
+	r := []SliceS{{A: 1}}
+	r[0].Show(r)
+	k := []SliceS{{A: 1}}
+	f := keepSliceS(k[0])
+	k[0] = SliceS{A: 9}
+	f()
+	func() {
+		d := []SliceS{{A: 1}}
+		defer func(s SliceS) { fmt.Println(s) }(d[0])
+		d[0] = SliceS{A: 5}
+	}()
+	x := []SliceS{{A: 1}}
+	n := append(x, SliceS{A: 2})
+	n[0] = SliceS{A: 7}
+	y := []SliceS{{A: 1}}
+	old := y
+	y = append(y, SliceS{A: 3})
+	y[0] = SliceS{A: 8}
+	z := make([]SliceS, 2, 2)
+	w := append(z, SliceS{})
+	w[1] = SliceS{A: 5}
+	fmt.Println(x, n, old, y, z)
+	src := []SliceS{{A: 1}}
+	dst := make([]SliceS, 1)
+	copy(dst, src)
+	dst[0] = SliceS{A: 2}
+	q := []SliceS{{A: 1}, {A: 2}}
+	q[0] = q[1]
+	q[1] = SliceS{A: 4}
+	fmt.Println(src, dst, q)
+}
+
+type SliceV [2]int
+
+func (v SliceV) Show(m []SliceV) { m[0] = SliceV{9, 9}; fmt.Println(v) }
+func setSlEl[E any](m []E, v E)  { m[0] = v }
+
+func CaseElemPointerHeldCopies() {
+	m := []SliceS{{A: 1}}
+	mp := &m[0]
+	showSliceS(m[0], m)
+	m[0] = SliceS{A: 1}
+	m[0].Show(m)
+	m[0] = SliceS{A: 1}
+	g := SliceS.Show
+	g(m[0], m)
+	fmt.Println(mp.A)
+	vs := []SliceV{{1, 1}}
+	vv := vs[0][:]
+	vs[0].Show(vs)
+	fmt.Println(vv)
+	x := []SliceS{{A: 1}}
+	xp := &x[0]
+	n := append(x, SliceS{A: 2})
+	n[0] = SliceS{A: 7}
+	x[0] = SliceS{A: 3}
+	fmt.Println(x, n, xp.A)
+	dst := []SliceS{{}}
+	dp := &dst[0]
+	setSlEl(dst, SliceS{A: 12})
+	fmt.Println(dp.A)
+	r := []SliceS{{A: 1}, {A: 2}, {A: 3}}
+	rp := &r[0]
+	slices.Reverse(r)
+	fmt.Println(rp.A, r)
+	w := []SliceS{{A: 1}, {A: 2}}
+	wp := &w[0]
+	w[0], w[1] = w[1], w[0]
+	fmt.Println(wp.A, w)
+}
+
+func nilIdxFi() int    { fmt.Println("fi"); return 1 }
+func nilNameTry(name string, f func()) {
+	defer func() { fmt.Println(name, recover() != nil) }()
+	f()
+}
+
+func CaseNilArrPtrRhsFirst() {
+	var p *[2]int
+	var q *int
+	nilNameTry("p0", func() { p[0] = nilIdxFi() })
+	nilNameTry("q", func() { *q = nilIdxFi() })
+}
+
+type NilStIn struct {
+	A   int
+	Arr [2]int
+}
+type NilStS struct {
+	A   int
+	Arr [2]int
+	In  NilStIn
+	P   *NilStIn
+}
+type NilStO struct{ P *NilStS }
+
+func nfi() int    { fmt.Print("f "); return 1 }
+func nfa() [2]int { fmt.Print("f "); return [2]int{1, 2} }
+func nfs() NilStIn { fmt.Print("f "); return NilStIn{} }
+
+func CaseNilStructPtrRhsFirst() {
+	var ps *NilStS
+	var pi *NilStIn
+	var o NilStO
+	sp := []*NilStS{nil}
+	s := &NilStS{}
+	nilNameTry("ps.A", func() { ps.A = nfi() })
+	nilNameTry("ps.Arr", func() { ps.Arr = nfa() })
+	nilNameTry("ps.In", func() { ps.In = nfs() })
+	nilNameTry("pi.Arr", func() { pi.Arr = nfa() })
+	nilNameTry("o.P.Arr", func() { o.P.Arr = nfa() })
+	nilNameTry("sp[0].Arr", func() { sp[0].Arr = nfa() })
+	nilNameTry("ps.Arr[0]", func() { ps.Arr[0] = nfi() })
+	nilNameTry("ps.In.A", func() { ps.In.A = nfi() })
+	nilNameTry("ps.In.Arr", func() { ps.In.Arr = nfa() })
+	nilNameTry("o.P.Arr[0]", func() { o.P.Arr[0] = nfi() })
+	nilNameTry("ps.P.A", func() { ps.P.A = nfi() })
+	nilNameTry("s.P.A", func() { s.P.A = nfi() })
+	nilNameTry("(*ps).A", func() { (*ps).A = nfi() })
+	nilNameTry("(*ps).Arr", func() { (*ps).Arr = nfa() })
+	var p *[2]int
+	x := 0
+	nilNameTry("p[0],x", func() { p[0], x = nfi(), 2 })
+	nilNameTry("(*ps).A,x", func() { (*ps).A, x = nfi(), 2 })
+	nilNameTry("x,ps.Arr", func() { x, ps.Arr = 2, nfa() })
+	t := &NilStS{P: &NilStIn{}}
+	t.In.A = nfi()
+	t.Arr = nfa()
+	t.P.Arr = nfa()
+	(*t).In.Arr = nfa()
+	fmt.Println(t.A, t.Arr, t.In, *t.P, x)
+}
+
+type NilCallIn struct{ Arr [2]int }
+type NilCallP struct{ A int }
+type NilCallN struct {
+	Arr [2]int
+	In  NilCallIn
+	Sl  []int
+	P   *NilCallP
+	X   int
+	I64 int64
+}
+
+func gsnCall() *NilCallN { fmt.Print("g "); return nil }
+func gpaCall() *[2]int   { fmt.Print("g "); return nil }
+func cfa() [2]int        { fmt.Print("f "); return [2]int{1, 2} }
+func cfi() int           { fmt.Print("i "); return 0 }
+func cfj() int           { fmt.Print("j "); return 1 }
+
+func CaseNilCallPtrAndIndex() {
+	var pa *[2]int
+	var ps *NilCallN
+	x := 0
+	nilNameTry("g.Arr", func() { gsnCall().Arr = cfa() })
+	nilNameTry("g.In.Arr", func() { gsnCall().In.Arr = cfa() })
+	nilNameTry("(*g).Arr", func() { (*gsnCall()).Arr = cfa() })
+	nilNameTry("g.In", func() { gsnCall().In = NilCallIn{Arr: cfa()} })
+	nilNameTry("g.Arr[i]", func() { gsnCall().Arr[cfi()] = cfj() })
+	nilNameTry("g.In.Arr[i]", func() { gsnCall().In.Arr[cfi()] = cfj() })
+	nilNameTry("g.Sl[i]", func() { gsnCall().Sl[cfi()] = cfj() })
+	nilNameTry("g.P.A", func() { gsnCall().P.A = cfi() })
+	nilNameTry("g.X", func() { gsnCall().X = cfi() })
+	nilNameTry("gpa[i]", func() { gpaCall()[cfi()] = cfj() })
+	nilNameTry("*gpa", func() { *gpaCall() = cfa() })
+	nilNameTry("pa[i]", func() { pa[cfi()] = cfj() })
+	nilNameTry("ps.Arr[i]", func() { ps.Arr[cfi()] = cfj() })
+	nilNameTry("ps.Sl[i]", func() { ps.Sl[cfi()] = cfj() })
+	nilNameTry("ps.In.Arr[i]", func() { ps.In.Arr[cfi()] = 3 })
+	nilNameTry("pa[i]+=", func() { pa[cfi()] += cfj() })
+	nilNameTry("g.Arr[i]+=", func() { gsnCall().Arr[cfi()] += cfj() })
+	nilNameTry("g.X+=", func() { gsnCall().X += cfi() })
+	nilNameTry("g.I64-=", func() { gsnCall().I64 -= int64(cfi()) })
+	nilNameTry("g.Arr[i],x", func() { gsnCall().Arr[cfi()], x = cfj(), 2 })
+	nilNameTry("ps.X,ps.Arr[i]", func() { ps.X, ps.Arr[cfi()] = cfj(), 3 })
+	fmt.Println(x)
+}
+
+type ArgS struct{ A int }
+type ArgO struct {
+	F   ArgS
+	Arr [2]int
+}
+
+func argShowp(s ArgS, pa *[2]ArgS) { pa[0] = ArgS{9}; fmt.Println(s) }
+func argF1(s ArgS, p *ArgO)       { p.F = ArgS{9}; fmt.Println(s) }
+func argF2(a [2]int, p *ArgO)     { p.Arr = [2]int{9, 9}; fmt.Println(a) }
+func (s ArgS) rv(p *ArgO)         { p.F = ArgS{9}; fmt.Println(s) }
+func argShow(s ArgS, m []ArgS)    { m[0] = ArgS{9}; fmt.Println(s) }
+func argF4(s ArgS, p *ArgS)       { *p = ArgS{5}; fmt.Println(s) }
+func argShowq(s ArgS, q []*ArgS)  { *q[0] = ArgS{9}; fmt.Println(s) }
+func argKeep(s ArgS) func()       { return func() { fmt.Println("keep", s) } }
+
+func CaseArgSharedStorageCopy() {
+	arr := [2]ArgS{{1}, {2}}
+	argShowp(arr[0], &arr)
+	o := ArgO{F: ArgS{1}, Arr: [2]int{1, 1}}
+	argF1(o.F, &o)
+	o = ArgO{F: ArgS{1}, Arr: [2]int{1, 1}}
+	argF2(o.Arr, &o)
+	o = ArgO{F: ArgS{1}}
+	o.F.rv(&o)
+	arr2 := [2]ArgS{{1}, {2}}
+	p := &arr2[1]
+	argShow(arr2[0], arr2[:])
+	s := ArgS{1}
+	argF4(s, &s)
+	ps := []*ArgS{{1}}
+	argShowq(*ps[0], ps)
+	r := &ArgO{F: ArgS{1}}
+	k := argKeep(r.F)
+	r.F = ArgS{8}
+	k()
+	ff := func(s ArgS) { r.F = ArgS{11}; fmt.Println("closure", s) }
+	ff(r.F)
+	pa := &[2]ArgO{}
+	ak := argKeep(pa[0].F)
+	pa[0] = ArgO{F: ArgS{9}}
+	ak()
+	fmt.Println(p.A)
+}
+
+type RecV [2]int
+type RecO2 struct{ *ArgS }
+type RecO3 struct{ ArgS }
+type RecO5 struct{ RecO2 }
+
+func (s *ArgS) Inc()         { s.A++ }
+func (s ArgS) Get() int      { return s.A }
+func (s ArgS) Show(p *ArgS)  { *p = ArgS{9}; fmt.Println("Show", s) }
+func (v RecV) Sum(p *RecV) int { *p = RecV{9, 9}; return v[0] + v[1] }
+
+func CaseValueRecvPtrEmbedCopy() {
+	ptr := &ArgS{1}
+	ptr.Show(ptr)
+	pv := &RecV{1, 2}
+	fmt.Println(pv.Sum(pv))
+	o := RecO2{&ArgS{1}}
+	o.Show(o.ArgS)
+	po := &RecO3{ArgS{1}}
+	po.Show(&po.ArgS)
+	o5 := &RecO5{RecO2{&ArgS{1}}}
+	o5.Inc()
+	o5.Show(o5.ArgS)
+	xs := []RecO2{{&ArgS{1}}}
+	xp := &xs[0]
+	xs[0].Inc()
+	fmt.Println(xs[0].A, xp.A, xs[0].Get())
+}
+
+type PromBase struct {
+	F   ArgS
+	Arr [2]ArgS
+}
+type PromW struct{ *PromBase }
+type PromW2 struct{ PromW }
+type PromW3 struct{ PromW2 }
+type PromG[T any] struct{ *PromBase }
+
+func promF(s ArgS, b *PromBase)      { b.F = ArgS{9}; fmt.Println(s) }
+func promFa(a [2]ArgS, b *PromBase)  { b.Arr = [2]ArgS{{9}, {9}}; fmt.Println(a) }
+func (s ArgS) promRv(b *PromBase)    { b.F = ArgS{9}; fmt.Println(s) }
+func promKeep(s ArgS) func()         { return func() { fmt.Println("keep", s) } }
+
+func CasePromotedEmbeddedPtrArgRecv() {
+	w := PromW{&PromBase{F: ArgS{1}}}
+	promF(w.F, w.PromBase)
+	w = PromW{&PromBase{Arr: [2]ArgS{{1}, {2}}}}
+	promFa(w.Arr, w.PromBase)
+	w = PromW{&PromBase{F: ArgS{1}}}
+	w.F.promRv(w.PromBase)
+	w2 := PromW2{PromW{&PromBase{F: ArgS{1}}}}
+	promF(w2.F, w2.PromBase)
+	w3 := PromW3{PromW2{PromW{&PromBase{F: ArgS{1}}}}}
+	promF(w3.F, w3.PromBase)
+	w3 = PromW3{PromW2{PromW{&PromBase{Arr: [2]ArgS{{1}, {2}}}}}}
+	promF(w3.Arr[0], w3.PromBase)
+	g := PromG[int]{&PromBase{F: ArgS{1}}}
+	promF(g.F, g.PromBase)
+	w = PromW{&PromBase{F: ArgS{1}}}
+	k := promKeep(w.F)
+	w.F = ArgS{5}
+	k()
+	w = PromW{&PromBase{F: ArgS{1}}}
+	mv := w.F.promRv
+	mv(w.PromBase)
+	w = PromW{&PromBase{F: ArgS{1}}}
+	func() {
+		defer w.F.promRv(w.PromBase)
+		defer promF(w.F, w.PromBase)
+		w.F = ArgS{3}
+	}()
+	ws := []PromW{{&PromBase{F: ArgS{1}}}}
+	promF(ws[0].F, ws[0].PromBase)
+	m := map[string]PromW{"a": {&PromBase{F: ArgS{1}}}}
+	promF(m["a"].F, m["a"].PromBase)
+}
+
+type PromV struct{ PromBase }
+type PromWV struct{ *PromV }
+
+func promSet(w PromW)          { w.F = ArgS{9}; w.Arr = [2]ArgS{{7}, {7}} }
+func promSet2(w PromW2)        { w.F = ArgS{8}; w.Arr[1] = ArgS{6} }
+func promSetv(w PromWV)        { w.F = ArgS{4} }
+func promSetg(w PromG[int])    { w.F = ArgS{5} }
+func promSetpw(w *PromW)       { w.F = ArgS{3} }
+func promTuple(w PromW, s ArgS) { w.F, w.Arr = s, [2]ArgS{{5}, {5}} }
+
+func CasePromotedEmbeddedPtrStore() {
+	b := &PromBase{F: ArgS{1}, Arr: [2]ArgS{{1}, {2}}}
+	p := &b.F
+	pa := &b.Arr
+	pe := &b.Arr[1]
+	promSet(PromW{b})
+	fmt.Println(*p, *pa, *pe)
+	promSet2(PromW2{PromW{b}})
+	fmt.Println(*p, *pa, *pe)
+	promSetg(PromG[int]{b})
+	fmt.Println(*p)
+	promSetpw(&PromW{b})
+	fmt.Println(*p)
+	promTuple(PromW{b}, ArgS{2})
+	fmt.Println(*p, *pa, *pe)
+	v := &PromV{PromBase{F: ArgS{1}}}
+	pv := &v.F
+	promSetv(PromWV{v})
+	fmt.Println(*pv)
+}
+
+type MapNilIn struct{ A int }
+type MapNilN struct {
+	A  int
+	M  map[int]int
+	MS map[int]MapNilIn
+	P  *MapNilN
+}
+
+func gsnMap() *MapNilN { fmt.Print("g "); return nil }
+
+func CaseMapNilPtrStoreCalls() {
+	var ps *MapNilN
+	nilNameTry("ps.M[i]=j", func() { ps.M[cfi()] = cfj() })
+	nilNameTry("ps.MS[i]=", func() { ps.MS[cfi()] = MapNilIn{cfj()} })
+	nilNameTry("g.M[i]=j", func() { gsnMap().M[cfi()] = cfj() })
+	nilNameTry("ps.P.M[i]", func() { ps.P.M[cfi()] = cfj() })
+	nilNameTry("ps.M[i]+=", func() { ps.M[cfi()] += cfj() })
+	nilNameTry("tuple", func() { ps.M[cfi()], ps.A = cfj(), 1 })
+	nilNameTry("g tuple", func() { gsnMap().M[cfi()], ps.A = cfj(), 1 })
+	n := &MapNilN{M: map[int]int{}}
+	n.M, n.M[cfi()] = nil, 1
+	fmt.Println(n.M == nil)
+}
+
+func main() {}
+`);
+
+test("whole-array stores into fields and elements write in place (all targets)", async () => {
+	await runArrayNilAndArgsCases(
+		"CaseWholeArrayFieldElemStores",
+		"[3 4]\n[5 6]\n[7 8]\n[9 1]\n[2 3]\n[4 4]\n",
+	);
+});
+
+test("whole-struct and nested array stores through a pointer keep identity (all targets)", async () => {
+	await runArrayNilAndArgsCases(
+		"CaseWholeStructNestedArrayIdent",
+		"5\n[1 2]\n",
+	);
+});
+
+test("generic field and element stores of an array or struct write in place (all targets)", async () => {
+	await runArrayNilAndArgsCases(
+		"CaseGenericFieldElemStores",
 		"[6 7]\n8\n[3 4]\n9\n11\n{2} {1} 2\n{14}\n[5 2] [z] [map[1:1]] 3\n",
 	);
 });
@@ -3383,141 +3453,15 @@ func main() {
 });
 
 test("whole-element slice stores leave arguments, closures and grown slices alone (all targets)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type S struct {
-	A int
-	B [2]int
-}
-
-func show(s S, m []S) {
-	m[0] = S{A: 9}
-	fmt.Println(s)
-}
-
-func showArr(a [2]int, m [][2]int) {
-	m[0] = [2]int{9, 9}
-	fmt.Println(a)
-}
-
-func (s S) Show(m []S) {
-	m[0] = S{A: 9}
-	fmt.Println(s)
-}
-
-func keep(s S) func() { return func() { fmt.Println(s) } }
-
-func main() {
-	m := []S{{A: 1}}
-	show(m[0], m)
-	a := [][2]int{{1, 1}}
-	showArr(a[0], a)
-	r := []S{{A: 1}}
-	r[0].Show(r)
-	k := []S{{A: 1}}
-	f := keep(k[0])
-	k[0] = S{A: 9}
-	f()
-	func() {
-		d := []S{{A: 1}}
-		defer func(s S) { fmt.Println(s) }(d[0])
-		d[0] = S{A: 5}
-	}()
-	x := []S{{A: 1}}
-	n := append(x, S{A: 2})
-	n[0] = S{A: 7}
-	y := []S{{A: 1}}
-	old := y
-	y = append(y, S{A: 3})
-	y[0] = S{A: 8}
-	z := make([]S, 2, 2)
-	w := append(z, S{})
-	w[1] = S{A: 5}
-	fmt.Println(x, n, old, y, z)
-	src := []S{{A: 1}}
-	dst := make([]S, 1)
-	copy(dst, src)
-	dst[0] = S{A: 2}
-	q := []S{{A: 1}, {A: 2}}
-	q[0] = q[1]
-	q[1] = S{A: 4}
-	fmt.Println(src, dst, q)
-}
-`,
+	await runArrayNilAndArgsCases(
+		"CaseWholeElemSliceLeaveAlone",
 		"{1 [0 0]}\n[1 1]\n{1 [0 0]}\n{1 [0 0]}\n{1 [0 0]}\n[{1 [0 0]}] [{7 [0 0]} {2 [0 0]}] [{1 [0 0]}] [{8 [0 0]} {3 [0 0]}] [{0 [0 0]} {0 [0 0]}]\n[{1 [0 0]}] [{2 [0 0]}] [{2 [0 0]} {4 [0 0]}]\n",
 	);
 });
 
 test("with an element pointer held, element copies stay copies and the pointer sees stores (all targets)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"fmt"
-	"slices"
-)
-
-type S struct {
-	A int
-	B [2]int
-}
-
-type V [2]int
-
-func show(s S, m []S) {
-	m[0] = S{A: 9}
-	fmt.Println(s)
-}
-
-func (s S) Show(m []S) {
-	m[0] = S{A: 9}
-	fmt.Println(s)
-}
-
-func (v V) Show(m []V) {
-	m[0] = V{9, 9}
-	fmt.Println(v)
-}
-
-func set[E any](m []E, v E) { m[0] = v }
-
-func main() {
-	m := []S{{A: 1}}
-	mp := &m[0]
-	show(m[0], m)
-	m[0] = S{A: 1}
-	m[0].Show(m)
-	m[0] = S{A: 1}
-	g := S.Show
-	g(m[0], m)
-	fmt.Println(mp.A)
-	vs := []V{{1, 1}}
-	vv := vs[0][:]
-	vs[0].Show(vs)
-	fmt.Println(vv)
-	x := []S{{A: 1}}
-	xp := &x[0]
-	n := append(x, S{A: 2})
-	n[0] = S{A: 7}
-	x[0] = S{A: 3}
-	fmt.Println(x, n, xp.A)
-	dst := []S{{}}
-	dp := &dst[0]
-	set(dst, S{A: 12})
-	fmt.Println(dp.A)
-	r := []S{{A: 1}, {A: 2}, {A: 3}}
-	rp := &r[0]
-	slices.Reverse(r)
-	fmt.Println(rp.A, r)
-	w := []S{{A: 1}, {A: 2}}
-	wp := &w[0]
-	w[0], w[1] = w[1], w[0]
-	fmt.Println(wp.A, w)
-}
-`,
+	await runArrayNilAndArgsCases(
+		"CaseElemPointerHeldCopies",
 		"{1 [0 0]}\n{1 [0 0]}\n{1 [0 0]}\n9\n[1 1]\n[9 9]\n[{3 [0 0]}] [{7 [0 0]} {2 [0 0]}] 3\n12\n3 [{3 [0 0]} {2 [0 0]} {1 [0 0]}]\n2 [{2 [0 0]} {1 [0 0]}]\n",
 	);
 });
@@ -3604,179 +3548,29 @@ func main() {
 section("Stores through nil pointers evaluate the right-hand side first");
 
 test("p[0] = f() and *q = f() through nil pointers call f before the panic (all targets)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func fi() int { fmt.Println("fi"); return 1 }
-
-func try(name string, f func()) {
-	defer func() { fmt.Println(name, recover() != nil) }()
-	f()
-}
-
-func main() {
-	var p *[2]int
-	var q *int
-	try("p0", func() { p[0] = fi() })
-	try("q", func() { *q = fi() })
-}
-`,
+	await runArrayNilAndArgsCases(
+		"CaseNilArrPtrRhsFirst",
 		"fi\np0 true\nfi\nq true\n",
 	);
 });
 
 test("field stores through a nil struct pointer call the right-hand side first (both, wasm)", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-type S struct {
-	A   int
-	Arr [2]int
-}
-
-func fi() int     { fmt.Println("fi"); return 1 }
-func fa() [2]int  { fmt.Println("fa"); return [2]int{1, 2} }
-
-func try(name string, f func()) {
-	defer func() { fmt.Println(name, recover() != nil) }()
-	f()
-}
-
-func main() {
-	var ps *S
-	try("A", func() { ps.A = fi() })
-	try("Arr", func() { ps.Arr = fa() })
-	try("Arr0", func() { ps.Arr[0] = fi() })
-}
-`,
+	await runValueProgramCases(
+		"CaseNilFieldStoreOrder",
 		"fi\nA true\nfa\nArr true\nfi\nArr0 true\n",
 	);
 });
 
 test("stores through nil struct pointers call the right-hand side before the panic (all targets)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type In struct {
-	A   int
-	Arr [2]int
-}
-type S struct {
-	A   int
-	Arr [2]int
-	In  In
-	P   *In
-}
-type O struct{ P *S }
-
-func fi() int    { fmt.Print("f "); return 1 }
-func fa() [2]int { fmt.Print("f "); return [2]int{1, 2} }
-func fs() In     { fmt.Print("f "); return In{} }
-
-func try(name string, f func()) {
-	defer func() { fmt.Println(name, recover() != nil) }()
-	f()
-}
-
-func main() {
-	var ps *S
-	var pi *In
-	var o O
-	sp := []*S{nil}
-	s := &S{}
-	try("ps.A", func() { ps.A = fi() })
-	try("ps.Arr", func() { ps.Arr = fa() })
-	try("ps.In", func() { ps.In = fs() })
-	try("pi.Arr", func() { pi.Arr = fa() })
-	try("o.P.Arr", func() { o.P.Arr = fa() })
-	try("sp[0].Arr", func() { sp[0].Arr = fa() })
-	try("ps.Arr[0]", func() { ps.Arr[0] = fi() })
-	try("ps.In.A", func() { ps.In.A = fi() })
-	try("ps.In.Arr", func() { ps.In.Arr = fa() })
-	try("o.P.Arr[0]", func() { o.P.Arr[0] = fi() })
-	try("ps.P.A", func() { ps.P.A = fi() })
-	try("s.P.A", func() { s.P.A = fi() })
-	try("(*ps).A", func() { (*ps).A = fi() })
-	try("(*ps).Arr", func() { (*ps).Arr = fa() })
-	var p *[2]int
-	x := 0
-	try("p[0],x", func() { p[0], x = fi(), 2 })
-	try("(*ps).A,x", func() { (*ps).A, x = fi(), 2 })
-	try("x,ps.Arr", func() { x, ps.Arr = 2, fa() })
-	t := &S{P: &In{}}
-	t.In.A = fi()
-	t.Arr = fa()
-	t.P.Arr = fa()
-	(*t).In.Arr = fa()
-	fmt.Println(t.A, t.Arr, t.In, *t.P, x)
-}
-`,
+	await runArrayNilAndArgsCases(
+		"CaseNilStructPtrRhsFirst",
 		"f ps.A true\nf ps.Arr true\nf ps.In true\nf pi.Arr true\nf o.P.Arr true\nf sp[0].Arr true\nf ps.Arr[0] true\nf ps.In.A true\nf ps.In.Arr true\nf o.P.Arr[0] true\nf ps.P.A true\nf s.P.A true\nf (*ps).A true\nf (*ps).Arr true\nf p[0],x true\nf (*ps).A,x true\nf x,ps.Arr true\nf f f f 0 [1 2] {1 [1 2]} {0 [1 2]} 2\n",
 	);
 });
 
 test("stores through a nil pointer from a call, or with a call index, run every call first (all targets)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type In struct{ Arr [2]int }
-type P struct{ A int }
-type N struct {
-	Arr [2]int
-	In  In
-	Sl  []int
-	P   *P
-	X   int
-	I64 int64
-}
-
-func gsn() *N      { fmt.Print("g "); return nil }
-func gpa() *[2]int { fmt.Print("g "); return nil }
-func fa() [2]int   { fmt.Print("f "); return [2]int{1, 2} }
-func fi() int      { fmt.Print("i "); return 0 }
-func fj() int      { fmt.Print("j "); return 1 }
-
-func try(name string, f func()) {
-	defer func() { fmt.Println(name, recover() != nil) }()
-	f()
-}
-
-func main() {
-	var pa *[2]int
-	var ps *N
-	x := 0
-	try("g.Arr", func() { gsn().Arr = fa() })
-	try("g.In.Arr", func() { gsn().In.Arr = fa() })
-	try("(*g).Arr", func() { (*gsn()).Arr = fa() })
-	try("g.In", func() { gsn().In = In{Arr: fa()} })
-	try("g.Arr[i]", func() { gsn().Arr[fi()] = fj() })
-	try("g.In.Arr[i]", func() { gsn().In.Arr[fi()] = fj() })
-	try("g.Sl[i]", func() { gsn().Sl[fi()] = fj() })
-	try("g.P.A", func() { gsn().P.A = fi() })
-	try("g.X", func() { gsn().X = fi() })
-	try("gpa[i]", func() { gpa()[fi()] = fj() })
-	try("*gpa", func() { *gpa() = fa() })
-	try("pa[i]", func() { pa[fi()] = fj() })
-	try("ps.Arr[i]", func() { ps.Arr[fi()] = fj() })
-	try("ps.Sl[i]", func() { ps.Sl[fi()] = fj() })
-	try("ps.In.Arr[i]", func() { ps.In.Arr[fi()] = 3 })
-	try("pa[i]+=", func() { pa[fi()] += fj() })
-	try("g.Arr[i]+=", func() { gsn().Arr[fi()] += fj() })
-	try("g.X+=", func() { gsn().X += fi() })
-	try("g.I64-=", func() { gsn().I64 -= int64(fi()) })
-	try("g.Arr[i],x", func() { gsn().Arr[fi()], x = fj(), 2 })
-	try("ps.X,ps.Arr[i]", func() { ps.X, ps.Arr[fi()] = fj(), 3 })
-	fmt.Println(x)
-}
-`,
+	await runArrayNilAndArgsCases(
+		"CaseNilCallPtrAndIndex",
 		"g f g.Arr true\ng f g.In.Arr true\ng f (*g).Arr true\ng f g.In true\ng i j g.Arr[i] true\ng i j g.In.Arr[i] true\ng i j g.Sl[i] true\ng i g.P.A true\ng i g.X true\ng i j gpa[i] true\ng f *gpa true\ni j pa[i] true\ni j ps.Arr[i] true\ni j ps.Sl[i] true\ni ps.In.Arr[i] true\ni j pa[i]+= true\ng i j g.Arr[i]+= true\ng i g.X+= true\ng i g.I64-= true\ng i j g.Arr[i],x true\ni j ps.X,ps.Arr[i] true\n0\n",
 	);
 });
@@ -3822,205 +3616,29 @@ func main() {
 section("Arguments and receivers read from shared storage are copies");
 
 test("an argument read through a pointer, array element or address-taken variable keeps its value (all targets)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type S struct{ A int }
-type O struct {
-	F   S
-	Arr [2]int
-}
-
-func showp(s S, pa *[2]S) { pa[0] = S{9}; fmt.Println(s) }
-func f1(s S, p *O)         { p.F = S{9}; fmt.Println(s) }
-func f2(a [2]int, p *O)    { p.Arr = [2]int{9, 9}; fmt.Println(a) }
-func (s S) rv(p *O)        { p.F = S{9}; fmt.Println(s) }
-func show(s S, m []S)      { m[0] = S{9}; fmt.Println(s) }
-func f4(s S, p *S)         { *p = S{5}; fmt.Println(s) }
-func showq(s S, q []*S)    { *q[0] = S{9}; fmt.Println(s) }
-func keep(s S) func()      { return func() { fmt.Println("keep", s) } }
-
-func main() {
-	arr := [2]S{{1}, {2}}
-	showp(arr[0], &arr)
-	o := O{F: S{1}, Arr: [2]int{1, 1}}
-	f1(o.F, &o)
-	o = O{F: S{1}, Arr: [2]int{1, 1}}
-	f2(o.Arr, &o)
-	o = O{F: S{1}}
-	o.F.rv(&o)
-	arr2 := [2]S{{1}, {2}}
-	p := &arr2[1]
-	show(arr2[0], arr2[:])
-	s := S{1}
-	f4(s, &s)
-	ps := []*S{{1}}
-	showq(*ps[0], ps)
-	r := &O{F: S{1}}
-	k := keep(r.F)
-	r.F = S{8}
-	k()
-	ff := func(s S) { r.F = S{11}; fmt.Println("closure", s) }
-	ff(r.F)
-	pa := &[2]O{}
-	ak := keep(pa[0].F)
-	pa[0] = O{F: S{9}}
-	ak()
-	fmt.Println(p.A)
-}
-`,
+	await runArrayNilAndArgsCases(
+		"CaseArgSharedStorageCopy",
 		"{1}\n{1}\n[1 1]\n{1}\n{1}\n{1}\n{1}\nkeep {1}\nclosure {8}\nkeep {0}\n2\n",
 	);
 });
 
 test("a value receiver reached through a pointer or embedded pointer is a copy (all targets)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type S struct{ A int }
-type V [2]int
-type O2 struct{ *S }
-type O3 struct{ S }
-type O5 struct{ O2 }
-
-func (s *S) Inc()        { s.A++ }
-func (s S) Get() int     { return s.A }
-func (s S) Show(p *S)    { *p = S{9}; fmt.Println("Show", s) }
-func (v V) Sum(p *V) int { *p = V{9, 9}; return v[0] + v[1] }
-
-func main() {
-	ptr := &S{1}
-	ptr.Show(ptr)
-	pv := &V{1, 2}
-	fmt.Println(pv.Sum(pv))
-	o := O2{&S{1}}
-	o.Show(o.S)
-	po := &O3{S{1}}
-	po.Show(&po.S)
-	o5 := &O5{O2{&S{1}}}
-	o5.Inc()
-	o5.Show(o5.S)
-	xs := []O2{{&S{1}}}
-	xp := &xs[0]
-	xs[0].Inc()
-	fmt.Println(xs[0].A, xp.A, xs[0].Get())
-}
-`,
+	await runArrayNilAndArgsCases(
+		"CaseValueRecvPtrEmbedCopy",
 		"Show {1}\n3\nShow {1}\nShow {1}\nShow {2}\n2 2 2\n",
 	);
 });
 
 test("an argument or receiver read from a field promoted through an embedded pointer is a copy (all targets)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type S struct{ A int }
-type Base struct {
-	F   S
-	Arr [2]S
-}
-type W struct{ *Base }
-type W2 struct{ W }
-type W3 struct{ W2 }
-type G[T any] struct{ *Base }
-
-func f(s S, b *Base)     { b.F = S{9}; fmt.Println(s) }
-func fa(a [2]S, b *Base) { b.Arr = [2]S{{9}, {9}}; fmt.Println(a) }
-func (s S) rv(b *Base)   { b.F = S{9}; fmt.Println(s) }
-func keep(s S) func()    { return func() { fmt.Println("keep", s) } }
-
-func main() {
-	w := W{&Base{F: S{1}}}
-	f(w.F, w.Base)
-	w = W{&Base{Arr: [2]S{{1}, {2}}}}
-	fa(w.Arr, w.Base)
-	w = W{&Base{F: S{1}}}
-	w.F.rv(w.Base)
-	w2 := W2{W{&Base{F: S{1}}}}
-	f(w2.F, w2.Base)
-	w3 := W3{W2{W{&Base{F: S{1}}}}}
-	f(w3.F, w3.Base)
-	w3 = W3{W2{W{&Base{Arr: [2]S{{1}, {2}}}}}}
-	f(w3.Arr[0], w3.Base)
-	g := G[int]{&Base{F: S{1}}}
-	f(g.F, g.Base)
-	w = W{&Base{F: S{1}}}
-	k := keep(w.F)
-	w.F = S{5}
-	k()
-	w = W{&Base{F: S{1}}}
-	mv := w.F.rv
-	mv(w.Base)
-	w = W{&Base{F: S{1}}}
-	func() {
-		defer w.F.rv(w.Base)
-		defer f(w.F, w.Base)
-		w.F = S{3}
-	}()
-	ws := []W{{&Base{F: S{1}}}}
-	f(ws[0].F, ws[0].Base)
-	m := map[string]W{"a": {&Base{F: S{1}}}}
-	f(m["a"].F, m["a"].Base)
-}
-`,
+	await runArrayNilAndArgsCases(
+		"CasePromotedEmbeddedPtrArgRecv",
 		"{1}\n[{1} {2}]\n{1}\n{1}\n{1}\n{1}\n{1}\nkeep {1}\n{1}\n{1}\n{1}\n{1}\n{1}\n",
 	);
 });
 
 test("whole-value stores into a field promoted through an embedded pointer write in place (all targets)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type S struct{ A int }
-type Base struct {
-	F   S
-	Arr [2]S
-}
-type W struct{ *Base }
-type W2 struct{ W }
-type V struct{ Base }
-type WV struct{ *V }
-type G[T any] struct{ *Base }
-
-func set(w W) {
-	w.F = S{9}
-	w.Arr = [2]S{{7}, {7}}
-}
-func set2(w W2)         { w.F = S{8}; w.Arr[1] = S{6} }
-func setv(w WV)         { w.F = S{4} }
-func setg(w G[int])     { w.F = S{5} }
-func setpw(w *W)        { w.F = S{3} }
-func tuple(w W, s S)    { w.F, w.Arr = s, [2]S{{5}, {5}} }
-
-func main() {
-	b := &Base{F: S{1}, Arr: [2]S{{1}, {2}}}
-	p := &b.F
-	pa := &b.Arr
-	pe := &b.Arr[1]
-	set(W{b})
-	fmt.Println(*p, *pa, *pe)
-	set2(W2{W{b}})
-	fmt.Println(*p, *pa, *pe)
-	setg(G[int]{b})
-	fmt.Println(*p)
-	setpw(&W{b})
-	fmt.Println(*p)
-	tuple(W{b}, S{2})
-	fmt.Println(*p, *pa, *pe)
-	v := &V{Base{F: S{1}}}
-	pv := &v.F
-	setv(WV{v})
-	fmt.Println(*pv)
-}
-`,
+	await runArrayNilAndArgsCases(
+		"CasePromotedEmbeddedPtrStore",
 		"{9} [{7} {7}] {7}\n{8} [{7} {6}] {6}\n{5}\n{3}\n{2} [{5} {5}] {5}\n{4}\n",
 	);
 });
@@ -4137,42 +3755,8 @@ async func main() {
 });
 
 test("map stores through a nil struct pointer run their calls before the panic (all targets)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type In struct{ A int }
-type N struct {
-	A  int
-	M  map[int]int
-	MS map[int]In
-	P  *N
-}
-
-func gsn() *N { fmt.Print("g "); return nil }
-func fi() int { fmt.Print("i "); return 0 }
-func fj() int { fmt.Print("j "); return 1 }
-
-func try(name string, f func()) {
-	defer func() { fmt.Println(name, recover() != nil) }()
-	f()
-}
-
-func main() {
-	var ps *N
-	try("ps.M[i]=j", func() { ps.M[fi()] = fj() })
-	try("ps.MS[i]=", func() { ps.MS[fi()] = In{fj()} })
-	try("g.M[i]=j", func() { gsn().M[fi()] = fj() })
-	try("ps.P.M[i]", func() { ps.P.M[fi()] = fj() })
-	try("ps.M[i]+=", func() { ps.M[fi()] += fj() })
-	try("tuple", func() { ps.M[fi()], ps.A = fj(), 1 })
-	try("g tuple", func() { gsn().M[fi()], ps.A = fj(), 1 })
-	n := &N{M: map[int]int{}}
-	n.M, n.M[fi()] = nil, 1
-	fmt.Println(n.M == nil)
-}
-`,
+	await runArrayNilAndArgsCases(
+		"CaseMapNilPtrStoreCalls",
 		"i j ps.M[i]=j true\ni j ps.MS[i]= true\ng i j g.M[i]=j true\ni j ps.P.M[i] true\ni j ps.M[i]+= true\ni j tuple true\ng i j g tuple true\ni true\n",
 	);
 });

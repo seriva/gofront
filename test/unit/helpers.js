@@ -520,6 +520,83 @@ export async function evalGeneratedModule(js, { wasm, exports = [] } = {}) {
 	};
 }
 
+// Precompiles generated JS + WASM once so `lazyOutputSuite` can execute many
+// exported cases with fresh per-case module state and stdout collectors.
+function compileModuleRunner(js, { wasm, exports = [] } = {}) {
+	let wasmModule = null;
+	let wasmApi = WebAssembly;
+	if (wasm) {
+		assertValidWasm(wasm);
+		wasmModule = new WebAssembly.Module(wasm);
+		wasmApi = {
+			__proto__: WebAssembly,
+			instantiate: async (src, imports) =>
+				src instanceof WebAssembly.Module
+					? {
+							instance: await WebAssembly.instantiate(src, imports),
+							module: src,
+						}
+					: WebAssembly.instantiate(src, imports),
+		};
+	}
+	const body = js
+		.replace(/^import\s[^;]+;\n?/gm, "")
+		.replace(
+			/^export (?=(?:async\s+)?function\b|class\b|const\b|let\b|var\b)/gm,
+			"",
+		)
+		.replaceAll("globalThis.__GOFRONT_WASM_BYTES", "__wasmBytes")
+		.replaceAll("import.meta.url", '"file:///bundle.mjs"');
+	const run = new AsyncFunction(
+		"__wasmBytes",
+		"process",
+		"console",
+		"WebAssembly",
+		`"use strict";\n${body}\nreturn { ${exports.join(", ")}, __flush: typeof __gfw_flushOut === "function" ? __gfw_flushOut : undefined };`,
+	);
+	return async function invoke(fnName) {
+		let out = "";
+		let partial = "";
+		let settled = false;
+		let open = false;
+		const lines = [];
+		const write = (text) => {
+			out += text;
+			if (open) lines.pop();
+			partial += text;
+			let i = partial.indexOf("\n");
+			while (i >= 0) {
+				lines.push(partial.slice(0, i));
+				partial = partial.slice(i + 1);
+				i = partial.indexOf("\n");
+			}
+			open = settled && partial !== "";
+			if (open) lines.push(partial);
+		};
+		const processObj = {
+			stdout: {
+				write(chunk) {
+					write(String(chunk));
+				},
+			},
+		};
+		const consoleObj = {
+			log(...args) {
+				write(`${args.map((x) => String(x)).join(" ")}\n`);
+			},
+		};
+		const bound = await run(wasmModule, processObj, consoleObj, wasmApi);
+		settled = true;
+		if (typeof bound[fnName] !== "function") {
+			throw new Error(`exported function ${fnName} not found`);
+		}
+		await bound[fnName]();
+		bound.__flush?.();
+		write("");
+		return out;
+	};
+}
+
 // ── Hybrid projects (JS root + wasm/both packages) ───────────
 //
 // `files` maps relative paths (e.g. "mathx/vec.go", "main.go") to sources.
@@ -658,6 +735,79 @@ export const assertJsTargetsOutput = (source, expected) =>
 export const assertWasmProgramOutput = (source, expected) =>
 	assertOutput(source, expected, { targets: ["wasm"] });
 
+// Compiles a multi-case Go program lazily on first execution across `targets`
+// × `natives`, returning `async (fnName, expected)` that asserts stdout parity
+// for each exported zero-arg `Case*` function in isolation.
+export function lazyOutputSuite(
+	source,
+	{
+		targets = ["both", "wasm", "js"],
+		natives = [true],
+		stdlibRoot,
+		files = {},
+		exports,
+	} = {},
+) {
+	const exportNames = [
+		...new Set(
+			exports ??
+				[...source.matchAll(/^func\s+([A-Z]\w*)\s*\(\s*\)/gm)].map((m) => m[1]),
+		),
+	];
+	if (exportNames.length === 0) {
+		throw new Error("lazyOutputSuite requires at least one exported function");
+	}
+	let runners = null;
+	return async function runCase(fnName, expected) {
+		if (!runners) {
+			runners = withTempDir({ ...files, "main.go": source }, (dir) => {
+				const built = [];
+				for (const n of natives) {
+					for (const target of targets) {
+						let res;
+						try {
+							res = compileFiles([join(dir, "main.go")], {
+								forceTarget: target,
+								natives: n,
+								jsRoots: exportNames,
+								...(stdlibRoot && { stdlibRoot }),
+							});
+						} catch (e) {
+							throw new Error(`${target} compile failed:\n${e.message}`);
+						}
+						built.push({
+							target,
+							natives: n,
+							invoke: compileModuleRunner(res.js, {
+								wasm: res.wasm ?? null,
+								exports: exportNames,
+							}),
+						});
+					}
+				}
+				return built;
+			});
+		}
+		for (const { target, natives: n, invoke } of runners) {
+			const got = await invoke(fnName);
+			if (typeof expected === "function") {
+				expected(got, { target, natives: n });
+				continue;
+			}
+			if (got === expected) continue;
+			throw new Error(
+				`${TARGET_LABELS[target]} (natives ${n ? "on" : "off"}) output differs from real Go at ${firstDiff(expected, got)}`,
+			);
+		}
+	};
+}
+
+export const lazyAllTargetsSuite = (source, options = {}) =>
+	lazyOutputSuite(source, { ...options, targets: ["both", "wasm", "js"] });
+
+export const lazyProgramSuite = (source, options = {}) =>
+	lazyOutputSuite(source, { ...options, targets: ["both", "wasm"] });
+
 // ── Test harness ─────────────────────────────────────────────
 
 let passed = 0,
@@ -665,6 +815,7 @@ let passed = 0,
 	skipped = 0,
 	selected = 0;
 const failures = [];
+const seenTestNames = new Set();
 // Tail of the chain of queued tests, and how many of them have not finished.
 let tail = Promise.resolve();
 let outstanding = 0;
@@ -885,6 +1036,10 @@ function runTest(slot, name, fn) {
 // later test waits its turn behind it.
 export function test(name, fn) {
 	installExitHook();
+	if (seenTestNames.has(name)) {
+		throw new Error(`duplicate test name in file: ${JSON.stringify(name)}`);
+	}
+	seenTestNames.add(name);
 	const select = selectionMap();
 	if (select) {
 		const names = select.get(currentTestFile());
@@ -1011,6 +1166,7 @@ export function resetTestStats() {
 	skipped = 0;
 	selected = 0;
 	failures.length = 0;
+	seenTestNames.clear();
 	tail = Promise.resolve();
 	outstanding = 0;
 	slots.length = 0;

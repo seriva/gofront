@@ -72,6 +72,40 @@ export function findUnguardedSummarize(source) {
 	return out;
 }
 
+const ASYNC_TEST_HELPERS = new Set([
+	"assertOutput",
+	"assertAllTargetsOutput",
+	"assertProgramOutput",
+	"assertFourWay",
+	"assertJsProgramOutput",
+	"assertJsTargetsOutput",
+	"assertWasmProgramOutput",
+	"compileHybridProject",
+	"compileHybridProgram",
+	"runProgram",
+	"assertRejects",
+]);
+
+// 1-based lines calling an async test helper without awaiting, returning, or
+// binding its returned Promise (floating promises pass runTest unconditionally).
+export function findUnawaitedAsyncHelpers(source) {
+	const code = maskNonCode(source);
+	const out = [];
+	const re = new RegExp(
+		`(?<![\\w.$])(${[...ASYNC_TEST_HELPERS].join("|")})\\(`,
+		"g",
+	);
+	for (let m = re.exec(code); m !== null; m = re.exec(code)) {
+		if (code.slice(Math.max(0, m.index - 9), m.index) === "function ") {
+			continue;
+		}
+		const before = code.slice(Math.max(0, m.index - 25), m.index).trimEnd();
+		if (/(?:\bawait|\breturn|=>|[=(,:?[])$/.test(before)) continue;
+		out.push(code.slice(0, m.index).split("\n").length);
+	}
+	return out;
+}
+
 // `src` with the text of every comment, string, template and regex literal
 // blanked to spaces (newlines and delimiters kept, template `${…}` code kept),
 // so a scan of the result sees only code at the original offsets.
@@ -354,6 +388,35 @@ test("findUnguardedSummarize flags bare calls and allows argv[1] guards", () => 
 		"// summarize();",
 	].join("\n");
 	assertEqual(JSON.stringify(findUnguardedSummarize(src)), JSON.stringify([2]));
+});
+
+test("findUnawaitedAsyncHelpers flags floating calls and allows awaited/bound ones", () => {
+	const src = [
+		"async function assertRejects(fn, sub) {}",
+		'await assertAllTargetsOutput("a", "b");',
+		'const run = () => assertProgramOutput("a", "b");',
+		'function f() { return runProgram("a"); }',
+		'Promise.all([assertOutput("a", "b"), assertFourWay("c", "d")]);',
+		'const p = assertJsTargetsOutput("a", "b");',
+		'assertJsProgramOutput("a", "b");',
+		'assertRejects(async () => {}, "err");',
+		'// assertOutput("comment", "ignored");',
+		'const txt = "assertProgramOutput(\\"ignored\\", \\"x\\")";',
+	].join("\n");
+	assertEqual(
+		JSON.stringify(findUnawaitedAsyncHelpers(src)),
+		JSON.stringify([7, 8]),
+	);
+});
+
+test("every async test helper call is awaited or returned", () => {
+	const floating = [];
+	for (const file of testFiles(UNIT_DIR)) {
+		if (file.endsWith("test-conventions.test.js")) continue;
+		for (const line of findUnawaitedAsyncHelpers(readFileSync(file, "utf8")))
+			floating.push(`${relative(UNIT_DIR, file)}:${line}`);
+	}
+	assertEqual(floating.join("\n"), "");
 });
 
 test("every assertThrows call checks the thrown error message", () => {

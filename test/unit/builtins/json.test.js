@@ -15,6 +15,9 @@ import {
 	assertProgramOutput,
 	compile,
 	compileHybridProject,
+	lazyAllTargetsSuite,
+	lazyOutputSuite,
+	lazyProgramSuite,
 	runJs,
 	runProgram,
 	section,
@@ -2314,27 +2317,33 @@ func main() {
 	);
 });
 
-test("function-local structs with tags marshal in both and wasm", async () => {
-	await assertProgramOutput(
-		`package main
+const runJsonProgramCases = lazyProgramSuite(`package main
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
+	"strings"
+)
 
-type Top struct{ Q int \`json:"qq"\` }
-func f() {
+type LocalTop struct{ Q int \`json:"qq"\` }
+
+func localDup() {
 	type Dup struct{ X int }
 	b, _ := json.Marshal(Dup{1})
 	println(string(b))
 }
 
-func main() {
+func CaseLocalTaggedStructs() {
 	type Local struct{ Z int \`json:"zz"\` }
 	b, _ := json.Marshal(Local{1})
 	println(string(b))
 	var a any = Local{2}
 	b, _ = json.Marshal(a)
 	println(string(b))
-	b, _ = json.Marshal([]any{Local{3}, Top{4}})
+	b, _ = json.Marshal([]any{Local{3}, LocalTop{4}})
 	println(string(b))
 	func() {
 		type InC struct{ Z int \`json:"zc"\` }
@@ -2342,11 +2351,97 @@ func main() {
 		b, _ := json.Marshal(a)
 		println(string(b))
 	}()
-	f()
-	b, _ = json.Marshal(any(Top{9}))
+	localDup()
+	b, _ = json.Marshal(any(LocalTop{9}))
 	println(string(b))
 }
-`,
+
+func CaseHookCommentWithJson() {
+	type Local struct{ Z int \`json:"zz"\` }
+	l := Local{1}
+	fmt.Println(l, "/*__gf_json_hook_0__*/")
+	b, _ := json.Marshal(any(Local{3}))
+	fmt.Println(string(b))
+}
+
+func mkEarly() any {
+	type Early struct{ Z int \`json:"ze"\` }
+	return Early{5}
+}
+
+func CaseEncoderEarlyLocal() {
+	var buf bytes.Buffer
+	json.NewEncoder(&buf).Encode(mkEarly())
+	println(strings.TrimSpace(buf.String()))
+}
+
+type RawM struct{}
+
+func (RawM) MarshalJSON() ([]byte, error) { return []byte(\`"<m>&"\`), nil }
+
+func CaseSetEscapeHTML() {
+	e := json.NewEncoder(os.Stdout)
+	e.SetEscapeHTML(false)
+	e.Encode(json.RawMessage(\`"<a>"\`))
+	e.Encode(RawM{})
+	e.Encode("<s>")
+	e.Encode(map[string]any{"k": json.RawMessage(\`"<b>"\`), "m": RawM{}})
+	e2 := json.NewEncoder(os.Stdout)
+	e2.Encode(json.RawMessage(\`"<a>"\`))
+	e2.Encode(RawM{})
+	b, _ := json.Marshal(json.RawMessage(\`"<a>"\`))
+	println(string(b))
+}
+
+type NegZeroS struct{ F float64 }
+
+func CaseNegativeZero() {
+	z := 0.0
+	z = -z
+	b, _ := json.Marshal(any(z))
+	fmt.Println(string(b))
+	b, _ = json.Marshal(NegZeroS{-0.0})
+	fmt.Println(string(b))
+	fmt.Println(-0.0, math.Copysign(0, -1), 1/math.Inf(-1))
+	x := -0.0
+	fmt.Println(x, -0, NegZeroS{-0.0})
+	const c = -0.0
+	fmt.Println(c)
+}
+
+type Int64S struct{ N int64 }
+
+func CaseInt64Max() {
+	b, _ := json.Marshal(Int64S{N: math.MaxInt64})
+	println(string(b))
+	var out Int64S
+	_ = json.Unmarshal(b, &out)
+	println(out.N == math.MaxInt64)
+}
+
+func sameF1() {
+	type Config struct{ A int \`json:"a"\` }
+	b, _ := json.Marshal(Config{1})
+	println(string(b))
+}
+
+func sameF2() {
+	type Config struct{ B string }
+	b, _ := json.Marshal(Config{"x"})
+	println(string(b))
+}
+
+func CaseSameNamedLocals() {
+	sameF1()
+	sameF2()
+}
+
+func main() {}
+`);
+
+test("function-local structs with tags marshal in both and wasm", async () => {
+	await runJsonProgramCases(
+		"CaseLocalTaggedStructs",
 		`{"zz":1}
 {"zz":2}
 [{"zz":3},{"qq":4}]
@@ -2371,22 +2466,8 @@ func main() {
 `,
 		"{1} /*__gf_json_hook_0__*/\n",
 	);
-	await assertProgramOutput(
-		`package main
-
-import (
-	"encoding/json"
-	"fmt"
-)
-
-func main() {
-	type Local struct{ Z int \`json:"zz"\` }
-	l := Local{1}
-	fmt.Println(l, "/*__gf_json_hook_0__*/")
-	b, _ := json.Marshal(any(Local{3}))
-	fmt.Println(string(b))
-}
-`,
+	await runJsonProgramCases(
+		"CaseHookCommentWithJson",
 		'{1} /*__gf_json_hook_0__*/\n{"zz":3}\n',
 	);
 });
@@ -2465,57 +2546,12 @@ func main() {
 });
 
 test("a json.Encoder in main reaches local structs declared in earlier functions", async () => {
-	await assertProgramOutput(
-		`package main
-
-import (
-	"bytes"
-	"encoding/json"
-	"strings"
-)
-
-func mk() any {
-	type Early struct{ Z int \`json:"ze"\` }
-	return Early{5}
-}
-
-func main() {
-	var buf bytes.Buffer
-	json.NewEncoder(&buf).Encode(mk())
-	println(strings.TrimSpace(buf.String()))
-}
-`,
-		'{"ze":5}\n',
-	);
+	await runJsonProgramCases("CaseEncoderEarlyLocal", '{"ze":5}\n');
 });
 
 test("Encoder.SetEscapeHTML(false) keeps RawMessage and Marshaler output unescaped", async () => {
-	await assertProgramOutput(
-		`package main
-
-import (
-	"encoding/json"
-	"os"
-)
-
-type M struct{}
-
-func (M) MarshalJSON() ([]byte, error) { return []byte(\`"<m>&"\`), nil }
-
-func main() {
-	e := json.NewEncoder(os.Stdout)
-	e.SetEscapeHTML(false)
-	e.Encode(json.RawMessage(\`"<a>"\`))
-	e.Encode(M{})
-	e.Encode("<s>")
-	e.Encode(map[string]any{"k": json.RawMessage(\`"<b>"\`), "m": M{}})
-	e2 := json.NewEncoder(os.Stdout)
-	e2.Encode(json.RawMessage(\`"<a>"\`))
-	e2.Encode(M{})
-	b, _ := json.Marshal(json.RawMessage(\`"<a>"\`))
-	println(string(b))
-}
-`,
+	await runJsonProgramCases(
+		"CaseSetEscapeHTML",
 		`"<a>"
 "<m>&"
 "<s>"
@@ -2528,31 +2564,8 @@ func main() {
 });
 
 test("negative zero: -0.0 constant is 0, computed -0 is kept in any", async () => {
-	await assertProgramOutput(
-		`package main
-
-import (
-	"encoding/json"
-	"fmt"
-	"math"
-)
-
-type S struct{ F float64 }
-
-func main() {
-	z := 0.0
-	z = -z
-	b, _ := json.Marshal(any(z))
-	fmt.Println(string(b))
-	b, _ = json.Marshal(S{-0.0})
-	fmt.Println(string(b))
-	fmt.Println(-0.0, math.Copysign(0, -1), 1/math.Inf(-1))
-	x := -0.0
-	fmt.Println(x, -0, S{-0.0})
-	const c = -0.0
-	fmt.Println(c)
-}
-`,
+	await runJsonProgramCases(
+		"CaseNegativeZero",
 		`-0
 {"F":0}
 0 -0 -0
@@ -2738,74 +2751,354 @@ func main() {
 
 // ── Entry point ───────────────────────────────────────────────
 test("json.Marshal and Unmarshal with int64 Math.MaxInt64 (Task 1.3)", async () => {
-	const src = `package main
-
-import (
-	"encoding/json"
-	"math"
-)
-
-type S struct {
-	N int64
-}
-
-func main() {
-	b, _ := json.Marshal(S{N: math.MaxInt64})
-	println(string(b))
-
-	var out S
-	_ = json.Unmarshal(b, &out)
-	println(out.N == math.MaxInt64)
-}
-`;
-	await assertProgramOutput(src, '{"N":9223372036854775807}\ntrue\n');
+	await runJsonProgramCases(
+		"CaseInt64Max",
+		'{"N":9223372036854775807}\ntrue\n',
+	);
 });
 
 section("encoding/json — decoding on the JS backend");
 
-test("Unmarshal keeps decoding after a type error and reports the first (js)", async () => {
-	await assertAllTargetsOutput(
-		`package main
+const runJsonAllTargetsCases = lazyAllTargetsSuite(`package main
 
 import (
 	"encoding/json"
+	myjson "encoding/json"
 	"fmt"
+	"strings"
 )
 
-type R struct {
+type DecR struct {
 	F  float64
 	B  bool
 	Sl []int
 }
 
-func main() {
-	var r R
+func CaseDecodeAfterErr() {
+	var r DecR
 	err := json.Unmarshal([]byte(\`{"F":"x","B":true,"Sl":[1,"y"]}\`), &r)
 	fmt.Println(err, r.B, r.Sl)
 }
-`,
-		`json: cannot unmarshal string into Go struct field R.F of type float64 true [1 0]
-`,
-	);
-});
 
-test("Unmarshal rejects map keys that do not fit the key type (js)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"encoding/json"
-	"fmt"
-)
-
-func main() {
+func CaseMapKeyRange() {
 	var m map[int]string
 	err := json.Unmarshal([]byte(\`{"x":"a"}\`), &m)
 	fmt.Println(err, len(m))
 	var ok map[int]string
 	fmt.Println(json.Unmarshal([]byte(\`{"7":"a"}\`), &ok), ok)
 }
+
+type ExistingH struct{ M map[string]int }
+
+func CaseExistingMap() {
+	m := map[string]int{"keep": 1}
+	fmt.Println(json.Unmarshal([]byte(\`{"a":1}\`), &m), m)
+	h := ExistingH{M: map[string]int{"keep": 2}}
+	fmt.Println(json.Unmarshal([]byte(\`{"M":{"b":3}}\`), &h), h.M)
+}
+
+func CaseRawTrim() {
+	var rm json.RawMessage
+	fmt.Println(json.Unmarshal([]byte(" 1 "), &rm))
+	fmt.Printf("%q\\n", string(rm))
+}
+
+type MT string
+
+func (t MT) MarshalText() ([]byte, error) { return []byte("t-" + string(t)), nil }
+
+type MP struct{ N int }
+
+func (p *MP) MarshalText() ([]byte, error) { return []byte(fmt.Sprint("p", p.N)), nil }
+
+type MRec struct {
+	A MT
+	B []MT
+	C MP
+	D *MP
+}
+
+func CaseMarshalText() {
+	var v any = MT("x")
+	b, err := json.Marshal(v)
+	fmt.Println(string(b), err)
+	b, err = json.Marshal(MT("y"))
+	fmt.Println(string(b), err)
+	b, err = json.Marshal(MRec{"a", []MT{"b", "c"}, MP{1}, &MP{2}})
+	fmt.Println(string(b), err)
+	b, err = json.Marshal(&MRec{"a", nil, MP{1}, nil})
+	fmt.Println(string(b), err)
+	b, err = json.Marshal(map[string]MT{"k": "v"})
+	fmt.Println(string(b), err)
+}
+
+func CaseFuncArrayAny() {
+	var a [2]func()
+	var v any = a
+	b, err := json.Marshal(v)
+	fmt.Println(string(b), err)
+	var s []func()
+	var w any = s
+	b, err = json.Marshal(w)
+	fmt.Println(string(b), err)
+}
+
+type AnonT struct {
+	Nest struct{ X int }
+}
+
+type AnonOuter struct {
+	In   struct{ A, B int }
+	List []struct{ N string }
+	M    map[string]struct{ V float64 }
+}
+
+func CaseAnonStructs() {
+	var t AnonT
+	fmt.Println(json.Unmarshal([]byte(\`{"Nest":{"X":"s"}}\`), &t))
+	b, _ := json.Marshal(struct {
+		A int \`json:"a"\`
+	}{1})
+	fmt.Println(string(b))
+	var t2 struct{ Nest struct{ X int } }
+	fmt.Println(json.Unmarshal([]byte(\`{"Nest":{"X":3}}\`), &t2), t2)
+	var t3 struct{ Nest struct{ X int } }
+	fmt.Println(json.Unmarshal([]byte(\`{"Nest":{"X":"q"}}\`), &t3), t3)
+	var v any = struct {
+		A int \`json:"a"\`
+		B []struct{ Z bool }
+	}{2, []struct{ Z bool }{{true}}}
+	b, err := json.Marshal(v)
+	fmt.Println(string(b), err)
+	x1, _ := json.Marshal(struct{ A *int }{})
+	x2, _ := json.Marshal(struct{ S int }{1})
+	fmt.Println(string(x1), string(x2))
+	var o AnonOuter
+	err = json.Unmarshal([]byte(\`{"In":{"A":1,"B":2},"List":[{"N":"a"},{"N":"b"}],"M":{"k":{"V":1.5}}}\`), &o)
+	fmt.Println(err, o)
+	b, _ = json.Marshal(o)
+	fmt.Println(string(b))
+	var s []struct{ K int }
+	fmt.Println(json.Unmarshal([]byte(\`[{"K":1},{"K":"x"}]\`), &s), s)
+}
+
+func ptrG(q *struct{ X int }) { q.X = 5 }
+
+func ptrF(p *struct{ Nest struct{ X int } }) { ptrG(&p.Nest) }
+
+func CasePtrAnonField() {
+	var t struct{ Nest struct{ X int } }
+	ptrF(&t)
+	fmt.Println(t)
+}
+
+type Item struct{ A int }
+
+func viaParam(b []byte, v any) error { return json.Unmarshal(b, v) }
+func errStr(err error) string {
+	if err == nil {
+		return "<nil>"
+	}
+	return err.Error()
+}
+
+func CaseErrorMessages() {
+	var n json.Number
+	println(errStr(json.Unmarshal([]byte(\`"x"\`), &n)))
+	var rs struct{ N json.Number }
+	println(errStr(json.Unmarshal([]byte(\`{"N":"x"}\`), &rs)))
+	println(errStr(json.Unmarshal([]byte(\`1\`), any(5))))
+	println(errStr(json.Unmarshal([]byte(\`1\`), any("s"))))
+	println(errStr(json.Unmarshal([]byte(\`1\`), any(2.5))))
+	var ip *Item
+	println(errStr(json.Unmarshal([]byte(\`{}\`), any(ip))))
+	println(errStr(json.Unmarshal([]byte(\`{}\`), ip)))
+	println(errStr(viaParam([]byte(\`{}\`), ip)))
+	println(errStr(viaParam([]byte(\`1\`), 7)))
+	println(errStr(viaParam([]byte(\`1\`), "s")))
+	println(errStr(viaParam([]byte(\`1\`), []int{1})))
+	println(errStr(viaParam([]byte(\`1\`), nil)))
+	println(errStr(json.NewDecoder(strings.NewReader(\`1\`)).Decode(any(5))))
+	println(errStr(json.NewDecoder(strings.NewReader(\`{}\`)).Decode(any(ip))))
+}
+
+type GenBox[T any] struct {
+	V T
+	L []T
+}
+
+func GenDec[P any](p P) error {
+	return json.NewDecoder(strings.NewReader("1")).Decode(p)
+}
+
+func GenEnc[T any](v T) string {
+	b, err := json.Marshal(v)
+	return fmt.Sprint(string(b), err)
+}
+
+func GenLoad[T any](s string) (T, error) {
+	var v T
+	err := json.Unmarshal([]byte(s), &v)
+	return v, err
+}
+
+func CaseGenericEncodeDecode() {
+	b, err := json.Marshal(GenBox[int]{2, []int{1}})
+	fmt.Println(string(b), err)
+	var x int
+	fmt.Println(GenDec(&x), x)
+	fmt.Println(GenEnc(3), GenEnc("s"), GenEnc([]bool{true}))
+	n, e1 := GenLoad[int]("5")
+	bx, e2 := GenLoad[GenBox[string]](\`{"V":"x","L":["a","b"]}\`)
+	fmt.Println(n, e1, bx, e2)
+}
+
+type PtrIn struct{ N int }
+
+type S struct {
+	P  **int
+	Q  ***string
+	R  **PtrIn
+	Z  **int
+	Pp *int
+}
+
+func CasePtrToPtrFields() {
+	var s S
+	err := json.Unmarshal([]byte(\`{"P":1,"Q":"x","R":{"N":4},"Z":null,"Pp":3}\`), &s)
+	fmt.Println(err, **s.P, ***s.Q, (**s.R).N, s.Z == nil, *s.Pp)
+	var t S
+	err = json.Unmarshal([]byte(\`{"P":"bad"}\`), &t)
+	fmt.Println(err)
+	b, err := json.Marshal(s)
+	fmt.Println(string(b), err)
+}
+
+type RawW struct {
+	R json.RawMessage
+}
+
+func CaseRawMessageMethods() {
+	b, err := json.RawMessage("true").MarshalJSON()
+	fmt.Println(string(b), err)
+	b, err = json.RawMessage(nil).MarshalJSON()
+	fmt.Println(string(b), err)
+	var rm json.RawMessage
+	src := []byte("[1,2]")
+	err = (&rm).UnmarshalJSON(src)
+	src[1] = '9'
+	fmt.Println(string(rm), err)
+	err = (*json.RawMessage)(nil).UnmarshalJSON(src)
+	fmt.Println(err)
+	var w RawW
+	err = json.Unmarshal([]byte(\`{"R":{"a": 1}}\`), &w)
+	fmt.Println(string(w.R), err)
+	out, err := json.Marshal(w)
+	fmt.Println(string(out), err)
+}
+
+func CaseImportAlias() {
+	b, err := myjson.Marshal(map[string]int{"a": 1})
+	fmt.Println(string(b), err)
+	var m map[string]int
+	err = myjson.Unmarshal(b, &m)
+	fmt.Println(m["a"], err)
+	fmt.Println(myjson.Valid(b), myjson.Valid([]byte("{")))
+	r := myjson.RawMessage("1")
+	fmt.Println(string(r))
+}
+
+type ShadowJsonS struct{}
+
+func (ShadowJsonS) Marshal() int { return 7 }
+
+func CaseLocalVarJson() {
+	println(json.Valid(nil))
+	var json ShadowJsonS
+	println(json.Marshal())
+}
+
+func CaseJsonValidValue() {
+	f := json.Valid
+	println(f([]byte("1")), f([]byte("{")))
+}
+
+type FwdT struct{ A int }
+
+func fwdMakePair() (FwdT, int) { return FwdT{1}, 1 }
+func fwdGetPair() (any, int)  { return fwdMakePair() }
+
+func CaseFwdReturnAny() {
+	v, _ := fwdGetPair()
+	b, err := json.Marshal(v)
+	println(string(b), errStr(err))
+}
+
+func fwdShow2(v any, _ int) {
+	b, err := json.Marshal(v)
+	println(string(b), errStr(err))
+}
+
+func CaseFwdParamAny() {
+	fwdShow2(fwdMakePair())
+}
+
+func fwdMakePairVar() (FwdT, int) {
+	var t FwdT
+	t.A = 1
+	return t, 1
+}
+
+func fwdGetPairVar() (any, int) { return fwdMakePairVar() }
+
+func CaseFwdVarAny() {
+	v, _ := fwdGetPairVar()
+	b, err := json.Marshal(v)
+	println(string(b), errStr(err))
+	fwdShow2(fwdMakePairVar())
+}
+
+type Box[T any] struct{ V T }
+
+func CaseAnonErrName() {
+	var v struct{ X, Y int }
+	println(json.Unmarshal([]byte(\`"s"\`), &v).Error())
+	var b Box[struct{ X, Y int }]
+	println(json.Unmarshal([]byte(\`"s"\`), &b).Error())
+}
+
+func CaseAnonTagQuote() {
+	var v struct{ X int "a\\vb\\x01" }
+	println(json.Unmarshal([]byte(\`"s"\`), &v).Error())
+	var b Box[struct{ X int "a\\tb\\x02" }]
+	println(json.Unmarshal([]byte(\`"s"\`), &b).Error())
+}
+
+func CaseAnonTagDisambig() {
+	var a struct{ X int "a:0;Y:int:" }
+	var b struct{ X int "a"; Y int }
+	fmt.Println(json.Unmarshal([]byte(\`"s"\`), &a))
+	fmt.Println(json.Unmarshal([]byte(\`"s"\`), &b))
+	fmt.Println(json.Unmarshal([]byte(\`{"X":1,"Y":2}\`), &b), b.X, b.Y)
+	ja, _ := json.Marshal(a)
+	jb, _ := json.Marshal(b)
+	fmt.Println(string(ja), string(jb))
+}
+
+func main() {}
+`);
+
+test("Unmarshal keeps decoding after a type error and reports the first (js)", async () => {
+	await runJsonAllTargetsCases(
+		"CaseDecodeAfterErr",
+		`json: cannot unmarshal string into Go struct field DecR.F of type float64 true [1 0]
 `,
+	);
+});
+
+test("Unmarshal rejects map keys that do not fit the key type (js)", async () => {
+	await runJsonAllTargetsCases(
+		"CaseMapKeyRange",
 		`json: cannot unmarshal number x into Go value of type int 0
 <nil> map[7:a]
 `,
@@ -2813,23 +3106,8 @@ func main() {
 });
 
 test("Unmarshal into an existing map adds to it (js)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"encoding/json"
-	"fmt"
-)
-
-type H struct{ M map[string]int }
-
-func main() {
-	m := map[string]int{"keep": 1}
-	fmt.Println(json.Unmarshal([]byte(\`{"a":1}\`), &m), m)
-	h := H{M: map[string]int{"keep": 2}}
-	fmt.Println(json.Unmarshal([]byte(\`{"M":{"b":3}}\`), &h), h.M)
-}
-`,
+	await runJsonAllTargetsCases(
+		"CaseExistingMap",
 		`<nil> map[a:1 keep:1]
 <nil> map[b:3 keep:2]
 `,
@@ -2837,20 +3115,8 @@ func main() {
 });
 
 test("Unmarshal into RawMessage trims surrounding whitespace (js)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"encoding/json"
-	"fmt"
-)
-
-func main() {
-	var rm json.RawMessage
-	fmt.Println(json.Unmarshal([]byte(" 1 "), &rm))
-	fmt.Printf("%q\\n", string(rm))
-}
-`,
+	await runJsonAllTargetsCases(
+		"CaseRawTrim",
 		`<nil>
 "1"
 `,
@@ -2901,43 +3167,8 @@ func main() {
 });
 
 test("MarshalText encodes values, fields and elements (every target)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"encoding/json"
-	"fmt"
-)
-
-type T string
-
-func (t T) MarshalText() ([]byte, error) { return []byte("t-" + string(t)), nil }
-
-type P struct{ N int }
-
-func (p *P) MarshalText() ([]byte, error) { return []byte(fmt.Sprint("p", p.N)), nil }
-
-type Rec struct {
-	A T
-	B []T
-	C P
-	D *P
-}
-
-func main() {
-	var v any = T("x")
-	b, err := json.Marshal(v)
-	fmt.Println(string(b), err)
-	b, err = json.Marshal(T("y"))
-	fmt.Println(string(b), err)
-	b, err = json.Marshal(Rec{"a", []T{"b", "c"}, P{1}, &P{2}})
-	fmt.Println(string(b), err)
-	b, err = json.Marshal(&Rec{"a", nil, P{1}, nil})
-	fmt.Println(string(b), err)
-	b, err = json.Marshal(map[string]T{"k": "v"})
-	fmt.Println(string(b), err)
-}
-`,
+	await runJsonAllTargetsCases(
+		"CaseMarshalText",
 		`"t-x" <nil>
 "t-y" <nil>
 {"A":"t-a","B":["t-b","t-c"],"C":{"N":1},"D":"p2"} <nil>
@@ -3012,25 +3243,8 @@ null <nil>
 });
 
 test("a func array in an interface reports an unsupported type", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"encoding/json"
-	"fmt"
-)
-
-func main() {
-	var a [2]func()
-	var v any = a
-	b, err := json.Marshal(v)
-	fmt.Println(string(b), err)
-	var s []func()
-	var w any = s
-	b, err = json.Marshal(w)
-	fmt.Println(string(b), err)
-}
-`,
+	await runJsonAllTargetsCases(
+		"CaseFuncArrayAny",
 		" json: unsupported type: func()\nnull <nil>\n",
 	);
 });
@@ -3038,53 +3252,8 @@ func main() {
 section("encoding/json — anonymous struct types");
 
 test("anonymous struct types encode, decode and report errors like Go", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"encoding/json"
-	"fmt"
-)
-
-type T struct {
-	Nest struct{ X int }
-}
-
-type Outer struct {
-	In   struct{ A, B int }
-	List []struct{ N string }
-	M    map[string]struct{ V float64 }
-}
-
-func main() {
-	var t T
-	fmt.Println(json.Unmarshal([]byte(\`{"Nest":{"X":"s"}}\`), &t))
-	b, _ := json.Marshal(struct {
-		A int \`json:"a"\`
-	}{1})
-	fmt.Println(string(b))
-	var t2 struct{ Nest struct{ X int } }
-	fmt.Println(json.Unmarshal([]byte(\`{"Nest":{"X":3}}\`), &t2), t2)
-	var t3 struct{ Nest struct{ X int } }
-	fmt.Println(json.Unmarshal([]byte(\`{"Nest":{"X":"q"}}\`), &t3), t3)
-	var v any = struct {
-		A int \`json:"a"\`
-		B []struct{ Z bool }
-	}{2, []struct{ Z bool }{{true}}}
-	b, err := json.Marshal(v)
-	fmt.Println(string(b), err)
-	x1, _ := json.Marshal(struct{ A *int }{})
-	x2, _ := json.Marshal(struct{ S int }{1})
-	fmt.Println(string(x1), string(x2))
-	var o Outer
-	err = json.Unmarshal([]byte(\`{"In":{"A":1,"B":2},"List":[{"N":"a"},{"N":"b"}],"M":{"k":{"V":1.5}}}\`), &o)
-	fmt.Println(err, o)
-	b, _ = json.Marshal(o)
-	fmt.Println(string(b))
-	var s []struct{ K int }
-	fmt.Println(json.Unmarshal([]byte(\`[{"K":1},{"K":"x"}]\`), &s), s)
-}
-`,
+	await runJsonAllTargetsCases(
+		"CaseAnonStructs",
 		`json: cannot unmarshal string into Go struct field .Nest.X of type int
 {"a":1}
 <nil> {{3}}
@@ -3099,67 +3268,14 @@ json: cannot unmarshal string into Go struct field .K of type int [{1} {0}]
 });
 
 test("a field of a pointer to an anonymous struct keeps its type", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func g(q *struct{ X int }) { q.X = 5 }
-
-func f(p *struct{ Nest struct{ X int } }) { g(&p.Nest) }
-
-func main() {
-	var t struct{ Nest struct{ X int } }
-	f(&t)
-	fmt.Println(t)
-}
-`,
-		`{{5}}
-`,
-	);
+	await runJsonAllTargetsCases("CasePtrAnonField", "{{5}}\n");
 });
 
 section("encoding/json — error messages");
 
 test("invalid Number literal and Unmarshal argument errors match Go on every target", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"encoding/json"
-	"strings"
-)
-
-type Item struct{ A int }
-
-func viaParam(b []byte, v any) error { return json.Unmarshal(b, v) }
-func errStr(err error) string {
-	if err == nil {
-		return "<nil>"
-	}
-	return err.Error()
-}
-
-func main() {
-	var n json.Number
-	println(errStr(json.Unmarshal([]byte(\`"x"\`), &n)))
-	var rs struct{ N json.Number }
-	println(errStr(json.Unmarshal([]byte(\`{"N":"x"}\`), &rs)))
-	println(errStr(json.Unmarshal([]byte(\`1\`), any(5))))
-	println(errStr(json.Unmarshal([]byte(\`1\`), any("s"))))
-	println(errStr(json.Unmarshal([]byte(\`1\`), any(2.5))))
-	var ip *Item
-	println(errStr(json.Unmarshal([]byte(\`{}\`), any(ip))))
-	println(errStr(json.Unmarshal([]byte(\`{}\`), ip)))
-	println(errStr(viaParam([]byte(\`{}\`), ip)))
-	println(errStr(viaParam([]byte(\`1\`), 7)))
-	println(errStr(viaParam([]byte(\`1\`), "s")))
-	println(errStr(viaParam([]byte(\`1\`), []int{1})))
-	println(errStr(viaParam([]byte(\`1\`), nil)))
-	println(errStr(json.NewDecoder(strings.NewReader(\`1\`)).Decode(any(5))))
-	println(errStr(json.NewDecoder(strings.NewReader(\`{}\`)).Decode(any(ip))))
-}
-`,
+	await runJsonAllTargetsCases(
+		"CaseErrorMessages",
 		`json: invalid number literal, trying to unmarshal "\\"x\\"" into Number
 json: invalid number literal, trying to unmarshal "\\"x\\"" into Number
 json: Unmarshal(non-pointer int)
@@ -3181,46 +3297,8 @@ json: Unmarshal(nil *main.Item)
 section("encoding/json — generics and nested pointers");
 
 test("generic struct instances and generic decode targets encode and decode on every target", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-type Box[T any] struct {
-	V T
-	L []T
-}
-
-func Dec[P any](p P) error {
-	return json.NewDecoder(strings.NewReader("1")).Decode(p)
-}
-
-func Enc[T any](v T) string {
-	b, err := json.Marshal(v)
-	return fmt.Sprint(string(b), err)
-}
-
-func Load[T any](s string) (T, error) {
-	var v T
-	err := json.Unmarshal([]byte(s), &v)
-	return v, err
-}
-
-func main() {
-	b, err := json.Marshal(Box[int]{2, []int{1}})
-	fmt.Println(string(b), err)
-	var x int
-	fmt.Println(Dec(&x), x)
-	fmt.Println(Enc(3), Enc("s"), Enc([]bool{true}))
-	n, e1 := Load[int]("5")
-	bx, e2 := Load[Box[string]](\`{"V":"x","L":["a","b"]}\`)
-	fmt.Println(n, e1, bx, e2)
-}
-`,
+	await runJsonAllTargetsCases(
+		"CaseGenericEncodeDecode",
 		`{"V":2,"L":[1]} <nil>
 <nil> 1
 3<nil> "s"<nil> [true]<nil>
@@ -3230,35 +3308,8 @@ func main() {
 });
 
 test("pointer-to-pointer struct fields decode on every target", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"encoding/json"
-	"fmt"
-)
-
-type In struct{ N int }
-
-type S struct {
-	P  **int
-	Q  ***string
-	R  **In
-	Z  **int
-	Pp *int
-}
-
-func main() {
-	var s S
-	err := json.Unmarshal([]byte(\`{"P":1,"Q":"x","R":{"N":4},"Z":null,"Pp":3}\`), &s)
-	fmt.Println(err, **s.P, ***s.Q, (**s.R).N, s.Z == nil, *s.Pp)
-	var t S
-	err = json.Unmarshal([]byte(\`{"P":"bad"}\`), &t)
-	fmt.Println(err)
-	b, err := json.Marshal(s)
-	fmt.Println(string(b), err)
-}
-`,
+	await runJsonAllTargetsCases(
+		"CasePtrToPtrFields",
 		`<nil> 1 x 4 true 3
 json: cannot unmarshal string into Go struct field S.P of type int
 {"P":1,"Q":"x","R":{"N":4},"Z":null,"Pp":3} <nil>
@@ -3269,36 +3320,8 @@ json: cannot unmarshal string into Go struct field S.P of type int
 section("encoding/json — RawMessage methods and import alias");
 
 test("json.RawMessage MarshalJSON / UnmarshalJSON", async () => {
-	await assertAllTargetsOutput(
-		`package main
-import (
-	"encoding/json"
-	"fmt"
-)
-
-type W struct {
-	R json.RawMessage
-}
-
-func main() {
-	b, err := json.RawMessage("true").MarshalJSON()
-	fmt.Println(string(b), err)
-	b, err = json.RawMessage(nil).MarshalJSON()
-	fmt.Println(string(b), err)
-	var rm json.RawMessage
-	src := []byte("[1,2]")
-	err = (&rm).UnmarshalJSON(src)
-	src[1] = '9'
-	fmt.Println(string(rm), err)
-	err = (*json.RawMessage)(nil).UnmarshalJSON(src)
-	fmt.Println(err)
-	var w W
-	err = json.Unmarshal([]byte(\`{"R":{"a": 1}}\`), &w)
-	fmt.Println(string(w.R), err)
-	out, err := json.Marshal(w)
-	fmt.Println(string(out), err)
-}
-`,
+	await runJsonAllTargetsCases(
+		"CaseRawMessageMethods",
 		`true <nil>
 null <nil>
 [1,2] <nil>
@@ -3310,24 +3333,8 @@ json.RawMessage: UnmarshalJSON on nil pointer
 });
 
 test("json import alias", async () => {
-	await assertAllTargetsOutput(
-		`package main
-import (
-	"fmt"
-	myjson "encoding/json"
-)
-
-func main() {
-	b, err := myjson.Marshal(map[string]int{"a": 1})
-	fmt.Println(string(b), err)
-	var m map[string]int
-	err = myjson.Unmarshal(b, &m)
-	fmt.Println(m["a"], err)
-	fmt.Println(myjson.Valid(b), myjson.Valid([]byte("{")))
-	r := myjson.RawMessage("1")
-	fmt.Println(string(r))
-}
-`,
+	await runJsonAllTargetsCases(
+		"CaseImportAlias",
 		`{"a":1} <nil>
 1 <nil>
 true false
@@ -3339,39 +3346,11 @@ true false
 section("encoding/json — call-site matching");
 
 test("a local variable named json is not a json call", async () => {
-	await assertAllTargetsOutput(
-		`package main
-import "encoding/json"
-
-type S struct{}
-
-func (S) Marshal() int { return 7 }
-
-func main() {
-	println(json.Valid(nil))
-	var json S
-	println(json.Marshal())
-}
-`,
-		`false
-7
-`,
-	);
+	await runJsonAllTargetsCases("CaseLocalVarJson", "false\n7\n");
 });
 
 test("json.Valid works as a value", async () => {
-	await assertAllTargetsOutput(
-		`package main
-import "encoding/json"
-
-func main() {
-	f := json.Valid
-	println(f([]byte("1")), f([]byte("{")))
-}
-`,
-		`true false
-`,
-	);
+	await runJsonAllTargetsCases("CaseJsonValidValue", "true false\n");
 });
 
 test("json.Marshal and json.Unmarshal cannot be used as values", () => {
@@ -3592,125 +3571,22 @@ func main() {
 });
 
 test("same-named local types marshal with their own fields and tags", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "encoding/json"
-
-func f1() {
-	type Config struct{ A int \`json:"a"\` }
-	b, _ := json.Marshal(Config{1})
-	println(string(b))
-}
-
-func f2() {
-	type Config struct{ B string }
-	b, _ := json.Marshal(Config{"x"})
-	println(string(b))
-}
-
-func main() {
-	f1()
-	f2()
-}
-`,
-		'{"a":1}\n{"B":"x"}\n',
-	);
+	await runJsonProgramCases("CaseSameNamedLocals", '{"a":1}\n{"B":"x"}\n');
 });
 
 section("encoding/json: values boxed through forwarded multi-value calls");
 
 test("a struct returned through a forwarded call into any encodes", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "encoding/json"
-
-type T struct{ A int }
-
-func makePair() (T, int) { return T{1}, 1 }
-
-func getPair() (any, int) { return makePair() }
-
-func errStr(err error) string {
-	if err == nil {
-		return "<nil>"
-	}
-	return err.Error()
-}
-
-func main() {
-	v, _ := getPair()
-	b, err := json.Marshal(v)
-	println(string(b), errStr(err))
-}
-`,
-		'{"A":1} <nil>\n',
-	);
+	await runJsonAllTargetsCases("CaseFwdReturnAny", '{"A":1} <nil>\n');
 });
 
 test("a struct passed through a forwarded call into an any parameter encodes", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "encoding/json"
-
-type T struct{ A int }
-
-func makePair() (T, int) { return T{1}, 1 }
-
-func show2(v any, _ int) {
-	b, err := json.Marshal(v)
-	if err == nil {
-		println(string(b), "<nil>")
-	} else {
-		println(string(b), err.Error())
-	}
-}
-
-func main() {
-	show2(makePair())
-}
-`,
-		'{"A":1} <nil>\n',
-	);
+	await runJsonAllTargetsCases("CaseFwdParamAny", '{"A":1} <nil>\n');
 });
 
 test("a struct built only by a var reaches any through forwarded calls and encodes", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "encoding/json"
-
-type T struct{ A int }
-
-func makePair() (T, int) {
-	var t T
-	t.A = 1
-	return t, 1
-}
-
-func getPair() (any, int) { return makePair() }
-
-func errStr(err error) string {
-	if err == nil {
-		return "<nil>"
-	}
-	return err.Error()
-}
-
-func show2(v any, _ int) {
-	b, err := json.Marshal(v)
-	println(string(b), errStr(err))
-}
-
-func main() {
-	v, _ := getPair()
-	b, err := json.Marshal(v)
-	println(string(b), errStr(err))
-	show2(makePair())
-}
-`,
+	await runJsonAllTargetsCases(
+		"CaseFwdVarAny",
 		'{"A":1} <nil>\n{"A":1} <nil>\n',
 	);
 });
@@ -3718,63 +3594,22 @@ func main() {
 section("encoding/json — error names of anonymous structs");
 
 test("a JSON type error names an anonymous struct as Go does", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "encoding/json"
-
-type Box[T any] struct{ V T }
-
-func main() {
-	var v struct{ X, Y int }
-	println(json.Unmarshal([]byte(\`"s"\`), &v).Error())
-	var b Box[struct{ X, Y int }]
-	println(json.Unmarshal([]byte(\`"s"\`), &b).Error())
-}
-`,
+	await runJsonAllTargetsCases(
+		"CaseAnonErrName",
 		"json: cannot unmarshal string into Go value of type struct { X int; Y int }\njson: cannot unmarshal string into Go value of type main.Box[struct { X int; Y int }]\n",
 	);
 });
 
 test("a JSON type error quotes a field tag like strconv.Quote", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "encoding/json"
-
-type Box[T any] struct{ V T }
-
-func main() {
-	var v struct{ X int "a\\vb\\x01" }
-	println(json.Unmarshal([]byte(\`"s"\`), &v).Error())
-	var b Box[struct{ X int "a\\tb\\x02" }]
-	println(json.Unmarshal([]byte(\`"s"\`), &b).Error())
-}
-`,
+	await runJsonAllTargetsCases(
+		"CaseAnonTagQuote",
 		'json: cannot unmarshal string into Go value of type struct { X int "a\\vb\\x01" }\njson: cannot unmarshal string into Go value of type main.Box[struct { X int "a\\tb\\x02" }]\n',
 	);
 });
 
 test("JSON codecs tell apart anonymous structs whose tag spells another field list", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"encoding/json"
-	"fmt"
-)
-
-func main() {
-	var a struct{ X int "a:0;Y:int:" }
-	var b struct{ X int "a"; Y int }
-	fmt.Println(json.Unmarshal([]byte(\`"s"\`), &a))
-	fmt.Println(json.Unmarshal([]byte(\`"s"\`), &b))
-	fmt.Println(json.Unmarshal([]byte(\`{"X":1,"Y":2}\`), &b), b.X, b.Y)
-	ja, _ := json.Marshal(a)
-	jb, _ := json.Marshal(b)
-	fmt.Println(string(ja), string(jb))
-}
-`,
+	await runJsonAllTargetsCases(
+		"CaseAnonTagDisambig",
 		'json: cannot unmarshal string into Go value of type struct { X int "a:0;Y:int:" }\njson: cannot unmarshal string into Go value of type struct { X int "a"; Y int }\n<nil> 1 2\n{"X":0} {"X":1,"Y":2}\n',
 	);
 });
@@ -3856,9 +3691,7 @@ func NewBox() box { return box{1} }
 	});
 }
 
-test("anonymous structs embedding byte, rune and a foreign alias encode and decode", async () => {
-	await assertAllTargetsOutput(
-		`package main
+const runJsonEmbeddedCases = lazyAllTargetsSuite(`package main
 
 import (
 	"encoding/json"
@@ -3868,7 +3701,7 @@ import (
 
 type D = time.Duration
 
-func main() {
+func CaseAnonByteRuneAlias() {
 	b, err := json.Marshal(struct {
 		byte
 		X int
@@ -3887,7 +3720,144 @@ func main() {
 	err = json.Unmarshal([]byte(\`{"Y":4}\`), &d)
 	fmt.Println(d.Y, err)
 }
-`,
+
+type N2 int
+type S2 []int
+type n3 int
+type O3 struct{ N2 }
+type O5 struct{ S2 }
+type O6 struct {
+	n3
+	A int
+}
+type EmbB = int
+type EmbNum int
+
+func (n *EmbNum) MarshalJSON() ([]byte, error) { return []byte("7"), nil }
+
+type O4 struct{ EmbNum }
+
+func CaseEmbUntaggedNonStruct() {
+	b, _ := json.Marshal(O3{5})
+	fmt.Println(string(b))
+	b, _ = json.Marshal(O5{S2{1}})
+	fmt.Println(string(b))
+	b, _ = json.Marshal(O6{1, 2})
+	fmt.Println(string(b))
+	b, _ = json.Marshal(O4{})
+	fmt.Println(string(b))
+	var a any = O3{6}
+	b, _ = json.Marshal(a)
+	fmt.Println(string(b))
+	var o O3
+	err := json.Unmarshal([]byte(\`{"N2":9}\`), &o)
+	fmt.Println(err, o.N2)
+	var o5 O5
+	err = json.Unmarshal([]byte(\`{"S2":[3,4]}\`), &o5)
+	fmt.Println(err, o5.S2)
+	b, _ = json.Marshal(struct{ time.Duration }{1})
+	fmt.Println(string(b))
+	b, _ = json.Marshal(struct{ X struct{ EmbB } }{struct{ EmbB }{3}})
+	fmt.Println(string(b))
+}
+
+type EmbStr string
+type EmbBool bool
+type EmbS struct {
+	N2 \`json:",string"\`
+}
+type EmbT struct {
+	N2 \`json:"n,string"\`
+}
+type EmbP struct {
+	*N2 \`json:",string"\`
+}
+type EmbQ struct {
+	EmbStr \`json:",string"\`
+}
+type EmbU struct {
+	EmbBool \`json:",string,omitempty"\`
+	N2      \`json:",omitempty,string"\`
+}
+
+func CaseEmbStringTag() {
+	b, err := json.Marshal(EmbS{5})
+	fmt.Println(string(b), err)
+	var s EmbS
+	err = json.Unmarshal([]byte(\`{"N2":"9"}\`), &s)
+	fmt.Println(err, s.N2)
+	b, err = json.Marshal(EmbT{5})
+	fmt.Println(string(b), err)
+	var t EmbT
+	err = json.Unmarshal([]byte(\`{"n":"9"}\`), &t)
+	fmt.Println(err, t.N2)
+	n := N2(4)
+	b, err = json.Marshal(EmbP{&n})
+	fmt.Println(string(b), err)
+	var p EmbP
+	err = json.Unmarshal([]byte(\`{"N2":"6"}\`), &p)
+	fmt.Println(err, *p.N2)
+	b, err = json.Marshal(EmbQ{"x"})
+	fmt.Println(string(b), err)
+	var q EmbQ
+	err = json.Unmarshal([]byte(\`{"EmbStr":"\\"y\\""}\`), &q)
+	fmt.Println(err, q.EmbStr)
+	var a any = EmbU{true, 3}
+	b, err = json.Marshal(a)
+	fmt.Println(string(b), err)
+}
+
+type VNum int
+
+func (n VNum) MarshalJSON() ([]byte, error) { return []byte("8"), nil }
+
+type Inner struct{ A int }
+
+func (Inner) MarshalJSON() ([]byte, error) { return []byte("9"), nil }
+
+type I2 struct{ B int }
+
+func (I2) MarshalJSON() ([]byte, error) { return []byte("10"), nil }
+
+type In struct{ A int }
+
+func (i *In) UnmarshalJSON(b []byte) error { i.A = 3; return nil }
+
+type M interface{ MarshalJSON() ([]byte, error) }
+
+func CaseAnonPromotedCodec() {
+	b, err := json.Marshal(struct{ VNum }{})
+	fmt.Println(string(b), err)
+	b, err = json.Marshal(any(&struct{ VNum }{}))
+	fmt.Println(string(b), err)
+	b, err = json.Marshal(struct{ X struct{ VNum } }{})
+	fmt.Println(string(b), err)
+	b, err = json.Marshal(struct{ Inner }{})
+	fmt.Println(string(b), err)
+	b, err = json.Marshal(struct {
+		Inner
+		I2
+	}{})
+	fmt.Println(string(b), err)
+	b, err = json.Marshal(struct{ M }{Inner{}})
+	fmt.Println(string(b), err)
+	var o struct{ In }
+	err = json.Unmarshal([]byte("5"), &o)
+	fmt.Println(err, o.A)
+	t := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	b, err = json.Marshal(any(struct{ time.Time }{t}))
+	fmt.Println(string(b), err)
+	var x struct{ time.Time }
+	err = json.Unmarshal([]byte(\`"2021-01-02T03:04:05Z"\`), &x)
+	fmt.Println(err, x.Year())
+}
+
+func main() {}
+`);
+
+test("anonymous structs embedding byte, rune and a foreign alias encode and decode", async () => {
+	await runJsonEmbeddedCases(
+		"CaseAnonByteRuneAlias",
 		'{"X":2} <nil>\n{0 3} <nil>\n4 <nil>\n',
 	);
 });
@@ -3938,192 +3908,40 @@ func main() {
 section("encoding/json — embedded non-struct fields");
 
 test("json encodes and decodes untagged embedded non-struct fields (S-j1, S-j2)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"encoding/json"
-	"fmt"
-	"time"
-)
-
-type N2 int
-type S2 []int
-type n3 int
-type O3 struct{ N2 }
-type O5 struct{ S2 }
-type O6 struct {
-	n3
-	A int
-}
-type B = int
-type Num int
-
-func (n *Num) MarshalJSON() ([]byte, error) { return []byte("7"), nil }
-
-type O4 struct{ Num }
-
-func main() {
-	b, _ := json.Marshal(O3{5})
-	fmt.Println(string(b))
-	b, _ = json.Marshal(O5{S2{1}})
-	fmt.Println(string(b))
-	b, _ = json.Marshal(O6{1, 2})
-	fmt.Println(string(b))
-	b, _ = json.Marshal(O4{})
-	fmt.Println(string(b))
-	var a any = O3{6}
-	b, _ = json.Marshal(a)
-	fmt.Println(string(b))
-	var o O3
-	err := json.Unmarshal([]byte(\`{"N2":9}\`), &o)
-	fmt.Println(err, o.N2)
-	var o5 O5
-	err = json.Unmarshal([]byte(\`{"S2":[3,4]}\`), &o5)
-	fmt.Println(err, o5.S2)
-	b, _ = json.Marshal(struct{ time.Duration }{1})
-	fmt.Println(string(b))
-	b, _ = json.Marshal(struct{ X struct{ B } }{struct{ B }{3}})
-	fmt.Println(string(b))
-}
-`,
+	await runJsonEmbeddedCases(
+		"CaseEmbUntaggedNonStruct",
 		`{"N2":5}
 {"S2":[1]}
 {"A":2}
-{"Num":0}
+{"EmbNum":0}
 {"N2":6}
 <nil> 9
 <nil> [3 4]
 {"Duration":1}
-{"X":{"B":3}}
+{"X":{"EmbB":3}}
 `,
 	);
 });
 
 test("json honours ,string on an embedded non-struct field", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"encoding/json"
-	"fmt"
-)
-
-type N2 int
-type Str string
-type B bool
-type S struct {
-	N2 \`json:",string"\`
-}
-type T struct {
-	N2 \`json:"n,string"\`
-}
-type P struct {
-	*N2 \`json:",string"\`
-}
-type Q struct {
-	Str \`json:",string"\`
-}
-type U struct {
-	B  \`json:",string,omitempty"\`
-	N2 \`json:",omitempty,string"\`
-}
-
-func main() {
-	b, err := json.Marshal(S{5})
-	fmt.Println(string(b), err)
-	var s S
-	err = json.Unmarshal([]byte(\`{"N2":"9"}\`), &s)
-	fmt.Println(err, s.N2)
-	b, err = json.Marshal(T{5})
-	fmt.Println(string(b), err)
-	var t T
-	err = json.Unmarshal([]byte(\`{"n":"9"}\`), &t)
-	fmt.Println(err, t.N2)
-	n := N2(4)
-	b, err = json.Marshal(P{&n})
-	fmt.Println(string(b), err)
-	var p P
-	err = json.Unmarshal([]byte(\`{"N2":"6"}\`), &p)
-	fmt.Println(err, *p.N2)
-	b, err = json.Marshal(Q{"x"})
-	fmt.Println(string(b), err)
-	var q Q
-	err = json.Unmarshal([]byte(\`{"Str":"\\"y\\""}\`), &q)
-	fmt.Println(err, q.Str)
-	var a any = U{true, 3}
-	b, err = json.Marshal(a)
-	fmt.Println(string(b), err)
-}
-`,
+	await runJsonEmbeddedCases(
+		"CaseEmbStringTag",
 		`{"N2":"5"} <nil>
 <nil> 9
 {"n":"5"} <nil>
 <nil> 9
 {"N2":"4"} <nil>
 <nil> 6
-{"Str":"\\"x\\""} <nil>
+{"EmbStr":"\\"x\\""} <nil>
 <nil> y
-{"B":"true","N2":"3"} <nil>
+{"EmbBool":"true","N2":"3"} <nil>
 `,
 	);
 });
 
 test("json calls the MarshalJSON and UnmarshalJSON an anonymous struct promotes", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"encoding/json"
-	"fmt"
-	"time"
-)
-
-type VNum int
-
-func (n VNum) MarshalJSON() ([]byte, error) { return []byte("8"), nil }
-
-type Inner struct{ A int }
-
-func (Inner) MarshalJSON() ([]byte, error) { return []byte("9"), nil }
-
-type I2 struct{ B int }
-
-func (I2) MarshalJSON() ([]byte, error) { return []byte("10"), nil }
-
-type In struct{ A int }
-
-func (i *In) UnmarshalJSON(b []byte) error { i.A = 3; return nil }
-
-type M interface{ MarshalJSON() ([]byte, error) }
-
-func main() {
-	b, err := json.Marshal(struct{ VNum }{})
-	fmt.Println(string(b), err)
-	b, err = json.Marshal(any(&struct{ VNum }{}))
-	fmt.Println(string(b), err)
-	b, err = json.Marshal(struct{ X struct{ VNum } }{})
-	fmt.Println(string(b), err)
-	b, err = json.Marshal(struct{ Inner }{})
-	fmt.Println(string(b), err)
-	b, err = json.Marshal(struct {
-		Inner
-		I2
-	}{})
-	fmt.Println(string(b), err)
-	b, err = json.Marshal(struct{ M }{Inner{}})
-	fmt.Println(string(b), err)
-	var o struct{ In }
-	err = json.Unmarshal([]byte("5"), &o)
-	fmt.Println(err, o.A)
-	t := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
-	b, err = json.Marshal(any(struct{ time.Time }{t}))
-	fmt.Println(string(b), err)
-	var x struct{ time.Time }
-	err = json.Unmarshal([]byte(\`"2021-01-02T03:04:05Z"\`), &x)
-	fmt.Println(err, x.Year())
-}
-`,
+	await runJsonEmbeddedCases(
+		"CaseAnonPromotedCodec",
 		`8 <nil>
 8 <nil>
 {"X":8} <nil>
@@ -4213,10 +4031,62 @@ test("F120: wasm and both report the call, not an internal error", () => {
 	}
 });
 
-test("F120: encoding the value, or a scalar field, still works everywhere", async () => {
-	await assertAllTargetsOutput(
-		`${F120_DECLS}
-func main() {
+// The stream and indent calls, whose codec argument sits at a different
+// position from json.Unmarshal's.
+const F120_STREAM_DECLS = `${F120_DECLS.replace(
+	'import (\n\t"encoding/json"',
+	'import (\n\t"bytes"\n\t"encoding/json"\n\t"strings"',
+)}
+var _ = strings.NewReader
+var _ bytes.Buffer
+
+// Its own MarshalJSON needs an address, so a plain PW value visits O.
+type PW struct{ O *Outer }
+
+func (*PW) MarshalJSON() ([]byte, error) { return []byte("8"), nil }
+`;
+
+const runJsonF120Cases = lazyAllTargetsSuite(`${F120_STREAM_DECLS}
+type OS []Outer
+type TNum int
+
+func (n *TNum) MarshalText() ([]byte, error) { return []byte("t"), nil }
+
+type WV struct{ O Outer }
+
+func (WV) MarshalJSON() ([]byte, error) { return []byte("9"), nil }
+
+type WP struct{ O *Outer }
+
+func (*WP) MarshalJSON() ([]byte, error) { return []byte("8"), nil }
+func (*WP) UnmarshalJSON(b []byte) error { return nil }
+
+type WT struct{ O Outer }
+
+func (WT) MarshalText() ([]byte, error) { return []byte("x"), nil }
+
+type WPT struct{ O Outer }
+
+func (*WPT) MarshalText() ([]byte, error) { return []byte("y"), nil }
+
+type DV struct{ O Outer }
+
+func (DV) UnmarshalJSON(b []byte) error { return nil }
+
+type Own struct{ TNum }
+
+func (Own) MarshalJSON() ([]byte, error) { return []byte("6"), nil }
+
+type OwnD struct{ Num }
+
+func (*OwnD) UnmarshalJSON(b []byte) error { return nil }
+
+type Wrap struct{ O *Outer }
+
+func (Wrap) MarshalJSON() ([]byte, error) { return []byte("9"), nil }
+func (w *Wrap) UnmarshalJSON(b []byte) error { return nil }
+
+func CaseF120ValueAndScalar() {
 	b, _ := json.Marshal(Outer{})
 	fmt.Println(string(b))
 	var a any = Outer{}
@@ -4225,18 +4095,8 @@ func main() {
 	b, _ = json.Marshal(map[string]Outer{"k": {}})
 	fmt.Println(string(b))
 }
-`,
-		`{"Num":0}
-{"Num":0}
-{"k":{"Num":0}}
-`,
-	);
-});
 
-test("F120: an unrelated dynamic encode or decode still works beside an affected type", async () => {
-	await assertAllTargetsOutput(
-		`${F120_DECLS}
-func main() {
+func CaseF120UnrelatedDynamic() {
 	o := Outer{}
 	fmt.Println(&o)
 	var a any = &o
@@ -4252,7 +4112,85 @@ func main() {
 	err = json.Unmarshal([]byte("5"), p)
 	fmt.Println(err, n)
 }
+
+func CaseF120NonPointerDecode() {
+	var o Outer
+	fmt.Println(json.NewDecoder(strings.NewReader("5")).Decode(o))
+	fmt.Println(json.Unmarshal([]byte("5"), o))
+	var s []Outer
+	fmt.Println(json.Unmarshal([]byte("[5]"), s))
+	fmt.Println(json.NewDecoder(strings.NewReader("[5]")).Decode(s))
+	var m map[string]Outer
+	fmt.Println(json.Unmarshal([]byte("{}"), m))
+	fmt.Println(json.NewDecoder(strings.NewReader("{}")).Decode(m))
+	var r [1]Outer
+	fmt.Println(json.Unmarshal([]byte("[5]"), r))
+	var os OS
+	fmt.Println(json.NewDecoder(strings.NewReader("[5]")).Decode(os))
+	var a any = o
+	fmt.Println(json.Unmarshal([]byte("5"), a))
+	fmt.Println(json.Unmarshal([]byte("5"), nil))
+	b, err := json.Marshal(o)
+	fmt.Println(string(b), err)
+	b, err = json.MarshalIndent(m, "", "")
+	fmt.Println(string(b), err)
+	var buf bytes.Buffer
+	fmt.Println(json.NewEncoder(&buf).Encode(r), strings.TrimSpace(buf.String()))
+}
+
+func CaseF120OwnCodecHides() {
+	p := func(b []byte, err error) { fmt.Println(string(b), err) }
+	p(json.Marshal(Wrap{&Outer{}}))
+	var w Wrap
+	fmt.Println(json.Unmarshal([]byte("5"), &w))
+	var aw any = Wrap{&Outer{}}
+	p(json.Marshal(aw))
+	aw = &w
+	fmt.Println(json.Unmarshal([]byte("5"), aw))
+	p(json.Marshal(WV{}))
+	p(json.Marshal(&WV{}))
+	p(json.Marshal([]WV{{}}))
+	p(json.Marshal(&WP{&Outer{}}))
+	p(json.Marshal([]WP{{}}))
+	p(json.Marshal(WT{}))
+	p(json.Marshal(&WPT{}))
+	p(json.Marshal([]WPT{{}}))
+	p(json.MarshalIndent(&WV{}, "", " "))
+	p(json.Marshal(&Own{}))
+	var buf bytes.Buffer
+	fmt.Println(json.NewEncoder(&buf).Encode(&WV{}), strings.TrimSpace(buf.String()))
+	var wp WP
+	fmt.Println(json.Unmarshal([]byte("5"), &wp))
+	var ws []WP
+	fmt.Println(json.Unmarshal([]byte("[5]"), &ws), len(ws))
+	var m map[string]WP
+	fmt.Println(json.Unmarshal([]byte(\`{"k":5}\`), &m), len(m))
+	var dv DV
+	fmt.Println(json.Unmarshal([]byte("5"), &dv))
+	var od OwnD
+	fmt.Println(json.Unmarshal([]byte("5"), &od), od.Num)
+	fmt.Println(json.NewDecoder(strings.NewReader("5")).Decode(&wp))
+	var b any = &wp
+	fmt.Println(json.NewDecoder(strings.NewReader("5")).Decode(b))
+	p(json.Marshal(struct{ W WPT }{}))
+}
+
+func main() {}
+`);
+
+test("F120: encoding the value, or a scalar field, still works everywhere", async () => {
+	await runJsonF120Cases(
+		"CaseF120ValueAndScalar",
+		`{"Num":0}
+{"Num":0}
+{"k":{"Num":0}}
 `,
+	);
+});
+
+test("F120: an unrelated dynamic encode or decode still works beside an affected type", async () => {
+	await runJsonF120Cases(
+		"CaseF120UnrelatedDynamic",
 		`&{0}
 1 <nil>
 "ok" <nil>
@@ -4293,48 +4231,43 @@ const F120_DYNAMIC = [
 	],
 ];
 
-const f120Dynamic = (body) => `${F120_DECLS}
+const f120DynSource = `${F120_DECLS}
 func enc[T any](v T) ([]byte, error) { return json.Marshal(v) }
 func dec[T any](b []byte, v T) error { return json.Unmarshal(b, v) }
 
-func main() {
+${F120_DYNAMIC.map(
+	([body], i) => `func CaseF120Dyn${i}() {
 	${body}
-}
+}`,
+).join("\n\n")}
+
+func main() {}
 `;
 
+const runF120DynJs = lazyOutputSuite(f120DynSource, { targets: ["js"] });
+const runF120DynWasmBoth = lazyOutputSuite(f120DynSource, {
+	targets: ["both", "wasm"],
+});
+
 test("F120: a value reaching json through an interface keeps Go's output on js", async () => {
-	for (const [body, want] of F120_DYNAMIC)
-		await assertOutput(f120Dynamic(body), `${want}\n`, { targets: ["js"] });
+	for (let i = 0; i < F120_DYNAMIC.length; i++) {
+		await runF120DynJs(`CaseF120Dyn${i}`, `${F120_DYNAMIC[i][1]}\n`);
+	}
 });
 
 test("F120: wasm and both report a value reaching json through an interface at run time", async () => {
-	for (const target of ["both", "wasm"]) {
-		for (const [body] of F120_DYNAMIC) {
-			const got = await runProgram(f120Dynamic(body), { target });
+	for (let i = 0; i < F120_DYNAMIC.length; i++) {
+		const [body] = F120_DYNAMIC[i];
+		await runF120DynWasmBoth(`CaseF120Dyn${i}`, (got, { target }) => {
 			assert(
 				got.includes(
 					"would call a pointer-receiver method promoted from a value-embedded scalar (Num)",
 				) && got.includes(`which a ${target} package cannot address`),
 				`${target}: ${body}: got ${JSON.stringify(got)}`,
 			);
-		}
+		});
 	}
 });
-
-// The stream and indent calls, whose codec argument sits at a different
-// position from json.Unmarshal's.
-const F120_STREAM_DECLS = `${F120_DECLS.replace(
-	'import (\n\t"encoding/json"',
-	'import (\n\t"bytes"\n\t"encoding/json"\n\t"strings"',
-)}
-var _ = strings.NewReader
-var _ bytes.Buffer
-
-// Its own MarshalJSON needs an address, so a plain PW value visits O.
-type PW struct{ O *Outer }
-
-func (*PW) MarshalJSON() ([]byte, error) { return []byte("8"), nil }
-`;
 
 test("F120: js keeps Go's output for json.Decoder, json.Encoder and MarshalIndent", async () => {
 	await assertOutput(
@@ -4445,35 +4378,8 @@ func main() {
 // A decode target that is not a pointer gets no decoder: the call fails with
 // Go's InvalidUnmarshalError, so the affected type is never reached.
 test("F120: decoding into a non-pointer affected type fails as in Go", async () => {
-	await assertAllTargetsOutput(
-		`${F120_STREAM_DECLS}
-type OS []Outer
-
-func main() {
-	var o Outer
-	fmt.Println(json.NewDecoder(strings.NewReader("5")).Decode(o))
-	fmt.Println(json.Unmarshal([]byte("5"), o))
-	var s []Outer
-	fmt.Println(json.Unmarshal([]byte("[5]"), s))
-	fmt.Println(json.NewDecoder(strings.NewReader("[5]")).Decode(s))
-	var m map[string]Outer
-	fmt.Println(json.Unmarshal([]byte("{}"), m))
-	fmt.Println(json.NewDecoder(strings.NewReader("{}")).Decode(m))
-	var r [1]Outer
-	fmt.Println(json.Unmarshal([]byte("[5]"), r))
-	var os OS
-	fmt.Println(json.NewDecoder(strings.NewReader("[5]")).Decode(os))
-	var a any = o
-	fmt.Println(json.Unmarshal([]byte("5"), a))
-	fmt.Println(json.Unmarshal([]byte("5"), nil))
-	b, err := json.Marshal(o)
-	fmt.Println(string(b), err)
-	b, err = json.MarshalIndent(m, "", "")
-	fmt.Println(string(b), err)
-	var buf bytes.Buffer
-	fmt.Println(json.NewEncoder(&buf).Encode(r), strings.TrimSpace(buf.String()))
-}
-`,
+	await runJsonF120Cases(
+		"CaseF120NonPointerDecode",
 		`json: Unmarshal(non-pointer main.Outer)
 json: Unmarshal(non-pointer main.Outer)
 json: Unmarshal(non-pointer []main.Outer)
@@ -4494,83 +4400,8 @@ null <nil>
 // A type whose codec calls its own marshaler or unmarshaler never visits its
 // fields, so an affected type inside it is never reached.
 test("F120: a type's own MarshalJSON, MarshalText or UnmarshalJSON hides an affected field", async () => {
-	await assertAllTargetsOutput(
-		`${F120_STREAM_DECLS}
-type TNum int
-
-func (n *TNum) MarshalText() ([]byte, error) { return []byte("t"), nil }
-
-type WV struct{ O Outer }
-
-func (WV) MarshalJSON() ([]byte, error) { return []byte("9"), nil }
-
-type WP struct{ O *Outer }
-
-func (*WP) MarshalJSON() ([]byte, error) { return []byte("8"), nil }
-func (*WP) UnmarshalJSON(b []byte) error { return nil }
-
-type WT struct{ O Outer }
-
-func (WT) MarshalText() ([]byte, error) { return []byte("x"), nil }
-
-type WPT struct{ O Outer }
-
-func (*WPT) MarshalText() ([]byte, error) { return []byte("y"), nil }
-
-type DV struct{ O Outer }
-
-func (DV) UnmarshalJSON(b []byte) error { return nil }
-
-type Own struct{ TNum }
-
-func (Own) MarshalJSON() ([]byte, error) { return []byte("6"), nil }
-
-type OwnD struct{ Num }
-
-func (*OwnD) UnmarshalJSON(b []byte) error { return nil }
-
-type Wrap struct{ O *Outer }
-
-func (Wrap) MarshalJSON() ([]byte, error) { return []byte("9"), nil }
-func (w *Wrap) UnmarshalJSON(b []byte) error { return nil }
-
-func main() {
-	p := func(b []byte, err error) { fmt.Println(string(b), err) }
-	p(json.Marshal(Wrap{&Outer{}}))
-	var w Wrap
-	fmt.Println(json.Unmarshal([]byte("5"), &w))
-	var aw any = Wrap{&Outer{}}
-	p(json.Marshal(aw))
-	aw = &w
-	fmt.Println(json.Unmarshal([]byte("5"), aw))
-	p(json.Marshal(WV{}))
-	p(json.Marshal(&WV{}))
-	p(json.Marshal([]WV{{}}))
-	p(json.Marshal(&WP{&Outer{}}))
-	p(json.Marshal([]WP{{}}))
-	p(json.Marshal(WT{}))
-	p(json.Marshal(&WPT{}))
-	p(json.Marshal([]WPT{{}}))
-	p(json.MarshalIndent(&WV{}, "", " "))
-	p(json.Marshal(&Own{}))
-	var buf bytes.Buffer
-	fmt.Println(json.NewEncoder(&buf).Encode(&WV{}), strings.TrimSpace(buf.String()))
-	var wp WP
-	fmt.Println(json.Unmarshal([]byte("5"), &wp))
-	var ws []WP
-	fmt.Println(json.Unmarshal([]byte("[5]"), &ws), len(ws))
-	var m map[string]WP
-	fmt.Println(json.Unmarshal([]byte(\`{"k":5}\`), &m), len(m))
-	var dv DV
-	fmt.Println(json.Unmarshal([]byte("5"), &dv))
-	var od OwnD
-	fmt.Println(json.Unmarshal([]byte("5"), &od), od.Num)
-	fmt.Println(json.NewDecoder(strings.NewReader("5")).Decode(&wp))
-	var b any = &wp
-	fmt.Println(json.NewDecoder(strings.NewReader("5")).Decode(b))
-	p(json.Marshal(struct{ W WPT }{}))
-}
-`,
+	await runJsonF120Cases(
+		"CaseF120OwnCodecHides",
 		`9 <nil>
 <nil>
 9 <nil>
