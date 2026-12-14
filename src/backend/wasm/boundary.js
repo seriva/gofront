@@ -3420,13 +3420,22 @@ class ${cls} {
 	}
 	__clone() { return ${cls}.__wrap(__w.__clone_${name}(this.__ref)); }`,
 	];
+	// A class-body accessor named `constructor` is a SyntaxError (`Class
+	// constructor may not be an accessor`), so such a field is defined on the
+	// prototype after the class instead.
+	const protoDefs = [];
 	for (const f of exposed) {
 		const got = `__w.__get_${name}_${f.name}(this.__ref)`;
+		const member = jsMemberName(f.name);
+		if (member === "constructor") {
+			protoDefs.push(
+				`Object.defineProperty(${cls}.prototype, ${JSON.stringify(member)}, { configurable: true, get() { return ${viewExpr(f.desc, got)}; }, set(v) { __w.__set_${name}_${f.name}(this.__ref, ${inExpr(f.desc, "v")}); } });`,
+			);
+			continue;
+		}
+		lines.push(`\tget ${member}() { return ${viewExpr(f.desc, got)}; }`);
 		lines.push(
-			`\tget ${jsMemberName(f.name)}() { return ${viewExpr(f.desc, got)}; }`,
-		);
-		lines.push(
-			`\tset ${jsMemberName(f.name)}(v) { __w.__set_${name}_${f.name}(this.__ref, ${inExpr(f.desc, "v")}); }`,
+			`\tset ${member}(v) { __w.__set_${name}_${f.name}(this.__ref, ${inExpr(f.desc, "v")}); }`,
 		);
 	}
 	for (const m of methods) {
@@ -3449,4 +3458,5 @@ class ${cls} {
 	}
 	lines.push("}");
 	out.push(lines.join("\n"));
+	for (const d of protoDefs) out.push(d);
 }

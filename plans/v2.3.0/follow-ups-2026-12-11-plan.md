@@ -295,7 +295,7 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Files: `src/backend/wasm/globals.js`
   - Test: `test/unit/wasm/pointers.test.js` (failing first)
   - Done when: `var np *N; func main() { fmt.Println(np == nil) }` and `type P *N; var np P; func main() { fmt.Println(np == nil) }` print `true` on `wasm`, a store through `np` panics with a nil-pointer dereference, and control `var ap *[2]int` stays `true`.
-- [ ] Task 6.2: Emit a struct field named `constructor` without a class accessor collision.
+- [x] Task 6.2: Emit a struct field named `constructor` without a class accessor collision.
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/structs.test.js` (failing first)
   - Done when: `c := C{constructor: 4}; fmt.Println(c.constructor)` prints `4` on `wasm` without `Class constructor may not be an accessor`.

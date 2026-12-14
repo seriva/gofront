@@ -1355,3 +1355,22 @@ func main() {
 	});
 	assertEqual(lines.join("\n"), "1 2 a");
 });
+
+test("a wasm struct field named constructor reads and writes without an accessor collision", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type C struct{ constructor int }
+
+func main() {
+	c := C{constructor: 4}
+	fmt.Println(c.constructor)
+	c.constructor = 5
+	fmt.Println(c.constructor)
+}
+`,
+		"4\n5\n",
+	);
+});
