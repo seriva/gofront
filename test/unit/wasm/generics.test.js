@@ -2191,3 +2191,20 @@ func main() {
 		"{[1 2]}\n",
 	);
 });
+
+test("new of a generic type reads its fields in the same package", async () => {
+	await assertOutput(
+		`package main
+
+import "fmt"
+
+type Gen[T any] struct{ v T }
+
+func main() {
+	d := new(Gen[string])
+	fmt.Printf("%q\\n", d.v)
+}
+`,
+		'""\n',
+	);
+});

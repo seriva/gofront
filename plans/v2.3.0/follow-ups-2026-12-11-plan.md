@@ -305,7 +305,7 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Files: `src/backend/wasm/monomorph.js`, `src/backend/wasm/emit-exprs.js`
   - Test: `test/unit/wasm/generics.test.js` (failing first)
   - Done when: the A34 repro compiles and prints Go's output. Faithful reconstruction (the ledger entry compresses it): `type G[T any] struct{ V T }; func setV[T any](g *G[T], v T) { g.V = v }; g := &G[G[[2]int]]{}; setV(g, G[[2]int]{V: [2]int{1,2}})` — currently ICEs with `cannot use g (variable of type *G$G$arr_2_int) as *G$G$arr__2__int value in argument to setV$G$arr_2_int`.
-- [ ] Task 7.2: Let same-package code read the fields of `new(Gen[T])` on `wasm`.
+- [x] Task 7.2: Let same-package code read the fields of `new(Gen[T])` on `wasm`.
   - Files: `src/backend/wasm/monomorph.js`
   - Test: `test/unit/wasm/generics.test.js` (failing first)
   - Done when: `d := new(Gen[string]); fmt.Printf("%q\n", d.v)` prints `""` on `wasm`.
