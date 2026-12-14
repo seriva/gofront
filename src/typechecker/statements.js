@@ -210,8 +210,17 @@ export const statementCheckMethods = {
 	},
 
 	_declareDefineVars(stmt, rhsFlat, scope) {
+		const declaredHere = new Set();
 		for (let i = 0; i < stmt.lhs.length; i++) {
 			const name = stmt.lhs[i].name ?? stmt.lhs[i];
+			// A name repeated within one := list is a redeclaration, as in Go
+			// (`x, x := 1, 2`); only a name declared earlier in the block may
+			// be re-declared by :=.
+			if (name !== "_" && declaredHere.has(name)) {
+				this.err(`${name} redeclared in this block`, stmt.lhs[i]);
+				continue;
+			}
+			if (name !== "_") declaredHere.add(name);
 			if (name === "_" || !scope.has(name)) {
 				if (
 					stmt.rhs.length === stmt.lhs.length &&
@@ -1172,9 +1181,17 @@ export const statementCheckMethods = {
 	},
 
 	_bindRangeIterDefineVars(lhs, info, scope) {
+		const declaredHere = new Set();
 		for (let i = 0; i < lhs.length; i++) {
 			const name = lhs[i].name ?? lhs[i];
 			if (name === "_") continue;
+			// A name repeated within one range header is a redeclaration, as
+			// in Go (`for i, i := range xs`).
+			if (declaredHere.has(name)) {
+				this.err(`${name} redeclared in this block`, lhs[i]);
+				continue;
+			}
+			declaredHere.add(name);
 			const varType = info.yieldParams[i] ?? ANY;
 			const id = scope.defineLocal(name, varType, lhs[i]);
 			if (typeof lhs[i] === "object") lhs[i]._decl = id;

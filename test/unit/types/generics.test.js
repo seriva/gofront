@@ -6711,6 +6711,61 @@ test("slices.Repeat, Grow and Concat keep the element kind", async () => {
 	);
 });
 
+section("Generics — duplicate type parameters and package-level names");
+
+for (const [name, code] of [
+	[
+		"func type parameters",
+		`package main\nfunc f[P, P any]() {}\nfunc main() {}`,
+	],
+	[
+		"generic type parameters",
+		`package main\ntype G[P, P any] struct{ v P }\nfunc main() {}`,
+	],
+	[
+		"generic alias type parameters",
+		`package main\ntype A[P, P any] = []P\nfunc main() {}`,
+	],
+	[
+		"method receiver type arguments",
+		`package main\ntype G[T any] struct{}\nfunc (g G[P, P]) m() {}\nfunc main() {}`,
+	],
+]) {
+	test(`${name} repeating a name is rejected`, () => {
+		const { errors } = compile(code);
+		assertErrorContains(errors, "redeclared in this block");
+	});
+}
+
+for (const [name, code] of [
+	["var over type", `package main\nvar T = 1\ntype T int\nfunc main() {}`],
+	["type over var", `package main\ntype T int\nvar T = 1\nfunc main() {}`],
+	["func over var", `package main\nfunc F() {}\nvar F = 1\nfunc main() {}`],
+	["var over func", `package main\nvar F = 1\nfunc F() {}\nfunc main() {}`],
+	["const over type", `package main\nconst T = 1\ntype T int\nfunc main() {}`],
+	["type over type", `package main\ntype T int\ntype T string\nfunc main() {}`],
+	["var over var", `package main\nvar T = 1\nvar T = 2\nfunc main() {}`],
+	[
+		"const over const",
+		`package main\nconst T = 1\nconst T = 2\nfunc main() {}`,
+	],
+]) {
+	test(`package-level ${name} is rejected`, () => {
+		const { errors } = compile(code);
+		assertErrorContains(errors, "redeclared in this block");
+	});
+}
+
+test("multiple init functions and blank names stay valid", () => {
+	const { errors } = compile(`package main
+func init() {}
+func init() {}
+var _ = 1
+var _ = 2
+func main() {}`);
+	assertEqual(errors.length, 0);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
