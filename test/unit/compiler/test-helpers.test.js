@@ -1,5 +1,6 @@
 // GoFront test suite — the unit-test helpers themselves
 
+import { spawnSync } from "node:child_process";
 import fs, { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
@@ -27,6 +28,7 @@ import {
 	assertContains,
 	assertEqual,
 	assertErrorContains,
+	assertRejects,
 	assertThrows,
 	compile,
 	compileDts,
@@ -36,6 +38,9 @@ import {
 	FIXTURES,
 	firstDiff,
 	Lexer,
+	lazyAllTargetsSuite,
+	lazyHybridProjectSuite,
+	lazyProgramSuite,
 	Parser,
 	test as registerTest,
 	runProgram,
@@ -490,4 +495,111 @@ func main() { println("loaded") }
 	assertEqual(res.lines.join("|"), "loaded");
 	res.mod.Run();
 	assertEqual(res.lines.join("|"), "loaded|sum 5");
+});
+
+section("lazy output suites and duplicate test guard");
+
+test("lazyAllTargetsSuite skips compilation until first call", () => {
+	// Invalid Go syntax would fail immediately if compiled eagerly.
+	const runInvalid = lazyAllTargetsSuite("package main\nfunc Broken() { = }\n");
+	assertEqual(typeof runInvalid, "function");
+});
+
+test("lazyAllTargetsSuite runs isolated cases, flushes Print, and names target on diff", async () => {
+	const run = lazyAllTargetsSuite(`package main
+
+import "fmt"
+
+type box struct { n int }
+
+func CaseOne() {
+	b := box{n: 10}
+	fmt.Println(b)
+}
+
+func CaseTwo() {
+	fmt.Print("partial")
+}
+
+func main() {}
+`);
+	await run("CaseOne", "{10}\n");
+	await run("CaseTwo", "partial");
+	await run("CaseOne", (got, { target, natives }) => {
+		assertEqual(got, "{10}\n");
+		assertEqual(natives, true);
+		assert(["js", "both", "wasm"].includes(target));
+	});
+	await assertRejects(
+		() => run("CaseOne", "wrong\n"),
+		/js \(natives on\) output differs from real Go/,
+	);
+});
+
+test("lazyProgramSuite supports custom exports across both and wasm", async () => {
+	const run = lazyProgramSuite(
+		`package main
+
+func Custom() { println(42) }
+func main() {}
+`,
+		{ exports: ["Custom"] },
+	);
+	await run("Custom", "42\n");
+});
+
+test("lazyHybridProjectSuite compiles lazily and runs isolated hybrid calls", async () => {
+	const lazyInvalid = lazyHybridProjectSuite({
+		"main.go": "package main\nfunc Broken() { = }\n",
+	});
+	assertEqual(typeof lazyInvalid, "function");
+
+	const suite = lazyHybridProjectSuite({
+		"calc/calc.go":
+			"//gofront:target wasm\npackage calc\n\nfunc Add(a int32, b int32) int32 { return a + b }\n",
+		"main.go": `package main
+
+import "./calc"
+
+func CaseSum(x int32, y int32) int32 {
+	r := calc.Add(x, y)
+	println("sum", r)
+	return r
+}
+
+func CaseOther() string {
+	println("other")
+	return "ok"
+}
+
+func main() {}
+`,
+	});
+	const a = await suite("CaseSum", 4, 5);
+	assertEqual(a.result, 9);
+	assertEqual(a.lines.join("|"), "sum 9");
+	assertEqual(a.out, "sum 9\n");
+	assert(a.wasm instanceof Uint8Array && a.wasm.length > 0);
+	assertEqual(typeof a.js, "string");
+
+	const b = await suite("CaseOther");
+	assertEqual(b.result, "ok");
+	assertEqual(b.lines.join("|"), "other");
+});
+
+test("test() rejects duplicate test names within the same file", () => {
+	const res = spawnSync(
+		process.execPath,
+		[
+			"--input-type=module",
+			"-e",
+			`import { test } from ${JSON.stringify(new URL("../helpers.js", import.meta.url).href)};
+globalThis.__GOFRONT_TEST_RUNNER = true;
+test("same name", () => {});
+test("same name", () => {});`,
+		],
+		{ encoding: "utf8" },
+	);
+	assertEqual(res.status !== 0, true);
+	assertContains(res.stderr, "duplicate test name in file");
 });

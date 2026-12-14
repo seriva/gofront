@@ -26,47 +26,39 @@ async function runLib(libSource) {
 	return res.lines.join("\n");
 }
 
-section("encoding/json in wasm packages");
-
-for (const target of ["wasm", "both"]) {
-	test(`MarshalIndent encodes and indents in a ${target} package`, async () => {
-		const src = `//gofront:target ${target}
-package lib
-
-import "encoding/json"
-
-type Item struct {
-	Name string \`json:"name"\`
-	Tags []int  \`json:"tags"\`
+function lazyWasmSuite(libSource, fnNames) {
+	let modPromise = null;
+	return async (fnName) => {
+		if (!modPromise) {
+			modPromise = compileHybridProject(
+				{
+					"lib/lib.go": libSource,
+					"main.go": `package main\nimport "./lib"\n${fnNames.map((n) => `func ${n}() string { return lib.${n}() }`).join("\n")}\n`,
+				},
+				{ exports: fnNames },
+			).then((res) => res.mod);
+		}
+		const mod = await modPromise;
+		return mod[fnName]();
+	};
 }
 
-func Run() string {
-	b, err := json.MarshalIndent(Item{"a", []int{1, 2}}, ">", "  ")
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
-`;
-		assertEqual(
-			await runLib(src),
-			'{\n>  "name": "a",\n>  "tags": [\n>    1,\n>    2\n>  ]\n>}',
-		);
-	});
-}
-
-test("Marshal primitives and HTML-safe escaping", async () => {
-	const src = `//gofront:target wasm
+const runMarshal = lazyWasmSuite(
+	`//gofront:target wasm
 package lib
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"strings"
 )
 
-var _ = fmt.Sprint
 var _ = strings.Join
+var _ = math.NaN
+var _ = errors.New
+var _ = fmt.Sprint
 
 func show(b []byte, err error) string {
 	if err != nil {
@@ -75,9 +67,7 @@ func show(b []byte, err error) string {
 	return string(b)
 }
 
-
-
-func Run() string {
+func RunM0() string {
 	var out []string
 	add := func(s string) { out = append(out, s) }
 
@@ -93,44 +83,8 @@ func Run() string {
 
 	return strings.Join(out, "\\n")
 }
-`;
-	assertEqual(
-		await runLib(src),
-		`42
--7
-3.14
-"hello \\u003cb\\u003e\\u0026\\"q\\"\\n\\t\\\\"
-true
-null
-255
--128
-"\\u2028 and \\u2029 and \\u0001"`,
-	);
-});
 
-test("Marshal 64-bit integers keep every digit", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
-
-
-
-func Run() string {
+func RunM1() string {
 	var out []string
 	add := func(s string) { out = append(out, s) }
 
@@ -141,40 +95,8 @@ func Run() string {
 
 	return strings.Join(out, "\\n")
 }
-`;
-	assertEqual(
-		await runLib(src),
-		`9007199254740993
--9223372036854775808
-18446744073709551615
-[1,9223372036854775807]`,
-	);
-});
 
-test("Marshal floats: shortest form, exponents, float32, NaN and Inf", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-	"math"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
-
-
-
-func Run() string {
+func RunM2() string {
 	var out []string
 	add := func(s string) { out = append(out, s) }
 
@@ -195,49 +117,8 @@ func Run() string {
 
 	return strings.Join(out, "\\n")
 }
-`;
-	assertEqual(
-		await runLib(src),
-		`1e+21
-100000000000000000000
-0.000001
-1e-7
-100
-0.1
-0.1
-16777216
-3.4e+38
-1e-7
-[0.5,1.1,2.2]
-error: json: unsupported value: NaN
-error: json: unsupported value: +Inf
-error: json: unsupported value: -Inf`,
-	);
-});
 
-test("Marshal slices and arrays: nil, empty, populated", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
-
-
-
-func Run() string {
+func RunM3() string {
 	var out []string
 	add := func(s string) { out = append(out, s) }
 
@@ -252,42 +133,10 @@ func Run() string {
 
 	return strings.Join(out, "\\n")
 }
-`;
-	assertEqual(
-		await runLib(src),
-		`null
-[]
-[1,2,3]
-["a","b","c"]
-[]
-[[1],null,[]]
-["\\u003c\\u003e","\\u0026"]`,
-	);
-});
-
-test("Marshal []byte as base64 and nil as null", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
 
 type MyBytes []byte
 
-func Run() string {
+func RunM4() string {
 	var out []string
 	add := func(s string) { out = append(out, s) }
 
@@ -301,41 +150,10 @@ func Run() string {
 
 	return strings.Join(out, "\\n")
 }
-`;
-	assertEqual(
-		await runLib(src),
-		`"aGVsbG8="
-null
-""
-"aGk="
-{"B":"AQID"}
-["YQ==","Yg=="]`,
-	);
-});
-
-test("Marshal maps: nil, empty, sorted keys, integer keys", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
 
 type MyKey string
 
-func Run() string {
+func RunM5() string {
 	var out []string
 	add := func(s string) { out = append(out, s) }
 
@@ -351,40 +169,6 @@ func Run() string {
 	add(show(json.Marshal(map[string]string{"<k>": "<v>"})))
 
 	return strings.Join(out, "\\n")
-}
-`;
-	assertEqual(
-		await runLib(src),
-		`null
-{}
-{"a":1,"m":2,"z":3}
-{"-1":"neg","10":"ten","2":"two"}
-{"200":true,"3":false}
-{"x":[1],"y":null}
-{"a":2,"b":1}
-{"o":{"i":1}}
-{"\\u003ck\\u003e":"\\u003cv\\u003e"}`,
-	);
-});
-
-test("Marshal struct tags: rename, omitempty, dash, unexported", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
 }
 
 type In struct{ A int }
@@ -402,7 +186,7 @@ type T struct {
 	Inner  In               \`json:"inner"\`
 }
 
-func Run() string {
+func RunM6() string {
 	var out []string
 	add := func(s string) { out = append(out, s) }
 
@@ -413,36 +197,6 @@ func Run() string {
 	add(show(json.Marshal(map[string]T{"k": {Name: "v"}})))
 
 	return strings.Join(out, "\\n")
-}
-`;
-	assertEqual(
-		await runLib(src),
-		`{"name":"","-":"","Plain":0,"inner":{"A":0}}
-{"name":"n","count":2,"tags":["t"],"opt":0,"flag":true,"-":"d","Plain":9,"inner":{"A":0}}
-{"name":"ptr","-":"","Plain":0,"inner":{"A":0}}
-[{"name":"a","-":"","Plain":0,"inner":{"A":0}},{"name":"b","-":"","Plain":0,"inner":{"A":0}}]
-{"k":{"name":"v","-":"","Plain":0,"inner":{"A":0}}}`,
-	);
-});
-
-test("Marshal omitempty keeps empty struct values and zero-length arrays out", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
 }
 
 type O2 struct{}
@@ -459,7 +213,7 @@ type O struct {
 	E  any      \`json:",omitempty"\`
 }
 
-func Run() string {
+func RunM7() string {
 	var out []string
 	add := func(s string) { out = append(out, s) }
 
@@ -467,33 +221,6 @@ func Run() string {
 	add(show(json.Marshal(O{I: 1, F: 0.5, S: "x", B: true, P: &O2{}, Sl: []int{}, A: [1]int{0}})))
 
 	return strings.Join(out, "\\n")
-}
-`;
-	assertEqual(
-		await runLib(src),
-		`{"St":{},"A":[0]}
-{"I":1,"F":0.5,"S":"x","B":true,"P":{},"St":{},"A":[0]}`,
-	);
-});
-
-test("Marshal embedded structs: promotion, tags, shadowing, nil pointers", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
 }
 
 type Base struct {
@@ -529,7 +256,7 @@ type Deep struct {
 	X int
 }
 
-func Run() string {
+func RunM8() string {
 	var out []string
 	add := func(s string) { out = append(out, s) }
 
@@ -543,38 +270,6 @@ func Run() string {
 
 	return strings.Join(out, "\\n")
 }
-`;
-	assertEqual(
-		await runLib(src),
-		`{"id":42,"name":"","title":"Book"}
-{"base":{"id":99,"name":""},"name":"Box"}
-{"id":0,"name":"outer"}
-{"Z":4}
-{"id":2,"name":"k","Z":3}
-{"W":0}
-{"id":5,"name":"","X":1}`,
-	);
-});
-
-test("Marshal recursive types and pointers", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
 
 type Node struct {
 	Val  int
@@ -585,7 +280,7 @@ type Tree struct {
 	Kids []Tree
 }
 
-func Run() string {
+func RunM9() string {
 	var out []string
 	add := func(s string) { out = append(out, s) }
 
@@ -599,42 +294,12 @@ func Run() string {
 
 	return strings.Join(out, "\\n")
 }
-`;
-	assertEqual(
-		await runLib(src),
-		`{"Val":1,"Next":{"Val":2,"Next":{"Val":3,"Next":null}}}
-null
-7
-[7,null]
-{"Name":"","Kids":[{"Name":"a","Kids":null},{"Name":"b","Kids":[{"Name":"c","Kids":null}]}]}`,
-	);
-});
-
-test("Marshal named basic types", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
 
 type Celsius float64
 type Label string
 type Level int8
 
-func Run() string {
+func RunM10() string {
 	var out []string
 	add := func(s string) { out = append(out, s) }
 
@@ -645,36 +310,6 @@ func Run() string {
 	add(show(json.Marshal(struct{ L Level; S Label }{4, "s"})))
 
 	return strings.Join(out, "\\n")
-}
-`;
-	assertEqual(
-		await runLib(src),
-		`36.6
-[1,2.5]
-"x\\u003cy"
-3
-{"L":4,"S":"s"}`,
-	);
-});
-
-test("Marshal calls MarshalJSON on value and pointer receivers", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
 }
 
 type Color int
@@ -691,7 +326,7 @@ type Wrapper struct {
 	PT *Temp
 }
 
-func Run() string {
+func RunM11() string {
 	var out []string
 	add := func(s string) { out = append(out, s) }
 
@@ -711,42 +346,6 @@ func Run() string {
 
 	return strings.Join(out, "\\n")
 }
-`;
-	assertEqual(
-		await runLib(src),
-		`"color-3"
-{"C":"color-1","T":{"V":2},"PT":{"temp":3}}
-{"C":"color-1","T":{"temp":2},"PT":null}
-["color-1","color-2"]
-{"a":"color-5"}
-null
-{"temp":9}
-{"V":9}
-[{"temp":1}]
-[{"temp":1}]`,
-	);
-});
-
-test("Marshal compacts and validates MarshalJSON output and wraps its errors", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-	"errors"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
 
 var errBoom = errors.New("boom")
 type Loose struct{}
@@ -756,7 +355,7 @@ func (Invalid) MarshalJSON() ([]byte, error) { return []byte("{oops"), nil }
 type Failing struct{}
 func (Failing) MarshalJSON() ([]byte, error) { return nil, errBoom }
 
-func Run() string {
+func RunM12() string {
 	var out []string
 	add := func(s string) { out = append(out, s) }
 
@@ -770,37 +369,6 @@ func Run() string {
 
 	return strings.Join(out, "\\n")
 }
-`;
-	assertEqual(
-		await runLib(src),
-		`{"a":[1,2],"s":"\\u003c\\u0026\\u003e"}
-error: json: error calling MarshalJSON for type lib.Invalid: invalid character 'o' looking for beginning of object key string
-error: json: error calling MarshalJSON for type lib.Failing: boom
-error: json: error calling MarshalJSON for type lib.Failing: boom
-error: json: error calling MarshalJSON for type lib.Failing: boom
-true`,
-	);
-});
-
-test("Marshal quoted fields (,string)", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
 
 type Q struct {
 	I int      \`json:"i,string"\`
@@ -811,7 +379,7 @@ type Q struct {
 	P *int     \`json:"p,string"\`
 }
 
-func Run() string {
+func RunM13() string {
 	var out []string
 	add := func(s string) { out = append(out, s) }
 
@@ -821,40 +389,13 @@ func Run() string {
 
 	return strings.Join(out, "\\n")
 }
-`;
-	assertEqual(
-		await runLib(src),
-		`{"i":"12","s":"\\"hi\\"","b":"true","f":"2.5","u":"7","p":"5"}
-{"i":"0","s":"\\"\\"","b":"false","f":"0","u":"0","p":null}`,
-	);
-});
-
-test("Marshal any values: scalars, slices, maps and registered struct types", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
 
 type Addr struct {
 	Street string \`json:"street"\`
 	City   string \`json:"city,omitempty"\`
 }
-type Color int
-func (c Color) MarshalJSON() ([]byte, error) { return []byte(\`"c"\`), nil }
+type ColorAny int
+func (c ColorAny) MarshalJSON() ([]byte, error) { return []byte(\`"c"\`), nil }
 type Shape interface{ Area() float64 }
 type Sq struct{ S float64 }
 func (s Sq) Area() float64 { return s.S * s.S }
@@ -863,7 +404,7 @@ type Holder struct {
 	S Shape
 }
 
-func Run() string {
+func RunM14() string {
 	var out []string
 	add := func(s string) { out = append(out, s) }
 
@@ -877,47 +418,12 @@ func Run() string {
 	add(show(json.Marshal(a)))
 	a = int64(1 << 60)
 	add(show(json.Marshal(a)))
-	add(show(json.Marshal([]any{Color(1), uint16(9), float32(1.5)})))
+	add(show(json.Marshal([]any{ColorAny(1), uint16(9), float32(1.5)})))
 
 	return strings.Join(out, "\\n")
 }
-`;
-	assertEqual(
-		await runLib(src),
-		`{"f":2.5,"l":[1,"two",null],"m":{"k":true},"n":1,"s":"x"}
-{"list":[{"street":"L"}],"person":{"street":"S"},"ptr":{"street":"P","city":"C"}}
-{"V":12,"S":{"S":2}}
-{"V":null,"S":null}
-["a","b"]
-{"street":"dyn"}
-1152921504606846976
-["c",9,1.5]`,
-	);
-});
 
-test("Marshal unsupported types report Go's error", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
-
-
-
-func Run() string {
+func RunM15() string {
 	var out []string
 	add := func(s string) { out = append(out, s) }
 
@@ -928,16 +434,824 @@ func Run() string {
 
 	return strings.Join(out, "\\n")
 }
+`,
+	[
+		"RunM0",
+		"RunM1",
+		"RunM2",
+		"RunM3",
+		"RunM4",
+		"RunM5",
+		"RunM6",
+		"RunM7",
+		"RunM8",
+		"RunM9",
+		"RunM10",
+		"RunM11",
+		"RunM12",
+		"RunM13",
+		"RunM14",
+		"RunM15",
+	],
+);
+
+const runUnmarshal = lazyWasmSuite(
+	`//gofront:target wasm
+package lib
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+)
+
+var _ = strings.Join
+var _ = errors.New
+var _ = fmt.Sprint
+var _ = io.EOF
+
+func show(b []byte, err error) string {
+	if err != nil {
+		return "error: " + err.Error()
+	}
+	return string(b)
+}
+
+func un(data string, v any) string {
+	err := json.Unmarshal([]byte(data), v)
+	b, _ := json.Marshal(v)
+	if err != nil {
+		return "error: " + err.Error() + " | " + string(b)
+	}
+	return string(b)
+}
+
+func RunU0() string {
+	var out []string
+	add := func(s string) { out = append(out, s) }
+
+	add(fmt.Sprint(json.Valid([]byte(\`{"a":[1,2,{"b":null}]}\`)), json.Valid([]byte(\`{"a":\`)), json.Valid([]byte(" 1 ")), json.Valid([]byte("01")), json.Valid([]byte("")), json.Valid([]byte(\`"\\\\ud800"\`)), json.Valid([]byte("nul"))))
+
+	return strings.Join(out, "\\n")
+}
+
+func RunU1() string {
+	var out []string
+	add := func(s string) { out = append(out, s) }
+
+	var i int
+	var i8 int8
+	var u uint
+	var u8 uint8
+	var f float64
+	var f32 float32
+	var s string
+	var b bool
+	add(un("42", &i))
+	add(un("-128", &i8))
+	add(un("7", &u))
+	add(un("255", &u8))
+	add(un("2.5", &f))
+	add(un("0.1", &f32))
+	add(un(\`"h\\u00e9llo \\\\n \\\\u0041"\`, &s))
+	add(un("true", &b))
+	add(un("  [1, 2]  ", &s))
+	var i64 int64
+	var u64 uint64
+	add(un("9223372036854775807", &i64))
+	add(un("18446744073709551615", &u64))
+	var big float64
+	add(un("123456789012345678901234567890", &big))
+	add(un("1e400", &big))
+	add(un("-1.5E-3", &big))
+
+	return strings.Join(out, "\\n")
+}
+
+func RunU2() string {
+	var out []string
+	add := func(s string) { out = append(out, s) }
+
+	var i8 int8
+	var u8 uint8
+	var i int
+	var u uint
+	add(un("128", &i8))
+	add(un("-129", &i8))
+	add(un("256", &u8))
+	add(un("-1", &u8))
+	add(un("1.5", &i))
+	add(un("1e2", &i))
+	add(un("-1", &u))
+	add(un("9223372036854775808", &i))
+	add(un("true", &i))
+	add(un(\`"1"\`, &i))
+	add(un("[1]", &i))
+	add(un("{}", &i))
+
+	return strings.Join(out, "\\n")
+}
+
+func RunU3() string {
+	var out []string
+	add := func(s string) { out = append(out, s) }
+
+	var v any
+	add(un("", &v))
+	add(un("{", &v))
+	add(un("[1,", &v))
+	add(un("[1 2]", &v))
+	add(un("{\\"a\\" 1}", &v))
+	add(un("{\\"a\\":1,}", &v))
+	add(un("nul", &v))
+	add(un("tru", &v))
+	add(un("'x'", &v))
+	add(un("01", &v))
+	add(un("1.", &v))
+	add(un("-", &v))
+	add(un("\\"abc", &v))
+	add(un("\\"a\\\\qb\\"", &v))
+	add(un("[1] x", &v))
+	add(un("\\"\\\\u12\\"", &v))
+
+	return strings.Join(out, "\\n")
+}
+
+type Addr struct {
+	Street string \`json:"street"\`
+	City   string \`json:"city,omitempty"\`
+}
+type P struct {
+	Name  string         \`json:"name"\`
+	Age   int            \`json:"age"\`
+	Score float64
+	OK    bool           \`json:"ok"\`
+	Tags  []string       \`json:"tags"\`
+	Addr  Addr           \`json:"addr"\`
+	Home  *Addr          \`json:"home"\`
+	M     map[string]int \`json:"m"\`
+	Any   any            \`json:"any"\`
+	skip  int
+	Dash  string         \`json:"-"\`
+}
+
+func RunU4() string {
+	var out []string
+	add := func(s string) { out = append(out, s) }
+
+	var p P
+	add(un(\`{"name":"Ann","AGE":31,"Score":1.5,"ok":true,"tags":["a","b"],"extra":{"deep":[1,{"x":2}]},"nick":null}\`, &p))
+	add(un(\`{"NAME":"Bob","Age":"x"}\`, &p))
+	p2 := P{Name: "keep", Age: 9, Tags: []string{"old"}, Home: &Addr{Street: "S"}, M: map[string]int{"k": 1}, Any: 5}
+	add(un(\`{"name":null,"age":null,"tags":null,"home":null,"m":null,"any":null}\`, &p2))
+	var p3 P
+	add(un(\`{"name":"a","name":"b"}\`, &p3))
+	add(un(\`{"home":{"street":"H","city":"C"},"addr":{"street":"A"}}\`, &p3))
+	add(un(\`[]\`, &p3))
+	add(un("null", &p3))
+
+	return strings.Join(out, "\\n")
+}
+
+type PtSl struct{ X, Y int }
+
+func RunU5() string {
+	var out []string
+	add := func(s string) { out = append(out, s) }
+
+	var s []int
+	add(un("[1,2,3]", &s))
+	add(un("[]", &s))
+	add(un("null", &s))
+	var s2 [][]string
+	add(un(\`[["a"],[],null,["b","c"]]\`, &s2))
+	var a [3]int
+	add(un("[1,2]", &a))
+	add(un("[1,2,3,4,5]", &a))
+	var m map[string]int
+	add(un(\`{"b":2,"a":1}\`, &m))
+	add(un("{}", &m))
+	add(un("null", &m))
+	var m2 map[string][]PtSl
+	add(un(\`{"x":[{"X":1,"Y":2}],"y":[]}\`, &m2))
+	var mi map[int]string
+	add(un(\`{"10":"ten","-2":"neg"}\`, &mi))
+	add(un(\`{"x":"bad"}\`, &mi))
+	var mu map[uint8]bool
+	add(un(\`{"7":true,"300":false}\`, &mu))
+	var sp []*PtSl
+	add(un(\`[{"X":1},null,{"Y":2}]\`, &sp))
+	var ex map[string]int = map[string]int{"keep": 1}
+	add(un(\`{"new":2}\`, &ex))
+
+	return strings.Join(out, "\\n")
+}
+
+type In struct{ N int \`json:"n"\` }
+type Outer struct {
+	Name string            \`json:"name"\`
+	In   In                \`json:"in"\`
+	List []In              \`json:"list"\`
+	M    map[string]In     \`json:"m"\`
+	F    int8              \`json:"f"\`
+	U    uint              \`json:"u"\`
+	P    *int              \`json:"p"\`
+	Tags []string          \`json:"tags"\`
+}
+
+func RunU6() string {
+	var out []string
+	add := func(s string) { out = append(out, s) }
+
+	var o Outer
+	add(un(\`{"name":5}\`, &o))
+	add(un(\`{"in":{"n":"x"}}\`, &o))
+	add(un(\`{"in":[1]}\`, &o))
+	add(un(\`{"list":[{"n":1},{"n":"bad"}]}\`, &o))
+	add(un(\`{"m":{"k":{"n":true}}}\`, &o))
+	add(un(\`{"name":5,"in":{"n":"x"}}\`, &o))
+	add(un(\`{"f":1.5}\`, &o))
+	add(un(\`{"u":-1}\`, &o))
+	add(un(\`{"p":"x"}\`, &o))
+	add(un(\`{"tags":{"a":1}}\`, &o))
+
+	return strings.Join(out, "\\n")
+}
+
+func RunU7() string {
+	var out []string
+	add := func(s string) { out = append(out, s) }
+
+	var v any
+	add(un(\`{"a":[1,"two",true,null,{"b":2.5}],"c":"d"}\`, &v))
+	add(un("12345678901234567890", &v))
+	add(un("[]", &v))
+	add(un("{}", &v))
+	add(un("null", &v))
+	add(un(\`"s"\`, &v))
+	m, ok := v.(map[string]any)
+	add(fmt.Sprint(m == nil, ok))
+	add(un(\`{"x":{"y":[1,2]}}\`, &v))
+	m = v.(map[string]any)
+	inner := m["x"].(map[string]any)
+	l := inner["y"].([]any)
+	add(fmt.Sprint(len(m), len(inner), len(l), l[0].(float64)+l[1].(float64)))
+	var ms map[string]any
+	add(un(\`{"k":1,"j":[true]}\`, &ms))
+	var ls []any
+	add(un(\`[1,{"a":null}]\`, &ls))
+	var st struct{ X any }
+	add(un(\`{"X":{"deep":[1]}}\`, &st))
+
+	return strings.Join(out, "\\n")
+}
+
+type MyBytes []byte
+
+func RunU8() string {
+	var out []string
+	add := func(s string) { out = append(out, s) }
+
+	var b []byte
+	add(un(\`"aGVsbG8="\`, &b))
+	add(string(b))
+	add(un("null", &b))
+	add(un("[104,105]", &b))
+	add(string(b))
+	add(un("5", &b))
+	var mb MyBytes
+	add(un(\`"aGk="\`, &mb))
+	var st struct{ B []byte \`json:"b"\` }
+	add(un(\`{"b":"AQID"}\`, &st))
+
+	return strings.Join(out, "\\n")
+}
+
+type BaseEmb struct {
+	ID   int    \`json:"id"\`
+	Name string \`json:"name"\`
+}
+type Extended struct {
+	BaseEmb
+	Title string \`json:"title"\`
+}
+type PE struct {
+	*BaseEmb
+	Z int
+}
+type Named struct {
+	BaseEmb \`json:"base"\`
+	Name    string \`json:"name"\`
+}
+type OuterEmb struct {
+	BaseEmb
+	Name string \`json:"name"\`
+}
+
+func RunU9() string {
+	var out []string
+	add := func(s string) { out = append(out, s) }
+
+	var e Extended
+	add(un(\`{"id":42,"title":"Book","name":"n"}\`, &e))
+	var pe PE
+	add(un(\`{"id":7,"Z":3}\`, &pe))
+	add(fmt.Sprint(pe.BaseEmb != nil, pe.ID))
+	var pe2 PE
+	add(un(\`{"Z":3}\`, &pe2))
+	add(fmt.Sprint(pe2.BaseEmb == nil))
+	var n Named
+	add(un(\`{"base":{"id":9},"name":"nm"}\`, &n))
+	var o OuterEmb
+	add(un(\`{"name":"outer","id":1}\`, &o))
+
+	return strings.Join(out, "\\n")
+}
+
+type Q struct {
+	I int      \`json:"i,string"\`
+	S string   \`json:"s,string"\`
+	B bool     \`json:"b,string"\`
+	F float64  \`json:"f,string"\`
+	U uint8    \`json:"u,string"\`
+	P *int     \`json:"p,string"\`
+}
+
+func RunU10() string {
+	var out []string
+	add := func(s string) { out = append(out, s) }
+
+	var q Q
+	add(un(\`{"i":"12","s":"\\\\"hi\\\\"","b":"true","f":"2.5","u":"7","p":"5"}\`, &q))
+	add(un(\`{"i":12}\`, &q))
+	add(un(\`{"i":"x"}\`, &q))
+	add(un(\`{"b":"yes"}\`, &q))
+	add(un(\`{"s":"hi"}\`, &q))
+	add(un(\`{"i":null,"p":null}\`, &q))
+	add(un(\`{"u":"300"}\`, &q))
+
+	return strings.Join(out, "\\n")
+}
+
+type Celsius float64
+type Label string
+type Level int8
+
+func RunU11() string {
+	var out []string
+	add := func(s string) { out = append(out, s) }
+
+	var c Celsius
+	add(un("36.6", &c))
+	var l Label
+	add(un(\`"x"\`, &l))
+	var lv Level
+	add(un("3", &lv))
+	var f32 []float32
+	add(un("[0.1, 16777217, 3.4e38, 1e39]", &f32))
+	var fs struct{ A float32 \`json:"a"\`; B *float32 \`json:"b"\` }
+	add(un(\`{"a":0.1,"b":2.2}\`, &fs))
+	var n []int
+	add(un("[1e2, 0, -0, 12]", &n))
+
+	return strings.Join(out, "\\n")
+}
+
+func RunU12() string {
+	var out []string
+	add := func(s string) { out = append(out, s) }
+
+	var n int
+	add(un("1", n))
+	var pn *int
+	add(un("1", pn))
+	add(un("1", nil))
+	add(un("{", pn))
+	add(un("1", &n))
+
+	return strings.Join(out, "\\n")
+}
+
+type Up struct{ S string }
+func (u *Up) UnmarshalJSON(b []byte) error {
+	u.S = strings.ToUpper(string(b))
+	return nil
+}
+type Strict struct{ N int }
+var errStrict = errors.New("strict says no")
+func (s *Strict) UnmarshalJSON(b []byte) error {
+	if string(b) == "0" {
+		return errStrict
+	}
+	s.N = len(b)
+	return nil
+}
+type Color int
+func (c *Color) UnmarshalJSON(b []byte) error {
+	*c = Color(len(b))
+	return nil
+}
+type Colors []Color
+type Doc struct {
+	U  Up             \`json:"u"\`
+	UP *Up            \`json:"up"\`
+	L  []Up           \`json:"l"\`
+	M  map[string]Up  \`json:"m"\`
+	C  Color          \`json:"c"\`
+	CS Colors         \`json:"cs"\`
+}
+type BaseRaw struct{ Raw string }
+func (b *BaseRaw) UnmarshalJSON(data []byte) error {
+	b.Raw = string(data)
+	return nil
+}
+type Wrap struct {
+	BaseRaw
+	Z int
+}
+
+func RunU13() string {
+	var out []string
+	add := func(s string) { out = append(out, s) }
+
+	var d Doc
+	add(un(\`{"u":"ab","up":"cd","l":["ef",{"x":1}],"m":{"k":[1, 2]},"c":7,"cs":[1,2]}\`, &d))
+	add(fmt.Sprint(d.U.S, d.UP.S, d.L[0].S, d.L[1].S, d.M["k"].S, int(d.C), int(d.CS[1])))
+	d2 := Doc{UP: &Up{S: "keep"}}
+	add(un(\`{"u":null,"up":null,"c":null}\`, &d2))
+	add(fmt.Sprint(d2.U.S, d2.UP == nil))
+	var top Up
+	add(un(\` "top" \`, &top))
+	add(top.S)
+	var st Strict
+	err := json.Unmarshal([]byte("0"), &st)
+	add(fmt.Sprint(errors.Is(err, errStrict), err))
+	var sts []Strict
+	err = json.Unmarshal([]byte("[12, 0]"), &sts)
+	add(fmt.Sprint(errors.Is(err, errStrict), err, err == errStrict))
+	var w Wrap
+	err = json.Unmarshal([]byte(\`{"Z": 3}\`), &w)
+	add(fmt.Sprint(err, w.Raw, w.Z))
+
+	return strings.Join(out, "\\n")
+}
+
+type PtRaw struct{ X, Y int }
+type Msg struct {
+	ID      int                        \`json:"id"\`
+	Payload json.RawMessage            \`json:"payload"\`
+	List    []json.RawMessage          \`json:"list"\`
+	M       map[string]json.RawMessage \`json:"m"\`
+	N       json.RawMessage            \`json:"n"\`
+}
+type Lazy struct {
+	Kind string          \`json:"kind"\`
+	Data json.RawMessage \`json:"data"\`
+}
+
+func RunU14() string {
+	var out []string
+	add := func(s string) { out = append(out, s) }
+
+	var m Msg
+	add(un(\`{"id":1,"payload": {"a" : [1, 2 ,3], "b":"x"} ,"list":[ 1 , "two" ,{"k":null}],"m":{"x": true ,"y":null},"n":null}\`, &m))
+	add(string(m.Payload))
+	add(string(m.List[0]) + "|" + string(m.List[1]) + "|" + string(m.List[2]))
+	add(string(m.M["x"]) + "|" + string(m.M["y"]))
+	add(string(m.N))
+	var raw json.RawMessage
+	add(un(\`  {"top" : [ ]}  \`, &raw))
+	add(string(raw))
+	add(un("null", &raw))
+	add(string(raw))
+	var m2 Msg
+	add(un(\`{"payload":null}\`, &m2))
+	add(string(m2.Payload))
+	b, err := json.Marshal(Msg{ID: 2, Payload: json.RawMessage(\`{ "z" : 1 }\`), N: nil})
+	add(string(b))
+	add(fmt.Sprint(err))
+	b, err = json.Marshal(json.RawMessage(\`[1, 2]\`))
+	add(string(b))
+	var nilRaw json.RawMessage
+	b, err = json.Marshal(nilRaw)
+	add(string(b))
+	b, err = json.Marshal(Msg{Payload: json.RawMessage(\`{bad\`)})
+	add(string(b))
+	add(fmt.Sprint(err))
+	var holder any
+	add(un(\`{"x":[1]}\`, &holder))
+	var lazy Lazy
+	add(un(\`{"kind":"point","data":{"X":1,"Y":2}}\`, &lazy))
+	var pt PtRaw
+	add(fmt.Sprint(json.Unmarshal(lazy.Data, &pt), pt.X, pt.Y))
+
+	return strings.Join(out, "\\n")
+}
+
+type Holder struct{ A, B, C, D, E, F any }
+
+func RunU15() string {
+	var out []string
+	add := func(s string) { out = append(out, s) }
+
+	var v any
+	add(un(\`[1, 2.5, -3e2, 1e21, 0.1, 123456789.125, 9007199254740993]\`, &v))
+	l := v.([]any)
+	add(fmt.Sprint(len(l), l[0].(float64), l[3].(float64), l[6].(float64) == 9007199254740992))
+	add(un(\`{"b":{"c":[true,false,null]},"a":"x\\u00e9\\ud83d\\ude00y"}\`, &v))
+	m := v.(map[string]any)
+	add(m["a"].(string))
+	add(fmt.Sprint(len(m["a"].(string)) > 0))
+	deep := m["b"].(map[string]any)["c"].([]any)
+	add(fmt.Sprint(deep[0], deep[1], deep[2] == nil))
+	var h Holder
+	add(un(\`{"A":1,"B":"s","C":[1,2],"D":{"k":"v"},"E":null,"F":true}\`, &h))
+	add(fmt.Sprint(h.A.(float64), h.B.(string), len(h.C.([]any)), h.D.(map[string]any)["k"], h.E == nil, h.F.(bool)))
+	var sl []any
+	add(un(\`[[1],[2,[3]],{}]\`, &sl))
+	var mm map[string]any
+	add(un(\`{"n":null,"x":[]}\`, &mm))
+	add(fmt.Sprint(len(mm), mm["n"] == nil, mm["x"] != nil))
+
+	return strings.Join(out, "\\n")
+}
+
+func RunU16() string {
+	var out []string
+	add := func(s string) { out = append(out, s) }
+
+	var v any = 5
+	add(un(\`{"a":1}\`, &v))
+	var e any
+	add(un("[]", &e))
+	add(fmt.Sprint(e != nil))
+
+	return strings.Join(out, "\\n")
+}
+
+type oneByte struct{ r io.Reader }
+
+func (o oneByte) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	n, err := o.r.Read(p[:1])
+	return n, err
+}
+
+type Item struct {
+	A int
+	B string
+}
+
+func RunU17() string {
+	dec := json.NewDecoder(oneByte{strings.NewReader(\`{"A":1,"B":"x"} {"A":2,"B":"y"}  {"B":"end"}\`)})
+	out := ""
+	for dec.More() {
+		var it Item
+		err := dec.Decode(&it)
+		out += fmt.Sprint(it.A, it.B, err, dec.InputOffset(), ";")
+	}
+	var v Item
+	return out + fmt.Sprint(dec.Decode(&v) == io.EOF)
+}
+`,
+	[
+		"RunU0",
+		"RunU1",
+		"RunU2",
+		"RunU3",
+		"RunU4",
+		"RunU5",
+		"RunU6",
+		"RunU7",
+		"RunU8",
+		"RunU9",
+		"RunU10",
+		"RunU11",
+		"RunU12",
+		"RunU13",
+		"RunU14",
+		"RunU15",
+		"RunU16",
+		"RunU17",
+	],
+);
+
+section("encoding/json in wasm packages");
+
+for (const target of ["wasm", "both"]) {
+	test(`MarshalIndent encodes and indents in a ${target} package`, async () => {
+		const src = `//gofront:target ${target}
+package lib
+
+import "encoding/json"
+
+type Item struct {
+	Name string \`json:"name"\`
+	Tags []int  \`json:"tags"\`
+}
+
+func Run() string {
+	b, err := json.MarshalIndent(Item{"a", []int{1, 2}}, ">", "  ")
+	if err != nil {
+		return "error: " + err.Error()
+	}
+	return string(b)
+}
 `;
+		assertEqual(
+			await runLib(src),
+			'{\n>  "name": "a",\n>  "tags": [\n>    1,\n>    2\n>  ]\n>}',
+		);
+	});
+}
+
+test("Marshal primitives and HTML-safe escaping", async () => {
 	assertEqual(
-		await runLib(src),
+		await runMarshal("RunM0"),
+		`42
+-7
+3.14
+"hello \\u003cb\\u003e\\u0026\\"q\\"\\n\\t\\\\"
+true
+null
+255
+-128
+"\\u2028 and \\u2029 and \\u0001"`,
+	);
+});
+test("Marshal 64-bit integers keep every digit", async () => {
+	assertEqual(
+		await runMarshal("RunM1"),
+		`9007199254740993
+-9223372036854775808
+18446744073709551615
+[1,9223372036854775807]`,
+	);
+});
+test("Marshal floats: shortest form, exponents, float32, NaN and Inf", async () => {
+	assertEqual(
+		await runMarshal("RunM2"),
+		`1e+21
+100000000000000000000
+0.000001
+1e-7
+100
+0.1
+0.1
+16777216
+3.4e+38
+1e-7
+[0.5,1.1,2.2]
+error: json: unsupported value: NaN
+error: json: unsupported value: +Inf
+error: json: unsupported value: -Inf`,
+	);
+});
+test("Marshal slices and arrays: nil, empty, populated", async () => {
+	assertEqual(
+		await runMarshal("RunM3"),
+		`null
+[]
+[1,2,3]
+["a","b","c"]
+[]
+[[1],null,[]]
+["\\u003c\\u003e","\\u0026"]`,
+	);
+});
+test("Marshal []byte as base64 and nil as null", async () => {
+	assertEqual(
+		await runMarshal("RunM4"),
+		`"aGVsbG8="
+null
+""
+"aGk="
+{"B":"AQID"}
+["YQ==","Yg=="]`,
+	);
+});
+test("Marshal maps: nil, empty, sorted keys, integer keys", async () => {
+	assertEqual(
+		await runMarshal("RunM5"),
+		`null
+{}
+{"a":1,"m":2,"z":3}
+{"-1":"neg","10":"ten","2":"two"}
+{"200":true,"3":false}
+{"x":[1],"y":null}
+{"a":2,"b":1}
+{"o":{"i":1}}
+{"\\u003ck\\u003e":"\\u003cv\\u003e"}`,
+	);
+});
+test("Marshal struct tags: rename, omitempty, dash, unexported", async () => {
+	assertEqual(
+		await runMarshal("RunM6"),
+		`{"name":"","-":"","Plain":0,"inner":{"A":0}}
+{"name":"n","count":2,"tags":["t"],"opt":0,"flag":true,"-":"d","Plain":9,"inner":{"A":0}}
+{"name":"ptr","-":"","Plain":0,"inner":{"A":0}}
+[{"name":"a","-":"","Plain":0,"inner":{"A":0}},{"name":"b","-":"","Plain":0,"inner":{"A":0}}]
+{"k":{"name":"v","-":"","Plain":0,"inner":{"A":0}}}`,
+	);
+});
+test("Marshal omitempty keeps empty struct values and zero-length arrays out", async () => {
+	assertEqual(
+		await runMarshal("RunM7"),
+		`{"St":{},"A":[0]}
+{"I":1,"F":0.5,"S":"x","B":true,"P":{},"St":{},"A":[0]}`,
+	);
+});
+test("Marshal embedded structs: promotion, tags, shadowing, nil pointers", async () => {
+	assertEqual(
+		await runMarshal("RunM8"),
+		`{"id":42,"name":"","title":"Book"}
+{"base":{"id":99,"name":""},"name":"Box"}
+{"id":0,"name":"outer"}
+{"Z":4}
+{"id":2,"name":"k","Z":3}
+{"W":0}
+{"id":5,"name":"","X":1}`,
+	);
+});
+test("Marshal recursive types and pointers", async () => {
+	assertEqual(
+		await runMarshal("RunM9"),
+		`{"Val":1,"Next":{"Val":2,"Next":{"Val":3,"Next":null}}}
+null
+7
+[7,null]
+{"Name":"","Kids":[{"Name":"a","Kids":null},{"Name":"b","Kids":[{"Name":"c","Kids":null}]}]}`,
+	);
+});
+test("Marshal named basic types", async () => {
+	assertEqual(
+		await runMarshal("RunM10"),
+		`36.6
+[1,2.5]
+"x\\u003cy"
+3
+{"L":4,"S":"s"}`,
+	);
+});
+test("Marshal calls MarshalJSON on value and pointer receivers", async () => {
+	assertEqual(
+		await runMarshal("RunM11"),
+		`"color-3"
+{"C":"color-1","T":{"V":2},"PT":{"temp":3}}
+{"C":"color-1","T":{"temp":2},"PT":null}
+["color-1","color-2"]
+{"a":"color-5"}
+null
+{"temp":9}
+{"V":9}
+[{"temp":1}]
+[{"temp":1}]`,
+	);
+});
+test("Marshal compacts and validates MarshalJSON output and wraps its errors", async () => {
+	assertEqual(
+		await runMarshal("RunM12"),
+		`{"a":[1,2],"s":"\\u003c\\u0026\\u003e"}
+error: json: error calling MarshalJSON for type lib.Invalid: invalid character 'o' looking for beginning of object key string
+error: json: error calling MarshalJSON for type lib.Failing: boom
+error: json: error calling MarshalJSON for type lib.Failing: boom
+error: json: error calling MarshalJSON for type lib.Failing: boom
+true`,
+	);
+});
+test("Marshal quoted fields (,string)", async () => {
+	assertEqual(
+		await runMarshal("RunM13"),
+		`{"i":"12","s":"\\"hi\\"","b":"true","f":"2.5","u":"7","p":"5"}
+{"i":"0","s":"\\"\\"","b":"false","f":"0","u":"0","p":null}`,
+	);
+});
+test("Marshal any values: scalars, slices, maps and registered struct types", async () => {
+	assertEqual(
+		await runMarshal("RunM14"),
+		`{"f":2.5,"l":[1,"two",null],"m":{"k":true},"n":1,"s":"x"}
+{"list":[{"street":"L"}],"person":{"street":"S"},"ptr":{"street":"P","city":"C"}}
+{"V":12,"S":{"S":2}}
+{"V":null,"S":null}
+["a","b"]
+{"street":"dyn"}
+1152921504606846976
+["c",9,1.5]`,
+	);
+});
+test("Marshal unsupported types report Go's error", async () => {
+	assertEqual(
+		await runMarshal("RunM15"),
 		`error: json: unsupported type: func()
 error: json: unsupported type: func()
 error: json: unsupported type: map[bool]int
 error: json: unsupported type: complex128`,
 	);
 });
-
 test("Marshal of a nil slice of an unsupported element type in an any matches Go", async () => {
 	await assertAllTargetsOutput(
 		`package main
@@ -979,105 +1293,14 @@ func main() {
 });
 
 test("Valid", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
-
-
-
-func Run() string {
-	var out []string
-	add := func(s string) { out = append(out, s) }
-
-	add(fmt.Sprint(json.Valid([]byte(\`{"a":[1,2,{"b":null}]}\`)), json.Valid([]byte(\`{"a":\`)), json.Valid([]byte(" 1 ")), json.Valid([]byte("01")), json.Valid([]byte("")), json.Valid([]byte(\`"\\\\ud800"\`)), json.Valid([]byte("nul"))))
-
-	return strings.Join(out, "\\n")
-}
-`;
-	assertEqual(await runLib(src), `true false true false false true false`);
-});
-
-test("Unmarshal scalars into pointers", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
-
-
-func un(data string, v any) string {
-	err := json.Unmarshal([]byte(data), v)
-	b, _ := json.Marshal(v)
-	if err != nil {
-		return "error: " + err.Error() + " | " + string(b)
-	}
-	return string(b)
-}
-
-
-func Run() string {
-	var out []string
-	add := func(s string) { out = append(out, s) }
-
-	var i int
-	var i8 int8
-	var u uint
-	var u8 uint8
-	var f float64
-	var f32 float32
-	var s string
-	var b bool
-	add(un("42", &i))
-	add(un("-128", &i8))
-	add(un("7", &u))
-	add(un("255", &u8))
-	add(un("2.5", &f))
-	add(un("0.1", &f32))
-	add(un(\`"h\\u00e9llo \\\\n \\\\u0041"\`, &s))
-	add(un("true", &b))
-	add(un("  [1, 2]  ", &s))
-	var i64 int64
-	var u64 uint64
-	add(un("9223372036854775807", &i64))
-	add(un("18446744073709551615", &u64))
-	var big float64
-	add(un("123456789012345678901234567890", &big))
-	add(un("1e400", &big))
-	add(un("-1.5E-3", &big))
-
-	return strings.Join(out, "\\n")
-}
-`;
 	assertEqual(
-		await runLib(src),
+		await runUnmarshal("RunU0"),
+		`true false true false false true false`,
+	);
+});
+test("Unmarshal scalars into pointers", async () => {
+	assertEqual(
+		await runUnmarshal("RunU1"),
 		`42
 -128
 7
@@ -1094,64 +1317,9 @@ error: json: cannot unmarshal number 1e400 into Go value of type float64 | 1.234
 -0.0015`,
 	);
 });
-
 test("Unmarshal integer range and fraction errors", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
-
-
-func un(data string, v any) string {
-	err := json.Unmarshal([]byte(data), v)
-	b, _ := json.Marshal(v)
-	if err != nil {
-		return "error: " + err.Error() + " | " + string(b)
-	}
-	return string(b)
-}
-
-
-func Run() string {
-	var out []string
-	add := func(s string) { out = append(out, s) }
-
-	var i8 int8
-	var u8 uint8
-	var i int
-	var u uint
-	add(un("128", &i8))
-	add(un("-129", &i8))
-	add(un("256", &u8))
-	add(un("-1", &u8))
-	add(un("1.5", &i))
-	add(un("1e2", &i))
-	add(un("-1", &u))
-	add(un("9223372036854775808", &i))
-	add(un("true", &i))
-	add(un(\`"1"\`, &i))
-	add(un("[1]", &i))
-	add(un("{}", &i))
-
-	return strings.Join(out, "\\n")
-}
-`;
 	assertEqual(
-		await runLib(src),
+		await runUnmarshal("RunU2"),
 		`error: json: cannot unmarshal number 128 into Go value of type int8 | 0
 error: json: cannot unmarshal number -129 into Go value of type int8 | 0
 error: json: cannot unmarshal number 256 into Go value of type uint8 | 0
@@ -1166,65 +1334,9 @@ error: json: cannot unmarshal array into Go value of type int | 0
 error: json: cannot unmarshal object into Go value of type int | 0`,
 	);
 });
-
 test("Unmarshal syntax errors", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
-
-
-func un(data string, v any) string {
-	err := json.Unmarshal([]byte(data), v)
-	b, _ := json.Marshal(v)
-	if err != nil {
-		return "error: " + err.Error() + " | " + string(b)
-	}
-	return string(b)
-}
-
-
-func Run() string {
-	var out []string
-	add := func(s string) { out = append(out, s) }
-
-	var v any
-	add(un("", &v))
-	add(un("{", &v))
-	add(un("[1,", &v))
-	add(un("[1 2]", &v))
-	add(un("{\\"a\\" 1}", &v))
-	add(un("{\\"a\\":1,}", &v))
-	add(un("nul", &v))
-	add(un("tru", &v))
-	add(un("'x'", &v))
-	add(un("01", &v))
-	add(un("1.", &v))
-	add(un("-", &v))
-	add(un("\\"abc", &v))
-	add(un("\\"a\\\\qb\\"", &v))
-	add(un("[1] x", &v))
-	add(un("\\"\\\\u12\\"", &v))
-
-	return strings.Join(out, "\\n")
-}
-`;
 	assertEqual(
-		await runLib(src),
+		await runUnmarshal("RunU3"),
 		`error: unexpected end of JSON input | null
 error: unexpected end of JSON input | null
 error: unexpected end of JSON input | null
@@ -1243,75 +1355,9 @@ error: invalid character 'x' after top-level value | null
 error: invalid character '"' in \\u hexadecimal character escape | null`,
 	);
 });
-
 test("Unmarshal into struct: tags, case-insensitive match, unknown fields, null", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
-
-type Addr struct {
-	Street string \`json:"street"\`
-	City   string \`json:"city,omitempty"\`
-}
-type P struct {
-	Name  string         \`json:"name"\`
-	Age   int            \`json:"age"\`
-	Score float64
-	OK    bool           \`json:"ok"\`
-	Tags  []string       \`json:"tags"\`
-	Addr  Addr           \`json:"addr"\`
-	Home  *Addr          \`json:"home"\`
-	M     map[string]int \`json:"m"\`
-	Any   any            \`json:"any"\`
-	skip  int
-	Dash  string         \`json:"-"\`
-}
-
-func un(data string, v any) string {
-	err := json.Unmarshal([]byte(data), v)
-	b, _ := json.Marshal(v)
-	if err != nil {
-		return "error: " + err.Error() + " | " + string(b)
-	}
-	return string(b)
-}
-
-
-func Run() string {
-	var out []string
-	add := func(s string) { out = append(out, s) }
-
-	var p P
-	add(un(\`{"name":"Ann","AGE":31,"Score":1.5,"ok":true,"tags":["a","b"],"extra":{"deep":[1,{"x":2}]},"nick":null}\`, &p))
-	add(un(\`{"NAME":"Bob","Age":"x"}\`, &p))
-	p2 := P{Name: "keep", Age: 9, Tags: []string{"old"}, Home: &Addr{Street: "S"}, M: map[string]int{"k": 1}, Any: 5}
-	add(un(\`{"name":null,"age":null,"tags":null,"home":null,"m":null,"any":null}\`, &p2))
-	var p3 P
-	add(un(\`{"name":"a","name":"b"}\`, &p3))
-	add(un(\`{"home":{"street":"H","city":"C"},"addr":{"street":"A"}}\`, &p3))
-	add(un(\`[]\`, &p3))
-	add(un("null", &p3))
-
-	return strings.Join(out, "\\n")
-}
-`;
 	assertEqual(
-		await runLib(src),
+		await runUnmarshal("RunU4"),
 		`{"name":"Ann","age":31,"Score":1.5,"ok":true,"tags":["a","b"],"addr":{"street":""},"home":null,"m":null,"any":null}
 error: json: cannot unmarshal string into Go struct field P.age of type int | {"name":"Bob","age":31,"Score":1.5,"ok":true,"tags":["a","b"],"addr":{"street":""},"home":null,"m":null,"any":null}
 {"name":"keep","age":9,"Score":0,"ok":false,"tags":null,"addr":{"street":""},"home":null,"m":null,"any":null}
@@ -1321,73 +1367,9 @@ error: json: cannot unmarshal array into Go value of type lib.P | {"name":"b","a
 {"name":"b","age":0,"Score":0,"ok":false,"tags":null,"addr":{"street":"A"},"home":{"street":"H","city":"C"},"m":null,"any":null}`,
 	);
 });
-
 test("Unmarshal slices, arrays, maps and pointers", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
-
-type Pt struct{ X, Y int }
-
-func un(data string, v any) string {
-	err := json.Unmarshal([]byte(data), v)
-	b, _ := json.Marshal(v)
-	if err != nil {
-		return "error: " + err.Error() + " | " + string(b)
-	}
-	return string(b)
-}
-
-
-func Run() string {
-	var out []string
-	add := func(s string) { out = append(out, s) }
-
-	var s []int
-	add(un("[1,2,3]", &s))
-	add(un("[]", &s))
-	add(un("null", &s))
-	var s2 [][]string
-	add(un(\`[["a"],[],null,["b","c"]]\`, &s2))
-	var a [3]int
-	add(un("[1,2]", &a))
-	add(un("[1,2,3,4,5]", &a))
-	var m map[string]int
-	add(un(\`{"b":2,"a":1}\`, &m))
-	add(un("{}", &m))
-	add(un("null", &m))
-	var m2 map[string][]Pt
-	add(un(\`{"x":[{"X":1,"Y":2}],"y":[]}\`, &m2))
-	var mi map[int]string
-	add(un(\`{"10":"ten","-2":"neg"}\`, &mi))
-	add(un(\`{"x":"bad"}\`, &mi))
-	var mu map[uint8]bool
-	add(un(\`{"7":true,"300":false}\`, &mu))
-	var sp []*Pt
-	add(un(\`[{"X":1},null,{"Y":2}]\`, &sp))
-	var ex map[string]int = map[string]int{"keep": 1}
-	add(un(\`{"new":2}\`, &ex))
-
-	return strings.Join(out, "\\n")
-}
-`;
 	assertEqual(
-		await runLib(src),
+		await runUnmarshal("RunU5"),
 		`[1,2,3]
 []
 null
@@ -1405,70 +1387,9 @@ error: json: cannot unmarshal number 300 into Go value of type uint8 | {"7":true
 {"keep":1,"new":2}`,
 	);
 });
-
 test("Unmarshal reports Go's type errors with the struct field path", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
-
-type In struct{ N int \`json:"n"\` }
-type Outer struct {
-	Name string            \`json:"name"\`
-	In   In                \`json:"in"\`
-	List []In              \`json:"list"\`
-	M    map[string]In     \`json:"m"\`
-	F    int8              \`json:"f"\`
-	U    uint              \`json:"u"\`
-	P    *int              \`json:"p"\`
-	Tags []string          \`json:"tags"\`
-}
-
-func un(data string, v any) string {
-	err := json.Unmarshal([]byte(data), v)
-	b, _ := json.Marshal(v)
-	if err != nil {
-		return "error: " + err.Error() + " | " + string(b)
-	}
-	return string(b)
-}
-
-
-func Run() string {
-	var out []string
-	add := func(s string) { out = append(out, s) }
-
-	var o Outer
-	add(un(\`{"name":5}\`, &o))
-	add(un(\`{"in":{"n":"x"}}\`, &o))
-	add(un(\`{"in":[1]}\`, &o))
-	add(un(\`{"list":[{"n":1},{"n":"bad"}]}\`, &o))
-	add(un(\`{"m":{"k":{"n":true}}}\`, &o))
-	add(un(\`{"name":5,"in":{"n":"x"}}\`, &o))
-	add(un(\`{"f":1.5}\`, &o))
-	add(un(\`{"u":-1}\`, &o))
-	add(un(\`{"p":"x"}\`, &o))
-	add(un(\`{"tags":{"a":1}}\`, &o))
-
-	return strings.Join(out, "\\n")
-}
-`;
 	assertEqual(
-		await runLib(src),
+		await runUnmarshal("RunU6"),
 		`error: json: cannot unmarshal number into Go struct field Outer.name of type string | {"name":"","in":{"n":0},"list":null,"m":null,"f":0,"u":0,"p":null,"tags":null}
 error: json: cannot unmarshal string into Go struct field In.in.n of type int | {"name":"","in":{"n":0},"list":null,"m":null,"f":0,"u":0,"p":null,"tags":null}
 error: json: cannot unmarshal array into Go struct field Outer.in of type lib.In | {"name":"","in":{"n":0},"list":null,"m":null,"f":0,"u":0,"p":null,"tags":null}
@@ -1481,68 +1402,9 @@ error: json: cannot unmarshal string into Go struct field Outer.p of type int | 
 error: json: cannot unmarshal object into Go struct field Outer.tags of type []string | {"name":"","in":{"n":0},"list":[{"n":1},{"n":0}],"m":{"k":{"n":0}},"f":0,"u":0,"p":0,"tags":null}`,
 	);
 });
-
 test("Unmarshal into any: maps, slices, float64, strings, bools, nil", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
-
-
-func un(data string, v any) string {
-	err := json.Unmarshal([]byte(data), v)
-	b, _ := json.Marshal(v)
-	if err != nil {
-		return "error: " + err.Error() + " | " + string(b)
-	}
-	return string(b)
-}
-
-
-func Run() string {
-	var out []string
-	add := func(s string) { out = append(out, s) }
-
-	var v any
-	add(un(\`{"a":[1,"two",true,null,{"b":2.5}],"c":"d"}\`, &v))
-	add(un("12345678901234567890", &v))
-	add(un("[]", &v))
-	add(un("{}", &v))
-	add(un("null", &v))
-	add(un(\`"s"\`, &v))
-	m, ok := v.(map[string]any)
-	add(fmt.Sprint(m == nil, ok))
-	add(un(\`{"x":{"y":[1,2]}}\`, &v))
-	m = v.(map[string]any)
-	inner := m["x"].(map[string]any)
-	l := inner["y"].([]any)
-	add(fmt.Sprint(len(m), len(inner), len(l), l[0].(float64)+l[1].(float64)))
-	var ms map[string]any
-	add(un(\`{"k":1,"j":[true]}\`, &ms))
-	var ls []any
-	add(un(\`[1,{"a":null}]\`, &ls))
-	var st struct{ X any }
-	add(un(\`{"X":{"deep":[1]}}\`, &st))
-
-	return strings.Join(out, "\\n")
-}
-`;
 	assertEqual(
-		await runLib(src),
+		await runUnmarshal("RunU7"),
 		`{"a":[1,"two",true,null,{"b":2.5}],"c":"d"}
 12345678901234567000
 []
@@ -1557,60 +1419,9 @@ true false
 {"X":{"deep":[1]}}`,
 	);
 });
-
 test("Unmarshal []byte from base64 and number arrays", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
-
-type MyBytes []byte
-
-func un(data string, v any) string {
-	err := json.Unmarshal([]byte(data), v)
-	b, _ := json.Marshal(v)
-	if err != nil {
-		return "error: " + err.Error() + " | " + string(b)
-	}
-	return string(b)
-}
-
-
-func Run() string {
-	var out []string
-	add := func(s string) { out = append(out, s) }
-
-	var b []byte
-	add(un(\`"aGVsbG8="\`, &b))
-	add(string(b))
-	add(un("null", &b))
-	add(un("[104,105]", &b))
-	add(string(b))
-	add(un("5", &b))
-	var mb MyBytes
-	add(un(\`"aGk="\`, &mb))
-	var st struct{ B []byte \`json:"b"\` }
-	add(un(\`{"b":"AQID"}\`, &st))
-
-	return strings.Join(out, "\\n")
-}
-`;
 	assertEqual(
-		await runLib(src),
+		await runUnmarshal("RunU8"),
 		`"aGVsbG8="
 hello
 null
@@ -1621,80 +1432,9 @@ error: json: cannot unmarshal number into Go value of type []uint8 | "aGk="
 {"b":"AQID"}`,
 	);
 });
-
 test("Unmarshal embedded structs", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
-
-type Base struct {
-	ID   int    \`json:"id"\`
-	Name string \`json:"name"\`
-}
-type Extended struct {
-	Base
-	Title string \`json:"title"\`
-}
-type PE struct {
-	*Base
-	Z int
-}
-type Named struct {
-	Base \`json:"base"\`
-	Name string \`json:"name"\`
-}
-type Outer struct {
-	Base
-	Name string \`json:"name"\`
-}
-
-func un(data string, v any) string {
-	err := json.Unmarshal([]byte(data), v)
-	b, _ := json.Marshal(v)
-	if err != nil {
-		return "error: " + err.Error() + " | " + string(b)
-	}
-	return string(b)
-}
-
-
-func Run() string {
-	var out []string
-	add := func(s string) { out = append(out, s) }
-
-	var e Extended
-	add(un(\`{"id":42,"title":"Book","name":"n"}\`, &e))
-	var pe PE
-	add(un(\`{"id":7,"Z":3}\`, &pe))
-	add(fmt.Sprint(pe.Base != nil, pe.ID))
-	var pe2 PE
-	add(un(\`{"Z":3}\`, &pe2))
-	add(fmt.Sprint(pe2.Base == nil))
-	var n Named
-	add(un(\`{"base":{"id":9},"name":"nm"}\`, &n))
-	var o Outer
-	add(un(\`{"name":"outer","id":1}\`, &o))
-
-	return strings.Join(out, "\\n")
-}
-`;
 	assertEqual(
-		await runLib(src),
+		await runUnmarshal("RunU9"),
 		`{"id":42,"name":"n","title":"Book"}
 {"id":7,"name":"","Z":3}
 true 7
@@ -1704,64 +1444,9 @@ true
 {"id":1,"name":"outer"}`,
 	);
 });
-
 test("Unmarshal quoted fields (,string)", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
-
-type Q struct {
-	I int      \`json:"i,string"\`
-	S string   \`json:"s,string"\`
-	B bool     \`json:"b,string"\`
-	F float64  \`json:"f,string"\`
-	U uint8    \`json:"u,string"\`
-	P *int     \`json:"p,string"\`
-}
-
-func un(data string, v any) string {
-	err := json.Unmarshal([]byte(data), v)
-	b, _ := json.Marshal(v)
-	if err != nil {
-		return "error: " + err.Error() + " | " + string(b)
-	}
-	return string(b)
-}
-
-
-func Run() string {
-	var out []string
-	add := func(s string) { out = append(out, s) }
-
-	var q Q
-	add(un(\`{"i":"12","s":"\\\\"hi\\\\"","b":"true","f":"2.5","u":"7","p":"5"}\`, &q))
-	add(un(\`{"i":12}\`, &q))
-	add(un(\`{"i":"x"}\`, &q))
-	add(un(\`{"b":"yes"}\`, &q))
-	add(un(\`{"s":"hi"}\`, &q))
-	add(un(\`{"i":null,"p":null}\`, &q))
-	add(un(\`{"u":"300"}\`, &q))
-
-	return strings.Join(out, "\\n")
-}
-`;
 	assertEqual(
-		await runLib(src),
+		await runUnmarshal("RunU10"),
 		`error: invalid character 'h' after object key:value pair | {"i":"0","s":"\\"\\"","b":"false","f":"0","u":"0","p":null}
 error: json: invalid use of ,string struct tag, trying to unmarshal unquoted value into int | {"i":"0","s":"\\"\\"","b":"false","f":"0","u":"0","p":null}
 error: json: invalid use of ,string struct tag, trying to unmarshal "x" into int | {"i":"0","s":"\\"\\"","b":"false","f":"0","u":"0","p":null}
@@ -1771,63 +1456,9 @@ error: json: invalid use of ,string struct tag, trying to unmarshal "hi" into st
 error: json: cannot unmarshal number 300 into Go struct field Q.u of type uint8 | {"i":"0","s":"\\"\\"","b":"false","f":"0","u":"0","p":null}`,
 	);
 });
-
 test("Unmarshal named types, float32 and large numbers", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
-
-type Celsius float64
-type Label string
-type Level int8
-
-func un(data string, v any) string {
-	err := json.Unmarshal([]byte(data), v)
-	b, _ := json.Marshal(v)
-	if err != nil {
-		return "error: " + err.Error() + " | " + string(b)
-	}
-	return string(b)
-}
-
-
-func Run() string {
-	var out []string
-	add := func(s string) { out = append(out, s) }
-
-	var c Celsius
-	add(un("36.6", &c))
-	var l Label
-	add(un(\`"x"\`, &l))
-	var lv Level
-	add(un("3", &lv))
-	var f32 []float32
-	add(un("[0.1, 16777217, 3.4e38, 1e39]", &f32))
-	var fs struct{ A float32 \`json:"a"\`; B *float32 \`json:"b"\` }
-	add(un(\`{"a":0.1,"b":2.2}\`, &fs))
-	var n []int
-	add(un("[1e2, 0, -0, 12]", &n))
-
-	return strings.Join(out, "\\n")
-}
-`;
 	assertEqual(
-		await runLib(src),
+		await runUnmarshal("RunU11"),
 		`36.6
 "x"
 3
@@ -1836,55 +1467,9 @@ error: json: cannot unmarshal number 1e39 into Go value of type float32 | [0.1,1
 error: json: cannot unmarshal number 1e2 into Go value of type int | [0,0,0,12]`,
 	);
 });
-
 test("Unmarshal needs a non-nil pointer", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
-
-
-func un(data string, v any) string {
-	err := json.Unmarshal([]byte(data), v)
-	b, _ := json.Marshal(v)
-	if err != nil {
-		return "error: " + err.Error() + " | " + string(b)
-	}
-	return string(b)
-}
-
-
-func Run() string {
-	var out []string
-	add := func(s string) { out = append(out, s) }
-
-	var n int
-	add(un("1", n))
-	var pn *int
-	add(un("1", pn))
-	add(un("1", nil))
-	add(un("{", pn))
-	add(un("1", &n))
-
-	return strings.Join(out, "\\n")
-}
-`;
 	assertEqual(
-		await runLib(src),
+		await runUnmarshal("RunU12"),
 		`error: json: Unmarshal(non-pointer int) | 0
 error: json: Unmarshal(nil *int) | null
 error: json: Unmarshal(nil) | null
@@ -1892,104 +1477,9 @@ error: unexpected end of JSON input | null
 1`,
 	);
 });
-
 test("Unmarshal calls UnmarshalJSON with the raw value bytes", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-	"errors"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
-
-type Up struct{ S string }
-func (u *Up) UnmarshalJSON(b []byte) error {
-	u.S = strings.ToUpper(string(b))
-	return nil
-}
-type Strict struct{ N int }
-var errStrict = errors.New("strict says no")
-func (s *Strict) UnmarshalJSON(b []byte) error {
-	if string(b) == "0" {
-		return errStrict
-	}
-	s.N = len(b)
-	return nil
-}
-type Color int
-func (c *Color) UnmarshalJSON(b []byte) error {
-	*c = Color(len(b))
-	return nil
-}
-type Colors []Color
-type Doc struct {
-	U  Up             \`json:"u"\`
-	UP *Up            \`json:"up"\`
-	L  []Up           \`json:"l"\`
-	M  map[string]Up  \`json:"m"\`
-	C  Color          \`json:"c"\`
-	CS Colors         \`json:"cs"\`
-}
-type Base struct{ Raw string }
-func (b *Base) UnmarshalJSON(data []byte) error {
-	b.Raw = string(data)
-	return nil
-}
-type Wrap struct {
-	Base
-	Z int
-}
-
-func un(data string, v any) string {
-	err := json.Unmarshal([]byte(data), v)
-	b, _ := json.Marshal(v)
-	if err != nil {
-		return "error: " + err.Error() + " | " + string(b)
-	}
-	return string(b)
-}
-
-
-func Run() string {
-	var out []string
-	add := func(s string) { out = append(out, s) }
-
-	var d Doc
-	add(un(\`{"u":"ab","up":"cd","l":["ef",{"x":1}],"m":{"k":[1, 2]},"c":7,"cs":[1,2]}\`, &d))
-	add(fmt.Sprint(d.U.S, d.UP.S, d.L[0].S, d.L[1].S, d.M["k"].S, int(d.C), int(d.CS[1])))
-	d2 := Doc{UP: &Up{S: "keep"}}
-	add(un(\`{"u":null,"up":null,"c":null}\`, &d2))
-	add(fmt.Sprint(d2.U.S, d2.UP == nil))
-	var top Up
-	add(un(\` "top" \`, &top))
-	add(top.S)
-	var st Strict
-	err := json.Unmarshal([]byte("0"), &st)
-	add(fmt.Sprint(errors.Is(err, errStrict), err))
-	var sts []Strict
-	err = json.Unmarshal([]byte("[12, 0]"), &sts)
-	add(fmt.Sprint(errors.Is(err, errStrict), err, err == errStrict))
-	var w Wrap
-	err = json.Unmarshal([]byte(\`{"Z": 3}\`), &w)
-	add(fmt.Sprint(err, w.Raw, w.Z))
-
-	return strings.Join(out, "\\n")
-}
-`;
 	assertEqual(
-		await runLib(src),
+		await runUnmarshal("RunU13"),
 		`{"u":{"S":"\\"AB\\""},"up":{"S":"\\"CD\\""},"l":[{"S":"\\"EF\\""},{"S":"{\\"X\\":1}"}],"m":{"k":{"S":"[1, 2]"}},"c":1,"cs":[1,1]}
 "AB""CD""EF"{"X":1}[1, 2]1 1
 {"u":{"S":"NULL"},"up":null,"l":null,"m":null,"c":4,"cs":null}
@@ -2001,91 +1491,9 @@ true strict says no true
 <nil>{"Z": 3}0`,
 	);
 });
-
 test("Unmarshal keeps the exact bytes of a RawMessage", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
-
-type Pt struct{ X, Y int }
-type Msg struct {
-	ID      int                        \`json:"id"\`
-	Payload json.RawMessage            \`json:"payload"\`
-	List    []json.RawMessage          \`json:"list"\`
-	M       map[string]json.RawMessage \`json:"m"\`
-	N       json.RawMessage            \`json:"n"\`
-}
-type Lazy struct {
-	Kind string          \`json:"kind"\`
-	Data json.RawMessage \`json:"data"\`
-}
-
-func un(data string, v any) string {
-	err := json.Unmarshal([]byte(data), v)
-	b, _ := json.Marshal(v)
-	if err != nil {
-		return "error: " + err.Error() + " | " + string(b)
-	}
-	return string(b)
-}
-
-
-func Run() string {
-	var out []string
-	add := func(s string) { out = append(out, s) }
-
-	var m Msg
-	add(un(\`{"id":1,"payload": {"a" : [1, 2 ,3], "b":"x"} ,"list":[ 1 , "two" ,{"k":null}],"m":{"x": true ,"y":null},"n":null}\`, &m))
-	add(string(m.Payload))
-	add(string(m.List[0]) + "|" + string(m.List[1]) + "|" + string(m.List[2]))
-	add(string(m.M["x"]) + "|" + string(m.M["y"]))
-	add(string(m.N))
-	var raw json.RawMessage
-	add(un(\`  {"top" : [ ]}  \`, &raw))
-	add(string(raw))
-	add(un("null", &raw))
-	add(string(raw))
-	var m2 Msg
-	add(un(\`{"payload":null}\`, &m2))
-	add(string(m2.Payload))
-	b, err := json.Marshal(Msg{ID: 2, Payload: json.RawMessage(\`{ "z" : 1 }\`), N: nil})
-	add(string(b))
-	add(fmt.Sprint(err))
-	b, err = json.Marshal(json.RawMessage(\`[1, 2]\`))
-	add(string(b))
-	var nilRaw json.RawMessage
-	b, err = json.Marshal(nilRaw)
-	add(string(b))
-	b, err = json.Marshal(Msg{Payload: json.RawMessage(\`{bad\`)})
-	add(string(b))
-	add(fmt.Sprint(err))
-	var holder any
-	add(un(\`{"x":[1]}\`, &holder))
-	var lazy Lazy
-	add(un(\`{"kind":"point","data":{"X":1,"Y":2}}\`, &lazy))
-	var pt Pt
-	add(fmt.Sprint(json.Unmarshal(lazy.Data, &pt), pt.X, pt.Y))
-
-	return strings.Join(out, "\\n")
-}
-`;
 	assertEqual(
-		await runLib(src),
+		await runUnmarshal("RunU14"),
 		`{"id":1,"payload":{"a":[1,2,3],"b":"x"},"list":[1,"two",{"k":null}],"m":{"x":true,"y":null},"n":null}
 {"a" : [1, 2 ,3], "b":"x"}
 1|"two"|{"k":null}
@@ -2108,67 +1516,9 @@ json: error calling MarshalJSON for type json.RawMessage: invalid character 'b' 
 <nil> 1 2`,
 	);
 });
-
 test("Unmarshal decodes numbers in any as float64 and keeps nested structure", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
-
-type Holder struct{ A, B, C, D, E, F any }
-
-func un(data string, v any) string {
-	err := json.Unmarshal([]byte(data), v)
-	b, _ := json.Marshal(v)
-	if err != nil {
-		return "error: " + err.Error() + " | " + string(b)
-	}
-	return string(b)
-}
-
-
-func Run() string {
-	var out []string
-	add := func(s string) { out = append(out, s) }
-
-	var v any
-	add(un(\`[1, 2.5, -3e2, 1e21, 0.1, 123456789.125, 9007199254740993]\`, &v))
-	l := v.([]any)
-	add(fmt.Sprint(len(l), l[0].(float64), l[3].(float64), l[6].(float64) == 9007199254740992))
-	add(un(\`{"b":{"c":[true,false,null]},"a":"x\\u00e9\\ud83d\\ude00y"}\`, &v))
-	m := v.(map[string]any)
-	add(m["a"].(string))
-	add(fmt.Sprint(len(m["a"].(string)) > 0))
-	deep := m["b"].(map[string]any)["c"].([]any)
-	add(fmt.Sprint(deep[0], deep[1], deep[2] == nil))
-	var h Holder
-	add(un(\`{"A":1,"B":"s","C":[1,2],"D":{"k":"v"},"E":null,"F":true}\`, &h))
-	add(fmt.Sprint(h.A.(float64), h.B.(string), len(h.C.([]any)), h.D.(map[string]any)["k"], h.E == nil, h.F.(bool)))
-	var sl []any
-	add(un(\`[[1],[2,[3]],{}]\`, &sl))
-	var mm map[string]any
-	add(un(\`{"n":null,"x":[]}\`, &mm))
-	add(fmt.Sprint(len(mm), mm["n"] == nil, mm["x"] != nil))
-
-	return strings.Join(out, "\\n")
-}
-`;
 	assertEqual(
-		await runLib(src),
+		await runUnmarshal("RunU15"),
 		`[1,2.5,-300,1e+21,0.1,123456789.125,9007199254740992]
 7 1 1e+21 true
 {"a":"xé😀y","b":{"c":[true,false,null]}}
@@ -2182,59 +1532,14 @@ true false true
 2 true true`,
 	);
 });
-
 test("Unmarshal into any keeps an existing pointer target out of the way", async () => {
-	const src = `//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"strings"
-)
-
-var _ = fmt.Sprint
-var _ = strings.Join
-
-func show(b []byte, err error) string {
-	if err != nil {
-		return "error: " + err.Error()
-	}
-	return string(b)
-}
-
-
-func un(data string, v any) string {
-	err := json.Unmarshal([]byte(data), v)
-	b, _ := json.Marshal(v)
-	if err != nil {
-		return "error: " + err.Error() + " | " + string(b)
-	}
-	return string(b)
-}
-
-
-func Run() string {
-	var out []string
-	add := func(s string) { out = append(out, s) }
-
-	var v any = 5
-	add(un(\`{"a":1}\`, &v))
-	var e any
-	add(un("[]", &e))
-	add(fmt.Sprint(e != nil))
-
-	return strings.Join(out, "\\n")
-}
-`;
 	assertEqual(
-		await runLib(src),
+		await runUnmarshal("RunU16"),
 		`{"a":1}
 []
 true`,
 	);
 });
-
 test("Unmarshal into a pointer to a pointer reports a diagnostic", async () => {
 	let err = "";
 	try {
@@ -2584,46 +1889,11 @@ true strict says no
 });
 
 test("Decoder reads a multi-value stream from a one-byte reader", async () => {
-	const out = await runLib(`//gofront:target wasm
-package lib
-
-import (
-	"encoding/json"
-	"fmt"
-	"io"
-	"strings"
-)
-
-type oneByte struct{ r io.Reader }
-
-func (o oneByte) Read(p []byte) (int, error) {
-	if len(p) == 0 {
-		return 0, nil
-	}
-	n, err := o.r.Read(p[:1])
-	return n, err
-}
-
-type Item struct {
-	A int
-	B string
-}
-
-func Run() string {
-	dec := json.NewDecoder(oneByte{strings.NewReader(\`{"A":1,"B":"x"} {"A":2,"B":"y"}  {"B":"end"}\`)})
-	out := ""
-	for dec.More() {
-		var it Item
-		err := dec.Decode(&it)
-		out += fmt.Sprint(it.A, it.B, err, dec.InputOffset(), ";")
-	}
-	var v Item
-	return out + fmt.Sprint(dec.Decode(&v) == io.EOF)
-}
-`);
-	assertEqual(out, "1x<nil> 15;2y<nil> 31;0end<nil> 44;true");
+	assertEqual(
+		await runUnmarshal("RunU17"),
+		"1x<nil> 15;2y<nil> 31;0end<nil> 44;true",
+	);
 });
-
 test("Types that reach `any` only through a function result or variable encode", async () => {
 	const src = `//gofront:target wasm
 package lib

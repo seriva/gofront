@@ -5,7 +5,6 @@ import {
 	assertErrorContains,
 	compile,
 	section,
-	summarize,
 	test,
 } from "../helpers.js";
 
@@ -120,5 +119,3 @@ func main() {
 		"int32 1 float64 97\n",
 	);
 });
-
-summarize();

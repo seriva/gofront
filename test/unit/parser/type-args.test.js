@@ -10,7 +10,6 @@ import {
 	Lexer,
 	Parser,
 	section,
-	summarize,
 	test,
 } from "../helpers.js";
 
@@ -649,5 +648,3 @@ test("parenthesized operands elsewhere still parse", async () => {
 		"8 4\n",
 	);
 });
-
-summarize();

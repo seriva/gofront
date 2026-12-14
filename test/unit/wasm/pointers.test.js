@@ -454,7 +454,6 @@ test("a method expression called with an untyped nil receiver", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type U struct{ X int }
 
@@ -469,9 +468,9 @@ type Box[T any] struct{ V T }
 func (b *Box[T]) IsNil() bool { return b == nil }
 
 func main() {
-	fmt.Println((*U).IsNil(nil))
-	fmt.Println((*undefined).IsNil(nil))
-	fmt.Println((*Box[int]).IsNil(nil))
+	println((*U).IsNil(nil))
+	println((*undefined).IsNil(nil))
+	println((*Box[int]).IsNil(nil))
 }
 `,
 		"true\ntrue\ntrue\n",
@@ -482,16 +481,15 @@ test("a method expression called with a typed receiver or a stored func", async 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type U struct{ X int }
 
 func (u *U) IsNil() bool { return u == nil }
 
 func main() {
-	fmt.Println((*U).IsNil(&U{}), (*U).IsNil((*U)(nil)))
+	println((*U).IsNil(&U{}), (*U).IsNil((*U)(nil)))
 	f := (*U).IsNil
-	fmt.Println(f(nil), f(&U{}))
+	println(f(nil), f(&U{}))
 }
 `,
 		"false true\ntrue false\n",
@@ -504,13 +502,12 @@ test("dereferencing a defined pointer type reads the pointee", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	type P1 *int
 	x := 3
 	var p P1 = &x
-	fmt.Println(*p)
+	println(*p)
 }
 `,
 		"3\n",
@@ -521,16 +518,15 @@ test("a defined pointer type declared at package level reads the pointee", async
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type P1 *int
 
 func main() {
 	x := 3
 	var p P1 = &x
-	fmt.Println(*p)
+	println(*p)
 	var q P1
-	fmt.Println(q == nil)
+	println(q == nil)
 }
 `,
 		"3\ntrue\n",
@@ -541,7 +537,6 @@ test("a pointer type defined from another defined pointer type or a generic read
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type P1 *int
 type P2 P1
@@ -550,9 +545,9 @@ type Opt[T any] *T
 func main() {
 	x := 3
 	var p P2 = &x
-	fmt.Println(*p)
+	println(*p)
 	var o Opt[int] = &x
-	fmt.Println(*o)
+	println(*o)
 }
 `,
 		"3\n3\n",
@@ -563,7 +558,6 @@ test("write, compound assignment and inc/dec through a defined pointer type", as
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type P1 *int
 
@@ -572,7 +566,7 @@ func main() {
 	*p = 4
 	*p += 2
 	*p++
-	fmt.Println(*p)
+	println(*p)
 }
 `,
 		"7\n",
@@ -583,20 +577,19 @@ test("a nil defined pointer type panics on dereference and recovers", async () =
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type P1 *int
 
 func try(p P1) {
-	defer func() { fmt.Println(recover() != nil) }()
+	defer func() { println(recover() != nil) }()
 	*p = 1
 }
 
 func main() {
 	try(nil)
 	var p P1
-	defer func() { fmt.Println(recover() != nil) }()
-	fmt.Println(*p)
+	defer func() { println(recover() != nil) }()
+	println(*p)
 }
 `,
 		"true\ntrue\n",
@@ -607,7 +600,6 @@ test("selectors through a defined pointer to a struct read, write and compound-a
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type S struct{ X int }
 type PS *S
@@ -615,11 +607,11 @@ type PS *S
 func main() {
 	s := S{3}
 	var p PS = &s
-	fmt.Println(p.X)
+	println(p.X)
 	p.X = 9
 	p.X += 2
 	p.X++
-	fmt.Println(p.X, s.X)
+	println(p.X, s.X)
 }
 `,
 		"3\n12 12\n",
@@ -630,7 +622,6 @@ test("a defined pointer to a struct as a parameter and dereferenced whole", asyn
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type S struct{ X, Y int }
 type PS *S
@@ -640,12 +631,12 @@ func get(p PS) int { return p.X + p.Y }
 func main() {
 	s := S{3, 4}
 	var p PS = &s
-	fmt.Println(get(p))
+	println(get(p))
 	t := *p
 	t.X = 100
-	fmt.Println(s.X, t.X)
+	println(s.X, t.X)
 	*p = S{7, 8}
-	fmt.Println(s.X, s.Y)
+	println(s.X, s.Y)
 }
 `,
 		"7\n3 100\n7 8\n",
@@ -751,7 +742,6 @@ test("a method through a plain pointer still resolves", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type S struct{ X int }
 
@@ -760,7 +750,7 @@ func (s *S) M() int { return s.X }
 func main() {
 	s := S{3}
 	p := &s
-	fmt.Println(p.M(), p.X)
+	println(p.M(), p.X)
 }
 `,
 		"3 3\n",
@@ -771,7 +761,6 @@ test("promoted fields read, write and compound-assign through a defined pointer"
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Inner struct{ A int }
 type Outer struct{ Inner }
@@ -780,12 +769,12 @@ type PO *Outer
 func main() {
 	o := Outer{Inner{9}}
 	var p PO = &o
-	fmt.Println(p.A)
+	println(p.A)
 	p.A = 12
-	fmt.Println(o.A)
+	println(o.A)
 	p.A += 3
 	p.A++
-	fmt.Println(o.A, p.Inner.A)
+	println(o.A, p.Inner.A)
 }
 `,
 		"9\n12\n16 16\n",
@@ -796,20 +785,19 @@ test("a defined pointer to an array indexes, slices, measures and stores", async
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type PA *[3]int
 
 func main() {
 	a := [3]int{10, 20, 30}
 	var p PA = &a
-	fmt.Println(p[1], len(p), cap(p))
+	println(p[1], len(p), cap(p))
 	p[1] = 5
 	p[2] += 4
-	fmt.Println(a[1], a[2])
+	println(a[1], a[2])
 	s := p[:]
 	s[0] = 1
-	fmt.Println(a[0], len(s), len(p[1:]))
+	println(a[0], len(s), len(p[1:]))
 }
 `,
 		"20 3 3\n5 34\n1 3 2\n",
@@ -820,7 +808,6 @@ test("range over a defined pointer to an array", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type PA *[3]int
 
@@ -828,13 +815,13 @@ func main() {
 	a := [3]int{4, 5, 6}
 	var p PA = &a
 	for i, v := range p {
-		fmt.Println(i, v)
+		println(i, v)
 	}
 	var q PA
 	for i := range q {
-		fmt.Println(i)
+		println(i)
 	}
-	fmt.Println(len(q), cap(q))
+	println(len(q), cap(q))
 }
 `,
 		"0 4\n1 5\n2 6\n0\n1\n2\n3 3\n",
@@ -845,14 +832,13 @@ test("a generic defined pointer to an array indexes and measures", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Opt[T any] *T
 
 func main() {
 	a := [2]int{7, 8}
 	var o Opt[[2]int] = &a
-	fmt.Println(o[0], len(o))
+	println(o[0], len(o))
 }
 `,
 		"7 2\n",
@@ -863,21 +849,20 @@ test("indexing or ranging with a variable over a nil defined array pointer panic
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type PA *[3]int
 
 func try(f func()) {
-	defer func() { fmt.Println(recover() != nil) }()
+	defer func() { println(recover() != nil) }()
 	f()
 }
 
 func main() {
 	var p PA
-	try(func() { fmt.Println(p[1]) })
+	try(func() { println(p[1]) })
 	try(func() {
 		for i, v := range p {
-			fmt.Println(i, v)
+			println(i, v)
 		}
 	})
 }
@@ -894,13 +879,12 @@ test("new of a defined func type is a nil closure box", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type F func() int
 
 func main() {
 	pf := new(F)
-	fmt.Println(*pf == nil)
+	println(*pf == nil)
 }
 `,
 		"true\n",
@@ -910,15 +894,14 @@ test("new of a func literal type stores and calls a closure", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type F func() int
 
 func main() {
 	pg := new(func() int)
-	fmt.Println(*pg == nil)
+	println(*pg == nil)
 	*pg = func() int { return 5 }
-	fmt.Println((*pg)())
+	println((*pg)())
 }
 `,
 		"true\n5\n",
@@ -928,7 +911,6 @@ test("a *F variable takes a closure through the pointer", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type F func() int
 
@@ -936,7 +918,7 @@ func main() {
 	var pf *F = new(F)
 	fn := func() int { return 7 }
 	*pf = fn
-	fmt.Println((*pf)(), *pf != nil)
+	println((*pf)(), *pf != nil)
 }
 `,
 		"7 true\n",
@@ -946,7 +928,6 @@ test("a struct field of type *F boxes a closure", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type F func() int
 
@@ -955,7 +936,7 @@ type holder struct{ P *F }
 func main() {
 	h := holder{new(F)}
 	*h.P = func() int { return 3 }
-	fmt.Println((*h.P)(), h.P != nil)
+	println((*h.P)(), h.P != nil)
 }
 `,
 		"3 true\n",
@@ -965,7 +946,6 @@ test("a *F parameter replaces the caller's closure", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type F func() int
 
@@ -974,7 +954,7 @@ func set(p *F, f F) { *p = f }
 func main() {
 	pf := new(F)
 	set(pf, func() int { return 11 })
-	fmt.Println((*pf)())
+	println((*pf)())
 }
 `,
 		"11\n",
@@ -985,7 +965,6 @@ test("pointers to func-typed locals work on both and wasm (F72, S-wb25-S-wb28)",
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type F func() int
 
@@ -1010,9 +989,9 @@ func main() {
 	var f F = func() int { return 1 }
 	p := &f
 	*p = func() int { return 3 }
-	fmt.Println(f())
+	println(f())
 
-	fmt.Println(param(nil))
+	println(param(nil))
 
 	var h F = func() int { return 1 }
 	c := func() {
@@ -1020,23 +999,23 @@ func main() {
 		*ph = func() int { return 7 }
 	}
 	c()
-	fmt.Println(h())
+	println(h())
 
 	var g func() int = func() int { return 1 }
 	q := &g
 	*q = func() int { return 6 }
-	fmt.Println(g())
+	println(g())
 
 	var m F
 	m.Set(11)
-	fmt.Println(m())
+	println(m())
 
 	pm := &m
-	fmt.Println(pm.Val())
+	println(pm.Val())
 	mv := m.Set
 	mv(22)
 	pv := pm.Val
-	fmt.Println(pv())
+	println(pv())
 }
 `,
 		"3\n5\n7\n6\n11\n11\n22\n",
@@ -1108,7 +1087,6 @@ test("recursive pointer named types (F14, S-wb18)", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type P *P
 
@@ -1120,7 +1098,7 @@ func main() {
 	var q Q
 	var qq QQ
 	var qs QSlice
-	fmt.Println(p == nil, q == nil, qq == nil, qs == nil)
+	println(p == nil, q == nil, qq == nil, qs == nil)
 }
 `,
 		"true true true true\n",
@@ -1131,7 +1109,6 @@ test("recursive non-pointer named types (S-wb19) and struct control", async () =
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type N struct {
 	next *N
@@ -1149,7 +1126,7 @@ func main() {
 	var m M
 	var fn Fn
 	var n N
-	fmt.Println(len(l), len(r), len(m), fn == nil, n.next == nil)
+	println(len(l), len(r), len(m), fn == nil, n.next == nil)
 }
 `,
 		"0 0 0 true true\n",
@@ -1160,7 +1137,6 @@ test("recursive named types store and read values", async () => {
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type P *P
 
@@ -1181,7 +1157,7 @@ func main() {
 	var fn Fn
 	fn = func() Fn { return fn }
 
-	fmt.Println(*p == p, *q == q, len(l), len(l[0]), len(m), len(m["a"]), fn()() != nil)
+	println(*p == p, *q == q, len(l), len(l[0]), len(m), len(m["a"]), fn()() != nil)
 }
 `,
 		"true true 1 0 1 1 true\n",
@@ -1192,7 +1168,6 @@ test("recursive non-struct named types in struct fields, maps, generics, and met
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type L []L
 type M map[string]M
@@ -1239,7 +1214,7 @@ func main() {
 	f = func() Fn { return f }
 	mf[1] = f
 
-	fmt.Println(len(s.l), s.l.Depth(), len(b.v), len(w[0]), len(ml[1]), len(mm[1]["k"]), len(m2["z"]), mf[1]()() != nil)
+	println(len(s.l), s.l.Depth(), len(b.v), len(w[0]), len(ml[1]), len(mm[1]["k"]), len(m2["z"]), mf[1]()() != nil)
 }
 `,
 		"2 1 1 2 2 1 1 true\n",
@@ -1264,7 +1239,6 @@ test("mutually recursive non-struct named types across slices, maps, funcs, poin
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type AS []BS
 type BS []AS
@@ -1336,7 +1310,7 @@ func main() {
 		y []SimB
 	}{x: []SimA{sa}, y: []SimB{sb}})
 
-	fmt.Println(len(as), len(bs), len(am["x"]["y"]), af()() != nil, len(bp), *bp[0] != nil, *p1 == p2, *p2 == p1, pb[0] == pa, ma[1][0](ma) != nil, len(sa), len(sb))
+	println(len(as), len(bs), len(am["x"]["y"]), af()() != nil, len(bp), *bp[0] != nil, *p1 == p2, *p2 == p1, pb[0] == pa, ma[1][0](ma) != nil, len(sa), len(sb))
 }
 `,
 		"1 1 1 true 1 true true true true true 1 1\n",

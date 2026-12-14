@@ -1,6 +1,5 @@
 package main
 
-import "fmt"
 
 func count[T ~int](x T) int {
 	c := 0
@@ -12,21 +11,21 @@ func count[T ~int](x T) int {
 
 func main() {
 	for i := range 3 {
-		fmt.Print(i)
+		print(i)
 	}
 	n := 3
 	for i := range n {
-		fmt.Print(i)
+		print(i)
 	}
 	const m = 3
 	for i := range m {
-		fmt.Print(i)
+		print(i)
 	}
 	for i := range 'a' {
 		_ = i
 	}
-	fmt.Print(count(3))
-	fmt.Println()
+	print(count(3))
+	println()
 }
 
 // Output:

@@ -4,7 +4,7 @@
 **Status:** Draft  
 **Base branch:** main  
 **Related:** Scheduled from `plans/follow-ups.md` on 2026-12-11 (`/bs-plan follow-ups`, user kept only the entries confirmed not droppable; 30 of 46 entries scheduled, 16 dropped). Successor to [js-codegen-semantics-plan.md](../v2.2.0/js-codegen-semantics-plan.md) (Completed 2026-12-11). Runs after the 2.2.0 release.  
-**Release note:** More valid Go compiles and runs correctly. The type checker now rejects the same duplicate declarations Go rejects, and accepts the remaining valid type-parameter and `.d.ts` cases that were previously misdiagnosed. On WebAssembly, embedded and by-value structs, boundary conversions of `any`/null values, package-level nil pointers, and monomorphised generics no longer fail or produce wrong values. On JavaScript, fixed-width typed arrays keep Go's wrapping, argument copies match Go's aliasing, generic struct literals and templ render correctly, and `fmt` no longer misrenders interface values whose method names collide with `Object.prototype` members. `encoding/json` now decodes `any` fields produced in another package.
+**Release note:** More valid Go compiles and runs correctly across both JavaScript and WebAssembly, including embedded and by-value structs, generic struct literals, typed-array wrapping, argument aliasing, templ handlers, and cross-package `encoding/json` decoding into `any`. The type checker now also rejects the same duplicate declarations Go rejects and accepts valid type-parameter and `.d.ts` uses that were previously misdiagnosed.
 
 ---
 
@@ -25,8 +25,8 @@ Close the open follow-up ledger after the v2.2.0 cycle: re-probe every entry, ke
 | Category | Rule | Examples / Members | Reason (Excluded rows) |
 |---|---|---|---|
 | **In scope: core** | Root `checker-dup-names`: a name repeated within one short var declaration, range header, func-type or interface-method parameter list, type-parameter list, or package block is not checked (shadowing in a new scope stays valid) | A1 (6 forms) | |
-| **In scope: core** | Root `checker-tp-core-ops`: operations a type parameter's core type allows (`switch` against `nil` for a map, indexing a `*[N]T`) are rejected because the check tests the parameter, not the core type | A27, A38 | |
-| **In scope: core** | Root `checker-field-value`: `_fieldTypeBadAccess` treats a struct field named `value` read through a pointer as a pointer-box read | A42 | |
+| **In scope: core** | Root `checker-tp-core-ops`: operations a type parameter's core type allows (`switch` against `nil` for a nilable map/slice/func, indexing or slicing a `*[N]T`) are rejected because the check tests the parameter, not the core type | A27, A38 | |
+| **In scope: core** | Root `checker-field-value`: `_isTransparentPointerField`, `_typeParamOperand`, and `_fieldTypeBadAccess` in `src/typechecker/resolve.js` treat a struct field or method named `value` accessed through a pointer as a pointer-box read | A42 | |
 | **In scope: core** | Root `checker-dts-binding`: `.d.ts` `types.get(name) === type` binds a name to its type even when a value of the same name exists | A4 | |
 | **In scope: core** | Root `wasm-boundary-any`: a `both` struct type key is not registered when converted through `any`, so `interface conversion` fails | A8 | |
 | **In scope: core** | Root `wasm-boundary-null`: the null-parameter zero builder fills aggregate arrays with `array.new_default` instead of per-element nulls | A11 (2 forms) | |
@@ -37,7 +37,7 @@ Close the open follow-up ledger after the v2.2.0 cycle: re-probe every entry, ke
 | **In scope: core** | Root `wasm-facade-constructor`: a field named `constructor` emits a class accessor, which JS rejects (`Class constructor may not be an accessor`) | A46 | |
 | **In scope: core** | Root `wasm-monomorph-name`: monomorphised generic field/method names disagree between definition and call site | A34 (2 forms) | |
 | **In scope: core** | Root `wasm-generic-new`: a field of `new(Gen[T])` is checked as if accessed from another package (`cannot refer to unexported field`) | A5 | |
-| **In scope: core** | Root `wasm-funclit-defer`: a `defer` inside a package-level function literal reads `_globalFuncIndex` before it is set | A13 | |
+| **In scope: core** | Root `wasm-funclit-defer`: `normalizeDefers` in `src/lower/functions.js` only visits declarations with `.body` and skips package-level `VarDecl` initializers, leaving a `defer` inside a package-level function literal unnormalized and unlifted (`liftedFn` undefined when `emitFuncLit` reads `_globalFuncIndex`) | A13 | |
 | **In scope: core** | Root `js-tp-elem-rep`: typed-array element-kind and wrap decisions miss defined-int, `[N]T`, literal, and map-element paths | A21, A22, A25, A28 (map form) | |
 | **In scope: core** | Root `js-json-generic-slice`: `json.Marshal` of a slice made by `make([]E, n)` inside a generic function with a constrained type parameter marshals to an empty string | A24 | |
 | **In scope: core** | Root `js-append-growth`: `__append` growth reuses old element objects instead of copying | A20 | |
@@ -70,19 +70,19 @@ Close the open follow-up ledger after the v2.2.0 cycle: re-probe every entry, ke
 | range-header dup (A1b) | `for i, i := range []int{1} {}` → accepted, and the generated JS throws `Identifier 'i' has already been declared` at module load, want `i redeclared in this block`. Control: `x := 1; for x := range xs {}` is valid shadowing and must stay accepted | ledger A1; review probe 2026-12-12: accepted, JS SyntaxError |
 | func-type param dup (A1c) | `var f func(x int, x int)` → accepted, want `x redeclared in this block` | ledger A1; probe: compiles |
 | interface-method param dup (A1d) | `type I interface { m(x int, x int) }` → accepted, want `x redeclared in this block` | ledger A1; probe: compiles |
-| type-param dup (A1e) | `func f[P, P any]() {}` alone is accepted; instantiating it (`f[int]()`) → `Duplicate parameter name not allowed in this context` (parser-level message), want `P redeclared in this block` from the checker | ledger A1; review probe 2026-12-12: declaration accepted, call gives the parser message |
-| package-level dup (A1f) | `var T = 1; type T int` → accepted, want `T redeclared in this block` | ledger A1; probe: compiles |
+| type-param dup (A1e) | `func f[P, P any]() {}` alone is accepted; instantiating it (`f[int]()`) → `Duplicate parameter name not allowed in this context` (parser-level message), want `P redeclared in this block` from the checker. Sibling: `type G[P, P any] struct{ v P }` → accepted, want `P redeclared in this block` | ledger A1; review probe 2026-12-12 & 2026-12-13: both func and type decls accepted |
+| package-level dup (A1f) | `var T = 1; type T int` → accepted, want `T redeclared in this block`. Siblings: `func F() {}; var F = 1` and `const T = 1; type T int` → both accepted, want `redeclared in this block`. Controls: `func f(x int, x int)`, `func f() (x int, x int)`, `func (x S) m(x int)`, `func f(x int) (x int)` already report `x redeclared in this block`; `var f func(_ int, _ int)` stays accepted | ledger A1; review probe 2026-12-13: all three package-level collisions accepted; controls verified |
 
 ### Root `checker-tp-core-ops`
 | Area | Finding (got → want) | Evidence |
 |---|---|---|
-| switch on tp map vs nil (A27) | `func f[M ~map[string]int](m M) { switch m { case nil: } }` → `M is not comparable`, want it to compile (a map is not comparable, but may be compared with `nil`, as `m == nil` already does). Control: `m == nil` compiles | ledger A27; probe: `M is not comparable` |
-| index tp ptr-array (A38) | `func f[P ~*[2]S](p P) { p[0] = S{1} }` → `Cannot index type P`, want it to compile (core type `*[2]S` is indexable) | ledger A38; probe: `Cannot index type P` |
+| switch on tp nilable vs nil (A27) | `func f[M ~map[string]int](m M) { switch m { case nil: } }` → `M is not comparable`, want it to compile (a map is not comparable, but may be compared with `nil`, as `m == nil` already does). Siblings: `func f[S ~[]int](s S) { switch s { case nil: } }` → `S is not comparable`; `func f[F ~func()](fn F) { switch fn { case nil: } }` → `F is not comparable`. Control: `m == nil` compiles | ledger A27; review probe 2026-12-13: map, slice, and func type-parameter switches against `nil` all rejected |
+| index/slice tp ptr-array (A38) | `func f[P ~*[2]S](p P) { p[0] = S{1} }` → `Cannot index type P`, want it to compile (core type `*[2]S` is indexable). Sibling: `func f[P ~*[2]int](p P) []int { return p[:] }` → `Cannot slice type P`, want it to compile | ledger A38; review probe 2026-12-13: `Cannot index type P` and `Cannot slice type P` |
 
 ### Root `checker-field-value`
 | Area | Finding (got → want) | Evidence |
 |---|---|---|
-| field named `value` through a pointer (A42) | `type attr struct{ name, value string }; func show(s string) {}; func (a *attr) M() { show(a.value) }` → `cannot use a.value (value of type attr) as string value in argument to show`, want it to compile (`_fieldTypeBadAccess` in `src/typechecker/resolve.js` reads `p.value` as a pointer-box read) | ledger A42; probe: that error |
+| field or method named `value` through a pointer (A42) | `type attr struct{ name, value string }; func show(s string) {}; func (a *attr) M() { show(a.value) }` → `cannot use a.value (value of type attr) as string value in argument to show`, want it to compile. Sibling: `func (a *attr) value() string; a.value()` → `Cannot call non-function type attr`. Root: `_isTransparentPointerField` (`field !== "value"`), `_typeParamOperand`, and `_fieldTypeBadAccess` in `src/typechecker/resolve.js` treat `p.value` as a pointer-box read | ledger A42; review probe 2026-12-13: both field and method forms fail |
 
 ### Root `checker-dts-binding`
 | Area | Finding (got → want) | Evidence |
@@ -113,7 +113,7 @@ Close the open follow-up ledger after the v2.2.0 cycle: re-probe every entry, ke
 |---|---|---|
 | shallowest embed path (A45a) | `type Deep struct{ Mid; *Base2 }` where `Mid` embeds `Inner{F}` and `Base2` has `F`: `d.F` reads `Mid.Inner.F` → got `{7}`, want `{1}` (`_resolveFieldPath` in `src/backend/wasm/emit.js` picks a deeper path) | ledger A45; probe: wrong field selected |
 | cyclic embed (A45b) | `type A struct{*B}; type B struct{*A; *C}` with a field resolved through the cycle (`a.X`) → `Maximum call stack size exceeded`, want it to compile (no depth bound in `_resolveFieldPath`; the overflow only fires when a field path is resolved, not on the declaration alone) | ledger A45; review probe 2026-12-12: overflow with field access, clean without it |
-| embedded-pointer store (A45c) | `ce.N++` followed by `ce.C = C{3}` through an embedded pointer → `internal compiler error … expected type (ref null 17)`, want it to compile and store | ledger A45 |
+| embedded-pointer store (A45c) | `type C struct{ N int }; type E struct{ *C }`: `ce.N++` followed by `ce.C = &C{N: 3}` through an embedded pointer → `internal compiler error … local.set[0] expected type (ref null 17), found local.get of type (ref null 18)`, want it to compile and store | ledger A45; review probe 2026-12-13: that ICE on `wasm`, compiles on `js` |
 
 ### Root `held-elem-address`
 | Area | Finding (got → want) | Evidence |
@@ -124,7 +124,7 @@ Close the open follow-up ledger after the v2.2.0 cycle: re-probe every entry, ke
 ### Root `wasm-nil-ptr-init`
 | Area | Finding (got → want) | Evidence |
 |---|---|---|
-| package-level nil ptr (A36) | `var np *N; func main() { fmt.Println(np == nil) }` → wasm got `false`, want `true`, so a store through it does not panic | ledger A36; probe: false |
+| package-level nil ptr (A36) | `var np *N; func main() { fmt.Println(np == nil) }` → wasm got `false`, want `true`, so a store through it does not panic. Sibling: `type P *N; var np P; fmt.Println(np == nil)` → wasm got `false`, want `true`. Control: `var ap *[2]int; fmt.Println(ap == nil)` → `true`. Root: `src/backend/wasm/globals.js:279` checks `rawType?.kind !== "pointer"` instead of `!_isPointerGoType(rawType, mod)`, missing AST `PointerType` and defined pointer types | ledger A36; review probe 2026-12-13: `false` for `*N` and `type P *N`, `true` for `*[2]int` |
 
 ### Root `wasm-facade-constructor`
 | Area | Finding (got → want) | Evidence |
@@ -139,12 +139,12 @@ Close the open follow-up ledger after the v2.2.0 cycle: re-probe every entry, ke
 ### Root `wasm-generic-new`
 | Area | Finding (got → want) | Evidence |
 |---|---|---|
-| `new` of generic (A5) | `type Gen[T any] struct{ v T }; d := new(Gen[string]); fmt.Printf("%q\n", d.v)` on `wasm` → compile error `d.v undefined (cannot refer to unexported field v)`, want `""` (`js`/`both` print it) | ledger A5 |
+| `new` of generic (A5) | `type Gen[T any] struct{ v T }; d := new(Gen[string]); fmt.Printf("%q\n", d.v)` on `wasm` → `internal compiler error: Type error … d.v undefined (cannot refer to unexported field v)` from `monoChecker.checkAll(progs)` in `src/backend/wasm/monomorph.js`, want `""` (`js`/`both` print it) | ledger A5; review probe 2026-12-13: ICE from `monoChecker` |
 
 ### Root `wasm-funclit-defer`
 | Area | Finding (got → want) | Evidence |
 |---|---|---|
-| defer in package-level func lit (A13) | `//gofront:target wasm` package with `var f = func() int { defer g(); return 1 }` → `internal compiler error: Cannot read properties of undefined (reading '_globalFuncIndex')` (from `FunctionEmitter.emitFuncLit` via `emitDeferStmt`), want a compiled package (`js`/`both` work) | ledger A13; probe: that ICE |
+| defer in package-level func lit (A13) | `//gofront:target wasm` package with `var f = func() int { defer g(); return 1 }` → `internal compiler error: Cannot read properties of undefined (reading '_globalFuncIndex')` (`normalizeDefers` in `src/lower/functions.js:93` only visits decls with `.body` and skips `VarDecl` initializers, so the `defer` is never wrapped/lifted and `emitFuncLit` sees `liftedFn === undefined`), want a compiled package (`js`/`both` work) | ledger A13; review probe 2026-12-13: confirmed root in `src/lower/functions.js:93` |
 
 ### Root `js-tp-elem-rep`
 | Area | Finding (got → want) | Evidence |
@@ -215,7 +215,7 @@ A33 is not in this table: it is dropped by user decision with A18 and A23 (Bound
 ## Approach
 
 ### 1. Architecture & Design Decisions
-Each root names one decision site. The fix replaces the spelling/local-pattern decision with the checker's binding or Go's store semantics, once, and both backends route to the shared rule where the mechanism is shared (`held-elem-address`, `js-tp-elem-rep`). Checker roots live in `src/typechecker/`; WASM roots in `src/backend/wasm/`; JS roots in `src/backend/js/` and `src/lower/`; the JSON root in `src/lower/json-codecs.js`. No new runtime dependencies; no change to `src/index.js`.
+Each root names one decision site. The fix replaces the spelling/local-pattern decision with the checker's binding or Go's store semantics, once, and both backends route to the shared rule where the mechanism is shared (`held-elem-address`, `js-tp-elem-rep`). Checker roots live in `src/typechecker/`; WASM roots in `src/backend/wasm/` (plus `src/lower/functions.js` for package-level `VarDecl` defer normalization); JS roots in `src/backend/js/` and `src/lower/`; the JSON root in `src/lower/json-codecs.js`, `src/lower/reachability.js`, and `stdlib/internal/jsonrt/dec.go`. No new runtime dependencies; no change to `src/index.js`.
 
 ### 2. Invariants & Safety Bounds
 - Strict numeric wrapping and WASM boundary rules for `both`/`wasm` packages are preserved; fixes must not loosen them.
@@ -237,24 +237,24 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Files: `src/typechecker/statements.js`, `src/typechecker/index.js`
   - Test: `test/unit/types/checks.test.js` (failing first)
   - Done when: `x, x := 1, 2`, `for i, i := range []int{1} {}`, `var f func(x int, x int)` and `type I interface { m(x int, x int) }` each yield `redeclared in this block` via `assertErrorContains`; control `x := 1; for x := range xs {}` (shadowing in a new scope) still compiles.
-- [ ] Task 1.2: Reject duplicate type parameters and package-level `var`/`type` name collisions.
+- [ ] Task 1.2: Reject duplicate type parameters (funcs and types) and package-level `var`/`const`/`func`/`type` name collisions.
   - Files: `src/typechecker/index.js`, `src/typechecker/types.js`
   - Test: `test/unit/types/generics.test.js` (failing first)
-  - Done when: `func f[P, P any]() {}` and package-level `var T = 1; type T int` each yield `redeclared in this block`.
+  - Done when: `func f[P, P any]() {}`, `type G[P, P any] struct{ v P }`, and package-level `var T = 1; type T int`, `func F() {}; var F = 1`, and `const T = 1; type T int` each yield `redeclared in this block`.
 
 ### Phase 2: Checker type-parameter & name resolution (`checker-tp-core-ops`, `checker-field-value`, `checker-dts-binding`)
-- [ ] Task 2.1: Allow `switch` with `case nil` on a type parameter whose core type is a map.
+- [ ] Task 2.1: Allow `switch` with `case nil` on a type parameter whose core type is a nilable non-comparable type (map, slice, or func).
   - Files: `src/typechecker/assignability.js`, `src/typechecker/operators.js`
   - Test: `test/unit/types/switch-cases.test.js` (failing first)
-  - Done when: `func f[M ~map[string]int](m M) { switch m { case nil: } }` type-checks; a non-nil `case` value on that map type is still rejected as not comparable.
-- [ ] Task 2.2: Allow indexing a type parameter whose core type is a pointer to array.
+  - Done when: `func f[M ~map[string]int](m M) { switch m { case nil: } }`, `func f[S ~[]int](s S) { switch s { case nil: } }`, and `func f[F ~func()](fn F) { switch fn { case nil: } }` type-check; a non-nil `case` value on those types is still rejected as not comparable.
+- [ ] Task 2.2: Allow indexing and slicing a type parameter whose core type is a pointer to array.
   - Files: `src/typechecker/operators.js`, `src/typechecker/types.js`
   - Test: `test/unit/types/generics.test.js` (failing first)
-  - Done when: `func f[P ~*[2]S](p P) { p[0] = S{1} }` type-checks and indexes the pointee.
-- [ ] Task 2.3: Stop treating a struct field named `value` read through a pointer as a pointer-box read.
+  - Done when: `func f[P ~*[2]S](p P) { p[0] = S{1} }` and `func f[P ~*[2]int](p P) []int { return p[:] }` type-check and operate on the pointee.
+- [ ] Task 2.3: Stop treating a struct field or method named `value` accessed through a pointer as a pointer-box read.
   - Files: `src/typechecker/resolve.js`
   - Test: `test/unit/language/structs.test.js` (failing first)
-  - Done when: `type attr struct{ name, value string }; func (a *attr) M() { show(a.value) }` type-checks with `a.value` as `string`.
+  - Done when: `type attr struct{ name, value string }; func (a *attr) M() { show(a.value) }` type-checks with `a.value` as `string`, and `func (a *attr) value() string; a.value()` type-checks and runs.
 - [ ] Task 2.4: Bind a `.d.ts` name to its value when a value of the same name exists.
   - Files: `src/typechecker/index.js`
   - Test: `test/unit/types/dts-optional.test.js` (failing first)
@@ -276,13 +276,13 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Test: `test/unit/wasm/structs.test.js` (failing first)
   - Done when: `w.F(sh.Pair{sh.P{1}, "a"})` prints `2` (the `local.tee` ICE is gone), and the map-value form `p := m["k"]; p.X++` and `type Deep struct{ sh.Pair; Z int }; func Mk() Deep` still print their correct values — they no longer ICE on `main`, so they are controls, not failing tests.
 - [ ] Task 4.2: Resolve an embedded field down the shallowest path, with a depth bound, and type stores through an embedded pointer.
-  - Files: `src/backend/wasm/emit-exprs.js`
+  - Files: `src/backend/wasm/emit.js`, `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/types/embedding.test.js` (failing first)
-  - Done when: the A45a `d.F` repro prints `{1}`; the A45b cyclic embed with a field resolved through the cycle (e.g. `a.X`) compiles without `Maximum call stack size exceeded`; the A45c `ce.N++` then `ce.C = C{3}` store compiles and runs. If A45c turns out to have a separate root, split it into its own task.
+  - Done when: the A45a `d.F` repro prints `{1}`; the A45b cyclic embed with a field resolved through the cycle (e.g. `a.X`) compiles without `Maximum call stack size exceeded`; the A45c `ce.N++` then `ce.C = &C{N: 3}` store compiles and runs. If A45c turns out to have a separate root, split it into its own task.
 
 ### Phase 5: Held element addresses (`held-elem-address`)
 - [ ] Task 5.1: Make `append` write elements in place on `js` so held addresses stay valid (`copy` on `js` already prints the correct value).
-  - Files: `src/backend/js/runtime.js`
+  - Files: `src/backend/js/runtime.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/language/slices.test.js` (failing first)
   - Done when: `a := []S{{1},{2},{3}}; p := &a[1]; a = append(a[:1], a[2:]...); fmt.Println(*p)` prints `{3}` on `js` (struct elements: `[]int` element addresses are rejected by the wasm checker and `js` already prints `{3}` for them).
 - [ ] Task 5.2: Make `append`/`copy` write through held element addresses on `wasm`.
@@ -291,12 +291,12 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Done when: the A30 `append` repro with struct elements prints `{3 …}` and `d := []S{{1},{2}}; dp := &d[0]; copy(d, xs); fmt.Println(*dp)` prints `{4}` on `wasm` (both currently print the stale element).
 
 ### Phase 6: WASM nil init & class facade (`wasm-nil-ptr-init`, `wasm-facade-constructor`)
-- [ ] Task 6.1: Make a package-level nil struct pointer compare `== nil`.
-  - Files: `src/backend/wasm/globals.js`, `src/backend/wasm/emit-builtins.js`
+- [ ] Task 6.1: Make a package-level nil struct pointer (including defined pointer types) compare `== nil`.
+  - Files: `src/backend/wasm/globals.js`
   - Test: `test/unit/wasm/pointers.test.js` (failing first)
-  - Done when: `var np *N; func main() { fmt.Println(np == nil) }` prints `true` on `wasm`, and a store through `np` panics with a nil-pointer dereference.
+  - Done when: `var np *N; func main() { fmt.Println(np == nil) }` and `type P *N; var np P; func main() { fmt.Println(np == nil) }` print `true` on `wasm`, a store through `np` panics with a nil-pointer dereference, and control `var ap *[2]int` stays `true`.
 - [ ] Task 6.2: Emit a struct field named `constructor` without a class accessor collision.
-  - Files: `src/backend/wasm/boundary.js`, `src/backend/wasm/module-emitter.js`
+  - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/structs.test.js` (failing first)
   - Done when: `c := C{constructor: 4}; fmt.Println(c.constructor)` prints `4` on `wasm` without `Class constructor may not be an accessor`.
 
@@ -306,17 +306,17 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Test: `test/unit/wasm/generics.test.js` (failing first)
   - Done when: the A34 repro compiles and prints Go's output. Faithful reconstruction (the ledger entry compresses it): `type G[T any] struct{ V T }; func setV[T any](g *G[T], v T) { g.V = v }; g := &G[G[[2]int]]{}; setV(g, G[[2]int]{V: [2]int{1,2}})` — currently ICEs with `cannot use g (variable of type *G$G$arr_2_int) as *G$G$arr__2__int value in argument to setV$G$arr_2_int`.
 - [ ] Task 7.2: Let same-package code read the fields of `new(Gen[T])` on `wasm`.
-  - Files: `src/backend/wasm/monomorph.js`, `src/backend/wasm/emit-exprs.js`
+  - Files: `src/backend/wasm/monomorph.js`
   - Test: `test/unit/wasm/generics.test.js` (failing first)
   - Done when: `d := new(Gen[string]); fmt.Printf("%q\n", d.v)` prints `""` on `wasm`.
-- [ ] Task 7.3: Set `_globalFuncIndex` before a `defer` inside a package-level function literal.
-  - Files: `src/backend/wasm/emit.js`, `src/backend/wasm/emit-exprs.js`
+- [ ] Task 7.3: Normalize and lift `defer` statements inside package-level `VarDecl` function literals.
+  - Files: `src/lower/functions.js`, `src/backend/wasm/index.js`
   - Test: `test/unit/wasm/defer_recover.test.js` (failing first)
-  - Done when: the A13 repro runs without the `_globalFuncIndex` ICE.
+  - Done when: the A13 repro (`var f = func() int { defer g(); return 1 }`) compiles and runs without the `_globalFuncIndex` ICE.
 
 ### Phase 8: JS typed-array element representation (`js-tp-elem-rep`, `js-json-generic-slice`, `js-append-growth`)
 - [ ] Task 8.1: Choose typed-array element kinds and wraps for defined-int, `[N]E`, literal, and map-element paths (A28's pointer and anonymous-struct forms were fixed by js-codegen-semantics; this covers the remaining map-element decision in the same site).
-  - Files: `src/typechecker/types.js`, `src/backend/js/expressions.js`
+  - Files: `src/typechecker/types.js`, `src/backend/js/expressions.js`, `src/backend/js/type-info.js`
   - Test: `test/unit/types/typedarrays.test.js` (failing first)
   - Done when: A21, A22, A25 and the A28 map form (`mm[0]["k"]++` through a type-parameter `E ~uint8` at 255 wraps to `0`) wrap and zero-initialise as Go; controls stay passing.
 - [ ] Task 8.2: Marshal a slice made by `make([]E, n)` in a generic function with a constrained type parameter.
@@ -324,7 +324,7 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Test: `test/unit/builtins/json.test.js` (failing first)
   - Done when: `ops[int16](4)` (`u := make([]E, 3); b, _ := json.Marshal(u)`) prints `[0,0,0]` on `js`/`both`, not an empty string; the pass-as-argument control still prints `[0,0,0]`.
 - [ ] Task 8.3: Copy elements when `__append` grows a slice of structs or arrays.
-  - Files: `src/backend/js/runtime.js`
+  - Files: `src/backend/js/expressions.js`, `src/backend/js/runtime.js`
   - Test: `test/unit/language/slices.test.js` (failing first)
   - Done when: `u := append(s[:1:1], St{5}); s[0].A = 7; fmt.Println(u)` prints `[{1} {5}]`, and `slices.Insert` growth likewise keeps the old elements independent.
 
@@ -364,7 +364,7 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
 
 ### Phase 12: `encoding/json` cross-package `any` (`json-cross-pkg-any`)
 - [ ] Task 12.1: Let `json.Unmarshal` inside another package's `func(b []byte, v any)` decode into the caller's types.
-  - Files: `src/lower/json-codecs.js`
+  - Files: `src/lower/json-codecs.js`, `src/lower/reachability.js`, `stdlib/internal/jsonrt/dec.go`
   - Test: `test/unit/builtins/json.test.js` (failing first)
   - Done when: `` pkg.Decode([]byte(`{"X":3}`), &p) `` with `type P struct{ X int }` in `main` prints `<nil> 3` on `js`/`both`.
 - [ ] Task 12.2: Document the cross-package `any` support and the remaining boundary.
@@ -379,3 +379,5 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
 Scheduled from `plans/follow-ups.md` re-probed on `main` `50e34336`. 30 of 46 entries scheduled above; the 16 dropped entries (Excluded rows) are removed from `plans/follow-ups.md` by the same scheduling pass. Phases 1–12 map to the roots in the Boundary Matrix.
 
 Reviewed 2026-12-12 (`/bs-plan review`, `main` `663f63e9`): 24 of the 25 spot-checked repros reproduce exactly; A7's map-value and outer-`wasm`-struct forms no longer ICE (kept as Task 4.1 controls), A1e's logged wrong diagnostic does not appear (declaration is accepted; the call site gives a parser message), A30/A37 need struct elements (`[]int` element addresses fail the wasm checker), A34's faithful reconstruction is recorded in Task 7.1, A45b needs a field resolved through the cycle, and Task 8.4 folded into Task 8.1 (same decision site, same files).
+
+Reviewed 2026-12-13 (`/bs-plan review`, `main` `ae4c1c61`): corrected root cause and `Files:` for Task 7.3 (`normalizeDefers` in `src/lower/functions.js:93` skips `VarDecl` initializers, leaving `liftedFn` undefined), fixed `Files:` for Tasks 4.2 (`emit.js` + `emit-stmts.js`), 5.1 (+`expressions.js`), 6.1 (`globals.js` only; confirmed `rawType?.kind !== "pointer"` at line 279), 6.2 (`boundary.js` only), 7.2 (`monomorph.js` only), 8.1 (+`type-info.js`), 8.3 (+`expressions.js`), and 12.1 (+`reachability.js` + `stdlib/internal/jsonrt/dec.go`); fixed A45c repro typo (`ce.C = &C{N: 3}`); added probed failing siblings for `checker-dup-names` (`type G[P, P any]`, `func`/`var`, `const`/`type`), `checker-tp-core-ops` (slice/func `switch` vs `nil`, `p[:]` on `*[2]int`), `checker-field-value` (`(*attr).value()` method via `_isTransparentPointerField`), and `wasm-nil-ptr-init` (`type P *N; var np P`); tightened the Release note to two plain sentences.

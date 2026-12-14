@@ -929,7 +929,6 @@ section("Positional embedded literal inside a keyed literal");
 test("a positional struct literal as a keyed field value", async () => {
 	const src = `package main
 
-import "fmt"
 
 type In struct{ X int }
 type Out struct {
@@ -944,9 +943,9 @@ type Outer struct {
 
 func main() {
 	o := Out{A: In{3}}
-	fmt.Println(o.A.X)
+	println(o.A.X)
 	x := Outer{Base: Base{7}, v: "x"}
-	fmt.Println(x.n, x.v)
+	println(x.n, x.v)
 }
 `;
 	const { js, errors } = compile(src);
@@ -961,7 +960,6 @@ test("fields named __clone, __t and __ref keep their own values", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type T struct{ __clone, __t, __ref int }
 
@@ -969,7 +967,7 @@ func main() {
 	a := T{1, 2, 3}
 	b := a
 	b.__clone = 9
-	fmt.Println(a.__clone, b.__clone, any(a).(T).__t, a.__ref)
+	println(a.__clone, b.__clone, any(a).(T).__t, a.__ref)
 }
 `,
 		"1 9 2 3\n",
@@ -980,7 +978,6 @@ test("a method named __clone is called, not the generated copy", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type T struct{ N int }
 
@@ -990,7 +987,7 @@ func main() {
 	a := T{1}
 	b := a
 	b.N = 2
-	fmt.Println(a.__clone(), b.__clone())
+	println(a.__clone(), b.__clone())
 }
 `,
 		"10 20\n",
@@ -1026,7 +1023,6 @@ test("a promoted __clone field goes through the embedded struct", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type In struct{ __clone, V int }
 type Out struct {
@@ -1039,7 +1035,7 @@ func main() {
 	p := o
 	p.__clone = 8
 	p.V = 9
-	fmt.Println(o.__clone, p.__clone, o.V, p.V, o.W)
+	println(o.__clone, p.__clone, o.V, p.V, o.W)
 }
 `,
 		"1 8 2 9 3\n",
@@ -1050,7 +1046,6 @@ test("a __clone method value and an interface method dispatch", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type I interface{ __clone() int }
 
@@ -1068,7 +1063,7 @@ func main() {
 	a.N = 10
 	var i I = a
 	var j I = &P{1}
-	fmt.Println(f(), i.__clone(), j.__clone())
+	println(f(), i.__clone(), j.__clone())
 }
 `,
 		"5 11 101\n",
@@ -1109,7 +1104,6 @@ test("a __clone method satisfies an inline interface assertion", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type T struct{ N int }
 
@@ -1125,7 +1119,7 @@ func main() {
 	_, ok2 := v.(interface{ __nope() int })
 	var w any = N(2)
 	x, ok3 := w.(interface{ __ref() int })
-	fmt.Println(ok1, ok2, ok3, x.__ref())
+	println(ok1, ok2, ok3, x.__ref())
 }
 `,
 		"true false true 2\n",
@@ -1136,7 +1130,6 @@ test("a pointer to a named non-struct type with __ methods boxes into an interfa
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type I interface{ __ref() int }
 
@@ -1154,10 +1147,10 @@ func (n *PN) __ref() int {
 func main() {
 	n := N(4)
 	var i I = &n
-	fmt.Println(i.__ref())
+	println(i.__ref())
 	p := PN(7)
 	var j I = &p
-	fmt.Println(j.__ref(), p)
+	println(j.__ref(), p)
 }
 `,
 		"4\n8 8\n",
@@ -1168,7 +1161,6 @@ test("a __ pointer field of a boxed struct keeps its pointer methods", async () 
 	await assertProgramOutput(
 		`package main
 
-import "fmt"
 
 type S struct{ N int }
 
@@ -1188,16 +1180,16 @@ func main() {
 	var v any = T{s}
 	t := v.(T)
 	var m M = t.__t
-	fmt.Println(m.M(), s.N)
+	println(m.M(), s.N)
 	_, ok := any(t.__t).(M)
-	fmt.Println(ok)
+	println(ok)
 	o := Outer{Inner{&S{10}}}
 	var w any = o
 	oo := w.(Outer)
 	var m2 M = oo.Mid.__in
-	fmt.Println(m2.M())
+	println(m2.M())
 	_, ok2 := any(oo.Mid.__in).(M)
-	fmt.Println(ok2)
+	println(ok2)
 }
 `,
 		"2 2\ntrue\n11\ntrue\n",
@@ -1286,7 +1278,6 @@ test("typed nil pointer passes nil to a pointer __ method", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type V struct{ N int }
 
@@ -1297,7 +1288,7 @@ type I interface{ __isNil() bool }
 func main() {
 	var vp *V = nil
 	var i I = vp
-	fmt.Println(i.__isNil())
+	println(i.__isNil())
 }
 `,
 		"true\n",
@@ -1363,14 +1354,13 @@ test("function literal with multiple unnamed parameters compiles and runs", asyn
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func f(_, _ int) int { return 42 }
 
 func main() {
 	g := func(int, string) {}
 	h := func(_, _ int, _ ...string) int { return 7 }
-	fmt.Println(g != nil, f(1, 2), h(1, 2, "a"))
+	println(g != nil, f(1, 2), h(1, 2, "a"))
 }
 `,
 		"true 42 7\n",
@@ -1462,7 +1452,6 @@ test("a non-func field shadowing a promoted method reads and writes as before", 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Inner struct{ X int }
 
@@ -1477,16 +1466,16 @@ type OuterI struct{ MidI }
 
 func main() {
 	mi := MidI{Name: "a"}
-	fmt.Println(mi.Name, mi.Inner.Name())
+	println(mi.Name, mi.Inner.Name())
 	mi.Name = "b"
 	pm := &mi
 	pm.Name = "c"
-	fmt.Println(mi.Name, pm.Name)
+	println(mi.Name, pm.Name)
 	oi := OuterI{mi}
 	oi.Name = "d"
 	po := &oi
 	po.Name += "e"
-	fmt.Println(oi.Name, po.Name, mi.Name)
+	println(oi.Name, po.Name, mi.Name)
 }
 `,
 		"a method\nc c\nde de c\n",
@@ -1524,7 +1513,6 @@ test("a type assertion does not find a method a field hides (wasm)", async () =>
 	await assertOutput(
 		`package main
 
-import "fmt"
 
 type Inner struct{ N int }
 
@@ -1543,11 +1531,11 @@ func main() {
 	_, okOuter := any(&OuterF{mf}).(interface{ Get() int })
 	switch any(&mf).(type) {
 	case interface{ Get() int }:
-		fmt.Println("method")
+		println("method")
 	default:
-		fmt.Println("field")
+		println("field")
 	}
-	fmt.Println(ok, okOuter)
+	println(ok, okOuter)
 }
 `,
 		"field\nfalse false\n",
@@ -1559,7 +1547,6 @@ test("a type is not given a method every one of whose promotions a field hides",
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Inner struct{ N int }
 
@@ -1609,7 +1596,7 @@ func main() {
 	_, ok5 := any(IfS{}).(G)
 	_, ok6 := any(&PartS{}).(G)
 	_, ok7 := any(&PartS{}).(interface{ Name() int })
-	fmt.Println(ok1, ok2, ok3, ok4, ok5, ok6, ok7)
+	println(ok1, ok2, ok3, ok4, ok5, ok6, ok7)
 	// A nil pointer has no fields to look at: only the method set decides.
 	var po *OuterS
 	var pn *NumS
@@ -1620,7 +1607,7 @@ func main() {
 	_, nil3 := any(pi).(G)
 	_, nil4 := any(pp).(G)
 	_, nil5 := any(pp).(interface{ Name() int })
-	fmt.Println(nil1, nil2, nil3, nil4, nil5)
+	println(nil1, nil2, nil3, nil4, nil5)
 }
 `,
 		"false false false false false false true\nfalse false false false true\n",
@@ -1676,7 +1663,6 @@ test("a method declared on the struct hides a promoted field of the same name (v
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type HasF struct{ Get string }
 type Outer struct{ HasF }
@@ -1692,13 +1678,13 @@ type Getter interface{ Get() int }
 
 func main() {
 	o := Outer{HasF{"x"}}
-	fmt.Println(o.Get(), o.HasF.Get)
+	println(o.Get(), o.HasF.Get)
 	f := o.Get
-	fmt.Println(f())
+	println(f())
 	var g Getter = o
-	fmt.Println(g.Get())
+	println(g.Get())
 	p := &OuterP{HasP{"y"}}
-	fmt.Println(p.Put(), p.HasP.Put)
+	println(p.Put(), p.HasP.Put)
 }
 `,
 		"42 x\n42\n42\n7 y\n",
@@ -1709,7 +1695,6 @@ test("a declared method hides a promoted field through pointer embeds, deep embe
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type HasF struct{ Get string }
 type OuterPtr struct{ *HasF }
@@ -1735,13 +1720,13 @@ func (g Gen[T]) Get() T {
 
 func main() {
 	a := OuterPtr{&HasF{"p"}}
-	fmt.Println(a.Get(), a.HasF.Get)
+	println(a.Get(), a.HasF.Get)
 	t := Top{Mid{Deep{"d"}}}
-	fmt.Println(t.Get(), t.Mid.Deep.Get)
+	println(t.Get(), t.Mid.Deep.Get)
 	gg := Gen[int]{HasF{"g"}, 5}
-	fmt.Println(gg.Get(), gg.HasF.Get, gg.v)
+	println(gg.Get(), gg.HasF.Get, gg.v)
 	var c Gen[int]
-	fmt.Println(c.v, c.Get(), Gen[int]{v: 5}.v)
+	println(c.v, c.Get(), Gen[int]{v: 5}.v)
 }
 `,
 		"1 p\n2 d\n0 g 5\n0 0 5\n",
@@ -1781,7 +1766,6 @@ test("a declared method hides a promoted field in struct assignment and copy", a
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type HasF struct{ Get string }
 type Outer struct{ HasF }
@@ -1796,18 +1780,18 @@ type S struct {
 func main() {
 	p := &Outer{HasF{"p"}}
 	*p = Outer{HasF{"q"}}
-	fmt.Println(*p == Outer{HasF{"q"}}, p.Get())
+	println(*p == Outer{HasF{"q"}}, p.Get())
 	s := S{Outer{HasF{"s"}}, 1}
 	s2 := S{}
 	s2 = s
-	fmt.Println(s2 == s, s2.Get())
+	println(s2 == s, s2.Get())
 	pp := &s2
 	*pp = S{Outer{HasF{"t"}}, 2}
-	fmt.Println(*pp == S{Outer{HasF{"t"}}, 2})
+	println(*pp == S{Outer{HasF{"t"}}, 2})
 	xs := []Outer{{HasF{"m"}}}
 	ys := make([]Outer, 1)
 	copy(ys, xs)
-	fmt.Println(ys[0] == xs[0], ys[0].Get())
+	println(ys[0] == xs[0], ys[0].Get())
 }
 `,
 		"true 42\ntrue 42\ntrue\ntrue 42\n",
@@ -1818,7 +1802,6 @@ test("converting to a struct whose method hides a promoted field keeps the metho
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type HasF struct{ Get string }
 type Outer struct{ HasF }
@@ -1830,9 +1813,9 @@ type Other struct{ HasF }
 func main() {
 	o := Other{HasF{"o"}}
 	q := Outer(o)
-	fmt.Println(q.Get(), q.HasF.Get, q == Outer{HasF{"o"}})
+	println(q.Get(), q.HasF.Get, q == Outer{HasF{"o"}})
 	back := Other(q)
-	fmt.Println(back.Get, back == o)
+	println(back.Get, back == o)
 }
 `,
 		"42 o true\no true\n",
@@ -1843,7 +1826,6 @@ test("converting between a struct whose method hides a promoted field and an ano
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type HasF struct{ Get string }
 type Outer struct{ HasF }
@@ -1856,10 +1838,10 @@ func main() {
 	q := Outer{HasF{"o"}}
 	b2 := A{HasF{"o"}}
 	back := struct{ HasF }(q)
-	fmt.Println(back == b2, back.Get, back.HasF.Get)
+	println(back == b2, back.Get, back.HasF.Get)
 	o := Outer(struct{ HasF }{HasF{"o"}})
-	fmt.Println(o == q, o.Get(), o.HasF.Get)
-	fmt.Println(A(A(q)) == b2, A(b2) == b2, Outer(A(q)) == q)
+	println(o == q, o.Get(), o.HasF.Get)
+	println(A(A(q)) == b2, A(b2) == b2, Outer(A(q)) == q)
 }
 `,
 		"true o o\ntrue 42 o\ntrue true true\n",
@@ -1870,7 +1852,6 @@ test("an anonymous struct converted from a struct whose method hides a promoted 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type HasF struct{ Get string }
 type Outer struct{ HasF }
@@ -1883,15 +1864,15 @@ func main() {
 	q := Outer{HasF{"o"}}
 	b2 := A{HasF{"o"}}
 	m := map[A]int{b2: 1}
-	fmt.Println(m[A(q)], len(m))
+	println(m[A(q)], len(m))
 	m[A(q)] = 2
-	fmt.Println(m[b2], len(m))
+	println(m[b2], len(m))
 	arr := [2]A{A(q), b2}
-	fmt.Println(arr == [2]A{b2, b2}, arr[0] == arr[1])
+	println(arr == [2]A{b2, b2}, arr[0] == arr[1])
 	s := []A{A(q)}
-	fmt.Println(s[0] == b2)
+	println(s[0] == b2)
 	var x, y any = A(q), b2
-	fmt.Println(x == y)
+	println(x == y)
 }
 `,
 		"1 1\n2 1\ntrue true\ntrue\ntrue\n",
@@ -1902,7 +1883,6 @@ test("defined pointer type keeps selecting the embedded field (control)", async 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type HasF struct{ Get string }
 type Outer struct{ HasF }
@@ -1913,7 +1893,7 @@ type P *Outer
 
 func main() {
 	var p P = &Outer{HasF{"x"}}
-	fmt.Println(p.HasF.Get)
+	println(p.HasF.Get)
 }
 `,
 		"x\n",
@@ -1926,7 +1906,6 @@ test("keyed and positional literals of a struct with an embedded struct are equa
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type HasF struct{ Get string }
 type P struct {
@@ -1941,12 +1920,12 @@ type Pair struct {
 }
 
 func main() {
-	fmt.Println(P{V: 3, HasF: HasF{"g"}} == P{3, HasF{"g"}})
-	fmt.Println(Pair{Base: Base{X: 7, Y: 8}, B: "hi!"} == Pair{Base{7, 8}, "hi!"})
+	println(P{V: 3, HasF: HasF{"g"}} == P{3, HasF{"g"}})
+	println(Pair{Base: Base{X: 7, Y: 8}, B: "hi!"} == Pair{Base{7, 8}, "hi!"})
 	n := 0
 	mk := func() Base { n++; return Base{n, 8} }
 	k := Pair{Base: mk(), B: "x"}
-	fmt.Println(n, k.X, k.Y)
+	println(n, k.X, k.Y)
 }
 `,
 		"true\ntrue\n1 1 8\n",
@@ -2010,7 +1989,6 @@ test("a struct embedding a nil pointer copies and compares through its embedded 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Base struct{ X, Y int }
 type Q struct {
@@ -2021,14 +1999,14 @@ type Q struct {
 func main() {
 	var q Q
 	r := q
-	fmt.Println(r == q, r.Base == nil)
+	println(r == q, r.Base == nil)
 	pq := &q
 	*pq = Q{N: 1}
-	fmt.Println(q.N, q.Base == nil)
+	println(q.N, q.Base == nil)
 	bb := &Base{1, 2}
 	*pq = Q{Base: bb, N: 2}
 	q.X = 5
-	fmt.Println(bb.X, q == Q{bb, 2})
+	println(bb.X, q == Q{bb, 2})
 }
 `,
 		"true true\n1 true\n5 true\n",

@@ -1,6 +1,5 @@
 package main
 
-import "fmt"
 
 func F[T interface {
 	~int | ~string
@@ -10,7 +9,7 @@ func F[T interface {
 }
 
 func main() {
-	fmt.Println(F(1, 2))
+	println(F(1, 2))
 }
 
 // Output:

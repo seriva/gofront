@@ -1,6 +1,5 @@
 package main
 
-import "fmt"
 
 type A struct{ X int }
 
@@ -12,9 +11,9 @@ func build(u struct{ X int }) (r A) {
 
 func main() {
 	r := build(struct{ X int }{5})
-	fmt.Println(r.Get())
+	println(r.Get())
 	f := func(u struct{ X int }) (r A) { return u }
-	fmt.Println(f(struct{ X int }{6}).Get())
+	println(f(struct{ X int }{6}).Get())
 }
 
 // Output:

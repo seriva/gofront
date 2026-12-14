@@ -1,7 +1,6 @@
 // GoFront test suite — fmt verbs: %T, %U, %q on runes, %#v, flags, %[n] and
 // %*d, 64-bit integers and the MISSING/EXTRA forms (both backends)
 
-import { fileURLToPath } from "node:url";
 import {
 	HELPER_IK,
 	HELPER_STRUCT_KEY,
@@ -9,17 +8,17 @@ import {
 	HELPER_UHX,
 } from "../../../src/backend/js/runtime.js";
 import {
-	assertAllTargetsOutput,
 	assertEqual,
 	assertJsTargetsOutput,
 	assertProgramOutput,
 	assertWasmProgramOutput,
 	compile,
 	compileHybrid,
-	instantiateWasm,
+	lazyAllTargetsSuite,
+	lazyHybridSuite,
+	lazyProgramSuite,
 	runJs,
 	section,
-	summarize,
 	test,
 } from "../helpers.js";
 
@@ -50,71 +49,182 @@ ${body}
 	return jsRes;
 }
 
+const runParitySuite = lazyHybridSuite(`package main
+import (
+	"fmt"
+	"math"
+	"strings"
+)
+
+type P_p struct{ X int }
+type P_dyn struct{ X int }
+type P_sharp struct {
+	X int
+	Y string
+}
+type T_width struct{ A, B int }
+type C_nil struct{ X int }
+type N_any int
+type Color_any int
+type P_any struct{ X int }
+type S_mv struct{ A int }
+type M_any struct{ M map[string]int }
+
+func T_generic[V any](x V) string { return fmt.Sprintf("%T", x) }
+func fa_mv() (string, int) { return "v=%d", 5 }
+func fw_mv(sb *strings.Builder) (*strings.Builder, string) { return sb, "hello" }
+func c_mv() (any, int) { return S_mv{1}, 1 }
+
+func CaseP_invalid() string { return fmt.Sprintf("%p|%p", 5, "s") }
+func CaseP_ids() string {
+	a := &P_p{1}
+	b := &P_p{1}
+	pa, pb := fmt.Sprintf("%p", a), fmt.Sprintf("%p", b)
+	return fmt.Sprint(strings.HasPrefix(pa, "0x"), pa == fmt.Sprintf("%p", a), pa == pb, fmt.Sprintf("%p", a) == fmt.Sprintf("%p", &P_p{1}))
+}
+func CaseP_boxed_nil() string {
+	x := 5
+	s := &P_p{1}
+	var nilPtr *int
+	return fmt.Sprintf("%p|%p|%p", &x, s, nilPtr)
+}
+func CaseP_any_func() string {
+	b := 1
+	var x any = &b
+	f := func() {}
+	return fmt.Sprintf("%p|%p|%p", x, f, f)
+}
+func CaseD_ptr() string {
+	x := 1
+	return fmt.Sprintf("%d|%d", &x, &x)
+}
+func CaseFunc_id_sig() string {
+	f := func() {}
+	g := func(a int) string { return "" }
+	return fmt.Sprintf("%v|%T|%T|", f, f, g) + fmt.Sprint(f, 1)
+}
+func CaseT_static() string {
+	var r rune = 'x'
+	var b byte = 1
+	return fmt.Sprintf("%T %T %T %T %T", r, b, 1.5, []string{}, map[string]int{})
+}
+func CaseT_dyn() string {
+	var a any = P_dyn{1}
+	var b any = &P_dyn{2}
+	var c any = "s"
+	return fmt.Sprintf("%T %T %T %T", a, b, c, nil)
+}
+func CaseSharpV() string {
+	var nilS []int
+	return fmt.Sprintf("%#v %#v %#v %#v", P_sharp{1, "a"}, []int{1, 2}, map[string]int{"a": 1}, nilS)
+}
+func CaseFlags_indexes() string {
+	return fmt.Sprintf("%[2]d %[1]d|%[3]*d|%.*f", 1, 2, 5, 42, 2, 3.14159)
+}
+func CaseFlags_runes() string {
+	return fmt.Sprintf("%+d|% d|%#x|%U|%q", 5, 5, 255, 'A', 'x')
+}
+func CaseFlags_zeropad() string {
+	return fmt.Sprintf("%#08x|%#06o", 255, 10)
+}
+func CasePtr_println_p() string {
+	x := 5
+	p := &x
+	return fmt.Sprintln(p) + fmt.Sprintf("%p|%v", p, p)
+}
+func CaseUint64() string {
+	var u uint64 = 1<<63 + 5
+	return fmt.Sprintf("%d %x %o", u, u, u)
+}
+func CaseNegInt64() string {
+	var n int64 = -255
+	return fmt.Sprintf("%d %x %b", n, n, n)
+}
+func CaseMissingExtra() string {
+	return fmt.Sprintf("%d %s", 1) + "|" + fmt.Sprintf("%d", 1, "a", 2.5) + "|" + fmt.Sprintf("%[3]d", 1) + "|" + fmt.Sprintf("%")
+}
+func CaseUnknownVerb() string {
+	return fmt.Sprintf("%z", 3)
+}
+func CaseFloatRound() string {
+	return fmt.Sprintf("%.0f|%.1f|%.1v|%.0f|%.2f|%.1e|%.2g", 2.5, 0.25, 2.5, 3.5, 1.005, 12500.0, 0.125)
+}
+func CaseFloatInf() string {
+	return fmt.Sprintf("%d|%d|%d", 1e-7, math.Inf(1), math.Inf(-1))
+}
+func CaseWidthContainers() string {
+	return fmt.Sprintf("%5v|%-5v|%3v|%3v", []int{1}, []int{1}, map[string]int{"a": 1}, T_width{1, 2})
+}
+func CaseNils() string {
+	var c *C_nil
+	var e error
+	var m map[string]int
+	return fmt.Sprintf("%d|%s|%.2v|%d|%#v", c, e, e, e, m)
+}
+func CaseT_namedScalar() string {
+	return fmt.Sprintf("%T %T", any(N_any(1)), any(1))
+}
+func CaseT_sizedNamed() string {
+	return fmt.Sprintf("%T %T %T", any(uint64(1)), any(Color_any(2)), any((*P_any)(nil)))
+}
+func CaseT_genericNil() string {
+	return T_generic([]int(nil)) + " " + T_generic(map[string]int{})
+}
+func CaseFloat32Any() string {
+	return fmt.Sprint(any(float32(0.1))) + " " + fmt.Sprintf("%v", any(float32(0.1)))
+}
+func CaseNilPtrT() string {
+	var p *Color_any
+	return fmt.Sprintf("%T %q", any(p), p)
+}
+func CasePrintfMv() string {
+	return fmt.Sprintf(fa_mv())
+}
+func CaseFprintMv() string {
+	var sb strings.Builder
+	fmt.Fprint(fw_mv(&sb))
+	return sb.String()
+}
+func CaseSprintlnMv() string {
+	return fmt.Sprintln(c_mv())
+}
+func CaseSharpVMapAny() string {
+	var x any = M_any{map[string]int{"k": 1}}
+	return fmt.Sprintf("%#v", x)
+}
+`);
+
+function parityCase(fnName) {
+	const { wasmRes, jsRes } = runParitySuite(fnName);
+	assertEqual(wasmRes, jsRes);
+	return jsRes;
+}
+
 section("fmt %p");
 
 test("%p prints %!p(T=value): there are no addresses", () => {
-	assertEqual(
-		parity(`return fmt.Sprintf("%p|%p", 5, "s")`),
-		"%!p(int=5)|%!p(string=s)",
-	);
+	assertEqual(parityCase("CaseP_invalid"), "%!p(int=5)|%!p(string=s)");
 });
 
 test("%p of a pointer prints the same id for the same pointer and a new one per object", () => {
-	assertEqual(
-		parity(
-			`a := &P{1}
-	b := &P{1}
-	pa, pb := fmt.Sprintf("%p", a), fmt.Sprintf("%p", b)
-	return fmt.Sprint(strings.HasPrefix(pa, "0x"), pa == fmt.Sprintf("%p", a), pa == pb, fmt.Sprintf("%p", a) == fmt.Sprintf("%p", &P{1}))`,
-			"type P struct{ X int }",
-			["strings"],
-		),
-		"true true false false",
-	);
+	assertEqual(parityCase("CaseP_ids"), "true true false false");
 });
 
 test("%p of boxed scalar pointers, struct pointers and nil", () => {
-	assertEqual(
-		parity(
-			`x := 5
-	s := &P{1}
-	var nilPtr *int
-	return fmt.Sprintf("%p|%p|%p", &x, s, nilPtr)`,
-			"type P struct{ X int }",
-		),
-		"0x1|0x2|0x0",
-	);
+	assertEqual(parityCase("CaseP_boxed_nil"), "0x1|0x2|0x0");
 });
 
 test("%p of a pointer held in an any and of a func", () => {
-	assertEqual(
-		parity(
-			`b := 1
-	var x any = &b
-	f := func() {}
-	return fmt.Sprintf("%p|%p|%p", x, f, f)`,
-		),
-		"0x1|0x2|0x2",
-	);
+	assertEqual(parityCase("CaseP_any_func"), "0x1|0x2|0x2");
 });
 
 test("%d of a pointer to a scalar prints decimal digits", () => {
-	assertEqual(
-		parity(
-			`x := 1
-	return fmt.Sprintf("%d|%d", &x, &x)`,
-		),
-		"1|1",
-	);
+	assertEqual(parityCase("CaseD_ptr"), "1|1");
 });
 
 test("a func prints an id with %v and its signature with %T, and Sprint spaces it", () => {
 	assertEqual(
-		parity(
-			`f := func() {}
-	g := func(a int) string { return "" }
-	return fmt.Sprintf("%v|%T|%T|", f, f, g) + fmt.Sprint(f, 1)`,
-		),
+		parityCase("CaseFunc_id_sig"),
 		"0x1|func()|func(int) string|0x1 1",
 	);
 });
@@ -123,119 +233,62 @@ section("fmt %T and %#v");
 
 test("%T uses the static type of each operand", () => {
 	assertEqual(
-		parity(
-			`var r rune = 'x'
-	var b byte = 1
-	return fmt.Sprintf("%T %T %T %T %T", r, b, 1.5, []string{}, map[string]int{})`,
-		),
+		parityCase("CaseT_static"),
 		"int32 uint8 float64 []string map[string]int",
 	);
 });
 
 test("%T of an any operand uses the dynamic type", () => {
-	assertEqual(
-		parity(
-			`var a any = P{1}
-	var b any = &P{2}
-	var c any = "s"
-	return fmt.Sprintf("%T %T %T %T", a, b, c, nil)`,
-			"type P struct{ X int }",
-		),
-		"main.P *main.P string <nil>",
-	);
+	assertEqual(parityCase("CaseT_dyn"), "main.P_dyn *main.P_dyn string <nil>");
 });
 
 test("%#v prints Go syntax", () => {
 	assertEqual(
-		parity(
-			`var nilS []int
-	return fmt.Sprintf("%#v %#v %#v %#v", P{1, "a"}, []int{1, 2}, map[string]int{"a": 1}, nilS)`,
-			"type P struct {\n\tX int\n\tY string\n}",
-		),
-		'main.P{X:1, Y:"a"} []int{1, 2} map[string]int{"a":1} []int(nil)',
+		parityCase("CaseSharpV"),
+		'main.P_sharp{X:1, Y:"a"} []int{1, 2} map[string]int{"a":1} []int(nil)',
 	);
 });
 
 section("fmt flags, indexes and widths");
 
 test("%[n] indexes, %*d and %.*f", () => {
-	assertEqual(
-		parity(
-			`return fmt.Sprintf("%[2]d %[1]d|%[3]*d|%.*f", 1, 2, 5, 42, 2, 3.14159)`,
-		),
-		"2 1|   42|3.14",
-	);
+	assertEqual(parityCase("CaseFlags_indexes"), "2 1|   42|3.14");
 });
 
 test("%+d, % d, %#x, %U and %q on runes", () => {
-	assertEqual(
-		parity(`return fmt.Sprintf("%+d|% d|%#x|%U|%q", 5, 5, 255, 'A', 'x')`),
-		"+5| 5|0xff|U+0041|'x'",
-	);
+	assertEqual(parityCase("CaseFlags_runes"), "+5| 5|0xff|U+0041|'x'");
 });
 
 test("%#08x and %#06o zero-pad the digits, then add the prefix, like Go", () => {
-	assertEqual(
-		parity(`return fmt.Sprintf("%#08x|%#06o", 255, 10)`),
-		"0x000000ff|000012",
-	);
+	assertEqual(parityCase("CaseFlags_zeropad"), "0x000000ff|000012");
 });
 
 test("a scalar pointer printed by Println and by %p gets one id on both targets", () => {
-	assertEqual(
-		parity(
-			`x := 5
-	p := &x
-	return fmt.Sprintln(p) + fmt.Sprintf("%p|%v", p, p)`,
-		),
-		"0x1\n0x1|0x1",
-	);
+	assertEqual(parityCase("CasePtr_println_p"), "0x1\n0x1|0x1");
 });
 
 section("fmt 64-bit integers and operand errors");
 
 test("uint64 above 2^63 formats exactly in WASM", () => {
-	const src = `package main
-import "fmt"
-func Main() string {
-	var u uint64 = 1<<63 + 5
-	return fmt.Sprintf("%d %x %o", u, u, u)
-}`;
-	const { wasm, stringTable } = compileHybrid(src);
-	const { exports } = instantiateWasm(wasm, { stringTable });
 	assertEqual(
-		exports.Main(),
-		"9223372036854775813 8000000000000005 1000000000000000000005",
-	);
-	// Exact 64-bit integer formatting in JS.
-	assertEqual(
-		runJsBody(`var u uint64 = 1<<63 + 5
-	fmt.Println(fmt.Sprintf("%d %x %o", u, u, u))`),
+		parityCase("CaseUint64"),
 		"9223372036854775813 8000000000000005 1000000000000000000005",
 	);
 });
 
 test("negative int64 prints a sign, not two's complement, under %x", () => {
-	assertEqual(
-		parity(
-			`var n int64 = -255
-	return fmt.Sprintf("%d %x %b", n, n, n)`,
-		),
-		"-255 -ff -11111111",
-	);
+	assertEqual(parityCase("CaseNegInt64"), "-255 -ff -11111111");
 });
 
 test("MISSING, EXTRA, BADINDEX and NOVERB forms match Go", () => {
 	assertEqual(
-		parity(
-			`return fmt.Sprintf("%d %s", 1) + "|" + fmt.Sprintf("%d", 1, "a", 2.5) + "|" + fmt.Sprintf("%[3]d", 1) + "|" + fmt.Sprintf("%")`,
-		),
+		parityCase("CaseMissingExtra"),
 		"1 %!s(MISSING)|1%!(EXTRA string=a, float64=2.5)|%!d(BADINDEX)|%!(NOVERB)",
 	);
 });
 
 test("an unknown verb prints the bad-verb form", () => {
-	assertEqual(parity(`return fmt.Sprintf("%z", 3)`), "%!z(int=3)");
+	assertEqual(parityCase("CaseUnknownVerb"), "%!z(int=3)");
 });
 
 test("JS: Printf with a wrong-type operand prints the bad-verb form", () => {
@@ -996,22 +1049,128 @@ true [1 2]
 	);
 });
 
-// Runs `body` (which returns a string) on the js target, as a `both` package
-// and on WebAssembly, and returns the result when all three agree.
-function allTargets(body, decls = "") {
-	const src = `package main
+// Runs `fnName` on the js target, as a `both` package and on WebAssembly,
+// compiling each of the two programs lazily once across all section tests.
+const ALL_TARGETS_SRC = `package main
 import "fmt"
-${decls}
-func Main() string {
-${body}
-}`;
-	const { wasmRes, jsRes } = compileHybrid(src).run("Main");
+
+type A_map struct{ M map[string]int }
+type A_nested struct {
+	M  map[string]int
+	MM map[string]map[string]int
+	SM []map[string]int
+	m  map[int]string
+}
+type Named_map map[string]int
+type N_nested struct {
+	Q Named_map
+	E struct{ M map[string]bool }
+}
+type In_emb struct{ X int }
+type Out_emb struct {
+	In_emb
+	Y int
+}
+type Out2_emb struct {
+	*In_emb
+	Y int
+}
+type Deep_emb struct {
+	Out_emb
+	Z int
+}
+type In_map struct {
+	X int
+	M map[string]int
+}
+type Out_map struct {
+	In_map
+	Y int
+}
+type Color_prec int
+func (c Color_prec) String() string { return "color" }
+type E_prec struct{}
+func (E_prec) Error() string { return "errorstring" }
+type F_prec struct {
+	A float32
+	B float64
+	C int
+}
+
+func CaseMapFieldAny() string {
+	var a any = A_map{M: map[string]int{"k": 1}}
+	return fmt.Sprint(a) + "|" + fmt.Sprintf("%v|%+v", a, a) + "|" + fmt.Sprint([]any{a})
+}
+func CaseMapFieldsContainers() string {
+	a := A_nested{M: map[string]int{"k": 1}, MM: map[string]map[string]int{"a": {"b": 1}}, SM: []map[string]int{{"x": 1}}, m: map[int]string{1: "z"}}
+	n := N_nested{Q: Named_map{"a": 1}}
+	n.E.M = map[string]bool{"t": true}
+	var x any = a
+	return fmt.Sprint(x) + "|" + fmt.Sprintf("%+v|%v|%v", a, &A_nested{M: map[string]int{"k": 1}, MM: map[string]map[string]int{}, SM: []map[string]int{}, m: map[int]string{}}, n) + "|" + fmt.Sprint(map[string]map[string]int{"a": {"b": 1}})
+}
+func CasePromotedFields() string {
+	o := Out_emb{In_emb{3}, 1}
+	var b any = o
+	d := Deep_emb{o, 2}
+	return fmt.Sprint(o) + "|" + fmt.Sprintf("%+v|%#v|%v|%v", o, o, b, []any{b}) + "|" + fmt.Sprintf("%v|%+v|%v", d, d, &Out_emb{In_emb{3}, 1})
+}
+func CaseEmbeddedMapField() string {
+	o := Out_map{In_map{3, map[string]int{"m": 2}}, 1}
+	var oi any = o
+	return fmt.Sprint(o, oi, &Out_map{In_map{3, map[string]int{"m": 2}}, 1}) + "|" + fmt.Sprintf("%+v|%#v|%v", o, o, []Out_map{o})
+}
+func CaseNilSliceVerbs() string {
+	var s []string
+	return fmt.Sprintf("%x|%c|%.3v|%.2v|%U|%q", 3.5, 3.5, 3.14159, "abc", int32(-1), s)
+}
+func CaseHexFloats() string {
+	return fmt.Sprintf("%x|%X|%.2x|%.0x|%x|%x|%x|%x|%x", 1.0, 255.5, 3.14159, 2.5, -0.5, 0.0, 1e300, float32(0.1), []float64{1, 0.5})
+}
+func CaseBinFloats() string {
+	return fmt.Sprintf("%b|%b", float32(3.5), 0.1)
+}
+func CaseIntVerbsRejectFloat() string {
+	return fmt.Sprintf("%c|%c|%q|%U|%d|%d|%o", 65.0, 65, 65.0, 65.0, 3.0, float32(2), 8.5)
+}
+func CaseCharQuoteUInt() string {
+	return fmt.Sprintf("%c|%q|%U|%U|%#U|%08.3U", 65, 'x', 0x1F600, int8(-1), 'x', 65)
+}
+func CasePrecisionV() string {
+	return fmt.Sprintf("%.3v|%.2v|%.2v|%5.1v|%.0v|%.3v|%.2v", 3.14159, "héllo", true, 2.55, 7, 5, []string{"abc", "def"})
+}
+func CasePrecisionVReach() string {
+	return fmt.Sprintf("%.2v|%.3v|%.2v|%.3v|%.3v", Color_prec(1), E_prec{}, map[string]float64{"a": 1.2345}, nil, 2+3i)
+}
+func CaseNilEmptySliceElem() string {
+	var bs []byte
+	var ss []string
+	var is []int
+	return fmt.Sprintf("%q|%q|%s|%s|%x|%x|%s", bs, ss, bs, ss, bs, is, is) + fmt.Sprintf("|%s|%x|%q|%v|%q|%x|%s", []byte("hi"), []byte("hi"), []byte("hi"), []byte("hi"), []string{"a"}, []string{"ab"}, [2]string{"a", "b"})
+}
+func CaseFloat32Shortest() string {
+	var f32 float32 = 0.1
+	return fmt.Sprint(float32(0.1), " ", float32(1)/3, " ", []float32{0.1}, " ", float64(9007199254740992), " ", f32) + fmt.Sprintf("|%v|%g|%v", float32(0.1), float32(16777216), float32(1e21))
+}
+func CaseFloatExponents() string {
+	return fmt.Sprint(1e20, " ", 1e21, " ", 123456789.0, " ", float32(123456789), " ", float64(1e6), " ", 100000.0, " ", 1e-5) + fmt.Sprintf("|%v|%v", float64(1e6), map[string]float64{"a": 1e6})
+}
+func CaseFloat32Containers() string {
+	return fmt.Sprint(map[string]float32{"a": 0.1}, struct{ F float32 }{0.1}, F_prec{0.1, 1e6, 7}, &F_prec{0.2, 0.5, 1}, [2]float32{0.1, 0.25}, []F_prec{{0.1, 2, 3}})
+}
+`;
+
+const runAllTargetsHybrid = lazyHybridSuite(ALL_TARGETS_SRC);
+let allTargetsBothJs = null;
+
+function allTargetsCase(fnName) {
+	const { wasmRes, jsRes } = runAllTargetsHybrid(fnName);
 	assertEqual(wasmRes, jsRes);
-	const both = compile(
-		`//gofront:target both\n${src}\nfunc main() { fmt.Print(Main()) }`,
-	);
-	assertEqual(both.errors.length, 0, both.errors.join("\n"));
-	assertEqual(runJs(both.js), jsRes);
+	if (!allTargetsBothJs) {
+		const both = compile(`//gofront:target both\n${ALL_TARGETS_SRC}`);
+		assertEqual(both.errors.length, 0, both.errors.join("\n"));
+		allTargetsBothJs = both.js;
+	}
+	assertEqual(runJs(`${allTargetsBothJs}\nconsole.log(${fnName}());`), jsRes);
 	return jsRes;
 }
 
@@ -1019,163 +1178,105 @@ section("fmt parity: composites in any and embedded structs (all targets)");
 
 test("a map field of a struct held in an any prints as a map", () => {
 	assertEqual(
-		allTargets(
-			`var a any = A{M: map[string]int{"k": 1}}
-return fmt.Sprint(a) + "|" + fmt.Sprintf("%v|%+v", a, a) + "|" + fmt.Sprint([]any{a})`,
-			`type A struct{ M map[string]int }`,
-		),
+		allTargetsCase("CaseMapFieldAny"),
 		"{map[k:1]}|{map[k:1]}|{M:map[k:1]}|[{map[k:1]}]",
 	);
 });
 
 test("map fields print as maps in structs, pointers, nested maps, slices and anonymous structs", () => {
 	assertEqual(
-		allTargets(
-			`a := A{M: map[string]int{"k": 1}, MM: map[string]map[string]int{"a": {"b": 1}}, SM: []map[string]int{{"x": 1}}, m: map[int]string{1: "z"}}
-n := N{Q: Named{"a": 1}}
-n.E.M = map[string]bool{"t": true}
-var x any = a
-return fmt.Sprint(x) + "|" + fmt.Sprintf("%+v|%v|%v", a, &A{M: map[string]int{"k": 1}, MM: map[string]map[string]int{}, SM: []map[string]int{}, m: map[int]string{}}, n) + "|" + fmt.Sprint(map[string]map[string]int{"a": {"b": 1}})`,
-			`type A struct{ M map[string]int; MM map[string]map[string]int; SM []map[string]int; m map[int]string }
-type Named map[string]int
-type N struct{ Q Named; E struct{ M map[string]bool } }`,
-		),
+		allTargetsCase("CaseMapFieldsContainers"),
 		"{map[k:1] map[a:map[b:1]] [map[x:1]] map[1:z]}|{M:map[k:1] MM:map[a:map[b:1]] SM:[map[x:1]] m:map[1:z]}|&{map[k:1] map[] [] map[]}|{map[a:1] {map[t:true]}}|map[a:map[b:1]]",
 	);
 });
 
 test("promoted fields of an embedded struct print once", () => {
 	assertEqual(
-		allTargets(
-			`o := Out{In{3}, 1}
-var b any = o
-d := Deep{o, 2}
-return fmt.Sprint(o) + "|" + fmt.Sprintf("%+v|%#v|%v|%v", o, o, b, []any{b}) + "|" + fmt.Sprintf("%v|%+v|%v", d, d, &Out{In{3}, 1})`,
-			`type In struct{ X int }
-type Out struct{ In; Y int }
-type Out2 struct{ *In; Y int }
-type Deep struct{ Out; Z int }`,
-		),
-		"{{3} 1}|{In:{X:3} Y:1}|main.Out{In:main.In{X:3}, Y:1}|{{3} 1}|[{{3} 1}]|{{{3} 1} 2}|{Out:{In:{X:3} Y:1} Z:2}|&{{3} 1}",
+		allTargetsCase("CasePromotedFields"),
+		"{{3} 1}|{In_emb:{X:3} Y:1}|main.Out_emb{In_emb:main.In_emb{X:3}, Y:1}|{{3} 1}|[{{3} 1}]|{{{3} 1} 2}|{Out_emb:{In_emb:{X:3} Y:1} Z:2}|&{{3} 1}",
 	);
 });
 
 test("an embedded struct with a map field prints like Go", () => {
 	assertEqual(
-		allTargets(
-			`o := Out{In{3, map[string]int{"m": 2}}, 1}
-var oi any = o
-return fmt.Sprint(o, oi, &Out{In{3, map[string]int{"m": 2}}, 1}) + "|" + fmt.Sprintf("%+v|%#v|%v", o, o, []Out{o})`,
-			`type In struct{ X int; M map[string]int }
-type Out struct{ In; Y int }`,
-		),
-		'{{3 map[m:2]} 1} {{3 map[m:2]} 1} &{{3 map[m:2]} 1}|{In:{X:3 M:map[m:2]} Y:1}|main.Out{In:main.In{X:3, M:map[string]int{"m":2}}, Y:1}|[{{3 map[m:2]} 1}]',
+		allTargetsCase("CaseEmbeddedMapField"),
+		'{{3 map[m:2]} 1} {{3 map[m:2]} 1} &{{3 map[m:2]} 1}|{In_map:{X:3 M:map[m:2]} Y:1}|main.Out_map{In_map:main.In_map{X:3, M:map[string]int{"m":2}}, Y:1}|[{{3 map[m:2]} 1}]',
 	);
 });
 
 test("%x, %c, %.3v, %U and %q of a nil slice follow Go", () => {
 	assertEqual(
-		allTargets(
-			`var s []string
-return fmt.Sprintf("%x|%c|%.3v|%.2v|%U|%q", 3.5, 3.5, 3.14159, "abc", int32(-1), s)`,
-		),
+		allTargetsCase("CaseNilSliceVerbs"),
 		"0x1.cp+01|%!c(float64=3.5)|3.14|ab|U+FFFFFFFFFFFFFFFF|[]",
 	);
 });
 
 test("%x of floats prints hexadecimal floats", () => {
 	assertEqual(
-		allTargets(
-			`return fmt.Sprintf("%x|%X|%.2x|%.0x|%x|%x|%x|%x|%x", 1.0, 255.5, 3.14159, 2.5, -0.5, 0.0, 1e300, float32(0.1), []float64{1, 0.5})`,
-		),
+		allTargetsCase("CaseHexFloats"),
 		"0x1p+00|0X1.FFP+07|0x1.92p+01|0x1p+01|-0x1p-01|0x0p+00|0x1.7e43c8800759cp+996|0x1.99999ap-04|[0x1p+00 0x1p-01]",
 	);
 });
 
 test("%b of floats prints mantissa and exponent", () => {
 	assertEqual(
-		allTargets(`return fmt.Sprintf("%b|%b", float32(3.5), 0.1)`),
+		allTargetsCase("CaseBinFloats"),
 		"14680064p-22|7205759403792794p-56",
 	);
 });
 
 test("integer verbs reject floats and %c, %q, %U reject them as bad verbs", () => {
 	assertEqual(
-		allTargets(
-			`return fmt.Sprintf("%c|%c|%q|%U|%d|%d|%o", 65.0, 65, 65.0, 65.0, 3.0, float32(2), 8.5)`,
-		),
+		allTargetsCase("CaseIntVerbsRejectFloat"),
 		"%!c(float64=65)|A|%!q(float64=65)|%!U(float64=65)|%!d(float64=3)|%!d(float32=2)|%!o(float64=8.5)",
 	);
 });
 
 test("%c, %q and %U on integers, with a negative value as 64-bit", () => {
 	assertEqual(
-		allTargets(
-			`return fmt.Sprintf("%c|%q|%U|%U|%#U|%08.3U", 65, 'x', 0x1F600, int8(-1), 'x', 65)`,
-		),
+		allTargetsCase("CaseCharQuoteUInt"),
 		"A|'x'|U+1F600|U+FFFFFFFFFFFFFFFF|U+0078 'x'|  U+0041",
 	);
 });
 
 test("a precision on %v applies to numbers and strings", () => {
 	assertEqual(
-		allTargets(
-			`return fmt.Sprintf("%.3v|%.2v|%.2v|%5.1v|%.0v|%.3v|%.2v", 3.14159, "héllo", true, 2.55, 7, 5, []string{"abc", "def"})`,
-		),
+		allTargetsCase("CasePrecisionV"),
 		"3.14|h\u00e9|true|    3|7|005|[ab de]",
 	);
 });
 
 test("a precision on %v reaches Stringer, error, map, nil and complex operands", () => {
 	assertEqual(
-		allTargets(
-			`return fmt.Sprintf("%.2v|%.3v|%.2v|%.3v|%.3v", Color(1), E{}, map[string]float64{"a": 1.2345}, nil, 2+3i)`,
-			`type Color int
-func (c Color) String() string { return "color" }
-type E struct{}
-func (E) Error() string { return "errorstring" }`,
-		),
+		allTargetsCase("CasePrecisionVReach"),
 		"co|err|map[a:1.2]|<nil>|(2+3i)",
 	);
 });
 
 test("%s, %q and %x on nil and empty slices read the element type", () => {
 	assertEqual(
-		allTargets(
-			`var bs []byte
-var ss []string
-var is []int
-return fmt.Sprintf("%q|%q|%s|%s|%x|%x|%s", bs, ss, bs, ss, bs, is, is) + fmt.Sprintf("|%s|%x|%q|%v|%q|%x|%s", []byte("hi"), []byte("hi"), []byte("hi"), []byte("hi"), []string{"a"}, []string{"ab"}, [2]string{"a", "b"})`,
-		),
+		allTargetsCase("CaseNilEmptySliceElem"),
 		'""|[]||[]||[]|[]|hi|6869|"hi"|[104 105]|["a"]|[6162]|[a b]',
 	);
 });
 
 test("float32 and float64 print the shortest form that round-trips", () => {
 	assertEqual(
-		allTargets(
-			`var f32 float32 = 0.1
-return fmt.Sprint(float32(0.1), " ", float32(1)/3, " ", []float32{0.1}, " ", float64(9007199254740992), " ", f32) + fmt.Sprintf("|%v|%g|%v", float32(0.1), float32(16777216), float32(1e21))`,
-		),
+		allTargetsCase("CaseFloat32Shortest"),
 		"0.1 0.33333334 [0.1] 9.007199254740992e+15 0.1|0.1|1.6777216e+07|1e+21",
 	);
 });
 
 test("floats use Go's exponent forms in Print and in containers", () => {
 	assertEqual(
-		allTargets(
-			`return fmt.Sprint(1e20, " ", 1e21, " ", 123456789.0, " ", float32(123456789), " ", float64(1e6), " ", 100000.0, " ", 1e-5) + fmt.Sprintf("|%v|%v", float64(1e6), map[string]float64{"a": 1e6})`,
-		),
+		allTargetsCase("CaseFloatExponents"),
 		"1e+20 1e+21 1.23456789e+08 1.2345679e+08 1e+06 100000 1e-05|1e+06|map[a:1e+06]",
 	);
 });
 
 test("float32 and float64 fields, elements and values print shortest in containers", () => {
 	assertEqual(
-		allTargets(
-			`return fmt.Sprint(map[string]float32{"a": 0.1}, struct{ F float32 }{0.1}, F{0.1, 1e6, 7}, &F{0.2, 0.5, 1}, [2]float32{0.1, 0.25}, []F{{0.1, 2, 3}})`,
-			`type F struct{ A float32; B float64; C int }`,
-		),
+		allTargetsCase("CaseFloat32Containers"),
 		"map[a:0.1] {0.1} {0.1 1e+06 7} &{0.2 0.5 1} [0.1 0.25] [{0.1 2 3}]",
 	);
 });
@@ -1317,22 +1418,142 @@ return {
 	assertEqual(res.kd, 123n);
 });
 
-test("64-bit int and uint Printf verbs and any boxing (Task 1.3)", async () => {
-	const src = `package main
+const runFmtProgramMiscSuite = lazyProgramSuite(`package main
 
 import (
 	"fmt"
 	"math"
+	"os"
 )
 
-func main() {
+func Case64BitPrintfAndBoxing() {
 	a, b := int64(math.MaxInt64), uint64(math.MaxUint64)
 	fmt.Printf("%d|%x|%22d|%v\\n", a, a, b, b)
 	fmt.Println(any(uint64(1 << 63)))
 }
-`;
-	await assertProgramOutput(
-		src,
+
+func fwStdout() (*os.File, string) { return os.Stdout, "hello" }
+
+func CaseFprintReturnedFile() {
+	fmt.Fprint(fwStdout())
+	fmt.Fprintln(fwStdout())
+}
+
+func CaseFprintStdoutStderr() {
+	fmt.Fprint(os.Stdout, "a", 1, 2, "b")
+	fmt.Fprintln(os.Stdout, " é", 3.5, true)
+	fmt.Fprintf(os.Stdout, "%05.1f|%-4s|%x\\n", 3.14159, "ab", 255)
+	fmt.Fprint(os.Stderr)
+	fmt.Fprintln(os.Stdout)
+	n, err := fmt.Fprintf(os.Stdout, "%s\\n", "é")
+	fmt.Println(n, err)
+}
+
+type Level int8
+type Mask uint8
+type Ratio float32
+
+func CasePrintStaticTypedNumbers() {
+	fmt.Println(3.0, float32(2), int8(-3), uint8(200), uint64(1<<63), 'x', byte('y'), uint16(7))
+	fmt.Println(1e6, float32(1e6), 100000.0, float32(16777216), 1e-7, float32(0.1))
+	fmt.Println(Level(-2), Mask(255), Ratio(1.5), []Level{1, -1}, [2]Mask{1, 2}, map[Level]Ratio{2: 0.5, -1: 2})
+	fmt.Println(int64(1)<<62, uint64(1)<<63, -1<<62)
+	fmt.Println(fmt.Sprint(3.0, 3.0), fmt.Sprint(float32(3), "x", 2), fmt.Sprintln(uint8(1), uint8(2)))
+	var i8 int8 = -128
+	var u32 uint32 = 1 << 31
+	fmt.Println(i8, u32, uintptr(9), complex64(1+2i), complex(float32(1), 2))
+}
+
+func tryAssertInt(w any) {
+	defer func() { fmt.Println(recover()) }()
+	_ = w.(int)
+}
+
+func CaseFailedAssertionsFuncNames() {
+	tryAssertInt(func(int) string { return "" })
+	tryAssertInt(func() {})
+}
+
+func main() {}
+`);
+
+const runFmtTypeAllTargetsSuite = lazyAllTargetsSuite(`package main
+
+import "fmt"
+
+type Box[T any] struct{ V T }
+
+func CaseTFuncContainers() {
+	var f [2]func()
+	var w any = f
+	fmt.Printf("%T\\n", w)
+	var s []func()
+	w = s
+	fmt.Printf("%T\\n", w)
+	var g [2]func(int) bool
+	w = g
+	fmt.Printf("%T\\n", w)
+	var mm map[string][2]func()
+	w = mm
+	fmt.Printf("%T\\n", w)
+	w = map[string][2]func(){}
+	fmt.Printf("%T\\n", w)
+}
+
+func CaseTAnonStructFields() {
+	fmt.Printf("%T\\n", struct{ X, Y int }{})
+	var a any = struct{ X, Y int }{}
+	fmt.Printf("%T\\n", a)
+	fmt.Printf("%T\\n", []struct{ X, Y int }{})
+	fmt.Printf("%T\\n", Box[struct{ X, Y int }]{})
+}
+
+func CaseTAnonStructTags() {
+	fmt.Printf("%T\\n", Box[struct{ X int \`json:"x"\` }]{})
+}
+
+func CaseTAnonStructQuotedTags() {
+	fmt.Printf("%T\\n", struct{ X int "a\\vb\\x01\\u00a0\\U0001f600" }{})
+	fmt.Printf("%T\\n", Box[struct{ X int "\\a\\x7f\\\\é" }]{})
+	fmt.Printf("%#v\\n", struct{ X int "a\\vb\\x01" }{})
+}
+
+func CaseTAnonStructDiffTags() {
+	fmt.Printf("%T\\n", struct{ X int "a" }{})
+	fmt.Printf("%T\\n", struct{ X int "b" }{})
+	var c any = []struct{ X int "c" }{{3}}
+	var d any = &struct{ X int "d" }{4}
+	fmt.Printf("%T %T %v\\n", c, d, d)
+}
+
+func CaseTAnonStructTagSpelling() {
+	fmt.Printf("%T\\n", struct{ X int "a:0;Y:int:" }{})
+	fmt.Printf("%T\\n", struct{ X int "a"; Y int }{})
+	fmt.Printf("%T\\n", struct{ X struct{ A int "p:0}:1;Q:int" } }{})
+	fmt.Printf("%T\\n", struct{ X struct{ A int "p"; Q int } }{})
+}
+
+func CaseTAnonStructTrailingDollar() {
+	var a any = struct{ X int "ptr" }{1}
+	var b any = struct{ X int "ptr$" }{2}
+	_, ok := b.(struct{ X int "ptr" })
+	fmt.Printf("%T %T %v\\n", a, b, ok)
+	var c any = Box[struct{ X int "sl$" }]{}
+	_, ok = c.(Box[struct{ X int "sl" }])
+	fmt.Printf("%T %v\\n", c, ok)
+}
+
+func CaseTAnonIfaceSliceMap() {
+	fmt.Printf("%T\\n", []interface{ M() int }{})
+	fmt.Printf("%T\\n", map[string]interface{ M() int }{})
+}
+
+func main() {}
+`);
+
+test("64-bit int and uint Printf verbs and any boxing (Task 1.3)", async () => {
+	await runFmtProgramMiscSuite(
+		"Case64BitPrintfAndBoxing",
 		"9223372036854775807|7fffffffffffffff|  18446744073709551615|18446744073709551615\n9223372036854775808\n",
 	);
 });
@@ -1340,44 +1561,26 @@ func main() {
 section("fmt rounding, width and nil operands");
 
 test("float precision rounds exact ties to even", () => {
-	assertEqual(
-		parity(
-			`return fmt.Sprintf("%.0f|%.1f|%.1v|%.0f|%.2f|%.1e|%.2g", 2.5, 0.25, 2.5, 3.5, 1.005, 12500.0, 0.125)`,
-		),
-		"2|0.2|2|4|1.00|1.2e+04|0.12",
-	);
+	assertEqual(parityCase("CaseFloatRound"), "2|0.2|2|4|1.00|1.2e+04|0.12");
 });
 
 test("integer verbs on infinities and small floats print Go's bad-verb text", () => {
 	assertEqual(
-		parity(
-			`return fmt.Sprintf("%d|%d|%d", 1e-7, math.Inf(1), math.Inf(-1))`,
-			"",
-			["math"],
-		),
+		parityCase("CaseFloatInf"),
 		"%!d(float64=1e-07)|%!d(float64=+Inf)|%!d(float64=-Inf)",
 	);
 });
 
 test("a width applies to each element of slices, maps and structs", () => {
 	assertEqual(
-		parity(
-			`return fmt.Sprintf("%5v|%-5v|%3v|%3v", []int{1}, []int{1}, map[string]int{"a": 1}, T{1, 2})`,
-			"type T struct{ A, B int }",
-		),
+		parityCase("CaseWidthContainers"),
 		"[    1]|[1    ]|map[  a:  1]|{  1   2}",
 	);
 });
 
 test("nil pointers, interfaces and maps follow Go", () => {
 	assertEqual(
-		parity(
-			`var c *C
-	var e error
-	var m map[string]int
-	return fmt.Sprintf("%d|%s|%.2v|%d|%#v", c, e, e, e, m)`,
-			"type C struct{ X int }",
-		),
+		parityCase("CaseNils"),
 		"0|%!s(<nil>)|<nil>|%!d(<nil>)|map[string]int(nil)",
 	);
 });
@@ -1385,49 +1588,28 @@ test("nil pointers, interfaces and maps follow Go", () => {
 section("fmt typed values through any and type parameters");
 
 test("%T of a named scalar boxed in any keeps its name", () => {
-	assertEqual(
-		parity(`return fmt.Sprintf("%T %T", any(N(1)), any(1))`, "type N int"),
-		"main.N int",
-	);
+	assertEqual(parityCase("CaseT_namedScalar"), "main.N_any int");
 });
 
 test("%T of sized and named values in any, and typed nil pointers", () => {
 	assertEqual(
-		parity(
-			`return fmt.Sprintf("%T %T %T", any(uint64(1)), any(Color(2)), any((*P)(nil)))`,
-			"type Color int\ntype P struct{ X int }",
-		),
-		"uint64 main.Color *main.P",
+		parityCase("CaseT_sizedNamed"),
+		"uint64 main.Color_any *main.P_any",
 	);
 });
 
 test("%T of nil slices and maps reached through a type parameter", () => {
-	assertEqual(
-		parity(
-			`return T([]int(nil)) + " " + T(map[string]int{})`,
-			'func T[V any](x V) string { return fmt.Sprintf("%T", x) }',
-		),
-		"[]int map[string]int",
-	);
+	assertEqual(parityCase("CaseT_genericNil"), "[]int map[string]int");
 });
 
 test("a float32 converted to any prints its shortest float32 form", () => {
-	assertEqual(
-		parity(
-			`return fmt.Sprint(any(float32(0.1))) + " " + fmt.Sprintf("%v", any(float32(0.1)))`,
-		),
-		"0.1 0.1",
-	);
+	assertEqual(parityCase("CaseFloat32Any"), "0.1 0.1");
 });
 
 test("a nil pointer keeps its type for %T and %q", () => {
 	assertEqual(
-		parity(
-			`var p *Color
-	return fmt.Sprintf("%T %q", any(p), p)`,
-			"type Color int",
-		),
-		"*main.Color %!q(*main.Color=<nil>)",
+		parityCase("CaseNilPtrT"),
+		"*main.Color_any %!q(*main.Color_any=<nil>)",
 	);
 });
 
@@ -1446,62 +1628,20 @@ test("a nil pointer stored in a JS any variable keeps its type for %T", () => {
 section("fmt multi-value calls as the whole argument list");
 
 test("Printf(f()) takes the format and operands from the call", () => {
-	assertEqual(
-		parity(
-			`return fmt.Sprintf(fa())`,
-			`func fa() (string, int) { return "v=%d", 5 }`,
-		),
-		"v=5",
-	);
+	assertEqual(parityCase("CasePrintfMv"), "v=5");
 });
 
 test("Fprint(f()) takes the writer and operands from the call", () => {
-	assertEqual(
-		parity(
-			`var sb strings.Builder
-	fmt.Fprint(fw(&sb))
-	return sb.String()`,
-			`func fw(sb *strings.Builder) (*strings.Builder, string) { return sb, "hello" }`,
-			["strings"],
-		),
-		"hello",
-	);
+	assertEqual(parityCase("CaseFprintMv"), "hello");
 });
 
 test("Fprint(f()) writes to an *os.File returned by the call", async () => {
-	await assertProgramOutput(
-		`package main
-import (
-	"fmt"
-	"os"
-)
-func fw() (*os.File, string) { return os.Stdout, "hello" }
-func main() {
-	fmt.Fprint(fw())
-	fmt.Fprintln(fw())
-}
-`,
-		"hellohello\n",
-	);
+	await runFmtProgramMiscSuite("CaseFprintReturnedFile", "hellohello\n");
 });
 
 test("Fprint* to os.Stdout and os.Stderr write exactly the formatted text", async () => {
-	await assertProgramOutput(
-		`package main
-import (
-	"fmt"
-	"os"
-)
-func main() {
-	fmt.Fprint(os.Stdout, "a", 1, 2, "b")
-	fmt.Fprintln(os.Stdout, " é", 3.5, true)
-	fmt.Fprintf(os.Stdout, "%05.1f|%-4s|%x\\n", 3.14159, "ab", 255)
-	fmt.Fprint(os.Stderr)
-	fmt.Fprintln(os.Stdout)
-	n, err := fmt.Fprintf(os.Stdout, "%s\\n", "é")
-	fmt.Println(n, err)
-}
-`,
+	await runFmtProgramMiscSuite(
+		"CaseFprintStdoutStderr",
 		`a1 2b é 3.5 true
 003.1|ab  |ff
 
@@ -1512,50 +1652,21 @@ func main() {
 });
 
 test("Println(f()) of an any result holding a struct prints the struct", () => {
-	assertEqual(
-		parity(
-			`return fmt.Sprintln(c())`,
-			`type S struct{ A int }
-func c() (any, int) { return S{1}, 1 }`,
-		),
-		"{1} 1\n",
-	);
+	assertEqual(parityCase("CaseSprintlnMv"), "{1} 1\n");
 });
 
 section("fmt %#v of maps inside any");
 
 test("%#v of a struct holding a map prints the map type", () => {
 	assertEqual(
-		parity(
-			`var x any = M{map[string]int{"k": 1}}
-	return fmt.Sprintf("%#v", x)`,
-			"type M struct{ M map[string]int }",
-		),
-		'main.M{M:map[string]int{"k":1}}',
+		parityCase("CaseSharpVMapAny"),
+		'main.M_any{M:map[string]int{"k":1}}',
 	);
 });
 
 test("Print family keeps the type of statically typed numbers", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-type Level int8
-type Mask uint8
-type Ratio float32
-
-func main() {
-	fmt.Println(3.0, float32(2), int8(-3), uint8(200), uint64(1<<63), 'x', byte('y'), uint16(7))
-	fmt.Println(1e6, float32(1e6), 100000.0, float32(16777216), 1e-7, float32(0.1))
-	fmt.Println(Level(-2), Mask(255), Ratio(1.5), []Level{1, -1}, [2]Mask{1, 2}, map[Level]Ratio{2: 0.5, -1: 2})
-	fmt.Println(int64(1)<<62, uint64(1)<<63, -1<<62)
-	fmt.Println(fmt.Sprint(3.0, 3.0), fmt.Sprint(float32(3), "x", 2), fmt.Sprintln(uint8(1), uint8(2)))
-	var i8 int8 = -128
-	var u32 uint32 = 1 << 31
-	fmt.Println(i8, u32, uintptr(9), complex64(1+2i), complex(float32(1), 2))
-}
-`,
+	await runFmtProgramMiscSuite(
+		"CasePrintStaticTypedNumbers",
 		`3 2 -3 200 9223372036854775808 120 121 7
 1e+06 1e+06 100000 1.6777216e+07 1e-07 0.1
 -2 255 1.5 [1 -1] [1 2] map[-1:2 2:0.5]
@@ -1570,28 +1681,8 @@ func main() {
 section("fmt %T of func types in an any");
 
 test("%T names arrays, slices and maps of funcs in an any", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	var f [2]func()
-	var w any = f
-	fmt.Printf("%T\\n", w)
-	var s []func()
-	w = s
-	fmt.Printf("%T\\n", w)
-	var g [2]func(int) bool
-	w = g
-	fmt.Printf("%T\\n", w)
-	var mm map[string][2]func()
-	w = mm
-	fmt.Printf("%T\\n", w)
-	w = map[string][2]func(){}
-	fmt.Printf("%T\\n", w)
-}
-`,
+	await runFmtTypeAllTargetsSuite(
+		"CaseTFuncContainers",
 		"[2]func()\n[]func()\n[2]func(int) bool\nmap[string][2]func()\nmap[string][2]func()\n",
 	);
 });
@@ -1619,21 +1710,8 @@ func main() {
 });
 
 test("failed assertions name func types as Go does", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-func try(w any) {
-	defer func() { fmt.Println(recover()) }()
-	_ = w.(int)
-}
-
-func main() {
-	try(func(int) string { return "" })
-	try(func() {})
-}
-`,
+	await runFmtProgramMiscSuite(
+		"CaseFailedAssertionsFuncNames",
 		"interface conversion: interface {} is func(int) string, not int\ninterface conversion: interface {} is func(), not int\n",
 	);
 	await assertJsTargetsOutput(
@@ -1658,131 +1736,50 @@ func main() {
 section("fmt %T spelling of anonymous types (all targets)");
 
 test("%T of an anonymous struct spells one field per name", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type Box[T any] struct{ V T }
-
-func main() {
-	fmt.Printf("%T\\n", struct{ X, Y int }{})
-	var a any = struct{ X, Y int }{}
-	fmt.Printf("%T\\n", a)
-	fmt.Printf("%T\\n", []struct{ X, Y int }{})
-	fmt.Printf("%T\\n", Box[struct{ X, Y int }]{})
-}
-`,
+	await runFmtTypeAllTargetsSuite(
+		"CaseTAnonStructFields",
 		"struct { X int; Y int }\nstruct { X int; Y int }\n[]struct { X int; Y int }\nmain.Box[struct { X int; Y int }]\n",
 	);
 });
 
 test("%T of an anonymous struct keeps field tags", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type Box[T any] struct{ V T }
-
-func main() {
-	fmt.Printf("%T\\n", Box[struct{ X int \`json:"x"\` }]{})
-}
-`,
+	await runFmtTypeAllTargetsSuite(
+		"CaseTAnonStructTags",
 		'main.Box[struct { X int "json:\\"x\\"" }]\n',
 	);
 });
 
 test("%T quotes a field tag like strconv.Quote", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type Box[T any] struct{ V T }
-
-func main() {
-	fmt.Printf("%T\\n", struct{ X int "a\\vb\\x01\\u00a0\\U0001f600" }{})
-	fmt.Printf("%T\\n", Box[struct{ X int "\\a\\x7f\\\\é" }]{})
-	fmt.Printf("%#v\\n", struct{ X int "a\\vb\\x01" }{})
-}
-`,
+	await runFmtTypeAllTargetsSuite(
+		"CaseTAnonStructQuotedTags",
 		'struct { X int "a\\vb\\x01\\u00a0😀" }\nmain.Box[struct { X int "\\a\\x7f\\\\é" }]\nstruct { X int "a\\vb\\x01" }{X:0}\n',
 	);
 });
 
 test("%T tells anonymous structs that differ only in tags apart", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	fmt.Printf("%T\\n", struct{ X int "a" }{})
-	fmt.Printf("%T\\n", struct{ X int "b" }{})
-	var c any = []struct{ X int "c" }{{3}}
-	var d any = &struct{ X int "d" }{4}
-	fmt.Printf("%T %T %v\\n", c, d, d)
-}
-`,
+	await runFmtTypeAllTargetsSuite(
+		"CaseTAnonStructDiffTags",
 		'struct { X int "a" }\nstruct { X int "b" }\n[]struct { X int "c" } *struct { X int "d" } &{4}\n',
 	);
 });
 
 test("%T tells apart anonymous structs whose tag spells another field list", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	fmt.Printf("%T\\n", struct{ X int "a:0;Y:int:" }{})
-	fmt.Printf("%T\\n", struct{ X int "a"; Y int }{})
-	fmt.Printf("%T\\n", struct{ X struct{ A int "p:0}:1;Q:int" } }{})
-	fmt.Printf("%T\\n", struct{ X struct{ A int "p"; Q int } }{})
-}
-`,
+	await runFmtTypeAllTargetsSuite(
+		"CaseTAnonStructTagSpelling",
 		'struct { X int "a:0;Y:int:" }\nstruct { X int "a"; Y int }\nstruct { X struct { A int "p:0}:1;Q:int" } }\nstruct { X struct { A int "p"; Q int } }\n',
 	);
 });
 
 test("anonymous structs whose tags differ only in a trailing $ stay distinct types", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type Box[T any] struct{ V T }
-
-func main() {
-	var a any = struct{ X int "ptr" }{1}
-	var b any = struct{ X int "ptr$" }{2}
-	_, ok := b.(struct{ X int "ptr" })
-	fmt.Printf("%T %T %v\\n", a, b, ok)
-	var c any = Box[struct{ X int "sl$" }]{}
-	_, ok = c.(Box[struct{ X int "sl" }])
-	fmt.Printf("%T %v\\n", c, ok)
-}
-`,
+	await runFmtTypeAllTargetsSuite(
+		"CaseTAnonStructTrailingDollar",
 		'struct { X int "ptr" } struct { X int "ptr$" } false\nmain.Box[struct { X int "sl$" }] false\n',
 	);
 });
 
 test("%T of slices and maps of an anonymous interface spells the method set", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	fmt.Printf("%T\\n", []interface{ M() int }{})
-	fmt.Printf("%T\\n", map[string]interface{ M() int }{})
-}
-`,
+	await runFmtTypeAllTargetsSuite(
+		"CaseTAnonIfaceSliceMap",
 		"[]interface { M() int }\nmap[string]interface { M() int }\n",
 	);
 });
-
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-	process.exit((await summarize()) > 0 ? 1 : 0);
-}

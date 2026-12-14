@@ -12,6 +12,8 @@ import {
 	assertWasmProgramOutput,
 	compile,
 	compileHybrid,
+	lazyAllTargetsSuite,
+	lazyProgramSuite,
 	runJs,
 	runWasm,
 	section,
@@ -577,11 +579,14 @@ func itoa(n int) string {
 	assertEqual(jsRes, "x TFFT 7");
 });
 
-test("type switch tells interfaces with the same method name apart", async () => {
-	await assertProgramOutput(
-		`package main
+const runIfaceProgramSuiteA = lazyProgramSuite(`package main
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+	"io"
+	"iter"
+)
 
 type one struct{}
 
@@ -597,7 +602,7 @@ type plain struct{}
 
 func (plain) Error() string { return "plain" }
 
-func kind(e error) string {
+func kindUnwrap(e error) string {
 	switch e.(type) {
 	case interface{ Unwrap() error }:
 		return "single"
@@ -609,7 +614,7 @@ func kind(e error) string {
 
 type Unwrapper interface{ Unwrap() []error }
 
-func named(e error) string {
+func namedUnwrap(e error) string {
 	switch e.(type) {
 	case Unwrapper:
 		return "named multi"
@@ -617,22 +622,251 @@ func named(e error) string {
 	return "named none"
 }
 
-func main() {
-	fmt.Println(kind(one{}), kind(many{}), kind(plain{}), kind(&many{}), kind(&one{}))
-	fmt.Println(named(one{}), named(many{}), named(plain{}))
+func CaseTypeSwitchUnwrap() {
+	println(kindUnwrap(one{}), kindUnwrap(many{}), kindUnwrap(plain{}), kindUnwrap(&many{}), kindUnwrap(&one{}))
+	println(namedUnwrap(one{}), namedUnwrap(many{}), namedUnwrap(plain{}))
 	var em error = many{}
 	_, ok := em.(interface{ Unwrap() []error })
 	_, ok2 := em.(interface{ Unwrap() error })
-	fmt.Println(ok, ok2)
+	println(ok, ok2)
 	var e error = one{}
 	switch x := e.(type) {
 	case interface{ Unwrap() []error }:
-		fmt.Println("multi", x.Unwrap() == nil)
+		println("multi", x.Unwrap() == nil)
 	case interface{ Unwrap() error }:
-		fmt.Println("single", x.Unwrap() == nil)
+		println("single", x.Unwrap() == nil)
 	}
 }
-`,
+
+type Getter interface{ Get() int }
+type MyInt int
+
+func (m MyInt) Get() int { return int(m) }
+
+type Str string
+
+func (s Str) Name() string { return string(s) }
+
+type Namer interface{ Name() string }
+
+type F float64
+
+func (f F) Size() int { return int(f) }
+
+type Sizer interface{ Size() int }
+
+type W struct{ n int }
+
+func (w *W) Write(p []byte) (int, error) { w.n += len(p); return len(p), nil }
+
+type TScalar struct{ n int }
+
+func (t TScalar) Name() string { return fmt.Sprint("T", t.n) }
+
+func CasePtrToNamedScalars() {
+	var w io.Writer = &W{}
+	fmt.Println(w.Write([]byte("xy")))
+	var mi MyInt = 42
+	var g Getter = &mi
+	fmt.Println(g.Get())
+	g = mi
+	fmt.Println(g.Get())
+	s := Str("hello")
+	var n Namer = &s
+	fmt.Println(n.Name())
+	f := F(7.9)
+	var sz Sizer = &f
+	fmt.Println(sz.Size())
+	t := TScalar{4}
+	for _, v := range []any{s, &s, 3, &t, t, nil, f, &f} {
+		switch x := v.(type) {
+		case Namer:
+			fmt.Println("namer", x.Name())
+		case Sizer:
+			fmt.Println("sizer", x.Size())
+		case nil:
+			fmt.Println("nil")
+		default:
+			fmt.Println("other")
+		}
+	}
+	vs := []any{t, &t}
+	fmt.Println(len(vs))
+}
+
+func checkInt64(x any) string {
+	switch x.(type) {
+	case int:
+		return "int"
+	case int64:
+		return "int64"
+	default:
+		return "other"
+	}
+}
+
+func CaseInt64BeforeInt() {
+	println(checkInt64(any(int64(1))))
+	println(checkInt64(any(int(1))))
+}
+
+func fErrSwitch(err error) string {
+	switch err.(type) {
+	case nil:
+		return "nil"
+	case error:
+		return "error"
+	}
+	return "other"
+}
+
+func CaseSwitchNilAndError() {
+	fmt.Println(fErrSwitch(nil))
+	fmt.Println(fErrSwitch(fmt.Errorf("x")))
+}
+
+func fAnyError(v any) string {
+	switch v.(type) {
+	case error:
+		return "d"
+	}
+	return "other"
+}
+
+func CaseAnyCaseError() {
+	fmt.Println(fAnyError(errors.New("x")), fAnyError(3), fAnyError(nil))
+}
+
+type L string
+
+func descL(v any) string {
+	switch v.(type) {
+	case L:
+		return "L"
+	case string:
+		return "string"
+	}
+	return "other"
+}
+
+func CaseDefinedStrSwitch() {
+	println(descL(L("a")), descL("a"), descL(3))
+}
+
+func CaseDefinedStrAssert() {
+	println(descL(L("a")), descL("a"))
+	var x any = L("q")
+	_, ok := x.(string)
+	l, ok2 := x.(L)
+	println(ok, ok2, l)
+}
+
+type Small int8
+
+func conv[T ~int8 | ~int16 | ~int](n int) T { return T(n) }
+
+func CaseDefinedInt8Conv() {
+	println(conv[Small](130), conv[int16](130))
+}
+
+func seq(yield func(int) bool) { yield(1) }
+
+func CaseQualifiedGenericSeq() {
+	var a any = iter.Seq[int](seq)
+	_, ok := a.(iter.Seq[int])
+	fmt.Println(ok)
+}
+
+func CaseIterSeqAssert() {
+	var s iter.Seq[int] = seq
+	var a any = s
+	_, ok := a.(iter.Seq[int])
+	fmt.Println(ok)
+	var n any
+	_, ok = n.(iter.Seq[int])
+	fmt.Println(ok)
+}
+
+type E struct{}
+
+func (e *E) Error() string { return "e" }
+
+func CaseTypedNilErrAssert() {
+	var err error = (*E)(nil)
+	_, ok := any(err).(error)
+	println(ok, err.Error())
+}
+
+type TNil struct{ v int }
+
+func (t *TNil) PGet() int {
+	if t == nil {
+		return -1
+	}
+	return t.v
+}
+
+type GNil interface{ PGet() int }
+
+func CaseNilPtrRecvIface() {
+	var p *TNil
+	var g GNil = p
+	println(g.PGet())
+}
+
+type SNil struct{ v int }
+
+func (s SNil) Val() int { return s.v }
+
+type VNil interface{ Val() int }
+
+func CaseValMethodNilPtrPanic() {
+	defer func() { fmt.Println(recover()) }()
+	var p *SNil
+	var v VNil = p
+	fmt.Println(v.Val())
+}
+
+type LNil struct{}
+
+func (l *LNil) Len() int {
+	if l == nil {
+		return 0
+	}
+	return 1
+}
+
+type Lener interface{ Len() int }
+
+func CaseNilRecvValueExpr() {
+	var nl *LNil
+	var li Lener = nl
+	f := nl.Len
+	g := (*LNil).Len
+	println(li.Len(), f(), g(nl))
+}
+
+type MyFn func() int
+
+func (f MyFn) Get() int { return f() }
+
+type MyMap map[string]int
+
+func (m MyMap) Get() int { return len(m) }
+
+func CaseDefinedFuncMapDispatch() {
+	f := func() int { return 3 }
+	var g Getter = MyFn(f)
+	var h Getter = MyMap{"a": 1}
+	println(g.Get(), h.Get())
+}
+
+func main() {}
+`);
+
+test("type switch tells interfaces with the same method name apart", async () => {
+	await runIfaceProgramSuiteA(
+		"CaseTypeSwitchUnwrap",
 		"single multi none multi single\nnamed none named multi named none\ntrue false\nsingle true\n",
 	);
 });
@@ -672,70 +906,8 @@ func main() {
 section("Interfaces — pointers to named scalars and values stored in any");
 
 test("interface dispatch through pointers to named scalars, type switches and any elements", async () => {
-	await assertProgramOutput(
-		`package main
-
-import (
-	"fmt"
-	"io"
-)
-
-type Getter interface{ Get() int }
-type MyInt int
-
-func (m MyInt) Get() int { return int(m) }
-
-type Str string
-
-func (s Str) Name() string { return string(s) }
-
-type Namer interface{ Name() string }
-
-type F float64
-
-func (f F) Size() int { return int(f) }
-
-type Sizer interface{ Size() int }
-
-type W struct{ n int }
-
-func (w *W) Write(p []byte) (int, error) { w.n += len(p); return len(p), nil }
-
-type T struct{ n int }
-
-func (t T) Name() string { return fmt.Sprint("T", t.n) }
-
-func main() {
-	var w io.Writer = &W{}
-	fmt.Println(w.Write([]byte("xy")))
-	var mi MyInt = 42
-	var g Getter = &mi
-	fmt.Println(g.Get())
-	g = mi
-	fmt.Println(g.Get())
-	s := Str("hello")
-	var n Namer = &s
-	fmt.Println(n.Name())
-	f := F(7.9)
-	var sz Sizer = &f
-	fmt.Println(sz.Size())
-	t := T{4}
-	for _, v := range []any{s, &s, 3, &t, t, nil, f, &f} {
-		switch x := v.(type) {
-		case Namer:
-			fmt.Println("namer", x.Name())
-		case Sizer:
-			fmt.Println("sizer", x.Size())
-		case nil:
-			fmt.Println("nil")
-		default:
-			fmt.Println("other")
-		}
-	}
-	vs := []any{t, &t}
-	fmt.Println(len(vs))
-}
-`,
+	await runIfaceProgramSuiteA(
+		"CasePtrToNamedScalars",
 		`2 <nil>
 42
 42
@@ -755,133 +927,26 @@ sizer 7
 });
 
 test("type switch on any(int64(1)) with case int before case int64 (Task 1.3)", async () => {
-	const src = `package main
-
-import "fmt"
-
-func check(x any) string {
-	switch x.(type) {
-	case int:
-		return "int"
-	case int64:
-		return "int64"
-	default:
-		return "other"
-	}
-}
-
-func main() {
-	fmt.Println(check(any(int64(1))))
-	fmt.Println(check(any(int(1))))
-}
-`;
-	await assertProgramOutput(src, "int64\nint\n");
+	await runIfaceProgramSuiteA("CaseInt64BeforeInt", "int64\nint\n");
 });
 
 section("WASM interfaces: type switches, identity, typed nil and dispatch");
 
 test("a type switch with case nil and an interface case compiles and matches Go", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-func f(err error) string {
-	switch err.(type) {
-	case nil:
-		return "nil"
-	case error:
-		return "error"
-	}
-	return "other"
-}
-
-func main() {
-	fmt.Println(f(nil))
-	fmt.Println(f(fmt.Errorf("x")))
-}
-`,
-		"nil\nerror\n",
-	);
+	await runIfaceProgramSuiteA("CaseSwitchNilAndError", "nil\nerror\n");
 });
 
 test("case error on an any value matches only errors", async () => {
-	await assertProgramOutput(
-		`package main
-
-import (
-	"errors"
-	"fmt"
-)
-
-func f(v any) string {
-	switch v.(type) {
-	case error:
-		return "d"
-	}
-	return "other"
-}
-
-func main() {
-	fmt.Println(f(errors.New("x")), f(3), f(nil))
-}
-`,
-		"d other other\n",
-	);
+	await runIfaceProgramSuiteA("CaseAnyCaseError", "d other other\n");
 });
 
 test("a defined string type is distinct from string in a type switch", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-type L string
-
-func desc(v any) string {
-	switch v.(type) {
-	case L:
-		return "L"
-	case string:
-		return "string"
-	}
-	return "other"
-}
-
-func main() {
-	fmt.Println(desc(L("a")), desc("a"), desc(3))
-}
-`,
-		"L string other\n",
-	);
+	await runIfaceProgramSuiteA("CaseDefinedStrSwitch", "L string other\n");
 });
 
 test("a defined string type asserts to itself and not to string", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-type L string
-
-func desc(v any) string {
-	switch v.(type) {
-	case L:
-		return "L"
-	case string:
-		return "string"
-	}
-	return "other"
-}
-
-func main() {
-	fmt.Println(desc(L("a")), desc("a"))
-	var x any = L("q")
-	_, ok := x.(string)
-	l, ok2 := x.(L)
-	fmt.Println(ok, ok2, l)
-}
-`,
+	await runIfaceProgramSuiteA(
+		"CaseDefinedStrAssert",
 		"L string\nfalse true q\n",
 	);
 });
@@ -890,7 +955,6 @@ test("a type parameter case matches the defined type it is instantiated with", a
 	await assertWasmProgramOutput(
 		`package main
 
-import "fmt"
 
 type Name string
 
@@ -915,7 +979,7 @@ func Kind2[T any](v T) string {
 }
 
 func main() {
-	fmt.Println(Kind[Name](Name("a")), Kind2[Name](Name("a")), Kind("a"))
+	println(Kind[Name](Name("a")), Kind2[Name](Name("a")), Kind("a"))
 }
 `,
 		"T T str\n",
@@ -923,175 +987,43 @@ func main() {
 });
 
 test("converting to a defined int8 type parameter wraps like Go", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-type Small int8
-
-func conv[T ~int8 | ~int16 | ~int](n int) T { return T(n) }
-
-func main() {
-	fmt.Println(conv[Small](130), conv[int16](130))
-}
-`,
-		"-126 130\n",
-	);
+	await runIfaceProgramSuiteA("CaseDefinedInt8Conv", "-126 130\n");
 });
 
 test("a qualified generic type converts and asserts in a wasm package", async () => {
-	await assertProgramOutput(
-		`package main
-
-import (
-	"fmt"
-	"iter"
-)
-
-func seq(yield func(int) bool) { yield(1) }
-
-func main() {
-	var a any = iter.Seq[int](seq)
-	_, ok := a.(iter.Seq[int])
-	fmt.Println(ok)
-}
-`,
-		"true\n",
-	);
+	await runIfaceProgramSuiteA("CaseQualifiedGenericSeq", "true\n");
 });
 
 test("iter.Seq[int] assertion matches an iter.Seq[int] value only", async () => {
-	await assertProgramOutput(
-		`package main
-
-import (
-	"fmt"
-	"iter"
-)
-
-func seq(yield func(int) bool) { yield(1) }
-
-func main() {
-	var s iter.Seq[int] = seq
-	var a any = s
-	_, ok := a.(iter.Seq[int])
-	fmt.Println(ok)
-	var n any
-	_, ok = n.(iter.Seq[int])
-	fmt.Println(ok)
-}
-`,
-		"true\nfalse\n",
-	);
+	await runIfaceProgramSuiteA("CaseIterSeqAssert", "true\nfalse\n");
 });
 
 test("a typed nil pointer in an error interface asserts to error and calls its method", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-type E struct{}
-
-func (e *E) Error() string { return "e" }
-
-func main() {
-	var err error = (*E)(nil)
-	_, ok := any(err).(error)
-	fmt.Println(ok, err.Error())
-}
-`,
-		"true e\n",
-	);
+	await runIfaceProgramSuiteA("CaseTypedNilErrAssert", "true e\n");
 });
 
 test("a pointer-receiver method handles a nil receiver through an interface", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-type T struct{ v int }
-
-func (t *T) PGet() int {
-	if t == nil {
-		return -1
-	}
-	return t.v
-}
-
-type G interface{ PGet() int }
-
-func main() {
-	var p *T
-	var g G = p
-	fmt.Println(g.PGet())
-}
-`,
-		"-1\n",
-	);
+	await runIfaceProgramSuiteA("CaseNilPtrRecvIface", "-1\n");
 });
 
 test("a value method on a nil pointer through an interface panics catchably", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-type S struct{ v int }
-
-func (s S) Val() int { return s.v }
-
-type V interface{ Val() int }
-
-func main() {
-	defer func() { fmt.Println(recover()) }()
-	var p *S
-	var v V = p
-	fmt.Println(v.Val())
-}
-`,
+	await runIfaceProgramSuiteA(
+		"CaseValMethodNilPtrPanic",
 		"runtime error: invalid memory address or nil pointer dereference\n",
 	);
 });
 
 test("nil receivers work through an interface, a method value and a method expression", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-type L struct{}
-
-func (l *L) Len() int {
-	if l == nil {
-		return 0
-	}
-	return 1
-}
-
-type Lener interface{ Len() int }
-
-func main() {
-	var nl *L
-	var li Lener = nl
-	f := nl.Len
-	g := (*L).Len
-	fmt.Println(li.Len(), f(), g(nl))
-}
-`,
-		"0 0 0\n",
-	);
+	await runIfaceProgramSuiteA("CaseNilRecvValueExpr", "0 0 0\n");
 });
 
-test("errors.As finds a typed nil pointer error", async () => {
-	await assertAllTargetsOutput(
-		`package main
+const runIfaceAllSuiteA = lazyAllTargetsSuite(`package main
 
 import (
 	"errors"
 	"fmt"
+	"iter"
+	"sort"
 )
 
 type MyErr struct{}
@@ -1100,62 +1032,257 @@ func (e *MyErr) Error() string { return "my" }
 
 func retTyped() error { return (*MyErr)(nil) }
 
-func main() {
+func CaseErrorsAsTypedNil() {
 	var me *MyErr
 	fmt.Println(errors.As(retTyped(), &me))
 }
-`,
-		"true\n",
-	);
+
+type NName interface{ Name() string }
+type AName struct{ s string }
+
+func (a *AName) Name() string { return a.s }
+
+func CaseIfaceMethodValue() {
+	var n NName = &AName{"a"}
+	f := n.Name
+	println(f())
+}
+
+func CaseNilPtrSliceInAny() {
+	var p1, p2 *int
+	var a1, a2 any = p1, p2
+	println(a1 == a2)
+	var q *string
+	var a3 any = q
+	println(a1 == a3)
+	var s []int
+	var a any = s
+	_, ok := a.([]int)
+	println(ok)
+	_, ok = a.([]string)
+	println(ok)
+	v, _ := a.([]int)
+	println(v == nil, len(v))
+	switch a.(type) {
+	case nil:
+		println("nil")
+	case []int:
+		println("[]int")
+	}
+	var empty any
+	_, ok = empty.([]int)
+	println(ok)
+}
+
+type Name string
+
+func (n Name) Hi() string { return "hi " + string(n) }
+
+type Counter int
+
+func (c *Counter) Inc() { *c++ }
+
+type Incer interface{ Inc() }
+
+func IsNil[T any](v T) bool { return any(v) == nil }
+
+func Kind[T any](v T) string {
+	switch any(v).(type) {
+	case Name:
+		return "Name"
+	case *int:
+		return "*int"
+	case int:
+		return "int"
+	}
+	return "other"
+}
+
+func Step[T Incer](p T) { p.Inc() }
+
+func CaseAnyGenericBox() {
+	var p *int
+	println(IsNil(p), IsNil(Name("a")), IsNil(1))
+	println(Kind(Name("a")), Kind(p), Kind(2), Kind("s"))
+	c := Counter(5)
+	Step(&c)
+	println(c)
+}
+
+type Mer interface{ M() }
+type Ver interface{ V() }
+type Inner struct{}
+
+func (*Inner) M() {}
+func (Inner) V()  {}
+
+type Mid struct{ Inner }
+type Outer struct{ Mid }
+type SSort struct{}
+
+func (SSort) String() string { return "S" }
+
+func kindSort(v any) string {
+	switch v.(type) {
+	case error:
+		return "error"
+	case fmt.Stringer:
+		return "stringer"
+	case sort.Interface:
+		return "sorter"
+	}
+	return "other"
+}
+
+func CasePromotedPtrMethodSet() {
+	var v any = Outer{}
+	_, ok := v.(Mer)
+	fmt.Println(ok)
+	_, ok = v.(Ver)
+	fmt.Println(ok)
+	v = &Outer{}
+	_, ok = v.(Mer)
+	fmt.Println(ok)
+	v = Mid{}
+	_, ok = v.(Mer)
+	fmt.Println(ok)
+	v = Inner{}
+	_, ok = v.(Mer)
+	fmt.Println(ok)
+	fmt.Println(kindSort(3), kindSort("s"), kindSort(SSort{}), kindSort(errors.New("e")), kindSort(nil))
+}
+
+type SSlice []int
+type TSlice []string
+type BSlice []byte
+
+func kindSlice(v any) string {
+	switch x := v.(type) {
+	case SSlice:
+		return fmt.Sprint("S", len(x))
+	case TSlice:
+		return "T"
+	case BSlice:
+		return "B"
+	case []int:
+		return fmt.Sprint("slice", len(x))
+	case []byte:
+		return "bytes"
+	}
+	return "other"
+}
+
+func CaseIterAndDefinedSliceAssert() {
+	seq := func(yield func(int) bool) { yield(1) }
+	var a any = seq
+	_, ok := a.(iter.Seq[int])
+	fmt.Println(ok)
+	fmt.Println(kindSlice(SSlice{1}), kindSlice([]int{1, 2}), kindSlice(TSlice{"a"}), kindSlice(BSlice{1}), kindSlice([]byte{1}))
+	switch any([]int{1}).(type) {
+	case SSlice:
+		fmt.Println("S")
+	case []int:
+		fmt.Println("slice")
+	}
+}
+
+type IA interface{ M() }
+type AA struct{}
+type BB struct{}
+
+func (*BB) M() {}
+
+type CC struct{}
+
+func (*CC) M() {}
+
+type NN int
+
+func tryPanic(f func()) {
+	defer func() { fmt.Println(recover().(error).Error()) }()
+	f()
+}
+
+func CaseAssertPanicMsg() {
+	var a any = "s"
+	tryPanic(func() { _ = a.(int) })
+	a = nil
+	tryPanic(func() { _ = a.(int) })
+	tryPanic(func() { _ = a.(IA) })
+	a = AA{}
+	tryPanic(func() { _ = a.(BB) })
+	tryPanic(func() { _ = a.(*AA) })
+	tryPanic(func() { _ = a.(IA) })
+	a = &AA{}
+	tryPanic(func() { _ = a.(AA) })
+	a = NN(3)
+	tryPanic(func() { _ = a.(int) })
+	a = 3.5
+	tryPanic(func() { _ = a.(int) })
+	a = []int{1}
+	tryPanic(func() { _ = a.([]string) })
+	var e error = errors.New("x")
+	tryPanic(func() { _ = e.(IA) })
+	var i IA = &BB{}
+	tryPanic(func() { _ = i.(*CC) })
+}
+
+type AAmb struct{}
+
+func (AAmb) M() {}
+
+type BAmb struct{}
+
+func (BAmb) M() {}
+
+type CAmb struct {
+	AAmb
+	BAmb
+}
+
+func CaseAmbiguousPromotedMethod() {
+	var v any = CAmb{}
+	_, ok := v.(Mer)
+	println(ok)
+}
+
+type InnerPtr struct{}
+
+func (i *InnerPtr) M() { fmt.Println("inner") }
+
+type POPtr struct{ *InnerPtr }
+
+type InnerVal struct{}
+
+func (i InnerVal) M() { fmt.Println("inner") }
+
+type POVal struct{ InnerVal }
+
+func CasePromotedNilPtrEmbed() {
+	defer func() { fmt.Println(recover()) }()
+	var v any = (*POPtr)(nil)
+	v.(Mer).M()
+}
+
+func CasePromotedNilValEmbed() {
+	defer func() { fmt.Println(recover()) }()
+	var v any = (*POVal)(nil)
+	v.(Mer).M()
+}
+
+func main() {}
+`);
+
+test("errors.As finds a typed nil pointer error", async () => {
+	await runIfaceAllSuiteA("CaseErrorsAsTypedNil", "true\n");
 });
 
 test("interface dispatch on defined func and map types", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-type Getter interface{ Get() int }
-
-type MyFn func() int
-
-func (f MyFn) Get() int { return f() }
-
-type MyMap map[string]int
-
-func (m MyMap) Get() int { return len(m) }
-
-func main() {
-	f := func() int { return 3 }
-	var g Getter = MyFn(f)
-	var h Getter = MyMap{"a": 1}
-	fmt.Println(g.Get(), h.Get())
-}
-`,
-		"3 1\n",
-	);
+	await runIfaceProgramSuiteA("CaseDefinedFuncMapDispatch", "3 1\n");
 });
 
 test("a method value taken from an interface value binds its dynamic method", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type N interface{ Name() string }
-
-type A struct{ s string }
-
-func (a *A) Name() string { return a.s }
-
-func main() {
-	var n N = &A{"a"}
-	f := n.Name
-	fmt.Println(f())
-}
-`,
-		"a\n",
-	);
+	await runIfaceAllSuiteA("CaseIfaceMethodValue", "a\n");
 });
 
 test("Type switches tell apart slices of small integers, arrays of different lengths and a named string", async () => {
@@ -1207,186 +1334,29 @@ section(
 );
 
 test("a nil pointer or slice stored in any keeps its dynamic type", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	var p1, p2 *int
-	var a1, a2 any = p1, p2
-	fmt.Println(a1 == a2)
-	var q *string
-	var a3 any = q
-	fmt.Println(a1 == a3)
-	var s []int
-	var a any = s
-	_, ok := a.([]int)
-	fmt.Println(ok)
-	_, ok = a.([]string)
-	fmt.Println(ok)
-	v, _ := a.([]int)
-	fmt.Println(v == nil, len(v))
-	switch a.(type) {
-	case nil:
-		fmt.Println("nil")
-	case []int:
-		fmt.Println("[]int")
-	}
-	var empty any
-	_, ok = empty.([]int)
-	fmt.Println(ok)
-}
-`,
+	await runIfaceAllSuiteA(
+		"CaseNilPtrSliceInAny",
 		"true\nfalse\ntrue\nfalse\ntrue 0\n[]int\nfalse\n",
 	);
 });
 
 test("any(v) inside a generic function boxes by the type argument", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type Name string
-
-func (n Name) Hi() string { return "hi " + string(n) }
-
-type Counter int
-
-func (c *Counter) Inc() { *c++ }
-
-type Incer interface{ Inc() }
-
-func IsNil[T any](v T) bool { return any(v) == nil }
-
-func Kind[T any](v T) string {
-	switch any(v).(type) {
-	case Name:
-		return "Name"
-	case *int:
-		return "*int"
-	case int:
-		return "int"
-	}
-	return "other"
-}
-
-func Step[T Incer](p T) { p.Inc() }
-
-func main() {
-	var p *int
-	fmt.Println(IsNil(p), IsNil(Name("a")), IsNil(1))
-	fmt.Println(Kind(Name("a")), Kind(p), Kind(2), Kind("s"))
-	c := Counter(5)
-	Step(&c)
-	fmt.Println(c)
-}
-`,
+	await runIfaceAllSuiteA(
+		"CaseAnyGenericBox",
 		"false false false\nName *int int other\n6\n",
 	);
 });
 
 test("promoted pointer-receiver methods stay out of a struct value's method set and case fmt.Stringer checks String", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"errors"
-	"fmt"
-	"sort"
-)
-
-type Mer interface{ M() }
-type Ver interface{ V() }
-type Inner struct{}
-
-func (*Inner) M() {}
-func (Inner) V()  {}
-
-type Mid struct{ Inner }
-type Outer struct{ Mid }
-type S struct{}
-
-func (S) String() string { return "S" }
-
-func kind(v any) string {
-	switch v.(type) {
-	case error:
-		return "error"
-	case fmt.Stringer:
-		return "stringer"
-	case sort.Interface:
-		return "sorter"
-	}
-	return "other"
-}
-
-func main() {
-	var v any = Outer{}
-	_, ok := v.(Mer)
-	fmt.Println(ok)
-	_, ok = v.(Ver)
-	fmt.Println(ok)
-	v = &Outer{}
-	_, ok = v.(Mer)
-	fmt.Println(ok)
-	v = Mid{}
-	_, ok = v.(Mer)
-	fmt.Println(ok)
-	v = Inner{}
-	_, ok = v.(Mer)
-	fmt.Println(ok)
-	fmt.Println(kind(3), kind("s"), kind(S{}), kind(errors.New("e")), kind(nil))
-}
-`,
+	await runIfaceAllSuiteA(
+		"CasePromotedPtrMethodSet",
 		"false\ntrue\ntrue\nfalse\nfalse\nother other stringer error other\n",
 	);
 });
 
 test("iter.Seq and defined slice types differ from their unnamed forms in assertions", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"fmt"
-	"iter"
-)
-
-type S []int
-type T []string
-type B []byte
-
-func kind(v any) string {
-	switch x := v.(type) {
-	case S:
-		return fmt.Sprint("S", len(x))
-	case T:
-		return "T"
-	case B:
-		return "B"
-	case []int:
-		return fmt.Sprint("slice", len(x))
-	case []byte:
-		return "bytes"
-	}
-	return "other"
-}
-
-func main() {
-	seq := func(yield func(int) bool) { yield(1) }
-	var a any = seq
-	_, ok := a.(iter.Seq[int])
-	fmt.Println(ok)
-	fmt.Println(kind(S{1}), kind([]int{1, 2}), kind(T{"a"}), kind(B{1}), kind([]byte{1}))
-	switch any([]int{1}).(type) {
-	case S:
-		fmt.Println("S")
-	case []int:
-		fmt.Println("slice")
-	}
-}
-`,
+	await runIfaceAllSuiteA(
+		"CaseIterAndDefinedSliceAssert",
 		"false\nS1 slice2 T B bytes\nslice\n",
 	);
 });
@@ -1420,56 +1390,9 @@ func main() {
 });
 
 test("a failed type assertion panics with Go's interface conversion message", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"errors"
-	"fmt"
-)
-
-type I interface{ M() }
-type A struct{}
-type B struct{}
-
-func (*B) M() {}
-
-type C struct{}
-
-func (*C) M() {}
-
-type N int
-
-func try(f func()) {
-	defer func() { fmt.Println(recover().(error).Error()) }()
-	f()
-}
-
-func main() {
-	var a any = "s"
-	try(func() { _ = a.(int) })
-	a = nil
-	try(func() { _ = a.(int) })
-	try(func() { _ = a.(I) })
-	a = A{}
-	try(func() { _ = a.(B) })
-	try(func() { _ = a.(*A) })
-	try(func() { _ = a.(I) })
-	a = &A{}
-	try(func() { _ = a.(A) })
-	a = N(3)
-	try(func() { _ = a.(int) })
-	a = 3.5
-	try(func() { _ = a.(int) })
-	a = []int{1}
-	try(func() { _ = a.([]string) })
-	var e error = errors.New("x")
-	try(func() { _ = e.(I) })
-	var i I = &B{}
-	try(func() { _ = i.(*C) })
-}
-`,
-		"interface conversion: interface {} is string, not int\ninterface conversion: interface {} is nil, not int\ninterface conversion: interface is nil, not main.I\ninterface conversion: interface {} is main.A, not main.B\ninterface conversion: interface {} is main.A, not *main.A\ninterface conversion: main.A is not main.I: missing method M\ninterface conversion: interface {} is *main.A, not main.A\ninterface conversion: interface {} is main.N, not int\ninterface conversion: interface {} is float64, not int\ninterface conversion: interface {} is []int, not []string\ninterface conversion: *errors.errorString is not main.I: missing method M\ninterface conversion: main.I is *main.B, not *main.C\n",
+	await runIfaceAllSuiteA(
+		"CaseAssertPanicMsg",
+		"interface conversion: interface {} is string, not int\ninterface conversion: interface {} is nil, not int\ninterface conversion: interface is nil, not main.IA\ninterface conversion: interface {} is main.AA, not main.BB\ninterface conversion: interface {} is main.AA, not *main.AA\ninterface conversion: main.AA is not main.IA: missing method M\ninterface conversion: interface {} is *main.AA, not main.AA\ninterface conversion: interface {} is main.NN, not int\ninterface conversion: interface {} is float64, not int\ninterface conversion: interface {} is []int, not []string\ninterface conversion: *errors.errorString is not main.IA: missing method M\ninterface conversion: main.IA is *main.BB, not *main.CC\n",
 	);
 });
 
@@ -1477,7 +1400,6 @@ test("JS: a nil slice in any or interface{} compares equal to nil, a nil map, po
 	const src = `
 package main
 
-import "fmt"
 
 type S struct{}
 
@@ -1488,9 +1410,9 @@ func main() {
 	var f func()
 	var a1, a2, a3, a4 any = s, m, p, f
 	var b1, b2, b3, b4 interface{} = s, m, p, f
-	fmt.Println(a1 == nil, a2 == nil, a3 == nil, a4 == nil)
-	fmt.Println(b1 == nil, b2 == nil, b3 == nil, b4 == nil)
-	fmt.Println(b1 != nil)
+	println(a1 == nil, a2 == nil, a3 == nil, a4 == nil)
+	println(b1 == nil, b2 == nil, b3 == nil, b4 == nil)
+	println(b1 != nil)
 }
 `;
 	const { js, errors } = compile(src, { target: "js" });
@@ -1504,62 +1426,16 @@ func main() {
 section("Promoted methods in interface dispatch");
 
 test("an ambiguous promoted method fails the assertion on every target", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type Mer interface{ M() }
-
-type A struct{}
-
-func (A) M() {}
-
-type B struct{}
-
-func (B) M() {}
-
-type C struct {
-	A
-	B
-}
-
-func main() {
-	var v any = C{}
-	_, ok := v.(Mer)
-	fmt.Println(ok)
-}
-`,
-		"false\n",
-	);
+	await runIfaceAllSuiteA("CaseAmbiguousPromotedMethod", "false\n");
 });
 
-for (const [name, decls] of [
-	[
-		"a pointer embed",
-		'type Inner struct{}\n\nfunc (i *Inner) M() { fmt.Println("inner") }\n\ntype PO struct{ *Inner }',
-	],
-	[
-		"a value embed",
-		'type Inner struct{}\n\nfunc (i Inner) M() { fmt.Println("inner") }\n\ntype PO struct{ Inner }',
-	],
+for (const [name, fnName] of [
+	["a pointer embed", "CasePromotedNilPtrEmbed"],
+	["a value embed", "CasePromotedNilValEmbed"],
 ]) {
 	test(`a promoted method call on a nil outer pointer through ${name} is a nil dereference`, async () => {
-		await assertAllTargetsOutput(
-			`package main
-
-import "fmt"
-
-type Mer interface{ M() }
-
-${decls}
-
-func main() {
-	defer func() { fmt.Println(recover()) }()
-	var v any = (*PO)(nil)
-	v.(Mer).M()
-}
-`,
+		await runIfaceAllSuiteA(
+			fnName,
 			"runtime error: invalid memory address or nil pointer dereference\n",
 		);
 	});
@@ -1567,23 +1443,21 @@ func main() {
 
 section("Methods promoted from embedded interfaces");
 
-const IFACE_EMBED_PRELUDE = `package main
+const runIfaceAllSuiteB = lazyAllTargetsSuite(`package main
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 type Mer interface{ M() }
-
 type T struct{}
 
-func (T) M() { fmt.Println("T.M") }
+func (T) M() { println("T.M") }
 
 type S struct{ Mer }
-`;
 
-test("an embedded interface's methods are called directly and through the interface", async () => {
-	await assertAllTargetsOutput(
-		`${IFACE_EMBED_PRELUDE}
-func main() {
+func CaseEmbedIfaceDirect() {
 	var m Mer = S{T{}}
 	m.M()
 	S{T{}}.M()
@@ -1591,44 +1465,21 @@ func main() {
 	p.M()
 	var v any = S{T{}}
 	_, ok := v.(Mer)
-	fmt.Println(ok)
+	println(ok)
 	v.(Mer).M()
 	v = &S{T{}}
 	_, ok = v.(Mer)
-	fmt.Println(ok)
+	println(ok)
 }
-`,
-		"T.M\nT.M\nT.M\ntrue\nT.M\ntrue\n",
-	);
-});
-
-test("an embedded error interface gives the struct an Error method", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"errors"
-	"fmt"
-)
 
 type W struct{ error }
 
-func main() {
+func CaseEmbedErrorIface() {
 	var e error = W{errors.New("x")}
 	fmt.Println(e.Error())
 	fmt.Println(W{errors.New("y")}.Error())
 	fmt.Println(e)
 }
-`,
-		"x\ny\nx\n",
-	);
-});
-
-test("embedded interface methods keep their arguments and results", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
 
 type Adder interface {
 	Add(a, b int) int
@@ -1641,121 +1492,127 @@ func (c Calc) Add(a, b int) int { return c.base + a + b }
 func (c Calc) Name() string      { return "calc" }
 
 type Wrapped struct{ Adder }
-
 type Outer struct{ Wrapped }
 
-func use(a Adder) { fmt.Println(a.Name(), a.Add(1, 2)) }
+func useAdder(a Adder) { println(a.Name(), a.Add(1, 2)) }
 
-func main() {
+func CaseEmbedIfaceArgsResults() {
 	w := Wrapped{Calc{10}}
-	use(w)
-	fmt.Println(w.Add(3, 4), w.Name())
+	useAdder(w)
+	println(w.Add(3, 4), w.Name())
 	o := Outer{w}
-	use(o)
-	fmt.Println(o.Add(5, 6), o.Name())
+	useAdder(o)
+	println(o.Add(5, 6), o.Name())
 }
-`,
+
+func CaseNilEmbedIfaceMethod() {
+	defer func() { fmt.Println(recover()) }()
+	var m Mer = S{}
+	m.M()
+}
+
+func CaseNilEmbedIfaceDirect() {
+	defer func() { fmt.Println(recover()) }()
+	S{}.M()
+}
+
+type VMer interface{ VM() }
+type InnerE struct{}
+
+func (i InnerE) VM() { fmt.Println("inner") }
+
+type POE struct{ *InnerE }
+
+type InnerF struct{ n int }
+
+func (i InnerF) VM() { fmt.Println("inner") }
+
+type POF struct{ *InnerF }
+type PO2 struct{ POF }
+
+func CaseNilEmbedPtrEmpty() {
+	defer func() { fmt.Println(recover()) }()
+	var v any = POE{}
+	v.(VMer).VM()
+}
+
+func CaseNilEmbedPtrField() {
+	defer func() { fmt.Println(recover()) }()
+	var v any = POF{}
+	v.(VMer).VM()
+}
+
+func CaseNilEmbedPtrTwoDown() {
+	defer func() { fmt.Println(recover()) }()
+	var v any = PO2{POF{}}
+	v.(VMer).VM()
+}
+
+func CaseNonNilEmbedPtr() {
+	var v any = POF{&InnerF{}}
+	v.(VMer).VM()
+	var w VMer = &POF{&InnerF{}}
+	w.VM()
+}
+
+func main() {}
+`);
+
+test("an embedded interface's methods are called directly and through the interface", async () => {
+	await runIfaceAllSuiteB(
+		"CaseEmbedIfaceDirect",
+		"T.M\nT.M\nT.M\ntrue\nT.M\ntrue\n",
+	);
+});
+
+test("an embedded error interface gives the struct an Error method", async () => {
+	await runIfaceAllSuiteB("CaseEmbedErrorIface", "x\ny\nx\n");
+});
+
+test("embedded interface methods keep their arguments and results", async () => {
+	await runIfaceAllSuiteB(
+		"CaseEmbedIfaceArgsResults",
 		"calc 13\n17 calc\ncalc 13\n21 calc\n",
 	);
 });
 
 test("a method promoted from a nil embedded interface is a nil dereference", async () => {
-	await assertAllTargetsOutput(
-		`${IFACE_EMBED_PRELUDE}
-func main() {
-	defer func() { fmt.Println(recover()) }()
-	var m Mer = S{}
-	m.M()
-}
-`,
+	await runIfaceAllSuiteB(
+		"CaseNilEmbedIfaceMethod",
 		"runtime error: invalid memory address or nil pointer dereference\n",
 	);
 });
 
 test("a method promoted through a nil embedded interface in a direct call is a nil dereference", async () => {
-	await assertAllTargetsOutput(
-		`${IFACE_EMBED_PRELUDE}
-func main() {
-	defer func() { fmt.Println(recover()) }()
-	S{}.M()
-}
-`,
+	await runIfaceAllSuiteB(
+		"CaseNilEmbedIfaceDirect",
 		"runtime error: invalid memory address or nil pointer dereference\n",
 	);
 });
 
 section("Value methods promoted through a nil embedded pointer");
 
-const NIL_EMBED_PRELUDE = `package main
-
-import "fmt"
-
-type VMer interface{ VM() }
-`;
-
-for (const [name, inner] of [
-	["an empty Inner", "type Inner struct{}"],
-	["an Inner with a field", "type Inner struct{ n int }"],
+for (const [name, fnName] of [
+	["an empty Inner", "CaseNilEmbedPtrEmpty"],
+	["an Inner with a field", "CaseNilEmbedPtrField"],
 ]) {
 	test(`a value method through a nil embedded pointer to ${name} panics`, async () => {
-		await assertAllTargetsOutput(
-			`${NIL_EMBED_PRELUDE}
-${inner}
-
-func (i Inner) VM() { fmt.Println("inner") }
-
-type PO struct{ *Inner }
-
-func main() {
-	defer func() { fmt.Println(recover()) }()
-	var v any = PO{}
-	v.(VMer).VM()
-}
-`,
+		await runIfaceAllSuiteB(
+			fnName,
 			"runtime error: invalid memory address or nil pointer dereference\n",
 		);
 	});
 }
 
 test("a value method through a nil pointer two embeds down panics", async () => {
-	await assertAllTargetsOutput(
-		`${NIL_EMBED_PRELUDE}
-type Inner struct{ n int }
-
-func (i Inner) VM() { fmt.Println("inner") }
-
-type PO struct{ *Inner }
-
-type PO2 struct{ PO }
-
-func main() {
-	defer func() { fmt.Println(recover()) }()
-	var v any = PO2{PO{}}
-	v.(VMer).VM()
-}
-`,
+	await runIfaceAllSuiteB(
+		"CaseNilEmbedPtrTwoDown",
 		"runtime error: invalid memory address or nil pointer dereference\n",
 	);
 });
 
 test("a value method through a non-nil embedded pointer runs", async () => {
-	await assertAllTargetsOutput(
-		`${NIL_EMBED_PRELUDE}
-type Inner struct{ n int }
-
-func (i Inner) VM() { fmt.Println("inner") }
-
-type PO struct{ *Inner }
-
-func main() {
-	var v any = PO{&Inner{}}
-	v.(VMer).VM()
-	var w VMer = &PO{&Inner{}}
-	w.VM()
-}
-`,
-		"inner\ninner\n",
-	);
+	await runIfaceAllSuiteB("CaseNonNilEmbedPtr", "inner\ninner\n");
 });
 
 test("Interface predicates terminate on a named placeholder registered in the type table", () => {
@@ -1767,136 +1624,172 @@ test("Interface predicates terminate on a named placeholder registered in the ty
 
 section("Comparing a concrete value with an interface");
 
-test("a concrete int on the left of == with an interface is a valid comparison", async () => {
-	await assertAllTargetsOutput(
-		`package main
+const runIfaceAllSuiteC = lazyAllTargetsSuite(`package main
 
-import "fmt"
-
-func main() {
+func CaseConcreteIntEqAny() {
 	var a int
 	var b any
-	fmt.Println(a == b)
+	println(a == b)
 }
-`,
-		"false\n",
-	);
+
+func CaseEqNeqBoxConcrete() {
+	a := "x"
+	var b any = "x"
+	println(a == b)
+	println(a != b)
+	var arr any = [2]int{1, 2}
+	println([2]int{1, 2} == arr)
+	x := 1
+	var p any = &x
+	println(&x == p)
+}
+
+func CaseComplexEqIface() {
+	var c complex64 = 1 + 2i
+	var b any = c
+	println(c == b, b == c, c != b, b != c)
+	var d complex128 = 1 + 2i
+	var e any = d
+	println(d == e, e == d, d != e, e != d)
+}
+
+func CaseComplexDiffIface() {
+	var d complex128 = 1 + 2i
+	var e any = complex128(3 + 4i)
+	println(d == e, e == d, d != e, e != d)
+	var re any = complex128(1 + 3i)
+	println(d == re, re != d)
+	var n any = 1
+	println(d == n, n == d, d != n)
+	var s any = "x"
+	println(d == s, s != d)
+	var z any = complex64(1 + 2i)
+	var c complex64 = 1 + 2i
+	println(c == z, z != c)
+}
+
+func CaseComplexSwitchIface() {
+	var d complex128 = 1 + 2i
+	var e any = d
+	switch d {
+	case e:
+		println("hit")
+	default:
+		println("miss")
+	}
+	e = complex128(5)
+	switch d {
+	case e:
+		println("hit")
+	default:
+		println("miss")
+	}
+	e = 1
+	switch d {
+	case e:
+		println("hit")
+	default:
+		println("miss")
+	}
+}
+
+type ICmp interface{ M() int }
+type TCmp int
+
+func (t TCmp) M() int { return int(t) }
+
+func CaseConcreteCmpNonEmpty() {
+	var i ICmp = TCmp(3)
+	t := TCmp(3)
+	u := TCmp(4)
+	println(t == i, i == t, u == i, i != u)
+}
+
+func CaseIfaceNilCmp() {
+	var a any = 1
+	var b any = 1
+	var n any
+	println(a == b, a == 1, 1 == a, a == nil, n == nil, n != nil)
+}
+
+func CaseSwitchIfaceCaseConcreteTag() {
+	var b any = 2
+	switch 2 {
+	case b:
+		println("hit")
+	default:
+		println("miss")
+	}
+	s := "x"
+	var c any = "y"
+	switch s {
+	case c:
+		println("hit")
+	default:
+		println("miss")
+	}
+}
+
+func CaseSwitchIfaceFallthrough() {
+	var b any = 2
+	switch 2 {
+	case b:
+		println("hit")
+		fallthrough
+	case 3:
+		println("next")
+	}
+}
+
+func CaseSwitchIfaceTagConcreteCase() {
+	var b any = 2
+	switch b {
+	case 2:
+		println("hit")
+	}
+}
+
+func main() {}
+`);
+
+test("a concrete int on the left of == with an interface is a valid comparison", async () => {
+	await runIfaceAllSuiteC("CaseConcreteIntEqAny", "false\n");
 });
 
 test("== and != box the concrete side for strings, arrays, pointers and complex values", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	a := "x"
-	var b any = "x"
-	fmt.Println(a == b)
-	fmt.Println(a != b)
-	var arr any = [2]int{1, 2}
-	fmt.Println([2]int{1, 2} == arr)
-	x := 1
-	var p any = &x
-	fmt.Println(&x == p)
-}
-`,
-		"true\nfalse\ntrue\ntrue\n",
-	);
+	await runIfaceAllSuiteC("CaseEqNeqBoxConcrete", "true\nfalse\ntrue\ntrue\n");
 });
 
 test("a complex value compares with an interface holding it", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	var c complex64 = 1 + 2i
-	var b any = c
-	fmt.Println(c == b, b == c, c != b, b != c)
-	var d complex128 = 1 + 2i
-	var e any = d
-	fmt.Println(d == e, e == d, d != e, e != d)
-}
-`,
+	await runIfaceAllSuiteC(
+		"CaseComplexEqIface",
 		"true true false false\ntrue true false false\n",
 	);
 });
 
 test("a complex value differs from an interface holding another value", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	var d complex128 = 1 + 2i
-	var e any = complex128(3 + 4i)
-	fmt.Println(d == e, e == d, d != e, e != d)
-	var re any = complex128(1 + 3i)
-	fmt.Println(d == re, re != d)
-	var n any = 1
-	fmt.Println(d == n, n == d, d != n)
-	var s any = "x"
-	fmt.Println(d == s, s != d)
-	var z any = complex64(1 + 2i)
-	var c complex64 = 1 + 2i
-	fmt.Println(c == z, z != c)
-}
-`,
+	await runIfaceAllSuiteC(
+		"CaseComplexDiffIface",
 		"false false true true\nfalse true\nfalse false true\nfalse true\ntrue false\n",
 	);
 });
 
 test("a complex switch tag matches an interface case by type and value", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	var d complex128 = 1 + 2i
-	var e any = d
-	switch d {
-	case e:
-		fmt.Println("hit")
-	default:
-		fmt.Println("miss")
-	}
-	e = complex128(5)
-	switch d {
-	case e:
-		fmt.Println("hit")
-	default:
-		fmt.Println("miss")
-	}
-	e = 1
-	switch d {
-	case e:
-		fmt.Println("hit")
-	default:
-		fmt.Println("miss")
-	}
-}
-`,
-		"hit\nmiss\nmiss\n",
-	);
+	await runIfaceAllSuiteC("CaseComplexSwitchIface", "hit\nmiss\nmiss\n");
 });
 
 test("a complex64 and a complex128 holding the same parts differ in an interface on wasm", async () => {
 	await assertWasmProgramOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	var a complex64 = 1 + 2i
 	var b any = complex128(1 + 2i)
-	fmt.Println(a == b, b == a, a != b)
+	println(a == b, b == a, a != b)
 	var c complex128 = 1 + 2i
 	var d any = complex64(1 + 2i)
-	fmt.Println(c == d, d == c, c != d)
+	println(c == d, d == c, c != d)
 }
 `,
 		"false false true\nfalse false true\n",
@@ -1904,33 +1797,13 @@ func main() {
 });
 
 test("a concrete value compares with a non-empty interface on either side", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type I interface{ M() int }
-
-type T int
-
-func (t T) M() int { return int(t) }
-
-func main() {
-	var i I = T(3)
-	t := T(3)
-	u := T(4)
-	fmt.Println(t == i, i == t, u == i, i != u)
-}
-`,
-		"true true false true\n",
-	);
+	await runIfaceAllSuiteC("CaseConcreteCmpNonEmpty", "true true false true\n");
 });
 
 test("a struct compares with an interface holding it on wasm", async () => {
 	await assertWasmProgramOutput(
 		`package main
 
-import "fmt"
 
 type S struct{ A int }
 
@@ -1940,7 +1813,7 @@ func main() {
 	s := S{1}
 	var i I = S{1}
 	var e any = S{2}
-	fmt.Println(s == i, s == e, i == s, s != e)
+	println(s == i, s == e, i == s, s != e)
 }
 `,
 		"true false true true\n",
@@ -1948,18 +1821,8 @@ func main() {
 });
 
 test("comparisons between interfaces and with nil are unchanged", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	var a any = 1
-	var b any = 1
-	var n any
-	fmt.Println(a == b, a == 1, 1 == a, a == nil, n == nil, n != nil)
-}
-`,
+	await runIfaceAllSuiteC(
+		"CaseIfaceNilCmp",
 		"true true true false true false\n",
 	);
 });
@@ -1967,52 +1830,11 @@ func main() {
 section("Switch case values that are interfaces");
 
 test("a switch case of interface type matches a concrete tag", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	var b any = 2
-	switch 2 {
-	case b:
-		fmt.Println("hit")
-	default:
-		fmt.Println("miss")
-	}
-	s := "x"
-	var c any = "y"
-	switch s {
-	case c:
-		fmt.Println("hit")
-	default:
-		fmt.Println("miss")
-	}
-}
-`,
-		"hit\nmiss\n",
-	);
+	await runIfaceAllSuiteC("CaseSwitchIfaceCaseConcreteTag", "hit\nmiss\n");
 });
 
 test("a switch case of interface type matches through fallthrough", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	var b any = 2
-	switch 2 {
-	case b:
-		fmt.Println("hit")
-		fallthrough
-	case 3:
-		fmt.Println("next")
-	}
-}
-`,
-		"hit\nnext\n",
-	);
+	await runIfaceAllSuiteC("CaseSwitchIfaceFallthrough", "hit\nnext\n");
 });
 
 test("a switch case of interface type works without fmt", async () => {
@@ -2036,7 +1858,6 @@ test("a switch case of a non-empty interface type matches a struct tag on wasm",
 	await assertWasmProgramOutput(
 		`package main
 
-import "fmt"
 
 type I interface{}
 
@@ -2047,7 +1868,7 @@ func main() {
 	var i I = S{1}
 	switch s {
 	case i:
-		fmt.Println("hit")
+		println("hit")
 	}
 }
 `,
@@ -2056,26 +1877,65 @@ func main() {
 });
 
 test("a switch with an interface tag and concrete cases is unchanged", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	var b any = 2
-	switch b {
-	case 2:
-		fmt.Println("hit")
-	}
-}
-`,
-		"hit\n",
-	);
+	await runIfaceAllSuiteC("CaseSwitchIfaceTagConcreteCase", "hit\n");
 });
 
 section("Method calls on anonymous-interface fields");
 
-const fieldCallProgram = (decls, body) => `package main
+const fieldCallCases = [
+	[
+		"a field of an anonymous struct",
+		"CaseFieldAnonStruct",
+		"\tv := struct{ X interface{ M() int } }{A{}}\n\tfmt.Println(v.X.M())",
+	],
+	[
+		"a field of a named struct",
+		"CaseFieldNamedStruct",
+		"\tb := BoxNamed{X: A{}}\n\tfmt.Println(b.X.M())",
+	],
+	[
+		"a field through a pointer",
+		"CaseFieldPtr",
+		"\tp := &boxPtr{A{}}\n\tfmt.Println(p.X.M())",
+	],
+	[
+		"a field of a package var",
+		"CaseFieldPkgVar",
+		"\tfmt.Println(pkgFieldV.X.M())",
+	],
+	[
+		"a field of a generic struct",
+		"CaseFieldGenericStruct",
+		"\tb := BoxGen[interface{ M() int }]{A{}}\n\tfmt.Println(b.V.M())",
+	],
+	[
+		"a field of a composite literal (control)",
+		"CaseFieldCompLit",
+		"\tfmt.Println(BoxNamed{X: A{}}.X.M())",
+	],
+	[
+		"a chained field (control)",
+		"CaseFieldChained",
+		"\to := OutChain{InChain{A{}}}\n\tfmt.Println(o.I.X.M())",
+	],
+	[
+		"an indexed element (control)",
+		"CaseFieldIndexed",
+		"\txs := []interface{ M() int }{A{}}\n\tfmt.Println(xs[0].M())",
+	],
+	[
+		"a method value (control)",
+		"CaseFieldMethodVal",
+		"\tv := struct{ X interface{ M() int } }{A{}}\n\tf := v.X.M\n\tfmt.Println(f())",
+	],
+	[
+		"a named interface field (control)",
+		"CaseFieldNamedIface",
+		"\tv := struct{ X INamed }{A{}}\n\tfmt.Println(v.X.M())",
+	],
+];
+
+const runFieldCallSuite = lazyProgramSuite(`package main
 
 import "fmt"
 
@@ -2083,69 +1943,30 @@ type A struct{}
 
 func (A) M() int { return 9 }
 
-${decls}
+type BoxNamed struct{ X interface{ M() int } }
+type boxPtr struct{ X interface{ M() int } }
 
-func main() {
+var pkgFieldV = struct{ X interface{ M() int } }{A{}}
+
+type BoxGen[T any] struct{ V T }
+type InChain struct{ X interface{ M() int } }
+type OutChain struct{ I InChain }
+type INamed interface{ M() int }
+
+${fieldCallCases
+	.map(
+		([, fnName, body]) => `func ${fnName}() {
 ${body}
-}
-`;
+}`,
+	)
+	.join("\n\n")}
 
-const fieldCallCases = [
-	[
-		"a field of an anonymous struct",
-		"",
-		"\tv := struct{ X interface{ M() int } }{A{}}\n\tfmt.Println(v.X.M())",
-	],
-	[
-		"a field of a named struct",
-		"type Box struct{ X interface{ M() int } }",
-		"\tb := Box{X: A{}}\n\tfmt.Println(b.X.M())",
-	],
-	[
-		"a field through a pointer",
-		"type box struct{ X interface{ M() int } }",
-		"\tp := &box{A{}}\n\tfmt.Println(p.X.M())",
-	],
-	[
-		"a field of a package var",
-		"var v = struct{ X interface{ M() int } }{A{}}",
-		"\tfmt.Println(v.X.M())",
-	],
-	[
-		"a field of a generic struct",
-		"type Box[T any] struct{ V T }",
-		"\tb := Box[interface{ M() int }]{A{}}\n\tfmt.Println(b.V.M())",
-	],
-	[
-		"a field of a composite literal (control)",
-		"type Box struct{ X interface{ M() int } }",
-		"\tfmt.Println(Box{X: A{}}.X.M())",
-	],
-	[
-		"a chained field (control)",
-		"type In struct{ X interface{ M() int } }\ntype Out struct{ I In }",
-		"\to := Out{In{A{}}}\n\tfmt.Println(o.I.X.M())",
-	],
-	[
-		"an indexed element (control)",
-		"",
-		"\txs := []interface{ M() int }{A{}}\n\tfmt.Println(xs[0].M())",
-	],
-	[
-		"a method value (control)",
-		"",
-		"\tv := struct{ X interface{ M() int } }{A{}}\n\tf := v.X.M\n\tfmt.Println(f())",
-	],
-	[
-		"a named interface field (control)",
-		"type I interface{ M() int }",
-		"\tv := struct{ X I }{A{}}\n\tfmt.Println(v.X.M())",
-	],
-];
+func main() {}
+`);
 
-for (const [name, decls, body] of fieldCallCases) {
+for (const [name, fnName] of fieldCallCases) {
 	test(`method call on ${name}`, async () => {
-		await assertProgramOutput(fieldCallProgram(decls, body), "9\n");
+		await runFieldCallSuite(fnName, "9\n");
 	});
 }
 

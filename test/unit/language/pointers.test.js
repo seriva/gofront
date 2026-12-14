@@ -314,7 +314,6 @@ section(
 test("address of variables declared together, by var, and of parameters", () => {
 	// Expected output captured from Go.
 	const { js, errors } = compile(`package main
-import "fmt"
 func pair() (int, int) { return 7, 8 }
 func bump(x int) int {
 	p := &x
@@ -325,22 +324,22 @@ func main() {
 	a1, a2 := 1, 2
 	p := &a1
 	*p = 10
-	fmt.Println(a1, a2)
+	println(a1, a2)
 	x1, x2 := pair()
 	q := &x2
 	*q += 100
-	fmt.Println(x1, x2)
+	println(x1, x2)
 	var v1, v2 = 3, 4
 	r := &v2
 	*r = 40
-	fmt.Println(v1, v2)
+	println(v1, v2)
 	var v = 3
 	pv := &v
 	*pv = 30
 	var a, b = pair()
 	pb := &b
 	*pb = 80
-	fmt.Println(v, a, b, bump(4))
+	println(v, a, b, bump(4))
 }`);
 	assertEqual(errors.length, 0);
 	assertEqual(runJs(js), ["10 2", "7 108", "3 40", "30 7 80 5"].join("\n"));
@@ -397,7 +396,6 @@ section("Element pointers");
 test("whole-element stores keep element pointers valid", async () => {
 	const src = `package main
 
-import "fmt"
 
 type S struct{ A int }
 type T struct{ V int }
@@ -408,15 +406,15 @@ func main() {
 	xs := []S{{1}, {2}}
 	p := &xs[0]
 	xs[0] = S{9}
-	fmt.Println(p.A, xs[0].A)
+	println(p.A, xs[0].A)
 	ys := []T{{1}}
 	q := first(ys)
 	q.V = 7
-	fmt.Println(ys[0].V)
+	println(ys[0].V)
 	arr := [2]S{{1}, {2}}
 	r := &arr[1]
 	arr[1] = S{8}
-	fmt.Println(r.A)
+	println(r.A)
 }
 `;
 	await assertProgramOutput(src, "9 9\n7\n8\n");
@@ -491,7 +489,6 @@ func main() {
 test("op-assign and inc/dec through type-parameter pointers", () => {
 	const src = `package main
 
-import "fmt"
 
 type Num interface{ ~int | ~int64 }
 
@@ -505,12 +502,12 @@ func adj[T Num](a, b *T) {
 func main() {
 	x := 1
 	add[int](&x)
-	fmt.Println(x)
+	println(x)
 	inc[int](&x)
-	fmt.Println(x)
+	println(x)
 	p, q := 1, 10
 	adj[int](&p, &q)
-	fmt.Println(p, q)
+	println(p, q)
 }
 `;
 	for (const target of ["js", "both"]) {
@@ -539,7 +536,6 @@ section(
 test("nil receiver reached through an interface, a method value and a method expression", () => {
 	assertEqual(
 		runJsAndBoth(`package main
-import "fmt"
 type L struct{ n int }
 func (l *L) Len() int {
 	if l == nil {
@@ -553,7 +549,7 @@ func main() {
 	var li Lener = nl
 	f := nl.Len
 	g := (*L).Len
-	fmt.Println(li.Len(), f(), g(nl))
+	println(li.Len(), f(), g(nl))
 }`),
 		"0 0 0",
 	);
@@ -562,13 +558,12 @@ func main() {
 test("a typed nil pointer in an error is not nil and keeps its method set", () => {
 	assertEqual(
 		runJsAndBoth(`package main
-import "fmt"
 type E struct{}
 func (e *E) Error() string { return "e" }
 func main() {
 	var err error = (*E)(nil)
 	_, ok := err.(error)
-	fmt.Println(ok, err.Error(), err != nil)
+	println(ok, err.Error(), err != nil)
 }`),
 		"true e true",
 	);
@@ -577,7 +572,6 @@ func main() {
 test("a nil-safe pointer method runs through an interface holding a nil pointer", () => {
 	assertEqual(
 		runJsAndBoth(`package main
-import "fmt"
 type T struct{ v int }
 func (t *T) PGet() int {
 	if t == nil {
@@ -589,7 +583,7 @@ type G interface{ PGet() int }
 func main() {
 	var t *T
 	var g G = t
-	fmt.Println(g.PGet())
+	println(g.PGet())
 }`),
 		"-1",
 	);
@@ -638,7 +632,6 @@ section("Dynamic type checks");
 test("assertion and type switch on a slice of a type parameter match tagged slices", () => {
 	assertEqual(
 		runJsAndBoth(`package main
-import "fmt"
 func F[T any](x any) bool {
 	_, ok := x.([]T)
 	return ok
@@ -651,7 +644,7 @@ func G[T any](x any) string {
 	return "other"
 }
 func main() {
-	fmt.Println(F[int]([]int{1, 2}), G[int]([]int{1, 2}), G[int](3))
+	println(F[int]([]int{1, 2}), G[int]([]int{1, 2}), G[int](3))
 }`),
 		"true slice other",
 	);
@@ -660,7 +653,6 @@ func main() {
 test("any and interface{} spell the same element type in assertions", () => {
 	assertEqual(
 		runJsAndBoth(`package main
-import "fmt"
 func main() {
 	x := []interface{}{}
 	var a any = x
@@ -671,7 +663,7 @@ func main() {
 	m := map[string]interface{}{}
 	var c any = m
 	_, ok3 := c.(map[string]any)
-	fmt.Println(ok1, ok2, ok3)
+	println(ok1, ok2, ok3)
 }`),
 		"true true true",
 	);
@@ -685,7 +677,6 @@ test("a pointer into a slice from a callee sees a later element store", async ()
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type S struct{ A int }
 
@@ -695,7 +686,7 @@ func main() {
 	ys := []S{{1}, {2}}
 	q := first(ys)
 	ys[0] = S{9}
-	fmt.Println(q.A)
+	println(q.A)
 }
 `,
 		"9\n",
@@ -845,14 +836,13 @@ test("a variable bound by a comma-ok map lookup can be address-taken", async () 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	m := map[string]int{"k": 3}
 	x, y := m["k"]
 	p := &x
 	*p = 9
-	fmt.Println(x, y)
+	println(x, y)
 }
 `,
 		"9 true\n",
@@ -863,26 +853,25 @@ test("an address-taken variable assigned by comma-ok forms keeps its box", async
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	var i any = 3
 	x, ok := i.(int)
 	p := &x
 	*p = 9
-	fmt.Println(x, ok)
+	println(x, ok)
 	var y int
 	var ok2 bool
 	q := &y
 	y, ok2 = i.(int)
 	*q += 1
-	fmt.Println(y, ok2)
+	println(y, ok2)
 	m := map[string]int{"k": 3}
 	var z int
 	r := &z
 	z, ok2 = m["k"]
 	*r += 1
-	fmt.Println(z, ok2)
+	println(z, ok2)
 }
 `,
 		"9 true\n4 true\n4 true\n",
@@ -893,7 +882,6 @@ test("method values and expressions on a nil pointer receiver do not dereference
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Box[T any] struct{ v T }
 
@@ -901,12 +889,12 @@ func (b *Box[T]) M() int { return 0 }
 
 type S struct{}
 
-func (s *S) Ping() { fmt.Println("ping") }
+func (s *S) Ping() { println("ping") }
 
 func main() {
 	var b *Box[int]
 	g := (*Box[int]).M
-	fmt.Println(g(b))
+	println(g(b))
 	var s *S
 	f := s.Ping
 	f()
@@ -922,18 +910,17 @@ test("len and cap of a nil array pointer evaluate the call and return N", async 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func getNil() *[3]int {
-	fmt.Println("getNil")
+	println("getNil")
 	return nil
 }
 
 func main() {
-	fmt.Println(len(getNil()))
-	fmt.Println(cap(getNil()))
+	println(len(getNil()))
+	println(cap(getNil()))
 	var p *[4]int
-	fmt.Println(len(p), cap(p))
+	println(len(p), cap(p))
 }
 `,
 		"getNil\n3\ngetNil\n3\n4 4\n",
@@ -944,17 +931,16 @@ test("address of a scalar named return variable", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func g() (v int) {
 	p := &v
 	v = 42
-	fmt.Print(*p, " ")
+	print(*p, " ")
 	return
 }
 
 func main() {
-	fmt.Println(g())
+	println(g())
 }
 `,
 		"42 42\n",
@@ -965,7 +951,6 @@ test("pointer method on a scalar named return variable", async () => {
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type Num int
 
@@ -977,7 +962,7 @@ func g() (n Num) {
 }
 
 func main() {
-	fmt.Println(g())
+	println(g())
 }
 `,
 		"1\n",
@@ -988,7 +973,6 @@ test("deferred write through a pointer to a named return variable", async () => 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func g() (v int) {
 	p := &v
@@ -997,7 +981,7 @@ func g() (v int) {
 }
 
 func main() {
-	fmt.Println(g())
+	println(g())
 }
 `,
 		"15\n",
@@ -1117,7 +1101,6 @@ test("range variable shadowing an address-taken scalar reads the outer binding i
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type P struct{ n int }
 
@@ -1128,7 +1111,7 @@ func main() {
 	ps := []P{{1}, {2}, {3}}
 	for _, v := range ps[v:] {
 		p := &v
-		fmt.Println(p.n)
+		println(p.n)
 	}
 }
 `,
@@ -1170,7 +1153,6 @@ test("an address-taken block variable beside a struct range variable of the same
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type S struct{ a int }
 
@@ -1190,7 +1172,7 @@ func main() {
 		}
 		n += x.a
 	}
-	fmt.Println(n, x)
+	println(n, x)
 }
 `,
 		`18 1
@@ -1202,7 +1184,6 @@ test("a scalar range variable beside an address-taken one of the same name", asy
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	x := 1
@@ -1215,7 +1196,7 @@ func main() {
 		}
 		n += x
 	}
-	fmt.Println(n, x)
+	println(n, x)
 }
 `,
 		`12 1
@@ -1227,7 +1208,6 @@ test("an address-taken block variable in a struct range leaves the outer scalar 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type S struct{ a int }
 
@@ -1243,7 +1223,7 @@ func main() {
 		}
 		n += x
 	}
-	fmt.Println(n, x)
+	println(n, x)
 }
 `,
 		`7 1
@@ -1255,7 +1235,6 @@ test("an address-taken block variable in a map range leaves the outer scalar unb
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 func main() {
 	x := 10
@@ -1269,7 +1248,7 @@ func main() {
 		}
 		n += x
 	}
-	fmt.Println(n, x)
+	println(n, x)
 }
 `,
 		`13 10
@@ -1319,7 +1298,6 @@ test("boxed and unboxed declarations of one name through every declaring form", 
 	await assertAllTargetsOutput(
 		`package main
 
-import "fmt"
 
 type S struct{ a int }
 
@@ -1356,7 +1334,7 @@ func main() {
 	}
 	f := func(x int) int { return x + 1 }
 	n += f(3)
-	fmt.Println(n, x)
+	println(n, x)
 }
 `,
 		`35 2

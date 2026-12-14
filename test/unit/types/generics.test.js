@@ -12,7 +12,6 @@ import {
 	assertErrorContains,
 	assertJsProgramOutput,
 	assertJsTargetsOutput,
-	assertProgramOutput,
 	assertThrows,
 	compile,
 	compileDir,
@@ -20,6 +19,9 @@ import {
 	compileHybridProject,
 	compileWasm,
 	Lexer,
+	lazyAllTargetsSuite,
+	lazyOutputSuite,
+	lazyProgramSuite,
 	Parser,
 	runJs,
 	section,
@@ -34,8 +36,8 @@ import {
 
 section("Generics — Lexer & Parser");
 
-test("a method of a non-generic named field is callable inside a generic struct", () => {
-	assertJsProgramOutput(
+test("a method of a non-generic named field is callable inside a generic struct", async () => {
+	await assertJsProgramOutput(
 		`package main
 type Counter int
 func (c Counter) Double() int { return int(c) * 2 }
@@ -723,7 +725,6 @@ func (b Box[T]) Get() T { return b.v }
 
 test("generic constructor results satisfy interfaces", () => {
 	const decls = `package main
-import "fmt"
 type Stack[T any] struct{ items []T }
 func NewStack[T any](x T) *Stack[T] { return &Stack[T]{items: []T{x}} }
 func (s *Stack[T]) Len() int { return len(s.items) }
@@ -732,8 +733,8 @@ func NewBox[T any](x T) Box[T] { return Box[T]{v: x} }
 func (b Box[T]) Get() T { return b.v }
 type Lener interface{ Len() int }
 type Getter interface{ Get() string }
-func show(l Lener) { fmt.Println(l.Len()) }
-func showG[T Lener](l T) { fmt.Println(l.Len()) }
+func show(l Lener) { println(l.Len()) }
+func showG[T Lener](l T) { println(l.Len()) }
 `;
 	const bodies = [
 		"s := NewStack(1); show(s)",
@@ -755,9 +756,7 @@ func showG[T Lener](l T) { fmt.Println(l.Len()) }
 	});
 });
 
-test("methods on generic non-struct named types compile and run on all targets", async () => {
-	await assertAllTargetsOutput(
-		`package main
+const runGenAllA = lazyAllTargetsSuite(`package main
 
 import "fmt"
 
@@ -776,23 +775,14 @@ func (f Fn[T]) Apply(x T) T { return f(x) }
 func MkFn[T any](f func(T) T) Fn[T] { return Fn[T](f) }
 type A interface{ Apply(x int) int }
 
-func main() {
+func CaseGenNonStructMethodsA() {
 	var x L = MkList(1)
 	var y H = MkSet(1)
 	var z A = MkFn(func(v int) int { return v + 1 })
-	fmt.Println(List[int]{1, 2}.Len(), MkList(1).Len(), x.Len())
-	fmt.Println(Set[int]{1: {}}.Has(1), MkSet(1).Has(1), y.Has(1))
-	fmt.Println(MkFn(func(v int) int { return v * 2 }).Apply(3), z.Apply(3))
-}`,
-		"2 1 1\ntrue true true\n6 4\n",
-	);
-});
-
-test("generic non-struct methods: slice, map, array, basic, pointer receiver, interface, and zero T (G1.1-G1.3)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
+	println(List[int]{1, 2}.Len(), MkList(1).Len(), x.Len())
+	println(Set[int]{1: {}}.Has(1), MkSet(1).Has(1), y.Has(1))
+	println(MkFn(func(v int) int { return v * 2 }).Apply(3), z.Apply(3))
+}
 
 type W[T any] []T
 func (w W[T]) Len() int { return len(w) }
@@ -807,11 +797,10 @@ func (a Arr[T]) First() T { return a[0] }
 type B[T any] int
 func (b B[T]) Z() T { var z T; return z }
 
-type L interface{ Len() int }
 type P interface{ Push(v int) }
 type Z interface{ Z() string }
 
-func main() {
+func CaseGenNonStructMethodsB() {
 	w := W[int]{1, 2, 3}
 	fmt.Println(w.Len())
 	w.Push(4)
@@ -834,7 +823,111 @@ func main() {
 	pushExpr := (*W[int]).Push
 	pushExpr(&w, 6)
 	fmt.Println(w.Len())
-}`,
+}
+
+type Num interface{ ~int | ~float64 }
+type Box[T Num] struct{ v T }
+
+func (b Box[T]) Scaled(n int) T { return T(n) * 2 }
+
+func CaseConvertNumericConstraintMethod() {
+	fmt.Println(Box[float64]{}.Scaled(3))
+}
+
+type Inner[T any] struct{ v T }
+func (i Inner[T]) Get() T { return i.v }
+type WEmb struct{ Inner[int] }
+
+func CasePromoteMethodEmbeddedGen() {
+	println(WEmb{}.Get())
+}
+
+type PEmb[T any] struct{ *Inner[T] }
+
+func CasePromoteFieldEmbeddedPtrGen() {
+	p := PEmb[string]{&Inner[string]{"x"}}
+	println(p.v)
+}
+
+type Base struct{ n int }
+func (b Base) Hello() int { return b.n + 1 }
+type E struct{ Base }
+type Deep struct{ E }
+
+func CasePromoteTwoLevels() {
+	println(Deep{}.Hello())
+}
+
+type Int interface {
+	~int | ~int8 | ~uint8 | ~int32 | ~uint32
+}
+
+func HalfInt[T Int](x T) T { return x / 2 }
+func WrapInt[T Int](x T) T { return x + 1 }
+func GenInt[T Int](x T) T  { return x - 1 }
+func ShlInt[T Int](x T) T  { return x << 7 }
+
+func CaseGenIntArithWrap() {
+	println(HalfInt[int](9), WrapInt[uint8](255))
+	println(GenInt(uint8(0)), GenInt(int8(-128)), GenInt(uint32(0)))
+	println(HalfInt(int8(-7)), WrapInt(int32(2147483647)), ShlInt(uint8(3)))
+}
+
+type Int64U interface {
+	~int8 | ~uint8 | ~int64 | ~uint64 | ~int
+}
+
+func AccInt[T Int64U](x T) T {
+	x += 100
+	x *= 2
+	x++
+	x >>= 1
+	return x
+}
+
+func NegInt[T Int64U](x T) T { return x - 1 }
+
+func CaseGenCompound64Wrap() {
+	println(AccInt(int8(60)), AccInt(uint8(200)), AccInt(int(5)))
+	println(NegInt(uint64(0)), NegInt(int64(-9223372036854775808)))
+}
+
+func HalfNum[T Num](x T) T { return x / 2 }
+
+func CaseGenFloatArithUnchanged() {
+	fmt.Println(HalfNum(9.0), HalfNum(9))
+}
+
+type SliceIface[E any] interface{ ~[]E }
+func FSlice[S SliceIface[E], E any](s S) E { return s[0] }
+
+func CaseConstraintLaterTypeParam() {
+	println(FSlice([]int{7}))
+}
+
+type NStr interface{ ~int | ~string }
+type NM interface{ NStr }
+type D NStr
+
+func gN[T NStr](x T) T { return x }
+func hNM[T NM](x T) T  { return x }
+func kD[T D](x T) T    { return x }
+func eqC[T comparable](a, b T) bool { return a == b }
+
+func CaseConstraintIfacesValid() {
+	println(gN(3), hNM("s"), kD(4), eqC(1, 1))
+}
+
+func main() {}
+`);
+
+test("methods on generic non-struct named types compile and run on all targets", async () => {
+	await runGenAllA("CaseGenNonStructMethodsA", "2 1 1\ntrue true true\n6 4\n");
+});
+
+test("generic non-struct methods: slice, map, array, basic, pointer receiver, interface, and zero T (G1.1-G1.3)", async () => {
+	await runGenAllA(
+		"CaseGenNonStructMethodsB",
 		`3
 4
 true false
@@ -1019,84 +1112,49 @@ func Main() int {
 
 section("Generics — embedded instances and array type arguments");
 
-test("an embedded generic instance promotes its fields on every target", async () => {
-	await assertProgramOutput(
-		`package main
+const runGenProgA = lazyProgramSuite(`package main
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+	"math"
+)
 
 type Inner[T any] struct{ v T }
-
-type W[T any] struct {
+type WEmb[T any] struct {
 	Inner[T]
 	w int
 }
 
-func main() {
-	x := W[int]{Inner: Inner[int]{v: 4}, w: 1}
-	fmt.Println(x.v, x.w)
+func CaseEmbeddedPromotesFields() {
+	x := WEmb[int]{Inner: Inner[int]{v: 4}, w: 1}
+	println(x.v, x.w)
 }
-`,
-		"4 1\n",
-	);
-});
 
-test("an array field named like a generic still parses as a field", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-type A struct {
+type ArrField struct {
 	a [2]int
 	b int
 }
 
-func main() {
-	x := A{a: [2]int{1, 2}, b: 3}
-	fmt.Println(x.a[1], x.b)
+func CaseArrayFieldNamedLikeGeneric() {
+	x := ArrField{a: [2]int{1, 2}, b: 3}
+	println(x.a[1], x.b)
 }
-`,
-		"2 3\n",
-	);
-});
-
-test("a type assertion accepts an array type argument", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-type Stack[T any] struct{ items []T }
-
-func main() {
-	var s Stack[[2]int]
-	var x any = s
-	_, ok := x.(Stack[[2]int])
-	fmt.Println(ok)
-	_, ok = x.(Stack[int])
-	fmt.Println(ok)
-}
-`,
-		"true\nfalse\n",
-	);
-});
-
-section(
-	"Generics — receiver type parameters, function values, explicit arguments",
-);
-
-test("a generic receiver value copies into a local of its own type", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
 
 type Stack[T any] struct{ items []T }
 
 func (s Stack[T]) Copy() Stack[T] {
 	c := s
 	return c
+}
+
+func CaseTypeAssertArrayArg() {
+	var s Stack[[2]int]
+	var x any = s
+	_, ok := x.(Stack[[2]int])
+	println(ok)
+	_, ok = x.(Stack[int])
+	println(ok)
 }
 
 type List[T any] struct {
@@ -1112,32 +1170,216 @@ func (l *List[T]) Last() T {
 	return p.Val
 }
 
-func main() {
+func CaseGenReceiverCopyAndSelfPtr() {
 	s := Stack[int]{}
-	fmt.Println(len(s.Copy().items))
+	println(len(s.Copy().items))
 	l := &List[int]{Val: 1, Next: &List[int]{Val: 2}}
-	fmt.Println(l.Last())
+	println(l.Last())
 }
-`,
-		"0\n2\n",
-	);
-});
-
-test("an instantiated generic function is a value", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
 
 func Id[T any](x T) T { return x }
 
-func main() {
+func CaseInstantiatedFuncValue() {
 	f := Id[int]
-	fmt.Println(f(3))
+	println(f(3))
 }
-`,
-		"3\n",
-	);
+
+func MaxNum[T ~int | ~float64](a, b T) T {
+	if a > b {
+		return a
+	}
+	return b
+}
+func SumNum[T ~int | ~float64](a, b T) T { return a + b }
+func takesF64(f float64) float64         { return f }
+
+func CaseUntypedConstWidestKind() {
+	fmt.Println(math.Sqrt(MaxNum(4, 9.0)))
+	fmt.Println(takesF64(SumNum(1, 2.5)))
+	var f float64 = MaxNum(1, 2.5)
+	fmt.Println(f)
+	var h float64 = SumNum(1, 2.5) + 1
+	fmt.Println(h)
+}
+
+type MyErr struct{}
+func (*MyErr) Error() string { return "my" }
+
+type Other struct{}
+func (*Other) Error() string { return "o" }
+
+type Code int
+func (c Code) Error() string { return fmt.Sprint("code ", int(c)) }
+
+type Name string
+
+func As[T any](err error) bool {
+	for err != nil {
+		if _, ok := err.(T); ok {
+			return true
+		}
+		err = errors.Unwrap(err)
+	}
+	return false
+}
+
+func Is2[T any](v any) bool {
+	_, ok := v.(T)
+	return ok
+}
+
+func Cast[T any](v any) T { return v.(T) }
+
+func Kind[T any](v any) string {
+	switch v.(type) {
+	case T:
+		return "T"
+	case string:
+		return "str"
+	}
+	return "none"
+}
+
+func Bind[T any](v any) string {
+	switch x := v.(type) {
+	case T:
+		_ = x
+		return "T"
+	}
+	return "no"
+}
+
+func CaseTypeAssertsSwitchToTypeParam() {
+	wrapped := fmt.Errorf("%w", &MyErr{})
+	fmt.Println(As[*Other](wrapped), As[*MyErr](&MyErr{}), As[*MyErr](wrapped))
+	fmt.Println(Is2[int](1), Is2[string](1), Is2[string]("a"), Is2[bool](true), Is2[bool]("a"))
+	fmt.Println(Is2[*MyErr](&MyErr{}), Is2[*Other](&MyErr{}), Is2[error](&MyErr{}), Is2[error](1))
+	fmt.Println(Is2[Code](Code(1)), Is2[int](Code(1)), Is2[Name](Name("n")), Is2[string](Name("n")))
+	fmt.Println(Is2[Stack[int]](Stack[int]{}), Is2[Stack[int]](Stack[string]{}), Is2[*Stack[int]](&Stack[int]{}), Is2[*Stack[int]](&Stack[string]{}))
+	fmt.Println(Cast[int](3), Cast[string]("q"), Cast[Code](Code(7)), Cast[Name](Name("nm"))+"!")
+	fmt.Println(Kind[int](1), Kind[string]("a"), Kind[bool](1), Kind[*MyErr](&MyErr{}))
+	fmt.Println(Bind[Code](Code(4)), Bind[int](5), Bind[bool](5), Bind[*MyErr](&MyErr{}))
+}
+
+type Num interface {
+	~int | ~int8 | ~uint8 | ~int16 | ~uint16 | ~int32 | ~uint32 | ~float32 | ~float64
+}
+type BoxNum[T Num] struct{ v T }
+
+func Half[T Num](x int) T      { return T(x / 2) }
+func convN[T Num](x int) T     { return T(x) }
+func Wrap[T Num](x int) T      { return T(x + 1) }
+func FromF[T Num](f float64) T { return T(f) }
+func Twice[T Num](x int) T     { return convN[T](x) }
+
+func CaseConvertToTypeParamTruncWrap() {
+	fmt.Println(Half[int](9), convN[int8](200), Wrap[uint8](255))
+	fmt.Println(convN[uint8](-1), convN[int16](40000), convN[uint16](-1), convN[int32](1<<31), convN[int](7))
+	fmt.Println(FromF[int](3.9), FromF[int](-3.9), FromF[float32](0.1) == float32(0.1), FromF[float64](2.5))
+	fmt.Println(Twice[int8](300), Twice[uint8](300))
+	var b BoxNum[int8]
+	b.v = convN[int8](200)
+	fmt.Println(b.v)
+}
+
+type Pair[A, B any] struct {
+	a A
+	b B
+}
+type P struct{ X int }
+type Arr2 [2]int
+
+func mk[T any]() any            { return &Stack[T]{} }
+func mkv[T any]() any           { return Stack[T]{} }
+func mkp[A, B any]() any        { return &Pair[A, B]{} }
+func eq[T comparable](a, b T) bool { return a == b }
+func ne[T comparable](a, b T) bool { return a != b }
+
+func mut[T any](xs ...T) {
+	var z T
+	xs[0] = z
+}
+
+func zeros[T any](n int) []T {
+	out := make([]T, n)
+	var z T
+	for i := range out {
+		out[i] = z
+	}
+	return out
+}
+
+func CaseErasedGenericsIdentityZero() {
+	_, ok := mk[int]().(*Stack[string])
+	_, ok2 := mk[int]().(*Stack[int])
+	_, ok3 := mkv[string]().(Stack[string])
+	_, ok4 := mkv[string]().(Stack[int])
+	fmt.Println(ok, ok2, ok3, ok4)
+	_, ok5 := mkp[int, string]().(*Pair[int, string])
+	_, ok6 := mkp[int, string]().(*Pair[string, int])
+	fmt.Println(ok5, ok6)
+	fmt.Println(eq[any](P{1}, P{1}), eq[any](P{1}, P{2}), eq[P](P{1}, P{1}), eq[int](1, 1), eq[string]("a", "b"), ne[any](P{1}, P{1}))
+	fmt.Println(eq[any](1, "a"), eq[any](nil, nil), eq[*P](&P{1}, &P{1}), eq[any](P{1}, 1))
+	p := &P{1}
+	fmt.Println(eq[*P](p, p), eq[any](p, p), eq[any](p, &P{1}), eq[Arr2](Arr2{1, 2}, Arr2{1, 2}), eq[Arr2](Arr2{1, 2}, Arr2{2, 1}))
+	c := []int{4, 5}
+	mut(c...)
+	fmt.Println(c)
+	d := []string{"a", "b"}
+	mut(d...)
+	fmt.Println(d, len(d[0]))
+	e := []P{{1}, {2}}
+	mut(e...)
+	fmt.Println(e)
+	mut(1, 2)
+	fmt.Println(zeros[int](2), zeros[string](2), zeros[P](1), zeros[bool](1))
+}
+
+func recB[T any](x any, n int) bool {
+	if n == 0 {
+		return false
+	}
+	return recA[T](x, n-1)
+}
+
+func recA[T any](x any, n int) bool {
+	if n > 0 {
+		return recB[T](x, n)
+	}
+	_, ok := x.(T)
+	return ok
+}
+
+func CaseMutuallyRecGenFuncs() {
+	println(recB[string](1, 1))
+	println(recA[int](1, 0), recA[string](1, 2), recB[int](1, 2))
+}
+
+func main() {}
+`);
+
+test("an embedded generic instance promotes its fields on every target", async () => {
+	await runGenProgA("CaseEmbeddedPromotesFields", "4 1\n");
+});
+
+test("an array field named like a generic still parses as a field", async () => {
+	await runGenProgA("CaseArrayFieldNamedLikeGeneric", "2 3\n");
+});
+
+test("a type assertion accepts an array type argument", async () => {
+	await runGenProgA("CaseTypeAssertArrayArg", "true\nfalse\n");
+});
+
+section(
+	"Generics — receiver type parameters, function values, explicit arguments",
+);
+
+test("a generic receiver value copies into a local of its own type", async () => {
+	await runGenProgA("CaseGenReceiverCopyAndSelfPtr", "0\n2\n");
+});
+
+test("an instantiated generic function is a value", async () => {
+	await runGenProgA("CaseInstantiatedFuncValue", "3\n");
 });
 
 test("explicit type arguments are checked", () => {
@@ -1182,34 +1424,7 @@ func main() {
 });
 
 test("untyped constants infer T from the widest constant kind", async () => {
-	await assertProgramOutput(
-		`package main
-
-import (
-	"fmt"
-	"math"
-)
-
-func Max[T ~int | ~float64](a, b T) T {
-	if a > b {
-		return a
-	}
-	return b
-}
-func Sum[T ~int | ~float64](a, b T) T { return a + b }
-func takes(f float64) float64         { return f }
-
-func main() {
-	fmt.Println(math.Sqrt(Max(4, 9.0)))
-	fmt.Println(takes(Sum(1, 2.5)))
-	var f float64 = Max(1, 2.5)
-	fmt.Println(f)
-	var h float64 = Sum(1, 2.5) + 1
-	fmt.Println(h)
-}
-`,
-		"3\n3.5\n2.5\n4.5\n",
-	);
+	await runGenProgA("CaseUntypedConstWidestKind", "3\n3.5\n2.5\n4.5\n");
 });
 
 test("a self-referential instantiation reports a cycle", () => {
@@ -1304,213 +1519,189 @@ test("package-qualified type arguments keep their own fields", () => {
 section("Generics — dynamic types, conversions and identity");
 
 test("type assertions and switches to a type parameter use the instantiated type", async () => {
-	await assertProgramOutput(
-		`package main
-
-import (
-	"errors"
-	"fmt"
-)
-
-type MyErr struct{}
-
-func (*MyErr) Error() string { return "my" }
-
-type Other struct{}
-
-func (*Other) Error() string { return "o" }
-
-type Code int
-
-func (c Code) Error() string { return fmt.Sprint("code ", int(c)) }
-
-type Name string
-
-type Stack[T any] struct{ items []T }
-
-func As[T any](err error) bool {
-	for err != nil {
-		if _, ok := err.(T); ok {
-			return true
-		}
-		err = errors.Unwrap(err)
-	}
-	return false
-}
-
-func Is2[T any](v any) bool {
-	_, ok := v.(T)
-	return ok
-}
-
-func Cast[T any](v any) T { return v.(T) }
-
-func Kind[T any](v any) string {
-	switch v.(type) {
-	case T:
-		return "T"
-	case string:
-		return "str"
-	}
-	return "none"
-}
-
-func Bind[T any](v any) string {
-	switch x := v.(type) {
-	case T:
-		_ = x
-		return "T"
-	}
-	return "no"
-}
-
-func main() {
-	wrapped := fmt.Errorf("%w", &MyErr{})
-	fmt.Println(As[*Other](wrapped), As[*MyErr](&MyErr{}), As[*MyErr](wrapped))
-	fmt.Println(Is2[int](1), Is2[string](1), Is2[string]("a"), Is2[bool](true), Is2[bool]("a"))
-	fmt.Println(Is2[*MyErr](&MyErr{}), Is2[*Other](&MyErr{}), Is2[error](&MyErr{}), Is2[error](1))
-	fmt.Println(Is2[Code](Code(1)), Is2[int](Code(1)), Is2[Name](Name("n")), Is2[string](Name("n")))
-	fmt.Println(Is2[Stack[int]](Stack[int]{}), Is2[Stack[int]](Stack[string]{}), Is2[*Stack[int]](&Stack[int]{}), Is2[*Stack[int]](&Stack[string]{}))
-	fmt.Println(Cast[int](3), Cast[string]("q"), Cast[Code](Code(7)), Cast[Name](Name("nm")) + "!")
-	fmt.Println(Kind[int](1), Kind[string]("a"), Kind[bool](1), Kind[*MyErr](&MyErr{}))
-	fmt.Println(Bind[Code](Code(4)), Bind[int](5), Bind[bool](5), Bind[*MyErr](&MyErr{}))
-}
-`,
+	await runGenProgA(
+		"CaseTypeAssertsSwitchToTypeParam",
 		"false true true\ntrue false true true false\ntrue false true false\ntrue false true false\ntrue false true false\n3 q code 7 nm!\nT T none T\nT T no T\n",
 	);
 });
 
 test("conversions to a type parameter truncate and wrap like the instantiated type", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-type Num interface {
-	~int | ~int8 | ~uint8 | ~int16 | ~uint16 | ~int32 | ~uint32 | ~float32 | ~float64
-}
-
-type Small int8
-
-type Box[T Num] struct{ v T }
-
-
-func Half[T Num](x int) T      { return T(x / 2) }
-func conv[T Num](x int) T      { return T(x) }
-func Wrap[T Num](x int) T      { return T(x + 1) }
-func FromF[T Num](f float64) T { return T(f) }
-func Twice[T Num](x int) T     { return conv[T](x) }
-
-func main() {
-	fmt.Println(Half[int](9), conv[int8](200), Wrap[uint8](255))
-	fmt.Println(conv[uint8](-1), conv[int16](40000), conv[uint16](-1), conv[int32](1<<31), conv[int](7))
-	fmt.Println(FromF[int](3.9), FromF[int](-3.9), FromF[float32](0.1) == float32(0.1), FromF[float64](2.5))
-	fmt.Println(Twice[int8](300), Twice[uint8](300))
-	var b Box[int8]
-	b.v = conv[int8](200)
-	fmt.Println(b.v)
-}
-`,
+	await runGenProgA(
+		"CaseConvertToTypeParamTruncWrap",
 		"4 -56 0\n255 -25536 65535 -2147483648 7\n3 -3 true 2.5\n44 44\n-56\n",
 	);
 });
 
 test("erased generics keep instance identity, compare any by value and zero T", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-type Stack[T any] struct{ items []T }
-
-type Pair[A, B any] struct {
-	a A
-	b B
-}
-
-type P struct{ X int }
-
-type Arr [2]int
-
-func mk[T any]() any            { return &Stack[T]{} }
-func mkv[T any]() any           { return Stack[T]{} }
-func mkp[A, B any]() any        { return &Pair[A, B]{} }
-func eq[T comparable](a, b T) bool { return a == b }
-func ne[T comparable](a, b T) bool { return a != b }
-
-func mut[T any](xs ...T) {
-	var z T
-	xs[0] = z
-}
-
-func zeros[T any](n int) []T {
-	out := make([]T, n)
-	var z T
-	for i := range out {
-		out[i] = z
-	}
-	return out
-}
-
-func main() {
-	_, ok := mk[int]().(*Stack[string])
-	_, ok2 := mk[int]().(*Stack[int])
-	_, ok3 := mkv[string]().(Stack[string])
-	_, ok4 := mkv[string]().(Stack[int])
-	fmt.Println(ok, ok2, ok3, ok4)
-	_, ok5 := mkp[int, string]().(*Pair[int, string])
-	_, ok6 := mkp[int, string]().(*Pair[string, int])
-	fmt.Println(ok5, ok6)
-	fmt.Println(eq[any](P{1}, P{1}), eq[any](P{1}, P{2}), eq[P](P{1}, P{1}), eq[int](1, 1), eq[string]("a", "b"), ne[any](P{1}, P{1}))
-	fmt.Println(eq[any](1, "a"), eq[any](nil, nil), eq[*P](&P{1}, &P{1}), eq[any](P{1}, 1))
-	p := &P{1}
-	fmt.Println(eq[*P](p, p), eq[any](p, p), eq[any](p, &P{1}), eq[Arr](Arr{1, 2}, Arr{1, 2}), eq[Arr](Arr{1, 2}, Arr{2, 1}))
-	c := []int{4, 5}
-	mut(c...)
-	fmt.Println(c)
-	d := []string{"a", "b"}
-	mut(d...)
-	fmt.Println(d, len(d[0]))
-	e := []P{{1}, {2}}
-	mut(e...)
-	fmt.Println(e)
-	mut(1, 2)
-	fmt.Println(zeros[int](2), zeros[string](2), zeros[P](1), zeros[bool](1))
-}
-`,
+	await runGenProgA(
+		"CaseErasedGenericsIdentityZero",
 		"false true true false\ntrue false\ntrue false true true false false\nfalse true false false\ntrue true false true false\n[0 5]\n[ b] 0\n[{0} {2}]\n[0 0] [ ] [{0}] [false]\n",
 	);
 });
 
 test("mutually recursive generic functions keep their type information", async () => {
-	await assertProgramOutput(
-		`package main
+	await runGenProgA("CaseMutuallyRecGenFuncs", "false\ntrue false true\n");
+});
+
+const runGenProgB = lazyProgramSuite(`package main
 
 import "fmt"
 
-func B[T any](x any, n int) bool {
-	if n == 0 {
-		return false
+type P struct{ V int }
+
+func Clone[T any](s []T) []T {
+	var out []T
+	for _, v := range s {
+		out = append(out, v)
 	}
-	return A[T](x, n-1)
+	return out
 }
 
-func A[T any](x any, n int) bool {
-	if n > 0 {
-		return B[T](x, n)
-	}
-	_, ok := x.(T)
-	return ok
+func CaseCloneRangeCopies() {
+	a := []P{{1}}
+	b := Clone(a)
+	b[0].V = 9
+	fmt.Println(a, b)
 }
 
-func main() {
-	fmt.Println(B[string](1, 1))
-	fmt.Println(A[int](1, 0), A[string](1, 2), B[int](1, 2))
+type Pair struct {
+	Key string
+	Val int
 }
-`,
-		"false\ntrue false true\n",
-	);
-});
+
+type ListMap[T any] struct {
+	items []T
+}
+
+func (l ListMap[T]) Map(f func(T) T) (out ListMap[T]) {
+	for _, item := range l.items {
+		out.items = append(out.items, f(item))
+	}
+	return out
+}
+
+func CaseListMapCallbackMutates() {
+	l := ListMap[Pair]{items: []Pair{{"a", 1}, {"b", 2}}}
+	_ = l.Map(func(p Pair) Pair {
+		p.Val *= 10
+		return p
+	})
+	fmt.Println(l.items)
+}
+
+func SumSlice[T ~int | ~int64](xs []T) T {
+	var s T
+	for _, x := range xs {
+		s += x + 1
+	}
+	return s
+}
+
+func CaseGenSumInt64Int() {
+	println(SumSlice([]int64{1 << 60, 1}))
+	println(SumSlice([]int{1, 2}))
+}
+
+type IDs []int
+func (s IDs) Sum() int { t := 0; for _, v := range s { t += v }; return t }
+type Set map[string]bool
+
+func FirstS[S ~[]E, E any](s S) E { return s[0] }
+func TailS[S ~[]E, E any](s S) S  { return s[1:] }
+func CountS[S ~[]E, E any](s S) int {
+	n := 0
+	for range s { n++ }
+	for i := range s { n += i }
+	return n + len(s) + cap(s)
+}
+func PutS[S ~[]E, E any](s S, v E) { s[0] = v }
+
+func CaseCoreSliceIndexRange() {
+	xs := []int{7, 8, 9}
+	fmt.Println(FirstS[[]int, int](xs), len(TailS[[]int, int](xs)), CountS[[]int, int](xs))
+	PutS[[]int, int](xs, 5)
+	fmt.Println(xs[0], FirstS[IDs, int](IDs{4}))
+}
+
+func MkS[S ~[]E, E any](n int) S  { return make(S, n) }
+func DblS[S ~[]E, E any](s S) S   { return append(s, s...) }
+func CpS[S ~[]E, E any](d, s S) int { return copy(d, s) }
+func LitS[S ~[]E, E any](a, b E) S { return S{a, b} }
+
+func CaseCoreSliceMakeAppendCopyLit() {
+	fmt.Println(len(MkS[IDs, int](3)))
+	fmt.Println(DblS[IDs, int](IDs{1, 2}).Sum())
+	d := make([]int, 2)
+	fmt.Println(CpS[[]int, int](d, []int{5, 6, 7}), d)
+	fmt.Println(LitS[IDs, int](3, 4).Sum())
+}
+
+func GetM[M ~map[K]V, K comparable, V any](m M, k K) V { return m[k] }
+func LenM[M ~map[K]V, K comparable, V any](m M) int       { return len(m) }
+func MkM[M ~map[K]V, K comparable, V any]() M           { return make(M) }
+func KeysM[M ~map[K]V, K comparable, V any](m M) int {
+	n := 0
+	for range m { n++ }
+	return n
+}
+
+func CaseCoreMapIndexRangeLenMake() {
+	s := Set{"a": true}
+	fmt.Println(GetM[Set, string, bool](s, "a"), LenM[Set, string, bool](s), KeysM[Set, string, bool](s))
+	m := MkM[Set, string, bool]()
+	m["x"] = true
+	fmt.Println(len(m))
+}
+
+func ZS[S ~[]E, E any](s S) S    { return S(nil) }
+func IdS[S ~[]E, E any](s S) S   { return s }
+
+func CaseCoreInference() {
+	fmt.Println(FirstS([]int{7, 8}))
+	fmt.Println(ZS([]int{1}) == nil)
+	fmt.Println(LenM(map[string]int{"a": 1}), LenM(Set{"k": true}))
+	fmt.Println(IdS(IDs{1, 2}).Sum())
+}
+
+func ZeroS[S ~[]E, E any]() S    { var z S; return z }
+func NilS[S ~[]E, E any]() S     { return S(nil) }
+func ClS[S ~[]E, E any](s S) S   { return append(S(nil), s...) }
+
+func CaseCoreZeroNilAppend() {
+	fmt.Println(ZeroS[IDs, int]() == nil, NilS[IDs, int]() == nil, len(ZeroS[[]int, int]()))
+	c := ClS(IDs{1, 2})
+	c[0] = 9
+	fmt.Println(c.Sum())
+}
+
+func IdNamedS[S ~[]E, E any](s S) S { return append(s, s...) }
+func KeepM[M ~map[K]V, K comparable, V any](m M) M {
+	m2 := make(M)
+	for k, v := range m { m2[k] = v }
+	return m2
+}
+
+func CaseNamedSliceMapTypeArgs() {
+	fmt.Println(IdNamedS[IDs, int](IDs{1, 2}).Sum())
+	k := KeepM[Set, string, bool](Set{"a": true})
+	fmt.Println(len(k), k["a"])
+}
+
+func IndexSlice[S ~[]E, E comparable](s S, v E) int {
+	for i, x := range s {
+		if x == v { return i }
+	}
+	return -1
+}
+
+func CaseTypeLitTypeArgsFuncVal() {
+	f := IndexSlice[[]int, int]
+	g := LenM[map[string]int, string, int]
+	println(f([]int{4, 5}, 5), g(map[string]int{"a": 1}))
+}
+
+func main() {}
+`);
 
 test("Clone over []P copies range values when appending", async () => {
 	const src = `package main
@@ -1534,7 +1725,7 @@ func main() {
 	fmt.Println(a, b)
 }
 `;
-	await assertProgramOutput(src, "[{1}] [{9}]\n");
+	await runGenProgB("CaseCloneRangeCopies", "[{1}] [{9}]\n");
 	const { js, errors } = compile(src);
 	assertEqual(errors.length, 0);
 	assertEqual(runJs(js), "[{1}] [{9}]");
@@ -1570,162 +1761,44 @@ func main() {
 	fmt.Println(l.items)
 }
 `;
-	await assertProgramOutput(src, "[{a 1} {b 2}]\n");
+	await runGenProgB("CaseListMapCallbackMutates", "[{a 1} {b 2}]\n");
 	const { js, errors } = compile(src);
 	assertEqual(errors.length, 0);
 	assertEqual(runJs(js), "[{a 1} {b 2}]");
 });
 
 test("generic Sum over int64 and int slices (Task 1.3)", async () => {
-	const src = `package main
-
-import "fmt"
-
-func Sum[T ~int | ~int64](xs []T) T {
-	var s T
-	for _, x := range xs {
-		s += x + 1
-	}
-	return s
-}
-
-func main() {
-	fmt.Println(Sum([]int64{1 << 60, 1}))
-	fmt.Println(Sum([]int{1, 2}))
-}
-`;
-	await assertProgramOutput(src, "1152921504606846979\n5\n");
+	await runGenProgB("CaseGenSumInt64Int", "1152921504606846979\n5\n");
 });
 
 section("Generics — core types of constrained type parameters");
 
-const CORE_PRELUDE = `package main
-import "fmt"
-type IDs []int
-func (s IDs) Sum() int { t := 0; for _, v := range s { t += v }; return t }
-type Set map[string]bool
-`;
-
 test("core type: index, slice, len, cap, range on [S ~[]E, E any]", async () => {
-	const src = `${CORE_PRELUDE}
-func First[S ~[]E, E any](s S) E { return s[0] }
-func Tail[S ~[]E, E any](s S) S { return s[1:] }
-func Count[S ~[]E, E any](s S) int {
-	n := 0
-	for range s { n++ }
-	for i := range s { n += i }
-	return n + len(s) + cap(s)
-}
-func Put[S ~[]E, E any](s S, v E) { s[0] = v }
-func main() {
-	xs := []int{7, 8, 9}
-	fmt.Println(First[[]int, int](xs), len(Tail[[]int, int](xs)), Count[[]int, int](xs))
-	Put[[]int, int](xs, 5)
-	fmt.Println(xs[0], First[IDs, int](IDs{4}))
-}
-`;
-	await assertProgramOutput(src, "7 2 12\n5 4\n");
+	await runGenProgB("CaseCoreSliceIndexRange", "7 2 12\n5 4\n");
 });
 
 test("core type: make, append, copy, composite literal on a slice core", async () => {
-	const src = `${CORE_PRELUDE}
-func Mk[S ~[]E, E any](n int) S { return make(S, n) }
-func Dbl[S ~[]E, E any](s S) S { return append(s, s...) }
-func Cp[S ~[]E, E any](d, s S) int { return copy(d, s) }
-func Lit[S ~[]E, E any](a, b E) S { return S{a, b} }
-func main() {
-	fmt.Println(len(Mk[IDs, int](3)))
-	fmt.Println(Dbl[IDs, int](IDs{1, 2}).Sum())
-	d := make([]int, 2)
-	fmt.Println(Cp[[]int, int](d, []int{5, 6, 7}), d)
-	fmt.Println(Lit[IDs, int](3, 4).Sum())
-}
-`;
-	await assertProgramOutput(src, "3\n6\n2 [5 6]\n7\n");
+	await runGenProgB("CaseCoreSliceMakeAppendCopyLit", "3\n6\n2 [5 6]\n7\n");
 });
 
 test("core type: map index, range, len, make on [M ~map[K]V, K comparable, V any]", async () => {
-	const src = `${CORE_PRELUDE}
-func Get[M ~map[K]V, K comparable, V any](m M, k K) V { return m[k] }
-func Len[M ~map[K]V, K comparable, V any](m M) int { return len(m) }
-func Mk[M ~map[K]V, K comparable, V any]() M { return make(M) }
-func Keys[M ~map[K]V, K comparable, V any](m M) int {
-	n := 0
-	for range m { n++ }
-	return n
-}
-func main() {
-	s := Set{"a": true}
-	fmt.Println(Get[Set, string, bool](s, "a"), Len[Set, string, bool](s), Keys[Set, string, bool](s))
-	m := Mk[Set, string, bool]()
-	m["x"] = true
-	fmt.Println(len(m))
-}
-`;
-	await assertProgramOutput(src, "true 1 1\n1\n");
+	await runGenProgB("CaseCoreMapIndexRangeLenMake", "true 1 1\n1\n");
 });
 
 test("inference through core types derives E, K and V", async () => {
-	const src = `${CORE_PRELUDE}
-func First[S ~[]E, E any](s S) E { return s[0] }
-func Z[S ~[]E, E any](s S) S { return S(nil) }
-func Len[M ~map[K]V, K comparable, V any](m M) int { return len(m) }
-func Id[S ~[]E, E any](s S) S { return s }
-func main() {
-	fmt.Println(First([]int{7, 8}))
-	fmt.Println(Z([]int{1}) == nil)
-	fmt.Println(Len(map[string]int{"a": 1}), Len(Set{"k": true}))
-	fmt.Println(Id(IDs{1, 2}).Sum())
-}
-`;
-	await assertProgramOutput(src, "7\ntrue\n1 1\n3\n");
+	await runGenProgB("CaseCoreInference", "7\ntrue\n1 1\n3\n");
 });
 
 test("core type: var zero S, S(nil) and append(S(nil), s...)", async () => {
-	const src = `${CORE_PRELUDE}
-func Zero[S ~[]E, E any]() S { var z S; return z }
-func Nil[S ~[]E, E any]() S { return S(nil) }
-func Cl[S ~[]E, E any](s S) S { return append(S(nil), s...) }
-func main() {
-	fmt.Println(Zero[IDs, int]() == nil, Nil[IDs, int]() == nil, len(Zero[[]int, int]()))
-	c := Cl(IDs{1, 2})
-	c[0] = 9
-	fmt.Println(c.Sum())
-}
-`;
-	await assertProgramOutput(src, "true true 0\n11\n");
+	await runGenProgB("CaseCoreZeroNilAppend", "true true 0\n11\n");
 });
 
 test("named slice and map type arguments produce valid WASM", async () => {
-	const src = `${CORE_PRELUDE}
-func Id[S ~[]E, E any](s S) S { return append(s, s...) }
-func Keep[M ~map[K]V, K comparable, V any](m M) M { m2 := make(M); for k, v := range m { m2[k] = v }; return m2 }
-func main() {
-	fmt.Println(Id[IDs, int](IDs{1, 2}).Sum())
-	k := Keep[Set, string, bool](Set{"a": true})
-	fmt.Println(len(k), k["a"])
-}
-`;
-	await assertProgramOutput(src, "6\n1 true\n");
+	await runGenProgB("CaseNamedSliceMapTypeArgs", "6\n1 true\n");
 });
 
 test("type-literal type arguments instantiate a function value", async () => {
-	const src = `package main
-import "fmt"
-func Index[S ~[]E, E comparable](s S, v E) int {
-	for i, x := range s {
-		if x == v { return i }
-	}
-	return -1
-}
-func Keys[M ~map[K]V, K comparable, V any](m M) int { return len(m) }
-func main() {
-	f := Index[[]int, int]
-	g := Keys[map[string]int, string, int]
-	fmt.Println(f([]int{4, 5}, 5), g(map[string]int{"a": 1}))
-}
-`;
-	await assertProgramOutput(src, "1 1\n");
+	await runGenProgB("CaseTypeLitTypeArgsFuncVal", "1 1\n");
 });
 
 test("slices.Index[[]int, int] is a function value in JS", async () => {
@@ -1790,202 +1863,98 @@ for (const [name, src] of [
 }
 
 test("T(n) inside a method of a generic type converts with a numeric constraint", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type Num interface{ ~int | ~float64 }
-
-type Box[T Num] struct{ v T }
-
-func (b Box[T]) Scaled(n int) T { return T(n) * 2 }
-
-func main() {
-	fmt.Println(Box[float64]{}.Scaled(3))
-}
-`,
-		"6\n",
-	);
+	await runGenAllA("CaseConvertNumericConstraintMethod", "6\n");
 });
 
 test("methods promote through an embedded generic instance", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type Inner[T any] struct{ v T }
-
-func (i Inner[T]) Get() T { return i.v }
-
-type W struct{ Inner[int] }
-
-func main() {
-	fmt.Println(W{}.Get())
-}
-`,
-		"0\n",
-	);
+	await runGenAllA("CasePromoteMethodEmbeddedGen", "0\n");
 });
 
 test("fields promote through an embedded pointer to a generic instance", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type Inner[T any] struct{ v T }
-
-type P[T any] struct{ *Inner[T] }
-
-func main() {
-	p := P[string]{&Inner[string]{"x"}}
-	fmt.Println(p.v)
-}
-`,
-		"x\n",
-	);
+	await runGenAllA("CasePromoteFieldEmbeddedPtrGen", "x\n");
 });
 
 test("methods promote through two levels of embedding", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type Base struct{ n int }
-
-func (b Base) Hello() int { return b.n + 1 }
-
-type E struct{ Base }
-
-type Deep struct{ E }
-
-func main() {
-	fmt.Println(Deep{}.Hello())
-}
-`,
-		"1\n",
-	);
+	await runGenAllA("CasePromoteTwoLevels", "1\n");
 });
 
 test("generic integer arithmetic truncates and wraps for the instantiated type", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type Int interface {
-	~int | ~int8 | ~uint8 | ~int32 | ~uint32
-}
-
-func Half[T Int](x T) T { return x / 2 }
-
-func Wrap[T Int](x T) T { return x + 1 }
-
-func Gen[T Int](x T) T { return x - 1 }
-
-func Shl[T Int](x T) T { return x << 7 }
-
-func main() {
-	fmt.Println(Half[int](9), Wrap[uint8](255))
-	fmt.Println(Gen(uint8(0)), Gen(int8(-128)), Gen(uint32(0)))
-	fmt.Println(Half(int8(-7)), Wrap(int32(2147483647)), Shl(uint8(3)))
-}
-`,
+	await runGenAllA(
+		"CaseGenIntArithWrap",
 		"4 0\n255 127 4294967295\n-3 -2147483648 128\n",
 	);
 });
 
 test("generic compound assignment, increments and 64-bit arithmetic wrap", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type Int interface {
-	~int8 | ~uint8 | ~int64 | ~uint64 | ~int
-}
-
-func Acc[T Int](x T) T {
-	x += 100
-	x *= 2
-	x++
-	x >>= 1
-	return x
-}
-
-func Neg[T Int](x T) T { return x - 1 }
-
-func main() {
-	fmt.Println(Acc(int8(60)), Acc(uint8(200)), Acc(int(5)))
-	fmt.Println(Neg(uint64(0)), Neg(int64(-9223372036854775808)))
-}
-`,
+	await runGenAllA(
+		"CaseGenCompound64Wrap",
 		"32 44 105\n18446744073709551615 9223372036854775807\n",
 	);
 });
 
 test("generic float arithmetic is unchanged", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type Num interface{ ~int | ~float64 }
-
-func Half[T Num](x T) T { return x / 2 }
-
-func main() {
-	fmt.Println(Half(9.0), Half(9))
-}
-`,
-		"4.5 4\n",
-	);
+	await runGenAllA("CaseGenFloatArithUnchanged", "4.5 4\n");
 });
 
-test("a constraint method is callable on named non-struct type arguments", async () => {
-	await assertProgramOutput(
-		`package main
+const runGenProgC = lazyProgramSuite(`package main
 
 import "fmt"
 
 type Color int
-
 func (c Color) String() string { return "col" }
 
 type Cs []int
-
 func (c Cs) String() string { return "cs" }
 
-func S[T fmt.Stringer](x T) string { return x.String() }
+func SStr[T fmt.Stringer](x T) string { return x.String() }
 
-func main() {
-	fmt.Println(S(Color(2)), S(Cs{1}))
-}`,
-		"col cs\n",
-	);
+func CaseConstraintMethodNamedNonStruct() {
+	fmt.Println(SStr(Color(2)), SStr(Cs{1}))
+}
+
+type NM interface {
+	~int
+	comparable
+}
+func hNMComp[T NM](x T) T { return x }
+
+func CaseIfaceIntComparable() {
+	println(hNMComp(3))
+}
+
+type CS interface {
+	comparable
+	~int | ~string
+}
+func sameCS[T CS](a, b T) bool { return a == b }
+
+func CaseIfaceComparableIntString() {
+	println(sameCS(1, 1), sameCS("a", "b"))
+}
+
+type CM interface {
+	comparable
+	M()
+}
+type TM struct{ n int }
+func (TM) M() {}
+func eqCM[V CM](a, b V) bool { return a == b }
+
+func CaseIfaceComparableMethod() {
+	println(eqCM(TM{1}, TM{1}))
+}
+
+func main() {}
+`);
+
+test("a constraint method is callable on named non-struct type arguments", async () => {
+	await runGenProgC("CaseConstraintMethodNamedNonStruct", "col cs\n");
 });
 
 section("Generics — constraints referencing later type parameters");
 
 test("a constraint may reference a type parameter declared later", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type SliceIface[E any] interface{ ~[]E }
-
-func F[S SliceIface[E], E any](s S) E { return s[0] }
-
-func main() {
-	fmt.Println(F([]int{7}))
-}
-`,
-		"7\n",
-	);
+	await runGenAllA("CaseConstraintLaterTypeParam", "7\n");
 });
 
 section("Generics — constraint interfaces outside constraints");
@@ -2048,100 +2017,21 @@ for (const [name, src, want] of CONSTRAINT_USES) {
 }
 
 test("constraint interfaces stay valid in constraint positions", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type N interface{ ~int | ~string }
-
-type NM interface{ N }
-
-type D N
-
-func g[T N](x T) T { return x }
-
-func h[T NM](x T) T { return x }
-
-func k[T D](x T) T { return x }
-
-func eq[T comparable](a, b T) bool { return a == b }
-
-func main() {
-	fmt.Println(g(3), h("s"), k(4), eq(1, 1))
-}
-`,
-		"3 s 4 true\n",
-	);
+	await runGenAllA("CaseConstraintIfacesValid", "3 s 4 true\n");
 });
 
 section("comparable embedded in a constraint interface");
 
 test("interface{ ~int; comparable } constrains a type parameter", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-type NM interface {
-	~int
-	comparable
-}
-
-func h[T NM](x T) T { return x }
-
-func main() {
-	fmt.Println(h(3))
-}
-`,
-		"3\n",
-	);
+	await runGenProgC("CaseIfaceIntComparable", "3\n");
 });
 
 test("interface{ comparable; ~int | ~string } constrains a type parameter", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-type CS interface {
-	comparable
-	~int | ~string
-}
-
-func same[T CS](a, b T) bool { return a == b }
-
-func main() {
-	fmt.Println(same(1, 1), same("a", "b"))
-}
-`,
-		"true false\n",
-	);
+	await runGenProgC("CaseIfaceComparableIntString", "true false\n");
 });
 
 test("interface{ comparable; M() } allows == in the body", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-type CM interface {
-	comparable
-	M()
-}
-
-type T struct{ n int }
-
-func (T) M() {}
-
-func eq[V CM](a, b V) bool { return a == b }
-
-func main() {
-	fmt.Println(eq(T{1}, T{1}))
-}
-`,
-		"true\n",
-	);
+	await runGenProgC("CaseIfaceComparableMethod", "true\n");
 });
 
 for (const [name, src, want] of [
@@ -2170,141 +2060,188 @@ for (const [name, src, want] of [
 
 section("Explicit func type arguments");
 
-test("an explicit func type argument instantiates a generic function", async () => {
-	await assertAllTargetsOutput(
-		`package main
+const runGenAllB = lazyAllTargetsSuite(`package main
 
 import "fmt"
 
-func mk[V any]() any { return map[string]V{} }
-
-func zero[V any]() V {
+func mkFuncM[V any]() any { return map[string]V{} }
+func zeroFuncM[V any]() V {
 	var z V
 	return z
 }
 
-func main() {
-	w := mk[func(int)]()
+func CaseExplicitFuncTypeArgInst() {
+	w := mkFuncM[func(int)]()
 	_, ok := w.(map[string]int)
-	fmt.Println(ok, zero[func(int)]() == nil)
+	println(ok, zeroFuncM[func(int)]() == nil)
 }
-`,
-		"false true\n",
-	);
-});
 
-test("an explicit func type argument keeps its type name", async () => {
-	await assertJsTargetsOutput(
-		`package main
-
-import "fmt"
-
-func mk[V any]() any { return map[string]V{} }
-
-func main() {
-	w := mk[func(int)]()
-	fmt.Printf("%T\\n", w)
+func pairKV[K comparable, V any]() int {
+	var m map[K]V
+	var s []V
+	return len(m) + len(s)
 }
-`,
-		"map[string]func(int)\n",
-	);
-});
 
-test("func type arguments with results and several parameters instantiate", async () => {
-	await assertJsTargetsOutput(
-		`package main
+func CaseFuncTypeArgsSeveralParams() {
+	println(pairKV[string, func(int) bool](), pairKV[int, func()]())
+}
+
+func oneIdx() int { return 1 }
+
+func CaseIndexByCalledFuncLit() {
+	a := []int{10, 20, 30}
+	m := map[int]string{1: "one"}
+	println(a[oneIdx()], m[func() int { return 1 }()], a[func() int { return 2 }()])
+}
+
+func arrV[V any](a [2]V) any { return a }
+
+func CaseArrInferTwoTypes() {
+	fmt.Printf("%T %v\\n", arrV([2]int{1, 2}), arrV([2]int{1, 2}))
+	fmt.Printf("%T %v\\n", arrV([2]string{"a", "b"}), arrV([2]string{"a", "b"}))
+}
+
+func nestA[V any](a [2][2]V) any { return a }
+func ptrA[V any](a *[2]V) any   { return a }
+func slA[V any](a [2][]V) any   { return a }
+func firstA[V any](a [2]V) V    { return a[0] }
+
+func CaseArrInferNestedPtrSlice() {
+	x := [2]int{5, 6}
+	fmt.Printf("%T\\n", nestA([2][2]int{}))
+	fmt.Printf("%T\\n", ptrA(&x))
+	fmt.Printf("%T\\n", slA([2][]int{}))
+	fmt.Println(firstA([2]string{"a", "b"}), firstA(x))
+}
+
+type IntSet2 interface{ ~int | ~int64 }
+type MyInt2 int
+
+func at2[T ~int](s []string, i T) string               { return s[i] }
+func small2[T ~int | ~uint8](s []string, i T) []string { return s[:i] }
+func mk2[T IntSet2](n T) int                           { return len(make([]int, n)) + cap(make([]int, 0, n)) }
+func keyed2[K comparable, V any](m map[K]V, k K) V     { return m[k] }
+func elem2[T any](xs []T, i int) T                     { return xs[i] }
+
+func CaseIntegerTypeSetsIndexSize() {
+	s := []string{"a", "b", "c"}
+	fmt.Println(at2(s, MyInt2(1)), small2(s, uint8(2)), mk2(MyInt2(3)), mk2(2))
+	fmt.Println(keyed2(map[string]int{"x": 7}, "x"), keyed2(map[any]int{1.5: 8}, 1.5))
+	fmt.Println(elem2([]string{"p", "q"}, 1))
+}
+
+type Int64Set interface{ ~int | ~int64 | ~uint64 }
+
+func mk64[T Int64Set](n T) int               { return len(make([]int, n)) }
+func mkCap64[T Int64Set](n T) int            { return cap(make([]int, 0, n)) }
+func mkMap64[T Int64Set](n T) int            { return len(make(map[string]int, n)) }
+func at64[T Int64Set](s []string, n T) string { return s[n] }
+func hi64[T Int64Set](s []string, n T) []string { return s[:n] }
+func lo64[T Int64Set](s []string, n T) []string { return s[n:] }
+func both64[T Int64Set](s []string, n T) []string { return s[n-1 : n+1 : n+1] }
+func str64[T Int64Set](s string, n T) byte   { return s[n] }
+
+func CaseInt64TypeParamSizeIndex() {
+	s := []string{"a", "b", "c", "d"}
+	fmt.Println(mk64(int64(3)), mk64(uint64(2)), mk64(4))
+	fmt.Println(mkCap64(int64(3)), mkCap64(uint64(2)), mkCap64(4))
+	fmt.Println(mkMap64(int64(3)), mkMap64(uint64(2)), mkMap64(4))
+	fmt.Println(at64(s, int64(1)), at64(s, uint64(2)), at64(s, 3))
+	fmt.Println(hi64(s, int64(1)), hi64(s, uint64(2)), hi64(s, 3))
+	fmt.Println(lo64(s, int64(1)), lo64(s, uint64(2)), lo64(s, 3))
+	fmt.Println(both64(s, int64(2)), both64(s, uint64(3)), both64(s, 1))
+	fmt.Println(str64("xyz", int64(1)), str64("xyz", uint64(2)), str64("xyz", 0))
+}
+
+type SUnion interface{ ~int }
+type UUnion interface{ ~uint }
+type IUnion interface{ SUnion | UUnion }
+type VUnion interface{ IUnion | ~string }
+type MyIntUnion int
+
+func fUnion[T IUnion](x T) T       { return x }
+func gUnion[T VUnion](x T) T       { return x }
+func hUnion[T ~int | ~uint](x T) T { return x }
+
+func CaseUnionNamedInterfaces() {
+	fmt.Println(fUnion(1), fUnion(uint(2)), fUnion(MyIntUnion(3)))
+	fmt.Println(gUnion(4), gUnion(uint(5)), gUnion("six"), hUnion(7), hUnion(uint(8)))
+}
+
+type BoxAnon[T any] struct{ V T }
+type OuterAnon[T any] struct{ B T }
+
+func CaseAnonStructDistinct() {
+	a := BoxAnon[struct{ X int }]{}
+	b := BoxAnon[struct{ S string }]{}
+	println(a.V.X, b.V.S)
+}
+
+func CaseAnonStructNested() {
+	a := OuterAnon[BoxAnon[struct{ X int }]]{}
+	b := OuterAnon[BoxAnon[struct{ S string }]]{}
+	println(a.B.V.X, b.B.V.S)
+}
+
+func main() {}
+`);
+
+const runGenJsMid = lazyOutputSuite(
+	`package main
 
 import "fmt"
 
 func mk[V any]() any                  { return map[string]V{} }
 func pair[K comparable, V any]() any { return map[K]V{} }
 
-func main() {
+func CaseExplicitFuncTypeName() {
+	w := mk[func(int)]()
+	fmt.Printf("%T\\n", w)
+}
+
+func CaseFuncTypeArgsSeveralParamsJs() {
 	fmt.Printf("%T\\n", mk[func(int) string]())
 	fmt.Printf("%T\\n", pair[string, func(int) bool]())
 	fmt.Printf("%T\\n", pair[int, func()]())
 }
+
+func main() {}
 `,
+	{ targets: ["js", "both"] },
+);
+
+test("an explicit func type argument instantiates a generic function", async () => {
+	await runGenAllB("CaseExplicitFuncTypeArgInst", "false true\n");
+});
+
+test("an explicit func type argument keeps its type name", async () => {
+	await runGenJsMid("CaseExplicitFuncTypeName", "map[string]func(int)\n");
+});
+
+test("func type arguments with results and several parameters instantiate", async () => {
+	await runGenJsMid(
+		"CaseFuncTypeArgsSeveralParamsJs",
 		"map[string]func(int) string\nmap[string]func(int) bool\nmap[int]func()\n",
 	);
 });
 
 test("func type arguments with several parameters compile on every target", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func pair[K comparable, V any]() int {
-	var m map[K]V
-	var s []V
-	return len(m) + len(s)
-}
-
-func main() {
-	fmt.Println(pair[string, func(int) bool](), pair[int, func()]())
-}
-`,
-		"0 0\n",
-	);
+	await runGenAllB("CaseFuncTypeArgsSeveralParams", "0 0\n");
 });
 
 test("an index by a called func literal still indexes", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func one() int { return 1 }
-
-func main() {
-	a := []int{10, 20, 30}
-	m := map[int]string{1: "one"}
-	fmt.Println(a[one()], m[func() int { return 1 }()], a[func() int { return 2 }()])
-}
-`,
-		"20 one 30\n",
-	);
+	await runGenAllB("CaseIndexByCalledFuncLit", "20 one 30\n");
 });
 
 section("Generics — type arguments inferred from array parameters");
 
 test("arr[V](a [2]V) infers V from [2]int and [2]string", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func arr[V any](a [2]V) any { return a }
-
-func main() {
-	fmt.Printf("%T %v\\n", arr([2]int{1, 2}), arr([2]int{1, 2}))
-	fmt.Printf("%T %v\\n", arr([2]string{"a", "b"}), arr([2]string{"a", "b"}))
-}
-`,
-		"[2]int [1 2]\n[2]string [a b]\n",
-	);
+	await runGenAllB("CaseArrInferTwoTypes", "[2]int [1 2]\n[2]string [a b]\n");
 });
 
 test("V is inferred through nested, pointer and slice-of-array forms", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func nest[V any](a [2][2]V) any { return a }
-func ptr[V any](a *[2]V) any { return a }
-func sl[V any](a [2][]V) any { return a }
-func first[V any](a [2]V) V { return a[0] }
-
-func main() {
-	x := [2]int{5, 6}
-	fmt.Printf("%T\\n", nest([2][2]int{}))
-	fmt.Printf("%T\\n", ptr(&x))
-	fmt.Printf("%T\\n", sl([2][]int{}))
-	fmt.Println(first([2]string{"a", "b"}), first(x))
-}
-`,
+	await runGenAllB(
+		"CaseArrInferNestedPtrSlice",
 		"[2][2]int\n*[2]int\n[2][]int\na 5\n",
 	);
 });
@@ -2415,63 +2352,15 @@ func main() {
 	});
 
 	test("integer type sets index and size (js, both, wasm)", async () => {
-		await assertAllTargetsOutput(
-			`package main
-
-import "fmt"
-
-type Int interface{ ~int | ~int64 }
-type MyInt int
-
-func at[T ~int](s []string, i T) string { return s[i] }
-func small[T ~int | ~uint8](s []string, i T) []string { return s[:i] }
-func mk[T Int](n T) int { return len(make([]int, n)) + cap(make([]int, 0, n)) }
-func keyed[K comparable, V any](m map[K]V, k K) V { return m[k] }
-func elem[T any](xs []T, i int) T { return xs[i] }
-
-func main() {
-	s := []string{"a", "b", "c"}
-	fmt.Println(at(s, MyInt(1)), small(s, uint8(2)), mk(MyInt(3)), mk(2))
-	fmt.Println(keyed(map[string]int{"x": 7}, "x"), keyed(map[any]int{1.5: 8}, 1.5))
-	fmt.Println(elem([]string{"p", "q"}, 1))
-}
-`,
-			"b [a b] 6 4\n7 8\nq\n",
-		);
+		await runGenAllB("CaseIntegerTypeSetsIndexSize", "b [a b] 6 4\n7 8\nq\n");
 	});
 }
 
 section("Generics — 64-bit type-parameter index and size operands");
 
 test("an int64 or uint64 type-parameter make size, index and bound run (js, both, wasm)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type Int interface{ ~int | ~int64 | ~uint64 }
-
-func mk[T Int](n T) int { return len(make([]int, n)) }
-func mkCap[T Int](n T) int { return cap(make([]int, 0, n)) }
-func mkMap[T Int](n T) int { return len(make(map[string]int, n)) }
-func at[T Int](s []string, n T) string { return s[n] }
-func hi[T Int](s []string, n T) []string { return s[:n] }
-func lo[T Int](s []string, n T) []string { return s[n:] }
-func both[T Int](s []string, n T) []string { return s[n-1 : n+1 : n+1] }
-func str[T Int](s string, n T) byte { return s[n] }
-
-func main() {
-	s := []string{"a", "b", "c", "d"}
-	fmt.Println(mk(int64(3)), mk(uint64(2)), mk(4))
-	fmt.Println(mkCap(int64(3)), mkCap(uint64(2)), mkCap(4))
-	fmt.Println(mkMap(int64(3)), mkMap(uint64(2)), mkMap(4))
-	fmt.Println(at(s, int64(1)), at(s, uint64(2)), at(s, 3))
-	fmt.Println(hi(s, int64(1)), hi(s, uint64(2)), hi(s, 3))
-	fmt.Println(lo(s, int64(1)), lo(s, uint64(2)), lo(s, 3))
-	fmt.Println(both(s, int64(2)), both(s, uint64(3)), both(s, 1))
-	fmt.Println(str("xyz", int64(1)), str("xyz", uint64(2)), str("xyz", 0))
-}
-`,
+	await runGenAllB(
+		"CaseInt64TypeParamSizeIndex",
 		"3 2 4\n3 2 4\n0 0 0\nb c d\n[a] [a b] [a b c]\n[b c d] [c d] [d]\n[b c] [c d] [a b]\n121 122 120\n",
 	);
 });
@@ -2490,19 +2379,7 @@ func h[T ~int | ~uint](x T) T { return x }
 `;
 
 test("a union of named interfaces accepts a type from any term (js, both, wasm)", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-${UNION_DECLS}
-func main() {
-	fmt.Println(f(1), f(uint(2)), f(MyInt(3)))
-	fmt.Println(g(4), g(uint(5)), g("six"), h(7), h(uint(8)))
-}
-`,
-		"1 2 3\n4 5 six 7 8\n",
-	);
+	await runGenAllB("CaseUnionNamedInterfaces", "1 2 3\n4 5 six 7 8\n");
 });
 
 for (const target of ["js", "both", "wasm"]) {
@@ -2529,118 +2406,126 @@ func main() { ${call} }
 section("Generic instances over anonymous struct type arguments");
 
 test("distinct anonymous struct arguments give distinct instances", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type Box[T any] struct{ V T }
-
-func main() {
-	a := Box[struct{ X int }]{}
-	b := Box[struct{ S string }]{}
-	fmt.Println(a.V.X, b.V.S)
-}
-`,
-		"0 \n",
-	);
+	await runGenAllB("CaseAnonStructDistinct", "0 \n");
 });
 
 test("nested generics keep anonymous struct arguments apart", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type Box[T any] struct{ V T }
-type Outer[T any] struct{ B T }
-
-func main() {
-	a := Outer[Box[struct{ X int }]]{}
-	b := Outer[Box[struct{ S string }]]{}
-	fmt.Println(a.B.V.X, b.B.V.S)
-}
-`,
-		"0 \n",
-	);
+	await runGenAllB("CaseAnonStructNested", "0 \n");
 });
 
-test("the same anonymous struct written twice shares one instance", async () => {
-	await assertAllTargetsOutput(
-		`package main
+const runGenAllC = lazyAllTargetsSuite(`package main
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+)
 
 type Box[T any] struct{ V T }
 
-func main() {
+func CaseAnonStructSharedInstance() {
 	a := Box[struct{ X int }]{}
 	a = Box[struct{ X int }]{V: struct{ X int }{3}}
 	var b Box[struct{ X int }] = a
-	fmt.Println(a.V.X, b.V.X)
+	println(a.V.X, b.V.X)
 }
-`,
-		"3 3\n",
-	);
+
+func CaseAnonStructDiffFieldNames() {
+	a := Box[struct{ X int }]{}
+	b := Box[struct{ Y int }]{}
+	println(a.V.X, b.V.Y)
+}
+
+type S struct{ X int }
+func fNewS[S any](v S) *S { return new(S) }
+
+type __S struct{ X int }
+func fNew__S[__S any](v __S) *__S { return new(__S) }
+
+func CaseNewTypeParamS() {
+	fmt.Println(*fNewS[int](3))
+	fmt.Println(*fNewS[S](S{}))
+}
+
+func CaseNewTypeParam__S() {
+	fmt.Println(*fNew__S[int](3))
+	fmt.Println(*fNew__S[__S](__S{}))
+}
+
+func CaseNewTypeParamAnonStruct() {
+	println(fNewS[struct{ X int }](struct{ X int }{}).X)
+}
+
+func CaseSlicesSortValue() {
+	xs := []int{2, 1}
+	f := slices.Sort[[]int]
+	f(xs)
+	fmt.Println(xs)
+}
+
+func ZSlice[S ~[]E, E any](s S) E {
+	var z E
+	return z
+}
+
+func CasePartialGenInferredElem() {
+	f := ZSlice[[]int]
+	println(f([]int{3}))
+}
+
+func CaseSlicesIndexValue() {
+	f := slices.Index[[]int]
+	fmt.Println(f([]int{4, 5}, 5))
+}
+
+func FirstSlice[S ~[]E, E any](s S) E { return s[0] }
+
+func CaseFullAndPartialSliceVals() {
+	xs := []int{2, 1}
+	g := slices.Sort[[]int, int]
+	g(xs)
+	f := FirstSlice[[]int]
+	fmt.Println(xs, f(xs))
+}
+
+func OuterSort[S ~[]E, E int | string](xs S) {
+	f := slices.Sort[S]
+	f(xs)
+}
+
+func OuterZ[S ~[]E, E any](xs S) E {
+	f := ZSlice[S]
+	return f(xs)
+}
+
+func CaseGenFuncValEnclosingTypeParam() {
+	xs := []int{2, 1}
+	OuterSort(xs)
+	fmt.Println(xs, OuterZ([]int{5}))
+}
+
+func main() {}
+`);
+
+test("the same anonymous struct written twice shares one instance", async () => {
+	await runGenAllC("CaseAnonStructSharedInstance", "3 3\n");
 });
 
 test("anonymous structs differing in field name stay distinct", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type Box[T any] struct{ V T }
-
-func main() {
-	a := Box[struct{ X int }]{}
-	b := Box[struct{ Y int }]{}
-	fmt.Println(a.V.X, b.V.Y)
-}
-`,
-		"0 0\n",
-	);
+	await runGenAllC("CaseAnonStructDiffFieldNames", "0 0\n");
 });
 
 section("Generics — new of a type parameter");
 
-for (const S of ["S", "__S"]) {
-	test(`new(T) of a type parameter named ${S} like a package struct`, async () => {
-		await assertAllTargetsOutput(
-			`package main
+test("new(T) of a type parameter named S like a package struct", async () => {
+	await runGenAllC("CaseNewTypeParamS", "0\n{0}\n");
+});
 
-import "fmt"
-
-type ${S} struct{ X int }
-
-func f[${S} any](v ${S}) *${S} { return new(${S}) }
-
-func main() {
-	fmt.Println(*f[int](3))
-	fmt.Println(*f[${S}](${S}{}))
-}
-`,
-			"0\n{0}\n",
-		);
-	});
-}
+test("new(T) of a type parameter named __S like a package struct", async () => {
+	await runGenAllC("CaseNewTypeParam__S", "0\n{0}\n");
+});
 
 test("new(T) of a type parameter instantiated with an anonymous struct", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type S struct{ X int }
-
-func f[S any](v S) *S { return new(S) }
-
-func main() {
-	fmt.Println(f[struct{ X int }](struct{ X int }{}).X)
-}
-`,
-		"0\n",
-	);
+	await runGenAllC("CaseNewTypeParamAnonStruct", "0\n");
 });
 
 section(
@@ -2648,120 +2533,25 @@ section(
 );
 
 test("R9.3 slices.Sort[[]int] as a value sorts", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"fmt"
-	"slices"
-)
-
-func main() {
-	xs := []int{2, 1}
-	f := slices.Sort[[]int]
-	f(xs)
-	fmt.Println(xs)
-}
-`,
-		"[1 2]\n",
-	);
+	await runGenAllC("CaseSlicesSortValue", "[1 2]\n");
 });
 
 test("R9.9 partially instantiated user generic keeps the inferred element type", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func Z[S ~[]E, E any](s S) E {
-	var z E
-	return z
-}
-
-func main() {
-	f := Z[[]int]
-	fmt.Println(f([]int{3}))
-}
-`,
-		"0\n",
-	);
+	await runGenAllC("CasePartialGenInferredElem", "0\n");
 });
 
 test("R9.10 slices.Index[[]int] as a value finds the element", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"fmt"
-	"slices"
-)
-
-func main() {
-	f := slices.Index[[]int]
-	fmt.Println(f([]int{4, 5}, 5))
-}
-`,
-		"1\n",
-	);
+	await runGenAllC("CaseSlicesIndexValue", "1\n");
 });
 
 test("fully instantiated slices.Sort[[]int, int] and partial First[[]int] still work", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"fmt"
-	"slices"
-)
-
-func First[S ~[]E, E any](s S) E { return s[0] }
-
-func main() {
-	xs := []int{2, 1}
-	g := slices.Sort[[]int, int]
-	g(xs)
-	f := First[[]int]
-	fmt.Println(xs, f(xs))
-}
-`,
-		"[1 2] 1\n",
-	);
+	await runGenAllC("CaseFullAndPartialSliceVals", "[1 2] 1\n");
 });
 
 section("Generics — review fixes: func values, operators on type parameters");
 
 test("generic func value over an enclosing type parameter infers its element", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"fmt"
-	"slices"
-)
-
-func Outer[S ~[]E, E int | string](xs S) {
-	f := slices.Sort[S]
-	f(xs)
-}
-
-func Z[S ~[]E, E any](s S) E {
-	var z E
-	return z
-}
-
-func Outer2[S ~[]E, E any](xs S) E {
-	f := Z[S]
-	return f(xs)
-}
-
-func main() {
-	xs := []int{2, 1}
-	Outer(xs)
-	fmt.Println(xs, Outer2([]int{5}))
-}
-`,
-		"[1 2] 0\n",
-	);
+	await runGenAllC("CaseGenFuncValEnclosingTypeParam", "[1 2] 0\n");
 });
 
 test("&& on a ~bool type parameter has the type parameter's type", () => {
@@ -2818,121 +2608,68 @@ func main() {
 
 section("Generics — operands of type-parameter operators");
 
-test("R11.4 an untyped constant shifted by a type parameter keeps its untyped type", async () => {
-	await assertAllTargetsOutput(
-		`package main
+const runGenAllD1 = lazyAllTargetsSuite(`package main
 
 import "fmt"
 
-func F[T ~uint8](s T) int { return 1 << s }
-
-func G[T ~uint](s T) {
+func FSh[T ~uint8](s T) int { return 1 << s }
+func GSh[T ~uint](s T) {
 	x := 1 << s
 	fmt.Printf("%T %v\\n", x, x)
 }
+func HSh[T ~uint](s T) int { return 1.0 << s }
 
-func H[T ~uint](s T) int { return 1.0 << s }
-
-func main() {
-	fmt.Println(F(uint8(10)))
-	G(uint(4))
-	fmt.Println(H(uint(3)))
+func CaseUntypedConstShiftedByTypeParam() {
+	fmt.Println(FSh(uint8(10)))
+	GSh(uint(4))
+	fmt.Println(HSh(uint(3)))
 }
-`,
-		"1024\nint 16\n8\n",
-	);
-});
 
-test("R11.4 a shift by a 64-bit type-parameter count runs on every target", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func A[T ~uint64](s T) {
+func A64[T ~uint64](s T) {
 	x := 1 << s
-	fmt.Println(x+1, x == 1024, 1<<s == 1024)
+	println(x+1, x == 1024, 1<<s == 1024)
 }
+func B64[T ~uint64](s T) int             { return 1 << s }
+func C64[T ~uint64](s T) int             { var x int = 1 << s; return (1 << s) + x }
+func D64[T ~uint | ~uint64](s T) int     { return 1 << s }
+func E64[T ~uint64](s T) int             { a := 1; b := a << s; a <<= s; return a + b }
+func F64[T ~uint64](s T) int32           { var x int32 = 1 << s; return x }
 
-func B[T ~uint64](s T) int { return 1 << s }
-
-func C[T ~uint64](s T) int {
-	var x int = 1 << s
-	return (1 << s) + x
-}
-
-func D[T ~uint | ~uint64](s T) int { return 1 << s }
-
-func E[T ~uint64](s T) int {
-	a := 1
-	b := a << s
-	a <<= s
-	return a + b
-}
-
-func F[T ~uint64](s T) int32 {
-	var x int32 = 1 << s
-	return x
-}
-
-func main() {
-	A(uint64(10))
-	fmt.Println(B(uint64(10)), C(uint64(10)), D(uint64(10)), D(uint(10)), E(uint64(10)), F(uint64(10)))
+func CaseShift64BitCount() {
+	A64(uint64(10))
+	println(B64(uint64(10)), C64(uint64(10)), D64(uint64(10)), D64(uint(10)), E64(uint64(10)), F64(uint64(10)))
 	var a int32 = 1
 	var c int64 = 3
 	var u uint64 = 4
-	fmt.Println(a<<c, 1<<u)
+	println(a<<c, 1<<u)
 }
-`,
-		"1025 true true\n1024 2048 1024 1024 2048 1024\n8 16\n",
-	);
-});
 
-test("R11.4 a negative type-parameter shift count panics", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func try(name string, f func()) {
+func tryShift(name string, f func()) {
 	defer func() { fmt.Println(name, recover()) }()
 	f()
 }
+func GNeg[T ~int32](s T) int32 { var x int32 = 1 << s; return x }
+func HNeg[T ~int](s T) int     { return 1 << s }
+func LNeg[T ~int](s T) int     { a := 1; a <<= s; return a }
 
-func G[T ~int32](s T) int32 {
-	var x int32 = 1 << s
-	return x
+func CaseNegativeShiftPanics() {
+	fmt.Println(GNeg(int32(10)), HNeg(10), LNeg(10))
+	tryShift("G", func() { GNeg(int32(-1)) })
+	tryShift("H", func() { HNeg(-1) })
+	tryShift("L", func() { LNeg(-1) })
 }
-
-func H[T ~int](s T) int { return 1 << s }
-
-func L[T ~int](s T) int {
-	a := 1
-	a <<= s
-	return a
-}
-
-func main() {
-	fmt.Println(G(int32(10)), H(10), L(10))
-	try("G", func() { G(int32(-1)) })
-	try("H", func() { H(-1) })
-	try("L", func() { L(-1) })
-}
-`,
-		"1024 1024 1024\nG runtime error: negative shift amount\nH runtime error: negative shift amount\nL runtime error: negative shift amount\n",
-	);
-});
-
-test("R14.1 fields of a generic type declared over a struct type", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
 
 type S[T any] struct{ X T }
+func (s S[T]) SM() T { return s.X }
 type W[T any] S[T]
+func (w W[T]) Get() T       { return w.X }
+func (w *W[T]) Set(v T)     { w.X = v }
+func (w *W[T]) IsNil() bool { return w == nil }
 
-func main() {
+type Getter interface{ Get() int }
+type Niler interface{ IsNil() bool }
+
+func CaseGenDefinedOverStructFields() {
 	var w W[int]
 	w.X = 42
 	fmt.Println(w.X)
@@ -2946,50 +2683,55 @@ func main() {
 	ws[0].X = 5
 	fmt.Println(ws[0].X)
 }
-`,
-		"42\n7\n4 {4}\n5\n",
-	);
-});
 
-test("R14.1 methods of a generic type declared over a struct type", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type S[T any] struct{ X T }
-
-func (s S[T]) SM() T { return s.X }
-
-type W[T any] S[T]
-
-func (w W[T]) Get() T { return w.X }
-func (w *W[T]) Set(v T) { w.X = v }
-func (w *W[T]) IsNil() bool { return w == nil }
-
-type Getter interface{ Get() int }
-type Niler interface{ IsNil() bool }
-
-func main() {
+func CaseGenDefinedOverStructMethods() {
 	w := W[int]{X: 3}
 	w.Set(9)
 	var g Getter = w
-	fmt.Println(w.Get(), g.Get())
+	println(w.Get(), g.Get())
 	s := S[int]{X: 1}
 	w2 := W[int](s)
 	w2.X = 2
-	fmt.Println(s.X, w2.Get(), S[int](w2).SM())
+	println(s.X, w2.Get(), S[int](w2).SM())
 	var a any = w2
 	_, ok := a.(S[int])
 	_, ok2 := a.(W[int])
-	fmt.Println(ok, ok2)
+	println(ok, ok2)
 	var p *W[int]
 	var n Niler = p
-	fmt.Println(n != nil, n.IsNil())
+	println(n != nil, n.IsNil())
 	var b any = []W[int]{{X: 1}, {X: 2}}
-	fmt.Println(b.([]W[int])[1].X)
+	println(b.([]W[int])[1].X)
 }
-`,
+
+func main() {}
+`);
+
+test("R11.4 an untyped constant shifted by a type parameter keeps its untyped type", async () => {
+	await runGenAllD1("CaseUntypedConstShiftedByTypeParam", "1024\nint 16\n8\n");
+});
+
+test("R11.4 a shift by a 64-bit type-parameter count runs on every target", async () => {
+	await runGenAllD1(
+		"CaseShift64BitCount",
+		"1025 true true\n1024 2048 1024 1024 2048 1024\n8 16\n",
+	);
+});
+
+test("R11.4 a negative type-parameter shift count panics", async () => {
+	await runGenAllD1(
+		"CaseNegativeShiftPanics",
+		"1024 1024 1024\nG runtime error: negative shift amount\nH runtime error: negative shift amount\nL runtime error: negative shift amount\n",
+	);
+});
+
+test("R14.1 fields of a generic type declared over a struct type", async () => {
+	await runGenAllD1("CaseGenDefinedOverStructFields", "42\n7\n4 {4}\n5\n");
+});
+
+test("R14.1 methods of a generic type declared over a struct type", async () => {
+	await runGenAllD1(
+		"CaseGenDefinedOverStructMethods",
 		"9 9\n1 2 2\nfalse true\ntrue true\n2\n",
 	);
 });
@@ -3030,88 +2772,213 @@ func main() {
 	}
 });
 
-test("converting a struct to a generic defined type tags the target's instantiation", async () => {
-	await assertAllTargetsOutput(
-		`package main
+const runGenAllD2 = lazyAllTargetsSuite(`package main
 
 import "fmt"
 
-type S[A, B any] struct {
+type SD[A, B any] struct {
 	X A
 	Y B
 }
-type W[A, B any] S[B, A]
-type V[A, B any] S[A, int]
-type P struct{ X string }
-type Q[T any] P
+type WD[A, B any] SD[B, A]
+type VD[A, B any] SD[A, int]
+type PD struct{ X string }
+type QD[T any] PD
 
-func conv[T any](s S[string, T]) any { return W[T, string](s) }
+func convW[T any](s SD[string, T]) any { return WD[T, string](s) }
 
-func main() {
-	var a any = W[int, string](S[string, int]{X: "a", Y: 1})
-	_, ok1 := a.(W[int, string])
-	_, ok2 := a.(W[string, int])
+func CaseConvertStructToGenDefType() {
+	var a any = WD[int, string](SD[string, int]{X: "a", Y: 1})
+	_, ok1 := a.(WD[int, string])
+	_, ok2 := a.(WD[string, int])
 	fmt.Println(ok1, ok2)
-	var b any = V[string, bool](S[string, int]{X: "b"})
-	_, ok3 := b.(V[string, bool])
-	_, ok4 := b.(V[string, int])
+	var b any = VD[string, bool](SD[string, int]{X: "b"})
+	_, ok3 := b.(VD[string, bool])
+	_, ok4 := b.(VD[string, int])
 	fmt.Println(ok3, ok4)
-	var c any = Q[string](P{X: "c"})
-	_, ok5 := c.(Q[string])
-	_, ok6 := c.(Q[int])
+	var c any = QD[string](PD{X: "c"})
+	_, ok5 := c.(QD[string])
+	_, ok6 := c.(QD[int])
 	fmt.Println(ok5, ok6)
-	w := W[int, string](S[string, int]{X: "d", Y: 2})
-	var d any = S[string, int](w)
-	_, ok7 := d.(S[string, int])
-	_, ok8 := d.(S[int, string])
+	w := WD[int, string](SD[string, int]{X: "d", Y: 2})
+	var d any = SD[string, int](w)
+	_, ok7 := d.(SD[string, int])
+	_, ok8 := d.(SD[int, string])
 	fmt.Println(ok7, ok8)
-	e := conv[bool](S[string, bool]{X: "e", Y: true})
-	_, ok9 := e.(W[bool, string])
-	_, ok10 := e.(W[string, bool])
+	e := convW[bool](SD[string, bool]{X: "e", Y: true})
+	_, ok9 := e.(WD[bool, string])
+	_, ok10 := e.(WD[string, bool])
 	fmt.Println(ok9, ok10)
 	fmt.Println(a, b, c, d, e)
 }
-`,
-		"true false\ntrue false\ntrue false\ntrue false\ntrue false\n{a 1} {b 0} {c} {d 2} {e true}\n",
-	);
-});
-
-test("converting between instantiations of one generic type tags the target's", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
 
 type Phantom[T any] struct{ X int }
-type P struct{ X string }
-type Q[T any] P
 type SameUnder[A, B any] struct {
 	X int
 	Y string
 }
 
-func conv[T any](p Phantom[int]) any { return Phantom[T](p) }
+func convPhantom[T any](p Phantom[int]) any { return Phantom[T](p) }
 
-func main() {
+func CaseConvertBetweenInstantiations() {
 	var a any = Phantom[string](Phantom[int]{X: 42})
 	_, ok1 := a.(Phantom[string])
 	_, ok2 := a.(Phantom[int])
 	fmt.Println(ok1, ok2)
-	var b any = Q[int](Q[string]{X: "c"})
-	_, ok3 := b.(Q[int])
-	_, ok4 := b.(Q[string])
+	var b any = QD[int](QD[string]{X: "c"})
+	_, ok3 := b.(QD[int])
+	_, ok4 := b.(QD[string])
 	fmt.Println(ok3, ok4)
 	var c any = SameUnder[bool, float64](SameUnder[int, string]{X: 1, Y: "hi"})
 	_, ok5 := c.(SameUnder[bool, float64])
 	_, ok6 := c.(SameUnder[int, string])
 	fmt.Println(ok5, ok6)
-	d := conv[bool](Phantom[int]{X: 7})
+	d := convPhantom[bool](Phantom[int]{X: 7})
 	_, ok7 := d.(Phantom[bool])
 	_, ok8 := d.(Phantom[int])
 	fmt.Println(ok7, ok8)
 	fmt.Println(a, b, c, d)
 }
-`,
+
+type NumTP interface{ ~int | ~float64 }
+type StrTP interface{ ~string | ~[]byte }
+type NamerTP interface{ Name() string }
+type NTP struct{}
+func (NTP) Name() string { return "n" }
+
+func sameTP[T any](t T) T              { var u T = t; return u }
+func zeroTP[T any]() (z T)             { return z }
+func oneTP[T NumTP]() T                { return 1 }
+func convTP[T NumTP](n int) T          { return T(n) }
+func strTP[T StrTP](t T) string        { return string(t) }
+func boxTP[T any](t T) any             { return t }
+func nameTP[T NamerTP](t T) NamerTP    { return t }
+func sliceTP[S ~[]int](s S) []int      { return s }
+func fromSliceTP[S ~[]int]() S         { var s S = []int{1, 2}; return s }
+func ptrTP[T any](p *T) *T             { return (*T)(p) }
+func nilOfTP[P ~*int]() P              { return nil }
+
+func CaseValuesOfTypeParam() {
+	x := 4
+	fmt.Println(sameTP(3), zeroTP[int](), oneTP[float64](), convTP[float64](2))
+	fmt.Println(strTP("ab"), boxTP(3), nameTP(NTP{}).Name())
+	fmt.Println(sliceTP([]int{1}), fromSliceTP[[]int](), *ptrTP(&x), nilOfTP[*int]() == nil)
+}
+
+type NC interface{ M() int }
+type AC struct{}
+func (AC) M() int { return 3 }
+
+func callC[T NC](t T) int                { return t.M() }
+func sumC[S ~[]int](s S) int             { t := 0; for _, v := range s { t += v }; return t }
+func cntC[T ~int](n T)                   { for i := range n { fmt.Print(i, " ") }; fmt.Println() }
+
+func CaseRangeAndMethodThroughConstraint() {
+	fmt.Println(callC(AC{}), sumC([]int{2, 3}))
+	cntC(3)
+}
+
+type SDeref struct{ X int }
+func (s SDeref) M() int { return s.X }
+func fDeref[T ~*SDeref](t T) int { return (*t).X + (*t).M() }
+
+func CaseDerefPtrCoreType() {
+	s := SDeref{42}
+	println(fDeref(&s))
+}
+
+type MySt struct{ X int }
+type SliceAlias[E any] = []E
+
+func FApprox[S ~struct{ X E }, E any](s S) E { var z E; return z }
+func GApprox[T ~SliceAlias[int]](t T) int    { return len(t) }
+
+func CaseStructApproxAliasTerms() {
+	f := FApprox[MySt]
+	println(f(MySt{1}), GApprox([]int{1}))
+}
+
+type SA struct{ A int }
+func FIsect[T interface{ ~int | ~string; ~int }](a, b T) T { return a + b }
+func GIsect[X ~[]E, E any](x X) int                         { return len(x) }
+func HIsect[M ~map[K]V, K comparable, V any](m M) int       { return len(m) }
+func PIsect[T ~struct{ A int }](t T) int                    { return 1 }
+
+func CaseValidApproxAndIntersected() {
+	println(FIsect(1, 2), GIsect([]int{1, 2}), HIsect(map[string]int{"a": 1}), PIsect(SA{1}))
+}
+
+type SM struct{ v int }
+func (s SM) M() int { return s.v }
+type PSM struct{ v int }
+func (p *PSM) M() int { return p.v }
+type MyIntM int
+func (m MyIntM) M() int { return int(m) }
+
+func callN(n NC) int {
+	fn := NC.M
+	return NC.M(n) + fn(n)
+}
+func callT[T NC](t T) int {
+	g := T.M
+	return T.M(t) + g(t)
+}
+func callNilN() (panicked bool) {
+	defer func() {
+		if recover() != nil {
+			panicked = true
+		}
+	}()
+	var n NC
+	_ = NC.M(n)
+	return false
+}
+
+func CaseIfaceAndTypeParamMethodExprs() {
+	s := SM{v: 9}
+	ps := &PSM{v: 7}
+	mi := MyIntM(5)
+	println(callN(s), callN(ps), callN(mi))
+	println(callT(s), callT(ps), callT(mi))
+	println(callNilN())
+}
+
+func fShadow[T NC](t T) int {
+	res := T.M(t)
+	{
+		T := struct{ M int }{M: 5}
+		res += T.M
+	}
+	{
+		T := SM{v: 3}
+		res += T.M()
+	}
+	{
+		T := t
+		res += T.M()
+	}
+	g := (T).M
+	res += g(t)
+	return res
+}
+
+func CaseShadowedTypeParamLocalMethodExpr() {
+	println(fShadow(SM{v: 10}))
+}
+
+func main() {}
+`);
+
+test("converting a struct to a generic defined type tags the target's instantiation", async () => {
+	await runGenAllD2(
+		"CaseConvertStructToGenDefType",
+		"true false\ntrue false\ntrue false\ntrue false\ntrue false\n{a 1} {b 0} {c} {d 2} {e true}\n",
+	);
+});
+
+test("converting between instantiations of one generic type tags the target's", async () => {
+	await runGenAllD2(
+		"CaseConvertBetweenInstantiations",
 		"true false\ntrue false\ntrue false\ntrue false\n{42} {c} {1 hi} {7}\n",
 	);
 });
@@ -3291,37 +3158,8 @@ for (const [name, body, msg] of TYPE_PARAM_VALUE_REJECTS) {
 }
 
 test("values of type-parameter type that Go accepts still compile", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type Num interface{ ~int | ~float64 }
-type Str interface{ ~string | ~[]byte }
-type Namer interface{ Name() string }
-type N struct{}
-
-func (N) Name() string { return "n" }
-
-func same[T any](t T) T { var u T = t; return u }
-func zero[T any]() (z T) { return z }
-func one[T Num]() T { return 1 }
-func conv[T Num](n int) T { return T(n) }
-func str[T Str](t T) string { return string(t) }
-func box[T any](t T) any { return t }
-func name[T Namer](t T) Namer { return t }
-func slice[S ~[]int](s S) []int { return s }
-func fromSlice[S ~[]int]() S { var s S = []int{1, 2}; return s }
-func ptr[T any](p *T) *T { return (*T)(p) }
-func nilOf[P ~*int]() P { return nil }
-
-func main() {
-	x := 4
-	fmt.Println(same(3), zero[int](), one[float64](), conv[float64](2))
-	fmt.Println(str("ab"), box(3), name(N{}).Name())
-	fmt.Println(slice([]int{1}), fromSlice[[]int](), *ptr(&x), nilOf[*int]() == nil)
-}
-`,
+	await runGenAllD2(
+		"CaseValuesOfTypeParam",
 		"3 0 1 2\nab 3 n\n[1] [1 2] 4 true\n",
 	);
 });
@@ -3407,38 +3245,11 @@ for (const [name, body, msg] of CORE_TYPE_REJECTS) {
 }
 
 test("a type parameter ranges and calls methods through its constraint", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type N interface{ M() int }
-type A struct{}
-
-func (A) M() int { return 3 }
-
-func call[T N](t T) int { return t.M() }
-func sum[S ~[]int](s S) int { t := 0; for _, v := range s { t += v }; return t }
-func cnt[T ~int](n T) { for i := range n { fmt.Print(i, " ") }; fmt.Println() }
-
-func main() {
-	fmt.Println(call(A{}), sum([]int{2, 3}))
-	cnt(3)
-}`,
-		"3 5\n0 1 2 \n",
-	);
+	await runGenAllD2("CaseRangeAndMethodThroughConstraint", "3 5\n0 1 2 \n");
 });
 
 test("dereferencing a value whose type parameter has a pointer core type", async () => {
-	await assertAllTargetsOutput(
-		`package main
-import "fmt"
-type S struct{ X int }
-func (s S) M() int { return s.X }
-func f[T ~*S](t T) int { return (*t).X + (*t).M() }
-func main() { s := S{42}; fmt.Println(f(&s)) }`,
-		"84\n",
-	);
+	await runGenAllD2("CaseDerefPtrCoreType", "84\n");
 });
 
 // ═════════════════════════════════════════════════════════════
@@ -3574,43 +3385,11 @@ for (const [name, body, msg] of TYPE_SET_REJECTS) {
 }
 
 test("struct approximation patterns and generic aliases of ~ terms compile", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type MySt struct{ X int }
-type Slice[E any] = []E
-
-func F[S ~struct{ X E }, E any](s S) E { var z E; return z }
-func G[T ~Slice[int]](t T) int { return len(t) }
-
-func main() {
-	f := F[MySt]
-	fmt.Println(f(MySt{1}), G([]int{1}))
-}`,
-		"0 1\n",
-	);
+	await runGenAllD2("CaseStructApproxAliasTerms", "0 1\n");
 });
 
 test("valid approximation terms and intersected unions still compile", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type S struct{ A int }
-
-func F[T interface{ ~int | ~string; ~int }](a, b T) T { return a + b }
-func G[X ~[]E, E any](x X) int { return len(x) }
-func H[M ~map[K]V, K comparable, V any](m M) int { return len(m) }
-func P[T ~struct{ A int }](t T) int { return 1 }
-
-func main() {
-	fmt.Println(F(1, 2), G([]int{1, 2}), H(map[string]int{"a": 1}), P(S{1}))
-}`,
-		"3 2 1 1\n",
-	);
+	await runGenAllD2("CaseValidApproxAndIntersected", "3 2 1 1\n");
 });
 
 test("a generic struct can hold a non-generic type that refers to itself", () => {
@@ -3649,85 +3428,14 @@ func main() {
 });
 
 test("interface and type-parameter method expressions compile and run on all targets (G2.1-G2.3)", async () => {
-	const src = `package main
-
-import "fmt"
-
-type N interface{ M() int }
-
-type S struct{ v int }
-func (s S) M() int { return s.v }
-
-type PS struct{ v int }
-func (p *PS) M() int { return p.v }
-
-type MyInt int
-func (m MyInt) M() int { return int(m) }
-
-func callN(n N) int {
-	fn := N.M
-	return N.M(n) + fn(n)
-}
-
-func callT[T N](t T) int {
-	g := T.M
-	return T.M(t) + g(t)
-}
-
-func callNilN() (panicked bool) {
-	defer func() {
-		if recover() != nil {
-			panicked = true
-		}
-	}()
-	var n N
-	_ = N.M(n)
-	return false
-}
-
-func main() {
-	s := S{v: 9}
-	ps := &PS{v: 7}
-	mi := MyInt(5)
-	fmt.Println(callN(s), callN(ps), callN(mi))
-	fmt.Println(callT(s), callT(ps), callT(mi))
-	fmt.Println(callNilN())
-}`;
-	await assertAllTargetsOutput(src, "18 14 10\n18 14 10\ntrue\n");
+	await runGenAllD2(
+		"CaseIfaceAndTypeParamMethodExprs",
+		"18 14 10\n18 14 10\ntrue\n",
+	);
 });
 
 test("shadowed local variables named after type parameter keep working alongside T.M method expressions", async () => {
-	const src = `package main
-
-import "fmt"
-
-type N interface{ M() int }
-type S struct{ v int }
-func (s S) M() int { return s.v }
-
-func f[T N](t T) int {
-	res := T.M(t)
-	{
-		T := struct{ M int }{M: 5}
-		res += T.M
-	}
-	{
-		T := S{v: 3}
-		res += T.M()
-	}
-	{
-		T := t
-		res += T.M()
-	}
-	g := (T).M
-	res += g(t)
-	return res
-}
-
-func main() {
-	fmt.Println(f(S{v: 10}))
-}`;
-	await assertAllTargetsOutput(src, "38\n");
+	await runGenAllD2("CaseShadowedTypeParamLocalMethodExpr", "38\n");
 });
 
 test("pointer-to-interface method expressions are rejected on all targets", () => {
@@ -4405,7 +4113,6 @@ func main() {
 test("type-parameter switch tags compare by value equality on JS (G6)", async () => {
 	const src = `package main
 
-import "fmt"
 
 type P struct{ n int }
 
@@ -4470,21 +4177,21 @@ func matchAnyTag(x, y any) bool {
 
 func main() {
 	// G6.1: struct, array, complex128, any
-	fmt.Println(match(P{1}, P{1}), match(P{1}, P{2}))
-	fmt.Println(match([2]int{1, 2}, [2]int{1, 2}), match([2]int{1, 2}, [2]int{1, 3}))
-	fmt.Println(match(complex(1, 2), complex(1, 2)), match(complex(1, 2), complex(1, 3)))
-	fmt.Println(match[any](P{1}, P{1}), match[any](P{1}, P{2}))
+	println(match(P{1}, P{1}), match(P{1}, P{2}))
+	println(match([2]int{1, 2}, [2]int{1, 2}), match([2]int{1, 2}, [2]int{1, 3}))
+	println(match(complex(1, 2), complex(1, 2)), match(complex(1, 2), complex(1, 3)))
+	println(match[any](P{1}, P{1}), match[any](P{1}, P{2}))
 
 	// G6.2: labeled switch with break L, switch inside for range, interface-typed case
-	fmt.Println(matchLabeled(P{1}, P{1}), matchLabeled(P{1}, P{2}))
-	fmt.Println(findIndex([]P{{0}, {1}, {2}}, P{1}))
-	fmt.Println(matchAny(P{1}), matchAny(P{2}))
+	println(matchLabeled(P{1}, P{1}), matchLabeled(P{1}, P{2}))
+	println(findIndex([]P{{0}, {1}, {2}}, P{1}))
+	println(matchAny(P{1}), matchAny(P{2}))
 
 	// Controls
-	fmt.Println(match(5, 5), match(5, 6))
-	fmt.Println(eq(P{1}, P{1}))
-	fmt.Println(matchExprless(P{1}, P{1}))
-	fmt.Println(matchAnyTag(P{1}, P{1}))
+	println(match(5, 5), match(5, 6))
+	println(eq(P{1}, P{1}))
+	println(matchExprless(P{1}, P{1}))
+	println(matchAnyTag(P{1}, P{1}))
 }`;
 	const want =
 		"true false\n" +
@@ -4571,7 +4278,6 @@ func main() {
 test("assignments and type-switch bindings on address-taken type-parameter vars (G7 review)", async () => {
 	const src = `package main
 
-import "fmt"
 
 type Box struct{ N int }
 type Nested struct{ Inner struct{ X int } }
@@ -4664,55 +4370,55 @@ func typeSwitchPtrAsAny[T any](x any) any {
 func main() {
 	// Single, swap, blank, multi-return, for-post, closure reassign on anon struct
 	type AS = struct{ N int }
-	fmt.Println(reassign(AS{1}, AS{33}).N)
+	println(reassign(AS{1}, AS{33}).N)
 	pa, pb := swap(AS{1}, AS{2})
-	fmt.Println(pa.N, pb.N)
-	fmt.Println(reassignBlank(AS{1}, AS{33}).N)
+	println(pa.N, pb.N)
+	println(reassignBlank(AS{1}, AS{33}).N)
 	pm, km := reassignMultiRet(AS{1}, AS{44})
-	fmt.Println(pm.N, km)
-	fmt.Println(reassignInForPost(AS{1}, AS{55}).N)
-	fmt.Println(reassignInClosure(AS{1}, AS{66}).N)
+	println(pm.N, km)
+	println(reassignInForPost(AS{1}, AS{55}).N)
+	println(reassignInClosure(AS{1}, AS{66}).N)
 	aInit := AS{1}
-	fmt.Println(reassignInForMultiInit(aInit, AS{99}).N, aInit.N)
+	println(reassignInForMultiInit(aInit, AS{99}).N, aInit.N)
 
 	// Nested anonymous struct value independence after reassign
 	n1 := Nested{Inner: struct{ X int }{1}}
 	n2 := Nested{Inner: struct{ X int }{20}}
 	pn := reassign(n1, n2)
 	n2.Inner.X = 999
-	fmt.Println(pn.Inner.X)
+	println(pn.Inner.X)
 
 	// Non-struct controls for swap and blank reassign
 	pi1, pi2 := swap(10, 20)
-	fmt.Println(*pi1, *pi2, *reassignBlank(1, 33))
+	println(*pi1, *pi2, *reassignBlank(1, 33))
 	parr := reassign([2]int{1, 2}, [2]int{3, 4})
-	fmt.Println((*parr)[0], (*parr)[1])
+	println((*parr)[0], (*parr)[1])
 
 	// Type-switch binding &v for struct, anon struct, scalar, array
-	fmt.Println(typeSwitchAddr[Box](Box{77}).N)
-	fmt.Println(typeSwitchAddr[AS](AS{88}).N)
-	fmt.Println(*typeSwitchAddr[int](42))
+	println(typeSwitchAddr[Box](Box{77}).N)
+	println(typeSwitchAddr[AS](AS{88}).N)
+	println(*typeSwitchAddr[int](42))
 	tsa := typeSwitchAddr[[2]int]([2]int{5, 6})
-	fmt.Println((*tsa)[0], (*tsa)[1])
+	println((*tsa)[0], (*tsa)[1])
 
 	// Mutating returned *T from type switch does not mutate original interface value
 	orig := any(Box{10})
 	pOrig := typeSwitchAddr[Box](orig)
 	pOrig.N = 99
-	fmt.Println(orig.(Box).N, pOrig.N)
+	println(orig.(Box).N, pOrig.N)
 
 	// Box vs *Box dynamic type when &v from case T enters any
 	ptrAny := typeSwitchPtrAsAny[Box](any(Box{7}))
 	_, isVal := ptrAny.(Box)
 	boxPtr, isPtr := ptrAny.(*Box)
-	fmt.Println(isVal, isPtr, boxPtr.N)
+	println(isVal, isPtr, boxPtr.N)
 
 	// Multi-case type switch with mixed clause types
-	fmt.Println(typeSwitchMultiCaseAddr[Box](Box{7}).(Box).N)
-	fmt.Println(typeSwitchMultiCaseAddr[Box](123).(int))
-	fmt.Println(typeSwitchMultiCaseAddr[Box]("hi").(string))
-	fmt.Println(typeSwitchMultiCaseAddr[int](55).(int))
-	fmt.Println(typeSwitchMultiCaseAddr[int](Box{8}).(int))
+	println(typeSwitchMultiCaseAddr[Box](Box{7}).(Box).N)
+	println(typeSwitchMultiCaseAddr[Box](123).(int))
+	println(typeSwitchMultiCaseAddr[Box]("hi").(string))
+	println(typeSwitchMultiCaseAddr[int](55).(int))
+	println(typeSwitchMultiCaseAddr[int](Box{8}).(int))
 }`;
 	const want =
 		"33\n" +
@@ -4742,7 +4448,6 @@ func main() {
 test("interface switch and equality with type-parameter operands box and track type-info (G6 review)", async () => {
 	const src = `package main
 
-import "fmt"
 
 type P struct{ n int }
 type MyInt int
@@ -4805,31 +4510,31 @@ func eqIface[T CI](x T, target I) bool {
 func main() {
 	type AS = struct{ n int }
 	// Interface-tagged switch with typeParam case
-	fmt.Println(matchInAny(any(P{1}), P{1}), matchInAny(any(P{1}), P{2}))
-	fmt.Println(matchInAny(any(MyInt(1)), MyInt(1)), matchInAny(any(MyInt(1)), MyInt(2)), matchInAny(any(1), MyInt(1)))
-	fmt.Println(matchInAny(any([2]int{1, 2}), [2]int{1, 2}), matchInAny(any([2]int{1, 2}), [2]int{1, 3}))
-	fmt.Println(matchInAny(any(AS{1}), AS{1}), matchInAny(any(AS{1}), AS{2}))
-	fmt.Println(matchInAny[any](any(P{1}), P{1}), matchInAny[any](any(P{1}), P{2}))
-	fmt.Println(matchInIface(I(P{1}), P{1}), matchInIface(I(P{1}), P{2}))
+	println(matchInAny(any(P{1}), P{1}), matchInAny(any(P{1}), P{2}))
+	println(matchInAny(any(MyInt(1)), MyInt(1)), matchInAny(any(MyInt(1)), MyInt(2)), matchInAny(any(1), MyInt(1)))
+	println(matchInAny(any([2]int{1, 2}), [2]int{1, 2}), matchInAny(any([2]int{1, 2}), [2]int{1, 3}))
+	println(matchInAny(any(AS{1}), AS{1}), matchInAny(any(AS{1}), AS{2}))
+	println(matchInAny[any](any(P{1}), P{1}), matchInAny[any](any(P{1}), P{2}))
+	println(matchInIface(I(P{1}), P{1}), matchInIface(I(P{1}), P{2}))
 
 	// Binary == / != between typeParam and interface (both operand orders)
-	fmt.Println(eqAny(P{1}, any(P{1})), eqAny(P{1}, any(P{2})))
-	fmt.Println(eqAnyRev(any(P{1}), P{1}), eqAnyRev(any(P{1}), P{2}))
-	fmt.Println(neqAny(P{1}, any(P{1})), neqAny(P{1}, any(P{2})))
-	fmt.Println(neqAnyRev(any(P{1}), P{1}), neqAnyRev(any(P{1}), P{2}))
-	fmt.Println(eqAny(MyInt(1), any(MyInt(1))), eqAnyRev(any(MyInt(1)), MyInt(1)), eqAny(MyInt(1), any(1)))
-	fmt.Println(eqAny([2]int{1, 2}, any([2]int{1, 2})), eqAnyRev(any([2]int{1, 2}), [2]int{1, 3}))
-	fmt.Println(eqAny(AS{1}, any(AS{1})), eqAnyRev(any(AS{1}), AS{2}))
-	fmt.Println(eqAny[any](P{1}, any(P{1})), eqAnyRev[any](any(P{1}), P{2}))
-	fmt.Println(eqIface(P{1}, I(P{1})), eqIface(P{1}, I(P{2})))
+	println(eqAny(P{1}, any(P{1})), eqAny(P{1}, any(P{2})))
+	println(eqAnyRev(any(P{1}), P{1}), eqAnyRev(any(P{1}), P{2}))
+	println(neqAny(P{1}, any(P{1})), neqAny(P{1}, any(P{2})))
+	println(neqAnyRev(any(P{1}), P{1}), neqAnyRev(any(P{1}), P{2}))
+	println(eqAny(MyInt(1), any(MyInt(1))), eqAnyRev(any(MyInt(1)), MyInt(1)), eqAny(MyInt(1), any(1)))
+	println(eqAny([2]int{1, 2}, any([2]int{1, 2})), eqAnyRev(any([2]int{1, 2}), [2]int{1, 3}))
+	println(eqAny(AS{1}, any(AS{1})), eqAnyRev(any(AS{1}), AS{2}))
+	println(eqAny[any](P{1}, any(P{1})), eqAnyRev[any](any(P{1}), P{2}))
+	println(eqIface(P{1}, I(P{1})), eqIface(P{1}, I(P{2})))
 
 	// Typed nil pointer vs nil interface
 	var np *P
-	fmt.Println(eqAny(np, any((*P)(nil))), eqAny(np, any(nil)))
+	println(eqAny(np, any((*P)(nil))), eqAny(np, any(nil)))
 
 	// Generic struct methods
 	w := Wrap[P]{V: P{7}}
-	fmt.Println(w.EqAny(any(P{7})), w.EqAnyRev(any(P{7})), w.MatchIn(any(P{7})), w.MatchIn(any(P{8})))
+	println(w.EqAny(any(P{7})), w.EqAnyRev(any(P{7})), w.MatchIn(any(P{7})), w.MatchIn(any(P{8})))
 }`;
 	const want =
 		"true false\n" +
@@ -4855,7 +4560,6 @@ func main() {
 test("type assertions clone type-parameter values and keep original interfaces intact", async () => {
 	const src = `package main
 
-import "fmt"
 
 type Box struct{ N int }
 type GBox[T any] struct{ N T }
@@ -4924,50 +4628,50 @@ func main() {
 	// Comma-ok mutation does not alias original interface
 	origB := any(Box{10})
 	vB := commaOkMutate[Box](origB, Box{99})
-	fmt.Println(origB.(Box).N, vB.N)
+	println(origB.(Box).N, vB.N)
 
 	origAS := any(AS{11})
 	vAS := commaOkMutate[AS](origAS, AS{88})
-	fmt.Println(origAS.(AS).N, vAS.N)
+	println(origAS.(AS).N, vAS.N)
 
 	origArr := any([2]int{1, 2})
 	vArr := commaOkMutate[[2]int](origArr, [2]int{9, 8})
-	fmt.Println(origArr.([2]int)[0], vArr[0])
+	println(origArr.([2]int)[0], vArr[0])
 
 	// Passing &v to any does not mutate x's dynamic type tag
 	xB := any(Box{10})
 	commaOkPtrToAny[Box](xB)
-	fmt.Println(xB.(Box).N)
+	println(xB.(Box).N)
 
 	xAS := any(AS{12})
 	commaOkPtrToAny[AS](xAS)
-	fmt.Println(xAS.(AS).N)
+	println(xAS.(AS).N)
 
 	// Single-result assertion
 	sB := any(Box{20})
 	svB := singleAssertMutateAndAny[Box](sB, Box{21})
-	fmt.Println(sB.(Box).N, svB.N)
+	println(sB.(Box).N, svB.N)
 
 	sAS := any(AS{22})
 	svAS := singleAssertMutateAndAny[AS](sAS, AS{23})
-	fmt.Println(sAS.(AS).N, svAS.N)
+	println(sAS.(AS).N, svAS.N)
 
 	// if / for / assign comma-ok forms
 	iB := any(Box{30})
 	ivB := ifInitCommaOk[Box](iB, Box{31})
-	fmt.Println(iB.(Box).N, ivB.N)
+	println(iB.(Box).N, ivB.N)
 
 	fB := any(Box{40})
 	fvB := forInitCommaOk[Box](fB, Box{41})
-	fmt.Println(fB.(Box).N, fvB.N)
+	println(fB.(Box).N, fvB.N)
 
 	fI := any(45)
 	fvI := forInitCommaOk[int](fI, 46)
-	fmt.Println(fI.(int), fvI)
+	println(fI.(int), fvI)
 
 	aB := any(Box{50})
 	avB := assignCommaOk[Box](aB, Box{51})
-	fmt.Println(aB.(Box).N, avB.N)
+	println(aB.(Box).N, avB.N)
 
 	// Comma-ok on generic struct type
 	gOrig := any(GBox[int]{N: 60})
@@ -4975,7 +4679,7 @@ func main() {
 	if gok {
 		gv.N = 61
 	}
-	fmt.Println(gOrig.(GBox[int]).N, gv.N)
+	println(gOrig.(GBox[int]).N, gv.N)
 }`;
 	const want =
 		"10 99\n" +
@@ -4996,7 +4700,6 @@ func main() {
 test("pointer-to-type-parameter entering any tags anonymous structs and non-struct boxes", async () => {
 	const src = `package main
 
-import "fmt"
 
 type Box struct{ N int }
 type ValBox struct{ value int }
@@ -5038,56 +4741,56 @@ func main() {
 	if k1 {
 		p1.N = 70
 	}
-	fmt.Println(v1, k1, p1 != nil, orig.(AS).N)
+	println(v1, k1, p1 != nil, orig.(AS).N)
 
 	// Local anonymous struct alias
 	type LocalAS = struct{ N int }
 	la := ts[LocalAS](any(LocalAS{17}))
 	_, lv1 := la.(LocalAS)
 	lp1, lk1 := la.(*LocalAS)
-	fmt.Println(lv1, lk1, lp1 != nil)
+	println(lv1, lk1, lp1 != nil)
 
 	// Direct &AS entering any
 	dc := any(&AS{9})
 	_, dv := dc.(AS)
 	dp, dk := dc.(*AS)
-	fmt.Println(dv, dk, dp != nil)
+	println(dv, dk, dp != nil)
 
 	// makePtr across anon struct, value-field structs, empty struct, and non-structs
 	bAS := makePtr(AS{8})
 	_, mvAS := bAS.(AS)
 	mpAS, mkAS := bAS.(*AS)
-	fmt.Println(mvAS, mkAS, mpAS != nil && mpAS.N == 8)
+	println(mvAS, mkAS, mpAS != nil && mpAS.N == 8)
 
 	bVB := makePtr(ValBox{2})
 	_, mvVB := bVB.(ValBox)
 	mpVB, mkVB := bVB.(*ValBox)
-	fmt.Println(mvVB, mkVB, mpVB != nil && (*mpVB).value == 2)
+	println(mvVB, mkVB, mpVB != nil && (*mpVB).value == 2)
 
 	bASV := makePtr(ASVal{3})
 	_, mvASV := bASV.(ASVal)
 	mpASV, mkASV := bASV.(*ASVal)
-	fmt.Println(mvASV, mkASV, mpASV != nil && (*mpASV).value == 3)
+	println(mvASV, mkASV, mpASV != nil && (*mpASV).value == 3)
 
 	bEmp := makePtr(Empty{})
 	_, mvEmp := bEmp.(Empty)
 	mpEmp, mkEmp := bEmp.(*Empty)
-	fmt.Println(mvEmp, mkEmp, mpEmp != nil)
+	println(mvEmp, mkEmp, mpEmp != nil)
 
 	bInt := makePtr(42)
 	_, mvInt := bInt.(int)
 	mpInt, mkInt := bInt.(*int)
-	fmt.Println(mvInt, mkInt, mpInt != nil && *mpInt == 42)
+	println(mvInt, mkInt, mpInt != nil && *mpInt == 42)
 
 	bArr := makePtr([2]int{4, 5})
 	_, mvArr := bArr.([2]int)
 	mpArr, mkArr := bArr.(*[2]int)
-	fmt.Println(mvArr, mkArr, mpArr != nil && (*mpArr)[1] == 5)
+	println(mvArr, mkArr, mpArr != nil && (*mpArr)[1] == 5)
 
 	bMy := makePtr(MyInt(6))
 	_, mvMy := bMy.(MyInt)
 	mpMy, mkMy := bMy.(*MyInt)
-	fmt.Println(mvMy, mkMy, mpMy != nil && *mpMy == 6)
+	println(mvMy, mkMy, mpMy != nil && *mpMy == 6)
 
 	// Field address &w.V entering any and mutating through asserted pointer
 	wb := Wrap[Box]{V: Box{3}}
@@ -5097,7 +4800,7 @@ func main() {
 	if fbk {
 		fbp.N = 30
 	}
-	fmt.Println(fbv, fbk, wb.V.N)
+	println(fbv, fbk, wb.V.N)
 
 	wa := Wrap[AS]{V: AS{4}}
 	aa := ptrField(&wa)
@@ -5106,7 +4809,7 @@ func main() {
 	if fak {
 		fap.N = 40
 	}
-	fmt.Println(fav, fak, wa.V.N)
+	println(fav, fak, wa.V.N)
 
 	// Slice element pointer boxed then value copied and boxed
 	sb := []Box{{N: 1}}
@@ -5115,7 +4818,7 @@ func main() {
 	_, spBIsPtr := spB.(*Box)
 	_, svBIsVal := svB.(Box)
 	_, svBIsPtr := svB.(*Box)
-	fmt.Println(spBIsVal, spBIsPtr, svBIsVal, svBIsPtr)
+	println(spBIsVal, spBIsPtr, svBIsVal, svBIsPtr)
 
 	sa := []AS{{N: 2}}
 	spA, svA := sliceElemPtrAndVal(sa)
@@ -5123,18 +4826,18 @@ func main() {
 	_, spAIsPtr := spA.(*AS)
 	_, svAIsVal := svA.(AS)
 	_, svAIsPtr := svA.(*AS)
-	fmt.Println(spAIsVal, spAIsPtr, svAIsVal, svAIsPtr)
+	println(spAIsVal, spAIsPtr, svAIsVal, svAIsPtr)
 
 	// *any holding Box stays *any (does not unwrap to *Box), complex128 stays boxed
 	pa := makePtr[any](Box{5})
 	_, paBox := pa.(*Box)
 	paPtr, paAny := pa.(*any)
-	fmt.Println(paBox, paAny, paPtr != nil && (*paPtr).(Box).N == 5)
+	println(paBox, paAny, paPtr != nil && (*paPtr).(Box).N == 5)
 
 	pc := makePtr(complex(1, 2))
 	_, pcVal := pc.(complex128)
 	pcPtr, pcOk := pc.(*complex128)
-	fmt.Println(pcVal, pcOk, pcPtr != nil && *pcPtr == complex(1, 2))
+	println(pcVal, pcOk, pcPtr != nil && *pcPtr == complex(1, 2))
 
 	// Grouped vs expanded anonymous struct fields match identical type
 	type AS1 = struct{ X, Y int }
@@ -5143,10 +4846,10 @@ func main() {
 	_, g1 := g.(AS1)
 	_, g2 := g.(AS2)
 	_, g3 := g.(struct{ X int; Y int })
-	fmt.Println(g1, g2, g3)
+	println(g1, g2, g3)
 
 	// Type switch case T with T = AS rejects *AS and int
-	fmt.Println(ts[AS](any(&AS{1})) == nil, ts[AS](any(123)) == nil)
+	println(ts[AS](any(&AS{1})) == nil, ts[AS](any(123)) == nil)
 }`;
 	const want =
 		"false true true 7\n" +
@@ -5173,7 +4876,6 @@ func main() {
 test("pointer-to-type-parameter scalar field, nil, new, complex, and interface comparisons (js, both)", async () => {
 	const src = `package main
 
-import "fmt"
 
 type Box struct{ N int }
 type MyInt int
@@ -5205,11 +4907,11 @@ func main() {
 	if fik {
 		*fip = 50
 	}
-	fmt.Println(fiv, fik, wi.V)
+	println(fiv, fik, wi.V)
 
 	// Plain *T for complex128 without entering any
 	cp := ptrOf(complex(3, 4))
-	fmt.Println(*cp == complex(3, 4))
+	println(*cp == complex(3, 4))
 
 	// Typed nil *T entering any
 	nb := nilPtr[Box]()
@@ -5220,7 +4922,7 @@ func main() {
 	nip, nik := ni.(*int)
 	nm := nilPtr[MyInt]()
 	nmp, nmk := nm.(*MyInt)
-	fmt.Println(nb != nil && nbk && nbp == nil, na != nil && nak && nap == nil, ni != nil && nik && nip == nil, nm != nil && nmk && nmp == nil)
+	println(nb != nil && nbk && nbp == nil, na != nil && nak && nap == nil, ni != nil && nik && nip == nil, nm != nil && nmk && nmp == nil)
 
 	// new(T) entering any
 	newB := newPtr(Box{3})
@@ -5231,13 +4933,13 @@ func main() {
 	_, ne2k := newE.(*Empty)
 	newI := newPtr(7)
 	ni2, ni2k := newI.(*int)
-	fmt.Println(nb2k && nb2.N == 3, na2k && na2.N == 4, ne2k, ni2k && *ni2 == 7)
+	println(nb2k && nb2.N == 3, na2k && na2.N == 4, ne2k, ni2k && *ni2 == 7)
 
 	// Comparing *T with interface
 	e1, sw1 := eqPtr(Box{1}, any(&Box{1}))
 	e2, sw2 := eqPtr(AS{1}, any(&AS{1}))
 	e3, sw3 := eqPtr(5, any(5))
-	fmt.Println(e1, sw1, e2, sw2, e3, sw3)
+	println(e1, sw1, e2, sw2, e3, sw3)
 }`;
 	const want =
 		"false true 50\n" +
@@ -5251,7 +4953,6 @@ func main() {
 test("value switch on pointer-to-type-parameter and pointers against interface, nil, and pointer cases (js, both)", async () => {
 	const src = `package main
 
-import "fmt"
 
 type Box struct{ N int }
 type MyInt int
@@ -5439,23 +5140,23 @@ func swDoubleAndSlicePtr[T any](p *[]T, a any) (bool, bool, bool) {
 
 func main() {
 	r1, r2, r3 := swPtr(Empty{})
-	fmt.Println(r1, r2, r3)
+	println(r1, r2, r3)
 	r1, r2, r3 = swPtr(Box{1})
-	fmt.Println(r1, r2, r3)
+	println(r1, r2, r3)
 	r1, r2, r3 = swPtr(AS{1})
-	fmt.Println(r1, r2, r3)
+	println(r1, r2, r3)
 	r1, r2, r3 = swPtr(5)
-	fmt.Println(r1, r2, r3)
+	println(r1, r2, r3)
 	r1, r2, r3 = swPtr(MyInt(5))
-	fmt.Println(r1, r2, r3)
+	println(r1, r2, r3)
 	r1, r2, r3 = swPtr(MyIntM(5))
-	fmt.Println(r1, r2, r3)
+	println(r1, r2, r3)
 	r1, r2, r3 = swPtr([2]int{1, 2})
-	fmt.Println(r1, r2, r3)
+	println(r1, r2, r3)
 	r1, r2, r3 = swPtr(complex(1, 2))
-	fmt.Println(r1, r2, r3)
+	println(r1, r2, r3)
 	r1, r2, r3 = swPtr[any](Box{1})
-	fmt.Println(r1, r2, r3)
+	println(r1, r2, r3)
 
 	// Switch-only generic function (relies on _stmtUsesTypeInfo for *T tag)
 	var nb *Box
@@ -5463,33 +5164,33 @@ func main() {
 	var nm *MyIntM
 	ve := Empty{}
 	pe := &ve
-	fmt.Println(swPtrOnly(nb, any(nb)), swPtrOnly(ne, any(ne)), swPtrOnly(nm, any(nm)), swPtrOnly(pe, any(pe)), swPtrOnly(nb, any(nil)))
+	println(swPtrOnly(nb, any(nb)), swPtrOnly(ne, any(ne)), swPtrOnly(nm, any(nm)), swPtrOnly(pe, any(pe)), swPtrOnly(nb, any(nil)))
 
 	// Labeled switches, init switches, mixed cases (nil, *T, any)
 	c1, c2, c3 := swMixedAndLabeled(Empty{}, Empty{})
-	fmt.Println(c1, c2, c3)
+	println(c1, c2, c3)
 	c1, c2, c3 = swMixedAndLabeled(Box{1}, Box{2})
-	fmt.Println(c1, c2, c3)
+	println(c1, c2, c3)
 	c1, c2, c3 = swMixedAndLabeled(MyIntM(1), MyIntM(2))
-	fmt.Println(c1, c2, c3)
+	println(c1, c2, c3)
 
 	// Slice element pointers (&s[0] == &s[0] and interface cases)
 	r1, r2, r3 = swSliceElemPtr([]int{10})
-	fmt.Println(r1, r2, r3)
+	println(r1, r2, r3)
 	r1, r2, r3 = swSliceElemPtr([]Box{{10}})
-	fmt.Println(r1, r2, r3)
+	println(r1, r2, r3)
 	r1, r2, r3 = swSliceElemPtr([]AS{{10}})
-	fmt.Println(r1, r2, r3)
+	println(r1, r2, r3)
 	r1, r2, r3 = swSliceElemPtr([]Empty{{}})
-	fmt.Println(r1, r2, r3)
+	println(r1, r2, r3)
 	r1, r2, r3 = swSliceElemPtr([]MyIntM{10})
-	fmt.Println(r1, r2, r3)
+	println(r1, r2, r3)
 
 	// Generic struct method switching on &w.V
 	we := Wrap[Empty]{V: Empty{}}
 	wb := Wrap[Box]{V: Box{9}}
 	wm := Wrap[MyIntM]{V: MyIntM(9)}
-	fmt.Println(we.MatchFieldPtr(we.FieldPtrAny()), wb.MatchFieldPtr(wb.FieldPtrAny()), wm.MatchFieldPtr(wm.FieldPtrAny()))
+	println(we.MatchFieldPtr(we.FieldPtrAny()), wb.MatchFieldPtr(wb.FieldPtrAny()), wm.MatchFieldPtr(wm.FieldPtrAny()))
 
 	// Concrete pointer & named tags against interface cases (any and named interface)
 	var pb *Box
@@ -5533,17 +5234,17 @@ func main() {
 	case ami:
 		rmi = true
 	}
-	fmt.Println(rb, ri, ras, rm, rmNil, rmNotNil, rmi)
-	fmt.Println(pb == ab, pi == ai, pas == aas, ppm == ping, pmNil == pingNil, pmNil == nilPing, mi == ami)
+	println(rb, ri, ras, rm, rmNil, rmNotNil, rmi)
+	println(pb == ab, pi == ai, pas == aas, ppm == ping, pmNil == pingNil, pmNil == nilPing, mi == ami)
 
 	// Call-once, multi-expr case, fallthrough, reassignment, value preservation
 	callsE, matchE := swCallOnce(Empty{})
 	callsM, matchM := swCallOnce(MyIntM(5))
-	fmt.Println(callsE, matchE, callsM, matchM)
+	println(callsE, matchE, callsM, matchM)
 	m1, ft, m2, sv := swMultiFallReassign(Empty{}, Empty{})
-	fmt.Println(m1, ft, m2, sv)
+	println(m1, ft, m2, sv)
 	m1, ft, m2, sv = swMultiFallReassign(Box{1}, Box{2})
-	fmt.Println(m1, ft, m2, sv)
+	println(m1, ft, m2, sv)
 
 	// Nested generic pointers (**T and *[]T) and reverse switch on any
 	var npsl *[]int
@@ -5558,7 +5259,7 @@ func main() {
 	case (*Box)(nil):
 		revRes = 3
 	}
-	fmt.Println(d1, d2, s1, s2, revRes)
+	println(d1, d2, s1, s2, revRes)
 }`;
 	const want =
 		"true true true\n" +
@@ -5782,79 +5483,93 @@ func main() {
 
 section("Zero values of aliases of instantiated generic structs");
 
-const PAIR_ALIASES = `package main
+const runGenAllE1 = lazyAllTargetsSuite(`package main
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 type Pair[T any] struct{ A, B T }
 type IntPair = Pair[int]
 type PP = Pair[Pair[int]]
 type Wrap struct{ P IntPair }
-`;
 
-test("var of an alias of an instantiated generic struct is zeroed", async () => {
-	await assertAllTargetsOutput(
-		`${PAIR_ALIASES}
-func main() {
+func CaseAliasGenStructZeroVar() {
 	var p IntPair
 	var q PP
 	fmt.Println(p.A == 0, p.B, q.A.A)
 }
-`,
-		"true 0 0\n",
-	);
-});
 
-test("new, struct fields and make of the alias keep their zero values", async () => {
-	await assertAllTargetsOutput(
-		`${PAIR_ALIASES}
-func main() {
+func CaseAliasGenStructNewFieldMake() {
 	n := new(IntPair)
 	var w Wrap
 	m := make([]IntPair, 1)
 	fmt.Println(n.B, w.P.B, m[0].B)
 }
-`,
-		"0 0 0\n",
-	);
+
+func CaseErrorMethodExpr() {
+	err := errors.New("boom")
+	fmt.Println(error.Error(err))
+}
+
+func CaseErrorMethodValue() {
+	f := error.Error
+	fmt.Println(f(errors.New("x")))
+}
+
+type XExact int
+type SExact[T any, U []T] struct{ u U }
+func ShowExact[T XExact](v T) { println(v) }
+func WrapExact[U XExact](u U) { ShowExact(u) }
+
+func CaseExactConstraintSatisfied() {
+	_ = SExact[int, []int]{}
+	ShowExact(XExact(2))
+	WrapExact(XExact(3))
+}
+
+func IdAUnion[T ~int | ~string](x T) T { return x }
+func IdBSub[T ~int](x T) T              { return IdAUnion(x) }
+
+func CaseTypeParamSubsetAccepted() {
+	println(IdBSub(3))
+}
+
+func fCmpAny[T comparable](a T, b any) bool { return a == b }
+
+func CaseTypeParamCmpAny() {
+	println(fCmpAny(1, 1), fCmpAny(1, "x"))
+}
+
+type GEq[T any] struct{ V T }
+type GGEq[T any] struct{ In GEq[T] }
+func eqGG[T comparable](a GGEq[T]) bool { return a != a }
+
+func CaseEmbeddedGenComparable() {
+	var a GGEq[int]
+	println(a != a, eqGG(a))
+}
+
+func main() {}
+`);
+
+test("var of an alias of an instantiated generic struct is zeroed", async () => {
+	await runGenAllE1("CaseAliasGenStructZeroVar", "true 0 0\n");
+});
+
+test("new, struct fields and make of the alias keep their zero values", async () => {
+	await runGenAllE1("CaseAliasGenStructNewFieldMake", "0 0 0\n");
 });
 
 section("error as a method-expression / method-value base");
 
 test("error.Error(err) is a method expression on every target", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"errors"
-	"fmt"
-)
-
-func main() {
-	err := errors.New("boom")
-	fmt.Println(error.Error(err))
-}
-`,
-		"boom\n",
-	);
+	await runGenAllE1("CaseErrorMethodExpr", "boom\n");
 });
 
 test("f := error.Error is a method value of the interface type on every target", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"errors"
-	"fmt"
-)
-
-func main() {
-	f := error.Error
-	fmt.Println(f(errors.New("x")))
-}
-`,
-		"x\n",
-	);
+	await runGenAllE1("CaseErrorMethodValue", "x\n");
 });
 
 section("Constraint satisfaction — every constraint kind");
@@ -5940,20 +5655,7 @@ func main() {}
 }
 
 test("a type argument identical to an exact-type constraint satisfies it", async () => {
-	await assertAllTargetsOutput(
-		`package main
-type X int
-type S[T any, U []T] struct{ u U }
-func Show[T X](v T) { println(v) }
-func Wrap[U X](u U) { Show(u) }
-func main() {
-	_ = S[int, []int]{}
-	Show(X(2))
-	Wrap(X(3))
-}
-`,
-		"2\n3\n",
-	);
+	await runGenAllE1("CaseExactConstraintSatisfied", "2\n3\n");
 });
 
 section("Constraint satisfaction — type parameters as arguments and operands");
@@ -6030,120 +5732,235 @@ func main() { m := map[any]int{}; put(m, &S{}) }
 }
 
 test("a type parameter argument whose set lies inside the callee's set is accepted", async () => {
-	await assertAllTargetsOutput(
-		`package main
-func IdA[T ~int | ~string](x T) T { return x }
-func IdB[T ~int](x T) T { return IdA(x) }
-func main() { println(IdB(3)) }
-`,
-		"3\n",
-	);
+	await runGenAllE1("CaseTypeParamSubsetAccepted", "3\n");
 });
 
 test("a type parameter compared with an any operand", async () => {
-	await assertAllTargetsOutput(
-		`package main
-func f[T comparable](a T, b any) bool { return a == b }
-func main() { println(f(1, 1), f(1, "x")) }
-`,
-		"true false\n",
-	);
+	await runGenAllE1("CaseTypeParamCmpAny", "true false\n");
 });
 
 test("embedding G[T] in GG[T] keeps comparability for a comparable T", async () => {
-	await assertAllTargetsOutput(
-		`package main
-type G[T any] struct{ V T }
-type GG[T any] struct{ In G[T] }
-func eq[T comparable](a GG[T]) bool { return a != a }
-func main() {
-	var a GG[int]
-	println(a != a, eq(a))
-}
-`,
-		"false false\n",
-	);
+	await runGenAllE1("CaseEmbeddedGenComparable", "false false\n");
 });
 
 section("Receiver type parameters — spelled names and declared constraints");
 
-for (const [name, src, out] of [
+const runGenAllE2 = lazyAllTargetsSuite(`package main
+
+type BoxV[T any] struct{ V T }
+func (b BoxV[U]) M() U { return b.V }
+
+type I interface{ Foo() string }
+type A struct{}
+func (A) Foo() string { return "foo" }
+
+type BoxI[T I] struct{ V T }
+func (b BoxI[T]) M() { println(b.V.Foo()) }
+
+type BoxIU[T I] struct{ V T }
+func (b BoxIU[U]) M() string { return b.V.Foo() }
+
+type Num interface{ ~int | ~float64 }
+type Acc[T Num] struct{ S T }
+func (a *Acc[N]) Add(x N) { a.S += x }
+func (a Acc[N]) Zero() N  { var z N; return z }
+
+type Pair[K comparable, V comparable] struct{ K K; V V }
+func (p Pair[A, B]) Swap() Pair[B, A] { return Pair[B, A]{p.V, p.K} }
+
+func CaseRecvValRename() { println(BoxV[int]{3}.M()) }
+func CaseRecvConstraintFieldVal() { BoxI[A]{}.M() }
+func CaseRecvRenamedZero() {
+	a := Acc[int]{}
+	a.Add(3)
+	a.Add(4)
+	println(a.S, a.Zero())
+}
+func CaseRecvSwappedPair() {
+	q := Pair[int, string]{1, "a"}.Swap()
+	println(q.K, q.V)
+}
+func CaseRecvConstraintKept() { println(BoxIU[A]{}.M()) }
+
+func main() {}
+`);
+
+const runGenAllE3 = lazyAllTargetsSuite(`package main
+
+import "fmt"
+
+type BoxPtr[T any] struct{ V T }
+func (b *BoxPtr[U]) M() U { return b.V }
+
+type I interface{ Foo() string }
+type A struct{}
+func (A) Foo() string { return "foo" }
+type BoxPtrI[T I] struct{ V T }
+func (b *BoxPtrI[T]) M() { println(b.V.Foo()) }
+
+func CaseRecvPtrRename() { println((&BoxPtr[int]{3}).M()) }
+func CaseRecvConstraintFieldPtr() { (&BoxPtrI[A]{}).M() }
+
+type NInt int
+func ShowN[T ~int](v T)              { fmt.Println(v) }
+func WrapN[U int](u U)               { ShowN(u) }
+func IdAN[T ~int | string](x T) T    { return x }
+func IdBN[U int](x U) U              { return IdAN(x) }
+func IdCN[U ~int](x U) U             { return IdAN(x) }
+
+func CasePeerUnionApproxInside() {
+	WrapN(3)
+	fmt.Println(IdBN(4), IdCN(NInt(5)))
+}
+
+type B[T any] struct{ V T }
+func (b B[T]) Get() T      { return b.V }
+func (b *B[T]) Set(v T)    { b.V = v }
+type AliasB[T any] = B[T]
+
+type BoxA[T any] struct{ V T }
+func (b BoxA[T]) Get() T { return b.V }
+type AA[T any] = BoxA[T]
+
+func CaseInstAliasConv() {
+	b := B[int]{5}
+	fmt.Println(AliasB[int](b))
+}
+func CaseInstAliasMethodExpr() {
+	println(AliasB[int].Get(B[int]{6}))
+}
+func CaseGenAliasMethodExpr() {
+	f := AA[int].Get
+	_ = AA[int].Get(BoxA[int]{1})
+	println(f(BoxA[int]{1}))
+}
+func CasePtrInstAliasMethodExpr() {
+	b := &B[int]{}
+	(*AliasB[int]).Set(b, 4)
+	println(b.V)
+}
+func CaseInstAliasAssertLit() {
+	var x any = AliasB[int]{5}
+	_, ok := x.(AliasB[int])
+	fmt.Println(ok, AliasB[int]{5})
+}
+
+func main() {}
+`);
+
+const runGenAllE4 = lazyAllTargetsSuite(`package main
+
+import "fmt"
+
+type T string
+type BoxR[T any] struct{ V T }
+func (b BoxR[U]) M(x T) { var y T = x; fmt.Println(b.V, y) }
+
+type BoxBlank[T any] struct{ V T }
+func (b BoxBlank[_]) M(x T) { fmt.Println(b.V, x) }
+func (b BoxBlank[_]) Is(x any) bool { _, ok := x.(T); return ok }
+
+type PairR[A any, B any] struct{ a A; b B }
+func (p PairR[_, _]) M()                { fmt.Println(p.a, p.b) }
+func (p PairR[X, _]) F() X              { return p.a }
+func (p PairR[_, Y]) K() PairR[Y, Y]    { return PairR[Y, Y]{p.b, p.b} }
+func ZeroR[T any](x T) T                { var z T; return z }
+func (p PairR[_, _]) MZero()            { fmt.Printf("%q %v\\n", ZeroR(p.b), ZeroR(p.a)) }
+func (p *PairR[_, Y]) Set(y Y)          { p.b = y; p.a = ZeroR(p.a) }
+
+type PairSwap[A any, B interface{ ~[]A }] struct{ a A; b B }
+func (p PairSwap[B, A]) M() B { return p.b[0] }
+
+type PairPeer[A any, B interface{ ~[]A }] struct{ a A; b B }
+func (p PairPeer[A, B]) M() int { var x B = p.b; return len(x) }
+
+type ICmp interface{ Foo() }
+type XCmp int
+func (XCmp) Foo() {}
+func fCmpIface[T interface{ ~int; Foo() }](a T, b ICmp) bool { return a == b }
+func gCmpIface[T interface{ ~int; Foo() }](a ICmp, b T) bool { return a != b }
+
+func fVar[T any](a ...T) T      { var z T; if len(a) > 0 { z = a[len(a)-1] }; return z }
+func gVar[T any](a T, b ...T) T { return a }
+type MyInt int
+
+func CaseBlankRenamedWithPkgT() { BoxR[int]{42}.M("hello") }
+func CaseBlankRecvWithPkgT() {
+	BoxBlank[int]{42}.M("hello")
+	fmt.Println(BoxBlank[int]{}.Is(T("a")), BoxBlank[int]{}.Is(1))
+}
+func CaseBlankAndRenamedRecv() {
+	p := PairR[int, string]{1, "s"}
+	p.M()
+	fmt.Println(p.F(), p.K())
+}
+func CaseGenCallsInferredBlank() {
+	p := PairR[int, string]{1, "s"}
+	p.MZero()
+	p.Set("t")
+	fmt.Println(p)
+}
+func CaseSwappedRecvPeer() { println(PairSwap[int, []int]{1, []int{99}}.M()) }
+func CasePeerInMethod()    { println(PairPeer[int, []int]{1, []int{99}}.M()) }
+func CaseTypeParamCmpImplIface() {
+	println(fCmpIface(XCmp(1), XCmp(1)), gCmpIface(XCmp(1), XCmp(2)))
+}
+func CaseVariadicInferEveryArg() {
+	fmt.Printf("%T %v\\n", fVar(1, 2.5), fVar(1, 2.5))
+	fmt.Printf("%T\\n", gVar(1, 2.5, 3))
+	var m MyInt = 3
+	fmt.Printf("%T %T\\n", fVar(m, 4), fVar(4, m))
+	xs := []int{1, 2}
+	fmt.Printf("%T %T\\n", fVar(xs...), gVar(1, xs...))
+}
+
+func main() {}
+`);
+
+for (const [name, fnName, out] of [
 	[
 		"a value receiver that renames the type parameter",
-		`package main
-type Box[T any] struct{ V T }
-func (b Box[U]) M() U { return b.V }
-func main() { println(Box[int]{3}.M()) }
-`,
+		"CaseRecvValRename",
 		"3\n",
 	],
 	[
 		"a pointer receiver that renames the type parameter",
-		`package main
-type Box[T any] struct{ V T }
-func (b *Box[U]) M() U { return b.V }
-func main() { println((&Box[int]{3}).M()) }
-`,
+		"CaseRecvPtrRename",
 		"3\n",
 	],
 	[
 		"a constraint method called on a field in a value receiver method",
-		`package main
-type I interface{ Foo() string }
-type A struct{}
-func (A) Foo() string { return "foo" }
-type Box[T I] struct{ V T }
-func (b Box[T]) M() { println(b.V.Foo()) }
-func main() { Box[A]{}.M() }
-`,
+		"CaseRecvConstraintFieldVal",
 		"foo\n",
 	],
 	[
 		"a constraint method called on a field in a pointer receiver method",
-		`package main
-type I interface{ Foo() string }
-type A struct{}
-func (A) Foo() string { return "foo" }
-type Box[T I] struct{ V T }
-func (b *Box[T]) M() { println(b.V.Foo()) }
-func main() { (&Box[A]{}).M() }
-`,
+		"CaseRecvConstraintFieldPtr",
 		"foo\n",
 	],
 	[
 		"a renamed type parameter that keeps its zero value",
-		`package main
-type Num interface{ ~int | ~float64 }
-type Acc[T Num] struct{ S T }
-func (a *Acc[N]) Add(x N) { a.S += x }
-func (a Acc[N]) Zero() N { var z N; return z }
-func main() { a := Acc[int]{}; a.Add(3); a.Add(4); println(a.S, a.Zero()) }
-`,
+		"CaseRecvRenamedZero",
 		"7 0\n",
 	],
 	[
 		"a renamed type parameter in a swapped instance",
-		`package main
-type Pair[K comparable, V comparable] struct{ K K; V V }
-func (p Pair[A, B]) Swap() Pair[B, A] { return Pair[B, A]{p.V, p.K} }
-func main() { q := Pair[int, string]{1, "a"}.Swap(); println(q.K, q.V) }
-`,
+		"CaseRecvSwappedPair",
 		"a 1\n",
 	],
 	[
 		"a renamed type parameter that keeps its constraint method",
-		`package main
-type I interface{ Foo() string }
-type A struct{}
-func (A) Foo() string { return "foo" }
-type Box[T I] struct{ V T }
-func (b Box[U]) M() string { return b.V.Foo() }
-func main() { println(Box[A]{}.M()) }
-`,
+		"CaseRecvConstraintKept",
 		"foo\n",
 	],
 ]) {
-	test(`${name} works`, () => assertAllTargetsOutput(src, out));
+	test(`${name} works`, async () => {
+		const suite =
+			fnName === "CaseRecvPtrRename" || fnName === "CaseRecvConstraintFieldPtr"
+				? runGenAllE3
+				: runGenAllE2;
+		await suite(fnName, out);
+	});
 }
 
 test("renamed receiver type parameters keep the declared constraints", () =>
@@ -6284,197 +6101,90 @@ func main() { var x any = 1; f(x, x, &S{}) }
 	test(`${name} is rejected`, () => rejectedOnAllTargets(src, want));
 }
 
-for (const [name, src, out] of [
+for (const [name, suite, fnName, out] of [
 	[
 		"type parameters whose ~int set lies inside the callee's set",
-		`package main
-import "fmt"
-func Show[T ~int](v T) { fmt.Println(v) }
-func Wrap[U int](u U) { Show(u) }
-func IdA[T ~int | string](x T) T { return x }
-func IdB[U int](x U) U { return IdA(x) }
-func IdC[U ~int](x U) U { return IdA(x) }
-type N int
-func main() { Wrap(3); fmt.Println(IdB(4), IdC(N(5))) }
-`,
+		runGenAllE3,
+		"CasePeerUnionApproxInside",
 		"3\n4 5\n",
 	],
 	[
 		"a renamed receiver next to a package type of the declared name",
-		`package main
-import "fmt"
-type T string
-type Box[T any] struct{ V T }
-func (b Box[U]) M(x T) { var y T = x; fmt.Println(b.V, y) }
-func main() { Box[int]{42}.M("hello") }
-`,
+		runGenAllE4,
+		"CaseBlankRenamedWithPkgT",
 		"42 hello\n",
 	],
 	[
 		"a blank receiver next to a package type of the declared name",
-		`package main
-import "fmt"
-type T string
-type Box[T any] struct{ V T }
-func (b Box[_]) M(x T) { fmt.Println(b.V, x) }
-func (b Box[_]) Is(x any) bool { _, ok := x.(T); return ok }
-func main() { Box[int]{42}.M("hello"); fmt.Println(Box[int]{}.Is(T("a")), Box[int]{}.Is(1)) }
-`,
+		runGenAllE4,
+		"CaseBlankRecvWithPkgT",
 		"42 hello\ntrue false\n",
 	],
 	[
 		"blank and renamed receiver type parameters of one type",
-		`package main
-import "fmt"
-type Pair[A any, B any] struct{ a A; b B }
-func (p Pair[_, _]) M() { fmt.Println(p.a, p.b) }
-func (p Pair[X, _]) F() X { return p.a }
-func (p Pair[_, Y]) K() Pair[Y, Y] { return Pair[Y, Y]{p.b, p.b} }
-func main() { p := Pair[int, string]{1, "s"}; p.M(); fmt.Println(p.F(), p.K()) }
-`,
+		runGenAllE4,
+		"CaseBlankAndRenamedRecv",
 		"1 s\n1 {s s}\n",
 	],
 	[
 		"generic calls inferred from blank receiver type parameters",
-		`package main
-import "fmt"
-func Zero[T any](x T) T { var z T; return z }
-type Pair[A any, B any] struct{ a A; b B }
-func (p Pair[_, _]) M() { fmt.Printf("%q %v\\n", Zero(p.b), Zero(p.a)) }
-func (p *Pair[_, Y]) Set(y Y) { p.b = y; p.a = Zero(p.a) }
-func main() { p := Pair[int, string]{1, "s"}; p.M(); p.Set("t"); fmt.Println(p) }
-`,
+		runGenAllE4,
+		"CaseGenCallsInferredBlank",
 		'"" 0\n{0 t}\n',
 	],
 	[
 		"swapped receiver type parameter names with a peer constraint",
-		`package main
-import "fmt"
-type Pair[A any, B interface{ ~[]A }] struct{ a A; b B }
-func (p Pair[B, A]) M() B { return p.b[0] }
-func main() { fmt.Println(Pair[int, []int]{1, []int{99}}.M()) }
-`,
+		runGenAllE4,
+		"CaseSwappedRecvPeer",
 		"99\n",
 	],
 	[
 		"a peer constraint used inside a method of a generic type",
-		`package main
-import "fmt"
-type Pair[A any, B interface{ ~[]A }] struct{ a A; b B }
-func (p Pair[A, B]) M() int { var x B = p.b; return len(x) }
-func main() { fmt.Println(Pair[int, []int]{1, []int{99}}.M()) }
-`,
+		runGenAllE4,
+		"CasePeerInMethod",
 		"1\n",
 	],
 	[
 		"a type parameter compared with an interface it implements",
-		`package main
-import "fmt"
-type I interface{ Foo() }
-type X int
-func (X) Foo() {}
-func f[T interface{ ~int; Foo() }](a T, b I) bool { return a == b }
-func g[T interface{ ~int; Foo() }](a I, b T) bool { return a != b }
-func main() { fmt.Println(f(X(1), X(1)), g(X(1), X(2))) }
-`,
+		runGenAllE4,
+		"CaseTypeParamCmpImplIface",
 		"true true\n",
 	],
 	[
 		"a variadic call inferring from every argument",
-		`package main
-import "fmt"
-func f[T any](a ...T) T { var z T; if len(a) > 0 { z = a[len(a)-1] }; return z }
-func g[T any](a T, b ...T) T { return a }
-type MyInt int
-func main() {
-	fmt.Printf("%T %v\\n", f(1, 2.5), f(1, 2.5))
-	fmt.Printf("%T\\n", g(1, 2.5, 3))
-	var m MyInt = 3
-	fmt.Printf("%T %T\\n", f(m, 4), f(4, m))
-	xs := []int{1, 2}
-	fmt.Printf("%T %T\\n", f(xs...), g(1, xs...))
-}
-`,
+		runGenAllE4,
+		"CaseVariadicInferEveryArg",
 		"float64 2.5\nfloat64\nmain.MyInt main.MyInt\nint int\n",
 	],
 ]) {
-	test(`${name} works`, () => assertAllTargetsOutput(src, out));
+	test(`${name} works`, () => suite(fnName, out));
 }
 
 // Instantiated generic aliases in expression position.
-for (const [name, src, out] of [
-	[
-		"an instantiated alias converts a value",
-		`package main
-import "fmt"
-type B[T any] struct{ V T }
-type Alias[T any] = B[T]
-func main() {
-	b := B[int]{5}
-	fmt.Println(Alias[int](b))
-}
-`,
-		"{5}\n",
-	],
+for (const [name, fnName, out] of [
+	["an instantiated alias converts a value", "CaseInstAliasConv", "{5}\n"],
 	[
 		"an instantiated alias is a method-expression base",
-		`package main
-import "fmt"
-type B[T any] struct{ V T }
-func (b B[T]) Get() T { return b.V }
-type Alias[T any] = B[T]
-func main() {
-	fmt.Println(Alias[int].Get(B[int]{6}))
-}
-`,
+		"CaseInstAliasMethodExpr",
 		"6\n",
 	],
 	[
 		"a generic alias of a generic type is a method-expression base",
-		`package main
-import "fmt"
-type Box[T any] struct{ V T }
-func (b Box[T]) Get() T { return b.V }
-type A[T any] = Box[T]
-func main() {
-	f := A[int].Get
-	_ = A[int].Get(Box[int]{1})
-	fmt.Println(f(Box[int]{1}))
-}
-`,
+		"CaseGenAliasMethodExpr",
 		"1\n",
 	],
 	[
 		"a pointer to an instantiated alias is a method-expression base",
-		`package main
-import "fmt"
-type B[T any] struct{ V T }
-func (b *B[T]) Set(v T) { b.V = v }
-type Alias[T any] = B[T]
-func main() {
-	b := &B[int]{}
-	(*Alias[int]).Set(b, 4)
-	fmt.Println(b.V)
-}
-`,
+		"CasePtrInstAliasMethodExpr",
 		"4\n",
 	],
 	[
 		"an instantiated alias stays usable in assertions and literals",
-		`package main
-import "fmt"
-type B[T any] struct{ V T }
-type Alias[T any] = B[T]
-func main() {
-	var x any = Alias[int]{5}
-	_, ok := x.(Alias[int])
-	fmt.Println(ok, Alias[int]{5})
-}
-`,
+		"CaseInstAliasAssertLit",
 		"true {5}\n",
 	],
 ]) {
-	test(`${name}`, () => assertAllTargetsOutput(src, out));
+	test(`${name}`, () => runGenAllE3(fnName, out));
 }
 
 // ═════════════════════════════════════════════════════════════
@@ -6650,88 +6360,59 @@ func main() { println(f()) }
 // Local names by binding
 // ═════════════════════════════════════════════════════════════
 
-section("Generics — renamed bindings of type-parameter type");
+const runGenJsTail = lazyOutputSuite(
+	`package main
 
-test("a local named like a JS literal and typed T reads back as itself", async () => {
-	await assertJsTargetsOutput(
-		`package main
-import "fmt"
-func f[T any](x T) T { true := x; return true }
-func g[T any](x T) T { yield := x; return yield }
-func h[T any](x T) T { var true T = x; return true }
-func k[T any](true T) T { return true }
-func main() {
-	fmt.Println(f(42), g(43), h(44), k(45))
-}`,
-		"42 43 44 45\n",
-	);
-});
+import (
+	"fmt"
+	"slices"
+)
 
-test("control: a renamed local of a concrete type reads back as itself", async () => {
-	await assertJsTargetsOutput(
-		`package main
-import "fmt"
-func f(x int) int { true := x; return true }
-func g(x []int) []int { true := x; return true }
-func main() {
-	fmt.Println(f(7), g([]int{1, 2}))
-}`,
-		"7 [1 2]\n",
-	);
-});
+func fRen[T any](x T) T     { true := x; return true }
+func gRen[T any](x T) T     { yield := x; return yield }
+func hRen[T any](x T) T     { var true T = x; return true }
+func kRen[T any](true T) T  { return true }
 
-test("a renamed struct local of type T is still cloned on read", async () => {
-	await assertJsTargetsOutput(
-		`package main
-import "fmt"
-type P struct{ A int }
-func f[T any](x T) (T, T) { true := x; y := true; return true, y }
-func main() {
-	a, b := f(P{3})
-	a2, b2 := f(P{4})
+func CaseRenamedBindingTypeParam() {
+	println(fRen(42), gRen(43), hRen(44), kRen(45))
+}
+
+func fConc(x int) int     { true := x; return true }
+func gConc(x []int) []int { true := x; return true }
+
+func CaseRenamedBindingConcrete() {
+	fmt.Println(fConc(7), gConc([]int{1, 2}))
+}
+
+type PClone struct{ A int }
+func fClone[T any](x T) (T, T) { true := x; y := true; return true, y }
+
+func CaseRenamedStructCloneOnRead() {
+	a, b := fClone(PClone{3})
+	a2, b2 := fClone(PClone{4})
 	fmt.Println(a, b, a2, b2)
-}`,
-		"{3} {3} {4} {4}\n",
-	);
-});
+}
 
-section("Generics — typed arrays by resolved element type");
+func FInt32Tp[int32 any](x int32) []int32    { return []int32{x} }
+func GInt32Tp[int32 any](x int32) []int32    { s := make([]int32, 1); s[0] = x; return s }
+func HInt32Tp[int32 any](x int32) [1]int32   { return [1]int32{x} }
 
-test("a type parameter named int32 is not the int32 element type", async () => {
-	await assertJsTargetsOutput(
-		`package main
-import "fmt"
-func F[int32 any](x int32) []int32 { return []int32{x} }
-func G[int32 any](x int32) []int32 { s := make([]int32, 1); s[0] = x; return s }
-func H[int32 any](x int32) [1]int32 { return [1]int32{x} }
-func main() {
-	fmt.Println(F("ok")[0], G("ok2")[0], H("ok3")[0])
-}`,
-		"ok ok2 ok3\n",
-	);
-});
+func CaseTypeParamInt32NotElement() {
+	println(FInt32Tp("ok")[0], GInt32Tp("ok2")[0], HInt32Tp("ok3")[0])
+}
 
-test("control: a real int32 slice stays a typed array", async () => {
-	await assertJsTargetsOutput(
-		`package main
-import "fmt"
-func F[T any](x T) []int32 { return []int32{2147483647} }
-func main() {
-	s := F(1)
+func FRealInt32[T any](x T) []int32 { return []int32{2147483647} }
+
+func CaseControlRealInt32Slice() {
+	s := FRealInt32(1)
 	s[0]++
-	fmt.Println(s[0])
-}`,
-		"-2147483648\n",
-	);
-});
+	println(s[0])
+}
 
-test("append on a type-parameter byte slice allocates a typed array", async () => {
-	await assertJsTargetsOutput(
-		`package main
-import "fmt"
 func doAppendTp[S ~[]byte](s S, x string) S { return append(s, x...) }
-func appv[S ~[]byte](s S, v []byte) S { return append(s, v...) }
-func main() {
+func appv[S ~[]byte](s S, v []byte) S       { return append(s, v...) }
+
+func CaseAppendTypeParamByteSlice() {
 	var nilB []byte
 	a := doAppendTp(nilB, "hi")
 	a[0] += 200
@@ -6744,17 +6425,11 @@ func main() {
 	c = appv(c, []byte{255})
 	c[0]++
 	fmt.Println(c)
-}`,
-		"[48 49]\n[0 2]\n[0]\n",
-	);
-});
+}
 
-test("append of an element on S ~[]E allocates by the instantiated element kind", async () => {
-	await assertJsTargetsOutput(
-		`package main
-import "fmt"
 func app1[S ~[]E, E any](s S, e E) S { return append(s, e) }
-func main() {
+
+func CaseAppendElementTypedKind() {
 	a := app1([]int32(nil), int32(2147483647))
 	a[0]++
 	fmt.Println(a)
@@ -6763,19 +6438,13 @@ func main() {
 	fmt.Println(b)
 	c := app1([]int(nil), 5)
 	fmt.Println(c)
-}`,
-		"[-2147483648]\n[0]\n[5]\n",
-	);
-});
+}
 
-test("copy on a type-parameter slice clones struct and array elements", async () => {
-	await assertJsTargetsOutput(
-		`package main
-import "fmt"
 type St struct{ A int }
-func cpS[S ~[]St](dst, src S) { copy(dst, src) }
-func cp[E any](dst, src []E) { copy(dst, src) }
-func main() {
+func cpS[S ~[]St](dst, src S)  { copy(dst, src) }
+func cp[E any](dst, src []E)   { copy(dst, src) }
+
+func CaseCopyTypeParamSliceClones() {
 	a := []St{{1}, {2}}
 	b := []St{{99}, {2}}
 	cpS(b, a)
@@ -6790,19 +6459,12 @@ func main() {
 	q := []int{9, 8, 7}
 	cp(p, q)
 	fmt.Println(p)
-}`,
-		"[{99} {2}] [{1} {2}]\n[[7]] [[0]]\n[9 8]\n",
-	);
-});
+}
 
-test("append(dst, src...) on a type parameter clones struct elements", async () => {
-	await assertJsTargetsOutput(
-		`package main
-import "fmt"
-type St struct{ A int }
-func ap[E any](dst, src []E) []E { return append(dst, src...) }
-func apS[S ~[]E, E any](dst, src S) S { return append(dst, src...) }
-func main() {
+func ap[E any](dst, src []E) []E              { return append(dst, src...) }
+func apS[S ~[]E, E any](dst, src S) S         { return append(dst, src...) }
+
+func CaseAppendSpreadClonesStruct() {
 	t := []St{{5}}
 	r := ap([]St{{1}}, t)
 	t[0].A = 0
@@ -6815,28 +6477,21 @@ func main() {
 	r3 := ap([][1]int(nil), v)
 	v[0][0] = 0
 	fmt.Println(r3, v)
-}`,
-		"[{1} {5}] [{0}]\n[{6}] [{0}]\n[[3]] [[0]]\n",
-	);
-});
+}
 
-test("append and copy in generic struct methods size and clone by the element type", async () => {
-	await assertJsTargetsOutput(
-		`package main
-import "fmt"
-type St struct{ A int }
-type Stack[E any] struct{ items []E }
-func (s *Stack[E]) Push(e E) { s.items = append(s.items, e) }
-func (s *Stack[E]) PushAll(es []E) { s.items = append(s.items, es...) }
-func (s *Stack[E]) Fill(es []E) { copy(s.items, es) }
-func wrap[E any](e E) []E { var r []E; r = append(r, e); return r }
-func two[E any](e E) []E { return wrap(e) }
-func main() {
-	var a Stack[int16]
+type StackT[E any] struct{ items []E }
+func (s *StackT[E]) Push(e E)      { s.items = append(s.items, e) }
+func (s *StackT[E]) PushAll(es []E) { s.items = append(s.items, es...) }
+func (s *StackT[E]) Fill(es []E)   { copy(s.items, es) }
+func wrap[E any](e E) []E          { var r []E; r = append(r, e); return r }
+func two[E any](e E) []E           { return wrap(e) }
+
+func CaseAppendCopyStructMethods() {
+	var a StackT[int16]
 	a.Push(32767)
 	a.items[0]++
 	fmt.Println(a.items)
-	var c Stack[St]
+	var c StackT[St]
 	t := []St{{1}}
 	c.PushAll(t)
 	t[0].A = 5
@@ -6846,75 +6501,61 @@ func main() {
 	x[0]++
 	fmt.Println(x)
 	fmt.Println(two(300), two("s"))
-}`,
-		"[-32768]\n[{8}] [{5}]\n[0]\n[300] [s]\n",
-	);
-});
+}
 
-test("make on a type-parameter slice allocates by the instantiated element kind", async () => {
-	await assertJsTargetsOutput(
-		`package main
-import "fmt"
-type St struct{ A int }
-func mk[E any](n int) []E { return make([]E, n) }
-func mkc[E any](n, c int) []E { return make([]E, n, c) }
-func mkS[S ~[]E, E any](n int) S { return make(S, n) }
-func mkSc[S ~[]E, E any](n int) S { return make(S, n, n+2) }
-func outer[E any](n int) []E { return mk[E](n) }
-type Buf[E any] struct{ b []E }
-func (b *Buf[E]) Init(n int) { b.b = make([]E, n) }
-func main() {
-	c := mk[int16](1)
+func mkT[E any](n int) []E              { return make([]E, n) }
+func mkcT[E any](n, c int) []E          { return make([]E, n, c) }
+func mkST[S ~[]E, E any](n int) S       { return make(S, n) }
+func mkScT[S ~[]E, E any](n int) S      { return make(S, n, n+2) }
+func outerT[E any](n int) []E           { return mkT[E](n) }
+type BufT[E any] struct{ b []E }
+func (b *BufT[E]) Init(n int) { b.b = make([]E, n) }
+
+func CaseMakeTypeParamSliceKind() {
+	c := mkT[int16](1)
 	c[0] = -32768
 	c[0]--
 	fmt.Println(c)
-	d := mkc[uint8](1, 4)
+	d := mkcT[uint8](1, 4)
 	d[0]--
 	d = append(d, 255)
 	d[1]++
 	fmt.Println(d, len(d), cap(d))
-	e := mkS[[]int32](1)
+	e := mkST[[]int32](1)
 	e[0]--
 	e[0] -= 2147483647
 	e[0]--
 	fmt.Println(e)
-	f := mkSc[[]uint16](1)
+	f := mkScT[[]uint16](1)
 	f[0]--
 	fmt.Println(f, cap(f))
-	g := outer[int8](2)
+	g := outerT[int8](2)
 	g[1] -= 127
 	g[1] -= 2
 	fmt.Println(g)
-	var bb Buf[uint32]
+	var bb BufT[uint32]
 	bb.Init(1)
 	bb.b[0]--
 	fmt.Println(bb.b)
-	s := mk[St](2)
+	s := mkT[St](2)
 	s[0].A = 5
-	a := mk[[2]int](2)
+	a := mkT[[2]int](2)
 	a[0][1] = 5
-	fmt.Println(s, a, mk[int](1), mk[string](1), mk[*int](1))
-}`,
-		"[32767]\n[255 0] 2 4\n[2147483647]\n[65535] 3\n[0 127]\n[4294967295]\n[{5} {0}] [[0 5] [0 0]] [0] [] [<nil>]\n",
-	);
-});
+	fmt.Println(s, a, mkT[int](1), mkT[string](1), mkT[*int](1))
+}
 
-test("slice literals of type-parameter elements use the instantiated element kind", async () => {
-	await assertJsTargetsOutput(
-		`package main
-import "fmt"
-type St struct{ A int }
-func lit[E any](a, b E) []E { return []E{a, b} }
-func empty[E any](a E) []E { s := []E{}; s = append(s, a); return s }
-func litS[S ~[]E, E any](a E) S { return S{a} }
-func keyedS[S ~[]E, E any](a E) S { return S{1: a} }
-func nested[E any](a E) [][]E { return [][]E{{a}} }
-func keyed[E any](a E) []E { return []E{2: a, 0: a} }
-func sparse[E any](a E) []E { return []E{40: a} }
-func inMap[E any](a E) map[string][]E { return map[string][]E{"x": {a}} }
-type Box[E any] struct{ s []E }
-func boxes[E any](a E) []Box[E] { return []Box[E]{{s: []E{a}}} }
-func main() {
+func lit[E any](a, b E) []E            { return []E{a, b} }
+func empty[E any](a E) []E             { s := []E{}; s = append(s, a); return s }
+func litS[S ~[]E, E any](a E) S        { return S{a} }
+func keyedS[S ~[]E, E any](a E) S      { return S{1: a} }
+func nested[E any](a E) [][]E          { return [][]E{{a}} }
+func keyed[E any](a E) []E             { return []E{2: a, 0: a} }
+func sparse[E any](a E) []E            { return []E{40: a} }
+func inMap[E any](a E) map[string][]E  { return map[string][]E{"x": {a}} }
+type BoxLit[E any] struct{ s []E }
+func boxes[E any](a E) []BoxLit[E]     { return []BoxLit[E]{{s: []E{a}}} }
+
+func CaseSliceLitTypeParamElemKind() {
 	l := lit[uint8](255, 0)
 	l[0]++
 	fmt.Println(l)
@@ -6949,45 +6590,29 @@ func main() {
 	st := lit(St{1}, St{2})
 	st[0].A = 9
 	fmt.Println(st, lit(1, 2), lit("a", "b"), lit([2]int{1, 2}, [2]int{}))
-}`,
-		"[0 0]\n[0]\n[-32768] [65535 0]\n[[0]]\n[127 -1 -128]\n255 0 41\nmap[x:[-2147483648]] [0]\n[1.6777216e+07 0.1]\n[{9} {2}] [1 2] [a b] [[1 2] [0 0]]\n",
-	);
-});
+}
 
-test("literals of named slice types with methods keep the element kind", async () => {
-	await assertJsTargetsOutput(
-		`package main
-import "fmt"
-type B []uint8
-func (b B) M() int { return len(b) }
-type V[E any] []E
-func (v V[E]) Len() int { return len(v) }
-func vlit[E any](a E) V[E] { return V[E]{a} }
-func vkey[E any](a E) V[E] { return V[E]{1: a} }
-func main() {
-	b := B{255}
+type BSlice []uint8
+func (b BSlice) M() int             { return len(b) }
+type VSlice[E any] []E
+func (v VSlice[E]) Len() int        { return len(v) }
+func vlit[E any](a E) VSlice[E]     { return VSlice[E]{a} }
+func vkey[E any](a E) VSlice[E]     { return VSlice[E]{1: a} }
+
+func CaseNamedSliceLiteralsWithMethods() {
+	b := BSlice{255}
 	b[0]++
 	v := vlit[uint8](255)
 	v[0]++
 	w := vkey[int16](32767)
 	w[1]++
 	fmt.Println(b, b.M(), v, v.Len(), w)
-	x := V[int16]{32767}
+	x := VSlice[int16]{32767}
 	x[0]++
 	fmt.Println(x, vlit("s"))
-}`,
-		"[0] 1 [0] 1 [0 -32768]\n[-32768] [s]\n",
-	);
-});
+}
 
-test("slices.Repeat, Grow and Concat keep the element kind", async () => {
-	await assertJsTargetsOutput(
-		`package main
-import (
-	"fmt"
-	"slices"
-)
-func main() {
+func CaseSlicesRepeatGrowConcatKind() {
 	w := slices.Repeat([]uint8{200}, 2)
 	w[0] += 100
 	fmt.Println(w)
@@ -6998,7 +6623,90 @@ func main() {
 	cc := slices.Concat([]uint8{255}, []uint8{1})
 	cc[0]++
 	fmt.Println(cc)
-}`,
+}
+
+func main() {}
+`,
+	{ targets: ["js", "both"] },
+);
+
+section("Generics — renamed bindings of type-parameter type");
+
+test("a local named like a JS literal and typed T reads back as itself", async () => {
+	await runGenJsTail("CaseRenamedBindingTypeParam", "42 43 44 45\n");
+});
+
+test("control: a renamed local of a concrete type reads back as itself", async () => {
+	await runGenJsTail("CaseRenamedBindingConcrete", "7 [1 2]\n");
+});
+
+test("a renamed struct local of type T is still cloned on read", async () => {
+	await runGenJsTail("CaseRenamedStructCloneOnRead", "{3} {3} {4} {4}\n");
+});
+
+section("Generics — typed arrays by resolved element type");
+
+test("a type parameter named int32 is not the int32 element type", async () => {
+	await runGenJsTail("CaseTypeParamInt32NotElement", "ok ok2 ok3\n");
+});
+
+test("control: a real int32 slice stays a typed array", async () => {
+	await runGenJsTail("CaseControlRealInt32Slice", "-2147483648\n");
+});
+
+test("append on a type-parameter byte slice allocates a typed array", async () => {
+	await runGenJsTail("CaseAppendTypeParamByteSlice", "[48 49]\n[0 2]\n[0]\n");
+});
+
+test("append of an element on S ~[]E allocates by the instantiated element kind", async () => {
+	await runGenJsTail("CaseAppendElementTypedKind", "[-2147483648]\n[0]\n[5]\n");
+});
+
+test("copy on a type-parameter slice clones struct and array elements", async () => {
+	await runGenJsTail(
+		"CaseCopyTypeParamSliceClones",
+		"[{99} {2}] [{1} {2}]\n[[7]] [[0]]\n[9 8]\n",
+	);
+});
+
+test("append(dst, src...) on a type parameter clones struct elements", async () => {
+	await runGenJsTail(
+		"CaseAppendSpreadClonesStruct",
+		"[{1} {5}] [{0}]\n[{6}] [{0}]\n[[3]] [[0]]\n",
+	);
+});
+
+test("append and copy in generic struct methods size and clone by the element type", async () => {
+	await runGenJsTail(
+		"CaseAppendCopyStructMethods",
+		"[-32768]\n[{8}] [{5}]\n[0]\n[300] [s]\n",
+	);
+});
+
+test("make on a type-parameter slice allocates by the instantiated element kind", async () => {
+	await runGenJsTail(
+		"CaseMakeTypeParamSliceKind",
+		"[32767]\n[255 0] 2 4\n[2147483647]\n[65535] 3\n[0 127]\n[4294967295]\n[{5} {0}] [[0 5] [0 0]] [0] [] [<nil>]\n",
+	);
+});
+
+test("slice literals of type-parameter elements use the instantiated element kind", async () => {
+	await runGenJsTail(
+		"CaseSliceLitTypeParamElemKind",
+		"[0 0]\n[0]\n[-32768] [65535 0]\n[[0]]\n[127 -1 -128]\n255 0 41\nmap[x:[-2147483648]] [0]\n[1.6777216e+07 0.1]\n[{9} {2}] [1 2] [a b] [[1 2] [0 0]]\n",
+	);
+});
+
+test("literals of named slice types with methods keep the element kind", async () => {
+	await runGenJsTail(
+		"CaseNamedSliceLiteralsWithMethods",
+		"[0] 1 [0] 1 [0 -32768]\n[-32768] [s]\n",
+	);
+});
+
+test("slices.Repeat, Grow and Concat keep the element kind", async () => {
+	await runGenJsTail(
+		"CaseSlicesRepeatGrowConcatKind",
 		"[44 200]\n[-32768]\n[0 1]\n",
 	);
 });

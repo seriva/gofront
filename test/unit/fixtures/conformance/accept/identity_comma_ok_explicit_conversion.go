@@ -1,6 +1,5 @@
 package main
 
-import "fmt"
 
 type A struct{ X int }
 
@@ -11,11 +10,11 @@ func main() {
 
 	a, ok := x.(A)
 	u = struct{ X int }(a)
-	fmt.Println(u.X, ok)
+	println(u.X, ok)
 
 	b, ok := m["k"]
 	u = struct{ X int }(b)
-	fmt.Println(u.X, ok)
+	println(u.X, ok)
 }
 
 // Output:

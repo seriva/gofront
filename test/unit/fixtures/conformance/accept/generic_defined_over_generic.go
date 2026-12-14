@@ -1,6 +1,5 @@
 package main
 
-import "fmt"
 
 type List[T any] []T
 type IntList List[int]
@@ -20,7 +19,7 @@ func main() {
 	w := Wrap[int]{4, 5}
 	w = append(w, 6)
 	s := SI{Key: "a", Val: 1}
-	fmt.Println(len(l), l[2], len(w), w[2], s.Name(), s.Val)
+	println(len(l), l[2], len(w), w[2], s.Name(), s.Val)
 }
 
 // Output:

@@ -9,7 +9,6 @@ import {
 	assertContains,
 	assertEqual,
 	section,
-	summarize,
 	test,
 	withTempDir,
 } from "../helpers.js";
@@ -456,5 +455,3 @@ func BenchmarkX(b *testing.B) {
 		},
 	);
 });
-
-await summarize();

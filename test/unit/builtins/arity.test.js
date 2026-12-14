@@ -5,7 +5,6 @@ import {
 	assertErrorContains,
 	compile,
 	section,
-	summarize,
 	test,
 } from "../helpers.js";
 
@@ -129,5 +128,3 @@ func main() {
 		"3 3 2 3 1 2\n1 2 0\n[0 0 0] 0\n",
 	);
 });
-
-summarize();

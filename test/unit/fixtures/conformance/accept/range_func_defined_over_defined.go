@@ -1,6 +1,5 @@
 package main
 
-import "fmt"
 
 type Seq func(func(int) bool)
 type Seq2 Seq
@@ -16,9 +15,9 @@ func main() {
 		yield(2)
 	}
 	for v := range s {
-		fmt.Println(v)
+		println(v)
 	}
-	var g G = func() { fmt.Println("hi") }
+	var g G = func() { println("hi") }
 	g()
 }
 

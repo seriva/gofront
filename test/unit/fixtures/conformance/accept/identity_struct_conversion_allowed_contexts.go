@@ -1,6 +1,5 @@
 package main
 
-import "fmt"
 
 type A struct{ X int }
 
@@ -39,10 +38,10 @@ func main() {
 	arr := [2]A{u, {4}}
 	m := map[string]struct{ X int }{"k": a}
 
-	fmt.Println(v1.X, v2.X, as1.X, as2.X)
-	fmt.Println(h1.U.X, h2.U.X, g1.P.X, g2.P.X)
-	fmt.Println(s[0].X, s[1].X, arr[0].X, arr[1].X, m["k"].X)
-	fmt.Println(take(a), takeA(u), ret(a).X, retA(u).X)
+	println(v1.X, v2.X, as1.X, as2.X)
+	println(h1.U.X, h2.U.X, g1.P.X, g2.P.X)
+	println(s[0].X, s[1].X, arr[0].X, arr[1].X, m["k"].X)
+	println(take(a), takeA(u), ret(a).X, retA(u).X)
 }
 
 // Output:
