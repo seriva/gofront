@@ -11,6 +11,7 @@ import {
 	assertThrows,
 	assertWasmProgramOutput,
 	compileHybridProject,
+	lazyHybridProjectSuite,
 	section,
 	test,
 } from "../helpers.js";
@@ -82,18 +83,32 @@ func Same(a, b *Body) bool {
 
 section("WASM Boundary — hybrid project linking (5c)");
 
-test("hybrid project links one app.wasm and splices the facade into app.js", async () => {
-	const res = await compileHybridProject({
+const runPhysicsSuite = lazyHybridProjectSuite(
+	{
 		"mathx/vec.go": MATHX_BOTH,
 		"physics/body.go": PHYSICS_WASM,
+		"bag/bag.go": `//gofront:target wasm
+package bag
+
+type Bag struct {
+	Tags []int
+	Grid [2]int
+}
+
+func NewBag() *Bag { return &Bag{Tags: []int{1, 2}, Grid: [2]int{3, 4}} }
+func (b *Bag) Sum() int { return b.Tags[0] + b.Tags[1] + b.Grid[0] + b.Grid[1] }
+`,
 		"main.go": `package main
 
 import (
+	"./bag"
 	"./mathx"
 	"./physics"
 )
 
-func main() {
+var World = physics.NewBody(mathx.Vec3{}, 1)
+
+func CaseLink() {
 	b := physics.NewBody(mathx.Vec3{X: 1}, 2)
 	b.Kick(mathx.Vec3{X: 3, Y: 4, Z: 0})
 	b.Step(0.5)
@@ -102,8 +117,59 @@ func main() {
 	physics.Translate(&v, mathx.Vec3{X: 1, Y: 2, Z: 3})
 	println(v.X, v.Y, v.Z)
 }
+
+func CaseBothStruct() {
+	v := mathx.Vec3{X: 1, Y: 1, Z: 1}
+	physics.Translate(&v, mathx.Vec3{X: 1, Y: 2, Z: 3})
+	println(v.X, v.Y, v.Z)
+}
+
+func CaseHandles() {
+	w := World
+	println(w == World, physics.Same(w, World))
+}
+
+func CaseAggregateViews() {
+	b := physics.NewBody(mathx.Vec3{}, 1)
+	b.Pos.X = 5
+	b.Pos.X += 1
+	println(b.Pos.X)
+	g := bag.NewBag()
+	g.Tags[0] = 9
+	g.Grid[1] = 40
+	println(g.Sum())
+}
+
+func CaseConsts() {
+	println(physics.Gravity, physics.MaxBodies)
+}
+
+func main() {}
 `,
-	});
+	},
+	{
+		exports: [
+			"Vec3",
+			"Translate",
+			"Dot",
+			"Body",
+			"NewBody",
+			"Same",
+			"Energy",
+			"Gravity",
+			"MaxBodies",
+			"NewBag",
+			"CaseLink",
+			"CaseBothStruct",
+			"CaseHandles",
+			"CaseAggregateViews",
+			"CaseConsts",
+		],
+	},
+);
+
+test("hybrid project links one app.wasm and splices the facade into app.js", async () => {
+	const res = await runPhysicsSuite("CaseLink");
 	assert(res.wasm instanceof Uint8Array, "expected linked wasm bytes");
 	assert(res.wasm.length > 0, "wasm should not be empty");
 	assert(!res.js.includes("__GOFRONT_WASM_UNIT"), "marker must be replaced");
@@ -154,26 +220,73 @@ func Fail() { panic("kaboom") }
 func Echo(v any) any { return v }
 `;
 
-test("primitives round-trip and match JS semantics", async () => {
-	const res = await compileHybridProject(
-		{
-			"prims/prims.go": PRIMS_WASM,
-			"main.go": `package main
+const runPrimsSuite = lazyHybridProjectSuite(
+	{
+		"prims/prims.go": PRIMS_WASM,
+		"inc/inc.go": `//gofront:target wasm
+package inc
 
-import "./prims"
+func Inc(x int64) int64 { return x + 1 }
+`,
+		"counter/counter.go": `//gofront:target wasm
+package counter
 
-func main() {
+type Counter struct{ N int }
+
+func New(n int) *Counter { return &Counter{N: n} }
+func (c *Counter) Add(d int) int { c.N += d; return c.N }
+func (c *Counter) Set(i int, v float32) float32 { c.N = i; return v * 2 }
+`,
+		"main.go": `package main
+
+import (
+	"fmt"
+	"./counter"
+	"./inc"
+	"./prims"
+)
+
+func CasePrimitives() {
 	println(prims.AddInt(2, 3), prims.Negate(true), prims.Half(5), prims.Greet("bob"))
 	println(prims.AddI32(2147483647, 1), prims.Byte(255), prims.HalfF32(1))
 	q, r := prims.Divmod(7, 2)
 	println(q, r)
 }
+
+func CaseInc() {
+	var v int64 = 1 << 60
+	fmt.Println(inc.Inc(v))
+}
+
+func CaseCounter() {
+	println(counter.New(1).Add(2))
+}
+
+func main() {}
 `,
-		},
-		{
-			exports: ["AddInt", "Negate", "Half", "Greet", "Byte", "Divmod", "Echo"],
-		},
-	);
+	},
+	{
+		exports: [
+			"AddInt",
+			"Negate",
+			"Half",
+			"Greet",
+			"Byte",
+			"Divmod",
+			"Echo",
+			"Big",
+			"Fail",
+			"Inc",
+			"New",
+			"CasePrimitives",
+			"CaseInc",
+			"CaseCounter",
+		],
+	},
+);
+
+test("primitives round-trip and match JS semantics", async () => {
+	const res = await runPrimsSuite("CasePrimitives");
 	assertEqual(res.lines[0], "5 false 2.5 hi bob");
 	assertEqual(res.lines[1], "-2147483648 0 0.5");
 	assertEqual(res.lines[2], "3 1");
@@ -190,61 +303,18 @@ func main() {
 });
 
 test("int64 beyond the safe JS range crosses boundary as BigInt", async () => {
-	const res = await compileHybridProject(
-		{
-			"prims/prims.go": PRIMS_WASM,
-			"main.go": `package main
-
-import "./prims"
-
-func main() { println(prims.AddInt(1, 1)) }
-`,
-		},
-		{ exports: ["Big"] },
-	);
+	const res = await runPrimsSuite();
 	assertEqual(res.mod.Big(), 1n << 53n);
 });
 
 test("wasm package exporting func Inc(x int64) int64 crosses 64-bit BigInt", async () => {
-	const res = await compileHybridProject(
-		{
-			"inc/inc.go": `//gofront:target wasm
-package inc
-
-func Inc(x int64) int64 { return x + 1 }
-`,
-			"main.go": `package main
-
-import (
-	"fmt"
-	"./inc"
-)
-
-func main() {
-	var v int64 = 1 << 60
-	fmt.Println(inc.Inc(v))
-}
-`,
-		},
-		{ exports: ["Inc"] },
-	);
+	const res = await runPrimsSuite("CaseInc");
 	assertEqual(res.lines.join("\n"), "1152921504606846977");
 	assertEqual(res.mod.Inc(1n << 60n), 1152921504606846977n);
 });
 
 test("wasm panic surfaces as a JS Error with the Go message", async () => {
-	const res = await compileHybridProject(
-		{
-			"prims/prims.go": PRIMS_WASM,
-			"main.go": `package main
-
-import "./prims"
-
-func main() { println(prims.AddInt(1, 1)) }
-`,
-		},
-		{ exports: ["Fail"] },
-	);
+	const res = await runPrimsSuite();
 	let caught = null;
 	try {
 		res.mod.Fail();
@@ -256,26 +326,7 @@ func main() { println(prims.AddInt(1, 1)) }
 });
 
 test("handle methods with int params/results take Numbers, not BigInts", async () => {
-	const res = await compileHybridProject(
-		{
-			"counter/counter.go": `//gofront:target wasm
-package counter
-
-type Counter struct{ N int }
-
-func New(n int) *Counter { return &Counter{N: n} }
-func (c *Counter) Add(d int) int { c.N += d; return c.N }
-func (c *Counter) Set(i int, v float32) float32 { c.N = i; return v * 2 }
-`,
-			"main.go": `package main
-
-import "./counter"
-
-func main() { println(counter.New(1).Add(2)) }
-`,
-		},
-		{ exports: ["New"] },
-	);
+	const res = await runPrimsSuite("CaseCounter");
 	assertEqual(res.lines[0], "3");
 	const c = res.mod.New(5);
 	assertEqual(c.Add(7), 12);
@@ -287,26 +338,7 @@ func main() { println(counter.New(1).Add(2)) }
 section("WASM Boundary v1 — struct values from both packages (5a)");
 
 test("both-struct values cross by copy; *T params write back", async () => {
-	const res = await compileHybridProject(
-		{
-			"mathx/vec.go": MATHX_BOTH,
-			"physics/body.go": PHYSICS_WASM,
-			"main.go": `package main
-
-import (
-	"./mathx"
-	"./physics"
-)
-
-func main() {
-	v := mathx.Vec3{X: 1, Y: 1, Z: 1}
-	physics.Translate(&v, mathx.Vec3{X: 1, Y: 2, Z: 3})
-	println(v.X, v.Y, v.Z)
-}
-`,
-		},
-		{ exports: ["Vec3", "Translate", "Dot"] },
-	);
+	const res = await runPhysicsSuite("CaseBothStruct");
 	assertEqual(res.lines[0], "2 3 4");
 	// The both-struct JS class is the plain JS copy, not a handle.
 	const a = new res.mod.Vec3(1, 2, 3);
@@ -360,27 +392,7 @@ func Len2(v mathx.Vec3) float64 { return mathx.Dot(v, v) }
 section("WASM Boundary v1 — opaque handles (5b)");
 
 test("wasm-package structs are opaque handles with stable identity", async () => {
-	const res = await compileHybridProject(
-		{
-			"mathx/vec.go": MATHX_BOTH,
-			"physics/body.go": PHYSICS_WASM,
-			"main.go": `package main
-
-import (
-	"./mathx"
-	"./physics"
-)
-
-var World = physics.NewBody(mathx.Vec3{}, 1)
-
-func main() {
-	w := World
-	println(w == World, physics.Same(w, World))
-}
-`,
-		},
-		{ exports: ["Body", "NewBody", "Same", "Energy", "Vec3"] },
-	);
+	const res = await runPhysicsSuite("CaseHandles");
 	assertEqual(res.lines[0], "true true");
 	const b = res.mod.NewBody(new res.mod.Vec3(1, 2, 3), 4);
 	assert(b instanceof res.mod.Body, "NewBody returns a Body handle");
@@ -406,43 +418,7 @@ func main() {
 });
 
 test("aggregate fields read through a handle are live views into wasm", async () => {
-	const res = await compileHybridProject(
-		{
-			"mathx/vec.go": MATHX_BOTH,
-			"physics/body.go": PHYSICS_WASM,
-			"bag/bag.go": `//gofront:target wasm
-package bag
-
-type Bag struct {
-	Tags []int
-	Grid [2]int
-}
-
-func New() *Bag { return &Bag{Tags: []int{1, 2}, Grid: [2]int{3, 4}} }
-func (b *Bag) Sum() int { return b.Tags[0] + b.Tags[1] + b.Grid[0] + b.Grid[1] }
-`,
-			"main.go": `package main
-
-import (
-	"./bag"
-	"./mathx"
-	"./physics"
-)
-
-func main() {
-	b := physics.NewBody(mathx.Vec3{}, 1)
-	b.Pos.X = 5
-	b.Pos.X += 1
-	println(b.Pos.X)
-	g := bag.New()
-	g.Tags[0] = 9
-	g.Grid[1] = 40
-	println(g.Sum())
-}
-`,
-		},
-		{ exports: ["NewBody", "Vec3", "New"] },
-	);
+	const res = await runPhysicsSuite("CaseAggregateViews");
 	// Go code inside wasm packages already behaves like Go.
 	assertEqual(res.lines.join("\n"), "6\n54");
 	// The JS side must observe the same semantics through a handle.
@@ -451,7 +427,7 @@ func main() {
 	b.Pos.X += 1;
 	assertEqual(b.Pos.X, 6);
 	assert(b.Pos instanceof res.mod.Vec3, "nested view keeps the JS class");
-	const g = res.mod.New();
+	const g = res.mod.NewBag();
 	g.Tags[0] = 9;
 	g.Grid[1] = 40;
 	assertEqual(g.Sum(), 54);
@@ -461,19 +437,7 @@ func main() {
 });
 
 test("wasm-package consts are exposed to JS", async () => {
-	const res = await compileHybridProject(
-		{
-			"mathx/vec.go": MATHX_BOTH,
-			"physics/body.go": PHYSICS_WASM,
-			"main.go": `package main
-
-import "./physics"
-
-func main() { println(physics.Gravity, physics.MaxBodies) }
-`,
-		},
-		{ exports: ["Gravity", "MaxBodies"] },
-	);
+	const res = await runPhysicsSuite("CaseConsts");
 	assertEqual(res.lines[0], "9.81 64");
 	assertEqual(res.mod.Gravity, 9.81);
 	assertEqual(res.mod.MaxBodies, 64);
@@ -539,25 +503,60 @@ func Adder(n int) func(int) int {
 }
 `;
 
-test("slices copy element-wise in both directions", async () => {
-	const res = await compileHybridProject(
-		{
-			"coll/coll.go": COLL_WASM,
-			"main.go": `package main
+const runCollSuite = lazyHybridProjectSuite(
+	{
+		"coll/coll.go": COLL_WASM,
+		"main.go": `package main
 
 import "./coll"
 
-func main() {
+func CaseSlices() {
 	println(coll.Sum([]int{1, 2, 3}), coll.Join([]string{"a", "b"}))
 	d := coll.Doubled([]float64{1.5, 2})
 	println(len(d), d[0], d[1])
 	f := coll.Flags()
 	println(f[0], f[1], f[2])
 }
+
+func CaseSliceViews() {
+	xs := []int{1, 2, 3, 4}
+	fs := []float64{1, 2, 3}
+	ss := []string{"a", "b", "c"}
+	d := coll.Doubled(fs[1:])
+	println(coll.Sum(xs[1:3]), coll.Sum(xs[:0]), len(d), d[0], d[1], coll.Join(ss[1:]))
+}
+
+func CaseCallbacks() {
+	println(coll.Apply(func(x int) int { return x * 10 }, 4))
+	add := coll.Adder(5)
+	println(add(1), add(2))
+	coll.Each([]int{1, 2}, func(x int) { println("got", x) })
+}
+
+func main() {}
 `,
-		},
-		{ exports: ["Sum", "Doubled", "Join", "Flags", "Fill", "Centroid", "Pt"] },
-	);
+	},
+	{
+		exports: [
+			"Sum",
+			"Doubled",
+			"Join",
+			"Flags",
+			"Fill",
+			"Centroid",
+			"Pt",
+			"Apply",
+			"Adder",
+			"Each",
+			"CaseSlices",
+			"CaseSliceViews",
+			"CaseCallbacks",
+		],
+	},
+);
+
+test("slices copy element-wise in both directions", async () => {
+	const res = await runCollSuite("CaseSlices");
 	assertEqual(res.lines.join("\n"), "6 ab\n2 3 4\ntrue false true");
 	assertEqual(res.mod.Sum([10, 20, 12]), 42);
 	assertEqual(res.mod.Sum(new Int32Array([1, 2, 3])), 6);
@@ -573,42 +572,12 @@ func main() {
 });
 
 test("JS slice views cross into wasm element-wise (Task 0.20)", async () => {
-	const res = await compileHybridProject({
-		"coll/coll.go": COLL_WASM,
-		"main.go": `package main
-
-import "./coll"
-
-func main() {
-	xs := []int{1, 2, 3, 4}
-	fs := []float64{1, 2, 3}
-	ss := []string{"a", "b", "c"}
-	d := coll.Doubled(fs[1:])
-	println(coll.Sum(xs[1:3]), coll.Sum(xs[:0]), len(d), d[0], d[1], coll.Join(ss[1:]))
-}
-`,
-	});
+	const res = await runCollSuite("CaseSliceViews");
 	assertEqual(res.lines.join("\n"), "5 0 2 4 6 bc");
 });
 
 test("func values cross as callbacks in both directions", async () => {
-	const res = await compileHybridProject(
-		{
-			"coll/coll.go": COLL_WASM,
-			"main.go": `package main
-
-import "./coll"
-
-func main() {
-	println(coll.Apply(func(x int) int { return x * 10 }, 4))
-	add := coll.Adder(5)
-	println(add(1), add(2))
-	coll.Each([]int{1, 2}, func(x int) { println("got", x) })
-}
-`,
-		},
-		{ exports: ["Apply", "Adder", "Each"] },
-	);
+	const res = await runCollSuite("CaseCallbacks");
 	assertEqual(res.lines.join("\n"), "40\n6 7\ngot 1\ngot 2");
 	assertEqual(
 		res.mod.Apply((x) => x + 1, 41),
@@ -685,10 +654,9 @@ func Touch() {}`,
 
 section("WASM Boundary v2 — Phase 2 types (Task H6.2)");
 
-test("error crossing the boundary preserves identity and message", async () => {
-	const res = await compileHybridProject(
-		{
-			"errpkg/errpkg.go": `//gofront:target wasm
+const runPhase2ASuite = lazyHybridProjectSuite(
+	{
+		"errpkg/errpkg.go": `//gofront:target wasm
 package errpkg
 import "errors"
 
@@ -705,36 +673,7 @@ func CheckStatic(err error) bool {
 	return errors.Is(err, ErrStatic)
 }
 `,
-			"main.go": `package main
-import "./errpkg"
-func main() { _ = errpkg.MakeErr }
-`,
-		},
-		{ exports: ["MakeErr", "GetStatic", "CheckStatic"] },
-	);
-
-	assertEqual(res.mod.MakeErr(""), null);
-	const err = res.mod.MakeErr("boom");
-	assert(err instanceof Error, "must be Error instance");
-	assertEqual(err.message, "boom");
-	assert(err.__ref !== undefined, "must have __ref");
-
-	const stat = res.mod.GetStatic();
-	assertEqual(stat.message, "static error");
-	assertEqual(res.mod.CheckStatic(stat), true);
-	assertEqual(res.mod.CheckStatic(err), false);
-	assertEqual(res.mod.CheckStatic(null), false);
-
-	assertThrows(
-		() => res.mod.CheckStatic(new Error("static error")),
-		"GoFront: expected a WASM-owned error",
-	);
-});
-
-test("map crosses the boundary with insertion order and mutation isolation", async () => {
-	const res = await compileHybridProject(
-		{
-			"mappkg/mappkg.go": `//gofront:target wasm
+		"mappkg/mappkg.go": `//gofront:target wasm
 package mappkg
 
 var Storage = make(map[string]int)
@@ -763,13 +702,213 @@ func SumMap(m map[string]int) int {
 	return total
 }
 `,
-			"main.go": `package main
-import "./mappkg"
-func main() { _ = mappkg.OrderedMap }
+		"mapproj/mapproj.go": `//gofront:target wasm
+package mapproj
+
+func Strs() map[string]int {
+	return map[string]int{"a": 1, "b": 2, "c": 3}
+}
+
+func Ints() map[int64]string {
+	return map[int64]string{10: "x", 20: "y"}
+}
+
+func Empty() map[string]int {
+	return map[string]int{}
+}
+
+func Nil() map[string]int {
+	return nil
+}
 `,
-		},
-		{ exports: ["SetVal", "GetStorage", "OrderedMap", "SumMap"] },
+		"ptrpkg/ptrpkg.go": `//gofront:target wasm
+package ptrpkg
+
+func Inc(p *int) {
+	*p++
+}
+
+func Scale(p *float64, f float64) {
+	*p *= f
+}
+
+func Trap(p *int, shouldTrap bool) {
+	if shouldTrap {
+		panic("kaboom")
+	}
+	*p += 50
+}
+`,
+		"constpkg/constpkg.go": `//gofront:target wasm
+package constpkg
+
+const (
+	Base = 10
+	Multiplier = 3
+	Derived = Base * Multiplier
+	Str = "hello" + " " + "world"
+)
+func Touch() {}
+`,
+		"main.go": `package main
+import "./errpkg"
+import "./mappkg"
+import "./mapproj"
+import "./ptrpkg"
+import "./constpkg"
+func main() {
+	_ = errpkg.MakeErr
+	_ = mappkg.OrderedMap
+	_ = mapproj.Strs
+	_ = ptrpkg.Inc
+	constpkg.Touch()
+}
+`,
+	},
+	{
+		exports: [
+			"MakeErr",
+			"GetStatic",
+			"CheckStatic",
+			"SetVal",
+			"GetStorage",
+			"OrderedMap",
+			"SumMap",
+			"Strs",
+			"Ints",
+			"Empty",
+			"Nil",
+			"Inc",
+			"Scale",
+			"Trap",
+			"Base",
+			"Multiplier",
+			"Derived",
+			"Str",
+		],
+	},
+);
+
+const runPhase2BSuite = lazyHybridProjectSuite(
+	{
+		"anonpkg/anonpkg.go": `//gofront:target wasm
+package anonpkg
+
+func Swap(p struct{ A int; B string }) struct{ A int; B string } {
+	return struct{ A int; B string }{ A: p.A * 2, B: p.B + "!" }
+}
+
+func Mutate(p *struct{ Count int }) {
+	p.Count += 10
+}
+`,
+		"embpkg/embpkg.go": `//gofront:target wasm
+package embpkg
+
+type P struct{ N int }
+
+func Make() struct {
+	P
+	M int
+} {
+	return struct {
+		P
+		M int
+	}{P: P{5}, M: 6}
+}
+`,
+		"pkg1/pkg1.go": `//gofront:target wasm
+package pkg1
+
+type item1 struct { V float64 }
+func (i *item1) Val() float64 { return i.V }
+func GetIface1(v float64) interface{ Val() float64 } { return &item1{V: v} }
+func ConsumeVal(s interface{ Val() float64 }) float64 { return s.Val() }
+`,
+		"pkg2/pkg2.go": `//gofront:target wasm
+package pkg2
+
+type item2 struct { V float64 }
+func (i *item2) Val() float64 { return i.V }
+func GetIface2(v float64) interface{ Val() float64 } { return &item2{V: v} }
+`,
+		"anonpkg2/anonpkg2.go": `//gofront:target wasm
+package anonpkg2
+
+func UseInt(p struct{ Val int32 }) int32 {
+	return p.Val + 1
+}
+
+func UseBool(p struct{ Val bool }) bool {
+	return !p.Val
+}
+`,
+		"constpkg2/constpkg2.go": `//gofront:target wasm
+package constpkg2
+
+const (
+	BigLit = 9007199254740993
+	BigFolded = 1 << 62
+)
+func Touch2() {}
+`,
+		"main.go": `package main
+import "./anonpkg"
+import "./embpkg"
+import "./pkg1"
+import "./pkg2"
+import "./anonpkg2"
+import "./constpkg2"
+func main() {
+	_ = anonpkg.Swap
+	_ = embpkg.Make
+	_ = pkg1.GetIface1
+	_ = pkg2.GetIface2
+	_ = anonpkg2.UseInt
+	_ = anonpkg2.UseBool
+	constpkg2.Touch2()
+}
+`,
+	},
+	{
+		exports: [
+			"Swap",
+			"Mutate",
+			"Make",
+			"GetIface1",
+			"GetIface2",
+			"ConsumeVal",
+			"UseInt",
+			"UseBool",
+			"BigLit",
+			"BigFolded",
+		],
+	},
+);
+
+test("error crossing the boundary preserves identity and message", async () => {
+	const res = await runPhase2ASuite();
+
+	assertEqual(res.mod.MakeErr(""), null);
+	const err = res.mod.MakeErr("boom");
+	assert(err instanceof Error, "must be Error instance");
+	assertEqual(err.message, "boom");
+	assert(err.__ref !== undefined, "must have __ref");
+
+	const stat = res.mod.GetStatic();
+	assertEqual(stat.message, "static error");
+	assertEqual(res.mod.CheckStatic(stat), true);
+	assertEqual(res.mod.CheckStatic(err), false);
+	assertEqual(res.mod.CheckStatic(null), false);
+
+	assertThrows(
+		() => res.mod.CheckStatic(new Error("static error")),
+		"GoFront: expected a WASM-owned error",
 	);
+});
+
+test("map crosses the boundary with insertion order and mutation isolation", async () => {
+	const res = await runPhase2ASuite();
 
 	const m = res.mod.OrderedMap();
 	assert(m instanceof Map, "must be JS Map");
@@ -799,34 +938,7 @@ func main() { _ = mappkg.OrderedMap }
 });
 
 test("exported maps keep keys and values paired for string, int64, empty and nil maps", async () => {
-	const res = await compileHybridProject(
-		{
-			"mapproj/mapproj.go": `//gofront:target wasm
-package mapproj
-
-func Strs() map[string]int {
-	return map[string]int{"a": 1, "b": 2, "c": 3}
-}
-
-func Ints() map[int64]string {
-	return map[int64]string{10: "x", 20: "y"}
-}
-
-func Empty() map[string]int {
-	return map[string]int{}
-}
-
-func Nil() map[string]int {
-	return nil
-}
-`,
-			"main.go": `package main
-import "./mapproj"
-func main() { _ = mapproj.Strs }
-`,
-		},
-		{ exports: ["Strs", "Ints", "Empty", "Nil"] },
-	);
+	const res = await runPhase2ASuite();
 
 	const strs = res.mod.Strs();
 	assertEqual(
@@ -843,33 +955,7 @@ func main() { _ = mapproj.Strs }
 });
 
 test("pointers to non-structs use copy-in/copy-out boxes with panic propagation", async () => {
-	const res = await compileHybridProject(
-		{
-			"ptrpkg/ptrpkg.go": `//gofront:target wasm
-package ptrpkg
-
-func Inc(p *int) {
-	*p++
-}
-
-func Scale(p *float64, f float64) {
-	*p *= f
-}
-
-func Trap(p *int, shouldTrap bool) {
-	if shouldTrap {
-		panic("kaboom")
-	}
-	*p += 50
-}
-`,
-			"main.go": `package main
-import "./ptrpkg"
-func main() { _ = ptrpkg.Inc }
-`,
-		},
-		{ exports: ["Inc", "Scale", "Trap"] },
-	);
+	const res = await runPhase2ASuite();
 
 	const ibox = { value: 10 };
 	res.mod.Inc(ibox);
@@ -888,26 +974,7 @@ func main() { _ = ptrpkg.Inc }
 });
 
 test("anonymous structs cross as plain JS objects with write-back for pointers", async () => {
-	const res = await compileHybridProject(
-		{
-			"anonpkg/anonpkg.go": `//gofront:target wasm
-package anonpkg
-
-func Swap(p struct{ A int; B string }) struct{ A int; B string } {
-	return struct{ A int; B string }{ A: p.A * 2, B: p.B + "!" }
-}
-
-func Mutate(p *struct{ Count int }) {
-	p.Count += 10
-}
-`,
-			"main.go": `package main
-import "./anonpkg"
-func main() { _ = anonpkg.Swap }
-`,
-		},
-		{ exports: ["Swap", "Mutate"] },
-	);
+	const res = await runPhase2BSuite();
 
 	const out = res.mod.Swap({ A: 21, B: "hello" });
 	assertEqual(out.A, 42);
@@ -919,30 +986,7 @@ func main() { _ = anonpkg.Swap }
 });
 
 test("an exported function returns an anonymous struct with an embedded field", async () => {
-	const res = await compileHybridProject(
-		{
-			"embpkg/embpkg.go": `//gofront:target wasm
-package embpkg
-
-type P struct{ N int }
-
-func Make() struct {
-	P
-	M int
-} {
-	return struct {
-		P
-		M int
-	}{P: P{5}, M: 6}
-}
-`,
-			"main.go": `package main
-import "./embpkg"
-func main() { _ = embpkg.Make }
-`,
-		},
-		{ exports: ["Make"] },
-	);
+	const res = await runPhase2BSuite();
 
 	const out = res.mod.Make();
 	assertEqual(out.P.N, 5);
@@ -950,31 +994,7 @@ func main() { _ = embpkg.Make }
 });
 
 test("anonymous interfaces share facade class and enforce WASM-owned values", async () => {
-	const res = await compileHybridProject(
-		{
-			"pkg1/pkg1.go": `//gofront:target wasm
-package pkg1
-
-type item1 struct { V float64 }
-func (i *item1) Val() float64 { return i.V }
-func GetIface1(v float64) interface{ Val() float64 } { return &item1{V: v} }
-func ConsumeVal(s interface{ Val() float64 }) float64 { return s.Val() }
-`,
-			"pkg2/pkg2.go": `//gofront:target wasm
-package pkg2
-
-type item2 struct { V float64 }
-func (i *item2) Val() float64 { return i.V }
-func GetIface2(v float64) interface{ Val() float64 } { return &item2{V: v} }
-`,
-			"main.go": `package main
-import "./pkg1"
-import "./pkg2"
-func main() { _ = pkg1.GetIface1; _ = pkg2.GetIface2 }
-`,
-		},
-		{ exports: ["GetIface1", "GetIface2", "ConsumeVal"] },
-	);
+	const res = await runPhase2BSuite();
 
 	const if1 = res.mod.GetIface1(10);
 	const if2 = res.mod.GetIface2(20);
@@ -991,26 +1011,7 @@ func main() { _ = pkg1.GetIface1; _ = pkg2.GetIface2 }
 });
 
 test("exported non-literal constants are available on facade", async () => {
-	const res = await compileHybridProject(
-		{
-			"constpkg/constpkg.go": `//gofront:target wasm
-package constpkg
-
-const (
-	Base = 10
-	Multiplier = 3
-	Derived = Base * Multiplier
-	Str = "hello" + " " + "world"
-)
-func Touch() {}
-`,
-			"main.go": `package main
-import "./constpkg"
-func main() { constpkg.Touch() }
-`,
-		},
-		{ exports: ["Base", "Multiplier", "Derived", "Str"] },
-	);
+	const res = await runPhase2ASuite();
 
 	assertEqual(res.mod.Base, 10);
 	assertEqual(res.mod.Multiplier, 3);
@@ -1019,26 +1020,7 @@ func main() { constpkg.Touch() }
 });
 
 test("anonymous structs with int32 vs bool fields do not collide across boundary", async () => {
-	const res = await compileHybridProject(
-		{
-			"anonpkg/anonpkg.go": `//gofront:target wasm
-package anonpkg
-
-func UseInt(p struct{ Val int32 }) int32 {
-	return p.Val + 1
-}
-
-func UseBool(p struct{ Val bool }) bool {
-	return !p.Val
-}
-`,
-			"main.go": `package main
-import "./anonpkg"
-func main() { _ = anonpkg.UseInt; _ = anonpkg.UseBool }
-`,
-		},
-		{ exports: ["UseInt", "UseBool"] },
-	);
+	const res = await runPhase2BSuite();
 
 	assertEqual(res.mod.UseInt({ Val: 41 }), 42);
 	assertEqual(res.mod.UseBool({ Val: true }), false);
@@ -1046,24 +1028,7 @@ func main() { _ = anonpkg.UseInt; _ = anonpkg.UseBool }
 });
 
 test("large integer constants exceeding MAX_SAFE_INTEGER export as BigInt without precision loss", async () => {
-	const res = await compileHybridProject(
-		{
-			"constpkg/constpkg.go": `//gofront:target wasm
-package constpkg
-
-const (
-	BigLit = 9007199254740993
-	BigFolded = 1 << 62
-)
-func Touch() {}
-`,
-			"main.go": `package main
-import "./constpkg"
-func main() { constpkg.Touch() }
-`,
-		},
-		{ exports: ["BigLit", "BigFolded"] },
-	);
+	const res = await runPhase2BSuite();
 
 	assertEqual(res.mod.BigLit, 9007199254740993n);
 	assertEqual(res.mod.BigFolded, 4611686018427387904n);
@@ -1260,36 +1225,64 @@ func (b *DynamicBody) SetDefaultBounce() {
 }
 `;
 
-test("WASM closure returned to JS is wrapped in a cached trampoline with stable identity", async () => {
-	const res = await compileHybridProject(
-		{
-			"mathx/vec.go": MATHX_BOTH,
-			"clospkg/clospkg.go": CLOSURE_PKG_WASM,
-			"main.go": `package main
+const runClosureSuite = lazyHybridProjectSuite(
+	{
+		"mathx/vec.go": MATHX_BOTH,
+		"clospkg/clospkg.go": CLOSURE_PKG_WASM,
+		"boxpkg/box.go": `//gofront:target wasm
+package boxpkg
 
-import "./clospkg"
+type Box struct {
+	Val any
+	N   int
+}
 
-func main() {
+func GetVal(b *Box) any { return b.Val }
+func Bump(b *Box) { b.N++ }
+func Sum(b Box) int { return b.N + 1 }
+`,
+		"main.go": `package main
+
+import (
+	"./boxpkg"
+	"./clospkg"
+)
+
+func CaseMakeCounter() {
 	c := clospkg.MakeCounter()
 	println(c(), c())
 }
+
+func main() {
+	_ = clospkg.SetHook
+	_ = boxpkg.GetVal
+}
 `,
-		},
-		{
-			exports: [
-				"MakeCounter",
-				"SetHook",
-				"GetHook",
-				"ApplyHook",
-				"CurriedAdd",
-				"DivModClosure",
-				"FailingClosure",
-				"GetOps",
-				"DynamicBody",
-				"NewDynamicBody",
-			],
-		},
-	);
+	},
+	{
+		exports: [
+			"MakeCounter",
+			"SetHook",
+			"GetHook",
+			"ApplyHook",
+			"CurriedAdd",
+			"DivModClosure",
+			"FailingClosure",
+			"GetOps",
+			"DynamicBody",
+			"NewDynamicBody",
+			"Vec3",
+			"Box",
+			"GetVal",
+			"Bump",
+			"Sum",
+			"CaseMakeCounter",
+		],
+	},
+);
+
+test("WASM closure returned to JS is wrapped in a cached trampoline with stable identity", async () => {
+	const res = await runClosureSuite("CaseMakeCounter");
 	assertEqual(res.lines.join("\n"), "1 2");
 
 	// 1. Calling MakeCounter from JS returns a function with __ref
@@ -1311,19 +1304,7 @@ func main() {
 });
 
 test("JS callbacks passed to WASM roundtrip with stable identity", async () => {
-	const res = await compileHybridProject(
-		{
-			"mathx/vec.go": MATHX_BOTH,
-			"clospkg/clospkg.go": CLOSURE_PKG_WASM,
-			"main.go": `package main
-
-import "./clospkg"
-
-func main() { _ = clospkg.SetHook }
-`,
-		},
-		{ exports: ["SetHook", "GetHook", "ApplyHook"] },
-	);
+	const res = await runClosureSuite();
 
 	const myJsCb = (x) => x * 10;
 	res.mod.SetHook(myJsCb);
@@ -1337,19 +1318,7 @@ func main() { _ = clospkg.SetHook }
 });
 
 test("WASM struct field closures (DynamicBody.OnBounce style) with live calls & copy-in/copy-out writeback", async () => {
-	const res = await compileHybridProject(
-		{
-			"mathx/vec.go": MATHX_BOTH,
-			"clospkg/clospkg.go": CLOSURE_PKG_WASM,
-			"main.go": `package main
-
-import "./clospkg"
-
-func main() { _ = clospkg.NewDynamicBody }
-`,
-		},
-		{ exports: ["DynamicBody", "NewDynamicBody", "Vec3"] },
-	);
+	const res = await runClosureSuite();
 
 	const b = res.mod.NewDynamicBody(new res.mod.Vec3(0, 0, 0), 1);
 	assertEqual(b.OnBounce, null);
@@ -1403,19 +1372,7 @@ func main() { _ = clospkg.NewDynamicBody }
 });
 
 test("Panic inside WASM closure called from JS propagates as Error", async () => {
-	const res = await compileHybridProject(
-		{
-			"mathx/vec.go": MATHX_BOTH,
-			"clospkg/clospkg.go": CLOSURE_PKG_WASM,
-			"main.go": `package main
-
-import "./clospkg"
-
-func main() { _ = clospkg.FailingClosure }
-`,
-		},
-		{ exports: ["FailingClosure"] },
-	);
+	const res = await runClosureSuite();
 
 	const f = res.mod.FailingClosure();
 	assertEqual(f(5), 10);
@@ -1431,19 +1388,7 @@ func main() { _ = clospkg.FailingClosure }
 });
 
 test("Higher-order WASM closures across boundary", async () => {
-	const res = await compileHybridProject(
-		{
-			"mathx/vec.go": MATHX_BOTH,
-			"clospkg/clospkg.go": CLOSURE_PKG_WASM,
-			"main.go": `package main
-
-import "./clospkg"
-
-func main() { _ = clospkg.CurriedAdd }
-`,
-		},
-		{ exports: ["CurriedAdd", "SetHook", "GetHook", "ApplyHook"] },
-	);
+	const res = await runClosureSuite();
 
 	const add10 = res.mod.CurriedAdd(10);
 	const add10_20 = add10(20);
@@ -1457,19 +1402,7 @@ func main() { _ = clospkg.CurriedAdd }
 });
 
 test("WASM closure returning multiple values across boundary", async () => {
-	const res = await compileHybridProject(
-		{
-			"mathx/vec.go": MATHX_BOTH,
-			"clospkg/clospkg.go": CLOSURE_PKG_WASM,
-			"main.go": `package main
-
-import "./clospkg"
-
-func main() { _ = clospkg.DivModClosure }
-`,
-		},
-		{ exports: ["DivModClosure"] },
-	);
+	const res = await runClosureSuite();
 
 	const dm = res.mod.DivModClosure(10);
 	const [q, r] = dm(42);
@@ -1478,19 +1411,7 @@ func main() { _ = clospkg.DivModClosure }
 });
 
 test("Slice of WASM closures crosses boundary with cached trampolines", async () => {
-	const res = await compileHybridProject(
-		{
-			"mathx/vec.go": MATHX_BOTH,
-			"clospkg/clospkg.go": CLOSURE_PKG_WASM,
-			"main.go": `package main
-
-import "./clospkg"
-
-func main() { _ = clospkg.GetOps }
-`,
-		},
-		{ exports: ["GetOps"] },
-	);
+	const res = await runClosureSuite();
 
 	const ops = res.mod.GetOps();
 	assertEqual(ops.length, 2);
@@ -1499,19 +1420,7 @@ func main() { _ = clospkg.GetOps }
 });
 
 test("WASM struct `from` factory builds a handle from a plain JS object with closure", async () => {
-	const res = await compileHybridProject(
-		{
-			"mathx/vec.go": MATHX_BOTH,
-			"clospkg/clospkg.go": CLOSURE_PKG_WASM,
-			"main.go": `package main
-
-import "./clospkg"
-
-func main() { _ = clospkg.NewDynamicBody }
-`,
-		},
-		{ exports: ["DynamicBody", "Vec3"] },
-	);
+	const res = await runClosureSuite();
 
 	const b = res.mod.DynamicBody.from({
 		Pos: new res.mod.Vec3(1, 2, 3),
@@ -1531,28 +1440,7 @@ func main() { _ = clospkg.NewDynamicBody }
 });
 
 test("WASM struct constructor is positional; plain objects are rejected for *T and copied for T", async () => {
-	const res = await compileHybridProject(
-		{
-			"boxpkg/box.go": `//gofront:target wasm
-package boxpkg
-
-type Box struct {
-	Val any
-	N   int
-}
-
-func GetVal(b *Box) any { return b.Val }
-func Bump(b *Box) { b.N++ }
-func Sum(b Box) int { return b.N + 1 }
-`,
-			"main.go": `package main
-import "./boxpkg"
-
-func main() { _ = boxpkg.GetVal }
-`,
-		},
-		{ exports: ["Box", "GetVal", "Bump", "Sum"] },
-	);
+	const res = await runClosureSuite();
 
 	// A plain object as the first positional argument is the field value, never
 	// a keyed initialiser.
@@ -1769,8 +1657,8 @@ func main() { println(shapes.Measure(&tri{})) }
 		"type '*tri' (js) cannot implement wasm interface 'Shape' across the boundary; implement it in a wasm package or pass a func callback",
 	));
 
-test("time.Time and time.Duration cross boundary with parity", async () => {
-	const res = await compileHybridProject({
+const runTimeStoreCfgSuite = lazyHybridProjectSuite(
+	{
 		"clock/clock.go": `//gofront:target wasm
 package clock
 
@@ -1783,32 +1671,6 @@ func AddDuration(t time.Time, d time.Duration) time.Time {
 func Diff(a, b time.Time) time.Duration {
 	return a.Sub(b)
 }
-`,
-		"main.go": `package main
-
-import (
-	"time"
-	"./clock"
-)
-
-func main() {
-	t1 := time.Date(2024, time.January, 1, 12, 0, 0, 0, time.UTC)
-	t2 := clock.AddDuration(t1, 30*time.Minute)
-	diff := clock.Diff(t2, t1)
-	println(t2.Format(time.TimeOnly), diff == 30*time.Minute)
-}
-`,
-	});
-	assertEqual(res.lines.join("\n"), "12:30:00 true");
-});
-
-test("time boundary facade marshals Date objects and int64 durations directly from JS", async () => {
-	const res = await compileHybridProject(
-		{
-			"clock/clock.go": `//gofront:target wasm
-package clock
-
-import "time"
 
 func AddMinutes(t time.Time, m int64) time.Time {
 	return t.Add(time.Duration(m) * time.Minute)
@@ -1818,29 +1680,7 @@ func GetUnixMilli(t time.Time) int64 {
 	return t.UnixMilli()
 }
 `,
-			"main.go": `package main
-
-import "./clock"
-
-func main() {
-	_ = clock.AddMinutes
-}
-`,
-		},
-		{ exports: ["AddMinutes", "GetUnixMilli"] },
-	);
-	const d = new Date(1704067200000); // 2024-01-01 00:00:00 UTC
-	const resT = res.mod.AddMinutes({ _d: d }, 15);
-	assertEqual(resT._d instanceof Date, true);
-	assertEqual(resT._d.getTime(), 1704067200000 + 15 * 60 * 1000);
-	const milli = res.mod.GetUnixMilli(resT);
-	assertEqual(milli, BigInt(1704067200000 + 15 * 60 * 1000));
-});
-
-test("exported WASM function or callback receives or takes a boxed *float64; JS mutates box.value", async () => {
-	const res = await compileHybridProject(
-		{
-			"store/store.go": `//gofront:target wasm
+		"store/store.go": `//gofront:target wasm
 package store
 
 type Item struct {
@@ -1871,24 +1711,83 @@ func MutateViaPtr(p *float64, v float64) {
 	*p = v
 }
 `,
-			"main.go": `package main
+		"cfg/cfg.go": `//gofront:target wasm
+package cfg
 
-import "./store"
+type Item struct {
+	Price float64
+}
+
+var Limit = 40
+var Name = "gofront"
+var Ratio float64
+var Default = Item{Price: 2.5}
+var hidden = 2
+
+func init() { Ratio = 0.5 }
+
+func Get() int { return Limit + hidden }
+`,
+		"main.go": `package main
+
+import (
+	"time"
+	"./cfg"
+	"./clock"
+	"./store"
+)
+
+func CaseTime() {
+	t1 := time.Date(2024, time.January, 1, 12, 0, 0, 0, time.UTC)
+	t2 := clock.AddDuration(t1, 30*time.Minute)
+	diff := clock.Diff(t2, t1)
+	println(t2.Format(time.TimeOnly), diff == 30*time.Minute)
+}
+
+func CaseCfg() {
+	println(cfg.Limit, cfg.Name, cfg.Ratio, cfg.Default.Price, cfg.Get())
+}
 
 func main() {
 	_ = store.GetPricePtr
 }
 `,
-		},
-		{
-			exports: [
-				"GetPricePtr",
-				"ReadPrice",
-				"UpdateWithCallback",
-				"MutateViaPtr",
-			],
-		},
-	);
+	},
+	{
+		exports: [
+			"AddMinutes",
+			"GetUnixMilli",
+			"GetPricePtr",
+			"ReadPrice",
+			"UpdateWithCallback",
+			"MutateViaPtr",
+			"Limit",
+			"Name",
+			"Ratio",
+			"Default",
+			"CaseTime",
+			"CaseCfg",
+		],
+	},
+);
+
+test("time.Time and time.Duration cross boundary with parity", async () => {
+	const res = await runTimeStoreCfgSuite("CaseTime");
+	assertEqual(res.lines.join("\n"), "12:30:00 true");
+});
+
+test("time boundary facade marshals Date objects and int64 durations directly from JS", async () => {
+	const res = await runTimeStoreCfgSuite();
+	const d = new Date(1704067200000); // 2024-01-01 00:00:00 UTC
+	const resT = res.mod.AddMinutes({ _d: d }, 15);
+	assertEqual(resT._d instanceof Date, true);
+	assertEqual(resT._d.getTime(), 1704067200000 + 15 * 60 * 1000);
+	const milli = res.mod.GetUnixMilli(resT);
+	assertEqual(milli, BigInt(1704067200000 + 15 * 60 * 1000));
+});
+
+test("exported WASM function or callback receives or takes a boxed *float64; JS mutates box.value", async () => {
+	const res = await runTimeStoreCfgSuite();
 
 	// 1. Exported function returns accessor ref to struct field. JS reads and mutates it.
 	const p = res.mod.GetPricePtr();
@@ -1911,36 +1810,7 @@ func main() {
 });
 
 test("exported non-shared vars of a wasm package appear in the facade (Task 0.19d)", async () => {
-	const res = await compileHybridProject(
-		{
-			"cfg/cfg.go": `//gofront:target wasm
-package cfg
-
-type Item struct {
-	Price float64
-}
-
-var Limit = 40
-var Name = "gofront"
-var Ratio float64
-var Default = Item{Price: 2.5}
-var hidden = 2
-
-func init() { Ratio = 0.5 }
-
-func Get() int { return Limit + hidden }
-`,
-			"main.go": `package main
-
-import "./cfg"
-
-func main() {
-	println(cfg.Limit, cfg.Name, cfg.Ratio, cfg.Default.Price, cfg.Get())
-}
-`,
-		},
-		{ exports: ["Limit", "Name", "Ratio", "Default"] },
-	);
+	const res = await runTimeStoreCfgSuite("CaseCfg");
 	assertEqual(res.lines[0], "40 gofront 0.5 2.5 42");
 	assertEqual(res.mod.Limit, 40);
 	assertEqual(res.mod.Name, "gofront");
@@ -1974,20 +1844,81 @@ func Pair(a simd.F32x4) (simd.F32x4, simd.Mask32x4) {
 }
 `;
 
-for (const target of ["wasm", "both"]) {
-	test(`F32x4 and Mask32x4 cross the boundary by value in a ${target} package`, async () => {
-		const res = await compileHybridProject(
-			{
-				"sim/sim.go": SIMD_BOUNDARY(target),
-				"main.go": `package main
+const runSimdWasmSuite = lazyHybridProjectSuite(
+	{
+		"sim/sim.go": `${SIMD_BOUNDARY("wasm")}
+
+type Cloud struct {
+	Pts []simd.F32x4
+}
+
+func Double(vs []simd.F32x4) []simd.F32x4 {
+	out := make([]simd.F32x4, len(vs))
+	for i, v := range vs {
+		out[i] = v.Add(v)
+	}
+	return out
+}
+
+func Count(vs []simd.F32x4) int { return len(vs) }
+
+func NewCloud() *Cloud {
+	return &Cloud{Pts: []simd.F32x4{{1, 2, 3, 4}, {5, 6, 7, 8}}}
+}
+
+func Nil() []simd.F32x4 { return nil }
+
+func Poke(vs []simd.F32x4) float32 {
+	vs[0] = simd.Splat(9)
+	return vs[0].Lane(0)
+}
+
+func Vecs(vs []simd.F32x4) int { return len(vs) }
+func Mask(vs []simd.Mask32x4) int { return len(vs) }
+func MaskAny(vs []simd.Mask32x4) bool { return vs[1].All() }
+`,
+		"main.go": `package main
 
 import "./sim"
 
 func main() { _ = sim.Scale }
 `,
-			},
-			{ exports: ["Scale", "Less", "NewBody", "Pair"] },
-		);
+	},
+	{
+		exports: [
+			"Scale",
+			"Less",
+			"NewBody",
+			"Pair",
+			"Double",
+			"Count",
+			"NewCloud",
+			"Nil",
+			"Poke",
+			"Vecs",
+			"Mask",
+			"MaskAny",
+		],
+	},
+);
+
+for (const target of ["wasm", "both"]) {
+	test(`F32x4 and Mask32x4 cross the boundary by value in a ${target} package`, async () => {
+		const res =
+			target === "wasm"
+				? await runSimdWasmSuite()
+				: await compileHybridProject(
+						{
+							"sim/sim.go": SIMD_BOUNDARY(target),
+							"main.go": `package main
+
+import "./sim"
+
+func main() { _ = sim.Scale }
+`,
+						},
+						{ exports: ["Scale", "Less", "NewBody", "Pair"] },
+					);
 		const m = res.mod;
 		const arr = (v) => Array.from(v);
 		assertEqual(
@@ -2015,18 +1946,7 @@ func main() { _ = sim.Scale }
 }
 
 test("F32x4 crossing the boundary keeps NaN and signed zero", async () => {
-	const res = await compileHybridProject(
-		{
-			"sim/sim.go": SIMD_BOUNDARY("wasm"),
-			"main.go": `package main
-
-import "./sim"
-
-func main() { _ = sim.Scale }
-`,
-		},
-		{ exports: ["Scale"] },
-	);
+	const res = await runSimdWasmSuite();
 	const out = res.mod.Scale(new Float32Array([Number.NaN, -0, 1, 2]), 1);
 	assert(Number.isNaN(out[0]), "NaN survives");
 	assert(Object.is(out[1], -0), "-0 survives");
@@ -2073,42 +1993,7 @@ section("JS <-> WASM boundary — []simd.F32x4");
 
 for (const target of ["wasm"]) {
 	test(`[]F32x4 crosses the boundary as one Float32Array in a ${target} package`, async () => {
-		const res = await compileHybridProject(
-			{
-				"sim/sim.go": `//gofront:target ${target}
-package sim
-
-import "gofront/simd"
-
-type Cloud struct {
-	Pts []simd.F32x4
-}
-
-func Double(vs []simd.F32x4) []simd.F32x4 {
-	out := make([]simd.F32x4, len(vs))
-	for i, v := range vs {
-		out[i] = v.Add(v)
-	}
-	return out
-}
-
-func Count(vs []simd.F32x4) int { return len(vs) }
-
-func NewCloud() *Cloud {
-	return &Cloud{Pts: []simd.F32x4{{1, 2, 3, 4}, {5, 6, 7, 8}}}
-}
-
-func Nil() []simd.F32x4 { return nil }
-`,
-				"main.go": `package main
-
-import "./sim"
-
-func main() { _ = sim.Count }
-`,
-			},
-			{ exports: ["Double", "Count", "NewCloud", "Nil"] },
-		);
+		const res = await runSimdWasmSuite();
 		const m = res.mod;
 		const out = m.Double(new Float32Array([1, 2, 3, 4, 5, 6, 7, 8]));
 		assert(out instanceof Float32Array, "result is a Float32Array");
@@ -2122,53 +2007,14 @@ func main() { _ = sim.Count }
 }
 
 test("[]F32x4 argument is copied, not shared with the caller", async () => {
-	const res = await compileHybridProject(
-		{
-			"sim/sim.go": `//gofront:target wasm
-package sim
-
-import "gofront/simd"
-
-func Poke(vs []simd.F32x4) float32 {
-	vs[0] = simd.Splat(9)
-	return vs[0].Lane(0)
-}
-`,
-			"main.go": `package main
-
-import "./sim"
-
-func main() { _ = sim.Poke }
-`,
-		},
-		{ exports: ["Poke"] },
-	);
+	const res = await runSimdWasmSuite();
 	const input = new Float32Array([1, 2, 3, 4]);
 	assertEqual(res.mod.Poke(input), 9);
 	assertEqual(input[0], 1);
 });
 
 test("[]Mask32x4 and []F32x4 in one module keep their own transport", async () => {
-	const res = await compileHybridProject(
-		{
-			"sim/sim.go": `//gofront:target wasm
-package sim
-
-import "gofront/simd"
-
-func Vecs(vs []simd.F32x4) int { return len(vs) }
-func Mask(vs []simd.Mask32x4) int { return len(vs) }
-func MaskAny(vs []simd.Mask32x4) bool { return vs[1].All() }
-`,
-			"main.go": `package main
-
-import "./sim"
-
-func main() { _ = sim.Vecs }
-`,
-		},
-		{ exports: ["Vecs", "Mask", "MaskAny"] },
-	);
+	const res = await runSimdWasmSuite();
 	const m = res.mod;
 	const masks = [
 		[true, false, true, false],

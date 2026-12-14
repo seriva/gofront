@@ -8,14 +8,15 @@ import {
 	HELPER_UHX,
 } from "../../../src/backend/js/runtime.js";
 import {
-	assertAllTargetsOutput,
 	assertEqual,
 	assertJsTargetsOutput,
 	assertProgramOutput,
 	assertWasmProgramOutput,
 	compile,
 	compileHybrid,
+	lazyAllTargetsSuite,
 	lazyHybridSuite,
+	lazyProgramSuite,
 	runJs,
 	section,
 	test,
@@ -1417,22 +1418,142 @@ return {
 	assertEqual(res.kd, 123n);
 });
 
-test("64-bit int and uint Printf verbs and any boxing (Task 1.3)", async () => {
-	const src = `package main
+const runFmtProgramMiscSuite = lazyProgramSuite(`package main
 
 import (
 	"fmt"
 	"math"
+	"os"
 )
 
-func main() {
+func Case64BitPrintfAndBoxing() {
 	a, b := int64(math.MaxInt64), uint64(math.MaxUint64)
 	fmt.Printf("%d|%x|%22d|%v\\n", a, a, b, b)
 	fmt.Println(any(uint64(1 << 63)))
 }
-`;
-	await assertProgramOutput(
-		src,
+
+func fwStdout() (*os.File, string) { return os.Stdout, "hello" }
+
+func CaseFprintReturnedFile() {
+	fmt.Fprint(fwStdout())
+	fmt.Fprintln(fwStdout())
+}
+
+func CaseFprintStdoutStderr() {
+	fmt.Fprint(os.Stdout, "a", 1, 2, "b")
+	fmt.Fprintln(os.Stdout, " é", 3.5, true)
+	fmt.Fprintf(os.Stdout, "%05.1f|%-4s|%x\\n", 3.14159, "ab", 255)
+	fmt.Fprint(os.Stderr)
+	fmt.Fprintln(os.Stdout)
+	n, err := fmt.Fprintf(os.Stdout, "%s\\n", "é")
+	fmt.Println(n, err)
+}
+
+type Level int8
+type Mask uint8
+type Ratio float32
+
+func CasePrintStaticTypedNumbers() {
+	fmt.Println(3.0, float32(2), int8(-3), uint8(200), uint64(1<<63), 'x', byte('y'), uint16(7))
+	fmt.Println(1e6, float32(1e6), 100000.0, float32(16777216), 1e-7, float32(0.1))
+	fmt.Println(Level(-2), Mask(255), Ratio(1.5), []Level{1, -1}, [2]Mask{1, 2}, map[Level]Ratio{2: 0.5, -1: 2})
+	fmt.Println(int64(1)<<62, uint64(1)<<63, -1<<62)
+	fmt.Println(fmt.Sprint(3.0, 3.0), fmt.Sprint(float32(3), "x", 2), fmt.Sprintln(uint8(1), uint8(2)))
+	var i8 int8 = -128
+	var u32 uint32 = 1 << 31
+	fmt.Println(i8, u32, uintptr(9), complex64(1+2i), complex(float32(1), 2))
+}
+
+func tryAssertInt(w any) {
+	defer func() { fmt.Println(recover()) }()
+	_ = w.(int)
+}
+
+func CaseFailedAssertionsFuncNames() {
+	tryAssertInt(func(int) string { return "" })
+	tryAssertInt(func() {})
+}
+
+func main() {}
+`);
+
+const runFmtTypeAllTargetsSuite = lazyAllTargetsSuite(`package main
+
+import "fmt"
+
+type Box[T any] struct{ V T }
+
+func CaseTFuncContainers() {
+	var f [2]func()
+	var w any = f
+	fmt.Printf("%T\\n", w)
+	var s []func()
+	w = s
+	fmt.Printf("%T\\n", w)
+	var g [2]func(int) bool
+	w = g
+	fmt.Printf("%T\\n", w)
+	var mm map[string][2]func()
+	w = mm
+	fmt.Printf("%T\\n", w)
+	w = map[string][2]func(){}
+	fmt.Printf("%T\\n", w)
+}
+
+func CaseTAnonStructFields() {
+	fmt.Printf("%T\\n", struct{ X, Y int }{})
+	var a any = struct{ X, Y int }{}
+	fmt.Printf("%T\\n", a)
+	fmt.Printf("%T\\n", []struct{ X, Y int }{})
+	fmt.Printf("%T\\n", Box[struct{ X, Y int }]{})
+}
+
+func CaseTAnonStructTags() {
+	fmt.Printf("%T\\n", Box[struct{ X int \`json:"x"\` }]{})
+}
+
+func CaseTAnonStructQuotedTags() {
+	fmt.Printf("%T\\n", struct{ X int "a\\vb\\x01\\u00a0\\U0001f600" }{})
+	fmt.Printf("%T\\n", Box[struct{ X int "\\a\\x7f\\\\é" }]{})
+	fmt.Printf("%#v\\n", struct{ X int "a\\vb\\x01" }{})
+}
+
+func CaseTAnonStructDiffTags() {
+	fmt.Printf("%T\\n", struct{ X int "a" }{})
+	fmt.Printf("%T\\n", struct{ X int "b" }{})
+	var c any = []struct{ X int "c" }{{3}}
+	var d any = &struct{ X int "d" }{4}
+	fmt.Printf("%T %T %v\\n", c, d, d)
+}
+
+func CaseTAnonStructTagSpelling() {
+	fmt.Printf("%T\\n", struct{ X int "a:0;Y:int:" }{})
+	fmt.Printf("%T\\n", struct{ X int "a"; Y int }{})
+	fmt.Printf("%T\\n", struct{ X struct{ A int "p:0}:1;Q:int" } }{})
+	fmt.Printf("%T\\n", struct{ X struct{ A int "p"; Q int } }{})
+}
+
+func CaseTAnonStructTrailingDollar() {
+	var a any = struct{ X int "ptr" }{1}
+	var b any = struct{ X int "ptr$" }{2}
+	_, ok := b.(struct{ X int "ptr" })
+	fmt.Printf("%T %T %v\\n", a, b, ok)
+	var c any = Box[struct{ X int "sl$" }]{}
+	_, ok = c.(Box[struct{ X int "sl" }])
+	fmt.Printf("%T %v\\n", c, ok)
+}
+
+func CaseTAnonIfaceSliceMap() {
+	fmt.Printf("%T\\n", []interface{ M() int }{})
+	fmt.Printf("%T\\n", map[string]interface{ M() int }{})
+}
+
+func main() {}
+`);
+
+test("64-bit int and uint Printf verbs and any boxing (Task 1.3)", async () => {
+	await runFmtProgramMiscSuite(
+		"Case64BitPrintfAndBoxing",
 		"9223372036854775807|7fffffffffffffff|  18446744073709551615|18446744073709551615\n9223372036854775808\n",
 	);
 });
@@ -1515,39 +1636,12 @@ test("Fprint(f()) takes the writer and operands from the call", () => {
 });
 
 test("Fprint(f()) writes to an *os.File returned by the call", async () => {
-	await assertProgramOutput(
-		`package main
-import (
-	"fmt"
-	"os"
-)
-func fw() (*os.File, string) { return os.Stdout, "hello" }
-func main() {
-	fmt.Fprint(fw())
-	fmt.Fprintln(fw())
-}
-`,
-		"hellohello\n",
-	);
+	await runFmtProgramMiscSuite("CaseFprintReturnedFile", "hellohello\n");
 });
 
 test("Fprint* to os.Stdout and os.Stderr write exactly the formatted text", async () => {
-	await assertProgramOutput(
-		`package main
-import (
-	"fmt"
-	"os"
-)
-func main() {
-	fmt.Fprint(os.Stdout, "a", 1, 2, "b")
-	fmt.Fprintln(os.Stdout, " é", 3.5, true)
-	fmt.Fprintf(os.Stdout, "%05.1f|%-4s|%x\\n", 3.14159, "ab", 255)
-	fmt.Fprint(os.Stderr)
-	fmt.Fprintln(os.Stdout)
-	n, err := fmt.Fprintf(os.Stdout, "%s\\n", "é")
-	fmt.Println(n, err)
-}
-`,
+	await runFmtProgramMiscSuite(
+		"CaseFprintStdoutStderr",
 		`a1 2b é 3.5 true
 003.1|ab  |ff
 
@@ -1571,26 +1665,8 @@ test("%#v of a struct holding a map prints the map type", () => {
 });
 
 test("Print family keeps the type of statically typed numbers", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-type Level int8
-type Mask uint8
-type Ratio float32
-
-func main() {
-	fmt.Println(3.0, float32(2), int8(-3), uint8(200), uint64(1<<63), 'x', byte('y'), uint16(7))
-	fmt.Println(1e6, float32(1e6), 100000.0, float32(16777216), 1e-7, float32(0.1))
-	fmt.Println(Level(-2), Mask(255), Ratio(1.5), []Level{1, -1}, [2]Mask{1, 2}, map[Level]Ratio{2: 0.5, -1: 2})
-	fmt.Println(int64(1)<<62, uint64(1)<<63, -1<<62)
-	fmt.Println(fmt.Sprint(3.0, 3.0), fmt.Sprint(float32(3), "x", 2), fmt.Sprintln(uint8(1), uint8(2)))
-	var i8 int8 = -128
-	var u32 uint32 = 1 << 31
-	fmt.Println(i8, u32, uintptr(9), complex64(1+2i), complex(float32(1), 2))
-}
-`,
+	await runFmtProgramMiscSuite(
+		"CasePrintStaticTypedNumbers",
 		`3 2 -3 200 9223372036854775808 120 121 7
 1e+06 1e+06 100000 1.6777216e+07 1e-07 0.1
 -2 255 1.5 [1 -1] [1 2] map[-1:2 2:0.5]
@@ -1605,28 +1681,8 @@ func main() {
 section("fmt %T of func types in an any");
 
 test("%T names arrays, slices and maps of funcs in an any", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	var f [2]func()
-	var w any = f
-	fmt.Printf("%T\\n", w)
-	var s []func()
-	w = s
-	fmt.Printf("%T\\n", w)
-	var g [2]func(int) bool
-	w = g
-	fmt.Printf("%T\\n", w)
-	var mm map[string][2]func()
-	w = mm
-	fmt.Printf("%T\\n", w)
-	w = map[string][2]func(){}
-	fmt.Printf("%T\\n", w)
-}
-`,
+	await runFmtTypeAllTargetsSuite(
+		"CaseTFuncContainers",
 		"[2]func()\n[]func()\n[2]func(int) bool\nmap[string][2]func()\nmap[string][2]func()\n",
 	);
 });
@@ -1654,21 +1710,8 @@ func main() {
 });
 
 test("failed assertions name func types as Go does", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-func try(w any) {
-	defer func() { fmt.Println(recover()) }()
-	_ = w.(int)
-}
-
-func main() {
-	try(func(int) string { return "" })
-	try(func() {})
-}
-`,
+	await runFmtProgramMiscSuite(
+		"CaseFailedAssertionsFuncNames",
 		"interface conversion: interface {} is func(int) string, not int\ninterface conversion: interface {} is func(), not int\n",
 	);
 	await assertJsTargetsOutput(
@@ -1693,127 +1736,50 @@ func main() {
 section("fmt %T spelling of anonymous types (all targets)");
 
 test("%T of an anonymous struct spells one field per name", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type Box[T any] struct{ V T }
-
-func main() {
-	fmt.Printf("%T\\n", struct{ X, Y int }{})
-	var a any = struct{ X, Y int }{}
-	fmt.Printf("%T\\n", a)
-	fmt.Printf("%T\\n", []struct{ X, Y int }{})
-	fmt.Printf("%T\\n", Box[struct{ X, Y int }]{})
-}
-`,
+	await runFmtTypeAllTargetsSuite(
+		"CaseTAnonStructFields",
 		"struct { X int; Y int }\nstruct { X int; Y int }\n[]struct { X int; Y int }\nmain.Box[struct { X int; Y int }]\n",
 	);
 });
 
 test("%T of an anonymous struct keeps field tags", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type Box[T any] struct{ V T }
-
-func main() {
-	fmt.Printf("%T\\n", Box[struct{ X int \`json:"x"\` }]{})
-}
-`,
+	await runFmtTypeAllTargetsSuite(
+		"CaseTAnonStructTags",
 		'main.Box[struct { X int "json:\\"x\\"" }]\n',
 	);
 });
 
 test("%T quotes a field tag like strconv.Quote", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type Box[T any] struct{ V T }
-
-func main() {
-	fmt.Printf("%T\\n", struct{ X int "a\\vb\\x01\\u00a0\\U0001f600" }{})
-	fmt.Printf("%T\\n", Box[struct{ X int "\\a\\x7f\\\\é" }]{})
-	fmt.Printf("%#v\\n", struct{ X int "a\\vb\\x01" }{})
-}
-`,
+	await runFmtTypeAllTargetsSuite(
+		"CaseTAnonStructQuotedTags",
 		'struct { X int "a\\vb\\x01\\u00a0😀" }\nmain.Box[struct { X int "\\a\\x7f\\\\é" }]\nstruct { X int "a\\vb\\x01" }{X:0}\n',
 	);
 });
 
 test("%T tells anonymous structs that differ only in tags apart", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	fmt.Printf("%T\\n", struct{ X int "a" }{})
-	fmt.Printf("%T\\n", struct{ X int "b" }{})
-	var c any = []struct{ X int "c" }{{3}}
-	var d any = &struct{ X int "d" }{4}
-	fmt.Printf("%T %T %v\\n", c, d, d)
-}
-`,
+	await runFmtTypeAllTargetsSuite(
+		"CaseTAnonStructDiffTags",
 		'struct { X int "a" }\nstruct { X int "b" }\n[]struct { X int "c" } *struct { X int "d" } &{4}\n',
 	);
 });
 
 test("%T tells apart anonymous structs whose tag spells another field list", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	fmt.Printf("%T\\n", struct{ X int "a:0;Y:int:" }{})
-	fmt.Printf("%T\\n", struct{ X int "a"; Y int }{})
-	fmt.Printf("%T\\n", struct{ X struct{ A int "p:0}:1;Q:int" } }{})
-	fmt.Printf("%T\\n", struct{ X struct{ A int "p"; Q int } }{})
-}
-`,
+	await runFmtTypeAllTargetsSuite(
+		"CaseTAnonStructTagSpelling",
 		'struct { X int "a:0;Y:int:" }\nstruct { X int "a"; Y int }\nstruct { X struct { A int "p:0}:1;Q:int" } }\nstruct { X struct { A int "p"; Q int } }\n',
 	);
 });
 
 test("anonymous structs whose tags differ only in a trailing $ stay distinct types", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type Box[T any] struct{ V T }
-
-func main() {
-	var a any = struct{ X int "ptr" }{1}
-	var b any = struct{ X int "ptr$" }{2}
-	_, ok := b.(struct{ X int "ptr" })
-	fmt.Printf("%T %T %v\\n", a, b, ok)
-	var c any = Box[struct{ X int "sl$" }]{}
-	_, ok = c.(Box[struct{ X int "sl" }])
-	fmt.Printf("%T %v\\n", c, ok)
-}
-`,
+	await runFmtTypeAllTargetsSuite(
+		"CaseTAnonStructTrailingDollar",
 		'struct { X int "ptr" } struct { X int "ptr$" } false\nmain.Box[struct { X int "sl$" }] false\n',
 	);
 });
 
 test("%T of slices and maps of an anonymous interface spells the method set", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	fmt.Printf("%T\\n", []interface{ M() int }{})
-	fmt.Printf("%T\\n", map[string]interface{ M() int }{})
-}
-`,
+	await runFmtTypeAllTargetsSuite(
+		"CaseTAnonIfaceSliceMap",
 		"[]interface { M() int }\nmap[string]interface { M() int }\n",
 	);
 });

@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { compileFiles, evictParseCache } from "../../../src/compiler.js";
 import {
 	assert,
-	assertAllTargetsOutput,
 	assertEqual,
 	assertJsTargetsOutput,
 	assertProgramOutput,
@@ -16,6 +15,9 @@ import {
 	compileHybrid,
 	compileHybridProject,
 	compileWasm,
+	lazyAllTargetsSuite,
+	lazyOutputSuite,
+	lazyProgramSuite,
 	runProgram,
 	runWasm,
 	section,
@@ -45,19 +47,6 @@ function assertRecompiles(source, targets = ["js", "both", "wasm"]) {
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
-}
-
-// `assertAllTargetsOutput` plus a second compile of the same file.
-async function assertDeferOutput(source, expected) {
-	await assertAllTargetsOutput(source, expected);
-	assertRecompiles(source);
-}
-
-// The same for programs only the JS targets (`js` and the JS side of `both`)
-// run correctly.
-async function assertDeferJsOutput(source, expected) {
-	await assertJsTargetsOutput(source, expected);
-	assertRecompiles(source, ["js", "both"]);
 }
 
 section("WASM Defer — LIFO Execution Order");
@@ -689,12 +678,14 @@ nil map write recovered: true
 
 section("Runtime panics recover as error values");
 
-test("a recovered index-out-of-range panic is an error with the Go message", async () => {
-	await assertProgramOutput(
-		`package main
+const runPanicRecoverProgramSuite = lazyProgramSuite(`package main
 
+import (
+	"errors"
+	"fmt"
+)
 
-func main() {
+func CaseRecoveredOOBError() {
 	defer func() {
 		r := recover()
 		e, ok := r.(error)
@@ -707,19 +698,8 @@ func main() {
 	i := 5
 	println(a[i])
 }
-`,
-		"true\nruntime error: index out of range [5] with length 1\n",
-	);
-});
 
-section("WASM Defer — closures in switch clauses");
-
-test("deferred closures capture clause locals of different types", async () => {
-	await assertProgramOutput(
-		`package main
-
-
-func main() {
+func CaseSwitchClauseDefer1() {
 	for i := 1; i <= 2; i++ {
 		switch i {
 		case 1:
@@ -731,17 +711,8 @@ func main() {
 		}
 	}
 }
-`,
-		"deferred2 1\ndeferred zero\n",
-	);
-});
 
-test("deferred closure in a switch clause inside a loop", async () => {
-	await assertProgramOutput(
-		`package main
-
-
-func main() {
+func CaseSwitchClauseDefer2() {
 	for i := 1; i <= 2; i++ {
 		switch i {
 		case 1, 2:
@@ -756,24 +727,90 @@ func main() {
 		}
 	}
 }
-`,
-		"deferred2 1\ndeferred zero\n",
-	);
-});
 
-section("Non-string panic values");
+func CaseRecoverIntType() {
+	defer func() {
+		r := recover()
+		fmt.Printf("%T %v\\n", r, r)
+		switch v := r.(type) {
+		case string:
+			fmt.Println("string", v)
+		case int:
+			fmt.Println("int", v)
+		}
+	}()
+	panic(42)
+}
 
-test("panic and recover preserve error values", async () => {
-	await assertAllTargetsOutput(
-		`package main
+func tryPrintf(f func()) {
+	defer func() {
+		r := recover()
+		fmt.Printf("%T %v\\n", r, r)
+	}()
+	f()
+}
+
+func CaseRecoverFloatBool() {
+	tryPrintf(func() { panic(1.5) })
+	tryPrintf(func() { panic(true) })
+}
+
+type Code int
+
+func CaseRecoverSizedCode() {
+	tryPrintf(func() { panic(int64(7)) })
+	tryPrintf(func() { panic(Code(3)) })
+}
+
+type P struct{ X, Y int }
+
+func CaseRecoverStructError() {
+	tryPrintf(func() { panic(P{1, 2}) })
+	tryPrintf(func() { panic(errors.New("bad")) })
+	tryPrintf(func() { panic("text") })
+}
+
+func CaseRecoverIntEqual() {
+	defer func() {
+		r := recover()
+		fmt.Println(r == 42, r == "42")
+		fmt.Printf("%T\\n", r)
+	}()
+	panic(42)
+}
+
+type MyErr struct{}
+
+func (MyErr) Error() string { return "mine" }
+
+func CaseRecoverFormattedErr() {
+	tryPrintf(func() { panic(MyErr{}) })
+	tryPrintf(func() { panic(errors.New("bad")) })
+}
+
+type T int
+type Str string
+
+func CaseRecoverFormattedTyped() {
+	tryPrintf(func() { panic(true) })
+	tryPrintf(func() { panic(uint64(1) << 63) })
+	tryPrintf(func() { panic(T(5)) })
+	tryPrintf(func() { panic(Str("s")) })
+	tryPrintf(func() { panic(1 + 2i) })
+}
+
+func main() {}
+`);
+
+const runDeferPanicAllTargetsSuite = lazyAllTargetsSuite(`package main
 
 import "fmt"
 
 type rt string
 
-func (e rt) Error() string { return "boom" }
+func (rt) Error() string { return "boom" }
 
-func main() {
+func CasePreserveErrValue() {
 	defer func() {
 		r := recover()
 		fmt.Println(r)
@@ -782,9 +819,57 @@ func main() {
 	}()
 	panic(error(rt("q")))
 }
-`,
-		"boom\ntrue q\n",
+
+func CaseStringPanicNotError() {
+	defer func() {
+		r := recover()
+		_, ok := r.(error)
+		_, isStr := r.(string)
+		fmt.Println(ok, isStr, r)
+	}()
+	panic("runtime error: foo")
+}
+
+func CaseDefinedStringErrType() {
+	defer func() {
+		r := recover()
+		fmt.Println(r)
+		_, ok := r.(rt)
+		fmt.Println(ok)
+	}()
+	panic(rt("q"))
+}
+
+func main() {}
+`);
+
+test("a recovered index-out-of-range panic is an error with the Go message", async () => {
+	await runPanicRecoverProgramSuite(
+		"CaseRecoveredOOBError",
+		"true\nruntime error: index out of range [5] with length 1\n",
 	);
+});
+
+section("WASM Defer — closures in switch clauses");
+
+test("deferred closures capture clause locals of different types", async () => {
+	await runPanicRecoverProgramSuite(
+		"CaseSwitchClauseDefer1",
+		"deferred2 1\ndeferred zero\n",
+	);
+});
+
+test("deferred closure in a switch clause inside a loop", async () => {
+	await runPanicRecoverProgramSuite(
+		"CaseSwitchClauseDefer2",
+		"deferred2 1\ndeferred zero\n",
+	);
+});
+
+section("Non-string panic values");
+
+test("panic and recover preserve error values", async () => {
+	await runDeferPanicAllTargetsSuite("CasePreserveErrValue", "boom\ntrue q\n");
 });
 
 section("Host imports that throw");
@@ -828,146 +913,40 @@ func Main() (res string) {
 section("Panic values keep their type");
 
 test("a user string panic that reads like a runtime error is not an error", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	defer func() {
-		r := recover()
-		_, ok := r.(error)
-		_, isStr := r.(string)
-		fmt.Println(ok, isStr, r)
-	}()
-	panic("runtime error: foo")
-}
-`,
+	await runDeferPanicAllTargetsSuite(
+		"CaseStringPanicNotError",
 		"false true runtime error: foo\n",
 	);
 });
 
 test("panic with a defined string error type keeps its type and Error method", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-type rt string
-
-func (rt) Error() string { return "boom" }
-
-func main() {
-	defer func() {
-		r := recover()
-		fmt.Println(r)
-		_, ok := r.(rt)
-		fmt.Println(ok)
-	}()
-	panic(rt("q"))
-}
-`,
+	await runDeferPanicAllTargetsSuite(
+		"CaseDefinedStringErrType",
 		"boom\ntrue\n",
 	);
 });
 
 test("recover() returns an int panic value with its dynamic type", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	defer func() {
-		r := recover()
-		fmt.Printf("%T %v\\n", r, r)
-		switch v := r.(type) {
-		case string:
-			fmt.Println("string", v)
-		case int:
-			fmt.Println("int", v)
-		}
-	}()
-	panic(42)
-}
-`,
-		"int 42\nint 42\n",
-	);
+	await runPanicRecoverProgramSuite("CaseRecoverIntType", "int 42\nint 42\n");
 });
 
 test("recover() returns float and bool panic values with their types", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-func try(f func()) {
-	defer func() {
-		r := recover()
-		fmt.Printf("%T %v\\n", r, r)
-	}()
-	f()
-}
-
-func main() {
-	try(func() { panic(1.5) })
-	try(func() { panic(true) })
-}
-`,
+	await runPanicRecoverProgramSuite(
+		"CaseRecoverFloatBool",
 		"float64 1.5\nbool true\n",
 	);
 });
 
 test("recover() returns sized and defined number panic values with their types", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-type Code int
-
-func try(f func()) {
-	defer func() {
-		r := recover()
-		fmt.Printf("%T %v\\n", r, r)
-	}()
-	f()
-}
-
-func main() {
-	try(func() { panic(int64(7)) })
-	try(func() { panic(Code(3)) })
-}
-`,
+	await runPanicRecoverProgramSuite(
+		"CaseRecoverSizedCode",
 		"int64 7\nmain.Code 3\n",
 	);
 });
 
 test("recover() keeps struct and error panic values", async () => {
-	await assertProgramOutput(
-		`package main
-
-import (
-	"errors"
-	"fmt"
-)
-
-type P struct{ X, Y int }
-
-func try(f func()) {
-	defer func() {
-		r := recover()
-		fmt.Printf("%T %v\\n", r, r)
-	}()
-	f()
-}
-
-func main() {
-	try(func() { panic(P{1, 2}) })
-	try(func() { panic(errors.New("bad")) })
-	try(func() { panic("text") })
-}
-`,
+	await runPanicRecoverProgramSuite(
+		"CaseRecoverStructError",
 		"main.P {1 2}\n*errors.errorString bad\nstring text\n",
 	);
 });
@@ -1016,22 +995,7 @@ func Main() {
 });
 
 test("a recovered integer panic value compares equal to the integer", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	defer func() {
-		r := recover()
-		fmt.Println(r == 42, r == "42")
-		fmt.Printf("%T\\n", r)
-	}()
-	panic(42)
-}
-`,
-		"true false\nint\n",
-	);
+	await runPanicRecoverProgramSuite("CaseRecoverIntEqual", "true false\nint\n");
 });
 
 test("an uncaught integer panic still reaches the host as an Error with its text", () => {
@@ -1254,31 +1218,8 @@ func Main() {
 });
 
 test("recover() still returns the error value of a panic whose text is formatted", async () => {
-	await assertProgramOutput(
-		`package main
-
-import (
-	"errors"
-	"fmt"
-)
-
-type MyErr struct{}
-
-func (MyErr) Error() string { return "mine" }
-
-func try(f func()) {
-	defer func() {
-		r := recover()
-		fmt.Printf("%T %v\\n", r, r)
-	}()
-	f()
-}
-
-func main() {
-	try(func() { panic(MyErr{}) })
-	try(func() { panic(errors.New("bad")) })
-}
-`,
+	await runPanicRecoverProgramSuite(
+		"CaseRecoverFormattedErr",
 		"main.MyErr mine\n*errors.errorString bad\n",
 	);
 });
@@ -1365,30 +1306,8 @@ func main() {
 });
 
 test("recover() still returns the typed value of a panic whose text is formatted", async () => {
-	await assertProgramOutput(
-		`package main
-
-import "fmt"
-
-type T int
-type Str string
-
-func try(f func()) {
-	defer func() {
-		r := recover()
-		fmt.Printf("%T %v\\n", r, r)
-	}()
-	f()
-}
-
-func main() {
-	try(func() { panic(true) })
-	try(func() { panic(uint64(1) << 63) })
-	try(func() { panic(T(5)) })
-	try(func() { panic(Str("s")) })
-	try(func() { panic(1 + 2i) })
-}
-`,
+	await runPanicRecoverProgramSuite(
+		"CaseRecoverFormattedTyped",
 		"bool true\nuint64 9223372036854775808\nmain.T 5\nmain.Str s\ncomplex128 (1+2i)\n",
 	);
 	await assertWasmProgramOutput(
@@ -1540,25 +1459,7 @@ func RunLocal() { util.PanicLocal() }
 
 section("WASM Defer — untyped constant arguments");
 
-test("untyped constants take the parameter type of a deferred call", async () => {
-	const src = `package main
-
-import "fmt"
-
-func f(x float64, n int8, s float32) { fmt.Println(x, n, s) }
-
-func main() {
-	defer f(2, 3, 1)
-	fmt.Println("body")
-}
-`;
-	await assertAllTargetsOutput(src, "body\n2 3 1\n");
-});
-
-section("WASM Defer — constants and nil for the callee's parameter");
-
-test("untyped constants take a defined parameter type", async () => {
-	const src = `package main
+const DEFER_CONST_SUITE_SRC = `package main
 
 import "fmt"
 
@@ -1566,64 +1467,45 @@ type MyFloat float64
 type MyInt int
 type MyS string
 
-func f(x MyFloat, n MyInt, s MyS) { fmt.Println(x, n, s) }
+const kConst = 1.5
 
-func main() {
-	defer f(2.5, 3, "a")
+func fUntyped(x float64, n int8, s float32) { fmt.Println(x, n, s) }
+func fDefined(x MyFloat, n MyInt, s MyS)    { fmt.Println(x, n, s) }
+func fConstExpr(x MyFloat, y MyFloat)       { fmt.Println(x, y) }
+func fBool(b bool)                          { println(b) }
+func fp(p *int)                             { fmt.Println("ptr", p == nil) }
+func fs(p fmt.Stringer)                     { fmt.Println("stringer", p == nil) }
+func fe(p error)                            { fmt.Println("error", p == nil) }
+func fa(p any)                              { fmt.Println("any", p == nil) }
+func fl(p []int)                            { fmt.Println("slice", p == nil) }
+func fm(p map[string]int)                   { fmt.Println("map", p == nil) }
+func ff(p func())                           { fmt.Println("func", p == nil) }
+func fPtr(p *int)                           { println(p == nil) }
+func id[T any](x T, y complex128)           { fmt.Println(x, y) }
+func idf[T any](x T, y float64)             { fmt.Println(x, y) }
+
+func CaseUntypedConst() {
+	defer fUntyped(2, 3, 1)
 	fmt.Println("body")
 }
-`;
-	await assertDeferOutput(src, "body\n2.5 3 a\n");
-});
 
-test("a named constant and a constant expression take the parameter type", async () => {
-	const src = `package main
-
-import "fmt"
-
-type MyFloat float64
-
-const k = 1.5
-
-func f(x MyFloat, y MyFloat) { fmt.Println(x, y) }
-
-func main() {
-	defer f(k, k*2+1)
+func CaseDefinedConst() {
+	defer fDefined(2.5, 3, "a")
 	fmt.Println("body")
 }
-`;
-	await assertDeferOutput(src, "body\n1.5 4\n");
-});
 
-test("an untyped bool value is computed at the defer statement", async () => {
-	const src = `package main
+func CaseNamedConstExpr() {
+	defer fConstExpr(kConst, kConst*2+1)
+	fmt.Println("body")
+}
 
-
-func f(b bool) { println(b) }
-
-func main() {
+func CaseUntypedBool() {
 	x := 1
-	defer f(x == 1)
+	defer fBool(x == 1)
 	x = 2
 }
-`;
-	await assertDeferOutput(src, "true\n");
-});
 
-test("defer f(nil) for every nilable parameter type", async () => {
-	const src = `package main
-
-import "fmt"
-
-func fp(p *int)               { fmt.Println("ptr", p == nil) }
-func fs(p fmt.Stringer)       { fmt.Println("stringer", p == nil) }
-func fe(p error)              { fmt.Println("error", p == nil) }
-func fa(p any)                { fmt.Println("any", p == nil) }
-func fl(p []int)              { fmt.Println("slice", p == nil) }
-func fm(p map[string]int)     { fmt.Println("map", p == nil) }
-func ff(p func())             { fmt.Println("func", p == nil) }
-
-func main() {
+func CaseDeferNilAll() {
 	defer fp(nil)
 	defer fs(nil)
 	defer fe(nil)
@@ -1633,262 +1515,285 @@ func main() {
 	defer ff(nil)
 	fmt.Println("body")
 }
-`;
-	await assertDeferOutput(
-		src,
-		"body\nfunc true\nmap true\nslice true\nany true\nerror true\nstringer true\nptr true\n",
-	);
-});
 
-test("a typed nil variable is still evaluated at the defer statement", async () => {
-	const src = `package main
-
-
-func f(p *int) { println(p == nil) }
-
-func main() {
+func CaseTypedNilVar() {
 	var p *int
-	defer f(p)
+	defer fPtr(p)
 	v := 1
 	p = &v
 }
-`;
-	await assertDeferOutput(src, "true\n");
-});
 
-section("WASM Defer — inferred generic callees");
-
-test("constants for an inferred generic callee take the declared parameter type", async () => {
-	const src = `package main
-
-import "fmt"
-
-func id[T any](x T, y complex128) { fmt.Println(x, y) }
-func idf[T any](x T, y float64)   { fmt.Println(x, y) }
-
-func main() {
+func CaseInferredGeneric() {
 	defer id(1, 2)
 	defer idf("a", 2)
 	defer id[int](1, 2)
 	fmt.Println("body")
 }
+
+func main() {}
 `;
-	await assertDeferOutput(src, "body\n1 (2+0i)\na 2\n1 (2+0i)\n");
-});
 
-section("Defer — variadic and spread arguments (JS targets)");
+const runDeferConstSuite = lazyAllTargetsSuite(DEFER_CONST_SUITE_SRC);
+let deferConstRecompiled = false;
+async function checkDeferConst(fnName, expected) {
+	await runDeferConstSuite(fnName, expected);
+	if (!deferConstRecompiled) {
+		assertRecompiles(DEFER_CONST_SUITE_SRC);
+		deferConstRecompiled = true;
+	}
+}
 
-test("a spread argument of a deferred call stays a slice", async () => {
-	const src = `package main
+const DEFER_JS_VAR_SRC = `package main
 
 import "fmt"
 
-func f(ys ...int)               { fmt.Println(ys) }
-func g(a int, ys ...int)        { fmt.Println(a, ys) }
-func h(ys ...string)            { fmt.Println(ys) }
+func fj1(ys ...int)        { fmt.Println(ys) }
+func gj1(a int, ys ...int) { fmt.Println(a, ys) }
+func hj1(ys ...string)     { fmt.Println(ys) }
+func fj2(ys ...int)        { fmt.Println(ys) }
 
-func main() {
+func CaseSpreadStaysSlice() {
 	s := []int{1, 2}
-	defer f(s...)
+	defer fj1(s...)
 	t := []int{1, 2, 3}
-	defer g(0, t...)
+	defer gj1(0, t...)
 	u := []string{"a", "b"}
-	defer h(u...)
+	defer hj1(u...)
 	fmt.Println("body")
 }
-`;
-	await assertDeferJsOutput(src, "body\n[a b]\n0 [1 2 3]\n[1 2]\n");
-});
 
-test("deferred variadic arguments are evaluated at the defer statement", async () => {
-	const src = `package main
-
-import "fmt"
-
-func f(ys ...int) { fmt.Println(ys) }
-
-func main() {
+func CaseVariadicEvalAtDefer() {
 	x := 1
-	defer f(x, x+1)
+	defer fj2(x, x+1)
 	x = 5
 	s := []int{1, 2}
-	defer f(s...)
+	defer fj2(s...)
 	s[0] = 9
 	s = nil
-	defer f()
+	defer fj2()
 	fmt.Println("body", x, s)
 }
+
+func main() {}
 `;
-	await assertDeferJsOutput(src, "body 5 []\n[]\n[9 2]\n[1 2]\n");
+
+const runDeferJsVarSuite = lazyOutputSuite(DEFER_JS_VAR_SRC, {
+	targets: ["js", "both"],
 });
+let deferJsVarRecompiled = false;
+async function checkDeferJsVar(fnName, expected) {
+	await runDeferJsVarSuite(fnName, expected);
+	if (!deferJsVarRecompiled) {
+		assertRecompiles(DEFER_JS_VAR_SRC, ["js", "both"]);
+		deferJsVarRecompiled = true;
+	}
+}
 
-section("WASM Defer — variadic callees on every target");
-
-test("a deferred call of a variadic float64 function", async () => {
-	const src = `package main
+const DEFER_VAR_SUITE_SRC = `package main
 
 import "fmt"
 
-func f(ys ...float64) { fmt.Println(ys) }
+func fFloat64(ys ...float64) { fmt.Println(ys) }
+func fInt(ys ...int)         { fmt.Println("f", ys) }
+func gInt(a int, ys ...int)  { fmt.Println("g", a, ys) }
+func fStr(ys ...string)      { fmt.Println(len(ys), ys) }
+func fAny(ys ...any)         { fmt.Println(len(ys), ys) }
 
-func main() {
+type Tv struct{ n int }
+
+func (t Tv) m(ys ...int)  { fmt.Println("m", t.n, ys) }
+func (t *Tv) p(ys ...int) { fmt.Println("p", t.n, ys) }
+
+type B bool
+
+func fB(b B)        { fmt.Println("f", b) }
+func fb(b bool)     { fmt.Println("fb", b) }
+func faB(a any)     { fmt.Printf("fa %T %v\\n", a, a) }
+func fvB(bs ...B)   { fmt.Println("fv", bs) }
+
+type TB struct{}
+
+func (TB) m(b B) { fmt.Println("m", b) }
+
+func aShift(z int8)   { fmt.Println("int8", z) }
+func bShift(z uint8)  { fmt.Println("uint8", z) }
+func cShift(z int64)  { fmt.Println("int64", z) }
+func dShift(z any)    { fmt.Printf("%T %v\\n", z, z) }
+
+func CaseVariadicFloat64() {
 	x := 4.0
-	defer f(x)
+	defer fFloat64(x)
 	x = 5
 	fmt.Println("body", x)
 }
-`;
-	await assertDeferOutput(src, "body 5\n[4]\n");
-});
 
-test("a deferred call of a variadic int function with none, one, many and spread arguments", async () => {
-	const src = `package main
-
-import "fmt"
-
-func f(ys ...int)        { fmt.Println("f", ys) }
-func g(a int, ys ...int) { fmt.Println("g", a, ys) }
-
-func main() {
+func CaseVariadicInt() {
 	s := []int{7, 8, 9}
-	defer f()
-	defer f(1)
-	defer f(1, 2, 3)
-	defer f(s...)
-	defer g(0)
-	defer g(0, 5)
-	defer g(0, s...)
+	defer fInt()
+	defer fInt(1)
+	defer fInt(1, 2, 3)
+	defer fInt(s...)
+	defer gInt(0)
+	defer gInt(0, 5)
+	defer gInt(0, s...)
 	s[0] = 70
 	fmt.Println("body")
 }
-`;
-	await assertDeferOutput(
-		src,
-		"body\ng 0 [70 8 9]\ng 0 [5]\ng 0 []\nf [70 8 9]\nf [1 2 3]\nf [1]\nf []\n",
-	);
-});
 
-test("a deferred call of a variadic string function", async () => {
-	const src = `package main
-
-import "fmt"
-
-func f(ys ...string) { fmt.Println(len(ys), ys) }
-
-func main() {
+func CaseVariadicString() {
 	u := []string{"x", "y"}
-	defer f("a", "b", "c")
-	defer f(u...)
+	defer fStr("a", "b", "c")
+	defer fStr(u...)
 	fmt.Println("body")
 }
-`;
-	await assertDeferOutput(src, "body\n2 [x y]\n3 [a b c]\n");
-});
 
-test("a deferred call of a variadic any function and fmt.Println", async () => {
-	const src = `package main
-
-import "fmt"
-
-func f(ys ...any) { fmt.Println(len(ys), ys) }
-
-func main() {
-	defer f(1, "a")
+func CaseVariadicAnyFmt() {
+	defer fAny(1, "a")
 	defer fmt.Println("x", 1)
 	defer fmt.Printf("%d-%s\\n", 2, "b")
 	fmt.Println("body")
 }
-`;
-	await assertDeferOutput(src, "body\n2-b\nx 1\n2 [1 a]\n");
-});
 
-test("deferred variadic method and func literal calls", async () => {
-	const src = `package main
-
-import "fmt"
-
-type T struct{ n int }
-
-func (t T) m(ys ...int)   { fmt.Println("m", t.n, ys) }
-func (t *T) p(ys ...int)  { fmt.Println("p", t.n, ys) }
-
-func main() {
-	tv := T{n: 1}
+func CaseVariadicMethodLit() {
+	tv := Tv{n: 1}
 	defer tv.m(1, 2)
 	defer tv.p(3)
 	defer func(ys ...int) { fmt.Println("lit", ys) }(1, 2)
 	defer func(ys ...int) { fmt.Println("lit", ys) }()
 	fmt.Println("body")
 }
+
+func CaseDeferBoolPlain() {
+	x := 1
+	defer fB(x == 1)
+	defer fb(x == 2)
+	defer faB(x == 1)
+}
+
+func CaseDeferBoolMethod() {
+	x := 1
+	var t TB
+	defer t.m(x == 1)
+	defer fvB(x == 1, x < 0)
+	defer func(b B) { fmt.Println("lit", b) }(x == 1)
+}
+
+func CaseDeferShift() {
+	n := 3
+	defer aShift(1 << n)
+	defer bShift(1 << n)
+	defer cShift(1 << n)
+	defer dShift(1 << n)
+}
+
+func main() {}
 `;
-	await assertDeferOutput(src, "body\nlit []\nlit [1 2]\np 1 [3]\nm 1 [1 2]\n");
+
+const runDeferVarSuite = lazyAllTargetsSuite(DEFER_VAR_SUITE_SRC);
+let deferVarRecompiled = false;
+async function checkDeferVar(fnName, expected) {
+	await runDeferVarSuite(fnName, expected);
+	if (!deferVarRecompiled) {
+		assertRecompiles(DEFER_VAR_SUITE_SRC);
+		deferVarRecompiled = true;
+	}
+}
+
+test("untyped constants take the parameter type of a deferred call", async () => {
+	await checkDeferConst("CaseUntypedConst", "body\n2 3 1\n");
+});
+
+section("WASM Defer — constants and nil for the callee's parameter");
+
+test("untyped constants take a defined parameter type", async () => {
+	await checkDeferConst("CaseDefinedConst", "body\n2.5 3 a\n");
+});
+
+test("a named constant and a constant expression take the parameter type", async () => {
+	await checkDeferConst("CaseNamedConstExpr", "body\n1.5 4\n");
+});
+
+test("an untyped bool value is computed at the defer statement", async () => {
+	await checkDeferConst("CaseUntypedBool", "true\n");
+});
+
+test("defer f(nil) for every nilable parameter type", async () => {
+	await checkDeferConst(
+		"CaseDeferNilAll",
+		"body\nfunc true\nmap true\nslice true\nany true\nerror true\nstringer true\nptr true\n",
+	);
+});
+
+test("a typed nil variable is still evaluated at the defer statement", async () => {
+	await checkDeferConst("CaseTypedNilVar", "true\n");
+});
+
+section("WASM Defer — inferred generic callees");
+
+test("constants for an inferred generic callee take the declared parameter type", async () => {
+	await checkDeferConst(
+		"CaseInferredGeneric",
+		"body\n1 (2+0i)\na 2\n1 (2+0i)\n",
+	);
+});
+
+section("Defer — variadic and spread arguments (JS targets)");
+
+test("a spread argument of a deferred call stays a slice", async () => {
+	await checkDeferJsVar(
+		"CaseSpreadStaysSlice",
+		"body\n[a b]\n0 [1 2 3]\n[1 2]\n",
+	);
+});
+
+test("deferred variadic arguments are evaluated at the defer statement", async () => {
+	await checkDeferJsVar(
+		"CaseVariadicEvalAtDefer",
+		"body 5 []\n[]\n[9 2]\n[1 2]\n",
+	);
+});
+
+section("WASM Defer — variadic callees on every target");
+
+test("a deferred call of a variadic float64 function", async () => {
+	await checkDeferVar("CaseVariadicFloat64", "body 5\n[4]\n");
+});
+
+test("a deferred call of a variadic int function with none, one, many and spread arguments", async () => {
+	await checkDeferVar(
+		"CaseVariadicInt",
+		"body\ng 0 [70 8 9]\ng 0 [5]\ng 0 []\nf [70 8 9]\nf [1 2 3]\nf [1]\nf []\n",
+	);
+});
+
+test("a deferred call of a variadic string function", async () => {
+	await checkDeferVar("CaseVariadicString", "body\n2 [x y]\n3 [a b c]\n");
+});
+
+test("a deferred call of a variadic any function and fmt.Println", async () => {
+	await checkDeferVar("CaseVariadicAnyFmt", "body\n2-b\nx 1\n2 [1 a]\n");
+});
+
+test("deferred variadic method and func literal calls", async () => {
+	await checkDeferVar(
+		"CaseVariadicMethodLit",
+		"body\nlit []\nlit [1 2]\np 1 [3]\nm 1 [1 2]\n",
+	);
 });
 
 section("Deferred non-constant untyped arguments take the parameter's type");
 
-const DEFER_BOOL_PRELUDE = `package main
-
-import "fmt"
-
-type B bool
-
-func f(b B)        { fmt.Println("f", b) }
-func fb(b bool)    { fmt.Println("fb", b) }
-func fa(a any)     { fmt.Printf("fa %T %v\\n", a, a) }
-func fv(bs ...B)   { fmt.Println("fv", bs) }
-
-type T struct{}
-
-func (T) m(b B) { fmt.Println("m", b) }
-
-`;
-
 test("defer f(x == 1) with defined and plain bool parameters", async () => {
-	await assertDeferOutput(
-		`${DEFER_BOOL_PRELUDE}func main() {
-	x := 1
-	defer f(x == 1)
-	defer fb(x == 2)
-	defer fa(x == 1)
-}
-`,
-		"fa bool true\nfb false\nf true\n",
-	);
+	await checkDeferVar("CaseDeferBoolPlain", "fa bool true\nfb false\nf true\n");
 });
 
 test("defer with a comparison for a method, variadic and closure parameter", async () => {
-	await assertDeferOutput(
-		`${DEFER_BOOL_PRELUDE}func main() {
-	x := 1
-	var t T
-	defer t.m(x == 1)
-	defer fv(x == 1, x < 0)
-	defer func(b B) { fmt.Println("lit", b) }(x == 1)
-}
-`,
+	await checkDeferVar(
+		"CaseDeferBoolMethod",
 		"lit true\nfv [true false]\nm true\n",
 	);
 });
 
 test("defer f(1 << n) takes int8, uint8, int64 and any parameters", async () => {
-	await assertDeferOutput(
-		`package main
-
-import "fmt"
-
-func a(z int8)   { fmt.Println("int8", z) }
-func b(z uint8)  { fmt.Println("uint8", z) }
-func c(z int64)  { fmt.Println("int64", z) }
-func d(z any)    { fmt.Printf("%T %v\\n", z, z) }
-
-func main() {
-	n := 3
-	defer a(1 << n)
-	defer b(1 << n)
-	defer c(1 << n)
-	defer d(1 << n)
-}
-`,
-		"int 8\nint64 8\nuint8 8\nint8 8\n",
-	);
+	await checkDeferVar("CaseDeferShift", "int 8\nint64 8\nuint8 8\nint8 8\n");
 });

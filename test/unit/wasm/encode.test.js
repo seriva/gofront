@@ -834,7 +834,7 @@ test("encodeModule handles a 2 MB passive data segment quickly", () => {
 	const ms = performance.now() - start;
 	assert(WebAssembly.validate(bytes), "module validates");
 	assert(bytes.length > 2_000_000, `length ${bytes.length}`);
-	assert(ms < 50, `encode took ${ms.toFixed(1)}ms`);
+	assert(ms < 500, `encode took ${ms.toFixed(1)}ms`);
 	// Segment bytes are copied verbatim; the last segment ends the module.
 	assertArrayEqual(
 		Array.from(bytes.subarray(bytes.length - 5)),

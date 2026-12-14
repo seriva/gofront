@@ -1,0 +1,52 @@
+// Runs post-unit checks for `npm test`: zero-alloc first in isolation so heap
+// measurement stays noise-free, then the remaining independent checks in parallel.
+
+import { spawn } from "node:child_process";
+
+function runStep(cmd, args, { inherit = false } = {}) {
+	return new Promise((resolve) => {
+		const child = spawn(cmd, args, {
+			stdio: inherit ? "inherit" : ["ignore", "pipe", "pipe"],
+		});
+		let out = "";
+		let err = "";
+		if (!inherit) {
+			child.stdout.on("data", (c) => {
+				out += c;
+			});
+			child.stderr.on("data", (c) => {
+				err += c;
+			});
+		}
+		child.on("close", (code, signal) => {
+			resolve({
+				code: code ?? (signal ? 1 : 0),
+				out,
+				err,
+			});
+		});
+	});
+}
+
+const zeroAlloc = await runStep(process.execPath, ["test/perf/zero-alloc.js"], {
+	inherit: true,
+});
+if (zeroAlloc.code !== 0) process.exit(zeroAlloc.code);
+
+const parallelSteps = [
+	[process.execPath, ["test/perf/bce-mathx.js"]],
+	[process.execPath, ["test/perf/bundle-size.js"]],
+	[process.execPath, ["src/index.js", "test", "--dom", "example/..."]],
+];
+
+const results = await Promise.all(
+	parallelSteps.map(([cmd, args]) => runStep(cmd, args)),
+);
+
+let exitCode = 0;
+for (const res of results) {
+	if (res.out) process.stdout.write(res.out);
+	if (res.err) process.stderr.write(res.err);
+	if (res.code !== 0 && exitCode === 0) exitCode = res.code;
+}
+process.exit(exitCode);

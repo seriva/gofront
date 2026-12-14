@@ -554,7 +554,7 @@ function compileModuleRunner(js, { wasm, exports = [] } = {}) {
 		"WebAssembly",
 		`"use strict";\n${body}\nreturn { ${exports.join(", ")}, __flush: typeof __gfw_flushOut === "function" ? __gfw_flushOut : undefined };`,
 	);
-	return async function invoke(fnName) {
+	return async function invoke(fnName, args = []) {
 		let out = "";
 		let partial = "";
 		let settled = false;
@@ -587,13 +587,16 @@ function compileModuleRunner(js, { wasm, exports = [] } = {}) {
 		};
 		const bound = await run(wasmModule, processObj, consoleObj, wasmApi);
 		settled = true;
+		if (fnName == null) {
+			return { out, lines, result: undefined, mod: bound };
+		}
 		if (typeof bound[fnName] !== "function") {
 			throw new Error(`exported function ${fnName} not found`);
 		}
-		await bound[fnName]();
+		const result = await bound[fnName](...args);
 		bound.__flush?.();
 		write("");
-		return out;
+		return { out, lines, result, mod: bound };
 	};
 }
 
@@ -604,6 +607,46 @@ function compileModuleRunner(js, { wasm, exports = [] } = {}) {
 // linked app.wasm bytes and imports the resulting ES module so the test can
 // call the facade's exports directly.  `exports` lists the top-level names to
 // re-export from the bundle; other options go to compileDir.
+
+export function lazyHybridProjectSuite(
+	files,
+	{ exports, ...compileOptions } = {},
+) {
+	const exportNames = [
+		...new Set(
+			exports ??
+				[...(files["main.go"] ?? "").matchAll(/^func\s+([A-Z]\w*)\s*\(/gm)].map(
+					(m) => m[1],
+				),
+		),
+	];
+	if (exportNames.length === 0) {
+		throw new Error(
+			"lazyHybridProjectSuite requires at least one exported function or explicit exports",
+		);
+	}
+	let compiled = null;
+	return async function runCase(fnName, ...args) {
+		if (!compiled) {
+			compiled = withTempDir(files, (root) => {
+				const res = compileDir(root, {
+					jsRoots: exportNames,
+					...compileOptions,
+				});
+				return {
+					js: res.js,
+					wasm: res.wasm ?? null,
+					invoke: compileModuleRunner(res.js, {
+						wasm: res.wasm ?? null,
+						exports: exportNames,
+					}),
+				};
+			});
+		}
+		const ran = await compiled.invoke(fnName, args);
+		return { ...ran, js: compiled.js, wasm: compiled.wasm };
+	};
+}
 
 export async function compileHybridProject(
 	files,
@@ -789,7 +832,7 @@ export function lazyOutputSuite(
 			});
 		}
 		for (const { target, natives: n, invoke } of runners) {
-			const got = await invoke(fnName);
+			const { out: got } = await invoke(fnName);
 			if (typeof expected === "function") {
 				expected(got, { target, natives: n });
 				continue;

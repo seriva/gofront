@@ -2,14 +2,14 @@
 
 import { fileURLToPath } from "node:url";
 import {
-	assertAllTargetsOutput,
 	assertEqual,
 	assertErrorContains,
-	assertOutput,
 	compile,
 	compileHybrid,
 	compileHybridProject,
 	compileWasm,
+	lazyAllTargetsSuite,
+	lazyOutputSuite,
 	runWasm,
 	section,
 	summarize,
@@ -472,24 +472,242 @@ test("warning: precision warnings fire for integer contexts only, with a positio
 	assertErrorContains([{ message: w }], "exceeds JS Number precision");
 });
 
-test("untyped float addition and subtraction are exact", async () => {
-	await assertAllTargetsOutput(
-		`package main
+const runConstAllSuiteA = lazyAllTargetsSuite(`package main
 
 import "fmt"
 
-const c = 0.2 + 0.1
-const d = 0.3 - 0.1
-const e = -0.2 + 0.1
+const cAdd = 0.2 + 0.1
+const dSub = 0.3 - 0.1
+const eAdd = -0.2 + 0.1
 
-func main() {
+func CaseUntypedFloatExact() {
 	fmt.Println(0.2 + 0.1)
-	fmt.Println(c == 0.3)
-	fmt.Println(d, e)
+	fmt.Println(cAdd == 0.3)
+	fmt.Println(dSub, eAdd)
 	x := 0.2
 	fmt.Println(x + 0.1)
 }
+
+const cReal = 3 + 4i
+const rReal = real(cReal)
+
+func CaseComplexRealImagConst() {
+	var a [int(rReal)]int
+	var b [int(imag(cReal))]int
+	fmt.Println(len(a), len(b))
+}
+
+const pFold = (1 + 2i) * (3 - 1i)
+const qFold = complex(1, 2) / (1 + 1i)
+
+func CaseComplexFoldValue() {
+	fmt.Println(pFold, qFold, pFold == 5+5i, -pFold)
+}
+
+const cIntC = 2 + 0i
+const hIntC = 0.5 + 0i
+
+func half(f float64) float64 { return f }
+func getC() int              { return cIntC }
+
+func CaseIntegralComplexReal() {
+	s := uint(3)
+	var x int = (1 + 0i) << s
+	var arr [4]int
+	fmt.Println(x, getC(), half(hIntC), half(cIntC), arr[1:int(cIntC)], int(cIntC), float32(hIntC))
+	var f float32 = 1.5
+	var n int8 = 3
+	fmt.Println(f*hIntC, n+cIntC, n == cIntC+1, real(cIntC))
+}
+
+const twoC = 2 + 0i
+
+func CaseIntegralComplexIndexLen() {
+	s := []int{10, 20, 30}
+	var a [1 + 0i]int
+	var b [twoC]int
+	fmt.Println(s[1+0i], s[twoC], s[0+0i:twoC], len(a), len(b), len(make([]int, twoC)))
+}
+
+func CaseConstRangeInt() {
+	n := 0
+	for i := range 3 {
+		n += i
+	}
+	for range 1 << 62 {
+		break
+	}
+	fmt.Println(n)
+}
+
+const bigF = 1e300
+const hugeF = 1e500
+
+func CaseUntypedFloatDivExact() {
+	fmt.Println(bigF * bigF / 1e300)
+	fmt.Println(hugeF / 1e400)
+	fmt.Println(hugeF * 1e-450)
+	fmt.Println(1.0 / 4, 10.0 / 4)
+	fmt.Println(hugeF > 1e400, hugeF/1e400 == 1e100, 0.1+0.2 == 0.3)
+}
+
+func main() {}
+`);
+
+const runConstAllSuiteB = lazyAllTargetsSuite(`package main
+
+import "fmt"
+
+func CaseComplexUntypedFit() {
+	var f float32 = 1
+	var g float64 = 2
+	fmt.Println(complex(f, 1e30), complex(1e300, g))
+}
+
+const CLen = len(laterArr)
+const DLen = cap(laterArr)
+
+var laterArr = mkArr()
+
+func mkArr() [3]int { return [3]int{1, 2, 3} }
+
+func CaseLaterVarLenCap() {
+	var a [CLen]int
+	var b [DLen]int
+	fmt.Println(CLen, DLen, len(a), len(b))
+}
+
+const k32 float32 = 0.01
+const kc64 complex64 = 1 + 0.01i
+
+func CaseUntypedRoundsFloat32() {
+	fmt.Println(k32 == 0.01, imag(kc64) == 0.01, real(kc64)+0.01 == 1.01)
+}
+
+func CaseUntypedFloatArithBothDirs() {
+	fmt.Println(1e6000 > 1e5000, 1e6000/1e5999 == 10, (1e200/3e-200)/1e300)
+	fmt.Println(1e-6000 > 0, 1e-6000 < 1e-5000, int(1e-6000*1e6000))
+	fmt.Println(1e4000*1e-3999, 1e400-1e400+1, (1.0/3.0)*3 == 1)
+}
+
+func CaseUntypedFloatArithLimits() {
+	fmt.Println((1e-5000*1e4676) > 0, (1e-5000*1e4676)*1e324, -(1e-5000*1e4676) < 0)
+	fmt.Println((1e5000*5e-4692)/1e10, (1e5000*5e-4692) > 1e308, -(1e5000*5e-4692)/1e10)
+	fmt.Println(1e-5000*1e4690, -1e-5000*1e4690, (1e-5000*1e4690)*1e310, 1e-5000*3e4676)
+	fmt.Println(1e5000*1e-4700 == 1e300, 1e5000*1e-4692-1e308, 1e5000*1.7976931348623157e-4692)
+	fmt.Println(-1e-1300 < 0, -1e-5000 < 0, -1e-400, -1e-400*1e400)
+}
+
+const a32 float32 = 1e38
+const t64 float64 = 1.0 / 3.0
+
+func CaseTypedFloatFits() {
+	fmt.Println(a32*2, a32/3, t64*3 == 1)
+}
+
+const (
+	ALen = len(&laterAddr)
+	BLen = cap(&laterAddr)
+	CLen2 = len(&lsAddr.a)
+	DLen2 = len(&laAddr[0])
+	ELen2 = cap((&laterAddr))
+)
+
+var xAddr [len(&lsAddr.a)]int
+
+type SAddr struct{ a [3]int }
+
+var laterAddr = [4]int{}
+var lsAddr = SAddr{}
+var laAddr = [2][5]int{}
+
+func CaseAddrLaterVars() {
+	var y [ALen + CLen2]int
+	fmt.Println(ALen, BLen, CLen2, DLen2, ELen2, len(xAddr), len(y))
+}
+
+func main() {}
+`);
+
+const laterChainCases = [
+	[
+		"a dereference",
+		"CaseLaterDeref",
+		"const C1 = len(*later1)\nvar later1 = &arr1\nvar arr1 [4]int",
+		"C1",
+	],
+	[
+		"an index",
+		"CaseLaterIndex",
+		"const C2 = len(later2[1])\nvar later2 = [2][4]int{}",
+		"C2",
+	],
+	[
+		"a field",
+		"CaseLaterField",
+		"const C3 = len(later3.a)\ntype S3 struct{ a [4]int }\nvar later3 = S3{}",
+		"C3",
+	],
+	[
+		"a promoted field through a pointer",
+		"CaseLaterPromotedPtr",
+		"const C4 = len(later4.a)\ntype T4 struct{ S4 }\ntype S4 struct{ a [4]int }\nvar later4 = &T4{}",
+		"C4",
+	],
+	[
+		"a conversion",
+		"CaseLaterConv",
+		"const C5 = len(later5)\nvar later5 = (*[4]int)(nil)",
+		"C5",
+	],
+	[
+		"new",
+		"CaseLaterNew",
+		"const C6 = len(later6)\nvar later6 = new([4]int)",
+		"C6",
+	],
+	[
+		"a package-level array length",
+		"CaseLaterPkgArrLen",
+		"var a7 [len(later7.a)]int\nconst C7 = len(a7)\ntype S7 struct{ a [4]int }\nvar later7 = S7{}",
+		"C7",
+	],
+];
+
+const runLaterLenJsWasmSuite = lazyOutputSuite(
+	`package main
+
+import "fmt"
+
+const C0 = len(later0)
+
+var later0 = &arr0
+var arr0 [4]int
+
+func CasePtrArrayLater() {
+	var a [C0]int
+	fmt.Println(C0, len(a))
+}
+
+${laterChainCases.map(([, , decls]) => decls).join("\n\n")}
+
+${laterChainCases
+	.map(
+		([, fnName, , cName]) => `func ${fnName}() {
+	var x [${cName}]int
+	fmt.Println(${cName}, len(x))
+}`,
+	)
+	.join("\n\n")}
+
+func main() {}
 `,
+	{ targets: ["js", "wasm"] },
+);
+
+test("untyped float addition and subtraction are exact", async () => {
+	await runConstAllSuiteA(
+		"CaseUntypedFloatExact",
 		"0.3\ntrue\n0.2 -0.1\n0.30000000000000004\n",
 	);
 });
@@ -497,37 +715,12 @@ func main() {
 section("Constants — complex values (Task 4.1)");
 
 test("real and imag of a complex constant are constants", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-const c = 3 + 4i
-const r = real(c)
-
-func main() {
-	var a [int(r)]int
-	var b [int(imag(c))]int
-	fmt.Println(len(a), len(b))
-}
-`,
-		"3 4\n",
-	);
+	await runConstAllSuiteA("CaseComplexRealImagConst", "3 4\n");
 });
 
 test("complex constants fold by value", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-const p = (1 + 2i) * (3 - 1i)
-const q = complex(1, 2) / (1 + 1i)
-
-func main() {
-	fmt.Println(p, q, p == 5+5i, -p)
-}
-`,
+	await runConstAllSuiteA(
+		"CaseComplexFoldValue",
 		"(5+5i) (1.5+0.5i) true (-5-5i)\n",
 	);
 });
@@ -535,47 +728,15 @@ func main() {
 section("Constants — integral complex constants as real numbers (Task 4.2)");
 
 test("an integral complex constant works wherever its real part does", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-const c = 2 + 0i
-const h = 0.5 + 0i
-
-func half(f float64) float64 { return f }
-
-func get() int { return c }
-
-func main() {
-	s := uint(3)
-	var x int = (1 + 0i) << s
-	var arr [4]int
-	fmt.Println(x, get(), half(h), half(c), arr[1:int(c)], int(c), float32(h))
-	var f float32 = 1.5
-	var n int8 = 3
-	fmt.Println(f*h, n+c, n == c+1, real(c))
-}
-`,
+	await runConstAllSuiteA(
+		"CaseIntegralComplexReal",
 		"8 2 0.5 2 [0] 2 0.5\n0.75 5 true 2\n",
 	);
 });
 
 test("an integral complex constant is a valid index and array length", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-const two = 2 + 0i
-
-func main() {
-	s := []int{10, 20, 30}
-	var a [1 + 0i]int
-	var b [two]int
-	fmt.Println(s[1+0i], s[two], s[0+0i:two], len(a), len(b), len(make([]int, two)))
-}
-`,
+	await runConstAllSuiteA(
+		"CaseIntegralComplexIndexLen",
 		"20 30 [10 20] 1 2 2\n",
 	);
 });
@@ -663,24 +824,7 @@ func main() {
 section("Constants — range operand (Task 4.4)");
 
 test("a constant range operand that fits an int still ranges", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	n := 0
-	for i := range 3 {
-		n += i
-	}
-	for range 1 << 62 {
-		break
-	}
-	fmt.Println(n)
-}
-`,
-		"3\n",
-	);
+	await runConstAllSuiteA("CaseConstRangeInt", "3\n");
 });
 
 section("Constants — exact untyped floats past float64 range");
@@ -724,22 +868,8 @@ for (const [name, body, want] of [
 }
 
 test("untyped float division stays exact past float64 range", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-const big = 1e300
-const huge = 1e500
-
-func main() {
-	fmt.Println(big * big / 1e300)
-	fmt.Println(huge / 1e400)
-	fmt.Println(huge * 1e-450)
-	fmt.Println(1.0 / 4, 10.0 / 4)
-	fmt.Println(huge > 1e400, huge/1e400 == 1e100, 0.1+0.2 == 0.3)
-}
-`,
+	await runConstAllSuiteA(
+		"CaseUntypedFloatDivExact",
 		"1e+300\n1e+100\n1e+50\n0.25 2.5\ntrue true true\n",
 	);
 });
@@ -766,83 +896,21 @@ for (const [name, body] of [
 }
 
 test("complex with untyped operands that fit still compiles", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	var f float32 = 1
-	var g float64 = 2
-	fmt.Println(complex(f, 1e30), complex(1e300, g))
-}
-`,
-		"(1+1e+30i) (1e+300+2i)\n",
-	);
+	await runConstAllSuiteB("CaseComplexUntypedFit", "(1+1e+30i) (1e+300+2i)\n");
 });
 
 section("Constants — len and cap of a later package variable");
 
 test("len and cap of a later package variable fold", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-const C = len(later)
-const D = cap(later)
-
-var later = mk()
-
-func mk() [3]int { return [3]int{1, 2, 3} }
-
-func main() {
-	var a [C]int
-	var b [D]int
-	fmt.Println(C, D, len(a), len(b))
-}
-`,
-		"3 3 3 3\n",
-	);
+	await runConstAllSuiteB("CaseLaterVarLenCap", "3 3 3 3\n");
 });
 
 test("len of a later package variable holding a pointer to an array folds", async () => {
-	await assertOutput(
-		`package main
-
-import "fmt"
-
-const C = len(later)
-
-var later = &arr
-
-var arr [4]int
-
-func main() {
-	var a [C]int
-	fmt.Println(C, len(a))
-}
-`,
-		"4 4\n",
-		{ targets: ["js", "wasm"] },
-	);
+	await runLaterLenJsWasmSuite("CasePtrArrayLater", "4 4\n");
 });
 
 test("an untyped operand rounds to the typed float32 constant's type", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-const k float32 = 0.01
-const kc complex64 = 1 + 0.01i
-
-func main() {
-	fmt.Println(k == 0.01, imag(kc) == 0.01, real(kc)+0.01 == 1.01)
-}
-`,
-		"true true true\n",
-	);
+	await runConstAllSuiteB("CaseUntypedRoundsFloat32", "true true true\n");
 });
 
 for (const [name, body, want] of [
@@ -919,17 +987,8 @@ for (const [name, decls, body, want] of [
 }
 
 test("untyped float arithmetic stays exact past float64 range in both directions", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	fmt.Println(1e6000 > 1e5000, 1e6000/1e5999 == 10, (1e200/3e-200)/1e300)
-	fmt.Println(1e-6000 > 0, 1e-6000 < 1e-5000, int(1e-6000*1e6000))
-	fmt.Println(1e4000*1e-3999, 1e400-1e400+1, (1.0/3.0)*3 == 1)
-}
-`,
+	await runConstAllSuiteB(
+		"CaseUntypedFloatArithBothDirs",
 		"true true 3.333333333333333e+99\ntrue true 1\n10 1 true\n",
 	);
 });
@@ -963,19 +1022,8 @@ for (const [name, body, want] of [
 }
 
 test("untyped float arithmetic stays exact at the float64 limits", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	fmt.Println((1e-5000*1e4676) > 0, (1e-5000*1e4676)*1e324, -(1e-5000*1e4676) < 0)
-	fmt.Println((1e5000*5e-4692)/1e10, (1e5000*5e-4692) > 1e308, -(1e5000*5e-4692)/1e10)
-	fmt.Println(1e-5000*1e4690, -1e-5000*1e4690, (1e-5000*1e4690)*1e310, 1e-5000*3e4676)
-	fmt.Println(1e5000*1e-4700 == 1e300, 1e5000*1e-4692-1e308, 1e5000*1.7976931348623157e-4692)
-	fmt.Println(-1e-1300 < 0, -1e-5000 < 0, -1e-400, -1e-400*1e400)
-}
-`,
+	await runConstAllSuiteB(
+		"CaseUntypedFloatArithLimits",
 		"true 1 true\n5e+298 true -5e+298\n1e-310 -1e-310 1 5e-324\n" +
 			"true 0 1.7976931348623157e+308\ntrue true 0 -1\n",
 	);
@@ -1018,94 +1066,19 @@ for (const [name, decls, body, want] of [
 }
 
 test("typed float arithmetic that fits still folds", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-const a float32 = 1e38
-const t float64 = 1.0 / 3.0
-
-func main() {
-	fmt.Println(a*2, a/3, t*3 == 1)
-}
-`,
-		"2e+38 3.3333331e+37 true\n",
-	);
+	await runConstAllSuiteB("CaseTypedFloatFits", "2e+38 3.3333331e+37 true\n");
 });
 
 section("Constants — len and cap through a later package variable");
 
-for (const [name, decls] of [
-	[
-		"a dereference",
-		"const C = len(*later)\n\nvar later = &arr\n\nvar arr [4]int",
-	],
-	["an index", "const C = len(later[1])\n\nvar later = [2][4]int{}"],
-	[
-		"a field",
-		"const C = len(later.a)\n\ntype S struct{ a [4]int }\n\nvar later = S{}",
-	],
-	[
-		"a promoted field through a pointer",
-		"const C = len(later.a)\n\ntype T struct{ S }\n\ntype S struct{ a [4]int }\n\nvar later = &T{}",
-	],
-	["a conversion", "const C = len(later)\n\nvar later = (*[4]int)(nil)"],
-	["new", "const C = len(later)\n\nvar later = new([4]int)"],
-	[
-		"a package-level array length",
-		"var a [len(later.a)]int\n\nconst C = len(a)\n\ntype S struct{ a [4]int }\n\nvar later = S{}",
-	],
-]) {
+for (const [name, fnName] of laterChainCases) {
 	test(`len of a later package variable through ${name} folds`, async () => {
-		await assertOutput(
-			`package main
-
-import "fmt"
-
-${decls}
-
-func main() {
-	var x [C]int
-	fmt.Println(C, len(x))
-}
-`,
-			"4 4\n",
-			{ targets: ["js", "wasm"] },
-		);
+		await runLaterLenJsWasmSuite(fnName, "4 4\n");
 	});
 }
 
 test("len and cap of the address of a later package variable fold", async () => {
-	await assertOutput(
-		`package main
-
-import "fmt"
-
-const (
-	A = len(&later)
-	B = cap(&later)
-	C = len(&ls.a)
-	D = len(&la[0])
-	E = cap((&later))
-)
-
-var x [len(&ls.a)]int
-
-type S struct{ a [3]int }
-
-var later = [4]int{}
-var ls = S{}
-var la = [2][5]int{}
-
-func main() {
-	var y [A + C]int
-	fmt.Println(A, B, C, D, E, len(x), len(y))
-}
-`,
-		"4 4 3 5 4 3 7\n",
-		{ targets: ["js", "both", "wasm"] },
-	);
+	await runConstAllSuiteB("CaseAddrLaterVars", "4 4 3 5 4 3 7\n");
 });
 
 test("a later package variable named in a constant has its own type", () => {

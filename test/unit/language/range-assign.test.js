@@ -2,14 +2,14 @@
 
 import { fileURLToPath } from "node:url";
 import {
-	assertAllTargetsOutput,
 	assertEqual,
 	assertErrorContains,
-	assertProgramOutput,
 	assertValidWasm,
 	assertWasmProgramOutput,
 	compile,
 	compileWasm,
+	lazyAllTargetsSuite,
+	lazyProgramSuite,
 	section,
 	summarize,
 	test,
@@ -17,12 +17,9 @@ import {
 
 section("Range assignment: address-taken map range variables");
 
-test("for _, v = range m with &v taken stores through the box", async () => {
-	await assertProgramOutput(
-		`package main
+const runRangeAssignProgramSuite = lazyProgramSuite(`package main
 
-
-func main() {
+func CaseMapBoxV() {
 	m := map[string]int{"a": 1}
 	var v int
 	p := &v
@@ -30,17 +27,8 @@ func main() {
 	}
 	println(*p)
 }
-`,
-		"1\n",
-	);
-});
 
-test("for k = range m with &k taken stores the key through the box", async () => {
-	await assertProgramOutput(
-		`package main
-
-
-func main() {
+func CaseMapBoxK() {
 	m := map[string]int{"a": 1}
 	var k string
 	p := &k
@@ -48,17 +36,8 @@ func main() {
 	}
 	println(*p)
 }
-`,
-		"a\n",
-	);
-});
 
-test("key and value both assigned into address-taken variables", async () => {
-	await assertProgramOutput(
-		`package main
-
-
-func main() {
+func CaseMapBoxKV() {
 	m := map[int]int{7: 9}
 	var k, v int
 	pk, pv := &k, &v
@@ -66,17 +45,8 @@ func main() {
 	}
 	println(*pk, *pv)
 }
-`,
-		"7 9\n",
-	);
-});
 
-test("for k, v = range m with only &v taken still assigns k", async () => {
-	await assertProgramOutput(
-		`package main
-
-
-func main() {
+func CaseMapBoxVKeepK() {
 	m := map[string]int{"a": 1}
 	var k string
 	var v int
@@ -85,17 +55,8 @@ func main() {
 	}
 	println(k, *p)
 }
-`,
-		"a 1\n",
-	);
-});
 
-test("for k, v = range m with only &k taken still assigns v", async () => {
-	await assertProgramOutput(
-		`package main
-
-
-func main() {
+func CaseMapBoxKKeepV() {
 	m := map[string]int{"a": 1}
 	var k string
 	var v int
@@ -104,19 +65,8 @@ func main() {
 	}
 	println(*p, v)
 }
-`,
-		"a 1\n",
-	);
-});
 
-section("Range assignment: address-taken slice and string range variables");
-
-test("for _, v = range s with &v taken stores through the box", async () => {
-	await assertProgramOutput(
-		`package main
-
-
-func main() {
+func CaseSliceBoxV() {
 	s := []int{10, 20}
 	var v int
 	p := &v
@@ -124,34 +74,16 @@ func main() {
 	}
 	println(*p)
 }
-`,
-		"20\n",
-	);
-});
 
-test("for _, r = range str with &r taken stores through the box", async () => {
-	await assertProgramOutput(
-		`package main
-
-
-func main() {
+func CaseStrBoxR() {
 	var r rune
 	p := &r
 	for _, r = range "ab" {
 	}
 	println(*p)
 }
-`,
-		"98\n",
-	);
-});
 
-test("for i = range s with &i taken stores through the box", async () => {
-	await assertProgramOutput(
-		`package main
-
-
-func main() {
+func CaseSliceBoxI() {
 	s := []int{10, 20}
 	var i int
 	p := &i
@@ -159,17 +91,8 @@ func main() {
 	}
 	println(*p)
 }
-`,
-		"1\n",
-	);
-});
 
-test("for i, v = range str with &i and &v taken stores both", async () => {
-	await assertProgramOutput(
-		`package main
-
-
-func main() {
+func CaseStrBoxIR() {
 	var i int
 	var r rune
 	pi, pr := &i, &r
@@ -177,17 +100,8 @@ func main() {
 	}
 	println(*pi, *pr)
 }
-`,
-		"1 233\n",
-	);
-});
 
-test("for i, v = range array with &v taken stores through the box", async () => {
-	await assertProgramOutput(
-		`package main
-
-
-func main() {
+func CaseArrBoxIV() {
 	a := [3]int{1, 2, 3}
 	var i, v int
 	pi, pv := &i, &v
@@ -195,26 +109,77 @@ func main() {
 	}
 	println(*pi, *pv)
 }
-`,
-		"2 3\n",
-	);
-});
 
-test("for i = range n with &i taken stores through the box", async () => {
-	await assertProgramOutput(
-		`package main
-
-
-func main() {
+func CaseIntBoxI() {
 	var i int
 	p := &i
 	for i = range 3 {
 	}
 	println(*p)
 }
-`,
-		"2\n",
-	);
+
+func CaseRange3AndStringAndMap() {
+	var i int32
+	for i = range 3 {
+	}
+	println(i)
+	var j int
+	for j = range "abc" {
+	}
+	println(j)
+	var k string
+	for k = range map[string]int{"a": 1} {
+	}
+	println(k)
+}
+
+func main() {}
+`);
+
+test("for _, v = range m with &v taken stores through the box", async () => {
+	await runRangeAssignProgramSuite("CaseMapBoxV", "1\n");
+});
+
+test("for k = range m with &k taken stores the key through the box", async () => {
+	await runRangeAssignProgramSuite("CaseMapBoxK", "a\n");
+});
+
+test("key and value both assigned into address-taken variables", async () => {
+	await runRangeAssignProgramSuite("CaseMapBoxKV", "7 9\n");
+});
+
+test("for k, v = range m with only &v taken still assigns k", async () => {
+	await runRangeAssignProgramSuite("CaseMapBoxVKeepK", "a 1\n");
+});
+
+test("for k, v = range m with only &k taken still assigns v", async () => {
+	await runRangeAssignProgramSuite("CaseMapBoxKKeepV", "a 1\n");
+});
+
+section("Range assignment: address-taken slice and string range variables");
+
+test("for _, v = range s with &v taken stores through the box", async () => {
+	await runRangeAssignProgramSuite("CaseSliceBoxV", "20\n");
+});
+
+test("for _, r = range str with &r taken stores through the box", async () => {
+	await runRangeAssignProgramSuite("CaseStrBoxR", "98\n");
+});
+
+test("for i = range s with &i taken stores through the box", async () => {
+	await runRangeAssignProgramSuite("CaseSliceBoxI", "1\n");
+});
+
+test("for i, v = range str with &i and &v taken stores both", async () => {
+	await runRangeAssignProgramSuite("CaseStrBoxIR", "1 233\n");
+});
+
+test("for i, v = range array with &v taken stores through the box", async () => {
+	await runRangeAssignProgramSuite("CaseArrBoxIV", "2 3\n");
+});
+
+test("for i = range n with &i taken stores through the box", async () => {
+	await runRangeAssignProgramSuite("CaseIntBoxI", "2\n");
 });
 
 section("Range assignment: the index of a string, slice or array range is int");
@@ -254,38 +219,135 @@ for (const [name, src, want] of [
 }
 
 test("range 3 into int32, a string range into int and map keys still assign", async () => {
-	await assertProgramOutput(
-		`package main
-
-
-func main() {
-	var i int32
-	for i = range 3 {
-	}
-	println(i)
-	var j int
-	for j = range "abc" {
-	}
-	println(j)
-	var k string
-	for k = range map[string]int{"a": 1} {
-	}
-	println(k)
-}
-`,
-		"2\n2\na\n",
-	);
+	await runRangeAssignProgramSuite("CaseRange3AndStringAndMap", "2\n2\na\n");
 });
 
 section("Range assignment: targets of interface type");
 
-test("an index or value assigned into a declared any is boxed", async () => {
-	await assertAllTargetsOutput(
-		`package main
+const RANGE_BOX_PRELUDE = `package main
 
 import "fmt"
 
-func main() {
+type N int
+
+func (n N) String() string { return fmt.Sprintf("N%d", int(n)) }
+
+type S string
+
+func (s S) String() string { return "S" + string(s) }
+
+type P struct{ X int }
+
+func (p P) String() string { return fmt.Sprintf("P%d", p.X) }
+`;
+
+const stringerCases = [
+	[
+		"slice element",
+		"CaseStringerSliceElem",
+		"for _, s = range []N{3, 4} {\n\t}\n\tfmt.Println(s)",
+		"N4\n",
+	],
+	[
+		"map value",
+		"CaseStringerMapValue",
+		'for _, s = range map[string]N{"a": 3} {\n\t}\n\tfmt.Println(s)',
+		"N3\n",
+	],
+	[
+		"map key",
+		"CaseStringerMapKey",
+		"for s = range map[N]bool{5: true} {\n\t}\n\tfmt.Println(s)",
+		"N5\n",
+	],
+	[
+		"defined string element",
+		"CaseStringerDefinedString",
+		'for _, s = range []S{"a", "b"} {\n\t}\n\tfmt.Println(s)',
+		"Sb\n",
+	],
+	[
+		"struct element",
+		"CaseStringerStructElem",
+		"for _, s = range []P{{1}, {2}} {\n\t}\n\tfmt.Println(s)",
+		"P2\n",
+	],
+	[
+		"pointer element",
+		"CaseStringerPtrElem",
+		"for _, s = range []*P{{1}, {2}} {\n\t}\n\tfmt.Println(s)",
+		"P2\n",
+	],
+	[
+		"define form stored afterwards",
+		"CaseStringerDefineForm",
+		"for _, v := range []N{3, 4} {\n\t\ts = v\n\t}\n\tfmt.Println(s)",
+		"N4\n",
+	],
+];
+
+const nonIdentRangeCases = [
+	[
+		"map entry",
+		"CaseNonIdMapEntry",
+		"m := map[string]N{}",
+		'for _, m["a"] = range []N{3, 4} {\n\t}\n\tfmt.Println(m["a"])',
+		"N4\n",
+	],
+	[
+		"struct field",
+		"CaseNonIdStructField",
+		"var s struct{ v int }",
+		"for _, s.v = range []int{3, 4} {\n\t}\n\tfmt.Println(s.v)",
+		"4\n",
+	],
+	[
+		"pointer deref",
+		"CaseNonIdPtrDeref",
+		"x := 0\n\tp := &x",
+		"for _, *p = range []int{3, 4} {\n\t}\n\tfmt.Println(x)",
+		"4\n",
+	],
+	[
+		"any slice element from ints",
+		"CaseNonIdAnySlice",
+		"out := make([]any, 1)",
+		"for _, out[0] = range []int{3, 4} {\n\t}\n\tfmt.Println(out[0])",
+		"4\n",
+	],
+	[
+		"int slice element",
+		"CaseNonIdIntSlice",
+		"out := make([]int, 1)",
+		"for _, out[0] = range []int{3, 4} {\n\t}\n\tfmt.Println(out[0])",
+		"4\n",
+	],
+	[
+		"key into a slice element",
+		"CaseNonIdKeySlice",
+		"out := make([]int, 1)",
+		"for out[0] = range []int{3, 4} {\n\t}\n\tfmt.Println(out[0])",
+		"1\n",
+	],
+	[
+		"key and value into elements",
+		"CaseNonIdKVSlice",
+		"ks := make([]int, 1)\n\tvs := make([]string, 1)",
+		'for ks[0], vs[0] = range []string{"a", "b"} {\n\t}\n\tfmt.Println(ks[0], vs[0])',
+		"1 b\n",
+	],
+	[
+		"stringer slice element from a map",
+		"CaseNonIdStringerSlice",
+		"out := make([]fmt.Stringer, 1)",
+		'for _, out[0] = range map[string]N{"a": 3} {\n\t}\n\tfmt.Println(out[0])',
+		"N3\n",
+	],
+];
+
+const runRangeIfaceSuite =
+	lazyAllTargetsSuite(`${RANGE_BOX_PRELUDE.replace('import "fmt"', 'import (\n\t"errors"\n\t"fmt"\n)')}
+func CaseAnyBoxed() {
 	var a any
 	for a = range []int{5, 6} {
 	}
@@ -300,18 +362,8 @@ func main() {
 	}
 	fmt.Println(a)
 }
-`,
-		"1\n6\n2\ny\n",
-	);
-});
 
-test("string and map ranges assign into any targets", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
+func CaseStrAndMapAny() {
 	var a, b any
 	for a, b = range "hi" {
 	}
@@ -325,25 +377,8 @@ func main() {
 	_, isStr := s.(string)
 	fmt.Println(s, isStr)
 }
-`,
-		"1 105\nk 3\nk true\n",
-	);
-});
 
-test("range assigns into fmt.Stringer and error targets", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import (
-	"errors"
-	"fmt"
-)
-
-type N int
-
-func (n N) String() string { return fmt.Sprintf("N%d", int(n)) }
-
-func main() {
+func CaseRangeStringerError() {
 	var s fmt.Stringer
 	for _, s = range []fmt.Stringer{N(1), N(2)} {
 	}
@@ -353,9 +388,69 @@ func main() {
 	}
 	fmt.Println(e)
 }
-`,
-		"N2\nb\n",
-	);
+
+func CaseCapturedAnyBox() {
+	var a any
+	f := func() { fmt.Println(a) }
+	for _, a = range []int{7, 8} {
+	}
+	f()
+	p := &a
+	for a = range 4 {
+	}
+	fmt.Println(*p)
+}
+
+${stringerCases
+	.map(
+		([, fnName, body]) => `func ${fnName}() {
+	var s fmt.Stringer
+	${body}
+}`,
+	)
+	.join("\n\n")}
+
+func CaseRangeAnyKeepsDefined() {
+	var a any
+	for _, a = range []N{3, 4} {
+	}
+	_, ok := a.(N)
+	fmt.Println(ok, a)
+	for a = range map[S]bool{"k": true} {
+	}
+	_, ok = a.(S)
+	fmt.Println(ok)
+}
+
+func CaseRangeStringerSliceElem() {
+	out := make([]fmt.Stringer, 1)
+	for _, out[0] = range []N{3, 4} {
+	}
+	fmt.Println(out[0])
+}
+
+${nonIdentRangeCases
+	.map(
+		([, fnName, decls, body]) => `func ${fnName}() {
+	${decls}
+	${body}
+}`,
+	)
+	.join("\n\n")}
+
+func main() {}
+`);
+
+test("an index or value assigned into a declared any is boxed", async () => {
+	await runRangeIfaceSuite("CaseAnyBoxed", "1\n6\n2\ny\n");
+});
+
+test("string and map ranges assign into any targets", async () => {
+	await runRangeIfaceSuite("CaseStrAndMapAny", "1 105\nk 3\nk true\n");
+});
+
+test("range assigns into fmt.Stringer and error targets", async () => {
+	await runRangeIfaceSuite("CaseRangeStringerError", "N2\nb\n");
 });
 
 test("a range over a slice of a defined type assigns into fmt.Stringer on WebAssembly", async () => {
@@ -380,191 +475,30 @@ func main() {
 });
 
 test("a captured any target and a ranged any keep boxing", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-import "fmt"
-
-func main() {
-	var a any
-	f := func() { fmt.Println(a) }
-	for _, a = range []int{7, 8} {
-	}
-	f()
-	p := &a
-	for a = range 4 {
-	}
-	fmt.Println(*p)
-}
-`,
-		"8\n3\n",
-	);
+	await runRangeIfaceSuite("CaseCapturedAnyBox", "8\n3\n");
 });
 
 section("Range assignment: into interface-typed variables");
 
-const RANGE_BOX_PRELUDE = `package main
-
-import "fmt"
-
-type N int
-
-func (n N) String() string { return fmt.Sprintf("N%d", int(n)) }
-
-type S string
-
-func (s S) String() string { return "S" + string(s) }
-
-type P struct{ X int }
-
-func (p P) String() string { return fmt.Sprintf("P%d", p.X) }
-`;
-
-for (const [name, body, want] of [
-	[
-		"slice element",
-		"for _, s = range []N{3, 4} {\n\t}\n\tfmt.Println(s)",
-		"N4\n",
-	],
-	[
-		"map value",
-		'for _, s = range map[string]N{"a": 3} {\n\t}\n\tfmt.Println(s)',
-		"N3\n",
-	],
-	[
-		"map key",
-		"for s = range map[N]bool{5: true} {\n\t}\n\tfmt.Println(s)",
-		"N5\n",
-	],
-	[
-		"defined string element",
-		'for _, s = range []S{"a", "b"} {\n\t}\n\tfmt.Println(s)',
-		"Sb\n",
-	],
-	[
-		"struct element",
-		"for _, s = range []P{{1}, {2}} {\n\t}\n\tfmt.Println(s)",
-		"P2\n",
-	],
-	[
-		"pointer element",
-		"for _, s = range []*P{{1}, {2}} {\n\t}\n\tfmt.Println(s)",
-		"P2\n",
-	],
-	[
-		"define form stored afterwards",
-		"for _, v := range []N{3, 4} {\n\t\ts = v\n\t}\n\tfmt.Println(s)",
-		"N4\n",
-	],
-]) {
+for (const [name, fnName, , want] of stringerCases) {
 	test(`range assignment of a ${name} into a fmt.Stringer`, async () => {
-		await assertAllTargetsOutput(
-			`${RANGE_BOX_PRELUDE}
-func main() {
-	var s fmt.Stringer
-	${body}
-}
-`,
-			want,
-		);
+		await runRangeIfaceSuite(fnName, want);
 	});
 }
 
 test("range assignment into an any keeps the defined type", async () => {
-	await assertAllTargetsOutput(
-		`${RANGE_BOX_PRELUDE}
-func main() {
-	var a any
-	for _, a = range []N{3, 4} {
-	}
-	_, ok := a.(N)
-	fmt.Println(ok, a)
-	for a = range map[S]bool{"k": true} {
-	}
-	_, ok = a.(S)
-	fmt.Println(ok)
-}
-`,
-		"true N4\ntrue\n",
-	);
+	await runRangeIfaceSuite("CaseRangeAnyKeepsDefined", "true N4\ntrue\n");
 });
 
 test("range assignment into an element of an interface slice boxes the value", async () => {
-	await assertAllTargetsOutput(
-		`${RANGE_BOX_PRELUDE}
-func main() {
-	out := make([]fmt.Stringer, 1)
-	for _, out[0] = range []N{3, 4} {
-	}
-	fmt.Println(out[0])
-}
-`,
-		"N4\n",
-	);
+	await runRangeIfaceSuite("CaseRangeStringerSliceElem", "N4\n");
 });
 
 section("Range assignment: non-identifier targets");
 
-for (const [name, decls, body, want] of [
-	[
-		"map entry",
-		"m := map[string]N{}",
-		'for _, m["a"] = range []N{3, 4} {\n\t}\n\tfmt.Println(m["a"])',
-		"N4\n",
-	],
-	[
-		"struct field",
-		"var s struct{ v int }",
-		"for _, s.v = range []int{3, 4} {\n\t}\n\tfmt.Println(s.v)",
-		"4\n",
-	],
-	[
-		"pointer deref",
-		"x := 0\n\tp := &x",
-		"for _, *p = range []int{3, 4} {\n\t}\n\tfmt.Println(x)",
-		"4\n",
-	],
-	[
-		"any slice element from ints",
-		"out := make([]any, 1)",
-		"for _, out[0] = range []int{3, 4} {\n\t}\n\tfmt.Println(out[0])",
-		"4\n",
-	],
-	[
-		"int slice element",
-		"out := make([]int, 1)",
-		"for _, out[0] = range []int{3, 4} {\n\t}\n\tfmt.Println(out[0])",
-		"4\n",
-	],
-	[
-		"key into a slice element",
-		"out := make([]int, 1)",
-		"for out[0] = range []int{3, 4} {\n\t}\n\tfmt.Println(out[0])",
-		"1\n",
-	],
-	[
-		"key and value into elements",
-		"ks := make([]int, 1)\n\tvs := make([]string, 1)",
-		'for ks[0], vs[0] = range []string{"a", "b"} {\n\t}\n\tfmt.Println(ks[0], vs[0])',
-		"1 b\n",
-	],
-	[
-		"stringer slice element from a map",
-		"out := make([]fmt.Stringer, 1)",
-		'for _, out[0] = range map[string]N{"a": 3} {\n\t}\n\tfmt.Println(out[0])',
-		"N3\n",
-	],
-]) {
+for (const [name, fnName, , , want] of nonIdentRangeCases) {
 	test(`range assignment into a ${name}`, async () => {
-		await assertAllTargetsOutput(
-			`${RANGE_BOX_PRELUDE}
-func main() {
-	${decls}
-	${body}
-}
-`,
-			want,
-		);
+		await runRangeIfaceSuite(fnName, want);
 	});
 }
 
@@ -592,41 +526,127 @@ func seq(yield func(N) bool) {
 func seq2(yield func(int, N) bool) {
 	yield(1, N(10))
 }
+
+func seqP(yield func(P) bool) {
+	yield(P{7})
+}
+
+func seqInt(yield func(int) bool) {
+	yield(5)
+}
+
+type NY int
+
+func (n NY) String() string { return "N" }
+
+func seqI(yield func(int) bool)        { yield(1) }
+func seqN(yield func(NY) bool)         { yield(1) }
+func seqII(yield func(int, int) bool)  { yield(1, 2) }
 `;
 
-test("range-over-func assignment into a Stringer boxes the value", async () => {
-	await assertAllTargetsOutput(
-		`${ITER_PRELUDE}
-func main() {
+const iterNonIdentCases = [
+	[
+		"a slice element of an interface",
+		"CaseIterSliceElem",
+		"out := make([]fmt.Stringer, 1)",
+		"for out[0] = range seq {\n\t}\n\tfmt.Println(out[0].String())",
+		"N10\n",
+	],
+	[
+		"a struct field of an interface",
+		"CaseIterStructField",
+		"var s struct{ v fmt.Stringer }",
+		"for s.v = range seq {\n\t}\n\tfmt.Println(s.v)",
+		"N10\n",
+	],
+	[
+		"a map entry of an interface",
+		"CaseIterMapEntry",
+		"m := map[string]fmt.Stringer{}",
+		'for m["a"] = range seq {\n\t}\n\tfmt.Println(m["a"])',
+		"N10\n",
+	],
+	[
+		"a pointer deref of an interface",
+		"CaseIterPtrDeref",
+		"var v fmt.Stringer\n\tp := &v",
+		"for *p = range seq {\n\t}\n\tfmt.Println(v, *p == v)",
+		"N10 true\n",
+	],
+	[
+		"an any slice element keeping the defined type",
+		"CaseIterAnySliceElem",
+		"a := make([]any, 1)",
+		"for a[0] = range seq {\n\t}\n\t_, ok := a[0].(N)\n\tfmt.Println(ok)",
+		"true\n",
+	],
+	[
+		"an index and an interface element (two values)",
+		"CaseIterTwoValues",
+		"ks := make([]int, 1)\n\tout := make([]fmt.Stringer, 1)",
+		"for ks[0], out[0] = range seq2 {\n\t}\n\tfmt.Println(ks[0], out[0])",
+		"1 N10\n",
+	],
+	[
+		"an interface element from a struct yield value",
+		"CaseIterStructYield",
+		"out := make([]fmt.Stringer, 1)",
+		"for out[0] = range seqP {\n\t}\n\tfmt.Println(out[0])",
+		"P7\n",
+	],
+	[
+		"a non-interface slice element",
+		"CaseIterNonIfaceSlice",
+		"ks := make([]int, 1)",
+		"for ks[0] = range seqInt {\n\t}\n\tfmt.Println(ks[0])",
+		"5\n",
+	],
+];
+
+const yieldFitCases = [
+	[
+		"any",
+		"CaseYieldAny",
+		"var s any\n\tfor s = range seqI {\n\t}\n\tfmt.Println(s)",
+		"1\n",
+	],
+	[
+		"an implementing fmt.Stringer",
+		"CaseYieldStringer",
+		"var s fmt.Stringer\n\tfor s = range seqN {\n\t}\n\tfmt.Println(s)",
+		"N\n",
+	],
+	[
+		"a matching int",
+		"CaseYieldInt",
+		"var s int\n\tfor s = range seqI {\n\t}\n\tfmt.Println(s)",
+		"1\n",
+	],
+	[
+		"the two-value form of matching ints",
+		"CaseYieldTwoInts",
+		"var s, v int\n\tfor s, v = range seqII {\n\t}\n\tfmt.Println(s, v)",
+		"1 2\n",
+	],
+];
+
+const runRangeIterSuite = lazyAllTargetsSuite(`${ITER_PRELUDE}
+func CaseIterStringer() {
 	var s fmt.Stringer
 	for s = range seq {
 	}
 	fmt.Println(s)
 }
-`,
-		"N10\n",
-	);
-});
 
-test("two-value range-over-func assignment boxes the second value", async () => {
-	await assertAllTargetsOutput(
-		`${ITER_PRELUDE}
-func main() {
+func CaseIterTwoValueStringer() {
 	var k int
 	var s fmt.Stringer
 	for k, s = range seq2 {
 	}
 	fmt.Println(k, s)
 }
-`,
-		"1 N10\n",
-	);
-});
 
-test("range-over-func assignment into an any keeps the defined type", async () => {
-	await assertAllTargetsOutput(
-		`${ITER_PRELUDE}
-func main() {
+func CaseIterAny() {
 	var a any
 	for a = range seq {
 	}
@@ -639,134 +659,82 @@ func main() {
 	_, okv := v.(N)
 	fmt.Println(k, okv)
 }
-`,
-		"true\n1 true\n",
-	);
-});
 
-test("range-over-func define form is unchanged", async () => {
-	await assertAllTargetsOutput(
-		`${ITER_PRELUDE}
-func main() {
+func CaseIterDefineForm() {
 	for s := range seq {
 		var x fmt.Stringer = s
 		fmt.Println(x)
 	}
 }
-`,
-		"N10\n",
-	);
-});
 
-section("Range assignment: range-over-func into non-identifier targets");
-
-for (const [name, decls, body, want] of [
-	[
-		"a slice element of an interface",
-		"out := make([]fmt.Stringer, 1)",
-		"for out[0] = range seq {\n\t}\n\tfmt.Println(out[0].String())",
-		"N10\n",
-	],
-	[
-		"a struct field of an interface",
-		"var s struct{ v fmt.Stringer }",
-		"for s.v = range seq {\n\t}\n\tfmt.Println(s.v)",
-		"N10\n",
-	],
-	[
-		"a map entry of an interface",
-		"m := map[string]fmt.Stringer{}",
-		'for m["a"] = range seq {\n\t}\n\tfmt.Println(m["a"])',
-		"N10\n",
-	],
-	[
-		"a pointer deref of an interface",
-		"var v fmt.Stringer\n\tp := &v",
-		"for *p = range seq {\n\t}\n\tfmt.Println(v, *p == v)",
-		"N10 true\n",
-	],
-	[
-		"an any slice element keeping the defined type",
-		"a := make([]any, 1)",
-		"for a[0] = range seq {\n\t}\n\t_, ok := a[0].(N)\n\tfmt.Println(ok)",
-		"true\n",
-	],
-	[
-		"an index and an interface element (two values)",
-		"ks := make([]int, 1)\n\tout := make([]fmt.Stringer, 1)",
-		"for ks[0], out[0] = range seq2 {\n\t}\n\tfmt.Println(ks[0], out[0])",
-		"1 N10\n",
-	],
-	[
-		"an interface element from a struct yield value",
-		"out := make([]fmt.Stringer, 1)",
-		"for out[0] = range seqP {\n\t}\n\tfmt.Println(out[0])",
-		"P7\n",
-	],
-	[
-		"a non-interface slice element",
-		"ks := make([]int, 1)",
-		"for ks[0] = range seqInt {\n\t}\n\tfmt.Println(ks[0])",
-		"5\n",
-	],
-]) {
-	test(`range-over-func assignment into ${name}`, async () => {
-		await assertAllTargetsOutput(
-			`${ITER_PRELUDE}
-func seqP(yield func(P) bool) {
-	yield(P{7})
-}
-
-func seqInt(yield func(int) bool) {
-	yield(5)
-}
-
-func main() {
+${iterNonIdentCases
+	.map(
+		([, fnName, decls, body]) => `func ${fnName}() {
 	${decls}
 	${body}
-}
-`,
-			want,
-		);
-	});
-}
+}`,
+	)
+	.join("\n\n")}
 
-section("Range assignment: a deref target counts as a use");
-
-test("range-over-func assignment through a pointer used nowhere else compiles", async () => {
-	await assertAllTargetsOutput(
-		`${ITER_PRELUDE}
-func main() {
+func CaseIterDerefStringer() {
 	var v fmt.Stringer
 	p := &v
 	for *p = range seq {
 	}
 	fmt.Println(v)
 }
-`,
-		"N10\n",
-	);
-});
 
-test("range-over-func assignment through an int pointer used nowhere else compiles", async () => {
-	await assertAllTargetsOutput(
-		`package main
-
-
-func seq(yield func(int) bool) {
-	yield(5)
-}
-
-func main() {
+func CaseIterDerefInt() {
 	var v int
 	p := &v
-	for *p = range seq {
+	for *p = range seqInt {
 	}
 	println(v)
 }
-`,
-		"5\n",
-	);
+
+${yieldFitCases
+	.map(
+		([, fnName, body]) => `func ${fnName}() {
+	${body}
+}`,
+	)
+	.join("\n\n")}
+
+func main() {}
+`);
+
+test("range-over-func assignment into a Stringer boxes the value", async () => {
+	await runRangeIterSuite("CaseIterStringer", "N10\n");
+});
+
+test("two-value range-over-func assignment boxes the second value", async () => {
+	await runRangeIterSuite("CaseIterTwoValueStringer", "1 N10\n");
+});
+
+test("range-over-func assignment into an any keeps the defined type", async () => {
+	await runRangeIterSuite("CaseIterAny", "true\n1 true\n");
+});
+
+test("range-over-func define form is unchanged", async () => {
+	await runRangeIterSuite("CaseIterDefineForm", "N10\n");
+});
+
+section("Range assignment: range-over-func into non-identifier targets");
+
+for (const [name, fnName, , , want] of iterNonIdentCases) {
+	test(`range-over-func assignment into ${name}`, async () => {
+		await runRangeIterSuite(fnName, want);
+	});
+}
+
+section("Range assignment: a deref target counts as a use");
+
+test("range-over-func assignment through a pointer used nowhere else compiles", async () => {
+	await runRangeIterSuite("CaseIterDerefStringer", "N10\n");
+});
+
+test("range-over-func assignment through an int pointer used nowhere else compiles", async () => {
+	await runRangeIterSuite("CaseIterDerefInt", "5\n");
 });
 
 for (const target of ["js", "both", "wasm"]) {
@@ -870,29 +838,9 @@ for (const [name, body, want] of [
 	}
 }
 
-for (const [name, body, want] of [
-	["any", "var s any\n\tfor s = range seqI {\n\t}\n\tfmt.Println(s)", "1\n"],
-	[
-		"an implementing fmt.Stringer",
-		"var s fmt.Stringer\n\tfor s = range seqN {\n\t}\n\tfmt.Println(s)",
-		"N\n",
-	],
-	[
-		"a matching int",
-		"var s int\n\tfor s = range seqI {\n\t}\n\tfmt.Println(s)",
-		"1\n",
-	],
-	[
-		"the two-value form of matching ints",
-		"var s, v int\n\tfor s, v = range seqII {\n\t}\n\tfmt.Println(s, v)",
-		"1 2\n",
-	],
-]) {
+for (const [name, fnName, , want] of yieldFitCases) {
 	test(`assigning a yield into ${name} runs (js, both, wasm)`, async () => {
-		await assertAllTargetsOutput(
-			`${YIELD_PRELUDE}func main() {\n\t${body}\n}\n`,
-			want,
-		);
+		await runRangeIterSuite(fnName, want);
 	});
 }
 

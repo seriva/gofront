@@ -45,16 +45,16 @@ export const TEST_FILES = discoverTestFiles();
 // files of a DEBUG_TIMINGS=1 run, slowest first. An entry that no longer exists fails at startup instead
 // of silently losing its slot.
 export const HEAVIEST_TEST_FILES = [
-	"./compiler/packages.test.js",
-	"./builtins/json.test.js",
-	"./types/shadowing.test.js",
-	"./types/conformance.test.js",
-	"./wasm/defer_recover.test.js",
-	"./compiler/pkg-collisions.test.js",
-	"./wasm/boundary.test.js",
-	"./wasm/map-keys.test.js",
 	"./wasm/generics.test.js",
+	"./types/conformance.test.js",
+	"./types/shadowing.test.js",
+	"./compiler/pkg-collisions.test.js",
+	"./compiler/strict-panics.test.js",
 	"./types/generics.test.js",
+	"./wasm/json.test.js",
+	"./compiler/ast-reusability.test.js",
+	"./builtins/json.test.js",
+	"./stdlib/testing.test.js",
 ];
 
 // Where run.js keeps the per-file durations of its last parallel runs.

@@ -39,6 +39,7 @@ import {
 	firstDiff,
 	Lexer,
 	lazyAllTargetsSuite,
+	lazyHybridProjectSuite,
 	lazyProgramSuite,
 	Parser,
 	test as registerTest,
@@ -545,6 +546,45 @@ func main() {}
 		{ exports: ["Custom"] },
 	);
 	await run("Custom", "42\n");
+});
+
+test("lazyHybridProjectSuite compiles lazily and runs isolated hybrid calls", async () => {
+	const lazyInvalid = lazyHybridProjectSuite({
+		"main.go": "package main\nfunc Broken() { = }\n",
+	});
+	assertEqual(typeof lazyInvalid, "function");
+
+	const suite = lazyHybridProjectSuite({
+		"calc/calc.go":
+			"//gofront:target wasm\npackage calc\n\nfunc Add(a int32, b int32) int32 { return a + b }\n",
+		"main.go": `package main
+
+import "./calc"
+
+func CaseSum(x int32, y int32) int32 {
+	r := calc.Add(x, y)
+	println("sum", r)
+	return r
+}
+
+func CaseOther() string {
+	println("other")
+	return "ok"
+}
+
+func main() {}
+`,
+	});
+	const a = await suite("CaseSum", 4, 5);
+	assertEqual(a.result, 9);
+	assertEqual(a.lines.join("|"), "sum 9");
+	assertEqual(a.out, "sum 9\n");
+	assert(a.wasm instanceof Uint8Array && a.wasm.length > 0);
+	assertEqual(typeof a.js, "string");
+
+	const b = await suite("CaseOther");
+	assertEqual(b.result, "ok");
+	assertEqual(b.lines.join("|"), "other");
 });
 
 test("test() rejects duplicate test names within the same file", () => {
