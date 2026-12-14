@@ -281,11 +281,11 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Done when: the A45a `d.F` repro prints `{1}`; the A45b cyclic embed with a field resolved through the cycle (e.g. `a.X`) compiles without `Maximum call stack size exceeded`; the A45c `ce.N++` then `ce.C = &C{N: 3}` store compiles and runs. If A45c turns out to have a separate root, split it into its own task.
 
 ### Phase 5: Held element addresses (`held-elem-address`)
-- [ ] Task 5.1: Make `append` write elements in place on `js` so held addresses stay valid (`copy` on `js` already prints the correct value).
+- [x] Task 5.1: Make `append` write elements in place on `js` so held addresses stay valid (`copy` on `js` already prints the correct value).
   - Files: `src/backend/js/runtime.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/language/slices.test.js` (failing first)
   - Done when: `a := []S{{1},{2},{3}}; p := &a[1]; a = append(a[:1], a[2:]...); fmt.Println(*p)` prints `{3}` on `js` (struct elements: `[]int` element addresses are rejected by the wasm checker and `js` already prints `{3}` for them).
-- [ ] Task 5.2: Make `append`/`copy` write through held element addresses on `wasm`.
+- [x] Task 5.2: Make `append`/`copy` write through held element addresses on `wasm`.
   - Files: `src/backend/wasm/emit-builtins.js`, `src/backend/wasm/emit-exprs.js`
   - Test: `test/unit/wasm/pointers.test.js` (failing first)
   - Done when: the A30 `append` repro with struct elements prints `{3 …}` and `d := []S{{1},{2}}; dp := &d[0]; copy(d, xs); fmt.Println(*dp)` prints `{4}` on `wasm` (both currently print the stale element).
