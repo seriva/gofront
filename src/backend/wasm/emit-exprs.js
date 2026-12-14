@@ -17,6 +17,7 @@ import { derefOf } from "../shared/deref-operand.js";
 import { elidedAddressOf } from "../shared/elided-address.js";
 import { goTypeName } from "../shared/fmt-types.js";
 import { namedBase } from "../shared/named-underlying.js";
+import { MAX_NEW_FIXED } from "./array-limit.js";
 import { emitWasmNative } from "./natives.js";
 import {
 	getInterfaceMethodList,
@@ -43,9 +44,6 @@ import {
 	pointerBase,
 	toWasmType,
 } from "./types.js";
-
-// Engine limit on `array.new_fixed` operands.
-const MAX_NEW_FIXED = 10000;
 
 // An untyped integral float constant (`1e18 + 1`) in an integer context is
 // emitted from its exact integer value.

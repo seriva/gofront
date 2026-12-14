@@ -7,6 +7,7 @@ import { namedReturnSlotName } from "../../lower/captures.js";
 import { hasDefer, hasDirectRecover } from "../../lower/functions.js";
 import { forEachChild, someChild } from "../../lower/walk.js";
 import { namedBase } from "../shared/named-underlying.js";
+import { MAX_NEW_FIXED } from "./array-limit.js";
 import { BuiltinsEmitter } from "./emit-builtins.js";
 import { ExprsEmitter } from "./emit-exprs.js";
 import { MapsEmitter } from "./emit-maps.js";
@@ -1709,7 +1710,7 @@ export class FunctionEmitter {
 				const elemType = this._getArrayElemType(goType);
 				const arrInfo = this.mod.getArrayType(elemType);
 				const size = this._getArraySize(goType);
-				if (this._isValueElem(elemType)) {
+				if (this._isValueElem(elemType) && size <= MAX_NEW_FIXED) {
 					for (let i = 0; i < size; i++) {
 						this.emitZeroValue(elemType, arrInfo.elemWType);
 					}
@@ -1719,6 +1720,9 @@ export class FunctionEmitter {
 						size,
 					});
 				} else {
+					// A value-element array larger than the engine's `array.new_fixed`
+					// cap is filled in a loop (see array-limit.js): every element is
+					// still its own zero value, never a shared null ref.
 					this._emitNewArray(elemType, arrInfo, () =>
 						this.pushInstruction({ op: "i32.const", value: size }),
 					);

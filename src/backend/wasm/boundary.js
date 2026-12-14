@@ -50,6 +50,7 @@ import {
 	jsClassName,
 	jsMemberName,
 } from "../shared/member-names.js";
+import { MAX_NEW_FIXED } from "./array-limit.js";
 import { exportedVarTypes } from "./prescan.js";
 import {
 	anonIfaceName,
@@ -57,6 +58,7 @@ import {
 	getSharedInfo,
 	goTypeKey,
 	isArrayType,
+	isComplex,
 	isStructType,
 	resolvedType,
 	structFieldList,
@@ -657,7 +659,14 @@ function collectStructDecl(d, pkgName, pkgTarget, meta, mod) {
 	if (d._localInst || meta.structByName.has(d.name)) return;
 	const info = mod.getStructType(d.name);
 	if (!info) return;
-	const s = { name: d.name, pkgName, pkgTarget, info, methods: [] };
+	const s = {
+		name: d.name,
+		pkgName,
+		pkgTarget,
+		info,
+		methods: [],
+		generic: Boolean(d.typeParams),
+	};
 	// An unexported struct has no class of its own, but its exported methods
 	// reach JS through the exported structs that embed it.
 	if (isExported(d.name)) meta.structs.push(s);
@@ -857,6 +866,9 @@ function visitNeed(desc, needs, errors, mod) {
 		case "shared":
 			needs.shared = true;
 			return;
+		case "any":
+			needs.hasAny = true;
+			return;
 		default:
 			return;
 	}
@@ -892,9 +904,8 @@ function visitSignatureNeeds(sig, needs, errors, mod) {
 
 // Collects every descriptor reachable from the exported surface so helpers are
 // emitted once per struct / slice key / array key / closure key.
-function collectNeeds(meta) {
-	const mod = meta._mod;
-	const needs = {
+function emptyNeeds() {
+	return {
 		structs: new Map(), // name -> { info, fields: [{ name, desc }] }
 		anonStructs: new Map(), // name -> desc
 		slices: new Map(), // key -> desc
@@ -906,7 +917,14 @@ function collectNeeds(meta) {
 		error: false,
 		simd: null, // array desc carrying vectors across the boundary
 		shared: false, // any shared buffer on the surface
+		hasAny: false, // an `any` value crosses the surface
+		anyBoxes: [], // `both` structs convertible across an `any` (see below)
 	};
+}
+
+function collectNeeds(meta) {
+	const mod = meta._mod;
+	const needs = emptyNeeds();
 	const errors = [];
 	for (const s of meta.structs) {
 		if (s.pkgTarget === "wasm")
@@ -920,9 +938,39 @@ function collectNeeds(meta) {
 	}
 	if (errors.length > 0)
 		throw new UnsupportedError([...new Set(errors)].join("\n"));
+	if (needs.hasAny) collectAnyBoxes(meta, needs, mod, errors);
 	for (const desc of needs.ifaces.values())
 		desc.concrete = concreteCandidates(desc, needs, meta, mod);
 	return needs;
+}
+
+// A `both` struct crossing as `any` arrives as a bare JS object that no
+// `ref.test` can see, so an assertion on it fails.  When an `any` crosses,
+// every exported `both` struct that crosses the boundary cleanly joins the
+// struct surface so its value can be converted (see `addAnyConversionHelpers`).
+// A struct whose fields do not all cross (an unsupported type) keeps crossing
+// raw, as before: adding it here would either fail the build or silently drop
+// the field.  A struct already on the surface (another export takes or returns
+// `*T`, or it is a field of a crossing wasm struct) has already crossed
+// cleanly — its fields were visited, and an unsupported one threw above — so
+// it joins the conversion as is; skipping it here left the any crossing raw
+// for both the pointer and the value form.
+function collectAnyBoxes(meta, needs, mod, errors) {
+	for (const s of meta.structs) {
+		if (s.pkgTarget !== "both" || !s.info || s.generic) continue;
+		if (!needs.structs.has(s.name)) {
+			const probeErrors = [];
+			visitStructNeed(
+				structDesc(s.info, false),
+				emptyNeeds(),
+				probeErrors,
+				mod,
+			);
+			if (probeErrors.length > 0) continue;
+			visitStructNeed(structDesc(s.info, false), needs, errors, mod);
+		}
+		needs.anyBoxes.push({ name: s.name, info: s.info });
+	}
 }
 
 // ── WASM-side helpers ────────────────────────────────────────
@@ -1032,7 +1080,11 @@ function zeroInstr(wType) {
 	return { op: "i32.const", value: 0 };
 }
 
-function zeroFieldInstrs(goType, wType, mod, structsByTypeIndex) {
+// The engine caps one `array.new_fixed` at MAX_NEW_FIXED elements (see
+// array-limit.js); larger value-element arrays are filled by a loop helper
+// instead (see `addBoundaryHelpers`).
+
+function zeroFieldInstrs(goType, wType, mod, structsByTypeIndex, largeArr) {
 	if (
 		typeof wType === "object" &&
 		wType?.typeIndex !== undefined &&
@@ -1042,7 +1094,13 @@ function zeroFieldInstrs(goType, wType, mod, structsByTypeIndex) {
 		if (sInfo && !sInfo.isComplex) {
 			return [
 				...sInfo.fields.flatMap((sf) =>
-					zeroFieldInstrs(sf.goType, sf.wType, mod, structsByTypeIndex),
+					zeroFieldInstrs(
+						sf.goType,
+						sf.wType,
+						mod,
+						structsByTypeIndex,
+						largeArr,
+					),
 				),
 				{ op: "struct.new", typeIndex: sInfo.typeIndex },
 			];
@@ -1053,12 +1111,47 @@ function zeroFieldInstrs(goType, wType, mod, structsByTypeIndex) {
 		const len = arr ? arraySize(arr) : 0;
 		const elem = arr?.elem ?? goType.elem;
 		const arrInfo = mod.getArrayType(elem);
+		// Aggregate elements (struct, complex, array) are values in a wasm
+		// array: each element gets its own zero value, never a null ref, so a
+		// store through the array works on a zero struct.
+		if (isValueElemType(elem, mod)) {
+			if (len > MAX_NEW_FIXED)
+				return largeArr(elem, arrInfo, len, structsByTypeIndex);
+			const instrs = [];
+			for (let i = 0; i < len; i++)
+				instrs.push(
+					...zeroFieldInstrs(
+						elem,
+						arrInfo.elemWType,
+						mod,
+						structsByTypeIndex,
+						largeArr,
+					),
+				);
+			instrs.push({
+				op: "array.new_fixed",
+				typeIndex: arrInfo.typeIndex,
+				size: len,
+			});
+			return instrs;
+		}
 		return [
 			{ op: "i32.const", value: len },
 			{ op: "array.new_default", typeIndex: arrInfo.typeIndex },
 		];
 	}
 	return [zeroInstr(wType)];
+}
+
+// Whether an array element is a value in wasm (its own object per element,
+// never a shared null ref): a struct, a complex number or an array.  Same
+// decision the emitter makes for zero arrays (see `_isValueElem`).
+function isValueElemType(elemType, mod) {
+	return (
+		isStructType(elemType, mod.checker, mod) ||
+		isComplex(resolvedType(elemType, mod.checker)) ||
+		(elemType?.kind !== "pointer" && isArrayType(elemType, mod.checker))
+	);
 }
 
 // Type entry at a flat type index (rec groups hold several entries each).
@@ -1078,7 +1171,8 @@ const EXT = "externref";
 
 // `__new_`/`__zero_`/(`__clone_`)/`__get_`/`__set_` helpers of one struct.
 function addStructHelpers(ctx, name, info, fields, ref, withClone) {
-	const { mod, addFunc, getIn, toExt, structsByTypeIndex } = ctx;
+	const { mod, addFunc, getIn, toExt, structsByTypeIndex, largeZeroArray } =
+		ctx;
 	const ti = info.typeIndex;
 	const fieldWTypes = info.fields.map((f) => f.wType);
 	let newArgIdx = 0;
@@ -1093,7 +1187,13 @@ function addStructHelpers(ctx, name, info, fields, ref, withClone) {
 		[
 			...fieldWTypes.flatMap((w, i) =>
 				fields[i]?.desc?.k === "hidden"
-					? zeroFieldInstrs(info.fields[i].goType, w, mod, structsByTypeIndex)
+					? zeroFieldInstrs(
+							info.fields[i].goType,
+							w,
+							mod,
+							structsByTypeIndex,
+							largeZeroArray,
+						)
 					: getIn(newArgIdx++, w, fields[i]?.desc?.is64),
 			),
 			{ op: "struct.new", typeIndex: ti },
@@ -1106,7 +1206,13 @@ function addStructHelpers(ctx, name, info, fields, ref, withClone) {
 		[EXT],
 		[
 			...fieldWTypes.flatMap((w, i) =>
-				zeroFieldInstrs(info.fields[i].goType, w, mod, structsByTypeIndex),
+				zeroFieldInstrs(
+					info.fields[i].goType,
+					w,
+					mod,
+					structsByTypeIndex,
+					largeZeroArray,
+				),
 			),
 			{ op: "struct.new", typeIndex: ti },
 			...toExt(ref),
@@ -1667,9 +1773,151 @@ export function addBoundaryHelpers(mod, meta) {
 		getIn,
 		structsByTypeIndex,
 	};
+	// Zero-fill helper for a value-element array too large for one
+	// `array.new_fixed` (the engine caps it): a small loop function fills each
+	// element with its own zero value.  Memoised per array type.
+	const zarrCache = new Map();
+	ctx.largeZeroArray = (elem, arrInfo, len, structsByTypeIndex) => {
+		let idx = zarrCache.get(arrInfo.typeIndex);
+		if (idx === undefined) {
+			const arrRef = {
+				kind: "ref",
+				nullable: true,
+				typeIndex: arrInfo.typeIndex,
+			};
+			idx = addFunc(
+				`__zarr_${arrInfo.typeIndex}`,
+				[],
+				[arrRef],
+				[
+					{ op: "i32.const", value: len },
+					{ op: "array.new_default", typeIndex: arrInfo.typeIndex },
+					{ op: "local.set", index: 1 },
+					{ op: "i32.const", value: 0 },
+					{ op: "local.set", index: 0 },
+					{ op: "block", blockType: "void" },
+					{ op: "loop", blockType: "void" },
+					{ op: "local.get", index: 0 },
+					{ op: "local.get", index: 0 },
+					{ op: "i32.const", value: len },
+					"i32.ge_u",
+					{ op: "br_if", depth: 1 },
+					{ op: "local.get", index: 1 },
+					{ op: "local.get", index: 0 },
+					...zeroFieldInstrs(
+						arrInfo.elemGoType ?? elem,
+						arrInfo.elemWType,
+						mod,
+						structsByTypeIndex,
+						ctx.largeZeroArray,
+					),
+					{ op: "array.set", typeIndex: arrInfo.typeIndex },
+					{ op: "local.get", index: 0 },
+					{ op: "i32.const", value: 1 },
+					"i32.add",
+					{ op: "local.set", index: 0 },
+					{ op: "br", depth: 0 },
+					"end",
+					"end",
+					{ op: "local.get", index: 1 },
+				],
+				false,
+				["i32", arrRef],
+			);
+			zarrCache.set(arrInfo.typeIndex, idx);
+		}
+		return [{ op: "call", funcIndex: idx }];
+	};
 	addSimdBoundaryHelpers(ctx);
 	addAggregateBoundaryHelpers(ctx);
 	addCallableAndGlobalBoundaryHelpers(ctx);
+	addAnyConversionHelpers(ctx);
+}
+
+// `any` conversions of `both` structs (needs.anyBoxes): a struct value crossing
+// into wasm as `any` arrives as a bare JS object, which no `ref.test` can see,
+// so a type assertion on it fails.  Each convertible type gets a box-in helper
+// (struct ref -> its iface box, the form a wasm-internal `any` holds) and, for
+// the way back, a tag chain and an unbox helper.  A type the wasm side never
+// boxes has no value assertion to satisfy, so it gets no box helpers; every
+// type still crosses in its pointer form (`*T` lives in `any` as the bare
+// struct ref, a typed nil as its marker), so the tag chain covers the struct
+// type and the typed-nil marker of every candidate.  The marker key mirrors
+// the one a wasm-side assertion builds (see getNilBoxType and `_emitTypeTest`),
+// so both ends share one marker type.
+function addAnyConversionHelpers(ctx) {
+	const { mod, needs, addFunc, get } = ctx;
+	if (!needs.hasAny) return;
+	const conv = [];
+	for (const cand of needs.anyBoxes) {
+		const box = [...mod.ifaceBoxTypes.values()].find(
+			(b) =>
+				b.wType?.typeIndex === cand.info.typeIndex &&
+				b.goType?.kind !== "pointer",
+		);
+		const nilBox = mod.getNilBoxType({
+			kind: "pointer",
+			base: { kind: "named", name: cand.name },
+		});
+		conv.push({ ...cand, box, nilBox });
+	}
+	needs.anyBoxes = conv;
+	if (conv.length === 0) return;
+	for (const { name, info, box, nilBox } of conv) {
+		if (box) {
+			addFunc(
+				`__anyin_${name}`,
+				[EXT],
+				[EXT],
+				[
+					get(0),
+					{ op: "any.convert_extern" },
+					{ op: "ref.cast_null", typeIndex: info.typeIndex },
+					{ op: "ref.null", heapType: box.tagTypeIndex },
+					{ op: "struct.new", typeIndex: box.typeIndex },
+					{ op: "extern.convert_any" },
+				],
+			);
+			addFunc(
+				`__anyout_${name}`,
+				[EXT],
+				[EXT],
+				[
+					get(0),
+					{ op: "any.convert_extern" },
+					{ op: "ref.cast_null", typeIndex: box.typeIndex },
+					{ op: "struct.get", typeIndex: box.typeIndex, fieldIndex: 0 },
+					{ op: "extern.convert_any" },
+				],
+			);
+		}
+		// A typed nil `*name` crosses in as the marker the wasm side asserts
+		// against (see `_emitRefTestOrNil`).  The inbound struct ref of a
+		// non-nil pointer needs no helper: the facade passes the wasm struct
+		// itself and `any.convert_extern` keeps it visible to `ref.test`.
+		addFunc(
+			`__anynilp_${name}`,
+			[],
+			[EXT],
+			[
+				{ op: "global.get", index: nilBox.globalIndex },
+				{ op: "extern.convert_any" },
+			],
+		);
+	}
+	addFunc(
+		"__anytag",
+		[EXT],
+		["i32"],
+		refTestChain(
+			[
+				...conv.filter((c) => c.box).map((c) => c.box.typeIndex),
+				...conv.map((c) => c.info.typeIndex),
+				...conv.map((c) => c.nilBox.typeIndex),
+			],
+			(i) => i + 1,
+		),
+	);
 }
 
 // `(externref) -> i32`: `ref.test`s param 0 against each type index and
@@ -1758,7 +2006,7 @@ function inExpr(desc, v) {
 		case "string":
 			return `${P}strin(${v})`;
 		case "any":
-			return `(${v} === undefined ? null : ${v})`;
+			return `${P}anyin(${v})`;
 		case "error":
 			return `${P}errin(${v})`;
 		case "f32x4":
@@ -1837,6 +2085,8 @@ function outExpr(desc, v) {
 			return `${P}ifout_${desc.key}(${v})`;
 		case "shared":
 			return `${P}shout(${v}, ${desc.ctor})`;
+		case "any":
+			return `${P}anyout(${v})`;
 		default:
 			return v;
 	}
@@ -1917,13 +2167,15 @@ function returnLines(returns, resultExpr) {
 	];
 }
 
-// Generates the body of a JS wrapper calling `__w.<exportName>(leadArgs..., params...)`.
-function genFuncBody(exportName, params, returns, leadArgs = []) {
-	const names = params.map((_, i) => `a${i}`);
-	const lines = [];
-	const argExprs = [...leadArgs];
-	const writeBack = params.some(isPtrWriteBack);
+// Emits the per-parameter declarations a wrapper needs (the pointer cache map,
+// the `any` pointer map) and pushes each parameter's boundary-form expression.
+// An `any` parameter carrying a struct pointer converts it to wasm storage on
+// the way in; the map records the pairs so the storage can be written back to
+// the js instance after the call, as a `*T` parameter is.
+function genParamArgs(params, argExprs, lines) {
 	if (params.some(isPtrBoth)) lines.push("\tconst __m = new Map();");
+	const anyParam = params.some((d) => d.k === "any");
+	if (anyParam) lines.push("\tconst __ap = new Map();");
 	for (let i = 0; i < params.length; i++) {
 		const d = params[i];
 		if (isPtrBoth(d)) {
@@ -1937,30 +2189,48 @@ function genFuncBody(exportName, params, returns, leadArgs = []) {
 				`\tconst __p${i} = a${i} == null ? null : ${P}to_${d.name}(a${i});`,
 			);
 			argExprs.push(`__p${i}`);
+		} else if (d.k === "any") {
+			argExprs.push(`${P}anyin(a${i}, __ap)`);
 		} else {
-			argExprs.push(inExpr(d, names[i]));
+			argExprs.push(inExpr(d, `a${i}`));
 		}
 	}
+	return anyParam;
+}
+
+// Writes the wasm storage of a pointer parameter back to the js instance it
+// came from, after the call has run.
+function pushParamWriteBack(lines, params) {
+	for (let i = 0; i < params.length; i++) {
+		const d = params[i];
+		if (isPtrBoth(d)) lines.push(`\t\t${P}back_${d.name}(__p${i}, a${i});`);
+		else if (d.k === "ptr_box")
+			lines.push(`\t\t${P}boxback_${d.key}(__p${i}, a${i});`);
+		else if (d.k === "anon_struct" && d.ptr)
+			lines.push(`\t\t${P}back_${d.name}(__p${i}, a${i});`);
+	}
+}
+
+// Generates the body of a JS wrapper calling `__w.<exportName>(leadArgs..., params...)`.
+function genFuncBody(exportName, params, returns, leadArgs = []) {
+	const names = params.map((_, i) => `a${i}`);
+	const lines = [];
+	const argExprs = [...leadArgs];
+	const writeBack = params.some(isPtrWriteBack);
+	const anyParam = genParamArgs(params, argExprs, lines);
 	const call = `__w.${exportName}(${argExprs.join(", ")})`;
 	lines.push("\ttry {");
-	if (!writeBack) {
-		if (returns.length === 0) lines.push(`\t\t${call};`);
-		else if (returns.length === 1)
-			lines.push(...returnLines(returns, call).map((l) => `\t${l}`));
-		else {
-			lines.push(`\t\tconst __r = ${call};`);
-			lines.push(...returnLines(returns, "__r").map((l) => `\t${l}`));
-		}
+	const holdR = writeBack || returns.length > 1 || anyParam;
+	if (holdR) lines.push(`\t\tconst __r = ${call};`);
+	if (anyParam) lines.push(`\t\t${P}anyback(__ap);`);
+	if (writeBack) pushParamWriteBack(lines, params);
+	if (returns.length === 0) {
+		if (!holdR) lines.push(`\t\t${call};`);
+	} else if (returns.length === 1) {
+		lines.push(
+			...returnLines(returns, holdR ? "__r" : call).map((l) => `\t${l}`),
+		);
 	} else {
-		lines.push(`\t\tconst __r = ${call};`);
-		for (let i = 0; i < params.length; i++) {
-			const d = params[i];
-			if (isPtrBoth(d)) lines.push(`\t\t${P}back_${d.name}(__p${i}, a${i});`);
-			else if (d.k === "ptr_box")
-				lines.push(`\t\t${P}boxback_${d.key}(__p${i}, a${i});`);
-			else if (d.k === "anon_struct" && d.ptr)
-				lines.push(`\t\t${P}back_${d.name}(__p${i}, a${i});`);
-		}
 		lines.push(...returnLines(returns, "__r").map((l) => `\t${l}`));
 	}
 	lines.push(`\t} catch (e) { throw ${P}mapTrap(e); }`);
@@ -2437,6 +2707,7 @@ export function generateFacade(
 		}
 	}
 	genGenericClasses(out, needs, meta);
+	genAnyConversions(out, needs);
 
 	for (const [name, desc] of needs.anonStructs) {
 		const visible = desc.fields.filter((f) => f.desc?.k !== "hidden");
@@ -2863,6 +3134,108 @@ function ${P}view_${name}(r) {
 function ${P}back_${name}(r, o) {
 	if (r == null || o == null) return;
 ${backLines.join("\n")}
+}`);
+}
+
+// The js side of the `any` conversions (see `addAnyConversionHelpers`): a
+// `both` struct instance crossing into wasm as `any` is converted to its iface
+// box on the way in, so the wasm side can assert and dispatch it; a boxed
+// value crossing back out becomes a JS instance again.  A pointer form (`__p`)
+// crosses in as the wasm struct itself (the bare struct ref a wasm-internal
+// `*T` holds), a typed nil as its marker, and crossing back out the bare ref
+// becomes the js instance it came from when one is known (an echo keeps the
+// pointer's identity, so mutating through it reaches the caller's value) or a
+// tagged live view otherwise, and the marker a tagged js nil pointer.  A class
+// the bundle never emits is skipped at build time, so its value keeps crossing
+// raw.
+function genAnyConversions(out, needs) {
+	const boxes = needs.hasAny ? needs.anyBoxes : [];
+	if (boxes.length === 0) {
+		out.push(
+			`function ${P}anyin(v) { return v === undefined ? null : v; }
+function ${P}anyout(v) { return v; }
+function ${P}anyback(pend) {}`,
+		);
+		return;
+	}
+	const build = boxes
+		.map(
+			({ name, box }) =>
+				`\ttry { if (typeof ${jsClassName(name)} === "function") ${P}anyinT.push([${jsClassName(name)}, ${box ? `(o) => __w.__anyin_${name}(${P}to_${name}(o, true))` : "null"}, (o, pend) => {
+		if (o.__nilp === true) return __w.__anynilp_${name}();
+		const hit = pend ? pend.get(o) : null;
+		if (hit) return hit[0];
+		const r = ${P}to_${name}(o, false);
+		${P}apr.set(r, o);
+		if (pend) pend.set(o, [r, o, (rr, oo) => ${P}back_${name}(rr, oo)]);
+		return r;
+	}]); } catch {}`,
+		)
+		.join("\n");
+	// The tag numbers mirror `__anytag`: the value boxes first, then the bare
+	// struct refs a `*T` crosses as, then the typed-nil markers.
+	const cases = [];
+	let tag = 0;
+	for (const { name, box } of boxes)
+		if (box)
+			cases.push(
+				`\t\tcase ${++tag}: return ${P}from_${name}(__w.__anyout_${name}(v));`,
+			);
+	for (const { name } of boxes)
+		cases.push(
+			`\t\tcase ${++tag}: { const h = ${P}apr.get(v); return h !== undefined ? ${P}ptag(h) : ${P}ptag(${P}view_${name}(v)); }`,
+		);
+	for (const { name } of boxes)
+		cases.push(`\t\tcase ${++tag}: return ${P}typednil_${name}();`);
+	const caseText = cases.join("\n");
+	const makers = boxes
+		.map(
+			({ name }) =>
+				`let ${P}tn_${name} = null;
+function ${P}typednil_${name}() {
+	if (${P}tn_${name} === null) {
+		const s = Object.create(typeof ${jsClassName(name)} === "function" ? ${jsClassName(name)}.prototype : Object.prototype);
+		Object.defineProperty(s, "__nilp", { value: true });
+		Object.defineProperty(s, "__p", { value: true });
+		${P}tn_${name} = s;
+	}
+	return ${P}tn_${name};
+}`,
+		)
+		.join("\n");
+	out.push(`const ${P}apr = new WeakMap();
+function ${P}anyin(v, pend) {
+	if (v === undefined || v === null) return null;
+	if (typeof v !== "object") return v;
+	if (${P}anyinT === null) ${P}anyinT = ${P}anyinBuild();
+	if (v.__p === true || v.__nilp === true) {
+		for (const [cls, , mkp] of ${P}anyinT) if (v instanceof cls) return mkp(v, pend);
+		return v;
+	}
+	for (const [cls, mkv] of ${P}anyinT) if (mkv && v instanceof cls) return mkv(v);
+	return v;
+}
+let ${P}anyinT = null;
+function ${P}anyinBuild() {
+	const t = [];
+	${P}anyinT = t;
+${build}
+	return t;
+}
+// Writes the wasm storage a pointer parameter crossed in as back to the js
+// instance it came from, so a mutation through the pointer reaches the caller.
+function ${P}anyback(pend) {
+	for (const e of pend.values()) e[2](e[0], e[1]);
+}
+${makers}
+function ${P}anyout(v) {
+	if (v === null || v === undefined) return v;
+	if (typeof v !== "object") return v;
+	const t = __w.__anytag(v);
+	switch (t) {
+${caseText}
+	}
+	return v;
 }`);
 }
 
