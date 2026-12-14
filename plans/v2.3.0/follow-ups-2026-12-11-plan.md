@@ -275,7 +275,7 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Files: `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/emit.js`
   - Test: `test/unit/wasm/structs.test.js` (failing first)
   - Done when: `w.F(sh.Pair{sh.P{1}, "a"})` prints `2` (the `local.tee` ICE is gone), and the map-value form `p := m["k"]; p.X++` and `type Deep struct{ sh.Pair; Z int }; func Mk() Deep` still print their correct values — they no longer ICE on `main`, so they are controls, not failing tests.
-- [ ] Task 4.2: Resolve an embedded field down the shallowest path, with a depth bound, and type stores through an embedded pointer.
+- [x] Task 4.2: Resolve an embedded field down the shallowest path, with a depth bound, and type stores through an embedded pointer.
   - Files: `src/backend/wasm/emit.js`, `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/types/embedding.test.js` (failing first)
   - Done when: the A45a `d.F` repro prints `{1}`; the A45b cyclic embed with a field resolved through the cycle (e.g. `a.X`) compiles without `Maximum call stack size exceeded`; the A45c `ce.N++` then `ce.C = &C{N: 3}` store compiles and runs. If A45c turns out to have a separate root, split it into its own task.
