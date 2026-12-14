@@ -3244,6 +3244,70 @@ func main() { fmt.Println(w.ReadBox(w.Box{Name: "ab"})) }
 	assertEqual(res.mod.ReadBox(null), 12);
 });
 
+test("a both struct passed to a wasm `any` parameter converts back to its type", async () => {
+	const res = await compileHybridProject(
+		{
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct { X int }
+`,
+			"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+func FromAny(a any) int { return a.(sh.P).X }
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	var a any = sh.P{3}
+	println(w.FromAny(a))
+}
+`,
+		},
+		{ exports: ["FromAny", "P"] },
+	);
+	assertEqual(res.lines.join("\n"), "3");
+});
+
+test("a both struct echoed back through `any` still asserts on the js side", async () => {
+	const res = await compileHybridProject(
+		{
+			"w/w.go": `//gofront:target wasm
+package w
+
+func Echo(a any) any { return a }
+`,
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct { X int }
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	d := w.Echo(sh.P{6})
+	println(d.(sh.P).X)
+}
+`,
+		},
+		{ exports: ["Echo", "P"] },
+	);
+	assertEqual(res.lines.join("\n"), "6");
+});
+
 test("exported generic wasm struct literal aligns fields past hidden unexported fields", async () => {
 	const res = await compileHybridProject({
 		"c/c.go": `//gofront:target wasm

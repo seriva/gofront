@@ -657,7 +657,14 @@ function collectStructDecl(d, pkgName, pkgTarget, meta, mod) {
 	if (d._localInst || meta.structByName.has(d.name)) return;
 	const info = mod.getStructType(d.name);
 	if (!info) return;
-	const s = { name: d.name, pkgName, pkgTarget, info, methods: [] };
+	const s = {
+		name: d.name,
+		pkgName,
+		pkgTarget,
+		info,
+		methods: [],
+		generic: Boolean(d.typeParams),
+	};
 	// An unexported struct has no class of its own, but its exported methods
 	// reach JS through the exported structs that embed it.
 	if (isExported(d.name)) meta.structs.push(s);
@@ -857,6 +864,9 @@ function visitNeed(desc, needs, errors, mod) {
 		case "shared":
 			needs.shared = true;
 			return;
+		case "any":
+			needs.hasAny = true;
+			return;
 		default:
 			return;
 	}
@@ -892,9 +902,8 @@ function visitSignatureNeeds(sig, needs, errors, mod) {
 
 // Collects every descriptor reachable from the exported surface so helpers are
 // emitted once per struct / slice key / array key / closure key.
-function collectNeeds(meta) {
-	const mod = meta._mod;
-	const needs = {
+function emptyNeeds() {
+	return {
 		structs: new Map(), // name -> { info, fields: [{ name, desc }] }
 		anonStructs: new Map(), // name -> desc
 		slices: new Map(), // key -> desc
@@ -906,7 +915,14 @@ function collectNeeds(meta) {
 		error: false,
 		simd: null, // array desc carrying vectors across the boundary
 		shared: false, // any shared buffer on the surface
+		hasAny: false, // an `any` value crosses the surface
+		anyBoxes: [], // `both` structs convertible across an `any` (see below)
 	};
+}
+
+function collectNeeds(meta) {
+	const mod = meta._mod;
+	const needs = emptyNeeds();
 	const errors = [];
 	for (const s of meta.structs) {
 		if (s.pkgTarget === "wasm")
@@ -920,9 +936,29 @@ function collectNeeds(meta) {
 	}
 	if (errors.length > 0)
 		throw new UnsupportedError([...new Set(errors)].join("\n"));
+	if (needs.hasAny) collectAnyBoxes(meta, needs, mod, errors);
 	for (const desc of needs.ifaces.values())
 		desc.concrete = concreteCandidates(desc, needs, meta, mod);
 	return needs;
+}
+
+// A `both` struct crossing as `any` arrives as a bare JS object that no
+// `ref.test` can see, so an assertion on it fails.  When an `any` crosses,
+// every exported `both` struct that crosses the boundary cleanly joins the
+// struct surface so its value can be converted (see `addAnyConversionHelpers`).
+// A struct whose fields do not all cross (an unsupported type) keeps crossing
+// raw, as before: adding it here would either fail the build or silently drop
+// the field.
+function collectAnyBoxes(meta, needs, mod, errors) {
+	for (const s of meta.structs) {
+		if (s.pkgTarget !== "both" || !s.info || s.generic) continue;
+		if (needs.structs.has(s.name)) continue;
+		const probeErrors = [];
+		visitStructNeed(structDesc(s.info, false), emptyNeeds(), probeErrors, mod);
+		if (probeErrors.length > 0) continue;
+		visitStructNeed(structDesc(s.info, false), needs, errors, mod);
+		needs.anyBoxes.push({ name: s.name, info: s.info });
+	}
 }
 
 // ── WASM-side helpers ────────────────────────────────────────
@@ -1670,6 +1706,65 @@ export function addBoundaryHelpers(mod, meta) {
 	addSimdBoundaryHelpers(ctx);
 	addAggregateBoundaryHelpers(ctx);
 	addCallableAndGlobalBoundaryHelpers(ctx);
+	addAnyConversionHelpers(ctx);
+}
+
+// `any` conversions of `both` structs (needs.anyBoxes): a struct value crossing
+// into wasm as `any` arrives as a bare JS object, which no `ref.test` can see,
+// so a type assertion on it fails.  Each convertible type gets a box-in helper
+// (struct ref -> its iface box, the form a wasm-internal `any` holds) and, for
+// the way back, a tag chain and an unbox helper.  A type the wasm side never
+// boxes has no assertion to satisfy, so it is left out.
+function addAnyConversionHelpers(ctx) {
+	const { mod, needs, addFunc, get } = ctx;
+	if (!needs.hasAny) return;
+	const conv = [];
+	for (const cand of needs.anyBoxes) {
+		const box = [...mod.ifaceBoxTypes.values()].find(
+			(b) =>
+				b.wType?.typeIndex === cand.info.typeIndex &&
+				b.goType?.kind !== "pointer",
+		);
+		if (box) conv.push({ ...cand, box });
+	}
+	needs.anyBoxes = conv;
+	if (conv.length === 0) return;
+	for (const { name, info, box } of conv) {
+		addFunc(
+			`__anyin_${name}`,
+			[EXT],
+			[EXT],
+			[
+				get(0),
+				{ op: "any.convert_extern" },
+				{ op: "ref.cast_null", typeIndex: info.typeIndex },
+				{ op: "ref.null", heapType: box.tagTypeIndex },
+				{ op: "struct.new", typeIndex: box.typeIndex },
+				{ op: "extern.convert_any" },
+			],
+		);
+		addFunc(
+			`__anyout_${name}`,
+			[EXT],
+			[EXT],
+			[
+				get(0),
+				{ op: "any.convert_extern" },
+				{ op: "ref.cast_null", typeIndex: box.typeIndex },
+				{ op: "struct.get", typeIndex: box.typeIndex, fieldIndex: 0 },
+				{ op: "extern.convert_any" },
+			],
+		);
+	}
+	addFunc(
+		"__anytag",
+		[EXT],
+		["i32"],
+		refTestChain(
+			conv.map((c) => c.box.typeIndex),
+			(i) => i + 1,
+		),
+	);
 }
 
 // `(externref) -> i32`: `ref.test`s param 0 against each type index and
@@ -1758,7 +1853,7 @@ function inExpr(desc, v) {
 		case "string":
 			return `${P}strin(${v})`;
 		case "any":
-			return `(${v} === undefined ? null : ${v})`;
+			return `${P}anyin(${v})`;
 		case "error":
 			return `${P}errin(${v})`;
 		case "f32x4":
@@ -1837,6 +1932,8 @@ function outExpr(desc, v) {
 			return `${P}ifout_${desc.key}(${v})`;
 		case "shared":
 			return `${P}shout(${v}, ${desc.ctor})`;
+		case "any":
+			return `${P}anyout(${v})`;
 		default:
 			return v;
 	}
@@ -2437,6 +2534,7 @@ export function generateFacade(
 		}
 	}
 	genGenericClasses(out, needs, meta);
+	genAnyConversions(out, needs);
 
 	for (const [name, desc] of needs.anonStructs) {
 		const visible = desc.fields.filter((f) => f.desc?.k !== "hidden");
@@ -2863,6 +2961,59 @@ function ${P}view_${name}(r) {
 function ${P}back_${name}(r, o) {
 	if (r == null || o == null) return;
 ${backLines.join("\n")}
+}`);
+}
+
+// The js side of the `any` conversions (see `addAnyConversionHelpers`): a
+// `both` struct instance crossing into wasm as `any` is converted to its iface
+// box on the way in, so the wasm side can assert and dispatch it; a boxed
+// value crossing back out becomes a JS instance again.  Pointer forms (`__p`)
+// and typed nils cross as bare values, as before.  A class the bundle never
+// emits is skipped at build time, so its value keeps crossing raw.
+function genAnyConversions(out, needs) {
+	const boxes = needs.hasAny ? needs.anyBoxes : [];
+	if (boxes.length === 0) {
+		out.push(
+			`function ${P}anyin(v) { return v === undefined ? null : v; }
+function ${P}anyout(v) { return v; }`,
+		);
+		return;
+	}
+	const build = boxes
+		.map(
+			({ name }) =>
+				`\ttry { if (typeof ${jsClassName(name)} === "function") ${P}anyinT.push([${jsClassName(name)}, (o) => __w.__anyin_${name}(${P}to_${name}(o, true))]); } catch {}`,
+		)
+		.join("\n");
+	const cases = boxes
+		.map(
+			({ name }, i) =>
+				`\t\tcase ${i + 1}: return ${P}from_${name}(__w.__anyout_${name}(v));`,
+		)
+		.join("\n");
+	out.push(`function ${P}anyin(v) {
+	if (v === undefined || v === null) return null;
+	if (typeof v !== "object") return v;
+	if (v.__p === true || v.__nilp === true) return v;
+	if (${P}anyinT === null) ${P}anyinT = ${P}anyinBuild();
+	for (const [cls, mk] of ${P}anyinT) if (v instanceof cls) return mk(v);
+	return v;
+}
+let ${P}anyinT = null;
+function ${P}anyinBuild() {
+	const t = [];
+	${P}anyinT = t;
+${build}
+	return t;
+}
+function ${P}anyout(v) {
+	if (v === null || v === undefined) return v;
+	if (typeof v !== "object") return v;
+	const t = __w.__anytag(v);
+	switch (t) {
+${cases}
+	}
+	return v;
 }`);
 }
 

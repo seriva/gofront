@@ -261,7 +261,7 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Done when: a `.d.ts` name used as both type and value resolves the value, not `N (type) is not an expression`.
 
 ### Phase 3: WASM boundary values (`wasm-boundary-any`, `wasm-boundary-null`)
-- [ ] Task 3.1: Register the `both` struct type key when converted through `any`.
+- [x] Task 3.1: Register the `both` struct type key when converted through `any`.
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js` (failing first)
   - Done when: `w.FromAny(sh.P{3})` with `func FromAny(a any) int { return a.(sh.P).X }` prints `3`.
