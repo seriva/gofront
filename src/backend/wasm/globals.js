@@ -276,7 +276,7 @@ export function _collectPackageGlobals(progs, mod, checker) {
 						} else if (
 							typeof wType === "object" &&
 							typeof wType.typeIndex === "number" &&
-							rawType?.kind !== "pointer"
+							!_isPointerGoType(rawType, mod)
 						) {
 							const structInfo = Array.from(mod.structTypes.values()).find(
 								(s) => s.typeIndex === wType.typeIndex,
