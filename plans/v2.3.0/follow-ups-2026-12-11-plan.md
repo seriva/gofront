@@ -247,7 +247,7 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Files: `src/typechecker/assignability.js`, `src/typechecker/operators.js`
   - Test: `test/unit/types/switch-cases.test.js` (failing first)
   - Done when: `func f[M ~map[string]int](m M) { switch m { case nil: } }`, `func f[S ~[]int](s S) { switch s { case nil: } }`, and `func f[F ~func()](fn F) { switch fn { case nil: } }` type-check; a non-nil `case` value on those types is still rejected as not comparable.
-- [ ] Task 2.2: Allow indexing and slicing a type parameter whose core type is a pointer to array.
+- [x] Task 2.2: Allow indexing and slicing a type parameter whose core type is a pointer to array.
   - Files: `src/typechecker/operators.js`, `src/typechecker/types.js`
   - Test: `test/unit/types/generics.test.js` (failing first)
   - Done when: `func f[P ~*[2]S](p P) { p[0] = S{1} }` and `func f[P ~*[2]int](p P) []int { return p[:] }` type-check and operate on the pointee.

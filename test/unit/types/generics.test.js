@@ -6766,6 +6766,62 @@ func main() {}`);
 	assertEqual(errors.length, 0);
 });
 
+// Indexing and slicing a type parameter whose core type is a pointer to an
+// array: Go's shorthand for pointers to arrays (`p[i]`, `p[lo:hi]`).
+
+test("a type parameter with a pointer-to-array core type can be indexed", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+func store[P ~*[2]S](p P) {
+	p[0] = S{1}
+}
+
+func main() {
+	var a [2]S
+	store(&a)
+	a[1] = S{2}
+	fmt.Println(a[0].A, a[1].A)
+}
+`,
+		"1 2\n",
+	);
+});
+
+test("a type parameter with a pointer-to-array core type can be sliced", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func tail[P ~*[2]int](p P) []int {
+	return p[:]
+}
+
+func main() {
+	a := [2]int{3, 4}
+	s := tail(&a)
+	s[0] = 9
+	fmt.Println(s[0], s[1], a[0], a[1])
+}
+`,
+		"9 4 9 4\n",
+	);
+});
+
+test("indexing a type parameter without a pointer-to-array core is rejected", () => {
+	const { errors } = compile(`package main
+func f[T any](t T) int {
+	return t[0]
+}
+func main() { _ = f(1) }`);
+	assertErrorContains(errors, "Cannot index type T");
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
