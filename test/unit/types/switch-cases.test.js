@@ -271,6 +271,92 @@ func main() {
 	);
 });
 
+// A union of nilable terms (~map | ~[]) has no single core type, but every
+// term in the type set admits `nil`, so `case nil` is valid — Go accepts the
+// switch and the `== nil` form on the same constraint. A term that admits no
+// nil (~int | ~[]) still rejects the tag.
+
+const TP_NILABLE_UNION = [
+	[
+		"map or slice",
+		"package main\nfunc f[T interface{ ~map[string]int | ~[]int }](m T) {\n\tswitch m {\n\tcase nil:\n\t}\n}\nfunc main() { f(map[string]int{}) }",
+	],
+	[
+		"map or func",
+		"package main\nfunc f[T interface{ ~map[string]int | ~func() }](m T) {\n\tswitch m {\n\tcase nil:\n\t}\n}\nfunc main() { f(map[string]int{}) }",
+	],
+];
+
+for (const [name, src] of TP_NILABLE_UNION) {
+	test(`case nil on a type parameter constrained by a ${name} union is valid`, () => {
+		for (const target of ["js", "both", "wasm"])
+			assertEqual(errorsOn(target, src).length, 0);
+	});
+}
+
+test("a union with a nilless term still rejects the switch tag", () => {
+	const src =
+		"package main\nfunc f[T interface{ ~int | ~[]int }](m T) {\n\tswitch m {\n\tcase nil:\n\t}\n}\nfunc main() { f([]int{}) }";
+	for (const target of ["js", "both", "wasm"])
+		assertErrorContains(
+			errorsOn(target, src),
+			"cannot switch on m (variable of type T constrained by interface{~int | ~[]int}) (T is not comparable)",
+		);
+});
+
+test("a typed non-nil case on a nilable union is the only error", () => {
+	const src =
+		"package main\nfunc f[T interface{ ~map[string]int | ~[]int }](m T) {\n\tx := map[string]int{}\n\tswitch m {\n\tcase x:\n\t}\n}\nfunc main() { f(map[string]int{}) }";
+	for (const target of ["js", "both", "wasm"]) {
+		const errors = errorsOn(target, src);
+		assertEqual(errors.length, 1);
+		assertErrorContains(errors, "invalid case x in switch on m");
+	}
+});
+
+test("case nil on a nilable-union type parameter runs on all targets", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func onUnion[T interface{ ~map[string]int | ~[]int }](m T) {
+	switch m {
+	case nil:
+		fmt.Println("nil")
+	default:
+		fmt.Println("set")
+	}
+}
+
+func onUnionFn[T interface{ ~map[string]int | ~func() }](m T) {
+	switch m {
+	case nil:
+		fmt.Println("nil2")
+	default:
+		fmt.Println("set2")
+	}
+}
+
+func main() {
+	var m map[string]int
+	onUnion(m)
+	onUnion(map[string]int{})
+	var s []int
+	onUnion(s)
+	onUnion([]int{})
+	var fm map[string]int
+	onUnionFn(fm)
+	onUnionFn(map[string]int{})
+	var fn func()
+	onUnionFn(fn)
+	onUnionFn(func() {})
+}
+`,
+		"nil\nset\nnil\nset\nnil2\nset2\nnil2\nset2\n",
+	);
+});
+
 // R24: a type-switch binding is used when any clause uses it.
 for (const [name, body] of [
 	["one clause", "case int:\n\t\t_ = x\n\tcase string:"],

@@ -12,7 +12,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **Faster WebAssembly builds**: builds and `gofront dev` rebuilds of projects with `wasm` packages are faster: the standard library code a program uses is no longer copied in full and analysed twice on every build, and the compiler's AST traversals are leaner. There are no language or CLI changes.
 
 ### Fixed
-- **Valid type-parameter and `.d.ts` programs compile**: programs Go accepts no longer fail the type checker — a type parameter whose core type is a map, slice or function can be switched on with a `nil` case, one whose core type is a pointer to an array can be indexed and sliced, a struct field or method named `value` read through a pointer resolves as that field or method, and a `.d.ts` name declared as both a type and a value resolves as the value.
+- **Valid type-parameter and `.d.ts` programs compile**: programs Go accepts no longer fail the type checker — a type parameter constrained by a nilable map, slice or function, whether as one core type or as a union of them, can be switched on with a `nil` case, one whose core type is a pointer to an array can be indexed and sliced, a struct field or method named `value` read through a pointer resolves as that field or method, and a `.d.ts` name declared as both a type and a value resolves as the value.
 
 ## [2.2.0] - 2026-12-11
 

@@ -902,7 +902,8 @@ export const statementCheckMethods = {
 	// comparable: a type parameter needs a comparable type set, a struct or
 	// array no slice, map or func inside. A bare slice, map or func tag
 	// compares with `nil`, which the case checks judge; so does a type
-	// parameter whose core type is one of them.
+	// parameter whose whole type set is nilable (a core type of one of them,
+	// or a union of them).
 	_checkSwitchTag(tag, scope) {
 		const t = tag._type;
 		if (!t || t._tainted || isUntyped(t)) return;
@@ -910,9 +911,10 @@ export const statementCheckMethods = {
 		const kind = isParam ? null : this._deepUnderlying(t)?.kind;
 		if (isParam) {
 			if (this._isComparable(t)) return;
-			// A nilable core type (map, slice, func) compares with `nil`: the
-			// tag is allowed and the case checks judge each case value.
-			if (this._isNilableCoreParam(t, scope)) return;
+			// A nilable type set (map, slice, func terms — a single core type or
+			// a union of them) compares with `nil`: the tag is allowed and the
+			// case checks judge each case value.
+			if (this._isNilableSetParam(t, scope)) return;
 		} else if (!["struct", "array"].includes(kind) || this._isComparable(t))
 			return;
 		const what = isParam
@@ -928,12 +930,18 @@ export const statementCheckMethods = {
 
 	// `switch m { case nil: }` on a type parameter whose core type is nilable:
 	// record the core type on the tag so the backends judge the nil case as
-	// they judge `m == nil` (a nil map is a sentinel object, not `null`).
+	// they judge `m == nil` (a nil map is a sentinel object, not `null`). A
+	// union of nilable terms (~map | ~[]) has no single core type; record that
+	// the whole type set is nilable so the backends judge `case nil` per
+	// instantiation.
 	_markNilableCoreTag(tag, scope) {
 		const t = tag._type;
 		if (t?.kind !== "typeParam" || tag._coreType) return;
-		if (!this._isNilableCoreParam(t, scope)) return;
-		tag._coreType = this._coreType(t, scope);
+		if (this._isNilableCoreParam(t, scope)) {
+			tag._coreType = this._coreType(t, scope);
+			return;
+		}
+		if (this._isNilableSetParam(t, scope)) tag._nilableUnion = true;
 	},
 
 	// Operands whose comparison the checker cannot (or need not) judge: unknown

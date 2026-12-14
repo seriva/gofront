@@ -945,6 +945,19 @@ export const assignabilityMethods = {
 		);
 	},
 
+	// Whether every type in type parameter `t`'s type set is nilable (Go's
+	// `hasNil` rule for expression-switch tags): a union of nilable terms
+	// (`~map | ~[]`) has no single core type, yet the tag still compares with
+	// `nil`. A constraint with no type set (any, comparable) allows nothing.
+	_isNilableSetParam(t, scope) {
+		if (t?.kind !== "typeParam") return false;
+		const terms = this._constraintTerms(t, new Set(), scope);
+		if (!terms || terms.length === 0) return false;
+		return terms.every(
+			(term) => term.name !== "comparable" && !this._isNilless(term),
+		);
+	},
+
 	// A typed value whose underlying type is a number, string or bool.
 	_isTypedBasicOperand(t) {
 		if (!t || t.kind === "untyped" || isAny(t) || isNil(t)) return false;
