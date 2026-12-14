@@ -3292,7 +3292,10 @@ export const expressionGenMethods = {
 			this.useHelper("pushs");
 			return `__pushs(${slice}, ${elems[0]})`;
 		}
-		const call = this._appendCallStart(elemT);
+		const call = this._appendCallStart(
+			elemT,
+			elemFactory ?? `() => ${this.zeroValueForType(elemT)}`,
+		);
 		if (elemFactory) {
 			this.useHelper("generics");
 			return `${call}(${slice}) ?? __tnz(${elemFactory}), ${elems.join(", ")})`;
@@ -3320,14 +3323,17 @@ export const expressionGenMethods = {
 	// The start of the append helper call, up to its slice operand, for
 	// elements of type `elemT`.  Where a whole-element store writes into the
 	// element (`_elemTypeShared`), the old elements of a slice that append
-	// grows are copied, as Go copies them into the new backing array.
-	_appendCallStart(elemT) {
+	// grows are copied, as Go copies them into the new backing array, and the
+	// appended elements are written into the existing element storage in the
+	// spare capacity, so a held element address stays valid.  `z` is the
+	// element's zero-value factory (a type parameter's, else a literal one).
+	_appendCallStart(elemT, z) {
 		const clone = this._elemTypeShared(elemT)
 			? this._cloneJs(elemT, "__e")
 			: "__e";
 		if (clone === "__e") return "__append(";
 		this.useHelper("appendc");
-		return `__appendc((__e) => ${clone}, `;
+		return `__appendc((__e) => ${clone}, ${z}, `;
 	},
 
 	// A `make` length or capacity expression wrapped in its negative-value

@@ -313,6 +313,79 @@ test("make, clear and array zeros of already-fresh types still work", async () =
 	);
 });
 
+section("Held element addresses survive append");
+
+test("append over a resliced slice writes through &a[1]", async () => {
+	await assertOutput(
+		prog(
+			`a := []S{{1}, {2}, {3}}
+	p := &a[1]
+	a = append(a[:1], a[2:]...)
+	fmt.Println(*p)`,
+			"type S struct{ A int }",
+		),
+		"{3}\n",
+		{ targets: ["js", "both"] },
+	);
+});
+
+test("append onto a reslice copy writes through &a[1]", async () => {
+	await assertOutput(
+		prog(
+			`a := []S{{1}, {2}, {3}}
+	p := &a[1]
+	a = a[:1]
+	a = append(a, S{9})
+	fmt.Println(*p, a)`,
+			"type S struct{ A int }",
+		),
+		"{9} [{1} {9}]\n",
+		{ targets: ["js", "both"] },
+	);
+});
+
+test("append into make spare capacity writes through &a[1]", async () => {
+	await assertOutput(
+		prog(
+			`a := make([]S, 2, 4)
+	p := &a[1]
+	a = append(a[:1], S{9})
+	fmt.Println(*p, a[0], a[1], len(a))`,
+			"type S struct{ A int }",
+		),
+		"{9} {0} {9} 2\n",
+		{ targets: ["js", "both"] },
+	);
+});
+
+test("a grown append leaves the old backing array's element alone", async () => {
+	await assertOutput(
+		prog(
+			`a := []S{{1}, {2}, {3}}
+	p := &a[1]
+	a = append(a, S{4})
+	fmt.Println(*p, len(a), a[1])`,
+			"type S struct{ A int }",
+		),
+		"{2} 4 {2}\n",
+		{ targets: ["js", "both"] },
+	);
+});
+
+test("copy into a slice writes through &d[0]", async () => {
+	await assertOutput(
+		prog(
+			`d := []S{{1}, {2}}
+	dp := &d[0]
+	copy(d, []S{{4}, {5}})
+	fmt.Println(*dp, d)`,
+			"type S struct{ A int }",
+		),
+		"{4} [{4} {5}]\n",
+		{ targets: ["js", "both"] },
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
