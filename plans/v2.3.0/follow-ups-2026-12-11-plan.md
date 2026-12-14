@@ -233,7 +233,7 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
 [Phased sequential tasks; check them off (`- [x]`) as they land. Scheduled from review follow-ups on 2026-12-11; later phases append with the next number, existing phases are never renumbered.]
 
 ### Phase 1: Checker duplicate declarations (`checker-dup-names`)
-- [ ] Task 1.1: Reject duplicate short variables, range headers, function parameters, and interface methods.
+- [x] Task 1.1: Reject duplicate short variables, range headers, function parameters, and interface methods.
   - Files: `src/typechecker/statements.js`, `src/typechecker/index.js`
   - Test: `test/unit/types/checks.test.js` (failing first)
   - Done when: `x, x := 1, 2`, `for i, i := range []int{1} {}`, `var f func(x int, x int)` and `type I interface { m(x int, x int) }` each yield `redeclared in this block` via `assertErrorContains`; control `x := 1; for x := range xs {}` (shadowing in a new scope) still compiles.

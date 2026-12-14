@@ -2966,6 +2966,42 @@ func main() {
 	});
 }
 
+section("Duplicate declarations in one block");
+
+for (const [name, code] of [
+	["short variables", `package main\nfunc main() { x, x := 1, 2; _ = x }`],
+	[
+		"range header",
+		`package main\nfunc main() { for i, i := range []int{1} { _ = i } }`,
+	],
+	[
+		"func type parameters",
+		`package main\nvar f func(x int, x int)\nfunc main() {}`,
+	],
+	[
+		"interface method parameters",
+		`package main\ntype I interface { m(x int, x int) }\nfunc main() {}`,
+	],
+]) {
+	test(`${name} repeating a name is rejected`, () => {
+		const { errors } = compile(code);
+		assertErrorContains(errors, "redeclared in this block");
+	});
+}
+
+test("shadowing a variable in a new scope stays valid", () => {
+	const { errors } = compile(`package main
+func main() {
+	xs := []int{1}
+	x := 1
+	_ = x
+	for x := range xs {
+		_ = x
+	}
+}`);
+	assertEqual(errors.length, 0);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
