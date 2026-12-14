@@ -285,7 +285,7 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Files: `src/backend/js/runtime.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/language/slices.test.js` (failing first)
   - Done when: `a := []S{{1},{2},{3}}; p := &a[1]; a = append(a[:1], a[2:]...); fmt.Println(*p)` prints `{3}` on `js` (struct elements: `[]int` element addresses are rejected by the wasm checker and `js` already prints `{3}` for them).
-- [ ] Task 5.2: Make `append`/`copy` write through held element addresses on `wasm`.
+- [x] Task 5.2: Make `append`/`copy` write through held element addresses on `wasm`.
   - Files: `src/backend/wasm/emit-builtins.js`, `src/backend/wasm/emit-exprs.js`
   - Test: `test/unit/wasm/pointers.test.js` (failing first)
   - Done when: the A30 `append` repro with struct elements prints `{3 …}` and `d := []S{{1},{2}}; dp := &d[0]; copy(d, xs); fmt.Println(*dp)` prints `{4}` on `wasm` (both currently print the stale element).

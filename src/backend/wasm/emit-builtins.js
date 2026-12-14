@@ -554,7 +554,7 @@ export class BuiltinsEmitter {
 			for (let i = 0; i < k; i++) {
 				const elemNode = args[1 + i];
 
-				this.pushInstruction({ op: "local.get", index: newArrTmp });
+				const idxTmp = this.acquireTemp("i32");
 				this.pushInstruction({ op: "local.get", index: newOffTmp });
 				this.pushInstruction({ op: "local.get", index: oldLenTmp });
 				this.pushInstruction("i32.add");
@@ -562,12 +562,24 @@ export class BuiltinsEmitter {
 					this.pushInstruction({ op: "i32.const", value: i });
 					this.pushInstruction("i32.add");
 				}
+				this.pushInstruction({ op: "local.set", index: idxTmp });
+
+				const vTmp = this.acquireTemp(arrInfo.elemWType);
 				this.emitExpr(elemNode, arrInfo.elemWType);
 				this._emitCopyIfValue(elemNode, elemGoType, arrInfo.elemWType);
-				this.pushInstruction({
-					op: "array.set",
-					typeIndex: arrInfo.typeIndex,
-				});
+				this.pushInstruction({ op: "local.set", index: vTmp });
+
+				this._emitSlotElemStore(
+					arrInfo,
+					elemGoType,
+					newArrTmp,
+					idxTmp,
+					vTmp,
+					false,
+				);
+
+				this.releaseTemp(vTmp, arrInfo.elemWType);
+				this.releaseTemp(idxTmp, "i32");
 			}
 		}
 

@@ -1316,3 +1316,102 @@ func main() {
 		"1 1 1 true 1 true true true true true 1 1\n",
 	);
 });
+
+section("WASM Pointers — Held Element Addresses Survive Append And Copy");
+
+test("append over a resliced slice writes through &a[1]", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+func main() {
+	a := []S{{1}, {2}, {3}}
+	p := &a[1]
+	a = append(a[:1], a[2:]...)
+	fmt.Println(*p)
+}
+`,
+		"{3}\n",
+	);
+});
+
+test("append onto a reslice copy writes through &a[1]", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+func main() {
+	a := []S{{1}, {2}, {3}}
+	p := &a[1]
+	a = a[:1]
+	a = append(a, S{9})
+	fmt.Println(*p, a)
+}
+`,
+		"{9} [{1} {9}]\n",
+	);
+});
+
+test("copy into a slice writes through &d[0]", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+func main() {
+	d := []S{{1}, {2}}
+	dp := &d[0]
+	xs := []S{{4}, {5}}
+	copy(d, xs)
+	fmt.Println(*dp)
+}
+`,
+		"{4}\n",
+	);
+});
+
+test("an overlapping copy writes through &d[0]", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+func main() {
+	d := []S{{1}, {2}, {3}}
+	dp := &d[0]
+	copy(d, d[1:])
+	fmt.Println(*dp)
+}
+`,
+		"{2}\n",
+	);
+});
+
+test("a copy of array elements writes through &a[0]", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type A3 [3]int
+
+func main() {
+	a := []A3{{1, 2, 3}}
+	dp := &a[0]
+	copy(a, []A3{{4, 5, 6}})
+	fmt.Println(dp[0])
+}
+`,
+		"4\n",
+	);
+});
