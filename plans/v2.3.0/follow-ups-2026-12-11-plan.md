@@ -251,7 +251,7 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Files: `src/typechecker/operators.js`, `src/typechecker/types.js`
   - Test: `test/unit/types/generics.test.js` (failing first)
   - Done when: `func f[P ~*[2]S](p P) { p[0] = S{1} }` and `func f[P ~*[2]int](p P) []int { return p[:] }` type-check and operate on the pointee.
-- [ ] Task 2.3: Stop treating a struct field or method named `value` accessed through a pointer as a pointer-box read.
+- [x] Task 2.3: Stop treating a struct field or method named `value` accessed through a pointer as a pointer-box read.
   - Files: `src/typechecker/resolve.js`
   - Test: `test/unit/language/structs.test.js` (failing first)
   - Done when: `type attr struct{ name, value string }; func (a *attr) M() { show(a.value) }` type-checks with `a.value` as `string`, and `func (a *attr) value() string; a.value()` type-checks and runs.
