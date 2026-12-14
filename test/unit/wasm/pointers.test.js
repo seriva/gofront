@@ -1494,3 +1494,67 @@ func main() {
 		"true\n",
 	);
 });
+
+test("a package-level nil pointer through a transparent alias compares == nil on wasm", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type N struct{ X int }
+
+type P = *N
+
+var np P
+
+func main() {
+	fmt.Println(np == nil)
+}
+`,
+		"true\n",
+	);
+});
+
+test("a struct field typed by a transparent pointer alias zero-inits to nil on wasm", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type N struct{ X int }
+
+type P = *N
+
+type G struct{ p P }
+
+var g G
+
+func main() {
+	fmt.Println(g.p == nil)
+}
+`,
+		"true\n",
+	);
+});
+
+test("a nil pointer through chained transparent aliases compares == nil on wasm", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type N struct{ X int }
+
+type P = *N
+
+type Q = P
+
+var np Q
+
+func main() {
+	fmt.Println(np == nil)
+}
+`,
+		"true\n",
+	);
+});

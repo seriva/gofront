@@ -4,7 +4,6 @@
 
 import { foldConstExpr } from "../../typechecker/const-fold.js";
 import { orderPackageInits } from "../../typechecker/init-order.js";
-import { namedUnderlying } from "../shared/named-underlying.js";
 import { _someNode } from "./prescan.js";
 import {
 	isComplex,
@@ -81,15 +80,15 @@ function _isPointerGoType(t, mod) {
 	if (!t) return false;
 	if (t.kind === "pointer" || t.kind === "PointerType" || t.kind === "StarExpr")
 		return true;
-	// `type P *T` used as a field type: look through the name.
+	// `type P *T` and a transparent alias (`type P = *T`) used as a field or
+	// global type: resolve the name through the checker's type table. The table
+	// entry carries a defined type's underlying type, and for a transparent
+	// alias the entry is the aliased type itself (no `.underlying`).
 	const named =
 		t.kind === "named" || t.kind === "TypeName" || t.kind === "Ident";
-	const under = named
-		? t.kind === "named"
-			? namedUnderlying(t, mod.checker)
-			: (t.underlying ?? mod.checker?.types?.get(t.name)?.underlying)
-		: null;
-	return under ? _isPointerGoType(under, mod) : false;
+	const under = named ? (t.underlying ?? resolvedType(t, mod.checker)) : null;
+	if (!under || under === t) return false;
+	return _isPointerGoType(under, mod);
 }
 
 // Constant-expression zero value of a struct global. Nested struct values are
