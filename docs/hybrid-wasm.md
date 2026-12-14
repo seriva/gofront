@@ -213,7 +213,7 @@ an untyped import reports `'zzz.T' is only available in js packages`.
 |---|---|
 | `bool`, `float32`, `float64`, narrow ints, `int`/`uint` | Converted directly as JS `Number`. |
 | `int64`, `uint64` | Passed as JS `BigInt` across the boundary (matching WebAssembly JS API `i64`). |
-| `string`, `any` | Passed through. A `both` struct or `*T` held in an `any` crosses converted to its interface box, so a WASM package can type-assert it to its type; pointers keep their identity across the round trip. |
+| `string`, `any` | Passed through. A `both` struct held in an `any` crosses converted — its value as its interface box, a `*T` as the struct itself (a typed nil as its marker) — so a WASM package can type-assert either form to its type; pointers keep their identity across the round trip. |
 | Struct from a `both` package (`T`, `*T`) | Copied into its JS class. `*T` parameters are written back after the call. |
 | Struct from a `wasm` package (`T`, `*T`) | Opaque **handle** class with stable identity. Scalar fields are read/written through accessors; aggregate fields (`b.Pos.X = 1`, `b.Tags[0] = 2`) are live views, so writes reach WASM memory. |
 | `[]T`, `[N]T` | Copied element-wise in both directions. TypedArray inputs (`Float32Array`, `Int32Array`, …) are accepted. |

@@ -950,15 +950,25 @@ function collectNeeds(meta) {
 // struct surface so its value can be converted (see `addAnyConversionHelpers`).
 // A struct whose fields do not all cross (an unsupported type) keeps crossing
 // raw, as before: adding it here would either fail the build or silently drop
-// the field.
+// the field.  A struct already on the surface (another export takes or returns
+// `*T`, or it is a field of a crossing wasm struct) has already crossed
+// cleanly — its fields were visited, and an unsupported one threw above — so
+// it joins the conversion as is; skipping it here left the any crossing raw
+// for both the pointer and the value form.
 function collectAnyBoxes(meta, needs, mod, errors) {
 	for (const s of meta.structs) {
 		if (s.pkgTarget !== "both" || !s.info || s.generic) continue;
-		if (needs.structs.has(s.name)) continue;
-		const probeErrors = [];
-		visitStructNeed(structDesc(s.info, false), emptyNeeds(), probeErrors, mod);
-		if (probeErrors.length > 0) continue;
-		visitStructNeed(structDesc(s.info, false), needs, errors, mod);
+		if (!needs.structs.has(s.name)) {
+			const probeErrors = [];
+			visitStructNeed(
+				structDesc(s.info, false),
+				emptyNeeds(),
+				probeErrors,
+				mod,
+			);
+			if (probeErrors.length > 0) continue;
+			visitStructNeed(structDesc(s.info, false), needs, errors, mod);
+		}
 		needs.anyBoxes.push({ name: s.name, info: s.info });
 	}
 }

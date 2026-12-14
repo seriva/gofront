@@ -3548,6 +3548,146 @@ func main() {
 	assertEqual(res.lines.join("\n"), "9");
 });
 
+test("a both struct already on the boundary surface crosses `any` converted (pointer form)", async () => {
+	// P joins the struct surface through the sibling *T parameter, so the
+	// any conversion must cooperate with the surface, not skip it.
+	const res = await compileHybridProject(
+		{
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct{ X int }
+`,
+			"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+func F(p *sh.P) int { return p.X }
+func G(a any) int { return a.(*sh.P).X }
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	p := sh.P{5}
+	println(w.G(&p))
+}
+`,
+		},
+		{ exports: ["F", "G", "P"] },
+	);
+	assertEqual(res.lines.join("\n"), "5");
+});
+
+test("a both struct already on the boundary surface crosses `any` converted (value form)", async () => {
+	const res = await compileHybridProject(
+		{
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct{ X int }
+`,
+			"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+func F(p *sh.P) int { return p.X }
+func Hv(a any) int { return a.(sh.P).X }
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	p := sh.P{5}
+	println(w.Hv(p))
+}
+`,
+		},
+		{ exports: ["F", "Hv", "P"] },
+	);
+	assertEqual(res.lines.join("\n"), "5");
+});
+
+test("a both struct on the boundary surface via a `*T` return crosses `any` converted", async () => {
+	const res = await compileHybridProject(
+		{
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct{ X int }
+`,
+			"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+func Make() *sh.P { return &sh.P{1} }
+func G(a any) int { return a.(*sh.P).X }
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	p := sh.P{5}
+	println(w.G(&p))
+}
+`,
+		},
+		{ exports: ["Make", "G", "P"] },
+	);
+	assertEqual(res.lines.join("\n"), "5");
+});
+
+test("a both struct on the boundary surface as a wasm struct field crosses `any` converted", async () => {
+	const res = await compileHybridProject(
+		{
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct{ X int }
+`,
+			"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+type Q struct { P sh.P }
+
+func SetQ(q Q) int { return q.P.X }
+func G(a any) int { return a.(*sh.P).X }
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	p := sh.P{5}
+	println(w.G(&p))
+}
+`,
+		},
+		{ exports: ["SetQ", "G", "P", "Q"] },
+	);
+	assertEqual(res.lines.join("\n"), "5");
+});
+
 test("a null struct parameter gets per-element zeros in aggregate array fields", async () => {
 	const res = await compileHybridProject(
 		{
