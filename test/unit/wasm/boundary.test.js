@@ -3308,6 +3308,246 @@ func main() {
 	assertEqual(res.lines.join("\n"), "6");
 });
 
+test("a both struct pointer passed to a wasm `any` parameter asserts as its type", async () => {
+	const res = await compileHybridProject(
+		{
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct{ X int }
+`,
+			"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+func FromPtr(a any) int { return a.(*sh.P).X }
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	p := sh.P{5}
+	println(w.FromPtr(&p))
+}
+`,
+		},
+		{ exports: ["FromPtr", "P"] },
+	);
+	assertEqual(res.lines.join("\n"), "5");
+});
+
+test("a type switch on a js-side struct pointer sees the pointer case", async () => {
+	const res = await compileHybridProject(
+		{
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct{ X int }
+`,
+			"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+func Sw(a any) int {
+	switch a.(type) {
+	case *sh.P:
+		return 1
+	default:
+		return 0
+	}
+}
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	p := sh.P{7}
+	println(w.Sw(&p))
+}
+`,
+		},
+		{ exports: ["Sw", "P"] },
+	);
+	assertEqual(res.lines.join("\n"), "1");
+});
+
+test("a typed nil struct pointer crosses `any` as its type", async () => {
+	const res = await compileHybridProject(
+		{
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct{ X int }
+`,
+			"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+func IsNil(a any) bool { _, ok := a.(*sh.P); return ok }
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	var p *sh.P = nil
+	var a any = p
+	println(w.IsNil(a))
+}
+`,
+		},
+		{ exports: ["IsNil", "P"] },
+	);
+	assertEqual(res.lines.join("\n"), "true");
+});
+
+test("a typed nil struct pointer built in wasm echoes back as a js pointer", async () => {
+	const res = await compileHybridProject(
+		{
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct{ X int }
+`,
+			"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+func MakeNil() any { var p *sh.P = nil; return p }
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	d := w.MakeNil()
+	_, ok := d.(*sh.P)
+	println(ok)
+}
+`,
+		},
+		{ exports: ["MakeNil", "P"] },
+	);
+	assertEqual(res.lines.join("\n"), "true");
+});
+
+test("a wasm-built struct pointer returned through `any` asserts on the js side", async () => {
+	const res = await compileHybridProject(
+		{
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct{ X int }
+`,
+			"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+func Get() any { p := &sh.P{4}; return p }
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	d := w.Get()
+	println(d.(*sh.P).X)
+}
+`,
+		},
+		{ exports: ["Get", "P"] },
+	);
+	assertEqual(res.lines.join("\n"), "4");
+});
+
+test("a both struct pointer echoed back through `any` still asserts on the js side", async () => {
+	const res = await compileHybridProject(
+		{
+			"w/w.go": `//gofront:target wasm
+package w
+
+func Echo(a any) any { return a }
+`,
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct{ X int }
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	p := sh.P{6}
+	d := w.Echo(&p)
+	println(d.(*sh.P).X)
+}
+`,
+		},
+		{ exports: ["Echo", "P"] },
+	);
+	assertEqual(res.lines.join("\n"), "6");
+});
+
+test("mutating through a struct pointer parameter reaches the caller's value", async () => {
+	const res = await compileHybridProject(
+		{
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct{ X int }
+`,
+			"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+func Set(a any) { a.(*sh.P).X = 9 }
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	p := sh.P{5}
+	w.Set(&p)
+	println(p.X)
+}
+`,
+		},
+		{ exports: ["Set", "P"] },
+	);
+	assertEqual(res.lines.join("\n"), "9");
+});
+
 test("a null struct parameter gets per-element zeros in aggregate array fields", async () => {
 	const res = await compileHybridProject(
 		{
