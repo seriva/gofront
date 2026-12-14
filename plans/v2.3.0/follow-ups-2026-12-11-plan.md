@@ -1,7 +1,7 @@
 # Follow-ups 2026-12-11 — Design Plan
 
 **Version:** v2.3.0  
-**Status:** Draft  
+**Status:** In Progress  
 **Base branch:** main  
 **Related:** Scheduled from `plans/follow-ups.md` on 2026-12-11 (`/bs-plan follow-ups`, user kept only the entries confirmed not droppable; 30 of 46 entries scheduled, 16 dropped). Successor to [js-codegen-semantics-plan.md](../v2.2.0/js-codegen-semantics-plan.md) (Completed 2026-12-11). Runs after the 2.2.0 release.  
 **Release note:** More valid Go compiles and runs correctly across both JavaScript and WebAssembly, including embedded and by-value structs, generic struct literals, typed-array wrapping, argument aliasing, templ handlers, and cross-package `encoding/json` decoding into `any`. The type checker now also rejects the same duplicate declarations Go rejects and accepts valid type-parameter and `.d.ts` uses that were previously misdiagnosed.
