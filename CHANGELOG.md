@@ -8,6 +8,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ## [Unreleased]
 
 ### Changed
+- **Duplicate declarations rejected**: the type checker now rejects programs that repeat a name — within one short variable declaration or `range` header, in a function or interface parameter list, in a type-parameter list, or among package-level `var`, `const`, `func` and `type` declarations — the same duplicates Go rejects. Shadowing in a new scope, blank `_` names, and multiple `init` functions stay valid.
 - **Faster WebAssembly builds**: builds and `gofront dev` rebuilds of projects with `wasm` packages are faster: the standard library code a program uses is no longer copied in full and analysed twice on every build, and the compiler's AST traversals are leaner. There are no language or CLI changes.
 
 ## [2.2.0] - 2026-12-11

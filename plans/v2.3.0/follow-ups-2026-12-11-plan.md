@@ -237,7 +237,7 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Files: `src/typechecker/statements.js`, `src/typechecker/index.js`
   - Test: `test/unit/types/checks.test.js` (failing first)
   - Done when: `x, x := 1, 2`, `for i, i := range []int{1} {}`, `var f func(x int, x int)` and `type I interface { m(x int, x int) }` each yield `redeclared in this block` via `assertErrorContains`; control `x := 1; for x := range xs {}` (shadowing in a new scope) still compiles.
-- [ ] Task 1.2: Reject duplicate type parameters (funcs and types) and package-level `var`/`const`/`func`/`type` name collisions.
+- [x] Task 1.2: Reject duplicate type parameters (funcs and types) and package-level `var`/`const`/`func`/`type` name collisions.
   - Files: `src/typechecker/index.js`, `src/typechecker/types.js`
   - Test: `test/unit/types/generics.test.js` (failing first)
   - Done when: `func f[P, P any]() {}`, `type G[P, P any] struct{ v P }`, and package-level `var T = 1; type T int`, `func F() {}; var F = 1`, and `const T = 1; type T int` each yield `redeclared in this block`.
