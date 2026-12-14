@@ -1186,36 +1186,54 @@ export class FunctionEmitter {
 		return null;
 	}
 
+	// Resolves `fieldName` through the embed tree down the shallowest path
+	// (the depth Go's selector rules pick), breadth-first with each embedded
+	// struct visited once, so a cyclic embed (`type A struct{*B}` with
+	// `type B struct{*A}`) terminates instead of recursing forever.
 	_resolveFieldPath(structInfo, fieldName) {
 		if (!structInfo) return null;
 		if (structInfo.fieldIndexMap.has(fieldName)) {
 			const idx = structInfo.fieldIndexMap.get(fieldName);
 			return [{ structInfo, fieldIndex: idx, field: structInfo.fields[idx] }];
 		}
-		for (const embed of structInfo.embeds) {
-			// A generic instance is registered under its specialised name
-			// (`Inner$int`), which the field's type carries.
-			const ft = structInfo.fields[embed.fieldIndex]?.goType;
-			const instName = (
-				ft?.kind === "PointerType" || ft?.kind === "pointer" ? ft.base : ft
-			)?.name;
-			const embedInfo =
-				(instName && this.mod.structTypes.get(instName)) ??
-				this.mod.structTypes.get(embed.typeName ?? embed.name) ??
-				// An embedded alias of an anonymous struct has no registered name.
-				this._resolveStructInfo({ _type: ft });
-			if (embedInfo) {
-				const sub = this._resolveFieldPath(embedInfo, fieldName);
-				if (sub) {
+		const queue = [{ info: structInfo, steps: [] }];
+		const seen = new Set([structInfo]);
+		while (queue.length > 0) {
+			const { info, steps } = queue.shift();
+			for (const embed of info.embeds) {
+				// A generic instance is registered under its specialised name
+				// (`Inner$int`), which the field's type carries.
+				const ft = info.fields[embed.fieldIndex]?.goType;
+				const instName = (
+					ft?.kind === "PointerType" || ft?.kind === "pointer" ? ft.base : ft
+				)?.name;
+				const embedInfo =
+					(instName && this.mod.structTypes.get(instName)) ??
+					this.mod.structTypes.get(embed.typeName ?? embed.name) ??
+					// An embedded alias of an anonymous struct has no registered name.
+					this._resolveStructInfo({ _type: ft });
+				if (!embedInfo || seen.has(embedInfo)) continue;
+				const path = [
+					...steps,
+					{
+						structInfo: info,
+						fieldIndex: embed.fieldIndex,
+						field: info.fields[embed.fieldIndex],
+					},
+				];
+				if (embedInfo.fieldIndexMap.has(fieldName)) {
+					const idx = embedInfo.fieldIndexMap.get(fieldName);
 					return [
+						...path,
 						{
-							structInfo,
-							fieldIndex: embed.fieldIndex,
-							field: structInfo.fields[embed.fieldIndex],
+							structInfo: embedInfo,
+							fieldIndex: idx,
+							field: embedInfo.fields[idx],
 						},
-						...sub,
 					];
 				}
+				seen.add(embedInfo);
+				queue.push({ info: embedInfo, steps: path });
 			}
 		}
 		return null;
