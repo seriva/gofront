@@ -934,6 +934,17 @@ export const assignabilityMethods = {
 		);
 	},
 
+	// Whether type parameter `t` has a core type of a nilable kind that is not
+	// comparable (map, slice or func): its values compare with `nil` (`x == nil`,
+	// `switch x { case nil: }`) though never with each other.
+	_isNilableCoreParam(t, scope) {
+		if (t?.kind !== "typeParam") return false;
+		const core = this._coreType(t, scope);
+		return (
+			core?.kind === "map" || core?.kind === "slice" || core?.kind === "func"
+		);
+	},
+
 	// A typed value whose underlying type is a number, string or bool.
 	_isTypedBasicOperand(t) {
 		if (!t || t.kind === "untyped" || isAny(t) || isNil(t)) return false;
