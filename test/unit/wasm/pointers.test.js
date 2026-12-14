@@ -6,9 +6,12 @@ import {
 	assertEqual,
 	assertErrorContains,
 	assertProgramOutput,
+	assertRejects,
+	assertWasmProgramOutput,
 	compile,
 	compileHybrid,
 	compileWasm,
+	runProgram,
 	runWasm,
 	section,
 	test,
@@ -1413,5 +1416,145 @@ func main() {
 }
 `,
 		"4\n",
+	);
+});
+
+section("WASM Pointers — Package-Level Nil Pointer Globals");
+
+test("a package-level nil struct pointer compares == nil on wasm", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type N struct{ X int }
+
+var np *N
+
+func main() {
+	fmt.Println(np == nil)
+}
+`,
+		"true\n",
+	);
+});
+
+test("a package-level nil defined pointer type compares == nil on wasm", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type N struct{ X int }
+
+type P *N
+
+var np P
+
+func main() {
+	fmt.Println(np == nil)
+}
+`,
+		"true\n",
+	);
+});
+
+test("a store through a package-level nil struct pointer panics on wasm", async () => {
+	await assertRejects(
+		() =>
+			runProgram(
+				`package main
+
+type N struct{ X int }
+
+var np *N
+
+func main() {
+	np.X = 1
+}
+`,
+				{ target: "wasm" },
+			),
+		"nil pointer dereference",
+	);
+});
+
+test("a package-level nil pointer to an array compares == nil on wasm", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+var ap *[2]int
+
+func main() {
+	fmt.Println(ap == nil)
+}
+`,
+		"true\n",
+	);
+});
+
+test("a package-level nil pointer through a transparent alias compares == nil on wasm", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type N struct{ X int }
+
+type P = *N
+
+var np P
+
+func main() {
+	fmt.Println(np == nil)
+}
+`,
+		"true\n",
+	);
+});
+
+test("a struct field typed by a transparent pointer alias zero-inits to nil on wasm", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type N struct{ X int }
+
+type P = *N
+
+type G struct{ p P }
+
+var g G
+
+func main() {
+	fmt.Println(g.p == nil)
+}
+`,
+		"true\n",
+	);
+});
+
+test("a nil pointer through chained transparent aliases compares == nil on wasm", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type N struct{ X int }
+
+type P = *N
+
+type Q = P
+
+var np Q
+
+func main() {
+	fmt.Println(np == nil)
+}
+`,
+		"true\n",
 	);
 });

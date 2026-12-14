@@ -291,11 +291,11 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Done when: the A30 `append` repro with struct elements prints `{3 …}` and `d := []S{{1},{2}}; dp := &d[0]; copy(d, xs); fmt.Println(*dp)` prints `{4}` on `wasm` (both currently print the stale element).
 
 ### Phase 6: WASM nil init & class facade (`wasm-nil-ptr-init`, `wasm-facade-constructor`)
-- [ ] Task 6.1: Make a package-level nil struct pointer (including defined pointer types) compare `== nil`.
+- [x] Task 6.1: Make a package-level nil struct pointer (including defined pointer types) compare `== nil`.
   - Files: `src/backend/wasm/globals.js`
   - Test: `test/unit/wasm/pointers.test.js` (failing first)
   - Done when: `var np *N; func main() { fmt.Println(np == nil) }` and `type P *N; var np P; func main() { fmt.Println(np == nil) }` print `true` on `wasm`, a store through `np` panics with a nil-pointer dereference, and control `var ap *[2]int` stays `true`.
-- [ ] Task 6.2: Emit a struct field named `constructor` without a class accessor collision.
+- [x] Task 6.2: Emit a struct field named `constructor` without a class accessor collision.
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/structs.test.js` (failing first)
   - Done when: `c := C{constructor: 4}; fmt.Println(c.constructor)` prints `4` on `wasm` without `Class constructor may not be an accessor`.
