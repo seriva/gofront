@@ -3393,7 +3393,11 @@ export class StmtsEmitter {
 				typeIndex: lastStep.structInfo.typeIndex,
 				fieldIndex: lastStep.fieldIndex,
 			});
-			this.releaseTemp(baseTmp, baseWType);
+			// The temp was acquired as the field's holder (the embedded struct
+			// the path ends in), so it must be released under that type: a
+			// release under the base type parks an embedded-typed local on the
+			// base type's free list, and a later temp of the base type pops it.
+			this.releaseTemp(baseTmp, holderWType);
 			return;
 		}
 

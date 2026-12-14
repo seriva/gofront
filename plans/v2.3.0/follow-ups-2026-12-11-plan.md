@@ -271,7 +271,7 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Done when: `mod.F(null)` prints `4` for the `[2]P` field form and `7` for the `[2][3]int` form; the A11c `mod.F({})` control is recorded with its actual result.
 
 ### Phase 4: WASM embedded & by-value structs (`wasm-embed-value`, `wasm-embed-path`)
-- [ ] Task 4.1: Copy `both` structs that embed a struct by value with the outer type.
+- [x] Task 4.1: Copy `both` structs that embed a struct by value with the outer type.
   - Files: `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/emit.js`
   - Test: `test/unit/wasm/structs.test.js` (failing first)
   - Done when: `w.F(sh.Pair{sh.P{1}, "a"})` prints `2` (the `local.tee` ICE is gone), and the map-value form `p := m["k"]; p.X++` and `type Deep struct{ sh.Pair; Z int }; func Mk() Deep` still print their correct values — they no longer ICE on `main`, so they are controls, not failing tests.
