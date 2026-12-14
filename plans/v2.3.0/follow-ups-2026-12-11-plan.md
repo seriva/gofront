@@ -255,7 +255,7 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Files: `src/typechecker/resolve.js`
   - Test: `test/unit/language/structs.test.js` (failing first)
   - Done when: `type attr struct{ name, value string }; func (a *attr) M() { show(a.value) }` type-checks with `a.value` as `string`, and `func (a *attr) value() string; a.value()` type-checks and runs.
-- [ ] Task 2.4: Bind a `.d.ts` name to its value when a value of the same name exists.
+- [x] Task 2.4: Bind a `.d.ts` name to its value when a value of the same name exists.
   - Files: `src/typechecker/index.js`
   - Test: `test/unit/types/dts-optional.test.js` (failing first)
   - Done when: a `.d.ts` name used as both type and value resolves the value, not `N (type) is not an expression`.

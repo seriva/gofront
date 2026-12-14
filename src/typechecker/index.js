@@ -246,7 +246,8 @@ export class TypeChecker {
 	// folded values.
 	// `kinds` (dot-imported GoFront packages) maps each name to what the
 	// package declares it as (see Scope); without it a value that is its
-	// type-table entry counts as a type and any other value as a variable.
+	// type-table entry counts as a type only when it is a namespace, and any
+	// other value as a variable.
 	addDefinitions(
 		types,
 		values,
@@ -269,14 +270,13 @@ export class TypeChecker {
 		for (const [name, type] of reached ?? [])
 			this._bindImportedType(file, name, type, false);
 		for (const [name, type] of values) {
-			const kind = kinds?.get(name);
-			if (kinds ? kind === "type" : types.get(name) === type)
-				scope.defineType(name, type);
-			else if (type?.kind === "namespace" && type.name === name)
-				scope.definePackage(name, type);
-			else if (kind === "func") scope.defineFunc(name, type);
-			else if (kind === "const") scope.defineConst(name, type);
-			else scope.define(name, type);
+			this._defineImportedValue(
+				scope,
+				name,
+				type,
+				kinds,
+				types.get(name) === type,
+			);
 			// A variable the declaring package boxes (see `boxedGlobalNames`).
 			if (boxed?.has(name)) scope.objects.get(name).boxed = true;
 			if (external) this._externalNames.add(name);
@@ -290,6 +290,28 @@ export class TypeChecker {
 			scope.defineConst(name, values.get(name));
 			this._importedConsts.set(name, v);
 		}
+	}
+
+	// Binds one entry of an import's `values` map: the kind the package
+	// declares it as when `kinds` says (`type`, `func`, `const`); without
+	// `kinds`, a value entry that is its own type-table entry counts as a type
+	// only when it is a namespace (a `declare namespace` or class: one
+	// declaration that is both), and any other value as a variable — a value
+	// declared beside a type of the same name binds the value, its type merely
+	// happening to be the same interned object (`type N = string` plus
+	// `declare const N: string`).
+	_defineImportedValue(scope, name, type, kinds, typeIsEntry) {
+		if (
+			kinds
+				? kinds.get(name) === "type"
+				: typeIsEntry && type?.kind === "namespace"
+		)
+			scope.defineType(name, type);
+		else if (type?.kind === "namespace" && type.name === name)
+			scope.definePackage(name, type);
+		else if (kinds?.get(name) === "func") scope.defineFunc(name, type);
+		else if (kinds?.get(name) === "const") scope.defineConst(name, type);
+		else scope.define(name, type);
 	}
 
 	// A `declare namespace N` names each type it declares (`interface`, `class`,
