@@ -243,19 +243,19 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Done when: `func f[P, P any]() {}`, `type G[P, P any] struct{ v P }`, and package-level `var T = 1; type T int`, `func F() {}; var F = 1`, and `const T = 1; type T int` each yield `redeclared in this block`.
 
 ### Phase 2: Checker type-parameter & name resolution (`checker-tp-core-ops`, `checker-field-value`, `checker-dts-binding`)
-- [ ] Task 2.1: Allow `switch` with `case nil` on a type parameter whose core type is a nilable non-comparable type (map, slice, or func).
+- [x] Task 2.1: Allow `switch` with `case nil` on a type parameter whose core type is a nilable non-comparable type (map, slice, or func).
   - Files: `src/typechecker/assignability.js`, `src/typechecker/operators.js`
   - Test: `test/unit/types/switch-cases.test.js` (failing first)
   - Done when: `func f[M ~map[string]int](m M) { switch m { case nil: } }`, `func f[S ~[]int](s S) { switch s { case nil: } }`, and `func f[F ~func()](fn F) { switch fn { case nil: } }` type-check; a non-nil `case` value on those types is still rejected as not comparable.
-- [ ] Task 2.2: Allow indexing and slicing a type parameter whose core type is a pointer to array.
+- [x] Task 2.2: Allow indexing and slicing a type parameter whose core type is a pointer to array.
   - Files: `src/typechecker/operators.js`, `src/typechecker/types.js`
   - Test: `test/unit/types/generics.test.js` (failing first)
   - Done when: `func f[P ~*[2]S](p P) { p[0] = S{1} }` and `func f[P ~*[2]int](p P) []int { return p[:] }` type-check and operate on the pointee.
-- [ ] Task 2.3: Stop treating a struct field or method named `value` accessed through a pointer as a pointer-box read.
+- [x] Task 2.3: Stop treating a struct field or method named `value` accessed through a pointer as a pointer-box read.
   - Files: `src/typechecker/resolve.js`
   - Test: `test/unit/language/structs.test.js` (failing first)
   - Done when: `type attr struct{ name, value string }; func (a *attr) M() { show(a.value) }` type-checks with `a.value` as `string`, and `func (a *attr) value() string; a.value()` type-checks and runs.
-- [ ] Task 2.4: Bind a `.d.ts` name to its value when a value of the same name exists.
+- [x] Task 2.4: Bind a `.d.ts` name to its value when a value of the same name exists.
   - Files: `src/typechecker/index.js`
   - Test: `test/unit/types/dts-optional.test.js` (failing first)
   - Done when: a `.d.ts` name used as both type and value resolves the value, not `N (type) is not an expression`.

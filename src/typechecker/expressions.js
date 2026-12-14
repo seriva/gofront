@@ -1623,6 +1623,7 @@ export const expressionCheckMethods = {
 			expr,
 			"expr",
 			this.checkExpr(expr.expr, scope),
+			scope,
 		);
 		if (bt?.kind === "generic") {
 			const inst = this._genericFuncValueAsInstantiation(expr);
@@ -1870,6 +1871,7 @@ export const expressionCheckMethods = {
 			expr,
 			"expr",
 			this.checkExpr(expr.expr, scope),
+			scope,
 		);
 		for (const bound of [expr.low, expr.high, expr.max]) {
 			if (!bound) continue;

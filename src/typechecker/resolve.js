@@ -2281,10 +2281,13 @@ export const resolveMethods = {
 	// The struct type behind `p` of a defined pointer type (`type PS *S`) for
 	// a selector `p.f`; null for every other base.
 	_definedPointerStruct(baseType, field) {
-		if (baseType.kind !== "named" || field === "value") return null;
+		if (baseType.kind !== "named") return null;
 		const under = this._deepUnderlying(baseType);
 		if (under?.kind !== "pointer") return null;
 		const pointee = this.resolveType(under.base);
+		// `p.value` reads the pointee's own `value` field when it has one;
+		// any other `value` stays the pointer-box read.
+		if (field === "value" && !this._pointeeDeclaresValue(pointee)) return null;
 		return this._deepUnderlying(pointee)?.kind === "struct" ? pointee : null;
 	},
 
@@ -2328,14 +2331,32 @@ export const resolveMethods = {
 	},
 
 	// Whether `p.field` reads through the pointer `p`, as it does for a pointer to
-	// a Go struct: a pointer to a `.d.ts` interface or class value does too.
+	// a Go struct: a pointer to a `.d.ts` interface or class value does too. A
+	// field or method named `value` reads through only when the pointee declares
+	// it; any other `value` stays the pointer-box read (see `_fieldTypeBadAccess`).
 	_isTransparentPointerField(baseType, field) {
 		return (
 			baseType.kind === "pointer" &&
-			field !== "value" &&
+			(field !== "value" ||
+				this._pointeeDeclaresValue(this.resolveType(baseType.base))) &&
 			(baseType.base?.kind === "named" ||
 				baseType.base?.kind === "struct" ||
 				this.resolveType(baseType.base)?._dtsType === true)
+		);
+	},
+
+	// Whether the pointee of a pointer declares `value` as a field or a method
+	// (a pointer receiver included): `p.value` then reads that member as in Go,
+	// not the pointer box. The JS backend decides the same way (see
+	// `_structDefinesValue`): the prototype `value` accessor it emits only for
+	// structs that do not declare one.
+	_pointeeDeclaresValue(pointee) {
+		if (!pointee) return false;
+		if (pointee.kind === "named" && pointee.methods?.has("value")) return true;
+		const u = this._deepUnderlying(pointee);
+		return (
+			u?.kind === "struct" &&
+			(u.fields?.has("value") || u.methods?.has("value"))
 		);
 	},
 
