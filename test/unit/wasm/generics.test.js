@@ -5,6 +5,7 @@ import {
 	assertAllTargetsOutput,
 	assertEqual,
 	assertErrorContains,
+	assertOutput,
 	compile,
 	compileHybrid,
 	compileHybridProject,
@@ -2149,4 +2150,61 @@ func main() {
 
 test("method values on type-parameter receivers bind receiver as is", async () => {
 	await runWasmGenProgA("CaseMethodValsTypeParamReceivers", "99\n99\n99\n7\n");
+});
+
+test("monomorphised instance names agree between definition and call site (field form)", async () => {
+	await assertOutput(
+		`package main
+
+import "fmt"
+
+type G[T any] struct{ V T }
+
+func setV[T any](g *G[T], v T) { g.V = v }
+
+func main() {
+	g := &G[G[[2]int]]{}
+	setV(g, G[[2]int]{V: [2]int{1, 2}})
+	fmt.Println(g.V)
+}
+`,
+		"{[1 2]}\n",
+	);
+});
+
+test("monomorphised instance names agree between definition and call site (method form)", async () => {
+	await assertOutput(
+		`package main
+
+import "fmt"
+
+type G[T any] struct{ V T }
+
+func (g *G[T]) Set(v T) { g.V = v }
+
+func main() {
+	g := &G[G[[2]int]]{}
+	g.Set(G[[2]int]{V: [2]int{1, 2}})
+	fmt.Println(g.V)
+}
+`,
+		"{[1 2]}\n",
+	);
+});
+
+test("new of a generic type reads its fields in the same package", async () => {
+	await assertOutput(
+		`package main
+
+import "fmt"
+
+type Gen[T any] struct{ v T }
+
+func main() {
+	d := new(Gen[string])
+	fmt.Printf("%q\\n", d.v)
+}
+`,
+		'""\n',
+	);
 });
