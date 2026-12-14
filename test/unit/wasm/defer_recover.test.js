@@ -1797,3 +1797,21 @@ test("defer with a comparison for a method, variadic and closure parameter", asy
 test("defer f(1 << n) takes int8, uint8, int64 and any parameters", async () => {
 	await checkDeferVar("CaseDeferShift", "int 8\nint64 8\nuint8 8\nint8 8\n");
 });
+
+section("Defer in package-level VarDecl function literals");
+
+test("defer inside a package-level VarDecl function literal runs (wasm)", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+func g() { fmt.Println("g") }
+
+var f = func() int { defer g(); return 1 }
+
+func main() { fmt.Println(f()) }
+`,
+		"g\n1\n",
+	);
+});

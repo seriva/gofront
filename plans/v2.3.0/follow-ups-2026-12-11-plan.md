@@ -309,7 +309,7 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Files: `src/backend/wasm/monomorph.js`
   - Test: `test/unit/wasm/generics.test.js` (failing first)
   - Done when: `d := new(Gen[string]); fmt.Printf("%q\n", d.v)` prints `""` on `wasm`.
-- [ ] Task 7.3: Normalize and lift `defer` statements inside package-level `VarDecl` function literals.
+- [x] Task 7.3: Normalize and lift `defer` statements inside package-level `VarDecl` function literals.
   - Files: `src/lower/functions.js`, `src/backend/wasm/index.js`
   - Test: `test/unit/wasm/defer_recover.test.js` (failing first)
   - Done when: the A13 repro (`var f = func() int { defer g(); return 1 }`) compiles and runs without the `_globalFuncIndex` ICE.
