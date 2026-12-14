@@ -50,6 +50,7 @@ import {
 	jsClassName,
 	jsMemberName,
 } from "../shared/member-names.js";
+import { MAX_NEW_FIXED } from "./array-limit.js";
 import { exportedVarTypes } from "./prescan.js";
 import {
 	anonIfaceName,
@@ -57,6 +58,7 @@ import {
 	getSharedInfo,
 	goTypeKey,
 	isArrayType,
+	isComplex,
 	isStructType,
 	resolvedType,
 	structFieldList,
@@ -1068,7 +1070,11 @@ function zeroInstr(wType) {
 	return { op: "i32.const", value: 0 };
 }
 
-function zeroFieldInstrs(goType, wType, mod, structsByTypeIndex) {
+// The engine caps one `array.new_fixed` at MAX_NEW_FIXED elements (see
+// array-limit.js); larger value-element arrays are filled by a loop helper
+// instead (see `addBoundaryHelpers`).
+
+function zeroFieldInstrs(goType, wType, mod, structsByTypeIndex, largeArr) {
 	if (
 		typeof wType === "object" &&
 		wType?.typeIndex !== undefined &&
@@ -1078,7 +1084,13 @@ function zeroFieldInstrs(goType, wType, mod, structsByTypeIndex) {
 		if (sInfo && !sInfo.isComplex) {
 			return [
 				...sInfo.fields.flatMap((sf) =>
-					zeroFieldInstrs(sf.goType, sf.wType, mod, structsByTypeIndex),
+					zeroFieldInstrs(
+						sf.goType,
+						sf.wType,
+						mod,
+						structsByTypeIndex,
+						largeArr,
+					),
 				),
 				{ op: "struct.new", typeIndex: sInfo.typeIndex },
 			];
@@ -1089,12 +1101,47 @@ function zeroFieldInstrs(goType, wType, mod, structsByTypeIndex) {
 		const len = arr ? arraySize(arr) : 0;
 		const elem = arr?.elem ?? goType.elem;
 		const arrInfo = mod.getArrayType(elem);
+		// Aggregate elements (struct, complex, array) are values in a wasm
+		// array: each element gets its own zero value, never a null ref, so a
+		// store through the array works on a zero struct.
+		if (isValueElemType(elem, mod)) {
+			if (len > MAX_NEW_FIXED)
+				return largeArr(elem, arrInfo, len, structsByTypeIndex);
+			const instrs = [];
+			for (let i = 0; i < len; i++)
+				instrs.push(
+					...zeroFieldInstrs(
+						elem,
+						arrInfo.elemWType,
+						mod,
+						structsByTypeIndex,
+						largeArr,
+					),
+				);
+			instrs.push({
+				op: "array.new_fixed",
+				typeIndex: arrInfo.typeIndex,
+				size: len,
+			});
+			return instrs;
+		}
 		return [
 			{ op: "i32.const", value: len },
 			{ op: "array.new_default", typeIndex: arrInfo.typeIndex },
 		];
 	}
 	return [zeroInstr(wType)];
+}
+
+// Whether an array element is a value in wasm (its own object per element,
+// never a shared null ref): a struct, a complex number or an array.  Same
+// decision the emitter makes for zero arrays (see `_isValueElem`).
+function isValueElemType(elemType, mod) {
+	return (
+		isStructType(elemType, mod.checker, mod) ||
+		isComplex(resolvedType(elemType, mod.checker)) ||
+		(elemType?.kind !== "pointer" && isArrayType(elemType, mod.checker))
+	);
 }
 
 // Type entry at a flat type index (rec groups hold several entries each).
@@ -1114,7 +1161,8 @@ const EXT = "externref";
 
 // `__new_`/`__zero_`/(`__clone_`)/`__get_`/`__set_` helpers of one struct.
 function addStructHelpers(ctx, name, info, fields, ref, withClone) {
-	const { mod, addFunc, getIn, toExt, structsByTypeIndex } = ctx;
+	const { mod, addFunc, getIn, toExt, structsByTypeIndex, largeZeroArray } =
+		ctx;
 	const ti = info.typeIndex;
 	const fieldWTypes = info.fields.map((f) => f.wType);
 	let newArgIdx = 0;
@@ -1129,7 +1177,13 @@ function addStructHelpers(ctx, name, info, fields, ref, withClone) {
 		[
 			...fieldWTypes.flatMap((w, i) =>
 				fields[i]?.desc?.k === "hidden"
-					? zeroFieldInstrs(info.fields[i].goType, w, mod, structsByTypeIndex)
+					? zeroFieldInstrs(
+							info.fields[i].goType,
+							w,
+							mod,
+							structsByTypeIndex,
+							largeZeroArray,
+						)
 					: getIn(newArgIdx++, w, fields[i]?.desc?.is64),
 			),
 			{ op: "struct.new", typeIndex: ti },
@@ -1142,7 +1196,13 @@ function addStructHelpers(ctx, name, info, fields, ref, withClone) {
 		[EXT],
 		[
 			...fieldWTypes.flatMap((w, i) =>
-				zeroFieldInstrs(info.fields[i].goType, w, mod, structsByTypeIndex),
+				zeroFieldInstrs(
+					info.fields[i].goType,
+					w,
+					mod,
+					structsByTypeIndex,
+					largeZeroArray,
+				),
 			),
 			{ op: "struct.new", typeIndex: ti },
 			...toExt(ref),
@@ -1702,6 +1762,61 @@ export function addBoundaryHelpers(mod, meta) {
 		get,
 		getIn,
 		structsByTypeIndex,
+	};
+	// Zero-fill helper for a value-element array too large for one
+	// `array.new_fixed` (the engine caps it): a small loop function fills each
+	// element with its own zero value.  Memoised per array type.
+	const zarrCache = new Map();
+	ctx.largeZeroArray = (elem, arrInfo, len, structsByTypeIndex) => {
+		let idx = zarrCache.get(arrInfo.typeIndex);
+		if (idx === undefined) {
+			const arrRef = {
+				kind: "ref",
+				nullable: true,
+				typeIndex: arrInfo.typeIndex,
+			};
+			idx = addFunc(
+				`__zarr_${arrInfo.typeIndex}`,
+				[],
+				[arrRef],
+				[
+					{ op: "i32.const", value: len },
+					{ op: "array.new_default", typeIndex: arrInfo.typeIndex },
+					{ op: "local.set", index: 1 },
+					{ op: "i32.const", value: 0 },
+					{ op: "local.set", index: 0 },
+					{ op: "block", blockType: "void" },
+					{ op: "loop", blockType: "void" },
+					{ op: "local.get", index: 0 },
+					{ op: "local.get", index: 0 },
+					{ op: "i32.const", value: len },
+					"i32.ge_u",
+					{ op: "br_if", depth: 1 },
+					{ op: "local.get", index: 1 },
+					{ op: "local.get", index: 0 },
+					...zeroFieldInstrs(
+						arrInfo.elemGoType ?? elem,
+						arrInfo.elemWType,
+						mod,
+						structsByTypeIndex,
+						ctx.largeZeroArray,
+					),
+					{ op: "array.set", typeIndex: arrInfo.typeIndex },
+					{ op: "local.get", index: 0 },
+					{ op: "i32.const", value: 1 },
+					"i32.add",
+					{ op: "local.set", index: 0 },
+					{ op: "br", depth: 0 },
+					"end",
+					"end",
+					{ op: "local.get", index: 1 },
+				],
+				false,
+				["i32", arrRef],
+			);
+			zarrCache.set(arrInfo.typeIndex, idx);
+		}
+		return [{ op: "call", funcIndex: idx }];
 	};
 	addSimdBoundaryHelpers(ctx);
 	addAggregateBoundaryHelpers(ctx);

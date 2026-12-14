@@ -3308,6 +3308,59 @@ func main() {
 	assertEqual(res.lines.join("\n"), "6");
 });
 
+test("a null struct parameter gets per-element zeros in aggregate array fields", async () => {
+	const res = await compileHybridProject(
+		{
+			"w/w.go": `//gofront:target wasm
+package w
+
+type P struct { X int }
+type Box struct { ps [2]P }
+type Grid struct { g [2][3]int }
+
+func F(b Box) int { b.ps[1].X = 4; return b.ps[1].X }
+func G(b Grid) int { b.g[1][2] = 7; return b.g[1][2] }
+`,
+			"main.go": `package main
+
+import "./w"
+
+func main() { _ = w.F(w.Box{}) }
+`,
+		},
+		{ exports: ["Box", "Grid", "F", "G"] },
+	);
+	assertEqual(res.mod.F(null), 4);
+	assertEqual(res.mod.G(null), 7);
+	// The ledger's control `mod.F({})` reads the zero Box here, not a
+	// transform error.
+	assertEqual(res.mod.F({}), 4);
+});
+
+test("a null struct parameter with a large aggregate array field zeroes per element", async () => {
+	const res = await compileHybridProject(
+		{
+			"w/w.go": `//gofront:target wasm
+package w
+
+type P struct { X int }
+type Big struct { ps [10001]P }
+
+func F(b Big) int { b.ps[10000].X = 4; return b.ps[10000].X }
+`,
+			"main.go": `package main
+
+import "./w"
+
+func main() { _ = w.F(w.Big{}) }
+`,
+		},
+		{ exports: ["Big", "F"] },
+	);
+	assertEqual(res.mod.F(null), 4);
+	assertEqual(res.mod.F({}), 4);
+});
+
 test("exported generic wasm struct literal aligns fields past hidden unexported fields", async () => {
 	const res = await compileHybridProject({
 		"c/c.go": `//gofront:target wasm
