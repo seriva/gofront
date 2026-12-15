@@ -2862,6 +2862,62 @@ func main() {
 		});
 		assertEqual(lines.join("\n"), "<nil> z");
 	});
+
+	test(`cross-package any decode rejects a nil target (${target})`, async () => {
+		const { lines } = await compileHybridProject({
+			"sub/sub.go": crossPkgOn(
+				target,
+				`package sub
+import "encoding/json"
+func Decode(b []byte, v any) error { return json.Unmarshal(b, v) }
+`,
+			),
+			"main.go": crossPkgOn(
+				target,
+				`package main
+import (
+	"fmt"
+	"./sub"
+)
+func main() {
+	fmt.Println(sub.Decode([]byte(\`{"X":3}\`), nil))
+}
+`,
+			),
+		});
+		assertEqual(lines.join("\n"), "json: Unmarshal(nil)");
+	});
+
+	// The remaining boundary: a package whose json call sites are all statically
+	// typed lends neither its decoder nor its encoder (docs/go-compatibility.md).
+	test(`a package whose json call sites are all static does not lend its decoder (${target})`, async () => {
+		const { lines } = await compileHybridProject({
+			"sub/sub.go": crossPkgOn(
+				target,
+				`package sub
+import "encoding/json"
+func Decode(b []byte, v any) error { return json.Unmarshal(b, v) }
+`,
+			),
+			"main.go": crossPkgOn(
+				target,
+				`package main
+import (
+	"encoding/json"
+	"fmt"
+	"./sub"
+)
+type P struct{ X int }
+func main() {
+	b, _ := json.Marshal(P{X: 7})
+	var p P
+	fmt.Println(sub.Decode(b, &p), p.X)
+}
+`,
+			),
+		});
+		assertContains(lines.join("\n"), "json: Unmarshal(nil *main.P)");
+	});
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

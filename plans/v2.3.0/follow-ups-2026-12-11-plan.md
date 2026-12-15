@@ -367,7 +367,7 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Files: `src/lower/json-codecs.js`, `src/lower/reachability.js`, `stdlib/internal/jsonrt/dec.go`
   - Test: `test/unit/builtins/json.test.js` (failing first)
   - Done when: `` pkg.Decode([]byte(`{"X":3}`), &p) `` with `type P struct{ X int }` in `main` prints `<nil> 3` on `js`/`both`.
-- [ ] Task 12.2: Document the cross-package `any` support and the remaining boundary.
+- [x] Task 12.2: Document the cross-package `any` support and the remaining boundary.
   - Files: `docs/go-compatibility.md`
   - Test: `test/unit/builtins/json.test.js` (negative cases)
   - Done when: `docs/go-compatibility.md` states what cross-package `any` decode now supports.
