@@ -6822,6 +6822,94 @@ func main() { _ = f(1) }`);
 	assertErrorContains(errors, "Cannot index type T");
 });
 
+section("Generics — struct literals of type-parameter types");
+
+test("keyed struct literal of a type parameter builds the instantiation", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type P struct{ A int }
+
+func (p P) Get() int { return p.A * 10 }
+
+func st[T ~struct{ A int }](a int) T { return T{A: a} }
+
+func main() { fmt.Println(st[P](4).Get()) }
+`,
+		"40\n",
+	);
+});
+
+test("positional struct literal of a type parameter builds the instantiation", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type P struct{ A int }
+
+func (p P) Get() int { return p.A * 10 }
+
+func st[T ~struct{ A int }](a int) T { return T{a} }
+
+func main() { fmt.Println(st[P](4).Get()) }
+`,
+		"40\n",
+	);
+});
+
+test("elided struct literals of a type parameter build the instantiation", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type P struct{ A int }
+
+func (p P) Get() int { return p.A * 10 }
+
+func f[T ~struct{ A int }]() []T { return []T{{A: 4}} }
+
+func main() { xs := f[P](); fmt.Println(xs[0].Get()) }
+`,
+		"40\n",
+	);
+});
+
+test("address-of a struct literal of a type parameter is the instantiation's pointer", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type P struct{ A int }
+
+func mk[T ~struct{ A int }](a int) *T { return &T{A: a} }
+
+func main() { p := mk[P](5); fmt.Println(*p) }
+`,
+		"{5}\n",
+	);
+});
+
+test("elided address-of slice elements of a type parameter are the instantiation's pointers", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type P struct{ A int }
+
+func f[T ~struct{ A int }]() []*T { return []*T{{A: 1}} }
+
+func main() { xs := f[P](); fmt.Println(*xs[0]) }
+`,
+		"{1}\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
