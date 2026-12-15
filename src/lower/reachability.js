@@ -449,10 +449,15 @@ function someChildOf(node, pred) {
 	return found;
 }
 
-const REGISTER_FIELDS = { Register: "fmtrt", RegisterEncoder: "jsonrt" };
+const REGISTER_FIELDS = {
+	Register: "fmtrt",
+	RegisterEncoder: "jsonrt",
+	RegisterDecoder: "jsonrt",
+};
 
-// What the registering `var _ = fmtrt.Register(...)` / `jsonrt.RegisterEncoder(...)`
-// of a generated file is, else null.
+// What the registering `var _ = fmtrt.Register(...)` /
+// `jsonrt.RegisterEncoder(...)` / `jsonrt.RegisterDecoder(...)` of a generated
+// file is, else null.
 function registration(item) {
 	if (!item.spec || !item.program._generated) return null;
 	const call = item.node.value?.[0];
@@ -751,15 +756,19 @@ export class BuildReach extends StdlibReach {
 		);
 	}
 
-	// A generated file registers its formatters when `fmtrt` is reached and its
-	// encoder when dynamic JSON encoding is.
+	// A generated file registers its formatters when `fmtrt` is reached, its
+	// encoder when dynamic JSON encoding is, and its decoder when dynamic JSON
+	// decoding is.
 	_reachRegistrations() {
 		for (const item of this.registrations) {
 			if (this.reached.has(item.node)) continue;
 			const on =
 				registration(item) === "fmtrt"
 					? this._stdReached("fmtrt")
-					: this._stdReached("jsonrt", (d) => d.name === "EncodeDynamic");
+					: this._stdReached(
+							"jsonrt",
+							(d) => d.name === "EncodeDynamic" || d.name === "DecodeDynamic",
+						);
 			if (on) this._item(item);
 		}
 	}

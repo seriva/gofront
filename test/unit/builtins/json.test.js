@@ -10,6 +10,7 @@ import {
 	assertJsProgramOutput,
 	assertProgramOutput,
 	compile,
+	compileHybridProject,
 	lazyAllTargetsSuite,
 	lazyProgramSuite,
 	runJs,
@@ -2792,6 +2793,76 @@ func main() { fmt.Println("done") }`,
 		"done\n",
 	);
 });
+
+section("encoding/json — cross-package any decode");
+
+// A package whose `func(b []byte, v any)` calls `json.Unmarshal` gets the
+// dynamic decoder; the caller's types live in another package, so every
+// package lends its decoder to the others (Task 12.1).
+const crossPkgOn = (target, src) =>
+	target === "js" ? src : `//gofront:target ${target}\n${src}`;
+
+for (const target of ["js", "both"]) {
+	test(`json.Unmarshal in another package's any parameter decodes the caller's type (${target})`, async () => {
+		const { lines } = await compileHybridProject({
+			"sub/sub.go": crossPkgOn(
+				target,
+				`package sub
+import "encoding/json"
+func Decode(b []byte, v any) error { return json.Unmarshal(b, v) }
+`,
+			),
+			"main.go": crossPkgOn(
+				target,
+				`package main
+import (
+	"fmt"
+	"./sub"
+)
+type P struct{ X int }
+func main() {
+	var p P
+	err := sub.Decode([]byte(\`{"X":3}\`), &p)
+	fmt.Println(err, p.X)
+}
+`,
+			),
+		});
+		assertEqual(lines.join("\n"), "<nil> 3");
+	});
+
+	test(`cross-package any decode reaches a type a third package declares (${target})`, async () => {
+		const { lines } = await compileHybridProject({
+			"mid/mid.go": crossPkgOn(
+				target,
+				"package mid\ntype M struct{ Y string }\n",
+			),
+			"sub/sub.go": crossPkgOn(
+				target,
+				`package sub
+import "encoding/json"
+func Decode(b []byte, v any) error { return json.Unmarshal(b, v) }
+`,
+			),
+			"main.go": crossPkgOn(
+				target,
+				`package main
+import (
+	"fmt"
+	"./mid"
+	"./sub"
+)
+func main() {
+	var m mid.M
+	err := sub.Decode([]byte(\`{"Y":"z"}\`), &m)
+	fmt.Println(err, m.Y)
+}
+`,
+			),
+		});
+		assertEqual(lines.join("\n"), "<nil> z");
+	});
+}
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);

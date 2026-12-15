@@ -363,7 +363,7 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Done when: `templ Hello(x int)` with `onclick={func() { p := &x; *p++ }}` emits `x` as a `{ value }` box (not `let p = x; p.value++`), and the same holds for a templ `for` variable.
 
 ### Phase 12: `encoding/json` cross-package `any` (`json-cross-pkg-any`)
-- [ ] Task 12.1: Let `json.Unmarshal` inside another package's `func(b []byte, v any)` decode into the caller's types.
+- [x] Task 12.1: Let `json.Unmarshal` inside another package's `func(b []byte, v any)` decode into the caller's types.
   - Files: `src/lower/json-codecs.js`, `src/lower/reachability.js`, `stdlib/internal/jsonrt/dec.go`
   - Test: `test/unit/builtins/json.test.js` (failing first)
   - Done when: `` pkg.Decode([]byte(`{"X":3}`), &p) `` with `type P struct{ X int }` in `main` prints `<nil> 3` on `js`/`both`.

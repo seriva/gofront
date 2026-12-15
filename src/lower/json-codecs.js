@@ -1139,10 +1139,19 @@ export class JsonCodecGen extends TypeSpeller {
 		return name;
 	}
 
-	// The dynamic decode entry: every pointer type some call site decodes into.
+	// The dynamic decode entries: `decKnown` switches over every pointer type
+	// this package decodes and registers itself with the runtime, so other
+	// packages decode into its types too; `decAny` (the dynamic entry of a
+	// decode site) consults it and then the registered decoders of the other
+	// packages.
 	genDecAny() {
 		const seen = new Set();
 		const cases = [];
+		// The keys of the types this package's own decode sites target: those
+		// are always decoded (and a type they cannot decode is the compile
+		// error the docs describe); a type only registered for the other
+		// packages is skipped when the generated Go cannot decode it.
+		const own = new Set(this.decTargets.map((t) => this.key(t)));
 		const pointers = this.programTypes().filter(
 			(t) =>
 				t.kind === "pointer" && (isEmptyIface(t.base) || !isInterface(t.base)),
@@ -1157,37 +1166,57 @@ export class JsonCodecGen extends TypeSpeller {
 			const k = this.key(pt);
 			if (seen.has(k)) continue;
 			seen.add(k);
+			if (!own.has(k) && (!this.spellable(pt) || reachesInterop(pt))) continue;
 			// The generated Go cannot decode into it (see promotedScalar).
 			const scalar = this.promotedScalar(pt, false, true);
 			if (scalar) {
 				cases.push(
 					`\tcase ${this.spell(pt)}:`,
-					`\t\treturn ${this.promotionError(pt, scalar, "decoding into")}`,
+					`\t\treturn true, ${this.promotionError(pt, scalar, "decoding into")}`,
 				);
 				continue;
 			}
 			cases.push(
 				`\tcase ${this.spell(pt)}:`,
 				"\t\tif x == nil {",
-				`\t\t\treturn &jsonrt.InvalidUnmarshalError{Type: ${q(this.refl(pt))}, IsPtr: true}`,
+				`\t\t\treturn true, &jsonrt.InvalidUnmarshalError{Type: ${q(this.refl(pt))}, IsPtr: true}`,
 				"\t\t} else {",
 				...this.rootDecode(pt, "x").map((l) => `\t\t\t${l}`),
+				"\t\t\treturn true, nil",
 				"\t\t}",
 			);
 		}
+		const known = `${this.prefix}decKnown`;
 		this.out.push(
 			[
-				`func ${this.prefix}decAny(d *jsonrt.Dec, v any) error {`,
+				`func ${known}(d *jsonrt.Dec, v any) (bool, error) {`,
 				"\tswitch x := v.(type) {",
 				...cases,
 				"\tdefault:",
 				"\t\t_ = x",
-				"\t\treturn jsonrt.InvalidUnmarshal(v)",
+				"\t\treturn false, nil",
 				"\t}",
-				"\treturn d.Done()",
 				"}",
+				// Every package with codecs lends its dynamic decoder to the others,
+				// so a pointer to a type another package declares still decodes.
+				`var _ = jsonrt.RegisterDecoder(${known})`,
 			].join("\n"),
 		);
+		if (this.dynamicDecode) {
+			this.out.push(
+				[
+					`func ${this.prefix}decAny(d *jsonrt.Dec, v any) error {`,
+					`\tif ok, err := ${known}(d, v); ok {`,
+					"\t\tif err != nil {",
+					"\t\t\treturn err",
+					"\t\t}",
+					"\t\treturn d.Done()",
+					"\t}",
+					"\treturn d.DecodeDynamic(v)",
+					"}",
+				].join("\n"),
+			);
+		}
 	}
 
 	// Registers what the dynamic encoder handles, until nothing new appears.
@@ -1327,7 +1356,11 @@ export class JsonCodecGen extends TypeSpeller {
 			this.drain();
 		}
 		if (this.dynamic) this.genEncAny();
-		if (this.dynamicDecode) {
+		// A package with a dynamic decode site delegates to the other packages'
+		// decoders, and a package without call sites of its own lends its types
+		// to them (see genDecAny); a package whose sites are all static stays
+		// out, as the dynamic encoder does (see genEncAny).
+		if (this.dynamicDecode || this.registerOnly) {
 			this.genDecAny();
 			this.drain();
 		}
