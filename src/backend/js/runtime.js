@@ -325,14 +325,15 @@ var __appendv = __appendv || function(a, b) {
   return __tapp(a, b);
 };`;
 
-// append(a, ...b) of array or struct elements in a build that points into
-// slice elements, where an element store writes into the element: a grown
-// slice has its own backing array, so its old elements are copies (\`cl\`),
-// and elements appended into spare capacity are written into the existing
-// element storage (\`z\` decides the write, as __storeAt does), so an element
-// address taken earlier stays valid.
+// append(a, ...b) of array or struct elements whose JS objects a grow would
+// otherwise share: a grown slice has its own backing array, so its old
+// elements are copies (\`cl\`), as Go copies them into the new backing array.
+// With a zero-value factory \`z\`, elements appended into spare capacity are
+// written into the existing element storage (as __storeAt does), so an
+// element address taken earlier stays valid; with \`z\` null the elements
+// move into the spare capacity instead (no code holds an element address).
 export const HELPER_APPENDC = `var __appendc = __appendc || function(cl, z, a, ...b) {
-  const w = (__arr, __j, __v) => {
+  const w = z === null ? null : (__arr, __j, __v) => {
     const slot = __arr[__j];
     if (slot === null || slot === undefined || Object.isFrozen(slot)) __arr[__j] = __v;
     else __storeAt(z, __arr, __j, __v);

@@ -315,15 +315,15 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Done when: the A13 repro (`var f = func() int { defer g(); return 1 }`) compiles and runs without the `_globalFuncIndex` ICE.
 
 ### Phase 8: JS typed-array element representation (`js-tp-elem-rep`, `js-json-generic-slice`, `js-append-growth`)
-- [ ] Task 8.1: Choose typed-array element kinds and wraps for defined-int, `[N]E`, literal, and map-element paths (A28's pointer and anonymous-struct forms were fixed by js-codegen-semantics; this covers the remaining map-element decision in the same site).
+- [x] Task 8.1: Choose typed-array element kinds and wraps for defined-int, `[N]E`, literal, and map-element paths (A28's pointer and anonymous-struct forms were fixed by js-codegen-semantics; this covers the remaining map-element decision in the same site).
   - Files: `src/typechecker/types.js`, `src/backend/js/expressions.js`, `src/backend/js/type-info.js`
   - Test: `test/unit/types/typedarrays.test.js` (failing first)
   - Done when: A21, A22, A25 and the A28 map form (`mm[0]["k"]++` through a type-parameter `E ~uint8` at 255 wraps to `0`) wrap and zero-initialise as Go; controls stay passing.
-- [ ] Task 8.2: Marshal a slice made by `make([]E, n)` in a generic function with a constrained type parameter.
+- [x] Task 8.2: Marshal a slice made by `make([]E, n)` in a generic function with a constrained type parameter.
   - Files: `src/lower/json-codecs.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/builtins/json.test.js` (failing first)
   - Done when: `ops[int16](4)` (`u := make([]E, 3); b, _ := json.Marshal(u)`) prints `[0,0,0]` on `js`/`both`, not an empty string; the pass-as-argument control still prints `[0,0,0]`.
-- [ ] Task 8.3: Copy elements when `__append` grows a slice of structs or arrays.
+- [x] Task 8.3: Copy elements when `__append` grows a slice of structs or arrays.
   - Files: `src/backend/js/expressions.js`, `src/backend/js/runtime.js`
   - Test: `test/unit/language/slices.test.js` (failing first)
   - Done when: `u := append(s[:1:1], St{5}); s[0].A = 7; fmt.Println(u)` prints `[{1} {5}]`, and `slices.Insert` growth likewise keeps the old elements independent.

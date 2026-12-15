@@ -1393,7 +1393,12 @@ export const statementGenMethods = {
 	// form prints and converts it as the wrapped value.
 	_mapIncDecValue(op, cur, expr) {
 		const type = expr._mapValueType;
-		return this.strict &&
+		// A type-parameter element wraps for its instantiation wherever a
+		// direct `x++` on one does (`__tar`), not only under strict mode.
+		const tpWrap =
+			type?.kind === "typeParam" &&
+			this._typeParamZeroFactory(type.name) != null;
+		return (this.strict || tpWrap) &&
 			!this._isUintWord(type) &&
 			this._needsStrictOp(op, type)
 			? this._genStrictBinary(op, cur, "1", type)

@@ -593,10 +593,20 @@ export function compositeLitMaxIndex(elems) {
 	return max;
 }
 
+// The typed-array constructor for a slice or array element: the element's
+// basic type, through a defined type (`[]MyI` of `type MyI int32` wraps its
+// elements as `[]int32` does).
 export function typedArrayConstructorForElem(elemType) {
 	if (!elemType) return null;
 	const name = elemType.kind === "basic" ? elemType.name : null;
-	return name ? (TYPED_ARRAY_CONSTRUCTORS[name] ?? null) : null;
+	if (name) return TYPED_ARRAY_CONSTRUCTORS[name] ?? null;
+	if (elemType.kind === "named") {
+		const u = underlyingOf(elemType);
+		return u?.kind === "basic"
+			? (TYPED_ARRAY_CONSTRUCTORS[u.name] ?? null)
+			: null;
+	}
+	return null;
 }
 
 export function isTypedArraySlice(type) {

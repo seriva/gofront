@@ -3294,7 +3294,7 @@ export const expressionGenMethods = {
 		}
 		const call = this._appendCallStart(
 			elemT,
-			elemFactory ?? `() => ${this.zeroValueForType(elemT)}`,
+			elemFactory ?? `() => (${this.zeroValueForType(elemT)})`,
 		);
 		if (elemFactory) {
 			this.useHelper("generics");
@@ -3317,23 +3317,33 @@ export const expressionGenMethods = {
 			return `const __ci = ${items}; for (let __i = 0; __i < n; __i++) __storeAt(${factory}, __cd, __i, __ci[__i]);`;
 		}
 		const zero = this.zeroValueForType(elem);
-		return `const __ci = ${items}; for (let __i = 0; __i < n; __i++) __copyInto(() => ${zero}, __cd[__i], __ci[__i]);`;
+		return `const __ci = ${items}; for (let __i = 0; __i < n; __i++) __copyInto(() => (${zero}), __cd[__i], __ci[__i]);`;
 	},
 
 	// The start of the append helper call, up to its slice operand, for
 	// elements of type `elemT`.  Where a whole-element store writes into the
-	// element (`_elemTypeShared`), the old elements of a slice that append
-	// grows are copied, as Go copies them into the new backing array, and the
-	// appended elements are written into the existing element storage in the
-	// spare capacity, so a held element address stays valid.  `z` is the
-	// element's zero-value factory (a type parameter's, else a literal one).
+	// element (`_elemTypeShared`), or the element is a struct or array whose
+	// JS objects a grow would otherwise share (`_aggregateBase`), or a type
+	// parameter whose instantiation may be one (`__vclone` decides at run
+	// time), the old elements of a slice that append grows are copied, as Go
+	// copies them into the new backing array, and the appended elements are
+	// written into the existing element storage in the spare capacity, so a
+	// held element address stays valid.  `z` is the element's zero-value
+	// factory (a type parameter's, else a literal one).
 	_appendCallStart(elemT, z) {
-		const clone = this._elemTypeShared(elemT)
-			? this._cloneJs(elemT, "__e")
-			: "__e";
-		if (clone === "__e") return "__append(";
+		const clone = this._cloneJs(elemT, "__e");
+		const needed =
+			this._elemTypeShared(elemT) ||
+			this._aggregateBase(elemT) ||
+			elemT?.kind === "typeParam";
+		if (!needed || clone === "__e") return "__append(";
 		this.useHelper("appendc");
-		return `__appendc((__e) => ${clone}, ${z}, `;
+		// The element writer (spare capacity) is only needed where a whole-
+		// element store writes into the element; elsewhere appended elements
+		// move into the spare capacity, as `__append` does.
+		const w = this._elemTypeShared(elemT) ? z : null;
+		if (w !== null) this.useHelper("storeAt");
+		return `__appendc((__e) => ${clone}, ${w}, `;
 	},
 
 	// A `make` length or capacity expression wrapped in its negative-value
@@ -3458,11 +3468,11 @@ export const expressionGenMethods = {
 			const sparse = this._genSparseArrayLit(expr);
 			if (sparse) return sparse;
 			// A named array or slice type without methods (`type V [3]int; V{1}`,
-			// `type S []string; S{2: "x"}`).
+			// `type S []string; S{2: "x"}`).  The backing is a typed array when the
+			// element's slices are one, which a type parameter's instantiation
+			// decides at run time (see `_sliceLitJs`).
 			const elems = this._genArrayLitElems(at, expr);
-			if (!this._litArrayType(expr)) return this._sliceLitJs(at.elem, elems);
-			const ctor = typedArrayConstructorForElem(at.elem);
-			return ctor ? `new ${ctor}([${elems}])` : `[${elems}]`;
+			return this._sliceLitJs(at.elem, elems);
 		}
 		if (expr.elems.length > 0 && expr.elems[0]?.kind === "KeyValueExpr") {
 			const fields = expr.elems
@@ -3644,7 +3654,7 @@ export const expressionGenMethods = {
 		if (typedCtor) {
 			return `new ${typedCtor}([${elems}])`;
 		}
-		if (expr._type?.kind === "slice")
+		if (expr._type?.kind === "slice" || expr._type?.kind === "array")
 			return this._sliceLitJs(expr._type.elem, elems);
 		return `[${elems}]`;
 	},
@@ -3760,8 +3770,8 @@ export const expressionGenMethods = {
 		const sparse = this._genSparseArrayLit(expr);
 		if (sparse) return sparse;
 		const elems = this._genLitElems(expr);
-		const slice = this._litSliceType(expr);
-		return slice ? this._sliceLitJs(slice.elem, elems) : `[${elems}]`;
+		const litShape = this._litSliceType(expr) ?? this._litArrayType(expr);
+		return litShape ? this._sliceLitJs(litShape.elem, elems) : `[${elems}]`;
 	},
 
 	_genNamedWrapperLit(typeName, expr) {
@@ -3774,8 +3784,8 @@ export const expressionGenMethods = {
 		const sparse = this._genSparseArrayLit(expr);
 		if (sparse) return sparse;
 		const elems = this._genLitElems(expr);
-		const slice = this._litSliceType(expr);
-		return slice ? this._sliceLitJs(slice.elem, elems) : `[${elems}]`;
+		const litShape = this._litSliceType(expr) ?? this._litArrayType(expr);
+		return litShape ? this._sliceLitJs(litShape.elem, elems) : `[${elems}]`;
 	},
 
 	// The slice type of a literal (through named types and a type
@@ -3786,9 +3796,9 @@ export const expressionGenMethods = {
 		return t?.kind === "slice" ? t : null;
 	},
 
-	// A slice literal's backing array from its elements: a typed array when
+	// A slice or array literal's backing from its elements: a typed array when
 	// slices of `elem` are one, which for a type parameter the instantiation
-	// decides (see `__zt`), as `make` and `append` do.
+	// decides (see `__tlit`), as `make` and `append` do.
 	_sliceLitJs(elem, elemsJs) {
 		const ctor = typedArrayConstructorForElem(elem);
 		if (ctor) return `new ${ctor}([${elemsJs}])`;
@@ -4101,6 +4111,14 @@ export const expressionGenMethods = {
 				return "null";
 			case "ArrayType": {
 				const n = Number(typeNode.size?.value ?? 0) || 0;
+				// A type parameter the instantiation's factory decides at run time
+				// (see `__mkt`).
+				const elemName =
+					typeNode.elem?.kind === "Ident" || typeNode.elem?.kind === "TypeName"
+						? typeNode.elem.name
+						: null;
+				const f = elemName ? this._typeParamZeroFactory(elemName) : null;
+				if (f) return this._typeParamArrayZero(f, n);
 				const ctor = this._typedCtorForElem(null, typeNode.elem);
 				return this._arrayZero(
 					n,
@@ -4216,6 +4234,13 @@ export const expressionGenMethods = {
 		return `new Array(${n}).fill(${elemZero})`;
 	},
 
+	// `__mkt(f, n)`: n zero elements of the type the factory `f` makes — a
+	// typed array when its slices are one, else n fresh zero values.
+	_typeParamArrayZero(f, n) {
+		this.useHelper("generics");
+		return `__mkt(${f}, ${n})`;
+	},
+
 	// zeroValueForType operates on typechecker type objects (not AST type nodes).
 	zeroValueForType(t) {
 		if (!t) return "null";
@@ -4224,13 +4249,22 @@ export const expressionGenMethods = {
 				return this._zeroForBasicName(t.name) ?? "null";
 			case "slice":
 				return "null";
-			case "array":
+			case "array": {
+				const n = Number(t.size ?? 0) || 0;
+				// A type-parameter element: the instantiation's factory says whether
+				// its slices are typed arrays (see `__mkt`).
+				const f =
+					t.elem?.kind === "typeParam"
+						? this._typeParamZeroFactory(t.elem.name)
+						: null;
+				if (f) return this._typeParamArrayZero(f, n);
 				return this._arrayZero(
-					Number(t.size ?? 0) || 0,
+					n,
 					typedArrayConstructorForElem(t.elem),
 					this.zeroValueForType(t.elem),
 					this._needsFreshZero(t.elem),
 				);
+			}
 			case "map":
 				return this._nilMapZero();
 			case "struct": {
