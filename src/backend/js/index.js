@@ -1044,7 +1044,9 @@ export class CodeGen {
 
 	// Bodies of top-level functions and methods by name (`name`, `Type.Name`):
 	// call sites consult them for the argument-copy decisions (see
-	// `_calleeWritesSliceElem` in expressions.js).
+	// `_calleeWritesSliceElem` in expressions.js).  A package-level `var`
+	// bound to a FuncLit, or to a method value on a statically known concrete
+	// type, resolves statically like a FuncDecl and is collected too.
 	_collectFnBodies(program) {
 		this._fnBodies = new Map();
 		for (const d of program.decls) {
@@ -1052,6 +1054,30 @@ export class CodeGen {
 			else if (d.kind === "MethodDecl")
 				this._fnBodies.set(`${d.recvType.name}.${d.name}`, d.body);
 		}
+		for (const d of program.decls) {
+			if (d.kind !== "VarDecl") continue;
+			for (const entry of d.decls ?? []) {
+				for (let k = 0; k < (entry.names?.length ?? 0); k++) {
+					const value = entry.value?.[k];
+					if (!value) continue;
+					const name = entry.names[k];
+					if (value.kind === "FuncLit") this._fnBodies.set(name, value.body);
+					else {
+						const body = this._methodValueBody(value);
+						if (body) this._fnBodies.set(name, body);
+					}
+				}
+			}
+		}
+	}
+
+	// The body of a method value (`t.fw`) on a statically known concrete type,
+	// or null: an interface, type-parameter or unknown receiver dispatches when
+	// the value runs, so nothing is decided.
+	_methodValueBody(node) {
+		if (node?.kind !== "SelectorExpr" || !node._isMethodValue) return null;
+		const recv = this._resolveRecvName(node.expr?._type);
+		return recv ? (this._fnBodies?.get(`${recv}.${node.field}`) ?? null) : null;
 	}
 
 	/** Marks a runtime helper (key of HELPER_MAP) as needed by the output. */

@@ -717,6 +717,115 @@ func main() {
 	);
 });
 
+test("a package-level var FuncLit callee's slice element argument is a copy (js, both)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+var f = func(s S, xs []S) { xs[0].A = 9; fmt.Println(s) }
+
+func main() {
+	xs := []S{{1}, {2}}
+	f(xs[0], xs)
+}
+`,
+		"{1}\n",
+	);
+});
+
+test("a package-level var FuncLit callee called from a nested closure is a copy (js, both)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+var f = func(s S, xs []S) { xs[0].A = 9; fmt.Println(s) }
+
+func main() {
+	xs := []S{{1}, {2}}
+	g := func() { f(xs[0], xs) }
+	g()
+}
+`,
+		"{1}\n",
+	);
+});
+
+test("a method value callee's slice element argument is a copy (js, both)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+type T struct{}
+
+func (t T) fw(s S, xs []S) { xs[0].A = 9; fmt.Println(s) }
+
+func main() {
+	xs := []S{{1}, {2}}
+	t := T{}
+	mv := t.fw
+	mv(xs[0], xs)
+	g := func() { mv(xs[0], xs) }
+	g()
+}
+`,
+		"{1}\n{9}\n",
+	);
+});
+
+test("a package-level method value callee's slice element argument is a copy (js, both)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+type T struct{}
+
+var t = T{}
+
+var mv = t.fw
+
+func (t T) fw(s S, xs []S) { xs[0].A = 9; fmt.Println(s) }
+
+func main() {
+	xs := []S{{1}, {2}}
+	mv(xs[0], xs)
+}
+`,
+		"{1}\n",
+	);
+});
+
+test("a pointer-receiver method value callee's slice element argument is a copy (js, both)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+type T struct{}
+
+func (t T) fw(s S, xs []S) { xs[0].A = 9; fmt.Println(s) }
+
+func main() {
+	xs := []S{{1}, {2}}
+	p := &T{}
+	mv := p.fw
+	mv(xs[0], xs)
+}
+`,
+		"{1}\n",
+	);
+});
+
 test("a pointer into a slice from a callee sees a later element store", async () => {
 	await assertAllTargetsOutput(
 		`package main

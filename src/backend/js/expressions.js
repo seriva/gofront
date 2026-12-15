@@ -2298,9 +2298,11 @@ export const expressionGenMethods = {
 	},
 
 	// The body of the callee of `expr`: a local closure variable bound to a
-	// FuncLit in the current function's body, else a top-level function or
-	// method by name (`Type.Name`).  Null when no body is known (a parameter,
-	// a field, an import): the call is dynamic and nothing is decided.
+	// FuncLit or a method value on a concrete type in the current function's
+	// body, else a top-level function, method, package-level `var` FuncLit or
+	// package-level method value by name (`Type.Name`).  Null when no body is
+	// known (a parameter, a field, an import, an interface method value): the
+	// call is dynamic and nothing is decided.
 	_calleeBodyOf(expr) {
 		const f = expr.func;
 		if (!f) return null;
@@ -2331,8 +2333,8 @@ export const expressionGenMethods = {
 		}
 	},
 
-	// The body of the FuncLit bound to `name` by `:=` or `=` in the current
-	// function's body, or null.
+	// The body of the FuncLit or method value bound to `name` by `:=` or `=` in
+	// the current function's body, or null.
 	_localFuncLitBody(name) {
 		const ctx = this._fnCtx;
 		if (!ctx) return null;
@@ -2364,9 +2366,19 @@ export const expressionGenMethods = {
 				const k = node.lhs?.findIndex(
 					(l) => l.kind === "Ident" && l.name === name,
 				);
-				if (k >= 0 && node.rhs?.[k]?.kind === "FuncLit") {
-					found = node.rhs[k].body;
-					return;
+				if (k >= 0) {
+					const rhs = node.rhs?.[k];
+					if (rhs?.kind === "FuncLit") {
+						found = rhs.body;
+						return;
+					}
+					// A method value binding (`mv := t.fw`) on a concrete type
+					// resolves to the method's body statically, like a FuncLit.
+					const mv = this._methodValueBody(rhs);
+					if (mv) {
+						found = mv;
+						return;
+					}
 				}
 			}
 			forEachChild(node, visit);
