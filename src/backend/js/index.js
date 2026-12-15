@@ -922,6 +922,7 @@ export class CodeGen {
 		const isStruct =
 			this._isStructType(node._type) ||
 			this._isStructPointerType(node._type) ||
+			this._isTypeParamStructLit(node) ||
 			node.elems?.some((e) => e._positionalField);
 		if (isStruct)
 			for (const e of node.elems ?? [])

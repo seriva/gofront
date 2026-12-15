@@ -12,6 +12,7 @@ import {
 	assertErrorContains,
 	assertJsProgramOutput,
 	assertJsTargetsOutput,
+	assertOutput,
 	assertThrows,
 	compile,
 	compileDir,
@@ -6907,6 +6908,136 @@ func f[T ~struct{ A int }]() []*T { return []*T{{A: 1}} }
 func main() { xs := f[P](); fmt.Println(*xs[0]) }
 `,
 		"{1}\n",
+	);
+});
+
+test("keyed struct literal of a type parameter whose field name matches a class binding", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Inner struct{ A int }
+
+type P struct{ Inner }
+
+func mk[X ~struct{ Inner }](a int) X { return X{Inner: Inner{A: a}} }
+
+func main() { p := mk[P](4); fmt.Println(p.Inner.A) }
+`,
+		"4\n",
+	);
+});
+
+test("keyed struct literal of a type parameter whose field name matches an unrelated type", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Node struct{ V int }
+
+type P struct{ Node int }
+
+func mk[X ~struct{ Node int }](a int) X { return X{Node: a} }
+
+func main() { p := mk[P](4); fmt.Println(p.Node) }
+`,
+		"4\n",
+	);
+});
+
+test("elided and address-of struct literals of a type parameter keep class-binding field names", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Node struct{ V int }
+
+type P struct{ Node int }
+
+func f[X ~struct{ Node int }](a int) []X { return []X{{Node: a}} }
+
+func mk[X ~struct{ Node int }](a int) *X { return &X{Node: a} }
+
+func main() {
+	xs := f[P](4)
+	p := mk[P](5)
+	fmt.Println(xs[0].Node, p.Node)
+}
+`,
+		"4 5\n",
+	);
+});
+
+test("keyed struct literal of a type parameter whose field name matches an imported type", async () => {
+	await assertOutput(
+		`package main
+
+import (
+	"fmt"
+
+	"./lib"
+)
+
+type P struct{ Node int }
+
+func mk[X ~struct{ Node int }](a int) X { return X{Node: a} }
+
+func main() {
+	var _ lib.Node
+	p := mk[P](4)
+	fmt.Println(p.Node)
+}
+`,
+		"4\n",
+		{
+			targets: ["js", "both"],
+			files: {
+				"lib/lib.go": `package lib
+
+type Node struct{ V int }
+`,
+			},
+		},
+	);
+});
+
+test("keyed struct literal of a type parameter with a JS-reserved field name", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type P struct{ new int }
+
+func mk[X ~struct{ new int }](a int) X { return X{new: a} }
+
+func main() { p := mk[P](4); fmt.Println(p.new) }
+`,
+		"4\n",
+	);
+});
+
+test("keyed struct literal of a non-generic type keeps class-binding field names", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Inner struct{ A int }
+
+type Node struct{ V int }
+
+type P struct{ Inner; Node int }
+
+func main() {
+	p := P{Inner: Inner{A: 4}, Node: 5}
+	fmt.Println(p.Inner.A, p.Node)
+}
+`,
+		"4 5\n",
 	);
 });
 

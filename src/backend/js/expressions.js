@@ -3959,13 +3959,21 @@ export const expressionGenMethods = {
 	// value is the instantiation's own object, so the literal is the zero value
 	// of the instantiation (its factory, `$z_T`) with the written fields set;
 	// the omitted ones are already zero.  Null for every other literal.
-	_genTypeParamStructLit(expr) {
-		const t = expr._type;
-		if (t?.kind !== "typeParam") return null;
+	// A composite literal of a type parameter whose core type is a struct
+	// (`T{…}` for `T ~struct{…}`).  Its keyed elements' keys name the
+	// instantiation's fields, so renaming must leave them alone (see
+	// `_markStructKeys`): a key that matches a class binding or a JS
+	// reserved name would otherwise be renamed and miss the field.
+	_isTypeParamStructLit(expr) {
+		if (expr._type?.kind !== "typeParam") return false;
 		let core = expr._coreType;
 		while (core?.kind === "named") core = core.underlying;
-		if (core?.kind !== "struct") return null;
-		const factory = this._typeParamZeroFactory(t.name);
+		return core?.kind === "struct";
+	},
+
+	_genTypeParamStructLit(expr) {
+		if (!this._isTypeParamStructLit(expr)) return null;
+		const factory = this._typeParamZeroFactory(expr._type.name);
 		if (!factory) return null;
 		const fields = expr.elems.map((e) => {
 			const name =
