@@ -3294,7 +3294,7 @@ export const expressionGenMethods = {
 		}
 		const call = this._appendCallStart(
 			elemT,
-			elemFactory ?? `() => ${this.zeroValueForType(elemT)}`,
+			elemFactory ?? `() => (${this.zeroValueForType(elemT)})`,
 		);
 		if (elemFactory) {
 			this.useHelper("generics");
@@ -3322,18 +3322,28 @@ export const expressionGenMethods = {
 
 	// The start of the append helper call, up to its slice operand, for
 	// elements of type `elemT`.  Where a whole-element store writes into the
-	// element (`_elemTypeShared`), the old elements of a slice that append
-	// grows are copied, as Go copies them into the new backing array, and the
-	// appended elements are written into the existing element storage in the
-	// spare capacity, so a held element address stays valid.  `z` is the
-	// element's zero-value factory (a type parameter's, else a literal one).
+	// element (`_elemTypeShared`), or the element is a struct or array whose
+	// JS objects a grow would otherwise share (`_aggregateBase`), or a type
+	// parameter whose instantiation may be one (`__vclone` decides at run
+	// time), the old elements of a slice that append grows are copied, as Go
+	// copies them into the new backing array, and the appended elements are
+	// written into the existing element storage in the spare capacity, so a
+	// held element address stays valid.  `z` is the element's zero-value
+	// factory (a type parameter's, else a literal one).
 	_appendCallStart(elemT, z) {
-		const clone = this._elemTypeShared(elemT)
-			? this._cloneJs(elemT, "__e")
-			: "__e";
-		if (clone === "__e") return "__append(";
+		const clone = this._cloneJs(elemT, "__e");
+		const needed =
+			this._elemTypeShared(elemT) ||
+			this._aggregateBase(elemT) ||
+			elemT?.kind === "typeParam";
+		if (!needed || clone === "__e") return "__append(";
 		this.useHelper("appendc");
-		return `__appendc((__e) => ${clone}, ${z}, `;
+		// The element writer (spare capacity) is only needed where a whole-
+		// element store writes into the element; elsewhere appended elements
+		// move into the spare capacity, as `__append` does.
+		const w = this._elemTypeShared(elemT) ? z : null;
+		if (w !== null) this.useHelper("storeAt");
+		return `__appendc((__e) => ${clone}, ${w}, `;
 	},
 
 	// A `make` length or capacity expression wrapped in its negative-value

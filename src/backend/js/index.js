@@ -1051,8 +1051,9 @@ export class CodeGen {
 		if (name === "panicRt") this._helpers.add("error");
 		if (name === "append") this.useHelper("slice");
 		if (name === "appendc") {
+			// `storeAt` is only referenced when the caller passes `__appendc` a
+			// zero-value factory (see `_appendCallStart`).
 			this.useHelper("append");
-			this.useHelper("storeAt");
 		}
 		if (name === "generics") {
 			this.useHelper("shift");

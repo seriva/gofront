@@ -386,6 +386,49 @@ test("copy into a slice writes through &d[0]", async () => {
 	);
 });
 
+section("Grown appends copy element values");
+
+test("append growth copies struct elements into the new backing array", async () => {
+	await assertOutput(
+		prog(
+			`s := []St{{1}, {2}}
+	u := append(s[:1:1], St{5})
+	s[0].A = 7
+	fmt.Println(u)`,
+			"type St struct{ A int }",
+		),
+		"[{1} {5}]\n",
+		{ targets: ["js", "both"] },
+	);
+});
+
+test("append growth copies array elements into the new backing array", async () => {
+	await assertOutput(
+		prog(
+			`s := [][2]int{{1, 2}}
+	u := append(s[:1:1], [2]int{3, 4})
+	s[0][0] = 7
+	fmt.Println(u)`,
+		),
+		"[[1 2] [3 4]]\n",
+		{ targets: ["js", "both"] },
+	);
+});
+
+test("slices.Insert growth keeps the old elements independent", async () => {
+	await assertOutput(
+		prog(
+			`s := []St{{1}, {2}}
+	u := slices.Insert(s[:1:1], 1, St{5})
+	s[0].A = 7
+	fmt.Println(u)`,
+			'import "slices"\n\ntype St struct{ A int }',
+		),
+		"[{1} {5}]\n",
+		{ targets: ["js", "both"] },
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
