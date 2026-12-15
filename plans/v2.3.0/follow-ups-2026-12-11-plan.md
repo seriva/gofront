@@ -339,7 +339,7 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Done when: `fw(xs[0], xs)` prints `{1}`, and the `keep(x)` then `x.A = 9` form prints `{1}`.
 
 ### Phase 10: JS generics codegen (`js-class-binding`, `js-tp-struct-lit`, `js-tp-field-addr`)
-- [ ] Task 10.1: Keep a local named like an imported struct type from shadowing the class binding.
+- [x] Task 10.1: Keep a local named like an imported struct type from shadowing the class binding.
   - Files: `src/backend/js/index.js`
   - Test: `test/unit/compiler/local-type-shadow.test.js` (failing first)
   - Done when: the A16 repro prints `3 2 1` on `js`.

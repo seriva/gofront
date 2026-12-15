@@ -750,6 +750,32 @@ export class CodeGen {
 			)
 				names.add(d.name);
 		}
+		for (const name of this._foreignClassBindings()) names.add(name);
+		return names;
+	}
+
+	// The class bindings of the packages this bundle inlines beside this one:
+	// their chunks share this bundle's flat module scope, so a local named
+	// like one of their classes would hide it here too.  An import binds each
+	// type under its emitted name (`a.T` as `T`, a renamed one as `T$$b`);
+	// only the names a Go local could spell are checked, so mangled names are
+	// skipped.  Generics emit no class under their base name (only instances,
+	// whose names carry a `$`), so they are skipped too.
+	_foreignClassBindings() {
+		const names = [];
+		for (const scope of this.checker?.fileScopes?.values() ?? [])
+			for (const t of scope.importedTypes?.values?.() ?? []) {
+				if (t?.kind !== "named" || t.typeParams?.length) continue;
+				// A mangled name (`Arg$$internal$fmtrt`) carries a `$`, which no
+				// Go local can spell, so it cannot be hidden.
+				if (t.name.includes("$")) continue;
+				if (
+					t.underlying?.kind === "struct" ||
+					(t.methods?.size ?? 0) > 0 ||
+					this._namedBoxInfo(t)
+				)
+					names.push(t.name);
+			}
 		return names;
 	}
 
