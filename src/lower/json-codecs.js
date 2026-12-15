@@ -1541,30 +1541,86 @@ function findSites(programs, checker) {
 // `genericSiteDecl` keys them): a json site inside one collects the types its
 // instances encode (see `bindTypeArgs`).  A method call carries no type
 // arguments of its own; its instantiated receiver's type arguments are the
-// instantiation (`g.Make()` on `G[int16]` passes `[int16]`).
+// instantiation (`g.Make()` on `G[int16]` passes `[int16]`).  Each record
+// also carries the enclosing generic declaration a call sits in (its `ctx`),
+// so a call inside generic code can resolve its type parameters (see
+// `resolveNestedInstantiations`).
 function collectInstantiations(programs, checker) {
 	const byName = new Map();
-	const note = (name, args) => {
+	const note = (name, args, ctx) => {
 		const list = byName.get(name);
-		if (list) list.push(args);
-		else byName.set(name, [args]);
+		if (list) list.push({ args, ctx });
+		else byName.set(name, [{ args, ctx }]);
 	};
 	for (const p of programs)
-		walkNodes(p.decls, (node) => {
-			const name = node._genericFnType?.name;
-			if (name && node._typeArgs?.length) {
-				note(name, node._typeArgs);
-				return;
-			}
-			if (node.kind !== "CallExpr" || node.func?.kind !== "SelectorExpr")
-				return;
-			const recv = node.func.expr?._type;
-			const base = recv?.kind === "pointer" ? recv.base : recv;
-			if (base?.kind !== "named" || !base.typeArgs?.length) return;
-			if (!checker.types.get(base.name)?._generic) return;
-			note(`${base.name}.${node.func.field}`, base.typeArgs);
-		});
+		for (const d of p.decls ?? []) {
+			// The generic declaration a call inside `d` shares with its instances
+			// (see `genericSiteDecl`), when there is one: its type parameters are
+			// what such a call passes.
+			const siteDecl = genericSiteDecl(d, checker);
+			const ctx = siteDecl
+				? {
+						name: siteDecl.name,
+						params: siteDecl.typeParams.map((tp) => tp.name),
+					}
+				: null;
+			walkNodes(d, (node) => {
+				const name = node._genericFnType?.name;
+				if (name && node._typeArgs?.length) {
+					note(name, node._typeArgs, ctx);
+					return;
+				}
+				if (node.kind !== "CallExpr" || node.func?.kind !== "SelectorExpr")
+					return;
+				const recv = node.func.expr?._type;
+				const base = recv?.kind === "pointer" ? recv.base : recv;
+				if (base?.kind !== "named" || !base.typeArgs?.length) return;
+				if (!checker.types.get(base.name)?._generic) return;
+				note(`${base.name}.${node.func.field}`, base.typeArgs, ctx);
+			});
+		}
+	resolveNestedInstantiations(byName);
 	return byName;
+}
+
+// A call inside generic code passes type parameters of its enclosing
+// declaration; every concrete instantiation of that declaration substitutes
+// them, so the callee also registers the resolved arguments (see
+// `bindTypeArgs` for the binding rules).  Resolution is transitive: an
+// instantiation resolved this way can resolve the next call down a chain of
+// generic calls, so rounds repeat until nothing new resolves.  A record tries
+// each outer instantiation once (`seen`), which bounds the rounds.
+function resolveNestedInstantiations(byName) {
+	const concrete = (args) =>
+		args.every((a) => {
+			const t = defaultType(a);
+			return Boolean(t) && !mentionsTypeParam(t);
+		});
+	for (;;) {
+		// Resolutions buffer until the round ends: a recursive call resolves
+		// against its own list, which must not grow under the iteration.
+		const added = [];
+		for (const [name, records] of byName) {
+			for (const rec of records) {
+				if (!rec.ctx) continue;
+				rec.seen ??= new Set();
+				for (const outer of [...(byName.get(rec.ctx.name) ?? [])]) {
+					if (rec.seen.has(outer) || !concrete(outer.args)) continue;
+					rec.seen.add(outer);
+					const bound = rec.args.map((a) =>
+						bindTypeArgs(defaultType(a), rec.ctx.params, outer.args),
+					);
+					if (bound.some((b) => !b)) continue;
+					added.push([name, bound]);
+				}
+			}
+		}
+		if (added.length === 0) break;
+		for (const [name, bound] of added) {
+			const list = byName.get(name);
+			if (list) list.push({ args: bound, ctx: null });
+		}
+	}
 }
 
 // The site type `t` with each type parameter bound to one instantiation's
@@ -1618,7 +1674,7 @@ function bindTypeArgs(t, params, args, depth = 0) {
 function noteInstantiatedTypes(gen, site, t, instantiations) {
 	if (!t || !mentionsTypeParam(t) || !site.decl) return;
 	const params = site.decl.typeParams.map((tp) => tp.name);
-	for (const args of instantiations.get(site.decl.name) ?? []) {
+	for (const { args } of instantiations.get(site.decl.name) ?? []) {
 		const inst = bindTypeArgs(t, params, args);
 		if (inst) gen.noteInstantiated(inst);
 	}

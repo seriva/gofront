@@ -2628,6 +2628,74 @@ func main() { ops[MyI16](4) }`);
 	assertEqual(runJs(js), "[7,0,0] <nil>");
 });
 
+test("a generic method called from generic code marshals its instantiated slice", async () => {
+	await assertProgramOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+type G[E ~int16] struct{}
+
+func (g G[E]) Make() {
+	u := make([]E, 2)
+	u[1] = 4
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+}
+
+func use[E ~int16](g G[E]) { g.Make() }
+
+func main() { use(G[int16]{}) }`,
+		"[0,4] <nil>\n",
+	);
+});
+
+test("a generic method instantiated through a generic function marshals its slice", async () => {
+	await assertProgramOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+type G[E ~int16] struct{}
+
+func (g G[E]) Make() {
+	u := make([]E, 2)
+	u[1] = 4
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+}
+
+func mid[E ~int16]() { G[E]{}.Make() }
+
+func main() { mid[int16]() }`,
+		"[0,4] <nil>\n",
+	);
+});
+
+test("a generic function called from generic code marshals its slice argument", async () => {
+	await assertProgramOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+func inner[E ~int16](u []E) {
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+}
+
+func mid[E ~int16]() { inner(make([]E, 2)) }
+
+func main() { mid[int16]() }`,
+		"[0,0] <nil>\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
