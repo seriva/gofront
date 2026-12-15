@@ -91,15 +91,20 @@ function ptrRecvTarget(n) {
 }
 
 // Keys (see `boxKey`) of the variables `node` takes the address of, `x.M()` on a pointer
-// receiver method of a defined non-struct type included.
+// receiver method of a defined non-struct type included.  The parsed Go a
+// `.templ` node keeps in non-enumerable props is visited too
+// (`scanTemplAddressTaken`'s reach), so a handler's `&x` or `x.M()` addresses
+// the variable like in a function body — a global a handler boxes is declared
+// boxed (`{ value: … }`) wherever `boxedGlobalNames` reads it.
 export function scanAddressedNames(node, into = new Set()) {
-	scanAddressTaken(node, into, boxKey);
+	scanTemplAddressTaken(node, into, boxKey);
 	const visit = (n) => {
 		if (!n || typeof n !== "object") return;
 		if (Array.isArray(n)) return n.forEach(visit);
 		const name = ptrRecvTarget(n);
 		if (name) into.add(name);
 		forEachChild(n, visit);
+		forEachTemplGo(n, visit);
 	};
 	visit(node);
 	return into;
