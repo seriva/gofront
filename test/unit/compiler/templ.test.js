@@ -2443,6 +2443,68 @@ test("templ block: a spaced shift in a Go header is type-checked as Go", () => {
 	);
 });
 
+section("templ — boxing of address-taken variables");
+
+test("a parameter whose address a handler takes is boxed", () => {
+	const { js } = compilePkg({
+		"main.go": `package main
+
+func main() {
+	gom.Mount("#app", Hello(1))
+}`,
+		"hello.templ": `package main
+
+templ Hello(x int) {
+	<div onclick={func() { p := &x; *p++ }}>{ x }</div>
+}`,
+	});
+	assertContains(js, "x = { value: x }");
+	// The mount still renders the parameter's value through the box.
+	const { document } = runInDom(js, '<div id="app"></div>');
+	assertEqual(document.querySelector("#app div").textContent, "1");
+});
+
+test("a range for variable whose address a handler takes is boxed", () => {
+	const { js } = compilePkg({
+		"main.go": `package main
+
+func main() {
+	gom.Mount("#app", Rows([]int{1, 2}))
+}`,
+		"rows.templ": `package main
+
+templ Rows(xs []int) {
+	for _, x := range xs {
+		<div onclick={func() { p := &x; *p++ }}>{ x }</div>
+	}
+}`,
+	});
+	assertContains(js, "x = { value:");
+	const { document } = runInDom(js, '<div id="app"></div>');
+	assertEqual(document.querySelectorAll("#app div").length, 2);
+	assertEqual(document.querySelector("#app div").textContent, "1");
+});
+
+test("a three-clause for variable whose address a handler takes is boxed", () => {
+	const { js } = compilePkg({
+		"main.go": `package main
+
+func main() {
+	gom.Mount("#app", Count(3))
+}`,
+		"count.templ": `package main
+
+templ Count(n int) {
+	for i := 0; i < n; i++ {
+		<div onclick={func() { p := &i; *p++ }}>{ i }</div>
+	}
+}`,
+	});
+	assertContains(js, "i = { value:");
+	const { document } = runInDom(js, '<div id="app"></div>');
+	assertEqual(document.querySelectorAll("#app div").length, 3);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

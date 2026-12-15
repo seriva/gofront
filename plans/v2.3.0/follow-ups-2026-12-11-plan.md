@@ -357,7 +357,7 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Files: `src/lower/fmt-formatters.js`
   - Test: `test/unit/builtins/fmt-verbs.test.js` (failing first)
   - Done when: `var i I = E{}; fmt.Println(i)` with `I` declaring `toString() string` prints `{0}`, not `<nil>`; same for `valueOf` and `constructor` method names.
-- [ ] Task 11.2: Box a templ parameter or `for` variable whose address is taken in a handler.
+- [x] Task 11.2: Box a templ parameter or `for` variable whose address is taken in a handler.
   - Files: `src/backend/js/templ.js`, `src/lower/boxing.js`
   - Test: `test/unit/compiler/templ.test.js` (failing first)
   - Done when: `templ Hello(x int)` with `onclick={func() { p := &x; *p++ }}` emits `x` as a `{ value }` box (not `let p = x; p.value++`), and the same holds for a templ `for` variable.

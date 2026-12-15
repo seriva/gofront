@@ -1,7 +1,7 @@
 // src/lower/boxing.js
 // Identifies address-taken scalar variables that require heap boxing ({ value: x }).
 
-import { forEachChild } from "./walk.js";
+import { forEachChild, forEachTemplGo } from "./walk.js";
 
 export function isReferenceType(t) {
 	if (!t) return false;
@@ -39,6 +39,33 @@ export function scanAddressTaken(
 	}
 	// Recurse into FuncLit too — closures may take address of outer vars
 	forEachChild(node, (child) => scanAddressTaken(child, boxedVars, key));
+	return boxedVars;
+}
+
+// Scan a `.templ` body for `_addressTaken` idents on scalars, like
+// `scanAddressTaken` does for a function body: the parsed Go a templ node
+// keeps in non-enumerable props (`expr`, `exprs`, `forStmt`; see
+// parser/templ.js) is visited too, so a handler's `&x` on a parameter or a
+// `for` variable boxes it.
+export function scanTemplAddressTaken(
+	node,
+	boxedVars = new Set(),
+	key = (ident) => ident.name,
+) {
+	if (!node || typeof node !== "object") return boxedVars;
+	if (Array.isArray(node)) {
+		for (const child of node) scanTemplAddressTaken(child, boxedVars, key);
+		return boxedVars;
+	}
+	// &x — the operand ident will have _addressTaken set by typechecker
+	if (node.kind === "Ident" && node._addressTaken) {
+		const t = node._type;
+		if (t && !isReferenceType(t)) {
+			boxedVars.add(key(node));
+		}
+	}
+	forEachChild(node, (child) => scanTemplAddressTaken(child, boxedVars, key));
+	forEachTemplGo(node, (child) => scanTemplAddressTaken(child, boxedVars, key));
 	return boxedVars;
 }
 
