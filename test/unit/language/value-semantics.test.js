@@ -3634,6 +3634,25 @@ func main() {
 	);
 });
 
+test("an array argument to a closure called from a nested closure is a copy (js, both)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+func main() {
+	arr := [2]S{{1}, {2}}
+	f := func(a [2]S) { arr[0] = S{9}; fmt.Println(a[0]) }
+	g := func() { f(arr) }
+	g()
+}
+`,
+		"{1}\n",
+	);
+});
+
 test("an argument read through a pointer, array element or address-taken variable keeps its value (all targets)", async () => {
 	await runArrayNilAndArgsCases(
 		"CaseArgSharedStorageCopy",

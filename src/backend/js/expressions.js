@@ -2187,8 +2187,9 @@ export const expressionGenMethods = {
 			else if (e.kind === "Ident")
 				// A field or element store (`x.A = …`, `arr[0] = …`) writes
 				// into the variable's storage in place, including from a closure
-				// the call runs: a parameter aliasing it would see the store.
-				return this._rootMayBeShared(e) || this._fnMutates(e.name);
+				// the call runs or from an enclosing function's body: a
+				// parameter aliasing it would see the store.
+				return this._rootMayBeShared(e) || this._fnChainMutates(e.name);
 			else return false;
 		}
 		return false;
@@ -2310,11 +2311,48 @@ export const expressionGenMethods = {
 		return recv ? (this._fnBodies?.get(`${recv}.${f.field}`) ?? null) : null;
 	},
 
+	// True when `name` is written into in place by the current function's body
+	// or by an enclosing function's body: at a call site inside a nested
+	// closure the store may live in an outer function, so the walk continues
+	// up the `_fnCtx` chain (as `_fnMutates` does for `addrOnly`), stopping
+	// where `name` is shadowed by the current function's own declaration or
+	// parameter.
+	_fnChainMutates(name) {
+		if (this._fnMutates(name)) return true;
+		const ctx = this._fnCtx;
+		if (!ctx?.parent || ctx.ownParams?.has(name) || declaresVar(ctx.body, name))
+			return false;
+		const saved = this._fnCtx;
+		this._fnCtx = ctx.parent;
+		try {
+			return this._fnChainMutates(name);
+		} finally {
+			this._fnCtx = saved;
+		}
+	},
+
 	// The body of the FuncLit bound to `name` by `:=` or `=` in the current
 	// function's body, or null.
 	_localFuncLitBody(name) {
-		const body = this._fnCtx?.body;
-		if (!body) return null;
+		const ctx = this._fnCtx;
+		if (!ctx) return null;
+		const found = this._funcLitBodyBoundIn(ctx.body, name);
+		if (found) return found;
+		// A call site in a nested closure can call a closure its enclosing
+		// function binds: walk up the chain like `_fnMutates` does for
+		// `addrOnly`, stopping where `name` is shadowed here.
+		if (!ctx.parent || ctx.ownParams?.has(name) || declaresVar(ctx.body, name))
+			return null;
+		const saved = this._fnCtx;
+		this._fnCtx = ctx.parent;
+		try {
+			return this._localFuncLitBody(name);
+		} finally {
+			this._fnCtx = saved;
+		}
+	},
+
+	_funcLitBodyBoundIn(body, name) {
 		let found = null;
 		const visit = (node) => {
 			if (found || !node || typeof node !== "object") return;

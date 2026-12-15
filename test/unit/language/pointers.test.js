@@ -698,6 +698,25 @@ func main() {
 	);
 });
 
+test("a slice element argument called from a nested closure is a copy (js, both)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+func main() {
+	xs := []S{{1}, {2}}
+	f := func(s S, xs []S) { xs[0].A = 9; fmt.Println(s) }
+	g := func() { f(xs[0], xs) }
+	g()
+}
+`,
+		"{1}\n",
+	);
+});
+
 test("a pointer into a slice from a callee sees a later element store", async () => {
 	await assertAllTargetsOutput(
 		`package main
