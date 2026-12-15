@@ -2162,10 +2162,11 @@ export const expressionGenMethods = {
 	// whole-value store reached another way writes into in place (the
 	// storage `_isStableStore` keeps): a value behind a pointer, a slice
 	// element of a type some code points into (`_elemTypeShared`), or a
-	// variable that other code may reach (`_rootMayBeShared`, or a variable
-	// of another package).  A parameter or receiver the callee does not copy
-	// would see such a store made during the call, or after it by whatever
-	// keeps the value, so the caller passes a copy.
+	// variable that other code may reach (`_rootMayBeShared`, a variable
+	// some closure or the enclosing function writes into in place, or a
+	// variable of another package).  A parameter or receiver the callee does
+	// not copy would see such a store made during the call, or after it by
+	// whatever keeps the value, so the caller passes a copy.
 	_readsSharedStorage(e) {
 		while (e) {
 			if (e.kind === "ParenExpr") e = e.expr;
@@ -2182,7 +2183,11 @@ export const expressionGenMethods = {
 				if (k === "slice" && this._elemTypeShared(e._type)) return true;
 				e = e.expr;
 			} else if (e.kind === "UnaryExpr") return e.op === "*";
-			else if (e.kind === "Ident") return this._rootMayBeShared(e);
+			else if (e.kind === "Ident")
+				// A field or element store (`x.A = …`, `arr[0] = …`) writes
+				// into the variable's storage in place, including from a closure
+				// the call runs: a parameter aliasing it would see the store.
+				return this._rootMayBeShared(e) || this._fnMutates(e.name);
 			else return false;
 		}
 		return false;

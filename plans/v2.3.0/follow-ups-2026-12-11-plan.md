@@ -329,7 +329,7 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Done when: `u := append(s[:1:1], St{5}); s[0].A = 7; fmt.Println(u)` prints `[{1} {5}]`, and `slices.Insert` growth likewise keeps the old elements independent.
 
 ### Phase 9: JS argument copy & alias decisions (`js-arg-copy`)
-- [ ] Task 9.1: Copy an array argument by value when the callee's closure writes the caller's variable.
+- [x] Task 9.1: Copy an array argument by value when the callee's closure writes the caller's variable.
   - Files: `src/backend/js/index.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/language/value-semantics.test.js` (failing first)
   - Done when: the A35 repro prints `{1}`.
