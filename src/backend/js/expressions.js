@@ -3317,7 +3317,7 @@ export const expressionGenMethods = {
 			return `const __ci = ${items}; for (let __i = 0; __i < n; __i++) __storeAt(${factory}, __cd, __i, __ci[__i]);`;
 		}
 		const zero = this.zeroValueForType(elem);
-		return `const __ci = ${items}; for (let __i = 0; __i < n; __i++) __copyInto(() => ${zero}, __cd[__i], __ci[__i]);`;
+		return `const __ci = ${items}; for (let __i = 0; __i < n; __i++) __copyInto(() => (${zero}), __cd[__i], __ci[__i]);`;
 	},
 
 	// The start of the append helper call, up to its slice operand, for

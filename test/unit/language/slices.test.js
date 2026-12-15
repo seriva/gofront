@@ -386,6 +386,19 @@ test("copy into a slice writes through &d[0]", async () => {
 	);
 });
 
+test("copy into a slice of anonymous structs writes through &d[0]", async () => {
+	await assertOutput(
+		prog(
+			`d := []struct{ A int; B int }{{1, 2}}
+	dp := &d[0]
+	copy(d, []struct{ A int; B int }{{4, 5}})
+	fmt.Println(d[0].A, dp.A)`,
+		),
+		"4 4\n",
+		{ targets: ["js", "both"] },
+	);
+});
+
 section("Grown appends copy element values");
 
 test("append growth copies struct elements into the new backing array", async () => {
