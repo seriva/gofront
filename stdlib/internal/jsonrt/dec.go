@@ -91,6 +91,41 @@ func InvalidUnmarshal(v any) error {
 	return &InvalidUnmarshalError{Type: name, IsPtr: strings.HasPrefix(name, "*")}
 }
 
+// decoders are the dynamic decoders that every package with generated codecs
+// registers at start-up: each decodes values of the types its own package
+// declares and reports whether it knew the target.
+type decoderList struct {
+	fns []func(*Dec, any) (bool, error)
+}
+
+var decoders = &decoderList{}
+
+// RegisterDecoder adds a package's dynamic decoder. Each target fills its own
+// list from the package initializers it runs, so the list is built through a
+// local.
+func RegisterDecoder(f func(*Dec, any) (bool, error)) bool {
+	list := decoders
+	list.fns = append(list.fns, f)
+	return true
+}
+
+// DecodeDynamic decodes v with the first registered decoder that knows its
+// type — the decoders of the packages other than the caller's — and returns
+// the standard InvalidUnmarshal error when none does. A decoder that knows
+// the target decodes into it and the first recorded error is returned, as
+// the generated dynamic entry does.
+func (d *Dec) DecodeDynamic(v any) error {
+	for _, f := range decoders.fns {
+		if ok, err := f(d, v); ok {
+			if err != nil {
+				return err
+			}
+			return d.Done()
+		}
+	}
+	return InvalidUnmarshal(v)
+}
+
 // Done returns the first error found while decoding, if any.
 func (d *Dec) Done() error {
 	return d.Err
