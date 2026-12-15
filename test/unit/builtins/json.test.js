@@ -3,6 +3,7 @@
 import { fileURLToPath } from "node:url";
 import {
 	assert,
+	assertAllTargetsOutput,
 	assertContains,
 	assertEqual,
 	assertFourWay,
@@ -2693,6 +2694,102 @@ func mid[E ~int16]() { inner(make([]E, 2)) }
 
 func main() { mid[int16]() }`,
 		"[0,0] <nil>\n",
+	);
+});
+
+test("a recursive generic function with a json site compiles and runs", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+func rec[E ~int16](n int) {
+	u := make([]E, 1)
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+	if n > 0 {
+		rec[E](n - 1)
+	}
+}
+
+func main() { rec[int16](2) }`,
+		"[0] <nil>\n[0] <nil>\n[0] <nil>\n",
+	);
+});
+
+test("mutually recursive generic functions with a json site compile and run", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+func ping[E ~int16](n int) {
+	u := make([]E, 1)
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+	if n > 0 {
+		pong[E](n - 1)
+	}
+}
+
+func pong[E ~int16](n int) {
+	if n > 0 {
+		ping[E](n - 1)
+	}
+}
+
+func main() { ping[int16](2) }`,
+		"[0] <nil>\n[0] <nil>\n",
+	);
+});
+
+test("a recursive generic function with a json site elsewhere in the package compiles and runs", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+func loop[E ~int16](n int) {
+	if n > 0 {
+		loop[E](n - 1)
+	}
+}
+
+func main() {
+	loop[int16](2)
+	u := []int16{1, 2}
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+}`,
+		"[1,2] <nil>\n",
+	);
+});
+
+test("a recursive generic function never instantiated compiles", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+func unused[E ~int16](n int) {
+	u := make([]E, 1)
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+	if n > 0 {
+		unused[E](n - 1)
+	}
+}
+
+func main() { fmt.Println("done") }`,
+		"done\n",
 	);
 });
 

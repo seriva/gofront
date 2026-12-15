@@ -1588,33 +1588,27 @@ function collectInstantiations(programs, checker) {
 // them, so the callee also registers the resolved arguments (see
 // `bindTypeArgs` for the binding rules).  Resolution is transitive: an
 // instantiation resolved this way can resolve the next call down a chain of
-// generic calls, so rounds repeat until nothing new resolves.  A record tries
-// each outer instantiation once (`seen`), which bounds the rounds.
+// generic calls, so rounds repeat until nothing new resolves.  Termination:
+// a resolution whose arguments a record for that name already has is not
+// pushed again, so a recursive call resolving against its own list stops
+// adding once its concrete instantiation is registered (a record also tries
+// each outer instantiation once, `seen`, to avoid re-binding).
 function resolveNestedInstantiations(byName) {
-	const concrete = (args) =>
-		args.every((a) => {
-			const t = defaultType(a);
-			return Boolean(t) && !mentionsTypeParam(t);
-		});
+	// The argument lists already registered per name, so a resolution equal to
+	// one already present is not queued: a recursive call resolves against its
+	// own list, and pushing the same arguments again would grow the list by one
+	// record every round, forever.
+	const present = new Set();
+	for (const [name, records] of byName)
+		for (const rec of records)
+			if (concreteArgs(rec.args)) present.add(registeredKey(name, rec.args));
 	for (;;) {
 		// Resolutions buffer until the round ends: a recursive call resolves
 		// against its own list, which must not grow under the iteration.
 		const added = [];
-		for (const [name, records] of byName) {
-			for (const rec of records) {
-				if (!rec.ctx) continue;
-				rec.seen ??= new Set();
-				for (const outer of [...(byName.get(rec.ctx.name) ?? [])]) {
-					if (rec.seen.has(outer) || !concrete(outer.args)) continue;
-					rec.seen.add(outer);
-					const bound = rec.args.map((a) =>
-						bindTypeArgs(defaultType(a), rec.ctx.params, outer.args),
-					);
-					if (bound.some((b) => !b)) continue;
-					added.push([name, bound]);
-				}
-			}
-		}
+		for (const [name, records] of byName)
+			for (const rec of records)
+				if (rec.ctx) collectResolutions(rec, byName, name, present, added);
 		if (added.length === 0) break;
 		for (const [name, bound] of added) {
 			const list = byName.get(name);
@@ -1622,6 +1616,83 @@ function resolveNestedInstantiations(byName) {
 		}
 	}
 }
+
+// Every concrete instantiation of the record's enclosing declaration binds its
+// type parameters (see `bindTypeArgs`); each bound result the record does not
+// already have is queued for `resolveNestedInstantiations` to register.  A
+// record tries each outer instantiation once (`seen`).
+function collectResolutions(rec, byName, name, present, added) {
+	rec.seen ??= new Set();
+	for (const outer of [...(byName.get(rec.ctx.name) ?? [])]) {
+		if (rec.seen.has(outer) || !concreteArgs(outer.args)) continue;
+		rec.seen.add(outer);
+		const bound = rec.args.map((a) =>
+			bindTypeArgs(defaultType(a), rec.ctx.params, outer.args),
+		);
+		if (bound.some((b) => !b)) continue;
+		const key = registeredKey(name, bound);
+		if (present.has(key)) continue;
+		present.add(key);
+		added.push([name, bound]);
+	}
+}
+
+// Whether every type argument is a concrete type (see
+// `resolveNestedInstantiations`).
+const concreteArgs = (args) =>
+	args.every((a) => {
+		const t = defaultType(a);
+		return Boolean(t) && !mentionsTypeParam(t);
+	});
+
+// The dedupe key of one registered instantiation: its name and its arguments.
+const registeredKey = (name, args) => `${name}\u0000${typeArgsKey(args)}`;
+
+// A structural key of one type argument, for deduping resolved instantiations
+// (see `resolveNestedInstantiations`): equal arguments key equal, different
+// arguments key different.  Cycle-safe — a type met again while printing prints
+// `…` — so a recursive named or struct type keys without looping.
+function typeKey(t, seen = new Set()) {
+	if (!t || typeof t !== "object") return String(t);
+	if (seen.has(t)) return "…";
+	seen.add(t);
+	const k = (x) => typeKey(x, seen);
+	const key = TYPE_KEY_PARTS[t.kind];
+	return key ? key(t, k) : `other:${t.kind}`;
+}
+
+// One writer per type kind: the key of that kind, given the key of each of its
+// child types (`k`).
+const TYPE_KEY_PARTS = {
+	basic: (t) =>
+		`basic:${t.name}${t.alias ? `:${t.alias}` : ""}${t._declared ? ":declared" : ""}${t._tainted ? ":tainted" : ""}`,
+	typeParam: (t) => `param:${t.name}`,
+	untyped: (t) => `untyped:${t.base}${t.rune ? ":rune" : ""}`,
+	namespace: (t) => `ns:${t._pkg ?? ""}:${t.name}`,
+	named: (t, k) => `named:${t.name}[${(t.typeArgs ?? []).map(k).join(",")}]`,
+	pointer: (t, k) => `ptr:${k(t.base)}`,
+	slice: (t, k) => `slice:${k(t.elem)}`,
+	array: (t, k) => `array:${t.size}:${k(t.elem)}`,
+	map: (t, k) => `map:${k(t.key)}:${k(t.value)}`,
+	struct: (t, k) => {
+		const fields =
+			t._structFields ??
+			[...(t.fields ?? new Map())].map(([name, type]) => ({
+				names: [name],
+				type,
+			}));
+		return `struct:${structTypeKey({ _structFields: fields }, k)}`;
+	},
+	interface: (t, k) =>
+		`iface:${t.name ?? ""}:{${[...(t.methods ?? new Map())]
+			.map(([name, m]) => `${name}:${k(m)}`)
+			.join(";")}}`,
+	func: (t, k) =>
+		`func:(${(t.params ?? []).map(k).join(",")}):(${(t.returns ?? []).map(k).join(",")})`,
+	tuple: (t, k) => `tuple:(${(t.types ?? []).map(k).join(",")})`,
+};
+
+const typeArgsKey = (args) => args.map((t) => typeKey(t)).join(",");
 
 // The site type `t` with each type parameter bound to one instantiation's
 // type argument: a copy of `t` with the parameters replaced.  Null when an
