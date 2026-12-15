@@ -1036,9 +1036,22 @@ export class CodeGen {
 
 	_collectDecls(program) {
 		this._collectStructNames(program);
+		this._collectFnBodies(program);
 		const methods = this._collectMethodMap(program);
 		this._collectNamedWrappers(program, methods);
 		return methods;
+	}
+
+	// Bodies of top-level functions and methods by name (`name`, `Type.Name`):
+	// call sites consult them for the argument-copy decisions (see
+	// `_calleeWritesSliceElem` in expressions.js).
+	_collectFnBodies(program) {
+		this._fnBodies = new Map();
+		for (const d of program.decls) {
+			if (d.kind === "FuncDecl") this._fnBodies.set(d.name, d.body);
+			else if (d.kind === "MethodDecl")
+				this._fnBodies.set(`${d.recvType.name}.${d.name}`, d.body);
+		}
 	}
 
 	/** Marks a runtime helper (key of HELPER_MAP) as needed by the output. */

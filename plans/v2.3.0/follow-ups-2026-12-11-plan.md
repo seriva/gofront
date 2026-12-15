@@ -333,7 +333,7 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Files: `src/backend/js/index.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/language/value-semantics.test.js` (failing first)
   - Done when: the A35 repro prints `{1}`.
-- [ ] Task 9.2: Copy a slice element passed as an argument for a field-write callee.
+- [x] Task 9.2: Copy a slice element passed as an argument for a field-write callee.
   - Files: `src/backend/js/expressions.js`
   - Test: `test/unit/language/pointers.test.js` (failing first)
   - Done when: `fw(xs[0], xs)` prints `{1}`, and the `keep(x)` then `x.A = 9` form prints `{1}`.

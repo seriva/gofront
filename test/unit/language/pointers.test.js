@@ -4,6 +4,7 @@ import {
 	assertContains,
 	assertEqual,
 	assertErrorContains,
+	assertJsTargetsOutput,
 	assertProgramOutput,
 	compile,
 	runJs,
@@ -672,6 +673,30 @@ func main() {
 // ── Element pointers survive whole-element stores ──
 
 section("Element pointers and whole-element stores");
+
+test("a slice element argument to a field-write callee is a copy (js, both)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+func fw(s S, xs []S) { xs[0].A = 9; fmt.Println(s) }
+
+func main() {
+	xs := []S{{1}, {2}}
+	fw(xs[0], xs)
+	x := S{1}
+	keep := func(x S) func() { return func() { fmt.Println(x) } }
+	f := keep(x)
+	x.A = 9
+	f()
+}
+`,
+		"{1}\n{1}\n",
+	);
+});
 
 test("a pointer into a slice from a callee sees a later element store", async () => {
 	await assertAllTargetsOutput(

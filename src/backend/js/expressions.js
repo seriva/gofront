@@ -5,12 +5,13 @@ import {
 	comparesToNil,
 	computeAnonStructStubs,
 	declaresVar,
+	elementTypeKey,
 	fnMutates,
 	nodeMutatesVar,
 	rootIdentName,
 	someChild,
 } from "../../lower/index.js";
-import { hasCallOrReceive } from "../../lower/walk.js";
+import { forEachChild, hasCallOrReceive } from "../../lower/walk.js";
 import { constIntValue } from "../../typechecker/const-fold.js";
 import {
 	anyKind,
@@ -2275,9 +2276,108 @@ export const expressionGenMethods = {
 		// A dynamic call (a method of an `any` value) calls JavaScript.
 		if (ft?.kind !== "func") return false;
 		if (this._readsSharedStorage(expr.args[i])) return true;
+		if (this._calleeWritesSliceElem(expr, i)) return true;
 		const params = ft.params ?? [];
 		if (ft.variadic && i >= params.length - 1) return true;
 		return params[i]?.kind === "typeParam";
+	},
+
+	// `fw(xs[0], xs)` where the callee writes into a slice element of the
+	// argument's element type (`xs[0].A = 9`, `xs[0] = …`, or through a
+	// closure): the element's storage is shared with the slice the callee
+	// holds — its entry copy of the slice is shallow, as Go's slices are — and
+	// the argument would alias it, so the caller passes a copy.
+	_calleeWritesSliceElem(expr, i) {
+		const arg = expr.args[i];
+		if (arg.kind !== "IndexExpr" || arg._mapValueType) return false;
+		if (this._refKind(arg.expr._type) !== "slice") return false;
+		const body = this._calleeBodyOf(expr);
+		if (!body) return false;
+		return this._bodyWritesSliceElem(body, elementTypeKey(arg._type));
+	},
+
+	// The body of the callee of `expr`: a local closure variable bound to a
+	// FuncLit in the current function's body, else a top-level function or
+	// method by name (`Type.Name`).  Null when no body is known (a parameter,
+	// a field, an import): the call is dynamic and nothing is decided.
+	_calleeBodyOf(expr) {
+		const f = expr.func;
+		if (!f) return null;
+		if (f.kind === "Ident")
+			return this._localFuncLitBody(f.name) ?? this._fnBodies?.get(f.name);
+		if (f.kind !== "SelectorExpr" || f._isMethodExpr) return null;
+		const recv = this._resolveRecvName(f.expr?._type);
+		return recv ? (this._fnBodies?.get(`${recv}.${f.field}`) ?? null) : null;
+	},
+
+	// The body of the FuncLit bound to `name` by `:=` or `=` in the current
+	// function's body, or null.
+	_localFuncLitBody(name) {
+		const body = this._fnCtx?.body;
+		if (!body) return null;
+		let found = null;
+		const visit = (node) => {
+			if (found || !node || typeof node !== "object") return;
+			if (Array.isArray(node)) {
+				for (const n of node) visit(n);
+				return;
+			}
+			if (node.kind === "DefineStmt" || node.kind === "AssignStmt") {
+				const k = node.lhs?.findIndex(
+					(l) => l.kind === "Ident" && l.name === name,
+				);
+				if (k >= 0 && node.rhs?.[k]?.kind === "FuncLit") {
+					found = node.rhs[k].body;
+					return;
+				}
+			}
+			forEachChild(node, visit);
+		};
+		visit(body);
+		return found;
+	},
+
+	// True when any assignment or `++`/`--` in `body` writes into a slice
+	// element whose type prints as `key` (a type built from a type parameter
+	// matches any key, as `_elemTypeShared` does).
+	_bodyWritesSliceElem(body, key) {
+		let hit = false;
+		const visit = (node) => {
+			if (hit || !node || typeof node !== "object") return;
+			if (Array.isArray(node)) {
+				for (const n of node) visit(n);
+				return;
+			}
+			if (
+				(node.kind === "AssignStmt" || node.kind === "IncDecStmt") &&
+				this._lhsWritesSliceElem(
+					node.kind === "AssignStmt" ? node.lhs : [node.expr],
+					key,
+				)
+			)
+				hit = true;
+			forEachChild(node, visit);
+		};
+		visit(body);
+		return hit;
+	},
+
+	// True when one of the `lhs` paths goes through a slice element of a type
+	// printing as `key` (`xs[0]`, `xs[0].A`, `xs[0].B.C`).
+	_lhsWritesSliceElem(lhs, key) {
+		return lhs?.some((l) => {
+			for (let e = l; e; ) {
+				if (e.kind === "ParenExpr" || e.kind === "SelectorExpr") e = e.expr;
+				else if (e.kind === "IndexExpr") {
+					if (!e._mapValueType && this._refKind(e.expr._type) === "slice") {
+						const k = elementTypeKey(e._type);
+						if (k === "*" || key === "*" || k === key) return true;
+					}
+					e = e.expr;
+				} else break;
+			}
+			return false;
+		});
 	},
 
 	// A call of a browser API the `gofront/*` declarations type: a global
