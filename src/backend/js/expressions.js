@@ -5,12 +5,13 @@ import {
 	comparesToNil,
 	computeAnonStructStubs,
 	declaresVar,
+	elementTypeKey,
 	fnMutates,
 	nodeMutatesVar,
 	rootIdentName,
 	someChild,
 } from "../../lower/index.js";
-import { hasCallOrReceive } from "../../lower/walk.js";
+import { forEachChild, hasCallOrReceive } from "../../lower/walk.js";
 import { constIntValue } from "../../typechecker/const-fold.js";
 import {
 	anyKind,
@@ -2162,10 +2163,11 @@ export const expressionGenMethods = {
 	// whole-value store reached another way writes into in place (the
 	// storage `_isStableStore` keeps): a value behind a pointer, a slice
 	// element of a type some code points into (`_elemTypeShared`), or a
-	// variable that other code may reach (`_rootMayBeShared`, or a variable
-	// of another package).  A parameter or receiver the callee does not copy
-	// would see such a store made during the call, or after it by whatever
-	// keeps the value, so the caller passes a copy.
+	// variable that other code may reach (`_rootMayBeShared`, a variable
+	// some closure or the enclosing function writes into in place, or a
+	// variable of another package).  A parameter or receiver the callee does
+	// not copy would see such a store made during the call, or after it by
+	// whatever keeps the value, so the caller passes a copy.
 	_readsSharedStorage(e) {
 		while (e) {
 			if (e.kind === "ParenExpr") e = e.expr;
@@ -2182,7 +2184,12 @@ export const expressionGenMethods = {
 				if (k === "slice" && this._elemTypeShared(e._type)) return true;
 				e = e.expr;
 			} else if (e.kind === "UnaryExpr") return e.op === "*";
-			else if (e.kind === "Ident") return this._rootMayBeShared(e);
+			else if (e.kind === "Ident")
+				// A field or element store (`x.A = …`, `arr[0] = …`) writes
+				// into the variable's storage in place, including from a closure
+				// the call runs or from an enclosing function's body: a
+				// parameter aliasing it would see the store.
+				return this._rootMayBeShared(e) || this._fnChainMutates(e.name);
 			else return false;
 		}
 		return false;
@@ -2270,9 +2277,235 @@ export const expressionGenMethods = {
 		// A dynamic call (a method of an `any` value) calls JavaScript.
 		if (ft?.kind !== "func") return false;
 		if (this._readsSharedStorage(expr.args[i])) return true;
+		if (this._calleeWritesSliceElem(expr, i)) return true;
 		const params = ft.params ?? [];
 		if (ft.variadic && i >= params.length - 1) return true;
 		return params[i]?.kind === "typeParam";
+	},
+
+	// `fw(xs[0], xs)` where the callee writes into a slice element of the
+	// argument's element type (`xs[0].A = 9`, `xs[0] = …`, or through a
+	// closure): the element's storage is shared with the slice the callee
+	// holds — its entry copy of the slice is shallow, as Go's slices are — and
+	// the argument would alias it, so the caller passes a copy.
+	_calleeWritesSliceElem(expr, i) {
+		const arg = expr.args[i];
+		if (arg.kind !== "IndexExpr" || arg._mapValueType) return false;
+		if (this._refKind(arg.expr._type) !== "slice") return false;
+		const body = this._calleeBodyOf(expr);
+		if (!body) return false;
+		return this._bodyWritesSliceElem(body, elementTypeKey(arg._type));
+	},
+
+	// The body of the callee of `expr`: a local closure variable bound to a
+	// FuncLit, a method value or a method expression on a concrete type, or a
+	// chain of such bindings in the current function's body, else a top-level
+	// function, method, package-level `var` FuncLit or package-level method
+	// value by name (`Type.Name`).  Null when no body is known (a parameter,
+	// a field, an import, an interface method value): the call is dynamic and
+	// nothing is decided.
+	_calleeBodyOf(expr) {
+		const f = expr.func;
+		if (!f) return null;
+		if (f.kind === "Ident")
+			return this._localFuncLitBody(f.name) ?? this._fnBodies?.get(f.name);
+		if (f.kind !== "SelectorExpr") return null;
+		// A method expression (`T.fw`, `(*T).fw`) names the method on its
+		// receiver type directly.
+		if (f._isMethodExpr) return this._methodBodyOn(f._methodExprRecv, f.field);
+		return this._methodBodyOn(f.expr?._type, f.field);
+	},
+
+	// The body of method `name` on receiver type `recvType`: `Type.Name` when
+	// `recvType` declares the method, else the body of the embedded type that
+	// declares it when `recvType`'s struct promotes the method (at any depth,
+	// through embedded pointers).  Null when nothing is declared on a concrete
+	// type: an interface, a type parameter or an unknown receiver dispatches
+	// when the value runs, so nothing is decided.
+	_methodBodyOn(recvType, name) {
+		const recv = this._resolveRecvName(recvType);
+		const direct = recv ? this._fnBodies?.get(`${recv}.${name}`) : null;
+		if (direct) return direct;
+		for (const st of this._promotionSources(recvType)) {
+			const source = promotedMethods.get(st)?.get(name)?.source;
+			const decl = source?._methodDecl;
+			const body = decl
+				? (this._fnBodies?.get(`${decl.recvType.name}.${name}`) ?? null)
+				: null;
+			if (body) return body;
+		}
+		return null;
+	},
+
+	// The struct objects whose promotion record can name a method selected on
+	// `recvType`: its own underlying struct (derefed through pointers), and —
+	// for a generic instance — its generic declaration's base underlying,
+	// whose record survives: an instance's own record can be empty because its
+	// methods map holds substituted copies of the promoted methods, which the
+	// checker's pass reads as the struct declaring them itself.
+	_promotionSources(recvType) {
+		const out = [];
+		let u = this._underlyingOf(recvType);
+		if (u?.kind === "pointer") u = this._underlyingOf(u.base);
+		if (u?.kind === "struct") out.push(u);
+		const declName = recvType?._genericOf?.declNode?.name;
+		const gen = declName ? this.checker?.types?.get(declName) : null;
+		if (gen && gen !== recvType) {
+			const base = this._underlyingOf(gen);
+			if (base?.kind === "struct" && !out.includes(base)) out.push(base);
+		}
+		return out;
+	},
+
+	// True when `name` is written into in place by the current function's body
+	// or by an enclosing function's body: at a call site inside a nested
+	// closure the store may live in an outer function, so the walk continues
+	// up the `_fnCtx` chain (as `_fnMutates` does for `addrOnly`), stopping
+	// where `name` is shadowed by the current function's own declaration or
+	// parameter.
+	_fnChainMutates(name) {
+		if (this._fnMutates(name)) return true;
+		const ctx = this._fnCtx;
+		if (!ctx?.parent || ctx.ownParams?.has(name) || declaresVar(ctx.body, name))
+			return false;
+		const saved = this._fnCtx;
+		this._fnCtx = ctx.parent;
+		try {
+			return this._fnChainMutates(name);
+		} finally {
+			this._fnCtx = saved;
+		}
+	},
+
+	// The body of the FuncLit, method value or method expression bound to `name`
+	// by `:=`, `=` or a local `var` in the current function's body, or null.
+	// `resolving` names whose bindings are mid-resolution up the right-hand-side
+	// chain, so a chain cannot revisit one; the walk up enclosing scopes keeps
+	// searching the same name in a new scope.
+	_localFuncLitBody(name, resolving = new Set()) {
+		const ctx = this._fnCtx;
+		if (!ctx) return null;
+		const found = this._funcLitBodyBoundIn(ctx.body, name, resolving);
+		if (found) return found;
+		// A call site in a nested closure can call a closure its enclosing
+		// function binds: walk up the chain like `_fnMutates` does for
+		// `addrOnly`, stopping where `name` is shadowed here.
+		if (!ctx.parent || ctx.ownParams?.has(name) || declaresVar(ctx.body, name))
+			return null;
+		const saved = this._fnCtx;
+		this._fnCtx = ctx.parent;
+		try {
+			return this._localFuncLitBody(name, resolving);
+		} finally {
+			this._fnCtx = saved;
+		}
+	},
+
+	_funcLitBodyBoundIn(body, name, resolving = new Set()) {
+		let found = null;
+		const visit = (node) => {
+			if (found || !node || typeof node !== "object") return;
+			if (Array.isArray(node)) {
+				for (const n of node) visit(n);
+				return;
+			}
+			if (node.kind === "DefineStmt" || node.kind === "AssignStmt") {
+				const k = node.lhs?.findIndex(
+					(l) => l.kind === "Ident" && l.name === name,
+				);
+				if (k >= 0) {
+					const bound = this._boundRhsBody(
+						node.rhs?.[k],
+						new Set([...resolving, name]),
+					);
+					if (bound) {
+						found = bound;
+						return;
+					}
+				}
+			} else if (node.kind === "VarDecl") {
+				for (const entry of node.decls ?? []) {
+					const k = entry.names?.findIndex((l) => l === name);
+					if (k >= 0) {
+						const bound = this._boundRhsBody(
+							entry.value?.[k],
+							new Set([...resolving, name]),
+						);
+						if (bound) {
+							found = bound;
+							return;
+						}
+					}
+				}
+			}
+			forEachChild(node, visit);
+		};
+		visit(body);
+		return found;
+	},
+
+	// The body a `:=`, `=` or `var` right-hand side `rhs` binds: a FuncLit, a
+	// method value or method expression on a concrete type, or — when the side
+	// names another function-typed binding (`mv2 := mv`, `var h = mv`) — that
+	// binding's body, following the chain through enclosing functions like a
+	// callee name does; a name with no local binding falls back to a
+	// package-level function, method or collected `var` (`m := pf`).  A name
+	// already mid-resolution in `resolving` is a chain back to itself and
+	// decides nothing.  Null when nothing resolves statically.
+	_boundRhsBody(rhs, resolving) {
+		if (!rhs) return null;
+		if (rhs.kind === "FuncLit") return rhs.body;
+		const mv = this._methodValueBody(rhs);
+		if (mv) return mv;
+		if (rhs.kind === "Ident" && !resolving.has(rhs.name)) {
+			const local = this._localFuncLitBody(rhs.name, resolving);
+			if (local) return local;
+			return this._fnBodies?.get(rhs.name) ?? null;
+		}
+		return null;
+	},
+
+	// True when any assignment or `++`/`--` in `body` writes into a slice
+	// element whose type prints as `key` (a type built from a type parameter
+	// matches any key, as `_elemTypeShared` does).
+	_bodyWritesSliceElem(body, key) {
+		let hit = false;
+		const visit = (node) => {
+			if (hit || !node || typeof node !== "object") return;
+			if (Array.isArray(node)) {
+				for (const n of node) visit(n);
+				return;
+			}
+			if (
+				(node.kind === "AssignStmt" || node.kind === "IncDecStmt") &&
+				this._lhsWritesSliceElem(
+					node.kind === "AssignStmt" ? node.lhs : [node.expr],
+					key,
+				)
+			)
+				hit = true;
+			forEachChild(node, visit);
+		};
+		visit(body);
+		return hit;
+	},
+
+	// True when one of the `lhs` paths goes through a slice element of a type
+	// printing as `key` (`xs[0]`, `xs[0].A`, `xs[0].B.C`).
+	_lhsWritesSliceElem(lhs, key) {
+		return lhs?.some((l) => {
+			for (let e = l; e; ) {
+				if (e.kind === "ParenExpr" || e.kind === "SelectorExpr") e = e.expr;
+				else if (e.kind === "IndexExpr") {
+					if (!e._mapValueType && this._refKind(e.expr._type) === "slice") {
+						const k = elementTypeKey(e._type);
+						if (k === "*" || key === "*" || k === key) return true;
+					}
+					e = e.expr;
+				} else break;
+			}
+			return false;
+		});
 	},
 
 	// A call of a browser API the `gofront/*` declarations type: a global
