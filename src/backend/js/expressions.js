@@ -1575,6 +1575,20 @@ export const expressionGenMethods = {
 				return `((__v) => (${this._typeParamIsStructJs(tp.name)} ? __ifp(__v) : __v))(${js})`;
 			}
 		}
+		// `&T{…}` for a type parameter `T`: the pointer to an erased value has
+		// the same shape `new(T)` gives (see `_newOfTypeParam`) — a struct
+		// instantiation is its own marked pointer, anything else a `{ value }`
+		// box around it.
+		if (
+			operand.kind === "CompositeLit" &&
+			operand._type?.kind === "typeParam"
+		) {
+			const factory = this._typeParamZeroFactory(operand._type.name);
+			if (factory) {
+				this.useHelper("ifaceBox");
+				return `((__v) => (${this._typeParamIsStructJs(operand._type.name)} ? __ifp(__v) : { value: __v }))(${this.genExpr(operand)})`;
+			}
+		}
 		if (this._isStructType(operand._type) || this._isStructExpr(operand)) {
 			return this._markAnonStructPtr(operand._type, this.genExpr(operand));
 		}
@@ -1596,6 +1610,14 @@ export const expressionGenMethods = {
 		if (operand.kind === "SelectorExpr") {
 			const obj = this.genExpr(operand.expr);
 			const field = jsMemberName(operand.field);
+			// A struct-typed type-parameter field is its own pointer (the same
+			// split the IndexExpr case below makes): only the other instantiations
+			// need the get/set wrapper around the field slot.
+			const tp = operand._type;
+			if (tp?.kind === "typeParam" && this._typeParamZeroFactory(tp.name)) {
+				this.useHelper("ifaceBox");
+				return `((__o) => (${this._typeParamIsStructJs(tp.name)} ? __ifp(__o.${field}) : Object.defineProperties({ get value() { return __o.${field}; }, set value(v) { __o.${field} = v; } }, { __target: { value: __o }, __index: { value: "${field}" } })))(${obj})`;
+			}
 			return `((__o) => Object.defineProperties({ get value() { return __o.${field}; }, set value(v) { __o.${field} = v; } }, { __target: { value: __o }, __index: { value: "${field}" } }))(${obj})`;
 		}
 		// For non-boxed vars (primitives, etc.), wrap in { value: x }
@@ -3694,6 +3716,8 @@ export const expressionGenMethods = {
 	},
 
 	_genFallbackCompositeLit(expr) {
+		const tpLit = this._genTypeParamStructLit(expr);
+		if (tpLit !== null) return tpLit;
 		if (this._isMapLit(expr))
 			return `{ ${this._genMapLitEntries(expr.elems)} }`;
 		const at = this._litIndexedShape(expr);
@@ -3756,6 +3780,8 @@ export const expressionGenMethods = {
 	},
 
 	_genPositionalStructLit(typeName, expr) {
+		const tpLit = this._genTypeParamStructLit(expr);
+		if (tpLit !== null) return tpLit;
 		const fields = this.getStructFields(typeName);
 		const generic = this._genGenericStructLit(fields, expr);
 		if (generic) return generic;
@@ -3929,6 +3955,39 @@ export const expressionGenMethods = {
 	// Literals whose type expression is not the class to construct: a generic
 	// alias `A[X]{…}`, an anonymous `struct{…}{…}`, or `P{…}` for
 	// `type P = struct{…}`. Null for every other literal.
+	// `T{…}` for a type parameter `T` whose core type is a struct: the erased
+	// value is the instantiation's own object, so the literal is the zero value
+	// of the instantiation (its factory, `$z_T`) with the written fields set;
+	// the omitted ones are already zero.  Null for every other literal.
+	// A composite literal of a type parameter whose core type is a struct
+	// (`T{…}` for `T ~struct{…}`).  Its keyed elements' keys name the
+	// instantiation's fields, so renaming must leave them alone (see
+	// `_markStructKeys`): a key that matches a class binding or a JS
+	// reserved name would otherwise be renamed and miss the field.
+	_isTypeParamStructLit(expr) {
+		if (expr._type?.kind !== "typeParam") return false;
+		let core = expr._coreType;
+		while (core?.kind === "named") core = core.underlying;
+		return core?.kind === "struct";
+	},
+
+	_genTypeParamStructLit(expr) {
+		if (!this._isTypeParamStructLit(expr)) return null;
+		const factory = this._typeParamZeroFactory(expr._type.name);
+		if (!factory) return null;
+		const fields = expr.elems.map((e) => {
+			const name =
+				e._positionalField ??
+				(e.kind === "KeyValueExpr" ? (e.key.name ?? null) : null);
+			if (!name) return null;
+			return `${jsMemberName(name)}: ${this.genValueExpr(
+				e.kind === "KeyValueExpr" ? e.value : e,
+			)}`;
+		});
+		if (fields.some((f) => f === null)) return null;
+		return `Object.assign(${factory}(), { ${fields.join(", ")} })`;
+	},
+
 	_genAliasLit(t, typeName, expr) {
 		if (t.kind === "GenericTypeName" || t.kind === "InstantiationExpr")
 			return this._genGenericAliasLit(typeName, expr);
@@ -3977,6 +4036,8 @@ export const expressionGenMethods = {
 	_genImplicitCompositeLit(expr) {
 		// An elided `&T` (`[]*T{{1}}`) is built as `&T{1}` (elidedAddressOf).
 		const lit = expr._type;
+		const tpLit = this._genTypeParamStructLit(expr);
+		if (tpLit !== null) return tpLit;
 		const typeName = lit?.name ?? lit?.underlying?.name;
 		if (typeName && this.structNames.has(typeName)) {
 			return this._genPositionalStructLit(typeName, expr);

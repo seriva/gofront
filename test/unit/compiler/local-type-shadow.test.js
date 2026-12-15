@@ -6,6 +6,7 @@ import {
 	assertAllTargetsOutput,
 	assertEqual,
 	compileHybridProject,
+	runProgram,
 	section,
 	test,
 } from "../helpers.js";
@@ -67,6 +68,39 @@ ${body}
 		});
 	}
 }
+
+section("Locals named like an imported package's struct type");
+
+test("a local named like an imported struct type does not shadow its class binding", async () => {
+	const out = await runProgram(
+		`package main
+
+import (
+	"fmt"
+	"./a"
+)
+
+func main() {
+	T := 3
+	var v a.T
+	v.V = 2
+	fmt.Println(T, v.V, a.X)
+}
+`,
+		{
+			target: "js",
+			files: {
+				"a/a.go": `package a
+
+type T struct{ V int }
+
+var X = 1
+`,
+			},
+		},
+	);
+	assertEqual(out, "3 2 1\n");
+});
 
 section("Function-local types named after JS built-ins");
 

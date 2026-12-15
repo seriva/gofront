@@ -339,15 +339,15 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Done when: `fw(xs[0], xs)` prints `{1}`, and the `keep(x)` then `x.A = 9` form prints `{1}`.
 
 ### Phase 10: JS generics codegen (`js-class-binding`, `js-tp-struct-lit`, `js-tp-field-addr`)
-- [ ] Task 10.1: Keep a local named like an imported struct type from shadowing the class binding.
+- [x] Task 10.1: Keep a local named like an imported struct type from shadowing the class binding.
   - Files: `src/backend/js/index.js`
   - Test: `test/unit/compiler/local-type-shadow.test.js` (failing first)
   - Done when: the A16 repro prints `3 2 1` on `js`.
-- [ ] Task 10.2: Emit a struct literal of a type-parameter type with the instantiated type.
+- [x] Task 10.2: Emit a struct literal of a type-parameter type with the instantiated type.
   - Files: `src/backend/js/expressions.js`
   - Test: `test/unit/types/generics.test.js` (failing first)
   - Done when: `st[P](4).Get()` prints `40` for both the keyed `T{A: a}` and positional `T{a}` forms on `js`/`both`.
-- [ ] Task 10.3: Take the address of a struct-typed type-parameter field without an accessor call.
+- [x] Task 10.3: Take the address of a struct-typed type-parameter field without an accessor call.
   - Files: `src/backend/js/expressions.js`
   - Test: `test/unit/language/pointers.test.js` (failing first)
   - Done when: `rd(S{13})` (`p := &g.V; return *p`) prints `{13}`.
