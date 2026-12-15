@@ -1900,6 +1900,30 @@ func main() { fmt.Println(elem(1, 2)) }`).js,
 	);
 });
 
+section("Type-parameter field addresses");
+
+test("address of a struct-typed type-parameter field dereferences to the value", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ N int }
+
+type G[E any] struct{ V E }
+
+func rd[E any](v E) E {
+	g := G[E]{V: v}
+	p := &g.V
+	return *p
+}
+
+func main() { fmt.Println(rd(S{13})) }
+`,
+		"{13}\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

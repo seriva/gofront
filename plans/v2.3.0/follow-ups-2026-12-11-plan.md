@@ -343,11 +343,11 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Files: `src/backend/js/index.js`
   - Test: `test/unit/compiler/local-type-shadow.test.js` (failing first)
   - Done when: the A16 repro prints `3 2 1` on `js`.
-- [ ] Task 10.2: Emit a struct literal of a type-parameter type with the instantiated type.
+- [x] Task 10.2: Emit a struct literal of a type-parameter type with the instantiated type.
   - Files: `src/backend/js/expressions.js`
   - Test: `test/unit/types/generics.test.js` (failing first)
   - Done when: `st[P](4).Get()` prints `40` for both the keyed `T{A: a}` and positional `T{a}` forms on `js`/`both`.
-- [ ] Task 10.3: Take the address of a struct-typed type-parameter field without an accessor call.
+- [x] Task 10.3: Take the address of a struct-typed type-parameter field without an accessor call.
   - Files: `src/backend/js/expressions.js`
   - Test: `test/unit/language/pointers.test.js` (failing first)
   - Done when: `rd(S{13})` (`p := &g.V; return *p`) prints `{13}`.

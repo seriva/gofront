@@ -1610,6 +1610,14 @@ export const expressionGenMethods = {
 		if (operand.kind === "SelectorExpr") {
 			const obj = this.genExpr(operand.expr);
 			const field = jsMemberName(operand.field);
+			// A struct-typed type-parameter field is its own pointer (the same
+			// split the IndexExpr case below makes): only the other instantiations
+			// need the get/set wrapper around the field slot.
+			const tp = operand._type;
+			if (tp?.kind === "typeParam" && this._typeParamZeroFactory(tp.name)) {
+				this.useHelper("ifaceBox");
+				return `((__o) => (${this._typeParamIsStructJs(tp.name)} ? __ifp(__o.${field}) : Object.defineProperties({ get value() { return __o.${field}; }, set value(v) { __o.${field} = v; } }, { __target: { value: __o }, __index: { value: "${field}" } })))(${obj})`;
+			}
 			return `((__o) => Object.defineProperties({ get value() { return __o.${field}; }, set value(v) { __o.${field} = v; } }, { __target: { value: __o }, __index: { value: "${field}" } }))(${obj})`;
 		}
 		// For non-boxed vars (primitives, etc.), wrap in { value: x }
