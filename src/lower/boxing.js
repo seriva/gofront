@@ -1,7 +1,7 @@
 // src/lower/boxing.js
 // Identifies address-taken scalar variables that require heap boxing ({ value: x }).
 
-import { forEachChild } from "./walk.js";
+import { forEachChild, forEachTemplGo } from "./walk.js";
 
 export function isReferenceType(t) {
 	if (!t) return false;
@@ -42,6 +42,33 @@ export function scanAddressTaken(
 	return boxedVars;
 }
 
+// Scan a `.templ` body for `_addressTaken` idents on scalars, like
+// `scanAddressTaken` does for a function body: the parsed Go a templ node
+// keeps in non-enumerable props (`expr`, `exprs`, `forStmt`; see
+// parser/templ.js) is visited too, so a handler's `&x` on a parameter or a
+// `for` variable boxes it.
+export function scanTemplAddressTaken(
+	node,
+	boxedVars = new Set(),
+	key = (ident) => ident.name,
+) {
+	if (!node || typeof node !== "object") return boxedVars;
+	if (Array.isArray(node)) {
+		for (const child of node) scanTemplAddressTaken(child, boxedVars, key);
+		return boxedVars;
+	}
+	// &x — the operand ident will have _addressTaken set by typechecker
+	if (node.kind === "Ident" && node._addressTaken) {
+		const t = node._type;
+		if (t && !isReferenceType(t)) {
+			boxedVars.add(key(node));
+		}
+	}
+	forEachChild(node, (child) => scanTemplAddressTaken(child, boxedVars, key));
+	forEachTemplGo(node, (child) => scanTemplAddressTaken(child, boxedVars, key));
+	return boxedVars;
+}
+
 // Whether `recv.method()` on a variable of defined non-struct type `type` takes
 // the variable's address (a pointer-receiver method of a named scalar, slice,
 // map or array type).
@@ -64,15 +91,20 @@ function ptrRecvTarget(n) {
 }
 
 // Keys (see `boxKey`) of the variables `node` takes the address of, `x.M()` on a pointer
-// receiver method of a defined non-struct type included.
+// receiver method of a defined non-struct type included.  The parsed Go a
+// `.templ` node keeps in non-enumerable props is visited too
+// (`scanTemplAddressTaken`'s reach), so a handler's `&x` or `x.M()` addresses
+// the variable like in a function body — a global a handler boxes is declared
+// boxed (`{ value: … }`) wherever `boxedGlobalNames` reads it.
 export function scanAddressedNames(node, into = new Set()) {
-	scanAddressTaken(node, into, boxKey);
+	scanTemplAddressTaken(node, into, boxKey);
 	const visit = (n) => {
 		if (!n || typeof n !== "object") return;
 		if (Array.isArray(n)) return n.forEach(visit);
 		const name = ptrRecvTarget(n);
 		if (name) into.add(name);
 		forEachChild(n, visit);
+		forEachTemplGo(n, visit);
 	};
 	visit(node);
 	return into;
