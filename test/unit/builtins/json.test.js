@@ -2570,6 +2570,26 @@ func main() { ops[int16](4) }`);
 	assertEqual(runJs(js), "[0,0,0] <nil>");
 });
 
+test("a slice made in a generic method marshals as its instantiated type", () => {
+	const { js, errors } = compile(`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+type G[E ~int16] struct{}
+
+func (g G[E]) Make() {
+	u := make([]E, 2)
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+}
+
+func main() { g := G[int16]{}; g.Make() }`);
+	assertEqual(errors.length, 0);
+	assertEqual(runJs(js), "[0,0] <nil>");
+});
+
 test("a slice passed to a generic function marshals as its instantiated type", () => {
 	const { js, errors } = compile(`package main
 import (

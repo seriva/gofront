@@ -1481,12 +1481,28 @@ function isStreamCall(node) {
 	return null;
 }
 
+// The generic declaration a json site's enclosing body shares with its
+// instances, when there is one: a generic function carries its type parameters
+// on the FuncDecl; a method carries them on its receiver's type
+// (`func (g G[E]) M()`), so its site gets a pseudo declaration keyed
+// `G.M` with the parameters its receiver binds (see `_receiverTypeParams`).
+// A site inside one is shared by every instance, so its argument types
+// mention those parameters.
+function genericSiteDecl(d, checker) {
+	if (d?.kind === "FuncDecl" && d.typeParams?.length) return d;
+	if (d?.kind !== "MethodDecl") return null;
+	const recvNamed = checker.types.get(d.recvType?.name);
+	const generic = recvNamed?._generic;
+	if (!generic?.typeParams?.length) return null;
+	return {
+		name: `${recvNamed.name}.${d.name}`,
+		typeParams: checker._receiverTypeParams(d, generic),
+	};
+}
+
 // Finds `json.Marshal/MarshalIndent/Unmarshal` call sites in the checked
-// programs, and a diagnostic for each use of them that is not a call.  Each
-// site carries the generic declaration enclosing it (`decl`), when there is
-// one: a site inside a generic function is shared by every instance, so its
-// argument types mention that declaration's type parameters.
-function findSites(programs) {
+// programs, and a diagnostic for each use of them that is not a call.
+function findSites(programs, checker) {
 	const sites = [];
 	const diagnostics = [];
 	for (const p of programs) {
@@ -1494,7 +1510,7 @@ function findSites(programs) {
 		const callees = new Set();
 		const refs = [];
 		for (const d of p.decls ?? []) {
-			const decl = d?.kind === "FuncDecl" && d.typeParams?.length ? d : null;
+			const decl = genericSiteDecl(d, checker);
 			walkNodes(d, (node) => {
 				if (isJsonCall(node, aliases)) {
 					sites.push({ call: node, fn: node.func.field, program: p, decl });
@@ -1520,18 +1536,33 @@ function findSites(programs) {
 	return { sites, diagnostics };
 }
 
-// The type arguments every call passes to each generic function, by the
-// function's name: a json site inside one collects the types its instances
-// encode (see `bindTypeArgs`).
-function collectInstantiations(programs) {
+// The type arguments every call passes to each generic function or method,
+// by the declaration's key (the function's name, or `G.M` for a method, as
+// `genericSiteDecl` keys them): a json site inside one collects the types its
+// instances encode (see `bindTypeArgs`).  A method call carries no type
+// arguments of its own; its instantiated receiver's type arguments are the
+// instantiation (`g.Make()` on `G[int16]` passes `[int16]`).
+function collectInstantiations(programs, checker) {
 	const byName = new Map();
+	const note = (name, args) => {
+		const list = byName.get(name);
+		if (list) list.push(args);
+		else byName.set(name, [args]);
+	};
 	for (const p of programs)
 		walkNodes(p.decls, (node) => {
 			const name = node._genericFnType?.name;
-			if (!name || !node._typeArgs?.length) return;
-			const list = byName.get(name);
-			if (list) list.push(node._typeArgs);
-			else byName.set(name, [node._typeArgs]);
+			if (name && node._typeArgs?.length) {
+				note(name, node._typeArgs);
+				return;
+			}
+			if (node.kind !== "CallExpr" || node.func?.kind !== "SelectorExpr")
+				return;
+			const recv = node.func.expr?._type;
+			const base = recv?.kind === "pointer" ? recv.base : recv;
+			if (base?.kind !== "named" || !base.typeArgs?.length) return;
+			if (!checker.types.get(base.name)?._generic) return;
+			note(`${base.name}.${node.func.field}`, base.typeArgs);
 		});
 	return byName;
 }
@@ -1661,13 +1692,13 @@ function noteJsonUse(options, sites, diagnostics, checker) {
 // when it has none; otherwise { body, imports, diagnostics } and marks each call's
 // SelectorExpr with `_genEntry`, the entry point the WASM link calls instead.
 export function generateJsonCodecs(programs, checker, pkgName, options = {}) {
-	const { sites, diagnostics } = findSites(programs);
+	const { sites, diagnostics } = findSites(programs, checker);
 	const registerOnly = !noteJsonUse(options, sites, diagnostics, checker);
 	if (registerOnly && !jsonTargets(checker).some((t) => options.jsonBuild?.[t]))
 		return null;
 	const qualifiers = new Map();
 	const gen = new JsonCodecGen(checker, pkgName, qualifiers, programs);
-	const instantiations = collectInstantiations(programs);
+	const instantiations = collectInstantiations(programs, checker);
 	if (registerOnly) {
 		gen.registerOnly = true;
 		gen.flagDynamic();
