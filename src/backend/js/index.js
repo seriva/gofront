@@ -1045,8 +1045,11 @@ export class CodeGen {
 	// Bodies of top-level functions and methods by name (`name`, `Type.Name`):
 	// call sites consult them for the argument-copy decisions (see
 	// `_calleeWritesSliceElem` in expressions.js).  A package-level `var`
-	// bound to a FuncLit, or to a method value on a statically known concrete
-	// type, resolves statically like a FuncDecl and is collected too.
+	// bound to a FuncLit, to a method value or method expression on a statically
+	// known concrete type, or to another collected name (`var g = f`, in any
+	// declaration order — Go resolves package var initialisation by dependency),
+	// resolves statically like a FuncDecl and is collected too; alias passes
+	// run until nothing new is collected, so a forward reference works.
 	_collectFnBodies(program) {
 		this._fnBodies = new Map();
 		for (const d of program.decls) {
@@ -1054,30 +1057,41 @@ export class CodeGen {
 			else if (d.kind === "MethodDecl")
 				this._fnBodies.set(`${d.recvType.name}.${d.name}`, d.body);
 		}
-		for (const d of program.decls) {
-			if (d.kind !== "VarDecl") continue;
-			for (const entry of d.decls ?? []) {
-				for (let k = 0; k < (entry.names?.length ?? 0); k++) {
-					const value = entry.value?.[k];
-					if (!value) continue;
-					const name = entry.names[k];
-					if (value.kind === "FuncLit") this._fnBodies.set(name, value.body);
-					else {
-						const body = this._methodValueBody(value);
-						if (body) this._fnBodies.set(name, body);
+		for (let changed = true; changed; ) {
+			changed = false;
+			for (const d of program.decls) {
+				if (d.kind !== "VarDecl") continue;
+				for (const entry of d.decls ?? []) {
+					for (let k = 0; k < (entry.names?.length ?? 0); k++) {
+						const value = entry.value?.[k];
+						if (!value) continue;
+						const name = entry.names[k];
+						if (this._fnBodies.has(name)) continue;
+						let body = null;
+						if (value.kind === "FuncLit") body = value.body;
+						else if (value.kind === "Ident")
+							body = this._fnBodies.get(value.name) ?? null;
+						else body = this._methodValueBody(value);
+						if (body) {
+							this._fnBodies.set(name, body);
+							changed = true;
+						}
 					}
 				}
 			}
 		}
 	}
 
-	// The body of a method value (`t.fw`) on a statically known concrete type,
-	// or null: an interface, type-parameter or unknown receiver dispatches when
-	// the value runs, so nothing is decided.
+	// The body of a method value (`t.fw`) or a method expression (`T.fw`,
+	// `(*T).fw`) on a statically known concrete type, or null: an interface,
+	// type-parameter or unknown receiver dispatches when the value runs, so
+	// nothing is decided.
 	_methodValueBody(node) {
-		if (node?.kind !== "SelectorExpr" || !node._isMethodValue) return null;
-		const recv = this._resolveRecvName(node.expr?._type);
-		return recv ? (this._fnBodies?.get(`${recv}.${node.field}`) ?? null) : null;
+		if (node?.kind !== "SelectorExpr") return null;
+		if (node._isMethodExpr)
+			return this._methodBodyOn(node._methodExprRecv, node.field);
+		if (!node._isMethodValue) return null;
+		return this._methodBodyOn(node.expr?._type, node.field);
 	}
 
 	/** Marks a runtime helper (key of HELPER_MAP) as needed by the output. */
