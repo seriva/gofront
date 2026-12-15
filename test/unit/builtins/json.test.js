@@ -2550,6 +2550,64 @@ test("JSON strings, numbers, floats and errors agree with Go with natives on and
 	);
 });
 
+section("encoding/json — generic slice values");
+
+test("a slice made in a generic function marshals as its instantiated type", () => {
+	const { js, errors } = compile(`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+func ops[E ~int8|~int16](n int) {
+	u := make([]E, 3)
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+}
+
+func main() { ops[int16](4) }`);
+	assertEqual(errors.length, 0);
+	assertEqual(runJs(js), "[0,0,0] <nil>");
+});
+
+test("a slice passed to a generic function marshals as its instantiated type", () => {
+	const { js, errors } = compile(`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+func marshalArg[E ~int8|~int16](u []E) {
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+}
+
+func main() { marshalArg(make([]int16, 3)) }`);
+	assertEqual(errors.length, 0);
+	assertEqual(runJs(js), "[0,0,0] <nil>");
+});
+
+test("a generic slice marshals through a defined element type", () => {
+	const { js, errors } = compile(`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+type MyI16 int16
+
+func ops[E ~int8|~int16](n int) {
+	u := make([]E, 3)
+	u[0] = 7
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+}
+
+func main() { ops[MyI16](4) }`);
+	assertEqual(errors.length, 0);
+	assertEqual(runJs(js), "[7,0,0] <nil>");
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

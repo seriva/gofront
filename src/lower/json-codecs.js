@@ -1247,6 +1247,13 @@ export class JsonCodecGen extends TypeSpeller {
 		);
 	}
 
+	// A type an instance of a generic function with a json site encodes: the
+	// dynamic encoder adds it like a program type (see `programTypes`).
+	noteInstantiated(t) {
+		this.instantiated ??= new Map();
+		this.instantiated.set(this.key(t), t);
+	}
+
 	addTypeArg(found, a) {
 		const t = defaultType(a);
 		if (!t || mentionsTypeParam(t) || !this.spellable(t) || isInterface(t))
@@ -1291,7 +1298,21 @@ export class JsonCodecGen extends TypeSpeller {
 			if (this.spellable(t) && under(t)?.kind !== "interface")
 				found.set(this.key(t), t);
 		}
+		this.addInstantiated(found);
 		return [...found.values()];
+	}
+
+	// The instantiated types of a generic function with a json site: what its
+	// dynamic entry encodes at run time (see `noteInstantiated`).  They are
+	// concrete types the program builds, so they register like the types an
+	// expression builds, not like a call's type arguments (`addTypeArg`).
+	addInstantiated(found) {
+		for (const t of this.instantiated?.values() ?? []) {
+			if (!this.spellable(t) || under(t)?.kind === "interface") continue;
+			found.set(this.key(t), t);
+			const p = { kind: "pointer", base: t };
+			found.set(this.key(p), p);
+		}
 	}
 
 	drain() {
@@ -1461,7 +1482,10 @@ function isStreamCall(node) {
 }
 
 // Finds `json.Marshal/MarshalIndent/Unmarshal` call sites in the checked
-// programs, and a diagnostic for each use of them that is not a call.
+// programs, and a diagnostic for each use of them that is not a call.  Each
+// site carries the generic declaration enclosing it (`decl`), when there is
+// one: a site inside a generic function is shared by every instance, so its
+// argument types mention that declaration's type parameters.
 function findSites(programs) {
 	const sites = [];
 	const diagnostics = [];
@@ -1469,17 +1493,21 @@ function findSites(programs) {
 		const aliases = jsonAliases(p);
 		const callees = new Set();
 		const refs = [];
-		walkNodes(p.decls, (node) => {
-			if (isJsonCall(node, aliases)) {
-				sites.push({ call: node, fn: node.func.field, program: p });
-				callees.add(node.func);
-			} else if (isJsonRef(node, aliases)) {
-				refs.push(node);
-			} else {
-				const streamFn = isStreamCall(node);
-				if (streamFn) sites.push({ call: node, fn: streamFn, program: p });
-			}
-		});
+		for (const d of p.decls ?? []) {
+			const decl = d?.kind === "FuncDecl" && d.typeParams?.length ? d : null;
+			walkNodes(d, (node) => {
+				if (isJsonCall(node, aliases)) {
+					sites.push({ call: node, fn: node.func.field, program: p, decl });
+					callees.add(node.func);
+				} else if (isJsonRef(node, aliases)) {
+					refs.push(node);
+				} else {
+					const streamFn = isStreamCall(node);
+					if (streamFn)
+						sites.push({ call: node, fn: streamFn, program: p, decl });
+				}
+			});
+		}
 		for (const node of refs)
 			if (!callees.has(node))
 				diagnostics.push({
@@ -1490,6 +1518,79 @@ function findSites(programs) {
 				});
 	}
 	return { sites, diagnostics };
+}
+
+// The type arguments every call passes to each generic function, by the
+// function's name: a json site inside one collects the types its instances
+// encode (see `bindTypeArgs`).
+function collectInstantiations(programs) {
+	const byName = new Map();
+	for (const p of programs)
+		walkNodes(p.decls, (node) => {
+			const name = node._genericFnType?.name;
+			if (!name || !node._typeArgs?.length) return;
+			const list = byName.get(name);
+			if (list) list.push(node._typeArgs);
+			else byName.set(name, [node._typeArgs]);
+		});
+	return byName;
+}
+
+// The site type `t` with each type parameter bound to one instantiation's
+// type argument: a copy of `t` with the parameters replaced.  Null when an
+// argument is missing, still mentions a type parameter (a generic called from
+// generic code), or the shape does not bind (a struct or func type parameter).
+function bindTypeArgs(t, params, args, depth = 0) {
+	if (!t || depth > 8) return null;
+	if (t.kind === "typeParam") {
+		const i = params.indexOf(t.name);
+		return i >= 0 ? defaultType(args[i]) : null;
+	}
+	const sub = (x) => bindTypeArgs(x, params, args, depth + 1);
+	let out;
+	switch (t.kind) {
+		case "basic":
+			out = t;
+			break;
+		case "named":
+			// A named type carrying its own type arguments does not bind here.
+			out = t.typeArgs?.length ? null : t;
+			break;
+		case "pointer": {
+			const base = sub(t.base);
+			out = base ? { ...t, base } : null;
+			break;
+		}
+		case "slice":
+		case "array": {
+			const elem = sub(t.elem);
+			out = elem ? { ...t, elem } : null;
+			break;
+		}
+		case "map": {
+			const key = sub(t.key);
+			const value = sub(t.value);
+			out = key && value ? { ...t, key, value } : null;
+			break;
+		}
+		default:
+			return null;
+	}
+	return out && mentionsTypeParam(out) ? null : out;
+}
+
+// The types the instances of a generic function with a json site encode: the
+// site's argument type with each type parameter bound to one instantiation's
+// type argument (see `bindTypeArgs`), for the type arguments their calls
+// pass.  A value the site encodes carries its instantiated type's tag at run
+// time, so the dynamic encoder needs a case for each.
+function noteInstantiatedTypes(gen, site, t, instantiations) {
+	if (!t || !mentionsTypeParam(t) || !site.decl) return;
+	const params = site.decl.typeParams.map((tp) => tp.name);
+	for (const args of instantiations.get(site.decl.name) ?? []) {
+		const inst = bindTypeArgs(t, params, args);
+		if (inst) gen.noteInstantiated(inst);
+	}
 }
 
 // Each `json` call that gets a generated entry point: which argument holds the
@@ -1566,6 +1667,7 @@ export function generateJsonCodecs(programs, checker, pkgName, options = {}) {
 		return null;
 	const qualifiers = new Map();
 	const gen = new JsonCodecGen(checker, pkgName, qualifiers, programs);
+	const instantiations = collectInstantiations(programs);
 	if (registerOnly) {
 		gen.registerOnly = true;
 		gen.flagDynamic();
@@ -1578,6 +1680,7 @@ export function generateJsonCodecs(programs, checker, pkgName, options = {}) {
 		const spec = CODEC_CALLS[fn];
 		const t = defaultType(call.args[spec.arg]?._type);
 		const argType = mentionsTypeParam(t) ? null : t;
+		noteInstantiatedTypes(gen, site, t, instantiations);
 		if (
 			fn === "Unmarshal" &&
 			checker.target !== "js" &&
