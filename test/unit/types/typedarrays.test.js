@@ -255,3 +255,134 @@ func main() {
 	assertEqual(errors.length, 0);
 	assertEqual(runJs(js), "true\nfalse");
 });
+
+section("Typed-array element kinds for defined, generic and literal paths");
+
+test("defined-int slice elements wrap as their underlying type", () => {
+	const { js, errors } = compile(`package main
+import "fmt"
+type MyI int32
+func main() {
+	var d []MyI
+	d = append(d, 2147483647)
+	d[0]++
+	fmt.Println(d)
+}`);
+	assertEqual(errors.length, 0);
+	assertEqual(runJs(js), "[-2147483648]");
+});
+
+test("defined-int slice literals and make wrap elements too", () => {
+	const { js, errors } = compile(`package main
+import "fmt"
+type MyU uint8
+func main() {
+	d := []MyU{255}
+	d[0]++
+	e := make([]MyU, 1)
+	e[0] = 255
+	e[0]++
+	fmt.Println(d, e)
+}`);
+	assertEqual(errors.length, 0);
+	assertEqual(runJs(js), "[0] [0]");
+});
+
+test("[N]E array zeros wrap for the instantiated element type", () => {
+	const { js, errors } = compile(`package main
+import "fmt"
+func zarr[E any]() [2]E {
+	var x [2]E
+	return x
+}
+func main() {
+	y := zarr[int16]()
+	y[0]--
+	y[0] -= 32767
+	y[0]--
+	fmt.Println(y)
+}`);
+	assertEqual(errors.length, 0);
+	assertEqual(runJs(js), "[32767 0]");
+});
+
+test("make([][N]E, n) elements wrap for the instantiated element type", () => {
+	const { js, errors } = compile(`package main
+import "fmt"
+func zarr[E any]() [][2]E {
+	return make([][2]E, 1)
+}
+func main() {
+	y := zarr[int16]()
+	y[0][0]--
+	y[0][0] -= 32767
+	y[0][0]--
+	fmt.Println(y)
+}`);
+	assertEqual(errors.length, 0);
+	assertEqual(runJs(js), "[[32767 0]]");
+});
+
+test("array literals of typed elements wrap their elements", () => {
+	const { js, errors } = compile(`package main
+import "fmt"
+type A3 [3]uint8
+func (a A3) M() {}
+func main() {
+	a := A3{255}
+	a[0]++
+	aa := [][2]uint8{{255, 0}}
+	aa[0][0]++
+	fmt.Println(a, aa)
+}`);
+	assertEqual(errors.length, 0);
+	assertEqual(runJs(js), "[0 0 0] [[0 0]]");
+});
+
+test("[N]E literals in generic code wrap for the instantiated type", () => {
+	const { js, errors } = compile(`package main
+import "fmt"
+func fromArr[E any](a E) []E {
+	x := [1]E{a}
+	return x[:]
+}
+func main() {
+	s := fromArr[uint8](255)
+	s[0]++
+	fmt.Println(s)
+}`);
+	assertEqual(errors.length, 0);
+	assertEqual(runJs(js), "[0]");
+});
+
+test("type-parameter map elements wrap for the instantiated type", () => {
+	const { js, errors } = compile(`package main
+import "fmt"
+func bump[E ~uint8](mm map[int]map[string]E) {
+	mm[0]["k"]++
+}
+func main() {
+	mm := map[int]map[string]uint8{0: {"k": 255}}
+	bump(mm)
+	fmt.Println(mm[0]["k"])
+}`);
+	assertEqual(errors.length, 0);
+	assertEqual(runJs(js), "0");
+});
+
+test("direct type-parameter map increment and decrement wrap", () => {
+	const { js, errors } = compile(`package main
+import "fmt"
+func inc[E ~uint8](mm map[int]E) {
+	mm[0]++
+	mm[0]--
+	mm[0]--
+	fmt.Println(mm[0])
+}
+func main() {
+	mm := map[int]uint8{0: 255}
+	inc(mm)
+}`);
+	assertEqual(errors.length, 0);
+	assertEqual(runJs(js), "254");
+});
