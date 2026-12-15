@@ -1783,3 +1783,44 @@ test("%T of slices and maps of an anonymous interface spells the method set", as
 		"[]interface { M() int }\nmap[string]interface { M() int }\n",
 	);
 });
+section("fmt: interfaces whose methods are Object.prototype members");
+
+test("an interface with a toString method is described by its type, not method-only", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type I interface{ toString() string }
+type E struct{ N int }
+
+func (e E) toString() string { return "" }
+
+func main() {
+	var i I = E{}
+	fmt.Println(i)
+}
+`,
+		"{0}\n",
+	);
+});
+
+test("an interface with a valueOf method is described by its type, not method-only", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type I interface{ valueOf() string }
+type E struct{ N int }
+
+func (e E) valueOf() string { return "" }
+
+func main() {
+	var i I = E{}
+	fmt.Println(i)
+}
+`,
+		"{0}\n",
+	);
+});

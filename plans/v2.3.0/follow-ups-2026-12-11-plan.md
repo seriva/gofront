@@ -353,7 +353,7 @@ Each root names one decision site. The fix replaces the spelling/local-pattern d
   - Done when: `rd(S{13})` (`p := &g.V; return *p`) prints `{13}`.
 
 ### Phase 11: JS `fmt` & templ (`js-fmt-proto`, `js-templ-box`)
-- [ ] Task 11.1: Treat only own properties as methods in `isMethodOnly`.
+- [x] Task 11.1: Treat only own properties as methods in `isMethodOnly`.
   - Files: `src/lower/fmt-formatters.js`
   - Test: `test/unit/builtins/fmt-verbs.test.js` (failing first)
   - Done when: `var i I = E{}; fmt.Println(i)` with `I` declaring `toString() string` prints `{0}`, not `<nil>`; same for `valueOf` and `constructor` method names.
