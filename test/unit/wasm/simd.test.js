@@ -7,9 +7,12 @@ import {
 	assert,
 	assertEqual,
 	assertErrorContains,
+	assertOutput,
 	assertThrows,
 	compile,
 	compileHybridProject,
+	compileWasm,
+	runWasm,
 	section,
 	test,
 	toCompileResult,
@@ -1393,4 +1396,205 @@ func Run() (int32, float32, float32) {
 		["Run"],
 	);
 	assertDeep(res.mod.Run(), [0, 0, 3]);
+});
+
+test("simd package functions used as values behave the same on js and wasm", async () => {
+	await assertOutput(
+		`package main
+
+import "gofront/simd"
+
+func main() {
+	sp := simd.Splat
+	n := simd.NewF32x4
+	println(sp(3).Sum(), n(1, 2, 3, 4).Sum())
+}
+`,
+		"12 10\n",
+		{ targets: ["js", "wasm"] },
+	);
+});
+
+test("a void-returning simd function value works on js and wasm", async () => {
+	await assertOutput(
+		`package main
+
+import (
+	"gofront/shared"
+	"gofront/simd"
+)
+
+var buf = shared.NewFloat32(4)
+
+func main() {
+	st := simd.StoreF32x4
+	st(buf, 0, simd.Splat(float32(2)))
+	println(buf[3])
+}
+`,
+		"2\n",
+		{ targets: ["js", "wasm"] },
+	);
+});
+
+const simdMethodProgram = (body) => `package main
+
+import "gofront/simd"
+
+func main() {
+	a := simd.NewF32x4(1, 2, 3, 4)
+	m := a.Less(simd.NewF32x4(9, 0, 9, 0))
+	_, _ = a, m
+	${body}
+}
+`;
+
+test("simd method values and method expressions print the same on js and wasm", async () => {
+	const cases = [
+		["f := a.Add; println(f(a).Sum())", "20\n"],
+		["f := a.Sum; println(f())", "10\n"],
+		["f := simd.F32x4.Add; println(f(a, a).Sum())", "20\n"],
+		["println(simd.F32x4.Add(a, a).Sum())", "20\n"],
+		["b := m.Bits; println(b())", "5\n"],
+		["fa := a.Add; fm := m.Bits; println(fa(a).Sum(), fm())", "20 5\n"],
+		["p := &a; f := p.Add; println(f(a).Sum())", "20\n"],
+		["f := (*simd.F32x4).Add; println(f(&a, a).Sum())", "20\n"],
+	];
+	for (const [body, want] of cases)
+		await assertOutput(simdMethodProgram(body), want, {
+			targets: ["js", "wasm"],
+		});
+});
+
+test("a built-in method value evaluates its receiver once", async () => {
+	await assertOutput(
+		`package main
+
+import "gofront/simd"
+
+var calls int
+
+func next() simd.F32x4 {
+	calls++
+	return simd.NewF32x4(1, 2, 3, 4)
+}
+
+func main() {
+	f := next().Add
+	b := simd.NewF32x4(1, 1, 1, 1)
+	println(f(b).Sum(), f(b).Sum(), calls)
+}
+`,
+		"14 14 1\n",
+		{ targets: ["js", "wasm"] },
+	);
+});
+
+// A package with a generic function is monomorphised and checked again, so
+// the forwarders built for these values must survive a second check.
+test("simd and shared values work in a package that uses generics", async () => {
+	const cases = [
+		["sp := simd.Splat; println(Id(1), sp(3).Sum())", "1 12\n"],
+		["f := a.Add; println(Id(1), f(a).Sum())", "1 20\n"],
+		["f := simd.F32x4.Add; println(Id(1), f(a, a).Sum())", "1 20\n"],
+		["println(Id(1), Use[int](1, simd.F32x4.Add))", "1 20\n"],
+		["f := (*simd.F32x4).Add; println(Id(1), f(&a, a).Sum())", "1 20\n"],
+		["s := buf.Subarray; println(Id(1), len(s(1, 3)))", "1 2\n"],
+		[
+			"s := shared.Float32.Subarray; println(Id(1), len(s(buf, 0, 3)))",
+			"1 3\n",
+		],
+		['println(Sums(1), Sums("x"))', "30 30\n"],
+	];
+	for (const [body, want] of cases)
+		await assertOutput(
+			`package main
+
+import (
+	"gofront/shared"
+	"gofront/simd"
+)
+
+func Id[T any](x T) T { return x }
+
+func Use[T any](x T, f func(simd.F32x4, simd.F32x4) simd.F32x4) float32 {
+	a := simd.NewF32x4(1, 2, 3, 4)
+	return f(a, a).Sum()
+}
+
+// Forwarders inside a generic body are copied into each instance.
+func Sums[T any](x T) float32 {
+	a := simd.NewF32x4(1, 2, 3, 4)
+	f, g, p := simd.Splat, a.Add, &a
+	m, s := simd.F32x4.Add, p.Sum
+	return f(1).Sum() + g(a).Sum() + m(a, a).Sum() - 2*s() + 6
+}
+
+var buf = shared.NewFloat32(4)
+
+func main() {
+	a := simd.NewF32x4(1, 2, 3, 4)
+	_ = a
+	${body}
+}
+`,
+			want,
+			{ targets: ["js", "wasm"] },
+		);
+});
+
+test("a local package named simd keeps its own function values", async () => {
+	await assertOutput(
+		`package main
+
+import "./simd"
+
+func main() {
+	fp := simd.Pair
+	a, b := fp()
+	fs := simd.Sum
+	println(a, b, fs(1, 2, 3))
+}
+`,
+		"1 2 6\n",
+		{
+			targets: ["js", "wasm"],
+			files: {
+				"simd/simd.go": `package simd
+
+func Pair() (int, int) { return 1, 2 }
+
+func Sum(xs ...int) int {
+	t := 0
+	for _, x := range xs {
+		t += x
+	}
+	return t
+}
+`,
+			},
+		},
+	);
+});
+
+test("a pointer method expression on F32x4 compiles through compileWasm", async () => {
+	for (const body of [
+		"f := (*simd.F32x4).Add; return f(&a, a).Sum()",
+		"return (*simd.F32x4).Add(&a, a).Sum()",
+		"f := a.Add; return f(a).Sum()",
+		"f := simd.F32x4.Add; return f(a, a).Sum()",
+	]) {
+		const res = compileWasm(`package main
+
+import "gofront/simd"
+
+func Run() float32 {
+	a := simd.NewF32x4(1, 2, 3, 4)
+	${body}
+}
+`);
+		assertEqual(res.errors.length, 0);
+		const { exports } = runWasm(res.wasm, { stringTable: res.stringTable });
+		assertEqual(exports.Run(), 20);
+	}
 });

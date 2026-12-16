@@ -13,6 +13,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **Faster WebAssembly builds**: builds and `gofront dev` rebuilds of projects with `wasm` packages are faster: the standard library code a program uses is no longer copied in full and analysed twice on every build, and the compiler's AST traversals are leaner. There are no language or CLI changes.
 
 ### Fixed
+- **`simd` and `shared` members as values**: `gofront/simd` and `gofront/shared` functions, method values (`f := v.Add`, `b := buf.Subarray`) and method expressions (`simd.F32x4.Add`, `shared.Float32.Subarray`), other than the constant-lane `simd` members (`Lane`, `WithLane`, `Swizzle`, `Shuffle`), now work the same on JavaScript and WebAssembly, where they used to crash or fail to compile on one target.
 - **More valid Go across JavaScript and WebAssembly**: embedded and by-value structs, generic struct literals, typed-array wrapping, argument aliasing, templ handlers, and cross-package `encoding/json` decoding into `any` now work across JavaScript and WebAssembly. Type-parameter `nil` switches, `*[N]T` indexing and slicing, `value` fields and methods on pointers, and `.d.ts` type-and-value names also resolve as expected.
 
 ## [2.2.0] - 2026-12-11

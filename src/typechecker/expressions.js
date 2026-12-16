@@ -890,6 +890,7 @@ export const expressionCheckMethods = {
 		return (
 			(base?.kind === "struct" && base.methods?.has(field)) ||
 			(base?.kind === "simd" && base.methods?.has(field)) ||
+			(base?.kind === "shared" && base.methods?.has(field)) ||
 			(baseType.kind === "named" && baseType.methods?.has(field))
 		);
 	},
@@ -1919,7 +1920,10 @@ export const expressionCheckMethods = {
 
 	_checkFuncLit(expr, scope) {
 		const savedSharedAlloc = this._sharedAllocOk;
-		this._sharedAllocOk = false;
+		// A forwarder lowering built for a built-in member (`shared.NewX` used
+		// as a value) holds only the synthesized call; the allocation-site rule
+		// already applied where the user wrote the reference.
+		this._sharedAllocOk = expr._forwarder === true;
 		try {
 			return this._checkFuncLitBody(expr, scope);
 		} finally {
@@ -1939,18 +1943,41 @@ export const expressionCheckMethods = {
 			);
 		}
 		const inner = new Scope(scope);
-		const params = expr.params.map((p) => ({
+		// A forwarder lowering built for a built-in member is checked again
+		// when the package's generics are monomorphised.  It carries resolved
+		// types, not type nodes, and its signature is its `_type`.
+		const sig = expr._forwarder ? expr._type : null;
+		const params = expr.params.map((p, i) => ({
 			name: p.name,
-			type: p.type ? this._paramType(p, scope) : ANY,
+			type: sig ? sig.params[i] : p.type ? this._paramType(p, scope) : ANY,
 			varKind: "parameter",
 			node: p,
 		}));
+		if (sig) {
+			this._bindSignature(inner, params, expr);
+			this._checkFuncLitBlock(expr, inner, sig.returns?.[0] ?? VOID);
+			return sig;
+		}
 		const ret = expr.returnType
 			? this.resolveTypeNode(expr.returnType, scope)
 			: VOID;
 		const results = this._namedResults(expr.returnType, scope);
 		this._bindSignature(inner, [...params, ...(results ?? [])], expr);
 		const bodyRet = results ? copyType(ret, { _hasNamedReturns: true }) : ret;
+		this._checkFuncLitBlock(expr, inner, bodyRet);
+		const paramTypes = expr.params.map((p) =>
+			p.type ? this.resolveTypeNode(p.type, scope) : ANY,
+		);
+		return {
+			kind: "func",
+			params: paramTypes,
+			returns: [ret],
+			variadic: expr.params.at(-1)?.variadic === true,
+			async: expr.async,
+		};
+	},
+
+	_checkFuncLitBlock(expr, inner, bodyRet) {
 		const savedDefer = this._deferCount;
 		const savedLabels = this._labels;
 		const savedJsBody = this._jsCallbackBody;
@@ -1963,16 +1990,6 @@ export const expressionCheckMethods = {
 		this._deferCount = savedDefer;
 		this._labels = savedLabels;
 		this._jsCallbackBody = savedJsBody;
-		const paramTypes = expr.params.map((p) =>
-			p.type ? this.resolveTypeNode(p.type, scope) : ANY,
-		);
-		return {
-			kind: "func",
-			params: paramTypes,
-			returns: [ret],
-			variadic: expr.params.at(-1)?.variadic === true,
-			async: expr.async,
-		};
 	},
 
 	// A complex operand converts to a real type only as an untyped constant

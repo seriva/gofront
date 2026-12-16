@@ -7,6 +7,7 @@ import {
 	assert,
 	assertEqual,
 	assertErrorContains,
+	assertOutput,
 	assertThrows,
 	compile,
 	compileHybridProject,
@@ -435,5 +436,105 @@ func main() { println(len(m.Buf)) }
 	assert(
 		caught.message.includes("requires a wasm-only package"),
 		`unexpected: ${caught.message}`,
+	);
+});
+
+test("a shared constructor held in a package-level var works on js and wasm", async () => {
+	await assertOutput(
+		`package main
+
+import "gofront/shared"
+
+var f = shared.NewFloat32
+var buf = f(4)
+
+func main() { println(len(buf)) }
+`,
+		"4\n",
+		{ targets: ["js", "wasm"] },
+	);
+});
+
+test("shared method values and method expressions work on js and wasm", async () => {
+	const prog = (body) => `package main
+
+import "gofront/shared"
+
+var buf = shared.NewFloat32(4)
+
+func main() {
+	${body}
+}
+`;
+	const cases = [
+		["f := buf.Subarray; println(len(f(1, 3)))", "2\n"],
+		["f := shared.Float32.Subarray; println(len(f(buf, 1, 3)))", "2\n"],
+		["println(len(shared.Float32.Subarray(buf, 1, 3)))", "2\n"],
+	];
+	for (const [body, want] of cases)
+		await assertOutput(prog(body), want, { targets: ["js", "wasm"] });
+});
+
+test("every shared constructor held in a var works beside a generic function", async () => {
+	const kinds = [
+		"Float32",
+		"Float64",
+		"Int8",
+		"Int16",
+		"Int32",
+		"Uint8",
+		"Uint16",
+		"Uint32",
+	];
+	const sites = {
+		"package var": (k) => `var newBuf = shared.New${k}
+var b = newBuf(4)`,
+		"init()": (k) => `var b shared.${k}
+
+func init() {
+	f := shared.New${k}
+	b = f(4)
+}`,
+	};
+	for (const [site, decls] of Object.entries(sites))
+		for (const k of kinds)
+			for (const generic of [true, false]) {
+				const src = `package main
+
+import "gofront/shared"
+
+${generic ? "func Id[T any](x T) T { return x }\n" : ""}
+${decls(k)}
+
+func main() { println(${generic ? "Id(1)" : "1"}, len(b)) }
+`;
+				try {
+					await assertOutput(src, "1 4\n", { targets: ["js", "wasm"] });
+				} catch (e) {
+					throw new Error(
+						`${site} shared.New${k} generic=${generic}: ${e.message}`,
+					);
+				}
+			}
+});
+
+test("a shared constructor value called outside startup is still rejected beside a generic function", () => {
+	const { errors } = compile(
+		`package main
+
+import "gofront/shared"
+
+func Id[T any](x T) T { return x }
+
+func main() {
+	b := shared.NewFloat32(4)
+	println(Id(1), len(b))
+}
+`,
+		{ target: "wasm" },
+	);
+	assertErrorContains(
+		errors,
+		"shared.NewFloat32 must be called from a package-level var initializer or init()",
 	);
 });

@@ -312,6 +312,12 @@ function cloneAstNode(node, open) {
 	) {
 		copy._typeParamRecv = true;
 	}
+	// A built-in member's forwarder (`lowerBuiltinValues`) is checked through
+	// its resolved signature, which never names a type parameter.
+	if (node._forwarder) {
+		copy._forwarder = true;
+		copy._type = node._type;
+	}
 	return copy;
 }
 
