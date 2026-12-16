@@ -991,6 +991,65 @@ func T() {
 	);
 });
 
+test("Lane-index members are valid only as direct-call callees", () => {
+	const LANE_ERR = "lane indexes must be constants";
+	const check = (target, body) =>
+		compile(
+			`//gofront:target ${target}
+package main
+
+import "gofront/simd"
+
+func apply(f func(int) float32) { _ = f }
+
+func T(i int) {
+	a := simd.F32x4{1, 2, 3, 4}
+	m := a.Equal(a)
+	_, _ = a, m
+	${body}
+}
+`,
+			{ target },
+		).errors;
+	const bad = [
+		"sh := simd.Shuffle; _ = sh",
+		"l := a.Lane; _ = l",
+		"w := a.WithLane; _ = w",
+		"sw := a.Swizzle; _ = sw",
+		"ml := m.Lane; _ = ml",
+		"le := simd.F32x4.Lane; _ = le",
+		"_ = simd.F32x4.Lane(a, 1)",
+		"le := (*simd.F32x4).Lane; _ = le",
+		"p := &a; _ = p.Lane",
+		"apply(a.Lane)",
+	];
+	for (const target of ["js", "wasm", "both"]) {
+		for (const body of bad) {
+			const errors = check(target, body);
+			assertErrorContains(errors, LANE_ERR);
+			assert(
+				errors.every((e) => e.message.includes("at line")),
+				`${target}: ${body}: error is positioned`,
+			);
+		}
+		assertEqual(
+			check(
+				target,
+				"_ = a.Lane(1); _ = a.WithLane(0, 5); _ = a.Swizzle(3, 2, 1, 0); _ = m.Lane(1); _ = simd.Shuffle(a, a, 0, 1, 6, 7)",
+			).length,
+			0,
+		);
+		assertErrorContains(
+			check(target, "_ = a.Lane(i)"),
+			"lane index must be a constant integer",
+		);
+		assertErrorContains(
+			check(target, "p := &a; _ = p.Lane(i)"),
+			"lane index must be a constant integer",
+		);
+	}
+});
+
 test("F32x4 operations give the same results in a Binaryen release build", async () => {
 	const plain = (
 		await compileBoth(

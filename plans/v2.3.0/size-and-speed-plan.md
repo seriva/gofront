@@ -167,7 +167,7 @@ JS: `_genReceiverTypeCall` (`src/backend/js/expressions.js:3033`) handles `simd`
 ## Implementation Tasks
 
 ### Phase 1: Built-in members used as values (roots `const-lane-call-only`, `builtin-members-call-only`)
-- [ ] Task 1.1: Constant-lane members are valid only as direct-call callees
+- [x] Task 1.1: Constant-lane members are valid only as direct-call callees
   - Files: `src/typechecker/expressions.js`, `docs/hybrid-wasm.md`
   - Test: `test/unit/wasm/simd.test.js` (failing first: for targets `js`, `wasm`, `both`, `assertErrorContains(errors, "lane indexes must be constants")` for `sh := simd.Shuffle`, `l := a.Lane`, `w := a.WithLane`, `sw := a.Swizzle`, `ml := m.Lane`, `le := simd.F32x4.Lane`, `simd.F32x4.Lane(a, 1)`, `(*simd.F32x4).Lane`, `p := &a; _ = p.Lane`, and `apply(a.Lane)`; controls: direct calls with constant lanes still compile, `a.Lane(i)` and `p := &a; p.Lane(i)` report `lane index must be a constant integer`)
   - Done when: one `SIMD_CONST_LANE_MEMBERS` table feeds `_checkSimdLaneArgs` (`:3277`) and `_checkConstLaneValue(expr, baseType)` (called in `_checkSelectorExpr` both before `if (mExpr) return mExpr;` at `:1285` and after `fieldType` at `:1295`, rejecting `expr._isMethodExpr || !expr._genericOk`, with `_isSimdType` at `:3310` unwrapping `pointer`); all listed forms report a positioned error on all three targets; the simd section of `docs/hybrid-wasm.md` states that these members must be called directly.

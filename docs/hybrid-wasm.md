@@ -291,6 +291,7 @@ for (let i = 0; i < sim.Positions.length; i += 2) {
   - Dot products and sums: `v.Dot3(u)`, `v.Dot4(u)`, `v.Sum()`.
   - Lane access: `v.Lane(i)` (where index `i` is a constant $0 \le i \le 3$), `v.WithLane(i, f)`.
   - Shuffles with constant indexes: `v.Swizzle(i0, i1, i2, i3)` and `simd.Shuffle(a, b, i0, i1, i2, i3)` (lanes 0–3 come from `a`, 4–7 from `b`).
+  - Lane indexes are baked into the instruction, so `Lane`, `WithLane`, `Swizzle` and `Shuffle` (on vectors and masks alike) must be called directly. Using one as a value (`f := v.Lane`, `apply(simd.Shuffle)`) or as a method expression (`simd.F32x4.Lane`) is a compile error; wrap the call in a function literal, `func() float32 { return v.Lane(0) }`, when you need a function value.
   - Comparisons return a `simd.Mask32x4`: `v.Equal(u)`, `NotEqual`, `Less`, `LessEqual`, `Greater`, `GreaterEqual`. A mask has `And`, `Or`, `Xor`, `AndNot`, `Not`, `Any()`, `All()`, `Bits()` (lane `i` is bit `i`) and `Lane(i)`; `simd.Select(m, a, b)` takes lane `i` from `a` where the mask is set and from `b` elsewhere.
   - Zero value: `var v simd.F32x4` initializes to `(0, 0, 0, 0)` (`v128.const` zeros in WASM, frozen `[0, 0, 0, 0]` in JS).
 - **Direct Linear-Memory Load / Store:**

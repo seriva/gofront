@@ -12,6 +12,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **Faster WebAssembly builds**: builds and `gofront dev` rebuilds of projects with `wasm` packages are faster: the standard library code a program uses is no longer copied in full and analysed twice on every build, and the compiler's AST traversals are leaner. There are no language or CLI changes.
 
 ### Fixed
+- **Clear error for `simd` lane members used as values**: `Lane`, `WithLane`, `Swizzle` and `Shuffle` need constant lane indexes, so using one as a value (`f := v.Lane`, `simd.F32x4.Lane`) is now a compile error telling you to call it directly instead of an internal compiler error.
 - **More valid Go across JavaScript and WebAssembly**: embedded and by-value structs, generic struct literals, typed-array wrapping, argument aliasing, templ handlers, and cross-package `encoding/json` decoding into `any` now work across JavaScript and WebAssembly. Type-parameter `nil` switches, `*[N]T` indexing and slicing, `value` fields and methods on pointers, and `.d.ts` type-and-value names also resolve as expected.
 
 ## [2.2.0] - 2026-12-11
