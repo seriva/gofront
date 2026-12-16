@@ -134,5 +134,7 @@ export function setupSimdGlobals(globals, types) {
 		// Marks the `gofront/simd` namespace itself, however it is imported:
 		// a user package may export members of the same names.
 		_simd: true,
+		// A built-in namespace: its members have code only at call sites.
+		_builtin: true,
 	});
 }

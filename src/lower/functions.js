@@ -537,8 +537,6 @@ function splitForwardedReturn(stmt, ctx) {
 // Fixed arity suffices: no built-in member is variadic, takes a callback,
 // returns several values or has type parameters.
 
-const BUILTIN_PACKAGES = new Set(["simd", "shared"]);
-
 function ident(name, type, at) {
 	return { kind: "Ident", name, _type: type, _line: at._line, _col: at._col };
 }
@@ -554,6 +552,8 @@ function builtinRecvType(t) {
 	return k === "simd" || k === "shared" ? t : null;
 }
 
+// A function of the `gofront/simd` or `gofront/shared` namespace itself,
+// however it is imported: a user package may share its name.
 function isBuiltinPackageFunc(node) {
 	const ns = node.expr;
 	return (
@@ -563,7 +563,7 @@ function isBuiltinPackageFunc(node) {
 		!node._stdName &&
 		ns?.kind === "Ident" &&
 		ns._type?.kind === "namespace" &&
-		BUILTIN_PACKAGES.has(ns._type.name)
+		ns._type._builtin === true
 	);
 }
 
@@ -602,6 +602,8 @@ function builtinMethodCall(sel, recv, args, fnType) {
 }
 
 // `func(<names[0]> P0, …) R { return makeCall(<names…>) }` for `fnType`.
+// Its params and result hold resolved types, and `_forwarder` tells a later
+// check (after monomorphisation) to take its signature from `_type`.
 function forwarderLit(fnType, at, names, makeCall) {
 	const ps = fnType.params ?? [];
 	const result = fnType.returns?.[0];
@@ -619,6 +621,7 @@ function forwarderLit(fnType, at, names, makeCall) {
 		returnType: noResult ? null : result,
 		body: { kind: "Block", stmts },
 		_type: fnType,
+		_forwarder: true,
 		_line: at._line,
 		_col: at._col,
 	};
@@ -671,6 +674,7 @@ function methodValueCall(sel, recv, ctx) {
 			returnType: fnType,
 			body: { kind: "Block", stmts: [{ kind: "ReturnStmt", values: [inner] }] },
 			_type: { kind: "func", params: [recvType], returns: [fnType] },
+			_forwarder: true,
 			_line: sel._line,
 			_col: sel._col,
 		},

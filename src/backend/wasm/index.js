@@ -1,6 +1,7 @@
 // src/backend/wasm/index.js
 // WASM Backend compiler entry point: lowered AST + types -> Module IR -> binary / WAT.
 
+import { lowerBuiltinValues } from "../../lower/functions.js";
 import { lower, lowerFunction } from "../../lower/index.js";
 import {
 	getOrCreateIteratorFuncLit,
@@ -341,8 +342,11 @@ export function compileWasmModule(programs, checker, options) {
 		resolvedChecker = mono.checker;
 	}
 	// Variadic parameters become slices (after monomorphisation: concrete types).
-	// Method expressions become method calls or forwarding func literals,
+	// Built-in members used as values get their own forwarders first (a caller
+	// that skipped `prepareLoweredPrograms` has not lowered them), so the
+	// method expressions left become method calls or forwarding func literals,
 	// before variadics so a variadic method's forwarder packs its arguments.
+	lowerBuiltinValues(progs);
 	desugarMethodExprs(progs);
 	desugarVariadics(progs);
 	const lowerResult = lower(progs, resolvedChecker);
