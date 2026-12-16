@@ -7,10 +7,13 @@ import {
 	reportCheck,
 	runSingleShot,
 } from "../../../src/cli/cli-core.js";
+import { defaultPackageCache } from "../../../src/link/package-cache.js";
 import {
+	assert,
 	assertContains,
 	assertEqual,
 	assertThrows,
+	compileDir,
 	section,
 	test,
 	withTempDir,
@@ -258,6 +261,72 @@ test("dependent of a package with an invalid target override is skipped", () => 
 			const out = capture(() => reportCheck(res, dir));
 			assertEqual(count(out.err, "invalid target 'native'"), 1);
 			assertContains(out.err, "physics failed)");
+		},
+	);
+});
+
+section("cli-core — check skips stdlib JS generation");
+
+test("check generates no stdlib JS; a build of the same package does", () => {
+	withTempDir(
+		{
+			"p/p.go": `package p
+
+import "fmt"
+
+var X = fmt.Sprintf("%d", 42)
+`,
+		},
+		(dir) => {
+			const stats = defaultPackageCache.stats;
+			const misses = stats.stdlibJsMisses;
+			const hits = stats.stdlibJsHits;
+			handleCheck(join(dir, "p"));
+			assertEqual(
+				stats.stdlibJsMisses,
+				misses,
+				"check does not generate stdlib JS",
+			);
+			assertEqual(
+				stats.stdlibJsHits,
+				hits,
+				"check does not generate stdlib JS",
+			);
+			compileDir(join(dir, "p"));
+			assert(
+				stats.stdlibJsMisses > misses || stats.stdlibJsHits > hits,
+				"a build generates the stdlib JS",
+			);
+		},
+	);
+});
+
+test("check still fails on a reached stdlib body error", () => {
+	withTempDir(
+		{
+			"stdlib/mylib/lib.go": `//go:build gofront
+
+//gofront:target both
+
+package mylib
+
+func Run() int { return "x" }
+`,
+			"app/main.go": `package main
+
+import "mylib"
+
+func main() { println(mylib.Run()) }
+`,
+		},
+		(dir) => {
+			assertThrows(
+				() =>
+					handleCheck(join(dir, "app"), {
+						stdlibRoot: join(dir, "stdlib"),
+					}),
+				"internal stdlib error in mylib",
+			);
 		},
 	);
 });

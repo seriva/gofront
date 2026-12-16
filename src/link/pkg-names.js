@@ -10,10 +10,9 @@
 // `suffixPackageName` (typechecker/types.js) reads it back.
 //
 // Also home of the Go-source stdlib's renamer, which renames a whole package
-// from the references its first type-check recorded.
+// with the same renamers, before its single type-check.
 
 import { renameTypeRefs } from "../lower/local-types.js";
-import { forEachChild } from "../lower/walk.js";
 import { isExported } from "../typechecker/types.js";
 
 // The suffix (`$$util`) of the local package in `pkgKey` (its directory)
@@ -118,90 +117,33 @@ export function renameDotImportedValues(
 	for (const d of program.decls ?? []) renameValues(d, refs, mode, false);
 }
 
-// ── Go-source stdlib ─────────────────────────────────────────
+// ── Go-source stdlib ─────────────────────────────────
 
-// Renames the package's top-level declarations and every reference to them.
-// `refs` holds the `file:line:col` of identifiers the first type-check
-// resolved to package scope; type names are resolved by name (GoFront types
-// are package-flat) except where a type parameter shadows them.
-// With `lazy`, function and method bodies are left alone: they are mangled
-// by `mangleBody` once a lazily checked body is first reached.
-export function mangleStdlibAst(programs, ctx, { lazy = false } = {}) {
-	for (const p of programs) {
-		for (const d of p.decls ?? []) mangleDeclNames(d, ctx);
-		for (const d of p.decls ?? []) {
-			const deferred =
-				lazy && (d.kind === "FuncDecl" || d.kind === "MethodDecl");
-			const body = d.body;
-			if (deferred) d.body = null;
-			mangleRefs(d, p._filename, new Set(), ctx);
-			if (deferred) d.body = body;
-		}
+// Renames a Go-source stdlib package's top-level declarations and every
+// reference to them, syntactically, with the renamers local packages use:
+// a name a local shadows keeps its name, and a composite-literal key is
+// renamed only when it is not a struct field (see `renameTypeRefs`).  Runs
+// once, before the package's single type-check; `suffix` is the package's
+// `$$path` suffix.  Returns the package's top-level value and type names.
+export function mangleStdlibNames(programs, suffix) {
+	const types = new Set(topLevelTypeDecls(programs).keys());
+	const values = new Set(topLevelValueNames(programs));
+	if (types.size > 0) {
+		const renamedTypes = new Map();
+		for (const name of types) renamedTypes.set(name, `${name}${suffix}`);
+		for (const p of programs)
+			for (const d of p.decls ?? [])
+				renameTypeRefs(d, renamedTypes, new Set(), new Set());
 	}
-}
-
-export function mangleBody(decl, file, ctx) {
-	const tparams = new Set((decl.typeParams ?? []).map((t) => t.name));
-	mangleRefs(decl.body, file, tparams, ctx);
-}
-
-function mangleDeclNames(d, { suffix, values }) {
-	if (d.kind === "TypeDecl" || (d.kind === "FuncDecl" && values.has(d.name))) {
-		d.name += suffix;
-	} else if (d.kind === "VarDecl" || d.kind === "ConstDecl") {
-		for (const spec of d.decls ?? [])
-			spec.names = spec.names.map((n) => (values.has(n) ? n + suffix : n));
+	if (values.size > 0) {
+		const renamedValues = new Map();
+		for (const name of values) renamedValues.set(name, `${name}${suffix}`);
+		// Built after the type rename, so `typeDecls` keys are the mangled type
+		// names a composite literal's type spells (its keys are then read as the
+		// renamed package's fields).
+		const mode = { typeDecls: topLevelTypeDecls(programs) };
+		for (const p of programs)
+			for (const d of p.decls ?? []) renameValues(d, renamedValues, mode, true);
 	}
-}
-
-function mangleRefs(node, file, tparams, ctx) {
-	if (!node || typeof node !== "object") return;
-	if (Array.isArray(node)) {
-		for (const n of node) mangleRefs(n, file, tparams, ctx);
-		return;
-	}
-	const tp =
-		node.typeParams?.length > 0
-			? new Set([...tparams, ...node.typeParams.map((t) => t.name)])
-			: tparams;
-	switch (node.kind) {
-		case "TypeName":
-		case "GenericTypeName":
-			mangleTypeRef(node, tp, ctx);
-			break;
-		case "CompositeLit":
-			if (node.typeExpr?.kind === "Ident")
-				mangleTypeRef(node.typeExpr, tp, ctx);
-			break;
-		case "InstantiationExpr": // `Stack[T]{}`, `Pair[K, V](x)`
-		case "IndexExpr":
-			if (node.expr?.kind === "Ident") mangleTypeRef(node.expr, tp, ctx);
-			break;
-		case "CallExpr":
-			if (
-				(node.func?.name === "new" || node.func?.name === "make") &&
-				node.args?.[0]?.kind === "Ident"
-			) {
-				mangleTypeRef(node.args[0], tp, ctx);
-			}
-			break;
-		case "Ident":
-			if (ctx.refs.has(`${file}:${node._line}:${node._col}`))
-				mangleIdentRef(node, ctx);
-			break;
-	}
-	forEachChild(node, (child) => mangleRefs(child, file, tp, ctx));
-}
-
-function mangleTypeRef(node, tparams, { suffix, types }) {
-	if (types.has(node.name) && !tparams.has(node.name)) {
-		node.name += suffix;
-	}
-}
-
-// A package-scope identifier: a package declaration gets the suffix.
-function mangleIdentRef(node, { suffix, values, types }) {
-	if (values.has(node.name) || types.has(node.name)) {
-		node.name += suffix;
-	}
+	return { values, types };
 }

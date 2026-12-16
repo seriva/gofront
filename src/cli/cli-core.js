@@ -55,6 +55,8 @@ export function runCompile(inputPath, isDir, options) {
 		targetOverrides = null,
 		rootDir = null,
 		checkTests = false,
+		checkOnly = false,
+		stdlibRoot,
 		packageCache,
 	} = options ?? {};
 	const targetOpts = { natives };
@@ -62,6 +64,10 @@ export function runCompile(inputPath, isDir, options) {
 	if (forceTarget) targetOpts.forceTarget = forceTarget;
 	if (targetOverrides) targetOpts.targetOverrides = targetOverrides;
 	if (rootDir) targetOpts.rootDir = rootDir;
+	// `check` type-checks without keeping the output: the stdlib reach still
+	// runs (a reached body's errors surface) but its JS text is not generated.
+	if (checkOnly) targetOpts.checkOnly = true;
+	if (stdlibRoot) targetOpts.stdlibRoot = stdlibRoot;
 
 	if (isDir) {
 		const outputDir = outputFile ? dirname(resolve(outputFile)) : resolve(".");
@@ -631,6 +637,7 @@ export function handleCheck(targetDir = ".", options = {}) {
 			...options,
 			...targetOpts,
 			checkTests: true,
+			checkOnly: true,
 		});
 		const elapsedMs = (performance.now() - startMs).toFixed(0);
 		return {
@@ -666,6 +673,7 @@ export function handleCheck(targetDir = ".", options = {}) {
 		...options,
 		...projectTargetOptions(project, options),
 		checkTests: true,
+		checkOnly: true,
 	});
 	const elapsedMs = (performance.now() - startMs).toFixed(0);
 	return { target: targetDir, compileTarget, elapsedMs };
@@ -1107,6 +1115,7 @@ export function runSingleShot(inputPath, isDir, flags) {
 			wasmOpt,
 			forceTarget,
 			checkTests: checkOnly,
+			checkOnly,
 		});
 	} catch (e) {
 		log.fail(e.message);

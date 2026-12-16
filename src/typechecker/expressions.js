@@ -414,10 +414,6 @@ export const expressionCheckMethods = {
 						expr._decl = owner.objects.get(expr.name).id;
 					}
 				}
-				// Go-source stdlib loading: record package-scope references so the
-				// loader can mangle them (see compiler.js loadStdlibPackage).
-				if (this._pkgRefs && scope.lookupScope(expr.name) === this.globals)
-					this._pkgRefs.add(`${this._currentFile}:${expr._line}:${expr._col}`);
 				if (
 					(this.target === "wasm" || this.target === "both") &&
 					this._untypedImports.has(expr.name) &&
