@@ -1037,7 +1037,24 @@ export const resolveMethods = {
 		return this.err(`Type '${name ?? "?"}' is not generic`, node);
 	},
 
+	// A name repeated within one parameter list of a func type or an
+	// interface method (`func(x int, x int)`, `m(x int, x int)`) is
+	// redeclared, as in Go. Blank parameters stay exempt.
+	_checkParamDupNames(params, at) {
+		const seen = new Set();
+		for (const p of params ?? []) {
+			const name = p.name;
+			if (name === "_" || name == null) continue;
+			if (seen.has(name)) this.err(`${name} redeclared in this block`, at);
+			seen.add(name);
+		}
+	},
+
 	_resolveFuncTypeNode(node, scope) {
+		this._checkParamDupNames(
+			[...(node.params ?? []), ...(node.returnType?._namedReturns ?? [])],
+			node,
+		);
 		const params = node.params.map((p) => this.resolveTypeNode(p.type, scope));
 		const returns = node.returnType
 			? [this.resolveTypeNode(node.returnType, scope)]
@@ -1144,9 +1161,16 @@ export const resolveMethods = {
 		return this.resolveTypeNode(node, scope);
 	},
 
+	_noteStructOwnField(name, own, at) {
+		if (!name || name === "_") return;
+		if (own.has(name)) this.err(`${name} redeclared`, at);
+		else own.add(name);
+	},
+
 	_resolveStructType(node, scope) {
 		const fields = new Map();
 		const owners = new Map();
+		const own = new Set();
 		const embeds = [];
 		const structFields = [];
 		for (const f of node.fields) {
@@ -1171,6 +1195,7 @@ export const resolveMethods = {
 					.split(".")
 					.pop();
 				if (embedName) {
+					this._noteStructOwnField(embedName, own, f);
 					fields.set(embedName, ft);
 					owners.set(embedName, this._ownerPkg);
 				}
@@ -1186,6 +1211,7 @@ export const resolveMethods = {
 				embeds.push(ft);
 			} else {
 				for (const n of f.names) {
+					this._noteStructOwnField(n, own, f);
 					fields.set(n, ft);
 					owners.set(n, this._ownerPkg);
 				}
@@ -1207,6 +1233,10 @@ export const resolveMethods = {
 		this._markInterfaceElements(node);
 		const methods = new Map();
 		for (const m of node.methods) {
+			this._checkParamDupNames(
+				[...(m.params ?? []), ...(m.returnType?._namedReturns ?? [])],
+				m,
+			);
 			const params = m.params.map((p) => this.resolveTypeNode(p.type, scope));
 			const returns = m.returnType
 				? [this.resolveTypeNode(m.returnType, scope)]
@@ -2266,10 +2296,13 @@ export const resolveMethods = {
 	// The struct type behind `p` of a defined pointer type (`type PS *S`) for
 	// a selector `p.f`; null for every other base.
 	_definedPointerStruct(baseType, field) {
-		if (baseType.kind !== "named" || field === "value") return null;
+		if (baseType.kind !== "named") return null;
 		const under = this._deepUnderlying(baseType);
 		if (under?.kind !== "pointer") return null;
 		const pointee = this.resolveType(under.base);
+		// `p.value` reads the pointee's own `value` field when it has one;
+		// any other `value` stays the pointer-box read.
+		if (field === "value" && !this._pointeeDeclaresValue(pointee)) return null;
 		return this._deepUnderlying(pointee)?.kind === "struct" ? pointee : null;
 	},
 
@@ -2313,14 +2346,32 @@ export const resolveMethods = {
 	},
 
 	// Whether `p.field` reads through the pointer `p`, as it does for a pointer to
-	// a Go struct: a pointer to a `.d.ts` interface or class value does too.
+	// a Go struct: a pointer to a `.d.ts` interface or class value does too. A
+	// field or method named `value` reads through only when the pointee declares
+	// it; any other `value` stays the pointer-box read (see `_fieldTypeBadAccess`).
 	_isTransparentPointerField(baseType, field) {
 		return (
 			baseType.kind === "pointer" &&
-			field !== "value" &&
+			(field !== "value" ||
+				this._pointeeDeclaresValue(this.resolveType(baseType.base))) &&
 			(baseType.base?.kind === "named" ||
 				baseType.base?.kind === "struct" ||
 				this.resolveType(baseType.base)?._dtsType === true)
+		);
+	},
+
+	// Whether the pointee of a pointer declares `value` as a field or a method
+	// (a pointer receiver included): `p.value` then reads that member as in Go,
+	// not the pointer box. The JS backend decides the same way (see
+	// `_structDefinesValue`): the prototype `value` accessor it emits only for
+	// structs that do not declare one.
+	_pointeeDeclaresValue(pointee) {
+		if (!pointee) return false;
+		if (pointee.kind === "named" && pointee.methods?.has("value")) return true;
+		const u = this._deepUnderlying(pointee);
+		return (
+			u?.kind === "struct" &&
+			(u.fields?.has("value") || u.methods?.has("value"))
 		);
 	},
 

@@ -2443,6 +2443,235 @@ test("templ block: a spaced shift in a Go header is type-checked as Go", () => {
 	);
 });
 
+section("templ — boxing of address-taken variables");
+
+test("a parameter whose address a handler takes is boxed", () => {
+	const { js } = compilePkg({
+		"main.go": `package main
+
+func main() {
+	gom.Mount("#app", Hello(1))
+}`,
+		"hello.templ": `package main
+
+templ Hello(x int) {
+	<div onclick={func() { p := &x; *p++ }}>{ x }</div>
+}`,
+	});
+	assertContains(js, "x = { value: x }");
+	// The mount still renders the parameter's value through the box.
+	const { document } = runInDom(js, '<div id="app"></div>');
+	assertEqual(document.querySelector("#app div").textContent, "1");
+});
+
+test("a range for variable whose address a handler takes is boxed", () => {
+	const { js } = compilePkg({
+		"main.go": `package main
+
+func main() {
+	gom.Mount("#app", Rows([]int{1, 2}))
+}`,
+		"rows.templ": `package main
+
+templ Rows(xs []int) {
+	for _, x := range xs {
+		<div onclick={func() { p := &x; *p++ }}>{ x }</div>
+	}
+}`,
+	});
+	assertContains(js, "x = { value:");
+	const { document } = runInDom(js, '<div id="app"></div>');
+	assertEqual(document.querySelectorAll("#app div").length, 2);
+	assertEqual(document.querySelector("#app div").textContent, "1");
+});
+
+test("a three-clause for variable whose address a handler takes is boxed", () => {
+	const { js } = compilePkg({
+		"main.go": `package main
+
+func main() {
+	gom.Mount("#app", Count(3))
+}`,
+		"count.templ": `package main
+
+templ Count(n int) {
+	for i := 0; i < n; i++ {
+		<div onclick={func() { p := &i; *p++ }}>{ i }</div>
+	}
+}`,
+	});
+	assertContains(js, "i = { value:");
+	const { document } = runInDom(js, '<div id="app"></div>');
+	assertEqual(document.querySelectorAll("#app div").length, 3);
+});
+
+test("a global whose address a handler takes is boxed", () => {
+	const { js } = compilePkg({
+		"main.go": `package main
+
+func main() {
+	gom.Mount("#app", Hello())
+}`,
+		"hello.templ": `package main
+
+var g int
+
+templ Hello() {
+	<div onclick={func() { p := &g; *p++ }()}>{ g }</div>
+}`,
+	});
+	// The declaration is a { value } box, so the handler's write is visible.
+	assertContains(js, "let g = { value: 0 }");
+	const { document } = runInDom(js, '<div id="app"></div>');
+	assertEqual(document.querySelector("#app div").textContent, "1");
+});
+
+test("a global addr-taken by one of several handlers is boxed", () => {
+	const { js } = compilePkg({
+		"main.go": `package main
+
+func main() {
+	gom.Mount("#app", Two())
+}`,
+		"two.templ": `package main
+
+var g int
+
+templ Two() {
+	<div onclick={func() { p := &g; *p++ }()}>{ g }</div>
+	<span onclick={func() { q := &g; *q++ }()}>{ g }</span>
+}`,
+	});
+	assertContains(js, "let g = { value: 0 }");
+	const { document } = runInDom(js, '<div id="app"></div>');
+	// Each handler runs during emission, before its element's text reads.
+	assertEqual(document.querySelector("#app div").textContent, "1");
+	assertEqual(document.querySelector("#app span").textContent, "2");
+});
+
+test("a global addr-taken alongside a boxed parameter is boxed", () => {
+	const { js } = compilePkg({
+		"main.go": `package main
+
+func main() {
+	gom.Mount("#app", Both(5))
+}`,
+		"both.templ": `package main
+
+var g int
+
+templ Both(x int) {
+	<div onclick={func() { p := &g; *p++ }()}>{ g }</div>
+	<span onclick={func() { q := &x; *q++ }()}>{ x }</span>
+}`,
+	});
+	assertContains(js, "let g = { value: 0 }");
+	assertContains(js, "x = { value: x }");
+	const { document } = runInDom(js, '<div id="app"></div>');
+	assertEqual(document.querySelector("#app div").textContent, "1");
+	assertEqual(document.querySelector("#app span").textContent, "6");
+});
+
+test("a global not addr-taken stays unboxed", () => {
+	const { js } = compilePkg({
+		"main.go": `package main
+
+func main() {
+	gom.Mount("#app", Hello())
+}`,
+		"hello.templ": `package main
+
+var g = 5
+
+templ Hello() {
+	<div>{ g }</div>
+}`,
+	});
+	assert(!js.includes("g = { value"), `global was boxed:\n${js}`);
+	const { document } = runInDom(js, '<div id="app"></div>');
+	assertEqual(document.querySelector("#app div").textContent, "5");
+});
+
+test("two globals both addr-taken by handlers are boxed", () => {
+	const { js } = compilePkg({
+		"main.go": `package main
+
+func main() {
+	gom.Mount("#app", Two())
+}`,
+		"two.templ": `package main
+
+var a int
+var b int
+
+templ Two() {
+	<div onclick={func() { p := &a; *p++ }()}>{ a }</div>
+	<span onclick={func() { q := &b; *q++ }()}>{ b }</span>
+}`,
+	});
+	assertContains(js, "let a = { value: 0 }");
+	assertContains(js, "let b = { value: 0 }");
+	const { document } = runInDom(js, '<div id="app"></div>');
+	assertEqual(document.querySelector("#app div").textContent, "1");
+	assertEqual(document.querySelector("#app span").textContent, "1");
+});
+
+test("a global addr-taken in a templ and read in a Go func is boxed", () => {
+	const { js } = compilePkg({
+		"main.go": `package main
+
+var g int
+
+func bump() {
+	g = g + 1
+}
+
+func main() {
+	bump()
+	gom.Mount("#app", Hello())
+}`,
+		"hello.templ": `package main
+
+templ Hello() {
+	<div onclick={func() { p := &g; *p++ }()}>{ g }</div>
+}`,
+	});
+	assertContains(js, "let g = { value: 0 }");
+	const { document } = runInDom(js, '<div id="app"></div>');
+	// bump() runs before the mount and the handler during it: both writes
+	// land in the box.
+	assertEqual(document.querySelector("#app div").textContent, "2");
+});
+
+test("a templ parameter and for variable of a defined array type calling a pointer-receiver method in a handler are boxed", () => {
+	const { js } = compilePkg({
+		"main.go": `package main
+
+type Arr [2]int
+
+func (a *Arr) Bump() { a[0]++ }
+
+func main() {
+	gom.Mount("#app", ArrBox(Arr{1, 2}, []Arr{{10, 20}}))
+}`,
+		"arr.templ": `package main
+
+import "strconv"
+
+templ ArrBox(a Arr, xs []Arr) {
+	<div onclick={func() { a.Bump() }()}>{ strconv.Itoa(a[0]) }</div>
+	for _, x := range xs {
+		<span onclick={func() { x.Bump() }()}>{ strconv.Itoa(x[0]) }</span>
+	}
+}`,
+	});
+	assertContains(js, "a = { value:");
+	assertContains(js, "x = { value:");
+	const { document } = runInDom(js, '<div id="app"></div>');
+	assertEqual(document.querySelector("#app div").textContent, "2");
+	assertEqual(document.querySelector("#app span").textContent, "11");
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

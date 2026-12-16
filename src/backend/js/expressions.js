@@ -5,12 +5,13 @@ import {
 	comparesToNil,
 	computeAnonStructStubs,
 	declaresVar,
+	elementTypeKey,
 	fnMutates,
 	nodeMutatesVar,
 	rootIdentName,
 	someChild,
 } from "../../lower/index.js";
-import { hasCallOrReceive } from "../../lower/walk.js";
+import { forEachChild, hasCallOrReceive } from "../../lower/walk.js";
 import { constIntValue } from "../../typechecker/const-fold.js";
 import {
 	anyKind,
@@ -1574,6 +1575,20 @@ export const expressionGenMethods = {
 				return `((__v) => (${this._typeParamIsStructJs(tp.name)} ? __ifp(__v) : __v))(${js})`;
 			}
 		}
+		// `&T{…}` for a type parameter `T`: the pointer to an erased value has
+		// the same shape `new(T)` gives (see `_newOfTypeParam`) — a struct
+		// instantiation is its own marked pointer, anything else a `{ value }`
+		// box around it.
+		if (
+			operand.kind === "CompositeLit" &&
+			operand._type?.kind === "typeParam"
+		) {
+			const factory = this._typeParamZeroFactory(operand._type.name);
+			if (factory) {
+				this.useHelper("ifaceBox");
+				return `((__v) => (${this._typeParamIsStructJs(operand._type.name)} ? __ifp(__v) : { value: __v }))(${this.genExpr(operand)})`;
+			}
+		}
 		if (this._isStructType(operand._type) || this._isStructExpr(operand)) {
 			return this._markAnonStructPtr(operand._type, this.genExpr(operand));
 		}
@@ -1595,6 +1610,14 @@ export const expressionGenMethods = {
 		if (operand.kind === "SelectorExpr") {
 			const obj = this.genExpr(operand.expr);
 			const field = jsMemberName(operand.field);
+			// A struct-typed type-parameter field is its own pointer (the same
+			// split the IndexExpr case below makes): only the other instantiations
+			// need the get/set wrapper around the field slot.
+			const tp = operand._type;
+			if (tp?.kind === "typeParam" && this._typeParamZeroFactory(tp.name)) {
+				this.useHelper("ifaceBox");
+				return `((__o) => (${this._typeParamIsStructJs(tp.name)} ? __ifp(__o.${field}) : Object.defineProperties({ get value() { return __o.${field}; }, set value(v) { __o.${field} = v; } }, { __target: { value: __o }, __index: { value: "${field}" } })))(${obj})`;
+			}
 			return `((__o) => Object.defineProperties({ get value() { return __o.${field}; }, set value(v) { __o.${field} = v; } }, { __target: { value: __o }, __index: { value: "${field}" } }))(${obj})`;
 		}
 		// For non-boxed vars (primitives, etc.), wrap in { value: x }
@@ -1862,6 +1885,7 @@ export const expressionGenMethods = {
 	_jsMemberName(expr) {
 		const f = expr.field;
 		const t = expr.expr._type;
+		if (f === "constructor" && t?._dtsType) return f;
 		if (
 			t?.kind === "named" &&
 			WEB_PASCAL_ALIAS_TYPES.has(t.name) &&
@@ -2162,10 +2186,11 @@ export const expressionGenMethods = {
 	// whole-value store reached another way writes into in place (the
 	// storage `_isStableStore` keeps): a value behind a pointer, a slice
 	// element of a type some code points into (`_elemTypeShared`), or a
-	// variable that other code may reach (`_rootMayBeShared`, or a variable
-	// of another package).  A parameter or receiver the callee does not copy
-	// would see such a store made during the call, or after it by whatever
-	// keeps the value, so the caller passes a copy.
+	// variable that other code may reach (`_rootMayBeShared`, a variable
+	// some closure or the enclosing function writes into in place, or a
+	// variable of another package).  A parameter or receiver the callee does
+	// not copy would see such a store made during the call, or after it by
+	// whatever keeps the value, so the caller passes a copy.
 	_readsSharedStorage(e) {
 		while (e) {
 			if (e.kind === "ParenExpr") e = e.expr;
@@ -2182,7 +2207,12 @@ export const expressionGenMethods = {
 				if (k === "slice" && this._elemTypeShared(e._type)) return true;
 				e = e.expr;
 			} else if (e.kind === "UnaryExpr") return e.op === "*";
-			else if (e.kind === "Ident") return this._rootMayBeShared(e);
+			else if (e.kind === "Ident")
+				// A field or element store (`x.A = …`, `arr[0] = …`) writes
+				// into the variable's storage in place, including from a closure
+				// the call runs or from an enclosing function's body: a
+				// parameter aliasing it would see the store.
+				return this._rootMayBeShared(e) || this._fnChainMutates(e.name);
 			else return false;
 		}
 		return false;
@@ -2207,7 +2237,8 @@ export const expressionGenMethods = {
 		if (
 			!operand ||
 			!this._aggregateBase(operand._type) ||
-			!this._readsSharedStorage(operand)
+			(!this._readsSharedStorage(operand) &&
+				!this._calleeWritesSliceElemOf(expr, operand))
 		)
 			return null;
 		// A synthetic operand whose JS is the copy itself.
@@ -2270,9 +2301,273 @@ export const expressionGenMethods = {
 		// A dynamic call (a method of an `any` value) calls JavaScript.
 		if (ft?.kind !== "func") return false;
 		if (this._readsSharedStorage(expr.args[i])) return true;
+		if (this._calleeWritesSliceElem(expr, i)) return true;
 		const params = ft.params ?? [];
 		if (ft.variadic && i >= params.length - 1) return true;
 		return params[i]?.kind === "typeParam";
+	},
+
+	// `fw(xs[0], xs)` (or `xs[0].show(xs)`) where the callee writes into a
+	// slice element of the argument's element type (`xs[0].A = 9`, `xs[0] = …`,
+	// `xs[0].Set(9)`, or through a helper/closure): the element's storage is
+	// shared with the slice the callee holds — its entry copy of the slice is
+	// shallow, as Go's slices are — and the argument would alias it, so the
+	// caller passes a copy.
+	_calleeWritesSliceElem(expr, i) {
+		return this._calleeWritesSliceElemOf(expr, expr.args[i]);
+	},
+
+	_calleeWritesSliceElemOf(expr, operand) {
+		const key = this._sliceElemKeyOf(operand);
+		if (!key) return false;
+		const visited = new Set();
+		return this._calleeBodiesOf(expr).some((body) =>
+			this._bodyWritesSliceElem(body, key, visited),
+		);
+	},
+
+	// Element type key if `e` addresses a slice element (directly or through
+	// parentheses, field selectors, or array indexing), else null.
+	_sliceElemKeyOf(e) {
+		for (; e; ) {
+			if (e.kind === "ParenExpr" || e.kind === "SelectorExpr") e = e.expr;
+			else if (e.kind === "IndexExpr") {
+				if (!e._mapValueType && this._refKind(e.expr._type) === "slice")
+					return elementTypeKey(e._type);
+				e = e.expr;
+			} else break;
+		}
+		return null;
+	},
+
+	// Candidate bodies of the callee of `expr`: a FuncLit IIFE, local closure
+	// bindings (all assignments in scope, so reassignments are covered), a
+	// method value or method expression on a concrete type, else a top-level
+	// function, method, package-level `var` FuncLit or package-level method
+	// value by name (`Type.Name`).  Empty when no body is known (a parameter,
+	// a field, an import, an interface method value).
+	_calleeBodiesOf(expr) {
+		let f = expr.func;
+		while (f?.kind === "ParenExpr") f = f.expr;
+		if (!f) return [];
+		if (f.kind === "FuncLit") return f.body ? [f.body] : [];
+		if (f.kind === "Ident") {
+			const locals = this._localFuncLitBodies(f.name);
+			if (locals.length > 0) return locals;
+			const top = this._fnBodies?.get(f.name);
+			return top ? [top] : [];
+		}
+		if (f.kind !== "SelectorExpr") return [];
+		// A method expression (`T.fw`, `(*T).fw`) names the method on its
+		// receiver type directly.
+		const b = f._isMethodExpr
+			? this._methodBodyOn(f._methodExprRecv, f.field)
+			: this._methodBodyOn(f.expr?._type, f.field);
+		return b ? [b] : [];
+	},
+
+	// The body of method `name` on receiver type `recvType`: `Type.Name` when
+	// `recvType` declares the method, else the body of the embedded type that
+	// declares it when `recvType`'s struct promotes the method (at any depth,
+	// through embedded pointers).  Null when nothing is declared on a concrete
+	// type: an interface, a type parameter or an unknown receiver dispatches
+	// when the value runs, so nothing is decided.
+	_methodBodyOn(recvType, name) {
+		const recv = this._resolveRecvName(recvType);
+		const direct = recv ? this._fnBodies?.get(`${recv}.${name}`) : null;
+		if (direct) return direct;
+		for (const st of this._promotionSources(recvType)) {
+			const source = promotedMethods.get(st)?.get(name)?.source;
+			const decl = source?._methodDecl;
+			const body = decl
+				? (this._fnBodies?.get(`${decl.recvType.name}.${name}`) ?? null)
+				: null;
+			if (body) return body;
+		}
+		return null;
+	},
+
+	// The struct objects whose promotion record can name a method selected on
+	// `recvType`: its own underlying struct (derefed through pointers), and —
+	// for a generic instance — its generic declaration's base underlying,
+	// whose record survives: an instance's own record can be empty because its
+	// methods map holds substituted copies of the promoted methods, which the
+	// checker's pass reads as the struct declaring them itself.
+	_promotionSources(recvType) {
+		const out = [];
+		let u = this._underlyingOf(recvType);
+		if (u?.kind === "pointer") u = this._underlyingOf(u.base);
+		if (u?.kind === "struct") out.push(u);
+		const declName = recvType?._genericOf?.declNode?.name;
+		const gen = declName ? this.checker?.types?.get(declName) : null;
+		if (gen && gen !== recvType) {
+			const base = this._underlyingOf(gen);
+			if (base?.kind === "struct" && !out.includes(base)) out.push(base);
+		}
+		return out;
+	},
+
+	// True when `name` is written into in place by the current function's body
+	// or by an enclosing function's body: at a call site inside a nested
+	// closure the store may live in an outer function, so the walk continues
+	// up the `_fnCtx` chain (as `_fnMutates` does for `addrOnly`), stopping
+	// where `name` is shadowed by the current function's own declaration or
+	// parameter.
+	_fnChainMutates(name) {
+		if (this._fnMutates(name)) return true;
+		const ctx = this._fnCtx;
+		if (!ctx?.parent || ctx.ownParams?.has(name) || declaresVar(ctx.body, name))
+			return false;
+		const saved = this._fnCtx;
+		this._fnCtx = ctx.parent;
+		try {
+			return this._fnChainMutates(name);
+		} finally {
+			this._fnCtx = saved;
+		}
+	},
+
+	// Bodies of the FuncLit, method value or method expression bound to `name`
+	// by `:=`, `=` or a local `var` in the current function's body (or outer
+	// unshadowed functions).  `resolving` tracks names mid-resolution up the
+	// right-hand-side chain so cycles do not loop.
+	_localFuncLitBodies(name, resolving = new Set()) {
+		const ctx = this._fnCtx;
+		if (!ctx) return [];
+		const found = this._funcLitBodiesBoundIn(ctx.body, name, resolving);
+		// A call site in a nested closure can call a closure its enclosing
+		// function binds: walk up the chain like `_fnMutates` does for
+		// `addrOnly`, stopping where `name` is shadowed here.
+		if (!ctx.parent || ctx.ownParams?.has(name) || declaresVar(ctx.body, name))
+			return found;
+		const saved = this._fnCtx;
+		this._fnCtx = ctx.parent;
+		try {
+			return [...found, ...this._localFuncLitBodies(name, resolving)];
+		} finally {
+			this._fnCtx = saved;
+		}
+	},
+
+	_nodeBoundBodies(node, name, resolving) {
+		if (node.kind === "DefineStmt" || node.kind === "AssignStmt") {
+			const k = node.lhs?.findIndex(
+				(l) => l.kind === "Ident" && l.name === name,
+			);
+			return k >= 0
+				? this._boundRhsBodies(node.rhs?.[k], new Set([...resolving, name]))
+				: [];
+		}
+		if (node.kind !== "VarDecl") return [];
+		const out = [];
+		for (const entry of node.decls ?? []) {
+			const k = entry.names?.indexOf(name) ?? -1;
+			if (k >= 0) {
+				out.push(
+					...this._boundRhsBodies(
+						entry.value?.[k],
+						new Set([...resolving, name]),
+					),
+				);
+			}
+		}
+		return out;
+	},
+
+	_funcLitBodiesBoundIn(body, name, resolving = new Set()) {
+		const found = [];
+		const visit = (node) => {
+			if (!node || typeof node !== "object") return;
+			if (Array.isArray(node)) {
+				for (const n of node) visit(n);
+				return;
+			}
+			found.push(...this._nodeBoundBodies(node, name, resolving));
+			forEachChild(node, visit);
+		};
+		visit(body);
+		return found;
+	},
+
+	// Bodies a `:=`, `=` or `var` right-hand side `rhs` binds: a FuncLit, a
+	// method value or method expression on a concrete type, or — when the side
+	// names another function-typed binding (`mv2 := mv`, `var h = mv`) — that
+	// binding's bodies, following the chain through enclosing functions like a
+	// callee name does; a name with no local binding falls back to a
+	// package-level function, method or collected `var` (`m := pf`).
+	_boundRhsBodies(rhs, resolving) {
+		while (rhs?.kind === "ParenExpr") rhs = rhs.expr;
+		if (!rhs) return [];
+		if (rhs.kind === "FuncLit") return rhs.body ? [rhs.body] : [];
+		const mv = this._methodValueBody(rhs);
+		if (mv) return [mv];
+		if (rhs.kind === "Ident" && !resolving.has(rhs.name)) {
+			const locals = this._localFuncLitBodies(rhs.name, resolving);
+			if (locals.length > 0) return locals;
+			const top = this._fnBodies?.get(rhs.name);
+			return top ? [top] : [];
+		}
+		return [];
+	},
+
+	_callWritesSliceElem(node, key, visited) {
+		const sel = node.func;
+		if (
+			sel?.kind === "SelectorExpr" &&
+			!sel._isMethodExpr &&
+			sel._type?._ptrRecv === true &&
+			this._lhsWritesSliceElem([sel.expr], key)
+		)
+			return true;
+		return this._calleeBodiesOf(node).some((subBody) =>
+			this._bodyWritesSliceElem(subBody, key, visited),
+		);
+	},
+
+	// True when any assignment, `++`/`--`, pointer-receiver method call on a
+	// slice element, or transitive call in `body` writes into a slice element
+	// whose type prints as `key` (a type built from a type parameter matches
+	// any key, as `_elemTypeShared` does).
+	_bodyWritesSliceElem(body, key, visited = new Set()) {
+		if (!body || visited.has(body)) return false;
+		visited.add(body);
+		let hit = false;
+		const visit = (node) => {
+			if (hit || !node || typeof node !== "object") return;
+			if (Array.isArray(node)) {
+				for (const n of node) visit(n);
+				return;
+			}
+			if (
+				(node.kind === "AssignStmt" || node.kind === "IncDecStmt") &&
+				this._lhsWritesSliceElem(
+					node.kind === "AssignStmt" ? node.lhs : [node.expr],
+					key,
+				)
+			) {
+				hit = true;
+				return;
+			}
+			if (
+				node.kind === "CallExpr" &&
+				this._callWritesSliceElem(node, key, visited)
+			) {
+				hit = true;
+				return;
+			}
+			forEachChild(node, visit);
+		};
+		visit(body);
+		return hit;
+	},
+
+	// True when one of the `lhs` paths goes through a slice element of a type
+	// printing as `key` (`xs[0]`, `xs[0].A`, `xs[0].B.C`).
+	_lhsWritesSliceElem(lhs, key) {
+		return lhs?.some((l) => {
+			const k = this._sliceElemKeyOf(l);
+			return Boolean(k && (k === "*" || key === "*" || k === key));
+		});
 	},
 
 	// A call of a browser API the `gofront/*` declarations type: a global
@@ -3292,7 +3587,10 @@ export const expressionGenMethods = {
 			this.useHelper("pushs");
 			return `__pushs(${slice}, ${elems[0]})`;
 		}
-		const call = this._appendCallStart(elemT);
+		const call = this._appendCallStart(
+			elemT,
+			elemFactory ?? `() => (${this.zeroValueForType(elemT)})`,
+		);
 		if (elemFactory) {
 			this.useHelper("generics");
 			return `${call}(${slice}) ?? __tnz(${elemFactory}), ${elems.join(", ")})`;
@@ -3314,20 +3612,33 @@ export const expressionGenMethods = {
 			return `const __ci = ${items}; for (let __i = 0; __i < n; __i++) __storeAt(${factory}, __cd, __i, __ci[__i]);`;
 		}
 		const zero = this.zeroValueForType(elem);
-		return `const __ci = ${items}; for (let __i = 0; __i < n; __i++) __copyInto(() => ${zero}, __cd[__i], __ci[__i]);`;
+		return `const __ci = ${items}; for (let __i = 0; __i < n; __i++) __copyInto(() => (${zero}), __cd[__i], __ci[__i]);`;
 	},
 
 	// The start of the append helper call, up to its slice operand, for
 	// elements of type `elemT`.  Where a whole-element store writes into the
-	// element (`_elemTypeShared`), the old elements of a slice that append
-	// grows are copied, as Go copies them into the new backing array.
-	_appendCallStart(elemT) {
-		const clone = this._elemTypeShared(elemT)
-			? this._cloneJs(elemT, "__e")
-			: "__e";
-		if (clone === "__e") return "__append(";
+	// element (`_elemTypeShared`), or the element is a struct or array whose
+	// JS objects a grow would otherwise share (`_aggregateBase`), or a type
+	// parameter whose instantiation may be one (`__vclone` decides at run
+	// time), the old elements of a slice that append grows are copied, as Go
+	// copies them into the new backing array, and the appended elements are
+	// written into the existing element storage in the spare capacity, so a
+	// held element address stays valid.  `z` is the element's zero-value
+	// factory (a type parameter's, else a literal one).
+	_appendCallStart(elemT, z) {
+		const clone = this._cloneJs(elemT, "__e");
+		const needed =
+			this._elemTypeShared(elemT) ||
+			this._aggregateBase(elemT) ||
+			elemT?.kind === "typeParam";
+		if (!needed || clone === "__e") return "__append(";
 		this.useHelper("appendc");
-		return `__appendc((__e) => ${clone}, `;
+		// The element writer (spare capacity) is only needed where a whole-
+		// element store writes into the element; elsewhere appended elements
+		// move into the spare capacity, as `__append` does.
+		const w = this._elemTypeShared(elemT) ? z : null;
+		if (w !== null) this.useHelper("storeAt");
+		return `__appendc((__e) => ${clone}, ${w}, `;
 	},
 
 	// A `make` length or capacity expression wrapped in its negative-value
@@ -3437,14 +3748,18 @@ export const expressionGenMethods = {
 			.join(", ");
 	},
 
-	// A literal whose (possibly elided or named) type is a map type.
+	// A literal whose (possibly elided, named or type-parameter) type is a map type.
 	_isMapLit(expr) {
 		let t = expr._type;
+		if (t?.kind === "typeParam")
+			t = expr._coreType ?? this.checker?._coreType(t);
 		for (let i = 0; t?.kind === "named" && i < 32; i++) t = t.underlying;
 		return t?.kind === "map";
 	},
 
 	_genFallbackCompositeLit(expr) {
+		const tpLit = this._genTypeParamStructLit(expr);
+		if (tpLit !== null) return tpLit;
 		if (this._isMapLit(expr))
 			return `{ ${this._genMapLitEntries(expr.elems)} }`;
 		const at = this._litIndexedShape(expr);
@@ -3452,11 +3767,11 @@ export const expressionGenMethods = {
 			const sparse = this._genSparseArrayLit(expr);
 			if (sparse) return sparse;
 			// A named array or slice type without methods (`type V [3]int; V{1}`,
-			// `type S []string; S{2: "x"}`).
+			// `type S []string; S{2: "x"}`).  The backing is a typed array when the
+			// element's slices are one, which a type parameter's instantiation
+			// decides at run time (see `_sliceLitJs`).
 			const elems = this._genArrayLitElems(at, expr);
-			if (!this._litArrayType(expr)) return this._sliceLitJs(at.elem, elems);
-			const ctor = typedArrayConstructorForElem(at.elem);
-			return ctor ? `new ${ctor}([${elems}])` : `[${elems}]`;
+			return this._sliceLitJs(at.elem, elems);
 		}
 		if (expr.elems.length > 0 && expr.elems[0]?.kind === "KeyValueExpr") {
 			const fields = expr.elems
@@ -3507,6 +3822,8 @@ export const expressionGenMethods = {
 	},
 
 	_genPositionalStructLit(typeName, expr) {
+		const tpLit = this._genTypeParamStructLit(expr);
+		if (tpLit !== null) return tpLit;
 		const fields = this.getStructFields(typeName);
 		const generic = this._genGenericStructLit(fields, expr);
 		if (generic) return generic;
@@ -3638,9 +3955,21 @@ export const expressionGenMethods = {
 		if (typedCtor) {
 			return `new ${typedCtor}([${elems}])`;
 		}
-		if (expr._type?.kind === "slice")
+		if (expr._type?.kind === "slice" || expr._type?.kind === "array")
 			return this._sliceLitJs(expr._type.elem, elems);
 		return `[${elems}]`;
+	},
+
+	_genSimdLit(typeName, expr) {
+		if (typeName === "simd.Mask32x4" || typeName === "Mask32x4")
+			return "Object.freeze([false, false, false, false])";
+		if (typeName !== "simd.F32x4" && typeName !== "F32x4") return null;
+		this.useHelper("simd");
+		const a = expr.elems[0] ? this.genExpr(expr.elems[0]) : "0";
+		const b = expr.elems[1] ? this.genExpr(expr.elems[1]) : "0";
+		const c = expr.elems[2] ? this.genExpr(expr.elems[2]) : "0";
+		const d = expr.elems[3] ? this.genExpr(expr.elems[3]) : "0";
+		return `__simd_f32x4(${a}, ${b}, ${c}, ${d})`;
 	},
 
 	genCompositeLit(expr) {
@@ -3652,18 +3981,12 @@ export const expressionGenMethods = {
 			return addr ? this.genExpr(addr) : this._genImplicitCompositeLit(expr);
 		}
 		const typeName = this.getTypeName(t);
-		if (typeName === "simd.Mask32x4" || typeName === "Mask32x4")
-			return "Object.freeze([false, false, false, false])";
-		if (typeName === "simd.F32x4" || typeName === "F32x4") {
-			this.useHelper("simd");
-			const a = expr.elems[0] ? this.genExpr(expr.elems[0]) : "0";
-			const b = expr.elems[1] ? this.genExpr(expr.elems[1]) : "0";
-			const c = expr.elems[2] ? this.genExpr(expr.elems[2]) : "0";
-			const d = expr.elems[3] ? this.genExpr(expr.elems[3]) : "0";
-			return `__simd_f32x4(${a}, ${b}, ${c}, ${d})`;
-		}
+		const simdLit = this._genSimdLit(typeName, expr);
+		if (simdLit !== null) return simdLit;
 		const aliasLit = this._genAliasLit(t, typeName, expr);
 		if (aliasLit !== null) return aliasLit;
+		const tpLit = this._genTypeParamLit(expr);
+		if (tpLit !== null) return tpLit;
 		if (typeName && this.structNames.has(typeName))
 			return this._genPositionalStructLit(typeName, expr);
 		if (typeName && this.namedWrapperNames.has(typeName))
@@ -3680,6 +4003,49 @@ export const expressionGenMethods = {
 	// Literals whose type expression is not the class to construct: a generic
 	// alias `A[X]{…}`, an anonymous `struct{…}{…}`, or `P{…}` for
 	// `type P = struct{…}`. Null for every other literal.
+	// `T{…}` for a type parameter `T` whose core type is a struct: the erased
+	// value is the instantiation's own object, so the literal is the zero value
+	// of the instantiation (its factory, `$z_T`) with the written fields set;
+	// the omitted ones are already zero.  Null for every other literal.
+	// A composite literal of a type parameter whose core type is a struct
+	// (`T{…}` for `T ~struct{…}`).  Its keyed elements' keys name the
+	// instantiation's fields, so renaming must leave them alone (see
+	// `_markStructKeys`): a key that matches a class binding or a JS
+	// reserved name would otherwise be renamed and miss the field.
+	_isTypeParamStructLit(expr) {
+		if (expr._type?.kind !== "typeParam") return false;
+		let core = expr._coreType;
+		while (core?.kind === "named") core = core.underlying;
+		return core?.kind === "struct";
+	},
+
+	_genTypeParamLit(expr) {
+		const stLit = this._genTypeParamStructLit(expr);
+		if (stLit !== null) return stLit;
+		if (expr._type?.kind === "typeParam" && this._isMapLit(expr))
+			return `{ ${this._genMapLitEntries(expr.elems)} }`;
+		return null;
+	},
+
+	_genTypeParamStructLit(expr) {
+		if (!this._isTypeParamStructLit(expr)) return null;
+		const factory = this._typeParamZeroFactory(expr._type.name);
+		if (!factory) return null;
+		const fields = expr.elems.map((e) => {
+			const name =
+				e._positionalField ??
+				(e.kind === "KeyValueExpr" ? (e.key.name ?? null) : null);
+			if (!name) return null;
+			return `${jsMemberName(name)}: ${this.genValueExpr(
+				e.kind === "KeyValueExpr" ? e.value : e,
+			)}`;
+		});
+		if (fields.some((f) => f === null)) return null;
+		return fields.length === 0
+			? `${factory}()`
+			: `Object.assign(${factory}(), { ${fields.join(", ")} })`;
+	},
+
 	_genAliasLit(t, typeName, expr) {
 		if (t.kind === "GenericTypeName" || t.kind === "InstantiationExpr")
 			return this._genGenericAliasLit(typeName, expr);
@@ -3728,6 +4094,8 @@ export const expressionGenMethods = {
 	_genImplicitCompositeLit(expr) {
 		// An elided `&T` (`[]*T{{1}}`) is built as `&T{1}` (elidedAddressOf).
 		const lit = expr._type;
+		const tpLit = this._genTypeParamLit(expr);
+		if (tpLit !== null) return tpLit;
 		const typeName = lit?.name ?? lit?.underlying?.name;
 		if (typeName && this.structNames.has(typeName)) {
 			return this._genPositionalStructLit(typeName, expr);
@@ -3754,8 +4122,8 @@ export const expressionGenMethods = {
 		const sparse = this._genSparseArrayLit(expr);
 		if (sparse) return sparse;
 		const elems = this._genLitElems(expr);
-		const slice = this._litSliceType(expr);
-		return slice ? this._sliceLitJs(slice.elem, elems) : `[${elems}]`;
+		const litShape = this._litSliceType(expr) ?? this._litArrayType(expr);
+		return litShape ? this._sliceLitJs(litShape.elem, elems) : `[${elems}]`;
 	},
 
 	_genNamedWrapperLit(typeName, expr) {
@@ -3768,8 +4136,8 @@ export const expressionGenMethods = {
 		const sparse = this._genSparseArrayLit(expr);
 		if (sparse) return sparse;
 		const elems = this._genLitElems(expr);
-		const slice = this._litSliceType(expr);
-		return slice ? this._sliceLitJs(slice.elem, elems) : `[${elems}]`;
+		const litShape = this._litSliceType(expr) ?? this._litArrayType(expr);
+		return litShape ? this._sliceLitJs(litShape.elem, elems) : `[${elems}]`;
 	},
 
 	// The slice type of a literal (through named types and a type
@@ -3780,9 +4148,9 @@ export const expressionGenMethods = {
 		return t?.kind === "slice" ? t : null;
 	},
 
-	// A slice literal's backing array from its elements: a typed array when
+	// A slice or array literal's backing from its elements: a typed array when
 	// slices of `elem` are one, which for a type parameter the instantiation
-	// decides (see `__zt`), as `make` and `append` do.
+	// decides (see `__tlit`), as `make` and `append` do.
 	_sliceLitJs(elem, elemsJs) {
 		const ctor = typedArrayConstructorForElem(elem);
 		if (ctor) return `new ${ctor}([${elemsJs}])`;
@@ -3926,7 +4294,10 @@ export const expressionGenMethods = {
 		const byType = typedArrayConstructorForElem(resolved);
 		if (byType || resolved || !node?.name) return byType;
 		if (this._typeParamZeroFactory(node.name)) return null;
-		return typedArrayConstructorForElem({ kind: "basic", name: node.name });
+		const named = this.checker?.types?.get(node.name);
+		return typedArrayConstructorForElem(
+			named ?? { kind: "basic", name: node.name },
+		);
 	},
 
 	// Runs `fn` with type parameters `names` bound to the factories `$z_<name>`.
@@ -4061,8 +4432,8 @@ export const expressionGenMethods = {
 			? this._genericStructNew(named.name, named.typeArgs)
 			: null;
 		if (inst) return inst;
-		// An alias of an anonymous struct resolves to the struct type itself.
-		if (named?.kind === "struct") return this.zeroValueForType(named);
+		// A transparent alias resolves to its target type directly.
+		if (named && named.kind !== "named") return this.zeroValueForType(named);
 		const u = named?.kind === "named" ? named.underlying : null;
 		if (
 			u &&
@@ -4095,6 +4466,14 @@ export const expressionGenMethods = {
 				return "null";
 			case "ArrayType": {
 				const n = Number(typeNode.size?.value ?? 0) || 0;
+				// A type parameter the instantiation's factory decides at run time
+				// (see `__mkt`).
+				const elemName =
+					typeNode.elem?.kind === "Ident" || typeNode.elem?.kind === "TypeName"
+						? typeNode.elem.name
+						: null;
+				const f = elemName ? this._typeParamZeroFactory(elemName) : null;
+				if (f) return this._typeParamArrayZero(f, n);
 				const ctor = this._typedCtorForElem(null, typeNode.elem);
 				return this._arrayZero(
 					n,
@@ -4210,6 +4589,13 @@ export const expressionGenMethods = {
 		return `new Array(${n}).fill(${elemZero})`;
 	},
 
+	// `__mkt(f, n)`: n zero elements of the type the factory `f` makes — a
+	// typed array when its slices are one, else n fresh zero values.
+	_typeParamArrayZero(f, n) {
+		this.useHelper("generics");
+		return `__mkt(${f}, ${n})`;
+	},
+
 	// zeroValueForType operates on typechecker type objects (not AST type nodes).
 	zeroValueForType(t) {
 		if (!t) return "null";
@@ -4218,13 +4604,22 @@ export const expressionGenMethods = {
 				return this._zeroForBasicName(t.name) ?? "null";
 			case "slice":
 				return "null";
-			case "array":
+			case "array": {
+				const n = Number(t.size ?? 0) || 0;
+				// A type-parameter element: the instantiation's factory says whether
+				// its slices are typed arrays (see `__mkt`).
+				const f =
+					t.elem?.kind === "typeParam"
+						? this._typeParamZeroFactory(t.elem.name)
+						: null;
+				if (f) return this._typeParamArrayZero(f, n);
 				return this._arrayZero(
-					Number(t.size ?? 0) || 0,
+					n,
 					typedArrayConstructorForElem(t.elem),
 					this.zeroValueForType(t.elem),
 					this._needsFreshZero(t.elem),
 				);
+			}
 			case "map":
 				return this._nilMapZero();
 			case "struct": {
@@ -4549,7 +4944,11 @@ export const expressionGenMethods = {
 		if (!other) return null;
 		const t =
 			other._type?.kind === "named" ? other._type.underlying : other._type;
-		return t?.kind === "map" || other._coreType?.kind === "map" ? other : null;
+		return t?.kind === "map" ||
+			other._coreType?.kind === "map" ||
+			other._nilableUnion
+			? other
+			: null;
 	},
 
 	_genNilMapCompare(expr) {

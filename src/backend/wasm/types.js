@@ -587,6 +587,9 @@ function escapeKey(text, kept) {
 }
 
 function keyName(name) {
+	const dollar = name.indexOf("$");
+	if (dollar > 0)
+		return `${escapeKey(name.slice(0, dollar), /[A-Za-z0-9]/)}${name.slice(dollar)}`;
 	const out = escapeKey(name, /[A-Za-z0-9$]/);
 	return KEY_WORDS.has(out) ? `${out}$` : out;
 }

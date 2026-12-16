@@ -734,6 +734,16 @@ parity(
 	"type P struct {\n\tX int\n}",
 );
 
+parity(
+	"large value-element array zero fills every element with its own zero",
+	`	var x [10001]P
+	x[10000].X = 4
+	x[5000].X = 7
+	return x[10000].X + x[5000].X + x[0].X`,
+	11,
+	"type P struct {\n\tX int\n}",
+);
+
 // JS only: WASM keeps array.new_fixed (limited to 10000 elements).
 test("large mostly-zero array literals are not expanded slot by slot (js)", () => {
 	const { js, errors } = compile(`package main

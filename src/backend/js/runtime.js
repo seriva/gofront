@@ -287,18 +287,33 @@ var __tnz = __tnz || function(f) {
   return c ? __tn(c) : null;
 };
 var __append = __append || function(a, ...b) {
+  return __apw(a, b, null);
+};
+// append with an element writer: when the appended elements land in spare
+// capacity of the old backing array, w(backing, j, v) writes each value
+// into the slot (held element addresses stay valid); null moves the element
+// reference instead.
+var __apw = __apw || function(a, b, w) {
   if (b.length === 0) return a !== null && a !== undefined && a.__nilt === true ? null : a;
   if (a && ArrayBuffer.isView(a)) return __tapp(a, b);
   const s = a ? a[__sv] : undefined;
   if (s !== undefined && s.n + b.length <= s.c) {
-    for (let i = 0; i < b.length; i++) s.b[s.o + s.n + i] = b[i];
+    for (let i = 0; i < b.length; i++) {
+      const j = s.o + s.n + i;
+      if (w !== null) w(s.b, j, b[i]);
+      else s.b[j] = b[i];
+    }
     return __mkview(s.b, s.o, s.n + b.length, s.c);
   }
   if (s === undefined && a) {
     const e = a[__rcap];
     if (e !== undefined && a.length + b.length <= e.c) {
       __rcflush(a);
-      for (let i = 0; i < b.length; i++) e.b[e.o + a.length + i] = b[i];
+      for (let i = 0; i < b.length; i++) {
+        const j = e.o + a.length + i;
+        if (w !== null) w(e.b, j, b[i]);
+        else e.b[j] = b[i];
+      }
       return __mkview(e.b, e.o, a.length + b.length, e.c);
     }
   }
@@ -310,12 +325,21 @@ var __appendv = __appendv || function(a, b) {
   return __tapp(a, b);
 };`;
 
-// append(a, ...b) of array or struct elements in a build that points into
-// slice elements, where an element store writes into the element: a grown
-// slice has its own backing array, so its old elements are copies (\`cl\`).
-export const HELPER_APPENDC = `var __appendc = __appendc || function(cl, a, ...b) {
-  const r = __append(a, ...b);
-  if (a && r !== a && r[__sv] === undefined) for (let i = 0; i < a.length; i++) r[i] = cl(r[i]);
+// append(a, ...b) of array or struct elements whose JS objects a grow would
+// otherwise share: a grown slice has its own backing array, so its old
+// elements are copies (\`cl\`), as Go copies them into the new backing array.
+// With a zero-value factory \`z\`, elements appended into spare capacity are
+// written into the existing element storage (as __storeAt does), so an
+// element address taken earlier stays valid; with \`z\` null the elements
+// move into the spare capacity instead (no code holds an element address).
+export const HELPER_APPENDC = `var __appendc = __appendc || function(cl, z, a, ...b) {
+  const w = z === null ? null : (__arr, __j, __v) => {
+    const slot = __arr[__j];
+    if (slot === null || slot === undefined || Object.isFrozen(slot)) __arr[__j] = __v;
+    else __storeAt(z, __arr, __j, __v);
+  };
+  const r = __apw(a, b, w);
+  if (a && r !== a && r[__sv] === undefined && !ArrayBuffer.isView(r)) for (let i = 0; i < a.length; i++) r[i] = cl(r[i]);
   return r;
 };`;
 

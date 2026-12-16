@@ -12,6 +12,7 @@ import {
 	assertErrorContains,
 	assertJsProgramOutput,
 	assertJsTargetsOutput,
+	assertOutput,
 	assertThrows,
 	compile,
 	compileDir,
@@ -6708,6 +6709,412 @@ test("slices.Repeat, Grow and Concat keep the element kind", async () => {
 	await runGenJsTail(
 		"CaseSlicesRepeatGrowConcatKind",
 		"[44 200]\n[-32768]\n[0 1]\n",
+	);
+});
+
+section("Generics — duplicate type parameters and package-level names");
+
+for (const [name, code] of [
+	[
+		"func type parameters",
+		`package main\nfunc f[P, P any]() {}\nfunc main() {}`,
+	],
+	[
+		"generic type parameters",
+		`package main\ntype G[P, P any] struct{ v P }\nfunc main() {}`,
+	],
+	[
+		"generic alias type parameters",
+		`package main\ntype A[P, P any] = []P\nfunc main() {}`,
+	],
+	[
+		"method receiver type arguments",
+		`package main\ntype G[T any] struct{}\nfunc (g G[P, P]) m() {}\nfunc main() {}`,
+	],
+]) {
+	test(`${name} repeating a name is rejected`, () => {
+		const { errors } = compile(code);
+		assertErrorContains(errors, "redeclared in this block");
+	});
+}
+
+for (const [name, code] of [
+	["var over type", `package main\nvar T = 1\ntype T int\nfunc main() {}`],
+	["type over var", `package main\ntype T int\nvar T = 1\nfunc main() {}`],
+	["func over var", `package main\nfunc F() {}\nvar F = 1\nfunc main() {}`],
+	["var over func", `package main\nvar F = 1\nfunc F() {}\nfunc main() {}`],
+	["const over type", `package main\nconst T = 1\ntype T int\nfunc main() {}`],
+	["type over type", `package main\ntype T int\ntype T string\nfunc main() {}`],
+	["var over var", `package main\nvar T = 1\nvar T = 2\nfunc main() {}`],
+	[
+		"const over const",
+		`package main\nconst T = 1\nconst T = 2\nfunc main() {}`,
+	],
+]) {
+	test(`package-level ${name} is rejected`, () => {
+		const { errors } = compile(code);
+		assertErrorContains(errors, "redeclared in this block");
+	});
+}
+
+test("multiple init functions and blank names stay valid", () => {
+	const { errors } = compile(`package main
+func init() {}
+func init() {}
+var _ = 1
+var _ = 2
+func main() {}`);
+	assertEqual(errors.length, 0);
+});
+
+// Indexing and slicing a type parameter whose core type is a pointer to an
+// array: Go's shorthand for pointers to arrays (`p[i]`, `p[lo:hi]`).
+
+test("a type parameter with a pointer-to-array core type can be indexed", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+func store[P ~*[2]S](p P) {
+	p[0] = S{1}
+}
+
+func main() {
+	var a [2]S
+	store(&a)
+	a[1] = S{2}
+	fmt.Println(a[0].A, a[1].A)
+}
+`,
+		"1 2\n",
+	);
+});
+
+test("a type parameter with a pointer-to-array core type can be sliced", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func tail[P ~*[2]int](p P) []int {
+	return p[:]
+}
+
+func main() {
+	a := [2]int{3, 4}
+	s := tail(&a)
+	s[0] = 9
+	fmt.Println(s[0], s[1], a[0], a[1])
+}
+`,
+		"9 4 9 4\n",
+	);
+});
+
+test("indexing a type parameter without a pointer-to-array core is rejected", () => {
+	const { errors } = compile(`package main
+func f[T any](t T) int {
+	return t[0]
+}
+func main() { _ = f(1) }`);
+	assertErrorContains(errors, "Cannot index type T");
+});
+
+section("Generics — struct literals of type-parameter types");
+
+test("keyed struct literal of a type parameter builds the instantiation", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type P struct{ A int }
+
+func (p P) Get() int { return p.A * 10 }
+
+func st[T ~struct{ A int }](a int) T { return T{A: a} }
+
+func main() { fmt.Println(st[P](4).Get()) }
+`,
+		"40\n",
+	);
+});
+
+test("positional struct literal of a type parameter builds the instantiation", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type P struct{ A int }
+
+func (p P) Get() int { return p.A * 10 }
+
+func st[T ~struct{ A int }](a int) T { return T{a} }
+
+func main() { fmt.Println(st[P](4).Get()) }
+`,
+		"40\n",
+	);
+});
+
+test("elided struct literals of a type parameter build the instantiation", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type P struct{ A int }
+
+func (p P) Get() int { return p.A * 10 }
+
+func f[T ~struct{ A int }]() []T { return []T{{A: 4}} }
+
+func main() { xs := f[P](); fmt.Println(xs[0].Get()) }
+`,
+		"40\n",
+	);
+});
+
+test("address-of a struct literal of a type parameter is the instantiation's pointer", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type P struct{ A int }
+
+func mk[T ~struct{ A int }](a int) *T { return &T{A: a} }
+
+func main() { p := mk[P](5); fmt.Println(*p) }
+`,
+		"{5}\n",
+	);
+});
+
+test("elided address-of slice elements of a type parameter are the instantiation's pointers", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type P struct{ A int }
+
+func f[T ~struct{ A int }]() []*T { return []*T{{A: 1}} }
+
+func main() { xs := f[P](); fmt.Println(*xs[0]) }
+`,
+		"{1}\n",
+	);
+});
+
+test("keyed struct literal of a type parameter whose field name matches a class binding", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Inner struct{ A int }
+
+type P struct{ Inner }
+
+func mk[X ~struct{ Inner }](a int) X { return X{Inner: Inner{A: a}} }
+
+func main() { p := mk[P](4); fmt.Println(p.Inner.A) }
+`,
+		"4\n",
+	);
+});
+
+test("keyed struct literal of a type parameter whose field name matches an unrelated type", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Node struct{ V int }
+
+type P struct{ Node int }
+
+func mk[X ~struct{ Node int }](a int) X { return X{Node: a} }
+
+func main() { p := mk[P](4); fmt.Println(p.Node) }
+`,
+		"4\n",
+	);
+});
+
+test("elided and address-of struct literals of a type parameter keep class-binding field names", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Node struct{ V int }
+
+type P struct{ Node int }
+
+func f[X ~struct{ Node int }](a int) []X { return []X{{Node: a}} }
+
+func mk[X ~struct{ Node int }](a int) *X { return &X{Node: a} }
+
+func main() {
+	xs := f[P](4)
+	p := mk[P](5)
+	fmt.Println(xs[0].Node, p.Node)
+}
+`,
+		"4 5\n",
+	);
+});
+
+test("keyed struct literal of a type parameter whose field name matches an imported type", async () => {
+	await assertOutput(
+		`package main
+
+import (
+	"fmt"
+
+	"./lib"
+)
+
+type P struct{ Node int }
+
+func mk[X ~struct{ Node int }](a int) X { return X{Node: a} }
+
+func main() {
+	var _ lib.Node
+	p := mk[P](4)
+	fmt.Println(p.Node)
+}
+`,
+		"4\n",
+		{
+			targets: ["js", "both"],
+			files: {
+				"lib/lib.go": `package lib
+
+type Node struct{ V int }
+`,
+			},
+		},
+	);
+});
+
+test("keyed struct literal of a type parameter with a JS-reserved field name", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type P struct{ new int }
+
+func mk[X ~struct{ new int }](a int) X { return X{new: a} }
+
+func main() { p := mk[P](4); fmt.Println(p.new) }
+`,
+		"4\n",
+	);
+});
+
+test("keyed struct literal of a non-generic type keeps class-binding field names", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Inner struct{ A int }
+
+type Node struct{ V int }
+
+type P struct{ Inner; Node int }
+
+func main() {
+	p := P{Inner: Inner{A: 4}, Node: 5}
+	fmt.Println(p.Inner.A, p.Node)
+}
+`,
+		"4 5\n",
+	);
+});
+
+test("type-parameter struct literal shadowing a named wrapper type and empty literal", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type T int
+
+func (T) M() {}
+
+type P struct{ A int }
+
+func mk[T ~struct{ A int }](a int) (T, T) {
+	return T{A: a}, T{}
+}
+
+func main() {
+	a, b := mk[P](4)
+	fmt.Println(a.A, b.A)
+}
+`,
+		"4 0\n",
+	);
+});
+
+test("nilable-union type parameter compares == nil and != nil on all targets", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func isNil[T interface{ ~map[string]int | ~[]int }](m T) (bool, bool) {
+	return m == nil, m != nil
+}
+
+func isNilFn[T interface{ ~map[string]int | ~func() }](m T) bool {
+	return m == nil
+}
+
+func main() {
+	var m map[string]int
+	var s []int
+	var fn func()
+	fmt.Println(isNil(m))
+	fmt.Println(isNil(map[string]int{}))
+	fmt.Println(isNil(s))
+	fmt.Println(isNil([]int{}))
+	fmt.Println(isNilFn(m), isNilFn(map[string]int{}), isNilFn(fn), isNilFn(func() {}))
+}
+`,
+		"true false\nfalse true\ntrue false\nfalse true\ntrue false true false\n",
+	);
+});
+
+test("map composite literal through a type parameter works on all targets", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type T int
+
+func (T) M() {}
+
+func mk[T ~map[string]int](k string, v int) (T, T, T) {
+	return T{k: v}, T{"lit": v + 1}, T{}
+}
+
+func main() {
+	a, b, c := mk[map[string]int]("a", 1)
+	fmt.Println(a["a"], b["lit"], len(c), c == nil)
+}
+`,
+		"1 2 0 false\n",
 	);
 });
 

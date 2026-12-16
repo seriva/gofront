@@ -17,6 +17,7 @@ import { derefOf } from "../shared/deref-operand.js";
 import { elidedAddressOf } from "../shared/elided-address.js";
 import { goTypeName } from "../shared/fmt-types.js";
 import { namedBase } from "../shared/named-underlying.js";
+import { MAX_NEW_FIXED } from "./array-limit.js";
 import { emitWasmNative } from "./natives.js";
 import {
 	getInterfaceMethodList,
@@ -43,9 +44,6 @@ import {
 	pointerBase,
 	toWasmType,
 } from "./types.js";
-
-// Engine limit on `array.new_fixed` operands.
-const MAX_NEW_FIXED = 10000;
 
 // An untyped integral float constant (`1e18 + 1`) in an integer context is
 // emitted from its exact integer value.
@@ -1242,13 +1240,6 @@ export class ExprsEmitter {
 			return;
 		}
 
-		const sInfo =
-			this._resolveStructInfo({ _type: elemGoType }) ??
-			this.mod.getStructType(
-				elemGoType?.name ??
-					(elemGoType?.kind === "named" ? elemGoType.name : null),
-			);
-
 		const lenTmp = this.acquireTemp("i32");
 		const srcOffTmp = this.acquireTemp("i32");
 		const srcArrTmp = this.acquireTemp({
@@ -1282,25 +1273,30 @@ export class ExprsEmitter {
 		this.pushInstruction("i32.and");
 		this.pushInstruction({ op: "if", blockType: "void" });
 
-		const copyElem = () => {
-			this.pushInstruction({ op: "local.get", index: dstArrTmp });
-			this.pushInstruction({ op: "local.get", index: dstOffTmp });
-			this.pushInstruction({ op: "local.get", index: iTmp });
-			this.pushInstruction("i32.add");
+		const srcTmp = this.acquireTemp(arrInfo.elemWType);
+		const dstIdxTmp = this.acquireTemp("i32");
 
+		const copyElem = () => {
 			this.pushInstruction({ op: "local.get", index: srcArrTmp });
 			this.pushInstruction({ op: "local.get", index: srcOffTmp });
 			this.pushInstruction({ op: "local.get", index: iTmp });
 			this.pushInstruction("i32.add");
 			this.pushInstruction({ op: "array.get", typeIndex: arrInfo.typeIndex });
+			this.pushInstruction({ op: "local.set", index: srcTmp });
 
-			if (isValArray) {
-				this.emitCopyArray(elemGoType);
-			} else if (sInfo) {
-				this.emitCloneStruct(sInfo, arrInfo.elemWType);
-			}
+			this.pushInstruction({ op: "local.get", index: dstOffTmp });
+			this.pushInstruction({ op: "local.get", index: iTmp });
+			this.pushInstruction("i32.add");
+			this.pushInstruction({ op: "local.set", index: dstIdxTmp });
 
-			this.pushInstruction({ op: "array.set", typeIndex: arrInfo.typeIndex });
+			this._emitSlotElemStore(
+				arrInfo,
+				elemGoType,
+				dstArrTmp,
+				dstIdxTmp,
+				srcTmp,
+				true,
+			);
 		};
 
 		// Backwards copy: i from lenTmp - 1 down to 0
@@ -1313,6 +1309,8 @@ export class ExprsEmitter {
 
 		this.pushInstruction("end");
 
+		this.releaseTemp(srcTmp, arrInfo.elemWType);
+		this.releaseTemp(dstIdxTmp, "i32");
 		this.releaseTemp(iTmp, "i32");
 		this.releaseTemp(dstArrTmp, {
 			kind: "ref",
@@ -1327,6 +1325,67 @@ export class ExprsEmitter {
 		});
 		this.releaseTemp(srcOffTmp, "i32");
 		this.releaseTemp(lenTmp, "i32");
+	}
+
+	// Writes the elem value held in `vTmp` into the slot `arrTmp[idxTmp]`: a
+	// slot holding a live element of a type some code takes an element address
+	// of has the value copied into it in place, so `&a[i]` taken earlier still
+	// sees the stored element; a null slot takes the value itself.  When
+	// `cloneValue` (the value must be copied into the storage it is placed
+	// in, as Go copies it), a placed value is cloned first; a value the caller
+	// already copied (its node went through `_emitCopyIfValue`) passes
+	// false.  An elem type no address is taken of is stored with a plain
+	// `array.set` (cloned when `cloneValue`), as before.
+	_emitSlotElemStore(arrInfo, elemGoType, arrTmp, idxTmp, vTmp, cloneValue) {
+		const isValArray = this._isValueArray(elemGoType);
+		const isValStruct = this._isValueStruct(elemGoType);
+		const sInfo =
+			isValStruct && !isValArray
+				? (this._resolveStructInfo({ _type: elemGoType }) ??
+					this.mod.getStructType(
+						elemGoType?.name ??
+							(elemGoType?.kind === "named" ? elemGoType.name : null),
+					))
+				: null;
+		const clone = () => {
+			if (isValArray) this.emitCopyArray(elemGoType);
+			else if (sInfo) this.emitCloneStruct(sInfo, arrInfo.elemWType);
+		};
+		const held =
+			this.mod.lowerResult?.elemAddrTaken && (isValArray || sInfo != null);
+		if (!held) {
+			this.pushInstruction({ op: "local.get", index: arrTmp });
+			this.pushInstruction({ op: "local.get", index: idxTmp });
+			this.pushInstruction({ op: "local.get", index: vTmp });
+			if (cloneValue) clone();
+			this.pushInstruction({ op: "array.set", typeIndex: arrInfo.typeIndex });
+			return;
+		}
+		const eWType = arrInfo.elemWType;
+		const d = this.acquireTemp(eWType);
+		const s = this.acquireTemp(eWType);
+		this.pushInstruction({ op: "local.get", index: arrTmp });
+		this.pushInstruction({ op: "local.get", index: idxTmp });
+		this.pushInstruction({ op: "array.get", typeIndex: arrInfo.typeIndex });
+		this.pushInstruction("ref.is_null");
+		this.pushInstruction({ op: "if", blockType: "void" });
+		this.pushInstruction({ op: "local.get", index: arrTmp });
+		this.pushInstruction({ op: "local.get", index: idxTmp });
+		this.pushInstruction({ op: "local.get", index: vTmp });
+		if (cloneValue) clone();
+		this.pushInstruction({ op: "array.set", typeIndex: arrInfo.typeIndex });
+		this.pushInstruction("else");
+		this.pushInstruction({ op: "local.get", index: arrTmp });
+		this.pushInstruction({ op: "local.get", index: idxTmp });
+		this.pushInstruction({ op: "array.get", typeIndex: arrInfo.typeIndex });
+		this.pushInstruction({ op: "local.set", index: d });
+		this.pushInstruction({ op: "local.get", index: vTmp });
+		this.pushInstruction({ op: "local.set", index: s });
+		if (isValArray) this._emitArrayElemsInto(elemGoType, d, s);
+		else this._emitStructFieldsInto(sInfo, d, s);
+		this.pushInstruction("end");
+		this.releaseTemp(s, eWType);
+		this.releaseTemp(d, eWType);
 	}
 
 	// True when `expr` can be evaluated as an i32 without losing information:

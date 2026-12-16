@@ -3244,6 +3244,561 @@ func main() { fmt.Println(w.ReadBox(w.Box{Name: "ab"})) }
 	assertEqual(res.mod.ReadBox(null), 12);
 });
 
+test("a both struct passed to a wasm `any` parameter converts back to its type", async () => {
+	const res = await compileHybridProject(
+		{
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct { X int }
+`,
+			"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+func FromAny(a any) int { return a.(sh.P).X }
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	var a any = sh.P{3}
+	println(w.FromAny(a))
+}
+`,
+		},
+		{ exports: ["FromAny", "P"] },
+	);
+	assertEqual(res.lines.join("\n"), "3");
+});
+
+test("a both struct echoed back through `any` still asserts on the js side", async () => {
+	const res = await compileHybridProject(
+		{
+			"w/w.go": `//gofront:target wasm
+package w
+
+func Echo(a any) any { return a }
+`,
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct { X int }
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	d := w.Echo(sh.P{6})
+	println(d.(sh.P).X)
+}
+`,
+		},
+		{ exports: ["Echo", "P"] },
+	);
+	assertEqual(res.lines.join("\n"), "6");
+});
+
+test("a both struct pointer passed to a wasm `any` parameter asserts as its type", async () => {
+	const res = await compileHybridProject(
+		{
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct{ X int }
+`,
+			"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+func FromPtr(a any) int { return a.(*sh.P).X }
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	p := sh.P{5}
+	println(w.FromPtr(&p))
+}
+`,
+		},
+		{ exports: ["FromPtr", "P"] },
+	);
+	assertEqual(res.lines.join("\n"), "5");
+});
+
+test("a type switch on a js-side struct pointer sees the pointer case", async () => {
+	const res = await compileHybridProject(
+		{
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct{ X int }
+`,
+			"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+func Sw(a any) int {
+	switch a.(type) {
+	case *sh.P:
+		return 1
+	default:
+		return 0
+	}
+}
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	p := sh.P{7}
+	println(w.Sw(&p))
+}
+`,
+		},
+		{ exports: ["Sw", "P"] },
+	);
+	assertEqual(res.lines.join("\n"), "1");
+});
+
+test("a typed nil struct pointer crosses `any` as its type", async () => {
+	const res = await compileHybridProject(
+		{
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct{ X int }
+`,
+			"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+func IsNil(a any) bool { _, ok := a.(*sh.P); return ok }
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	var p *sh.P = nil
+	var a any = p
+	println(w.IsNil(a))
+}
+`,
+		},
+		{ exports: ["IsNil", "P"] },
+	);
+	assertEqual(res.lines.join("\n"), "true");
+});
+
+test("a typed nil struct pointer built in wasm echoes back as a js pointer", async () => {
+	const res = await compileHybridProject(
+		{
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct{ X int }
+`,
+			"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+func MakeNil() any { var p *sh.P = nil; return p }
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	d := w.MakeNil()
+	_, ok := d.(*sh.P)
+	println(ok)
+}
+`,
+		},
+		{ exports: ["MakeNil", "P"] },
+	);
+	assertEqual(res.lines.join("\n"), "true");
+});
+
+test("a wasm-built struct pointer returned through `any` asserts on the js side", async () => {
+	const res = await compileHybridProject(
+		{
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct{ X int }
+`,
+			"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+func Get() any { p := &sh.P{4}; return p }
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	d := w.Get()
+	println(d.(*sh.P).X)
+}
+`,
+		},
+		{ exports: ["Get", "P"] },
+	);
+	assertEqual(res.lines.join("\n"), "4");
+});
+
+test("a both struct pointer echoed back through `any` still asserts on the js side", async () => {
+	const res = await compileHybridProject(
+		{
+			"w/w.go": `//gofront:target wasm
+package w
+
+func Echo(a any) any { return a }
+`,
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct{ X int }
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	p := sh.P{6}
+	d := w.Echo(&p)
+	println(d.(*sh.P).X)
+}
+`,
+		},
+		{ exports: ["Echo", "P"] },
+	);
+	assertEqual(res.lines.join("\n"), "6");
+});
+
+test("mutating through a struct pointer parameter reaches the caller's value", async () => {
+	const res = await compileHybridProject(
+		{
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct{ X int }
+`,
+			"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+func Set(a any) { a.(*sh.P).X = 9 }
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	p := sh.P{5}
+	w.Set(&p)
+	println(p.X)
+}
+`,
+		},
+		{ exports: ["Set", "P"] },
+	);
+	assertEqual(res.lines.join("\n"), "9");
+});
+
+test("a both struct already on the boundary surface crosses `any` converted (pointer form)", async () => {
+	// P joins the struct surface through the sibling *T parameter, so the
+	// any conversion must cooperate with the surface, not skip it.
+	const res = await compileHybridProject(
+		{
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct{ X int }
+`,
+			"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+func F(p *sh.P) int { return p.X }
+func G(a any) int { return a.(*sh.P).X }
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	p := sh.P{5}
+	println(w.G(&p))
+}
+`,
+		},
+		{ exports: ["F", "G", "P"] },
+	);
+	assertEqual(res.lines.join("\n"), "5");
+});
+
+test("a both struct already on the boundary surface crosses `any` converted (value form)", async () => {
+	const res = await compileHybridProject(
+		{
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct{ X int }
+`,
+			"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+func F(p *sh.P) int { return p.X }
+func Hv(a any) int { return a.(sh.P).X }
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	p := sh.P{5}
+	println(w.Hv(p))
+}
+`,
+		},
+		{ exports: ["F", "Hv", "P"] },
+	);
+	assertEqual(res.lines.join("\n"), "5");
+});
+
+test("a both struct on the boundary surface via a `*T` return crosses `any` converted", async () => {
+	const res = await compileHybridProject(
+		{
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct{ X int }
+`,
+			"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+func Make() *sh.P { return &sh.P{1} }
+func G(a any) int { return a.(*sh.P).X }
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	p := sh.P{5}
+	println(w.G(&p))
+}
+`,
+		},
+		{ exports: ["Make", "G", "P"] },
+	);
+	assertEqual(res.lines.join("\n"), "5");
+});
+
+test("a both struct on the boundary surface as a wasm struct field crosses `any` converted", async () => {
+	const res = await compileHybridProject(
+		{
+			"sh/p.go": `//gofront:target both
+package sh
+
+type P struct{ X int }
+`,
+			"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+type Q struct { P sh.P }
+
+func SetQ(q Q) int { return q.P.X }
+func G(a any) int { return a.(*sh.P).X }
+`,
+			"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	p := sh.P{5}
+	println(w.G(&p))
+}
+`,
+		},
+		{ exports: ["SetQ", "G", "P", "Q"] },
+	);
+	assertEqual(res.lines.join("\n"), "5");
+});
+
+test("a null struct parameter gets per-element zeros in aggregate array fields", async () => {
+	const res = await compileHybridProject(
+		{
+			"w/w.go": `//gofront:target wasm
+package w
+
+type P struct { X int }
+type Box struct { ps [2]P }
+type Grid struct { g [2][3]int }
+
+func F(b Box) int { b.ps[1].X = 4; return b.ps[1].X }
+func G(b Grid) int { b.g[1][2] = 7; return b.g[1][2] }
+`,
+			"main.go": `package main
+
+import "./w"
+
+func main() { _ = w.F(w.Box{}) }
+`,
+		},
+		{ exports: ["Box", "Grid", "F", "G"] },
+	);
+	assertEqual(res.mod.F(null), 4);
+	assertEqual(res.mod.G(null), 7);
+	// The ledger's control `mod.F({})` reads the zero Box here, not a
+	// transform error.
+	assertEqual(res.mod.F({}), 4);
+});
+
+test("a null struct parameter with a large aggregate array field zeroes per element", async () => {
+	const res = await compileHybridProject(
+		{
+			"w/w.go": `//gofront:target wasm
+package w
+
+type P struct { X int }
+type Big struct { ps [10001]P }
+
+func F(b Big) int { b.ps[10000].X = 4; return b.ps[10000].X }
+`,
+			"main.go": `package main
+
+import "./w"
+
+func main() { _ = w.F(w.Big{}) }
+`,
+		},
+		{ exports: ["Big", "F"] },
+	);
+	assertEqual(res.mod.F(null), 4);
+	assertEqual(res.mod.F({}), 4);
+});
+
+test("null struct parameters with distinct large array lengths share typeIndex safely", async () => {
+	const res = await compileHybridProject(
+		{
+			"w/w.go": `//gofront:target wasm
+package w
+
+type P struct { X int }
+type Big1 struct { ps [10001]P }
+type Big2 struct { ps [10002]P }
+
+func F1(b Big1) int { b.ps[10000].X = 4; return b.ps[10000].X }
+func F2(b Big2) int { b.ps[10001].X = 7; return b.ps[10001].X }
+`,
+			"main.go": `package main
+
+import "./w"
+
+func main() {
+	_ = w.F1(w.Big1{})
+	_ = w.F2(w.Big2{})
+}
+`,
+		},
+		{ exports: ["Big1", "Big2", "F1", "F2"] },
+	);
+	assertEqual(res.mod.F1(null), 4);
+	assertEqual(res.mod.F2(null), 7);
+});
+
+test("null struct parameters with complex and complex-array fields zero per element", async () => {
+	const res = await compileHybridProject(
+		{
+			"w/w.go": `//gofront:target wasm
+package w
+
+type CBox struct {
+	c128 complex128
+	c64  complex64
+	cs128 [2]complex128
+	cs64  [2]complex64
+}
+
+func F(b CBox) float64 {
+	return real(b.c128) + float64(real(b.c64)) + real(b.cs128[1]) + float64(real(b.cs64[1]))
+}
+`,
+			"main.go": `package main
+
+import "./w"
+
+func main() { _ = w.F(w.CBox{}) }
+`,
+		},
+		{ exports: ["CBox", "F"] },
+	);
+	assertEqual(res.mod.F(null), 0);
+});
+
 test("exported generic wasm struct literal aligns fields past hidden unexported fields", async () => {
 	const res = await compileHybridProject({
 		"c/c.go": `//gofront:target wasm

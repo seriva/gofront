@@ -246,7 +246,8 @@ export class TypeChecker {
 	// folded values.
 	// `kinds` (dot-imported GoFront packages) maps each name to what the
 	// package declares it as (see Scope); without it a value that is its
-	// type-table entry counts as a type and any other value as a variable.
+	// type-table entry counts as a type only when it is a namespace, and any
+	// other value as a variable.
 	addDefinitions(
 		types,
 		values,
@@ -269,14 +270,13 @@ export class TypeChecker {
 		for (const [name, type] of reached ?? [])
 			this._bindImportedType(file, name, type, false);
 		for (const [name, type] of values) {
-			const kind = kinds?.get(name);
-			if (kinds ? kind === "type" : types.get(name) === type)
-				scope.defineType(name, type);
-			else if (type?.kind === "namespace" && type.name === name)
-				scope.definePackage(name, type);
-			else if (kind === "func") scope.defineFunc(name, type);
-			else if (kind === "const") scope.defineConst(name, type);
-			else scope.define(name, type);
+			this._defineImportedValue(
+				scope,
+				name,
+				type,
+				kinds,
+				types.get(name) === type,
+			);
 			// A variable the declaring package boxes (see `boxedGlobalNames`).
 			if (boxed?.has(name)) scope.objects.get(name).boxed = true;
 			if (external) this._externalNames.add(name);
@@ -290,6 +290,28 @@ export class TypeChecker {
 			scope.defineConst(name, values.get(name));
 			this._importedConsts.set(name, v);
 		}
+	}
+
+	// Binds one entry of an import's `values` map: the kind the package
+	// declares it as when `kinds` says (`type`, `func`, `const`); without
+	// `kinds`, a value entry that is its own type-table entry counts as a type
+	// only when it is a namespace (a `declare namespace` or class: one
+	// declaration that is both), and any other value as a variable — a value
+	// declared beside a type of the same name binds the value, its type merely
+	// happening to be the same interned object (`type N = string` plus
+	// `declare const N: string`).
+	_defineImportedValue(scope, name, type, kinds, typeIsEntry) {
+		if (
+			kinds
+				? kinds.get(name) === "type"
+				: typeIsEntry && type?.kind === "namespace"
+		)
+			scope.defineType(name, type);
+		else if (type?.kind === "namespace" && type.name === name)
+			scope.definePackage(name, type);
+		else if (kinds?.get(name) === "func") scope.defineFunc(name, type);
+		else if (kinds?.get(name) === "const") scope.defineConst(name, type);
+		else scope.define(name, type);
 	}
 
 	// A `declare namespace N` names each type it declares (`interface`, `class`,
@@ -929,6 +951,7 @@ export class TypeChecker {
 		this._registerConstExprs(programs);
 		this._registerVarSpecs(programs);
 		this._registerPackageFuncs(programs);
+		this._checkPackageDeclDuplicates(programs);
 		this._markConstraintPositions(programs);
 		this._collectingTypes = true;
 		this._methodsPending = true;
@@ -1442,6 +1465,66 @@ export class TypeChecker {
 		}
 	}
 
+	// Go rejects a name declared twice at package level, whatever the kinds:
+	// `var T = 1; type T int` and `func F() {}; var F = 1` are redeclarations
+	// of the same block. Only `init` may repeat (and only as func), and `_`
+	// never declares.
+	_checkPackageDeclDuplicates(programs) {
+		const seen = new Set();
+		for (const p of programs) {
+			this._setCurrentFile(p);
+			for (const d of p.decls ?? []) this._checkTopDeclDup(d, seen);
+		}
+	}
+
+	_checkTopDeclDup(d, seen) {
+		if (d.kind === "FuncDecl") {
+			if (d.name !== "init") this._notePackageDeclName(d.name, d, seen);
+			return;
+		}
+		if (d.kind === "VarDecl" || d.kind === "ConstDecl") {
+			for (const spec of d.decls ?? [])
+				spec.names.forEach((name, i) => {
+					this._notePackageNameOrInit(name, spec._namePos?.[i] ?? spec, seen);
+				});
+			return;
+		}
+		if (
+			d.kind === "TypeDecl" ||
+			d.kind === "TemplDecl" ||
+			d.kind === "CssDecl"
+		) {
+			this._notePackageNameOrInit(d.name, d, seen);
+		}
+	}
+
+	_notePackageNameOrInit(name, at, seen) {
+		if (name === "init") {
+			this.err("cannot declare init - must be func", at);
+			return;
+		}
+		this._notePackageDeclName(name, at, seen);
+	}
+
+	_notePackageDeclName(name, at, seen) {
+		if (name === "_") return;
+		if (seen.has(name)) this.err(`${name} redeclared in this block`, at);
+		else seen.add(name);
+	}
+
+	// A name repeated within one type-parameter list (`func f[P, P any]`,
+	// `type G[P, P any]`, a method receiver `G[P, P]`) is redeclared, as in
+	// Go. Blank parameters stay exempt; `err` reports each declaration once.
+	_checkTypeParamDups(names, decl) {
+		const seen = new Set();
+		for (const name of names ?? []) {
+			const n = typeof name === "string" ? name : name?.name;
+			if (n === "_" || n == null) continue;
+			if (seen.has(n)) this.err(`${n} redeclared in this block`, decl);
+			seen.add(n);
+		}
+	}
+
 	// Constant initializers are known before types are resolved, so an array
 	// length may name a constant declared later (`[N]int`, `[N + 1]T`).
 	_registerConstExprs(programs) {
@@ -1723,6 +1806,7 @@ export class TypeChecker {
 
 	collectType(decl, scope = null) {
 		this._reportLocalTypeRedeclared(decl, scope);
+		this._checkTypeParamDups(decl.typeParams, decl);
 		if (
 			scope &&
 			!this._collectingTypes &&
@@ -1925,6 +2009,7 @@ export class TypeChecker {
 		let resolveScope = this.globals;
 		let typeParamTypes = null;
 		if (decl.typeParams) {
+			this._checkTypeParamDups(decl.typeParams, decl);
 			resolveScope = new Scope(this.globals);
 			typeParamTypes = decl.typeParams.map((tp) => {
 				const t = {
@@ -1942,6 +2027,10 @@ export class TypeChecker {
 		if (decl.kind === "MethodDecl") {
 			const recvNamedType = this.types.get(decl.recvType.name);
 			if (recvNamedType?._generic) {
+				this._checkTypeParamDups(
+					(decl.recvType?.typeArgs ?? []).map((a) => a?.name),
+					decl,
+				);
 				resolveScope = new Scope(this.globals);
 				const params = this._receiverTypeParams(decl, recvNamedType._generic);
 				for (const tp of params)
@@ -2095,6 +2184,12 @@ export class TypeChecker {
 	_attachGenericMethod(recvNamedType, decl, funcType) {
 		if (!recvNamedType._generic.methods)
 			recvNamedType._generic.methods = new Map();
+		const prev = recvNamedType._generic.methods.get(decl.name);
+		if (decl.name !== "_" && prev && prev._decl !== decl)
+			this.err(
+				`method ${recvNamedType.name}.${decl.name} already declared`,
+				decl,
+			);
 		recvNamedType._generic.methods.set(decl.name, funcType);
 		const base = recvNamedType.underlying;
 		if (base?.kind === "struct") base.methods.set(decl.name, funcType);
@@ -2106,6 +2201,10 @@ export class TypeChecker {
 		funcType._methodDecl = decl;
 		const recvType = this.resolveTypeNodeName(decl.recvType, this.globals);
 		const base = recvType?.underlying ?? recvType;
+		const prev =
+			recvType?.kind === "named" ? recvType.methods?.get(decl.name) : null;
+		if (decl.name !== "_" && prev && prev._decl !== decl)
+			this.err(`method ${recvType.name}.${decl.name} already declared`, decl);
 		if (base?.kind === "struct") {
 			base.methods ??= new Map();
 			base.methods.set(decl.name, funcType);
@@ -2533,6 +2632,7 @@ export class TypeChecker {
 
 	_injectTypeParams(decl, inner, _outer) {
 		if (!decl.typeParams) return;
+		this._checkTypeParamDups(decl.typeParams, decl);
 		// Declare every parameter first so a constraint may mention one that
 		// comes later in the list (`[S ~[]E, E any]`).
 		const params = decl.typeParams.map((tp) => {

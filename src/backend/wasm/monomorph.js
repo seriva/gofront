@@ -429,6 +429,29 @@ function substituteTypesInAst(
 		return { kind: "TypeName", name: sName };
 	}
 
+	// 2b. IndexExpr instantiation in expression position (`new(Gen[string])`,
+	// `new(Gen[T])` inside a generic body): the parser leaves the node an
+	// IndexExpr and the checker annotates its resolved type arguments.
+	if (
+		node.kind === "IndexExpr" &&
+		genericTypes?.has(node.expr?.name) &&
+		node._typeArgs?.length > 0
+	) {
+		const typeArgs = node._typeArgs.map((t) =>
+			substituteInType(t, typeSubstMap),
+		);
+		const sName = getSpecializedName(node.expr.name, typeArgs);
+		if (onGenericUsage) {
+			onGenericUsage({
+				kind: "type",
+				genericName: node.expr.name,
+				typeArgs,
+				specializedName: sName,
+			});
+		}
+		return { kind: "TypeName", name: sName };
+	}
+
 	// 3. InstantiationExpr: e.g. Identity[T] or Stack[int]
 	if (node.kind === "InstantiationExpr") {
 		if (node.typeArgs) {
@@ -532,9 +555,25 @@ function substituteTypesInAst(
 			node.args[0]._namesTypeParam &&
 			typeSubstMap.has(node.args[0].name)
 		) {
-			node.args[0] = {
-				kind: "TypeExpr",
-				type: cloneAst(typeSubstMap.get(node.args[0].name)),
+			return {
+				...node,
+				args: [
+					{
+						kind: "TypeExpr",
+						type: cloneAst(typeSubstMap.get(node.args[0].name)),
+					},
+					...node.args
+						.slice(1)
+						.map((a) =>
+							substituteTypesInAst(
+								a,
+								typeSubstMap,
+								onGenericUsage,
+								genericTypes,
+								genericFuncs,
+							),
+						),
+				],
 			};
 		}
 		if (node.func?.kind === "Ident") {
@@ -561,7 +600,10 @@ function substituteTypesInAst(
 	// sees a concrete receiver.
 	const tpMethodBase = typeParamMethodExprBase(node, typeSubstMap);
 	if (tpMethodBase) {
-		node.expr = { kind: "TypeExpr", type: cloneAst(tpMethodBase) };
+		return {
+			...node,
+			expr: { kind: "TypeExpr", type: cloneAst(tpMethodBase) },
+		};
 	}
 
 	// Recurse child properties
@@ -602,6 +644,20 @@ function collectGenericUsages(node, genericFuncs, genericTypes, onUsage) {
 				specializedName: sName,
 			});
 		}
+	} else if (
+		node.kind === "IndexExpr" &&
+		genericTypes.has(node.expr?.name) &&
+		node._typeArgs?.length > 0
+	) {
+		// An instantiation in expression position stays an IndexExpr with the
+		// checker's type arguments (`new(Gen[string])`).
+		const sName = getSpecializedName(node.expr.name, node._typeArgs);
+		onUsage({
+			kind: "type",
+			genericName: node.expr.name,
+			typeArgs: node._typeArgs,
+			specializedName: sName,
+		});
 	} else if (
 		node.kind === "InstantiationExpr" &&
 		(genericFuncs.has(node.expr?.name) || genericTypes.has(node.expr?.name))
@@ -687,6 +743,17 @@ function rewriteGenericReferences(node, genericFuncs, genericTypes) {
 				}
 			}
 			if (
+				child?.kind === "IndexExpr" &&
+				genericTypes.has(child.expr?.name) &&
+				child._typeArgs?.length > 0
+			) {
+				node[i] = {
+					kind: "TypeName",
+					name: getSpecializedName(child.expr.name, child._typeArgs),
+				};
+				continue;
+			}
+			if (
 				child?.kind === "InstantiationExpr" &&
 				(genericFuncs.has(child.expr?.name) ||
 					genericTypes.has(child.expr?.name))
@@ -764,6 +831,17 @@ function rewriteGenericReferences(node, genericFuncs, genericTypes) {
 				};
 				continue;
 			}
+		}
+		if (
+			child?.kind === "IndexExpr" &&
+			genericTypes.has(child.expr?.name) &&
+			child._typeArgs?.length > 0
+		) {
+			node[key] = {
+				kind: "TypeName",
+				name: getSpecializedName(child.expr.name, child._typeArgs),
+			};
+			continue;
 		}
 		if (
 			child?.kind === "InstantiationExpr" &&

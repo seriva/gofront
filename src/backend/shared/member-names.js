@@ -1,11 +1,15 @@
 import { shadowsJsGlobal } from "../../typechecker/types.js";
 
 // Struct fields and methods are JS properties under their Go name.  A name the
-// runtime itself uses as a property (`__clone`, `__t`, `__ref`, ...) would
-// overwrite or be overwritten by it, so every `__` member gets a `$` suffix,
+// runtime itself uses as a property (`__clone`, `__t`, `__ref`, ...) or that
+// collides with JS `Object`/`class` `constructor` would overwrite or be
+// overwritten by it, so `constructor` and every `__` member get a `$` suffix,
 // the rule `jsSafeName` applies to bindings.  `fmt` still prints the Go name.
 export const jsMemberName = (n) =>
-	typeof n === "string" && n.startsWith("__") && !n.includes("$") ? `${n}$` : n;
+	typeof n === "string" &&
+	(n === "constructor" || (n.startsWith("__") && !n.includes("$")))
+		? `${n}$`
+		: n;
 
 // Valid Go identifiers that cannot be used as JS bindings; emitted with a `$` suffix.
 export const JS_RESERVED = new Set([

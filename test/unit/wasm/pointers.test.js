@@ -6,9 +6,12 @@ import {
 	assertEqual,
 	assertErrorContains,
 	assertProgramOutput,
+	assertRejects,
+	assertWasmProgramOutput,
 	compile,
 	compileHybrid,
 	compileWasm,
+	runProgram,
 	runWasm,
 	section,
 	test,
@@ -1314,5 +1317,244 @@ func main() {
 }
 `,
 		"1 1 1 true 1 true true true true true 1 1\n",
+	);
+});
+
+section("WASM Pointers — Held Element Addresses Survive Append And Copy");
+
+test("append over a resliced slice writes through &a[1]", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+func main() {
+	a := []S{{1}, {2}, {3}}
+	p := &a[1]
+	a = append(a[:1], a[2:]...)
+	fmt.Println(*p)
+}
+`,
+		"{3}\n",
+	);
+});
+
+test("append onto a reslice copy writes through &a[1]", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+func main() {
+	a := []S{{1}, {2}, {3}}
+	p := &a[1]
+	a = a[:1]
+	a = append(a, S{9})
+	fmt.Println(*p, a)
+}
+`,
+		"{9} [{1} {9}]\n",
+	);
+});
+
+test("copy into a slice writes through &d[0]", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+func main() {
+	d := []S{{1}, {2}}
+	dp := &d[0]
+	xs := []S{{4}, {5}}
+	copy(d, xs)
+	fmt.Println(*dp)
+}
+`,
+		"{4}\n",
+	);
+});
+
+test("an overlapping copy writes through &d[0]", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+func main() {
+	d := []S{{1}, {2}, {3}}
+	dp := &d[0]
+	copy(d, d[1:])
+	fmt.Println(*dp)
+}
+`,
+		"{2}\n",
+	);
+});
+
+test("a copy of array elements writes through &a[0]", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type A3 [3]int
+
+func main() {
+	a := []A3{{1, 2, 3}}
+	dp := &a[0]
+	copy(a, []A3{{4, 5, 6}})
+	fmt.Println(dp[0])
+}
+`,
+		"4\n",
+	);
+});
+
+section("WASM Pointers — Package-Level Nil Pointer Globals");
+
+test("a package-level nil struct pointer compares == nil on wasm", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type N struct{ X int }
+
+var np *N
+
+func main() {
+	fmt.Println(np == nil)
+}
+`,
+		"true\n",
+	);
+});
+
+test("a package-level nil defined pointer type compares == nil on wasm", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type N struct{ X int }
+
+type P *N
+
+var np P
+
+func main() {
+	fmt.Println(np == nil)
+}
+`,
+		"true\n",
+	);
+});
+
+test("a store through a package-level nil struct pointer panics on wasm", async () => {
+	await assertRejects(
+		() =>
+			runProgram(
+				`package main
+
+type N struct{ X int }
+
+var np *N
+
+func main() {
+	np.X = 1
+}
+`,
+				{ target: "wasm" },
+			),
+		"nil pointer dereference",
+	);
+});
+
+test("a package-level nil pointer to an array compares == nil on wasm", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+var ap *[2]int
+
+func main() {
+	fmt.Println(ap == nil)
+}
+`,
+		"true\n",
+	);
+});
+
+test("a package-level nil pointer through a transparent alias compares == nil on wasm", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type N struct{ X int }
+
+type P = *N
+
+var np P
+
+func main() {
+	fmt.Println(np == nil)
+}
+`,
+		"true\n",
+	);
+});
+
+test("a struct field typed by a transparent pointer alias zero-inits to nil on wasm", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type N struct{ X int }
+
+type P = *N
+
+type G struct{ p P }
+
+var g G
+
+func main() {
+	fmt.Println(g.p == nil)
+}
+`,
+		"true\n",
+	);
+});
+
+test("a nil pointer through chained transparent aliases compares == nil on wasm", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type N struct{ X int }
+
+type P = *N
+
+type Q = P
+
+var np Q
+
+func main() {
+	fmt.Println(np == nil)
+}
+`,
+		"true\n",
 	);
 });

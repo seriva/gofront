@@ -1249,6 +1249,99 @@ func Main() string {
 	assertEqual(mod.Main(), "lwe");
 });
 
+// A struct field or method named `value` read through a pointer is that
+// field or method, not the pointer box (a struct without a `value` member
+// keeps the box read; see "new(T) pointer — field access via .value").
+
+test("a struct field named value read through a pointer is the field", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func show(s string) { fmt.Println(s) }
+
+type attr struct{ name, value string }
+
+func (a *attr) M() { show(a.value) }
+
+func main() {
+	a := &attr{name: "n", value: "v"}
+	a.M()
+	fmt.Println(a.value)
+}
+`,
+		"v\nv\n",
+	);
+});
+
+test("a method named value called through a pointer is the method", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type attr struct{ name string }
+
+func (a *attr) value() string { return a.name }
+
+func main() {
+	a := &attr{name: "v"}
+	fmt.Println(a.value())
+}
+`,
+		"v\n",
+	);
+});
+
+test("a value field of a defined pointer type reads through the pointer", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ value string }
+type PS *S
+
+func main() {
+	s := &S{value: "v"}
+	var ps PS = s
+	fmt.Println(ps.value)
+}
+`,
+		"v\n",
+	);
+});
+
+test("methods and fields named constructor compile and run on all targets", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type E struct{ N int }
+func (e E) constructor() string { return "c" }
+
+type Other struct{}
+
+type M int
+func (m M) constructor() string { return "m" }
+
+type C struct{ constructor int }
+
+func main() {
+	e := E{5}
+	var i interface{ constructor() string } = e
+	_, ok := any(Other{}).(interface{ constructor() string })
+	m := M(1)
+	c := C{constructor: 4}
+	fmt.Println(e.constructor(), i.constructor(), ok, m.constructor(), c, c.constructor)
+}
+`,
+		"c c false m {4} 4\n",
+	);
+});
+
 section("Typed nil pointers and __ methods");
 
 test("typed nil pointer panics calling a value __ method", async () => {

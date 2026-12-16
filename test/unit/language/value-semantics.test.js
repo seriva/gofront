@@ -3615,6 +3615,44 @@ func main() {
 
 section("Arguments and receivers read from shared storage are copies");
 
+test("an array argument to a closure that writes the caller's variable is a copy (js, both)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+func main() {
+	arr := [2]S{{1}, {2}}
+	f := func(a [2]S) { arr[0] = S{9}; fmt.Println(a[0]) }
+	f(arr)
+	fmt.Println(arr[0])
+}
+`,
+		"{1}\n{9}\n",
+	);
+});
+
+test("an array argument to a closure called from a nested closure is a copy (js, both)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+func main() {
+	arr := [2]S{{1}, {2}}
+	f := func(a [2]S) { arr[0] = S{9}; fmt.Println(a[0]) }
+	g := func() { f(arr) }
+	g()
+}
+`,
+		"{1}\n",
+	);
+});
+
 test("an argument read through a pointer, array element or address-taken variable keeps its value (all targets)", async () => {
 	await runArrayNilAndArgsCases(
 		"CaseArgSharedStorageCopy",
@@ -3782,5 +3820,29 @@ func main() {
 }
 `,
 		"i ps.M[i]++ true\n",
+	);
+});
+
+test("package-level transparent alias globals zero-initialise on all targets", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type A = [2]int
+type S = string
+type I = int
+type M = map[string]int
+
+var a A
+var s S
+var i I
+var m M
+
+func main() {
+	fmt.Printf("%d %q %d %v\\n", a[0], s, i, m == nil)
+}
+`,
+		'0 "" 0 true\n',
 	);
 });

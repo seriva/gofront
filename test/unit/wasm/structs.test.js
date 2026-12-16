@@ -1267,3 +1267,110 @@ func main() {
 		"7 9 11 13\n",
 	);
 });
+
+section("WASM Structs — By-value copies of embedded structs");
+
+const EMBED_VALUE_SH = `//gofront:target both
+package sh
+
+type P struct{ X int }
+
+type Pair struct {
+	P
+	B string
+}
+`;
+
+test("by-value param of a both struct embedding a struct copies with the outer type", async () => {
+	const { lines } = await compileHybridProject({
+		"sh/sh.go": EMBED_VALUE_SH,
+		"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+func F(p sh.Pair) sh.Pair {
+	p.X++
+	return p
+}
+`,
+		"main.go": `package main
+
+import (
+	"./sh"
+	"./w"
+)
+
+func main() {
+	r := w.F(sh.Pair{sh.P{1}, "a"})
+	println(r.X, r.B)
+}
+`,
+	});
+	assertEqual(lines.join("\n"), "2 a");
+});
+
+test("map-value copy of a both struct embedding a struct stays a copy", async () => {
+	const { lines } = await compileHybridProject({
+		"sh/sh.go": EMBED_VALUE_SH,
+		"main.go": `package main
+
+import "./sh"
+
+func main() {
+	m := map[string]sh.Pair{"k": {sh.P{1}, "a"}}
+	p := m["k"]
+	p.X++
+	println(p.X, p.B)
+}
+`,
+	});
+	assertEqual(lines.join("\n"), "2 a");
+});
+
+test("wasm struct embedding a both struct copies by value", async () => {
+	const { lines } = await compileHybridProject({
+		"sh/sh.go": EMBED_VALUE_SH,
+		"w/w.go": `//gofront:target wasm
+package w
+
+import "../sh"
+
+type Deep struct {
+	sh.Pair
+	Z int
+}
+
+func Mk() Deep { return Deep{sh.Pair{sh.P{1}, "a"}, 2} }
+`,
+		"main.go": `package main
+
+import "./w"
+
+func main() {
+	d := w.Mk()
+	println(d.X, d.Z, d.B)
+}
+`,
+	});
+	assertEqual(lines.join("\n"), "1 2 a");
+});
+
+test("a wasm struct field named constructor reads and writes without an accessor collision", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type C struct{ constructor int }
+
+func main() {
+	c := C{constructor: 4}
+	fmt.Println(c.constructor)
+	c.constructor = 5
+	fmt.Println(c.constructor)
+}
+`,
+		"4\n5\n",
+	);
+});

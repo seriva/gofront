@@ -210,8 +210,17 @@ export const statementCheckMethods = {
 	},
 
 	_declareDefineVars(stmt, rhsFlat, scope) {
+		const declaredHere = new Set();
 		for (let i = 0; i < stmt.lhs.length; i++) {
 			const name = stmt.lhs[i].name ?? stmt.lhs[i];
+			// A name repeated within one := list is a redeclaration, as in Go
+			// (`x, x := 1, 2`); only a name declared earlier in the block may
+			// be re-declared by :=.
+			if (name !== "_" && declaredHere.has(name)) {
+				this.err(`${name} redeclared in this block`, stmt.lhs[i]);
+				continue;
+			}
+			if (name !== "_") declaredHere.add(name);
 			if (name === "_" || !scope.has(name)) {
 				if (
 					stmt.rhs.length === stmt.lhs.length &&
@@ -785,7 +794,8 @@ export const statementCheckMethods = {
 			this.checkExpr(stmt.tag, inner);
 			this._rejectUntypedNil(stmt.tag._type, stmt.tag, "switch expression");
 			this._checkConstDefault(stmt.tag._type, stmt.tag, "switch expression");
-			this._checkSwitchTag(stmt.tag);
+			this._checkSwitchTag(stmt.tag, inner);
+			this._markNilableCoreTag(stmt.tag, inner);
 		}
 		const tagIs64 = stmt.tag && is64BitInt(stmt.tag._type);
 		const seenCases = [];
@@ -891,14 +901,20 @@ export const statementCheckMethods = {
 	// The tag of `switch x {` is compared with each case, so it must be
 	// comparable: a type parameter needs a comparable type set, a struct or
 	// array no slice, map or func inside. A bare slice, map or func tag
-	// compares with `nil`, which the case checks judge.
-	_checkSwitchTag(tag) {
+	// compares with `nil`, which the case checks judge; so does a type
+	// parameter whose whole type set is nilable (a core type of one of them,
+	// or a union of them).
+	_checkSwitchTag(tag, scope) {
 		const t = tag._type;
 		if (!t || t._tainted || isUntyped(t)) return;
 		const isParam = t.kind === "typeParam";
 		const kind = isParam ? null : this._deepUnderlying(t)?.kind;
 		if (isParam) {
 			if (this._isComparable(t)) return;
+			// A nilable type set (map, slice, func terms — a single core type or
+			// a union of them) compares with `nil`: the tag is allowed and the
+			// case checks judge each case value.
+			if (this._isNilableSetParam(t, scope)) return;
 		} else if (!["struct", "array"].includes(kind) || this._isComparable(t))
 			return;
 		const what = isParam
@@ -910,6 +926,23 @@ export const statementCheckMethods = {
 			`cannot switch on ${exprText(tag)} (${tag.kind === "Ident" ? "variable" : "value"} of ${what}) (${typeStr(t)} is not comparable)`,
 			tag,
 		);
+	},
+
+	// `switch m { case nil: }` on a type parameter whose core type is nilable:
+	// record the core type on the tag so the backends judge the nil case as
+	// they judge `m == nil` (a nil map is a sentinel object, not `null`). A
+	// union of nilable terms (~map | ~[]) has no single core type; record that
+	// the whole type set is nilable so the backends judge `case nil` per
+	// instantiation.
+	_markNilableCoreTag(tag, scope) {
+		const t = tag._type;
+		if (t?.kind !== "typeParam" || tag._coreType) return;
+		if (this._isNilableCoreParam(t, scope)) {
+			tag._coreType = this._coreType(t, scope);
+			return;
+		}
+		if (this._isComparable(t)) return;
+		if (this._isNilableSetParam(t, scope)) tag._nilableUnion = true;
 	},
 
 	// Operands whose comparison the checker cannot (or need not) judge: unknown
@@ -1172,9 +1205,17 @@ export const statementCheckMethods = {
 	},
 
 	_bindRangeIterDefineVars(lhs, info, scope) {
+		const declaredHere = new Set();
 		for (let i = 0; i < lhs.length; i++) {
 			const name = lhs[i].name ?? lhs[i];
 			if (name === "_") continue;
+			// A name repeated within one range header is a redeclaration, as
+			// in Go (`for i, i := range xs`).
+			if (declaredHere.has(name)) {
+				this.err(`${name} redeclared in this block`, lhs[i]);
+				continue;
+			}
+			declaredHere.add(name);
 			const varType = info.yieldParams[i] ?? ANY;
 			const id = scope.defineLocal(name, varType, lhs[i]);
 			if (typeof lhs[i] === "object") lhs[i]._decl = id;

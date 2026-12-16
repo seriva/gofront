@@ -178,6 +178,235 @@ func main() {
 	);
 });
 
+// A type parameter whose core type is a nilable non-comparable type (map,
+// slice, func) may be switched on: its `nil` cases are valid and the other
+// cases are still rejected as not comparable.
+const TP_NILABLE_CORE = [
+	[
+		"map",
+		"package main\nfunc f[M ~map[string]int](m M) {\n\tswitch m {\n\tcase nil:\n\t}\n}\nfunc main() { f(map[string]int{}) }",
+	],
+	[
+		"slice",
+		"package main\nfunc f[S ~[]int](s S) {\n\tswitch s {\n\tcase nil:\n\t}\n}\nfunc main() { f([]int{}) }",
+	],
+	[
+		"func",
+		"package main\nfunc f[F ~func()](fn F) {\n\tswitch fn {\n\tcase nil:\n\t}\n}\nfunc main() { f(func() {}) }",
+	],
+];
+
+for (const [name, src] of TP_NILABLE_CORE) {
+	test(`case nil on a type parameter with a ${name} core type is valid`, () => {
+		for (const target of ["js", "both", "wasm"])
+			assertEqual(errorsOn(target, src).length, 0);
+	});
+}
+
+for (const [name, src, want] of [
+	[
+		"a typed non-nil case on a map core",
+		"package main\nfunc f[M ~map[string]int](m M) {\n\tx := map[string]int{}\n\tswitch m {\n\tcase x:\n\t}\n}\nfunc main() { f(map[string]int{}) }",
+		"invalid case x in switch on m",
+	],
+	[
+		"a same-type case on a map core",
+		"package main\nfunc f[M ~map[string]int](m M) {\n\tswitch m {\n\tcase m:\n\t}\n}\nfunc main() { f(map[string]int{}) }",
+		"invalid case m in switch on m",
+	],
+	[
+		"a typed non-nil case on a slice core",
+		"package main\nfunc f[S ~[]int](s S) {\n\tx := []int{}\n\tswitch s {\n\tcase x:\n\t}\n}\nfunc main() { f([]int{}) }",
+		"invalid case x in switch on s",
+	],
+	[
+		"a same-type case on a slice core",
+		"package main\nfunc f[S ~[]int](s S) {\n\tswitch s {\n\tcase s:\n\t}\n}\nfunc main() { f([]int{}) }",
+		"invalid case s in switch on s",
+	],
+	[
+		"a same-type case on a func core",
+		"package main\nfunc f[F ~func()](fn F) {\n\tswitch fn {\n\tcase fn:\n\t}\n}\nfunc main() { f(func() {}) }",
+		"invalid case fn in switch on fn",
+	],
+]) {
+	for (const target of ["js", "both", "wasm"]) {
+		test(`${name} is still rejected (${target})`, () => {
+			assertErrorContains(errorsOn(target, src), want);
+		});
+	}
+}
+
+test("case nil on a nilable-core type parameter runs on all targets", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func onMap[M ~map[string]int](m M) {
+	switch m {
+	case nil:
+		fmt.Println("map nil")
+	default:
+		fmt.Println("map set")
+	}
+}
+
+func onSlice[S ~[]int](s S) {
+	switch s {
+	case nil:
+		fmt.Println("slice nil")
+	default:
+		fmt.Println("slice set")
+	}
+}
+
+func onFunc[F ~func()](fn F) {
+	switch fn {
+	case nil:
+		fmt.Println("func nil")
+	default:
+		fmt.Println("func set")
+	}
+}
+
+func main() {
+	onMap(map[string]int{})
+	var m map[string]int
+	onMap(m)
+	onSlice([]int{})
+	var s []int
+	onSlice(s)
+	onFunc(func() {})
+	var fn func()
+	onFunc(fn)
+}
+`,
+		"map set\nmap nil\nslice set\nslice nil\nfunc set\nfunc nil\n",
+	);
+});
+
+// A union of nilable terms (~map | ~[]) has no single core type, but every
+// term in the type set admits `nil`, so `case nil` is valid — Go accepts the
+// switch and the `== nil` form on the same constraint. A term that admits no
+// nil (~int | ~[]) still rejects the tag.
+
+const TP_NILABLE_UNION = [
+	[
+		"map or slice",
+		"package main\nfunc f[T interface{ ~map[string]int | ~[]int }](m T) {\n\tswitch m {\n\tcase nil:\n\t}\n}\nfunc main() { f(map[string]int{}) }",
+	],
+	[
+		"map or func",
+		"package main\nfunc f[T interface{ ~map[string]int | ~func() }](m T) {\n\tswitch m {\n\tcase nil:\n\t}\n}\nfunc main() { f(map[string]int{}) }",
+	],
+];
+
+for (const [name, src] of TP_NILABLE_UNION) {
+	test(`case nil on a type parameter constrained by a ${name} union is valid`, () => {
+		for (const target of ["js", "both", "wasm"])
+			assertEqual(errorsOn(target, src).length, 0);
+	});
+}
+
+test("a union with a nilless term still rejects the switch tag", () => {
+	const src =
+		"package main\nfunc f[T interface{ ~int | ~[]int }](m T) {\n\tswitch m {\n\tcase nil:\n\t}\n}\nfunc main() { f([]int{}) }";
+	for (const target of ["js", "both", "wasm"])
+		assertErrorContains(
+			errorsOn(target, src),
+			"cannot switch on m (variable of type T constrained by interface{~int | ~[]int}) (T is not comparable)",
+		);
+});
+
+test("a typed non-nil case on a nilable union is the only error", () => {
+	const src =
+		"package main\nfunc f[T interface{ ~map[string]int | ~[]int }](m T) {\n\tx := map[string]int{}\n\tswitch m {\n\tcase x:\n\t}\n}\nfunc main() { f(map[string]int{}) }";
+	for (const target of ["js", "both", "wasm"]) {
+		const errors = errorsOn(target, src);
+		assertEqual(errors.length, 1);
+		assertErrorContains(errors, "invalid case x in switch on m");
+	}
+});
+
+test("case nil on a nilable-union type parameter runs on all targets", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func onUnion[T interface{ ~map[string]int | ~[]int }](m T) {
+	switch m {
+	case nil:
+		fmt.Println("nil")
+	default:
+		fmt.Println("set")
+	}
+}
+
+func onUnionFn[T interface{ ~map[string]int | ~func() }](m T) {
+	switch m {
+	case nil:
+		fmt.Println("nil2")
+	default:
+		fmt.Println("set2")
+	}
+}
+
+func main() {
+	var m map[string]int
+	onUnion(m)
+	onUnion(map[string]int{})
+	var s []int
+	onUnion(s)
+	onUnion([]int{})
+	var fm map[string]int
+	onUnionFn(fm)
+	onUnionFn(map[string]int{})
+	var fn func()
+	onUnionFn(fn)
+	onUnionFn(func() {})
+}
+`,
+		"nil\nset\nnil\nset\nnil2\nset2\nnil2\nset2\n",
+	);
+});
+
+test("a union with any still rejects the switch tag", () => {
+	const src =
+		"package main\nfunc f[T interface{ any | ~[]int }](m T) {\n\tswitch m {\n\tcase nil:\n\t}\n}\nfunc main() { f([]int{}) }";
+	for (const target of ["js", "both", "wasm"])
+		assertErrorContains(
+			errorsOn(target, src),
+			"cannot switch on m (variable of type T constrained by interface{any | ~[]int}) (T is not comparable)",
+		);
+});
+
+test("comparable union with nilable terms keeps value equality on all targets", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+func f[T interface{ *int | any }](a, b T) {
+	switch a {
+	case b:
+		fmt.Println("eq")
+	default:
+		fmt.Println("ne")
+	}
+}
+
+func main() {
+	f[any](S{1}, S{1})
+}
+`,
+		"eq\n",
+	);
+});
+
 // R24: a type-switch binding is used when any clause uses it.
 for (const [name, body] of [
 	["one clause", "case int:\n\t\t_ = x\n\tcase string:"],

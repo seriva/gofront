@@ -91,6 +91,10 @@ export function normalizeDefers(programOrPrograms, contextPrograms = null) {
 		if (!program?.decls) continue;
 		for (const d of program.decls) {
 			if (d.body) normalizeBlockDefers(d.body, ctx);
+			// A package-level `VarDecl` initializer can hold a function literal
+			// whose body defers; the declaration has no `.body`, so its children
+			// are walked to reach those literals.
+			else if (d.kind === "VarDecl") normalizeBlockDefers(d, ctx);
 		}
 	}
 }

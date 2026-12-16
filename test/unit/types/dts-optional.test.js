@@ -471,6 +471,44 @@ test("a nullable tuple in a return position stays a tuple", () => {
 	}
 });
 
+// A `.d.ts` name declared as both a type and a value binds the value: the
+// type table entry is the same interned type object, so the spelling check
+// `types.get(name) === type` must not turn the value into a type.
+
+test("a .d.ts name declared as both a type and a value resolves the value", () => {
+	const { js, errors } = compileDts(
+		"type N = string;\ndeclare const N: string;",
+		`package main
+
+import "js:./types.d.ts"
+
+func main() {
+	println(N)
+	var s string = N
+	println(s)
+}
+`,
+	);
+	assertEqual(errors.length, 0);
+	assertEqual(runJs(js, { N: "v" }), "v\nv");
+});
+
+test("a .d.ts name declared as both a type and a value still names its type", () => {
+	const { errors } = compileDts(
+		"type N = string;\ndeclare const N: string;",
+		`package main
+
+import "js:./types.d.ts"
+
+func main() {
+	var t N = "x"
+	println(t)
+}
+`,
+	);
+	assertEqual(errors.length, 0);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

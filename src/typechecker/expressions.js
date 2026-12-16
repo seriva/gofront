@@ -1429,6 +1429,11 @@ export const expressionCheckMethods = {
 		if (!operand || other?.kind !== "typeParam") return;
 		const core = this._coreType(other, scope);
 		if (core?.kind === "map") operand._coreType = core;
+		else if (
+			!this._isComparable(other) &&
+			this._isNilableSetParam(other, scope)
+		)
+			operand._nilableUnion = true;
 	},
 
 	// `[]byte(s)` or `string(s)` with `s` of a type parameter: the JS backend
@@ -1623,6 +1628,7 @@ export const expressionCheckMethods = {
 			expr,
 			"expr",
 			this.checkExpr(expr.expr, scope),
+			scope,
 		);
 		if (bt?.kind === "generic") {
 			const inst = this._genericFuncValueAsInstantiation(expr);
@@ -1870,6 +1876,7 @@ export const expressionCheckMethods = {
 			expr,
 			"expr",
 			this.checkExpr(expr.expr, scope),
+			scope,
 		);
 		for (const bound of [expr.low, expr.high, expr.max]) {
 			if (!bound) continue;

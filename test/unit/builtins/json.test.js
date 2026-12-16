@@ -3,12 +3,15 @@
 import { fileURLToPath } from "node:url";
 import {
 	assert,
+	assertAllTargetsOutput,
 	assertContains,
 	assertEqual,
 	assertFourWay,
 	assertJsProgramOutput,
+	assertJsTargetsOutput,
 	assertProgramOutput,
 	compile,
+	compileHybridProject,
 	lazyAllTargetsSuite,
 	lazyProgramSuite,
 	runJs,
@@ -2549,6 +2552,465 @@ test("JSON strings, numbers, floats and errors agree with Go with natives on and
 		'"plain" <nil>\ntrue <nil>\n"a\\"b\\\\c" <nil>\ntrue <nil>\n"\\u003ctag\\u003e\\u0026amp;" <nil>\ntrue <nil>\n"line\\nbreak\\ttab\\r\\b\\f" <nil>\ntrue <nil>\n"\\u0001\\u001f" <nil>\ntrue <nil>\n"caf\u00e9 \u4e16\u754c" <nil>\ntrue <nil>\n"emoji \ud83d\ude00" <nil>\ntrue <nil>\n"sep\\u2028\\u2029" <nil>\ntrue <nil>\n"" <nil>\ntrue <nil>\n0 <nil>\n1 <nil>\n-1 <nil>\n0.1 <nil>\n0.5 <nil>\n1.5e-7 <nil>\n0.000001 <nil>\n123456789012345680000 <nil>\n1e+21 <nil>\n1.7976931348623157e+308 <nil>\n5e-324 <nil>\n-0 <nil>\n100 <nil>\n12345.6789 <nil>\n0.1\n0.33333334\n3.4e+38\n1e-8\n16777216\n0.3\n[-9223372036854775808,18446744073709551615,-5,7,2.5]\n{"s":"x\\u003cy","i":9223372036854775807,"u":18446744073709551615,"f":1e+21,"g":0.1,"b":true,"l":["a","b\\n"],"m":{"a":1e-7,"k":2.5},"sub":{"s":"inner","i":0,"u":0,"f":0,"g":0,"b":false,"l":null,"m":null}}\n<nil> x<y 9223372036854775807 18446744073709551615 1e+21 0.1 true [a b\n] map[a:1e-07 k:2.5] inner\n<nil> "\u00e9\ud83d\ude00\\n/" -9223372036854775808 100 false\nunexpected end of JSON input false\nunexpected end of JSON input false\ninvalid character \'}\' looking for beginning of value false\ninvalid character \']\' looking for beginning of value false\ninvalid character \'"\' after object key:value pair false\ninvalid character \'x\' after top-level value false\ninvalid character \' \' in literal true (expecting \'e\') false\ninvalid character \'x\' in string escape code false\njson: cannot unmarshal number 1.5 into Go struct field Rec.i of type int64 true\njson: cannot unmarshal number 99999999999999999999 into Go struct field Rec.i of type int64 true\njson: cannot unmarshal number into Go struct field Rec.s of type string true\njson: cannot unmarshal number 1e40 into Go struct field Rec.g of type float32 true\ninvalid character \'[\' exceeded max depth false\ntrue\n"<&>"\n{"<k>":"\\u2028"}\n',
 	);
 });
+
+section("encoding/json — generic slice values");
+
+test("a slice made in a generic function marshals as its instantiated type", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+func ops[E ~int8|~int16](n int) {
+	u := make([]E, 3)
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+}
+
+func main() { ops[int16](4) }`,
+		"[0,0,0] <nil>\n",
+	);
+});
+
+test("a slice made in a generic method marshals as its instantiated type", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+type G[E ~int16] struct{}
+
+func (g G[E]) Make() {
+	u := make([]E, 2)
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+}
+
+func main() { g := G[int16]{}; g.Make() }`,
+		"[0,0] <nil>\n",
+	);
+});
+
+test("a slice passed to a generic function marshals as its instantiated type", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+func marshalArg[E ~int8|~int16](u []E) {
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+}
+
+func main() { marshalArg(make([]int16, 3)) }`,
+		"[0,0,0] <nil>\n",
+	);
+});
+
+test("a generic slice marshals through a defined element type", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+type MyI16 int16
+
+func ops[E ~int8|~int16](n int) {
+	u := make([]E, 3)
+	u[0] = 7
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+}
+
+func main() { ops[MyI16](4) }`,
+		"[7,0,0] <nil>\n",
+	);
+});
+
+test("a generic struct containing a type-parameter slice marshals inside a generic function", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+type W[E any] struct{ V []E }
+
+func ops[E ~int8|~int16]() {
+	u := W[E]{make([]E, 2)}
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+}
+
+func main() { ops[int16]() }`,
+		'{"V":[0,0]} <nil>\n',
+	);
+});
+
+test("an anonymous struct holding a type-parameter field marshals inside a generic function", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+func ops[E ~int8|~int16](v E) {
+	u := struct{ V E }{v}
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+}
+
+func main() { ops[int16](3) }`,
+		'{"V":3} <nil>\n',
+	);
+});
+
+test("polymorphic recursion in a package using json terminates cleanly", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+func f[T any](n int) {
+	if n > 0 {
+		f[[]T](n - 1)
+	}
+}
+
+func main() {
+	f[int](2)
+	b, err := json.Marshal(1)
+	fmt.Println(string(b), err)
+}`,
+		"1 <nil>\n",
+	);
+});
+
+test("distinct instantiations with repeated primitive fields do not collide", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+func marshalWrap[T any](v T) {
+	u := []T{v}
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+}
+
+func mid[T any](v T) { marshalWrap(v) }
+
+func main() {
+	mid(struct{ A int; B string; C int }{1, "x", 2})
+	mid(struct{ A int; B string; C string }{3, "y", "z"})
+}`,
+		'[{"A":1,"B":"x","C":2}] <nil>\n[{"A":3,"B":"y","C":"z"}] <nil>\n',
+	);
+});
+
+test("a generic method called from generic code marshals its instantiated slice", async () => {
+	await assertProgramOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+type G[E ~int16] struct{}
+
+func (g G[E]) Make() {
+	u := make([]E, 2)
+	u[1] = 4
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+}
+
+func use[E ~int16](g G[E]) { g.Make() }
+
+func main() { use(G[int16]{}) }`,
+		"[0,4] <nil>\n",
+	);
+});
+
+test("a generic method instantiated through a generic function marshals its slice", async () => {
+	await assertProgramOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+type G[E ~int16] struct{}
+
+func (g G[E]) Make() {
+	u := make([]E, 2)
+	u[1] = 4
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+}
+
+func mid[E ~int16]() { G[E]{}.Make() }
+
+func main() { mid[int16]() }`,
+		"[0,4] <nil>\n",
+	);
+});
+
+test("a generic function called from generic code marshals its slice argument", async () => {
+	await assertProgramOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+func inner[E ~int16](u []E) {
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+}
+
+func mid[E ~int16]() { inner(make([]E, 2)) }
+
+func main() { mid[int16]() }`,
+		"[0,0] <nil>\n",
+	);
+});
+
+test("a recursive generic function with a json site compiles and runs", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+func rec[E ~int16](n int) {
+	u := make([]E, 1)
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+	if n > 0 {
+		rec[E](n - 1)
+	}
+}
+
+func main() { rec[int16](2) }`,
+		"[0] <nil>\n[0] <nil>\n[0] <nil>\n",
+	);
+});
+
+test("mutually recursive generic functions with a json site compile and run", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+func ping[E ~int16](n int) {
+	u := make([]E, 1)
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+	if n > 0 {
+		pong[E](n - 1)
+	}
+}
+
+func pong[E ~int16](n int) {
+	if n > 0 {
+		ping[E](n - 1)
+	}
+}
+
+func main() { ping[int16](2) }`,
+		"[0] <nil>\n[0] <nil>\n",
+	);
+});
+
+test("a recursive generic function with a json site elsewhere in the package compiles and runs", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+func loop[E ~int16](n int) {
+	if n > 0 {
+		loop[E](n - 1)
+	}
+}
+
+func main() {
+	loop[int16](2)
+	u := []int16{1, 2}
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+}`,
+		"[1,2] <nil>\n",
+	);
+});
+
+test("a recursive generic function never instantiated compiles", async () => {
+	await assertAllTargetsOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+func unused[E ~int16](n int) {
+	u := make([]E, 1)
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+	if n > 0 {
+		unused[E](n - 1)
+	}
+}
+
+func main() { fmt.Println("done") }`,
+		"done\n",
+	);
+});
+
+section("encoding/json — cross-package any decode");
+
+// A package whose `func(b []byte, v any)` calls `json.Unmarshal` gets the
+// dynamic decoder; the caller's types live in another package, so every
+// package lends its decoder to the others (Task 12.1).
+const crossPkgOn = (target, src) =>
+	target === "js" ? src : `//gofront:target ${target}\n${src}`;
+
+for (const target of ["js", "both", "wasm"]) {
+	test(`json.Unmarshal in another package's any parameter decodes the caller's type (${target})`, async () => {
+		const { lines } = await compileHybridProject({
+			"sub/sub.go": crossPkgOn(
+				target,
+				`package sub
+import "encoding/json"
+func Decode(b []byte, v any) error { return json.Unmarshal(b, v) }
+`,
+			),
+			"main.go": crossPkgOn(
+				target,
+				`package main
+import (
+	"fmt"
+	"./sub"
+)
+type P struct{ X int }
+func main() {
+	var p P
+	err := sub.Decode([]byte(\`{"X":3}\`), &p)
+	fmt.Println(err, p.X)
+}
+`,
+			),
+		});
+		assertEqual(lines.join("\n"), "<nil> 3");
+	});
+
+	test(`cross-package any decode reaches a type a third package declares (${target})`, async () => {
+		const { lines } = await compileHybridProject({
+			"mid/mid.go": crossPkgOn(
+				target,
+				"package mid\ntype M struct{ Y string }\n",
+			),
+			"sub/sub.go": crossPkgOn(
+				target,
+				`package sub
+import "encoding/json"
+func Decode(b []byte, v any) error { return json.Unmarshal(b, v) }
+`,
+			),
+			"main.go": crossPkgOn(
+				target,
+				`package main
+import (
+	"fmt"
+	"./mid"
+	"./sub"
+)
+func main() {
+	var m mid.M
+	err := sub.Decode([]byte(\`{"Y":"z"}\`), &m)
+	fmt.Println(err, m.Y)
+}
+`,
+			),
+		});
+		assertEqual(lines.join("\n"), "<nil> z");
+	});
+
+	test(`cross-package any decode rejects a nil target (${target})`, async () => {
+		const { lines } = await compileHybridProject({
+			"sub/sub.go": crossPkgOn(
+				target,
+				`package sub
+import "encoding/json"
+func Decode(b []byte, v any) error { return json.Unmarshal(b, v) }
+`,
+			),
+			"main.go": crossPkgOn(
+				target,
+				`package main
+import (
+	"fmt"
+	"./sub"
+)
+func main() {
+	fmt.Println(sub.Decode([]byte(\`{"X":3}\`), nil))
+}
+`,
+			),
+		});
+		assertEqual(lines.join("\n"), "json: Unmarshal(nil)");
+	});
+
+	// The remaining boundary: a package whose json call sites are all statically
+	// typed lends neither its decoder nor its encoder (docs/go-compatibility.md).
+	test(`a package whose json call sites are all static does not lend its decoder (${target})`, async () => {
+		const { lines } = await compileHybridProject({
+			"sub/sub.go": crossPkgOn(
+				target,
+				`package sub
+import "encoding/json"
+func Decode(b []byte, v any) error { return json.Unmarshal(b, v) }
+`,
+			),
+			"main.go": crossPkgOn(
+				target,
+				`package main
+import (
+	"encoding/json"
+	"fmt"
+	"./sub"
+)
+type P struct{ X int }
+func main() {
+	b, _ := json.Marshal(P{X: 7})
+	var p P
+	fmt.Println(sub.Decode(b, &p), p.X)
+}
+`,
+			),
+		});
+		assertContains(lines.join("\n"), "json: Unmarshal(nil *main.P)");
+	});
+}
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);

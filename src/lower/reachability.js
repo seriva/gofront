@@ -449,16 +449,21 @@ function someChildOf(node, pred) {
 	return found;
 }
 
-const REGISTER_FIELDS = { Register: "fmtrt", RegisterEncoder: "jsonrt" };
+// The runtime a generated file's registering `var _ = ...(...)` call names.
+const REGISTER_RUNTIMES = {
+	Register: "fmtrt",
+	RegisterEncoder: "jsonrt",
+	RegisterDecoder: "jsonrt",
+};
 
-// What the registering `var _ = fmtrt.Register(...)` / `jsonrt.RegisterEncoder(...)`
-// of a generated file is, else null.
+// The registering call's field of a generated file (`fmtrt.Register(...)` /
+// `jsonrt.RegisterEncoder(...)` / `jsonrt.RegisterDecoder(...)`), else null.
 function registration(item) {
 	if (!item.spec || !item.program._generated) return null;
 	const call = item.node.value?.[0];
 	if (call?.kind !== "CallExpr" || call.func?.kind !== "SelectorExpr")
 		return null;
-	return REGISTER_FIELDS[call.func.field] ?? null;
+	return REGISTER_RUNTIMES[call.func.field] ? call.func.field : null;
 }
 
 export class BuildReach extends StdlibReach {
@@ -751,15 +756,24 @@ export class BuildReach extends StdlibReach {
 		);
 	}
 
-	// A generated file registers its formatters when `fmtrt` is reached and its
-	// encoder when dynamic JSON encoding is.
+	// A generated file registers its formatters when `fmtrt` is reached, its
+	// encoder when dynamic JSON encoding is, and its decoder when dynamic JSON
+	// decoding is.
 	_reachRegistrations() {
 		for (const item of this.registrations) {
 			if (this.reached.has(item.node)) continue;
+			const kind = registration(item);
 			const on =
-				registration(item) === "fmtrt"
-					? this._stdReached("fmtrt")
-					: this._stdReached("jsonrt", (d) => d.name === "EncodeDynamic");
+				kind === "Register"
+					? this._stdReached(REGISTER_RUNTIMES.Register)
+					: this._stdReached(
+							REGISTER_RUNTIMES[kind],
+							(d) =>
+								d.name ===
+								(kind === "RegisterEncoder"
+									? "EncodeDynamic"
+									: "DecodeDynamic"),
+						);
 			if (on) this._item(item);
 		}
 	}

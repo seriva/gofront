@@ -2,6 +2,7 @@
 // Mounts an HTML/expression tree onto a parent DOM node by emitting plain
 // document.createElement / appendChild / setAttribute calls.
 
+import { scanAddressedNames } from "../../lower/boxing.js";
 import { forEachChild } from "../../lower/walk.js";
 import {
 	callsSignalGet,
@@ -68,12 +69,23 @@ export const templGenMethods = {
 		this.line(`function ${decl.name}(${params}) {`);
 		const prevBoxed = this._boxedVars;
 		this._boxedVars = new Set(this._boxedGlobals);
+		// A parameter or `for` variable whose address a handler takes (with `&x`
+		// or a pointer-receiver method on a defined non-struct type) is a
+		// `{ value }` box like any function's: the scan visits the Go a templ
+		// node keeps in non-enumerable props.
+		scanAddressedNames(decl.body, this._boxedVars);
 		this.indented(() => {
 			// `@W(xs...)` passes `{ __sp: xs }` like any Go variadic call.
 			const last = decl.params[decl.params.length - 1];
 			if (last?.variadic && last.name && last.name !== "_") {
 				this.useHelper("va");
 				this.line(`${last.name} = __va(${last.name});`);
+			}
+			// An address-taken parameter rebinds to its { value } box before
+			// the mount, so handlers and `{ x }` reads go through `.value`.
+			for (const p of decl.params) {
+				if (!p.name || p.name === "_" || !this._isBoxed(p)) continue;
+				this.line(`${p.name} = ${this._boxInitJs(p, p.name)};`);
 			}
 			this.line(`return {Mount(___p, ___refs) {`);
 			this.indented(() => {

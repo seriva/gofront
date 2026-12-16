@@ -141,13 +141,21 @@ const isInterface = (t) =>
 	(t?.kind === "basic" && (t.name === "nil" || t.name === "any")) ||
 	(t?.kind !== "basic" && under(t)?.kind === "interface");
 
+// The methods fmt asks a value of an interface-only type for. Only own
+// properties count: `m in { Error: 1, String: 1 }` is also true for the
+// `Object.prototype` members (`toString`, `valueOf`, `constructor`, ...),
+// which are ordinary Go methods, not fmt methods.
+const METHOD_ONLY_NAMES = { Error: 1, String: 1 };
+
 // An interface whose dynamic values fmt formats through their own methods
 // (error, Stringer), so no description of their type is needed.
 function isMethodOnly(t) {
 	const u = under(t);
 	if (u?.kind !== "interface" || !u.methods || u.methods.size === 0)
 		return false;
-	return [...u.methods.keys()].every((m) => m in { Error: 1, String: 1 });
+	return [...u.methods.keys()].every((m) =>
+		Object.hasOwn(METHOD_ONLY_NAMES, m),
+	);
 }
 
 const returnsString = (m) => {

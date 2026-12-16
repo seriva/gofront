@@ -1393,7 +1393,12 @@ export const statementGenMethods = {
 	// form prints and converts it as the wrapped value.
 	_mapIncDecValue(op, cur, expr) {
 		const type = expr._mapValueType;
-		return this.strict &&
+		// A type-parameter element wraps for its instantiation wherever a
+		// direct `x++` on one does (`__tar`), not only under strict mode.
+		const tpWrap =
+			type?.kind === "typeParam" &&
+			this._typeParamZeroFactory(type.name) != null;
+		return (this.strict || tpWrap) &&
 			!this._isUintWord(type) &&
 			this._needsStrictOp(op, type)
 			? this._genStrictBinary(op, cur, "1", type)
@@ -3003,6 +3008,13 @@ export const statementGenMethods = {
 		return t?.kind === "map" || tag._coreType?.kind === "map";
 	},
 
+	// A type parameter whose whole type set is nilable but has no single core
+	// type (a union like `~map | ~[]`): the checker marks the tag so `case nil`
+	// is judged per instantiation, as a map tag is.
+	_isNilableUnionTag(tag) {
+		return tag?._type?.kind === "typeParam" && tag._nilableUnion === true;
+	},
+
 	// A fresh `__swN` name for a switch's tag temporary.
 	_allocSwitchTemp() {
 		this._swCounter = (this._swCounter ?? 0) + 1;
@@ -3121,7 +3133,9 @@ export const statementGenMethods = {
 
 	_mapSwitchCases(tag) {
 		// A nil map is a sentinel object in JS, not `null`: `case nil`
-		// goes through `__isnm`, as `m == nil` does.
+		// goes through `__isnm`, as `m == nil` does. A nilable-union type
+		// parameter holds `null` for a nil slice or func and the sentinel for
+		// a nil map, so `__isnm` judges both.
 		this.useHelper(this.strict ? "nilMap" : "nm");
 		const tmp = this._allocSwitchTemp();
 		this.line(`const ${tmp} = ${tag};`);
@@ -3169,7 +3183,8 @@ export const statementGenMethods = {
 		if (this._isStructOrArrayType(t))
 			return this._structSwitchCases(stmt, tag, namedTag);
 		if (isComplex(t)) return this._complexSwitchCases(tag);
-		if (this._isMapTag(stmt.tag)) return this._mapSwitchCases(tag);
+		if (this._isMapTag(stmt.tag) || this._isNilableUnionTag(stmt.tag))
+			return this._mapSwitchCases(tag);
 		return (
 			this._typeParamSwitchCases(stmt, tag) ??
 			(this._isIfaceType(t) ? this._ifaceSwitchCases(stmt, tag) : null) ??
@@ -3187,6 +3202,7 @@ export const statementGenMethods = {
 				this._isIfaceType(stmt.tag._type) ||
 				isComplex(stmt.tag._type) ||
 				this._isMapTag(stmt.tag) ||
+				this._isNilableUnionTag(stmt.tag) ||
 				(stmt.tag._type?.kind === "typeParam" &&
 					Boolean(this._typeParamZeroFactory(stmt.tag._type.name))) ||
 				this._needsPointerOrIfaceCaseSwitch(stmt))

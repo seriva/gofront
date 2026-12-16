@@ -2966,6 +2966,142 @@ func main() {
 	});
 }
 
+section("Duplicate declarations in one block");
+
+for (const [name, code] of [
+	["short variables", `package main\nfunc main() { x, x := 1, 2; _ = x }`],
+	[
+		"range header",
+		`package main\nfunc main() { for i, i := range []int{1} { _ = i } }`,
+	],
+	[
+		"func type parameters",
+		`package main\nvar f func(x int, x int)\nfunc main() {}`,
+	],
+	[
+		"func type named returns",
+		`package main\nvar f func() (x int, x int)\nfunc main() {}`,
+	],
+	[
+		"func type parameter and named return",
+		`package main\nvar f func(x int) (x int)\nfunc main() {}`,
+	],
+	[
+		"interface method parameters",
+		`package main\ntype I interface { m(x int, x int) }\nfunc main() {}`,
+	],
+	[
+		"interface method named returns",
+		`package main\ntype I interface { m() (x int, x int) }\nfunc main() {}`,
+	],
+	[
+		"interface method parameter and named return",
+		`package main\ntype I interface { m(x int) (x int) }\nfunc main() {}`,
+	],
+]) {
+	test(`${name} repeating a name is rejected`, () => {
+		const { errors } = compile(code);
+		assertErrorContains(errors, "redeclared in this block");
+	});
+}
+
+test("blank _ names stay valid in short vars, func types, and interfaces", () => {
+	const { errors } = compile(`package main
+var f func(_ int, _ int) (_, _ int)
+type I interface { m(_ int, _ int) (_, _ int) }
+func main() {
+	_, _, x := 1, 2, 3
+	_ = x
+}`);
+	assertEqual(errors.length, 0);
+});
+
+test("shadowing a variable in a new scope stays valid", () => {
+	const { errors } = compile(`package main
+func main() {
+	xs := []int{1}
+	x := 1
+	_ = x
+	for x := range xs {
+		_ = x
+	}
+}`);
+	assertEqual(errors.length, 0);
+});
+
+for (const [name, code, want] of [
+	[
+		"var init",
+		"package main\nvar init = 1\nfunc main() {}",
+		"cannot declare init - must be func",
+	],
+	[
+		"const init",
+		"package main\nconst init = 1\nfunc main() {}",
+		"cannot declare init - must be func",
+	],
+	[
+		"type init",
+		"package main\ntype init int\nfunc main() {}",
+		"cannot declare init - must be func",
+	],
+	[
+		"duplicate value-receiver methods",
+		"package main\ntype S struct{}\nfunc (S) m() {}\nfunc (S) m() {}\nfunc main() {}",
+		"method S.m already declared",
+	],
+	[
+		"duplicate value and pointer methods",
+		"package main\ntype S struct{}\nfunc (S) m() {}\nfunc (*S) m() {}\nfunc main() {}",
+		"method S.m already declared",
+	],
+	[
+		"duplicate generic receiver methods",
+		"package main\ntype G[T any] struct{}\nfunc (G[T]) m() {}\nfunc (G[T]) m() {}\nfunc main() {}",
+		"method G.m already declared",
+	],
+	[
+		"duplicate struct fields in separate lines",
+		"package main\ntype S struct{ a int; a int }\nfunc main() {}",
+		"a redeclared",
+	],
+	[
+		"duplicate struct fields in one field list",
+		"package main\ntype S struct{ a, a int }\nfunc main() {}",
+		"a redeclared",
+	],
+	[
+		"duplicate embedded struct fields",
+		"package main\ntype Inner struct{ a int }\ntype S struct{ Inner; Inner }\nfunc main() {}",
+		"Inner redeclared",
+	],
+	[
+		"field colliding with embedded field name",
+		"package main\ntype Inner struct{ a int }\ntype S struct{ Inner; Inner int }\nfunc main() {}",
+		"Inner redeclared",
+	],
+]) {
+	test(`${name} is rejected`, () => {
+		const { errors } = compile(code);
+		assertErrorContains(errors, want);
+	});
+}
+
+test("blank _ struct fields, blank _ methods, and shadowing a promoted field stay valid", () => {
+	const { errors } = compile(`package main
+type Inner struct{ a int }
+type S struct {
+	Inner
+	a int
+	_ int
+	_ int
+}
+func (S) _() {}
+func (S) _() {}
+func main() {}`);
+	assertEqual(errors.length, 0);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

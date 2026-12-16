@@ -8,7 +8,11 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ## [Unreleased]
 
 ### Changed
+- **Duplicate declarations rejected**: the type checker now rejects programs that repeat a name — within a short variable declaration, `range` header, function or interface parameter and named-return list, type-parameter list, struct field list, receiver method set, or package-level declaration — as well as non-function `init` declarations. Shadowing in a new scope, blank `_` names, and multiple `init` functions stay valid.
 - **Faster WebAssembly builds**: builds and `gofront dev` rebuilds of projects with `wasm` packages are faster: the standard library code a program uses is no longer copied in full and analysed twice on every build, and the compiler's AST traversals are leaner. There are no language or CLI changes.
+
+### Fixed
+- **More valid Go across JavaScript and WebAssembly**: embedded and by-value structs, generic struct literals, typed-array wrapping, argument aliasing, templ handlers, and cross-package `encoding/json` decoding into `any` now work across JavaScript and WebAssembly. Type-parameter `nil` switches, `*[N]T` indexing and slicing, `value` fields and methods on pointers, and `.d.ts` type-and-value names also resolve as expected.
 
 ## [2.2.0] - 2026-12-11
 

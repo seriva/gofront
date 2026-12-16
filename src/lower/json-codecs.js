@@ -1139,55 +1139,86 @@ export class JsonCodecGen extends TypeSpeller {
 		return name;
 	}
 
-	// The dynamic decode entry: every pointer type some call site decodes into.
+	// The dynamic decode entries: `decKnown` switches over every pointer type
+	// this package decodes and registers itself with the runtime, so other
+	// packages decode into its types too; `decAny` (the dynamic entry of a
+	// decode site) consults it and then the registered decoders of the other
+	// packages.
 	genDecAny() {
 		const seen = new Set();
 		const cases = [];
+		// The keys of the types this package's own decode sites target: those
+		// are always decoded (and a type they cannot decode is the compile
+		// error the docs describe); a type only registered for the other
+		// packages is skipped when the generated Go cannot decode it.
+		const own = new Set(this.decTargets.map((t) => this.key(t)));
 		const pointers = this.programTypes().filter(
 			(t) =>
 				t.kind === "pointer" && (isEmptyIface(t.base) || !isInterface(t.base)),
 		);
 		// A pointer to a type parameter's variable names no type in JavaScript:
 		// it decodes by its pointee's shape (see __isty), so these always exist.
-		const shapes = ["any", "float64", "string", "bool", "int64"].map((n) => ({
-			kind: "pointer",
-			base: { kind: "basic", name: n },
-		}));
+		const shapes = this.registerOnly
+			? []
+			: ["any", "float64", "string", "bool", "int64"].map((n) => ({
+					kind: "pointer",
+					base: { kind: "basic", name: n },
+				}));
 		for (const pt of [...this.decTargets, ...pointers, ...shapes]) {
 			const k = this.key(pt);
 			if (seen.has(k)) continue;
 			seen.add(k);
+			if (!own.has(k) && (!this.spellable(pt) || reachesInterop(pt))) continue;
 			// The generated Go cannot decode into it (see promotedScalar).
 			const scalar = this.promotedScalar(pt, false, true);
 			if (scalar) {
 				cases.push(
 					`\tcase ${this.spell(pt)}:`,
-					`\t\treturn ${this.promotionError(pt, scalar, "decoding into")}`,
+					`\t\treturn true, ${this.promotionError(pt, scalar, "decoding into")}`,
 				);
 				continue;
 			}
 			cases.push(
 				`\tcase ${this.spell(pt)}:`,
 				"\t\tif x == nil {",
-				`\t\t\treturn &jsonrt.InvalidUnmarshalError{Type: ${q(this.refl(pt))}, IsPtr: true}`,
+				`\t\t\treturn true, &jsonrt.InvalidUnmarshalError{Type: ${q(this.refl(pt))}, IsPtr: true}`,
 				"\t\t} else {",
 				...this.rootDecode(pt, "x").map((l) => `\t\t\t${l}`),
+				"\t\t\treturn true, nil",
 				"\t\t}",
 			);
 		}
+		const known = `${this.prefix}decKnown`;
 		this.out.push(
 			[
-				`func ${this.prefix}decAny(d *jsonrt.Dec, v any) error {`,
+				`func ${known}(d *jsonrt.Dec, v any) (bool, error) {`,
 				"\tswitch x := v.(type) {",
 				...cases,
 				"\tdefault:",
 				"\t\t_ = x",
-				"\t\treturn jsonrt.InvalidUnmarshal(v)",
+				"\t\treturn false, nil",
 				"\t}",
-				"\treturn d.Done()",
 				"}",
+				// Every package with codecs lends its dynamic decoder to the others,
+				// so a pointer to a type another package declares still decodes.
+				`var _ = jsonrt.RegisterDecoder(${known})`,
 			].join("\n"),
 		);
+		if (this.dynamicDecode) {
+			this.out.push(
+				[
+					`func ${this.prefix}decAny(d *jsonrt.Dec, v any) error {`,
+					`\tif ok, err := ${known}(d, v); ok {`,
+					"\t\tif err != nil {",
+					"\t\t\treturn err",
+					"\t\t}",
+					"\t\treturn d.Done()",
+					"\t}",
+					"\treturn d.DecodeDynamic(v)",
+					"}",
+				].join("\n"),
+			);
+		}
 	}
 
 	// Registers what the dynamic encoder handles, until nothing new appears.
@@ -1247,6 +1278,13 @@ export class JsonCodecGen extends TypeSpeller {
 		);
 	}
 
+	// A type an instance of a generic function with a json site encodes: the
+	// dynamic encoder adds it like a program type (see `programTypes`).
+	noteInstantiated(t) {
+		this.instantiated ??= new Map();
+		this.instantiated.set(this.key(t), t);
+	}
+
 	addTypeArg(found, a) {
 		const t = defaultType(a);
 		if (!t || mentionsTypeParam(t) || !this.spellable(t) || isInterface(t))
@@ -1291,7 +1329,21 @@ export class JsonCodecGen extends TypeSpeller {
 			if (this.spellable(t) && under(t)?.kind !== "interface")
 				found.set(this.key(t), t);
 		}
+		this.addInstantiated(found);
 		return [...found.values()];
+	}
+
+	// The instantiated types of a generic function with a json site: what its
+	// dynamic entry encodes at run time (see `noteInstantiated`).  They are
+	// concrete types the program builds, so they register like the types an
+	// expression builds, not like a call's type arguments (`addTypeArg`).
+	addInstantiated(found) {
+		for (const t of this.instantiated?.values() ?? []) {
+			if (!this.spellable(t) || under(t)?.kind === "interface") continue;
+			found.set(this.key(t), t);
+			const p = { kind: "pointer", base: t };
+			found.set(this.key(p), p);
+		}
 	}
 
 	drain() {
@@ -1306,7 +1358,11 @@ export class JsonCodecGen extends TypeSpeller {
 			this.drain();
 		}
 		if (this.dynamic) this.genEncAny();
-		if (this.dynamicDecode) {
+		// A package with a dynamic decode site delegates to the other packages'
+		// decoders, and a package without call sites of its own lends its types
+		// to them (see genDecAny); a package whose sites are all static stays
+		// out, as the dynamic encoder does (see genEncAny).
+		if (this.dynamicDecode || this.registerOnly) {
 			this.genDecAny();
 			this.drain();
 		}
@@ -1460,26 +1516,49 @@ function isStreamCall(node) {
 	return null;
 }
 
+// The generic declaration a json site's enclosing body shares with its
+// instances, when there is one: a generic function carries its type parameters
+// on the FuncDecl; a method carries them on its receiver's type
+// (`func (g G[E]) M()`), so its site gets a pseudo declaration keyed
+// `G.M` with the parameters its receiver binds (see `_receiverTypeParams`).
+// A site inside one is shared by every instance, so its argument types
+// mention those parameters.
+function genericSiteDecl(d, checker) {
+	if (d?.kind === "FuncDecl" && d.typeParams?.length) return d;
+	if (d?.kind !== "MethodDecl") return null;
+	const recvNamed = checker.types.get(d.recvType?.name);
+	const generic = recvNamed?._generic;
+	if (!generic?.typeParams?.length) return null;
+	return {
+		name: `${recvNamed.name}.${d.name}`,
+		typeParams: checker._receiverTypeParams(d, generic),
+	};
+}
+
 // Finds `json.Marshal/MarshalIndent/Unmarshal` call sites in the checked
 // programs, and a diagnostic for each use of them that is not a call.
-function findSites(programs) {
+function findSites(programs, checker) {
 	const sites = [];
 	const diagnostics = [];
 	for (const p of programs) {
 		const aliases = jsonAliases(p);
 		const callees = new Set();
 		const refs = [];
-		walkNodes(p.decls, (node) => {
-			if (isJsonCall(node, aliases)) {
-				sites.push({ call: node, fn: node.func.field, program: p });
-				callees.add(node.func);
-			} else if (isJsonRef(node, aliases)) {
-				refs.push(node);
-			} else {
-				const streamFn = isStreamCall(node);
-				if (streamFn) sites.push({ call: node, fn: streamFn, program: p });
-			}
-		});
+		for (const d of p.decls ?? []) {
+			const decl = genericSiteDecl(d, checker);
+			walkNodes(d, (node) => {
+				if (isJsonCall(node, aliases)) {
+					sites.push({ call: node, fn: node.func.field, program: p, decl });
+					callees.add(node.func);
+				} else if (isJsonRef(node, aliases)) {
+					refs.push(node);
+				} else {
+					const streamFn = isStreamCall(node);
+					if (streamFn)
+						sites.push({ call: node, fn: streamFn, program: p, decl });
+				}
+			});
+		}
 		for (const node of refs)
 			if (!callees.has(node))
 				diagnostics.push({
@@ -1490,6 +1569,279 @@ function findSites(programs) {
 				});
 	}
 	return { sites, diagnostics };
+}
+
+// The type arguments every call passes to each generic function or method,
+// by the declaration's key (the function's name, or `G.M` for a method, as
+// `genericSiteDecl` keys them): a json site inside one collects the types its
+// instances encode (see `bindTypeArgs`).  A method call carries no type
+// arguments of its own; its instantiated receiver's type arguments are the
+// instantiation (`g.Make()` on `G[int16]` passes `[int16]`).  Each record
+// also carries the enclosing generic declaration a call sits in (its `ctx`),
+// so a call inside generic code can resolve its type parameters (see
+// `resolveNestedInstantiations`).
+function collectInstantiations(programs, checker) {
+	const byName = new Map();
+	const note = (name, args, ctx) => {
+		const list = byName.get(name);
+		if (list) list.push({ args, ctx });
+		else byName.set(name, [{ args, ctx }]);
+	};
+	for (const p of programs)
+		for (const d of p.decls ?? []) {
+			// The generic declaration a call inside `d` shares with its instances
+			// (see `genericSiteDecl`), when there is one: its type parameters are
+			// what such a call passes.
+			const siteDecl = genericSiteDecl(d, checker);
+			const ctx = siteDecl
+				? {
+						name: siteDecl.name,
+						params: siteDecl.typeParams.map((tp) => tp.name),
+					}
+				: null;
+			walkNodes(d, (node) => {
+				const name = node._genericFnType?.name;
+				if (name && node._typeArgs?.length) {
+					note(name, node._typeArgs, ctx);
+					return;
+				}
+				if (node.kind !== "CallExpr" || node.func?.kind !== "SelectorExpr")
+					return;
+				const recv = node.func.expr?._type;
+				const base = recv?.kind === "pointer" ? recv.base : recv;
+				if (base?.kind !== "named" || !base.typeArgs?.length) return;
+				if (!checker.types.get(base.name)?._generic) return;
+				note(`${base.name}.${node.func.field}`, base.typeArgs, ctx);
+			});
+		}
+	resolveNestedInstantiations(byName, checker);
+	return byName;
+}
+
+const TYPE_DEPTH = {
+	pointer: (t, d) => 1 + d(t.base),
+	slice: (t, d) => 1 + d(t.elem),
+	array: (t, d) => 1 + d(t.elem),
+	map: (t, d) => 1 + Math.max(d(t.key), d(t.value)),
+	named: (t, d) =>
+		t.typeArgs?.length ? 1 + Math.max(...t.typeArgs.map(d)) : 0,
+	struct: (t, d) => {
+		const fieldTypes = t._structFields
+			? t._structFields.map((f) => f.type)
+			: [...(t.fields?.values() ?? [])];
+		return fieldTypes.length ? 1 + Math.max(...fieldTypes.map(d)) : 0;
+	},
+};
+
+function typeDepth(t, seen = new Set()) {
+	if (!t || typeof t !== "object" || seen.has(t)) return 0;
+	const fn = TYPE_DEPTH[t.kind];
+	if (!fn) return 0;
+	seen.add(t);
+	try {
+		return fn(t, (x) => typeDepth(x, seen));
+	} finally {
+		seen.delete(t);
+	}
+}
+
+// A call inside generic code passes type parameters of its enclosing
+// declaration; every concrete instantiation of that declaration substitutes
+// them, so the callee also registers the resolved arguments (see
+// `bindTypeArgs` for the binding rules).  Resolution is transitive: an
+// instantiation resolved this way can resolve the next call down a chain of
+// generic calls, so rounds repeat until nothing new resolves.  Termination:
+// a resolution whose arguments a record for that name already has is not
+// pushed again, so a recursive call resolving against its own list stops
+// adding once its concrete instantiation is registered, and rounds/depth are
+// capped so polymorphic recursion (`f[[]T]`) terminates.
+function resolveNestedInstantiations(byName, checker) {
+	// The argument lists already registered per name, so a resolution equal to
+	// one already present is not queued: a recursive call resolves against its
+	// own list, and pushing the same arguments again would grow the list by one
+	// record every round, forever.
+	const present = new Set();
+	for (const [name, records] of byName)
+		for (const rec of records)
+			if (concreteArgs(rec.args)) present.add(registeredKey(name, rec.args));
+	for (let round = 0; round < 16; round++) {
+		// Resolutions buffer until the round ends: a recursive call resolves
+		// against its own list, which must not grow under the iteration.
+		const added = [];
+		for (const [name, records] of byName)
+			for (const rec of records)
+				if (rec.ctx)
+					collectResolutions(rec, byName, name, present, added, checker);
+		if (added.length === 0) break;
+		for (const [name, bound] of added) {
+			const list = byName.get(name);
+			if (list) list.push({ args: bound, ctx: null });
+		}
+	}
+}
+
+// Every concrete instantiation of the record's enclosing declaration binds its
+// type parameters (see `bindTypeArgs`); each bound result the record does not
+// already have is queued for `resolveNestedInstantiations` to register.  A
+// record tries each outer instantiation once (`seen`).
+function collectResolutions(rec, byName, name, present, added, checker) {
+	rec.seen ??= new Set();
+	for (const outer of [...(byName.get(rec.ctx.name) ?? [])]) {
+		if (rec.seen.has(outer) || !concreteArgs(outer.args)) continue;
+		rec.seen.add(outer);
+		const bound = rec.args.map((a) =>
+			bindTypeArgs(defaultType(a), rec.ctx.params, outer.args, checker),
+		);
+		if (bound.some((b) => !b || typeDepth(b) > 8)) continue;
+		const key = registeredKey(name, bound);
+		if (present.has(key)) continue;
+		present.add(key);
+		added.push([name, bound]);
+	}
+}
+
+// Whether every type argument is a concrete type (see
+// `resolveNestedInstantiations`).
+const concreteArgs = (args) =>
+	args.every((a) => {
+		const t = defaultType(a);
+		return Boolean(t) && !mentionsTypeParam(t);
+	});
+
+// The dedupe key of one registered instantiation: its name and its arguments.
+const registeredKey = (name, args) => `${name}\u0000${typeArgsKey(args)}`;
+
+// A structural key of one type argument, for deduping resolved instantiations
+// (see `resolveNestedInstantiations`): equal arguments key equal, different
+// arguments key different.  Cycle-safe — a type met again while active prints
+// `…` — so a recursive named or struct type keys without looping, while sibling
+// branches sharing basic singletons still key distinctly.
+function typeKey(t, seen = new Set()) {
+	if (!t || typeof t !== "object") return String(t);
+	if (seen.has(t)) return "…";
+	seen.add(t);
+	try {
+		const k = (x) => typeKey(x, seen);
+		const key = TYPE_KEY_PARTS[t.kind];
+		return key ? key(t, k) : `other:${t.kind}`;
+	} finally {
+		seen.delete(t);
+	}
+}
+
+// One writer per type kind: the key of that kind, given the key of each of its
+// child types (`k`).
+const TYPE_KEY_PARTS = {
+	basic: (t) =>
+		`basic:${t.name}${t.alias ? `:${t.alias}` : ""}${t._declared ? ":declared" : ""}${t._tainted ? ":tainted" : ""}`,
+	typeParam: (t) => `param:${t.name}`,
+	untyped: (t) => `untyped:${t.base}${t.rune ? ":rune" : ""}`,
+	namespace: (t) => `ns:${t._pkg ?? ""}:${t.name}`,
+	named: (t, k) => `named:${t.name}[${(t.typeArgs ?? []).map(k).join(",")}]`,
+	pointer: (t, k) => `ptr:${k(t.base)}`,
+	slice: (t, k) => `slice:${k(t.elem)}`,
+	array: (t, k) => `array:${t.size}:${k(t.elem)}`,
+	map: (t, k) => `map:${k(t.key)}:${k(t.value)}`,
+	struct: (t, k) => {
+		const fields =
+			t._structFields ??
+			[...(t.fields ?? new Map())].map(([name, type]) => ({
+				names: [name],
+				type,
+			}));
+		return `struct:${structTypeKey({ _structFields: fields }, k)}`;
+	},
+	interface: (t, k) =>
+		`iface:${t.name ?? ""}:{${[...(t.methods ?? new Map())]
+			.map(([name, m]) => `${name}:${k(m)}`)
+			.join(";")}}`,
+	func: (t, k) =>
+		`func:(${(t.params ?? []).map(k).join(",")}):(${(t.returns ?? []).map(k).join(",")})`,
+	tuple: (t, k) => `tuple:(${(t.types ?? []).map(k).join(",")})`,
+};
+
+const typeArgsKey = (args) => args.map((t) => typeKey(t)).join(",");
+
+// The site type `t` with each type parameter bound to one instantiation's
+// type argument: a copy of `t` with the parameters replaced.  Null when an
+// argument is missing, still mentions a type parameter (a generic called from
+// generic code), or the shape does not bind (a struct or func type parameter).
+function bindNamedType(t, sub, checker) {
+	if (!t.typeArgs?.length) return t;
+	const boundArgs = t.typeArgs.map(sub);
+	const ok =
+		!boundArgs.some((a) => !a || mentionsTypeParam(a) || typeDepth(a) > 8) &&
+		t._genericOf &&
+		checker;
+	return ok
+		? checker.instantiateGenericWithArgs(t._genericOf, boundArgs)
+		: null;
+}
+
+function bindStructType(t, sub) {
+	if (t.name) return t;
+	const fields = new Map();
+	for (const [fn, ft] of t.fields ?? []) {
+		const bft = sub(ft);
+		if (!bft) return null;
+		fields.set(fn, bft);
+	}
+	const structFields = t._structFields?.map((f) => {
+		const bft = sub(f.type);
+		return bft ? { ...f, type: bft } : null;
+	});
+	if (structFields?.some((f) => !f)) return null;
+	return { ...t, fields, ...(structFields && { _structFields: structFields }) };
+}
+
+const BIND_KIND = {
+	basic: (t) => t,
+	named: (t, sub, checker) => bindNamedType(t, sub, checker),
+	pointer: (t, sub) => {
+		const base = sub(t.base);
+		return base ? { ...t, base } : null;
+	},
+	slice: (t, sub) => {
+		const elem = sub(t.elem);
+		return elem ? { ...t, elem } : null;
+	},
+	array: (t, sub) => {
+		const elem = sub(t.elem);
+		return elem ? { ...t, elem } : null;
+	},
+	map: (t, sub) => {
+		const key = sub(t.key);
+		const value = sub(t.value);
+		return key && value ? { ...t, key, value } : null;
+	},
+	struct: (t, sub) => bindStructType(t, sub),
+};
+
+function bindTypeArgs(t, params, args, checker, depth = 0) {
+	if (!t || depth > 8) return null;
+	if (t.kind === "typeParam") {
+		const i = params.indexOf(t.name);
+		return i >= 0 ? defaultType(args[i]) : null;
+	}
+	const handler = BIND_KIND[t.kind];
+	if (!handler) return null;
+	const sub = (x) => bindTypeArgs(x, params, args, checker, depth + 1);
+	const out = handler(t, sub, checker);
+	return out && mentionsTypeParam(out) ? null : out;
+}
+
+// The types the instances of a generic function with a json site encode: the
+// site's argument type with each type parameter bound to one instantiation's
+// type argument (see `bindTypeArgs`), for the type arguments their calls
+// pass.  A value the site encodes carries its instantiated type's tag at run
+// time, so the dynamic encoder needs a case for each.
+function noteInstantiatedTypes(gen, site, t, instantiations) {
+	if (!t || !mentionsTypeParam(t) || !site.decl) return;
+	const params = site.decl.typeParams.map((tp) => tp.name);
+	for (const { args } of instantiations.get(site.decl.name) ?? []) {
+		const inst = bindTypeArgs(t, params, args, gen.checker);
+		if (inst) gen.noteInstantiated(inst);
+	}
 }
 
 // Each `json` call that gets a generated entry point: which argument holds the
@@ -1560,12 +1912,13 @@ function noteJsonUse(options, sites, diagnostics, checker) {
 // when it has none; otherwise { body, imports, diagnostics } and marks each call's
 // SelectorExpr with `_genEntry`, the entry point the WASM link calls instead.
 export function generateJsonCodecs(programs, checker, pkgName, options = {}) {
-	const { sites, diagnostics } = findSites(programs);
+	const { sites, diagnostics } = findSites(programs, checker);
 	const registerOnly = !noteJsonUse(options, sites, diagnostics, checker);
 	if (registerOnly && !jsonTargets(checker).some((t) => options.jsonBuild?.[t]))
 		return null;
 	const qualifiers = new Map();
 	const gen = new JsonCodecGen(checker, pkgName, qualifiers, programs);
+	const instantiations = collectInstantiations(programs, checker);
 	if (registerOnly) {
 		gen.registerOnly = true;
 		gen.flagDynamic();
@@ -1578,6 +1931,7 @@ export function generateJsonCodecs(programs, checker, pkgName, options = {}) {
 		const spec = CODEC_CALLS[fn];
 		const t = defaultType(call.args[spec.arg]?._type);
 		const argType = mentionsTypeParam(t) ? null : t;
+		noteInstantiatedTypes(gen, site, t, instantiations);
 		if (
 			fn === "Unmarshal" &&
 			checker.target !== "js" &&
@@ -1595,7 +1949,12 @@ export function generateJsonCodecs(programs, checker, pkgName, options = {}) {
 		pending.push([call.func, entry, fn === "Encode" || fn === "Decode"]);
 	}
 	gen.finish();
-	if (registerOnly && !gen.out.some((o) => o.includes("RegisterEncoder")))
+	if (
+		registerOnly &&
+		!gen.out.some(
+			(o) => o.includes("RegisterEncoder") || o.includes("RegisterDecoder"),
+		)
+	)
 		return null;
 	for (const [sel, entry, isStream] of pending) {
 		sel._genEntry = entry;

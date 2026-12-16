@@ -1397,3 +1397,74 @@ for (const [name, [src, want]] of Object.entries(ANON_PROMOTION_EDGES)) {
 		await assertAllTargetsOutput(src, want);
 	});
 }
+
+section(
+	"WASM embedded field resolution (shallowest path, cycles, embedded pointers)",
+);
+
+test("embedded field resolves down the shallowest path on all targets", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ V int }
+type Inner struct{ F S }
+type Mid struct{ Inner }
+type Base2 struct{ F S }
+type Deep struct {
+	Mid
+	*Base2
+}
+
+func main() {
+	b := &Base2{F: S{1}}
+	d := Deep{Mid: Mid{Inner: Inner{F: S{7}}}, Base2: b}
+	fmt.Println(d.F)
+}
+`,
+		"{1}\n",
+	);
+});
+
+test("cyclic embed with a field resolved through the cycle compiles on all targets", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type A struct{ *B }
+type B struct {
+	*A
+	*C
+}
+type C struct{ X int }
+
+func main() {
+	a := &A{B: &B{C: &C{X: 5}}}
+	fmt.Println(a.X)
+}
+`,
+		"5\n",
+	);
+});
+
+test("store through an embedded pointer after an embedded inc/dec compiles on all targets", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type C struct{ N int }
+type E struct{ *C }
+
+func main() {
+	ce := E{&C{N: 1}}
+	ce.N++
+	ce.C = &C{N: 3}
+	fmt.Println(ce.N)
+}
+`,
+		"3\n",
+	);
+});
