@@ -1,7 +1,13 @@
 // src/lower/functions.js
 // Analyzes function signatures, named returns and defer structures.
 
-import { forEachChild, hasCallOrReceive, someChild } from "./walk.js";
+import { isVoid } from "../typechecker/types.js";
+import {
+	forEachChild,
+	hasCallOrReceive,
+	mapChildren,
+	someChild,
+} from "./walk.js";
 
 export function extractNamedReturns(decl) {
 	const named = decl?.returnType?._namedReturns;
@@ -522,4 +528,84 @@ function splitForwardedReturn(stmt, ctx) {
 	if (Array.isArray(stmt._types))
 		stmt._types = split.operands.map((o) => o._type);
 	return split.define;
+}
+
+// --- Built-in members used as values -------------------------------------
+// `simd` and `shared` members have code only at call sites (each backend
+// inlines them there).  A member that is not called is replaced by a typed
+// func literal that calls it, so both backends only ever see direct calls.
+
+const BUILTIN_PACKAGES = new Set(["simd", "shared"]);
+
+function ident(name, type, at) {
+	return { kind: "Ident", name, _type: type, _line: at._line, _col: at._col };
+}
+
+function isBuiltinPackageFunc(node) {
+	const ns = node.expr;
+	return (
+		node.kind === "SelectorExpr" &&
+		node._type?.kind === "func" &&
+		!node._isMethodExpr &&
+		!node._stdName &&
+		ns?.kind === "Ident" &&
+		ns._type?.kind === "namespace" &&
+		BUILTIN_PACKAGES.has(ns._type.name)
+	);
+}
+
+// `func(a$0 P0, …) R { return call(a$0, …) }`, where `call` is `callee`
+// applied to the parameters.
+function forwarderLit(callee, fnType, at) {
+	const ps = fnType.params ?? [];
+	const result = fnType.returns?.[0];
+	const noResult = !result || isVoid(result);
+	const call = {
+		kind: "CallExpr",
+		func: callee,
+		args: ps.map((t, i) => ident(`a$${i}`, t, at)),
+		_type: noResult ? { kind: "basic", name: "void" } : result,
+		_line: at._line,
+		_col: at._col,
+	};
+	const stmts = noResult
+		? [
+				{ kind: "ExprStmt", expr: call },
+				{ kind: "ReturnStmt", values: [] },
+			]
+		: [{ kind: "ReturnStmt", values: [call] }];
+	return {
+		kind: "FuncLit",
+		params: ps.map((t, i) => ({ name: `a$${i}`, type: t })),
+		returnType: noResult ? null : result,
+		body: { kind: "Block", stmts },
+		_type: fnType,
+		_line: at._line,
+		_col: at._col,
+	};
+}
+
+/**
+ * Rewrites every built-in (`simd`/`shared`) member used as a value into a
+ * forwarding func literal, in place.
+ */
+export function lowerBuiltinValues(programOrPrograms) {
+	const programs = Array.isArray(programOrPrograms)
+		? programOrPrograms
+		: [programOrPrograms];
+	for (const program of programs)
+		for (const d of program?.decls ?? []) lowerBuiltinIn(d);
+}
+
+function lowerBuiltinIn(node) {
+	mapChildren(node, (child, key) => {
+		if (!child || typeof child !== "object") return child;
+		const isCallee = node.kind === "CallExpr" && key === "func";
+		if (!isCallee && isBuiltinPackageFunc(child))
+			return forwarderLit(child, child._type, child);
+		// A synthesized literal is returned above and never walked, so the call
+		// inside it keeps its member as the callee.
+		lowerBuiltinIn(child);
+		return child;
+	});
 }

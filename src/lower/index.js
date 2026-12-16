@@ -25,6 +25,7 @@ import { paramEscapes } from "./escape.js";
 import {
 	extractNamedReturns,
 	hasDefer,
+	lowerBuiltinValues,
 	normalizeDefers,
 	splitForwardedTuples,
 } from "./functions.js";
@@ -102,6 +103,7 @@ export function lower(programOrPrograms, checker = null) {
 		? programOrPrograms
 		: [programOrPrograms];
 
+	lowerBuiltinValues(programs);
 	splitForwardedTuples(programs);
 	normalizeDefers(programs);
 	lowerEmbeds(programs);
@@ -209,6 +211,7 @@ export function prepareLoweredPrograms(
 ) {
 	const shared = pendingPrograms(programs, lowered);
 	if (shared) {
+		lowerBuiltinValues(shared);
 		splitForwardedTuples(shared);
 		normalizeDefers(shared, context);
 		lowerEmbeds(shared);

@@ -7,6 +7,7 @@ import {
 	assert,
 	assertEqual,
 	assertErrorContains,
+	assertOutput,
 	assertThrows,
 	compile,
 	compileHybridProject,
@@ -1393,4 +1394,43 @@ func Run() (int32, float32, float32) {
 		["Run"],
 	);
 	assertDeep(res.mod.Run(), [0, 0, 3]);
+});
+
+test("simd package functions used as values behave the same on js and wasm", async () => {
+	await assertOutput(
+		`package main
+
+import "gofront/simd"
+
+func main() {
+	sp := simd.Splat
+	n := simd.NewF32x4
+	println(sp(3).Sum(), n(1, 2, 3, 4).Sum())
+}
+`,
+		"12 10\n",
+		{ targets: ["js", "wasm"] },
+	);
+});
+
+test("a void-returning simd function value works on js and wasm", async () => {
+	await assertOutput(
+		`package main
+
+import (
+	"gofront/shared"
+	"gofront/simd"
+)
+
+var buf = shared.NewFloat32(4)
+
+func main() {
+	st := simd.StoreF32x4
+	st(buf, 0, simd.Splat(float32(2)))
+	println(buf[3])
+}
+`,
+		"2\n",
+		{ targets: ["js", "wasm"] },
+	);
 });

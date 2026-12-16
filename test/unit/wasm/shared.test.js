@@ -7,6 +7,7 @@ import {
 	assert,
 	assertEqual,
 	assertErrorContains,
+	assertOutput,
 	assertThrows,
 	compile,
 	compileHybridProject,
@@ -435,5 +436,21 @@ func main() { println(len(m.Buf)) }
 	assert(
 		caught.message.includes("requires a wasm-only package"),
 		`unexpected: ${caught.message}`,
+	);
+});
+
+test("a shared constructor held in a package-level var works on js and wasm", async () => {
+	await assertOutput(
+		`package main
+
+import "gofront/shared"
+
+var f = shared.NewFloat32
+var buf = f(4)
+
+func main() { println(len(buf)) }
+`,
+		"4\n",
+		{ targets: ["js", "wasm"] },
 	);
 });
