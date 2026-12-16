@@ -7,6 +7,7 @@ import { Lexer } from "../../../src/lexer/lexer.js";
 import {
 	mangleCollidingValues,
 	mangleStdlibAst,
+	mangleStdlibNames,
 	pkgSuffix,
 	renameDotImportedValues,
 } from "../../../src/link/pkg-names.js";
@@ -369,6 +370,143 @@ test("an unknown package-scope name is untouched", () => {
 	});
 	const wrap = ast.decls.find((d) => d.name === "Wrap$$demo");
 	assertEqual(wrap.body.stmts[0].values[0].func.name, "New");
+});
+
+// ── Single-pass stdlib mangling ──────────────────────────────
+
+section("Link — mangleStdlibNames");
+
+const parseStd = (src) =>
+	new Parser(new Lexer(src, "demo.go").tokenize(), "demo.go", src).parse();
+
+const stdNames = (ast) =>
+	ast.decls.map((d) =>
+		d.kind === "VarDecl" || d.kind === "ConstDecl"
+			? d.decls.map((s) => s.names.join(",")).join(",")
+			: d.name,
+	);
+
+test("mangleStdlibNames: top-level types and values get the package suffix", () => {
+	const ast = parseStd(`package demo
+
+type Box struct{ v int }
+
+func helper() int { return 1 }
+func Make() Box { return Box{} }
+
+var Count = helper()
+`);
+	const { values, types } = mangleStdlibNames([ast], "$$demo");
+	assertEqual([...types].join(" "), "Box");
+	assertEqual([...values].join(" "), "helper Make Count");
+	assertEqual(
+		stdNames(ast).join(" "),
+		"Box$$demo helper$$demo Make$$demo Count$$demo",
+	);
+	const make = ast.decls.find((d) => d.name === "Make$$demo");
+	assertEqual(make.returnType.name, "Box$$demo", "a type reference follows");
+	const count = ast.decls.find((d) => d.kind === "VarDecl");
+	assertEqual(
+		count.decls[0].value[0].func.name,
+		"helper$$demo",
+		"a value reference follows",
+	);
+});
+
+test("mangleStdlibNames: a local shadowing a package value keeps its name", () => {
+	const ast = parseStd(`package demo
+
+var x = 1
+
+func f() int {
+	x := 2
+	return x
+}
+
+func g() int {
+	return x
+}
+`);
+	mangleStdlibNames([ast], "$$demo");
+	const f = ast.decls.find((d) => d.name === "f$$demo");
+	assertEqual(
+		f.body.stmts[0].lhs[0].name,
+		"x",
+		"the local declaration keeps its name",
+	);
+	assertEqual(
+		f.body.stmts[1].values[0].name,
+		"x",
+		"the local reference keeps its name",
+	);
+	const g = ast.decls.find((d) => d.name === "g$$demo");
+	assertEqual(
+		g.body.stmts[0].values[0].name,
+		"x$$demo",
+		"a reference to the package value is renamed",
+	);
+	const v = ast.decls.find((d) => d.kind === "VarDecl");
+	assertEqual(v.decls[0].names[0], "x$$demo");
+});
+
+test("mangleStdlibNames: struct keys stay, map keys naming a package const are renamed", () => {
+	const ast = parseStd(`package demo
+
+type T struct{ N int }
+
+const N = 2
+
+func Make() T { return T{N: 1} }
+func M() map[int]int { return map[int]int{N: 1} }
+`);
+	mangleStdlibNames([ast], "$$pkg");
+	const make = ast.decls.find((d) => d.name === "Make$$pkg");
+	const lit = make.body.stmts[0].values[0];
+	assertEqual(lit.typeExpr.name, "T$$pkg");
+	assertEqual(lit.elems[0].key.name, "N", "a struct field key is not renamed");
+	const m = ast.decls.find((d) => d.name === "M$$pkg");
+	const mapLit = m.body.stmts[0].values[0];
+	assertEqual(
+		mapLit.elems[0].key.name,
+		"N$$pkg",
+		"a map key naming a package const is renamed",
+	);
+});
+
+test("mangleStdlibNames: a type parameter shadowing a package type is left alone", () => {
+	const ast = parseStd(`package demo
+
+type T struct{}
+
+func Id[T any](x T) T { return x }
+`);
+	mangleStdlibNames([ast], "$$demo");
+	const id = ast.decls.find((d) => d.name === "Id$$demo");
+	assertEqual(id.typeParams[0].name, "T");
+	assertEqual(id.params[0].type.name, "T");
+	assertEqual(id.returnType.name, "T");
+	assert(
+		ast.decls.some((d) => d.name === "T$$demo"),
+		"the package type itself is renamed",
+	);
+});
+
+test("mangleStdlibNames: methods and init keep their names", () => {
+	const ast = parseStd(`package demo
+
+type Box struct{ v int }
+
+func (b Box) Get() int { return b.v }
+func init() { helper() }
+func helper() int { return 1 }
+`);
+	const { values } = mangleStdlibNames([ast], "$$demo");
+	assert(!values.has("init"), "init is not a package value");
+	assertEqual(stdNames(ast).join(" "), "Box$$demo Get init helper$$demo");
+	const get = ast.decls.find((d) => d.kind === "MethodDecl");
+	assertEqual(get.recvType.name, "Box$$demo", "the receiver type is renamed");
+	const init = ast.decls.find((d) => d.name === "init");
+	assertEqual(init.body.stmts[0].expr.func.name, "helper$$demo");
 });
 
 // ── Generated Go ─────────────────────────────────────────────

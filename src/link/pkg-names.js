@@ -118,7 +118,36 @@ export function renameDotImportedValues(
 	for (const d of program.decls ?? []) renameValues(d, refs, mode, false);
 }
 
-// ── Go-source stdlib ─────────────────────────────────────────
+// ── Go-source stdlib ─────────────────────────────────
+
+// Renames a Go-source stdlib package's top-level declarations and every
+// reference to them, syntactically, with the renamers local packages use:
+// a name a local shadows keeps its name, and a composite-literal key is
+// renamed only when it is not a struct field (see `renameTypeRefs`).  Runs
+// once, before the package's single type-check; `suffix` is the package's
+// `$$path` suffix.  Returns the package's top-level value and type names.
+export function mangleStdlibNames(programs, suffix) {
+	const types = new Set(topLevelTypeDecls(programs).keys());
+	const values = new Set(topLevelValueNames(programs));
+	if (types.size > 0) {
+		const renamedTypes = new Map();
+		for (const name of types) renamedTypes.set(name, `${name}${suffix}`);
+		for (const p of programs)
+			for (const d of p.decls ?? [])
+				renameTypeRefs(d, renamedTypes, new Set(), new Set());
+	}
+	if (values.size > 0) {
+		const renamedValues = new Map();
+		for (const name of values) renamedValues.set(name, `${name}${suffix}`);
+		// Built after the type rename, so `typeDecls` keys are the mangled type
+		// names a composite literal's type spells (its keys are then read as the
+		// renamed package's fields).
+		const mode = { typeDecls: topLevelTypeDecls(programs) };
+		for (const p of programs)
+			for (const d of p.decls ?? []) renameValues(d, renamedValues, mode, true);
+	}
+	return { values, types };
+}
 
 // Renames the package's top-level declarations and every reference to them.
 // `refs` holds the `file:line:col` of identifiers the first type-check
