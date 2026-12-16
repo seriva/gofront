@@ -890,6 +890,7 @@ export const expressionCheckMethods = {
 		return (
 			(base?.kind === "struct" && base.methods?.has(field)) ||
 			(base?.kind === "simd" && base.methods?.has(field)) ||
+			(base?.kind === "shared" && base.methods?.has(field)) ||
 			(baseType.kind === "named" && baseType.methods?.has(field))
 		);
 	},

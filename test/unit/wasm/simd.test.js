@@ -1434,3 +1434,56 @@ func main() {
 		{ targets: ["js", "wasm"] },
 	);
 });
+
+const simdMethodProgram = (body) => `package main
+
+import "gofront/simd"
+
+func main() {
+	a := simd.NewF32x4(1, 2, 3, 4)
+	m := a.Less(simd.NewF32x4(9, 0, 9, 0))
+	_, _ = a, m
+	${body}
+}
+`;
+
+test("simd method values and method expressions print the same on js and wasm", async () => {
+	const cases = [
+		["f := a.Add; println(f(a).Sum())", "20\n"],
+		["f := a.Sum; println(f())", "10\n"],
+		["f := simd.F32x4.Add; println(f(a, a).Sum())", "20\n"],
+		["println(simd.F32x4.Add(a, a).Sum())", "20\n"],
+		["b := m.Bits; println(b())", "5\n"],
+		["fa := a.Add; fm := m.Bits; println(fa(a).Sum(), fm())", "20 5\n"],
+		["p := &a; f := p.Add; println(f(a).Sum())", "20\n"],
+		["f := (*simd.F32x4).Add; println(f(&a, a).Sum())", "20\n"],
+	];
+	for (const [body, want] of cases)
+		await assertOutput(simdMethodProgram(body), want, {
+			targets: ["js", "wasm"],
+		});
+});
+
+test("a built-in method value evaluates its receiver once", async () => {
+	await assertOutput(
+		`package main
+
+import "gofront/simd"
+
+var calls int
+
+func next() simd.F32x4 {
+	calls++
+	return simd.NewF32x4(1, 2, 3, 4)
+}
+
+func main() {
+	f := next().Add
+	b := simd.NewF32x4(1, 1, 1, 1)
+	println(f(b).Sum(), f(b).Sum(), calls)
+}
+`,
+		"14 14 1\n",
+		{ targets: ["js", "wasm"] },
+	);
+});

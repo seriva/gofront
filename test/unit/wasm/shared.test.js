@@ -454,3 +454,23 @@ func main() { println(len(buf)) }
 		{ targets: ["js", "wasm"] },
 	);
 });
+
+test("shared method values and method expressions work on js and wasm", async () => {
+	const prog = (body) => `package main
+
+import "gofront/shared"
+
+var buf = shared.NewFloat32(4)
+
+func main() {
+	${body}
+}
+`;
+	const cases = [
+		["f := buf.Subarray; println(len(f(1, 3)))", "2\n"],
+		["f := shared.Float32.Subarray; println(len(f(buf, 1, 3)))", "2\n"],
+		["println(len(shared.Float32.Subarray(buf, 1, 3)))", "2\n"],
+	];
+	for (const [body, want] of cases)
+		await assertOutput(prog(body), want, { targets: ["js", "wasm"] });
+});
