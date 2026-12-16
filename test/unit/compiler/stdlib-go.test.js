@@ -3,6 +3,7 @@
 
 import { JS_NATIVES } from "../../../src/backend/js/natives.js";
 import { WASM_NATIVES } from "../../../src/backend/wasm/natives.js";
+import { TypeChecker } from "../../../src/typechecker/index.js";
 import { NATIVES, STDLIB_PACKAGES } from "../../../src/typechecker/types.js";
 import {
 	assert,
@@ -16,6 +17,7 @@ import {
 	compileDir,
 	compileHybridProgram,
 	compileHybridProject,
+	evalGeneratedModule,
 	join,
 	section,
 	test,
@@ -1416,6 +1418,127 @@ test("a body reached through another body is checked and reported", () => {
 		() => compileBig(pkg, "println(big.Outer())"),
 		"internal stdlib error in big; please report",
 	);
+});
+
+// Compiles `main` against a temp stdlib holding `big` (built by `bigPackage`
+// with `extra` declarations) and runs it, returning the printed lines.
+async function runBig(extra, mainBody) {
+	const pkg = bigPackage(0, extra);
+	return withTempDir(
+		{
+			"stdlib/big/big.go": pkg,
+			"app/main.go": `package main\n\nimport "big"\n\nfunc main() {\n${mainBody}\n}\n`,
+		},
+		async (dir) => {
+			const res = compileDir(join(dir, "app"), {
+				stdlibRoot: join(dir, "stdlib"),
+				forceTarget: "both",
+			});
+			const { lines } = await evalGeneratedModule(res.js, {
+				wasm: res.wasm ?? null,
+			});
+			return lines.join("\n");
+		},
+	);
+}
+
+test("each reached stdlib body is checked exactly once", () => {
+	const pkg = `//go:build gofront
+
+//gofront:target both
+
+package big
+
+func Run() int { return 42 }
+`;
+	const orig = TypeChecker.prototype.checkBody;
+	let calls = 0;
+	TypeChecker.prototype.checkBody = function (...args) {
+		calls++;
+		return orig.apply(this, args);
+	};
+	try {
+		const { res } = compileBig(pkg, "println(big.Run())");
+		assertEqual(calls, 1, "the reached body is checked once, not twice");
+		assertContains(res.js, "Run$$big");
+	} finally {
+		TypeChecker.prototype.checkBody = orig;
+	}
+});
+
+test("a local shadowing a package value keeps its name in one pass", async () => {
+	const out = await runBig(
+		`var Count = 1
+
+func Run() int {
+	Count := 2
+	return Count
+}
+`,
+		"println(big.Run())",
+	);
+	assertEqual(out, "2");
+});
+
+test("struct and map literal keys are classified after mangling", async () => {
+	const out = await runBig(
+		`type T struct{ N int }
+
+const N = 7
+
+func Run() int {
+	t := T{N: 1}
+	m := map[int]int{N: 1}
+	return t.N + m[N]
+}
+`,
+		"println(big.Run())",
+	);
+	assertEqual(out, "2");
+});
+
+test("a type parameter shadowing a package type works in one pass", async () => {
+	const out = await runBig(
+		`type T struct{ V int }
+
+func Id[T any](x T) T { return x }
+
+func Run() int {
+	return Id(T{V: 5}).V
+}
+`,
+		"println(big.Run())",
+	);
+	assertEqual(out, "5");
+});
+
+test("init keeps its name and runs in one pass", async () => {
+	const out = await runBig(
+		`var Count int
+
+func init() { Count = 41 }
+
+func Run() int { return Count + 1 }
+`,
+		"println(big.Run())",
+	);
+	assertEqual(out, "42");
+});
+
+test("a type error in a reached body fails the build with its message", () => {
+	const pkg = bigPackage(3, `func Broken() int { return "x" }`);
+	let msg = "";
+	try {
+		compileBig(pkg, "println(big.Broken())");
+	} catch (e) {
+		msg = e.message;
+	}
+	assertContains(msg, "internal stdlib error in big; please report");
+	assertContains(
+		msg,
+		'cannot use "x" (untyped string constant) as int value in return statement',
+	);
+	assert(!msg.includes("stdlib/big"), `leaked a stdlib path: ${msg}`);
 });
 
 test("a wasm package checks the Go-source bodies it reaches", async () => {

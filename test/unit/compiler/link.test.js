@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { Lexer } from "../../../src/lexer/lexer.js";
 import {
 	mangleCollidingValues,
-	mangleStdlibAst,
 	mangleStdlibNames,
 	pkgSuffix,
 	renameDotImportedValues,
@@ -283,7 +282,7 @@ func main() { _ = Make(); _ = X }
 
 // ── Go-source stdlib mangling ────────────────────────────────
 
-section("Link — mangleStdlibAst");
+section("Link — mangleStdlibNames");
 
 const DEMO_SRC = `package demo
 
@@ -299,22 +298,11 @@ var Count = helper()
 `;
 
 function parseDemo() {
-	const ast = new Parser(
+	return new Parser(
 		new Lexer(DEMO_SRC, "demo.go").tokenize(),
 		"demo.go",
 		DEMO_SRC,
 	).parse();
-	// Stand-in for the probe check: every identifier naming a package-scope
-	// declaration counts as a package reference.
-	const refs = new Set();
-	const visit = (n) => {
-		if (!n || typeof n !== "object") return;
-		if (Array.isArray(n)) return n.forEach(visit);
-		if (n.kind === "Ident") refs.add(`${ast._filename}:${n._line}:${n._col}`);
-		forEachChild(n, visit);
-	};
-	visit(ast.decls);
-	return { ast, refs };
 }
 
 const names = (ast) =>
@@ -323,15 +311,8 @@ const names = (ast) =>
 	);
 
 test("top-level declarations get the package suffix", () => {
-	const { ast, refs } = parseDemo();
-	const values = new Set(["helper", "Id", "Make", "Wrap", "Count"]);
-	const types = new Set(["Box", "T"]);
-	mangleStdlibAst([ast], {
-		suffix: "$$demo",
-		values,
-		types,
-		refs,
-	});
+	const ast = parseDemo();
+	mangleStdlibNames([ast], "$$demo");
 	assertEqual(
 		names(ast).join(" "),
 		"Box$$demo T$$demo helper$$demo Id$$demo Make$$demo Wrap$$demo Count$$demo",
@@ -343,15 +324,8 @@ test("top-level declarations get the package suffix", () => {
 });
 
 test("a type parameter that shadows a package type is left alone", () => {
-	const { ast, refs } = parseDemo();
-	const values = new Set(["helper", "Id", "Make", "Wrap", "Count"]);
-	const types = new Set(["Box", "T"]);
-	mangleStdlibAst([ast], {
-		suffix: "$$demo",
-		values,
-		types,
-		refs,
-	});
+	const ast = parseDemo();
+	mangleStdlibNames([ast], "$$demo");
 	const id = ast.decls.find((d) => d.name === "Id$$demo");
 	assertEqual(id.typeParams[0].name, "T");
 	assertEqual(id.params[0].type.name, "T");
@@ -359,22 +333,11 @@ test("a type parameter that shadows a package type is left alone", () => {
 });
 
 test("an unknown package-scope name is untouched", () => {
-	const { ast, refs } = parseDemo();
-	const values = new Set(["helper", "Id", "Make", "Wrap", "Count"]);
-	const types = new Set(["Box", "T"]);
-	mangleStdlibAst([ast], {
-		suffix: "$$demo",
-		values,
-		types,
-		refs,
-	});
+	const ast = parseDemo();
+	mangleStdlibNames([ast], "$$demo");
 	const wrap = ast.decls.find((d) => d.name === "Wrap$$demo");
 	assertEqual(wrap.body.stmts[0].values[0].func.name, "New");
 });
-
-// ── Single-pass stdlib mangling ──────────────────────────────
-
-section("Link — mangleStdlibNames");
 
 const parseStd = (src) =>
 	new Parser(new Lexer(src, "demo.go").tokenize(), "demo.go", src).parse();
@@ -718,16 +681,7 @@ test("only the reached stdlib declarations are copied into the link", () => {
 		{ kind: "FuncDecl", name: "Unused", params: [], body: null },
 		{ kind: "TypeDecl", name: "Dead", type: { kind: "StructType" } },
 	]);
-	mangleStdlibAst(
-		[std],
-		{
-			suffix: "$$fmt",
-			values: new Set(["Println", "Unused"]),
-			types: new Set(["Dead"]),
-			refs: new Map(),
-		},
-		{ lazy: false },
-	);
+	mangleStdlibNames([std], "$$fmt");
 	const user = programOf([
 		{
 			kind: "FuncDecl",
