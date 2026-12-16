@@ -474,3 +474,67 @@ func main() {
 	for (const [body, want] of cases)
 		await assertOutput(prog(body), want, { targets: ["js", "wasm"] });
 });
+
+test("every shared constructor held in a var works beside a generic function", async () => {
+	const kinds = [
+		"Float32",
+		"Float64",
+		"Int8",
+		"Int16",
+		"Int32",
+		"Uint8",
+		"Uint16",
+		"Uint32",
+	];
+	const sites = {
+		"package var": (k) => `var newBuf = shared.New${k}
+var b = newBuf(4)`,
+		"init()": (k) => `var b shared.${k}
+
+func init() {
+	f := shared.New${k}
+	b = f(4)
+}`,
+	};
+	for (const [site, decls] of Object.entries(sites))
+		for (const k of kinds)
+			for (const generic of [true, false]) {
+				const src = `package main
+
+import "gofront/shared"
+
+${generic ? "func Id[T any](x T) T { return x }\n" : ""}
+${decls(k)}
+
+func main() { println(${generic ? "Id(1)" : "1"}, len(b)) }
+`;
+				try {
+					await assertOutput(src, "1 4\n", { targets: ["js", "wasm"] });
+				} catch (e) {
+					throw new Error(
+						`${site} shared.New${k} generic=${generic}: ${e.message}`,
+					);
+				}
+			}
+});
+
+test("a shared constructor value called outside startup is still rejected beside a generic function", () => {
+	const { errors } = compile(
+		`package main
+
+import "gofront/shared"
+
+func Id[T any](x T) T { return x }
+
+func main() {
+	b := shared.NewFloat32(4)
+	println(Id(1), len(b))
+}
+`,
+		{ target: "wasm" },
+	);
+	assertErrorContains(
+		errors,
+		"shared.NewFloat32 must be called from a package-level var initializer or init()",
+	);
+});

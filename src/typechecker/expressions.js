@@ -1920,7 +1920,10 @@ export const expressionCheckMethods = {
 
 	_checkFuncLit(expr, scope) {
 		const savedSharedAlloc = this._sharedAllocOk;
-		this._sharedAllocOk = false;
+		// A forwarder lowering built for a built-in member (`shared.NewX` used
+		// as a value) holds only the synthesized call; the allocation-site rule
+		// already applied where the user wrote the reference.
+		this._sharedAllocOk = expr._forwarder === true;
 		try {
 			return this._checkFuncLitBody(expr, scope);
 		} finally {
