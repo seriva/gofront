@@ -1,7 +1,7 @@
 # Built-in Values, Compiler Size & Stdlib Speed — Design Plan
 
 **Version:** v2.3.0  
-**Status:** Draft  
+**Status:** In Progress  
 **Base branch:** main  
 **Related:** Source: compiler audit 2026-12-14 on `main` `35ec5b33` (CPU profiles of every example build, `check example/...` and the `hybrid` warm rebuild; full-suite V8 coverage, 9,366/9,366 passing; duplicate-block, dead-export and function-length scans). Predecessor: [build-and-test-speed-plan.md](build-and-test-speed-plan.md) (its two deferred rows — cross-compile caching of emitted WASM and of stdlib lowering — are still deferred here, re-measured). Sibling: [follow-ups-2026-12-11-plan.md](follow-ups-2026-12-11-plan.md) (Draft; also edits `src/backend/wasm/emit-*.js` and `src/backend/js/expressions.js`: whichever plan runs second rebases Phases 3–5).  
 **Release note:** Using a `gofront/simd` or `gofront/shared` function or method as a value (`f := v.Add`, `simd.F32x4.Add`, `b.Subarray`) now works on both targets instead of crashing, and `simd` members that need constant lane indexes are rejected with a clear error unless called directly. Cold builds are about 10% faster and `gofront check` about 15–20% faster.  
