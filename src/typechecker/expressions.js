@@ -104,6 +104,20 @@ function untypedRank(t) {
 	return t?.base === "float64" ? 2 : t?.rune ? 1 : 0;
 }
 
+// `gofront/simd` members that take constant lane indexes: the argument slots
+// `[first, first + count)` must be constants in `[0, max]`. The lane is baked
+// into the instruction, so these exist only as the callee of a direct call and
+// never as a value. `vector` members belong to `F32x4` and `Mask32x4` (and
+// pointers to them); `package` members to the `simd` namespace.
+const SIMD_CONST_LANE_MEMBERS = {
+	vector: new Map([
+		["Lane", { first: 0, count: 1, max: 3 }],
+		["WithLane", { first: 0, count: 1, max: 3 }],
+		["Swizzle", { first: 0, count: 4, max: 3 }],
+	]),
+	package: new Map([["Shuffle", { first: 2, count: 4, max: 7 }]]),
+};
+
 // Argument counts per builtin: [min, max] (max Infinity when variadic).
 const BUILTIN_ARITY = {
 	len: [1, 1],
@@ -1268,6 +1282,11 @@ export const expressionCheckMethods = {
 	},
 
 	_checkSelectorExpr(expr, scope) {
+		const t = this._checkSelectorMember(expr, scope);
+		return this._checkConstLaneValue(expr, expr.expr._type) ?? t;
+	},
+
+	_checkSelectorMember(expr, scope) {
 		expr.expr._typeRefOk = true;
 		expr.expr._selectorBase = true;
 		let baseType = this.checkExpr(expr.expr, scope);
@@ -3280,34 +3299,43 @@ export const expressionCheckMethods = {
 		this._checkSimdLaneArgs(expr, scope);
 	},
 
+	// The `SIMD_CONST_LANE_MEMBERS` entry for member `field` of `recv` (the
+	// `simd` namespace, a vector or mask type, or a pointer to one), or null.
+	_simdConstLaneMember(recv, field) {
+		if (recv?.kind === "namespace")
+			return recv._simd
+				? (SIMD_CONST_LANE_MEMBERS.package.get(field) ?? null)
+				: null;
+		return this._isSimdType(recv)
+			? (SIMD_CONST_LANE_MEMBERS.vector.get(field) ?? null)
+			: null;
+	},
+
+	// Lane, WithLane, Swizzle and Shuffle bake their lane indexes into the
+	// instruction, so they can only be called directly: any other use of the
+	// member (a method value, a method expression, an argument) is an error.
+	_checkConstLaneValue(expr, baseType) {
+		if (!this._simdConstLaneMember(baseType, expr.field)) return null;
+		if (!expr._isMethodExpr && expr._genericOk) return null;
+		return this.err(
+			`${exprText(expr)} cannot be used as a value: lane indexes must be constants, so ${expr.field} can only be called directly`,
+			expr,
+		);
+	},
+
 	// Lane, WithLane, Swizzle and Shuffle take constant lane indices.
 	_checkSimdLaneArgs(expr, scope) {
-		if (expr.func?.kind !== "SelectorExpr") return;
-		const recv = expr.func.expr?._type;
-		const field = expr.func.field;
-		let first = 0;
-		let count = 0;
-		let max = 3;
-		if (recv?.kind === "namespace" && recv.members?.Mask32x4) {
-			if (field !== "Shuffle") return;
-			first = 2;
-			count = 4;
-			max = 7;
-		} else if (this._isSimdType(recv)) {
-			if (field === "Lane" || field === "WithLane") count = 1;
-			else if (field === "Swizzle") count = 4;
-			else return;
-		} else {
-			return;
-		}
-		for (let i = first; i < first + count; i++) {
+		if (expr.func?.kind !== "SelectorExpr" || expr.func._isMethodExpr) return;
+		const m = this._simdConstLaneMember(expr.func.expr?._type, expr.func.field);
+		if (!m) return;
+		for (let i = m.first; i < m.first + m.count; i++) {
 			const arg = expr.args[i];
 			if (!arg) continue;
 			const idx = this._constIntValue(arg, scope);
 			if (idx !== null) arg._constInt = idx;
-			if (idx === null || idx < 0 || idx > max) {
+			if (idx === null || idx < 0 || idx > m.max) {
 				this.err(
-					`lane index must be a constant integer in range [0, ${max}]`,
+					`lane index must be a constant integer in range [0, ${m.max}]`,
 					arg,
 				);
 			}
@@ -3315,14 +3343,9 @@ export const expressionCheckMethods = {
 	},
 
 	_isSimdType(t) {
-		return (
-			t?.name === "simd.F32x4" ||
-			t?.name === "F32x4" ||
-			t?.name === "simd.Mask32x4" ||
-			t?.name === "Mask32x4" ||
-			t?.underlying?.kind === "simd" ||
-			t?.kind === "simd"
-		);
+		if (t?.kind === "pointer") t = this.resolveType(t.base);
+		// By kind, not name: a user type named `F32x4` is an ordinary type.
+		return t?.underlying?.kind === "simd" || t?.kind === "simd";
 	},
 
 	// `make` takes a size (and a capacity) for a slice, an optional size for

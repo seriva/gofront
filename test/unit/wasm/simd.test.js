@@ -1,6 +1,8 @@
 // test/unit/wasm/simd.test.js
 // Tests for Phase 3 — WASM SIMD (gofront/simd, F32x4 vector math, load/store, parity).
 
+import { join } from "node:path";
+import { compileFiles } from "../../../src/compiler.js";
 import {
 	assert,
 	assertEqual,
@@ -10,6 +12,8 @@ import {
 	compileHybridProject,
 	section,
 	test,
+	toCompileResult,
+	withTempDir,
 } from "../helpers.js";
 
 function assertDeep(actual, expected) {
@@ -989,6 +993,132 @@ func T() {
 		check("v := simd.F32x4{}; var f simd.F32x4 = v.Less(v); _ = f"),
 		"cannot use v.Less(v) (value of type simd.Mask32x4) as simd.F32x4 value in variable declaration",
 	);
+});
+
+test("Lane-index members are valid only as direct-call callees", () => {
+	const LANE_ERR = "lane indexes must be constants";
+	const check = (target, body) =>
+		compile(
+			`//gofront:target ${target}
+package main
+
+import "gofront/simd"
+
+func apply(f func(int) float32) { _ = f }
+
+func T(i int) {
+	a := simd.F32x4{1, 2, 3, 4}
+	m := a.Equal(a)
+	_, _ = a, m
+	${body}
+}
+`,
+			{ target },
+		).errors;
+	const bad = [
+		"sh := simd.Shuffle; _ = sh",
+		"l := a.Lane; _ = l",
+		"w := a.WithLane; _ = w",
+		"sw := a.Swizzle; _ = sw",
+		"ml := m.Lane; _ = ml",
+		"le := simd.F32x4.Lane; _ = le",
+		"_ = simd.F32x4.Lane(a, 1)",
+		"le := (*simd.F32x4).Lane; _ = le",
+		"p := &a; _ = p.Lane",
+		"apply(a.Lane)",
+	];
+	for (const target of ["js", "wasm", "both"]) {
+		for (const body of bad) {
+			const errors = check(target, body);
+			assertErrorContains(errors, LANE_ERR);
+			assert(
+				errors.every((e) => e.message.includes("at line")),
+				`${target}: ${body}: error is positioned`,
+			);
+		}
+		assertEqual(
+			check(
+				target,
+				"_ = a.Lane(1); _ = a.WithLane(0, 5); _ = a.Swizzle(3, 2, 1, 0); _ = m.Lane(1); _ = simd.Shuffle(a, a, 0, 1, 6, 7)",
+			).length,
+			0,
+		);
+		assertErrorContains(
+			check(target, "_ = a.Lane(i)"),
+			"lane index must be a constant integer",
+		);
+		assertErrorContains(
+			check(target, "p := &a; _ = p.Lane(i)"),
+			"lane index must be a constant integer",
+		);
+	}
+});
+
+test("Lane-index rules apply only to gofront/simd, not to look-alike user names", () => {
+	const ok = (target, files) =>
+		withTempDir(files, (dir) =>
+			toCompileResult(() =>
+				compileFiles([join(dir, "main.go")], { forceTarget: target }),
+			),
+		).errors;
+	const userTypes = `package main
+
+type F32x4 struct { Lane func(int) int; WithLane int }
+type Mask32x4 struct { Lane int; Swizzle func(a, b, c, d int) int }
+
+func main() {
+	i := 9
+	var v F32x4
+	v.Lane = func(x int) int { return x }
+	f := v.Lane
+	p := &v
+	g := p.Lane
+	v.WithLane = 5
+	println(f(1), g(2), v.Lane(i), p.Lane(i), v.WithLane)
+	var m Mask32x4
+	m.Lane = 42
+	m.Swizzle = func(a, b, c, d int) int { return a + b + c + d }
+	s := m.Swizzle
+	println(m.Lane, s(1, 2, 3, 4), m.Swizzle(i, i, i, i))
+}
+`;
+	const userPkg = {
+		"main.go": `package main
+
+import "./mypkg"
+
+func main() {
+	i := 9
+	f := mypkg.Shuffle
+	println(f(1, 2, 3), mypkg.Shuffle(1, 2, i))
+}
+`,
+		"mypkg/mypkg.go": `package mypkg
+
+type Mask32x4 struct { x int }
+
+func Shuffle(a, b, c int) int { return a + b + c }
+`,
+	};
+	const real = `package main
+
+import "gofront/simd"
+
+func main() {
+	a := simd.F32x4{1, 2, 3, 4}
+	sh := simd.Shuffle
+	_, _ = a, sh
+}
+`;
+	for (const target of ["js", "both"])
+		assertEqual(ok(target, { "main.go": userTypes }).length, 0);
+	for (const target of ["js", "wasm", "both"]) {
+		assertEqual(ok(target, userPkg).length, 0);
+		assertErrorContains(
+			ok(target, { "main.go": real }),
+			"lane indexes must be constants",
+		);
+	}
 });
 
 test("F32x4 operations give the same results in a Binaryen release build", async () => {

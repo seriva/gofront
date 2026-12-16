@@ -8,6 +8,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ## [Unreleased]
 
 ### Changed
+- **Breaking:** `simd` `Lane`, `WithLane`, `Swizzle` and `Shuffle` must now be called directly on every target, because their lane indexes have to be constants: using one as a value (`f := v.Lane`, `sh := simd.Shuffle`) or a method expression (`simd.F32x4.Lane`) is now a compile error, where it used to build on JavaScript and could crash or miscompile WebAssembly builds. Wrap the call in a function literal, such as `func(a, b simd.F32x4) simd.F32x4 { return simd.Shuffle(a, b, 0, 1, 4, 5) }`, where you need a function value.
 - **Duplicate declarations rejected**: the type checker now rejects programs that repeat a name — within a short variable declaration, `range` header, function or interface parameter and named-return list, type-parameter list, struct field list, receiver method set, or package-level declaration — as well as non-function `init` declarations. Shadowing in a new scope, blank `_` names, and multiple `init` functions stay valid.
 - **Faster WebAssembly builds**: builds and `gofront dev` rebuilds of projects with `wasm` packages are faster: the standard library code a program uses is no longer copied in full and analysed twice on every build, and the compiler's AST traversals are leaner. There are no language or CLI changes.
 
