@@ -343,7 +343,7 @@ export function compileWasmModule(programs, checker, options) {
 	// Variadic parameters become slices (after monomorphisation: concrete types).
 	// Method expressions become method calls or forwarding func literals,
 	// before variadics so a variadic method's forwarder packs its arguments.
-	desugarMethodExprs(progs, options.bundledPackages);
+	desugarMethodExprs(progs);
 	desugarVariadics(progs);
 	const lowerResult = lower(progs, resolvedChecker);
 

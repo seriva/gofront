@@ -1,7 +1,6 @@
 // test/unit/wasm/closures.test.js
 // Tests for Phase 4d: Closures, Function Values, and Trampolines in WASM.
 
-import { desugarMethodExprs } from "../../../src/backend/wasm/method-expr.js";
 import {
 	assert,
 	assertEqual,
@@ -1286,31 +1285,7 @@ func main() {
 
 section("WASM method-expression desugar state is per call");
 
-test("a failed desugar leaves no state behind for the next compile", () => {
-	const callbackValue = () => ({
-		kind: "ExprStmt",
-		expr: {
-			kind: "SelectorExpr",
-			expr: { kind: "Ident", name: "strings", _type: { kind: "namespace" } },
-			field: "Map",
-			_type: {
-				kind: "func",
-				params: [{ kind: "func", params: [], returns: [] }],
-				returns: [],
-			},
-		},
-	});
-	let threw = null;
-	try {
-		desugarMethodExprs([callbackValue()], new Set(["other"]));
-	} catch (e) {
-		threw = e;
-	}
-	assert(threw, "callback stdlib value is rejected");
-	assertErrorContains(
-		[{ message: threw.message }],
-		"strings.Map cannot be used as a value in WASM",
-	);
+test("method-value desugar keeps no state between compiles", () => {
 	const src = `package main
 
 import "fmt"
