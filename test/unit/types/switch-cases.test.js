@@ -210,9 +210,24 @@ for (const [name, src, want] of [
 		"invalid case x in switch on m",
 	],
 	[
+		"a same-type case on a map core",
+		"package main\nfunc f[M ~map[string]int](m M) {\n\tswitch m {\n\tcase m:\n\t}\n}\nfunc main() { f(map[string]int{}) }",
+		"invalid case m in switch on m",
+	],
+	[
 		"a typed non-nil case on a slice core",
 		"package main\nfunc f[S ~[]int](s S) {\n\tx := []int{}\n\tswitch s {\n\tcase x:\n\t}\n}\nfunc main() { f([]int{}) }",
 		"invalid case x in switch on s",
+	],
+	[
+		"a same-type case on a slice core",
+		"package main\nfunc f[S ~[]int](s S) {\n\tswitch s {\n\tcase s:\n\t}\n}\nfunc main() { f([]int{}) }",
+		"invalid case s in switch on s",
+	],
+	[
+		"a same-type case on a func core",
+		"package main\nfunc f[F ~func()](fn F) {\n\tswitch fn {\n\tcase fn:\n\t}\n}\nfunc main() { f(func() {}) }",
+		"invalid case fn in switch on fn",
 	],
 ]) {
 	for (const target of ["js", "both", "wasm"]) {
@@ -354,6 +369,41 @@ func main() {
 }
 `,
 		"nil\nset\nnil\nset\nnil2\nset2\nnil2\nset2\n",
+	);
+});
+
+test("a union with any still rejects the switch tag", () => {
+	const src =
+		"package main\nfunc f[T interface{ any | ~[]int }](m T) {\n\tswitch m {\n\tcase nil:\n\t}\n}\nfunc main() { f([]int{}) }";
+	for (const target of ["js", "both", "wasm"])
+		assertErrorContains(
+			errorsOn(target, src),
+			"cannot switch on m (variable of type T constrained by interface{any | ~[]int}) (T is not comparable)",
+		);
+});
+
+test("comparable union with nilable terms keeps value equality on all targets", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+func f[T interface{ *int | any }](a, b T) {
+	switch a {
+	case b:
+		fmt.Println("eq")
+	default:
+		fmt.Println("ne")
+	}
+}
+
+func main() {
+	f[any](S{1}, S{1})
+}
+`,
+		"eq\n",
 	);
 });
 

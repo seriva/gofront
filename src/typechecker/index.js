@@ -1467,31 +1467,43 @@ export class TypeChecker {
 
 	// Go rejects a name declared twice at package level, whatever the kinds:
 	// `var T = 1; type T int` and `func F() {}; var F = 1` are redeclarations
-	// of the same block. Only `init` may repeat, and `_` never declares.
+	// of the same block. Only `init` may repeat (and only as func), and `_`
+	// never declares.
 	_checkPackageDeclDuplicates(programs) {
 		const seen = new Set();
 		for (const p of programs) {
 			this._setCurrentFile(p);
-			for (const d of p.decls ?? []) {
-				if (d.kind === "FuncDecl") {
-					if (d.name !== "init") this._notePackageDeclName(d.name, d, seen);
-				} else if (d.kind === "TypeDecl") {
-					this._notePackageDeclName(d.name, d, seen);
-				} else if (d.kind === "TemplDecl" || d.kind === "CssDecl") {
-					this._notePackageDeclName(d.name, d, seen);
-				} else if (d.kind === "VarDecl" || d.kind === "ConstDecl") {
-					for (const spec of d.decls ?? [])
-						spec.names.forEach((name, i) => {
-							if (name !== "_")
-								this._notePackageDeclName(
-									name,
-									spec._namePos?.[i] ?? spec,
-									seen,
-								);
-						});
-				}
-			}
+			for (const d of p.decls ?? []) this._checkTopDeclDup(d, seen);
 		}
+	}
+
+	_checkTopDeclDup(d, seen) {
+		if (d.kind === "FuncDecl") {
+			if (d.name !== "init") this._notePackageDeclName(d.name, d, seen);
+			return;
+		}
+		if (d.kind === "VarDecl" || d.kind === "ConstDecl") {
+			for (const spec of d.decls ?? [])
+				spec.names.forEach((name, i) => {
+					this._notePackageNameOrInit(name, spec._namePos?.[i] ?? spec, seen);
+				});
+			return;
+		}
+		if (
+			d.kind === "TypeDecl" ||
+			d.kind === "TemplDecl" ||
+			d.kind === "CssDecl"
+		) {
+			this._notePackageNameOrInit(d.name, d, seen);
+		}
+	}
+
+	_notePackageNameOrInit(name, at, seen) {
+		if (name === "init") {
+			this.err("cannot declare init - must be func", at);
+			return;
+		}
+		this._notePackageDeclName(name, at, seen);
 	}
 
 	_notePackageDeclName(name, at, seen) {
@@ -2172,6 +2184,12 @@ export class TypeChecker {
 	_attachGenericMethod(recvNamedType, decl, funcType) {
 		if (!recvNamedType._generic.methods)
 			recvNamedType._generic.methods = new Map();
+		const prev = recvNamedType._generic.methods.get(decl.name);
+		if (decl.name !== "_" && prev && prev._decl !== decl)
+			this.err(
+				`method ${recvNamedType.name}.${decl.name} already declared`,
+				decl,
+			);
 		recvNamedType._generic.methods.set(decl.name, funcType);
 		const base = recvNamedType.underlying;
 		if (base?.kind === "struct") base.methods.set(decl.name, funcType);
@@ -2183,6 +2201,10 @@ export class TypeChecker {
 		funcType._methodDecl = decl;
 		const recvType = this.resolveTypeNodeName(decl.recvType, this.globals);
 		const base = recvType?.underlying ?? recvType;
+		const prev =
+			recvType?.kind === "named" ? recvType.methods?.get(decl.name) : null;
+		if (decl.name !== "_" && prev && prev._decl !== decl)
+			this.err(`method ${recvType.name}.${decl.name} already declared`, decl);
 		if (base?.kind === "struct") {
 			base.methods ??= new Map();
 			base.methods.set(decl.name, funcType);

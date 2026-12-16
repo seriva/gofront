@@ -1313,6 +1313,35 @@ func main() {
 	);
 });
 
+test("methods and fields named constructor compile and run on all targets", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type E struct{ N int }
+func (e E) constructor() string { return "c" }
+
+type Other struct{}
+
+type M int
+func (m M) constructor() string { return "m" }
+
+type C struct{ constructor int }
+
+func main() {
+	e := E{5}
+	var i interface{ constructor() string } = e
+	_, ok := any(Other{}).(interface{ constructor() string })
+	m := M(1)
+	c := C{constructor: 4}
+	fmt.Println(e.constructor(), i.constructor(), ok, m.constructor(), c, c.constructor)
+}
+`,
+		"c c false m {4} 4\n",
+	);
+});
+
 section("Typed nil pointers and __ methods");
 
 test("typed nil pointer panics calling a value __ method", async () => {

@@ -941,6 +941,7 @@ export const statementCheckMethods = {
 			tag._coreType = this._coreType(t, scope);
 			return;
 		}
+		if (this._isComparable(t)) return;
 		if (this._isNilableSetParam(t, scope)) tag._nilableUnion = true;
 	},
 

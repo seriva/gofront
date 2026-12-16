@@ -1051,7 +1051,10 @@ export const resolveMethods = {
 	},
 
 	_resolveFuncTypeNode(node, scope) {
-		this._checkParamDupNames(node.params, node);
+		this._checkParamDupNames(
+			[...(node.params ?? []), ...(node.returnType?._namedReturns ?? [])],
+			node,
+		);
 		const params = node.params.map((p) => this.resolveTypeNode(p.type, scope));
 		const returns = node.returnType
 			? [this.resolveTypeNode(node.returnType, scope)]
@@ -1158,9 +1161,16 @@ export const resolveMethods = {
 		return this.resolveTypeNode(node, scope);
 	},
 
+	_noteStructOwnField(name, own, at) {
+		if (!name || name === "_") return;
+		if (own.has(name)) this.err(`${name} redeclared`, at);
+		else own.add(name);
+	},
+
 	_resolveStructType(node, scope) {
 		const fields = new Map();
 		const owners = new Map();
+		const own = new Set();
 		const embeds = [];
 		const structFields = [];
 		for (const f of node.fields) {
@@ -1185,6 +1195,7 @@ export const resolveMethods = {
 					.split(".")
 					.pop();
 				if (embedName) {
+					this._noteStructOwnField(embedName, own, f);
 					fields.set(embedName, ft);
 					owners.set(embedName, this._ownerPkg);
 				}
@@ -1200,6 +1211,7 @@ export const resolveMethods = {
 				embeds.push(ft);
 			} else {
 				for (const n of f.names) {
+					this._noteStructOwnField(n, own, f);
 					fields.set(n, ft);
 					owners.set(n, this._ownerPkg);
 				}
@@ -1221,7 +1233,10 @@ export const resolveMethods = {
 		this._markInterfaceElements(node);
 		const methods = new Map();
 		for (const m of node.methods) {
-			this._checkParamDupNames(m.params, m);
+			this._checkParamDupNames(
+				[...(m.params ?? []), ...(m.returnType?._namedReturns ?? [])],
+				m,
+			);
 			const params = m.params.map((p) => this.resolveTypeNode(p.type, scope));
 			const returns = m.returnType
 				? [this.resolveTypeNode(m.returnType, scope)]

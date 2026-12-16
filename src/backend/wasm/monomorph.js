@@ -254,25 +254,8 @@ function receiverSubstMap(method, typeDecl, byDeclared) {
 
 function getSpecializedName(baseName, typeArgs) {
 	if (!typeArgs || typeArgs.length === 0) return baseName;
-	const keys = typeArgs.map(typeArgKey).join("$");
+	const keys = typeArgs.map(typeKey).join("$");
 	return `${baseName}$${keys}`;
-}
-
-// The key of one type argument.  A type argument that is already a
-// monomorphised instance name (`G$arr_2_int`, produced by substituting a type
-// parameter) is a key itself and is used as is: re-keying it through
-// `goTypeKey` would escape its `_` and mint a second name for the one
-// instance, splitting definition from call site.
-function typeArgKey(t) {
-	if (
-		t &&
-		typeof t === "object" &&
-		(t.kind === "TypeName" || t.kind === "Ident") &&
-		typeof t.name === "string" &&
-		t.name.includes("$")
-	)
-		return t.name;
-	return typeKey(t);
 }
 
 // `_structFields` is the field list of a checker struct type inside
@@ -572,9 +555,25 @@ function substituteTypesInAst(
 			node.args[0]._namesTypeParam &&
 			typeSubstMap.has(node.args[0].name)
 		) {
-			node.args[0] = {
-				kind: "TypeExpr",
-				type: cloneAst(typeSubstMap.get(node.args[0].name)),
+			return {
+				...node,
+				args: [
+					{
+						kind: "TypeExpr",
+						type: cloneAst(typeSubstMap.get(node.args[0].name)),
+					},
+					...node.args
+						.slice(1)
+						.map((a) =>
+							substituteTypesInAst(
+								a,
+								typeSubstMap,
+								onGenericUsage,
+								genericTypes,
+								genericFuncs,
+							),
+						),
+				],
 			};
 		}
 		if (node.func?.kind === "Ident") {
@@ -601,7 +600,10 @@ function substituteTypesInAst(
 	// sees a concrete receiver.
 	const tpMethodBase = typeParamMethodExprBase(node, typeSubstMap);
 	if (tpMethodBase) {
-		node.expr = { kind: "TypeExpr", type: cloneAst(tpMethodBase) };
+		return {
+			...node,
+			expr: { kind: "TypeExpr", type: cloneAst(tpMethodBase) },
+		};
 	}
 
 	// Recurse child properties

@@ -1885,6 +1885,7 @@ export const expressionGenMethods = {
 	_jsMemberName(expr) {
 		const f = expr.field;
 		const t = expr.expr._type;
+		if (f === "constructor" && t?._dtsType) return f;
 		if (
 			t?.kind === "named" &&
 			WEB_PASCAL_ALIAS_TYPES.has(t.name) &&
@@ -2236,7 +2237,8 @@ export const expressionGenMethods = {
 		if (
 			!operand ||
 			!this._aggregateBase(operand._type) ||
-			!this._readsSharedStorage(operand)
+			(!this._readsSharedStorage(operand) &&
+				!this._calleeWritesSliceElemOf(expr, operand))
 		)
 			return null;
 		// A synthetic operand whose JS is the copy itself.
@@ -2305,37 +2307,63 @@ export const expressionGenMethods = {
 		return params[i]?.kind === "typeParam";
 	},
 
-	// `fw(xs[0], xs)` where the callee writes into a slice element of the
-	// argument's element type (`xs[0].A = 9`, `xs[0] = …`, or through a
-	// closure): the element's storage is shared with the slice the callee
-	// holds — its entry copy of the slice is shallow, as Go's slices are — and
-	// the argument would alias it, so the caller passes a copy.
+	// `fw(xs[0], xs)` (or `xs[0].show(xs)`) where the callee writes into a
+	// slice element of the argument's element type (`xs[0].A = 9`, `xs[0] = …`,
+	// `xs[0].Set(9)`, or through a helper/closure): the element's storage is
+	// shared with the slice the callee holds — its entry copy of the slice is
+	// shallow, as Go's slices are — and the argument would alias it, so the
+	// caller passes a copy.
 	_calleeWritesSliceElem(expr, i) {
-		const arg = expr.args[i];
-		if (arg.kind !== "IndexExpr" || arg._mapValueType) return false;
-		if (this._refKind(arg.expr._type) !== "slice") return false;
-		const body = this._calleeBodyOf(expr);
-		if (!body) return false;
-		return this._bodyWritesSliceElem(body, elementTypeKey(arg._type));
+		return this._calleeWritesSliceElemOf(expr, expr.args[i]);
 	},
 
-	// The body of the callee of `expr`: a local closure variable bound to a
-	// FuncLit, a method value or a method expression on a concrete type, or a
-	// chain of such bindings in the current function's body, else a top-level
+	_calleeWritesSliceElemOf(expr, operand) {
+		const key = this._sliceElemKeyOf(operand);
+		if (!key) return false;
+		const visited = new Set();
+		return this._calleeBodiesOf(expr).some((body) =>
+			this._bodyWritesSliceElem(body, key, visited),
+		);
+	},
+
+	// Element type key if `e` addresses a slice element (directly or through
+	// parentheses, field selectors, or array indexing), else null.
+	_sliceElemKeyOf(e) {
+		for (; e; ) {
+			if (e.kind === "ParenExpr" || e.kind === "SelectorExpr") e = e.expr;
+			else if (e.kind === "IndexExpr") {
+				if (!e._mapValueType && this._refKind(e.expr._type) === "slice")
+					return elementTypeKey(e._type);
+				e = e.expr;
+			} else break;
+		}
+		return null;
+	},
+
+	// Candidate bodies of the callee of `expr`: a FuncLit IIFE, local closure
+	// bindings (all assignments in scope, so reassignments are covered), a
+	// method value or method expression on a concrete type, else a top-level
 	// function, method, package-level `var` FuncLit or package-level method
-	// value by name (`Type.Name`).  Null when no body is known (a parameter,
-	// a field, an import, an interface method value): the call is dynamic and
-	// nothing is decided.
-	_calleeBodyOf(expr) {
-		const f = expr.func;
-		if (!f) return null;
-		if (f.kind === "Ident")
-			return this._localFuncLitBody(f.name) ?? this._fnBodies?.get(f.name);
-		if (f.kind !== "SelectorExpr") return null;
+	// value by name (`Type.Name`).  Empty when no body is known (a parameter,
+	// a field, an import, an interface method value).
+	_calleeBodiesOf(expr) {
+		let f = expr.func;
+		while (f?.kind === "ParenExpr") f = f.expr;
+		if (!f) return [];
+		if (f.kind === "FuncLit") return f.body ? [f.body] : [];
+		if (f.kind === "Ident") {
+			const locals = this._localFuncLitBodies(f.name);
+			if (locals.length > 0) return locals;
+			const top = this._fnBodies?.get(f.name);
+			return top ? [top] : [];
+		}
+		if (f.kind !== "SelectorExpr") return [];
 		// A method expression (`T.fw`, `(*T).fw`) names the method on its
 		// receiver type directly.
-		if (f._isMethodExpr) return this._methodBodyOn(f._methodExprRecv, f.field);
-		return this._methodBodyOn(f.expr?._type, f.field);
+		const b = f._isMethodExpr
+			? this._methodBodyOn(f._methodExprRecv, f.field)
+			: this._methodBodyOn(f.expr?._type, f.field);
+		return b ? [b] : [];
 	},
 
 	// The body of method `name` on receiver type `recvType`: `Type.Name` when
@@ -2399,98 +2427,110 @@ export const expressionGenMethods = {
 		}
 	},
 
-	// The body of the FuncLit, method value or method expression bound to `name`
-	// by `:=`, `=` or a local `var` in the current function's body, or null.
-	// `resolving` names whose bindings are mid-resolution up the right-hand-side
-	// chain, so a chain cannot revisit one; the walk up enclosing scopes keeps
-	// searching the same name in a new scope.
-	_localFuncLitBody(name, resolving = new Set()) {
+	// Bodies of the FuncLit, method value or method expression bound to `name`
+	// by `:=`, `=` or a local `var` in the current function's body (or outer
+	// unshadowed functions).  `resolving` tracks names mid-resolution up the
+	// right-hand-side chain so cycles do not loop.
+	_localFuncLitBodies(name, resolving = new Set()) {
 		const ctx = this._fnCtx;
-		if (!ctx) return null;
-		const found = this._funcLitBodyBoundIn(ctx.body, name, resolving);
-		if (found) return found;
+		if (!ctx) return [];
+		const found = this._funcLitBodiesBoundIn(ctx.body, name, resolving);
 		// A call site in a nested closure can call a closure its enclosing
 		// function binds: walk up the chain like `_fnMutates` does for
 		// `addrOnly`, stopping where `name` is shadowed here.
 		if (!ctx.parent || ctx.ownParams?.has(name) || declaresVar(ctx.body, name))
-			return null;
+			return found;
 		const saved = this._fnCtx;
 		this._fnCtx = ctx.parent;
 		try {
-			return this._localFuncLitBody(name, resolving);
+			return [...found, ...this._localFuncLitBodies(name, resolving)];
 		} finally {
 			this._fnCtx = saved;
 		}
 	},
 
-	_funcLitBodyBoundIn(body, name, resolving = new Set()) {
-		let found = null;
+	_nodeBoundBodies(node, name, resolving) {
+		if (node.kind === "DefineStmt" || node.kind === "AssignStmt") {
+			const k = node.lhs?.findIndex(
+				(l) => l.kind === "Ident" && l.name === name,
+			);
+			return k >= 0
+				? this._boundRhsBodies(node.rhs?.[k], new Set([...resolving, name]))
+				: [];
+		}
+		if (node.kind !== "VarDecl") return [];
+		const out = [];
+		for (const entry of node.decls ?? []) {
+			const k = entry.names?.indexOf(name) ?? -1;
+			if (k >= 0) {
+				out.push(
+					...this._boundRhsBodies(
+						entry.value?.[k],
+						new Set([...resolving, name]),
+					),
+				);
+			}
+		}
+		return out;
+	},
+
+	_funcLitBodiesBoundIn(body, name, resolving = new Set()) {
+		const found = [];
 		const visit = (node) => {
-			if (found || !node || typeof node !== "object") return;
+			if (!node || typeof node !== "object") return;
 			if (Array.isArray(node)) {
 				for (const n of node) visit(n);
 				return;
 			}
-			if (node.kind === "DefineStmt" || node.kind === "AssignStmt") {
-				const k = node.lhs?.findIndex(
-					(l) => l.kind === "Ident" && l.name === name,
-				);
-				if (k >= 0) {
-					const bound = this._boundRhsBody(
-						node.rhs?.[k],
-						new Set([...resolving, name]),
-					);
-					if (bound) {
-						found = bound;
-						return;
-					}
-				}
-			} else if (node.kind === "VarDecl") {
-				for (const entry of node.decls ?? []) {
-					const k = entry.names?.findIndex((l) => l === name);
-					if (k >= 0) {
-						const bound = this._boundRhsBody(
-							entry.value?.[k],
-							new Set([...resolving, name]),
-						);
-						if (bound) {
-							found = bound;
-							return;
-						}
-					}
-				}
-			}
+			found.push(...this._nodeBoundBodies(node, name, resolving));
 			forEachChild(node, visit);
 		};
 		visit(body);
 		return found;
 	},
 
-	// The body a `:=`, `=` or `var` right-hand side `rhs` binds: a FuncLit, a
+	// Bodies a `:=`, `=` or `var` right-hand side `rhs` binds: a FuncLit, a
 	// method value or method expression on a concrete type, or — when the side
 	// names another function-typed binding (`mv2 := mv`, `var h = mv`) — that
-	// binding's body, following the chain through enclosing functions like a
+	// binding's bodies, following the chain through enclosing functions like a
 	// callee name does; a name with no local binding falls back to a
-	// package-level function, method or collected `var` (`m := pf`).  A name
-	// already mid-resolution in `resolving` is a chain back to itself and
-	// decides nothing.  Null when nothing resolves statically.
-	_boundRhsBody(rhs, resolving) {
-		if (!rhs) return null;
-		if (rhs.kind === "FuncLit") return rhs.body;
+	// package-level function, method or collected `var` (`m := pf`).
+	_boundRhsBodies(rhs, resolving) {
+		while (rhs?.kind === "ParenExpr") rhs = rhs.expr;
+		if (!rhs) return [];
+		if (rhs.kind === "FuncLit") return rhs.body ? [rhs.body] : [];
 		const mv = this._methodValueBody(rhs);
-		if (mv) return mv;
+		if (mv) return [mv];
 		if (rhs.kind === "Ident" && !resolving.has(rhs.name)) {
-			const local = this._localFuncLitBody(rhs.name, resolving);
-			if (local) return local;
-			return this._fnBodies?.get(rhs.name) ?? null;
+			const locals = this._localFuncLitBodies(rhs.name, resolving);
+			if (locals.length > 0) return locals;
+			const top = this._fnBodies?.get(rhs.name);
+			return top ? [top] : [];
 		}
-		return null;
+		return [];
 	},
 
-	// True when any assignment or `++`/`--` in `body` writes into a slice
-	// element whose type prints as `key` (a type built from a type parameter
-	// matches any key, as `_elemTypeShared` does).
-	_bodyWritesSliceElem(body, key) {
+	_callWritesSliceElem(node, key, visited) {
+		const sel = node.func;
+		if (
+			sel?.kind === "SelectorExpr" &&
+			!sel._isMethodExpr &&
+			sel._type?._ptrRecv === true &&
+			this._lhsWritesSliceElem([sel.expr], key)
+		)
+			return true;
+		return this._calleeBodiesOf(node).some((subBody) =>
+			this._bodyWritesSliceElem(subBody, key, visited),
+		);
+	},
+
+	// True when any assignment, `++`/`--`, pointer-receiver method call on a
+	// slice element, or transitive call in `body` writes into a slice element
+	// whose type prints as `key` (a type built from a type parameter matches
+	// any key, as `_elemTypeShared` does).
+	_bodyWritesSliceElem(body, key, visited = new Set()) {
+		if (!body || visited.has(body)) return false;
+		visited.add(body);
 		let hit = false;
 		const visit = (node) => {
 			if (hit || !node || typeof node !== "object") return;
@@ -2504,8 +2544,17 @@ export const expressionGenMethods = {
 					node.kind === "AssignStmt" ? node.lhs : [node.expr],
 					key,
 				)
-			)
+			) {
 				hit = true;
+				return;
+			}
+			if (
+				node.kind === "CallExpr" &&
+				this._callWritesSliceElem(node, key, visited)
+			) {
+				hit = true;
+				return;
+			}
 			forEachChild(node, visit);
 		};
 		visit(body);
@@ -2516,17 +2565,8 @@ export const expressionGenMethods = {
 	// printing as `key` (`xs[0]`, `xs[0].A`, `xs[0].B.C`).
 	_lhsWritesSliceElem(lhs, key) {
 		return lhs?.some((l) => {
-			for (let e = l; e; ) {
-				if (e.kind === "ParenExpr" || e.kind === "SelectorExpr") e = e.expr;
-				else if (e.kind === "IndexExpr") {
-					if (!e._mapValueType && this._refKind(e.expr._type) === "slice") {
-						const k = elementTypeKey(e._type);
-						if (k === "*" || key === "*" || k === key) return true;
-					}
-					e = e.expr;
-				} else break;
-			}
-			return false;
+			const k = this._sliceElemKeyOf(l);
+			return Boolean(k && (k === "*" || key === "*" || k === key));
 		});
 	},
 
@@ -3708,9 +3748,11 @@ export const expressionGenMethods = {
 			.join(", ");
 	},
 
-	// A literal whose (possibly elided or named) type is a map type.
+	// A literal whose (possibly elided, named or type-parameter) type is a map type.
 	_isMapLit(expr) {
 		let t = expr._type;
+		if (t?.kind === "typeParam")
+			t = expr._coreType ?? this.checker?._coreType(t);
 		for (let i = 0; t?.kind === "named" && i < 32; i++) t = t.underlying;
 		return t?.kind === "map";
 	},
@@ -3918,6 +3960,18 @@ export const expressionGenMethods = {
 		return `[${elems}]`;
 	},
 
+	_genSimdLit(typeName, expr) {
+		if (typeName === "simd.Mask32x4" || typeName === "Mask32x4")
+			return "Object.freeze([false, false, false, false])";
+		if (typeName !== "simd.F32x4" && typeName !== "F32x4") return null;
+		this.useHelper("simd");
+		const a = expr.elems[0] ? this.genExpr(expr.elems[0]) : "0";
+		const b = expr.elems[1] ? this.genExpr(expr.elems[1]) : "0";
+		const c = expr.elems[2] ? this.genExpr(expr.elems[2]) : "0";
+		const d = expr.elems[3] ? this.genExpr(expr.elems[3]) : "0";
+		return `__simd_f32x4(${a}, ${b}, ${c}, ${d})`;
+	},
+
 	genCompositeLit(expr) {
 		const t = expr.typeExpr;
 		if (t === null) {
@@ -3927,18 +3981,12 @@ export const expressionGenMethods = {
 			return addr ? this.genExpr(addr) : this._genImplicitCompositeLit(expr);
 		}
 		const typeName = this.getTypeName(t);
-		if (typeName === "simd.Mask32x4" || typeName === "Mask32x4")
-			return "Object.freeze([false, false, false, false])";
-		if (typeName === "simd.F32x4" || typeName === "F32x4") {
-			this.useHelper("simd");
-			const a = expr.elems[0] ? this.genExpr(expr.elems[0]) : "0";
-			const b = expr.elems[1] ? this.genExpr(expr.elems[1]) : "0";
-			const c = expr.elems[2] ? this.genExpr(expr.elems[2]) : "0";
-			const d = expr.elems[3] ? this.genExpr(expr.elems[3]) : "0";
-			return `__simd_f32x4(${a}, ${b}, ${c}, ${d})`;
-		}
+		const simdLit = this._genSimdLit(typeName, expr);
+		if (simdLit !== null) return simdLit;
 		const aliasLit = this._genAliasLit(t, typeName, expr);
 		if (aliasLit !== null) return aliasLit;
+		const tpLit = this._genTypeParamLit(expr);
+		if (tpLit !== null) return tpLit;
 		if (typeName && this.structNames.has(typeName))
 			return this._genPositionalStructLit(typeName, expr);
 		if (typeName && this.namedWrapperNames.has(typeName))
@@ -3971,6 +4019,14 @@ export const expressionGenMethods = {
 		return core?.kind === "struct";
 	},
 
+	_genTypeParamLit(expr) {
+		const stLit = this._genTypeParamStructLit(expr);
+		if (stLit !== null) return stLit;
+		if (expr._type?.kind === "typeParam" && this._isMapLit(expr))
+			return `{ ${this._genMapLitEntries(expr.elems)} }`;
+		return null;
+	},
+
 	_genTypeParamStructLit(expr) {
 		if (!this._isTypeParamStructLit(expr)) return null;
 		const factory = this._typeParamZeroFactory(expr._type.name);
@@ -3985,7 +4041,9 @@ export const expressionGenMethods = {
 			)}`;
 		});
 		if (fields.some((f) => f === null)) return null;
-		return `Object.assign(${factory}(), { ${fields.join(", ")} })`;
+		return fields.length === 0
+			? `${factory}()`
+			: `Object.assign(${factory}(), { ${fields.join(", ")} })`;
 	},
 
 	_genAliasLit(t, typeName, expr) {
@@ -4036,7 +4094,7 @@ export const expressionGenMethods = {
 	_genImplicitCompositeLit(expr) {
 		// An elided `&T` (`[]*T{{1}}`) is built as `&T{1}` (elidedAddressOf).
 		const lit = expr._type;
-		const tpLit = this._genTypeParamStructLit(expr);
+		const tpLit = this._genTypeParamLit(expr);
 		if (tpLit !== null) return tpLit;
 		const typeName = lit?.name ?? lit?.underlying?.name;
 		if (typeName && this.structNames.has(typeName)) {
@@ -4236,7 +4294,10 @@ export const expressionGenMethods = {
 		const byType = typedArrayConstructorForElem(resolved);
 		if (byType || resolved || !node?.name) return byType;
 		if (this._typeParamZeroFactory(node.name)) return null;
-		return typedArrayConstructorForElem({ kind: "basic", name: node.name });
+		const named = this.checker?.types?.get(node.name);
+		return typedArrayConstructorForElem(
+			named ?? { kind: "basic", name: node.name },
+		);
 	},
 
 	// Runs `fn` with type parameters `names` bound to the factories `$z_<name>`.
@@ -4371,8 +4432,8 @@ export const expressionGenMethods = {
 			? this._genericStructNew(named.name, named.typeArgs)
 			: null;
 		if (inst) return inst;
-		// An alias of an anonymous struct resolves to the struct type itself.
-		if (named?.kind === "struct") return this.zeroValueForType(named);
+		// A transparent alias resolves to its target type directly.
+		if (named && named.kind !== "named") return this.zeroValueForType(named);
 		const u = named?.kind === "named" ? named.underlying : null;
 		if (
 			u &&
@@ -4883,7 +4944,11 @@ export const expressionGenMethods = {
 		if (!other) return null;
 		const t =
 			other._type?.kind === "named" ? other._type.underlying : other._type;
-		return t?.kind === "map" || other._coreType?.kind === "map" ? other : null;
+		return t?.kind === "map" ||
+			other._coreType?.kind === "map" ||
+			other._nilableUnion
+			? other
+			: null;
 	},
 
 	_genNilMapCompare(expr) {

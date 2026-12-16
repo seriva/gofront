@@ -3741,6 +3741,64 @@ func main() { _ = w.F(w.Big{}) }
 	assertEqual(res.mod.F({}), 4);
 });
 
+test("null struct parameters with distinct large array lengths share typeIndex safely", async () => {
+	const res = await compileHybridProject(
+		{
+			"w/w.go": `//gofront:target wasm
+package w
+
+type P struct { X int }
+type Big1 struct { ps [10001]P }
+type Big2 struct { ps [10002]P }
+
+func F1(b Big1) int { b.ps[10000].X = 4; return b.ps[10000].X }
+func F2(b Big2) int { b.ps[10001].X = 7; return b.ps[10001].X }
+`,
+			"main.go": `package main
+
+import "./w"
+
+func main() {
+	_ = w.F1(w.Big1{})
+	_ = w.F2(w.Big2{})
+}
+`,
+		},
+		{ exports: ["Big1", "Big2", "F1", "F2"] },
+	);
+	assertEqual(res.mod.F1(null), 4);
+	assertEqual(res.mod.F2(null), 7);
+});
+
+test("null struct parameters with complex and complex-array fields zero per element", async () => {
+	const res = await compileHybridProject(
+		{
+			"w/w.go": `//gofront:target wasm
+package w
+
+type CBox struct {
+	c128 complex128
+	c64  complex64
+	cs128 [2]complex128
+	cs64  [2]complex64
+}
+
+func F(b CBox) float64 {
+	return real(b.c128) + float64(real(b.c64)) + real(b.cs128[1]) + float64(real(b.cs64[1]))
+}
+`,
+			"main.go": `package main
+
+import "./w"
+
+func main() { _ = w.F(w.CBox{}) }
+`,
+		},
+		{ exports: ["CBox", "F"] },
+	);
+	assertEqual(res.mod.F(null), 0);
+});
+
 test("exported generic wasm struct literal aligns fields past hidden unexported fields", async () => {
 	const res = await compileHybridProject({
 		"c/c.go": `//gofront:target wasm

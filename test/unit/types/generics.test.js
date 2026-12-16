@@ -7041,6 +7041,83 @@ func main() {
 	);
 });
 
+test("type-parameter struct literal shadowing a named wrapper type and empty literal", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type T int
+
+func (T) M() {}
+
+type P struct{ A int }
+
+func mk[T ~struct{ A int }](a int) (T, T) {
+	return T{A: a}, T{}
+}
+
+func main() {
+	a, b := mk[P](4)
+	fmt.Println(a.A, b.A)
+}
+`,
+		"4 0\n",
+	);
+});
+
+test("nilable-union type parameter compares == nil and != nil on all targets", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func isNil[T interface{ ~map[string]int | ~[]int }](m T) (bool, bool) {
+	return m == nil, m != nil
+}
+
+func isNilFn[T interface{ ~map[string]int | ~func() }](m T) bool {
+	return m == nil
+}
+
+func main() {
+	var m map[string]int
+	var s []int
+	var fn func()
+	fmt.Println(isNil(m))
+	fmt.Println(isNil(map[string]int{}))
+	fmt.Println(isNil(s))
+	fmt.Println(isNil([]int{}))
+	fmt.Println(isNilFn(m), isNilFn(map[string]int{}), isNilFn(fn), isNilFn(func() {}))
+}
+`,
+		"true false\nfalse true\ntrue false\nfalse true\ntrue false true false\n",
+	);
+});
+
+test("map composite literal through a type parameter works on all targets", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type T int
+
+func (T) M() {}
+
+func mk[T ~map[string]int](k string, v int) (T, T, T) {
+	return T{k: v}, T{"lit": v + 1}, T{}
+}
+
+func main() {
+	a, b, c := mk[map[string]int]("a", 1)
+	fmt.Println(a["a"], b["lit"], len(c), c == nil)
+}
+`,
+		"1 2 0 false\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

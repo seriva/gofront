@@ -2643,6 +2643,35 @@ templ Hello() {
 	assertEqual(document.querySelector("#app div").textContent, "2");
 });
 
+test("a templ parameter and for variable of a defined array type calling a pointer-receiver method in a handler are boxed", () => {
+	const { js } = compilePkg({
+		"main.go": `package main
+
+type Arr [2]int
+
+func (a *Arr) Bump() { a[0]++ }
+
+func main() {
+	gom.Mount("#app", ArrBox(Arr{1, 2}, []Arr{{10, 20}}))
+}`,
+		"arr.templ": `package main
+
+import "strconv"
+
+templ ArrBox(a Arr, xs []Arr) {
+	<div onclick={func() { a.Bump() }()}>{ strconv.Itoa(a[0]) }</div>
+	for _, x := range xs {
+		<span onclick={func() { x.Bump() }()}>{ strconv.Itoa(x[0]) }</span>
+	}
+}`,
+	});
+	assertContains(js, "a = { value:");
+	assertContains(js, "x = { value:");
+	const { document } = runInDom(js, '<div id="app"></div>');
+	assertEqual(document.querySelector("#app div").textContent, "2");
+	assertEqual(document.querySelector("#app span").textContent, "11");
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

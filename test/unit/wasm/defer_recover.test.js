@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { compileFiles, evictParseCache } from "../../../src/compiler.js";
 import {
 	assert,
+	assertAllTargetsOutput,
 	assertEqual,
 	assertJsTargetsOutput,
 	assertProgramOutput,
@@ -1800,8 +1801,8 @@ test("defer f(1 << n) takes int8, uint8, int64 and any parameters", async () => 
 
 section("Defer in package-level VarDecl function literals");
 
-test("defer inside a package-level VarDecl function literal runs (wasm)", async () => {
-	await assertProgramOutput(
+test("defer inside a package-level VarDecl function literal runs", async () => {
+	await assertAllTargetsOutput(
 		`package main
 
 import "fmt"

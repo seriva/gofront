@@ -1824,3 +1824,23 @@ func main() {
 		"{0}\n",
 	);
 });
+
+test("an interface with a constructor method is described by its type, not method-only", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type I interface{ constructor() string }
+type E struct{ N int }
+
+func (e E) constructor() string { return "" }
+
+func main() {
+	var i I = E{}
+	fmt.Println(i)
+}
+`,
+		"{0}\n",
+	);
+});

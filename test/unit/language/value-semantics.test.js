@@ -3822,3 +3822,27 @@ func main() {
 		"i ps.M[i]++ true\n",
 	);
 });
+
+test("package-level transparent alias globals zero-initialise on all targets", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type A = [2]int
+type S = string
+type I = int
+type M = map[string]int
+
+var a A
+var s S
+var i I
+var m M
+
+func main() {
+	fmt.Printf("%d %q %d %v\\n", a[0], s, i, m == nil)
+}
+`,
+		'0 "" 0 true\n',
+	);
+});

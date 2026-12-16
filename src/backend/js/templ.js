@@ -2,7 +2,7 @@
 // Mounts an HTML/expression tree onto a parent DOM node by emitting plain
 // document.createElement / appendChild / setAttribute calls.
 
-import { boxKey, scanTemplAddressTaken } from "../../lower/boxing.js";
+import { scanAddressedNames } from "../../lower/boxing.js";
 import { forEachChild } from "../../lower/walk.js";
 import {
 	callsSignalGet,
@@ -69,10 +69,11 @@ export const templGenMethods = {
 		this.line(`function ${decl.name}(${params}) {`);
 		const prevBoxed = this._boxedVars;
 		this._boxedVars = new Set(this._boxedGlobals);
-		// A parameter or `for` variable whose address a handler takes is a
+		// A parameter or `for` variable whose address a handler takes (with `&x`
+		// or a pointer-receiver method on a defined non-struct type) is a
 		// `{ value }` box like any function's: the scan visits the Go a templ
-		// node keeps in non-enumerable props, so handlers find the `&x`.
-		scanTemplAddressTaken(decl.body, this._boxedVars, boxKey);
+		// node keeps in non-enumerable props.
+		scanAddressedNames(decl.body, this._boxedVars);
 		this.indented(() => {
 			// `@W(xs...)` passes `{ __sp: xs }` like any Go variadic call.
 			const last = decl.params[decl.params.length - 1];

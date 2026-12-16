@@ -8,6 +8,7 @@ import {
 	assertEqual,
 	assertFourWay,
 	assertJsProgramOutput,
+	assertJsTargetsOutput,
 	assertProgramOutput,
 	compile,
 	compileHybridProject,
@@ -2554,8 +2555,9 @@ test("JSON strings, numbers, floats and errors agree with Go with natives on and
 
 section("encoding/json — generic slice values");
 
-test("a slice made in a generic function marshals as its instantiated type", () => {
-	const { js, errors } = compile(`package main
+test("a slice made in a generic function marshals as its instantiated type", async () => {
+	await assertJsTargetsOutput(
+		`package main
 import (
 	"encoding/json"
 	"fmt"
@@ -2567,13 +2569,14 @@ func ops[E ~int8|~int16](n int) {
 	fmt.Println(string(b), err)
 }
 
-func main() { ops[int16](4) }`);
-	assertEqual(errors.length, 0);
-	assertEqual(runJs(js), "[0,0,0] <nil>");
+func main() { ops[int16](4) }`,
+		"[0,0,0] <nil>\n",
+	);
 });
 
-test("a slice made in a generic method marshals as its instantiated type", () => {
-	const { js, errors } = compile(`package main
+test("a slice made in a generic method marshals as its instantiated type", async () => {
+	await assertJsTargetsOutput(
+		`package main
 import (
 	"encoding/json"
 	"fmt"
@@ -2587,13 +2590,14 @@ func (g G[E]) Make() {
 	fmt.Println(string(b), err)
 }
 
-func main() { g := G[int16]{}; g.Make() }`);
-	assertEqual(errors.length, 0);
-	assertEqual(runJs(js), "[0,0] <nil>");
+func main() { g := G[int16]{}; g.Make() }`,
+		"[0,0] <nil>\n",
+	);
 });
 
-test("a slice passed to a generic function marshals as its instantiated type", () => {
-	const { js, errors } = compile(`package main
+test("a slice passed to a generic function marshals as its instantiated type", async () => {
+	await assertJsTargetsOutput(
+		`package main
 import (
 	"encoding/json"
 	"fmt"
@@ -2604,13 +2608,14 @@ func marshalArg[E ~int8|~int16](u []E) {
 	fmt.Println(string(b), err)
 }
 
-func main() { marshalArg(make([]int16, 3)) }`);
-	assertEqual(errors.length, 0);
-	assertEqual(runJs(js), "[0,0,0] <nil>");
+func main() { marshalArg(make([]int16, 3)) }`,
+		"[0,0,0] <nil>\n",
+	);
 });
 
-test("a generic slice marshals through a defined element type", () => {
-	const { js, errors } = compile(`package main
+test("a generic slice marshals through a defined element type", async () => {
+	await assertJsTargetsOutput(
+		`package main
 import (
 	"encoding/json"
 	"fmt"
@@ -2625,9 +2630,96 @@ func ops[E ~int8|~int16](n int) {
 	fmt.Println(string(b), err)
 }
 
-func main() { ops[MyI16](4) }`);
-	assertEqual(errors.length, 0);
-	assertEqual(runJs(js), "[7,0,0] <nil>");
+func main() { ops[MyI16](4) }`,
+		"[7,0,0] <nil>\n",
+	);
+});
+
+test("a generic struct containing a type-parameter slice marshals inside a generic function", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+type W[E any] struct{ V []E }
+
+func ops[E ~int8|~int16]() {
+	u := W[E]{make([]E, 2)}
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+}
+
+func main() { ops[int16]() }`,
+		'{"V":[0,0]} <nil>\n',
+	);
+});
+
+test("an anonymous struct holding a type-parameter field marshals inside a generic function", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+func ops[E ~int8|~int16](v E) {
+	u := struct{ V E }{v}
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+}
+
+func main() { ops[int16](3) }`,
+		'{"V":3} <nil>\n',
+	);
+});
+
+test("polymorphic recursion in a package using json terminates cleanly", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+func f[T any](n int) {
+	if n > 0 {
+		f[[]T](n - 1)
+	}
+}
+
+func main() {
+	f[int](2)
+	b, err := json.Marshal(1)
+	fmt.Println(string(b), err)
+}`,
+		"1 <nil>\n",
+	);
+});
+
+test("distinct instantiations with repeated primitive fields do not collide", async () => {
+	await assertJsTargetsOutput(
+		`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+
+func marshalWrap[T any](v T) {
+	u := []T{v}
+	b, err := json.Marshal(u)
+	fmt.Println(string(b), err)
+}
+
+func mid[T any](v T) { marshalWrap(v) }
+
+func main() {
+	mid(struct{ A int; B string; C int }{1, "x", 2})
+	mid(struct{ A int; B string; C string }{3, "y", "z"})
+}`,
+		'[{"A":1,"B":"x","C":2}] <nil>\n[{"A":3,"B":"y","C":"z"}] <nil>\n',
+	);
 });
 
 test("a generic method called from generic code marshals its instantiated slice", async () => {
@@ -2802,7 +2894,7 @@ section("encoding/json — cross-package any decode");
 const crossPkgOn = (target, src) =>
 	target === "js" ? src : `//gofront:target ${target}\n${src}`;
 
-for (const target of ["js", "both"]) {
+for (const target of ["js", "both", "wasm"]) {
 	test(`json.Unmarshal in another package's any parameter decodes the caller's type (${target})`, async () => {
 		const { lines } = await compileHybridProject({
 			"sub/sub.go": crossPkgOn(

@@ -1403,7 +1403,7 @@ section(
 );
 
 test("embedded field resolves down the shallowest path on all targets", async () => {
-	await assertOutput(
+	await assertAllTargetsOutput(
 		`package main
 
 import "fmt"
@@ -1424,12 +1424,11 @@ func main() {
 }
 `,
 		"{1}\n",
-		{ targets: ["both", "wasm"] },
 	);
 });
 
 test("cyclic embed with a field resolved through the cycle compiles on all targets", async () => {
-	await assertOutput(
+	await assertAllTargetsOutput(
 		`package main
 
 import "fmt"
@@ -1447,12 +1446,11 @@ func main() {
 }
 `,
 		"5\n",
-		{ targets: ["both", "wasm"] },
 	);
 });
 
 test("store through an embedded pointer after an embedded inc/dec compiles on all targets", async () => {
-	await assertOutput(
+	await assertAllTargetsOutput(
 		`package main
 
 import "fmt"
@@ -1468,6 +1466,5 @@ func main() {
 }
 `,
 		"3\n",
-		{ targets: ["both", "wasm"] },
 	);
 });

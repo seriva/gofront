@@ -5,7 +5,6 @@ import {
 	assertAllTargetsOutput,
 	assertEqual,
 	assertErrorContains,
-	assertOutput,
 	compile,
 	compileHybrid,
 	compileHybridProject,
@@ -2153,7 +2152,7 @@ test("method values on type-parameter receivers bind receiver as is", async () =
 });
 
 test("monomorphised instance names agree between definition and call site (field form)", async () => {
-	await assertOutput(
+	await assertAllTargetsOutput(
 		`package main
 
 import "fmt"
@@ -2173,7 +2172,7 @@ func main() {
 });
 
 test("monomorphised instance names agree between definition and call site (method form)", async () => {
-	await assertOutput(
+	await assertAllTargetsOutput(
 		`package main
 
 import "fmt"
@@ -2192,8 +2191,31 @@ func main() {
 	);
 });
 
+test("monomorphised instance names agree when wrapped in pointer or slice", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type G[T any] struct{ V T }
+
+func setP[T any](g *G[*T], v *T) { g.V = v }
+func setS[T any](g *G[[]T], v []T) { g.V = v }
+
+func main() {
+	gp := &G[*G[[2]int]]{}
+	setP(gp, &G[[2]int]{V: [2]int{3, 4}})
+	gs := &G[[]G[[2]int]]{}
+	setS(gs, []G[[2]int]{{V: [2]int{5, 6}}})
+	fmt.Println(*gp.V, gs.V)
+}
+`,
+		"{[3 4]} [{[5 6]}]\n",
+	);
+});
+
 test("new of a generic type reads its fields in the same package", async () => {
-	await assertOutput(
+	await assertAllTargetsOutput(
 		`package main
 
 import "fmt"
@@ -2206,5 +2228,34 @@ func main() {
 }
 `,
 		'""\n',
+	);
+});
+
+test("slices.Insert with spare capacity and new(S) work when caller type shares type parameter name S", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"fmt"
+	"slices"
+)
+
+type S struct{ A int }
+
+func mk[S any]() *S { return new(S) }
+
+func main() {
+	s1 := make([]S, 2, 8)
+	u1 := slices.Insert(s1, 1, S{5})
+	s2 := make([]S, 2, 8)
+	s2[0].A = 1
+	s2[1].A = 2
+	u2 := slices.Insert(s2, 1, S{5})
+	p := mk[S]()
+	p.A = 9
+	fmt.Println(u1, u2, *p)
+}
+`,
+		"[{0} {5} {0}] [{1} {5} {2}] {9}\n",
 	);
 });

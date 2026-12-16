@@ -954,7 +954,8 @@ export const assignabilityMethods = {
 		const terms = this._constraintTerms(t, new Set(), scope);
 		if (!terms || terms.length === 0) return false;
 		return terms.every(
-			(term) => term.name !== "comparable" && !this._isNilless(term),
+			(term) =>
+				term.name !== "comparable" && !isAny(term) && !this._isNilless(term),
 		);
 	},
 

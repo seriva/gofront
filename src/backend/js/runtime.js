@@ -339,7 +339,7 @@ export const HELPER_APPENDC = `var __appendc = __appendc || function(cl, z, a, .
     else __storeAt(z, __arr, __j, __v);
   };
   const r = __apw(a, b, w);
-  if (a && r !== a && r[__sv] === undefined) for (let i = 0; i < a.length; i++) r[i] = cl(r[i]);
+  if (a && r !== a && r[__sv] === undefined && !ArrayBuffer.isView(r)) for (let i = 0; i < a.length; i++) r[i] = cl(r[i]);
   return r;
 };`;
 

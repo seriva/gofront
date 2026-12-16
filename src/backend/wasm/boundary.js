@@ -59,6 +59,7 @@ import {
 	goTypeKey,
 	isArrayType,
 	isComplex,
+	isComplex64,
 	isStructType,
 	resolvedType,
 	structFieldList,
@@ -1084,7 +1085,25 @@ function zeroInstr(wType) {
 // array-limit.js); larger value-element arrays are filled by a loop helper
 // instead (see `addBoundaryHelpers`).
 
+function zeroComplexInstrs(goType, wType, mod) {
+	const resolved = resolvedType(goType, mod.checker);
+	const isCpx =
+		(goType && isComplex(resolved)) ||
+		wType?.typeName === "$complex64" ||
+		wType?.typeName === "$complex128";
+	if (!isCpx) return null;
+	const is64 = isComplex64(resolved) || wType?.typeName === "$complex64";
+	const info = mod.getComplexType(is64 ? "complex64" : "complex128");
+	return [
+		{ op: `${info.elemWType}.const`, value: 0.0 },
+		{ op: `${info.elemWType}.const`, value: 0.0 },
+		{ op: "struct.new", typeIndex: info.typeIndex },
+	];
+}
+
 function zeroFieldInstrs(goType, wType, mod, structsByTypeIndex, largeArr) {
+	const cx = zeroComplexInstrs(goType, wType, mod);
+	if (cx) return cx;
 	if (
 		typeof wType === "object" &&
 		wType?.typeIndex !== undefined &&
@@ -1774,8 +1793,10 @@ export function addBoundaryHelpers(mod, meta) {
 		structsByTypeIndex,
 	};
 	// Zero-fill helper for a value-element array too large for one
-	// `array.new_fixed` (the engine caps it): a small loop function fills each
-	// element with its own zero value.  Memoised per array type.
+	// `array.new_fixed` (the engine caps it): a small loop function takes the
+	// array length and fills each element with its own zero value.  Memoised
+	// per array type (distinct lengths of the same element type share one
+	// WasmGC array type index).
 	const zarrCache = new Map();
 	ctx.largeZeroArray = (elem, arrInfo, len, structsByTypeIndex) => {
 		let idx = zarrCache.get(arrInfo.typeIndex);
@@ -1785,25 +1806,25 @@ export function addBoundaryHelpers(mod, meta) {
 				nullable: true,
 				typeIndex: arrInfo.typeIndex,
 			};
+			// param 0 = len, local 1 = i, local 2 = arr
 			idx = addFunc(
 				`__zarr_${arrInfo.typeIndex}`,
-				[],
+				["i32"],
 				[arrRef],
 				[
-					{ op: "i32.const", value: len },
+					{ op: "local.get", index: 0 },
 					{ op: "array.new_default", typeIndex: arrInfo.typeIndex },
-					{ op: "local.set", index: 1 },
+					{ op: "local.set", index: 2 },
 					{ op: "i32.const", value: 0 },
-					{ op: "local.set", index: 0 },
+					{ op: "local.set", index: 1 },
 					{ op: "block", blockType: "void" },
 					{ op: "loop", blockType: "void" },
-					{ op: "local.get", index: 0 },
-					{ op: "local.get", index: 0 },
-					{ op: "i32.const", value: len },
-					"i32.ge_u",
-					{ op: "br_if", depth: 1 },
 					{ op: "local.get", index: 1 },
 					{ op: "local.get", index: 0 },
+					"i32.ge_u",
+					{ op: "br_if", depth: 1 },
+					{ op: "local.get", index: 2 },
+					{ op: "local.get", index: 1 },
 					...zeroFieldInstrs(
 						arrInfo.elemGoType ?? elem,
 						arrInfo.elemWType,
@@ -1812,21 +1833,24 @@ export function addBoundaryHelpers(mod, meta) {
 						ctx.largeZeroArray,
 					),
 					{ op: "array.set", typeIndex: arrInfo.typeIndex },
-					{ op: "local.get", index: 0 },
+					{ op: "local.get", index: 1 },
 					{ op: "i32.const", value: 1 },
 					"i32.add",
-					{ op: "local.set", index: 0 },
+					{ op: "local.set", index: 1 },
 					{ op: "br", depth: 0 },
 					"end",
 					"end",
-					{ op: "local.get", index: 1 },
+					{ op: "local.get", index: 2 },
 				],
 				false,
 				["i32", arrRef],
 			);
 			zarrCache.set(arrInfo.typeIndex, idx);
 		}
-		return [{ op: "call", funcIndex: idx }];
+		return [
+			{ op: "i32.const", value: len },
+			{ op: "call", funcIndex: idx },
+		];
 	};
 	addSimdBoundaryHelpers(ctx);
 	addAggregateBoundaryHelpers(ctx);

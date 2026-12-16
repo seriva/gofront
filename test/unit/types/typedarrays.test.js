@@ -370,6 +370,24 @@ func main() {
 	assertEqual(runJs(js), "0");
 });
 
+test("defined-int arrays and struct array fields wrap elements", () => {
+	const { js, errors } = compile(`package main
+import "fmt"
+type MyI int32
+type Holder struct { a [3]MyI }
+func main() {
+	var a [3]MyI
+	a[0] = 2147483647
+	a[0]++
+	var h Holder
+	h.a[1] = 2147483647
+	h.a[1]++
+	fmt.Println(a, h.a)
+}`);
+	assertEqual(errors.length, 0);
+	assertEqual(runJs(js), "[-2147483648 0 0] [0 -2147483648 0]");
+});
+
 test("direct type-parameter map increment and decrement wrap", () => {
 	const { js, errors } = compile(`package main
 import "fmt"

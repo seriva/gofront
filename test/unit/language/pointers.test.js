@@ -774,11 +774,12 @@ func main() {
 	t := T{}
 	mv := t.fw
 	mv(xs[0], xs)
+	xs[0].A = 1
 	g := func() { mv(xs[0], xs) }
 	g()
 }
 `,
-		"{1}\n{9}\n",
+		"{1}\n{1}\n",
 	);
 });
 
@@ -845,11 +846,12 @@ func main() {
 	xs := []S{{1}, {2}}
 	t := T{}
 	t.fw(xs[0], xs)
+	xs[0].A = 1
 	g := func() { t.fw(xs[0], xs) }
 	g()
 }
 `,
-		"{1}\n{9}\n",
+		"{1}\n{1}\n",
 	);
 });
 
@@ -871,11 +873,12 @@ func main() {
 	t := T{}
 	mv := t.fw
 	mv(xs[0], xs)
+	xs[0].A = 1
 	g := func() { mv(xs[0], xs) }
 	g()
 }
 `,
-		"{1}\n{9}\n",
+		"{1}\n{1}\n",
 	);
 });
 
@@ -923,13 +926,15 @@ func main() {
 	mv := t.fw
 	mv2 := mv
 	mv2(xs[0], xs)
+	xs[0].A = 1
 	var mv3 = mv
 	mv3(xs[0], xs)
+	xs[0].A = 1
 	m := pf
 	m(xs[0], xs)
 }
 `,
-		"{1}\n{9}\n{9}\n",
+		"{1}\n{1}\n{1}\n",
 	);
 });
 
@@ -956,11 +961,13 @@ var gf = fw2
 func main() {
 	xs := []S{{1}, {2}}
 	mv2(xs[0], xs)
+	xs[0].A = 1
 	g(xs[0], xs)
+	xs[0].A = 1
 	gf(xs[0], xs)
 }
 `,
-		"{1}\n{9}\n{9}\n",
+		"{1}\n{1}\n{1}\n",
 	);
 });
 
@@ -984,12 +991,14 @@ func main() {
 	xs := []S{{1}, {2}}
 	t := T{}
 	t.fw(xs[0], xs)
+	xs[0].A = 1
 	p := P{In: &In{}}
 	p.fw(xs[0], xs)
+	xs[0].A = 1
 	p.fwP(xs[0], xs)
 }
 `,
-		"{1}\n{9}\n{9}\n",
+		"{1}\n{1}\n{1}\n",
 	);
 });
 
@@ -1034,13 +1043,15 @@ var f = T.fw
 func main() {
 	xs := []S{{1}, {2}}
 	f(T{}, xs[0], xs)
+	xs[0].A = 1
 	f2 := T.fw
 	f2(T{}, xs[0], xs)
+	xs[0].A = 1
 	fp := (*T).fp
 	fp(&T{}, xs[0], xs)
 }
 `,
-		"{1}\n{9}\n{9}\n",
+		"{1}\n{1}\n{1}\n",
 	);
 });
 
@@ -1076,6 +1087,53 @@ func use(xs []S) {
 		(dir) => compileDir(dir, { forceTarget: "js" }).js,
 	);
 	assertEqual(runJs(js), "{1}");
+});
+
+test("value-receiver method copy, IIFE, pointer-receiver mutation, transitive helper, reassigned var, and nested slice elem (js, both)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type Inner struct{ A int }
+type S struct{ Inner }
+
+func (s *S) Set(v int) { s.A = v }
+func (s S) show(xs []S) { xs[0].A = 9; fmt.Println(s.A) }
+
+func helper(xs []S) { xs[0].A = 9 }
+func outer(s S, xs []S) { helper(xs); fmt.Println(s.A) }
+func fwPtr(s S, xs []S) { xs[0].Set(9); fmt.Println(s.A) }
+func fwInner(in Inner, xs []S) { xs[0].A = 9; fmt.Println(in.A) }
+func fwPlain(s S, xs []S) { xs[0].A = 9; fmt.Println(s.A) }
+
+func main() {
+	xs := []S{{Inner{1}}}
+	xs[0].show(xs)
+
+	xs[0].A = 1
+	(func(s S, xs []S) { xs[0].A = 9; fmt.Println(s.A) })(xs[0], xs)
+
+	xs[0].A = 1
+	fwPtr(xs[0], xs)
+
+	xs[0].A = 1
+	outer(xs[0], xs)
+
+	xs[0].A = 1
+	f := func(s S, xs []S) { fmt.Println(s.A) }
+	f = func(s S, xs []S) { xs[0].A = 9; fmt.Println(s.A) }
+	f(xs[0], xs)
+
+	xs[0].A = 1
+	fwPlain((xs[0]), xs)
+
+	xs[0].A = 1
+	fwInner(xs[0].Inner, xs)
+}
+`,
+		"1\n1\n1\n1\n1\n1\n1\n",
+	);
 });
 
 test("a pointer into a slice from a callee sees a later element store", async () => {

@@ -1158,10 +1158,12 @@ export class JsonCodecGen extends TypeSpeller {
 		);
 		// A pointer to a type parameter's variable names no type in JavaScript:
 		// it decodes by its pointee's shape (see __isty), so these always exist.
-		const shapes = ["any", "float64", "string", "bool", "int64"].map((n) => ({
-			kind: "pointer",
-			base: { kind: "basic", name: n },
-		}));
+		const shapes = this.registerOnly
+			? []
+			: ["any", "float64", "string", "bool", "int64"].map((n) => ({
+					kind: "pointer",
+					base: { kind: "basic", name: n },
+				}));
 		for (const pt of [...this.decTargets, ...pointers, ...shapes]) {
 			const k = this.key(pt);
 			if (seen.has(k)) continue;
@@ -1612,8 +1614,35 @@ function collectInstantiations(programs, checker) {
 				note(`${base.name}.${node.func.field}`, base.typeArgs, ctx);
 			});
 		}
-	resolveNestedInstantiations(byName);
+	resolveNestedInstantiations(byName, checker);
 	return byName;
+}
+
+const TYPE_DEPTH = {
+	pointer: (t, d) => 1 + d(t.base),
+	slice: (t, d) => 1 + d(t.elem),
+	array: (t, d) => 1 + d(t.elem),
+	map: (t, d) => 1 + Math.max(d(t.key), d(t.value)),
+	named: (t, d) =>
+		t.typeArgs?.length ? 1 + Math.max(...t.typeArgs.map(d)) : 0,
+	struct: (t, d) => {
+		const fieldTypes = t._structFields
+			? t._structFields.map((f) => f.type)
+			: [...(t.fields?.values() ?? [])];
+		return fieldTypes.length ? 1 + Math.max(...fieldTypes.map(d)) : 0;
+	},
+};
+
+function typeDepth(t, seen = new Set()) {
+	if (!t || typeof t !== "object" || seen.has(t)) return 0;
+	const fn = TYPE_DEPTH[t.kind];
+	if (!fn) return 0;
+	seen.add(t);
+	try {
+		return fn(t, (x) => typeDepth(x, seen));
+	} finally {
+		seen.delete(t);
+	}
 }
 
 // A call inside generic code passes type parameters of its enclosing
@@ -1624,9 +1653,9 @@ function collectInstantiations(programs, checker) {
 // generic calls, so rounds repeat until nothing new resolves.  Termination:
 // a resolution whose arguments a record for that name already has is not
 // pushed again, so a recursive call resolving against its own list stops
-// adding once its concrete instantiation is registered (a record also tries
-// each outer instantiation once, `seen`, to avoid re-binding).
-function resolveNestedInstantiations(byName) {
+// adding once its concrete instantiation is registered, and rounds/depth are
+// capped so polymorphic recursion (`f[[]T]`) terminates.
+function resolveNestedInstantiations(byName, checker) {
 	// The argument lists already registered per name, so a resolution equal to
 	// one already present is not queued: a recursive call resolves against its
 	// own list, and pushing the same arguments again would grow the list by one
@@ -1635,13 +1664,14 @@ function resolveNestedInstantiations(byName) {
 	for (const [name, records] of byName)
 		for (const rec of records)
 			if (concreteArgs(rec.args)) present.add(registeredKey(name, rec.args));
-	for (;;) {
+	for (let round = 0; round < 16; round++) {
 		// Resolutions buffer until the round ends: a recursive call resolves
 		// against its own list, which must not grow under the iteration.
 		const added = [];
 		for (const [name, records] of byName)
 			for (const rec of records)
-				if (rec.ctx) collectResolutions(rec, byName, name, present, added);
+				if (rec.ctx)
+					collectResolutions(rec, byName, name, present, added, checker);
 		if (added.length === 0) break;
 		for (const [name, bound] of added) {
 			const list = byName.get(name);
@@ -1654,15 +1684,15 @@ function resolveNestedInstantiations(byName) {
 // type parameters (see `bindTypeArgs`); each bound result the record does not
 // already have is queued for `resolveNestedInstantiations` to register.  A
 // record tries each outer instantiation once (`seen`).
-function collectResolutions(rec, byName, name, present, added) {
+function collectResolutions(rec, byName, name, present, added, checker) {
 	rec.seen ??= new Set();
 	for (const outer of [...(byName.get(rec.ctx.name) ?? [])]) {
 		if (rec.seen.has(outer) || !concreteArgs(outer.args)) continue;
 		rec.seen.add(outer);
 		const bound = rec.args.map((a) =>
-			bindTypeArgs(defaultType(a), rec.ctx.params, outer.args),
+			bindTypeArgs(defaultType(a), rec.ctx.params, outer.args, checker),
 		);
-		if (bound.some((b) => !b)) continue;
+		if (bound.some((b) => !b || typeDepth(b) > 8)) continue;
 		const key = registeredKey(name, bound);
 		if (present.has(key)) continue;
 		present.add(key);
@@ -1683,15 +1713,20 @@ const registeredKey = (name, args) => `${name}\u0000${typeArgsKey(args)}`;
 
 // A structural key of one type argument, for deduping resolved instantiations
 // (see `resolveNestedInstantiations`): equal arguments key equal, different
-// arguments key different.  Cycle-safe — a type met again while printing prints
-// `…` — so a recursive named or struct type keys without looping.
+// arguments key different.  Cycle-safe — a type met again while active prints
+// `…` — so a recursive named or struct type keys without looping, while sibling
+// branches sharing basic singletons still key distinctly.
 function typeKey(t, seen = new Set()) {
 	if (!t || typeof t !== "object") return String(t);
 	if (seen.has(t)) return "…";
 	seen.add(t);
-	const k = (x) => typeKey(x, seen);
-	const key = TYPE_KEY_PARTS[t.kind];
-	return key ? key(t, k) : `other:${t.kind}`;
+	try {
+		const k = (x) => typeKey(x, seen);
+		const key = TYPE_KEY_PARTS[t.kind];
+		return key ? key(t, k) : `other:${t.kind}`;
+	} finally {
+		seen.delete(t);
+	}
 }
 
 // One writer per type kind: the key of that kind, given the key of each of its
@@ -1731,42 +1766,67 @@ const typeArgsKey = (args) => args.map((t) => typeKey(t)).join(",");
 // type argument: a copy of `t` with the parameters replaced.  Null when an
 // argument is missing, still mentions a type parameter (a generic called from
 // generic code), or the shape does not bind (a struct or func type parameter).
-function bindTypeArgs(t, params, args, depth = 0) {
+function bindNamedType(t, sub, checker) {
+	if (!t.typeArgs?.length) return t;
+	const boundArgs = t.typeArgs.map(sub);
+	const ok =
+		!boundArgs.some((a) => !a || mentionsTypeParam(a) || typeDepth(a) > 8) &&
+		t._genericOf &&
+		checker;
+	return ok
+		? checker.instantiateGenericWithArgs(t._genericOf, boundArgs)
+		: null;
+}
+
+function bindStructType(t, sub) {
+	if (t.name) return t;
+	const fields = new Map();
+	for (const [fn, ft] of t.fields ?? []) {
+		const bft = sub(ft);
+		if (!bft) return null;
+		fields.set(fn, bft);
+	}
+	const structFields = t._structFields?.map((f) => {
+		const bft = sub(f.type);
+		return bft ? { ...f, type: bft } : null;
+	});
+	if (structFields?.some((f) => !f)) return null;
+	return { ...t, fields, ...(structFields && { _structFields: structFields }) };
+}
+
+const BIND_KIND = {
+	basic: (t) => t,
+	named: (t, sub, checker) => bindNamedType(t, sub, checker),
+	pointer: (t, sub) => {
+		const base = sub(t.base);
+		return base ? { ...t, base } : null;
+	},
+	slice: (t, sub) => {
+		const elem = sub(t.elem);
+		return elem ? { ...t, elem } : null;
+	},
+	array: (t, sub) => {
+		const elem = sub(t.elem);
+		return elem ? { ...t, elem } : null;
+	},
+	map: (t, sub) => {
+		const key = sub(t.key);
+		const value = sub(t.value);
+		return key && value ? { ...t, key, value } : null;
+	},
+	struct: (t, sub) => bindStructType(t, sub),
+};
+
+function bindTypeArgs(t, params, args, checker, depth = 0) {
 	if (!t || depth > 8) return null;
 	if (t.kind === "typeParam") {
 		const i = params.indexOf(t.name);
 		return i >= 0 ? defaultType(args[i]) : null;
 	}
-	const sub = (x) => bindTypeArgs(x, params, args, depth + 1);
-	let out;
-	switch (t.kind) {
-		case "basic":
-			out = t;
-			break;
-		case "named":
-			// A named type carrying its own type arguments does not bind here.
-			out = t.typeArgs?.length ? null : t;
-			break;
-		case "pointer": {
-			const base = sub(t.base);
-			out = base ? { ...t, base } : null;
-			break;
-		}
-		case "slice":
-		case "array": {
-			const elem = sub(t.elem);
-			out = elem ? { ...t, elem } : null;
-			break;
-		}
-		case "map": {
-			const key = sub(t.key);
-			const value = sub(t.value);
-			out = key && value ? { ...t, key, value } : null;
-			break;
-		}
-		default:
-			return null;
-	}
+	const handler = BIND_KIND[t.kind];
+	if (!handler) return null;
+	const sub = (x) => bindTypeArgs(x, params, args, checker, depth + 1);
+	const out = handler(t, sub, checker);
 	return out && mentionsTypeParam(out) ? null : out;
 }
 
@@ -1779,7 +1839,7 @@ function noteInstantiatedTypes(gen, site, t, instantiations) {
 	if (!t || !mentionsTypeParam(t) || !site.decl) return;
 	const params = site.decl.typeParams.map((tp) => tp.name);
 	for (const { args } of instantiations.get(site.decl.name) ?? []) {
-		const inst = bindTypeArgs(t, params, args);
+		const inst = bindTypeArgs(t, params, args, gen.checker);
 		if (inst) gen.noteInstantiated(inst);
 	}
 }
@@ -1889,7 +1949,12 @@ export function generateJsonCodecs(programs, checker, pkgName, options = {}) {
 		pending.push([call.func, entry, fn === "Encode" || fn === "Decode"]);
 	}
 	gen.finish();
-	if (registerOnly && !gen.out.some((o) => o.includes("RegisterEncoder")))
+	if (
+		registerOnly &&
+		!gen.out.some(
+			(o) => o.includes("RegisterEncoder") || o.includes("RegisterDecoder"),
+		)
+	)
 		return null;
 	for (const [sel, entry, isStream] of pending) {
 		sel._genEntry = entry;
