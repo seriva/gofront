@@ -477,6 +477,20 @@ function stdlibJs(pkg, reached, natives, elemAddrTypes, stats) {
 
 const NO_JS = { js: "", helpers: [] };
 
+// The JS text of one stdlib package, or nothing when it is not emitted or the
+// run only checks: `check` keeps the reach (a reached body's errors surface
+// above) but discards the output, so the stdlib's JS text is not generated.
+function stdlibChunk(pkg, reach, options, elemAddrTypes, isEmitted) {
+	if (!isEmitted(pkg) || options.checkOnly) return NO_JS;
+	return stdlibJs(
+		pkg,
+		reach.reached,
+		options.natives,
+		elemAddrTypes,
+		options.cacheStats,
+	);
+}
+
 // Replaces each marker with the package's reachable code (no line at all when
 // nothing is reachable) and shifts the source-map lines that follow.  The
 // markers of local packages and of Go-source stdlib packages are replaced in
@@ -525,15 +539,7 @@ function spliceStdlibJs(merged, options) {
 		spliced.add(path ?? userKey);
 		if (path) {
 			const pkg = options.stdlibCache.get(path);
-			const chunk = emitted(pkg)
-				? stdlibJs(
-						pkg,
-						reach.reached,
-						options.natives,
-						elemAddrTypes,
-						options.cacheStats,
-					)
-				: NO_JS;
+			const chunk = stdlibChunk(pkg, reach, options, elemAddrTypes, emitted);
 			for (const h of chunk.helpers) helpers.add(h);
 			place(chunk.js === "" ? [] : chunk.js.split("\n"));
 			continue;
