@@ -1,6 +1,8 @@
 // test/unit/wasm/simd.test.js
 // Tests for Phase 3 — WASM SIMD (gofront/simd, F32x4 vector math, load/store, parity).
 
+import { join } from "node:path";
+import { compileFiles } from "../../../src/compiler.js";
 import {
 	assert,
 	assertEqual,
@@ -10,6 +12,8 @@ import {
 	compileHybridProject,
 	section,
 	test,
+	toCompileResult,
+	withTempDir,
 } from "../helpers.js";
 
 function assertDeep(actual, expected) {
@@ -1046,6 +1050,73 @@ func T(i int) {
 		assertErrorContains(
 			check(target, "p := &a; _ = p.Lane(i)"),
 			"lane index must be a constant integer",
+		);
+	}
+});
+
+test("Lane-index rules apply only to gofront/simd, not to look-alike user names", () => {
+	const ok = (target, files) =>
+		withTempDir(files, (dir) =>
+			toCompileResult(() =>
+				compileFiles([join(dir, "main.go")], { forceTarget: target }),
+			),
+		).errors;
+	const userTypes = `package main
+
+type F32x4 struct { Lane func(int) int; WithLane int }
+type Mask32x4 struct { Lane int; Swizzle func(a, b, c, d int) int }
+
+func main() {
+	i := 9
+	var v F32x4
+	v.Lane = func(x int) int { return x }
+	f := v.Lane
+	p := &v
+	g := p.Lane
+	v.WithLane = 5
+	println(f(1), g(2), v.Lane(i), p.Lane(i), v.WithLane)
+	var m Mask32x4
+	m.Lane = 42
+	m.Swizzle = func(a, b, c, d int) int { return a + b + c + d }
+	s := m.Swizzle
+	println(m.Lane, s(1, 2, 3, 4), m.Swizzle(i, i, i, i))
+}
+`;
+	const userPkg = {
+		"main.go": `package main
+
+import "./mypkg"
+
+func main() {
+	i := 9
+	f := mypkg.Shuffle
+	println(f(1, 2, 3), mypkg.Shuffle(1, 2, i))
+}
+`,
+		"mypkg/mypkg.go": `package mypkg
+
+type Mask32x4 struct { x int }
+
+func Shuffle(a, b, c int) int { return a + b + c }
+`,
+	};
+	const real = `package main
+
+import "gofront/simd"
+
+func main() {
+	a := simd.F32x4{1, 2, 3, 4}
+	sh := simd.Shuffle
+	_, _ = a, sh
+}
+`;
+	for (const target of ["js", "both"])
+		assertEqual(ok(target, { "main.go": userTypes }).length, 0);
+	for (const target of ["js", "wasm", "both"]) {
+		assertEqual(ok(target, userPkg).length, 0);
+		assertErrorContains(
+			ok(target, { "main.go": real }),
+			"lane indexes must be constants",
 		);
 	}
 });

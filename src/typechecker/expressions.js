@@ -3303,7 +3303,7 @@ export const expressionCheckMethods = {
 	// `simd` namespace, a vector or mask type, or a pointer to one), or null.
 	_simdConstLaneMember(recv, field) {
 		if (recv?.kind === "namespace")
-			return recv.members?.Mask32x4
+			return recv._simd
 				? (SIMD_CONST_LANE_MEMBERS.package.get(field) ?? null)
 				: null;
 		return this._isSimdType(recv)
@@ -3344,14 +3344,8 @@ export const expressionCheckMethods = {
 
 	_isSimdType(t) {
 		if (t?.kind === "pointer") t = this.resolveType(t.base);
-		return (
-			t?.name === "simd.F32x4" ||
-			t?.name === "F32x4" ||
-			t?.name === "simd.Mask32x4" ||
-			t?.name === "Mask32x4" ||
-			t?.underlying?.kind === "simd" ||
-			t?.kind === "simd"
-		);
+		// By kind, not name: a user type named `F32x4` is an ordinary type.
+		return t?.underlying?.kind === "simd" || t?.kind === "simd";
 	},
 
 	// `make` takes a size (and a capacity) for a slice, an optional size for
