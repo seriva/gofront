@@ -164,7 +164,7 @@ export class ExprsEmitter {
 		} else {
 			this._pushStringConst(this._assertSrcName(expr.expr?._type));
 		}
-		// `error` is the universe interface by name (see `isErrorType`).
+		// `error` is the universe interface by name (see the universe-`error` note in types.js).
 		this._pushStringConst(
 			target.name === "error" ? "error" : goTypeName(target),
 		);
@@ -180,7 +180,7 @@ export class ExprsEmitter {
 	_assertSrcName(srcType) {
 		if (!srcType || !isNonEmptyInterface(srcType, this.mod.checker))
 			return "interface {}";
-		// `error` is the universe interface by name (see `isErrorType`).
+		// `error` is the universe interface by name (see the universe-`error` note in types.js).
 		return srcType.name === "error" ? "error" : goTypeName(srcType);
 	}
 

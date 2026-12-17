@@ -3,7 +3,6 @@
 
 import { SHARED_KINDS } from "../../typechecker/stdlib/shared.js";
 import {
-	ERROR,
 	embeddedFieldName,
 	isComplex,
 	isComplex64,
@@ -996,28 +995,11 @@ export function isBoolGoType(goType) {
 	);
 }
 
-// The built-in `error` interface (checker ERROR type or its name).  The name
-// test covers AST type nodes and substituted copies of ERROR, and is safe:
-// every user type spelled `error`, package-level or local, is renamed to
-// `error__L<n>` before checking (`mangleCollidingTypes`, `renameLocalTypes`),
-// so in the backend the bare name only ever denotes the universe interface.
-// The other `name === "error"` tests in this backend rely on the same rename.
-export function isErrorType(goType) {
-	if (!goType) return false;
-	if (goType === ERROR) return true;
-	if (goType.kind === "interface") return goType.name === "error";
-	if (
-		(goType.kind === "named" ||
-			goType.kind === "TypeName" ||
-			goType.kind === "Ident") &&
-		goType.name === "error"
-	) {
-		return true;
-	}
-	if (goType.kind === "named" && goType.underlying)
-		return isErrorType(goType.underlying);
-	return false;
-}
+// The universe `error` interface (the checker's ERROR type).  Every user type
+// spelled `error`, package-level or local, is renamed to `error__L<n>` before
+// checking (`mangleCollidingTypes`, `renameLocalTypes`), so in this backend the
+// bare name `error` only ever denotes the universe interface.  The
+// `name === "error"` tests across the backend rely on that rename.
 
 export function isNonEmptyInterface(goType, checker = null) {
 	if (!goType) return false;

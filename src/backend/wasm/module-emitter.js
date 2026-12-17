@@ -1789,7 +1789,7 @@ export class ModuleEmitter {
 		let t = goType;
 		for (let i = 0; i < 8 && t; i++) {
 			if (t.kind === "TypeName" || t.kind === "Ident") {
-				// `error` is the universe interface by name (see `isErrorType`).
+				// `error` is the universe interface by name (see the universe-`error` note in types.js).
 				const named = this.checker?.types?.get(t.name);
 				if (!named) return t.name === "error" && methodName === "Error";
 				t = named;

@@ -243,7 +243,7 @@ JS: `_genReceiverTypeCall` (`src/backend/js/expressions.js:3033`) handles `simd`
   - Files: `src/backend/js/statements.js`, `src/lower/range.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/language/loops.test.js` (characterization: `for i := range 10` / `range n` with `i` reassigned in the body, captured by a closure, shadowed by `i := …`, and `_`, on `js` and `both`)
   - Done when: `isSimpleIntRange` (`range.js:155`), `nodeAssigns` (`range.js:125`) and the now-unused `someChild` import (`range.js:5`), `_isSimpleIntRange` (`statements.js:2205`), its branch (`:2225-2235`), its `isSimpleIntRange` import (`:11`), `_rangeVarTypes` (`:2321`), and the `sync.Mutex`/`RWMutex`/`Once`/`WaitGroup` branches of `_genReceiverTypeCall` (`expressions.js:3041-3061`) are deleted; example hashes unchanged.
-- [ ] Task 5.3: WASM backend: `isErrorType`
+- [x] Task 5.3: WASM backend: `isErrorType`
   - Files: `src/backend/wasm/types.js` (plus comment-only reference updates in `src/backend/wasm/prescan.js`, `src/backend/wasm/module-emitter.js`, `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/boundary.js`)
   - Test: none new (zero callers; Verified Gaps); `node test/unit/run.js wasm/interfaces.test.js wasm/iface-assert.test.js` stays green
   - Done when: `isErrorType` (`types.js:1050-1065`) is deleted, its rename-invariant explanation is kept as a note on `ERROR` in `types.js`, the seven "see `isErrorType`" comments point to that note, and example hashes are unchanged.
