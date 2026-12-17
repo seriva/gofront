@@ -205,11 +205,11 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Done when: the three predicates share one helper; the test passes
 
 ### Phase 2: Load the WASM backend and CLI subcommand modules on demand (root `eager-module-graph`)
-- [ ] Task 2.1: Async-load dev server, test runner, vendor bundler and PWA generator
+- [x] Task 2.1: Async-load dev server, test runner, vendor bundler and PWA generator
   - Files: `src/cli/cli-core.js`
   - Test: `test/unit/cli/cli.test.js` — the static import closure of `src/index.js` excludes `src/cli/{dev-server,test-runner,vendor,pwa}.js`; and `isGoFrontWasm` is imported from `src/backend/wasm/encode.js`
   - Done when: the test passes; `gofront dev`, `test`, `prep`, `build` behave as before (existing `test/unit/cli/*.test.js`)
-- [ ] Task 2.2: Load the WASM backend on first WASM compile
+- [x] Task 2.2: Load the WASM backend on first WASM compile
   - Files: `src/link/wasm.js`, `src/compiler.js`, `package.json` (+ the Node line in `README.md:110` and `docs/hybrid-wasm.md:9`)
   - Test: `test/unit/cli/cli.test.js` — the static import closure of `src/index.js` holds no `src/backend/wasm/` module except `encode.js`; in a child `node --import <hook>` process (`spawnSync`; the hook is a `module.registerHooks` resolve hook counting `/src/backend/wasm/` URLs, as in Verified Gaps — the test worker itself has the backend loaded through `helpers.js`), a JS-only `compileFiles` call resolves none, a `wasm` one resolves the backend
   - Done when: the test passes; `--version` ≥ 15 ms and `build example/webgl` ≥ 5% faster than base (PR body); `engines.node` is `^20.19.0 || >=22.13.0` and the README/docs Node minimum says 20.19 / 22.13 (WasmGC still 22+)
