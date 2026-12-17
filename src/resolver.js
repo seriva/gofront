@@ -28,6 +28,7 @@ function findNodeModules(startDir) {
 
 import { parseDeclarationPackage } from "./dts-parser.js";
 import { fileStamp } from "./file-stamp.js";
+import { importSpecs } from "./parser/import-specs.js";
 import { EXCLUDED_STDLIB_PACKAGES } from "./typechecker/stdlib/excluded.js";
 import { STDLIB_PACKAGES } from "./typechecker/types.js";
 
@@ -175,13 +176,6 @@ export function untypedImportName(path, alias = null) {
 	return /^[0-9]/.test(name) ? `_${name}` : name;
 }
 
-// The imports of `programs` as [program, spec] pairs.
-function* importSpecs(programs) {
-	for (const p of programs)
-		for (const imp of p.imports)
-			for (const spec of imp.imports) yield [p, spec];
-}
-
 // Binds every import of `programs` that `resolveAll` found no types for (a
 // `null` entry) as a JS-dynamic `any` global in its own file on `checker`, and
 // tracks it so an unused one is reported.
@@ -255,41 +249,40 @@ export function bindDeclarationImports(programs, checker, target, root = null) {
 	return files;
 }
 
-// Given an AST's import list, resolve all imports.
+// Given the import specs of a build's programs (see `importSpecs`), resolve
+// all imports.
 // Returns Map<importPath, { dtsPath, importPath, types, values }>
-export function resolveAll(imports, fromFile, parseDts, stdlibRoot = null) {
+export function resolveAll(specs, fromFile, parseDts, stdlibRoot = null) {
 	const resolved = new Map();
 
-	for (const imp of imports) {
-		for (const { path } of imp.imports) {
-			if (path.startsWith("js:")) continue; // handled separately
-			if (isLocalPath(path)) continue; // local .go packages — handled by compiler
-			if (EXCLUDED_STDLIB_PACKAGES.has(path)) continue; // the checker reports it
-			if (isBuiltinPackage(path)) continue; // built-in stdlib namespaces — always available
-			if (isDeclarationImport(path)) continue; // typed web packages — handled by compiler
-			if (resolveStdlibSource(path, stdlibRoot)) continue; // Go-source stdlib — handled by compiler
+	for (const { path } of specs) {
+		if (path.startsWith("js:")) continue; // handled separately
+		if (isLocalPath(path)) continue; // local .go packages — handled by compiler
+		if (EXCLUDED_STDLIB_PACKAGES.has(path)) continue; // the checker reports it
+		if (isBuiltinPackage(path)) continue; // built-in stdlib namespaces — always available
+		if (isDeclarationImport(path)) continue; // typed web packages — handled by compiler
+		if (resolveStdlibSource(path, stdlibRoot)) continue; // Go-source stdlib — handled by compiler
 
-			if (resolved.has(path)) continue;
+		if (resolved.has(path)) continue;
 
-			const result = resolveImport(path, fromFile);
-			if (!result) {
-				console.error(
-					`gofront: warning: cannot find types for '${path}', treating as any`,
-				);
-				resolved.set(path, null);
-				continue;
-			}
+		const result = resolveImport(path, fromFile);
+		if (!result) {
+			console.error(
+				`gofront: warning: cannot find types for '${path}', treating as any`,
+			);
+			resolved.set(path, null);
+			continue;
+		}
 
-			try {
-				const source = readFileSync(result.dtsPath, "utf8");
-				const { types, values } = parseDts(source);
-				resolved.set(path, { ...result, types, values });
-			} catch (e) {
-				console.error(
-					`gofront: warning: failed to parse '${result.dtsPath}': ${e.message}`,
-				);
-				resolved.set(path, null);
-			}
+		try {
+			const source = readFileSync(result.dtsPath, "utf8");
+			const { types, values } = parseDts(source);
+			resolved.set(path, { ...result, types, values });
+		} catch (e) {
+			console.error(
+				`gofront: warning: failed to parse '${result.dtsPath}': ${e.message}`,
+			);
+			resolved.set(path, null);
 		}
 	}
 

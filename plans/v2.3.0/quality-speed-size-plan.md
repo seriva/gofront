@@ -215,7 +215,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Done when: the test passes; `--version` ≥ 15 ms and `build example/webgl` ≥ 5% faster than base (PR body); `engines.node` is `^20.19.0 || >=22.13.0` and the README/docs Node minimum says 20.19 / 22.13 (WasmGC still 22+)
 
 ### Phase 3: Shared import-spec and package-reference helpers (roots `import-spec-iteration`, `package-alias-detection`, `json-entry-clones`)
-- [ ] Task 3.1: `importSpecs`/`importAliases` in the parser layer
+- [x] Task 3.1: `importSpecs`/`importAliases` in the parser layer
   - Files: `src/parser/import-specs.js` (new), `src/resolver.js`, `src/compiler.js`
   - Test: `test/unit/compiler/imports.test.js` — `importSpecs` yields every `[program, spec]` in order and tolerates a program without `imports`; `importAliases` returns the alias, the default name, nothing for `_`/`.`
   - Done when: `resolver.js` re-uses the moved generator and `resolveAll` takes specs; every `compiler.js` site (`:503` via `resolveAll`, `:537,597,620,645,811,1230,1474`) uses the helpers; `grep -rnE "\b(imp|decl)\??\.imports\b" src/compiler.js src/resolver.js` prints nothing

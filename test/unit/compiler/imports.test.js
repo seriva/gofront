@@ -5,6 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Lexer } from "../../../src/lexer/lexer.js";
+import {
+	importAliases,
+	importSpecs,
+} from "../../../src/parser/import-specs.js";
 import { Parser } from "../../../src/parser/index.js";
 import { TypeChecker } from "../../../src/typechecker/index.js";
 import { INT } from "../../../src/typechecker/types.js";
@@ -1183,6 +1187,69 @@ func main() { _ = B }
 		errors,
 		'b.go: shared already declared through import of package shared ("gofront/shared")',
 	);
+});
+
+// ═════════════════════════════════════════════════════════════
+// parser/import-specs.js — shared import iteration
+// ═════════════════════════════════════════════════════════════
+
+section("parser/import-specs.js — import iteration");
+
+const importDecl = (...specs) => ({ kind: "ImportDecl", imports: specs });
+const importSpec = (path, alias = null) => ({ path, alias });
+
+test("importSpecs yields every [program, spec] in source order", () => {
+	const first = {
+		imports: [
+			importDecl(importSpec("fmt"), importSpec("strings", "s")),
+			importDecl(importSpec("os", "_")),
+		],
+	};
+	const second = { imports: [importDecl(importSpec("time", "."))] };
+	const pairs = [...importSpecs([first, second])];
+	assertEqual(pairs.length, 4);
+	assertEqual(
+		pairs.map(([, spec]) => spec.path).join(","),
+		"fmt,strings,os,time",
+	);
+	assertEqual(pairs.map(([, spec]) => spec.alias ?? "-").join(","), "-,s,_,.");
+	assert(pairs[0][0] === first, "the first program comes first");
+	assert(pairs[3][0] === second, "the second program follows its specs");
+});
+
+test("importSpecs tolerates a program without imports", () => {
+	assertEqual([...importSpecs([])].length, 0);
+	assertEqual([...importSpecs([{ decls: [] }])].length, 0);
+	assertEqual(
+		[...importSpecs([{ imports: [{ kind: "ImportDecl" }] }])].length,
+		0,
+		"a declaration without an imports list yields nothing",
+	);
+});
+
+test("importAliases returns the alias, the default name, nothing for _ and .", () => {
+	const program = {
+		imports: [
+			importDecl(
+				importSpec("encoding/json", "j"),
+				importSpec("encoding/json", "_"),
+				importSpec("encoding/json", "."),
+				importSpec("errors"),
+				importSpec("fmt", "f"),
+			),
+		],
+	};
+	assertEqual(
+		[...importAliases(program, "encoding/json", "json")].join(","),
+		"j",
+	);
+	assertEqual(
+		[...importAliases(program, "errors", "errors")].join(","),
+		"errors",
+	);
+	assertEqual([...importAliases(program, "fmt", "fmt")].join(","), "f");
+	assertEqual(importAliases(program, "os", "os").size, 0);
+	assertEqual(importAliases({ imports: [] }, "fmt", "fmt").size, 0);
 });
 
 // ── Entry point ───────────────────────────────────────────────
