@@ -1,8 +1,8 @@
 // GoFront test suite — CLI process smoke tests
 
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
 	assert,
@@ -235,6 +235,62 @@ test("--watch -o writes output file on initial build", () =>
 			assert(existsSync(outFile), "out.js written");
 		},
 	));
+
+section("CLI startup — lazy module loading");
+
+// Every module `src/index.js` pulls in at load time, before any command
+// runs: static `import`/`export … from` specifiers only.  Dynamic
+// `import()` and `createRequire(…)(…)` loads happen on first use and are
+// not part of the closure.
+function staticImports(file) {
+	const specs = [];
+	for (const line of readFileSync(file, "utf8").split("\n")) {
+		if (!/^(?:import|export)\b|^\}\s*from\b/.test(line)) continue;
+		const m =
+			line.match(/^import\s*["']([^"']+)["']/) ??
+			line.match(/\bfrom\s*["']([^"']+)["']/);
+		if (!m) continue;
+		const spec = m[1];
+		if (spec.startsWith("./") || spec.startsWith("../"))
+			specs.push(resolve(dirname(file), spec));
+	}
+	return specs;
+}
+
+function staticImportClosure(entry) {
+	const seen = new Set();
+	const stack = [entry];
+	while (stack.length) {
+		const file = stack.pop();
+		if (seen.has(file)) continue;
+		seen.add(file);
+		for (const spec of staticImports(file)) stack.push(spec);
+	}
+	return seen;
+}
+
+test("CLI entry does not statically load dev server, test runner, vendor or PWA", () => {
+	const paths = new Set(
+		[...staticImportClosure(join(ROOT, "src", "index.js"))].map((f) =>
+			relative(ROOT, f),
+		),
+	);
+	for (const mod of [
+		"src/cli/dev-server.js",
+		"src/cli/test-runner.js",
+		"src/cli/vendor.js",
+		"src/cli/pwa.js",
+	]) {
+		assert(!paths.has(mod), `src/index.js still statically loads ${mod}`);
+	}
+	// `isGoFrontWasm` lives in the dependency-free encoder, so the CLI entry
+	// needs it without loading the WASM backend.
+	const cliCore = staticImports(join(ROOT, "src", "cli", "cli-core.js"));
+	assert(
+		cliCore.includes(join(ROOT, "src", "backend", "wasm", "encode.js")),
+		"isGoFrontWasm must be imported from src/backend/wasm/encode.js",
+	);
+});
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);

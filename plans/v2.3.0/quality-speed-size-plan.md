@@ -205,7 +205,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Done when: the three predicates share one helper; the test passes
 
 ### Phase 2: Load the WASM backend and CLI subcommand modules on demand (root `eager-module-graph`)
-- [ ] Task 2.1: Async-load dev server, test runner, vendor bundler and PWA generator
+- [x] Task 2.1: Async-load dev server, test runner, vendor bundler and PWA generator
   - Files: `src/cli/cli-core.js`
   - Test: `test/unit/cli/cli.test.js` — the static import closure of `src/index.js` excludes `src/cli/{dev-server,test-runner,vendor,pwa}.js`; and `isGoFrontWasm` is imported from `src/backend/wasm/encode.js`
   - Done when: the test passes; `gofront dev`, `test`, `prep`, `build` behave as before (existing `test/unit/cli/*.test.js`)
