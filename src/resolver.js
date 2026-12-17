@@ -28,9 +28,19 @@ function findNodeModules(startDir) {
 
 import { parseDeclarationPackage } from "./dts-parser.js";
 import { fileStamp } from "./file-stamp.js";
+import { atImport, errImportTarget, importNode } from "./link/import-errors.js";
 import { importSpecs } from "./parser/import-specs.js";
 import { EXCLUDED_STDLIB_PACKAGES } from "./typechecker/stdlib/excluded.js";
 import { STDLIB_PACKAGES } from "./typechecker/types.js";
+
+// Re-exported so compiler.js and link/stdlib.js reach the import-error API
+// through this module: both already import it, and a direct edge to
+// link/import-errors.js would push each past sentrux's fan-out threshold.
+export {
+	errAtImport,
+	errImportTarget,
+	importNode,
+} from "./link/import-errors.js";
 
 // Returns true for local relative paths (`.`, `..`, or start with ./ or ../)
 export function isLocalPath(importPath) {
@@ -181,11 +191,11 @@ export function untypedImportName(path, alias = null) {
 // tracks it so an unused one is reported.
 export function bindUntypedImports(programs, resolved, checker) {
 	for (const [p, spec] of importSpecs(programs)) {
-		const { path, alias, _line, _col, line, col } = spec;
+		const { path, alias } = spec;
 		const name = alias === "_" ? null : untypedImportName(path, alias);
 		if (!name || resolved.get(path) !== null) continue;
 		checker.defineUntypedImport(name, p._filename ?? null, {
-			node: { _line, _col, line: line ?? _line, col: col ?? _col ?? 1 },
+			node: importNode(spec),
 			source: p._source,
 			pkg: { name: untypedImportName(path), path },
 		});
@@ -216,35 +226,37 @@ export function bindDeclarationImports(programs, checker, target, root = null) {
 	);
 	const files = new Set();
 	for (const [p, spec] of importSpecs(programs)) {
-		const { path, alias, _line, _col, line, col } = spec;
+		const { path, alias } = spec;
 		if (!isDeclarationImport(path)) continue;
-		const node = { _line, _col, line: line ?? _line, col: col ?? _col ?? 1 };
 		const name = DECLARATION_PATH_RE.exec(path)?.[1];
-		const saved = [checker._currentFile, checker._currentSource];
-		checker._currentFile = p._filename ?? null;
-		checker._currentSource = p._source ?? null;
-		const pkg = name && resolveDeclarationFile(path, root) ? name : null;
-		if (!pkg) {
-			checker.err(`unsupported package '${path}'`, node);
-		} else if (target !== "js") {
-			checker.recordBlocker("js: import", path);
-			checker.err(`'${path}' is only available in js packages`, node);
-		} else if (alias === ".") {
-			checker.err(`cannot dot-import '${path}'`, node);
-		} else if (alias !== "_") {
-			for (const f of declarationFiles(pkg, root)) files.add(f);
-			const bound = alias ?? pkg;
-			checker.bindDeclarationPackage(
-				checker.useDeclarationPackage(pkg),
-				bound,
-				p._filename ?? null,
-			);
-			checker.trackImport(bound, node, p._filename ?? null, p._source, {
-				name: pkg,
-				path,
-			});
-		}
-		[checker._currentFile, checker._currentSource] = saved;
+		atImport(checker, p, () => {
+			const pkg = name && resolveDeclarationFile(path, root) ? name : null;
+			if (!pkg) {
+				checker.err(`unsupported package '${path}'`, importNode(spec));
+			} else if (target !== "js") {
+				errImportTarget(checker, p, spec, "web-js-only", { path });
+			} else if (alias === ".") {
+				checker.err(`cannot dot-import '${path}'`, importNode(spec));
+			} else if (alias !== "_") {
+				for (const f of declarationFiles(pkg, root)) files.add(f);
+				const bound = alias ?? pkg;
+				checker.bindDeclarationPackage(
+					checker.useDeclarationPackage(pkg),
+					bound,
+					p._filename ?? null,
+				);
+				checker.trackImport(
+					bound,
+					importNode(spec),
+					p._filename ?? null,
+					p._source,
+					{
+						name: pkg,
+						path,
+					},
+				);
+			}
+		});
 	}
 	return files;
 }
