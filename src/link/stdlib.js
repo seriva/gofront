@@ -26,6 +26,8 @@ import { BuildReach, checkedDecl, StdlibReach } from "../lower/reachability.js";
 import { importSpecs, Parser } from "../parser/index.js";
 import {
 	declarationsCurrent,
+	errAtImport,
+	importNode,
 	isDeclarationImport,
 	isLocalPath,
 	resolveStdlibSource,
@@ -612,19 +614,6 @@ function emitStdlibPackage(
 		preambles.push(stdlibMarker(pkg.key));
 	}
 	if (importerTarget !== "js") registerWasmUnit(options, pkg.unit);
-}
-
-function importNode({ _line, _col, line, col }) {
-	return { _line, _col, line: line ?? _line, col: col ?? _col ?? 1 };
-}
-
-// Reports `msg` at an import spec of program `p`.
-function errAtImport(checker, p, spec, msg, hint = null) {
-	const saved = [checker._currentFile, checker._currentSource];
-	checker._currentFile = p._filename ?? null;
-	checker._currentSource = p._source ?? null;
-	checker.err(msg, importNode(spec), hint);
-	[checker._currentFile, checker._currentSource] = saved;
 }
 
 // Defines the import's namespace (and `pkg.T` type names) in the importer.

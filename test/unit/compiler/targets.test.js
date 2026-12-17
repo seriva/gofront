@@ -514,3 +514,109 @@ func F() { gom.Text("x") }
 	});
 	assertContains(err, "package 'gom' is not available in wasm packages");
 });
+
+// Writes `files` into a temp dir and compiles the whole directory, returning
+// the error text (compileTemp compiles a single file, which would miss an
+// import in a second file of the package).
+function compileDirTemp(files) {
+	const dir = mkdtempSync(join(tmpdir(), "gofront-targets-"));
+	try {
+		for (const [rel, src] of Object.entries(files)) {
+			mkdirSync(dirname(join(dir, rel)), { recursive: true });
+			writeFileSync(join(dir, rel), src);
+		}
+		compileDir(dir);
+		return "";
+	} catch (e) {
+		return e.message;
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+section("compiler — import diagnostics name file and position");
+
+// Every import diagnostic reports at the importing file and the spec's
+// line:col — including an import in the second file of a package, which is
+// not the file the checker is on. The shared errAtImport
+// (src/link/import-errors.js) sets the importing file and builds the node;
+// these cases pin that for each decider's diagnostic.
+const positionCases = [
+	[
+		"a js: import in the second file of a wasm package",
+		{
+			"main.go": "//gofront:target wasm\npackage main\n\nfunc main() {}\n",
+			"second.go": 'package main\n\nimport "js:./x.d.ts"\n\nfunc helper() {}\n',
+			"x.d.ts": "export declare const x: number;\n",
+		},
+		"js: imports are not allowed in wasm packages",
+	],
+	[
+		"a gofront declaration import in the second file of a wasm package",
+		{
+			"main.go": "//gofront:target wasm\npackage main\n\nfunc main() {}\n",
+			"second.go": 'package main\n\nimport "gofront/dom"\n\nfunc helper() {}\n',
+		},
+		"'gofront/dom' is only available in js packages",
+	],
+	[
+		"an unsupported gofront package in the second file",
+		{
+			"main.go": "//gofront:target wasm\npackage main\n\nfunc main() {}\n",
+			"second.go":
+				'package main\n\nimport "gofront/unknown"\n\nfunc helper() {}\n',
+		},
+		"unsupported package 'gofront/unknown'",
+	],
+	[
+		"a js-only stdlib import in the second file of a wasm package",
+		{
+			"main.go": "//gofront:target wasm\npackage main\n\nfunc main() {}\n",
+			"second.go": 'package main\n\nimport "regexp"\n\nfunc helper() {}\n',
+		},
+		"package 'regexp' is only available in js packages",
+	],
+	[
+		"a js-only stdlib import with its own wording (gom)",
+		{
+			"main.go": "//gofront:target wasm\npackage main\n\nfunc main() {}\n",
+			"second.go": 'package main\n\nimport "gom"\n\nfunc helper() {}\n',
+		},
+		"package 'gom' is not available in wasm packages",
+	],
+	[
+		"a local js package import in the second file of a wasm package",
+		{
+			"main.go": "//gofront:target wasm\npackage main\n\nfunc main() {}\n",
+			"second.go": 'package main\n\nimport "./ui"\n\nvar N = ui.N\n',
+			"ui/ui.go": "package ui\n\nvar N = 1\n",
+		},
+		"package 'main' (wasm) cannot import 'ui' (js)",
+	],
+	[
+		"a local wasm package import in the second file of a both package",
+		{
+			"main.go": "//gofront:target both\npackage main\n\nfunc main() {}\n",
+			"second.go": 'package main\n\nimport "./col"\n\nvar N = col.N\n',
+			"col/col.go": "//gofront:target wasm\npackage col\n\nvar N = 2\n",
+		},
+		"package 'main' (both) can only import 'both' packages; 'col' is wasm",
+	],
+	[
+		"a gofront/shared import in the second file of a both package",
+		{
+			"main.go": "//gofront:target both\npackage main\n\nfunc main() {}\n",
+			"second.go":
+				'package main\n\nimport "gofront/shared"\n\nfunc helper() {}\n',
+		},
+		"'gofront/shared' requires a wasm-only package",
+	],
+];
+
+test("every import diagnostic names the importing file and the spec's line:col", () => {
+	for (const [, files, message] of positionCases) {
+		const err = compileDirTemp(files);
+		assertContains(err, message);
+		assertContains(err, "in second.go at line 3:8");
+	}
+});

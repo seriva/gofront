@@ -233,7 +233,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Done when: generated Go for every entry is byte-identical (examples + bundle sizes)
 
 ### Phase 4: One import target rule table (root `scattered-import-target-rules`)
-- [ ] Task 4.1: Shared `errAtImport`
+- [x] Task 4.1: Shared `errAtImport`
   - Files: `src/link/import-errors.js` (new), `src/link/stdlib.js`, `src/resolver.js`
   - Test: `test/unit/compiler/targets.test.js` — each import diagnostic names the importing file and the spec's line:col (positions for an import in the second file of a package)
   - Done when: no `const saved = [checker._currentFile` and no `line: line ?? _line` remain in `src/link/stdlib.js` or `src/resolver.js` (the five `compiler.js` copies go in Task 4.2)
