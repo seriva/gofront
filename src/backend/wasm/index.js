@@ -8,7 +8,6 @@ import {
 	isIteratorRangeFor,
 } from "../../lower/range.js";
 import { forEachChild } from "../../lower/walk.js";
-import { importSpecs } from "../../parser/import-specs.js";
 import { ERROR, isExported } from "../../typechecker/types.js";
 import {
 	addBoundaryHelpers,
@@ -842,9 +841,13 @@ function addMapHelperDecls(funcDecls, progs, mod, checker) {
 
 // Step 1e2: `gofront/shared` linear-memory helpers.
 function addSharedHelperDecls(funcDecls, progs, mod) {
-	// 1e2. `gofront/shared` linear-memory helpers (only when imported).
-	const usesShared = [...importSpecs(progs)].some(
-		([, spec]) => spec.path === "gofront/shared",
+	// 1e2. `gofront/shared` linear-memory helpers (only when imported). The wasm
+	// backend stays off the parser layer (test/unit/wasm/encode.test.js), so this
+	// site keeps its own spec walk instead of the shared helper.
+	const usesShared = progs.some((p) =>
+		(p.imports ?? []).some((decl) =>
+			(decl.imports ?? []).some((imp) => imp.path === "gofront/shared"),
+		),
 	);
 	if (usesShared) {
 		const sharedWType = mod.getSharedType().wType;
