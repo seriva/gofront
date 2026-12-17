@@ -38,6 +38,7 @@ import {
 	isStructType,
 	isTaggedSliceType,
 	pointerBase,
+	refType,
 	resolvedType,
 } from "./types.js";
 
@@ -1022,7 +1023,7 @@ export class StmtsEmitter {
 	_fieldHolderWType(path, baseWType) {
 		if (path.length <= 1) return baseWType;
 		const holder = path[path.length - 1].structInfo;
-		return { kind: "ref", nullable: true, typeIndex: holder.typeIndex };
+		return refType(holder.typeIndex);
 	}
 
 	// Copy the array value `r` into the existing array that `emitDst` pushes,
@@ -1030,7 +1031,7 @@ export class StmtsEmitter {
 	_emitArrayStoreInto(goType, r, emitDst, emitPreRhs = null) {
 		const elemGoType = this._getArrayElemType(goType);
 		const arrInfo = this.mod.getArrayType(elemGoType);
-		const wType = { kind: "ref", nullable: true, typeIndex: arrInfo.typeIndex };
+		const wType = refType(arrInfo.typeIndex);
 		const dst = this.acquireTemp(wType);
 		const src = this.acquireTemp(wType);
 		if (emitPreRhs) {
@@ -1192,25 +1193,15 @@ export class StmtsEmitter {
 				const arrInfo = this.mod.getArrayType(
 					this._getArrayElemType(step.baseGoType),
 				);
-				return { kind: "ref", nullable: true, typeIndex: arrInfo.typeIndex };
+				return refType(arrInfo.typeIndex);
 			}
 			const ptr = this.mod.getPtrType(step.baseGoType);
-			return {
-				kind: "ref",
-				nullable: true,
-				typeIndex: ptr.typeIndex,
-				typeName: ptr.name,
-			};
+			return refType(ptr.typeIndex, ptr.name);
 		}
 		if (step.kind === "selector") return this.toWasmType(step.exprGoType);
 		if (step.kind === "mapIndex") return step.mapInfo.wType;
-		if (step.sliceInfo)
-			return {
-				kind: "ref",
-				nullable: true,
-				typeIndex: step.sliceInfo.typeIndex,
-			};
-		return { kind: "ref", nullable: true, typeIndex: step.arrInfo.typeIndex };
+		if (step.sliceInfo) return refType(step.sliceInfo.typeIndex);
+		return refType(step.arrInfo.typeIndex);
 	}
 
 	_coerceLhsRef(fromWType, toWType) {
@@ -1838,11 +1829,7 @@ export class StmtsEmitter {
 	}
 
 	_emitDeferredSliceElemDst(emitArrAndIdx, elemGoType, arrInfo) {
-		const arrT = {
-			kind: "ref",
-			nullable: true,
-			typeIndex: arrInfo.typeIndex,
-		};
+		const arrT = refType(arrInfo.typeIndex);
 		const arr = this.acquireTemp(arrT);
 		const idx = this.acquireTemp("i32");
 		emitArrAndIdx();
@@ -1914,8 +1901,8 @@ export class StmtsEmitter {
 		elemGoType,
 	) {
 		const targetWType = sliceInfo
-			? { kind: "ref", nullable: true, typeIndex: sliceInfo.typeIndex }
-			: { kind: "ref", nullable: true, typeIndex: arrInfo.typeIndex };
+			? refType(sliceInfo.typeIndex)
+			: refType(arrInfo.typeIndex);
 		const base = this._prepareLhsBaseFrom(decomp, targetWType);
 		const constIdx = sliceInfo
 			? null
@@ -2131,11 +2118,7 @@ export class StmtsEmitter {
 	// may hold null elements (a reslice exposes them), so a null element is
 	// first replaced by a zero value that the store then fills.
 	_emitSliceElemStableStore(l, elemGoType, r, sliceInfo, arrInfo) {
-		const arrT = {
-			kind: "ref",
-			nullable: true,
-			typeIndex: arrInfo.typeIndex,
-		};
+		const arrT = refType(arrInfo.typeIndex);
 		const arr = this.acquireTemp(arrT);
 		const idx = this.acquireTemp("i32");
 		this._emitElemAddr(l.expr, l.index, sliceInfo, arrInfo);
@@ -2289,11 +2272,7 @@ export class StmtsEmitter {
 		const baseGoType = this._derefBaseType(operandGoType);
 		if (this._isValueArray(baseGoType)) {
 			const arrInfo = this.mod.getArrayType(this._getArrayElemType(baseGoType));
-			const arrWType = {
-				kind: "ref",
-				nullable: true,
-				typeIndex: arrInfo.typeIndex,
-			};
+			const arrWType = refType(arrInfo.typeIndex);
 			const base = this._prepareLhsBase(operand, arrWType);
 			const ptrTmp = this.acquireTemp(arrWType);
 			this._emitArrayStoreInto(
@@ -2316,12 +2295,7 @@ export class StmtsEmitter {
 		}
 		const box = this.mod.getBoxType(baseGoType);
 		const ptr = this.mod.getPtrType(baseGoType);
-		const ptrWType = {
-			kind: "ref",
-			nullable: true,
-			typeIndex: ptr.typeIndex,
-			typeName: ptr.name,
-		};
+		const ptrWType = refType(ptr.typeIndex, ptr.name);
 		const base = this._prepareLhsBase(operand, ptrWType);
 		const ptrTmp = this.acquireTemp(ptrWType);
 		const valTmp = this.acquireTemp(box.wType);
@@ -2857,7 +2831,7 @@ export class StmtsEmitter {
 		this.pushInstruction({ op: "ref.test", typeIndex: nilBox.typeIndex });
 		this.pushInstruction({
 			op: "if",
-			blockType: { kind: "ref", nullable: true, typeIndex },
+			blockType: refType(typeIndex),
 		});
 		this.pushInstruction({ op: "ref.null", heapType: typeIndex });
 		this.pushInstruction("else");
@@ -2983,12 +2957,7 @@ export class StmtsEmitter {
 			};
 			const is64 = isComplex64(l._type);
 			const info = this.mod.getComplexType(is64 ? "complex64" : "complex128");
-			const cWType = {
-				kind: "ref",
-				nullable: true,
-				typeIndex: info.typeIndex,
-				typeName: info.name,
-			};
+			const cWType = refType(info.typeIndex, info.name);
 			if (l.kind === "Ident") {
 				const localInfo = this.resolveLocal(l);
 				const globalInfo = !localInfo ? this.mod.resolveGlobal(l.name) : null;
@@ -3183,11 +3152,7 @@ export class StmtsEmitter {
 			const arrInfo = this.mod.getArrayType(elemGoType);
 			const sliceInfo = isSlice ? this.mod.getSliceType(elemGoType) : null;
 			const targetType = arrInfo.elemWType;
-			const arrWType = {
-				kind: "ref",
-				nullable: true,
-				typeIndex: arrInfo.typeIndex,
-			};
+			const arrWType = refType(arrInfo.typeIndex);
 
 			this._emitElemAddr(baseNode, l.index, sliceInfo, arrInfo);
 			const arrTmp = this.acquireTemp(arrWType);
@@ -3228,12 +3193,7 @@ export class StmtsEmitter {
 			const box = this.mod.getBoxType(baseGoType);
 			const ptr = this.mod.getPtrType(baseGoType);
 			if (box && ptr) {
-				const ptrWType = {
-					kind: "ref",
-					nullable: true,
-					typeIndex: ptr.typeIndex,
-					typeName: ptr.name,
-				};
+				const ptrWType = refType(ptr.typeIndex, ptr.name);
 				const targetType = box.wType;
 				const ptrTmp = this.acquireTemp(ptrWType);
 				this.emitExpr(operand, ptrWType);
@@ -3709,11 +3669,7 @@ export class StmtsEmitter {
 
 		const currIdxTmp = this.acquireTemp("i32");
 		const nextIdxTmp = this.acquireTemp("i32");
-		const entryTmp = this.acquireTemp({
-			kind: "ref",
-			nullable: true,
-			typeIndex: mapInfo.entryTypeIndex,
-		});
+		const entryTmp = this.acquireTemp(refType(mapInfo.entryTypeIndex));
 
 		// currIdx = map.head (field 5)
 		this.pushInstruction({ op: "local.get", index: mapTmp });
@@ -3868,11 +3824,7 @@ export class StmtsEmitter {
 		// End break
 		this.pushInstruction("end");
 
-		this.releaseTemp(entryTmp, {
-			kind: "ref",
-			nullable: true,
-			typeIndex: mapInfo.entryTypeIndex,
-		});
+		this.releaseTemp(entryTmp, refType(mapInfo.entryTypeIndex));
 		this.releaseTemp(nextIdxTmp, "i32");
 		this.releaseTemp(currIdxTmp, "i32");
 		this.releaseTemp(mapTmp, mapInfo.wType);
@@ -3894,11 +3846,7 @@ export class StmtsEmitter {
 		},
 	) {
 		if (isSlice) {
-			const sliceWType = {
-				kind: "ref",
-				nullable: true,
-				typeIndex: sliceInfo.typeIndex,
-			};
+			const sliceWType = refType(sliceInfo.typeIndex);
 			const sliceTmp = this.acquireTemp(sliceWType);
 			this.emitExpr(iterExpr, sliceWType);
 			this.pushInstruction({ op: "local.set", index: sliceTmp });
@@ -3964,11 +3912,7 @@ export class StmtsEmitter {
 		const arrInfo = this.mod.getArrayType(elemGoType);
 		const sliceInfo = isSlice ? this.mod.getSliceType(elemGoType) : null;
 
-		const arrWType = {
-			kind: "ref",
-			nullable: true,
-			typeIndex: arrInfo.typeIndex,
-		};
+		const arrWType = refType(arrInfo.typeIndex);
 		const hasVal = Boolean(lhs[1] && lhs[1].name !== "_");
 		const arrTmp = hasVal ? this.acquireTemp(arrWType) : null;
 		const offTmp = hasVal ? this.acquireTemp("i32") : null;
@@ -4148,11 +4092,7 @@ export class StmtsEmitter {
 		const iterExpr = rangeExpr.expr;
 		const iterType = this._resolveExprGoType(iterExpr) ?? iterExpr._type;
 		const iterInfo = this.mod.getClosureType(iterType);
-		const iterWType = {
-			kind: "ref",
-			nullable: true,
-			typeIndex: iterInfo.typeIndex,
-		};
+		const iterWType = refType(iterInfo.typeIndex);
 
 		this._initIterState(stmt);
 
@@ -4161,11 +4101,7 @@ export class StmtsEmitter {
 		this.pushInstruction({ op: "local.set", index: iterTmp });
 
 		const yieldClosureInfo = this.mod.getClosureType(funcLit._type ?? funcLit);
-		const yieldClosureWType = {
-			kind: "ref",
-			nullable: true,
-			typeIndex: yieldClosureInfo.typeIndex,
-		};
+		const yieldClosureWType = refType(yieldClosureInfo.typeIndex);
 		const yieldTmp = this.acquireTemp(yieldClosureWType);
 		this.emitFuncLit(funcLit);
 		this.pushInstruction({ op: "local.set", index: yieldTmp });

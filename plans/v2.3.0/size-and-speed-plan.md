@@ -221,7 +221,7 @@ JS: `_genReceiverTypeCall` (`src/backend/js/expressions.js:3033`) handles `simd`
   - Files: `src/backend/wasm/emit-exprs.js`
   - Test: `test/unit/wasm/wat.test.js` (source scan extended to `emit-exprs.js`, failing first)
   - Done when: all 34 `typeIndex` ref literals in `emit-exprs.js` use `refType`; example hashes unchanged.
-- [ ] Task 4.3: Statement emitter
+- [x] Task 4.3: Statement emitter
   - Files: `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/wasm/wat.test.js` (source scan extended to `emit-stmts.js`, failing first)
   - Done when: all 24 `typeIndex` ref literals in `emit-stmts.js` (including the shorthand `{ kind: "ref", nullable: true, typeIndex }`) use `refType`; example hashes unchanged.
