@@ -217,7 +217,7 @@ JS: `_genReceiverTypeCall` (`src/backend/js/expressions.js:3033`) handles `simd`
   - Files: `src/backend/wasm/types.js`, `src/backend/wasm/module-emitter.js`, `src/backend/wasm/emit-shared.js`
   - Test: `test/unit/wasm/wat.test.js` (failing first: `refType(3)` deep-equals `{ kind: "ref", nullable: true, typeIndex: 3 }` with no `typeName` key; `refType(3, "S", false)` sets both; a source scan finds no `typeIndex`-bearing `kind: "ref"` object literal in the converted files outside `refType`)
   - Done when: `refType` is exported from `types.js`, all 14 `typeIndex` ref literals in `types.js` (keeping the 10 abstract `heapType` refs), all 15 in `module-emitter.js` (note `:927` is the sole `nullable: false` site → `refType(funcTypeIndex, undefined, false)`), and both in `emit-shared.js` use `refType`; example hashes and `wasm/golden.test.js` unchanged.
-- [ ] Task 4.2: Expression emitter
+- [x] Task 4.2: Expression emitter
   - Files: `src/backend/wasm/emit-exprs.js`
   - Test: `test/unit/wasm/wat.test.js` (source scan extended to `emit-exprs.js`, failing first)
   - Done when: all 34 `typeIndex` ref literals in `emit-exprs.js` use `refType`; example hashes unchanged.

@@ -426,6 +426,7 @@ test("WASM emitters build typeIndex ref types only through refType", () => {
 		"src/backend/wasm/types.js",
 		"src/backend/wasm/module-emitter.js",
 		"src/backend/wasm/emit-shared.js",
+		"src/backend/wasm/emit-exprs.js",
 	];
 	const bad = files.flatMap(inlineRefLiterals);
 	assert(
