@@ -3268,27 +3268,6 @@ export const expressionGenMethods = {
 		if (/^(simd\.)?(F32x4|Mask32x4)$/.test(recvName ?? "")) {
 			return this._genSimdReceiverCall(expr, recvName.endsWith("Mask32x4"));
 		}
-		if (recvName === "sync.Mutex" || recvName === "sync.RWMutex") {
-			if (expr.func.field === "TryLock" || expr.func.field === "TryRLock")
-				return "true";
-			if (expr.func.field === "RLocker") return "({ Lock() {}, Unlock() {} })";
-			return "(void 0)";
-		}
-		if (recvName === "sync.Once" && expr.func.field === "Do") {
-			const recv = this.genExpr(expr.func.expr);
-			const f = this.genExpr(expr.args[0]);
-			return `((o, fn) => { if (!o.done) { o.done = 1; fn(); } })(${recv}, ${f})`;
-		}
-		if (recvName === "sync.WaitGroup") {
-			const recv = this.genExpr(expr.func.expr);
-			if (expr.func.field === "Add") {
-				return `((wg, d) => { wg.counter = (wg.counter || 0) + d; })(${recv}, ${this.genExpr(expr.args[0])})`;
-			}
-			if (expr.func.field === "Done") {
-				return `((wg) => { wg.counter = (wg.counter || 0) - 1; })(${recv})`;
-			}
-			if (expr.func.field === "Wait") return "(void 0)";
-		}
 		return undefined;
 	},
 

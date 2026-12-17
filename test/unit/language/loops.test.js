@@ -741,3 +741,77 @@ func main() {
 		"i post ++ true\ni range kv true\n",
 	);
 });
+
+section("Integer-range codegen characterization (Task 5.2)");
+
+test("for i := range 10 counts 0..9 (js targets)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+func main() {
+	for i := range 10 {
+		println(i)
+	}
+}
+`,
+		"0\n1\n2\n3\n4\n5\n6\n7\n8\n9\n",
+	);
+});
+
+test("reassigning the range variable does not skip iterations (js targets)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+func main() {
+	n := 3
+	for i := range n {
+		println(i)
+		i = 100
+	}
+}
+`,
+		"0\n1\n2\n",
+	);
+});
+
+test("a closure captures each iteration's range variable (js targets)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+func main() {
+	fns := []func() int{}
+	for i := range 3 {
+		fns = append(fns, func() int { return i })
+	}
+	for _, f := range fns {
+		println(f())
+	}
+}
+`,
+		"0\n1\n2\n",
+	);
+});
+
+test("a body-local i shadows the range variable (js targets)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+func main() {
+	for i := range 3 {
+		i := i * 2
+		println(i)
+	}
+}
+`,
+		"0\n2\n4\n",
+	);
+});
+
+test("for range without a loop variable runs the body n times (js targets)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+func main() {
+	for range 3 {
+		println("x")
+	}
+}
+`,
+		"x\nx\nx\n",
+	);
+});

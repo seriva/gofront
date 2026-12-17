@@ -235,15 +235,15 @@ JS: `_genReceiverTypeCall` (`src/backend/js/expressions.js:3033`) handles `simd`
   - Done when: all 10 `typeIndex` ref literals in `emit-maps.js`, 6 in `boundary.js`, and 1 in `src/backend/wasm/stdlib/simd.js` (`:381`) use `refType`, and the scan over the whole WASM backend finds no `typeIndex`-bearing `kind: "ref"` literal outside `refType`; example hashes unchanged.
 
 ### Phase 5: Delete unreachable code (root `unreachable-paths`)
-- [ ] Task 5.1: Checker: the empty `WASM_STDLIB_MEMBERS` gate
+- [x] Task 5.1: Checker: the empty `WASM_STDLIB_MEMBERS` gate
   - Files: `src/typechecker/types.js`, `src/typechecker/resolve.js`
   - Test: none new (a guard on a never-filled `Map`; Verified Gaps); `node test/unit/run.js wasm/stdlib.test.js compiler/targets.test.js` stays green
   - Done when: `WASM_STDLIB_MEMBERS` (`types.js:242`, `resolve.js:42`) and its branch in `_namespaceMemberType` (`resolve.js:2642-2656`) are gone; example hashes unchanged.
-- [ ] Task 5.2: JS backend: dead range path, `_rangeVarTypes`, `sync.*` intrinsics
+- [x] Task 5.2: JS backend: dead range path, `_rangeVarTypes`, `sync.*` intrinsics
   - Files: `src/backend/js/statements.js`, `src/lower/range.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/language/loops.test.js` (characterization: `for i := range 10` / `range n` with `i` reassigned in the body, captured by a closure, shadowed by `i := …`, and `_`, on `js` and `both`)
   - Done when: `isSimpleIntRange` (`range.js:155`), `nodeAssigns` (`range.js:125`) and the now-unused `someChild` import (`range.js:5`), `_isSimpleIntRange` (`statements.js:2205`), its branch (`:2225-2235`), its `isSimpleIntRange` import (`:11`), `_rangeVarTypes` (`:2321`), and the `sync.Mutex`/`RWMutex`/`Once`/`WaitGroup` branches of `_genReceiverTypeCall` (`expressions.js:3041-3061`) are deleted; example hashes unchanged.
-- [ ] Task 5.3: WASM backend: `isErrorType`
+- [x] Task 5.3: WASM backend: `isErrorType`
   - Files: `src/backend/wasm/types.js` (plus comment-only reference updates in `src/backend/wasm/prescan.js`, `src/backend/wasm/module-emitter.js`, `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/boundary.js`)
   - Test: none new (zero callers; Verified Gaps); `node test/unit/run.js wasm/interfaces.test.js wasm/iface-assert.test.js` stays green
   - Done when: `isErrorType` (`types.js:1050-1065`) is deleted, its rename-invariant explanation is kept as a note on `ERROR` in `types.js`, the seven "see `isErrorType`" comments point to that note, and example hashes are unchanged.
