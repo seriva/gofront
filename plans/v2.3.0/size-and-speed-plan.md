@@ -207,7 +207,7 @@ JS: `_genReceiverTypeCall` (`src/backend/js/expressions.js:3033`) handles `simd`
   - Files: `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/wasm/scalars.test.js` (Task 3.1 characterization suite stays green)
   - Done when: `emitIncDecStmt` (`:3289-3533`) is ≤ 15 lines (`if (stmt._complexIncDec)` delegation + one `_emitTargetUpdate(expr, (wType, goType, site) => ...)` call keeping unwrapped `i32.const 1` / `f32|f64.const 1.0` + `add`/`sub` for `site === "shared"` and `this._emitIncDecStep(op, wType, goType)` elsewhere); example hashes and `wasm/golden.test.js` unchanged.
-- [ ] Task 3.3: Scan function bodies for map types once
+- [x] Task 3.3: Scan function bodies for map types once
   - Files: `src/backend/wasm/index.js`
   - Test: `test/unit/wasm/maps.test.js` (characterization: a map type that appears only in a package-level `var m map[string]int` without initializer, only in a method signature, only in a closure, and only in a generic instance compiles and runs on `wasm`)
   - Done when: the `progs` loop of `addMapHelperDecls` (`:700-704`) skips `d.kind === "FuncDecl" || d.kind === "MethodDecl"`; example hashes unchanged.
