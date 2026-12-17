@@ -239,7 +239,7 @@ JS: `_genReceiverTypeCall` (`src/backend/js/expressions.js:3033`) handles `simd`
   - Files: `src/typechecker/types.js`, `src/typechecker/resolve.js`
   - Test: none new (a guard on a never-filled `Map`; Verified Gaps); `node test/unit/run.js wasm/stdlib.test.js compiler/targets.test.js` stays green
   - Done when: `WASM_STDLIB_MEMBERS` (`types.js:242`, `resolve.js:42`) and its branch in `_namespaceMemberType` (`resolve.js:2642-2656`) are gone; example hashes unchanged.
-- [ ] Task 5.2: JS backend: dead range path, `_rangeVarTypes`, `sync.*` intrinsics
+- [x] Task 5.2: JS backend: dead range path, `_rangeVarTypes`, `sync.*` intrinsics
   - Files: `src/backend/js/statements.js`, `src/lower/range.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/language/loops.test.js` (characterization: `for i := range 10` / `range n` with `i` reassigned in the body, captured by a closure, shadowed by `i := …`, and `_`, on `js` and `both`)
   - Done when: `isSimpleIntRange` (`range.js:155`), `nodeAssigns` (`range.js:125`) and the now-unused `someChild` import (`range.js:5`), `_isSimpleIntRange` (`statements.js:2205`), its branch (`:2225-2235`), its `isSimpleIntRange` import (`:11`), `_rangeVarTypes` (`:2321`), and the `sync.Mutex`/`RWMutex`/`Once`/`WaitGroup` branches of `_genReceiverTypeCall` (`expressions.js:3041-3061`) are deleted; example hashes unchanged.

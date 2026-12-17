@@ -2,7 +2,6 @@
 // Classifies for-range loop shapes and variable scoping/redelcarations.
 
 import { isNumeric, iteratorYieldParams } from "../typechecker/types.js";
-import { someChild } from "./walk.js";
 
 export function isIteratorRangeFor(stmt) {
 	if (stmt?.kind !== "ForStmt") return false;
@@ -121,21 +120,6 @@ export function isStringRangeType(iterType) {
 	);
 }
 
-// True when `node` contains an assignment or ++/-- targeting identifier `name`.
-export function nodeAssigns(node, name) {
-	if (!node || typeof node !== "object") return false;
-	if (Array.isArray(node)) return node.some((n) => nodeAssigns(n, name));
-	if (
-		(node.kind === "AssignStmt" &&
-			node.lhs.some((e) => e.kind === "Ident" && e.name === name)) ||
-		(node.kind === "IncDecStmt" &&
-			node.expr.kind === "Ident" &&
-			node.expr.name === name)
-	)
-		return true;
-	return someChild(node, (child) => nodeAssigns(child, name));
-}
-
 // True when the body re-declares one of `names` at its top level (legal Go shadowing).
 export function bodyRedeclares(body, names) {
 	if (!names || names.length === 0) return false;
@@ -149,17 +133,4 @@ export function bodyRedeclares(body, names) {
 			return true;
 	}
 	return false;
-}
-
-// Whether `for i := range n` can be emitted as a plain `for (let i = 0; …)` without hidden registers.
-export function isSimpleIntRange(stmt, name, isAssign, boxed = false) {
-	if (isAssign) return false;
-	const rangeExpr = stmt.init?.rhs?.[0]?.expr;
-	if (rangeExpr?.kind !== "IntLit") return false;
-	if (!name || name === "_") return true;
-	return (
-		!boxed &&
-		!nodeAssigns(stmt.body, name) &&
-		!bodyRedeclares(stmt.body, [name])
-	);
 }
