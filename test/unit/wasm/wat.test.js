@@ -1,8 +1,11 @@
 // test/unit/wasm/wat.test.js
 // Tests for WAT text generator.
 
+import { deepStrictEqual } from "node:assert";
+import { readFileSync } from "node:fs";
+import { refType } from "../../../src/backend/wasm/types.js";
 import { emitWat } from "../../../src/backend/wasm/wat.js";
-import { assert, compileWasm, section, test } from "../helpers.js";
+import { assert, compileWasm, join, ROOT, section, test } from "../helpers.js";
 import { MALFORMED_OPERANDS } from "./operand-cases.js";
 
 section("WASM WAT Writer");
@@ -349,4 +352,84 @@ test("WAT prints every required operand of indirect calls, ref.null and br_table
 	]) {
 		assert(wat.includes(`    ${line}\n`), `WAT missing '${line}':\n${wat}`);
 	}
+});
+
+section("WAT ref type constructor");
+
+// Every wasm `ref` value type that names a type index must be built by the
+// `refType` constructor in `src/backend/wasm/types.js`; the abstract
+// `heapType` refs stay inline. This scan lists any `kind: "ref"` object
+// literal carrying a `typeIndex` outside the constructor body.
+function inlineRefLiterals(relPath) {
+	const src = readFileSync(join(ROOT, relPath), "utf8");
+	// Mask the constructor body itself (the one place literals are allowed).
+	let masked = src;
+	const defAt = src.indexOf("function refType(");
+	if (defAt !== -1) {
+		const open = src.indexOf("{", defAt);
+		let depth = 0;
+		let end = open;
+		for (let i = open; i < src.length; i++) {
+			if (src[i] === "{") depth++;
+			else if (src[i] === "}") {
+				depth--;
+				if (depth === 0) {
+					end = i;
+					break;
+				}
+			}
+		}
+		masked =
+			src.slice(0, open) + " ".repeat(end - open + 1) + src.slice(end + 1);
+	}
+	const violations = [];
+	const re = /\{\s*kind:\s*"ref"/g;
+	let m = re.exec(masked);
+	while (m !== null) {
+		let depth = 0;
+		let end = -1;
+		for (let i = m.index; i < masked.length; i++) {
+			if (masked[i] === "{") depth++;
+			else if (masked[i] === "}") {
+				depth--;
+				if (depth === 0) {
+					end = i;
+					break;
+				}
+			}
+		}
+		const lit = masked.slice(m.index, end + 1);
+		if (/\btypeIndex\b/.test(lit)) {
+			const line = masked.slice(0, m.index).split("\n").length;
+			violations.push(`${relPath}:${line}: ${lit.replace(/\s+/g, " ")}`);
+		}
+		m = re.exec(masked);
+	}
+	return violations;
+}
+
+test("refType builds a wasm ref value type", () => {
+	const plain = refType(3);
+	deepStrictEqual(plain, { kind: "ref", nullable: true, typeIndex: 3 });
+	assert(!("typeName" in plain), "refType(3) must not carry a typeName key");
+	const named = refType(3, "S", false);
+	deepStrictEqual(named, {
+		kind: "ref",
+		nullable: false,
+		typeIndex: 3,
+		typeName: "S",
+	});
+});
+
+test("WASM emitters build typeIndex ref types only through refType", () => {
+	const files = [
+		"src/backend/wasm/types.js",
+		"src/backend/wasm/module-emitter.js",
+		"src/backend/wasm/emit-shared.js",
+	];
+	const bad = files.flatMap(inlineRefLiterals);
+	assert(
+		bad.length === 0,
+		`inline ref literals must go through refType:\n${bad.join("\n")}`,
+	);
 });

@@ -14,6 +14,7 @@ import {
 	isSliceType,
 	PANIC_NIL_STRUCT,
 	pointerBase,
+	refType,
 	structFieldList,
 	structFieldsKey,
 	toWasmType,
@@ -565,11 +566,7 @@ export class ModuleEmitter {
 			fields: [
 				{ type: wType, mutable: true },
 				{
-					type: {
-						kind: "ref",
-						nullable: true,
-						typeIndex: tagTypeIndex,
-					},
+					type: refType(tagTypeIndex),
 					mutable: false,
 				},
 			],
@@ -598,7 +595,7 @@ export class ModuleEmitter {
 		});
 		const globalIndex = this.globals.length;
 		this.globals.push({
-			type: { kind: "ref", nullable: true, typeIndex },
+			type: refType(typeIndex),
 			mutable: false,
 			init: [
 				...Array.from({ length: n }, () => ({ op: "i32.const", value: 0 })),
@@ -662,11 +659,7 @@ export class ModuleEmitter {
 			sub: true,
 			fields: [
 				{
-					type: {
-						kind: "ref",
-						nullable: true,
-						typeIndex: arrInfo.typeIndex,
-					},
+					type: refType(arrInfo.typeIndex),
 					mutable: false,
 				},
 				{ type: "i32", mutable: false }, // offset
@@ -678,11 +671,7 @@ export class ModuleEmitter {
 
 		const emptyGlobalIndex = this.globals.length;
 		this.globals.push({
-			type: {
-				kind: "ref",
-				nullable: true,
-				typeIndex,
-			},
+			type: refType(typeIndex),
 			mutable: false,
 			init: [
 				{ op: "ref.null", heapType: arrInfo.typeIndex },
@@ -741,7 +730,7 @@ export class ModuleEmitter {
 			fields: [
 				...base.typeEntry.fields,
 				{
-					type: { kind: "ref", nullable: true, typeIndex: tagTypeIndex },
+					type: refType(tagTypeIndex),
 					mutable: false,
 				},
 			],
@@ -815,7 +804,7 @@ export class ModuleEmitter {
 		const entriesTypeIndex = this._getTotalTypeCount();
 		this._pushType({
 			form: "array",
-			elemType: { kind: "ref", nullable: true, typeIndex: entryTypeIndex },
+			elemType: refType(entryTypeIndex),
 			mutable: true,
 		});
 
@@ -824,19 +813,11 @@ export class ModuleEmitter {
 			form: "struct",
 			fields: [
 				{
-					type: {
-						kind: "ref",
-						nullable: true,
-						typeIndex: this.mapBucketsType.typeIndex,
-					},
+					type: refType(this.mapBucketsType.typeIndex),
 					mutable: true,
 				}, // 0: buckets
 				{
-					type: {
-						kind: "ref",
-						nullable: true,
-						typeIndex: entriesTypeIndex,
-					},
+					type: refType(entriesTypeIndex),
 					mutable: true,
 				}, // 1: entries
 				{ type: "i32", mutable: true }, // 2: len
@@ -874,7 +855,7 @@ export class ModuleEmitter {
 			valWType,
 			keyGoType,
 			valGoType,
-			wType: { kind: "ref", nullable: true, typeIndex: mapTypeIndex },
+			wType: refType(mapTypeIndex),
 		};
 		setMapKey(key);
 		this.mapTypes.set(key, mapInfo);
@@ -924,11 +905,7 @@ export class ModuleEmitter {
 			form: "struct",
 			fields: [
 				{
-					type: {
-						kind: "ref",
-						nullable: false,
-						typeIndex: funcTypeIndex,
-					},
+					type: refType(funcTypeIndex, undefined, false),
 					mutable: false,
 				},
 				{
@@ -1064,11 +1041,7 @@ export class ModuleEmitter {
 							mutable: true,
 						},
 						{
-							type: {
-								kind: "ref",
-								nullable: true,
-								typeIndex,
-							},
+							type: refType(typeIndex),
 							mutable: true,
 						},
 					],
@@ -1084,7 +1057,7 @@ export class ModuleEmitter {
 		const pType = this.getPanicNodeTypeIndex();
 		const gIdx = this.globals.length;
 		this.globals.push({
-			type: { kind: "ref", nullable: true, typeIndex: pType },
+			type: refType(pType),
 			mutable: true,
 			init: [{ op: "ref.null", typeIndex: pType }],
 		});
@@ -1128,19 +1101,11 @@ export class ModuleEmitter {
 					form: "struct",
 					fields: [
 						{
-							type: {
-								kind: "ref",
-								nullable: true,
-								typeIndex: deferClosureInfo.typeIndex,
-							},
+							type: refType(deferClosureInfo.typeIndex),
 							mutable: false,
 						},
 						{
-							type: {
-								kind: "ref",
-								nullable: true,
-								typeIndex,
-							},
+							type: refType(typeIndex),
 							mutable: true,
 						},
 					],
@@ -1269,7 +1234,7 @@ export class ModuleEmitter {
 			mutable: true,
 			init: [{ op: "i32.const", value: 0 }],
 		});
-		const wType = { kind: "ref", nullable: true, typeIndex };
+		const wType = refType(typeIndex);
 		this.sharedType = { typeIndex, typeEntry, wType, topGlobalIndex };
 		return this.sharedType;
 	}

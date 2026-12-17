@@ -213,7 +213,7 @@ JS: `_genReceiverTypeCall` (`src/backend/js/expressions.js:3033`) handles `simd`
   - Done when: the `progs` loop of `addMapHelperDecls` (`:700-704`) skips `d.kind === "FuncDecl" || d.kind === "MethodDecl"`; example hashes unchanged.
 
 ### Phase 4: One WASM ref-type constructor (root `inline-ref-literals`)
-- [ ] Task 4.1: `refType` and the type/module/shared emitters
+- [x] Task 4.1: `refType` and the type/module/shared emitters
   - Files: `src/backend/wasm/types.js`, `src/backend/wasm/module-emitter.js`, `src/backend/wasm/emit-shared.js`
   - Test: `test/unit/wasm/wat.test.js` (failing first: `refType(3)` deep-equals `{ kind: "ref", nullable: true, typeIndex: 3 }` with no `typeName` key; `refType(3, "S", false)` sets both; a source scan finds no `typeIndex`-bearing `kind: "ref"` object literal in the converted files outside `refType`)
   - Done when: `refType` is exported from `types.js`, all 14 `typeIndex` ref literals in `types.js` (keeping the 10 abstract `heapType` refs), all 15 in `module-emitter.js` (note `:927` is the sole `nullable: false` site → `refType(funcTypeIndex, undefined, false)`), and both in `emit-shared.js` use `refType`; example hashes and `wasm/golden.test.js` unchanged.

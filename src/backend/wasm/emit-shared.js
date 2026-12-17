@@ -3,7 +3,7 @@
 // views the module's single exported memory.  Elements are read/written with
 // plain loads/stores so JS can alias the same bytes through a TypedArray.
 
-import { getSharedInfo } from "./types.js";
+import { getSharedInfo, refType } from "./types.js";
 
 const LOAD_OP = {
 	f32: "f32.load",
@@ -248,16 +248,8 @@ export class SharedEmitter {
 
 		// GC slice side.
 		const sliceInfo = this.mod.getSliceType(elemGoType);
-		const sliceWType = {
-			kind: "ref",
-			nullable: true,
-			typeIndex: sliceInfo.typeIndex,
-		};
-		const arrWType = {
-			kind: "ref",
-			nullable: true,
-			typeIndex: sliceInfo.arrInfo.typeIndex,
-		};
+		const sliceWType = refType(sliceInfo.typeIndex);
+		const arrWType = refType(sliceInfo.arrInfo.typeIndex);
 		const sliceTmp = this.acquireTemp(sliceWType);
 		const arrTmp = this.acquireTemp(arrWType);
 		const offTmp = this.acquireTemp("i32");
