@@ -227,7 +227,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Files: `src/lower/errors-as.js`, `src/lower/fmt-formatters.js`, `src/lower/json-codecs.js`
   - Test: `test/unit/builtins/json.test.js` — the aliased `f "fmt"`/`j "encoding/json"`/`e "errors"` program prints `{"x":3} 3 true  1.50|{3}` on `both`, `wasm` and `js`
   - Done when: `errorsAliases`, `fmtAliases`, `jsonAliases`, `isAsRef`, `isFmtRef`, `isJsonRef` are gone; `grep -rnE "\b(imp|decl)\??\.imports\b" src` lists only `src/parser/import-specs.js`
-- [ ] Task 3.4: One decode body and one encode tail for JSON entries
+- [x] Task 3.4: One decode body and one encode tail for JSON entries
   - Files: `src/lower/json-codecs.js`
   - Test: `test/unit/builtins/json-advanced.test.js` — `json.Unmarshal` and `Decoder.Decode` into a static type, `any` and an invalid target, and `Marshal`/`Encoder.Encode` of static and `any` values, on `both` and `wasm`
   - Done when: generated Go for every entry is byte-identical (examples + bundle sizes)
