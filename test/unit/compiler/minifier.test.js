@@ -1,11 +1,16 @@
 // GoFront test suite — built-in minifier
 
+import { listExamples } from "../../../scripts/build-examples.js";
 import { minify } from "../../../src/cli/minifier.js";
 import {
 	assert,
 	assertContains,
 	assertEqual,
+	checkSyntax,
 	compile,
+	compileDir,
+	join,
+	ROOT,
 	runJs,
 	section,
 	test,
@@ -489,4 +494,47 @@ test("folds binary and octal literal arithmetic", () => {
 
 test("leaves numeric separator arithmetic unfolded", () => {
 	assertEqual(minify("x = 1_000 + 1;"), "x=1_000+1;");
+});
+
+// ── Scaling and real-world bundles ───────────────────────────
+
+section("Minifier — scaling");
+
+test("minify is linear in string tokens", () => {
+	const statements = (n) => {
+		let code = "";
+		for (let i = 0; i < n; i++) code += `const a${i} = "s${i}" + x + "t";\n`;
+		return code;
+	};
+	const timeMinify = (code) => {
+		const start = performance.now();
+		minify(code);
+		return performance.now() - start;
+	};
+	timeMinify(statements(500)); // warm up the tokenizer and the JIT
+	const small = timeMinify(statements(5000));
+	const big = timeMinify(statements(20000));
+	assert(
+		big < small * 8,
+		`20,000 statements took ${big.toFixed(1)} ms vs ${small.toFixed(1)} ms for 5,000 — ` +
+			"output assembly must be linear (string flattening made it ~80-135x slower)",
+	);
+});
+
+section("Minifier — example bundles");
+
+test("every example's minified bundle is byte-identical across runs and parses", () => {
+	for (const name of listExamples(ROOT)) {
+		const { js } = compileDir(join(ROOT, "example", name, "src"));
+		const first = minify(js);
+		const second = minify(js);
+		assert(
+			first === second,
+			`${name}: minify must be byte-identical across runs`,
+		);
+		assert(
+			checkSyntax(first, name) === null,
+			`${name}: minified bundle must parse`,
+		);
+	}
 });

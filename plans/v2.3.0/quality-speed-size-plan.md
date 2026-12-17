@@ -191,7 +191,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
 ## Implementation Tasks
 
 ### Phase 1: Minifier and test-runner (roots `minifier-rope-flatten`, `minifier-regex-per-char`, `testing-signature-copies`)
-- [ ] Task 1.1: Assemble minified output in one pass
+- [x] Task 1.1: Assemble minified output in one pass
   - Files: `src/cli/minifier.js`
   - Test: `test/unit/compiler/minifier.test.js` — "minify is linear in string tokens": minifying 20,000 string-heavy statements (`const aN = "sN" + x + "t";`) takes < 8× as long as 5,000 (base: 33.5 ms → 4,520 ms, 135×; at 500 → 2,000 base is only 5× and would not fail); plus byte-identical output on every example's unminified bundle
   - Done when: the test passes; `build example/preact` ≥ 15% faster than base (PR body)

@@ -384,15 +384,16 @@ function needsSpaceBetween(left, right) {
 }
 
 function compressTokens(tokens) {
-	let out = "";
+	// Assemble in one pass: push parts into an array and join once. `prev` is
+	// the last emitted token and `last` the last emitted character, so the
+	// spacing decisions never read the growing output string — reading its
+	// last character flattened the rope on every string token (quadratic).
+	const parts = [];
+	let prev = null;
+	let last = "";
 
 	for (let i = 0; i < tokens.length; i++) {
 		const tok = tokens[i];
-
-		// Stage 1: strip comments
-		if (tok.type === "comment") continue;
-		// Stage 1: strip whitespace (handled by needsSpaceBetween)
-		if (tok.type === "ws") continue;
 
 		// Preserve strings, templates, regexes verbatim
 		if (
@@ -400,37 +401,32 @@ function compressTokens(tokens) {
 			tok.type === "template" ||
 			tok.type === "regex"
 		) {
-			if (out.length > 0) {
-				const lastChar = out[out.length - 1];
-				// Need space if previous was ident-like
-				if (/[a-zA-Z0-9_$]/.test(lastChar) && tok.type !== "regex") {
-					// Check if preceding token is a keyword needing space
-					const prevTok = findPrevNonWs(tokens, i);
-					if (
-						prevTok &&
-						prevTok.type === "kw" &&
-						SPACE_AFTER_KW.has(prevTok.value)
-					) {
-						out += " ";
-					}
-				}
+			if (
+				parts.length > 0 &&
+				/[a-zA-Z0-9_$]/.test(last) &&
+				tok.type !== "regex" &&
+				prev &&
+				prev.type === "kw" &&
+				SPACE_AFTER_KW.has(prev.value)
+			) {
+				parts.push(" ");
 			}
-			out += tok.value;
+			parts.push(tok.value);
+			last = tok.value[tok.value.length - 1];
+			prev = tok;
 			continue;
 		}
 
 		// For all other tokens, check if space is needed
-		if (out.length > 0) {
-			const prevTok = findPrevNonWs(tokens, i);
-			if (prevTok && needsSpaceBetween(prevTok, tok)) {
-				out += " ";
-			}
+		if (parts.length > 0 && prev && needsSpaceBetween(prev, tok)) {
+			parts.push(" ");
 		}
-
-		out += tok.value;
+		parts.push(tok.value);
+		last = tok.value[tok.value.length - 1];
+		prev = tok;
 	}
 
-	return out;
+	return parts.join("");
 }
 
 function findPrevNonWs(tokens, index = tokens.length) {
