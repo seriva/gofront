@@ -261,7 +261,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Done when: as Task 5.2 for these files
 
 ### Phase 6: IR builders in the statement and expression emitters (root `verbose-ir-emission`)
-- [ ] Task 6.1: `emit-stmts.js`
+- [x] Task 6.1: `emit-stmts.js`
   - Files: `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/wasm/{golden,range_func,defer_recover}.test.js` unchanged
   - Done when: byte-identical examples and `--emit-wat`; no consecutive `pushInstruction` statements left in the file
