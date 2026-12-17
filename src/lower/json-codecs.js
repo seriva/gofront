@@ -13,6 +13,7 @@
 // type.  A call site with an interface-typed argument gets the dynamic entry,
 // which switches over every type the program encodes or decodes anywhere.
 
+import { importAliases, isPackageMemberRef } from "../parser/import-specs.js";
 import { resolveJsonFields } from "../typechecker/resolve.js";
 import {
 	defaultType,
@@ -1476,27 +1477,9 @@ function buildsValue(node) {
 	);
 }
 
-// The names the file imports `encoding/json` as.
-function jsonAliases(program) {
-	const aliases = new Set();
-	for (const imp of program.imports ?? [])
-		for (const spec of imp.imports)
-			if (spec.path === JSON_PATH && spec.alias !== "_")
-				aliases.add(spec.alias ?? "json");
-	return aliases;
-}
-
-// `json.Marshal`-style selector on the imported package (not a local that
-// shadows its name).
-const isJsonRef = (node, aliases) =>
-	node.kind === "SelectorExpr" &&
-	node.expr?.kind === "Ident" &&
-	node.expr._type?.kind === "namespace" &&
-	aliases.has(node.expr.name) &&
-	SITE_FUNCS.has(node.field);
-
 const isJsonCall = (node, aliases) =>
-	node.kind === "CallExpr" && isJsonRef(node.func, aliases);
+	node.kind === "CallExpr" &&
+	isPackageMemberRef(node.func, aliases, SITE_FUNCS);
 
 function isStreamCall(node) {
 	if (node.kind !== "CallExpr" || node.func?.kind !== "SelectorExpr")
@@ -1541,7 +1524,7 @@ function findSites(programs, checker) {
 	const sites = [];
 	const diagnostics = [];
 	for (const p of programs) {
-		const aliases = jsonAliases(p);
+		const aliases = importAliases(p, JSON_PATH, "json");
 		const callees = new Set();
 		const refs = [];
 		for (const d of p.decls ?? []) {
@@ -1550,7 +1533,7 @@ function findSites(programs, checker) {
 				if (isJsonCall(node, aliases)) {
 					sites.push({ call: node, fn: node.func.field, program: p, decl });
 					callees.add(node.func);
-				} else if (isJsonRef(node, aliases)) {
+				} else if (isPackageMemberRef(node, aliases, SITE_FUNCS)) {
 					refs.push(node);
 				} else {
 					const streamFn = isStreamCall(node);

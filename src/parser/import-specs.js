@@ -28,3 +28,14 @@ export function importAliases(program, path, defaultName) {
 	}
 	return aliases;
 }
+
+// Whether `node` is the `aliases`-bound package `node.expr` selecting member
+// `node.field`: the checker typed `node.expr` as that package's namespace (a
+// local shadowing the name never carries the namespace type), so callers hand
+// their own member set and this never reads the import table.
+export const isPackageMemberRef = (node, aliases, members) =>
+	node.kind === "SelectorExpr" &&
+	node.expr?.kind === "Ident" &&
+	node.expr._type?.kind === "namespace" &&
+	aliases.has(node.expr.name) &&
+	members.has(node.field);

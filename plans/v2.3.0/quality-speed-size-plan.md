@@ -223,7 +223,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Files: `src/link/stdlib.js` (`:406,808,888`), `src/lower/gen-types.js` (`:138,148`), `src/typechecker/index.js` (`:871,1051`), `src/backend/wasm/index.js` (`:847`, dropping the unreachable `?? [decl]`) — four one-line edits, one commit
   - Test: existing `test/unit/compiler/{imports,embed-manifest}.test.js`, `test/unit/wasm/shared.test.js`, plus a new `imports.test.js` case: a grouped `import ( "embed"; s "strings" )` file with a `//go:embed` directive compiles as today (the `embed` check at `typechecker/index.js:871` reads the second spec of a group)
   - Done when: `grep -rnE "\b(imp|decl)\??\.imports\b" src/link src/lower/gen-types.js src/typechecker src/backend` prints nothing
-- [ ] Task 3.3: The three alias/ref detectors
+- [x] Task 3.3: The three alias/ref detectors
   - Files: `src/lower/errors-as.js`, `src/lower/fmt-formatters.js`, `src/lower/json-codecs.js`
   - Test: `test/unit/builtins/json.test.js` — the aliased `f "fmt"`/`j "encoding/json"`/`e "errors"` program prints `{"x":3} 3 true  1.50|{3}` on `both`, `wasm` and `js`
   - Done when: `errorsAliases`, `fmtAliases`, `jsonAliases`, `isAsRef`, `isFmtRef`, `isJsonRef` are gone; `grep -rnE "\b(imp|decl)\??\.imports\b" src` lists only `src/parser/import-specs.js`
