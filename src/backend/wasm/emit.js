@@ -24,6 +24,7 @@ import {
 	isStringType,
 	isStructType,
 	pointerBase,
+	refType,
 	resolvedType,
 	structFieldList,
 	toWasmType,
@@ -469,7 +470,7 @@ export class FunctionEmitter {
 
 		this.defersLocalIndex = this.allocLocal(
 			"__defers",
-			{ kind: "ref", nullable: true, typeIndex: deferNodeTypeIndex },
+			refType(deferNodeTypeIndex),
 			null,
 			true,
 		);
@@ -489,7 +490,7 @@ export class FunctionEmitter {
 
 		this.curClosureLocalIndex = this.allocLocal(
 			"__curClosure",
-			{ kind: "ref", nullable: true, typeIndex: deferClosureInfo.typeIndex },
+			refType(deferClosureInfo.typeIndex),
 			null,
 			true,
 		);
@@ -980,9 +981,7 @@ export class FunctionEmitter {
 				goType,
 				isBoxed,
 				boxInfo,
-				wType: isBoxed
-					? { kind: "ref", nullable: true, typeIndex: boxInfo.typeIndex }
-					: this.toWasmType(goType),
+				wType: isBoxed ? refType(boxInfo.typeIndex) : this.toWasmType(goType),
 			});
 		}
 		return envFields;
@@ -999,11 +998,7 @@ export class FunctionEmitter {
 
 		const envCastTmp = this.allocLocal(
 			null,
-			{
-				kind: "ref",
-				nullable: true,
-				typeIndex: envInfo.typeIndex,
-			},
+			refType(envInfo.typeIndex),
 			null,
 			true,
 		);
@@ -1048,11 +1043,7 @@ export class FunctionEmitter {
 				const pInfo = this.locals.get(param.name);
 				if (!pInfo || pInfo.isBoxed) continue;
 				const boxInfo = this.mod.getBoxType(pInfo.goType);
-				const boxWType = {
-					kind: "ref",
-					nullable: true,
-					typeIndex: boxInfo.typeIndex,
-				};
+				const boxWType = refType(boxInfo.typeIndex);
 				const boxLocalIdx = this.allocLocal(null, boxWType, pInfo.goType, true);
 
 				this.pushInstruction({ op: "local.get", index: pInfo.index });
@@ -1101,11 +1092,7 @@ export class FunctionEmitter {
 
 		if (isMutatedCapture) {
 			boxInfo = this.mod.getBoxType(goType ?? { kind: "basic", name: "int" });
-			finalWasmType = {
-				kind: "ref",
-				nullable: true,
-				typeIndex: boxInfo.typeIndex,
-			};
+			finalWasmType = refType(boxInfo.typeIndex);
 		}
 
 		const idx = (this.funcDecl.params?.length ?? 0) + this.localTypes.length;
@@ -1280,11 +1267,7 @@ export class FunctionEmitter {
 	emitCopyArray(goType) {
 		const elemType = this._getArrayElemType(goType);
 		const arrInfo = this.mod.getArrayType(elemType);
-		const arrWType = {
-			kind: "ref",
-			nullable: true,
-			typeIndex: arrInfo.typeIndex,
-		};
+		const arrWType = refType(arrInfo.typeIndex);
 		const src = this.acquireTemp(arrWType);
 		const dst = this.acquireTemp(arrWType);
 		this.pushInstruction({ op: "local.tee", index: src });
@@ -1816,11 +1799,7 @@ export class FunctionEmitter {
 			// Structs, complex numbers and arrays are values: every element is its
 			// own zero value, never a null ref or one shared object.
 			const lenTmp = this.acquireTemp("i32");
-			const arrTmp = this.acquireTemp({
-				kind: "ref",
-				nullable: true,
-				typeIndex: arrInfo.typeIndex,
-			});
+			const arrTmp = this.acquireTemp(refType(arrInfo.typeIndex));
 			const iTmp = this.acquireTemp("i32");
 			emitLen();
 			this.pushInstruction({ op: "local.tee", index: lenTmp });
@@ -1850,11 +1829,7 @@ export class FunctionEmitter {
 			this.pushInstruction("end");
 			this.pushInstruction({ op: "local.get", index: arrTmp });
 			this.releaseTemp(iTmp, "i32");
-			this.releaseTemp(arrTmp, {
-				kind: "ref",
-				nullable: true,
-				typeIndex: arrInfo.typeIndex,
-			});
+			this.releaseTemp(arrTmp, refType(arrInfo.typeIndex));
 			this.releaseTemp(lenTmp, "i32");
 			return;
 		}
