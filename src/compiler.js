@@ -39,7 +39,6 @@ import {
 	resolve,
 	sep,
 } from "node:path";
-import { compileWasmModule, optimizeWasm } from "./backend/wasm/index.js";
 import { log } from "./cli/colors.js";
 import { mergeDts, parseDts } from "./dts-parser.js";
 import { Lexer } from "./lexer/lexer.js";
@@ -84,6 +83,7 @@ import {
 import { userEmitter, userMarker } from "./link/user-js.js";
 import {
 	linkIntoBundle,
+	loadWasmBackend,
 	registerPackageUnit,
 	wasmMarker,
 } from "./link/wasm.js";
@@ -458,7 +458,7 @@ function finishWasm(options, merged, pkgTarget, outputDir) {
 		wantMap && wasm ? buildWasmMap(sourceMapInfo, outputDir) : null;
 
 	if (wasm && options.wasmOpt) {
-		const opt = optimizeWasm(wasm, {
+		const opt = loadWasmBackend().optimizeWasm(wasm, {
 			sourceMap: Boolean(wasmSourceMap),
 			inputSourceMap: wasmSourceMap,
 			sourceMapUrl: WASM_MAP_URL,
@@ -1547,7 +1547,7 @@ export function compileWasm(source, options = {}) {
 	}
 
 	const res = asInternalError(() =>
-		compileWasmModule([ast], checker, {
+		loadWasmBackend().compileWasmModule([ast], checker, {
 			...rest,
 			exportAll: rest.exportAll ?? true,
 		}),

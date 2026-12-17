@@ -1,9 +1,9 @@
 // GoFront test suite — CLI process smoke tests
 
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
 	assert,
 	assertContains,
@@ -289,6 +289,86 @@ test("CLI entry does not statically load dev server, test runner, vendor or PWA"
 	assert(
 		cliCore.includes(join(ROOT, "src", "backend", "wasm", "encode.js")),
 		"isGoFrontWasm must be imported from src/backend/wasm/encode.js",
+	);
+});
+
+test("CLI entry statically loads no WASM backend module except the encoder", () => {
+	const backend = [...staticImportClosure(join(ROOT, "src", "index.js"))]
+		.map((f) => relative(ROOT, f))
+		.filter((p) => p.startsWith("src/backend/wasm/"));
+	assert(
+		backend.length === 1 && backend[0] === "src/backend/wasm/encode.js",
+		`src/index.js still statically loads WASM backend modules: ${backend.join(", ")}`,
+	);
+});
+
+// The test worker itself has the backend loaded through helpers.js, so the
+// lazy load is observed in a child process: a `module.registerHooks` resolve
+// hook counts `/src/backend/wasm/` URLs while `compileFiles` runs.
+test("WASM backend loads only on the first WASM compile", () => {
+	withTempDir(
+		{
+			"main.go":
+				"package main\n\nfunc main() {\n\ta := 1\n\tb := 2\n\t_ = a + b\n}\n",
+		},
+		(dir) => {
+			const hook = join(dir, "resolve-count.mjs");
+			writeFileSync(
+				hook,
+				`import { appendFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+
+let count = 0;
+registerHooks({
+\tresolve(specifier, context, nextResolve) {
+\t\tconst resolved = nextResolve(specifier, context);
+\t\tif (resolved.url.includes("/src/backend/wasm/")) count += 1;
+\t\treturn resolved;
+\t},
+});
+process.on("exit", () =>
+\tappendFileSync(process.env.WASM_RESOLVE_OUT, count + "\\n"),
+);
+`,
+			);
+			const child = join(dir, "compile-once.mjs");
+			writeFileSync(
+				child,
+				`import { compileFiles } from ${JSON.stringify(
+					pathToFileURL(join(ROOT, "src", "compiler.js")).href,
+				)};
+
+const [file, target] = process.argv.slice(2);
+const res = compileFiles([file], { forceTarget: target });
+if (target === "wasm" && !res.wasm) throw new Error("no wasm emitted");
+`,
+			);
+			const runCount = (target, outFile) => {
+				const r = spawnSync(
+					process.execPath,
+					[
+						"--import",
+						pathToFileURL(hook).href,
+						child,
+						join(dir, "main.go"),
+						target,
+					],
+					{
+						encoding: "utf8",
+						env: { ...process.env, WASM_RESOLVE_OUT: outFile },
+					},
+				);
+				assert(r.status === 0, `child failed (exit ${r.status}): ${r.stderr}`);
+				return Number(readFileSync(outFile, "utf8").trim());
+			};
+			const jsResolved = runCount("js", join(dir, "js-count.txt"));
+			const wasmResolved = runCount("wasm", join(dir, "wasm-count.txt"));
+			assert(
+				jsResolved === 0,
+				`JS-only compile resolved ${jsResolved} backend modules`,
+			);
+			assert(wasmResolved > 0, "wasm compile resolved no backend modules");
+		},
 	);
 });
 
