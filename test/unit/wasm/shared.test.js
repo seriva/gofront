@@ -475,6 +475,60 @@ func main() {
 		await assertOutput(prog(body), want, { targets: ["js", "wasm"] });
 });
 
+test("a shared constructor used as a value outside startup is rejected", () => {
+	const bodies = {
+		"func main": `func main() {
+	f := shared.NewFloat32
+	println(len(f(4)))
+}`,
+		"closure in init()": `var b shared.Float32
+
+func init() {
+	g := func() shared.Float32 { f := shared.NewFloat32; return f(4) }
+	b = g()
+}
+
+func main() { println(len(b)) }`,
+	};
+	for (const [site, body] of Object.entries(bodies))
+		for (const target of ["js", "wasm"]) {
+			const { errors } = compile(
+				`package main
+
+import "gofront/shared"
+
+${body}
+`,
+				{ target },
+			);
+			try {
+				assertErrorContains(
+					errors,
+					"shared.NewFloat32 must be called from a package-level var initializer or init()",
+				);
+			} catch (e) {
+				throw new Error(`${site} (${target}): ${e.message}`);
+			}
+		}
+});
+
+test("a multi-value call forwarded into a shared method works on js and wasm", async () => {
+	await assertOutput(
+		`package main
+
+import "gofront/shared"
+
+var buf = shared.NewFloat32(8)
+
+func bounds() (int, int) { return 1, 3 }
+
+func main() { println(len(buf.Subarray(bounds()))) }
+`,
+		"2\n",
+		{ targets: ["js", "wasm"] },
+	);
+});
+
 test("every shared constructor held in a var works beside a generic function", async () => {
 	const kinds = [
 		"Float32",

@@ -1911,9 +1911,11 @@ export const statementGenMethods = {
 	},
 
 	// An expression statement that opens with `{` (an object literal, which is
-	// how a Go map literal is emitted) would parse as a block: parenthesise it.
+	// how a Go map literal is emitted) would parse as a block, and one that
+	// opens with `function` (a func literal, `_ = func() {}`) as a function
+	// declaration: parenthesise it.
 	_exprStatement(code) {
-		return code.startsWith("{") ? `(${code});` : `${code};`;
+		return /^(\{|(async\s+)?function\b)/.test(code) ? `(${code});` : `${code};`;
 	},
 
 	_rangeExprLimit(iterType, iteree) {

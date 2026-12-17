@@ -1466,6 +1466,51 @@ test("simd method values and method expressions print the same on js and wasm", 
 		});
 });
 
+test("built-in values assigned to the blank identifier compile on js and wasm", async () => {
+	await assertOutput(
+		simdMethodProgram(
+			'_ = simd.Splat; _ = a.Add; _ = simd.F32x4.Sum; _ = func() {}; _, _ = simd.Splat, func() {}; println("ok")',
+		),
+		"ok\n",
+		{ targets: ["js", "wasm"] },
+	);
+});
+
+test("direct calls through a pointer to F32x4 print the same on js and wasm", async () => {
+	const cases = [
+		["p := &a; println(p.Add(a).Sum(), p.Sum())", "20 10\n"],
+		["p := &a; println(p.Lane(1), p.WithLane(0, 9).Sum())", "2 18\n"],
+		["p := &a; pp := &p; println((*pp).Sum())", "10\n"],
+	];
+	for (const [body, want] of cases)
+		await assertOutput(simdMethodProgram(body), want, {
+			targets: ["js", "wasm"],
+		});
+});
+
+test("a multi-value call forwarded into a built-in member prints the same on js and wasm", async () => {
+	await assertOutput(
+		`package main
+
+import "gofront/simd"
+
+func pair() (simd.F32x4, simd.F32x4) {
+	a := simd.NewF32x4(1, 2, 3, 4)
+	return a, a
+}
+
+func quad() (float32, float32, float32, float32) { return 1, 2, 3, 4 }
+
+func main() {
+	a := simd.NewF32x4(1, 1, 1, 1)
+	println(simd.F32x4.Add(pair()).Sum(), simd.NewF32x4(quad()).Sum(), a.Add(simd.NewF32x4(quad())).Sum())
+}
+`,
+		"20 10 14\n",
+		{ targets: ["js", "wasm"] },
+	);
+});
+
 test("a built-in method value evaluates its receiver once", async () => {
 	await assertOutput(
 		`package main

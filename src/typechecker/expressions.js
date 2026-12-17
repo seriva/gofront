@@ -262,6 +262,16 @@ const CHECK_EXPR_DELEGATE = {
 };
 
 /** @type {ThisType<TypeChecker>} */
+// A `shared.New*` constructor of the built-in `gofront/shared` namespace.
+function isSharedAllocator(ns, field) {
+	return (
+		ns?.kind === "namespace" &&
+		ns.name === "shared" &&
+		ns._builtin === true &&
+		field.startsWith("New")
+	);
+}
+
 export const expressionCheckMethods = {
 	checkExpr(expr, scope) {
 		let t = this._checkExpr(expr, scope);
@@ -1280,7 +1290,12 @@ export const expressionCheckMethods = {
 
 	_checkSelectorExpr(expr, scope) {
 		const t = this._checkSelectorMember(expr, scope);
-		return this._checkConstLaneValue(expr, expr.expr._type) ?? t;
+		const base = expr.expr._type;
+		return (
+			this._checkConstLaneValue(expr, base) ??
+			this._checkSharedAllocValue(expr, base) ??
+			t
+		);
 	},
 
 	_checkSelectorMember(expr, scope) {
@@ -1916,9 +1931,9 @@ export const expressionCheckMethods = {
 
 	_checkFuncLit(expr, scope) {
 		const savedSharedAlloc = this._sharedAllocOk;
-		// A forwarder lowering built for a built-in member (`shared.NewX` used
-		// as a value) holds only the synthesized call; the allocation-site rule
-		// already applied where the user wrote the reference.
+		// The forwarder of a `shared.NewX` value holds only the synthesized
+		// call; `_checkSharedAllocValue` applied the allocation-site rule
+		// where the value was written.
 		this._sharedAllocOk = expr._forwarder === true;
 		try {
 			return this._checkFuncLitBody(expr, scope);
@@ -3101,13 +3116,17 @@ export const expressionCheckMethods = {
 		)
 			return;
 		if (this._sharedAllocOk) return;
+		this._sharedAllocError(f.field, expr);
+	},
+
+	_sharedAllocError(field, node) {
 		const why =
 			this.target === "wasm"
 				? "shared buffers are allocated once at startup"
 				: "shared buffers are allocated once at startup so the code stays portable to wasm packages";
-		this.err(
-			`shared.${f.field} must be called from a package-level var initializer or init(); ${why}`,
-			expr,
+		return this.err(
+			`shared.${field} must be called from a package-level var initializer or init(); ${why}`,
+			node,
 		);
 	},
 
@@ -3334,6 +3353,16 @@ export const expressionCheckMethods = {
 			`${exprText(expr)} cannot be used as a value: lane indexes must be constants, so ${expr.field} can only be called directly`,
 			expr,
 		);
+	},
+
+	// `shared.New*` used as a value (`f := shared.NewFloat32`) follows the
+	// allocation-site rule where it is written, like a call: its forwarder
+	// (`lowerBuiltinValues`) is then checked as an allocation site.  A callee,
+	// an assignment target or an `&` operand (`_nameOk`) is no value.
+	_checkSharedAllocValue(expr, baseType) {
+		if (!isSharedAllocator(baseType, expr.field)) return null;
+		if (expr._genericOk || expr._nameOk || this._sharedAllocOk) return null;
+		return this._sharedAllocError(expr.field, expr);
 	},
 
 	// Lane, WithLane, Swizzle and Shuffle take constant lane indices.

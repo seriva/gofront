@@ -1525,6 +1525,30 @@ func Run() int { return Count + 1 }
 	assertEqual(out, "42");
 });
 
+test("a local type shadowing a package type keeps both in one pass", async () => {
+	const out = await runBig(
+		`type T struct{ V int }
+
+func Run() int {
+	a := T{V: 1}
+	{
+		type T struct {
+			next *T
+			v    int
+		}
+		t := T{v: 3, next: &T{v: 4}}
+		a.V += t.v + t.next.v
+	}
+	return a.V + Other().V
+}
+
+func Other() T { return T{V: 2} }
+`,
+		"println(big.Run())",
+	);
+	assertEqual(out, "10");
+});
+
 test("a type error in a reached body fails the build with its message", () => {
 	const pkg = bigPackage(3, `func Broken() int { return "x" }`);
 	let msg = "";

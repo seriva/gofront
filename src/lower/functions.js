@@ -731,22 +731,48 @@ function rewriteBuiltinSelector(node, isCallee, ctx) {
 	return null;
 }
 
-// `T.M(recv, args)` on a built-in type becomes `recv.M(args)`.
-function rewriteBuiltinMethodExprCall(node, ctx) {
+// The forwarder a direct call to the built-in member `f` can call instead,
+// or null: a method expression, a method of a built-in value (`recv.M`) or a
+// package function each get the literal they get as a value.
+function builtinCallee(f, ctx) {
+	if (f?.kind !== "SelectorExpr") return null;
+	if (f._isMethodExpr)
+		return builtinRecvType(f._methodExprRecv) ? methodExprLit(f, ctx) : null;
+	if (isBuiltinPackageFunc(f)) return packageFuncLit(f);
+	if (f._type?.kind === "func" && builtinRecvType(f.expr?._type))
+		return methodValueCall(f, f.expr, ctx);
+	return null;
+}
+
+// A direct call to a built-in member.  Built-in members are inlined per
+// operand, so a call whose operands come from one multi-value call
+// (`simd.NewF32x4(quad())`) calls the member's forwarder with them instead,
+// which keeps Go's evaluation order (receiver, then operands).  Otherwise
+// `T.M(recv, args)` becomes `recv.M(args)`, and `p.M(args)` through a
+// pointer to a built-in value becomes `(*p).M(args)`.
+function rewriteBuiltinCall(node, ctx) {
 	const f = node.func;
-	if (
-		f?.kind !== "SelectorExpr" ||
-		!f._isMethodExpr ||
-		!builtinRecvType(f._methodExprRecv) ||
-		!(node.args?.length > 0) ||
-		node._multiForward
-	)
-		return null;
-	lowerBuiltinIn(node.args, ctx);
-	const [recv, ...rest] = node.args;
-	const call = builtinMethodCall(f, recv, rest, methodTypeOf(f._type));
-	call._type = node._type;
-	return call;
+	if (f?.kind !== "SelectorExpr") return null;
+	if (node._multiForward) {
+		if (f.expr) lowerBuiltinIn(f.expr, ctx);
+		const callee = builtinCallee(f, ctx);
+		if (!callee) return null;
+		lowerBuiltinIn(node.args, ctx);
+		node.func = callee;
+		return node;
+	}
+	if (f._isMethodExpr) {
+		if (!builtinRecvType(f._methodExprRecv) || !(node.args?.length > 0))
+			return null;
+		lowerBuiltinIn(node.args, ctx);
+		const [recv, ...rest] = node.args;
+		const call = builtinMethodCall(f, recv, rest, methodTypeOf(f._type));
+		call._type = node._type;
+		return call;
+	}
+	if (f.expr?._type?.kind === "pointer" && builtinRecvType(f.expr._type))
+		f.expr = derefRecv(f.expr, f);
+	return null;
 }
 
 // The replacement for `node`, or null.  Operands are rewritten before they
@@ -755,7 +781,7 @@ function rewriteBuiltinMethodExprCall(node, ctx) {
 function rewriteBuiltin(node, isCallee, ctx) {
 	if (node.kind === "SelectorExpr")
 		return rewriteBuiltinSelector(node, isCallee, ctx);
-	if (node.kind === "CallExpr") return rewriteBuiltinMethodExprCall(node, ctx);
+	if (node.kind === "CallExpr") return rewriteBuiltinCall(node, ctx);
 	return null;
 }
 
