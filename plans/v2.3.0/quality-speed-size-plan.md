@@ -195,7 +195,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Files: `src/cli/minifier.js`
   - Test: `test/unit/compiler/minifier.test.js` — "minify is linear in string tokens": minifying 20,000 string-heavy statements (`const aN = "sN" + x + "t";`) takes < 8× as long as 5,000 (base: 33.5 ms → 4,520 ms, 135×; at 500 → 2,000 base is only 5× and would not fail); plus byte-identical output on every example's unminified bundle
   - Done when: the test passes; `build example/preact` ≥ 15% faster than base (PR body)
-- [ ] Task 1.2: Char-class table in the minifier tokenizer
+- [x] Task 1.2: Char-class table in the minifier tokenizer
   - Files: `src/cli/minifier.js`
   - Test: `test/unit/compiler/minifier-stdlib.test.js` — tokens of the stdlib JS and of non-ASCII identifiers/whitespace (` `, `ü`) are unchanged
   - Done when: byte-identical example bundles; tokenize on the preact bundle ≥ 30% faster than 21.0 ms (PR body)
