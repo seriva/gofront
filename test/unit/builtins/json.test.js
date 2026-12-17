@@ -3012,6 +3012,37 @@ func main() {
 	});
 }
 
+section("encoding/json — aliased fmt, json and errors imports");
+
+test("aliased fmt/json/errors imports format, encode and As as today", async () => {
+	// The empty operand keeps Go's double space between `true` and the
+	// formatted tail, pinning the aliased Print output exactly.
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	e "errors"
+	f "fmt"
+	j "encoding/json"
+)
+
+type S struct {
+	X int \`json:"x"\`
+}
+
+func main() {
+	s := S{X: 3}
+	b, _ := j.Marshal(s)
+	var target error
+	err := e.New("boom")
+	ok := e.As(err, &target)
+	f.Println(string(b), s.X, ok, "", f.Sprintf("%.2f|%v", 1.5, s))
+}
+`,
+		`{"x":3} 3 true  1.50|{3}` + "\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

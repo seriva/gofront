@@ -13,6 +13,7 @@
 // type.  A call site with an interface-typed argument gets the dynamic entry,
 // which switches over every type the program encodes or decodes anywhere.
 
+import { importAliases, isPackageMemberRef } from "../parser/import-specs.js";
 import { resolveJsonFields } from "../typechecker/resolve.js";
 import {
 	defaultType,
@@ -975,12 +976,9 @@ export class JsonCodecGen extends TypeSpeller {
 
 	// ── Entry points ────────────────────────────────────────────
 
-	entryMarshal(argType) {
-		const name = `${this.prefix}marshal${this.entries.length}`;
-		const lines = [
-			`func ${name}(v any) ([]byte, error) {`,
-			"\te := jsonrt.NewEnc()",
-		];
+	// The value-encoding block every marshal/encode entry shares: the dynamic
+	// encAny switch, or the static type assertion and the codec call.
+	encodeValue(lines, argType) {
 		if (entryArgKind(argType, false) === "dynamic") {
 			this.flagDynamic();
 			lines.push(`\t${this.prefix}encAny(e, v)`);
@@ -990,6 +988,41 @@ export class JsonCodecGen extends TypeSpeller {
 				`\t${this.encFn(argType, false)}(e, x)`,
 			);
 		}
+	}
+
+	// The decode body the unmarshal and decode entries share: the static
+	// pointer decode, the dynamic decAny switch, or the invalid-target error.
+	decodeBody(lines, argType) {
+		const kind = entryArgKind(argType, true);
+		if (kind === "static") {
+			this.decTargets.push(argType);
+			lines.push(
+				`\tp, _ := v.(${this.spell(argType)})`,
+				"\tif p == nil {",
+				`\t\treturn &jsonrt.InvalidUnmarshalError{Type: ${q(this.refl(argType))}, IsPtr: true}`,
+				"\t}",
+				...this.rootDecode(argType, "p").map((l) => `\t${l}`),
+				"\treturn d.Done()",
+			);
+		} else if (kind === "dynamic") {
+			lines.push(`\treturn ${this.prefix}decAny(d, v)`);
+			this.dynamicDecode = true;
+		} else {
+			lines.push(
+				"\t_ = d",
+				"\t_ = v",
+				`\treturn &jsonrt.InvalidUnmarshalError{Type: ${q(this.refl(argType))}}`,
+			);
+		}
+	}
+
+	entryMarshal(argType) {
+		const name = `${this.prefix}marshal${this.entries.length}`;
+		const lines = [
+			`func ${name}(v any) ([]byte, error) {`,
+			"\te := jsonrt.NewEnc()",
+		];
+		this.encodeValue(lines, argType);
 		lines.push("\tb, err := e.Result()", "\treturn b, err", "}");
 		this.entries.push(lines.join("\n"));
 		return name;
@@ -1009,15 +1042,7 @@ export class JsonCodecGen extends TypeSpeller {
 			`func ${name}(v any, prefix, indent string) ([]byte, error) {`,
 			"\te := jsonrt.NewEnc()",
 		];
-		if (entryArgKind(argType, false) === "dynamic") {
-			this.flagDynamic();
-			lines.push(`\t${this.prefix}encAny(e, v)`);
-		} else {
-			lines.push(
-				`\tx, _ := v.(${this.spell(argType)})`,
-				`\t${this.encFn(argType, false)}(e, x)`,
-			);
-		}
+		this.encodeValue(lines, argType);
 		lines.push(
 			"\tb, err := e.Result()",
 			"\tif err != nil {",
@@ -1040,27 +1065,7 @@ export class JsonCodecGen extends TypeSpeller {
 			"\t\treturn err",
 			"\t}",
 		];
-		const kind = entryArgKind(argType, true);
-		if (kind === "static") {
-			this.decTargets.push(argType);
-			lines.push(
-				`\tp, _ := v.(${this.spell(argType)})`,
-				"\tif p == nil {",
-				`\t\treturn &jsonrt.InvalidUnmarshalError{Type: ${q(this.refl(argType))}, IsPtr: true}`,
-				"\t}",
-				...this.rootDecode(argType, "p").map((l) => `\t${l}`),
-				"\treturn d.Done()",
-			);
-		} else if (kind === "dynamic") {
-			lines.push(`\treturn ${this.prefix}decAny(d, v)`);
-			this.dynamicDecode = true;
-		} else {
-			lines.push(
-				"\t_ = d",
-				"\t_ = v",
-				`\treturn &jsonrt.InvalidUnmarshalError{Type: ${q(this.refl(argType))}}`,
-			);
-		}
+		this.decodeBody(lines, argType);
 		lines.push("}");
 		this.entries.push(lines.join("\n"));
 		return name;
@@ -1077,15 +1082,7 @@ export class JsonCodecGen extends TypeSpeller {
 			"\te := jsonrt.NewEnc()",
 			"\te.EscapeHTML = enc.EscapeHTML()",
 		];
-		if (entryArgKind(argType, false) === "dynamic") {
-			this.flagDynamic();
-			lines.push(`\t${this.prefix}encAny(e, v)`);
-		} else {
-			lines.push(
-				`\tx, _ := v.(${this.spell(argType)})`,
-				`\t${this.encFn(argType, false)}(e, x)`,
-			);
-		}
+		this.encodeValue(lines, argType);
 		lines.push(
 			"\tb, err := e.Result()",
 			"\tif err != nil {",
@@ -1113,27 +1110,7 @@ export class JsonCodecGen extends TypeSpeller {
 			"\t}",
 			"\tdec.SetupDec(d)",
 		];
-		const kind = entryArgKind(argType, true);
-		if (kind === "static") {
-			this.decTargets.push(argType);
-			lines.push(
-				`\tp, _ := v.(${this.spell(argType)})`,
-				"\tif p == nil {",
-				`\t\treturn &jsonrt.InvalidUnmarshalError{Type: ${q(this.refl(argType))}, IsPtr: true}`,
-				"\t}",
-				...this.rootDecode(argType, "p").map((l) => `\t${l}`),
-				"\treturn d.Done()",
-			);
-		} else if (kind === "dynamic") {
-			lines.push(`\treturn ${this.prefix}decAny(d, v)`);
-			this.dynamicDecode = true;
-		} else {
-			lines.push(
-				"\t_ = d",
-				"\t_ = v",
-				`\treturn &jsonrt.InvalidUnmarshalError{Type: ${q(this.refl(argType))}}`,
-			);
-		}
+		this.decodeBody(lines, argType);
 		lines.push("}");
 		this.entries.push(lines.join("\n"));
 		return name;
@@ -1476,27 +1453,9 @@ function buildsValue(node) {
 	);
 }
 
-// The names the file imports `encoding/json` as.
-function jsonAliases(program) {
-	const aliases = new Set();
-	for (const imp of program.imports ?? [])
-		for (const spec of imp.imports)
-			if (spec.path === JSON_PATH && spec.alias !== "_")
-				aliases.add(spec.alias ?? "json");
-	return aliases;
-}
-
-// `json.Marshal`-style selector on the imported package (not a local that
-// shadows its name).
-const isJsonRef = (node, aliases) =>
-	node.kind === "SelectorExpr" &&
-	node.expr?.kind === "Ident" &&
-	node.expr._type?.kind === "namespace" &&
-	aliases.has(node.expr.name) &&
-	SITE_FUNCS.has(node.field);
-
 const isJsonCall = (node, aliases) =>
-	node.kind === "CallExpr" && isJsonRef(node.func, aliases);
+	node.kind === "CallExpr" &&
+	isPackageMemberRef(node.func, aliases, SITE_FUNCS);
 
 function isStreamCall(node) {
 	if (node.kind !== "CallExpr" || node.func?.kind !== "SelectorExpr")
@@ -1541,7 +1500,7 @@ function findSites(programs, checker) {
 	const sites = [];
 	const diagnostics = [];
 	for (const p of programs) {
-		const aliases = jsonAliases(p);
+		const aliases = importAliases(p, JSON_PATH, "json");
 		const callees = new Set();
 		const refs = [];
 		for (const d of p.decls ?? []) {
@@ -1550,7 +1509,7 @@ function findSites(programs, checker) {
 				if (isJsonCall(node, aliases)) {
 					sites.push({ call: node, fn: node.func.field, program: p, decl });
 					callees.add(node.func);
-				} else if (isJsonRef(node, aliases)) {
+				} else if (isPackageMemberRef(node, aliases, SITE_FUNCS)) {
 					refs.push(node);
 				} else {
 					const streamFn = isStreamCall(node);

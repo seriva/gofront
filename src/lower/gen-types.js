@@ -4,6 +4,7 @@
 // src/lower/fmt-formatters.js), and holds what those generators share: the
 // imports the spelled code needs and the enumeration of the program's types.
 
+import { importSpecs } from "../parser/import-specs.js";
 import {
 	defaultType,
 	embeddedFieldName,
@@ -133,23 +134,19 @@ function declaredNames(programs) {
 // programs import, however they alias them.
 function localImportNames(programs) {
 	const names = new Set();
-	for (const p of programs)
-		for (const imp of p.imports ?? [])
-			for (const spec of imp.imports)
-				if (spec.path.startsWith(".")) names.add(canonicalName(spec.path));
+	for (const [, spec] of importSpecs(programs))
+		if (spec.path.startsWith(".")) names.add(canonicalName(spec.path));
 	return names;
 }
 
 // Every name an import answers to (its alias, its package name) -> its path.
 function importPaths(programs) {
 	const paths = new Map();
-	for (const p of programs)
-		for (const imp of p.imports ?? [])
-			for (const spec of imp.imports) {
-				if (spec.alias === "_" || spec.alias === ".") continue;
-				paths.set(canonicalName(spec.path), spec.path);
-				if (spec.alias) paths.set(spec.alias, spec.path);
-			}
+	for (const [, spec] of importSpecs(programs)) {
+		if (spec.alias === "_" || spec.alias === ".") continue;
+		paths.set(canonicalName(spec.path), spec.path);
+		if (spec.alias) paths.set(spec.alias, spec.path);
+	}
 	return paths;
 }
 

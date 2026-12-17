@@ -8,6 +8,7 @@
 // as part of the package's generated file (src/link/stdlib.js), so both
 // backends compile the same code.
 
+import { importAliases, isPackageMemberRef } from "../parser/import-specs.js";
 import {
 	importsFor,
 	mentionsTypeParam,
@@ -19,25 +20,13 @@ const ERRORS_PATH = "errors";
 const NOT_POINTER =
 	"errors.As: second argument must be a non-nil pointer to a type that implements error or to any interface type";
 
-// The names the file imports `errors` as.
-function errorsAliases(program) {
-	const aliases = new Set();
-	for (const imp of program.imports ?? [])
-		for (const spec of imp.imports)
-			if (spec.path === ERRORS_PATH && spec.alias !== "_")
-				aliases.add(spec.alias ?? "errors");
-	return aliases;
-}
-
-const isAsRef = (node, aliases) =>
-	node.kind === "SelectorExpr" &&
-	node.expr?.kind === "Ident" &&
-	node.expr._type?.kind === "namespace" &&
-	aliases.has(node.expr.name) &&
-	node.field === "As";
+// The members of `errors` this lowering rewrites: `As` (the rest of the
+// package is ordinary stdlib calls).
+const AS_MEMBERS = new Set(["As"]);
 
 const isAsCall = (node, aliases) =>
-	node.kind === "CallExpr" && isAsRef(node.func, aliases);
+	node.kind === "CallExpr" &&
+	isPackageMemberRef(node.func, aliases, AS_MEMBERS);
 
 // Marks `call` to call the generated function `name`.  The function takes the
 // typed pointer: the target is not boxed into an interface the way
@@ -90,7 +79,7 @@ function findSites(programs) {
 	const sites = [];
 	const diagnostics = [];
 	for (const program of programs) {
-		const aliases = errorsAliases(program);
+		const aliases = importAliases(program, ERRORS_PATH, "errors");
 		if (aliases.size === 0) continue;
 		const callees = new Set();
 		const refs = [];
@@ -98,7 +87,7 @@ function findSites(programs) {
 			if (isAsCall(node, aliases)) {
 				sites.push({ call: node, program });
 				callees.add(node.func);
-			} else if (isAsRef(node, aliases)) {
+			} else if (isPackageMemberRef(node, aliases, AS_MEMBERS)) {
 				refs.push(node);
 			}
 		});

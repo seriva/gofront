@@ -215,19 +215,19 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Done when: the test passes; `--version` ≥ 15 ms and `build example/webgl` ≥ 5% faster than base (PR body); `engines.node` is `^20.19.0 || >=22.13.0` and the README/docs Node minimum says 20.19 / 22.13 (WasmGC still 22+)
 
 ### Phase 3: Shared import-spec and package-reference helpers (roots `import-spec-iteration`, `package-alias-detection`, `json-entry-clones`)
-- [ ] Task 3.1: `importSpecs`/`importAliases` in the parser layer
+- [x] Task 3.1: `importSpecs`/`importAliases` in the parser layer
   - Files: `src/parser/import-specs.js` (new), `src/resolver.js`, `src/compiler.js`
   - Test: `test/unit/compiler/imports.test.js` — `importSpecs` yields every `[program, spec]` in order and tolerates a program without `imports`; `importAliases` returns the alias, the default name, nothing for `_`/`.`
   - Done when: `resolver.js` re-uses the moved generator and `resolveAll` takes specs; every `compiler.js` site (`:503` via `resolveAll`, `:537,597,620,645,811,1230,1474`) uses the helpers; `grep -rnE "\b(imp|decl)\??\.imports\b" src/compiler.js src/resolver.js` prints nothing
-- [ ] Task 3.2: One-line spec loops in the link, lowering, checker and WASM layers
+- [x] Task 3.2: One-line spec loops in the link, lowering, checker and WASM layers
   - Files: `src/link/stdlib.js` (`:406,808,888`), `src/lower/gen-types.js` (`:138,148`), `src/typechecker/index.js` (`:871,1051`), `src/backend/wasm/index.js` (`:847`, dropping the unreachable `?? [decl]`) — four one-line edits, one commit
   - Test: existing `test/unit/compiler/{imports,embed-manifest}.test.js`, `test/unit/wasm/shared.test.js`, plus a new `imports.test.js` case: a grouped `import ( "embed"; s "strings" )` file with a `//go:embed` directive compiles as today (the `embed` check at `typechecker/index.js:871` reads the second spec of a group)
   - Done when: `grep -rnE "\b(imp|decl)\??\.imports\b" src/link src/lower/gen-types.js src/typechecker src/backend` prints nothing
-- [ ] Task 3.3: The three alias/ref detectors
+- [x] Task 3.3: The three alias/ref detectors
   - Files: `src/lower/errors-as.js`, `src/lower/fmt-formatters.js`, `src/lower/json-codecs.js`
   - Test: `test/unit/builtins/json.test.js` — the aliased `f "fmt"`/`j "encoding/json"`/`e "errors"` program prints `{"x":3} 3 true  1.50|{3}` on `both`, `wasm` and `js`
   - Done when: `errorsAliases`, `fmtAliases`, `jsonAliases`, `isAsRef`, `isFmtRef`, `isJsonRef` are gone; `grep -rnE "\b(imp|decl)\??\.imports\b" src` lists only `src/parser/import-specs.js`
-- [ ] Task 3.4: One decode body and one encode tail for JSON entries
+- [x] Task 3.4: One decode body and one encode tail for JSON entries
   - Files: `src/lower/json-codecs.js`
   - Test: `test/unit/builtins/json-advanced.test.js` — `json.Unmarshal` and `Decoder.Decode` into a static type, `any` and an invalid target, and `Marshal`/`Encoder.Encode` of static and `any` values, on `both` and `wasm`
   - Done when: generated Go for every entry is byte-identical (examples + bundle sizes)
