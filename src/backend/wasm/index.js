@@ -703,6 +703,10 @@ function addMapHelperDecls(funcDecls, progs, mod, checker) {
 	}
 	for (const p of progs) {
 		for (const d of p.decls ?? []) {
+			// Function and method bodies, params and return types are the same
+			// objects already in `funcDecls`, scanned by the loop above; only
+			// non-function decls (vars, types, ...) need this pass.
+			if (d.kind === "FuncDecl" || d.kind === "MethodDecl") continue;
 			scanMapTypes(d, mod, checker);
 		}
 	}
