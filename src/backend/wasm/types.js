@@ -3,7 +3,6 @@
 
 import { SHARED_KINDS } from "../../typechecker/stdlib/shared.js";
 import {
-	ERROR,
 	embeddedFieldName,
 	isComplex,
 	isComplex64,
@@ -39,6 +38,16 @@ export function wasmTypesEqual(a, b) {
 		a.length === b.length &&
 		a.every((t, i) => wasmTypeKey(t) === wasmTypeKey(b[i]))
 	);
+}
+
+// The one constructor for the `ref` value types that name a type index.
+// `typeName` is a WAT-only label (`wasmTypeKey` keys refs by nullability and
+// index alone); pass `undefined` to leave it off, and `nullable: false` for
+// non-null refs. The abstract `heapType` refs are not built here.
+export function refType(typeIndex, typeName, nullable = true) {
+	return typeName !== undefined
+		? { kind: "ref", nullable, typeIndex, typeName }
+		: { kind: "ref", nullable, typeIndex };
 }
 
 export const PANIC_STRINGER = {
@@ -130,12 +139,10 @@ export function toWasmType(goType, checker = null, mod = null) {
 			// The complex types are registered as structs; keep their name so
 			// every spelling of `complex128` maps to one wasm type (arrays and
 			// slices of it are keyed by the element type).
-			return {
-				kind: "ref",
-				nullable: true,
-				typeIndex: struct.typeIndex,
-				...(struct.isComplex && { typeName: struct.name }),
-			};
+			return refType(
+				struct.typeIndex,
+				struct.isComplex ? struct.name : undefined,
+			);
 		}
 		const resolved = checker?.types?.get(goType.name);
 		if (resolved) {
@@ -159,11 +166,7 @@ export function toWasmType(goType, checker = null, mod = null) {
 			: null;
 		const struct = instance ?? mod?.getStructType(goType.name);
 		if (struct) {
-			return {
-				kind: "ref",
-				nullable: true,
-				typeIndex: struct.typeIndex,
-			};
+			return refType(struct.typeIndex);
 		}
 		const activeKey = goType.typeArgs?.length
 			? `${goType.name}$${instanceArgsKey(goType.typeArgs, checker)}`
@@ -246,12 +249,7 @@ export function toWasmType(goType, checker = null, mod = null) {
 			case "complex128":
 				if (mod?.getComplexType) {
 					const info = mod.getComplexType("complex128");
-					return {
-						kind: "ref",
-						nullable: true,
-						typeIndex: info.typeIndex,
-						typeName: info.name,
-					};
+					return refType(info.typeIndex, info.name);
 				}
 				return { kind: "ref", nullable: true, heapType: "struct" };
 			default:
@@ -288,12 +286,7 @@ export function toWasmType(goType, checker = null, mod = null) {
 			case "complex64": {
 				if (mod?.getComplexType) {
 					const info = mod.getComplexType("complex64");
-					return {
-						kind: "ref",
-						nullable: true,
-						typeIndex: info.typeIndex,
-						typeName: info.name,
-					};
+					return refType(info.typeIndex, info.name);
 				}
 				return { kind: "ref", nullable: true, heapType: "struct" };
 			}
@@ -301,12 +294,7 @@ export function toWasmType(goType, checker = null, mod = null) {
 			case "complex128": {
 				if (mod?.getComplexType) {
 					const info = mod.getComplexType("complex128");
-					return {
-						kind: "ref",
-						nullable: true,
-						typeIndex: info.typeIndex,
-						typeName: info.name,
-					};
+					return refType(info.typeIndex, info.name);
 				}
 				return { kind: "ref", nullable: true, heapType: "struct" };
 			}
@@ -343,45 +331,24 @@ export function toWasmType(goType, checker = null, mod = null) {
 			if (mod?.getPtrType) {
 				const ptr = mod.getPtrType(goType.base);
 				if (mod.getBoxType) mod.getBoxType(goType.base);
-				if (ptr)
-					return {
-						kind: "ref",
-						nullable: true,
-						typeIndex: ptr.typeIndex,
-						typeName: ptr.name,
-					};
+				if (ptr) return refType(ptr.typeIndex, ptr.name);
 			} else if (mod?.getBoxType) {
 				const box = mod.getBoxType(goType.base);
-				if (box)
-					return {
-						kind: "ref",
-						nullable: true,
-						typeIndex: box.typeIndex,
-						typeName: box.name,
-					};
+				if (box) return refType(box.typeIndex, box.name);
 			}
 		}
 		return { kind: "ref", nullable: true, heapType: "any" };
 	}
 
 	if (goType.kind === "shared") {
-		if (mod?.getSharedType)
-			return {
-				kind: "ref",
-				nullable: true,
-				typeIndex: mod.getSharedType().typeIndex,
-			};
+		if (mod?.getSharedType) return refType(mod.getSharedType().typeIndex);
 		return { kind: "ref", nullable: true, heapType: "struct" };
 	}
 
 	if (goType.kind === "slice") {
 		if (mod?.getSliceType && goType.elem) {
 			const sliceInfo = mod.getSliceType(goType.elem);
-			return {
-				kind: "ref",
-				nullable: true,
-				typeIndex: sliceInfo.typeIndex,
-			};
+			return refType(sliceInfo.typeIndex);
 		}
 		return { kind: "ref", nullable: true, heapType: "struct" };
 	}
@@ -389,11 +356,7 @@ export function toWasmType(goType, checker = null, mod = null) {
 	if (goType.kind === "array") {
 		if (mod?.getArrayType && goType.elem) {
 			const arrInfo = mod.getArrayType(goType.elem);
-			return {
-				kind: "ref",
-				nullable: true,
-				typeIndex: arrInfo.typeIndex,
-			};
+			return refType(arrInfo.typeIndex);
 		}
 		return { kind: "ref", nullable: true, heapType: "array" };
 	}
@@ -403,29 +366,21 @@ export function toWasmType(goType, checker = null, mod = null) {
 		const val = goType.value ?? goType.elem;
 		if (mod?.getMapType && key && val) {
 			const mapInfo = mod.getMapType(key, val);
-			return {
-				kind: "ref",
-				nullable: true,
-				typeIndex: mapInfo.typeIndex,
-			};
+			return refType(mapInfo.typeIndex);
 		}
 		return { kind: "ref", nullable: true, heapType: "struct" };
 	}
 
 	if (goType.kind === "struct" || goType.kind === "StructType") {
 		if (goType.name && mod?.getStructType(goType.name)) {
-			return {
-				kind: "ref",
-				nullable: true,
-				typeIndex: mod.getStructType(goType.name).typeIndex,
-			};
+			return refType(mod.getStructType(goType.name).typeIndex);
 		}
 		if (mod?.getAnonStructType && goType.fields) {
 			const info = mod.getAnonStructType(
 				structFieldList(goType, checker),
 				goType,
 			);
-			return { kind: "ref", nullable: true, typeIndex: info.typeIndex };
+			return refType(info.typeIndex);
 		}
 		return { kind: "ref", nullable: true, heapType: "struct" };
 	}
@@ -433,11 +388,7 @@ export function toWasmType(goType, checker = null, mod = null) {
 	if (isFuncType(goType, checker)) {
 		if (mod) {
 			const closureInfo = mod.getClosureType(goType);
-			return {
-				kind: "ref",
-				nullable: true,
-				typeIndex: closureInfo.typeIndex,
-			};
+			return refType(closureInfo.typeIndex);
 		}
 		return "funcref";
 	}
@@ -1044,28 +995,11 @@ export function isBoolGoType(goType) {
 	);
 }
 
-// The built-in `error` interface (checker ERROR type or its name).  The name
-// test covers AST type nodes and substituted copies of ERROR, and is safe:
-// every user type spelled `error`, package-level or local, is renamed to
-// `error__L<n>` before checking (`mangleCollidingTypes`, `renameLocalTypes`),
-// so in the backend the bare name only ever denotes the universe interface.
-// The other `name === "error"` tests in this backend rely on the same rename.
-export function isErrorType(goType) {
-	if (!goType) return false;
-	if (goType === ERROR) return true;
-	if (goType.kind === "interface") return goType.name === "error";
-	if (
-		(goType.kind === "named" ||
-			goType.kind === "TypeName" ||
-			goType.kind === "Ident") &&
-		goType.name === "error"
-	) {
-		return true;
-	}
-	if (goType.kind === "named" && goType.underlying)
-		return isErrorType(goType.underlying);
-	return false;
-}
+// The universe `error` interface (the checker's ERROR type).  Every user type
+// spelled `error`, package-level or local, is renamed to `error__L<n>` before
+// checking (`mangleCollidingTypes`, `renameLocalTypes`), so in this backend the
+// bare name `error` only ever denotes the universe interface.  The
+// `name === "error"` tests across the backend rely on that rename.
 
 export function isNonEmptyInterface(goType, checker = null) {
 	if (!goType) return false;

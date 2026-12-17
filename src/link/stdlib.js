@@ -1,5 +1,5 @@
-// Go-source stdlib pipeline: packages under stdlib/<path>/ are parsed, checked
-// twice (probe, then mangled), linked into app.wasm and spliced into the JS
+// Go-source stdlib pipeline: packages under stdlib/<path>/ are parsed, mangled
+// and checked once, linked into app.wasm and spliced into the JS
 // bundle.  compiler.js owns import resolution, so the functions that need it
 // (and the parser/checker helpers it also exports) arrive through an injected
 // `deps` argument: `{ gwFilesIn, resolveImports, TypeChecker }`.  Importing
@@ -36,14 +36,13 @@ import {
 	freezesStoredUnits,
 	underDir,
 } from "./package-cache.js";
-import { mangleBody, mangleStdlibAst } from "./pkg-names.js";
+import { mangleStdlibNames } from "./pkg-names.js";
 import { isExported } from "./type-names.js";
 import { spliceUserChunk, userMarkerKey } from "./user-js.js";
 import { lowerStdlibRefs, registerWasmUnit } from "./wasm.js";
 
 export {
 	mangleCollidingValues,
-	mangleStdlibAst,
 	pkgSuffix,
 	renameDotImportedValues,
 	topLevelValueNames,
@@ -183,42 +182,20 @@ function throwStdlibErrors(errors) {
 	throw new Error(stdlibErrorText(errors));
 }
 
-// Pass 1: type-check the package as written and record which identifiers
-// refer to package scope.
-function probeStdlibPackage(_importPath, dir, options, deps, v) {
-	const programs = parseStdlibFiles(dir, deps, v.variant, v.target);
-	const pkgName = programs[0].pkg.name;
-	const { values, types } = stdlibTopLevelNames(programs);
-	const probe = checkStdlibPrograms(programs, pkgName, options, deps, v.target);
-	probe._pkgRefs = new Set();
-	throwStdlibErrors(probe.checkAll(programs));
-	return {
-		pkgName,
-		values,
-		types,
-		refs: probe._pkgRefs,
-		probe,
-		probePrograms: programs,
-	};
-}
-
 // Function and method bodies are checked when first reached (see
-// `StdlibReach`), in both passes: the probe records which identifiers in the
-// body name package scope, the body is mangled with them, and the mangled
-// body is checked.  `decl._ensure()` does all three once and returns the
-// error text, or null.
+// `StdlibReach`): the declaration was mangled with the package's names before
+// its single check, so the body only needs checking and lowering here.
+// `decl._ensure()` does both once and returns the error text, or null.
 //
 // The stored declarations stay as the build left them (a later build may
-// freeze them): the passes run on copies, and `decl._checked()` returns the
+// freeze them): the check runs on a copy, and `decl._checked()` returns the
 // checked copy (the declaration itself until it has been checked).  A copy
 // carries no hooks of its own, so copies of it (a link copy, the JS emitter's
 // input) are plain finished ASTs.
-function installLazyBodies(info, programs, checker) {
-	const { probe, probePrograms } = info;
-	programs.forEach((p, pi) => {
-		p.decls.forEach((decl, di) => {
+function installLazyBodies(programs, checker) {
+	programs.forEach((p) => {
+		p.decls.forEach((decl) => {
 			if (decl.kind !== "FuncDecl" && decl.kind !== "MethodDecl") return;
-			const probeDecl = probePrograms[pi].decls[di];
 			let result;
 			let checked = null;
 			decl._checked = () => checked ?? decl;
@@ -228,22 +205,18 @@ function installLazyBodies(info, programs, checker) {
 				checked = cloneAst(decl);
 				delete checked._ensure;
 				delete checked._checked;
-				const probed = cloneAst(probeDecl);
-				const before = [probe.errors.length, checker.errors.length];
-				probe.checkBody(probed, probeDecl);
-				if (probe.errors.length === before[0]) {
-					mangleBody(checked, p._filename, info);
-					checker.checkBody(checked, decl);
+				const before = checker.errors.length;
+				checker.checkBody(checked, decl);
+				// A body that failed its check is not lowered: the build reports
+				// the failure and emits nothing from it.
+				if (checker.errors.length === before) {
 					lowerStdlibRefs(checked);
 					prepareLoweredPrograms([{ decls: [checked] }], {
 						strict: true,
 						context: programs,
 					});
 				}
-				const errors = [
-					...probe.errors.slice(before[0]),
-					...checker.errors.slice(before[1]),
-				];
+				const errors = checker.errors.slice(before);
 				if (errors.length > 0) result = stdlibErrorText(errors);
 				return result;
 			};
@@ -374,24 +347,24 @@ function loadStdlibPackage(
 
 function buildStdlibPackage(importPath, dir, options, deps, v) {
 	const cache = options.stdlibCache;
-	const info = {
-		...probeStdlibPackage(importPath, dir, options, deps, v),
-		suffix: stdlibSuffix(importPath),
-	};
-
-	// Pass 2: mangle a fresh parse and check it again.
+	const suffix = stdlibSuffix(importPath);
+	// One parse, mangled with the package's own names, then one check: the
+	// renamers local packages use track shadowing and composite-literal keys,
+	// so no probe pass is needed to record which names are package scope.
 	const programs = parseStdlibFiles(dir, deps, v.variant, v.target);
-	mangleStdlibAst(programs, info, { lazy: true });
+	const pkgName = programs[0].pkg.name;
+	const { values, types } = mangleStdlibNames(programs, suffix);
+	const info = { pkgName, values, types, suffix };
 	const checker = checkStdlibPrograms(
 		programs,
-		info.pkgName,
+		pkgName,
 		options,
 		deps,
 		v.target,
 	);
 	throwStdlibErrors(checker.checkAll(programs));
 	lowerStdlibRefs(programs);
-	installLazyBodies(info, programs, checker);
+	installLazyBodies(programs, checker);
 	// Function bodies are checked (and lowered) lazily, on their own copies; the
 	// rest of the package is checked now and lowered before it is stored.
 	prepareLoweredPrograms(
@@ -504,6 +477,20 @@ function stdlibJs(pkg, reached, natives, elemAddrTypes, stats) {
 
 const NO_JS = { js: "", helpers: [] };
 
+// The JS text of one stdlib package, or nothing when it is not emitted or the
+// run only checks: `check` keeps the reach (a reached body's errors surface
+// above) but discards the output, so the stdlib's JS text is not generated.
+function stdlibChunk(pkg, reach, options, elemAddrTypes, isEmitted) {
+	if (!isEmitted(pkg) || options.checkOnly) return NO_JS;
+	return stdlibJs(
+		pkg,
+		reach.reached,
+		options.natives,
+		elemAddrTypes,
+		options.cacheStats,
+	);
+}
+
 // Replaces each marker with the package's reachable code (no line at all when
 // nothing is reachable) and shifts the source-map lines that follow.  The
 // markers of local packages and of Go-source stdlib packages are replaced in
@@ -552,15 +539,7 @@ function spliceStdlibJs(merged, options) {
 		spliced.add(path ?? userKey);
 		if (path) {
 			const pkg = options.stdlibCache.get(path);
-			const chunk = emitted(pkg)
-				? stdlibJs(
-						pkg,
-						reach.reached,
-						options.natives,
-						elemAddrTypes,
-						options.cacheStats,
-					)
-				: NO_JS;
+			const chunk = stdlibChunk(pkg, reach, options, elemAddrTypes, emitted);
 			for (const h of chunk.helpers) helpers.add(h);
 			place(chunk.js === "" ? [] : chunk.js.split("\n"));
 			continue;

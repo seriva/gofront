@@ -10,6 +10,7 @@ import {
 	isInterfaceType,
 	isPointerToStruct,
 	isStringType,
+	refType,
 	structFieldList,
 	toWasmType,
 } from "./types.js";
@@ -435,16 +436,8 @@ export class MapsEmitter {
 	emitMapMake(mapInfo) {
 		const nBucketsLoc = this.allocLocal(null, "i32");
 		const cLoc = this.allocLocal(null, "i32");
-		const bucketsLoc = this.allocLocal(null, {
-			kind: "ref",
-			nullable: true,
-			typeIndex: mapInfo.bucketsTypeIndex,
-		});
-		const entriesLoc = this.allocLocal(null, {
-			kind: "ref",
-			nullable: true,
-			typeIndex: mapInfo.entriesTypeIndex,
-		});
+		const bucketsLoc = this.allocLocal(null, refType(mapInfo.bucketsTypeIndex));
+		const entriesLoc = this.allocLocal(null, refType(mapInfo.entriesTypeIndex));
 
 		// nBuckets = 16
 		this.pushInstruction({ op: "i32.const", value: 16 });
@@ -626,11 +619,7 @@ export class MapsEmitter {
 		const hLoc = this.allocLocal(null, "i32");
 		const bLoc = this.allocLocal(null, "i32");
 		const idxLoc = this.allocLocal(null, "i32");
-		const entryLoc = this.allocLocal(null, {
-			kind: "ref",
-			nullable: true,
-			typeIndex: mapInfo.entryTypeIndex,
-		});
+		const entryLoc = this.allocLocal(null, refType(mapInfo.entryTypeIndex));
 		const entryKeyLoc = this.allocLocal(null, mapInfo.keyWType);
 
 		// If m == null -> return zero (and false when withOk)
@@ -674,24 +663,18 @@ export class MapsEmitter {
 		const hLoc = this.allocLocal(null, "i32");
 		const bLoc = this.allocLocal(null, "i32");
 		const idxLoc = this.allocLocal(null, "i32");
-		const entryLoc = this.allocLocal(null, {
-			kind: "ref",
-			nullable: true,
-			typeIndex: mapInfo.entryTypeIndex,
-		});
+		const entryLoc = this.allocLocal(null, refType(mapInfo.entryTypeIndex));
 		const newIdxLoc = this.allocLocal(null, "i32");
 		const oldTailLoc = this.allocLocal(null, "i32");
 		const tempLoc = this.allocLocal(null, "i32");
-		const newEntriesLoc = this.allocLocal(null, {
-			kind: "ref",
-			nullable: true,
-			typeIndex: mapInfo.entriesTypeIndex,
-		});
-		const newBucketsLoc = this.allocLocal(null, {
-			kind: "ref",
-			nullable: true,
-			typeIndex: mapInfo.bucketsTypeIndex,
-		});
+		const newEntriesLoc = this.allocLocal(
+			null,
+			refType(mapInfo.entriesTypeIndex),
+		);
+		const newBucketsLoc = this.allocLocal(
+			null,
+			refType(mapInfo.bucketsTypeIndex),
+		);
 		const currLoc = this.allocLocal(null, "i32");
 		const testKeyLoc = this.allocLocal(null, mapInfo.keyWType);
 
@@ -1173,11 +1156,7 @@ export class MapsEmitter {
 		const bLoc = this.allocLocal(null, "i32");
 		const idxLoc = this.allocLocal(null, "i32");
 		const prevLoc = this.allocLocal(null, "i32");
-		const entryLoc = this.allocLocal(null, {
-			kind: "ref",
-			nullable: true,
-			typeIndex: mapInfo.entryTypeIndex,
-		});
+		const entryLoc = this.allocLocal(null, refType(mapInfo.entryTypeIndex));
 		const orderPrevLoc = this.allocLocal(null, "i32");
 		const orderNextLoc = this.allocLocal(null, "i32");
 		const testKeyLoc = this.allocLocal(null, mapInfo.keyWType);
@@ -1400,11 +1379,7 @@ export class MapsEmitter {
 
 	emitMapClear(mapInfo) {
 		const iLoc = this.allocLocal(null, "i32");
-		const entryLoc = this.allocLocal(null, {
-			kind: "ref",
-			nullable: true,
-			typeIndex: mapInfo.entryTypeIndex,
-		});
+		const entryLoc = this.allocLocal(null, refType(mapInfo.entryTypeIndex));
 
 		this.pushInstruction({ op: "local.get", index: 0 });
 		this.pushInstruction("ref.is_null");
@@ -1538,18 +1513,10 @@ export class MapsEmitter {
 			isValues ? mapInfo.valGoType : mapInfo.keyGoType,
 		);
 		const lenLoc = this.allocLocal(null, "i32");
-		const arrLoc = this.allocLocal(null, {
-			kind: "ref",
-			nullable: true,
-			typeIndex: sliceInfo.arrInfo.typeIndex,
-		});
+		const arrLoc = this.allocLocal(null, refType(sliceInfo.arrInfo.typeIndex));
 		const iLoc = this.allocLocal(null, "i32");
 		const idxLoc = this.allocLocal(null, "i32");
-		const entryLoc = this.allocLocal(null, {
-			kind: "ref",
-			nullable: true,
-			typeIndex: mapInfo.entryTypeIndex,
-		});
+		const entryLoc = this.allocLocal(null, refType(mapInfo.entryTypeIndex));
 
 		this.pushInstruction({ op: "local.get", index: 0 });
 		this.pushInstruction("ref.is_null");

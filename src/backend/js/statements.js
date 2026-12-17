@@ -8,7 +8,6 @@ import {
 	isIntRangeType,
 	isMapRangeType,
 	isRangeFor,
-	isSimpleIntRange,
 	isStringRangeType,
 	lhsOperandBinds,
 	loopVarsCapturedInLoop,
@@ -1912,9 +1911,11 @@ export const statementGenMethods = {
 	},
 
 	// An expression statement that opens with `{` (an object literal, which is
-	// how a Go map literal is emitted) would parse as a block: parenthesise it.
+	// how a Go map literal is emitted) would parse as a block, and one that
+	// opens with `function` (a func literal, `_ = func() {}`) as a function
+	// declaration: parenthesise it.
 	_exprStatement(code) {
-		return code.startsWith("{") ? `(${code});` : `${code};`;
+		return /^(\{|(async\s+)?function\b)/.test(code) ? `(${code});` : `${code};`;
 	},
 
 	_rangeExprLimit(iterType, iteree) {
@@ -2206,12 +2207,6 @@ export const statementGenMethods = {
 		this._loopDepth--;
 	},
 
-	// Whether `for i := range n` can be emitted as a plain `for (let i = 0; …)` without hidden registers.
-	_isSimpleIntRange(stmt, name, isAssign) {
-		const boxed = this._isBoxed(stmt.init?.lhs?.[0], name);
-		return isSimpleIntRange(stmt, name, isAssign, boxed);
-	},
-
 	_genIntRangeBody(stmt, name, isAssign) {
 		const wrap = !isAssign && name && this._bodyRedeclares(stmt.body, [name]);
 		if (!wrap) return this.genBlock(stmt.body);
@@ -2227,17 +2222,6 @@ export const statementGenMethods = {
 		const iterType = rangeExpr._coreType ?? rangeExpr._type;
 		const isBig = is64BitInt(iterType);
 		const isTypeParam = rangeExpr._type?.kind === "typeParam";
-		if (
-			this._isSimpleIntRange(stmt, name, isAssign) &&
-			(!isTypeParam || isBig)
-		) {
-			const v = !name || name === "_" ? "_$" : name;
-			const start = isBig ? "0n" : "0";
-			this.line(`for (let ${v} = ${start}; ${v} < ${iteree}; ${v}++) {`);
-			this.indented(() => this.genBlock(stmt.body));
-			this.line("}");
-			return;
-		}
 		this._loopDepth = this._loopDepth ?? 0;
 		const d = this._loopDepth++;
 		const i = `__i${d}`;
@@ -2320,19 +2304,6 @@ export const statementGenMethods = {
 			stores.push([init.lhs[i], `__r${i}$`]);
 			return `__r${i}$`;
 		});
-	},
-
-	// The types of the key and value variables of a `range` expression.
-	_rangeVarTypes(range) {
-		if (range._isIterator) return range._yieldParams ?? [];
-		const t = range.expr?._coreType ?? range.expr?._type;
-		let base = t?.kind === "named" ? t.underlying : t;
-		if (base?.kind === "pointer") base = base.base?.underlying ?? base.base;
-		if (base?.kind === "map") return [base.key, base.value];
-		if (base?.kind === "slice" || base?.kind === "array")
-			return [null, base.elem];
-		if (base?.kind === "chan") return [base.elem];
-		return [];
 	},
 
 	// A short-declared, address-taken range variable binds a temporary and

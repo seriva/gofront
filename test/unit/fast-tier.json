@@ -1365,7 +1365,7 @@
 		],
 		"./wasm/closures.test.js": [
 			"Closure returning multiple values",
-			"a failed desugar leaves no state behind for the next compile",
+			"method-value desugar keeps no state between compiles",
 			"closure capturing and mutating a range value variable",
 			"method value through a pointer to a value-receiver method copies *p",
 			"pointer-receiver method value on a loop var binds that iteration's var (js)",

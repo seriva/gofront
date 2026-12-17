@@ -262,6 +262,16 @@ const CHECK_EXPR_DELEGATE = {
 };
 
 /** @type {ThisType<TypeChecker>} */
+// A `shared.New*` constructor of the built-in `gofront/shared` namespace.
+function isSharedAllocator(ns, field) {
+	return (
+		ns?.kind === "namespace" &&
+		ns.name === "shared" &&
+		ns._builtin === true &&
+		field.startsWith("New")
+	);
+}
+
 export const expressionCheckMethods = {
 	checkExpr(expr, scope) {
 		let t = this._checkExpr(expr, scope);
@@ -414,10 +424,6 @@ export const expressionCheckMethods = {
 						expr._decl = owner.objects.get(expr.name).id;
 					}
 				}
-				// Go-source stdlib loading: record package-scope references so the
-				// loader can mangle them (see compiler.js loadStdlibPackage).
-				if (this._pkgRefs && scope.lookupScope(expr.name) === this.globals)
-					this._pkgRefs.add(`${this._currentFile}:${expr._line}:${expr._col}`);
 				if (
 					(this.target === "wasm" || this.target === "both") &&
 					this._untypedImports.has(expr.name) &&
@@ -890,6 +896,7 @@ export const expressionCheckMethods = {
 		return (
 			(base?.kind === "struct" && base.methods?.has(field)) ||
 			(base?.kind === "simd" && base.methods?.has(field)) ||
+			(base?.kind === "shared" && base.methods?.has(field)) ||
 			(baseType.kind === "named" && baseType.methods?.has(field))
 		);
 	},
@@ -1283,7 +1290,12 @@ export const expressionCheckMethods = {
 
 	_checkSelectorExpr(expr, scope) {
 		const t = this._checkSelectorMember(expr, scope);
-		return this._checkConstLaneValue(expr, expr.expr._type) ?? t;
+		const base = expr.expr._type;
+		return (
+			this._checkConstLaneValue(expr, base) ??
+			this._checkSharedAllocValue(expr, base) ??
+			t
+		);
 	},
 
 	_checkSelectorMember(expr, scope) {
@@ -1919,7 +1931,10 @@ export const expressionCheckMethods = {
 
 	_checkFuncLit(expr, scope) {
 		const savedSharedAlloc = this._sharedAllocOk;
-		this._sharedAllocOk = false;
+		// The forwarder of a `shared.NewX` value holds only the synthesized
+		// call; `_checkSharedAllocValue` applied the allocation-site rule
+		// where the value was written.
+		this._sharedAllocOk = expr._forwarder === true;
 		try {
 			return this._checkFuncLitBody(expr, scope);
 		} finally {
@@ -1939,18 +1954,41 @@ export const expressionCheckMethods = {
 			);
 		}
 		const inner = new Scope(scope);
-		const params = expr.params.map((p) => ({
+		// A forwarder lowering built for a built-in member is checked again
+		// when the package's generics are monomorphised.  It carries resolved
+		// types, not type nodes, and its signature is its `_type`.
+		const sig = expr._forwarder ? expr._type : null;
+		const params = expr.params.map((p, i) => ({
 			name: p.name,
-			type: p.type ? this._paramType(p, scope) : ANY,
+			type: sig ? sig.params[i] : p.type ? this._paramType(p, scope) : ANY,
 			varKind: "parameter",
 			node: p,
 		}));
+		if (sig) {
+			this._bindSignature(inner, params, expr);
+			this._checkFuncLitBlock(expr, inner, sig.returns?.[0] ?? VOID);
+			return sig;
+		}
 		const ret = expr.returnType
 			? this.resolveTypeNode(expr.returnType, scope)
 			: VOID;
 		const results = this._namedResults(expr.returnType, scope);
 		this._bindSignature(inner, [...params, ...(results ?? [])], expr);
 		const bodyRet = results ? copyType(ret, { _hasNamedReturns: true }) : ret;
+		this._checkFuncLitBlock(expr, inner, bodyRet);
+		const paramTypes = expr.params.map((p) =>
+			p.type ? this.resolveTypeNode(p.type, scope) : ANY,
+		);
+		return {
+			kind: "func",
+			params: paramTypes,
+			returns: [ret],
+			variadic: expr.params.at(-1)?.variadic === true,
+			async: expr.async,
+		};
+	},
+
+	_checkFuncLitBlock(expr, inner, bodyRet) {
 		const savedDefer = this._deferCount;
 		const savedLabels = this._labels;
 		const savedJsBody = this._jsCallbackBody;
@@ -1963,16 +2001,6 @@ export const expressionCheckMethods = {
 		this._deferCount = savedDefer;
 		this._labels = savedLabels;
 		this._jsCallbackBody = savedJsBody;
-		const paramTypes = expr.params.map((p) =>
-			p.type ? this.resolveTypeNode(p.type, scope) : ANY,
-		);
-		return {
-			kind: "func",
-			params: paramTypes,
-			returns: [ret],
-			variadic: expr.params.at(-1)?.variadic === true,
-			async: expr.async,
-		};
 	},
 
 	// A complex operand converts to a real type only as an untyped constant
@@ -3088,13 +3116,17 @@ export const expressionCheckMethods = {
 		)
 			return;
 		if (this._sharedAllocOk) return;
+		this._sharedAllocError(f.field, expr);
+	},
+
+	_sharedAllocError(field, node) {
 		const why =
 			this.target === "wasm"
 				? "shared buffers are allocated once at startup"
 				: "shared buffers are allocated once at startup so the code stays portable to wasm packages";
-		this.err(
-			`shared.${f.field} must be called from a package-level var initializer or init(); ${why}`,
-			expr,
+		return this.err(
+			`shared.${field} must be called from a package-level var initializer or init(); ${why}`,
+			node,
 		);
 	},
 
@@ -3321,6 +3353,16 @@ export const expressionCheckMethods = {
 			`${exprText(expr)} cannot be used as a value: lane indexes must be constants, so ${expr.field} can only be called directly`,
 			expr,
 		);
+	},
+
+	// `shared.New*` used as a value (`f := shared.NewFloat32`) follows the
+	// allocation-site rule where it is written, like a call: its forwarder
+	// (`lowerBuiltinValues`) is then checked as an allocation site.  A callee,
+	// an assignment target or an `&` operand (`_nameOk`) is no value.
+	_checkSharedAllocValue(expr, baseType) {
+		if (!isSharedAllocator(baseType, expr.field)) return null;
+		if (expr._genericOk || expr._nameOk || this._sharedAllocOk) return null;
+		return this._sharedAllocError(expr.field, expr);
 	},
 
 	// Lane, WithLane, Swizzle and Shuffle take constant lane indices.

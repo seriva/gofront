@@ -569,16 +569,6 @@ const EXPR_GEN_DELEGATE = {
 	EmbedData: "_genEmbedData",
 };
 
-/** @type {ThisType<CodeGen>} */
-const stdIdent = (name, type) => ({ kind: "Ident", name, _type: type });
-
-// True when a func type mentions a type parameter (a generic stdlib function).
-function hasTypeParamType(t) {
-	return JSON.stringify([t.params, t.returns], (k, v) =>
-		k.startsWith("_") || k === "underlying" ? undefined : v,
-	).includes('"typeParam"');
-}
-
 // Complex constant arithmetic on [re, im] pairs.
 const COMPLEX_CONST_OPS = {
 	"+": (a, b) => [a[0] + b[0], a[1] + b[1]],
@@ -1651,7 +1641,6 @@ export const expressionGenMethods = {
 					: null;
 			return this._importedBoxRead(expr, lit64 ?? expr._stdName);
 		}
-		if (this._isStdlibFuncValue(expr)) return this._genStdlibFuncValue(expr);
 		if (expr._isMethodExpr) return this._genMethodExprValue(expr);
 		const namedValue = this._genNamedMethodValue(expr);
 		if (namedValue !== undefined) return namedValue;
@@ -1737,60 +1726,6 @@ export const expressionGenMethods = {
 		if (/^[\w$]+$/.test(base)) return `${sel}?.bind(${base})`;
 		const m = sel.slice(base.length);
 		return `((__r) => __r${m}?.bind(__r))(${base})`;
-	},
-
-	// `pkg.Fn` used as a value (not called): a stdlib function is inlined at
-	// its call sites, so a value is an arrow function that makes that call.
-	// `.d.ts` declaration values (`_dtsType`) are real JS objects, not inlined
-	// stdlib packages, so `window.matchMedia != nil` must read the property.
-	_isStdlibFuncValue(expr) {
-		const t = expr._type;
-		if (
-			this._nodeFlag("callee", expr) ||
-			t?.kind !== "func" ||
-			expr._isMethodExpr
-		)
-			return false;
-		// A function a `.d.ts` declares is JavaScript, never inlined.
-		if (t._hostFunc) return false;
-		const ns = expr.expr;
-		if (
-			ns?.kind !== "Ident" ||
-			ns._type?.kind !== "namespace" ||
-			ns._type._dtsType
-		)
-			return false;
-		return !this.bundledPackages.has(ns.name) && !hasTypeParamType(t);
-	},
-
-	_genStdlibFuncValue(expr) {
-		const t = expr._type;
-		const ps = t.params ?? [];
-		const nFixed = t.variadic && ps.length > 0 ? ps.length - 1 : ps.length;
-		const fixed = ps.slice(0, nFixed).map((p, i) => stdIdent(`__a${i}`, p));
-		const names = fixed.map((a) => a.name);
-		const callee = this._derive(expr);
-		const callJs = (args) =>
-			this._withNodeFlag("callee", callee, () =>
-				this.genExpr({
-					kind: "CallExpr",
-					func: callee,
-					args,
-					_type: t.returns?.[0] ?? { kind: "basic", name: "void" },
-				}),
-			);
-		if (nFixed === ps.length)
-			return `((${names.join(", ")}) => ${callJs(fixed)})`;
-		// Stdlib calls are inlined per operand count, so dispatch on it.
-		const rest = `__a${nFixed}`;
-		let body = `(() => { throw new Error("too many arguments in call to ${expr.expr.name}.${expr.field}"); })()`;
-		for (let k = 8; k >= 0; k--) {
-			const extra = Array.from({ length: k }, (_, i) =>
-				stdIdent(`${rest}[${i}]`, ps[nFixed]),
-			);
-			body = `${rest}.length === ${k} ? ${callJs([...fixed, ...extra])} : ${body}`;
-		}
-		return `((${[...names, `...${rest}`].join(", ")}) => ${body})`;
 	},
 
 	// A promoted field (`o.A` with embedded `In`) lives on the embedded value
@@ -3332,27 +3267,6 @@ export const expressionGenMethods = {
 		}
 		if (/^(simd\.)?(F32x4|Mask32x4)$/.test(recvName ?? "")) {
 			return this._genSimdReceiverCall(expr, recvName.endsWith("Mask32x4"));
-		}
-		if (recvName === "sync.Mutex" || recvName === "sync.RWMutex") {
-			if (expr.func.field === "TryLock" || expr.func.field === "TryRLock")
-				return "true";
-			if (expr.func.field === "RLocker") return "({ Lock() {}, Unlock() {} })";
-			return "(void 0)";
-		}
-		if (recvName === "sync.Once" && expr.func.field === "Do") {
-			const recv = this.genExpr(expr.func.expr);
-			const f = this.genExpr(expr.args[0]);
-			return `((o, fn) => { if (!o.done) { o.done = 1; fn(); } })(${recv}, ${f})`;
-		}
-		if (recvName === "sync.WaitGroup") {
-			const recv = this.genExpr(expr.func.expr);
-			if (expr.func.field === "Add") {
-				return `((wg, d) => { wg.counter = (wg.counter || 0) + d; })(${recv}, ${this.genExpr(expr.args[0])})`;
-			}
-			if (expr.func.field === "Done") {
-				return `((wg) => { wg.counter = (wg.counter || 0) - 1; })(${recv})`;
-			}
-			if (expr.func.field === "Wait") return "(void 0)";
 		}
 		return undefined;
 	},

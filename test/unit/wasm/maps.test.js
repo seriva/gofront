@@ -6,6 +6,7 @@ import {
 	assertEqual,
 	assertJsProgramOutput,
 	assertProgramOutput,
+	assertWasmProgramOutput,
 	compile,
 	compileHybrid,
 	compileHybridProject,
@@ -1136,5 +1137,83 @@ func main() {
 }
 `,
 		"10 20\n2 1\n2 1\n2 1\n",
+	);
+});
+
+section("WASM Maps — map types from non-function decls and lifted bodies");
+
+test("a map type only in a package-level var without initializer registers", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+var m map[string]int
+
+func main() {
+	fmt.Println(len(m), m["missing"])
+}
+`,
+		"0 0\n",
+	);
+});
+
+test("a map type only in a method signature registers", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type T struct{}
+
+func (t T) Keys() map[string]int {
+	return nil
+}
+
+func main() {
+	var t T
+	fmt.Println(len(t.Keys()))
+}
+`,
+		"0\n",
+	);
+});
+
+test("a map type only in a closure registers", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	f := func() map[string]int {
+		m := make(map[string]int)
+		m["x"] = 1
+		return m
+	}
+	m := f()
+	fmt.Println(len(m), m["x"])
+}
+`,
+		"1 1\n",
+	);
+});
+
+test("a map type only in a generic instance registers", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+func NewMap[V any](n int) map[string]V {
+	m := make(map[string]V)
+	return m
+}
+
+func main() {
+	fmt.Println(len(NewMap[int](3)))
+}
+`,
+		"0\n",
 	);
 });

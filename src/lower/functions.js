@@ -1,7 +1,13 @@
 // src/lower/functions.js
 // Analyzes function signatures, named returns and defer structures.
 
-import { forEachChild, hasCallOrReceive, someChild } from "./walk.js";
+import { isVoid } from "../typechecker/types.js";
+import {
+	forEachChild,
+	hasCallOrReceive,
+	mapChildren,
+	someChild,
+} from "./walk.js";
 
 export function extractNamedReturns(decl) {
 	const named = decl?.returnType?._namedReturns;
@@ -522,4 +528,273 @@ function splitForwardedReturn(stmt, ctx) {
 	if (Array.isArray(stmt._types))
 		stmt._types = split.operands.map((o) => o._type);
 	return split.define;
+}
+
+// --- Built-in members used as values -------------------------------------
+// `simd` and `shared` members have code only at call sites (each backend
+// inlines them there).  A member that is not called is replaced by a typed
+// func literal that calls it, so both backends only ever see direct calls.
+// Fixed arity suffices: no built-in member is variadic, takes a callback,
+// returns several values or has type parameters.
+
+function ident(name, type, at) {
+	return { kind: "Ident", name, _type: type, _line: at._line, _col: at._col };
+}
+
+const isNoResult = (t) => !t || isVoid(t);
+
+// The built-in named type (`simd.F32x4`, `shared.Float32`) `t` is or points
+// to, else null.  A user type defined over one is a different type.
+function builtinRecvType(t) {
+	if (t?.kind === "pointer") t = t.base;
+	if (t?.kind !== "named" || !/^(simd|shared)\./.test(t.name)) return null;
+	const k = t.underlying?.kind;
+	return k === "simd" || k === "shared" ? t : null;
+}
+
+// A function of the `gofront/simd` or `gofront/shared` namespace itself,
+// however it is imported: a user package may share its name.
+function isBuiltinPackageFunc(node) {
+	const ns = node.expr;
+	return (
+		node.kind === "SelectorExpr" &&
+		node._type?.kind === "func" &&
+		!node._isMethodExpr &&
+		!node._stdName &&
+		ns?.kind === "Ident" &&
+		ns._type?.kind === "namespace" &&
+		ns._type._builtin === true
+	);
+}
+
+// `*recv` for a pointer receiver (built-in methods take their receiver by
+// value), else `recv`.
+function derefRecv(recv, at) {
+	if (recv._type?.kind !== "pointer") return recv;
+	return {
+		kind: "UnaryExpr",
+		op: "*",
+		operand: recv,
+		_type: recv._type.base,
+		_line: at._line,
+		_col: at._col,
+	};
+}
+
+// The call `recv.M(args)` through a method type `fnType` (receiver excluded).
+function builtinMethodCall(sel, recv, args, fnType) {
+	const result = fnType.returns?.[0];
+	return {
+		kind: "CallExpr",
+		func: {
+			kind: "SelectorExpr",
+			expr: derefRecv(recv, sel),
+			field: sel.field,
+			_type: fnType,
+			_line: sel._line,
+			_col: sel._col,
+		},
+		args,
+		_type: isNoResult(result) ? { kind: "basic", name: "void" } : result,
+		_line: sel._line,
+		_col: sel._col,
+	};
+}
+
+// `func(<names[0]> P0, …) R { return makeCall(<names…>) }` for `fnType`.
+// Its params and result hold resolved types, and `_forwarder` tells a later
+// check (after monomorphisation) to take its signature from `_type`.
+function forwarderLit(fnType, at, names, makeCall) {
+	const ps = fnType.params ?? [];
+	const result = fnType.returns?.[0];
+	const noResult = isNoResult(result);
+	const call = makeCall(ps.map((t, i) => ident(names[i], t, at)));
+	const stmts = noResult
+		? [
+				{ kind: "ExprStmt", expr: call },
+				{ kind: "ReturnStmt", values: [] },
+			]
+		: [{ kind: "ReturnStmt", values: [call] }];
+	return {
+		kind: "FuncLit",
+		params: ps.map((t, i) => ({ name: names[i], type: t })),
+		returnType: noResult ? null : result,
+		body: { kind: "Block", stmts },
+		_type: fnType,
+		_forwarder: true,
+		_line: at._line,
+		_col: at._col,
+	};
+}
+
+const argNames = (n, from = 0) =>
+	Array.from({ length: n }, (_, i) => `a$${i + from}`);
+
+// The method type of `sel` (a method expression `func(recv, …)`) without
+// its receiver.
+function methodTypeOf(fnType) {
+	return {
+		kind: "func",
+		params: fnType.params.slice(1),
+		returns: fnType.returns,
+		variadic: fnType.variadic,
+	};
+}
+
+// `func(r$N T, a$0 P0, …) R { return r$N.M(a$0, …) }` for a method expression.
+function methodExprLit(sel, ctx) {
+	const fnType = sel._type;
+	const recvName = `r$${ctx.recvCounter++}`;
+	const names = [recvName, ...argNames(fnType.params.length - 1)];
+	return forwarderLit(fnType, sel, names, ([recv, ...rest]) =>
+		builtinMethodCall(sel, recv, rest, methodTypeOf(fnType)),
+	);
+}
+
+// `func(r$N T) func(P0, …) R { return func(a$0 P0, …) R { return r$N.M(…) } }(recv)`:
+// the receiver is evaluated once, when the method value is.
+function methodValueCall(sel, recv, ctx) {
+	const fnType = sel._type;
+	// `p.M` with a pointer receiver binds a copy of `*p`.
+	const recvArg = derefRecv(recv, sel);
+	const recvType = recvArg._type;
+	const recvName = `r$${ctx.recvCounter++}`;
+	const inner = forwarderLit(
+		fnType,
+		sel,
+		argNames(fnType.params?.length ?? 0),
+		(args) =>
+			builtinMethodCall(sel, ident(recvName, recvType, sel), args, fnType),
+	);
+	return {
+		kind: "CallExpr",
+		func: {
+			kind: "FuncLit",
+			params: [{ name: recvName, type: recvType }],
+			returnType: fnType,
+			body: { kind: "Block", stmts: [{ kind: "ReturnStmt", values: [inner] }] },
+			_type: { kind: "func", params: [recvType], returns: [fnType] },
+			_forwarder: true,
+			_line: sel._line,
+			_col: sel._col,
+		},
+		args: [recvArg],
+		_type: fnType,
+		_line: sel._line,
+		_col: sel._col,
+	};
+}
+
+/**
+ * Rewrites every built-in (`simd`/`shared`) function value, method value and
+ * method expression (as a value or a direct call) into forwarding func
+ * literals and direct method calls, in place.
+ */
+export function lowerBuiltinValues(programOrPrograms) {
+	const programs = Array.isArray(programOrPrograms)
+		? programOrPrograms
+		: [programOrPrograms];
+	const ctx = { recvCounter: 0 };
+	for (const program of programs)
+		for (const d of program?.decls ?? []) lowerBuiltinIn(d, ctx);
+}
+
+// The forwarder for the built-in package function `node` used as a value.
+function packageFuncLit(node) {
+	const t = node._type;
+	const result = t.returns?.[0];
+	return forwarderLit(t, node, argNames(t.params?.length ?? 0), (args) => ({
+		kind: "CallExpr",
+		func: node,
+		args,
+		_type: isNoResult(result) ? { kind: "basic", name: "void" } : result,
+		_line: node._line,
+		_col: node._col,
+	}));
+}
+
+function rewriteBuiltinSelector(node, isCallee, ctx) {
+	if (isCallee) return null;
+	if (isBuiltinPackageFunc(node)) return packageFuncLit(node);
+	if (node._isMethodExpr)
+		return builtinRecvType(node._methodExprRecv)
+			? methodExprLit(node, ctx)
+			: null;
+	if (
+		node._isMethodValue &&
+		node._type?.kind === "func" &&
+		builtinRecvType(node.expr?._type)
+	) {
+		lowerBuiltinIn(node, ctx);
+		return methodValueCall(node, node.expr, ctx);
+	}
+	return null;
+}
+
+// The forwarder a direct call to the built-in member `f` can call instead,
+// or null: a method expression, a method of a built-in value (`recv.M`) or a
+// package function each get the literal they get as a value.
+function builtinCallee(f, ctx) {
+	if (f?.kind !== "SelectorExpr") return null;
+	if (f._isMethodExpr)
+		return builtinRecvType(f._methodExprRecv) ? methodExprLit(f, ctx) : null;
+	if (isBuiltinPackageFunc(f)) return packageFuncLit(f);
+	if (f._type?.kind === "func" && builtinRecvType(f.expr?._type))
+		return methodValueCall(f, f.expr, ctx);
+	return null;
+}
+
+// A direct call to a built-in member.  Built-in members are inlined per
+// operand, so a call whose operands come from one multi-value call
+// (`simd.NewF32x4(quad())`) calls the member's forwarder with them instead,
+// which keeps Go's evaluation order (receiver, then operands).  Otherwise
+// `T.M(recv, args)` becomes `recv.M(args)`, and `p.M(args)` through a
+// pointer to a built-in value becomes `(*p).M(args)`.
+function rewriteBuiltinCall(node, ctx) {
+	const f = node.func;
+	if (f?.kind !== "SelectorExpr") return null;
+	if (node._multiForward) {
+		if (f.expr) lowerBuiltinIn(f.expr, ctx);
+		const callee = builtinCallee(f, ctx);
+		if (!callee) return null;
+		lowerBuiltinIn(node.args, ctx);
+		node.func = callee;
+		return node;
+	}
+	if (f._isMethodExpr) {
+		if (!builtinRecvType(f._methodExprRecv) || !(node.args?.length > 0))
+			return null;
+		lowerBuiltinIn(node.args, ctx);
+		const [recv, ...rest] = node.args;
+		const call = builtinMethodCall(f, recv, rest, methodTypeOf(f._type));
+		call._type = node._type;
+		return call;
+	}
+	if (f.expr?._type?.kind === "pointer" && builtinRecvType(f.expr._type))
+		f.expr = derefRecv(f.expr, f);
+	return null;
+}
+
+// The replacement for `node`, or null.  Operands are rewritten before they
+// are wrapped, and a synthesized literal is never walked, so the call inside
+// it keeps its member as the callee.
+function rewriteBuiltin(node, isCallee, ctx) {
+	if (node.kind === "SelectorExpr")
+		return rewriteBuiltinSelector(node, isCallee, ctx);
+	if (node.kind === "CallExpr") return rewriteBuiltinCall(node, ctx);
+	return null;
+}
+
+function lowerBuiltinIn(node, ctx) {
+	mapChildren(node, (child, key) => {
+		if (!child || typeof child !== "object" || Array.isArray(child)) {
+			if (Array.isArray(child)) lowerBuiltinIn(child, ctx);
+			return child;
+		}
+		const isCallee = node.kind === "CallExpr" && key === "func";
+		const rewritten = rewriteBuiltin(child, isCallee, ctx);
+		if (rewritten) return rewritten;
+		lowerBuiltinIn(child, ctx);
+		return child;
+	});
 }

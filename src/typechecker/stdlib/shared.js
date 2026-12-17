@@ -50,6 +50,9 @@ export function setupSharedGlobals(globals, types) {
 		name: "shared",
 		members,
 		_kinds: kinds,
+		// A built-in namespace: its members have code only at call sites. A
+		// user package may share its name.
+		_builtin: true,
 	});
 }
 

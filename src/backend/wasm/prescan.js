@@ -17,7 +17,7 @@ import {
 } from "./types.js";
 
 export function hasErrorUsage(programs) {
-	// `error` is the universe interface by name (see `isErrorType`).
+	// `error` is the universe interface by name (see the universe-`error` note in types.js).
 	const isError = (n) =>
 		(n.kind === "Ident" ||
 			n.kind === "TypeName" ||

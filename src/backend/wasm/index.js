@@ -1,6 +1,7 @@
 // src/backend/wasm/index.js
 // WASM Backend compiler entry point: lowered AST + types -> Module IR -> binary / WAT.
 
+import { lowerBuiltinValues } from "../../lower/functions.js";
 import { lower, lowerFunction } from "../../lower/index.js";
 import {
 	getOrCreateIteratorFuncLit,
@@ -341,9 +342,12 @@ export function compileWasmModule(programs, checker, options) {
 		resolvedChecker = mono.checker;
 	}
 	// Variadic parameters become slices (after monomorphisation: concrete types).
-	// Method expressions become method calls or forwarding func literals,
+	// Built-in members used as values get their own forwarders first (a caller
+	// that skipped `prepareLoweredPrograms` has not lowered them), so the
+	// method expressions left become method calls or forwarding func literals,
 	// before variadics so a variadic method's forwarder packs its arguments.
-	desugarMethodExprs(progs, options.bundledPackages);
+	lowerBuiltinValues(progs);
+	desugarMethodExprs(progs);
 	desugarVariadics(progs);
 	const lowerResult = lower(progs, resolvedChecker);
 
@@ -699,6 +703,10 @@ function addMapHelperDecls(funcDecls, progs, mod, checker) {
 	}
 	for (const p of progs) {
 		for (const d of p.decls ?? []) {
+			// Function and method bodies, params and return types are the same
+			// objects already in `funcDecls`, scanned by the loop above; only
+			// non-function decls (vars, types, ...) need this pass.
+			if (d.kind === "FuncDecl" || d.kind === "MethodDecl") continue;
 			scanMapTypes(d, mod, checker);
 		}
 	}

@@ -1,7 +1,7 @@
 # Built-in Values, Compiler Size & Stdlib Speed — Design Plan
 
 **Version:** v2.3.0  
-**Status:** Draft  
+**Status:** Completed (2026-12-17)  
 **Base branch:** main  
 **Related:** Source: compiler audit 2026-12-14 on `main` `35ec5b33` (CPU profiles of every example build, `check example/...` and the `hybrid` warm rebuild; full-suite V8 coverage, 9,366/9,366 passing; duplicate-block, dead-export and function-length scans). Predecessor: [build-and-test-speed-plan.md](build-and-test-speed-plan.md) (its two deferred rows — cross-compile caching of emitted WASM and of stdlib lowering — are still deferred here, re-measured). Sibling: [follow-ups-2026-12-11-plan.md](follow-ups-2026-12-11-plan.md) (Draft; also edits `src/backend/wasm/emit-*.js` and `src/backend/js/expressions.js`: whichever plan runs second rebases Phases 3–5).  
 **Release note:** Using a `gofront/simd` or `gofront/shared` function or method as a value (`f := v.Add`, `simd.F32x4.Add`, `b.Subarray`) now works on both targets instead of crashing, and `simd` members that need constant lane indexes are rejected with a clear error unless called directly. Cold builds are about 10% faster and `gofront check` about 15–20% faster.  
@@ -171,79 +171,79 @@ JS: `_genReceiverTypeCall` (`src/backend/js/expressions.js:3033`) handles `simd`
   - Files: `src/typechecker/expressions.js`, `docs/hybrid-wasm.md`
   - Test: `test/unit/wasm/simd.test.js` (failing first: for targets `js`, `wasm`, `both`, `assertErrorContains(errors, "lane indexes must be constants")` for `sh := simd.Shuffle`, `l := a.Lane`, `w := a.WithLane`, `sw := a.Swizzle`, `ml := m.Lane`, `le := simd.F32x4.Lane`, `simd.F32x4.Lane(a, 1)`, `(*simd.F32x4).Lane`, `p := &a; _ = p.Lane`, and `apply(a.Lane)`; controls: direct calls with constant lanes still compile, `a.Lane(i)` and `p := &a; p.Lane(i)` report `lane index must be a constant integer`)
   - Done when: one `SIMD_CONST_LANE_MEMBERS` table feeds `_checkSimdLaneArgs` (`:3277`) and `_checkConstLaneValue(expr, baseType)` (called in `_checkSelectorExpr` both before `if (mExpr) return mExpr;` at `:1285` and after `fieldType` at `:1295`, rejecting `expr._isMethodExpr || !expr._genericOk`, with `_isSimdType` at `:3310` unwrapping `pointer`); all listed forms report a positioned error on all three targets; the simd section of `docs/hybrid-wasm.md` states that these members must be called directly.
-- [ ] Task 1.2: Target-independent forwarders for built-in package functions
+- [x] Task 1.2: Target-independent forwarders for built-in package functions
   - Files: `src/lower/functions.js`, `src/lower/index.js`
   - Test: `test/unit/wasm/simd.test.js` (failing first: `sp := simd.Splat; n := simd.NewF32x4; println(sp(3).Sum(), n(1, 2, 3, 4).Sum())` prints `12 10` on `js` and `wasm`; `var f = shared.NewFloat32` at package level then `len(f(4))` prints `4` on both; `st := simd.StoreF32x4` void-returning function value works on both)
   - Done when: `lowerBuiltinValues(programs)` in `src/lower/functions.js` (called from `prepareLoweredPrograms` and `lower()` in `src/lower/index.js`) rewrites non-callee `simd`/`shared` namespace `SelectorExpr`s (including in `VarDecl` initializers) into typed `FuncLit`s without recursing into synthesized bodies; `node test/unit/run.js wasm/simd.test.js wasm/shared.test.js` passes; example hashes unchanged.
-- [ ] Task 1.3: Forwarders for built-in method values and method expressions
+- [x] Task 1.3: Forwarders for built-in method values and method expressions
   - Files: `src/typechecker/expressions.js`, `src/lower/functions.js`
   - Test: `test/unit/wasm/simd.test.js` and `test/unit/wasm/shared.test.js` (failing first, same output on `js` and `wasm`: `f := a.Add` → `20`, `f := a.Sum` → `10`, `simd.F32x4.Add` value and direct call `simd.F32x4.Add(a, a)` → `20`, `b := m.Bits` → `5`, two method values of different built-in types in one function (`fa := a.Add; fm := m.Bits`) → `20 5`, `f := buf.Subarray; len(f(1, 3))` → `2`, `shared.Float32.Subarray` value and direct call `shared.Float32.Subarray(buf, 1, 3)` → `2`; a receiver with a side effect (`next().Add` with a counting `next`) is evaluated once)
   - Done when: `_isStructOrNamedMethod` (`src/typechecker/expressions.js:875`) includes `(base?.kind === "shared" && base.methods?.has(field))`; `lowerBuiltinValues` handles built-in direct method-expr calls, method-expr values, and method values with per-pass `r$N` receiver names (rewriting `recv`/`args` before wrapping, never recursing into synthesized bodies); `node test/unit/run.js wasm/simd.test.js wasm/shared.test.js` passes.
-- [ ] Task 1.4: Delete obsolete backend stdlib-value forwarders
+- [x] Task 1.4: Delete obsolete backend stdlib-value forwarders
   - Files: `src/backend/wasm/method-expr.js`, `src/backend/js/expressions.js`
   - Test: none new (covered by Tasks 1.2–1.3); `node test/unit/run.js wasm/simd.test.js wasm/shared.test.js` and `npm run check` stay green
   - Done when: in `src/backend/wasm/method-expr.js`, delete ONLY `isStdlibFuncValue`, `hasTypeParam`, `MAX_FORWARDED_VARIADIC`, `INT_TYPE`, `intLit`, `lineInfo`, `typedCall`, `callStmts`, `operandCountBranch`, `tooManyOperands`, `variadicDispatch`, `stdlibFuncLit`, `assertForwardable`, `rewriteStdlibValue` (keep `typeToTypeNode`, `noResult`, `returnTypeNode`, `ident`, `methodCall`, `forwardingFuncLit`, `isInterfaceRecv`, `methodValueLit`, `typedNilReceiver`, `rewriteMethods`, `desugarMethodExprs`, `desugar`, and simplify `rewrite` to call `rewriteMethods`); in `src/backend/js/expressions.js`, delete `stdIdent` (`:572`), `hasTypeParamType` (`:575`), `_isStdlibFuncValue` (`:1723`), `_genStdlibFuncValue` (`:1743`), and the `:1631` dispatch line; example hashes unchanged.
 
 ### Phase 2: Stdlib checked once; check mode skips stdlib JS (roots `stdlib-probe-pass`, `check-emits-stdlib-js`)
-- [ ] Task 2.1: `mangleStdlibNames` on the local-package renamers
+- [x] Task 2.1: `mangleStdlibNames` on the local-package renamers
   - Files: `src/link/pkg-names.js`
   - Test: `test/unit/compiler/link.test.js` (failing first, direct unit tests of `mangleStdlibNames(programs, suffix)`: top-level types and values get `suffix`; a local `x := 1` shadowing a package `var x` keeps its name; a struct-literal key `T{N: 1}` keeps `N` while a map literal `map[int]int{N: 1}` with package const `N` uses `N$$pkg`; a type parameter `T` shadowing package type `T` is not renamed; methods and `init` keep their names)
   - Done when: `mangleStdlibNames(programs, suffix)` is exported (4-step order: collect `{ values, types }` → rename types via `renameTypeRefs` → build `mode = { typeDecls: topLevelTypeDecls(programs) }` and rename values via `renameValues(..., true)` → return `{ values, types }`) and its unit cases pass (not yet wired in).
-- [ ] Task 2.2: Build each stdlib package in one check
+- [x] Task 2.2: Build each stdlib package in one check
   - Files: `src/link/stdlib.js`, `src/link/pkg-names.js`, `src/typechecker/expressions.js`
   - Test: `test/unit/compiler/stdlib-go.test.js` (failing first: a spy on `TypeChecker.prototype.checkBody` counts exactly 1 call per reached body of a temp `stdlibRoot` package — 2 today; end-to-end temp `stdlibRoot` cases covering local shadowing, struct-vs-map composite-literal keys, type-param shadowing, and `init`; a type error in a reached stdlib body still fails the importing build with the same message) and `test/unit/compiler/link.test.js` (migrate the 4 `mangleStdlibAst` tests at `:324-372` and `:575-620` to `mangleStdlibNames`, keeping their exact test names so `test/unit/fast-tier.json` stays valid)
   - Done when: `buildStdlibPackage` (`stdlib.js:375`) parses and `checkAll`s once and `installLazyBodies` (`:216`) runs without `probe`/`mangleBody`; `probeStdlibPackage` (`stdlib.js:188-203`), `mangleStdlibAst`/`mangleBody` import & re-export (`stdlib.js:39,46`), `pkg-names.js:121-207`, and `_pkgRefs` (`expressions.js:403-406`) are deleted; example hashes unchanged; gom cold build best-of-5 ≥ 10% faster than base (PR body).
-- [ ] Task 2.3: `checkOnly` skips stdlib JS generation
+- [x] Task 2.3: `checkOnly` skips stdlib JS generation
   - Files: `src/cli/cli-core.js`, `src/link/stdlib.js`
   - Test: `test/unit/cli/check-all-packages.test.js` (failing first: `handleCheck` on a package importing `fmt` leaves `defaultPackageCache.stats.stdlibJsMisses`/`stdlibJsHits` unchanged; control: `gofront build` of the same package increments them; a temp `stdlibRoot` body error reached by `handleCheck(..., { stdlibRoot })` still makes the check fail)
   - Done when: `handleCheck` (`cli-core.js:633,668`) and legacy `--check` (`:1109`) pass `checkOnly`, `runCompile` (`:57-65`) forwards `checkOnly` and `stdlibRoot`, and `spliceStdlibJs` (`stdlib.js:555`) guards `stdlibJs` with `emitted(pkg) && !options.checkOnly`; `node src/index.js check example/...` best-of-5 ≥ 15% faster than base (PR body).
 
 ### Phase 3: WASM assignment emitter and map scan (roots `incdec-compound-fork`, `double-map-scan`)
-- [ ] Task 3.1: Extract `_emitTargetUpdate` from `_emitCompoundAssignBound`
+- [x] Task 3.1: Extract `_emitTargetUpdate` from `_emitCompoundAssignBound`
   - Files: `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/wasm/scalars.test.js` (characterization, passes before and after: `++`, `--` and `+= 1` on a local, boxed local, package var, struct field, field through a pointer, map element, slice element, array element, `*p` scalar and a `shared.Int8`/`shared.Float32` element, over `int8` (wraps at 127), `uint16`, `int64`, `float32`, plus `x /= y` and `x <<= y` on locals/boxed locals, print the expected values on `wasm`)
   - Done when: `_emitTargetUpdate(l, emitStep)` holds the 5 shared target branches (`SelectorExpr`, `IndexExpr` [map / shared passing `site = "shared"` / slice-or-array], scalar `*p`, boxed `Ident`, unboxed `Ident`) extracted verbatim from `_emitCompoundAssignBound` (`:3014-3287`), `_emitCompoundAssignBound` keeps `isComplex(l._type)` (`:2976-3012`) and `Ident` `/`/`%`/`<<`/`>>` (`:3223-3246`, `:3268-3272`) and delegates the rest to `_emitTargetUpdate`; `emitIncDecStmt` is untouched in this commit; example hashes and `wasm/golden.test.js` unchanged.
-- [ ] Task 3.2: Route `emitIncDecStmt` through `_emitTargetUpdate`
+- [x] Task 3.2: Route `emitIncDecStmt` through `_emitTargetUpdate`
   - Files: `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/wasm/scalars.test.js` (Task 3.1 characterization suite stays green)
   - Done when: `emitIncDecStmt` (`:3289-3533`) is ≤ 15 lines (`if (stmt._complexIncDec)` delegation + one `_emitTargetUpdate(expr, (wType, goType, site) => ...)` call keeping unwrapped `i32.const 1` / `f32|f64.const 1.0` + `add`/`sub` for `site === "shared"` and `this._emitIncDecStep(op, wType, goType)` elsewhere); example hashes and `wasm/golden.test.js` unchanged.
-- [ ] Task 3.3: Scan function bodies for map types once
+- [x] Task 3.3: Scan function bodies for map types once
   - Files: `src/backend/wasm/index.js`
   - Test: `test/unit/wasm/maps.test.js` (characterization: a map type that appears only in a package-level `var m map[string]int` without initializer, only in a method signature, only in a closure, and only in a generic instance compiles and runs on `wasm`)
   - Done when: the `progs` loop of `addMapHelperDecls` (`:700-704`) skips `d.kind === "FuncDecl" || d.kind === "MethodDecl"`; example hashes unchanged.
 
 ### Phase 4: One WASM ref-type constructor (root `inline-ref-literals`)
-- [ ] Task 4.1: `refType` and the type/module/shared emitters
+- [x] Task 4.1: `refType` and the type/module/shared emitters
   - Files: `src/backend/wasm/types.js`, `src/backend/wasm/module-emitter.js`, `src/backend/wasm/emit-shared.js`
   - Test: `test/unit/wasm/wat.test.js` (failing first: `refType(3)` deep-equals `{ kind: "ref", nullable: true, typeIndex: 3 }` with no `typeName` key; `refType(3, "S", false)` sets both; a source scan finds no `typeIndex`-bearing `kind: "ref"` object literal in the converted files outside `refType`)
   - Done when: `refType` is exported from `types.js`, all 14 `typeIndex` ref literals in `types.js` (keeping the 10 abstract `heapType` refs), all 15 in `module-emitter.js` (note `:927` is the sole `nullable: false` site → `refType(funcTypeIndex, undefined, false)`), and both in `emit-shared.js` use `refType`; example hashes and `wasm/golden.test.js` unchanged.
-- [ ] Task 4.2: Expression emitter
+- [x] Task 4.2: Expression emitter
   - Files: `src/backend/wasm/emit-exprs.js`
   - Test: `test/unit/wasm/wat.test.js` (source scan extended to `emit-exprs.js`, failing first)
   - Done when: all 34 `typeIndex` ref literals in `emit-exprs.js` use `refType`; example hashes unchanged.
-- [ ] Task 4.3: Statement emitter
+- [x] Task 4.3: Statement emitter
   - Files: `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/wasm/wat.test.js` (source scan extended to `emit-stmts.js`, failing first)
   - Done when: all 24 `typeIndex` ref literals in `emit-stmts.js` (including the shorthand `{ kind: "ref", nullable: true, typeIndex }`) use `refType`; example hashes unchanged.
-- [ ] Task 4.4: Builtin and function emitters
+- [x] Task 4.4: Builtin and function emitters
   - Files: `src/backend/wasm/emit-builtins.js`, `src/backend/wasm/emit.js`
   - Test: `test/unit/wasm/wat.test.js` (source scan extended to `emit-builtins.js` and `emit.js`, failing first)
   - Done when: all 17 `typeIndex` ref literals in `emit-builtins.js` and all 9 in `emit.js` use `refType`; example hashes unchanged.
-- [ ] Task 4.5: Map, boundary and SIMD emitters
+- [x] Task 4.5: Map, boundary and SIMD emitters
   - Files: `src/backend/wasm/emit-maps.js`, `src/backend/wasm/boundary.js`, `src/backend/wasm/stdlib/simd.js`
   - Test: `test/unit/wasm/wat.test.js` (source scan widened recursively to every `.js` file under `src/backend/wasm/`, failing first)
   - Done when: all 10 `typeIndex` ref literals in `emit-maps.js`, 6 in `boundary.js`, and 1 in `src/backend/wasm/stdlib/simd.js` (`:381`) use `refType`, and the scan over the whole WASM backend finds no `typeIndex`-bearing `kind: "ref"` literal outside `refType`; example hashes unchanged.
 
 ### Phase 5: Delete unreachable code (root `unreachable-paths`)
-- [ ] Task 5.1: Checker: the empty `WASM_STDLIB_MEMBERS` gate
+- [x] Task 5.1: Checker: the empty `WASM_STDLIB_MEMBERS` gate
   - Files: `src/typechecker/types.js`, `src/typechecker/resolve.js`
   - Test: none new (a guard on a never-filled `Map`; Verified Gaps); `node test/unit/run.js wasm/stdlib.test.js compiler/targets.test.js` stays green
   - Done when: `WASM_STDLIB_MEMBERS` (`types.js:242`, `resolve.js:42`) and its branch in `_namespaceMemberType` (`resolve.js:2642-2656`) are gone; example hashes unchanged.
-- [ ] Task 5.2: JS backend: dead range path, `_rangeVarTypes`, `sync.*` intrinsics
+- [x] Task 5.2: JS backend: dead range path, `_rangeVarTypes`, `sync.*` intrinsics
   - Files: `src/backend/js/statements.js`, `src/lower/range.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/language/loops.test.js` (characterization: `for i := range 10` / `range n` with `i` reassigned in the body, captured by a closure, shadowed by `i := …`, and `_`, on `js` and `both`)
   - Done when: `isSimpleIntRange` (`range.js:155`), `nodeAssigns` (`range.js:125`) and the now-unused `someChild` import (`range.js:5`), `_isSimpleIntRange` (`statements.js:2205`), its branch (`:2225-2235`), its `isSimpleIntRange` import (`:11`), `_rangeVarTypes` (`:2321`), and the `sync.Mutex`/`RWMutex`/`Once`/`WaitGroup` branches of `_genReceiverTypeCall` (`expressions.js:3041-3061`) are deleted; example hashes unchanged.
-- [ ] Task 5.3: WASM backend: `isErrorType`
+- [x] Task 5.3: WASM backend: `isErrorType`
   - Files: `src/backend/wasm/types.js` (plus comment-only reference updates in `src/backend/wasm/prescan.js`, `src/backend/wasm/module-emitter.js`, `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/boundary.js`)
   - Test: none new (zero callers; Verified Gaps); `node test/unit/run.js wasm/interfaces.test.js wasm/iface-assert.test.js` stays green
   - Done when: `isErrorType` (`types.js:1050-1065`) is deleted, its rename-invariant explanation is kept as a note on `ERROR` in `types.js`, the seven "see `isErrorType`" comments point to that note, and example hashes are unchanged.
