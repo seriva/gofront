@@ -952,3 +952,175 @@ func main() {
 		"\uFFFD \uFFFD \uFFFD \uFFFD\n\uFFFD \uFFFD \uFFFD\nA A\n",
 	);
 });
+
+section("WASM Scalars — compound and inc/dec assignment targets");
+
+test("++/--/+= on local, package var over int8, uint16, int64, float32", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+var g int8 = 126
+
+func main() {
+	a := int8(126)
+	a++
+	fmt.Println("a++:", a)
+	a++
+	fmt.Println("a++wrap:", a)
+	a--
+	fmt.Println("a--:", a)
+	a += 1
+	fmt.Println("a+=1:", a)
+
+	g++
+	fmt.Println("g++:", g)
+	g--
+	fmt.Println("g--:", g)
+
+	u := uint16(65535)
+	u++
+	fmt.Println("u++:", u)
+	u--
+	fmt.Println("u--:", u)
+
+	i := int64(5)
+	i++
+	i += 10
+	i--
+	fmt.Println("i:", i)
+
+	f := float32(1.5)
+	f++
+	f += 0.5
+	f--
+	fmt.Println("f:", f)
+}
+`,
+		"a++: 127\na++wrap: -128\na--: 127\na+=1: -128\ng++: 127\ng--: 126\nu++: 0\nu--: 65535\ni: 15\nf: 2\n",
+	);
+});
+
+test("++ on a boxed (closure-captured, mutated) local", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	b := int8(126)
+	f := func() int8 { b++; return b }
+	fmt.Println("f():", f())
+	b++
+	fmt.Println("b++:", b)
+}
+`,
+		"f(): 127\nb++: -128\n",
+	);
+});
+
+test("++/--/+= on struct field, field through pointer, map/slice/array element and *p scalar", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+type S struct {
+	F int8
+}
+
+func main() {
+	var s S
+	s.F = 126
+	s.F++
+	fmt.Println("s.F++:", s.F)
+	s.F++
+	fmt.Println("s.F++wrap:", s.F)
+
+	p := &s
+	p.F--
+	fmt.Println("p.F--:", p.F)
+
+	m := make(map[string]int8)
+	m["x"] = 126
+	m["x"]++
+	fmt.Println("m++:", m["x"])
+
+	sl := make([]int8, 1)
+	sl[0] = 126
+	sl[0]++
+	fmt.Println("sl++:", sl[0])
+
+	var arr [2]uint16
+	arr[0] = 65535
+	arr[0]++
+	fmt.Println("arr++:", arr[0])
+
+	x := int8(5)
+	q := &x
+	*q++
+	fmt.Println("*q++:", x)
+}
+`,
+		"s.F++: 127\ns.F++wrap: -128\np.F--: 127\nm++: 127\nsl++: 127\narr++: 0\n*q++: 6\n",
+	);
+});
+
+test("++ on shared.Int8 and shared.Float32 elements", async () => {
+	await assertWasmProgramOutput(
+		`//gofront:target wasm
+package main
+
+import (
+	"fmt"
+
+	"gofront/shared"
+)
+
+var ib = shared.NewInt8(4)
+var fb = shared.NewFloat32(4)
+
+func main() {
+	ib[0] = 126
+	ib[0]++
+	fmt.Println("ib++:", ib[0])
+	ib[0]++
+	fmt.Println("ib++wrap:", ib[0])
+
+	fb[0] = 1.5
+	fb[0]++
+	fmt.Println("fb++:", fb[0])
+}
+`,
+		"ib++: 127\nib++wrap: -128\nfb++: 2.5\n",
+	);
+});
+
+test("/= and <<= and >>= and %= on local and boxed local", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	x := 10
+	x /= 3
+	fmt.Println("x/=", x)
+	x <<= 2
+	fmt.Println("x<<=", x)
+	x >>= 1
+	fmt.Println("x>>=", x)
+	x %= 4
+	fmt.Println("x%=", x)
+
+	b := 10
+	f := func() int { b /= 3; return b }
+	fmt.Println("f():", f())
+	b <<= 2
+	fmt.Println("b<<=", b)
+}
+`,
+		"x/= 3\nx<<= 12\nx>>= 6\nx%= 2\nf(): 3\nb<<= 12\n",
+	);
+});

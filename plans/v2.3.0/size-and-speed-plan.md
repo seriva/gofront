@@ -199,11 +199,11 @@ JS: `_genReceiverTypeCall` (`src/backend/js/expressions.js:3033`) handles `simd`
   - Done when: `handleCheck` (`cli-core.js:633,668`) and legacy `--check` (`:1109`) pass `checkOnly`, `runCompile` (`:57-65`) forwards `checkOnly` and `stdlibRoot`, and `spliceStdlibJs` (`stdlib.js:555`) guards `stdlibJs` with `emitted(pkg) && !options.checkOnly`; `node src/index.js check example/...` best-of-5 ≥ 15% faster than base (PR body).
 
 ### Phase 3: WASM assignment emitter and map scan (roots `incdec-compound-fork`, `double-map-scan`)
-- [ ] Task 3.1: Extract `_emitTargetUpdate` from `_emitCompoundAssignBound`
+- [x] Task 3.1: Extract `_emitTargetUpdate` from `_emitCompoundAssignBound`
   - Files: `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/wasm/scalars.test.js` (characterization, passes before and after: `++`, `--` and `+= 1` on a local, boxed local, package var, struct field, field through a pointer, map element, slice element, array element, `*p` scalar and a `shared.Int8`/`shared.Float32` element, over `int8` (wraps at 127), `uint16`, `int64`, `float32`, plus `x /= y` and `x <<= y` on locals/boxed locals, print the expected values on `wasm`)
   - Done when: `_emitTargetUpdate(l, emitStep)` holds the 5 shared target branches (`SelectorExpr`, `IndexExpr` [map / shared passing `site = "shared"` / slice-or-array], scalar `*p`, boxed `Ident`, unboxed `Ident`) extracted verbatim from `_emitCompoundAssignBound` (`:3014-3287`), `_emitCompoundAssignBound` keeps `isComplex(l._type)` (`:2976-3012`) and `Ident` `/`/`%`/`<<`/`>>` (`:3223-3246`, `:3268-3272`) and delegates the rest to `_emitTargetUpdate`; `emitIncDecStmt` is untouched in this commit; example hashes and `wasm/golden.test.js` unchanged.
-- [ ] Task 3.2: Route `emitIncDecStmt` through `_emitTargetUpdate`
+- [x] Task 3.2: Route `emitIncDecStmt` through `_emitTargetUpdate`
   - Files: `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/wasm/scalars.test.js` (Task 3.1 characterization suite stays green)
   - Done when: `emitIncDecStmt` (`:3289-3533`) is ≤ 15 lines (`if (stmt._complexIncDec)` delegation + one `_emitTargetUpdate(expr, (wType, goType, site) => ...)` call keeping unwrapped `i32.const 1` / `f32|f64.const 1.0` + `add`/`sub` for `site === "shared"` and `this._emitIncDecStep(op, wType, goType)` elsewhere); example hashes and `wasm/golden.test.js` unchanged.
