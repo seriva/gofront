@@ -23,8 +23,7 @@ import {
 } from "../lower/index.js";
 import { generateJsonCodecs } from "../lower/json-codecs.js";
 import { BuildReach, checkedDecl, StdlibReach } from "../lower/reachability.js";
-import { importSpecs } from "../parser/import-specs.js";
-import { Parser } from "../parser/index.js";
+import { importSpecs, Parser } from "../parser/index.js";
 import {
 	declarationsCurrent,
 	isDeclarationImport,
