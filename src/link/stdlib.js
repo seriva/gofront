@@ -23,6 +23,7 @@ import {
 } from "../lower/index.js";
 import { generateJsonCodecs } from "../lower/json-codecs.js";
 import { BuildReach, checkedDecl, StdlibReach } from "../lower/reachability.js";
+import { importSpecs } from "../parser/import-specs.js";
 import { Parser } from "../parser/index.js";
 import {
 	declarationsCurrent,
@@ -402,9 +403,8 @@ function buildStdlibPackage(importPath, dir, options, deps, v) {
 		namespace,
 		exportedTypes: stdlibExportedTypes(checker, info),
 		jsMemo: new Map(),
-		deps: programs
-			.flatMap((p) => p.imports.flatMap((imp) => imp.imports))
-			.map(({ path }) =>
+		deps: [...importSpecs(programs)]
+			.map(([, { path }]) =>
 				v.variant === "shared"
 					? (cache.get(`${path}#shared`) ?? cache.get(path))
 					: cache.get(path),
@@ -804,8 +804,8 @@ const IMPLICIT_PACKAGES = ["fmt", "gom", "regexp"];
 function implicitImports(p, programs) {
 	const topLevel = stdlibTopLevelNames(programs).values;
 	const declared = (name) =>
-		p.imports.some((imp) =>
-			imp.imports.some((s) => s.path === name || s.alias === name),
+		[...importSpecs([p])].some(
+			([, s]) => s.path === name || s.alias === name,
 		) || topLevel.has(name);
 	const used = new Set();
 	const visit = (node) => {
@@ -885,7 +885,7 @@ export function importStdlibPackages(
 ) {
 	const wasmImporter = checker.target === "wasm" || checker.target === "both";
 	for (const p of programs) {
-		const specs = p.imports.flatMap((imp) => imp.imports);
+		const specs = [...importSpecs([p])].map(([, spec]) => spec);
 		if (!wasmImporter) specs.push(...implicitImports(p, programs));
 		for (const spec of specs)
 			importStdlibSpec(p, spec, checker, preambles, bundledDirs, options, deps);

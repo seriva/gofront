@@ -8,6 +8,7 @@ import {
 	isIteratorRangeFor,
 } from "../../lower/range.js";
 import { forEachChild } from "../../lower/walk.js";
+import { importSpecs } from "../../parser/import-specs.js";
 import { ERROR, isExported } from "../../typechecker/types.js";
 import {
 	addBoundaryHelpers,
@@ -842,10 +843,8 @@ function addMapHelperDecls(funcDecls, progs, mod, checker) {
 // Step 1e2: `gofront/shared` linear-memory helpers.
 function addSharedHelperDecls(funcDecls, progs, mod) {
 	// 1e2. `gofront/shared` linear-memory helpers (only when imported).
-	const usesShared = progs.some((p) =>
-		(p.imports ?? []).some((decl) =>
-			(decl.imports ?? [decl]).some((imp) => imp.path === "gofront/shared"),
-		),
+	const usesShared = [...importSpecs(progs)].some(
+		([, spec]) => spec.path === "gofront/shared",
 	);
 	if (usesShared) {
 		const sharedWType = mod.getSharedType().wType;

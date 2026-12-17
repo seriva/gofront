@@ -17,6 +17,7 @@ import {
 	assertContains,
 	assertEqual,
 	assertErrorContains,
+	assertOutput,
 	assertThrows,
 	compile,
 	compileDir,
@@ -1250,6 +1251,34 @@ test("importAliases returns the alias, the default name, nothing for _ and .", (
 	assertEqual([...importAliases(program, "fmt", "fmt")].join(","), "f");
 	assertEqual(importAliases(program, "os", "os").size, 0);
 	assertEqual(importAliases({ imports: [] }, "fmt", "fmt").size, 0);
+});
+
+test("a grouped import of embed and an aliased package compiles as today", async () => {
+	// The embed check reads every spec of a group, so `embed` beside an
+	// aliased import still turns the file's embed table on.
+	await assertOutput(
+		`package main
+
+import (
+	"embed"
+	s "strings"
+)
+
+//go:embed note.txt
+var notes embed.FS
+
+func main() {
+	data, err := notes.ReadFile("note.txt")
+	if err != nil {
+		println(err.Error())
+		return
+	}
+	println(s.ToUpper(string(data)))
+}
+`,
+		"HI\n",
+		{ targets: ["wasm", "both", "js"], files: { "note.txt": "hi" } },
+	);
 });
 
 // ── Entry point ───────────────────────────────────────────────
