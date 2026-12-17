@@ -236,11 +236,6 @@ export const WASM_SUPPORTED_STDLIB = new Set([
 
 export const STDLIB_PACKAGES = WASM_SUPPORTED_STDLIB;
 
-// Per-namespace member subset the WASM backend implements. `null` means every
-// member the checker knows about. Members outside the set are rejected in
-// wasm/both packages with "'strings.Split' is not yet available in wasm packages".
-export const WASM_STDLIB_MEMBERS = new Map();
-
 export const VALID_TARGETS = new Set(["js", "wasm", "both"]);
 
 // Backend-provided implementations for body-less Go-source stdlib functions

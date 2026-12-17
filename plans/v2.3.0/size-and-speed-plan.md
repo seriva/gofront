@@ -235,7 +235,7 @@ JS: `_genReceiverTypeCall` (`src/backend/js/expressions.js:3033`) handles `simd`
   - Done when: all 10 `typeIndex` ref literals in `emit-maps.js`, 6 in `boundary.js`, and 1 in `src/backend/wasm/stdlib/simd.js` (`:381`) use `refType`, and the scan over the whole WASM backend finds no `typeIndex`-bearing `kind: "ref"` literal outside `refType`; example hashes unchanged.
 
 ### Phase 5: Delete unreachable code (root `unreachable-paths`)
-- [ ] Task 5.1: Checker: the empty `WASM_STDLIB_MEMBERS` gate
+- [x] Task 5.1: Checker: the empty `WASM_STDLIB_MEMBERS` gate
   - Files: `src/typechecker/types.js`, `src/typechecker/resolve.js`
   - Test: none new (a guard on a never-filled `Map`; Verified Gaps); `node test/unit/run.js wasm/stdlib.test.js compiler/targets.test.js` stays green
   - Done when: `WASM_STDLIB_MEMBERS` (`types.js:242`, `resolve.js:42`) and its branch in `_namespaceMemberType` (`resolve.js:2642-2656`) are gone; example hashes unchanged.

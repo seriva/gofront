@@ -39,7 +39,6 @@ import {
 	UNTYPED_STRING,
 	underlyingOf,
 	VOID,
-	WASM_STDLIB_MEMBERS,
 } from "./types.js";
 
 /** @typedef {import('./index.js').TypeChecker} TypeChecker */
@@ -2690,21 +2689,6 @@ export const resolveMethods = {
 	},
 
 	_namespaceMemberType(base, field, node) {
-		if (
-			(this.target === "wasm" || this.target === "both") &&
-			WASM_STDLIB_MEMBERS.has(base.name)
-		) {
-			const allowed = WASM_STDLIB_MEMBERS.get(base.name);
-			if (allowed && !allowed.has(field)) {
-				const name = `${base.name}.${field}`;
-				this.recordBlocker("unsupported stdlib member", name);
-				return this.err(
-					`'${name}' is not yet available in wasm packages`,
-					node,
-					"move this call to a JS package, or use a supported alternative",
-				);
-			}
-		}
 		const member = base.members[field] ?? base.types?.[field];
 		if (this._namesNamespaceType(base, field))
 			this._useQualifiedTypeName(node, member);
