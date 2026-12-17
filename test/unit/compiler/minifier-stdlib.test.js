@@ -3,6 +3,7 @@
 
 import { minify } from "../../../src/cli/minifier.js";
 import {
+	assertContains,
 	assertEqual,
 	checkSyntax,
 	compile,
@@ -128,3 +129,31 @@ for (const [pkg, source] of Object.entries(PROGRAMS)) {
 		}
 	});
 }
+
+section("Minifier — non-ASCII classification");
+
+// The tokenizer classifies characters by char code. These outputs pin what
+// the per-character regex classification produced, so the table stays
+// output-neutral: non-ASCII letters are not identifier characters (they scan
+// as single-character operators) and non-ASCII whitespace is whitespace.
+test("non-ASCII whitespace and identifiers tokenize unchanged", () => {
+	assertEqual(minify("let a =\u00A01;"), "let a=1;");
+	assertEqual(minify("let a\u3000= 2;"), "let a=2;");
+	assertEqual(minify("let a\u00fc = 1;"), "let a\u00fc=1;");
+	assertEqual(minify("const \u00fc=1;"), "const\u00fc=1;");
+	assertEqual(
+		minify('let s = "h\u00e9llo \u4e16\u754c";'),
+		'let s="h\u00e9llo \u4e16\u754c";',
+	);
+	assertEqual(minify("let s = `\u00A0x`;"), "let s=`\u00A0x`;");
+	assertEqual(minify("let a = 1; // \u00fc\nlet b = 2;"), "let a=1;let b=2;");
+});
+
+test("stdlib bundle minifies deterministically and keeps non-ASCII content", () => {
+	const { js, errors } = compile(PROGRAMS["unicode/utf8"]);
+	assertEqual(errors.length, 0);
+	const out = minify(js);
+	assertEqual(minify(js), out);
+	assertEqual(checkSyntax(out, "unicode-utf8"), null);
+	assertContains(out, "h\u00e9llo, \u4e16\u754c");
+});

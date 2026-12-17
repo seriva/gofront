@@ -191,15 +191,15 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
 ## Implementation Tasks
 
 ### Phase 1: Minifier and test-runner (roots `minifier-rope-flatten`, `minifier-regex-per-char`, `testing-signature-copies`)
-- [ ] Task 1.1: Assemble minified output in one pass
+- [x] Task 1.1: Assemble minified output in one pass
   - Files: `src/cli/minifier.js`
   - Test: `test/unit/compiler/minifier.test.js` — "minify is linear in string tokens": minifying 20,000 string-heavy statements (`const aN = "sN" + x + "t";`) takes < 8× as long as 5,000 (base: 33.5 ms → 4,520 ms, 135×; at 500 → 2,000 base is only 5× and would not fail); plus byte-identical output on every example's unminified bundle
   - Done when: the test passes; `build example/preact` ≥ 15% faster than base (PR body)
-- [ ] Task 1.2: Char-class table in the minifier tokenizer
+- [x] Task 1.2: Char-class table in the minifier tokenizer
   - Files: `src/cli/minifier.js`
   - Test: `test/unit/compiler/minifier-stdlib.test.js` — tokens of the stdlib JS and of non-ASCII identifiers/whitespace (` `, `ü`) are unchanged
   - Done when: byte-identical example bundles; tokenize on the preact bundle ≥ 30% faster than 21.0 ms (PR body)
-- [ ] Task 1.3: One `testing.X` parameter rule for test discovery
+- [x] Task 1.3: One `testing.X` parameter rule for test discovery
   - Files: `src/cli/test-runner.js`
   - Test: `test/unit/cli/test-runner.test.js` — `Test*`/`Benchmark*`/`TestMain` with `*testing.T`, `*T` (dot import), value `testing.T`, wrong arity and wrong type are classified as today
   - Done when: the three predicates share one helper; the test passes
