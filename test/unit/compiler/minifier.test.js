@@ -511,12 +511,23 @@ test("minify is linear in string tokens", () => {
 		minify(code);
 		return performance.now() - start;
 	};
+	const small = statements(5000);
+	const big = statements(20000);
 	timeMinify(statements(500)); // warm up the tokenizer and the JIT
-	const small = timeMinify(statements(5000));
-	const big = timeMinify(statements(20000));
+	// Best of 3 interleaved runs per size: CI runners share cores and the suite
+	// runs in parallel workers, so single wall-clock samples swing with
+	// preemption and GC — a loaded 4-core box measured ratios up to 8x for
+	// linear assembly. Base (quadratic assembly) still measures 60-90x, so 16x
+	// stays a tight linearity bound.
+	let smallMs = Infinity;
+	let bigMs = Infinity;
+	for (let i = 0; i < 3; i++) {
+		smallMs = Math.min(smallMs, timeMinify(small));
+		bigMs = Math.min(bigMs, timeMinify(big));
+	}
 	assert(
-		big < small * 8,
-		`20,000 statements took ${big.toFixed(1)} ms vs ${small.toFixed(1)} ms for 5,000 — ` +
+		bigMs < smallMs * 16,
+		`20,000 statements took ${bigMs.toFixed(1)} ms vs ${smallMs.toFixed(1)} ms for 5,000 — ` +
 			"output assembly must be linear (string flattening made it ~80-135x slower)",
 	);
 });
