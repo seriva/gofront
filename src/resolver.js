@@ -28,7 +28,7 @@ function findNodeModules(startDir) {
 
 import { parseDeclarationPackage } from "./dts-parser.js";
 import { fileStamp } from "./file-stamp.js";
-import { atImport, importNode } from "./link/import-errors.js";
+import { atImport, errImportTarget, importNode } from "./link/import-errors.js";
 import { importSpecs } from "./parser/import-specs.js";
 import { EXCLUDED_STDLIB_PACKAGES } from "./typechecker/stdlib/excluded.js";
 import { STDLIB_PACKAGES } from "./typechecker/types.js";
@@ -36,7 +36,11 @@ import { STDLIB_PACKAGES } from "./typechecker/types.js";
 // Re-exported so compiler.js and link/stdlib.js reach the import-error API
 // through this module: both already import it, and a direct edge to
 // link/import-errors.js would push each past sentrux's fan-out threshold.
-export { errAtImport, importNode } from "./link/import-errors.js";
+export {
+	errAtImport,
+	errImportTarget,
+	importNode,
+} from "./link/import-errors.js";
 
 // Returns true for local relative paths (`.`, `..`, or start with ./ or ../)
 export function isLocalPath(importPath) {
@@ -230,11 +234,7 @@ export function bindDeclarationImports(programs, checker, target, root = null) {
 			if (!pkg) {
 				checker.err(`unsupported package '${path}'`, importNode(spec));
 			} else if (target !== "js") {
-				checker.recordBlocker("js: import", path);
-				checker.err(
-					`'${path}' is only available in js packages`,
-					importNode(spec),
-				);
+				errImportTarget(checker, p, spec, "web-js-only", { path });
 			} else if (alias === ".") {
 				checker.err(`cannot dot-import '${path}'`, importNode(spec));
 			} else if (alias !== "_") {

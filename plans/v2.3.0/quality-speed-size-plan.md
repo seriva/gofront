@@ -237,7 +237,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Files: `src/link/import-errors.js` (new), `src/link/stdlib.js`, `src/resolver.js`
   - Test: `test/unit/compiler/targets.test.js` — each import diagnostic names the importing file and the spec's line:col (positions for an import in the second file of a package)
   - Done when: no `const saved = [checker._currentFile` and no `line: line ?? _line` remain in `src/link/stdlib.js` or `src/resolver.js` (the five `compiler.js` copies go in Task 4.2)
-- [ ] Task 4.2: `IMPORT_TARGET_RULES` for every wasm/both import restriction
+- [x] Task 4.2: `IMPORT_TARGET_RULES` for every wasm/both import restriction
   - Files: `src/link/import-errors.js`, `src/compiler.js`, `src/resolver.js`
   - Test: `test/unit/compiler/targets.test.js` — table test, one row per rule (`js:` file, typed npm, untyped npm deferred to use, js-only stdlib, unsupported stdlib, `gofront/shared` in `both`, `gofront/<web>` in `wasm`, local `js` into `wasm`/`both`, local `wasm` into `both`): `assertErrorContains` with today's exact message and blocker
   - Done when: the four deciders consult the table; messages, positions and emission order unchanged; `grep -rn "const saved = \[checker._currentFile\|line: line ?? _line" src` lists only `src/link/import-errors.js`

@@ -27,6 +27,7 @@ import { importSpecs, Parser } from "../parser/index.js";
 import {
 	declarationsCurrent,
 	errAtImport,
+	errImportTarget,
 	importNode,
 	isDeclarationImport,
 	isLocalPath,
@@ -816,23 +817,14 @@ function implicitImports(p, programs) {
 		.map((path) => ({ path, _line: 1, _col: 1, _implicit: true }));
 }
 
-// Packages that keep their own wording for the unavailable-in-wasm error.
-const NOT_IN_WASM = new Map([["gom", "gom usage"]]);
-
 // Reports an import of a `js`-only package from a `wasm` or `both` package.
+// The rule table (src/link/import-errors.js) carries the wording; gom keeps
+// its own wording there.
 function errJsOnlyImport(checker, p, spec) {
 	// Its uses are not a second root cause.
 	checker._unavailableImports ??= new Set();
 	checker._unavailableImports.add(spec.alias ?? spec.path.split("/").at(-1));
-	const category = NOT_IN_WASM.get(spec.path);
-	if (category) {
-		checker.recordBlocker(category, spec.path);
-		const msg = `package '${spec.path}' is not available in wasm packages`;
-		return errAtImport(checker, p, spec, msg);
-	}
-	checker.recordBlocker("unsupported stdlib import", spec.path);
-	const msg = `package '${spec.path}' is only available in js packages`;
-	errAtImport(checker, p, spec, msg, "move this code to a js package");
+	errImportTarget(checker, p, spec, "stdlib-js-only", { path: spec.path });
 }
 
 // Loads and binds one import of program `p`.

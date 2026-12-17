@@ -5,12 +5,17 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { compileDir, compileSingleFile } from "../../../src/compiler.js";
 import { Lexer } from "../../../src/lexer/lexer.js";
+import {
+	errImportTarget,
+	IMPORT_TARGET_RULES,
+} from "../../../src/link/import-errors.js";
 import { Parser } from "../../../src/parser/index.js";
 import { TypeChecker } from "../../../src/typechecker/index.js";
 import {
 	assert,
 	assertContains,
 	assertEqual,
+	assertErrorContains,
 	compile,
 	section,
 	test,
@@ -619,4 +624,168 @@ test("every import diagnostic names the importing file and the spec's line:col",
 		assertContains(err, message);
 		assertContains(err, "in second.go at line 3:8");
 	}
+});
+
+section("compiler — import target rule table");
+
+// One row per rule in the table (IMPORT_TARGET_RULES, src/link/import-errors.js):
+// the program that trips the rule, the exact message it reports and the
+// blocker summary it records. The four deciders — resolveImports' non-local
+// and local-package checks, bindDeclarationImports and errJsOnlyImport —
+// consult the table; these cases pin today's wording, blockers and hints.
+const ruleCases = [
+	{
+		name: "a js: import in a wasm package",
+		files: {
+			"main.go":
+				'//gofront:target wasm\npackage main\n\nimport "js:./x.d.ts"\n\nfunc main() {}\n',
+			"x.d.ts": "export declare const x: number;\n",
+		},
+		message: "js: imports are not allowed in wasm packages",
+		blocker: "1 js: import (js:./x.d.ts)",
+	},
+	{
+		name: "a typed npm import in a wasm package",
+		files: {
+			"main.go":
+				'//gofront:target wasm\npackage main\n\nimport "mypkg"\n\nfunc main() {}\n',
+			"node_modules/mypkg/index.d.ts": "export declare const X: number;\n",
+		},
+		message: "js: imports are not allowed in wasm packages",
+		blocker: "1 js: import (mypkg)",
+	},
+	{
+		name: "an untyped npm import is deferred to where the name is used",
+		files: {
+			"main.go":
+				'//gofront:target wasm\npackage main\n\nimport "nope/zzz"\n\nfunc main() { zzz.F() }\n',
+		},
+		message: "'zzz' is only available in js packages",
+		hint: "move this call to a JS package",
+		blocker: "1 unsupported stdlib member (zzz)",
+		absent: "is not allowed in wasm packages",
+	},
+	{
+		name: "a js-only stdlib import in a wasm package",
+		files: {
+			"main.go":
+				'//gofront:target wasm\npackage main\n\nimport "regexp"\n\nfunc main() {}\n',
+		},
+		message: "package 'regexp' is only available in js packages",
+		hint: "move this code to a js package",
+		blocker: "1 unsupported stdlib import (regexp)",
+	},
+	{
+		name: "gom keeps its own wording",
+		files: {
+			"main.go":
+				'//gofront:target wasm\npackage main\n\nimport "gom"\n\nfunc main() {}\n',
+		},
+		message: "package 'gom' is not available in wasm packages",
+		blocker: "1 gom usage",
+		absent: "move this code",
+	},
+	{
+		name: "gofront/shared in a both package",
+		files: {
+			"main.go":
+				'//gofront:target both\npackage main\n\nimport "gofront/shared"\n\nfunc main() {}\n',
+		},
+		message:
+			"'gofront/shared' requires a wasm-only package (//gofront:target wasm): a both package has no linear memory on the JS side",
+		absent: "blocker",
+	},
+	{
+		name: "a gofront declaration import in a wasm package",
+		files: {
+			"main.go":
+				'//gofront:target wasm\npackage main\n\nimport "gofront/dom"\n\nfunc main() {}\n',
+		},
+		message: "'gofront/dom' is only available in js packages",
+		blocker: "1 js: import (gofront/dom)",
+	},
+	{
+		name: "a local js package import into a wasm package",
+		files: {
+			"main.go":
+				'//gofront:target wasm\npackage main\n\nimport "./ui"\n\nvar N = ui.N\n',
+			"ui/ui.go": "package ui\n\nvar N = 1\n",
+		},
+		message: "package 'main' (wasm) cannot import 'ui' (js)",
+		blocker: "1 js package import (ui)",
+	},
+	{
+		name: "a local js package import into a both package",
+		files: {
+			"main.go":
+				'//gofront:target both\npackage main\n\nimport "./ui"\n\nvar N = ui.N\n',
+			"ui/ui.go": "package ui\n\nvar N = 1\n",
+		},
+		message: "package 'main' (both) cannot import 'ui' (js)",
+		blocker: "1 js package import (ui)",
+	},
+	{
+		name: "a local wasm package import into a both package",
+		files: {
+			"main.go":
+				'//gofront:target both\npackage mathx\n\nimport "./col"\n\nvar N = col.N\n',
+			"col/col.go": "//gofront:target wasm\npackage col\n\nvar N = 2\n",
+		},
+		message:
+			"package 'mathx' (both) can only import 'both' packages; 'col' is wasm",
+		blocker: "1 wasm package import (col)",
+	},
+];
+
+test("every import target rule reports today's message and blocker", () => {
+	for (const c of ruleCases) {
+		const err = compileDirTemp(c.files);
+		assertContains(err, c.message);
+		if (c.blocker) assertContains(err, c.blocker);
+		if (c.hint) assertContains(err, c.hint);
+		if (c.absent)
+			assert(!err.includes(c.absent), `${c.name}: unexpected "${c.absent}"`);
+	}
+});
+
+test("the rule table covers every wasm/both import restriction", () => {
+	const expected = new Map([
+		["js-file", ["wasm", "both"]],
+		["npm-typed", ["wasm", "both"]],
+		["npm-untyped", ["wasm", "both"]],
+		["stdlib-js-only", ["wasm", "both"]],
+		["stdlib-unsupported", ["wasm", "both"]],
+		["shared-both", ["both"]],
+		["web-js-only", ["wasm", "both"]],
+		["local-js", ["wasm", "both"]],
+		["local-wasm", ["both"]],
+	]);
+	assertEqual(
+		[...IMPORT_TARGET_RULES.keys()].sort().join(","),
+		[...expected.keys()].sort().join(","),
+	);
+	for (const [kind, targets] of expected)
+		assertEqual(
+			IMPORT_TARGET_RULES.get(kind).targets.join(","),
+			targets.join(","),
+		);
+});
+
+test("the unsupported-stdlib row is forward-looking", () => {
+	// STDLIB_PACKAGES is WASM_SUPPORTED_STDLIB, so no program trips this row
+	// end to end today; drive the reporter with the real checker instead.
+	const checker = new TypeChecker();
+	checker.target = "wasm";
+	checker.pkgName = "main";
+	const p = { _filename: "main.go", _source: "package main\n" };
+	const spec = { path: "gofront/nope", _line: 1, _col: 1 };
+	errImportTarget(checker, p, spec, "stdlib-unsupported", { path: spec.path });
+	assertErrorContains(
+		checker.errors,
+		"'gofront/nope' is not yet available in wasm packages",
+	);
+	assertContains(
+		checker.getSummary(),
+		"1 unsupported stdlib import (gofront/nope)",
+	);
 });
