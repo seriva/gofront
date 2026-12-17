@@ -241,7 +241,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Files: `src/link/import-errors.js`, `src/compiler.js`, `src/resolver.js`
   - Test: `test/unit/compiler/targets.test.js` — table test, one row per rule (`js:` file, typed npm, untyped npm deferred to use, js-only stdlib, unsupported stdlib, `gofront/shared` in `both`, `gofront/<web>` in `wasm`, local `js` into `wasm`/`both`, local `wasm` into `both`): `assertErrorContains` with today's exact message and blocker
   - Done when: the four deciders consult the table; messages, positions and emission order unchanged; `grep -rn "const saved = \[checker._currentFile\|line: line ?? _line" src` lists only `src/link/import-errors.js`
-- [ ] Task 4.3: Split `resolveImports`
+- [x] Task 4.3: Split `resolveImports`
   - Files: `src/compiler.js`
   - Test: existing `test/unit/compiler/{imports,packages,packages-cross,web-packages}.test.js`
   - Done when: `resolveImports` ≤ 80 lines driving `checkImportTargets`, `bindDtsImports`, `bindLocalPackages`
