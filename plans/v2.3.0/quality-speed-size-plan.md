@@ -265,7 +265,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Files: `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/wasm/{golden,range_func,defer_recover}.test.js` unchanged
   - Done when: byte-identical examples and `--emit-wat`; no consecutive `pushInstruction` statements left in the file
-- [ ] Task 6.2: `emit-exprs.js`
+- [x] Task 6.2: `emit-exprs.js`
   - Files: `src/backend/wasm/emit-exprs.js`
   - Test: `test/unit/wasm/{golden,scalars,slices}.test.js` unchanged
   - Done when: as Task 6.1 for this file
