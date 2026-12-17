@@ -1903,6 +1903,12 @@ export class FunctionEmitter {
 		this.body.push(typeof inst === "string" ? { op: inst } : inst);
 	}
 
+	// Pushes a run of instructions (strings or ir.js builder objects), each
+	// through pushInstruction so control-stack tracking is unchanged.
+	ops(...insts) {
+		for (const inst of insts) this.pushInstruction(inst);
+	}
+
 	// ── Control Stack ──────────────────────────────────────────
 
 	// Tags the innermost open block as a break/continue/oob target.

@@ -247,7 +247,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Done when: `resolveImports` ≤ 80 lines driving `checkImportTargets`, `bindDtsImports`, `bindLocalPackages`
 
 ### Phase 5: IR builders and the core emitters (root `verbose-ir-emission`)
-- [ ] Task 5.1: `ir.js` builders and `FunctionEmitter.ops`
+- [x] Task 5.1: `ir.js` builders and `FunctionEmitter.ops`
   - Files: `src/backend/wasm/ir.js` (new), `src/backend/wasm/emit.js`
   - Test: `test/unit/wasm/ir.test.js` (new) — every builder returns the field set `encode.js` checks for its op (encoded through `encodeModule`); `ops("block", lget(0), "end")` leaves the control stack as three `pushInstruction` calls do
   - Done when: the test passes; nothing else changed
