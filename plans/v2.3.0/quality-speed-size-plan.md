@@ -247,15 +247,15 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Done when: `resolveImports` ≤ 80 lines driving `checkImportTargets`, `bindDtsImports`, `bindLocalPackages`
 
 ### Phase 5: IR builders and the core emitters (root `verbose-ir-emission`)
-- [ ] Task 5.1: `ir.js` builders and `FunctionEmitter.ops`
+- [x] Task 5.1: `ir.js` builders and `FunctionEmitter.ops`
   - Files: `src/backend/wasm/ir.js` (new), `src/backend/wasm/emit.js`
   - Test: `test/unit/wasm/ir.test.js` (new) — every builder returns the field set `encode.js` checks for its op (encoded through `encodeModule`); `ops("block", lget(0), "end")` leaves the control stack as three `pushInstruction` calls do
   - Done when: the test passes; nothing else changed
-- [ ] Task 5.2: `emit.js`, `emit-shared.js`, `index.js`
+- [x] Task 5.2: `emit.js`, `emit-shared.js`, `index.js`
   - Files: `src/backend/wasm/emit.js`, `src/backend/wasm/emit-shared.js`, `src/backend/wasm/index.js`
   - Test: `test/unit/wasm/golden.test.js`, `test/unit/wasm/wat.test.js` unchanged
   - Done when: byte-identical examples and `--emit-wat`; no consecutive `pushInstruction` statements left in these files
-- [ ] Task 5.3: WASM natives and the SIMD intrinsics
+- [x] Task 5.3: WASM natives and the SIMD intrinsics
   - Files: `src/backend/wasm/natives.js`, `src/backend/wasm/stdlib/simd.js`
   - Test: `test/unit/compiler/natives.test.js`, `test/unit/wasm/simd.test.js` unchanged
   - Done when: as Task 5.2 for these files

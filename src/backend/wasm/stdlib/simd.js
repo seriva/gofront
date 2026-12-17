@@ -1,6 +1,18 @@
 // src/backend/wasm/stdlib/simd.js
 // FunctionEmitter mixin: gofront/simd (F32x4 vector math, load/store, composite literals).
 
+import {
+	arrayGet,
+	arraySet,
+	i32c,
+	i64c,
+	lane as laneOp,
+	lget,
+	lset,
+	ltee,
+	shuffle,
+	structGet,
+} from "../ir.js";
 import { refType } from "../types.js";
 
 // Methods lowered to one instruction over the receiver and its vector arguments.
@@ -91,13 +103,9 @@ export class SimdEmitter {
 		this.emitExpr(otherExpr, "v128");
 		this.pushInstruction("f32x4.mul");
 		const tmp = this.acquireTemp("v128");
-		this.pushInstruction({ op: "local.set", index: tmp });
-		this.pushInstruction({ op: "local.get", index: tmp });
-		this.pushInstruction({ op: "f32x4.extract_lane", lane: 0 });
+		this.ops(lset(tmp), lget(tmp), laneOp("f32x4.extract_lane", 0));
 		for (let i = 1; i < count; i++) {
-			this.pushInstruction({ op: "local.get", index: tmp });
-			this.pushInstruction({ op: "f32x4.extract_lane", lane: i });
-			this.pushInstruction("f32.add");
+			this.ops(lget(tmp), laneOp("f32x4.extract_lane", i), "f32.add");
 		}
 		this.releaseTemp(tmp, "v128");
 	}
@@ -114,22 +122,18 @@ export class SimdEmitter {
 	// Lane-wise equality of two vectors on the stack -> i32 (Go array `==`:
 	// NaN != NaN, -0 == +0).
 	_emitSimdEq(goType) {
-		this.pushInstruction(
+		this.ops(
 			this._isSimdMaskType(goType) ? "i32x4.eq" : "f32x4.eq",
+			"i32x4.all_true",
 		);
-		this.pushInstruction("i32x4.all_true");
 	}
 
 	_emitSimdSum(recvExpr) {
 		this.emitExpr(recvExpr, "v128");
 		const tmp = this.acquireTemp("v128");
-		this.pushInstruction({ op: "local.set", index: tmp });
-		this.pushInstruction({ op: "local.get", index: tmp });
-		this.pushInstruction({ op: "f32x4.extract_lane", lane: 0 });
+		this.ops(lset(tmp), lget(tmp), laneOp("f32x4.extract_lane", 0));
 		for (let i = 1; i < 4; i++) {
-			this.pushInstruction({ op: "local.get", index: tmp });
-			this.pushInstruction({ op: "f32x4.extract_lane", lane: i });
-			this.pushInstruction("f32.add");
+			this.ops(lget(tmp), laneOp("f32x4.extract_lane", i), "f32.add");
 		}
 		this.releaseTemp(tmp, "v128");
 	}
@@ -156,12 +160,7 @@ export class SimdEmitter {
 		const lanes = this._simdLaneConsts(args, 3);
 		const tmp = this.acquireTemp("v128");
 		this.emitExpr(recvExpr, "v128");
-		this.pushInstruction({ op: "local.tee", index: tmp });
-		this.pushInstruction({ op: "local.get", index: tmp });
-		this.pushInstruction({
-			op: "i8x16.shuffle",
-			lanes: this._simdShuffleBytes(lanes),
-		});
+		this.ops(ltee(tmp), lget(tmp), shuffle(this._simdShuffleBytes(lanes)));
 		this.releaseTemp(tmp, "v128");
 	}
 
@@ -171,8 +170,7 @@ export class SimdEmitter {
 		this.pushInstruction({ op: "local.set", index: maskTmp });
 		this.emitExpr(args[1], "v128");
 		this.emitExpr(args[2], "v128");
-		this.pushInstruction({ op: "local.get", index: maskTmp });
-		this.pushInstruction("v128.bitselect");
+		this.ops(lget(maskTmp), "v128.bitselect");
 		this.releaseTemp(maskTmp, "v128");
 	}
 
@@ -200,9 +198,7 @@ export class SimdEmitter {
 	_emitSimdMaskLane(recvExpr, args) {
 		const [lane] = this._simdLaneConsts([args[0]], 3);
 		this.emitExpr(recvExpr, "v128");
-		this.pushInstruction({ op: "i32x4.extract_lane", lane });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction("i32.ne");
+		this.ops(laneOp("i32x4.extract_lane", lane), i32c(0), "i32.ne");
 	}
 
 	_emitSimdMulAdd(recvExpr, args) {
@@ -298,55 +294,61 @@ export class SimdEmitter {
 		const iTmp = this.acquireTemp("i32");
 
 		this.emitExpr(bufNode, wType);
-		this.pushInstruction({ op: "local.set", index: bufTmp });
+		this.ops(
+			lset(bufTmp),
 
-		// Bounds check 1: if unsigned(len) < 4 branch to OOB
-		this.pushInstruction({ op: "local.get", index: bufTmp });
-		this.pushInstruction({ op: "struct.get", typeIndex, fieldIndex: 1 });
-		this.pushInstruction({ op: "i32.const", value: 4 });
-		this.pushInstruction("i32.lt_u");
+			// Bounds check 1: if unsigned(len) < 4 branch to OOB
+			lget(bufTmp),
+			structGet(typeIndex, 1),
+			i32c(4),
+			"i32.lt_u",
+		);
 		this._emitBoundsBranch();
 
 		if (this._isI32IndexExpr(indexNode)) {
 			this.emitExpr(indexNode, "i32");
-			this.pushInstruction({ op: "local.set", index: iTmp });
+			this.ops(
+				lset(iTmp),
 
-			// Bounds check: if unsigned(i) > len - 4 branch to OOB
-			this.pushInstruction({ op: "local.get", index: iTmp });
-			this.pushInstruction({ op: "local.get", index: bufTmp });
-			this.pushInstruction({ op: "struct.get", typeIndex, fieldIndex: 1 });
-			this.pushInstruction({ op: "i32.const", value: 4 });
-			this.pushInstruction("i32.sub");
-			this.pushInstruction("i32.gt_u");
+				// Bounds check: if unsigned(i) > len - 4 branch to OOB
+				lget(iTmp),
+				lget(bufTmp),
+				structGet(typeIndex, 1),
+				i32c(4),
+				"i32.sub",
+				"i32.gt_u",
+			);
 			this._emitBoundsBranch();
 		} else {
 			const idx64 = this.acquireTemp("i64");
 			this.emitExpr(indexNode, "i64");
-			this.pushInstruction({ op: "local.set", index: idx64 });
+			this.ops(
+				lset(idx64),
 
-			// Bounds check in 64-bit: if unsigned(idx64) > unsigned(len - 4) branch to OOB
-			this.pushInstruction({ op: "local.get", index: idx64 });
-			this.pushInstruction({ op: "local.get", index: bufTmp });
-			this.pushInstruction({ op: "struct.get", typeIndex, fieldIndex: 1 });
-			this.pushInstruction({ op: "i32.const", value: 4 });
-			this.pushInstruction("i32.sub");
-			this.pushInstruction("i64.extend_i32_u");
-			this.pushInstruction("i64.gt_u");
+				// Bounds check in 64-bit: if unsigned(idx64) > unsigned(len - 4) branch to OOB
+				lget(idx64),
+				lget(bufTmp),
+				structGet(typeIndex, 1),
+				i32c(4),
+				"i32.sub",
+				"i64.extend_i32_u",
+				"i64.gt_u",
+			);
 			this._emitBoundsBranch();
 
-			this.pushInstruction({ op: "local.get", index: idx64 });
-			this.pushInstruction("i32.wrap_i64");
-			this.pushInstruction({ op: "local.set", index: iTmp });
+			this.ops(lget(idx64), "i32.wrap_i64", lset(iTmp));
 			this.releaseTemp(idx64, "i64");
 		}
 
 		// Address: buf.base + (i << 2)
-		this.pushInstruction({ op: "local.get", index: bufTmp });
-		this.pushInstruction({ op: "struct.get", typeIndex, fieldIndex: 0 });
-		this.pushInstruction({ op: "local.get", index: iTmp });
-		this.pushInstruction({ op: "i32.const", value: 2 });
-		this.pushInstruction("i32.shl");
-		this.pushInstruction("i32.add");
+		this.ops(
+			lget(bufTmp),
+			structGet(typeIndex, 0),
+			lget(iTmp),
+			i32c(2),
+			"i32.shl",
+			"i32.add",
+		);
 
 		this.releaseTemp(bufTmp, wType);
 		this.releaseTemp(iTmp, "i32");
@@ -366,10 +368,7 @@ export class SimdEmitter {
 	// Pad4(n) = (n + 3) &^ 3; a Go int, so always computed as i64.
 	_emitSimdPad4(nNode) {
 		this.emitExpr(nNode, "i64");
-		this.pushInstruction({ op: "i64.const", value: 3n });
-		this.pushInstruction("i64.add");
-		this.pushInstruction({ op: "i64.const", value: -4n });
-		this.pushInstruction("i64.and");
+		this.ops(i64c(3n), "i64.add", i64c(-4n), "i64.and");
 	}
 
 	// LoadF32x4Slice (valNode null) and StoreF32x4Slice on a []float32: a
@@ -386,8 +385,7 @@ export class SimdEmitter {
 		const baseTmp = this.acquireTemp("i32");
 		const vecTmp = valNode ? this.acquireTemp("v128") : null;
 		const lenOf = () => {
-			this.pushInstruction({ op: "local.get", index: sliceTmp });
-			this.pushInstruction({ op: "struct.get", typeIndex: sTI, fieldIndex: 2 });
+			this.ops(lget(sliceTmp), structGet(sTI, 2));
 		};
 
 		this.emitExpr(sliceNode, sliceWType);
@@ -406,48 +404,46 @@ export class SimdEmitter {
 
 		// Out of range when len < 4 or unsigned(i) > len - 4 (negative i wraps).
 		lenOf();
-		this.pushInstruction({ op: "i32.const", value: 4 });
-		this.pushInstruction("i32.lt_u");
+		this.ops(i32c(4), "i32.lt_u");
 		this._emitBoundsBranch();
 		this.pushInstruction({ op: "local.get", index: idx64 });
 		lenOf();
-		this.pushInstruction({ op: "i32.const", value: 4 });
-		this.pushInstruction("i32.sub");
-		this.pushInstruction("i64.extend_i32_u");
-		this.pushInstruction("i64.gt_u");
+		this.ops(i32c(4), "i32.sub", "i64.extend_i32_u", "i64.gt_u");
 		this._emitBoundsBranch();
 
-		this.pushInstruction({ op: "local.get", index: sliceTmp });
-		this.pushInstruction({ op: "struct.get", typeIndex: sTI, fieldIndex: 1 });
-		this.pushInstruction({ op: "local.get", index: idx64 });
-		this.pushInstruction("i32.wrap_i64");
-		this.pushInstruction("i32.add");
-		this.pushInstruction({ op: "local.set", index: baseTmp });
+		this.ops(
+			lget(sliceTmp),
+			structGet(sTI, 1),
+			lget(idx64),
+			"i32.wrap_i64",
+			"i32.add",
+			lset(baseTmp),
+		);
 
 		const elemAt = (lane) => {
-			this.pushInstruction({ op: "local.get", index: sliceTmp });
-			this.pushInstruction({ op: "struct.get", typeIndex: sTI, fieldIndex: 0 });
-			this.pushInstruction({ op: "local.get", index: baseTmp });
+			this.ops(lget(sliceTmp), structGet(sTI, 0), lget(baseTmp));
 			if (lane) {
-				this.pushInstruction({ op: "i32.const", value: lane });
-				this.pushInstruction("i32.add");
+				this.ops(i32c(lane), "i32.add");
 			}
 		};
 		if (valNode) {
 			for (let lane = 0; lane < 4; lane++) {
 				elemAt(lane);
-				this.pushInstruction({ op: "local.get", index: vecTmp });
-				this.pushInstruction({ op: "f32x4.extract_lane", lane });
-				this.pushInstruction({ op: "array.set", typeIndex: arrInfo.typeIndex });
+				this.ops(
+					lget(vecTmp),
+					laneOp("f32x4.extract_lane", lane),
+					arraySet(arrInfo.typeIndex),
+				);
 			}
 		} else {
 			elemAt(0);
-			this.pushInstruction({ op: "array.get", typeIndex: arrInfo.typeIndex });
-			this.pushInstruction("f32x4.splat");
+			this.ops(arrayGet(arrInfo.typeIndex), "f32x4.splat");
 			for (let lane = 1; lane < 4; lane++) {
 				elemAt(lane);
-				this.pushInstruction({ op: "array.get", typeIndex: arrInfo.typeIndex });
-				this.pushInstruction({ op: "f32x4.replace_lane", lane });
+				this.ops(
+					arrayGet(arrInfo.typeIndex),
+					laneOp("f32x4.replace_lane", lane),
+				);
 			}
 		}
 		if (vecTmp !== null) this.releaseTemp(vecTmp, "v128");

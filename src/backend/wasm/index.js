@@ -24,6 +24,7 @@ import {
 	_makeGlobalInitFunc,
 	_makeInterfaceDispatcher,
 } from "./globals.js";
+import { call, gget, gset, i32c, i64c, iff, lget, structNew } from "./ir.js";
 import { desugarMethodExprs } from "./method-expr.js";
 import { ModuleEmitter } from "./module-emitter.js";
 import { hasGenerics, monomorphise } from "./monomorph.js";
@@ -59,11 +60,7 @@ export { hasNativeWasmOpt, isGoFrontWasm, optimizeWasm };
 // nonzero `unsigned` prints the index as an unsigned 64-bit number.
 function emitIndexPanicBody(mod, emitter) {
 	const str = (text) => {
-		emitter.pushInstruction({ op: "i32.const", value: mod.internString(text) });
-		emitter.pushInstruction({
-			op: "call",
-			funcIndex: mod.getStringImportIndex(),
-		});
+		emitter.ops(i32c(mod.internString(text)), call(mod.getStringImportIndex()));
 	};
 	const concat = () =>
 		emitter.pushInstruction({
@@ -71,28 +68,21 @@ function emitIndexPanicBody(mod, emitter) {
 			funcIndex: mod.getStringConcatImportIndex(),
 		});
 	str("runtime error: index out of range [");
-	emitter.pushInstruction({ op: "local.get", index: 0 });
-	emitter.pushInstruction({ op: "local.get", index: 2 });
-	emitter.pushInstruction({
-		op: "call",
-		funcIndex: mod.getFmtIntFuncIndex(),
-	});
+	emitter.ops(lget(0), lget(2), call(mod.getFmtIntFuncIndex()));
 	concat();
-	emitter.pushInstruction({ op: "local.get", index: 0 });
-	emitter.pushInstruction({ op: "i64.const", value: 0n });
-	emitter.pushInstruction("i64.lt_s");
-	emitter.pushInstruction({ op: "local.get", index: 2 });
-	emitter.pushInstruction("i32.eqz");
-	emitter.pushInstruction("i32.and");
-	emitter.pushInstruction({ op: "if", blockType: "externref" });
+	emitter.ops(
+		lget(0),
+		i64c(0n),
+		"i64.lt_s",
+		lget(2),
+		"i32.eqz",
+		"i32.and",
+		iff("externref"),
+	);
 	str("]");
 	emitter.pushInstruction("else");
 	str("] with length ");
-	emitter.pushInstruction({ op: "local.get", index: 1 });
-	emitter.pushInstruction({
-		op: "call",
-		funcIndex: mod.getStrFromI32ImportIndex(),
-	});
+	emitter.ops(lget(1), call(mod.getStrFromI32ImportIndex()));
 	concat();
 	emitter.pushInstruction("end");
 	concat();
@@ -1202,22 +1192,20 @@ function emitFuncBody(mod, emitter, fn) {
 	} else if (fn._isRuntimePanic) {
 		const strIdx = mod.internString(fn._panicMsg);
 		const funcIdx = mod.getStringImportIndex();
-		emitter.pushInstruction({ op: "i32.const", value: strIdx });
-		emitter.pushInstruction({ op: "call", funcIndex: funcIdx });
+		emitter.ops(i32c(strIdx), call(funcIdx));
 		emitter.emitRuntimePanicThrow();
 	} else if (fn._isPushPanic) {
 		const panicNodeTypeIndex = mod.getPanicNodeTypeIndex();
 		const panicGlobal = mod.getPanicGlobalIndex();
-		emitter.pushInstruction({ op: "local.get", index: 0 });
-		emitter.pushInstruction("any.convert_extern");
-		emitter.pushInstruction({ op: "i32.const", value: 0 });
-		emitter.pushInstruction({ op: "global.get", index: panicGlobal });
-		emitter.pushInstruction({
-			op: "struct.new",
-			typeIndex: panicNodeTypeIndex,
-		});
-		emitter.pushInstruction({ op: "global.set", index: panicGlobal });
-		emitter.pushInstruction("return");
+		emitter.ops(
+			lget(0),
+			"any.convert_extern",
+			i32c(0),
+			gget(panicGlobal),
+			structNew(panicNodeTypeIndex),
+			gset(panicGlobal),
+			"return",
+		);
 	} else if (fn._isInterfaceDispatcher) {
 		emitter.emitInterfaceDispatcher(fn);
 	} else if (fn._isMapHelper) {

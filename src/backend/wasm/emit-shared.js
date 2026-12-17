@@ -3,6 +3,23 @@
 // views the module's single exported memory.  Elements are read/written with
 // plain loads/stores so JS can alias the same bytes through a TypedArray.
 
+import {
+	block,
+	br,
+	brIf,
+	call,
+	gget,
+	gset,
+	i32c,
+	i64c,
+	iff,
+	lget,
+	loop,
+	lset,
+	ltee,
+	structGet,
+	structNew,
+} from "./ir.js";
 import { getSharedInfo, refType } from "./types.js";
 
 const LOAD_OP = {
@@ -43,11 +60,9 @@ export class SharedEmitter {
 		const { wType, typeIndex } = this.mod.getSharedType();
 		const bufTmp = this.acquireTemp(wType);
 		this.emitExpr(baseNode, wType);
-		this.pushInstruction({ op: "local.tee", index: bufTmp });
-		this.pushInstruction({ op: "struct.get", typeIndex, fieldIndex: 0 });
+		this.ops(ltee(bufTmp), structGet(typeIndex, 0));
 		this._emitCheckedIndex(indexNode, () => {
-			this.pushInstruction({ op: "local.get", index: bufTmp });
-			this.pushInstruction({ op: "struct.get", typeIndex, fieldIndex: 1 });
+			this.ops(lget(bufTmp), structGet(typeIndex, 1));
 		});
 		this._emitSharedScale(info);
 		this.pushInstruction("i32.add");
@@ -57,8 +72,7 @@ export class SharedEmitter {
 	_emitSharedScale(info) {
 		const shift = SHIFT[info.bytes];
 		if (shift) {
-			this.pushInstruction({ op: "i32.const", value: shift });
-			this.pushInstruction("i32.shl");
+			this.ops(i32c(shift), "i32.shl");
 		}
 	}
 
@@ -101,9 +115,7 @@ export class SharedEmitter {
 	emitSharedIndexUpdate(lhs, info, emitRhs) {
 		const addrTmp = this.acquireTemp("i32");
 		this._emitSharedElemAddr(lhs.expr, lhs.index, info);
-		this.pushInstruction({ op: "local.tee", index: addrTmp });
-		this.pushInstruction({ op: "local.get", index: addrTmp });
-		this.pushInstruction(LOAD_OP[info.key]);
+		this.ops(ltee(addrTmp), lget(addrTmp), LOAD_OP[info.key]);
 		emitRhs(this._sharedElemWType(info), info.elem);
 		this._emitSharedStore(info);
 		this.releaseTemp(addrTmp, "i32");
@@ -127,11 +139,7 @@ export class SharedEmitter {
 		);
 		if (!info?.ctor) throw new Error(`Unsupported shared.${field}`);
 		this._emitIndexArgI32(args[0]);
-		this.pushInstruction({ op: "i32.const", value: info.bytes });
-		this.pushInstruction({
-			op: "call",
-			funcIndex: this.mod.resolveFuncIndex("__shared_new"),
-		});
+		this.ops(i32c(info.bytes), call(this.mod.resolveFuncIndex("__shared_new")));
 	}
 
 	// `buf.Subarray(lo, hi)` → `__shared_sub(buf, lo, hi, bytes)`
@@ -140,11 +148,7 @@ export class SharedEmitter {
 		this.emitExpr(recvNode, wType);
 		this._emitIndexArgI32(args[0]);
 		this._emitIndexArgI32(args[1]);
-		this.pushInstruction({ op: "i32.const", value: info.bytes });
-		this.pushInstruction({
-			op: "call",
-			funcIndex: this.mod.resolveFuncIndex("__shared_sub"),
-		});
+		this.ops(i32c(info.bytes), call(this.mod.resolveFuncIndex("__shared_sub")));
 	}
 
 	_emitIndexArgI32(node) {
@@ -174,35 +178,33 @@ export class SharedEmitter {
 		src.emitLen();
 		const tmpA = this.acquireTemp("i32");
 		const tmpB = this.acquireTemp("i32");
-		this.pushInstruction({ op: "local.set", index: tmpB });
-		this.pushInstruction({ op: "local.tee", index: tmpA });
-		this.pushInstruction({ op: "local.get", index: tmpB });
-		this.pushInstruction({ op: "local.get", index: tmpA });
-		this.pushInstruction({ op: "local.get", index: tmpB });
-		this.pushInstruction("i32.lt_s");
-		this.pushInstruction("select");
-		this.pushInstruction({ op: "local.set", index: nTmp });
+		this.ops(
+			lset(tmpB),
+			ltee(tmpA),
+			lget(tmpB),
+			lget(tmpA),
+			lget(tmpB),
+			"i32.lt_s",
+			"select",
+			lset(nTmp),
+		);
 		this.releaseTemp(tmpB, "i32");
 		this.releaseTemp(tmpA, "i32");
 
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.set", index: iTmp });
-		this.pushInstruction({ op: "block", blockType: "void" });
-		this.pushInstruction({ op: "loop", blockType: "void" });
-		this.pushInstruction({ op: "local.get", index: iTmp });
-		this.pushInstruction({ op: "local.get", index: nTmp });
-		this.pushInstruction("i32.ge_s");
-		this.pushInstruction({ op: "br_if", depth: 1 });
+		this.ops(
+			i32c(0),
+			lset(iTmp),
+			block("void"),
+			loop("void"),
+			lget(iTmp),
+			lget(nTmp),
+			"i32.ge_s",
+			brIf(1),
+		);
 
 		dst.emitStore(iTmp, () => src.emitLoad(iTmp, elemW));
 
-		this.pushInstruction({ op: "local.get", index: iTmp });
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("i32.add");
-		this.pushInstruction({ op: "local.set", index: iTmp });
-		this.pushInstruction({ op: "br", depth: 0 });
-		this.pushInstruction("end");
-		this.pushInstruction("end");
+		this.ops(lget(iTmp), i32c(1), "i32.add", lset(iTmp), br(0), "end", "end");
 
 		src.release();
 		dst.release();
@@ -222,16 +224,13 @@ export class SharedEmitter {
 			this.emitExpr(node, wType);
 			this.pushInstruction({ op: "local.set", index: bufTmp });
 			const emitAddr = (iTmp) => {
-				this.pushInstruction({ op: "local.get", index: bufTmp });
-				this.pushInstruction({ op: "struct.get", typeIndex, fieldIndex: 0 });
-				this.pushInstruction({ op: "local.get", index: iTmp });
+				this.ops(lget(bufTmp), structGet(typeIndex, 0), lget(iTmp));
 				this._emitSharedScale(info);
 				this.pushInstruction("i32.add");
 			};
 			return {
 				emitLen: () => {
-					this.pushInstruction({ op: "local.get", index: bufTmp });
-					this.pushInstruction({ op: "struct.get", typeIndex, fieldIndex: 1 });
+					this.ops(lget(bufTmp), structGet(typeIndex, 1));
 				},
 				emitLoad: (iTmp) => {
 					emitAddr(iTmp);
@@ -262,10 +261,7 @@ export class SharedEmitter {
 			len: lenTmp,
 		});
 		const emitIdx = (iTmp) => {
-			this.pushInstruction({ op: "local.get", index: arrTmp });
-			this.pushInstruction({ op: "local.get", index: offTmp });
-			this.pushInstruction({ op: "local.get", index: iTmp });
-			this.pushInstruction("i32.add");
+			this.ops(lget(arrTmp), lget(offTmp), lget(iTmp), "i32.add");
 		};
 		return {
 			emitLen: () => this.pushInstruction({ op: "local.get", index: lenTmp }),
@@ -303,14 +299,16 @@ export class SharedEmitter {
 		const idxTmp = this.acquireTemp("i32");
 
 		this.emitExpr(iterExpr, wType);
-		this.pushInstruction({ op: "local.tee", index: bufTmp });
-		this.pushInstruction({ op: "struct.get", typeIndex, fieldIndex: 0 });
-		this.pushInstruction({ op: "local.set", index: baseTmp });
-		this.pushInstruction({ op: "local.get", index: bufTmp });
-		this.pushInstruction({ op: "struct.get", typeIndex, fieldIndex: 1 });
-		this.pushInstruction({ op: "local.set", index: lenTmp });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.set", index: idxTmp });
+		this.ops(
+			ltee(bufTmp),
+			structGet(typeIndex, 0),
+			lset(baseTmp),
+			lget(bufTmp),
+			structGet(typeIndex, 1),
+			lset(lenTmp),
+			i32c(0),
+			lset(idxTmp),
+		);
 
 		const bodyBlock = stmt.body ?? stmt.block;
 		const bindVar = (node, wTypeNew, goTypeNew) => {
@@ -347,15 +345,14 @@ export class SharedEmitter {
 		this.pushInstruction({ op: "loop", blockType: "void" });
 		this.pushControl("loop", stmt.label);
 
-		this.pushInstruction({ op: "local.get", index: idxTmp });
-		this.pushInstruction({ op: "local.get", index: lenTmp });
-		this.pushInstruction("i32.ge_s");
-		this.pushInstruction({
-			op: "br_if",
-			depth: this.resolveBranchDepth(stmt.label, false),
-		});
+		this.ops(
+			lget(idxTmp),
+			lget(lenTmp),
+			"i32.ge_s",
+			brIf(this.resolveBranchDepth(stmt.label, false)),
 
-		this.pushInstruction({ op: "block", blockType: "void" });
+			block("void"),
+		);
 		this.pushControl("continue", stmt.label);
 
 		if (idxLocalInfo) {
@@ -364,11 +361,9 @@ export class SharedEmitter {
 			store(lhs[0], idxLocalInfo);
 		}
 		if (valLocalInfo) {
-			this.pushInstruction({ op: "local.get", index: baseTmp });
-			this.pushInstruction({ op: "local.get", index: idxTmp });
+			this.ops(lget(baseTmp), lget(idxTmp));
 			this._emitSharedScale(info);
-			this.pushInstruction("i32.add");
-			this.pushInstruction(LOAD_OP[info.key]);
+			this.ops("i32.add", LOAD_OP[info.key]);
 			this._emitSharedWiden(info, valLocalInfo.type);
 			store(lhs[1], valLocalInfo);
 		}
@@ -378,14 +373,16 @@ export class SharedEmitter {
 			this.emitBlock(bodyBlock);
 		}
 
-		this.pushInstruction("end");
-		this.pushInstruction({ op: "local.get", index: idxTmp });
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("i32.add");
-		this.pushInstruction({ op: "local.set", index: idxTmp });
-		this.pushInstruction({ op: "br", depth: 0 });
-		this.pushInstruction("end");
-		this.pushInstruction("end");
+		this.ops(
+			"end",
+			lget(idxTmp),
+			i32c(1),
+			"i32.add",
+			lset(idxTmp),
+			br(0),
+			"end",
+			"end",
+		);
 
 		this.releaseTemp(idxTmp, "i32");
 		this.releaseTemp(lenTmp, "i32");
@@ -404,74 +401,73 @@ export class SharedEmitter {
 
 			// len < 0 or len*bytes beyond the i32 address space → panic
 			// (the byte size must stay representable after 8-byte rounding).
-			this.pushInstruction({ op: "local.get", index: 0 });
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction("i32.lt_s");
-			this.pushInstruction({ op: "local.get", index: 0 });
-			this.pushInstruction("i64.extend_i32_s");
-			this.pushInstruction({ op: "local.get", index: 1 });
-			this.pushInstruction("i64.extend_i32_s");
-			this.pushInstruction("i64.mul");
-			this.pushInstruction({ op: "i64.const", value: 0x7ffffff0 });
-			this.pushInstruction("i64.gt_s");
-			this.pushInstruction("i32.or");
-			this.pushInstruction({ op: "if", blockType: "void" });
-			this.pushInstruction({
-				op: "call",
-				funcIndex: this.mod.resolveFuncIndex("__shared_len_panic"),
-			});
-			this.pushInstruction("unreachable");
-			this.pushInstruction("end");
+			this.ops(
+				lget(0),
+				i32c(0),
+				"i32.lt_s",
+				lget(0),
+				"i64.extend_i32_s",
+				lget(1),
+				"i64.extend_i32_s",
+				"i64.mul",
+				i64c(0x7ffffff0),
+				"i64.gt_s",
+				"i32.or",
+				iff("void"),
+				call(this.mod.resolveFuncIndex("__shared_len_panic")),
+				"unreachable",
+				"end",
 
-			// size = (len*bytes + 7) & ~7
-			this.pushInstruction({ op: "local.get", index: 0 });
-			this.pushInstruction({ op: "local.get", index: 1 });
-			this.pushInstruction("i32.mul");
-			this.pushInstruction({ op: "i32.const", value: 7 });
-			this.pushInstruction("i32.add");
-			this.pushInstruction({ op: "i32.const", value: -8 });
-			this.pushInstruction("i32.and");
-			this.pushInstruction({ op: "local.set", index: sizeTmp });
+				// size = (len*bytes + 7) & ~7
+				lget(0),
+				lget(1),
+				"i32.mul",
+				i32c(7),
+				"i32.add",
+				i32c(-8),
+				"i32.and",
+				lset(sizeTmp),
 
-			// base = top
-			this.pushInstruction({ op: "global.get", index: topGlobalIndex });
-			this.pushInstruction({ op: "local.set", index: baseTmp });
+				// base = top
+				gget(topGlobalIndex),
+				lset(baseTmp),
 
-			// needed pages = ((base + size) - memory.size*65536 + 65535) >> 16
-			this.pushInstruction({ op: "local.get", index: baseTmp });
-			this.pushInstruction({ op: "local.get", index: sizeTmp });
-			this.pushInstruction("i32.add");
-			this.pushInstruction("memory.size");
-			this.pushInstruction({ op: "i32.const", value: 16 });
-			this.pushInstruction("i32.shl");
-			this.pushInstruction("i32.sub");
-			this.pushInstruction({ op: "i32.const", value: 65535 });
-			this.pushInstruction("i32.add");
-			this.pushInstruction({ op: "i32.const", value: 16 });
-			this.pushInstruction("i32.shr_s");
-			this.pushInstruction({ op: "local.tee", index: pagesTmp });
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction("i32.gt_s");
-			this.pushInstruction({ op: "if", blockType: "void" });
-			this.pushInstruction({ op: "local.get", index: pagesTmp });
-			this.pushInstruction("memory.grow");
-			this.pushInstruction({ op: "i32.const", value: -1 });
-			this.pushInstruction("i32.eq");
-			this.pushInstruction({ op: "if", blockType: "void" });
-			this.pushInstruction("unreachable");
-			this.pushInstruction("end");
-			this.pushInstruction("end");
+				// needed pages = ((base + size) - memory.size*65536 + 65535) >> 16
+				lget(baseTmp),
+				lget(sizeTmp),
+				"i32.add",
+				"memory.size",
+				i32c(16),
+				"i32.shl",
+				"i32.sub",
+				i32c(65535),
+				"i32.add",
+				i32c(16),
+				"i32.shr_s",
+				ltee(pagesTmp),
+				i32c(0),
+				"i32.gt_s",
+				iff("void"),
+				lget(pagesTmp),
+				"memory.grow",
+				i32c(-1),
+				"i32.eq",
+				iff("void"),
+				"unreachable",
+				"end",
+				"end",
 
-			// top = base + size
-			this.pushInstruction({ op: "local.get", index: baseTmp });
-			this.pushInstruction({ op: "local.get", index: sizeTmp });
-			this.pushInstruction("i32.add");
-			this.pushInstruction({ op: "global.set", index: topGlobalIndex });
+				// top = base + size
+				lget(baseTmp),
+				lget(sizeTmp),
+				"i32.add",
+				gset(topGlobalIndex),
 
-			this.pushInstruction({ op: "local.get", index: baseTmp });
-			this.pushInstruction({ op: "local.get", index: 0 });
-			this.pushInstruction({ op: "struct.new", typeIndex });
-			this.pushInstruction("return");
+				lget(baseTmp),
+				lget(0),
+				structNew(typeIndex),
+				"return",
+			);
 
 			this.releaseTemp(pagesTmp, "i32");
 			this.releaseTemp(baseTmp, "i32");
@@ -481,41 +477,41 @@ export class SharedEmitter {
 
 		// sub: params buf=0, lo=1, hi=2, bytes=3
 		// 0 <= lo <= hi <= len, else slice-bounds panic
-		this.pushInstruction({ op: "local.get", index: 1 });
-		this.pushInstruction({ op: "local.get", index: 2 });
-		this.pushInstruction("i32.gt_u");
-		this.pushInstruction({ op: "local.get", index: 2 });
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({ op: "struct.get", typeIndex, fieldIndex: 1 });
-		this.pushInstruction("i32.gt_u");
-		this.pushInstruction("i32.or");
-		this.pushInstruction({ op: "if", blockType: "void" });
+		this.ops(
+			lget(1),
+			lget(2),
+			"i32.gt_u",
+			lget(2),
+			lget(0),
+			structGet(typeIndex, 1),
+			"i32.gt_u",
+			"i32.or",
+			iff("void"),
+		);
 		for (const index of [1, 2, 2]) {
-			this.pushInstruction({ op: "local.get", index });
-			this.pushInstruction("i64.extend_i32_s");
+			this.ops(lget(index), "i64.extend_i32_s");
 		}
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({ op: "struct.get", typeIndex, fieldIndex: 1 });
-		this.pushInstruction({ op: "i32.const", value: 2 });
-		this.pushInstruction({
-			op: "call",
-			funcIndex: this.mod.getSliceBoundsPanicFuncIndex(),
-		});
-		this.pushInstruction("unreachable");
-		this.pushInstruction("end");
+		this.ops(
+			lget(0),
+			structGet(typeIndex, 1),
+			i32c(2),
+			call(this.mod.getSliceBoundsPanicFuncIndex()),
+			"unreachable",
+			"end",
 
-		// base + lo*bytes
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({ op: "struct.get", typeIndex, fieldIndex: 0 });
-		this.pushInstruction({ op: "local.get", index: 1 });
-		this.pushInstruction({ op: "local.get", index: 3 });
-		this.pushInstruction("i32.mul");
-		this.pushInstruction("i32.add");
-		// hi - lo
-		this.pushInstruction({ op: "local.get", index: 2 });
-		this.pushInstruction({ op: "local.get", index: 1 });
-		this.pushInstruction("i32.sub");
-		this.pushInstruction({ op: "struct.new", typeIndex });
-		this.pushInstruction("return");
+			// base + lo*bytes
+			lget(0),
+			structGet(typeIndex, 0),
+			lget(1),
+			lget(3),
+			"i32.mul",
+			"i32.add",
+			// hi - lo
+			lget(2),
+			lget(1),
+			"i32.sub",
+			structNew(typeIndex),
+			"return",
+		);
 	}
 }
