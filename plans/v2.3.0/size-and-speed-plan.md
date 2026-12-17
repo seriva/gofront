@@ -229,7 +229,7 @@ JS: `_genReceiverTypeCall` (`src/backend/js/expressions.js:3033`) handles `simd`
   - Files: `src/backend/wasm/emit-builtins.js`, `src/backend/wasm/emit.js`
   - Test: `test/unit/wasm/wat.test.js` (source scan extended to `emit-builtins.js` and `emit.js`, failing first)
   - Done when: all 17 `typeIndex` ref literals in `emit-builtins.js` and all 9 in `emit.js` use `refType`; example hashes unchanged.
-- [ ] Task 4.5: Map, boundary and SIMD emitters
+- [x] Task 4.5: Map, boundary and SIMD emitters
   - Files: `src/backend/wasm/emit-maps.js`, `src/backend/wasm/boundary.js`, `src/backend/wasm/stdlib/simd.js`
   - Test: `test/unit/wasm/wat.test.js` (source scan widened recursively to every `.js` file under `src/backend/wasm/`, failing first)
   - Done when: all 10 `typeIndex` ref literals in `emit-maps.js`, 6 in `boundary.js`, and 1 in `src/backend/wasm/stdlib/simd.js` (`:381`) use `refType`, and the scan over the whole WASM backend finds no `typeIndex`-bearing `kind: "ref"` literal outside `refType`; example hashes unchanged.

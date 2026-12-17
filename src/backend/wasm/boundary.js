@@ -61,6 +61,7 @@ import {
 	isComplex,
 	isComplex64,
 	isStructType,
+	refType,
 	resolvedType,
 	structFieldList,
 	wasmTypeKey,
@@ -90,7 +91,7 @@ const UNSIGNED = new Set([
 ]);
 
 function toRef(info) {
-	return { kind: "ref", nullable: true, typeIndex: info.typeIndex };
+	return refType(info.typeIndex);
 }
 
 // The facade and its wasm export names build identifiers from a struct's name,
@@ -328,13 +329,8 @@ function classifyPointer(t, mod) {
 		ptrInfo,
 		key,
 		wType: ptrInfo
-			? {
-					kind: "ref",
-					nullable: true,
-					typeIndex: ptrInfo.typeIndex,
-					typeName: ptrInfo.name,
-				}
-			: { kind: "ref", nullable: true, typeIndex: boxInfo.typeIndex },
+			? refType(ptrInfo.typeIndex, ptrInfo.name)
+			: refType(boxInfo.typeIndex),
 	};
 }
 
@@ -407,7 +403,7 @@ function classifySlice(t, mod) {
 				: elem.is64
 					? "_i64"
 					: ""),
-		wType: { kind: "ref", nullable: true, typeIndex: sliceInfo.typeIndex },
+		wType: refType(sliceInfo.typeIndex),
 	};
 }
 
@@ -427,7 +423,7 @@ function classifyArray(t, mod) {
 		size: arraySize(t),
 		arrInfo,
 		key: wasmTypeKey(arrInfo.elemWType) + (elem.is64 ? "_i64" : ""),
-		wType: { kind: "ref", nullable: true, typeIndex: arrInfo.typeIndex },
+		wType: refType(arrInfo.typeIndex),
 	};
 }
 
@@ -453,7 +449,7 @@ function classifyFunc(t, mod) {
 		returns: sig.returns,
 		closureInfo,
 		key: `c${closureInfo.typeIndex}`,
-		wType: { kind: "ref", nullable: true, typeIndex: closureInfo.typeIndex },
+		wType: refType(closureInfo.typeIndex),
 	};
 }
 
@@ -1801,11 +1797,7 @@ export function addBoundaryHelpers(mod, meta) {
 	ctx.largeZeroArray = (elem, arrInfo, len, structsByTypeIndex) => {
 		let idx = zarrCache.get(arrInfo.typeIndex);
 		if (idx === undefined) {
-			const arrRef = {
-				kind: "ref",
-				nullable: true,
-				typeIndex: arrInfo.typeIndex,
-			};
+			const arrRef = refType(arrInfo.typeIndex);
 			// param 0 = len, local 1 = i, local 2 = arr
 			idx = addFunc(
 				`__zarr_${arrInfo.typeIndex}`,

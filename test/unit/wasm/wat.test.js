@@ -2,7 +2,8 @@
 // Tests for WAT text generator.
 
 import { deepStrictEqual } from "node:assert";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { relative } from "node:path";
 import { refType } from "../../../src/backend/wasm/types.js";
 import { emitWat } from "../../../src/backend/wasm/wat.js";
 import { assert, compileWasm, join, ROOT, section, test } from "../helpers.js";
@@ -408,6 +409,21 @@ function inlineRefLiterals(relPath) {
 	return violations;
 }
 
+// Every .js file under the WASM backend, repo-root-relative.
+function wasmBackendFiles() {
+	const root = join(ROOT, "src/backend/wasm");
+	const out = [];
+	const walk = (dir) => {
+		for (const entry of readdirSync(dir, { withFileTypes: true })) {
+			const full = join(dir, entry.name);
+			if (entry.isDirectory()) walk(full);
+			else if (entry.name.endsWith(".js")) out.push(relative(ROOT, full));
+		}
+	};
+	walk(root);
+	return out;
+}
+
 test("refType builds a wasm ref value type", () => {
 	const plain = refType(3);
 	deepStrictEqual(plain, { kind: "ref", nullable: true, typeIndex: 3 });
@@ -422,16 +438,7 @@ test("refType builds a wasm ref value type", () => {
 });
 
 test("WASM emitters build typeIndex ref types only through refType", () => {
-	const files = [
-		"src/backend/wasm/types.js",
-		"src/backend/wasm/module-emitter.js",
-		"src/backend/wasm/emit-shared.js",
-		"src/backend/wasm/emit-exprs.js",
-		"src/backend/wasm/emit-stmts.js",
-		"src/backend/wasm/emit-builtins.js",
-		"src/backend/wasm/emit.js",
-	];
-	const bad = files.flatMap(inlineRefLiterals);
+	const bad = wasmBackendFiles().flatMap(inlineRefLiterals);
 	assert(
 		bad.length === 0,
 		`inline ref literals must go through refType:\n${bad.join("\n")}`,
