@@ -213,23 +213,23 @@ JS: `_genReceiverTypeCall` (`src/backend/js/expressions.js:3033`) handles `simd`
   - Done when: the `progs` loop of `addMapHelperDecls` (`:700-704`) skips `d.kind === "FuncDecl" || d.kind === "MethodDecl"`; example hashes unchanged.
 
 ### Phase 4: One WASM ref-type constructor (root `inline-ref-literals`)
-- [ ] Task 4.1: `refType` and the type/module/shared emitters
+- [x] Task 4.1: `refType` and the type/module/shared emitters
   - Files: `src/backend/wasm/types.js`, `src/backend/wasm/module-emitter.js`, `src/backend/wasm/emit-shared.js`
   - Test: `test/unit/wasm/wat.test.js` (failing first: `refType(3)` deep-equals `{ kind: "ref", nullable: true, typeIndex: 3 }` with no `typeName` key; `refType(3, "S", false)` sets both; a source scan finds no `typeIndex`-bearing `kind: "ref"` object literal in the converted files outside `refType`)
   - Done when: `refType` is exported from `types.js`, all 14 `typeIndex` ref literals in `types.js` (keeping the 10 abstract `heapType` refs), all 15 in `module-emitter.js` (note `:927` is the sole `nullable: false` site → `refType(funcTypeIndex, undefined, false)`), and both in `emit-shared.js` use `refType`; example hashes and `wasm/golden.test.js` unchanged.
-- [ ] Task 4.2: Expression emitter
+- [x] Task 4.2: Expression emitter
   - Files: `src/backend/wasm/emit-exprs.js`
   - Test: `test/unit/wasm/wat.test.js` (source scan extended to `emit-exprs.js`, failing first)
   - Done when: all 34 `typeIndex` ref literals in `emit-exprs.js` use `refType`; example hashes unchanged.
-- [ ] Task 4.3: Statement emitter
+- [x] Task 4.3: Statement emitter
   - Files: `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/wasm/wat.test.js` (source scan extended to `emit-stmts.js`, failing first)
   - Done when: all 24 `typeIndex` ref literals in `emit-stmts.js` (including the shorthand `{ kind: "ref", nullable: true, typeIndex }`) use `refType`; example hashes unchanged.
-- [ ] Task 4.4: Builtin and function emitters
+- [x] Task 4.4: Builtin and function emitters
   - Files: `src/backend/wasm/emit-builtins.js`, `src/backend/wasm/emit.js`
   - Test: `test/unit/wasm/wat.test.js` (source scan extended to `emit-builtins.js` and `emit.js`, failing first)
   - Done when: all 17 `typeIndex` ref literals in `emit-builtins.js` and all 9 in `emit.js` use `refType`; example hashes unchanged.
-- [ ] Task 4.5: Map, boundary and SIMD emitters
+- [x] Task 4.5: Map, boundary and SIMD emitters
   - Files: `src/backend/wasm/emit-maps.js`, `src/backend/wasm/boundary.js`, `src/backend/wasm/stdlib/simd.js`
   - Test: `test/unit/wasm/wat.test.js` (source scan widened recursively to every `.js` file under `src/backend/wasm/`, failing first)
   - Done when: all 10 `typeIndex` ref literals in `emit-maps.js`, 6 in `boundary.js`, and 1 in `src/backend/wasm/stdlib/simd.js` (`:381`) use `refType`, and the scan over the whole WASM backend finds no `typeIndex`-bearing `kind: "ref"` literal outside `refType`; example hashes unchanged.

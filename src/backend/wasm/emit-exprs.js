@@ -42,6 +42,7 @@ import {
 	isTaggedSliceType,
 	namedBasicName,
 	pointerBase,
+	refType,
 	toWasmType,
 } from "./types.js";
 
@@ -209,7 +210,7 @@ export class ExprsEmitter {
 		this.pushInstruction("ref.is_null");
 		this.pushInstruction({
 			op: "if",
-			blockType: { kind: "ref", nullable: true, typeIndex: base.typeIndex },
+			blockType: refType(base.typeIndex),
 		});
 		this.pushInstruction({ op: "global.get", index: base.emptyGlobalIndex });
 		this.pushInstruction("else");
@@ -451,7 +452,7 @@ export class ExprsEmitter {
 	_emitEmbedSlice(sliceType, files, emitElem) {
 		const sliceInfo = this.mod.getSliceType(this._getSliceElemType(sliceType));
 		const arrInfo = sliceInfo.arrInfo;
-		const arrW = { kind: "ref", nullable: true, typeIndex: arrInfo.typeIndex };
+		const arrW = refType(arrInfo.typeIndex);
 		const arrTmp = this.acquireTemp(arrW);
 		this.pushInstruction({ op: "i32.const", value: files.length });
 		this.pushInstruction({
@@ -478,8 +479,8 @@ export class ExprsEmitter {
 		const sliceInfo = this.mod.getSliceType(this._getSliceElemType(sliceType));
 		const arrInfo = sliceInfo.arrInfo;
 		const packedIndex = this.mod.getByteArrayType().typeIndex;
-		const packedW = { kind: "ref", nullable: true, typeIndex: packedIndex };
-		const arrW = { kind: "ref", nullable: true, typeIndex: arrInfo.typeIndex };
+		const packedW = refType(packedIndex);
+		const arrW = refType(arrInfo.typeIndex);
 		const n = bytes.length;
 		const packedTmp = this.acquireTemp(packedW);
 		const arrTmp = this.acquireTemp(arrW);
@@ -731,7 +732,7 @@ export class ExprsEmitter {
 			});
 			return;
 		}
-		const wType = { kind: "ref", nullable: true, typeIndex: arrInfo.typeIndex };
+		const wType = refType(arrInfo.typeIndex);
 		const arr = this.acquireTemp(wType);
 		const set = (idx, emit) => {
 			this.pushInstruction({ op: "local.get", index: arr });
@@ -1038,21 +1039,13 @@ export class ExprsEmitter {
 		const arrInfo = this.mod.getArrayType(elemGoType);
 		const sliceInfo = this.mod.getSliceType(elemGoType);
 
-		const arrTmp = this.acquireTemp({
-			kind: "ref",
-			nullable: true,
-			typeIndex: arrInfo.typeIndex,
-		});
+		const arrTmp = this.acquireTemp(refType(arrInfo.typeIndex));
 		const srcOffTmp = this.acquireTemp("i32");
 		const srcLenTmp = this.acquireTemp("i32");
 		const srcCapTmp = this.acquireTemp("i32");
 
 		if (isSlice) {
-			const sliceWType = {
-				kind: "ref",
-				nullable: true,
-				typeIndex: sliceInfo.typeIndex,
-			};
+			const sliceWType = refType(sliceInfo.typeIndex);
 			const sliceTmp = this.acquireTemp(sliceWType);
 			this.emitExpr(baseNode, sliceWType);
 			this.pushInstruction({ op: "local.set", index: sliceTmp });
@@ -1087,11 +1080,7 @@ export class ExprsEmitter {
 			this.pushInstruction({ op: "local.set", index: arrTmp });
 			this.releaseTemp(sliceTmp, sliceWType);
 		} else {
-			const arrWType = {
-				kind: "ref",
-				nullable: true,
-				typeIndex: arrInfo.typeIndex,
-			};
+			const arrWType = refType(arrInfo.typeIndex);
 			this.emitExpr(baseNode, arrWType);
 			this.pushInstruction({ op: "local.set", index: arrTmp });
 			this.pushInstruction({ op: "local.get", index: arrTmp });
@@ -1180,11 +1169,7 @@ export class ExprsEmitter {
 		this.releaseTemp(srcCapTmp, "i32");
 		this.releaseTemp(srcLenTmp, "i32");
 		this.releaseTemp(srcOffTmp, "i32");
-		this.releaseTemp(arrTmp, {
-			kind: "ref",
-			nullable: true,
-			typeIndex: arrInfo.typeIndex,
-		});
+		this.releaseTemp(arrTmp, refType(arrInfo.typeIndex));
 	}
 
 	// Emits `i = 0; while i < n { body; i++ }`, or with `backward` the mirror
@@ -1242,17 +1227,9 @@ export class ExprsEmitter {
 
 		const lenTmp = this.acquireTemp("i32");
 		const srcOffTmp = this.acquireTemp("i32");
-		const srcArrTmp = this.acquireTemp({
-			kind: "ref",
-			nullable: true,
-			typeIndex: arrInfo.typeIndex,
-		});
+		const srcArrTmp = this.acquireTemp(refType(arrInfo.typeIndex));
 		const dstOffTmp = this.acquireTemp("i32");
-		const dstArrTmp = this.acquireTemp({
-			kind: "ref",
-			nullable: true,
-			typeIndex: arrInfo.typeIndex,
-		});
+		const dstArrTmp = this.acquireTemp(refType(arrInfo.typeIndex));
 
 		this.pushInstruction({ op: "local.set", index: lenTmp });
 		this.pushInstruction({ op: "local.set", index: srcOffTmp });
@@ -1312,17 +1289,9 @@ export class ExprsEmitter {
 		this.releaseTemp(srcTmp, arrInfo.elemWType);
 		this.releaseTemp(dstIdxTmp, "i32");
 		this.releaseTemp(iTmp, "i32");
-		this.releaseTemp(dstArrTmp, {
-			kind: "ref",
-			nullable: true,
-			typeIndex: arrInfo.typeIndex,
-		});
+		this.releaseTemp(dstArrTmp, refType(arrInfo.typeIndex));
 		this.releaseTemp(dstOffTmp, "i32");
-		this.releaseTemp(srcArrTmp, {
-			kind: "ref",
-			nullable: true,
-			typeIndex: arrInfo.typeIndex,
-		});
+		this.releaseTemp(srcArrTmp, refType(arrInfo.typeIndex));
 		this.releaseTemp(srcOffTmp, "i32");
 		this.releaseTemp(lenTmp, "i32");
 	}
@@ -1581,11 +1550,7 @@ export class ExprsEmitter {
 	// (pointer to) array, with the bounds check already emitted.
 	_emitElemAddr(baseNode, indexNode, sliceInfo, arrInfo) {
 		if (sliceInfo) {
-			const sliceWType = {
-				kind: "ref",
-				nullable: true,
-				typeIndex: sliceInfo.typeIndex,
-			};
+			const sliceWType = refType(sliceInfo.typeIndex);
 			const sliceTmp = this.acquireTemp(sliceWType);
 			this.emitExpr(baseNode, sliceWType);
 			this.pushInstruction({ op: "local.tee", index: sliceTmp });
@@ -1613,11 +1578,7 @@ export class ExprsEmitter {
 			return;
 		}
 
-		const arrWType = {
-			kind: "ref",
-			nullable: true,
-			typeIndex: arrInfo.typeIndex,
-		};
+		const arrWType = refType(arrInfo.typeIndex);
 
 		const rawBaseType = baseNode._type ?? this._resolveExprGoType(baseNode);
 		const baseType =
@@ -2073,12 +2034,7 @@ export class ExprsEmitter {
 				isComplex64(operand._type) ||
 				this._isComplex64Target(targetWasmType);
 			const info = this.mod.getComplexType(is64 ? "complex64" : "complex128");
-			const cWType = {
-				kind: "ref",
-				nullable: true,
-				typeIndex: info.typeIndex,
-				typeName: info.name,
-			};
+			const cWType = refType(info.typeIndex, info.name);
 			const opTmp = this.acquireTemp(cWType);
 			this.emitExpr(operand, cWType);
 			this.pushInstruction({ op: "local.set", index: opTmp });
@@ -2212,12 +2168,7 @@ export class ExprsEmitter {
 		}
 		const box = this.mod.getBoxType(baseGoType);
 		const ptr = this.mod.getPtrType(baseGoType);
-		const ptrWType = {
-			kind: "ref",
-			nullable: true,
-			typeIndex: ptr.typeIndex,
-			typeName: ptr.name,
-		};
+		const ptrWType = refType(ptr.typeIndex, ptr.name);
 		this.emitExpr(operand, ptrWType);
 		this._emitNilCheck(operandGoType);
 		this.pushInstruction({
@@ -2460,12 +2411,7 @@ export class ExprsEmitter {
 			this._isComplex64Target(targetWasmType);
 		const info = this.mod.getComplexType(is64 ? "complex64" : "complex128");
 		const f = info.elemWType;
-		const cWType = {
-			kind: "ref",
-			nullable: true,
-			typeIndex: info.typeIndex,
-			typeName: info.name,
-		};
+		const cWType = refType(info.typeIndex, info.name);
 		const aTmp = this.acquireTemp(cWType);
 		const bTmp = this.acquireTemp(cWType);
 		this.emitExpr(left, cWType);
@@ -2564,11 +2510,7 @@ export class ExprsEmitter {
 			if (isSliceType(nonNil._type, this.mod.checker)) {
 				const elemType = this._getSliceElemType(nonNil._type);
 				const sliceInfo = this.mod.getSliceType(elemType);
-				const sliceWType = {
-					kind: "ref",
-					nullable: true,
-					typeIndex: sliceInfo.typeIndex,
-				};
+				const sliceWType = refType(sliceInfo.typeIndex);
 				this.emitExpr(nonNil, sliceWType);
 				this.pushInstruction({
 					op: "struct.get",
@@ -2708,16 +2650,8 @@ export class ExprsEmitter {
 	}
 
 	_emitStructEq(structInfo) {
-		const bTmp = this.acquireTemp({
-			kind: "ref",
-			nullable: true,
-			typeIndex: structInfo.typeIndex,
-		});
-		const aTmp = this.acquireTemp({
-			kind: "ref",
-			nullable: true,
-			typeIndex: structInfo.typeIndex,
-		});
+		const bTmp = this.acquireTemp(refType(structInfo.typeIndex));
+		const aTmp = this.acquireTemp(refType(structInfo.typeIndex));
 		this.pushInstruction({ op: "local.set", index: bTmp });
 		this.pushInstruction({ op: "local.set", index: aTmp });
 
@@ -2783,16 +2717,8 @@ export class ExprsEmitter {
 		this.pushInstruction({ op: "local.get", index: resTmp });
 
 		this.releaseTemp(resTmp, "i32");
-		this.releaseTemp(aTmp, {
-			kind: "ref",
-			nullable: true,
-			typeIndex: structInfo.typeIndex,
-		});
-		this.releaseTemp(bTmp, {
-			kind: "ref",
-			nullable: true,
-			typeIndex: structInfo.typeIndex,
-		});
+		this.releaseTemp(aTmp, refType(structInfo.typeIndex));
+		this.releaseTemp(bTmp, refType(structInfo.typeIndex));
 	}
 
 	_isValueArray(goType) {
@@ -2805,11 +2731,7 @@ export class ExprsEmitter {
 	_emitArrayEq(goType) {
 		const elemType = this._getArrayElemType(goType);
 		const arrInfo = this.mod.getArrayType(elemType);
-		const arrWType = {
-			kind: "ref",
-			nullable: true,
-			typeIndex: arrInfo.typeIndex,
-		};
+		const arrWType = refType(arrInfo.typeIndex);
 		const bTmp = this.acquireTemp(arrWType);
 		const aTmp = this.acquireTemp(arrWType);
 		for (const tmp of [bTmp, aTmp]) {
@@ -3411,12 +3333,8 @@ export class ExprsEmitter {
 		const sliceInfo = this.mod.getSliceType(this._getSliceElemType(fromType));
 		const arrInfo = sliceInfo.arrInfo;
 		const size = this._getArraySize(targetType);
-		const sliceW = {
-			kind: "ref",
-			nullable: true,
-			typeIndex: sliceInfo.typeIndex,
-		};
-		const arrW = { kind: "ref", nullable: true, typeIndex: arrInfo.typeIndex };
+		const sliceW = refType(sliceInfo.typeIndex);
+		const arrW = refType(arrInfo.typeIndex);
 		const sTmp = this.acquireTemp(sliceW);
 		const lenTmp = this.acquireTemp("i32");
 		this.pushInstruction({ op: "local.set", index: sTmp });
@@ -3510,12 +3428,7 @@ export class ExprsEmitter {
 			const fromInfo = this.mod.getComplexType(
 				isFrom64 ? "complex64" : "complex128",
 			);
-			const fromWTypeRef = {
-				kind: "ref",
-				nullable: true,
-				typeIndex: fromInfo.typeIndex,
-				typeName: fromInfo.name,
-			};
+			const fromWTypeRef = refType(fromInfo.typeIndex, fromInfo.name);
 			const cTmp = this.acquireTemp(fromWTypeRef);
 			this.pushInstruction({ op: "local.set", index: cTmp });
 
@@ -3574,11 +3487,7 @@ export class ExprsEmitter {
 			op: "array.new_default",
 			typeIndex: arrInfo.typeIndex,
 		});
-		const arrTmp = this.acquireTemp({
-			kind: "ref",
-			nullable: true,
-			typeIndex: arrInfo.typeIndex,
-		});
+		const arrTmp = this.acquireTemp(refType(arrInfo.typeIndex));
 		this.pushInstruction({ op: "local.set", index: arrTmp });
 		const iTmp = this.acquireTemp("i32");
 		this._emitIndexedCopyLoop(iTmp, lenTmp, () => {
@@ -3601,11 +3510,7 @@ export class ExprsEmitter {
 			typeIndex: sliceInfo.typeIndex,
 		});
 
-		this.releaseTemp(arrTmp, {
-			kind: "ref",
-			nullable: true,
-			typeIndex: arrInfo.typeIndex,
-		});
+		this.releaseTemp(arrTmp, refType(arrInfo.typeIndex));
 		this.releaseTemp(iTmp, "i32");
 		this.releaseTemp(lenTmp, "i32");
 		this.releaseTemp(strTmp, "externref");
@@ -3650,7 +3555,7 @@ export class ExprsEmitter {
 	_emitStringToRuneSlice(targetType) {
 		const sliceInfo = this.mod.getSliceType(this._getSliceElemType(targetType));
 		const arrInfo = sliceInfo.arrInfo;
-		const arrW = { kind: "ref", nullable: true, typeIndex: arrInfo.typeIndex };
+		const arrW = refType(arrInfo.typeIndex);
 		const strTmp = this.acquireTemp("externref");
 		const unitsTmp = this.acquireTemp("i32");
 		const iTmp = this.acquireTemp("i32");
@@ -3712,12 +3617,8 @@ export class ExprsEmitter {
 	_emitRuneSliceToString(fromType) {
 		const sliceInfo = this.mod.getSliceType(this._getSliceElemType(fromType));
 		const arrInfo = sliceInfo.arrInfo;
-		const sliceW = {
-			kind: "ref",
-			nullable: true,
-			typeIndex: sliceInfo.typeIndex,
-		};
-		const arrW = { kind: "ref", nullable: true, typeIndex: arrInfo.typeIndex };
+		const sliceW = refType(sliceInfo.typeIndex);
+		const arrW = refType(arrInfo.typeIndex);
 		const sTmp = this.acquireTemp(sliceW);
 		this.pushInstruction({ op: "local.set", index: sTmp });
 		const arrTmp = this.acquireTemp(arrW);
@@ -3771,16 +3672,8 @@ export class ExprsEmitter {
 		const elemGo = fromType.elem;
 		const sliceInfo = this.mod.getSliceType(elemGo);
 		const arrInfo = sliceInfo.arrInfo;
-		const sliceW = {
-			kind: "ref",
-			nullable: true,
-			typeIndex: sliceInfo.typeIndex,
-		};
-		const arrW = {
-			kind: "ref",
-			nullable: true,
-			typeIndex: arrInfo.typeIndex,
-		};
+		const sliceW = refType(sliceInfo.typeIndex);
+		const arrW = refType(arrInfo.typeIndex);
 		const sTmp = this.acquireTemp(sliceW);
 		this.pushInstruction({ op: "local.set", index: sTmp });
 		const arrTmp = this.acquireTemp(arrW);

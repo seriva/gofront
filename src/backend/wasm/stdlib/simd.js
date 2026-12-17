@@ -1,6 +1,8 @@
 // src/backend/wasm/stdlib/simd.js
 // FunctionEmitter mixin: gofront/simd (F32x4 vector math, load/store, composite literals).
 
+import { refType } from "../types.js";
+
 // Methods lowered to one instruction over the receiver and its vector arguments.
 const SIMD_LANEWISE_OPS = {
 	Add: "f32x4.add",
@@ -378,7 +380,7 @@ export class SimdEmitter {
 		const arrInfo = this.mod.getArrayType(elemGoType);
 		const sliceInfo = this.mod.getSliceType(elemGoType);
 		const sTI = sliceInfo.typeIndex;
-		const sliceWType = { kind: "ref", nullable: true, typeIndex: sTI };
+		const sliceWType = refType(sTI);
 		const sliceTmp = this.acquireTemp(sliceWType);
 		const idx64 = this.acquireTemp("i64");
 		const baseTmp = this.acquireTemp("i32");

@@ -28,6 +28,7 @@ import {
 	PANIC_STRINGER,
 	PANIC_STRINGER_DISPATCH,
 	printOperandKind,
+	refType,
 	toWasmType,
 } from "./types.js";
 
@@ -149,11 +150,7 @@ export class BuiltinsEmitter {
 		} else if (isSliceType(argType, this.mod.checker)) {
 			const elemType = this._getSliceElemType(argType);
 			const sliceInfo = this.mod.getSliceType(elemType);
-			const sliceWType = {
-				kind: "ref",
-				nullable: true,
-				typeIndex: sliceInfo.typeIndex,
-			};
+			const sliceWType = refType(sliceInfo.typeIndex);
 			this.emitExpr(arg, sliceWType);
 			this.pushInstruction({
 				op: "struct.get",
@@ -167,11 +164,7 @@ export class BuiltinsEmitter {
 		) {
 			const elemType = this._getArrayElemType(argType?.base ?? argType);
 			const arrInfo = this.mod.getArrayType(elemType);
-			const arrWType = {
-				kind: "ref",
-				nullable: true,
-				typeIndex: arrInfo.typeIndex,
-			};
+			const arrWType = refType(arrInfo.typeIndex);
 			this.emitExpr(arg, arrWType);
 			this.pushInstruction("array.len");
 		} else if (isStringType(argType, this.mod.checker)) {
@@ -194,11 +187,7 @@ export class BuiltinsEmitter {
 		if (isSliceType(argType, this.mod.checker)) {
 			const elemType = this._getSliceElemType(argType);
 			const sliceInfo = this.mod.getSliceType(elemType);
-			const sliceWType = {
-				kind: "ref",
-				nullable: true,
-				typeIndex: sliceInfo.typeIndex,
-			};
+			const sliceWType = refType(sliceInfo.typeIndex);
 			this.emitExpr(arg, sliceWType);
 			this.pushInstruction({
 				op: "struct.get",
@@ -212,11 +201,7 @@ export class BuiltinsEmitter {
 		) {
 			const elemType = this._getArrayElemType(argType?.base ?? argType);
 			const arrInfo = this.mod.getArrayType(elemType);
-			const arrWType = {
-				kind: "ref",
-				nullable: true,
-				typeIndex: arrInfo.typeIndex,
-			};
+			const arrWType = refType(arrInfo.typeIndex);
 			this.emitExpr(arg, arrWType);
 			this.pushInstruction("array.len");
 		}
@@ -457,16 +442,8 @@ export class BuiltinsEmitter {
 		const elemGoType = this._getSliceElemType(sliceGoType);
 		const sliceInfo = this.mod.getSliceType(elemGoType);
 		const arrInfo = sliceInfo.arrInfo;
-		const sliceWType = {
-			kind: "ref",
-			nullable: true,
-			typeIndex: sliceInfo.typeIndex,
-		};
-		const arrWType = {
-			kind: "ref",
-			nullable: true,
-			typeIndex: arrInfo.typeIndex,
-		};
+		const sliceWType = refType(sliceInfo.typeIndex);
+		const arrWType = refType(arrInfo.typeIndex);
 
 		const sTmp = this.acquireTemp(sliceWType);
 		this.emitExpr(sNode, sliceWType);
@@ -615,11 +592,7 @@ export class BuiltinsEmitter {
 			this._getSliceElemType(srcNode._type);
 		const sliceInfo = this.mod.getSliceType(elemGoType);
 		const arrInfo = sliceInfo.arrInfo;
-		const sliceWType = {
-			kind: "ref",
-			nullable: true,
-			typeIndex: sliceInfo.typeIndex,
-		};
+		const sliceWType = refType(sliceInfo.typeIndex);
 
 		const dstTmp = this.acquireTemp(sliceWType);
 		this.emitExpr(dstNode, sliceWType);
@@ -918,12 +891,7 @@ export class BuiltinsEmitter {
 		const is64 = isComplex64(argType);
 		const complexName = is64 ? "complex64" : "complex128";
 		const info = this.mod.getComplexType(complexName);
-		const complexWType = {
-			kind: "ref",
-			nullable: true,
-			typeIndex: info.typeIndex,
-			typeName: info.name,
-		};
+		const complexWType = refType(info.typeIndex, info.name);
 		this.emitExpr(arg, complexWType);
 		this.pushInstruction({
 			op: "struct.get",
@@ -946,12 +914,7 @@ export class BuiltinsEmitter {
 		const is64 = isComplex64(argType);
 		const complexName = is64 ? "complex64" : "complex128";
 		const info = this.mod.getComplexType(complexName);
-		const complexWType = {
-			kind: "ref",
-			nullable: true,
-			typeIndex: info.typeIndex,
-			typeName: info.name,
-		};
+		const complexWType = refType(info.typeIndex, info.name);
 		this.emitExpr(arg, complexWType);
 		this.pushInstruction({
 			op: "struct.get",
@@ -1391,11 +1354,7 @@ export class BuiltinsEmitter {
 		const { func, args } = call;
 		const funcGoType = this._resolveExprGoType(func) ?? func._type;
 		const closureInfo = this.mod.getClosureType(funcGoType);
-		const closureWType = {
-			kind: "ref",
-			nullable: true,
-			typeIndex: closureInfo.typeIndex,
-		};
+		const closureWType = refType(closureInfo.typeIndex);
 
 		const closureTmp = this.acquireTemp(closureWType);
 		this.emitExpr(func, closureWType);
@@ -1544,16 +1503,8 @@ export class BuiltinsEmitter {
 		const sliceInfo = this.mod.getSliceType(elemGoType);
 		const arrInfo = sliceInfo.arrInfo;
 
-		const sliceTmp = this.acquireTemp({
-			kind: "ref",
-			nullable: true,
-			typeIndex: sliceInfo.typeIndex,
-		});
-		this.emitExpr(arg, {
-			kind: "ref",
-			nullable: true,
-			typeIndex: sliceInfo.typeIndex,
-		});
+		const sliceTmp = this.acquireTemp(refType(sliceInfo.typeIndex));
+		this.emitExpr(arg, refType(sliceInfo.typeIndex));
 		this.pushInstruction({ op: "local.set", index: sliceTmp });
 
 		this.pushInstruction({ op: "block", blockType: "void" });
@@ -1561,11 +1512,7 @@ export class BuiltinsEmitter {
 		this.pushInstruction("ref.is_null");
 		this.pushInstruction({ op: "br_if", depth: 0 });
 
-		const arrTmp = this.acquireTemp({
-			kind: "ref",
-			nullable: true,
-			typeIndex: arrInfo.typeIndex,
-		});
+		const arrTmp = this.acquireTemp(refType(arrInfo.typeIndex));
 		const offTmp = this.acquireTemp("i32");
 		const lenTmp = this.acquireTemp("i32");
 		const iLoc = this.acquireTemp("i32");
@@ -1604,18 +1551,10 @@ export class BuiltinsEmitter {
 		this.releaseTemp(iLoc, "i32");
 		this.releaseTemp(lenTmp, "i32");
 		this.releaseTemp(offTmp, "i32");
-		this.releaseTemp(arrTmp, {
-			kind: "ref",
-			nullable: true,
-			typeIndex: arrInfo.typeIndex,
-		});
+		this.releaseTemp(arrTmp, refType(arrInfo.typeIndex));
 
 		this.pushInstruction("end");
-		this.releaseTemp(sliceTmp, {
-			kind: "ref",
-			nullable: true,
-			typeIndex: sliceInfo.typeIndex,
-		});
+		this.releaseTemp(sliceTmp, refType(sliceInfo.typeIndex));
 	}
 
 	// Pushes an integer-ish argument as i32 (Go ints are i64 in this backend).
@@ -1979,7 +1918,7 @@ export class BuiltinsEmitter {
 	// `any_eq` arm for two arrays of one wasm array type (an array stored in
 	// an interface is the array ref itself): equal lengths and elements.
 	_emitAnyArrayEqArm(arrInfo) {
-		const ref = { kind: "ref", nullable: true, typeIndex: arrInfo.typeIndex };
+		const ref = refType(arrInfo.typeIndex);
 		for (const idx of [0, 1]) {
 			this.pushInstruction({ op: "local.get", index: idx });
 			this.pushInstruction({ op: "ref.test", typeIndex: arrInfo.typeIndex });
@@ -2049,7 +1988,7 @@ export class BuiltinsEmitter {
 	// as `emitKeyHash` combines a static array key (so equal arrays under
 	// `any_eq` hash equal).
 	_emitAnyArrayHashArm(arrInfo) {
-		const ref = { kind: "ref", nullable: true, typeIndex: arrInfo.typeIndex };
+		const ref = refType(arrInfo.typeIndex);
 		this.pushInstruction({ op: "local.get", index: 0 });
 		this.pushInstruction({ op: "ref.test", typeIndex: arrInfo.typeIndex });
 		this.pushInstruction({ op: "if", blockType: "void" });
