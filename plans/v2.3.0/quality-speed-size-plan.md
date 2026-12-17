@@ -255,7 +255,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Files: `src/backend/wasm/emit.js`, `src/backend/wasm/emit-shared.js`, `src/backend/wasm/index.js`
   - Test: `test/unit/wasm/golden.test.js`, `test/unit/wasm/wat.test.js` unchanged
   - Done when: byte-identical examples and `--emit-wat`; no consecutive `pushInstruction` statements left in these files
-- [ ] Task 5.3: WASM natives and the SIMD intrinsics
+- [x] Task 5.3: WASM natives and the SIMD intrinsics
   - Files: `src/backend/wasm/natives.js`, `src/backend/wasm/stdlib/simd.js`
   - Test: `test/unit/compiler/natives.test.js`, `test/unit/wasm/simd.test.js` unchanged
   - Done when: as Task 5.2 for these files

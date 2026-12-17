@@ -117,10 +117,6 @@ const EXEMPT = {
 		["src/backend/js/stdlib/binary.js", "removed by a task"],
 		["src/backend/wasm/stdlib/packages.js", "removed by a task"],
 	],
-	"plans/v2.3.0/quality-speed-size-plan.md": [
-		["src/backend/wasm/ir.js", "created by Task 5.1"],
-		["test/unit/wasm/ir.test.js", "created by Task 5.1"],
-	],
 };
 
 const PLANS = discoverActivePlans(REPO_ROOT, PINNED);
