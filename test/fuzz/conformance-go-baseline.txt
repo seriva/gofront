@@ -30,14 +30,14 @@ assign_imported_members:8 # type-as-value-text
 assign_imported_members:9 # type-as-value-text
 assign_local_type_leak:8 # undefined-text
 assign_local_type_leak:9 # undefined-text
-assign_package_members:11 # type-as-value-text
-assign_package_members:12 # type-as-value-text
-assign_package_members:13 # excluded: gofront-only
-assign_package_members:14 # excluded: gofront-only
+assign_package_members:13 # type-as-value-text
+assign_package_members:14 # type-as-value-text
 assign_package_members:15 # excluded: gofront-only
 assign_package_members:16 # excluded: gofront-only
 assign_package_members:17 # excluded: gofront-only
 assign_package_members:18 # excluded: gofront-only
+assign_package_members:19 # excluded: gofront-only
+assign_package_members:20 # excluded: gofront-only
 assign_type_param_name:4 # type-as-value-text
 assign_type_param_name:5 # type-as-value-text
 assign_type_param_name:11 # type-as-value-text

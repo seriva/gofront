@@ -26,6 +26,7 @@ import { BuildReach, checkedDecl, StdlibReach } from "../lower/reachability.js";
 import { importSpecs, Parser } from "../parser/index.js";
 import {
 	declarationsCurrent,
+	dotImportMessage,
 	errAtImport,
 	errImportTarget,
 	importNode,
@@ -622,7 +623,7 @@ function bindStdlibImport(checker, p, spec, pkg) {
 	const { path, alias } = spec;
 	if (alias === "_") return;
 	if (alias === ".") {
-		errAtImport(checker, p, spec, `dot-import of '${path}' is not supported`);
+		errAtImport(checker, p, spec, dotImportMessage(path));
 		return;
 	}
 	const name = alias ?? pkg.pkgName;

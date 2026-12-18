@@ -713,3 +713,20 @@ func main() {
 		"shared.NewFloat32 must be called from a package-level var initializer or init()",
 	);
 });
+
+test("an aliased gofront/shared import binds the namespace on js and wasm", async () => {
+	await assertOutput(
+		`package main
+
+import sh "gofront/shared"
+
+var b = sh.NewFloat32(4)
+
+func main() {
+	println(len(b))
+}
+`,
+		"4\n",
+		{ targets: ["js", "wasm"] },
+	);
+});

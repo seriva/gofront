@@ -21,6 +21,9 @@ export function universeTypeNames() {
 
 // `webGlobalType(name)` supplies the type of a Web API global (null until the
 // declarations it reads are available); the ECMAScript built-ins stay `any`.
+// The built-in namespaces (`gofront/shared`, `gofront/simd`) are not bound in
+// the universe: returns the namespace objects by import path so an importing
+// file binds them under its own binding (see `_noteBuiltinImport`).
 export function setupGlobals(globals, types, webGlobalType = null) {
 	for (const g of BROWSER_GLOBALS) {
 		if (webGlobalType && !ES_BUILTIN_GLOBALS.has(g))
@@ -48,7 +51,12 @@ export function setupGlobals(globals, types, webGlobalType = null) {
 		"imag",
 	])
 		globals.defineBuiltin(name, { kind: "builtin", name });
-	setupSharedGlobals(globals, types);
-	setupSimdGlobals(globals, types);
+	const namespaces = new Map();
+	namespaces.set("gofront/shared", setupSharedGlobals(types));
+	namespaces.set(
+		"gofront/simd",
+		setupSimdGlobals(types, namespaces.get("gofront/shared")),
+	);
 	setupWebGlobals(globals, types);
+	return namespaces;
 }

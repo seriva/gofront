@@ -3109,10 +3109,13 @@ export const expressionCheckMethods = {
 		if (
 			f.kind !== "SelectorExpr" ||
 			f.expr.kind !== "Ident" ||
-			f.expr.name !== "shared" ||
-			!f.field.startsWith("New") ||
-			scope.lookup("shared") !== this.globals.lookup("shared")
+			!f.field.startsWith("New")
 		)
+			return;
+		// The built-in namespace, however the file imports it: a local or a user
+		// package of the same name is no allocator.
+		const ns = scope.lookup(f.expr.name);
+		if (ns?.kind !== "namespace" || ns._builtinPath !== "gofront/shared")
 			return;
 		if (this._sharedAllocOk) return;
 		this._sharedAllocError(f.field, expr);

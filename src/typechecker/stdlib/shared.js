@@ -27,7 +27,9 @@ export const SHARED_KINDS = {
 	Uint32: { elem: UINT32, ctor: "Uint32Array", bytes: 4, key: "u32" },
 };
 
-export function setupSharedGlobals(globals, types) {
+// Builds the `gofront/shared` namespace object; the universe keeps no `shared`
+// name — an import binds it in the importing file (see `_noteBuiltinImport`).
+export function setupSharedGlobals(types) {
 	const members = {};
 	const kinds = new Map();
 	for (const [name, info] of Object.entries(SHARED_KINDS)) {
@@ -45,7 +47,7 @@ export function setupSharedGlobals(globals, types) {
 		members[`New${name}`] = { kind: "func", params: [INT], returns: [t] };
 		kinds.set(`New${name}`, "func");
 	}
-	globals.definePackage("shared", {
+	return {
 		kind: "namespace",
 		name: "shared",
 		members,
@@ -54,7 +56,7 @@ export function setupSharedGlobals(globals, types) {
 		// user package may share its name. Dispatch and checker special cases
 		// key on this path, never on the namespace's name or identifier text.
 		_builtinPath: "gofront/shared",
-	});
+	};
 }
 
 // Returns the SHARED_KINDS entry for a (possibly named) shared type, or null.
