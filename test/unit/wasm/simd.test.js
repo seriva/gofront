@@ -1398,6 +1398,26 @@ func Run() (int32, float32, float32) {
 	assertDeep(res.mod.Run(), [0, 0, 3]);
 });
 
+test("a package-level simd value builds its zero or initializer on wasm and js", async () => {
+	await assertOutput(
+		`package main
+
+import "gofront/simd"
+
+var zero simd.F32x4
+var zeroMask simd.Mask32x4
+var made = simd.NewF32x4(1, 2, 3, 4)
+var splat = simd.Splat(3)
+
+func main() {
+	println(zero.Sum(), zeroMask.All(), made.Sum(), splat.Sum())
+}
+`,
+		"0 false 10 12\n",
+		{ targets: ["js", "wasm"] },
+	);
+});
+
 test("simd package functions used as values behave the same on js and wasm", async () => {
 	await assertOutput(
 		`package main

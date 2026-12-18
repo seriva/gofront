@@ -2,8 +2,6 @@
 # Written by `node test/fuzz/checkfuzz.js --write-baseline`: a new line gets
 # the tag of its template (TAG_RULES), and a tag edited here is kept.
 # See test/fuzz/checkfuzz.js for the format.
-binary:==:P,struct:invalid-wasm # W1
-binary:==:struct,P:invalid-wasm # W1
 builtins:imag:1.5:go-accept/gf-reject # builtin-complex-operands
 builtins:imag:1:go-accept/gf-reject # builtin-complex-operands
 builtins:imag:1e400:go-accept/gf-reject # builtin-complex-operands
@@ -27,5 +25,3 @@ names:addr:pkg-var:wasm-reject # excluded: wasm takes no address of a scalar var
 names:addr:qualified-var:wasm-reject # excluded: wasm takes no address of a scalar variable or field
 names:addr:shadow-builtin-pkg-var:wasm-reject # excluded: wasm takes no address of a scalar variable or field
 names:addr:std-var:wasm-reject # excluded: wasm takes no address of a scalar variable or field
-switch:tag:P,struct:invalid-wasm # W1
-switch:tag:struct,P:invalid-wasm # W1

@@ -261,19 +261,19 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
   - Done when: no `cannot define new methods on non-local type simd.F32x4`, and the WASM composite-literal test reads the literal type, not `simd.F32x4`/`"simd"` text
 
 ### Phase 3: WASM module validity
-- [ ] Task 3.1: One constant zero builder for package globals
+- [x] Task 3.1: One constant zero builder for package globals
   - Files: `src/backend/wasm/globals.js`
   - Test: `test/unit/wasm/simd.test.js`: `var g simd.F32x4`, `var g simd.Mask32x4`, `var g = simd.NewF32x4(1,2,3,4)` (`g.Sum()` → `10`), `var g = simd.Splat(3)` on wasm and js; controls `struct{ V simd.F32x4 }`, `[2]simd.F32x4`
   - Done when: `_collectPackageGlobals` builds every zero through `zeroConst`
-- [ ] Task 3.2: `shared` buffers are replaceable refs
+- [x] Task 3.2: `shared` buffers are replaceable refs
   - Files: `src/backend/wasm/types.js`
   - Test: `test/unit/wasm/shared.test.js`: `lb := b; p := &lb` with `len(*p)` (`Float32`), `*p = d` (`Int32`), `p.Subarray(1, 3)` (`Uint8`) → `4`, `2`, `2`
   - Done when: the modules validate (`assertValidWasm`)
-- [ ] Task 3.3: Value trampolines for every user function
+- [x] Task 3.3: Value trampolines for every user function
   - Files: `src/backend/wasm/index.js`
   - Test: `test/unit/wasm/closures.test.js`: `g := main` inside `main` compiles; `func _h() int { return 7 }; f := _h; println(f())` → `7` on wasm and js
   - Done when: `addFuncTrampolines` filters by internal-function flag only
-- [ ] Task 3.4: Struct equality across struct types
+- [x] Task 3.4: Struct equality across struct types
   - Files: `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/emit-stmts.js`, `test/fuzz/check-baseline.txt`
   - Test: `test/unit/wasm/structs.test.js`: with `type PS struct{ S []int }` declared first, `a == b`, `b != a`, `switch a { case b: }`, `switch b { case a: }` for `var a P; var b struct{ X int }` → Go's output on wasm and js
   - Done when: the 4 `W1` rows are deleted and `checkfuzz --self-test` passes

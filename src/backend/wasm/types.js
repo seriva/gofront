@@ -799,10 +799,11 @@ export function resolvedType(goType, checker = null) {
 	return namedBase(t, checker);
 }
 
-// Slices, maps, funcs, complex numbers and pointers are reference values that
-// an assignment through a pointer replaces (a nil map becomes a new one,
-// `*pp = q` repoints `p`, `*pf = fn` stores a closure), unlike structs and
-// arrays, whose pointer is the value's own reference.
+// Slices, maps, funcs, complex numbers, shared buffers and pointers are
+// reference values that an assignment through a pointer replaces (a nil map
+// becomes a new one, `*pp = q` repoints `p`, `*pf = fn` stores a closure,
+// `*pb = other` repoints a shared buffer), unlike structs and arrays, whose
+// pointer is the value's own reference.
 function isReplaceableRef(goType, checker) {
 	const t = resolvedType(goType, checker);
 	return (
@@ -811,14 +812,15 @@ function isReplaceableRef(goType, checker) {
 		isFuncType(goType, checker) ||
 		isComplex(t) ||
 		t?.kind === "pointer" ||
-		t?.kind === "PointerType"
+		t?.kind === "PointerType" ||
+		getSharedInfo(goType, checker) !== null
 	);
 }
 
 export function isScalarType(goType, checker = null, mod = null) {
 	if (!goType) return false;
-	// A slice or map is a pointee "scalar": the pointer to it is a
-	// box, so the pointee can be replaced (`*p = make(...)`).
+	// A slice, map or shared buffer is a pointee "scalar": the pointer to it
+	// is a box, so the pointee can be replaced (`*p = make(...)`).
 	if (isReplaceableRef(goType, checker)) return true;
 	if (
 		isStructType(goType, checker, mod) ||
