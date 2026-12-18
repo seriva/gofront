@@ -908,6 +908,19 @@ export class StmtsEmitter {
 		return idx;
 	}
 
+	// Binds one left-hand side of a `range` statement: a fresh variable for
+	// `:=` — a raw local when a closure mutates the variable, re-boxed per
+	// iteration by `_emitRangeBoxes` — or the existing local or global for
+	// `=`.  A blank (`_`) or missing target binds nothing.
+	_bindRangeVar(node, isAssign, wType, goType) {
+		if (!node || node.name === "_") return null;
+		if (isAssign) {
+			return this.resolveLocal(node) ?? this.mod.resolveGlobal(node.name);
+		}
+		const lIdx = this._allocRangeVar(node.name, wType, goType);
+		return { index: lIdx, type: wType };
+	}
+
 	// Stores the value `emitValue` pushes into the variable `name` that a range
 	// assignment (`for k, v = range m`) targets: a plain local, a boxed local
 	// (its address is taken or a closure mutates it), or a global.  When the
@@ -3269,26 +3282,21 @@ export class StmtsEmitter {
 			lset(idxTmp),
 		);
 
-		let idxLocalInfo = null;
-		if (lhs[0] && lhs[0].name !== "_") {
-			if (!isAssign) {
-				const bodyBlock = stmt.body ?? stmt.block;
-				const isNonEscaping =
-					!this.mutatedCaptures?.has(lhs[0].name) &&
-					!this.capturedNames?.includes(lhs[0].name) &&
-					!this._varMutatesOrEscapes(bodyBlock, lhs[0].name);
-				const wType = wideCount
-					? "i64"
-					: isNonEscaping
-						? "i32"
-						: this.toWasmType(idxGoType);
-				const lIdx = this._allocRangeVar(lhs[0].name, wType, idxGoType);
-				idxLocalInfo = { index: lIdx, type: wType };
-			} else {
-				idxLocalInfo =
-					this.resolveLocal(lhs[0]) ?? this.mod.resolveGlobal(lhs[0].name);
-			}
-		}
+		const isNonEscaping =
+			!this.mutatedCaptures?.has(lhs[0]?.name) &&
+			!this.capturedNames?.includes(lhs[0]?.name) &&
+			!this._varMutatesOrEscapes(stmt.body ?? stmt.block, lhs[0]?.name);
+		const idxWType = wideCount
+			? "i64"
+			: isNonEscaping
+				? "i32"
+				: this.toWasmType(idxGoType);
+		const idxLocalInfo = this._bindRangeVar(
+			lhs[0],
+			isAssign,
+			idxWType,
+			idxGoType,
+		);
 
 		// Outer block for break
 		this.pushInstruction({ op: "block", blockType: "void" });
@@ -3383,33 +3391,15 @@ export class StmtsEmitter {
 		const idxTmp = this.acquireTemp("i32");
 		this.ops(i32c(0), lset(idxTmp));
 
-		let idxLocalInfo = null;
-		if (lhs[0] && lhs[0].name !== "_") {
-			if (!isAssign) {
-				const lIdx = this._allocRangeVar(lhs[0].name, "i64", {
-					kind: "basic",
-					name: "int",
-				});
-				idxLocalInfo = { index: lIdx, type: "i64" };
-			} else {
-				idxLocalInfo =
-					this.resolveLocal(lhs[0]) ?? this.mod.resolveGlobal(lhs[0].name);
-			}
-		}
+		const idxLocalInfo = this._bindRangeVar(lhs[0], isAssign, "i64", {
+			kind: "basic",
+			name: "int",
+		});
 
-		let valLocalInfo = null;
-		if (lhs[1] && lhs[1].name !== "_") {
-			if (!isAssign) {
-				const lIdx = this._allocRangeVar(lhs[1].name, "i32", {
-					kind: "basic",
-					name: "rune",
-				});
-				valLocalInfo = { index: lIdx, type: "i32" };
-			} else {
-				valLocalInfo =
-					this.resolveLocal(lhs[1]) ?? this.mod.resolveGlobal(lhs[1].name);
-			}
-		}
+		const valLocalInfo = this._bindRangeVar(lhs[1], isAssign, "i32", {
+			kind: "basic",
+			name: "rune",
+		});
 
 		// Outer block for break
 		this.pushInstruction({ op: "block", blockType: "void" });
@@ -3536,35 +3526,19 @@ export class StmtsEmitter {
 			lset(currIdxTmp),
 		);
 
-		let keyLocalInfo = null;
-		if (lhs[0] && lhs[0].name !== "_") {
-			if (!isAssign) {
-				const lIdx = this._allocRangeVar(
-					lhs[0].name,
-					mapInfo.keyWType,
-					keyType,
-				);
-				keyLocalInfo = { index: lIdx, type: mapInfo.keyWType };
-			} else {
-				keyLocalInfo =
-					this.resolveLocal(lhs[0]) ?? this.mod.resolveGlobal(lhs[0].name);
-			}
-		}
+		const keyLocalInfo = this._bindRangeVar(
+			lhs[0],
+			isAssign,
+			mapInfo.keyWType,
+			keyType,
+		);
 
-		let valLocalInfo = null;
-		if (lhs[1] && lhs[1].name !== "_") {
-			if (!isAssign) {
-				const lIdx = this._allocRangeVar(
-					lhs[1].name,
-					mapInfo.valWType,
-					valType,
-				);
-				valLocalInfo = { index: lIdx, type: mapInfo.valWType };
-			} else {
-				valLocalInfo =
-					this.resolveLocal(lhs[1]) ?? this.mod.resolveGlobal(lhs[1].name);
-			}
-		}
+		const valLocalInfo = this._bindRangeVar(
+			lhs[1],
+			isAssign,
+			mapInfo.valWType,
+			valType,
+		);
 
 		// Loop block
 		this.pushInstruction({ op: "loop", blockType: "void" });
@@ -3766,40 +3740,23 @@ export class StmtsEmitter {
 		const idxTmp = this.acquireTemp("i32");
 		this.ops(i32c(0), lset(idxTmp));
 
-		let idxLocalInfo = null;
-		if (lhs[0] && lhs[0].name !== "_") {
-			if (!isAssign) {
-				const bodyBlock = stmt.body ?? stmt.block;
-				const isNonEscaping =
-					!this.mutatedCaptures?.has(lhs[0].name) &&
-					!this.capturedNames?.includes(lhs[0].name) &&
-					!this._varMutatesOrEscapes(bodyBlock, lhs[0].name);
-				const wType = isNonEscaping ? "i32" : "i64";
-				const lIdx = this._allocRangeVar(lhs[0].name, wType, {
-					kind: "basic",
-					name: "int",
-				});
-				idxLocalInfo = { index: lIdx, type: wType };
-			} else {
-				idxLocalInfo =
-					this.resolveLocal(lhs[0]) ?? this.mod.resolveGlobal(lhs[0].name);
-			}
-		}
+		const isNonEscaping =
+			!this.mutatedCaptures?.has(lhs[0]?.name) &&
+			!this.capturedNames?.includes(lhs[0]?.name) &&
+			!this._varMutatesOrEscapes(stmt.body ?? stmt.block, lhs[0]?.name);
+		const idxLocalInfo = this._bindRangeVar(
+			lhs[0],
+			isAssign,
+			isNonEscaping ? "i32" : "i64",
+			{ kind: "basic", name: "int" },
+		);
 
-		let valLocalInfo = null;
-		if (lhs[1] && lhs[1].name !== "_") {
-			if (!isAssign) {
-				const lIdx = this._allocRangeVar(
-					lhs[1].name,
-					arrInfo.elemWType,
-					elemGoType,
-				);
-				valLocalInfo = { index: lIdx, type: arrInfo.elemWType };
-			} else {
-				valLocalInfo =
-					this.resolveLocal(lhs[1]) ?? this.mod.resolveGlobal(lhs[1].name);
-			}
-		}
+		const valLocalInfo = this._bindRangeVar(
+			lhs[1],
+			isAssign,
+			arrInfo.elemWType,
+			elemGoType,
+		);
 
 		// Outer block for break
 		this.pushInstruction({ op: "block", blockType: "void" });

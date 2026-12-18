@@ -295,7 +295,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Done when: every `struct.get`/`struct.set` (or its Phase 5–7 builder) whose type is `mapInfo.typeIndex` or `mapInfo.entryTypeIndex` in `emit-stmts.js`/`emit-builtins.js` names its field via `MAP_FIELD`/`ENTRY_FIELD` (base: `_emitRangeMapForStmt` `:3652-3827`, e.g. `fieldIndex: 5` at `:3679`); byte-identical output
 
 ### Phase 9: Cloned emitter blocks (root `cloned-emitter-blocks`)
-- [ ] Task 9.1: Range value variables
+- [x] Task 9.1: Range value variables
   - Files: `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/wasm/range_func.test.js` — range over string, array, slice and pointer-to-array with `=`/`:=` and blank value
   - Done when: one helper allocates the value var for `_emitRangeStringForStmt`/`_emitRangeSeqForStmt`; byte-identical output
