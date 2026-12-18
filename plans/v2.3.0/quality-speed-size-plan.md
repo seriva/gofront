@@ -19,6 +19,7 @@ The minifier that every `gofront build` runs assembles its output by string conc
 - Byte-identical output in every phase: `for e in example/*/; do node src/index.js build "$e" -o "/tmp/qss/$(basename $e)" --emit-wat; done; sha256sum /tmp/qss/*/app.*` and `node test/perf/bundle-size.js` print the same hashes/sizes on the phase base and head (recorded in each PR body). Only `example/hybrid` emits `app.wasm`, so every phase that touches `src/backend/wasm/` (2, 3, 5–9) also runs the WASM corpus check from Verified Gaps (*Byte-identity baseline*): every module hash the base's `test/unit/wasm/*.test.js` produce is produced on head (`comm -23 base head` empty).
 - Speed, best of 5 on the same machine, base `aa79a93d` vs plan head (recorded in the Phase 1 and Phase 2 PR bodies): `node src/index.js build example/preact -o /tmp/qss-p` ≥ 15% faster (base 1,210 ms; prototype 959 ms); `node src/index.js --version` ≥ 15 ms faster (base 115 ms; WASM-only prototype 96 ms); `node src/index.js build example/webgl -o /tmp/qss-w` ≥ 5% faster (base 254 ms; prototype 233 ms).
 - Size: `git diff --shortstat aa79a93d..feat/quality-speed-size -- src/` shows ≥ 1,500 more deletions than insertions, of which ≥ 1,200 under `src/backend/wasm/` after Phase 7.
+  - **Not met (2026-12-18):** final branch `src/` −893 net (4,255+ / 5,148−), `src/backend/wasm/` −1,052 (3,436+ / 4,488−). Emitter conversion deleted less than the prototype estimate; phases 8–11 added named-field/lint code. WASM shortfall accepted 2026-12-17 (at −901); `src/` shortfall recorded, not met.
 - Structure: `resolveImports` (`src/compiler.js`) ≤ 80 lines; `node scripts/check-layers.js` fails on an export no other file imports (Phase 11).
 
 ---
@@ -223,6 +224,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Files: `src/link/stdlib.js` (`:406,808,888`), `src/lower/gen-types.js` (`:138,148`), `src/typechecker/index.js` (`:871,1051`), `src/backend/wasm/index.js` (`:847`, dropping the unreachable `?? [decl]`) — four one-line edits, one commit
   - Test: existing `test/unit/compiler/{imports,embed-manifest}.test.js`, `test/unit/wasm/shared.test.js`, plus a new `imports.test.js` case: a grouped `import ( "embed"; s "strings" )` file with a `//go:embed` directive compiles as today (the `embed` check at `typechecker/index.js:871` reads the second spec of a group)
   - Done when: `grep -rnE "\b(imp|decl)\??\.imports\b" src/link src/lower/gen-types.js src/typechecker src/backend` prints nothing
+  - **Deviation:** `src/backend/wasm/index.js` (`addSharedHelperDecls`, `gofront/shared` check) keeps its own spec walk — `test/unit/wasm/encode.test.js` bars the wasm backend from importing `parser/`, stricter than the layer model. The unreachable `?? [decl]` still went. The greps here and in Task 3.3 list that one site.
 - [x] Task 3.3: The three alias/ref detectors
   - Files: `src/lower/errors-as.js`, `src/lower/fmt-formatters.js`, `src/lower/json-codecs.js`
   - Test: `test/unit/builtins/json.test.js` — the aliased `f "fmt"`/`j "encoding/json"`/`e "errors"` program prints `{"x":3} 3 true  1.50|{3}` on `both`, `wasm` and `js`
@@ -231,6 +233,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Files: `src/lower/json-codecs.js`
   - Test: `test/unit/builtins/json-advanced.test.js` — `json.Unmarshal` and `Decoder.Decode` into a static type, `any` and an invalid target, and `Marshal`/`Encoder.Encode` of static and `any` values, on `both` and `wasm`
   - Done when: generated Go for every entry is byte-identical (examples + bundle sizes)
+  - **Deviation:** the planned `json-advanced.test.js` matrix was not added; the byte-identity check stood in. Review re-ran the matrix (Unmarshal/Decode into static, `any`, non-pointer; Marshal/Encode static and `any`) on `js`/`both`/`wasm`: output identical to base.
 
 ### Phase 4: One import target rule table (root `scattered-import-target-rules`)
 - [x] Task 4.1: Shared `errAtImport`
@@ -279,6 +282,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Files: `src/backend/wasm/emit-maps.js`
   - Test: `test/unit/wasm/{maps,map-keys}.test.js` unchanged
   - Done when: as Task 7.1; `git diff --shortstat aa79a93d -- src/backend/wasm` shows ≥ 1,200 net deleted lines
+  - **Not met:** −901 at Phase 7 head; shortfall accepted 2026-12-17. Final branch −1,052 (see Done means).
 
 ### Phase 8: Named map layout (root `magic-map-field-indices`)
 - [x] Task 8.1: `MAP_FIELD`/`ENTRY_FIELD` from the layout
@@ -327,3 +331,4 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Files: `scripts/check-layers.js`
   - Test: `test/unit/compiler/check-layers.test.js` — a fixture tree with an export no other file imports is reported; one imported by a test, one re-exported through an `export { … }` list, one used via `const { f } = await import("./m.js")` and one via `createRequire(import.meta.url)("./m.js").f` are not; an `EXPORT_ALLOW` entry suppresses it
   - Done when: `node scripts/check-layers.js` passes on the tree and fails on the fixture
+  - **Review fix (2026-12-18):** the first rule matched the export name as a word anywhere, so a comment, string or same-named local hid a stray export. It now resolves import specifiers (named, `export { } from`, `export *`, namespace reads + string lookups, destructured `await import`, `import()`/`createRequire` loads read as `.x`), which unexported 7 more: `instanceId`, `renamedStandIn`, `LexError`, `JS_RESERVED` (+ `names.js` re-export), `SimdEmitter` and `typeStr` re-exports.
