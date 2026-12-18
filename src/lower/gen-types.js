@@ -207,7 +207,7 @@ export function collectProgramTypes(programs, checker) {
 // letters included (`package café`).
 const STAND_IN = /^(.+)__PKG_([\p{L}\p{Nd}_]+)$/u;
 
-export function renamedStandIn(name) {
+function renamedStandIn(name) {
 	const at = name.indexOf("$$");
 	return `${name.slice(0, at)}__PKG_${name.slice(at + 2)}`;
 }

@@ -12,7 +12,7 @@ export const jsMemberName = (n) =>
 		: n;
 
 // Valid Go identifiers that cannot be used as JS bindings; emitted with a `$` suffix.
-export const JS_RESERVED = new Set([
+const JS_RESERVED = new Set([
 	"arguments",
 	"await",
 	"catch",

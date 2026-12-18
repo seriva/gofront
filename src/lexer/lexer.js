@@ -85,7 +85,7 @@ const UNICODE_DIGIT = /^\p{Nd}$/u;
 const isUnicodeLetter = (cp) => UNICODE_LETTER.test(String.fromCodePoint(cp));
 const isUnicodeDigit = (cp) => UNICODE_DIGIT.test(String.fromCodePoint(cp));
 
-export class LexError extends Error {
+class LexError extends Error {
 	constructor(msg, line, col, filename, sourceCode) {
 		const loc = filename ? `${filename}:${line}:${col}` : `${line}:${col}`;
 		let lineContext = "";

@@ -143,7 +143,7 @@ export const mentionsTypeParam = (t) =>
 // arguments' printed form, kept after the zero-value factories in the
 // instance's `__tz` array.  Null when an argument is a type parameter (the
 // instantiation is not known inside erased generic code).
-export function instanceId(typeArgs, nameOf = typeStr) {
+function instanceId(typeArgs, nameOf = typeStr) {
 	if (!typeArgs?.length || typeArgs.some((t) => mentionsTypeParam(t)))
 		return null;
 	return typeArgs.map(nameOf).join(",");

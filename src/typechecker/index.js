@@ -83,7 +83,7 @@ function rootIdentName(e) {
 }
 
 // Re-export for consumers that import from typechecker.js
-export { EXCLUDED_STDLIB_PACKAGES, TypeCheckError, typeStr, universeTypeNames };
+export { EXCLUDED_STDLIB_PACKAGES, TypeCheckError, universeTypeNames };
 
 // The promoted-method entry for candidate `cand`, reusing `prev` when
 // nothing changed so the method keeps its identity across passes. A pointer

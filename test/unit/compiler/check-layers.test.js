@@ -318,6 +318,74 @@ test("createRequire member access counts as a use", () => {
 	assertEqual(found.length, 0);
 });
 
+test("a mention in a comment or string is not a use", () => {
+	const found = findStrayExports(STRAY_SRC, {
+		"src/n.js": '// see `f` in m.js\nconst s = "f";\n',
+	});
+	assertEqual(found.map((x) => x.name).join(","), "f");
+});
+
+test("a local of the same name in another file is not a use", () => {
+	const found = findStrayExports(STRAY_SRC, {
+		"src/n.js": "const f = 2;\nexport const g = f;\n",
+	});
+	assertEqual(found.map((x) => x.name).join(","), "f");
+});
+
+test("an import from a different file is not a use", () => {
+	const found = findStrayExports(STRAY_SRC, {
+		"src/n.js": 'import { f } from "./other.js";\n',
+	});
+	assertEqual(found.map((x) => x.name).join(","), "f");
+});
+
+test("a commented-out import is not a use", () => {
+	const found = findStrayExports(STRAY_SRC, {
+		"src/n.js": '// import { f } from "./m.js";\n',
+	});
+	assertEqual(found.map((x) => x.name).join(","), "f");
+});
+
+test("a namespace import counts the members it reads", () => {
+	const src = { "src/m.js": "export const f = 1;\nexport const g = 2;\n" };
+	const found = findStrayExports(src, {
+		"test/x.test.js": 'import * as m from "../src/m.js";\nm.f;\n',
+	});
+	assertEqual(found.map((x) => x.name).join(","), "g");
+});
+
+test("a namespace import counts names it looks up by string", () => {
+	const found = findStrayExports(STRAY_SRC, {
+		"test/x.test.js":
+			'import * as m from "../src/m.js";\nfor (const n of ["f"]) n in m;\n',
+	});
+	assertEqual(found.length, 0);
+});
+
+test("an export-star re-export counts every export as used", () => {
+	const found = findStrayExports(STRAY_SRC, {
+		"src/all.js": 'export * from "./m.js";\n',
+	});
+	assertEqual(found.length, 0);
+});
+
+test("a module loaded through a createRequire-bound function counts its read members", () => {
+	const src = { "src/m.js": "export const f = 1;\nexport const g = 2;\n" };
+	const found = findStrayExports(src, {
+		"src/l.js":
+			'const req = createRequire(import.meta.url);\nexport function load() { return req("./m.js"); }\n',
+		"src/u.js": "load().f;\n",
+	});
+	assertEqual(found.map((x) => x.name).join(","), "g");
+});
+
+test("a query suffix on the specifier still resolves", () => {
+	const found = findStrayExports(STRAY_SRC, {
+		"test/x.test.js": 'const { f } = await import("../src/m.js?fresh");\n',
+	});
+	assertEqual(found.length, 0);
+});
+
 test("an EXPORT_ALLOW entry suppresses the finding", () => {
 	const found = findStrayExports(STRAY_SRC, { ...STRAY_SRC }, { f: "kept" });
 	assertEqual(found.length, 0);
