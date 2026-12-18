@@ -229,19 +229,19 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
 ## Implementation Tasks
 
 ### Phase 1: CI and toolchain gates
-- [ ] Task 1.1: Node 22.13 floor, WASM on Node 25+, LTS CI and locked installs
+- [x] Task 1.1: Node 22.13 floor, WASM on Node 25+, LTS CI and locked installs
   - Files: `src/compiler.js`, `src/cli/test-runner.js`, `package.json`, `.github/workflows/ci.yml`, `README.md`, `docs/hybrid-wasm.md`, `test/unit/compiler/plan-paths.test.js`
   - Test: `test/unit/cli/test-runner.test.js`: `checkWasmRuntime("v24.11.0")` and `("v22.13.0")` throw `requires Node 25+` with the `--js-only` hint, `v25.0.0` passes, and `validateWasm` runs the check before validating (a version-injected call on a valid module throws a `CompileError`, not `InternalCompilerError`); new `test/unit/cli/toolchain.test.js`: `engines.node` accepts `22.13.0` and rejects `22.12.0` and `20.19.0`, the `test` job's Node major is at least `MIN_WASM_NODE_MAJOR`, and every job's install step is `npm ci`
   - Done when: `engines.node` is `>=22.13.0`; test, publish and pages jobs run on `26.x`; README (`:110`) and `docs/hybrid-wasm.md` (`:8-10` runtime note, `:396-397` test-runner note) say Node 22.13 for JS and Node 25 (or a browser with WasmGC and exnref exception handling) for WASM; `CHANGELOG.md` has one `**Breaking:**` entry (Node 20 users stay on 2.2; WASM builds on Node 22/24 now stop with the Node 25 message — upgrade Node or build with `--js-only`); the `toolchain.test.js` `EXEMPT` entry is removed
-- [ ] Task 1.2: Go-backed tests run in CI and fail when Go is missing
+- [x] Task 1.2: Go-backed tests run in CI and fail when Go is missing
   - Files: `.github/workflows/ci.yml`, `test/unit/helpers.js`, `test/unit/cli/checkfuzz.test.js`, `test/unit/cli/conformance-go.test.js`, `test/fuzz/check-baseline.txt`, `test/fuzz/conformance-go-baseline.txt`
   - Test: `test/unit/cli/toolchain.test.js`: `GOFRONT_REQUIRE_GO=1 PATH=<no go> node test/unit/run.js cli/checkfuzz.test.js` exits 1 with `Go toolchain required`; without the variable it passes as today; `node test/fuzz/checkfuzz.js --self-test` passes
   - Done when: CI installs Go from `test/fuzz/gocheck/go.mod` with `GOFRONT_REQUIRE_GO=1`, both files use `requireGo()` instead of a bare `if (HAS_GO)`, the 6 stale `check-baseline.txt` rows (`builtins:complex:{MI,MI2,int,int8,uint}`, `names:type:shadow-type-var`) are deleted in this commit, and the PR's CI run of the Go-backed tests passes (any other baseline line that run reports is corrected from its output, per *Baselines without local Go*)
-- [ ] Task 1.3: Nightly fuzz workflow
+- [x] Task 1.3: Nightly fuzz workflow
   - Files: `.github/workflows/fuzz.yml`
   - Test: `test/unit/cli/toolchain.test.js` asserts `fuzz.yml` has `schedule`, `workflow_dispatch` and a `pull_request` trigger limited to `.github/workflows/fuzz.yml` and `test/fuzz/**`, installs Go from `test/fuzz/gocheck/go.mod`, and runs `fuzz:check`, `conformance:go` and `fuzz` for `order`, `stores` and `arith`
   - Done when: the workflow's `pull_request` run on this PR passes (link in the PR body); on failure it uploads the shrunk repros as an artifact
-- [ ] Task 1.4: Published-tarball smoke test and the Node floor job
+- [x] Task 1.4: Published-tarball smoke test and the Node floor job
   - Files: `scripts/pack-smoke.js`, `package.json` (`test:pack`), `.github/workflows/ci.yml`, `test/unit/compiler/plan-paths.test.js`
   - Test: `npm run test:pack` packs with `--ignore-scripts`, installs the tarball into a temp dir, builds and runs one `js` program (`fmt`, `strings`) and one `wasm` program using `defer`/`recover` and asserts their output — below `MIN_WASM_NODE_MAJOR` it asserts the `wasm` build fails with the Node 25 message instead; `toolchain.test.js`: the `node-floor` job's `node-version` equals the `engines.node` minimum and runs `npm ci` and `npm run test:pack`; probes in the PR body: with `stdlib/` removed from `files` the script fails, and `npx -p node@22.13.0 node scripts/pack-smoke.js` passes
   - Done when: the `test` job runs `npm run test:pack` after the unit tests, the `node-floor` job (Node 22.13) runs it too, and the `pack-smoke.js` `EXEMPT` entry is removed
