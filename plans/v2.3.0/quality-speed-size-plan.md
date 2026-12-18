@@ -299,7 +299,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Files: `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/wasm/range_func.test.js` — range over string, array, slice and pointer-to-array with `=`/`:=` and blank value
   - Done when: one helper allocates the value var for `_emitRangeStringForStmt`/`_emitRangeSeqForStmt`; byte-identical output
-- [ ] Task 9.2: Builtin, expression and shared-buffer clones
+- [x] Task 9.2: Builtin, expression and shared-buffer clones
   - Files: `src/backend/wasm/emit-builtins.js`, `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/emit-shared.js`
   - Test: `test/unit/wasm/{slices,shared,traps}.test.js` unchanged
   - Done when: each clone pair/triple in Verified Gaps is one helper; the exact 8-line-window duplicate scan (as in Verified Gaps) reports none of them

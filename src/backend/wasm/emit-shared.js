@@ -360,21 +360,7 @@ export class SharedEmitter {
 			store(lhs[1], valLocalInfo);
 		}
 
-		if (bodyBlock) {
-			this._emitRangeBoxes();
-			this.emitBlock(bodyBlock);
-		}
-
-		this.ops(
-			"end",
-			lget(idxTmp),
-			i32c(1),
-			"i32.add",
-			lset(idxTmp),
-			br(0),
-			"end",
-			"end",
-		);
+		this._emitRangeBodyAndTail(stmt, idxTmp);
 
 		this.releaseTemp(idxTmp, "i32");
 		this.releaseTemp(lenTmp, "i32");

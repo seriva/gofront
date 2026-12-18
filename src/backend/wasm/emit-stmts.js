@@ -921,6 +921,27 @@ export class StmtsEmitter {
 		return { index: lIdx, type: wType };
 	}
 
+	// Emits the body of an index-counting range loop and its tail: the
+	// continue block closes, the index is incremented, the loop branches back
+	// to the top, and the loop and break blocks close.
+	_emitRangeBodyAndTail(stmt, idxTmp) {
+		const bodyBlock = stmt.body ?? stmt.block;
+		if (bodyBlock) {
+			this._emitRangeBoxes();
+			this.emitBlock(bodyBlock);
+		}
+		this.ops(
+			"end",
+			lget(idxTmp),
+			i32c(1),
+			"i32.add",
+			lset(idxTmp),
+			br(0),
+			"end",
+			"end",
+		);
+	}
+
 	// Stores the value `emitValue` pushes into the variable `name` that a range
 	// assignment (`for k, v = range m`) targets: a plain local, a boxed local
 	// (its address is taken or a closure mutates it), or a global.  When the
@@ -3825,32 +3846,7 @@ export class StmtsEmitter {
 			);
 		}
 
-		// Body
-		const bodyBlock = stmt.body ?? stmt.block;
-		if (bodyBlock) {
-			this._emitRangeBoxes();
-			this.emitBlock(bodyBlock);
-		}
-
-		// End continue
-		this.ops(
-			"end",
-
-			// Post: idx++
-			lget(idxTmp),
-			i32c(1),
-			"i32.add",
-			lset(idxTmp),
-
-			// Loop back
-			br(0),
-
-			// End loop
-			"end",
-
-			// End break
-			"end",
-		);
+		this._emitRangeBodyAndTail(stmt, idxTmp);
 
 		this.releaseTemp(idxTmp, "i32");
 		this.releaseTemp(lenTmp, "i32");

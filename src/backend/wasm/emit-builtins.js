@@ -135,6 +135,38 @@ export class BuiltinsEmitter {
 			this.pushInstruction("i64.extend_i32_u");
 	}
 
+	// Emits the operand of `len` or `cap` for a slice or an array (or a
+	// pointer to one) and leaves the slice field at `fieldIndex` on the stack
+	// (2 = len, 3 = cap in the slice layout); arrays use `array.len` for both.
+	// Returns false when argType is neither.
+	_emitSeqLenCap(arg, argType, fieldIndex) {
+		if (isSliceType(argType, this.mod.checker)) {
+			const elemType = this._getSliceElemType(argType);
+			const sliceInfo = this.mod.getSliceType(elemType);
+			const sliceWType = refType(sliceInfo.typeIndex);
+			this.emitExpr(arg, sliceWType);
+			this.pushInstruction({
+				op: "struct.get",
+				typeIndex: sliceInfo.typeIndex,
+				fieldIndex,
+			});
+			return true;
+		}
+		if (
+			isArrayType(argType, this.mod.checker) ||
+			(argType?.kind === "pointer" &&
+				isArrayType(argType.base, this.mod.checker))
+		) {
+			const elemType = this._getArrayElemType(argType?.base ?? argType);
+			const arrInfo = this.mod.getArrayType(elemType);
+			const arrWType = refType(arrInfo.typeIndex);
+			this.emitExpr(arg, arrWType);
+			this.pushInstruction("array.len");
+			return true;
+		}
+		return false;
+	}
+
 	_emitBuiltinLen(call, targetWasmType) {
 		const arg = call.args[0];
 		const argType = arg._type ?? this._resolveExprGoType(arg);
@@ -156,30 +188,12 @@ export class BuiltinsEmitter {
 				op: "call",
 				funcIndex: this.mod.resolveFuncIndex(mapInfo.lenFuncName),
 			});
-		} else if (isSliceType(argType, this.mod.checker)) {
-			const elemType = this._getSliceElemType(argType);
-			const sliceInfo = this.mod.getSliceType(elemType);
-			const sliceWType = refType(sliceInfo.typeIndex);
-			this.emitExpr(arg, sliceWType);
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: sliceInfo.typeIndex,
-				fieldIndex: 2,
-			});
-		} else if (
-			isArrayType(argType, this.mod.checker) ||
-			(argType?.kind === "pointer" &&
-				isArrayType(argType.base, this.mod.checker))
-		) {
-			const elemType = this._getArrayElemType(argType?.base ?? argType);
-			const arrInfo = this.mod.getArrayType(elemType);
-			const arrWType = refType(arrInfo.typeIndex);
-			this.emitExpr(arg, arrWType);
-			this.pushInstruction("array.len");
-		} else if (isStringType(argType, this.mod.checker)) {
-			this.emitExpr(arg, "externref");
-			const lenIdx = this.mod.getStringLenImportIndex();
-			this.pushInstruction({ op: "call", funcIndex: lenIdx });
+		} else if (!this._emitSeqLenCap(arg, argType, 2)) {
+			if (isStringType(argType, this.mod.checker)) {
+				this.emitExpr(arg, "externref");
+				const lenIdx = this.mod.getStringLenImportIndex();
+				this.pushInstruction({ op: "call", funcIndex: lenIdx });
+			}
 		}
 		if ((targetWasmType ?? "i64") === "i64") {
 			this.pushInstruction("i64.extend_i32_u");
@@ -193,27 +207,7 @@ export class BuiltinsEmitter {
 			this._emitConstArrayLen(call, targetWasmType);
 			return;
 		}
-		if (isSliceType(argType, this.mod.checker)) {
-			const elemType = this._getSliceElemType(argType);
-			const sliceInfo = this.mod.getSliceType(elemType);
-			const sliceWType = refType(sliceInfo.typeIndex);
-			this.emitExpr(arg, sliceWType);
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: sliceInfo.typeIndex,
-				fieldIndex: 3,
-			});
-		} else if (
-			isArrayType(argType, this.mod.checker) ||
-			(argType?.kind === "pointer" &&
-				isArrayType(argType.base, this.mod.checker))
-		) {
-			const elemType = this._getArrayElemType(argType?.base ?? argType);
-			const arrInfo = this.mod.getArrayType(elemType);
-			const arrWType = refType(arrInfo.typeIndex);
-			this.emitExpr(arg, arrWType);
-			this.pushInstruction("array.len");
-		}
+		this._emitSeqLenCap(arg, argType, 3);
 		if ((targetWasmType ?? "i64") === "i64") {
 			this.pushInstruction("i64.extend_i32_u");
 		}
@@ -857,7 +851,10 @@ export class BuiltinsEmitter {
 		});
 	}
 
-	_emitBuiltinReal(call, targetWasmType) {
+	// Emits `real`/`imag`: the complex operand, then its component at
+	// `fieldIndex` (0 real, 1 imaginary) in the complex struct layout,
+	// converted when the target float type differs from the component.
+	_emitBuiltinComplexField(call, targetWasmType, fieldIndex) {
 		const arg = call.args[0];
 		const argType = arg._type ?? this._resolveExprGoType(arg);
 		const is64 = isComplex64(argType);
@@ -869,7 +866,7 @@ export class BuiltinsEmitter {
 			op: "struct.get",
 			typeIndex: info.typeIndex,
 			typeName: info.name,
-			fieldIndex: 0,
+			fieldIndex,
 		});
 		if (targetWasmType && targetWasmType !== info.elemWType) {
 			if (info.elemWType === "f32" && targetWasmType === "f64") {
@@ -880,27 +877,12 @@ export class BuiltinsEmitter {
 		}
 	}
 
+	_emitBuiltinReal(call, targetWasmType) {
+		this._emitBuiltinComplexField(call, targetWasmType, 0);
+	}
+
 	_emitBuiltinImag(call, targetWasmType) {
-		const arg = call.args[0];
-		const argType = arg._type ?? this._resolveExprGoType(arg);
-		const is64 = isComplex64(argType);
-		const complexName = is64 ? "complex64" : "complex128";
-		const info = this.mod.getComplexType(complexName);
-		const complexWType = refType(info.typeIndex, info.name);
-		this.emitExpr(arg, complexWType);
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: info.typeIndex,
-			typeName: info.name,
-			fieldIndex: 1,
-		});
-		if (targetWasmType && targetWasmType !== info.elemWType) {
-			if (info.elemWType === "f32" && targetWasmType === "f64") {
-				this.pushInstruction("f64.promote_f32");
-			} else if (info.elemWType === "f64" && targetWasmType === "f32") {
-				this.pushInstruction("f32.demote_f64");
-			}
-		}
+		this._emitBuiltinComplexField(call, targetWasmType, 1);
 	}
 
 	// min/max fold left over the operands: floats use f32/f64.min/max (NaN
