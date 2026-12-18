@@ -261,7 +261,7 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
   - Done when: no `cannot define new methods on non-local type simd.F32x4`, and the WASM composite-literal test reads the literal type, not `simd.F32x4`/`"simd"` text
 
 ### Phase 3: WASM module validity
-- [ ] Task 3.1: One constant zero builder for package globals
+- [x] Task 3.1: One constant zero builder for package globals
   - Files: `src/backend/wasm/globals.js`
   - Test: `test/unit/wasm/simd.test.js`: `var g simd.F32x4`, `var g simd.Mask32x4`, `var g = simd.NewF32x4(1,2,3,4)` (`g.Sum()` → `10`), `var g = simd.Splat(3)` on wasm and js; controls `struct{ V simd.F32x4 }`, `[2]simd.F32x4`
   - Done when: `_collectPackageGlobals` builds every zero through `zeroConst`
