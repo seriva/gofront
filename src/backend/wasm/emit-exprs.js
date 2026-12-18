@@ -21,6 +21,7 @@ import { MAX_NEW_FIXED } from "./array-limit.js";
 import {
 	arrayCopy,
 	arrayGet,
+	arrayGetU,
 	arrayNewData,
 	arrayNewDefault,
 	arraySet,
@@ -473,8 +474,7 @@ export class ExprsEmitter {
 			lset(arrTmp),
 		);
 		files.forEach((f, i) => {
-			this.pushInstruction({ op: "local.get", index: arrTmp });
-			this.pushInstruction({ op: "i32.const", value: i });
+			this.ops(lget(arrTmp), i32c(i));
 			emitElem(f);
 			this.pushInstruction({ op: "array.set", typeIndex: arrInfo.typeIndex });
 		});
@@ -513,16 +513,18 @@ export class ExprsEmitter {
 			lset(iTmp),
 		);
 		this._emitCountedLoop(iTmp, nTmp, () => {
-			this.pushInstruction({ op: "local.get", index: arrTmp });
-			this.pushInstruction({ op: "local.get", index: iTmp });
-			this.pushInstruction({ op: "local.get", index: packedTmp });
-			this.pushInstruction({ op: "local.get", index: iTmp });
-			this.pushInstruction({ op: "array.get_u", typeIndex: packedIndex });
-			this.pushInstruction({ op: "array.set", typeIndex: arrInfo.typeIndex });
-			this.pushInstruction({ op: "local.get", index: iTmp });
-			this.pushInstruction({ op: "i32.const", value: 1 });
-			this.pushInstruction("i32.add");
-			this.pushInstruction({ op: "local.set", index: iTmp });
+			this.ops(
+				lget(arrTmp),
+				lget(iTmp),
+				lget(packedTmp),
+				lget(iTmp),
+				arrayGetU(packedIndex),
+				arraySet(arrInfo.typeIndex),
+				lget(iTmp),
+				i32c(1),
+				"i32.add",
+				lset(iTmp),
+			);
 		});
 		this.ops(
 			lget(arrTmp),
@@ -880,11 +882,7 @@ export class ExprsEmitter {
 			this.pushInstruction({ op: "local.tee", index: strTmp });
 
 			this._emitCheckedIndex(expr.index, () => {
-				this.pushInstruction({ op: "local.get", index: strTmp });
-				this.pushInstruction({
-					op: "call",
-					funcIndex: this.mod.getStringLenImportIndex(),
-				});
+				this.ops(lget(strTmp), call(this.mod.getStringLenImportIndex()));
 			});
 			this.pushInstruction({
 				op: "call",
@@ -1497,8 +1495,8 @@ export class ExprsEmitter {
 				this.pushInstruction("i32.ge_u");
 				this._emitIndexPanicIf(
 					() => {
-						this.pushInstruction({ op: "local.get", index: idx });
-						this.pushInstruction(
+						this.ops(
+							lget(idx),
 							unsigned ? "i64.extend_i32_u" : "i64.extend_i32_s",
 						);
 					},
@@ -1548,12 +1546,7 @@ export class ExprsEmitter {
 				structGet(sliceInfo.typeIndex, 1),
 			);
 			this._emitCheckedIndex(indexNode, () => {
-				this.pushInstruction({ op: "local.get", index: sliceTmp });
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: sliceInfo.typeIndex,
-					fieldIndex: 2,
-				});
+				this.ops(lget(sliceTmp), structGet(sliceInfo.typeIndex, 2));
 			});
 			this.pushInstruction("i32.add");
 			this.releaseTemp(sliceTmp, sliceWType);
@@ -1592,8 +1585,7 @@ export class ExprsEmitter {
 		this._emitNilCheck(rawBaseType);
 		this.pushInstruction({ op: "local.tee", index: arrTmp });
 		this._emitCheckedIndex(indexNode, () => {
-			this.pushInstruction({ op: "local.get", index: arrTmp });
-			this.pushInstruction("array.len");
+			this.ops(lget(arrTmp), "array.len");
 		});
 		this.releaseTemp(arrTmp, arrWType);
 	}
@@ -3292,14 +3284,13 @@ export class ExprsEmitter {
 		this.pushInstruction({ op: "local.set", index: arrTmp });
 		const iTmp = this.acquireTemp("i32");
 		this._emitIndexedCopyLoop(iTmp, lenTmp, () => {
-			this.pushInstruction({ op: "local.get", index: arrTmp });
-			this.pushInstruction({ op: "local.get", index: iTmp });
-			this.pushInstruction({ op: "local.get", index: iTmp });
-			this.pushInstruction({
-				op: "call",
-				funcIndex: this.mod.getStrByteAtImportIndex(),
-			});
-			this.pushInstruction({ op: "array.set", typeIndex: arrInfo.typeIndex });
+			this.ops(
+				lget(arrTmp),
+				lget(iTmp),
+				lget(iTmp),
+				call(this.mod.getStrByteAtImportIndex()),
+				arraySet(arrInfo.typeIndex),
+			);
 		});
 
 		this.ops(
@@ -3381,10 +3372,12 @@ export class ExprsEmitter {
 		resetIndex();
 		this._emitCountedLoop(iTmp, unitsTmp, () => {
 			this._emitNextCodePoint(strTmp, iTmp, cpTmp);
-			this.pushInstruction({ op: "local.get", index: arrTmp });
-			this.pushInstruction({ op: "local.get", index: kTmp });
-			this.pushInstruction({ op: "local.get", index: cpTmp });
-			this.pushInstruction({ op: "array.set", typeIndex: arrInfo.typeIndex });
+			this.ops(
+				lget(arrTmp),
+				lget(kTmp),
+				lget(cpTmp),
+				arraySet(arrInfo.typeIndex),
+			);
 			bumpK();
 		});
 		this.ops(
@@ -3428,25 +3421,21 @@ export class ExprsEmitter {
 		const iTmp = this.acquireTemp("i32");
 		this.ops(i32c(0), lset(iTmp));
 		this._emitCountedLoop(iTmp, lenTmp, () => {
-			this.pushInstruction({ op: "local.get", index: accTmp });
-			this.pushInstruction({ op: "local.get", index: arrTmp });
-			this.pushInstruction({ op: "local.get", index: offTmp });
-			this.pushInstruction({ op: "local.get", index: iTmp });
-			this.pushInstruction("i32.add");
-			this.pushInstruction({ op: "array.get", typeIndex: arrInfo.typeIndex });
-			this.pushInstruction({
-				op: "call",
-				funcIndex: this.mod.getStringFromCodePointImportIndex(),
-			});
-			this.pushInstruction({
-				op: "call",
-				funcIndex: this.mod.getStringConcatImportIndex(),
-			});
-			this.pushInstruction({ op: "local.set", index: accTmp });
-			this.pushInstruction({ op: "local.get", index: iTmp });
-			this.pushInstruction({ op: "i32.const", value: 1 });
-			this.pushInstruction("i32.add");
-			this.pushInstruction({ op: "local.set", index: iTmp });
+			this.ops(
+				lget(accTmp),
+				lget(arrTmp),
+				lget(offTmp),
+				lget(iTmp),
+				"i32.add",
+				arrayGet(arrInfo.typeIndex),
+				call(this.mod.getStringFromCodePointImportIndex()),
+				call(this.mod.getStringConcatImportIndex()),
+				lset(accTmp),
+				lget(iTmp),
+				i32c(1),
+				"i32.add",
+				lset(iTmp),
+			);
 		});
 		this.pushInstruction({ op: "local.get", index: accTmp });
 		this.releaseTemp(iTmp, "i32");
@@ -3481,15 +3470,14 @@ export class ExprsEmitter {
 
 		const iTmp = this.acquireTemp("i32");
 		this._emitIndexedCopyLoop(iTmp, lenTmp, () => {
-			this.pushInstruction({ op: "local.get", index: arrTmp });
-			this.pushInstruction({ op: "local.get", index: offTmp });
-			this.pushInstruction({ op: "local.get", index: iTmp });
-			this.pushInstruction("i32.add");
-			this.pushInstruction({ op: "array.get", typeIndex: arrInfo.typeIndex });
-			this.pushInstruction({
-				op: "call",
-				funcIndex: this.mod.getBytesToStrPushImportIndex(),
-			});
+			this.ops(
+				lget(arrTmp),
+				lget(offTmp),
+				lget(iTmp),
+				"i32.add",
+				arrayGet(arrInfo.typeIndex),
+				call(this.mod.getBytesToStrPushImportIndex()),
+			);
 		});
 
 		this.pushInstruction({

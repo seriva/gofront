@@ -683,12 +683,10 @@ export class StmtsEmitter {
 			if (localInfo.isBoxed && this._isValueArray(localInfo.goType)) {
 				// Pointers to the array (`&a`) hold its reference: write in place.
 				this._emitArrayStoreInto(localInfo.goType, r, () => {
-					this.pushInstruction({ op: "local.get", index: localInfo.index });
-					this.pushInstruction({
-						op: "struct.get",
-						typeIndex: localInfo.boxInfo.typeIndex,
-						fieldIndex: 0,
-					});
+					this.ops(
+						lget(localInfo.index),
+						structGet(localInfo.boxInfo.typeIndex, 0),
+					);
 				});
 				return;
 			}
@@ -1325,12 +1323,7 @@ export class StmtsEmitter {
 			structGet(sliceInfo.typeIndex, 1),
 		);
 		this._emitCheckedIndexTemp(idxTmp, indexNode, () => {
-			this.pushInstruction({ op: "local.get", index: sliceTmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: sliceInfo.typeIndex,
-				fieldIndex: 2,
-			});
+			this.ops(lget(sliceTmp), structGet(sliceInfo.typeIndex, 2));
 		});
 		this.pushInstruction("i32.add");
 		this.releaseTemp(sliceTmp, sliceWType);
@@ -1356,8 +1349,7 @@ export class StmtsEmitter {
 			this.pushInstruction({ op: "i32.const", value: constIdx });
 		} else {
 			this._emitCheckedIndexTemp(idxTmp, indexNode, () => {
-				this.pushInstruction({ op: "local.get", index: arrTmp });
-				this.pushInstruction("array.len");
+				this.ops(lget(arrTmp), "array.len");
 			});
 		}
 		this.releaseTemp(arrTmp, arrWType);
@@ -1392,12 +1384,7 @@ export class StmtsEmitter {
 			this.pushInstruction({ op: "local.set", index: sliceTmp });
 			this._emitStepIdxSpeculative(step);
 			this._emitSpeculativeBoundsBail(step.idxTmp, step.node.index, () => {
-				this.pushInstruction({ op: "local.get", index: sliceTmp });
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: step.sliceInfo.typeIndex,
-					fieldIndex: 2,
-				});
+				this.ops(lget(sliceTmp), structGet(step.sliceInfo.typeIndex, 2));
 			});
 			this.ops(
 				lget(sliceTmp),
@@ -1425,16 +1412,12 @@ export class StmtsEmitter {
 		}
 		this._emitStepIdxSpeculative(step);
 		this._emitSpeculativeBoundsBail(step.idxTmp, step.node.index, () => {
-			this.pushInstruction({ op: "local.get", index: arrTmp });
-			this.pushInstruction("array.len");
+			this.ops(lget(arrTmp), "array.len");
 		});
 		this.ops(lget(arrTmp), lget(step.idxTmp));
 		if (!this._isI32IndexExpr(step.node.index))
 			this.pushInstruction("i32.wrap_i64");
-		this.pushInstruction({
-			op: "array.get",
-			typeIndex: step.arrInfo.typeIndex,
-		});
+		this.ops(arrayGet(step.arrInfo.typeIndex));
 		this.releaseTemp(arrTmp, inWType);
 		return step.arrInfo.elemWType;
 	}
@@ -3154,12 +3137,12 @@ export class StmtsEmitter {
 			if (site === "shared") {
 				// Shared buffers hold no 64-bit kind, so the step is the
 				// unwrapped 1 with a plain add/sub.
-				this.pushInstruction(
+				this.ops(
 					wType === "f32" || wType === "f64"
 						? { op: `${wType}.const`, value: 1.0 }
 						: { op: "i32.const", value: 1 },
+					`${wType}.${op === "++" ? "add" : "sub"}`,
 				);
-				this.pushInstruction(`${wType}.${op === "++" ? "add" : "sub"}`);
 			} else {
 				this._emitIncDecStep(op, wType, goType);
 			}
@@ -3460,8 +3443,7 @@ export class StmtsEmitter {
 				lhs[0],
 				idxLocalInfo,
 				() => {
-					this.pushInstruction({ op: "local.get", index: idxTmp });
-					this.pushInstruction("i64.extend_i32_s");
+					this.ops(lget(idxTmp), "i64.extend_i32_s");
 				},
 				{ kind: "basic", name: "int" },
 			);
@@ -3623,12 +3605,7 @@ export class StmtsEmitter {
 				lhs[0],
 				keyLocalInfo,
 				() => {
-					this.pushInstruction({ op: "local.get", index: entryTmp });
-					this.pushInstruction({
-						op: "struct.get",
-						typeIndex: mapInfo.entryTypeIndex,
-						fieldIndex: 0,
-					});
+					this.ops(lget(entryTmp), structGet(mapInfo.entryTypeIndex, 0));
 					this._emitCopyMapEntry(keyType, mapInfo.keyWType);
 				},
 				keyType,
@@ -3642,12 +3619,7 @@ export class StmtsEmitter {
 				lhs[1],
 				valLocalInfo,
 				() => {
-					this.pushInstruction({ op: "local.get", index: entryTmp });
-					this.pushInstruction({
-						op: "struct.get",
-						typeIndex: mapInfo.entryTypeIndex,
-						fieldIndex: 1,
-					});
+					this.ops(lget(entryTmp), structGet(mapInfo.entryTypeIndex, 1));
 					this._emitCopyMapEntry(valType, mapInfo.valWType);
 				},
 				valType,
@@ -3858,14 +3830,13 @@ export class StmtsEmitter {
 				lhs[1],
 				valLocalInfo,
 				() => {
-					this.pushInstruction({ op: "local.get", index: arrTmp });
-					this.pushInstruction({ op: "local.get", index: offTmp });
-					this.pushInstruction({ op: "local.get", index: idxTmp });
-					this.pushInstruction("i32.add");
-					this.pushInstruction({
-						op: "array.get",
-						typeIndex: arrInfo.typeIndex,
-					});
+					this.ops(
+						lget(arrTmp),
+						lget(offTmp),
+						lget(idxTmp),
+						"i32.add",
+						arrayGet(arrInfo.typeIndex),
+					);
 					if (
 						isStructType(elemGoType, this.mod.checker, this.mod) &&
 						!isPointerToStruct(elemGoType, this.mod.checker, this.mod)
