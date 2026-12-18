@@ -730,3 +730,14 @@ func main() {
 		{ targets: ["js", "wasm"] },
 	);
 });
+
+test("gofront/shared without an import names no type", () => {
+	const c = compile(`package main
+
+func main() {
+	var b shared.Float32
+	_ = b
+}
+`);
+	assertErrorContains(c.errors, "shared");
+});

@@ -1264,3 +1264,46 @@ func main() {}
 	});
 	assertEqual(errors.length, 0);
 });
+
+for (const target of ["js", "wasm"]) {
+	test(`a local ./simd declaring its own F32x4 compiles (${target})`, async () => {
+		const { lines } = await compileHybridProject({
+			"simd/simd.go": `//gofront:target ${target}
+package simd
+
+type F32x4 struct{ X int }
+
+func (v F32x4) Add(y int) int { return v.X + y }
+`,
+			"main.go": `//gofront:target ${target}
+package main
+
+import "./simd"
+
+func main() {
+	v := simd.F32x4{X: 1}
+	println(v.Add(2))
+}
+`,
+		});
+		assertEqual(lines.join("\n"), "3");
+	});
+}
+
+for (const target of ["js", "wasm"]) {
+	test(`s.F32x4 through an alias still builds a vector (${target})`, async () => {
+		const { lines } = await compileHybridProject({
+			"main.go": `//gofront:target ${target}
+package main
+
+import s "gofront/simd"
+
+func main() {
+	v := s.F32x4{1, 2, 3, 4}
+	println(v.Sum())
+}
+`,
+		});
+		assertEqual(lines.join("\n"), "10");
+	});
+}

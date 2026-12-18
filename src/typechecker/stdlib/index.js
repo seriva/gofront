@@ -52,10 +52,10 @@ export function setupGlobals(globals, types, webGlobalType = null) {
 	])
 		globals.defineBuiltin(name, { kind: "builtin", name });
 	const namespaces = new Map();
-	namespaces.set("gofront/shared", setupSharedGlobals(types));
+	namespaces.set("gofront/shared", setupSharedGlobals());
 	namespaces.set(
 		"gofront/simd",
-		setupSimdGlobals(types, namespaces.get("gofront/shared")),
+		setupSimdGlobals(namespaces.get("gofront/shared")),
 	);
 	setupWebGlobals(globals, types);
 	return namespaces;

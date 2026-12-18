@@ -29,7 +29,10 @@ export const SHARED_KINDS = {
 
 // Builds the `gofront/shared` namespace object; the universe keeps no `shared`
 // name — an import binds it in the importing file (see `_noteBuiltinImport`).
-export function setupSharedGlobals(types) {
+// The buffer types are members of the namespace only: their type names resolve
+// through the import binding, so `shared.Float32` without an import is an
+// unknown type, as in Go.
+export function setupSharedGlobals() {
 	const members = {};
 	const kinds = new Map();
 	for (const [name, info] of Object.entries(SHARED_KINDS)) {
@@ -41,7 +44,6 @@ export function setupSharedGlobals(types) {
 		t.underlying.methods = new Map([
 			["Subarray", { kind: "func", params: [INT, INT], returns: [t] }],
 		]);
-		types.set(t.name, t);
 		members[name] = t;
 		kinds.set(name, "type");
 		members[`New${name}`] = { kind: "func", params: [INT], returns: [t] };
