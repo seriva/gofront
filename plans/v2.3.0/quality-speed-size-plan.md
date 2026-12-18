@@ -1,7 +1,7 @@
 # Faster Builds, Faster Startup & a Smaller Compiler — Design Plan
 
 **Version:** v2.3.0  
-**Status:** In Progress  
+**Status:** Completed (2026-12-18)  
 **Base branch:** main  
 **Related:** Source: compiler audit 2026-12-17 on `main` `aa79a93d` (CPU profiles of `build example/{preact,hybrid,gom}`, `check example/...`, a warm WASM `fmt` compile loop and `test/unit/builtins/json.test.js`; static import graph of `src/index.js`; exact and identifier-normalised duplicate-window scans; export-use and function-length scans; full unit suite 9,618/9,618 passing in 94 s). Predecessors: [size-and-speed-plan.md](size-and-speed-plan.md) (its deferred rows — WASM link/emission caching, fusing the WASM pre-scans — stay deferred, re-measured below), [build-and-test-speed-plan.md](build-and-test-speed-plan.md).  
 **Release note:** Production builds (`gofront build`, which minifies by default) are about 20% faster on large apps, and every `gofront` command starts about 30 ms sooner because the WebAssembly backend and the dev-server, test-runner, vendor and PWA modules now load only when used. GoFront now needs Node.js 20.19 or newer (or 22.13 or newer on the 22 line).  
