@@ -5,9 +5,9 @@ covers how to pick a target, what the compiler enforces, how values cross the bo
 and what is not supported yet. For the motivation and benchmark numbers see
 [The Hybrid Architecture](../README.md#the-hybrid-architecture-js--wasmgc) in the README.
 
-> **Runtime requirement:** WasmGC needs Node ≥ 22 or a recent Chrome, Firefox or Safari.
-> GoFront needs Node.js 20.19+ or 22.13+; pure-JS projects (no `wasm`/`both` packages)
-> work on that minimum without needing Node 22.
+> **Runtime requirement:** GoFront needs Node.js 22.13+. Building WebAssembly packages
+> needs Node.js 25+ (WasmGC and exnref exception handling) or a recent Chrome, Firefox or
+> Safari; pure-JS projects (no `wasm`/`both` packages) work on 22.13.
 
 ---
 
@@ -393,8 +393,9 @@ deleted.
 | `wasm` | Inside the linked `app.wasm`, `t.Run` subtests included | `pkg` |
 | `both` | Twice — once per backend; both must pass | `pkg [js]` and `pkg [wasm]` |
 
-Running `wasm`/`both` tests needs Node 22+ (WasmGC); older runtimes fail the build step
-with `running wasm packages requires Node 22+ (WasmGC)` and a `--js-only` hint.
+Running `wasm`/`both` tests needs Node 25+ (WasmGC and exnref exception handling); older
+runtimes fail the build step with `building wasm packages requires Node 25+ …` and a
+`--js-only` hint.
 
 A `both` package whose two copies disagree therefore fails its own test suite, which is the
 main guard that strict numeric mode is doing its job.

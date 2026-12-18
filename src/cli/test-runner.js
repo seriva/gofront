@@ -7,24 +7,12 @@ import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+	checkWasmRuntime,
 	compilePackageTests,
 	compilePackageTestsWasm,
 	gwFilesIn,
 } from "../compiler.js";
 import { colorEnabled, createColors, formatDiagnostic } from "./colors.js";
-
-// WasmGC + exception handling (what the wasm backend emits) ship enabled by
-// default from Node 22 (V8 11.9+). Older runtimes fail at instantiate time
-// with an opaque CompileError, so check up front and explain.
-export const MIN_WASM_NODE_MAJOR = 22;
-
-export function checkWasmRuntime(version = process.version) {
-	const major = Number.parseInt(version.replace(/^v/, ""), 10);
-	if (Number.isNaN(major) || major >= MIN_WASM_NODE_MAJOR) return;
-	throw new Error(
-		`running wasm packages requires Node ${MIN_WASM_NODE_MAJOR}+ (WasmGC); found ${version}\n  hint: upgrade Node, or compile with --js-only to run the JS backend instead`,
-	);
-}
 
 // One parameter rule for Go's testing package: the single parameter is a
 // `*testing.X` — or, under a dot-import, `*X` or a bare `X` — where X is the

@@ -7,21 +7,24 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { handleCheck, handleTest } from "../../../src/cli/cli-core.js";
 import {
-	checkWasmRuntime,
 	discoverTests,
 	generateTestDriver,
 	generateTestHarness,
 	isBenchmarkFunc,
 	isTestFunc,
 	isTestMainFunc,
-	MIN_WASM_NODE_MAJOR,
 	resolveJsdomPath,
 	runTests,
 } from "../../../src/cli/test-runner.js";
 import {
+	CompileError,
+	checkWasmRuntime,
 	compileDir,
 	compilePackageTests,
 	gwFilesIn,
+	InternalCompilerError,
+	MIN_WASM_NODE_MAJOR,
+	validateWasm,
 } from "../../../src/compiler.js";
 import {
 	assert,
@@ -978,14 +981,40 @@ test("runTests non-verbose output matches Go-style snapshot", async () => {
 
 section("test-runner — dual-target (wasm / both packages)");
 
-test("checkWasmRuntime rejects Node versions without WasmGC with a clear hint", () => {
+test("checkWasmRuntime rejects Node versions below the WASM floor with a clear hint", () => {
 	checkWasmRuntime(`v${MIN_WASM_NODE_MAJOR}.0.0`);
-	checkWasmRuntime(process.version);
+	checkWasmRuntime("v26.15.1");
 	assertThrows(
-		() => checkWasmRuntime("v20.11.1"),
-		`running wasm packages requires Node ${MIN_WASM_NODE_MAJOR}+ (WasmGC); found v20.11.1`,
+		() => checkWasmRuntime("v24.11.0"),
+		`building wasm packages requires Node ${MIN_WASM_NODE_MAJOR}+ (WasmGC and exnref exception handling); found v24.11.0`,
 	);
-	assertThrows(() => checkWasmRuntime("v18.0.0"), "--js-only");
+	assertThrows(
+		() => checkWasmRuntime("v22.13.0"),
+		`requires Node ${MIN_WASM_NODE_MAJOR}+`,
+	);
+	assertThrows(() => checkWasmRuntime("v22.13.0"), "--js-only");
+});
+
+test("validateWasm checks the runtime before it validates the module", () => {
+	const valid = new Uint8Array([
+		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+	]);
+	assert(WebAssembly.validate(valid), "the fixture must be a valid module");
+	let err = null;
+	try {
+		validateWasm(valid, "v24.11.0");
+	} catch (e) {
+		err = e;
+	}
+	assert(err, "a below-floor runtime must be rejected before validation");
+	assert(
+		err instanceof CompileError,
+		`expected a CompileError, got ${err instanceof InternalCompilerError ? "InternalCompilerError" : err.name}`,
+	);
+	assertContains(err.message, `requires Node ${MIN_WASM_NODE_MAJOR}+`);
+	assertContains(err.message, "--js-only");
+	// On a floor runtime the same module validates without the runtime check.
+	validateWasm(valid, `v${MIN_WASM_NODE_MAJOR}.0.0`);
 });
 
 test("runTests runs a wasm package's tests inside app.wasm", async () => {

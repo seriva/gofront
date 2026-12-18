@@ -229,7 +229,7 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
 ## Implementation Tasks
 
 ### Phase 1: CI and toolchain gates
-- [ ] Task 1.1: Node 22.13 floor, WASM on Node 25+, LTS CI and locked installs
+- [x] Task 1.1: Node 22.13 floor, WASM on Node 25+, LTS CI and locked installs
   - Files: `src/compiler.js`, `src/cli/test-runner.js`, `package.json`, `.github/workflows/ci.yml`, `README.md`, `docs/hybrid-wasm.md`, `test/unit/compiler/plan-paths.test.js`
   - Test: `test/unit/cli/test-runner.test.js`: `checkWasmRuntime("v24.11.0")` and `("v22.13.0")` throw `requires Node 25+` with the `--js-only` hint, `v25.0.0` passes, and `validateWasm` runs the check before validating (a version-injected call on a valid module throws a `CompileError`, not `InternalCompilerError`); new `test/unit/cli/toolchain.test.js`: `engines.node` accepts `22.13.0` and rejects `22.12.0` and `20.19.0`, the `test` job's Node major is at least `MIN_WASM_NODE_MAJOR`, and every job's install step is `npm ci`
   - Done when: `engines.node` is `>=22.13.0`; test, publish and pages jobs run on `26.x`; README (`:110`) and `docs/hybrid-wasm.md` (`:8-10` runtime note, `:396-397` test-runner note) say Node 22.13 for JS and Node 25 (or a browser with WasmGC and exnref exception handling) for WASM; `CHANGELOG.md` has one `**Breaking:**` entry (Node 20 users stay on 2.2; WASM builds on Node 22/24 now stop with the Node 25 message — upgrade Node or build with `--js-only`); the `toolchain.test.js` `EXEMPT` entry is removed

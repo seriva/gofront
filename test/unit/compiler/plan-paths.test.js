@@ -118,7 +118,6 @@ const EXEMPT = {
 		["src/backend/wasm/stdlib/packages.js", "removed by a task"],
 	],
 	"plans/v2.3.0/hardening-plan.md": [
-		["test/unit/cli/toolchain.test.js", "created by Task 1.1"],
 		["scripts/pack-smoke.js", "created by Task 1.4"],
 		["src/typechecker/print-operand.js", "created by Task 4.1"],
 	],
