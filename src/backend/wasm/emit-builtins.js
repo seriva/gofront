@@ -12,7 +12,7 @@ import {
 	block,
 	br,
 	brIf,
-	call,
+	call as callOp,
 	callRef,
 	gget,
 	gset,
@@ -59,7 +59,7 @@ export class BuiltinsEmitter {
 	emitPanic(msg) {
 		const strIdx = this.mod.internString(msg);
 		const funcIdx = this.mod.getStringImportIndex();
-		this.ops(i32c(strIdx), call(funcIdx));
+		this.ops(i32c(strIdx), callOp(funcIdx));
 		this.emitRuntimePanicThrow();
 	}
 
@@ -72,7 +72,7 @@ export class BuiltinsEmitter {
 			return;
 		}
 		const msgTmp = this.acquireTemp("externref");
-		this.ops(ltee(msgTmp), call(this.mod.resolveFuncIndex("__mk_error")));
+		this.ops(ltee(msgTmp), callOp(this.mod.resolveFuncIndex("__mk_error")));
 		this.emitPanicThrow(msgTmp);
 		this.releaseTemp(msgTmp, "externref");
 	}
@@ -100,9 +100,9 @@ export class BuiltinsEmitter {
 		if (hostMsgTmp !== null) {
 			this.pushInstruction({ op: "local.get", index: hostMsgTmp });
 		} else {
-			this.ops(lget(tmpVal), call(this.mod.resolveFuncIndex("__panic_text")));
+			this.ops(lget(tmpVal), callOp(this.mod.resolveFuncIndex("__panic_text")));
 		}
-		this.ops(call(this.mod.getPanicImportIndex()), "unreachable");
+		this.ops(callOp(this.mod.getPanicImportIndex()), "unreachable");
 		this.releaseTemp(tmpVal, "anyref");
 	}
 
@@ -934,7 +934,7 @@ export class BuiltinsEmitter {
 				this.ops(
 					lget(next),
 					lget(acc),
-					call(this.mod.getStringCmpImportIndex(isMin ? "<" : ">")),
+					callOp(this.mod.getStringCmpImportIndex(isMin ? "<" : ">")),
 					iff(wType),
 					lget(next),
 					"else",
@@ -1606,7 +1606,7 @@ export class BuiltinsEmitter {
 		const strConst = (text) => {
 			this.ops(
 				i32c(this.mod.internString(text)),
-				call(this.mod.getStringImportIndex()),
+				callOp(this.mod.getStringImportIndex()),
 			);
 		};
 		const concat = () =>
@@ -1624,7 +1624,7 @@ export class BuiltinsEmitter {
 		};
 		for (const [typeIndex, text] of this._dynamicTypeNames())
 			when(typeIndex, text);
-		this.ops(lget(0), call(this.mod.getIsStringImportIndex()), iff("void"));
+		this.ops(lget(0), callOp(this.mod.getIsStringImportIndex()), iff("void"));
 		strConst("string");
 		this.ops(lset(dyn), "end", lget(0), "ref.is_null", iff("void"));
 		strConst("nil");
@@ -1738,7 +1738,7 @@ export class BuiltinsEmitter {
 		this.ops(
 			iff("void"),
 			lget(0),
-			call(this.mod.resolveFuncIndex(dispatch)),
+			callOp(this.mod.resolveFuncIndex(dispatch)),
 			"return",
 			"end",
 		);
@@ -2066,16 +2066,16 @@ export class BuiltinsEmitter {
 				// Strings
 				this.ops(
 					lget(0),
-					call(this.mod.getIsStringImportIndex()),
+					callOp(this.mod.getIsStringImportIndex()),
 					lget(1),
-					call(this.mod.getIsStringImportIndex()),
+					callOp(this.mod.getIsStringImportIndex()),
 					"i32.and",
 					iff("void"),
 					lget(0),
 					"extern.convert_any",
 					lget(1),
 					"extern.convert_any",
-					call(this.mod.getStringCmpImportIndex("==")),
+					callOp(this.mod.getStringCmpImportIndex("==")),
 					"return",
 					"end",
 
@@ -2217,11 +2217,11 @@ export class BuiltinsEmitter {
 				// Check string
 				this.ops(
 					lget(0),
-					call(this.mod.getIsStringImportIndex()),
+					callOp(this.mod.getIsStringImportIndex()),
 					iff("void"),
 					lget(0),
 					"extern.convert_any",
-					call(this.mod.getStringHashImportIndex()),
+					callOp(this.mod.getStringHashImportIndex()),
 					"return",
 					"end",
 
@@ -2269,11 +2269,11 @@ export class BuiltinsEmitter {
 					"ref.is_null",
 					iff("void"),
 					i32c(this.mod.internString("<nil>")),
-					call(this.mod.getStringImportIndex()),
+					callOp(this.mod.getStringImportIndex()),
 					"return",
 					"end",
 					lget(0),
-					call(this.mod.resolveFuncIndex("__dispatch_error_Error")),
+					callOp(this.mod.resolveFuncIndex("__dispatch_error_Error")),
 					"return",
 				);
 				return;
