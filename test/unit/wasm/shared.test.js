@@ -596,6 +596,41 @@ func main() {
 		await assertOutput(prog(body), want, { targets: ["js", "wasm"] });
 });
 
+test("the address of a shared buffer local boxes it like a slice on js and wasm", async () => {
+	const cases = [
+		[
+			"var b = shared.NewFloat32(4)",
+			"lb := b\n\tp := &lb\n\tprintln(len(*p))",
+			"4\n",
+		],
+		[
+			"var b = shared.NewInt32(2)\nvar d = shared.NewInt32(2)",
+			"lb := b\n\tp := &lb\n\t*p = d\n\tprintln(len(*p))",
+			"2\n",
+		],
+		[
+			"var b = shared.NewUint8(8)",
+			"lb := b\n\tp := &lb\n\tq := p.Subarray(1, 3)\n\tprintln(len(q))",
+			"2\n",
+		],
+	];
+	for (const [header, body, want] of cases)
+		await assertOutput(
+			`package main
+
+import "gofront/shared"
+
+${header}
+
+func main() {
+	${body}
+}
+`,
+			want,
+			{ targets: ["js", "wasm"] },
+		);
+});
+
 test("a shared constructor used as a value outside startup is rejected", () => {
 	const bodies = {
 		"func main": `func main() {

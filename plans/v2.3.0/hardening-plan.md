@@ -265,7 +265,7 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
   - Files: `src/backend/wasm/globals.js`
   - Test: `test/unit/wasm/simd.test.js`: `var g simd.F32x4`, `var g simd.Mask32x4`, `var g = simd.NewF32x4(1,2,3,4)` (`g.Sum()` → `10`), `var g = simd.Splat(3)` on wasm and js; controls `struct{ V simd.F32x4 }`, `[2]simd.F32x4`
   - Done when: `_collectPackageGlobals` builds every zero through `zeroConst`
-- [ ] Task 3.2: `shared` buffers are replaceable refs
+- [x] Task 3.2: `shared` buffers are replaceable refs
   - Files: `src/backend/wasm/types.js`
   - Test: `test/unit/wasm/shared.test.js`: `lb := b; p := &lb` with `len(*p)` (`Float32`), `*p = d` (`Int32`), `p.Subarray(1, 3)` (`Uint8`) → `4`, `2`, `2`
   - Done when: the modules validate (`assertValidWasm`)
