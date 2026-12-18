@@ -4,6 +4,31 @@
 
 import { UnsupportedError } from "../../typechecker/types.js";
 import {
+	arrayCopy,
+	arrayGet,
+	arrayNew,
+	arrayNewDefault,
+	arraySet,
+	block,
+	br,
+	brIf,
+	call,
+	f32c,
+	f64c,
+	gget,
+	i32c,
+	i64c,
+	iff,
+	lane as laneOp,
+	lget,
+	loop,
+	lset,
+	ltee,
+	structGet,
+	structNew,
+	structSet,
+} from "./ir.js";
+import {
 	isArrayType,
 	isComplex,
 	isComplex64,
@@ -93,17 +118,12 @@ export class MapsEmitter {
 			throw new Error(
 				"internal: __any_hash was not declared (usesAnyHash scan missed a map key)",
 			);
-		this.pushInstruction({ op: "local.get", index: keyLocal });
-		this.pushInstruction({ op: "call", funcIndex: hashIdx });
+		this.ops(lget(keyLocal), call(hashIdx));
 	}
 
 	emitKeyHash(keyLocal, keyGoType) {
 		if (isStringType(keyGoType, this.mod.checker)) {
-			this.pushInstruction({ op: "local.get", index: keyLocal });
-			this.pushInstruction({
-				op: "call",
-				funcIndex: this.mod.getStringHashImportIndex(),
-			});
+			this.ops(lget(keyLocal), call(this.mod.getStringHashImportIndex()));
 			return;
 		}
 		if (isInterfaceType(keyGoType, this.mod.checker)) {
@@ -119,77 +139,80 @@ export class MapsEmitter {
 			const elemGoType = this._getArrayElemType(keyGoType);
 			const arrInfo = this.mod.getArrayType(elemGoType);
 			const h = this.allocLocal(null, "i32");
-			this.pushInstruction({ op: "i32.const", value: 17 });
-			this.pushInstruction({ op: "local.set", index: h });
-
+			this.ops(i32c(17), lset(h));
 			const idx = this.allocLocal(null, "i32");
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction({ op: "local.set", index: idx });
-
+			this.ops(i32c(0), lset(idx));
 			const elemLoc = this.allocLocal(null, arrInfo.elemWType);
 
-			this.pushInstruction({ op: "block", blockType: "void" });
-			this.pushInstruction({ op: "loop", blockType: "void" });
-			this.pushInstruction({ op: "local.get", index: idx });
-			this.pushInstruction({ op: "i32.const", value: size });
-			this.pushInstruction("i32.ge_s");
-			this.pushInstruction({ op: "br_if", depth: 1 });
+			this.ops(
+				block("void"),
+				loop("void"),
+				lget(idx),
+				i32c(size),
+				"i32.ge_s",
+				brIf(1),
 
-			this.pushInstruction({ op: "local.get", index: keyLocal });
-			this.pushInstruction({ op: "local.get", index: idx });
-			this.pushInstruction({
-				op: "array.get",
-				typeIndex: arrInfo.typeIndex,
-			});
-			this.pushInstruction({ op: "local.set", index: elemLoc });
+				lget(keyLocal),
+				lget(idx),
+				arrayGet(arrInfo.typeIndex),
+				lset(elemLoc),
 
-			this.pushInstruction({ op: "local.get", index: h });
-			this.pushInstruction({ op: "i32.const", value: 31 });
-			this.pushInstruction("i32.mul");
+				lget(h),
+				i32c(31),
+				"i32.mul",
+			);
 			this.emitKeyHash(elemLoc, elemGoType);
-			this.pushInstruction("i32.add");
-			this.pushInstruction({ op: "local.set", index: h });
+			this.ops(
+				"i32.add",
+				lset(h),
 
-			this.pushInstruction({ op: "local.get", index: idx });
-			this.pushInstruction({ op: "i32.const", value: 1 });
-			this.pushInstruction("i32.add");
-			this.pushInstruction({ op: "local.set", index: idx });
-			this.pushInstruction({ op: "br", depth: 0 });
-			this.pushInstruction("end");
-			this.pushInstruction("end");
+				lget(idx),
+				i32c(1),
+				"i32.add",
+				lset(idx),
+				br(0),
+				"end",
+				"end",
 
-			this.pushInstruction({ op: "local.get", index: h });
+				lget(h),
+			);
 			return;
 		}
 		const wType = toWasmType(keyGoType, this.mod.checker, this.mod);
 		if (wType === "i64") {
-			this.pushInstruction({ op: "local.get", index: keyLocal });
-			this.pushInstruction("i32.wrap_i64");
-			this.pushInstruction({ op: "local.get", index: keyLocal });
-			this.pushInstruction({ op: "i64.const", value: 32n });
-			this.pushInstruction("i64.shr_u");
-			this.pushInstruction("i32.wrap_i64");
-			this.pushInstruction("i32.xor");
+			this.ops(
+				lget(keyLocal),
+				"i32.wrap_i64",
+				lget(keyLocal),
+				i64c(32n),
+				"i64.shr_u",
+				"i32.wrap_i64",
+				"i32.xor",
+			);
 			const tmp = this.allocLocal(null, "i32");
-			this.pushInstruction({ op: "local.tee", index: tmp });
-			this.pushInstruction({ op: "local.get", index: tmp });
-			this.pushInstruction({ op: "i32.const", value: 16 });
-			this.pushInstruction("i32.shr_u");
-			this.pushInstruction("i32.xor");
-			this.pushInstruction({ op: "i32.const", value: 0x45d9f3b });
-			this.pushInstruction("i32.mul");
+			this.ops(
+				ltee(tmp),
+				lget(tmp),
+				i32c(16),
+				"i32.shr_u",
+				"i32.xor",
+				i32c(0x45d9f3b),
+				"i32.mul",
+			);
 			return;
 		}
 		if (wType === "i32") {
 			const tmp = this.allocLocal(null, "i32");
-			this.pushInstruction({ op: "local.get", index: keyLocal });
-			this.pushInstruction({ op: "local.tee", index: tmp });
-			this.pushInstruction({ op: "local.get", index: tmp });
-			this.pushInstruction({ op: "i32.const", value: 16 });
-			this.pushInstruction("i32.shr_u");
-			this.pushInstruction("i32.xor");
-			this.pushInstruction({ op: "i32.const", value: 0x45d9f3b });
-			this.pushInstruction("i32.mul");
+			this.ops(
+				lget(keyLocal),
+				ltee(tmp),
+				lget(tmp),
+				i32c(16),
+				"i32.shr_u",
+				"i32.xor",
+				i32c(0x45d9f3b),
+				"i32.mul",
+			);
 			return;
 		}
 		if (wType === "v128") {
@@ -200,22 +223,19 @@ export class MapsEmitter {
 				name: isMask ? "int32" : "float32",
 			};
 			const h = this.allocLocal(null, "i32");
-			this.pushInstruction({ op: "i32.const", value: 17 });
-			this.pushInstruction({ op: "local.set", index: h });
+			this.ops(i32c(17), lset(h));
 			for (let lane = 0; lane < 4; lane++) {
 				const lt = this.allocLocal(null, isMask ? "i32" : "f32");
-				this.pushInstruction({ op: "local.get", index: keyLocal });
-				this.pushInstruction({
-					op: isMask ? "i32x4.extract_lane" : "f32x4.extract_lane",
-					lane,
-				});
-				this.pushInstruction({ op: "local.set", index: lt });
-				this.pushInstruction({ op: "local.get", index: h });
-				this.pushInstruction({ op: "i32.const", value: 31 });
-				this.pushInstruction("i32.mul");
+				this.ops(
+					lget(keyLocal),
+					laneOp(isMask ? "i32x4.extract_lane" : "f32x4.extract_lane", lane),
+					lset(lt),
+					lget(h),
+					i32c(31),
+					"i32.mul",
+				);
 				this.emitKeyHash(lt, laneType);
-				this.pushInstruction("i32.add");
-				this.pushInstruction({ op: "local.set", index: h });
+				this.ops("i32.add", lset(h));
 			}
 			this.pushInstruction({ op: "local.get", index: h });
 			return;
@@ -223,32 +243,36 @@ export class MapsEmitter {
 		// Floats: `x + 0.0` folds -0 onto +0 (they are equal keys in Go) and
 		// NaN elements never match (f32.eq/f64.eq returns false in key comparison).
 		if (wType === "f32") {
-			this.pushInstruction({ op: "local.get", index: keyLocal });
-			this.pushInstruction({ op: "local.get", index: keyLocal });
-			this.pushInstruction("f32.ne");
-			this.pushInstruction({ op: "if", blockType: "i32" });
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction("else");
-			this.pushInstruction({ op: "local.get", index: keyLocal });
-			this.pushInstruction({ op: "f32.const", value: 0 });
-			this.pushInstruction("f32.add");
-			this.pushInstruction("i32.reinterpret_f32");
-			this.pushInstruction("end");
+			this.ops(
+				lget(keyLocal),
+				lget(keyLocal),
+				"f32.ne",
+				iff("i32"),
+				i32c(0),
+				"else",
+				lget(keyLocal),
+				f32c(0),
+				"f32.add",
+				"i32.reinterpret_f32",
+				"end",
+			);
 			return;
 		}
 		if (wType === "f64") {
-			this.pushInstruction({ op: "local.get", index: keyLocal });
-			this.pushInstruction({ op: "local.get", index: keyLocal });
-			this.pushInstruction("f64.ne");
-			this.pushInstruction({ op: "if", blockType: "i32" });
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction("else");
-			this.pushInstruction({ op: "local.get", index: keyLocal });
-			this.pushInstruction({ op: "f64.const", value: 0 });
-			this.pushInstruction("f64.add");
-			this.pushInstruction("i64.reinterpret_f64");
-			this.pushInstruction("i32.wrap_i64");
-			this.pushInstruction("end");
+			this.ops(
+				lget(keyLocal),
+				lget(keyLocal),
+				"f64.ne",
+				iff("i32"),
+				i32c(0),
+				"else",
+				lget(keyLocal),
+				f64c(0),
+				"f64.add",
+				"i64.reinterpret_f64",
+				"i32.wrap_i64",
+				"end",
+			);
 			return;
 		}
 		const structInfo = this._structInfoForGoType(keyGoType);
@@ -258,24 +282,20 @@ export class MapsEmitter {
 		) {
 			// h = 17; for each field: h = h*31 + hash(field)
 			const h = this.allocLocal(null, "i32");
-			this.pushInstruction({ op: "i32.const", value: 17 });
-			this.pushInstruction({ op: "local.set", index: h });
+			this.ops(i32c(17), lset(h));
 			for (let i = 0; i < structInfo.fields.length; i++) {
 				const f = structInfo.fields[i];
 				const ft = this.allocLocal(null, f.wType);
-				this.pushInstruction({ op: "local.get", index: keyLocal });
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: structInfo.typeIndex,
-					fieldIndex: i,
-				});
-				this.pushInstruction({ op: "local.set", index: ft });
-				this.pushInstruction({ op: "local.get", index: h });
-				this.pushInstruction({ op: "i32.const", value: 31 });
-				this.pushInstruction("i32.mul");
+				this.ops(
+					lget(keyLocal),
+					structGet(structInfo.typeIndex, i),
+					lset(ft),
+					lget(h),
+					i32c(31),
+					"i32.mul",
+				);
 				this.emitKeyHash(ft, f.goType);
-				this.pushInstruction("i32.add");
-				this.pushInstruction({ op: "local.set", index: h });
+				this.ops("i32.add", lset(h));
 			}
 			this.pushInstruction({ op: "local.get", index: h });
 			return;
@@ -289,17 +309,15 @@ export class MapsEmitter {
 
 	emitKeyEq(k1Local, k2Local, keyGoType) {
 		if (isStringType(keyGoType, this.mod.checker)) {
-			this.pushInstruction({ op: "local.get", index: k1Local });
-			this.pushInstruction({ op: "local.get", index: k2Local });
-			this.pushInstruction({
-				op: "call",
-				funcIndex: this.mod.getStringCmpImportIndex("=="),
-			});
+			this.ops(
+				lget(k1Local),
+				lget(k2Local),
+				call(this.mod.getStringCmpImportIndex("==")),
+			);
 			return;
 		}
 		if (isInterfaceType(keyGoType, this.mod.checker)) {
-			this.pushInstruction({ op: "local.get", index: k1Local });
-			this.pushInstruction({ op: "local.get", index: k2Local });
+			this.ops(lget(k1Local), lget(k2Local));
 			this._emitAnyEq();
 			return;
 		}
@@ -313,86 +331,70 @@ export class MapsEmitter {
 			const arrInfo = this.mod.getArrayType(elemGoType);
 
 			const idx = this.allocLocal(null, "i32");
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction({ op: "local.set", index: idx });
-
+			this.ops(i32c(0), lset(idx));
 			const eqRes = this.allocLocal(null, "i32");
-			this.pushInstruction({ op: "i32.const", value: 1 });
-			this.pushInstruction({ op: "local.set", index: eqRes });
-
+			this.ops(i32c(1), lset(eqRes));
 			const f1 = this.allocLocal(null, arrInfo.elemWType);
 			const f2 = this.allocLocal(null, arrInfo.elemWType);
 
-			this.pushInstruction({ op: "block", blockType: "void" });
-			this.pushInstruction({ op: "loop", blockType: "void" });
-			this.pushInstruction({ op: "local.get", index: idx });
-			this.pushInstruction({ op: "i32.const", value: size });
-			this.pushInstruction("i32.ge_s");
-			this.pushInstruction({ op: "br_if", depth: 1 });
+			this.ops(
+				block("void"),
+				loop("void"),
+				lget(idx),
+				i32c(size),
+				"i32.ge_s",
+				brIf(1),
 
-			this.pushInstruction({ op: "local.get", index: k1Local });
-			this.pushInstruction({ op: "local.get", index: idx });
-			this.pushInstruction({
-				op: "array.get",
-				typeIndex: arrInfo.typeIndex,
-			});
-			this.pushInstruction({ op: "local.set", index: f1 });
+				lget(k1Local),
+				lget(idx),
+				arrayGet(arrInfo.typeIndex),
+				lset(f1),
 
-			this.pushInstruction({ op: "local.get", index: k2Local });
-			this.pushInstruction({ op: "local.get", index: idx });
-			this.pushInstruction({
-				op: "array.get",
-				typeIndex: arrInfo.typeIndex,
-			});
-			this.pushInstruction({ op: "local.set", index: f2 });
-
+				lget(k2Local),
+				lget(idx),
+				arrayGet(arrInfo.typeIndex),
+				lset(f2),
+			);
 			this.emitKeyEq(f1, f2, elemGoType);
-			this.pushInstruction("i32.eqz");
-			this.pushInstruction({ op: "if", blockType: "void" });
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction({ op: "local.set", index: eqRes });
-			this.pushInstruction({ op: "br", depth: 2 });
-			this.pushInstruction("end");
+			this.ops(
+				"i32.eqz",
+				iff("void"),
+				i32c(0),
+				lset(eqRes),
+				br(2),
+				"end",
 
-			this.pushInstruction({ op: "local.get", index: idx });
-			this.pushInstruction({ op: "i32.const", value: 1 });
-			this.pushInstruction("i32.add");
-			this.pushInstruction({ op: "local.set", index: idx });
-			this.pushInstruction({ op: "br", depth: 0 });
-			this.pushInstruction("end");
-			this.pushInstruction("end");
+				lget(idx),
+				i32c(1),
+				"i32.add",
+				lset(idx),
+				br(0),
+				"end",
+				"end",
 
-			this.pushInstruction({ op: "local.get", index: eqRes });
+				lget(eqRes),
+			);
 			return;
 		}
 		const wType = toWasmType(keyGoType, this.mod.checker, this.mod);
 		if (wType === "i64") {
-			this.pushInstruction({ op: "local.get", index: k1Local });
-			this.pushInstruction({ op: "local.get", index: k2Local });
-			this.pushInstruction("i64.eq");
+			this.ops(lget(k1Local), lget(k2Local), "i64.eq");
 			return;
 		}
 		if (wType === "i32") {
-			this.pushInstruction({ op: "local.get", index: k1Local });
-			this.pushInstruction({ op: "local.get", index: k2Local });
-			this.pushInstruction("i32.eq");
+			this.ops(lget(k1Local), lget(k2Local), "i32.eq");
 			return;
 		}
 		if (wType === "f32") {
-			this.pushInstruction({ op: "local.get", index: k1Local });
-			this.pushInstruction({ op: "local.get", index: k2Local });
-			this.pushInstruction("f32.eq");
+			this.ops(lget(k1Local), lget(k2Local), "f32.eq");
 			return;
 		}
 		if (wType === "f64") {
-			this.pushInstruction({ op: "local.get", index: k1Local });
-			this.pushInstruction({ op: "local.get", index: k2Local });
-			this.pushInstruction("f64.eq");
+			this.ops(lget(k1Local), lget(k2Local), "f64.eq");
 			return;
 		}
 		if (wType === "v128") {
-			this.pushInstruction({ op: "local.get", index: k1Local });
-			this.pushInstruction({ op: "local.get", index: k2Local });
+			this.ops(lget(k1Local), lget(k2Local));
 			this._emitSimdEq(keyGoType);
 			return;
 		}
@@ -413,13 +415,7 @@ export class MapsEmitter {
 					[k1Local, f1],
 					[k2Local, f2],
 				]) {
-					this.pushInstruction({ op: "local.get", index: src });
-					this.pushInstruction({
-						op: "struct.get",
-						typeIndex: structInfo.typeIndex,
-						fieldIndex: i,
-					});
-					this.pushInstruction({ op: "local.set", index: dst });
+					this.ops(lget(src), structGet(structInfo.typeIndex, i), lset(dst));
 				}
 				this.emitKeyEq(f1, f2, f.goType);
 				if (i > 0) this.pushInstruction("i32.and");
@@ -428,9 +424,7 @@ export class MapsEmitter {
 		}
 		const unsupported = this._unsupportedMapKey(keyGoType);
 		if (unsupported) throw new UnsupportedError(unsupported);
-		this.pushInstruction({ op: "local.get", index: k1Local });
-		this.pushInstruction({ op: "local.get", index: k2Local });
-		this.pushInstruction("ref.eq");
+		this.ops(lget(k1Local), lget(k2Local), "ref.eq");
 	}
 
 	emitMapMake(mapInfo) {
@@ -440,66 +434,62 @@ export class MapsEmitter {
 		const entriesLoc = this.allocLocal(null, refType(mapInfo.entriesTypeIndex));
 
 		// nBuckets = 16
-		this.pushInstruction({ op: "i32.const", value: 16 });
-		this.pushInstruction({ op: "local.set", index: nBucketsLoc });
+		this.ops(
+			i32c(16),
+			lset(nBucketsLoc),
 
-		// while (nBuckets < cap * 2) { nBuckets <<= 1; }
-		this.pushInstruction({ op: "block", blockType: "void" });
-		this.pushInstruction({ op: "loop", blockType: "void" });
-		this.pushInstruction({ op: "local.get", index: nBucketsLoc });
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("i32.shl");
-		this.pushInstruction("i32.ge_s");
-		this.pushInstruction({ op: "br_if", depth: 1 });
-		this.pushInstruction({ op: "local.get", index: nBucketsLoc });
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("i32.shl");
-		this.pushInstruction({ op: "local.set", index: nBucketsLoc });
-		this.pushInstruction({ op: "br", depth: 0 });
-		this.pushInstruction("end");
-		this.pushInstruction("end");
+			// while (nBuckets < cap * 2) { nBuckets <<= 1; }
+			block("void"),
+			loop("void"),
+			lget(nBucketsLoc),
+			lget(0),
+			i32c(1),
+			"i32.shl",
+			"i32.ge_s",
+			brIf(1),
+			lget(nBucketsLoc),
+			i32c(1),
+			"i32.shl",
+			lset(nBucketsLoc),
+			br(0),
+			"end",
+			"end",
 
-		// c = cap > 8 ? cap : 8
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({ op: "i32.const", value: 8 });
-		this.pushInstruction("i32.gt_s");
-		this.pushInstruction({ op: "if", blockType: "i32" });
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction("else");
-		this.pushInstruction({ op: "i32.const", value: 8 });
-		this.pushInstruction("end");
-		this.pushInstruction({ op: "local.set", index: cLoc });
+			// c = cap > 8 ? cap : 8
+			lget(0),
+			i32c(8),
+			"i32.gt_s",
+			iff("i32"),
+			lget(0),
+			"else",
+			i32c(8),
+			"end",
+			lset(cLoc),
 
-		// buckets = array.new $map_buckets (-1, nBuckets)
-		this.pushInstruction({ op: "i32.const", value: -1 });
-		this.pushInstruction({ op: "local.get", index: nBucketsLoc });
-		this.pushInstruction({
-			op: "array.new",
-			typeIndex: mapInfo.bucketsTypeIndex,
-		});
-		this.pushInstruction({ op: "local.set", index: bucketsLoc });
+			// buckets = array.new $map_buckets (-1, nBuckets)
+			i32c(-1),
+			lget(nBucketsLoc),
+			arrayNew(mapInfo.bucketsTypeIndex),
+			lset(bucketsLoc),
 
-		// entries = array.new_default $map_entries (c)
-		this.pushInstruction({ op: "local.get", index: cLoc });
-		this.pushInstruction({
-			op: "array.new_default",
-			typeIndex: mapInfo.entriesTypeIndex,
-		});
-		this.pushInstruction({ op: "local.set", index: entriesLoc });
+			// entries = array.new_default $map_entries (c)
+			lget(cLoc),
+			arrayNewDefault(mapInfo.entriesTypeIndex),
+			lset(entriesLoc),
 
-		// struct.new $map_K_V
-		this.pushInstruction({ op: "local.get", index: bucketsLoc });
-		this.pushInstruction({ op: "local.get", index: entriesLoc });
-		this.pushInstruction({ op: "i32.const", value: 0 }); // len
-		this.pushInstruction({ op: "local.get", index: cLoc }); // cap
-		this.pushInstruction({ op: "i32.const", value: 0 }); // count
-		this.pushInstruction({ op: "i32.const", value: -1 }); // head
-		this.pushInstruction({ op: "i32.const", value: -1 }); // tail
-		this.pushInstruction({ op: "i32.const", value: -1 }); // free_head
-		this.pushInstruction({ op: "local.get", index: nBucketsLoc }); // num_buckets
-		this.pushInstruction({ op: "struct.new", typeIndex: mapInfo.typeIndex });
-		this.pushInstruction({ op: "return" });
+			// struct.new $map_K_V
+			lget(bucketsLoc),
+			lget(entriesLoc),
+			i32c(0), // len
+			lget(cLoc), // cap
+			i32c(0), // count
+			i32c(-1), // head
+			i32c(-1), // tail
+			i32c(-1), // free_head
+			lget(nBucketsLoc), // num_buckets
+			structNew(mapInfo.typeIndex),
+			{ op: "return" },
+		);
 	}
 
 	// Walks a chain of map entries: `idxLoc` holds the first entry index on
@@ -511,39 +501,31 @@ export class MapsEmitter {
 		mapInfo,
 		{ idxLoc, entryLoc, nextField, onEntry, beforeAdvance },
 	) {
-		this.pushInstruction({ op: "block", blockType: "void" });
-		this.pushInstruction({ op: "loop", blockType: "void" });
-		this.pushInstruction({ op: "local.get", index: idxLoc });
-		this.pushInstruction({ op: "i32.const", value: -1 });
-		this.pushInstruction("i32.eq");
-		this.pushInstruction({ op: "br_if", depth: 1 });
+		this.ops(
+			block("void"),
+			loop("void"),
+			lget(idxLoc),
+			i32c(-1),
+			"i32.eq",
+			brIf(1),
 
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 1,
-		});
-		this.pushInstruction({ op: "local.get", index: idxLoc });
-		this.pushInstruction({
-			op: "array.get",
-			typeIndex: mapInfo.entriesTypeIndex,
-		});
-		this.pushInstruction({ op: "local.set", index: entryLoc });
-
+			lget(0),
+			structGet(mapInfo.typeIndex, 1),
+			lget(idxLoc),
+			arrayGet(mapInfo.entriesTypeIndex),
+			lset(entryLoc),
+		);
 		onEntry();
 
 		beforeAdvance?.();
-		this.pushInstruction({ op: "local.get", index: entryLoc });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.entryTypeIndex,
-			fieldIndex: nextField,
-		});
-		this.pushInstruction({ op: "local.set", index: idxLoc });
-		this.pushInstruction({ op: "br", depth: 0 });
-		this.pushInstruction("end");
-		this.pushInstruction("end");
+		this.ops(
+			lget(entryLoc),
+			structGet(mapInfo.entryTypeIndex, nextField),
+			lset(idxLoc),
+			br(0),
+			"end",
+			"end",
+		);
 	}
 
 	// Looks the key (param 1) up in its bucket: computes the bucket of the hash
@@ -556,61 +538,43 @@ export class MapsEmitter {
 		{ hLoc, bLoc, idxLoc, entryLoc, keyLoc, onMatch, beforeAdvance },
 	) {
 		// b = h & (m.num_buckets - 1)
-		this.pushInstruction({ op: "local.get", index: hLoc });
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 8,
-		});
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("i32.sub");
-		this.pushInstruction("i32.and");
-		this.pushInstruction({ op: "local.set", index: bLoc });
+		this.ops(
+			lget(hLoc),
+			lget(0),
+			structGet(mapInfo.typeIndex, 8),
+			i32c(1),
+			"i32.sub",
+			"i32.and",
+			lset(bLoc),
 
-		// idx = m.buckets[b]
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 0,
-		});
-		this.pushInstruction({ op: "local.get", index: bLoc });
-		this.pushInstruction({
-			op: "array.get",
-			typeIndex: mapInfo.bucketsTypeIndex,
-		});
-		this.pushInstruction({ op: "local.set", index: idxLoc });
-
+			// idx = m.buckets[b]
+			lget(0),
+			structGet(mapInfo.typeIndex, 0),
+			lget(bLoc),
+			arrayGet(mapInfo.bucketsTypeIndex),
+			lset(idxLoc),
+		);
 		this._emitMapEntryWalk(mapInfo, {
 			idxLoc,
 			entryLoc,
 			nextField: 2,
 			beforeAdvance,
 			onEntry: () => {
-				this.pushInstruction({ op: "local.get", index: entryLoc });
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: mapInfo.entryTypeIndex,
-					fieldIndex: 5,
-				});
-				this.pushInstruction({ op: "i32.const", value: 1 });
-				this.pushInstruction("i32.eq");
-				this.pushInstruction({ op: "if", blockType: "void" });
+				this.ops(
+					lget(entryLoc),
+					structGet(mapInfo.entryTypeIndex, 5),
+					i32c(1),
+					"i32.eq",
+					iff("void"),
 
-				this.pushInstruction({ op: "local.get", index: entryLoc });
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: mapInfo.entryTypeIndex,
-					fieldIndex: 0,
-				});
-				this.pushInstruction({ op: "local.set", index: keyLoc });
-
+					lget(entryLoc),
+					structGet(mapInfo.entryTypeIndex, 0),
+					lset(keyLoc),
+				);
 				this.emitKeyEq(1, keyLoc, mapInfo.keyGoType);
 				this.pushInstruction({ op: "if", blockType: "void" });
 				onMatch();
-				this.pushInstruction("end");
-				this.pushInstruction("end");
+				this.ops("end", "end");
 			},
 		});
 	}
@@ -623,15 +587,15 @@ export class MapsEmitter {
 		const entryKeyLoc = this.allocLocal(null, mapInfo.keyWType);
 
 		// If m == null -> return zero (and false when withOk)
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction("ref.is_null");
-		this.pushInstruction({ op: "if", blockType: "void" });
+		this.ops(lget(0), "ref.is_null", iff("void"));
 		this.emitZeroValue(mapInfo.valGoType, mapInfo.valWType);
 		if (withOk) this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "return" });
-		this.pushInstruction("end");
+		this.ops(
+			{ op: "return" },
+			"end",
 
-		// h = hash(key)
+			// h = hash(key)
+		);
 		this.emitKeyHash(1, mapInfo.keyGoType);
 		this.pushInstruction({ op: "local.set", index: hLoc });
 
@@ -642,12 +606,7 @@ export class MapsEmitter {
 			entryLoc,
 			keyLoc: entryKeyLoc,
 			onMatch: () => {
-				this.pushInstruction({ op: "local.get", index: entryLoc });
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: mapInfo.entryTypeIndex,
-					fieldIndex: 1,
-				});
+				this.ops(lget(entryLoc), structGet(mapInfo.entryTypeIndex, 1));
 				if (withOk) this.pushInstruction({ op: "i32.const", value: 1 });
 				this.pushInstruction({ op: "return" });
 			},
@@ -679,9 +638,7 @@ export class MapsEmitter {
 		const testKeyLoc = this.allocLocal(null, mapInfo.keyWType);
 
 		// 1. Check nil
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction("ref.is_null");
-		this.pushInstruction({ op: "if", blockType: "void" });
+		this.ops(lget(0), "ref.is_null", iff("void"));
 		this.emitPanic("assignment to entry in nil map");
 		this.pushInstruction("end");
 
@@ -698,14 +655,12 @@ export class MapsEmitter {
 			keyLoc: testKeyLoc,
 			onMatch: () => {
 				// Key exists: update val in place
-				this.pushInstruction({ op: "local.get", index: entryLoc });
-				this.pushInstruction({ op: "local.get", index: 2 });
-				this.pushInstruction({
-					op: "struct.set",
-					typeIndex: mapInfo.entryTypeIndex,
-					fieldIndex: 1,
-				});
-				this.pushInstruction({ op: "return" });
+				this.ops(
+					lget(entryLoc),
+					lget(2),
+					structSet(mapInfo.entryTypeIndex, 1),
+					{ op: "return" },
+				);
 			},
 		});
 
@@ -731,83 +686,46 @@ export class MapsEmitter {
 	// Insert path step 1: double the entries array once it is full and the free list is empty.
 	_emitMapGrowEntries(mapInfo, { tempLoc, newEntriesLoc }) {
 		// Check grow entries: count >= cap && free_head == -1
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 4,
-		});
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 3,
-		});
-		this.pushInstruction("i32.ge_s");
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 7,
-		});
-		this.pushInstruction({ op: "i32.const", value: -1 });
-		this.pushInstruction("i32.eq");
-		this.pushInstruction("i32.and");
-		this.pushInstruction({ op: "if", blockType: "void" });
+		this.ops(
+			lget(0),
+			structGet(mapInfo.typeIndex, 4),
+			lget(0),
+			structGet(mapInfo.typeIndex, 3),
+			"i32.ge_s",
+			lget(0),
+			structGet(mapInfo.typeIndex, 7),
+			i32c(-1),
+			"i32.eq",
+			"i32.and",
+			iff("void"),
 
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 3,
-		});
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("i32.shl");
-		this.pushInstruction({ op: "local.tee", index: tempLoc });
+			lget(0),
+			structGet(mapInfo.typeIndex, 3),
+			i32c(1),
+			"i32.shl",
+			ltee(tempLoc),
 
-		this.pushInstruction({
-			op: "array.new_default",
-			typeIndex: mapInfo.entriesTypeIndex,
-		});
-		this.pushInstruction({ op: "local.set", index: newEntriesLoc });
+			arrayNewDefault(mapInfo.entriesTypeIndex),
+			lset(newEntriesLoc),
 
-		this.pushInstruction({ op: "local.get", index: newEntriesLoc });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 1,
-		});
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 4,
-		});
-		this.pushInstruction({
-			op: "array.copy",
-			typeIndexDst: mapInfo.entriesTypeIndex,
-			typeIndexSrc: mapInfo.entriesTypeIndex,
-		});
+			lget(newEntriesLoc),
+			i32c(0),
+			lget(0),
+			structGet(mapInfo.typeIndex, 1),
+			i32c(0),
+			lget(0),
+			structGet(mapInfo.typeIndex, 4),
+			arrayCopy(mapInfo.entriesTypeIndex, mapInfo.entriesTypeIndex),
 
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({ op: "local.get", index: newEntriesLoc });
-		this.pushInstruction({
-			op: "struct.set",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 1,
-		});
+			lget(0),
+			lget(newEntriesLoc),
+			structSet(mapInfo.typeIndex, 1),
 
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({ op: "local.get", index: tempLoc });
-		this.pushInstruction({
-			op: "struct.set",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 3,
-		});
-		this.pushInstruction("end");
+			lget(0),
+			lget(tempLoc),
+			structSet(mapInfo.typeIndex, 3),
+			"end",
+		);
 	}
 
 	// Insert path step 2: double the bucket array when len >= num_buckets, rehash active entries in insertion order and recompute the bucket of the pending key.
@@ -816,147 +734,95 @@ export class MapsEmitter {
 		{ hLoc, bLoc, entryLoc, tempLoc, newBucketsLoc, currLoc },
 	) {
 		// Check grow buckets: len >= num_buckets
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 2,
-		});
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 8,
-		});
-		this.pushInstruction("i32.ge_s");
-		this.pushInstruction({ op: "if", blockType: "void" });
+		this.ops(
+			lget(0),
+			structGet(mapInfo.typeIndex, 2),
+			lget(0),
+			structGet(mapInfo.typeIndex, 8),
+			"i32.ge_s",
+			iff("void"),
 
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 8,
-		});
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("i32.shl");
-		this.pushInstruction({ op: "local.set", index: tempLoc });
+			lget(0),
+			structGet(mapInfo.typeIndex, 8),
+			i32c(1),
+			"i32.shl",
+			lset(tempLoc),
 
-		this.pushInstruction({ op: "i32.const", value: -1 });
-		this.pushInstruction({ op: "local.get", index: tempLoc });
-		this.pushInstruction({
-			op: "array.new",
-			typeIndex: mapInfo.bucketsTypeIndex,
-		});
-		this.pushInstruction({ op: "local.set", index: newBucketsLoc });
+			i32c(-1),
+			lget(tempLoc),
+			arrayNew(mapInfo.bucketsTypeIndex),
+			lset(newBucketsLoc),
 
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({ op: "local.get", index: newBucketsLoc });
-		this.pushInstruction({
-			op: "struct.set",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 0,
-		});
+			lget(0),
+			lget(newBucketsLoc),
+			structSet(mapInfo.typeIndex, 0),
 
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({ op: "local.get", index: tempLoc });
-		this.pushInstruction({
-			op: "struct.set",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 8,
-		});
+			lget(0),
+			lget(tempLoc),
+			structSet(mapInfo.typeIndex, 8),
 
-		// Rehash active entries: curr = m.head
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 5,
-		});
-		this.pushInstruction({ op: "local.set", index: currLoc });
-
+			// Rehash active entries: curr = m.head
+			lget(0),
+			structGet(mapInfo.typeIndex, 5),
+			lset(currLoc),
+		);
 		const rehashKeyLoc = this.allocLocal(null, mapInfo.keyWType);
 		const rehashBLoc = this.allocLocal(null, "i32");
 
-		this.pushInstruction({ op: "block", blockType: "void" });
-		this.pushInstruction({ op: "loop", blockType: "void" });
-		this.pushInstruction({ op: "local.get", index: currLoc });
-		this.pushInstruction({ op: "i32.const", value: -1 });
-		this.pushInstruction("i32.eq");
-		this.pushInstruction({ op: "br_if", depth: 1 });
+		this.ops(
+			block("void"),
+			loop("void"),
+			lget(currLoc),
+			i32c(-1),
+			"i32.eq",
+			brIf(1),
 
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 1,
-		});
-		this.pushInstruction({ op: "local.get", index: currLoc });
-		this.pushInstruction({
-			op: "array.get",
-			typeIndex: mapInfo.entriesTypeIndex,
-		});
-		this.pushInstruction({ op: "local.set", index: entryLoc });
+			lget(0),
+			structGet(mapInfo.typeIndex, 1),
+			lget(currLoc),
+			arrayGet(mapInfo.entriesTypeIndex),
+			lset(entryLoc),
 
-		this.pushInstruction({ op: "local.get", index: entryLoc });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.entryTypeIndex,
-			fieldIndex: 0,
-		});
-		this.pushInstruction({ op: "local.set", index: rehashKeyLoc });
-
+			lget(entryLoc),
+			structGet(mapInfo.entryTypeIndex, 0),
+			lset(rehashKeyLoc),
+		);
 		this.emitKeyHash(rehashKeyLoc, mapInfo.keyGoType);
-		this.pushInstruction({ op: "local.get", index: tempLoc });
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("i32.sub");
-		this.pushInstruction("i32.and");
-		this.pushInstruction({ op: "local.set", index: rehashBLoc });
+		this.ops(
+			lget(tempLoc),
+			i32c(1),
+			"i32.sub",
+			"i32.and",
+			lset(rehashBLoc),
 
-		this.pushInstruction({ op: "local.get", index: entryLoc });
-		this.pushInstruction({ op: "local.get", index: newBucketsLoc });
-		this.pushInstruction({ op: "local.get", index: rehashBLoc });
-		this.pushInstruction({
-			op: "array.get",
-			typeIndex: mapInfo.bucketsTypeIndex,
-		});
-		this.pushInstruction({
-			op: "struct.set",
-			typeIndex: mapInfo.entryTypeIndex,
-			fieldIndex: 2,
-		});
+			lget(entryLoc),
+			lget(newBucketsLoc),
+			lget(rehashBLoc),
+			arrayGet(mapInfo.bucketsTypeIndex),
+			structSet(mapInfo.entryTypeIndex, 2),
 
-		this.pushInstruction({ op: "local.get", index: newBucketsLoc });
-		this.pushInstruction({ op: "local.get", index: rehashBLoc });
-		this.pushInstruction({ op: "local.get", index: currLoc });
-		this.pushInstruction({
-			op: "array.set",
-			typeIndex: mapInfo.bucketsTypeIndex,
-		});
+			lget(newBucketsLoc),
+			lget(rehashBLoc),
+			lget(currLoc),
+			arraySet(mapInfo.bucketsTypeIndex),
 
-		this.pushInstruction({ op: "local.get", index: entryLoc });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.entryTypeIndex,
-			fieldIndex: 4,
-		});
-		this.pushInstruction({ op: "local.set", index: currLoc });
-		this.pushInstruction({ op: "br", depth: 0 });
-		this.pushInstruction("end");
-		this.pushInstruction("end");
+			lget(entryLoc),
+			structGet(mapInfo.entryTypeIndex, 4),
+			lset(currLoc),
+			br(0),
+			"end",
+			"end",
 
-		// Recompute bLoc
-		this.pushInstruction({ op: "local.get", index: hLoc });
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 8,
-		});
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("i32.sub");
-		this.pushInstruction("i32.and");
-		this.pushInstruction({ op: "local.set", index: bLoc });
-		this.pushInstruction("end"); // end if len >= num_buckets
+			// Recompute bLoc
+			lget(hLoc),
+			lget(0),
+			structGet(mapInfo.typeIndex, 8),
+			i32c(1),
+			"i32.sub",
+			"i32.and",
+			lset(bLoc),
+			"end", // end if len >= num_buckets
+		);
 	}
 
 	// Insert path step 3: take a slot (free list or append), build the entry, link bucket and insertion order, bump len.
@@ -965,190 +831,108 @@ export class MapsEmitter {
 		{ bLoc, entryLoc, newIdxLoc, oldTailLoc, tempLoc },
 	) {
 		// Slot index newIdx
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 7,
-		});
-		this.pushInstruction({ op: "i32.const", value: -1 });
-		this.pushInstruction("i32.ne");
-		this.pushInstruction({ op: "if", blockType: "void" });
-		// Pop free list
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 7,
-		});
-		this.pushInstruction({ op: "local.set", index: newIdxLoc });
+		this.ops(
+			lget(0),
+			structGet(mapInfo.typeIndex, 7),
+			i32c(-1),
+			"i32.ne",
+			iff("void"),
+			// Pop free list
+			lget(0),
+			structGet(mapInfo.typeIndex, 7),
+			lset(newIdxLoc),
 
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 1,
-		});
-		this.pushInstruction({ op: "local.get", index: newIdxLoc });
-		this.pushInstruction({
-			op: "array.get",
-			typeIndex: mapInfo.entriesTypeIndex,
-		});
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.entryTypeIndex,
-			fieldIndex: 2,
-		});
-		this.pushInstruction({ op: "local.set", index: tempLoc });
+			lget(0),
+			structGet(mapInfo.typeIndex, 1),
+			lget(newIdxLoc),
+			arrayGet(mapInfo.entriesTypeIndex),
+			structGet(mapInfo.entryTypeIndex, 2),
+			lset(tempLoc),
 
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({ op: "local.get", index: tempLoc });
-		this.pushInstruction({
-			op: "struct.set",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 7,
-		});
-		this.pushInstruction("else");
-		// newIdx = count; count++
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 4,
-		});
-		this.pushInstruction({ op: "local.set", index: newIdxLoc });
+			lget(0),
+			lget(tempLoc),
+			structSet(mapInfo.typeIndex, 7),
+			"else",
+			// newIdx = count; count++
+			lget(0),
+			structGet(mapInfo.typeIndex, 4),
+			lset(newIdxLoc),
 
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({ op: "local.get", index: newIdxLoc });
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("i32.add");
-		this.pushInstruction({
-			op: "struct.set",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 4,
-		});
-		this.pushInstruction("end");
+			lget(0),
+			lget(newIdxLoc),
+			i32c(1),
+			"i32.add",
+			structSet(mapInfo.typeIndex, 4),
+			"end",
 
-		// oldTail = m.tail
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 6,
-		});
-		this.pushInstruction({ op: "local.set", index: oldTailLoc });
+			// oldTail = m.tail
+			lget(0),
+			structGet(mapInfo.typeIndex, 6),
+			lset(oldTailLoc),
 
-		// new_entry = struct.new (key, val, next=buckets[b], order_prev=oldTail, order_next=-1, active=1)
-		this.pushInstruction({ op: "local.get", index: 1 });
-		// The stored key is a copy: later writes to the caller's array or
-		// struct must not change the map's key.
+			// new_entry = struct.new (key, val, next=buckets[b], order_prev=oldTail, order_next=-1, active=1)
+			lget(1),
+			// The stored key is a copy: later writes to the caller's array or
+			// struct must not change the map's key.
+		);
 		this._emitCopyMapEntry(mapInfo.keyGoType, mapInfo.keyWType);
-		this.pushInstruction({ op: "local.get", index: 2 });
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 0,
-		});
-		this.pushInstruction({ op: "local.get", index: bLoc });
-		this.pushInstruction({
-			op: "array.get",
-			typeIndex: mapInfo.bucketsTypeIndex,
-		});
-		this.pushInstruction({ op: "local.get", index: oldTailLoc });
-		this.pushInstruction({ op: "i32.const", value: -1 });
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction({
-			op: "struct.new",
-			typeIndex: mapInfo.entryTypeIndex,
-		});
-		this.pushInstruction({ op: "local.set", index: entryLoc });
+		this.ops(
+			lget(2),
+			lget(0),
+			structGet(mapInfo.typeIndex, 0),
+			lget(bLoc),
+			arrayGet(mapInfo.bucketsTypeIndex),
+			lget(oldTailLoc),
+			i32c(-1),
+			i32c(1),
+			structNew(mapInfo.entryTypeIndex),
+			lset(entryLoc),
 
-		// entries[newIdx] = new_entry
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 1,
-		});
-		this.pushInstruction({ op: "local.get", index: newIdxLoc });
-		this.pushInstruction({ op: "local.get", index: entryLoc });
-		this.pushInstruction({
-			op: "array.set",
-			typeIndex: mapInfo.entriesTypeIndex,
-		});
+			// entries[newIdx] = new_entry
+			lget(0),
+			structGet(mapInfo.typeIndex, 1),
+			lget(newIdxLoc),
+			lget(entryLoc),
+			arraySet(mapInfo.entriesTypeIndex),
 
-		// buckets[b] = newIdx
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 0,
-		});
-		this.pushInstruction({ op: "local.get", index: bLoc });
-		this.pushInstruction({ op: "local.get", index: newIdxLoc });
-		this.pushInstruction({
-			op: "array.set",
-			typeIndex: mapInfo.bucketsTypeIndex,
-		});
+			// buckets[b] = newIdx
+			lget(0),
+			structGet(mapInfo.typeIndex, 0),
+			lget(bLoc),
+			lget(newIdxLoc),
+			arraySet(mapInfo.bucketsTypeIndex),
 
-		// Link insertion order
-		this.pushInstruction({ op: "local.get", index: oldTailLoc });
-		this.pushInstruction({ op: "i32.const", value: -1 });
-		this.pushInstruction("i32.ne");
-		this.pushInstruction({ op: "if", blockType: "void" });
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 1,
-		});
-		this.pushInstruction({ op: "local.get", index: oldTailLoc });
-		this.pushInstruction({
-			op: "array.get",
-			typeIndex: mapInfo.entriesTypeIndex,
-		});
-		this.pushInstruction({ op: "local.get", index: newIdxLoc });
-		this.pushInstruction({
-			op: "struct.set",
-			typeIndex: mapInfo.entryTypeIndex,
-			fieldIndex: 4,
-		});
-		this.pushInstruction("else");
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({ op: "local.get", index: newIdxLoc });
-		this.pushInstruction({
-			op: "struct.set",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 5,
-		});
-		this.pushInstruction("end");
+			// Link insertion order
+			lget(oldTailLoc),
+			i32c(-1),
+			"i32.ne",
+			iff("void"),
+			lget(0),
+			structGet(mapInfo.typeIndex, 1),
+			lget(oldTailLoc),
+			arrayGet(mapInfo.entriesTypeIndex),
+			lget(newIdxLoc),
+			structSet(mapInfo.entryTypeIndex, 4),
+			"else",
+			lget(0),
+			lget(newIdxLoc),
+			structSet(mapInfo.typeIndex, 5),
+			"end",
 
-		// m.tail = newIdx
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({ op: "local.get", index: newIdxLoc });
-		this.pushInstruction({
-			op: "struct.set",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 6,
-		});
+			// m.tail = newIdx
+			lget(0),
+			lget(newIdxLoc),
+			structSet(mapInfo.typeIndex, 6),
 
-		// m.len++
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 2,
-		});
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("i32.add");
-		this.pushInstruction({
-			op: "struct.set",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 2,
-		});
-		this.pushInstruction({ op: "return" });
+			// m.len++
+			lget(0),
+			lget(0),
+			structGet(mapInfo.typeIndex, 2),
+			i32c(1),
+			"i32.add",
+			structSet(mapInfo.typeIndex, 2),
+			{ op: "return" },
+		);
 	}
 
 	emitMapDelete(mapInfo) {
@@ -1161,18 +945,14 @@ export class MapsEmitter {
 		const orderNextLoc = this.allocLocal(null, "i32");
 		const testKeyLoc = this.allocLocal(null, mapInfo.keyWType);
 
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction("ref.is_null");
-		this.pushInstruction({ op: "if", blockType: "void" });
-		this.pushInstruction({ op: "return" });
-		this.pushInstruction("end");
-
+		this.ops(lget(0), "ref.is_null", iff("void"), { op: "return" }, "end");
 		this.emitKeyHash(1, mapInfo.keyGoType);
-		this.pushInstruction({ op: "local.set", index: hLoc });
+		this.ops(
+			lset(hLoc),
 
-		this.pushInstruction({ op: "i32.const", value: -1 });
-		this.pushInstruction({ op: "local.set", index: prevLoc });
-
+			i32c(-1),
+			lset(prevLoc),
+		);
 		this._emitMapBucketProbe(mapInfo, {
 			hLoc,
 			bLoc,
@@ -1181,331 +961,198 @@ export class MapsEmitter {
 			keyLoc: testKeyLoc,
 			onMatch: () => {
 				// Unlink bucket
-				this.pushInstruction({ op: "local.get", index: prevLoc });
-				this.pushInstruction({ op: "i32.const", value: -1 });
-				this.pushInstruction("i32.ne");
-				this.pushInstruction({ op: "if", blockType: "void" });
-				this.pushInstruction({ op: "local.get", index: 0 });
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: mapInfo.typeIndex,
-					fieldIndex: 1,
-				});
-				this.pushInstruction({ op: "local.get", index: prevLoc });
-				this.pushInstruction({
-					op: "array.get",
-					typeIndex: mapInfo.entriesTypeIndex,
-				});
-				this.pushInstruction({ op: "local.get", index: entryLoc });
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: mapInfo.entryTypeIndex,
-					fieldIndex: 2,
-				});
-				this.pushInstruction({
-					op: "struct.set",
-					typeIndex: mapInfo.entryTypeIndex,
-					fieldIndex: 2,
-				});
-				this.pushInstruction("else");
-				this.pushInstruction({ op: "local.get", index: 0 });
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: mapInfo.typeIndex,
-					fieldIndex: 0,
-				});
-				this.pushInstruction({ op: "local.get", index: bLoc });
-				this.pushInstruction({ op: "local.get", index: entryLoc });
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: mapInfo.entryTypeIndex,
-					fieldIndex: 2,
-				});
-				this.pushInstruction({
-					op: "array.set",
-					typeIndex: mapInfo.bucketsTypeIndex,
-				});
-				this.pushInstruction("end");
+				this.ops(
+					lget(prevLoc),
+					i32c(-1),
+					"i32.ne",
+					iff("void"),
+					lget(0),
+					structGet(mapInfo.typeIndex, 1),
+					lget(prevLoc),
+					arrayGet(mapInfo.entriesTypeIndex),
+					lget(entryLoc),
+					structGet(mapInfo.entryTypeIndex, 2),
+					structSet(mapInfo.entryTypeIndex, 2),
+					"else",
+					lget(0),
+					structGet(mapInfo.typeIndex, 0),
+					lget(bLoc),
+					lget(entryLoc),
+					structGet(mapInfo.entryTypeIndex, 2),
+					arraySet(mapInfo.bucketsTypeIndex),
+					"end",
 
-				// Unlink order
-				this.pushInstruction({ op: "local.get", index: entryLoc });
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: mapInfo.entryTypeIndex,
-					fieldIndex: 3,
-				});
-				this.pushInstruction({ op: "local.set", index: orderPrevLoc });
+					// Unlink order
+					lget(entryLoc),
+					structGet(mapInfo.entryTypeIndex, 3),
+					lset(orderPrevLoc),
 
-				this.pushInstruction({ op: "local.get", index: entryLoc });
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: mapInfo.entryTypeIndex,
-					fieldIndex: 4,
-				});
-				this.pushInstruction({ op: "local.set", index: orderNextLoc });
+					lget(entryLoc),
+					structGet(mapInfo.entryTypeIndex, 4),
+					lset(orderNextLoc),
 
-				this.pushInstruction({ op: "local.get", index: orderPrevLoc });
-				this.pushInstruction({ op: "i32.const", value: -1 });
-				this.pushInstruction("i32.ne");
-				this.pushInstruction({ op: "if", blockType: "void" });
-				this.pushInstruction({ op: "local.get", index: 0 });
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: mapInfo.typeIndex,
-					fieldIndex: 1,
-				});
-				this.pushInstruction({ op: "local.get", index: orderPrevLoc });
-				this.pushInstruction({
-					op: "array.get",
-					typeIndex: mapInfo.entriesTypeIndex,
-				});
-				this.pushInstruction({ op: "local.get", index: orderNextLoc });
-				this.pushInstruction({
-					op: "struct.set",
-					typeIndex: mapInfo.entryTypeIndex,
-					fieldIndex: 4,
-				});
-				this.pushInstruction("else");
-				this.pushInstruction({ op: "local.get", index: 0 });
-				this.pushInstruction({ op: "local.get", index: orderNextLoc });
-				this.pushInstruction({
-					op: "struct.set",
-					typeIndex: mapInfo.typeIndex,
-					fieldIndex: 5,
-				});
-				this.pushInstruction("end");
+					lget(orderPrevLoc),
+					i32c(-1),
+					"i32.ne",
+					iff("void"),
+					lget(0),
+					structGet(mapInfo.typeIndex, 1),
+					lget(orderPrevLoc),
+					arrayGet(mapInfo.entriesTypeIndex),
+					lget(orderNextLoc),
+					structSet(mapInfo.entryTypeIndex, 4),
+					"else",
+					lget(0),
+					lget(orderNextLoc),
+					structSet(mapInfo.typeIndex, 5),
+					"end",
 
-				this.pushInstruction({ op: "local.get", index: orderNextLoc });
-				this.pushInstruction({ op: "i32.const", value: -1 });
-				this.pushInstruction("i32.ne");
-				this.pushInstruction({ op: "if", blockType: "void" });
-				this.pushInstruction({ op: "local.get", index: 0 });
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: mapInfo.typeIndex,
-					fieldIndex: 1,
-				});
-				this.pushInstruction({ op: "local.get", index: orderNextLoc });
-				this.pushInstruction({
-					op: "array.get",
-					typeIndex: mapInfo.entriesTypeIndex,
-				});
-				this.pushInstruction({ op: "local.get", index: orderPrevLoc });
-				this.pushInstruction({
-					op: "struct.set",
-					typeIndex: mapInfo.entryTypeIndex,
-					fieldIndex: 3,
-				});
-				this.pushInstruction("else");
-				this.pushInstruction({ op: "local.get", index: 0 });
-				this.pushInstruction({ op: "local.get", index: orderPrevLoc });
-				this.pushInstruction({
-					op: "struct.set",
-					typeIndex: mapInfo.typeIndex,
-					fieldIndex: 6,
-				});
-				this.pushInstruction("end");
+					lget(orderNextLoc),
+					i32c(-1),
+					"i32.ne",
+					iff("void"),
+					lget(0),
+					structGet(mapInfo.typeIndex, 1),
+					lget(orderNextLoc),
+					arrayGet(mapInfo.entriesTypeIndex),
+					lget(orderPrevLoc),
+					structSet(mapInfo.entryTypeIndex, 3),
+					"else",
+					lget(0),
+					lget(orderPrevLoc),
+					structSet(mapInfo.typeIndex, 6),
+					"end",
 
-				// Mark inactive & free list
-				this.pushInstruction({ op: "local.get", index: entryLoc });
-				this.pushInstruction({ op: "i32.const", value: 0 });
-				this.pushInstruction({
-					op: "struct.set",
-					typeIndex: mapInfo.entryTypeIndex,
-					fieldIndex: 5,
-				});
+					// Mark inactive & free list
+					lget(entryLoc),
+					i32c(0),
+					structSet(mapInfo.entryTypeIndex, 5),
 
-				this.pushInstruction({ op: "local.get", index: entryLoc });
-				this.pushInstruction({ op: "local.get", index: 0 });
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: mapInfo.typeIndex,
-					fieldIndex: 7,
-				});
-				this.pushInstruction({
-					op: "struct.set",
-					typeIndex: mapInfo.entryTypeIndex,
-					fieldIndex: 2,
-				});
+					lget(entryLoc),
+					lget(0),
+					structGet(mapInfo.typeIndex, 7),
+					structSet(mapInfo.entryTypeIndex, 2),
 
-				this.pushInstruction({ op: "local.get", index: 0 });
-				this.pushInstruction({ op: "local.get", index: idxLoc });
-				this.pushInstruction({
-					op: "struct.set",
-					typeIndex: mapInfo.typeIndex,
-					fieldIndex: 7,
-				});
+					lget(0),
+					lget(idxLoc),
+					structSet(mapInfo.typeIndex, 7),
 
-				// m.len--
-				this.pushInstruction({ op: "local.get", index: 0 });
-				this.pushInstruction({ op: "local.get", index: 0 });
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: mapInfo.typeIndex,
-					fieldIndex: 2,
-				});
-				this.pushInstruction({ op: "i32.const", value: 1 });
-				this.pushInstruction("i32.sub");
-				this.pushInstruction({
-					op: "struct.set",
-					typeIndex: mapInfo.typeIndex,
-					fieldIndex: 2,
-				});
-				this.pushInstruction({ op: "return" });
+					// m.len--
+					lget(0),
+					lget(0),
+					structGet(mapInfo.typeIndex, 2),
+					i32c(1),
+					"i32.sub",
+					structSet(mapInfo.typeIndex, 2),
+					{ op: "return" },
+				);
 			},
 			beforeAdvance: () => {
-				this.pushInstruction({ op: "local.get", index: idxLoc });
-				this.pushInstruction({ op: "local.set", index: prevLoc });
+				this.ops(lget(idxLoc), lset(prevLoc));
 			},
 		});
 		this.pushInstruction({ op: "return" });
 	}
 
 	emitMapLen(mapInfo) {
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction("ref.is_null");
-		this.pushInstruction({ op: "if", blockType: "i32" });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction("else");
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 2,
-		});
-		this.pushInstruction("end");
-		this.pushInstruction({ op: "return" });
+		this.ops(
+			lget(0),
+			"ref.is_null",
+			iff("i32"),
+			i32c(0),
+			"else",
+			lget(0),
+			structGet(mapInfo.typeIndex, 2),
+			"end",
+			{ op: "return" },
+		);
 	}
 
 	emitMapClear(mapInfo) {
 		const iLoc = this.allocLocal(null, "i32");
 		const entryLoc = this.allocLocal(null, refType(mapInfo.entryTypeIndex));
 
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction("ref.is_null");
-		this.pushInstruction({ op: "if", blockType: "void" });
-		this.pushInstruction({ op: "return" });
-		this.pushInstruction("end");
+		this.ops(
+			lget(0),
+			"ref.is_null",
+			iff("void"),
+			{ op: "return" },
+			"end",
 
-		// buckets[i] = -1
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.set", index: iLoc });
-		this.pushInstruction({ op: "block", blockType: "void" });
-		this.pushInstruction({ op: "loop", blockType: "void" });
-		this.pushInstruction({ op: "local.get", index: iLoc });
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 8,
-		});
-		this.pushInstruction("i32.ge_s");
-		this.pushInstruction({ op: "br_if", depth: 1 });
+			// buckets[i] = -1
+			i32c(0),
+			lset(iLoc),
+			block("void"),
+			loop("void"),
+			lget(iLoc),
+			lget(0),
+			structGet(mapInfo.typeIndex, 8),
+			"i32.ge_s",
+			brIf(1),
 
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 0,
-		});
-		this.pushInstruction({ op: "local.get", index: iLoc });
-		this.pushInstruction({ op: "i32.const", value: -1 });
-		this.pushInstruction({
-			op: "array.set",
-			typeIndex: mapInfo.bucketsTypeIndex,
-		});
+			lget(0),
+			structGet(mapInfo.typeIndex, 0),
+			lget(iLoc),
+			i32c(-1),
+			arraySet(mapInfo.bucketsTypeIndex),
 
-		this.pushInstruction({ op: "local.get", index: iLoc });
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("i32.add");
-		this.pushInstruction({ op: "local.set", index: iLoc });
-		this.pushInstruction({ op: "br", depth: 0 });
-		this.pushInstruction("end");
-		this.pushInstruction("end");
+			lget(iLoc),
+			i32c(1),
+			"i32.add",
+			lset(iLoc),
+			br(0),
+			"end",
+			"end",
 
-		// entries[i].active = 0
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.set", index: iLoc });
-		this.pushInstruction({ op: "block", blockType: "void" });
-		this.pushInstruction({ op: "loop", blockType: "void" });
-		this.pushInstruction({ op: "local.get", index: iLoc });
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 4,
-		});
-		this.pushInstruction("i32.ge_s");
-		this.pushInstruction({ op: "br_if", depth: 1 });
+			// entries[i].active = 0
+			i32c(0),
+			lset(iLoc),
+			block("void"),
+			loop("void"),
+			lget(iLoc),
+			lget(0),
+			structGet(mapInfo.typeIndex, 4),
+			"i32.ge_s",
+			brIf(1),
 
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 1,
-		});
-		this.pushInstruction({ op: "local.get", index: iLoc });
-		this.pushInstruction({
-			op: "array.get",
-			typeIndex: mapInfo.entriesTypeIndex,
-		});
-		this.pushInstruction({ op: "local.tee", index: entryLoc });
-		this.pushInstruction("ref.is_null");
-		this.pushInstruction({ op: "if", blockType: "void" });
-		this.pushInstruction("else");
-		this.pushInstruction({ op: "local.get", index: entryLoc });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({
-			op: "struct.set",
-			typeIndex: mapInfo.entryTypeIndex,
-			fieldIndex: 5,
-		});
-		this.pushInstruction("end");
+			lget(0),
+			structGet(mapInfo.typeIndex, 1),
+			lget(iLoc),
+			arrayGet(mapInfo.entriesTypeIndex),
+			ltee(entryLoc),
+			"ref.is_null",
+			iff("void"),
+			"else",
+			lget(entryLoc),
+			i32c(0),
+			structSet(mapInfo.entryTypeIndex, 5),
+			"end",
 
-		this.pushInstruction({ op: "local.get", index: iLoc });
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("i32.add");
-		this.pushInstruction({ op: "local.set", index: iLoc });
-		this.pushInstruction({ op: "br", depth: 0 });
-		this.pushInstruction("end");
-		this.pushInstruction("end");
+			lget(iLoc),
+			i32c(1),
+			"i32.add",
+			lset(iLoc),
+			br(0),
+			"end",
+			"end",
 
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({
-			op: "struct.set",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 2,
-		});
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({
-			op: "struct.set",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 4,
-		});
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({ op: "i32.const", value: -1 });
-		this.pushInstruction({
-			op: "struct.set",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 5,
-		});
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({ op: "i32.const", value: -1 });
-		this.pushInstruction({
-			op: "struct.set",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 6,
-		});
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({ op: "i32.const", value: -1 });
-		this.pushInstruction({
-			op: "struct.set",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 7,
-		});
-		this.pushInstruction({ op: "return" });
+			lget(0),
+			i32c(0),
+			structSet(mapInfo.typeIndex, 2),
+			lget(0),
+			i32c(0),
+			structSet(mapInfo.typeIndex, 4),
+			lget(0),
+			i32c(-1),
+			structSet(mapInfo.typeIndex, 5),
+			lget(0),
+			i32c(-1),
+			structSet(mapInfo.typeIndex, 6),
+			lget(0),
+			i32c(-1),
+			structSet(mapInfo.typeIndex, 7),
+			{ op: "return" },
+		);
 	}
 
 	emitMapProject(mapInfo, isValues) {
@@ -1518,75 +1165,56 @@ export class MapsEmitter {
 		const idxLoc = this.allocLocal(null, "i32");
 		const entryLoc = this.allocLocal(null, refType(mapInfo.entryTypeIndex));
 
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction("ref.is_null");
-		this.pushInstruction({ op: "if", blockType: "void" });
-		this.pushInstruction({
-			op: "global.get",
-			index: sliceInfo.emptyGlobalIndex,
-		});
-		this.pushInstruction({ op: "return" });
-		this.pushInstruction("end");
+		this.ops(
+			lget(0),
+			"ref.is_null",
+			iff("void"),
+			gget(sliceInfo.emptyGlobalIndex),
+			{ op: "return" },
+			"end",
 
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 2,
-		});
-		this.pushInstruction({ op: "local.set", index: lenLoc });
+			lget(0),
+			structGet(mapInfo.typeIndex, 2),
+			lset(lenLoc),
 
-		this.pushInstruction({ op: "local.get", index: lenLoc });
-		this.pushInstruction({
-			op: "array.new_default",
-			typeIndex: sliceInfo.arrInfo.typeIndex,
-		});
-		this.pushInstruction({ op: "local.set", index: arrLoc });
+			lget(lenLoc),
+			arrayNewDefault(sliceInfo.arrInfo.typeIndex),
+			lset(arrLoc),
 
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.set", index: iLoc });
+			i32c(0),
+			lset(iLoc),
 
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: mapInfo.typeIndex,
-			fieldIndex: 5,
-		});
-		this.pushInstruction({ op: "local.set", index: idxLoc });
-
+			lget(0),
+			structGet(mapInfo.typeIndex, 5),
+			lset(idxLoc),
+		);
 		this._emitMapEntryWalk(mapInfo, {
 			idxLoc,
 			entryLoc,
 			nextField: 4,
 			onEntry: () => {
-				this.pushInstruction({ op: "local.get", index: arrLoc });
-				this.pushInstruction({ op: "local.get", index: iLoc });
-				this.pushInstruction({ op: "local.get", index: entryLoc });
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: mapInfo.entryTypeIndex,
-					fieldIndex: isValues ? 1 : 0,
-				});
-				this.pushInstruction({
-					op: "array.set",
-					typeIndex: sliceInfo.arrInfo.typeIndex,
-				});
+				this.ops(
+					lget(arrLoc),
+					lget(iLoc),
+					lget(entryLoc),
+					structGet(mapInfo.entryTypeIndex, isValues ? 1 : 0),
+					arraySet(sliceInfo.arrInfo.typeIndex),
 
-				this.pushInstruction({ op: "local.get", index: iLoc });
-				this.pushInstruction({ op: "i32.const", value: 1 });
-				this.pushInstruction("i32.add");
-				this.pushInstruction({ op: "local.set", index: iLoc });
+					lget(iLoc),
+					i32c(1),
+					"i32.add",
+					lset(iLoc),
+				);
 			},
 		});
 
-		this.pushInstruction({ op: "local.get", index: arrLoc });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.get", index: lenLoc });
-		this.pushInstruction({ op: "local.get", index: lenLoc });
-		this.pushInstruction({
-			op: "struct.new",
-			typeIndex: sliceInfo.typeIndex,
-		});
-		this.pushInstruction({ op: "return" });
+		this.ops(
+			lget(arrLoc),
+			i32c(0),
+			lget(lenLoc),
+			lget(lenLoc),
+			structNew(sliceInfo.typeIndex),
+			{ op: "return" },
+		);
 	}
 }
