@@ -7,3 +7,5 @@ A defect with the same root as the task being fixed is part of that task and nev
 <!-- Entry format (one line each):
 - **<Area>:** <defect in one sentence>. Repro: `<snippet or command>` → got `<actual>`, want `<expected>`. (<PR #N or branch>)
 -->
+
+- **Fuzz/order (tuple assignment):** a multi-assignment whose left side mixes a `*p` deref with an indexed write miscompiles on js, both and wasm — `p, *p = &b, X` then `*p, xs[i] = …` does not evaluate/alias like Go. Repro: `node test/fuzz/difffuzz.js --mode order --stmts 12 --case 608945571:10` → go prints `xs=[2 1]`, GoFront prints `xs=[-1 2]` on every target; second instance `--case 608945569:23` → go `{[6 -4] 7 {5}}`, GoFront `{[-2 6] 7 {5}}`. Fails identically on `feat/hardening` (pre-existing, untouched by the Phase 1 diff); found by the fuzz workflow's PR run. (#467)

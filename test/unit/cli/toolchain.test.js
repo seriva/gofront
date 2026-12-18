@@ -248,6 +248,12 @@ test("fuzz.yml installs Go and runs every fuzzer against the baseline", () => {
 			text.includes(`npm run fuzz -- --mode ${mode}`),
 			`the fuzzer does not run --mode ${mode}`,
 		);
+		assert(
+			new RegExp(
+				`if: github\\.event_name != 'pull_request'\\n\\s+run: npm run fuzz -- --mode ${mode}\\b`,
+			).test(text),
+			`--mode ${mode} is not scoped to the nightly runs (a random-seed finding must not block a PR)`,
+		);
 	}
 	assert(
 		/if: failure\(\)/.test(text),
