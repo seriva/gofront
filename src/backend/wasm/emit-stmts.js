@@ -921,6 +921,24 @@ export class StmtsEmitter {
 		return { index: lIdx, type: wType };
 	}
 
+	// Opens an index-counting loop: the break block, the loop, the exit test
+	// (`idx >= limit` by `geOp` branches out) and the continue block, each
+	// pushed on the control stack under the statement's label.
+	_emitCountedLoopHead(stmt, idxTmp, limitTmp, geOp = "i32.ge_s") {
+		this.pushInstruction({ op: "block", blockType: "void" });
+		this.pushControl("break", stmt.label);
+		this.pushInstruction({ op: "loop", blockType: "void" });
+		this.pushControl("loop", stmt.label);
+		this.ops(
+			lget(idxTmp),
+			lget(limitTmp),
+			geOp,
+			brIf(this.resolveBranchDepth(stmt.label, false)),
+			block("void"),
+		);
+		this.pushControl("continue", stmt.label);
+	}
+
 	// Emits the body of an index-counting range loop and its tail: the
 	// continue block closes, the index is incremented, the loop branches back
 	// to the top, and the loop and break blocks close.
@@ -3319,28 +3337,12 @@ export class StmtsEmitter {
 			idxGoType,
 		);
 
-		// Outer block for break
-		this.pushInstruction({ op: "block", blockType: "void" });
-		this.pushControl("break", stmt.label);
-
-		// Middle loop
-		this.pushInstruction({ op: "loop", blockType: "void" });
-		this.pushControl("loop", stmt.label);
-
-		// Condition: idx >= limit -> break
-		this.ops(
-			lget(idxTmp),
-			lget(limitTmp),
+		this._emitCountedLoopHead(
+			stmt,
+			idxTmp,
+			limitTmp,
 			`${cWType}.ge_${unsignedCount ? "u" : "s"}`,
 		);
-		const breakDepth = this.resolveBranchDepth(stmt.label, false);
-		this.ops(
-			brIf(breakDepth),
-
-			// Inner block for continue
-			block("void"),
-		);
-		this.pushControl("continue", stmt.label);
 
 		// Assign loop var if present
 		if (idxLocalInfo) {
@@ -3422,24 +3424,7 @@ export class StmtsEmitter {
 			name: "rune",
 		});
 
-		// Outer block for break
-		this.pushInstruction({ op: "block", blockType: "void" });
-		this.pushControl("break", stmt.label);
-
-		// Middle loop
-		this.pushInstruction({ op: "loop", blockType: "void" });
-		this.pushControl("loop", stmt.label);
-
-		// Condition: idx >= len -> break
-		this.ops(lget(idxTmp), lget(lenTmp), "i32.ge_s");
-		const breakDepth = this.resolveBranchDepth(stmt.label, false);
-		this.ops(
-			brIf(breakDepth),
-
-			// Inner block for continue
-			block("void"),
-		);
-		this.pushControl("continue", stmt.label);
+		this._emitCountedLoopHead(stmt, idxTmp, lenTmp);
 
 		const runeTmp = this.acquireTemp("i32");
 		this.ops(
@@ -3779,24 +3764,7 @@ export class StmtsEmitter {
 			elemGoType,
 		);
 
-		// Outer block for break
-		this.pushInstruction({ op: "block", blockType: "void" });
-		this.pushControl("break", stmt.label);
-
-		// Middle loop
-		this.pushInstruction({ op: "loop", blockType: "void" });
-		this.pushControl("loop", stmt.label);
-
-		// Condition: idx >= len -> break
-		this.ops(lget(idxTmp), lget(lenTmp), "i32.ge_s");
-		const breakDepth = this.resolveBranchDepth(stmt.label, false);
-		this.ops(
-			brIf(breakDepth),
-
-			// Inner block for continue
-			block("void"),
-		);
-		this.pushControl("continue", stmt.label);
+		this._emitCountedLoopHead(stmt, idxTmp, lenTmp);
 
 		// Assign idx
 		if (idxLocalInfo) {

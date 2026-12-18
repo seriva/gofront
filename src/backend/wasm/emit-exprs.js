@@ -2139,13 +2139,24 @@ export class ExprsEmitter {
 
 	// Pushes both complex operands' component `i` (the re, then the im,
 	// field of the complex struct layout) onto the stack.
-	_emitComplexFieldPair(aTmp, bTmp, info, i) {
-		this.ops(
+	// The instructions that push field `i` of complex `aTmp` and field `j` of
+	// complex `bTmp` (0 is the real part, 1 the imaginary).
+	_complexFields(aTmp, i, bTmp, j, info) {
+		return [
 			lget(aTmp),
 			structGet(info.typeIndex, i, info.name),
 			lget(bTmp),
-			structGet(info.typeIndex, i, info.name),
-		);
+			structGet(info.typeIndex, j, info.name),
+		];
+	}
+
+	// The product of field `i` of `aTmp` and field `j` of `bTmp`.
+	_complexProduct(aTmp, i, bTmp, j, info, f) {
+		return [...this._complexFields(aTmp, i, bTmp, j, info), `${f}.mul`];
+	}
+
+	_emitComplexFieldPair(aTmp, bTmp, info, i) {
+		this.ops(...this._complexFields(aTmp, i, bTmp, i, info));
 	}
 
 	_emitComplexEq(aTmp, bTmp, info, f, op) {
@@ -2171,73 +2182,41 @@ export class ExprsEmitter {
 	}
 
 	_emitComplexMul(aTmp, bTmp, info, f) {
+		const mul = (i, j) => this._complexProduct(aTmp, i, bTmp, j, info, f);
 		this.ops(
-			lget(aTmp),
-			structGet(info.typeIndex, 0, info.name),
-			lget(bTmp),
-			structGet(info.typeIndex, 0, info.name),
-			`${f}.mul`,
-			lget(aTmp),
-			structGet(info.typeIndex, 1, info.name),
-			lget(bTmp),
-			structGet(info.typeIndex, 1, info.name),
-			`${f}.mul`,
+			// real: a.re*b.re - a.im*b.im
+			...mul(0, 0),
+			...mul(1, 1),
 			`${f}.sub`,
-
-			lget(aTmp),
-			structGet(info.typeIndex, 0, info.name),
-			lget(bTmp),
-			structGet(info.typeIndex, 1, info.name),
-			`${f}.mul`,
-			lget(aTmp),
-			structGet(info.typeIndex, 1, info.name),
-			lget(bTmp),
-			structGet(info.typeIndex, 0, info.name),
-			`${f}.mul`,
+			// imag: a.re*b.im + a.im*b.re
+			...mul(0, 1),
+			...mul(1, 0),
 			`${f}.add`,
-
 			structNew(info.typeIndex, info.name),
 		);
 	}
 
 	_emitComplexDiv(aTmp, bTmp, info, f) {
 		const dTmp = this.acquireTemp(f);
-		for (let i = 0; i < 2; i++) {
-			this._emitComplexFieldPair(bTmp, bTmp, info, i);
-			this.pushInstruction(`${f}.mul`);
-			if (i > 0) this.pushInstruction(`${f}.add`);
-		}
+		const mul = (i, j) => this._complexProduct(aTmp, i, bTmp, j, info, f);
 		this.ops(
+			// d = b.re*b.re + b.im*b.im
+			...this._complexProduct(bTmp, 0, bTmp, 0, info, f),
+			...this._complexProduct(bTmp, 1, bTmp, 1, info, f),
+			`${f}.add`,
 			lset(dTmp),
-
-			lget(aTmp),
-			structGet(info.typeIndex, 0, info.name),
-			lget(bTmp),
-			structGet(info.typeIndex, 0, info.name),
-			`${f}.mul`,
-			lget(aTmp),
-			structGet(info.typeIndex, 1, info.name),
-			lget(bTmp),
-			structGet(info.typeIndex, 1, info.name),
-			`${f}.mul`,
+			// real: (a.re*b.re + a.im*b.im) / d
+			...mul(0, 0),
+			...mul(1, 1),
 			`${f}.add`,
 			lget(dTmp),
 			`${f}.div`,
-
-			lget(aTmp),
-			structGet(info.typeIndex, 1, info.name),
-			lget(bTmp),
-			structGet(info.typeIndex, 0, info.name),
-			`${f}.mul`,
-			lget(aTmp),
-			structGet(info.typeIndex, 0, info.name),
-			lget(bTmp),
-			structGet(info.typeIndex, 1, info.name),
-			`${f}.mul`,
+			// imag: (a.im*b.re - a.re*b.im) / d
+			...mul(1, 0),
+			...mul(0, 1),
 			`${f}.sub`,
 			lget(dTmp),
 			`${f}.div`,
-
 			structNew(info.typeIndex, info.name),
 		);
 		this.releaseTemp(dTmp, f);

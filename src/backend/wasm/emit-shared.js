@@ -324,20 +324,7 @@ export class SharedEmitter {
 			name: "int",
 		});
 		const valLocalInfo = this._bindRangeVar(lhs[1], isAssign, elemW, info.elem);
-		this.pushInstruction({ op: "block", blockType: "void" });
-		this.pushControl("break", stmt.label);
-		this.pushInstruction({ op: "loop", blockType: "void" });
-		this.pushControl("loop", stmt.label);
-
-		this.ops(
-			lget(idxTmp),
-			lget(lenTmp),
-			"i32.ge_s",
-			brIf(this.resolveBranchDepth(stmt.label, false)),
-
-			block("void"),
-		);
-		this.pushControl("continue", stmt.label);
+		this._emitCountedLoopHead(stmt, idxTmp, lenTmp);
 
 		// The stores go through `_emitRangeAssignStore`, as for a slice range:
 		// a `=` target a closure captured is boxed, and the value is written
