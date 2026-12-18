@@ -1,0 +1,63 @@
+name: Nightly fuzz
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/fuzz.yml
+      - test/fuzz/**
+
+# Cancel in-progress runs for the same branch or PR when a new commit is pushed.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.head_ref || github.ref }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26.x"
+          cache: "npm"
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: test/fuzz/gocheck/go.mod
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Checker differential fuzzer baseline
+        run: npm run fuzz:check
+
+      - name: Conformance audit against Go
+        run: npm run conformance:go
+
+      - name: Differential fuzz — order
+        run: npm run fuzz -- --mode order --batches 10
+
+      - name: Differential fuzz — stores
+        run: npm run fuzz -- --mode stores --batches 10
+
+      - name: Differential fuzz — arith
+        run: npm run fuzz -- --mode arith --batches 10
+
+      - name: Upload fuzz repros
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fuzz-repros
+          path: .probes/fuzz
+          if-no-files-found: ignore

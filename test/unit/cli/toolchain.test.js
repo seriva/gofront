@@ -21,6 +21,7 @@ import {
 } from "../helpers.js";
 
 const CI_PATH = join(ROOT, ".github", "workflows", "ci.yml");
+const FUZZ_PATH = join(ROOT, ".github", "workflows", "fuzz.yml");
 const RUN_JS = join(ROOT, "test", "unit", "run.js");
 const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 
@@ -165,4 +166,49 @@ test("GOFRONT_REQUIRE_GO=1 fails the run when the Go toolchain is missing", () =
 test("without the variable the run passes when Go is missing, as it always did", () => {
 	const r = runCheckfuzzTestsWithoutGo({ GOFRONT_REQUIRE_GO: "" });
 	assertEqual(r.status, 0, r.stderr);
+});
+
+section("toolchain — the nightly fuzz workflow");
+
+test("fuzz.yml runs nightly, on demand, and on fuzz-touching PRs", () => {
+	const text = readFileSync(FUZZ_PATH, "utf8");
+	assert(
+		/schedule:\n\s+- cron:/.test(text),
+		"the schedule trigger has no cron",
+	);
+	assert(/^\s+workflow_dispatch:/m.test(text), "no workflow_dispatch trigger");
+	const paths = /pull_request:\n\s+paths:\n((?:\s+- .+\n)+)/.exec(text);
+	assert(paths, "no pull_request trigger limited to paths");
+	assert(
+		paths[1].includes(".github/workflows/fuzz.yml"),
+		"the PR trigger does not cover the workflow itself",
+	);
+	assert(
+		paths[1].includes("test/fuzz/**"),
+		"the PR trigger does not cover the fuzz tooling",
+	);
+});
+
+test("fuzz.yml installs Go and runs every fuzzer against the baseline", () => {
+	const text = readFileSync(FUZZ_PATH, "utf8");
+	assert(
+		text.includes("go-version-file: test/fuzz/gocheck/go.mod"),
+		"Go is not installed from the gocheck module",
+	);
+	assert(/run: npm ci\b/.test(text), "the job does not run `npm ci`");
+	assert(text.includes("npm run fuzz:check"), "fuzz:check does not run");
+	assert(
+		text.includes("npm run conformance:go"),
+		"conformance:go does not run",
+	);
+	for (const mode of ["order", "stores", "arith"]) {
+		assert(
+			text.includes(`npm run fuzz -- --mode ${mode}`),
+			`the fuzzer does not run --mode ${mode}`,
+		);
+	}
+	assert(
+		/if: failure\(\)/.test(text),
+		"the shrunk repros are not uploaded when a run fails",
+	);
 });

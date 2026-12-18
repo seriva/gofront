@@ -237,7 +237,7 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
   - Files: `.github/workflows/ci.yml`, `test/unit/helpers.js`, `test/unit/cli/checkfuzz.test.js`, `test/unit/cli/conformance-go.test.js`, `test/fuzz/check-baseline.txt`, `test/fuzz/conformance-go-baseline.txt`
   - Test: `test/unit/cli/toolchain.test.js`: `GOFRONT_REQUIRE_GO=1 PATH=<no go> node test/unit/run.js cli/checkfuzz.test.js` exits 1 with `Go toolchain required`; without the variable it passes as today; `node test/fuzz/checkfuzz.js --self-test` passes
   - Done when: CI installs Go from `test/fuzz/gocheck/go.mod` with `GOFRONT_REQUIRE_GO=1`, both files use `requireGo()` instead of a bare `if (HAS_GO)`, the 6 stale `check-baseline.txt` rows (`builtins:complex:{MI,MI2,int,int8,uint}`, `names:type:shadow-type-var`) are deleted in this commit, and the PR's CI run of the Go-backed tests passes (any other baseline line that run reports is corrected from its output, per *Baselines without local Go*)
-- [ ] Task 1.3: Nightly fuzz workflow
+- [x] Task 1.3: Nightly fuzz workflow
   - Files: `.github/workflows/fuzz.yml`
   - Test: `test/unit/cli/toolchain.test.js` asserts `fuzz.yml` has `schedule`, `workflow_dispatch` and a `pull_request` trigger limited to `.github/workflows/fuzz.yml` and `test/fuzz/**`, installs Go from `test/fuzz/gocheck/go.mod`, and runs `fuzz:check`, `conformance:go` and `fuzz` for `order`, `stores` and `arith`
   - Done when: the workflow's `pull_request` run on this PR passes (link in the PR body); on failure it uploads the shrunk repros as an artifact
