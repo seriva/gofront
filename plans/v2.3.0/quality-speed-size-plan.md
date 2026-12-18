@@ -275,7 +275,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Files: `src/backend/wasm/emit-builtins.js`
   - Test: `test/unit/wasm/{golden,slices,strings_any}.test.js` unchanged
   - Done when: byte-identical examples and `--emit-wat`; no consecutive `pushInstruction` statements left in the file
-- [ ] Task 7.2: `emit-maps.js`
+- [x] Task 7.2: `emit-maps.js`
   - Files: `src/backend/wasm/emit-maps.js`
   - Test: `test/unit/wasm/{maps,map-keys}.test.js` unchanged
   - Done when: as Task 7.1; `git diff --shortstat aa79a93d -- src/backend/wasm` shows ≥ 1,200 net deleted lines
