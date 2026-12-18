@@ -872,6 +872,13 @@ function signatureStr(f) {
 	return `(${params.join(", ")})${ret}`;
 }
 
+// A dot import (`import . "path"`) is not supported: one message shared by the
+// Go-source stdlib binder and the built-in namespaces, so both report the same
+// diagnostic at the import.
+export function dotImportMessage(path) {
+	return `dot-import of '${path}' is not supported`;
+}
+
 export function typeStr(t) {
 	if (!t) return "void";
 	// An unresolved `.d.ts` reference prints as the name written in Go

@@ -592,14 +592,9 @@ export class ExprsEmitter {
 			return;
 		}
 		const litType = lit._type ?? lit.typeExpr?._type ?? lit.typeExpr;
-		if (
-			litType?.kind === "simd" ||
-			litType?.name === "simd.F32x4" ||
-			litType?.underlying?.kind === "simd" ||
-			(lit.typeExpr?.kind === "SelectorExpr" &&
-				lit.typeExpr.field === "F32x4" &&
-				lit.typeExpr.expr?.name === "simd")
-		) {
+		// The literal's type, not its spelling: a local package named simd may
+		// declare its own F32x4 struct, whose literal is an ordinary struct.
+		if (litType?.kind === "simd" || litType?.underlying?.kind === "simd") {
 			this.emitSimdCompositeLit(lit);
 			return;
 		}

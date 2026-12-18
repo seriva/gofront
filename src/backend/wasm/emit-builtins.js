@@ -1001,17 +1001,14 @@ export class BuiltinsEmitter {
 	_emitPackageCall(call, targetWasmType) {
 		const { func, args } = call;
 		if (func.kind !== "SelectorExpr") return false;
-		if (
-			func.expr?.name &&
-			(this.resolveLocal(func.expr) || this.mod.resolveGlobal(func.expr.name))
-		)
-			return false;
-		const pkgName = func.expr?.name;
-		switch (pkgName) {
-			case "shared":
+		// The namespace is found through the import's binding, never on the
+		// identifier's spelling: a local or a user package of the same name is
+		// an ordinary call, handled below.
+		switch (func.expr?._type?._builtinPath) {
+			case "gofront/shared":
 				this.emitSharedNew(func.field, args);
 				return true;
-			case "simd":
+			case "gofront/simd":
 				this.emitSimdPackageCall(func.field, args, targetWasmType);
 				return true;
 			default:

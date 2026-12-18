@@ -5,11 +5,12 @@ import { SHARED_KINDS } from "../../../typechecker/stdlib/shared.js";
 
 /** @typedef {import('../index.js').CodeGen} CodeGen */
 
-// Stdlib namespace → handler method name. Used by _genStdlibCall to dispatch
-// dynamically without creating static call edges.
+// Stdlib import path → handler method name. Used by _genStdlibCall to dispatch
+// dynamically without creating static call edges; the key is the callee
+// namespace's `_builtinPath`, never the identifier's spelling.
 const STDLIB_METHOD_MAP = {
-	shared: "_genShared",
-	simd: "_genSimd",
+	"gofront/shared": "_genShared",
+	"gofront/simd": "_genSimd",
 };
 
 const dispatchMethods = {
@@ -65,10 +66,12 @@ const dispatchMethods = {
 		}
 	},
 
-	// Dispatch table for stdlib namespace calls (pkg.Func → inline JS).
+	// Dispatch table for built-in namespace calls (pkg.Func → inline JS).
+	// The namespace is found through the import's binding, so an alias works
+	// and a user package or local of the same name is no stdlib call.
 	// Returns the generated JS string, or undefined if not handled.
-	_genStdlibCall(ns, fn, expr) {
-		const method = STDLIB_METHOD_MAP[ns];
+	_genStdlibCall(fn, expr) {
+		const method = STDLIB_METHOD_MAP[expr.func.expr._type?._builtinPath];
 		if (!method) return undefined;
 		// A member written in Go is an ordinary call of its mangled name.
 		if (expr.func?._stdName) return undefined;

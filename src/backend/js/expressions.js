@@ -204,13 +204,6 @@ const STRICT_OPS = new Set([
 	">>",
 ]);
 
-const NAMED_ZERO_TABLE = {
-	"simd.F32x4": [null, "Object.freeze([0, 0, 0, 0])"],
-	F32x4: [null, "Object.freeze([0, 0, 0, 0])"],
-	"simd.Mask32x4": [null, "Object.freeze([false, false, false, false])"],
-	Mask32x4: [null, "Object.freeze([false, false, false, false])"],
-};
-
 // gofront/simd receiver methods -> runtime helper; the receiver is passed first.
 const SIMD_VECTOR_HELPERS = {
 	Add: "__simd_add",
@@ -2761,11 +2754,14 @@ export const expressionGenMethods = {
 	},
 
 	_simdCheckExpr(name, val) {
-		if (name === "simd.F32x4" || name === "F32x4")
-			return `(Array.isArray(${val}) && ${val}.length === 4 && typeof ${val}[0] === "number")`;
-		if (name === "simd.Mask32x4" || name === "Mask32x4")
+		// The type's kind, never its name: a local package may declare its own
+		// F32x4, whose values are not vectors.
+		const t = this.checker?.types.get(name);
+		const u = t?.kind === "named" ? t.underlying : t;
+		if (u?.kind !== "simd") return null;
+		if (u.simd === "Mask32x4")
 			return `(Array.isArray(${val}) && ${val}.length === 4 && typeof ${val}[0] === "boolean")`;
-		return null;
+		return `(Array.isArray(${val}) && ${val}.length === 4 && typeof ${val}[0] === "number")`;
 	},
 
 	_typeNameCheckExpr(typeName, val) {
@@ -3265,13 +3261,17 @@ export const expressionGenMethods = {
 		return recvType?.name ?? recvType?.base?.name;
 	},
 
-	_genReceiverTypeCall(recvName, expr) {
-		if (recvName?.startsWith("shared.") && expr.func.field === "Subarray") {
+	// A built-in receiver calls by the type's kind, never by its name: a user
+	// package may declare a type of the same name over a different kind.
+	_genReceiverTypeCall(recvType, expr) {
+		const base = recvType?.kind === "pointer" ? recvType.base : recvType;
+		const u = base?.kind === "named" ? base.underlying : base;
+		if (u?.kind === "shared" && expr.func.field === "Subarray") {
 			const args = expr.args.map((a) => this.genExpr(a)).join(", ");
 			return `${this.genExpr(expr.func.expr)}.subarray(${args})`;
 		}
-		if (/^(simd\.)?(F32x4|Mask32x4)$/.test(recvName ?? "")) {
-			return this._genSimdReceiverCall(expr, recvName.endsWith("Mask32x4"));
+		if (u?.kind === "simd") {
+			return this._genSimdReceiverCall(expr, u.simd === "Mask32x4");
 		}
 		return undefined;
 	},
@@ -3295,9 +3295,8 @@ export const expressionGenMethods = {
 			return `__nilcall(${recv}).Error()`;
 		}
 		if (expr.func.expr.kind === "Ident") {
-			const ns = expr.func.expr.name;
 			const fn = expr.func.field;
-			const result = this._genStdlibCall(ns, fn, expr);
+			const result = this._genStdlibCall(fn, expr);
 			if (result !== undefined) {
 				if (this._is64BitInt(expr._type)) {
 					return `((__r) => typeof __r === "number" ? BigInt(__r) : __r)(${result})`;
@@ -3317,8 +3316,7 @@ export const expressionGenMethods = {
 			}
 		}
 		const recvType = expr.func.expr._type;
-		const recvName = this._resolveRecvName(recvType);
-		const typed = this._genReceiverTypeCall(recvName, expr);
+		const typed = this._genReceiverTypeCall(recvType, expr);
 		if (typed !== undefined) {
 			if (this._is64BitInt(expr._type)) {
 				return `((__r) => typeof __r === "number" ? BigInt(__r) : __r)(${typed})`;
@@ -3879,10 +3877,14 @@ export const expressionGenMethods = {
 		return `[${elems}]`;
 	},
 
-	_genSimdLit(typeName, expr) {
-		if (typeName === "simd.Mask32x4" || typeName === "Mask32x4")
+	// A vector literal, by its type's kind: a local package named simd may
+	// declare its own F32x4, whose literal is an ordinary struct.
+	_genSimdLit(expr) {
+		const t = expr._type ?? expr.typeExpr?._type;
+		const u = t?.kind === "named" ? t.underlying : t;
+		if (u?.kind !== "simd") return null;
+		if (u.simd === "Mask32x4")
 			return "Object.freeze([false, false, false, false])";
-		if (typeName !== "simd.F32x4" && typeName !== "F32x4") return null;
 		this.useHelper("simd");
 		const a = expr.elems[0] ? this.genExpr(expr.elems[0]) : "0";
 		const b = expr.elems[1] ? this.genExpr(expr.elems[1]) : "0";
@@ -3900,7 +3902,7 @@ export const expressionGenMethods = {
 			return addr ? this.genExpr(addr) : this._genImplicitCompositeLit(expr);
 		}
 		const typeName = this.getTypeName(t);
-		const simdLit = this._genSimdLit(typeName, expr);
+		const simdLit = this._genSimdLit(expr);
 		if (simdLit !== null) return simdLit;
 		const aliasLit = this._genAliasLit(t, typeName, expr);
 		if (aliasLit !== null) return aliasLit;
@@ -4339,12 +4341,15 @@ export const expressionGenMethods = {
 	},
 
 	_zeroForNamedType(name) {
-		const entry = NAMED_ZERO_TABLE[name];
-		if (entry) {
-			if (entry[0]) this.useHelper(entry[0]);
-			return entry[1];
-		}
 		const named = this.checker?.types.get(name);
+		// A vector's zero by its type's kind, never its name: a local package
+		// may declare its own F32x4 struct.
+		const u = named?.kind === "named" ? named.underlying : named;
+		if (u?.kind === "simd") {
+			return u.simd === "Mask32x4"
+				? "Object.freeze([false, false, false, false])"
+				: "Object.freeze([0, 0, 0, 0])";
+		}
 		// An alias of an instantiated generic struct (`type IntPair = Pair[int]`)
 		// needs the instantiation's zero-value factories.
 		const inst = named?.typeArgs?.length
@@ -4353,15 +4358,15 @@ export const expressionGenMethods = {
 		if (inst) return inst;
 		// A transparent alias resolves to its target type directly.
 		if (named && named.kind !== "named") return this.zeroValueForType(named);
-		const u = named?.kind === "named" ? named.underlying : null;
+		const u2 = named?.kind === "named" ? named.underlying : null;
 		if (
-			u &&
-			u.kind !== "struct" &&
-			u.kind !== "interface" &&
-			u.kind !== "named"
+			u2 &&
+			u2.kind !== "struct" &&
+			u2.kind !== "interface" &&
+			u2.kind !== "named"
 		)
-			return this.zeroValueForType(u);
-		if (named?.kind === "named" && u?.kind === "struct") {
+			return this.zeroValueForType(u2);
+		if (named?.kind === "named" && u2?.kind === "struct") {
 			const clsName = named.name ?? this._dequalify(name);
 			if (this.structNames.has(clsName)) return `new ${jsClassName(clsName)}()`;
 		}

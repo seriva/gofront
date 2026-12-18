@@ -247,15 +247,15 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
   - Done when: the `test` job runs `npm run test:pack` after the unit tests, the `node-floor` job (Node 22.13) runs it too, and the `pack-smoke.js` `EXEMPT` entry is removed
 
 ### Phase 2: `gofront/simd` and `gofront/shared` bound by import
-- [ ] Task 2.1: Backends dispatch on the binding
+- [x] Task 2.1: Backends dispatch on the binding
   - Files: `src/typechecker/stdlib/simd.js`, `src/typechecker/stdlib/shared.js`, `src/lower/functions.js`, `src/backend/js/stdlib/index.js`, `src/backend/js/expressions.js`, `src/backend/wasm/emit-builtins.js`
   - Test: `test/unit/compiler/packages.test.js`: local `./simd` `Splat(2)` → `2` on js and wasm; `simd := T{}` / `shared := T{}` locals with `Splat`/`NewFloat32` methods → `4` on js, both and wasm
   - Done when: `_builtinPath` replaces `_builtin: true`, and no backend call dispatch tests a namespace's identifier text (`_genStdlibCall`, `_emitPackageCall`); output for every other program is byte-identical
-- [ ] Task 2.2: Bind the built-in namespaces in the importing file's scope
+- [x] Task 2.2: Bind the built-in namespaces in the importing file's scope
   - Files: `src/typechecker/stdlib/simd.js`, `src/typechecker/stdlib/shared.js`, `src/typechecker/index.js`, `src/link/stdlib.js` (shared dot-import diagnostic), `test/unit/fixtures/conformance/reject/assign_package_members.go`, `test/fuzz/conformance-go-baseline.txt`
   - Test: `test/unit/wasm/simd.test.js`, `test/unit/wasm/shared.test.js` table rows: `import s "gofront/simd"` (`s.Splat`, value `sp := s.Splat`) → `8`, `import sh "gofront/shared"` → `4` on js and wasm; `import . "gofront/simd"` → `assertErrorContains(errors, "dot-import of 'gofront/simd' is not supported")`; no import → `assertErrorContains(errors, "simd")` naming the undefined package; Go-source stdlib and generated Go still compile (`npm test`)
   - Done when: the four Verified Gaps checker rows give the results above, the universe defines neither name, every test source, fixture and example that used `simd.`/`shared.` without an import imports it (the conformance fixture's `assign_package_members:13…18` baseline keys follow its shifted lines), and `CHANGELOG.md` has a `**Breaking:**` entry (`simd.`/`shared.` without an import no longer compiles: add the import)
-- [ ] Task 2.3: Built-in types resolve through the binding
+- [x] Task 2.3: Built-in types resolve through the binding
   - Files: `src/typechecker/resolve.js`, `src/typechecker/stdlib/simd.js`, `src/typechecker/expressions.js`, `src/backend/wasm/emit-exprs.js`
   - Test: `test/unit/compiler/packages.test.js`: a local `./simd` declaring `type F32x4 struct{ X int }` with `Add` compiles and prints `3` on js and wasm, and its literal `simd.F32x4{X: 1}` stays a struct on wasm; `s.F32x4{…}` through an alias still builds a vector
   - Done when: no `cannot define new methods on non-local type simd.F32x4`, and the WASM composite-literal test reads the literal type, not `simd.F32x4`/`"simd"` text

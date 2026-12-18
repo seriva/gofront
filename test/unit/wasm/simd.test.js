@@ -1643,3 +1643,44 @@ func Run() float32 {
 		assertEqual(exports.Run(), 20);
 	}
 });
+
+test("an aliased gofront/simd import binds the namespace on js and wasm", async () => {
+	await assertOutput(
+		`package main
+
+import s "gofront/simd"
+
+func main() {
+	sp := s.Splat
+	println(sp(2).Sum())
+}
+`,
+		"8\n",
+		{ targets: ["js", "wasm"] },
+	);
+});
+
+test("a dot import of gofront/simd reports the stdlib diagnostic at the import", () => {
+	const c = compile(`package main
+
+import . "gofront/simd"
+
+func main() {
+	println(Splat(2).Sum())
+}
+`);
+	assertErrorContains(
+		c.errors,
+		"dot-import of 'gofront/simd' is not supported",
+	);
+});
+
+test("gofront/simd without an import names no package", () => {
+	const c = compile(`package main
+
+func main() {
+	println(simd.Splat(2).Sum())
+}
+`);
+	assertErrorContains(c.errors, "simd");
+});
