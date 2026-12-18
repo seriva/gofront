@@ -9,6 +9,8 @@
 //      the other, and src/backend/shared (code both use) may import neither
 //      (Sentrux cannot express that).
 //   3. Every ALLOW and cross-backend allowlist entry is still needed.
+//   4. Every export in src/ is imported by another src/, test/ or scripts/
+//      file (an EXPORT_ALLOW entry exempts a name).
 //
 // Run: node scripts/check-layers.js [root]   (exit 1 on any finding)
 
@@ -118,6 +120,66 @@ export function findCrossBackendImports(sources, allow = ALLOW_CROSS) {
 	return found;
 }
 
+// ── Stray exports ──────────────────────────────────────────
+
+// Export names that are deliberately not imported by another file, with the
+// reason (the CLI entry surface).
+export const EXPORT_ALLOW = {};
+
+// The names a file exports: `export function/const/class NAME` declarations
+// and the entries of `export { … }` lists (the alias is the exported name).
+// `export *` re-exports everything and declares no name of its own. Text
+// inside template literals can look like a declaration; non-identifier
+// matches are dropped.
+export function parseExportNames(text) {
+	const names = new Set();
+	for (const m of text.matchAll(
+		/export\s+(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)/g,
+	))
+		names.add(m[1]);
+	for (const m of text.matchAll(/export\s+class\s+([A-Za-z_$][\w$]*)/g))
+		names.add(m[1]);
+	for (const m of text.matchAll(
+		/export\s+(?:const|let|var)\s+([A-Za-z_$][\w$]*)/g,
+	))
+		names.add(m[1]);
+	for (const m of text.matchAll(/export\s*\{([^}]*)\}/g)) {
+		for (const part of m[1].split(",")) {
+			const t = part.trim();
+			if (!t || t.startsWith("default")) continue;
+			const pieces = t.split(/\s+as\s+/);
+			const name = (pieces[1] ?? pieces[0]).trim();
+			if (/^[A-Za-z_$][\w$]*$/.test(name)) names.add(name);
+		}
+	}
+	return [...names];
+}
+
+// sources: { "src/x.js": "<file text>" } — the files whose exports are
+// checked. users: { "<path>": "<file text>" } — every src/, test/ and
+// scripts/ file searched for uses. A name appearing in any other file counts
+// as a use: an import, an `export { … }` re-export list, a destructured
+// `await import("…")`, or `createRequire(…)("…")` member access.
+export function findStrayExports(sources, users, allow = EXPORT_ALLOW) {
+	const found = [];
+	for (const [file, text] of Object.entries(sources)) {
+		for (const name of parseExportNames(text)) {
+			if (name in allow) continue;
+			// `$` is a regex anchor; escape it so `$`-named exports match
+			// literally.
+			const safe = name.replace(/\$/g, "\\$");
+			const re = new RegExp(`(?<![\\w$])${safe}(?![\\w$])`);
+			const used = Object.entries(users).some(
+				([g, t]) => g !== file && re.test(t),
+			);
+			if (!used) found.push({ file, name });
+		}
+	}
+	return found.sort(
+		(a, b) => a.file.localeCompare(b.file) || a.name.localeCompare(b.name),
+	);
+}
+
 // ── Stale exemptions ─────────────────────────────────────────
 
 // An ALLOW key must name an existing file no layer covers, and an allowlisted
@@ -152,12 +214,12 @@ export function findStaleExemptions({
 
 // ── CLI ──────────────────────────────────────────────────────
 
-function walk(dir, ext, out = []) {
+function walk(dir, exts, out = []) {
 	if (!existsSync(dir)) return out;
 	for (const e of readdirSync(dir, { withFileTypes: true })) {
 		const p = join(dir, e.name);
-		if (e.isDirectory()) walk(p, ext, out);
-		else if (e.name.endsWith(ext)) out.push(p);
+		if (e.isDirectory()) walk(p, exts, out);
+		else if (exts.some((x) => e.name.endsWith(x))) out.push(p);
 	}
 	return out;
 }
@@ -178,8 +240,8 @@ function main(root = REPO_ROOT) {
 		process.exit(1);
 	}
 	const files = [
-		...walk(join(root, "src"), ".js"),
-		...walk(join(root, "stdlib"), ".go"),
+		...walk(join(root, "src"), [".js"]),
+		...walk(join(root, "stdlib"), [".go"]),
 	].map(rel);
 	const problems = [];
 
@@ -198,6 +260,24 @@ function main(root = REPO_ROOT) {
 		problems.push(`cross-backend import: ${x.from} -> ${x.to}`);
 	for (const s of findStaleExemptions({ tomlText: rules, files, sources }))
 		problems.push(`stale exemption: ${s}`);
+
+	const userFiles = [
+		...walk(join(root, "src"), [".js", ".mjs", ".cjs"]),
+		...walk(join(root, "test"), [".js", ".mjs", ".cjs"]),
+		...walk(join(root, "scripts"), [".js", ".mjs", ".cjs"]),
+	].map(rel);
+	const srcTexts = Object.fromEntries(
+		files
+			.filter((f) => f.startsWith("src/"))
+			.map((f) => [f, readFileSync(join(root, f), "utf8")]),
+	);
+	const userTexts = Object.fromEntries(
+		userFiles.map((f) => [f, readFileSync(join(root, f), "utf8")]),
+	);
+	for (const x of findStrayExports(srcTexts, userTexts))
+		problems.push(
+			`stray export (import it or drop the export keyword): ${x.file} ${x.name}`,
+		);
 
 	if (problems.length > 0) {
 		console.error(`check-layers: ${problems.length} problem(s)`);

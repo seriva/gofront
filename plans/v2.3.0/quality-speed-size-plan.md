@@ -323,7 +323,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Files: `src/cli/test-runner.js`, `src/lower/json-codecs.js`, `src/backend/wasm/prescan.js` (and the 14 other files listed in Verified Gaps, one task commit)
   - Test: `npm run check` (Biome `noUnusedVariables` then flags any that are dead) and the full suite
   - Done when: the export-use scan (as in Verified Gaps) lists no export used only in its own file
-- [ ] Task 11.2: `check-layers.js` export rule
+- [x] Task 11.2: `check-layers.js` export rule
   - Files: `scripts/check-layers.js`
   - Test: `test/unit/compiler/check-layers.test.js` — a fixture tree with an export no other file imports is reported; one imported by a test, one re-exported through an `export { … }` list, one used via `const { f } = await import("./m.js")` and one via `createRequire(import.meta.url)("./m.js").f` are not; an `EXPORT_ALLOW` entry suppresses it
   - Done when: `node scripts/check-layers.js` passes on the tree and fails on the fixture
