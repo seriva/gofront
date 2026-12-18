@@ -273,7 +273,7 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
   - Files: `src/backend/wasm/index.js`
   - Test: `test/unit/wasm/closures.test.js`: `g := main` inside `main` compiles; `func _h() int { return 7 }; f := _h; println(f())` → `7` on wasm and js
   - Done when: `addFuncTrampolines` filters by internal-function flag only
-- [ ] Task 3.4: Struct equality across struct types
+- [x] Task 3.4: Struct equality across struct types
   - Files: `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/emit-stmts.js`, `test/fuzz/check-baseline.txt`
   - Test: `test/unit/wasm/structs.test.js`: with `type PS struct{ S []int }` declared first, `a == b`, `b != a`, `switch a { case b: }`, `switch b { case a: }` for `var a P; var b struct{ X int }` → Go's output on wasm and js
   - Done when: the 4 `W1` rows are deleted and `checkfuzz --self-test` passes

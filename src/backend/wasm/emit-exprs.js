@@ -2364,27 +2364,30 @@ export class ExprsEmitter {
 				: this.toWasmType(leftType)
 			: (targetWasmType ?? this.toWasmType(leftType));
 
-		this.emitExpr(left, wType);
-		this.emitExpr(right, wType);
-
-		if (
+		// A named type beside an unnamed one with identical fields has its own
+		// wasm struct type: the right operand is copied into the compared type,
+		// as an assignment converts it.
+		const structEqInfo =
 			(op === "==" || op === "!=") &&
 			isStructType(leftType, this.mod.checker, this.mod) &&
 			!isPointerToStruct(leftType, this.mod.checker, this.mod)
-		) {
-			const sInfo =
-				this._resolveStructInfo({ _type: leftType }) ??
-				this.mod.getStructType(
-					leftType?.name ?? (leftType?.kind === "named" ? leftType.name : null),
-				);
-			if (sInfo) {
-				this._emitStructEq(sInfo);
-				if (op === "!=") {
-					this.pushInstruction("i32.eqz");
-				}
-				return;
+				? (this._resolveStructInfo({ _type: leftType }) ??
+					this.mod.getStructType(
+						leftType?.name ??
+							(leftType?.kind === "named" ? leftType.name : null),
+					))
+				: null;
+
+		this.emitExpr(left, wType);
+		if (structEqInfo) {
+			this._emitStructEqOperand(right, structEqInfo, wType);
+			this._emitStructEq(structEqInfo);
+			if (op === "!=") {
+				this.pushInstruction("i32.eqz");
 			}
+			return;
 		}
+		this.emitExpr(right, wType);
 
 		this.emitBinaryOp(op, wType, leftType);
 	}
@@ -2453,6 +2456,33 @@ export class ExprsEmitter {
 
 	_emitScalarPtrEq(_ptrInfo) {
 		this.pushInstruction("ref.eq");
+	}
+
+	// Emits one struct operand of an `==`/`!=` or switch-tag comparison: a named
+	// type beside an unnamed one with identical fields has its own wasm struct
+	// type, so the value is copied into the compared type, as an assignment
+	// converts it.
+	_emitStructEqOperand(operand, sInfo, wType) {
+		const goType = operand._type ?? this._resolveExprGoType(operand);
+		const ownW = this.toWasmType(goType);
+		if (
+			isStructType(goType, this.mod.checker, this.mod) &&
+			!isPointerToStruct(goType, this.mod.checker, this.mod) &&
+			typeof ownW === "object" &&
+			ownW?.typeIndex !== sInfo.typeIndex
+		) {
+			const src =
+				this._resolveStructInfo({ _type: goType }) ??
+				this.mod.getStructType(
+					goType?.name ?? (goType?.kind === "named" ? goType.name : null),
+				);
+			if (src) {
+				this.emitExpr(operand, ownW);
+				this.emitCloneStruct(src, ownW, sInfo);
+				return;
+			}
+		}
+		this.emitExpr(operand, wType);
 	}
 
 	_emitStructEq(structInfo) {

@@ -776,6 +776,37 @@ func main() {
 	);
 });
 
+section("WASM Structs — equality across struct types");
+
+test("a named struct compares equal to an unnamed struct with identical fields", async () => {
+	await assertProgramOutput(
+		`package main
+
+type PS struct{ S []int }
+type P struct{ X int }
+
+func main() {
+	var a P
+	var b struct{ X int }
+	println(a == b, b != a)
+	switch a {
+	case b:
+		println("switch a match")
+	default:
+		println("switch a nomatch")
+	}
+	switch b {
+	case a:
+		println("switch b match")
+	default:
+		println("switch b nomatch")
+	}
+}
+`,
+		"true false\nswitch a match\nswitch b match\n",
+	);
+});
+
 section("WASM type keys");
 
 test("goTypeKey gives distinct identifier-safe keys to distinct types", () => {
