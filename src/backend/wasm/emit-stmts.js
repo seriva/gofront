@@ -42,6 +42,7 @@ import {
 	structNew,
 	structSet,
 } from "./ir.js";
+import { ENTRY_FIELD, MAP_FIELD } from "./module-emitter.js";
 import {
 	getMapKeyValTypes,
 	isArrayType,
@@ -3528,8 +3529,12 @@ export class StmtsEmitter {
 		const nextIdxTmp = this.acquireTemp("i32");
 		const entryTmp = this.acquireTemp(refType(mapInfo.entryTypeIndex));
 
-		// currIdx = map.head (field 5)
-		this.ops(lget(mapTmp), structGet(mapInfo.typeIndex, 5), lset(currIdxTmp));
+		// currIdx = map.head
+		this.ops(
+			lget(mapTmp),
+			structGet(mapInfo.typeIndex, MAP_FIELD.HEAD),
+			lset(currIdxTmp),
+		);
 
 		let keyLocalInfo = null;
 		if (lhs[0] && lhs[0].name !== "_") {
@@ -3573,19 +3578,19 @@ export class StmtsEmitter {
 
 			// entry = map.entries[currIdx]
 			lget(mapTmp),
-			structGet(mapInfo.typeIndex, 1),
+			structGet(mapInfo.typeIndex, MAP_FIELD.ENTRIES),
 			lget(currIdxTmp),
 			arrayGet(mapInfo.entriesTypeIndex),
 			lset(entryTmp),
 
-			// nextIdx = entry.order_next (field 4)
+			// nextIdx = entry.order_next
 			lget(entryTmp),
-			structGet(mapInfo.entryTypeIndex, 4),
+			structGet(mapInfo.entryTypeIndex, ENTRY_FIELD.ORDER_NEXT),
 			lset(nextIdxTmp),
 
-			// If entry.active == 0 (field 5): currIdx = nextIdx; br 0 (continue next iteration)
+			// If entry.active == 0: currIdx = nextIdx; br 0 (continue next iteration)
 			lget(entryTmp),
-			structGet(mapInfo.entryTypeIndex, 5),
+			structGet(mapInfo.entryTypeIndex, ENTRY_FIELD.ACTIVE),
 			i32c(0),
 			"i32.eq",
 			iff("void"),
@@ -3605,7 +3610,10 @@ export class StmtsEmitter {
 				lhs[0],
 				keyLocalInfo,
 				() => {
-					this.ops(lget(entryTmp), structGet(mapInfo.entryTypeIndex, 0));
+					this.ops(
+						lget(entryTmp),
+						structGet(mapInfo.entryTypeIndex, ENTRY_FIELD.KEY),
+					);
 					this._emitCopyMapEntry(keyType, mapInfo.keyWType);
 				},
 				keyType,
@@ -3619,7 +3627,10 @@ export class StmtsEmitter {
 				lhs[1],
 				valLocalInfo,
 				() => {
-					this.ops(lget(entryTmp), structGet(mapInfo.entryTypeIndex, 1));
+					this.ops(
+						lget(entryTmp),
+						structGet(mapInfo.entryTypeIndex, ENTRY_FIELD.VAL),
+					);
 					this._emitCopyMapEntry(valType, mapInfo.valWType);
 				},
 				valType,

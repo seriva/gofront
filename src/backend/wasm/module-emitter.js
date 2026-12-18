@@ -22,6 +22,31 @@ import {
 	wasmTypeKey,
 } from "./types.js";
 
+// The map and entry struct layouts, named once here next to `getMapType`,
+// which builds both struct field lists from these constants. Emitters read
+// and write map fields by these names instead of magic numbers, so the
+// layout cannot drift from the names the emitters use.
+export const ENTRY_FIELD = Object.freeze({
+	KEY: 0, // key
+	VAL: 1, // val
+	NEXT: 2, // next (bucket chain)
+	ORDER_PREV: 3, // order_prev (insertion order)
+	ORDER_NEXT: 4, // order_next (insertion order)
+	ACTIVE: 5, // active (1 = active, 0 = deleted)
+});
+
+export const MAP_FIELD = Object.freeze({
+	BUCKETS: 0, // buckets
+	ENTRIES: 1, // entries
+	LEN: 2, // len
+	CAP: 3, // cap
+	COUNT: 4, // count
+	HEAD: 5, // head
+	TAIL: 6, // tail
+	FREE_HEAD: 7, // free_head
+	NUM_BUCKETS: 8, // num_buckets
+});
+
 // Whether the wasm struct `info` has a field (embedded or not) named `name`.
 function hasFieldNamed(info, name) {
 	return info?.fields?.some((f) => !f.blank && f.name === name) ?? false;
@@ -789,16 +814,16 @@ export class ModuleEmitter {
 		}
 
 		const entryTypeIndex = this._getTotalTypeCount();
+		const entryFields = [];
+		entryFields[ENTRY_FIELD.KEY] = { type: keyWType, mutable: true }; // key
+		entryFields[ENTRY_FIELD.VAL] = { type: valWType, mutable: true }; // val
+		entryFields[ENTRY_FIELD.NEXT] = { type: "i32", mutable: true }; // next (bucket chain)
+		entryFields[ENTRY_FIELD.ORDER_PREV] = { type: "i32", mutable: true }; // order_prev (insertion order)
+		entryFields[ENTRY_FIELD.ORDER_NEXT] = { type: "i32", mutable: true }; // order_next (insertion order)
+		entryFields[ENTRY_FIELD.ACTIVE] = { type: "i32", mutable: true }; // active (1 = active, 0 = deleted)
 		this._pushType({
 			form: "struct",
-			fields: [
-				{ type: keyWType, mutable: true }, // 0: key
-				{ type: valWType, mutable: true }, // 1: val
-				{ type: "i32", mutable: true }, // 2: next (bucket chain)
-				{ type: "i32", mutable: true }, // 3: order_prev (insertion order)
-				{ type: "i32", mutable: true }, // 4: order_next (insertion order)
-				{ type: "i32", mutable: true }, // 5: active (1 = active, 0 = deleted)
-			],
+			fields: entryFields,
 		});
 
 		const entriesTypeIndex = this._getTotalTypeCount();
@@ -809,25 +834,25 @@ export class ModuleEmitter {
 		});
 
 		const mapTypeIndex = this._getTotalTypeCount();
+		const mapFields = [];
+		mapFields[MAP_FIELD.BUCKETS] = {
+			type: refType(this.mapBucketsType.typeIndex),
+			mutable: true,
+		}; // buckets
+		mapFields[MAP_FIELD.ENTRIES] = {
+			type: refType(entriesTypeIndex),
+			mutable: true,
+		}; // entries
+		mapFields[MAP_FIELD.LEN] = { type: "i32", mutable: true }; // len
+		mapFields[MAP_FIELD.CAP] = { type: "i32", mutable: true }; // cap
+		mapFields[MAP_FIELD.COUNT] = { type: "i32", mutable: true }; // count
+		mapFields[MAP_FIELD.HEAD] = { type: "i32", mutable: true }; // head
+		mapFields[MAP_FIELD.TAIL] = { type: "i32", mutable: true }; // tail
+		mapFields[MAP_FIELD.FREE_HEAD] = { type: "i32", mutable: true }; // free_head
+		mapFields[MAP_FIELD.NUM_BUCKETS] = { type: "i32", mutable: true }; // num_buckets
 		this._pushType({
 			form: "struct",
-			fields: [
-				{
-					type: refType(this.mapBucketsType.typeIndex),
-					mutable: true,
-				}, // 0: buckets
-				{
-					type: refType(entriesTypeIndex),
-					mutable: true,
-				}, // 1: entries
-				{ type: "i32", mutable: true }, // 2: len
-				{ type: "i32", mutable: true }, // 3: cap
-				{ type: "i32", mutable: true }, // 4: count
-				{ type: "i32", mutable: true }, // 5: head
-				{ type: "i32", mutable: true }, // 6: tail
-				{ type: "i32", mutable: true }, // 7: free_head
-				{ type: "i32", mutable: true }, // 8: num_buckets
-			],
+			fields: mapFields,
 		});
 
 		const setMapKey = (k) => {

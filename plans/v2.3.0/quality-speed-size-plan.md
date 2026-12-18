@@ -281,15 +281,15 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Done when: as Task 7.1; `git diff --shortstat aa79a93d -- src/backend/wasm` shows ≥ 1,200 net deleted lines
 
 ### Phase 8: Named map layout (root `magic-map-field-indices`)
-- [ ] Task 8.1: `MAP_FIELD`/`ENTRY_FIELD` from the layout
+- [x] Task 8.1: `MAP_FIELD`/`ENTRY_FIELD` from the layout
   - Files: `src/backend/wasm/module-emitter.js`
   - Test: `test/unit/wasm/maps.test.js` — `getMapType` field order equals `MAP_FIELD`/`ENTRY_FIELD` index order
   - Done when: `getMapType` builds both structs from the constants
-- [ ] Task 8.2: Named fields and entry accessors in `emit-maps.js`
+- [x] Task 8.2: Named fields and entry accessors in `emit-maps.js`
   - Files: `src/backend/wasm/emit-maps.js`
   - Test: `test/unit/wasm/{maps,map-keys}.test.js` (insert, delete, grow/rehash, iteration order, clear) unchanged
   - Done when: no numeric `fieldIndex` on a map or entry struct remains in the file; the 9 `entries[idx]` loads use `_mapEntryAt`; byte-identical output
-- [ ] Task 8.3: Map accesses outside `emit-maps.js`
+- [x] Task 8.3: Map accesses outside `emit-maps.js`
   - Files: `src/backend/wasm/emit-stmts.js`, `src/backend/wasm/emit-builtins.js`
   - Test: `test/unit/wasm/range_func.test.js` range-over-map order and `clear(m)` cases unchanged
   - Done when: every `struct.get`/`struct.set` (or its Phase 5–7 builder) whose type is `mapInfo.typeIndex` or `mapInfo.entryTypeIndex` in `emit-stmts.js`/`emit-builtins.js` names its field via `MAP_FIELD`/`ENTRY_FIELD` (base: `_emitRangeMapForStmt` `:3652-3827`, e.g. `fieldIndex: 5` at `:3679`); byte-identical output
