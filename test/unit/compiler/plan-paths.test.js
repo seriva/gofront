@@ -117,9 +117,6 @@ const EXEMPT = {
 		["src/backend/js/stdlib/binary.js", "removed by a task"],
 		["src/backend/wasm/stdlib/packages.js", "removed by a task"],
 	],
-	"plans/v2.3.0/hardening-plan.md": [
-		["src/typechecker/print-operand.js", "created by Task 4.1"],
-	],
 };
 
 const PLANS = discoverActivePlans(REPO_ROOT, PINNED);

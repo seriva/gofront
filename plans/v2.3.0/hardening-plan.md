@@ -279,7 +279,7 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
   - Done when: the 4 `W1` rows are deleted and `checkfuzz --self-test` passes
 
 ### Phase 4: `print`/`println` of every operand
-- [ ] Task 4.1: One operand classifier; struct and array operands rejected
+- [x] Task 4.1: One operand classifier; struct and array operands rejected
   - Files: `src/typechecker/print-operand.js`, `src/typechecker/expressions.js`, `.sentrux/rules.toml` (add the file to the `typechecker` layer), `test/unit/compiler/plan-paths.test.js`
   - Test: `test/unit/builtins/core.test.js`: `println(p)` for a struct `P` and `println([2]int{})` → `assertErrorContains(errors, "println")` at the operand; numbers, bools, strings unchanged
   - Done when: `printOperandForm` covers every Go type kind and the checker uses it, `CHANGELOG.md` has a `**Breaking:**` entry (`println` of a struct or array no longer compiles, as in Go: print its fields or use `fmt.Println`), and the `print-operand.js` `EXEMPT` entry is removed

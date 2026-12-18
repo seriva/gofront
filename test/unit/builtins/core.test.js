@@ -6,6 +6,7 @@ import {
 	assertAllTargetsOutput,
 	assertContains,
 	assertEqual,
+	assertErrorContains,
 	assertProgramOutput,
 	assertThrows,
 	compile,
@@ -898,6 +899,47 @@ func main() {
 	println("world")
 }`).js;
 	assertEqual(runJs(js), "world");
+});
+
+test("println of a struct or an array is rejected as in Go", () => {
+	const { errors } = compile(`package main
+type P struct { X int }
+func main() {
+	var p P
+	println(p)
+}`);
+	assertErrorContains(errors, "println");
+	const arr = compile(`package main
+func main() {
+	println([2]int{})
+}`);
+	assertErrorContains(arr.errors, "println");
+	const named = compile(`package main
+type Pair [2]int
+func main() {
+	var a Pair
+	print(a)
+}`);
+	assertErrorContains(named.errors, "print");
+});
+
+test("println of numbers, bools and strings is unchanged", () => {
+	const js = compile(`package main
+func main() {
+	println(1.5, true, "s", int8(-3), uint64(1<<63))
+}`).js;
+	assertEqual(runJs(js), "1.5 true s -3 9223372036854775808");
+});
+
+test("println of untyped nil is still rejected", () => {
+	const { errors } = compile(`package main
+func main() {
+	println(nil)
+}`);
+	assertErrorContains(
+		errors,
+		"use of untyped nil in argument to built-in println",
+	);
 });
 
 // ── fmt.Sprintf %f format verb ────────────────────────────────
