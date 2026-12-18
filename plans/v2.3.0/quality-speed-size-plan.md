@@ -303,7 +303,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Files: `src/backend/wasm/emit-builtins.js`, `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/emit-shared.js`
   - Test: `test/unit/wasm/{slices,shared,traps}.test.js` unchanged
   - Done when: each clone pair/triple in Verified Gaps is one helper; the exact 8-line-window duplicate scan (as in Verified Gaps) reports none of them
-- [ ] Task 9.3: One `u8enc` runtime text
+- [x] Task 9.3: One `u8enc` runtime text
   - Files: `src/backend/js/runtime.js`, `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js` — string with a lone `\xNN` byte crossing the boundary, and `test/unit/compiler/shared-helpers.test.js` (`vm.Script` validation) unchanged
   - Done when: the lone-surrogate loop text (`const out = [];` … `return Uint8Array.from(out);`) is defined once and spliced into both `HELPER_U8ENC` and the glue's `${P}u8enc`; each keeps its own encoder setup and declaration form (user decision 2026-12-17: share the loop only, output stays byte-identical); `app.js` byte-identical with and without `--no-minify`
