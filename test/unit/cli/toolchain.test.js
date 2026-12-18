@@ -6,12 +6,22 @@
 // job installs from the lockfile, and the Go-backed tests fail loudly when CI
 // hides a missing Go toolchain.
 
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { MIN_WASM_NODE_MAJOR } from "../../../src/compiler.js";
-import { assert, assertContains, ROOT, section, test } from "../helpers.js";
+import {
+	assert,
+	assertContains,
+	assertEqual,
+	ROOT,
+	section,
+	test,
+	withTempDir,
+} from "../helpers.js";
 
 const CI_PATH = join(ROOT, ".github", "workflows", "ci.yml");
+const RUN_JS = join(ROOT, "test", "unit", "run.js");
 const PKG = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
 
 // ── Minimal semver range check (the compiler has no dependencies) ──
@@ -129,4 +139,30 @@ test("every job installs dependencies with the lockfile", () => {
 			`the ${job} job does not run \`npm ci\``,
 		);
 	}
+});
+
+section("toolchain — the Go-backed tests fail when the toolchain is hidden");
+
+// One run of the checkfuzz tests on a PATH with no `go` in it: the Go-backed
+// tests cannot register, so `GOFRONT_REQUIRE_GO=1` must fail the run and
+// naming the toolchain, while the plain run passes as it always did.
+function runCheckfuzzTestsWithoutGo(env) {
+	return withTempDir({}, (dir) =>
+		spawnSync(process.execPath, [RUN_JS, "cli/checkfuzz.test.js"], {
+			encoding: "utf8",
+			timeout: 120_000,
+			env: { ...process.env, PATH: dir, ...env },
+		}),
+	);
+}
+
+test("GOFRONT_REQUIRE_GO=1 fails the run when the Go toolchain is missing", () => {
+	const r = runCheckfuzzTestsWithoutGo({ GOFRONT_REQUIRE_GO: "1" });
+	assertEqual(r.status, 1, r.stderr);
+	assertContains(r.stdout + r.stderr, "Go toolchain required");
+});
+
+test("without the variable the run passes when Go is missing, as it always did", () => {
+	const r = runCheckfuzzTestsWithoutGo({ GOFRONT_REQUIRE_GO: "" });
+	assertEqual(r.status, 0, r.stderr);
 });
