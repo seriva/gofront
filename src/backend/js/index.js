@@ -2131,19 +2131,14 @@ export class CodeGen {
 
 	// Scan AST node for _addressTaken idents on scalars and populate _boxedVars.
 	// A pointer-receiver method call on a named non-struct local (`l.Set(5)`)
-	// takes the variable's address too, so the variable must be boxed.
+	// takes the variable's address too, so the variable must be boxed; both
+	// checks ride the one walk `scanAddressTaken` makes.
 	_scanAddressTaken(
 		node,
 		into = this._boxedVars,
 		tpInto = this._boxedTypeParams,
 	) {
-		scanAddressTaken(node, into, boxKey);
-		const visit = (n) => {
-			if (!n || typeof n !== "object") return;
-			if (Array.isArray(n)) {
-				for (const item of n) visit(item);
-				return;
-			}
+		scanAddressTaken(node, into, boxKey, (n) => {
 			if (
 				n.kind === "Ident" &&
 				n._addressTaken &&
@@ -2159,12 +2154,7 @@ export class CodeGen {
 				)
 					into.add(boxKey(recv));
 			}
-			for (const key of Object.keys(n)) {
-				if (key.startsWith("_") || key === "kind") continue;
-				visit(n[key]);
-			}
-		};
-		visit(node);
+		});
 		return into;
 	}
 

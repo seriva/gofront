@@ -19,17 +19,22 @@ export function boxKey(ident) {
 
 // Scan AST node for _addressTaken idents on scalars and populate a Set of
 // boxed variables, each as `key(ident)`: its name by default, `boxKey` for the
-// JS backend, which boxes per declaration.
+// JS backend, which boxes per declaration.  `visit`, when given, is called for
+// every visited node before its children, so a caller's extra per-node checks
+// ride the one walk instead of a second one (the JS backend's type-parameter
+// and pointer-method boxing).
 export function scanAddressTaken(
 	node,
 	boxedVars = new Set(),
 	key = (ident) => ident.name,
+	visit = null,
 ) {
 	if (!node || typeof node !== "object") return boxedVars;
 	if (Array.isArray(node)) {
-		for (const child of node) scanAddressTaken(child, boxedVars, key);
+		for (const child of node) scanAddressTaken(child, boxedVars, key, visit);
 		return boxedVars;
 	}
+	if (visit) visit(node);
 	// &x — the operand ident will have _addressTaken set by typechecker
 	if (node.kind === "Ident" && node._addressTaken) {
 		const t = node._type;
@@ -38,7 +43,7 @@ export function scanAddressTaken(
 		}
 	}
 	// Recurse into FuncLit too — closures may take address of outer vars
-	forEachChild(node, (child) => scanAddressTaken(child, boxedVars, key));
+	forEachChild(node, (child) => scanAddressTaken(child, boxedVars, key, visit));
 	return boxedVars;
 }
 
