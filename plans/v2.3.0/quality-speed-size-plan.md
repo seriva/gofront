@@ -319,7 +319,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Done when: byte-identical JS output for the examples
 
 ### Phase 11: Export surface (root `stray-exports`)
-- [ ] Task 11.1: Unexport the 31 local-only exports
+- [x] Task 11.1: Unexport the 31 local-only exports
   - Files: `src/cli/test-runner.js`, `src/lower/json-codecs.js`, `src/backend/wasm/prescan.js` (and the 14 other files listed in Verified Gaps, one task commit)
   - Test: `npm run check` (Biome `noUnusedVariables` then flags any that are dead) and the full suite
   - Done when: the export-use scan (as in Verified Gaps) lists no export used only in its own file

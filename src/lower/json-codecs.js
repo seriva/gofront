@@ -157,7 +157,7 @@ function isSimpleKey(s) {
 const isNamedOrPointer = (t) =>
 	t.kind === "named" || (t.kind === "pointer" && t.base?.kind === "named");
 
-export class JsonCodecGen extends TypeSpeller {
+class JsonCodecGen extends TypeSpeller {
 	constructor(checker, pkgName, qualifiers, programs = []) {
 		super(pkgName, qualifiers, programs, checker);
 		this.prefix = `gfj_${String(pkgName).replace(/[^A-Za-z0-9_]/g, "_")}_`;
@@ -1380,7 +1380,7 @@ const interopTypeName = (u) => (u.kind === "promise" ? "Promise" : u.name);
 // expression (a conversion, a field read).
 // True when `t` is, or holds through pointers, elements and struct fields, a
 // JS-interop type (a `.d.ts` interface) that has no Go source to spell.
-export function reachesInterop(t, seen = new Set(), viaStruct = true) {
+function reachesInterop(t, seen = new Set(), viaStruct = true) {
 	if (!t || seen.has(t)) return false;
 	seen.add(t);
 	const u = under(t) ?? t;
@@ -1423,7 +1423,7 @@ function interopName(t) {
 
 const isJsonValue = (t) => isRaw(t) || isNumber(t);
 
-export const isCompositeType = (t) => {
+const isCompositeType = (t) => {
 	const k = under(t)?.kind;
 	return (
 		(k === "slice" || k === "array" || k === "map") &&
@@ -1434,7 +1434,7 @@ export const isCompositeType = (t) => {
 
 // A slice, array or map holding funcs: it never encodes, but a nil one in an
 // interface still does, as `null`, and a non-nil one names the func.
-export const isFuncComposite = (t) => {
+const isFuncComposite = (t) => {
 	const k = under(t)?.kind;
 	return (
 		(k === "slice" || k === "array" || k === "map") &&

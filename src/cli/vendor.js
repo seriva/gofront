@@ -127,7 +127,7 @@ function findBundler(projectDir) {
 	return null;
 }
 
-export function normalizeNamedExports(raw) {
+function normalizeNamedExports(raw) {
 	if (raw === undefined || raw === null) return {};
 	if (typeof raw !== "object" || Array.isArray(raw)) return {};
 	const out = {};
@@ -146,7 +146,7 @@ export function normalizeNamedExports(raw) {
 }
 
 // Normalises `vendor.globals` ({ pkg: string | string[] | object })
-export function normalizeGlobals(raw) {
+function normalizeGlobals(raw) {
 	if (raw === undefined || raw === null) return {};
 	if (typeof raw !== "object" || Array.isArray(raw)) {
 		throw new Error(

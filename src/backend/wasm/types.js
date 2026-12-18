@@ -988,7 +988,7 @@ export function isInterfaceType(goType, checker = null) {
 }
 
 // `bool`, including the untyped boolean of a constant (`const ok = true`).
-export function isBoolGoType(goType) {
+function isBoolGoType(goType) {
 	return (
 		goType?.name === "bool" ||
 		(goType?.kind === "untyped" && goType.base === "bool")

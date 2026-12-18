@@ -44,7 +44,7 @@ import { jsNativeCall, NATIVE_HELPERS } from "./natives.js";
 // `r[i]`, `*r`), which panics on a nil receiver anyway. Calling a method of
 // `safe` on it is not a read: that method accepts a nil receiver. A func
 // literal's body is not evaluated where it appears, so it is not searched.
-export function derefsReceiver(node, name, safe) {
+function derefsReceiver(node, name, safe) {
 	if (Array.isArray(node))
 		return node.some((n) => derefsReceiver(n, name, safe));
 	if (!node || typeof node !== "object" || node.kind === "FuncLit")

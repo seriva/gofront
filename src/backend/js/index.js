@@ -191,7 +191,7 @@ const HELPER_MAP = [
 ];
 
 // The name of the helper that injects collected CSS (it has no `useHelper` key).
-export const HELPER_STYLES = "injectStyles";
+const HELPER_STYLES = "injectStyles";
 
 /**
  * The lines that define the runtime helpers `names` (keys of the registry, or

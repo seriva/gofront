@@ -85,7 +85,7 @@ export function isDeclarationImport(importPath) {
 
 // The declaration file of the `gofront/` import `importPath`, or null.
 // `root` replaces stdlib/ (tests use a temporary tree).
-export function resolveDeclarationFile(importPath, root = null) {
+function resolveDeclarationFile(importPath, root = null) {
 	const name = DECLARATION_PATH_RE.exec(importPath)?.[1];
 	if (!name) return null;
 	const file = join(
@@ -175,7 +175,7 @@ function resolveImport(importPath, fromFile) {
 // The Go name an untyped npm import binds: its alias, else the last path
 // element with characters that cannot be in an identifier replaced by `_`.
 // Returns null for blank (`_`) and dot (`.`) imports, which bind no name.
-export function untypedImportName(path, alias = null) {
+function untypedImportName(path, alias = null) {
 	if (alias === "_" || alias === ".") return null;
 	const name =
 		alias ??

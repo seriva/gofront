@@ -81,7 +81,7 @@ export function discoverTests(programs) {
 }
 
 // The `async func Test…` names (js packages only).
-export function discoverAsyncTests(programs) {
+function discoverAsyncTests(programs) {
 	const names = [];
 	for (const p of programs) {
 		if (p._filename && !p._filename.endsWith("_test.go")) continue;
@@ -93,7 +93,7 @@ export function discoverAsyncTests(programs) {
 	return names;
 }
 
-export function discoverBenchmarks(programs) {
+function discoverBenchmarks(programs) {
 	const benchNames = [];
 	for (const p of programs) {
 		if (p._filename && !p._filename.endsWith("_test.go")) continue;
@@ -106,7 +106,7 @@ export function discoverBenchmarks(programs) {
 	return benchNames;
 }
 
-export function discoverTestMain(programs) {
+function discoverTestMain(programs) {
 	for (const p of programs) {
 		if (p._filename && !p._filename.endsWith("_test.go")) continue;
 		for (const d of p.decls) {

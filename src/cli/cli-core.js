@@ -1077,7 +1077,7 @@ export function reportBuild(result) {
 }
 
 // Copy the project's static assets into place; failures only warn.
-export function copyProjectAssets(verbose, projectDir = ".") {
+function copyProjectAssets(verbose, projectDir = ".") {
 	try {
 		const { copied, skipped } = copyAssets(resolve(projectDir));
 		if (verbose && (copied > 0 || skipped > 0)) {

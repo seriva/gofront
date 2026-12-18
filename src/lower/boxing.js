@@ -52,7 +52,7 @@ export function scanAddressTaken(
 // keeps in non-enumerable props (`expr`, `exprs`, `forStmt`; see
 // parser/templ.js) is visited too, so a handler's `&x` on a parameter or a
 // `for` variable boxes it.
-export function scanTemplAddressTaken(
+function scanTemplAddressTaken(
 	node,
 	boxedVars = new Set(),
 	key = (ident) => ident.name,
