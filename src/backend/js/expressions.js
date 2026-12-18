@@ -3265,13 +3265,17 @@ export const expressionGenMethods = {
 		return recvType?.name ?? recvType?.base?.name;
 	},
 
-	_genReceiverTypeCall(recvName, expr) {
-		if (recvName?.startsWith("shared.") && expr.func.field === "Subarray") {
+	// A built-in receiver calls by the type's kind, never by its name: a user
+	// package may declare a type of the same name over a different kind.
+	_genReceiverTypeCall(recvType, expr) {
+		const base = recvType?.kind === "pointer" ? recvType.base : recvType;
+		const u = base?.kind === "named" ? base.underlying : base;
+		if (u?.kind === "shared" && expr.func.field === "Subarray") {
 			const args = expr.args.map((a) => this.genExpr(a)).join(", ");
 			return `${this.genExpr(expr.func.expr)}.subarray(${args})`;
 		}
-		if (/^(simd\.)?(F32x4|Mask32x4)$/.test(recvName ?? "")) {
-			return this._genSimdReceiverCall(expr, recvName.endsWith("Mask32x4"));
+		if (u?.kind === "simd") {
+			return this._genSimdReceiverCall(expr, u.simd === "Mask32x4");
 		}
 		return undefined;
 	},
@@ -3295,9 +3299,8 @@ export const expressionGenMethods = {
 			return `__nilcall(${recv}).Error()`;
 		}
 		if (expr.func.expr.kind === "Ident") {
-			const ns = expr.func.expr.name;
 			const fn = expr.func.field;
-			const result = this._genStdlibCall(ns, fn, expr);
+			const result = this._genStdlibCall(fn, expr);
 			if (result !== undefined) {
 				if (this._is64BitInt(expr._type)) {
 					return `((__r) => typeof __r === "number" ? BigInt(__r) : __r)(${result})`;
@@ -3317,8 +3320,7 @@ export const expressionGenMethods = {
 			}
 		}
 		const recvType = expr.func.expr._type;
-		const recvName = this._resolveRecvName(recvType);
-		const typed = this._genReceiverTypeCall(recvName, expr);
+		const typed = this._genReceiverTypeCall(recvType, expr);
 		if (typed !== undefined) {
 			if (this._is64BitInt(expr._type)) {
 				return `((__r) => typeof __r === "number" ? BigInt(__r) : __r)(${typed})`;

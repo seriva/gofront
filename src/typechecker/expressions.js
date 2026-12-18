@@ -266,8 +266,7 @@ const CHECK_EXPR_DELEGATE = {
 function isSharedAllocator(ns, field) {
 	return (
 		ns?.kind === "namespace" &&
-		ns.name === "shared" &&
-		ns._builtin === true &&
+		ns._builtinPath === "gofront/shared" &&
 		field.startsWith("New")
 	);
 }

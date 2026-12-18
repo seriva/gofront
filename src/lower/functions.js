@@ -563,7 +563,7 @@ function isBuiltinPackageFunc(node) {
 		!node._stdName &&
 		ns?.kind === "Ident" &&
 		ns._type?.kind === "namespace" &&
-		ns._type._builtin === true
+		ns._type._builtinPath !== undefined
 	);
 }
 

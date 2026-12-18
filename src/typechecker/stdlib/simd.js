@@ -135,6 +135,8 @@ export function setupSimdGlobals(globals, types) {
 		// a user package may export members of the same names.
 		_simd: true,
 		// A built-in namespace: its members have code only at call sites.
-		_builtin: true,
+		// Call dispatch and checker special cases key on this path, never on
+		// the namespace's name or the identifier's spelling.
+		_builtinPath: "gofront/simd",
 	});
 }

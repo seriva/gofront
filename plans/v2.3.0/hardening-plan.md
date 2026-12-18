@@ -247,7 +247,7 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
   - Done when: the `test` job runs `npm run test:pack` after the unit tests, the `node-floor` job (Node 22.13) runs it too, and the `pack-smoke.js` `EXEMPT` entry is removed
 
 ### Phase 2: `gofront/simd` and `gofront/shared` bound by import
-- [ ] Task 2.1: Backends dispatch on the binding
+- [x] Task 2.1: Backends dispatch on the binding
   - Files: `src/typechecker/stdlib/simd.js`, `src/typechecker/stdlib/shared.js`, `src/lower/functions.js`, `src/backend/js/stdlib/index.js`, `src/backend/js/expressions.js`, `src/backend/wasm/emit-builtins.js`
   - Test: `test/unit/compiler/packages.test.js`: local `./simd` `Splat(2)` → `2` on js and wasm; `simd := T{}` / `shared := T{}` locals with `Splat`/`NewFloat32` methods → `4` on js, both and wasm
   - Done when: `_builtinPath` replaces `_builtin: true`, and no backend call dispatch tests a namespace's identifier text (`_genStdlibCall`, `_emitPackageCall`); output for every other program is byte-identical

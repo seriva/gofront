@@ -1037,6 +1037,51 @@ func main() {
 	);
 });
 
+for (const target of ["js", "wasm"]) {
+	test(`a local package named simd keeps its Splat (${target})`, async () => {
+		const { lines } = await compileHybridProject({
+			"simd/simd.go": `//gofront:target ${target}
+package simd
+
+func Splat(x int) int { return x }
+`,
+			"main.go": `//gofront:target ${target}
+package main
+
+import "./simd"
+
+func main() {
+	println(simd.Splat(2))
+}
+`,
+		});
+		assertEqual(lines.join("\n"), "2");
+	});
+}
+
+for (const target of ["js", "both", "wasm"]) {
+	test(`locals named like the built-in namespaces keep their methods (${target})`, async () => {
+		const { lines } = await compileHybridProject({
+			"main.go": `//gofront:target ${target}
+package main
+
+type T struct{}
+
+func (T) Splat(n int) int { return n + 1 }
+func (T) NewFloat32(n int) int { return n + 1 }
+
+func main() {
+	simd := T{}
+	println(simd.Splat(3))
+	shared := T{}
+	println(shared.NewFloat32(3))
+}
+`,
+		});
+		assertEqual(lines.join("\n"), "4\n4");
+	});
+}
+
 test("a package does not export predeclared universe types", () => {
 	const errors = packageErrors({
 		"sub/sub.go": `package sub

@@ -51,8 +51,9 @@ export function setupSharedGlobals(globals, types) {
 		members,
 		_kinds: kinds,
 		// A built-in namespace: its members have code only at call sites. A
-		// user package may share its name.
-		_builtin: true,
+		// user package may share its name. Dispatch and checker special cases
+		// key on this path, never on the namespace's name or identifier text.
+		_builtinPath: "gofront/shared",
 	});
 }
 
