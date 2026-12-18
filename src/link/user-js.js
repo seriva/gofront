@@ -31,7 +31,7 @@ export const MAX_USER_JS_MEMO = 64;
 
 // A bounded least-recently-used map.  It is a class instance so a frozen
 // unit's graph leaves it live (the one cache a stored unit still writes).
-export class LruMemo {
+class LruMemo {
 	#map = new Map();
 	#limit;
 

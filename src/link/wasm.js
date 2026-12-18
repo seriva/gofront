@@ -1,11 +1,23 @@
 // Linking of `wasm`/`both` package units into one `app.wasm`: unit
 // registration, collision checks, link-copy AST rewrites and the facade splice.
 
-import { compileWasmModule } from "../backend/wasm/index.js";
+import { createRequire } from "node:module";
 import { checkedDecl, reachableStdlibDecls } from "../lower/reachability.js";
 import { cloneAst, mapChildren } from "../lower/walk.js";
 import { TypeCheckError, TypeChecker } from "../typechecker/index.js";
 import { UnsupportedError } from "../typechecker/types.js";
+
+// The WASM backend is loaded on first use, not at startup: `compileFiles` is
+// synchronous, so the backend comes in through `require(esm)` (Node 20.19 /
+// 22.13+, where it is unflagged and warning-free), and JS-only builds never
+// pay for it.  Memoised: every wasm compile in the process reuses one load.
+const __req = createRequire(import.meta.url);
+let wasmBackend = null;
+
+export function loadWasmBackend() {
+	wasmBackend ??= __req("../backend/wasm/index.js");
+	return wasmBackend;
+}
 
 // ── WASM linking ──────────────────────────────────────────────
 //
@@ -105,7 +117,7 @@ function linkWasmUnits(
 			return e;
 		},
 	});
-	return compileWasmModule(programs, checker, {
+	return loadWasmBackend().compileWasmModule(programs, checker, {
 		boundary: true,
 		bundledPackages,
 		natives,

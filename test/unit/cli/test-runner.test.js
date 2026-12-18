@@ -11,7 +11,9 @@ import {
 	discoverTests,
 	generateTestDriver,
 	generateTestHarness,
+	isBenchmarkFunc,
 	isTestFunc,
+	isTestMainFunc,
 	MIN_WASM_NODE_MAJOR,
 	resolveJsdomPath,
 	runTests,
@@ -169,6 +171,73 @@ test("isTestFunc accurately identifies test functions", () => {
 			params: [],
 		}),
 	);
+});
+
+test("test, benchmark and TestMain discovery share one *testing.X parameter rule", () => {
+	const ptr = (name) => ({
+		kind: "PointerType",
+		base: { kind: "TypeName", name },
+	});
+	const val = (name) => ({ kind: "TypeName", name });
+	const fn = (name, types) => ({
+		kind: "FuncDecl",
+		name,
+		params: types.map((type) => ({ type })),
+	});
+
+	const positives = [
+		// *testing.T, dot-imported *T, value testing.T and value T
+		[isTestFunc, fn("TestAdd", [ptr("testing.T")])],
+		[isTestFunc, fn("TestAdd", [ptr("T")])],
+		[isTestFunc, fn("TestAdd", [val("testing.T")])],
+		[isTestFunc, fn("TestAdd", [val("T")])],
+		[isBenchmarkFunc, fn("BenchmarkAdd", [ptr("testing.B")])],
+		[isBenchmarkFunc, fn("BenchmarkAdd", [ptr("B")])],
+		[isBenchmarkFunc, fn("BenchmarkAdd", [val("testing.B")])],
+		[isBenchmarkFunc, fn("BenchmarkAdd", [val("B")])],
+		[isTestMainFunc, fn("TestMain", [ptr("testing.M")])],
+		[isTestMainFunc, fn("TestMain", [ptr("M")])],
+		[isTestMainFunc, fn("TestMain", [val("testing.M")])],
+		[isTestMainFunc, fn("TestMain", [val("M")])],
+	];
+	for (const [pred, decl] of positives) {
+		assert(
+			pred(decl),
+			`${decl.name} with ${JSON.stringify(decl.params[0].type)} must be discovered`,
+		);
+	}
+
+	const negatives = [
+		// wrong arity
+		[isTestFunc, fn("TestAdd", [])],
+		[isTestFunc, fn("TestAdd", [ptr("testing.T"), val("testing.T")])],
+		[isBenchmarkFunc, fn("BenchmarkAdd", [])],
+		[isTestMainFunc, fn("TestMain", [])],
+		// wrong parameter type
+		[isTestFunc, fn("TestAdd", [ptr("testing.B")])],
+		[isTestFunc, fn("TestAdd", [ptr("testing.M")])],
+		[isBenchmarkFunc, fn("BenchmarkAdd", [ptr("testing.T")])],
+		[isBenchmarkFunc, fn("BenchmarkAdd", [val("testing.M")])],
+		[isTestMainFunc, fn("TestMain", [ptr("testing.T")])],
+		[isTestMainFunc, fn("TestMain", [val("testing.B")])],
+		// TestMain is never a Test*, and a non-test name is never a TestMain
+		[isTestFunc, fn("TestMain", [ptr("testing.M")])],
+		[isTestMainFunc, fn("TestAdd", [ptr("testing.M")])],
+		// wrong prefix
+		[isTestFunc, fn("testAdd", [ptr("testing.T")])],
+		[isBenchmarkFunc, fn("benchAdd", [ptr("testing.B")])],
+		// not a function declaration
+		[
+			isTestFunc,
+			{ kind: "VarDecl", name: "TestAdd", params: [ptr("testing.T")] },
+		],
+	];
+	for (const [pred, decl] of negatives) {
+		assert(
+			!pred(decl),
+			`${decl.name} (${decl.kind}) with ${JSON.stringify(decl.params?.[0]?.type ?? null)} must not be discovered`,
+		);
+	}
 });
 
 test("discoverTests extracts matching test names from programs", () => {

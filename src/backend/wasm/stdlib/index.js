@@ -3,6 +3,4 @@
 
 import { SimdEmitter } from "./simd.js";
 
-export { SimdEmitter };
-
 export const stdlibEmitters = [SimdEmitter];

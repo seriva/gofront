@@ -23,9 +23,12 @@ import {
 } from "../lower/index.js";
 import { generateJsonCodecs } from "../lower/json-codecs.js";
 import { BuildReach, checkedDecl, StdlibReach } from "../lower/reachability.js";
-import { Parser } from "../parser/index.js";
+import { importSpecs, Parser } from "../parser/index.js";
 import {
 	declarationsCurrent,
+	errAtImport,
+	errImportTarget,
+	importNode,
 	isDeclarationImport,
 	isLocalPath,
 	resolveStdlibSource,
@@ -402,9 +405,8 @@ function buildStdlibPackage(importPath, dir, options, deps, v) {
 		namespace,
 		exportedTypes: stdlibExportedTypes(checker, info),
 		jsMemo: new Map(),
-		deps: programs
-			.flatMap((p) => p.imports.flatMap((imp) => imp.imports))
-			.map(({ path }) =>
+		deps: [...importSpecs(programs)]
+			.map(([, { path }]) =>
 				v.variant === "shared"
 					? (cache.get(`${path}#shared`) ?? cache.get(path))
 					: cache.get(path),
@@ -615,19 +617,6 @@ function emitStdlibPackage(
 	if (importerTarget !== "js") registerWasmUnit(options, pkg.unit);
 }
 
-function importNode({ _line, _col, line, col }) {
-	return { _line, _col, line: line ?? _line, col: col ?? _col ?? 1 };
-}
-
-// Reports `msg` at an import spec of program `p`.
-function errAtImport(checker, p, spec, msg, hint = null) {
-	const saved = [checker._currentFile, checker._currentSource];
-	checker._currentFile = p._filename ?? null;
-	checker._currentSource = p._source ?? null;
-	checker.err(msg, importNode(spec), hint);
-	[checker._currentFile, checker._currentSource] = saved;
-}
-
 // Defines the import's namespace (and `pkg.T` type names) in the importer.
 function bindStdlibImport(checker, p, spec, pkg) {
 	const { path, alias } = spec;
@@ -804,8 +793,8 @@ const IMPLICIT_PACKAGES = ["fmt", "gom", "regexp"];
 function implicitImports(p, programs) {
 	const topLevel = stdlibTopLevelNames(programs).values;
 	const declared = (name) =>
-		p.imports.some((imp) =>
-			imp.imports.some((s) => s.path === name || s.alias === name),
+		[...importSpecs([p])].some(
+			([, s]) => s.path === name || s.alias === name,
 		) || topLevel.has(name);
 	const used = new Set();
 	const visit = (node) => {
@@ -828,23 +817,14 @@ function implicitImports(p, programs) {
 		.map((path) => ({ path, _line: 1, _col: 1, _implicit: true }));
 }
 
-// Packages that keep their own wording for the unavailable-in-wasm error.
-const NOT_IN_WASM = new Map([["gom", "gom usage"]]);
-
 // Reports an import of a `js`-only package from a `wasm` or `both` package.
+// The rule table (src/link/import-errors.js) carries the wording; gom keeps
+// its own wording there.
 function errJsOnlyImport(checker, p, spec) {
 	// Its uses are not a second root cause.
 	checker._unavailableImports ??= new Set();
 	checker._unavailableImports.add(spec.alias ?? spec.path.split("/").at(-1));
-	const category = NOT_IN_WASM.get(spec.path);
-	if (category) {
-		checker.recordBlocker(category, spec.path);
-		const msg = `package '${spec.path}' is not available in wasm packages`;
-		return errAtImport(checker, p, spec, msg);
-	}
-	checker.recordBlocker("unsupported stdlib import", spec.path);
-	const msg = `package '${spec.path}' is only available in js packages`;
-	errAtImport(checker, p, spec, msg, "move this code to a js package");
+	errImportTarget(checker, p, spec, "stdlib-js-only", { path: spec.path });
 }
 
 // Loads and binds one import of program `p`.
@@ -885,7 +865,7 @@ export function importStdlibPackages(
 ) {
 	const wasmImporter = checker.target === "wasm" || checker.target === "both";
 	for (const p of programs) {
-		const specs = p.imports.flatMap((imp) => imp.imports);
+		const specs = [...importSpecs([p])].map(([, spec]) => spec);
 		if (!wasmImporter) specs.push(...implicitImports(p, programs));
 		for (const spec of specs)
 			importStdlibSpec(p, spec, checker, preambles, bundledDirs, options, deps);

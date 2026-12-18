@@ -39,7 +39,6 @@ import {
 	resolve,
 	sep,
 } from "node:path";
-import { compileWasmModule, optimizeWasm } from "./backend/wasm/index.js";
 import { log } from "./cli/colors.js";
 import { mergeDts, parseDts } from "./dts-parser.js";
 import { Lexer } from "./lexer/lexer.js";
@@ -84,6 +83,7 @@ import {
 import { userEmitter, userMarker } from "./link/user-js.js";
 import {
 	linkIntoBundle,
+	loadWasmBackend,
 	registerPackageUnit,
 	wasmMarker,
 } from "./link/wasm.js";
@@ -93,11 +93,13 @@ import {
 	prepareLoweredPrograms,
 	takesElementAddress,
 } from "./lower/index.js";
+import { importSpecs } from "./parser/import-specs.js";
 import { ParseError, Parser } from "./parser/index.js";
 import {
 	bindDeclarationImports,
 	bindUntypedImports,
 	declarationsCurrent,
+	errImportTarget,
 	isBuiltinPackage,
 	isDeclarationImport,
 	isLocalPath,
@@ -458,7 +460,7 @@ function finishWasm(options, merged, pkgTarget, outputDir) {
 		wantMap && wasm ? buildWasmMap(sourceMapInfo, outputDir) : null;
 
 	if (wasm && options.wasmOpt) {
-		const opt = optimizeWasm(wasm, {
+		const opt = loadWasmBackend().optimizeWasm(wasm, {
 			sourceMap: Boolean(wasmSourceMap),
 			inputSourceMap: wasmSourceMap,
 			sourceMapUrl: WASM_MAP_URL,
@@ -493,17 +495,13 @@ function resolveImports(
 	options = {},
 ) {
 	const fromDir = dirname(resolve(fromFile));
-	const allImports = programs.flatMap((p) => p.imports);
 	const pkgTarget = checker.target ?? "js";
-	const pkgName = checker.pkgName ?? programs[0]?.pkg?.name ?? "main";
 
 	// npm packages — exclude side-effect imports from type resolution
-	const allImportsNoSideEffect = allImports.map((imp) => ({
-		...imp,
-		imports: imp.imports.filter(({ alias }) => alias !== "_"),
-	}));
 	const resolved = resolveAll(
-		allImportsNoSideEffect,
+		[...importSpecs(programs)]
+			.filter(([, spec]) => spec.alias !== "_")
+			.map(([, spec]) => spec),
 		fromFile,
 		parseDts,
 		options.stdlibRoot,
@@ -527,107 +525,11 @@ function resolveImports(
 	for (const file of declarationFiles)
 		options.importTokens?.push(`decl:${file}:${filesSignature([file])}`);
 
-	// Validate target rules on non-local imports
-	if (pkgTarget === "wasm" || pkgTarget === "both") {
-		for (const p of programs) {
-			const saved = [checker._currentFile, checker._currentSource];
-			checker._currentFile = p._filename ?? null;
-			checker._currentSource = p._source ?? null;
-			for (const imp of p.imports) {
-				for (const { path, alias, _line, _col, line, col } of imp.imports) {
-					const impNode = {
-						_line,
-						_col,
-						line: line ?? _line,
-						col: col ?? _col ?? 1,
-					};
-					if (path.startsWith("js:")) {
-						checker.recordBlocker("js: import", path);
-						checker.err(
-							"js: imports are not allowed in wasm packages",
-							impNode,
-						);
-					} else if (path === "gofront/shared" && pkgTarget === "both") {
-						checker.err(
-							"'gofront/shared' requires a wasm-only package (//gofront:target wasm): a both package has no linear memory on the JS side",
-							impNode,
-						);
-					} else if (
-						!isLocalPath(path) &&
-						!isDeclarationImport(path) &&
-						!EXCLUDED_STDLIB_PACKAGES.has(path) &&
-						(isBuiltinPackage(path) ||
-							!resolveStdlibSource(path, options.stdlibRoot))
-					) {
-						// An npm package without types is a dynamic global: the
-						// checker reports it where the name is used.
-						if (
-							!isBuiltinPackage(path) &&
-							resolved.get(path) === null &&
-							alias !== "."
-						) {
-							// deferred to Ident lookup
-						} else if (!isBuiltinPackage(path)) {
-							checker.recordBlocker("js: import", path);
-							checker.err(
-								"js: imports are not allowed in wasm packages",
-								impNode,
-							);
-						} else if (!WASM_SUPPORTED_STDLIB.has(path)) {
-							checker.recordBlocker("unsupported stdlib import", path);
-							checker.err(
-								`'${path}' is not yet available in wasm packages`,
-								impNode,
-							);
-						}
-					}
-				}
-			}
-			[checker._currentFile, checker._currentSource] = saved;
-		}
-	}
+	// Target rules for the non-local imports, before .d.ts binding.
+	checkImportTargets(programs, checker, resolved, pkgTarget, options);
 
-	// js: prefix — local .d.ts files, bound in the file that imports them
-	const localDts = new Map();
-	// What each file's imports declare, merged into one set of definitions per
-	// file (a name declared by two imports merges as TypeScript merges it).
-	const declared = new Map();
-	for (const p of programs) {
-		for (const imp of p.imports) {
-			for (const { path, alias } of imp.imports) {
-				if (!path.startsWith("js:") || alias === "_") continue;
-				const dtsPath = join(fromDir, path.slice(3));
-				if (!localDts.has(dtsPath)) {
-					try {
-						localDts.set(dtsPath, parseDts(readFileSync(dtsPath, "utf8")));
-					} catch (e) {
-						throw new CompileError([
-							new Error(`Cannot read '${dtsPath}': ${e.message}`),
-						]);
-					}
-				}
-				declared.set(p, [...(declared.get(p) ?? []), localDts.get(dtsPath)]);
-			}
-		}
-	}
-
-	// npm packages with types, likewise bound per importing file
-	for (const [path, info] of resolved) {
-		if (info) jsImports.set(path, [...info.values.keys()]);
-	}
-	for (const p of programs) {
-		for (const imp of p.imports) {
-			for (const { path, alias } of imp.imports) {
-				const info = alias === "_" ? null : resolved.get(path);
-				if (info) declared.set(p, [...(declared.get(p) ?? []), info]);
-			}
-		}
-		if (declared.has(p)) {
-			const { types, values } = mergeDts(declared.get(p));
-			checker.addDefinitions(types, values, { file: p._filename ?? null });
-		}
-	}
-	bindUntypedImports(programs, resolved, checker);
+	// Declaration imports: local `js:` .d.ts files and typed npm packages.
+	bindDtsImports(programs, checker, resolved, jsImports, fromDir);
 
 	importStdlibPackages(
 		programs,
@@ -638,146 +540,221 @@ function resolveImports(
 		STDLIB_DEPS,
 	);
 
-	// local GoFront packages (./subdir), bound in each file that imports them;
-	// a package reached through several files or paths is compiled once.
-	for (const p of programs) {
-		for (const imp of p.imports) {
-			for (const { path, alias, _line, _col, line, col } of imp.imports) {
-				if (!isLocalPath(path)) continue;
-				const depDir = resolveGwDir(path, fromFile);
-				if (!depDir) {
-					log.warn(
-						`cannot find local package '${path}' relative to ${fromDir}`,
-					);
-					continue;
-				}
-				// Diamond imports: a package reached through several paths is
-				// compiled once per build so its exported types keep their
-				// identity across every importer, and emitted only once.
-				const depKey = resolve(depDir);
-				const alreadyBundled = bundledDirs.has(depKey);
-				bundledDirs.add(depKey);
-				const depCache = options.depCache ?? new Map();
-				let dep = depCache.get(depKey);
-				if (!dep) {
-					try {
-						dep = compileDir(depDir, {
-							...options,
-							bundledDirs,
-							depCache,
-							isDependency: true,
-						});
-					} catch (e) {
-						// Tag the failing package (innermost wins) so callers can tell
-						// a dependency's error from the importer's own.
-						if (e instanceof CompileError && !e.packageDir)
-							e.packageDir = depKey;
-						throw e;
-					}
-					depCache.set(depKey, dep);
-				}
-				if (!alreadyBundled) preambles.push(dep);
-				options.importTokens?.push(`dep:${depKey}@${dep.summary}`);
-				// A dependency that hands out `&xs[i]` makes whole-element
-				// stores in this package write in place too.
-				if (dep.elemAddrTaken) checker.depElemAddrTaken = true;
+	// Local GoFront packages, compiled and bound per importing file.
+	bindLocalPackages(
+		programs,
+		checker,
+		fromFile,
+		fromDir,
+		bundledPackages,
+		preambles,
+		bundledDirs,
+		options,
+	);
+}
 
-				// Target import rules for local packages
-				const impNode = {
-					_line,
-					_col,
-					line: line ?? _line,
-					col: col ?? _col ?? 1,
-				};
-				if (pkgTarget === "wasm" && dep.target === "js") {
-					const saved = [checker._currentFile, checker._currentSource];
-					checker._currentFile = p._filename ?? null;
-					checker._currentSource = p._source ?? null;
-					checker.recordBlocker("js package import", dep.pkgName);
-					checker.err(
-						`package '${pkgName}' (wasm) cannot import '${dep.pkgName}' (js)`,
-						impNode,
-					);
-					[checker._currentFile, checker._currentSource] = saved;
-				} else if (pkgTarget === "both") {
-					const saved = [checker._currentFile, checker._currentSource];
-					checker._currentFile = p._filename ?? null;
-					checker._currentSource = p._source ?? null;
-					if (dep.target === "js") {
-						checker.recordBlocker("js package import", dep.pkgName);
-						checker.err(
-							`package '${pkgName}' (both) cannot import '${dep.pkgName}' (js)`,
-							impNode,
-						);
-					} else if (dep.target === "wasm") {
-						checker.recordBlocker("wasm package import", dep.pkgName);
-						checker.err(
-							`package '${pkgName}' (both) can only import 'both' packages; '${dep.pkgName}' is wasm`,
-							impNode,
-						);
-					}
-					[checker._currentFile, checker._currentSource] = saved;
-				}
-
-				if (alias === "_") continue;
-				// The reachability closure resolves `pkg.Name` and dot-imported
-				// names against this package.
-				noteLocalImport(p, alias ?? dep.pkgName, alias === ".", depKey);
-				if (alias === ".") {
-					if (!p._generated) {
-						renameDotImportedTypes(
-							p,
-							dep.renamedTypes,
-							options.typeOwners,
-							fromDir,
-							programs,
-						);
-						renameDotImportedValues(p, dep.renamedValues, programs);
-					}
-					// A dot import binds only what the package exports.
-					const bind = p._generated ? (m) => m : exportedEntries;
-					checker.addDefinitions(
-						bind(dep.exportedTypes),
-						bind(dep.exportedSymbols),
-						{
-							external: false,
-							consts: bind(dep.exportedConsts),
-							kinds: dep.exportedKinds,
-							file: p._filename ?? null,
-							reached: p._generated
-								? dep.reachedTypes
-								: withUnexportedTypes(dep),
-							foreign: dep.foreignTypes,
-							boxed: dep.exportedBoxed,
-						},
-					);
-					continue;
-				}
-				const nameUsed = alias ?? dep.pkgName;
-				bundledPackages.add(nameUsed);
-				const renamed = new Map([
-					...(dep.renamedTypes ?? []),
-					...(dep.renamedValues ?? []),
-				]);
-				checker.addPackageNamespace(
-					nameUsed,
-					dep.exportedSymbols,
-					dep.exportedTypes,
-					dep.target,
-					dep.exportedConsts,
-					dep.exportedKinds,
-					p._filename ?? null,
-					dep.reachedTypes,
-					renamed,
-					dep.foreignTypes,
-					dep.exportedBoxed,
-				);
-				checker.trackImport(nameUsed, { _line }, p._filename, p._source, {
-					name: dep.pkgName,
-					path,
-				});
+// Validates the non-local import target rules for a `wasm` or `both` package:
+// one rule table (src/link/import-errors.js) decides each row. Runs after
+// bindDeclarationImports and before .d.ts binding.
+function checkImportTargets(programs, checker, resolved, pkgTarget, options) {
+	if (pkgTarget !== "wasm" && pkgTarget !== "both") return;
+	for (const [p, spec] of importSpecs(programs)) {
+		const { path, alias } = spec;
+		if (path.startsWith("js:")) {
+			errImportTarget(checker, p, spec, "js-file", { path });
+		} else if (path === "gofront/shared" && pkgTarget === "both") {
+			errImportTarget(checker, p, spec, "shared-both", { path });
+		} else if (
+			!isLocalPath(path) &&
+			!isDeclarationImport(path) &&
+			!EXCLUDED_STDLIB_PACKAGES.has(path) &&
+			(isBuiltinPackage(path) || !resolveStdlibSource(path, options.stdlibRoot))
+		) {
+			// An npm package without types is a dynamic global: the
+			// checker reports it where the name is used.
+			if (
+				!isBuiltinPackage(path) &&
+				resolved.get(path) === null &&
+				alias !== "."
+			) {
+				errImportTarget(checker, p, spec, "npm-untyped", { path });
+			} else if (!isBuiltinPackage(path)) {
+				errImportTarget(checker, p, spec, "npm-typed", { path });
+			} else if (!WASM_SUPPORTED_STDLIB.has(path)) {
+				errImportTarget(checker, p, spec, "stdlib-unsupported", { path });
 			}
 		}
+	}
+}
+
+// Binds the declaration imports of every program — local `js:` .d.ts files and
+// npm packages with types.
+function bindDtsImports(programs, checker, resolved, jsImports, fromDir) {
+	// js: prefix — local .d.ts files, bound in the file that imports them
+	const localDts = new Map();
+	// What each file's imports declare, merged into one set of definitions per
+	// file (a name declared by two imports merges as TypeScript merges it).
+	const declared = new Map();
+	for (const [p, { path, alias }] of importSpecs(programs)) {
+		if (!path.startsWith("js:") || alias === "_") continue;
+		const dtsPath = join(fromDir, path.slice(3));
+		if (!localDts.has(dtsPath)) {
+			try {
+				localDts.set(dtsPath, parseDts(readFileSync(dtsPath, "utf8")));
+			} catch (e) {
+				throw new CompileError([
+					new Error(`Cannot read '${dtsPath}': ${e.message}`),
+				]);
+			}
+		}
+		declared.set(p, [...(declared.get(p) ?? []), localDts.get(dtsPath)]);
+	}
+
+	// npm packages with types, likewise bound per importing file
+	for (const [path, info] of resolved) {
+		if (info) jsImports.set(path, [...info.values.keys()]);
+	}
+	for (const p of programs) {
+		for (const [, { path, alias }] of importSpecs([p])) {
+			const info = alias === "_" ? null : resolved.get(path);
+			if (info) declared.set(p, [...(declared.get(p) ?? []), info]);
+		}
+		if (declared.has(p)) {
+			const { types, values } = mergeDts(declared.get(p));
+			checker.addDefinitions(types, values, { file: p._filename ?? null });
+		}
+	}
+	bindUntypedImports(programs, resolved, checker);
+}
+
+// Compiles and binds the local GoFront packages (./subdir) each program
+// imports; a package reached through several files or paths is compiled once.
+// The target rules consult the table per dependency — dep.target only exists
+// after the dependency compiled.
+function bindLocalPackages(
+	programs,
+	checker,
+	fromFile,
+	fromDir,
+	bundledPackages,
+	preambles,
+	bundledDirs,
+	options,
+) {
+	const pkgName = checker.pkgName ?? programs[0]?.pkg?.name ?? "main";
+	for (const [p, spec] of importSpecs(programs)) {
+		const { path, alias } = spec;
+		if (!isLocalPath(path)) continue;
+		const depDir = resolveGwDir(path, fromFile);
+		if (!depDir) {
+			log.warn(`cannot find local package '${path}' relative to ${fromDir}`);
+			continue;
+		}
+		// Diamond imports: a package reached through several paths is
+		// compiled once per build so its exported types keep their
+		// identity across every importer, and emitted only once.
+		const depKey = resolve(depDir);
+		const alreadyBundled = bundledDirs.has(depKey);
+		bundledDirs.add(depKey);
+		const depCache = options.depCache ?? new Map();
+		let dep = depCache.get(depKey);
+		if (!dep) {
+			try {
+				dep = compileDir(depDir, {
+					...options,
+					bundledDirs,
+					depCache,
+					isDependency: true,
+				});
+			} catch (e) {
+				// Tag the failing package (innermost wins) so callers can tell
+				// a dependency's error from the importer's own.
+				if (e instanceof CompileError && !e.packageDir) e.packageDir = depKey;
+				throw e;
+			}
+			depCache.set(depKey, dep);
+		}
+		if (!alreadyBundled) preambles.push(dep);
+		options.importTokens?.push(`dep:${depKey}@${dep.summary}`);
+		// A dependency that hands out `&xs[i]` makes whole-element
+		// stores in this package write in place too.
+		if (dep.elemAddrTaken) checker.depElemAddrTaken = true;
+
+		// Target import rules for local packages — the table decides them;
+		// dep.target only exists after the dependency compiled above.
+		if (dep.target === "js") {
+			errImportTarget(checker, p, spec, "local-js", {
+				pkgName,
+				depName: dep.pkgName,
+			});
+		} else if (dep.target === "wasm") {
+			errImportTarget(checker, p, spec, "local-wasm", {
+				pkgName,
+				depName: dep.pkgName,
+			});
+		}
+
+		if (alias === "_") continue;
+		// The reachability closure resolves `pkg.Name` and dot-imported
+		// names against this package.
+		noteLocalImport(p, alias ?? dep.pkgName, alias === ".", depKey);
+		if (alias === ".") {
+			if (!p._generated) {
+				renameDotImportedTypes(
+					p,
+					dep.renamedTypes,
+					options.typeOwners,
+					fromDir,
+					programs,
+				);
+				renameDotImportedValues(p, dep.renamedValues, programs);
+			}
+			// A dot import binds only what the package exports.
+			const bind = p._generated ? (m) => m : exportedEntries;
+			checker.addDefinitions(
+				bind(dep.exportedTypes),
+				bind(dep.exportedSymbols),
+				{
+					external: false,
+					consts: bind(dep.exportedConsts),
+					kinds: dep.exportedKinds,
+					file: p._filename ?? null,
+					reached: p._generated ? dep.reachedTypes : withUnexportedTypes(dep),
+					foreign: dep.foreignTypes,
+					boxed: dep.exportedBoxed,
+				},
+			);
+			continue;
+		}
+		const nameUsed = alias ?? dep.pkgName;
+		bundledPackages.add(nameUsed);
+		const renamed = new Map([
+			...(dep.renamedTypes ?? []),
+			...(dep.renamedValues ?? []),
+		]);
+		checker.addPackageNamespace(
+			nameUsed,
+			dep.exportedSymbols,
+			dep.exportedTypes,
+			dep.target,
+			dep.exportedConsts,
+			dep.exportedKinds,
+			p._filename ?? null,
+			dep.reachedTypes,
+			renamed,
+			dep.foreignTypes,
+			dep.exportedBoxed,
+		);
+		checker.trackImport(
+			nameUsed,
+			{ _line: spec._line },
+			p._filename,
+			p._source,
+			{
+				name: dep.pkgName,
+				path,
+			},
+		);
 	}
 }
 
@@ -806,13 +783,11 @@ function exportedEntries(map) {
 // each import whose directory resolveImports will find.
 function* localImports(programs, pkgDir) {
 	const fromFile = join(pkgDir, "_dummy.go");
-	for (const program of programs)
-		for (const imp of program.imports ?? [])
-			for (const spec of imp.imports) {
-				if (!isLocalPath(spec.path)) continue;
-				const dir = resolveGwDir(spec.path, fromFile);
-				if (dir) yield { dir: resolve(dir), program, spec };
-			}
+	for (const [program, spec] of importSpecs(programs)) {
+		if (!isLocalPath(spec.path)) continue;
+		const dir = resolveGwDir(spec.path, fromFile);
+		if (dir) yield { dir: resolve(dir), program, spec };
+	}
 }
 
 // The parsed files of the dependency in `dir`, as compileDir would read them;
@@ -889,7 +864,7 @@ function buildPackageGraph(rootKey, rootPrograms, options) {
 // the root) to a target, replacing the `//gofront:target` directive.
 const PACKAGE_TARGETS = new Set(["js", "wasm", "both"]);
 
-export function resolvePackageTarget(declared, pkgDir, options = {}) {
+function resolvePackageTarget(declared, pkgDir, options = {}) {
 	if (options.forceTarget) return options.forceTarget;
 	const overrides = options.targetOverrides;
 	if (!overrides || !options.rootDir) return declared;
@@ -1225,11 +1200,9 @@ export function compileFiles(files, options = {}) {
 // The `.d.ts` files the package's `js:` imports name.
 function dtsInputs(programs, fromDir) {
 	const dts = [];
-	for (const p of programs)
-		for (const imp of p.imports ?? [])
-			for (const { path, alias } of imp.imports)
-				if (path.startsWith("js:") && alias !== "_")
-					dts.push(join(fromDir, path.slice(3)));
+	for (const [, { path, alias }] of importSpecs(programs))
+		if (path.startsWith("js:") && alias !== "_")
+			dts.push(join(fromDir, path.slice(3)));
 	return dts;
 }
 
@@ -1469,15 +1442,13 @@ function testDriverProgram(options, programs, pkgTarget, fromDir) {
 // element (the one before a `/v2` suffix).
 function importedNames(programs) {
 	const names = new Set();
-	for (const p of programs)
-		for (const decl of p.imports ?? [])
-			for (const imp of decl.imports ?? []) {
-				if (imp.alias && imp.alias !== ".") names.add(imp.alias);
-				const parts = String(imp.path).split("/");
-				names.add(parts.at(-1));
-				if (/^v\d+$/.test(parts.at(-1)) && parts.length > 1)
-					names.add(parts.at(-2));
-			}
+	for (const [, imp] of importSpecs(programs)) {
+		if (imp.alias && imp.alias !== ".") names.add(imp.alias);
+		const parts = String(imp.path).split("/");
+		names.add(parts.at(-1));
+		if (/^v\d+$/.test(parts.at(-1)) && parts.length > 1)
+			names.add(parts.at(-2));
+	}
 	return names;
 }
 
@@ -1547,7 +1518,7 @@ export function compileWasm(source, options = {}) {
 	}
 
 	const res = asInternalError(() =>
-		compileWasmModule([ast], checker, {
+		loadWasmBackend().compileWasmModule([ast], checker, {
 			...rest,
 			exportAll: rest.exportAll ?? true,
 		}),

@@ -4,6 +4,7 @@
 // src/lower/fmt-formatters.js), and holds what those generators share: the
 // imports the spelled code needs and the enumeration of the program's types.
 
+import { importSpecs } from "../parser/import-specs.js";
 import {
 	defaultType,
 	embeddedFieldName,
@@ -133,30 +134,26 @@ function declaredNames(programs) {
 // programs import, however they alias them.
 function localImportNames(programs) {
 	const names = new Set();
-	for (const p of programs)
-		for (const imp of p.imports ?? [])
-			for (const spec of imp.imports)
-				if (spec.path.startsWith(".")) names.add(canonicalName(spec.path));
+	for (const [, spec] of importSpecs(programs))
+		if (spec.path.startsWith(".")) names.add(canonicalName(spec.path));
 	return names;
 }
 
 // Every name an import answers to (its alias, its package name) -> its path.
 function importPaths(programs) {
 	const paths = new Map();
-	for (const p of programs)
-		for (const imp of p.imports ?? [])
-			for (const spec of imp.imports) {
-				if (spec.alias === "_" || spec.alias === ".") continue;
-				paths.set(canonicalName(spec.path), spec.path);
-				if (spec.alias) paths.set(spec.alias, spec.path);
-			}
+	for (const [, spec] of importSpecs(programs)) {
+		if (spec.alias === "_" || spec.alias === ".") continue;
+		paths.set(canonicalName(spec.path), spec.path);
+		if (spec.alias) paths.set(spec.alias, spec.path);
+	}
 	return paths;
 }
 
 // A qualifier whose path is `LOCAL_PACKAGE + pkgName` names a local package the
 // build compiled rather than a package the generated file imports: the checker
 // binds it to that package's types (`bindGeneratedPackage`).
-export const LOCAL_PACKAGE = "@local:";
+const LOCAL_PACKAGE = "@local:";
 
 export const localPackageOf = (path) =>
 	path.startsWith(LOCAL_PACKAGE) ? path.slice(LOCAL_PACKAGE.length) : null;
@@ -210,7 +207,7 @@ export function collectProgramTypes(programs, checker) {
 // letters included (`package café`).
 const STAND_IN = /^(.+)__PKG_([\p{L}\p{Nd}_]+)$/u;
 
-export function renamedStandIn(name) {
+function renamedStandIn(name) {
 	const at = name.indexOf("$$");
 	return `${name.slice(0, at)}__PKG_${name.slice(at + 2)}`;
 }

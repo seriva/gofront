@@ -6,7 +6,8 @@ and what is not supported yet. For the motivation and benchmark numbers see
 [The Hybrid Architecture](../README.md#the-hybrid-architecture-js--wasmgc) in the README.
 
 > **Runtime requirement:** WasmGC needs Node ≥ 22 or a recent Chrome, Firefox or Safari.
-> Pure-JS projects (no `wasm`/`both` packages) keep working on Node 20.
+> GoFront needs Node.js 20.19+ or 22.13+; pure-JS projects (no `wasm`/`both` packages)
+> work on that minimum without needing Node 22.
 
 ---
 

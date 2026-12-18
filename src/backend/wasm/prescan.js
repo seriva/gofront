@@ -56,8 +56,8 @@ export function hasPanicNilUsage(programs, checker) {
 // The kinds `forEachComponentType` descends into.  Equality and hashing see
 // through arrays and struct fields only; a dispatcher can be reached through
 // any type a value is built from.
-export const COMPARABLE_COMPONENTS = new Set(["array", "struct"]);
-export const ALL_COMPONENTS = new Set([
+const COMPARABLE_COMPONENTS = new Set(["array", "struct"]);
+const ALL_COMPONENTS = new Set([
 	"array",
 	"struct",
 	"slice",
@@ -116,7 +116,7 @@ function definedTarget(t, checker) {
 // component kinds in `through`.  `visit` returning true skips that type's
 // components.  Each type (and type name) is visited once, so recursive types
 // terminate.
-export function forEachComponentType(
+function forEachComponentType(
 	goType,
 	checker,
 	visit,

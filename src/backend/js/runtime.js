@@ -1,4 +1,5 @@
 import { MAX_ALLOC_LEN } from "../shared/alloc-limit.js";
+import { u8encLoop } from "../shared/u8enc-loop.js";
 
 // Runtime helpers emitted by the code generator when the corresponding feature is used.
 // Each export is a single JS statement (var __x = __x || function(...){...};) so that
@@ -16,15 +17,7 @@ export const HELPER_U8ENC = `var __u8e = __u8e || new TextEncoder();
 var __u8enc = __u8enc || function(s) {
   const e = __u8e;
   if (s.isWellFormed()) return e.encode(s);
-  const out = [];
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    if (c >= 0xdc80 && c <= 0xdcff && !(i > 0 && (s.charCodeAt(i - 1) & 0xfc00) === 0xd800)) { out.push(c - 0xdc00); continue; }
-    const cp = s.codePointAt(i);
-    if (cp > 0xffff) i++;
-    for (const b of e.encode(String.fromCodePoint(cp))) out.push(b);
-  }
-  return Uint8Array.from(out);
+${u8encLoop("  ", "    ")}
 };`;
 
 // []byte -> string: UTF-8 with U+FFFD for invalid bytes. A typed array is

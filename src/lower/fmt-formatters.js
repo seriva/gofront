@@ -18,6 +18,11 @@
 // code.
 
 import {
+	importAliases,
+	importSpecs,
+	isPackageMemberRef,
+} from "../parser/import-specs.js";
+import {
 	ANY,
 	defaultType,
 	embeddedFieldName,
@@ -838,23 +843,6 @@ function hash(text) {
 	return h.toString(16);
 }
 
-// The names the file imports `fmt` as.
-function fmtAliases(program) {
-	const aliases = new Set();
-	for (const imp of program.imports ?? [])
-		for (const spec of imp.imports)
-			if (spec.path === FMT_PATH && spec.alias !== "_")
-				aliases.add(spec.alias ?? "fmt");
-	return aliases;
-}
-
-const isFmtRef = (node, aliases) =>
-	node.kind === "SelectorExpr" &&
-	node.expr?.kind === "Ident" &&
-	node.expr._type?.kind === "namespace" &&
-	aliases.has(node.expr.name) &&
-	FMT_PRINT_FUNCS.has(node.field);
-
 // The methods of *testing.T, *testing.B and testing.TB that format their
 // operands like Print (Log, Error, Fatal, Skip) or like Printf (the f forms).
 const TESTING_FORMATS = new Set(
@@ -886,15 +874,18 @@ function findSites(programs) {
 	const sites = [];
 	const values = []; // uses that are not calls: the operands are unknown
 	for (const program of programs) {
-		const aliases = fmtAliases(program);
+		const aliases = importAliases(program, FMT_PATH, "fmt");
 		if (aliases.size === 0) continue;
 		const callees = new Set();
 		const refs = [];
 		walkNodes(program.decls, (node) => {
-			if (node.kind === "CallExpr" && isFmtRef(node.func, aliases)) {
+			if (
+				node.kind === "CallExpr" &&
+				isPackageMemberRef(node.func, aliases, FMT_PRINT_FUNCS)
+			) {
 				sites.push({ call: node, program });
 				callees.add(node.func);
-			} else if (isFmtRef(node, aliases)) {
+			} else if (isPackageMemberRef(node, aliases, FMT_PRINT_FUNCS)) {
 				refs.push(node);
 			}
 		});
@@ -924,9 +915,7 @@ function hasJsonTargetNotPointer(programs) {
 	let found = false;
 	for (const program of programs) {
 		if (
-			!(program.imports ?? []).some((imp) =>
-				imp.imports.some((spec) => spec.path === JSON_PATH),
-			)
+			![...importSpecs([program])].some(([, spec]) => spec.path === JSON_PATH)
 		)
 			continue;
 		walkNodes(program.decls, (node) => {

@@ -1,7 +1,7 @@
 # Faster Builds, Faster Startup & a Smaller Compiler — Design Plan
 
 **Version:** v2.3.0  
-**Status:** Draft  
+**Status:** Completed (2026-12-18)  
 **Base branch:** main  
 **Related:** Source: compiler audit 2026-12-17 on `main` `aa79a93d` (CPU profiles of `build example/{preact,hybrid,gom}`, `check example/...`, a warm WASM `fmt` compile loop and `test/unit/builtins/json.test.js`; static import graph of `src/index.js`; exact and identifier-normalised duplicate-window scans; export-use and function-length scans; full unit suite 9,618/9,618 passing in 94 s). Predecessors: [size-and-speed-plan.md](size-and-speed-plan.md) (its deferred rows — WASM link/emission caching, fusing the WASM pre-scans — stay deferred, re-measured below), [build-and-test-speed-plan.md](build-and-test-speed-plan.md).  
 **Release note:** Production builds (`gofront build`, which minifies by default) are about 20% faster on large apps, and every `gofront` command starts about 30 ms sooner because the WebAssembly backend and the dev-server, test-runner, vendor and PWA modules now load only when used. GoFront now needs Node.js 20.19 or newer (or 22.13 or newer on the 22 line).  
@@ -19,6 +19,7 @@ The minifier that every `gofront build` runs assembles its output by string conc
 - Byte-identical output in every phase: `for e in example/*/; do node src/index.js build "$e" -o "/tmp/qss/$(basename $e)" --emit-wat; done; sha256sum /tmp/qss/*/app.*` and `node test/perf/bundle-size.js` print the same hashes/sizes on the phase base and head (recorded in each PR body). Only `example/hybrid` emits `app.wasm`, so every phase that touches `src/backend/wasm/` (2, 3, 5–9) also runs the WASM corpus check from Verified Gaps (*Byte-identity baseline*): every module hash the base's `test/unit/wasm/*.test.js` produce is produced on head (`comm -23 base head` empty).
 - Speed, best of 5 on the same machine, base `aa79a93d` vs plan head (recorded in the Phase 1 and Phase 2 PR bodies): `node src/index.js build example/preact -o /tmp/qss-p` ≥ 15% faster (base 1,210 ms; prototype 959 ms); `node src/index.js --version` ≥ 15 ms faster (base 115 ms; WASM-only prototype 96 ms); `node src/index.js build example/webgl -o /tmp/qss-w` ≥ 5% faster (base 254 ms; prototype 233 ms).
 - Size: `git diff --shortstat aa79a93d..feat/quality-speed-size -- src/` shows ≥ 1,500 more deletions than insertions, of which ≥ 1,200 under `src/backend/wasm/` after Phase 7.
+  - **Not met (2026-12-18):** final branch `src/` −893 net (4,255+ / 5,148−), `src/backend/wasm/` −1,052 (3,436+ / 4,488−). Emitter conversion deleted less than the prototype estimate; phases 8–11 added named-field/lint code. WASM shortfall accepted 2026-12-17 (at −901); `src/` shortfall recorded, not met.
 - Structure: `resolveImports` (`src/compiler.js`) ≤ 80 lines; `node scripts/check-layers.js` fails on an export no other file imports (Phase 11).
 
 ---
@@ -191,139 +192,143 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
 ## Implementation Tasks
 
 ### Phase 1: Minifier and test-runner (roots `minifier-rope-flatten`, `minifier-regex-per-char`, `testing-signature-copies`)
-- [ ] Task 1.1: Assemble minified output in one pass
+- [x] Task 1.1: Assemble minified output in one pass
   - Files: `src/cli/minifier.js`
   - Test: `test/unit/compiler/minifier.test.js` — "minify is linear in string tokens": minifying 20,000 string-heavy statements (`const aN = "sN" + x + "t";`) takes < 8× as long as 5,000 (base: 33.5 ms → 4,520 ms, 135×; at 500 → 2,000 base is only 5× and would not fail); plus byte-identical output on every example's unminified bundle
   - Done when: the test passes; `build example/preact` ≥ 15% faster than base (PR body)
-- [ ] Task 1.2: Char-class table in the minifier tokenizer
+- [x] Task 1.2: Char-class table in the minifier tokenizer
   - Files: `src/cli/minifier.js`
   - Test: `test/unit/compiler/minifier-stdlib.test.js` — tokens of the stdlib JS and of non-ASCII identifiers/whitespace (` `, `ü`) are unchanged
   - Done when: byte-identical example bundles; tokenize on the preact bundle ≥ 30% faster than 21.0 ms (PR body)
-- [ ] Task 1.3: One `testing.X` parameter rule for test discovery
+- [x] Task 1.3: One `testing.X` parameter rule for test discovery
   - Files: `src/cli/test-runner.js`
   - Test: `test/unit/cli/test-runner.test.js` — `Test*`/`Benchmark*`/`TestMain` with `*testing.T`, `*T` (dot import), value `testing.T`, wrong arity and wrong type are classified as today
   - Done when: the three predicates share one helper; the test passes
 
 ### Phase 2: Load the WASM backend and CLI subcommand modules on demand (root `eager-module-graph`)
-- [ ] Task 2.1: Async-load dev server, test runner, vendor bundler and PWA generator
+- [x] Task 2.1: Async-load dev server, test runner, vendor bundler and PWA generator
   - Files: `src/cli/cli-core.js`
   - Test: `test/unit/cli/cli.test.js` — the static import closure of `src/index.js` excludes `src/cli/{dev-server,test-runner,vendor,pwa}.js`; and `isGoFrontWasm` is imported from `src/backend/wasm/encode.js`
   - Done when: the test passes; `gofront dev`, `test`, `prep`, `build` behave as before (existing `test/unit/cli/*.test.js`)
-- [ ] Task 2.2: Load the WASM backend on first WASM compile
+- [x] Task 2.2: Load the WASM backend on first WASM compile
   - Files: `src/link/wasm.js`, `src/compiler.js`, `package.json` (+ the Node line in `README.md:110` and `docs/hybrid-wasm.md:9`)
   - Test: `test/unit/cli/cli.test.js` — the static import closure of `src/index.js` holds no `src/backend/wasm/` module except `encode.js`; in a child `node --import <hook>` process (`spawnSync`; the hook is a `module.registerHooks` resolve hook counting `/src/backend/wasm/` URLs, as in Verified Gaps — the test worker itself has the backend loaded through `helpers.js`), a JS-only `compileFiles` call resolves none, a `wasm` one resolves the backend
   - Done when: the test passes; `--version` ≥ 15 ms and `build example/webgl` ≥ 5% faster than base (PR body); `engines.node` is `^20.19.0 || >=22.13.0` and the README/docs Node minimum says 20.19 / 22.13 (WasmGC still 22+)
 
 ### Phase 3: Shared import-spec and package-reference helpers (roots `import-spec-iteration`, `package-alias-detection`, `json-entry-clones`)
-- [ ] Task 3.1: `importSpecs`/`importAliases` in the parser layer
+- [x] Task 3.1: `importSpecs`/`importAliases` in the parser layer
   - Files: `src/parser/import-specs.js` (new), `src/resolver.js`, `src/compiler.js`
   - Test: `test/unit/compiler/imports.test.js` — `importSpecs` yields every `[program, spec]` in order and tolerates a program without `imports`; `importAliases` returns the alias, the default name, nothing for `_`/`.`
   - Done when: `resolver.js` re-uses the moved generator and `resolveAll` takes specs; every `compiler.js` site (`:503` via `resolveAll`, `:537,597,620,645,811,1230,1474`) uses the helpers; `grep -rnE "\b(imp|decl)\??\.imports\b" src/compiler.js src/resolver.js` prints nothing
-- [ ] Task 3.2: One-line spec loops in the link, lowering, checker and WASM layers
+- [x] Task 3.2: One-line spec loops in the link, lowering, checker and WASM layers
   - Files: `src/link/stdlib.js` (`:406,808,888`), `src/lower/gen-types.js` (`:138,148`), `src/typechecker/index.js` (`:871,1051`), `src/backend/wasm/index.js` (`:847`, dropping the unreachable `?? [decl]`) — four one-line edits, one commit
   - Test: existing `test/unit/compiler/{imports,embed-manifest}.test.js`, `test/unit/wasm/shared.test.js`, plus a new `imports.test.js` case: a grouped `import ( "embed"; s "strings" )` file with a `//go:embed` directive compiles as today (the `embed` check at `typechecker/index.js:871` reads the second spec of a group)
   - Done when: `grep -rnE "\b(imp|decl)\??\.imports\b" src/link src/lower/gen-types.js src/typechecker src/backend` prints nothing
-- [ ] Task 3.3: The three alias/ref detectors
+  - **Deviation:** `src/backend/wasm/index.js` (`addSharedHelperDecls`, `gofront/shared` check) keeps its own spec walk — `test/unit/wasm/encode.test.js` bars the wasm backend from importing `parser/`, stricter than the layer model. The unreachable `?? [decl]` still went. The greps here and in Task 3.3 list that one site.
+- [x] Task 3.3: The three alias/ref detectors
   - Files: `src/lower/errors-as.js`, `src/lower/fmt-formatters.js`, `src/lower/json-codecs.js`
   - Test: `test/unit/builtins/json.test.js` — the aliased `f "fmt"`/`j "encoding/json"`/`e "errors"` program prints `{"x":3} 3 true  1.50|{3}` on `both`, `wasm` and `js`
   - Done when: `errorsAliases`, `fmtAliases`, `jsonAliases`, `isAsRef`, `isFmtRef`, `isJsonRef` are gone; `grep -rnE "\b(imp|decl)\??\.imports\b" src` lists only `src/parser/import-specs.js`
-- [ ] Task 3.4: One decode body and one encode tail for JSON entries
+- [x] Task 3.4: One decode body and one encode tail for JSON entries
   - Files: `src/lower/json-codecs.js`
   - Test: `test/unit/builtins/json-advanced.test.js` — `json.Unmarshal` and `Decoder.Decode` into a static type, `any` and an invalid target, and `Marshal`/`Encoder.Encode` of static and `any` values, on `both` and `wasm`
   - Done when: generated Go for every entry is byte-identical (examples + bundle sizes)
+  - **Deviation:** the planned `json-advanced.test.js` matrix was not added; the byte-identity check stood in. Review re-ran the matrix (Unmarshal/Decode into static, `any`, non-pointer; Marshal/Encode static and `any`) on `js`/`both`/`wasm`: output identical to base.
 
 ### Phase 4: One import target rule table (root `scattered-import-target-rules`)
-- [ ] Task 4.1: Shared `errAtImport`
+- [x] Task 4.1: Shared `errAtImport`
   - Files: `src/link/import-errors.js` (new), `src/link/stdlib.js`, `src/resolver.js`
   - Test: `test/unit/compiler/targets.test.js` — each import diagnostic names the importing file and the spec's line:col (positions for an import in the second file of a package)
   - Done when: no `const saved = [checker._currentFile` and no `line: line ?? _line` remain in `src/link/stdlib.js` or `src/resolver.js` (the five `compiler.js` copies go in Task 4.2)
-- [ ] Task 4.2: `IMPORT_TARGET_RULES` for every wasm/both import restriction
+- [x] Task 4.2: `IMPORT_TARGET_RULES` for every wasm/both import restriction
   - Files: `src/link/import-errors.js`, `src/compiler.js`, `src/resolver.js`
   - Test: `test/unit/compiler/targets.test.js` — table test, one row per rule (`js:` file, typed npm, untyped npm deferred to use, js-only stdlib, unsupported stdlib, `gofront/shared` in `both`, `gofront/<web>` in `wasm`, local `js` into `wasm`/`both`, local `wasm` into `both`): `assertErrorContains` with today's exact message and blocker
   - Done when: the four deciders consult the table; messages, positions and emission order unchanged; `grep -rn "const saved = \[checker._currentFile\|line: line ?? _line" src` lists only `src/link/import-errors.js`
-- [ ] Task 4.3: Split `resolveImports`
+- [x] Task 4.3: Split `resolveImports`
   - Files: `src/compiler.js`
   - Test: existing `test/unit/compiler/{imports,packages,packages-cross,web-packages}.test.js`
   - Done when: `resolveImports` ≤ 80 lines driving `checkImportTargets`, `bindDtsImports`, `bindLocalPackages`
 
 ### Phase 5: IR builders and the core emitters (root `verbose-ir-emission`)
-- [ ] Task 5.1: `ir.js` builders and `FunctionEmitter.ops`
+- [x] Task 5.1: `ir.js` builders and `FunctionEmitter.ops`
   - Files: `src/backend/wasm/ir.js` (new), `src/backend/wasm/emit.js`
   - Test: `test/unit/wasm/ir.test.js` (new) — every builder returns the field set `encode.js` checks for its op (encoded through `encodeModule`); `ops("block", lget(0), "end")` leaves the control stack as three `pushInstruction` calls do
   - Done when: the test passes; nothing else changed
-- [ ] Task 5.2: `emit.js`, `emit-shared.js`, `index.js`
+- [x] Task 5.2: `emit.js`, `emit-shared.js`, `index.js`
   - Files: `src/backend/wasm/emit.js`, `src/backend/wasm/emit-shared.js`, `src/backend/wasm/index.js`
   - Test: `test/unit/wasm/golden.test.js`, `test/unit/wasm/wat.test.js` unchanged
   - Done when: byte-identical examples and `--emit-wat`; no consecutive `pushInstruction` statements left in these files
-- [ ] Task 5.3: WASM natives and the SIMD intrinsics
+- [x] Task 5.3: WASM natives and the SIMD intrinsics
   - Files: `src/backend/wasm/natives.js`, `src/backend/wasm/stdlib/simd.js`
   - Test: `test/unit/compiler/natives.test.js`, `test/unit/wasm/simd.test.js` unchanged
   - Done when: as Task 5.2 for these files
 
 ### Phase 6: IR builders in the statement and expression emitters (root `verbose-ir-emission`)
-- [ ] Task 6.1: `emit-stmts.js`
+- [x] Task 6.1: `emit-stmts.js`
   - Files: `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/wasm/{golden,range_func,defer_recover}.test.js` unchanged
   - Done when: byte-identical examples and `--emit-wat`; no consecutive `pushInstruction` statements left in the file
-- [ ] Task 6.2: `emit-exprs.js`
+- [x] Task 6.2: `emit-exprs.js`
   - Files: `src/backend/wasm/emit-exprs.js`
   - Test: `test/unit/wasm/{golden,scalars,slices}.test.js` unchanged
   - Done when: as Task 6.1 for this file
 
 ### Phase 7: IR builders in the builtin and map emitters (root `verbose-ir-emission`)
-- [ ] Task 7.1: `emit-builtins.js`
+- [x] Task 7.1: `emit-builtins.js`
   - Files: `src/backend/wasm/emit-builtins.js`
   - Test: `test/unit/wasm/{golden,slices,strings_any}.test.js` unchanged
   - Done when: byte-identical examples and `--emit-wat`; no consecutive `pushInstruction` statements left in the file
-- [ ] Task 7.2: `emit-maps.js`
+- [x] Task 7.2: `emit-maps.js`
   - Files: `src/backend/wasm/emit-maps.js`
   - Test: `test/unit/wasm/{maps,map-keys}.test.js` unchanged
   - Done when: as Task 7.1; `git diff --shortstat aa79a93d -- src/backend/wasm` shows ≥ 1,200 net deleted lines
+  - **Not met:** −901 at Phase 7 head; shortfall accepted 2026-12-17. Final branch −1,052 (see Done means).
 
 ### Phase 8: Named map layout (root `magic-map-field-indices`)
-- [ ] Task 8.1: `MAP_FIELD`/`ENTRY_FIELD` from the layout
+- [x] Task 8.1: `MAP_FIELD`/`ENTRY_FIELD` from the layout
   - Files: `src/backend/wasm/module-emitter.js`
   - Test: `test/unit/wasm/maps.test.js` — `getMapType` field order equals `MAP_FIELD`/`ENTRY_FIELD` index order
   - Done when: `getMapType` builds both structs from the constants
-- [ ] Task 8.2: Named fields and entry accessors in `emit-maps.js`
+- [x] Task 8.2: Named fields and entry accessors in `emit-maps.js`
   - Files: `src/backend/wasm/emit-maps.js`
   - Test: `test/unit/wasm/{maps,map-keys}.test.js` (insert, delete, grow/rehash, iteration order, clear) unchanged
   - Done when: no numeric `fieldIndex` on a map or entry struct remains in the file; the 9 `entries[idx]` loads use `_mapEntryAt`; byte-identical output
-- [ ] Task 8.3: Map accesses outside `emit-maps.js`
+- [x] Task 8.3: Map accesses outside `emit-maps.js`
   - Files: `src/backend/wasm/emit-stmts.js`, `src/backend/wasm/emit-builtins.js`
   - Test: `test/unit/wasm/range_func.test.js` range-over-map order and `clear(m)` cases unchanged
   - Done when: every `struct.get`/`struct.set` (or its Phase 5–7 builder) whose type is `mapInfo.typeIndex` or `mapInfo.entryTypeIndex` in `emit-stmts.js`/`emit-builtins.js` names its field via `MAP_FIELD`/`ENTRY_FIELD` (base: `_emitRangeMapForStmt` `:3652-3827`, e.g. `fieldIndex: 5` at `:3679`); byte-identical output
 
 ### Phase 9: Cloned emitter blocks (root `cloned-emitter-blocks`)
-- [ ] Task 9.1: Range value variables
+- [x] Task 9.1: Range value variables
   - Files: `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/wasm/range_func.test.js` — range over string, array, slice and pointer-to-array with `=`/`:=` and blank value
   - Done when: one helper allocates the value var for `_emitRangeStringForStmt`/`_emitRangeSeqForStmt`; byte-identical output
-- [ ] Task 9.2: Builtin, expression and shared-buffer clones
+- [x] Task 9.2: Builtin, expression and shared-buffer clones
   - Files: `src/backend/wasm/emit-builtins.js`, `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/emit-shared.js`
   - Test: `test/unit/wasm/{slices,shared,traps}.test.js` unchanged
   - Done when: each clone pair/triple in Verified Gaps is one helper; the exact 8-line-window duplicate scan (as in Verified Gaps) reports none of them
-- [ ] Task 9.3: One `u8enc` runtime text
+- [x] Task 9.3: One `u8enc` runtime text
   - Files: `src/backend/js/runtime.js`, `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js` — string with a lone `\xNN` byte crossing the boundary, and `test/unit/compiler/shared-helpers.test.js` (`vm.Script` validation) unchanged
   - Done when: the lone-surrogate loop text (`const out = [];` … `return Uint8Array.from(out);`) is defined once and spliced into both `HELPER_U8ENC` and the glue's `${P}u8enc`; each keeps its own encoder setup and declaration form (user decision 2026-12-17: share the loop only, output stays byte-identical); `app.js` byte-identical with and without `--no-minify`
 
 ### Phase 10: One address-taken scan per function (root `js-address-scan-rescans`)
-- [ ] Task 10.1: Hooked single walk
+- [x] Task 10.1: Hooked single walk
   - Files: `src/lower/boxing.js`, `src/backend/js/index.js`
   - Test: `test/unit/compiler/lower.test.js` — `scanAddressTaken` with a hook calls it once per node; boxed sets for type-parameter and pointer-method receivers unchanged
   - Done when: `_scanAddressTaken` makes one walk
-- [ ] Task 10.2: No rescans of covered function literals
+- [x] Task 10.2: No rescans of covered function literals
   - Files: `src/backend/js/index.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/language/value-semantics.test.js` — a 4-deep nested closure taking `&x` and a package-level `var f = func(){ p := &y … }` box the same variables; wrapping `CodeGen.prototype._scanAddressTaken` (`src/backend/js/index.js`, exported class) records one call per function/method declaration and none for the nested literals of the 4-deep body (a `Proxy` AST would break the node-identity side tables)
   - Done when: byte-identical JS output for the examples
 
 ### Phase 11: Export surface (root `stray-exports`)
-- [ ] Task 11.1: Unexport the 31 local-only exports
+- [x] Task 11.1: Unexport the 31 local-only exports
   - Files: `src/cli/test-runner.js`, `src/lower/json-codecs.js`, `src/backend/wasm/prescan.js` (and the 14 other files listed in Verified Gaps, one task commit)
   - Test: `npm run check` (Biome `noUnusedVariables` then flags any that are dead) and the full suite
   - Done when: the export-use scan (as in Verified Gaps) lists no export used only in its own file
-- [ ] Task 11.2: `check-layers.js` export rule
+- [x] Task 11.2: `check-layers.js` export rule
   - Files: `scripts/check-layers.js`
   - Test: `test/unit/compiler/check-layers.test.js` — a fixture tree with an export no other file imports is reported; one imported by a test, one re-exported through an `export { … }` list, one used via `const { f } = await import("./m.js")` and one via `createRequire(import.meta.url)("./m.js").f` are not; an `EXPORT_ALLOW` entry suppresses it
   - Done when: `node scripts/check-layers.js` passes on the tree and fails on the fixture
+  - **Review fix (2026-12-18):** the first rule matched the export name as a word anywhere, so a comment, string or same-named local hid a stray export. It now resolves import specifiers (named, `export { } from`, `export *`, namespace reads + string lookups, destructured `await import`, `import()`/`createRequire` loads read as `.x`), which unexported 7 more: `instanceId`, `renamedStandIn`, `LexError`, `JS_RESERVED` (+ `names.js` re-export), `SimdEmitter` and `typeStr` re-exports.

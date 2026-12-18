@@ -8,6 +8,7 @@ import {
 	findCrossBackendImports,
 	findLayerGaps,
 	findStaleExemptions,
+	findStrayExports,
 	PENDING_CROSS,
 } from "../../../scripts/check-layers.js";
 import {
@@ -269,6 +270,146 @@ test("used exemptions are not stale", () => {
 	assertEqual(stale.length, 0);
 });
 
+// ── findStrayExports ────────────────────────────────────────
+
+section("Layer guard — findStrayExports");
+
+const STRAY_SRC = { "src/m.js": "export const f = 1;\n" };
+
+test("flags an export used in no other file", () => {
+	const found = findStrayExports(STRAY_SRC, { ...STRAY_SRC });
+	assertEqual(found.map((x) => `${x.file} ${x.name}`).join(","), "src/m.js f");
+});
+
+test("an import in another src file counts as a use", () => {
+	const found = findStrayExports(STRAY_SRC, {
+		...STRAY_SRC,
+		"src/n.js": 'import { f } from "./m.js";\n',
+	});
+	assertEqual(found.length, 0);
+});
+
+test("an import in a test counts as a use", () => {
+	const found = findStrayExports(STRAY_SRC, {
+		"test/m.test.js": 'import { f } from "../src/m.js";\n',
+	});
+	assertEqual(found.length, 0);
+});
+
+test("a re-export through an export list counts as a use", () => {
+	const found = findStrayExports(STRAY_SRC, {
+		"src/bar.js": 'export { f } from "./m.js";\n',
+	});
+	assertEqual(found.length, 0);
+});
+
+test("a destructured dynamic import counts as a use", () => {
+	const found = findStrayExports(STRAY_SRC, {
+		"test/x.test.js": 'const { f } = await import("../src/m.js");\n',
+	});
+	assertEqual(found.length, 0);
+});
+
+test("createRequire member access counts as a use", () => {
+	const found = findStrayExports(STRAY_SRC, {
+		"test/x.test.js":
+			'const m = createRequire(import.meta.url)("../src/m.js");\nm.f;\n',
+	});
+	assertEqual(found.length, 0);
+});
+
+test("a mention in a comment or string is not a use", () => {
+	const found = findStrayExports(STRAY_SRC, {
+		"src/n.js": '// see `f` in m.js\nconst s = "f";\n',
+	});
+	assertEqual(found.map((x) => x.name).join(","), "f");
+});
+
+test("a local of the same name in another file is not a use", () => {
+	const found = findStrayExports(STRAY_SRC, {
+		"src/n.js": "const f = 2;\nexport const g = f;\n",
+	});
+	assertEqual(found.map((x) => x.name).join(","), "f");
+});
+
+test("an import from a different file is not a use", () => {
+	const found = findStrayExports(STRAY_SRC, {
+		"src/n.js": 'import { f } from "./other.js";\n',
+	});
+	assertEqual(found.map((x) => x.name).join(","), "f");
+});
+
+test("a commented-out import is not a use", () => {
+	const found = findStrayExports(STRAY_SRC, {
+		"src/n.js": '// import { f } from "./m.js";\n',
+	});
+	assertEqual(found.map((x) => x.name).join(","), "f");
+});
+
+test("a namespace import counts the members it reads", () => {
+	const src = { "src/m.js": "export const f = 1;\nexport const g = 2;\n" };
+	const found = findStrayExports(src, {
+		"test/x.test.js": 'import * as m from "../src/m.js";\nm.f;\n',
+	});
+	assertEqual(found.map((x) => x.name).join(","), "g");
+});
+
+test("a namespace import counts names it looks up by string", () => {
+	const found = findStrayExports(STRAY_SRC, {
+		"test/x.test.js":
+			'import * as m from "../src/m.js";\nfor (const n of ["f"]) n in m;\n',
+	});
+	assertEqual(found.length, 0);
+});
+
+test("an export-star re-export counts every export as used", () => {
+	const found = findStrayExports(STRAY_SRC, {
+		"src/all.js": 'export * from "./m.js";\n',
+	});
+	assertEqual(found.length, 0);
+});
+
+test("a module loaded through a createRequire-bound function counts its read members", () => {
+	const src = { "src/m.js": "export const f = 1;\nexport const g = 2;\n" };
+	const found = findStrayExports(src, {
+		"src/l.js":
+			'const req = createRequire(import.meta.url);\nexport function load() { return req("./m.js"); }\n',
+		"src/u.js": "load().f;\n",
+	});
+	assertEqual(found.map((x) => x.name).join(","), "g");
+});
+
+test("a query suffix on the specifier still resolves", () => {
+	const found = findStrayExports(STRAY_SRC, {
+		"test/x.test.js": 'const { f } = await import("../src/m.js?fresh");\n',
+	});
+	assertEqual(found.length, 0);
+});
+
+test("an EXPORT_ALLOW entry suppresses the finding", () => {
+	const found = findStrayExports(STRAY_SRC, { ...STRAY_SRC }, { f: "kept" });
+	assertEqual(found.length, 0);
+});
+
+test("a name inside another identifier is not a use", () => {
+	const found = findStrayExports(STRAY_SRC, {
+		"src/n.js": "const foo = 2;\nlet xf = 3;\n",
+	});
+	assertEqual(found.map((x) => x.name).join(","), "f");
+});
+
+test("an exported alias must be imported under its alias", () => {
+	const src = { "src/m.js": "function inner() {}\nexport { inner as f };\n" };
+	const byOld = findStrayExports(src, {
+		"src/n.js": 'import { inner } from "./m.js";\n',
+	});
+	assertEqual(byOld.map((x) => x.name).join(","), "f");
+	const byAlias = findStrayExports(src, {
+		"src/n.js": 'import { f } from "./m.js";\n',
+	});
+	assertEqual(byAlias.length, 0);
+});
+
 // ── Real repository ──────────────────────────────────────────
 
 section("Layer guard — real repository");
@@ -365,6 +506,43 @@ test("the guard script fails on each fixture and passes on the real tree", () =>
 			assertContains(r.stderr, needle);
 		});
 	}
+});
+
+test("the guard script flags a stray export and passes a fixture whose exports are used", () => {
+	const run = (root) =>
+		spawnSync(
+			process.execPath,
+			[join(ROOT, "scripts", "check-layers.js"), ...(root ? [root] : [])],
+			{ encoding: "utf8" },
+		);
+	const rules = '[[layers]]\nname = "all"\npaths = ["src/**"]\norder = 1\n';
+	withTempDir(
+		{
+			".sentrux/rules.toml": rules,
+			"src/m.js": "export const stray = 1;\n",
+		},
+		(dir) => {
+			const r = run(dir);
+			assertEqual(r.status, 1);
+			assertContains(r.stderr, "stray export");
+			assertContains(r.stderr, "src/m.js stray");
+		},
+	);
+	withTempDir(
+		{
+			".sentrux/rules.toml": rules,
+			"src/m.js": "export const f = 1;\n",
+			"src/bar.js": 'export { f } from "./m.js";\n',
+			"src/consumer.js": 'import { f } from "./bar.js";\nconsole.log(f);\n',
+			"test/m.test.js": 'import { f } from "../src/m.js";\n',
+			"test/d.test.js": 'const { f } = await import("../src/m.js");\n',
+			"test/r.test.js":
+				'import { createRequire } from "node:module";\nconst m = createRequire(import.meta.url)("../src/m.js");\nm.f;\n',
+		},
+		(dir) => {
+			assertEqual(run(dir).status, 0);
+		},
+	);
 });
 
 test("a missing root reports the rules file and exits 1 without a stack trace", () => {

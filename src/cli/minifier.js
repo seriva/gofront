@@ -75,6 +75,54 @@ const SPACE_AFTER_KW = new Set([
 // ── Tokenizer ────────────────────────────────────────────────
 // Splits JS source into tokens preserving strings, template literals, and regexes.
 
+// Characters are classified by char code: a 128-entry table for ASCII. The
+// regexes run only for non-ASCII code points, which the identifier and digit
+// classes never match; whitespace is the exception, since JS also treats some
+// non-ASCII code points as whitespace.
+const CHAR_SPACE = 1;
+const CHAR_IDENT_START = 2;
+const CHAR_IDENT_PART = 4;
+const CHAR_DIGIT = 8;
+
+const CHAR_CLASS = new Uint8Array(128);
+for (let c = 0; c < 128; c++) {
+	const ch = String.fromCharCode(c);
+	if (/\s/.test(ch)) CHAR_CLASS[c] |= CHAR_SPACE;
+	if (/[a-zA-Z_$]/.test(ch))
+		CHAR_CLASS[c] |= CHAR_IDENT_START | CHAR_IDENT_PART;
+	if (/[0-9]/.test(ch)) CHAR_CLASS[c] |= CHAR_DIGIT | CHAR_IDENT_PART;
+}
+
+function isSpaceChar(ch) {
+	const c = ch.charCodeAt(0);
+	return c < 128 ? (CHAR_CLASS[c] & CHAR_SPACE) !== 0 : /\s/.test(ch);
+}
+
+function isIdentStartChar(ch) {
+	const c = ch.charCodeAt(0);
+	return c < 128 && (CHAR_CLASS[c] & CHAR_IDENT_START) !== 0;
+}
+
+function isIdentPartChar(ch) {
+	const c = ch.charCodeAt(0);
+	return c < 128 && (CHAR_CLASS[c] & CHAR_IDENT_PART) !== 0;
+}
+
+function isSpaceAt(code, i) {
+	const c = code.charCodeAt(i);
+	return c < 128 ? (CHAR_CLASS[c] & CHAR_SPACE) !== 0 : /\s/.test(code[i]);
+}
+
+function isIdentPartAt(code, i) {
+	const c = code.charCodeAt(i);
+	return c < 128 && (CHAR_CLASS[c] & CHAR_IDENT_PART) !== 0;
+}
+
+function isDigitAt(code, i) {
+	const c = code.charCodeAt(i);
+	return c < 128 && (CHAR_CLASS[c] & CHAR_DIGIT) !== 0;
+}
+
 const THREE_CHAR_OPS = new Set(["===", "!==", "...", ">>>", "**="]);
 const TWO_CHAR_OPS = new Set([
 	"==",
@@ -196,31 +244,30 @@ function _scanTemplateLiteral(code, i, len) {
 	return j;
 }
 
-// Consume digits matching `digit` plus `_` numeric separators.
-function _scanDigits(code, j, len, digit) {
-	while (j < len && (digit.test(code[j]) || code[j] === "_")) j++;
+// Consume digits matching `isDigit` plus `_` numeric separators.
+function _scanDigits(code, j, len, isDigit) {
+	while (j < len && (isDigit(code, j) || code[j] === "_")) j++;
 	return j;
 }
 
 function _scanDecimalNumber(code, j, len) {
-	const digit = /[0-9]/;
-	j = _scanDigits(code, j, len, digit);
+	j = _scanDigits(code, j, len, isDigitAt);
 	if (j < len && code[j] === ".") {
 		j++;
-		j = _scanDigits(code, j, len, digit);
+		j = _scanDigits(code, j, len, isDigitAt);
 	}
 	if (j < len && (code[j] === "e" || code[j] === "E")) {
 		j++;
 		if (j < len && (code[j] === "+" || code[j] === "-")) j++;
-		j = _scanDigits(code, j, len, digit);
+		j = _scanDigits(code, j, len, isDigitAt);
 	}
 	return j;
 }
 
 const RADIX_DIGITS = {
-	x: /[0-9a-fA-F]/,
-	b: /[01]/,
-	o: /[0-7]/,
+	x: (code, i) => /[0-9a-fA-F]/.test(code[i]),
+	b: (code, i) => /[01]/.test(code[i]),
+	o: (code, i) => /[0-7]/.test(code[i]),
 };
 
 function _scanNumber(code, i, len) {
@@ -240,19 +287,19 @@ function _scanNumber(code, i, len) {
 
 function _scanWhitespace(code, i, len) {
 	let j = i + 1;
-	while (j < len && /\s/.test(code[j])) j++;
+	while (j < len && isSpaceAt(code, j)) j++;
 	return j;
 }
 
 function _scanIdent(code, i, len) {
 	let j = i + 1;
-	while (j < len && /[a-zA-Z0-9_$]/.test(code[j])) j++;
+	while (j < len && isIdentPartAt(code, j)) j++;
 	return j;
 }
 
 function _isNumberStart(ch, code, i, len) {
 	return (
-		/[0-9]/.test(ch) || (ch === "." && i + 1 < len && /[0-9]/.test(code[i + 1]))
+		isDigitAt(code, i) || (ch === "." && i + 1 < len && isDigitAt(code, i + 1))
 	);
 }
 
@@ -296,13 +343,13 @@ function tokenize(code) {
 			i = j;
 			continue;
 		}
-		if (/\s/.test(ch)) {
+		if (isSpaceChar(ch)) {
 			const j = _scanWhitespace(code, i, len);
 			tokens.push({ type: "ws", value: code.slice(i, j) });
 			i = j;
 			continue;
 		}
-		if (/[a-zA-Z_$]/.test(ch)) {
+		if (isIdentStartChar(ch)) {
 			const j = _scanIdent(code, i, len);
 			const word = code.slice(i, j);
 			tokens.push({
@@ -384,15 +431,16 @@ function needsSpaceBetween(left, right) {
 }
 
 function compressTokens(tokens) {
-	let out = "";
+	// Assemble in one pass: push parts into an array and join once. `prev` is
+	// the last emitted token and `last` the last emitted character, so the
+	// spacing decisions never read the growing output string — reading its
+	// last character flattened the rope on every string token (quadratic).
+	const parts = [];
+	let prev = null;
+	let last = "";
 
 	for (let i = 0; i < tokens.length; i++) {
 		const tok = tokens[i];
-
-		// Stage 1: strip comments
-		if (tok.type === "comment") continue;
-		// Stage 1: strip whitespace (handled by needsSpaceBetween)
-		if (tok.type === "ws") continue;
 
 		// Preserve strings, templates, regexes verbatim
 		if (
@@ -400,37 +448,32 @@ function compressTokens(tokens) {
 			tok.type === "template" ||
 			tok.type === "regex"
 		) {
-			if (out.length > 0) {
-				const lastChar = out[out.length - 1];
-				// Need space if previous was ident-like
-				if (/[a-zA-Z0-9_$]/.test(lastChar) && tok.type !== "regex") {
-					// Check if preceding token is a keyword needing space
-					const prevTok = findPrevNonWs(tokens, i);
-					if (
-						prevTok &&
-						prevTok.type === "kw" &&
-						SPACE_AFTER_KW.has(prevTok.value)
-					) {
-						out += " ";
-					}
-				}
+			if (
+				parts.length > 0 &&
+				isIdentPartChar(last) &&
+				tok.type !== "regex" &&
+				prev &&
+				prev.type === "kw" &&
+				SPACE_AFTER_KW.has(prev.value)
+			) {
+				parts.push(" ");
 			}
-			out += tok.value;
+			parts.push(tok.value);
+			last = tok.value[tok.value.length - 1];
+			prev = tok;
 			continue;
 		}
 
 		// For all other tokens, check if space is needed
-		if (out.length > 0) {
-			const prevTok = findPrevNonWs(tokens, i);
-			if (prevTok && needsSpaceBetween(prevTok, tok)) {
-				out += " ";
-			}
+		if (parts.length > 0 && prev && needsSpaceBetween(prev, tok)) {
+			parts.push(" ");
 		}
-
-		out += tok.value;
+		parts.push(tok.value);
+		last = tok.value[tok.value.length - 1];
+		prev = tok;
 	}
 
-	return out;
+	return parts.join("");
 }
 
 function findPrevNonWs(tokens, index = tokens.length) {

@@ -26,59 +26,43 @@ export function checkWasmRuntime(version = process.version) {
 	);
 }
 
-export function isTestFunc(decl) {
-	if (decl.kind !== "FuncDecl") return false;
-	if (!decl.name.startsWith("Test")) return false;
-	if (decl.name === "TestMain") return false;
+// One parameter rule for Go's testing package: the single parameter is a
+// `*testing.X` — or, under a dot-import, `*X` or a bare `X` — where X is the
+// kind of test function being discovered (T, B or M). Shared by the three
+// discovery predicates below.
+function hasTestingParam(decl, letter) {
 	if (decl.params?.length !== 1) return false;
 	const pType = decl.params[0].type;
 	if (
 		pType?.kind === "PointerType" &&
-		(pType.base?.name === "testing.T" || pType.base?.name === "T")
+		(pType.base?.name === `testing.${letter}` || pType.base?.name === letter)
 	)
 		return true;
 	if (
 		pType?.kind === "TypeName" &&
-		(pType.name === "testing.T" || pType.name === "T")
+		(pType.name === `testing.${letter}` || pType.name === letter)
 	)
 		return true;
 	return false;
+}
+
+export function isTestFunc(decl) {
+	if (decl.kind !== "FuncDecl") return false;
+	if (!decl.name.startsWith("Test")) return false;
+	if (decl.name === "TestMain") return false;
+	return hasTestingParam(decl, "T");
 }
 
 export function isBenchmarkFunc(decl) {
 	if (decl.kind !== "FuncDecl") return false;
 	if (!decl.name.startsWith("Benchmark")) return false;
-	if (decl.params?.length !== 1) return false;
-	const pType = decl.params[0].type;
-	if (
-		pType?.kind === "PointerType" &&
-		(pType.base?.name === "testing.B" || pType.base?.name === "B")
-	)
-		return true;
-	if (
-		pType?.kind === "TypeName" &&
-		(pType.name === "testing.B" || pType.name === "B")
-	)
-		return true;
-	return false;
+	return hasTestingParam(decl, "B");
 }
 
 export function isTestMainFunc(decl) {
 	if (decl.kind !== "FuncDecl") return false;
 	if (decl.name !== "TestMain") return false;
-	if (decl.params?.length !== 1) return false;
-	const pType = decl.params[0].type;
-	if (
-		pType?.kind === "PointerType" &&
-		(pType.base?.name === "testing.M" || pType.base?.name === "M")
-	)
-		return true;
-	if (
-		pType?.kind === "TypeName" &&
-		(pType.name === "testing.M" || pType.name === "M")
-	)
-		return true;
-	return false;
+	return hasTestingParam(decl, "M");
 }
 
 // Only programs from *_test.go files are scanned, matching Go. Programs
@@ -97,7 +81,7 @@ export function discoverTests(programs) {
 }
 
 // The `async func Test…` names (js packages only).
-export function discoverAsyncTests(programs) {
+function discoverAsyncTests(programs) {
 	const names = [];
 	for (const p of programs) {
 		if (p._filename && !p._filename.endsWith("_test.go")) continue;
@@ -109,7 +93,7 @@ export function discoverAsyncTests(programs) {
 	return names;
 }
 
-export function discoverBenchmarks(programs) {
+function discoverBenchmarks(programs) {
 	const benchNames = [];
 	for (const p of programs) {
 		if (p._filename && !p._filename.endsWith("_test.go")) continue;
@@ -122,7 +106,7 @@ export function discoverBenchmarks(programs) {
 	return benchNames;
 }
 
-export function discoverTestMain(programs) {
+function discoverTestMain(programs) {
 	for (const p of programs) {
 		if (p._filename && !p._filename.endsWith("_test.go")) continue;
 		for (const d of p.decls) {

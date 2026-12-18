@@ -1,11 +1,16 @@
 // GoFront test suite — built-in minifier
 
+import { listExamples } from "../../../scripts/build-examples.js";
 import { minify } from "../../../src/cli/minifier.js";
 import {
 	assert,
 	assertContains,
 	assertEqual,
+	checkSyntax,
 	compile,
+	compileDir,
+	join,
+	ROOT,
 	runJs,
 	section,
 	test,
@@ -489,4 +494,58 @@ test("folds binary and octal literal arithmetic", () => {
 
 test("leaves numeric separator arithmetic unfolded", () => {
 	assertEqual(minify("x = 1_000 + 1;"), "x=1_000+1;");
+});
+
+// ── Scaling and real-world bundles ───────────────────────────
+
+section("Minifier — scaling");
+
+test("minify is linear in string tokens", () => {
+	const statements = (n) => {
+		let code = "";
+		for (let i = 0; i < n; i++) code += `const a${i} = "s${i}" + x + "t";\n`;
+		return code;
+	};
+	const timeMinify = (code) => {
+		const start = performance.now();
+		minify(code);
+		return performance.now() - start;
+	};
+	const small = statements(5000);
+	const big = statements(20000);
+	timeMinify(statements(500)); // warm up the tokenizer and the JIT
+	// Best of 3 interleaved runs per size: CI runners share cores and the suite
+	// runs in parallel workers, so single wall-clock samples swing with
+	// preemption and GC — a loaded 4-core box measured ratios up to 8x for
+	// linear assembly. Base (quadratic assembly) still measures 60-90x, so 16x
+	// stays a tight linearity bound.
+	let smallMs = Infinity;
+	let bigMs = Infinity;
+	for (let i = 0; i < 3; i++) {
+		smallMs = Math.min(smallMs, timeMinify(small));
+		bigMs = Math.min(bigMs, timeMinify(big));
+	}
+	assert(
+		bigMs < smallMs * 16,
+		`20,000 statements took ${bigMs.toFixed(1)} ms vs ${smallMs.toFixed(1)} ms for 5,000 — ` +
+			"output assembly must be linear (string flattening made it ~80-135x slower)",
+	);
+});
+
+section("Minifier — example bundles");
+
+test("every example's minified bundle is byte-identical across runs and parses", () => {
+	for (const name of listExamples(ROOT)) {
+		const { js } = compileDir(join(ROOT, "example", name, "src"));
+		const first = minify(js);
+		const second = minify(js);
+		assert(
+			first === second,
+			`${name}: minify must be byte-identical across runs`,
+		);
+		assert(
+			checkSyntax(first, name) === null,
+			`${name}: minified bundle must parse`,
+		);
+	}
 });

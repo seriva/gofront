@@ -28,8 +28,19 @@ function findNodeModules(startDir) {
 
 import { parseDeclarationPackage } from "./dts-parser.js";
 import { fileStamp } from "./file-stamp.js";
+import { atImport, errImportTarget, importNode } from "./link/import-errors.js";
+import { importSpecs } from "./parser/import-specs.js";
 import { EXCLUDED_STDLIB_PACKAGES } from "./typechecker/stdlib/excluded.js";
 import { STDLIB_PACKAGES } from "./typechecker/types.js";
+
+// Re-exported so compiler.js and link/stdlib.js reach the import-error API
+// through this module: both already import it, and a direct edge to
+// link/import-errors.js would push each past sentrux's fan-out threshold.
+export {
+	errAtImport,
+	errImportTarget,
+	importNode,
+} from "./link/import-errors.js";
 
 // Returns true for local relative paths (`.`, `..`, or start with ./ or ../)
 export function isLocalPath(importPath) {
@@ -74,7 +85,7 @@ export function isDeclarationImport(importPath) {
 
 // The declaration file of the `gofront/` import `importPath`, or null.
 // `root` replaces stdlib/ (tests use a temporary tree).
-export function resolveDeclarationFile(importPath, root = null) {
+function resolveDeclarationFile(importPath, root = null) {
 	const name = DECLARATION_PATH_RE.exec(importPath)?.[1];
 	if (!name) return null;
 	const file = join(
@@ -164,7 +175,7 @@ function resolveImport(importPath, fromFile) {
 // The Go name an untyped npm import binds: its alias, else the last path
 // element with characters that cannot be in an identifier replaced by `_`.
 // Returns null for blank (`_`) and dot (`.`) imports, which bind no name.
-export function untypedImportName(path, alias = null) {
+function untypedImportName(path, alias = null) {
 	if (alias === "_" || alias === ".") return null;
 	const name =
 		alias ??
@@ -175,23 +186,16 @@ export function untypedImportName(path, alias = null) {
 	return /^[0-9]/.test(name) ? `_${name}` : name;
 }
 
-// The imports of `programs` as [program, spec] pairs.
-function* importSpecs(programs) {
-	for (const p of programs)
-		for (const imp of p.imports)
-			for (const spec of imp.imports) yield [p, spec];
-}
-
 // Binds every import of `programs` that `resolveAll` found no types for (a
 // `null` entry) as a JS-dynamic `any` global in its own file on `checker`, and
 // tracks it so an unused one is reported.
 export function bindUntypedImports(programs, resolved, checker) {
 	for (const [p, spec] of importSpecs(programs)) {
-		const { path, alias, _line, _col, line, col } = spec;
+		const { path, alias } = spec;
 		const name = alias === "_" ? null : untypedImportName(path, alias);
 		if (!name || resolved.get(path) !== null) continue;
 		checker.defineUntypedImport(name, p._filename ?? null, {
-			node: { _line, _col, line: line ?? _line, col: col ?? _col ?? 1 },
+			node: importNode(spec),
 			source: p._source,
 			pkg: { name: untypedImportName(path), path },
 		});
@@ -222,74 +226,75 @@ export function bindDeclarationImports(programs, checker, target, root = null) {
 	);
 	const files = new Set();
 	for (const [p, spec] of importSpecs(programs)) {
-		const { path, alias, _line, _col, line, col } = spec;
+		const { path, alias } = spec;
 		if (!isDeclarationImport(path)) continue;
-		const node = { _line, _col, line: line ?? _line, col: col ?? _col ?? 1 };
 		const name = DECLARATION_PATH_RE.exec(path)?.[1];
-		const saved = [checker._currentFile, checker._currentSource];
-		checker._currentFile = p._filename ?? null;
-		checker._currentSource = p._source ?? null;
-		const pkg = name && resolveDeclarationFile(path, root) ? name : null;
-		if (!pkg) {
-			checker.err(`unsupported package '${path}'`, node);
-		} else if (target !== "js") {
-			checker.recordBlocker("js: import", path);
-			checker.err(`'${path}' is only available in js packages`, node);
-		} else if (alias === ".") {
-			checker.err(`cannot dot-import '${path}'`, node);
-		} else if (alias !== "_") {
-			for (const f of declarationFiles(pkg, root)) files.add(f);
-			const bound = alias ?? pkg;
-			checker.bindDeclarationPackage(
-				checker.useDeclarationPackage(pkg),
-				bound,
-				p._filename ?? null,
-			);
-			checker.trackImport(bound, node, p._filename ?? null, p._source, {
-				name: pkg,
-				path,
-			});
-		}
-		[checker._currentFile, checker._currentSource] = saved;
+		atImport(checker, p, () => {
+			const pkg = name && resolveDeclarationFile(path, root) ? name : null;
+			if (!pkg) {
+				checker.err(`unsupported package '${path}'`, importNode(spec));
+			} else if (target !== "js") {
+				errImportTarget(checker, p, spec, "web-js-only", { path });
+			} else if (alias === ".") {
+				checker.err(`cannot dot-import '${path}'`, importNode(spec));
+			} else if (alias !== "_") {
+				for (const f of declarationFiles(pkg, root)) files.add(f);
+				const bound = alias ?? pkg;
+				checker.bindDeclarationPackage(
+					checker.useDeclarationPackage(pkg),
+					bound,
+					p._filename ?? null,
+				);
+				checker.trackImport(
+					bound,
+					importNode(spec),
+					p._filename ?? null,
+					p._source,
+					{
+						name: pkg,
+						path,
+					},
+				);
+			}
+		});
 	}
 	return files;
 }
 
-// Given an AST's import list, resolve all imports.
+// Given the import specs of a build's programs (see `importSpecs`), resolve
+// all imports.
 // Returns Map<importPath, { dtsPath, importPath, types, values }>
-export function resolveAll(imports, fromFile, parseDts, stdlibRoot = null) {
+export function resolveAll(specs, fromFile, parseDts, stdlibRoot = null) {
 	const resolved = new Map();
 
-	for (const imp of imports) {
-		for (const { path } of imp.imports) {
-			if (path.startsWith("js:")) continue; // handled separately
-			if (isLocalPath(path)) continue; // local .go packages — handled by compiler
-			if (EXCLUDED_STDLIB_PACKAGES.has(path)) continue; // the checker reports it
-			if (isBuiltinPackage(path)) continue; // built-in stdlib namespaces — always available
-			if (isDeclarationImport(path)) continue; // typed web packages — handled by compiler
-			if (resolveStdlibSource(path, stdlibRoot)) continue; // Go-source stdlib — handled by compiler
+	for (const { path } of specs) {
+		if (path.startsWith("js:")) continue; // handled separately
+		if (isLocalPath(path)) continue; // local .go packages — handled by compiler
+		if (EXCLUDED_STDLIB_PACKAGES.has(path)) continue; // the checker reports it
+		if (isBuiltinPackage(path)) continue; // built-in stdlib namespaces — always available
+		if (isDeclarationImport(path)) continue; // typed web packages — handled by compiler
+		if (resolveStdlibSource(path, stdlibRoot)) continue; // Go-source stdlib — handled by compiler
 
-			if (resolved.has(path)) continue;
+		if (resolved.has(path)) continue;
 
-			const result = resolveImport(path, fromFile);
-			if (!result) {
-				console.error(
-					`gofront: warning: cannot find types for '${path}', treating as any`,
-				);
-				resolved.set(path, null);
-				continue;
-			}
+		const result = resolveImport(path, fromFile);
+		if (!result) {
+			console.error(
+				`gofront: warning: cannot find types for '${path}', treating as any`,
+			);
+			resolved.set(path, null);
+			continue;
+		}
 
-			try {
-				const source = readFileSync(result.dtsPath, "utf8");
-				const { types, values } = parseDts(source);
-				resolved.set(path, { ...result, types, values });
-			} catch (e) {
-				console.error(
-					`gofront: warning: failed to parse '${result.dtsPath}': ${e.message}`,
-				);
-				resolved.set(path, null);
-			}
+		try {
+			const source = readFileSync(result.dtsPath, "utf8");
+			const { types, values } = parseDts(source);
+			resolved.set(path, { ...result, types, values });
+		} catch (e) {
+			console.error(
+				`gofront: warning: failed to parse '${result.dtsPath}': ${e.message}`,
+			);
+			resolved.set(path, null);
 		}
 	}
 

@@ -82,7 +82,7 @@ export function elementAddressTypes(node, out = new Set()) {
 }
 
 // True when `node` itself (not its children) writes to variable `name`.
-export function nodeWritesVar(node, name) {
+function nodeWritesVar(node, name) {
 	const root = (e) => rootIdentName(e) === name;
 	switch (node.kind) {
 		case "AssignStmt":
@@ -103,7 +103,7 @@ export function nodeWritesVar(node, name) {
 // The variable whose address `node` takes without an explicit `&`, or null:
 // a pointer-receiver method call or method value (`v.M()`, `v.M` with
 // `func (*T) M`) takes `&v`, and slicing an array (`a[:]`) aliases it.
-export function implicitAddrRoot(node) {
+function implicitAddrRoot(node) {
 	if (node.kind === "SelectorExpr" && node._type?._ptrRecv === true)
 		return rootIdentName(node.expr);
 	if (node.kind === "SliceExpr" && isArrayTyped(node.expr?._type))

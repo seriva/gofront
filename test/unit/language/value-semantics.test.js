@@ -1,5 +1,6 @@
 // GoFront test suite — Go value semantics for structs/arrays and T vs *T in interfaces
 
+import { CodeGen } from "../../../src/backend/js/index.js";
 import {
 	assert,
 	assertAllTargetsOutput,
@@ -547,6 +548,61 @@ test("&(*p) and (*p).M() on a nil pointer panic", async () => {
 		"CaseNilDerefPanic",
 		"runtime error: invalid memory address or nil pointer dereference\nruntime error: invalid memory address or nil pointer dereference\nruntime error: invalid memory address or nil pointer dereference\nruntime error: invalid memory address or nil pointer dereference\n",
 	);
+});
+
+// A four-deep nested closure takes `&x` at the deepest level, and a
+// package-level literal (outside any function declaration) takes `&y`.
+const NESTED_ADDR_PROGRAM = `package main
+
+var f = func() int {
+	y := 2
+	p := &y
+	*p = 5
+	return y
+}
+
+func main() {
+	x := 1
+	a := func() int {
+		b := func() int {
+			c := func() int {
+				d := func() int {
+					p := &x
+					*p = 9
+					return x
+				}
+				return d()
+			}
+			return c()
+		}
+		return b()
+	}
+	println(a(), f())
+}
+`;
+
+test("nested closures and a package-level literal box the variables they address", () => {
+	const { out } = run(NESTED_ADDR_PROGRAM);
+	assertEqual(out, "9 5");
+});
+
+test("each function body is scanned for taken addresses once, not once per literal", () => {
+	const origScan = CodeGen.prototype._scanAddressTaken;
+	const scanned = [];
+	CodeGen.prototype._scanAddressTaken = function (node, ...rest) {
+		scanned.push(node);
+		return origScan.call(this, node, ...rest);
+	};
+	let js;
+	try {
+		({ js } = compile(NESTED_ADDR_PROGRAM));
+	} finally {
+		CodeGen.prototype._scanAddressTaken = origScan;
+	}
+	// One scan for main's declaration, one for the package-level literal no
+	// parent scan covers, and none for the four literals nested in main's body.
+	assertEqual(scanned.length, 2);
+	assertEqual(runJs(js), "9 5");
 });
 
 section("Interfaces holding T vs *T");

@@ -3,6 +3,7 @@
 
 import assert from "node:assert";
 import { readFileSync } from "node:fs";
+import { CodeGen } from "../../../src/backend/js/index.js";
 import { Lexer } from "../../../src/lexer/lexer.js";
 import * as boundsMod from "../../../src/lower/bounds.js";
 import {
@@ -12,6 +13,7 @@ import {
 import * as genTypes from "../../../src/lower/gen-types.js";
 import {
 	analyzeCaptures,
+	boxKey,
 	comparesToNil,
 	lower,
 	paramEscapes,
@@ -177,6 +179,111 @@ func main() {
 	const fn = ast.decls.find((d) => d.name === "main");
 	const boxed = scanAddressTaken(fn.body);
 	assert.strictEqual(boxed.has("pt"), false);
+});
+
+// Walks the body with its own traversal (Object.keys, no forEachChild) and
+// collects every node matching `pred`, so a test can name the nodes a scan
+// must reach without reusing the scan's own walker.
+function findNodes(body, pred) {
+	const found = [];
+	const visit = (n) => {
+		if (!n || typeof n !== "object") return;
+		if (Array.isArray(n)) {
+			for (const item of n) visit(item);
+			return;
+		}
+		if (pred(n)) found.push(n);
+		for (const key of Object.keys(n)) {
+			if (key.startsWith("_") || key === "kind") continue;
+			visit(n[key]);
+		}
+	};
+	visit(body);
+	return found;
+}
+
+test("lower/boxing: a hooked scanAddressTaken visits every node once", () => {
+	const { ast } = parseSnippet(`
+func main() {
+	x := 1
+	arr := []int{1, 2, 3}
+	m := map[string]int{"a": 1}
+	f := func() int {
+		g := func() { x = 2 }
+		g()
+		return x
+	}
+	_ = arr
+	_ = m
+	_ = f
+}
+`);
+	const fn = ast.decls.find((d) => d.name === "main");
+	let visits = 0;
+	const hooked = scanAddressTaken(
+		fn.body,
+		new Set(),
+		undefined,
+		() => visits++,
+	);
+	let expected = 0;
+	findNodes(fn.body, () => {
+		expected++;
+		return true;
+	});
+	assert.strictEqual(visits, expected);
+	// The hook changes nothing about the boxed set.
+	const plain = scanAddressTaken(fn.body);
+	assert.deepStrictEqual([...hooked], [...plain]);
+});
+
+test("lower/boxing: _scanAddressTaken boxes type parameters and pointer-receiver receivers", () => {
+	const gen = Object.create(CodeGen.prototype);
+	// A type parameter's variable boxes, and its type-parameter name is recorded.
+	const tp = parseSnippet(`
+func take[T any](t T) {
+	p := &t
+	_ = p
+}
+`);
+	const fn = tp.ast.decls.find((d) => d.name === "take");
+	const into = new Set();
+	const tpInto = new Map();
+	gen._scanAddressTaken(fn.body, into, tpInto);
+	const tIdents = findNodes(
+		fn.body,
+		(n) => n.kind === "Ident" && n.name === "t" && n._addressTaken,
+	);
+	assert.strictEqual(tIdents.length, 1);
+	assert.strictEqual(into.size, 1);
+	assert.ok(into.has(boxKey(tIdents[0])));
+	assert.strictEqual(tpInto.size, 1);
+	assert.strictEqual(tpInto.get(boxKey(tIdents[0])), "T");
+	// A pointer-receiver method call on a named scalar boxes its receiver.
+	const ptr = parseSnippet(`
+type Counter int
+
+func (c *Counter) Inc() { *c++ }
+
+func main() {
+	var c Counter
+	c.Inc()
+	_ = c
+}
+`);
+	const mainFn = ptr.ast.decls.find((d) => d.name === "main");
+	const recvInto = new Set();
+	gen._scanAddressTaken(mainFn.body, recvInto, new Map());
+	const calls = findNodes(
+		mainFn.body,
+		(n) =>
+			n.kind === "CallExpr" &&
+			n.func?.kind === "SelectorExpr" &&
+			n.func.field === "Inc",
+	);
+	assert.strictEqual(calls.length, 1);
+	assert.strictEqual(recvInto.size, 1);
+	assert.ok(recvInto.has(boxKey(calls[0].func.expr)));
 });
 
 test("lower/escape: returning scalar field does not escape", () => {

@@ -22,7 +22,7 @@ import {
 	resolve,
 	sep,
 } from "node:path";
-import { isGoFrontWasm } from "../backend/wasm/index.js";
+import { isGoFrontWasm } from "../backend/wasm/encode.js";
 import {
 	CompileError,
 	compileDir,
@@ -31,12 +31,8 @@ import {
 } from "../compiler.js";
 import { copyAssets } from "./asset-manager.js";
 import { colors, formatDiagnostic, log, ms, stamp } from "./colors.js";
-import { createDevServer } from "./dev-server.js";
 import { minify } from "./minifier.js";
 import { loadProjectConfig } from "./project-config.js";
-import { generatePwa } from "./pwa.js";
-import { runTests } from "./test-runner.js";
-import { bundleVendor } from "./vendor.js";
 
 export const GOFRONT_VERSION = JSON.parse(
 	readFileSync(new URL("../../package.json", import.meta.url), "utf8"),
@@ -337,6 +333,8 @@ export function handleInit(targetDir) {
 export async function handlePrep(targetDir, options = {}) {
 	const resolvedTarget = resolve(targetDir);
 	const assets = copyAssets(resolvedTarget, options.assetConfig);
+	// Loaded on demand: only `prep`/`build` need the vendor bundler.
+	const { bundleVendor } = await import("./vendor.js");
 	const vendor = await bundleVendor(resolvedTarget, options.vendorConfig);
 	return { assets, vendor };
 }
@@ -400,7 +398,9 @@ export function parseTestArgs(argv) {
 	};
 }
 
-export function handleTest(targetDir = ".", options = {}) {
+export async function handleTest(targetDir = ".", options = {}) {
+	// Loaded on demand: only `test` needs the test runner.
+	const { runTests } = await import("./test-runner.js");
 	const pattern = parsePackagePattern(targetDir);
 	if (pattern) {
 		const project = detectProject(pattern);
@@ -432,6 +432,7 @@ export function handleTest(targetDir = ".", options = {}) {
 }
 
 async function runTestsRecursive(rootDir, options) {
+	const { runTests } = await import("./test-runner.js");
 	const dirs = findPackageDirs(rootDir);
 	if (dirs.length === 0) {
 		throw new Error(`No .go files found under ${rootDir}`);
@@ -937,6 +938,7 @@ export async function handleBuild(targetDir = ".", options = {}) {
 
 	let vendor = null;
 	try {
+		const { bundleVendor } = await import("./vendor.js");
 		vendor = await bundleVendor(project.projectRoot, {
 			minify: doMinify,
 			...options.vendorConfig,
@@ -955,6 +957,7 @@ export async function handleBuild(targetDir = ".", options = {}) {
 
 	let pwa = null;
 	if (options.pwa) {
+		const { generatePwa } = await import("./pwa.js");
 		pwa = generatePwa(outDir);
 	}
 
@@ -972,8 +975,6 @@ export async function handleBuild(targetDir = ".", options = {}) {
 		wasmOpt: compileResult.wasmOptInfo,
 	};
 }
-
-export { generatePwa };
 
 // ── legacy `gofront <input> [flags]` command ──────────────────
 
@@ -1076,7 +1077,7 @@ export function reportBuild(result) {
 }
 
 // Copy the project's static assets into place; failures only warn.
-export function copyProjectAssets(verbose, projectDir = ".") {
+function copyProjectAssets(verbose, projectDir = ".") {
 	try {
 		const { copied, skipped } = copyAssets(resolve(projectDir));
 		if (verbose && (copied > 0 || skipped > 0)) {
@@ -1437,13 +1438,15 @@ export async function handleDev(targetDir = ".", options = {}) {
 	if (doCopyAssets) copyAssets(project.projectRoot, options.assetConfig);
 
 	const isDir = statSync(srcDir).isDirectory();
-	const devServer =
-		options.serve === false
-			? null
-			: createDevServer(serveDir, port, {
-					...options,
-					silent: options.silent ?? true,
-				});
+	// Loaded on demand: only a served dev run needs the dev server.
+	let devServer = null;
+	if (options.serve !== false) {
+		const { createDevServer } = await import("./dev-server.js");
+		devServer = createDevServer(serveDir, port, {
+			...options,
+			silent: options.silent ?? true,
+		});
+	}
 	const buildConfig = {
 		srcDir,
 		isDir,

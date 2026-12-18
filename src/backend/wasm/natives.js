@@ -12,6 +12,8 @@
 //            arguments (`emitter.emitExpr`, in order) and then the
 //            instructions or the import call, leaving the call's result.
 
+import { call, f64c, i64c, lget, lset, ltee } from "./ir.js";
+
 const EXT = "externref";
 
 export const WASM_NATIVES = new Map();
@@ -34,13 +36,12 @@ const WASM_INTRINSICS = {
 	time_now: {
 		prepare: (mod) => mod.getOrAddFuncImport("env", "time_now_ms", [], ["f64"]),
 		emit: (e) => {
-			e.pushInstruction({
-				op: "call",
-				funcIndex: e.mod.getOrAddFuncImport("env", "time_now_ms", [], ["f64"]),
-			});
-			e.pushInstruction("i64.trunc_sat_f64_s");
-			e.pushInstruction({ op: "i64.const", value: 1000000n });
-			e.pushInstruction("i64.mul");
+			e.ops(
+				call(e.mod.getOrAddFuncImport("env", "time_now_ms", [], ["f64"])),
+				"i64.trunc_sat_f64_s",
+				i64c(1000000n),
+				"i64.mul",
+			);
 		},
 	},
 	// time: the host zone's offset at a Unix time (`env.time_timezone_offset`
@@ -49,20 +50,21 @@ const WASM_INTRINSICS = {
 		prepare: (mod) =>
 			mod.getOrAddFuncImport("env", "time_timezone_offset", ["f64"], ["i32"]),
 		emit: (e) => {
-			e.pushInstruction({ op: "local.get", index: 0 });
-			e.pushInstruction("f64.convert_i64_s");
-			e.pushInstruction({ op: "f64.const", value: 1000 });
-			e.pushInstruction("f64.mul");
-			e.pushInstruction({
-				op: "call",
-				funcIndex: e.mod.getOrAddFuncImport(
-					"env",
-					"time_timezone_offset",
-					["f64"],
-					["i32"],
+			e.ops(
+				lget(0),
+				"f64.convert_i64_s",
+				f64c(1000),
+				"f64.mul",
+				call(
+					e.mod.getOrAddFuncImport(
+						"env",
+						"time_timezone_offset",
+						["f64"],
+						["i32"],
+					),
 				),
-			});
-			e.pushInstruction("i64.extend_i32_s");
+				"i64.extend_i32_s",
+			);
 		},
 	},
 	// os: the host's output, exit and environment (`env.os_*`, always present
@@ -71,29 +73,22 @@ const WASM_INTRINSICS = {
 		prepare: (mod) =>
 			mod.getOrAddFuncImport("env", "os_write", ["i32", EXT], []),
 		emit: (e) => {
-			e.pushInstruction({ op: "local.get", index: 0 });
-			e.pushInstruction("i32.wrap_i64");
-			e.pushInstruction({ op: "local.get", index: 1 });
-			e.pushInstruction({
-				op: "call",
-				funcIndex: e.mod.getOrAddFuncImport(
-					"env",
-					"os_write",
-					["i32", EXT],
-					[],
-				),
-			});
+			e.ops(
+				lget(0),
+				"i32.wrap_i64",
+				lget(1),
+				call(e.mod.getOrAddFuncImport("env", "os_write", ["i32", EXT], [])),
+			);
 		},
 	},
 	os_exit: {
 		prepare: (mod) => mod.getOrAddFuncImport("env", "os_exit", ["i32"], []),
 		emit: (e) => {
-			e.pushInstruction({ op: "local.get", index: 0 });
-			e.pushInstruction("i32.wrap_i64");
-			e.pushInstruction({
-				op: "call",
-				funcIndex: e.mod.getOrAddFuncImport("env", "os_exit", ["i32"], []),
-			});
+			e.ops(
+				lget(0),
+				"i32.wrap_i64",
+				call(e.mod.getOrAddFuncImport("env", "os_exit", ["i32"], [])),
+			);
 		},
 	},
 	os_getenv: hostStrings("os_getenv", 1, [EXT]),
@@ -103,18 +98,19 @@ const WASM_INTRINSICS = {
 		prepare: (mod) =>
 			mod.getOrAddFuncImport("env", "unicode_is", ["i32", "i32"], ["i32"]),
 		emit: (e) => {
-			e.pushInstruction({ op: "local.get", index: 0 });
-			e.pushInstruction({ op: "local.get", index: 1 });
-			e.pushInstruction("i32.wrap_i64");
-			e.pushInstruction({
-				op: "call",
-				funcIndex: e.mod.getOrAddFuncImport(
-					"env",
-					"unicode_is",
-					["i32", "i32"],
-					["i32"],
+			e.ops(
+				lget(0),
+				lget(1),
+				"i32.wrap_i64",
+				call(
+					e.mod.getOrAddFuncImport(
+						"env",
+						"unicode_is",
+						["i32", "i32"],
+						["i32"],
+					),
 				),
-			});
+			);
 		},
 	},
 	unicode_to_upper: hostRune("unicode_to_upper"),
@@ -140,33 +136,23 @@ const WASM_INTRINSICS = {
 		prepare: (mod) =>
 			mod.getOrAddFuncImport("env", "testing_nanotime", [], ["f64"]),
 		emit: (e) => {
-			e.pushInstruction({
-				op: "call",
-				funcIndex: e.mod.getOrAddFuncImport(
-					"env",
-					"testing_nanotime",
-					[],
-					["f64"],
-				),
-			});
-			e.pushInstruction("i64.trunc_sat_f64_s");
+			e.ops(
+				call(e.mod.getOrAddFuncImport("env", "testing_nanotime", [], ["f64"])),
+				"i64.trunc_sat_f64_s",
+			);
 		},
 	},
 	testing_match: {
 		prepare: (mod) =>
 			mod.getOrAddFuncImport("env", "testing_match", [EXT, EXT], ["i32"]),
 		emit: (e) => {
-			e.pushInstruction({ op: "local.get", index: 0 });
-			e.pushInstruction({ op: "local.get", index: 1 });
-			e.pushInstruction({
-				op: "call",
-				funcIndex: e.mod.getOrAddFuncImport(
-					"env",
-					"testing_match",
-					[EXT, EXT],
-					["i32"],
+			e.ops(
+				lget(0),
+				lget(1),
+				call(
+					e.mod.getOrAddFuncImport("env", "testing_match", [EXT, EXT], ["i32"]),
 				),
-			});
+			);
 		},
 	},
 	// fmt: the host's identity number for a reference held in an `any`.
@@ -174,22 +160,13 @@ const WASM_INTRINSICS = {
 		prepare: (mod) =>
 			mod.getOrAddFuncImport("env", "fmt_ptr_id", [EXT], ["i32"]),
 		emit: (e) => {
-			e.pushInstruction({ op: "local.get", index: 0 });
-			e.pushInstruction({
-				op: "call",
-				funcIndex: e.mod.resolveFuncIndex("__any_ref"),
-			});
-			e.pushInstruction("extern.convert_any");
-			e.pushInstruction({
-				op: "call",
-				funcIndex: e.mod.getOrAddFuncImport(
-					"env",
-					"fmt_ptr_id",
-					[EXT],
-					["i32"],
-				),
-			});
-			e.pushInstruction("i64.extend_i32_u");
+			e.ops(
+				lget(0),
+				call(e.mod.resolveFuncIndex("__any_ref")),
+				"extern.convert_any",
+				call(e.mod.getOrAddFuncImport("env", "fmt_ptr_id", [EXT], ["i32"])),
+				"i64.extend_i32_u",
+			);
 		},
 	},
 	// fmt: `.d.ts` host objects exist only on js; an empty string through the
@@ -256,11 +233,10 @@ function hostRune(name) {
 	return {
 		prepare: (mod) => mod.getOrAddFuncImport("env", name, ["i32"], ["i32"]),
 		emit: (e) => {
-			e.pushInstruction({ op: "local.get", index: 0 });
-			e.pushInstruction({
-				op: "call",
-				funcIndex: e.mod.getOrAddFuncImport("env", name, ["i32"], ["i32"]),
-			});
+			e.ops(
+				lget(0),
+				call(e.mod.getOrAddFuncImport("env", name, ["i32"], ["i32"])),
+			);
 		},
 	};
 }
@@ -268,8 +244,7 @@ function hostRune(name) {
 function reinterpret(op) {
 	return {
 		emit: (e) => {
-			e.pushInstruction({ op: "local.get", index: 0 });
-			e.pushInstruction(op);
+			e.ops(lget(0), op);
 		},
 	};
 }
@@ -415,20 +390,17 @@ function bitsNative(family, width) {
 			else e._emitI32Arg(call.args[0]);
 			switch (family) {
 				case "Len":
-					e.pushInstruction(`${ty}.clz`);
-					e.pushInstruction(`${ty}.sub`);
+					e.ops(`${ty}.clz`, `${ty}.sub`);
 					break;
 				case "LeadingZeros":
 					e.pushInstruction(`${ty}.clz`);
 					if (width < 32) {
-						e.pushInstruction(constant(32 - width));
-						e.pushInstruction("i32.sub");
+						e.ops(constant(32 - width), "i32.sub");
 					}
 					break;
 				case "TrailingZeros":
 					if (width < 32) {
-						e.pushInstruction(constant(1 << width));
-						e.pushInstruction("i32.or");
+						e.ops(constant(1 << width), "i32.or");
 					}
 					e.pushInstruction(`${ty}.ctz`);
 					break;
@@ -494,18 +466,11 @@ function infWins(op, inf) {
 			e.emitExpr(call.args[0], "f64");
 			e.pushInstruction({ op: "local.set", index: a });
 			e.emitExpr(call.args[1], "f64");
-			e.pushInstruction({ op: "local.set", index: b });
-			e.pushInstruction({ op: "f64.const", value: inf });
-			e.pushInstruction({ op: "local.get", index: a });
-			e.pushInstruction({ op: "local.get", index: b });
-			e.pushInstruction(op);
+			e.ops(lset(b), f64c(inf), lget(a), lget(b), op);
 			for (const t of [a, b]) {
-				e.pushInstruction({ op: "local.get", index: t });
-				e.pushInstruction({ op: "f64.const", value: inf });
-				e.pushInstruction("f64.eq");
+				e.ops(lget(t), f64c(inf), "f64.eq");
 			}
-			e.pushInstruction("i32.or");
-			e.pushInstruction("select");
+			e.ops("i32.or", "select");
 			e.releaseTemp(b, "f64");
 			e.releaseTemp(a, "f64");
 			return true;
@@ -523,22 +488,16 @@ WASM_NATIVES.set("math.Round", {
 		e.emitExpr(call.args[0], "f64");
 		e.pushInstruction({ op: "local.set", index: x });
 		get(x);
-		e.pushInstruction("f64.trunc");
-		e.pushInstruction({ op: "local.set", index: t });
+		e.ops("f64.trunc", lset(t));
 		// t + copysign(1, x) when |x - t| >= 0.5, else t
 		get(t);
 		e.pushInstruction({ op: "f64.const", value: 1 });
 		get(x);
-		e.pushInstruction("f64.copysign");
-		e.pushInstruction("f64.add");
+		e.ops("f64.copysign", "f64.add");
 		get(t);
 		get(x);
 		get(t);
-		e.pushInstruction("f64.sub");
-		e.pushInstruction("f64.abs");
-		e.pushInstruction({ op: "f64.const", value: 0.5 });
-		e.pushInstruction("f64.ge");
-		e.pushInstruction("select");
+		e.ops("f64.sub", "f64.abs", f64c(0.5), "f64.ge", "select");
 		e.releaseTemp(t, "f64");
 		e.releaseTemp(x, "f64");
 		return true;
@@ -549,9 +508,7 @@ WASM_NATIVES.set("math.IsNaN", {
 	emit(e, call) {
 		const x = e.acquireTemp("f64");
 		e.emitExpr(call.args[0], "f64");
-		e.pushInstruction({ op: "local.tee", index: x });
-		e.pushInstruction({ op: "local.get", index: x });
-		e.pushInstruction("f64.ne");
+		e.ops(ltee(x), lget(x), "f64.ne");
 		e.releaseTemp(x, "f64");
 		return true;
 	},
@@ -570,13 +527,7 @@ WASM_NATIVES.set("math.IsInf", {
 			["i64.ge_s", Infinity],
 			["i64.le_s", -Infinity],
 		]) {
-			e.pushInstruction({ op: "local.get", index: s });
-			e.pushInstruction({ op: "i64.const", value: 0n });
-			e.pushInstruction(cmp);
-			e.pushInstruction({ op: "local.get", index: f });
-			e.pushInstruction({ op: "f64.const", value: inf });
-			e.pushInstruction("f64.eq");
-			e.pushInstruction("i32.and");
+			e.ops(lget(s), i64c(0n), cmp, lget(f), f64c(inf), "f64.eq", "i32.and");
 		}
 		e.pushInstruction("i32.or");
 		e.releaseTemp(s, "i64");
@@ -590,8 +541,7 @@ WASM_NATIVES.set("math.Inf", {
 	emit(e, call) {
 		e.pushInstruction({ op: "f64.const", value: Infinity });
 		e.emitExpr(call.args[0], "i64");
-		e.pushInstruction("f64.convert_i64_s");
-		e.pushInstruction("f64.copysign");
+		e.ops("f64.convert_i64_s", "f64.copysign");
 		return true;
 	},
 });
@@ -604,9 +554,7 @@ WASM_NATIVES.set("math.NaN", {
 WASM_NATIVES.set("math.Signbit", {
 	emit(e, call) {
 		e.emitExpr(call.args[0], "f64");
-		e.pushInstruction("i64.reinterpret_f64");
-		e.pushInstruction({ op: "i64.const", value: 0n });
-		e.pushInstruction("i64.lt_s");
+		e.ops("i64.reinterpret_f64", i64c(0n), "i64.lt_s");
 		return true;
 	},
 });

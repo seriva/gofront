@@ -44,7 +44,7 @@ import { jsNativeCall, NATIVE_HELPERS } from "./natives.js";
 // `r[i]`, `*r`), which panics on a nil receiver anyway. Calling a method of
 // `safe` on it is not a read: that method accepts a nil receiver. A func
 // literal's body is not evaluated where it appears, so it is not searched.
-export function derefsReceiver(node, name, safe) {
+function derefsReceiver(node, name, safe) {
 	if (Array.isArray(node))
 		return node.some((n) => derefsReceiver(n, name, safe));
 	if (!node || typeof node !== "object" || node.kind === "FuncLit")
@@ -143,7 +143,7 @@ export const mentionsTypeParam = (t) =>
 // arguments' printed form, kept after the zero-value factories in the
 // instance's `__tz` array.  Null when an argument is a type parameter (the
 // instantiation is not known inside erased generic code).
-export function instanceId(typeArgs, nameOf = typeStr) {
+function instanceId(typeArgs, nameOf = typeStr) {
 	if (!typeArgs?.length || typeArgs.some((t) => mentionsTypeParam(t)))
 		return null;
 	return typeArgs.map(nameOf).join(",");
@@ -2681,7 +2681,12 @@ export const expressionGenMethods = {
 		const prevBoxedTp = this._boxedTypeParams;
 		this._boxedVars = new Set(prevBoxed); // inherit parent's boxed vars (closures)
 		this._boxedTypeParams = new Map(prevBoxedTp);
-		this._scanAddressTaken(expr.body);
+		// The enclosing function's scan already walked this body and added
+		// everything it found to the inherited sets; only a literal no scan
+		// covered — one outside any function, a package-level var's for
+		// instance — needs its own walk.
+		if (!this._coveredLitBodies.has(expr.body))
+			this._scanAddressTaken(expr.body);
 		this.out = [];
 		this._withFnCtx(
 			expr.body,

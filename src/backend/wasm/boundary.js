@@ -50,6 +50,7 @@ import {
 	jsClassName,
 	jsMemberName,
 } from "../shared/member-names.js";
+import { u8encLoop } from "../shared/u8enc-loop.js";
 import { MAX_NEW_FIXED } from "./array-limit.js";
 import { exportedVarTypes } from "./prescan.js";
 import {
@@ -2502,15 +2503,7 @@ function ${P}imports(stringTable, extraEnv, tag, write, toStderr) {
 function ${P}u8enc(s) {
 	const e = new TextEncoder();
 	if (s.isWellFormed()) return e.encode(s);
-	const out = [];
-	for (let i = 0; i < s.length; i++) {
-		const c = s.charCodeAt(i);
-		if (c >= 0xdc80 && c <= 0xdcff && !(i > 0 && (s.charCodeAt(i - 1) & 0xfc00) === 0xd800)) { out.push(c - 0xdc00); continue; }
-		const cp = s.codePointAt(i);
-		if (cp > 0xffff) i++;
-		for (const b of e.encode(String.fromCodePoint(cp))) out.push(b);
-	}
-	return Uint8Array.from(out);
+${u8encLoop("\t", "\t\t")}
 }
 // strings.ToUpper/ToLower: letter by letter through the first code point of
 // the host's mapping, as unicode.ToUpper/ToLower do; ASCII text maps whole.

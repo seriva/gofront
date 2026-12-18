@@ -35,7 +35,7 @@ const COMPARABLE_KINDS = set(
 );
 
 /** Operator → operand kinds it is defined on (binary form). */
-export const OPERAND_KINDS = {
+const OPERAND_KINDS = {
 	"+": set("integer", "float", "complex", "string"),
 	"-": NUMERIC_COMPLEX,
 	"*": NUMERIC_COMPLEX,
@@ -58,7 +58,7 @@ export const OPERAND_KINDS = {
 };
 
 /** Operator → operand kinds it is defined on (unary form). */
-export const UNARY_OPERAND_KINDS = {
+const UNARY_OPERAND_KINDS = {
 	"+": NUMERIC_COMPLEX,
 	"-": NUMERIC_COMPLEX,
 	"^": INTEGER,

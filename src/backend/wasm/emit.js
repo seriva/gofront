@@ -13,6 +13,34 @@ import { ExprsEmitter } from "./emit-exprs.js";
 import { MapsEmitter } from "./emit-maps.js";
 import { SharedEmitter } from "./emit-shared.js";
 import { StmtsEmitter } from "./emit-stmts.js";
+import {
+	arrayCopy,
+	arrayGet,
+	arrayNewDefault,
+	arraySet,
+	block,
+	br,
+	brIf,
+	brTable,
+	call,
+	callRef,
+	gget,
+	gset,
+	i32c,
+	i64c,
+	iff,
+	lget,
+	loop,
+	lset,
+	ltee,
+	refCast,
+	refCastNull,
+	refNull,
+	refTest,
+	structGet,
+	structNew,
+	structSet,
+} from "./ir.js";
 import { stdlibEmitters } from "./stdlib/index.js";
 import {
 	isArrayType,
@@ -162,10 +190,7 @@ export class FunctionEmitter {
 		if (!isTarget && !hasDirectRecover(body)) return;
 		const armed = this.mod.getDeferArmedGlobalIndex();
 		const local = this.allocLocal("__recoverOk", "i32", null, true);
-		this.pushInstruction({ op: "global.get", index: armed });
-		this.pushInstruction({ op: "local.set", index: local });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "global.set", index: armed });
+		this.ops(gget(armed), lset(local), i32c(0), gset(armed));
 		this.recoverOkLocalIndex = local;
 	}
 
@@ -173,15 +198,13 @@ export class FunctionEmitter {
 		if (!this.funcDecl._isYieldClosure || !this.funcDecl._iterStateName) return;
 		const stateLoc = this.resolveLocal(this.funcDecl._iterStateName);
 		if (!stateLoc?.isBoxed) return;
-		this.pushInstruction({ op: "local.get", index: stateLoc.index });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: stateLoc.boxInfo.typeIndex,
-			fieldIndex: 0,
-		});
-		this.pushInstruction({ op: "i64.const", value: 0n });
-		this.pushInstruction("i64.ne");
-		this.pushInstruction({ op: "if", blockType: "void" });
+		this.ops(
+			lget(stateLoc.index),
+			structGet(stateLoc.boxInfo.typeIndex, 0),
+			i64c(0n),
+			"i64.ne",
+			iff("void"),
+		);
 		this.emitPanic(
 			"range function continued iteration after function for loop body returned false",
 		);
@@ -192,8 +215,7 @@ export class FunctionEmitter {
 		if (!this.funcDecl._isYieldClosure) return false;
 		const lastOp = this.body[this.body.length - 1]?.op;
 		if (lastOp !== "return" && lastOp !== "unreachable") {
-			this.pushInstruction({ op: "i32.const", value: 1 });
-			this.pushInstruction({ op: "return" });
+			this.ops(i32c(1), { op: "return" });
 		}
 		return true;
 	}
@@ -329,12 +351,7 @@ export class FunctionEmitter {
 	// Closes the block opened by _openNilBlock; the body must already end in
 	// a branch, return or unreachable.
 	_closeNilBlock() {
-		this.pushInstruction("end");
-		this.pushInstruction({
-			op: "call",
-			funcIndex: this.mod.getNilPanicFuncIndex(),
-		});
-		this.pushInstruction("unreachable");
+		this.ops("end", call(this.mod.getNilPanicFuncIndex()), "unreachable");
 	}
 
 	// Index checks branch out of the body to one of two blocks wrapped around
@@ -364,13 +381,15 @@ export class FunctionEmitter {
 		const len = this.acquireTemp("i32");
 		// oob32 lands here with [i32 index, site]: widen the index and fall
 		// through to the oob64 handler.
-		this.pushInstruction("end");
-		this.pushInstruction({ op: "local.set", index: site });
-		this.pushInstruction("i64.extend_i32_s");
-		this.pushInstruction({ op: "local.get", index: site });
-		this.pushInstruction("end");
-		this.pushInstruction({ op: "local.set", index: site });
-		this.pushInstruction({ op: "local.set", index: idx });
+		this.ops(
+			"end",
+			lset(site),
+			"i64.extend_i32_s",
+			lget(site),
+			"end",
+			lset(site),
+			lset(idx),
+		);
 		// Sites whose length code is identical (same temp, same field) share
 		// one br_table target.
 		const codes = [];
@@ -395,12 +414,7 @@ export class FunctionEmitter {
 			this.pushInstruction({ op: "block", blockType: "i32" });
 			for (let k = 0; k < sites.length; k++)
 				this.pushInstruction({ op: "block", blockType: "void" });
-			this.pushInstruction({ op: "local.get", index: site });
-			this.pushInstruction({
-				op: "br_table",
-				targets: target,
-				defaultTarget: sites.length - 1,
-			});
+			this.ops(lget(site), brTable(target, sites.length - 1));
 			for (let k = 0; k < sites.length; k++) {
 				this.pushInstruction("end");
 				sites[k]();
@@ -408,15 +422,14 @@ export class FunctionEmitter {
 			}
 			this.pushInstruction("end");
 		}
-		this.pushInstruction({ op: "local.set", index: len });
-		this.pushInstruction({ op: "local.get", index: idx });
-		this.pushInstruction({ op: "local.get", index: len });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({
-			op: "call",
-			funcIndex: this.mod.getIndexPanicFuncIndex(),
-		});
-		this.pushInstruction("unreachable");
+		this.ops(
+			lset(len),
+			lget(idx),
+			lget(len),
+			i32c(0),
+			call(this.mod.getIndexPanicFuncIndex()),
+			"unreachable",
+		);
 		this.releaseTemp(site, "i32");
 		this.releaseTemp(idx, "i64");
 		this.releaseTemp(len, "i32");
@@ -474,8 +487,10 @@ export class FunctionEmitter {
 			null,
 			true,
 		);
-		this.pushInstruction({ op: "ref.null", typeIndex: deferNodeTypeIndex });
-		this.pushInstruction({ op: "local.set", index: this.defersLocalIndex });
+		this.ops(
+			{ op: "ref.null", typeIndex: deferNodeTypeIndex },
+			lset(this.defersLocalIndex),
+		);
 
 		this.panicExnLocalIndex = this.allocLocal(
 			"__panicExn",
@@ -485,8 +500,7 @@ export class FunctionEmitter {
 		);
 
 		this.hasPanicLocalIndex = this.allocLocal("__hasPanic", "i32", null, true);
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.set", index: this.hasPanicLocalIndex });
+		this.ops(i32c(0), lset(this.hasPanicLocalIndex));
 
 		this.curClosureLocalIndex = this.allocLocal(
 			"__curClosure",
@@ -523,21 +537,20 @@ export class FunctionEmitter {
 		this.pushInstruction("end");
 
 		// If execution reached end of try_table without return, jump to runDefers
-		this.pushInstruction({
-			op: "br",
-			depth: this.resolveBranchDepthToRole("runDefers"),
-		});
+		this.ops(
+			br(this.resolveBranchDepthToRole("runDefers")),
 
-		// Close catchHandler
-		this.pushInstruction("end"); // stack has exnref!
+			// Close catchHandler
+			"end", // stack has exnref!
 
-		// Catch handler body:
-		this.pushInstruction({ op: "local.set", index: this.panicExnLocalIndex });
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction({ op: "local.set", index: this.hasPanicLocalIndex });
+			// Catch handler body:
+			lset(this.panicExnLocalIndex),
+			i32c(1),
+			lset(this.hasPanicLocalIndex),
 
-		// Close runDefers block
-		this.pushInstruction("end");
+			// Close runDefers block
+			"end",
+		);
 
 		// Run defers loop
 		this.emitRunDefers();
@@ -550,12 +563,7 @@ export class FunctionEmitter {
 			for (const nr of this.namedReturnVars) {
 				const loc = this.locals.get(nr.name);
 				if (loc.isBoxed) {
-					this.pushInstruction({ op: "local.get", index: loc.index });
-					this.pushInstruction({
-						op: "struct.get",
-						typeIndex: loc.boxInfo.typeIndex,
-						fieldIndex: 0,
-					});
+					this.ops(lget(loc.index), structGet(loc.boxInfo.typeIndex, 0));
 				} else {
 					this.pushInstruction({ op: "local.get", index: loc.index });
 				}
@@ -582,27 +590,21 @@ export class FunctionEmitter {
 		this.pushControl("exitDefers");
 
 		// If defers is null -> break out of loop
-		this.pushInstruction({ op: "local.get", index: this.defersLocalIndex });
-		this.pushInstruction({ op: "ref.is_null" });
-		this.pushInstruction({ op: "br_if", depth: 0 }); // break to exitDefers
+		this.ops(
+			lget(this.defersLocalIndex),
+			{ op: "ref.is_null" },
+			brIf(0), // break to exitDefers
 
-		// curClosure = defers.fn (field 0)
-		this.pushInstruction({ op: "local.get", index: this.defersLocalIndex });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: deferNodeTypeIndex,
-			fieldIndex: 0,
-		});
-		this.pushInstruction({ op: "local.set", index: this.curClosureLocalIndex });
+			// curClosure = defers.fn (field 0)
+			lget(this.defersLocalIndex),
+			structGet(deferNodeTypeIndex, 0),
+			lset(this.curClosureLocalIndex),
 
-		// defers = defers.next (field 1)
-		this.pushInstruction({ op: "local.get", index: this.defersLocalIndex });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: deferNodeTypeIndex,
-			fieldIndex: 1,
-		});
-		this.pushInstruction({ op: "local.set", index: this.defersLocalIndex });
+			// defers = defers.next (field 1)
+			lget(this.defersLocalIndex),
+			structGet(deferNodeTypeIndex, 1),
+			lset(this.defersLocalIndex),
+		);
 
 		// Call curClosure: curClosure.fn(curClosure.env) with recover armed.
 		// The call is wrapped in its own try_table: a panic raised by a deferred
@@ -621,86 +623,68 @@ export class FunctionEmitter {
 		});
 		this.pushControl("deferTry");
 
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction({ op: "global.set", index: armedGlobal });
-		this.pushInstruction({ op: "local.get", index: this.curClosureLocalIndex });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: deferClosureInfo.typeIndex,
-			fieldIndex: 1,
-		});
-		this.pushInstruction({ op: "local.get", index: this.curClosureLocalIndex });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: deferClosureInfo.typeIndex,
-			fieldIndex: 0,
-		});
-		this.pushInstruction({
-			op: "call_ref",
-			typeIndex: deferClosureInfo.funcTypeIndex,
-		});
-		// Clear in case the deferred function had no prologue (e.g. a
-		// trampoline) and never consumed the flag.
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "global.set", index: armedGlobal });
-		this.pushInstruction("end"); // deferTry
+		this.ops(
+			i32c(1),
+			gset(armedGlobal),
+			lget(this.curClosureLocalIndex),
+			structGet(deferClosureInfo.typeIndex, 1),
+			lget(this.curClosureLocalIndex),
+			structGet(deferClosureInfo.typeIndex, 0),
+			callRef(deferClosureInfo.funcTypeIndex),
+			// Clear in case the deferred function had no prologue (e.g. a
+			// trampoline) and never consumed the flag.
+			i32c(0),
+			gset(armedGlobal),
+			"end",
+		); // deferTry
 		// Normal completion: next defer.
-		this.pushInstruction({
-			op: "br",
-			depth: this.resolveBranchDepthToRole("deferLoop"),
-		});
-		this.pushInstruction("end"); // deferCatch — stack: exnref
+		this.ops(
+			br(this.resolveBranchDepthToRole("deferLoop")),
+			"end", // deferCatch — stack: exnref
 
-		// Panic inside the deferred function.
-		this.pushInstruction({ op: "local.set", index: this.panicExnLocalIndex });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "global.set", index: armedGlobal });
-		// If this frame was already panicking, the older panic is aborted:
-		// unlink it from under the new top node (__panic.prev = __panic.prev.prev).
-		this.pushInstruction({ op: "local.get", index: this.hasPanicLocalIndex });
-		this.pushInstruction({ op: "global.get", index: panicGlobal });
-		this.pushInstruction({ op: "ref.is_null" });
-		this.pushInstruction({ op: "i32.eqz" });
-		this.pushInstruction({ op: "i32.and" });
-		this.pushInstruction({ op: "if", blockType: "void" });
+			// Panic inside the deferred function.
+			lset(this.panicExnLocalIndex),
+			i32c(0),
+			gset(armedGlobal),
+			// If this frame was already panicking, the older panic is aborted:
+			// unlink it from under the new top node (__panic.prev = __panic.prev.prev).
+			lget(this.hasPanicLocalIndex),
+			gget(panicGlobal),
+			{ op: "ref.is_null" },
+			{ op: "i32.eqz" },
+			{ op: "i32.and" },
+			iff("void"),
+		);
 		this.pushControl("ifNestedPanic");
-		this.pushInstruction({ op: "global.get", index: panicGlobal });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: panicNodeTypeIndex,
-			fieldIndex: 2, // prev
-		});
-		this.pushInstruction({ op: "ref.is_null" });
-		this.pushInstruction({ op: "i32.eqz" });
-		this.pushInstruction({ op: "if", blockType: "void" });
+		this.ops(
+			gget(panicGlobal),
+			{
+				op: "struct.get",
+				typeIndex: panicNodeTypeIndex,
+				fieldIndex: 2, // prev
+			},
+			{ op: "ref.is_null" },
+			{ op: "i32.eqz" },
+			iff("void"),
+		);
 		this.pushControl("ifHasPrev");
-		this.pushInstruction({ op: "global.get", index: panicGlobal });
-		this.pushInstruction({ op: "global.get", index: panicGlobal });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: panicNodeTypeIndex,
-			fieldIndex: 2,
-		});
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: panicNodeTypeIndex,
-			fieldIndex: 2,
-		});
-		this.pushInstruction({
-			op: "struct.set",
-			typeIndex: panicNodeTypeIndex,
-			fieldIndex: 2,
-		});
-		this.pushInstruction("end"); // ifHasPrev
-		this.pushInstruction("end"); // ifNestedPanic
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction({ op: "local.set", index: this.hasPanicLocalIndex });
+		this.ops(
+			gget(panicGlobal),
+			gget(panicGlobal),
+			structGet(panicNodeTypeIndex, 2),
+			structGet(panicNodeTypeIndex, 2),
+			structSet(panicNodeTypeIndex, 2),
+			"end", // ifHasPrev
+			"end", // ifNestedPanic
+			i32c(1),
+			lset(this.hasPanicLocalIndex),
 
-		// Continue loop (br 1 = deferLoop)
-		this.pushInstruction({ op: "br", depth: 1 });
+			// Continue loop (br 1 = deferLoop)
+			br(1),
 
-		this.pushInstruction("end");
-		this.pushInstruction("end");
+			"end",
+			"end",
+		);
 	}
 
 	emitCheckUnrecoveredPanic() {
@@ -708,67 +692,71 @@ export class FunctionEmitter {
 		const panicGlobal = this.mod.getPanicGlobalIndex();
 
 		// if (hasPanic)
-		this.pushInstruction({ op: "local.get", index: this.hasPanicLocalIndex });
-		this.pushInstruction({ op: "if", blockType: "void" });
+		this.ops(lget(this.hasPanicLocalIndex), iff("void"));
 		this.pushControl("ifHasPanic");
 
 		// if (__panic != null)
-		this.pushInstruction({ op: "global.get", index: panicGlobal });
-		this.pushInstruction({ op: "ref.is_null" });
-		this.pushInstruction({ op: "i32.eqz" });
-		this.pushInstruction({ op: "if", blockType: "void" });
+		this.ops(
+			gget(panicGlobal),
+			{ op: "ref.is_null" },
+			{ op: "i32.eqz" },
+			iff("void"),
+		);
 		this.pushControl("ifHasNode");
 
 		// if (__panic.recovered == 1)
-		this.pushInstruction({ op: "global.get", index: panicGlobal });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: panicNodeTypeIndex,
-			fieldIndex: 1, // recovered
-		});
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction({ op: "i32.eq" });
-		this.pushInstruction({ op: "if", blockType: "void" });
+		this.ops(
+			gget(panicGlobal),
+			{
+				op: "struct.get",
+				typeIndex: panicNodeTypeIndex,
+				fieldIndex: 1, // recovered
+			},
+			i32c(1),
+			{ op: "i32.eq" },
+			iff("void"),
+		);
 		this.pushControl("ifRecovered");
 
 		// Pop recovered node: __panic = __panic.prev
-		this.pushInstruction({ op: "global.get", index: panicGlobal });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: panicNodeTypeIndex,
-			fieldIndex: 2, // prev
-		});
-		this.pushInstruction({ op: "global.set", index: panicGlobal });
+		this.ops(
+			gget(panicGlobal),
+			{
+				op: "struct.get",
+				typeIndex: panicNodeTypeIndex,
+				fieldIndex: 2, // prev
+			},
+			gset(panicGlobal),
 
-		this.pushInstruction("else");
+			"else",
 
-		// Still unrecovered! Rethrow!
-		this.pushInstruction({ op: "local.get", index: this.panicExnLocalIndex });
-		this.pushInstruction({ op: "throw_ref" });
+			// Still unrecovered! Rethrow!
+			lget(this.panicExnLocalIndex),
+			{ op: "throw_ref" },
 
-		this.pushInstruction("end"); // ifRecovered
+			"end", // ifRecovered
 
-		this.pushInstruction("else");
+			"else",
 
-		// __panic is null but hasPanic was 1 (e.g. unhandled host exception)
-		this.pushInstruction({ op: "local.get", index: this.panicExnLocalIndex });
-		this.pushInstruction({ op: "throw_ref" });
+			// __panic is null but hasPanic was 1 (e.g. unhandled host exception)
+			lget(this.panicExnLocalIndex),
+			{ op: "throw_ref" },
 
-		this.pushInstruction("end"); // ifHasNode
+			"end", // ifHasNode
 
-		this.pushInstruction("end"); // ifHasPanic
+			"end",
+		); // ifHasPanic
 	}
 
 	emitDeferStmt(stmt) {
 		const funcLit = stmt.call.func;
 		this.emitFuncLit(funcLit);
 		// Stack has closure struct: (ref $deferClosure)
-		this.pushInstruction({ op: "local.get", index: this.defersLocalIndex });
-		this.pushInstruction({
-			op: "struct.new",
-			typeIndex: this.mod.getDeferNodeTypeIndex(),
-		});
-		this.pushInstruction({ op: "local.set", index: this.defersLocalIndex });
+		this.ops(
+			lget(this.defersLocalIndex),
+			structNew(this.mod.getDeferNodeTypeIndex()),
+			lset(this.defersLocalIndex),
+		);
 	}
 
 	_cacheScratchGlobals() {
@@ -792,8 +780,7 @@ export class FunctionEmitter {
 				true,
 			);
 			this.cachedGlobals.set(name, { index: localIdx, globalInfo });
-			this.pushInstruction({ op: "global.get", index: globalInfo.index });
-			this.pushInstruction({ op: "local.set", index: localIdx });
+			this.ops(gget(globalInfo.index), lset(localIdx));
 		}
 	}
 
@@ -1003,23 +990,16 @@ export class FunctionEmitter {
 			true,
 		);
 
-		this.pushInstruction({ op: "local.get", index: 0 }); // __env
-		this.pushInstruction({
-			op: "ref.cast_null",
-			typeIndex: envInfo.typeIndex,
-		});
-		this.pushInstruction({ op: "local.set", index: envCastTmp });
+		this.ops(
+			lget(0), // __env
+			refCastNull(envInfo.typeIndex),
+			lset(envCastTmp),
+		);
 
 		for (let i = 0; i < envFields.length; i++) {
 			const f = envFields[i];
 			const locIdx = this.allocLocal(f.name, f.wType, f.goType, true);
-			this.pushInstruction({ op: "local.get", index: envCastTmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: envInfo.typeIndex,
-				fieldIndex: i,
-			});
-			this.pushInstruction({ op: "local.set", index: locIdx });
+			this.ops(lget(envCastTmp), structGet(envInfo.typeIndex, i), lset(locIdx));
 
 			this.locals.set(f.name, {
 				index: locIdx,
@@ -1046,12 +1026,11 @@ export class FunctionEmitter {
 				const boxWType = refType(boxInfo.typeIndex);
 				const boxLocalIdx = this.allocLocal(null, boxWType, pInfo.goType, true);
 
-				this.pushInstruction({ op: "local.get", index: pInfo.index });
-				this.pushInstruction({
-					op: "struct.new",
-					typeIndex: boxInfo.typeIndex,
-				});
-				this.pushInstruction({ op: "local.set", index: boxLocalIdx });
+				this.ops(
+					lget(pInfo.index),
+					structNew(boxInfo.typeIndex),
+					lset(boxLocalIdx),
+				);
 
 				this.locals.set(param.name, {
 					index: boxLocalIdx,
@@ -1245,12 +1224,7 @@ export class FunctionEmitter {
 		const tmp = this.acquireTemp(baseWType);
 		this.pushInstruction({ op: "local.set", index: tmp });
 		for (let i = 0; i < structInfo.fields.length; i++) {
-			this.pushInstruction({ op: "local.get", index: tmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: structInfo.typeIndex,
-				fieldIndex: i,
-			});
+			this.ops(lget(tmp), structGet(structInfo.typeIndex, i));
 			this._emitCopyFieldValue(structInfo.fields[i]);
 		}
 		this.pushInstruction({
@@ -1270,18 +1244,15 @@ export class FunctionEmitter {
 		const arrWType = refType(arrInfo.typeIndex);
 		const src = this.acquireTemp(arrWType);
 		const dst = this.acquireTemp(arrWType);
-		this.pushInstruction({ op: "local.tee", index: src });
-		this.pushInstruction("ref.is_null");
-		this.pushInstruction({ op: "if", blockType: arrWType });
+		this.ops(ltee(src), "ref.is_null", iff(arrWType));
 		this.emitZeroValue(goType, arrWType);
-		this.pushInstruction("else");
-		this.pushInstruction({ op: "local.get", index: src });
-		this.pushInstruction("array.len");
-		this.pushInstruction({
-			op: "array.new_default",
-			typeIndex: arrInfo.typeIndex,
-		});
-		this.pushInstruction({ op: "local.set", index: dst });
+		this.ops(
+			"else",
+			lget(src),
+			"array.len",
+			arrayNewDefault(arrInfo.typeIndex),
+			lset(dst),
+		);
 		const elemIsArray =
 			elemType?.kind !== "pointer" && isArrayType(elemType, this.mod.checker);
 		const elemStruct =
@@ -1293,46 +1264,47 @@ export class FunctionEmitter {
 				: null;
 		if (elemIsArray || elemStruct) {
 			const i = this.acquireTemp("i32");
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction({ op: "local.set", index: i });
-			this.pushInstruction({ op: "block", blockType: "void" });
-			this.pushInstruction({ op: "loop", blockType: "void" });
-			this.pushInstruction({ op: "local.get", index: i });
-			this.pushInstruction({ op: "local.get", index: dst });
-			this.pushInstruction("array.len");
-			this.pushInstruction("i32.ge_u");
-			this.pushInstruction({ op: "br_if", depth: 1 });
-			this.pushInstruction({ op: "local.get", index: dst });
-			this.pushInstruction({ op: "local.get", index: i });
-			this.pushInstruction({ op: "local.get", index: src });
-			this.pushInstruction({ op: "local.get", index: i });
-			this.pushInstruction({ op: "array.get", typeIndex: arrInfo.typeIndex });
+			this.ops(
+				i32c(0),
+				lset(i),
+				block("void"),
+				loop("void"),
+				lget(i),
+				lget(dst),
+				"array.len",
+				"i32.ge_u",
+				brIf(1),
+				lget(dst),
+				lget(i),
+				lget(src),
+				lget(i),
+				arrayGet(arrInfo.typeIndex),
+			);
 			if (elemIsArray) this.emitCopyArray(elemType);
 			else this.emitCloneStruct(elemStruct, arrInfo.elemWType);
-			this.pushInstruction({ op: "array.set", typeIndex: arrInfo.typeIndex });
-			this.pushInstruction({ op: "local.get", index: i });
-			this.pushInstruction({ op: "i32.const", value: 1 });
-			this.pushInstruction("i32.add");
-			this.pushInstruction({ op: "local.set", index: i });
-			this.pushInstruction({ op: "br", depth: 0 });
-			this.pushInstruction("end");
-			this.pushInstruction("end");
+			this.ops(
+				arraySet(arrInfo.typeIndex),
+				lget(i),
+				i32c(1),
+				"i32.add",
+				lset(i),
+				br(0),
+				"end",
+				"end",
+			);
 			this.releaseTemp(i, "i32");
 		} else {
-			this.pushInstruction({ op: "local.get", index: dst });
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction({ op: "local.get", index: src });
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction({ op: "local.get", index: src });
-			this.pushInstruction("array.len");
-			this.pushInstruction({
-				op: "array.copy",
-				typeIndexDst: arrInfo.typeIndex,
-				typeIndexSrc: arrInfo.typeIndex,
-			});
+			this.ops(
+				lget(dst),
+				i32c(0),
+				lget(src),
+				i32c(0),
+				lget(src),
+				"array.len",
+				arrayCopy(arrInfo.typeIndex, arrInfo.typeIndex),
+			);
 		}
-		this.pushInstruction({ op: "local.get", index: dst });
-		this.pushInstruction("end");
+		this.ops(lget(dst), "end");
 		this.releaseTemp(dst, arrWType);
 		this.releaseTemp(src, arrWType);
 	}
@@ -1372,13 +1344,11 @@ export class FunctionEmitter {
 		for (let fieldIndex = 0; fieldIndex < parts.length; fieldIndex++) {
 			const tmp = parts[fieldIndex];
 			if (tmp === undefined || tmp === null) continue;
-			this.pushInstruction({ op: "local.get", index: sliceTmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: sliceInfo.typeIndex,
-				fieldIndex,
-			});
-			this.pushInstruction({ op: "local.set", index: tmp });
+			this.ops(
+				lget(sliceTmp),
+				structGet(sliceInfo.typeIndex, fieldIndex),
+				lset(tmp),
+			);
 		}
 	}
 
@@ -1445,17 +1415,14 @@ export class FunctionEmitter {
 		}
 		const emitMiss = (msg) => {
 			if (soft) {
-				this.pushInstruction({ op: "ref.null", heapType: "any" });
-				this.pushInstruction("return");
+				this.ops(refNull("any"), "return");
 			} else {
 				this.emitPanic(msg);
 			}
 		};
 
 		// 1. Nil check
-		this.pushInstruction({ op: "local.get", index: recvLocal });
-		this.pushInstruction("ref.is_null");
-		this.pushInstruction({ op: "if", blockType: "void" });
+		this.ops(lget(recvLocal), "ref.is_null", iff("void"));
 		emitMiss(
 			"runtime error: invalid memory address or nil pointer dereference",
 		);
@@ -1464,20 +1431,18 @@ export class FunctionEmitter {
 		// 2. Iterate candidates
 		for (const cand of candidates) {
 			this._emitNilPtrCandidate(cand, fn, recvLocal);
-			this.pushInstruction({ op: "block", blockType: "void" });
-			this.pushInstruction({ op: "local.get", index: recvLocal });
-			this.pushInstruction({ op: "ref.test", typeIndex: cand.testTypeIndex });
-			this.pushInstruction("i32.eqz");
-			this.pushInstruction({ op: "br_if", depth: 0 });
+			this.ops(
+				block("void"),
+				lget(recvLocal),
+				refTest(cand.testTypeIndex),
+				"i32.eqz",
+				brIf(0),
+			);
 
 			this._emitNilPtrBoxPanic(cand, recvLocal);
 
 			// Matched! Cast receiver
-			this.pushInstruction({ op: "local.get", index: recvLocal });
-			this.pushInstruction({
-				op: "ref.cast_null",
-				typeIndex: cand.testTypeIndex,
-			});
+			this.ops(lget(recvLocal), refCastNull(cand.testTypeIndex));
 
 			if (cand.isBoxedValue) {
 				this.pushInstruction({
@@ -1497,17 +1462,10 @@ export class FunctionEmitter {
 				}
 			}
 			if (cand.needsValueDeref && cand.scalarBox) {
-				this.pushInstruction({
-					op: "ref.cast",
-					typeIndex: cand.scalarBox.typeIndex,
-					typeName: cand.scalarBox.name,
-				});
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: cand.scalarBox.typeIndex,
-					typeName: cand.scalarBox.name,
-					fieldIndex: 0,
-				});
+				this.ops(
+					refCast(cand.scalarBox.typeIndex, cand.scalarBox.name),
+					structGet(cand.scalarBox.typeIndex, 0, cand.scalarBox.name),
+				);
 			}
 
 			// Push method arguments: __arg0 (local 1), __arg1 (local 2), ...
@@ -1515,12 +1473,11 @@ export class FunctionEmitter {
 				this.pushInstruction({ op: "local.get", index: p });
 			}
 
-			this.pushInstruction({
-				op: "call",
-				funcIndex: cand.selfDispatch ? fn._globalFuncIndex : cand.funcIndex,
-			});
-			this.pushInstruction("return");
-			this.pushInstruction("end");
+			this.ops(
+				call(cand.selfDispatch ? fn._globalFuncIndex : cand.funcIndex),
+				"return",
+				"end",
+			);
 		}
 
 		emitMiss("interface conversion: nil or unmatched type for method call");
@@ -1549,14 +1506,11 @@ export class FunctionEmitter {
 	// leaving it on the stack otherwise.
 	_emitNilPanicIfNull(wType) {
 		const tmp = this.acquireTemp(wType);
-		this.pushInstruction({ op: "local.tee", index: tmp });
-		this.pushInstruction("ref.is_null");
-		this.pushInstruction({ op: "if", blockType: "void" });
+		this.ops(ltee(tmp), "ref.is_null", iff("void"));
 		this.emitPanic(
 			"runtime error: invalid memory address or nil pointer dereference",
 		);
-		this.pushInstruction("end");
-		this.pushInstruction({ op: "local.get", index: tmp });
+		this.ops("end", lget(tmp));
 		this.releaseTemp(tmp, wType);
 	}
 
@@ -1577,11 +1531,13 @@ export class FunctionEmitter {
 			kind: "pointer",
 			base: { kind: "named", name: cand.recvTypeName },
 		});
-		this.pushInstruction({ op: "block", blockType: "void" });
-		this.pushInstruction({ op: "local.get", index: recvLocal });
-		this.pushInstruction({ op: "ref.test", typeIndex: nilBox.typeIndex });
-		this.pushInstruction("i32.eqz");
-		this.pushInstruction({ op: "br_if", depth: 0 });
+		this.ops(
+			block("void"),
+			lget(recvLocal),
+			refTest(nilBox.typeIndex),
+			"i32.eqz",
+			brIf(0),
+		);
 		if (cand.needsValueDeref || cand.embedPath) {
 			this.emitPanic(
 				"runtime error: invalid memory address or nil pointer dereference",
@@ -1591,8 +1547,7 @@ export class FunctionEmitter {
 			for (let p = 1; p < fn.params.length; p++) {
 				this.pushInstruction({ op: "local.get", index: p });
 			}
-			this.pushInstruction({ op: "call", funcIndex: cand.funcIndex });
-			this.pushInstruction("return");
+			this.ops(call(cand.funcIndex), "return");
 		}
 		this.pushInstruction("end");
 	}
@@ -1601,18 +1556,13 @@ export class FunctionEmitter {
 	// first, so a nil pointer inside the interface is a catchable panic.
 	_emitNilPtrBoxPanic(cand, recvLocal) {
 		if (!cand.nilPtrPanic) return;
-		this.pushInstruction({ op: "local.get", index: recvLocal });
-		this.pushInstruction({
-			op: "ref.cast_null",
-			typeIndex: cand.testTypeIndex,
-		});
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: cand.testTypeIndex,
-			fieldIndex: 0,
-		});
-		this.pushInstruction("ref.is_null");
-		this.pushInstruction({ op: "if", blockType: "void" });
+		this.ops(
+			lget(recvLocal),
+			refCastNull(cand.testTypeIndex),
+			structGet(cand.testTypeIndex, 0),
+			"ref.is_null",
+			iff("void"),
+		);
 		this.emitPanic(
 			"runtime error: invalid memory address or nil pointer dereference",
 		);
@@ -1672,13 +1622,11 @@ export class FunctionEmitter {
 			) {
 				const is64 = isComplex64(resolved) || wType.typeName === "$complex64";
 				const info = this.mod.getComplexType(is64 ? "complex64" : "complex128");
-				this.pushInstruction({ op: `${info.elemWType}.const`, value: 0.0 });
-				this.pushInstruction({ op: `${info.elemWType}.const`, value: 0.0 });
-				this.pushInstruction({
-					op: "struct.new",
-					typeIndex: info.typeIndex,
-					typeName: info.name,
-				});
+				this.ops(
+					{ op: `${info.elemWType}.const`, value: 0.0 },
+					{ op: `${info.elemWType}.const`, value: 0.0 },
+					structNew(info.typeIndex, info.name),
+				);
 				return;
 			}
 			if (
@@ -1759,8 +1707,7 @@ export class FunctionEmitter {
 		) {
 			const strIdx = this.mod.internString("");
 			const funcIdx = this.mod.getStringImportIndex();
-			this.pushInstruction({ op: "i32.const", value: strIdx });
-			this.pushInstruction({ op: "call", funcIndex: funcIdx });
+			this.ops(i32c(strIdx), call(funcIdx));
 		} else if (wType === "anyref") {
 			this.pushInstruction({ op: "ref.null", heapType: "any" });
 		} else {
@@ -1802,32 +1749,33 @@ export class FunctionEmitter {
 			const arrTmp = this.acquireTemp(refType(arrInfo.typeIndex));
 			const iTmp = this.acquireTemp("i32");
 			emitLen();
-			this.pushInstruction({ op: "local.tee", index: lenTmp });
-			this.pushInstruction({
-				op: "array.new_default",
-				typeIndex: arrInfo.typeIndex,
-			});
-			this.pushInstruction({ op: "local.set", index: arrTmp });
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction({ op: "local.set", index: iTmp });
-			this.pushInstruction({ op: "block", blockType: "void" });
-			this.pushInstruction({ op: "loop", blockType: "void" });
-			this.pushInstruction({ op: "local.get", index: iTmp });
-			this.pushInstruction({ op: "local.get", index: lenTmp });
-			this.pushInstruction("i32.ge_s");
-			this.pushInstruction({ op: "br_if", depth: 1 });
-			this.pushInstruction({ op: "local.get", index: arrTmp });
-			this.pushInstruction({ op: "local.get", index: iTmp });
+			this.ops(
+				ltee(lenTmp),
+				arrayNewDefault(arrInfo.typeIndex),
+				lset(arrTmp),
+				i32c(0),
+				lset(iTmp),
+				block("void"),
+				loop("void"),
+				lget(iTmp),
+				lget(lenTmp),
+				"i32.ge_s",
+				brIf(1),
+				lget(arrTmp),
+				lget(iTmp),
+			);
 			this.emitZeroValue(elemType, arrInfo.elemWType);
-			this.pushInstruction({ op: "array.set", typeIndex: arrInfo.typeIndex });
-			this.pushInstruction({ op: "local.get", index: iTmp });
-			this.pushInstruction({ op: "i32.const", value: 1 });
-			this.pushInstruction("i32.add");
-			this.pushInstruction({ op: "local.set", index: iTmp });
-			this.pushInstruction({ op: "br", depth: 0 });
-			this.pushInstruction("end");
-			this.pushInstruction("end");
-			this.pushInstruction({ op: "local.get", index: arrTmp });
+			this.ops(
+				arraySet(arrInfo.typeIndex),
+				lget(iTmp),
+				i32c(1),
+				"i32.add",
+				lset(iTmp),
+				br(0),
+				"end",
+				"end",
+				lget(arrTmp),
+			);
 			this.releaseTemp(iTmp, "i32");
 			this.releaseTemp(arrTmp, refType(arrInfo.typeIndex));
 			this.releaseTemp(lenTmp, "i32");
@@ -1901,6 +1849,12 @@ export class FunctionEmitter {
 			this.controlStack.pop();
 		}
 		this.body.push(typeof inst === "string" ? { op: inst } : inst);
+	}
+
+	// Pushes a run of instructions (strings or ir.js builder objects), each
+	// through pushInstruction so control-stack tracking is unchanged.
+	ops(...insts) {
+		for (const inst of insts) this.pushInstruction(inst);
 	}
 
 	// ── Control Stack ──────────────────────────────────────────

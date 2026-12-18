@@ -18,6 +18,31 @@ import { elidedAddressOf } from "../shared/elided-address.js";
 import { goTypeName } from "../shared/fmt-types.js";
 import { namedBase } from "../shared/named-underlying.js";
 import { MAX_NEW_FIXED } from "./array-limit.js";
+import {
+	arrayCopy,
+	arrayGet,
+	arrayGetU,
+	arrayNewData,
+	arrayNewDefault,
+	arraySet,
+	block,
+	br,
+	brIf,
+	call,
+	gget,
+	i32c,
+	i64c,
+	iff,
+	lget,
+	loop,
+	lset,
+	ltee,
+	refCast,
+	refFunc,
+	refNull,
+	structGet,
+	structNew,
+} from "./ir.js";
 import { emitWasmNative } from "./natives.js";
 import {
 	getInterfaceMethodList,
@@ -168,12 +193,11 @@ export class ExprsEmitter {
 		this._pushStringConst(
 			target.name === "error" ? "error" : goTypeName(target),
 		);
-		this.pushInstruction({ op: "i32.const", value: iface ? 1 : 0 });
-		this.pushInstruction({
-			op: "call",
-			funcIndex: this.mod.resolveFuncIndex("__ta_fail"),
-		});
-		this.pushInstruction("unreachable");
+		this.ops(
+			i32c(iface ? 1 : 0),
+			call(this.mod.resolveFuncIndex("__ta_fail")),
+			"unreachable",
+		);
 	}
 
 	// The static interface type of an assertion operand as Go names it.
@@ -186,14 +210,10 @@ export class ExprsEmitter {
 
 	// Pushes the interned string `text` as an externref.
 	_pushStringConst(text) {
-		this.pushInstruction({
-			op: "i32.const",
-			value: this.mod.internString(text),
-		});
-		this.pushInstruction({
-			op: "call",
-			funcIndex: this.mod.getStringImportIndex(),
-		});
+		this.ops(
+			i32c(this.mod.internString(text)),
+			call(this.mod.getStringImportIndex()),
+		);
 	}
 
 	// The slice on the stack becomes the tagged subtype of its Go type, so a
@@ -206,27 +226,20 @@ export class ExprsEmitter {
 		);
 		const base = tagged.base;
 		const tmp = this.acquireTemp(refWType);
-		this.pushInstruction({ op: "local.tee", index: tmp });
-		this.pushInstruction("ref.is_null");
-		this.pushInstruction({
-			op: "if",
-			blockType: refType(base.typeIndex),
-		});
-		this.pushInstruction({ op: "global.get", index: base.emptyGlobalIndex });
-		this.pushInstruction("else");
-		this.pushInstruction({ op: "local.get", index: tmp });
-		this.pushInstruction("end");
-		this.pushInstruction({ op: "local.set", index: tmp });
+		this.ops(
+			ltee(tmp),
+			"ref.is_null",
+			iff(refType(base.typeIndex)),
+			gget(base.emptyGlobalIndex),
+			"else",
+			lget(tmp),
+			"end",
+			lset(tmp),
+		);
 		for (let i = 0; i < 4; i++) {
-			this.pushInstruction({ op: "local.get", index: tmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: base.typeIndex,
-				fieldIndex: i,
-			});
+			this.ops(lget(tmp), structGet(base.typeIndex, i));
 		}
-		this.pushInstruction({ op: "ref.null", heapType: tagged.tagTypeIndex });
-		this.pushInstruction({ op: "struct.new", typeIndex: tagged.typeIndex });
+		this.ops(refNull(tagged.tagTypeIndex), structNew(tagged.typeIndex));
 		this.releaseTemp(tmp, refWType);
 	}
 
@@ -237,13 +250,15 @@ export class ExprsEmitter {
 		if (expr.kind === "CompositeLit" || expr.kind === "FuncLit") return;
 		const nilBox = this.mod.getNilBoxType(goType);
 		const tmp = this.acquireTemp(this.toWasmType(goType));
-		this.pushInstruction({ op: "local.tee", index: tmp });
-		this.pushInstruction("ref.is_null");
-		this.pushInstruction({ op: "if", blockType: "anyref" });
-		this.pushInstruction({ op: "global.get", index: nilBox.globalIndex });
-		this.pushInstruction("else");
-		this.pushInstruction({ op: "local.get", index: tmp });
-		this.pushInstruction("end");
+		this.ops(
+			ltee(tmp),
+			"ref.is_null",
+			iff("anyref"),
+			gget(nilBox.globalIndex),
+			"else",
+			lget(tmp),
+			"end",
+		);
 		this.releaseTemp(tmp, this.toWasmType(goType));
 	}
 
@@ -256,11 +271,7 @@ export class ExprsEmitter {
 	}
 
 	_emitBoxValue(box) {
-		this.pushInstruction({
-			op: "ref.null",
-			heapType: box.tagTypeIndex,
-		});
-		this.pushInstruction({ op: "struct.new", typeIndex: box.typeIndex });
+		this.ops(refNull(box.tagTypeIndex), structNew(box.typeIndex));
 	}
 
 	_resolveExprGoType(expr) {
@@ -391,16 +402,19 @@ export class ExprsEmitter {
 				const targetWType = targetWasmType ?? this.toWasmType(targetGoType);
 				const anyTmp = this.acquireTemp("anyref");
 				this.emitExpr(expr.expr, "anyref");
-				this.pushInstruction({ op: "local.set", index: anyTmp });
+				this.ops(
+					lset(anyTmp),
 
-				this.pushInstruction({ op: "local.get", index: anyTmp });
+					lget(anyTmp),
+				);
 				this._emitTypeTest(targetGoType);
-				this.pushInstruction("i32.eqz");
-				this.pushInstruction({ op: "if", blockType: "void" });
+				this.ops("i32.eqz", iff("void"));
 				this._emitTypeAssertPanic(expr, anyTmp);
-				this.pushInstruction("end");
+				this.ops(
+					"end",
 
-				this.pushInstruction({ op: "local.get", index: anyTmp });
+					lget(anyTmp),
+				);
 				this._emitTypeCast(targetGoType, targetWType);
 				this.releaseTemp(anyTmp, "anyref");
 				break;
@@ -454,23 +468,23 @@ export class ExprsEmitter {
 		const arrInfo = sliceInfo.arrInfo;
 		const arrW = refType(arrInfo.typeIndex);
 		const arrTmp = this.acquireTemp(arrW);
-		this.pushInstruction({ op: "i32.const", value: files.length });
-		this.pushInstruction({
-			op: "array.new_default",
-			typeIndex: arrInfo.typeIndex,
-		});
-		this.pushInstruction({ op: "local.set", index: arrTmp });
+		this.ops(
+			i32c(files.length),
+			arrayNewDefault(arrInfo.typeIndex),
+			lset(arrTmp),
+		);
 		files.forEach((f, i) => {
-			this.pushInstruction({ op: "local.get", index: arrTmp });
-			this.pushInstruction({ op: "i32.const", value: i });
+			this.ops(lget(arrTmp), i32c(i));
 			emitElem(f);
 			this.pushInstruction({ op: "array.set", typeIndex: arrInfo.typeIndex });
 		});
-		this.pushInstruction({ op: "local.get", index: arrTmp });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "i32.const", value: files.length });
-		this.pushInstruction({ op: "i32.const", value: files.length });
-		this.pushInstruction({ op: "struct.new", typeIndex: sliceInfo.typeIndex });
+		this.ops(
+			lget(arrTmp),
+			i32c(0),
+			i32c(files.length),
+			i32c(files.length),
+			structNew(sliceInfo.typeIndex),
+		);
 		this.releaseTemp(arrTmp, arrW);
 	}
 
@@ -486,40 +500,39 @@ export class ExprsEmitter {
 		const arrTmp = this.acquireTemp(arrW);
 		const iTmp = this.acquireTemp("i32");
 		const nTmp = this.acquireTemp("i32");
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "i32.const", value: n });
-		this.pushInstruction({
-			op: "array.new_data",
-			typeIndex: packedIndex,
-			dataIndex: this.mod.internData(bytes),
-		});
-		this.pushInstruction({ op: "local.set", index: packedTmp });
-		this.pushInstruction({ op: "i32.const", value: n });
-		this.pushInstruction({ op: "local.tee", index: nTmp });
-		this.pushInstruction({
-			op: "array.new_default",
-			typeIndex: arrInfo.typeIndex,
-		});
-		this.pushInstruction({ op: "local.set", index: arrTmp });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.set", index: iTmp });
+		this.ops(
+			i32c(0),
+			i32c(n),
+			arrayNewData(packedIndex, this.mod.internData(bytes)),
+			lset(packedTmp),
+			i32c(n),
+			ltee(nTmp),
+			arrayNewDefault(arrInfo.typeIndex),
+			lset(arrTmp),
+			i32c(0),
+			lset(iTmp),
+		);
 		this._emitCountedLoop(iTmp, nTmp, () => {
-			this.pushInstruction({ op: "local.get", index: arrTmp });
-			this.pushInstruction({ op: "local.get", index: iTmp });
-			this.pushInstruction({ op: "local.get", index: packedTmp });
-			this.pushInstruction({ op: "local.get", index: iTmp });
-			this.pushInstruction({ op: "array.get_u", typeIndex: packedIndex });
-			this.pushInstruction({ op: "array.set", typeIndex: arrInfo.typeIndex });
-			this.pushInstruction({ op: "local.get", index: iTmp });
-			this.pushInstruction({ op: "i32.const", value: 1 });
-			this.pushInstruction("i32.add");
-			this.pushInstruction({ op: "local.set", index: iTmp });
+			this.ops(
+				lget(arrTmp),
+				lget(iTmp),
+				lget(packedTmp),
+				lget(iTmp),
+				arrayGetU(packedIndex),
+				arraySet(arrInfo.typeIndex),
+				lget(iTmp),
+				i32c(1),
+				"i32.add",
+				lset(iTmp),
+			);
 		});
-		this.pushInstruction({ op: "local.get", index: arrTmp });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.get", index: nTmp });
-		this.pushInstruction({ op: "local.get", index: nTmp });
-		this.pushInstruction({ op: "struct.new", typeIndex: sliceInfo.typeIndex });
+		this.ops(
+			lget(arrTmp),
+			i32c(0),
+			lget(nTmp),
+			lget(nTmp),
+			structNew(sliceInfo.typeIndex),
+		);
 		this.releaseTemp(nTmp, "i32");
 		this.releaseTemp(iTmp, "i32");
 		this.releaseTemp(arrTmp, arrW);
@@ -594,11 +607,10 @@ export class ExprsEmitter {
 			const { keyType, valType } = getMapKeyValTypes(litType, this.mod.checker);
 			const mapInfo = this.mod.getMapType(keyType, valType);
 			const count = lit.elems?.length ?? 0;
-			this.pushInstruction({ op: "i32.const", value: count });
-			this.pushInstruction({
-				op: "call",
-				funcIndex: this.mod.resolveFuncIndex(mapInfo.makeFuncName),
-			});
+			this.ops(
+				i32c(count),
+				call(this.mod.resolveFuncIndex(mapInfo.makeFuncName)),
+			);
 			if (count > 0) {
 				const mTmp = this.acquireTemp(mapInfo.wType);
 				this.pushInstruction({ op: "local.set", index: mTmp });
@@ -630,13 +642,12 @@ export class ExprsEmitter {
 				return;
 			}
 			this._emitArrayLitElems(elems, elemType, sliceInfo.arrInfo, count);
-			this.pushInstruction({ op: "i32.const", value: 0 }); // offset
-			this.pushInstruction({ op: "i32.const", value: count }); // len
-			this.pushInstruction({ op: "i32.const", value: count }); // cap
-			this.pushInstruction({
-				op: "struct.new",
-				typeIndex: sliceInfo.typeIndex,
-			});
+			this.ops(
+				i32c(0), // offset
+				i32c(count), // len
+				i32c(count), // cap
+				structNew(sliceInfo.typeIndex),
+			);
 			return;
 		}
 
@@ -735,17 +746,11 @@ export class ExprsEmitter {
 		const wType = refType(arrInfo.typeIndex);
 		const arr = this.acquireTemp(wType);
 		const set = (idx, emit) => {
-			this.pushInstruction({ op: "local.get", index: arr });
-			this.pushInstruction({ op: "i32.const", value: idx });
+			this.ops(lget(arr), i32c(idx));
 			emit();
 			this.pushInstruction({ op: "array.set", typeIndex: arrInfo.typeIndex });
 		};
-		this.pushInstruction({ op: "i32.const", value: size });
-		this.pushInstruction({
-			op: "array.new_default",
-			typeIndex: arrInfo.typeIndex,
-		});
-		this.pushInstruction({ op: "local.set", index: arr });
+		this.ops(i32c(size), arrayNewDefault(arrInfo.typeIndex), lset(arr));
 		// Numeric zero values are the array default; others are stored.
 		if (typeof arrInfo.elemWType !== "string") {
 			const given = new Set(indices);
@@ -838,6 +843,19 @@ export class ExprsEmitter {
 		}
 	}
 
+	// Classifies the base of an index or slice expression: a string, a
+	// slice, an array, or a pointer to an array.
+	_classifySeqBase(baseType) {
+		return {
+			isSlice: isSliceType(baseType, this.mod.checker),
+			isArr: isArrayType(baseType, this.mod.checker),
+			isPtrToArr:
+				baseType?.kind === "pointer" &&
+				isArrayType(baseType.base, this.mod.checker),
+			isStr: isStringType(baseType, this.mod.checker),
+		};
+	}
+
 	emitIndexExpr(expr, targetWasmType = null) {
 		const baseNode = expr.expr;
 		const baseType = baseNode._type ?? this._resolveExprGoType(baseNode);
@@ -863,13 +881,8 @@ export class ExprsEmitter {
 			return;
 		}
 
-		const isSlice = isSliceType(baseType, this.mod.checker);
-		const isArr = isArrayType(baseType, this.mod.checker);
-		const isPtrToArr =
-			baseType?.kind === "pointer" &&
-			isArrayType(baseType.base, this.mod.checker);
-
-		const isStr = isStringType(baseType, this.mod.checker);
+		const { isSlice, isArr, isPtrToArr, isStr } =
+			this._classifySeqBase(baseType);
 
 		if (isStr) {
 			const strTmp = this.acquireTemp("externref");
@@ -877,11 +890,7 @@ export class ExprsEmitter {
 			this.pushInstruction({ op: "local.tee", index: strTmp });
 
 			this._emitCheckedIndex(expr.index, () => {
-				this.pushInstruction({ op: "local.get", index: strTmp });
-				this.pushInstruction({
-					op: "call",
-					funcIndex: this.mod.getStringLenImportIndex(),
-				});
+				this.ops(lget(strTmp), call(this.mod.getStringLenImportIndex()));
 			});
 			this.pushInstruction({
 				op: "call",
@@ -935,25 +944,19 @@ export class ExprsEmitter {
 			}
 			if (bound.unsigned) unsignedBits |= 4 << k;
 		});
-		this.pushInstruction({ op: "local.get", index: cap });
-		this.pushInstruction({ op: "i32.const", value: form | unsignedBits });
-		this.pushInstruction({
-			op: "call",
-			funcIndex: this.mod.getSliceBoundsPanicFuncIndex(),
-		});
-		this.pushInstruction("unreachable");
+		this.ops(
+			lget(cap),
+			i32c(form | unsignedBits),
+			call(this.mod.getSliceBoundsPanicFuncIndex()),
+			"unreachable",
+		);
 	}
 
 	emitSliceExpr(expr) {
 		const baseNode = expr.expr;
 		const baseType = baseNode._type;
-		const isSlice = isSliceType(baseType, this.mod.checker);
-		const isArr = isArrayType(baseType, this.mod.checker);
-		const isPtrToArr =
-			baseType?.kind === "pointer" &&
-			isArrayType(baseType.base, this.mod.checker);
-
-		const isStr = isStringType(baseType, this.mod.checker);
+		const { isSlice, isArr, isPtrToArr, isStr } =
+			this._classifySeqBase(baseType);
 
 		if (isStr) {
 			const strTmp = this.acquireTemp("externref");
@@ -961,12 +964,11 @@ export class ExprsEmitter {
 			this.pushInstruction({ op: "local.set", index: strTmp });
 
 			const srcLenTmp = this.acquireTemp("i32");
-			this.pushInstruction({ op: "local.get", index: strTmp });
-			this.pushInstruction({
-				op: "call",
-				funcIndex: this.mod.getStringLenImportIndex(),
-			});
-			this.pushInstruction({ op: "local.set", index: srcLenTmp });
+			this.ops(
+				lget(strTmp),
+				call(this.mod.getStringLenImportIndex()),
+				lset(srcLenTmp),
+			);
 
 			const lowTmp = this.acquireTemp("i32");
 			const highTmp = this.acquireTemp("i32");
@@ -975,32 +977,32 @@ export class ExprsEmitter {
 			if (expr.low) {
 				lowBound = this._emitIndexExprToI32(expr.low, lowTmp, true);
 			} else {
-				this.pushInstruction({ op: "i32.const", value: 0 });
-				this.pushInstruction({ op: "local.set", index: lowTmp });
+				this.ops(i32c(0), lset(lowTmp));
 			}
 
 			let highBound = { index: highTmp };
 			if (expr.high) {
 				highBound = this._emitIndexExprToI32(expr.high, highTmp, true);
 			} else {
-				this.pushInstruction({ op: "local.get", index: srcLenTmp });
-				this.pushInstruction({ op: "local.set", index: highTmp });
+				this.ops(lget(srcLenTmp), lset(highTmp));
 			}
 
 			// Bounds check: 0 <= low <= high <= srcLenTmp
-			this.pushInstruction({ op: "local.get", index: lowTmp });
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction("i32.lt_s");
-			this.pushInstruction({ op: "local.get", index: highTmp });
-			this.pushInstruction({ op: "local.get", index: lowTmp });
-			this.pushInstruction("i32.lt_s");
-			this.pushInstruction("i32.or");
-			this.pushInstruction({ op: "local.get", index: highTmp });
-			this.pushInstruction({ op: "local.get", index: srcLenTmp });
-			this.pushInstruction("i32.gt_u");
-			this.pushInstruction("i32.or");
+			this.ops(
+				lget(lowTmp),
+				i32c(0),
+				"i32.lt_s",
+				lget(highTmp),
+				lget(lowTmp),
+				"i32.lt_s",
+				"i32.or",
+				lget(highTmp),
+				lget(srcLenTmp),
+				"i32.gt_u",
+				"i32.or",
 
-			this.pushInstruction({ op: "if", blockType: "void" });
+				iff("void"),
+			);
 			this._emitSliceBoundsPanic(
 				lowBound,
 				highBound,
@@ -1008,15 +1010,14 @@ export class ExprsEmitter {
 				srcLenTmp,
 				2,
 			);
-			this.pushInstruction("end");
+			this.ops(
+				"end",
 
-			this.pushInstruction({ op: "local.get", index: strTmp });
-			this.pushInstruction({ op: "local.get", index: lowTmp });
-			this.pushInstruction({ op: "local.get", index: highTmp });
-			this.pushInstruction({
-				op: "call",
-				funcIndex: this.mod.getStringSliceImportIndex(),
-			});
+				lget(strTmp),
+				lget(lowTmp),
+				lget(highTmp),
+				call(this.mod.getStringSliceImportIndex()),
+			);
 
 			this._releaseBound(highBound);
 			this._releaseBound(lowBound);
@@ -1048,47 +1049,35 @@ export class ExprsEmitter {
 			const sliceWType = refType(sliceInfo.typeIndex);
 			const sliceTmp = this.acquireTemp(sliceWType);
 			this.emitExpr(baseNode, sliceWType);
-			this.pushInstruction({ op: "local.set", index: sliceTmp });
+			this.ops(
+				lset(sliceTmp),
 
-			this.pushInstruction({ op: "local.get", index: sliceTmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: sliceInfo.typeIndex,
-				fieldIndex: 2,
-			});
-			this.pushInstruction({ op: "local.set", index: srcLenTmp });
-			this.pushInstruction({ op: "local.get", index: sliceTmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: sliceInfo.typeIndex,
-				fieldIndex: 3,
-			});
-			this.pushInstruction({ op: "local.set", index: srcCapTmp });
-			this.pushInstruction({ op: "local.get", index: sliceTmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: sliceInfo.typeIndex,
-				fieldIndex: 1,
-			});
-			this.pushInstruction({ op: "local.set", index: srcOffTmp });
-			this.pushInstruction({ op: "local.get", index: sliceTmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: sliceInfo.typeIndex,
-				fieldIndex: 0,
-			});
-			this.pushInstruction({ op: "local.set", index: arrTmp });
+				lget(sliceTmp),
+				structGet(sliceInfo.typeIndex, 2),
+				lset(srcLenTmp),
+				lget(sliceTmp),
+				structGet(sliceInfo.typeIndex, 3),
+				lset(srcCapTmp),
+				lget(sliceTmp),
+				structGet(sliceInfo.typeIndex, 1),
+				lset(srcOffTmp),
+				lget(sliceTmp),
+				structGet(sliceInfo.typeIndex, 0),
+				lset(arrTmp),
+			);
 			this.releaseTemp(sliceTmp, sliceWType);
 		} else {
 			const arrWType = refType(arrInfo.typeIndex);
 			this.emitExpr(baseNode, arrWType);
-			this.pushInstruction({ op: "local.set", index: arrTmp });
-			this.pushInstruction({ op: "local.get", index: arrTmp });
-			this.pushInstruction("array.len");
-			this.pushInstruction({ op: "local.tee", index: srcLenTmp });
-			this.pushInstruction({ op: "local.set", index: srcCapTmp });
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction({ op: "local.set", index: srcOffTmp });
+			this.ops(
+				lset(arrTmp),
+				lget(arrTmp),
+				"array.len",
+				ltee(srcLenTmp),
+				lset(srcCapTmp),
+				i32c(0),
+				lset(srcOffTmp),
+			);
 		}
 
 		const lowTmp = this.acquireTemp("i32");
@@ -1096,8 +1085,7 @@ export class ExprsEmitter {
 		if (expr.low) {
 			lowBound = this._emitIndexExprToI32(expr.low, lowTmp, true);
 		} else {
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction({ op: "local.set", index: lowTmp });
+			this.ops(i32c(0), lset(lowTmp));
 		}
 
 		const highTmp = this.acquireTemp("i32");
@@ -1105,8 +1093,7 @@ export class ExprsEmitter {
 		if (expr.high) {
 			highBound = this._emitIndexExprToI32(expr.high, highTmp, true);
 		} else {
-			this.pushInstruction({ op: "local.get", index: srcLenTmp });
-			this.pushInstruction({ op: "local.set", index: highTmp });
+			this.ops(lget(srcLenTmp), lset(highTmp));
 		}
 
 		const maxTmp = this.acquireTemp("i32");
@@ -1114,24 +1101,25 @@ export class ExprsEmitter {
 		if (expr.max) {
 			maxBound = this._emitIndexExprToI32(expr.max, maxTmp, true);
 		} else {
-			this.pushInstruction({ op: "local.get", index: srcCapTmp });
-			this.pushInstruction({ op: "local.set", index: maxTmp });
+			this.ops(lget(srcCapTmp), lset(maxTmp));
 		}
 
 		// Bounds check: 0 <= low <= high <= max <= srcCap
-		this.pushInstruction({ op: "local.get", index: lowTmp });
-		this.pushInstruction({ op: "local.get", index: highTmp });
-		this.pushInstruction("i32.gt_u");
-		this.pushInstruction({ op: "local.get", index: highTmp });
-		this.pushInstruction({ op: "local.get", index: maxTmp });
-		this.pushInstruction("i32.gt_u");
-		this.pushInstruction("i32.or");
-		this.pushInstruction({ op: "local.get", index: maxTmp });
-		this.pushInstruction({ op: "local.get", index: srcCapTmp });
-		this.pushInstruction("i32.gt_u");
-		this.pushInstruction("i32.or");
+		this.ops(
+			lget(lowTmp),
+			lget(highTmp),
+			"i32.gt_u",
+			lget(highTmp),
+			lget(maxTmp),
+			"i32.gt_u",
+			"i32.or",
+			lget(maxTmp),
+			lget(srcCapTmp),
+			"i32.gt_u",
+			"i32.or",
 
-		this.pushInstruction({ op: "if", blockType: "void" });
+			iff("void"),
+		);
 		this._emitSliceBoundsPanic(
 			lowBound,
 			highBound,
@@ -1139,26 +1127,25 @@ export class ExprsEmitter {
 			srcCapTmp,
 			(expr.max ? 1 : 0) | (isSlice ? 0 : 2),
 		);
-		this.pushInstruction("end");
+		this.ops(
+			"end",
 
-		this.pushInstruction({ op: "local.get", index: arrTmp });
+			lget(arrTmp),
 
-		this.pushInstruction({ op: "local.get", index: srcOffTmp });
-		this.pushInstruction({ op: "local.get", index: lowTmp });
-		this.pushInstruction("i32.add");
+			lget(srcOffTmp),
+			lget(lowTmp),
+			"i32.add",
 
-		this.pushInstruction({ op: "local.get", index: highTmp });
-		this.pushInstruction({ op: "local.get", index: lowTmp });
-		this.pushInstruction("i32.sub");
+			lget(highTmp),
+			lget(lowTmp),
+			"i32.sub",
 
-		this.pushInstruction({ op: "local.get", index: maxTmp });
-		this.pushInstruction({ op: "local.get", index: lowTmp });
-		this.pushInstruction("i32.sub");
+			lget(maxTmp),
+			lget(lowTmp),
+			"i32.sub",
 
-		this.pushInstruction({
-			op: "struct.new",
-			typeIndex: sliceInfo.typeIndex,
-		});
+			structNew(sliceInfo.typeIndex),
+		);
 
 		this._releaseBound(maxBound);
 		this._releaseBound(highBound);
@@ -1177,35 +1164,35 @@ export class ExprsEmitter {
 	// helper owns the block/loop pair, so `body` never sees branch depths.
 	_emitIndexedCopyLoop(iTmp, nTmp, body, { backward = false } = {}) {
 		if (backward) {
-			this.pushInstruction({ op: "local.get", index: nTmp });
-			this.pushInstruction({ op: "i32.const", value: 1 });
-			this.pushInstruction("i32.sub");
+			this.ops(lget(nTmp), i32c(1), "i32.sub");
 		} else {
 			this.pushInstruction({ op: "i32.const", value: 0 });
 		}
-		this.pushInstruction({ op: "local.set", index: iTmp });
+		this.ops(
+			lset(iTmp),
 
-		this.pushInstruction({ op: "block", blockType: "void" });
-		this.pushInstruction({ op: "loop", blockType: "void" });
-		this.pushInstruction({ op: "local.get", index: iTmp });
+			block("void"),
+			loop("void"),
+			lget(iTmp),
+		);
 		if (backward) {
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction("i32.lt_s");
+			this.ops(i32c(0), "i32.lt_s");
 		} else {
-			this.pushInstruction({ op: "local.get", index: nTmp });
-			this.pushInstruction("i32.ge_s");
+			this.ops(lget(nTmp), "i32.ge_s");
 		}
 		this.pushInstruction({ op: "br_if", depth: 1 });
 
 		body();
 
-		this.pushInstruction({ op: "local.get", index: iTmp });
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction(backward ? "i32.sub" : "i32.add");
-		this.pushInstruction({ op: "local.set", index: iTmp });
-		this.pushInstruction({ op: "br", depth: 0 });
-		this.pushInstruction("end");
-		this.pushInstruction("end");
+		this.ops(
+			lget(iTmp),
+			i32c(1),
+			backward ? "i32.sub" : "i32.add",
+			lset(iTmp),
+			br(0),
+			"end",
+			"end",
+		);
 	}
 
 	_emitArrayCopy(arrInfo, elemGoType) {
@@ -1231,40 +1218,46 @@ export class ExprsEmitter {
 		const dstOffTmp = this.acquireTemp("i32");
 		const dstArrTmp = this.acquireTemp(refType(arrInfo.typeIndex));
 
-		this.pushInstruction({ op: "local.set", index: lenTmp });
-		this.pushInstruction({ op: "local.set", index: srcOffTmp });
-		this.pushInstruction({ op: "local.set", index: srcArrTmp });
-		this.pushInstruction({ op: "local.set", index: dstOffTmp });
-		this.pushInstruction({ op: "local.set", index: dstArrTmp });
+		this.ops(
+			lset(lenTmp),
+			lset(srcOffTmp),
+			lset(srcArrTmp),
+			lset(dstOffTmp),
+			lset(dstArrTmp),
+		);
 
 		const iTmp = this.acquireTemp("i32");
 
 		// If copying within the same array and shifting right (dstOff > srcOff),
 		// copy backwards to prevent clobbering overlapping elements.
-		this.pushInstruction({ op: "local.get", index: dstArrTmp });
-		this.pushInstruction({ op: "local.get", index: srcArrTmp });
-		this.pushInstruction("ref.eq");
-		this.pushInstruction({ op: "local.get", index: dstOffTmp });
-		this.pushInstruction({ op: "local.get", index: srcOffTmp });
-		this.pushInstruction("i32.gt_u");
-		this.pushInstruction("i32.and");
-		this.pushInstruction({ op: "if", blockType: "void" });
+		this.ops(
+			lget(dstArrTmp),
+			lget(srcArrTmp),
+			"ref.eq",
+			lget(dstOffTmp),
+			lget(srcOffTmp),
+			"i32.gt_u",
+			"i32.and",
+			iff("void"),
+		);
 
 		const srcTmp = this.acquireTemp(arrInfo.elemWType);
 		const dstIdxTmp = this.acquireTemp("i32");
 
 		const copyElem = () => {
-			this.pushInstruction({ op: "local.get", index: srcArrTmp });
-			this.pushInstruction({ op: "local.get", index: srcOffTmp });
-			this.pushInstruction({ op: "local.get", index: iTmp });
-			this.pushInstruction("i32.add");
-			this.pushInstruction({ op: "array.get", typeIndex: arrInfo.typeIndex });
-			this.pushInstruction({ op: "local.set", index: srcTmp });
+			this.ops(
+				lget(srcArrTmp),
+				lget(srcOffTmp),
+				lget(iTmp),
+				"i32.add",
+				arrayGet(arrInfo.typeIndex),
+				lset(srcTmp),
 
-			this.pushInstruction({ op: "local.get", index: dstOffTmp });
-			this.pushInstruction({ op: "local.get", index: iTmp });
-			this.pushInstruction("i32.add");
-			this.pushInstruction({ op: "local.set", index: dstIdxTmp });
+				lget(dstOffTmp),
+				lget(iTmp),
+				"i32.add",
+				lset(dstIdxTmp),
+			);
 
 			this._emitSlotElemStore(
 				arrInfo,
@@ -1323,9 +1316,7 @@ export class ExprsEmitter {
 		const held =
 			this.mod.lowerResult?.elemAddrTaken && (isValArray || sInfo != null);
 		if (!held) {
-			this.pushInstruction({ op: "local.get", index: arrTmp });
-			this.pushInstruction({ op: "local.get", index: idxTmp });
-			this.pushInstruction({ op: "local.get", index: vTmp });
+			this.ops(lget(arrTmp), lget(idxTmp), lget(vTmp));
 			if (cloneValue) clone();
 			this.pushInstruction({ op: "array.set", typeIndex: arrInfo.typeIndex });
 			return;
@@ -1333,23 +1324,27 @@ export class ExprsEmitter {
 		const eWType = arrInfo.elemWType;
 		const d = this.acquireTemp(eWType);
 		const s = this.acquireTemp(eWType);
-		this.pushInstruction({ op: "local.get", index: arrTmp });
-		this.pushInstruction({ op: "local.get", index: idxTmp });
-		this.pushInstruction({ op: "array.get", typeIndex: arrInfo.typeIndex });
-		this.pushInstruction("ref.is_null");
-		this.pushInstruction({ op: "if", blockType: "void" });
-		this.pushInstruction({ op: "local.get", index: arrTmp });
-		this.pushInstruction({ op: "local.get", index: idxTmp });
-		this.pushInstruction({ op: "local.get", index: vTmp });
+		this.ops(
+			lget(arrTmp),
+			lget(idxTmp),
+			arrayGet(arrInfo.typeIndex),
+			"ref.is_null",
+			iff("void"),
+			lget(arrTmp),
+			lget(idxTmp),
+			lget(vTmp),
+		);
 		if (cloneValue) clone();
-		this.pushInstruction({ op: "array.set", typeIndex: arrInfo.typeIndex });
-		this.pushInstruction("else");
-		this.pushInstruction({ op: "local.get", index: arrTmp });
-		this.pushInstruction({ op: "local.get", index: idxTmp });
-		this.pushInstruction({ op: "array.get", typeIndex: arrInfo.typeIndex });
-		this.pushInstruction({ op: "local.set", index: d });
-		this.pushInstruction({ op: "local.get", index: vTmp });
-		this.pushInstruction({ op: "local.set", index: s });
+		this.ops(
+			arraySet(arrInfo.typeIndex),
+			"else",
+			lget(arrTmp),
+			lget(idxTmp),
+			arrayGet(arrInfo.typeIndex),
+			lset(d),
+			lget(vTmp),
+			lset(s),
+		);
 		if (isValArray) this._emitArrayElemsInto(elemGoType, d, s);
 		else this._emitStructFieldsInto(sInfo, d, s);
 		this.pushInstruction("end");
@@ -1438,13 +1433,12 @@ export class ExprsEmitter {
 	// Panics with the generic out-of-range message (shared buffers, SIMD
 	// loads) when the condition on the stack is true.
 	_emitBoundsBranch() {
-		this.pushInstruction({ op: "if", blockType: "void" });
-		this.pushInstruction({
-			op: "call",
-			funcIndex: this.mod.getBoundsPanicFuncIndex(),
-		});
-		this.pushInstruction("unreachable");
-		this.pushInstruction("end");
+		this.ops(
+			iff("void"),
+			call(this.mod.getBoundsPanicFuncIndex()),
+			"unreachable",
+			"end",
+		);
 	}
 
 	// If the condition on the stack is true, panics with Go's index message;
@@ -1454,13 +1448,12 @@ export class ExprsEmitter {
 		this.pushInstruction({ op: "if", blockType: "void" });
 		pushIdx64();
 		emitLen();
-		this.pushInstruction({ op: "i32.const", value: unsigned ? 1 : 0 });
-		this.pushInstruction({
-			op: "call",
-			funcIndex: this.mod.getIndexPanicFuncIndex(),
-		});
-		this.pushInstruction("unreachable");
-		this.pushInstruction("end");
+		this.ops(
+			i32c(unsigned ? 1 : 0),
+			call(this.mod.getIndexPanicFuncIndex()),
+			"unreachable",
+			"end",
+		);
 	}
 
 	// Registers an index-check site and pushes its id: a failing check
@@ -1498,17 +1491,15 @@ export class ExprsEmitter {
 				this._pushOobSite(emitLen);
 				this.pushInstruction({ op: "local.get", index: idx });
 				emitLen();
-				this.pushInstruction("i32.ge_u");
-				this.pushInstruction({ op: "br_if", depth: depth32 });
-				this.pushInstruction("drop");
+				this.ops("i32.ge_u", brIf(depth32), "drop");
 			} else {
 				this.pushInstruction({ op: "local.get", index: idx });
 				emitLen();
 				this.pushInstruction("i32.ge_u");
 				this._emitIndexPanicIf(
 					() => {
-						this.pushInstruction({ op: "local.get", index: idx });
-						this.pushInstruction(
+						this.ops(
+							lget(idx),
 							unsigned ? "i64.extend_i32_u" : "i64.extend_i32_s",
 						);
 					},
@@ -1525,17 +1516,15 @@ export class ExprsEmitter {
 			this._pushOobSite(emitLen);
 			this.pushInstruction({ op: "local.get", index: idx });
 			emitLen();
-			this.pushInstruction("i64.extend_i32_u");
-			this.pushInstruction("i64.ge_u");
-			this.pushInstruction({
-				op: "br_if",
-				depth: this.resolveBranchDepthToOob(64),
-			});
-			this.pushInstruction("drop");
+			this.ops(
+				"i64.extend_i32_u",
+				"i64.ge_u",
+				brIf(this.resolveBranchDepthToOob(64)),
+				"drop",
+			);
 		} else {
 			emitLen();
-			this.pushInstruction("i64.extend_i32_u");
-			this.pushInstruction("i64.ge_u");
+			this.ops("i64.extend_i32_u", "i64.ge_u");
 			this._emitIndexPanicIf(
 				() => this.pushInstruction({ op: "local.get", index: idx }),
 				emitLen,
@@ -1553,25 +1542,14 @@ export class ExprsEmitter {
 			const sliceWType = refType(sliceInfo.typeIndex);
 			const sliceTmp = this.acquireTemp(sliceWType);
 			this.emitExpr(baseNode, sliceWType);
-			this.pushInstruction({ op: "local.tee", index: sliceTmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: sliceInfo.typeIndex,
-				fieldIndex: 0,
-			});
-			this.pushInstruction({ op: "local.get", index: sliceTmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: sliceInfo.typeIndex,
-				fieldIndex: 1,
-			});
+			this.ops(
+				ltee(sliceTmp),
+				structGet(sliceInfo.typeIndex, 0),
+				lget(sliceTmp),
+				structGet(sliceInfo.typeIndex, 1),
+			);
 			this._emitCheckedIndex(indexNode, () => {
-				this.pushInstruction({ op: "local.get", index: sliceTmp });
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: sliceInfo.typeIndex,
-					fieldIndex: 2,
-				});
+				this.ops(lget(sliceTmp), structGet(sliceInfo.typeIndex, 2));
 			});
 			this.pushInstruction("i32.add");
 			this.releaseTemp(sliceTmp, sliceWType);
@@ -1610,8 +1588,7 @@ export class ExprsEmitter {
 		this._emitNilCheck(rawBaseType);
 		this.pushInstruction({ op: "local.tee", index: arrTmp });
 		this._emitCheckedIndex(indexNode, () => {
-			this.pushInstruction({ op: "local.get", index: arrTmp });
-			this.pushInstruction("array.len");
+			this.ops(lget(arrTmp), "array.len");
 		});
 		this.releaseTemp(arrTmp, arrWType);
 	}
@@ -1650,11 +1627,7 @@ export class ExprsEmitter {
 		const full = keepWide ? this.acquireTemp("i64") : null;
 		this.emitExpr(node, "i64");
 		if (keepWide) this.pushInstruction({ op: "local.tee", index: full });
-		this.pushInstruction({
-			op: "call",
-			funcIndex: this.mod.getNarrowBoundFuncIndex(),
-		});
-		this.pushInstruction({ op: "local.set", index: tmp32 });
+		this.ops(call(this.mod.getNarrowBoundFuncIndex()), lset(tmp32));
 		return {
 			index: tmp32,
 			unsigned: !isSigned(node._type),
@@ -1743,13 +1716,11 @@ export class ExprsEmitter {
 			const s = String(lit.value);
 			const clean = /^0[0-7]+$/.test(s) ? `0o${s.slice(1)}` : s;
 			const n = Number(clean);
-			this.pushInstruction({ op: `${info.elemWType}.const`, value: n });
-			this.pushInstruction({ op: `${info.elemWType}.const`, value: 0.0 });
-			this.pushInstruction({
-				op: "struct.new",
-				typeIndex: info.typeIndex,
-				typeName: info.name,
-			});
+			this.ops(
+				{ op: `${info.elemWType}.const`, value: n },
+				{ op: `${info.elemWType}.const`, value: 0.0 },
+				structNew(info.typeIndex, info.name),
+			);
 			return;
 		}
 
@@ -1796,8 +1767,7 @@ export class ExprsEmitter {
 			const strVal = String(lit.value ?? "");
 			const strIdx = this.mod.internString(strVal);
 			const funcIdx = this.mod.getStringImportIndex();
-			this.pushInstruction({ op: "i32.const", value: strIdx });
-			this.pushInstruction({ op: "call", funcIndex: funcIdx });
+			this.ops(i32c(strIdx), call(funcIdx));
 			return;
 		}
 	}
@@ -1809,13 +1779,11 @@ export class ExprsEmitter {
 		const complexName = is64 ? "complex64" : "complex128";
 		const info = this.mod.getComplexType(complexName);
 		const imVal = Number(lit.value);
-		this.pushInstruction({ op: `${info.elemWType}.const`, value: 0.0 });
-		this.pushInstruction({ op: `${info.elemWType}.const`, value: imVal });
-		this.pushInstruction({
-			op: "struct.new",
-			typeIndex: info.typeIndex,
-			typeName: info.name,
-		});
+		this.ops(
+			{ op: `${info.elemWType}.const`, value: 0.0 },
+			{ op: `${info.elemWType}.const`, value: imVal },
+			structNew(info.typeIndex, info.name),
+		);
 	}
 
 	_emitNilValue(goType, targetWasmType) {
@@ -1866,12 +1834,10 @@ export class ExprsEmitter {
 		const localInfo = this.resolveLocal(ident);
 		if (localInfo) {
 			if (localInfo.isBoxed) {
-				this.pushInstruction({ op: "local.get", index: localInfo.index });
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: localInfo.boxInfo.typeIndex,
-					fieldIndex: 0,
-				});
+				this.ops(
+					lget(localInfo.index),
+					structGet(localInfo.boxInfo.typeIndex, 0),
+				);
 			} else {
 				this.pushInstruction({ op: "local.get", index: localInfo.index });
 			}
@@ -1921,12 +1887,11 @@ export class ExprsEmitter {
 						}
 					: null);
 			const closureInfo = this.mod.getClosureType(goType);
-			this.pushInstruction({ op: "ref.func", funcIndex: trampFuncIdx });
-			this.pushInstruction({ op: "ref.null", heapType: "any" });
-			this.pushInstruction({
-				op: "struct.new",
-				typeIndex: closureInfo.typeIndex,
-			});
+			this.ops(
+				refFunc(trampFuncIdx),
+				refNull("any"),
+				structNew(closureInfo.typeIndex),
+			);
 			return;
 		}
 
@@ -1996,12 +1961,10 @@ export class ExprsEmitter {
 			case "^": // bitwise NOT
 				this.emitExpr(operand, wType);
 				if (wType === "i32") {
-					this.pushInstruction({ op: "i32.const", value: -1 });
-					this.pushInstruction("i32.xor");
+					this.ops(i32c(-1), "i32.xor");
 					this.emitNarrowIntWrap(operand._type);
 				} else if (wType === "i64") {
-					this.pushInstruction({ op: "i64.const", value: -1n });
-					this.pushInstruction("i64.xor");
+					this.ops(i64c(-1n), "i64.xor");
 				}
 				break;
 
@@ -2040,14 +2003,11 @@ export class ExprsEmitter {
 			this.pushInstruction({ op: "local.set", index: opTmp });
 
 			for (let i = 0; i < 2; i++) {
-				this.pushInstruction({ op: "local.get", index: opTmp });
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: info.typeIndex,
-					typeName: info.name,
-					fieldIndex: i,
-				});
-				this.pushInstruction(`${info.elemWType}.neg`);
+				this.ops(
+					lget(opTmp),
+					structGet(info.typeIndex, i, info.name),
+					`${info.elemWType}.neg`,
+				);
 			}
 
 			this.pushInstruction({
@@ -2171,35 +2131,37 @@ export class ExprsEmitter {
 		const ptrWType = refType(ptr.typeIndex, ptr.name);
 		this.emitExpr(operand, ptrWType);
 		this._emitNilCheck(operandGoType);
-		this.pushInstruction({
-			op: "ref.cast",
-			typeIndex: box.typeIndex,
-			typeName: box.name,
-		});
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: box.typeIndex,
-			typeName: box.name,
-			fieldIndex: 0,
-		});
+		this.ops(
+			refCast(box.typeIndex, box.name),
+			structGet(box.typeIndex, 0, box.name),
+		);
+	}
+
+	// Pushes both complex operands' component `i` (the re, then the im,
+	// field of the complex struct layout) onto the stack.
+	// The instructions that push field `i` of complex `aTmp` and field `j` of
+	// complex `bTmp` (0 is the real part, 1 the imaginary).
+	_complexFields(aTmp, i, bTmp, j, info) {
+		return [
+			lget(aTmp),
+			structGet(info.typeIndex, i, info.name),
+			lget(bTmp),
+			structGet(info.typeIndex, j, info.name),
+		];
+	}
+
+	// The product of field `i` of `aTmp` and field `j` of `bTmp`.
+	_complexProduct(aTmp, i, bTmp, j, info, f) {
+		return [...this._complexFields(aTmp, i, bTmp, j, info), `${f}.mul`];
+	}
+
+	_emitComplexFieldPair(aTmp, bTmp, info, i) {
+		this.ops(...this._complexFields(aTmp, i, bTmp, i, info));
 	}
 
 	_emitComplexEq(aTmp, bTmp, info, f, op) {
 		for (let i = 0; i < 2; i++) {
-			this.pushInstruction({ op: "local.get", index: aTmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: info.typeIndex,
-				typeName: info.name,
-				fieldIndex: i,
-			});
-			this.pushInstruction({ op: "local.get", index: bTmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: info.typeIndex,
-				typeName: info.name,
-				fieldIndex: i,
-			});
+			this._emitComplexFieldPair(aTmp, bTmp, info, i);
 			this.pushInstruction(`${f}.eq`);
 		}
 		this.pushInstruction("i32.and");
@@ -2209,20 +2171,7 @@ export class ExprsEmitter {
 	_emitComplexAddSub(aTmp, bTmp, info, f, op) {
 		const wasmOp = op === "+" ? `${f}.add` : `${f}.sub`;
 		for (let i = 0; i < 2; i++) {
-			this.pushInstruction({ op: "local.get", index: aTmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: info.typeIndex,
-				typeName: info.name,
-				fieldIndex: i,
-			});
-			this.pushInstruction({ op: "local.get", index: bTmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: info.typeIndex,
-				typeName: info.name,
-				fieldIndex: i,
-			});
+			this._emitComplexFieldPair(aTmp, bTmp, info, i);
 			this.pushInstruction(wasmOp);
 		}
 		this.pushInstruction({
@@ -2233,172 +2182,43 @@ export class ExprsEmitter {
 	}
 
 	_emitComplexMul(aTmp, bTmp, info, f) {
-		this.pushInstruction({ op: "local.get", index: aTmp });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: info.typeIndex,
-			typeName: info.name,
-			fieldIndex: 0,
-		});
-		this.pushInstruction({ op: "local.get", index: bTmp });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: info.typeIndex,
-			typeName: info.name,
-			fieldIndex: 0,
-		});
-		this.pushInstruction(`${f}.mul`);
-		this.pushInstruction({ op: "local.get", index: aTmp });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: info.typeIndex,
-			typeName: info.name,
-			fieldIndex: 1,
-		});
-		this.pushInstruction({ op: "local.get", index: bTmp });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: info.typeIndex,
-			typeName: info.name,
-			fieldIndex: 1,
-		});
-		this.pushInstruction(`${f}.mul`);
-		this.pushInstruction(`${f}.sub`);
-
-		this.pushInstruction({ op: "local.get", index: aTmp });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: info.typeIndex,
-			typeName: info.name,
-			fieldIndex: 0,
-		});
-		this.pushInstruction({ op: "local.get", index: bTmp });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: info.typeIndex,
-			typeName: info.name,
-			fieldIndex: 1,
-		});
-		this.pushInstruction(`${f}.mul`);
-		this.pushInstruction({ op: "local.get", index: aTmp });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: info.typeIndex,
-			typeName: info.name,
-			fieldIndex: 1,
-		});
-		this.pushInstruction({ op: "local.get", index: bTmp });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: info.typeIndex,
-			typeName: info.name,
-			fieldIndex: 0,
-		});
-		this.pushInstruction(`${f}.mul`);
-		this.pushInstruction(`${f}.add`);
-
-		this.pushInstruction({
-			op: "struct.new",
-			typeIndex: info.typeIndex,
-			typeName: info.name,
-		});
+		const mul = (i, j) => this._complexProduct(aTmp, i, bTmp, j, info, f);
+		this.ops(
+			// real: a.re*b.re - a.im*b.im
+			...mul(0, 0),
+			...mul(1, 1),
+			`${f}.sub`,
+			// imag: a.re*b.im + a.im*b.re
+			...mul(0, 1),
+			...mul(1, 0),
+			`${f}.add`,
+			structNew(info.typeIndex, info.name),
+		);
 	}
 
 	_emitComplexDiv(aTmp, bTmp, info, f) {
 		const dTmp = this.acquireTemp(f);
-		for (let i = 0; i < 2; i++) {
-			this.pushInstruction({ op: "local.get", index: bTmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: info.typeIndex,
-				typeName: info.name,
-				fieldIndex: i,
-			});
-			this.pushInstruction({ op: "local.get", index: bTmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: info.typeIndex,
-				typeName: info.name,
-				fieldIndex: i,
-			});
-			this.pushInstruction(`${f}.mul`);
-			if (i > 0) this.pushInstruction(`${f}.add`);
-		}
-		this.pushInstruction({ op: "local.set", index: dTmp });
-
-		this.pushInstruction({ op: "local.get", index: aTmp });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: info.typeIndex,
-			typeName: info.name,
-			fieldIndex: 0,
-		});
-		this.pushInstruction({ op: "local.get", index: bTmp });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: info.typeIndex,
-			typeName: info.name,
-			fieldIndex: 0,
-		});
-		this.pushInstruction(`${f}.mul`);
-		this.pushInstruction({ op: "local.get", index: aTmp });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: info.typeIndex,
-			typeName: info.name,
-			fieldIndex: 1,
-		});
-		this.pushInstruction({ op: "local.get", index: bTmp });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: info.typeIndex,
-			typeName: info.name,
-			fieldIndex: 1,
-		});
-		this.pushInstruction(`${f}.mul`);
-		this.pushInstruction(`${f}.add`);
-		this.pushInstruction({ op: "local.get", index: dTmp });
-		this.pushInstruction(`${f}.div`);
-
-		this.pushInstruction({ op: "local.get", index: aTmp });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: info.typeIndex,
-			typeName: info.name,
-			fieldIndex: 1,
-		});
-		this.pushInstruction({ op: "local.get", index: bTmp });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: info.typeIndex,
-			typeName: info.name,
-			fieldIndex: 0,
-		});
-		this.pushInstruction(`${f}.mul`);
-		this.pushInstruction({ op: "local.get", index: aTmp });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: info.typeIndex,
-			typeName: info.name,
-			fieldIndex: 0,
-		});
-		this.pushInstruction({ op: "local.get", index: bTmp });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: info.typeIndex,
-			typeName: info.name,
-			fieldIndex: 1,
-		});
-		this.pushInstruction(`${f}.mul`);
-		this.pushInstruction(`${f}.sub`);
-		this.pushInstruction({ op: "local.get", index: dTmp });
-		this.pushInstruction(`${f}.div`);
-
-		this.pushInstruction({
-			op: "struct.new",
-			typeIndex: info.typeIndex,
-			typeName: info.name,
-		});
+		const mul = (i, j) => this._complexProduct(aTmp, i, bTmp, j, info, f);
+		this.ops(
+			// d = b.re*b.re + b.im*b.im
+			...this._complexProduct(bTmp, 0, bTmp, 0, info, f),
+			...this._complexProduct(bTmp, 1, bTmp, 1, info, f),
+			`${f}.add`,
+			lset(dTmp),
+			// real: (a.re*b.re + a.im*b.im) / d
+			...mul(0, 0),
+			...mul(1, 1),
+			`${f}.add`,
+			lget(dTmp),
+			`${f}.div`,
+			// imag: (a.im*b.re - a.re*b.im) / d
+			...mul(1, 0),
+			...mul(0, 1),
+			`${f}.sub`,
+			lget(dTmp),
+			`${f}.div`,
+			structNew(info.typeIndex, info.name),
+		);
 		this.releaseTemp(dTmp, f);
 	}
 
@@ -2466,17 +2286,13 @@ export class ExprsEmitter {
 			this.emitExpr(left, "i32");
 			this.pushInstruction({ op: "if", blockType: "i32" });
 			this.emitExpr(right, "i32");
-			this.pushInstruction("else");
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction("end");
+			this.ops("else", i32c(0), "end");
 			return;
 		}
 
 		if (op === "||") {
 			this.emitExpr(left, "i32");
-			this.pushInstruction({ op: "if", blockType: "i32" });
-			this.pushInstruction({ op: "i32.const", value: 1 });
-			this.pushInstruction("else");
+			this.ops(iff("i32"), i32c(1), "else");
 			this.emitExpr(right, "i32");
 			this.pushInstruction("end");
 			return;
@@ -2512,12 +2328,7 @@ export class ExprsEmitter {
 				const sliceInfo = this.mod.getSliceType(elemType);
 				const sliceWType = refType(sliceInfo.typeIndex);
 				this.emitExpr(nonNil, sliceWType);
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: sliceInfo.typeIndex,
-					fieldIndex: 0,
-				});
-				this.pushInstruction("ref.is_null");
+				this.ops(structGet(sliceInfo.typeIndex, 0), "ref.is_null");
 				if (op === "!=") {
 					this.pushInstruction("i32.eqz");
 				}
@@ -2652,29 +2463,24 @@ export class ExprsEmitter {
 	_emitStructEq(structInfo) {
 		const bTmp = this.acquireTemp(refType(structInfo.typeIndex));
 		const aTmp = this.acquireTemp(refType(structInfo.typeIndex));
-		this.pushInstruction({ op: "local.set", index: bTmp });
-		this.pushInstruction({ op: "local.set", index: aTmp });
+		this.ops(lset(bTmp), lset(aTmp));
 
 		const resTmp = this.acquireTemp("i32");
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction({ op: "local.set", index: resTmp });
+		this.ops(
+			i32c(1),
+			lset(resTmp),
 
-		this.pushInstruction({ op: "block", blockType: "void" });
+			block("void"),
+		);
 
 		for (let i = 0; i < structInfo.fields.length; i++) {
 			const f = structInfo.fields[i];
-			this.pushInstruction({ op: "local.get", index: aTmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: structInfo.typeIndex,
-				fieldIndex: i,
-			});
-			this.pushInstruction({ op: "local.get", index: bTmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: structInfo.typeIndex,
-				fieldIndex: i,
-			});
+			this.ops(
+				lget(aTmp),
+				structGet(structInfo.typeIndex, i),
+				lget(bTmp),
+				structGet(structInfo.typeIndex, i),
+			);
 
 			if (
 				isStructType(f.goType, this.mod.checker, this.mod) &&
@@ -2705,16 +2511,13 @@ export class ExprsEmitter {
 				this.pushInstruction(`${f.wType}.eq`);
 			}
 
-			this.pushInstruction("i32.eqz");
-			this.pushInstruction({ op: "if", blockType: "void" });
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction({ op: "local.set", index: resTmp });
-			this.pushInstruction({ op: "br", depth: 1 });
-			this.pushInstruction("end");
+			this.ops("i32.eqz", iff("void"), i32c(0), lset(resTmp), br(1), "end");
 		}
-		this.pushInstruction("end");
+		this.ops(
+			"end",
 
-		this.pushInstruction({ op: "local.get", index: resTmp });
+			lget(resTmp),
+		);
 
 		this.releaseTemp(resTmp, "i32");
 		this.releaseTemp(aTmp, refType(structInfo.typeIndex));
@@ -2735,46 +2538,45 @@ export class ExprsEmitter {
 		const bTmp = this.acquireTemp(arrWType);
 		const aTmp = this.acquireTemp(arrWType);
 		for (const tmp of [bTmp, aTmp]) {
-			this.pushInstruction({ op: "local.tee", index: tmp });
-			this.pushInstruction("ref.is_null");
-			this.pushInstruction({ op: "if", blockType: "void" });
+			this.ops(ltee(tmp), "ref.is_null", iff("void"));
 			this.emitZeroValue(goType, arrWType);
-			this.pushInstruction({ op: "local.set", index: tmp });
-			this.pushInstruction("end");
+			this.ops(lset(tmp), "end");
 		}
 		const i = this.acquireTemp("i32");
 		const resTmp = this.acquireTemp("i32");
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction({ op: "local.set", index: resTmp });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.set", index: i });
-		this.pushInstruction({ op: "block", blockType: "void" });
-		this.pushInstruction({ op: "loop", blockType: "void" });
-		this.pushInstruction({ op: "local.get", index: i });
-		this.pushInstruction({ op: "local.get", index: aTmp });
-		this.pushInstruction("array.len");
-		this.pushInstruction("i32.ge_u");
-		this.pushInstruction({ op: "br_if", depth: 1 });
+		this.ops(
+			i32c(1),
+			lset(resTmp),
+			i32c(0),
+			lset(i),
+			block("void"),
+			loop("void"),
+			lget(i),
+			lget(aTmp),
+			"array.len",
+			"i32.ge_u",
+			brIf(1),
+		);
 		for (const tmp of [aTmp, bTmp]) {
-			this.pushInstruction({ op: "local.get", index: tmp });
-			this.pushInstruction({ op: "local.get", index: i });
-			this.pushInstruction({ op: "array.get", typeIndex: arrInfo.typeIndex });
+			this.ops(lget(tmp), lget(i), arrayGet(arrInfo.typeIndex));
 		}
 		this._emitElemEq(elemType, arrInfo.elemWType);
-		this.pushInstruction("i32.eqz");
-		this.pushInstruction({ op: "if", blockType: "void" });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.set", index: resTmp });
-		this.pushInstruction({ op: "br", depth: 2 });
-		this.pushInstruction("end");
-		this.pushInstruction({ op: "local.get", index: i });
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("i32.add");
-		this.pushInstruction({ op: "local.set", index: i });
-		this.pushInstruction({ op: "br", depth: 0 });
-		this.pushInstruction("end");
-		this.pushInstruction("end");
-		this.pushInstruction({ op: "local.get", index: resTmp });
+		this.ops(
+			"i32.eqz",
+			iff("void"),
+			i32c(0),
+			lset(resTmp),
+			br(2),
+			"end",
+			lget(i),
+			i32c(1),
+			"i32.add",
+			lset(i),
+			br(0),
+			"end",
+			"end",
+			lget(resTmp),
+		);
 		this.releaseTemp(resTmp, "i32");
 		this.releaseTemp(i, "i32");
 		this.releaseTemp(aTmp, arrWType);
@@ -2788,8 +2590,7 @@ export class ExprsEmitter {
 		);
 		const bTmp = this.acquireTemp(wType);
 		const aTmp = this.acquireTemp(wType);
-		this.pushInstruction({ op: "local.set", index: bTmp });
-		this.pushInstruction({ op: "local.set", index: aTmp });
+		this.ops(lset(bTmp), lset(aTmp));
 		this._emitComplexEq(aTmp, bTmp, info, info.elemWType, "==");
 		this.releaseTemp(aTmp, wType);
 		this.releaseTemp(bTmp, wType);
@@ -2823,8 +2624,7 @@ export class ExprsEmitter {
 			const f = info.elemWType;
 			const bTmp = this.acquireTemp(wType);
 			const aTmp = this.acquireTemp(wType);
-			this.pushInstruction({ op: "local.set", index: bTmp });
-			this.pushInstruction({ op: "local.set", index: aTmp });
+			this.ops(lset(bTmp), lset(aTmp));
 			if (op === "+" || op === "-") {
 				this._emitComplexAddSub(aTmp, bTmp, info, f, op);
 			} else if (op === "*") {
@@ -2889,13 +2689,9 @@ export class ExprsEmitter {
 				break;
 			case "&^": // AND NOT: a &^ b -> a & (~b)
 				if (wType === "i32") {
-					this.pushInstruction({ op: "i32.const", value: -1 });
-					this.pushInstruction("i32.xor");
-					this.pushInstruction("i32.and");
+					this.ops(i32c(-1), "i32.xor", "i32.and");
 				} else if (wType === "i64") {
-					this.pushInstruction({ op: "i64.const", value: -1n });
-					this.pushInstruction("i64.xor");
-					this.pushInstruction("i64.and");
+					this.ops(i64c(-1n), "i64.xor", "i64.and");
 				}
 				break;
 
@@ -2932,8 +2728,7 @@ export class ExprsEmitter {
 					this._emitScalarPtrEq(ptrInfo);
 					this.pushInstruction("i32.eqz");
 				} else if (typeof wType === "object" && wType !== null) {
-					this.pushInstruction("ref.eq");
-					this.pushInstruction("i32.eqz");
+					this.ops("ref.eq", "i32.eqz");
 				} else {
 					this.pushInstruction(`${wType}.ne`);
 				}
@@ -2980,12 +2775,10 @@ export class ExprsEmitter {
 					break;
 				case "uint8":
 				case "byte":
-					this.pushInstruction({ op: "i32.const", value: 0xff });
-					this.pushInstruction("i32.and");
+					this.ops(i32c(0xff), "i32.and");
 					break;
 				case "uint16":
-					this.pushInstruction({ op: "i32.const", value: 0xffff });
-					this.pushInstruction("i32.and");
+					this.ops(i32c(0xffff), "i32.and");
 					break;
 			}
 		}
@@ -3035,18 +2828,22 @@ export class ExprsEmitter {
 				}
 				if (op === "/") {
 					this.emitExpr(left, wType);
-					this.pushInstruction({
-						op: `${wType}.const`,
-						value: is64 ? k : Number(k),
-					});
-					this.pushInstruction(`${wType}.shr_u`);
+					this.ops(
+						{
+							op: `${wType}.const`,
+							value: is64 ? k : Number(k),
+						},
+						`${wType}.shr_u`,
+					);
 				} else {
 					this.emitExpr(left, wType);
-					this.pushInstruction({
-						op: `${wType}.const`,
-						value: is64 ? constDivisor - 1n : Number(constDivisor - 1n),
-					});
-					this.pushInstruction(`${wType}.and`);
+					this.ops(
+						{
+							op: `${wType}.const`,
+							value: is64 ? constDivisor - 1n : Number(constDivisor - 1n),
+						},
+						`${wType}.and`,
+					);
 				}
 				if (!is64) this.emitNarrowIntWrap(goType);
 				return;
@@ -3067,12 +2864,14 @@ export class ExprsEmitter {
 		this.pushInstruction({ op: "local.set", index: tmpA });
 
 		this.emitExpr(right, wType);
-		this.pushInstruction({ op: "local.set", index: tmpB });
+		this.ops(
+			lset(tmpB),
 
-		// Zero check
-		this.pushInstruction({ op: "local.get", index: tmpB });
-		this.pushInstruction(`${wType}.eqz`);
-		this.pushInstruction({ op: "if", blockType: "void" });
+			// Zero check
+			lget(tmpB),
+			`${wType}.eqz`,
+			iff("void"),
+		);
 		this.emitPanic("runtime error: integer divide by zero");
 		this.pushInstruction("end");
 
@@ -3081,27 +2880,27 @@ export class ExprsEmitter {
 				const minVal = is64 ? -9223372036854775808n : -2147483648;
 				const negOne = is64 ? -1n : -1;
 				const zeroVal = is64 ? 0n : 0;
-				this.pushInstruction({ op: "local.get", index: tmpA });
-				this.pushInstruction({ op: `${wType}.const`, value: minVal });
-				this.pushInstruction(`${wType}.eq`);
-				this.pushInstruction({ op: "local.get", index: tmpB });
-				this.pushInstruction({ op: `${wType}.const`, value: negOne });
-				this.pushInstruction(`${wType}.eq`);
-				this.pushInstruction("i32.and");
-				this.pushInstruction({ op: "if", blockType: wType });
-				this.pushInstruction({
-					op: `${wType}.const`,
-					value: op === "/" ? minVal : zeroVal,
-				});
-				this.pushInstruction("else");
-				this.pushInstruction({ op: "local.get", index: tmpA });
-				this.pushInstruction({ op: "local.get", index: tmpB });
-				this.pushInstruction(divOp);
-				this.pushInstruction("end");
+				this.ops(
+					lget(tmpA),
+					{ op: `${wType}.const`, value: minVal },
+					`${wType}.eq`,
+					lget(tmpB),
+					{ op: `${wType}.const`, value: negOne },
+					`${wType}.eq`,
+					"i32.and",
+					iff(wType),
+					{
+						op: `${wType}.const`,
+						value: op === "/" ? minVal : zeroVal,
+					},
+					"else",
+					lget(tmpA),
+					lget(tmpB),
+					divOp,
+					"end",
+				);
 			} else {
-				this.pushInstruction({ op: "local.get", index: tmpA });
-				this.pushInstruction({ op: "local.get", index: tmpB });
-				this.pushInstruction(divOp);
+				this.ops(lget(tmpA), lget(tmpB), divOp);
 			}
 			if (!is64) this.emitNarrowIntWrap(goType);
 		}
@@ -3130,16 +2929,17 @@ export class ExprsEmitter {
 		// A negative signed count panics before the shift is evaluated.
 		if (isSigned(right._type) && right.kind !== "BasicLit") {
 			const tmpCount = this.acquireTemp(rightWType);
-			this.pushInstruction({ op: "local.tee", index: tmpCount });
-			this.pushInstruction({
-				op: `${rightWType}.const`,
-				value: rightWType === "i64" ? 0n : 0,
-			});
-			this.pushInstruction(`${rightWType}.lt_s`);
-			this.pushInstruction({ op: "if", blockType: "void" });
+			this.ops(
+				ltee(tmpCount),
+				{
+					op: `${rightWType}.const`,
+					value: rightWType === "i64" ? 0n : 0,
+				},
+				`${rightWType}.lt_s`,
+				iff("void"),
+			);
 			this.emitPanic("runtime error: negative shift amount");
-			this.pushInstruction("end");
-			this.pushInstruction({ op: "local.get", index: tmpCount });
+			this.ops("end", lget(tmpCount));
 			this.releaseTemp(tmpCount, rightWType);
 		}
 		if (wType === "i64" && rightWType === "i32") {
@@ -3147,35 +2947,39 @@ export class ExprsEmitter {
 		} else if (wType === "i32" && rightWType === "i64") {
 			this.pushInstruction("i32.wrap_i64");
 		}
-		this.pushInstruction({ op: "local.set", index: tmpShift });
+		this.ops(
+			lset(tmpShift),
 
-		this.pushInstruction({ op: "local.get", index: tmpShift });
-		this.pushInstruction({ op: `${wType}.const`, value: widthVal });
-		this.pushInstruction(`${wType}.ge_u`);
-		this.pushInstruction({ op: "if", blockType: wType });
+			lget(tmpShift),
+			{ op: `${wType}.const`, value: widthVal },
+			`${wType}.ge_u`,
+			iff(wType),
+		);
 
 		if (op === ">>" && signed) {
-			this.pushInstruction({ op: "local.get", index: tmpVal });
-			this.pushInstruction({ op: `${wType}.const`, value: zeroVal });
-			this.pushInstruction(`${wType}.lt_s`);
-			this.pushInstruction({ op: "if", blockType: wType });
-			this.pushInstruction({ op: `${wType}.const`, value: negOne });
-			this.pushInstruction("else");
-			this.pushInstruction({ op: `${wType}.const`, value: zeroVal });
-			this.pushInstruction("end");
+			this.ops(
+				lget(tmpVal),
+				{ op: `${wType}.const`, value: zeroVal },
+				`${wType}.lt_s`,
+				iff(wType),
+				{ op: `${wType}.const`, value: negOne },
+				"else",
+				{ op: `${wType}.const`, value: zeroVal },
+				"end",
+			);
 		} else {
 			this.pushInstruction({ op: `${wType}.const`, value: zeroVal });
 		}
 
-		this.pushInstruction("else");
+		this.ops(
+			"else",
 
-		this.pushInstruction({ op: "local.get", index: tmpVal });
-		this.pushInstruction({ op: "local.get", index: tmpShift });
-		this.pushInstruction(
+			lget(tmpVal),
+			lget(tmpShift),
 			op === "<<" ? `${wType}.shl` : `${wType}.shr_${signed ? "s" : "u"}`,
-		);
 
-		this.pushInstruction("end");
+			"end",
+		);
 		if (!is64) this.emitNarrowIntWrap(goType);
 
 		this.releaseTemp(tmpShift, wType);
@@ -3280,14 +3084,16 @@ export class ExprsEmitter {
 				// Map values outside [0, 0x10ffff] to U+FFFD before narrowing,
 				// because i32.wrap_i64 would otherwise alias 0x100000041 to 'A'.
 				const tmp = this.allocLocal(null, "i64");
-				this.pushInstruction({ op: "local.set", index: tmp });
-				this.pushInstruction({ op: "i32.const", value: 0xfffd });
-				this.pushInstruction({ op: "local.get", index: tmp });
-				this.pushInstruction("i32.wrap_i64");
-				this.pushInstruction({ op: "local.get", index: tmp });
-				this.pushInstruction({ op: "i64.const", value: 0x10ffffn });
-				this.pushInstruction("i64.gt_u");
-				this.pushInstruction("select");
+				this.ops(
+					lset(tmp),
+					i32c(0xfffd),
+					lget(tmp),
+					"i32.wrap_i64",
+					lget(tmp),
+					i64c(0x10ffffn),
+					"i64.gt_u",
+					"select",
+				);
 			}
 			const funcIdx = this.mod.getStringFromCodePointImportIndex();
 			this.pushInstruction({ op: "call", funcIndex: funcIdx });
@@ -3340,19 +3146,12 @@ export class ExprsEmitter {
 		this.pushInstruction({ op: "local.set", index: sTmp });
 		this._emitSliceUnpack(sTmp, sliceInfo, { len: lenTmp });
 
-		this.pushInstruction({ op: "local.get", index: lenTmp });
-		this.pushInstruction({ op: "i32.const", value: size });
-		this.pushInstruction("i32.lt_u");
-		this.pushInstruction({ op: "if", blockType: "void" });
+		this.ops(lget(lenTmp), i32c(size), "i32.lt_u", iff("void"));
 		const str = (text) => {
-			this.pushInstruction({
-				op: "i32.const",
-				value: this.mod.internString(text),
-			});
-			this.pushInstruction({
-				op: "call",
-				funcIndex: this.mod.getStringImportIndex(),
-			});
+			this.ops(
+				i32c(this.mod.internString(text)),
+				call(this.mod.getStringImportIndex()),
+			);
 		};
 		const concat = () =>
 			this.pushInstruction({
@@ -3360,11 +3159,7 @@ export class ExprsEmitter {
 				funcIndex: this.mod.getStringConcatImportIndex(),
 			});
 		str("runtime error: cannot convert slice with length ");
-		this.pushInstruction({ op: "local.get", index: lenTmp });
-		this.pushInstruction({
-			op: "call",
-			funcIndex: this.mod.getStrFromI32ImportIndex(),
-		});
+		this.ops(lget(lenTmp), call(this.mod.getStrFromI32ImportIndex()));
 		concat();
 		str(` to array or pointer to array with length ${size}`);
 		concat();
@@ -3372,35 +3167,20 @@ export class ExprsEmitter {
 		this.pushInstruction("end");
 
 		const dst = this.acquireTemp(arrW);
-		this.pushInstruction({ op: "i32.const", value: size });
-		this.pushInstruction({
-			op: "array.new_default",
-			typeIndex: arrInfo.typeIndex,
-		});
-		this.pushInstruction({ op: "local.set", index: dst });
+		this.ops(i32c(size), arrayNewDefault(arrInfo.typeIndex), lset(dst));
 		// A nil or empty slice may hold no backing array; `array.copy` traps
 		// on a null source even for zero elements.
 		if (size > 0) {
-			this.pushInstruction({ op: "local.get", index: dst });
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction({ op: "local.get", index: sTmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: sliceInfo.typeIndex,
-				fieldIndex: 0,
-			});
-			this.pushInstruction({ op: "local.get", index: sTmp });
-			this.pushInstruction({
-				op: "struct.get",
-				typeIndex: sliceInfo.typeIndex,
-				fieldIndex: 1,
-			});
-			this.pushInstruction({ op: "i32.const", value: size });
-			this.pushInstruction({
-				op: "array.copy",
-				typeIndexDst: arrInfo.typeIndex,
-				typeIndexSrc: arrInfo.typeIndex,
-			});
+			this.ops(
+				lget(dst),
+				i32c(0),
+				lget(sTmp),
+				structGet(sliceInfo.typeIndex, 0),
+				lget(sTmp),
+				structGet(sliceInfo.typeIndex, 1),
+				i32c(size),
+				arrayCopy(arrInfo.typeIndex, arrInfo.typeIndex),
+			);
 		}
 		this.pushInstruction({ op: "local.get", index: dst });
 		const elemType = this._getArrayElemType(targetType);
@@ -3433,14 +3213,11 @@ export class ExprsEmitter {
 			this.pushInstruction({ op: "local.set", index: cTmp });
 
 			for (let i = 0; i < 2; i++) {
-				this.pushInstruction({ op: "local.get", index: cTmp });
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: fromInfo.typeIndex,
-					typeName: fromInfo.name,
-					fieldIndex: i,
-				});
-				this.pushInstruction(isTarget64 ? "f32.demote_f64" : "f64.promote_f32");
+				this.ops(
+					lget(cTmp),
+					structGet(fromInfo.typeIndex, i, fromInfo.name),
+					isTarget64 ? "f32.demote_f64" : "f64.promote_f32",
+				);
 			}
 
 			this.pushInstruction({
@@ -3462,12 +3239,10 @@ export class ExprsEmitter {
 		} else if (fromWType === "f64" && targetF === "f32") {
 			this.pushInstruction("f32.demote_f64");
 		}
-		this.pushInstruction({ op: `${targetF}.const`, value: 0.0 });
-		this.pushInstruction({
-			op: "struct.new",
-			typeIndex: targetInfo.typeIndex,
-			typeName: targetInfo.name,
-		});
+		this.ops(
+			{ op: `${targetF}.const`, value: 0.0 },
+			structNew(targetInfo.typeIndex, targetInfo.name),
+		);
 	}
 
 	_emitStringToByteSlice(targetType) {
@@ -3477,38 +3252,32 @@ export class ExprsEmitter {
 		const strTmp = this.acquireTemp("externref");
 		this.pushInstruction({ op: "local.set", index: strTmp });
 		const lenTmp = this.acquireTemp("i32");
-		this.pushInstruction({ op: "local.get", index: strTmp });
-		this.pushInstruction({
-			op: "call",
-			funcIndex: this.mod.getStrToBytesImportIndex(),
-		});
-		this.pushInstruction({ op: "local.tee", index: lenTmp });
-		this.pushInstruction({
-			op: "array.new_default",
-			typeIndex: arrInfo.typeIndex,
-		});
+		this.ops(
+			lget(strTmp),
+			call(this.mod.getStrToBytesImportIndex()),
+			ltee(lenTmp),
+			arrayNewDefault(arrInfo.typeIndex),
+		);
 		const arrTmp = this.acquireTemp(refType(arrInfo.typeIndex));
 		this.pushInstruction({ op: "local.set", index: arrTmp });
 		const iTmp = this.acquireTemp("i32");
 		this._emitIndexedCopyLoop(iTmp, lenTmp, () => {
-			this.pushInstruction({ op: "local.get", index: arrTmp });
-			this.pushInstruction({ op: "local.get", index: iTmp });
-			this.pushInstruction({ op: "local.get", index: iTmp });
-			this.pushInstruction({
-				op: "call",
-				funcIndex: this.mod.getStrByteAtImportIndex(),
-			});
-			this.pushInstruction({ op: "array.set", typeIndex: arrInfo.typeIndex });
+			this.ops(
+				lget(arrTmp),
+				lget(iTmp),
+				lget(iTmp),
+				call(this.mod.getStrByteAtImportIndex()),
+				arraySet(arrInfo.typeIndex),
+			);
 		});
 
-		this.pushInstruction({ op: "local.get", index: arrTmp });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.get", index: lenTmp });
-		this.pushInstruction({ op: "local.get", index: lenTmp });
-		this.pushInstruction({
-			op: "struct.new",
-			typeIndex: sliceInfo.typeIndex,
-		});
+		this.ops(
+			lget(arrTmp),
+			i32c(0),
+			lget(lenTmp),
+			lget(lenTmp),
+			structNew(sliceInfo.typeIndex),
+		);
 
 		this.releaseTemp(arrTmp, refType(arrInfo.typeIndex));
 		this.releaseTemp(iTmp, "i32");
@@ -3519,35 +3288,34 @@ export class ExprsEmitter {
 	// Pushes the code point at UTF-16 index `iTmp` of `strTmp` into `cpTmp`
 	// and advances `iTmp` past it (two units for a surrogate pair).
 	_emitNextCodePoint(strTmp, iTmp, cpTmp) {
-		this.pushInstruction({ op: "local.get", index: strTmp });
-		this.pushInstruction({ op: "local.get", index: iTmp });
-		this.pushInstruction({
-			op: "call",
-			funcIndex: this.mod.getStringCodePointAtImportIndex(),
-		});
-		this.pushInstruction({ op: "local.set", index: cpTmp });
-		this.pushInstruction({ op: "local.get", index: iTmp });
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("i32.add");
-		this.pushInstruction({ op: "local.get", index: cpTmp });
-		this.pushInstruction({ op: "i32.const", value: 0xffff });
-		this.pushInstruction("i32.gt_u");
-		this.pushInstruction("i32.add");
-		this.pushInstruction({ op: "local.set", index: iTmp });
+		this.ops(
+			lget(strTmp),
+			lget(iTmp),
+			call(this.mod.getStringCodePointAtImportIndex()),
+			lset(cpTmp),
+			lget(iTmp),
+			i32c(1),
+			"i32.add",
+			lget(cpTmp),
+			i32c(0xffff),
+			"i32.gt_u",
+			"i32.add",
+			lset(iTmp),
+		);
 	}
 
 	// Emits `block loop (br_if 1 (i >= n)) body br 0 end end`.
 	_emitCountedLoop(iTmp, nTmp, body) {
-		this.pushInstruction({ op: "block", blockType: "void" });
-		this.pushInstruction({ op: "loop", blockType: "void" });
-		this.pushInstruction({ op: "local.get", index: iTmp });
-		this.pushInstruction({ op: "local.get", index: nTmp });
-		this.pushInstruction("i32.ge_s");
-		this.pushInstruction({ op: "br_if", depth: 1 });
+		this.ops(
+			block("void"),
+			loop("void"),
+			lget(iTmp),
+			lget(nTmp),
+			"i32.ge_s",
+			brIf(1),
+		);
 		body();
-		this.pushInstruction({ op: "br", depth: 0 });
-		this.pushInstruction("end");
-		this.pushInstruction("end");
+		this.ops(br(0), "end", "end");
 	}
 
 	// []rune(s): one pass counts the code points, a second fills an exactly
@@ -3562,49 +3330,41 @@ export class ExprsEmitter {
 		const kTmp = this.acquireTemp("i32");
 		const cpTmp = this.acquireTemp("i32");
 		const arrTmp = this.acquireTemp(arrW);
-		this.pushInstruction({ op: "local.tee", index: strTmp });
-		this.pushInstruction({
-			op: "call",
-			funcIndex: this.mod.getStringLenImportIndex(),
-		});
-		this.pushInstruction({ op: "local.set", index: unitsTmp });
+		this.ops(
+			ltee(strTmp),
+			call(this.mod.getStringLenImportIndex()),
+			lset(unitsTmp),
+		);
 		const resetIndex = () => {
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction({ op: "local.set", index: iTmp });
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction({ op: "local.set", index: kTmp });
+			this.ops(i32c(0), lset(iTmp), i32c(0), lset(kTmp));
 		};
 		const bumpK = () => {
-			this.pushInstruction({ op: "local.get", index: kTmp });
-			this.pushInstruction({ op: "i32.const", value: 1 });
-			this.pushInstruction("i32.add");
-			this.pushInstruction({ op: "local.set", index: kTmp });
+			this.ops(lget(kTmp), i32c(1), "i32.add", lset(kTmp));
 		};
 		resetIndex();
 		this._emitCountedLoop(iTmp, unitsTmp, () => {
 			this._emitNextCodePoint(strTmp, iTmp, cpTmp);
 			bumpK();
 		});
-		this.pushInstruction({ op: "local.get", index: kTmp });
-		this.pushInstruction({
-			op: "array.new_default",
-			typeIndex: arrInfo.typeIndex,
-		});
-		this.pushInstruction({ op: "local.set", index: arrTmp });
+		this.ops(lget(kTmp), arrayNewDefault(arrInfo.typeIndex), lset(arrTmp));
 		resetIndex();
 		this._emitCountedLoop(iTmp, unitsTmp, () => {
 			this._emitNextCodePoint(strTmp, iTmp, cpTmp);
-			this.pushInstruction({ op: "local.get", index: arrTmp });
-			this.pushInstruction({ op: "local.get", index: kTmp });
-			this.pushInstruction({ op: "local.get", index: cpTmp });
-			this.pushInstruction({ op: "array.set", typeIndex: arrInfo.typeIndex });
+			this.ops(
+				lget(arrTmp),
+				lget(kTmp),
+				lget(cpTmp),
+				arraySet(arrInfo.typeIndex),
+			);
 			bumpK();
 		});
-		this.pushInstruction({ op: "local.get", index: arrTmp });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.get", index: kTmp });
-		this.pushInstruction({ op: "local.get", index: kTmp });
-		this.pushInstruction({ op: "struct.new", typeIndex: sliceInfo.typeIndex });
+		this.ops(
+			lget(arrTmp),
+			i32c(0),
+			lget(kTmp),
+			lget(kTmp),
+			structNew(sliceInfo.typeIndex),
+		);
 		this.releaseTemp(arrTmp, arrW);
 		this.releaseTemp(cpTmp, "i32");
 		this.releaseTemp(kTmp, "i32");
@@ -3614,8 +3374,10 @@ export class ExprsEmitter {
 	}
 
 	// string(runes): concatenates `str_from_code_point` of each element.
-	_emitRuneSliceToString(fromType) {
-		const sliceInfo = this.mod.getSliceType(this._getSliceElemType(fromType));
+	// Unpacks the slice value on the stack into the arr/off/len/cap temps of
+	// `_emitSliceUnpack`, then releases the slice and cap temps.  Returns the
+	// remaining temps and the array info the caller needs.
+	_emitSliceUnpackTemps(sliceInfo) {
 		const arrInfo = sliceInfo.arrInfo;
 		const sliceW = refType(sliceInfo.typeIndex);
 		const arrW = refType(arrInfo.typeIndex);
@@ -3633,32 +3395,34 @@ export class ExprsEmitter {
 		});
 		this.releaseTemp(sTmp, sliceW);
 		this.releaseTemp(capTmp, "i32");
+		return { arrInfo, arrW, arrTmp, offTmp, lenTmp };
+	}
+
+	_emitRuneSliceToString(fromType) {
+		const sliceInfo = this.mod.getSliceType(this._getSliceElemType(fromType));
+		const { arrInfo, arrW, arrTmp, offTmp, lenTmp } =
+			this._emitSliceUnpackTemps(sliceInfo);
 		const accTmp = this.acquireTemp("externref");
 		this.emitBasicLit({ kind: "BasicLit", litKind: "STRING", value: "" });
 		this.pushInstruction({ op: "local.set", index: accTmp });
 		const iTmp = this.acquireTemp("i32");
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.set", index: iTmp });
+		this.ops(i32c(0), lset(iTmp));
 		this._emitCountedLoop(iTmp, lenTmp, () => {
-			this.pushInstruction({ op: "local.get", index: accTmp });
-			this.pushInstruction({ op: "local.get", index: arrTmp });
-			this.pushInstruction({ op: "local.get", index: offTmp });
-			this.pushInstruction({ op: "local.get", index: iTmp });
-			this.pushInstruction("i32.add");
-			this.pushInstruction({ op: "array.get", typeIndex: arrInfo.typeIndex });
-			this.pushInstruction({
-				op: "call",
-				funcIndex: this.mod.getStringFromCodePointImportIndex(),
-			});
-			this.pushInstruction({
-				op: "call",
-				funcIndex: this.mod.getStringConcatImportIndex(),
-			});
-			this.pushInstruction({ op: "local.set", index: accTmp });
-			this.pushInstruction({ op: "local.get", index: iTmp });
-			this.pushInstruction({ op: "i32.const", value: 1 });
-			this.pushInstruction("i32.add");
-			this.pushInstruction({ op: "local.set", index: iTmp });
+			this.ops(
+				lget(accTmp),
+				lget(arrTmp),
+				lget(offTmp),
+				lget(iTmp),
+				"i32.add",
+				arrayGet(arrInfo.typeIndex),
+				call(this.mod.getStringFromCodePointImportIndex()),
+				call(this.mod.getStringConcatImportIndex()),
+				lset(accTmp),
+				lget(iTmp),
+				i32c(1),
+				"i32.add",
+				lset(iTmp),
+			);
 		});
 		this.pushInstruction({ op: "local.get", index: accTmp });
 		this.releaseTemp(iTmp, "i32");
@@ -3671,41 +3435,21 @@ export class ExprsEmitter {
 	_emitByteSliceToString(fromType) {
 		const elemGo = fromType.elem;
 		const sliceInfo = this.mod.getSliceType(elemGo);
-		const arrInfo = sliceInfo.arrInfo;
-		const sliceW = refType(sliceInfo.typeIndex);
-		const arrW = refType(arrInfo.typeIndex);
-		const sTmp = this.acquireTemp(sliceW);
-		this.pushInstruction({ op: "local.set", index: sTmp });
-		const arrTmp = this.acquireTemp(arrW);
-		const offTmp = this.acquireTemp("i32");
-		const lenTmp = this.acquireTemp("i32");
-		const capTmp = this.acquireTemp("i32");
-		this._emitSliceUnpack(sTmp, sliceInfo, {
-			arr: arrTmp,
-			off: offTmp,
-			len: lenTmp,
-			cap: capTmp,
-		});
-		this.releaseTemp(sTmp, sliceW);
-		this.releaseTemp(capTmp, "i32");
+		const { arrInfo, arrW, arrTmp, offTmp, lenTmp } =
+			this._emitSliceUnpackTemps(sliceInfo);
 
-		this.pushInstruction({ op: "local.get", index: lenTmp });
-		this.pushInstruction({
-			op: "call",
-			funcIndex: this.mod.getBytesToStrInitImportIndex(),
-		});
+		this.ops(lget(lenTmp), call(this.mod.getBytesToStrInitImportIndex()));
 
 		const iTmp = this.acquireTemp("i32");
 		this._emitIndexedCopyLoop(iTmp, lenTmp, () => {
-			this.pushInstruction({ op: "local.get", index: arrTmp });
-			this.pushInstruction({ op: "local.get", index: offTmp });
-			this.pushInstruction({ op: "local.get", index: iTmp });
-			this.pushInstruction("i32.add");
-			this.pushInstruction({ op: "array.get", typeIndex: arrInfo.typeIndex });
-			this.pushInstruction({
-				op: "call",
-				funcIndex: this.mod.getBytesToStrPushImportIndex(),
-			});
+			this.ops(
+				lget(arrTmp),
+				lget(offTmp),
+				lget(iTmp),
+				"i32.add",
+				arrayGet(arrInfo.typeIndex),
+				call(this.mod.getBytesToStrPushImportIndex()),
+			);
 		});
 
 		this.pushInstruction({

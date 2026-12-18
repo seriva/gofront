@@ -23,6 +23,11 @@ import { expressionParserMethods } from "./expressions.js";
 import { statementParserMethods } from "./statements.js";
 import { typeParserMethods } from "./types.js";
 
+// Shared import iteration for the layers above the parser (see
+// import-specs.js); re-exported through the facade so an upper layer that
+// already imports parser/index.js needs no second parser import.
+export { importSpecs } from "./import-specs.js";
+
 export class ParseError extends Error {
 	constructor(msg, token, filename, sourceCode) {
 		const loc = filename

@@ -85,7 +85,7 @@ const UNICODE_DIGIT = /^\p{Nd}$/u;
 const isUnicodeLetter = (cp) => UNICODE_LETTER.test(String.fromCodePoint(cp));
 const isUnicodeDigit = (cp) => UNICODE_DIGIT.test(String.fromCodePoint(cp));
 
-export class LexError extends Error {
+class LexError extends Error {
 	constructor(msg, line, col, filename, sourceCode) {
 		const loc = filename ? `${filename}:${line}:${col}` : `${line}:${col}`;
 		let lineContext = "";
@@ -141,7 +141,7 @@ export function decodeRawBytes(bytes) {
 // Parses the arguments of `//go:embed` as Go's go/build does: patterns are
 // separated by white space, and each is bare, "double-quoted" (Go escapes) or
 // `back-quoted`. Returns `{ patterns }` or `{ patterns, error }`.
-export function parseEmbedPatterns(args) {
+function parseEmbedPatterns(args) {
 	const patterns = [];
 	let rest = args.trim();
 	const bad = (text) => ({

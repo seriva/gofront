@@ -3,7 +3,6 @@
 // bundled-package selector (expressions.js), which must agree.
 
 export {
-	JS_RESERVED,
 	jsBindingName,
 	jsClassName,
 	jsMemberName,

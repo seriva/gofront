@@ -10,6 +10,7 @@
 //   resolve.js        — resolveTypeNode, fieldType, generics
 //   assignability.js  — assertAssignable, binaryResultType, implements
 
+import { importSpecs } from "../parser/import-specs.js";
 import { assignabilityMethods } from "./assignability.js";
 import { cloneStructTypeNode } from "./clone-ast.js";
 import { constantCheckMethods } from "./constants.js";
@@ -82,7 +83,7 @@ function rootIdentName(e) {
 }
 
 // Re-export for consumers that import from typechecker.js
-export { EXCLUDED_STDLIB_PACKAGES, TypeCheckError, typeStr, universeTypeNames };
+export { EXCLUDED_STDLIB_PACKAGES, TypeCheckError, universeTypeNames };
 
 // The promoted-method entry for candidate `cand`, reusing `prev` when
 // nothing changed so the method keeps its identity across passes. A pointer
@@ -867,8 +868,8 @@ export class TypeChecker {
 		// are unique by then (`renameLocalTypes`). Monomorphisation's re-check
 		// sets `localTypesVisible` for the same reason.
 		this._localTypesVisible = !!(p._generated || this.localTypesVisible);
-		this._fileImportsEmbed = p.imports?.some((imp) =>
-			imp.imports?.some((spec) => spec.path === "embed"),
+		this._fileImportsEmbed = [...importSpecs([p])].some(
+			([, spec]) => spec.path === "embed",
 		);
 		// Their builtin calls reach the universe, not a user's shadow of it.
 		this._builtinsFromUniverse = !!(p._generated || p._stdlib);
@@ -1047,24 +1048,22 @@ export class TypeChecker {
 			const names = new Map();
 			this._fileImports.set(this._currentFile, names);
 			this._checkEmbedDirectives(p._embedDirectives);
-			for (const imp of p.imports ?? []) {
-				for (const spec of imp.imports ?? []) {
-					this._importedPaths.add(spec.path);
-					this._noteBuiltinImport(spec);
-					names.set(
-						spec.alias ??
-							spec.path
-								.split("/")
-								.filter((s) => !/^v\d+$/.test(s))
-								.at(-1),
-						spec.path,
+			for (const [, spec] of importSpecs([p])) {
+				this._importedPaths.add(spec.path);
+				this._noteBuiltinImport(spec);
+				names.set(
+					spec.alias ??
+						spec.path
+							.split("/")
+							.filter((s) => !/^v\d+$/.test(s))
+							.at(-1),
+					spec.path,
+				);
+				if (EXCLUDED_STDLIB_PACKAGES.has(spec.path)) {
+					this.err(
+						`package '${spec.path}' is not available: ${EXCLUDED_STDLIB_PACKAGES.get(spec.path)}`,
+						spec,
 					);
-					if (EXCLUDED_STDLIB_PACKAGES.has(spec.path)) {
-						this.err(
-							`package '${spec.path}' is not available: ${EXCLUDED_STDLIB_PACKAGES.get(spec.path)}`,
-							spec,
-						);
-					}
 				}
 			}
 		}
