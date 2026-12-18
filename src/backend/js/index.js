@@ -398,6 +398,10 @@ export class CodeGen {
 		this._renameMemo = new WeakMap(); // node -> its renamed node
 		this._boxedVars = new Set(); // address-taken scalar variables that need boxing
 		this._boxedTypeParams = new Map(); // boxed var name -> typeParam name
+		// Function-literal bodies a scan already walked, so `_genFuncLit` does
+		// not walk them again (a literal at depth d would otherwise be walked
+		// d+1 times, once per enclosing scan).
+		this._coveredLitBodies = new WeakSet();
 		this._hoistedLocals = new Set(); // function-local classes the json codecs name
 		this._hasJsonCodecs = false;
 		this._jsonCodecFileIdx = -1;
@@ -2131,19 +2135,15 @@ export class CodeGen {
 
 	// Scan AST node for _addressTaken idents on scalars and populate _boxedVars.
 	// A pointer-receiver method call on a named non-struct local (`l.Set(5)`)
-	// takes the variable's address too, so the variable must be boxed.
+	// takes the variable's address too, so the variable must be boxed; both
+	// checks ride the one walk `scanAddressTaken` makes.  Every function-literal
+	// body the walk covered is recorded, so `_genFuncLit` skips it.
 	_scanAddressTaken(
 		node,
 		into = this._boxedVars,
 		tpInto = this._boxedTypeParams,
 	) {
-		scanAddressTaken(node, into, boxKey);
-		const visit = (n) => {
-			if (!n || typeof n !== "object") return;
-			if (Array.isArray(n)) {
-				for (const item of n) visit(item);
-				return;
-			}
+		scanAddressTaken(node, into, boxKey, (n) => {
 			if (
 				n.kind === "Ident" &&
 				n._addressTaken &&
@@ -2159,12 +2159,9 @@ export class CodeGen {
 				)
 					into.add(boxKey(recv));
 			}
-			for (const key of Object.keys(n)) {
-				if (key.startsWith("_") || key === "kind") continue;
-				visit(n[key]);
-			}
-		};
-		visit(node);
+			if (n.kind === "FuncLit" && n.body && typeof n.body === "object")
+				this._coveredLitBodies.add(n.body);
+		});
 		return into;
 	}
 

@@ -2681,7 +2681,12 @@ export const expressionGenMethods = {
 		const prevBoxedTp = this._boxedTypeParams;
 		this._boxedVars = new Set(prevBoxed); // inherit parent's boxed vars (closures)
 		this._boxedTypeParams = new Map(prevBoxedTp);
-		this._scanAddressTaken(expr.body);
+		// The enclosing function's scan already walked this body and added
+		// everything it found to the inherited sets; only a literal no scan
+		// covered — one outside any function, a package-level var's for
+		// instance — needs its own walk.
+		if (!this._coveredLitBodies.has(expr.body))
+			this._scanAddressTaken(expr.body);
 		this.out = [];
 		this._withFnCtx(
 			expr.body,
