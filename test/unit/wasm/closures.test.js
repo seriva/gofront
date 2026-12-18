@@ -360,6 +360,29 @@ func main() {
 	);
 });
 
+section("WASM closures — user-declared intrinsic held as a value");
+
+test("an //gofront:intrinsic declaration used as a value compiles on wasm and js", async () => {
+	// An intrinsic declaration is a native body, not a compiler-internal
+	// function: the trampoline filter excludes internal markers, so a user
+	// package that holds one as a value keeps working.
+	await assertOutput(
+		`package main
+
+//gofront:intrinsic rand_source
+func myRand() float64
+
+func main() {
+	f := myRand
+	v := f()
+	println(v >= 0 && v < 1)
+}
+`,
+		"true\n",
+		{ targets: ["js", "wasm"] },
+	);
+});
+
 section("WASM Closures — Multi-Value Returns");
 
 test("Closure returning multiple values", () => {
