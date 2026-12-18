@@ -135,7 +135,7 @@ function laneIndex(count) {
 
 // The value type code of an abstract heap type name; undefined when `name` is
 // not one.
-export function abstractHeapTypeCode(name) {
+function abstractHeapTypeCode(name) {
 	if (typeof name !== "string") return undefined;
 	const code = ValType[name.endsWith("ref") ? name : `${name}ref`];
 	return code === undefined || code < 0x69 || code > 0x75 ? undefined : code;
@@ -165,7 +165,7 @@ function operandProblem(kind, v) {
 // Required operand of an instruction: throws instead of encoding a silent 0
 // when it is missing or, given its `kind`, malformed. `what` names the
 // construct when it is not the instruction's own op.
-export function requireOperand(inst, field, what = inst.op, kind = null) {
+function requireOperand(inst, field, what = inst.op, kind = null) {
 	if (inst[field] === undefined) {
 		throw new Error(
 			`WASM instruction '${what}' missing required operand '${field}'`,

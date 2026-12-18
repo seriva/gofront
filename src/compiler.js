@@ -864,7 +864,7 @@ function buildPackageGraph(rootKey, rootPrograms, options) {
 // the root) to a target, replacing the `//gofront:target` directive.
 const PACKAGE_TARGETS = new Set(["js", "wasm", "both"]);
 
-export function resolvePackageTarget(declared, pkgDir, options = {}) {
+function resolvePackageTarget(declared, pkgDir, options = {}) {
 	if (options.forceTarget) return options.forceTarget;
 	const overrides = options.targetOverrides;
 	if (!overrides || !options.rootDir) return declared;

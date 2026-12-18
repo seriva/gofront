@@ -153,7 +153,7 @@ function importPaths(programs) {
 // A qualifier whose path is `LOCAL_PACKAGE + pkgName` names a local package the
 // build compiled rather than a package the generated file imports: the checker
 // binds it to that package's types (`bindGeneratedPackage`).
-export const LOCAL_PACKAGE = "@local:";
+const LOCAL_PACKAGE = "@local:";
 
 export const localPackageOf = (path) =>
 	path.startsWith(LOCAL_PACKAGE) ? path.slice(LOCAL_PACKAGE.length) : null;

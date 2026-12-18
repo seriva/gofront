@@ -141,7 +141,7 @@ export function decodeRawBytes(bytes) {
 // Parses the arguments of `//go:embed` as Go's go/build does: patterns are
 // separated by white space, and each is bare, "double-quoted" (Go escapes) or
 // `back-quoted`. Returns `{ patterns }` or `{ patterns, error }`.
-export function parseEmbedPatterns(args) {
+function parseEmbedPatterns(args) {
 	const patterns = [];
 	let rest = args.trim();
 	const bad = (text) => ({
