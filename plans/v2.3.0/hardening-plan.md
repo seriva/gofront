@@ -241,7 +241,7 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
   - Files: `.github/workflows/fuzz.yml`
   - Test: `test/unit/cli/toolchain.test.js` asserts `fuzz.yml` has `schedule`, `workflow_dispatch` and a `pull_request` trigger limited to `.github/workflows/fuzz.yml` and `test/fuzz/**`, installs Go from `test/fuzz/gocheck/go.mod`, and runs `fuzz:check`, `conformance:go` and `fuzz` for `order`, `stores` and `arith`
   - Done when: the workflow's `pull_request` run on this PR passes (link in the PR body); on failure it uploads the shrunk repros as an artifact
-- [ ] Task 1.4: Published-tarball smoke test and the Node floor job
+- [x] Task 1.4: Published-tarball smoke test and the Node floor job
   - Files: `scripts/pack-smoke.js`, `package.json` (`test:pack`), `.github/workflows/ci.yml`, `test/unit/compiler/plan-paths.test.js`
   - Test: `npm run test:pack` packs with `--ignore-scripts`, installs the tarball into a temp dir, builds and runs one `js` program (`fmt`, `strings`) and one `wasm` program using `defer`/`recover` and asserts their output — below `MIN_WASM_NODE_MAJOR` it asserts the `wasm` build fails with the Node 25 message instead; `toolchain.test.js`: the `node-floor` job's `node-version` equals the `engines.node` minimum and runs `npm ci` and `npm run test:pack`; probes in the PR body: with `stdlib/` removed from `files` the script fails, and `npx -p node@22.13.0 node scripts/pack-smoke.js` passes
   - Done when: the `test` job runs `npm run test:pack` after the unit tests, the `node-floor` job (Node 22.13) runs it too, and the `pack-smoke.js` `EXEMPT` entry is removed

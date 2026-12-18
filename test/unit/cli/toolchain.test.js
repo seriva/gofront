@@ -74,6 +74,12 @@ function satisfiesRange(version, range) {
 	);
 }
 
+// The lowest version a `>=` range accepts, as `major.minor`.
+function enginesMinimum(range) {
+	const m = />=\s*v?(\d+\.\d+)/.exec(range);
+	return m ? m[1] : null;
+}
+
 // ── Workflow parsing (line-based; the workflows are ours) ──
 
 // The body of one job of a workflow file: from `  <name>:` up to the next
@@ -134,12 +140,48 @@ test("every job installs dependencies with the lockfile", () => {
 		!/run: npm install\b/.test(ci),
 		"a job still runs the unlocked `npm install`",
 	);
-	for (const job of ["test", "publish", "build-pages"]) {
+	for (const job of ["test", "publish", "build-pages", "node-floor"]) {
 		assert(
 			/run: npm ci\b/.test(jobSource(ci, job)),
 			`the ${job} job does not run \`npm ci\``,
 		);
 	}
+});
+
+test("the test job smoke-tests the tarball after the unit tests", () => {
+	const ci = readFileSync(CI_PATH, "utf8");
+	const job = jobSource(ci, "test");
+	const testsAt = job.indexOf("run: npm test && npm run test:e2e");
+	const packAt = job.indexOf("run: npm run test:pack");
+	assert(
+		testsAt !== -1 && packAt !== -1 && testsAt < packAt,
+		"the test job does not run `npm run test:pack` after the unit tests",
+	);
+	assertEqual(
+		PKG.scripts["test:pack"],
+		"node scripts/pack-smoke.js",
+		"package.json has no test:pack script",
+	);
+});
+
+test("the node-floor job pins the engines minimum and runs the pack smoke", () => {
+	const ci = readFileSync(CI_PATH, "utf8");
+	const job = jobSource(ci, "node-floor");
+	const pinned = nodeVersionOf(job);
+	assert(pinned, "the node-floor job pins no node-version");
+	const minimum = enginesMinimum(PKG.engines.node);
+	assert(
+		minimum,
+		`engines.node ${PKG.engines.node} has no >= minimum to pin against`,
+	);
+	assert(
+		pinned === minimum,
+		`the node-floor job pins ${pinned}, the engines minimum is ${minimum}`,
+	);
+	assert(
+		/run: npm run test:pack\b/.test(job),
+		"the node-floor job does not run `npm run test:pack`",
+	);
 });
 
 section("toolchain — the Go-backed tests fail when the toolchain is hidden");
