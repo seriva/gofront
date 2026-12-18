@@ -6,6 +6,29 @@ import { hasCallOrReceive } from "../../lower/walk.js";
 import { ERROR, selectsField } from "../../typechecker/types.js";
 import { goTypeName } from "../shared/fmt-types.js";
 import { namedBase } from "../shared/named-underlying.js";
+import {
+	arrayGet,
+	arraySet,
+	block,
+	br,
+	brIf,
+	call,
+	callRef,
+	gget,
+	gset,
+	i32c,
+	iff,
+	lget,
+	loop,
+	lset,
+	ltee,
+	refCast,
+	refNull,
+	refTest,
+	structGet,
+	structNew,
+	structSet,
+} from "./ir.js";
 import { panicsWithNil } from "./prescan.js";
 import {
 	anonIfaceName,
@@ -36,8 +59,7 @@ export class BuiltinsEmitter {
 	emitPanic(msg) {
 		const strIdx = this.mod.internString(msg);
 		const funcIdx = this.mod.getStringImportIndex();
-		this.pushInstruction({ op: "i32.const", value: strIdx });
-		this.pushInstruction({ op: "call", funcIndex: funcIdx });
+		this.ops(i32c(strIdx), call(funcIdx));
 		this.emitRuntimePanicThrow();
 	}
 
@@ -50,11 +72,7 @@ export class BuiltinsEmitter {
 			return;
 		}
 		const msgTmp = this.acquireTemp("externref");
-		this.pushInstruction({ op: "local.tee", index: msgTmp });
-		this.pushInstruction({
-			op: "call",
-			funcIndex: this.mod.resolveFuncIndex("__mk_error"),
-		});
+		this.ops(ltee(msgTmp), call(this.mod.resolveFuncIndex("__mk_error")));
 		this.emitPanicThrow(msgTmp);
 		this.releaseTemp(msgTmp, "externref");
 	}
@@ -67,33 +85,24 @@ export class BuiltinsEmitter {
 		const panicNodeTypeIndex = this.mod.getPanicNodeTypeIndex();
 		const panicGlobal = this.mod.getPanicGlobalIndex();
 		const tmpVal = this.acquireTemp("anyref");
-		this.pushInstruction({ op: "local.set", index: tmpVal });
+		this.ops(
+			lset(tmpVal),
 
-		// Push PanicNode: (struct.new $PanicNode val (i32.const 0) (global.get panicGlobal))
-		this.pushInstruction({ op: "local.get", index: tmpVal });
-		this.pushInstruction({ op: "i32.const", value: 0 }); // recovered = 0
-		this.pushInstruction({ op: "global.get", index: panicGlobal }); // prev
-		this.pushInstruction({
-			op: "struct.new",
-			typeIndex: panicNodeTypeIndex,
-		});
-		this.pushInstruction({ op: "global.set", index: panicGlobal });
+			// Push PanicNode: (struct.new $PanicNode val (i32.const 0) (global.get panicGlobal))
+			lget(tmpVal),
+			i32c(0), // recovered = 0
+			gget(panicGlobal), // prev
+			structNew(panicNodeTypeIndex),
+			gset(panicGlobal),
 
-		// Prepare externref for env.panic
+			// Prepare externref for env.panic
+		);
 		if (hostMsgTmp !== null) {
 			this.pushInstruction({ op: "local.get", index: hostMsgTmp });
 		} else {
-			this.pushInstruction({ op: "local.get", index: tmpVal });
-			this.pushInstruction({
-				op: "call",
-				funcIndex: this.mod.resolveFuncIndex("__panic_text"),
-			});
+			this.ops(lget(tmpVal), call(this.mod.resolveFuncIndex("__panic_text")));
 		}
-		this.pushInstruction({
-			op: "call",
-			funcIndex: this.mod.getPanicImportIndex(),
-		});
-		this.pushInstruction("unreachable");
+		this.ops(call(this.mod.getPanicImportIndex()), "unreachable");
 		this.releaseTemp(tmpVal, "anyref");
 	}
 
@@ -228,13 +237,15 @@ export class BuiltinsEmitter {
 				const hint = this._emitIndexExprToI32(args[1], hintTmp);
 				if (hint.unproven) {
 					// The hint only sizes the table: an unrepresentable one is no hint.
-					this.pushInstruction({ op: "local.get", index: hintTmp });
-					this.pushInstruction({ op: "i32.const", value: 0x3fffffff });
-					this.pushInstruction("i32.gt_u");
-					this.pushInstruction({ op: "if", blockType: "void" });
-					this.pushInstruction({ op: "i32.const", value: 0 });
-					this.pushInstruction({ op: "local.set", index: hintTmp });
-					this.pushInstruction("end");
+					this.ops(
+						lget(hintTmp),
+						i32c(0x3fffffff),
+						"i32.gt_u",
+						iff("void"),
+						i32c(0),
+						lset(hintTmp),
+						"end",
+					);
 				}
 				this.pushInstruction({ op: "local.get", index: hintTmp });
 				this.releaseTemp(hintTmp, "i32");
@@ -265,32 +276,22 @@ export class BuiltinsEmitter {
 			if (args[2]) {
 				capBound = this._emitIndexExprToI32(args[2], capTmp);
 			} else {
-				this.pushInstruction({ op: "local.get", index: lenTmp });
-				this.pushInstruction({ op: "local.set", index: capTmp });
+				this.ops(lget(lenTmp), lset(capTmp));
 			}
 
 			// Go: a negative len is a len panic; otherwise cap < len is a cap panic.
-			this.pushInstruction({ op: "local.get", index: lenTmp });
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction("i32.lt_s");
-			this.pushInstruction({ op: "if", blockType: "void" });
+			this.ops(lget(lenTmp), i32c(0), "i32.lt_s", iff("void"));
 			this.emitPanic("runtime error: makeslice: len out of range");
 			this.pushInstruction("end");
 			// A size a 64-bit operand saturated (at or above 2^31 - 1) cannot be
 			// allocated: a WasmGC array holds fewer elements.
 			const unallocatable = (tmp, what) => {
-				this.pushInstruction({ op: "local.get", index: tmp });
-				this.pushInstruction({ op: "i32.const", value: 0x7fffffff });
-				this.pushInstruction("i32.ge_s");
-				this.pushInstruction({ op: "if", blockType: "void" });
+				this.ops(lget(tmp), i32c(0x7fffffff), "i32.ge_s", iff("void"));
 				this.emitPanic(`runtime error: makeslice: ${what} out of range`);
 				this.pushInstruction("end");
 			};
 			if (!capBound && lenBound.unproven) unallocatable(lenTmp, "len");
-			this.pushInstruction({ op: "local.get", index: capTmp });
-			this.pushInstruction({ op: "local.get", index: lenTmp });
-			this.pushInstruction("i32.lt_s");
-			this.pushInstruction({ op: "if", blockType: "void" });
+			this.ops(lget(capTmp), lget(lenTmp), "i32.lt_s", iff("void"));
 			this.emitPanic("runtime error: makeslice: cap out of range");
 			this.pushInstruction("end");
 			if (capBound?.unproven) unallocatable(capTmp, "cap");
@@ -298,14 +299,12 @@ export class BuiltinsEmitter {
 			this._emitNewArray(elemGoType, arrInfo, () =>
 				this.pushInstruction({ op: "local.get", index: capTmp }),
 			);
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction({ op: "local.get", index: lenTmp });
-			this.pushInstruction({ op: "local.get", index: capTmp });
-			this.pushInstruction({
-				op: "struct.new",
-				typeIndex: sliceInfo.typeIndex,
-			});
-
+			this.ops(
+				i32c(0),
+				lget(lenTmp),
+				lget(capTmp),
+				structNew(sliceInfo.typeIndex),
+			);
 			this.releaseTemp(capTmp, "i32");
 			this.releaseTemp(lenTmp, "i32");
 		}
@@ -369,59 +368,64 @@ export class BuiltinsEmitter {
 		newLenTmp,
 		newCapTmp,
 	}) {
-		this.pushInstruction({ op: "local.get", index: newLenTmp });
-		this.pushInstruction({ op: "local.get", index: oldCapTmp });
-		this.pushInstruction("i32.gt_u");
-		this.pushInstruction({ op: "if", blockType: "void" });
+		this.ops(
+			lget(newLenTmp),
+			lget(oldCapTmp),
+			"i32.gt_u",
+			iff("void"),
 
-		this.pushInstruction({ op: "local.get", index: oldCapTmp });
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("i32.shl");
-		this.pushInstruction({ op: "local.set", index: newCapTmp });
+			lget(oldCapTmp),
+			i32c(1),
+			"i32.shl",
+			lset(newCapTmp),
 
-		this.pushInstruction({ op: "local.get", index: newLenTmp });
-		this.pushInstruction({ op: "local.get", index: newCapTmp });
-		this.pushInstruction("i32.gt_u");
-		this.pushInstruction({ op: "if", blockType: "void" });
-		this.pushInstruction({ op: "local.get", index: newLenTmp });
-		this.pushInstruction({ op: "local.set", index: newCapTmp });
-		this.pushInstruction("end");
+			lget(newLenTmp),
+			lget(newCapTmp),
+			"i32.gt_u",
+			iff("void"),
+			lget(newLenTmp),
+			lset(newCapTmp),
+			"end",
 
-		this.pushInstruction({ op: "local.get", index: newCapTmp });
-		this.pushInstruction({ op: "i32.const", value: 2 });
-		this.pushInstruction("i32.lt_u");
-		this.pushInstruction({ op: "if", blockType: "void" });
-		this.pushInstruction({ op: "i32.const", value: 2 });
-		this.pushInstruction({ op: "local.set", index: newCapTmp });
-		this.pushInstruction("end");
-
+			lget(newCapTmp),
+			i32c(2),
+			"i32.lt_u",
+			iff("void"),
+			i32c(2),
+			lset(newCapTmp),
+			"end",
+		);
 		this._emitNewArray(elemGoType, arrInfo, () =>
 			this.pushInstruction({ op: "local.get", index: newCapTmp }),
 		);
-		this.pushInstruction({ op: "local.set", index: newArrTmp });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.set", index: newOffTmp });
+		this.ops(
+			lset(newArrTmp),
+			i32c(0),
+			lset(newOffTmp),
 
-		this.pushInstruction({ op: "local.get", index: oldLenTmp });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction("i32.gt_u");
-		this.pushInstruction({ op: "if", blockType: "void" });
-		this.pushInstruction({ op: "local.get", index: newArrTmp });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.get", index: oldArrTmp });
-		this.pushInstruction({ op: "local.get", index: oldOffTmp });
-		this.pushInstruction({ op: "local.get", index: oldLenTmp });
+			lget(oldLenTmp),
+			i32c(0),
+			"i32.gt_u",
+			iff("void"),
+			lget(newArrTmp),
+			i32c(0),
+			lget(oldArrTmp),
+			lget(oldOffTmp),
+			lget(oldLenTmp),
+		);
 		this._emitArrayCopy(arrInfo, elemGoType);
-		this.pushInstruction("end");
+		this.ops(
+			"end",
 
-		this.pushInstruction("else");
-		this.pushInstruction({ op: "local.get", index: oldArrTmp });
-		this.pushInstruction({ op: "local.set", index: newArrTmp });
-		this.pushInstruction({ op: "local.get", index: oldOffTmp });
-		this.pushInstruction({ op: "local.set", index: newOffTmp });
-		this.pushInstruction({ op: "local.get", index: oldCapTmp });
-		this.pushInstruction({ op: "local.set", index: newCapTmp });
-		this.pushInstruction("end");
+			"else",
+			lget(oldArrTmp),
+			lset(newArrTmp),
+			lget(oldOffTmp),
+			lset(newOffTmp),
+			lget(oldCapTmp),
+			lset(newCapTmp),
+			"end",
+		);
 	}
 
 	// The source operand of `append(b, x...)` and `copy(b, x)`: a string
@@ -495,24 +499,22 @@ export class BuiltinsEmitter {
 			});
 			this.releaseTemp(s2Tmp, sliceWType);
 
-			this.pushInstruction({ op: "local.get", index: oldLenTmp });
-			this.pushInstruction({ op: "local.get", index: s2LenTmp });
-			this.pushInstruction("i32.add");
-			this.pushInstruction({ op: "local.set", index: newLenTmp });
-
+			this.ops(lget(oldLenTmp), lget(s2LenTmp), "i32.add", lset(newLenTmp));
 			this._emitGrowSlice(growArgs);
 
-			this.pushInstruction({ op: "local.get", index: s2LenTmp });
-			this.pushInstruction({ op: "i32.const", value: 0 });
-			this.pushInstruction("i32.gt_u");
-			this.pushInstruction({ op: "if", blockType: "void" });
-			this.pushInstruction({ op: "local.get", index: newArrTmp });
-			this.pushInstruction({ op: "local.get", index: newOffTmp });
-			this.pushInstruction({ op: "local.get", index: oldLenTmp });
-			this.pushInstruction("i32.add");
-			this.pushInstruction({ op: "local.get", index: s2ArrTmp });
-			this.pushInstruction({ op: "local.get", index: s2OffTmp });
-			this.pushInstruction({ op: "local.get", index: s2LenTmp });
+			this.ops(
+				lget(s2LenTmp),
+				i32c(0),
+				"i32.gt_u",
+				iff("void"),
+				lget(newArrTmp),
+				lget(newOffTmp),
+				lget(oldLenTmp),
+				"i32.add",
+				lget(s2ArrTmp),
+				lget(s2OffTmp),
+				lget(s2LenTmp),
+			);
 			this._emitArrayCopy(arrInfo, elemGoType);
 			this.pushInstruction("end");
 
@@ -521,23 +523,16 @@ export class BuiltinsEmitter {
 			this.releaseTemp(s2ArrTmp, arrWType);
 		} else {
 			const k = args.length - 1;
-			this.pushInstruction({ op: "local.get", index: oldLenTmp });
-			this.pushInstruction({ op: "i32.const", value: k });
-			this.pushInstruction("i32.add");
-			this.pushInstruction({ op: "local.set", index: newLenTmp });
-
+			this.ops(lget(oldLenTmp), i32c(k), "i32.add", lset(newLenTmp));
 			this._emitGrowSlice(growArgs);
 
 			for (let i = 0; i < k; i++) {
 				const elemNode = args[1 + i];
 
 				const idxTmp = this.acquireTemp("i32");
-				this.pushInstruction({ op: "local.get", index: newOffTmp });
-				this.pushInstruction({ op: "local.get", index: oldLenTmp });
-				this.pushInstruction("i32.add");
+				this.ops(lget(newOffTmp), lget(oldLenTmp), "i32.add");
 				if (i > 0) {
-					this.pushInstruction({ op: "i32.const", value: i });
-					this.pushInstruction("i32.add");
+					this.ops(i32c(i), "i32.add");
 				}
 				this.pushInstruction({ op: "local.set", index: idxTmp });
 
@@ -560,15 +555,13 @@ export class BuiltinsEmitter {
 			}
 		}
 
-		this.pushInstruction({ op: "local.get", index: newArrTmp });
-		this.pushInstruction({ op: "local.get", index: newOffTmp });
-		this.pushInstruction({ op: "local.get", index: newLenTmp });
-		this.pushInstruction({ op: "local.get", index: newCapTmp });
-		this.pushInstruction({
-			op: "struct.new",
-			typeIndex: sliceInfo.typeIndex,
-		});
-
+		this.ops(
+			lget(newArrTmp),
+			lget(newOffTmp),
+			lget(newLenTmp),
+			lget(newCapTmp),
+			structNew(sliceInfo.typeIndex),
+		);
 		this.releaseTemp(newLenTmp, "i32");
 		this.releaseTemp(newCapTmp, "i32");
 		this.releaseTemp(newOffTmp, "i32");
@@ -603,70 +596,44 @@ export class BuiltinsEmitter {
 		this.pushInstruction({ op: "local.set", index: srcTmp });
 
 		const nTmp = this.acquireTemp("i32");
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.set", index: nTmp });
-
+		this.ops(i32c(0), lset(nTmp));
 		const dstLenTmp = this.acquireTemp("i32");
-		this.pushInstruction({ op: "local.get", index: dstTmp });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: sliceInfo.typeIndex,
-			fieldIndex: 2,
-		});
-		this.pushInstruction({ op: "local.set", index: dstLenTmp });
-
+		this.ops(lget(dstTmp), structGet(sliceInfo.typeIndex, 2), lset(dstLenTmp));
 		const srcLenTmp = this.acquireTemp("i32");
-		this.pushInstruction({ op: "local.get", index: srcTmp });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: sliceInfo.typeIndex,
-			fieldIndex: 2,
-		});
-		this.pushInstruction({ op: "local.set", index: srcLenTmp });
+		this.ops(
+			lget(srcTmp),
+			structGet(sliceInfo.typeIndex, 2),
+			lset(srcLenTmp),
 
-		this.pushInstruction({ op: "local.get", index: dstLenTmp });
-		this.pushInstruction({ op: "local.get", index: srcLenTmp });
-		this.pushInstruction("i32.lt_u");
-		this.pushInstruction({ op: "if", blockType: "i32" });
-		this.pushInstruction({ op: "local.get", index: dstLenTmp });
-		this.pushInstruction("else");
-		this.pushInstruction({ op: "local.get", index: srcLenTmp });
-		this.pushInstruction("end");
-		this.pushInstruction({ op: "local.set", index: nTmp });
-
+			lget(dstLenTmp),
+			lget(srcLenTmp),
+			"i32.lt_u",
+			iff("i32"),
+			lget(dstLenTmp),
+			"else",
+			lget(srcLenTmp),
+			"end",
+			lset(nTmp),
+		);
 		this.releaseTemp(srcLenTmp, "i32");
 		this.releaseTemp(dstLenTmp, "i32");
 
-		this.pushInstruction({ op: "local.get", index: nTmp });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction("i32.gt_u");
-		this.pushInstruction({ op: "if", blockType: "void" });
+		this.ops(
+			lget(nTmp),
+			i32c(0),
+			"i32.gt_u",
+			iff("void"),
 
-		this.pushInstruction({ op: "local.get", index: dstTmp });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: sliceInfo.typeIndex,
-			fieldIndex: 0,
-		});
-		this.pushInstruction({ op: "local.get", index: dstTmp });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: sliceInfo.typeIndex,
-			fieldIndex: 1,
-		});
-		this.pushInstruction({ op: "local.get", index: srcTmp });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: sliceInfo.typeIndex,
-			fieldIndex: 0,
-		});
-		this.pushInstruction({ op: "local.get", index: srcTmp });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: sliceInfo.typeIndex,
-			fieldIndex: 1,
-		});
-		this.pushInstruction({ op: "local.get", index: nTmp });
+			lget(dstTmp),
+			structGet(sliceInfo.typeIndex, 0),
+			lget(dstTmp),
+			structGet(sliceInfo.typeIndex, 1),
+			lget(srcTmp),
+			structGet(sliceInfo.typeIndex, 0),
+			lget(srcTmp),
+			structGet(sliceInfo.typeIndex, 1),
+			lget(nTmp),
+		);
 		this._emitArrayCopy(arrInfo, elemGoType);
 
 		this.pushInstruction("end");
@@ -778,13 +745,15 @@ export class BuiltinsEmitter {
 	_emitPanicNilGuard() {
 		const nilError = this.mod.getStructType(PANIC_NIL_STRUCT);
 		const valTmp = this.acquireTemp("anyref");
-		this.pushInstruction({ op: "local.tee", index: valTmp });
-		this.pushInstruction("ref.is_null");
-		this.pushInstruction({ op: "if", blockType: "anyref" });
-		this.pushInstruction({ op: "struct.new", typeIndex: nilError.typeIndex });
-		this.pushInstruction("else");
-		this.pushInstruction({ op: "local.get", index: valTmp });
-		this.pushInstruction("end");
+		this.ops(
+			ltee(valTmp),
+			"ref.is_null",
+			iff("anyref"),
+			structNew(nilError.typeIndex),
+			"else",
+			lget(valTmp),
+			"end",
+		);
 		this.releaseTemp(valTmp, "anyref");
 	}
 
@@ -792,8 +761,7 @@ export class BuiltinsEmitter {
 	// on the stack.
 	_emitTextPanic() {
 		const textTmp = this.acquireTemp("externref");
-		this.pushInstruction({ op: "local.tee", index: textTmp });
-		this.pushInstruction("any.convert_extern");
+		this.ops(ltee(textTmp), "any.convert_extern");
 		this.emitPanicThrow(textTmp);
 		this.releaseTemp(textTmp, "externref");
 	}
@@ -804,10 +772,12 @@ export class BuiltinsEmitter {
 		const tmp = this.acquireTemp("anyref");
 
 		// tmp = null
-		this.pushInstruction({ op: "ref.null", heapType: "any" });
-		this.pushInstruction({ op: "local.set", index: tmp });
+		this.ops(
+			refNull("any"),
+			lset(tmp),
 
-		// if (__recoverOk && __panic != null)
+			// if (__recoverOk && __panic != null)
+		);
 		if (this.recoverOkLocalIndex != null) {
 			this.pushInstruction({
 				op: "local.get",
@@ -817,47 +787,49 @@ export class BuiltinsEmitter {
 			// Not a deferred frame and no direct recover prologue: always nil.
 			this.pushInstruction({ op: "i32.const", value: 0 });
 		}
-		this.pushInstruction({ op: "global.get", index: panicGlobal });
-		this.pushInstruction({ op: "ref.is_null" });
-		this.pushInstruction({ op: "i32.eqz" });
-		this.pushInstruction({ op: "i32.and" });
-		this.pushInstruction({ op: "if", blockType: "void" });
+		this.ops(
+			gget(panicGlobal),
+			{ op: "ref.is_null" },
+			{ op: "i32.eqz" },
+			{ op: "i32.and" },
+			iff("void"),
+		);
 		this.pushControl("ifHasPanicNode");
 
 		// if (__panic.recovered == 0)
-		this.pushInstruction({ op: "global.get", index: panicGlobal });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: panicNodeTypeIndex,
-			fieldIndex: 1, // recovered
-		});
-		this.pushInstruction({ op: "i32.eqz" });
-		this.pushInstruction({ op: "if", blockType: "void" });
+		this.ops(
+			gget(panicGlobal),
+			{
+				op: "struct.get",
+				typeIndex: panicNodeTypeIndex,
+				fieldIndex: 1, // recovered
+			},
+			{ op: "i32.eqz" },
+			iff("void"),
+		);
 		this.pushControl("ifNotYetRecovered");
 
 		// __panic.recovered = 1
-		this.pushInstruction({ op: "global.get", index: panicGlobal });
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction({
-			op: "struct.set",
-			typeIndex: panicNodeTypeIndex,
-			fieldIndex: 1,
-		});
+		this.ops(
+			gget(panicGlobal),
+			i32c(1),
+			structSet(panicNodeTypeIndex, 1),
 
-		// tmp = __panic.val
-		this.pushInstruction({ op: "global.get", index: panicGlobal });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: panicNodeTypeIndex,
-			fieldIndex: 0, // val
-		});
-		this.pushInstruction({ op: "local.set", index: tmp });
+			// tmp = __panic.val
+			gget(panicGlobal),
+			{
+				op: "struct.get",
+				typeIndex: panicNodeTypeIndex,
+				fieldIndex: 0, // val
+			},
+			lset(tmp),
 
-		this.pushInstruction("end"); // ifNotYetRecovered
+			"end", // ifNotYetRecovered
 
-		this.pushInstruction("end"); // ifHasPanicNode
+			"end", // ifHasPanicNode
 
-		this.pushInstruction({ op: "local.get", index: tmp });
+			lget(tmp),
+		);
 		this.releaseTemp(tmp, "anyref");
 
 		if (targetWasmType === "externref") {
@@ -954,32 +926,31 @@ export class BuiltinsEmitter {
 			this.emitExpr(arg, wType);
 			this.pushInstruction({ op: "local.set", index: next });
 			if (isFloatType) {
-				this.pushInstruction({ op: "local.get", index: acc });
-				this.pushInstruction({ op: "local.get", index: next });
-				this.pushInstruction(`${wType}.${isMin ? "min" : "max"}`);
+				this.ops(lget(acc), lget(next), `${wType}.${isMin ? "min" : "max"}`);
 				continue;
 			}
 			if (isStr) {
 				// next < acc (min) / next > acc (max) ? next : acc
-				this.pushInstruction({ op: "local.get", index: next });
-				this.pushInstruction({ op: "local.get", index: acc });
-				this.pushInstruction({
-					op: "call",
-					funcIndex: this.mod.getStringCmpImportIndex(isMin ? "<" : ">"),
-				});
-				this.pushInstruction({ op: "if", blockType: wType });
-				this.pushInstruction({ op: "local.get", index: next });
-				this.pushInstruction("else");
-				this.pushInstruction({ op: "local.get", index: acc });
-				this.pushInstruction("end");
+				this.ops(
+					lget(next),
+					lget(acc),
+					call(this.mod.getStringCmpImportIndex(isMin ? "<" : ">")),
+					iff(wType),
+					lget(next),
+					"else",
+					lget(acc),
+					"end",
+				);
 				continue;
 			}
-			this.pushInstruction({ op: "local.get", index: next });
-			this.pushInstruction({ op: "local.get", index: acc });
-			this.pushInstruction({ op: "local.get", index: next });
-			this.pushInstruction({ op: "local.get", index: acc });
-			this.pushInstruction(`${wType}.${cmp}_${isSigned(goType) ? "s" : "u"}`);
-			this.pushInstruction("select");
+			this.ops(
+				lget(next),
+				lget(acc),
+				lget(next),
+				lget(acc),
+				`${wType}.${cmp}_${isSigned(goType) ? "s" : "u"}`,
+				"select",
+			);
 		}
 		this.releaseTemp(next, wType);
 		this.releaseTemp(acc, wType);
@@ -1307,17 +1278,19 @@ export class BuiltinsEmitter {
 		const base = isPtr ? (ft.base ?? ft.elem) : null;
 		if (!base || !isScalarType(base, this.mod.checker, this.mod)) return;
 		const box = this.mod.getBoxType(base);
-		this.pushInstruction({
-			op: "ref.cast",
-			typeIndex: box.typeIndex,
-			typeName: box.name,
-		});
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: box.typeIndex,
-			typeName: box.name,
-			fieldIndex: 0,
-		});
+		this.ops(
+			{
+				op: "ref.cast",
+				typeIndex: box.typeIndex,
+				typeName: box.name,
+			},
+			{
+				op: "struct.get",
+				typeIndex: box.typeIndex,
+				typeName: box.name,
+				fieldIndex: 0,
+			},
+		);
 	}
 
 	_emitStaticCall(call) {
@@ -1360,17 +1333,15 @@ export class BuiltinsEmitter {
 		this.emitExpr(func, closureWType);
 		// Calling a nil func value panics like a nil pointer dereference.
 		this._emitNilBranch();
-		this.pushInstruction({ op: "local.set", index: closureTmp });
+		this.ops(
+			lset(closureTmp),
 
-		// Push param 0: env (anyref)
-		this.pushInstruction({ op: "local.get", index: closureTmp });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: closureInfo.typeIndex,
-			fieldIndex: 1,
-		});
+			// Push param 0: env (anyref)
+			lget(closureTmp),
+			structGet(closureInfo.typeIndex, 1),
 
-		// Push user arguments
+			// Push user arguments
+		);
 		for (let i = 0; i < args.length; i++) {
 			const arg = args[i];
 			const pWType = closureInfo.paramWTypes[i] ?? null;
@@ -1380,19 +1351,13 @@ export class BuiltinsEmitter {
 		}
 
 		// Push funcref
-		this.pushInstruction({ op: "local.get", index: closureTmp });
-		this.pushInstruction({
-			op: "struct.get",
-			typeIndex: closureInfo.typeIndex,
-			fieldIndex: 0,
-		});
+		this.ops(
+			lget(closureTmp),
+			structGet(closureInfo.typeIndex, 0),
 
-		// Call via call_ref
-		this.pushInstruction({
-			op: "call_ref",
-			typeIndex: closureInfo.funcTypeIndex,
-		});
-
+			// Call via call_ref
+			callRef(closureInfo.funcTypeIndex),
+		);
 		this.releaseTemp(closureTmp, closureWType);
 	}
 
@@ -1505,13 +1470,14 @@ export class BuiltinsEmitter {
 
 		const sliceTmp = this.acquireTemp(refType(sliceInfo.typeIndex));
 		this.emitExpr(arg, refType(sliceInfo.typeIndex));
-		this.pushInstruction({ op: "local.set", index: sliceTmp });
+		this.ops(
+			lset(sliceTmp),
 
-		this.pushInstruction({ op: "block", blockType: "void" });
-		this.pushInstruction({ op: "local.get", index: sliceTmp });
-		this.pushInstruction("ref.is_null");
-		this.pushInstruction({ op: "br_if", depth: 0 });
-
+			block("void"),
+			lget(sliceTmp),
+			"ref.is_null",
+			brIf(0),
+		);
 		const arrTmp = this.acquireTemp(refType(arrInfo.typeIndex));
 		const offTmp = this.acquireTemp("i32");
 		const lenTmp = this.acquireTemp("i32");
@@ -1523,31 +1489,34 @@ export class BuiltinsEmitter {
 			len: lenTmp,
 		});
 
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.set", index: iLoc });
+		this.ops(
+			i32c(0),
+			lset(iLoc),
 
-		this.pushInstruction({ op: "block", blockType: "void" });
-		this.pushInstruction({ op: "loop", blockType: "void" });
-		this.pushInstruction({ op: "local.get", index: iLoc });
-		this.pushInstruction({ op: "local.get", index: lenTmp });
-		this.pushInstruction("i32.ge_s");
-		this.pushInstruction({ op: "br_if", depth: 1 });
+			block("void"),
+			loop("void"),
+			lget(iLoc),
+			lget(lenTmp),
+			"i32.ge_s",
+			brIf(1),
 
-		this.pushInstruction({ op: "local.get", index: arrTmp });
-		this.pushInstruction({ op: "local.get", index: offTmp });
-		this.pushInstruction({ op: "local.get", index: iLoc });
-		this.pushInstruction("i32.add");
+			lget(arrTmp),
+			lget(offTmp),
+			lget(iLoc),
+			"i32.add",
+		);
 		this.emitZeroValue(elemGoType, arrInfo.elemWType);
-		this.pushInstruction({ op: "array.set", typeIndex: arrInfo.typeIndex });
+		this.ops(
+			arraySet(arrInfo.typeIndex),
 
-		this.pushInstruction({ op: "local.get", index: iLoc });
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("i32.add");
-		this.pushInstruction({ op: "local.set", index: iLoc });
-		this.pushInstruction({ op: "br", depth: 0 });
-		this.pushInstruction("end");
-		this.pushInstruction("end");
-
+			lget(iLoc),
+			i32c(1),
+			"i32.add",
+			lset(iLoc),
+			br(0),
+			"end",
+			"end",
+		);
 		this.releaseTemp(iLoc, "i32");
 		this.releaseTemp(lenTmp, "i32");
 		this.releaseTemp(offTmp, "i32");
@@ -1635,14 +1604,10 @@ export class BuiltinsEmitter {
 	// the first method the target interface needs when `iface` is 1).
 	_emitTypeAssertFail() {
 		const strConst = (text) => {
-			this.pushInstruction({
-				op: "i32.const",
-				value: this.mod.internString(text),
-			});
-			this.pushInstruction({
-				op: "call",
-				funcIndex: this.mod.getStringImportIndex(),
-			});
+			this.ops(
+				i32c(this.mod.internString(text)),
+				call(this.mod.getStringImportIndex()),
+			);
 		};
 		const concat = () =>
 			this.pushInstruction({
@@ -1653,37 +1618,27 @@ export class BuiltinsEmitter {
 		strConst("interface {}");
 		this.pushInstruction({ op: "local.set", index: dyn });
 		const when = (typeIndex, text) => {
-			this.pushInstruction({ op: "local.get", index: 0 });
-			this.pushInstruction({ op: "ref.test", typeIndex });
-			this.pushInstruction({ op: "if", blockType: "void" });
+			this.ops(lget(0), { op: "ref.test", typeIndex }, iff("void"));
 			strConst(text);
-			this.pushInstruction({ op: "local.set", index: dyn });
-			this.pushInstruction("end");
+			this.ops(lset(dyn), "end");
 		};
 		for (const [typeIndex, text] of this._dynamicTypeNames())
 			when(typeIndex, text);
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "call",
-			funcIndex: this.mod.getIsStringImportIndex(),
-		});
-		this.pushInstruction({ op: "if", blockType: "void" });
+		this.ops(lget(0), call(this.mod.getIsStringImportIndex()), iff("void"));
 		strConst("string");
-		this.pushInstruction({ op: "local.set", index: dyn });
-		this.pushInstruction("end");
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction("ref.is_null");
-		this.pushInstruction({ op: "if", blockType: "void" });
+		this.ops(lset(dyn), "end", lget(0), "ref.is_null", iff("void"));
 		strConst("nil");
-		this.pushInstruction({ op: "local.set", index: dyn });
-		this.pushInstruction("end");
+		this.ops(
+			lset(dyn),
+			"end",
 
-		// An interface target: `<dyn> is not <target>: missing method <M>`.
-		this.pushInstruction({ op: "local.get", index: 3 });
-		this.pushInstruction({ op: "if", blockType: "void" });
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction("ref.is_null");
-		this.pushInstruction({ op: "if", blockType: "void" });
+			// An interface target: `<dyn> is not <target>: missing method <M>`.
+			lget(3),
+			iff("void"),
+			lget(0),
+			"ref.is_null",
+			iff("void"),
+		);
 		strConst("interface conversion: interface is nil, not ");
 		this.pushInstruction({ op: "local.get", index: 2 });
 		concat();
@@ -1780,14 +1735,13 @@ export class BuiltinsEmitter {
 			return;
 		this.pushInstruction({ op: "local.get", index: 0 });
 		this._emitInterfaceTypeTest(ifaceType);
-		this.pushInstruction({ op: "if", blockType: "void" });
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({
-			op: "call",
-			funcIndex: this.mod.resolveFuncIndex(dispatch),
-		});
-		this.pushInstruction("return");
-		this.pushInstruction("end");
+		this.ops(
+			iff("void"),
+			lget(0),
+			call(this.mod.resolveFuncIndex(dispatch)),
+			"return",
+			"end",
+		);
 	}
 
 	// How a boxed value prints in a panic message: its `kind` is `bool`,
@@ -1920,68 +1874,67 @@ export class BuiltinsEmitter {
 	_emitAnyArrayEqArm(arrInfo) {
 		const ref = refType(arrInfo.typeIndex);
 		for (const idx of [0, 1]) {
-			this.pushInstruction({ op: "local.get", index: idx });
-			this.pushInstruction({ op: "ref.test", typeIndex: arrInfo.typeIndex });
+			this.ops(lget(idx), refTest(arrInfo.typeIndex));
 		}
-		this.pushInstruction("i32.and");
-		this.pushInstruction({ op: "if", blockType: "void" });
+		this.ops("i32.and", iff("void"));
 		const a1 = this.allocLocal(null, ref);
 		const a2 = this.allocLocal(null, ref);
 		for (const [src, dst] of [
 			[0, a1],
 			[1, a2],
 		]) {
-			this.pushInstruction({ op: "local.get", index: src });
-			this.pushInstruction({ op: "ref.cast", typeIndex: arrInfo.typeIndex });
-			this.pushInstruction({ op: "local.set", index: dst });
+			this.ops(lget(src), refCast(arrInfo.typeIndex), lset(dst));
 		}
 		const len = this.allocLocal(null, "i32");
-		this.pushInstruction({ op: "local.get", index: a1 });
-		this.pushInstruction("array.len");
-		this.pushInstruction({ op: "local.tee", index: len });
-		this.pushInstruction({ op: "local.get", index: a2 });
-		this.pushInstruction("array.len");
-		this.pushInstruction("i32.ne");
-		this.pushInstruction({ op: "if", blockType: "void" });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction("return");
-		this.pushInstruction("end");
+		this.ops(
+			lget(a1),
+			"array.len",
+			ltee(len),
+			lget(a2),
+			"array.len",
+			"i32.ne",
+			iff("void"),
+			i32c(0),
+			"return",
+			"end",
+		);
 		const i = this.allocLocal(null, "i32");
 		const e1 = this.allocLocal(null, arrInfo.elemWType);
 		const e2 = this.allocLocal(null, arrInfo.elemWType);
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.set", index: i });
-		this.pushInstruction({ op: "block", blockType: "void" });
-		this.pushInstruction({ op: "loop", blockType: "void" });
-		this.pushInstruction({ op: "local.get", index: i });
-		this.pushInstruction({ op: "local.get", index: len });
-		this.pushInstruction("i32.ge_u");
-		this.pushInstruction({ op: "br_if", depth: 1 });
+		this.ops(
+			i32c(0),
+			lset(i),
+			block("void"),
+			loop("void"),
+			lget(i),
+			lget(len),
+			"i32.ge_u",
+			brIf(1),
+		);
 		for (const [arr, dst] of [
 			[a1, e1],
 			[a2, e2],
 		]) {
-			this.pushInstruction({ op: "local.get", index: arr });
-			this.pushInstruction({ op: "local.get", index: i });
-			this.pushInstruction({ op: "array.get", typeIndex: arrInfo.typeIndex });
-			this.pushInstruction({ op: "local.set", index: dst });
+			this.ops(lget(arr), lget(i), arrayGet(arrInfo.typeIndex), lset(dst));
 		}
 		this.emitKeyEq(e1, e2, arrInfo.elemGoType);
-		this.pushInstruction("i32.eqz");
-		this.pushInstruction({ op: "if", blockType: "void" });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction("return");
-		this.pushInstruction("end");
-		this.pushInstruction({ op: "local.get", index: i });
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("i32.add");
-		this.pushInstruction({ op: "local.set", index: i });
-		this.pushInstruction({ op: "br", depth: 0 });
-		this.pushInstruction("end");
-		this.pushInstruction("end");
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("return");
-		this.pushInstruction("end");
+		this.ops(
+			"i32.eqz",
+			iff("void"),
+			i32c(0),
+			"return",
+			"end",
+			lget(i),
+			i32c(1),
+			"i32.add",
+			lset(i),
+			br(0),
+			"end",
+			"end",
+			i32c(1),
+			"return",
+			"end",
+		);
 	}
 
 	// `any_hash` arm for an array: the wasm array type, then each element,
@@ -1989,47 +1942,49 @@ export class BuiltinsEmitter {
 	// `any_eq` hash equal).
 	_emitAnyArrayHashArm(arrInfo) {
 		const ref = refType(arrInfo.typeIndex);
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({ op: "ref.test", typeIndex: arrInfo.typeIndex });
-		this.pushInstruction({ op: "if", blockType: "void" });
+		this.ops(lget(0), refTest(arrInfo.typeIndex), iff("void"));
 		const arr = this.allocLocal(null, ref);
 		const h = this.allocLocal(null, "i32");
 		const i = this.allocLocal(null, "i32");
 		const e = this.allocLocal(null, arrInfo.elemWType);
-		this.pushInstruction({ op: "local.get", index: 0 });
-		this.pushInstruction({ op: "ref.cast", typeIndex: arrInfo.typeIndex });
-		this.pushInstruction({ op: "local.set", index: arr });
-		this.pushInstruction({ op: "i32.const", value: arrInfo.typeIndex });
-		this.pushInstruction({ op: "local.set", index: h });
-		this.pushInstruction({ op: "i32.const", value: 0 });
-		this.pushInstruction({ op: "local.set", index: i });
-		this.pushInstruction({ op: "block", blockType: "void" });
-		this.pushInstruction({ op: "loop", blockType: "void" });
-		this.pushInstruction({ op: "local.get", index: i });
-		this.pushInstruction({ op: "local.get", index: arr });
-		this.pushInstruction("array.len");
-		this.pushInstruction("i32.ge_u");
-		this.pushInstruction({ op: "br_if", depth: 1 });
-		this.pushInstruction({ op: "local.get", index: arr });
-		this.pushInstruction({ op: "local.get", index: i });
-		this.pushInstruction({ op: "array.get", typeIndex: arrInfo.typeIndex });
-		this.pushInstruction({ op: "local.set", index: e });
-		this.pushInstruction({ op: "local.get", index: h });
-		this.pushInstruction({ op: "i32.const", value: 31 });
-		this.pushInstruction("i32.mul");
+		this.ops(
+			lget(0),
+			refCast(arrInfo.typeIndex),
+			lset(arr),
+			i32c(arrInfo.typeIndex),
+			lset(h),
+			i32c(0),
+			lset(i),
+			block("void"),
+			loop("void"),
+			lget(i),
+			lget(arr),
+			"array.len",
+			"i32.ge_u",
+			brIf(1),
+			lget(arr),
+			lget(i),
+			arrayGet(arrInfo.typeIndex),
+			lset(e),
+			lget(h),
+			i32c(31),
+			"i32.mul",
+		);
 		this.emitKeyHash(e, arrInfo.elemGoType);
-		this.pushInstruction("i32.add");
-		this.pushInstruction({ op: "local.set", index: h });
-		this.pushInstruction({ op: "local.get", index: i });
-		this.pushInstruction({ op: "i32.const", value: 1 });
-		this.pushInstruction("i32.add");
-		this.pushInstruction({ op: "local.set", index: i });
-		this.pushInstruction({ op: "br", depth: 0 });
-		this.pushInstruction("end");
-		this.pushInstruction("end");
-		this.pushInstruction({ op: "local.get", index: h });
-		this.pushInstruction("return");
-		this.pushInstruction("end");
+		this.ops(
+			"i32.add",
+			lset(h),
+			lget(i),
+			i32c(1),
+			"i32.add",
+			lset(i),
+			br(0),
+			"end",
+			"end",
+			lget(h),
+			"return",
+			"end",
+		);
 	}
 
 	emitRuntimeHelper(fn) {
@@ -2037,32 +1992,29 @@ export class BuiltinsEmitter {
 		switch (fn._isRuntimeHelper) {
 			case "any_eq": {
 				const bothNull = () => {
-					this.pushInstruction({ op: "local.get", index: 0 });
-					this.pushInstruction("ref.is_null");
-					this.pushInstruction({ op: "local.get", index: 1 });
-					this.pushInstruction("ref.is_null");
+					this.ops(lget(0), "ref.is_null", lget(1), "ref.is_null");
 				};
 				bothNull();
-				this.pushInstruction("i32.and");
-				this.pushInstruction({ op: "if", blockType: "void" });
-				this.pushInstruction({ op: "i32.const", value: 1 });
-				this.pushInstruction("return");
-				this.pushInstruction("end");
+				this.ops("i32.and", iff("void"), i32c(1), "return", "end");
 				bothNull();
-				this.pushInstruction("i32.or");
-				this.pushInstruction({ op: "if", blockType: "void" });
-				this.pushInstruction({ op: "i32.const", value: 0 });
-				this.pushInstruction("return");
-				this.pushInstruction("end");
+				this.ops(
+					"i32.or",
+					iff("void"),
+					i32c(0),
+					"return",
+					"end",
 
-				// Check unhashable / uncomparable types
+					// Check unhashable / uncomparable types
+				);
 				const checkUncomparable = (typeIndex) => {
-					this.pushInstruction({ op: "local.get", index: 0 });
-					this.pushInstruction({ op: "ref.test", typeIndex });
-					this.pushInstruction({ op: "local.get", index: 1 });
-					this.pushInstruction({ op: "ref.test", typeIndex });
-					this.pushInstruction("i32.or");
-					this.pushInstruction({ op: "if", blockType: "void" });
+					this.ops(
+						lget(0),
+						{ op: "ref.test", typeIndex },
+						lget(1),
+						{ op: "ref.test", typeIndex },
+						"i32.or",
+						iff("void"),
+					);
 					this.emitPanic("runtime error: comparing uncomparable type");
 					this.pushInstruction("end");
 				};
@@ -2085,29 +2037,24 @@ export class BuiltinsEmitter {
 				for (const box of this.mod.ifaceBoxTypes.values()) {
 					if (isUnhashableGoType(box.goType, this.mod.checker)) continue;
 					for (const idx of [0, 1]) {
-						this.pushInstruction({ op: "local.get", index: idx });
-						this.pushInstruction({ op: "ref.test", typeIndex: box.typeIndex });
+						this.ops(lget(idx), refTest(box.typeIndex));
 					}
-					this.pushInstruction("i32.and");
-					this.pushInstruction({ op: "if", blockType: "void" });
+					this.ops("i32.and", iff("void"));
 					const f1 = this.allocLocal(null, box.wType);
 					const f2 = this.allocLocal(null, box.wType);
 					for (const [src, dst] of [
 						[0, f1],
 						[1, f2],
 					]) {
-						this.pushInstruction({ op: "local.get", index: src });
-						this.pushInstruction({ op: "ref.cast", typeIndex: box.typeIndex });
-						this.pushInstruction({
-							op: "struct.get",
-							typeIndex: box.typeIndex,
-							fieldIndex: 0,
-						});
-						this.pushInstruction({ op: "local.set", index: dst });
+						this.ops(
+							lget(src),
+							refCast(box.typeIndex),
+							structGet(box.typeIndex, 0),
+							lset(dst),
+						);
 					}
 					this.emitKeyEq(f1, f2, box.goType);
-					this.pushInstruction("return");
-					this.pushInstruction("end");
+					this.ops("return", "end");
 				}
 
 				// Arrays compare element by element.
@@ -2117,64 +2064,55 @@ export class BuiltinsEmitter {
 				}
 
 				// Strings
-				this.pushInstruction({ op: "local.get", index: 0 });
-				this.pushInstruction({
-					op: "call",
-					funcIndex: this.mod.getIsStringImportIndex(),
-				});
-				this.pushInstruction({ op: "local.get", index: 1 });
-				this.pushInstruction({
-					op: "call",
-					funcIndex: this.mod.getIsStringImportIndex(),
-				});
-				this.pushInstruction("i32.and");
-				this.pushInstruction({ op: "if", blockType: "void" });
-				this.pushInstruction({ op: "local.get", index: 0 });
-				this.pushInstruction("extern.convert_any");
-				this.pushInstruction({ op: "local.get", index: 1 });
-				this.pushInstruction("extern.convert_any");
-				this.pushInstruction({
-					op: "call",
-					funcIndex: this.mod.getStringCmpImportIndex("=="),
-				});
-				this.pushInstruction("return");
-				this.pushInstruction("end");
+				this.ops(
+					lget(0),
+					call(this.mod.getIsStringImportIndex()),
+					lget(1),
+					call(this.mod.getIsStringImportIndex()),
+					"i32.and",
+					iff("void"),
+					lget(0),
+					"extern.convert_any",
+					lget(1),
+					"extern.convert_any",
+					call(this.mod.getStringCmpImportIndex("==")),
+					"return",
+					"end",
 
-				// Heap reference equality
-				this.pushInstruction({ op: "local.get", index: 0 });
-				this.pushInstruction({ op: "ref.test", heapType: "eq" });
-				this.pushInstruction({ op: "local.get", index: 1 });
-				this.pushInstruction({ op: "ref.test", heapType: "eq" });
-				this.pushInstruction("i32.and");
-				this.pushInstruction({ op: "if", blockType: "void" });
-				this.pushInstruction({ op: "local.get", index: 0 });
-				this.pushInstruction({ op: "ref.cast", heapType: "eq" });
-				this.pushInstruction({ op: "local.get", index: 1 });
-				this.pushInstruction({ op: "ref.cast", heapType: "eq" });
-				this.pushInstruction("ref.eq");
-				this.pushInstruction("return");
-				this.pushInstruction("end");
+					// Heap reference equality
+					lget(0),
+					{ op: "ref.test", heapType: "eq" },
+					lget(1),
+					{ op: "ref.test", heapType: "eq" },
+					"i32.and",
+					iff("void"),
+					lget(0),
+					{ op: "ref.cast", heapType: "eq" },
+					lget(1),
+					{ op: "ref.cast", heapType: "eq" },
+					"ref.eq",
+					"return",
+					"end",
 
-				this.pushInstruction({ op: "i32.const", value: 0 });
-				this.pushInstruction("return");
+					i32c(0),
+					"return",
+				);
 				return;
 			}
 			case "any_ref": {
 				// A tagged slice is a fresh header on each conversion to an `any`:
 				// its backing array is the identity every copy shares.
 				for (const info of this.mod.taggedSliceTypes.values()) {
-					this.pushInstruction({ op: "local.get", index: 0 });
-					this.pushInstruction({ op: "ref.test", typeIndex: info.typeIndex });
-					this.pushInstruction({ op: "if", blockType: "void" });
-					this.pushInstruction({ op: "local.get", index: 0 });
-					this.pushInstruction({ op: "ref.cast", typeIndex: info.typeIndex });
-					this.pushInstruction({
-						op: "struct.get",
-						typeIndex: info.typeIndex,
-						fieldIndex: 0,
-					});
-					this.pushInstruction("return");
-					this.pushInstruction("end");
+					this.ops(
+						lget(0),
+						refTest(info.typeIndex),
+						iff("void"),
+						lget(0),
+						refCast(info.typeIndex),
+						structGet(info.typeIndex, 0),
+						"return",
+						"end",
+					);
 				}
 				// A boxed defined map or func value: the reference inside the box.
 				for (const box of this.mod.ifaceBoxTypes.values()) {
@@ -2183,37 +2121,34 @@ export class BuiltinsEmitter {
 						!isFuncType(box.goType, this.mod.checker)
 					)
 						continue;
-					this.pushInstruction({ op: "local.get", index: 0 });
-					this.pushInstruction({ op: "ref.test", typeIndex: box.typeIndex });
-					this.pushInstruction({ op: "if", blockType: "void" });
-					this.pushInstruction({ op: "local.get", index: 0 });
-					this.pushInstruction({ op: "ref.cast", typeIndex: box.typeIndex });
-					this.pushInstruction({
-						op: "struct.get",
-						typeIndex: box.typeIndex,
-						fieldIndex: 0,
-					});
-					this.pushInstruction("return");
-					this.pushInstruction("end");
+					this.ops(
+						lget(0),
+						refTest(box.typeIndex),
+						iff("void"),
+						lget(0),
+						refCast(box.typeIndex),
+						structGet(box.typeIndex, 0),
+						"return",
+						"end",
+					);
 				}
-				this.pushInstruction({ op: "local.get", index: 0 });
-				this.pushInstruction("return");
+				this.ops(lget(0), "return");
 				return;
 			}
 			case "any_hash": {
-				this.pushInstruction({ op: "local.get", index: 0 });
-				this.pushInstruction("ref.is_null");
-				this.pushInstruction({ op: "if", blockType: "void" });
-				this.pushInstruction({ op: "i32.const", value: 0 });
-				this.pushInstruction("return");
-				this.pushInstruction("end");
+				this.ops(
+					lget(0),
+					"ref.is_null",
+					iff("void"),
+					i32c(0),
+					"return",
+					"end",
 
-				// Check unhashable types.  `goType` names the dynamic type in the
-				// panic, as Go does (`main.S`, `main.L`, `func()`).
+					// Check unhashable types.  `goType` names the dynamic type in the
+					// panic, as Go does (`main.S`, `main.L`, `func()`).
+				);
 				const checkUnhashable = (typeIndex, goType) => {
-					this.pushInstruction({ op: "local.get", index: 0 });
-					this.pushInstruction({ op: "ref.test", typeIndex });
-					this.pushInstruction({ op: "if", blockType: "void" });
+					this.ops(lget(0), { op: "ref.test", typeIndex }, iff("void"));
 					this.emitPanic(
 						goType
 							? `runtime error: hash of unhashable type ${goTypeName(goType)}`
@@ -2258,25 +2193,19 @@ export class BuiltinsEmitter {
 				// Check boxed values (scalars, struct values)
 				for (const box of this.mod.ifaceBoxTypes.values()) {
 					if (isUnhashableGoType(box.goType, this.mod.checker)) continue;
-					this.pushInstruction({ op: "local.get", index: 0 });
-					this.pushInstruction({ op: "ref.test", typeIndex: box.typeIndex });
-					this.pushInstruction({ op: "if", blockType: "void" });
+					this.ops(lget(0), refTest(box.typeIndex), iff("void"));
 					const valLoc = this.allocLocal(null, box.wType);
-					this.pushInstruction({ op: "local.get", index: 0 });
-					this.pushInstruction({ op: "ref.cast", typeIndex: box.typeIndex });
-					this.pushInstruction({
-						op: "struct.get",
-						typeIndex: box.typeIndex,
-						fieldIndex: 0,
-					});
-					this.pushInstruction({ op: "local.set", index: valLoc });
-					this.pushInstruction({ op: "i32.const", value: box.typeIndex });
-					this.pushInstruction({ op: "i32.const", value: 31 });
-					this.pushInstruction("i32.mul");
+					this.ops(
+						lget(0),
+						refCast(box.typeIndex),
+						structGet(box.typeIndex, 0),
+						lset(valLoc),
+						i32c(box.typeIndex),
+						i32c(31),
+						"i32.mul",
+					);
 					this.emitKeyHash(valLoc, box.goType);
-					this.pushInstruction("i32.add");
-					this.pushInstruction("return");
-					this.pushInstruction("end");
+					this.ops("i32.add", "return", "end");
 				}
 
 				// Arrays hash element by element.
@@ -2286,23 +2215,19 @@ export class BuiltinsEmitter {
 				}
 
 				// Check string
-				this.pushInstruction({ op: "local.get", index: 0 });
-				this.pushInstruction({
-					op: "call",
-					funcIndex: this.mod.getIsStringImportIndex(),
-				});
-				this.pushInstruction({ op: "if", blockType: "void" });
-				this.pushInstruction({ op: "local.get", index: 0 });
-				this.pushInstruction("extern.convert_any");
-				this.pushInstruction({
-					op: "call",
-					funcIndex: this.mod.getStringHashImportIndex(),
-				});
-				this.pushInstruction("return");
-				this.pushInstruction("end");
+				this.ops(
+					lget(0),
+					call(this.mod.getIsStringImportIndex()),
+					iff("void"),
+					lget(0),
+					"extern.convert_any",
+					call(this.mod.getStringHashImportIndex()),
+					"return",
+					"end",
 
-				this.pushInstruction({ op: "i32.const", value: 0 });
-				this.pushInstruction("return");
+					i32c(0),
+					"return",
+				);
 				return;
 			}
 			case "ta_fail":
@@ -2321,50 +2246,36 @@ export class BuiltinsEmitter {
 				this.pushInstruction("return");
 				return;
 			case "error_msg":
-				this.pushInstruction({ op: "local.get", index: 0 });
-				this.pushInstruction({
-					op: "struct.get",
-					typeIndex: errInfo.typeIndex,
-					fieldIndex: 0,
-				});
-				this.pushInstruction("return");
+				this.ops(lget(0), structGet(errInfo.typeIndex, 0), "return");
 				return;
 			case "mk_error":
 				// nil message (strconv success) → nil error
-				this.pushInstruction({ op: "local.get", index: 0 });
-				this.pushInstruction("any.convert_extern");
-				this.pushInstruction("ref.is_null");
-				this.pushInstruction({ op: "if", blockType: "void" });
-				this.pushInstruction({ op: "ref.null", heapType: "any" });
-				this.pushInstruction("return");
-				this.pushInstruction("end");
-				this.pushInstruction({ op: "local.get", index: 0 });
-				this.pushInstruction({
-					op: "struct.new",
-					typeIndex: errInfo.typeIndex,
-				});
-				this.pushInstruction("return");
+				this.ops(
+					lget(0),
+					"any.convert_extern",
+					"ref.is_null",
+					iff("void"),
+					refNull("any"),
+					"return",
+					"end",
+					lget(0),
+					structNew(errInfo.typeIndex),
+					"return",
+				);
 				return;
 			case "error_str":
-				this.pushInstruction({ op: "local.get", index: 0 });
-				this.pushInstruction("ref.is_null");
-				this.pushInstruction({ op: "if", blockType: "void" });
-				this.pushInstruction({
-					op: "i32.const",
-					value: this.mod.internString("<nil>"),
-				});
-				this.pushInstruction({
-					op: "call",
-					funcIndex: this.mod.getStringImportIndex(),
-				});
-				this.pushInstruction("return");
-				this.pushInstruction("end");
-				this.pushInstruction({ op: "local.get", index: 0 });
-				this.pushInstruction({
-					op: "call",
-					funcIndex: this.mod.resolveFuncIndex("__dispatch_error_Error"),
-				});
-				this.pushInstruction("return");
+				this.ops(
+					lget(0),
+					"ref.is_null",
+					iff("void"),
+					i32c(this.mod.internString("<nil>")),
+					call(this.mod.getStringImportIndex()),
+					"return",
+					"end",
+					lget(0),
+					call(this.mod.resolveFuncIndex("__dispatch_error_Error")),
+					"return",
+				);
 				return;
 			default:
 				throw new Error(`Unknown runtime helper: ${fn._isRuntimeHelper}`);

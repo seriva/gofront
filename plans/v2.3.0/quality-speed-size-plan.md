@@ -271,7 +271,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Done when: as Task 6.1 for this file
 
 ### Phase 7: IR builders in the builtin and map emitters (root `verbose-ir-emission`)
-- [ ] Task 7.1: `emit-builtins.js`
+- [x] Task 7.1: `emit-builtins.js`
   - Files: `src/backend/wasm/emit-builtins.js`
   - Test: `test/unit/wasm/{golden,slices,strings_any}.test.js` unchanged
   - Done when: byte-identical examples and `--emit-wat`; no consecutive `pushInstruction` statements left in the file
