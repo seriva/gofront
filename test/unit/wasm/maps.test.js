@@ -2,6 +2,12 @@
 // Tests for Phase H4 Task H4.3: Maps & stdlib in WASM and JS-strict parity.
 
 import {
+	ENTRY_FIELD,
+	MAP_FIELD,
+	ModuleEmitter,
+} from "../../../src/backend/wasm/module-emitter.js";
+import {
+	assert,
 	assertAllTargetsOutput,
 	assertEqual,
 	assertJsProgramOutput,
@@ -1216,4 +1222,52 @@ func main() {
 `,
 		"0\n",
 	);
+});
+
+section("WASM Maps — named struct layout");
+
+test("getMapType builds the map and entry structs from MAP_FIELD/ENTRY_FIELD", () => {
+	const mod = new ModuleEmitter(null);
+	const mapInfo = mod.getMapType("externref", "i32");
+	const mapFields = mod.types[mapInfo.typeIndex].fields;
+	const entryFields = mod.types[mapInfo.entryTypeIndex].fields;
+
+	// The constants number every layout slot once each, in layout order.
+	assertEqual(Object.values(MAP_FIELD).join(","), "0,1,2,3,4,5,6,7,8");
+	assertEqual(Object.values(ENTRY_FIELD).join(","), "0,1,2,3,4,5");
+
+	// Both structs carry exactly those slots, in that order.
+	assertEqual(mapFields.length, Object.keys(MAP_FIELD).length);
+	assertEqual(entryFields.length, Object.keys(ENTRY_FIELD).length);
+
+	// The dynamic key/val and the two array refs sit at their named slots.
+	assertEqual(entryFields[ENTRY_FIELD.KEY].type, "externref");
+	assertEqual(entryFields[ENTRY_FIELD.VAL].type, "i32");
+	assertEqual(
+		mapFields[MAP_FIELD.BUCKETS].type.typeIndex,
+		mod.mapBucketsType.typeIndex,
+	);
+	assertEqual(
+		mapFields[MAP_FIELD.ENTRIES].type.typeIndex,
+		mapInfo.entriesTypeIndex,
+	);
+
+	// The remaining slots are the mutable i32 bookkeeping fields.
+	for (const name of ["NEXT", "ORDER_PREV", "ORDER_NEXT", "ACTIVE"]) {
+		assertEqual(entryFields[ENTRY_FIELD[name]].type, "i32");
+	}
+	for (const name of [
+		"LEN",
+		"CAP",
+		"COUNT",
+		"HEAD",
+		"TAIL",
+		"FREE_HEAD",
+		"NUM_BUCKETS",
+	]) {
+		assertEqual(mapFields[MAP_FIELD[name]].type, "i32");
+	}
+	for (const f of [...mapFields, ...entryFields]) {
+		assert(f.mutable, "map and entry fields are mutable");
+	}
 });

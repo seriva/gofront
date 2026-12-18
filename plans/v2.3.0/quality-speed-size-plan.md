@@ -281,7 +281,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Done when: as Task 7.1; `git diff --shortstat aa79a93d -- src/backend/wasm` shows ≥ 1,200 net deleted lines
 
 ### Phase 8: Named map layout (root `magic-map-field-indices`)
-- [ ] Task 8.1: `MAP_FIELD`/`ENTRY_FIELD` from the layout
+- [x] Task 8.1: `MAP_FIELD`/`ENTRY_FIELD` from the layout
   - Files: `src/backend/wasm/module-emitter.js`
   - Test: `test/unit/wasm/maps.test.js` — `getMapType` field order equals `MAP_FIELD`/`ENTRY_FIELD` index order
   - Done when: `getMapType` builds both structs from the constants
