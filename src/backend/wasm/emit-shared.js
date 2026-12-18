@@ -324,14 +324,6 @@ export class SharedEmitter {
 			name: "int",
 		});
 		const valLocalInfo = this._bindRangeVar(lhs[1], isAssign, elemW, info.elem);
-		const store = (node, localInfo) => {
-			if (this.resolveLocal(node)) {
-				this.pushInstruction({ op: "local.set", index: localInfo.index });
-			} else {
-				this.pushInstruction({ op: "global.set", index: localInfo.index });
-			}
-		};
-
 		this.pushInstruction({ op: "block", blockType: "void" });
 		this.pushControl("break", stmt.label);
 		this.pushInstruction({ op: "loop", blockType: "void" });
@@ -347,17 +339,34 @@ export class SharedEmitter {
 		);
 		this.pushControl("continue", stmt.label);
 
+		// The stores go through `_emitRangeAssignStore`, as for a slice range:
+		// a `=` target a closure captured is boxed, and the value is written
+		// into its box (widened to the box's field type) rather than over it.
 		if (idxLocalInfo) {
-			this.pushInstruction({ op: "local.get", index: idxTmp });
-			if (idxLocalInfo.type === "i64") this.pushInstruction("i64.extend_i32_s");
-			store(lhs[0], idxLocalInfo);
+			const idxW = this._rangeStoreWType(lhs[0], idxLocalInfo);
+			this._emitRangeAssignStore(
+				lhs[0],
+				idxLocalInfo,
+				(want = idxW) => {
+					this.pushInstruction({ op: "local.get", index: idxTmp });
+					if (want === "i64") this.pushInstruction("i64.extend_i32_s");
+				},
+				{ kind: "basic", name: "int" },
+			);
 		}
 		if (valLocalInfo) {
-			this.ops(lget(baseTmp), lget(idxTmp));
-			this._emitSharedScale(info);
-			this.ops("i32.add", LOAD_OP[info.key]);
-			this._emitSharedWiden(info, valLocalInfo.type);
-			store(lhs[1], valLocalInfo);
+			const valW = this._rangeStoreWType(lhs[1], valLocalInfo);
+			this._emitRangeAssignStore(
+				lhs[1],
+				valLocalInfo,
+				(want = valW) => {
+					this.ops(lget(baseTmp), lget(idxTmp));
+					this._emitSharedScale(info);
+					this.ops("i32.add", LOAD_OP[info.key]);
+					this._emitSharedWiden(info, want);
+				},
+				info.elem,
+			);
 		}
 
 		this._emitRangeBodyAndTail(stmt, idxTmp);

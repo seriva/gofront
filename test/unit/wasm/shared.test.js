@@ -192,6 +192,94 @@ func Main() int32 {
 	assertEqual(exports.Main(), 3n);
 });
 
+// `for k, v = range buf` assigns into variables declared outside the loop. A
+// closure that captures one boxes it, so the store goes through the box, as
+// it does for a slice range.
+for (const [name, body, want] of [
+	[
+		"value",
+		"var v int32\n\tg := func() int32 { return v }\n\tfor _, v = range Buf {\n\t}\n\treturn g()",
+		40n,
+	],
+	[
+		"key",
+		"var i int\n\tg := func() int32 { return int32(i) }\n\tfor i = range Buf {\n\t}\n\treturn g()",
+		3n,
+	],
+	[
+		"key and value",
+		"var i int\n\tvar v int32\n\tg := func() int32 { return int32(i)*100 + v }\n\tfor i, v = range Buf {\n\t}\n\treturn g()",
+		340n,
+	],
+	[
+		"value mutated by the closure",
+		"var v int32\n\tvar s int32\n\tbump := func() { v++ }\n\tfor _, v = range Buf {\n\t\tbump()\n\t\ts += v\n\t}\n\treturn s",
+		104n,
+	],
+]) {
+	test(`range assignment into a closure-captured ${name} stores through the box`, () => {
+		const src = `//gofront:target wasm
+package main
+
+import "gofront/shared"
+
+var Buf = shared.NewInt32(4)
+
+func init() {
+	Buf[0] = 10
+	Buf[1] = 20
+	Buf[2] = 30
+	Buf[3] = 40
+}
+
+func Main() int32 {
+	${body}
+}
+`;
+		const { wasm, stringTable, errors } = compileWasm(src);
+		assertEqual(errors.length, 0);
+		const { exports } = runWasm(wasm, { stringTable });
+		assertEqual(exports.Main(), want);
+	});
+}
+
+for (const [name, decl, ret, want] of [
+	["float32", "var v float32", "return float64(s)", 4],
+	["interface", "var v any", "return float64(s)", 4],
+]) {
+	test(`range assignment over a float32 buffer into a captured ${name} variable`, () => {
+		const src = `//gofront:target wasm
+package main
+
+import "gofront/shared"
+
+var Buf = shared.NewFloat32(2)
+
+func init() {
+	Buf[0] = 1.5
+	Buf[1] = 2.5
+}
+
+func Main() float64 {
+	${decl}
+	g := func() float32 {
+		f, _ := any(v).(float32)
+		return f
+	}
+	var s float32
+	for _, v = range Buf {
+		s += g()
+	}
+	${ret}
+}
+`;
+		const { wasm, stringTable, errors } = compileWasm(src);
+		assertEqual(errors.map((e) => e.message).join("; "), "");
+		const { exports } = runWasm(wasm, { stringTable });
+		assertEqual(exports.Main(), want);
+	});
+}
+
 test("shared params accept only views over the wasm memory", async () => {
 	const res = await compileHybridProject(
 		{ "sim/sim.go": SIM_WASM, "main.go": MAIN },
