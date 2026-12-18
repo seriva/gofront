@@ -28,6 +28,7 @@ import {
 	structNew,
 	structSet,
 } from "./ir.js";
+import { ENTRY_FIELD, MAP_FIELD } from "./module-emitter.js";
 import {
 	isArrayType,
 	isComplex,
@@ -492,11 +493,31 @@ export class MapsEmitter {
 		);
 	}
 
+	// The instructions that read map field `f` (a `MAP_FIELD` name) from the
+	// map in local 0 — every map runtime helper takes the map as parameter 0.
+	// Splice them into an instruction sequence:
+	// `this.ops(...this._mapField(mapInfo, MAP_FIELD.LEN))`.
+	_mapField(mapInfo, f) {
+		return [lget(0), structGet(mapInfo.typeIndex, f)];
+	}
+
+	// The instructions that read `m.entries[idxLoc]`: the entries array, the
+	// index, and the array read that leaves the entry on the stack. Splice
+	// them into an instruction sequence like `_mapField`.
+	_mapEntryAt(mapInfo, idxLoc) {
+		return [
+			lget(0),
+			structGet(mapInfo.typeIndex, MAP_FIELD.ENTRIES),
+			lget(idxLoc),
+			arrayGet(mapInfo.entriesTypeIndex),
+		];
+	}
+
 	// Walks a chain of map entries: `idxLoc` holds the first entry index on
 	// entry; each pass loads `entries[idx]` into `entryLoc`, runs `onEntry`,
-	// then follows entry field `nextField` (2 = bucket chain, 4 = insertion
-	// order). The helper owns the block/loop pair, so callbacks never see
-	// branch depths.
+	// then follows entry field `nextField` (ENTRY_FIELD.NEXT = bucket chain,
+	// ENTRY_FIELD.ORDER_NEXT = insertion order). The helper owns the
+	// block/loop pair, so callbacks never see branch depths.
 	_emitMapEntryWalk(
 		mapInfo,
 		{ idxLoc, entryLoc, nextField, onEntry, beforeAdvance },
@@ -509,10 +530,7 @@ export class MapsEmitter {
 			"i32.eq",
 			brIf(1),
 
-			lget(0),
-			structGet(mapInfo.typeIndex, 1),
-			lget(idxLoc),
-			arrayGet(mapInfo.entriesTypeIndex),
+			...this._mapEntryAt(mapInfo, idxLoc),
 			lset(entryLoc),
 		);
 		onEntry();
@@ -540,16 +558,14 @@ export class MapsEmitter {
 		// b = h & (m.num_buckets - 1)
 		this.ops(
 			lget(hLoc),
-			lget(0),
-			structGet(mapInfo.typeIndex, 8),
+			...this._mapField(mapInfo, MAP_FIELD.NUM_BUCKETS),
 			i32c(1),
 			"i32.sub",
 			"i32.and",
 			lset(bLoc),
 
 			// idx = m.buckets[b]
-			lget(0),
-			structGet(mapInfo.typeIndex, 0),
+			...this._mapField(mapInfo, MAP_FIELD.BUCKETS),
 			lget(bLoc),
 			arrayGet(mapInfo.bucketsTypeIndex),
 			lset(idxLoc),
@@ -557,18 +573,18 @@ export class MapsEmitter {
 		this._emitMapEntryWalk(mapInfo, {
 			idxLoc,
 			entryLoc,
-			nextField: 2,
+			nextField: ENTRY_FIELD.NEXT,
 			beforeAdvance,
 			onEntry: () => {
 				this.ops(
 					lget(entryLoc),
-					structGet(mapInfo.entryTypeIndex, 5),
+					structGet(mapInfo.entryTypeIndex, ENTRY_FIELD.ACTIVE),
 					i32c(1),
 					"i32.eq",
 					iff("void"),
 
 					lget(entryLoc),
-					structGet(mapInfo.entryTypeIndex, 0),
+					structGet(mapInfo.entryTypeIndex, ENTRY_FIELD.KEY),
 					lset(keyLoc),
 				);
 				this.emitKeyEq(1, keyLoc, mapInfo.keyGoType);
@@ -606,7 +622,10 @@ export class MapsEmitter {
 			entryLoc,
 			keyLoc: entryKeyLoc,
 			onMatch: () => {
-				this.ops(lget(entryLoc), structGet(mapInfo.entryTypeIndex, 1));
+				this.ops(
+					lget(entryLoc),
+					structGet(mapInfo.entryTypeIndex, ENTRY_FIELD.VAL),
+				);
 				if (withOk) this.pushInstruction({ op: "i32.const", value: 1 });
 				this.pushInstruction({ op: "return" });
 			},
@@ -658,7 +677,7 @@ export class MapsEmitter {
 				this.ops(
 					lget(entryLoc),
 					lget(2),
-					structSet(mapInfo.entryTypeIndex, 1),
+					structSet(mapInfo.entryTypeIndex, ENTRY_FIELD.VAL),
 					{ op: "return" },
 				);
 			},
@@ -687,20 +706,16 @@ export class MapsEmitter {
 	_emitMapGrowEntries(mapInfo, { tempLoc, newEntriesLoc }) {
 		// Check grow entries: count >= cap && free_head == -1
 		this.ops(
-			lget(0),
-			structGet(mapInfo.typeIndex, 4),
-			lget(0),
-			structGet(mapInfo.typeIndex, 3),
+			...this._mapField(mapInfo, MAP_FIELD.COUNT),
+			...this._mapField(mapInfo, MAP_FIELD.CAP),
 			"i32.ge_s",
-			lget(0),
-			structGet(mapInfo.typeIndex, 7),
+			...this._mapField(mapInfo, MAP_FIELD.FREE_HEAD),
 			i32c(-1),
 			"i32.eq",
 			"i32.and",
 			iff("void"),
 
-			lget(0),
-			structGet(mapInfo.typeIndex, 3),
+			...this._mapField(mapInfo, MAP_FIELD.CAP),
 			i32c(1),
 			"i32.shl",
 			ltee(tempLoc),
@@ -710,20 +725,18 @@ export class MapsEmitter {
 
 			lget(newEntriesLoc),
 			i32c(0),
-			lget(0),
-			structGet(mapInfo.typeIndex, 1),
+			...this._mapField(mapInfo, MAP_FIELD.ENTRIES),
 			i32c(0),
-			lget(0),
-			structGet(mapInfo.typeIndex, 4),
+			...this._mapField(mapInfo, MAP_FIELD.COUNT),
 			arrayCopy(mapInfo.entriesTypeIndex, mapInfo.entriesTypeIndex),
 
 			lget(0),
 			lget(newEntriesLoc),
-			structSet(mapInfo.typeIndex, 1),
+			structSet(mapInfo.typeIndex, MAP_FIELD.ENTRIES),
 
 			lget(0),
 			lget(tempLoc),
-			structSet(mapInfo.typeIndex, 3),
+			structSet(mapInfo.typeIndex, MAP_FIELD.CAP),
 			"end",
 		);
 	}
@@ -735,15 +748,12 @@ export class MapsEmitter {
 	) {
 		// Check grow buckets: len >= num_buckets
 		this.ops(
-			lget(0),
-			structGet(mapInfo.typeIndex, 2),
-			lget(0),
-			structGet(mapInfo.typeIndex, 8),
+			...this._mapField(mapInfo, MAP_FIELD.LEN),
+			...this._mapField(mapInfo, MAP_FIELD.NUM_BUCKETS),
 			"i32.ge_s",
 			iff("void"),
 
-			lget(0),
-			structGet(mapInfo.typeIndex, 8),
+			...this._mapField(mapInfo, MAP_FIELD.NUM_BUCKETS),
 			i32c(1),
 			"i32.shl",
 			lset(tempLoc),
@@ -755,15 +765,14 @@ export class MapsEmitter {
 
 			lget(0),
 			lget(newBucketsLoc),
-			structSet(mapInfo.typeIndex, 0),
+			structSet(mapInfo.typeIndex, MAP_FIELD.BUCKETS),
 
 			lget(0),
 			lget(tempLoc),
-			structSet(mapInfo.typeIndex, 8),
+			structSet(mapInfo.typeIndex, MAP_FIELD.NUM_BUCKETS),
 
 			// Rehash active entries: curr = m.head
-			lget(0),
-			structGet(mapInfo.typeIndex, 5),
+			...this._mapField(mapInfo, MAP_FIELD.HEAD),
 			lset(currLoc),
 		);
 		const rehashKeyLoc = this.allocLocal(null, mapInfo.keyWType);
@@ -777,14 +786,11 @@ export class MapsEmitter {
 			"i32.eq",
 			brIf(1),
 
-			lget(0),
-			structGet(mapInfo.typeIndex, 1),
-			lget(currLoc),
-			arrayGet(mapInfo.entriesTypeIndex),
+			...this._mapEntryAt(mapInfo, currLoc),
 			lset(entryLoc),
 
 			lget(entryLoc),
-			structGet(mapInfo.entryTypeIndex, 0),
+			structGet(mapInfo.entryTypeIndex, ENTRY_FIELD.KEY),
 			lset(rehashKeyLoc),
 		);
 		this.emitKeyHash(rehashKeyLoc, mapInfo.keyGoType);
@@ -799,7 +805,7 @@ export class MapsEmitter {
 			lget(newBucketsLoc),
 			lget(rehashBLoc),
 			arrayGet(mapInfo.bucketsTypeIndex),
-			structSet(mapInfo.entryTypeIndex, 2),
+			structSet(mapInfo.entryTypeIndex, ENTRY_FIELD.NEXT),
 
 			lget(newBucketsLoc),
 			lget(rehashBLoc),
@@ -807,7 +813,7 @@ export class MapsEmitter {
 			arraySet(mapInfo.bucketsTypeIndex),
 
 			lget(entryLoc),
-			structGet(mapInfo.entryTypeIndex, 4),
+			structGet(mapInfo.entryTypeIndex, ENTRY_FIELD.ORDER_NEXT),
 			lset(currLoc),
 			br(0),
 			"end",
@@ -815,8 +821,7 @@ export class MapsEmitter {
 
 			// Recompute bLoc
 			lget(hLoc),
-			lget(0),
-			structGet(mapInfo.typeIndex, 8),
+			...this._mapField(mapInfo, MAP_FIELD.NUM_BUCKETS),
 			i32c(1),
 			"i32.sub",
 			"i32.and",
@@ -832,42 +837,35 @@ export class MapsEmitter {
 	) {
 		// Slot index newIdx
 		this.ops(
-			lget(0),
-			structGet(mapInfo.typeIndex, 7),
+			...this._mapField(mapInfo, MAP_FIELD.FREE_HEAD),
 			i32c(-1),
 			"i32.ne",
 			iff("void"),
 			// Pop free list
-			lget(0),
-			structGet(mapInfo.typeIndex, 7),
+			...this._mapField(mapInfo, MAP_FIELD.FREE_HEAD),
 			lset(newIdxLoc),
 
-			lget(0),
-			structGet(mapInfo.typeIndex, 1),
-			lget(newIdxLoc),
-			arrayGet(mapInfo.entriesTypeIndex),
-			structGet(mapInfo.entryTypeIndex, 2),
+			...this._mapEntryAt(mapInfo, newIdxLoc),
+			structGet(mapInfo.entryTypeIndex, ENTRY_FIELD.NEXT),
 			lset(tempLoc),
 
 			lget(0),
 			lget(tempLoc),
-			structSet(mapInfo.typeIndex, 7),
+			structSet(mapInfo.typeIndex, MAP_FIELD.FREE_HEAD),
 			"else",
 			// newIdx = count; count++
-			lget(0),
-			structGet(mapInfo.typeIndex, 4),
+			...this._mapField(mapInfo, MAP_FIELD.COUNT),
 			lset(newIdxLoc),
 
 			lget(0),
 			lget(newIdxLoc),
 			i32c(1),
 			"i32.add",
-			structSet(mapInfo.typeIndex, 4),
+			structSet(mapInfo.typeIndex, MAP_FIELD.COUNT),
 			"end",
 
 			// oldTail = m.tail
-			lget(0),
-			structGet(mapInfo.typeIndex, 6),
+			...this._mapField(mapInfo, MAP_FIELD.TAIL),
 			lset(oldTailLoc),
 
 			// new_entry = struct.new (key, val, next=buckets[b], order_prev=oldTail, order_next=-1, active=1)
@@ -878,8 +876,7 @@ export class MapsEmitter {
 		this._emitCopyMapEntry(mapInfo.keyGoType, mapInfo.keyWType);
 		this.ops(
 			lget(2),
-			lget(0),
-			structGet(mapInfo.typeIndex, 0),
+			...this._mapField(mapInfo, MAP_FIELD.BUCKETS),
 			lget(bLoc),
 			arrayGet(mapInfo.bucketsTypeIndex),
 			lget(oldTailLoc),
@@ -889,15 +886,13 @@ export class MapsEmitter {
 			lset(entryLoc),
 
 			// entries[newIdx] = new_entry
-			lget(0),
-			structGet(mapInfo.typeIndex, 1),
+			...this._mapField(mapInfo, MAP_FIELD.ENTRIES),
 			lget(newIdxLoc),
 			lget(entryLoc),
 			arraySet(mapInfo.entriesTypeIndex),
 
 			// buckets[b] = newIdx
-			lget(0),
-			structGet(mapInfo.typeIndex, 0),
+			...this._mapField(mapInfo, MAP_FIELD.BUCKETS),
 			lget(bLoc),
 			lget(newIdxLoc),
 			arraySet(mapInfo.bucketsTypeIndex),
@@ -907,30 +902,26 @@ export class MapsEmitter {
 			i32c(-1),
 			"i32.ne",
 			iff("void"),
-			lget(0),
-			structGet(mapInfo.typeIndex, 1),
-			lget(oldTailLoc),
-			arrayGet(mapInfo.entriesTypeIndex),
+			...this._mapEntryAt(mapInfo, oldTailLoc),
 			lget(newIdxLoc),
-			structSet(mapInfo.entryTypeIndex, 4),
+			structSet(mapInfo.entryTypeIndex, ENTRY_FIELD.ORDER_NEXT),
 			"else",
 			lget(0),
 			lget(newIdxLoc),
-			structSet(mapInfo.typeIndex, 5),
+			structSet(mapInfo.typeIndex, MAP_FIELD.HEAD),
 			"end",
 
 			// m.tail = newIdx
 			lget(0),
 			lget(newIdxLoc),
-			structSet(mapInfo.typeIndex, 6),
+			structSet(mapInfo.typeIndex, MAP_FIELD.TAIL),
 
 			// m.len++
 			lget(0),
-			lget(0),
-			structGet(mapInfo.typeIndex, 2),
+			...this._mapField(mapInfo, MAP_FIELD.LEN),
 			i32c(1),
 			"i32.add",
-			structSet(mapInfo.typeIndex, 2),
+			structSet(mapInfo.typeIndex, MAP_FIELD.LEN),
 			{ op: "return" },
 		);
 	}
@@ -966,84 +957,72 @@ export class MapsEmitter {
 					i32c(-1),
 					"i32.ne",
 					iff("void"),
-					lget(0),
-					structGet(mapInfo.typeIndex, 1),
-					lget(prevLoc),
-					arrayGet(mapInfo.entriesTypeIndex),
+					...this._mapEntryAt(mapInfo, prevLoc),
 					lget(entryLoc),
-					structGet(mapInfo.entryTypeIndex, 2),
-					structSet(mapInfo.entryTypeIndex, 2),
+					structGet(mapInfo.entryTypeIndex, ENTRY_FIELD.NEXT),
+					structSet(mapInfo.entryTypeIndex, ENTRY_FIELD.NEXT),
 					"else",
-					lget(0),
-					structGet(mapInfo.typeIndex, 0),
+					...this._mapField(mapInfo, MAP_FIELD.BUCKETS),
 					lget(bLoc),
 					lget(entryLoc),
-					structGet(mapInfo.entryTypeIndex, 2),
+					structGet(mapInfo.entryTypeIndex, ENTRY_FIELD.NEXT),
 					arraySet(mapInfo.bucketsTypeIndex),
 					"end",
 
 					// Unlink order
 					lget(entryLoc),
-					structGet(mapInfo.entryTypeIndex, 3),
+					structGet(mapInfo.entryTypeIndex, ENTRY_FIELD.ORDER_PREV),
 					lset(orderPrevLoc),
 
 					lget(entryLoc),
-					structGet(mapInfo.entryTypeIndex, 4),
+					structGet(mapInfo.entryTypeIndex, ENTRY_FIELD.ORDER_NEXT),
 					lset(orderNextLoc),
 
 					lget(orderPrevLoc),
 					i32c(-1),
 					"i32.ne",
 					iff("void"),
-					lget(0),
-					structGet(mapInfo.typeIndex, 1),
-					lget(orderPrevLoc),
-					arrayGet(mapInfo.entriesTypeIndex),
+					...this._mapEntryAt(mapInfo, orderPrevLoc),
 					lget(orderNextLoc),
-					structSet(mapInfo.entryTypeIndex, 4),
+					structSet(mapInfo.entryTypeIndex, ENTRY_FIELD.ORDER_NEXT),
 					"else",
 					lget(0),
 					lget(orderNextLoc),
-					structSet(mapInfo.typeIndex, 5),
+					structSet(mapInfo.typeIndex, MAP_FIELD.HEAD),
 					"end",
 
 					lget(orderNextLoc),
 					i32c(-1),
 					"i32.ne",
 					iff("void"),
-					lget(0),
-					structGet(mapInfo.typeIndex, 1),
-					lget(orderNextLoc),
-					arrayGet(mapInfo.entriesTypeIndex),
+					...this._mapEntryAt(mapInfo, orderNextLoc),
 					lget(orderPrevLoc),
-					structSet(mapInfo.entryTypeIndex, 3),
+					structSet(mapInfo.entryTypeIndex, ENTRY_FIELD.ORDER_PREV),
 					"else",
 					lget(0),
 					lget(orderPrevLoc),
-					structSet(mapInfo.typeIndex, 6),
+					structSet(mapInfo.typeIndex, MAP_FIELD.TAIL),
 					"end",
 
 					// Mark inactive & free list
 					lget(entryLoc),
 					i32c(0),
-					structSet(mapInfo.entryTypeIndex, 5),
+					structSet(mapInfo.entryTypeIndex, ENTRY_FIELD.ACTIVE),
 
 					lget(entryLoc),
-					lget(0),
-					structGet(mapInfo.typeIndex, 7),
-					structSet(mapInfo.entryTypeIndex, 2),
+					...this._mapField(mapInfo, MAP_FIELD.FREE_HEAD),
+					structSet(mapInfo.entryTypeIndex, ENTRY_FIELD.NEXT),
 
 					lget(0),
 					lget(idxLoc),
-					structSet(mapInfo.typeIndex, 7),
+					structSet(mapInfo.typeIndex, MAP_FIELD.FREE_HEAD),
 
 					// m.len--
 					lget(0),
-					lget(0),
-					structGet(mapInfo.typeIndex, 2),
+					...this._mapField(mapInfo, MAP_FIELD.LEN),
 					i32c(1),
 					"i32.sub",
-					structSet(mapInfo.typeIndex, 2),
+					structSet(mapInfo.typeIndex, MAP_FIELD.LEN),
 					{ op: "return" },
 				);
 			},
@@ -1061,8 +1040,7 @@ export class MapsEmitter {
 			iff("i32"),
 			i32c(0),
 			"else",
-			lget(0),
-			structGet(mapInfo.typeIndex, 2),
+			...this._mapField(mapInfo, MAP_FIELD.LEN),
 			"end",
 			{ op: "return" },
 		);
@@ -1085,13 +1063,11 @@ export class MapsEmitter {
 			block("void"),
 			loop("void"),
 			lget(iLoc),
-			lget(0),
-			structGet(mapInfo.typeIndex, 8),
+			...this._mapField(mapInfo, MAP_FIELD.NUM_BUCKETS),
 			"i32.ge_s",
 			brIf(1),
 
-			lget(0),
-			structGet(mapInfo.typeIndex, 0),
+			...this._mapField(mapInfo, MAP_FIELD.BUCKETS),
 			lget(iLoc),
 			i32c(-1),
 			arraySet(mapInfo.bucketsTypeIndex),
@@ -1110,22 +1086,18 @@ export class MapsEmitter {
 			block("void"),
 			loop("void"),
 			lget(iLoc),
-			lget(0),
-			structGet(mapInfo.typeIndex, 4),
+			...this._mapField(mapInfo, MAP_FIELD.COUNT),
 			"i32.ge_s",
 			brIf(1),
 
-			lget(0),
-			structGet(mapInfo.typeIndex, 1),
-			lget(iLoc),
-			arrayGet(mapInfo.entriesTypeIndex),
+			...this._mapEntryAt(mapInfo, iLoc),
 			ltee(entryLoc),
 			"ref.is_null",
 			iff("void"),
 			"else",
 			lget(entryLoc),
 			i32c(0),
-			structSet(mapInfo.entryTypeIndex, 5),
+			structSet(mapInfo.entryTypeIndex, ENTRY_FIELD.ACTIVE),
 			"end",
 
 			lget(iLoc),
@@ -1138,19 +1110,19 @@ export class MapsEmitter {
 
 			lget(0),
 			i32c(0),
-			structSet(mapInfo.typeIndex, 2),
+			structSet(mapInfo.typeIndex, MAP_FIELD.LEN),
 			lget(0),
 			i32c(0),
-			structSet(mapInfo.typeIndex, 4),
+			structSet(mapInfo.typeIndex, MAP_FIELD.COUNT),
 			lget(0),
 			i32c(-1),
-			structSet(mapInfo.typeIndex, 5),
+			structSet(mapInfo.typeIndex, MAP_FIELD.HEAD),
 			lget(0),
 			i32c(-1),
-			structSet(mapInfo.typeIndex, 6),
+			structSet(mapInfo.typeIndex, MAP_FIELD.TAIL),
 			lget(0),
 			i32c(-1),
-			structSet(mapInfo.typeIndex, 7),
+			structSet(mapInfo.typeIndex, MAP_FIELD.FREE_HEAD),
 			{ op: "return" },
 		);
 	}
@@ -1173,8 +1145,7 @@ export class MapsEmitter {
 			{ op: "return" },
 			"end",
 
-			lget(0),
-			structGet(mapInfo.typeIndex, 2),
+			...this._mapField(mapInfo, MAP_FIELD.LEN),
 			lset(lenLoc),
 
 			lget(lenLoc),
@@ -1184,20 +1155,22 @@ export class MapsEmitter {
 			i32c(0),
 			lset(iLoc),
 
-			lget(0),
-			structGet(mapInfo.typeIndex, 5),
+			...this._mapField(mapInfo, MAP_FIELD.HEAD),
 			lset(idxLoc),
 		);
 		this._emitMapEntryWalk(mapInfo, {
 			idxLoc,
 			entryLoc,
-			nextField: 4,
+			nextField: ENTRY_FIELD.ORDER_NEXT,
 			onEntry: () => {
 				this.ops(
 					lget(arrLoc),
 					lget(iLoc),
 					lget(entryLoc),
-					structGet(mapInfo.entryTypeIndex, isValues ? 1 : 0),
+					structGet(
+						mapInfo.entryTypeIndex,
+						isValues ? ENTRY_FIELD.VAL : ENTRY_FIELD.KEY,
+					),
 					arraySet(sliceInfo.arrInfo.typeIndex),
 
 					lget(iLoc),

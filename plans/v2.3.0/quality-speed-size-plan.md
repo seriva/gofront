@@ -285,7 +285,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Files: `src/backend/wasm/module-emitter.js`
   - Test: `test/unit/wasm/maps.test.js` — `getMapType` field order equals `MAP_FIELD`/`ENTRY_FIELD` index order
   - Done when: `getMapType` builds both structs from the constants
-- [ ] Task 8.2: Named fields and entry accessors in `emit-maps.js`
+- [x] Task 8.2: Named fields and entry accessors in `emit-maps.js`
   - Files: `src/backend/wasm/emit-maps.js`
   - Test: `test/unit/wasm/{maps,map-keys}.test.js` (insert, delete, grow/rehash, iteration order, clear) unchanged
   - Done when: no numeric `fieldIndex` on a map or entry struct remains in the file; the 9 `entries[idx]` loads use `_mapEntryAt`; byte-identical output
