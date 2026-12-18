@@ -511,14 +511,17 @@ function liftClosures(funcDecls, { closures, scanClosures }) {
 
 // Step 1c: `_tramp$<name>` closures for named functions used as values.
 function addFuncTrampolines(funcDecls, mod) {
-	// 1c. Add trampolines for named functions (for when they are passed as function values)
+	// 1c. Add trampolines for named functions (for when they are passed as function values).
+	// Compiler-internal functions are excluded by their internal markers, not
+	// by name: a user function may be named `main` or start with `_`.
+	const internalFlags = [...INTERNAL_FUNC_FLAGS, "_isPushPanic"];
 	const topLevelFuncs = new Map();
 	for (const fn of funcDecls) {
 		if (
 			!fn._isClosure &&
 			!fn._isMethod &&
-			fn.name !== "main" &&
-			!fn.name.startsWith("_")
+			!internalFlags.some((flag) => fn[flag]) &&
+			!fn.intrinsic
 		) {
 			topLevelFuncs.set(fn.name, fn);
 		}

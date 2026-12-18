@@ -5,6 +5,7 @@ import {
 	assert,
 	assertEqual,
 	assertErrorContains,
+	assertOutput,
 	assertProgramOutput,
 	compile,
 	compileHybrid,
@@ -326,6 +327,37 @@ func Main() int {
 	const res = hybrid.run("Main");
 	assertEqual(res.wasmRes, 64n);
 	assertEqual(res.jsRes, 64);
+});
+
+test("main used as a function value compiles on wasm and js", () => {
+	const src = `package main
+
+func main() {
+	g := main
+	_ = g
+}`;
+	const w = compileWasm(src);
+	assertEqual(w.errors.length, 0);
+	const j = compile(src);
+	assertEqual(j.errors.length, 0);
+});
+
+test("an underscore-named top-level function used as a value prints 7 on wasm and js", async () => {
+	await assertOutput(
+		`package main
+
+func _h() int {
+	return 7
+}
+
+func main() {
+	f := _h
+	println(f())
+}
+`,
+		"7\n",
+		{ targets: ["js", "wasm"] },
+	);
 });
 
 section("WASM Closures — Multi-Value Returns");

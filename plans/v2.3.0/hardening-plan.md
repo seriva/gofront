@@ -269,7 +269,7 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
   - Files: `src/backend/wasm/types.js`
   - Test: `test/unit/wasm/shared.test.js`: `lb := b; p := &lb` with `len(*p)` (`Float32`), `*p = d` (`Int32`), `p.Subarray(1, 3)` (`Uint8`) → `4`, `2`, `2`
   - Done when: the modules validate (`assertValidWasm`)
-- [ ] Task 3.3: Value trampolines for every user function
+- [x] Task 3.3: Value trampolines for every user function
   - Files: `src/backend/wasm/index.js`
   - Test: `test/unit/wasm/closures.test.js`: `g := main` inside `main` compiles; `func _h() int { return 7 }; f := _h; println(f())` → `7` on wasm and js
   - Done when: `addFuncTrampolines` filters by internal-function flag only
