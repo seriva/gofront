@@ -11,6 +11,8 @@ import {
 	assertThrows,
 	compile,
 	compileHybridProject,
+	compileWasm,
+	runWasm,
 	section,
 	test,
 } from "../helpers.js";
@@ -157,6 +159,37 @@ test("Subarray views alias the parent buffer and bounds-check", async () => {
 	assertThrows(() => res.mod.SumSub(4, 100), "slice bounds out of range");
 	assertThrows(() => res.mod.OOB(16), "index out of range");
 	assertThrows(() => res.mod.OOB(-1), "index out of range");
+});
+
+test("range value captured and mutated by a closure boxes like a slice range", () => {
+	const src = `//gofront:target wasm
+package main
+
+import "gofront/shared"
+
+var Buf = shared.NewInt32(4)
+
+func init() {
+	Buf[0] = 10
+	Buf[1] = 20
+	Buf[2] = 30
+	Buf[3] = 40
+}
+
+func Main() int32 {
+	var last int32
+	for i, v := range Buf {
+		f := func() { v = int32(i) }
+		f()
+		last = v
+	}
+	return last
+}
+`;
+	const { wasm, stringTable, errors } = compileWasm(src);
+	assertEqual(errors.length, 0);
+	const { exports } = runWasm(wasm, { stringTable });
+	assertEqual(exports.Main(), 3n);
 });
 
 test("shared params accept only views over the wasm memory", async () => {

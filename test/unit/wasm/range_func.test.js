@@ -900,6 +900,106 @@ func Main() int {
 	assertEqual(exports.Main(), 99n);
 });
 
+section("Range value variables over sequences (Task 9.1)");
+
+test("range over slice, array and pointer-to-array with index and value", () => {
+	const src = `package main
+
+func Main() int {
+	xs := []int{1, 2, 3}
+	arr := [3]int{10, 20, 30}
+	p := &arr
+	total := 0
+	for i, v := range xs {
+		total += i*10 + v
+	}
+	for i, v := range arr {
+		total += i*10 + v
+	}
+	for i, v := range p {
+		total += i*10 + v
+	}
+	return total
+}
+`;
+	const hybrid = compileHybrid(src);
+	const res = hybrid.run("Main");
+	assertEqual(res.wasmRes, 216n);
+	assertEqual(res.jsRes, 216);
+});
+
+test("range over a string yields code points with their indexes", () => {
+	const src = `package main
+
+func Main() int {
+	total := 0
+	for i, r := range "a\u00e9\u03c0" {
+		total += i*100 + int(r)
+	}
+	return total
+}
+`;
+	const hybrid = compileHybrid(src);
+	const res = hybrid.run("Main");
+	assertEqual(res.wasmRes, 1590n);
+	assertEqual(res.jsRes, 1590);
+});
+
+test("blank index and blank value bind nothing in a sequence range", () => {
+	const src = `package main
+
+func Main() int {
+	xs := []int{4, 5, 6}
+	sum := 0
+	for _, v := range xs {
+		sum += v
+	}
+	idx := 0
+	for i, _ := range xs {
+		idx += i
+	}
+	return sum*10 + idx
+}
+`;
+	const hybrid = compileHybrid(src);
+	const res = hybrid.run("Main");
+	assertEqual(res.wasmRes, 153n);
+	assertEqual(res.jsRes, 153);
+});
+
+test("assign-form range stores into the declared variables", () => {
+	const src = `package main
+
+func Main() int {
+	xs := []int{1, 2, 3}
+	arr := [3]int{10, 20, 30}
+	p := &arr
+	i, v := 0, 0
+	for i, v = range xs {
+	}
+	a := i*10 + v
+	i, v = 0, 0
+	for i, v = range arr {
+	}
+	b := i*10 + v
+	i, v = 0, 0
+	for i, v = range p {
+	}
+	c := i*10 + v
+	var si int
+	var sr int32
+	for si, sr = range "xy" {
+	}
+	d := si*10 + int(sr)
+	return a*1000 + b*100 + c*10 + d
+}
+`;
+	const hybrid = compileHybrid(src);
+	const res = hybrid.run("Main");
+	assertEqual(res.wasmRes, 28631n);
+	assertEqual(res.jsRes, 28631);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

@@ -4538,3 +4538,23 @@ func main() {
 		assert(res.js.includes(name), `missing facade identifier ${name}`);
 	}
 });
+
+section("WASM Boundary — lone surrogate bytes from \\xNN escapes");
+
+test("a string with lone \\xNN bytes encodes to those single bytes across the boundary", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	s := "\\x80\\x81A\\xff"
+	b := []byte(s)
+	fmt.Println(len(b))
+	for i := 0; i < len(b); i++ {
+		fmt.Println(int(b[i]))
+	}
+}`,
+		"4\n128\n129\n65\n255\n",
+	);
+});

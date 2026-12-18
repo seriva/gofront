@@ -311,14 +311,6 @@ export class SharedEmitter {
 		);
 
 		const bodyBlock = stmt.body ?? stmt.block;
-		const bindVar = (node, wTypeNew, goTypeNew) => {
-			if (!node || node.name === "_") return null;
-			if (!isAssign) {
-				const lIdx = this.allocLocal(node.name, wTypeNew, goTypeNew);
-				return { index: lIdx, type: wTypeNew };
-			}
-			return this.resolveLocal(node) ?? this.mod.resolveGlobal(node.name);
-		};
 		let idxWType = "i64";
 		if (lhs[0] && lhs[0].name !== "_" && !isAssign) {
 			const isNonEscaping =
@@ -327,11 +319,11 @@ export class SharedEmitter {
 				!this._varMutatesOrEscapes(bodyBlock, lhs[0].name);
 			idxWType = isNonEscaping ? "i32" : "i64";
 		}
-		const idxLocalInfo = bindVar(lhs[0], idxWType, {
+		const idxLocalInfo = this._bindRangeVar(lhs[0], isAssign, idxWType, {
 			kind: "basic",
 			name: "int",
 		});
-		const valLocalInfo = bindVar(lhs[1], elemW, info.elem);
+		const valLocalInfo = this._bindRangeVar(lhs[1], isAssign, elemW, info.elem);
 		const store = (node, localInfo) => {
 			if (this.resolveLocal(node)) {
 				this.pushInstruction({ op: "local.set", index: localInfo.index });
@@ -368,21 +360,7 @@ export class SharedEmitter {
 			store(lhs[1], valLocalInfo);
 		}
 
-		if (bodyBlock) {
-			this._emitRangeBoxes();
-			this.emitBlock(bodyBlock);
-		}
-
-		this.ops(
-			"end",
-			lget(idxTmp),
-			i32c(1),
-			"i32.add",
-			lset(idxTmp),
-			br(0),
-			"end",
-			"end",
-		);
+		this._emitRangeBodyAndTail(stmt, idxTmp);
 
 		this.releaseTemp(idxTmp, "i32");
 		this.releaseTemp(lenTmp, "i32");

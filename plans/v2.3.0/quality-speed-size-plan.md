@@ -295,15 +295,15 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Done when: every `struct.get`/`struct.set` (or its Phase 5–7 builder) whose type is `mapInfo.typeIndex` or `mapInfo.entryTypeIndex` in `emit-stmts.js`/`emit-builtins.js` names its field via `MAP_FIELD`/`ENTRY_FIELD` (base: `_emitRangeMapForStmt` `:3652-3827`, e.g. `fieldIndex: 5` at `:3679`); byte-identical output
 
 ### Phase 9: Cloned emitter blocks (root `cloned-emitter-blocks`)
-- [ ] Task 9.1: Range value variables
+- [x] Task 9.1: Range value variables
   - Files: `src/backend/wasm/emit-stmts.js`
   - Test: `test/unit/wasm/range_func.test.js` — range over string, array, slice and pointer-to-array with `=`/`:=` and blank value
   - Done when: one helper allocates the value var for `_emitRangeStringForStmt`/`_emitRangeSeqForStmt`; byte-identical output
-- [ ] Task 9.2: Builtin, expression and shared-buffer clones
+- [x] Task 9.2: Builtin, expression and shared-buffer clones
   - Files: `src/backend/wasm/emit-builtins.js`, `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/emit-shared.js`
   - Test: `test/unit/wasm/{slices,shared,traps}.test.js` unchanged
   - Done when: each clone pair/triple in Verified Gaps is one helper; the exact 8-line-window duplicate scan (as in Verified Gaps) reports none of them
-- [ ] Task 9.3: One `u8enc` runtime text
+- [x] Task 9.3: One `u8enc` runtime text
   - Files: `src/backend/js/runtime.js`, `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js` — string with a lone `\xNN` byte crossing the boundary, and `test/unit/compiler/shared-helpers.test.js` (`vm.Script` validation) unchanged
   - Done when: the lone-surrogate loop text (`const out = [];` … `return Uint8Array.from(out);`) is defined once and spliced into both `HELPER_U8ENC` and the glue's `${P}u8enc`; each keeps its own encoder setup and declaration form (user decision 2026-12-17: share the loop only, output stays byte-identical); `app.js` byte-identical with and without `--no-minify`

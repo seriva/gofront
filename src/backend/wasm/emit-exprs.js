@@ -843,6 +843,19 @@ export class ExprsEmitter {
 		}
 	}
 
+	// Classifies the base of an index or slice expression: a string, a
+	// slice, an array, or a pointer to an array.
+	_classifySeqBase(baseType) {
+		return {
+			isSlice: isSliceType(baseType, this.mod.checker),
+			isArr: isArrayType(baseType, this.mod.checker),
+			isPtrToArr:
+				baseType?.kind === "pointer" &&
+				isArrayType(baseType.base, this.mod.checker),
+			isStr: isStringType(baseType, this.mod.checker),
+		};
+	}
+
 	emitIndexExpr(expr, targetWasmType = null) {
 		const baseNode = expr.expr;
 		const baseType = baseNode._type ?? this._resolveExprGoType(baseNode);
@@ -868,13 +881,8 @@ export class ExprsEmitter {
 			return;
 		}
 
-		const isSlice = isSliceType(baseType, this.mod.checker);
-		const isArr = isArrayType(baseType, this.mod.checker);
-		const isPtrToArr =
-			baseType?.kind === "pointer" &&
-			isArrayType(baseType.base, this.mod.checker);
-
-		const isStr = isStringType(baseType, this.mod.checker);
+		const { isSlice, isArr, isPtrToArr, isStr } =
+			this._classifySeqBase(baseType);
 
 		if (isStr) {
 			const strTmp = this.acquireTemp("externref");
@@ -947,13 +955,8 @@ export class ExprsEmitter {
 	emitSliceExpr(expr) {
 		const baseNode = expr.expr;
 		const baseType = baseNode._type;
-		const isSlice = isSliceType(baseType, this.mod.checker);
-		const isArr = isArrayType(baseType, this.mod.checker);
-		const isPtrToArr =
-			baseType?.kind === "pointer" &&
-			isArrayType(baseType.base, this.mod.checker);
-
-		const isStr = isStringType(baseType, this.mod.checker);
+		const { isSlice, isArr, isPtrToArr, isStr } =
+			this._classifySeqBase(baseType);
 
 		if (isStr) {
 			const strTmp = this.acquireTemp("externref");
@@ -2134,15 +2137,21 @@ export class ExprsEmitter {
 		);
 	}
 
+	// Pushes both complex operands' component `i` (the re, then the im,
+	// field of the complex struct layout) onto the stack.
+	_emitComplexFieldPair(aTmp, bTmp, info, i) {
+		this.ops(
+			lget(aTmp),
+			structGet(info.typeIndex, i, info.name),
+			lget(bTmp),
+			structGet(info.typeIndex, i, info.name),
+		);
+	}
+
 	_emitComplexEq(aTmp, bTmp, info, f, op) {
 		for (let i = 0; i < 2; i++) {
-			this.ops(
-				lget(aTmp),
-				structGet(info.typeIndex, i, info.name),
-				lget(bTmp),
-				structGet(info.typeIndex, i, info.name),
-				`${f}.eq`,
-			);
+			this._emitComplexFieldPair(aTmp, bTmp, info, i);
+			this.pushInstruction(`${f}.eq`);
 		}
 		this.pushInstruction("i32.and");
 		if (op === "!=") this.pushInstruction("i32.eqz");
@@ -2151,13 +2160,8 @@ export class ExprsEmitter {
 	_emitComplexAddSub(aTmp, bTmp, info, f, op) {
 		const wasmOp = op === "+" ? `${f}.add` : `${f}.sub`;
 		for (let i = 0; i < 2; i++) {
-			this.ops(
-				lget(aTmp),
-				structGet(info.typeIndex, i, info.name),
-				lget(bTmp),
-				structGet(info.typeIndex, i, info.name),
-				wasmOp,
-			);
+			this._emitComplexFieldPair(aTmp, bTmp, info, i);
+			this.pushInstruction(wasmOp);
 		}
 		this.pushInstruction({
 			op: "struct.new",
@@ -2199,13 +2203,8 @@ export class ExprsEmitter {
 	_emitComplexDiv(aTmp, bTmp, info, f) {
 		const dTmp = this.acquireTemp(f);
 		for (let i = 0; i < 2; i++) {
-			this.ops(
-				lget(bTmp),
-				structGet(info.typeIndex, i, info.name),
-				lget(bTmp),
-				structGet(info.typeIndex, i, info.name),
-				`${f}.mul`,
-			);
+			this._emitComplexFieldPair(bTmp, bTmp, info, i);
+			this.pushInstruction(`${f}.mul`);
 			if (i > 0) this.pushInstruction(`${f}.add`);
 		}
 		this.ops(
@@ -3396,8 +3395,10 @@ export class ExprsEmitter {
 	}
 
 	// string(runes): concatenates `str_from_code_point` of each element.
-	_emitRuneSliceToString(fromType) {
-		const sliceInfo = this.mod.getSliceType(this._getSliceElemType(fromType));
+	// Unpacks the slice value on the stack into the arr/off/len/cap temps of
+	// `_emitSliceUnpack`, then releases the slice and cap temps.  Returns the
+	// remaining temps and the array info the caller needs.
+	_emitSliceUnpackTemps(sliceInfo) {
 		const arrInfo = sliceInfo.arrInfo;
 		const sliceW = refType(sliceInfo.typeIndex);
 		const arrW = refType(arrInfo.typeIndex);
@@ -3415,6 +3416,13 @@ export class ExprsEmitter {
 		});
 		this.releaseTemp(sTmp, sliceW);
 		this.releaseTemp(capTmp, "i32");
+		return { arrInfo, arrW, arrTmp, offTmp, lenTmp };
+	}
+
+	_emitRuneSliceToString(fromType) {
+		const sliceInfo = this.mod.getSliceType(this._getSliceElemType(fromType));
+		const { arrInfo, arrW, arrTmp, offTmp, lenTmp } =
+			this._emitSliceUnpackTemps(sliceInfo);
 		const accTmp = this.acquireTemp("externref");
 		this.emitBasicLit({ kind: "BasicLit", litKind: "STRING", value: "" });
 		this.pushInstruction({ op: "local.set", index: accTmp });
@@ -3448,23 +3456,8 @@ export class ExprsEmitter {
 	_emitByteSliceToString(fromType) {
 		const elemGo = fromType.elem;
 		const sliceInfo = this.mod.getSliceType(elemGo);
-		const arrInfo = sliceInfo.arrInfo;
-		const sliceW = refType(sliceInfo.typeIndex);
-		const arrW = refType(arrInfo.typeIndex);
-		const sTmp = this.acquireTemp(sliceW);
-		this.pushInstruction({ op: "local.set", index: sTmp });
-		const arrTmp = this.acquireTemp(arrW);
-		const offTmp = this.acquireTemp("i32");
-		const lenTmp = this.acquireTemp("i32");
-		const capTmp = this.acquireTemp("i32");
-		this._emitSliceUnpack(sTmp, sliceInfo, {
-			arr: arrTmp,
-			off: offTmp,
-			len: lenTmp,
-			cap: capTmp,
-		});
-		this.releaseTemp(sTmp, sliceW);
-		this.releaseTemp(capTmp, "i32");
+		const { arrInfo, arrW, arrTmp, offTmp, lenTmp } =
+			this._emitSliceUnpackTemps(sliceInfo);
 
 		this.ops(lget(lenTmp), call(this.mod.getBytesToStrInitImportIndex()));
 
