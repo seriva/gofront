@@ -313,7 +313,7 @@ Exact 8-line-window scan: 141 duplicated lines; identifier-normalised 10-line sc
   - Files: `src/lower/boxing.js`, `src/backend/js/index.js`
   - Test: `test/unit/compiler/lower.test.js` — `scanAddressTaken` with a hook calls it once per node; boxed sets for type-parameter and pointer-method receivers unchanged
   - Done when: `_scanAddressTaken` makes one walk
-- [ ] Task 10.2: No rescans of covered function literals
+- [x] Task 10.2: No rescans of covered function literals
   - Files: `src/backend/js/index.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/language/value-semantics.test.js` — a 4-deep nested closure taking `&x` and a package-level `var f = func(){ p := &y … }` box the same variables; wrapping `CodeGen.prototype._scanAddressTaken` (`src/backend/js/index.js`, exported class) records one call per function/method declaration and none for the nested literals of the 4-deep body (a `Proxy` AST would break the node-identity side tables)
   - Done when: byte-identical JS output for the examples
