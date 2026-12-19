@@ -1528,8 +1528,10 @@ export const expressionCheckMethods = {
 		);
 	},
 
-	// `min` and `max` take ordered operands: numbers and strings.
-	// A type parameter needs every type in its type set to be ordered.
+	// `min` and `max` take ordered operands: numbers and strings. A type
+	// parameter needs every type in its type set to be ordered; the
+	// `comparable` pseudo-term is not ordered (its representation stays in
+	// the type set, which the other predicates already reject).
 	_orderedOperandOk(t) {
 		if (!t || t._tainted) return true;
 		if (t.kind === "typeParam")
@@ -1542,7 +1544,8 @@ export const expressionCheckMethods = {
 		const u = this._deepUnderlying(t);
 		if (!u || isAny(u)) return true;
 		return (
-			u.kind === "basic" && !/^(bool|nil|void|complex(64|128))$/.test(u.name)
+			u.kind === "basic" &&
+			!/^(bool|nil|void|comparable|complex(64|128))$/.test(u.name)
 		);
 	},
 

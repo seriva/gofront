@@ -2,7 +2,6 @@
 # Written by `node test/fuzz/checkfuzz.js --write-baseline`: a new line gets
 # the tag of its template (TAG_RULES), and a tag edited here is kept.
 # See test/fuzz/checkfuzz.js for the format.
-builtins:min:Tcomparable:go-reject/gf-accept # R12
 conv:ptr:P,struct:wasm-reject # excluded: wasm converts no struct pointers
 conv:ptr:error,error:go-accept/gf-reject # error resolves as builtin under *error
 conv:ptr:struct,P:wasm-reject # excluded: wasm converts no struct pointers
