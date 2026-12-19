@@ -1851,6 +1851,30 @@ export function addBoundaryHelpers(mod, meta) {
 	addAnyConversionHelpers(ctx);
 }
 
+// The `any` crossing table, in `__anytag` order (scalars first): the JS-side
+// dynamic-type rule for a value crossing into a `wasm` package as `any` (see
+// docs/go-compatibility.md, *Sized numbers in an `any`*).  An integer-valued
+// `number` is `int`, any other `number` is `float64`, a `boolean` is `bool`, a
+// `bigint` is `int64`; a `string` crosses as the bare string it already is and
+// `null`/`undefined` is nil, so neither needs a box.  `anyin` (JS->WASM) boxes
+// each kind as its iface box and `anyout` (WASM->JS) unboxes it back, both
+// reading this table, so the two directions cannot disagree.  Go's `int` crosses
+// as f64 like every other boundary int (see extType), so JS never sees a BigInt
+// for it; `int64` crosses as the bigint it is.  `param`/`result` are the boundary
+// types, `inConv`/`outConv` convert the boundary form to and from the box field.
+const ANY_SCALARS = [
+	{
+		kind: "int",
+		param: "f64",
+		inConv: ["i64.trunc_sat_f64_s"],
+		result: "f64",
+		outConv: ["f64.convert_i64_s"],
+	},
+	{ kind: "float64", param: "f64", inConv: [], result: "f64", outConv: [] },
+	{ kind: "bool", param: "i32", inConv: [], result: "i32", outConv: [] },
+	{ kind: "int64", param: "i64", inConv: [], result: "i64", outConv: [] },
+];
+
 // `any` conversions of `both` structs (needs.anyBoxes): a struct value crossing
 // into wasm as `any` arrives as a bare JS object, which no `ref.test` can see,
 // so a type assertion on it fails.  Each convertible type gets a box-in helper
@@ -1865,6 +1889,40 @@ export function addBoundaryHelpers(mod, meta) {
 function addAnyConversionHelpers(ctx) {
 	const { mod, needs, addFunc, get } = ctx;
 	if (!needs.hasAny) return;
+	// The crossing table, both directions: each scalar kind crosses in as its
+	// iface box (the form a wasm-internal `any` holds, so a type switch or
+	// assertion sees the Go type) and back out as the JS value of that kind.  The
+	// box is the one the wasm-side type test and assertion resolve
+	// (getIfaceBoxType), so both ends agree on the type.
+	const scalarBoxes = [];
+	for (const s of ANY_SCALARS) {
+		const box = mod.getIfaceBoxType({ kind: "basic", name: s.kind });
+		scalarBoxes.push(box);
+		addFunc(
+			`__anyin_${s.kind}`,
+			[s.param],
+			[EXT],
+			[
+				{ op: "local.get", index: 0 },
+				...s.inConv.map((op) => ({ op })),
+				{ op: "ref.null", heapType: box.tagTypeIndex },
+				{ op: "struct.new", typeIndex: box.typeIndex },
+				{ op: "extern.convert_any" },
+			],
+		);
+		addFunc(
+			`__anyout_${s.kind}`,
+			[EXT],
+			[s.result],
+			[
+				{ op: "local.get", index: 0 },
+				{ op: "any.convert_extern" },
+				{ op: "ref.cast_null", typeIndex: box.typeIndex },
+				{ op: "struct.get", typeIndex: box.typeIndex, fieldIndex: 0 },
+				...s.outConv.map((op) => ({ op })),
+			],
+		);
+	}
 	const conv = [];
 	for (const cand of needs.anyBoxes) {
 		const box = [...mod.ifaceBoxTypes.values()].find(
@@ -1879,7 +1937,6 @@ function addAnyConversionHelpers(ctx) {
 		conv.push({ ...cand, box, nilBox });
 	}
 	needs.anyBoxes = conv;
-	if (conv.length === 0) return;
 	for (const { name, info, box, nilBox } of conv) {
 		if (box) {
 			addFunc(
@@ -1928,6 +1985,7 @@ function addAnyConversionHelpers(ctx) {
 		["i32"],
 		refTestChain(
 			[
+				...scalarBoxes.map((b) => b.typeIndex),
 				...conv.filter((c) => c.box).map((c) => c.box.typeIndex),
 				...conv.map((c) => c.info.typeIndex),
 				...conv.map((c) => c.nilBox.typeIndex),
@@ -3187,8 +3245,7 @@ ${backLines.join("\n")}
 // the bundle never emits is skipped at build time, so its value keeps crossing
 // raw.
 function genAnyConversions(out, needs) {
-	const boxes = needs.hasAny ? needs.anyBoxes : [];
-	if (boxes.length === 0) {
+	if (!needs.hasAny) {
 		out.push(
 			`function ${P}anyin(v) { return v === undefined ? null : v; }
 function ${P}anyout(v) { return v; }
@@ -3196,6 +3253,8 @@ function ${P}anyback(pend) {}`,
 		);
 		return;
 	}
+	const boxes = needs.anyBoxes;
+	const hasBoxes = boxes.length > 0;
 	const build = boxes
 		.map(
 			({ name, box }) =>
@@ -3210,10 +3269,20 @@ function ${P}anyback(pend) {}`,
 	}]); } catch {}`,
 		)
 		.join("\n");
-	// The tag numbers mirror `__anytag`: the value boxes first, then the bare
-	// struct refs a `*T` crosses as, then the typed-nil markers.
+	// The tag numbers mirror `__anytag`: the scalar boxes first (tags
+	// 1..ANY_SCALARS.length), then the struct value boxes, the bare struct refs a
+	// `*T` crosses as, then the typed-nil markers.
+	const scalarCases = ANY_SCALARS.map((s, i) => {
+		// A bool box holds an i32, which JS sees as 0 or 1; every other kind
+		// crosses back as the JS value it already is (number, number, bigint).
+		const unbox =
+			s.kind === "bool"
+				? `__w.__anyout_${s.kind}(v) !== 0`
+				: `__w.__anyout_${s.kind}(v)`;
+		return `\t\tcase ${i + 1}: return ${unbox};`;
+	}).join("\n");
 	const cases = [];
-	let tag = 0;
+	let tag = ANY_SCALARS.length;
 	for (const { name, box } of boxes)
 		if (box)
 			cases.push(
@@ -3225,7 +3294,7 @@ function ${P}anyback(pend) {}`,
 		);
 	for (const { name } of boxes)
 		cases.push(`\t\tcase ${++tag}: return ${P}typednil_${name}();`);
-	const caseText = cases.join("\n");
+	const caseText = [scalarCases, cases.join("\n")].filter(Boolean).join("\n");
 	const makers = boxes
 		.map(
 			({ name }) =>
@@ -3241,19 +3310,21 @@ function ${P}typednil_${name}() {
 }`,
 		)
 		.join("\n");
-	out.push(`const ${P}apr = new WeakMap();
-function ${P}anyin(v, pend) {
-	if (v === undefined || v === null) return null;
-	if (typeof v !== "object") return v;
-	if (${P}anyinT === null) ${P}anyinT = ${P}anyinBuild();
+	// The crossing table on the js side: an integer-valued number is `int`, any
+	// other number is `float64`, a boolean is `bool`, a bigint is `int64` — each
+	// boxes as its wasm iface box (`__anyin_<kind>`); a string crosses as the bare
+	// string it already is and null/undefined is nil, so neither is routed.  The
+	// struct table below only exists when a `both` struct crosses (hasBoxes).
+	const structIn = hasBoxes
+		? `if (${P}anyinT === null) ${P}anyinT = ${P}anyinBuild();
 	if (v.__p === true || v.__nilp === true) {
 		for (const [cls, , mkp] of ${P}anyinT) if (v instanceof cls) return mkp(v, pend);
 		return v;
 	}
-	for (const [cls, mkv] of ${P}anyinT) if (mkv && v instanceof cls) return mkv(v);
-	return v;
-}
-let ${P}anyinT = null;
+	for (const [cls, mkv] of ${P}anyinT) if (mkv && v instanceof cls) return mkv(v);`
+		: "";
+	const boxRuntime = hasBoxes
+		? `let ${P}anyinT = null;
 function ${P}anyinBuild() {
 	const t = [];
 	${P}anyinT = t;
@@ -3264,7 +3335,23 @@ ${build}
 // instance it came from, so a mutation through the pointer reaches the caller.
 function ${P}anyback(pend) {
 	for (const e of pend.values()) e[2](e[0], e[1]);
+}`
+		: `function ${P}anyback(pend) {}`;
+	out.push(`${
+		hasBoxes
+			? `const ${P}apr = new WeakMap();
+`
+			: ""
+	}function ${P}anyin(v, pend) {
+	if (v === undefined || v === null) return null;
+	if (typeof v === "number") return Number.isInteger(v) ? __w.__anyin_int(v) : __w.__anyin_float64(v);
+	if (typeof v === "boolean") return __w.__anyin_bool(v ? 1 : 0);
+	if (typeof v === "bigint") return __w.__anyin_int64(v);
+	if (typeof v !== "object") return v;
+${structIn}
+	return v;
 }
+${boxRuntime}
 ${makers}
 function ${P}anyout(v) {
 	if (v === null || v === undefined) return v;
