@@ -4664,3 +4664,179 @@ func main() {
 		"4\n128\n129\n65\n255\n",
 	);
 });
+
+section(
+	"JS <-> WASM boundary — structs, pointers, slices and maps cross in `any` (Phase 6)",
+);
+
+// Tasks 6.1/6.2: a value of type `any` crossing the `wasm` facade in either
+// direction keeps its Go dynamic type — wasm structs, pointers to them, and
+// slices and maps (including their nil sentinels) — so a type switch or type
+// assertion on the far side sees the real type.  A failed type assertion
+// recovers naming the dynamic type (`interface {} is sh.P, not *sh.P`), not
+// the static one.
+const PHASE6_WASM = `//gofront:target wasm
+package w
+
+import "../sh"
+
+type Q struct{ X int }
+
+func Kind(a any) string {
+	switch a.(type) {
+	case Q:
+		return "Q"
+	case *Q:
+		return "*Q"
+	case sh.P:
+		return "sh.P"
+	case *sh.P:
+		return "*sh.P"
+	case []int:
+		return "[]int"
+	case []string:
+		return "[]string"
+	case map[string]int:
+		return "map[string]int"
+	case nil:
+		return "nil"
+	}
+	return "other"
+}
+
+func MkQ() Q { return Q{X: 5} }
+func MkQP() *Q { return &Q{X: 6} }
+func NilQ() *Q { return nil }
+
+func FromPtr(a any) int { return a.(*sh.P).X }
+func FromM(a any) bool { _, ok := a.(map[string]int); return ok }
+
+func OutSlice() any { return []string{"a", "b", "c"} }
+func OutMap() any { m := map[string]int{"k": 1}; return m }
+`;
+
+const PHASE6_SH = `//gofront:target wasm
+package sh
+
+type P struct{ X int }
+`;
+
+const PHASE6_MAIN = `package main
+
+import (
+	"./w"
+	"./sh"
+	"fmt"
+)
+
+func KindQValue() { println(w.Kind(w.MkQ())) }
+func KindQPtr() { println(w.Kind(w.MkQP())) }
+func KindQNil() { println(w.Kind(w.NilQ())) }
+func KindCrossed() { println(w.Kind(sh.P{X: 5})) }
+
+func FromPtrText() {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Println(r)
+		}
+	}()
+	fmt.Println(w.FromPtr(sh.P{X: 5}))
+}
+
+func KindSlice() { println(w.Kind([]int{1})) }
+
+func FromNilMap() {
+	var m map[string]int
+	fmt.Println(w.FromM(m))
+}
+
+func FromMap() {
+	m := map[string]int{"k": 1}
+	fmt.Println(w.FromM(m))
+}
+
+func OutSliceBack() {
+	a := w.OutSlice()
+	s := a.([]string)
+	fmt.Println(len(s))
+	fmt.Println(s[0], s[2])
+}
+
+func OutMapBack() {
+	a := w.OutMap()
+	m := a.(map[string]int)
+	fmt.Println(m["k"])
+}
+`;
+
+const runPhase6Suite = lazyHybridProjectSuite(
+	{ "w/w.go": PHASE6_WASM, "sh/sh.go": PHASE6_SH, "main.go": PHASE6_MAIN },
+	{
+		exports: [
+			"KindQValue",
+			"KindQPtr",
+			"KindQNil",
+			"KindCrossed",
+			"FromPtrText",
+			"KindSlice",
+			"FromNilMap",
+			"FromMap",
+			"OutSliceBack",
+			"OutMapBack",
+		],
+	},
+);
+
+test("a wasm struct crossing in any keeps its type (Task 6.1)", async () => {
+	const res = await runPhase6Suite("KindQValue");
+	assertEqual(res.lines[0], "Q");
+});
+
+test("a pointer to a wasm struct crossing in any keeps its type (Task 6.1)", async () => {
+	const res = await runPhase6Suite("KindQPtr");
+	assertEqual(res.lines[0], "*Q");
+});
+
+test("a typed nil wasm struct pointer crossing in any keeps its type (Task 6.1)", async () => {
+	const res = await runPhase6Suite("KindQNil");
+	assertEqual(res.lines[0], "*Q");
+});
+
+test("a wasm struct built on the js side crosses with its dynamic type (Task 6.1)", async () => {
+	const res = await runPhase6Suite("KindCrossed");
+	assertEqual(res.lines[0], "sh.P");
+});
+
+test("a failed type assertion on a crossed struct names the dynamic type (Task 6.1)", async () => {
+	const res = await runPhase6Suite("FromPtrText");
+	assertEqual(
+		res.lines[0],
+		"interface conversion: interface {} is sh.P, not *sh.P",
+	);
+});
+
+test("a slice crossing in any keeps its type (Task 6.2)", async () => {
+	const res = await runPhase6Suite("KindSlice");
+	assertEqual(res.lines[0], "[]int");
+});
+
+test("a nil map crossing in any asserts as its map type (Task 6.2)", async () => {
+	const res = await runPhase6Suite("FromNilMap");
+	assertEqual(res.lines[0], "true");
+});
+
+test("a non-nil map crossing in any asserts as its map type (Task 6.2)", async () => {
+	const res = await runPhase6Suite("FromMap");
+	assertEqual(res.lines[0], "true");
+});
+
+test("a returned slice in any reads back with length and elements (Task 6.2)", async () => {
+	const res = await runPhase6Suite("OutSliceBack");
+	assertEqual(res.lines[0], "3");
+	assertEqual(res.lines[1], "a c");
+});
+
+test("a returned map in any reads back by key (Task 6.2)", async () => {
+	const res = await runPhase6Suite("OutMapBack");
+	assertEqual(res.lines[0], "1");
+});

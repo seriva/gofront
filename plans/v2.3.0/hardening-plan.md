@@ -303,11 +303,11 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
   - Done when: `anyout` unboxes every scalar kind through the same table
 
 ### Phase 6: `any` across the WASM boundary — structs, pointers, slices and maps
-- [ ] Task 6.1: `wasm`-package structs and pointers cross in `any`
+- [x] Task 6.1: `wasm`-package structs and pointers cross in `any`
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js`: `w.Kind(w.MkQ())` → `Q`, `w.Kind(&q)` → `*Q`, typed nil `*Q` → `*Q`; `w.FromPtr(sh.P{5})` recovered text `interface {} is sh.P, not *sh.P`
   - Done when: `collectAnyBoxes` covers `wasm` and `both` structs alike
-- [ ] Task 6.2: Slices and maps (and their nil sentinels) cross in `any`
+- [x] Task 6.2: Slices and maps (and their nil sentinels) cross in `any`
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js`: `w.Kind([]int{1})` → `[]int`; `var m map[string]int; w.FromM(m)` (`_, ok := a.(map[string]int)`) → `true`; a returned `[]string` in `any` reads back with `len` and elements
   - Done when: the Verified Gaps boundary rows all print Go's output
