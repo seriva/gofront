@@ -317,7 +317,7 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
   - Done when: the docs match Tasks 5.1–6.2
 
 ### Phase 7: Checker and `errors.As` diagnostics
-- [ ] Task 7.1: `real`/`imag` accept untyped numeric constants
+- [x] Task 7.1: `real`/`imag` accept untyped numeric constants
   - Files: `src/typechecker/expressions.js`, `test/fuzz/check-baseline.txt`
   - Test: `test/unit/types/complex.test.js`: `imag(1)` → `0`, `real(1.5)` → `1.5`, `const c = imag(3)` folds, `var f float64 = real(2.5)`; `imag("x")` still rejected
   - Done when: the 9 `builtins:{real,imag}:…` rows are deleted

@@ -3679,7 +3679,10 @@ export const expressionCheckMethods = {
 
 	_checkBuiltinRealImag(name, expr, argTypes) {
 		const zt = argTypes[0];
-		if (!isComplex(zt)) {
+		// An untyped numeric constant converts to untyped complex first (Go
+		// spec), so real and imag accept it; a typed operand must be complex.
+		const numericConst = zt?.kind === "untyped" && isNumeric(zt);
+		if (!isComplex(zt) && !numericConst) {
 			this.err(`cannot use ${typeStr(zt)} as complex in ${name}()`, expr);
 			return ANY;
 		}
