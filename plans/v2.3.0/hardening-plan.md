@@ -311,7 +311,7 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js`: `w.Kind([]int{1})` → `[]int`; `var m map[string]int; w.FromM(m)` (`_, ok := a.(map[string]int)`) → `true`; a returned `[]string` in `any` reads back with `len` and elements
   - Done when: the Verified Gaps boundary rows all print Go's output
-- [ ] Task 6.3: Boundary docs
+- [x] Task 6.3: Boundary docs
   - Files: `docs/hybrid-wasm.md`
   - Test: `test/unit/language/parity-matrix.test.js` unaffected; the `string`, `any` row (`docs/hybrid-wasm.md:217`) states the crossing table, including the integer-valued-number rule
   - Done when: the docs match Tasks 5.1–6.2
