@@ -329,7 +329,7 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
   - Files: `src/typechecker/expressions.js`, `test/fuzz/check-baseline.txt`
   - Test: `test/unit/types/pointers.test.js`: `(*error)(p)`, `(*error)(nil) == nil` → `true`; controls `(*int)`, `(*any)`; a shadowed `error` local keeps the deref error
   - Done when: the `conv:ptr:error,error` row is deleted and `cannot dereference non-pointer type ?` is unreachable from these forms
-- [ ] Task 7.4: `errors.As` target checked at the call
+- [x] Task 7.4: `errors.As` target checked at the call
   - Files: `src/lower/errors-as.js`
   - Test: `test/unit/stdlib/errors.test.js`: `*P` (no `Error`), `*int`, `*[]error` targets → `assertErrorContains(errors, "errors.As: second argument must be a non-nil pointer")` at the call; `E`, `*E2`, `any`, a named interface and a type-parameter target (`var t T` in a generic function) still compile and run
   - Done when: no target type reaches `internal error in the generated Go`
