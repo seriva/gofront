@@ -2,12 +2,14 @@
 // Tests for Phase 3b: scalar types, arithmetic, shifts, and control flow in WASM vs JS-strict.
 
 import {
+	assert,
 	assertEqual,
 	assertProgramOutput,
 	assertWasmProgramOutput,
 	compileHybrid,
 	compileWasm,
 	instantiateWasm,
+	runProgram,
 	runWasm,
 	section,
 	test,
@@ -861,6 +863,83 @@ func Main() {
 	println("d", "e")
 }`).run("Main").output;
 	assertEqual(o, "abc 1\nd e");
+});
+
+test("wasm println of a nil slice, a nil error and a complex print Go shapes", async () => {
+	await assertWasmProgramOutput(
+		`package main
+func main() {
+	var ns []int
+	var e error
+	println(ns)
+	println(e)
+	println(complex(1, 2))
+	println(complex(1, -2))
+}`,
+		"[0/0]0x0\n(0x0,0x0)\n(1+2i)\n(1-2i)\n",
+	);
+});
+
+test("wasm println of a pointer prints its id, the same pointer the same id", async () => {
+	const src = `package main
+type P struct { X int }
+func main() {
+	p := new(P)
+	q := new(P)
+	println(p)
+	println(p)
+	println(q)
+}`;
+	const lines = (await runProgram(src, { target: "wasm" })).trim().split("\n");
+	assert(
+		/^0x[0-9a-f]+$/.test(lines[0]),
+		`pointer line ${JSON.stringify(lines[0])}`,
+	);
+	assertEqual(lines[0], lines[1], "same pointer twice");
+	assert(lines[0] !== lines[2], "different pointers differ");
+});
+
+test("wasm println of a slice, a map, a func and an any print ids", async () => {
+	const src = `package main
+func main() {
+	s := []int{1}
+	m := map[int]int{1: 2}
+	f := func() {}
+	var a any = "x"
+	println(s)
+	println(m)
+	println(f)
+	println(a)
+}`;
+	const lines = (await runProgram(src, { target: "wasm" })).trim().split("\n");
+	assert(
+		/^\[1\/1\]0x[0-9a-f]+$/.test(lines[0]),
+		`slice line ${JSON.stringify(lines[0])}`,
+	);
+	assert(
+		/^0x[0-9a-f]+$/.test(lines[1]),
+		`map line ${JSON.stringify(lines[1])}`,
+	);
+	assert(
+		/^0x[0-9a-f]+$/.test(lines[2]),
+		`func line ${JSON.stringify(lines[2])}`,
+	);
+	assert(
+		/^\(0x[0-9a-f]+,0x[0-9a-f]+\)$/.test(lines[3]),
+		`any line ${JSON.stringify(lines[3])}`,
+	);
+});
+
+test("wasm print of a number and a pointer has no separators", async () => {
+	const src = `package main
+type P struct { X int }
+func main() {
+	p := new(P)
+	print(1, p)
+	println()
+}`;
+	const out = await runProgram(src, { target: "wasm" });
+	assert(/^10x[0-9a-f]+\n$/.test(out), `print line ${JSON.stringify(out)}`);
 });
 
 test("untyped constant / and % with an unsigned right operand divide unsigned", async () => {

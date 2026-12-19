@@ -2283,6 +2283,38 @@ function ${P}imports(stringTable, extraEnv, tag, write, toStderr) {
 		print(v);
 		flush();
 	};
+	// The reference id fmt_ptr_id numbers, and its hex spelling: print/println
+	// of a reference, slice or interface operand print these ids, not addresses.
+	const pid = (o) => {
+		if (o === null || o === undefined || (typeof o !== "object" && typeof o !== "function")) return 0;
+		const t = globalThis.__fmtptr;
+		let id = t.m.get(o);
+		if (!id) { id = t.n++; t.m.set(o, id); }
+		return id;
+	};
+	const hex = (n) => "0x" + n.toString(16);
+	// A nil reference, slice or interface prints the zero form; a typed-nil box
+	// in an interface is a non-nil interface holding a nil value (value word 0).
+	const isNilMarker = (v) => v.__nilp === true || v.__nilm === true || v.__nm === true || v.__nilf === true;
+	const printText = (v, form) => {
+		if (v === null || v === undefined) return form === 1 ? "(0x0,0x0)" : "0x0";
+		if (form === 1) {
+			let tid = 0;
+			try {
+				const c = v?.constructor;
+				if (c) tid = pid(c);
+			} catch {}
+			return "(" + hex(tid) + "," + hex(isNilMarker(v) ? 0 : pid(v)) + ")";
+		}
+		if (isNilMarker(v)) return "0x0";
+		return hex(pid(v));
+	};
+	const sliceText = (l, c, o) =>
+		o === null || o === undefined ? "[0/0]0x0" : "[" + l + "/" + c + "]" + hex(pid(o));
+	const complexText = (re, im, f32) => {
+		const f = f32 ? Math.fround : (x) => x;
+		return "(" + String(f(re)) + (im < 0 ? "-" : "+") + String(f(Math.abs(im))) + "i)";
+	};
 	let utf8Encoded = null;
 	let convBytes = null, convPos = 0;
 	const env = {
@@ -2352,13 +2384,10 @@ function ${P}imports(stringTable, extraEnv, tag, write, toStderr) {
 		"unicode_to_lower": (r) => { ${unicodeToLowerJs("r")} },
 		"testing_nanotime": () => performance.now() * 1e6,
 		"testing_match": (p, s) => new RegExp(p ?? "").test(s ?? "") ? 1 : 0,
-		"fmt_ptr_id": (o) => {
-			if (o === null || o === undefined || (typeof o !== "object" && typeof o !== "function")) return 0;
-			const t = globalThis.__fmtptr;
-			let id = t.m.get(o);
-			if (!id) { id = t.n++; t.m.set(o, id); }
-			return id;
-		},
+		"fmt_ptr_id": (o) => pid(o),
+		"print_text": (v, form) => printText(v, form),
+		"slice_text": (l, c, o) => sliceText(l, c, o),
+		"complex_text": (re, im, f32) => complexText(re, im, f32),
 		"crypto_rand_u32": () => {
 			const c = typeof crypto !== "undefined" ? crypto : globalThis.crypto;
 			return c?.getRandomValues ? c.getRandomValues(new Uint32Array(1))[0] | 0 : (Math.random() * 4294967296) | 0;
