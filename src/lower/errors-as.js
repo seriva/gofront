@@ -9,6 +9,7 @@
 // backends compile the same code.
 
 import { importAliases, isPackageMemberRef } from "../parser/import-specs.js";
+import { ERROR } from "../typechecker/types.js";
 import {
 	importsFor,
 	mentionsTypeParam,
@@ -105,7 +106,7 @@ function findSites(programs) {
 
 // What a call's target type allows: { base } for a target to generate for, or
 // { message, hint } for one the generator rejects.
-function classifyTarget(call) {
+function classifyTarget(call, checker) {
 	const argType = call.args[1]?._type;
 	if (argType?.kind !== "pointer") return { message: NOT_POINTER };
 	const base = argType.base;
@@ -121,6 +122,17 @@ function classifyTarget(call) {
 				"errors.As with a target that mentions a type parameter is not yet available",
 			hint: "use a target that is a type parameter itself, or a concrete type",
 		};
+	// The generated `err.(base)` assertion only compiles when `base` implements
+	// error; a concrete target that does not is rejected like a non-pointer
+	// target. Interfaces (named or anonymous), `any` and type parameters are
+	// exempt: an interface-to-interface assertion always compiles, and a type
+	// parameter goes through the shared generic function.
+	if (
+		!checker._isInterfaceType(base) &&
+		base?.kind !== "typeParam" &&
+		!checker.implements(base, ERROR, null)
+	)
+		return { message: NOT_POINTER };
 	return { base };
 }
 
@@ -137,7 +149,7 @@ export function generateErrorsAs(programs, checker, pkgName) {
 	const out = [];
 	const sharedSites = []; // targets that are a type parameter
 	for (const { call, program } of sites) {
-		const { base, message, hint } = classifyTarget(call);
+		const { base, message, hint } = classifyTarget(call, checker);
 		let target;
 		try {
 			if (base?.kind === "typeParam") sharedSites.push(call);
