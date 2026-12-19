@@ -786,6 +786,24 @@ export class ModuleEmitter {
 		return this.sliceTypesByIndex?.get(typeIndex) ?? null;
 	}
 
+	// Records a Go map form resolved against this wasm map type.  `mapTypes`
+	// merges Go forms that share a wasm key type (`map[int]int` and
+	// `map[int64]int` are one `i64:i64` entry), so the registry alone cannot name
+	// every form; the `any` crossing table reads `goForms` to give each colliding
+	// form its own box-in tag while sharing this entry's runtime.  Deduped by the
+	// Go type key, so a form resolved from several call sites is recorded once.
+	_noteMapGoForm(mapInfo, keyGoType, valGoType) {
+		const gk = goTypeKey(
+			{ kind: "map", key: keyGoType, value: valGoType },
+			this.checker,
+		);
+		mapInfo.goFormKeys ??= new Set();
+		if (mapInfo.goFormKeys.has(gk)) return;
+		mapInfo.goFormKeys.add(gk);
+		mapInfo.goForms ??= [];
+		mapInfo.goForms.push({ keyGoType, valGoType });
+	}
+
 	getMapType(keyGoType, valGoType) {
 		const keyWType = toWasmType(keyGoType, this.checker, this);
 		const valWType = toWasmType(valGoType, this.checker, this);
@@ -800,7 +818,9 @@ export class ModuleEmitter {
 				: wasmTypeKey(keyWType);
 		const key = `${keyPart}:${wasmTypeKey(valWType)}`;
 		if (this.mapTypes.has(key)) {
-			return this.mapTypes.get(key);
+			const existing = this.mapTypes.get(key);
+			this._noteMapGoForm(existing, keyGoType, valGoType);
+			return existing;
 		}
 
 		if (!this.mapBucketsType) {
@@ -883,6 +903,7 @@ export class ModuleEmitter {
 			wType: refType(mapTypeIndex),
 		};
 		setMapKey(key);
+		this._noteMapGoForm(mapInfo, keyGoType, valGoType);
 		this.mapTypes.set(key, mapInfo);
 		this.mapTypesByIndex.set(mapTypeIndex, mapInfo);
 		this._rekeyLater(

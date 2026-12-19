@@ -2130,15 +2130,26 @@ function addAnyConversionHelpers(ctx) {
 		});
 	}
 	const anyMaps = [];
+	// The registry merges Go map forms by wasm key type (`map[int]int` and
+	// `map[int64]int` are one `i64:i64` entry), so iterate the Go forms each
+	// entry recorded: every colliding form gets its own tag and box-in helpers
+	// while sharing the entry's runtime (make/set/keys/values).
+	const mapGoForms = [];
 	for (const mapInfo of [...mod.mapTypes.values()]) {
-		const keyDesc = classifyType(mapInfo.keyGoType, mod);
-		const valDesc = classifyType(mapInfo.valGoType, mod);
+		const forms = mapInfo.goForms ?? [
+			{ keyGoType: mapInfo.keyGoType, valGoType: mapInfo.valGoType },
+		];
+		for (const form of forms) mapGoForms.push({ mapInfo, ...form });
+	}
+	for (const { mapInfo, keyGoType, valGoType } of mapGoForms) {
+		const keyDesc = classifyType(keyGoType, mod);
+		const valDesc = classifyType(valGoType, mod);
 		if (!isAllowedMapKey(keyDesc) || !isScalarElem(valDesc)) continue;
 		const mapGoType = {
 			kind: "map",
-			key: mapInfo.keyGoType,
-			val: mapInfo.valGoType,
-			value: mapInfo.valGoType,
+			key: keyGoType,
+			val: valGoType,
+			value: valGoType,
 		};
 		const box = mod.getIfaceBoxType(mapGoType);
 		const makeIdx = mod.resolveFuncIndex(mapInfo.makeFuncName);
@@ -3646,8 +3657,11 @@ function ${P}typednil_${name}() {
 	// slice crosses in as its tagged wasm form (built element by element), a map
 	// as its iface box; crossing back each becomes the js array / Map the js
 	// backend already reads, tagged with its Go type name so a js-side assertion
-	// or `%T` sees it.  A nil slice or map crosses as the empty tagged form, so
-	// `a == nil` stays false as in Go.
+	// or `%T` sees it.  A narrow slice (`[]uint8`, `[]float32`, …) arrives as a
+	// TypedArray, which `Array.isArray` does not see, so the slice table routes
+	// `ArrayBuffer.isView` values through the same builders (they read `length`
+	// and index, not `Array` methods).  A nil slice or map crosses as the empty
+	// tagged form, so `a == nil` stays false as in Go.
 	const needsAgg = anySlices.length > 0 || anyMaps.some((mp) => mp.hasRuntime);
 	const tagv = needsAgg
 		? `function ${P}tagv(x, t) {
@@ -3728,7 +3742,7 @@ ${anyMaps
 };`
 		: "";
 	const aggIn = needsAgg
-		? `if (Array.isArray(v)) {
+		? `if (Array.isArray(v) || ArrayBuffer.isView(v)) {
 	const st = v.__t;
 	if (typeof st === "string") { const fn = ${P}sliceIn[st]; if (fn) return fn(v); }
 	return v;
