@@ -15,7 +15,7 @@ packages is listed in the [hybrid guide](hybrid-wasm.md#what-wasm-packages-suppo
 | Closures / function literals | ✓ <!-- fixture: package main; func Main() int { f := func(x int) int { return x * 2 }; return f(21) } --> |
 | `async func` / `await` expressions | ✓ <!-- no-fixture: JS-only language extension; not supported in WASM --> |
 | `defer`, `panic()` / `recover()` | ✓ <!-- fixture: package main; func Main() int { defer func() { recover() }(); panic("test"); return 0 } --> |
-| `print` / `println` builtins | ✓ — compile to `console.log` <!-- no-fixture: output side-effect only --> |
+| `print` / `println` builtins | ✓ — numbers, bools and strings print as written; a pointer, map or func prints `0x<id>`, a slice `[<len>/<cap>]0x<id>`, an interface `(0x<type id>,0x<value id>)`, and a complex number `(1+2i)`, on both backends; a struct or array operand is a compile error, as in Go <!-- no-fixture: output side-effect only --> |
 | Runtime panics (index, nil map, nil deref) | ✓ — `both` packages panic with Go's message on both backends (JS strict mode), and `recover()` catches them on both <!-- fixture: package main; func Main() (res int) { defer func() { if recover() != nil { res = 1 } }(); var m map[string]int; m["k"] = 1; return 0 } --> |
 
 ### Types & data structures

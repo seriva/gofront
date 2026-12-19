@@ -284,6 +284,19 @@ func Main() int {
 	assertEqual(res.jsRes, 499);
 });
 
+test("println of a recovered panic value prints an interface shape on wasm", async () => {
+	const src = `package main
+func main() {
+	defer func() { println(recover()) }()
+	panic("boom")
+}`;
+	const out = await runProgram(src, { target: "wasm" });
+	assert(
+		/^\(0x[0-9a-f]+,0x[0-9a-f]+\)\n$/.test(out),
+		`recovered value line ${JSON.stringify(out)}`,
+	);
+});
+
 test("recover() returns nil when there is no panic", () => {
 	const src = `
 package main

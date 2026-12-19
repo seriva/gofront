@@ -20,6 +20,7 @@ import {
 	realOfConst,
 } from "./const-fold.js";
 import { constValueText, exprText } from "./operand-text.js";
+import { printOperandForm } from "./print-operand.js";
 import {
 	compositeLitMaxIndex,
 	defaultType,
@@ -743,7 +744,8 @@ export const constantCheckMethods = {
 		return this._checkConstOverflow(defaultType(source), source, node, ctx);
 	},
 
-	// print/println arguments take their default type.
+	// print/println arguments take their default type, and Go rejects a struct
+	// or array operand at the operand itself.
 	_checkPrintArgs(name, expr, argTypes) {
 		for (let i = 0; i < expr.args.length; i++) {
 			if (
@@ -759,6 +761,13 @@ export const constantCheckMethods = {
 				expr.args[i],
 				`argument to built-in ${name}`,
 			);
+			const form = printOperandForm(argTypes[i], this);
+			if (form === "illegal") {
+				this.err(
+					`argument to built-in ${name}: cannot print value of type ${typeStr(argTypes[i])}; print its fields or use fmt.Println`,
+					expr.args[i],
+				);
+			}
 		}
 		return VOID;
 	},

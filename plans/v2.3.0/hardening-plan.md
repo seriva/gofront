@@ -279,15 +279,15 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
   - Done when: the 4 `W1` rows are deleted and `checkfuzz --self-test` passes
 
 ### Phase 4: `print`/`println` of every operand
-- [ ] Task 4.1: One operand classifier; struct and array operands rejected
+- [x] Task 4.1: One operand classifier; struct and array operands rejected
   - Files: `src/typechecker/print-operand.js`, `src/typechecker/expressions.js`, `.sentrux/rules.toml` (add the file to the `typechecker` layer), `test/unit/compiler/plan-paths.test.js`
   - Test: `test/unit/builtins/core.test.js`: `println(p)` for a struct `P` and `println([2]int{})` → `assertErrorContains(errors, "println")` at the operand; numbers, bools, strings unchanged
   - Done when: `printOperandForm` covers every Go type kind and the checker uses it, `CHANGELOG.md` has a `**Breaking:**` entry (`println` of a struct or array no longer compiles, as in Go: print its fields or use `fmt.Println`), and the `print-operand.js` `EXEMPT` entry is removed
-- [ ] Task 4.2: JavaScript output per form
+- [x] Task 4.2: JavaScript output per form
   - Files: `src/backend/js/expressions.js`, `src/backend/js/runtime.js`
   - Test: `test/unit/builtins/core.test.js` (js and both): pointer → `/^0x[0-9a-f]+$/`, the same pointer twice → the same id; slice → `[1/1]0x…`; nil slice `[0/0]0x0`; map; func; `complex(1, 2)` → `(1+2i)`; `var e error; println(e)` → `(0x0,0x0)`; `var a any = "x"` → `(0x…,0x…)`; `print` without separators
   - Done when: no operand prints `[object Object]`, `null` or a bare JS value
-- [ ] Task 4.3: WebAssembly output per form; docs
+- [x] Task 4.3: WebAssembly output per form; docs
   - Files: `src/backend/wasm/emit-builtins.js`, `src/backend/wasm/types.js`, `src/backend/wasm/index.js`, `docs/language-support.md`, `docs/go-compatibility.md`
   - Test: `test/unit/wasm/scalars.test.js` and `test/unit/wasm/defer_recover.test.js`: the Task 4.2 rows on wasm produce the same text; `defer func() { println(recover()) }(); panic("boom")` prints an interface shape instead of an invalid module
   - Done when: `_emitBuiltinPrint` never emits an `anyref`/struct operand into a number log import, and the docs describe the printed shapes (ids, not addresses)

@@ -3,6 +3,7 @@
 // and interface dispatchers a module needs before emission starts.
 
 import { forEachChild, someChild } from "../../lower/walk.js";
+import { printOperandForm } from "../../typechecker/print-operand.js";
 import { isExported } from "../../typechecker/types.js";
 import { prepareWasmNative } from "./natives.js";
 import {
@@ -205,8 +206,20 @@ export function _scanImportsInBody(node, mod) {
 			}
 			for (let i = 0; i < args.length; i++) {
 				const isLast = i === args.length - 1 && isPrintln;
-				const { wType, isBool } = printOperandKind(args[i], mod.checker);
-				mod.getLogImportIndex(wType, isLast, isBool);
+				const form = printOperandForm(
+					args[i]._type ?? mod._resolveExprGoType?.(args[i]),
+					mod.checker,
+				);
+				if (form === "ref" || form === "iface") {
+					mod.getPrintTextIndex();
+				} else if (form === "slice") {
+					mod.getSliceTextIndex();
+				} else if (form === "complex") {
+					mod.getComplexTextIndex();
+				} else {
+					const { wType, isBool } = printOperandKind(args[i], mod.checker);
+					mod.getLogImportIndex(wType, isLast, isBool);
+				}
 				if (!isPrintln) mod.getPrintResetIndex();
 			}
 		}

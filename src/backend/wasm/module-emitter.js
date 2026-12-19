@@ -1276,6 +1276,38 @@ export class ModuleEmitter {
 		return this.getOrAddFuncImport("env", "print_reset", [], []);
 	}
 
+	// print/println of a non-basic operand: the host formats the value (or its
+	// parts) into the text Go prints, and the string log import writes it.
+	// `print_text` takes the operand as anyref and a form code (0 = reference,
+	// 1 = interface); `slice_text` the length, capacity and slice reference;
+	// `complex_text` the real and imaginary parts and whether they are float32.
+	getPrintTextIndex() {
+		return this.getOrAddFuncImport(
+			"env",
+			"print_text",
+			["anyref", "i32"],
+			["externref"],
+		);
+	}
+
+	getSliceTextIndex() {
+		return this.getOrAddFuncImport(
+			"env",
+			"slice_text",
+			["i32", "i32", "anyref"],
+			["externref"],
+		);
+	}
+
+	getComplexTextIndex() {
+		return this.getOrAddFuncImport(
+			"env",
+			"complex_text",
+			["f64", "f64", "i32"],
+			["externref"],
+		);
+	}
+
 	getLogImportIndex(wType, isLast = false, isBool = false) {
 		const prefix = isLast ? "println" : "print";
 		if (isBool) {
