@@ -335,6 +335,100 @@ test("handle methods with int params/results take Numbers, not BigInts", async (
 	assertEqual(c.N, 3);
 });
 
+section("JS <-> WASM boundary — `any` scalars cross both ways (Phase 5)");
+
+// The crossing table (Task 5.1/5.2): a value of type `any` crossing the
+// `wasm` facade keeps its Go type.  JS-side dynamic-type rule: an
+// integer-valued `number` is `int`, any other `number` is `float64`, a
+// `boolean` is `bool`, a `bigint` is `int64`, a `string` is `string`, and
+// `null`/`undefined` is nil.
+const ANY_SCALARS_WASM = `//gofront:target wasm
+package w
+
+func Kind(a any) string {
+	switch a.(type) {
+	case int:
+		return "int"
+	case float64:
+		return "float64"
+	case string:
+		return "string"
+	case bool:
+		return "bool"
+	case int64:
+		return "int64"
+	case nil:
+		return "nil"
+	}
+	return "other"
+}
+
+func FromI(a any) int { return a.(int) }
+
+func Out(i int) any {
+	switch i {
+	case 0:
+		return 7
+	case 1:
+		return "s"
+	}
+	return 2.5
+}
+
+func Echo(x any) any { return x }
+`;
+
+const runAnyScalarsSuite = lazyHybridProjectSuite(
+	{
+		"w/w.go": ANY_SCALARS_WASM,
+		"main.go": `package main
+
+import (
+	"./w"
+	"fmt"
+)
+
+func KindAll() {
+	println(w.Kind(5), w.Kind(2.5), w.Kind(true), w.Kind(int64(7)), w.Kind("x"), w.Kind(nil))
+}
+
+func FromAll() {
+	println(w.FromI(5))
+}
+
+func OutAll() {
+	a := w.Out(0)
+	b := w.Out(1)
+	c := w.Out(2)
+	fmt.Println(a, b, c)
+	_, ok := a.(int)
+	fmt.Println(ok)
+}
+
+func EchoAll() {
+	fmt.Println(w.Echo(5), w.Echo(2.5), w.Echo(true), w.Echo("q"))
+	fmt.Println(
+		fmt.Sprintf("%T", w.Echo(5)),
+		fmt.Sprintf("%T", w.Echo(2.5)),
+		fmt.Sprintf("%T", w.Echo(true)),
+		fmt.Sprintf("%T", w.Echo("q")),
+	)
+}
+`,
+	},
+	{ exports: ["KindAll", "FromAll", "OutAll", "EchoAll"] },
+);
+
+test("JS scalars cross into wasm with their Go dynamic types", async () => {
+	const res = await runAnyScalarsSuite("KindAll");
+	assertEqual(res.lines[0], "int float64 bool int64 string nil");
+});
+
+test("a JS int crossing as any asserts back as int", async () => {
+	const res = await runAnyScalarsSuite("FromAll");
+	assertEqual(res.lines[0], "5");
+});
+
 section("WASM Boundary v1 — struct values from both packages (5a)");
 
 test("both-struct values cross by copy; *T params write back", async () => {

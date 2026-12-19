@@ -293,7 +293,7 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
   - Done when: `_emitBuiltinPrint` never emits an `anyref`/struct operand into a number log import, and the docs describe the printed shapes (ids, not addresses)
 
 ### Phase 5: `any` across the WASM boundary — scalars, both directions
-- [ ] Task 5.1: One crossing-kind table; JS→WASM scalars
+- [x] Task 5.1: One crossing-kind table; JS→WASM scalars
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js` (hybrid project): `w.Kind(5)`, `w.Kind(2.5)`, `w.Kind(true)`, `w.Kind(int64(…))`, `w.Kind("x")`, `w.Kind(nil)` → `int float64 bool int64 string nil`; `w.FromI(5)` → `5`
   - Done when: `anyin` boxes every scalar kind through the table
