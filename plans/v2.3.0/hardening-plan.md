@@ -321,11 +321,11 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
   - Files: `src/typechecker/expressions.js`, `test/fuzz/check-baseline.txt`
   - Test: `test/unit/types/complex.test.js`: `imag(1)` → `0`, `real(1.5)` → `1.5`, `const c = imag(3)` folds, `var f float64 = real(2.5)`; `imag("x")` still rejected
   - Done when: the 9 `builtins:{real,imag}:…` rows are deleted
-- [ ] Task 7.2: `min`/`max` reject `comparable`
+- [x] Task 7.2: `min`/`max` reject `comparable`
   - Files: `src/typechecker/expressions.js`, `test/fuzz/check-baseline.txt`
   - Test: `test/unit/builtins/minmax-operands.test.js`: `min(a, a)` and `max(a, a)` with `T comparable` → `assertErrorContains(errors, "cannot be ordered")`; `T cmp.Ordered` and `~int | ~string` still compile
   - Done when: the `R12` row is deleted
-- [ ] Task 7.3: `(*error)(x)` and other predeclared pointer conversions
+- [x] Task 7.3: `(*error)(x)` and other predeclared pointer conversions
   - Files: `src/typechecker/expressions.js`, `test/fuzz/check-baseline.txt`
   - Test: `test/unit/types/pointers.test.js`: `(*error)(p)`, `(*error)(nil) == nil` → `true`; controls `(*int)`, `(*any)`; a shadowed `error` local keeps the deref error
   - Done when: the `conv:ptr:error,error` row is deleted and `cannot dereference non-pointer type ?` is unreachable from these forms

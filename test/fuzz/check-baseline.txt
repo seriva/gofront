@@ -3,7 +3,6 @@
 # the tag of its template (TAG_RULES), and a tag edited here is kept.
 # See test/fuzz/checkfuzz.js for the format.
 conv:ptr:P,struct:wasm-reject # excluded: wasm converts no struct pointers
-conv:ptr:error,error:go-accept/gf-reject # error resolves as builtin under *error
 conv:ptr:struct,P:wasm-reject # excluded: wasm converts no struct pointers
 conv:value:error,MS2:go-reject/gf-accept # excluded: error(s) turns a string into an error value
 conv:value:error,MS:go-reject/gf-accept # excluded: error(s) turns a string into an error value

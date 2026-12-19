@@ -353,6 +353,16 @@ export const expressionCheckMethods = {
 				if (!t && Object.hasOwn(BASIC_TYPES, expr.name)) {
 					return this._basicTypeName(expr);
 				}
+				// `(*error)(x)`: `error` also has a universe builtin binding, so
+				// the branch above misses it; under `*` the name is the
+				// predeclared interface type, not a value to dereference.
+				if (
+					expr._typeRefOk &&
+					this._unshadowedPredeclaredType(expr, scope) === "error"
+				) {
+					expr._isTypeRef = true;
+					return ERROR;
+				}
 				if (!t) {
 					// The import of an excluded package already reported; its
 					// uses are not a second root cause.
