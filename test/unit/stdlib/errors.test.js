@@ -417,6 +417,72 @@ func main() {
 	}
 });
 
+test("errors.As rejects a target whose type does not implement error", () => {
+	for (const [decl, ty] of [
+		["type P struct{ n int }\n", "P"],
+		["", "int"],
+		["", "[]error"],
+	]) {
+		const { errors: errs } = compile(`package main
+
+import "errors"
+${decl}
+func main() {
+	err := errors.New("x")
+	var t ${ty}
+	_ = errors.As(err, &t)
+}
+`);
+		assertErrorContains(
+			errs,
+			"errors.As: second argument must be a non-nil pointer",
+		);
+	}
+});
+
+test("errors.As accepts implementing, interface, any and type-param targets", async () => {
+	await assertFourWay(
+		`package main
+
+import (
+	"errors"
+	"fmt"
+)
+
+type E struct{ s string }
+
+func (e E) Error() string { return e.s }
+
+type I interface{ Error() string }
+
+func find[T error](err error) (T, bool) {
+	var t T
+	ok := errors.As(err, &t)
+	return t, ok
+}
+
+func main() {
+	var e E
+	fmt.Println(errors.As(E{"a"}, &e), e.s)
+
+	var i I
+	fmt.Println(errors.As(E{"b"}, &i), i.Error())
+
+	var a any
+	fmt.Println(errors.As(E{"c"}, &a), a.(E).s)
+
+	v, ok := find[E](E{"d"})
+	fmt.Println(ok, v.s)
+}
+`,
+		`true a
+true b
+true c
+true d
+`,
+	);
+});
+
 test("errors.As through an import alias", async () => {
 	await assertFourWay(
 		`package main

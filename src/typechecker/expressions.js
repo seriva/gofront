@@ -353,6 +353,16 @@ export const expressionCheckMethods = {
 				if (!t && Object.hasOwn(BASIC_TYPES, expr.name)) {
 					return this._basicTypeName(expr);
 				}
+				// `(*error)(x)`: `error` also has a universe builtin binding, so
+				// the branch above misses it; under `*` the name is the
+				// predeclared interface type, not a value to dereference.
+				if (
+					expr._typeRefOk &&
+					this._unshadowedPredeclaredType(expr, scope) === "error"
+				) {
+					expr._isTypeRef = true;
+					return ERROR;
+				}
 				if (!t) {
 					// The import of an excluded package already reported; its
 					// uses are not a second root cause.
@@ -1528,8 +1538,10 @@ export const expressionCheckMethods = {
 		);
 	},
 
-	// `min` and `max` take ordered operands: numbers and strings.
-	// A type parameter needs every type in its type set to be ordered.
+	// `min` and `max` take ordered operands: numbers and strings. A type
+	// parameter needs every type in its type set to be ordered; the
+	// `comparable` pseudo-term is not ordered (its representation stays in
+	// the type set, which the other predicates already reject).
 	_orderedOperandOk(t) {
 		if (!t || t._tainted) return true;
 		if (t.kind === "typeParam")
@@ -1542,7 +1554,8 @@ export const expressionCheckMethods = {
 		const u = this._deepUnderlying(t);
 		if (!u || isAny(u)) return true;
 		return (
-			u.kind === "basic" && !/^(bool|nil|void|complex(64|128))$/.test(u.name)
+			u.kind === "basic" &&
+			!/^(bool|nil|void|comparable|complex(64|128))$/.test(u.name)
 		);
 	},
 
@@ -3679,7 +3692,10 @@ export const expressionCheckMethods = {
 
 	_checkBuiltinRealImag(name, expr, argTypes) {
 		const zt = argTypes[0];
-		if (!isComplex(zt)) {
+		// An untyped numeric constant converts to untyped complex first (Go
+		// spec), so real and imag accept it; a typed operand must be complex.
+		const numericConst = zt?.kind === "untyped" && isNumeric(zt);
+		if (!isComplex(zt) && !numericConst) {
 			this.err(`cannot use ${typeStr(zt)} as complex in ${name}()`, expr);
 			return ANY;
 		}

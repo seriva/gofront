@@ -595,3 +595,45 @@ func main() {
 		"true\n",
 	);
 });
+
+test("(*error)(p) and (*error)(nil) convert on every target", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+func main() {
+	var p *error
+	q := (*error)(p)
+	r := (*error)(nil)
+	println(q == nil, r == nil)
+}
+`,
+		"true true\n",
+	);
+});
+
+test("(*int) and (*any) conversions still work on every target", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+func main() {
+	var p *int
+	var a *any
+	q := (*int)(p)
+	r := (*any)(a)
+	s := (*int)(nil)
+	u := (*any)(nil)
+	println(q == nil, r == nil, s == nil, u == nil)
+}
+`,
+		"true true true true\n",
+	);
+});
+
+test("a shadowed error keeps the deref error", () => {
+	const { errors } = compile(`package main
+func main() {
+	error := 3
+	_ = (*error)(nil)
+}`);
+	assertErrorContains(errors, "cannot dereference non-pointer type");
+});

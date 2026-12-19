@@ -155,6 +155,32 @@ func main() {
 	assertErrorContains(errors, "cannot use string as complex in imag()");
 });
 
+test("real and imag accept untyped numeric constants on every target", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+const c = imag(3)
+
+func main() {
+	fmt.Println(imag(1), real(1.5), c)
+	var f float64 = real(2.5)
+	fmt.Println(f)
+}
+`,
+		"0 1.5 0\n2.5\n",
+	);
+});
+
+test("imag of an untyped string is still rejected", () => {
+	const { errors } = compile(`package main
+func main() {
+	_ = imag("x")
+}`);
+	assertErrorContains(errors, "cannot use untyped string as complex in imag()");
+});
+
 test("error: complex() with non-numeric args", () => {
 	const { errors } = compile(`package main
 func main() {
