@@ -3344,7 +3344,7 @@ function ${P}anyback(pend) {
 			: ""
 	}function ${P}anyin(v, pend) {
 	if (v === undefined || v === null) return null;
-	if (typeof v === "number") return Number.isSafeInteger(v) ? __w.__anyin_int(v) : __w.__anyin_float64(v);
+	if (typeof v === "number") return Number.isInteger(v) ? __w.__anyin_int(v) : __w.__anyin_float64(v);
 	if (typeof v === "boolean") return __w.__anyin_bool(v ? 1 : 0);
 	if (typeof v === "bigint") return __w.__anyin_int64(v);
 	if (typeof v !== "object") return v;
