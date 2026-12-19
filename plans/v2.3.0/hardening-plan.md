@@ -297,7 +297,7 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js` (hybrid project): `w.Kind(5)`, `w.Kind(2.5)`, `w.Kind(true)`, `w.Kind(int64(…))`, `w.Kind("x")`, `w.Kind(nil)` → `int float64 bool int64 string nil`; `w.FromI(5)` → `5`
   - Done when: `anyin` boxes every scalar kind through the table
-- [ ] Task 5.2: WASM→JS scalars
+- [x] Task 5.2: WASM→JS scalars
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js`: `w.Out(0)`, `w.Out(1)`, `w.Out(2)` → `7 s 2.5`, `_, ok := a.(int)` → `true`; round trip `w.Echo(x any) any` keeps `int`, `float64`, `bool`, `string`
   - Done when: `anyout` unboxes every scalar kind through the same table

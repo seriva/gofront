@@ -1889,12 +1889,15 @@ const ANY_SCALARS = [
 function addAnyConversionHelpers(ctx) {
 	const { mod, needs, addFunc, get } = ctx;
 	if (!needs.hasAny) return;
-	// The crossing table, JS->WASM: each scalar kind crosses in as its iface box,
-	// the form a wasm-internal `any` holds, so a type switch or assertion sees the
-	// Go type.  The box is the one the wasm-side type test and assertion resolve
+	// The crossing table, both directions: each scalar kind crosses in as its
+	// iface box (the form a wasm-internal `any` holds, so a type switch or
+	// assertion sees the Go type) and back out as the JS value of that kind.  The
+	// box is the one the wasm-side type test and assertion resolve
 	// (getIfaceBoxType), so both ends agree on the type.
+	const scalarBoxes = [];
 	for (const s of ANY_SCALARS) {
 		const box = mod.getIfaceBoxType({ kind: "basic", name: s.kind });
+		scalarBoxes.push(box);
 		addFunc(
 			`__anyin_${s.kind}`,
 			[s.param],
@@ -1905,6 +1908,18 @@ function addAnyConversionHelpers(ctx) {
 				{ op: "ref.null", heapType: box.tagTypeIndex },
 				{ op: "struct.new", typeIndex: box.typeIndex },
 				{ op: "extern.convert_any" },
+			],
+		);
+		addFunc(
+			`__anyout_${s.kind}`,
+			[EXT],
+			[s.result],
+			[
+				{ op: "local.get", index: 0 },
+				{ op: "any.convert_extern" },
+				{ op: "ref.cast_null", typeIndex: box.typeIndex },
+				{ op: "struct.get", typeIndex: box.typeIndex, fieldIndex: 0 },
+				...s.outConv.map((op) => ({ op })),
 			],
 		);
 	}
@@ -1922,7 +1937,6 @@ function addAnyConversionHelpers(ctx) {
 		conv.push({ ...cand, box, nilBox });
 	}
 	needs.anyBoxes = conv;
-	if (conv.length === 0) return;
 	for (const { name, info, box, nilBox } of conv) {
 		if (box) {
 			addFunc(
@@ -1971,6 +1985,7 @@ function addAnyConversionHelpers(ctx) {
 		["i32"],
 		refTestChain(
 			[
+				...scalarBoxes.map((b) => b.typeIndex),
 				...conv.filter((c) => c.box).map((c) => c.box.typeIndex),
 				...conv.map((c) => c.info.typeIndex),
 				...conv.map((c) => c.nilBox.typeIndex),
@@ -3254,10 +3269,20 @@ function ${P}anyback(pend) {}`,
 	}]); } catch {}`,
 		)
 		.join("\n");
-	// The tag numbers mirror `__anytag`: the value boxes first, then the bare
-	// struct refs a `*T` crosses as, then the typed-nil markers.
+	// The tag numbers mirror `__anytag`: the scalar boxes first (tags
+	// 1..ANY_SCALARS.length), then the struct value boxes, the bare struct refs a
+	// `*T` crosses as, then the typed-nil markers.
+	const scalarCases = ANY_SCALARS.map((s, i) => {
+		// A bool box holds an i32, which JS sees as 0 or 1; every other kind
+		// crosses back as the JS value it already is (number, number, bigint).
+		const unbox =
+			s.kind === "bool"
+				? `__w.__anyout_${s.kind}(v) !== 0`
+				: `__w.__anyout_${s.kind}(v)`;
+		return `\t\tcase ${i + 1}: return ${unbox};`;
+	}).join("\n");
 	const cases = [];
-	let tag = 0;
+	let tag = ANY_SCALARS.length;
 	for (const { name, box } of boxes)
 		if (box)
 			cases.push(
@@ -3269,7 +3294,7 @@ function ${P}anyback(pend) {}`,
 		);
 	for (const { name } of boxes)
 		cases.push(`\t\tcase ${++tag}: return ${P}typednil_${name}();`);
-	const caseText = cases.join("\n");
+	const caseText = [scalarCases, cases.join("\n")].filter(Boolean).join("\n");
 	const makers = boxes
 		.map(
 			({ name }) =>
@@ -3312,12 +3337,6 @@ function ${P}anyback(pend) {
 	for (const e of pend.values()) e[2](e[0], e[1]);
 }`
 		: `function ${P}anyback(pend) {}`;
-	const structOut = hasBoxes
-		? `const t = __w.__anytag(v);
-	switch (t) {
-${caseText}
-	}`
-		: "";
 	out.push(`${
 		hasBoxes
 			? `const ${P}apr = new WeakMap();
@@ -3337,7 +3356,10 @@ ${makers}
 function ${P}anyout(v) {
 	if (v === null || v === undefined) return v;
 	if (typeof v !== "object") return v;
-${structOut}
+	const t = __w.__anytag(v);
+	switch (t) {
+${caseText}
+	}
 	return v;
 }`);
 }

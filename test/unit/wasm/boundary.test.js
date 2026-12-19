@@ -429,6 +429,18 @@ test("a JS int crossing as any asserts back as int", async () => {
 	assertEqual(res.lines[0], "5");
 });
 
+test("wasm scalars cross back to JS as the values they hold", async () => {
+	const res = await runAnyScalarsSuite("OutAll");
+	assertEqual(res.lines[0], "7 s 2.5");
+	assertEqual(res.lines[1], "true");
+});
+
+test("Echo round-trips int, float64, bool and string", async () => {
+	const res = await runAnyScalarsSuite("EchoAll");
+	assertEqual(res.lines[0], "5 2.5 true q");
+	assertEqual(res.lines[1], "int float64 bool string");
+});
+
 section("WASM Boundary v1 — struct values from both packages (5a)");
 
 test("both-struct values cross by copy; *T params write back", async () => {
