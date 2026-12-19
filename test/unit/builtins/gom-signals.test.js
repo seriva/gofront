@@ -278,7 +278,7 @@ test("a Computed whose function panics is evaluated again on the next Get", () =
 	}()
 	s.Set(4)
 	println(c.Get())`);
-	assertEqual(lines.join(","), "recovered zero,25");
+	assertEqual(lines.join(","), "recovered (0x1,0x0),25");
 });
 
 section("gom signals — Effect");

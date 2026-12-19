@@ -13,6 +13,7 @@ import {
 } from "../../lower/index.js";
 import { forEachChild, hasCallOrReceive } from "../../lower/walk.js";
 import { constIntValue } from "../../typechecker/const-fold.js";
+import { printOperandForm } from "../../typechecker/print-operand.js";
 import {
 	anyKind,
 	BROWSER_GLOBALS,
@@ -469,9 +470,9 @@ const BUILTIN_GEN = {
 	// `print` writes without a trailing newline (Go semantics); the wasm glue
 	// buffers the same way, so output parity holds across backends.
 	print: (s, e) =>
-		`((__s) => (typeof process !== "undefined" && process?.stdout?.write ? process.stdout.write(__s) : console.log(__s)))([${e.args.map((a) => s.genExpr(a)).join(", ")}].map(String).join(""))`,
+		`((__s) => (typeof process !== "undefined" && process?.stdout?.write ? process.stdout.write(__s) : console.log(__s)))([${e.args.map((a) => s._printOperand(a)).join(", ")}].map(String).join(""))`,
 	println: (s, e) =>
-		`console.log(${e.args.map((a) => s.genExpr(a)).join(", ")})`,
+		`console.log(${e.args.map((a) => s._printOperand(a)).join(", ")})`,
 	panic: (s, e) => {
 		const arg = s.genExpr(e.args[0]);
 		s.useHelper("panicRt");
@@ -3375,6 +3376,27 @@ export const expressionGenMethods = {
 		const f =
 			t?.kind === "typeParam" ? this._typeParamZeroFactory(t.name) : null;
 		return f ? `, ${f}?.al` : "";
+	},
+
+	// The JS expression for one print/println operand.  Numbers, bools, strings
+	// and operands with no static form (type parameters) print as today;
+	// references, slices, interfaces and complex numbers print their Go shape
+	// through __printv.  The checker rejects struct and array operands, so the
+	// remaining forms are all printable.
+	_printOperand(arg) {
+		const form = printOperandForm(arg._type, this.checker);
+		if (
+			form === null ||
+			form === "number" ||
+			form === "bool" ||
+			form === "string" ||
+			form === "illegal"
+		) {
+			return this.genExpr(arg);
+		}
+		this.useHelper("printv");
+		if (form === "slice") this.useHelper("slice");
+		return `__printv(${this.genExpr(arg)}, ${JSON.stringify(form)})`;
 	},
 
 	_genBuiltinLen(expr) {

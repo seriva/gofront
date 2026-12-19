@@ -7,10 +7,12 @@ import {
 	assertContains,
 	assertEqual,
 	assertErrorContains,
+	assertJsTargetsOutput,
 	assertProgramOutput,
 	assertThrows,
 	compile,
 	runJs,
+	runProgram,
 	section,
 	summarize,
 	test,
@@ -940,6 +942,101 @@ func main() {
 		errors,
 		"use of untyped nil in argument to built-in println",
 	);
+});
+
+test("println of a nil slice, a nil error and a complex print Go shapes", async () => {
+	await assertJsTargetsOutput(
+		`package main
+func main() {
+	var ns []int
+	var e error
+	println(ns)
+	println(e)
+	println(complex(1, 2))
+	println(complex(1, -2))
+}`,
+		"[0/0]0x0\n(0x0,0x0)\n(1+2i)\n(1-2i)\n",
+	);
+});
+
+test("println of a pointer prints its id, the same pointer the same id", async () => {
+	const src = `package main
+type P struct { X int }
+func main() {
+	p := new(P)
+	q := new(P)
+	println(p)
+	println(p)
+	println(q)
+}`;
+	for (const target of ["js", "both"]) {
+		const lines = (await runProgram(src, { target })).trim().split("\n");
+		assert(
+			/^0x[0-9a-f]+$/.test(lines[0]),
+			`${target}: pointer line ${JSON.stringify(lines[0])}`,
+		);
+		assertEqual(lines[0], lines[1], `${target}: same pointer twice`);
+		assert(lines[0] !== lines[2], `${target}: different pointers differ`);
+	}
+});
+
+test("println of a slice prints len, cap and the slice id", async () => {
+	const src = `package main
+func main() {
+	s := []int{1}
+	println(s)
+}`;
+	for (const target of ["js", "both"]) {
+		const out = (await runProgram(src, { target })).trim();
+		assert(
+			/^\[1\/1\]0x[0-9a-f]+$/.test(out),
+			`${target}: slice line ${JSON.stringify(out)}`,
+		);
+	}
+});
+
+test("println of a map, a func and an any print ids", async () => {
+	const src = `package main
+func main() {
+	m := map[int]int{1: 2}
+	f := func() {}
+	var a any = "x"
+	println(m)
+	println(f)
+	println(a)
+}`;
+	for (const target of ["js", "both"]) {
+		const lines = (await runProgram(src, { target })).trim().split("\n");
+		assert(
+			/^0x[0-9a-f]+$/.test(lines[0]),
+			`${target}: map line ${JSON.stringify(lines[0])}`,
+		);
+		assert(
+			/^0x[0-9a-f]+$/.test(lines[1]),
+			`${target}: func line ${JSON.stringify(lines[1])}`,
+		);
+		assert(
+			/^\(0x[0-9a-f]+,0x[0-9a-f]+\)$/.test(lines[2]),
+			`${target}: any line ${JSON.stringify(lines[2])}`,
+		);
+	}
+});
+
+test("print of a number and a pointer has no separators", async () => {
+	const src = `package main
+type P struct { X int }
+func main() {
+	p := new(P)
+	print(1, p)
+	println()
+}`;
+	for (const target of ["js", "both"]) {
+		const out = await runProgram(src, { target });
+		assert(
+			/^10x[0-9a-f]+\n$/.test(out),
+			`${target}: print line ${JSON.stringify(out)}`,
+		);
+	}
 });
 
 // ── fmt.Sprintf %f format verb ────────────────────────────────

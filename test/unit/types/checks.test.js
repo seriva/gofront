@@ -567,7 +567,7 @@ test("var x interface{} = 42 is accepted", () => {
 	const { js, errors } = compile(`package main
 func main() {
   var x interface{} = 42
-  println(x)
+  println(x.(int))
 }`);
 	assertEqual(errors.length, 0);
 	assertEqual(runJs(js), "42");
@@ -576,7 +576,14 @@ func main() {
 test("func(x interface{}) accepts concrete values", () => {
 	const { js, errors } = compile(`package main
 func show(x interface{}) {
-  println(x)
+  switch v := x.(type) {
+  case int:
+    println(v)
+  case string:
+    println(v)
+  case bool:
+    println(v)
+  }
 }
 func main() {
   show(42)
@@ -592,7 +599,7 @@ test("typed value assignable to interface{} variable", () => {
 func main() {
   var n int = 42
   var x interface{} = n
-  println(x)
+  println(x.(int))
 }`);
 	assertEqual(errors.length, 0);
 	assertEqual(runJs(js), "42");
@@ -600,7 +607,7 @@ func main() {
 
 test("func(any) still accepts concrete values", () => {
 	const { js, errors } = compile(`package main
-func show(x any) { println(x) }
+func show(x any) { println(x.(int)) }
 func main() { show(99) }`);
 	assertEqual(errors.length, 0);
 	assertEqual(runJs(js), "99");

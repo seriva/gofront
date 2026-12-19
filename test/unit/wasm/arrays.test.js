@@ -1822,14 +1822,14 @@ func main() {
 	assertEqual(runJs(js), "9 2 3\n9 3");
 });
 
-test("slice views print their elements", () => {
+test("slice views print their Go shape", () => {
 	const { js, errors } = compile(`package main
 func main() {
 	b := []int{1, 2, 3, 4}
 	println(b[1:3], b[:0], len(b[:0]), cap(b[:0]))
 }`);
 	assertEqual(errors.length, 0);
-	// Node's console shows the elements, not the Proxy's backing fields.
+	// println prints the Go slice shape, not the Proxy's backing fields.
 	const out = [];
 	const console = {
 		log: (...a) =>
@@ -1838,7 +1838,7 @@ func main() {
 			),
 	};
 	runJs(js, { console });
-	assertEqual(out.join("\n"), "[ 2, 3 ] [] 0 4");
+	assertEqual(out.join("\n"), "[2/3]0x1 [0/4]0x2 0 4");
 });
 
 test("range over a plain slice unwraps a view once", () => {
