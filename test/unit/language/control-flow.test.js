@@ -1055,6 +1055,50 @@ func main() {
 	);
 });
 
+section("Empty statement (Task 1.2)");
+
+test("empty statements compile and run on js and wasm", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	for { ; break }
+	if true { ; }
+	switch {
+	case true:
+		;
+	}
+	;;
+	fmt.Println("ok")
+}
+`,
+		"ok\n",
+	);
+});
+
+test("empty init statements in if and switch headers compile and run", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	x := 3
+	if ; x > 2 {
+		fmt.Println("ok")
+	}
+	switch ; x {
+	case 3:
+		fmt.Println("sw")
+	}
+}
+`,
+		"ok\nsw\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

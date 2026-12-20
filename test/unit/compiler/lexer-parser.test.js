@@ -440,6 +440,150 @@ func main() {
 	assertEqual(runJs(js), "1");
 });
 
+section("Lexer — canonical numeric literal text (Task 1.1)");
+
+test("lexer: legacy octal and leading-zero literals carry canonical text and raw", () => {
+	const toks = new Lexer(
+		"package main\nvar x = 017 0_17 00 08.5 09e2 017i 08i 1_0",
+		"t.go",
+	).tokenize();
+	const lits = toks.filter(
+		(t) => t.type === T.INT || t.type === T.FLOAT || t.type === T.IMAG,
+	);
+	assertEqual(
+		lits.map((t) => `${t.type}:${t.value}:${t.raw}`).join(" "),
+		"INT:0o17:017 INT:0o17:0_17 INT:0:00 FLOAT:8.5:08.5 FLOAT:9e2:09e2 IMAG:17:017i IMAG:8:08i INT:10:1_0",
+	);
+});
+
+test("lexer: prefixed and bare-zero literal forms are unchanged", () => {
+	const toks = new Lexer(
+		"package main\nvar x = 0 0. 0e1 0i 0b101 0o17 0x1p-2 00.5",
+		"t.go",
+	).tokenize();
+	const lits = toks.filter(
+		(t) => t.type === T.INT || t.type === T.FLOAT || t.type === T.IMAG,
+	);
+	assertEqual(
+		lits.map((t) => `${t.type}:${t.value}:${t.raw}`).join(" "),
+		"INT:0:0 FLOAT:0.0:0. FLOAT:0e1:0e1 IMAG:0:0i INT:0b101:0b101 INT:0o17:0o17 FLOAT:0.25:0x1p-2 FLOAT:0.5:00.5",
+	);
+});
+
+test("lexer: legacy octal with digit 8 or 9 is rejected as in Go", () => {
+	for (const [src, msg] of [
+		["_ = 08", "invalid digit '8' in octal literal"],
+		["_ = 0_8", "invalid digit '8' in octal literal"],
+		["_ = 09", "invalid digit '9' in octal literal"],
+		["_ = 0_9", "invalid digit '9' in octal literal"],
+	]) {
+		assertThrows(
+			() => new Lexer(`package main\n${src}`, "t.go").tokenize(),
+			msg,
+		);
+	}
+});
+
+test("lexer: the octal-digit error points at the digit", () => {
+	let err = null;
+	try {
+		new Lexer("package main\n_ = 08", "t.go").tokenize();
+	} catch (e) {
+		err = e;
+	}
+	assert(err !== null, "expected a lex error");
+	assertEqual(err.line, 2);
+	assertEqual(err.col, 6);
+	assertContains(err.message, "invalid digit '8' in octal literal");
+});
+
+section("Empty statement (Task 1.2)");
+
+test("parser: empty statement in a for block", () => {
+	const ast = new Parser(
+		new Lexer("package main\nfunc f() { for { ; break } }").tokenize(),
+	).parse();
+	const fn = ast.decls.find((d) => d.kind === "FuncDecl");
+	const forStmt = fn.body.stmts[0];
+	assertEqual(forStmt.kind, "ForStmt");
+	assertEqual(forStmt.body.stmts.length, 2);
+	assertEqual(forStmt.body.stmts[0].kind, "Block");
+	assertEqual(forStmt.body.stmts[0].stmts.length, 0);
+	assertEqual(forStmt.body.stmts[1].kind, "BranchStmt");
+});
+
+test("parser: empty statement in an if block", () => {
+	const ast = new Parser(
+		new Lexer("package main\nfunc f() { if true { ; } }").tokenize(),
+	).parse();
+	const fn = ast.decls.find((d) => d.kind === "FuncDecl");
+	const ifStmt = fn.body.stmts[0];
+	assertEqual(ifStmt.kind, "IfStmt");
+	assertEqual(ifStmt.body.stmts.length, 1);
+	assertEqual(ifStmt.body.stmts[0].kind, "Block");
+	assertEqual(ifStmt.body.stmts[0].stmts.length, 0);
+});
+
+test("parser: empty statement as a case body", () => {
+	const ast = new Parser(
+		new Lexer("package main\nfunc f() { switch { case true: ; } }").tokenize(),
+	).parse();
+	const fn = ast.decls.find((d) => d.kind === "FuncDecl");
+	const sw = fn.body.stmts[0];
+	assertEqual(sw.kind, "SwitchStmt");
+	assertEqual(sw.cases.length, 1);
+	assertEqual(sw.cases[0].stmts.length, 1);
+	assertEqual(sw.cases[0].stmts[0].kind, "Block");
+	assertEqual(sw.cases[0].stmts[0].stmts.length, 0);
+});
+
+test("parser: consecutive semicolons at a block start parse", () => {
+	// Go's AST keeps both semicolons as EmptyStmts; GoFront's block loop ends
+	// each statement with an optional `;`, so `;;` is one empty statement and
+	// its terminator. Both are no-ops either way.
+	const ast = new Parser(
+		new Lexer("package main\nfunc f() { ;; }").tokenize(),
+	).parse();
+	const fn = ast.decls.find((d) => d.kind === "FuncDecl");
+	assertEqual(fn.body.stmts.length, 1);
+	assertEqual(fn.body.stmts[0].kind, "Block");
+	assertEqual(fn.body.stmts[0].stmts.length, 0);
+});
+
+test("parser: empty init statement in an if header", () => {
+	const ast = new Parser(
+		new Lexer("package main\nfunc f() { if ; x > 3 { } }").tokenize(),
+	).parse();
+	const fn = ast.decls.find((d) => d.kind === "FuncDecl");
+	const ifStmt = fn.body.stmts[0];
+	assertEqual(ifStmt.kind, "IfStmt");
+	assertEqual(ifStmt.init, null);
+	assertEqual(ifStmt.cond.kind, "BinaryExpr");
+});
+
+test("parser: empty init statement in a switch header", () => {
+	const ast = new Parser(
+		new Lexer("package main\nfunc f() { switch ; x { case 1: } }").tokenize(),
+	).parse();
+	const fn = ast.decls.find((d) => d.kind === "FuncDecl");
+	const sw = fn.body.stmts[0];
+	assertEqual(sw.kind, "SwitchStmt");
+	assertEqual(sw.init, null);
+	assertEqual(sw.tag.kind, "Ident");
+});
+
+test("parser: a bare semicolon in an if header is still an error", () => {
+	let err = null;
+	try {
+		new Parser(
+			new Lexer("package main\nfunc f() { if ; ; x { } }").tokenize(),
+		).parse();
+	} catch (e) {
+		err = e;
+	}
+	assert(err !== null, "expected a parse error");
+});
+
 // ═════════════════════════════════════════════════════════════
 // TypeChecker — error messages and edge cases
 // ═════════════════════════════════════════════════════════════

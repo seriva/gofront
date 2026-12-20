@@ -555,11 +555,10 @@ function literalConst(spec, i) {
 	switch (node.litKind) {
 		case "INT": {
 			const raw = String(node.value);
-			const clean = /^0[0-7]+$/.test(raw) ? `0o${raw.slice(1)}` : raw;
-			const bi = BigInt(`${sign}${clean}`);
+			const bi = BigInt(`${sign}${raw}`);
 			return bi > 9007199254740991n || bi < -9007199254740991n
-				? `${sign}${clean}n`
-				: `${sign}${clean}`;
+				? `${sign}${raw}n`
+				: `${sign}${raw}`;
 		}
 		case "FLOAT":
 			return `${sign}${node.value}`;
@@ -687,12 +686,8 @@ function collectConstDecl(d, pkgName, meta, errors) {
 				let val = null;
 				if (folded.litKind === "INT") {
 					const s = String(folded.value);
-					const clean = /^0[0-7]+$/.test(s) ? `0o${s.slice(1)}` : s;
-					const bi = BigInt(clean);
-					val =
-						bi > 9007199254740991n || bi < -9007199254740991n
-							? `${clean}n`
-							: clean;
+					const bi = BigInt(s);
+					val = bi > 9007199254740991n || bi < -9007199254740991n ? `${s}n` : s;
 				} else if (folded.litKind === "FLOAT") {
 					val = folded.value;
 				} else if (folded.litKind === "STRING") {
