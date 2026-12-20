@@ -2310,22 +2310,7 @@ export class TypeChecker {
 				)}`,
 				decl,
 			);
-		if (t._genericOf) {
-			return this.err(
-				`cannot define new methods on instantiated type ${typeStr(t)}`,
-				decl,
-			);
-		}
-		// A bare generic receiver does not instantiate the type (Go); a
-		// GenericTypeName receiver already is instantiated. Generated Go names
-		// bare generics by convention.
-		if (
-			node.kind === "TypeName" &&
-			t._generic &&
-			!t._genericOf &&
-			this._ungated === 0
-		)
-			return this._genericTypeNameUse(t, node);
+		if (this._checkGenericReceiver(t, node, decl)) return;
 		if (resolved.kind !== "named") {
 			return this.err(`invalid receiver type ${node.name}`, decl);
 		}
@@ -2335,6 +2320,22 @@ export class TypeChecker {
 				`invalid receiver type ${node.name} (pointer or interface type)`,
 				decl,
 			);
+	}
+
+	// Generic receivers cannot take new methods: an instantiated type already
+	// is instantiated, and a bare generic receiver does not instantiate the
+	// type (Go); a GenericTypeName receiver already is instantiated. Generated
+	// Go names bare generics by convention. Reports the violation and returns
+	// its recovery sentinel, or null when the receiver is not generic.
+	_checkGenericReceiver(t, node, decl) {
+		if (t._genericOf)
+			return this.err(
+				`cannot define new methods on instantiated type ${typeStr(t)}`,
+				decl,
+			);
+		if (node.kind === "TypeName" && t._generic && this._ungated === 0)
+			return this._genericTypeNameUse(t, node);
+		return null;
 	}
 
 	_attachMethod(decl, funcType) {

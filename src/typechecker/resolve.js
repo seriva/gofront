@@ -356,13 +356,7 @@ export const resolveMethods = {
 				if (named) {
 					// A generic type used bare is not a type until instantiated.
 					// Generated Go names bare generics by convention.
-					if (
-						named.kind === "named" &&
-						named._generic &&
-						!named._genericOf &&
-						!named._tainted &&
-						this._ungated === 0
-					)
+					if (this._isBareGeneric(named))
 						return this._genericTypeNameUse(named, node);
 					this._useQualifiedTypeName(node, named);
 					return this._checkConstraintUse(this._resolveDtsAlias(named), node);
@@ -1247,6 +1241,18 @@ export const resolveMethods = {
 		if (!name || name === "_") return;
 		if (own.has(name)) this.err(`${name} redeclared`, at);
 		else own.add(name);
+	},
+
+	// A bare use of a generic type: declared generic, not yet instantiated,
+	// not a recovered error type, and outside a gated build.
+	_isBareGeneric(t) {
+		return (
+			t.kind === "named" &&
+			t._generic &&
+			!t._genericOf &&
+			!t._tainted &&
+			this._ungated === 0
+		);
 	},
 
 	// A generic type is only a type once instantiated: every bare use — var,
