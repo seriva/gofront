@@ -345,7 +345,7 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
   - Done when: package selectors resolve to the imported package's bodies when known and to unknown otherwise; `node test/perf/zero-alloc.js` passes
 
 ### Phase 9: Docs bound to fixtures
-- [ ] Task 9.1: Fixture annotations for "What's not implemented"
+- [x] Task 9.1: Fixture annotations for "What's not implemented"
   - Files: `test/unit/language/parity-matrix.test.js`, `docs/go-compatibility.md`
   - Test: `parity-matrix.test.js` runs the `go-compatibility.md` table: `goto`, goroutines, `reflect`/`unsafe`, `time.Sleep` in `wasm` rows as `diagnostic:` fixtures; an unannotated row fails the file
   - Done when: the interface-method-value row (`:29`) is deleted (its behaviour is covered by `test/unit/wasm/interfaces.test.js`) and every remaining row is annotated

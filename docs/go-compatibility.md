@@ -25,11 +25,10 @@ These features are intentional additions for the JavaScript platform:
 
 | Feature | Reason | Prospect |
 |---|---|---|
-| `goto` | Neither backend has unstructured control flow; both would require a loop-plus-state-machine lowering. Rare in idiomatic Go. | Not planned. Reported in every target as `goto is not supported; restructure with labeled break/continue`. |
-| Method values taken from an interface (`f := iface.Method`) | Taking a method value from an interface variable is not supported yet. | JavaScript fails when the value is called and WebAssembly fails to compile; call the method directly or wrap it in a func literal. |
-| Goroutines / channels / `select` | Go's concurrency model has no JS equivalent. A userland scheduler defeats the "no runtime" goal. | Out of scope. |
-| `unsafe`, `reflect`, `cgo` | Require memory model or runtime type metadata that JS cannot provide. | Out of scope. `encoding/json` is supported through compile-time specialization without runtime reflection. |
-| `time.Sleep` in `wasm`/`both` packages | Go's `time.Sleep` blocks OS threads; in GoFront `time.Sleep` is an async Promise helper for the single-threaded JS event loop. Synchronous WASM cannot block. | Supported in `js` packages via `await time.Sleep(...)`. |
+| `goto` | Neither backend has unstructured control flow; both would require a loop-plus-state-machine lowering. Rare in idiomatic Go. | Not planned. Reported in every target as `goto is not supported; restructure with labeled break/continue`. <!-- fixture: diagnostic: goto is not supported; restructure with labeled break/continue => package main; func Main() int { goto L; L: return 1 } --> |
+| Goroutines / channels / `select` | Go's concurrency model has no JS equivalent. A userland scheduler defeats the "no runtime" goal. | Out of scope. <!-- fixture: diagnostic: goroutines are not supported => package main; func Main() int { go func() {}(); return 1 } --> |
+| `unsafe`, `reflect`, `cgo` | Require memory model or runtime type metadata that JS cannot provide. | Out of scope. `encoding/json` is supported through compile-time specialization without runtime reflection. <!-- fixture: diagnostic: package 'reflect' is not available => package main; import "reflect"; func Main() int { _ = reflect.TypeOf(1); return 1 } --> |
+| `time.Sleep` in `wasm`/`both` packages | Go's `time.Sleep` blocks OS threads; in GoFront `time.Sleep` is an async Promise helper for the single-threaded JS event loop. Synchronous WASM cannot block. | Supported in `js` packages via `await time.Sleep(...)`. <!-- fixture: diagnostic: 'time.Sleep' is only available in js packages => package main; import "time"; func Main() int { time.Sleep(time.Second); return 1 } --> |
 
 ### Standard library boundaries
 
