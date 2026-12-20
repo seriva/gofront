@@ -121,11 +121,6 @@ const EXEMPT = {
 		["src/backend/js/stdlib/binary.js", "removed by a task"],
 		["src/backend/wasm/stdlib/packages.js", "removed by a task"],
 	],
-	"plans/v2.3.0/05-hardening-plan.md": [
-		["test/unit/cli/toolchain.test.js", "created by Task 1.1"],
-		["scripts/pack-smoke.js", "created by Task 1.4"],
-		["src/typechecker/print-operand.js", "created by Task 4.1"],
-	],
 	"plans/v2.3.0/06-hardening-2-plan.md": [
 		["src/cli/flags.js", "created by Task 8.1"],
 	],
@@ -209,7 +204,6 @@ const EXEMPT = {
 		["scripts/check-go-layers.js", "created by Plan 02 Task 1.3"],
 		["scripts/build-binaries.js", "created by Task 2.1"],
 		["scripts/stage-npm-packages.js", "created by Task 2.2"],
-		["scripts/pack-smoke.js", "created by v2.3.0 05-hardening Task 1.4"],
 		["test/perf/cli-speed.js", "created by Plan 16 Task 3.4"],
 		[
 			"test/unit/side-tables-json.js",

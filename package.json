@@ -24,7 +24,7 @@
 		"type-safe"
 	],
 	"engines": {
-		"node": "^20.19.0 || >=22.13.0"
+		"node": ">=22.13.0"
 	},
 	"type": "module",
 	"files": [
@@ -38,6 +38,7 @@
 		"build": "node scripts/build-examples.js",
 		"test": "node test/unit/run.js && node scripts/run-test-tail.js",
 		"test:e2e": "playwright test",
+		"test:pack": "node scripts/pack-smoke.js",
 		"test:coverage": "c8 --include='src/**' --reporter=text --reporter=lcov node test/unit/run.js",
 		"fuzz": "node test/fuzz/difffuzz.js",
 		"fuzz:check": "node test/fuzz/checkfuzz.js",

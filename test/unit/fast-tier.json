@@ -207,7 +207,7 @@
 			"a package without tests reports [no tests to run] without a driver",
 			"an async test that fails or panics after await fails and the run goes on",
 			"async tests cannot be combined with TestMain",
-			"checkWasmRuntime rejects Node versions without WasmGC with a clear hint",
+			"checkWasmRuntime rejects Node versions below the WASM floor with a clear hint",
 			"compilePackageTests throws on invalid test code and runTests reports compile error",
 			"generateTestDriver writes the tests table and the run call per package kind",
 			"generateTestHarness calls only the generated driver and avoids eval",

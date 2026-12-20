@@ -1515,6 +1515,68 @@ func main() {}
 	}
 }
 
+section("Slice-element arguments through package-qualified callees");
+
+test("a package-qualified callee that writes a slice element copies the argument (js)", async () => {
+	const { lines } = await compileHybridProject({
+		"mypkg/a.go": `//gofront:target js
+package mypkg
+
+import "fmt"
+
+type S struct{ A int }
+
+func Fw(s S, xs []S) { xs[0].A = 9; fmt.Println(s) }
+`,
+		"main.go": `//gofront:target js
+package main
+
+import (
+	"./mypkg"
+)
+
+func main() {
+	xs := []mypkg.S{{A: 1}}
+	mypkg.Fw(xs[0], xs)
+}
+`,
+	});
+	assertEqual(lines.join("\n"), "{1}");
+});
+
+test("a package-qualified callee that writes nothing gets no copy (js)", () => {
+	const { js } = withTempDir(
+		{
+			"mypkg/a.go": `//gofront:target js
+package mypkg
+
+import "fmt"
+
+type S struct{ A int }
+
+func Gw(s S, xs []S) { fmt.Println(s) }
+`,
+			"main.go": `//gofront:target js
+package main
+
+import (
+	"./mypkg"
+)
+
+func main() {
+	xs := []mypkg.S{{A: 1}}
+	mypkg.Gw(xs[0], xs)
+}
+`,
+		},
+		(dir) => compileDir(dir),
+	);
+	assert(
+		!/Gw\([^)]*__clone/.test(js),
+		"a cross-package callee that writes nothing should not copy its slice-element argument",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

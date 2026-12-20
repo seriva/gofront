@@ -119,3 +119,37 @@ func main() {
 		"int32 1 float64 97\n",
 	);
 });
+
+test("min and max reject a comparable type parameter on every target", () => {
+	for (const call of ["min(a, a)", "max(a, a)"]) {
+		for (const target of TARGETS) {
+			const { errors } = compile(
+				`package main
+func f[T comparable](a T) T { return ${call} }
+func main() {}`,
+				{ target },
+			);
+			assertErrorContains(errors, "cannot be ordered");
+		}
+	}
+});
+
+test("min and max still accept cmp.Ordered and ~int | ~string", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"cmp"
+	"fmt"
+)
+
+func lo[T cmp.Ordered](a T) T { return min(a, a) }
+func hi[T interface{ ~int | ~string }](a T) T { return max(a, a) }
+
+func main() {
+	fmt.Println(lo[int](3), hi[string]("a"))
+}
+`,
+		"3 a\n",
+	);
+});

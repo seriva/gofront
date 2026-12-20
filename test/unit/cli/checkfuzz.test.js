@@ -1,6 +1,7 @@
 // GoFront test suite — checker differential fuzzer (test/fuzz/checkfuzz.js)
 // The grid and baseline checks need no Go toolchain; the tests that run Go's
-// type checker are skipped when `go` is not on PATH.
+// type checker register nothing when `go` is not on PATH — and fail the run
+// under GOFRONT_REQUIRE_GO=1 (`requireGo`), so CI cannot hide a missing toolchain.
 
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -9,6 +10,7 @@ import {
 	assertContains,
 	assertEqual,
 	ROOT,
+	requireGo,
 	section,
 	test,
 	withTempDir,
@@ -16,7 +18,6 @@ import {
 
 const FUZZ = join(ROOT, "test", "fuzz", "checkfuzz.js");
 const GOCHECK = join(ROOT, "test", "fuzz", "gocheck");
-const HAS_GO = spawnSync("go", ["version"]).status === 0;
 
 function fuzz(...args) {
 	return spawnSync(process.execPath, [FUZZ, ...args], {
@@ -53,7 +54,7 @@ test("--show rejects a key that is not a case", () => {
 	assertContains(r.stderr, "no case binary:+:nope,nope");
 });
 
-if (HAS_GO) {
+if (requireGo()) {
 	test("the Go oracle reports the first error of each program", () => {
 		const [bad, good] = gocheck([
 			{ id: "bad", src: program("_ = 1 && 2") },

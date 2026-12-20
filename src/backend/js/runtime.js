@@ -1791,3 +1791,45 @@ var __fb_u64 = __fb_u64 || new BigUint64Array(__fb_ab);
 var __fb_f32 = __fb_f32 || new Float32Array(__fb_ab);
 var __fb_u32 = __fb_u32 || new Uint32Array(__fb_ab);
 var __fb_r32 = __fb_r32 || new Uint32Array(__fb_ab, 0, 1);`;
+
+// print/println of an operand that is not a number, bool or string: Go prints
+// a reference by its id (`0x<hex>`), a slice as `[<len>/<cap>]0x<id>`, an
+// interface as `(0x<type id>,0x<value id>)`, and a complex number in the
+// println number style `(1+2i)`.  Reference ids come from the same table
+// `fmt_ptr_id` numbers with, so one reference keeps one id within a run; a nil
+// reference, slice or interface prints the zero form.  `form` is the operand's
+// printed form (src/typechecker/print-operand.js).  The slice form reads the
+// capacity through the `slice` helper's `__cap`, so marking `printv` for a
+// slice operand also marks `slice`.
+export const HELPER_PRINTV = `var __printv = __printv || function(v, form) {
+  if (form === "complex") {
+    return "(" + String(v.re) + (v.im < 0 ? "-" : "+") + String(Math.abs(v.im)) + "i)";
+  }
+  if (v === null || v === undefined) {
+    return form === "iface" ? "(0x0,0x0)" : form === "slice" ? "[0/0]0x0" : "0x0";
+  }
+  const t = (globalThis.__fmtptr ??= { m: new WeakMap(), n: 1 });
+  const id = (o) => {
+    if (typeof o !== "object" && typeof o !== "function") return 0;
+    let x = t.m.get(o);
+    if (!x) { x = t.n++; t.m.set(o, x); }
+    return x;
+  };
+  const hex = (n) => "0x" + n.toString(16);
+  if (form === "slice") {
+    return "[" + v.length + "/" + __cap(v) + "]" + hex(id(v));
+  }
+  if (form === "iface") {
+    let tid = 0;
+    try {
+      const c = v?.constructor;
+      if (c) tid = id(c);
+    } catch {}
+    // A typed-nil box is a non-nil interface holding a nil value: the value
+    // word is zero, the type word still names the boxed type.
+    const val = v.__nilp === true || v.__nilm === true || v.__nm === true || v.__nilf === true ? 0 : id(v);
+    return "(" + hex(tid) + "," + hex(val) + ")";
+  }
+  if (v.__nilp === true || v.__nilm === true || v.__nm === true || v.__nilf === true) return "0x0";
+  return hex(id(v));
+};`;

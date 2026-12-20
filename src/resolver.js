@@ -41,6 +41,7 @@ export {
 	errImportTarget,
 	importNode,
 } from "./link/import-errors.js";
+export { dotImportMessage } from "./typechecker/types.js";
 
 // Returns true for local relative paths (`.`, `..`, or start with ./ or ../)
 export function isLocalPath(importPath) {

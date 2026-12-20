@@ -13,6 +13,7 @@ import {
 } from "../../lower/index.js";
 import { forEachChild, hasCallOrReceive } from "../../lower/walk.js";
 import { constIntValue } from "../../typechecker/const-fold.js";
+import { printOperandForm } from "../../typechecker/print-operand.js";
 import {
 	anyKind,
 	BROWSER_GLOBALS,
@@ -203,13 +204,6 @@ const STRICT_OPS = new Set([
 	"<<",
 	">>",
 ]);
-
-const NAMED_ZERO_TABLE = {
-	"simd.F32x4": [null, "Object.freeze([0, 0, 0, 0])"],
-	F32x4: [null, "Object.freeze([0, 0, 0, 0])"],
-	"simd.Mask32x4": [null, "Object.freeze([false, false, false, false])"],
-	Mask32x4: [null, "Object.freeze([false, false, false, false])"],
-};
 
 // gofront/simd receiver methods -> runtime helper; the receiver is passed first.
 const SIMD_VECTOR_HELPERS = {
@@ -476,9 +470,9 @@ const BUILTIN_GEN = {
 	// `print` writes without a trailing newline (Go semantics); the wasm glue
 	// buffers the same way, so output parity holds across backends.
 	print: (s, e) =>
-		`((__s) => (typeof process !== "undefined" && process?.stdout?.write ? process.stdout.write(__s) : console.log(__s)))([${e.args.map((a) => s.genExpr(a)).join(", ")}].map(String).join(""))`,
+		`((__s) => (typeof process !== "undefined" && process?.stdout?.write ? process.stdout.write(__s) : console.log(__s)))([${e.args.map((a) => s._printOperand(a)).join(", ")}].map(String).join(""))`,
 	println: (s, e) =>
-		`console.log(${e.args.map((a) => s.genExpr(a)).join(", ")})`,
+		`console.log(${e.args.map((a) => s._printOperand(a)).join(", ")})`,
 	panic: (s, e) => {
 		const arg = s.genExpr(e.args[0]);
 		s.useHelper("panicRt");
@@ -2255,9 +2249,17 @@ export const expressionGenMethods = {
 	_calleeWritesSliceElemOf(expr, operand) {
 		const key = this._sliceElemKeyOf(operand);
 		if (!key) return false;
+		const bodies = this._calleeBodiesOf(expr);
+		// The callee is unknown — a parameter, a call-bound local, an interface
+		// or field callee, a dispatch on a type parameter: it may write the
+		// element's storage, so the caller passes a copy.
+		if (bodies === null) return true;
+		// A bundled package's member body is declared in another package: the
+		// calls inside it name that package's scope, not this one's.
+		const foreign = this._isImportedCallee(expr);
 		const visited = new Set();
-		return this._calleeBodiesOf(expr).some((body) =>
-			this._bodyWritesSliceElem(body, key, visited),
+		return bodies.some((body) =>
+			this._bodyWritesSliceElem(body, key, visited, foreign),
 		);
 	},
 
@@ -2279,8 +2281,11 @@ export const expressionGenMethods = {
 	// bindings (all assignments in scope, so reassignments are covered), a
 	// method value or method expression on a concrete type, else a top-level
 	// function, method, package-level `var` FuncLit or package-level method
-	// value by name (`Type.Name`).  Empty when no body is known (a parameter,
-	// a field, an import, an interface method value).
+	// value by name (`Type.Name`).  Null when the callee is unknown — a
+	// parameter, a call-bound local, an interface or field callee, a dispatch
+	// on a type parameter, or an import whose body this package does not hold:
+	// it may write the element's storage, so the caller decides as if it did.
+	// An empty array means a callee with no body to write through.
 	_calleeBodiesOf(expr) {
 		let f = expr.func;
 		while (f?.kind === "ParenExpr") f = f.expr;
@@ -2290,15 +2295,27 @@ export const expressionGenMethods = {
 			const locals = this._localFuncLitBodies(f.name);
 			if (locals.length > 0) return locals;
 			const top = this._fnBodies?.get(f.name);
-			return top ? [top] : [];
+			return top ? [top] : null;
 		}
-		if (f.kind !== "SelectorExpr") return [];
+		if (f.kind !== "SelectorExpr") return null;
 		// A method expression (`T.fw`, `(*T).fw`) names the method on its
 		// receiver type directly.
 		const b = f._isMethodExpr
 			? this._methodBodyOn(f._methodExprRecv, f.field)
 			: this._methodBodyOn(f.expr?._type, f.field);
-		return b ? [b] : [];
+		if (b) return [b];
+		// A bundled local package's member: its body is declared where the
+		// package is, and this package walks it as an imported body.  A
+		// standard-library or `.d.ts` member has no GoFront body to walk; the
+		// existing policy treats its calls as writing nothing.
+		if (f.expr?._type?.kind === "namespace") {
+			if (this._isBundledQualifier(f.expr)) {
+				const body = this._importedMemberBody(f.expr._type, f.field);
+				return body ? [body] : null;
+			}
+			return [];
+		}
+		return null;
 	},
 
 	// The body of method `name` on receiver type `recvType`: `Type.Name` when
@@ -2445,7 +2462,7 @@ export const expressionGenMethods = {
 		return [];
 	},
 
-	_callWritesSliceElem(node, key, visited) {
+	_callWritesSliceElem(node, key, visited, foreign) {
 		const sel = node.func;
 		if (
 			sel?.kind === "SelectorExpr" &&
@@ -2454,8 +2471,14 @@ export const expressionGenMethods = {
 			this._lhsWritesSliceElem([sel.expr], key)
 		)
 			return true;
-		return this._calleeBodiesOf(node).some((subBody) =>
-			this._bodyWritesSliceElem(subBody, key, visited),
+		// Inside an imported body the callee names that package's scope, which
+		// this package does not hold; only what is decided without it counts.
+		if (foreign) return this._foreignCallWrites(node.func, key, visited);
+		const bodies = this._calleeBodiesOf(node);
+		if (bodies === null) return true;
+		const nestedForeign = this._isImportedCallee(node);
+		return bodies.some((body) =>
+			this._bodyWritesSliceElem(body, key, visited, nestedForeign),
 		);
 	},
 
@@ -2463,7 +2486,7 @@ export const expressionGenMethods = {
 	// slice element, or transitive call in `body` writes into a slice element
 	// whose type prints as `key` (a type built from a type parameter matches
 	// any key, as `_elemTypeShared` does).
-	_bodyWritesSliceElem(body, key, visited = new Set()) {
+	_bodyWritesSliceElem(body, key, visited = new Set(), foreign = false) {
 		if (!body || visited.has(body)) return false;
 		visited.add(body);
 		let hit = false;
@@ -2485,7 +2508,7 @@ export const expressionGenMethods = {
 			}
 			if (
 				node.kind === "CallExpr" &&
-				this._callWritesSliceElem(node, key, visited)
+				this._callWritesSliceElem(node, key, visited, foreign)
 			) {
 				hit = true;
 				return;
@@ -2503,6 +2526,47 @@ export const expressionGenMethods = {
 			const k = this._sliceElemKeyOf(l);
 			return Boolean(k && (k === "*" || key === "*" || k === key));
 		});
+	},
+
+	// The body of a bundled package's exported member `field`, which this
+	// package imports: a plain function carries its declaration on the type
+	// (`_decl`), a generic function on its wrapper (`declNode`).  Null when the
+	// member is not a function or its body is not here.
+	_importedMemberBody(ns, field) {
+		const m = ns.members?.[field];
+		if (!m) return null;
+		const decl = m.kind === "generic" ? m.declNode : m._decl;
+		return decl?.body ?? null;
+	},
+
+	// True when `expr`'s callee is a member of a bundled local package, so its
+	// body is declared in another package and the calls inside it name that
+	// package's scope, not this one's.
+	_isImportedCallee(expr) {
+		let f = expr.func;
+		while (f?.kind === "ParenExpr") f = f.expr;
+		return f?.kind === "SelectorExpr" && this._isBundledQualifier(f.expr);
+	},
+
+	// A call inside an imported package's body.  Its callee names that package's
+	// scope, which this package does not hold, so only what is decided without
+	// it counts: a Go-source stdlib or `.d.ts` member writes nothing (the
+	// existing policy), a bundled package this package also imports is resolved
+	// and walked the same way, and anything else — a local name, a method on
+	// that package's types, a package it imports that this one does not — may
+	// write.
+	_foreignCallWrites(func, key, visited) {
+		let f = func;
+		while (f?.kind === "ParenExpr") f = f.expr;
+		if (f?.kind !== "SelectorExpr") return true;
+		if (f._stdName) return false;
+		const ns = f.expr?._type;
+		if (ns?.kind === "namespace" && this._isBundledQualifier(f.expr)) {
+			const body = this._importedMemberBody(ns, f.field);
+			if (!body) return true;
+			return this._bodyWritesSliceElem(body, key, visited, true);
+		}
+		return true;
 	},
 
 	// A call of a browser API the `gofront/*` declarations type: a global
@@ -2761,11 +2825,14 @@ export const expressionGenMethods = {
 	},
 
 	_simdCheckExpr(name, val) {
-		if (name === "simd.F32x4" || name === "F32x4")
-			return `(Array.isArray(${val}) && ${val}.length === 4 && typeof ${val}[0] === "number")`;
-		if (name === "simd.Mask32x4" || name === "Mask32x4")
+		// The type's kind, never its name: a local package may declare its own
+		// F32x4, whose values are not vectors.
+		const t = this.checker?.types.get(name);
+		const u = t?.kind === "named" ? t.underlying : t;
+		if (u?.kind !== "simd") return null;
+		if (u.simd === "Mask32x4")
 			return `(Array.isArray(${val}) && ${val}.length === 4 && typeof ${val}[0] === "boolean")`;
-		return null;
+		return `(Array.isArray(${val}) && ${val}.length === 4 && typeof ${val}[0] === "number")`;
 	},
 
 	_typeNameCheckExpr(typeName, val) {
@@ -3265,13 +3332,17 @@ export const expressionGenMethods = {
 		return recvType?.name ?? recvType?.base?.name;
 	},
 
-	_genReceiverTypeCall(recvName, expr) {
-		if (recvName?.startsWith("shared.") && expr.func.field === "Subarray") {
+	// A built-in receiver calls by the type's kind, never by its name: a user
+	// package may declare a type of the same name over a different kind.
+	_genReceiverTypeCall(recvType, expr) {
+		const base = recvType?.kind === "pointer" ? recvType.base : recvType;
+		const u = base?.kind === "named" ? base.underlying : base;
+		if (u?.kind === "shared" && expr.func.field === "Subarray") {
 			const args = expr.args.map((a) => this.genExpr(a)).join(", ");
 			return `${this.genExpr(expr.func.expr)}.subarray(${args})`;
 		}
-		if (/^(simd\.)?(F32x4|Mask32x4)$/.test(recvName ?? "")) {
-			return this._genSimdReceiverCall(expr, recvName.endsWith("Mask32x4"));
+		if (u?.kind === "simd") {
+			return this._genSimdReceiverCall(expr, u.simd === "Mask32x4");
 		}
 		return undefined;
 	},
@@ -3295,9 +3366,8 @@ export const expressionGenMethods = {
 			return `__nilcall(${recv}).Error()`;
 		}
 		if (expr.func.expr.kind === "Ident") {
-			const ns = expr.func.expr.name;
 			const fn = expr.func.field;
-			const result = this._genStdlibCall(ns, fn, expr);
+			const result = this._genStdlibCall(fn, expr);
 			if (result !== undefined) {
 				if (this._is64BitInt(expr._type)) {
 					return `((__r) => typeof __r === "number" ? BigInt(__r) : __r)(${result})`;
@@ -3317,8 +3387,7 @@ export const expressionGenMethods = {
 			}
 		}
 		const recvType = expr.func.expr._type;
-		const recvName = this._resolveRecvName(recvType);
-		const typed = this._genReceiverTypeCall(recvName, expr);
+		const typed = this._genReceiverTypeCall(recvType, expr);
 		if (typed !== undefined) {
 			if (this._is64BitInt(expr._type)) {
 				return `((__r) => typeof __r === "number" ? BigInt(__r) : __r)(${typed})`;
@@ -3377,6 +3446,27 @@ export const expressionGenMethods = {
 		const f =
 			t?.kind === "typeParam" ? this._typeParamZeroFactory(t.name) : null;
 		return f ? `, ${f}?.al` : "";
+	},
+
+	// The JS expression for one print/println operand.  Numbers, bools, strings
+	// and operands with no static form (type parameters) print as today;
+	// references, slices, interfaces and complex numbers print their Go shape
+	// through __printv.  The checker rejects struct and array operands, so the
+	// remaining forms are all printable.
+	_printOperand(arg) {
+		const form = printOperandForm(arg._type, this.checker);
+		if (
+			form === null ||
+			form === "number" ||
+			form === "bool" ||
+			form === "string" ||
+			form === "illegal"
+		) {
+			return this.genExpr(arg);
+		}
+		this.useHelper("printv");
+		if (form === "slice") this.useHelper("slice");
+		return `__printv(${this.genExpr(arg)}, ${JSON.stringify(form)})`;
 	},
 
 	_genBuiltinLen(expr) {
@@ -3879,10 +3969,14 @@ export const expressionGenMethods = {
 		return `[${elems}]`;
 	},
 
-	_genSimdLit(typeName, expr) {
-		if (typeName === "simd.Mask32x4" || typeName === "Mask32x4")
+	// A vector literal, by its type's kind: a local package named simd may
+	// declare its own F32x4, whose literal is an ordinary struct.
+	_genSimdLit(expr) {
+		const t = expr._type ?? expr.typeExpr?._type;
+		const u = t?.kind === "named" ? t.underlying : t;
+		if (u?.kind !== "simd") return null;
+		if (u.simd === "Mask32x4")
 			return "Object.freeze([false, false, false, false])";
-		if (typeName !== "simd.F32x4" && typeName !== "F32x4") return null;
 		this.useHelper("simd");
 		const a = expr.elems[0] ? this.genExpr(expr.elems[0]) : "0";
 		const b = expr.elems[1] ? this.genExpr(expr.elems[1]) : "0";
@@ -3900,7 +3994,7 @@ export const expressionGenMethods = {
 			return addr ? this.genExpr(addr) : this._genImplicitCompositeLit(expr);
 		}
 		const typeName = this.getTypeName(t);
-		const simdLit = this._genSimdLit(typeName, expr);
+		const simdLit = this._genSimdLit(expr);
 		if (simdLit !== null) return simdLit;
 		const aliasLit = this._genAliasLit(t, typeName, expr);
 		if (aliasLit !== null) return aliasLit;
@@ -4339,12 +4433,15 @@ export const expressionGenMethods = {
 	},
 
 	_zeroForNamedType(name) {
-		const entry = NAMED_ZERO_TABLE[name];
-		if (entry) {
-			if (entry[0]) this.useHelper(entry[0]);
-			return entry[1];
-		}
 		const named = this.checker?.types.get(name);
+		// A vector's zero by its type's kind, never its name: a local package
+		// may declare its own F32x4 struct.
+		const u = named?.kind === "named" ? named.underlying : named;
+		if (u?.kind === "simd") {
+			return u.simd === "Mask32x4"
+				? "Object.freeze([false, false, false, false])"
+				: "Object.freeze([0, 0, 0, 0])";
+		}
 		// An alias of an instantiated generic struct (`type IntPair = Pair[int]`)
 		// needs the instantiation's zero-value factories.
 		const inst = named?.typeArgs?.length
@@ -4353,15 +4450,15 @@ export const expressionGenMethods = {
 		if (inst) return inst;
 		// A transparent alias resolves to its target type directly.
 		if (named && named.kind !== "named") return this.zeroValueForType(named);
-		const u = named?.kind === "named" ? named.underlying : null;
+		const u2 = named?.kind === "named" ? named.underlying : null;
 		if (
-			u &&
-			u.kind !== "struct" &&
-			u.kind !== "interface" &&
-			u.kind !== "named"
+			u2 &&
+			u2.kind !== "struct" &&
+			u2.kind !== "interface" &&
+			u2.kind !== "named"
 		)
-			return this.zeroValueForType(u);
-		if (named?.kind === "named" && u?.kind === "struct") {
+			return this.zeroValueForType(u2);
+		if (named?.kind === "named" && u2?.kind === "struct") {
 			const clsName = named.name ?? this._dequalify(name);
 			if (this.structNames.has(clsName)) return `new ${jsClassName(clsName)}()`;
 		}

@@ -7,7 +7,13 @@
 
 import { BOOL, FLOAT32, INT } from "../types.js";
 
-export function setupSimdGlobals(globals, types) {
+// Builds the `gofront/simd` namespace object; the universe keeps no `simd`
+// name — an import binds it in the importing file (see `_noteBuiltinImport`).
+// `sharedNs` is the `gofront/shared` namespace, wired by setupGlobals: the
+// load/store signatures name `shared.Float32`. The vector types are members
+// of the namespace only: their type names resolve through the import binding,
+// so a user package named simd declares its own F32x4 freely.
+export function setupSimdGlobals(sharedNs) {
 	const f32x4Type = {
 		kind: "named",
 		name: "simd.F32x4",
@@ -78,16 +84,7 @@ export function setupSimdGlobals(globals, types) {
 		["Lane", fn([INT], [BOOL])],
 	]);
 
-	types.set("simd.F32x4", f32x4Type);
-	types.set("F32x4", f32x4Type);
-	types.set("simd.Mask32x4", mask32x4Type);
-	types.set("Mask32x4", mask32x4Type);
-
-	const sharedFloat32 = types.get("shared.Float32") ?? {
-		kind: "named",
-		name: "shared.Float32",
-		underlying: { kind: "shared", elem: FLOAT32, shared: "Float32" },
-	};
+	const sharedFloat32 = sharedNs.members.Float32;
 
 	const members = {
 		F32x4: f32x4Type,
@@ -126,7 +123,7 @@ export function setupSimdGlobals(globals, types) {
 			name === "F32x4" || name === "Mask32x4" ? "type" : "func",
 		]),
 	);
-	globals.definePackage("simd", {
+	return {
 		kind: "namespace",
 		name: "simd",
 		members,
@@ -135,6 +132,8 @@ export function setupSimdGlobals(globals, types) {
 		// a user package may export members of the same names.
 		_simd: true,
 		// A built-in namespace: its members have code only at call sites.
-		_builtin: true,
-	});
+		// Call dispatch and checker special cases key on this path, never on
+		// the namespace's name or the identifier's spelling.
+		_builtinPath: "gofront/simd",
+	};
 }

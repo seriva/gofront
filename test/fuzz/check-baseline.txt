@@ -2,25 +2,7 @@
 # Written by `node test/fuzz/checkfuzz.js --write-baseline`: a new line gets
 # the tag of its template (TAG_RULES), and a tag edited here is kept.
 # See test/fuzz/checkfuzz.js for the format.
-binary:==:P,struct:invalid-wasm # W1
-binary:==:struct,P:invalid-wasm # W1
-builtins:complex:MI2:go-reject/gf-accept # builtin-complex-operands
-builtins:complex:MI:go-reject/gf-accept # builtin-complex-operands
-builtins:complex:int8:go-reject/gf-accept # builtin-complex-operands
-builtins:complex:int:go-reject/gf-accept # builtin-complex-operands
-builtins:complex:uint:go-reject/gf-accept # builtin-complex-operands
-builtins:imag:1.5:go-accept/gf-reject # builtin-complex-operands
-builtins:imag:1:go-accept/gf-reject # builtin-complex-operands
-builtins:imag:1e400:go-accept/gf-reject # builtin-complex-operands
-builtins:imag:1e40:go-accept/gf-reject # builtin-complex-operands
-builtins:imag:rune:go-accept/gf-reject # builtin-complex-operands
-builtins:min:Tcomparable:go-reject/gf-accept # R12
-builtins:real:1.5:go-accept/gf-reject # builtin-complex-operands
-builtins:real:1:go-accept/gf-reject # builtin-complex-operands
-builtins:real:1e40:go-accept/gf-reject # builtin-complex-operands
-builtins:real:rune:go-accept/gf-reject # builtin-complex-operands
 conv:ptr:P,struct:wasm-reject # excluded: wasm converts no struct pointers
-conv:ptr:error,error:go-accept/gf-reject # error resolves as builtin under *error
 conv:ptr:struct,P:wasm-reject # excluded: wasm converts no struct pointers
 conv:value:error,MS2:go-reject/gf-accept # excluded: error(s) turns a string into an error value
 conv:value:error,MS:go-reject/gf-accept # excluded: error(s) turns a string into an error value
@@ -28,9 +10,7 @@ conv:value:error,str:go-reject/gf-accept # excluded: error(s) turns a string int
 conv:value:error,string:go-reject/gf-accept # excluded: error(s) turns a string into an error value
 names:addr:dot-var:wasm-reject # excluded: wasm takes no address of a scalar variable or field
 names:addr:field:wasm-reject # excluded: wasm takes no address of a scalar variable or field
-names:addr:func-var:wasm-reject # excluded: wasm takes no address of a scalar variable or field
 names:addr:pkg-var:wasm-reject # excluded: wasm takes no address of a scalar variable or field
+names:addr:qualified-var:wasm-reject # excluded: wasm takes no address of a scalar variable or field
 names:addr:shadow-builtin-pkg-var:wasm-reject # excluded: wasm takes no address of a scalar variable or field
-names:type:shadow-type-var:go-reject/gf-accept # R8
-switch:tag:P,struct:invalid-wasm # W1
-switch:tag:struct,P:invalid-wasm # W1
+names:addr:std-var:wasm-reject # excluded: wasm takes no address of a scalar variable or field

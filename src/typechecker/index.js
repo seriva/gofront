@@ -36,6 +36,7 @@ import {
 	declPackages,
 	defaultType,
 	displayTypeName,
+	dotImportMessage,
 	ERROR,
 	fieldDepth,
 	INTRINSICS,
@@ -235,7 +236,7 @@ export class TypeChecker {
 	}
 
 	_setupGlobals() {
-		setupGlobals(this.universe, this.types, (name) =>
+		this._builtinNamespaces = setupGlobals(this.universe, this.types, (name) =>
 			this._webGlobalType(name),
 		);
 	}
@@ -1070,16 +1071,26 @@ export class TypeChecker {
 		this._checkImportNameClashes(programs);
 	}
 
-	// A built-in package (`gofront/simd`) is bound in the universe, not by its
-	// import; the import still names it in the file, under its last element.
+	// A built-in package (`gofront/simd`, `gofront/shared`) is bound by its
+	// import, like every other stdlib package: the universe keeps neither name,
+	// the importing file binds the namespace under the import's binding, and its
+	// type names with it. A dot import reports the stdlib diagnostic at the
+	// import; the members then stay undefined at their uses, as in Go.
 	_noteBuiltinImport(spec) {
 		if (!STDLIB_PACKAGES.has(spec.path) || spec.alias === "_") return;
-		if (spec.alias === ".") return;
-		const name = spec.path.slice(spec.path.lastIndexOf("/") + 1);
-		this.noteImportBinding(spec.alias ?? name, this._currentFile, {
-			name,
-			path: spec.path,
-		});
+		if (spec.alias === ".") {
+			this.err(dotImportMessage(spec.path), spec);
+			return;
+		}
+		const base = spec.path.slice(spec.path.lastIndexOf("/") + 1);
+		const name = spec.alias ?? base;
+		const ns = this._builtinNamespaces.get(spec.path);
+		const file = this._currentFile;
+		this._fileScope(file).definePackage(name, { ...ns, name });
+		for (const [member, kind] of ns._kinds)
+			if (kind === "type")
+				this._bindImportedType(file, `${name}.${member}`, ns.members[member]);
+		this.noteImportBinding(name, file, { name: base, path: spec.path });
 	}
 
 	// A package-level name may not be the name an import binds in any file of
@@ -2111,6 +2122,18 @@ export class TypeChecker {
 				decl,
 			);
 		} else {
+			// The declaration rides on the function type so an importer that
+			// resolves this function through the package namespace can read its
+			// body (the generic branch carries `declNode` instead).  It is not
+			// enumerable: the package cache digests exported symbols, and a body
+			// is not something importers can tell, so it must stay out of the
+			// digest (an edit to a body rebuilds the package, not its importers).
+			Object.defineProperty(funcType, "_decl", {
+				value: decl,
+				enumerable: false,
+				writable: true,
+				configurable: true,
+			});
 			this.globals.defineFunc(decl.name, funcType, decl);
 		}
 	}

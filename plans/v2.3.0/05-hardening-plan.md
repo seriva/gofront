@@ -1,7 +1,8 @@
 # Hardening: Valid Go Compiles, Gated Fuzzing & Honest Docs — Design Plan
 
 **Version:** v2.3.0  
-**Status:** Draft  
+**Status:** Completed (2026-12-20)  
+**Base branch:** main  
 **Related:** Source: hardening audit 2026-12-18 on `main` `8aafe14b`, every gap re-probed on `ff59567c` after the quality-speed-size merge (re-probed every open `plans/follow-ups.md` entry and its siblings, the non-excluded `test/fuzz/check-baseline.txt` rows, every "fails"/"invalid module" claim in `docs/`, CI and packaging). Predecessors: [04-quality-speed-size-plan.md](04-quality-speed-size-plan.md) (Completed; it set `engines` to `^20.19.0 || >=22.13.0`), [03-size-and-speed-plan.md](03-size-and-speed-plan.md) (logged the `simd`/`shared` follow-ups), [02-follow-ups-2026-12-11-plan.md](02-follow-ups-2026-12-11-plan.md) (logged the boundary `any` and argument-copy follow-ups). Follow-ups scheduled here by user decision 2026-12-18 (all five clusters; the `bench` entry dropped as no longer reproducing), plus the `WASM fmt` entry logged by quality-speed-size (`9d35eb9c`), scheduled 2026-12-18 as Phase 10. All scheduled and dropped entries were removed from `plans/follow-ups.md` on scheduling. Plan review 2026-12-18 (user decisions): Node floor `>=22.13` for compiling and JS output with WASM gated at Node 25 (the backend's exnref opcodes do not load on 22/24), and `import . "gofront/simd"`/`"gofront/shared"` reports the stdlib dot-import diagnostic instead of binding members.  
 **Release note:** Valid Go programs that crashed the compiler or produced broken WebAssembly now build and run: package-level `simd` values, pointers to `shared` buffers, `print`/`println` of any value, struct comparisons between named and unnamed types, values of type `any` passed between JavaScript and WebAssembly, and JSON decoded into `any` (including `UseNumber`), which now prints with `fmt` on every target. `gofront/simd` and `gofront/shared` now follow Go's import rules (aliases work, and a package of your own may be called `simd`); GoFront needs Node.js 22.13 or newer, and building WebAssembly packages needs Node.js 25 or newer, which the compiler now says up front instead of failing with an internal error.  
 
@@ -228,138 +229,138 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
 ## Implementation Tasks
 
 ### Phase 1: CI and toolchain gates
-- [ ] Task 1.1: Node 22.13 floor, WASM on Node 25+, LTS CI and locked installs
+- [x] Task 1.1: Node 22.13 floor, WASM on Node 25+, LTS CI and locked installs
   - Files: `src/compiler.js`, `src/cli/test-runner.js`, `package.json`, `.github/workflows/ci.yml`, `README.md`, `docs/hybrid-wasm.md`, `test/unit/compiler/plan-paths.test.js`
   - Test: `test/unit/cli/test-runner.test.js`: `checkWasmRuntime("v24.11.0")` and `("v22.13.0")` throw `requires Node 25+` with the `--js-only` hint, `v25.0.0` passes, and `validateWasm` runs the check before validating (a version-injected call on a valid module throws a `CompileError`, not `InternalCompilerError`); new `test/unit/cli/toolchain.test.js`: `engines.node` accepts `22.13.0` and rejects `22.12.0` and `20.19.0`, the `test` job's Node major is at least `MIN_WASM_NODE_MAJOR`, and every job's install step is `npm ci`
   - Done when: `engines.node` is `>=22.13.0`; test, publish and pages jobs run on `26.x`; README (`:110`) and `docs/hybrid-wasm.md` (`:8-10` runtime note, `:396-397` test-runner note) say Node 22.13 for JS and Node 25 (or a browser with WasmGC and exnref exception handling) for WASM; `CHANGELOG.md` has one `**Breaking:**` entry (Node 20 users stay on 2.2; WASM builds on Node 22/24 now stop with the Node 25 message — upgrade Node or build with `--js-only`); the `toolchain.test.js` `EXEMPT` entry is removed
-- [ ] Task 1.2: Go-backed tests run in CI and fail when Go is missing
+- [x] Task 1.2: Go-backed tests run in CI and fail when Go is missing
   - Files: `.github/workflows/ci.yml`, `test/unit/helpers.js`, `test/unit/cli/checkfuzz.test.js`, `test/unit/cli/conformance-go.test.js`, `test/fuzz/check-baseline.txt`, `test/fuzz/conformance-go-baseline.txt`
   - Test: `test/unit/cli/toolchain.test.js`: `GOFRONT_REQUIRE_GO=1 PATH=<no go> node test/unit/run.js cli/checkfuzz.test.js` exits 1 with `Go toolchain required`; without the variable it passes as today; `node test/fuzz/checkfuzz.js --self-test` passes
   - Done when: CI installs Go from `test/fuzz/gocheck/go.mod` with `GOFRONT_REQUIRE_GO=1`, both files use `requireGo()` instead of a bare `if (HAS_GO)`, the 6 stale `check-baseline.txt` rows (`builtins:complex:{MI,MI2,int,int8,uint}`, `names:type:shadow-type-var`) are deleted in this commit, and the PR's CI run of the Go-backed tests passes (any other baseline line that run reports is corrected from its output, per *Baselines without local Go*)
-- [ ] Task 1.3: Nightly fuzz workflow
+- [x] Task 1.3: Nightly fuzz workflow
   - Files: `.github/workflows/fuzz.yml`
   - Test: `test/unit/cli/toolchain.test.js` asserts `fuzz.yml` has `schedule`, `workflow_dispatch` and a `pull_request` trigger limited to `.github/workflows/fuzz.yml` and `test/fuzz/**`, installs Go from `test/fuzz/gocheck/go.mod`, and runs `fuzz:check`, `conformance:go` and `fuzz` for `order`, `stores` and `arith`
   - Done when: the workflow's `pull_request` run on this PR passes (link in the PR body); on failure it uploads the shrunk repros as an artifact
-- [ ] Task 1.4: Published-tarball smoke test and the Node floor job
+- [x] Task 1.4: Published-tarball smoke test and the Node floor job
   - Files: `scripts/pack-smoke.js`, `package.json` (`test:pack`), `.github/workflows/ci.yml`, `test/unit/compiler/plan-paths.test.js`
   - Test: `npm run test:pack` packs with `--ignore-scripts`, installs the tarball into a temp dir, builds and runs one `js` program (`fmt`, `strings`) and one `wasm` program using `defer`/`recover` and asserts their output — below `MIN_WASM_NODE_MAJOR` it asserts the `wasm` build fails with the Node 25 message instead; `toolchain.test.js`: the `node-floor` job's `node-version` equals the `engines.node` minimum and runs `npm ci` and `npm run test:pack`; probes in the PR body: with `stdlib/` removed from `files` the script fails, and `npx -p node@22.13.0 node scripts/pack-smoke.js` passes
   - Done when: the `test` job runs `npm run test:pack` after the unit tests, the `node-floor` job (Node 22.13) runs it too, and the `pack-smoke.js` `EXEMPT` entry is removed
 
 ### Phase 2: `gofront/simd` and `gofront/shared` bound by import
-- [ ] Task 2.1: Backends dispatch on the binding
+- [x] Task 2.1: Backends dispatch on the binding
   - Files: `src/typechecker/stdlib/simd.js`, `src/typechecker/stdlib/shared.js`, `src/lower/functions.js`, `src/backend/js/stdlib/index.js`, `src/backend/js/expressions.js`, `src/backend/wasm/emit-builtins.js`
   - Test: `test/unit/compiler/packages.test.js`: local `./simd` `Splat(2)` → `2` on js and wasm; `simd := T{}` / `shared := T{}` locals with `Splat`/`NewFloat32` methods → `4` on js, both and wasm
   - Done when: `_builtinPath` replaces `_builtin: true`, and no backend call dispatch tests a namespace's identifier text (`_genStdlibCall`, `_emitPackageCall`); output for every other program is byte-identical
-- [ ] Task 2.2: Bind the built-in namespaces in the importing file's scope
+- [x] Task 2.2: Bind the built-in namespaces in the importing file's scope
   - Files: `src/typechecker/stdlib/simd.js`, `src/typechecker/stdlib/shared.js`, `src/typechecker/index.js`, `src/link/stdlib.js` (shared dot-import diagnostic), `test/unit/fixtures/conformance/reject/assign_package_members.go`, `test/fuzz/conformance-go-baseline.txt`
   - Test: `test/unit/wasm/simd.test.js`, `test/unit/wasm/shared.test.js` table rows: `import s "gofront/simd"` (`s.Splat`, value `sp := s.Splat`) → `8`, `import sh "gofront/shared"` → `4` on js and wasm; `import . "gofront/simd"` → `assertErrorContains(errors, "dot-import of 'gofront/simd' is not supported")`; no import → `assertErrorContains(errors, "simd")` naming the undefined package; Go-source stdlib and generated Go still compile (`npm test`)
   - Done when: the four Verified Gaps checker rows give the results above, the universe defines neither name, every test source, fixture and example that used `simd.`/`shared.` without an import imports it (the conformance fixture's `assign_package_members:13…18` baseline keys follow its shifted lines), and `CHANGELOG.md` has a `**Breaking:**` entry (`simd.`/`shared.` without an import no longer compiles: add the import)
-- [ ] Task 2.3: Built-in types resolve through the binding
+- [x] Task 2.3: Built-in types resolve through the binding
   - Files: `src/typechecker/resolve.js`, `src/typechecker/stdlib/simd.js`, `src/typechecker/expressions.js`, `src/backend/wasm/emit-exprs.js`
   - Test: `test/unit/compiler/packages.test.js`: a local `./simd` declaring `type F32x4 struct{ X int }` with `Add` compiles and prints `3` on js and wasm, and its literal `simd.F32x4{X: 1}` stays a struct on wasm; `s.F32x4{…}` through an alias still builds a vector
   - Done when: no `cannot define new methods on non-local type simd.F32x4`, and the WASM composite-literal test reads the literal type, not `simd.F32x4`/`"simd"` text
 
 ### Phase 3: WASM module validity
-- [ ] Task 3.1: One constant zero builder for package globals
+- [x] Task 3.1: One constant zero builder for package globals
   - Files: `src/backend/wasm/globals.js`
   - Test: `test/unit/wasm/simd.test.js`: `var g simd.F32x4`, `var g simd.Mask32x4`, `var g = simd.NewF32x4(1,2,3,4)` (`g.Sum()` → `10`), `var g = simd.Splat(3)` on wasm and js; controls `struct{ V simd.F32x4 }`, `[2]simd.F32x4`
   - Done when: `_collectPackageGlobals` builds every zero through `zeroConst`
-- [ ] Task 3.2: `shared` buffers are replaceable refs
+- [x] Task 3.2: `shared` buffers are replaceable refs
   - Files: `src/backend/wasm/types.js`
   - Test: `test/unit/wasm/shared.test.js`: `lb := b; p := &lb` with `len(*p)` (`Float32`), `*p = d` (`Int32`), `p.Subarray(1, 3)` (`Uint8`) → `4`, `2`, `2`
   - Done when: the modules validate (`assertValidWasm`)
-- [ ] Task 3.3: Value trampolines for every user function
+- [x] Task 3.3: Value trampolines for every user function
   - Files: `src/backend/wasm/index.js`
   - Test: `test/unit/wasm/closures.test.js`: `g := main` inside `main` compiles; `func _h() int { return 7 }; f := _h; println(f())` → `7` on wasm and js
   - Done when: `addFuncTrampolines` filters by internal-function flag only
-- [ ] Task 3.4: Struct equality across struct types
+- [x] Task 3.4: Struct equality across struct types
   - Files: `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/emit-stmts.js`, `test/fuzz/check-baseline.txt`
   - Test: `test/unit/wasm/structs.test.js`: with `type PS struct{ S []int }` declared first, `a == b`, `b != a`, `switch a { case b: }`, `switch b { case a: }` for `var a P; var b struct{ X int }` → Go's output on wasm and js
   - Done when: the 4 `W1` rows are deleted and `checkfuzz --self-test` passes
 
 ### Phase 4: `print`/`println` of every operand
-- [ ] Task 4.1: One operand classifier; struct and array operands rejected
+- [x] Task 4.1: One operand classifier; struct and array operands rejected
   - Files: `src/typechecker/print-operand.js`, `src/typechecker/expressions.js`, `.sentrux/rules.toml` (add the file to the `typechecker` layer), `test/unit/compiler/plan-paths.test.js`
   - Test: `test/unit/builtins/core.test.js`: `println(p)` for a struct `P` and `println([2]int{})` → `assertErrorContains(errors, "println")` at the operand; numbers, bools, strings unchanged
   - Done when: `printOperandForm` covers every Go type kind and the checker uses it, `CHANGELOG.md` has a `**Breaking:**` entry (`println` of a struct or array no longer compiles, as in Go: print its fields or use `fmt.Println`), and the `print-operand.js` `EXEMPT` entry is removed
-- [ ] Task 4.2: JavaScript output per form
+- [x] Task 4.2: JavaScript output per form
   - Files: `src/backend/js/expressions.js`, `src/backend/js/runtime.js`
   - Test: `test/unit/builtins/core.test.js` (js and both): pointer → `/^0x[0-9a-f]+$/`, the same pointer twice → the same id; slice → `[1/1]0x…`; nil slice `[0/0]0x0`; map; func; `complex(1, 2)` → `(1+2i)`; `var e error; println(e)` → `(0x0,0x0)`; `var a any = "x"` → `(0x…,0x…)`; `print` without separators
   - Done when: no operand prints `[object Object]`, `null` or a bare JS value
-- [ ] Task 4.3: WebAssembly output per form; docs
+- [x] Task 4.3: WebAssembly output per form; docs
   - Files: `src/backend/wasm/emit-builtins.js`, `src/backend/wasm/types.js`, `src/backend/wasm/index.js`, `docs/language-support.md`, `docs/go-compatibility.md`
   - Test: `test/unit/wasm/scalars.test.js` and `test/unit/wasm/defer_recover.test.js`: the Task 4.2 rows on wasm produce the same text; `defer func() { println(recover()) }(); panic("boom")` prints an interface shape instead of an invalid module
   - Done when: `_emitBuiltinPrint` never emits an `anyref`/struct operand into a number log import, and the docs describe the printed shapes (ids, not addresses)
 
 ### Phase 5: `any` across the WASM boundary — scalars, both directions
-- [ ] Task 5.1: One crossing-kind table; JS→WASM scalars
+- [x] Task 5.1: One crossing-kind table; JS→WASM scalars
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js` (hybrid project): `w.Kind(5)`, `w.Kind(2.5)`, `w.Kind(true)`, `w.Kind(int64(…))`, `w.Kind("x")`, `w.Kind(nil)` → `int float64 bool int64 string nil`; `w.FromI(5)` → `5`
   - Done when: `anyin` boxes every scalar kind through the table
-- [ ] Task 5.2: WASM→JS scalars
+- [x] Task 5.2: WASM→JS scalars
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js`: `w.Out(0)`, `w.Out(1)`, `w.Out(2)` → `7 s 2.5`, `_, ok := a.(int)` → `true`; round trip `w.Echo(x any) any` keeps `int`, `float64`, `bool`, `string`
   - Done when: `anyout` unboxes every scalar kind through the same table
 
 ### Phase 6: `any` across the WASM boundary — structs, pointers, slices and maps
-- [ ] Task 6.1: `wasm`-package structs and pointers cross in `any`
+- [x] Task 6.1: `wasm`-package structs and pointers cross in `any`
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js`: `w.Kind(w.MkQ())` → `Q`, `w.Kind(&q)` → `*Q`, typed nil `*Q` → `*Q`; `w.FromPtr(sh.P{5})` recovered text `interface {} is sh.P, not *sh.P`
   - Done when: `collectAnyBoxes` covers `wasm` and `both` structs alike
-- [ ] Task 6.2: Slices and maps (and their nil sentinels) cross in `any`
+- [x] Task 6.2: Slices and maps (and their nil sentinels) cross in `any`
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js`: `w.Kind([]int{1})` → `[]int`; `var m map[string]int; w.FromM(m)` (`_, ok := a.(map[string]int)`) → `true`; a returned `[]string` in `any` reads back with `len` and elements
   - Done when: the Verified Gaps boundary rows all print Go's output
-- [ ] Task 6.3: Boundary docs
+- [x] Task 6.3: Boundary docs
   - Files: `docs/hybrid-wasm.md`
   - Test: `test/unit/language/parity-matrix.test.js` unaffected; the `string`, `any` row (`docs/hybrid-wasm.md:217`) states the crossing table, including the integer-valued-number rule
   - Done when: the docs match Tasks 5.1–6.2
 
 ### Phase 7: Checker and `errors.As` diagnostics
-- [ ] Task 7.1: `real`/`imag` accept untyped numeric constants
+- [x] Task 7.1: `real`/`imag` accept untyped numeric constants
   - Files: `src/typechecker/expressions.js`, `test/fuzz/check-baseline.txt`
   - Test: `test/unit/types/complex.test.js`: `imag(1)` → `0`, `real(1.5)` → `1.5`, `const c = imag(3)` folds, `var f float64 = real(2.5)`; `imag("x")` still rejected
   - Done when: the 9 `builtins:{real,imag}:…` rows are deleted
-- [ ] Task 7.2: `min`/`max` reject `comparable`
+- [x] Task 7.2: `min`/`max` reject `comparable`
   - Files: `src/typechecker/expressions.js`, `test/fuzz/check-baseline.txt`
   - Test: `test/unit/builtins/minmax-operands.test.js`: `min(a, a)` and `max(a, a)` with `T comparable` → `assertErrorContains(errors, "cannot be ordered")`; `T cmp.Ordered` and `~int | ~string` still compile
   - Done when: the `R12` row is deleted
-- [ ] Task 7.3: `(*error)(x)` and other predeclared pointer conversions
+- [x] Task 7.3: `(*error)(x)` and other predeclared pointer conversions
   - Files: `src/typechecker/expressions.js`, `test/fuzz/check-baseline.txt`
   - Test: `test/unit/types/pointers.test.js`: `(*error)(p)`, `(*error)(nil) == nil` → `true`; controls `(*int)`, `(*any)`; a shadowed `error` local keeps the deref error
   - Done when: the `conv:ptr:error,error` row is deleted and `cannot dereference non-pointer type ?` is unreachable from these forms
-- [ ] Task 7.4: `errors.As` target checked at the call
+- [x] Task 7.4: `errors.As` target checked at the call
   - Files: `src/lower/errors-as.js`
   - Test: `test/unit/stdlib/errors.test.js`: `*P` (no `Error`), `*int`, `*[]error` targets → `assertErrorContains(errors, "errors.As: second argument must be a non-nil pointer")` at the call; `E`, `*E2`, `any`, a named interface and a type-parameter target (`var t T` in a generic function) still compile and run
   - Done when: no target type reaches `internal error in the generated Go`
 
 ### Phase 8: JavaScript argument copies through unresolvable callees
-- [ ] Task 8.1: Unknown callee bodies count as writing
+- [x] Task 8.1: Unknown callee bodies count as writing
   - Files: `src/backend/js/expressions.js`
   - Test: `test/unit/language/value-semantics.test.js` (`assertOutput`, js and both): forwarder `call(fw, xs[0], xs)` and call-returned method value `mv := do(); mv(xs[0], xs)` → `{1}`; controls (interface, field, slice-element callees and forwarders) unchanged
   - Done when: `_calleeBodiesOf` distinguishes unknown (`null`) from no callee bodies and both slice-element walks treat unknown as "may write"
-- [ ] Task 8.2: Package-qualified callees
+- [x] Task 8.2: Package-qualified callees
   - Files: `src/backend/js/expressions.js`
   - Test: `test/unit/compiler/packages-cross.test.js`: `mypkg.Fw(xs[0], xs)` with `Fw` writing `xs[0].A` → `{1}`; a cross-package callee that writes nothing gets no `__clone` (generated-text assertion)
   - Done when: package selectors resolve to the imported package's bodies when known and to unknown otherwise; `node test/perf/zero-alloc.js` passes
 
 ### Phase 9: Docs bound to fixtures
-- [ ] Task 9.1: Fixture annotations for "What's not implemented"
+- [x] Task 9.1: Fixture annotations for "What's not implemented"
   - Files: `test/unit/language/parity-matrix.test.js`, `docs/go-compatibility.md`
   - Test: `parity-matrix.test.js` runs the `go-compatibility.md` table: `goto`, goroutines, `reflect`/`unsafe`, `time.Sleep` in `wasm` rows as `diagnostic:` fixtures; an unannotated row fails the file
   - Done when: the interface-method-value row (`:29`) is deleted (its behaviour is covered by `test/unit/wasm/interfaces.test.js`) and every remaining row is annotated
-- [ ] Task 9.2: Remove the stale `simd` limitation
+- [x] Task 9.2: Remove the stale `simd` limitation
   - Files: `docs/hybrid-wasm.md`, `test/unit/wasm/simd.test.js`
   - Test: `test/unit/wasm/simd.test.js`: `any(v) == any(v)`, `v == a` (`var a any = v`), `p := &v; p.Add(v); p.Sum()` → `true`, `true`, `4` on js and wasm
   - Done when: the `simd` *Value semantics* bullet (`docs/hybrid-wasm.md:319`) no longer lists these forms as producing invalid modules
 
 ### Phase 10: JSON decoded into `any` prints on every target
 Scheduled from the `WASM fmt` follow-up (quality-speed-size review, `9d35eb9c`), re-probed and widened 2026-12-18.
-- [ ] Task 10.1: Describe the decoder's containers to `fmt`
+- [x] Task 10.1: Describe the decoder's containers to `fmt`
   - Files: `src/lower/fmt-formatters.js`, `src/lower/json-codecs.js`
   - Test: `test/unit/wasm/fmt-any.test.js` (`assertOutput`, both and wasm): `json.Unmarshal` into `any` of `[1,true,null]`, `[1,true]`, `{"k":[1,null]}`; into `map[string]any` (`{"k":[1,2]}`), `[]any` (`[{"k":1}]`) and a struct field `V any`; `fmt.Sprintf("%T %v", b, b)` → `[]interface {} [1]`; decoding in package `a` and printing the returned `any` in `main`; a program with no `any` decode emits no extra lookup case (generated-text assertion)
   - Done when: every `<nil>`/empty row of the `json-any-undescribed` gaps prints Go's output on wasm and js
-- [ ] Task 10.2: `json.Number` in decoded values; docs and ledger
+- [x] Task 10.2: `json.Number` in decoded values; docs and ledger
   - Files: `src/lower/fmt-formatters.js`, `docs/go-compatibility.md`
   - Test: `test/unit/builtins/json.test.js` (both and wasm): `UseNumber` decode of `[1.5]` and `{"n":2}` into `any` → `[1.5]`, `map[n:2]`; `%T` of the element → `json.Number`
   - Done when: no row prints `[object Object]`, the `fmt` of a value in an `any` row (`docs/go-compatibility.md:336`) says values `encoding/json` decodes into `any` print as in Go

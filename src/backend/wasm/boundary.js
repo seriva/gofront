@@ -32,6 +32,7 @@
 //     `memory.buffer`.  Only TypedArrays that already alias that memory (ones
 //     handed out by this facade) may be passed back in.
 
+import { goTypeName } from "../../lower/go-type-name.js";
 import {
 	declaredName,
 	isExported,
@@ -916,7 +917,7 @@ function emptyNeeds() {
 		simd: null, // array desc carrying vectors across the boundary
 		shared: false, // any shared buffer on the surface
 		hasAny: false, // an `any` value crosses the surface
-		anyBoxes: [], // `both` structs convertible across an `any` (see below)
+		anyBoxes: [], // `both`/`wasm` structs convertible across an `any` (see below)
 	};
 }
 
@@ -942,20 +943,34 @@ function collectNeeds(meta) {
 	return needs;
 }
 
-// A `both` struct crossing as `any` arrives as a bare JS object that no
-// `ref.test` can see, so an assertion on it fails.  When an `any` crosses,
-// every exported `both` struct that crosses the boundary cleanly joins the
-// struct surface so its value can be converted (see `addAnyConversionHelpers`).
-// A struct whose fields do not all cross (an unsupported type) keeps crossing
-// raw, as before: adding it here would either fail the build or silently drop
-// the field.  A struct already on the surface (another export takes or returns
-// `*T`, or it is a field of a crossing wasm struct) has already crossed
-// cleanly — its fields were visited, and an unsupported one threw above — so
-// it joins the conversion as is; skipping it here left the any crossing raw
-// for both the pointer and the value form.
+// A struct crossing as `any` arrives as a bare JS object that no `ref.test`
+// can see, so an assertion on it fails.  When an `any` crosses, every exported
+// struct of a `both` or `wasm` package that crosses the boundary cleanly joins
+// the struct surface so its value can be converted (see
+// `addAnyConversionHelpers`): a `both` struct as its JS copy, a `wasm` struct
+// as its handle.  A struct whose fields do not all cross (an unsupported type)
+// keeps crossing raw, as before: adding it here would either fail the build or
+// silently drop the field.  A struct already on the surface (another export
+// takes or returns `*T`, or it is a field of a crossing wasm struct) has
+// already crossed cleanly — its fields were visited, and an unsupported one
+// threw above — so it joins the conversion as is; skipping it here left the
+// any crossing raw for both the pointer and the value form.
+//
+// The value box and typed-nil marker are built here, at needs-collection time,
+// not when the conversion helpers are added: `__ta_fail` is emitted before the
+// helpers and names a value's dynamic type from the iface boxes the module
+// knows, so a box created only then is invisible to it and a failed assertion
+// on a crossing value reads `interface {} is interface {}` instead of naming the
+// type.  Building the box here (before any function body is emitted) keeps the
+// assertion text right even when the wasm side never type-tests the value form.
 function collectAnyBoxes(meta, needs, mod, errors) {
 	for (const s of meta.structs) {
-		if (s.pkgTarget !== "both" || !s.info || s.generic) continue;
+		if (
+			(s.pkgTarget !== "both" && s.pkgTarget !== "wasm") ||
+			!s.info ||
+			s.generic
+		)
+			continue;
 		if (!needs.structs.has(s.name)) {
 			const probeErrors = [];
 			visitStructNeed(
@@ -967,7 +982,21 @@ function collectAnyBoxes(meta, needs, mod, errors) {
 			if (probeErrors.length > 0) continue;
 			visitStructNeed(structDesc(s.info, false), needs, errors, mod);
 		}
-		needs.anyBoxes.push({ name: s.name, info: s.info });
+		let box = [...mod.ifaceBoxTypes.values()].find(
+			(b) =>
+				b.wType?.typeIndex === s.info.typeIndex && b.goType?.kind !== "pointer",
+		);
+		if (!box)
+			box = mod.getIfaceBoxType({
+				kind: "named",
+				name: s.name,
+				_pkgName: s.info.pkgName,
+			});
+		const nilBox = mod.getNilBoxType({
+			kind: "pointer",
+			base: { kind: "named", name: s.name, _pkgName: s.info.pkgName },
+		});
+		needs.anyBoxes.push({ name: s.name, info: s.info, box, nilBox });
 	}
 }
 
@@ -1851,35 +1880,84 @@ export function addBoundaryHelpers(mod, meta) {
 	addAnyConversionHelpers(ctx);
 }
 
-// `any` conversions of `both` structs (needs.anyBoxes): a struct value crossing
-// into wasm as `any` arrives as a bare JS object, which no `ref.test` can see,
-// so a type assertion on it fails.  Each convertible type gets a box-in helper
-// (struct ref -> its iface box, the form a wasm-internal `any` holds) and, for
-// the way back, a tag chain and an unbox helper.  A type the wasm side never
-// boxes has no value assertion to satisfy, so it gets no box helpers; every
-// type still crosses in its pointer form (`*T` lives in `any` as the bare
-// struct ref, a typed nil as its marker), so the tag chain covers the struct
-// type and the typed-nil marker of every candidate.  The marker key mirrors
-// the one a wasm-side assertion builds (see getNilBoxType and `_emitTypeTest`),
-// so both ends share one marker type.
+// The `any` crossing table, in `__anytag` order (scalars first): the JS-side
+// dynamic-type rule for a value crossing into a `wasm` package as `any` (see
+// docs/go-compatibility.md, *Sized numbers in an `any`*).  An integer-valued
+// `number` is `int`, any other `number` is `float64`, a `boolean` is `bool`, a
+// `bigint` is `int64`; a `string` crosses as the bare string it already is and
+// `null`/`undefined` is nil, so neither needs a box.  `anyin` (JS->WASM) boxes
+// each kind as its iface box and `anyout` (WASM->JS) unboxes it back, both
+// reading this table, so the two directions cannot disagree.  Go's `int` crosses
+// as f64 like every other boundary int (see extType), so JS never sees a BigInt
+// for it; `int64` crosses as the bigint it is.  `param`/`result` are the boundary
+// types, `inConv`/`outConv` convert the boundary form to and from the box field.
+const ANY_SCALARS = [
+	{
+		kind: "int",
+		param: "f64",
+		inConv: ["i64.trunc_sat_f64_s"],
+		result: "f64",
+		outConv: ["f64.convert_i64_s"],
+	},
+	{ kind: "float64", param: "f64", inConv: [], result: "f64", outConv: [] },
+	{ kind: "bool", param: "i32", inConv: [], result: "i32", outConv: [] },
+	{ kind: "int64", param: "i64", inConv: [], result: "i64", outConv: [] },
+];
+
+// `any` conversions of crossing structs (needs.anyBoxes: `both` and `wasm`
+// package structs alike): a struct value crossing into wasm as `any` arrives as
+// a bare JS object, which no `ref.test` can see, so a type assertion on it
+// fails.  Each convertible type gets a box-in helper (struct ref -> its iface
+// box, the form a wasm-internal `any` holds) and, for the way back, a tag chain
+// and an unbox helper.  The box is the one a wasm-side type test resolves (see
+// `_emitTypeTest`); when the wasm side has not built one yet (no type test of
+// the value form exists), the boundary builds it under the same key, so a value
+// crossing still asserts and `__ta_fail` names the dynamic type.  Every type
+// still crosses in its pointer form (`*T` lives in `any` as the bare struct
+// ref, a typed nil as its marker), so the tag chain covers the struct type and
+// the typed-nil marker of every candidate.  The marker key mirrors the one a
+// wasm-side assertion builds (see getNilBoxType and `_emitTypeTest`), so both
+// ends share one marker type.
 function addAnyConversionHelpers(ctx) {
-	const { mod, needs, addFunc, get } = ctx;
+	const { mod, needs, addFunc, get, getIn, toExt } = ctx;
 	if (!needs.hasAny) return;
-	const conv = [];
-	for (const cand of needs.anyBoxes) {
-		const box = [...mod.ifaceBoxTypes.values()].find(
-			(b) =>
-				b.wType?.typeIndex === cand.info.typeIndex &&
-				b.goType?.kind !== "pointer",
+	// The crossing table, both directions: each scalar kind crosses in as its
+	// iface box (the form a wasm-internal `any` holds, so a type switch or
+	// assertion sees the Go type) and back out as the JS value of that kind.  The
+	// box is the one the wasm-side type test and assertion resolve
+	// (getIfaceBoxType), so both ends agree on the type.
+	const scalarBoxes = [];
+	for (const s of ANY_SCALARS) {
+		const box = mod.getIfaceBoxType({ kind: "basic", name: s.kind });
+		scalarBoxes.push(box);
+		addFunc(
+			`__anyin_${s.kind}`,
+			[s.param],
+			[EXT],
+			[
+				{ op: "local.get", index: 0 },
+				...s.inConv.map((op) => ({ op })),
+				{ op: "ref.null", heapType: box.tagTypeIndex },
+				{ op: "struct.new", typeIndex: box.typeIndex },
+				{ op: "extern.convert_any" },
+			],
 		);
-		const nilBox = mod.getNilBoxType({
-			kind: "pointer",
-			base: { kind: "named", name: cand.name },
-		});
-		conv.push({ ...cand, box, nilBox });
+		addFunc(
+			`__anyout_${s.kind}`,
+			[EXT],
+			[s.result],
+			[
+				{ op: "local.get", index: 0 },
+				{ op: "any.convert_extern" },
+				{ op: "ref.cast_null", typeIndex: box.typeIndex },
+				{ op: "struct.get", typeIndex: box.typeIndex, fieldIndex: 0 },
+				...s.outConv.map((op) => ({ op })),
+			],
+		);
 	}
-	needs.anyBoxes = conv;
-	if (conv.length === 0) return;
+	// The boxes were built at needs-collection time (see `collectAnyBoxes`) so
+	// `__ta_fail`, emitted earlier, can name a crossing value's dynamic type.
+	const conv = needs.anyBoxes;
 	for (const { name, info, box, nilBox } of conv) {
 		if (box) {
 			addFunc(
@@ -1922,15 +2000,317 @@ function addAnyConversionHelpers(ctx) {
 			],
 		);
 	}
+
+	// Slice and map crossing (needs.anySlices / needs.anyMaps): a slice in an
+	// `any` is the tagged subtype of its slice struct (see getTaggedSliceType),
+	// a map is its iface box (see _isMethodNamedRef).  The facade builds those
+	// forms for the kinds the module knows and reads them back, so a type switch
+	// or assertion sees the Go type.  Only scalar elements cross; a named or
+	// unsupported element keeps crossing raw, as before.  Both lists are snapshotted
+	// so the type registrations the helpers trigger do not extend the walk.
+	const isScalarElem = (d) =>
+		d.k === "bool" ||
+		d.k === "i32" ||
+		d.k === "i64" ||
+		d.k === "f32" ||
+		d.k === "f64" ||
+		d.k === "string";
+	const ident = (s) => s.replace(/[^a-zA-Z0-9_]/g, "_");
+	const anySlices = [];
+	for (const tagged of [...mod.taggedSliceTypes.values()]) {
+		const base = tagged.base;
+		const elemDesc = classifyType(base.elemGoType, mod);
+		if (!isScalarElem(elemDesc)) continue;
+		const is64 = Boolean(elemDesc.is64);
+		const arrTI = base.arrInfo.typeIndex;
+		const sTI = base.typeIndex;
+		const tTI = tagged.typeIndex;
+		const tagTI = tagged.tagTypeIndex;
+		const hn = ident(tagged.key);
+		const sliceRef = refType(sTI);
+		// A nil slice crosses as a tagged empty slice: the empty backing array is
+		// null, so `ref.test` still sees the Go type and `a == nil` stays false.
+		addFunc(
+			`__anyin_sl_${hn}_nil`,
+			[],
+			[EXT],
+			[
+				{ op: "ref.null", heapType: arrTI },
+				{ op: "i32.const", value: 0 },
+				{ op: "i32.const", value: 0 },
+				{ op: "i32.const", value: 0 },
+				{ op: "ref.null", heapType: tagTI },
+				{ op: "struct.new", typeIndex: tTI },
+				{ op: "extern.convert_any" },
+			],
+		);
+		addFunc(
+			`__anyin_sl_${hn}_new`,
+			["i32"],
+			[EXT],
+			[
+				get(0),
+				{ op: "array.new_default", typeIndex: arrTI },
+				{ op: "i32.const", value: 0 },
+				get(0),
+				get(0),
+				{ op: "struct.new", typeIndex: sTI },
+				{ op: "local.set", index: 1 },
+				get(1),
+				{ op: "struct.get", typeIndex: sTI, fieldIndex: 0 },
+				get(1),
+				{ op: "struct.get", typeIndex: sTI, fieldIndex: 1 },
+				get(1),
+				{ op: "struct.get", typeIndex: sTI, fieldIndex: 2 },
+				get(1),
+				{ op: "struct.get", typeIndex: sTI, fieldIndex: 3 },
+				{ op: "ref.null", heapType: tagTI },
+				{ op: "struct.new", typeIndex: tTI },
+				{ op: "extern.convert_any" },
+			],
+			true,
+			[sliceRef],
+		);
+		// The slice header fields are the same indices in the tagged subtype, so the
+		// element store reads the backing array through the base type.
+		addFunc(
+			`__anyin_sl_${hn}_set`,
+			[EXT, "i32", extType(base.elemWType, is64)],
+			[],
+			[
+				...getIn(0, sliceRef),
+				{ op: "struct.get", typeIndex: sTI, fieldIndex: 0 },
+				...getIn(0, sliceRef),
+				{ op: "struct.get", typeIndex: sTI, fieldIndex: 1 },
+				get(1),
+				{ op: "i32.add" },
+				...getIn(2, base.elemWType, is64),
+				{ op: "array.set", typeIndex: arrTI },
+			],
+		);
+		addFunc(
+			`__anyout_sl_${hn}_len`,
+			[EXT],
+			["i32"],
+			[
+				...getIn(0, sliceRef),
+				{ op: "struct.get", typeIndex: sTI, fieldIndex: 2 },
+			],
+		);
+		addFunc(
+			`__anyout_sl_${hn}_isnil`,
+			[EXT],
+			["i32"],
+			[
+				...getIn(0, sliceRef),
+				{ op: "struct.get", typeIndex: sTI, fieldIndex: 0 },
+				{ op: "ref.is_null" },
+			],
+		);
+		addFunc(
+			`__anyout_sl_${hn}_get`,
+			[EXT, "i32"],
+			[extType(base.elemWType, is64)],
+			[
+				...getIn(0, sliceRef),
+				{ op: "struct.get", typeIndex: sTI, fieldIndex: 0 },
+				...getIn(0, sliceRef),
+				{ op: "struct.get", typeIndex: sTI, fieldIndex: 1 },
+				get(1),
+				{ op: "i32.add" },
+				{ op: "array.get", typeIndex: arrTI },
+				...toExt(base.elemWType, is64),
+			],
+		);
+		anySlices.push({
+			hn,
+			elemDesc,
+			tag: goTypeName(tagged.goType),
+			taggedTypeIndex: tTI,
+		});
+	}
+	const anyMaps = [];
+	// The registry merges Go map forms by wasm key type (`map[int]int` and
+	// `map[int64]int` are one `i64:i64` entry), so iterate the Go forms each
+	// entry recorded: every colliding form gets its own tag and box-in helpers
+	// while sharing the entry's runtime (make/set/keys/values).
+	const mapGoForms = [];
+	for (const mapInfo of [...mod.mapTypes.values()]) {
+		const forms = mapInfo.goForms ?? [
+			{ keyGoType: mapInfo.keyGoType, valGoType: mapInfo.valGoType },
+		];
+		for (const form of forms) mapGoForms.push({ mapInfo, ...form });
+	}
+	for (const { mapInfo, keyGoType, valGoType } of mapGoForms) {
+		const keyDesc = classifyType(keyGoType, mod);
+		const valDesc = classifyType(valGoType, mod);
+		if (!isAllowedMapKey(keyDesc) || !isScalarElem(valDesc)) continue;
+		const mapGoType = {
+			kind: "map",
+			key: keyGoType,
+			val: valGoType,
+			value: valGoType,
+		};
+		const box = mod.getIfaceBoxType(mapGoType);
+		const makeIdx = mod.resolveFuncIndex(mapInfo.makeFuncName);
+		const setIdx = mod.resolveFuncIndex(mapInfo.setFuncName);
+		const keysIdx = mod.resolveFuncIndex(mapInfo.keysFuncName);
+		const valuesIdx = mod.resolveFuncIndex(mapInfo.valuesFuncName);
+		const hn = ident(box.key);
+		const keyIs64 = Boolean(keyDesc.is64);
+		const valIs64 = Boolean(valDesc.is64);
+		// A nil map crosses as its box holding a null map ref: `ref.test` still sees
+		// the Go type and `a == nil` stays false, as in Go.
+		addFunc(
+			`__anyin_map_${hn}_nil`,
+			[],
+			[EXT],
+			[
+				zeroInstr(mapInfo.wType),
+				{ op: "ref.null", heapType: box.tagTypeIndex },
+				{ op: "struct.new", typeIndex: box.typeIndex },
+				{ op: "extern.convert_any" },
+			],
+		);
+		const hasRuntime =
+			makeIdx !== null &&
+			setIdx !== null &&
+			keysIdx !== null &&
+			valuesIdx !== null;
+		if (hasRuntime) {
+			addFunc(
+				`__anyin_map_${hn}_new`,
+				["i32"],
+				[EXT],
+				[get(0), { op: "call", funcIndex: makeIdx }, ...toExt(mapInfo.wType)],
+			);
+			addFunc(
+				`__anyin_map_${hn}_set`,
+				[
+					EXT,
+					extType(mapInfo.keyWType, keyIs64),
+					extType(mapInfo.valWType, valIs64),
+				],
+				[],
+				[
+					...getIn(0, mapInfo.wType),
+					...getIn(1, mapInfo.keyWType, keyIs64),
+					...getIn(2, mapInfo.valWType, valIs64),
+					{ op: "call", funcIndex: setIdx },
+				],
+			);
+			addFunc(
+				`__anyin_map_${hn}_box`,
+				[EXT],
+				[EXT],
+				[
+					...getIn(0, mapInfo.wType),
+					{ op: "ref.null", heapType: box.tagTypeIndex },
+					{ op: "struct.new", typeIndex: box.typeIndex },
+					{ op: "extern.convert_any" },
+				],
+			);
+			addFunc(
+				`__anyout_map_${hn}_unbox`,
+				[EXT],
+				[EXT],
+				[
+					...getIn(0, refType(box.typeIndex)),
+					{ op: "struct.get", typeIndex: box.typeIndex, fieldIndex: 0 },
+					...toExt(mapInfo.wType),
+				],
+			);
+			const keySlice = mod.getSliceType(mapInfo.keyGoType);
+			const valSlice = mod.getSliceType(mapInfo.valGoType);
+			const keySliceRef = refType(keySlice.typeIndex);
+			const valSliceRef = refType(valSlice.typeIndex);
+			const keyWType = mapInfo.keyWType;
+			const valWType = mapInfo.valWType;
+			addFunc(
+				`__anyout_map_${hn}_keys`,
+				[EXT],
+				[EXT],
+				[
+					...getIn(0, refType(box.typeIndex)),
+					{ op: "struct.get", typeIndex: box.typeIndex, fieldIndex: 0 },
+					{ op: "call", funcIndex: keysIdx },
+					...toExt(keySliceRef),
+				],
+			);
+			addFunc(
+				`__anyout_map_${hn}_values`,
+				[EXT],
+				[EXT],
+				[
+					...getIn(0, refType(box.typeIndex)),
+					{ op: "struct.get", typeIndex: box.typeIndex, fieldIndex: 0 },
+					{ op: "call", funcIndex: valuesIdx },
+					...toExt(valSliceRef),
+				],
+			);
+			addFunc(
+				`__anyout_map_${hn}_keyslen`,
+				[EXT],
+				["i32"],
+				[
+					...getIn(0, keySliceRef),
+					{ op: "struct.get", typeIndex: keySlice.typeIndex, fieldIndex: 2 },
+				],
+			);
+			addFunc(
+				`__anyout_map_${hn}_keysget`,
+				[EXT, "i32"],
+				[extType(keyWType, keyIs64)],
+				[
+					...getIn(0, keySliceRef),
+					{ op: "struct.get", typeIndex: keySlice.typeIndex, fieldIndex: 0 },
+					...getIn(0, keySliceRef),
+					{ op: "struct.get", typeIndex: keySlice.typeIndex, fieldIndex: 1 },
+					get(1),
+					{ op: "i32.add" },
+					{ op: "array.get", typeIndex: keySlice.arrInfo.typeIndex },
+					...toExt(keyWType, keyIs64),
+				],
+			);
+			addFunc(
+				`__anyout_map_${hn}_valsget`,
+				[EXT, "i32"],
+				[extType(valWType, valIs64)],
+				[
+					...getIn(0, valSliceRef),
+					{ op: "struct.get", typeIndex: valSlice.typeIndex, fieldIndex: 0 },
+					...getIn(0, valSliceRef),
+					{ op: "struct.get", typeIndex: valSlice.typeIndex, fieldIndex: 1 },
+					get(1),
+					{ op: "i32.add" },
+					{ op: "array.get", typeIndex: valSlice.arrInfo.typeIndex },
+					...toExt(valWType, valIs64),
+				],
+			);
+		}
+		anyMaps.push({
+			hn,
+			keyDesc,
+			valDesc,
+			tag: goTypeName(mapGoType),
+			hasRuntime,
+			boxTypeIndex: box.typeIndex,
+		});
+	}
+	needs.anySlices = anySlices;
+	needs.anyMaps = anyMaps;
 	addFunc(
 		"__anytag",
 		[EXT],
 		["i32"],
 		refTestChain(
 			[
+				...scalarBoxes.map((b) => b.typeIndex),
 				...conv.filter((c) => c.box).map((c) => c.box.typeIndex),
 				...conv.map((c) => c.info.typeIndex),
 				...conv.map((c) => c.nilBox.typeIndex),
+				...anySlices.map((s) => s.taggedTypeIndex),
+				...anyMaps.filter((m) => m.hasRuntime).map((m) => m.boxTypeIndex),
 			],
 			(i) => i + 1,
 		),
@@ -2283,6 +2663,38 @@ function ${P}imports(stringTable, extraEnv, tag, write, toStderr) {
 		print(v);
 		flush();
 	};
+	// The reference id fmt_ptr_id numbers, and its hex spelling: print/println
+	// of a reference, slice or interface operand print these ids, not addresses.
+	const pid = (o) => {
+		if (o === null || o === undefined || (typeof o !== "object" && typeof o !== "function")) return 0;
+		const t = globalThis.__fmtptr;
+		let id = t.m.get(o);
+		if (!id) { id = t.n++; t.m.set(o, id); }
+		return id;
+	};
+	const hex = (n) => "0x" + n.toString(16);
+	// A nil reference, slice or interface prints the zero form; a typed-nil box
+	// in an interface is a non-nil interface holding a nil value (value word 0).
+	const isNilMarker = (v) => v.__nilp === true || v.__nilm === true || v.__nm === true || v.__nilf === true;
+	const printText = (v, form) => {
+		if (v === null || v === undefined) return form === 1 ? "(0x0,0x0)" : "0x0";
+		if (form === 1) {
+			let tid = 0;
+			try {
+				const c = v?.constructor;
+				if (c) tid = pid(c);
+			} catch {}
+			return "(" + hex(tid) + "," + hex(isNilMarker(v) ? 0 : pid(v)) + ")";
+		}
+		if (isNilMarker(v)) return "0x0";
+		return hex(pid(v));
+	};
+	const sliceText = (l, c, o) =>
+		o === null || o === undefined ? "[0/0]0x0" : "[" + l + "/" + c + "]" + hex(pid(o));
+	const complexText = (re, im, f32) => {
+		const f = f32 ? Math.fround : (x) => x;
+		return "(" + String(f(re)) + (im < 0 ? "-" : "+") + String(f(Math.abs(im))) + "i)";
+	};
 	let utf8Encoded = null;
 	let convBytes = null, convPos = 0;
 	const env = {
@@ -2352,13 +2764,10 @@ function ${P}imports(stringTable, extraEnv, tag, write, toStderr) {
 		"unicode_to_lower": (r) => { ${unicodeToLowerJs("r")} },
 		"testing_nanotime": () => performance.now() * 1e6,
 		"testing_match": (p, s) => new RegExp(p ?? "").test(s ?? "") ? 1 : 0,
-		"fmt_ptr_id": (o) => {
-			if (o === null || o === undefined || (typeof o !== "object" && typeof o !== "function")) return 0;
-			const t = globalThis.__fmtptr;
-			let id = t.m.get(o);
-			if (!id) { id = t.n++; t.m.set(o, id); }
-			return id;
-		},
+		"fmt_ptr_id": (o) => pid(o),
+		"print_text": (v, form) => printText(v, form),
+		"slice_text": (l, c, o) => sliceText(l, c, o),
+		"complex_text": (re, im, f32) => complexText(re, im, f32),
 		"crypto_rand_u32": () => {
 			const c = typeof crypto !== "undefined" ? crypto : globalThis.crypto;
 			return c?.getRandomValues ? c.getRandomValues(new Uint32Array(1))[0] | 0 : (Math.random() * 4294967296) | 0;
@@ -3147,19 +3556,20 @@ ${backLines.join("\n")}
 }
 
 // The js side of the `any` conversions (see `addAnyConversionHelpers`): a
-// `both` struct instance crossing into wasm as `any` is converted to its iface
-// box on the way in, so the wasm side can assert and dispatch it; a boxed
-// value crossing back out becomes a JS instance again.  A pointer form (`__p`)
-// crosses in as the wasm struct itself (the bare struct ref a wasm-internal
-// `*T` holds), a typed nil as its marker, and crossing back out the bare ref
-// becomes the js instance it came from when one is known (an echo keeps the
-// pointer's identity, so mutating through it reaches the caller's value) or a
-// tagged live view otherwise, and the marker a tagged js nil pointer.  A class
-// the bundle never emits is skipped at build time, so its value keeps crossing
-// raw.
+// struct instance crossing into wasm as `any` is converted to its iface box on
+// the way in, so the wasm side can assert and dispatch it; a boxed value
+// crossing back out becomes a JS value again.  A `both` struct crosses in as a
+// wasm copy of its JS instance; a `wasm` struct handle crosses in as the ref it
+// holds (the call site's value form already cloned it, so the box wraps that
+// clone).  A pointer form (`__p`) crosses in as the wasm struct itself (the
+// bare struct ref a wasm-internal `*T` holds), a typed nil as its marker, and
+// crossing back out the bare ref becomes the js instance it came from when one
+// is known (an echo keeps the pointer's identity, so mutating through it reaches
+// the caller's value) or a tagged live view otherwise — for a `wasm` struct,
+// the handle of the ref — and the marker a tagged js nil pointer.  A class the
+// bundle never emits is skipped at build time, so its value keeps crossing raw.
 function genAnyConversions(out, needs) {
-	const boxes = needs.hasAny ? needs.anyBoxes : [];
-	if (boxes.length === 0) {
+	if (!needs.hasAny) {
 		out.push(
 			`function ${P}anyin(v) { return v === undefined ? null : v; }
 function ${P}anyout(v) { return v; }
@@ -3167,10 +3577,18 @@ function ${P}anyback(pend) {}`,
 		);
 		return;
 	}
+	const boxes = needs.anyBoxes;
+	const hasBoxes = boxes.length > 0;
 	const build = boxes
-		.map(
-			({ name, box }) =>
-				`\ttry { if (typeof ${jsClassName(name)} === "function") ${P}anyinT.push([${jsClassName(name)}, ${box ? `(o) => __w.__anyin_${name}(${P}to_${name}(o, true))` : "null"}, (o, pend) => {
+		.map(({ name, info, box }) => {
+			const cls = jsClassName(name);
+			if (info.pkgTarget === "wasm") {
+				// A handle carries its wasm ref: the value form boxes that ref
+				// (the call site's `__ifv` already cloned it), the pointer form the
+				// ref itself (a wasm-internal `*T` shares it), a typed nil its marker.
+				return `\ttry { if (typeof ${cls} === "function") ${P}anyinT.push([${cls}, ${box ? `(o) => __w.__anyin_${name}(o.__ref)` : "null"}, (o) => o.__nilp === true ? __w.__anynilp_${name}() : o.__ref]); } catch {}`;
+			}
+			return `\ttry { if (typeof ${cls} === "function") ${P}anyinT.push([${cls}, ${box ? `(o) => __w.__anyin_${name}(${P}to_${name}(o, true))` : "null"}, (o, pend) => {
 		if (o.__nilp === true) return __w.__anynilp_${name}();
 		const hit = pend ? pend.get(o) : null;
 		if (hit) return hit[0];
@@ -3178,25 +3596,48 @@ function ${P}anyback(pend) {}`,
 		${P}apr.set(r, o);
 		if (pend) pend.set(o, [r, o, (rr, oo) => ${P}back_${name}(rr, oo)]);
 		return r;
-	}]); } catch {}`,
-		)
+	}]); } catch {}`;
+		})
 		.join("\n");
-	// The tag numbers mirror `__anytag`: the value boxes first, then the bare
-	// struct refs a `*T` crosses as, then the typed-nil markers.
+	// The tag numbers mirror `__anytag`: the scalar boxes first (tags
+	// 1..ANY_SCALARS.length), then the struct value boxes, the bare struct refs a
+	// `*T` crosses as, then the typed-nil markers.
+	const scalarCases = ANY_SCALARS.map((s, i) => {
+		// A bool box holds an i32, which JS sees as 0 or 1; every other kind
+		// crosses back as the JS value it already is (number, number, bigint).
+		const unbox =
+			s.kind === "bool"
+				? `__w.__anyout_${s.kind}(v) !== 0`
+				: `__w.__anyout_${s.kind}(v)`;
+		return `\t\tcase ${i + 1}: return ${unbox};`;
+	}).join("\n");
 	const cases = [];
-	let tag = 0;
-	for (const { name, box } of boxes)
+	let tag = ANY_SCALARS.length;
+	for (const { name, info, box } of boxes)
 		if (box)
 			cases.push(
-				`\t\tcase ${++tag}: return ${P}from_${name}(__w.__anyout_${name}(v));`,
+				info.pkgTarget === "wasm"
+					? `\t\tcase ${++tag}: return ${jsClassName(name)}.__wrap(__w.__anyout_${name}(v));`
+					: `\t\tcase ${++tag}: return ${P}from_${name}(__w.__anyout_${name}(v));`,
 			);
-	for (const { name } of boxes)
+	for (const { name, info } of boxes)
 		cases.push(
-			`\t\tcase ${++tag}: { const h = ${P}apr.get(v); return h !== undefined ? ${P}ptag(h) : ${P}ptag(${P}view_${name}(v)); }`,
+			info.pkgTarget === "wasm"
+				? `\t\tcase ${++tag}: return ${P}ptag(${jsClassName(name)}.__wrap(v));`
+				: `\t\tcase ${++tag}: { const h = ${P}apr.get(v); return h !== undefined ? ${P}ptag(h) : ${P}ptag(${P}view_${name}(v)); }`,
 		);
 	for (const { name } of boxes)
 		cases.push(`\t\tcase ${++tag}: return ${P}typednil_${name}();`);
-	const caseText = cases.join("\n");
+	// Slice and map tags follow the struct tags, mirroring `__anytag` (the tagged
+	// slice subtypes, then the map boxes that have a runtime to read back).
+	const anySlices = needs.anySlices ?? [];
+	const anyMaps = needs.anyMaps ?? [];
+	for (const s of anySlices)
+		cases.push(`\t\tcase ${++tag}: return ${P}anyout_sl_${s.hn}(v);`);
+	for (const mp of anyMaps)
+		if (mp.hasRuntime)
+			cases.push(`\t\tcase ${++tag}: return ${P}anyout_map_${mp.hn}(v);`);
+	const caseText = [scalarCases, cases.join("\n")].filter(Boolean).join("\n");
 	const makers = boxes
 		.map(
 			({ name }) =>
@@ -3212,19 +3653,122 @@ function ${P}typednil_${name}() {
 }`,
 		)
 		.join("\n");
-	out.push(`const ${P}apr = new WeakMap();
-function ${P}anyin(v, pend) {
-	if (v === undefined || v === null) return null;
-	if (typeof v !== "object") return v;
-	if (${P}anyinT === null) ${P}anyinT = ${P}anyinBuild();
+	// Slice and map crossing on the js side (needs.anySlices / needs.anyMaps): a
+	// slice crosses in as its tagged wasm form (built element by element), a map
+	// as its iface box; crossing back each becomes the js array / Map the js
+	// backend already reads, tagged with its Go type name so a js-side assertion
+	// or `%T` sees it.  A narrow slice (`[]uint8`, `[]float32`, …) arrives as a
+	// TypedArray, which `Array.isArray` does not see, so the slice table routes
+	// `ArrayBuffer.isView` values through the same builders (they read `length`
+	// and index, not `Array` methods).  A nil slice or map crosses as the empty
+	// tagged form, so `a == nil` stays false as in Go.
+	const needsAgg = anySlices.length > 0 || anyMaps.some((mp) => mp.hasRuntime);
+	const tagv = needsAgg
+		? `function ${P}tagv(x, t) {
+	if (x !== null && typeof x === "object" && Object.isExtensible(x)) Object.defineProperty(x, "__t", { value: t, configurable: true, writable: true });
+	return x;
+}`
+		: "";
+	const slInFns = anySlices
+		.map(
+			(s) => `function ${P}anyin_sl_${s.hn}(v) {
+	if (v === null || v.__nils === true) return __w.__anyin_sl_${s.hn}_nil();
+	const n = v.length;
+	const r = __w.__anyin_sl_${s.hn}_new(n);
+	for (let i = 0; i < n; i++) __w.__anyin_sl_${s.hn}_set(r, i, ${inExpr(s.elemDesc, "v[i]")});
+	return r;
+}`,
+		)
+		.join("\n");
+	const slOutFns = anySlices
+		.map(
+			(s) => `function ${P}anyout_sl_${s.hn}(v) {
+	if (v == null) return v;
+	if (__w.__anyout_sl_${s.hn}_isnil(v)) return ${P}tagv([], ${JSON.stringify(s.tag)});
+	const n = __w.__anyout_sl_${s.hn}_len(v);
+	const out = new Array(n);
+	for (let i = 0; i < n; i++) out[i] = ${outExpr(s.elemDesc, `__w.__anyout_sl_${s.hn}_get(v, i)`)};
+	return ${P}tagv(out, ${JSON.stringify(s.tag)});
+}`,
+		)
+		.join("\n");
+	const mpInFns = anyMaps
+		.filter((mp) => mp.hasRuntime)
+		.map(
+			(mp) => `function ${P}anyin_map_${mp.hn}(v) {
+	if (v === null || v === undefined || v.__nilm === true) return __w.__anyin_map_${mp.hn}_nil();
+	const entries = v instanceof Map ? v.entries() : Object.entries(v);
+	const size = v instanceof Map ? v.size : Object.keys(v).length;
+	const r = __w.__anyin_map_${mp.hn}_new(size);
+	for (const [k, val] of entries) __w.__anyin_map_${mp.hn}_set(r, ${inExpr(mp.keyDesc, "k")}, ${inExpr(mp.valDesc, "val")});
+	return __w.__anyin_map_${mp.hn}_box(r);
+}`,
+		)
+		.join("\n");
+	const mpOutFns = anyMaps
+		.filter((mp) => mp.hasRuntime)
+		.map(
+			(mp) => `function ${P}anyout_map_${mp.hn}(v) {
+	if (v == null) return v;
+	const r = __w.__anyout_map_${mp.hn}_unbox(v);
+	if (r == null) return ${P}tagv(Object.defineProperties({}, { __map: { value: true }, __nilm: { value: true } }), ${JSON.stringify(mp.tag)});
+	const keys = __w.__anyout_map_${mp.hn}_keys(v);
+	const vals = __w.__anyout_map_${mp.hn}_values(v);
+	const kl = __w.__anyout_map_${mp.hn}_keyslen(keys);
+	const out = new Map();
+	for (let i = 0; i < kl; i++) {
+		const k = ${outExpr(mp.keyDesc, `__w.__anyout_map_${mp.hn}_keysget(keys, i)`)};
+		const val = ${outExpr(mp.valDesc, `__w.__anyout_map_${mp.hn}_valsget(vals, i)`)};
+		out.set(k, val);
+		const p = String(k);
+		if (!(p in out)) out[p] = val;
+	}
+	return ${P}tagv(out, ${JSON.stringify(mp.tag)});
+}`,
+		)
+		.join("\n");
+	const sliceInTable =
+		anySlices.length > 0
+			? `const ${P}sliceIn = {
+${anySlices.map((s) => `	${JSON.stringify(s.tag)}: ${P}anyin_sl_${s.hn}`).join(",\n")}
+};`
+			: "";
+	const mapInTable = anyMaps.some((mp) => mp.hasRuntime)
+		? `const ${P}mapIn = {
+${anyMaps
+	.filter((mp) => mp.hasRuntime)
+	.map((mp) => `	${JSON.stringify(mp.tag)}: ${P}anyin_map_${mp.hn}`)
+	.join(",\n")}
+};`
+		: "";
+	const aggIn = needsAgg
+		? `if (Array.isArray(v) || ArrayBuffer.isView(v)) {
+	const st = v.__t;
+	if (typeof st === "string") { const fn = ${P}sliceIn[st]; if (fn) return fn(v); }
+	return v;
+}
+if (v.__map === true || v.__nilm === true) {
+	const st = v.__t;
+	if (typeof st === "string") { const fn = ${P}mapIn[st]; if (fn) return fn(v); }
+	return v;
+}`
+		: "";
+	// The crossing table on the js side: an integer-valued number is `int`, any
+	// other number is `float64`, a boolean is `bool`, a bigint is `int64` — each
+	// boxes as its wasm iface box (`__anyin_<kind>`); a string crosses as the bare
+	// string it already is and null/undefined is nil, so neither is routed.  The
+	// struct table below only exists when a crossing struct is convertible
+	// (hasBoxes).
+	const structIn = hasBoxes
+		? `if (${P}anyinT === null) ${P}anyinT = ${P}anyinBuild();
 	if (v.__p === true || v.__nilp === true) {
 		for (const [cls, , mkp] of ${P}anyinT) if (v instanceof cls) return mkp(v, pend);
 		return v;
 	}
-	for (const [cls, mkv] of ${P}anyinT) if (mkv && v instanceof cls) return mkv(v);
-	return v;
-}
-let ${P}anyinT = null;
+	for (const [cls, mkv] of ${P}anyinT) if (mkv && v instanceof cls) return mkv(v);`
+		: "";
+	const boxRuntime = hasBoxes
+		? `let ${P}anyinT = null;
 function ${P}anyinBuild() {
 	const t = [];
 	${P}anyinT = t;
@@ -3235,8 +3779,32 @@ ${build}
 // instance it came from, so a mutation through the pointer reaches the caller.
 function ${P}anyback(pend) {
 	for (const e of pend.values()) e[2](e[0], e[1]);
+}`
+		: `function ${P}anyback(pend) {}`;
+	out.push(`${
+		hasBoxes
+			? `const ${P}apr = new WeakMap();
+`
+			: ""
+	}function ${P}anyin(v, pend) {
+	if (v === undefined || v === null) return null;
+	if (typeof v === "number") return Number.isInteger(v) ? __w.__anyin_int(v) : __w.__anyin_float64(v);
+	if (typeof v === "boolean") return __w.__anyin_bool(v ? 1 : 0);
+	if (typeof v === "bigint") return __w.__anyin_int64(v);
+	if (typeof v !== "object") return v;
+${aggIn}
+${structIn}
+	return v;
 }
+${boxRuntime}
 ${makers}
+${tagv}
+${sliceInTable}
+${mapInTable}
+${slInFns}
+${mpInFns}
+${slOutFns}
+${mpOutFns}
 function ${P}anyout(v) {
 	if (v === null || v === undefined) return v;
 	if (typeof v !== "object") return v;

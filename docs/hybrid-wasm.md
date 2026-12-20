@@ -5,9 +5,9 @@ covers how to pick a target, what the compiler enforces, how values cross the bo
 and what is not supported yet. For the motivation and benchmark numbers see
 [The Hybrid Architecture](../README.md#the-hybrid-architecture-js--wasmgc) in the README.
 
-> **Runtime requirement:** WasmGC needs Node ≥ 22 or a recent Chrome, Firefox or Safari.
-> GoFront needs Node.js 20.19+ or 22.13+; pure-JS projects (no `wasm`/`both` packages)
-> work on that minimum without needing Node 22.
+> **Runtime requirement:** GoFront needs Node.js 22.13+. Building WebAssembly packages
+> needs Node.js 25+ (WasmGC and exnref exception handling) or a recent Chrome, Firefox or
+> Safari; pure-JS projects (no `wasm`/`both` packages) work on 22.13.
 
 ---
 
@@ -214,7 +214,7 @@ an untyped import reports `'zzz.T' is only available in js packages`.
 |---|---|
 | `bool`, `float32`, `float64`, narrow ints, `int`/`uint` | Converted directly as JS `Number`. |
 | `int64`, `uint64` | Passed as JS `BigInt` across the boundary (matching WebAssembly JS API `i64`). |
-| `string`, `any` | Passed through. A `both` struct held in an `any` crosses converted — its value as its interface box, a `*T` as the struct itself (a typed nil as its marker) — so a WASM package can type-assert either form to its type; pointers keep their identity across the round trip. |
+| `string`, `any` | A `string` crosses through unchanged. An `any` boxes its value by dynamic type: an integer-valued `number` becomes `int` and any other `number` becomes `float64` (a `bigint` becomes `int64`), a `bool` becomes `bool`. A `both` struct crosses as its interface box and a `*T` as the struct itself (a typed nil as its marker); a `wasm` struct or `*T` crosses as its handle ref, so a WASM package can type-assert either form and pointers keep their identity across the round trip. A slice of scalars or a map keyed by string, number or bool crosses boxed and reads back with its elements and entries; a nil slice or map crosses as the empty tagged form, so `a == nil` stays false as in Go. Values returned to JavaScript arrive as the values they hold. |
 | Struct from a `both` package (`T`, `*T`) | Copied into its JS class. `*T` parameters are written back after the call. |
 | Struct from a `wasm` package (`T`, `*T`) | Opaque **handle** class with stable identity. Scalar fields are read/written through accessors; aggregate fields (`b.Pos.X = 1`, `b.Tags[0] = 2`) are live views, so writes reach WASM memory. |
 | `[]T`, `[N]T` | Copied element-wise in both directions. TypedArray inputs (`Float32Array`, `Int32Array`, …) are accepted. |
@@ -316,7 +316,7 @@ for (let i = 0; i < sim.Positions.length; i += 2) {
   - An out-of-range offset panics with an index-out-of-range error on both backends.
 - **Lowering & Semantics:**
   - **WASM:** compiles directly to unboxed `v128` locals, parameters, and struct fields using `0xFD` opcodes.
-  - **Value semantics:** `F32x4` and `Mask32x4` are ordinary values: struct fields, array and slice elements, map keys and values, generic type arguments, closure captures, and values stored in `any`. `==` and `!=` compare lane by lane on vector operands and on structs and arrays containing them (`NaN != NaN`, `-0 == +0`), and `fmt` prints `[1 2 3 4]` for `%v` and `%+v`, and `simd.F32x4{1, 2, 3, 4}` for `%#v`. Converting a vector to `any` inside an expression (`any(v) == any(v)`), comparing a vector with an `any` (`v == a`), and taking the address of a vector (`&v`) are not supported and currently produce an invalid WebAssembly module instead of a compile error; two `any` variables holding vectors compare by identity in JavaScript.
+  - **Value semantics:** `F32x4` and `Mask32x4` are ordinary values: struct fields, array and slice elements, map keys and values, generic type arguments, closure captures, and values stored in `any`. `==` and `!=` compare lane by lane on vector operands and on structs and arrays containing them (`NaN != NaN`, `-0 == +0`), and `fmt` prints `[1 2 3 4]` for `%v` and `%+v`, and `simd.F32x4{1, 2, 3, 4}` for `%#v`. Converting a vector to `any` (`any(v) == any(v)`), comparing a vector with an `any` (`v == a`) and taking its address (`&v`) work on both backends; two `any` values holding equal vectors compare equal on both backends.
   - **JS:** compiles to frozen 4-element arrays using `Math.fround` per lane for bit-level 32-bit float parity.
   - **Boundary:** an `F32x4` crosses the JS↔WASM boundary as a copied 4-element `Float32Array` and a `Mask32x4` as a 4-element array of booleans, in exported function parameters and results and in exported struct fields. In `wasm` packages a `[]F32x4` crosses as one copied `Float32Array` of `4n` floats; in `both` packages, which run as plain JavaScript, it stays an array of 4-element arrays. A `[]Mask32x4` crosses as an array of boolean arrays. Vectors live in garbage-collected memory, so they cannot be viewed zero-copy from JavaScript; move bulk data through `gofront/shared.Float32` buffers.
 - **Performance:**
@@ -393,8 +393,9 @@ deleted.
 | `wasm` | Inside the linked `app.wasm`, `t.Run` subtests included | `pkg` |
 | `both` | Twice — once per backend; both must pass | `pkg [js]` and `pkg [wasm]` |
 
-Running `wasm`/`both` tests needs Node 22+ (WasmGC); older runtimes fail the build step
-with `running wasm packages requires Node 22+ (WasmGC)` and a `--js-only` hint.
+Running `wasm`/`both` tests needs Node 25+ (WasmGC and exnref exception handling); older
+runtimes fail the build step with `building wasm packages requires Node 25+ …` and a
+`--js-only` hint.
 
 A `both` package whose two copies disagree therefore fails its own test suite, which is the
 main guard that strict numeric mode is doing its job.

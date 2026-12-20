@@ -1,4 +1,5 @@
 // GoFront test helpers — shared across all test files
+import { spawnSync } from "node:child_process";
 import {
 	appendFileSync,
 	mkdirSync,
@@ -1077,6 +1078,23 @@ function runTest(slot, name, fn) {
 // Tests run one at a time. While no async test is outstanding a test runs at
 // registration, so a file of sync tests behaves as before; once one is, every
 // later test waits its turn behind it.
+// The Go toolchain the Go-backed fuzz tests judge their baselines with.
+// Under GOFRONT_REQUIRE_GO=1 a missing `go` registers one failing test that
+// names the toolchain, so CI never hides it; without the variable the
+// Go-backed tests register nothing, as they always have.
+export function requireGo() {
+	if (spawnSync("go", ["version"]).status === 0) return true;
+	if (process.env.GOFRONT_REQUIRE_GO === "1") {
+		test("the Go toolchain is installed", () => {
+			assert(
+				false,
+				"Go toolchain required: `go` is not on PATH (GOFRONT_REQUIRE_GO=1); install Go, or run without the variable to skip the Go-backed tests",
+			);
+		});
+	}
+	return false;
+}
+
 export function test(name, fn) {
 	installExitHook();
 	if (seenTestNames.has(name)) {

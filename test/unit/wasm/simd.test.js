@@ -1240,6 +1240,30 @@ func main() {
 	}
 });
 
+test("vector values convert to any, compare with any and take an address on js and wasm", async () => {
+	await assertOutput(
+		`package main
+
+import (
+	"fmt"
+	"gofront/simd"
+)
+
+func main() {
+	v := simd.Splat(1)
+	fmt.Println(any(v) == any(v))
+	var a any = v
+	fmt.Println(v == a)
+	p := &v
+	p.Add(v)
+	fmt.Println(p.Sum())
+}
+`,
+		"true\ntrue\n4\n",
+		{ targets: ["js", "wasm"] },
+	);
+});
+
 section("WASM SIMD — memory helpers and slice transport");
 
 for (const target of ["wasm", "js"]) {
@@ -1396,6 +1420,26 @@ func Run() (int32, float32, float32) {
 		["Run"],
 	);
 	assertDeep(res.mod.Run(), [0, 0, 3]);
+});
+
+test("a package-level simd value builds its zero or initializer on wasm and js", async () => {
+	await assertOutput(
+		`package main
+
+import "gofront/simd"
+
+var zero simd.F32x4
+var zeroMask simd.Mask32x4
+var made = simd.NewF32x4(1, 2, 3, 4)
+var splat = simd.Splat(3)
+
+func main() {
+	println(zero.Sum(), zeroMask.All(), made.Sum(), splat.Sum())
+}
+`,
+		"0 false 10 12\n",
+		{ targets: ["js", "wasm"] },
+	);
 });
 
 test("simd package functions used as values behave the same on js and wasm", async () => {
@@ -1642,4 +1686,45 @@ func Run() float32 {
 		const { exports } = runWasm(res.wasm, { stringTable: res.stringTable });
 		assertEqual(exports.Run(), 20);
 	}
+});
+
+test("an aliased gofront/simd import binds the namespace on js and wasm", async () => {
+	await assertOutput(
+		`package main
+
+import s "gofront/simd"
+
+func main() {
+	sp := s.Splat
+	println(sp(2).Sum())
+}
+`,
+		"8\n",
+		{ targets: ["js", "wasm"] },
+	);
+});
+
+test("a dot import of gofront/simd reports the stdlib diagnostic at the import", () => {
+	const c = compile(`package main
+
+import . "gofront/simd"
+
+func main() {
+	println(Splat(2).Sum())
+}
+`);
+	assertErrorContains(
+		c.errors,
+		"dot-import of 'gofront/simd' is not supported",
+	);
+});
+
+test("gofront/simd without an import names no package", () => {
+	const c = compile(`package main
+
+func main() {
+	println(simd.Splat(2).Sum())
+}
+`);
+	assertErrorContains(c.errors, "simd");
 });

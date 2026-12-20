@@ -94,10 +94,7 @@ export function toWasmType(goType, checker = null, mod = null) {
 
 	if (
 		goType.kind === "simd" ||
-		(goType.kind === "named" &&
-			(goType.name === "simd.F32x4" ||
-				goType.name === "F32x4" ||
-				goType.underlying?.kind === "simd"))
+		(goType.kind === "named" && goType.underlying?.kind === "simd")
 	) {
 		return "v128";
 	}
@@ -131,9 +128,6 @@ export function toWasmType(goType, checker = null, mod = null) {
 
 	// TypeName AST node
 	if (goType.kind === "TypeName" || goType.kind === "Ident") {
-		if (goType.name === "simd.F32x4" || goType.name === "F32x4") {
-			return "v128";
-		}
 		const struct = mod?.getStructType(goType.name);
 		if (struct) {
 			// The complex types are registered as structs; keep their name so
@@ -148,16 +142,20 @@ export function toWasmType(goType, checker = null, mod = null) {
 		if (resolved) {
 			return toWasmType(resolved, checker, mod);
 		}
+		// A vector name the table does not carry: a local package's own F32x4
+		// is always registered as a struct above, so the name is the vector's.
+		if (goType.name === "simd.F32x4" || goType.name === "F32x4") {
+			return "v128";
+		}
 		return toWasmType({ kind: "basic", name: goType.name }, checker, mod);
 	}
 
 	// Unwrap named types
 	if (goType.kind === "named") {
-		if (
-			goType.name === "simd.F32x4" ||
-			goType.name === "F32x4" ||
-			goType.underlying?.kind === "simd"
-		) {
+		// The type's kind, never its name: a local package may declare its own
+		// F32x4 struct. A bare receiver (no underlying) resolves through the
+		// checker's table in resolveUnderlying below.
+		if (goType.underlying?.kind === "simd") {
 			return "v128";
 		}
 		// An instance written `Box[int]` is the monomorphised struct `Box$int`.
@@ -801,10 +799,11 @@ export function resolvedType(goType, checker = null) {
 	return namedBase(t, checker);
 }
 
-// Slices, maps, funcs, complex numbers and pointers are reference values that
-// an assignment through a pointer replaces (a nil map becomes a new one,
-// `*pp = q` repoints `p`, `*pf = fn` stores a closure), unlike structs and
-// arrays, whose pointer is the value's own reference.
+// Slices, maps, funcs, complex numbers, shared buffers and pointers are
+// reference values that an assignment through a pointer replaces (a nil map
+// becomes a new one, `*pp = q` repoints `p`, `*pf = fn` stores a closure,
+// `*pb = other` repoints a shared buffer), unlike structs and arrays, whose
+// pointer is the value's own reference.
 function isReplaceableRef(goType, checker) {
 	const t = resolvedType(goType, checker);
 	return (
@@ -813,14 +812,15 @@ function isReplaceableRef(goType, checker) {
 		isFuncType(goType, checker) ||
 		isComplex(t) ||
 		t?.kind === "pointer" ||
-		t?.kind === "PointerType"
+		t?.kind === "PointerType" ||
+		getSharedInfo(goType, checker) !== null
 	);
 }
 
 export function isScalarType(goType, checker = null, mod = null) {
 	if (!goType) return false;
-	// A slice or map is a pointee "scalar": the pointer to it is a
-	// box, so the pointee can be replaced (`*p = make(...)`).
+	// A slice, map or shared buffer is a pointee "scalar": the pointer to it
+	// is a box, so the pointee can be replaced (`*p = make(...)`).
 	if (isReplaceableRef(goType, checker)) return true;
 	if (
 		isStructType(goType, checker, mod) ||

@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"strings"
+	"gofront/shared"
+	"gofront/simd"
 )
 
 func main() {

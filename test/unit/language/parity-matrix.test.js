@@ -1,73 +1,110 @@
 // test/unit/language/parity-matrix.test.js
-// Conformance and parity matrix generated from docs/language-support.md.
-// Walks the Core language, Types, Control flow, and Expressions tables,
-// compiling and running each fixture as a `both` package.
+// Conformance and parity matrix generated from docs/language-support.md and
+// docs/go-compatibility.md. Walks the Core language, Types, Control flow and
+// Expressions tables, compiling and running each fixture as a `both` package,
+// and the "What's not implemented" table, checking each row's diagnostic.
 
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { compileWasm } from "../../../src/compiler.js";
+import { CompileError } from "../../../src/compiler.js";
+import { ParseError } from "../../../src/parser/index.js";
 import {
 	assertEqual,
 	assertProgramOutput,
 	compile,
 	compileHybrid,
+	compileWasm,
 	section,
 	test,
 } from "../helpers.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DOC_PATH = path.resolve(__dirname, "../../../docs/language-support.md");
 
-const docContent = fs.readFileSync(DOC_PATH, "utf8");
-
-const startMarker = "### Core language";
-const endMarker = "### Standard library shims";
-const startIndex = docContent.indexOf(startMarker);
-const endIndex = docContent.indexOf(endMarker);
-if (startIndex === -1 || endIndex === -1) {
-	throw new Error(
-		"Could not find parity matrix tables in docs/language-support.md",
-	);
-}
-
-const tableSection = docContent.slice(startIndex, endIndex);
-const lines = tableSection.split("\n");
+// The tracked table sections. Every row must carry a `fixture:` or
+// `no-fixture:` annotation; an unannotated row fails the file. `target` is
+// the package target the first compile of a diagnostic fixture uses (`null`
+// leaves the source's own target); the go-compatibility rows assert on
+// `both` packages because the `time.Sleep` row is about `wasm`/`both`
+// packages, where `time.Sleep` is js-only.
+const SOURCES = [
+	{
+		doc: "docs/language-support.md",
+		startMarker: "### Core language",
+		endMarker: "### Standard library shims",
+		target: null,
+	},
+	{
+		doc: "docs/go-compatibility.md",
+		startMarker: "### What's not implemented",
+		endMarker: "### Standard library boundaries",
+		target: "both",
+	},
+];
 
 const parsedRows = [];
 const skippedRows = [];
-let currentTable = "";
 
-for (const line of lines) {
-	const trimmed = line.trim();
-	if (trimmed.startsWith("### ")) {
-		currentTable = trimmed.slice(4).trim();
-		continue;
-	}
-	if (
-		!trimmed.startsWith("|") ||
-		trimmed.includes("|---|") ||
-		trimmed.toLowerCase().includes("| feature | status |")
-	) {
-		continue;
+for (const source of SOURCES) {
+	const docPath = path.resolve(__dirname, "../../../", source.doc);
+	const docContent = fs.readFileSync(docPath, "utf8");
+	const startIndex = docContent.indexOf(source.startMarker);
+	const endIndex = docContent.indexOf(source.endMarker);
+	if (startIndex === -1 || endIndex === -1) {
+		throw new Error(`Could not find parity matrix tables in ${source.doc}`);
 	}
 
-	const match = trimmed.match(
-		/^\|\s*([^|]+?)\s*\|\s*([^|]*?)\s*<!--\s*(fixture|no-fixture):\s*(.*?)\s*-->\s*\|$/,
-	);
-	if (!match) {
-		throw new Error(`Unannotated row in ${currentTable}: ${trimmed}`);
-	}
+	const lines = docContent.slice(startIndex, endIndex).split("\n");
+	let currentTable = "";
 
-	const [, feature, status, kind, rawPayload] = match;
-	const row = {
-		table: currentTable,
-		feature: feature.trim(),
-		status: status.trim(),
-		kind,
-		payload: rawPayload.trim(),
-	};
-	parsedRows.push(row);
+	for (const line of lines) {
+		const trimmed = line.trim();
+		if (trimmed.startsWith("### ")) {
+			currentTable = trimmed.slice(4).trim();
+			continue;
+		}
+		if (!trimmed.startsWith("|") || trimmed.includes("|---|")) {
+			continue;
+		}
+		if (trimmed.toLowerCase().startsWith("| feature |")) continue;
+		// The fixture payload may contain `|` (e.g. `||`), so the cells are
+		// everything before the annotation comment; the annotation sits in the
+		// last cell.
+		const match = trimmed.match(
+			/^\|\s*(.*?)\s*<!--\s*(fixture|no-fixture):\s*(.*?)\s*-->\s*\|$/,
+		);
+		if (!match) {
+			throw new Error(`Unannotated row in ${currentTable}: ${trimmed}`);
+		}
+		const cells = match[1].split("|").map((cell) => cell.trim());
+		if (!cells[0]) {
+			throw new Error(
+				`Row without a feature cell in ${currentTable}: ${trimmed}`,
+			);
+		}
+		const [, , kind, rawPayload] = match;
+		parsedRows.push({
+			table: currentTable,
+			feature: cells[0],
+			target: source.target,
+			kind,
+			payload: rawPayload.trim(),
+		});
+	}
+}
+
+// Text of the errors a compile reports. `compileWasm` parses before it
+// compiles, so a parse error reaches it as a throw: a user diagnostic
+// (`ParseError`, `CompileError`) is the fixture's result, and anything else
+// is a compiler crash that fails the test.
+function compileErrors(compile) {
+	try {
+		const res = compile();
+		return (res.errors ?? []).map((e) => e.message).join("\n");
+	} catch (e) {
+		if (e instanceof ParseError || e instanceof CompileError) return e.message;
+		throw e;
+	}
 }
 
 // Group rows by table for section headers
@@ -121,14 +158,13 @@ for (const [tableName, rows] of tables) {
 			if (process.env.TEST_PENDING === "1") {
 				test(`[PENDING] ${row.feature}`, () => {
 					if (isDiagnostic) {
-						const jsRes = compile(code, { strict: true });
-						const wasmRes = compileWasm(code);
-						const jsErrors = (jsRes.errors ?? [])
-							.map((e) => e.message)
-							.join("\n");
-						const wasmErrors = (wasmRes.errors ?? [])
-							.map((e) => e.message)
-							.join("\n");
+						const jsErrors = compileErrors(() =>
+							compile(code, {
+								strict: true,
+								...(row.target ? { target: row.target } : {}),
+							}),
+						);
+						const wasmErrors = compileErrors(() => compileWasm(code));
 						if (
 							!jsErrors.includes(expectedDiag) ||
 							!wasmErrors.includes(expectedDiag)
@@ -148,12 +184,13 @@ for (const [tableName, rows] of tables) {
 
 		test(row.feature, () => {
 			if (isDiagnostic) {
-				const jsRes = compile(code, { strict: true });
-				const wasmRes = compileWasm(code);
-				const jsErrors = (jsRes.errors ?? []).map((e) => e.message).join("\n");
-				const wasmErrors = (wasmRes.errors ?? [])
-					.map((e) => e.message)
-					.join("\n");
+				const jsErrors = compileErrors(() =>
+					compile(code, {
+						strict: true,
+						...(row.target ? { target: row.target } : {}),
+					}),
+				);
+				const wasmErrors = compileErrors(() => compileWasm(code));
 				if (!jsErrors.includes(expectedDiag)) {
 					throw new Error(
 						`JS did not produce expected diagnostic "${expectedDiag}": ${jsErrors}`,
@@ -239,10 +276,10 @@ func main() {
 
 section("Parity Matrix — Summary");
 
-test("parity matrix completeness: all 55 rows parsed and covered", () => {
-	assertEqual(parsedRows.length, 55);
+test("parity matrix completeness: all 59 rows parsed and covered", () => {
+	assertEqual(parsedRows.length, 59);
 	console.log(
-		`\n── Parity Matrix: 55 rows parsed (42 active, ${skippedRows.length} skipped/pending) ──`,
+		`\n── Parity Matrix: ${parsedRows.length} rows parsed (${parsedRows.length - skippedRows.length} active, ${skippedRows.length} skipped/pending) ──`,
 	);
 	for (const skip of skippedRows) {
 		console.log(`  - [${skip.table}] ${skip.feature}: ${skip.reason}`);

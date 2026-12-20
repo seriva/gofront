@@ -100,6 +100,26 @@ const ENSURE = "{{ensure}}";
 // The key the lookup registers under: a hash of the generated source.
 const KEY = "{{key}}";
 
+// The types internal/jsonrt's decoder boxes into `any` (`Dec.Any`, see
+// `decodesIntoAny` in src/lower/json-codecs.js): a decoded value reaches fmt
+// through an interface, and the lookup of a package that decodes into `any`
+// describes them as it describes the package's own boxed types.  `json.Number`
+// is `encoding/json`'s alias of the runtime's named string, so the generated
+// file spells it through the package's own import of encoding/json.
+const JSON_ANY_TYPES = [
+	{ kind: "slice", elem: ANY },
+	{
+		kind: "map",
+		key: { kind: "basic", name: "string" },
+		value: ANY,
+	},
+	{
+		kind: "named",
+		name: "json.Number",
+		underlying: { kind: "basic", name: "string" },
+	},
+];
+
 // The stem of the names the generated file gives local `.d.ts` types (see
 // `spellNamespace`): its leading `_` keeps it unexported under Go's rule.
 const HOST_NAME = "_gf_dts_";
@@ -187,12 +207,17 @@ class FmtGen extends TypeSpeller {
 		programs,
 		formatted = false,
 		deps = [],
+		decodesAny = false,
 	) {
 		super(pkgName, qualifiers, programs, checker);
 		// The programs of the local packages this one imports: they box types
 		// into `any` and `error` that reach this package's formatting only
 		// through those interfaces.
 		this.depPrograms = deps;
+		// The JSON decoder boxes map[string]any, []any and json.Number into a
+		// target that can hold `any` (see `decodesIntoAny`): this package's
+		// lookup describes those values.
+		this.decodesAny = decodesAny;
 		// The type declarations inside their functions: such a type cannot be
 		// named here.
 		this.depLocalDecls = new Set();
@@ -690,6 +715,10 @@ class FmtGen extends TypeSpeller {
 					base: t,
 				});
 		};
+		// The decoder's own boxed types, added first: a program that mentions
+		// []any, map[string]any or json.Number itself gets the same case from
+		// its own types, and the decoded value must print the same way.
+		if (this.decodesAny) for (const t of JSON_ANY_TYPES) add(t, true);
 		for (const { type, node, via } of collectProgramTypes(
 			this.programs,
 			this.checker,
@@ -1005,8 +1034,19 @@ export function generateFmtFormatters(
 	// encoding/json names the type of a target that is not a pointer with %T,
 	// an operand that arrives through an interface.
 	const usesJson = hasJsonTargetNotPointer(programs);
+	// The decoder boxes map[string]any, []any and json.Number into a target
+	// that can hold `any` (src/lower/json-codecs.js decides when and writes
+	// the answer through the options): the lookup of a package that decodes
+	// into `any` describes those values wherever they print, including through
+	// another package's fmt call, because the registry is process-wide.
+	const decodesAny = options.decodesAny === true;
 	const testing = findTestingCalls(programs);
-	if (sites.length + values.length === 0 && !usesJson && !testing.calls)
+	if (
+		sites.length + values.length === 0 &&
+		!usesJson &&
+		!testing.calls &&
+		!decodesAny
+	)
 		return null;
 	const qualifiers = new Map();
 	const gen = new FmtGen(
@@ -1016,10 +1056,11 @@ export function generateFmtFormatters(
 		programs,
 		testing.formatted || sites.some((s) => isFormatted(s.call.func.field)),
 		importedPrograms(programs, options.userUnits ?? []),
+		decodesAny,
 	);
 	const diagnostics = [];
 	const marks = [];
-	let lookup = values.length > 0 || usesJson || testing.calls;
+	let lookup = values.length > 0 || usesJson || testing.calls || decodesAny;
 	for (const { call, program } of sites) {
 		// Parsed trees outlive a build: forget how an earlier build wrapped it.
 		delete call.func._genEntry;

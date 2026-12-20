@@ -1,6 +1,8 @@
 // GoFront test suite — conformance audit against Go (test/fuzz/conformance-go.js)
 // The marker, baseline and tagging checks need no Go toolchain; the tests
-// that run Go's type checker are skipped when `go` is not on PATH.
+// that run Go's type checker register nothing when `go` is not on PATH — and
+// fail the run under GOFRONT_REQUIRE_GO=1 (`requireGo`), so CI cannot hide a
+// missing toolchain.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -22,6 +24,7 @@ import {
 	assertContains,
 	assertEqual,
 	ROOT,
+	requireGo,
 	section,
 	test,
 	withTempDir,
@@ -29,7 +32,6 @@ import {
 
 const AUDIT = join(ROOT, "test", "fuzz", "conformance-go.js");
 const BASELINE = join(ROOT, "test", "fuzz", "conformance-go-baseline.txt");
-const HAS_GO = spawnSync("go", ["version"]).status === 0;
 
 const go = (line, msg, extra = {}) => ({
 	file: "main.go",
@@ -249,7 +251,7 @@ test("every baseline entry names a marker line of a case and carries a root tag"
 	}
 });
 
-if (HAS_GO) {
+if (requireGo()) {
 	section("Conformance audit — Go");
 
 	test("the Go oracle returns every error of a program in position order", () => {

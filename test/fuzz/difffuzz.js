@@ -1374,3 +1374,7 @@ for (let b = 0; b < BATCHES; b++) {
 console.log(
 	`\n${totalCases} cases, ${findings} distinct findings, ${goRejects} batches rejected by Go. Repros in ${OUT}`,
 );
+// A finding is a miscompile of a valid Go program: the run must fail so the
+// nightly workflow (and any CI step running the fuzzer) goes red and keeps the
+// shrunk repros it wrote to OUT.
+if (findings) process.exit(1);

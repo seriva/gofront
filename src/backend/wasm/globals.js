@@ -97,7 +97,7 @@ function _isPointerGoType(t, mod) {
 function _zeroStructConst(structInfo, mod) {
 	const out = [];
 	for (const f of structInfo.fields) {
-		const zero = _zeroFieldConst(f, mod);
+		const zero = zeroConst(f.wType, f.goType, mod);
 		if (!zero) return null;
 		out.push(...zero);
 	}
@@ -105,26 +105,29 @@ function _zeroStructConst(structInfo, mod) {
 	return out;
 }
 
-function _zeroFieldConst(f, mod) {
-	const w = f.wType;
-	if (w === "i64") return [{ op: "i64.const", value: 0n }];
-	if (w === "f32" || w === "f64") return [{ op: `${w}.const`, value: 0 }];
-	if (w === "v128") return [{ op: "v128.const", bytes: new Array(16).fill(0) }];
-	if (w === "externref") return [{ op: "ref.null", heapType: "extern" }];
-	if (w === "anyref") return [{ op: "ref.null", heapType: "any" }];
-	if (typeof w !== "object" || w === null)
+// The one constant-expression zero builder for every Wasm value type:
+// package globals, struct fields and array elements alike.  Null when no
+// constant expression can build the zero (a nested array too large to inline).
+function zeroConst(wType, goType, mod) {
+	if (wType === "i64") return [{ op: "i64.const", value: 0n }];
+	if (wType === "f32" || wType === "f64")
+		return [{ op: `${wType}.const`, value: 0 }];
+	if (wType === "v128")
+		return [{ op: "v128.const", bytes: new Array(16).fill(0) }];
+	if (wType === "externref") return [{ op: "ref.null", heapType: "extern" }];
+	if (wType === "anyref") return [{ op: "ref.null", heapType: "any" }];
+	if (typeof wType !== "object" || wType === null)
 		return [{ op: "i32.const", value: 0 }];
-	const ti = w.typeIndex;
+	const ti = wType.typeIndex;
 	const slice = typeof ti === "number" ? mod.getSliceTypeByIndex(ti) : null;
 	if (slice) return [{ op: "global.get", index: slice.emptyGlobalIndex }];
-	if (typeof ti === "number" && !_isPointerGoType(f.goType, mod)) {
+	if (typeof ti === "number" && !_isPointerGoType(goType, mod)) {
 		for (const s of mod.structTypes.values())
 			if (s.typeIndex === ti) return _zeroStructConst(s, mod);
 		// An array field is a value: a null ref would trap on first use.
-		if (_arrayShape(f.goType, mod.checker))
-			return _zeroArrayConst(f.goType, mod);
+		if (_arrayShape(goType, mod.checker)) return _zeroArrayConst(goType, mod);
 	}
-	return [{ op: "ref.null", heapType: ti ?? "any" }];
+	return [{ op: "ref.null", heapType: ti ?? wType.heapType ?? "any" }];
 }
 
 // Length and element type of an array type (checker type, AST node or name).
@@ -255,65 +258,16 @@ export function _collectPackageGlobals(progs, mod, checker) {
 					const wType = toWasmType(rawType, checker, mod);
 					const gIdx = mod.globals.length;
 					let needsRuntimeZero = false;
-					let initInsts = [{ op: `${wType}.const`, value: 0 }];
-					if (wType === "i64") initInsts = [{ op: "i64.const", value: 0n }];
-					else if (wType === "f32" || wType === "f64")
-						initInsts = [{ op: `${wType}.const`, value: 0.0 }];
-					else if (
-						wType === "externref" ||
-						wType === "anyref" ||
-						typeof wType === "object"
-					) {
-						const sliceInfo =
-							typeof wType === "object" && typeof wType.typeIndex === "number"
-								? mod.getSliceTypeByIndex(wType.typeIndex)
-								: null;
-						if (sliceInfo) {
-							initInsts = [
-								{ op: "global.get", index: sliceInfo.emptyGlobalIndex },
-							];
-						} else if (
-							typeof wType === "object" &&
-							typeof wType.typeIndex === "number" &&
-							!_isPointerGoType(rawType, mod)
-						) {
-							const structInfo = Array.from(mod.structTypes.values()).find(
-								(s) => s.typeIndex === wType.typeIndex,
-							);
-							const arrZero = structInfo ? null : _zeroArrayConst(rawType, mod);
-							const structZero = structInfo
-								? _zeroStructConst(structInfo, mod)
-								: null;
-							if (structZero) {
-								initInsts = structZero;
-							} else if (arrZero) {
-								initInsts = arrZero;
-							} else if (
-								(structInfo || _arrayShape(rawType, checker)) &&
-								!values[i]
-							) {
-								// Too large for a constant expression: the start
-								// function builds the zero value.
-								needsRuntimeZero = true;
-								initInsts = [
-									{ op: "ref.null", heapType: wType.typeIndex ?? "any" },
-								];
-							} else {
-								initInsts = [
-									{ op: "ref.null", heapType: wType.typeIndex ?? "any" },
-								];
-							}
-						} else {
-							initInsts = [
-								{
-									op: "ref.null",
-									heapType:
-										typeof wType === "object"
-											? (wType.heapType ?? wType.typeIndex ?? "any")
-											: wType.replace("ref", ""),
-								},
-							];
-						}
+					// Every zero goes through the one constant-expression builder,
+					// so every Wasm value type (v128 included) gets a valid zero.
+					let initInsts = zeroConst(wType, rawType, mod);
+					if (!initInsts) {
+						// Too large for a constant expression: the start function
+						// builds the zero value.
+						initInsts = [
+							{ op: "ref.null", heapType: wType.typeIndex ?? "any" },
+						];
+						if (!values[i]) needsRuntimeZero = true;
 					}
 
 					if (values.length === 0 && _zeroHasString(rawType, mod))

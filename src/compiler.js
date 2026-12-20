@@ -183,10 +183,30 @@ export function asInternalError(fn) {
 	}
 }
 
-// Throws `InternalCompilerError` when the engine rejects `bytes` as a
-// WebAssembly module: the compiler must never hand out a module the browser
-// refuses to load.
-export function validateWasm(bytes) {
+// One Node-version rule for WebAssembly, shared by `gofront build` (through
+// `validateWasm`) and the test runner: the backend emits WasmGC with exnref
+// exception handling, which V8 enables by default from Node 25 (Node 22 and
+// 24 fail to load the module at instantiate time). The check runs before the
+// compiler validates a module, so a build on an older Node reports the
+// requirement instead of the engine's rejection.
+export const MIN_WASM_NODE_MAJOR = 25;
+
+export function checkWasmRuntime(version = process.version) {
+	const major = Number.parseInt(version.replace(/^v/, ""), 10);
+	if (Number.isNaN(major) || major >= MIN_WASM_NODE_MAJOR) return;
+	throw new CompileError([
+		new Error(
+			`building wasm packages requires Node ${MIN_WASM_NODE_MAJOR}+ (WasmGC and exnref exception handling); found ${version}\n  hint: upgrade Node, or compile with --js-only to run the JS backend instead`,
+		),
+	]);
+}
+
+// Throws `CompileError` when the runtime is below `MIN_WASM_NODE_MAJOR`, and
+// `InternalCompilerError` when the engine rejects `bytes` as a WebAssembly
+// module: the compiler must never hand out a module the browser refuses to
+// load. `version` is injectable for tests; it defaults to the running Node.
+export function validateWasm(bytes, version = process.version) {
+	checkWasmRuntime(version);
 	if (WebAssembly.validate(bytes)) return;
 	let detail = "the module does not validate";
 	try {

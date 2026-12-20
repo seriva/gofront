@@ -6,7 +6,9 @@ import {
 	assert,
 	assertAllTargetsOutput,
 	assertEqual,
+	assertOutput,
 	assertWasmProgramOutput,
+	compile,
 	compileHybridProject,
 	compileWasm,
 	instantiateWasm,
@@ -873,5 +875,136 @@ func main() {
 }
 `,
 		'struct { *main.L } {X:1}|struct { *main.L } {{1 2}}\nstruct { main.Pair[int] } {P:{A:1 B:2}}|struct { main.L "json:\\"b\\"" } {B:{X:1}}\n',
+	);
+});
+
+section("fmt: JSON decoded into any");
+
+// Each program mentions only the type it decodes into: a program that names
+// []any, map[string]any or json.Number anywhere gives the lookup a case for
+// it, which would hide the decoder's own values (the audit's controls).
+const jsonAnyPackage = (body) => `package main
+
+import (
+	"encoding/json"
+	"fmt"
+)
+${body}
+`;
+
+test("a value decoded into any prints as in Go", async () => {
+	await assertOutput(
+		jsonAnyPackage(`func main() {
+	var b any
+	json.Unmarshal([]byte("[1,true,null]"), &b)
+	fmt.Println(b)
+	json.Unmarshal([]byte("[1,true]"), &b)
+	fmt.Println(b)
+	var m any
+	json.Unmarshal([]byte(\`{"k":[1,null]}\`), &m)
+	fmt.Println(m)
+	json.Unmarshal([]byte("[1]"), &b)
+	fmt.Println(fmt.Sprintf("%T %v", b, b))
+}`),
+		`[1 true <nil>]
+[1 true]
+map[k:[1 <nil>]]
+[]interface {} [1]
+`,
+	);
+});
+
+test("decoded containers under typed targets print as in Go", async () => {
+	await assertOutput(
+		jsonAnyPackage(`func main() {
+	var ma map[string]any
+	json.Unmarshal([]byte(\`{"k":[1,2]}\`), &ma)
+	fmt.Println(ma)
+}`),
+		`map[k:[1 2]]
+`,
+	);
+	await assertOutput(
+		jsonAnyPackage(`func main() {
+	var sl []any
+	json.Unmarshal([]byte(\`[{"k":1}]\`), &sl)
+	fmt.Println(sl)
+}`),
+		`[map[k:1]]
+`,
+	);
+	await assertOutput(
+		jsonAnyPackage(`type S struct{ V any }
+
+func main() {
+	var s S
+	json.Unmarshal([]byte(\`{"V":[1]}\`), &s)
+	fmt.Println(s)
+}`),
+		`{[1]}\n`,
+	);
+});
+
+test("a value decoded in another package prints through any", async () => {
+	const { lines } = await compileHybridProject({
+		"lib/lib.go": `//gofront:target wasm
+package lib
+
+import "encoding/json"
+
+func DecodeAny(data []byte) any {
+	var b any
+	json.Unmarshal(data, &b)
+	return b
+}
+`,
+		"main.go": `//gofront:target wasm
+package main
+
+import (
+	"fmt"
+	"./lib"
+)
+
+func main() {
+	fmt.Println(lib.DecodeAny([]byte("[1,true,null]")))
+}
+`,
+	});
+	assertEqual(lines.join("\n"), "[1 true <nil>]");
+});
+
+test("a program that never decodes into any gets no extra lookup case", () => {
+	const { js } = compile(
+		`package main
+
+import (
+	"encoding/json"
+	"fmt"
+)
+
+type P struct{ N int }
+
+func main() {
+	var p P
+	json.Unmarshal([]byte(\`{"N":1}\`), &p)
+	var a any = p
+	fmt.Println(a)
+}
+`,
+		{ target: "both" },
+	);
+	const start = js.indexOf("function gff_main_value");
+	assert(start >= 0, "the package registers a fmt lookup");
+	const end = js.indexOf("\nfunction ", start + 1);
+	const lookup = js.slice(start, end < 0 ? undefined : end);
+	assert(!lookup.includes("[]interface {}"), "no case for a decoded []any");
+	assert(
+		!lookup.includes("map[string]interface {}"),
+		"no case for a decoded map[string]any",
+	);
+	assert(
+		!lookup.includes("Number$$internal$jsonrt"),
+		"no case for a decoded json.Number",
 	);
 });

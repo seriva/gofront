@@ -335,6 +335,112 @@ test("handle methods with int params/results take Numbers, not BigInts", async (
 	assertEqual(c.N, 3);
 });
 
+section("JS <-> WASM boundary — `any` scalars cross both ways (Phase 5)");
+
+// The crossing table (Task 5.1/5.2): a value of type `any` crossing the
+// `wasm` facade keeps its Go type.  JS-side dynamic-type rule: an
+// integer-valued `number` is `int`, any other `number` is `float64`, a
+// `boolean` is `bool`, a `bigint` is `int64`, a `string` is `string`, and
+// `null`/`undefined` is nil.
+const ANY_SCALARS_WASM = `//gofront:target wasm
+package w
+
+func Kind(a any) string {
+	switch a.(type) {
+	case int:
+		return "int"
+	case float64:
+		return "float64"
+	case string:
+		return "string"
+	case bool:
+		return "bool"
+	case int64:
+		return "int64"
+	case nil:
+		return "nil"
+	}
+	return "other"
+}
+
+func FromI(a any) int { return a.(int) }
+
+func Out(i int) any {
+	switch i {
+	case 0:
+		return 7
+	case 1:
+		return "s"
+	}
+	return 2.5
+}
+
+func Echo(x any) any { return x }
+`;
+
+const runAnyScalarsSuite = lazyHybridProjectSuite(
+	{
+		"w/w.go": ANY_SCALARS_WASM,
+		"main.go": `package main
+
+import (
+	"./w"
+	"fmt"
+)
+
+func KindAll() {
+	println(w.Kind(5), w.Kind(2.5), w.Kind(true), w.Kind(int64(7)), w.Kind("x"), w.Kind(nil))
+}
+
+func FromAll() {
+	println(w.FromI(5))
+}
+
+func OutAll() {
+	a := w.Out(0)
+	b := w.Out(1)
+	c := w.Out(2)
+	fmt.Println(a, b, c)
+	_, ok := a.(int)
+	fmt.Println(ok)
+}
+
+func EchoAll() {
+	fmt.Println(w.Echo(5), w.Echo(2.5), w.Echo(true), w.Echo("q"))
+	fmt.Println(
+		fmt.Sprintf("%T", w.Echo(5)),
+		fmt.Sprintf("%T", w.Echo(2.5)),
+		fmt.Sprintf("%T", w.Echo(true)),
+		fmt.Sprintf("%T", w.Echo("q")),
+	)
+}
+`,
+	},
+	{ exports: ["KindAll", "FromAll", "OutAll", "EchoAll"] },
+);
+
+test("JS scalars cross into wasm with their Go dynamic types", async () => {
+	const res = await runAnyScalarsSuite("KindAll");
+	assertEqual(res.lines[0], "int float64 bool int64 string nil");
+});
+
+test("a JS int crossing as any asserts back as int", async () => {
+	const res = await runAnyScalarsSuite("FromAll");
+	assertEqual(res.lines[0], "5");
+});
+
+test("wasm scalars cross back to JS as the values they hold", async () => {
+	const res = await runAnyScalarsSuite("OutAll");
+	assertEqual(res.lines[0], "7 s 2.5");
+	assertEqual(res.lines[1], "true");
+});
+
+test("Echo round-trips int, float64, bool and string", async () => {
+	const res = await runAnyScalarsSuite("EchoAll");
+	assertEqual(res.lines[0], "5 2.5 true q");
+	assertEqual(res.lines[1], "int float64 bool string");
+});
+
 section("WASM Boundary v1 — struct values from both packages (5a)");
 
 test("both-struct values cross by copy; *T params write back", async () => {
@@ -4556,5 +4662,269 @@ func main() {
 	}
 }`,
 		"4\n128\n129\n65\n255\n",
+	);
+});
+
+section(
+	"JS <-> WASM boundary — structs, pointers, slices and maps cross in `any` (Phase 6)",
+);
+
+// Tasks 6.1/6.2: a value of type `any` crossing the `wasm` facade in either
+// direction keeps its Go dynamic type — wasm structs, pointers to them, and
+// slices and maps (including their nil sentinels) — so a type switch or type
+// assertion on the far side sees the real type.  A failed type assertion
+// recovers naming the dynamic type (`interface {} is sh.P, not *sh.P`), not
+// the static one.
+const PHASE6_WASM = `//gofront:target wasm
+package w
+
+import "../sh"
+
+type Q struct{ X int }
+
+func Kind(a any) string {
+	switch a.(type) {
+	case Q:
+		return "Q"
+	case *Q:
+		return "*Q"
+	case sh.P:
+		return "sh.P"
+	case *sh.P:
+		return "*sh.P"
+	case []int:
+		return "[]int"
+	case []string:
+		return "[]string"
+	case map[string]int:
+		return "map[string]int"
+	case nil:
+		return "nil"
+	}
+	return "other"
+}
+
+func MkQ() Q { return Q{X: 5} }
+func MkQP() *Q { return &Q{X: 6} }
+func NilQ() *Q { return nil }
+
+func FromPtr(a any) int { return a.(*sh.P).X }
+func FromM(a any) bool { _, ok := a.(map[string]int); return ok }
+
+func OutSlice() any { return []string{"a", "b", "c"} }
+func OutMap() any { m := map[string]int{"k": 1}; return m }
+`;
+
+const PHASE6_SH = `//gofront:target wasm
+package sh
+
+type P struct{ X int }
+`;
+
+const PHASE6_MAIN = `package main
+
+import (
+	"./w"
+	"./sh"
+	"fmt"
+)
+
+func KindQValue() { println(w.Kind(w.MkQ())) }
+func KindQPtr() { println(w.Kind(w.MkQP())) }
+func KindQNil() { println(w.Kind(w.NilQ())) }
+func KindCrossed() { println(w.Kind(sh.P{X: 5})) }
+
+func FromPtrText() {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Println(r)
+		}
+	}()
+	fmt.Println(w.FromPtr(sh.P{X: 5}))
+}
+
+func KindSlice() { println(w.Kind([]int{1})) }
+
+func FromNilMap() {
+	var m map[string]int
+	fmt.Println(w.FromM(m))
+}
+
+func FromMap() {
+	m := map[string]int{"k": 1}
+	fmt.Println(w.FromM(m))
+}
+
+func OutSliceBack() {
+	a := w.OutSlice()
+	s := a.([]string)
+	fmt.Println(len(s))
+	fmt.Println(s[0], s[2])
+}
+
+func OutMapBack() {
+	a := w.OutMap()
+	m := a.(map[string]int)
+	fmt.Println(m["k"])
+}
+`;
+
+const runPhase6Suite = lazyHybridProjectSuite(
+	{ "w/w.go": PHASE6_WASM, "sh/sh.go": PHASE6_SH, "main.go": PHASE6_MAIN },
+	{
+		exports: [
+			"KindQValue",
+			"KindQPtr",
+			"KindQNil",
+			"KindCrossed",
+			"FromPtrText",
+			"KindSlice",
+			"FromNilMap",
+			"FromMap",
+			"OutSliceBack",
+			"OutMapBack",
+		],
+	},
+);
+
+test("a wasm struct crossing in any keeps its type (Task 6.1)", async () => {
+	const res = await runPhase6Suite("KindQValue");
+	assertEqual(res.lines[0], "Q");
+});
+
+test("a pointer to a wasm struct crossing in any keeps its type (Task 6.1)", async () => {
+	const res = await runPhase6Suite("KindQPtr");
+	assertEqual(res.lines[0], "*Q");
+});
+
+test("a typed nil wasm struct pointer crossing in any keeps its type (Task 6.1)", async () => {
+	const res = await runPhase6Suite("KindQNil");
+	assertEqual(res.lines[0], "*Q");
+});
+
+test("a wasm struct built on the js side crosses with its dynamic type (Task 6.1)", async () => {
+	const res = await runPhase6Suite("KindCrossed");
+	assertEqual(res.lines[0], "sh.P");
+});
+
+test("a failed type assertion on a crossed struct names the dynamic type (Task 6.1)", async () => {
+	const res = await runPhase6Suite("FromPtrText");
+	assertEqual(
+		res.lines[0],
+		"interface conversion: interface {} is sh.P, not *sh.P",
+	);
+});
+
+test("a slice crossing in any keeps its type (Task 6.2)", async () => {
+	const res = await runPhase6Suite("KindSlice");
+	assertEqual(res.lines[0], "[]int");
+});
+
+test("a nil map crossing in any asserts as its map type (Task 6.2)", async () => {
+	const res = await runPhase6Suite("FromNilMap");
+	assertEqual(res.lines[0], "true");
+});
+
+test("a non-nil map crossing in any asserts as its map type (Task 6.2)", async () => {
+	const res = await runPhase6Suite("FromMap");
+	assertEqual(res.lines[0], "true");
+});
+
+test("a returned slice in any reads back with length and elements (Task 6.2)", async () => {
+	const res = await runPhase6Suite("OutSliceBack");
+	assertEqual(res.lines[0], "3");
+	assertEqual(res.lines[1], "a c");
+});
+
+test("a returned map in any reads back by key (Task 6.2)", async () => {
+	const res = await runPhase6Suite("OutMapBack");
+	assertEqual(res.lines[0], "1");
+});
+
+// Narrow slices and map forms that share a wasm key type cross `any` too.  The
+// js backend represents a narrow slice (`[]uint8`, `[]int8`, `[]float32`, …) as
+// a TypedArray, and `mod.mapTypes` merges Go map forms by wasm key type
+// (`map[int]int` and `map[int64]int` are one `i64:i64` entry), so both once lost
+// their crossing: the TypedArray was not routed through the slice table, and the
+// merged registry named only the first-registered map form.
+const PHASE6_NARROW_WASM = `//gofront:target wasm
+package w
+
+func Kind(a any) string {
+	switch a.(type) {
+	case []uint8:
+		return "[]uint8"
+	case []int8:
+		return "[]int8"
+	case []float32:
+		return "[]float32"
+	case []int:
+		return "[]int"
+	case map[int]int:
+		return "map[int]int"
+	case map[int64]int:
+		return "map[int64]int"
+	case map[uint]int:
+		return "map[uint]int"
+	case map[string]int:
+		return "map[string]int"
+	case nil:
+		return "nil"
+	}
+	return "other"
+}
+`;
+
+const PHASE6_NARROW_MAIN = `package main
+
+import "./w"
+
+func KindU8() { println(w.Kind([]uint8{3})) }
+func KindI8() { println(w.Kind([]int8{3})) }
+func KindF32() { println(w.Kind([]float32{1.5})) }
+func KindI() { println(w.Kind([]int{1})) }
+func KindMI() { println(w.Kind(map[int]int{1: 2})) }
+func KindMI64() { println(w.Kind(map[int64]int{1: 2})) }
+func KindMU() { println(w.Kind(map[uint]int{1: 2})) }
+func KindMS() { println(w.Kind(map[string]int{"a": 1})) }
+`;
+
+const runPhase6NarrowSuite = lazyHybridProjectSuite(
+	{ "w/w.go": PHASE6_NARROW_WASM, "main.go": PHASE6_NARROW_MAIN },
+	{
+		exports: [
+			"KindU8",
+			"KindI8",
+			"KindF32",
+			"KindI",
+			"KindMI",
+			"KindMI64",
+			"KindMU",
+			"KindMS",
+		],
+	},
+);
+
+test("a narrow slice crossing in any keeps its type (Task 6.2)", async () => {
+	assertEqual((await runPhase6NarrowSuite("KindU8")).lines[0], "[]uint8");
+	assertEqual((await runPhase6NarrowSuite("KindI8")).lines[0], "[]int8");
+	assertEqual((await runPhase6NarrowSuite("KindF32")).lines[0], "[]float32");
+	// Control: a plain-array slice still crosses.
+	assertEqual((await runPhase6NarrowSuite("KindI")).lines[0], "[]int");
+});
+
+test("map forms sharing a wasm key type each cross in any with their own type (Task 6.2)", async () => {
+	// `map[int]int`, `map[int64]int` and `map[uint]int` all merge to one wasm
+	// `i64:i64` entry; each Go form must still cross with its own dynamic type.
+	assertEqual((await runPhase6NarrowSuite("KindMI")).lines[0], "map[int]int");
+	assertEqual(
+		(await runPhase6NarrowSuite("KindMI64")).lines[0],
+		"map[int64]int",
+	);
+	assertEqual((await runPhase6NarrowSuite("KindMU")).lines[0], "map[uint]int");
+	// Control: a string-keyed map (its own wasm entry) still crosses.
+	assertEqual(
+		(await runPhase6NarrowSuite("KindMS")).lines[0],
+		"map[string]int",
 	);
 });

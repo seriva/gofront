@@ -4281,9 +4281,26 @@ export class StmtsEmitter {
 				this.emitExpr(vals[j], "anyref");
 				this._emitAnyEq();
 			} else if (stmt.tag) {
+				// A named type beside an unnamed one with identical fields has its
+				// own wasm struct type: the case value is copied into the tag's
+				// type, as an assignment converts it.
+				const tagStructInfo =
+					isStructType(tagGoType, this.mod.checker, this.mod) &&
+					!isPointerToStruct(tagGoType, this.mod.checker, this.mod)
+						? (this._resolveStructInfo({ _type: tagGoType }) ??
+							this.mod.getStructType(
+								tagGoType?.name ??
+									(tagGoType?.kind === "named" ? tagGoType.name : null),
+							))
+						: null;
 				this.pushInstruction({ op: "local.get", index: tagTmp });
-				this.emitExpr(vals[j], tagWType);
-				this._emitElemEq(tagGoType, tagWType);
+				if (tagStructInfo) {
+					this._emitStructEqOperand(vals[j], tagStructInfo, tagWType);
+					this._emitStructEq(tagStructInfo);
+				} else {
+					this.emitExpr(vals[j], tagWType);
+					this._emitElemEq(tagGoType, tagWType);
+				}
 			} else if (isInterfaceType(vals[j]._type, this.mod.checker)) {
 				// `case v:` of a tagless switch is `true == v`.
 				this.emitExpr(

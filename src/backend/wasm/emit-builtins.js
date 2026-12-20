@@ -3,6 +3,7 @@
 // call expression dispatch (static, method, closure, package).
 
 import { hasCallOrReceive } from "../../lower/walk.js";
+import { printOperandForm } from "../../typechecker/print-operand.js";
 import { ERROR, selectsField } from "../../typechecker/types.js";
 import { goTypeName } from "../shared/fmt-types.js";
 import { namedBase } from "../shared/named-underlying.js";
@@ -688,21 +689,130 @@ export class BuiltinsEmitter {
 		for (let i = 0; i < args.length; i++) {
 			const arg = args[i];
 			const isLast = i === args.length - 1 && isPrintln;
-			const { wType, isBool, widen } = printOperandKind(arg, this.mod.checker);
-			this.emitExpr(
-				arg,
-				widen ? "i32" : toWasmType(arg._type, this.mod.checker),
-			);
-			if (widen) this.pushInstruction("i64.extend_i32_u");
-			const logFuncIdx = this.mod.getLogImportIndex(wType, isLast, isBool);
-			this.pushInstruction({ op: "call", funcIndex: logFuncIdx });
-			// `print` never separates operands; `println` always does.
-			if (!isPrintln) {
-				this.pushInstruction({
-					op: "call",
-					funcIndex: this.mod.getPrintResetIndex(),
-				});
+			const goType = arg._type ?? this._resolveExprGoType(arg);
+			const form = printOperandForm(goType, this.mod.checker);
+			if (form === "ref" || form === "iface") {
+				this._emitRefPrintArg(arg, goType, form, isLast, isPrintln);
+			} else if (form === "slice") {
+				this._emitSlicePrintArg(arg, goType, isLast, isPrintln);
+			} else if (form === "complex") {
+				this._emitComplexPrintArg(arg, goType, isLast, isPrintln);
+			} else {
+				// Numbers, bools and strings keep today's output; a type parameter
+				// (no static form) and a form the checker rejects (illegal) also
+				// take this path, which is what they printed before.
+				this._emitBasicPrintArg(arg, isLast, isPrintln);
 			}
+		}
+	}
+
+	// A number, bool or string operand: today's log import per width.
+	_emitBasicPrintArg(arg, isLast, isPrintln) {
+		const { wType, isBool, widen } = printOperandKind(arg, this.mod.checker);
+		this.emitExpr(arg, widen ? "i32" : toWasmType(arg._type, this.mod.checker));
+		if (widen) this.pushInstruction("i64.extend_i32_u");
+		const logFuncIdx = this.mod.getLogImportIndex(wType, isLast, isBool);
+		this.pushInstruction({ op: "call", funcIndex: logFuncIdx });
+		// `print` never separates operands; `println` always does.
+		if (!isPrintln) {
+			this.pushInstruction({
+				op: "call",
+				funcIndex: this.mod.getPrintResetIndex(),
+			});
+		}
+	}
+
+	// A reference or interface operand: the value crosses to the host as an
+	// anyref, the host formats the id shape, and the string log import writes it.
+	_emitRefPrintArg(arg, goType, form, isLast, isPrintln) {
+		this.emitExpr(arg, toWasmType(goType, this.mod.checker, this.mod));
+		this.pushInstruction({
+			op: "i32.const",
+			value: form === "iface" ? 1 : 0,
+		});
+		this.pushInstruction({
+			op: "call",
+			funcIndex: this.mod.getPrintTextIndex(),
+		});
+		this._emitPrintTextLog(isLast, isPrintln);
+	}
+
+	// A slice operand: the module reads the length and capacity (a nil slice
+	// reads zero), and the host formats `[len/cap]0x<id>`.
+	_emitSlicePrintArg(arg, goType, isLast, isPrintln) {
+		const wType = toWasmType(goType, this.mod.checker, this.mod);
+		const sliceInfo =
+			this.mod.getSliceTypeByIndex?.(wType?.typeIndex) ??
+			this.mod.getSliceType(this._getSliceElemType(goType));
+		const tmp = this.acquireTemp(wType);
+		this.emitExpr(arg, wType);
+		this.pushInstruction({ op: "local.set", index: tmp });
+		this.ops(
+			lget(tmp),
+			"ref.is_null",
+			iff("i32"),
+			i32c(0),
+			"else",
+			lget(tmp),
+			structGet(sliceInfo.typeIndex, 2),
+			"end",
+			lget(tmp),
+			"ref.is_null",
+			iff("i32"),
+			i32c(0),
+			"else",
+			lget(tmp),
+			structGet(sliceInfo.typeIndex, 3),
+			"end",
+			// The slice reference is null only when the whole slice is nil; a nil
+			// slice is a slice struct whose data pointer is null, so the host sees
+			// a null reference and prints the zero form.
+			lget(tmp),
+			structGet(sliceInfo.typeIndex, 0),
+			"ref.is_null",
+			iff("anyref"),
+			refNull("any"),
+			"else",
+			lget(tmp),
+			"end",
+			callOp(this.mod.getSliceTextIndex()),
+		);
+		this._emitPrintTextLog(isLast, isPrintln);
+		this.releaseTemp(tmp, wType);
+	}
+
+	// A complex operand: the module reads the two parts (float32 for a
+	// complex64), and the host formats `(re±imi)`.
+	_emitComplexPrintArg(arg, goType, isLast, isPrintln) {
+		const isF32 = isComplex64(goType, this.mod.checker);
+		const info = this.mod.getComplexType(isF32 ? "complex64" : "complex128");
+		const wType = toWasmType(goType, this.mod.checker, this.mod);
+		const tmp = this.acquireTemp(wType);
+		this.emitExpr(arg, wType);
+		this.pushInstruction({ op: "local.set", index: tmp });
+		this.ops(lget(tmp), structGet(info.typeIndex, 0));
+		if (isF32) this.pushInstruction("f64.promote_f32");
+		this.ops(lget(tmp), structGet(info.typeIndex, 1));
+		if (isF32) this.pushInstruction("f64.promote_f32");
+		this.pushInstruction({ op: "i32.const", value: isF32 ? 1 : 0 });
+		this.pushInstruction({
+			op: "call",
+			funcIndex: this.mod.getComplexTextIndex(),
+		});
+		this._emitPrintTextLog(isLast, isPrintln);
+		this.releaseTemp(tmp, wType);
+	}
+
+	// The formatted string on the stack goes to the string log import; `print`
+	// resets the separator state after each operand.
+	_emitPrintTextLog(isLast, isPrintln) {
+		const logIdx = this.mod.getLogImportIndex("externref", isLast, false);
+		this.pushInstruction({ op: "call", funcIndex: logIdx });
+		if (!isPrintln) {
+			this.pushInstruction({
+				op: "call",
+				funcIndex: this.mod.getPrintResetIndex(),
+			});
 		}
 	}
 
@@ -1001,17 +1111,14 @@ export class BuiltinsEmitter {
 	_emitPackageCall(call, targetWasmType) {
 		const { func, args } = call;
 		if (func.kind !== "SelectorExpr") return false;
-		if (
-			func.expr?.name &&
-			(this.resolveLocal(func.expr) || this.mod.resolveGlobal(func.expr.name))
-		)
-			return false;
-		const pkgName = func.expr?.name;
-		switch (pkgName) {
-			case "shared":
+		// The namespace is found through the import's binding, never on the
+		// identifier's spelling: a local or a user package of the same name is
+		// an ordinary call, handled below.
+		switch (func.expr?._type?._builtinPath) {
+			case "gofront/shared":
 				this.emitSharedNew(func.field, args);
 				return true;
-			case "simd":
+			case "gofront/simd":
 				this.emitSimdPackageCall(func.field, args, targetWasmType);
 				return true;
 			default:

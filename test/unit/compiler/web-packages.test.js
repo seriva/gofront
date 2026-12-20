@@ -1477,6 +1477,8 @@ test("a failed assertion to a slice of declaration types names it", () => {
 			"main.go": `package main
 
 import (
+	"fmt"
+
 	"gofront/dom"
 	"gofront/webgpu"
 )
@@ -1484,7 +1486,7 @@ import (
 func main() {
 	n := document.getElementById("x").(dom.NotRestoredReasons)
 	var a any = n.children
-	defer func() { println(recover()) }()
+	defer func() { println(fmt.Sprintf("%v", recover())) }()
 	_ = a.([]webgpu.Device)
 }
 `,

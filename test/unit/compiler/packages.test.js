@@ -1037,6 +1037,51 @@ func main() {
 	);
 });
 
+for (const target of ["js", "wasm"]) {
+	test(`a local package named simd keeps its Splat (${target})`, async () => {
+		const { lines } = await compileHybridProject({
+			"simd/simd.go": `//gofront:target ${target}
+package simd
+
+func Splat(x int) int { return x }
+`,
+			"main.go": `//gofront:target ${target}
+package main
+
+import "./simd"
+
+func main() {
+	println(simd.Splat(2))
+}
+`,
+		});
+		assertEqual(lines.join("\n"), "2");
+	});
+}
+
+for (const target of ["js", "both", "wasm"]) {
+	test(`locals named like the built-in namespaces keep their methods (${target})`, async () => {
+		const { lines } = await compileHybridProject({
+			"main.go": `//gofront:target ${target}
+package main
+
+type T struct{}
+
+func (T) Splat(n int) int { return n + 1 }
+func (T) NewFloat32(n int) int { return n + 1 }
+
+func main() {
+	simd := T{}
+	println(simd.Splat(3))
+	shared := T{}
+	println(shared.NewFloat32(3))
+}
+`,
+		});
+		assertEqual(lines.join("\n"), "4\n4");
+	});
+}
+
 test("a package does not export predeclared universe types", () => {
 	const errors = packageErrors({
 		"sub/sub.go": `package sub
@@ -1219,3 +1264,46 @@ func main() {}
 	});
 	assertEqual(errors.length, 0);
 });
+
+for (const target of ["js", "wasm"]) {
+	test(`a local ./simd declaring its own F32x4 compiles (${target})`, async () => {
+		const { lines } = await compileHybridProject({
+			"simd/simd.go": `//gofront:target ${target}
+package simd
+
+type F32x4 struct{ X int }
+
+func (v F32x4) Add(y int) int { return v.X + y }
+`,
+			"main.go": `//gofront:target ${target}
+package main
+
+import "./simd"
+
+func main() {
+	v := simd.F32x4{X: 1}
+	println(v.Add(2))
+}
+`,
+		});
+		assertEqual(lines.join("\n"), "3");
+	});
+}
+
+for (const target of ["js", "wasm"]) {
+	test(`s.F32x4 through an alias still builds a vector (${target})`, async () => {
+		const { lines } = await compileHybridProject({
+			"main.go": `//gofront:target ${target}
+package main
+
+import s "gofront/simd"
+
+func main() {
+	v := s.F32x4{1, 2, 3, 4}
+	println(v.Sum())
+}
+`,
+		});
+		assertEqual(lines.join("\n"), "10");
+	});
+}
