@@ -356,11 +356,11 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
 
 ### Phase 10: JSON decoded into `any` prints on every target
 Scheduled from the `WASM fmt` follow-up (quality-speed-size review, `9d35eb9c`), re-probed and widened 2026-12-18.
-- [ ] Task 10.1: Describe the decoder's containers to `fmt`
+- [x] Task 10.1: Describe the decoder's containers to `fmt`
   - Files: `src/lower/fmt-formatters.js`, `src/lower/json-codecs.js`
   - Test: `test/unit/wasm/fmt-any.test.js` (`assertOutput`, both and wasm): `json.Unmarshal` into `any` of `[1,true,null]`, `[1,true]`, `{"k":[1,null]}`; into `map[string]any` (`{"k":[1,2]}`), `[]any` (`[{"k":1}]`) and a struct field `V any`; `fmt.Sprintf("%T %v", b, b)` → `[]interface {} [1]`; decoding in package `a` and printing the returned `any` in `main`; a program with no `any` decode emits no extra lookup case (generated-text assertion)
   - Done when: every `<nil>`/empty row of the `json-any-undescribed` gaps prints Go's output on wasm and js
-- [ ] Task 10.2: `json.Number` in decoded values; docs and ledger
+- [x] Task 10.2: `json.Number` in decoded values; docs and ledger
   - Files: `src/lower/fmt-formatters.js`, `docs/go-compatibility.md`
   - Test: `test/unit/builtins/json.test.js` (both and wasm): `UseNumber` decode of `[1.5]` and `{"n":2}` into `any` → `[1.5]`, `map[n:2]`; `%T` of the element → `json.Number`
   - Done when: no row prints `[object Object]`, the `fmt` of a value in an `any` row (`docs/go-compatibility.md:336`) says values `encoding/json` decodes into `any` print as in Go

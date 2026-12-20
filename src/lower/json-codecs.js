@@ -1530,6 +1530,80 @@ function findSites(programs, checker) {
 	return { sites, diagnostics };
 }
 
+const UNMARSHAL_ONLY = new Set(["Unmarshal"]);
+
+// The decode a call node is: `json.Unmarshal`, or a `Decoder.Decode` stream
+// call; null for any other call.
+function decodeSiteFn(node, aliases) {
+	if (node.kind !== "CallExpr") return null;
+	const f = node.func;
+	if (f?.kind !== "SelectorExpr") return null;
+	if (f.field === "Unmarshal" && isPackageMemberRef(f, aliases, UNMARSHAL_ONLY))
+		return "Unmarshal";
+	if (f.field === "Decode" && isStreamCall(node) === "Decode") return "Decode";
+	return null;
+}
+
+// Whether the decoder reads a value of type `t` with `d.Any()` (see
+// `decBody`): the target is an empty interface, or holds one through the
+// shapes the decoder walks into — a pointer's pointee, an element, a map key
+// or value, a struct field.  A type with an UnmarshalJSON method decodes
+// through the method, so the walk stops at it.
+function reachesEmptyIface(t, seen = new Set(), depth = 0) {
+	if (!t || depth > 16 || seen.has(t)) return false;
+	seen.add(t);
+	if (isEmptyIface(t)) return true;
+	if (codecMethod(t, true, true)) return false;
+	const u = under(t);
+	const byKind = {
+		pointer: () => reachesEmptyIface(u.base, seen, depth + 1),
+		slice: () => reachesEmptyIface(u.elem, seen, depth + 1),
+		array: () => reachesEmptyIface(u.elem, seen, depth + 1),
+		map: () =>
+			reachesEmptyIface(u.key, seen, depth + 1) ||
+			reachesEmptyIface(u.value, seen, depth + 1),
+		struct: () =>
+			(u._structFields ?? []).some((f) =>
+				reachesEmptyIface(f.type, seen, depth + 1),
+			),
+	};
+	return (byKind[u.kind] ?? (() => false))();
+}
+
+// Whether any of the package's json decode sites decodes into a target that
+// can hold `any`: `d.Any()` boxes `map[string]any`, `[]any` and `Number`
+// into it, so a package that decodes into `any` has its fmt lookup describe
+// those values wherever they print (src/lower/fmt-formatters.js).  A site
+// inside a generic function decides by its instantiations (see
+// `collectInstantiations`).
+function decodesIntoAny(programs, checker) {
+	const sites = [];
+	for (const p of programs) {
+		const aliases = importAliases(p, JSON_PATH, "json");
+		if (aliases.size === 0) continue;
+		for (const d of p.decls ?? []) {
+			const decl = genericSiteDecl(d, checker);
+			walkNodes(d, (node) => {
+				const fn = decodeSiteFn(node, aliases);
+				if (fn) sites.push({ node, fn, decl });
+			});
+		}
+	}
+	if (sites.length === 0) return false;
+	const instantiations = collectInstantiations(programs, checker);
+	return sites.some(({ node, fn, decl }) => {
+		const t = defaultType(node.args?.[fn === "Unmarshal" ? 1 : 0]?._type);
+		if (!t) return false;
+		if (!mentionsTypeParam(t)) return reachesEmptyIface(t);
+		const params = (decl?.typeParams ?? []).map((tp) => tp.name);
+		for (const { args } of instantiations.get(decl?.name) ?? []) {
+			const sub = bindTypeArgs(t, params, args, checker);
+			if (sub && !mentionsTypeParam(sub) && reachesEmptyIface(sub)) return true;
+		}
+		return false;
+	});
+}
+
 // The type arguments every call passes to each generic function or method,
 // by the declaration's key (the function's name, or `G.M` for a method, as
 // `genericSiteDecl` keys them): a json site inside one collects the types its
@@ -1872,6 +1946,13 @@ function noteJsonUse(options, sites, diagnostics, checker) {
 // SelectorExpr with `_genEntry`, the entry point the WASM link calls instead.
 export function generateJsonCodecs(programs, checker, pkgName, options = {}) {
 	const { sites, diagnostics } = findSites(programs, checker);
+	// Whether a decode site targets a value that can hold `any` (see
+	// `decodesIntoAny`): the fmt lookup of such a package describes the
+	// decoder's own boxed types.  The generators share no import of each other
+	// (test/unit/compiler/lower.test.js), so the answer travels through the
+	// options both receive, as `options.jsonBuild` does (GENERATORS in
+	// src/link/stdlib.js runs this generator before the fmt one).
+	options.decodesAny = decodesIntoAny(programs, checker);
 	const registerOnly = !noteJsonUse(options, sites, diagnostics, checker);
 	if (registerOnly && !jsonTargets(checker).some((t) => options.jsonBuild?.[t]))
 		return null;

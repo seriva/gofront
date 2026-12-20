@@ -5,7 +5,7 @@
 	"strconv": 74779,
 	"strings": 17066,
 	"json-unmarshal": 161839,
-	"json-unmarshal-any": 174896,
+	"json-unmarshal-any": 184472,
 	"json-marshal": 33024,
 	"user-dce": 13564,
 	"multipackage": 33087,
