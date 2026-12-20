@@ -345,11 +345,11 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
   - Done when: package selectors resolve to the imported package's bodies when known and to unknown otherwise; `node test/perf/zero-alloc.js` passes
 
 ### Phase 9: Docs bound to fixtures
-- [ ] Task 9.1: Fixture annotations for "What's not implemented"
+- [x] Task 9.1: Fixture annotations for "What's not implemented"
   - Files: `test/unit/language/parity-matrix.test.js`, `docs/go-compatibility.md`
   - Test: `parity-matrix.test.js` runs the `go-compatibility.md` table: `goto`, goroutines, `reflect`/`unsafe`, `time.Sleep` in `wasm` rows as `diagnostic:` fixtures; an unannotated row fails the file
   - Done when: the interface-method-value row (`:29`) is deleted (its behaviour is covered by `test/unit/wasm/interfaces.test.js`) and every remaining row is annotated
-- [ ] Task 9.2: Remove the stale `simd` limitation
+- [x] Task 9.2: Remove the stale `simd` limitation
   - Files: `docs/hybrid-wasm.md`, `test/unit/wasm/simd.test.js`
   - Test: `test/unit/wasm/simd.test.js`: `any(v) == any(v)`, `v == a` (`var a any = v`), `p := &v; p.Add(v); p.Sum()` → `true`, `true`, `4` on js and wasm
   - Done when: the `simd` *Value semantics* bullet (`docs/hybrid-wasm.md:319`) no longer lists these forms as producing invalid modules
