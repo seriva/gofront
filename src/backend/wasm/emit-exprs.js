@@ -1708,9 +1708,7 @@ export class ExprsEmitter {
 			const info = this.mod.getComplexType(
 				isTargetComplex64 ? "complex64" : "complex128",
 			);
-			const s = String(lit.value);
-			const clean = /^0[0-7]+$/.test(s) ? `0o${s.slice(1)}` : s;
-			const n = Number(clean);
+			const n = Number(lit.value);
 			this.ops(
 				{ op: `${info.elemWType}.const`, value: n },
 				{ op: `${info.elemWType}.const`, value: 0.0 },
@@ -1726,15 +1724,14 @@ export class ExprsEmitter {
 
 		if (lit.litKind === "INT") {
 			const s = String(lit.value);
-			const clean = /^0[0-7]+$/.test(s) ? `0o${s.slice(1)}` : s;
-			const n = Number(clean);
+			const n = Number(s);
 			if (wType === "i32") {
 				this.pushInstruction({ op: "i32.const", value: n | 0 });
 			} else if (wType === "f64" || wType === "f32") {
 				// Untyped integer constant in a float context (`x * 2`).
 				this.pushInstruction({ op: `${wType}.const`, value: n });
 			} else {
-				this.pushInstruction({ op: "i64.const", value: BigInt(clean) });
+				this.pushInstruction({ op: "i64.const", value: BigInt(s) });
 			}
 			return;
 		}

@@ -440,6 +440,63 @@ func main() {
 	assertEqual(runJs(js), "1");
 });
 
+section("Lexer — canonical numeric literal text (Task 1.1)");
+
+test("lexer: legacy octal and leading-zero literals carry canonical text and raw", () => {
+	const toks = new Lexer(
+		"package main\nvar x = 017 0_17 00 08.5 09e2 017i 08i 1_0",
+		"t.go",
+	).tokenize();
+	const lits = toks.filter(
+		(t) => t.type === T.INT || t.type === T.FLOAT || t.type === T.IMAG,
+	);
+	assertEqual(
+		lits.map((t) => `${t.type}:${t.value}:${t.raw}`).join(" "),
+		"INT:0o17:017 INT:0o17:0_17 INT:0:00 FLOAT:8.5:08.5 FLOAT:9e2:09e2 IMAG:17:017i IMAG:8:08i INT:10:1_0",
+	);
+});
+
+test("lexer: prefixed and bare-zero literal forms are unchanged", () => {
+	const toks = new Lexer(
+		"package main\nvar x = 0 0. 0e1 0i 0b101 0o17 0x1p-2 00.5",
+		"t.go",
+	).tokenize();
+	const lits = toks.filter(
+		(t) => t.type === T.INT || t.type === T.FLOAT || t.type === T.IMAG,
+	);
+	assertEqual(
+		lits.map((t) => `${t.type}:${t.value}:${t.raw}`).join(" "),
+		"INT:0:0 FLOAT:0.0:0. FLOAT:0e1:0e1 IMAG:0:0i INT:0b101:0b101 INT:0o17:0o17 FLOAT:0.25:0x1p-2 FLOAT:0.5:00.5",
+	);
+});
+
+test("lexer: legacy octal with digit 8 or 9 is rejected as in Go", () => {
+	for (const [src, msg] of [
+		["_ = 08", "invalid digit '8' in octal literal"],
+		["_ = 0_8", "invalid digit '8' in octal literal"],
+		["_ = 09", "invalid digit '9' in octal literal"],
+		["_ = 0_9", "invalid digit '9' in octal literal"],
+	]) {
+		assertThrows(
+			() => new Lexer(`package main\n${src}`, "t.go").tokenize(),
+			msg,
+		);
+	}
+});
+
+test("lexer: the octal-digit error points at the digit", () => {
+	let err = null;
+	try {
+		new Lexer("package main\n_ = 08", "t.go").tokenize();
+	} catch (e) {
+		err = e;
+	}
+	assert(err !== null, "expected a lex error");
+	assertEqual(err.line, 2);
+	assertEqual(err.col, 6);
+	assertContains(err.message, "invalid digit '8' in octal literal");
+});
+
 // ═════════════════════════════════════════════════════════════
 // TypeChecker — error messages and edge cases
 // ═════════════════════════════════════════════════════════════

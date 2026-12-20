@@ -491,6 +491,19 @@ func main() {
 	assertEqual(errors.length, 1);
 });
 
+test("invalid-operation text shows legacy octal literals as written", () => {
+	const { errors } = compile(`package main
+func main() {
+	var s string
+	s = 017 + s
+	_ = s
+}`);
+	assertErrorContains(
+		errors,
+		"invalid operation: 017 + s (mismatched types untyped int and string)",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

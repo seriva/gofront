@@ -646,7 +646,7 @@ export const constantCheckMethods = {
 		const what = `untyped ${isInt ? "int" : "float"} constant`;
 		const shown =
 			node.kind === "BasicLit"
-				? `${node.value} (${what})`
+				? `${node.raw ?? node.value} (${what})`
 				: `${exprText(node)} (${what} ${text})`;
 		this.err(
 			ctx
@@ -664,6 +664,9 @@ export const constantCheckMethods = {
 		node.kind = "BasicLit";
 		node.litKind = lit.litKind;
 		node.value = lit.value;
+		// The realized literal is synthesized: the old node's source text no
+		// longer describes it, so diagnostics fall back to its value.
+		node.raw = undefined;
 		node._type = UNTYPED_FLOAT;
 		node._const = re;
 		node._cconst = null;
@@ -706,7 +709,7 @@ export const constantCheckMethods = {
 		const text = constValueText(c);
 		const shown =
 			node.kind === "BasicLit"
-				? `${node.value} (untyped float constant)`
+				? `${node.raw ?? node.value} (untyped float constant)`
 				: `${text} (untyped float constant ${text})`;
 		this.err(
 			ctx

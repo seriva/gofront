@@ -2,6 +2,7 @@
 
 import { fileURLToPath } from "node:url";
 import {
+	assertAllTargetsOutput,
 	assertEqual,
 	assertErrorContains,
 	compile,
@@ -1111,6 +1112,98 @@ func main() { _ = C }
 		errors,
 		"len(later[f()]) (value of type int) is not constant",
 	);
+});
+
+section("Numeric literal text (Task 1.1)");
+
+test("legacy octal and leading-zero literals print Go's values on every target", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	fmt.Println(017, 00, 08.5, 09e2, 017i, 0_17)
+}
+`,
+		"15 0 8.5 900 (0+17i) 15\n",
+	);
+});
+
+test("legacy octal array lengths, indexes, slices and make counts are Go's", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	var a [010]int
+	fmt.Println(len(a))
+	s := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 10}
+	fmt.Println(s[010], s[01:02])
+	b := make([]int, 010)
+	fmt.Println(len(b))
+}
+`,
+		"8\n9 [2]\n8\n",
+	);
+});
+
+test("legacy octal in loops, division, constants and negatives is Go's", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	for i := 0; i < 010; i++ {
+		fmt.Print(i)
+	}
+	fmt.Println()
+	x := 100
+	fmt.Println(x / 010)
+	const c = 010
+	var y int64 = c
+	fmt.Println(y, -017)
+}
+`,
+		"01234567\n12\n8 -15\n",
+	);
+});
+
+test("a package-level legacy octal var is Go's", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+var g = 017
+
+func main() {
+	fmt.Println(g)
+}
+`,
+		"15\n",
+	);
+});
+
+test("constant diagnostics show legacy octal literals as written", () => {
+	const ovf = compile(`package main
+
+func main() {
+	var x int8 = 0200
+	_ = x
+}
+`);
+	assertErrorContains(ovf.errors, "cannot use 0200 (untyped int constant)");
+	const trunc = compile(`package main
+
+func main() {
+	var x int8 = 08.5
+	_ = x
+}
+`);
+	assertErrorContains(trunc.errors, "cannot use 08.5 (untyped float constant)");
 });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

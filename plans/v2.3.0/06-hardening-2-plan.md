@@ -256,7 +256,7 @@ Probes: batch runners under the session scratchpad compiled each snippet with `n
 ## Implementation Tasks
 
 ### Phase 1: Literals and the empty statement
-- [ ] Task 1.1: Canonical numeric literal text in the lexer
+- [x] Task 1.1: Canonical numeric literal text in the lexer
   - Files: `src/lexer/lexer.js`, `src/typechecker/const-fold.js`, `src/typechecker/constants.js`
   - Test: `test/unit/compiler/lexer-parser.test.js`: token values for `017`, `0_17`, `00`, `08.5`, `09e2`, `017i`, `08i`, `1_0` (`0o17 0o17 0 8.5 9e2 17i 8i 10`), each with `raw` kept. Reject fixture `octal_invalid_digit.go` (`_ = 08` → `// ERROR "invalid digit '8' in octal literal"`; `0_8` alike). `test/unit/language/constants.test.js` (js, both, wasm): `fmt.Println(017, 00, 08.5, 09e2, 017i, 0_17)` → `15 0 8.5 900 (0+17i) 15`; `var a [010]int; len(a)` → `8`; `s[010]`, `s[01:02]` and `make([]int, 010)` in index, slice and `make` positions; the `BigInt` consumers `for i := 0; i < 010; i++`, `x / 010` and `const c = 010; var x int64 = c`; `-017` and a package-level `var g = 017`
   - Done when: every R7 row prints Go's output or Go's diagnostic, `constFromLit` has no octal branch of its own, and `CHANGELOG.md` has the **Breaking:** entry for invalid programs now rejected (starting with `08`; rewritten by Phases 2, 3 and 8)
