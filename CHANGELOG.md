@@ -26,6 +26,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **More valid Go across JavaScript and WebAssembly**: embedded and by-value structs, generic struct literals, typed-array wrapping, argument aliasing, templ handlers, and cross-package `encoding/json` decoding into `any` now work across JavaScript and WebAssembly. Type-parameter `nil` switches, `*[N]T` indexing and slicing, `value` fields and methods on pointers, and `.d.ts` type-and-value names also resolve as expected.
 - **`range` over a shared buffer with captured loop variables**: a `range` loop over a `gofront/shared` buffer now compiles on WebAssembly when a closure captures its loop variables, whether they are declared by the loop (`:=`) or before it (`=`), where it used to produce an invalid module. As in Go, each iteration's closures keep their own `:=` variable, and closures that capture a `=` variable see each value the loop assigns.
 - **Legacy octal and leading-zero literals match Go on every target**: `017`, `00`, `08.5`, `09e2` and `017i` now print the values Go gives them — `15`, `0`, `8.5`, `900` and `17i` — where JavaScript bundles used to fail to load on them, and array lengths such as `[010]int` are now 8, as in Go.
+- **Empty statements compile**: `;` is now allowed wherever Go allows it — as a statement in a block or case body, and as the empty init of an `if`, `for` or `switch` — where it used to be a syntax error.
 
 ## [2.2.0] - 2026-12-11
 

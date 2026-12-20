@@ -115,6 +115,11 @@ export const statementParserMethods = {
 		if (delegate) return this[delegate]();
 
 		switch (t.type) {
+			case T.SEMICOLON:
+				// An empty statement: a block with no statements, the same shape
+				// a label gets before the end of a block.
+				this.advance();
+				return { kind: "Block", stmts: [] };
 			case T.BREAK:
 			case T.CONTINUE: {
 				const keyword = this.advance().value;
@@ -179,17 +184,23 @@ export const statementParserMethods = {
 		this.expect(T.IF);
 		let init = null;
 		let cond;
-		// if init; cond { } — use noCompLit to avoid "{" being parsed as composite literal
-		const first = this.parseSimpleStmtRaw(true);
-		this._rejectHeaderCompositeLit("if", 0, first);
-		// Only treat as "init; cond" if semicolon is followed by a non-brace token
-		if (this.check(T.SEMICOLON) && this.peek2().type !== T.LBRACE) {
-			this.advance(); // consume ;
-			init = first;
+		// if ; cond { } — an empty statement may open the header.
+		if (this.check(T.SEMICOLON)) {
+			this.advance();
 			cond = this.parseExpr(0, true);
 		} else {
-			this.match(T.SEMICOLON); // consume any auto-inserted ;
-			cond = this.stmtToExpr(first);
+			// if init; cond { } — use noCompLit to avoid "{" being parsed as composite literal
+			const first = this.parseSimpleStmtRaw(true);
+			this._rejectHeaderCompositeLit("if", 0, first);
+			// Only treat as "init; cond" if semicolon is followed by a non-brace token
+			if (this.check(T.SEMICOLON) && this.peek2().type !== T.LBRACE) {
+				this.advance(); // consume ;
+				init = first;
+				cond = this.parseExpr(0, true);
+			} else {
+				this.match(T.SEMICOLON); // consume any auto-inserted ;
+				cond = this.stmtToExpr(first);
+			}
 		}
 		const body = this.parseBlock();
 		// Consume auto-inserted ; before else (Go allows "}\nelse")
@@ -317,7 +328,12 @@ export const statementParserMethods = {
 		this.expect(T.SWITCH);
 		let init = null;
 		let tag = null;
-		if (!this.check(T.LBRACE)) {
+		// switch ; tag { } — an empty statement may open the header.
+		if (this.check(T.SEMICOLON)) {
+			this.advance();
+			if (!this.check(T.LBRACE))
+				tag = this.stmtToExpr(this.parseSimpleStmtRaw(true));
+		} else if (!this.check(T.LBRACE)) {
 			const first = this.parseSimpleStmtRaw(true);
 			this._rejectHeaderCompositeLit("switch", 0, first);
 			if (this.match(T.SEMICOLON)) {
