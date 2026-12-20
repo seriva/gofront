@@ -2101,6 +2101,46 @@ Encode MarshalerError: msg=json: error calling MarshalJSON for type main.FailIte
 	);
 });
 
+test("UseNumber decode into any prints as in Go", async () => {
+	await assertProgramOutput(
+		`package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+)
+
+func main() {
+	d := json.NewDecoder(strings.NewReader("[1.5]"))
+	d.UseNumber()
+	var b any
+	if err := d.Decode(&b); err != nil {
+		fmt.Println(err)
+	}
+	fmt.Println(b)
+	e := b.([]any)
+	fmt.Printf("%T\\n", e[0])
+
+	d2 := json.NewDecoder(strings.NewReader("{\\"n\\":2}"))
+	d2.UseNumber()
+	var m any
+	if err := d2.Decode(&m); err != nil {
+		fmt.Println(err)
+	}
+	fmt.Println(m)
+	f := m.(map[string]any)
+	fmt.Printf("%T\\n", f["n"])
+}
+`,
+		`[1.5]
+json.Number
+map[n:2]
+json.Number
+`,
+	);
+});
+
 test("json.Decoder reads a multi-value stream from a one-byte reader", async () => {
 	await runJsonProgramCases(
 		"CaseDecoderOneByte",
