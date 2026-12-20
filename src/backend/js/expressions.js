@@ -2249,10 +2249,13 @@ export const expressionGenMethods = {
 	_calleeWritesSliceElemOf(expr, operand) {
 		const key = this._sliceElemKeyOf(operand);
 		if (!key) return false;
+		const bodies = this._calleeBodiesOf(expr);
+		// The callee is unknown — a parameter, a call-bound local, an interface
+		// or field callee, a dispatch on a type parameter: it may write the
+		// element's storage, so the caller passes a copy.
+		if (bodies === null) return true;
 		const visited = new Set();
-		return this._calleeBodiesOf(expr).some((body) =>
-			this._bodyWritesSliceElem(body, key, visited),
-		);
+		return bodies.some((body) => this._bodyWritesSliceElem(body, key, visited));
 	},
 
 	// Element type key if `e` addresses a slice element (directly or through
@@ -2273,8 +2276,11 @@ export const expressionGenMethods = {
 	// bindings (all assignments in scope, so reassignments are covered), a
 	// method value or method expression on a concrete type, else a top-level
 	// function, method, package-level `var` FuncLit or package-level method
-	// value by name (`Type.Name`).  Empty when no body is known (a parameter,
-	// a field, an import, an interface method value).
+	// value by name (`Type.Name`).  Null when the callee is unknown — a
+	// parameter, a call-bound local, an interface or field callee, a dispatch
+	// on a type parameter, or an import whose body this package does not hold:
+	// it may write the element's storage, so the caller decides as if it did.
+	// An empty array means a callee with no body to write through.
 	_calleeBodiesOf(expr) {
 		let f = expr.func;
 		while (f?.kind === "ParenExpr") f = f.expr;
@@ -2284,15 +2290,19 @@ export const expressionGenMethods = {
 			const locals = this._localFuncLitBodies(f.name);
 			if (locals.length > 0) return locals;
 			const top = this._fnBodies?.get(f.name);
-			return top ? [top] : [];
+			return top ? [top] : null;
 		}
-		if (f.kind !== "SelectorExpr") return [];
+		if (f.kind !== "SelectorExpr") return null;
 		// A method expression (`T.fw`, `(*T).fw`) names the method on its
 		// receiver type directly.
 		const b = f._isMethodExpr
 			? this._methodBodyOn(f._methodExprRecv, f.field)
 			: this._methodBodyOn(f.expr?._type, f.field);
-		return b ? [b] : [];
+		if (b) return [b];
+		// A standard-library or `.d.ts` package member has no GoFront body to
+		// walk; the existing policy treats its calls as writing nothing.
+		if (f.expr?._type?.kind === "namespace") return [];
+		return null;
 	},
 
 	// The body of method `name` on receiver type `recvType`: `Type.Name` when
@@ -2448,7 +2458,9 @@ export const expressionGenMethods = {
 			this._lhsWritesSliceElem([sel.expr], key)
 		)
 			return true;
-		return this._calleeBodiesOf(node).some((subBody) =>
+		const bodies = this._calleeBodiesOf(node);
+		if (bodies === null) return true;
+		return bodies.some((subBody) =>
 			this._bodyWritesSliceElem(subBody, key, visited),
 		);
 	},

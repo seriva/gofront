@@ -335,7 +335,7 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
   - Done when: no target type reaches `internal error in the generated Go`
 
 ### Phase 8: JavaScript argument copies through unresolvable callees
-- [ ] Task 8.1: Unknown callee bodies count as writing
+- [x] Task 8.1: Unknown callee bodies count as writing
   - Files: `src/backend/js/expressions.js`
   - Test: `test/unit/language/value-semantics.test.js` (`assertOutput`, js and both): forwarder `call(fw, xs[0], xs)` and call-returned method value `mv := do(); mv(xs[0], xs)` → `{1}`; controls (interface, field, slice-element callees and forwarders) unchanged
   - Done when: `_calleeBodiesOf` distinguishes unknown (`null`) from no callee bodies and both slice-element walks treat unknown as "may write"
