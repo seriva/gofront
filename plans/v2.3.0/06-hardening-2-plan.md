@@ -270,7 +270,7 @@ Probes: batch runners under the session scratchpad compiled each snippet with `n
   - Files: `src/typechecker/index.js`, `src/typechecker/resolve.js`
   - Test: reject fixtures `main_signature.go`, `init_signature.go`, `init_value.go` (a value use and a call `init()`), `variadic_not_last.go` (a `func` declaration, a `func` literal and a `func` type; `can only use ... with final parameter`) with Go's messages
   - Done when: the R10 `main`/`init`/variadic rows are rejected
-- [ ] Task 2.2: Invalid recursive types
+- [x] Task 2.2: Invalid recursive types
   - Files: `src/typechecker/resolve.js`
   - Test: reject fixtures `recursive_struct.go`, `recursive_array.go` (also `[1]struct{ a A }`), `recursive_mutual.go`, `recursive_generic.go` (`struct{ next L[T] }`) (`invalid recursive type`). Accept fixture `recursive_via_pointer.go` covers `*T`, `[]T`, `map[K]T`, `func() T`, generic `*L[T]` and `interface{ M() I }`
   - Done when: the cycle rows are rejected, with no hang and no internal error, and the accept fixture passes

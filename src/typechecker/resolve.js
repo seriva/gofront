@@ -19,6 +19,7 @@ import {
 	declPackages,
 	defaultType,
 	displayTypeName,
+	ERROR,
 	embeddedFieldName,
 	identical,
 	isAmbiguousFieldSelector,
@@ -1059,6 +1060,65 @@ export const resolveMethods = {
 			this.err("can only use ... with final parameter", pos);
 			return;
 		}
+	},
+
+	// Go's recursive-type rule: a named type's underlying type may not contain
+	// the type itself through struct fields (embedded ones included) or array
+	// elements; pointer, slice, map, chan, func, interface and type-parameter
+	// types break a cycle. The walk runs after every type declaration resolves,
+	// so a cycle through a type collected later (a mutual pair) is found when
+	// that declaration lands.
+	_checkTypeCycles() {
+		for (const t of this.types.values()) {
+			if (t?.kind !== "named" || t._cycleBroken || this._importedTypes.has(t))
+				continue;
+			this._walkTypeCycle(t, [], []);
+		}
+	},
+
+	// Walks `typ` looking for a path back into `nest`; `path` is the chain from
+	// the root. Returns false when a cycle was reported and the walk stopped.
+	_walkTypeCycle(typ, nest, path) {
+		switch (typ?.kind) {
+			case "array":
+				return this._walkTypeCycle(typ.elem, nest, path);
+			case "struct":
+				for (const ft of typ.fields.values())
+					if (!this._walkTypeCycle(ft, nest, path)) return false;
+				return true;
+			case "named": {
+				if (typ._cycleBroken) return true;
+				if (nest.includes(typ)) {
+					this._reportTypeCycle(typ, path);
+					return false;
+				}
+				// A forward reference: its declaration has not resolved yet.
+				if (typ.underlying == null) return true;
+				return this._walkTypeCycle(
+					typ.underlying,
+					[...nest, typ],
+					[...path, typ],
+				);
+			}
+			// pointer, slice, map, chan, func, interface, basic and typeParam
+			// types all break a cycle.
+			default:
+				return true;
+		}
+	},
+
+	// Reports the cycle and breaks the graph: the type becomes an error type,
+	// so later passes (identity, comparability, codegen) never recurse forever
+	// over the cyclic graph.
+	_reportTypeCycle(t, path) {
+		t._cycleBroken = true;
+		t.underlying = ERROR;
+		const at = t._declNode ?? t._genericOf?.declNode ?? t;
+		const start = path.indexOf(t);
+		const cycle = start >= 0 ? path.slice(start) : [t];
+		if (cycle.length === 1)
+			this.err(`invalid recursive type: ${t.name} refers to itself`, at);
+		else this.err(`invalid recursive type ${t.name}`, at);
 	},
 
 	_resolveFuncTypeNode(node, scope) {

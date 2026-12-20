@@ -1972,6 +1972,9 @@ export class TypeChecker {
 			scope.noteWrittenType(decl._written ?? decl.name);
 		}
 		(scope ?? this.globals).defineType(decl.name, type);
+		// Every resolved declaration can close a recursive-type cycle: walk the
+		// type table once per declaration, as in Go.
+		if (!decl.isAlias) this._checkTypeCycles();
 	}
 
 	_registerLocalTypePlaceholder(decl, scope) {

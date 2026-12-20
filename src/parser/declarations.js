@@ -316,7 +316,8 @@ export const declarationParseMethods = {
 	// One `Name[TypeParams] = Type` spec of a `type` declaration, alone or
 	// inside `type ( … )`.
 	_parseTypeSpec() {
-		const name = this.expect(T.IDENT).value;
+		const nameTok = this.expect(T.IDENT);
+		const name = nameTok.value;
 		// generic type: type Name[T any] struct { ... }
 		let typeParams = null;
 		if (this.check(T.LBRACKET) && this._opensTypeParams()) {
@@ -324,7 +325,17 @@ export const declarationParseMethods = {
 		}
 		const isAlias = this.match(T.ASSIGN);
 		const type = this.parseType();
-		return { kind: "TypeDecl", name, typeParams, type, isAlias };
+		// The declaration carries the position of its name: Go reports a
+		// recursive type at the type name.
+		return {
+			kind: "TypeDecl",
+			name,
+			typeParams,
+			type,
+			isAlias,
+			_line: nameTok.line,
+			_col: nameTok.col,
+		};
 	},
 
 	// `topLevel` is true for a package-level `var`, whose spec takes the
