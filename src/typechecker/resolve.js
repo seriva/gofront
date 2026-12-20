@@ -19,6 +19,7 @@ import {
 	declPackages,
 	defaultType,
 	displayTypeName,
+	ERROR,
 	embeddedFieldName,
 	identical,
 	isAmbiguousFieldSelector,
@@ -353,6 +354,10 @@ export const resolveMethods = {
 					return this._checkConstraintUse(COMPARABLE, node);
 				const named = this._typeOfName(node.name, node, scope);
 				if (named) {
+					// A generic type used bare is not a type until instantiated.
+					// Generated Go names bare generics by convention.
+					if (this._isBareGeneric(named))
+						return this._genericTypeNameUse(named, node);
 					this._useQualifiedTypeName(node, named);
 					return this._checkConstraintUse(this._resolveDtsAlias(named), node);
 				}
@@ -1049,7 +1054,79 @@ export const resolveMethods = {
 		}
 	},
 
+	// A `...` parameter must be the final parameter of its list, in every kind
+	// of list: func declarations, literals, func types and interface methods.
+	_checkVariadicPlacement(params, at) {
+		for (let i = 0; i < (params?.length ?? 0) - 1; i++) {
+			if (!params[i].variadic) continue;
+			// A func type node carries no position; the parameter's type does.
+			const pos = at?.line || at?._line ? at : (params[i].type ?? at);
+			this.err("can only use ... with final parameter", pos);
+			return;
+		}
+	},
+
+	// Go's recursive-type rule: a named type's underlying type may not contain
+	// the type itself through struct fields (embedded ones included) or array
+	// elements; pointer, slice, map, chan, func, interface and type-parameter
+	// types break a cycle. The walk runs after every type declaration resolves,
+	// so a cycle through a type collected later (a mutual pair) is found when
+	// that declaration lands.
+	_checkTypeCycles() {
+		for (const t of this.types.values()) {
+			if (t?.kind !== "named" || t._cycleBroken || this._importedTypes.has(t))
+				continue;
+			this._walkTypeCycle(t, [], []);
+		}
+	},
+
+	// Walks `typ` looking for a path back into `nest`; `path` is the chain from
+	// the root. Returns false when a cycle was reported and the walk stopped.
+	_walkTypeCycle(typ, nest, path) {
+		switch (typ?.kind) {
+			case "array":
+				return this._walkTypeCycle(typ.elem, nest, path);
+			case "struct":
+				for (const ft of typ.fields.values())
+					if (!this._walkTypeCycle(ft, nest, path)) return false;
+				return true;
+			case "named": {
+				if (typ._cycleBroken) return true;
+				if (nest.includes(typ)) {
+					this._reportTypeCycle(typ, path);
+					return false;
+				}
+				// A forward reference: its declaration has not resolved yet.
+				if (typ.underlying == null) return true;
+				return this._walkTypeCycle(
+					typ.underlying,
+					[...nest, typ],
+					[...path, typ],
+				);
+			}
+			// pointer, slice, map, chan, func, interface, basic and typeParam
+			// types all break a cycle.
+			default:
+				return true;
+		}
+	},
+
+	// Reports the cycle and breaks the graph: the type becomes an error type,
+	// so later passes (identity, comparability, codegen) never recurse forever
+	// over the cyclic graph.
+	_reportTypeCycle(t, path) {
+		t._cycleBroken = true;
+		t.underlying = ERROR;
+		const at = t._declNode ?? t._genericOf?.declNode ?? t;
+		const start = path.indexOf(t);
+		const cycle = start >= 0 ? path.slice(start) : [t];
+		if (cycle.length === 1)
+			this.err(`invalid recursive type: ${t.name} refers to itself`, at);
+		else this.err(`invalid recursive type ${t.name}`, at);
+	},
+
 	_resolveFuncTypeNode(node, scope) {
+		this._checkVariadicPlacement(node.params, node);
 		this._checkParamDupNames(
 			[...(node.params ?? []), ...(node.returnType?._namedReturns ?? [])],
 			node,
@@ -1166,6 +1243,57 @@ export const resolveMethods = {
 		else own.add(name);
 	},
 
+	// A bare use of a generic type: declared generic, not yet instantiated,
+	// not a recovered error type, and outside a gated build.
+	_isBareGeneric(t) {
+		return (
+			t.kind === "named" &&
+			t._generic &&
+			!t._genericOf &&
+			!t._tainted &&
+			this._ungated === 0
+		);
+	},
+
+	// A generic type is only a type once instantiated: every bare use — var,
+	// parameter, field, receiver, conversion — reports it, as in Go.
+	_genericTypeNameUse(named, node) {
+		const written = node.name ?? exprText(node);
+		const params = named._generic?.declNode?.typeParams ?? [];
+		const args = params.length
+			? `[${params
+					.map((tp) =>
+						tp.constraint
+							? `${tp.name} ${typeNodeText(tp.constraint)}`
+							: tp.name,
+					)
+					.join(", ")}]`
+			: "";
+		return this.err(
+			`cannot use generic type ${written}${args} without instantiation`,
+			node,
+		);
+	},
+
+	// Go: an embedded field may not be a pointer to an interface. Runs after
+	// every type declaration resolves: an embedded pointer's base may be
+	// collected after the struct embedding it, because indirection does not
+	// block dependency order.
+	_checkEmbeddedPointerFields() {
+		for (const t of this.types.values()) {
+			for (const f of t?.underlying?._structFields ?? []) {
+				if (f.embedded && f.type?.kind === "pointer") {
+					const u = this._deepUnderlying(f.type.base);
+					if (u?.kind === "interface")
+						this.err(
+							"embedded field type cannot be a pointer to an interface",
+							f.astType,
+						);
+				}
+			}
+		}
+	},
+
 	_resolveStructType(node, scope) {
 		const fields = new Map();
 		const owners = new Map();
@@ -1232,6 +1360,7 @@ export const resolveMethods = {
 		this._markInterfaceElements(node);
 		const methods = new Map();
 		for (const m of node.methods) {
+			this._checkVariadicPlacement(m.params, m);
 			this._checkParamDupNames(
 				[...(m.params ?? []), ...(m.returnType?._namedReturns ?? [])],
 				m,
