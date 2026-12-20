@@ -18,6 +18,28 @@ function basicForm(name) {
 	return "number";
 }
 
+function printTypeParamForm(t, checker) {
+	if (!checker?._typeSetTerms) return null;
+	const terms = checker._typeSetTerms(t, new Set());
+	// Unconstrained (`any`) or method-only interfaces allow structs and
+	// arrays, which cannot be printed (as in Go).
+	if (!terms || terms.length === 0) return "illegal";
+	const forms = new Set();
+	for (const term of terms) {
+		if (term.type?.kind === "basic" && term.type.name === "comparable")
+			return "illegal";
+		const f = printOperandForm(term.type, checker);
+		if (f === "illegal") return "illegal";
+		if (f) forms.add(f);
+	}
+	if (forms.size === 0) return null;
+	if (forms.size === 1) return [...forms][0];
+	const allBasic = [...forms].every(
+		(f) => f === "number" || f === "bool" || f === "string",
+	);
+	return allBasic ? null : "dynamic";
+}
+
 export function printOperandForm(goType, checker = null) {
 	let t = goType;
 	// Follow `named`/`TypeName` chains through the checker's type table with a
@@ -79,9 +101,11 @@ export function printOperandForm(goType, checker = null) {
 				// Go rejects struct and array operands of print; a vector is
 				// not a Go type and has no printed shape.
 				return "illegal";
+			case "typeParam":
+				return printTypeParamForm(t, checker);
 			default:
-				// `typeParam`, `tuple`, `nil` and anything else: no static
-				// form; callers keep the plain-value path.
+				// `tuple`, `nil` and anything else: no static form; callers keep
+				// the plain-value path.
 				return null;
 		}
 	}

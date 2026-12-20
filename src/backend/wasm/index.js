@@ -8,6 +8,7 @@ import {
 	isIteratorRangeFor,
 } from "../../lower/range.js";
 import { forEachChild } from "../../lower/walk.js";
+import { printOperandForm } from "../../typechecker/print-operand.js";
 import { ERROR, isExported } from "../../typechecker/types.js";
 import {
 	addBoundaryHelpers,
@@ -939,6 +940,18 @@ function addRuntimeHelperDecls(funcDecls, mod, checker) {
 			helper("__panic_text", [{ name: "v", type: ANY_T }], STR_T, "panic_text"),
 		);
 	}
+	// `print`/`println` of an interface operand formats `(0x<type id>,0x<value id>)`
+	// from the module's runtime types (WasmGC structs have no JS constructor).
+	if (mod.usesPrintIface) {
+		funcDecls.push(
+			helper(
+				"__print_iface",
+				[{ name: "v", type: ANY_T }],
+				STR_T,
+				"print_iface",
+			),
+		);
+	}
 	// A map key hashes each interface it holds, also in array elements and
 	// struct fields.
 	mod.usesAnyHash = [...mod.mapTypes.values()].some((info) =>
@@ -1052,6 +1065,9 @@ function collectModuleDecls(
 
 	mod.usesPanicText = funcDecls.some((fn) =>
 		_someNode(fn.body, (n) => _panicsWithValue(n, checker)),
+	);
+	mod.usesPrintIface = funcDecls.some((fn) =>
+		_someNode(fn.body, (n) => _printsInterfaceArg(n, checker)),
 	);
 
 	// 1d. Interface dispatchers
@@ -1333,6 +1349,19 @@ function _panicsWithValue(node, checker) {
 	if (arg.kind === "BasicLit" && arg.litKind === "STRING") return false;
 	const t = arg._type;
 	return !(t && isStringType(t, checker) && t.kind !== "named");
+}
+
+// Whether `node` is a `print`/`println` with an interface operand, which
+// formats its `(0x<type id>,0x<value id>)` shape through `__print_iface`.
+function _printsInterfaceArg(node, checker) {
+	if (
+		node.kind !== "CallExpr" ||
+		(node._builtinName !== "print" && node._builtinName !== "println")
+	)
+		return false;
+	return (node.args ?? []).some(
+		(a) => printOperandForm(a._type, checker) === "iface",
+	);
 }
 
 function _collectInterfaceDispatchers(progs, funcDecls, mod, checker) {

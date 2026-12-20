@@ -107,7 +107,7 @@ gofront dev
 
 Then open `http://localhost:3000` — the page live-reloads on every save.
 
-Requires Node.js 22.13+; building WebAssembly packages needs Node.js 25+ or a modern browser with WasmGC and exception handling.
+Requires Node.js 22.13+; building WebAssembly packages needs Node.js 25+, and running them needs Node.js 25+ or a modern browser with WasmGC and exception handling.
 
 ---
 

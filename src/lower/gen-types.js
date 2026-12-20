@@ -279,6 +279,8 @@ export class TypeSpeller {
 		const { name } = t;
 		if (this.declared.has(name) || this.checker?.isFunctionLocalType?.(name))
 			return null;
+		if (t._modPath)
+			return { modPath: t._modPath, pkgName: canonicalName(t._modPath) };
 		const at = name.indexOf("$$");
 		if (at >= 0) return this.renamedOwner(t, at);
 		const dot = name.indexOf(".");

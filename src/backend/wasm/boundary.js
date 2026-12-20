@@ -1904,6 +1904,23 @@ const ANY_SCALARS = [
 	{ kind: "int64", param: "i64", inConv: [], result: "i64", outConv: [] },
 ];
 
+// Outbound-only WASM scalar kinds (WASM -> JS): JS `any` does not distinguish
+// narrower integer/float widths on the way in, so only boxes the WASM module
+// actually created (`mod.ifaceBoxTypes.has(kind)`) get an unbox helper.
+// `byte` and `rune` share `uint8` and `int32` via `goTypeKey`.
+const ANY_EXTRA_SCALARS_OUT = [
+	{ kind: "int8", result: "i32", outConv: [] },
+	{ kind: "int16", result: "i32", outConv: [] },
+	{ kind: "int32", result: "i32", outConv: [] },
+	{ kind: "uint8", result: "i32", outConv: [], unsigned32: true },
+	{ kind: "uint16", result: "i32", outConv: [], unsigned32: true },
+	{ kind: "uint32", result: "i32", outConv: [], unsigned32: true },
+	{ kind: "uint", result: "f64", outConv: ["f64.convert_i64_u"] },
+	{ kind: "uintptr", result: "f64", outConv: ["f64.convert_i64_u"] },
+	{ kind: "uint64", result: "i64", outConv: [], unsigned64: true },
+	{ kind: "float32", result: "f32", outConv: [] },
+];
+
 // `any` conversions of crossing structs (needs.anyBoxes: `both` and `wasm`
 // package structs alike): a struct value crossing into wasm as `any` arrives as
 // a bare JS object, which no `ref.test` can see, so a type assertion on it
@@ -1955,6 +1972,27 @@ function addAnyConversionHelpers(ctx) {
 			],
 		);
 	}
+	const extraScalarBoxes = [];
+	const extraScalarsOut = [];
+	for (const s of ANY_EXTRA_SCALARS_OUT) {
+		const box = mod.ifaceBoxTypes.get(s.kind);
+		if (!box) continue;
+		extraScalarBoxes.push(box);
+		extraScalarsOut.push(s);
+		addFunc(
+			`__anyout_${s.kind}`,
+			[EXT],
+			[s.result],
+			[
+				{ op: "local.get", index: 0 },
+				{ op: "any.convert_extern" },
+				{ op: "ref.cast_null", typeIndex: box.typeIndex },
+				{ op: "struct.get", typeIndex: box.typeIndex, fieldIndex: 0 },
+				...s.outConv.map((op) => ({ op })),
+			],
+		);
+	}
+	needs.anyExtraScalarsOut = extraScalarsOut;
 	// The boxes were built at needs-collection time (see `collectAnyBoxes`) so
 	// `__ta_fail`, emitted earlier, can name a crossing value's dynamic type.
 	const conv = needs.anyBoxes;
@@ -2306,6 +2344,7 @@ function addAnyConversionHelpers(ctx) {
 		refTestChain(
 			[
 				...scalarBoxes.map((b) => b.typeIndex),
+				...extraScalarBoxes.map((b) => b.typeIndex),
 				...conv.filter((c) => c.box).map((c) => c.box.typeIndex),
 				...conv.map((c) => c.info.typeIndex),
 				...conv.map((c) => c.nilBox.typeIndex),
@@ -2673,20 +2712,18 @@ function ${P}imports(stringTable, extraEnv, tag, write, toStderr) {
 		return id;
 	};
 	const hex = (n) => "0x" + n.toString(16);
-	// A nil reference, slice or interface prints the zero form; a typed-nil box
-	// in an interface is a non-nil interface holding a nil value (value word 0).
+	// tag === 0 is a reference operand (0x<id>); tag < 0 is a nil interface
+	// ((0x0,0x0)); tag > 0 is a non-nil interface whose dynamic type id tag
+	// was resolved inside __print_iface (with null v for typed-nil values, so
+	// the value word prints 0x0).
 	const isNilMarker = (v) => v.__nilp === true || v.__nilm === true || v.__nm === true || v.__nilf === true;
-	const printText = (v, form) => {
-		if (v === null || v === undefined) return form === 1 ? "(0x0,0x0)" : "0x0";
-		if (form === 1) {
-			let tid = 0;
-			try {
-				const c = v?.constructor;
-				if (c) tid = pid(c);
-			} catch {}
-			return "(" + hex(tid) + "," + hex(isNilMarker(v) ? 0 : pid(v)) + ")";
+	const printText = (v, tag) => {
+		if (tag < 0) return "(0x0,0x0)";
+		if (tag > 0) {
+			const vid = v === null || v === undefined || isNilMarker(v) ? 0 : pid(v);
+			return "(" + hex(tag) + "," + hex(vid) + ")";
 		}
-		if (isNilMarker(v)) return "0x0";
+		if (v === null || v === undefined || isNilMarker(v)) return "0x0";
 		return hex(pid(v));
 	};
 	const sliceText = (l, c, o) =>
@@ -3602,17 +3639,29 @@ function ${P}anyback(pend) {}`,
 	// The tag numbers mirror `__anytag`: the scalar boxes first (tags
 	// 1..ANY_SCALARS.length), then the struct value boxes, the bare struct refs a
 	// `*T` crosses as, then the typed-nil markers.
-	const scalarCases = ANY_SCALARS.map((s, i) => {
-		// A bool box holds an i32, which JS sees as 0 or 1; every other kind
-		// crosses back as the JS value it already is (number, number, bigint).
-		const unbox =
-			s.kind === "bool"
-				? `__w.__anyout_${s.kind}(v) !== 0`
-				: `__w.__anyout_${s.kind}(v)`;
-		return `\t\tcase ${i + 1}: return ${unbox};`;
-	}).join("\n");
+	const extraScalarsOut = needs.anyExtraScalarsOut ?? [];
+	const scalarCases = [
+		...ANY_SCALARS.map((s, i) => {
+			// A bool box holds an i32, which JS sees as 0 or 1; every other kind
+			// crosses back as the JS value it already is (number, number, bigint).
+			const unbox =
+				s.kind === "bool"
+					? `__w.__anyout_${s.kind}(v) !== 0`
+					: `__w.__anyout_${s.kind}(v)`;
+			return `\t\tcase ${i + 1}: return ${unbox};`;
+		}),
+		...extraScalarsOut.map((s, i) => {
+			const call = `__w.__anyout_${s.kind}(v)`;
+			const unbox = s.unsigned32
+				? `(${call} >>> 0)`
+				: s.unsigned64
+					? `BigInt.asUintN(64, ${call})`
+					: call;
+			return `\t\tcase ${ANY_SCALARS.length + i + 1}: return ${unbox};`;
+		}),
+	].join("\n");
 	const cases = [];
-	let tag = ANY_SCALARS.length;
+	let tag = ANY_SCALARS.length + extraScalarsOut.length;
 	for (const { name, info, box } of boxes)
 		if (box)
 			cases.push(
@@ -3684,7 +3733,7 @@ function ${P}typednil_${name}() {
 		.map(
 			(s) => `function ${P}anyout_sl_${s.hn}(v) {
 	if (v == null) return v;
-	if (__w.__anyout_sl_${s.hn}_isnil(v)) return ${P}tagv([], ${JSON.stringify(s.tag)});
+	if (__w.__anyout_sl_${s.hn}_isnil(v)) return ${P}tagv(Object.defineProperties([], { __nils: { value: true }, __nilp: { value: true } }), ${JSON.stringify(s.tag)});
 	const n = __w.__anyout_sl_${s.hn}_len(v);
 	const out = new Array(n);
 	for (let i = 0; i < n; i++) out[i] = ${outExpr(s.elemDesc, `__w.__anyout_sl_${s.hn}_get(v, i)`)};
@@ -3700,7 +3749,7 @@ function ${P}typednil_${name}() {
 	const entries = v instanceof Map ? v.entries() : Object.entries(v);
 	const size = v instanceof Map ? v.size : Object.keys(v).length;
 	const r = __w.__anyin_map_${mp.hn}_new(size);
-	for (const [k, val] of entries) __w.__anyin_map_${mp.hn}_set(r, ${inExpr(mp.keyDesc, "k")}, ${inExpr(mp.valDesc, "val")});
+	for (const [k, val] of entries) __w.__anyin_map_${mp.hn}_set(r, ${mp.keyDesc.k === "bool" ? `(k === "true" || k === true ? 1 : 0)` : inExpr(mp.keyDesc, "k")}, ${inExpr(mp.valDesc, "val")});
 	return __w.__anyin_map_${mp.hn}_box(r);
 }`,
 		)
@@ -3727,13 +3776,14 @@ function ${P}typednil_${name}() {
 }`,
 		)
 		.join("\n");
-	const sliceInTable =
-		anySlices.length > 0
-			? `const ${P}sliceIn = {
+	const hasSlices = anySlices.length > 0;
+	const hasMaps = anyMaps.some((mp) => mp.hasRuntime);
+	const sliceInTable = hasSlices
+		? `const ${P}sliceIn = {
 ${anySlices.map((s) => `	${JSON.stringify(s.tag)}: ${P}anyin_sl_${s.hn}`).join(",\n")}
 };`
-			: "";
-	const mapInTable = anyMaps.some((mp) => mp.hasRuntime)
+		: "";
+	const mapInTable = hasMaps
 		? `const ${P}mapIn = {
 ${anyMaps
 	.filter((mp) => mp.hasRuntime)
@@ -3741,18 +3791,24 @@ ${anyMaps
 	.join(",\n")}
 };`
 		: "";
-	const aggIn = needsAgg
-		? `if (Array.isArray(v) || ArrayBuffer.isView(v)) {
+	const aggIn = [
+		hasSlices
+			? `if (Array.isArray(v) || ArrayBuffer.isView(v)) {
 	const st = v.__t;
 	if (typeof st === "string") { const fn = ${P}sliceIn[st]; if (fn) return fn(v); }
 	return v;
-}
-if (v.__map === true || v.__nilm === true) {
+}`
+			: "",
+		hasMaps
+			? `if (v.__map === true || v.__nilm === true) {
 	const st = v.__t;
 	if (typeof st === "string") { const fn = ${P}mapIn[st]; if (fn) return fn(v); }
 	return v;
 }`
-		: "";
+			: "",
+	]
+		.filter(Boolean)
+		.join("\n");
 	// The crossing table on the js side: an integer-valued number is `int`, any
 	// other number is `float64`, a boolean is `bool`, a bigint is `int64` — each
 	// boxes as its wasm iface box (`__anyin_<kind>`); a string crosses as the bare
@@ -3788,7 +3844,7 @@ function ${P}anyback(pend) {
 			: ""
 	}function ${P}anyin(v, pend) {
 	if (v === undefined || v === null) return null;
-	if (typeof v === "number") return Number.isInteger(v) ? __w.__anyin_int(v) : __w.__anyin_float64(v);
+	if (typeof v === "number") return Number.isSafeInteger(v) ? __w.__anyin_int(v) : __w.__anyin_float64(v);
 	if (typeof v === "boolean") return __w.__anyin_bool(v ? 1 : 0);
 	if (typeof v === "bigint") return __w.__anyin_int64(v);
 	if (typeof v !== "object") return v;
