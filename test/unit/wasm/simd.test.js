@@ -1240,6 +1240,30 @@ func main() {
 	}
 });
 
+test("vector values convert to any, compare with any and take an address on js and wasm", async () => {
+	await assertOutput(
+		`package main
+
+import (
+	"fmt"
+	"gofront/simd"
+)
+
+func main() {
+	v := simd.Splat(1)
+	fmt.Println(any(v) == any(v))
+	var a any = v
+	fmt.Println(v == a)
+	p := &v
+	p.Add(v)
+	fmt.Println(p.Sum())
+}
+`,
+		"true\ntrue\n4\n",
+		{ targets: ["js", "wasm"] },
+	);
+});
+
 section("WASM SIMD — memory helpers and slice transport");
 
 for (const target of ["wasm", "js"]) {
