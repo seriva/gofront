@@ -1570,13 +1570,79 @@ function reachesEmptyIface(t, seen = new Set(), depth = 0) {
 	return (byKind[u.kind] ?? (() => false))();
 }
 
-// Whether any of the package's json decode sites decodes into a target that
-// can hold `any`: `d.Any()` boxes `map[string]any`, `[]any` and `Number`
-// into it, so a package that decodes into `any` has its fmt lookup describe
-// those values wherever they print (src/lower/fmt-formatters.js).  A site
-// inside a generic function decides by its instantiations (see
-// `collectInstantiations`).
-function decodesIntoAny(programs, checker) {
+function collectDepGenericDecodeSites(userUnits) {
+	const depGenericSites = new Map();
+	for (const u of userUnits) {
+		for (const p of u.programs ?? []) {
+			const aliases = importAliases(p, JSON_PATH, "json");
+			if (aliases.size === 0) continue;
+			for (const d of p.decls ?? []) {
+				if (!d?.typeParams?.length) continue;
+				const found = [];
+				walkNodes(d, (node) => {
+					const fn = decodeSiteFn(node, aliases);
+					if (fn) found.push({ node, fn, decl: d });
+				});
+				if (found.length > 0) depGenericSites.set(d, found);
+			}
+		}
+	}
+	return depGenericSites;
+}
+
+function siteDecodesAny(site, args, checker) {
+	const t = defaultType(
+		site.node.args?.[site.fn === "Unmarshal" ? 1 : 0]?._type,
+	);
+	if (!t) return false;
+	const params = (site.decl.typeParams ?? []).map((tp) => tp.name);
+	const sub = bindTypeArgs(t, params, args, checker);
+	return Boolean(sub && !mentionsTypeParam(sub) && reachesEmptyIface(sub));
+}
+
+function hasDepGenericAnyDecode(
+	programs,
+	depGenericSites,
+	instantiations,
+	checker,
+) {
+	let hit = false;
+	for (const p of programs) {
+		for (const d of p.decls ?? []) {
+			const ctxDecl = genericSiteDecl(d, checker);
+			const ctxParams = (ctxDecl?.typeParams ?? []).map((tp) => tp.name);
+			walkNodes(d, (node) => {
+				if (hit) return;
+				const gSites = node._genericFnType?.declNode
+					? depGenericSites.get(node._genericFnType.declNode)
+					: null;
+				if (!gSites || !node._typeArgs?.length) return;
+				const argSets = ctxDecl
+					? (instantiations.get(ctxDecl.name) ?? []).map(({ args }) =>
+							node._typeArgs.map(
+								(a) => bindTypeArgs(a, ctxParams, args, checker) ?? a,
+							),
+						)
+					: [node._typeArgs];
+				for (const args of argSets) {
+					if (gSites.some((s) => siteDecodesAny(s, args, checker))) {
+						hit = true;
+						return;
+					}
+				}
+			});
+		}
+	}
+	return hit;
+}
+
+// Whether any of the package's json decode sites — or an imported package's
+// generic decode site instantiated here — decodes into a target that can hold
+// `any`: `d.Any()` boxes `map[string]any`, `[]any` and `Number` into it, so
+// the fmt lookup describes those values wherever they print
+// (src/lower/fmt-formatters.js).  A site inside a generic function decides by
+// its instantiations (see `collectInstantiations`).
+function decodesIntoAny(programs, checker, userUnits = []) {
 	const sites = [];
 	for (const p of programs) {
 		const aliases = importAliases(p, JSON_PATH, "json");
@@ -1589,19 +1655,24 @@ function decodesIntoAny(programs, checker) {
 			});
 		}
 	}
-	if (sites.length === 0) return false;
+	const depGenericSites = collectDepGenericDecodeSites(userUnits);
+	if (sites.length === 0 && depGenericSites.size === 0) return false;
 	const instantiations = collectInstantiations(programs, checker);
-	return sites.some(({ node, fn, decl }) => {
+	const localHit = sites.some(({ node, fn, decl }) => {
 		const t = defaultType(node.args?.[fn === "Unmarshal" ? 1 : 0]?._type);
 		if (!t) return false;
 		if (!mentionsTypeParam(t)) return reachesEmptyIface(t);
-		const params = (decl?.typeParams ?? []).map((tp) => tp.name);
-		for (const { args } of instantiations.get(decl?.name) ?? []) {
-			const sub = bindTypeArgs(t, params, args, checker);
-			if (sub && !mentionsTypeParam(sub) && reachesEmptyIface(sub)) return true;
-		}
-		return false;
+		return (instantiations.get(decl?.name) ?? []).some(({ args }) =>
+			siteDecodesAny({ node, fn, decl }, args, checker),
+		);
 	});
+	if (localHit || depGenericSites.size === 0) return localHit;
+	return hasDepGenericAnyDecode(
+		programs,
+		depGenericSites,
+		instantiations,
+		checker,
+	);
 }
 
 // The type arguments every call passes to each generic function or method,
@@ -1952,7 +2023,11 @@ export function generateJsonCodecs(programs, checker, pkgName, options = {}) {
 	// (test/unit/compiler/lower.test.js), so the answer travels through the
 	// options both receive, as `options.jsonBuild` does (GENERATORS in
 	// src/link/stdlib.js runs this generator before the fmt one).
-	options.decodesAny = decodesIntoAny(programs, checker);
+	options.decodesAny = decodesIntoAny(
+		programs,
+		checker,
+		options.userUnits ?? [],
+	);
 	const registerOnly = !noteJsonUse(options, sites, diagnostics, checker);
 	if (registerOnly && !jsonTargets(checker).some((t) => options.jsonBuild?.[t]))
 		return null;

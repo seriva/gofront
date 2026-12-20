@@ -851,9 +851,8 @@ type S struct{ a int }
 func (s S) Get() int { return s.a }
 
 func show[T any](v T) {
-	println(v)
 	var a any = v
-	_ = a
+	println(a)
 }
 
 func pick(a any) int {

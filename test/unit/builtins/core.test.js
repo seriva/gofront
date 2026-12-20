@@ -1039,6 +1039,55 @@ func main() {
 	}
 });
 
+test("println on constrained generic type parameters prints Go shapes and rejects unprintable constraints", async () => {
+	const valid = `package main
+func pp[T *int](x T) { println(x) }
+func pc[T ~complex128](x T) { println(x) }
+func ps[T ~[]int](x T) { println(x) }
+func pm[T ~int | ~[]int](x T) { println(x) }
+func main() {
+	n := 5
+	pp(&n)
+	pc(complex(1, 2))
+	ps([]int{1, 2})
+	pm(7)
+	pm([]int{3})
+}`;
+	for (const target of ["js", "both", "wasm"]) {
+		const lines = (await runProgram(valid, { target })).trim().split("\n");
+		assert(
+			/^0x[1-9a-f][0-9a-f]*$/.test(lines[0]),
+			`${target}: ptr ${JSON.stringify(lines[0])}`,
+		);
+		assertEqual(lines[1], "(1+2i)");
+		assert(
+			/^\[2\/2\]0x[1-9a-f][0-9a-f]*$/.test(lines[2]),
+			`${target}: slice ${JSON.stringify(lines[2])}`,
+		);
+		assertEqual(lines[3], "7");
+		assert(
+			/^\[1\/1\]0x[1-9a-f][0-9a-f]*$/.test(lines[4]),
+			`${target}: mixed slice ${JSON.stringify(lines[4])}`,
+		);
+	}
+
+	const anyErr = compile(`package main
+func p[T any](x T) { println(x) }
+func main() { p(1) }`);
+	assertErrorContains(anyErr.errors, "println");
+
+	const structErr = compile(`package main
+type S struct { X int }
+func p[T S](x T) { println(x) }
+func main() { p(S{1}) }`);
+	assertErrorContains(structErr.errors, "println");
+
+	const cmpErr = compile(`package main
+func p[T comparable](x T) { println(x) }
+func main() { p(1) }`);
+	assertErrorContains(cmpErr.errors, "println");
+});
+
 // ── fmt.Sprintf %f format verb ────────────────────────────────
 
 section("make of a named slice and new of an array");

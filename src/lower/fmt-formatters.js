@@ -116,6 +116,7 @@ const JSON_ANY_TYPES = [
 	{
 		kind: "named",
 		name: "json.Number",
+		_modPath: "encoding/json",
 		underlying: { kind: "basic", name: "string" },
 	},
 ];

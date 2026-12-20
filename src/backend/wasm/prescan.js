@@ -210,12 +210,19 @@ export function _scanImportsInBody(node, mod) {
 					args[i]._type ?? mod._resolveExprGoType?.(args[i]),
 					mod.checker,
 				);
-				if (form === "ref" || form === "iface") {
+				if (form === "ref") {
 					mod.getPrintTextIndex();
+					mod.getLogImportIndex("externref", isLast, false);
+				} else if (form === "iface") {
+					mod.getPrintTextIndex();
+					mod.getIsStringImportIndex();
+					mod.getLogImportIndex("externref", isLast, false);
 				} else if (form === "slice") {
 					mod.getSliceTextIndex();
+					mod.getLogImportIndex("externref", isLast, false);
 				} else if (form === "complex") {
 					mod.getComplexTextIndex();
+					mod.getLogImportIndex("externref", isLast, false);
 				} else {
 					const { wType, isBool } = printOperandKind(args[i], mod.checker);
 					mod.getLogImportIndex(wType, isLast, isBool);

@@ -3465,7 +3465,7 @@ export const expressionGenMethods = {
 			return this.genExpr(arg);
 		}
 		this.useHelper("printv");
-		if (form === "slice") this.useHelper("slice");
+		if (form === "slice" || form === "dynamic") this.useHelper("slice");
 		return `__printv(${this.genExpr(arg)}, ${JSON.stringify(form)})`;
 	},
 

@@ -6,8 +6,9 @@ and what is not supported yet. For the motivation and benchmark numbers see
 [The Hybrid Architecture](../README.md#the-hybrid-architecture-js--wasmgc) in the README.
 
 > **Runtime requirement:** GoFront needs Node.js 22.13+. Building WebAssembly packages
-> needs Node.js 25+ (WasmGC and exnref exception handling) or a recent Chrome, Firefox or
-> Safari; pure-JS projects (no `wasm`/`both` packages) work on 22.13.
+> needs Node.js 25+ (WasmGC and exnref exception handling), and running them needs
+> Node.js 25+ or a recent Chrome, Firefox or Safari; pure-JS projects (no `wasm`/`both`
+> packages) work on 22.13.
 
 ---
 
@@ -214,7 +215,7 @@ an untyped import reports `'zzz.T' is only available in js packages`.
 |---|---|
 | `bool`, `float32`, `float64`, narrow ints, `int`/`uint` | Converted directly as JS `Number`. |
 | `int64`, `uint64` | Passed as JS `BigInt` across the boundary (matching WebAssembly JS API `i64`). |
-| `string`, `any` | A `string` crosses through unchanged. An `any` boxes its value by dynamic type: an integer-valued `number` becomes `int` and any other `number` becomes `float64` (a `bigint` becomes `int64`), a `bool` becomes `bool`. A `both` struct crosses as its interface box and a `*T` as the struct itself (a typed nil as its marker); a `wasm` struct or `*T` crosses as its handle ref, so a WASM package can type-assert either form and pointers keep their identity across the round trip. A slice of scalars or a map keyed by string, number or bool crosses boxed and reads back with its elements and entries; a nil slice or map crosses as the empty tagged form, so `a == nil` stays false as in Go. Values returned to JavaScript arrive as the values they hold. |
+| `string`, `any` | A `string` crosses through unchanged. An `any` boxes its value by dynamic type: a safe-integer `number` becomes `int` and any other `number` becomes `float64` (a `bigint` becomes `int64`), a `bool` becomes `bool`. A `both` struct crosses as its interface box and a `*T` as the struct itself (a typed nil as its marker); a `wasm` struct or `*T` crosses as its handle ref, so a WASM package can type-assert either form and pointers keep their identity across the round trip. A slice of scalars or a map keyed by string, number or bool crosses boxed and reads back with its elements and entries; a nil slice or map crosses as the empty tagged form, so `a == nil` stays false as in Go and its nil-ness survives the round trip. Values returned to JavaScript arrive as the values they hold (all scalar widths unboxed). |
 | Struct from a `both` package (`T`, `*T`) | Copied into its JS class. `*T` parameters are written back after the call. |
 | Struct from a `wasm` package (`T`, `*T`) | Opaque **handle** class with stable identity. Scalar fields are read/written through accessors; aggregate fields (`b.Pos.X = 1`, `b.Tags[0] = 2`) are live views, so writes reach WASM memory. |
 | `[]T`, `[N]T` | Copied element-wise in both directions. TypedArray inputs (`Float32Array`, `Int32Array`, …) are accepted. |

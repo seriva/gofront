@@ -722,18 +722,24 @@ export class BuiltinsEmitter {
 		}
 	}
 
-	// A reference or interface operand: the value crosses to the host as an
-	// anyref, the host formats the id shape, and the string log import writes it.
+	// A reference or interface operand: references cross directly to `print_text`
+	// with tag 0; interfaces go through `__print_iface` so the module supplies
+	// the dynamic Go type id and marks typed-nil boxes with a null value word.
 	_emitRefPrintArg(arg, goType, form, isLast, isPrintln) {
-		this.emitExpr(arg, toWasmType(goType, this.mod.checker, this.mod));
-		this.pushInstruction({
-			op: "i32.const",
-			value: form === "iface" ? 1 : 0,
-		});
-		this.pushInstruction({
-			op: "call",
-			funcIndex: this.mod.getPrintTextIndex(),
-		});
+		if (form === "iface") {
+			this.emitExpr(arg, "anyref");
+			this.pushInstruction({
+				op: "call",
+				funcIndex: this.mod.resolveFuncIndex("__print_iface"),
+			});
+		} else {
+			this.emitExpr(arg, toWasmType(goType, this.mod.checker, this.mod));
+			this.pushInstruction({ op: "i32.const", value: 0 });
+			this.pushInstruction({
+				op: "call",
+				funcIndex: this.mod.getPrintTextIndex(),
+			});
+		}
 		this._emitPrintTextLog(isLast, isPrintln);
 	}
 
@@ -1687,6 +1693,120 @@ export class BuiltinsEmitter {
 		return names;
 	}
 
+	// Emits a single ref.test branch of `__print_iface`: when `checkFieldNull`
+	// is true, a null field 0 (e.g. a nil slice backing array or boxed nil ref)
+	// hands null as the value word so it prints `0x0`.
+	_emitPrintIfaceBranch(typeIndex, tid, printIdx, mode) {
+		this.ops(lget(0), { op: "ref.test", typeIndex }, iff("void"));
+		if (mode === "nil") {
+			this.ops(refNull("any"));
+		} else if (mode === "field0") {
+			this.ops(
+				lget(0),
+				{ op: "ref.cast_null", typeIndex },
+				structGet(typeIndex, 0),
+				"ref.is_null",
+				iff("anyref"),
+				refNull("any"),
+				"else",
+				lget(0),
+				"end",
+			);
+		} else {
+			this.ops(lget(0));
+		}
+		this.ops(i32c(tid), callOp(printIdx), "return", "end");
+	}
+
+	// Body of `__print_iface(v any) string`: formats a WASM interface value as
+	// `(0x<type id>,0x<value id>)`.  WasmGC objects have no JS constructor, so
+	// the module identifies the dynamic type via `ref.test`, assigns each Go
+	// type name one positive type id (shared between typed-nil markers and
+	// non-nil values of the same type), and passes null as the value word for
+	// typed-nil markers and nil slices.
+	_emitPrintIface() {
+		const mod = this.mod;
+		const printIdx = mod.getPrintTextIndex();
+		const typeIds = new Map();
+		let nextId = 1;
+		const tidOf = (name) => {
+			let id = typeIds.get(name);
+			if (!id) {
+				id = nextId++;
+				typeIds.set(name, id);
+			}
+			return id;
+		};
+		// Nil interface -> `(0x0,0x0)`.
+		this.ops(
+			lget(0),
+			"ref.is_null",
+			iff("void"),
+			refNull("any"),
+			i32c(-1),
+			callOp(printIdx),
+			"return",
+			"end",
+		);
+		const handled = new Set();
+		for (const info of mod.nilBoxTypes.values()) {
+			handled.add(info.typeIndex);
+			this._emitPrintIfaceBranch(
+				info.typeIndex,
+				tidOf(goTypeName(info.goType)),
+				printIdx,
+				"nil",
+			);
+		}
+		for (const info of mod.taggedSliceTypes.values()) {
+			handled.add(info.typeIndex);
+			this._emitPrintIfaceBranch(
+				info.typeIndex,
+				tidOf(goTypeName(info.goType)),
+				printIdx,
+				"field0",
+			);
+		}
+		for (const box of mod.ifaceBoxTypes.values()) {
+			handled.add(box.typeIndex);
+			const isRefField =
+				typeof box.wType === "object" ||
+				box.wType === "anyref" ||
+				box.wType === "externref" ||
+				box.wType === "funcref";
+			this._emitPrintIfaceBranch(
+				box.typeIndex,
+				tidOf(goTypeName(box.goType)),
+				printIdx,
+				isRefField ? "field0" : "val",
+			);
+		}
+		const entries = this._dynamicTypeNames();
+		for (const info of new Set(mod.structTypes.values())) {
+			if (info.isAnon) entries.push([info.typeIndex, `anon#${info.typeIndex}`]);
+		}
+		for (const [typeIndex, name] of entries) {
+			if (handled.has(typeIndex)) continue;
+			handled.add(typeIndex);
+			this._emitPrintIfaceBranch(typeIndex, tidOf(name), printIdx, "val");
+		}
+		const strTid = tidOf("string");
+		this.ops(
+			lget(0),
+			callOp(mod.getIsStringImportIndex()),
+			iff("void"),
+			lget(0),
+			i32c(strTid),
+			callOp(printIdx),
+			"return",
+			"end",
+			lget(0),
+			i32c(nextId),
+			callOp(printIdx),
+			"return",
+		);
+	}
+
 	// Body of `__ta_fail(v any, src string, target string, iface int32)`: panics
 	// with Go's failed type assertion message, naming the dynamic type of `v`
 	// from the types the module knows (`src` is the static interface type, or
@@ -2324,6 +2444,9 @@ export class BuiltinsEmitter {
 				return;
 			case "panic_text":
 				this._emitPanicText();
+				return;
+			case "print_iface":
+				this._emitPrintIface();
 				return;
 			case "panic_nil_text":
 			case "panic_nil_type_name":

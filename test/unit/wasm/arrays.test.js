@@ -1829,16 +1829,24 @@ func main() {
 	println(b[1:3], b[:0], len(b[:0]), cap(b[:0]))
 }`);
 	assertEqual(errors.length, 0);
-	// println prints the Go slice shape, not the Proxy's backing fields.
+	assertEqual(runJs(js), "[2/3]0x1 [0/4]0x2 0 4");
+});
+
+test("slice views inspect as plain arrays in Node", () => {
+	const { js, errors } = compile(`package main
+func main() {
+	b := []int{1, 2, 3, 4}
+	console.log(b[1:3], b[:0])
+}`);
+	assertEqual(errors.length, 0);
+	// Node's util.inspect calls Symbol.for("nodejs.util.inspect.custom"), showing
+	// elements rather than the Proxy's backing fields.
 	const out = [];
 	const console = {
-		log: (...a) =>
-			out.push(
-				a.map((x) => (typeof x === "string" ? x : inspect(x))).join(" "),
-			),
+		log: (...a) => out.push(a.map((x) => inspect(x)).join(" ")),
 	};
 	runJs(js, { console });
-	assertEqual(out.join("\n"), "[2/3]0x1 [0/4]0x2 0 4");
+	assertEqual(out.join("\n"), "[ 2, 3 ] []");
 });
 
 test("range over a plain slice unwraps a view once", () => {

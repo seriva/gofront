@@ -3083,6 +3083,29 @@ func main() {
 	);
 });
 
+test("aliased encoding/json UseNumber decode into any prints json.Number on every target", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	j "encoding/json"
+	"fmt"
+	"strings"
+)
+
+func main() {
+	d := j.NewDecoder(strings.NewReader("[1.5]"))
+	d.UseNumber()
+	var b any
+	_ = d.Decode(&b)
+	xs := b.([]any)
+	fmt.Printf("%T %v\\n", xs[0], b)
+}
+`,
+		"json.Number [1.5]\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

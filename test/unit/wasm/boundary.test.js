@@ -4928,3 +4928,127 @@ test("map forms sharing a wasm key type each cross in any with their own type (T
 		"map[string]int",
 	);
 });
+
+test("any facade with only maps or only slices does not reference missing tables", async () => {
+	const mapOnly = await compileHybridProject({
+		"w/w.go": `//gofront:target wasm
+package w
+func Take(a any) string {
+	_ = map[string]int{"x": 1}
+	if _, ok := a.(map[string]int); ok {
+		return "map"
+	}
+	return "other"
+}`,
+		"main.go": `package main
+import "./w"
+func main() { println(w.Take([]int{1, 2})) }`,
+	});
+	assertEqual(mapOnly.lines[0], "other");
+
+	const sliceOnly = await compileHybridProject({
+		"w/w.go": `//gofront:target wasm
+package w
+func Take(a any) string {
+	if _, ok := a.([]int); ok {
+		return "slice"
+	}
+	return "other"
+}`,
+		"main.go": `package main
+import "./w"
+func main() { println(w.Take(map[string]int{"a": 1})) }`,
+	});
+	assertEqual(sliceOnly.lines[0], "other");
+});
+
+test("integer-valued float64 outside safe integer range crosses as float64", async () => {
+	const res = await compileHybridProject({
+		"w/w.go": `//gofront:target wasm
+package w
+func Kind(a any) string {
+	switch a.(type) {
+	case int:
+		return "int"
+	case float64:
+		return "float64"
+	default:
+		return "other"
+	}
+}
+func Echo(a any) any { return a }`,
+		"main.go": `package main
+import (
+	"fmt"
+	"./w"
+)
+func main() {
+	f1 := 1e20
+	f2 := float64(9007199254740994)
+	fmt.Println(w.Kind(f1), w.Echo(f1), w.Kind(f2), w.Echo(f2))
+}`,
+	});
+	assertEqual(res.lines[0], "float64 1e+20 float64 9.007199254740994e+15");
+});
+
+test("WASM any unboxes sized integer and float32 scalars back to JS", async () => {
+	const res = await compileHybridProject({
+		"w/w.go": `//gofront:target wasm
+package w
+func Out(k int) any {
+	switch k {
+	case 0: return int8(-3)
+	case 1: return int16(-12)
+	case 2: return int32(42)
+	case 3: return uint8(200)
+	case 4: return uint16(60000)
+	case 5: return uint32(4000000000)
+	case 6: return uint(7)
+	case 7: return uint64(9)
+	case 8: return float32(1.5)
+	case 9: return byte('A')
+	case 10: return rune('B')
+	}
+	return nil
+}`,
+		"main.go": `package main
+import (
+	"fmt"
+	"./w"
+)
+func main() {
+	fmt.Println(w.Out(0), w.Out(1), w.Out(2), w.Out(3), w.Out(4), w.Out(5), w.Out(6), w.Out(7), w.Out(8), w.Out(9), w.Out(10))
+}`,
+	});
+	assertEqual(res.lines[0], "-3 -12 42 200 60000 4000000000 7 9 1.5 65 66");
+});
+
+test("map[bool]V and nil slice keep their values and nil-ness across any", async () => {
+	const res = await compileHybridProject({
+		"w/w.go": `//gofront:target wasm
+package w
+func CheckMap(a any) {
+	_ = map[bool]int{false: 10, true: 20}
+	m := a.(map[bool]int)
+	println(len(m), m[false], m[true])
+}
+func RetNilSlice() any {
+	var s []int
+	return s
+}
+func IsNilSlice(a any) bool {
+	s, ok := a.([]int)
+	return ok && s == nil
+}`,
+		"main.go": `package main
+import "./w"
+func main() {
+	w.CheckMap(map[bool]int{false: 1, true: 2})
+	a := w.RetNilSlice()
+	s, ok := a.([]int)
+	println(ok, s == nil, w.IsNilSlice(a))
+}`,
+	});
+	assertEqual(res.lines[0], "2 1 2");
+	assertEqual(res.lines[1], "true true true");
+});

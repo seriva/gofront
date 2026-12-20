@@ -1008,3 +1008,33 @@ func main() {
 		"no case for a decoded json.Number",
 	);
 });
+
+test("cross-package generic json.Unmarshal instantiated with any prints on wasm", async () => {
+	const { lines } = await compileHybridProject({
+		"lib/lib.go": `//gofront:target wasm
+package lib
+
+import "encoding/json"
+
+func Decode[T any](data []byte) (T, error) {
+	var v T
+	err := json.Unmarshal(data, &v)
+	return v, err
+}
+`,
+		"main.go": `//gofront:target wasm
+package main
+
+import (
+	"fmt"
+	"./lib"
+)
+
+func main() {
+	v, _ := lib.Decode[any]([]byte("[1,true,null]"))
+	fmt.Println(v)
+}
+`,
+	});
+	assertEqual(lines.join("\n"), "[1 true <nil>]");
+});

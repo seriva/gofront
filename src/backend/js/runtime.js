@@ -1802,6 +1802,13 @@ var __fb_r32 = __fb_r32 || new Uint32Array(__fb_ab, 0, 1);`;
 // capacity through the `slice` helper's `__cap`, so marking `printv` for a
 // slice operand also marks `slice`.
 export const HELPER_PRINTV = `var __printv = __printv || function(v, form) {
+  if (form === "dynamic") {
+    if (typeof v === "number" || typeof v === "boolean" || typeof v === "string" || typeof v === "bigint") return String(v);
+    if (v === null || v === undefined) return "0x0";
+    if (typeof v === "object" && typeof v.re === "number" && typeof v.im === "number" && !Array.isArray(v)) form = "complex";
+    else if (Array.isArray(v) || ArrayBuffer.isView(v)) form = "slice";
+    else form = "ref";
+  }
   if (form === "complex") {
     return "(" + String(v.re) + (v.im < 0 ? "-" : "+") + String(Math.abs(v.im)) + "i)";
   }
@@ -1817,6 +1824,7 @@ export const HELPER_PRINTV = `var __printv = __printv || function(v, form) {
   };
   const hex = (n) => "0x" + n.toString(16);
   if (form === "slice") {
+    if (v.__nils === true) return "[0/0]0x0";
     return "[" + v.length + "/" + __cap(v) + "]" + hex(id(v));
   }
   if (form === "iface") {

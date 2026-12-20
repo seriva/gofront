@@ -942,6 +942,56 @@ func main() {
 	assert(/^10x[0-9a-f]+\n$/.test(out), `print line ${JSON.stringify(out)}`);
 });
 
+test("wasm println of interface values prints non-zero type ids and 0x0 value word for typed nils", async () => {
+	const src = `package main
+type S struct { X int }
+func main() {
+	var nilAny any
+	var p *int
+	var aNilPtr any = p
+	n := 5
+	var aPtr any = &n
+	var aInt any = 42
+	var aStr any = "hi"
+	var aStruct any = S{1}
+	var ns []int
+	var aNilSlice any = ns
+	println(nilAny)
+	println(aNilPtr)
+	println(aPtr)
+	println(aInt)
+	println(aStr)
+	println(aStruct)
+	println(aNilSlice)
+}`;
+	const lines = (await runProgram(src, { target: "wasm" })).trim().split("\n");
+	assertEqual(lines[0], "(0x0,0x0)");
+	// Typed nil *int: non-zero type id, zero value word; non-nil *int shares type id.
+	const mNilPtr = /^\((0x[1-9a-f][0-9a-f]*),0x0\)$/.exec(lines[1]);
+	assert(mNilPtr, `typed nil *int: ${JSON.stringify(lines[1])}`);
+	const mPtr = /^\((0x[1-9a-f][0-9a-f]*),0x[1-9a-f][0-9a-f]*\)$/.exec(lines[2]);
+	assert(mPtr, `non-nil *int: ${JSON.stringify(lines[2])}`);
+	assertEqual(mNilPtr[1], mPtr[1]);
+	// Boxed int, string, struct all carry non-zero type ids.
+	assert(
+		/^\(0x[1-9a-f][0-9a-f]*,0x[1-9a-f][0-9a-f]*\)$/.test(lines[3]),
+		`int in any: ${JSON.stringify(lines[3])}`,
+	);
+	assert(
+		/^\(0x[1-9a-f][0-9a-f]*,0x0\)$/.test(lines[4]),
+		`string in any: ${JSON.stringify(lines[4])}`,
+	);
+	assert(
+		/^\(0x[1-9a-f][0-9a-f]*,0x[1-9a-f][0-9a-f]*\)$/.test(lines[5]),
+		`struct in any: ${JSON.stringify(lines[5])}`,
+	);
+	// Nil slice in any: non-zero type id, zero value word.
+	assert(
+		/^\(0x[1-9a-f][0-9a-f]*,0x0\)$/.test(lines[6]),
+		`nil slice in any: ${JSON.stringify(lines[6])}`,
+	);
+});
+
 test("untyped constant / and % with an unsigned right operand divide unsigned", async () => {
 	await assertProgramOutput(
 		`package main
