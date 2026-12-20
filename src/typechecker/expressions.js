@@ -384,6 +384,9 @@ export const expressionCheckMethods = {
 							expr,
 						);
 					}
+					// `init` runs on its own and is not a value: every use of it is
+					// undefined, as in Go.
+					if (expr.name === "init") return this.err("undefined: init", expr);
 					return this.err(`Undefined: '${expr.name}'`, expr);
 				}
 				// A value whose type is a type parameter is not the type parameter.

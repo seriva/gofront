@@ -1049,7 +1049,20 @@ export const resolveMethods = {
 		}
 	},
 
+	// A `...` parameter must be the final parameter of its list, in every kind
+	// of list: func declarations, literals, func types and interface methods.
+	_checkVariadicPlacement(params, at) {
+		for (let i = 0; i < (params?.length ?? 0) - 1; i++) {
+			if (!params[i].variadic) continue;
+			// A func type node carries no position; the parameter's type does.
+			const pos = at?.line || at?._line ? at : (params[i].type ?? at);
+			this.err("can only use ... with final parameter", pos);
+			return;
+		}
+	},
+
 	_resolveFuncTypeNode(node, scope) {
+		this._checkVariadicPlacement(node.params, node);
 		this._checkParamDupNames(
 			[...(node.params ?? []), ...(node.returnType?._namedReturns ?? [])],
 			node,
@@ -1232,6 +1245,7 @@ export const resolveMethods = {
 		this._markInterfaceElements(node);
 		const methods = new Map();
 		for (const m of node.methods) {
+			this._checkVariadicPlacement(m.params, m);
 			this._checkParamDupNames(
 				[...(m.params ?? []), ...(m.returnType?._namedReturns ?? [])],
 				m,

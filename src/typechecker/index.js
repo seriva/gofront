@@ -1574,7 +1574,7 @@ export class TypeChecker {
 		this._pkgValues = new Map();
 		for (const p of programs)
 			for (const d of p.decls) {
-				if (d.kind === "FuncDecl")
+				if (d.kind === "FuncDecl" && d.name !== "init")
 					this._pkgValues.set(d.name, { kind: "function", decl: d });
 				if (d.kind === "ConstDecl" || d.kind === "VarDecl") {
 					const kind =
@@ -2099,8 +2099,25 @@ export class TypeChecker {
 	}
 
 	_registerFuncDecl(decl, funcType, typeParamTypes) {
+		// `main` and `init` take no arguments, return nothing and take no type
+		// parameters; only package `main` enforces `main`'s shape, as in Go.
+		if (
+			decl.name === "init" ||
+			(decl.name === "main" && this.pkgName === "main")
+		) {
+			if (decl.params.length > 0 || decl.returnType)
+				this.err(
+					`func ${decl.name} must have no arguments and no return values`,
+					decl,
+				);
+			if (typeParamTypes)
+				this.err(`func ${decl.name} must have no type parameters`, decl);
+		}
 		if (this.globals.has(decl.name) && decl.name !== "init")
 			this.err(`${declaredName(decl.name)} redeclared in this block`, decl);
+		// `init` runs on its own and is not a value: it is not registered as
+		// one, so a use of it reports `undefined: init`, as in Go.
+		if (decl.name === "init") return;
 		if (decl.native) funcType.native = decl.native;
 		if (typeParamTypes) {
 			this._declFiles.set(decl, this._currentFile);
@@ -2633,6 +2650,15 @@ export class TypeChecker {
 	// block with the type parameters: a name repeated among them is
 	// redeclared, as in Go, and the first declaration stays.
 	_bindSignature(inner, bindings, at) {
+		// A `...` parameter must be the final parameter of the list, as in Go.
+		// The receiver binding carries the declaration node and no variadic
+		// flag; result bindings are not parameters.
+		this._checkVariadicPlacement(
+			bindings
+				.filter((b) => b.varKind === "parameter")
+				.map((b) => ({ variadic: b.node?.variadic, type: b.node?.type })),
+			at,
+		);
 		for (const { name, type, varKind, node, declKey = "_decl" } of bindings) {
 			if (!name) continue;
 			if (name !== "_" && inner.declaresHere(name))
