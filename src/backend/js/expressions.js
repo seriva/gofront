@@ -2254,8 +2254,13 @@ export const expressionGenMethods = {
 		// or field callee, a dispatch on a type parameter: it may write the
 		// element's storage, so the caller passes a copy.
 		if (bodies === null) return true;
+		// A bundled package's member body is declared in another package: the
+		// calls inside it name that package's scope, not this one's.
+		const foreign = this._isImportedCallee(expr);
 		const visited = new Set();
-		return bodies.some((body) => this._bodyWritesSliceElem(body, key, visited));
+		return bodies.some((body) =>
+			this._bodyWritesSliceElem(body, key, visited, foreign),
+		);
 	},
 
 	// Element type key if `e` addresses a slice element (directly or through
@@ -2299,9 +2304,17 @@ export const expressionGenMethods = {
 			? this._methodBodyOn(f._methodExprRecv, f.field)
 			: this._methodBodyOn(f.expr?._type, f.field);
 		if (b) return [b];
-		// A standard-library or `.d.ts` package member has no GoFront body to
-		// walk; the existing policy treats its calls as writing nothing.
-		if (f.expr?._type?.kind === "namespace") return [];
+		// A bundled local package's member: its body is declared where the
+		// package is, and this package walks it as an imported body.  A
+		// standard-library or `.d.ts` member has no GoFront body to walk; the
+		// existing policy treats its calls as writing nothing.
+		if (f.expr?._type?.kind === "namespace") {
+			if (this._isBundledQualifier(f.expr)) {
+				const body = this._importedMemberBody(f.expr._type, f.field);
+				return body ? [body] : null;
+			}
+			return [];
+		}
 		return null;
 	},
 
@@ -2449,7 +2462,7 @@ export const expressionGenMethods = {
 		return [];
 	},
 
-	_callWritesSliceElem(node, key, visited) {
+	_callWritesSliceElem(node, key, visited, foreign) {
 		const sel = node.func;
 		if (
 			sel?.kind === "SelectorExpr" &&
@@ -2458,10 +2471,14 @@ export const expressionGenMethods = {
 			this._lhsWritesSliceElem([sel.expr], key)
 		)
 			return true;
+		// Inside an imported body the callee names that package's scope, which
+		// this package does not hold; only what is decided without it counts.
+		if (foreign) return this._foreignCallWrites(node.func, key, visited);
 		const bodies = this._calleeBodiesOf(node);
 		if (bodies === null) return true;
-		return bodies.some((subBody) =>
-			this._bodyWritesSliceElem(subBody, key, visited),
+		const nestedForeign = this._isImportedCallee(node);
+		return bodies.some((body) =>
+			this._bodyWritesSliceElem(body, key, visited, nestedForeign),
 		);
 	},
 
@@ -2469,7 +2486,7 @@ export const expressionGenMethods = {
 	// slice element, or transitive call in `body` writes into a slice element
 	// whose type prints as `key` (a type built from a type parameter matches
 	// any key, as `_elemTypeShared` does).
-	_bodyWritesSliceElem(body, key, visited = new Set()) {
+	_bodyWritesSliceElem(body, key, visited = new Set(), foreign = false) {
 		if (!body || visited.has(body)) return false;
 		visited.add(body);
 		let hit = false;
@@ -2491,7 +2508,7 @@ export const expressionGenMethods = {
 			}
 			if (
 				node.kind === "CallExpr" &&
-				this._callWritesSliceElem(node, key, visited)
+				this._callWritesSliceElem(node, key, visited, foreign)
 			) {
 				hit = true;
 				return;
@@ -2509,6 +2526,47 @@ export const expressionGenMethods = {
 			const k = this._sliceElemKeyOf(l);
 			return Boolean(k && (k === "*" || key === "*" || k === key));
 		});
+	},
+
+	// The body of a bundled package's exported member `field`, which this
+	// package imports: a plain function carries its declaration on the type
+	// (`_decl`), a generic function on its wrapper (`declNode`).  Null when the
+	// member is not a function or its body is not here.
+	_importedMemberBody(ns, field) {
+		const m = ns.members?.[field];
+		if (!m) return null;
+		const decl = m.kind === "generic" ? m.declNode : m._decl;
+		return decl?.body ?? null;
+	},
+
+	// True when `expr`'s callee is a member of a bundled local package, so its
+	// body is declared in another package and the calls inside it name that
+	// package's scope, not this one's.
+	_isImportedCallee(expr) {
+		let f = expr.func;
+		while (f?.kind === "ParenExpr") f = f.expr;
+		return f?.kind === "SelectorExpr" && this._isBundledQualifier(f.expr);
+	},
+
+	// A call inside an imported package's body.  Its callee names that package's
+	// scope, which this package does not hold, so only what is decided without
+	// it counts: a Go-source stdlib or `.d.ts` member writes nothing (the
+	// existing policy), a bundled package this package also imports is resolved
+	// and walked the same way, and anything else — a local name, a method on
+	// that package's types, a package it imports that this one does not — may
+	// write.
+	_foreignCallWrites(func, key, visited) {
+		let f = func;
+		while (f?.kind === "ParenExpr") f = f.expr;
+		if (f?.kind !== "SelectorExpr") return true;
+		if (f._stdName) return false;
+		const ns = f.expr?._type;
+		if (ns?.kind === "namespace" && this._isBundledQualifier(f.expr)) {
+			const body = this._importedMemberBody(ns, f.field);
+			if (!body) return true;
+			return this._bodyWritesSliceElem(body, key, visited, true);
+		}
+		return true;
 	},
 
 	// A call of a browser API the `gofront/*` declarations type: a global

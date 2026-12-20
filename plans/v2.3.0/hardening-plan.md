@@ -339,7 +339,7 @@ Probes ran with `runProgram` on `both` (the JS side) and `wasm`; `natives: false
   - Files: `src/backend/js/expressions.js`
   - Test: `test/unit/language/value-semantics.test.js` (`assertOutput`, js and both): forwarder `call(fw, xs[0], xs)` and call-returned method value `mv := do(); mv(xs[0], xs)` → `{1}`; controls (interface, field, slice-element callees and forwarders) unchanged
   - Done when: `_calleeBodiesOf` distinguishes unknown (`null`) from no callee bodies and both slice-element walks treat unknown as "may write"
-- [ ] Task 8.2: Package-qualified callees
+- [x] Task 8.2: Package-qualified callees
   - Files: `src/backend/js/expressions.js`
   - Test: `test/unit/compiler/packages-cross.test.js`: `mypkg.Fw(xs[0], xs)` with `Fw` writing `xs[0].A` → `{1}`; a cross-package callee that writes nothing gets no `__clone` (generated-text assertion)
   - Done when: package selectors resolve to the imported package's bodies when known and to unknown otherwise; `node test/perf/zero-alloc.js` passes
