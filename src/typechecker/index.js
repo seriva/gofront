@@ -2122,6 +2122,18 @@ export class TypeChecker {
 				decl,
 			);
 		} else {
+			// The declaration rides on the function type so an importer that
+			// resolves this function through the package namespace can read its
+			// body (the generic branch carries `declNode` instead).  It is not
+			// enumerable: the package cache digests exported symbols, and a body
+			// is not something importers can tell, so it must stay out of the
+			// digest (an edit to a body rebuilds the package, not its importers).
+			Object.defineProperty(funcType, "_decl", {
+				value: decl,
+				enumerable: false,
+				writable: true,
+				configurable: true,
+			});
 			this.globals.defineFunc(decl.name, funcType, decl);
 		}
 	}

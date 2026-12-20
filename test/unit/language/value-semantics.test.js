@@ -3902,3 +3902,163 @@ func main() {
 		'0 "" 0 true\n',
 	);
 });
+
+section("Slice-element arguments through unresolvable callees are copies");
+
+test("a slice element argument forwarded through a func-typed parameter is a copy (js, both)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+func fw(s S, xs []S) { xs[0].A = 9; fmt.Println(s) }
+
+func call(f func(S, []S), s S, xs []S) { f(s, xs) }
+
+func main() {
+	xs := []S{{A: 1}}
+	call(fw, xs[0], xs)
+}
+`,
+		"{1}\n",
+	);
+});
+
+test("a slice element argument to a call-returned method value is a copy (js, both)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+type T struct{}
+
+func (t T) fw(s S, xs []S) { xs[0].A = 9; fmt.Println(s) }
+
+func do() func(S, []S) { t := T{}; return t.fw }
+
+func main() {
+	xs := []S{{A: 1}}
+	mv := do()
+	mv(xs[0], xs)
+}
+`,
+		"{1}\n",
+	);
+});
+
+test("a slice element argument to an interface method callee is a copy (js, both)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+type I interface{ Do(s S, xs []S) }
+type W struct{}
+
+func (w W) Do(s S, xs []S) { xs[0].A = 9; fmt.Println(s) }
+
+func main() {
+	xs := []S{{A: 1}}
+	var w I = W{}
+	w.Do(xs[0], xs)
+}
+`,
+		"{1}\n",
+	);
+});
+
+test("a slice element argument to a func-typed field callee is a copy (js, both)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+type H struct{ f func(S, []S) }
+
+func main() {
+	xs := []S{{A: 1}}
+	h := H{f: func(s S, ys []S) { ys[0].A = 9; fmt.Println(s) }}
+	h.f(xs[0], xs)
+}
+`,
+		"{1}\n",
+	);
+});
+
+test("a slice element argument to a slice-element callee is a copy (js, both)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+func main() {
+	xs := []S{{A: 1}}
+	fs := []func(S, []S){func(s S, ys []S) { ys[0].A = 9; fmt.Println(s) }}
+	fs[0](xs[0], xs)
+}
+`,
+		"{1}\n",
+	);
+});
+
+test("a direct call to a field-write callee still copies the slice element (js, both)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+func fw(s S, xs []S) { xs[0].A = 9; fmt.Println(s) }
+
+func main() {
+	xs := []S{{A: 1}}
+	fw(xs[0], xs)
+}
+`,
+		"{1}\n",
+	);
+});
+
+test("interface, field and slice-element callees copy where an element pointer is held (js, both)", async () => {
+	await assertJsTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct{ A int }
+
+func fw(s S, xs []S) { xs[0].A = 9; fmt.Println(s) }
+
+type I interface{ Do(s S, xs []S) }
+type W struct{}
+
+func (w W) Do(s S, xs []S) { fw(s, xs) }
+
+type H struct{ f func(S, []S) }
+
+func main() {
+	xs := []S{{A: 1}}
+	_ = &xs[0]
+	var w I = W{}
+	w.Do(xs[0], xs)
+	xs2 := []S{{A: 1}}
+	h := H{f: fw}
+	h.f(xs2[0], xs2)
+	xs3 := []S{{A: 1}}
+	fs := []func(S, []S){fw}
+	fs[0](xs3[0], xs3)
+}
+`,
+		"{1}\n{1}\n{1}\n",
+	);
+});
