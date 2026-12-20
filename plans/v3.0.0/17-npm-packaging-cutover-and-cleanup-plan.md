@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Final plan of v3.0.0; follows [15-cli-dev-server-test-runner-and-parity-plan.md](15-cli-dev-server-test-runner-and-parity-plan.md). Refined 2026-12-20 with exact `PLATFORMS` constants, launcher/helper/staging/CI contracts, and ≤150 prod LOC tasks (0% overlap with v2.3.0). Ships prebuilt static Go binaries for Linux, macOS, and Windows (`x64`/`arm64`) through npm, retires the legacy JS compiler in `src/`, migrates test/lint/CI gates, and publishes v3.0.0 docs & changelog.  
+**Related:** Final plan of v3.0.0; follows [16-cli-dev-server-test-runner-and-parity-plan.md](16-cli-dev-server-test-runner-and-parity-plan.md). Refined 2026-12-20 with exact `PLATFORMS` constants, launcher/helper/staging/CI contracts, and ≤150 prod LOC tasks (0% overlap with v2.3.0). Ships prebuilt static Go binaries for Linux, macOS, and Windows (`x64`/`arm64`) through npm, retires the legacy JS compiler in `src/`, migrates test/lint/CI gates, and publishes v3.0.0 docs & changelog.  
 **Release note:** GoFront 3.0.0 ships the compiler and CLI as a native Go binary with embedded standard library, delivered seamlessly through npm for Linux, macOS, and Windows (`x64` and `arm64`) with no postinstall scripts. Internal JS compiler modules under `src/` are no longer shipped.  
 
 ---
@@ -11,7 +11,7 @@
 
 Package the Go compiler/CLI for seamless `npm install gofront` on Linux, macOS, and Windows (`x64` and `arm64`) using the 6-package `optionalDependencies` pattern (like esbuild, Biome, and Rolldown — zero `postinstall` scripts, static `CGO_ENABLED=0` binaries that work on both glibc and musl/Alpine).
 
-At the same time, cut the repository over to Go as the sole compiler: switch all test harnesses, fuzzers, benchmarks, and build scripts to the Go binary/daemon; retire obsolete white-box JS tests whose coverage moved into Go `*_test.go` while keeping every behavioral/execution test; remove `GOFRONT_COMPILER` and `test/unit/go-divergences.{js,json}` (ending the Plan 01 *Port freeze*); delete the legacy JS compiler in `src/`; update architecture/lint/CI gates; and publish the v3.0.0 docs and changelog.
+At the same time, cut the repository over to Go as the sole compiler: switch all test harnesses, fuzzers, benchmarks, and build scripts to the Go binary/daemon; retire obsolete white-box JS tests whose coverage moved into Go `*_test.go` while keeping every behavioral/execution test; remove `GOFRONT_COMPILER` and `test/unit/go-divergences.{js,json}` (ending the Plan 02 *Port freeze*); delete the legacy JS compiler in `src/`; update architecture/lint/CI gates; and publish the v3.0.0 docs and changelog.
 
 **Done means:**
 - `scripts/build-binaries.js` produces deterministic `CGO_ENABLED=0` binaries + SHA-256 `checksums.txt` for all 6 tuples (`linux/darwin/windows × amd64/arm64`).
@@ -45,7 +45,7 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 | CI matrix | `.github/workflows/ci.yml` tests on `ubuntu-latest` only; `publish` runs a single `npm publish --access public` | Read of `.github/workflows/ci.yml` |
 | GitHub Pages job | `build-pages` runs `npm run build` and copies `example/preact/{index.html,app.js,vendor.js}` | Read of `.github/workflows/ci.yml` |
 | npm scope | Ownership of the `@gofront` npm scope (org or user) has **not** been verified; confirm before Phase 2 publish (swappable via single `PKG_SCOPE` constant) | Not probed (external registry) |
-| Go package pattern | `go test ./...` from the repo root loads `example/`, `stdlib/`, and `test/unit/fixtures/` and fails; every command here uses `. ./cmd/... ./internal/...` (Plan 01) | Verified by Plan 01–16 review |
+| Go package pattern | `go test ./...` from the repo root loads `example/`, `stdlib/`, and `test/unit/fixtures/` and fails; every command here uses `. ./cmd/... ./internal/...` (Plan 02) | Verified by Plan 02–17 review |
 
 ---
 
@@ -87,7 +87,7 @@ Resolution order:
 Execution: sets `GOFRONT_HELPERS_DIR` to `fileURLToPath(new URL("../helpers", import.meta.url))` and runs `spawnSync(binPath, process.argv.slice(2), { stdio: "inherit", env })` (never `shell: true`); forwards `result.status ?? (result.signal ? 1 : 0)`.
 
 #### C. JS Ecosystem Helpers (`helpers/`)
-- `helpers/vendor.mjs` (extracted in Plan 15): invoked as `node helpers/vendor.mjs` with JSON config `{ projectDir, packages, dest, minify, globals, namedExports }` on stdin; writes JSON result `{ bundled, skipped, dest, bundler, minify, nodePolyfills }` on stdout or exits non-zero with message on stderr.
+- `helpers/vendor.mjs` (extracted in Plan 16): invoked as `node helpers/vendor.mjs` with JSON config `{ projectDir, packages, dest, minify, globals, namedExports }` on stdin; writes JSON result `{ bundled, skipped, dest, bundler, minify, nodePolyfills }` on stdout or exits non-zero with message on stderr.
 - `helpers/wasm-opt.mjs`: invoked as `node helpers/wasm-opt.mjs <args...>` — resolves `binaryen/bin/wasm-opt` via `createRequire(import.meta.url)` and forwards args/stdio/exit code (zero extra deps in root `gofront`).
 
 #### D. Build & Staging Scripts
@@ -110,7 +110,7 @@ Execution: sets `GOFRONT_HELPERS_DIR` to `fileURLToPath(new URL("../helpers", im
 
 #### E. CI & Ordered Publish (`.github/workflows/ci.yml`)
 - `test-matrix` (`ubuntu-latest`, `macos-latest`, `windows-latest`): Node 26.x (v2.3.0 CI version; at least `MIN_WASM_NODE_MAJOR` = 25) + Go from `go.mod`, `GOFRONT_REQUIRE_GO=1`, `go test -race . ./cmd/... ./internal/...` (plain `go test` if `-race` unavailable on Windows runner), `npm test`, `node scripts/build-binaries.js --targets=host`, `node scripts/pack-smoke.js`.
-- `node-floor` (`ubuntu-latest`, Node 22.13 = `engines.node` minimum, kept from v2.3.0): `npm ci`, `node scripts/build-binaries.js --targets=host`, `npm run test:pack` (the `js` program runs; the `wasm` program is refused or run per the Plan 13 *Edge Cases* Node 25 decision).
+- `node-floor` (`ubuntu-latest`, Node 22.13 = `engines.node` minimum, kept from v2.3.0): `npm ci`, `node scripts/build-binaries.js --targets=host`, `npm run test:pack` (the `js` program runs; the `wasm` program is refused or run per the Plan 14 *Edge Cases* Node 25 decision).
 - `e2e` (`ubuntu-latest`): Playwright Chromium suite against Go-built examples.
 - `build-pages` (`ubuntu-latest`): builds `example/preact` with the Go binary and uploads `{index.html,app.js,vendor.js}`.
 - `publish` (`needs: [test-matrix, e2e]`, `if: github.event_name == 'release'`): builds all 6 binaries + `checksums.txt`, uploads them to the GitHub Release, stages `npm/`, publishes all 6 `@gofront/*` packages first, polls `npm view <pkg>@<ver> version` (retries with backoff), then publishes root `gofront` with `--provenance --access public`.
@@ -127,7 +127,7 @@ Execution: sets `GOFRONT_HELPERS_DIR` to `fileURLToPath(new URL("../helpers", im
 - Zero `postinstall` scripts; zero shell interpolation (`spawnSync` with argv array only).
 - `stdlib/` remains in the repo root (embedded into Go via `stdlib_embed.go` and maintained via `scripts/gen-pdq.js` and `scripts/gen-web-types.js`).
 - `npm/`, `dist/` staging artifacts are gitignored — never committed.
-- **End of migration-only machinery:** Plan 01's *Port freeze*, `GOFRONT_COMPILER`, `GOFRONT_PARITY_STAGE`, the `both` comparison, Plan 00's `keepSideTables`/`test/unit/side-tables-json.js` and `GOFRONT_FREEZE_AST` (the Go AST is immutable by type), the daemon's parity-only RPCs (`tokenize`, `parse`, `check`/`lower` side-table payloads) unless a remaining test uses them, and `test/unit/go-divergences.{js,json}` are removed; `GOFRONT_OUTPUT_SNAPSHOT` stays as a general refactoring gate. All of it is removed after folding any remaining entries into plain test expectations or golden files (e.g. `test/unit/fixtures/wasm/golden.wat`).
+- **End of migration-only machinery:** Plan 02's *Port freeze*, `GOFRONT_COMPILER`, `GOFRONT_PARITY_STAGE`, the `both` comparison, Plan 01's `keepSideTables`/`test/unit/side-tables-json.js` and `GOFRONT_FREEZE_AST` (the Go AST is immutable by type), the daemon's parity-only RPCs (`tokenize`, `parse`, `check`/`lower` side-table payloads) unless a remaining test uses them, and `test/unit/go-divergences.{js,json}` are removed; `GOFRONT_OUTPUT_SNAPSHOT` stays as a general refactoring gate. All of it is removed after folding any remaining entries into plain test expectations or golden files (e.g. `test/unit/fixtures/wasm/golden.wat`).
 
 ### 3. Edge Cases & Error Handling
 - `npm install --no-optional` or unsupported OS/arch → `bin/gofront.js` exits `1` with actionable message naming `@gofront/<os>-<arch>` and `GOFRONT_BINARY_PATH`.
@@ -182,7 +182,7 @@ Execution: sets `GOFRONT_HELPERS_DIR` to `fileURLToPath(new URL("../helpers", im
 
 ### Phase 4: Test harness & scripts cutover to Go-only
 - [ ] Task 4.1: Switch `test/unit/helpers.js`, `test/fuzz/gofront-run.js`, `scripts/build-examples.js`, `scripts/run-test-tail.js` & `test/perf/*.js` to Go unconditionally
-  - Files: `test/unit/helpers.js`, `test/fuzz/gofront-run.js`, `scripts/build-examples.js`, `scripts/run-test-tail.js`, delete `test/unit/go-divergences.json`, `test/unit/go-divergences.js` & `test/unit/side-tables-json.js`; `test/perf/cli-speed.js` switches to its recorded JS baseline (Plan 15 Task 3.4)
+  - Files: `test/unit/helpers.js`, `test/fuzz/gofront-run.js`, `scripts/build-examples.js`, `scripts/run-test-tail.js`, delete `test/unit/go-divergences.json`, `test/unit/go-divergences.js` & `test/unit/side-tables-json.js`; `test/perf/cli-speed.js` switches to its recorded JS baseline (Plan 16 Task 3.4)
   - Test: fold any remaining divergence entries into plain expected values/golden files, then run `npm test && npm run test:e2e`
   - Done when: zero references to legacy JS compiler, `GOFRONT_COMPILER`, `GOFRONT_PARITY_STAGE`, `GOFRONT_FREEZE_AST`, `keepSideTables`, or `test/unit/go-divergences.json` remain
 - [ ] Task 4.2: Audit and retire the 89 white-box JS test files importing `src/`
@@ -211,7 +211,7 @@ Execution: sets `GOFRONT_HELPERS_DIR` to `fileURLToPath(new URL("../helpers", im
 ### Phase 6: Documentation, `AGENTS.md`, `README.md` & `CHANGELOG.md` for v3.0.0
 - [ ] Task 6.1: Update `docs/architecture.md` and `docs/usage.md`
   - Files: `docs/architecture.md`, `docs/usage.md`
-  - Test: verify every documented flag, embedded `stdlib/`, `@gofront/*` package, and `GOFRONT_BINARY_PATH` matches actual behavior; `docs/usage.md` states which commands still need Node when the binary is used without npm (GitHub Release asset or `GOFRONT_BINARY_PATH`): `gofront test` (runs bundles in Node/`jsdom`, Node 22.13+ for JS and 25+ for WASM), `prep`/`vendor` (`helpers/vendor.mjs`), and the `binaryen` fallback for `--wasm-opt`; `build`/`check`/`dev`/`init` run without Node (subject to the Plan 13 `validateWasm` decision)
+  - Test: verify every documented flag, embedded `stdlib/`, `@gofront/*` package, and `GOFRONT_BINARY_PATH` matches actual behavior; `docs/usage.md` states which commands still need Node when the binary is used without npm (GitHub Release asset or `GOFRONT_BINARY_PATH`): `gofront test` (runs bundles in Node/`jsdom`, Node 22.13+ for JS and 25+ for WASM), `prep`/`vendor` (`helpers/vendor.mjs`), and the `binaryen` fallback for `--wasm-opt`; `build`/`check`/`dev`/`init` run without Node (subject to the Plan 14 `validateWasm` decision)
   - Done when: zero stale Node-compiler instructions remain
 - [ ] Task 6.2: Update `AGENTS.md` (Part 2) and `README.md`
   - Files: `AGENTS.md`, `README.md`

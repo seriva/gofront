@@ -2,14 +2,14 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [02-tokens-ast-types-and-lexer-plan.md](02-tokens-ast-types-and-lexer-plan.md) (needs its *Prerequisite contract fixes* below). Split from the original frontend plan; refined 2026-12-20 and re-split by `/bs-plan review` 2026-12-20 to ≤~150 prod LOC tasks along JS function boundaries. Ports ~4,746 JS LOC (~3,720 code lines) across `src/parser/` (10 files, 2,942L), `src/dts-parser.js` (1,325L), `src/resolver.js` (302L), `src/file-stamp.js` (14L), and `src/link/import-errors.js` (163L, ported into `internal/resolver` to avoid a link↔resolver cycle). Prerequisite for [04-checker-constants-scopes-and-operators-plan.md](04-checker-constants-scopes-and-operators-plan.md); [07-linking-caches-and-compiler-dag-plan.md](07-linking-caches-and-compiler-dag-plan.md) owns the package-target scan (`src/compiler.js:1000-1026`).  
-**Release note:** None — internal port with no user-visible change until the Go compiler ships ([16-npm-packaging-cutover-and-cleanup-plan.md](16-npm-packaging-cutover-and-cleanup-plan.md)); no phase of this plan touches `CHANGELOG.md`.  
+**Related:** Follows [03-tokens-ast-types-and-lexer-plan.md](03-tokens-ast-types-and-lexer-plan.md) (needs its *Prerequisite contract fixes* below). Split from the original frontend plan; refined 2026-12-20 and re-split by `/bs-plan review` 2026-12-20 to ≤~150 prod LOC tasks along JS function boundaries. Ports ~4,746 JS LOC (~3,720 code lines) across `src/parser/` (10 files, 2,942L), `src/dts-parser.js` (1,325L), `src/resolver.js` (302L), `src/file-stamp.js` (14L), and `src/link/import-errors.js` (163L, ported into `internal/resolver` to avoid a link↔resolver cycle). Prerequisite for [05-checker-constants-scopes-and-operators-plan.md](05-checker-constants-scopes-and-operators-plan.md); [08-linking-caches-and-compiler-dag-plan.md](08-linking-caches-and-compiler-dag-plan.md) owns the package-target scan (`src/compiler.js:1000-1026`).  
+**Release note:** None — internal port with no user-visible change until the Go compiler ships ([17-npm-packaging-cutover-and-cleanup-plan.md](17-npm-packaging-cutover-and-cleanup-plan.md)); no phase of this plan touches `CHANGELOG.md`.  
 
 ---
 
 ## Goal
 
-Build `internal/parser`, `internal/dts`, and `internal/resolver` on top of Plan 02's immutable `internal/ast`, `internal/token`, `internal/types`, and `internal/lexer`. Once this plan finishes, GoFront's Go and `.templ` parsers and its `.d.ts` parser run natively in Go with AST, parse-error, and `.d.ts` output parity against the JS frontend, and the package resolver (incl. import-target rules and import binding against a checker interface) is ready for the checker (Plans 04–05) and compiler DAG (Plan 07).
+Build `internal/parser`, `internal/dts`, and `internal/resolver` on top of Plan 03's immutable `internal/ast`, `internal/token`, `internal/types`, and `internal/lexer`. Once this plan finishes, GoFront's Go and `.templ` parsers and its `.d.ts` parser run natively in Go with AST, parse-error, and `.d.ts` output parity against the JS frontend, and the package resolver (incl. import-target rules and import binding against a checker interface) is ready for the checker (Plans 05–06) and compiler DAG (Plan 08).
 
 Every Go signature and daemon RPC shape is pinned verbatim below.
 
@@ -27,9 +27,9 @@ Every Go signature and daemon RPC shape is pinned verbatim below.
 |---|---|---|---|
 | **In scope: core** | One Go port per JS mechanism, parity-tested against JS: Go recursive-descent parser (decls, types, generic bracket disambiguation, stmts incl. empty `;`, exprs), `.templ`/`css` parser, `.d.ts` parser + merger + declaration packages, `FileStamp`, `IMPORT_TARGET_RULES` + `ErrImportTarget`, package resolver + declaration cache, import binding (`bindUntypedImports`/`bindDeclarationImports`) against a `resolver.Checker` interface, daemon `parse`/`parseDts` RPCs, JS↔Go parity harness | `internal/parser/`, `internal/dts/`, `internal/resolver/`, `internal/daemon/handlers.go`, `test/unit/go-frontend-parity.js`, `test/unit/compiler/go-frontend-parity.test.js` | |
 | **Excluded: runtime / platform** | Using `go/parser` directly | GoFront supports `async`/`await`, `.templ`, `css`, and GoFront-specific error wording | Custom recursive-descent parser guarantees exact AST/diagnostic parity |
-| **Excluded: deferred** | Type-checking (`internal/checker`, incl. implementing `resolver.Checker` and reporting unclaimed/misplaced `//go:embed` and invalid `//gofront:target`) | Plans 04–05 | The checker consumes this plan's output; it cannot land first |
-| **Excluded: deferred** | Package-target scan and conflicting-`//gofront:target` error (`src/compiler.js:1000-1026`), `checkImportTargets` and the local-package `local-js`/`local-wasm` callers (`src/compiler.js:558-700`), caches/DAG | Plan 07 (`internal/compiler`, `internal/link`) | Logic lives in `compileDir`/DAG over parsed programs, not in the files this plan ports |
-| **Excluded: deferred** | `isPackageMemberRef` (`src/parser/import-specs.js:36`) | Callers `src/lower/errors-as.js`, `src/lower/fmt-formatters.js` | Reads checker types (`node.expr._type`); ports with its only callers in Plan 06 |
+| **Excluded: deferred** | Type-checking (`internal/checker`, incl. implementing `resolver.Checker` and reporting unclaimed/misplaced `//go:embed` and invalid `//gofront:target`) | Plans 05–06 | The checker consumes this plan's output; it cannot land first |
+| **Excluded: deferred** | Package-target scan and conflicting-`//gofront:target` error (`src/compiler.js:1000-1026`), `checkImportTargets` and the local-package `local-js`/`local-wasm` callers (`src/compiler.js:558-700`), caches/DAG | Plan 08 (`internal/compiler`, `internal/link`) | Logic lives in `compileDir`/DAG over parsed programs, not in the files this plan ports |
+| **Excluded: deferred** | `isPackageMemberRef` (`src/parser/import-specs.js:36`) | Callers `src/lower/errors-as.js`, `src/lower/fmt-formatters.js` | Reads checker types (`node.expr._type`); ports with its only callers in Plan 07 |
 | **Excluded: deferred** | Import-path containment for local packages | `import "../../x"` outside the module | JS `resolveGwDir` has none (`resolve(fromDir, importPath)`, `src/resolver.js:129-137`); adding it is a behaviour change outside a parity port |
 
 ---
@@ -69,7 +69,7 @@ Baseline commit: `main` `ff333997` (2026-12-20). Probes run with node 25.2 and `
 | `parseDts` shape | Returns `{ types: Map, values: Map }` of checker-shaped type objects: kinds `basic`/`func`/`namespace`/`promise`/`slice`/`tuple`, with marks `_dtsType`, `_kinds`, `_bases`, `_valueType`, `_ns`, `_pkg`, `_nullable`, `_hostFunc`, `_hostAny`, `minArgs`, `alias`. A `declare namespace` is the same object in `types` and `values`; `_bases` point at other declarations | `src/dts-parser.js:1149-1152,1017-1035,1098-1137`; `grep -o kind:` counts |
 | Merge API | `mergeDeclaration(prior, next)` takes/returns `{type, value}` entries; `mergeDts(parts)` merges `{types, values}` in file order (single file returned as-is) | `src/dts-parser.js:1017-1097` |
 | Declaration package | `parseDeclarationPackage(source, name)` returns `{name, types, values, keys, requires}` (`requires` from `/// <reference types="gofront/x" />`; `keys` → `gofront/<pkg>.<T>`), qualifying references and marking `_hostAny` **in place** | `src/dts-parser.js:1156-1325` |
-| Consumers | The checker/backends read these marks directly (`_hostAny`/`_nullable`/`_hostFunc`/`minArgs`/`_dtsType` in `src/typechecker/{index,assignability,host-func,expressions,resolve}.js`, `src/backend/js/*`); `promise` kind in `src/typechecker/assignability.js:2050`. Plan 02's `internal/types` lists no `Promise` and none of these marks | `grep -c` per file; Plan 02 §1.C |
+| Consumers | The checker/backends read these marks directly (`_hostAny`/`_nullable`/`_hostFunc`/`minArgs`/`_dtsType` in `src/typechecker/{index,assignability,host-func,expressions,resolve}.js`, `src/backend/js/*`); `promise` kind in `src/typechecker/assignability.js:2050`. Plan 03's `internal/types` lists no `Promise` and none of these marks | `grep -c` per file; Plan 03 §1.C |
 | Scanner | `DtsParser` is a character scanner (`eof`/`ch`/`skip`/`matchKw`, `@dictionary` comment tracking), not a token lexer | `src/dts-parser.js:116-298` |
 
 ### Resolver & import-errors contract (root: plan contract dropped checker-coupled API)
@@ -77,17 +77,17 @@ Baseline commit: `main` `ff333997` (2026-12-20). Probes run with node 25.2 and `
 | Area | Finding | Evidence & Probe Reference |
 |---|---|---|
 | Exported API | `isLocalPath`, `isBuiltinPackage`, `resolveStdlibSource`, `isDeclarationImport`, `declarationStats`, `loadDeclarationPackage(name, root, stamps)`, `declarationsCurrent(stamps)`, `resolveGwDir` (dirs with `.go` **or `.templ`**), `bindUntypedImports`, `bindDeclarationImports`, `resolveAll`, re-exported `errAtImport`/`errImportTarget`/`importNode`. Callers: `src/compiler.js:99-108`, `src/link/stdlib.js:27-35`, `test/unit/compiler/web-packages.test.js:16` (`declarationStats.parsed`) | `src/resolver.js`; `grep -rn` callers |
-| Checker coupling | `atImport`/`errAtImport`/`errImportTarget` use `checker._currentFile/_currentSource`, `.target`, `.err`, `.recordBlocker`; `bindUntypedImports` → `defineUntypedImport`; `bindDeclarationImports` → `setDeclarationLoader`, `useDeclarationPackage`, `bindDeclarationPackage`, `trackImport`, `err`, `declarationStamps`. No later plan claims the `bind*` functions | `src/link/import-errors.js:18-30,147-163`; `src/resolver.js:192-262`; `grep` of Plans 04–16 |
+| Checker coupling | `atImport`/`errAtImport`/`errImportTarget` use `checker._currentFile/_currentSource`, `.target`, `.err`, `.recordBlocker`; `bindUntypedImports` → `defineUntypedImport`; `bindDeclarationImports` → `setDeclarationLoader`, `useDeclarationPackage`, `bindDeclarationPackage`, `trackImport`, `err`, `declarationStamps`. No later plan claims the `bind*` functions | `src/link/import-errors.js:18-30,147-163`; `src/resolver.js:192-262`; `grep` of Plans 05–17 |
 | Rule table | Rows have `targets`, optional `blocker`, `message`/`hint`/`item` that are literals **or functions of** `{path, pkgName, depName, target}`, `defer`, and per-path `wording` overrides (`gom` → `gom usage` / `package 'gom' is not available in wasm packages`, no hint). 9 kinds: `js-file`, `npm-typed`, `npm-untyped`, `stdlib-js-only`, `stdlib-unsupported`, `shared-both`, `web-js-only`, `local-js`, `local-wasm` | `src/link/import-errors.js:42-136` |
-| Declaration cache | Process-wide, keyed by **file path**, `{stamp, pkg}`; `stamps` (Map) records each file read; `declarationFiles` recurses `requires`. In Go the embedded stdlib has no disk path, so `os.Stat`-based `Stamp(path)` cannot stamp it | `src/resolver.js:100-125,205-213`; Plan 01 `stdlibfs.Loader.Stat` |
+| Declaration cache | Process-wide, keyed by **file path**, `{stamp, pkg}`; `stamps` (Map) records each file read; `declarationFiles` recurses `requires`. In Go the embedded stdlib has no disk path, so `os.Stat`-based `Stamp(path)` cannot stamp it | `src/resolver.js:100-125,205-213`; Plan 02 `stdlibfs.Loader.Stat` |
 | File stamp | `${mtimeMs}:${ctimeMs}:${size}` or `"missing"` | `src/file-stamp.js` |
 | `resolveAll` | Skips `js:`, local, excluded, builtin, `gofront/` and Go-source stdlib paths; npm lookup `package.json` `types`/`typings` → `index.d.ts` → `@types/<scope__pkg>/index.d.ts`; unresolved/failed parse → `null` entry + `gofront: warning: …` on stderr; entries in first-seen order | `src/resolver.js:139-173,267-302` |
 | Path classification | Specifiers are classified verbatim by `isLocalPath` (`.`, `..`, `./`, `../` only): `.\x` and `C:/x` are non-local (npm lookup); no `\` normalization, no containment | `src/resolver.js:46-53,129-137` |
-| Target scan | No `//gofront:target` scan exists in the ported files; the conflict check runs over parsed programs in `compileDir` | `src/compiler.js:1000-1026` (→ Plan 07) |
+| Target scan | No `//gofront:target` scan exists in the ported files; the conflict check runs over parsed programs in `compileDir` | `src/compiler.js:1000-1026` (→ Plan 08) |
 
-### Prerequisite contract fixes (Plan 02)
+### Prerequisite contract fixes (Plan 03)
 
-Plan 03 cannot port the mechanisms above against Plan 02's contracts as written. Before Phase 1 starts, Plan 02 must also pin these fields (each is read by a task below):
+Plan 04 cannot port the mechanisms above against Plan 03's contracts as written. Before Phase 1 starts, Plan 03 must also pin these fields (each is read by a task below):
 - `ast.Directives`: `TargetDirective *TargetDirective{Value string; Pos token.Pos; BeforePackage bool}`; `EmbedDirective{Pos token.Pos; Patterns []string; Error string; TokIndex int}` (`_tok`, `-1` when not at line start).
 - `ast.Program`: `UnclaimedEmbeds []EmbedRef{Directive *EmbedDirective; InFunc bool}` (replaces mutating `inFunc`); `ast.VarSpec.Embeds []*EmbedDirective`; `Source string` (diagnostic line text for `trackImport`/`defineUntypedImport`).
 - `ast.ImportSpec{Path, Alias string; Pos, PathPos token.Pos}` (`_line/_col` and `line/col`).
@@ -181,7 +181,7 @@ type StampSet struct{ /* mutex-guarded, insertion-ordered file → FileStamp */ 
 func (s *StampSet) Current(r *Resolver) bool    // declarationsCurrent
 
 // Checker is what import diagnostics and binding need from the type checker.
-// internal/checker implements it (Plans 04–05); tests use a fake.
+// internal/checker implements it (Plans 05–06); tests use a fake.
 type Checker interface {
 	Target() string
 	AtFile(p *ast.Program, fn func()) // atImport: diagnostics name p's file, then restore
@@ -242,10 +242,10 @@ func (r *Resolver) BindDeclarationImports(progs []*ast.Program, c Checker, targe
 - Harvesting: the test wraps `Lexer.prototype.tokenize`/`TemplLexer.prototype.tokenize` (records `src`, filename, templ-ness), `Parser`/`TemplParser` construction (`generated`), and `parseDts`/`parseDeclarationPackage` (records source, name) while importing each listed suite; dedupes inputs; then diffs JS vs Go per input, honoring `test/unit/go-divergences.js`.
 
 ### 2. Invariants & Safety Bounds
-- Layers (Plan 01 `check-go-layers.js`): `internal/parser` Layer 6; `internal/dts` and `internal/resolver` Layer 2 (`internal/resolver` → `internal/dts` allowlisted; `internal/resolver` → `internal/parser` for `ImportSpecs` is downward). `internal/resolver` never imports `internal/checker`: the checker satisfies `resolver.Checker`.
+- Layers (Plan 02 `check-go-layers.js`): `internal/parser` Layer 6; `internal/dts` and `internal/resolver` Layer 2 (`internal/resolver` → `internal/dts` allowlisted; `internal/resolver` → `internal/parser` for `ImportSpecs` is downward). `internal/resolver` never imports `internal/checker`: the checker satisfies `resolver.Checker`.
 - Zero mutation of `token.Token` inputs, `ast.Directives`, or returned `*ast.Program`/`dts` values (Go replaces JS's `d.inFunc = true` with `UnclaimedEmbeds[i].InFunc`).
 - Import specifiers are classified verbatim (`IsLocalPath`); only `fromFile`/disk joins use `filepath` (Windows-safe).
-- All returned lists (decls, merged `.d.ts` entries, resolved imports, declaration files) are source-ordered or sorted; Go maps are lookup-only (Plan 01 *Deterministic output*).
+- All returned lists (decls, merged `.d.ts` entries, resolved imports, declaration files) are source-ordered or sorted; Go maps are lookup-only (Plan 02 *Deterministic output*).
 - `Resolver` is safe for concurrent use (`-race`): the declaration cache and `StampSet` are mutex-guarded; a cache hit returns the identical `*DeclarationPackage` (JS `declarationStats` semantics).
 
 ### 3. Edge Cases & Error Handling

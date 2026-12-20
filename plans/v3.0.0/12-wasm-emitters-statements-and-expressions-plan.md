@@ -2,14 +2,14 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [10-wasm-ir-encoder-wat-and-types-plan.md](10-wasm-ir-encoder-wat-and-types-plan.md). Split from the original WASM backend plan; ports ~10,300 JS LOC across `src/backend/wasm/{emit,emit-stmts,emit-exprs}.js`. Prerequisite for [12-wasm-builtins-maps-simd-and-stdlib-plan.md](12-wasm-builtins-maps-simd-and-stdlib-plan.md). **Refine exact JS function/line checklists just-in-time after v2.3.0 merges.**  
+**Related:** Follows [11-wasm-ir-encoder-wat-and-types-plan.md](11-wasm-ir-encoder-wat-and-types-plan.md). Split from the original WASM backend plan; ports ~10,300 JS LOC across `src/backend/wasm/{emit,emit-stmts,emit-exprs}.js`. Prerequisite for [13-wasm-builtins-maps-simd-and-stdlib-plan.md](13-wasm-builtins-maps-simd-and-stdlib-plan.md). **Refine exact JS function/line checklists just-in-time after v2.3.0 merges.**  
 **Release note:** Ports GoFront's WASM function emitter (closures, `try_table` defer/recover, panic text formatting), statement emitters (including range-over-func enclosing defer ownership), and expression emitters (folded float/complex conversions, structs with blank fields, interfaces, and `any` equality).  
 
 ---
 
 ## Goal
 
-Build the core instruction emitters of `internal/backend/wasm` (`emit.go`, `emit_stmts.go`, `emit_ranges.go`, `emit_exprs.go`, `emit_composites.go`, `emit_interfaces.go`) on top of Plan 10's typed IR and type registry, matching v2.3.0 Go semantics including enclosing `_deferOwner` for range-over-func `defer`, folded float/complex constant conversions, and blank `_` field zeroing.
+Build the core instruction emitters of `internal/backend/wasm` (`emit.go`, `emit_stmts.go`, `emit_ranges.go`, `emit_exprs.go`, `emit_composites.go`, `emit_interfaces.go`) on top of Plan 11's typed IR and type registry, matching v2.3.0 Go semantics including enclosing `_deferOwner` for range-over-func `defer`, folded float/complex constant conversions, and blank `_` field zeroing.
 
 **Done means:**
 - `go test -race -count=5 ./internal/backend/wasm/...` passes across all statement, range, scalar, composite, and interface emitter tests.
@@ -22,7 +22,7 @@ Build the core instruction emitters of `internal/backend/wasm` (`emit.go`, `emit
 | Category | Rule | Examples / Members | Reason (Excluded rows) |
 |---|---|---|---|
 | **In scope: core** | Function emitter core (locals, control stack, closures, `try_table` defer/recover, panic formatting), statements, loops/`range` (incl. enclosing `_deferOwner`), scalar/complex/folded-const expressions, structs (blank fields, deep copy)/arrays/slices/pointers, calls/interfaces/assertions/`any` | `internal/backend/wasm/{emit,emit_stmts,emit_ranges,emit_exprs,emit_composites,emit_interfaces}.go` | |
-| **Excluded: deferred** | Builtins, maps, `gofront/shared`, `gofront/simd`, natives/intrinsics, function pruning, module driver, golden WAT | Handled in Plan 12 | Splits the two largest WASM files into their own focused plan |
+| **Excluded: deferred** | Builtins, maps, `gofront/shared`, `gofront/simd`, natives/intrinsics, function pruning, module driver, golden WAT | Handled in Plan 13 | Splits the two largest WASM files into their own focused plan |
 
 ---
 
@@ -46,7 +46,7 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 
 ### 2. Invariants & Safety Bounds
 - All control-stack entries remain balanced; invalid sequences caught at encode time.
-- Deterministic local/field/branch order (Plan 01 *Deterministic output*).
+- Deterministic local/field/branch order (Plan 02 *Deterministic output*).
 
 ### 3. Edge Cases & Error Handling
 - Uncaught panics format Go values identically (`panic(nil)` → `*runtime.PanicNilError`, `bool`, unsigned, floats, complex, defined types, `error`, `Stringer`).

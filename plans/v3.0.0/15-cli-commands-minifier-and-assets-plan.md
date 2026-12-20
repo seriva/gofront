@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [09-js-backend-expressions-templ-and-parity-plan.md](09-js-backend-expressions-templ-and-parity-plan.md) and [13-wasm-linker-boundary-optimize-and-parity-plan.md](13-wasm-linker-boundary-optimize-and-parity-plan.md). Split from the original CLI plan; ports ~2,950 JS LOC across `src/cli/{cli-core,minifier,asset-manager,pwa,colors,project-config}.js` (reusing `internal/diag` from Plan 07). Prerequisite for [15-cli-dev-server-test-runner-and-parity-plan.md](15-cli-dev-server-test-runner-and-parity-plan.md). **Refine exact JS function/line checklists just-in-time after v2.3.0 merges.**  
+**Related:** Follows [10-js-backend-expressions-templ-and-parity-plan.md](10-js-backend-expressions-templ-and-parity-plan.md) and [14-wasm-linker-boundary-optimize-and-parity-plan.md](14-wasm-linker-boundary-optimize-and-parity-plan.md). Split from the original CLI plan; ports ~2,950 JS LOC across `src/cli/{cli-core,minifier,asset-manager,pwa,colors,project-config}.js` (reusing `internal/diag` from Plan 08). Prerequisite for [16-cli-dev-server-test-runner-and-parity-plan.md](16-cli-dev-server-test-runner-and-parity-plan.md). **Refine exact JS function/line checklists just-in-time after v2.3.0 merges.**  
 **Release note:** Ports GoFront's strict flag parser, diagnostic colors, `gofront.json` config loader, `init`, linear JS minifier/mangler, asset copier, PWA generator, `check`, `build`, and legacy single-shot CLI modes to Go.  
 
 ---
@@ -23,7 +23,7 @@ Build the non-server/non-test core of `internal/cli` on top of `internal/compile
 | Category | Rule | Examples / Members | Reason (Excluded rows) |
 |---|---|---|---|
 | **In scope: core** | Spec-driven `flags.go`, `colors.go` (on `internal/diag`), `config.go`, `init.go`, `minifier.go`, `assets.go`, `pwa.go`, `check.go`, `build.go`, `legacy.go` | `internal/cli/*.go` | |
-| **Excluded: deferred** | Pure-Go HTTP/SSE `dev` server & watcher, `test_runner.go`, `vendor.go` + `helpers/vendor.mjs`, `cmd/gofront/main.go` dispatch, full CLI parity & E2E gate | Handled in Plan 15 | Cleanly splits CLI commands from server/runner |
+| **Excluded: deferred** | Pure-Go HTTP/SSE `dev` server & watcher, `test_runner.go`, `vendor.go` + `helpers/vendor.mjs`, `cmd/gofront/main.go` dispatch, full CLI parity & E2E gate | Handled in Plan 16 | Cleanly splits CLI commands from server/runner |
 
 ---
 
@@ -42,7 +42,7 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 
 ### 1. Architecture & Design Decisions
 - **Strict flag parser (`flags.go`):** Matches v2.3.0 across `prep`/`vendor`, `init`, `test`, `check`, `build`, `dev`, and legacy form — unknown flags and missing values exit `2` with usage line.
-- **Colors (`colors.go`):** Reuses `internal/diag` `log`/TTY/`NO_COLOR`/`FORCE_COLOR` primitives (Plan 07).
+- **Colors (`colors.go`):** Reuses `internal/diag` `log`/TTY/`NO_COLOR`/`FORCE_COLOR` primitives (Plan 08).
 - **Minifier (`minifier.go`):** Linear char-class tokenizer preserving `0b`/`0o`/`_` numeric literals, regex/template/string contexts, and identifier mangling.
 - **Assets & PWA:** Containment guards via `filepath.Rel` + symlink resolution (POSIX & Windows); deterministic service-worker version.
 

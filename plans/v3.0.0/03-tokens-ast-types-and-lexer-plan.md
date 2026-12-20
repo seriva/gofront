@@ -2,8 +2,8 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [01-go-foundation-and-harness-plan.md](01-go-foundation-and-harness-plan.md) (Go module, layer guard, daemon, `callGoSync` bridge, divergence allowlist). Prerequisite for [03-parser-dts-and-resolver-plan.md](03-parser-dts-and-resolver-plan.md). Starts only after v2.3.0 lands (Plan 01 *Port freeze*): it ports the JS lexer as [06-hardening-2-plan.md](../v2.3.0/06-hardening-2-plan.md) leaves it. Ports ~5,000 JS LOC: `src/lexer/` (3 files, 2,149L), `src/typechecker/types.js` lines 1–1445 (`Scope`/`PackageScope` at 1446–1670 go to Plan 04 Task 2.1), and `src/typechecker/stdlib/` (5 files, 1,530L), plus the immutable `internal/ast` for all 64 parser node kinds. `/bs-plan review` 2026-12-20: every claim re-probed on `main` `ff333997`; re-phased to the 150–400 LOC/phase contract; user decisions 2026-12-20: re-phase in place; `Directives` mirrors the JS lexer exactly (no `BuildTags`/`Comments`); the Go templ lexer reproduces the JS fragment-relative error position (JS bug logged in `plans/follow-ups.md`).  
-**Release note:** None: internal groundwork for the Go compiler with no user-visible change (the v3.0.0 entry is written by Plan 16).  
+**Related:** Follows [02-go-foundation-and-harness-plan.md](02-go-foundation-and-harness-plan.md) (Go module, layer guard, daemon, `callGoSync` bridge, divergence allowlist). Prerequisite for [04-parser-dts-and-resolver-plan.md](04-parser-dts-and-resolver-plan.md). Starts only after v2.3.0 lands (Plan 02 *Port freeze*): it ports the JS lexer as [06-hardening-2-plan.md](../v2.3.0/06-hardening-2-plan.md) leaves it. Ports ~5,000 JS LOC: `src/lexer/` (3 files, 2,149L), `src/typechecker/types.js` lines 1–1445 (`Scope`/`PackageScope` at 1446–1670 go to Plan 05 Task 2.1), and `src/typechecker/stdlib/` (5 files, 1,530L), plus the immutable `internal/ast` for all 64 parser node kinds. `/bs-plan review` 2026-12-20: every claim re-probed on `main` `ff333997`; re-phased to the 150–400 LOC/phase contract; user decisions 2026-12-20: re-phase in place; `Directives` mirrors the JS lexer exactly (no `BuildTags`/`Comments`); the Go templ lexer reproduces the JS fragment-relative error position (JS bug logged in `plans/follow-ups.md`).  
+**Release note:** None: internal groundwork for the Go compiler with no user-visible change (the v3.0.0 entry is written by Plan 17).  
 
 ---
 
@@ -11,7 +11,7 @@
 
 Build the leaf data layer (`internal/token`, `internal/ast`, `internal/types`, `internal/types/stdlib`) and both lexers (`internal/lexer`) in Go, with zero AST mutation and exact token, directive, column and lex-error parity against `src/lexer/`, and entry-for-entry parity of the built-in tables against `src/typechecker/types.js` and `src/typechecker/stdlib/`.
 
-`internal/types` and `internal/types/stdlib` live here (ahead of the checker in Plans 04–05) because `internal/dts` and `internal/resolver` in Plan 03 consume them. They are pure data and pure functions: scope registration (`Scope`, `define`, `defineLazy`) is Plan 04's.
+`internal/types` and `internal/types/stdlib` live here (ahead of the checker in Plans 05–06) because `internal/dts` and `internal/resolver` in Plan 04 consume them. They are pure data and pure functions: scope registration (`Scope`, `define`, `defineLazy`) is Plan 05's.
 
 **Done means:**
 - `go test -race -count=5 ./internal/token/... ./internal/ast/... ./internal/types/... ./internal/lexer/... ./internal/daemon/...` passes with deterministic output.
@@ -29,9 +29,9 @@ Build the leaf data layer (`internal/token`, `internal/ast`, `internal/types`, `
 | **In scope: core** | v2.3.0 canonical numeric literal text as JS has it once 06-hardening-2 Task 1.1 lands | `017`→`0o17`, `0_17`→`0o17`, `00`→`0`, `08.5`→`8.5`, `09e2`→`9e2`, `017i`→`17i`, `08`/`0_8` → `invalid digit '8' in octal literal`, `raw` kept as JS keeps it | |
 | **In scope: core** | JS quirks reproduced exactly so parity holds; real JS bugs among them are logged in `plans/follow-ups.md`, never fixed only in Go | Astral rune literal advances `Col` by 1; Go-fragment lex errors in `.templ` keep fragment-relative positions; `TEMPL_KW`/`CSS_KW` stamped after the keyword | |
 | **Excluded: runtime / platform** | Using `go/token`, `go/scanner`, or `go/ast` | Custom types keep `async`/`await`, `.templ`, `css`, `//gofront:*`, UTF-16 columns | Go's scanner counts bytes and rejects GoFront extensions |
-| **Excluded: deferred** | Scope objects and checker-owned mutable side tables in `types.js` | `Scope`, `PackageScope` (`src/typechecker/types.js:1446-1670`); `declPackages`, `declFiles`, `bindTypeParamPeers`/`peersOf` WeakMaps (`:1347-1378`); `compositeLitIndices`/`compositeLitMaxIndex` (`:571-592`, read the checker-written `_index` on AST nodes) | Plan 04 (`Scope`, universe registration, `Info` side-table); `internal/types` must not import `internal/ast` |
-| **Excluded: deferred** | Kinds created after parsing | `EmbedData` (`src/lower/globals.js:63`), `RangeValue` (`src/typechecker/statements.js:54`), `GlobalZeroInit`, `NilCheckStmt`, `Signature`, `TemplMount` (backends) | Owned by the checker/lowering/backend plans that create them (Plans 05, 06, 08–12) |
-| **Excluded: deferred** | Parsing and type-checking | `internal/parser`, `internal/dts`, `internal/resolver`, `internal/checker` | Plans 03–05 |
+| **Excluded: deferred** | Scope objects and checker-owned mutable side tables in `types.js` | `Scope`, `PackageScope` (`src/typechecker/types.js:1446-1670`); `declPackages`, `declFiles`, `bindTypeParamPeers`/`peersOf` WeakMaps (`:1347-1378`); `compositeLitIndices`/`compositeLitMaxIndex` (`:571-592`, read the checker-written `_index` on AST nodes) | Plan 05 (`Scope`, universe registration, `Info` side-table); `internal/types` must not import `internal/ast` |
+| **Excluded: deferred** | Kinds created after parsing | `EmbedData` (`src/lower/globals.js:63`), `RangeValue` (`src/typechecker/statements.js:54`), `GlobalZeroInit`, `NilCheckStmt`, `Signature`, `TemplMount` (backends) | Owned by the checker/lowering/backend plans that create them (Plans 06, 07, 09–13) |
+| **Excluded: deferred** | Parsing and type-checking | `internal/parser`, `internal/dts`, `internal/resolver`, `internal/checker` | Plans 04–06 |
 | **Excluded: deferred** | Collecting `//go:build` lines or comment groups in the lexer | — | JS lexer has neither (it drops comments; v2.3.0 `Example` support reads `// Output:` from source text). User decision 2026-12-20 |
 
 ---
@@ -45,7 +45,7 @@ Baseline commit: `main` `ff333997` (2026-12-20). Probes: `node <scratch>/lexprob
 |---|---|---|
 | Source sizes | `src/lexer/tokens.js` 108L, `lexer.js` 863L, `templ-lexer.js` 1,178L; `src/typechecker/types.js` 1,670L (1,445L ported here); `src/typechecker/stdlib/` `excluded.js` 904L (≈650L member-reason data `:160-816`), `web.js` 367L, `simd.js` 140L, `shared.js` 65L, `index.js` 54L | `wc -l src/lexer/*.js src/typechecker/types.js src/typechecker/stdlib/*.js` |
 | Parity corpus | 68 `stdlib/**/*.go` (0 `_test.go`), 39 `.go` + 2 `.templ` in `example/` | `find stdlib -name '*.go' \| wc -l`; same for `example/` (excluding `node_modules`) |
-| Layer guard | Plan 01 rule 2 rejects same-layer edges unless allowlisted. `internal/ast`→`internal/token` and `internal/types/stdlib`→`internal/types` are both layer-8→layer-8 edges, so they need allowlist pairs (as Plan 03 adds `internal/resolver`→`internal/dts`). `internal/lexer` (7)→`token`/`ast` (8) and `internal/daemon` (1)→`lexer` are downward | Plan 01 *C. Go Architecture Layer Guard* rule 2 |
+| Layer guard | Plan 02 rule 2 rejects same-layer edges unless allowlisted. `internal/ast`→`internal/token` and `internal/types/stdlib`→`internal/types` are both layer-8→layer-8 edges, so they need allowlist pairs (as Plan 04 adds `internal/resolver`→`internal/dts`). `internal/lexer` (7)→`token`/`ast` (8) and `internal/daemon` (1)→`lexer` are downward | Plan 02 *C. Go Architecture Layer Guard* rule 2 |
 
 ### Root `token-shape`: what a JS token carries
 | Area | Finding | Evidence & Probe Reference |
@@ -76,7 +76,7 @@ Baseline commit: `main` `ff333997` (2026-12-20). Probes: `node <scratch>/lexprob
 | Area | Finding | Evidence & Probe Reference |
 |---|---|---|
 | Shape | The token array carries `target` (last `//gofront:target` wins, unvalidated), `targetDirective {value, line, col, beforePackage}`, `intrinsics`/`natives` (`Map` line → name; a doc comment right below copies the entry down via `forwardDirectives`), `embedDirectives [{line, col, patterns, error?, _tok}]` (`_tok` = token count at the comment, `-1` when misplaced) | `src/lexer/lexer.js:226-239,280-318,398-408,763-767`; probe output `{"value":"wasm","line":1,"col":1,"beforePackage":true}`, intrinsics `[[3,"foo"],[4,"foo"]]`, embeds `{"line":8,"col":9,"patterns":[],"error":"misplaced compiler directive","_tok":-1}`, `{"error":"usage: //go:embed pattern...","_tok":16}` |
-| Consumers | Parser reads all five (`src/parser/index.js:141-146`, `src/parser/declarations.js:48,72-75,355`); checker reads `beforePackage` and `col` (`src/typechecker/index.js:913-924`); `src/link/stdlib.js:89` reads `target`. Plan 03 already expects exactly this set | grep; Plan 03 *Directive inputs* row |
+| Consumers | Parser reads all five (`src/parser/index.js:141-146`, `src/parser/declarations.js:48,72-75,355`); checker reads `beforePackage` and `col` (`src/typechecker/index.js:913-924`); `src/link/stdlib.js:89` reads `target`. Plan 04 already expects exactly this set | grep; Plan 04 *Directive inputs* row |
 | Not collected | Nothing in `src/` handles `//go:build` or keeps comment groups | `grep -rn 'go:build' src` → empty |
 | Templ | `TemplLexer` tokens carry no side channels (`target`/`intrinsics` undefined) | templprobe |
 
@@ -100,7 +100,7 @@ Baseline commit: `main` `ff333997` (2026-12-20). Probes: `node <scratch>/lexprob
 | Singletons | `BYTE = UINT8` and `RUNE = INT32` are the same objects (`src/typechecker/types.js:419,424`); `uintptr` is unexported; `DECLARED_ANY`/`TAINTED_ANY` are flagged `any` variants; `ERROR` is an interface singleton; untyped nil is `NIL` (`basic`), not an untyped kind; `UNTYPED_RUNE` is `untyped` int with `rune: true` | `src/typechecker/types.js:412-457` |
 | Surface | `types.js` exports 106 symbols; the previous contract pinned 11. Host/registry tables (`BROWSER_GLOBALS` … `NATIVES`, `:53-405`) live in `types.js`, not `stdlib/` | `grep -nE '^export' src/typechecker/types.js` |
 | Errors | `TypeCheckError` message `Type error[ in <file>][ at line L:C]: <msg>[\n  <hint>][\n  L \| <line>\n     ^]` (`src/typechecker/types.js:15-44`); `UnsupportedError` carries only a message (`:46-52`) | read |
-| Stdlib setup | `setupGlobals`/`setupSharedGlobals`/`setupSimdGlobals`/`setupWebGlobals` mutate a `Scope` (`define`, `defineLazy`, `defineBuiltin`) and a type-name `Map` (`src/typechecker/stdlib/index.js:24-53`); `Scope` is Plan 04's, so Go ports them as ordered definitions | read |
+| Stdlib setup | `setupGlobals`/`setupSharedGlobals`/`setupSimdGlobals`/`setupWebGlobals` mutate a `Scope` (`define`, `defineLazy`, `defineBuiltin`) and a type-name `Map` (`src/typechecker/stdlib/index.js:24-53`); `Scope` is Plan 05's, so Go ports them as ordered definitions | read |
 | Intrinsics | `INTRINSICS` has 22 entries incl. `os_write` (`src/typechecker/types.js:244-331,257`); `testing_capture_begin`/`end` arrive with v2.3.0 06-hardening-2 (`plans/v2.3.0/06-hardening-2-plan.md:233`) | grep |
 
 ---
@@ -165,7 +165,7 @@ func MarshalParityJSON(toks []Token) ([]byte, error)
 ```
 
 #### B. `internal/ast`
-Immutable after parsing. Every field the JS **parser** sets, including its `_`-prefixed ones (`_line`, `_col`, `_namePos`, `_embeds`, `_spread`, `_parenNode`, `_bodyless`, `_namedReturns`, `_assignNode`), is an ordinary struct field set once by the parser. Fields later stages write onto JS nodes (`_type`, `_index`, …) are never AST fields: Plan 04's `Info` side-table holds them.
+Immutable after parsing. Every field the JS **parser** sets, including its `_`-prefixed ones (`_line`, `_col`, `_namePos`, `_embeds`, `_spread`, `_parenNode`, `_bodyless`, `_namedReturns`, `_assignNode`), is an ordinary struct field set once by the parser. Fields later stages write onto JS nodes (`_type`, `_index`, …) are never AST fields: Plan 05's `Info` side-table holds them.
 ```go
 package ast
 
@@ -266,7 +266,7 @@ Functions (Go names are the JS names exported, e.g. `typeStr` → `TypeStr`; sig
 - Promotion (`:1150-1345`, `:1379-1386`, `:1426-1436`): `PromotedMethods`, `IsAmbiguousPromotion`, `PromotesMethod`, `AmbiguousPromotions`, `EmbeddedFieldName`, `IsPromotedStructField`, `PromotedFieldPath`, `FieldDepth`, `IsAmbiguousFieldSelector`, `IsMethodPromotedOverField`, `LiveStructFields`, `OwnStructFields`, `SelectsField`, `IsExported`, `CopyFieldOwner` (sets the owner while the struct is still being built, before it is shared), `BlankTypeParamName`, `IteratorYieldParams`.
 
 #### D. `internal/types/stdlib`
-Pure ordered data plus constructors; nothing registers into a scope (Plan 04's universe setup walks these slices in order).
+Pure ordered data plus constructors; nothing registers into a scope (Plan 05's universe setup walks these slices in order).
 - `host.go` (`src/typechecker/types.js:53-231`): `BROWSER_GLOBALS`, `ES_BUILTIN_GLOBALS`, `JS_RESERVED_GLOBALS`, `ShadowsJsGlobal`, `JS_BUILTIN_CLASSES`.
 - `registry.go` (`:232-405`): `WASM_SUPPORTED_STDLIB`/`STDLIB_PACKAGES`, `VALID_TARGETS`, `INTRINSICS` (ordered `[]Intrinsic{Name, Sig}`), `FMT_PRINT_FUNCS`, `NATIVES`.
 - `excluded.go`: `EXCLUDED_STDLIB_PACKAGES`, `EXCLUDED_STDLIB_MEMBERS` as ordered `[]Excluded{Name, Reason}` in JS `Map` insertion order, with lookup functions.
@@ -318,19 +318,19 @@ Numeric text as JS produces it once 06-hardening-2 Task 1.1 lands (re-read `read
 - Leading-zero decimal float/imaginary (`08.5`, `09e2`, `017i`, `08i`) → `8.5`, `9e2`, `17i`, `8i`.
 - `_` dropped; prefix letter case kept; hex floats → `JSNumberString(mantissa * 2**exp)` computed with the same float64 operations as `_readHexFloatExp`.
 
-#### F. Daemon RPCs (`internal/daemon/handlers.go`, registered next to the Plan 01 baseline methods)
+#### F. Daemon RPCs (`internal/daemon/handlers.go`, registered next to the Plan 02 baseline methods)
 - `"tokenize"`: params `{"source": string, "filename": string, "isTempl": bool}` → `{"tokens": <token.MarshalParityJSON>, "directives": <ast.MarshalDirectivesJSON> | null}`, or `RPCError{Kind: "CompileError", Message: <LexError.Text>, Diagnostics: [{file, line, col, message}]}`.
 - `"stdlibTables"`: params `{}` → every table in *Done means* item 3 as ordered arrays (`[[key, value], ...]` for maps), plus `universe: [[name, kind, typeStr], ...]` and `typeNames`.
 
-`test/unit/compiler/go-lexer-parity.test.js` calls both through Plan 01's `callGoSync`, builds the same JSON from the JS side (sorting `Map` side channels by line, reading `setupGlobals` through a recording stub scope), and diffs them.
+`test/unit/compiler/go-lexer-parity.test.js` calls both through Plan 02's `callGoSync`, builds the same JSON from the JS side (sorting `Map` side channels by line, reading `setupGlobals` through a recording stub scope), and diffs them.
 
 ### 2. Invariants & Safety Bounds
 - Layers: `internal/token`, `internal/ast`, `internal/types`, `internal/types/stdlib` at layer 8 with allowlisted same-layer edges `internal/ast`→`internal/token` and `internal/types/stdlib`→`internal/types` only; `internal/lexer` at layer 7; `internal/types` never imports `internal/ast`.
-- Columns count UTF-16 code units everywhere (Plan 01 *Source positions*), with the JS quirks in *Edge Cases* reproduced exactly.
-- Go maps are lookup-only; directive slices, field and method lists, and every table keep JS insertion/source order (Plan 01 *Deterministic output*).
+- Columns count UTF-16 code units everywhere (Plan 02 *Source positions*), with the JS quirks in *Edge Cases* reproduced exactly.
+- Go maps are lookup-only; directive slices, field and method lists, and every table keep JS insertion/source order (Plan 02 *Deterministic output*).
 - AST nodes, tokens and package-level tables are never written after construction.
 - Lexers never panic or loop forever on invalid UTF-8, unterminated literals or truncated input; every failure returns a `*LexError`.
-- No Go `regexp` port of a JS regex that uses lookaround or backreferences (RE2 rejects them; Plan 01 *JS semantics the Go port must reproduce*). The one such regex in this plan's files is `HTML_TAG_START` (`src/lexer/templ-lexer.js:86-89`, used at `:146` and `:1103`), whose `\s+>(?![>=])` alternative stops `n<a >> 1` / `n<a >= b` from reading as a tag: port it as a hand-written `htmlTagStartAt(src, j) bool` over the same window (`src.slice(j, j + 64)`: 64 UTF-16 code units, not bytes), with the negative lookahead as an explicit check that the byte after `>` is neither `>` nor `=`. Re-run `grep -nE '\(\?[=!<]|\\[1-9]' src/lexer/*.js src/typechecker/types.js src/typechecker/stdlib/*.js` at execution.
+- No Go `regexp` port of a JS regex that uses lookaround or backreferences (RE2 rejects them; Plan 02 *JS semantics the Go port must reproduce*). The one such regex in this plan's files is `HTML_TAG_START` (`src/lexer/templ-lexer.js:86-89`, used at `:146` and `:1103`), whose `\s+>(?![>=])` alternative stops `n<a >> 1` / `n<a >= b` from reading as a tag: port it as a hand-written `htmlTagStartAt(src, j) bool` over the same window (`src.slice(j, j + 64)`: 64 UTF-16 code units, not bytes), with the negative lookahead as an explicit check that the byte after `>` is neither `>` nor `=`. Re-run `grep -nE '\(\?[=!<]|\\[1-9]' src/lexer/*.js src/typechecker/types.js src/typechecker/stdlib/*.js` at execution.
 
 ### 3. Edge Cases & Error Handling
 - Astral identifier or string character (`😀`): `Col` advances 2. Astral **rune literal** `'😀'`: `Col` advances 1 (JS quirk, follow-up logged).
@@ -338,7 +338,7 @@ Numeric text as JS produces it once 06-hardening-2 Task 1.1 lands (re-read `read
 - ASI: only the `SEMI_TRIGGERS` set; no `;` after `await`; a trailing `;` before `EOF` when the last token triggers. `EOF` sits at the final line/col.
 - Invalid bytes from escapes (`"\xff"`, `"\xc3"`, `"\xe9\x80"`): Go `Value` holds the bytes; parity JSON emits `\udcff` etc. Valid escape runs (`"\xc3\xa9"`) decode to the character.
 - Hex floats: `0x1p-2` → `0.25`, `0x1p20` → `1048576`, `0x1p70` → `1.1805916207174113e+21`, overflow → `Infinity`; `0x`, `0b`, `0o` alone stay as text.
-- Unicode identifiers: Go uses `unicode` (15.0); a letter new in Unicode 16 lexes differently from Node and is recorded in Plan 01's divergence allowlist when hit. The case table pins Unicode-15 identifiers (`π`, `日本`).
+- Unicode identifiers: Go uses `unicode` (15.0); a letter new in Unicode 16 lexes differently from Node and is recorded in Plan 02's divergence allowlist when hit. The case table pins Unicode-15 identifiers (`π`, `日本`).
 - Directives: last `//gofront:target` wins and is not validated (the checker reports bad values); `//gofront:intrinsic`/`native` forwarded through a doc comment directly below; misplaced `//go:embed` (`x := 1 //go:embed q`) → `Tok: -1` + `misplaced compiler directive`; bare `//go:embed` → `usage: //go:embed pattern...`; quoted and back-quoted patterns.
 - Templ: `<script>`/`<style>` bodies as one `HTML_TEXT`; Go keywords in HTML text; `:` inside `case`/`default` headers; same-line vs newline gaps (`_resolveGaps`); `ref` attrs without a name; unclosed tags at EOF are not lex errors; Go-fragment errors keep fragment-relative line/col and context line (JS bug, follow-up logged); `TEMPL_KW`/`CSS_KW` and other templ token positions exactly as JS stamps them.
 - Lex errors: message text byte-identical to JS for both the `Lex error at …` and the templ `<file>:<line>:<col>: …` forms.
@@ -347,7 +347,7 @@ Numeric text as JS produces it once 06-hardening-2 Task 1.1 lands (re-read `read
 
 ## Implementation Tasks
 
-Phases 1–10 build the data layer, 11–13 the Go lexer and the parity test, 14–16 the templ lexer. Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (Plan 01 *Go package pattern*).
+Phases 1–10 build the data layer, 11–13 the Go lexer and the parity test, 14–16 the templ lexer. Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (Plan 02 *Go package pattern*).
 
 ### Phase 1: `internal/token`
 - [ ] Task 1.1: `Pos`, `UTF16Len`, `Kind` for every `T.*`, `String`/`MarshalText`, `LookupIdent`
@@ -362,7 +362,7 @@ Phases 1–10 build the data layer, 11–13 the Go lexer and the parity test, 14
 ### Phase 2: `internal/ast` core, declarations & type nodes
 - [ ] Task 2.1: `Node` and marker interfaces, shared position base, `Directives` and its types, `IntrinsicAt`/`NativeAt`; allowlist `internal/ast`→`internal/token`
   - Files: `internal/ast/ast.go`, `internal/ast/directives.go`, `scripts/check-go-layers.js`
-  - Test: `internal/ast/directives_test.go` (sorted lookup, missing line, forwarded entry); the layer-guard test from Plan 01 (`go-bridge.test.js`) accepts `ast`→`token` and still rejects `token`→`ast`
+  - Test: `internal/ast/directives_test.go` (sorted lookup, missing line, forwarded entry); the layer-guard test from Plan 02 (`go-bridge.test.js`) accepts `ast`→`token` and still rejects `token`→`ast`
   - Done when: `go test -v ./internal/ast` and `node scripts/check-go-layers.js` pass
 - [ ] Task 2.2: the 10 declaration kinds incl. `Program`
   - Files: `internal/ast/decls.go`

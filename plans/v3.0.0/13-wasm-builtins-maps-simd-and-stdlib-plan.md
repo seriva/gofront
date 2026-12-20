@@ -2,14 +2,14 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [11-wasm-emitters-statements-and-expressions-plan.md](11-wasm-emitters-statements-and-expressions-plan.md). Split from the original WASM backend plan; ports ~6,500 JS LOC across `src/backend/wasm/{emit-builtins,emit-maps,emit-shared,natives,prune-funcs,index}.js`, `src/backend/wasm/stdlib/simd.js`, and `src/backend/wasm/stdlib/index.js`. Prerequisite for [13-wasm-linker-boundary-optimize-and-parity-plan.md](13-wasm-linker-boundary-optimize-and-parity-plan.md). **Refine exact JS function/line checklists just-in-time after v2.3.0 merges.**  
+**Related:** Follows [12-wasm-emitters-statements-and-expressions-plan.md](12-wasm-emitters-statements-and-expressions-plan.md). Split from the original WASM backend plan; ports ~6,500 JS LOC across `src/backend/wasm/{emit-builtins,emit-maps,emit-shared,natives,prune-funcs,index}.js`, `src/backend/wasm/stdlib/simd.js`, and `src/backend/wasm/stdlib/index.js`. Prerequisite for [14-wasm-linker-boundary-optimize-and-parity-plan.md](14-wasm-linker-boundary-optimize-and-parity-plan.md). **Refine exact JS function/line checklists just-in-time after v2.3.0 merges.**  
 **Release note:** Ports GoFront's WASM built-in emitters, WasmGC hash maps, `gofront/shared` linear memory, `gofront/simd` v128 ops, WASM natives/intrinsics, dead function pruning, and `CompileWasmModule` driver, verified against golden WAT output.  
 
 ---
 
 ## Goal
 
-Complete single-module WASM compilation in `internal/backend/wasm` (`emit_builtins.go`, `emit_maps.go`, `emit_shared.go`, `internal/backend/wasm/stdlib/simd.go`, `natives.go`, `internal/backend/wasm/stdlib/stdlib.go`, `prune_funcs.go`, `compile.go`) and verify emitted WAT matches `test/unit/fixtures/wasm/golden.wat` (or records any user-signed-off improvement in `test/unit/go-divergences.json` until Plan 16 updates the golden file).
+Complete single-module WASM compilation in `internal/backend/wasm` (`emit_builtins.go`, `emit_maps.go`, `emit_shared.go`, `internal/backend/wasm/stdlib/simd.go`, `natives.go`, `internal/backend/wasm/stdlib/stdlib.go`, `prune_funcs.go`, `compile.go`) and verify emitted WAT matches `test/unit/fixtures/wasm/golden.wat` (or records any user-signed-off improvement in `test/unit/go-divergences.json` until Plan 17 updates the golden file).
 
 **Done means:**
 - `go test -race -count=5 ./internal/backend/wasm/...` passes.
@@ -23,7 +23,7 @@ Complete single-module WASM compilation in `internal/backend/wasm` (`emit_builti
 | Category | Rule | Examples / Members | Reason (Excluded rows) |
 |---|---|---|---|
 | **In scope: core** | Builtins, WasmGC maps (ignoring blank `_` fields), `gofront/shared` linear memory, `gofront/simd` v128, natives/intrinsics (incl. `testing_capture_*`), dead function pruning, `CompileWasmModule`, golden WAT gate | `internal/backend/wasm/{emit_builtins,emit_maps,emit_shared,natives,prune_funcs,compile}.go`, `internal/backend/wasm/stdlib/{simd,stdlib}.go` | |
-| **Excluded: deferred** | Multi-package WASM linker (`internal/link/wasm.go`), JS↔WASM boundary facade, `glue.go`, `optimize.go`, full WASM parity/E2E gate | Handled in Plan 13 | Keeps single-module backend cleanly separated from hybrid boundary |
+| **Excluded: deferred** | Multi-package WASM linker (`internal/link/wasm.go`), JS↔WASM boundary facade, `glue.go`, `optimize.go`, full WASM parity/E2E gate | Handled in Plan 14 | Keeps single-module backend cleanly separated from hybrid boundary |
 
 ---
 
@@ -47,12 +47,12 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 - `prune_funcs.go` remaps all function/table/ref.func indices deterministically.
 
 ### 2. Invariants & Safety Bounds
-- Type/function/global/export indices allocated from source-ordered or sorted slices (Plan 01 *Deterministic output*); golden WAT depends on it.
+- Type/function/global/export indices allocated from source-ordered or sorted slices (Plan 02 *Deterministic output*); golden WAT depends on it.
 - Unhandled builtin/intrinsic names fail with `InternalCompilerError`.
 
 ### 3. Edge Cases & Error Handling
 - Unhashable dynamic map keys trap with Go's wording.
-- `gofront/shared` rejected in `both` packages by Plan 03's `IMPORT_TARGET_RULES`.
+- `gofront/shared` rejected in `both` packages by Plan 04's `IMPORT_TARGET_RULES`.
 
 ---
 
@@ -84,4 +84,4 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 - [ ] Task 2.3: Port `CompileWasmModule` (`compile.go`) and verify golden WAT
   - Files: `internal/backend/wasm/compile.go`
   - Test: compares emitted WAT against `test/unit/fixtures/wasm/golden.wat`
-  - Done when: matches identically, or signed-off improvement is recorded in `test/unit/go-divergences.json` until Plan 16 updates the golden file
+  - Done when: matches identically, or signed-off improvement is recorded in `test/unit/go-divergences.json` until Plan 17 updates the golden file

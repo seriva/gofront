@@ -2,14 +2,14 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [07-linking-caches-and-compiler-dag-plan.md](07-linking-caches-and-compiler-dag-plan.md). Split from the original JS backend plan; ports ~9,400 JS LOC across `src/backend/shared/` (9 files, 225L), `src/backend/js/{names,runtime,type-info,natives,source-map,index,statements}.js`, `src/backend/js/stdlib/index.js`, `src/link/sourcemap.js` (97L), and `src/link/user-js.js` (232L). Prerequisite for [09-js-backend-expressions-templ-and-parity-plan.md](09-js-backend-expressions-templ-and-parity-plan.md). **Refine exact JS function/line checklists just-in-time after v2.3.0 merges.**  
+**Related:** Follows [08-linking-caches-and-compiler-dag-plan.md](08-linking-caches-and-compiler-dag-plan.md). Split from the original JS backend plan; ports ~9,400 JS LOC across `src/backend/shared/` (9 files, 225L), `src/backend/js/{names,runtime,type-info,natives,source-map,index,statements}.js`, `src/backend/js/stdlib/index.js`, `src/link/sourcemap.js` (97L), and `src/link/user-js.js` (232L). Prerequisite for [10-js-backend-expressions-templ-and-parity-plan.md](10-js-backend-expressions-templ-and-parity-plan.md). **Refine exact JS function/line checklists just-in-time after v2.3.0 merges.**  
 **Release note:** Ports GoFront's shared backend helpers, JS tree-shaken runtime helpers, dynamic type descriptors, natives/intrinsics, source-map builder/merger, declaration emitters, and statement emitters into Go.  
 
 ---
 
 ## Goal
 
-Build `internal/backend/shared` (peer-isolated leaf), `internal/link/sourcemap.go`, `internal/link/user_js.go`, and the runtime/declaration/statement half of `internal/backend/js` — syntax-validating every emitted `HELPER_*` snippet via Node `vm.Script` so Plan 09 can drop in expressions and `.templ` to reach full JS execution.
+Build `internal/backend/shared` (peer-isolated leaf), `internal/link/sourcemap.go`, `internal/link/user_js.go`, and the runtime/declaration/statement half of `internal/backend/js` — syntax-validating every emitted `HELPER_*` snippet via Node `vm.Script` so Plan 10 can drop in expressions and `.templ` to reach full JS execution.
 
 **Done means:**
 - `go test -race -count=5 ./internal/backend/shared/... ./internal/backend/js/... ./internal/link/...` passes.
@@ -23,7 +23,7 @@ Build `internal/backend/shared` (peer-isolated leaf), `internal/link/sourcemap.g
 | Category | Rule | Examples / Members | Reason (Excluded rows) |
 |---|---|---|---|
 | **In scope: core** | All 9 shared backend helpers (+ v2.3.0 JS tokenizer), JS names, tree-shaken `HELPER_*` catalog, `vm.Script` syntax test, type-info, natives/intrinsics, `source_map.go`, `internal/link/sourcemap.go`, `codegen.go` + `internal/link/user_js.go`, `types_emit`, `funcs_emit`, `statements`/`loops`/`switches` | `internal/backend/shared/`, `internal/backend/js/`, `internal/link/{sourcemap,user_js}.go` | |
-| **Excluded: deferred** | JS expressions, generics/interop/facade calls, `.templ`/`gom.Signal`, `EmitJS` wiring & full JS parity/E2E gate | Handled in Plan 09 | Splits JS backend into two balanced plans |
+| **Excluded: deferred** | JS expressions, generics/interop/facade calls, `.templ`/`gom.Signal`, `EmitJS` wiring & full JS parity/E2E gate | Handled in Plan 10 | Splits JS backend into two balanced plans |
 
 ---
 
@@ -47,9 +47,9 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 
 ### 2. Invariants & Safety Bounds
 - `internal/backend/js` and `internal/backend/shared` sit at Layer 3; `js` never imports `wasm`; `shared` imports neither.
-- Fixed catalog order guarantees deterministic output across `-count=5` (Plan 01 *Deterministic output*).
+- Fixed catalog order guarantees deterministic output across `-count=5` (Plan 02 *Deterministic output*).
 - Every `HELPER_*` string parses cleanly in Node `vm.Script`.
-- Emitted number literals, string literals, and JSON go through `internal/jscompat` (`FormatNumber`, `Stringify`), never `strconv`/`encoding/json`; JS `Map`/`Set` iteration that reaches output uses `jscompat.OrderedMap`/`OrderedSet`; sorts use `slices.SortStableFunc` + `jscompat.CompareUTF16` (Plan 01 *JS semantics the Go port must reproduce*).
+- Emitted number literals, string literals, and JSON go through `internal/jscompat` (`FormatNumber`, `Stringify`), never `strconv`/`encoding/json`; JS `Map`/`Set` iteration that reaches output uses `jscompat.OrderedMap`/`OrderedSet`; sorts use `slices.SortStableFunc` + `jscompat.CompareUTF16` (Plan 02 *JS semantics the Go port must reproduce*).
 
 ### 3. Edge Cases & Error Handling
 - Block-shadowed `var`/`const` avoid JS TDZ errors; cross-origin safe `any == nil` and `__ifeq` preserve `Array.isArray` and null-prototype guards.
