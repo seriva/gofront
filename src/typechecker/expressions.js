@@ -3069,6 +3069,15 @@ export const expressionCheckMethods = {
 			if (fnType.kind === "typeParam") {
 				return this._checkTypeParamConversion(fnType, argTypes, expr, scope);
 			}
+			// A generic type converted bare is not instantiated (Go); generated
+			// Go names bare generics by convention.
+			if (
+				fnType.kind === "named" &&
+				fnType._generic &&
+				!fnType._genericOf &&
+				this._ungated === 0
+			)
+				return this._genericTypeNameUse(fnType, expr.func);
 			expr._isTypeConversion = true;
 			expr._conversionTargetType = fnType;
 			if (this._rejectConversionSpread(fnType, expr)) return fnType;

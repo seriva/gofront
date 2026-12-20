@@ -967,6 +967,10 @@ export class TypeChecker {
 		this._flushConstraintUses();
 		this._collectVarsConstsPass(programs);
 		this._checkTopDeclsPass(programs);
+		// Embedded-pointer-to-interface fields: checked once every type
+		// resolves, package-level and local, because an embedded base may
+		// collect after the struct embedding it.
+		this._checkEmbeddedPointerFields();
 		this._reportInitCycles(programs);
 		this._flushConstraintUses();
 
@@ -2234,7 +2238,24 @@ export class TypeChecker {
 			);
 		recvNamedType._generic.methods.set(decl.name, funcType);
 		const base = recvNamedType.underlying;
-		if (base?.kind === "struct") base.methods.set(decl.name, funcType);
+		if (base?.kind === "struct") {
+			if (this._structFieldClashesMethod(base, decl.name))
+				this.err(`field and method with the same name ${decl.name}`, decl);
+			base.methods.set(decl.name, funcType);
+		}
+	}
+
+	// Go: a struct field and a method may not share a name; the names of
+	// embedded fields count, promoted members of an embedded type do not.
+	// Blank names are exempt.
+	_structFieldClashesMethod(structType, name) {
+		if (name === "_") return false;
+		for (const f of structType._structFields ?? []) {
+			if (f.embedded) {
+				if (f.embeddedName?.split(".").pop() === name) return true;
+			} else if (f.names.includes(name)) return true;
+		}
+		return false;
 	}
 
 	_attachNonGenericMethod(decl, funcType) {
@@ -2248,6 +2269,8 @@ export class TypeChecker {
 		if (decl.name !== "_" && prev && prev._decl !== decl)
 			this.err(`method ${recvType.name}.${decl.name} already declared`, decl);
 		if (base?.kind === "struct") {
+			if (this._structFieldClashesMethod(base, decl.name))
+				this.err(`field and method with the same name ${decl.name}`, decl);
 			base.methods ??= new Map();
 			base.methods.set(decl.name, funcType);
 		}
@@ -2293,6 +2316,16 @@ export class TypeChecker {
 				decl,
 			);
 		}
+		// A bare generic receiver does not instantiate the type (Go); a
+		// GenericTypeName receiver already is instantiated. Generated Go names
+		// bare generics by convention.
+		if (
+			node.kind === "TypeName" &&
+			t._generic &&
+			!t._genericOf &&
+			this._ungated === 0
+		)
+			return this._genericTypeNameUse(t, node);
 		if (resolved.kind !== "named") {
 			return this.err(`invalid receiver type ${node.name}`, decl);
 		}

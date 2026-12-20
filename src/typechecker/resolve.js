@@ -354,6 +354,16 @@ export const resolveMethods = {
 					return this._checkConstraintUse(COMPARABLE, node);
 				const named = this._typeOfName(node.name, node, scope);
 				if (named) {
+					// A generic type used bare is not a type until instantiated.
+					// Generated Go names bare generics by convention.
+					if (
+						named.kind === "named" &&
+						named._generic &&
+						!named._genericOf &&
+						!named._tainted &&
+						this._ungated === 0
+					)
+						return this._genericTypeNameUse(named, node);
 					this._useQualifiedTypeName(node, named);
 					return this._checkConstraintUse(this._resolveDtsAlias(named), node);
 				}
@@ -1237,6 +1247,45 @@ export const resolveMethods = {
 		if (!name || name === "_") return;
 		if (own.has(name)) this.err(`${name} redeclared`, at);
 		else own.add(name);
+	},
+
+	// A generic type is only a type once instantiated: every bare use — var,
+	// parameter, field, receiver, conversion — reports it, as in Go.
+	_genericTypeNameUse(named, node) {
+		const written = node.name ?? exprText(node);
+		const params = named._generic?.declNode?.typeParams ?? [];
+		const args = params.length
+			? `[${params
+					.map((tp) =>
+						tp.constraint
+							? `${tp.name} ${typeNodeText(tp.constraint)}`
+							: tp.name,
+					)
+					.join(", ")}]`
+			: "";
+		return this.err(
+			`cannot use generic type ${written}${args} without instantiation`,
+			node,
+		);
+	},
+
+	// Go: an embedded field may not be a pointer to an interface. Runs after
+	// every type declaration resolves: an embedded pointer's base may be
+	// collected after the struct embedding it, because indirection does not
+	// block dependency order.
+	_checkEmbeddedPointerFields() {
+		for (const t of this.types.values()) {
+			for (const f of t?.underlying?._structFields ?? []) {
+				if (f.embedded && f.type?.kind === "pointer") {
+					const u = this._deepUnderlying(f.type.base);
+					if (u?.kind === "interface")
+						this.err(
+							"embedded field type cannot be a pointer to an interface",
+							f.astType,
+						);
+				}
+			}
+		}
 	},
 
 	_resolveStructType(node, scope) {
