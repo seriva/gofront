@@ -416,6 +416,9 @@ function collectFuncDecls(progs) {
 		const pkgName = p.pkg?.name ?? "main";
 		const pkgTarget = p.target ?? "wasm";
 		for (const d of p.decls ?? []) {
+			// A blank function or method declares nothing and is never called,
+			// so it is not collected: no body and no export, as in Go.
+			if (d.name === "_") continue;
 			if (d.kind === "FuncDecl") {
 				d._pkgName = pkgName;
 				d._pkgTarget = pkgTarget;

@@ -884,6 +884,58 @@ func main() {
 	assertEqual(runJs(js), "7");
 });
 
+section("Blank functions and methods");
+
+test("two blank functions compile and run on every target", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+func _() {}
+func _() {}
+
+func main() { fmt.Println("ok") }
+`,
+		"ok\n",
+	);
+});
+
+test("two blank methods compile and run on every target", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type T struct{ x int }
+
+func (T) _() {}
+func (T) _() {}
+
+func main() { fmt.Println("ok") }
+`,
+		"ok\n",
+	);
+});
+
+test("blank methods on value and pointer receivers compile and run", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type T struct{ x int }
+
+func (T) _() {}
+func (t *T) _() {}
+func (t *T) _() {}
+
+func main() { fmt.Println("ok") }
+`,
+		"ok\n",
+	);
+});
+
 // ── Const expression repetition with iota ────────────────────
 
 section("Const expression repetition with iota");

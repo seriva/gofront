@@ -2121,11 +2121,17 @@ export class TypeChecker {
 			if (typeParamTypes)
 				this.err(`func ${decl.name} must have no type parameters`, decl);
 		}
-		if (this.globals.has(decl.name) && decl.name !== "init")
+		if (
+			this.globals.has(decl.name) &&
+			decl.name !== "init" &&
+			decl.name !== "_"
+		)
 			this.err(`${declaredName(decl.name)} redeclared in this block`, decl);
 		// `init` runs on its own and is not a value: it is not registered as
-		// one, so a use of it reports `undefined: init`, as in Go.
-		if (decl.name === "init") return;
+		// one, so a use of it reports `undefined: init`, as in Go.  `_` declares
+		// nothing either: a blank function is not a value, so several may share
+		// the name and none is registered.
+		if (decl.name === "init" || decl.name === "_") return;
 		if (decl.native) funcType.native = decl.native;
 		if (typeParamTypes) {
 			this._declFiles.set(decl, this._currentFile);
@@ -2237,6 +2243,8 @@ export class TypeChecker {
 				`method ${recvNamedType.name}.${decl.name} already declared`,
 				decl,
 			);
+		// A blank method declares nothing and joins no method set, as in Go.
+		if (decl.name === "_") return;
 		recvNamedType._generic.methods.set(decl.name, funcType);
 		const base = recvNamedType.underlying;
 		if (base?.kind === "struct") {
@@ -2269,6 +2277,9 @@ export class TypeChecker {
 			recvType?.kind === "named" ? recvType.methods?.get(decl.name) : null;
 		if (decl.name !== "_" && prev && prev._decl !== decl)
 			this.err(`method ${recvType.name}.${decl.name} already declared`, decl);
+		// A blank method declares nothing: it is not registered, so it is not
+		// selectable and joins no method set, as in Go.
+		if (decl.name === "_") return;
 		if (base?.kind === "struct") {
 			if (this._structFieldClashesMethod(base, decl.name))
 				this.err(`field and method with the same name ${decl.name}`, decl);
