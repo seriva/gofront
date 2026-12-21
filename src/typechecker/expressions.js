@@ -1989,7 +1989,12 @@ export const expressionCheckMethods = {
 			: VOID;
 		const results = this._namedResults(expr.returnType, scope);
 		this._bindSignature(inner, [...params, ...(results ?? [])], expr);
-		const bodyRet = results ? copyType(ret, { _hasNamedReturns: true }) : ret;
+		const bodyRet = results
+			? copyType(ret, {
+					_hasNamedReturns: true,
+					_namedReturns: expr.returnType._namedReturns,
+				})
+			: ret;
 		this._checkFuncLitBlock(expr, inner, bodyRet);
 		const paramTypes = expr.params.map((p) =>
 			p.type ? this.resolveTypeNode(p.type, scope) : ANY,

@@ -630,9 +630,26 @@ export const statementCheckMethods = {
 		return true;
 	},
 
+	// A bare `return` in a function with named results: Go disallows an empty
+	// return list when a different entity with a result's name is in scope at
+	// the return — an inner block, `if` init or `for` init that declares it.
+	// The result bindings are the only ones carrying the `result variable`
+	// kind, so any other binding the name resolves to shadows the result.
+	_checkShadowedResults(stmt, scope, returnType) {
+		if (stmt.values.length > 0 || !returnType?._hasNamedReturns) return;
+		for (const r of returnType._namedReturns ?? []) {
+			const obj = scope.lookupObject(r.name);
+			if (obj && obj.varKind !== "result variable")
+				this.err(`result parameter ${r.name} not in scope at return`, stmt);
+		}
+	},
+
 	_checkReturnStmt(stmt, scope, returnType) {
 		const types = stmt.values.map((v) => this.checkExpr(v, scope));
 		stmt._types = types;
+		// A bare return in a function with named results needs each result in
+		// scope: an inner declaration of a result's name shadows it there.
+		this._checkShadowedResults(stmt, scope, returnType);
 		if (
 			!isVoid(returnType) &&
 			types.length === 0 &&

@@ -2762,7 +2762,12 @@ export class TypeChecker {
 			: VOID;
 		const results = this._namedResults(decl.returnType, inner);
 		if (results && returnType)
-			returnType = copyType(returnType, { _hasNamedReturns: true });
+			// Carry the named results so a bare return inside the body can tell
+			// a shadowed result from the result binding itself.
+			returnType = copyType(returnType, {
+				_hasNamedReturns: true,
+				_namedReturns: decl.returnType._namedReturns,
+			});
 		return { returnType, results: results ?? [] };
 	}
 

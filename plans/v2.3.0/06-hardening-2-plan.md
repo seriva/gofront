@@ -284,7 +284,7 @@ Probes: batch runners under the session scratchpad compiled each snippet with `n
   - Files: `src/typechecker/statements.js`
   - Test: reject fixtures `fallthrough_final.go` (also after `default:`), `fallthrough_not_last.go` (also nested in an `if` and a `for` block), `typeswitch_duplicate.go` (`int, int`; `int:`/`int:`; `nil`/`nil`; `byte`/`uint8`)
   - Done when: the R11 switch rows are rejected and the expression-switch duplicate fixture still passes
-- [ ] Task 3.2: Shadowed result parameters at a bare `return`
+- [x] Task 3.2: Shadowed result parameters at a bare `return`
   - Files: `src/typechecker/statements.js`
   - Test: reject fixture `result_shadowed_return.go` (an inner block and an `if` init). Accept fixture `result_shadow_closed_block.go` covers an inner block that ended before the `return`
   - Done when: both pass
