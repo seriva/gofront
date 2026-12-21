@@ -4120,6 +4120,8 @@ export const expressionCheckMethods = {
 					undefined,
 					true,
 				);
+			} else {
+				this.err("missing key in map literal", elem);
 			}
 		}
 		return t;

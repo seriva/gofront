@@ -217,6 +217,7 @@ GoFront applies Go's operator rules to every kind of operand, with Go's messages
 - **Struct literals**: a positional literal lists every field (`S{1}` for a struct with two fields is `too few values in struct literal of type S`); a keyed literal may omit fields, and the two forms do not mix.
 - **Duplicate `switch` cases** of integer, float or string constants are `duplicate case 1 (constant of type int) in expression switch`; constants are compared by value after conversion to the tag's type, so `1` and `0x1` collide and `case a:` with a variable does not. A `switch` on an interface keeps the constants' own types (`case 1` and `case 1.0` differ). Boolean and complex constants are not compared.
 - **Duplicate map keys** in a literal, `map[string]int{"a": 1, "a": 2}`, are `duplicate key "a" in map literal`, with the same value rules; boolean keys are compared too. Duplicate indexes in a slice or array literal are an error as well.
+- **Map literal elements need keys**: every element of a map literal needs a key, so `map[string]int{1}` and a keyed element mixed with an unkeyed one (`map[string]int{"a": 1, 2}`) are `missing key in map literal`.
 
 #### Type assertions
 

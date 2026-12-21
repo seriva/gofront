@@ -292,7 +292,7 @@ Probes: batch runners under the session scratchpad compiled each snippet with `n
   - Files: `src/typechecker/expressions.js`
   - Test: reject fixtures `const_index_negative_slice.go` (index and `s[-1:]`), `const_index_string_oob.go` (literal and `const` strings, index and slice), `const_index_overflow.go` (`s[1<<70]`), `array_slice_oob.go` (`a[1:5]` on `[3]int`), `slice_bounds_inverted.go` (2- and 3-index), `make_negative.go`, `make_len_cap_swapped.go`, `make_map_negative.go`, `string_three_index.go`. The existing array bounds fixtures still pass; a variable string `s[5]` still compiles and panics at run time
   - Done when: every R12 row is rejected through `_checkConstIndex`; the `CHANGELOG.md` **Breaking:** entry covers the statement and index rules
-- [ ] Task 3.4: Map literal elements need keys
+- [x] Task 3.4: Map literal elements need keys
   - Files: `src/typechecker/expressions.js`
   - Test: reject fixture `map_lit_missing_key.go` (`map[string]int{1}` and the nested `map[string][]int{"a": {1}, {2}}` → `// ERROR "missing key in map literal"`), checked by `test/unit/types/conformance.test.js`
   - Done when: R13 is a positioned diagnostic on every target
