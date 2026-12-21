@@ -612,6 +612,11 @@ export function collectBoundaryMeta(
 		consts: [],
 		vars: [], // exported package-level shared buffers of wasm packages
 		structByName: new Map(),
+		// Named non-struct types with exported methods of `wasm` packages
+		// (name -> { name, methods }): the facade emits one owner class per
+		// type, `T.$M(recv, …)` static forwarders over the raw receiver value —
+		// the shape the JS codegen calls (backend/js genNamedTypeClass).
+		namedOwners: new Map(),
 		// Exported generic structs of `wasm` packages: a js caller builds them
 		// through a `Box` class even when the wasm side has no instance.
 		genericStructs,
@@ -741,22 +746,62 @@ function collectVarDecl(d, meta, mod) {
 
 function collectMethodMeta(fn, meta, errors, mod) {
 	if (fn._sourceDecl?._localInst || !isExported(fn._methodName)) return;
-	const s = meta.structByName.get(fn._recvTypeName);
-	if (!s) return;
 	const where = `${fn._recvTypeName}.${fn._methodName}`;
-	s.methods.push({
+	const recv = methodRecvDesc(fn, mod);
+	const entry = {
 		name: fn._methodName,
 		exportName: fn._exportName,
 		fnName: fn.name,
 		ptrRecv: fn.params[0].type?.kind === "pointer",
 		variadic: Boolean(fn.params.at(-1)?._variadic),
+		recv,
 		params: fn.params
 			.slice(1)
 			.map((p) => checkDesc(classifyType(p.type, mod), where, errors)),
 		returns: returnDescs(fn.returnType, mod).map((d) =>
 			checkDesc(d, where, errors),
 		),
-	});
+	};
+	const s = meta.structByName.get(fn._recvTypeName);
+	if (s) {
+		s.methods.push(entry);
+		return;
+	}
+	// A named non-struct receiver gets a facade owner of its own, so the
+	// consumer's `T.$M(recv, …)` call reaches the module.  A receiver that does
+	// not cross (unsupported), a struct-underlying type (the struct handle
+	// mechanism's, including the defined-over-a-type-name spellings
+	// `collectStructDecl` does not register), or a generic template the module
+	// has no export for, keeps today's behaviour: no owner, no class.
+	if (
+		!recv ||
+		recv.k === "unsupported" ||
+		recv.k === "void" ||
+		recv.k === "struct" ||
+		recv.k === "anon_struct"
+	)
+		return;
+	const owner = meta.namedOwners.get(fn._recvTypeName);
+	if (owner) owner.methods.push(entry);
+	else
+		meta.namedOwners.set(fn._recvTypeName, {
+			name: fn._recvTypeName,
+			methods: [entry],
+		});
+}
+
+// The receiver's boundary descriptor.  A method's receiver parameter is a bare
+// `{kind: "named"}` node with no underlying, so it resolves through the
+// checker's type table before classification; a generic type has no single
+// wasm export, so it gets no descriptor.
+function methodRecvDesc(fn, mod) {
+	const recvGo = mod.checker?.types?.get(fn._recvTypeName);
+	if (!recvGo || recvGo._generic || recvGo._genericOf) return null;
+	const t = fn.params[0]?.type;
+	return classifyType(
+		t?.kind === "pointer" ? { kind: "pointer", base: recvGo } : recvGo,
+		mod,
+	);
 }
 
 function collectFuncMeta(fn, meta, errors, mod) {
@@ -924,6 +969,12 @@ function collectNeeds(meta) {
 		if (s.pkgTarget === "wasm")
 			visitNeed(structDesc(s.info, false), needs, errors, mod);
 		for (const m of s.methods) visitSignatureNeeds(m, needs, errors, mod);
+	}
+	for (const owner of meta.namedOwners?.values() ?? []) {
+		for (const m of owner.methods) {
+			visitNeed(m.recv, needs, errors, mod);
+			visitSignatureNeeds(m, needs, errors, mod);
+		}
 	}
 	for (const f of meta.funcs) visitSignatureNeeds(f, needs, errors, mod);
 	for (const v of meta.vars ?? []) visitNeed(v.desc, needs, errors, mod);
@@ -1686,7 +1737,12 @@ function addCallableAndGlobalBoundaryHelpers(ctx) {
 		if (sig?.form !== "func") return;
 		const paramW = sig.params;
 		const resultW = sig.results;
-		const paramDescs = entry.params ?? [];
+		// A method's wasm signature carries its receiver as the first parameter
+		// while the entry's params start after it: the descriptors align with
+		// the signature only with the receiver's descriptor in front.
+		const paramDescs = entry.recv
+			? [entry.recv, ...(entry.params ?? [])]
+			: (entry.params ?? []);
 		const resultDescs = entry.returns ?? [];
 		if (!needsConv(paramW, paramDescs) && !needsConv(resultW, resultDescs))
 			return;
@@ -1706,6 +1762,8 @@ function addCallableAndGlobalBoundaryHelpers(ctx) {
 		);
 	};
 	for (const s of meta.structs) for (const m of s.methods) addTrampoline(m);
+	for (const owner of meta.namedOwners?.values() ?? [])
+		for (const m of owner.methods) addTrampoline(m);
 	for (const f of meta.funcs) addTrampoline(f);
 	for (const desc of needs.ifaces.values())
 		addIfaceHelpers(desc, mod, addFunc, addTrampoline);
@@ -3166,6 +3224,8 @@ export function generateFacade(
 		}
 	}
 	genGenericClasses(out, needs, meta);
+	for (const owner of meta.namedOwners?.values() ?? [])
+		genNamedOwnerClass(out, owner);
 	genAnyConversions(out, needs);
 
 	for (const [name, desc] of needs.anonStructs) {
@@ -3984,6 +4044,29 @@ function promotedMethods(info, fields, methods, meta) {
 		level = next;
 	}
 	return promoted;
+}
+
+// The facade owner class of a named non-struct type with exported methods:
+// `static $M(recv, …)` forwarders over the raw receiver value, the shape the
+// JS codegen calls for such types (backend/js `genNamedTypeClass` emits the
+// same statics for `both` packages).  The receiver rides as the first
+// parameter, so a pointer receiver's box converts and writes back like any
+// other `*T` parameter.
+function genNamedOwnerClass(out, owner) {
+	const cls = jsClassName(owner.name);
+	const lines = [`class ${cls} {`];
+	for (const m of owner.methods) {
+		const { names, body } = genFuncBody(
+			m.callName ?? m.exportName,
+			[m.recv, ...m.params],
+			m.returns,
+		);
+		lines.push(
+			`\tstatic $${m.name}(${restParams(names, m.variadic)}) {\n${indent(body, "\t")}\n\t}`,
+		);
+	}
+	lines.push("}");
+	out.push(lines.join("\n"));
 }
 
 // A generic struct is built in a js main as `new Box(V, [...zeroFactories,

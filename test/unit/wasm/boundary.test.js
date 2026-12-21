@@ -5314,3 +5314,109 @@ test("map keyed by wasm handles keeps distinct entries and lookups", async () =>
 	const lookup = await runHandleSuite("CaseMapLookup");
 	assertEqual(lookup.lines.join("\n"), "5");
 });
+
+// ── Hardening 2 phase 6: method owners for named non-struct types ──
+//
+// A method on a named non-struct type (int, []int, string, func) reaches a JS
+// consumer: the facade emits the type's box class so `T.$M(recv, …)` dispatches
+// into the module.  A `both`-target type keeps working through its JS class.
+
+const NAMED_W = `//gofront:target wasm
+package w
+
+type C int
+type S []int
+type Str string
+type F func() int
+
+func (c C) Double() C { return c * 2 }
+func (s S) Total() int {
+	n := 0
+	for _, v := range s {
+		n += v
+	}
+	return n
+}
+func (st Str) Exclaim() Str { return st + "!" }
+func (f F) Call() int { return f() }
+
+func NewC(n int) C { return C(n) }
+func NewS(a []int) S { return S(a) }
+func NewStr(s string) Str { return Str(s) }
+func NewF(fn func() int) F { return F(fn) }
+`;
+
+const NAMED_MAIN = `package main
+
+import (
+	"fmt"
+	"./w"
+)
+
+func CaseInt() {
+	c := w.NewC(5)
+	fmt.Println(c.Double())
+}
+
+func CaseSlice() {
+	s := w.NewS([]int{1, 2, 3})
+	fmt.Println(s.Total())
+}
+
+func CaseStr() {
+	st := w.NewStr("hi")
+	fmt.Println(st.Exclaim())
+}
+
+func CaseFunc() {
+	f := w.NewF(func() int { return 7 })
+	fmt.Println(f.Call())
+}
+
+func main() {}
+`;
+
+const NAMED_EXPORTS = ["CaseInt", "CaseSlice", "CaseStr", "CaseFunc"];
+
+const runNamedSuite = lazyHybridProjectSuite(
+	{ "w/w.go": NAMED_W, "main.go": NAMED_MAIN },
+	{ exports: NAMED_EXPORTS },
+);
+
+test("a method on a named int type reaches a JS consumer", async () => {
+	const res = await runNamedSuite("CaseInt");
+	assertEqual(res.lines.join("\n"), "10");
+});
+
+test("a method on a named []int type reaches a JS consumer", async () => {
+	const res = await runNamedSuite("CaseSlice");
+	assertEqual(res.lines.join("\n"), "6");
+});
+
+test("a method on a named string type reaches a JS consumer", async () => {
+	const res = await runNamedSuite("CaseStr");
+	assertEqual(res.lines.join("\n"), "hi!");
+});
+
+test("a method on a named func type reaches a JS consumer", async () => {
+	const res = await runNamedSuite("CaseFunc");
+	assertEqual(res.lines.join("\n"), "7");
+});
+
+test("the both-target control calls the same methods through their JS class", async () => {
+	const runBoth = lazyHybridProjectSuite(
+		{
+			"w/w.go": NAMED_W.replace("target wasm", "target both"),
+			"main.go": NAMED_MAIN,
+		},
+		{ exports: NAMED_EXPORTS },
+	);
+	const int = await runBoth("CaseInt");
+	assertEqual(int.lines.join("\n"), "10");
+	const slice = await runBoth("CaseSlice");
+	assertEqual(slice.lines.join("\n"), "6");
+	const str = await runBoth("CaseStr");
+	assertEqual(str.lines.join("\n"), "hi!");
+	const fn = await runBoth("CaseFunc");
+	assertEqual(fn.lines.join("\n"), "7");
+});
