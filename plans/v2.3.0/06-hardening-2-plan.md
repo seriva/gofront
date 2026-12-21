@@ -312,11 +312,11 @@ Probes: batch runners under the session scratchpad compiled each snippet with `n
   - Done when: the R9 field rows print Go's output on every target and `__equal`, `_emitStructEq`, `_structKeyFields` and `emitKeyHash` are unchanged
 
 ### Phase 5: `defer` in range-over-func loops on WASM
-- [ ] Task 5.1: Yield closures defer into their owner
+- [x] Task 5.1: Yield closures defer into their owner
   - Files: `src/lower/range.js`, `src/lower/functions.js`
   - Test: `test/unit/compiler/lower.test.js` checks that yield FuncLits carry `_deferOwner` and that the owner's `hasDefer` is true when only the loop body defers
   - Done when: the lowering marks owners and the JS output is byte-identical
-- [ ] Task 5.2: WASM pushes owned defers onto the owner's list
+- [x] Task 5.2: WASM pushes owned defers onto the owner's list
   - Files: `src/backend/wasm/index.js`, `src/backend/wasm/emit.js`
   - Test: `test/unit/wasm/range_func.test.js` and `test/unit/language/range-func.test.js` (js and wasm): the R1 repro; `yield` returns `true` (an iterator printing its results); `break` and `return x` from a deferring body; a deferred closure changing a named result (`16`); a closure, a method and a generic function as owners; nested range-func loops; `recover` after a panic past the loop; and the plain-closure control
   - Done when: every R1 row prints Go's order and values on WASM

@@ -2,6 +2,7 @@
 // Identifies free variables captured by closures and determines which ones
 // are mutated and thus require heap-allocated environment cells for WASM closures.
 
+import { DEFER_CELL_NAME } from "./functions.js";
 import { collectMutatedVars } from "./ownership.js";
 import { getOrCreateIteratorFuncLit, isIteratorRangeFor } from "./range.js";
 import { forEachChild } from "./walk.js";
@@ -300,6 +301,11 @@ export function analyzeCaptures(fnDecl, ctx = { iterStateCounter: 0 }) {
 					capturedTypes.set(slotName, r.type);
 				}
 			}
+		}
+		if (funcLit._deferOwner?._ownsYieldDefer) {
+			// The loop body defers on the owner: the yield closure carries the
+			// owner's defer cell so its defers land on the owner's list.
+			captured.add(DEFER_CELL_NAME);
 		}
 		result.capturesByClosure.set(funcLit, captured);
 		result.captureTypes.set(funcLit, capturedTypes);

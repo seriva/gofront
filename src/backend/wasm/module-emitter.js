@@ -1163,6 +1163,24 @@ export class ModuleEmitter {
 		return typeIndex;
 	}
 
+	// The shared cell the defer head of a range-over-func owner lives in:
+	// the yield closures of its loops push onto it from their own frames
+	// (emit.js: emitDeferStmt), so the head cannot live only in the owner's
+	// frame local. One mutable field pointing at a defer node.
+	getDeferCellTypeIndex() {
+		if (this.deferCellTypeIndex !== undefined) {
+			return this.deferCellTypeIndex;
+		}
+		const deferNodeTypeIndex = this.getDeferNodeTypeIndex();
+		const typeIndex = this._getTotalTypeCount();
+		this._pushType({
+			form: "struct",
+			fields: [{ type: refType(deferNodeTypeIndex), mutable: true }],
+		});
+		this.deferCellTypeIndex = typeIndex;
+		return typeIndex;
+	}
+
 	_sigKey(params, results) {
 		return `${wasmSigKey(params)}=>${wasmSigKey(results)}`;
 	}
