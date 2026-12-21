@@ -31,6 +31,7 @@ Versioning: [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - **Empty statements compile**: `;` is now allowed wherever Go allows it — as a statement in a block or case body, and as the empty init of an `if`, `for` or `switch` — where it used to be a syntax error.
 - **Blank `_` functions, methods and struct fields now behave as Go on every target**: `func _()` and methods named `_` compile and run where two of them used to fail to compile or crash the WebAssembly build, and a blank struct field holds its zero value, so such a struct prints, compares with `==`, keys a map and is compared inside an `any` the way Go does. A literal element written for a blank field is still evaluated for its side effects, as in Go.
 - **Conversions of large constants to float and complex types keep the exact value on WebAssembly**: `float64(1<<64)`, `complex128(1<<64)` and a named float conversion such as `F(1<<64)` now print the value Go gives them, where WebAssembly used to print `0` or a rounded number; JavaScript already did.
+- **`defer` inside a range-over-func loop works on WebAssembly**: the deferred call runs when the enclosing function returns, in LIFO order, and `yield` returns `true`, so the loop runs to completion. Previously each deferred call ran when its yield call returned, which cut the loop short after the first element, lost the body's `return` value, and left `break`, named results and `recover` wrong.
 
 ## [2.2.0] - 2026-12-11
 
