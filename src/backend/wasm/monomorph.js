@@ -1139,6 +1139,11 @@ export function monomorphise(programs, checker) {
 	// Likewise the receivers of pointer methods: the first check decided which
 	// are addressable, so a mangled instance name never reports one here.
 	monoChecker.receiversChecked = true;
+	// The duplicate type-switch case diagnostic is a first-pass check; here a
+	// `case T:` resolves to the instance's type argument and can equal a
+	// concrete case, which the first pass (with T still a type parameter) never
+	// sees as a duplicate.
+	monoChecker.dupCasesChecked = true;
 	// Local types were uniquely named above and are pre-collected in pass 1 so
 	// top-level specializations over them resolve in dependency order while
 	// staying in their declaring package's scope.

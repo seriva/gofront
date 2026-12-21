@@ -23,6 +23,7 @@ import {
 	BOOL,
 	defaultType,
 	INT,
+	identical,
 	is64BitInt,
 	isAny,
 	isBool,
@@ -71,6 +72,17 @@ function newLabelEntry(stmt) {
 		loop: target.kind === "ForStmt",
 		used: false,
 	};
+}
+
+// The last statement of a case body, for the fallthrough check: Go ignores
+// trailing empty statements, so a `fallthrough` followed only by `;` is last.
+function lastClauseStmt(stmts) {
+	for (let i = stmts.length - 1; i >= 0; i--) {
+		const s = stmts[i];
+		if (s.kind === "Block" && s.stmts.length === 0) continue;
+		return s;
+	}
+	return null;
 }
 
 // Tag kinds with no nil value: `case nil` against them cannot compile.
@@ -825,7 +837,17 @@ export const statementCheckMethods = {
 					if (tagIs64 && e._type?.kind === "untyped") e._is64Bit = true;
 				}
 			}
+			// The clause's body is checked with its frame on top: a fallthrough
+			// directly inside the clause body (checked with the clause's own
+			// scope) is placed relative to this clause; nested statements get
+			// deeper scopes and find no frame.
+			this._switchFrames.push({
+				scope: caseScope,
+				final: c === stmt.cases.at(-1),
+				lastStmt: lastClauseStmt(c.stmts),
+			});
 			for (const s of c.stmts) this.checkStmt(s, caseScope, returnType);
+			this._switchFrames.pop();
 			this._reportUnused(caseScope, stmt);
 		}
 		this._switchDepth--;
@@ -1084,9 +1106,12 @@ export const statementCheckMethods = {
 		// Each clause declares its own copy of the binding; Go reports it when
 		// no clause uses it, once, at the binding.
 		let bindingUsed = false;
+		// Case types seen so far, for the duplicate-case check; `nil` is one of
+		// them under its own name.
+		const seen = { nil: false, types: [] };
 		for (const c of stmt.cases) {
 			const caseScope = new Scope(inner);
-			this._checkTypeSwitchClauseTypes(stmt, c, inner);
+			this._checkTypeSwitchClauseTypes(stmt, c, inner, seen);
 			if (stmt.assign) this._bindTypeSwitchClause(stmt, c, caseScope, inner);
 			for (const s of c.stmts) this.checkStmt(s, caseScope, returnType);
 			if (this._takeTypeSwitchBindingUse(stmt, caseScope)) bindingUsed = true;
@@ -1100,14 +1125,37 @@ export const statementCheckMethods = {
 	},
 
 	// Resolve instantiated generic case types so backends can tell
-	// `*Stack[int]` from `*Stack[string]`.
-	_checkTypeSwitchClauseTypes(stmt, clause, inner) {
+	// `*Stack[int]` from `*Stack[string]`. A case type repeated in the same
+	// type switch is reported at the repeat, as Go does; two spellings of one
+	// type (`byte`/`uint8`, `rune`/`int32`) are duplicates too, printed with
+	// the resolved type's name.
+	_checkTypeSwitchClauseTypes(stmt, clause, inner, seen) {
+		// The duplicate-case diagnostic belongs to the first check; the
+		// monomorphisation pass re-annotates already-checked programs, where a
+		// `case T:` resolves to the instance's type argument and can equal a
+		// concrete case.
+		const checkDup = !this.dupCasesChecked;
 		for (const t of clause.types ?? []) {
 			const base = t?.kind === "PointerType" ? t.base : t;
 			if (base?.kind === "GenericTypeName") this.resolveTypeNode(t, inner);
 			this._markInterfaceCaseType(t, inner);
 			if (t && t.kind !== "TypeName" && t.kind !== "InterfaceType")
 				this._markDynamicType(t, this.resolveTypeNode(t, inner));
+			if (this._isUniverseNil(t, inner)) {
+				if (seen.nil && checkDup)
+					this.err("duplicate case nil in type switch", t);
+				seen.nil = true;
+				continue;
+			}
+			const resolved = this.resolveTypeNode(t, inner);
+			if (resolved && !resolved._tainted) {
+				if (seen.types.some((s) => identical(s, resolved))) {
+					if (checkDup)
+						this.err(`duplicate case ${typeStr(resolved)} in type switch`, t);
+					continue;
+				}
+				seen.types.push(resolved);
+			}
 			this._checkTypeSwitchCase(stmt.expr, t, inner);
 		}
 	},
@@ -1176,11 +1224,11 @@ export const statementCheckMethods = {
 		return true;
 	},
 
-	_checkBranchStmt(stmt) {
-		if (!this._checkBranchLabel(stmt)) this._checkBranchKeyword(stmt);
+	_checkBranchStmt(stmt, scope) {
+		if (!this._checkBranchLabel(stmt)) this._checkBranchKeyword(stmt, scope);
 	},
 
-	_checkBranchKeyword(stmt) {
+	_checkBranchKeyword(stmt, scope) {
 		const kw = stmt.keyword;
 		if (kw === "goto")
 			this.err(
@@ -1195,6 +1243,18 @@ export const statementCheckMethods = {
 			this.err("fallthrough statement outside switch", stmt);
 		else if (kw === "fallthrough" && this._typeSwitchDepth > 0)
 			this.err("cannot fallthrough in type switch", stmt);
+		else if (kw === "fallthrough") {
+			// A fallthrough is valid only as the last statement of a clause that
+			// is not the final one, and only when it stands directly in the
+			// clause body: a nested statement finds no frame and is out of
+			// place. With no clause frame at all the statement sits inside a
+			// function literal, which starts a fresh statement context.
+			const frame = this._switchFrames.findLast((f) => f.scope === scope);
+			if (frame?.final)
+				this.err("cannot fallthrough final case in switch", stmt);
+			else if (stmt !== frame?.lastStmt)
+				this.err("fallthrough statement out of place", stmt);
+		}
 	},
 
 	// Reported at the range operand, as Go does.

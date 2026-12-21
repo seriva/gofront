@@ -280,7 +280,7 @@ Probes: batch runners under the session scratchpad compiled each snippet with `n
   - Done when: the remaining R10 rows are rejected; the `CHANGELOG.md` **Breaking:** entry covers the declaration rules
 
 ### Phase 3: Go's statement, constant-index and map-literal rules
-- [ ] Task 3.1: `fallthrough` placement and duplicate type-switch cases
+- [x] Task 3.1: `fallthrough` placement and duplicate type-switch cases
   - Files: `src/typechecker/statements.js`
   - Test: reject fixtures `fallthrough_final.go` (also after `default:`), `fallthrough_not_last.go` (also nested in an `if` and a `for` block), `typeswitch_duplicate.go` (`int, int`; `int:`/`int:`; `nil`/`nil`; `byte`/`uint8`)
   - Done when: the R11 switch rows are rejected and the expression-switch duplicate fixture still passes

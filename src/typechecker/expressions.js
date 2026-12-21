@@ -2007,15 +2007,20 @@ export const expressionCheckMethods = {
 		const savedDefer = this._deferCount;
 		const savedLabels = this._labels;
 		const savedJsBody = this._jsCallbackBody;
+		const savedFrames = this._switchFrames;
 		this._deferCount = 0;
 		this._labels = newLabelScope();
 		this._jsCallbackBody = expr._jsCallback === true;
+		// A function literal starts a fresh statement context: clause frames of
+		// an enclosing switch do not reach into its body.
+		this._switchFrames = [];
 		this.checkBlock(expr.body, inner, bodyRet);
 		this._reportUnused(inner, expr);
 		if (this._deferCount > 0) expr.body._hasDefer = true;
 		this._deferCount = savedDefer;
 		this._labels = savedLabels;
 		this._jsCallbackBody = savedJsBody;
+		this._switchFrames = savedFrames;
 	},
 
 	// A complex operand converts to a real type only as an untyped constant
