@@ -1523,6 +1523,10 @@ export class BuiltinsEmitter {
 			this.emitTypeConversion({
 				targetType: call._conversionTargetType,
 				expr: call.args[0],
+				// The conversion keeps the checker's folded value so a constant
+				// operand (`F(1 << 64)`) is not wrapped through the runtime path.
+				_const: call._const,
+				_typedComplexConst: call._typedComplexConst,
 			});
 			return;
 		}

@@ -298,7 +298,7 @@ Probes: batch runners under the session scratchpad compiled each snippet with `n
   - Done when: R13 is a positioned diagnostic on every target
 
 ### Phase 4: WASM constant conversions and blank identifiers
-- [ ] Task 4.1: Folded constants converted to float and complex types
+- [x] Task 4.1: Folded constants converted to float and complex types
   - Files: `src/backend/wasm/emit-exprs.js`
   - Test: `test/unit/wasm/scalars.test.js` (wasm and js): `float64(1<<64)`, `float64(1<<63)`, `float64(1e20)`, `float32(1<<40)`, `complex128(1<<64)`, named `type F float64; F(1<<64)`, `const c = 1 << 64; float64(c)` → Go's output; the implicit forms and a `float64` argument `f(1<<64)` are controls
   - Done when: the R6 rows match JS and Go

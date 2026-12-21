@@ -1652,6 +1652,31 @@ export class ExprsEmitter {
 		return true;
 	}
 
+	// Float and complex conversions of constants (`float64(1 << 64)`,
+	// `complex128(1 << 63)`) emit the checker's exact folded value, which the
+	// operand path would wrap through the source's integer type first.
+	_emitFoldedFloatConversion(conv, toWType) {
+		const complexTarget = this._complexKindOfWType(toWType);
+		if (complexTarget) {
+			const c = conv._typedComplexConst;
+			if (c?.k !== "COMPLEX") return false;
+			const info = this.mod.getComplexType(complexTarget);
+			this.ops(
+				{ op: `${info.elemWType}.const`, value: c.v.re },
+				{ op: `${info.elemWType}.const`, value: c.v.im },
+				structNew(info.typeIndex, info.name),
+			);
+			return true;
+		}
+		if (toWType !== "f32" && toWType !== "f64") return false;
+		const v = conv._const;
+		if (v?.k !== "INT" && v?.k !== "FLOAT") return false;
+		const lit = constToLit(v);
+		lit._type = conv._type;
+		this.emitBasicLit(lit, toWType);
+		return true;
+	}
+
 	// A float literal; an integral one in an integer context (`var y int = 2.0`)
 	// emits its exact integer value.
 	_emitFloatLit(lit, wType) {
@@ -3025,6 +3050,10 @@ export class ExprsEmitter {
 			this.emitExpr(expr, "anyref");
 			return;
 		}
+
+		// A constant converted to a float or complex type keeps the checker's
+		// exact value, as integer conversions already do.
+		if (this._emitFoldedFloatConversion(conv, toWType)) return;
 
 		this.emitExpr(expr, fromWType);
 
