@@ -1000,6 +1000,154 @@ func Main() int {
 	assertEqual(res.jsRes, 28631);
 });
 
+section("Range-over-func WASM: defer in the body defers on the owner");
+
+test("defers in a range-over-func body run when the owner returns", () => {
+	const src = `
+package main
+
+import "fmt"
+
+func seq(yield func(int) bool) {
+	fmt.Println("y1", yield(1))
+	fmt.Println("y2", yield(2))
+	fmt.Println("y3", yield(3))
+}
+
+func f() {
+	for x := range seq {
+		defer fmt.Println("d", x)
+	}
+	fmt.Println("end")
+}
+
+func Main() {
+	f()
+	fmt.Println("after")
+}
+`;
+	const res = compileHybrid(src).run("Main");
+	assertEqual(
+		res.output,
+		"y1 true\ny2 true\ny3 true\nend\nd 3\nd 2\nd 1\nafter",
+	);
+});
+
+test("break from a deferring body stops the iterator; defers run at the owner's return", () => {
+	const src = `
+package main
+
+import "fmt"
+
+func seq(yield func(int) bool) {
+	for i := 1; i <= 3; i++ {
+		if !yield(i) {
+			return
+		}
+	}
+}
+
+func Main() {
+	for x := range seq {
+		defer fmt.Println("d", x)
+		if x == 2 {
+			fmt.Println("stop", x)
+			break
+		}
+	}
+	fmt.Println("end")
+}
+`;
+	const res = compileHybrid(src).run("Main");
+	assertEqual(res.output, "stop 2\nend\nd 2\nd 1");
+});
+
+test("return from a deferring body returns the owner's value after the defers", () => {
+	const src = `
+package main
+
+import "fmt"
+
+func seq(yield func(int) bool) {
+	for i := 1; i <= 3; i++ {
+		if !yield(i) {
+			return
+		}
+	}
+}
+
+func g() int {
+	for x := range seq {
+		defer fmt.Println("d", x)
+		if x == 2 {
+			return x
+		}
+	}
+	return 0
+}
+
+func Main() {
+	fmt.Println("ret", g())
+}
+`;
+	const res = compileHybrid(src).run("Main");
+	assertEqual(res.output, "d 2\nd 1\nret 2");
+});
+
+test("a deferred closure changes the owner's named result", () => {
+	const src = `
+package main
+
+import "fmt"
+
+func seq(yield func(int) bool) {
+	for i := 1; i <= 3; i++ {
+		if !yield(i) {
+			return
+		}
+	}
+}
+
+func h() (r int) {
+	for x := range seq {
+		defer func() { r += x }()
+	}
+	return 10
+}
+
+func Main() {
+	fmt.Println("h", h())
+}
+`;
+	const res = compileHybrid(src).run("Main");
+	assertEqual(res.output, "h 16");
+});
+
+test("a defer in a range-over-func loop inside a package initializer runs at the closure's return", () => {
+	const src = `
+package main
+
+import "fmt"
+
+var total = func() (sum int) {
+	seq := func(yield func(int) bool) {
+		yield(1)
+		yield(2)
+	}
+	for x := range seq {
+		defer func() { sum += x * 10 }()
+	}
+	return 0
+}()
+
+func Main() {
+	fmt.Println(total)
+}
+`;
+	const res = compileHybrid(src).run("Main");
+	assertEqual(res.output, "30");
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

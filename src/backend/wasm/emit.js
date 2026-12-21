@@ -4,7 +4,11 @@
 // map and stdlib emission live in the emit-*.js mixins composed at the bottom.
 
 import { namedReturnSlotName } from "../../lower/captures.js";
-import { hasDefer, hasDirectRecover } from "../../lower/functions.js";
+import {
+	DEFER_CELL_NAME,
+	hasDefer,
+	hasDirectRecover,
+} from "../../lower/functions.js";
 import { forEachChild, someChild } from "../../lower/walk.js";
 import { namedBase } from "../shared/named-underlying.js";
 import { MAX_NEW_FIXED } from "./array-limit.js";
@@ -168,6 +172,7 @@ export class FunctionEmitter {
 		this.namedReturnVars = null;
 		this.returnTempLocals = null;
 		this.defersLocalIndex = null;
+		this.deferCellLocalIndex = null;
 		this.panicExnLocalIndex = null;
 		this.hasPanicLocalIndex = null;
 		this.curClosureLocalIndex = null;
@@ -298,7 +303,7 @@ export class FunctionEmitter {
 		this._emitRecoverArmPrologue(body);
 		this._checkYieldClosureReentry();
 
-		const hasDef = hasDefer(body);
+		const hasDef = hasDefer(body, this._frameOwner());
 		this.hasDefer = hasDef;
 
 		if (hasDef) {
@@ -492,6 +497,24 @@ export class FunctionEmitter {
 			lset(this.defersLocalIndex),
 		);
 
+		if (this._ownsYieldDefer()) {
+			// This function owns defers from a range-over-func loop body: the
+			// yield closures push onto this list from their own frames, so the
+			// head lives in a shared cell they capture (see emitDeferStmt).
+			const cellTypeIndex = this.mod.getDeferCellTypeIndex();
+			this.deferCellLocalIndex = this.allocLocal(
+				DEFER_CELL_NAME,
+				refType(cellTypeIndex),
+				null,
+				true,
+			);
+			this.ops(
+				{ op: "ref.null", typeIndex: deferNodeTypeIndex },
+				structNew(cellTypeIndex),
+				lset(this.deferCellLocalIndex),
+			);
+		}
+
 		this.panicExnLocalIndex = this.allocLocal(
 			"__panicExn",
 			"exnref",
@@ -580,6 +603,15 @@ export class FunctionEmitter {
 	}
 
 	emitRunDefers() {
+		if (this.deferCellLocalIndex != null) {
+			// Pushes from the yield closures landed in the shared cell during the
+			// body; take the head once for the drain loop below.
+			this.ops(
+				lget(this.deferCellLocalIndex),
+				structGet(this.mod.getDeferCellTypeIndex(), 0),
+				lset(this.defersLocalIndex),
+			);
+		}
 		const deferNodeTypeIndex = this.mod.getDeferNodeTypeIndex();
 		const deferClosureSig = { kind: "Signature", params: [], results: [] };
 		const deferClosureInfo = this.mod.getClosureType(deferClosureSig);
@@ -752,10 +784,61 @@ export class FunctionEmitter {
 		const funcLit = stmt.call.func;
 		this.emitFuncLit(funcLit);
 		// Stack has closure struct: (ref $deferClosure)
+		const cellLocal = this._yieldDeferCellLocal();
+		if (cellLocal != null) {
+			// Push onto a shared defer cell: node = { fn, next: head }.
+			const cellTypeIndex = this.mod.getDeferCellTypeIndex();
+			const deferNodeTypeIndex = this.mod.getDeferNodeTypeIndex();
+			const tmp = this.acquireTemp(refType(deferNodeTypeIndex));
+			this.ops(
+				lget(cellLocal),
+				structGet(cellTypeIndex, 0),
+				structNew(deferNodeTypeIndex),
+				lset(tmp),
+				lget(cellLocal),
+				lget(tmp),
+				structSet(cellTypeIndex, 0),
+			);
+			this.releaseTemp(tmp, refType(deferNodeTypeIndex));
+			return;
+		}
 		this.ops(
 			lget(this.defersLocalIndex),
 			structNew(this.mod.getDeferNodeTypeIndex()),
 			lset(this.defersLocalIndex),
+		);
+	}
+
+	// The defer cell this frame pushes onto: a yield closure's captured cell
+	// (the owner's list), or the frame's own cell when it owns yield defers.
+	// Null when the frame defers onto its plain head local.
+	_yieldDeferCellLocal() {
+		if (this.funcDecl._deferOwner) {
+			const loc = this.resolveLocal(DEFER_CELL_NAME);
+			if (!loc) {
+				throw new Error(
+					"internal compiler error: yield closure missing its captured defer cell",
+				);
+			}
+			return loc.index;
+		}
+		return this.deferCellLocalIndex ?? null;
+	}
+
+	// The declaration a defer in this frame's body belongs to: the source decl
+	// for a method, the func literal for a closure, the decl itself otherwise.
+	_frameOwner() {
+		return this.funcDecl._sourceDecl ?? this.funcDecl._funcLit ?? this.funcDecl;
+	}
+
+	// True when this frame owns defers from a range-over-func loop body: its
+	// yield closures push onto its defer list, so the list head lives in a
+	// shared cell the closures capture.
+	_ownsYieldDefer() {
+		return Boolean(
+			this.funcDecl._ownsYieldDefer ||
+				this.funcDecl._sourceDecl?._ownsYieldDefer ||
+				this.funcDecl._funcLit?._ownsYieldDefer,
 		);
 	}
 
@@ -960,6 +1043,18 @@ export class FunctionEmitter {
 		const envFields = [];
 		const types = this.captureAnalysis?.captureTypes?.get(funcLit);
 		for (const name of capturedNames) {
+			if (name === DEFER_CELL_NAME) {
+				// The owner's defer cell: a ref to the shared cell struct, not a
+				// boxed Go value (mutations go through struct.set on the cell).
+				envFields.push({
+					name,
+					goType: null,
+					isBoxed: false,
+					boxInfo: null,
+					wType: refType(this.mod.getDeferCellTypeIndex()),
+				});
+				continue;
+			}
 			const isBoxed = this.mutatedCaptures.has(name);
 			const goType = types?.get(name) ?? this._findCapturedVarGoType(name);
 			const boxInfo = isBoxed ? this.mod.getBoxType(goType) : null;

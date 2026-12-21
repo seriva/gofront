@@ -480,6 +480,9 @@ function createClosureLifter() {
 				_isYieldClosure: Boolean(node._isYieldClosure),
 				_iterStateName: node._iterStateName ?? null,
 				_forStmt: node._forStmt ?? null,
+				// The real function a defer in this closure's body belongs to
+				// (yield closures only): the emitter defers onto its list.
+				_deferOwner: node._deferOwner ?? null,
 				_funcLit: node,
 				_rootFuncDecl: rootFn,
 				_enclosingFuncDecl: enclosingFn,
