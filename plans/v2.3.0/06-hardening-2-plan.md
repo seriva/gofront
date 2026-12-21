@@ -280,19 +280,19 @@ Probes: batch runners under the session scratchpad compiled each snippet with `n
   - Done when: the remaining R10 rows are rejected; the `CHANGELOG.md` **Breaking:** entry covers the declaration rules
 
 ### Phase 3: Go's statement, constant-index and map-literal rules
-- [ ] Task 3.1: `fallthrough` placement and duplicate type-switch cases
+- [x] Task 3.1: `fallthrough` placement and duplicate type-switch cases
   - Files: `src/typechecker/statements.js`
   - Test: reject fixtures `fallthrough_final.go` (also after `default:`), `fallthrough_not_last.go` (also nested in an `if` and a `for` block), `typeswitch_duplicate.go` (`int, int`; `int:`/`int:`; `nil`/`nil`; `byte`/`uint8`)
   - Done when: the R11 switch rows are rejected and the expression-switch duplicate fixture still passes
-- [ ] Task 3.2: Shadowed result parameters at a bare `return`
+- [x] Task 3.2: Shadowed result parameters at a bare `return`
   - Files: `src/typechecker/statements.js`
   - Test: reject fixture `result_shadowed_return.go` (an inner block and an `if` init). Accept fixture `result_shadow_closed_block.go` covers an inner block that ended before the `return`
   - Done when: both pass
-- [ ] Task 3.3: One constant-index rule
+- [x] Task 3.3: One constant-index rule
   - Files: `src/typechecker/expressions.js`
   - Test: reject fixtures `const_index_negative_slice.go` (index and `s[-1:]`), `const_index_string_oob.go` (literal and `const` strings, index and slice), `const_index_overflow.go` (`s[1<<70]`), `array_slice_oob.go` (`a[1:5]` on `[3]int`), `slice_bounds_inverted.go` (2- and 3-index), `make_negative.go`, `make_len_cap_swapped.go`, `make_map_negative.go`, `string_three_index.go`. The existing array bounds fixtures still pass; a variable string `s[5]` still compiles and panics at run time
   - Done when: every R12 row is rejected through `_checkConstIndex`; the `CHANGELOG.md` **Breaking:** entry covers the statement and index rules
-- [ ] Task 3.4: Map literal elements need keys
+- [x] Task 3.4: Map literal elements need keys
   - Files: `src/typechecker/expressions.js`
   - Test: reject fixture `map_lit_missing_key.go` (`map[string]int{1}` and the nested `map[string][]int{"a": {1}, {2}}` → `// ERROR "missing key in map literal"`), checked by `test/unit/types/conformance.test.js`
   - Done when: R13 is a positioned diagnostic on every target

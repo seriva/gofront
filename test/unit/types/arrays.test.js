@@ -141,7 +141,7 @@ func main() {
 	_ = x
 }
 `);
-	assertErrorContains(errors, "invalid array index 5");
+	assertErrorContains(errors, "invalid argument: index 5");
 	assertErrorContains(errors, "out of bounds");
 });
 
@@ -154,7 +154,7 @@ func main() {
 	_ = x
 }
 `);
-	assertErrorContains(errors, "invalid array index -1");
+	assertErrorContains(errors, "invalid argument: index -1");
 	assertErrorContains(errors, "must not be negative");
 });
 

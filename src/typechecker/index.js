@@ -190,6 +190,7 @@ export class TypeChecker {
 		this._loopDepth = 0; // for break/continue validation
 		this._switchDepth = 0; // for break/fallthrough validation
 		this._typeSwitchDepth = 0; // for rejecting fallthrough in type switch
+		this._switchFrames = []; // switch clauses around the statement being checked
 		this._deferCount = 0; // tracks defer usage in current function body
 		this._labels = newLabelScope(); // labels of the current function body
 		this._imports = []; // tracked imports for unused-import detection
@@ -2761,7 +2762,12 @@ export class TypeChecker {
 			: VOID;
 		const results = this._namedResults(decl.returnType, inner);
 		if (results && returnType)
-			returnType = copyType(returnType, { _hasNamedReturns: true });
+			// Carry the named results so a bare return inside the body can tell
+			// a shadowed result from the result binding itself.
+			returnType = copyType(returnType, {
+				_hasNamedReturns: true,
+				_namedReturns: decl.returnType._namedReturns,
+			});
 		return { returnType, results: results ?? [] };
 	}
 
