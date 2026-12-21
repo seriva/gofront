@@ -5180,3 +5180,137 @@ test("handwritten JS getCount/setCount cross the boundary", async () => {
 	assertEqual(res.mod.getCount(), 5);
 	assertEqual(res.mod.Get(), 5);
 });
+
+// ── Hardening 2 phase 6: handle identity inside compared values ──
+//
+// A wasm handle stored in a compared value equates by the wasm object it holds,
+// not by its fields: two handles are equal only when they hold the same object.
+// This reaches struct fields, array elements and an `any`-held struct alike,
+// while direct `==` on handles, nil handles and map keys keep identity.
+
+const HANDLE_W = `//gofront:target wasm
+package w
+
+type T struct{ X int }
+
+func New() *T { return &T{} }
+func NewN(n int) *T { return &T{X: n} }
+`;
+
+const HANDLE_MAIN = `package main
+
+import (
+	"fmt"
+	"./w"
+)
+
+type H struct{ P *w.T }
+
+func CaseStructDiff() { fmt.Println(H{w.NewN(1)} == H{w.NewN(2)}) }
+func CaseStructZeroDiff() { fmt.Println(H{w.New()} == H{w.New()}) }
+func CaseStructSame() {
+	p := w.New()
+	fmt.Println(H{p} == H{p})
+}
+func CaseArrayDiff() { fmt.Println([1]*w.T{w.New()} == [1]*w.T{w.New()}) }
+func CaseArraySame() {
+	p := w.New()
+	fmt.Println([1]*w.T{p} == [1]*w.T{p})
+}
+func CaseAnyDiff() {
+	var a any = H{w.NewN(1)}
+	var b any = H{w.NewN(2)}
+	fmt.Println(a == b)
+}
+func CaseAnySame() {
+	p := w.New()
+	var a any = H{p}
+	var b any = H{p}
+	fmt.Println(a == b)
+}
+func CaseDirectDiff() { fmt.Println(w.New() == w.New()) }
+func CaseDirectSame() {
+	p := w.New()
+	fmt.Println(p == p)
+}
+func CaseNilEqual() {
+	var a *w.T
+	var b *w.T
+	fmt.Println(a == b)
+}
+func CaseMapLen() {
+	m := map[*w.T]int{}
+	m[w.New()] = 1
+	m[w.New()] = 2
+	fmt.Println(len(m))
+}
+func CaseMapLookup() {
+	p := w.New()
+	m := map[*w.T]int{p: 5}
+	fmt.Println(m[p])
+}
+
+func main() {}
+`;
+
+const HANDLE_EXPORTS = [
+	"CaseStructDiff",
+	"CaseStructZeroDiff",
+	"CaseStructSame",
+	"CaseArrayDiff",
+	"CaseArraySame",
+	"CaseAnyDiff",
+	"CaseAnySame",
+	"CaseDirectDiff",
+	"CaseDirectSame",
+	"CaseNilEqual",
+	"CaseMapLen",
+	"CaseMapLookup",
+];
+
+const runHandleSuite = lazyHybridProjectSuite(
+	{ "w/w.go": HANDLE_W, "main.go": HANDLE_MAIN },
+	{ exports: HANDLE_EXPORTS },
+);
+
+test("struct fields holding different wasm handles are not equal", async () => {
+	const diff = await runHandleSuite("CaseStructDiff");
+	assertEqual(diff.lines.join("\n"), "false");
+	const zero = await runHandleSuite("CaseStructZeroDiff");
+	assertEqual(zero.lines.join("\n"), "false");
+});
+
+test("struct fields holding the same wasm handle are equal", async () => {
+	const res = await runHandleSuite("CaseStructSame");
+	assertEqual(res.lines.join("\n"), "true");
+});
+
+test("array elements holding wasm handles compare by identity", async () => {
+	const diff = await runHandleSuite("CaseArrayDiff");
+	assertEqual(diff.lines.join("\n"), "false");
+	const same = await runHandleSuite("CaseArraySame");
+	assertEqual(same.lines.join("\n"), "true");
+});
+
+test("any-held structs compare their handle fields by identity", async () => {
+	const diff = await runHandleSuite("CaseAnyDiff");
+	assertEqual(diff.lines.join("\n"), "false");
+	const same = await runHandleSuite("CaseAnySame");
+	assertEqual(same.lines.join("\n"), "true");
+});
+
+test("direct handle equality keeps identity semantics", async () => {
+	const diff = await runHandleSuite("CaseDirectDiff");
+	assertEqual(diff.lines.join("\n"), "false");
+	const same = await runHandleSuite("CaseDirectSame");
+	assertEqual(same.lines.join("\n"), "true");
+	const nil = await runHandleSuite("CaseNilEqual");
+	assertEqual(nil.lines.join("\n"), "true");
+});
+
+test("map keyed by wasm handles keeps distinct entries and lookups", async () => {
+	const len = await runHandleSuite("CaseMapLen");
+	assertEqual(len.lines.join("\n"), "2");
+	const lookup = await runHandleSuite("CaseMapLookup");
+	assertEqual(lookup.lines.join("\n"), "5");
+});
