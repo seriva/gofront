@@ -334,7 +334,7 @@ Probes: batch runners under the session scratchpad compiled each snippet with `n
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js`: methods on named `int`, `[]int`, `func` and `string` types called from a `js` consumer; the `both`-target control
   - Done when: the R4 rows pass
-- [ ] Task 6.4: Boundary docs
+- [x] Task 6.4: Boundary docs
   - Files: `docs/hybrid-wasm.md`
   - Test: `test/unit/language/parity-matrix.test.js` is unaffected. The marshalling table gains a `complex128` row (rejected for now), a corrected `chan` row (doesn't parse) and a package-variables section: live from Go, `getX`/`setX` from handwritten JS, `X` a snapshot. Handle equality is stated: by identity, directly and inside structs, arrays and `any`
   - Done when: the docs match Tasks 6.1–6.3
