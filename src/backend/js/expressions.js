@@ -1452,6 +1452,23 @@ export const expressionGenMethods = {
 		);
 	},
 
+	// `w.X`, X a variable of a `wasm` package: the facade exposes it through a
+	// live accessor object (`__gfw_vars.X`), so a read calls the module's getter
+	// and a write (`=`, `+=`, `++`, `&w.X`) its setter, reaching the module
+	// instead of the load-time snapshot binding.  A `gofront/shared` buffer keeps
+	// its zero-copy view binding (already live, fixed-size).
+	_isWasmFacadeVar(expr) {
+		const ns = expr.expr?._type;
+		if (expr.expr?.kind !== "Ident" || ns?.kind !== "namespace") return false;
+		if (ns._dtsType || ns._target !== "wasm") return false;
+		if (ns._kinds?.get(expr._stdName ?? expr.field) !== "var") return false;
+		return namedBase(expr._type, this.checker)?.kind !== "shared";
+	},
+
+	_wasmFacadeVarExpr(expr) {
+		return `__gfw_vars.${expr._stdName ?? expr.field}`;
+	},
+
 	_importedBoxRead(expr, name) {
 		if (!expr._boxedImport || this._nodeFlag("addressOf", expr)) return name;
 		return `${name}.value`;
@@ -1625,6 +1642,9 @@ export const expressionGenMethods = {
 	},
 
 	_genSelectorExpr(expr) {
+		// A variable of a `wasm` package crosses the facade through its live
+		// accessor, so reads and writes reach the module (not the snapshot).
+		if (this._isWasmFacadeVar(expr)) return this._wasmFacadeVarExpr(expr);
 		// Go-source stdlib member: bundled under its mangled top-level name.
 		if (expr._stdName) {
 			// An untyped constant used as an int64 operand: its declaration

@@ -1763,6 +1763,15 @@ function addCallableAndGlobalBoundaryHelpers(ctx) {
 			[extType(v.desc.wType, is64)],
 			[{ op: "global.get", index: g.index }, ...toExt(v.desc.wType, is64)],
 		);
+		// Live writes: the facade's setter stores into the package global, so a
+		// JS assignment or `w.X++` reaches the module (a shared buffer has no
+		// setter — its view is fixed-size).
+		addFunc(
+			`__set_${v.name}`,
+			[extType(v.desc.wType, is64)],
+			[],
+			[...getIn(0, v.desc.wType, is64), { op: "global.set", index: g.index }],
+		);
 	}
 }
 
@@ -3432,6 +3441,26 @@ function ${P}shin(v, Ctor) {
 				? `const ${facadeName(v.name)} = ${P}shout(__w.__var_${v.name}(), ${v.desc.ctor});`
 				: `const ${facadeName(v.name)} = ${outExpr(v.desc, `__w.__var_${v.name}()`)};`,
 		);
+
+	// Live access to the non-shared package vars: generated JS reads and writes
+	// them through the `${P}vars` accessors (a property, so `=`, `+=` and `++`
+	// all reach the module), and handwritten JS gets `getX()`/`setX()`.  The
+	// `const X` binding above stays the load-time snapshot.
+	const liveVars = (meta.vars ?? []).filter((v) => !v.shared);
+	if (liveVars.length > 0) {
+		const accessors = liveVars
+			.map(
+				(v) =>
+					`\tget ${v.name}() { return ${outExpr(v.desc, `__w.__var_${v.name}()`)}; },\n\tset ${v.name}(v) { __w.__set_${v.name}(${inExpr(v.desc, "v")}); }`,
+			)
+			.join(",\n");
+		out.push(`const ${P}vars = {\n${accessors}\n};`);
+		for (const v of liveVars)
+			out.push(
+				`function get${v.name}() { return ${P}vars.${v.name}; }`,
+				`function set${v.name}(v) { ${P}vars.${v.name} = v; }`,
+			);
+	}
 
 	for (const f of meta.funcs) {
 		const { names, body } = genFuncBody(

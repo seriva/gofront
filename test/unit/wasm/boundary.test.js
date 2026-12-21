@@ -5052,3 +5052,131 @@ func main() {
 	assertEqual(res.lines[0], "2 1 2");
 	assertEqual(res.lines[1], "true true true");
 });
+
+// ── Hardening 2 phase 6: live package variables across the facade ──
+//
+// Exported vars of a `wasm` package stay current for the JS side: reads call
+// the module's getter, writes its setter, so `w.Inc(); w.Count` sees the new
+// value and `w.Count = 5` reaches the module.  Handwritten JS gets
+// `getX()`/`setX()`; the load-time `X` binding stays a snapshot.  `gofront/shared`
+// buffers keep their zero-copy view.
+
+const PKGVARS_W = `//gofront:target wasm
+package w
+
+import "gofront/shared"
+
+var Count int
+var S string
+var Ls []int
+var Buf = shared.NewFloat32(8)
+
+func Inc() { Count++ }
+func Get() int { return Count }
+func SetBuf(i int, v float32) { Buf[i] = v }
+func BufAt(i int) float32 { return Buf[i] }
+`;
+
+const PKGVARS_MAIN = `package main
+
+import (
+	"fmt"
+	"./w"
+)
+
+func CaseVarRead() {
+	w.Inc()
+	fmt.Println(w.Count)
+}
+
+func CaseVarWrite() {
+	w.Count = 5
+	fmt.Println(w.Get())
+}
+
+func CaseVarInc() {
+	w.Count++
+	fmt.Println(w.Count)
+}
+
+func CaseVarStr() {
+	w.S += "x"
+	fmt.Println(w.S)
+}
+
+func CaseVarPtr() {
+	p := &w.Count
+	*p = 7
+	fmt.Println(w.Count)
+}
+
+func CaseVarSlice() {
+	w.Ls = []int{1, 2}
+	fmt.Println(len(w.Ls), w.Ls[0])
+}
+
+func CaseVarShared() {
+	w.SetBuf(0, 3)
+	w.Buf[1] = 4
+	fmt.Println(w.BufAt(0), w.Buf[1])
+}
+
+func main() {}
+`;
+
+const runPkgVarsSuite = lazyHybridProjectSuite(
+	{ "w/w.go": PKGVARS_W, "main.go": PKGVARS_MAIN },
+	{
+		exports: [
+			"CaseVarRead",
+			"CaseVarWrite",
+			"CaseVarInc",
+			"CaseVarStr",
+			"CaseVarPtr",
+			"CaseVarSlice",
+			"CaseVarShared",
+		],
+	},
+);
+
+test("package var read is live after a wasm-side write", async () => {
+	const res = await runPkgVarsSuite("CaseVarRead");
+	assertEqual(res.lines.join("\n"), "1");
+});
+
+test("package var write from JS reaches the module", async () => {
+	const res = await runPkgVarsSuite("CaseVarWrite");
+	assertEqual(res.lines.join("\n"), "5");
+});
+
+test("package var ++ and string += stay live", async () => {
+	const inc = await runPkgVarsSuite("CaseVarInc");
+	assertEqual(inc.lines.join("\n"), "1");
+	const str = await runPkgVarsSuite("CaseVarStr");
+	assertEqual(str.lines.join("\n"), "x");
+});
+
+test("&w.Count gives a pointer whose store reaches the module", async () => {
+	const res = await runPkgVarsSuite("CaseVarPtr");
+	assertEqual(res.lines.join("\n"), "7");
+});
+
+test("a []int package var assigns and reads live", async () => {
+	const res = await runPkgVarsSuite("CaseVarSlice");
+	assertEqual(res.lines.join("\n"), "2 1");
+});
+
+test("shared package vars keep their zero-copy view", async () => {
+	const res = await runPkgVarsSuite("CaseVarShared");
+	assertEqual(res.lines.join("\n"), "3 4");
+});
+
+test("handwritten JS getCount/setCount cross the boundary", async () => {
+	const res = await compileHybridProject(
+		{ "w/w.go": PKGVARS_W, "main.go": PKGVARS_MAIN },
+		{ exports: ["getCount", "setCount", "Get"] },
+	);
+	res.mod.setCount(5);
+	assertEqual(res.mod.getCount(), 5);
+	assertEqual(res.mod.Get(), 5);
+});
