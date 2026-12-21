@@ -685,18 +685,29 @@ export class ExprsEmitter {
 
 		for (let i = 0; i < fields.length; i++) {
 			const f = fields[i];
-			if (isKeyed) {
-				if (!f.blank && map.has(f.name)) {
-					this._emitFieldInit(map.get(f.name), f);
-				} else {
-					this.emitZeroValue(f.goType, f.wType);
+			// A blank field holds its zero value: its element, when present, is
+			// evaluated for its side effects and dropped, as in Go.
+			const elem = f.blank
+				? isKeyed
+					? map.get("_")
+					: i < (lit.elems?.length ?? 0)
+						? lit.elems[i]
+						: null
+				: isKeyed
+					? map.get(f.name)
+					: i < (lit.elems?.length ?? 0)
+						? lit.elems[i]
+						: null;
+			if (f.blank) {
+				if (elem) {
+					this.emitExpr(elem, f.wType);
+					this.ops("drop");
 				}
+				this.emitZeroValue(f.goType, f.wType);
+			} else if (elem) {
+				this._emitFieldInit(elem, f);
 			} else {
-				if (i < (lit.elems?.length ?? 0)) {
-					this._emitFieldInit(lit.elems[i], f);
-				} else {
-					this.emitZeroValue(f.goType, f.wType);
-				}
+				this.emitZeroValue(f.goType, f.wType);
 			}
 		}
 
@@ -1649,6 +1660,31 @@ export class ExprsEmitter {
 		const lit = constToLit(expr._const);
 		lit._type = expr._type;
 		this.emitBasicLit(lit, targetWasmType);
+		return true;
+	}
+
+	// Float and complex conversions of constants (`float64(1 << 64)`,
+	// `complex128(1 << 63)`) emit the checker's exact folded value, which the
+	// operand path would wrap through the source's integer type first.
+	_emitFoldedFloatConversion(conv, toWType) {
+		const complexTarget = this._complexKindOfWType(toWType);
+		if (complexTarget) {
+			const c = conv._typedComplexConst;
+			if (c?.k !== "COMPLEX") return false;
+			const info = this.mod.getComplexType(complexTarget);
+			this.ops(
+				{ op: `${info.elemWType}.const`, value: c.v.re },
+				{ op: `${info.elemWType}.const`, value: c.v.im },
+				structNew(info.typeIndex, info.name),
+			);
+			return true;
+		}
+		if (toWType !== "f32" && toWType !== "f64") return false;
+		const v = conv._const;
+		if (v?.k !== "INT" && v?.k !== "FLOAT") return false;
+		const lit = constToLit(v);
+		lit._type = conv._type;
+		this.emitBasicLit(lit, toWType);
 		return true;
 	}
 
@@ -3025,6 +3061,10 @@ export class ExprsEmitter {
 			this.emitExpr(expr, "anyref");
 			return;
 		}
+
+		// A constant converted to a float or complex type keeps the checker's
+		// exact value, as integer conversions already do.
+		if (this._emitFoldedFloatConversion(conv, toWType)) return;
 
 		this.emitExpr(expr, fromWType);
 
