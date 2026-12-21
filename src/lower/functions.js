@@ -2,12 +2,19 @@
 // Analyzes function signatures, named returns and defer structures.
 
 import { isVoid } from "../typechecker/types.js";
+import { getOrCreateIteratorFuncLit, isIteratorRangeFor } from "./range.js";
 import {
 	forEachChild,
 	hasCallOrReceive,
 	mapChildren,
 	someChild,
 } from "./walk.js";
+
+// The name of the captured local a yield closure uses to reach its owner's
+// defer list on WASM: the owner keeps the list head in a shared cell, and the
+// yield closure packs the cell into its environment, so the defers in the
+// loop body land on the owner's list (see src/backend/wasm/emit.js).
+export const DEFER_CELL_NAME = "__defersCell";
 
 export function extractNamedReturns(decl) {
 	const named = decl?.returnType?._namedReturns;
@@ -18,19 +25,79 @@ export function extractNamedReturns(decl) {
 	};
 }
 
-export function hasDefer(body) {
+// True when `body` defers for `owner`.  A `defer` in a range-over-func loop
+// body registers on the enclosing function, not on the yield closure, so the
+// walk counts a marked defer only for its owner and walks into yield closures
+// as the owner's own code.  With no `owner`, every defer in the body counts.
+export function hasDefer(body, owner = null) {
 	if (!body) return false;
 	if (body._hasDefer != null) return Boolean(body._hasDefer);
 
 	const walk = (node) => {
 		if (!node || typeof node !== "object") return false;
 		if (Array.isArray(node)) return node.some(walk);
-		if (node.kind === "DeferStmt") return true;
-		if (node.kind === "FuncLit") return false; // separate function boundary
+		if (node.kind === "DeferStmt")
+			return owner === null || !node._deferOwner || node._deferOwner === owner;
+		if (node.kind === "FuncLit")
+			// A yield closure is not a boundary for its owner's defers; any
+			// other func literal is a separate function boundary.
+			return node._isYieldClosure ? walk(node.body) : false;
 		return someChild(node, walk);
 	};
 
 	return walk(body);
+}
+
+// True when `node` holds a `defer` owned by `owner` outside any nested
+// function: those defers register on the owner, so the owner needs a defer
+// list of its own.
+function bodyDefersFor(node, owner) {
+	if (!node || typeof node !== "object") return false;
+	if (Array.isArray(node)) return node.some((n) => bodyDefersFor(n, owner));
+	if (node.kind === "DeferStmt") return node._deferOwner === owner;
+	if (node.kind === "FuncLit")
+		return node._isYieldClosure ? bodyDefersFor(node.body, owner) : false;
+	return someChild(node, (child) => bodyDefersFor(child, owner));
+}
+
+// Marks every `defer` with the function it registers on and every
+// range-over-func yield closure with `_deferOwner`, its nearest enclosing
+// real function: on JS the defers in a loop body close over the owner's
+// `__defers` list, and WASM mirrors that.  A yield body that defers makes the
+// owner allocate the list (`_ownsYieldDefer`); the yield closures of its loops
+// then capture the owner's cell.
+function markDeferOwners(node, owner, ctx) {
+	if (!node || typeof node !== "object") return;
+	if (Array.isArray(node)) {
+		for (const item of node) markDeferOwners(item, owner, ctx);
+		return;
+	}
+	if (node.kind === "DeferStmt") {
+		node._deferOwner = owner;
+		// The deferred call's own closures are functions of their own.
+		forEachChild(node, (child) => markDeferOwners(child, owner, ctx));
+		return;
+	}
+	if (isIteratorRangeFor(node)) {
+		const lit = getOrCreateIteratorFuncLit(node, ctx);
+		lit._deferOwner = owner;
+		markDeferOwners(node.body, owner, ctx);
+		// The ranged expression's closures are their own too.
+		markDeferOwners(node.cond?.expr ?? node.init?.rhs?.[0]?.expr, owner, ctx);
+		if (bodyDefersFor(lit.body, owner)) owner._ownsYieldDefer = true;
+		return;
+	}
+	if (node.kind === "FuncLit") {
+		markDeferOwners(node.body, node._isYieldClosure ? owner : node, ctx);
+		return;
+	}
+	forEachChild(node, (child) => markDeferOwners(child, owner, ctx));
+}
+
+// Runs the defer-owner marking for one declaration (a FuncDecl, MethodDecl or
+// a synthesized function whose body holds the initializers).
+export function markDeferOwnersForDecl(decl, ctx) {
+	if (decl?.body) markDeferOwners(decl.body, decl, ctx);
 }
 
 // A `recover()` call: marked as the builtin by the checker, or, in a body the

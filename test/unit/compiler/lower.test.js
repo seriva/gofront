@@ -15,6 +15,7 @@ import {
 	analyzeCaptures,
 	boxKey,
 	comparesToNil,
+	hasDefer,
 	lower,
 	paramEscapes,
 	prepareLoweredPrograms,
@@ -719,6 +720,102 @@ func main() {
 `,
 		"3 30\n",
 	);
+});
+
+// ── Range-over-func defer owner ─────────────────────────────
+
+test("lower: a yield closure defers into its owner", () => {
+	const { ast, checker } = parseSnippet(`
+func seq(yield func(int) bool) {
+	if !yield(1) {
+		return
+	}
+	yield(2)
+}
+func log(x int) {}
+func f() {
+	for x := range seq {
+		defer log(x)
+	}
+}
+`);
+	const res = lower(ast, checker);
+	const fn = ast.decls.find((d) => d.name === "f");
+	// Only the loop body defers, and the defers register on the enclosing
+	// function, so the owner defers.
+	assert.ok(res.functions.get(fn).hasDefer);
+	const loop = fn.body.stmts.find((s) => s.kind === "ForStmt");
+	const lit = loop._yieldFuncLit;
+	assert.ok(lit?._isYieldClosure);
+	assert.strictEqual(lit._deferOwner, fn);
+	// The yield closure itself defers nothing.
+	assert.strictEqual(hasDefer(lit.body, lit), false);
+});
+
+test("lower: a yield loop inside a closure defers into the closure", () => {
+	const { ast, checker } = parseSnippet(`
+func seq(yield func(int) bool) {
+	yield(1)
+	yield(2)
+}
+func log(x int) {}
+func main() {
+	f := func() {
+		for x := range seq {
+			defer log(x)
+		}
+	}
+	f()
+}
+`);
+	lower(ast, checker);
+	const fn = ast.decls.find((d) => d.name === "main");
+	const fLit = fn.body.stmts.find(
+		(s) => s.kind === "DefineStmt" && s.lhs[0].name === "f",
+	).rhs[0];
+	assert.strictEqual(fLit.kind, "FuncLit");
+	const loop = fLit.body.stmts.find((s) => s.kind === "ForStmt");
+	const lit = loop._yieldFuncLit;
+	assert.ok(lit?._isYieldClosure);
+	assert.strictEqual(lit._deferOwner, fLit);
+	assert.strictEqual(hasDefer(fLit.body, fLit), true);
+	assert.strictEqual(hasDefer(lit.body, lit), false);
+});
+
+test("lower: a defer in a closure inside a range body stays with that closure", () => {
+	const { ast, checker } = parseSnippet(`
+func seq(yield func(int) bool) {
+	yield(1)
+	yield(2)
+}
+func log(x int) {}
+func main() {
+	f := func() {
+		for x := range seq {
+			g := func() {
+				defer log(x)
+			}
+			g()
+		}
+	}
+	f()
+}
+`);
+	const res = lower(ast, checker);
+	const fn = ast.decls.find((d) => d.name === "main");
+	const fLit = fn.body.stmts.find(
+		(s) => s.kind === "DefineStmt" && s.lhs[0].name === "f",
+	).rhs[0];
+	const loop = fLit.body.stmts.find((s) => s.kind === "ForStmt");
+	const lit = loop._yieldFuncLit;
+	assert.strictEqual(lit._deferOwner, fLit);
+	// f owns no defer of its own: the only defer is g's.
+	assert.strictEqual(res.functions.get(fn).hasDefer, false);
+	assert.strictEqual(hasDefer(fLit.body, fLit), false);
+	const gLit = loop.body.stmts.find(
+		(s) => s.kind === "DefineStmt" && s.lhs[0].name === "g",
+	).rhs[0];
+	assert.strictEqual(hasDefer(gLit.body, gLit), true);
 });
 
 // ── prepareLoweredPrograms ───────────────────────────────────

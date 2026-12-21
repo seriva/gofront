@@ -26,6 +26,7 @@ import {
 	extractNamedReturns,
 	hasDefer,
 	lowerBuiltinValues,
+	markDeferOwnersForDecl,
 	normalizeDefers,
 	splitForwardedTuples,
 } from "./functions.js";
@@ -73,11 +74,15 @@ class LowerResult {
  */
 export function lowerFunction(res, d) {
 	if (!d.body) return;
+	// Defer ownership first: a defer in a range-over-func loop body registers
+	// on the enclosing function, and the yield closures capture the owner's
+	// defer cell (see src/lower/functions.js).
+	markDeferOwnersForDecl(d, res.iterCtx);
 	const boxed = scanAddressTaken(d.body, new Set());
 	res.boxedVars.set(d, boxed);
 	res.ownership.set(d, new OwnershipContext(d.body));
 	res.functions.set(d, {
-		hasDefer: hasDefer(d.body),
+		hasDefer: hasDefer(d.body, d),
 		namedReturns: extractNamedReturns(d),
 	});
 	res.captures.set(d, analyzeCaptures(d, res.iterCtx));

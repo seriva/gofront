@@ -312,7 +312,7 @@ Probes: batch runners under the session scratchpad compiled each snippet with `n
   - Done when: the R9 field rows print Go's output on every target and `__equal`, `_emitStructEq`, `_structKeyFields` and `emitKeyHash` are unchanged
 
 ### Phase 5: `defer` in range-over-func loops on WASM
-- [ ] Task 5.1: Yield closures defer into their owner
+- [x] Task 5.1: Yield closures defer into their owner
   - Files: `src/lower/range.js`, `src/lower/functions.js`
   - Test: `test/unit/compiler/lower.test.js` checks that yield FuncLits carry `_deferOwner` and that the owner's `hasDefer` is true when only the loop body defers
   - Done when: the lowering marks owners and the JS output is byte-identical
