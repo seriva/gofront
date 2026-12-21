@@ -936,6 +936,56 @@ func main() { fmt.Println("ok") }
 	);
 });
 
+section("Blank struct fields hold their zero value");
+
+test("blank fields hold zero in prints, equality, map keys and any", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct {
+	a int
+	_ int
+	b int
+}
+
+type S2 struct {
+	a int
+	_ int
+	_ int
+	b int
+}
+
+func f() int {
+	fmt.Println("f called")
+	return 7
+}
+
+func main() {
+	fmt.Println(S{1, 5, 2})
+	fmt.Printf("%+v\\n", S{1, 5, 2})
+	fmt.Println(S2{1, 5, 6, 2})
+	fmt.Println(S{1, 5, 2} == S{1, 6, 2})
+	m := map[S]int{S{1, 5, 2}: 1, S{1, 6, 2}: 2}
+	fmt.Println(len(m), m[S{1, 5, 2}])
+	var x, y any = S{1, 5, 2}, S{1, 6, 2}
+	fmt.Println(x == y)
+	fmt.Println(S{1, f(), 2})
+}
+`,
+		`{1 0 2}
+{a:1 _:0 b:2}
+{1 0 0 2}
+true
+1 2
+true
+f called
+{1 0 2}
+`,
+	);
+});
+
 // ── Const expression repetition with iota ────────────────────
 
 section("Const expression repetition with iota");

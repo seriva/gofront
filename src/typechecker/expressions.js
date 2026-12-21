@@ -3967,6 +3967,9 @@ export const expressionCheckMethods = {
 					true,
 				);
 			elem._positionalField = fieldName;
+			// A blank field always holds its zero value: the element is evaluated
+			// for its side effects and discarded, as in Go.
+			if (fieldName === "_") elem._blankField = true;
 		}
 		if (expr.elems.length < fieldNames.length)
 			this.err(`too few values in struct literal of type ${typeStr(t)}`, expr);
@@ -3995,6 +3998,9 @@ export const expressionCheckMethods = {
 				if (elem.key._fieldName !== undefined)
 					elem.key.name = elem.key._fieldName;
 				const keyName = elem.key.name;
+				// A blank field holds its zero value: a keyed element for it is
+				// evaluated for its side effects and discarded.
+				if (keyName === "_") elem._blankField = true;
 				const embed = base._structFields?.find(
 					(f) => f.embedded && embeddedFieldName(f) === keyName,
 				)?.type;

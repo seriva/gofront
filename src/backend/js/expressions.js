@@ -3796,6 +3796,8 @@ export const expressionGenMethods = {
 
 	_fillPositionalStructElems(fields, expr, values) {
 		let maxIdx = -1;
+		// Indices already holding a blank element's evaluated expression.
+		const blankFilled = new Set();
 		for (let i = 0; i < expr.elems.length; i++) {
 			const e = expr.elems[i];
 			const name =
@@ -3805,9 +3807,18 @@ export const expressionGenMethods = {
 					: null);
 			const idx = name ? fields.findIndex((f) => f.name === name) : i;
 			if (idx >= 0 && idx < fields.length) {
-				values[idx] = this.genValueExpr(
-					e.kind === "KeyValueExpr" ? e.value : e,
-				);
+				const val = this.genValueExpr(e.kind === "KeyValueExpr" ? e.value : e);
+				if (e._blankField) {
+					// A blank field holds its zero value: evaluate the element for its
+					// side effects and discard its value. Several elements can land on
+					// one blank field, so each is evaluated in order.
+					values[idx] = blankFilled.has(idx)
+						? `(${values[idx]}, (${val}, ${fields[idx].zero}))`
+						: `(${val}, ${fields[idx].zero})`;
+					blankFilled.add(idx);
+				} else {
+					values[idx] = val;
+				}
 				if (idx > maxIdx) maxIdx = idx;
 			}
 		}
@@ -3816,6 +3827,7 @@ export const expressionGenMethods = {
 
 	_fillKeyedStructElems(fields, expr, values) {
 		let maxIdx = -1;
+		const blankFilled = new Set();
 		for (const e of expr.elems) {
 			if (e.kind !== "KeyValueExpr") continue;
 			// An embedded field's value is the only copy of the fields it
@@ -3823,7 +3835,18 @@ export const expressionGenMethods = {
 			const k = e.key.name ?? this.genExpr(e.key);
 			const idx = fields.findIndex((f) => f.name === k);
 			if (idx >= 0) {
-				values[idx] = this.genValueExpr(e.value);
+				const val = this.genValueExpr(e.value);
+				if (e._blankField) {
+					// A blank field holds its zero value: evaluate the element for its
+					// side effects and discard its value. Several elements can land on
+					// one blank field, so each is evaluated in order.
+					values[idx] = blankFilled.has(idx)
+						? `(${values[idx]}, (${val}, ${fields[idx].zero}))`
+						: `(${val}, ${fields[idx].zero})`;
+					blankFilled.add(idx);
+				} else {
+					values[idx] = val;
+				}
 				if (idx > maxIdx) maxIdx = idx;
 			}
 		}

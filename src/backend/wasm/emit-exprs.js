@@ -685,18 +685,29 @@ export class ExprsEmitter {
 
 		for (let i = 0; i < fields.length; i++) {
 			const f = fields[i];
-			if (isKeyed) {
-				if (!f.blank && map.has(f.name)) {
-					this._emitFieldInit(map.get(f.name), f);
-				} else {
-					this.emitZeroValue(f.goType, f.wType);
+			// A blank field holds its zero value: its element, when present, is
+			// evaluated for its side effects and dropped, as in Go.
+			const elem = f.blank
+				? isKeyed
+					? map.get("_")
+					: i < (lit.elems?.length ?? 0)
+						? lit.elems[i]
+						: null
+				: isKeyed
+					? map.get(f.name)
+					: i < (lit.elems?.length ?? 0)
+						? lit.elems[i]
+						: null;
+			if (f.blank) {
+				if (elem) {
+					this.emitExpr(elem, f.wType);
+					this.ops("drop");
 				}
+				this.emitZeroValue(f.goType, f.wType);
+			} else if (elem) {
+				this._emitFieldInit(elem, f);
 			} else {
-				if (i < (lit.elems?.length ?? 0)) {
-					this._emitFieldInit(lit.elems[i], f);
-				} else {
-					this.emitZeroValue(f.goType, f.wType);
-				}
+				this.emitZeroValue(f.goType, f.wType);
 			}
 		}
 

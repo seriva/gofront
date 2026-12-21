@@ -302,11 +302,11 @@ Probes: batch runners under the session scratchpad compiled each snippet with `n
   - Files: `src/backend/wasm/emit-exprs.js`
   - Test: `test/unit/wasm/scalars.test.js` (wasm and js): `float64(1<<64)`, `float64(1<<63)`, `float64(1e20)`, `float32(1<<40)`, `complex128(1<<64)`, named `type F float64; F(1<<64)`, `const c = 1 << 64; float64(c)` → Go's output; the implicit forms and a `float64` argument `f(1<<64)` are controls
   - Done when: the R6 rows match JS and Go
-- [ ] Task 4.2: Blank functions and methods
+- [x] Task 4.2: Blank functions and methods
   - Files: `src/typechecker/index.js`, `src/backend/wasm/index.js`
   - Test: `test/unit/language/declarations.test.js` (js and wasm): two `func _()` and two `func (T) _()` compile and run; the module validates
   - Done when: the R9 function and method rows run on every target
-- [ ] Task 4.3: Blank fields hold their zero value
+- [x] Task 4.3: Blank fields hold their zero value
   - Files: `src/typechecker/expressions.js`, `src/backend/js/expressions.js`, `src/backend/wasm/emit-exprs.js`, `src/lower/fmt-formatters.js`
   - Test: `test/unit/language/declarations.test.js` (js, both and wasm) with `type S struct{ a int; _ int; b int }`: `fmt.Println(S{1, 5, 2})` → `{1 0 2}`; `%+v` → `{a:1 _:0 b:2}`; two blank fields `_, _ int`; `S{1, 5, 2} == S{1, 6, 2}` → `true`; `map[S]int` with both → `len` 1; both in `any` compare equal; `S{1, f(), 2}` calls `f` once, in order
   - Done when: the R9 field rows print Go's output on every target and `__equal`, `_emitStructEq`, `_structKeyFields` and `emitKeyHash` are unchanged
