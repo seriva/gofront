@@ -189,8 +189,19 @@ const BUILTIN_CHECK = {
 		const core = made.kind === "typeParam" ? s._coreType(made, sc) : null;
 		if (core) ta._coreType = core;
 		s._checkMakeArity(e, core ?? made);
-		for (const size of e.args.slice(1, 3))
+		const sizes = [];
+		for (const size of e.args.slice(1, 3)) {
 			s._checkIntegerConstOperand(size, "size", sc);
+			sizes.push(s._checkConstIndex(size, null, "index", sc));
+		}
+		if (
+			sizes.length === 2 &&
+			sizes[0] !== null &&
+			sizes[1] !== null &&
+			sizes[0] > sizes[1]
+		) {
+			s.err("invalid argument: length and capacity swapped", e.args[1]);
+		}
 		return made;
 	},
 	new: (s, _n, e, _at, sc) => {
@@ -1396,17 +1407,84 @@ export const expressionCheckMethods = {
 		return u?.kind === "struct" && !!u.fields?.has(field);
 	},
 
-	_checkArrayBoundsExpr(btu, bt, expr, scope) {
-		if (btu.kind !== "array" || btu.size == null) return;
-		const idx = this._constIntValue(expr.index, scope);
-		if (idx === null) return;
-		if (idx < 0)
-			this.err(`invalid array index ${idx} (index must not be negative)`, expr);
-		else if (idx >= btu.size)
+	// The constant index, slice bound or `make` size `expr`.  Go rejects a
+	// constant that is not representable as `int`, is negative, or lies outside
+	// `[0, max)` at compile time; a non-constant operand is left to run time.
+	// `max` is the exclusive upper bound of a constant-length operand (an array,
+	// a pointer to one, a constant string) and null when the length is not known
+	// statically (a slice, a variable string).  Returns the folded value so a
+	// caller can order slice bounds, or null when `expr` is not a constant that
+	// is a non-negative integer within the bound.
+	_checkConstIndex(expr, max, what, scope) {
+		const v = this._constValue(expr, scope);
+		const i = v ? constIntValue(v) : null;
+		if (i === null) return null;
+		if (!this._constFitsType(v, INT)) {
+			this._reportIntOverflow(INT, expr, null, i);
+			return null;
+		}
+		if (i < 0n) {
 			this.err(
-				`invalid array index ${idx} (out of bounds for ${typeStr(bt)})`,
+				`invalid argument: ${what} ${this._indexOperandText(expr)} must not be negative`,
 				expr,
 			);
+			return null;
+		}
+		if (max != null && i >= BigInt(max)) {
+			this.err(
+				`invalid argument: ${what} ${constValueText(v)} out of bounds [0:${max}]`,
+				expr,
+			);
+			return null;
+		}
+		return Number(i);
+	},
+
+	// An index operand as go/types renders it in its messages: an untyped
+	// constant index is given type `int`, so it reads as a constant of type int.
+	_indexOperandText(expr) {
+		const t = expr?._type;
+		const typeName = t?.kind === "untyped" ? "int" : typeStr(t);
+		return `${exprText(expr)} (${operandKind(expr, typeName, false)})`;
+	},
+
+	// The length of a constant string operand, or null when it is not a constant
+	// string: a variable string has no static length, so it is not bounds-checked.
+	_constStringLen(operand, scope) {
+		const v = this._constValue(operand, scope);
+		return v?.k === "STRING" ? v.v.length : null;
+	},
+
+	// A slice's bounds.  Each constant bound is checked by `_checkConstIndex`
+	// against `length + 1`, and the folded bounds must be ordered
+	// `lo <= hi <= max`, as in Go.  Only constant bounds take part in the ordering;
+	// a non-constant bound is left to run time.
+	_checkSliceBounds(expr, length, scope) {
+		const max = length != null ? length + 1 : null;
+		const bounds = [expr.low, expr.high, expr.max];
+		const ind = [];
+		for (let i = 0; i < bounds.length; i++) {
+			const bound = bounds[i];
+			if (bound) {
+				const v = this._checkConstIndex(bound, max, "index", scope);
+				ind.push(v === null ? -1 : v);
+			} else if (i === 0) {
+				ind.push(0);
+			} else {
+				ind.push(length != null ? length : -1);
+			}
+		}
+		for (let i = 0; i < ind.length - 1; i++) {
+			const x = ind[i];
+			if (x <= 0) continue;
+			for (let j = i + 1; j < ind.length; j++) {
+				const y = ind[j];
+				if (y >= 0 && y < x) {
+					this.err(`invalid slice indices: ${y} < ${x}`, bounds[j] ?? expr);
+					return;
+				}
+			}
+		}
 	},
 
 	// `Box[int]` in an expression (the receiver of a method expression such
@@ -1697,7 +1775,12 @@ export const expressionCheckMethods = {
 		if (btu.kind !== "map")
 			this._checkIntegerConstOperand(expr.index, "index", scope);
 		if (btu.kind === "slice" || btu.kind === "array") {
-			this._checkArrayBoundsExpr(btu, bt, expr, scope);
+			this._checkConstIndex(
+				expr.index,
+				btu.kind === "array" ? btu.size : null,
+				"index",
+				scope,
+			);
 			return btu.elem;
 		}
 		if (btu.kind === "map") {
@@ -1712,7 +1795,15 @@ export const expressionCheckMethods = {
 				this.err(`invalid index ${idx} (index must not be negative)`, expr);
 			return btu.elem;
 		}
-		if (isString(bt)) return UINT8;
+		if (isString(bt)) {
+			this._checkConstIndex(
+				expr.index,
+				this._constStringLen(expr.expr, scope),
+				"index",
+				scope,
+			);
+			return UINT8;
+		}
 		return this.err(`Cannot index type ${typeStr(bt)}`, expr);
 	},
 
@@ -1933,9 +2024,27 @@ export const expressionCheckMethods = {
 		if (bt?._declared) return this._declaredAnyOperand("slice", expr.expr, bt);
 		if (isAny(bt)) return ANY;
 		const btu = this._coreUnderlying(bt, scope);
-		if (btu.kind === "slice" || btu.kind === "array")
+		if (isString(bt)) {
+			if (expr.max)
+				return this.err(
+					"invalid operation: 3-index slice of string",
+					expr.max ?? expr,
+				);
+			this._checkSliceBounds(
+				expr,
+				this._constStringLen(expr.expr, scope),
+				scope,
+			);
+			return STRING;
+		}
+		if (btu.kind === "slice" || btu.kind === "array") {
+			this._checkSliceBounds(
+				expr,
+				btu.kind === "array" ? btu.size : null,
+				scope,
+			);
 			return { kind: "slice", elem: btu.elem };
-		if (isString(bt)) return STRING;
+		}
 		if (sharedInfo(bt))
 			return this.err(
 				`Cannot slice type ${typeStr(bt)}: use .Subarray(lo, hi) to create a view of a shared buffer`,
