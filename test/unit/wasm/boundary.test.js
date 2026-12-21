@@ -5052,3 +5052,371 @@ func main() {
 	assertEqual(res.lines[0], "2 1 2");
 	assertEqual(res.lines[1], "true true true");
 });
+
+// ── Hardening 2 phase 6: live package variables across the facade ──
+//
+// Exported vars of a `wasm` package stay current for the JS side: reads call
+// the module's getter, writes its setter, so `w.Inc(); w.Count` sees the new
+// value and `w.Count = 5` reaches the module.  Handwritten JS gets
+// `getX()`/`setX()`; the load-time `X` binding stays a snapshot.  `gofront/shared`
+// buffers keep their zero-copy view.
+
+const PKGVARS_W = `//gofront:target wasm
+package w
+
+import "gofront/shared"
+
+var Count int
+var S string
+var Ls []int
+var Buf = shared.NewFloat32(8)
+
+func Inc() { Count++ }
+func Get() int { return Count }
+func SetBuf(i int, v float32) { Buf[i] = v }
+func BufAt(i int) float32 { return Buf[i] }
+`;
+
+const PKGVARS_MAIN = `package main
+
+import (
+	"fmt"
+	"./w"
+)
+
+func CaseVarRead() {
+	w.Inc()
+	fmt.Println(w.Count)
+}
+
+func CaseVarWrite() {
+	w.Count = 5
+	fmt.Println(w.Get())
+}
+
+func CaseVarInc() {
+	w.Count++
+	fmt.Println(w.Count)
+}
+
+func CaseVarStr() {
+	w.S += "x"
+	fmt.Println(w.S)
+}
+
+func CaseVarPtr() {
+	p := &w.Count
+	*p = 7
+	fmt.Println(w.Count)
+}
+
+func CaseVarSlice() {
+	w.Ls = []int{1, 2}
+	fmt.Println(len(w.Ls), w.Ls[0])
+}
+
+func CaseVarShared() {
+	w.SetBuf(0, 3)
+	w.Buf[1] = 4
+	fmt.Println(w.BufAt(0), w.Buf[1])
+}
+
+func main() {}
+`;
+
+const runPkgVarsSuite = lazyHybridProjectSuite(
+	{ "w/w.go": PKGVARS_W, "main.go": PKGVARS_MAIN },
+	{
+		exports: [
+			"CaseVarRead",
+			"CaseVarWrite",
+			"CaseVarInc",
+			"CaseVarStr",
+			"CaseVarPtr",
+			"CaseVarSlice",
+			"CaseVarShared",
+		],
+	},
+);
+
+test("package var read is live after a wasm-side write", async () => {
+	const res = await runPkgVarsSuite("CaseVarRead");
+	assertEqual(res.lines.join("\n"), "1");
+});
+
+test("package var write from JS reaches the module", async () => {
+	const res = await runPkgVarsSuite("CaseVarWrite");
+	assertEqual(res.lines.join("\n"), "5");
+});
+
+test("package var ++ and string += stay live", async () => {
+	const inc = await runPkgVarsSuite("CaseVarInc");
+	assertEqual(inc.lines.join("\n"), "1");
+	const str = await runPkgVarsSuite("CaseVarStr");
+	assertEqual(str.lines.join("\n"), "x");
+});
+
+test("&w.Count gives a pointer whose store reaches the module", async () => {
+	const res = await runPkgVarsSuite("CaseVarPtr");
+	assertEqual(res.lines.join("\n"), "7");
+});
+
+test("a []int package var assigns and reads live", async () => {
+	const res = await runPkgVarsSuite("CaseVarSlice");
+	assertEqual(res.lines.join("\n"), "2 1");
+});
+
+test("shared package vars keep their zero-copy view", async () => {
+	const res = await runPkgVarsSuite("CaseVarShared");
+	assertEqual(res.lines.join("\n"), "3 4");
+});
+
+test("handwritten JS getCount/setCount cross the boundary", async () => {
+	const res = await compileHybridProject(
+		{ "w/w.go": PKGVARS_W, "main.go": PKGVARS_MAIN },
+		{ exports: ["getCount", "setCount", "Get"] },
+	);
+	res.mod.setCount(5);
+	assertEqual(res.mod.getCount(), 5);
+	assertEqual(res.mod.Get(), 5);
+});
+
+// ── Hardening 2 phase 6: handle identity inside compared values ──
+//
+// A wasm handle stored in a compared value equates by the wasm object it holds,
+// not by its fields: two handles are equal only when they hold the same object.
+// This reaches struct fields, array elements and an `any`-held struct alike,
+// while direct `==` on handles, nil handles and map keys keep identity.
+
+const HANDLE_W = `//gofront:target wasm
+package w
+
+type T struct{ X int }
+
+func New() *T { return &T{} }
+func NewN(n int) *T { return &T{X: n} }
+`;
+
+const HANDLE_MAIN = `package main
+
+import (
+	"fmt"
+	"./w"
+)
+
+type H struct{ P *w.T }
+
+func CaseStructDiff() { fmt.Println(H{w.NewN(1)} == H{w.NewN(2)}) }
+func CaseStructZeroDiff() { fmt.Println(H{w.New()} == H{w.New()}) }
+func CaseStructSame() {
+	p := w.New()
+	fmt.Println(H{p} == H{p})
+}
+func CaseArrayDiff() { fmt.Println([1]*w.T{w.New()} == [1]*w.T{w.New()}) }
+func CaseArraySame() {
+	p := w.New()
+	fmt.Println([1]*w.T{p} == [1]*w.T{p})
+}
+func CaseAnyDiff() {
+	var a any = H{w.NewN(1)}
+	var b any = H{w.NewN(2)}
+	fmt.Println(a == b)
+}
+func CaseAnySame() {
+	p := w.New()
+	var a any = H{p}
+	var b any = H{p}
+	fmt.Println(a == b)
+}
+func CaseDirectDiff() { fmt.Println(w.New() == w.New()) }
+func CaseDirectSame() {
+	p := w.New()
+	fmt.Println(p == p)
+}
+func CaseNilEqual() {
+	var a *w.T
+	var b *w.T
+	fmt.Println(a == b)
+}
+func CaseMapLen() {
+	m := map[*w.T]int{}
+	m[w.New()] = 1
+	m[w.New()] = 2
+	fmt.Println(len(m))
+}
+func CaseMapLookup() {
+	p := w.New()
+	m := map[*w.T]int{p: 5}
+	fmt.Println(m[p])
+}
+
+func main() {}
+`;
+
+const HANDLE_EXPORTS = [
+	"CaseStructDiff",
+	"CaseStructZeroDiff",
+	"CaseStructSame",
+	"CaseArrayDiff",
+	"CaseArraySame",
+	"CaseAnyDiff",
+	"CaseAnySame",
+	"CaseDirectDiff",
+	"CaseDirectSame",
+	"CaseNilEqual",
+	"CaseMapLen",
+	"CaseMapLookup",
+];
+
+const runHandleSuite = lazyHybridProjectSuite(
+	{ "w/w.go": HANDLE_W, "main.go": HANDLE_MAIN },
+	{ exports: HANDLE_EXPORTS },
+);
+
+test("struct fields holding different wasm handles are not equal", async () => {
+	const diff = await runHandleSuite("CaseStructDiff");
+	assertEqual(diff.lines.join("\n"), "false");
+	const zero = await runHandleSuite("CaseStructZeroDiff");
+	assertEqual(zero.lines.join("\n"), "false");
+});
+
+test("struct fields holding the same wasm handle are equal", async () => {
+	const res = await runHandleSuite("CaseStructSame");
+	assertEqual(res.lines.join("\n"), "true");
+});
+
+test("array elements holding wasm handles compare by identity", async () => {
+	const diff = await runHandleSuite("CaseArrayDiff");
+	assertEqual(diff.lines.join("\n"), "false");
+	const same = await runHandleSuite("CaseArraySame");
+	assertEqual(same.lines.join("\n"), "true");
+});
+
+test("any-held structs compare their handle fields by identity", async () => {
+	const diff = await runHandleSuite("CaseAnyDiff");
+	assertEqual(diff.lines.join("\n"), "false");
+	const same = await runHandleSuite("CaseAnySame");
+	assertEqual(same.lines.join("\n"), "true");
+});
+
+test("direct handle equality keeps identity semantics", async () => {
+	const diff = await runHandleSuite("CaseDirectDiff");
+	assertEqual(diff.lines.join("\n"), "false");
+	const same = await runHandleSuite("CaseDirectSame");
+	assertEqual(same.lines.join("\n"), "true");
+	const nil = await runHandleSuite("CaseNilEqual");
+	assertEqual(nil.lines.join("\n"), "true");
+});
+
+test("map keyed by wasm handles keeps distinct entries and lookups", async () => {
+	const len = await runHandleSuite("CaseMapLen");
+	assertEqual(len.lines.join("\n"), "2");
+	const lookup = await runHandleSuite("CaseMapLookup");
+	assertEqual(lookup.lines.join("\n"), "5");
+});
+
+// ── Hardening 2 phase 6: method owners for named non-struct types ──
+//
+// A method on a named non-struct type (int, []int, string, func) reaches a JS
+// consumer: the facade emits the type's box class so `T.$M(recv, …)` dispatches
+// into the module.  A `both`-target type keeps working through its JS class.
+
+const NAMED_W = `//gofront:target wasm
+package w
+
+type C int
+type S []int
+type Str string
+type F func() int
+
+func (c C) Double() C { return c * 2 }
+func (s S) Total() int {
+	n := 0
+	for _, v := range s {
+		n += v
+	}
+	return n
+}
+func (st Str) Exclaim() Str { return st + "!" }
+func (f F) Call() int { return f() }
+
+func NewC(n int) C { return C(n) }
+func NewS(a []int) S { return S(a) }
+func NewStr(s string) Str { return Str(s) }
+func NewF(fn func() int) F { return F(fn) }
+`;
+
+const NAMED_MAIN = `package main
+
+import (
+	"fmt"
+	"./w"
+)
+
+func CaseInt() {
+	c := w.NewC(5)
+	fmt.Println(c.Double())
+}
+
+func CaseSlice() {
+	s := w.NewS([]int{1, 2, 3})
+	fmt.Println(s.Total())
+}
+
+func CaseStr() {
+	st := w.NewStr("hi")
+	fmt.Println(st.Exclaim())
+}
+
+func CaseFunc() {
+	f := w.NewF(func() int { return 7 })
+	fmt.Println(f.Call())
+}
+
+func main() {}
+`;
+
+const NAMED_EXPORTS = ["CaseInt", "CaseSlice", "CaseStr", "CaseFunc"];
+
+const runNamedSuite = lazyHybridProjectSuite(
+	{ "w/w.go": NAMED_W, "main.go": NAMED_MAIN },
+	{ exports: NAMED_EXPORTS },
+);
+
+test("a method on a named int type reaches a JS consumer", async () => {
+	const res = await runNamedSuite("CaseInt");
+	assertEqual(res.lines.join("\n"), "10");
+});
+
+test("a method on a named []int type reaches a JS consumer", async () => {
+	const res = await runNamedSuite("CaseSlice");
+	assertEqual(res.lines.join("\n"), "6");
+});
+
+test("a method on a named string type reaches a JS consumer", async () => {
+	const res = await runNamedSuite("CaseStr");
+	assertEqual(res.lines.join("\n"), "hi!");
+});
+
+test("a method on a named func type reaches a JS consumer", async () => {
+	const res = await runNamedSuite("CaseFunc");
+	assertEqual(res.lines.join("\n"), "7");
+});
+
+test("the both-target control calls the same methods through their JS class", async () => {
+	const runBoth = lazyHybridProjectSuite(
+		{
+			"w/w.go": NAMED_W.replace("target wasm", "target both"),
+			"main.go": NAMED_MAIN,
+		},
+		{ exports: NAMED_EXPORTS },
+	);
+	const int = await runBoth("CaseInt");
+	assertEqual(int.lines.join("\n"), "10");
+	const slice = await runBoth("CaseSlice");
+	assertEqual(slice.lines.join("\n"), "6");
+	const str = await runBoth("CaseStr");
+	assertEqual(str.lines.join("\n"), "hi!");
+	const fn = await runBoth("CaseFunc");
+	assertEqual(fn.lines.join("\n"), "7");
+});

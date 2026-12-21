@@ -322,19 +322,19 @@ Probes: batch runners under the session scratchpad compiled each snippet with `n
   - Done when: every R1 row prints Go's order and values on WASM
 
 ### Phase 6: `wasm` facade — variables, handle identity, named types
-- [ ] Task 6.1: Live package variables
+- [x] Task 6.1: Live package variables
   - Files: `src/backend/wasm/boundary.js`, `src/backend/js/expressions.js`, `src/backend/js/statements.js`
   - Test: `test/unit/wasm/boundary.test.js` (hybrid): `w.Inc(); w.Count` → `1`; `w.Count = 5; w.Get()` → `5`; `w.Count++`, `w.S += "x"`, `p := &w.Count; *p = 7`, `[]int` var; handwritten JS `getCount()`/`setCount()`; the `shared` var control
   - Done when: the R2 rows print Go's output
-- [ ] Task 6.2: Handle identity inside compared values
+- [x] Task 6.2: Handle identity inside compared values
   - Files: `src/backend/js/runtime.js`
   - Test: `test/unit/wasm/boundary.test.js`: `H{w.NewN(1)} == H{w.NewN(2)}` and `H{w.New()} == H{w.New()}` → `false`, `p := w.New(); H{p} == H{p}` → `true`; `[1]*w.T{…}` and `any`-held `H` alike. Controls stay green: `w.New() == w.New()` → `false`, `p == p` → `true`, nil handles equal; `map[*w.T]int` with two handles → `len` 2, and a lookup by the same handle finds it
   - Done when: the R3 rows pass and `test/unit/builtins/operators.test.js` is unchanged
-- [ ] Task 6.3: Method owners for named non-struct types
+- [x] Task 6.3: Method owners for named non-struct types
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js`: methods on named `int`, `[]int`, `func` and `string` types called from a `js` consumer; the `both`-target control
   - Done when: the R4 rows pass
-- [ ] Task 6.4: Boundary docs
+- [x] Task 6.4: Boundary docs
   - Files: `docs/hybrid-wasm.md`
   - Test: `test/unit/language/parity-matrix.test.js` is unaffected. The marshalling table gains a `complex128` row (rejected for now), a corrected `chan` row (doesn't parse) and a package-variables section: live from Go, `getX`/`setX` from handwritten JS, `X` a snapshot. Handle equality is stated: by identity, directly and inside structs, arrays and `any`
   - Done when: the docs match Tasks 6.1–6.3

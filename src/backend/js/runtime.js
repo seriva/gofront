@@ -1434,7 +1434,13 @@ export const HELPER_EQUAL = `var __equal = __equal || function __equal(a, b, v) 
   if (a === b) return true;
   if (a === null || b === null) return false;
   // A cross-origin window throws on any property read: only identity equates it.
+  // A wasm object — the __ref a handle wraps, a func/error handle's ref, or a
+  // value returned straight from wasm — carries no prototype and no own names,
+  // so a field walk would call two distinct objects equal.  Only identity equates
+  // them.  The prototype reads sit inside the same guard: a cross-origin object
+  // throws there too, and identity is the only safe answer either way.
   try {
+    if (Object.getPrototypeOf(a) === null && Object.getPrototypeOf(b) === null) return a === b;
     const t = a.__target, u = b.__target;
     if (t !== undefined && u !== undefined) return t === u && a.__index === b.__index;
   } catch { return false; }

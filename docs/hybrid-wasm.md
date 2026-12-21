@@ -217,7 +217,7 @@ an untyped import reports `'zzz.T' is only available in js packages`.
 | `int64`, `uint64` | Passed as JS `BigInt` across the boundary (matching WebAssembly JS API `i64`). |
 | `string`, `any` | A `string` crosses through unchanged. An `any` boxes its value by dynamic type: a safe-integer `number` becomes `int` and any other `number` becomes `float64` (a `bigint` becomes `int64`), a `bool` becomes `bool`. A `both` struct crosses as its interface box and a `*T` as the struct itself (a typed nil as its marker); a `wasm` struct or `*T` crosses as its handle ref, so a WASM package can type-assert either form and pointers keep their identity across the round trip. A slice of scalars or a map keyed by string, number or bool crosses boxed and reads back with its elements and entries; a nil slice or map crosses as the empty tagged form, so `a == nil` stays false as in Go and its nil-ness survives the round trip. Values returned to JavaScript arrive as the values they hold (all scalar widths unboxed). |
 | Struct from a `both` package (`T`, `*T`) | Copied into its JS class. `*T` parameters are written back after the call. |
-| Struct from a `wasm` package (`T`, `*T`) | Opaque **handle** class with stable identity. Scalar fields are read/written through accessors; aggregate fields (`b.Pos.X = 1`, `b.Tags[0] = 2`) are live views, so writes reach WASM memory. |
+| Struct from a `wasm` package (`T`, `*T`) | Opaque **handle** class with stable identity: `==` equates two handles only when they hold the same wasm object, directly and inside struct fields, array elements and an `any`-held struct alike (nil handles equal nil; map keys keep identity). Scalar fields are read/written through accessors; aggregate fields (`b.Pos.X = 1`, `b.Tags[0] = 2`) are live views, so writes reach WASM memory. |
 | `[]T`, `[N]T` | Copied element-wise in both directions. TypedArray inputs (`Float32Array`, `Int32Array`, …) are accepted. |
 | `simd.F32x4`, `simd.Mask32x4` | Copied: a 4-element `Float32Array` and a 4-element array of booleans. |
 | `[]simd.F32x4`, `[]simd.Mask32x4` | In `wasm` packages a `[]F32x4` crosses as one copied `Float32Array` of `4n` floats; in `both` packages, which run as plain JavaScript, it stays an array of 4-element arrays. A `[]Mask32x4` crosses as an array of boolean arrays. |
@@ -234,7 +234,19 @@ an untyped import reports `'zzz.T' is only available in js packages`.
 | Exported non-literal constants | Exposed on the facade as module constants read once after the `start` function runs. |
 | `time.Duration` | Nanoseconds crossing as a JS `BigInt` (`int64`). |
 | `time.Time` | Copied field by field like any struct, so nanoseconds and the zone offset survive. A `Date` (or an object holding one in `_d`) is accepted as an argument, and a `Time` handed to JS also reads as a `Date` through `_d`. |
-| `chan` | **Rejected** with `chan is not yet supported across the wasm boundary (planned)`. |
+| `complex64`, `complex128` | **Rejected** as a boundary value: a `wasm` function taking or returning one reports `type 'complex128' is not yet supported across the wasm boundary (planned)`. A complex number stored in a struct is fine; the struct crosses as usual. |
+| `chan` | Not supported in GoFront: a `chan` declaration is a parse error (`channels are not supported in GoFront`), so it never reaches the boundary. |
+
+### Package variables
+
+Exported variables of a `wasm` package stay current for code on both sides. Go code in a
+`js` package reads and writes them live: `w.Count` calls the module's getter and `w.Count = 5`
+its setter, so `w.Inc(); w.Count` sees the value `Inc` stored and `p := &w.Count; *p = 7`
+reaches the module; `++`, `+=` and slice assignment work the same. Handwritten JavaScript uses
+the `getX()` and `setX()` accessors for the same live access (`getCount()`, `setCount(5)`),
+because an ESM binding cannot be refreshed after every call: the `Count` the facade exports is
+the documented load-time snapshot and keeps its initial value. `gofront/shared` buffers keep
+their zero-copy view.
 
 ### Shared linear-memory buffers (`gofront/shared`)
 
