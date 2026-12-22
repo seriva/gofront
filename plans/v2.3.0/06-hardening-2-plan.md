@@ -349,7 +349,7 @@ Requires hardening Phases 5–6 (`anyin`/`anyout` crossing table), which merge b
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js`: `panic(err)` recovered in the consumer → `r.(error)` succeeds and `errors.Is` holds; `panic(42)` → `r.(int)` is `42`; `panic(w.T{…})`; the `panic("s")` control; an unrecovered panic still reports `panic: …` with the value
   - Done when: the R5 panic rows pass
-- [ ] Task 7.3: Errors and panics in the docs
+- [x] Task 7.3: Errors and panics in the docs
   - Files: `docs/hybrid-wasm.md`
   - Test: `test/unit/language/parity-matrix.test.js` is unaffected; the errors section states `errors.Is`/`As`/`Unwrap` and typed `recover`
   - Done when: the docs match Tasks 7.1–7.2
