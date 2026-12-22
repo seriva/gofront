@@ -3615,6 +3615,10 @@ ${indent(body, "\t")}
 ${[...new Set(errTagClasses)].map((cls) => `Object.setPrototypeOf(${cls}.prototype, ${P}Error.prototype);`).join("\n")}
 const ${P}err_tags = [${errTagClasses.join(", ")}];
 const ${P}err_w2j = new WeakMap();
+// The ref a wrapped error arrived as, for the value form: a struct *value*
+// crosses as its iface box, but the handle class works with the struct ref
+// inside, so errin hands the original box back instead of the bare struct.
+const ${P}err_oref = new WeakMap();
 function ${P}errout(r) {
 	if (r == null) return null;
 	let e = ${P}err_w2j.get(r);
@@ -3627,6 +3631,7 @@ function ${P}errout(r) {
 			e = H.__wrap(inner);
 			e.message = msg;
 			e.name = "GoError";
+			if (inner !== r) ${P}err_oref.set(e, r);
 		} else {
 			e = new ${P}Error(msg, r);
 		}
@@ -3656,7 +3661,7 @@ function ${P}errin(e) {
 	if (e == null) return null;
 	if (e.__ref === undefined) throw new TypeError("GoFront: expected a WASM-owned error");
 	if (!__w.__is_error(e.__ref)) throw new TypeError("GoFront: value does not implement error");
-	return e.__ref;
+	return ${P}err_oref.get(e) ?? e.__ref;
 }`);
 	}
 

@@ -5453,8 +5453,14 @@ func (e ValueErr) Error() string { return "value error" }
 func Wrap() error { return fmt.Errorf("x: %w", ErrNotFound) }
 func WrapPath() error { return &PathError{Path: "/a", Err: ErrNotFound} }
 func WrapValue() error { return ValueErr{} }
+func WrapPtr() error { return &ValueErr{} }
 func Joined() error { return errors.Join(ErrNotFound, errors.New("second")) }
 func Plain() error { return errors.New("plain") }
+
+func IsValueErr(e error) bool {
+	_, ok := e.(ValueErr)
+	return ok
+}
 `;
 
 const ERRORS_MAIN = `package main
@@ -5501,6 +5507,14 @@ func CaseAsValue() {
 	fmt.Println(errors.As(w.WrapValue(), &v))
 }
 
+func CaseRoundTripValue() {
+	fmt.Println(w.IsValueErr(w.WrapValue()))
+}
+
+func CaseRoundTripPtr() {
+	fmt.Println(w.IsValueErr(w.WrapPtr()))
+}
+
 func CasePlainError() {
 	fmt.Println(w.Plain().Error())
 }
@@ -5520,6 +5534,8 @@ const runErrorsSuite = lazyHybridProjectSuite(
 			"CaseAsPtr",
 			"CaseAsMiss",
 			"CaseAsValue",
+			"CaseRoundTripValue",
+			"CaseRoundTripPtr",
 			"CasePlainError",
 		],
 	},
@@ -5563,6 +5579,16 @@ test("errors.As does not match a chain without the target type", async () => {
 test("errors.As matches a value-receiver type across the facade", async () => {
 	const res = await runErrorsSuite("CaseAsValue");
 	assertEqual(res.lines.join("\n"), "true");
+});
+
+test("a value-form error sent back to wasm keeps its form", async () => {
+	const res = await runErrorsSuite("CaseRoundTripValue");
+	assertEqual(res.lines.join("\n"), "true");
+});
+
+test("a pointer-form error sent back does not match the value type", async () => {
+	const res = await runErrorsSuite("CaseRoundTripPtr");
+	assertEqual(res.lines.join("\n"), "false");
 });
 
 test("an unwrapped error still reports its message", async () => {
