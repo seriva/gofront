@@ -35,10 +35,10 @@ const EXEMPT = {
 			"src/typechecker/stdlib/{core,extended}.js",
 			"collapsed into stdlib/index.js",
 		],
-		["src/typechecker/info.js", "created by v3.0.0 Plan 01 Task 1.2"],
-		["src/lower/lower-result.js", "created by v3.0.0 Plan 01 Task 1.2"],
-		["test/unit/side-tables-json.js", "created by v3.0.0 Plan 01 Task 1.3"],
-		["test/perf/cli-speed.js", "created by v3.0.0 Plan 16 Task 3.4"],
+		["src/typechecker/info.js", "created by v3.0.0 01-prep/01 Task 1.2"],
+		["src/lower/lower-result.js", "created by v3.0.0 01-prep/01 Task 1.2"],
+		["test/unit/side-tables-json.js", "created by v3.0.0 01-prep/01 Task 1.3"],
+		["test/perf/cli-speed.js", "created by v3.0.0 08-release/01 Task 3.4"],
 	],
 	"plans/v1.9.0/compiler-shrinking-plan.md": [
 		["src/backend/wasm/stdlib/{core,io}.js", "dissolved by runtime-pruning"],
@@ -125,12 +125,12 @@ const EXEMPT = {
 		["src/cli/flags.js", "created by Task 8.1"],
 	],
 	"plans/v2.3.0/07-runtime-speed-size-plan.md": [
-		["test/perf/growth.js", "created by Task 2.2"],
+		["test/perf/growth.js", "created by Task 2.3"],
 		["test/unit/language/maps.test.js", "created by Task 3.1"],
-		["test/unit/compiler/dead-decls.test.js", "created by Task 1.1"],
+		["test/unit/compiler/dead-decls.test.js", "created by Task 1.2"],
 		["src/backend/shared/js-tokens.js", "created by Task 1.1"],
 	],
-	"plans/v3.0.0/01-js-side-tables-plan.md": [
+	"plans/v3.0.0/01-prep/01-side-tables-scaffolding-plan.md": [
 		["src/typechecker/info.js", "created by Task 1.2"],
 		["src/lower/lower-result.js", "created by Task 1.2"],
 		["test/unit/side-tables-json.js", "created by Task 1.3"],
@@ -139,80 +139,119 @@ const EXEMPT = {
 			"created by Tasks 1.1-1.3",
 		],
 	],
-	"plans/v3.0.0/02-go-foundation-and-harness-plan.md": [
+	"plans/v3.0.0/01-prep/02-js-checker-side-tables-plan.md": [
+		["src/typechecker/info.js", "created by 01-prep/01 Task 1.2"],
+	],
+	"plans/v3.0.0/01-prep/03-js-lowering-and-backend-side-tables-plan.md": [
+		["src/lower/lower-result.js", "created by 01-prep/01 Task 1.2"],
+	],
+	"plans/v3.0.0/01-prep/04-go-workspace-and-daemon-plan.md": [
 		["scripts/check-go-layers.js", "created by Task 1.3"],
 		["test/unit/go-bridge-worker.js", "created by Task 3.1"],
 		["test/unit/go-bridge.js", "created by Task 3.2"],
 		["test/unit/compiler/go-bridge.test.js", "created by Task 1.3"],
 		["test/unit/go-divergences.{js,json}", "created by Task 1.4"],
-		["test/unit/side-tables-json.js", "created by Plan 01 Task 1.3"],
 	],
-	"plans/v3.0.0/03-tokens-ast-types-and-lexer-plan.md": [
-		["scripts/check-go-layers.js", "created by Plan 02 Task 1.3"],
-		["test/unit/compiler/go-lexer-parity.test.js", "created by Task 6.3"],
+	"plans/v3.0.0/01-prep/05-dual-compiler-harness-and-ci-plan.md": [
+		["test/unit/compiler/go-bridge.test.js", "created by 01-prep/04 Task 1.3"],
+		["test/unit/go-divergences.js", "created by 01-prep/04 Task 1.4"],
+		["test/unit/side-tables-json.js", "created by 01-prep/01 Task 1.3"],
 	],
-	"plans/v3.0.0/04-parser-dts-and-resolver-plan.md": [
-		["scripts/check-go-layers.js", "created by Plan 02 Task 1.3"],
-		["test/unit/compiler/go-frontend-parity.test.js", "created by Task 4.2"],
-		["test/unit/go-frontend-parity.js", "created by Task 9.3"],
-		["test/unit/go-divergences.js", "created by Plan 02 Task 1.4"],
+	"plans/v3.0.0/02-frontend/01-tokens-and-ast-plan.md": [
+		["scripts/check-go-layers.js", "created by 01-prep/04 Task 1.3"],
 	],
-	"plans/v3.0.0/05-checker-constants-scopes-and-operators-plan.md": [
-		["scripts/check-go-layers.js", "created by Plan 02 Task 1.3"],
-		["test/unit/go-divergences.json", "created by Plan 02 Task 1.4"],
-		["src/typechecker/info.js", "created by Plan 01 Task 1.2"],
+	"plans/v3.0.0/02-frontend/02-types-model-plan.md": [
+		["scripts/check-go-layers.js", "created by 01-prep/04 Task 1.3"],
 	],
-	"plans/v3.0.0/06-checker-expressions-statements-and-generics-plan.md": [
-		["test/unit/types/go-checker-parity.test.js", "created by Task 4.1"],
-		["test/unit/go-divergences.json", "created by Plan 02 Task 1.4"],
-		["test/perf/frontend-speed.js", "created by Task 4.4"],
+	"plans/v3.0.0/02-frontend/03-stdlib-type-tables-plan.md": [
+		["scripts/check-go-layers.js", "created by 01-prep/04 Task 1.3"],
+		["test/unit/compiler/go-lexer-parity.test.js", "created by Task 4.3"],
 	],
-	"plans/v3.0.0/07-lowering-analyses-and-synthesis-plan.md": [
-		["scripts/check-go-layers.js", "created by Plan 02 Task 1.3"],
-		["src/lower/lower-result.js", "created by Plan 01 Task 1.2"],
+	"plans/v3.0.0/02-frontend/04-go-and-templ-lexer-plan.md": [
+		["scripts/check-go-layers.js", "created by 01-prep/04 Task 1.3"],
+		[
+			"test/unit/compiler/go-lexer-parity.test.js",
+			"created by 02-frontend/03 Task 4.3, extended by Tasks 3.2 & 6.3",
+		],
 	],
-	"plans/v3.0.0/08-linking-caches-and-compiler-dag-plan.md": [
-		["scripts/check-go-layers.js", "created by Plan 02 Task 1.3"],
+	"plans/v3.0.0/02-frontend/05-go-parser-core-plan.md": [
+		["scripts/check-go-layers.js", "created by 01-prep/04 Task 1.3"],
+	],
+	"plans/v3.0.0/02-frontend/06-go-decls-templ-parser-and-parity-plan.md": [
+		["scripts/check-go-layers.js", "created by 01-prep/04 Task 1.3"],
+		["test/unit/compiler/go-frontend-parity.test.js", "created by Task 3.4"],
+		["test/unit/go-frontend-parity.js", "created by Task 3.4"],
+		["test/unit/go-divergences.js", "created by 01-prep/04 Task 1.4"],
+	],
+	"plans/v3.0.0/02-frontend/07-dts-parser-and-resolver-plan.md": [
+		["scripts/check-go-layers.js", "created by 01-prep/04 Task 1.3"],
+		[
+			"test/unit/compiler/go-frontend-parity.test.js",
+			"created by 02-frontend/06 Task 3.4",
+		],
+		["test/unit/go-frontend-parity.js", "created by 02-frontend/06 Task 3.4"],
+	],
+	"plans/v3.0.0/03-checker/01-checker-constants-scopes-and-operators-plan.md": [
+		["scripts/check-go-layers.js", "created by 01-prep/04 Task 1.3"],
+		["test/unit/go-divergences.json", "created by 01-prep/04 Task 1.4"],
+		["src/typechecker/info.js", "created by 01-prep/01 Task 1.2"],
+	],
+	"plans/v3.0.0/03-checker/02-checker-expressions-statements-and-generics-plan.md":
+		[
+			["test/unit/types/go-checker-parity.test.js", "created by Task 4.1"],
+			["test/unit/go-divergences.json", "created by 01-prep/04 Task 1.4"],
+			["test/perf/frontend-speed.js", "created by Task 4.4"],
+		],
+	"plans/v3.0.0/04-lowering/01-lowering-analyses-and-synthesis-plan.md": [
+		["scripts/check-go-layers.js", "created by 01-prep/04 Task 1.3"],
+		["src/lower/lower-result.js", "created by 01-prep/01 Task 1.2"],
+	],
+	"plans/v3.0.0/04-lowering/02-linking-caches-and-compiler-dag-plan.md": [
+		["scripts/check-go-layers.js", "created by 01-prep/04 Task 1.3"],
 		["test/unit/compiler/go-lower-link-parity.test.js", "created by Task 3.2"],
-		["test/unit/go-divergences.json", "created by Plan 02 Task 1.4"],
+		["test/unit/go-divergences.json", "created by 01-prep/04 Task 1.4"],
 	],
-	"plans/v3.0.0/09-js-backend-core-and-statements-plan.md": [
-		["scripts/check-go-layers.js", "created by Plan 02 Task 1.3"],
+	"plans/v3.0.0/05-js-backend/01-js-backend-core-and-statements-plan.md": [
+		["scripts/check-go-layers.js", "created by 01-prep/04 Task 1.3"],
 	],
-	"plans/v3.0.0/10-js-backend-expressions-templ-and-parity-plan.md": [
-		["test/unit/compiler/go-js-parity.test.js", "created by Task 4.1"],
-		["test/unit/go-divergences.json", "created by Plan 02 Task 1.4"],
+	"plans/v3.0.0/05-js-backend/02-js-backend-expressions-templ-and-parity-plan.md":
+		[
+			["test/unit/compiler/go-js-parity.test.js", "created by Task 4.1"],
+			["test/unit/go-divergences.json", "created by 01-prep/04 Task 1.4"],
+		],
+	"plans/v3.0.0/06-cli-core/01-cli-commands-minifier-and-assets-plan.md": [
+		["scripts/check-go-layers.js", "created by 01-prep/04 Task 1.3"],
 	],
-	"plans/v3.0.0/11-wasm-ir-encoder-wat-and-types-plan.md": [
-		["scripts/check-go-layers.js", "created by Plan 02 Task 1.3"],
+	"plans/v3.0.0/07-wasm-backend/01-wasm-ir-encoder-wat-and-types-plan.md": [
+		["scripts/check-go-layers.js", "created by 01-prep/04 Task 1.3"],
 	],
-	"plans/v3.0.0/13-wasm-builtins-maps-simd-and-stdlib-plan.md": [
-		["test/unit/go-divergences.json", "created by Plan 02 Task 1.4"],
-	],
-	"plans/v3.0.0/14-wasm-linker-boundary-optimize-and-parity-plan.md": [
-		["test/unit/wasm/go-wasm-parity.test.js", "created by Task 3.1"],
-		["test/unit/go-divergences.json", "created by Plan 02 Task 1.4"],
-	],
-	"plans/v3.0.0/15-cli-commands-minifier-and-assets-plan.md": [
-		["scripts/check-go-layers.js", "created by Plan 02 Task 1.3"],
-	],
-	"plans/v3.0.0/16-cli-dev-server-test-runner-and-parity-plan.md": [
+	"plans/v3.0.0/07-wasm-backend/03-wasm-builtins-maps-simd-and-stdlib-plan.md":
+		[["test/unit/go-divergences.json", "created by 01-prep/04 Task 1.4"]],
+	"plans/v3.0.0/07-wasm-backend/04-wasm-linker-boundary-optimize-and-parity-plan.md":
+		[
+			["test/unit/wasm/go-wasm-parity.test.js", "created by Task 3.1"],
+			["test/unit/go-divergences.json", "created by 01-prep/04 Task 1.4"],
+		],
+	"plans/v3.0.0/08-release/01-cli-dev-server-test-runner-and-parity-plan.md": [
 		["test/unit/cli/go-cli-parity.test.js", "created by Task 3.1"],
 		["test/perf/cli-speed{.js,.baseline.json}", "created by Task 3.4"],
 	],
-	"plans/v3.0.0/17-npm-packaging-cutover-and-cleanup-plan.md": [
-		["scripts/check-go-layers.js", "created by Plan 02 Task 1.3"],
+	"plans/v3.0.0/08-release/02-npm-packaging-and-release-ci-plan.md": [
 		["scripts/build-binaries.js", "created by Task 2.1"],
 		["scripts/stage-npm-packages.js", "created by Task 2.2"],
-		["test/perf/cli-speed.js", "created by Plan 16 Task 3.4"],
+		["test/unit/cli/launcher.test.js", "created by Task 1.1"],
+	],
+	"plans/v3.0.0/08-release/03-go-only-cutover-and-v3-release-plan.md": [
+		["scripts/check-go-layers.js", "created by 01-prep/04 Task 1.3"],
+		["scripts/stage-npm-packages.js", "created by 08-release/02 Task 2.2"],
+		["test/perf/cli-speed.js", "created by 08-release/01 Task 3.4"],
 		[
 			"test/unit/side-tables-json.js",
-			"created by Plan 01, deleted by Task 4.1",
+			"created by 01-prep/01, deleted by Task 1.1",
 		],
-		["test/unit/cli/launcher.test.js", "created by Task 1.1"],
 		[
 			"test/unit/go-divergences.{js,json}",
-			"created by Plan 02 Task 1.4, deleted by Task 4.1",
+			"created by 01-prep/04 Task 1.4, deleted by Task 1.1",
 		],
 	],
 };

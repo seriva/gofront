@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [06-checker-expressions-statements-and-generics-plan.md](06-checker-expressions-statements-and-generics-plan.md). Split from the original lowering-and-linking plan; ports all 20 files of `src/lower/` (8,960 JS LOC) into `internal/lower`. Prerequisite for [08-linking-caches-and-compiler-dag-plan.md](08-linking-caches-and-compiler-dag-plan.md). Starts only after the Plan 06 Task 4.4 stop-rule checkpoint has passed (or the user decided to continue). The `LowerResult` fields and names mirror the JS `src/lower/lower-result.js` from [01-js-side-tables-plan.md](01-js-side-tables-plan.md); this plan's analyses are diffed against JS by the `lower` parity stage in Plan 08 Task 3.4. **Refine exact JS function/line checklists just-in-time after v2.3.0 merges.**  
+**Related:** Follows [02-checker-expressions-statements-and-generics-plan.md](../03-checker/02-checker-expressions-statements-and-generics-plan.md). Split from the original lowering-and-linking plan; ports all 20 files of `src/lower/` (8,960 JS LOC) into `internal/lower`. Prerequisite for [02-linking-caches-and-compiler-dag-plan.md](02-linking-caches-and-compiler-dag-plan.md). Starts only after the `03-checker/02` Task 4.4 stop-rule checkpoint has passed (or the user decided to continue). The `LowerResult` fields and names mirror the JS `src/lower/lower-result.js` from [01-side-tables-scaffolding-plan.md](../01-prep/01-side-tables-scaffolding-plan.md); this plan's analyses are diffed against JS by the `lower` parity stage in `04-lowering/02` Task 3.4. **Refine exact JS function/line checklists just-in-time after v2.3.0 merges.** **Model tier:** Qwen4 (once refined).  
 **Release note:** Ports GoFront's lowering analyses, range-over-func defer ownership, `fmt`/`encoding/json`/`errors.As` code synthesis, and whole-program dead-code elimination into Go with immutable side-table outputs.  
 
 ---
@@ -13,7 +13,7 @@ Build `internal/lower` using an exhaustive typed Go AST walker (replacing dynami
 
 **Done means:**
 - `go test -race -count=5 ./internal/lower/...` passes with deterministic reachability/DCE/synthesis outputs.
-- All generated `fmt`, `encoding/json`, and `errors.As` Go snippets parse and check cleanly with Plan 04–06 packages.
+- All generated `fmt`, `encoding/json`, and `errors.As` Go snippets parse and check cleanly with `02-frontend/05–07` and `03-checker` packages.
 - `node scripts/check-go-layers.js` and `npm run check` pass.
 
 ---
@@ -23,7 +23,7 @@ Build `internal/lower` using an exhaustive typed Go AST walker (replacing dynami
 | Category | Rule | Examples / Members | Reason (Excluded rows) |
 |---|---|---|---|
 | **In scope: core** | Typed AST walker, boxing, escape, ownership (incl. owned-local `append`), captures, bounds/BCE, assign order, function/defer/range-over-func lowering, globals, embedding, local types, `errors.As`, `goTypeName`, `gen-types`, `fmt` formatters (per-kind, blank `_` fields), `json` codecs, whole-program reachability & fixpoint DCE | `internal/lower/*.go` (porting all 20 files of `src/lower/`) | |
-| **Excluded: deferred** | `internal/diag`, `internal/link`, `internal/compiler`, and daemon lowering parity gate | Handled in Plan 08 (Task 3.4: `GOFRONT_PARITY_STAGE=lower` diffs lowered AST + `LowerResult` across the helper-routed suites) | Keeps lowering cleanly separated from caches and multi-package DAG; nearly every test imports `fmt`, so whole-suite lowering parity needs Plan 08's stdlib loader |
+| **Excluded: deferred** | `internal/diag`, `internal/link`, `internal/compiler`, and daemon lowering parity gate | Handled in `04-lowering/02` (Task 3.4: `GOFRONT_PARITY_STAGE=lower` diffs lowered AST + `LowerResult` across the helper-routed suites) | Keeps lowering cleanly separated from caches and multi-package DAG; nearly every test imports `fmt`, so whole-suite lowering parity needs `04-lowering/02`'s stdlib loader |
 
 ---
 
@@ -48,7 +48,7 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 
 ### 2. Invariants & Safety Bounds
 - `internal/lower` sits at Layer 4.
-- Reachability/DCE sets and generated helper lists iterate in the order the JS code produces them, never Go maps (Plan 02 *Deterministic output*): JS `Map`/`Set` iteration becomes `jscompat.OrderedMap`/`OrderedSet`, not a sorted slice, unless the JS code sorts (Plan 02 *JS semantics the Go port must reproduce*).
+- Reachability/DCE sets and generated helper lists iterate in the order the JS code produces them, never Go maps (`01-prep/04` *Deterministic output*): JS `Map`/`Set` iteration becomes `jscompat.OrderedMap`/`OrderedSet`, not a sorted slice, unless the JS code sorts (`01-prep/04` *JS semantics the Go port must reproduce*).
 - Synthesized `fmt`/`json`/`errors.As` Go source and any number or string literal in it is produced with `jscompat.FormatNumber`/`Stringify` where the JS used `String(n)`/`JSON.stringify`, so the generated source (and everything compiled from it) is byte-identical.
 - Zero package-level mutable counters; all state lives on per-compile structs.
 

@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [08-linking-caches-and-compiler-dag-plan.md](08-linking-caches-and-compiler-dag-plan.md) and [10-js-backend-expressions-templ-and-parity-plan.md](10-js-backend-expressions-templ-and-parity-plan.md). Split from the original WASM backend plan; ports ~8,400 JS LOC across `src/backend/wasm/{ir,array-limit,encode,wat,types,module-emitter,prescan,monomorph,method-expr,variadic,globals}.js`. Prerequisite for [12-wasm-emitters-statements-and-expressions-plan.md](12-wasm-emitters-statements-and-expressions-plan.md). **Refine exact JS function/line checklists just-in-time after v2.3.0 merges.**  
+**Related:** Follows [02-linking-caches-and-compiler-dag-plan.md](../04-lowering/02-linking-caches-and-compiler-dag-plan.md) and [02-js-backend-expressions-templ-and-parity-plan.md](../05-js-backend/02-js-backend-expressions-templ-and-parity-plan.md). Split from the original WASM backend plan; ports ~8,400 JS LOC across `src/backend/wasm/{ir,array-limit,encode,wat,types,module-emitter,prescan,monomorph,method-expr,variadic,globals}.js`. Prerequisite for [02-wasm-emitters-statements-and-expressions-plan.md](02-wasm-emitters-statements-and-expressions-plan.md). **Refine exact JS function/line checklists just-in-time after v2.3.0 merges.** **Model tier:** Frontier.  
 **Release note:** Ports GoFront's compact typed WASM IR, dependency-free WasmGC/EH/SIMD binary encoder, deterministic WAT printer, canonical type registry, generics monomorphiser, method expressions, variadics, and global/embed data-segment emitters to Go.  
 
 ---
@@ -23,7 +23,7 @@ Build the non-statement/expression foundation of `internal/backend/wasm` using c
 | Category | Rule | Examples / Members | Reason (Excluded rows) |
 |---|---|---|---|
 | **In scope: core** | Typed IR, `array_limit`, `byte_writer`, `encode`, `wat`, `types` (`wasmTypeKey`), `module_emitter`, `prescan`, `monomorph`, `method_expr`, `variadic`, `globals` | `internal/backend/wasm/{ir,array_limit,byte_writer,encode,wat,types,module_emitter,prescan,monomorph,method_expr,variadic,globals}.go` | |
-| **Excluded: deferred** | Function/statement/expression emitters, builtins/maps/SIMD/natives, multi-package linker, boundary facade, `wasm-opt`, parity gate | Handled in Plans 12–14 | Splits 29k LOC WASM backend into 4 balanced plans |
+| **Excluded: deferred** | Function/statement/expression emitters, builtins/maps/SIMD/natives, multi-package linker, boundary facade, `wasm-opt`, parity gate | Handled in `07-wasm-backend/02–04` | Splits 29k LOC WASM backend into 4 balanced plans |
 
 ---
 
@@ -47,9 +47,9 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 
 ### 2. Invariants & Safety Bounds
 - `internal/backend/wasm` sits at Layer 3 and never imports `internal/backend/js`.
-- `rec` groups, type/function/global/data indices, and export order come from source-ordered or sorted slices, never Go map iteration (Plan 02 *Deterministic output*).
+- `rec` groups, type/function/global/data indices, and export order come from source-ordered or sorted slices, never Go map iteration (`01-prep/04` *Deterministic output*).
 - `encode.go` rejects invalid operands with `InternalCompilerError`.
-- WAT number text (`f32.const`/`f64.const`, `i64` literals) and string/data text are printed exactly as `src/backend/wasm/wat.js` prints them, using `internal/jscompat.FormatNumber` where the JS uses `String(n)`; JS `Map`/`Set` iteration that decides type/function/global order uses `jscompat.OrderedMap`/`OrderedSet` (Plan 02 *JS semantics the Go port must reproduce*). `test/unit/fixtures/wasm/golden.wat` (Plan 13) depends on both.
+- WAT number text (`f32.const`/`f64.const`, `i64` literals) and string/data text are printed exactly as `src/backend/wasm/wat.js` prints them, using `internal/jscompat.FormatNumber` where the JS uses `String(n)`; JS `Map`/`Set` iteration that decides type/function/global order uses `jscompat.OrderedMap`/`OrderedSet` (`01-prep/04` *JS semantics the Go port must reproduce*). `test/unit/fixtures/wasm/golden.wat` (`07-wasm-backend/03`) depends on both.
 
 ### 3. Edge Cases & Error Handling
 - Huge `//go:embed` data segments stream directly into `[]byte` with zero quadratic copies.
