@@ -957,6 +957,7 @@ function emptyNeeds() {
 		simd: null, // array desc carrying vectors across the boundary
 		shared: false, // any shared buffer on the surface
 		hasAny: false, // an `any` value crosses the surface
+		panicTable: false, // the module panics with a value that crosses to the host
 		anyBoxes: [], // `both`/`wasm` structs convertible across an `any` (see below)
 	};
 }
@@ -983,10 +984,31 @@ function collectNeeds(meta) {
 	}
 	if (errors.length > 0)
 		throw new UnsupportedError([...new Set(errors)].join("\n"));
-	if (needs.hasAny) collectAnyBoxes(meta, needs, mod, errors);
+	needs.panicTable = Boolean(mod.panicsCrossTyped);
+	collectCrossingBoxes(meta, needs, mod, errors);
 	for (const desc of needs.ifaces.values())
 		desc.concrete = concreteCandidates(desc, needs, meta, mod);
 	return needs;
+}
+
+// The `any` crossing table is also the typed-panic table: a panic value crosses
+// to the host through the same iface boxes an `any` value uses, so a module that
+// panics with a typed value (not only a message or an error) builds the table
+// even when no `any` crosses the surface.  Without it the host's recover() would
+// only ever see the panic message.  With nothing crossing inbound the table is
+// outbound-only: visiting the boxed structs' fields can register closure
+// callbacks (`__invoke$` imports the host would have to supply) and flip
+// `hasAny`; drop both, since a panic value only leaves the module.
+function collectCrossingBoxes(meta, needs, mod, errors) {
+	const hadAny = needs.hasAny;
+	const funcsBefore = new Set(needs.funcs.keys());
+	if (needs.hasAny || needs.panicTable)
+		collectAnyBoxes(meta, needs, mod, errors);
+	if (needs.panicTable && !hadAny) {
+		for (const key of [...needs.funcs.keys()])
+			if (!funcsBefore.has(key)) needs.funcs.delete(key);
+		needs.hasAny = false;
+	}
 }
 
 // A struct crossing as `any` arrives as a bare JS object that no `ref.test`
@@ -2136,6 +2158,27 @@ export function addBoundaryHelpers(mod, meta) {
 	addAggregateBoundaryHelpers(ctx);
 	addCallableAndGlobalBoundaryHelpers(ctx);
 	addAnyConversionHelpers(ctx);
+
+	// The value of the in-flight panic, for the facade's env.panic: the panic
+	// node is pushed before the import runs, so the top node holds the typed
+	// value the host's recover() must return.  Null when no panic is in flight.
+	const panicGlobal = mod.getPanicGlobalIndex();
+	const panicNode = mod.getPanicNodeTypeIndex();
+	addFunc(
+		"__panic_val",
+		[],
+		["anyref"],
+		[
+			{ op: "global.get", index: panicGlobal },
+			{ op: "ref.is_null" },
+			{ op: "if", blockType: "anyref" },
+			{ op: "ref.null", heapType: "any" },
+			{ op: "else" },
+			{ op: "global.get", index: panicGlobal },
+			{ op: "struct.get", typeIndex: panicNode, fieldIndex: 0 },
+			{ op: "end" },
+		],
+	);
 }
 
 // The `any` crossing table, in `__anytag` order (scalars first): the JS-side
@@ -2195,7 +2238,7 @@ const ANY_EXTRA_SCALARS_OUT = [
 // ends share one marker type.
 function addAnyConversionHelpers(ctx) {
 	const { mod, needs, addFunc, get, getIn, toExt } = ctx;
-	if (!needs.hasAny) return;
+	if (!needs.hasAny && !needs.panicTable) return;
 	// The crossing table, both directions: each scalar kind crosses in as its
 	// iface box (the form a wasm-internal `any` holds, so a type switch or
 	// assertion sees the Go type) and back out as the JS value of that kind.  The
@@ -2940,7 +2983,7 @@ function indent(text, prefix) {
 // survive the built-in mangler: no shorthand destructuring, import keys
 // quoted, helpers prefixed with `__`.
 export const WASM_IMPORTS_JS = `const ${P}MAX = 9007199254740991n;
-function ${P}imports(stringTable, extraEnv, tag, write, toStderr) {
+function ${P}imports(stringTable, extraEnv, tag, write, toStderr, panicConvert) {
 	// Each instance numbers the references fmt_ptr_id is asked about from 1
 	// (the table the JS body of that intrinsic uses).
 	globalThis.__fmtptr = { m: new WeakMap(), n: 1 };
@@ -3003,6 +3046,20 @@ function ${P}imports(stringTable, extraEnv, tag, write, toStderr) {
 			}
 			const err = new Error(str);
 			err.__gfp = true;
+			// The panic node is pushed before this import runs, so the typed
+			// value rides along: the facade's converter reads it from the module
+			// and crosses it like an any value, so the host's recover() returns
+			// the value Go says the program panicked with, not its message.  A
+			// value that cannot cross leaves the message-only panic.
+			if (typeof panicConvert === "function") {
+				try {
+					const v = panicConvert();
+					if (v !== undefined) err.pv = { v };
+				} catch {
+					// The converter could not run (a start-function panic, before
+					// the exports are bound): the message stands, as before.
+				}
+			}
 			throw err;
 		},
 		"str": (i) => stringTable[i] ?? "",
@@ -3283,12 +3340,12 @@ async function ${P}instantiate(imports) {
 	return WebAssembly.instantiate(await ${P}fetch(url), imports);
 }
 let ${P}flushOut = () => {};
-async function ${P}load(stringTable, extraEnv) {
+async function ${P}load(stringTable, extraEnv, panicConvert) {
 	if (typeof WebAssembly === "undefined" || typeof WebAssembly.Tag !== "function") {
 		throw new Error("GoFront: this runtime lacks the WebAssembly GC / exception support required by app.wasm");
 	}
 	const tag = new WebAssembly.Tag({ "parameters": ["externref"] });
-	const imports = ${P}imports(stringTable, extraEnv, tag, (s) => console.log(s), true);
+	const imports = ${P}imports(stringTable, extraEnv, tag, (s) => console.log(s), true, panicConvert);
 	// Panics arrive as plain JS Errors thrown by env.panic (also from the
 	// start function while package-level initializers run), so exports are
 	// returned raw: no try/catch wrapper, which keeps JS→wasm calls inlinable.
@@ -3412,8 +3469,22 @@ export function generateFacade(
 			`${P}env["__invoke$${key}"] = (${sig}) => { try { ${body} } catch (__e) { if (__w && __w.__push_panic && !(__e && __e.__gfp === true)) { __w.__push_panic(__e.message ?? String(__e)); try { __e.__gfp = true; } catch {} } throw __e; } };`,
 		);
 	}
+	// The typed panic value for env.panic: the module's in-flight panic node
+	// holds the value, and the host's recover() must return it as Go does.  An
+	// error crosses as its error handle (chain and dynamic type intact, Task
+	// 7.1); a primitive crosses as itself; any other value only when the `any`
+	// crossing table knows its type.  A value the facade cannot type leaves the
+	// message-only panic, whose text already carries the value as Go prints it.
+	out.push(`function ${P}panicConvert() {
+	const v = __w.__panic_val();
+	if (v === null || v === undefined) return undefined;
+	if (typeof v === "object" && typeof __w.__is_error === "function" && __w.__is_error(v)) return ${P}errout(v);
+	if (typeof v !== "object") return v;
+	if (typeof __w.__anytag !== "function" || __w.__anytag(v) === 0) return undefined;
+	return ${P}anyout(v);
+}`);
 	out.push(
-		`const __w = await ${P}load(${JSON.stringify(stringTable)}, ${P}env);`,
+		`const __w = await ${P}load(${JSON.stringify(stringTable)}, ${P}env, ${P}panicConvert);`,
 	);
 
 	for (const [name, { info, fields }] of needs.structs) {
@@ -3941,7 +4012,7 @@ ${backLines.join("\n")}
 // the handle of the ref — and the marker a tagged js nil pointer.  A class the
 // bundle never emits is skipped at build time, so its value keeps crossing raw.
 function genAnyConversions(out, needs) {
-	if (!needs.hasAny) {
+	if (!needs.hasAny && !needs.panicTable) {
 		out.push(
 			`function ${P}anyin(v) { return v === undefined ? null : v; }
 function ${P}anyout(v) { return v; }

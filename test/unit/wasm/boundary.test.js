@@ -5724,3 +5724,228 @@ test("errors.As does not match a value-form error against a pointer target", asy
 	const res = await runErrFormSuite("CaseAsValueAsPtr");
 	assertEqual(res.lines.join("\n"), "false");
 });
+
+// ── Hardening 2 phase 7: typed panic values ──
+//
+// A panic value crossing the facade keeps its Go type: the consumer's
+// recover() gets the value, not its message.  An error keeps its chain
+// (`errors.Is` holds against the wrapped sentinel), a scalar keeps its type
+// (`r.(int)` is 42), a struct keeps its dynamic type (`r.(w.T)` sees the
+// fields), and a plain string is recovered as the string it is.  An
+// unrecovered panic still reports its value's text.
+
+const PANIC_W = `//gofront:target wasm
+package w
+
+import (
+	"errors"
+	"fmt"
+)
+
+var ErrNotFound = errors.New("not found")
+
+type T struct{ X int }
+
+func Wrap() error { return fmt.Errorf("x: %w", ErrNotFound) }
+
+func BoomErr() { panic(Wrap()) }
+func BoomInt() { panic(42) }
+func BoomT() { panic(T{X: 7}) }
+func BoomStr() { panic("s") }
+func BoomUnrec() { panic(42) }
+`;
+
+const PANIC_MAIN = `package main
+
+import (
+	"./w"
+	"errors"
+	"fmt"
+)
+
+func CaseErr() {
+	defer func() {
+		if r := recover(); r != nil {
+			err, ok := r.(error)
+			fmt.Println(ok)
+			if ok {
+				fmt.Println(err.Error())
+				fmt.Println(errors.Is(err, w.ErrNotFound))
+			}
+		}
+	}()
+	w.BoomErr()
+}
+
+func CaseInt() {
+	defer func() {
+		if r := recover(); r != nil {
+			v, ok := r.(int)
+			fmt.Println(ok, v)
+		}
+	}()
+	w.BoomInt()
+}
+
+func CaseT() {
+	defer func() {
+		if r := recover(); r != nil {
+			v, ok := r.(w.T)
+			fmt.Println(ok)
+			if ok {
+				fmt.Println(v.X)
+			}
+		}
+	}()
+	w.BoomT()
+}
+
+func CaseStr() {
+	defer func() {
+		if r := recover(); r != nil {
+			v, ok := r.(string)
+			fmt.Println(ok, v)
+		}
+	}()
+	w.BoomStr()
+}
+
+func CaseUnrec() { w.BoomUnrec() }
+
+func main() {}
+`;
+
+const runPanicSuite = lazyHybridProjectSuite(
+	{ "w/w.go": PANIC_W, "main.go": PANIC_MAIN },
+	{
+		exports: ["CaseErr", "CaseInt", "CaseT", "CaseStr", "CaseUnrec"],
+	},
+);
+
+test("a panic error recovered across the facade keeps its type and chain (Task 7.2)", async () => {
+	const res = await runPanicSuite("CaseErr");
+	assertEqual(res.lines.join("\n"), "true\nx: not found\ntrue");
+});
+
+test("panic(42) recovered across the facade asserts as int (Task 7.2)", async () => {
+	const res = await runPanicSuite("CaseInt");
+	assertEqual(res.lines.join("\n"), "true 42");
+});
+
+test("a panicked wasm struct recovered across the facade keeps its type (Task 7.2)", async () => {
+	const res = await runPanicSuite("CaseT");
+	assertEqual(res.lines.join("\n"), "true\n7");
+});
+
+test('panic("s") is recovered as the string it is (Task 7.2)', async () => {
+	const res = await runPanicSuite("CaseStr");
+	assertEqual(res.lines.join("\n"), "true s");
+});
+
+test("an unrecovered panic still reports its value", async () => {
+	let caught = null;
+	try {
+		await runPanicSuite("CaseUnrec");
+	} catch (e) {
+		caught = e;
+	}
+	assert(caught !== null, "expected the panic to surface");
+	assertEqual(caught.message, "42");
+});
+
+// A type switch can build a value's iface box before the value itself is
+// boxed, so the box carries the case's bare type expression.  An unrecovered
+// panic whose value lives in such a box must still report the value, not
+// `[panic object]`.
+
+const PANIC_TSBOX_W = `//gofront:target wasm
+package w
+
+func BoomTyped(v any) {
+	switch v.(type) {
+	case int:
+	}
+	panic(v)
+}
+`;
+
+const PANIC_TSBOX_MAIN = `package main
+
+import (
+	"./w"
+)
+
+func CaseTsBox() { w.BoomTyped(42) }
+
+func main() {}
+`;
+
+const runPanicTsBoxSuite = lazyHybridProjectSuite(
+	{ "w/w.go": PANIC_TSBOX_W, "main.go": PANIC_TSBOX_MAIN },
+	{ exports: ["CaseTsBox"] },
+);
+
+test("an unrecovered panic reports its value when a type switch built its box (Task 7.2)", async () => {
+	let caught = null;
+	try {
+		await runPanicTsBoxSuite("CaseTsBox");
+	} catch (e) {
+		caught = e;
+	}
+	assert(caught !== null, "expected the panic to surface");
+	assertEqual(caught.message, "42");
+});
+
+// Comparing two `any` values whose dynamic type is uncomparable (a struct
+// with a slice field) panics in Go.  A struct that crosses the surface only
+// through an `any` parameter gets its iface box from the crossing table with
+// no underlying type attached, and that box must still be seen as
+// uncomparable.
+
+const UNCOMPARABLE_W = `//gofront:target wasm
+package w
+
+type S struct{ Items []int }
+
+func Take(v any) {}
+
+func Cmp() bool {
+	var a any = S{Items: []int{1}}
+	var b any = S{Items: []int{2}}
+	return a == b
+}
+`;
+
+const UNCOMPARABLE_MAIN = `package main
+
+import (
+	"./w"
+	"fmt"
+)
+
+func CaseTake() { w.Take(w.S{Items: []int{1}}) }
+
+func CaseCmp() {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Println(r)
+		}
+	}()
+	fmt.Println(w.Cmp())
+}
+
+func main() {}
+`;
+
+const runUncomparableSuite = lazyHybridProjectSuite(
+	{ "w/w.go": UNCOMPARABLE_W, "main.go": UNCOMPARABLE_MAIN },
+	{ exports: ["CaseTake", "CaseCmp"] },
+);
+
+test("comparing any values holding an uncomparable wasm struct panics as Go does (Task 7.2)", async () => {
+	const res = await runUncomparableSuite("CaseCmp");
+	assertEqual(
+		res.lines.join("\n"),
+		"runtime error: comparing uncomparable type",
+	);
+});

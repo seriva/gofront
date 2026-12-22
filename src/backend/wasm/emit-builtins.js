@@ -1962,10 +1962,21 @@ export class BuiltinsEmitter {
 	// a box `printpanicval` shows by address or `[panic object]`.
 	_panicBoxKind(box) {
 		// An untyped constant is boxed under its untyped kind (`panic(42)`).
+		// A type switch or assertion can box a kind under its bare type
+		// expression (`case int:`): a universe name is the basic kind itself,
+		// and a user name resolves through the checker's table like a named
+		// type, so it prints with its name.
+		const goType =
+			box.goType.kind === "TypeName"
+				? (this.mod.checker?.types?.get(box.goType.name) ?? {
+						kind: "basic",
+						name: box.goType.name,
+					})
+				: box.goType;
 		const base =
-			box.goType.kind === "untyped"
-				? { kind: "basic", name: box.goType.base }
-				: namedBase(box.goType, this.mod.checker);
+			goType.kind === "untyped"
+				? { kind: "basic", name: goType.base }
+				: namedBase(goType, this.mod.checker);
 		const name = base?.kind === "basic" ? base.name : null;
 		if (name === "bool") return "bool";
 		if (name === "string") return "string";

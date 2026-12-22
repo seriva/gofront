@@ -345,7 +345,7 @@ Requires hardening Phases 5–6 (`anyin`/`anyout` crossing table), which merge b
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js`: `errors.Is(err, w.ErrNotFound)` through `%w`; `errors.Unwrap`; `errors.Join` plus `errors.Is`; `errors.As(err, &pe)` with `*w.PathError` and with a value-receiver type; the unwrapped-error control
   - Done when: the R5 error rows pass
-- [ ] Task 7.2: Typed panic values
+- [x] Task 7.2: Typed panic values
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js`: `panic(err)` recovered in the consumer → `r.(error)` succeeds and `errors.Is` holds; `panic(42)` → `r.(int)` is `42`; `panic(w.T{…})`; the `panic("s")` control; an unrecovered panic still reports `panic: …` with the value
   - Done when: the R5 panic rows pass

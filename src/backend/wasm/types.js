@@ -1205,8 +1205,12 @@ export function isUnhashableGoType(goType, checker = null, seen = new Set()) {
 			return isUnhashableGoType(resolved, checker, seen);
 		}
 	}
-	if (goType.kind === "named" && goType.underlying) {
-		return isUnhashableGoType(goType.underlying, checker, seen);
+	if (goType.kind === "named") {
+		// A bare `{ kind: "named", name }` (iface boxes, method receivers) carries
+		// no underlying; resolve it through the checker so a named struct with an
+		// unhashable field is still caught.
+		const underlying = goType.underlying ?? namedUnderlying(goType, checker);
+		if (underlying) return isUnhashableGoType(underlying, checker, seen);
 	}
 	return false;
 }
