@@ -355,7 +355,7 @@ Requires hardening Phases 5–6 (`anyin`/`anyout` crossing table), which merge b
   - Done when: the docs match Tasks 7.1–7.2
 
 ### Phase 8: One flag parser for the CLI
-- [ ] Task 8.1: `parseFlags` and `UsageError`
+- [x] Task 8.1: `parseFlags` and `UsageError`
   - Files: `src/cli/flags.js`, `src/cli/cli-core.js`
   - Test: `test/unit/cli/cli-core.test.js`: spec parsing of `-x v`, `-x=v`, `--x`, repeats, `--` ending flags, `--target js`/`--target=js`/`--js-only`, the unknown-flag error and the missing-value error
   - Done when: the helper passes and `parseBuildArgs`/`parseCheckArgs` use it

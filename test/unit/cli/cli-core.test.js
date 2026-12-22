@@ -49,6 +49,7 @@ import {
 	ms,
 	stamp,
 } from "../../../src/cli/colors.js";
+import { parseFlags, UsageError } from "../../../src/cli/flags.js";
 import {
 	clearParseCache,
 	compileDir as compileDirCached,
@@ -459,6 +460,132 @@ test("parseDevArgs: no -o leaves outputFile undefined (project default)", () => 
 	assertEqual(o.port, 4000);
 	assertEqual(parseDevArgs(["-o", "out/app.js"]).outputFile, "out/app.js");
 	assertEqual(parseDevArgs(["--output", "x.js"]).outputFile, "x.js");
+});
+
+section("cli-core — parseFlags & UsageError");
+
+const FLAG_SPEC = [
+	{ name: "x", takesValue: true },
+	{ name: "y" },
+	{ name: "out-dir", alias: ["o", "out"], takesValue: true },
+	{ name: "tag", takesValue: true, repeat: true },
+];
+
+test("parseFlags reads -x v, -x=v, --x v and --x=v", () => {
+	assertEqual(parseFlags(["-x", "v"], FLAG_SPEC).flags.x, "v");
+	assertEqual(parseFlags(["-x=v"], FLAG_SPEC).flags.x, "v");
+	assertEqual(parseFlags(["--x", "v"], FLAG_SPEC).flags.x, "v");
+	assertEqual(parseFlags(["--x=v"], FLAG_SPEC).flags.x, "v");
+	// The value is everything after the first '=', like -run=a=b.
+	assertEqual(parseFlags(["--x=a=b"], FLAG_SPEC).flags.x, "a=b");
+	assertEqual(parseFlags(["-x="], FLAG_SPEC).flags.x, "");
+});
+
+test("parseFlags: -y and --y are the same boolean flag", () => {
+	assertEqual(parseFlags(["--y"], FLAG_SPEC).flags.y, true);
+	assertEqual(parseFlags(["-y"], FLAG_SPEC).flags.y, true);
+	assertEqual(parseFlags(["-y", "-y"], FLAG_SPEC).flags.y, true);
+	assertEqual(parseFlags([], FLAG_SPEC).flags.y, undefined);
+});
+
+test("parseFlags: aliases bind one flag under its canonical name", () => {
+	assertEqual(parseFlags(["-o", "dist"], FLAG_SPEC).flags["out-dir"], "dist");
+	assertEqual(
+		parseFlags(["--out", "dist"], FLAG_SPEC).flags["out-dir"],
+		"dist",
+	);
+	assertEqual(
+		parseFlags(["--out-dir=dist"], FLAG_SPEC).flags["out-dir"],
+		"dist",
+	);
+});
+
+test("parseFlags: repeat collects every occurrence into an array", () => {
+	assertEqual(
+		parseFlags(["-tag", "a", "-tag", "b"], FLAG_SPEC).flags.tag.join(),
+		"a,b",
+	);
+	assertEqual(
+		parseFlags(["--tag=a", "--tag=b"], FLAG_SPEC).flags.tag.join(),
+		"a,b",
+	);
+	assertEqual(parseFlags(["-tag", "a"], FLAG_SPEC).flags.tag.join(), "a");
+	assertEqual(parseFlags([], FLAG_SPEC).flags.tag, undefined);
+});
+
+test("parseFlags: positionals keep order and -- ends flag parsing", () => {
+	const mixed = parseFlags(["src", "-x", "v", "extra"], FLAG_SPEC);
+	assertEqual(mixed.flags.x, "v");
+	assertEqual(mixed.positionals.join(), "src,extra");
+	const after = parseFlags(["--", "-x", "v", "src"], FLAG_SPEC);
+	assertEqual(after.flags.x, undefined);
+	assertEqual(after.positionals.join(), "-x,v,src");
+	assertEqual(parseFlags(["dir", "--"], FLAG_SPEC).positionals.join(), "dir");
+});
+
+test("parseFlags: a value flag takes the next argument even when it looks like a flag", () => {
+	assertEqual(parseFlags(["-x", "--y"], FLAG_SPEC).flags.x, "--y");
+	assertEqual(parseFlags(["-x", "-y"], FLAG_SPEC).flags.x, "-y");
+});
+
+test("parseFlags: unknown flag and missing value are UsageErrors with Go's wording", () => {
+	assertThrows(
+		() => parseFlags(["--bogus"], FLAG_SPEC),
+		"flag provided but not defined: -bogus",
+	);
+	assertThrows(
+		() => parseFlags(["-x"], FLAG_SPEC),
+		"flag needs an argument: -x",
+	);
+	assertThrows(
+		() => parseFlags(["--out-dir"], FLAG_SPEC),
+		"flag needs an argument: -out-dir",
+	);
+	let err;
+	try {
+		parseFlags(["--bogus"], FLAG_SPEC);
+	} catch (e) {
+		err = e;
+	}
+	assert(err instanceof UsageError, "expected a UsageError instance");
+});
+
+test("parseBuildArgs / parseCheckArgs use the shared parser", () => {
+	// --target spellings through the new parser, with the old validation.
+	assertEqual(parseBuildArgs(["--target=js"]).forceTarget, "js");
+	assertEqual(parseBuildArgs(["src", "--js-only"]).targetDir, "src");
+	assertEqual(parseBuildArgs(["src", "--js-only"]).forceTarget, "js");
+	assertEqual(parseCheckArgs(["--target=js", "src"]).targetDir, "src");
+	assertEqual(parseCheckArgs(["--target=js"]).forceTarget, "js");
+	assertThrows(
+		() => parseBuildArgs(["--target", "wasm"]),
+		"unsupported --target 'wasm'",
+	);
+	// Unknown flags and missing values are usage errors, not ignored.
+	assertThrows(
+		() => parseBuildArgs(["--bogus"]),
+		"flag provided but not defined: -bogus",
+	);
+	assertThrows(
+		() => parseBuildArgs(["src", "-o"]),
+		"flag needs an argument: -o",
+	);
+	assertThrows(
+		() => parseBuildArgs(["--target"]),
+		"flag needs an argument: -target",
+	);
+	assertThrows(
+		() => parseCheckArgs(["-x", "dir"]),
+		"flag provided but not defined: -x",
+	);
+	assertThrows(
+		() => parseCheckArgs(["--target"]),
+		"flag needs an argument: -target",
+	);
+	// -o consumes its value; later positionals stay positionals.
+	const b = parseBuildArgs(["src", "-o", "dist", "extra"]);
+	assertEqual(b.outDir, "dist");
+	assertEqual(b.targetDir, "src");
 });
 
 section("cli-core — assetExtensions");

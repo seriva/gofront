@@ -31,6 +31,7 @@ import {
 } from "../compiler.js";
 import { copyAssets } from "./asset-manager.js";
 import { colors, formatDiagnostic, log, ms, stamp } from "./colors.js";
+import { parseFlags } from "./flags.js";
 import { minify } from "./minifier.js";
 import { loadProjectConfig } from "./project-config.js";
 
@@ -90,6 +91,12 @@ export function runCompile(inputPath, isDir, options) {
 	});
 }
 
+function unsupportedTargetError(value) {
+	return new Error(
+		`unsupported --target '${value}' (only 'js' is supported; package targets come from //gofront:target directives or gofront.json "targets")`,
+	);
+}
+
 // `--js-only` / `--target js` compile every package to JavaScript (A/B
 // benchmarking, fallback builds for browsers without WasmGC).
 export function parseTargetFlag(argv) {
@@ -103,13 +110,21 @@ export function parseTargetFlag(argv) {
 					? arg.slice("--target=".length)
 					: null;
 		if (value === null || value === undefined) continue;
-		if (value !== "js")
-			throw new Error(
-				`unsupported --target '${value}' (only 'js' is supported; package targets come from //gofront:target directives or gofront.json "targets")`,
-			);
+		if (value !== "js") throw unsupportedTargetError(value);
 		return "js";
 	}
 	return null;
+}
+
+// The same rule for parsers that read the target flag through `parseFlags`:
+// `--js-only` forces JS, `--target js` is its alias, anything else is
+// rejected, and an absent flag leaves the package directives in charge.
+function forceTargetFromFlags(flags) {
+	if (flags["js-only"]) return "js";
+	const target = flags.target;
+	if (target === undefined) return null;
+	if (target !== "js") throw unsupportedTargetError(target);
+	return "js";
 }
 
 // Per-package target overrides from `gofront.json` (`"targets": { "engine/physics": "wasm" }`).
@@ -579,11 +594,15 @@ function detectProject(dir = ".") {
 
 // ── check command ─────────────────────────────────────────────
 
+// `check` documents no flags beside the target ones; unknown flags are
+// usage errors.
+const CHECK_FLAGS = [{ name: "target", takesValue: true }, { name: "js-only" }];
+
 export function parseCheckArgs(argv) {
-	const positional = stripTargetFlag(argv).filter((a) => !a.startsWith("-"));
+	const { flags, positionals } = parseFlags(argv, CHECK_FLAGS);
 	return {
-		targetDir: positional[0] ?? ".",
-		forceTarget: parseTargetFlag(argv),
+		targetDir: positionals[0] ?? ".",
+		forceTarget: forceTargetFromFlags(flags),
 	};
 }
 
@@ -682,45 +701,42 @@ export function handleCheck(targetDir = ".", options = {}) {
 
 // ── build command ─────────────────────────────────────────────
 
+// Every flag `gofront build` documents (HELP_TEXT, docs/usage.md) plus the
+// spellings the parser already accepted; unknown flags are usage errors.
+const BUILD_FLAGS = [
+	{ name: "target", takesValue: true },
+	{ name: "js-only" },
+	{ name: "out-dir", alias: ["o", "out"], takesValue: true },
+	{ name: "pwa" },
+	{ name: "source-map" },
+	{ name: "minify" },
+	{ name: "no-minify" },
+	{ name: "no-mangle" },
+	{ name: "emit-wat" },
+	{ name: "release" },
+	{ name: "wasm-opt" },
+	{ name: "no-wasm-opt" },
+	{ name: "no-natives" },
+];
+
 export function parseBuildArgs(argv) {
-	let outDir = null;
-	const positional = [];
-	const pwa = argv.includes("--pwa");
-	const sourceMap = argv.includes("--source-map");
-	const noMinify = argv.includes("--no-minify");
-	const noMangle = argv.includes("--no-mangle");
-	const emitWat = argv.includes("--emit-wat");
-	const release = argv.includes("--release");
-	const noWasmOpt = argv.includes("--no-wasm-opt");
-	const wasmOpt = !noWasmOpt && (argv.includes("--wasm-opt") || release);
-	const forceTarget = parseTargetFlag(argv);
-	const natives = !argv.includes("--no-natives");
-
-	for (let i = 0; i < argv.length; i++) {
-		const arg = argv[i];
-		if (arg === "-o" || arg === "--out-dir" || arg === "--out") {
-			outDir = argv[++i] ?? null;
-		} else if (arg.startsWith("--out-dir=")) {
-			outDir = arg.slice(arg.indexOf("=") + 1);
-		} else if (arg === "--target") {
-			i++;
-		} else if (!arg.startsWith("-")) {
-			positional.push(arg);
-		}
-	}
-
+	const { flags, positionals } = parseFlags(argv, BUILD_FLAGS);
+	const noMinify = flags["no-minify"] === true;
+	const noMangle = flags["no-mangle"] === true;
+	const release = flags.release === true;
 	return {
-		targetDir: positional[0] ?? ".",
-		outDir,
-		pwa,
-		sourceMap,
-		emitWat,
+		targetDir: positionals[0] ?? ".",
+		outDir: flags["out-dir"] ?? null,
+		pwa: flags.pwa === true,
+		sourceMap: flags["source-map"] === true,
+		emitWat: flags["emit-wat"] === true,
 		minify: !noMinify,
 		mangle: !noMangle && !noMinify,
 		release,
-		wasmOpt,
-		natives,
-		forceTarget,
+		wasmOpt:
+			flags["no-wasm-opt"] !== true && (flags["wasm-opt"] === true || release),
+		natives: flags["no-natives"] !== true,
+		forceTarget: forceTargetFromFlags(flags),
 	};
 }
 
