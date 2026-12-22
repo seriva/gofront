@@ -5420,3 +5420,152 @@ test("the both-target control calls the same methods through their JS class", as
 	const fn = await runBoth("CaseFunc");
 	assertEqual(fn.lines.join("\n"), "7");
 });
+
+// ── Hardening 2 phase 7: errors keep Unwrap and their dynamic type ──
+//
+// A wasm error crossing the facade keeps its chain and its dynamic type: the
+// facade error carries a bound `Unwrap` (single and joined forms), so
+// `errors.Is`/`Unwrap` walk it, and the error is wrapped in the handle class
+// of its dynamic type, so `errors.As` and type assertions match.  An unwrapped
+// error's message and nil Unwrap stay correct.
+
+const ERRORS_W = `//gofront:target wasm
+package w
+
+import (
+	"errors"
+	"fmt"
+)
+
+var ErrNotFound = errors.New("not found")
+
+type PathError struct {
+	Path string
+	Err  error
+}
+
+func (e *PathError) Error() string { return fmt.Sprintf("open %s: %v", e.Path, e.Err) }
+
+type ValueErr struct{}
+
+func (e ValueErr) Error() string { return "value error" }
+
+func Wrap() error { return fmt.Errorf("x: %w", ErrNotFound) }
+func WrapPath() error { return &PathError{Path: "/a", Err: ErrNotFound} }
+func WrapValue() error { return ValueErr{} }
+func Joined() error { return errors.Join(ErrNotFound, errors.New("second")) }
+func Plain() error { return errors.New("plain") }
+`;
+
+const ERRORS_MAIN = `package main
+
+import (
+	"errors"
+	"fmt"
+
+	"./w"
+)
+
+func CaseIsWrapped() {
+	fmt.Println(errors.Is(w.Wrap(), w.ErrNotFound))
+}
+
+func CaseUnwrap() {
+	fmt.Println(errors.Unwrap(w.Wrap()))
+}
+
+func CaseUnwrapPlain() {
+	fmt.Println(errors.Unwrap(w.Plain()))
+}
+
+func CaseJoinIs() {
+	fmt.Println(errors.Is(w.Joined(), w.ErrNotFound))
+}
+
+func CaseJoinUnwrap() {
+	fmt.Println(errors.Unwrap(w.Joined()))
+}
+
+func CaseAsPtr() {
+	var pe *w.PathError
+	fmt.Println(errors.As(w.WrapPath(), &pe), pe)
+}
+
+func CaseAsMiss() {
+	var pe *w.PathError
+	fmt.Println(errors.As(w.Wrap(), &pe))
+}
+
+func CaseAsValue() {
+	var v w.ValueErr
+	fmt.Println(errors.As(w.WrapValue(), &v))
+}
+
+func CasePlainError() {
+	fmt.Println(w.Plain().Error())
+}
+
+func main() {}
+`;
+
+const runErrorsSuite = lazyHybridProjectSuite(
+	{ "w/w.go": ERRORS_W, "main.go": ERRORS_MAIN },
+	{
+		exports: [
+			"CaseIsWrapped",
+			"CaseUnwrap",
+			"CaseUnwrapPlain",
+			"CaseJoinIs",
+			"CaseJoinUnwrap",
+			"CaseAsPtr",
+			"CaseAsMiss",
+			"CaseAsValue",
+			"CasePlainError",
+		],
+	},
+);
+
+test("errors.Is sees through %w wrapping across the facade", async () => {
+	const res = await runErrorsSuite("CaseIsWrapped");
+	assertEqual(res.lines.join("\n"), "true");
+});
+
+test("errors.Unwrap returns the wrapped error across the facade", async () => {
+	const res = await runErrorsSuite("CaseUnwrap");
+	assertEqual(res.lines.join("\n"), "not found");
+});
+
+test("errors.Unwrap of an unwrapped error is nil", async () => {
+	const res = await runErrorsSuite("CaseUnwrapPlain");
+	assertEqual(res.lines.join("\n"), "<nil>");
+});
+
+test("errors.Is walks errors.Join across the facade", async () => {
+	const res = await runErrorsSuite("CaseJoinIs");
+	assertEqual(res.lines.join("\n"), "true");
+});
+
+test("errors.Unwrap of a joined error is nil (only the single form unwraps)", async () => {
+	const res = await runErrorsSuite("CaseJoinUnwrap");
+	assertEqual(res.lines.join("\n"), "<nil>");
+});
+
+test("errors.As matches *PathError across the facade", async () => {
+	const res = await runErrorsSuite("CaseAsPtr");
+	assertEqual(res.lines.join("\n"), "true open /a: not found");
+});
+
+test("errors.As does not match a chain without the target type", async () => {
+	const res = await runErrorsSuite("CaseAsMiss");
+	assertEqual(res.lines.join("\n"), "false");
+});
+
+test("errors.As matches a value-receiver type across the facade", async () => {
+	const res = await runErrorsSuite("CaseAsValue");
+	assertEqual(res.lines.join("\n"), "true");
+});
+
+test("an unwrapped error still reports its message", async () => {
+	const res = await runErrorsSuite("CasePlainError");
+	assertEqual(res.lines.join("\n"), "plain");
+});

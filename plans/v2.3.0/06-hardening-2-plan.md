@@ -341,7 +341,7 @@ Probes: batch runners under the session scratchpad compiled each snippet with `n
 
 ### Phase 7: Errors and panics across the facade
 Requires hardening Phases 5–6 (`anyin`/`anyout` crossing table), which merge before this plan starts.
-- [ ] Task 7.1: Errors keep `Unwrap` and their dynamic type
+- [x] Task 7.1: Errors keep `Unwrap` and their dynamic type
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js`: `errors.Is(err, w.ErrNotFound)` through `%w`; `errors.Unwrap`; `errors.Join` plus `errors.Is`; `errors.As(err, &pe)` with `*w.PathError` and with a value-receiver type; the unwrapped-error control
   - Done when: the R5 error rows pass

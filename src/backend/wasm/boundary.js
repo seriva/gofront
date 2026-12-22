@@ -1797,6 +1797,164 @@ function addCallableAndGlobalBoundaryHelpers(ctx) {
 			["i32"],
 			refTestChain(errCandidates, () => 1),
 		);
+
+		// The dynamic type of an error, for the facade: `__err_tag` returns the
+		// 1-based index of the concrete type the value holds among the exported
+		// structs that implement `error`, so `errout` can hand JS the handle class
+		// of the dynamic type and the lowered type assertions (`instanceof`)
+		// succeed.  A struct *value* crosses in an interface as its one-field iface
+		// box (`*T` is the bare struct ref), so both forms get a tag pointing at
+		// the same class, and `__err_unbox` hands back the struct ref inside a box
+		// — the form the handle class works with.  The facade reads the same list
+		// off `meta._errTagStructs`.
+		const errTagStructs = [];
+		const errTagSeen = new Set();
+		for (const c of mod.findInterfaceCandidates(null, "Error")) {
+			if (typeof c.recvTypeName !== "string") continue;
+			const key = c.recvTypeName.replaceAll(".", "$");
+			const entry = needs.structs.get(key);
+			if (!entry || entry.info.pkgTarget === "both") continue;
+			if (errTagSeen.has(c.testTypeIndex)) continue;
+			errTagSeen.add(c.testTypeIndex);
+			errTagStructs.push({
+				key,
+				typeIndex: c.testTypeIndex,
+				boxed: c.isBoxedValue === true,
+			});
+		}
+		if (errTagStructs.length > 0) {
+			meta._errTagStructs = errTagStructs;
+			addFunc(
+				"__err_tag",
+				[EXT],
+				["i32"],
+				refTestChain(
+					errTagStructs.map((s) => s.typeIndex),
+					(i) => i + 1,
+				),
+			);
+			const boxed = errTagStructs.filter((s) => s.boxed);
+			if (boxed.length > 0) {
+				const body = [];
+				for (const s of boxed) {
+					body.push(
+						get(0),
+						{ op: "any.convert_extern" },
+						{ op: "ref.test", typeIndex: s.typeIndex },
+						{ op: "if", blockType: "void" },
+						get(0),
+						{ op: "any.convert_extern" },
+						{ op: "ref.cast_null", typeIndex: s.typeIndex },
+						{ op: "struct.get", typeIndex: s.typeIndex, fieldIndex: 0 },
+						{ op: "extern.convert_any" },
+						{ op: "return" },
+						{ op: "end" },
+					);
+				}
+				body.push(get(0));
+				addFunc("__err_unbox", [EXT], [EXT], body);
+			}
+		}
+
+		// `errors.Is`/`Unwrap`/`As` walk an error chain and assert its dynamic type
+		// from JS, but the facade error is a message-only wrapper over the wasm ref.
+		// Expose the chain: `__err_unwrap_kind` reports whether the value's `Unwrap`
+		// is the single-`error` or `[]error` form (1 vs 2, 0 when there is none), and
+		// `__err_unwrap` calls the single form and hands the unwrapped error back.
+		const unwrapCands = mod.findInterfaceCandidates(null, "Unwrap");
+		if (unwrapCands.length > 0) {
+			const isMultiUnwrap = (c) => {
+				const r0 = mod.funcReturnTypesByIdx.get(c.funcIndex)?.[0];
+				return (
+					typeof r0 === "object" &&
+					r0 !== null &&
+					typeof r0.typeIndex === "number" &&
+					mod.sliceTypesByIndex?.has(r0.typeIndex)
+				);
+			};
+			addFunc(
+				"__err_unwrap_kind",
+				[EXT],
+				["i32"],
+				refTestChain(
+					unwrapCands.map((c) => c.testTypeIndex),
+					(i) => (isMultiUnwrap(unwrapCands[i]) ? 2 : 1),
+				),
+			);
+			const single = unwrapCands.filter((c) => !isMultiUnwrap(c));
+			if (single.length > 0) {
+				const body = [];
+				for (const c of single) {
+					const resW = mod.funcReturnTypesByIdx.get(c.funcIndex)?.[0];
+					body.push(
+						get(0),
+						{ op: "any.convert_extern" },
+						{ op: "ref.test", typeIndex: c.testTypeIndex },
+						{ op: "if", blockType: "void" },
+						...getIn(0, c.targetParamTypes[0]),
+						{ op: "call", funcIndex: c.funcIndex },
+						...toExt(resW ?? "anyref"),
+						{ op: "return" },
+						{ op: "end" },
+					);
+				}
+				body.push({ op: "ref.null", heapType: "extern" });
+				addFunc("__err_unwrap", [EXT], [EXT], body);
+			}
+			const multi = unwrapCands.filter(isMultiUnwrap);
+			if (multi.length > 0) {
+				// Every `Unwrap() []error` shares the same slice struct, so one set of
+				// locals serves all candidates.
+				const r0 = mod.funcReturnTypesByIdx.get(multi[0].funcIndex)?.[0];
+				const sliceInfo = mod.sliceTypesByIndex.get(r0.typeIndex);
+				const arrTI = sliceInfo.arrInfo.typeIndex;
+				const lenBody = [];
+				for (const c of multi) {
+					lenBody.push(
+						get(0),
+						{ op: "any.convert_extern" },
+						{ op: "ref.test", typeIndex: c.testTypeIndex },
+						{ op: "if", blockType: "void" },
+						...getIn(0, c.targetParamTypes[0]),
+						{ op: "call", funcIndex: c.funcIndex },
+						{ op: "struct.get", typeIndex: r0.typeIndex, fieldIndex: 2 },
+						{ op: "return" },
+						{ op: "end" },
+					);
+				}
+				lenBody.push({ op: "i32.const", value: 0 });
+				addFunc("__err_unwrap_multi_len", [EXT], ["i32"], lenBody);
+				const getBody = [];
+				for (const c of multi) {
+					getBody.push(
+						get(0),
+						{ op: "any.convert_extern" },
+						{ op: "ref.test", typeIndex: c.testTypeIndex },
+						{ op: "if", blockType: "void" },
+						...getIn(0, c.targetParamTypes[0]),
+						{ op: "call", funcIndex: c.funcIndex },
+						{ op: "local.set", index: 2 },
+						get(2),
+						{ op: "struct.get", typeIndex: r0.typeIndex, fieldIndex: 1 },
+						get(1),
+						{ op: "i32.add" },
+						{ op: "local.set", index: 3 },
+						get(2),
+						{ op: "struct.get", typeIndex: r0.typeIndex, fieldIndex: 0 },
+						get(3),
+						{ op: "array.get", typeIndex: arrTI },
+						...toExt(sliceInfo.elemWType ?? "anyref"),
+						{ op: "return" },
+						{ op: "end" },
+					);
+				}
+				getBody.push({ op: "ref.null", heapType: "extern" });
+				addFunc("__err_unwrap_multi_get", [EXT, "i32"], [EXT], getBody, true, [
+					r0,
+					"i32",
+				]);
+			}
+		}
 	}
 
 	for (const c of meta.consts ?? []) {
@@ -3435,6 +3593,14 @@ ${indent(body, "\t")}
 	for (const [key, desc] of needs.ifaces) genIfaceFacade(out, key, desc);
 
 	if (needs.error) {
+		// The handle classes of the exported structs that implement `error`: the
+		// wasm side tags a ref with the dynamic type (`__err_tag`), and `errout`
+		// wraps the ref in the class of that type so the lowered type assertions
+		// (`err.(*T)`, `err.(T)`) see the right instance.  The classes chain to
+		// `__gfw_Error`, so a wrapped error is still an `Error`.
+		const errTagClasses = (meta._errTagStructs ?? [])
+			.filter((s) => needs.structs.has(s.key))
+			.map((s) => jsClassName(s.key));
 		out.push(`class ${P}Error extends Error {
 	constructor(msg, ref) {
 		super(msg);
@@ -3446,13 +3612,42 @@ ${indent(body, "\t")}
 		return this.message;
 	}
 }
+${[...new Set(errTagClasses)].map((cls) => `Object.setPrototypeOf(${cls}.prototype, ${P}Error.prototype);`).join("\n")}
+const ${P}err_tags = [${errTagClasses.join(", ")}];
 const ${P}err_w2j = new WeakMap();
 function ${P}errout(r) {
 	if (r == null) return null;
 	let e = ${P}err_w2j.get(r);
 	if (!e) {
 		const msg = __w.__error_msg ? (__w.__error_msg(r) ?? "") : "";
-		e = new ${P}Error(msg, r);
+		const tag = __w.__err_tag ? __w.__err_tag(r) : 0;
+		const H = tag > 0 ? ${P}err_tags[tag - 1] : null;
+		if (H) {
+			const inner = __w.__err_unbox ? __w.__err_unbox(r) : r;
+			e = H.__wrap(inner);
+			e.message = msg;
+			e.name = "GoError";
+		} else {
+			e = new ${P}Error(msg, r);
+		}
+		const kind = __w.__err_unwrap_kind ? __w.__err_unwrap_kind(r) : 0;
+		if (kind === 1 && __w.__err_unwrap) {
+			e.Unwrap = () => {
+				const u = __w.__err_unwrap(r);
+				return u == null ? null : ${P}errout(u);
+			};
+		} else if (kind === 2 && __w.__err_unwrap_multi_len) {
+			e.Unwrap = () => {
+				const n = __w.__err_unwrap_multi_len(r);
+				const out = [];
+				for (let i = 0; i < n; i++) {
+					const u = __w.__err_unwrap_multi_get(r, i);
+					out.push(u == null ? null : ${P}errout(u));
+				}
+				return out;
+			};
+			e.Unwrap.__multi = true;
+		}
 		${P}err_w2j.set(r, e);
 	}
 	return e;
