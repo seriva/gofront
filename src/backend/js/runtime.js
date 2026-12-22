@@ -1225,7 +1225,9 @@ var __ifsc = __ifsc || function(a, d) {
       const p = a.__pe || /^(\\[\\d+\\])+\\*/.test(a.__t);
       return d || typeof a.__t === "string" ? a.map((e) => __ifsc(e, !p)) : a.slice();
     }
-    if (a.__clone && (d || a.__v || a.__gfUnbox)) return a.__clone();
+    // A facade handle (the __ref it wraps) stays itself: its identity decides,
+    // a clone would wrap a copied object and never compare equal to it.
+    if (a.__clone && a.__ref === undefined && (d || a.__v || a.__gfUnbox)) return a.__clone();
     if (a.__gfUnbox ? a._p !== undefined : !(a.constructor === Object && (d || a.__v || typeof a.re === "number"))) return a;
     // An anonymous struct: its anonymous struct fields are values too.
     const c = { ...a };
@@ -1336,6 +1338,9 @@ var __ki = __ki || function(v) {
   if (__xo(v)) return __pe(v);
   const u = __uhx(v);
   if (u !== undefined) __uhe(u);
+  // A facade handle's own names are the wasm ref and the members the boundary
+  // attached, not value fields to encode, so it keys by identity.
+  if (v.__ref !== undefined) return __pe(v);
   // A class's type: its name, then a generic instance's type arguments in
   // brackets (never part of a class name).
   const q = (n, e) => JSON.stringify(n) + ":" + e, c = v.constructor, i = __ifid(v),

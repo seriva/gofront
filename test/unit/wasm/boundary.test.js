@@ -5595,3 +5595,132 @@ test("an unwrapped error still reports its message", async () => {
 	const res = await runErrorsSuite("CasePlainError");
 	assertEqual(res.lines.join("\n"), "plain");
 });
+
+// ── Hardening 2 phase 7 review fixes: value-form errors keep Unwrap and form ──
+//
+// A value-form error crosses the facade as its iface box. The unwrap helpers
+// deref the box before calling the method (a bare struct-ref cast trapped on
+// it), and errout marks the handle value/pointer so `err.(T)` and `err.(*T)`
+// reject the form Go rejects.
+
+const ERRFORM_W = `//gofront:target wasm
+package w
+
+import (
+	"errors"
+	"fmt"
+)
+
+var ErrA = errors.New("a")
+var ErrB = errors.New("b")
+
+type Pee struct{}
+
+func (e Pee) Error() string   { return "pee" }
+func (e Pee) Unwrap() error   { return ErrA }
+
+type Multi struct{}
+
+func (e Multi) Error() string   { return "multi" }
+func (e Multi) Unwrap() []error { return []error{ErrA, ErrB} }
+
+type ValueErr struct{}
+
+func (e ValueErr) Error() string { return "value error" }
+
+func Val() error          { return Pee{} }
+func WrappedValue() error { return fmt.Errorf("w: %w", Pee{}) }
+func MultiVal() error     { return Multi{} }
+func WrapValue() error    { return ValueErr{} }
+func WrapPtr() error      { return &ValueErr{} }
+`;
+
+const ERRFORM_MAIN = `package main
+
+import (
+	"errors"
+	"fmt"
+
+	"./w"
+)
+
+func CaseIsValue() {
+	fmt.Println(errors.Is(w.Val(), w.ErrA))
+}
+func CaseIsWrappedValue() {
+	fmt.Println(errors.Is(w.WrappedValue(), w.ErrA))
+}
+func CaseIsMultiValue() {
+	fmt.Println(errors.Is(w.MultiVal(), w.ErrA))
+}
+func CaseAssertValueOnPtr() {
+	e := w.WrapPtr()
+	_, ok := e.(w.ValueErr)
+	fmt.Println(ok)
+}
+func CaseAssertPtrOnValue() {
+	e := w.WrapValue()
+	_, ok := e.(*w.ValueErr)
+	fmt.Println(ok)
+}
+func CaseAsPtrAsValue() {
+	var v w.ValueErr
+	fmt.Println(errors.As(w.WrapPtr(), &v))
+}
+func CaseAsValueAsPtr() {
+	var p *w.ValueErr
+	fmt.Println(errors.As(w.WrapValue(), &p))
+}
+
+func main() {}
+`;
+
+const runErrFormSuite = lazyHybridProjectSuite(
+	{ "w/w.go": ERRFORM_W, "main.go": ERRFORM_MAIN },
+	{
+		exports: [
+			"CaseIsValue",
+			"CaseIsWrappedValue",
+			"CaseIsMultiValue",
+			"CaseAssertValueOnPtr",
+			"CaseAssertPtrOnValue",
+			"CaseAsPtrAsValue",
+			"CaseAsValueAsPtr",
+		],
+	},
+);
+
+test("errors.Is unwraps a value-form error across the facade", async () => {
+	const res = await runErrFormSuite("CaseIsValue");
+	assertEqual(res.lines.join("\n"), "true");
+});
+
+test("errors.Is unwraps a value-form error wrapped with %w", async () => {
+	const res = await runErrFormSuite("CaseIsWrappedValue");
+	assertEqual(res.lines.join("\n"), "true");
+});
+
+test("errors.Is unwraps a value-form error with a multi Unwrap", async () => {
+	const res = await runErrFormSuite("CaseIsMultiValue");
+	assertEqual(res.lines.join("\n"), "true");
+});
+
+test("a pointer-form error does not match the value type assertion", async () => {
+	const res = await runErrFormSuite("CaseAssertValueOnPtr");
+	assertEqual(res.lines.join("\n"), "false");
+});
+
+test("a value-form error does not match the pointer type assertion", async () => {
+	const res = await runErrFormSuite("CaseAssertPtrOnValue");
+	assertEqual(res.lines.join("\n"), "false");
+});
+
+test("errors.As does not match a pointer-form error against a value target", async () => {
+	const res = await runErrFormSuite("CaseAsPtrAsValue");
+	assertEqual(res.lines.join("\n"), "false");
+});
+
+test("errors.As does not match a value-form error against a pointer target", async () => {
+	const res = await runErrFormSuite("CaseAsValueAsPtr");
+	assertEqual(res.lines.join("\n"), "false");
+});

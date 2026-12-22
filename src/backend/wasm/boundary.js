@@ -1872,6 +1872,44 @@ function addCallableAndGlobalBoundaryHelpers(ctx) {
 					mod.sliceTypesByIndex?.has(r0.typeIndex)
 				);
 			};
+			// A value-form error crosses the boundary as its iface box, but the
+			// method takes the bare struct ref inside it: boxed candidates deref
+			// the box first (the step the wasm-side dispatcher makes for boxed
+			// receivers, emitInterfaceDispatcher), so the cast cannot trap.  A
+			// promoted method reads the embedded struct that declares it, so the
+			// receiver walks the embed path the dispatcher walks.  Bare
+			// (pointer-form) refs cast straight to the receiver type.
+			const embedWalk = (c) =>
+				(c.embedPath ?? []).flatMap((step) => [
+					...(step.castTypeIndex
+						? [{ op: "ref.cast", typeIndex: step.castTypeIndex }]
+						: []),
+					{
+						op: "struct.get",
+						typeIndex: step.parentTypeIndex,
+						fieldIndex: step.fieldIndex,
+					},
+				]);
+			const recvInstrs = (c) => {
+				if (c.isBoxedValue) {
+					return [
+						get(0),
+						{ op: "any.convert_extern" },
+						{ op: "ref.cast_null", typeIndex: c.testTypeIndex },
+						{ op: "struct.get", typeIndex: c.testTypeIndex, fieldIndex: 0 },
+						...embedWalk(c),
+					];
+				}
+				if ((c.embedPath?.length ?? 0) > 0) {
+					return [
+						get(0),
+						{ op: "any.convert_extern" },
+						{ op: "ref.cast_null", typeIndex: c.testTypeIndex },
+						...embedWalk(c),
+					];
+				}
+				return getIn(0, c.targetParamTypes[0]);
+			};
 			addFunc(
 				"__err_unwrap_kind",
 				[EXT],
@@ -1891,7 +1929,7 @@ function addCallableAndGlobalBoundaryHelpers(ctx) {
 						{ op: "any.convert_extern" },
 						{ op: "ref.test", typeIndex: c.testTypeIndex },
 						{ op: "if", blockType: "void" },
-						...getIn(0, c.targetParamTypes[0]),
+						...recvInstrs(c),
 						{ op: "call", funcIndex: c.funcIndex },
 						...toExt(resW ?? "anyref"),
 						{ op: "return" },
@@ -1915,7 +1953,7 @@ function addCallableAndGlobalBoundaryHelpers(ctx) {
 						{ op: "any.convert_extern" },
 						{ op: "ref.test", typeIndex: c.testTypeIndex },
 						{ op: "if", blockType: "void" },
-						...getIn(0, c.targetParamTypes[0]),
+						...recvInstrs(c),
 						{ op: "call", funcIndex: c.funcIndex },
 						{ op: "struct.get", typeIndex: r0.typeIndex, fieldIndex: 2 },
 						{ op: "return" },
@@ -1931,7 +1969,7 @@ function addCallableAndGlobalBoundaryHelpers(ctx) {
 						{ op: "any.convert_extern" },
 						{ op: "ref.test", typeIndex: c.testTypeIndex },
 						{ op: "if", blockType: "void" },
-						...getIn(0, c.targetParamTypes[0]),
+						...recvInstrs(c),
 						{ op: "call", funcIndex: c.funcIndex },
 						{ op: "local.set", index: 2 },
 						get(2),
@@ -3276,6 +3314,11 @@ const ${P}ptag = (h) => {
 	if (h !== null && h.__p !== true && Object.isExtensible(h)) Object.defineProperty(h, "__p", { "value": true, "configurable": true });
 	return h;
 };
+// Tags a struct value held in an interface (same marker as the JS backend's __ifv).
+const ${P}vtag = (h) => {
+	if (h !== null && h.__v !== true && Object.isExtensible(h)) Object.defineProperty(h, "__v", { "value": true, "configurable": true });
+	return h;
+};
 const ${P}NIL_DEREF_PATTERNS = [
 	"dereferencing a null pointer", // V8
 	"dereferencing null pointer", // SpiderMonkey
@@ -3631,7 +3674,15 @@ function ${P}errout(r) {
 			e = H.__wrap(inner);
 			e.message = msg;
 			e.name = "GoError";
-			if (inner !== r) ${P}err_oref.set(e, r);
+			if (inner !== r) {
+				// Value form: the ref crossed as its iface box, so errin hands the
+				// box back, and the value marker makes \`err.(*T)\` reject it.
+				${P}err_oref.set(e, r);
+				${P}vtag(e);
+			} else {
+				// Pointer form: the marker makes \`err.(T)\` reject it.
+				${P}ptag(e);
+			}
 		} else {
 			e = new ${P}Error(msg, r);
 		}
