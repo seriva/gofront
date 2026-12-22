@@ -359,7 +359,7 @@ Requires hardening Phases 5–6 (`anyin`/`anyout` crossing table), which merge b
   - Files: `src/cli/flags.js`, `src/cli/cli-core.js`
   - Test: `test/unit/cli/cli-core.test.js`: spec parsing of `-x v`, `-x=v`, `--x`, repeats, `--` ending flags, `--target js`/`--target=js`/`--js-only`, the unknown-flag error and the missing-value error
   - Done when: the helper passes and `parseBuildArgs`/`parseCheckArgs` use it
-- [ ] Task 8.2: Remaining parsers on the shared spec
+- [x] Task 8.2: Remaining parsers on the shared spec
   - Files: `src/cli/cli-core.js`, `src/index.js` (call sites only: each `parseXArgs(...)` and `init`'s `args[1]` become `parseCommandArgs(cmd, argv)`)
   - Test: `test/unit/cli/cli-core.test.js`: each of `prep`, `init`, `test`, `check`, `build`, `dev` and the legacy form rejects `--bogus` and a missing value (`-o`, `--port`, `-run`) with exit code 2 and its usage line, without a stack trace; `gofront init --zzz n` creates nothing; every flag in `docs/usage.md` still parses; `test/unit/cli/cli.test.js` passes unchanged
   - Done when: the CLI rows are fixed and `CHANGELOG.md`'s **Breaking:** entry also mentions unknown flags

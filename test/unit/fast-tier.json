@@ -144,7 +144,7 @@
 			"parseCheckArgs / parseTestArgs: --target value is not a positional",
 			"parseDevArgs: no -o leaves outputFile undefined (project default)",
 			"parseLegacyArgs: --release implies --minify --mangle --wasm-opt",
-			"parsePrepArgs ignores single-dash flags like parseTestArgs",
+			"parsePrepArgs rejects unknown flags",
 			"parseTargetFlag / parseBuildArgs recognise --js-only and --target js",
 			"parseTestArgs accepts all -bench spellings",
 			"parseTestArgs accepts all -run spellings",

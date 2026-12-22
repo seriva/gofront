@@ -31,7 +31,7 @@ import {
 } from "../compiler.js";
 import { copyAssets } from "./asset-manager.js";
 import { colors, formatDiagnostic, log, ms, stamp } from "./colors.js";
-import { parseFlags } from "./flags.js";
+import { parseFlags, UsageError } from "./flags.js";
 import { minify } from "./minifier.js";
 import { loadProjectConfig } from "./project-config.js";
 
@@ -127,6 +127,40 @@ function forceTargetFromFlags(flags) {
 	return "js";
 }
 
+// One usage line per command, printed after a usage error the way Go's tools
+// print their error and usage, then exit 2.
+const COMMAND_USAGE = {
+	prep: "gofront prep [dir] [--minify]",
+	init: "gofront init [dir]",
+	test: "gofront test [dir|dir/...] [--dom] [-v] [-run <regex>] [-bench <regex>]",
+	check: "gofront check [dir|dir/...]",
+	build: "gofront build [dir] [options]",
+	dev: "gofront dev [dir] [options]",
+	legacy: "gofront <input> [flags]",
+};
+
+// Parses one command's arguments with its flag spec.  A UsageError (unknown
+// flag, missing value, missing input) prints its message and the command's
+// usage line to stderr and exits 2 — no stack trace.
+export function parseCommandArgs(cmd, argv) {
+	const parsers = {
+		prep: parsePrepArgs,
+		init: parseInitArgs,
+		test: parseTestArgs,
+		check: parseCheckArgs,
+		build: parseBuildArgs,
+		dev: parseDevArgs,
+	};
+	try {
+		return (parsers[cmd] ?? parseLegacyArgs)(argv);
+	} catch (e) {
+		if (!(e instanceof UsageError)) throw e;
+		console.error(e.message);
+		console.error(`Usage: ${COMMAND_USAGE[cmd] ?? COMMAND_USAGE.legacy}`);
+		process.exit(2);
+	}
+}
+
 // Per-package target overrides from `gofront.json` (`"targets": { "engine/physics": "wasm" }`).
 function projectTargetOverrides(project) {
 	const t = project?.config?.targets;
@@ -144,22 +178,6 @@ function projectTargetOptions(project, options = {}) {
 		targetOverrides,
 		rootDir: options.rootDir ?? project.srcDir,
 	};
-}
-
-// Removes `--target <value>` / `--target=<value>` / `--js-only` so the value
-// is not mistaken for a positional argument.
-function stripTargetFlag(argv) {
-	const out = [];
-	for (let i = 0; i < argv.length; i++) {
-		const arg = argv[i];
-		if (arg === "--target") {
-			i++;
-			continue;
-		}
-		if (arg.startsWith("--target=") || arg === "--js-only") continue;
-		out.push(arg);
-	}
-	return out;
 }
 
 // Creates `dir` and any missing parents.  `mkdirSync(dir, { recursive: true })`
@@ -354,11 +372,14 @@ export async function handlePrep(targetDir, options = {}) {
 	return { assets, vendor };
 }
 
+// `gofront prep` documents one flag; unknown flags are usage errors.
+const PREP_FLAGS = [{ name: "minify" }];
+
 export function parsePrepArgs(argv) {
-	const positional = argv.filter((a) => !a.startsWith("-"));
+	const { flags, positionals } = parseFlags(argv, PREP_FLAGS);
 	return {
-		targetDir: positional[0] ?? ".",
-		vendorConfig: argv.includes("--minify") ? { minify: true } : {},
+		targetDir: positionals[0] ?? ".",
+		vendorConfig: flags.minify === true ? { minify: true } : {},
 	};
 }
 
@@ -379,37 +400,87 @@ export function formatPrepSummary({ assets, vendor }) {
 	return lines;
 }
 
-export function parseTestArgs(argv) {
-	let run = null;
+// `gofront init` documents no flags: a flag is a usage error, so
+// `gofront init --zzz n` fails instead of scaffolding a project named `--zzz`.
+export function parseInitArgs(argv) {
+	const { positionals } = parseFlags(argv, []);
+	return { targetArg: positionals[0] ?? "." };
+}
+
+// Every flag `gofront test` documents (HELP_TEXT, docs/usage.md); unknown
+// flags are usage errors.  `-bench` is not in the spec: its regex is
+// optional and a bare `-bench` runs every benchmark, which parseFlags cannot
+// express — a value flag always consumes its next argument — so its
+// occurrences are split out first (splitBenchFlag).
+const TEST_FLAGS = [
+	{ name: "v" },
+	{ name: "dom" },
+	{ name: "run", takesValue: true },
+	{ name: "target", takesValue: true },
+	{ name: "js-only" },
+];
+
+// The spec's value flags: their next argument is theirs even when it looks
+// like a flag, so a `-bench` right after one is its value, not a flag.
+const TEST_VALUE_FLAGS = new Set(
+	TEST_FLAGS.filter((f) => f.takesValue).map((f) => f.name),
+);
+
+// Pulls the `-bench` occurrences out of argv, with the consumption rules
+// parseFlags applies to the other value flags (`-run -bench` passes `-bench`
+// to `-run`, as Go does).  A bare `-bench` — nothing or another flag after
+// it — selects every benchmark; `-bench=<regex>` and `--bench=<regex>` keep
+// their inline value, everything after the first `=`.
+function splitBenchFlag(argv) {
 	let bench = null;
-	const positional = [];
-	const rest = stripTargetFlag(argv);
-	for (let i = 0; i < rest.length; i++) {
-		const arg = rest[i];
-		if (arg === "-run" || arg === "--run") {
-			run = rest[++i] ?? null;
-		} else if (arg.startsWith("-run=") || arg.startsWith("--run=")) {
-			run = arg.slice(arg.indexOf("=") + 1);
-		} else if (arg === "-bench" || arg === "--bench") {
-			const next = rest[i + 1];
-			if (next !== undefined && !next.startsWith("-")) {
-				bench = rest[++i];
-			} else {
-				bench = true;
-			}
-		} else if (arg.startsWith("-bench=") || arg.startsWith("--bench=")) {
-			bench = arg.slice(arg.indexOf("=") + 1);
-		} else if (!arg.startsWith("-")) {
-			positional.push(arg);
+	const rest = [];
+	let endOfFlags = false;
+	let consumed = false;
+	for (let i = 0; i < argv.length; i++) {
+		const arg = argv[i];
+		if (consumed) {
+			consumed = false;
+			rest.push(arg);
+			continue;
 		}
+		if (endOfFlags || arg === "--" || arg === "-" || !arg.startsWith("-")) {
+			if (arg === "--") endOfFlags = true;
+			rest.push(arg);
+			continue;
+		}
+		const body = arg.startsWith("--") ? arg.slice(2) : arg.slice(1);
+		const eq = body.indexOf("=");
+		const name = eq === -1 ? body : body.slice(0, eq);
+		if (name === "bench") {
+			if (eq !== -1) {
+				bench = body.slice(eq + 1);
+			} else {
+				const next = argv[i + 1];
+				if (next !== undefined && !next.startsWith("-")) {
+					bench = next;
+					i++;
+				} else {
+					bench = true;
+				}
+			}
+			continue;
+		}
+		if (TEST_VALUE_FLAGS.has(name) && eq === -1) consumed = true;
+		rest.push(arg);
 	}
+	return { bench, rest };
+}
+
+export function parseTestArgs(argv) {
+	const { bench, rest } = splitBenchFlag(argv);
+	const { flags, positionals } = parseFlags(rest, TEST_FLAGS);
 	return {
-		targetDir: positional[0] ?? ".",
-		verbose: argv.includes("-v"),
-		dom: argv.includes("--dom"),
-		run,
+		targetDir: positionals[0] ?? ".",
+		verbose: flags.v === true,
+		dom: flags.dom === true,
+		run: flags.run ?? null,
 		bench,
-		forceTarget: parseTargetFlag(argv),
+		forceTarget: forceTargetFromFlags(flags),
 	};
 }
 
@@ -994,29 +1065,56 @@ export async function handleBuild(targetDir = ".", options = {}) {
 
 // ── legacy `gofront <input> [flags]` command ──────────────────
 
+// Every flag the legacy form documents (HELP_TEXT, docs/usage.md), plus
+// `--emit-wat` and `--no-natives`, which docs/usage.md lists for it; unknown
+// flags are usage errors.  The input is the first positional argument.
+const LEGACY_FLAGS = [
+	{ name: "o", takesValue: true },
+	{ name: "port", takesValue: true },
+	{ name: "serve" },
+	{ name: "release" },
+	{ name: "check" },
+	{ name: "ast" },
+	{ name: "tokens" },
+	{ name: "source-map" },
+	{ name: "watch" },
+	{ name: "copy-assets" },
+	{ name: "wasm-opt" },
+	{ name: "no-wasm-opt" },
+	{ name: "minify" },
+	{ name: "mangle" },
+	{ name: "emit-wat" },
+	{ name: "no-natives" },
+	{ name: "target", takesValue: true },
+	{ name: "js-only" },
+];
+
 export function parseLegacyArgs(argv) {
-	const outputFlag = argv.indexOf("-o");
-	const portFlag = argv.indexOf("--port");
-	const serve = argv.includes("--serve");
-	const release = argv.includes("--release");
+	const { flags, positionals } = parseFlags(argv, LEGACY_FLAGS);
+	const inputArg = positionals[0];
+	if (inputArg === undefined) {
+		throw new UsageError("missing input file or directory");
+	}
+	const release = flags.release === true;
 	return {
-		inputArg: argv[0],
-		outputFile: outputFlag !== -1 ? (argv[outputFlag + 1] ?? null) : null,
-		checkOnly: argv.includes("--check"),
-		dumpAst: argv.includes("--ast"),
-		dumpTokens: argv.includes("--tokens"),
-		sourceMap: argv.includes("--source-map"),
-		forceTarget: parseTargetFlag(argv),
-		serve,
-		watch: argv.includes("--watch") || serve,
-		copyAssets: argv.includes("--copy-assets"),
+		inputArg,
+		outputFile: flags.o ?? null,
+		checkOnly: flags.check === true,
+		dumpAst: flags.ast === true,
+		dumpTokens: flags.tokens === true,
+		sourceMap: flags["source-map"] === true,
+		emitWat: flags["emit-wat"] === true,
+		natives: flags["no-natives"] !== true,
+		forceTarget: forceTargetFromFlags(flags),
+		serve: flags.serve === true,
+		watch: flags.watch === true || flags.serve === true,
+		copyAssets: flags["copy-assets"] === true,
 		release,
 		wasmOpt:
-			!argv.includes("--no-wasm-opt") &&
-			(argv.includes("--wasm-opt") || release),
-		minify: argv.includes("--minify") || release,
-		mangle: argv.includes("--mangle") || release,
-		port: portFlag !== -1 ? parseInt(argv[portFlag + 1], 10) : 3000,
+			flags["no-wasm-opt"] !== true && (flags["wasm-opt"] === true || release),
+		minify: flags.minify === true || release,
+		mangle: flags.mangle === true || release,
+		port: flags.port !== undefined ? parseInt(flags.port, 10) : 3000,
 	};
 }
 
@@ -1114,6 +1212,8 @@ export function runSingleShot(inputPath, isDir, flags) {
 		dumpAst,
 		dumpTokens,
 		sourceMap,
+		emitWat,
+		natives,
 		copyAssets: copyAssetsFlag,
 		wasmOpt,
 		minify: minifyOutput,
@@ -1129,6 +1229,8 @@ export function runSingleShot(inputPath, isDir, flags) {
 			outputFile,
 			dumpTokens,
 			dumpAst,
+			emitWat,
+			natives,
 			wasmOpt,
 			forceTarget,
 			checkTests: checkOnly,
@@ -1235,29 +1337,24 @@ export function devReporters({
 
 // ── dev command ───────────────────────────────────────────────
 
+// `gofront dev` documents `--port` (alias `-p`) and `-o`/`--output`; unknown
+// flags are usage errors.
+const DEV_FLAGS = [
+	{ name: "port", alias: "p", takesValue: true },
+	{ name: "output", alias: "o", takesValue: true },
+	{ name: "target", takesValue: true },
+	{ name: "js-only" },
+];
+
 export function parseDevArgs(argv) {
-	let port = null;
-	let outputFile; // undefined → fall back to project.devOutputFile
-	const positional = [];
-	for (let i = 0; i < argv.length; i++) {
-		const arg = argv[i];
-		if (arg === "-p" || arg === "--port") {
-			port = parseInt(argv[++i], 10);
-		} else if (arg.startsWith("--port=")) {
-			port = parseInt(arg.slice(arg.indexOf("=") + 1), 10);
-		} else if (arg === "-o" || arg === "--output") {
-			outputFile = argv[++i];
-		} else if (arg === "--target") {
-			i++;
-		} else if (!arg.startsWith("-")) {
-			positional.push(arg);
-		}
-	}
+	const { flags, positionals } = parseFlags(argv, DEV_FLAGS);
+	const port = flags.port !== undefined ? parseInt(flags.port, 10) : null;
 	return {
-		targetDir: positional[0] ?? ".",
+		targetDir: positionals[0] ?? ".",
 		port: Number.isNaN(port) ? null : port,
-		outputFile,
-		forceTarget: parseTargetFlag(argv),
+		// undefined → fall back to project.devOutputFile; null means "do not write".
+		outputFile: flags.output,
+		forceTarget: forceTargetFromFlags(flags),
 	};
 }
 
