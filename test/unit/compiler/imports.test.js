@@ -45,7 +45,12 @@ section("compiler.js — mixed package names");
 
 test("compileDir throws when package names differ across files", () => {
 	const dir = join(FIXTURES, "mixed_packages");
-	assertThrows(() => compileDir(dir), "Mixed package names");
+	// Go's loader message names the package pair, the files that declared
+	// them, and the directory.
+	assertThrows(
+		() => compileDir(dir),
+		"found packages foo (a.go) and bar (b.go)",
+	);
 });
 
 test("compileDir throws on parse error in a .go file", () => {

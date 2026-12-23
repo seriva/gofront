@@ -373,7 +373,7 @@ Requires hardening Phases 5–6 (`anyin`/`anyout` crossing table), which merge b
   - Files: `src/cli/test-runner.js`, `stdlib/testing/testing.go`
   - Test: `test/unit/cli/test-runner.test.js` (js and wasm): passing and failing `// Output:`, `// Unordered output:`, an example without output (compiled, not run), a panicking example, `-run` matching example names, and the `-v` lines `=== RUN ExampleX` / `--- PASS`
   - Done when: examples are run and checked as in Go
-- [ ] Task 9.3: `x_test` packages and Go's mixed-package message
+- [x] Task 9.3: `x_test` packages and Go's mixed-package message
   - Files: `src/compiler.js`, `src/cli/test-runner.js`, `docs/usage.md`
   - Test: `test/unit/cli/test-runner.test.js`: a `foo_test` file importing `foo` runs alongside internal tests, and an `x_test` `Example` runs. `test/unit/compiler/packages.test.js`: `foo` plus `bar` in one dir → `found packages foo (a.go) and bar (b.go) in <dir>`, positioned at `b.go`
   - Done when: the test-runner rows pass and `docs/usage.md` documents examples and `x_test`

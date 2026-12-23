@@ -121,9 +121,6 @@ const EXEMPT = {
 		["src/backend/js/stdlib/binary.js", "removed by a task"],
 		["src/backend/wasm/stdlib/packages.js", "removed by a task"],
 	],
-	"plans/v2.3.0/06-hardening-2-plan.md": [
-		["src/cli/flags.js", "created by Task 8.1"],
-	],
 	"plans/v2.3.0/07-runtime-speed-size-plan.md": [
 		["test/perf/growth.js", "created by Task 2.2"],
 		["test/unit/language/maps.test.js", "created by Task 3.1"],

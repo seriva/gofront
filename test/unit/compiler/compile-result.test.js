@@ -72,7 +72,12 @@ test("mixed package names throw a CompileError", () => {
 		(dir) => {
 			const err = catchError(() => compileDir(dir));
 			assert(err instanceof CompileError, `got ${err}`);
-			assertContains(err.message, "Mixed package names");
+			// Go's loader message: the package pair, the files that declared
+			// them, and the directory.
+			assertContains(
+				err.message,
+				`found packages a (a.go) and b (b.go) in ${dir}`,
+			);
 		},
 	);
 });

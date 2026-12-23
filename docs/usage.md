@@ -229,6 +229,14 @@ gofront test app/src -bench .      # also run BenchmarkXxx functions and print n
   pass its result to `os.Exit`, or return and let the runner use it.
 - `BenchmarkXxx(b *testing.B)` functions run with `-bench <regex>`; use `b.N` or `b.Loop()`,
   and `b.ResetTimer()` or `b.ReportAllocs()` as in Go.
+- `ExampleXxx` functions with an `// Output:` comment run like tests: what they print must
+  match the comment, and `// Unordered output:` compares the lines in any order. An example
+  without an output comment is compiled but not run.
+- A `package foo_test` file in `foo`'s directory is an external test package, as in Go: it
+  imports the package under test and may use only its exported names. Import the package with
+  `import "."` and qualify the names (`foo.Add`), alias the import (`import f "."`, then
+  `f.Add`), or dot-import it (`import . "."`) to use the names bare. Its tests and examples
+  run together with the package's internal tests.
 - In a `js` package a test may be `async func TestXxx(t *testing.T)` and use `await`, and a
   subtest may be an `async func` passed to `t.Run`. The runner waits for each async test and
   for the async subtests it starts, in order, so a failure after an `await` still fails the
@@ -382,7 +390,7 @@ to method expressions (`util.Rec.twice`). An exported field or method promoted t
 an unexported embedded struct stays usable. Export the name, or move the code into the
 package that owns it. A dot import (`import . "./util"`) binds only the exported
 names, so `secret()` is undefined and `var b box` is an unknown type there.
-A package's own files, its `_test.go` files and the code the
+A package's own files, its internal `_test.go` files and the code the
 compiler generates for it can use its unexported names.
 
 An unexported method of an interface belongs to the interface's package, so only a type

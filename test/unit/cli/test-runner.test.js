@@ -2041,6 +2041,97 @@ func ExampleUnselected() {
 	);
 });
 
+section("test-runner — external test packages");
+
+test("a foo_test file importing the package under test runs alongside internal tests", async () => {
+	await withTempDir(
+		{
+			"foo.go": `//gofront:target both
+package foo
+
+func Add(a, b int) int { return a + b }
+`,
+			"internal_test.go": `package foo
+
+import "testing"
+
+func TestInternal(t *testing.T) {
+	if Add(1, 2) != 3 {
+		t.Fatal("Add(1, 2) != 3")
+	}
+}
+`,
+			"external_test.go": `package foo_test
+
+import (
+	"testing"
+
+	"."
+)
+
+func TestExternal(t *testing.T) {
+	if foo.Add(2, 4) != 6 {
+		t.Fatal("Add(2, 4) != 6")
+	}
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "--- PASS: TestInternal");
+			assertContains(result.stdout, "--- PASS: TestExternal");
+			assertContains(result.stdout, "ok  \tfoo [js]");
+			assertContains(result.stdout, "ok  \tfoo [wasm]");
+		},
+	);
+});
+
+test("an x_test Example runs under an aliased import and is checked", async () => {
+	await withTempDir(
+		{
+			"greet.go": `//gofront:target both
+package greet
+
+func Greet() string { return "hi" }
+`,
+			"ext_test.go": `package greet_test
+
+import (
+	"fmt"
+	"testing"
+
+	g "."
+)
+
+func ExampleGreet() {
+	fmt.Println(g.Greet())
+	// Output: hi
+}
+
+func TestAliased(t *testing.T) {
+	if g.Greet() != "hi" {
+		t.Fatal("Greet() != hi")
+	}
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "=== RUN   ExampleGreet");
+			assertContains(result.stdout, "--- PASS: ExampleGreet");
+			assertContains(result.stdout, "--- PASS: TestAliased");
+		},
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

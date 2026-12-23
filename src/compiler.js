@@ -89,7 +89,10 @@ import {
 } from "./link/wasm.js";
 import {
 	boxedGlobalNames,
+	collectDeclaredNames,
 	elementAddressTypes,
+	forEachChild,
+	forEachTemplGo,
 	prepareLoweredPrograms,
 	takesElementAddress,
 } from "./lower/index.js";
@@ -948,6 +951,190 @@ export function compilePackageTestsWasm(dir, options = {}) {
 	return res.target === "both" ? res : null;
 }
 
+// ── External test packages (x_test) ──────────────────────────────────────
+//
+// Go's rule for a directory's package names, as go/build applies it: every
+// file carries the directory's package name, except `*_test.go` files, which
+// may also carry `<pkg>_test` — the external test package. The package's name
+// is the first file's (stripped of a leading `_test.go` external marker); a
+// later file with any other name is Go's `found packages A (a.go) and B (b.go)
+// in <dir>`, reported at the first file of the second package.
+
+// The name a file's package contributes to the directory: the declared name
+// with `_test` stripped when a `*_test.go` file declares the package under
+// test's external test package, null for every other file.
+function xTestName(file, declared, pkgName) {
+	if (!file.endsWith("_test.go")) return null;
+	if (!declared.endsWith("_test")) return null;
+	if (pkgName === declared) return null;
+	return declared.slice(0, -"_test".length);
+}
+
+function splitPackagePrograms(programs, fromDir) {
+	let pkgName = null;
+	let firstFile = null;
+	const external = [];
+	for (const p of programs) {
+		const file = basename(p._filename);
+		const xtest = xTestName(file, p.pkg.name, pkgName);
+		const name = xtest ?? p.pkg.name;
+		if (pkgName === null) {
+			pkgName = name;
+			firstFile = file;
+		} else if (name !== pkgName) {
+			throw mixedPackagesError(pkgName, firstFile, name, file, p, fromDir);
+		}
+		if (xtest !== null) external.push(p);
+	}
+	return { pkgName, external };
+}
+
+// Go's loader message for a directory declaring two packages, positioned at
+// the first file of the second one.
+function mixedPackagesError(pkgName, firstFile, name, file, program, fromDir) {
+	return new CompileError([
+		new TypeCheckError(
+			`found packages ${pkgName} (${firstFile}) and ${name} (${file}) in ${fromDir}`,
+			packageClausePosition(program),
+			program._filename,
+			program._source,
+		),
+	]);
+}
+
+// The position of a program's package clause, for diagnostics: the first line
+// that starts with `package`, past directive comments.
+function packageClausePosition(program) {
+	const lines = (program._source ?? "").split("\n");
+	for (let i = 0; i < lines.length; i++) {
+		const t = lines[i].trim();
+		if (t.startsWith("//")) continue;
+		if (t.startsWith("package")) return { line: i + 1, col: 1 };
+	}
+	return { line: 1, col: 1 };
+}
+
+// Whether an import spec resolves to the package under test's own directory.
+function isSelfImport(spec, fromFile, selfDir) {
+	if (!isLocalPath(spec.path)) return false;
+	const depDir = resolveGwDir(spec.path, fromFile);
+	return depDir !== null && resolve(depDir) === selfDir;
+}
+
+// Drops the specs that resolve to the package under test and records the
+// names they bind: an alias, or the package's own name without one. A dot or
+// blank import binds nothing. Returns true when the spec stays.
+function selfImportBinding(spec, pkgName, fromFile, selfDir, bindings) {
+	if (!isSelfImport(spec, fromFile, selfDir)) return true;
+	const alias = spec.alias;
+	if (alias !== "." && alias !== "_") bindings.add(alias ?? pkgName);
+	return false;
+}
+
+// Strips an external test package's imports of the package under test — the
+// imports whose path resolves to the package's own directory — and rewrites
+// its references to them into the package's own scope. GoFront has no module
+// path, so the package under test is imported by its directory (`import "."`
+// or an alias for it); the stripped imports' exported names resolve in the
+// joined package instead.
+function bindXTestImports(program, pkgName, fromDir) {
+	const selfDir = resolve(fromDir);
+	const fromFile = join(fromDir, "_dummy.go");
+	const bindings = new Set();
+	for (const imp of program.imports ?? []) {
+		imp.imports = (imp.imports ?? []).filter((spec) =>
+			selfImportBinding(spec, pkgName, fromFile, selfDir, bindings),
+		);
+	}
+	if (bindings.size > 0) rewriteXTestRefs(program, bindings);
+}
+
+const XTEST_FUNC_KINDS = new Set([
+	"FuncDecl",
+	"MethodDecl",
+	"FuncLit",
+	"TemplDecl",
+]);
+
+// Rewrites an external test package's references to the package under test
+// into the package's own scope: `foo.Add` becomes `Add` and `foo.T` becomes
+// `T`, so the joined package resolves them.
+function rewriteXTestRefs(program, bindings) {
+	const prefixes = [...bindings].map((b) => `${b}.`);
+	for (const decl of program.decls ?? [])
+		rewriteRefs(decl, bindings, prefixes, []);
+}
+
+// Walks one syntax node, rewriting its references and pushing each function's
+// local names onto the shadow stack: a reference whose name a local
+// declaration shadows stays, because in Go a local `foo` hides the import.
+function rewriteRefs(node, bindings, prefixes, stack) {
+	if (!node || typeof node !== "object") return;
+	if (Array.isArray(node)) {
+		for (const item of node) rewriteRefs(item, bindings, prefixes, stack);
+		return;
+	}
+	rewriteSelector(node, bindings, stack);
+	rewriteTypeNames(node, prefixes);
+	rewriteEmbeddedNames(node, prefixes);
+	const inner = XTEST_FUNC_KINDS.has(node.kind)
+		? [...stack, functionLocalNames(node)]
+		: stack;
+	forEachChild(node, (child) => rewriteRefs(child, bindings, prefixes, inner));
+	forEachTemplGo(node, (child) =>
+		rewriteRefs(child, bindings, prefixes, inner),
+	);
+}
+
+// `foo.Add` becomes `Add` when `foo` binds the package under test and no
+// local declaration shadows it.
+function rewriteSelector(node, bindings, stack) {
+	if (node.kind !== "SelectorExpr") return;
+	const base = node.expr;
+	if (base?.kind !== "Ident") return;
+	if (!bindings.has(base.name)) return;
+	if (stack.some((names) => names.has(base.name))) return;
+	// The node becomes the bare identifier in place: the parent keeps pointing
+	// at it, and the position side tables stay with it.
+	node.kind = "Ident";
+	node.name = node.field;
+	delete node.expr;
+	delete node.field;
+}
+
+// A qualified type name `foo.T` becomes `T`.
+function rewriteTypeNames(node, prefixes) {
+	if (node.kind !== "TypeName" && node.kind !== "GenericTypeName") return;
+	stripBindingPrefix(node, "name", prefixes);
+}
+
+// An embedded field `foo.Base` embeds `Base`.
+function rewriteEmbeddedNames(node, prefixes) {
+	if (typeof node.embeddedName !== "string") return;
+	stripBindingPrefix(node, "embeddedName", prefixes);
+}
+
+function stripBindingPrefix(node, key, prefixes) {
+	for (const prefix of prefixes) {
+		if (node[key].startsWith(prefix)) {
+			node[key] = node[key].slice(prefix.length);
+			return;
+		}
+	}
+}
+
+// The names a function declares in its own scope: parameters, receiver and
+// named results, plus every local declaration in its body (nested functions
+// declare in their own scope, not this one's).
+function functionLocalNames(fn) {
+	const names = new Set();
+	for (const p of fn.params ?? []) if (p.name) names.add(p.name);
+	if (fn.recvName) names.add(fn.recvName);
+	for (const r of fn.returnType?._namedReturns ?? [])
+		if (r.name) names.add(r.name);
+	return collectDeclaredNames(fn.body, names);
+}
+
 export function compileFiles(files, options = {}) {
 	const fromDir = options.fromDir ?? dirname(resolve(files[0]));
 	// The process-lifetime cache unless the caller brings its own (`null`: none).
@@ -989,13 +1176,21 @@ export function compileFiles(files, options = {}) {
 		throw new CompileError(parseErrors);
 	}
 
-	// Validate consistent package name
-	const pkgNames = [...new Set(programs.map((p) => p.pkg.name))];
-	if (pkgNames.length > 1)
-		throw new CompileError([
-			new Error(`Mixed package names in ${fromDir}: ${pkgNames.join(", ")}`),
-		]);
-	const pkgName = pkgNames[0];
+	// Go's package-name rule: the package plus its external test package.
+	const { pkgName: splitName, external } = splitPackagePrograms(
+		programs,
+		fromDir,
+	);
+	// A directory of only `<pkg>_test` files stays a single package, as before;
+	// the external-test split applies when the package under test is present.
+	const mixed = external.length > 0 && external.length < programs.length;
+	const pkgName = mixed ? splitName : programs[0].pkg.name;
+	if (mixed) {
+		for (const p of external) {
+			bindXTestImports(p, pkgName, fromDir);
+			p.pkg.name = pkgName;
+		}
+	}
 
 	// The first compile of a build (the root) walks the local imports once;
 	// every dependency it compiles inherits the graph.  `packageCompiles`, when
