@@ -180,7 +180,7 @@ Probes: scaling benchmarks under the session scratchpad (`perf/scale/{ap,ml,it}`
   - Files: `src/backend/shared/js-tokens.js` (new, moved from `src/cli/minifier.js`), `src/cli/minifier.js`
   - Test: `test/unit/compiler/minifier.test.js`, `test/unit/compiler/minifier-stdlib.test.js` and `test/unit/cli/bundle-size.test.js` pass unchanged (minifier output is byte-identical after the move)
   - Done when: `src/cli/minifier.js` imports `tokenize` from `src/backend/shared/js-tokens.js`, and `npm run check` (Sentrux layers) passes with no `src/backend/*` import of `src/cli/*`
-- [ ] Task 2: Fixpoint sweep of top-level declarations in JS bundle assembly
+- [x] Task 2: Fixpoint sweep of top-level declarations in JS bundle assembly
   - Files: `src/backend/js/index.js`
   - Test: `test/unit/compiler/dead-decls.test.js` (new): using `tokenize` from `src/backend/shared/js-tokens.js`, track brace/paren/bracket depth to split top-level statements, treat `function`/`const`/`let`/`var`/`class` with side-effect-free initializers as removable, ignore `.prop` property accesses and object-literal keys when collecting identifier refs, and keep exports/facade names/top-level non-declaration statements/non-helper call or `new` initializers; verify the four example release builds and `fmt.Println("x")` have no unreferenced top-level declaration, and `shortest$$strconv` is absent from `fmt.Println(1.5)` with natives on and present with natives off; `test/unit/compiler/dce-funcs.test.js` and `test/unit/compiler/dce-methods.test.js` are unchanged
   - Done when: the S1 user/stdlib rows show 0%, example E2E passes, and `npm run check` passes

@@ -7,7 +7,11 @@
 
 import { readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { CodeGen, helperPrelude } from "../backend/js/index.js";
+import {
+	CodeGen,
+	helperPrelude,
+	sweepDeadDeclarations,
+} from "../backend/js/index.js";
 import { Lexer } from "../lexer/lexer.js";
 import { generateErrorsAs } from "../lower/errors-as.js";
 import { generateFmtFormatters } from "../lower/fmt-formatters.js";
@@ -494,6 +498,40 @@ function stdlibChunk(pkg, reach, options, elemAddrTypes, isEmitted) {
 	);
 }
 
+// The names the dead-declaration sweep keeps whatever references them:
+// `main`, the test driver's `GofrontRunTests` (the harness calls it from
+// outside the bundle), the names a host calls by name (`jsRoots`), and the
+// entry package's exported declarations — a package without `main` exports its
+// API to the host.  Renamed forms count too.
+function sweepRootNames(options) {
+	const roots = new Set(options.jsRoots ?? []);
+	roots.add("main");
+	if (options.isTest) roots.add("GofrontRunTests");
+	const entry = options.userUnits.find((u) => u.key === options.rootKey);
+	if (!entry) return roots;
+	for (const p of entry.programs) {
+		for (const d of p.decls ?? []) {
+			const names =
+				d.kind === "FuncDecl" ||
+				d.kind === "TypeDecl" ||
+				d.kind === "TemplDecl" ||
+				d.kind === "CssDecl"
+					? [d.name]
+					: d.kind === "VarDecl" || d.kind === "ConstDecl"
+						? (d.decls ?? []).flatMap((spec) => spec.names ?? [])
+						: [];
+			for (const n of names) {
+				if (!isExported(n)) continue;
+				roots.add(n);
+				const renamed =
+					entry.renamedTypes?.get(n) ?? entry.renamedValues?.get(n);
+				if (renamed) roots.add(renamed);
+			}
+		}
+	}
+	return roots;
+}
+
 // Replaces each marker with the package's reachable code (no line at all when
 // nothing is reachable) and shifts the source-map lines that follow.  The
 // markers of local packages and of Go-source stdlib packages are replaced in
@@ -561,7 +599,16 @@ function spliceStdlibJs(merged, options) {
 	// The runtime helpers every chunk needs, defined once ahead of them all.
 	const prelude = helperPrelude(helpers);
 	for (const m of merged.mappings) m.genLine += prelude.length;
-	merged.js = [...prelude, ...out].join("\n");
+	// Drop the top-level declarations nothing references.  A build that links a
+	// wasm module splices a facade naming bundle declarations after this point
+	// (the facade exists exactly when a link unit targets wasm), so such
+	// bundles keep every declaration.
+	const body = [...prelude, ...out];
+	const linksWasm = (options.wasmUnits ?? []).some((u) => u.target === "wasm");
+	const swept = linksWasm
+		? body
+		: sweepDeadDeclarations(body, sweepRootNames(options), merged.mappings);
+	merged.js = swept.join("\n");
 	merged.css = css.join("\n\n");
 }
 

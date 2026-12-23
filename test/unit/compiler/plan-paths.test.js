@@ -124,7 +124,6 @@ const EXEMPT = {
 	"plans/v2.3.0/07-runtime-speed-size-plan.md": [
 		["test/perf/growth.js", "created by Task 2.3"],
 		["test/unit/language/maps.test.js", "created by Task 3.1"],
-		["test/unit/compiler/dead-decls.test.js", "created by Task 1.2"],
 	],
 	"plans/v3.0.0/01-prep/01-side-tables-scaffolding-plan.md": [
 		["src/typechecker/info.js", "created by Task 1.2"],
