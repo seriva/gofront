@@ -369,7 +369,7 @@ Requires hardening Phases 5–6 (`anyin`/`anyout` crossing table), which merge b
   - Files: `src/typechecker/types.js`, `stdlib/testing/testing.go`, `src/backend/js/index.js`, `src/backend/wasm/boundary.js`, `src/backend/wasm/natives.js`
   - Test: `test/unit/stdlib/testing.test.js` (js and wasm): begin capture, `fmt.Println` plus `os.Stdout.WriteString`, end capture → the text is returned and nothing reaches stdout
   - Done when: capture works on both targets
-- [ ] Task 9.2: Discover and run examples
+- [x] Task 9.2: Discover and run examples
   - Files: `src/cli/test-runner.js`, `stdlib/testing/testing.go`
   - Test: `test/unit/cli/test-runner.test.js` (js and wasm): passing and failing `// Output:`, `// Unordered output:`, an example without output (compiled, not run), a panicking example, `-run` matching example names, and the `-v` lines `=== RUN ExampleX` / `--- PASS`
   - Done when: examples are run and checked as in Go

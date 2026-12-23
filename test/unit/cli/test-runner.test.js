@@ -7,10 +7,12 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { handleCheck, handleTest } from "../../../src/cli/cli-core.js";
 import {
+	discoverExamples,
 	discoverTests,
 	generateTestDriver,
 	generateTestHarness,
 	isBenchmarkFunc,
+	isExampleFunc,
 	isTestFunc,
 	isTestMainFunc,
 	resolveJsdomPath,
@@ -280,6 +282,110 @@ test("discoverTests treats programs without _filename as test files", () => {
 	};
 	assert(isTestFunc(decl), "fixture must be a valid test func");
 	assertEqual(discoverTests([{ decls: [decl] }]).length, 1);
+});
+
+test("isExampleFunc follows Go's example name and signature rules", () => {
+	const fn = (name, params = [], returnType = null, extra = {}) => ({
+		kind: "FuncDecl",
+		name,
+		params,
+		returnType,
+		...extra,
+	});
+	const positives = [
+		fn("Example"),
+		fn("ExampleF"),
+		fn("ExampleT"),
+		fn("ExampleT_M"),
+		fn("Example_suffix"),
+		fn("Example_"),
+	];
+	for (const decl of positives) {
+		assert(isExampleFunc(decl), `${decl.name} must be discovered`);
+	}
+	const negatives = [
+		// a lower-case letter after "Example" is not an example name, as in Go
+		fn("Examplef"),
+		// parameters and results disqualify it
+		fn("ExampleTestAdd", [{ type: { kind: "TypeName", name: "testing.T" } }]),
+		fn("ExampleF", [], { kind: "TypeName", name: "int" }),
+		// methods are never examples, and other declarations are not functions
+		{ kind: "MethodDecl", name: "ExampleM" },
+		{ kind: "VarDecl", name: "Example" },
+	];
+	for (const decl of negatives) {
+		assert(
+			!isExampleFunc(decl),
+			`${decl.name ?? decl.kind} must not be discovered`,
+		);
+	}
+});
+
+test("discoverExamples reads the output comment of each example body", () => {
+	withTempDir(
+		{
+			"pkg.go": `package ex
+func Helper() {}
+func ExampleNotInTestFile() {
+	// Output: nope
+}
+`,
+			"ex_test.go": `package ex
+import "fmt"
+
+func Example() {
+	fmt.Println("whole")
+	// Output: whole
+}
+
+func ExampleF() {
+	fmt.Println("hi")
+	fmt.Println("there")
+	// Output:
+	// hi
+	// there
+}
+
+func Example_suffix() {
+	fmt.Println("suf")
+	// Unordered output: suf
+}
+
+func Examplef() {
+	fmt.Println("lower")
+	// Output: lower
+}
+
+func ExampleNoComment() {
+	fmt.Println("never run")
+}
+
+func ExampleEmpty() {
+	// Output:
+}
+`,
+		},
+		(dir) => {
+			const { programs } = compilePackageTests(dir);
+			const found = discoverExamples(programs);
+			const byName = Object.fromEntries(found.map((e) => [e.name, e]));
+			assertEqual(found.length, 4);
+			assertEqual(byName.Example.output, "whole\n");
+			assertEqual(byName.ExampleF.output, "hi\nthere\n");
+			assertEqual(byName.Example_suffix.output, "suf\n");
+			assertEqual(byName.Example_suffix.unordered, true);
+			assertEqual(byName.ExampleEmpty.output, "");
+			assert(!byName.Examplef, "Examplef is not an example name in Go");
+			assert(
+				!byName.ExampleNoComment,
+				"an example without an output comment is compiled but not run",
+			);
+			assert(
+				!byName.ExampleNotInTestFile,
+				"examples outside *_test.go must not be discovered",
+			);
+		},
+	);
 });
 
 test("generateTestHarness produces executable runner module", () => {
@@ -1669,6 +1775,267 @@ async func TestAsync(t *testing.T) {}
 			assertContains(
 				result.stderr,
 				"async test functions cannot be combined with TestMain",
+			);
+		},
+	);
+});
+
+section("test-runner — example functions");
+
+test("generateTestDriver writes the examples table", () => {
+	const driver = generateTestDriver("pkg", "both", {
+		testNames: [],
+		benchNames: [],
+		examples: [
+			{ name: "ExampleA", output: "a\n", unordered: false },
+			{ name: "ExampleB", output: "b\n", unordered: true },
+		],
+	});
+	assertContains(driver, "package pkg");
+	assertContains(
+		driver,
+		'{Name: "ExampleA", F: ExampleA, Output: "a\\n", Unordered: false},',
+	);
+	assertContains(
+		driver,
+		'{Name: "ExampleB", F: ExampleB, Output: "b\\n", Unordered: true},',
+	);
+	assertContains(driver, "[]testing.GofrontTest{}");
+});
+
+test("runTests runs an Example and checks its // Output: comment", async () => {
+	await withTempDir(
+		{
+			"ex.go": `//gofront:target both
+package ex
+func Greet() string { return "hi" }
+`,
+			"ex_test.go": `package ex
+import "fmt"
+func ExampleGreet() {
+	fmt.Println(Greet())
+	// Output: hi
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "=== RUN   ExampleGreet");
+			assertContains(result.stdout, "--- PASS: ExampleGreet");
+			assertContains(result.stdout, "ok  \tex [js]");
+			assertContains(result.stdout, "ok  \tex [wasm]");
+		},
+	);
+});
+
+test("runTests fails an Example whose output does not match", async () => {
+	await withTempDir(
+		{
+			"f.go": `//gofront:target both
+package fpkg
+`,
+			"f_test.go": `package fpkg
+import "fmt"
+func ExampleBad() {
+	fmt.Println("got wrong")
+	// Output: right
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, { captureOutput: true });
+			assertEqual(result.exitCode, 1);
+			assertContains(result.stdout, "--- FAIL: ExampleBad");
+			assertContains(result.stdout, "got:");
+			assertContains(result.stdout, "got wrong");
+			assertContains(result.stdout, "want:");
+			assertContains(result.stdout, "right");
+			assertContains(result.stdout, "FAIL\tfpkg [js]");
+			assertContains(result.stdout, "FAIL\tfpkg [wasm]");
+		},
+	);
+});
+
+test("runTests checks // Unordered output: ignoring line order", async () => {
+	await withTempDir(
+		{
+			"u.go": `//gofront:target both
+package upkg
+`,
+			"u_test.go": `package upkg
+import "fmt"
+func ExampleOrder() {
+	fmt.Println("a")
+	fmt.Println("b")
+	// Unordered output: b
+	// a
+}
+func ExampleWrongOrder() {
+	fmt.Println("a")
+	fmt.Println("b")
+	// Unordered output: a
+	// c
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 1);
+			assertContains(result.stdout, "--- PASS: ExampleOrder");
+			assertContains(result.stdout, "--- FAIL: ExampleWrongOrder");
+			assertContains(result.stdout, "want (unordered):");
+		},
+	);
+});
+
+test("an example with an empty // Output: is run and expected to print nothing", async () => {
+	await withTempDir(
+		{
+			"e.go": `//gofront:target both
+package empkg
+`,
+			"e_test.go": `package empkg
+import "fmt"
+func ExampleQuiet() {
+	// Output:
+}
+func ExampleNoisy() {
+	fmt.Println("oops")
+	// Output:
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 1);
+			assertContains(result.stdout, "--- PASS: ExampleQuiet");
+			assertContains(result.stdout, "--- FAIL: ExampleNoisy");
+		},
+	);
+});
+
+test("an example without an output comment is compiled but not run", async () => {
+	await withTempDir(
+		{
+			"n.go": `//gofront:target both
+package npkg
+`,
+			"n_test.go": `package npkg
+import "fmt"
+func ExampleSilent() {
+	fmt.Println("SHOULD_NOT_APPEAR")
+}
+func ExampleRuns() {
+	fmt.Println("runs")
+	// Output: runs
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "--- PASS: ExampleRuns");
+			assert(
+				!result.stdout.includes("ExampleSilent"),
+				"the example without an output comment must not run",
+			);
+			assert(
+				!result.stdout.includes("SHOULD_NOT_APPEAR"),
+				"its output must never reach the run",
+			);
+		},
+	);
+	await withTempDir(
+		{
+			"c_test.go": `package cpkg
+func ExampleBroken() {
+	UndefinedFunc()
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, { captureOutput: true });
+			assertEqual(result.exitCode, 1);
+			assertContains(result.stderr, "build failed");
+			assertContains(result.stderr, "UndefinedFunc");
+		},
+	);
+});
+
+test("runTests fails a panicking example with its panic text", async () => {
+	await withTempDir(
+		{
+			"p.go": `//gofront:target both
+package ppkg
+`,
+			"p_test.go": `package ppkg
+import "fmt"
+func ExampleBoom() {
+	fmt.Println("before")
+	panic("boom")
+	// Output: before
+}
+func ExampleAfter() {
+	fmt.Println("still runs")
+	// Output: still runs
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 1);
+			assertContains(result.stdout, "--- FAIL: ExampleBoom");
+			assertContains(result.stdout, "panic: boom");
+			assertContains(result.stdout, "--- PASS: ExampleAfter");
+		},
+	);
+});
+
+test("runTests filters examples by -run", async () => {
+	await withTempDir(
+		{
+			"r.go": `//gofront:target both
+package rpkg
+`,
+			"r_test.go": `package rpkg
+import "fmt"
+func ExampleSelected() {
+	fmt.Println("sel")
+	// Output: sel
+}
+func ExampleUnselected() {
+	fmt.Println("un")
+	// Output: un
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+				run: "Selected",
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "--- PASS: ExampleSelected");
+			assert(
+				!result.stdout.includes("ExampleUnselected"),
+				"the unselected example must not run",
 			);
 		},
 	);
