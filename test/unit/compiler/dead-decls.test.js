@@ -303,14 +303,18 @@ function refsOf(mt) {
 }
 
 // Seeds the live set: the names non-declaration statements read, the names
-// running initializers read, and exported declaration names.
+// running initializers read, and exported declaration names.  A runtime helper
+// declaration does not seed its initializer's names: the sweep drops an
+// unreferenced one whatever its initializer, and a kept helper seeds its names
+// through the fixpoint.
 function seedLive(stmts) {
 	const live = new Set();
 	for (const s of stmts) {
 		if (!s.decl.kind) for (const r of s.refs) live.add(r);
 	}
 	for (const s of stmts) {
-		if (s.decl.kind && s.decl.runsInit) for (const r of s.refs) live.add(r);
+		if (s.decl.kind && s.decl.runsInit && !s.decl.names.some(isHelperName))
+			for (const r of s.refs) live.add(r);
 		if (s.decl.kind && (s.decl.exported || s.decl.names.some(isExportedName)))
 			for (const n of s.decl.names) live.add(n);
 	}
@@ -339,22 +343,23 @@ function runFixpoint(stmts, live) {
 
 // The names of declarations the sweep may remove: a function, or a
 // const/let/var/class whose initializer runs no code, that nothing references.
+// A runtime helper declaration is removable whatever its initializer: the
+// compiler writes it, so an unreferenced one runs nothing for anyone.
 function removableNames(stmts) {
 	const out = [];
 	for (const s of stmts) {
 		const d = s.decl;
 		if (!d.kind || d.exported || d.multi || s.keep) continue;
-		if (d.names.some(isHelperName)) continue;
-		if (d.runsInit) continue;
+		if (!d.names.some(isHelperName) && d.runsInit) continue;
 		for (const n of d.names) out.push(n);
 	}
 	return out;
 }
 
 // Returns the names of top-level declarations that are removable (a function,
-// or a const/let/var/class whose initializer runs no code) and that nothing
-// references.  Exported names, runtime helpers, multi-declarator declarations,
-// and non-declaration statements are kept.
+// a const/let/var/class whose initializer runs no code, or a runtime helper
+// whatever its initializer) and that nothing references.  Exported names,
+// multi-declarator declarations and non-declaration statements are kept.
 function unreferencedDeclarations(js) {
 	const tokens = tokenize(js);
 	const stmts = [];

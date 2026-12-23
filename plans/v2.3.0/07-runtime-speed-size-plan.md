@@ -184,7 +184,7 @@ Probes: scaling benchmarks under the session scratchpad (`perf/scale/{ap,ml,it}`
   - Files: `src/backend/js/index.js`
   - Test: `test/unit/compiler/dead-decls.test.js` (new): using `tokenize` from `src/backend/shared/js-tokens.js`, track brace/paren/bracket depth to split top-level statements, treat `function`/`const`/`let`/`var`/`class` with side-effect-free initializers as removable, ignore `.prop` property accesses and object-literal keys when collecting identifier refs, and keep exports/facade names/top-level non-declaration statements/non-helper call or `new` initializers; verify the four example release builds and `fmt.Println("x")` have no unreferenced top-level declaration, and `shortest$$strconv` is absent from `fmt.Println(1.5)` with natives on and present with natives off; `test/unit/compiler/dce-funcs.test.js` and `test/unit/compiler/dce-methods.test.js` are unchanged
   - Done when: the S1 user/stdlib rows show 0%, example E2E passes, and `npm run check` passes
-- [ ] Task 3: Runtime helpers are removable declarations
+- [x] Task 3: Runtime helpers are removable declarations
   - Files: `src/backend/js/index.js`, `src/backend/js/runtime.js`
   - Test: `test/unit/compiler/shared-helpers.test.js`: every `HELPER_*` top-level statement is `var X = X || …` or one of the named exceptions; using `__tz` alone leaves no other `HELPER_GENERICS` member in the output; a SIMD program keeps the helpers it calls. `test/unit/compiler/dead-decls.test.js` also counts helper declarations
   - Done when: no unreferenced helper declaration remains in the S1 bundles, and the measured sizes of `json-unmarshal` and `example-simple` drop (ceilings unchanged until Task 15)

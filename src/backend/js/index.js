@@ -215,8 +215,8 @@ export function helperPrelude(names) {
 // Whether a declaration name is a runtime helper binding: `jsSafeName`
 // reserves the `__` prefix (without a `$`) for the runtime helpers, so no Go
 // declaration can carry it (backend/shared/member-names.js).  Helper
-// declarations stay no matter what references them — making them removable
-// is a later task.
+// declarations go through the same fixpoint as every other declaration: the
+// sweep drops an unreferenced one whatever its initializer.
 function isHelperDeclName(name) {
 	return /^__[^$]/.test(name);
 }
@@ -576,15 +576,19 @@ function isExportedDecl(decl) {
 	return decl.exported || decl.names.some(isExportedName);
 }
 
-// Seeds the live set: the roots, the names non-declaration statements read, the
-// names running initializers read, and exported declaration names.
+// Seeds the live set: the roots, the names non-declaration statements read,
+// the names running initializers read, and exported declaration names.  A
+// runtime helper declaration does not seed its initializer's names: the sweep
+// drops an unreferenced one whatever its initializer, and a kept helper seeds
+// its names through the fixpoint.
 function seedLiveness(stmts, roots) {
 	const live = new Set(roots);
 	for (const s of stmts) {
 		if (!s.decl.kind) for (const r of s.refs) live.add(r);
 	}
 	for (const s of stmts) {
-		if (s.decl.kind && s.decl.runsInit) for (const r of s.refs) live.add(r);
+		if (s.decl.kind && s.decl.runsInit && !s.decl.names.some(isHelperDeclName))
+			for (const r of s.refs) live.add(r);
 		if (s.decl.kind && isExportedDecl(s.decl))
 			for (const n of s.decl.names) live.add(n);
 	}
@@ -614,11 +618,13 @@ function runFixpoint(stmts, live) {
 	}
 }
 
-// Whether the sweep may remove the statement's declaration.
+// Whether the sweep may remove the statement's declaration.  A runtime
+// helper declaration is removable whatever its initializer: the compiler
+// writes it, and an unreferenced one runs nothing for anyone.
 function isRemovable(s) {
 	const d = s.decl;
 	if (!d.kind || d.exported || d.multi || s.keep) return false;
-	if (d.names.some(isHelperDeclName)) return false;
+	if (d.names.some(isHelperDeclName)) return true;
 	return d.kind === "function" || d.kind === "class" || !d.runsInit;
 }
 
@@ -670,11 +676,11 @@ function shiftMappings(removed, mappings) {
  * `roots` holds the names the bundle must keep whatever references them: the
  * entry package's exported declarations, `main`, and any name a host calls
  * from outside the bundle (`jsRoots`).  A declaration survives when its name
- * is a root, is referenced by a statement that survives, or is a runtime
- * helper binding; a declaration whose initializer runs code (a call or `new`)
- * survives because it executes when the bundle loads.  `mappings` (source-map
- * entries with `genLine`) are shifted so a kept line keeps pointing at its
- * source position.
+ * is a root or a surviving statement references it; a declaration whose
+ * initializer runs code (a call or `new`) survives because it executes when
+ * the bundle loads, while a runtime helper declaration is removable whatever
+ * its initializer.  `mappings` (source-map entries with `genLine`) are shifted
+ * so a kept line keeps pointing at its source position.
  */
 export function sweepDeadDeclarations(lines, roots = new Set(), mappings = []) {
 	const code = lines.join("\n");

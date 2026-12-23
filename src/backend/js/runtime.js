@@ -2,8 +2,11 @@ import { MAX_ALLOC_LEN } from "../shared/alloc-limit.js";
 import { u8encLoop } from "../shared/u8enc-loop.js";
 
 // Runtime helpers emitted by the code generator when the corresponding feature is used.
-// Each export is a single JS statement (var __x = __x || function(...){...};) so that
-// multiple compiled files bundled together can safely repeat the declaration.
+// Every top-level statement of an export is `var __x = __x || <initializer>;` (the
+// two exceptions: `var __lv;` in HELPER_BOUNDS and the `globalThis` seeding in
+// HELPER_IFACE_BOX_HOST), so that multiple compiled files bundled together can
+// safely repeat the declaration, and the dead-declaration sweep can drop an
+// unreferenced helper whatever its initializer.
 
 export const HELPER_LEN = `var __len = __len || function(a, n) {
   if (n != null) return n;
