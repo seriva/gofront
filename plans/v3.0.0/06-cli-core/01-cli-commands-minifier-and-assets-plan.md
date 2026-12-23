@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [10-js-backend-expressions-templ-and-parity-plan.md](10-js-backend-expressions-templ-and-parity-plan.md) and [14-wasm-linker-boundary-optimize-and-parity-plan.md](14-wasm-linker-boundary-optimize-and-parity-plan.md). Split from the original CLI plan; ports ~2,950 JS LOC across `src/cli/{cli-core,minifier,asset-manager,pwa,colors,project-config}.js` (reusing `internal/diag` from Plan 08). Prerequisite for [16-cli-dev-server-test-runner-and-parity-plan.md](16-cli-dev-server-test-runner-and-parity-plan.md). **Refine exact JS function/line checklists just-in-time after v2.3.0 merges.**  
+**Related:** Follows [02-js-backend-expressions-templ-and-parity-plan.md](../05-js-backend/02-js-backend-expressions-templ-and-parity-plan.md) (moved ahead of the 29k-LOC WASM backend so we get a runnable Go CLI and early cold-CLI speed validation on JS projects before porting WASM). Split from the original CLI plan; ports ~2,950 JS LOC across `src/cli/{cli-core,minifier,asset-manager,pwa,colors,project-config}.js` (reusing `internal/diag` from `04-lowering/02`). Prerequisite for [01-wasm-ir-encoder-wat-and-types-plan.md](../07-wasm-backend/01-wasm-ir-encoder-wat-and-types-plan.md) and [01-cli-dev-server-test-runner-and-parity-plan.md](../08-release/01-cli-dev-server-test-runner-and-parity-plan.md). **Refine exact JS function/line checklists just-in-time after v2.3.0 merges.** **Model tier:** Qwen4 (once refined).  
 **Release note:** Ports GoFront's strict flag parser, diagnostic colors, `gofront.json` config loader, `init`, linear JS minifier/mangler, asset copier, PWA generator, `check`, `build`, and legacy single-shot CLI modes to Go.  
 
 ---
@@ -13,7 +13,7 @@ Build the non-server/non-test core of `internal/cli` on top of `internal/compile
 
 **Done means:**
 - `go test -race -count=5 ./internal/cli/...` passes.
-- `gofront check example/...` and `gofront build` succeed on all 6 examples with parse-valid minified JS.
+- `gofront check example/...` and `gofront build` (JS projects + `--js-only`) succeed on all 5 JS `example/` projects (`simple`, `gom`, `preact`, `templ`, `webgl`) with parse-valid minified JS, giving an early real-world cold CLI speed checkpoint before the WASM port (`example/hybrid` activates automatically when `07-wasm-backend/04` injects `LinkWasm`).
 - `node scripts/check-go-layers.js` and `npm run check` pass.
 
 ---
@@ -23,7 +23,7 @@ Build the non-server/non-test core of `internal/cli` on top of `internal/compile
 | Category | Rule | Examples / Members | Reason (Excluded rows) |
 |---|---|---|---|
 | **In scope: core** | Spec-driven `flags.go`, `colors.go` (on `internal/diag`), `config.go`, `init.go`, `minifier.go`, `assets.go`, `pwa.go`, `check.go`, `build.go`, `legacy.go` | `internal/cli/*.go` | |
-| **Excluded: deferred** | Pure-Go HTTP/SSE `dev` server & watcher, `test_runner.go`, `vendor.go` + `helpers/vendor.mjs`, `cmd/gofront/main.go` dispatch, full CLI parity & E2E gate | Handled in Plan 16 | Cleanly splits CLI commands from server/runner |
+| **Excluded: deferred** | Pure-Go HTTP/SSE `dev` server & watcher, `test_runner.go`, `vendor.go` + `helpers/vendor.mjs`, remaining subcommand dispatch, full dual-target CLI parity & E2E gate | Handled in `08-release/01` | Cleanly splits core CLI commands (runnable right after JS backend) from server/runner/WASM |
 
 ---
 
@@ -42,7 +42,7 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 
 ### 1. Architecture & Design Decisions
 - **Strict flag parser (`flags.go`):** Matches v2.3.0 across `prep`/`vendor`, `init`, `test`, `check`, `build`, `dev`, and legacy form — unknown flags and missing values exit `2` with usage line.
-- **Colors (`colors.go`):** Reuses `internal/diag` `log`/TTY/`NO_COLOR`/`FORCE_COLOR` primitives (Plan 08).
+- **Colors (`colors.go`):** Reuses `internal/diag` `log`/TTY/`NO_COLOR`/`FORCE_COLOR` primitives (`04-lowering/02`).
 - **Minifier (`minifier.go`):** Linear char-class tokenizer preserving `0b`/`0o`/`_` numeric literals, regex/template/string contexts, and identifier mangling.
 - **Assets & PWA:** Containment guards via `filepath.Rel` + symlink resolution (POSIX & Windows); deterministic service-worker version.
 
@@ -93,11 +93,15 @@ Baseline commit: `main` `ff333997` (2026-12-20).
   - Files: `internal/cli/check.go`
   - Test: `internal/cli/check_test.go` (mirrors `test/unit/cli/check-all-packages.test.js`)
   - Done when: `gofront check example/...` passes via Go
-- [ ] Task 3.2: Implement `build.go` (JS + WASM + sourcemaps + minify + assets + PWA + `IsGoFrontWasm` cleanup)
+- [ ] Task 3.2: Implement `build.go` (JS + `--js-only` + WASM hook via `internal/link.Emitter` + sourcemaps + minify + assets + PWA + `IsGoFrontWasm` cleanup)
   - Files: `internal/cli/build.go`
-  - Test: `internal/cli/build_test.go` (`--release`, `--wasm-opt`, `--js-only`, hybrid build)
-  - Done when: every example builds validly
+  - Test: `internal/cli/build_test.go` (`--release`, `--js-only`, JS examples build cleanly; WASM/hybrid target returns clear "WASM backend not wired yet" error until `07-wasm-backend/04` injects `LinkWasm`)
+  - Done when: all 5 JS `example/` projects build validly
 - [ ] Task 3.3: Implement `legacy.go` single-file/dir single-shot mode
   - Files: `internal/cli/legacy.go`
-  - Test: `internal/cli/legacy_test.go` (`-o`, `--check`, `--ast`, `--tokens`, `--wat`, `--wasm-opt`, `--target js`, `--js-only`, stdout)
+  - Test: `internal/cli/legacy_test.go` (`-o`, `--check`, `--ast`, `--tokens`, `--target js`, `--js-only`, stdout)
   - Done when: `go test -race -count=5 ./internal/cli/...` passes
+- [ ] Task 3.4: Wire `check`, `build`, `init`, and legacy modes into `cmd/gofront/main.go` + early JS cold-CLI speed check
+  - Files: `cmd/gofront/main.go`
+  - Test: `cmd/gofront/main_test.go` (`check`, `build`, `init`, legacy exit codes `0`/`1`/`2`), plus manual/logged cold timing comparison of `gofront check example/...` and `gofront build` on the 5 JS `example/` projects vs `node src/index.js`
+  - Done when: `gofront check example/...` and JS `gofront build` work end-to-end as a standalone Go binary before `07-wasm-backend` starts

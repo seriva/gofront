@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [15-cli-commands-minifier-and-assets-plan.md](15-cli-commands-minifier-and-assets-plan.md). Split from the original CLI plan; ports ~1,350 JS LOC across `src/cli/{dev-server,test-runner,vendor}.js` and `src/index.js`. Prerequisite for [17-npm-packaging-cutover-and-cleanup-plan.md](17-npm-packaging-cutover-and-cleanup-plan.md). **Refine exact JS function/line checklists just-in-time after v2.3.0 merges.**  
+**Related:** Follows [01-cli-commands-minifier-and-assets-plan.md](../06-cli-core/01-cli-commands-minifier-and-assets-plan.md) and [04-wasm-linker-boundary-optimize-and-parity-plan.md](../07-wasm-backend/04-wasm-linker-boundary-optimize-and-parity-plan.md). Split from the original CLI plan; ports ~1,350 JS LOC across `src/cli/{dev-server,test-runner,vendor}.js` and `src/index.js`. Prerequisite for [02-npm-packaging-and-release-ci-plan.md](02-npm-packaging-and-release-ci-plan.md). **Refine exact JS function/line checklists just-in-time after v2.3.0 merges.** **Model tier:** Qwen4 (once refined).  
 **Release note:** Moves GoFront's pure-Go HTTP/SSE dev server and cross-platform file watcher (warm incremental rebuilds), `gofront test` runner (`Test`, `Benchmark`, `Example`, `x_test`, `--dom`), and `prep`/`vendor` Node helper into the Go binary, completing full CLI parity.  
 
 ---
@@ -19,7 +19,7 @@ Complete `internal/cli` with:
 - `go test -race ./internal/cli/... ./cmd/gofront/...` passes.
 - `node test/unit/run.js cli/go-cli-parity.test.js` passes across all 17 `test/unit/cli/*.test.js` scenarios.
 - `GOFRONT_GO_BIN=<built-binary> node test/perf/dev-rebuild.js` meets every case's gate (`35 ms` `gom`/`simple`, `180 ms` `hybrid`).
-- **Release speed target met** (Task 3.4, roadmap *Why & success measure*): cold `gofront check example/...` and cold `gofront build` of each `example/` project are at least 3× faster with the Go binary than with the JS CLI (`node src/index.js`, still present until Plan 17).
+- **Release speed target met** (Task 3.4, roadmap *Why & success measure*): cold `gofront check example/...` and cold `gofront build` of each `example/` project are at least 3× faster with the Go binary than with the JS CLI (`node src/index.js`, still present until `08-release/03`).
 - All 6 examples build and parse-check cleanly with the Go binary, and `npm run test:e2e` passes all 8 specs with zero `pageerror` or `console.error`.
 
 ---
@@ -31,7 +31,7 @@ Complete `internal/cli` with:
 | **In scope: core** | `dev_server.go`, `watcher.go`, `dev.go`, `devBuild` daemon RPC, `test_runner.go`, `vendor.go`, `helpers/vendor.mjs`, `cmd/gofront/main.go` dispatch, `test/unit/cli/go-cli-parity.test.js`, full build & E2E gate | `internal/cli/{dev_server,watcher,dev,test_runner,vendor}.go`, `helpers/vendor.mjs`, `cmd/gofront/main.go`, `internal/daemon/handlers.go`, `test/perf/dev-rebuild.js`, `scripts/build-examples.js`, `test/unit/cli/go-cli-parity.test.js` | |
 | **In scope: target-specific** | Node subprocesses for `gofront test` (V8/WasmGC/`jsdom`) and `gofront prep`/`vendor` (`rolldown`/`esbuild`) | Reuses JS ecosystem tooling without reimplementing bundlers or V8 | |
 | **Excluded: runtime / platform** | CGo OS file watchers (`fsnotify`) | Pure-Go polling/stat watcher (~100 ms interval) | Zero-CGo static binary invariant across Linux/macOS/Windows |
-| **Excluded: deferred** | Thin npm launcher, 6-platform packaging, deleting legacy `src/` | Handled in Plan 17 | |
+| **Excluded: deferred** | Thin npm launcher, 6-platform packaging, deleting legacy `src/` | Handled in `08-release/02–03` | |
 
 ---
 
@@ -56,7 +56,7 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 
 ### 2. Invariants & Safety Bounds
 - Every path containment check (`dev_server`, `vendor`) rejects `..`, absolute escapes, and symlinks outside project root on Linux, macOS, and Windows.
-- `gofront test` enforces Node 25+ (`MIN_WASM_NODE_MAJOR`, Plan 14 *Edge Cases*) for WASM/both targets with v2.3.0's message, and Node 22.13+ (`engines.node`) for JS.
+- `gofront test` enforces Node 25+ (`MIN_WASM_NODE_MAJOR`, `07-wasm-backend/04` *Edge Cases*) for WASM/both targets with v2.3.0's message, and Node 22.13+ (`engines.node`) for JS.
 
 ### 3. Edge Cases & Error Handling
 - `EADDRINUSE` prints `port <n> already in use — try --port <number>` and exits `1`.
@@ -109,6 +109,6 @@ Baseline commit: `main` `ff333997` (2026-12-20).
   - Test: `npm run test:e2e`
   - Done when: all 8 E2E specs pass with zero `pageerror` or `console.error`
 - [ ] Task 3.4: Release speed gate — Go binary vs JS CLI
-  - Files: `test/perf/cli-speed.js` (new; deleted with `src/` in Plan 17 or switched to a recorded JS baseline)
-  - Test: for `check example/...` and `build` of each of the 6 examples: median of 5 cold runs, fresh process each, wall time including process start, `gofront` (Go binary via `GOFRONT_GO_BIN`) vs `node src/index.js`, same machine and inputs; outputs compared byte for byte in the same run; record the JS medians in `test/perf/cli-speed.baseline.json` so the gate keeps working after Plan 17 deletes `src/`
-  - Done when: every case is at least 3× faster with Go (roadmap *Why & success measure*), or the shortfall and the user's decision are recorded in the roadmap before Plan 17 starts
+  - Files: `test/perf/cli-speed.js` (new; deleted with `src/` in `08-release/03` or switched to a recorded JS baseline)
+  - Test: for `check example/...` and `build` of each of the 6 examples: median of 5 cold runs, fresh process each, wall time including process start, `gofront` (Go binary via `GOFRONT_GO_BIN`) vs `node src/index.js`, same machine and inputs; outputs compared byte for byte in the same run; record the JS medians in `test/perf/cli-speed.baseline.json` so the gate keeps working after `08-release/03` deletes `src/`
+  - Done when: every case is at least 3× faster with Go (roadmap *Why & success measure*), or the shortfall and the user's decision are recorded in the roadmap before `08-release/02` starts

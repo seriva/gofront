@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [09-js-backend-core-and-statements-plan.md](09-js-backend-core-and-statements-plan.md). Split from the original JS backend plan; ports ~6,120 JS LOC across `src/backend/js/expressions.js` (5,727L), `src/backend/js/templ.js` (391L), and the JS-chunk emission half of `src/link/stdlib.js`. First end-to-end runnable milestone! Prerequisite for [11-wasm-ir-encoder-wat-and-types-plan.md](11-wasm-ir-encoder-wat-and-types-plan.md) and [15-cli-commands-minifier-and-assets-plan.md](15-cli-commands-minifier-and-assets-plan.md). **Refine exact JS function/line checklists just-in-time after v2.3.0 merges.**  
+**Related:** Follows [01-js-backend-core-and-statements-plan.md](01-js-backend-core-and-statements-plan.md). Split from the original JS backend plan; ports ~6,120 JS LOC across `src/backend/js/expressions.js` (5,727L), `src/backend/js/templ.js` (391L), and the JS-chunk emission half of `src/link/stdlib.js`. First end-to-end runnable milestone! Prerequisite for [01-wasm-ir-encoder-wat-and-types-plan.md](../07-wasm-backend/01-wasm-ir-encoder-wat-and-types-plan.md) and [01-cli-commands-minifier-and-assets-plan.md](../06-cli-core/01-cli-commands-minifier-and-assets-plan.md). **Refine exact JS function/line checklists just-in-time after v2.3.0 merges.** **Model tier:** Qwen4 (once refined).  
 **Release note:** Completes GoFront's Go-based JavaScript backend — expressions, composites, owned-local `append`, generics, `.d.ts` interop, `wasm` facade consumer calls, `.templ`/`gom.Signal` DOM updates — and passes full JS-target parity, fuzz, bundle-size, and Playwright E2E gates.  
 
 ---
@@ -24,7 +24,7 @@ Finish `internal/backend/js`, wire `EmitJS` into `internal/link/stdlib.go` and `
 | Category | Rule | Examples / Members | Reason (Excluded rows) |
 |---|---|---|---|
 | **In scope: core** | JS scalar/composite/call expressions (incl. owned-local `append` & blank `_` fields), generics/assertions/interop, `wasm` facade consumer calls, `.templ`/`gom.Signal` emission, `EmitJS` wiring in `internal/link/stdlib.go` & `internal/compiler`, daemon JS compile RPC, full JS parity/fuzz/E2E gate | `internal/backend/js/{expressions,composites,calls,generics_emit,interop,facade_calls,templ}.go`, `internal/link/stdlib.go`, `internal/compiler/compiler.go`, `internal/daemon/handlers.go`, `test/unit/helpers.js`, `test/unit/compiler/go-js-parity.test.js` | |
-| **Excluded: deferred** | WASM backend & CLI commands | Handled in Plans 11–16 | Hybrid runtime test awaits Plan 14 |
+| **Excluded: deferred** | WASM backend & CLI commands | Handled in Stages `06-cli-core`–`08-release/01` | Hybrid runtime test awaits `07-wasm-backend/04` |
 
 ---
 
@@ -48,9 +48,9 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 - `templ.go` emits scoped CSS, inline whitespace, XSS-safe text escaping, and surgical `gom.Signal`/`Computed` updates with effect disposal.
 
 ### 2. Invariants & Safety Bounds
-- Zero mutation of AST or `LowerResult`; deterministic byte-identical JS and source maps across `-count=5` (Plan 02 *Deterministic output*).
+- Zero mutation of AST or `LowerResult`; deterministic byte-identical JS and source maps across `-count=5` (`01-prep/04` *Deterministic output*).
 - `internal/backend/js` never imports `internal/backend/wasm`.
-- Number/string/JSON text and iteration order follow `internal/jscompat` as in Plan 09 *Invariants* (`expressions.js` and `templ.js` hold most of the `String(`/`JSON.stringify` sites).
+- Number/string/JSON text and iteration order follow `internal/jscompat` as in `05-js-backend/01` *Invariants* (`expressions.js` and `templ.js` hold most of the `String(`/`JSON.stringify` sites).
 
 ### 3. Edge Cases & Error Handling
 - Stored variadic browser funcs (`var g func(...any) = console.log; g(xs...)`) route through `__hva`; `WeakMap`-tagged `.d.ts` objects format cleanly in `%T`/`%v`.
