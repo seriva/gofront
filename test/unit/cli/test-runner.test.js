@@ -7,10 +7,12 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { handleCheck, handleTest } from "../../../src/cli/cli-core.js";
 import {
+	discoverExamples,
 	discoverTests,
 	generateTestDriver,
 	generateTestHarness,
 	isBenchmarkFunc,
+	isExampleFunc,
 	isTestFunc,
 	isTestMainFunc,
 	resolveJsdomPath,
@@ -280,6 +282,110 @@ test("discoverTests treats programs without _filename as test files", () => {
 	};
 	assert(isTestFunc(decl), "fixture must be a valid test func");
 	assertEqual(discoverTests([{ decls: [decl] }]).length, 1);
+});
+
+test("isExampleFunc follows Go's example name and signature rules", () => {
+	const fn = (name, params = [], returnType = null, extra = {}) => ({
+		kind: "FuncDecl",
+		name,
+		params,
+		returnType,
+		...extra,
+	});
+	const positives = [
+		fn("Example"),
+		fn("ExampleF"),
+		fn("ExampleT"),
+		fn("ExampleT_M"),
+		fn("Example_suffix"),
+		fn("Example_"),
+	];
+	for (const decl of positives) {
+		assert(isExampleFunc(decl), `${decl.name} must be discovered`);
+	}
+	const negatives = [
+		// a lower-case letter after "Example" is not an example name, as in Go
+		fn("Examplef"),
+		// parameters and results disqualify it
+		fn("ExampleTestAdd", [{ type: { kind: "TypeName", name: "testing.T" } }]),
+		fn("ExampleF", [], { kind: "TypeName", name: "int" }),
+		// methods are never examples, and other declarations are not functions
+		{ kind: "MethodDecl", name: "ExampleM" },
+		{ kind: "VarDecl", name: "Example" },
+	];
+	for (const decl of negatives) {
+		assert(
+			!isExampleFunc(decl),
+			`${decl.name ?? decl.kind} must not be discovered`,
+		);
+	}
+});
+
+test("discoverExamples reads the output comment of each example body", () => {
+	withTempDir(
+		{
+			"pkg.go": `package ex
+func Helper() {}
+func ExampleNotInTestFile() {
+	// Output: nope
+}
+`,
+			"ex_test.go": `package ex
+import "fmt"
+
+func Example() {
+	fmt.Println("whole")
+	// Output: whole
+}
+
+func ExampleF() {
+	fmt.Println("hi")
+	fmt.Println("there")
+	// Output:
+	// hi
+	// there
+}
+
+func Example_suffix() {
+	fmt.Println("suf")
+	// Unordered output: suf
+}
+
+func Examplef() {
+	fmt.Println("lower")
+	// Output: lower
+}
+
+func ExampleNoComment() {
+	fmt.Println("never run")
+}
+
+func ExampleEmpty() {
+	// Output:
+}
+`,
+		},
+		(dir) => {
+			const { programs } = compilePackageTests(dir);
+			const found = discoverExamples(programs);
+			const byName = Object.fromEntries(found.map((e) => [e.name, e]));
+			assertEqual(found.length, 4);
+			assertEqual(byName.Example.output, "whole\n");
+			assertEqual(byName.ExampleF.output, "hi\nthere\n");
+			assertEqual(byName.Example_suffix.output, "suf\n");
+			assertEqual(byName.Example_suffix.unordered, true);
+			assertEqual(byName.ExampleEmpty.output, "");
+			assert(!byName.Examplef, "Examplef is not an example name in Go");
+			assert(
+				!byName.ExampleNoComment,
+				"an example without an output comment is compiled but not run",
+			);
+			assert(
+				!byName.ExampleNotInTestFile,
+				"examples outside *_test.go must not be discovered",
+			);
+		},
+	);
 });
 
 test("generateTestHarness produces executable runner module", () => {
@@ -1670,6 +1776,820 @@ async func TestAsync(t *testing.T) {}
 				result.stderr,
 				"async test functions cannot be combined with TestMain",
 			);
+		},
+	);
+});
+
+section("test-runner — example functions");
+
+test("generateTestDriver writes the examples table", () => {
+	const driver = generateTestDriver("pkg", "both", {
+		testNames: [],
+		benchNames: [],
+		examples: [
+			{ name: "ExampleA", output: "a\n", unordered: false },
+			{ name: "ExampleB", output: "b\n", unordered: true },
+		],
+	});
+	assertContains(driver, "package pkg");
+	assertContains(
+		driver,
+		'{Name: "ExampleA", F: ExampleA, Output: "a\\n", Unordered: false},',
+	);
+	assertContains(
+		driver,
+		'{Name: "ExampleB", F: ExampleB, Output: "b\\n", Unordered: true},',
+	);
+	assertContains(driver, "[]testing.GofrontTest{}");
+});
+
+test("runTests runs an Example and checks its // Output: comment", async () => {
+	await withTempDir(
+		{
+			"ex.go": `//gofront:target both
+package ex
+func Greet() string { return "hi" }
+`,
+			"ex_test.go": `package ex
+import "fmt"
+func ExampleGreet() {
+	fmt.Println(Greet())
+	// Output: hi
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "=== RUN   ExampleGreet");
+			assertContains(result.stdout, "--- PASS: ExampleGreet");
+			assertContains(result.stdout, "ok  \tex [js]");
+			assertContains(result.stdout, "ok  \tex [wasm]");
+		},
+	);
+});
+
+test("runTests fails an Example whose output does not match", async () => {
+	await withTempDir(
+		{
+			"f.go": `//gofront:target both
+package fpkg
+`,
+			"f_test.go": `package fpkg
+import "fmt"
+func ExampleBad() {
+	fmt.Println("got wrong")
+	// Output: right
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, { captureOutput: true });
+			assertEqual(result.exitCode, 1);
+			assertContains(result.stdout, "--- FAIL: ExampleBad");
+			assertContains(result.stdout, "got:");
+			assertContains(result.stdout, "got wrong");
+			assertContains(result.stdout, "want:");
+			assertContains(result.stdout, "right");
+			assertContains(result.stdout, "FAIL\tfpkg [js]");
+			assertContains(result.stdout, "FAIL\tfpkg [wasm]");
+		},
+	);
+});
+
+test("runTests checks // Unordered output: ignoring line order", async () => {
+	await withTempDir(
+		{
+			"u.go": `//gofront:target both
+package upkg
+`,
+			"u_test.go": `package upkg
+import "fmt"
+func ExampleOrder() {
+	fmt.Println("a")
+	fmt.Println("b")
+	// Unordered output: b
+	// a
+}
+func ExampleWrongOrder() {
+	fmt.Println("a")
+	fmt.Println("b")
+	// Unordered output: a
+	// c
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 1);
+			assertContains(result.stdout, "--- PASS: ExampleOrder");
+			assertContains(result.stdout, "--- FAIL: ExampleWrongOrder");
+			assertContains(result.stdout, "want (unordered):");
+		},
+	);
+});
+
+test("an example with an empty // Output: is run and expected to print nothing", async () => {
+	await withTempDir(
+		{
+			"e.go": `//gofront:target both
+package empkg
+`,
+			"e_test.go": `package empkg
+import "fmt"
+func ExampleQuiet() {
+	// Output:
+}
+func ExampleNoisy() {
+	fmt.Println("oops")
+	// Output:
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 1);
+			assertContains(result.stdout, "--- PASS: ExampleQuiet");
+			assertContains(result.stdout, "--- FAIL: ExampleNoisy");
+		},
+	);
+});
+
+test("an example without an output comment is compiled but not run", async () => {
+	await withTempDir(
+		{
+			"n.go": `//gofront:target both
+package npkg
+`,
+			"n_test.go": `package npkg
+import "fmt"
+func ExampleSilent() {
+	fmt.Println("SHOULD_NOT_APPEAR")
+}
+func ExampleRuns() {
+	fmt.Println("runs")
+	// Output: runs
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "--- PASS: ExampleRuns");
+			assert(
+				!result.stdout.includes("ExampleSilent"),
+				"the example without an output comment must not run",
+			);
+			assert(
+				!result.stdout.includes("SHOULD_NOT_APPEAR"),
+				"its output must never reach the run",
+			);
+		},
+	);
+	await withTempDir(
+		{
+			"c_test.go": `package cpkg
+func ExampleBroken() {
+	UndefinedFunc()
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, { captureOutput: true });
+			assertEqual(result.exitCode, 1);
+			assertContains(result.stderr, "build failed");
+			assertContains(result.stderr, "UndefinedFunc");
+		},
+	);
+});
+
+test("runTests fails a panicking example with its panic text", async () => {
+	await withTempDir(
+		{
+			"p.go": `//gofront:target both
+package ppkg
+`,
+			"p_test.go": `package ppkg
+import "fmt"
+func ExampleBoom() {
+	fmt.Println("before")
+	panic("boom")
+	// Output: before
+}
+func ExampleAfter() {
+	fmt.Println("still runs")
+	// Output: still runs
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 1);
+			assertContains(result.stdout, "--- FAIL: ExampleBoom");
+			assertContains(result.stdout, "panic: boom");
+			assertContains(result.stdout, "--- PASS: ExampleAfter");
+		},
+	);
+});
+
+test("runTests filters examples by -run", async () => {
+	await withTempDir(
+		{
+			"r.go": `//gofront:target both
+package rpkg
+`,
+			"r_test.go": `package rpkg
+import "fmt"
+func ExampleSelected() {
+	fmt.Println("sel")
+	// Output: sel
+}
+func ExampleUnselected() {
+	fmt.Println("un")
+	// Output: un
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+				run: "Selected",
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "--- PASS: ExampleSelected");
+			assert(
+				!result.stdout.includes("ExampleUnselected"),
+				"the unselected example must not run",
+			);
+		},
+	);
+});
+
+section("test-runner — external test packages");
+
+test("a foo_test file importing the package under test runs alongside internal tests", async () => {
+	await withTempDir(
+		{
+			"foo.go": `//gofront:target both
+package foo
+
+func Add(a, b int) int { return a + b }
+`,
+			"internal_test.go": `package foo
+
+import "testing"
+
+func TestInternal(t *testing.T) {
+	if Add(1, 2) != 3 {
+		t.Fatal("Add(1, 2) != 3")
+	}
+}
+`,
+			"external_test.go": `package foo_test
+
+import (
+	"testing"
+
+	"."
+)
+
+func TestExternal(t *testing.T) {
+	if foo.Add(2, 4) != 6 {
+		t.Fatal("Add(2, 4) != 6")
+	}
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "--- PASS: TestInternal");
+			assertContains(result.stdout, "--- PASS: TestExternal");
+			assertContains(result.stdout, "ok  \tfoo [js]");
+			assertContains(result.stdout, "ok  \tfoo [wasm]");
+		},
+	);
+});
+
+test("an x_test Example runs under an aliased import and is checked", async () => {
+	await withTempDir(
+		{
+			"greet.go": `//gofront:target both
+package greet
+
+func Greet() string { return "hi" }
+`,
+			"ext_test.go": `package greet_test
+
+import (
+	"fmt"
+	"testing"
+
+	g "."
+)
+
+func ExampleGreet() {
+	fmt.Println(g.Greet())
+	// Output: hi
+}
+
+func TestAliased(t *testing.T) {
+	if g.Greet() != "hi" {
+		t.Fatal("Greet() != hi")
+	}
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "=== RUN   ExampleGreet");
+			assertContains(result.stdout, "--- PASS: ExampleGreet");
+			assertContains(result.stdout, "--- PASS: TestAliased");
+		},
+	);
+});
+
+test("a qualified use before a same-name local declaration compiles and runs", async () => {
+	await withTempDir(
+		{
+			"foo.go": `//gofront:target both
+package foo
+
+type Box struct{ X int }
+`,
+			"shadow_test.go": `package foo_test
+
+import (
+	"testing"
+
+	f "."
+)
+
+func TestUseBeforeDeclare(t *testing.T) {
+	b := f.Box{X: 1}
+	f := 5
+	if b.X != 1 || f != 5 {
+		t.Fatal("shadowed names disagree")
+	}
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "--- PASS: TestUseBeforeDeclare");
+			assertContains(result.stdout, "ok  \tfoo [js]");
+			assertContains(result.stdout, "ok  \tfoo [wasm]");
+		},
+	);
+});
+
+test("a qualified use after an inner block that declared the same name compiles", async () => {
+	await withTempDir(
+		{
+			"foo.go": `//gofront:target both
+package foo
+
+type Box struct{ X int }
+`,
+			"scope_test.go": `package foo_test
+
+import (
+	"testing"
+
+	f "."
+)
+
+func TestBlockScope(t *testing.T) {
+	{
+		f := 5
+		if f != 5 {
+			t.Fatal("local f != 5")
+		}
+	}
+	b := f.Box{X: 1}
+	if b.X != 1 {
+		t.Fatal("b.X != 1")
+	}
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "--- PASS: TestBlockScope");
+			assertContains(result.stdout, "ok  \tfoo [js]");
+			assertContains(result.stdout, "ok  \tfoo [wasm]");
+		},
+	);
+});
+
+test("a qualified use inside a closure before the enclosing local is declared compiles", async () => {
+	await withTempDir(
+		{
+			"foo.go": `//gofront:target both
+package foo
+
+type Box struct{ X int }
+`,
+			"closure_test.go": `package foo_test
+
+import (
+	"testing"
+
+	f "."
+)
+
+func TestClosureScope(t *testing.T) {
+	cl := func() int {
+		b := f.Box{X: 1}
+		return b.X
+	}
+	f := 5
+	if cl() != 1 || f != 5 {
+		t.Fatal("closure and local disagree")
+	}
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "--- PASS: TestClosureScope");
+			assertContains(result.stdout, "ok  \tfoo [js]");
+			assertContains(result.stdout, "ok  \tfoo [wasm]");
+		},
+	);
+});
+
+test("a qualified use in a later switch clause compiles when an earlier clause declared the name", async () => {
+	await withTempDir(
+		{
+			"foo.go": `//gofront:target both
+package foo
+
+type Box struct{ X int }
+`,
+			"clause_test.go": `package foo_test
+
+import (
+	"testing"
+
+	f "."
+)
+
+func TestClauseScope(t *testing.T) {
+	x := 1
+	switch x {
+	case 1:
+		f := 5
+		if f != 5 {
+			t.Fatal("local f != 5")
+		}
+	case 2:
+		b := f.Box{X: 1}
+		if b.X != 1 {
+			t.Fatal("b.X != 1")
+		}
+	}
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "--- PASS: TestClauseScope");
+			assertContains(result.stdout, "ok  \tfoo [js]");
+			assertContains(result.stdout, "ok  \tfoo [wasm]");
+		},
+	);
+});
+
+test("a type-switch variable named like the import still hides it inside its clauses", async () => {
+	await withTempDir(
+		{
+			"foo.go": `//gofront:target both
+package foo
+
+type Box struct{ X int }
+`,
+			"typeswitch_test.go": `package foo_test
+
+import (
+	"testing"
+
+	f "."
+)
+
+func TestTypeSwitchShadow(t *testing.T) {
+	var v any = "s"
+	switch f := v.(type) {
+	case string:
+		b := f.Box{X: 1}
+		_ = b
+	}
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, { captureOutput: true });
+			assertEqual(result.exitCode, 1);
+			assertContains(result.stderr, "[build failed]");
+		},
+	);
+});
+
+test("a qualified type before a same-name local declaration compiles", async () => {
+	await withTempDir(
+		{
+			"foo.go": `//gofront:target both
+package foo
+
+type Box struct{ X int }
+`,
+			"typename_test.go": `package foo_test
+
+import (
+	"testing"
+
+	f "."
+)
+
+func TestTypeBeforeDeclare(t *testing.T) {
+	var b f.Box
+	f := 5
+	_ = b
+	_ = f
+	if f != 5 {
+		t.Fatal("f != 5")
+	}
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "--- PASS: TestTypeBeforeDeclare");
+			assertContains(result.stdout, "ok  \tfoo [js]");
+			assertContains(result.stdout, "ok  \tfoo [wasm]");
+		},
+	);
+});
+
+test("a qualified type after a same-name local declaration still fails the build", async () => {
+	await withTempDir(
+		{
+			"foo.go": `//gofront:target both
+package foo
+
+type Box struct{ X int }
+`,
+			"typename_test.go": `package foo_test
+
+import (
+	"testing"
+
+	f "."
+)
+
+func TestTypeDeclareFirst(t *testing.T) {
+	f := 5
+	var b f.Box
+	_ = b
+	_ = f
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, { captureOutput: true });
+			assertEqual(result.exitCode, 1);
+			assertContains(result.stderr, "[build failed]");
+		},
+	);
+});
+
+test("a qualified use after a same-name local declaration still fails the build", async () => {
+	await withTempDir(
+		{
+			"foo.go": `//gofront:target both
+package foo
+
+type Box struct{ X int }
+`,
+			"shadow_test.go": `package foo_test
+
+import (
+	"testing"
+
+	f "."
+)
+
+func TestDeclareFirst(t *testing.T) {
+	f := 5
+	b := f.Box{X: 1}
+	if f != 5 || b.X != 1 {
+		t.Fatal("mismatch")
+	}
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, { captureOutput: true });
+			assertEqual(result.exitCode, 1);
+			assertContains(result.stderr, "[build failed]");
+		},
+	);
+});
+
+test("bare func Example enforces zero-param, void-return, and non-async guards", async () => {
+	await withTempDir(
+		{
+			"ex_test.go": `package ex
+
+import (
+	"fmt"
+	"testing"
+)
+
+func Example(x int) {
+	fmt.Println(x)
+	// Output: 1
+}
+
+func TestOk(t *testing.T) {}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "--- PASS: TestOk");
+		},
+	);
+	await withTempDir(
+		{
+			"ex_test.go": `package ex
+
+import (
+	"fmt"
+	"testing"
+)
+
+func Example() int {
+	fmt.Println(1)
+	return 1
+	// Output: 1
+}
+
+func TestOk(t *testing.T) {}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "--- PASS: TestOk");
+		},
+	);
+	await withTempDir(
+		{
+			"ex_test.go": `package ex
+
+import (
+	"fmt"
+	"testing"
+)
+
+async func Example() {
+	fmt.Println("hi")
+	// Output: hi
+}
+
+func TestOk(t *testing.T) {}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "--- PASS: TestOk");
+		},
+	);
+});
+
+test("x_test compiles separately from the package under test (private helpers isolated, unexported rejected)", async () => {
+	for (const target of ["js", "both", "wasm"]) {
+		await withTempDir(
+			{
+				"p.go": `//gofront:target ${target}
+package p
+
+func secret() int { return 42 }
+func Public() int { return secret() }
+`,
+				"p_test.go": `package p
+
+import "testing"
+
+func TestBoth(t *testing.T) {
+	if secret() != 42 {
+		t.Fatal("internal secret")
+	}
+}
+`,
+				"p_ext_test.go": `package p_test
+
+import (
+	"testing"
+	"."
+)
+
+func secret() int { return 99 }
+
+func TestBoth(t *testing.T) {
+	if p.Public() != 42 || secret() != 99 {
+		t.Fatal("external secret")
+	}
+}
+`,
+			},
+			async (dir) => {
+				const result = await runTests(dir, {
+					captureOutput: true,
+					verbose: true,
+				});
+				assertEqual(result.exitCode, 0);
+				assertContains(result.stdout, "--- PASS: TestBoth");
+			},
+		);
+	}
+	await withTempDir(
+		{
+			"p.go": `package p
+
+func secret() int { return 42 }
+func Public() int { return secret() }
+`,
+			"p_ext_test.go": `package p_test
+
+import (
+	"testing"
+	"."
+)
+
+func TestLeak(t *testing.T) {
+	_ = p.secret()
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, { captureOutput: true });
+			assertEqual(result.exitCode, 1);
+			assertContains(result.stderr, "not exported by package p");
 		},
 	);
 });

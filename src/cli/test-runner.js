@@ -104,6 +104,304 @@ function discoverTestMain(programs) {
 	return null;
 }
 
+// ── Example discovery ─────────────────────────────────────────────────────
+//
+// Go runs an Example function when its body's last comment group is an
+// `// Output:` or `// Unordered output:` comment: the captured stdout is
+// compared with the comment's text. An example without one is compiled
+// but not run. The lexer drops comments, so the runner reads the source
+// text again to find them.
+
+// An Example function: named Example, ExampleF, ExampleT_M or
+// Example_suffix — the first character after "Example" is not a
+// lower-case letter, as Go's isTest does — with no parameters and no
+// results. Methods are never examples. An async example cannot be run:
+// the runner calls it without awaiting, and Go has no async functions to
+// match, so they are skipped.
+export function isExampleFunc(decl) {
+	if (decl.kind !== "FuncDecl") return false;
+	if (!decl.name.startsWith("Example")) return false;
+	if (decl.async || decl.isAsync) return false;
+	if (decl.params?.length) return false;
+	if (decl.returnType) return false;
+	if (decl.typeParams?.length) return false;
+	if (decl.name === "Example") return true;
+	const first = String.fromCodePoint(decl.name.codePointAt(7));
+	return !/\p{Lower}/u.test(first);
+}
+
+// The offset of the start of 1-based line `line` in `source`.
+function lineOffset(source, line) {
+	let offset = 0;
+	for (let i = 1; i < line; i++) {
+		const nl = source.indexOf("\n", offset);
+		if (nl === -1) return source.length;
+		offset = nl + 1;
+	}
+	return offset;
+}
+
+// The 1-based line number of the character at `offset`.
+function lineNumberOf(source, offset) {
+	let line = 1;
+	for (let i = 0; i < offset; i++) if (source[i] === "\n") line++;
+	return line;
+}
+
+// True when the character at `i` starts a // or /* */ comment.
+function startsComment(source, i) {
+	return source[i] === "/" && (source[i + 1] === "/" || source[i + 1] === "*");
+}
+
+// True when the character is white space between tokens.
+function isSpace(ch) {
+	return ch === " " || ch === "\t" || ch === "\r";
+}
+
+// True when the character opens a string literal.
+function isQuote(ch) {
+	return ch === "`" || ch === '"' || ch === "'";
+}
+
+// The end of the comment starting at `i`, and how many newlines it
+// crosses: a // comment runs to the line end (or `limit`), a /* */ runs
+// to its terminator (or `limit` when unterminated).
+function scanComment(source, i, limit) {
+	if (source[i + 1] === "/") {
+		let j = i;
+		while (j < limit && source[j] !== "\n") j++;
+		return { end: j, newlines: 0 };
+	}
+	let j = i + 2;
+	let newlines = 0;
+	while (j < limit && !(source[j] === "*" && source[j + 1] === "/")) {
+		if (source[j] === "\n") newlines++;
+		j++;
+	}
+	return j >= limit ? { end: limit, newlines } : { end: j + 2, newlines };
+}
+
+// The end of the string literal starting at `i` (the quote char itself,
+// escapes in "..." and '...', nothing in `...`), and how many newlines
+// it crosses.
+function scanString(source, i, limit) {
+	const q = source[i];
+	let j = i + 1;
+	let newlines = 0;
+	while (j < limit && source[j] !== q) {
+		if (q !== "`" && source[j] === "\\") j++;
+		if (j < limit && source[j] === "\n") newlines++;
+		j++;
+	}
+	return { end: Math.min(j + 1, limit), newlines };
+}
+
+// The offsets of a function's body braces: the `{` that opens the body
+// and the `}` that closes it, found by scanning from `startOffset` and
+// skipping comments and string literals. Returns null when no body is
+// found.
+function scanFuncBody(source, startOffset) {
+	let i = startOffset;
+	let depth = 0;
+	let open = -1;
+	const n = source.length;
+	while (i < n) {
+		const ch = source[i];
+		if (startsComment(source, i)) {
+			i = scanComment(source, i, n).end;
+		} else if (isQuote(ch)) {
+			i = scanString(source, i, n).end;
+		} else if (ch === "{") {
+			if (depth === 0) open = i;
+			depth++;
+			i++;
+		} else if (ch === "}") {
+			depth--;
+			if (depth === 0) return { open, close: i };
+			i++;
+		} else {
+			i++;
+		}
+	}
+	return null;
+}
+
+// Marks the last span as having code after it on its line, when the code
+// token at `line` follows a span that ends on that line.
+function markCodeAfterEnd(spans, line) {
+	const last = spans.at(-1);
+	if (last && last.endLine === line) last.codeAfterEnd = true;
+}
+
+// The comment spans of a function body, in source order. Each span keeps
+// its line range and two flags go/parser's grouping needs: `trailing`
+// (a code token precedes it on its line) and `codeAfterEnd` (code
+// follows it on its line, possible for a block comment).
+function bodyCommentSpans(source, open, close, startLine) {
+	const spans = [];
+	let i = open + 1;
+	let line = startLine;
+	let codeOnLine = false;
+	while (i < close) {
+		const ch = source[i];
+		if (ch === "\n") {
+			line++;
+			codeOnLine = false;
+			i++;
+		} else if (isSpace(ch)) {
+			i++;
+		} else if (startsComment(source, i)) {
+			const start = line;
+			const { end, newlines } = scanComment(source, i, close);
+			spans.push({
+				start: i,
+				end,
+				startLine: start,
+				endLine: start + newlines,
+				trailing: codeOnLine,
+				codeAfterEnd: false,
+			});
+			line += newlines;
+			i = end;
+		} else {
+			codeOnLine = true;
+			markCodeAfterEnd(spans, line);
+			// String literals are code tokens; skip them.
+			if (isQuote(ch)) {
+				const { end, newlines } = scanString(source, i, close);
+				line += newlines;
+				i = end;
+			} else {
+				i++;
+			}
+		}
+	}
+	return spans;
+}
+
+// The last comment group of the body, following go/parser: comments on
+// adjacent lines form one group; a blank line, a code token between two
+// comments, or a trailing comment after code ends the group.
+function lastCommentGroup(spans) {
+	if (spans.length === 0) return null;
+	const groups = [[spans[0]]];
+	for (let k = 1; k < spans.length; k++) {
+		const s = spans[k];
+		const group = groups.at(-1);
+		const prev = group.at(-1);
+		const later = s.startLine > prev.endLine;
+		const joins =
+			!prev.codeAfterEnd &&
+			s.startLine <= prev.endLine + 1 &&
+			!(later && (prev.trailing || s.trailing));
+		if (joins) group.push(s);
+		else groups.push([s]);
+	}
+	return groups.at(-1);
+}
+
+// go/ast isASCIIAlphanumeric.
+function isAlphaNum(b) {
+	return (b >= "a" && b <= "z") || (b >= "0" && b <= "9");
+}
+
+// go/ast isDirective: "//line ", "//extern ", "//export ", or
+// "//[a-z0-9]+:[a-z0-9]" (the // removed). Directive lines are ignored
+// by CommentGroup.Text().
+function isDirective(c) {
+	if (
+		c.startsWith("line ") ||
+		c.startsWith("extern ") ||
+		c.startsWith("export ")
+	)
+		return true;
+	const colon = c.indexOf(":");
+	if (colon <= 0 || colon + 1 >= c.length) return false;
+	for (let i = 0; i <= colon + 1; i++) {
+		if (i === colon) continue;
+		if (!isAlphaNum(c[i])) return false;
+	}
+	return true;
+}
+
+// The lines of one comment after its marker is stripped, as
+// CommentGroup.Text() does: // comments drop one leading space and
+// directive lines, and every line loses trailing white space.
+function commentLines(source, span) {
+	let c = source.slice(span.start, span.end);
+	if (!c.startsWith("//")) return c.slice(2, -2).split("\n");
+	c = c.slice(2);
+	if (c.length === 0) return [""];
+	if (c[0] === " ") c = c.slice(1);
+	else if (isDirective(c)) return [];
+	return c.split("\n");
+}
+
+// go/ast CommentGroup.Text(): comment markers stripped, one leading
+// space after // removed, directives skipped, trailing white space
+// stripped per line, leading blank lines removed and runs of interior
+// blank lines collapsed to one.
+function commentGroupText(source, group) {
+	const lines = [];
+	for (const span of group)
+		for (const l of commentLines(source, span))
+			lines.push(l.replace(/[ \t\r]+$/, ""));
+	const out = [];
+	for (const line of lines) {
+		if (line !== "" || (out.length > 0 && out.at(-1) !== "")) out.push(line);
+	}
+	if (out.length > 0 && out.at(-1) !== "") out.push("");
+	return out.join("\n");
+}
+
+// Go's exampleOutput rule: the group's text matched against
+// ^[[:space:]]*(unordered )?output: (case-insensitive); the text after
+// the match, minus leading spaces and one leading newline, is the
+// expected output. Returns { output, unordered }, or null when the last
+// comment group is not an output comment.
+const OUTPUT_COMMENT_RE = /^[\s]*(unordered )?output:/i;
+
+function exampleOutputFromSource(source, decl) {
+	if (typeof source !== "string" || !decl._line) return null;
+	const body = scanFuncBody(source, lineOffset(source, decl._line));
+	if (!body) return null;
+	const spans = bodyCommentSpans(
+		source,
+		body.open,
+		body.close,
+		lineNumberOf(source, body.open),
+	);
+	const group = lastCommentGroup(spans);
+	if (!group) return null;
+	const text = commentGroupText(source, group);
+	const m = OUTPUT_COMMENT_RE.exec(text);
+	if (!m) return null;
+	let rest = text.slice(m[0].length).replace(/^ +/, "");
+	if (rest.startsWith("\n")) rest = rest.slice(1);
+	return { output: rest, unordered: m[1] !== undefined };
+}
+
+// The package's runnable Example functions: those whose body's last
+// comment group is an output comment. An example without one is
+// compiled but not run, as in Go, so it is not in the table.
+export function discoverExamples(programs) {
+	const found = [];
+	for (const p of programs) {
+		if (p._filename && !p._filename.endsWith("_test.go")) continue;
+		for (const d of p.decls) {
+			if (!isExampleFunc(d) || found.some((e) => e.name === d.name)) continue;
+			const out = exampleOutputFromSource(p._source, d);
+			if (out)
+				found.push({
+					name: d.name,
+					output: out.output,
+					unordered: out.unordered,
+				});
+		}
+	}
+	return found;
+}
+
 // The Go source of the driver the runner compiles with a package's tests (see
 // `testDriver` in compileFiles; it is never written to disk). `target` is the
 // package's target: a `js` package is driven asynchronously so that async
@@ -112,7 +410,7 @@ function discoverTestMain(programs) {
 export function generateTestDriver(
 	pkgName,
 	target,
-	{ testNames, benchNames, testMain, asyncTests = [] },
+	{ testNames, benchNames, testMain, asyncTests = [], examples = [] },
 ) {
 	if (testMain && asyncTests.length > 0) {
 		throw new Error(
@@ -125,7 +423,16 @@ export function generateTestDriver(
 		names.length === 0
 			? `[]testing.${type}{}`
 			: `[]testing.${type}{\n${entries(names)}\n\t}`;
-	const make = `\tm := testing.GofrontMain(${JSON.stringify(pkgName)}, run, bench, verbose, ${table("GofrontTest", testNames)}, ${table("GofrontBenchmark", benchNames)})`;
+	const exampleTable =
+		examples.length === 0
+			? `[]testing.GofrontExample{}`
+			: `[]testing.GofrontExample{\n${examples
+					.map(
+						(e) =>
+							`\t\t{Name: ${JSON.stringify(e.name)}, F: ${e.name}, Output: ${JSON.stringify(e.output)}, Unordered: ${e.unordered}},`,
+					)
+					.join("\n")}\n\t}`;
+	const make = `\tm := testing.GofrontMain(${JSON.stringify(pkgName)}, run, bench, verbose, ${table("GofrontTest", testNames)}, ${table("GofrontBenchmark", benchNames)}, ${exampleTable})`;
 	let body;
 	let head = "func";
 	if (testMain) {
@@ -139,6 +446,89 @@ export function generateTestDriver(
 	return `package ${pkgName}
 
 import "testing"
+
+${head} GofrontRunTests(run, bench string, verbose bool) int {
+${make}
+${body}
+}
+`;
+}
+
+// The Go source of the driver when a directory has both `<pkg>` and external
+// `<pkg>_test` packages: the driver is its own package importing both via
+// compiler-provided synthetic paths.
+function generateXTestDriver(
+	pkgName,
+	target,
+	{
+		intTests,
+		extTests,
+		intBench,
+		extBench,
+		intExamples,
+		extExamples,
+		intMain,
+		extMain,
+		asyncTests = [],
+	},
+) {
+	const testMain = intMain ?? extMain;
+	if (testMain && asyncTests.length > 0) {
+		throw new Error(
+			`async test functions cannot be combined with TestMain (${asyncTests.join(", ")}): remove TestMain or make the tests synchronous`,
+		);
+	}
+	const useInt =
+		intTests.length > 0 ||
+		intBench.length > 0 ||
+		intExamples.length > 0 ||
+		Boolean(intMain);
+	const useExt =
+		extTests.length > 0 ||
+		extBench.length > 0 ||
+		extExamples.length > 0 ||
+		Boolean(extMain);
+	const imports = [
+		`\t"testing"`,
+		`\t${useInt ? "_gf_int" : "_"} "./__gofront_xtest_int__"`,
+		`\t${useExt ? "_gf_ext" : "_"} "./__gofront_xtest_ext__"`,
+	];
+	const fnEntries = (intList, extList) => [
+		...intList.map((n) => `\t\t{Name: ${JSON.stringify(n)}, F: _gf_int.${n}},`),
+		...extList.map((n) => `\t\t{Name: ${JSON.stringify(n)}, F: _gf_ext.${n}},`),
+	];
+	const table = (type, items) =>
+		items.length === 0
+			? `[]testing.${type}{}`
+			: `[]testing.${type}{\n${items.join("\n")}\n\t}`;
+	const exItems = [
+		...intExamples.map(
+			(e) =>
+				`\t\t{Name: ${JSON.stringify(e.name)}, F: _gf_int.${e.name}, Output: ${JSON.stringify(e.output)}, Unordered: ${e.unordered}},`,
+		),
+		...extExamples.map(
+			(e) =>
+				`\t\t{Name: ${JSON.stringify(e.name)}, F: _gf_ext.${e.name}, Output: ${JSON.stringify(e.output)}, Unordered: ${e.unordered}},`,
+		),
+	];
+	const make = `\tm := testing.GofrontMain(${JSON.stringify(pkgName)}, run, bench, verbose, ${table("GofrontTest", fnEntries(intTests, extTests))}, ${table("GofrontBenchmark", fnEntries(intBench, extBench))}, ${table("GofrontExample", exItems)})`;
+	let body;
+	let head = "func";
+	if (intMain) {
+		body = `\t_gf_int.TestMain(m)\n\treturn m.ExitCode()`;
+	} else if (extMain) {
+		body = `\t_gf_ext.TestMain(m)\n\treturn m.ExitCode()`;
+	} else if (target === "js") {
+		head = "async func";
+		body = "\treturn await m.RunAsync()";
+	} else {
+		body = "\treturn m.Run()";
+	}
+	return `package gofront_testmain
+
+import (
+${imports.join("\n")}
+)
 
 ${head} GofrontRunTests(run, bench string, verbose bool) int {
 ${make}
@@ -359,6 +749,69 @@ async function runDualTarget(
 	};
 }
 
+function discoverAll(programs) {
+	return {
+		tests: discoverTests(programs),
+		benches: discoverBenchmarks(programs),
+		examples: discoverExamples(programs),
+		testMain: discoverTestMain(programs),
+		asyncTests: discoverAsyncTests(programs),
+	};
+}
+
+function buildTestDriver(programs, target, extra, state) {
+	if (extra) {
+		const intD = discoverAll(extra.internal);
+		const extD = discoverAll(extra.external);
+		if (intD.testMain && extD.testMain) {
+			throw new Error(
+				"TestMain declared in both package and external _test package",
+			);
+		}
+		state.testNames = [...intD.tests, ...extD.tests];
+		state.benchNames = [...intD.benches, ...extD.benches];
+		state.examples = [...intD.examples, ...extD.examples];
+		state.testMain = intD.testMain ?? extD.testMain;
+		if (
+			state.testNames.length === 0 &&
+			state.benchNames.length === 0 &&
+			state.examples.length === 0 &&
+			!state.testMain
+		)
+			return null;
+		return generateXTestDriver(extra.pkgName, target, {
+			intTests: intD.tests,
+			extTests: extD.tests,
+			intBench: intD.benches,
+			extBench: extD.benches,
+			intExamples: intD.examples,
+			extExamples: extD.examples,
+			intMain: intD.testMain,
+			extMain: extD.testMain,
+			asyncTests: [...intD.asyncTests, ...extD.asyncTests],
+		});
+	}
+	const d = discoverAll(programs);
+	state.testNames = d.tests;
+	state.benchNames = d.benches;
+	state.examples = d.examples;
+	state.testMain = d.testMain;
+	if (
+		d.tests.length === 0 &&
+		d.benches.length === 0 &&
+		d.examples.length === 0 &&
+		!d.testMain
+	)
+		return null;
+	return generateTestDriver(programs[0].pkg.name, target, {
+		testNames: d.tests,
+		benchNames: d.benches,
+		testMain: d.testMain,
+		asyncTests: d.asyncTests,
+		examples: d.examples,
+	});
+}
+
 export async function runTests(targetDir, options = {}) {
 	let resolvedDir = resolve(targetDir);
 	try {
@@ -380,24 +833,16 @@ export async function runTests(targetDir, options = {}) {
 
 	// The driver is generated while the package compiles, once its files are
 	// parsed and its target is known.
-	let testNames = [];
-	let benchNames = [];
-	let testMain = null;
+	const state = {
+		testNames: [],
+		benchNames: [],
+		examples: [],
+		testMain: null,
+	};
 	const compileOptions = {
 		...options,
-		testDriver: (programs, target) => {
-			testNames = discoverTests(programs);
-			benchNames = discoverBenchmarks(programs);
-			testMain = discoverTestMain(programs);
-			if (testNames.length === 0 && benchNames.length === 0 && !testMain)
-				return null;
-			return generateTestDriver(programs[0].pkg.name, target, {
-				testNames,
-				benchNames,
-				testMain,
-				asyncTests: discoverAsyncTests(programs),
-			});
-		},
+		testDriver: (programs, target, extra) =>
+			buildTestDriver(programs, target, extra, state),
 	};
 	let compiled;
 	try {
@@ -407,7 +852,13 @@ export async function runTests(targetDir, options = {}) {
 	}
 
 	const { pkgName, js } = compiled;
-	if (testNames.length === 0 && benchNames.length === 0 && !testMain) {
+	const { testNames, benchNames, examples, testMain } = state;
+	if (
+		testNames.length === 0 &&
+		benchNames.length === 0 &&
+		examples.length === 0 &&
+		!testMain
+	) {
 		return reportEmptyTests(pkgName, "no tests to run", options);
 	}
 
@@ -421,7 +872,7 @@ export async function runTests(targetDir, options = {}) {
 				wasmBytes,
 				color: colorsFor(options, options.stdout ?? process.stdout).enabled,
 			}),
-			testNames.length + benchNames.length,
+			testNames.length + benchNames.length + examples.length,
 			options,
 		);
 

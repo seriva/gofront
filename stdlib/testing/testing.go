@@ -33,6 +33,20 @@ func nanotime() int64
 //gofront:intrinsic testing_match
 func match(pattern, s string) bool
 
+// CaptureBegin starts buffering the writes to standard output: everything
+// written to os.Stdout, and everything fmt prints to it, is kept in a buffer
+// instead of reaching the host. The driver for Example functions uses it;
+// tests do not call it.
+//
+//gofront:intrinsic testing_capture_begin
+func CaptureBegin()
+
+// CaptureEnd stops the buffering and returns the text written to standard
+// output since CaptureBegin. Writes made after it reach the host again.
+//
+//gofront:intrinsic testing_capture_end
+func CaptureEnd() string
+
 // TB is the interface common to T and B.
 type TB interface {
 	Attr(key, value string)
@@ -428,12 +442,24 @@ type GofrontBenchmark struct {
 	F    func(*B)
 }
 
+// GofrontExample is an entry of the generated driver's table of examples.
+// Output is the text of the function's // Output: comment (or //
+// Unordered output: comment), and Unordered tells the run to compare the
+// lines in any order.
+type GofrontExample struct {
+	Name      string
+	F         func()
+	Output    string
+	Unordered bool
+}
+
 // M is a type passed to a TestMain function to run the actual tests.
 type M struct {
 	pkg        string
 	run, bench string
 	tests      []GofrontTest
 	benches    []GofrontBenchmark
+	examples   []GofrontExample
 	failures   int
 	startedAt  int64
 	exit       int
@@ -441,30 +467,36 @@ type M struct {
 }
 
 // GofrontMain makes the M the generated driver runs: the package's name, the
-// -run and -bench patterns, -v, and the package's tests and benchmarks. The
-// GOFRONT_TEST_LABEL and GOFRONT_TEST_COLOR environment variables name the
-// package in the summary line and turn on colour.
-func GofrontMain(pkg, run, bench string, v bool, tests []GofrontTest, benches []GofrontBenchmark) *M {
+// -run and -bench patterns, -v, and the package's tests, benchmarks and
+// examples. The GOFRONT_TEST_LABEL and GOFRONT_TEST_COLOR environment
+// variables name the package in the summary line and turn on colour.
+func GofrontMain(pkg, run, bench string, v bool, tests []GofrontTest, benches []GofrontBenchmark, examples []GofrontExample) *M {
 	cfg.set(v, os.Getenv("GOFRONT_TEST_COLOR") == "1", run)
 	if label := os.Getenv("GOFRONT_TEST_LABEL"); label != "" {
 		pkg = label
 	}
-	return &M{pkg: pkg, run: run, bench: bench, tests: tests, benches: benches}
+	return &M{pkg: pkg, run: run, bench: bench, tests: tests, benches: benches, examples: examples}
 }
 
 // ExitCode is the status the test binary exits with once TestMain returns:
 // the result of Run, or 0 when TestMain never called it.
 func (m *M) ExitCode() int { return m.exit }
 
-// plan returns the tests and benchmarks the patterns select, and warns when
-// there are none.
-func (m *M) plan() ([]GofrontTest, []GofrontBenchmark) {
+// plan returns the tests, benchmarks and examples the patterns select, and
+// warns when there are none.
+func (m *M) plan() ([]GofrontTest, []GofrontBenchmark, []GofrontExample) {
 	m.startedAt = nanotime()
 	m.ran = true
 	var tests []GofrontTest
 	for _, tt := range m.tests {
 		if selected(tt.Name) {
 			tests = append(tests, tt)
+		}
+	}
+	var examples []GofrontExample
+	for _, ex := range m.examples {
+		if selected(ex.Name) {
+			examples = append(examples, ex)
 		}
 	}
 	var benches []GofrontBenchmark
@@ -475,15 +507,93 @@ func (m *M) plan() ([]GofrontTest, []GofrontBenchmark) {
 			}
 		}
 	}
-	if len(tests) == 0 && len(benches) == 0 {
-		if len(m.tests) > 0 && m.run != "" {
+	m.warnNoMatches(len(tests), len(benches), len(examples))
+	return tests, benches, examples
+}
+
+// warnNoMatches prints the warnings Go prints when a -run or -bench
+// pattern selects nothing from a package that has tests, examples or
+// benchmarks to run.
+func (m *M) warnNoMatches(nTests, nBenches, nExamples int) {
+	if nTests == 0 && nBenches == 0 && nExamples == 0 {
+		if (len(m.tests) > 0 || len(m.examples) > 0) && m.run != "" {
 			say(yellow(fmt.Sprintf("testing: warning: no tests to run matching %q", m.run)))
 		}
 		if len(m.benches) > 0 && m.bench != "" {
 			say(yellow(fmt.Sprintf("testing: warning: no benchmarks to run matching %q", m.bench)))
 		}
 	}
-	return tests, benches
+}
+
+// outputMatches reports whether the captured output equals the example's
+// expected output, as Go does: both sides trimmed, and for an unordered
+// example the same lines in any order.
+func (ex GofrontExample) outputMatches(got string) bool {
+	got = strings.TrimSpace(got)
+	want := strings.TrimSpace(ex.Output)
+	if !ex.Unordered {
+		return got == want
+	}
+	gotLines := strings.Split(got, "\n")
+	wantLines := strings.Split(want, "\n")
+	used := make([]bool, len(gotLines))
+	for _, w := range wantLines {
+		found := false
+		for i, g := range gotLines {
+			if !used[i] && g == w {
+				used[i] = true
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	for _, u := range used {
+		if !u {
+			return false
+		}
+	}
+	return true
+}
+
+// exampleDiff is the failure text Go prints for a mismatched example.
+func exampleDiff(got string, ex GofrontExample) string {
+	if ex.Unordered {
+		return "got:\n" + got + "\nwant (unordered):\n" + ex.Output
+	}
+	return "got:\n" + strings.TrimSpace(got) + "\nwant:\n" + strings.TrimSpace(ex.Output)
+}
+
+// runExample runs one Example function with its output captured, and
+// reports it like a test: the captured output must equal the example's
+// expected output, and a panic fails the example with its text, as
+// Guard does for tests; the run continues either way.
+func (m *M) runExample(ex GofrontExample) {
+	t := &T{common: common{name: ex.Name}}
+	t.begin()
+	// The capture opens after the announcement, so the === RUN line itself
+	// reaches the host, and closes in the defer, so a panic cannot leave it
+	// open for the rest of the run.
+	CaptureBegin()
+	defer func() {
+		r := recover()
+		got := CaptureEnd()
+		switch {
+		case r != nil:
+			t.Fail()
+			t.log("panic: " + fmt.Sprint(r))
+		case !ex.outputMatches(got):
+			t.Fail()
+			t.log(exampleDiff(got, ex))
+		}
+		t.finish()
+		if t.failed {
+			m.failures++
+		}
+	}()
+	ex.F()
 }
 
 // conclude prints the trailer and the package line and returns the exit
@@ -503,10 +613,11 @@ func (m *M) conclude() int {
 	return code
 }
 
-// Run runs the tests, then the selected benchmarks, and returns the exit
-// code: 0 when everything passed.
+// Run runs the tests, then the selected examples, then the selected
+// benchmarks — Go's order — and returns the exit code: 0 when everything
+// passed.
 func (m *M) Run() int {
-	tests, benches := m.plan()
+	tests, benches, examples := m.plan()
 	for _, tt := range tests {
 		t := &T{common: common{name: tt.Name}}
 		t.begin()
@@ -515,6 +626,9 @@ func (m *M) Run() int {
 		if t.failed {
 			m.failures++
 		}
+	}
+	for _, ex := range examples {
+		m.runExample(ex)
 	}
 	for _, bb := range benches {
 		m.runBenchmark(bb)

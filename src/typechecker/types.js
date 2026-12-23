@@ -258,6 +258,11 @@ export const INTRINSICS = new Map([
 	["os_exit", "func(int) void"],
 	["os_getenv", "func(string) string"],
 	["os_setenv", "func(string, string) void"],
+	// testing: buffer the writes to fd 1 between these two while an Example
+	// function runs; os_write appends them to the buffer instead of writing
+	// them out.
+	["testing_capture_begin", "func() void"],
+	["testing_capture_end", "func() string"],
 	// unicode: the host's answer for runes above ASCII, by class (the
 	// constants of stdlib/unicode), and its case mappings.
 	["unicode_is", "func(int32, int) bool"],

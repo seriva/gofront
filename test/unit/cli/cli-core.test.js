@@ -30,6 +30,7 @@ import {
 	parseBuildArgs,
 	parseCheckArgs,
 	parseDevArgs,
+	parseInitArgs,
 	parseLegacyArgs,
 	parsePrepArgs,
 	parseTargetFlag,
@@ -49,6 +50,7 @@ import {
 	ms,
 	stamp,
 } from "../../../src/cli/colors.js";
+import { parseFlags, UsageError } from "../../../src/cli/flags.js";
 import {
 	clearParseCache,
 	compileDir as compileDirCached,
@@ -368,8 +370,12 @@ test("parseTestArgs: -run value is not mistaken for the target dir", () => {
 	assertEqual(opts.targetDir, "pkg");
 });
 
-test("parseTestArgs: trailing -run without value yields null", () => {
-	assertEqual(parseTestArgs(["-run"]).run, null);
+test("parseTestArgs: trailing -run without value is a usage error", () => {
+	assertThrows(() => parseTestArgs(["-run"]), "flag needs an argument: -run");
+	assertThrows(
+		() => parseTestArgs(["pkg", "--run"]),
+		"flag needs an argument: -run",
+	);
 });
 
 test("parseTestArgs accepts all -bench spellings", () => {
@@ -459,6 +465,132 @@ test("parseDevArgs: no -o leaves outputFile undefined (project default)", () => 
 	assertEqual(o.port, 4000);
 	assertEqual(parseDevArgs(["-o", "out/app.js"]).outputFile, "out/app.js");
 	assertEqual(parseDevArgs(["--output", "x.js"]).outputFile, "x.js");
+});
+
+section("cli-core — parseFlags & UsageError");
+
+const FLAG_SPEC = [
+	{ name: "x", takesValue: true },
+	{ name: "y" },
+	{ name: "out-dir", alias: ["o", "out"], takesValue: true },
+	{ name: "tag", takesValue: true, repeat: true },
+];
+
+test("parseFlags reads -x v, -x=v, --x v and --x=v", () => {
+	assertEqual(parseFlags(["-x", "v"], FLAG_SPEC).flags.x, "v");
+	assertEqual(parseFlags(["-x=v"], FLAG_SPEC).flags.x, "v");
+	assertEqual(parseFlags(["--x", "v"], FLAG_SPEC).flags.x, "v");
+	assertEqual(parseFlags(["--x=v"], FLAG_SPEC).flags.x, "v");
+	// The value is everything after the first '=', like -run=a=b.
+	assertEqual(parseFlags(["--x=a=b"], FLAG_SPEC).flags.x, "a=b");
+	assertEqual(parseFlags(["-x="], FLAG_SPEC).flags.x, "");
+});
+
+test("parseFlags: -y and --y are the same boolean flag", () => {
+	assertEqual(parseFlags(["--y"], FLAG_SPEC).flags.y, true);
+	assertEqual(parseFlags(["-y"], FLAG_SPEC).flags.y, true);
+	assertEqual(parseFlags(["-y", "-y"], FLAG_SPEC).flags.y, true);
+	assertEqual(parseFlags([], FLAG_SPEC).flags.y, undefined);
+});
+
+test("parseFlags: aliases bind one flag under its canonical name", () => {
+	assertEqual(parseFlags(["-o", "dist"], FLAG_SPEC).flags["out-dir"], "dist");
+	assertEqual(
+		parseFlags(["--out", "dist"], FLAG_SPEC).flags["out-dir"],
+		"dist",
+	);
+	assertEqual(
+		parseFlags(["--out-dir=dist"], FLAG_SPEC).flags["out-dir"],
+		"dist",
+	);
+});
+
+test("parseFlags: repeat collects every occurrence into an array", () => {
+	assertEqual(
+		parseFlags(["-tag", "a", "-tag", "b"], FLAG_SPEC).flags.tag.join(),
+		"a,b",
+	);
+	assertEqual(
+		parseFlags(["--tag=a", "--tag=b"], FLAG_SPEC).flags.tag.join(),
+		"a,b",
+	);
+	assertEqual(parseFlags(["-tag", "a"], FLAG_SPEC).flags.tag.join(), "a");
+	assertEqual(parseFlags([], FLAG_SPEC).flags.tag, undefined);
+});
+
+test("parseFlags: positionals keep order and -- ends flag parsing", () => {
+	const mixed = parseFlags(["src", "-x", "v", "extra"], FLAG_SPEC);
+	assertEqual(mixed.flags.x, "v");
+	assertEqual(mixed.positionals.join(), "src,extra");
+	const after = parseFlags(["--", "-x", "v", "src"], FLAG_SPEC);
+	assertEqual(after.flags.x, undefined);
+	assertEqual(after.positionals.join(), "-x,v,src");
+	assertEqual(parseFlags(["dir", "--"], FLAG_SPEC).positionals.join(), "dir");
+});
+
+test("parseFlags: a value flag takes the next argument even when it looks like a flag", () => {
+	assertEqual(parseFlags(["-x", "--y"], FLAG_SPEC).flags.x, "--y");
+	assertEqual(parseFlags(["-x", "-y"], FLAG_SPEC).flags.x, "-y");
+});
+
+test("parseFlags: unknown flag and missing value are UsageErrors with Go's wording", () => {
+	assertThrows(
+		() => parseFlags(["--bogus"], FLAG_SPEC),
+		"flag provided but not defined: -bogus",
+	);
+	assertThrows(
+		() => parseFlags(["-x"], FLAG_SPEC),
+		"flag needs an argument: -x",
+	);
+	assertThrows(
+		() => parseFlags(["--out-dir"], FLAG_SPEC),
+		"flag needs an argument: -out-dir",
+	);
+	let err;
+	try {
+		parseFlags(["--bogus"], FLAG_SPEC);
+	} catch (e) {
+		err = e;
+	}
+	assert(err instanceof UsageError, "expected a UsageError instance");
+});
+
+test("parseBuildArgs / parseCheckArgs use the shared parser", () => {
+	// --target spellings through the new parser, with the old validation.
+	assertEqual(parseBuildArgs(["--target=js"]).forceTarget, "js");
+	assertEqual(parseBuildArgs(["src", "--js-only"]).targetDir, "src");
+	assertEqual(parseBuildArgs(["src", "--js-only"]).forceTarget, "js");
+	assertEqual(parseCheckArgs(["--target=js", "src"]).targetDir, "src");
+	assertEqual(parseCheckArgs(["--target=js"]).forceTarget, "js");
+	assertThrows(
+		() => parseBuildArgs(["--target", "wasm"]),
+		"unsupported --target 'wasm'",
+	);
+	// Unknown flags and missing values are usage errors, not ignored.
+	assertThrows(
+		() => parseBuildArgs(["--bogus"]),
+		"flag provided but not defined: -bogus",
+	);
+	assertThrows(
+		() => parseBuildArgs(["src", "-o"]),
+		"flag needs an argument: -o",
+	);
+	assertThrows(
+		() => parseBuildArgs(["--target"]),
+		"flag needs an argument: -target",
+	);
+	assertThrows(
+		() => parseCheckArgs(["-x", "dir"]),
+		"flag provided but not defined: -x",
+	);
+	assertThrows(
+		() => parseCheckArgs(["--target"]),
+		"flag needs an argument: -target",
+	);
+	// -o consumes its value; later positionals stay positionals.
+	const b = parseBuildArgs(["src", "-o", "dist", "extra"]);
+	assertEqual(b.outDir, "dist");
+	assertEqual(b.targetDir, "src");
 });
 
 section("cli-core — assetExtensions");
@@ -791,9 +923,16 @@ test("parsePrepArgs picks dir and --minify regardless of order", () => {
 	assertEqual(b.vendorConfig.minify, true);
 });
 
-test("parsePrepArgs ignores single-dash flags like parseTestArgs", () => {
-	assertEqual(parsePrepArgs(["-x", "site"]).targetDir, "site");
-	assertEqual(parsePrepArgs(["-v"]).targetDir, ".");
+test("parsePrepArgs rejects unknown flags", () => {
+	assertThrows(
+		() => parsePrepArgs(["-x", "site"]),
+		"flag provided but not defined: -x",
+	);
+	assertThrows(
+		() => parsePrepArgs(["--zzz", "."]),
+		"flag provided but not defined: -zzz",
+	);
+	assertEqual(parsePrepArgs(["site", "--minify"]).targetDir, "site");
 });
 
 test("formatPrepSummary returns nothing when nothing happened", () => {
@@ -990,6 +1129,171 @@ test("an uncreatable -o directory fails with exit 1 instead of hanging", () => {
 			}
 		},
 	);
+});
+
+// ── command flag parsing (Task 8.2) ─────────────────────────
+
+section("cli-core — command flag parsing & usage errors");
+
+function runCli(args, cwd) {
+	const r = spawnSync(process.execPath, [CLI, ...args], {
+		encoding: "utf8",
+		cwd,
+		timeout: 20000,
+	});
+	return { code: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
+}
+
+test("parseInitArgs rejects flags and keeps the positional", () => {
+	assertThrows(
+		() => parseInitArgs(["--zzz", "n"]),
+		"flag provided but not defined: -zzz",
+	);
+	assertEqual(parseInitArgs([]).targetArg, ".");
+	assertEqual(parseInitArgs(["myapp"]).targetArg, "myapp");
+});
+
+test("parseLegacyArgs rejects unknown flags and missing values", () => {
+	assertThrows(
+		() => parseLegacyArgs(["main.go", "--qqq"]),
+		"flag provided but not defined: -qqq",
+	);
+	assertThrows(
+		() => parseLegacyArgs(["main.go", "-o"]),
+		"flag needs an argument: -o",
+	);
+	assertThrows(
+		() => parseLegacyArgs(["main.go", "--port"]),
+		"flag needs an argument: -port",
+	);
+	// No positional input is a usage error, not a crash on an undefined path.
+	assertThrows(
+		() => parseLegacyArgs(["-o", "out.js"]),
+		"missing input file or directory",
+	);
+	// The documented legacy flags parse, and -o still binds its value.
+	const o = parseLegacyArgs([
+		"main.go",
+		"-o",
+		"out.js",
+		"--emit-wat",
+		"--no-natives",
+		"--serve",
+		"--port",
+		"8080",
+	]);
+	assertEqual(o.inputArg, "main.go");
+	assertEqual(o.outputFile, "out.js");
+	assertEqual(o.emitWat, true);
+	assertEqual(o.natives, false);
+	assertEqual(o.serve, true);
+	assertEqual(o.port, 8080);
+});
+
+test("parseDevArgs rejects unknown flags and missing values", () => {
+	assertThrows(
+		() => parseDevArgs(["--bogus", "src"]),
+		"flag provided but not defined: -bogus",
+	);
+	assertThrows(() => parseDevArgs(["--port"]), "flag needs an argument: -port");
+	assertThrows(() => parseDevArgs(["-o"]), "flag needs an argument: -o");
+	// -p is the port alias, and --port= keeps the inline spelling.
+	assertEqual(parseDevArgs(["-p", "4000"]).port, 4000);
+	assertEqual(parseDevArgs(["--port=4001"]).port, 4001);
+});
+
+test("every command rejects --bogus with exit 2, its usage line, no stack trace", () => {
+	// The legacy form has no command word: its args start with the input.
+	const cases = [
+		[["prep", "--bogus", "."], "Usage: gofront prep"],
+		[["init", "--bogus"], "Usage: gofront init"],
+		[["test", "--nope", "."], "Usage: gofront test"],
+		[["check", "-x", "."], "Usage: gofront check"],
+		[["build", "--bogus", "."], "Usage: gofront build"],
+		[["dev", "--bogus", "."], "Usage: gofront dev"],
+		[["main.go", "--qqq"], "Usage: gofront <input>"],
+	];
+	for (const [args, usage] of cases) {
+		const { code, stderr } = runCli(args);
+		assertEqual(
+			code,
+			2,
+			`${args.join(" ")}: expected exit 2, got ${code}: ${stderr}`,
+		);
+		assertContains(stderr, "flag provided but not defined");
+		assertContains(stderr, usage);
+		assert(
+			!/^\s+at /m.test(stderr),
+			`no stack trace expected for ${args.join(" ")}, got:\n${stderr}`,
+		);
+	}
+});
+
+test("legacy, dev and test reject a missing flag value with exit 2", () => {
+	withTempDir(
+		{ "main.go": 'package main\nfunc main() { console.log("hi") }\n' },
+		(dir) => {
+			const cases = [
+				[["main.go", "-o"], "flag needs an argument: -o"],
+				[["build", dir, "-o"], "flag needs an argument: -o"],
+				[["dev", dir, "--port"], "flag needs an argument: -port"],
+				[["test", dir, "-run"], "flag needs an argument: -run"],
+			];
+			for (const [args, message] of cases) {
+				const { code, stderr } = runCli(args, dir);
+				assertEqual(code, 2, `${args.join(" ")}: expected exit 2, got ${code}`);
+				assertContains(stderr, message);
+				assertContains(stderr, "Usage: gofront");
+				assert(!/^\s+at /m.test(stderr), "no stack trace expected");
+			}
+		},
+	);
+});
+
+test("gofront init --zzz n exits 2 and creates nothing", () => {
+	withTempDir((dir) => {
+		const { code, stderr } = runCli(["init", "--zzz", "n"], dir);
+		assertEqual(code, 2, `expected exit 2, got ${code}: ${stderr}`);
+		assertContains(stderr, "flag provided but not defined: -zzz");
+		assertEqual(existsSync(join(dir, "--zzz")), false, "no --zzz project");
+		assertEqual(existsSync(join(dir, "n")), false, "no n project");
+	});
+});
+
+test("every flag in docs/usage.md still parses", () => {
+	const usage = readFileSync(join(ROOT, "docs", "usage.md"), "utf8");
+	const cliSection = usage.slice(usage.indexOf("## CLI"));
+	const block = cliSection.match(/```\n([\s\S]*?)```/);
+	assert(block !== null, "docs/usage.md has a CLI usage block");
+	const parsers = {
+		prep: parsePrepArgs,
+		vendor: parsePrepArgs,
+		init: parseInitArgs,
+		test: parseTestArgs,
+		check: parseCheckArgs,
+		build: parseBuildArgs,
+		dev: parseDevArgs,
+	};
+	let checked = 0;
+	for (const line of block[1].split("\n")) {
+		if (!line.startsWith("gofront ")) continue;
+		const rest = line.slice("gofront ".length);
+		const first = rest.match(/^(\S+)/)[1];
+		// --version/--help are entry-level, handled before any command.
+		if (first.startsWith("-")) continue;
+		// The description column starts at the first run of 2+ spaces; the
+		// flag zone keeps its own single spaces (`-run <regex>`).
+		const argZone = rest.replace(/\s{2,}[\s\S]*$/, "");
+		const args = argZone.replace(/[[\]]/g, "").split(/\s+/).filter(Boolean);
+		if (!parsers[first]) {
+			// The legacy form: no command word, the first token is the input.
+			parseLegacyArgs(args);
+		} else {
+			parsers[first](args.slice(1));
+		}
+		checked++;
+	}
+	assert(checked >= 30, `expected the documented commands, checked ${checked}`);
 });
 
 test("ensureDir creates nested directories and rejects a file in the path", () => {

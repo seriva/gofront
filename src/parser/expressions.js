@@ -459,16 +459,27 @@ export const expressionParserMethods = {
 	_parsePrimary() {
 		const t = this.peek();
 
-		// Literals
+		// Literals. `raw` is the literal as written (numeric tokens carry it);
+		// diagnostics print it so `017` is shown as `017`, not its canonical text.
 		if (t.type === T.INT) {
 			this.advance();
-			const lit = { kind: "BasicLit", litKind: "INT", value: t.value };
+			const lit = {
+				kind: "BasicLit",
+				litKind: "INT",
+				value: t.value,
+				raw: t.raw,
+			};
 			if (t.rune) lit.rune = true;
 			return lit;
 		}
 		if (t.type === T.FLOAT) {
 			this.advance();
-			return { kind: "BasicLit", litKind: "FLOAT", value: t.value };
+			return {
+				kind: "BasicLit",
+				litKind: "FLOAT",
+				value: t.value,
+				raw: t.raw,
+			};
 		}
 		if (t.type === T.STRING) {
 			this.advance();
@@ -476,7 +487,7 @@ export const expressionParserMethods = {
 		}
 		if (t.type === T.IMAG) {
 			this.advance();
-			return { kind: "ImagLit", value: t.value };
+			return { kind: "ImagLit", value: t.value, raw: t.raw };
 		}
 		// Parenthesised type literal conversion or parenthesised expression
 		if (t.type === T.LPAREN) {

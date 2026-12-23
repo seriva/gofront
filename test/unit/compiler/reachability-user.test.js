@@ -430,7 +430,7 @@ func TestNever(t *testing.T) { unused() }
 			const driver = `package main
 import "testing"
 func GofrontRunTests(run, bench string, verbose bool) int {
-	m := testing.GofrontMain("main", run, bench, verbose, []testing.GofrontTest{{Name: "TestAdd", F: TestAdd}}, []testing.GofrontBenchmark{})
+	m := testing.GofrontMain("main", run, bench, verbose, []testing.GofrontTest{{Name: "TestAdd", F: TestAdd}}, []testing.GofrontBenchmark{}, []testing.GofrontExample{})
 	return m.Run()
 }
 `;

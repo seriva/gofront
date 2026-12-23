@@ -1,7 +1,8 @@
 # Hardening 2: Go's Rules, the WASM Facade, the CLI & Test Runner — Design Plan
 
 **Version:** v2.3.0  
-**Status:** Draft  
+**Status:** Completed (2026-12-23)  
+**Base branch:** main  
 **Related:** Source: audit 2026-12-18/19 (about 1,600 probe runs in 14 batches) on `main` `ff333997`. Every gap re-probed on `origin/feat/hardening` `488c5558` (hardening Phases 1–4 merged) with the same pass counts. Runs after [05-hardening-plan.md](05-hardening-plan.md). Phase 7 builds on that plan's `any` crossing table (its Phases 5–6). Sibling plan: [07-runtime-speed-size-plan.md](07-runtime-speed-size-plan.md), which owns JS map representation (and with it the `__proto__`/`constructor` map-key gaps), `append` growth, integer formatting and bundle size. User decisions 2026-12-19: two plans. Include `Example` functions with `x_test` packages, and typed `panic(err)` across the boundary. `plans/follow-ups.md` (2 open entries on `feat/hardening`: tuple-assignment fuzz order, `import ("gofront/simd"; "./simd")`) is untouched. Those entries wait for `/bs-plan follow-ups`. `/bs-plan review` 2026-12-19: every gap re-probed on `main` `ff333997` and `feat/hardening` `488c5558`, expected outputs and messages confirmed with go1.26.0 (`/usr/local/go/bin/go run`/`vet`); user decision 2026-12-19: blank-field equality joins R9. Line numbers are as on `feat/hardening` `488c5558` unless marked `main`.  
 **Release note:** More Go programs behave as Go says they should. `defer` inside a range-over-function loop, conversions of large constants to floats, old-style octal literals such as `017`, and structs with blank `_` fields now work on every target. Go's own literal, declaration and statement rules are now enforced, so some invalid programs that used to compile now fail with Go's error message. When JavaScript code uses a WebAssembly package, its package variables stay current, its pointer values compare correctly, methods on non-struct types can be called, and its errors work with `errors.Is`/`errors.As`. `gofront test` runs `Example` functions and external `_test` packages, and the CLI rejects unknown flags.  
 
@@ -255,124 +256,124 @@ Probes: batch runners under the session scratchpad compiled each snippet with `n
 ## Implementation Tasks
 
 ### Phase 1: Literals and the empty statement
-- [ ] Task 1.1: Canonical numeric literal text in the lexer
+- [x] Task 1.1: Canonical numeric literal text in the lexer
   - Files: `src/lexer/lexer.js`, `src/typechecker/const-fold.js`, `src/typechecker/constants.js`
   - Test: `test/unit/compiler/lexer-parser.test.js`: token values for `017`, `0_17`, `00`, `08.5`, `09e2`, `017i`, `08i`, `1_0` (`0o17 0o17 0 8.5 9e2 17i 8i 10`), each with `raw` kept. Reject fixture `octal_invalid_digit.go` (`_ = 08` → `// ERROR "invalid digit '8' in octal literal"`; `0_8` alike). `test/unit/language/constants.test.js` (js, both, wasm): `fmt.Println(017, 00, 08.5, 09e2, 017i, 0_17)` → `15 0 8.5 900 (0+17i) 15`; `var a [010]int; len(a)` → `8`; `s[010]`, `s[01:02]` and `make([]int, 010)` in index, slice and `make` positions; the `BigInt` consumers `for i := 0; i < 010; i++`, `x / 010` and `const c = 010; var x int64 = c`; `-017` and a package-level `var g = 017`
   - Done when: every R7 row prints Go's output or Go's diagnostic, `constFromLit` has no octal branch of its own, and `CHANGELOG.md` has the **Breaking:** entry for invalid programs now rejected (starting with `08`; rewritten by Phases 2, 3 and 8)
-- [ ] Task 1.2: Empty statement
+- [x] Task 1.2: Empty statement
   - Files: `src/parser/statements.js`
   - Test: `test/unit/compiler/lexer-parser.test.js` parses `for { ; break }`, `if x { ; }`, `switch { case true: ; }` and `;;`. `test/unit/language/control-flow.test.js` runs them on js and wasm
   - Done when: the R8 rows compile and run
 
 ### Phase 2: Go's declaration rules
-- [ ] Task 2.1: `main`/`init` signatures and `...` placement
+- [x] Task 2.1: `main`/`init` signatures and `...` placement
   - Files: `src/typechecker/index.js`, `src/typechecker/resolve.js`
   - Test: reject fixtures `main_signature.go`, `init_signature.go`, `init_value.go` (a value use and a call `init()`), `variadic_not_last.go` (a `func` declaration, a `func` literal and a `func` type; `can only use ... with final parameter`) with Go's messages
   - Done when: the R10 `main`/`init`/variadic rows are rejected
-- [ ] Task 2.2: Invalid recursive types
+- [x] Task 2.2: Invalid recursive types
   - Files: `src/typechecker/resolve.js`
   - Test: reject fixtures `recursive_struct.go`, `recursive_array.go` (also `[1]struct{ a A }`), `recursive_mutual.go`, `recursive_generic.go` (`struct{ next L[T] }`) (`invalid recursive type`). Accept fixture `recursive_via_pointer.go` covers `*T`, `[]T`, `map[K]T`, `func() T`, generic `*L[T]` and `interface{ M() I }`
   - Done when: the cycle rows are rejected, with no hang and no internal error, and the accept fixture passes
-- [ ] Task 2.3: Struct member rules
+- [x] Task 2.3: Struct member rules
   - Files: `src/typechecker/index.js`, `src/typechecker/resolve.js`
   - Test: reject fixtures `field_method_same_name.go` (value and pointer receiver), `embed_pointer_to_interface.go`, `generic_type_no_inst.go` (var, parameter, field and conversion uses), using Go's messages
   - Done when: the remaining R10 rows are rejected; the `CHANGELOG.md` **Breaking:** entry covers the declaration rules
 
 ### Phase 3: Go's statement, constant-index and map-literal rules
-- [ ] Task 3.1: `fallthrough` placement and duplicate type-switch cases
+- [x] Task 3.1: `fallthrough` placement and duplicate type-switch cases
   - Files: `src/typechecker/statements.js`
   - Test: reject fixtures `fallthrough_final.go` (also after `default:`), `fallthrough_not_last.go` (also nested in an `if` and a `for` block), `typeswitch_duplicate.go` (`int, int`; `int:`/`int:`; `nil`/`nil`; `byte`/`uint8`)
   - Done when: the R11 switch rows are rejected and the expression-switch duplicate fixture still passes
-- [ ] Task 3.2: Shadowed result parameters at a bare `return`
+- [x] Task 3.2: Shadowed result parameters at a bare `return`
   - Files: `src/typechecker/statements.js`
   - Test: reject fixture `result_shadowed_return.go` (an inner block and an `if` init). Accept fixture `result_shadow_closed_block.go` covers an inner block that ended before the `return`
   - Done when: both pass
-- [ ] Task 3.3: One constant-index rule
+- [x] Task 3.3: One constant-index rule
   - Files: `src/typechecker/expressions.js`
   - Test: reject fixtures `const_index_negative_slice.go` (index and `s[-1:]`), `const_index_string_oob.go` (literal and `const` strings, index and slice), `const_index_overflow.go` (`s[1<<70]`), `array_slice_oob.go` (`a[1:5]` on `[3]int`), `slice_bounds_inverted.go` (2- and 3-index), `make_negative.go`, `make_len_cap_swapped.go`, `make_map_negative.go`, `string_three_index.go`. The existing array bounds fixtures still pass; a variable string `s[5]` still compiles and panics at run time
   - Done when: every R12 row is rejected through `_checkConstIndex`; the `CHANGELOG.md` **Breaking:** entry covers the statement and index rules
-- [ ] Task 3.4: Map literal elements need keys
+- [x] Task 3.4: Map literal elements need keys
   - Files: `src/typechecker/expressions.js`
   - Test: reject fixture `map_lit_missing_key.go` (`map[string]int{1}` and the nested `map[string][]int{"a": {1}, {2}}` → `// ERROR "missing key in map literal"`), checked by `test/unit/types/conformance.test.js`
   - Done when: R13 is a positioned diagnostic on every target
 
 ### Phase 4: WASM constant conversions and blank identifiers
-- [ ] Task 4.1: Folded constants converted to float and complex types
+- [x] Task 4.1: Folded constants converted to float and complex types
   - Files: `src/backend/wasm/emit-exprs.js`
   - Test: `test/unit/wasm/scalars.test.js` (wasm and js): `float64(1<<64)`, `float64(1<<63)`, `float64(1e20)`, `float32(1<<40)`, `complex128(1<<64)`, named `type F float64; F(1<<64)`, `const c = 1 << 64; float64(c)` → Go's output; the implicit forms and a `float64` argument `f(1<<64)` are controls
   - Done when: the R6 rows match JS and Go
-- [ ] Task 4.2: Blank functions and methods
+- [x] Task 4.2: Blank functions and methods
   - Files: `src/typechecker/index.js`, `src/backend/wasm/index.js`
   - Test: `test/unit/language/declarations.test.js` (js and wasm): two `func _()` and two `func (T) _()` compile and run; the module validates
   - Done when: the R9 function and method rows run on every target
-- [ ] Task 4.3: Blank fields hold their zero value
+- [x] Task 4.3: Blank fields hold their zero value
   - Files: `src/typechecker/expressions.js`, `src/backend/js/expressions.js`, `src/backend/wasm/emit-exprs.js`, `src/lower/fmt-formatters.js`
   - Test: `test/unit/language/declarations.test.js` (js, both and wasm) with `type S struct{ a int; _ int; b int }`: `fmt.Println(S{1, 5, 2})` → `{1 0 2}`; `%+v` → `{a:1 _:0 b:2}`; two blank fields `_, _ int`; `S{1, 5, 2} == S{1, 6, 2}` → `true`; `map[S]int` with both → `len` 1; both in `any` compare equal; `S{1, f(), 2}` calls `f` once, in order
   - Done when: the R9 field rows print Go's output on every target and `__equal`, `_emitStructEq`, `_structKeyFields` and `emitKeyHash` are unchanged
 
 ### Phase 5: `defer` in range-over-func loops on WASM
-- [ ] Task 5.1: Yield closures defer into their owner
+- [x] Task 5.1: Yield closures defer into their owner
   - Files: `src/lower/range.js`, `src/lower/functions.js`
   - Test: `test/unit/compiler/lower.test.js` checks that yield FuncLits carry `_deferOwner` and that the owner's `hasDefer` is true when only the loop body defers
   - Done when: the lowering marks owners and the JS output is byte-identical
-- [ ] Task 5.2: WASM pushes owned defers onto the owner's list
+- [x] Task 5.2: WASM pushes owned defers onto the owner's list
   - Files: `src/backend/wasm/index.js`, `src/backend/wasm/emit.js`
   - Test: `test/unit/wasm/range_func.test.js` and `test/unit/language/range-func.test.js` (js and wasm): the R1 repro; `yield` returns `true` (an iterator printing its results); `break` and `return x` from a deferring body; a deferred closure changing a named result (`16`); a closure, a method and a generic function as owners; nested range-func loops; `recover` after a panic past the loop; and the plain-closure control
   - Done when: every R1 row prints Go's order and values on WASM
 
 ### Phase 6: `wasm` facade — variables, handle identity, named types
-- [ ] Task 6.1: Live package variables
+- [x] Task 6.1: Live package variables
   - Files: `src/backend/wasm/boundary.js`, `src/backend/js/expressions.js`, `src/backend/js/statements.js`
   - Test: `test/unit/wasm/boundary.test.js` (hybrid): `w.Inc(); w.Count` → `1`; `w.Count = 5; w.Get()` → `5`; `w.Count++`, `w.S += "x"`, `p := &w.Count; *p = 7`, `[]int` var; handwritten JS `getCount()`/`setCount()`; the `shared` var control
   - Done when: the R2 rows print Go's output
-- [ ] Task 6.2: Handle identity inside compared values
+- [x] Task 6.2: Handle identity inside compared values
   - Files: `src/backend/js/runtime.js`
   - Test: `test/unit/wasm/boundary.test.js`: `H{w.NewN(1)} == H{w.NewN(2)}` and `H{w.New()} == H{w.New()}` → `false`, `p := w.New(); H{p} == H{p}` → `true`; `[1]*w.T{…}` and `any`-held `H` alike. Controls stay green: `w.New() == w.New()` → `false`, `p == p` → `true`, nil handles equal; `map[*w.T]int` with two handles → `len` 2, and a lookup by the same handle finds it
   - Done when: the R3 rows pass and `test/unit/builtins/operators.test.js` is unchanged
-- [ ] Task 6.3: Method owners for named non-struct types
+- [x] Task 6.3: Method owners for named non-struct types
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js`: methods on named `int`, `[]int`, `func` and `string` types called from a `js` consumer; the `both`-target control
   - Done when: the R4 rows pass
-- [ ] Task 6.4: Boundary docs
+- [x] Task 6.4: Boundary docs
   - Files: `docs/hybrid-wasm.md`
   - Test: `test/unit/language/parity-matrix.test.js` is unaffected. The marshalling table gains a `complex128` row (rejected for now), a corrected `chan` row (doesn't parse) and a package-variables section: live from Go, `getX`/`setX` from handwritten JS, `X` a snapshot. Handle equality is stated: by identity, directly and inside structs, arrays and `any`
   - Done when: the docs match Tasks 6.1–6.3
 
 ### Phase 7: Errors and panics across the facade
 Requires hardening Phases 5–6 (`anyin`/`anyout` crossing table), which merge before this plan starts.
-- [ ] Task 7.1: Errors keep `Unwrap` and their dynamic type
+- [x] Task 7.1: Errors keep `Unwrap` and their dynamic type
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js`: `errors.Is(err, w.ErrNotFound)` through `%w`; `errors.Unwrap`; `errors.Join` plus `errors.Is`; `errors.As(err, &pe)` with `*w.PathError` and with a value-receiver type; the unwrapped-error control
   - Done when: the R5 error rows pass
-- [ ] Task 7.2: Typed panic values
+- [x] Task 7.2: Typed panic values
   - Files: `src/backend/wasm/boundary.js`
   - Test: `test/unit/wasm/boundary.test.js`: `panic(err)` recovered in the consumer → `r.(error)` succeeds and `errors.Is` holds; `panic(42)` → `r.(int)` is `42`; `panic(w.T{…})`; the `panic("s")` control; an unrecovered panic still reports `panic: …` with the value
   - Done when: the R5 panic rows pass
-- [ ] Task 7.3: Errors and panics in the docs
+- [x] Task 7.3: Errors and panics in the docs
   - Files: `docs/hybrid-wasm.md`
   - Test: `test/unit/language/parity-matrix.test.js` is unaffected; the errors section states `errors.Is`/`As`/`Unwrap` and typed `recover`
   - Done when: the docs match Tasks 7.1–7.2
 
 ### Phase 8: One flag parser for the CLI
-- [ ] Task 8.1: `parseFlags` and `UsageError`
+- [x] Task 8.1: `parseFlags` and `UsageError`
   - Files: `src/cli/flags.js`, `src/cli/cli-core.js`
   - Test: `test/unit/cli/cli-core.test.js`: spec parsing of `-x v`, `-x=v`, `--x`, repeats, `--` ending flags, `--target js`/`--target=js`/`--js-only`, the unknown-flag error and the missing-value error
   - Done when: the helper passes and `parseBuildArgs`/`parseCheckArgs` use it
-- [ ] Task 8.2: Remaining parsers on the shared spec
+- [x] Task 8.2: Remaining parsers on the shared spec
   - Files: `src/cli/cli-core.js`, `src/index.js` (call sites only: each `parseXArgs(...)` and `init`'s `args[1]` become `parseCommandArgs(cmd, argv)`)
   - Test: `test/unit/cli/cli-core.test.js`: each of `prep`, `init`, `test`, `check`, `build`, `dev` and the legacy form rejects `--bogus` and a missing value (`-o`, `--port`, `-run`) with exit code 2 and its usage line, without a stack trace; `gofront init --zzz n` creates nothing; every flag in `docs/usage.md` still parses; `test/unit/cli/cli.test.js` passes unchanged
   - Done when: the CLI rows are fixed and `CHANGELOG.md`'s **Breaking:** entry also mentions unknown flags
 
 ### Phase 9: `Example` functions and `x_test` packages
-- [ ] Task 9.1: Output capture intrinsic
+- [x] Task 9.1: Output capture intrinsic
   - Files: `src/typechecker/types.js`, `stdlib/testing/testing.go`, `src/backend/js/index.js`, `src/backend/wasm/boundary.js`, `src/backend/wasm/natives.js`
   - Test: `test/unit/stdlib/testing.test.js` (js and wasm): begin capture, `fmt.Println` plus `os.Stdout.WriteString`, end capture → the text is returned and nothing reaches stdout
   - Done when: capture works on both targets
-- [ ] Task 9.2: Discover and run examples
+- [x] Task 9.2: Discover and run examples
   - Files: `src/cli/test-runner.js`, `stdlib/testing/testing.go`
   - Test: `test/unit/cli/test-runner.test.js` (js and wasm): passing and failing `// Output:`, `// Unordered output:`, an example without output (compiled, not run), a panicking example, `-run` matching example names, and the `-v` lines `=== RUN ExampleX` / `--- PASS`
   - Done when: examples are run and checked as in Go
-- [ ] Task 9.3: `x_test` packages and Go's mixed-package message
+- [x] Task 9.3: `x_test` packages and Go's mixed-package message
   - Files: `src/compiler.js`, `src/cli/test-runner.js`, `docs/usage.md`
   - Test: `test/unit/cli/test-runner.test.js`: a `foo_test` file importing `foo` runs alongside internal tests, and an `x_test` `Example` runs. `test/unit/compiler/packages.test.js`: `foo` plus `bar` in one dir → `found packages foo (a.go) and bar (b.go) in <dir>`, positioned at `b.go`
   - Done when: the test-runner rows pass and `docs/usage.md` documents examples and `x_test`

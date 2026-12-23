@@ -298,23 +298,20 @@ export function _collectPackageGlobals(progs, mod, checker) {
 						) {
 							isConstInit = true;
 							const s = String(litNode.value);
-							const clean = /^0[0-7]+$/.test(s) ? `0o${s.slice(1)}` : s;
 							if (isFloatType) {
-								initInsts = [
-									{ op: `${wType}.const`, value: sign * Number(clean) },
-								];
+								initInsts = [{ op: `${wType}.const`, value: sign * Number(s) }];
 							} else if (wType === "i64") {
 								initInsts = [
 									{
 										op: "i64.const",
-										value: BigInt(sign) * BigInt(clean),
+										value: BigInt(sign) * BigInt(s),
 									},
 								];
 							} else {
 								initInsts = [
 									{
 										op: "i32.const",
-										value: (sign * Number(clean)) | 0,
+										value: (sign * Number(s)) | 0,
 									},
 								];
 							}

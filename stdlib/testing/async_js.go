@@ -42,7 +42,7 @@ async func (t *T) wait(res any) {
 // it.
 async func (m *M) RunAsync() int {
 	callHook = jsCall
-	tests, benches := m.plan()
+	tests, benches, examples := m.plan()
 	for _, tt := range tests {
 		t := &T{common: common{name: tt.Name}}
 		t.begin()
@@ -54,6 +54,9 @@ async func (m *M) RunAsync() int {
 		}
 	}
 	callHook = nil
+	for _, ex := range examples {
+		m.runExample(ex)
+	}
 	for _, bb := range benches {
 		m.runBenchmark(bb)
 	}

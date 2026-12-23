@@ -1,6 +1,10 @@
 import { join, relative } from "node:path";
 import vm from "node:vm";
-import { compileFiles, compileSingleFile } from "../../../src/compiler.js";
+import {
+	CompileError,
+	compileFiles,
+	compileSingleFile,
+} from "../../../src/compiler.js";
 import {
 	assert,
 	assertContains,
@@ -1307,3 +1311,30 @@ func main() {
 		assertEqual(lines.join("\n"), "10");
 	});
 }
+
+section("Go's package-name rule");
+
+test("foo plus bar in one dir reports Go's found-packages message at b.go", () => {
+	withTempDir(
+		{
+			"a.go": "package foo\n\nfunc A() {}\n",
+			"b.go": "package bar\n\nfunc B() {}\n",
+		},
+		(dir) => {
+			let err;
+			try {
+				compileDir(dir);
+			} catch (e) {
+				err = e;
+			}
+			assert(err instanceof CompileError, `got ${err}`);
+			assertContains(
+				err.message,
+				`found packages foo (a.go) and bar (b.go) in ${dir}`,
+			);
+			// Positioned at the first file of the second package, as Go's
+			// loader reports the mismatch there.
+			assertContains(err.message, "in b.go at line");
+		},
+	);
+});

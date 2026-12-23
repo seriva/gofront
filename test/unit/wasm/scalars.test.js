@@ -693,6 +693,49 @@ func Main() {
 	assertEqual(lines.join("\n"), "1000000000000000001");
 });
 
+test("constant conversions to float and complex types keep the folded value", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type F float64
+
+func emit(x float64) { fmt.Println(x) }
+
+func main() {
+	fmt.Println(float64(1 << 64))
+	fmt.Println(float64(1 << 63))
+	fmt.Println(float64(1e20))
+	fmt.Println(float64(100000000000000000000))
+	fmt.Println(float32(1 << 40))
+	fmt.Println(complex128(1 << 64))
+	fmt.Println(F(1 << 64))
+	const c = 1 << 64
+	fmt.Println(float64(c))
+	var f float64 = 1 << 64
+	fmt.Println(f)
+	emit(1 << 64)
+	fmt.Println(complex64(1 << 40))
+	fmt.Println(int64(1 << 62), int64(1e18 + 1))
+}
+`,
+		`1.8446744073709552e+19
+9.223372036854776e+18
+1e+20
+1e+20
+1.0995116e+12
+(1.8446744073709552e+19+0i)
+1.8446744073709552e+19
+1.8446744073709552e+19
+1.8446744073709552e+19
+1.8446744073709552e+19
+(1.0995116e+12+0i)
+4611686018427387904 1000000000000000001
+`,
+	);
+});
+
 section(
 	"WASM Constants — local constants, mixed-width compares, complex results",
 );

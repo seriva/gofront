@@ -216,9 +216,10 @@ function floatConstFromText(text) {
 export function constFromLit(lit) {
 	switch (lit.litKind) {
 		case INT: {
+			// The lexer gives INT literals canonical text (`017` → `0o17`),
+			// which BigInt reads as Go does.
 			const s = String(lit.value).replaceAll("_", "");
-			const clean = /^0[0-7]+$/.test(s) ? `0o${s.slice(1)}` : s;
-			return { k: INT, v: BigInt(clean) };
+			return { k: INT, v: BigInt(s) };
 		}
 		case FLOAT:
 			return floatConstFromText(String(lit.value).replaceAll("_", ""));

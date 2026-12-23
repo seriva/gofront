@@ -155,6 +155,24 @@ const WASM_INTRINSICS = {
 			);
 		},
 	},
+	// testing: the Example output capture — begin and end open a buffer that
+	// the os_write host import fills with fd 1 writes instead of printing them.
+	testing_capture_begin: {
+		prepare: (mod) =>
+			mod.getOrAddFuncImport("env", "testing_capture_begin", [], []),
+		emit: (e) =>
+			e.ops(
+				call(e.mod.getOrAddFuncImport("env", "testing_capture_begin", [], [])),
+			),
+	},
+	testing_capture_end: {
+		prepare: (mod) =>
+			mod.getOrAddFuncImport("env", "testing_capture_end", [], [EXT]),
+		emit: (e) =>
+			e.ops(
+				call(e.mod.getOrAddFuncImport("env", "testing_capture_end", [], [EXT])),
+			),
+	},
 	// fmt: the host's identity number for a reference held in an `any`.
 	fmt_ptr_id: {
 		prepare: (mod) =>

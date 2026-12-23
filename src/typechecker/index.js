@@ -190,6 +190,7 @@ export class TypeChecker {
 		this._loopDepth = 0; // for break/continue validation
 		this._switchDepth = 0; // for break/fallthrough validation
 		this._typeSwitchDepth = 0; // for rejecting fallthrough in type switch
+		this._switchFrames = []; // switch clauses around the statement being checked
 		this._deferCount = 0; // tracks defer usage in current function body
 		this._labels = newLabelScope(); // labels of the current function body
 		this._imports = []; // tracked imports for unused-import detection
@@ -967,6 +968,10 @@ export class TypeChecker {
 		this._flushConstraintUses();
 		this._collectVarsConstsPass(programs);
 		this._checkTopDeclsPass(programs);
+		// Embedded-pointer-to-interface fields: checked once every type
+		// resolves, package-level and local, because an embedded base may
+		// collect after the struct embedding it.
+		this._checkEmbeddedPointerFields();
 		this._reportInitCycles(programs);
 		this._flushConstraintUses();
 
@@ -1574,7 +1579,7 @@ export class TypeChecker {
 		this._pkgValues = new Map();
 		for (const p of programs)
 			for (const d of p.decls) {
-				if (d.kind === "FuncDecl")
+				if (d.kind === "FuncDecl" && d.name !== "init")
 					this._pkgValues.set(d.name, { kind: "function", decl: d });
 				if (d.kind === "ConstDecl" || d.kind === "VarDecl") {
 					const kind =
@@ -1972,6 +1977,9 @@ export class TypeChecker {
 			scope.noteWrittenType(decl._written ?? decl.name);
 		}
 		(scope ?? this.globals).defineType(decl.name, type);
+		// Every resolved declaration can close a recursive-type cycle: walk the
+		// type table once per declaration, as in Go.
+		if (!decl.isAlias) this._checkTypeCycles();
 	}
 
 	_registerLocalTypePlaceholder(decl, scope) {
@@ -2099,8 +2107,31 @@ export class TypeChecker {
 	}
 
 	_registerFuncDecl(decl, funcType, typeParamTypes) {
-		if (this.globals.has(decl.name) && decl.name !== "init")
+		// `main` and `init` take no arguments, return nothing and take no type
+		// parameters; only package `main` enforces `main`'s shape, as in Go.
+		if (
+			decl.name === "init" ||
+			(decl.name === "main" && this.pkgName === "main")
+		) {
+			if (decl.params.length > 0 || decl.returnType)
+				this.err(
+					`func ${decl.name} must have no arguments and no return values`,
+					decl,
+				);
+			if (typeParamTypes)
+				this.err(`func ${decl.name} must have no type parameters`, decl);
+		}
+		if (
+			this.globals.has(decl.name) &&
+			decl.name !== "init" &&
+			decl.name !== "_"
+		)
 			this.err(`${declaredName(decl.name)} redeclared in this block`, decl);
+		// `init` runs on its own and is not a value: it is not registered as
+		// one, so a use of it reports `undefined: init`, as in Go.  `_` declares
+		// nothing either: a blank function is not a value, so several may share
+		// the name and none is registered.
+		if (decl.name === "init" || decl.name === "_") return;
 		if (decl.native) funcType.native = decl.native;
 		if (typeParamTypes) {
 			this._declFiles.set(decl, this._currentFile);
@@ -2212,9 +2243,28 @@ export class TypeChecker {
 				`method ${recvNamedType.name}.${decl.name} already declared`,
 				decl,
 			);
+		// A blank method declares nothing and joins no method set, as in Go.
+		if (decl.name === "_") return;
 		recvNamedType._generic.methods.set(decl.name, funcType);
 		const base = recvNamedType.underlying;
-		if (base?.kind === "struct") base.methods.set(decl.name, funcType);
+		if (base?.kind === "struct") {
+			if (this._structFieldClashesMethod(base, decl.name))
+				this.err(`field and method with the same name ${decl.name}`, decl);
+			base.methods.set(decl.name, funcType);
+		}
+	}
+
+	// Go: a struct field and a method may not share a name; the names of
+	// embedded fields count, promoted members of an embedded type do not.
+	// Blank names are exempt.
+	_structFieldClashesMethod(structType, name) {
+		if (name === "_") return false;
+		for (const f of structType._structFields ?? []) {
+			if (f.embedded) {
+				if (f.embeddedName?.split(".").pop() === name) return true;
+			} else if (f.names.includes(name)) return true;
+		}
+		return false;
 	}
 
 	_attachNonGenericMethod(decl, funcType) {
@@ -2227,7 +2277,12 @@ export class TypeChecker {
 			recvType?.kind === "named" ? recvType.methods?.get(decl.name) : null;
 		if (decl.name !== "_" && prev && prev._decl !== decl)
 			this.err(`method ${recvType.name}.${decl.name} already declared`, decl);
+		// A blank method declares nothing: it is not registered, so it is not
+		// selectable and joins no method set, as in Go.
+		if (decl.name === "_") return;
 		if (base?.kind === "struct") {
+			if (this._structFieldClashesMethod(base, decl.name))
+				this.err(`field and method with the same name ${decl.name}`, decl);
 			base.methods ??= new Map();
 			base.methods.set(decl.name, funcType);
 		}
@@ -2267,12 +2322,7 @@ export class TypeChecker {
 				)}`,
 				decl,
 			);
-		if (t._genericOf) {
-			return this.err(
-				`cannot define new methods on instantiated type ${typeStr(t)}`,
-				decl,
-			);
-		}
+		if (this._checkGenericReceiver(t, node, decl)) return;
 		if (resolved.kind !== "named") {
 			return this.err(`invalid receiver type ${node.name}`, decl);
 		}
@@ -2282,6 +2332,22 @@ export class TypeChecker {
 				`invalid receiver type ${node.name} (pointer or interface type)`,
 				decl,
 			);
+	}
+
+	// Generic receivers cannot take new methods: an instantiated type already
+	// is instantiated, and a bare generic receiver does not instantiate the
+	// type (Go); a GenericTypeName receiver already is instantiated. Generated
+	// Go names bare generics by convention. Reports the violation and returns
+	// its recovery sentinel, or null when the receiver is not generic.
+	_checkGenericReceiver(t, node, decl) {
+		if (t._genericOf)
+			return this.err(
+				`cannot define new methods on instantiated type ${typeStr(t)}`,
+				decl,
+			);
+		if (node.kind === "TypeName" && t._generic && this._ungated === 0)
+			return this._genericTypeNameUse(t, node);
+		return null;
 	}
 
 	_attachMethod(decl, funcType) {
@@ -2633,6 +2699,15 @@ export class TypeChecker {
 	// block with the type parameters: a name repeated among them is
 	// redeclared, as in Go, and the first declaration stays.
 	_bindSignature(inner, bindings, at) {
+		// A `...` parameter must be the final parameter of the list, as in Go.
+		// The receiver binding carries the declaration node and no variadic
+		// flag; result bindings are not parameters.
+		this._checkVariadicPlacement(
+			bindings
+				.filter((b) => b.varKind === "parameter")
+				.map((b) => ({ variadic: b.node?.variadic, type: b.node?.type })),
+			at,
+		);
 		for (const { name, type, varKind, node, declKey = "_decl" } of bindings) {
 			if (!name) continue;
 			if (name !== "_" && inner.declaresHere(name))
@@ -2698,7 +2773,12 @@ export class TypeChecker {
 			: VOID;
 		const results = this._namedResults(decl.returnType, inner);
 		if (results && returnType)
-			returnType = copyType(returnType, { _hasNamedReturns: true });
+			// Carry the named results so a bare return inside the body can tell
+			// a shadowed result from the result binding itself.
+			returnType = copyType(returnType, {
+				_hasNamedReturns: true,
+				_namedReturns: decl.returnType._namedReturns,
+			});
 		return { returnType, results: results ?? [] };
 	}
 

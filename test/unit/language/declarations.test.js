@@ -9,6 +9,7 @@ import {
 	assertEqual,
 	assertErrorContains,
 	assertJsTargetsOutput,
+	assertOutput,
 	assertProgramOutput,
 	compile,
 	compileDir,
@@ -884,6 +885,108 @@ func main() {
 	assertEqual(runJs(js), "7");
 });
 
+section("Blank functions and methods");
+
+test("two blank functions compile and run on every target", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+func _() {}
+func _() {}
+
+func main() { fmt.Println("ok") }
+`,
+		"ok\n",
+	);
+});
+
+test("two blank methods compile and run on every target", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type T struct{ x int }
+
+func (T) _() {}
+func (T) _() {}
+
+func main() { fmt.Println("ok") }
+`,
+		"ok\n",
+	);
+});
+
+test("blank methods on value and pointer receivers compile and run", async () => {
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+type T struct{ x int }
+
+func (T) _() {}
+func (t *T) _() {}
+func (t *T) _() {}
+
+func main() { fmt.Println("ok") }
+`,
+		"ok\n",
+	);
+});
+
+section("Blank struct fields hold their zero value");
+
+test("blank fields hold zero in prints, equality, map keys and any", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct {
+	a int
+	_ int
+	b int
+}
+
+type S2 struct {
+	a int
+	_ int
+	_ int
+	b int
+}
+
+func f() int {
+	fmt.Println("f called")
+	return 7
+}
+
+func main() {
+	fmt.Println(S{1, 5, 2})
+	fmt.Printf("%+v\\n", S{1, 5, 2})
+	fmt.Println(S2{1, 5, 6, 2})
+	fmt.Println(S{1, 5, 2} == S{1, 6, 2})
+	m := map[S]int{S{1, 5, 2}: 1, S{1, 6, 2}: 2}
+	fmt.Println(len(m), m[S{1, 5, 2}])
+	var x, y any = S{1, 5, 2}, S{1, 6, 2}
+	fmt.Println(x == y)
+	fmt.Println(S{1, f(), 2})
+}
+`,
+		`{1 0 2}
+{a:1 _:0 b:2}
+{1 0 0 2}
+true
+1 2
+true
+f called
+{1 0 2}
+`,
+	);
+});
+
 // ── Const expression repetition with iota ────────────────────
 
 section("Const expression repetition with iota");
@@ -1520,6 +1623,175 @@ func main() {
 }
 `,
 		"10 11\n10\n",
+	);
+});
+
+test("blank any, simd, and shared fields format their zero values in fmt", async () => {
+	await assertOutput(
+		`package main
+
+import (
+	"fmt"
+	"gofront/shared"
+	"gofront/simd"
+)
+
+type SAny struct {
+	_ any
+	a int
+}
+type SSimd struct {
+	_ simd.F32x4
+	a int
+}
+type SShared struct {
+	_ shared.Float32
+	a int
+}
+
+func main() {
+	fmt.Println(SAny{a: 7})
+	fmt.Println(SSimd{a: 3})
+	fmt.Println(SShared{a: 1})
+}
+`,
+		"{<nil> 7}\n{[0 0 0 0] 3}\n{<nil> 1}\n",
+		{ targets: ["js", "wasm"] },
+	);
+});
+
+test("positional struct literals with non-adjacent blank fields evaluate side effects in source order", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct {
+	_ int
+	a int
+	_ int
+}
+type G[T any] struct {
+	_ T
+	a T
+	_ T
+}
+
+func f(n int) int {
+	fmt.Print(n, " ")
+	return n
+}
+
+func main() {
+	s := S{f(1), f(2), f(3)}
+	fmt.Println("|", s)
+	g := G[int]{f(4), f(5), f(6)}
+	fmt.Println("|", g)
+	a := struct {
+		_ int
+		a int
+		_ int
+	}{f(7), f(8), f(9)}
+	fmt.Println("|", a)
+}
+`,
+		"1 2 3 | {0 2 0}\n4 5 6 | {0 5 0}\n7 8 9 | {0 8 0}\n",
+	);
+});
+
+test("generic trailing blank fields, type-param struct literals, and mixed-type blank fields match Go", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type G1[T any] struct {
+	a int
+	_ T
+}
+type G2[T any] struct {
+	_ T
+	_ T
+}
+type S struct {
+	_ int
+	a int
+	_ int
+}
+type MixB struct {
+	_ int
+	a int
+	_ string
+}
+
+func mk[T ~struct {
+	_ int
+	a int
+	_ int
+}]() T {
+	return T{1, 2, 3}
+}
+
+func f(n int) int {
+	fmt.Print(n, " ")
+	return n
+}
+
+func mkOrder[T ~struct {
+	_ int
+	a int
+	_ int
+}]() T {
+	return T{f(1), f(2), f(3)}
+}
+
+func main() {
+	fmt.Println(G1[string]{1, "hi"} == G1[string]{a: 1})
+	fmt.Println(G2[string]{"a", "b"} == G2[string]{})
+	fmt.Println(mk[S]() == S{9, 2, 8})
+	o := mkOrder[S]()
+	fmt.Println("|", o)
+	mb := MixB{1, 2, "y"}
+	fmt.Println(mb, mb == MixB{a: 2})
+	ab := struct {
+		_ int
+		a int
+		_ string
+	}{1, 2, "y"}
+	fmt.Println(ab, ab == struct {
+		_ int
+		a int
+		_ string
+	}{a: 2})
+}
+`,
+		"true\ntrue\ntrue\n1 2 3 | {0 2 0}\n{0 2 } true\n{0 2 } true\n",
+	);
+});
+
+test("named non-struct type with pointer-receiver Unwrap() []error works on all targets", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"errors"
+	"fmt"
+)
+
+var ErrA = errors.New("a")
+
+type MultiErr string
+
+func (e *MultiErr) Error() string   { return string(*e) }
+func (e *MultiErr) Unwrap() []error { return []error{ErrA} }
+
+func main() {
+	m := MultiErr("both")
+	var e error = &m
+	fmt.Println(e.Error(), errors.Is(e, ErrA))
+}
+`,
+		"both true\n",
 	);
 });
 

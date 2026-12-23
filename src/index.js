@@ -27,12 +27,7 @@ import {
 	handleInit,
 	handlePrep,
 	handleTest,
-	parseBuildArgs,
-	parseCheckArgs,
-	parseDevArgs,
-	parseLegacyArgs,
-	parsePrepArgs,
-	parseTestArgs,
+	parseCommandArgs,
 	reportBuild,
 	reportCheck,
 	runSingleShot,
@@ -55,7 +50,7 @@ if (args.length === 0 || args[0] === "--help" || args[0] === "-h") {
 // ── prep / vendor subcommand ──────────────────────────────────
 
 if (args[0] === "prep" || args[0] === "vendor") {
-	const { targetDir, vendorConfig } = parsePrepArgs(args.slice(1));
+	const { targetDir, vendorConfig } = parseCommandArgs("prep", args.slice(1));
 	try {
 		const result = await handlePrep(resolve(targetDir), { vendorConfig });
 		for (const line of formatPrepSummary(result)) log.info(line);
@@ -69,7 +64,7 @@ if (args[0] === "prep" || args[0] === "vendor") {
 // ── init subcommand ──────────────────────────────────────────
 
 if (args[0] === "init") {
-	const targetArg = args[1] ?? ".";
+	const { targetArg } = parseCommandArgs("init", args.slice(1));
 	const targetDir = resolve(targetArg);
 	let mainPath;
 	try {
@@ -88,7 +83,7 @@ if (args[0] === "init") {
 // ── test subcommand ───────────────────────────────────────────
 
 if (args[0] === "test") {
-	const { targetDir, ...testOptions } = parseTestArgs(args.slice(1));
+	const { targetDir, ...testOptions } = parseCommandArgs("test", args.slice(1));
 	try {
 		const result = await handleTest(targetDir, testOptions);
 		process.exit(result.exitCode);
@@ -101,7 +96,7 @@ if (args[0] === "test") {
 // ── check subcommand ──────────────────────────────────────────
 
 if (args[0] === "check") {
-	const { targetDir, forceTarget } = parseCheckArgs(args.slice(1));
+	const { targetDir, forceTarget } = parseCommandArgs("check", args.slice(1));
 	try {
 		process.exit(
 			reportCheck(handleCheck(targetDir, { forceTarget }), targetDir),
@@ -115,7 +110,7 @@ if (args[0] === "check") {
 // ── build subcommand ──────────────────────────────────────────
 
 if (args[0] === "build") {
-	const buildOptions = parseBuildArgs(args.slice(1));
+	const buildOptions = parseCommandArgs("build", args.slice(1));
 	try {
 		const result = await handleBuild(buildOptions.targetDir, buildOptions);
 		reportBuild(result);
@@ -129,7 +124,7 @@ if (args[0] === "build") {
 // ── dev subcommand ────────────────────────────────────────────
 
 if (args[0] === "dev") {
-	const devOptions = parseDevArgs(args.slice(1));
+	const devOptions = parseCommandArgs("dev", args.slice(1));
 	try {
 		const dev = await handleDev(devOptions.targetDir, devOptions);
 		if (dev.initialError) {
@@ -155,7 +150,7 @@ if (args[0] === "dev") {
 	}
 }
 
-const flags = parseLegacyArgs(args);
+const flags = parseCommandArgs("legacy", args);
 const {
 	inputArg,
 	outputFile,

@@ -555,11 +555,10 @@ function literalConst(spec, i) {
 	switch (node.litKind) {
 		case "INT": {
 			const raw = String(node.value);
-			const clean = /^0[0-7]+$/.test(raw) ? `0o${raw.slice(1)}` : raw;
-			const bi = BigInt(`${sign}${clean}`);
+			const bi = BigInt(`${sign}${raw}`);
 			return bi > 9007199254740991n || bi < -9007199254740991n
-				? `${sign}${clean}n`
-				: `${sign}${clean}`;
+				? `${sign}${raw}n`
+				: `${sign}${raw}`;
 		}
 		case "FLOAT":
 			return `${sign}${node.value}`;
@@ -613,6 +612,11 @@ export function collectBoundaryMeta(
 		consts: [],
 		vars: [], // exported package-level shared buffers of wasm packages
 		structByName: new Map(),
+		// Named non-struct types with exported methods of `wasm` packages
+		// (name -> { name, methods }): the facade emits one owner class per
+		// type, `T.$M(recv, …)` static forwarders over the raw receiver value —
+		// the shape the JS codegen calls (backend/js genNamedTypeClass).
+		namedOwners: new Map(),
 		// Exported generic structs of `wasm` packages: a js caller builds them
 		// through a `Box` class even when the wasm side has no instance.
 		genericStructs,
@@ -687,12 +691,8 @@ function collectConstDecl(d, pkgName, meta, errors) {
 				let val = null;
 				if (folded.litKind === "INT") {
 					const s = String(folded.value);
-					const clean = /^0[0-7]+$/.test(s) ? `0o${s.slice(1)}` : s;
-					const bi = BigInt(clean);
-					val =
-						bi > 9007199254740991n || bi < -9007199254740991n
-							? `${clean}n`
-							: clean;
+					const bi = BigInt(s);
+					val = bi > 9007199254740991n || bi < -9007199254740991n ? `${s}n` : s;
 				} else if (folded.litKind === "FLOAT") {
 					val = folded.value;
 				} else if (folded.litKind === "STRING") {
@@ -746,22 +746,62 @@ function collectVarDecl(d, meta, mod) {
 
 function collectMethodMeta(fn, meta, errors, mod) {
 	if (fn._sourceDecl?._localInst || !isExported(fn._methodName)) return;
-	const s = meta.structByName.get(fn._recvTypeName);
-	if (!s) return;
 	const where = `${fn._recvTypeName}.${fn._methodName}`;
-	s.methods.push({
+	const recv = methodRecvDesc(fn, mod);
+	const entry = {
 		name: fn._methodName,
 		exportName: fn._exportName,
 		fnName: fn.name,
 		ptrRecv: fn.params[0].type?.kind === "pointer",
 		variadic: Boolean(fn.params.at(-1)?._variadic),
+		recv,
 		params: fn.params
 			.slice(1)
 			.map((p) => checkDesc(classifyType(p.type, mod), where, errors)),
 		returns: returnDescs(fn.returnType, mod).map((d) =>
 			checkDesc(d, where, errors),
 		),
-	});
+	};
+	const s = meta.structByName.get(fn._recvTypeName);
+	if (s) {
+		s.methods.push(entry);
+		return;
+	}
+	// A named non-struct receiver gets a facade owner of its own, so the
+	// consumer's `T.$M(recv, …)` call reaches the module.  A receiver that does
+	// not cross (unsupported), a struct-underlying type (the struct handle
+	// mechanism's, including the defined-over-a-type-name spellings
+	// `collectStructDecl` does not register), or a generic template the module
+	// has no export for, keeps today's behaviour: no owner, no class.
+	if (
+		!recv ||
+		recv.k === "unsupported" ||
+		recv.k === "void" ||
+		recv.k === "struct" ||
+		recv.k === "anon_struct"
+	)
+		return;
+	const owner = meta.namedOwners.get(fn._recvTypeName);
+	if (owner) owner.methods.push(entry);
+	else
+		meta.namedOwners.set(fn._recvTypeName, {
+			name: fn._recvTypeName,
+			methods: [entry],
+		});
+}
+
+// The receiver's boundary descriptor.  A method's receiver parameter is a bare
+// `{kind: "named"}` node with no underlying, so it resolves through the
+// checker's type table before classification; a generic type has no single
+// wasm export, so it gets no descriptor.
+function methodRecvDesc(fn, mod) {
+	const recvGo = mod.checker?.types?.get(fn._recvTypeName);
+	if (!recvGo || recvGo._generic || recvGo._genericOf) return null;
+	const t = fn.params[0]?.type;
+	return classifyType(
+		t?.kind === "pointer" ? { kind: "pointer", base: recvGo } : recvGo,
+		mod,
+	);
 }
 
 function collectFuncMeta(fn, meta, errors, mod) {
@@ -917,8 +957,17 @@ function emptyNeeds() {
 		simd: null, // array desc carrying vectors across the boundary
 		shared: false, // any shared buffer on the surface
 		hasAny: false, // an `any` value crosses the surface
+		panicTable: false, // the module panics with a value that crosses to the host
 		anyBoxes: [], // `both`/`wasm` structs convertible across an `any` (see below)
 	};
+}
+
+function hasCallableSurface(meta) {
+	return (
+		meta.funcs.length > 0 ||
+		meta.structs.some((s) => s.methods.length > 0) ||
+		(meta.namedOwners?.size ?? 0) > 0
+	);
 }
 
 function collectNeeds(meta) {
@@ -930,6 +979,12 @@ function collectNeeds(meta) {
 			visitNeed(structDesc(s.info, false), needs, errors, mod);
 		for (const m of s.methods) visitSignatureNeeds(m, needs, errors, mod);
 	}
+	for (const owner of meta.namedOwners?.values() ?? []) {
+		for (const m of owner.methods) {
+			visitNeed(m.recv, needs, errors, mod);
+			visitSignatureNeeds(m, needs, errors, mod);
+		}
+	}
 	for (const f of meta.funcs) visitSignatureNeeds(f, needs, errors, mod);
 	for (const v of meta.vars ?? []) visitNeed(v.desc, needs, errors, mod);
 	for (const c of meta.consts ?? []) {
@@ -937,10 +992,32 @@ function collectNeeds(meta) {
 	}
 	if (errors.length > 0)
 		throw new UnsupportedError([...new Set(errors)].join("\n"));
-	if (needs.hasAny) collectAnyBoxes(meta, needs, mod, errors);
+	if (mod.panicsCrossError && hasCallableSurface(meta)) needs.error = true;
+	needs.panicTable = Boolean(mod.panicsCrossTyped);
+	collectCrossingBoxes(meta, needs, mod, errors);
 	for (const desc of needs.ifaces.values())
 		desc.concrete = concreteCandidates(desc, needs, meta, mod);
 	return needs;
+}
+
+// The `any` crossing table is also the typed-panic table: a panic value crosses
+// to the host through the same iface boxes an `any` value uses, so a module that
+// panics with a typed value (not only a message or an error) builds the table
+// even when no `any` crosses the surface.  Without it the host's recover() would
+// only ever see the panic message.  With nothing crossing inbound the table is
+// outbound-only: visiting the boxed structs' fields can register closure
+// callbacks (`__invoke$` imports the host would have to supply) and flip
+// `hasAny`; drop both, since a panic value only leaves the module.
+function collectCrossingBoxes(meta, needs, mod, errors) {
+	const hadAny = needs.hasAny;
+	const funcsBefore = new Set(needs.funcs.keys());
+	if (needs.hasAny || needs.panicTable)
+		collectAnyBoxes(meta, needs, mod, errors);
+	if (needs.panicTable && !hadAny) {
+		for (const key of [...needs.funcs.keys()])
+			if (!funcsBefore.has(key)) needs.funcs.delete(key);
+		needs.hasAny = false;
+	}
 }
 
 // A struct crossing as `any` arrives as a bare JS object that no `ref.test`
@@ -1691,7 +1768,12 @@ function addCallableAndGlobalBoundaryHelpers(ctx) {
 		if (sig?.form !== "func") return;
 		const paramW = sig.params;
 		const resultW = sig.results;
-		const paramDescs = entry.params ?? [];
+		// A method's wasm signature carries its receiver as the first parameter
+		// while the entry's params start after it: the descriptors align with
+		// the signature only with the receiver's descriptor in front.
+		const paramDescs = entry.recv
+			? [entry.recv, ...(entry.params ?? [])]
+			: (entry.params ?? []);
 		const resultDescs = entry.returns ?? [];
 		if (!needsConv(paramW, paramDescs) && !needsConv(resultW, resultDescs))
 			return;
@@ -1711,6 +1793,8 @@ function addCallableAndGlobalBoundaryHelpers(ctx) {
 		);
 	};
 	for (const s of meta.structs) for (const m of s.methods) addTrampoline(m);
+	for (const owner of meta.namedOwners?.values() ?? [])
+		for (const m of owner.methods) addTrampoline(m);
 	for (const f of meta.funcs) addTrampoline(f);
 	for (const desc of needs.ifaces.values())
 		addIfaceHelpers(desc, mod, addFunc, addTrampoline);
@@ -1744,6 +1828,202 @@ function addCallableAndGlobalBoundaryHelpers(ctx) {
 			["i32"],
 			refTestChain(errCandidates, () => 1),
 		);
+
+		// The dynamic type of an error, for the facade: `__err_tag` returns the
+		// 1-based index of the concrete type the value holds among the exported
+		// structs that implement `error`, so `errout` can hand JS the handle class
+		// of the dynamic type and the lowered type assertions (`instanceof`)
+		// succeed.  A struct *value* crosses in an interface as its one-field iface
+		// box (`*T` is the bare struct ref), so both forms get a tag pointing at
+		// the same class, and `__err_unbox` hands back the struct ref inside a box
+		// — the form the handle class works with.  The facade reads the same list
+		// off `meta._errTagStructs`.
+		const errTagStructs = [];
+		const errTagSeen = new Set();
+		for (const c of mod.findInterfaceCandidates(null, "Error")) {
+			if (typeof c.recvTypeName !== "string") continue;
+			const key = c.recvTypeName.replaceAll(".", "$");
+			const entry = needs.structs.get(key);
+			if (!entry || entry.info.pkgTarget === "both") continue;
+			if (errTagSeen.has(c.testTypeIndex)) continue;
+			errTagSeen.add(c.testTypeIndex);
+			errTagStructs.push({
+				key,
+				typeIndex: c.testTypeIndex,
+				boxed: c.isBoxedValue === true,
+			});
+		}
+		if (errTagStructs.length > 0) {
+			meta._errTagStructs = errTagStructs;
+			addFunc(
+				"__err_tag",
+				[EXT],
+				["i32"],
+				refTestChain(
+					errTagStructs.map((s) => s.typeIndex),
+					(i) => i + 1,
+				),
+			);
+			const boxed = errTagStructs.filter((s) => s.boxed);
+			if (boxed.length > 0) {
+				const body = [];
+				for (const s of boxed) {
+					body.push(
+						get(0),
+						{ op: "any.convert_extern" },
+						{ op: "ref.test", typeIndex: s.typeIndex },
+						{ op: "if", blockType: "void" },
+						get(0),
+						{ op: "any.convert_extern" },
+						{ op: "ref.cast_null", typeIndex: s.typeIndex },
+						{ op: "struct.get", typeIndex: s.typeIndex, fieldIndex: 0 },
+						{ op: "extern.convert_any" },
+						{ op: "return" },
+						{ op: "end" },
+					);
+				}
+				body.push(get(0));
+				addFunc("__err_unbox", [EXT], [EXT], body);
+			}
+		}
+
+		// `errors.Is`/`Unwrap`/`As` walk an error chain and assert its dynamic type
+		// from JS, but the facade error is a message-only wrapper over the wasm ref.
+		// Expose the chain: `__err_unwrap_kind` reports whether the value's `Unwrap`
+		// is the single-`error` or `[]error` form (1 vs 2, 0 when there is none), and
+		// `__err_unwrap` calls the single form and hands the unwrapped error back.
+		const unwrapCands = mod.findInterfaceCandidates(null, "Unwrap");
+		if (unwrapCands.length > 0) {
+			const isMultiUnwrap = (c) => {
+				const r0 = mod.funcReturnTypesByIdx.get(c.funcIndex)?.[0];
+				return (
+					typeof r0 === "object" &&
+					r0 !== null &&
+					typeof r0.typeIndex === "number" &&
+					mod.sliceTypesByIndex?.has(r0.typeIndex)
+				);
+			};
+			// A value-form error crosses the boundary as its iface box, but the
+			// method takes the bare struct ref inside it: boxed candidates deref
+			// the box first (the step the wasm-side dispatcher makes for boxed
+			// receivers, emitInterfaceDispatcher), so the cast cannot trap.  A
+			// promoted method reads the embedded struct that declares it, so the
+			// receiver walks the embed path the dispatcher walks.  Bare
+			// (pointer-form) refs cast straight to the receiver type.
+			const embedWalk = (c) =>
+				(c.embedPath ?? []).flatMap((step) => [
+					...(step.castTypeIndex
+						? [{ op: "ref.cast", typeIndex: step.castTypeIndex }]
+						: []),
+					{
+						op: "struct.get",
+						typeIndex: step.parentTypeIndex,
+						fieldIndex: step.fieldIndex,
+					},
+				]);
+			const recvInstrs = (c) => {
+				if (c.isBoxedValue) {
+					return [
+						get(0),
+						{ op: "any.convert_extern" },
+						{ op: "ref.cast_null", typeIndex: c.testTypeIndex },
+						{ op: "struct.get", typeIndex: c.testTypeIndex, fieldIndex: 0 },
+						...embedWalk(c),
+					];
+				}
+				if ((c.embedPath?.length ?? 0) > 0) {
+					return [
+						get(0),
+						{ op: "any.convert_extern" },
+						{ op: "ref.cast_null", typeIndex: c.testTypeIndex },
+						...embedWalk(c),
+					];
+				}
+				return getIn(0, c.targetParamTypes[0]);
+			};
+			addFunc(
+				"__err_unwrap_kind",
+				[EXT],
+				["i32"],
+				refTestChain(
+					unwrapCands.map((c) => c.testTypeIndex),
+					(i) => (isMultiUnwrap(unwrapCands[i]) ? 2 : 1),
+				),
+			);
+			const single = unwrapCands.filter((c) => !isMultiUnwrap(c));
+			if (single.length > 0) {
+				const body = [];
+				for (const c of single) {
+					const resW = mod.funcReturnTypesByIdx.get(c.funcIndex)?.[0];
+					body.push(
+						get(0),
+						{ op: "any.convert_extern" },
+						{ op: "ref.test", typeIndex: c.testTypeIndex },
+						{ op: "if", blockType: "void" },
+						...recvInstrs(c),
+						{ op: "call", funcIndex: c.funcIndex },
+						...toExt(resW ?? "anyref"),
+						{ op: "return" },
+						{ op: "end" },
+					);
+				}
+				body.push({ op: "ref.null", heapType: "extern" });
+				addFunc("__err_unwrap", [EXT], [EXT], body);
+			}
+			const multi = unwrapCands.filter(isMultiUnwrap);
+			if (multi.length > 0) {
+				// Every `Unwrap() []error` shares the same slice struct, so one set of
+				// locals serves all candidates.
+				const r0 = mod.funcReturnTypesByIdx.get(multi[0].funcIndex)?.[0];
+				const sliceInfo = mod.sliceTypesByIndex.get(r0.typeIndex);
+				const arrTI = sliceInfo.arrInfo.typeIndex;
+				const lenBody = [];
+				for (const c of multi) {
+					lenBody.push(
+						get(0),
+						{ op: "any.convert_extern" },
+						{ op: "ref.test", typeIndex: c.testTypeIndex },
+						{ op: "if", blockType: "void" },
+						...recvInstrs(c),
+						{ op: "call", funcIndex: c.funcIndex },
+						{ op: "struct.get", typeIndex: r0.typeIndex, fieldIndex: 2 },
+						{ op: "return" },
+						{ op: "end" },
+					);
+				}
+				lenBody.push({ op: "i32.const", value: 0 });
+				addFunc("__err_unwrap_multi_len", [EXT], ["i32"], lenBody);
+				const getBody = [];
+				for (const c of multi) {
+					getBody.push(
+						get(0),
+						{ op: "any.convert_extern" },
+						{ op: "ref.test", typeIndex: c.testTypeIndex },
+						{ op: "if", blockType: "void" },
+						...recvInstrs(c),
+						{ op: "call", funcIndex: c.funcIndex },
+						{ op: "local.set", index: 2 },
+						get(2),
+						{ op: "struct.get", typeIndex: r0.typeIndex, fieldIndex: 1 },
+						get(1),
+						{ op: "i32.add" },
+						{ op: "local.set", index: 3 },
+						get(2),
+						{ op: "struct.get", typeIndex: r0.typeIndex, fieldIndex: 0 },
+						get(3),
+						{ op: "array.get", typeIndex: arrTI },
+						...toExt(sliceInfo.elemWType ?? "anyref"),
+						{ op: "return" },
+						{ op: "end" },
+					);
+				}
+				getBody.push({ op: "ref.null", heapType: "extern" });
+				addFunc("__err_unwrap_multi_get", [EXT, "i32"], [EXT], getBody, true, [
+					r0,
+					"i32",
+				]);
+			}
+		}
 	}
 
 	for (const c of meta.consts ?? []) {
@@ -1767,6 +2047,15 @@ function addCallableAndGlobalBoundaryHelpers(ctx) {
 			[],
 			[extType(v.desc.wType, is64)],
 			[{ op: "global.get", index: g.index }, ...toExt(v.desc.wType, is64)],
+		);
+		// Live writes: the facade's setter stores into the package global, so a
+		// JS assignment or `w.X++` reaches the module (a shared buffer has no
+		// setter — its view is fixed-size).
+		addFunc(
+			`__set_${v.name}`,
+			[extType(v.desc.wType, is64)],
+			[],
+			[...getIn(0, v.desc.wType, is64), { op: "global.set", index: g.index }],
 		);
 	}
 }
@@ -1878,6 +2167,27 @@ export function addBoundaryHelpers(mod, meta) {
 	addAggregateBoundaryHelpers(ctx);
 	addCallableAndGlobalBoundaryHelpers(ctx);
 	addAnyConversionHelpers(ctx);
+
+	// The value of the in-flight panic, for the facade's env.panic: the panic
+	// node is pushed before the import runs, so the top node holds the typed
+	// value the host's recover() must return.  Null when no panic is in flight.
+	const panicGlobal = mod.getPanicGlobalIndex();
+	const panicNode = mod.getPanicNodeTypeIndex();
+	addFunc(
+		"__panic_val",
+		[],
+		["anyref"],
+		[
+			{ op: "global.get", index: panicGlobal },
+			{ op: "ref.is_null" },
+			{ op: "if", blockType: "anyref" },
+			{ op: "ref.null", heapType: "any" },
+			{ op: "else" },
+			{ op: "global.get", index: panicGlobal },
+			{ op: "struct.get", typeIndex: panicNode, fieldIndex: 0 },
+			{ op: "end" },
+		],
+	);
 }
 
 // The `any` crossing table, in `__anytag` order (scalars first): the JS-side
@@ -1937,7 +2247,7 @@ const ANY_EXTRA_SCALARS_OUT = [
 // ends share one marker type.
 function addAnyConversionHelpers(ctx) {
 	const { mod, needs, addFunc, get, getIn, toExt } = ctx;
-	if (!needs.hasAny) return;
+	if (!needs.hasAny && !needs.panicTable) return;
 	// The crossing table, both directions: each scalar kind crosses in as its
 	// iface box (the form a wasm-internal `any` holds, so a type switch or
 	// assertion sees the Go type) and back out as the JS value of that kind.  The
@@ -2682,11 +2992,15 @@ function indent(text, prefix) {
 // survive the built-in mangler: no shorthand destructuring, import keys
 // quoted, helpers prefixed with `__`.
 export const WASM_IMPORTS_JS = `const ${P}MAX = 9007199254740991n;
-function ${P}imports(stringTable, extraEnv, tag, write, toStderr) {
+function ${P}imports(stringTable, extraEnv, tag, write, toStderr, panicConvert) {
 	// Each instance numbers the references fmt_ptr_id is asked about from 1
 	// (the table the JS body of that intrinsic uses).
 	globalThis.__fmtptr = { m: new WeakMap(), n: 1 };
 	let lineBuf = "";
+	// The Example output capture: while a capture is open, os_write appends
+	// fd 1 writes here instead of printing them; testing_capture_end returns
+	// the buffer and closes it.
+	let capBuf = null;
 	const late = { exports: null };
 	// Go separates operands with a space unconditionally, so track whether the
 	// current line already holds an operand (an empty string leaves lineBuf empty).
@@ -2745,6 +3059,20 @@ function ${P}imports(stringTable, extraEnv, tag, write, toStderr) {
 			}
 			const err = new Error(str);
 			err.__gfp = true;
+			// The panic node is pushed before this import runs, so the typed
+			// value rides along: the facade's converter reads it from the module
+			// and crosses it like an any value, so the host's recover() returns
+			// the value Go says the program panicked with, not its message.  A
+			// value that cannot cross leaves the message-only panic.
+			if (typeof panicConvert === "function") {
+				try {
+					const v = panicConvert();
+					if (v !== undefined) err.pv = { v };
+				} catch {
+					// The converter could not run (a start-function panic, before
+					// the exports are bound): the message stands, as before.
+				}
+			}
 			throw err;
 		},
 		"str": (i) => stringTable[i] ?? "",
@@ -2782,6 +3110,7 @@ function ${P}imports(stringTable, extraEnv, tag, write, toStderr) {
 		"str_has_prefix": (s, pre) => ((s ?? "").startsWith(pre ?? "") ? 1 : 0),
 		"str_has_suffix": (s, suf) => ((s ?? "").endsWith(suf ?? "") ? 1 : 0),
 		"os_write": (fd, s) => {
+			if (fd === 1 && capBuf !== null) { capBuf += s ?? ""; return; }
 			if (fd === 2 && toStderr && typeof process !== "undefined" && process.stderr?.write) { process.stderr.write(s ?? ""); return; }
 			lineBuf += s ?? "";
 			const nl = lineBuf.lastIndexOf("\\n");
@@ -2801,6 +3130,8 @@ function ${P}imports(stringTable, extraEnv, tag, write, toStderr) {
 		"unicode_to_lower": (r) => { ${unicodeToLowerJs("r")} },
 		"testing_nanotime": () => performance.now() * 1e6,
 		"testing_match": (p, s) => new RegExp(p ?? "").test(s ?? "") ? 1 : 0,
+		"testing_capture_begin": () => { capBuf = ""; },
+		"testing_capture_end": () => { const s = capBuf ?? ""; capBuf = null; return s; },
 		"fmt_ptr_id": (o) => pid(o),
 		"print_text": (v, form) => printText(v, form),
 		"slice_text": (l, c, o) => sliceText(l, c, o),
@@ -3025,12 +3356,12 @@ async function ${P}instantiate(imports) {
 	return WebAssembly.instantiate(await ${P}fetch(url), imports);
 }
 let ${P}flushOut = () => {};
-async function ${P}load(stringTable, extraEnv) {
+async function ${P}load(stringTable, extraEnv, panicConvert) {
 	if (typeof WebAssembly === "undefined" || typeof WebAssembly.Tag !== "function") {
 		throw new Error("GoFront: this runtime lacks the WebAssembly GC / exception support required by app.wasm");
 	}
 	const tag = new WebAssembly.Tag({ "parameters": ["externref"] });
-	const imports = ${P}imports(stringTable, extraEnv, tag, (s) => console.log(s), true);
+	const imports = ${P}imports(stringTable, extraEnv, tag, (s) => console.log(s), true, panicConvert);
 	// Panics arrive as plain JS Errors thrown by env.panic (also from the
 	// start function while package-level initializers run), so exports are
 	// returned raw: no try/catch wrapper, which keeps JS→wasm calls inlinable.
@@ -3054,6 +3385,11 @@ const ${P}href = (h) => (h == null ? null : h.__ref);
 // Tags a struct pointer held in an interface (same marker as the JS backend's __ifp).
 const ${P}ptag = (h) => {
 	if (h !== null && h.__p !== true && Object.isExtensible(h)) Object.defineProperty(h, "__p", { "value": true, "configurable": true });
+	return h;
+};
+// Tags a struct value held in an interface (same marker as the JS backend's __ifv).
+const ${P}vtag = (h) => {
+	if (h !== null && h.__v !== true && Object.isExtensible(h)) Object.defineProperty(h, "__v", { "value": true, "configurable": true });
 	return h;
 };
 const ${P}NIL_DEREF_PATTERNS = [
@@ -3149,8 +3485,27 @@ export function generateFacade(
 			`${P}env["__invoke$${key}"] = (${sig}) => { try { ${body} } catch (__e) { if (__w && __w.__push_panic && !(__e && __e.__gfp === true)) { __w.__push_panic(__e.message ?? String(__e)); try { __e.__gfp = true; } catch {} } throw __e; } };`,
 		);
 	}
+	// The typed panic value for env.panic: the module's in-flight panic node
+	// holds the value, and the host's recover() must return it as Go does.  An
+	// error crosses as its error handle (chain and dynamic type intact, Task
+	// 7.1); a primitive crosses as itself; any other value only when the `any`
+	// crossing table knows its type.  A value the facade cannot type leaves the
+	// message-only panic, whose text already carries the value as Go prints it.
+	const panicErrCheck = needs.error
+		? `\tif (typeof v === "object" && typeof __w.__is_error === "function" && __w.__is_error(v)) return ${P}errout(v);\n`
+		: "";
+	const panicAnyTail =
+		needs.hasAny || needs.panicTable
+			? `\tif (typeof __w.__anytag !== "function" || __w.__anytag(v) === 0) return undefined;\n\treturn ${P}anyout(v);`
+			: `\treturn undefined;`;
+	out.push(`function ${P}panicConvert() {
+	const v = __w.__panic_val();
+	if (v === null || v === undefined) return undefined;
+${panicErrCheck}\tif (typeof v !== "object") return v;
+${panicAnyTail}
+}`);
 	out.push(
-		`const __w = await ${P}load(${JSON.stringify(stringTable)}, ${P}env);`,
+		`const __w = await ${P}load(${JSON.stringify(stringTable)}, ${P}env, ${P}panicConvert);`,
 	);
 
 	for (const [name, { info, fields }] of needs.structs) {
@@ -3162,6 +3517,8 @@ export function generateFacade(
 		}
 	}
 	genGenericClasses(out, needs, meta);
+	for (const owner of meta.namedOwners?.values() ?? [])
+		genNamedOwnerClass(out, owner, meta._mod);
 	genAnyConversions(out, needs);
 
 	for (const [name, desc] of needs.anonStructs) {
@@ -3370,36 +3727,7 @@ ${indent(body, "\t")}
 
 	for (const [key, desc] of needs.ifaces) genIfaceFacade(out, key, desc);
 
-	if (needs.error) {
-		out.push(`class ${P}Error extends Error {
-	constructor(msg, ref) {
-		super(msg);
-		this.name = "GoError";
-		this._msg = msg;
-		this.__ref = ref;
-	}
-	Error() {
-		return this.message;
-	}
-}
-const ${P}err_w2j = new WeakMap();
-function ${P}errout(r) {
-	if (r == null) return null;
-	let e = ${P}err_w2j.get(r);
-	if (!e) {
-		const msg = __w.__error_msg ? (__w.__error_msg(r) ?? "") : "";
-		e = new ${P}Error(msg, r);
-		${P}err_w2j.set(r, e);
-	}
-	return e;
-}
-function ${P}errin(e) {
-	if (e == null) return null;
-	if (e.__ref === undefined) throw new TypeError("GoFront: expected a WASM-owned error");
-	if (!__w.__is_error(e.__ref)) throw new TypeError("GoFront: value does not implement error");
-	return e.__ref;
-}`);
-	}
+	if (needs.error) genErrorFacade(out, needs, meta);
 
 	if (needs.shared) {
 		// Zero-copy TypedArray views over the exported memory.  Memory never
@@ -3438,6 +3766,26 @@ function ${P}shin(v, Ctor) {
 				: `const ${facadeName(v.name)} = ${outExpr(v.desc, `__w.__var_${v.name}()`)};`,
 		);
 
+	// Live access to the non-shared package vars: generated JS reads and writes
+	// them through the `${P}vars` accessors (a property, so `=`, `+=` and `++`
+	// all reach the module), and handwritten JS gets `getX()`/`setX()`.  The
+	// `const X` binding above stays the load-time snapshot.
+	const liveVars = (meta.vars ?? []).filter((v) => !v.shared);
+	if (liveVars.length > 0) {
+		const accessors = liveVars
+			.map(
+				(v) =>
+					`\tget ${v.name}() { return ${outExpr(v.desc, `__w.__var_${v.name}()`)}; },\n\tset ${v.name}(v) { __w.__set_${v.name}(${inExpr(v.desc, "v")}); }`,
+			)
+			.join(",\n");
+		out.push(`const ${P}vars = {\n${accessors}\n};`);
+		for (const v of liveVars)
+			out.push(
+				`function get${v.name}() { return ${P}vars.${v.name}; }`,
+				`function set${v.name}(v) { ${P}vars.${v.name} = v; }`,
+			);
+	}
+
 	for (const f of meta.funcs) {
 		const { names, body } = genFuncBody(
 			f.callName ?? f.exportName,
@@ -3469,6 +3817,7 @@ function bindExports(src) {
 	const at = src.indexOf(loadLine);
 	if (at < 0) return src;
 	const eol = src.indexOf("\n", at);
+	if (eol < 0) return src;
 	const head = src.slice(0, eol + 1);
 	let tail = src.slice(eol + 1);
 	const names = new Set();
@@ -3605,15 +3954,96 @@ ${backLines.join("\n")}
 // the caller's value) or a tagged live view otherwise — for a `wasm` struct,
 // the handle of the ref — and the marker a tagged js nil pointer.  A class the
 // bundle never emits is skipped at build time, so its value keeps crossing raw.
-function genAnyConversions(out, needs) {
-	if (!needs.hasAny) {
-		out.push(
-			`function ${P}anyin(v) { return v === undefined ? null : v; }
-function ${P}anyout(v) { return v; }
-function ${P}anyback(pend) {}`,
-		);
-		return;
+function genErrorFacade(out, needs, meta) {
+	// The handle classes of the exported structs that implement `error`: the
+	// wasm side tags a ref with the dynamic type (`__err_tag`), and `errout`
+	// wraps the ref in the class of that type so the lowered type assertions
+	// (`err.(*T)`, `err.(T)`) see the right instance.  The classes chain to
+	// `__gfw_Error`, so a wrapped error is still an `Error`.
+	const errTagClasses = (meta._errTagStructs ?? [])
+		.filter((s) => needs.structs.has(s.key))
+		.map((s) => jsClassName(s.key));
+	const hasErrTags = errTagClasses.length > 0;
+	const tagSetup = hasErrTags
+		? `${[...new Set(errTagClasses)].map((cls) => `Object.setPrototypeOf(${cls}.prototype, ${P}Error.prototype);`).join("\n")}
+const ${P}err_tags = [${errTagClasses.join(", ")}];
+// The ref a wrapped error arrived as, for the value form: a struct *value*
+// crosses as its iface box, but the handle class works with the struct ref
+// inside, so errin hands the original box back instead of the bare struct.
+const ${P}err_oref = new WeakMap();`
+		: "";
+	const constructErr = hasErrTags
+		? `		const tag = __w.__err_tag ? __w.__err_tag(r) : 0;
+		const H = tag > 0 ? ${P}err_tags[tag - 1] : null;
+		if (H) {
+			const inner = __w.__err_unbox ? __w.__err_unbox(r) : r;
+			e = H.__wrap(inner);
+			e.message = msg;
+			e.name = "GoError";
+			if (inner !== r) {
+				// Value form: the ref crossed as its iface box, so errin hands the
+				// box back, and the value marker makes \`err.(*T)\` reject it.
+				${P}err_oref.set(e, r);
+				${P}vtag(e);
+			} else {
+				// Pointer form: the marker makes \`err.(T)\` reject it.
+				${P}ptag(e);
+			}
+		} else {
+			e = new ${P}Error(msg, r);
+		}`
+		: `		e = new ${P}Error(msg, r);`;
+	out.push(`class ${P}Error extends Error {
+	constructor(msg, ref) {
+		super(msg);
+		this.name = "GoError";
+		this._msg = msg;
+		this.__ref = ref;
 	}
+	Error() {
+		return this.message;
+	}
+}
+${tagSetup}
+const ${P}err_w2j = new WeakMap();
+function ${P}errout(r) {
+	if (r == null) return null;
+	let e = ${P}err_w2j.get(r);
+	if (!e) {
+		const msg = __w.__error_msg ? (__w.__error_msg(r) ?? "") : "";
+${constructErr}
+		const kind = __w.__err_unwrap_kind ? __w.__err_unwrap_kind(r) : 0;
+		if (kind === 1 && __w.__err_unwrap) {
+			e.Unwrap = () => {
+				const u = __w.__err_unwrap(r);
+				return u == null ? null : ${P}errout(u);
+			};
+		} else if (kind === 2 && __w.__err_unwrap_multi_len) {
+			e.Unwrap = () => {
+				const n = __w.__err_unwrap_multi_len(r);
+				const out = [];
+				for (let i = 0; i < n; i++) {
+					const u = __w.__err_unwrap_multi_get(r, i);
+					out.push(u == null ? null : ${P}errout(u));
+				}
+				return out;
+			};
+			e.Unwrap.__multi = true;
+		}
+		${P}err_w2j.set(r, e);
+	}
+	return e;
+}
+function ${P}errin(e) {
+	if (e == null) return null;
+	if (e.__ref === undefined) throw new TypeError("GoFront: expected a WASM-owned error");
+	if (!__w.__is_error(e.__ref)) throw new TypeError("GoFront: value does not implement error");
+	return ${hasErrTags ? `${P}err_oref.get(e) ?? ` : ""}e.__ref;
+}`);
+}
+
+function genAnyConversions(out, needs) {
+	if (!needs.hasAny && !needs.panicTable) return;
 	const boxes = needs.anyBoxes;
 	const hasBoxes = boxes.length > 0;
 	const build = boxes
@@ -3960,6 +4390,76 @@ function promotedMethods(info, fields, methods, meta) {
 		level = next;
 	}
 	return promoted;
+}
+
+// The facade owner class of a named non-struct type with exported methods:
+// matches `backend/js` `genNamedTypeClass` so raw calls (`T.$M(recv, …)`) and
+// interface boxing (`new T(v)` / `new T$Ptr(p)`) both work from JS consumers.
+function genNamedOwnerClass(out, owner, mod) {
+	const namedType = mod?.checker?.types?.get(owner.name);
+	let u = namedType;
+	for (let i = 0; u?.kind === "named" && i < 32; i++) u = u.underlying;
+	const field =
+		u?.kind === "pointer"
+			? "_p"
+			: u?.kind === "func"
+				? "_fn"
+				: u?.kind === "map"
+					? "_map"
+					: "_items";
+	const cls = jsClassName(owner.name);
+	const isMultiUnwrap = (m) =>
+		m.name === "Unwrap" &&
+		m.returns.length === 1 &&
+		m.returns[0]?.k === "slice";
+	const multiUnwrapVal = owner.methods.some(
+		(m) => !m.ptrRecv && isMultiUnwrap(m),
+	);
+	const multiUnwrapPtr = owner.methods.some(isMultiUnwrap);
+	const lines = [
+		`class ${cls} {`,
+		`\tconstructor(${field}) { this.${field} = ${field}; }`,
+		`\t__gfUnbox() { return this.${field}; }`,
+	];
+	for (const m of owner.methods) {
+		const { names, body } = genFuncBody(
+			m.callName ?? m.exportName,
+			[m.recv, ...m.params],
+			m.returns,
+		);
+		lines.push(
+			`\tstatic $${m.name}(${restParams(names, m.variadic)}) {\n${indent(body, "\t")}\n\t}`,
+		);
+		if (!m.ptrRecv) {
+			lines.push(
+				`\t${jsMemberName(m.name)}(...__a) { return ${cls}.$${m.name}(this.${field}, ...__a); }`,
+			);
+		}
+	}
+	if (multiUnwrapVal) {
+		lines.push("\tstatic { this.prototype.Unwrap.__multi = true; }");
+	}
+	lines.push("}");
+	lines.push(
+		`class ${cls}$Ptr {`,
+		`\tconstructor(_p) { this._p = _p; }`,
+		`\t__gfUnbox() { return this._p; }`,
+		`\tget value() { return this._p.value; }`,
+		`\tset value(v) { this._p.value = v; }`,
+	);
+	for (const m of owner.methods) {
+		const recv = m.ptrRecv
+			? "this._p"
+			: '(this._p == null ? (() => { throw new Error("runtime error: invalid memory address or nil pointer dereference"); })() : this._p.value)';
+		lines.push(
+			`\t${jsMemberName(m.name)}(...__a) { return ${cls}.$${m.name}(${recv}, ...__a); }`,
+		);
+	}
+	if (multiUnwrapPtr) {
+		lines.push("\tstatic { this.prototype.Unwrap.__multi = true; }");
+	}
+	lines.push("}");
+	out.push(lines.join("\n"));
 }
 
 // A generic struct is built in a js main as `new Box(V, [...zeroFactories,

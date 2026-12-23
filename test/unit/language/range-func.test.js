@@ -726,6 +726,280 @@ assignCase(
 	"3 {4}\n",
 );
 
+section("Range-over-func: defers in the body defer on the owner function");
+
+test("a yield loop inside a closure defers on the closure", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func seq(yield func(int) bool) {
+	yield(1)
+	yield(2)
+	yield(3)
+}
+
+func main() {
+	g := func() {
+		for x := range seq {
+			defer fmt.Println("d", x)
+		}
+		fmt.Println("end")
+	}
+	g()
+	fmt.Println("after")
+}`,
+		"end\nd 3\nd 2\nd 1\nafter\n",
+	);
+});
+
+test("a method with a range-over-func defer defers on the method", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type T struct{ N int }
+
+func (t T) run() {
+	for x := range seqN {
+		defer fmt.Println("d", x, t.N)
+	}
+	fmt.Println("end")
+}
+
+func seqN(yield func(int) bool) {
+	yield(1)
+	yield(2)
+	yield(3)
+}
+
+func main() {
+	T{7}.run()
+	fmt.Println("after")
+}`,
+		"end\nd 3 7\nd 2 7\nd 1 7\nafter\n",
+	);
+});
+
+test("a generic function with a range-over-func defer defers on the function", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func seqN(yield func(int) bool) {
+	yield(1)
+	yield(2)
+	yield(3)
+}
+
+func run[T any](v T) {
+	_ = v
+	for x := range seqN {
+		defer fmt.Println("d", x)
+	}
+	fmt.Println("end")
+}
+
+func main() {
+	run(0)
+	fmt.Println("after")
+}`,
+		"end\nd 3\nd 2\nd 1\nafter\n",
+	);
+});
+
+test("nested range-over-func loops defer on the enclosing function", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func seqN(yield func(int) bool) {
+	yield(1)
+	yield(2)
+	yield(3)
+}
+
+func nested() {
+	for x := range seqN {
+		for y := range seqN {
+			defer fmt.Println("d", x, y)
+		}
+	}
+	fmt.Println("end")
+}
+
+func main() {
+	nested()
+	fmt.Println("after")
+}`,
+		"end\n" +
+			"d 3 3\nd 3 2\nd 3 1\nd 2 3\nd 2 2\nd 2 1\nd 1 3\nd 1 2\nd 1 1\nafter\n",
+	);
+});
+
+test("a deferred recover in a range-over-func body catches a panic past the loop", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func seqN(yield func(int) bool) {
+	yield(1)
+	yield(2)
+	yield(3)
+}
+
+func rec() {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Println("rec", r)
+		}
+	}()
+	for x := range seqN {
+		defer fmt.Println("d", x)
+	}
+	panic("boom")
+}
+
+func main() {
+	rec()
+	fmt.Println("after")
+}`,
+		// Unwinding the panic runs the defers LIFO: the body defers first
+		// (registered after the recover defer), then the recover defer catches.
+		"d 3\nd 2\nd 1\nrec boom\nafter\n",
+	);
+});
+
+test("a plain closure with a defer still defers on the closure", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	g := func() bool {
+		defer fmt.Println("d")
+		return true
+	}
+	fmt.Println(g())
+}`,
+		"d\ntrue\n",
+	);
+});
+
+test("the owner's own defers interleave with the body defers in LIFO order", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func seqN(yield func(int) bool) {
+	yield(1)
+	yield(2)
+	yield(3)
+}
+
+func f() {
+	defer fmt.Println("outer")
+	for x := range seqN {
+		defer fmt.Println("d", x)
+	}
+	defer fmt.Println("after-loop")
+	fmt.Println("end")
+}
+
+func main() {
+	f()
+	fmt.Println("after")
+}`,
+		"end\nafter-loop\nd 3\nd 2\nd 1\nouter\nafter\n",
+	);
+});
+
+test("a panic inside the iterator unwinds through the owner's defers", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func seqPanic(yield func(int) bool) {
+	yield(1)
+	panic("boom")
+}
+
+func rec() {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Println("rec", r)
+		}
+	}()
+	for x := range seqPanic {
+		defer fmt.Println("d", x)
+	}
+	fmt.Println("end")
+}
+
+func main() {
+	rec()
+	fmt.Println("after")
+}`,
+		"d 1\nrec boom\nafter\n",
+	);
+});
+
+test("a defer in a plain closure inside a range-over-func body stays with the closure", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func seqN(yield func(int) bool) {
+	yield(1)
+	yield(2)
+	yield(3)
+}
+
+func main() {
+	g := func() {
+		for x := range seqN {
+			f := func() {
+				defer fmt.Println("inner", x)
+			}
+			f()
+		}
+		fmt.Println("end")
+	}
+	g()
+}`,
+		"inner 1\ninner 2\ninner 3\nend\n",
+	);
+});
+
+test("a defer in a range-over-func loop over a stdlib iterator defers on the owner", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"fmt"
+	"slices"
+)
+
+func main() {
+	s := []int{1, 2, 3}
+	for x := range slices.Values(s) {
+		defer fmt.Println("d", x)
+	}
+	fmt.Println("end")
+}`,
+		"end\nd 3\nd 2\nd 1\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

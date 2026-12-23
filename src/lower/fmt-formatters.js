@@ -564,8 +564,11 @@ class FmtGen extends TypeSpeller {
 		for (const f of u._structFields ?? []) {
 			const names = f.embedded ? [embeddedFieldName(f)] : f.names;
 			for (const name of names) {
-				const sel = `${x}.${name}`;
-				const desc = this.describe(this.fieldType(f.type), sel);
+				const ft = this.fieldType(f.type);
+				// A blank field holds its zero value: describe that, never select
+				// `x._` — no backend can look a blank field up by name.
+				const sel = name === "_" ? this.zeroExpr(ft) : `${x}.${name}`;
+				const desc = this.describe(ft, sel);
 				cases.push(`\t\tcase ${n}:\n\t\t\treturn ${q(name)}, ${desc}`);
 				n++;
 			}
@@ -575,6 +578,34 @@ class FmtGen extends TypeSpeller {
 				? "nil"
 				: `func(i int) (string, fmtrt.Arg) {\n\t\tswitch i {\n${cases.join("\n")}\n\t\t}\n\t\treturn "", fmtrt.Arg{}\n\t}`;
 		return `fmtrt.Arg{K: fmtrt.KStruct, T: ${T}, N: ${n}, Field: ${field}${m}}`;
+	}
+
+	// A Go expression for the zero value of type `t`. Blank fields hold their
+	// zero value, so the formatter describes that instead of selecting the
+	// blank field by name.
+	zeroExpr(t) {
+		const u = under(t);
+		if (
+			isInterface(t) ||
+			u?.kind === "interface" ||
+			t?.kind === "typeParam" ||
+			t?.kind === "namespace"
+		)
+			return "nil";
+		if (u?.kind === "basic") {
+			const name = unalias(u.name);
+			const lit = name === "string" ? '""' : name === "bool" ? "false" : "0";
+			return t?.kind === "named" ? `${this.spell(t)}(${lit})` : lit;
+		}
+		if (u?.kind === "struct" || u?.kind === "array") {
+			return t?.kind === "named" ? `${this.spell(t)}{}` : `${this.spell(u)}{}`;
+		}
+		if (u?.kind === "simd" || u?.kind === "shared") {
+			const sp = t?.kind === "named" ? this.spell(t) : this.spell(u);
+			return `func() ${sp} { var z ${sp}; return z }()`;
+		}
+		const sp = t?.kind === "named" ? this.spell(t) : `(${this.spell(u)})`;
+		return `${sp}(nil)`;
 	}
 
 	// A vector prints as its lanes; Lane takes a constant index.

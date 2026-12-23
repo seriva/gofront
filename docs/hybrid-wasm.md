@@ -217,7 +217,7 @@ an untyped import reports `'zzz.T' is only available in js packages`.
 | `int64`, `uint64` | Passed as JS `BigInt` across the boundary (matching WebAssembly JS API `i64`). |
 | `string`, `any` | A `string` crosses through unchanged. An `any` boxes its value by dynamic type: a safe-integer `number` becomes `int` and any other `number` becomes `float64` (a `bigint` becomes `int64`), a `bool` becomes `bool`. A `both` struct crosses as its interface box and a `*T` as the struct itself (a typed nil as its marker); a `wasm` struct or `*T` crosses as its handle ref, so a WASM package can type-assert either form and pointers keep their identity across the round trip. A slice of scalars or a map keyed by string, number or bool crosses boxed and reads back with its elements and entries; a nil slice or map crosses as the empty tagged form, so `a == nil` stays false as in Go and its nil-ness survives the round trip. Values returned to JavaScript arrive as the values they hold (all scalar widths unboxed). |
 | Struct from a `both` package (`T`, `*T`) | Copied into its JS class. `*T` parameters are written back after the call. |
-| Struct from a `wasm` package (`T`, `*T`) | Opaque **handle** class with stable identity. Scalar fields are read/written through accessors; aggregate fields (`b.Pos.X = 1`, `b.Tags[0] = 2`) are live views, so writes reach WASM memory. |
+| Struct from a `wasm` package (`T`, `*T`) | Opaque **handle** class with stable identity: `==` equates two handles only when they hold the same wasm object, directly and inside struct fields, array elements and an `any`-held struct alike (nil handles equal nil; map keys keep identity). Scalar fields are read/written through accessors; aggregate fields (`b.Pos.X = 1`, `b.Tags[0] = 2`) are live views, so writes reach WASM memory. |
 | `[]T`, `[N]T` | Copied element-wise in both directions. TypedArray inputs (`Float32Array`, `Int32Array`, …) are accepted. |
 | `simd.F32x4`, `simd.Mask32x4` | Copied: a 4-element `Float32Array` and a 4-element array of booleans. |
 | `[]simd.F32x4`, `[]simd.Mask32x4` | In `wasm` packages a `[]F32x4` crosses as one copied `Float32Array` of `4n` floats; in `both` packages, which run as plain JavaScript, it stays an array of 4-element arrays. A `[]Mask32x4` crosses as an array of boolean arrays. |
@@ -225,7 +225,7 @@ an untyped import reports `'zzz.T' is only available in js packages`.
 | Named non-empty interfaces | **WASM → JS:** an exported `*T` arrives as its handle class (or `both` live view); other dynamic types arrive as a facade object whose methods call into WASM. **JS → WASM:** only WASM-owned values (handles, facades) are accepted. A `js` type implementing a `wasm` interface is a compile error (`type '*tri' (js) cannot implement wasm interface 'Shape' across the boundary; …`); keep implementations in WASM or pass a `func` callback. |
 | `*testing.T` | Does not cross the boundary: tests run inside the module, and only the test runner's generated entry point is exported. |
 | `shared.Float32`, `shared.Int32`, … (`gofront/shared`) | **Zero-copy** TypedArray view over the module's linear memory in both directions (see below). |
-| `error` | **WASM → JS:** `Error` subclass carrying `.message` and the WASM reference (`__ref`). A nil error is `null`. **JS → WASM:** only WASM-owned error instances are accepted; identity is preserved (`errors.Is`). Non-WASM error throws `TypeError`. |
+| `error` | **WASM → JS:** `Error` subclass carrying `.message`, the WASM reference (`__ref`) and a bound `Unwrap()` — the wrapped error for the single form, the list for an `errors.Join` result — wrapped in the handle class of its dynamic type, so `errors.Is`, `errors.As` and `errors.Unwrap` walk the chain and type assertions match as in Go, including through `%w` wrapping and joined errors. A nil error is `null`. **JS → WASM:** only WASM-owned error instances are accepted; identity and value-versus-pointer form are preserved, so assertions on the way back match as in Go. Non-WASM error throws `TypeError`. |
 | `map[K]V` (K = string, number, bool) | Copied both ways as a fresh JS `Map` in insertion order. Map parameters accept a plain JS object or a `Map`. Mutating the returned JS `Map` does not alter WASM state. Entries are also readable as properties (`m["a"]`, `Object.keys(m)`), which is how GoFront code reads a map, except for keys that are names a `Map` already has, such as `get` or `size`. |
 | Pointers to non-structs (`*float64`, `*int`, …) | Copy-in/copy-out box `{ value }`, written back after the call. Write-back is skipped on panic and the panic propagates. |
 | Generic and embedded types | Generic structs are built from GoFront code as in Go (`g.Box[int]{V: 4}`) and each instance has its own handle class. A struct that embeds another gets the embedded struct's exported methods. |
@@ -234,7 +234,19 @@ an untyped import reports `'zzz.T' is only available in js packages`.
 | Exported non-literal constants | Exposed on the facade as module constants read once after the `start` function runs. |
 | `time.Duration` | Nanoseconds crossing as a JS `BigInt` (`int64`). |
 | `time.Time` | Copied field by field like any struct, so nanoseconds and the zone offset survive. A `Date` (or an object holding one in `_d`) is accepted as an argument, and a `Time` handed to JS also reads as a `Date` through `_d`. |
-| `chan` | **Rejected** with `chan is not yet supported across the wasm boundary (planned)`. |
+| `complex64`, `complex128` | **Rejected** as a boundary value: a `wasm` function taking or returning one reports `type 'complex128' is not yet supported across the wasm boundary (planned)`. A complex number stored in a struct is fine; the struct crosses as usual. |
+| `chan` | Not supported in GoFront: a `chan` declaration is a parse error (`channels are not supported in GoFront`), so it never reaches the boundary. |
+
+### Package variables
+
+Exported variables of a `wasm` package stay current for code on both sides. Go code in a
+`js` package reads and writes them live: `w.Count` calls the module's getter and `w.Count = 5`
+its setter, so `w.Inc(); w.Count` sees the value `Inc` stored and `p := &w.Count; *p = 7`
+reaches the module; `++`, `+=` and slice assignment work the same. Handwritten JavaScript uses
+the `getX()` and `setX()` accessors for the same live access (`getCount()`, `setCount(5)`),
+because an ESM binding cannot be refreshed after every call: the `Count` the facade exports is
+the documented load-time snapshot and keeps its initial value. `gofront/shared` buffers keep
+their zero-copy view.
 
 ### Shared linear-memory buffers (`gofront/shared`)
 
@@ -328,6 +340,13 @@ for (let i = 0; i < sim.Positions.length; i += 2) {
 ### Panics and traps
 
 A Go `panic` inside WASM surfaces in JS as a thrown `Error` carrying the panic message.
+A panic value the consumer recovers keeps its Go type: an error arrives with its `Unwrap`
+chain and dynamic type intact (`errors.Is` holds against the wrapped sentinel), a plain
+number, a `bool` or a struct arrives typed (`r.(int)` is `42`, `r.(w.T)` sees its fields),
+and a plain string is recovered as the string it is. A value the facade cannot type — a
+named scalar or named string, or an interface-typed panic whose dynamic type the crossing
+table does not know — arrives as a message-only panic: `recover()` receives the message
+text instead of the value.
 A field access through a nil struct pointer is checked and raises the same Go panic,
 so `recover()` catches it. A whole-value dereference of a nil pointer (`*p`) still traps
 in hardware; the facade maps that trap to the matching Go panic message.

@@ -45,6 +45,7 @@ import { pruneUnusedFuncs } from "./prune-funcs.js";
 import {
 	ERROR_STRUCT,
 	getMapKeyValTypes,
+	isInterfaceType,
 	isMapType,
 	isStringType,
 	PANIC_NIL_STRUCT,
@@ -416,6 +417,9 @@ function collectFuncDecls(progs) {
 		const pkgName = p.pkg?.name ?? "main";
 		const pkgTarget = p.target ?? "wasm";
 		for (const d of p.decls ?? []) {
+			// A blank function or method declares nothing and is never called,
+			// so it is not collected: no body and no export, as in Go.
+			if (d.name === "_") continue;
 			if (d.kind === "FuncDecl") {
 				d._pkgName = pkgName;
 				d._pkgTarget = pkgTarget;
@@ -477,6 +481,9 @@ function createClosureLifter() {
 				_isYieldClosure: Boolean(node._isYieldClosure),
 				_iterStateName: node._iterStateName ?? null,
 				_forStmt: node._forStmt ?? null,
+				// The real function a defer in this closure's body belongs to
+				// (yield closures only): the emitter defers onto its list.
+				_deferOwner: node._deferOwner ?? null,
 				_funcLit: node,
 				_rootFuncDecl: rootFn,
 				_enclosingFuncDecl: enclosingFn,
@@ -1066,6 +1073,18 @@ function collectModuleDecls(
 	mod.usesPanicText = funcDecls.some((fn) =>
 		_someNode(fn.body, (n) => _panicsWithValue(n, checker)),
 	);
+	// Whether a panic value has to cross the boundary as a typed value the host
+	// recovers by type.  A plain string is the panic message and an error crosses
+	// through the error lane, so neither pulls in the `any` crossing table; only a
+	// value the facade must unbox does.
+	mod.panicsCrossTyped = funcDecls.some((fn) =>
+		_someNode(fn.body, (n) => _panicsCrossingValue(n, checker)),
+	);
+	// A module with a non-string panic and any Error() method can panic with an
+	// error value even when no exported signature mentions `error`.
+	mod.panicsCrossError =
+		mod.usesPanicText &&
+		funcDecls.some((fn) => fn._isMethod && fn._methodName === "Error");
 	mod.usesPrintIface = funcDecls.some((fn) =>
 		_someNode(fn.body, (n) => _printsInterfaceArg(n, checker)),
 	);
@@ -1349,6 +1368,29 @@ function _panicsWithValue(node, checker) {
 	if (arg.kind === "BasicLit" && arg.litKind === "STRING") return false;
 	const t = arg._type;
 	return !(t && isStringType(t, checker) && t.kind !== "named");
+}
+
+// Whether `node` is a `panic` whose value crosses to the host as a typed value
+// the `any` crossing table must unbox.  Like `_panicsWithValue` minus the cases
+// that cross without the table: a plain string is the panic message, and an
+// interface-typed value is dynamic — an `error` crosses through the error lane
+// (`errout`, Task 7.1), and `any` or any other interface holds a value whose
+// type the module cannot name at compile time (fmt's nested-panic re-panic of
+// a recovered value is the common case, and it sits in every module that
+// formats), so an interface-typed panic never pulls the table in by itself.
+// Such a value still crosses typed at run time when the module built the table
+// for a concrete panic and its dynamic type is one of the table's candidates;
+// otherwise it panics with its message, as before.
+function _panicsCrossingValue(node, checker) {
+	if (node.kind !== "CallExpr" || node._builtinName !== "panic") return false;
+	const arg = node.args?.[0];
+	if (!arg) return false;
+	if (arg.kind === "BasicLit" && arg.litKind === "STRING") return false;
+	const t = arg._type;
+	if (!t) return false;
+	if (isStringType(t, checker) && t.kind !== "named") return false;
+	if (isInterfaceType(t, checker)) return false;
+	return true;
 }
 
 // Whether `node` is a `print`/`println` with an interface operand, which

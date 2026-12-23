@@ -1452,6 +1452,23 @@ export const expressionGenMethods = {
 		);
 	},
 
+	// `w.X`, X a variable of a `wasm` package: the facade exposes it through a
+	// live accessor object (`__gfw_vars.X`), so a read calls the module's getter
+	// and a write (`=`, `+=`, `++`, `&w.X`) its setter, reaching the module
+	// instead of the load-time snapshot binding.  A `gofront/shared` buffer keeps
+	// its zero-copy view binding (already live, fixed-size).
+	_isWasmFacadeVar(expr) {
+		const ns = expr.expr?._type;
+		if (expr.expr?.kind !== "Ident" || ns?.kind !== "namespace") return false;
+		if (ns._dtsType || ns._target !== "wasm") return false;
+		if (ns._kinds?.get(expr._stdName ?? expr.field) !== "var") return false;
+		return namedBase(expr._type, this.checker)?.kind !== "shared";
+	},
+
+	_wasmFacadeVarExpr(expr) {
+		return `__gfw_vars.${expr._stdName ?? expr.field}`;
+	},
+
 	_importedBoxRead(expr, name) {
 		if (!expr._boxedImport || this._nodeFlag("addressOf", expr)) return name;
 		return `${name}.value`;
@@ -1625,6 +1642,9 @@ export const expressionGenMethods = {
 	},
 
 	_genSelectorExpr(expr) {
+		// A variable of a `wasm` package crosses the facade through its live
+		// accessor, so reads and writes reach the module (not the snapshot).
+		if (this._isWasmFacadeVar(expr)) return this._wasmFacadeVarExpr(expr);
 		// Go-source stdlib member: bundled under its mangled top-level name.
 		if (expr._stdName) {
 			// An untyped constant used as an int64 operand: its declaration
@@ -3794,10 +3814,19 @@ export const expressionGenMethods = {
 		return `[${expr.elems.map((e) => this.genExpr(e)).join(", ")}]`;
 	},
 
-	_fillPositionalStructElems(fields, expr, values) {
+	_fillPositionalStructElems(fields, expr, values, isGeneric = false) {
 		let maxIdx = -1;
+		const pendingBlanks = [];
 		for (let i = 0; i < expr.elems.length; i++) {
 			const e = expr.elems[i];
+			const val = this.genValueExpr(e.kind === "KeyValueExpr" ? e.value : e);
+			if (e._blankField) {
+				// Blank fields share one `_` slot in `fields` and hold zero:
+				// defer side effects onto the next non-blank field so source
+				// order is preserved even with non-adjacent blank fields.
+				pendingBlanks.push(val);
+				continue;
+			}
 			const name =
 				e._positionalField ??
 				(e.kind === "KeyValueExpr"
@@ -3805,17 +3834,33 @@ export const expressionGenMethods = {
 					: null);
 			const idx = name ? fields.findIndex((f) => f.name === name) : i;
 			if (idx >= 0 && idx < fields.length) {
-				values[idx] = this.genValueExpr(
-					e.kind === "KeyValueExpr" ? e.value : e,
-				);
+				values[idx] =
+					pendingBlanks.length > 0
+						? `(${pendingBlanks.join(", ")}, ${val})`
+						: val;
+				pendingBlanks.length = 0;
 				if (idx > maxIdx) maxIdx = idx;
 			}
 		}
-		return maxIdx;
+		if (pendingBlanks.length > 0) {
+			const blankIdx = fields.findIndex((f) => f.name === "_");
+			// Generic struct fields may have type-parameter zero values computed
+			// by the constructor when the argument is `undefined`, so route all
+			// trailing blanks through `trailingBlanks` rather than `fields[blankIdx].zero`.
+			if (!isGeneric && blankIdx >= 0 && (maxIdx < 0 || blankIdx > maxIdx)) {
+				values[blankIdx] =
+					`(${pendingBlanks.join(", ")}, ${fields[blankIdx].zero})`;
+				maxIdx = blankIdx;
+			} else {
+				return { maxIdx, trailingBlanks: pendingBlanks };
+			}
+		}
+		return { maxIdx, trailingBlanks: [] };
 	},
 
 	_fillKeyedStructElems(fields, expr, values) {
 		let maxIdx = -1;
+		const blankFilled = new Set();
 		for (const e of expr.elems) {
 			if (e.kind !== "KeyValueExpr") continue;
 			// An embedded field's value is the only copy of the fields it
@@ -3823,7 +3868,18 @@ export const expressionGenMethods = {
 			const k = e.key.name ?? this.genExpr(e.key);
 			const idx = fields.findIndex((f) => f.name === k);
 			if (idx >= 0) {
-				values[idx] = this.genValueExpr(e.value);
+				const val = this.genValueExpr(e.value);
+				if (e._blankField) {
+					// A blank field holds its zero value: evaluate the element for its
+					// side effects and discard its value. Several elements can land on
+					// one blank field, so each is evaluated in order.
+					values[idx] = blankFilled.has(idx)
+						? `(${values[idx]}, (${val}, ${fields[idx].zero}))`
+						: `(${val}, ${fields[idx].zero})`;
+					blankFilled.add(idx);
+				} else {
+					values[idx] = val;
+				}
 				if (idx > maxIdx) maxIdx = idx;
 			}
 		}
@@ -3843,9 +3899,21 @@ export const expressionGenMethods = {
 		const hasPositional = expr.elems.some(
 			(e) => e._positionalField || e.kind !== "KeyValueExpr",
 		);
-		const maxExplicitIdx = hasPositional
-			? this._fillPositionalStructElems(fields, expr, values)
-			: this._fillKeyedStructElems(fields, expr, values);
+		let maxExplicitIdx;
+		let trailingBlanks = [];
+		if (hasPositional) {
+			({ maxIdx: maxExplicitIdx, trailingBlanks } =
+				this._fillPositionalStructElems(fields, expr, values));
+		} else {
+			maxExplicitIdx = this._fillKeyedStructElems(fields, expr, values);
+		}
+		if (trailingBlanks.length > 0) {
+			const args = [
+				...values.slice(0, fields.length),
+				`(${trailingBlanks.join(", ")})`,
+			];
+			return `new ${jsClassName(typeName)}(${args.join(", ")})`;
+		}
 		const inst =
 			maxExplicitIdx < 0
 				? `new ${jsClassName(typeName)}()`
@@ -3859,14 +3927,21 @@ export const expressionGenMethods = {
 		const t = expr._type;
 		if (t?.kind !== "named" || !t.typeArgs?.length) return null;
 		const values = fields.map(() => undefined);
+		let trailingBlanks = [];
 		if (expr.elems.length > 0) {
 			const hasPositional = expr.elems.some(
 				(e) => e._positionalField || e.kind !== "KeyValueExpr",
 			);
-			if (hasPositional) this._fillPositionalStructElems(fields, expr, values);
+			if (hasPositional)
+				({ trailingBlanks } = this._fillPositionalStructElems(
+					fields,
+					expr,
+					values,
+					true,
+				));
 			else this._fillKeyedStructElems(fields, expr, values);
 		}
-		return this._genericStructNew(t.name, t.typeArgs, values);
+		return this._genericStructNew(t.name, t.typeArgs, values, trailingBlanks);
 	},
 
 	// The array type of a literal (through named types and a type
@@ -4044,19 +4119,32 @@ export const expressionGenMethods = {
 		if (!this._isTypeParamStructLit(expr)) return null;
 		const factory = this._typeParamZeroFactory(expr._type.name);
 		if (!factory) return null;
-		const fields = expr.elems.map((e) => {
+		const props = [];
+		const pendingBlanks = [];
+		for (const e of expr.elems) {
+			const val = this.genValueExpr(e.kind === "KeyValueExpr" ? e.value : e);
+			if (e._blankField) {
+				pendingBlanks.push(val);
+				continue;
+			}
 			const name =
 				e._positionalField ??
 				(e.kind === "KeyValueExpr" ? (e.key.name ?? null) : null);
 			if (!name) return null;
-			return `${jsMemberName(name)}: ${this.genValueExpr(
-				e.kind === "KeyValueExpr" ? e.value : e,
-			)}`;
-		});
-		if (fields.some((f) => f === null)) return null;
-		return fields.length === 0
-			? `${factory}()`
-			: `Object.assign(${factory}(), { ${fields.join(", ")} })`;
+			const v =
+				pendingBlanks.length > 0
+					? `(${pendingBlanks.join(", ")}, ${val})`
+					: val;
+			pendingBlanks.length = 0;
+			props.push(`${jsMemberName(name)}: ${v}`);
+		}
+		if (props.length === 0 && pendingBlanks.length === 0) return `${factory}()`;
+		if (props.length === 0)
+			return `(${pendingBlanks.join(", ")}, ${factory}())`;
+		const obj = `{ ${props.join(", ")} }`;
+		return pendingBlanks.length > 0
+			? `Object.assign(${factory}(), ${obj}, (${pendingBlanks.join(", ")}, null))`
+			: `Object.assign(${factory}(), ${obj})`;
 	},
 
 	_genAliasLit(t, typeName, expr) {
@@ -4090,17 +4178,42 @@ export const expressionGenMethods = {
 		const st = lt?.kind === "named" ? lt.underlying : lt;
 		if (st?.kind !== "struct" || !(st.fields instanceof Map))
 			return this._genFallbackCompositeLit(expr);
+		const ownFields = ownStructFields(st);
 		const values = new Map();
+		const pendingBlanks = [];
 		for (const e of expr.elems) {
-			if (e._positionalField)
-				values.set(e._positionalField, this.genValueExpr(e));
-			else if (e.kind === "KeyValueExpr")
-				values.set(e.key.name, this.genValueExpr(e.value));
+			const val = this.genValueExpr(e.kind === "KeyValueExpr" ? e.value : e);
+			if (e._blankField) {
+				pendingBlanks.push(val);
+				continue;
+			}
+			const name =
+				e._positionalField ?? (e.kind === "KeyValueExpr" ? e.key.name : null);
+			if (!name) continue;
+			values.set(
+				name,
+				pendingBlanks.length > 0
+					? `(${pendingBlanks.join(", ")}, ${val})`
+					: val,
+			);
+			pendingBlanks.length = 0;
 		}
-		const fields = ownStructFields(st).map(
-			([name, ft]) =>
-				`${jsMemberName(name)}: ${values.get(name) ?? this.zeroValueForType(ft)}`,
-		);
+		// Place `_` last when trailing blanks remain so they run after all
+		// earlier fields while leaving `_` at its zero value.
+		const blankEntry = ownFields.find(([name]) => name === "_");
+		const ordered =
+			pendingBlanks.length > 0 && blankEntry
+				? [...ownFields.filter(([name]) => name !== "_"), blankEntry]
+				: ownFields;
+		const fields = ordered.map(([name, ft]) => {
+			if (name === "_") {
+				const z = this.zeroValueForType(ft);
+				const v =
+					pendingBlanks.length > 0 ? `(${pendingBlanks.join(", ")}, ${z})` : z;
+				return `${jsMemberName(name)}: ${v}`;
+			}
+			return `${jsMemberName(name)}: ${values.get(name) ?? this.zeroValueForType(ft)}`;
+		});
 		return `{ ${fields.join(", ")} }`;
 	},
 
@@ -4398,7 +4511,7 @@ export const expressionGenMethods = {
 		return `__ifp(${js})`;
 	},
 
-	_genericStructNew(name, typeArgs, args = []) {
+	_genericStructNew(name, typeArgs, args = [], trailingBlanks = []) {
 		const generic = this.checker?.types.get(name);
 		const st = generic?.underlying;
 		const cls = this._dequalify(name);
@@ -4423,7 +4536,12 @@ export const expressionGenMethods = {
 			const runtimeId = this._runtimeInstanceId(typeArgs);
 			if (runtimeId) tz.push(runtimeId);
 		}
-		vals.push(`[${tz.join(", ")}]`);
+		const tzArg = `[${tz.join(", ")}]`;
+		vals.push(
+			trailingBlanks.length > 0
+				? `(${trailingBlanks.join(", ")}, ${tzArg})`
+				: tzArg,
+		);
 		return `new ${jsClassName(cls)}(${vals.join(", ")})`;
 	},
 

@@ -5052,3 +5052,1021 @@ func main() {
 	assertEqual(res.lines[0], "2 1 2");
 	assertEqual(res.lines[1], "true true true");
 });
+
+// ── Hardening 2 phase 6: live package variables across the facade ──
+//
+// Exported vars of a `wasm` package stay current for the JS side: reads call
+// the module's getter, writes its setter, so `w.Inc(); w.Count` sees the new
+// value and `w.Count = 5` reaches the module.  Handwritten JS gets
+// `getX()`/`setX()`; the load-time `X` binding stays a snapshot.  `gofront/shared`
+// buffers keep their zero-copy view.
+
+const PKGVARS_W = `//gofront:target wasm
+package w
+
+import "gofront/shared"
+
+var Count int
+var S string
+var Ls []int
+var Buf = shared.NewFloat32(8)
+
+func Inc() { Count++ }
+func Get() int { return Count }
+func SetBuf(i int, v float32) { Buf[i] = v }
+func BufAt(i int) float32 { return Buf[i] }
+`;
+
+const PKGVARS_MAIN = `package main
+
+import (
+	"fmt"
+	"./w"
+)
+
+func CaseVarRead() {
+	w.Inc()
+	fmt.Println(w.Count)
+}
+
+func CaseVarWrite() {
+	w.Count = 5
+	fmt.Println(w.Get())
+}
+
+func CaseVarInc() {
+	w.Count++
+	fmt.Println(w.Count)
+}
+
+func CaseVarStr() {
+	w.S += "x"
+	fmt.Println(w.S)
+}
+
+func CaseVarPtr() {
+	p := &w.Count
+	*p = 7
+	fmt.Println(w.Count)
+}
+
+func CaseVarSlice() {
+	w.Ls = []int{1, 2}
+	fmt.Println(len(w.Ls), w.Ls[0])
+}
+
+func CaseVarShared() {
+	w.SetBuf(0, 3)
+	w.Buf[1] = 4
+	fmt.Println(w.BufAt(0), w.Buf[1])
+}
+
+func main() {}
+`;
+
+const runPkgVarsSuite = lazyHybridProjectSuite(
+	{ "w/w.go": PKGVARS_W, "main.go": PKGVARS_MAIN },
+	{
+		exports: [
+			"CaseVarRead",
+			"CaseVarWrite",
+			"CaseVarInc",
+			"CaseVarStr",
+			"CaseVarPtr",
+			"CaseVarSlice",
+			"CaseVarShared",
+		],
+	},
+);
+
+test("package var read is live after a wasm-side write", async () => {
+	const res = await runPkgVarsSuite("CaseVarRead");
+	assertEqual(res.lines.join("\n"), "1");
+});
+
+test("package var write from JS reaches the module", async () => {
+	const res = await runPkgVarsSuite("CaseVarWrite");
+	assertEqual(res.lines.join("\n"), "5");
+});
+
+test("package var ++ and string += stay live", async () => {
+	const inc = await runPkgVarsSuite("CaseVarInc");
+	assertEqual(inc.lines.join("\n"), "1");
+	const str = await runPkgVarsSuite("CaseVarStr");
+	assertEqual(str.lines.join("\n"), "x");
+});
+
+test("&w.Count gives a pointer whose store reaches the module", async () => {
+	const res = await runPkgVarsSuite("CaseVarPtr");
+	assertEqual(res.lines.join("\n"), "7");
+});
+
+test("a []int package var assigns and reads live", async () => {
+	const res = await runPkgVarsSuite("CaseVarSlice");
+	assertEqual(res.lines.join("\n"), "2 1");
+});
+
+test("shared package vars keep their zero-copy view", async () => {
+	const res = await runPkgVarsSuite("CaseVarShared");
+	assertEqual(res.lines.join("\n"), "3 4");
+});
+
+test("handwritten JS getCount/setCount cross the boundary", async () => {
+	const res = await compileHybridProject(
+		{ "w/w.go": PKGVARS_W, "main.go": PKGVARS_MAIN },
+		{ exports: ["getCount", "setCount", "Get"] },
+	);
+	res.mod.setCount(5);
+	assertEqual(res.mod.getCount(), 5);
+	assertEqual(res.mod.Get(), 5);
+});
+
+// ── Hardening 2 phase 6: handle identity inside compared values ──
+//
+// A wasm handle stored in a compared value equates by the wasm object it holds,
+// not by its fields: two handles are equal only when they hold the same object.
+// This reaches struct fields, array elements and an `any`-held struct alike,
+// while direct `==` on handles, nil handles and map keys keep identity.
+
+const HANDLE_W = `//gofront:target wasm
+package w
+
+type T struct{ X int }
+
+func New() *T { return &T{} }
+func NewN(n int) *T { return &T{X: n} }
+`;
+
+const HANDLE_MAIN = `package main
+
+import (
+	"fmt"
+	"./w"
+)
+
+type H struct{ P *w.T }
+
+func CaseStructDiff() { fmt.Println(H{w.NewN(1)} == H{w.NewN(2)}) }
+func CaseStructZeroDiff() { fmt.Println(H{w.New()} == H{w.New()}) }
+func CaseStructSame() {
+	p := w.New()
+	fmt.Println(H{p} == H{p})
+}
+func CaseArrayDiff() { fmt.Println([1]*w.T{w.New()} == [1]*w.T{w.New()}) }
+func CaseArraySame() {
+	p := w.New()
+	fmt.Println([1]*w.T{p} == [1]*w.T{p})
+}
+func CaseAnyDiff() {
+	var a any = H{w.NewN(1)}
+	var b any = H{w.NewN(2)}
+	fmt.Println(a == b)
+}
+func CaseAnySame() {
+	p := w.New()
+	var a any = H{p}
+	var b any = H{p}
+	fmt.Println(a == b)
+}
+func CaseDirectDiff() { fmt.Println(w.New() == w.New()) }
+func CaseDirectSame() {
+	p := w.New()
+	fmt.Println(p == p)
+}
+func CaseNilEqual() {
+	var a *w.T
+	var b *w.T
+	fmt.Println(a == b)
+}
+func CaseMapLen() {
+	m := map[*w.T]int{}
+	m[w.New()] = 1
+	m[w.New()] = 2
+	fmt.Println(len(m))
+}
+func CaseMapLookup() {
+	p := w.New()
+	m := map[*w.T]int{p: 5}
+	fmt.Println(m[p])
+}
+
+func main() {}
+`;
+
+const HANDLE_EXPORTS = [
+	"CaseStructDiff",
+	"CaseStructZeroDiff",
+	"CaseStructSame",
+	"CaseArrayDiff",
+	"CaseArraySame",
+	"CaseAnyDiff",
+	"CaseAnySame",
+	"CaseDirectDiff",
+	"CaseDirectSame",
+	"CaseNilEqual",
+	"CaseMapLen",
+	"CaseMapLookup",
+];
+
+const runHandleSuite = lazyHybridProjectSuite(
+	{ "w/w.go": HANDLE_W, "main.go": HANDLE_MAIN },
+	{ exports: HANDLE_EXPORTS },
+);
+
+test("struct fields holding different wasm handles are not equal", async () => {
+	const diff = await runHandleSuite("CaseStructDiff");
+	assertEqual(diff.lines.join("\n"), "false");
+	const zero = await runHandleSuite("CaseStructZeroDiff");
+	assertEqual(zero.lines.join("\n"), "false");
+});
+
+test("struct fields holding the same wasm handle are equal", async () => {
+	const res = await runHandleSuite("CaseStructSame");
+	assertEqual(res.lines.join("\n"), "true");
+});
+
+test("array elements holding wasm handles compare by identity", async () => {
+	const diff = await runHandleSuite("CaseArrayDiff");
+	assertEqual(diff.lines.join("\n"), "false");
+	const same = await runHandleSuite("CaseArraySame");
+	assertEqual(same.lines.join("\n"), "true");
+});
+
+test("any-held structs compare their handle fields by identity", async () => {
+	const diff = await runHandleSuite("CaseAnyDiff");
+	assertEqual(diff.lines.join("\n"), "false");
+	const same = await runHandleSuite("CaseAnySame");
+	assertEqual(same.lines.join("\n"), "true");
+});
+
+test("direct handle equality keeps identity semantics", async () => {
+	const diff = await runHandleSuite("CaseDirectDiff");
+	assertEqual(diff.lines.join("\n"), "false");
+	const same = await runHandleSuite("CaseDirectSame");
+	assertEqual(same.lines.join("\n"), "true");
+	const nil = await runHandleSuite("CaseNilEqual");
+	assertEqual(nil.lines.join("\n"), "true");
+});
+
+test("map keyed by wasm handles keeps distinct entries and lookups", async () => {
+	const len = await runHandleSuite("CaseMapLen");
+	assertEqual(len.lines.join("\n"), "2");
+	const lookup = await runHandleSuite("CaseMapLookup");
+	assertEqual(lookup.lines.join("\n"), "5");
+});
+
+// ── Hardening 2 phase 6: method owners for named non-struct types ──
+//
+// A method on a named non-struct type (int, []int, string, func) reaches a JS
+// consumer: the facade emits the type's box class so `T.$M(recv, …)` dispatches
+// into the module.  A `both`-target type keeps working through its JS class.
+
+const NAMED_W = `//gofront:target wasm
+package w
+
+type C int
+type S []int
+type Str string
+type F func() int
+
+func (c C) Double() C { return c * 2 }
+func (s S) Total() int {
+	n := 0
+	for _, v := range s {
+		n += v
+	}
+	return n
+}
+func (st Str) Exclaim() Str { return st + "!" }
+func (f F) Call() int { return f() }
+
+func NewC(n int) C { return C(n) }
+func NewS(a []int) S { return S(a) }
+func NewStr(s string) Str { return Str(s) }
+func NewF(fn func() int) F { return F(fn) }
+`;
+
+const NAMED_MAIN = `package main
+
+import (
+	"fmt"
+	"./w"
+)
+
+func CaseInt() {
+	c := w.NewC(5)
+	fmt.Println(c.Double())
+}
+
+func CaseSlice() {
+	s := w.NewS([]int{1, 2, 3})
+	fmt.Println(s.Total())
+}
+
+func CaseStr() {
+	st := w.NewStr("hi")
+	fmt.Println(st.Exclaim())
+}
+
+func CaseFunc() {
+	f := w.NewF(func() int { return 7 })
+	fmt.Println(f.Call())
+}
+
+func main() {}
+`;
+
+const NAMED_EXPORTS = ["CaseInt", "CaseSlice", "CaseStr", "CaseFunc"];
+
+const runNamedSuite = lazyHybridProjectSuite(
+	{ "w/w.go": NAMED_W, "main.go": NAMED_MAIN },
+	{ exports: NAMED_EXPORTS },
+);
+
+test("a method on a named int type reaches a JS consumer", async () => {
+	const res = await runNamedSuite("CaseInt");
+	assertEqual(res.lines.join("\n"), "10");
+});
+
+test("a method on a named []int type reaches a JS consumer", async () => {
+	const res = await runNamedSuite("CaseSlice");
+	assertEqual(res.lines.join("\n"), "6");
+});
+
+test("a method on a named string type reaches a JS consumer", async () => {
+	const res = await runNamedSuite("CaseStr");
+	assertEqual(res.lines.join("\n"), "hi!");
+});
+
+test("a method on a named func type reaches a JS consumer", async () => {
+	const res = await runNamedSuite("CaseFunc");
+	assertEqual(res.lines.join("\n"), "7");
+});
+
+test("the both-target control calls the same methods through their JS class", async () => {
+	const runBoth = lazyHybridProjectSuite(
+		{
+			"w/w.go": NAMED_W.replace("target wasm", "target both"),
+			"main.go": NAMED_MAIN,
+		},
+		{ exports: NAMED_EXPORTS },
+	);
+	const int = await runBoth("CaseInt");
+	assertEqual(int.lines.join("\n"), "10");
+	const slice = await runBoth("CaseSlice");
+	assertEqual(slice.lines.join("\n"), "6");
+	const str = await runBoth("CaseStr");
+	assertEqual(str.lines.join("\n"), "hi!");
+	const fn = await runBoth("CaseFunc");
+	assertEqual(fn.lines.join("\n"), "7");
+});
+
+// ── Hardening 2 phase 7: errors keep Unwrap and their dynamic type ──
+//
+// A wasm error crossing the facade keeps its chain and its dynamic type: the
+// facade error carries a bound `Unwrap` (single and joined forms), so
+// `errors.Is`/`Unwrap` walk it, and the error is wrapped in the handle class
+// of its dynamic type, so `errors.As` and type assertions match.  An unwrapped
+// error's message and nil Unwrap stay correct.
+
+const ERRORS_W = `//gofront:target wasm
+package w
+
+import (
+	"errors"
+	"fmt"
+)
+
+var ErrNotFound = errors.New("not found")
+
+type PathError struct {
+	Path string
+	Err  error
+}
+
+func (e *PathError) Error() string { return fmt.Sprintf("open %s: %v", e.Path, e.Err) }
+
+type ValueErr struct{}
+
+func (e ValueErr) Error() string { return "value error" }
+
+func Wrap() error { return fmt.Errorf("x: %w", ErrNotFound) }
+func WrapPath() error { return &PathError{Path: "/a", Err: ErrNotFound} }
+func WrapValue() error { return ValueErr{} }
+func WrapPtr() error { return &ValueErr{} }
+func Joined() error { return errors.Join(ErrNotFound, errors.New("second")) }
+func Plain() error { return errors.New("plain") }
+
+func IsValueErr(e error) bool {
+	_, ok := e.(ValueErr)
+	return ok
+}
+`;
+
+const ERRORS_MAIN = `package main
+
+import (
+	"errors"
+	"fmt"
+
+	"./w"
+)
+
+func CaseIsWrapped() {
+	fmt.Println(errors.Is(w.Wrap(), w.ErrNotFound))
+}
+
+func CaseUnwrap() {
+	fmt.Println(errors.Unwrap(w.Wrap()))
+}
+
+func CaseUnwrapPlain() {
+	fmt.Println(errors.Unwrap(w.Plain()))
+}
+
+func CaseJoinIs() {
+	fmt.Println(errors.Is(w.Joined(), w.ErrNotFound))
+}
+
+func CaseJoinUnwrap() {
+	fmt.Println(errors.Unwrap(w.Joined()))
+}
+
+func CaseAsPtr() {
+	var pe *w.PathError
+	fmt.Println(errors.As(w.WrapPath(), &pe), pe)
+}
+
+func CaseAsMiss() {
+	var pe *w.PathError
+	fmt.Println(errors.As(w.Wrap(), &pe))
+}
+
+func CaseAsValue() {
+	var v w.ValueErr
+	fmt.Println(errors.As(w.WrapValue(), &v))
+}
+
+func CaseRoundTripValue() {
+	fmt.Println(w.IsValueErr(w.WrapValue()))
+}
+
+func CaseRoundTripPtr() {
+	fmt.Println(w.IsValueErr(w.WrapPtr()))
+}
+
+func CasePlainError() {
+	fmt.Println(w.Plain().Error())
+}
+
+func main() {}
+`;
+
+const runErrorsSuite = lazyHybridProjectSuite(
+	{ "w/w.go": ERRORS_W, "main.go": ERRORS_MAIN },
+	{
+		exports: [
+			"CaseIsWrapped",
+			"CaseUnwrap",
+			"CaseUnwrapPlain",
+			"CaseJoinIs",
+			"CaseJoinUnwrap",
+			"CaseAsPtr",
+			"CaseAsMiss",
+			"CaseAsValue",
+			"CaseRoundTripValue",
+			"CaseRoundTripPtr",
+			"CasePlainError",
+		],
+	},
+);
+
+test("errors.Is sees through %w wrapping across the facade", async () => {
+	const res = await runErrorsSuite("CaseIsWrapped");
+	assertEqual(res.lines.join("\n"), "true");
+});
+
+test("errors.Unwrap returns the wrapped error across the facade", async () => {
+	const res = await runErrorsSuite("CaseUnwrap");
+	assertEqual(res.lines.join("\n"), "not found");
+});
+
+test("errors.Unwrap of an unwrapped error is nil", async () => {
+	const res = await runErrorsSuite("CaseUnwrapPlain");
+	assertEqual(res.lines.join("\n"), "<nil>");
+});
+
+test("errors.Is walks errors.Join across the facade", async () => {
+	const res = await runErrorsSuite("CaseJoinIs");
+	assertEqual(res.lines.join("\n"), "true");
+});
+
+test("errors.Unwrap of a joined error is nil (only the single form unwraps)", async () => {
+	const res = await runErrorsSuite("CaseJoinUnwrap");
+	assertEqual(res.lines.join("\n"), "<nil>");
+});
+
+test("errors.As matches *PathError across the facade", async () => {
+	const res = await runErrorsSuite("CaseAsPtr");
+	assertEqual(res.lines.join("\n"), "true open /a: not found");
+});
+
+test("errors.As does not match a chain without the target type", async () => {
+	const res = await runErrorsSuite("CaseAsMiss");
+	assertEqual(res.lines.join("\n"), "false");
+});
+
+test("errors.As matches a value-receiver type across the facade", async () => {
+	const res = await runErrorsSuite("CaseAsValue");
+	assertEqual(res.lines.join("\n"), "true");
+});
+
+test("a value-form error sent back to wasm keeps its form", async () => {
+	const res = await runErrorsSuite("CaseRoundTripValue");
+	assertEqual(res.lines.join("\n"), "true");
+});
+
+test("a pointer-form error sent back does not match the value type", async () => {
+	const res = await runErrorsSuite("CaseRoundTripPtr");
+	assertEqual(res.lines.join("\n"), "false");
+});
+
+test("an unwrapped error still reports its message", async () => {
+	const res = await runErrorsSuite("CasePlainError");
+	assertEqual(res.lines.join("\n"), "plain");
+});
+
+// ── Hardening 2 phase 7 review fixes: value-form errors keep Unwrap and form ──
+//
+// A value-form error crosses the facade as its iface box. The unwrap helpers
+// deref the box before calling the method (a bare struct-ref cast trapped on
+// it), and errout marks the handle value/pointer so `err.(T)` and `err.(*T)`
+// reject the form Go rejects.
+
+const ERRFORM_W = `//gofront:target wasm
+package w
+
+import (
+	"errors"
+	"fmt"
+)
+
+var ErrA = errors.New("a")
+var ErrB = errors.New("b")
+
+type Pee struct{}
+
+func (e Pee) Error() string   { return "pee" }
+func (e Pee) Unwrap() error   { return ErrA }
+
+type Multi struct{}
+
+func (e Multi) Error() string   { return "multi" }
+func (e Multi) Unwrap() []error { return []error{ErrA, ErrB} }
+
+type ValueErr struct{}
+
+func (e ValueErr) Error() string { return "value error" }
+
+func Val() error          { return Pee{} }
+func WrappedValue() error { return fmt.Errorf("w: %w", Pee{}) }
+func MultiVal() error     { return Multi{} }
+func WrapValue() error    { return ValueErr{} }
+func WrapPtr() error      { return &ValueErr{} }
+`;
+
+const ERRFORM_MAIN = `package main
+
+import (
+	"errors"
+	"fmt"
+
+	"./w"
+)
+
+func CaseIsValue() {
+	fmt.Println(errors.Is(w.Val(), w.ErrA))
+}
+func CaseIsWrappedValue() {
+	fmt.Println(errors.Is(w.WrappedValue(), w.ErrA))
+}
+func CaseIsMultiValue() {
+	fmt.Println(errors.Is(w.MultiVal(), w.ErrA))
+}
+func CaseAssertValueOnPtr() {
+	e := w.WrapPtr()
+	_, ok := e.(w.ValueErr)
+	fmt.Println(ok)
+}
+func CaseAssertPtrOnValue() {
+	e := w.WrapValue()
+	_, ok := e.(*w.ValueErr)
+	fmt.Println(ok)
+}
+func CaseAsPtrAsValue() {
+	var v w.ValueErr
+	fmt.Println(errors.As(w.WrapPtr(), &v))
+}
+func CaseAsValueAsPtr() {
+	var p *w.ValueErr
+	fmt.Println(errors.As(w.WrapValue(), &p))
+}
+
+func main() {}
+`;
+
+const runErrFormSuite = lazyHybridProjectSuite(
+	{ "w/w.go": ERRFORM_W, "main.go": ERRFORM_MAIN },
+	{
+		exports: [
+			"CaseIsValue",
+			"CaseIsWrappedValue",
+			"CaseIsMultiValue",
+			"CaseAssertValueOnPtr",
+			"CaseAssertPtrOnValue",
+			"CaseAsPtrAsValue",
+			"CaseAsValueAsPtr",
+		],
+	},
+);
+
+test("errors.Is unwraps a value-form error across the facade", async () => {
+	const res = await runErrFormSuite("CaseIsValue");
+	assertEqual(res.lines.join("\n"), "true");
+});
+
+test("errors.Is unwraps a value-form error wrapped with %w", async () => {
+	const res = await runErrFormSuite("CaseIsWrappedValue");
+	assertEqual(res.lines.join("\n"), "true");
+});
+
+test("errors.Is unwraps a value-form error with a multi Unwrap", async () => {
+	const res = await runErrFormSuite("CaseIsMultiValue");
+	assertEqual(res.lines.join("\n"), "true");
+});
+
+test("a pointer-form error does not match the value type assertion", async () => {
+	const res = await runErrFormSuite("CaseAssertValueOnPtr");
+	assertEqual(res.lines.join("\n"), "false");
+});
+
+test("a value-form error does not match the pointer type assertion", async () => {
+	const res = await runErrFormSuite("CaseAssertPtrOnValue");
+	assertEqual(res.lines.join("\n"), "false");
+});
+
+test("errors.As does not match a pointer-form error against a value target", async () => {
+	const res = await runErrFormSuite("CaseAsPtrAsValue");
+	assertEqual(res.lines.join("\n"), "false");
+});
+
+test("errors.As does not match a value-form error against a pointer target", async () => {
+	const res = await runErrFormSuite("CaseAsValueAsPtr");
+	assertEqual(res.lines.join("\n"), "false");
+});
+
+// ── Hardening 2 phase 7: typed panic values ──
+//
+// A panic value crossing the facade keeps its Go type: the consumer's
+// recover() gets the value, not its message.  An error keeps its chain
+// (`errors.Is` holds against the wrapped sentinel), a scalar keeps its type
+// (`r.(int)` is 42), a struct keeps its dynamic type (`r.(w.T)` sees the
+// fields), and a plain string is recovered as the string it is.  An
+// unrecovered panic still reports its value's text.
+
+const PANIC_W = `//gofront:target wasm
+package w
+
+import (
+	"errors"
+	"fmt"
+)
+
+var ErrNotFound = errors.New("not found")
+
+type T struct{ X int }
+
+func Wrap() error { return fmt.Errorf("x: %w", ErrNotFound) }
+
+func BoomErr() { panic(Wrap()) }
+func BoomInt() { panic(42) }
+func BoomT() { panic(T{X: 7}) }
+func BoomStr() { panic("s") }
+func BoomUnrec() { panic(42) }
+`;
+
+const PANIC_MAIN = `package main
+
+import (
+	"./w"
+	"errors"
+	"fmt"
+)
+
+func CaseErr() {
+	defer func() {
+		if r := recover(); r != nil {
+			err, ok := r.(error)
+			fmt.Println(ok)
+			if ok {
+				fmt.Println(err.Error())
+				fmt.Println(errors.Is(err, w.ErrNotFound))
+			}
+		}
+	}()
+	w.BoomErr()
+}
+
+func CaseInt() {
+	defer func() {
+		if r := recover(); r != nil {
+			v, ok := r.(int)
+			fmt.Println(ok, v)
+		}
+	}()
+	w.BoomInt()
+}
+
+func CaseT() {
+	defer func() {
+		if r := recover(); r != nil {
+			v, ok := r.(w.T)
+			fmt.Println(ok)
+			if ok {
+				fmt.Println(v.X)
+			}
+		}
+	}()
+	w.BoomT()
+}
+
+func CaseStr() {
+	defer func() {
+		if r := recover(); r != nil {
+			v, ok := r.(string)
+			fmt.Println(ok, v)
+		}
+	}()
+	w.BoomStr()
+}
+
+func CaseUnrec() { w.BoomUnrec() }
+
+func main() {}
+`;
+
+const runPanicSuite = lazyHybridProjectSuite(
+	{ "w/w.go": PANIC_W, "main.go": PANIC_MAIN },
+	{
+		exports: ["CaseErr", "CaseInt", "CaseT", "CaseStr", "CaseUnrec"],
+	},
+);
+
+test("a panic error recovered across the facade keeps its type and chain (Task 7.2)", async () => {
+	const res = await runPanicSuite("CaseErr");
+	assertEqual(res.lines.join("\n"), "true\nx: not found\ntrue");
+});
+
+test("panic(42) recovered across the facade asserts as int (Task 7.2)", async () => {
+	const res = await runPanicSuite("CaseInt");
+	assertEqual(res.lines.join("\n"), "true 42");
+});
+
+test("a panicked wasm struct recovered across the facade keeps its type (Task 7.2)", async () => {
+	const res = await runPanicSuite("CaseT");
+	assertEqual(res.lines.join("\n"), "true\n7");
+});
+
+test('panic("s") is recovered as the string it is (Task 7.2)', async () => {
+	const res = await runPanicSuite("CaseStr");
+	assertEqual(res.lines.join("\n"), "true s");
+});
+
+test("an unrecovered panic still reports its value", async () => {
+	let caught = null;
+	try {
+		await runPanicSuite("CaseUnrec");
+	} catch (e) {
+		caught = e;
+	}
+	assert(caught !== null, "expected the panic to surface");
+	assertEqual(caught.message, "42");
+});
+
+// A type switch can build a value's iface box before the value itself is
+// boxed, so the box carries the case's bare type expression.  An unrecovered
+// panic whose value lives in such a box must still report the value, not
+// `[panic object]`.
+
+const PANIC_TSBOX_W = `//gofront:target wasm
+package w
+
+func BoomTyped(v any) {
+	switch v.(type) {
+	case int:
+	}
+	panic(v)
+}
+`;
+
+const PANIC_TSBOX_MAIN = `package main
+
+import (
+	"./w"
+)
+
+func CaseTsBox() { w.BoomTyped(42) }
+
+func main() {}
+`;
+
+const runPanicTsBoxSuite = lazyHybridProjectSuite(
+	{ "w/w.go": PANIC_TSBOX_W, "main.go": PANIC_TSBOX_MAIN },
+	{ exports: ["CaseTsBox"] },
+);
+
+test("an unrecovered panic reports its value when a type switch built its box (Task 7.2)", async () => {
+	let caught = null;
+	try {
+		await runPanicTsBoxSuite("CaseTsBox");
+	} catch (e) {
+		caught = e;
+	}
+	assert(caught !== null, "expected the panic to surface");
+	assertEqual(caught.message, "42");
+});
+
+// Comparing two `any` values whose dynamic type is uncomparable (a struct
+// with a slice field) panics in Go.  A struct that crosses the surface only
+// through an `any` parameter gets its iface box from the crossing table with
+// no underlying type attached, and that box must still be seen as
+// uncomparable.
+
+const UNCOMPARABLE_W = `//gofront:target wasm
+package w
+
+type S struct{ Items []int }
+
+func Take(v any) {}
+
+func Cmp() bool {
+	var a any = S{Items: []int{1}}
+	var b any = S{Items: []int{2}}
+	return a == b
+}
+`;
+
+const UNCOMPARABLE_MAIN = `package main
+
+import (
+	"./w"
+	"fmt"
+)
+
+func CaseTake() { w.Take(w.S{Items: []int{1}}) }
+
+func CaseCmp() {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Println(r)
+		}
+	}()
+	fmt.Println(w.Cmp())
+}
+
+func main() {}
+`;
+
+const runUncomparableSuite = lazyHybridProjectSuite(
+	{ "w/w.go": UNCOMPARABLE_W, "main.go": UNCOMPARABLE_MAIN },
+	{ exports: ["CaseTake", "CaseCmp"] },
+);
+
+test("comparing any values holding an uncomparable wasm struct panics as Go does (Task 7.2)", async () => {
+	const res = await runUncomparableSuite("CaseCmp");
+	assertEqual(
+		res.lines.join("\n"),
+		"runtime error: comparing uncomparable type",
+	);
+});
+
+test("wasm named non-struct types box into JS interfaces and fmt.Stringer/error", async () => {
+	const built = await compileHybridProject({
+		"w/w.go": `//gofront:target wasm
+package w
+
+type C int
+func (c C) Double() C { return c * 2 }
+
+type Label string
+func (l Label) String() string { return "[" + string(l) + "]" }
+
+type Meter int
+func (m Meter) String() string { return "M" }
+
+type Acc int
+func (a *Acc) Inc() { *a++ }
+
+type NamedErr string
+func (e NamedErr) Error() string { return "E:" + string(e) }
+`,
+		"main.go": `package main
+
+import (
+	"fmt"
+	"./w"
+)
+
+type Doubler interface { Double() w.C }
+type Incer interface { Inc() }
+
+func main() {
+	var d Doubler = w.C(3)
+	a := w.Acc(10)
+	var inc Incer = &a
+	inc.Inc()
+	var me w.NamedErr
+	fmt.Println(d.Double(), w.Label("hi"), w.Meter(5), a, me)
+}
+`,
+	});
+	assertEqual(built.lines.join("\n"), "6 [hi] M 11 E:");
+});
+
+test("init-only wasm package with no exports loads cleanly", async () => {
+	const built = await compileHybridProject({
+		"w/w.go": `//gofront:target wasm
+package w
+
+func init() { println("w-init") }
+`,
+		"main.go": `package main
+
+import _ "./w"
+
+func main() { println("main") }
+`,
+	});
+	assertEqual(built.lines.join("\n"), "w-init\nmain");
+});
+
+test("wasm named non-struct type with pointer-receiver Unwrap() []error works in errors.Is", async () => {
+	const built = await compileHybridProject({
+		"w/w.go": `//gofront:target wasm
+package w
+
+import "errors"
+
+var ErrA = errors.New("a")
+var ErrB = errors.New("b")
+
+type MultiErr string
+func (e *MultiErr) Error() string { return string(*e) }
+func (e *MultiErr) Unwrap() []error { return []error{ErrA, ErrB} }
+`,
+		"main.go": `package main
+
+import (
+	"errors"
+	"fmt"
+	"./w"
+)
+
+func main() {
+	m := w.MultiErr("both")
+	var e error = &m
+	fmt.Println(e.Error(), errors.Is(e, w.ErrA), errors.Is(e, w.ErrB))
+}
+`,
+	});
+	assertEqual(built.lines.join("\n"), "both true true");
+});
+
+test("wasm panic(errors.New) crosses as error even without error on exported signatures", async () => {
+	const built = await compileHybridProject({
+		"w/w.go": `//gofront:target wasm
+package w
+
+import "errors"
+
+func Boom() { panic(errors.New("kaboom")) }
+`,
+		"main.go": `package main
+
+import (
+	"fmt"
+	"./w"
+)
+
+func main() {
+	defer func() {
+		r := recover()
+		e, ok := r.(error)
+		fmt.Println("ok:", ok, "err:", e)
+	}()
+	w.Boom()
+}
+`,
+	});
+	assertEqual(built.lines.join("\n"), "ok: true err: kaboom");
+});

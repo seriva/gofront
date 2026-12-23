@@ -104,7 +104,9 @@ function litText(node) {
 		case "NIL":
 			return "nil";
 		default:
-			return String(node.value);
+			// A numeric literal is shown as written (`017`), not as its
+			// canonical token text (`0o17`).
+			return String(node.raw ?? node.value);
 	}
 }
 
@@ -133,7 +135,7 @@ function callText(n) {
 const PRINTERS = {
 	Ident: written,
 	BasicLit: litText,
-	ImagLit: (n) => `${n.value}i`,
+	ImagLit: (n) => n.raw ?? `${n.value}i`,
 	ParenExpr: (n) => `(${exprText(n.expr)})`,
 	SelectorExpr: (n) => `${exprText(n.expr)}.${n.field}`,
 	UnaryExpr: (n) => `${n.op}${exprText(n.operand)}`,

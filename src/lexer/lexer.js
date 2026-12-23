@@ -496,16 +496,38 @@ export class Lexer {
 		return String(code);
 	}
 
+	// Reads one numeric literal. `n` is its canonical text — the text every
+	// consumer reads the same way: JavaScript accepts it, and `Number()` and
+	// `BigInt()` read it as Go does. A legacy octal integer (`017`) becomes
+	// `0o17`; a leading-zero decimal float or imaginary (`08.5`, `09e2`,
+	// `017i`) keeps its zeros stripped (`8.5`, `9e2`, `17`). `raw` is the
+	// literal as written, kept for diagnostics. A legacy octal integer
+	// containing `8` or `9` (`08`, `0_8`) is Go's invalid-digit error at the
+	// digit; a float or imaginary of the same digits is decimal and valid.
 	readNumber() {
+		const start = this.pos;
+		const line = this.line;
+		const col = this.col;
 		const first = this.advance();
 		const n = first;
+		let res;
 		if (first === "0") {
 			const p = this.peek();
-			if (p === "b" || p === "B") return this._readBinaryNumber(n);
-			if (p === "o" || p === "O") return this._readOctalNumber(n);
-			if (p === "x" || p === "X") return this._readHexNumber(n);
+			if (p === "b" || p === "B") res = this._readBinaryNumber(n);
+			else if (p === "o" || p === "O") res = this._readOctalNumber(n);
+			else if (p === "x" || p === "X") res = this._readHexNumber(n);
+			else res = this._readDecimalNumber(n, line, col, start);
+		} else {
+			res = this._readDecimalNumber(n, line, col, start);
 		}
-		return this._readDecimalNumber(n);
+		// An imaginary suffix may follow any numeric form (`17i`, `0x1p2i`).
+		let isImag = false;
+		if (this.src[this.pos] === "i") {
+			this.pos++;
+			this.col++;
+			isImag = true;
+		}
+		return { ...res, isImag, raw: this.src.slice(start, this.pos) };
 	}
 
 	_readBinaryNumber(n) {
@@ -592,7 +614,7 @@ export class Lexer {
 		return n;
 	}
 
-	_readDecimalNumber(n) {
+	_readDecimalNumber(n, line, col, start) {
 		let isFloat = false;
 		while (this.pos < this.src.length) {
 			const c = this.src.charCodeAt(this.pos);
@@ -604,6 +626,7 @@ export class Lexer {
 				break;
 			}
 		}
+		const intEnd = this.pos;
 		if (this.src.charCodeAt(this.pos) === 46) {
 			// `1.` is a float literal; `1..` and `1.x` keep the dot separate.
 			const next = this.src.charCodeAt(this.pos + 1);
@@ -630,7 +653,40 @@ export class Lexer {
 				n = this._readDecimalExponent(n);
 			}
 		}
-		return { n, isFloat };
+		// Go's literal rules (see readNumber).
+		return {
+			n: this._canonicalDecimal(
+				n,
+				isFloat,
+				this.src[this.pos] === "i",
+				line,
+				col,
+				start,
+				intEnd,
+			),
+			isFloat,
+		};
+	}
+
+	// The canonical text of a decimal literal, per Go's rules: a `0`-prefixed
+	// integer with no dot, exponent or imaginary suffix is legacy octal — `8`
+	// or `9` in it is Go's invalid-digit error at the digit, and the rest
+	// becomes `0o…` (`0` alone stays `0`). The same digits in a float or
+	// imaginary are decimal with the leading zeros stripped (`08.5` → `8.5`,
+	// `017i` → `17`).
+	_canonicalDecimal(n, isFloat, imag, line, col, start, intEnd) {
+		if (n.length <= 1 || n[0] !== "0") return n;
+		if (isFloat || imag) return n.replace(/^0+(?=\d)/, "");
+		const bad = /[89]/.exec(this.src.slice(start, intEnd));
+		if (bad)
+			throw new LexError(
+				`invalid digit '${bad[0]}' in octal literal`,
+				line,
+				col + bad.index,
+				this.filename,
+				this.src,
+			);
+		return /^0+$/.test(n) ? "0" : `0o${n.slice(1)}`;
 	}
 
 	// Whether the "." at the cursor belongs to the decimal literal before it.
@@ -735,14 +791,9 @@ export class Lexer {
 
 			// Numbers
 			if (/[0-9]/.test(ch)) {
-				const { n, isFloat } = this.readNumber();
-				if (this.src[this.pos] === "i") {
-					this.pos++;
-					this.col++;
-					this.push(T.IMAG, n, l, c);
-				} else {
-					this.push(isFloat ? T.FLOAT : T.INT, n, l, c);
-				}
+				const { n, raw, isFloat, isImag } = this.readNumber();
+				this.push(isImag ? T.IMAG : isFloat ? T.FLOAT : T.INT, n, l, c);
+				this.tokens[this.tokens.length - 1].raw = raw;
 				continue;
 			}
 
@@ -841,13 +892,18 @@ export class Lexer {
 				break;
 			case ".":
 				if (/[0-9]/.test(this.peek() ?? "")) {
+					const start = this.pos - 1; // the dot is already advanced
 					const { n } = this._readLeadingDotFloat();
+					let isImag = false;
 					if (this.src[this.pos] === "i") {
 						this.advance();
-						this.push(T.IMAG, n, l, c);
-					} else {
-						this.push(T.FLOAT, n, l, c);
+						isImag = true;
 					}
+					this.push(isImag ? T.IMAG : T.FLOAT, n, l, c);
+					this.tokens[this.tokens.length - 1].raw = this.src.slice(
+						start,
+						this.pos,
+					);
 				} else if (this.peek() === "." && this.peek(1) === ".") {
 					this.advance();
 					this.advance();

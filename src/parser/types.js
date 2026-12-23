@@ -161,6 +161,7 @@ export const typeParserMethods = {
 		while (!this.check(T.RBRACE) && !this.check(T.EOF)) {
 			// Embedded pointer field: *Base or *pkg.Base
 			if (this.check(T.STAR)) {
+				const starTok = this.peek();
 				this.advance();
 				let typeName = this.expect(T.IDENT).value;
 				if (this.check(T.DOT)) {
@@ -170,6 +171,8 @@ export const typeParserMethods = {
 				const type = {
 					kind: "PointerType",
 					base: this._embeddedTypeName(typeName, true),
+					_line: starTok.line,
+					_col: starTok.col,
 				};
 				let tag = null;
 				if (this.check(T.STRING)) {
@@ -299,10 +302,17 @@ export const typeParserMethods = {
 	},
 
 	// Embedded field type: `name`, or `name[Args]` when type arguments follow.
+	// The node carries the field's position so embed errors report a line.
 	_embeddedTypeName(name, allowArgs) {
+		const at = { _line: this.peek().line, _col: this.peek().col };
 		if (allowArgs && this.check(T.LBRACKET))
-			return { kind: "GenericTypeName", name, typeArgs: this._typeArgs() };
-		return { kind: "TypeName", name };
+			return {
+				kind: "GenericTypeName",
+				name,
+				typeArgs: this._typeArgs(),
+				...at,
+			};
+		return { kind: "TypeName", name, ...at };
 	},
 
 	// A type-set element that is not a bare name; a lone interface literal is
