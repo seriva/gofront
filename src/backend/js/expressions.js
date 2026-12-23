@@ -348,6 +348,28 @@ function wrapForJsOp(code, childOp, parentOp, isRight) {
 	return (isRight ? c <= p : c < p) ? `(${code})` : code;
 }
 
+const STRICT_ATOM =
+	/^(?:[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)$/;
+
+function skipQuoted(code, i) {
+	const quote = code[i++];
+	while (i < code.length && code[i] !== quote) i += code[i] === "\\" ? 2 : 1;
+	return i;
+}
+
+function wrapStrictOperand(code) {
+	if (STRICT_ATOM.test(code)) return code;
+	let depth = 0;
+	for (let i = 0; i < code.length; i++) {
+		const ch = code[i];
+		if ("\"'`".includes(ch)) i = skipQuoted(code, i);
+		else if ("([{".includes(ch)) depth++;
+		else if (")]}".includes(ch)) depth--;
+		else if (depth === 0 && !/[\w$.]/.test(ch)) return `(${code})`;
+	}
+	return code;
+}
+
 const WEB_PASCAL_ALIAS_TYPES = new Set([
 	"WebGLRenderingContext",
 	"WebGL2RenderingContext",
@@ -5861,8 +5883,10 @@ export const expressionGenMethods = {
 		const isShift = op === "<<" || op === ">>";
 		if (isShift) r = this._shiftCountNumber(r, countType);
 		const rc = isShift ? this._guardShiftCount(r, countType) : r;
+		const lw = wrapStrictOperand(l);
+		const rw = wrapStrictOperand(r);
 		if (tName === "float32") {
-			return `Math.fround(${l} ${op} ${r})`;
+			return `Math.fround(${lw} ${op} ${rw})`;
 		}
 		const divZero =
 			'(() => { throw new Error("runtime error: integer divide by zero"); })()';
@@ -5883,7 +5907,7 @@ export const expressionGenMethods = {
 				return `(((${rc}) >= 32 ? ${ovf} : ((${l}) ${jsOp} (${r}))) ${cast})`;
 			}
 			if (op === "&^") return `(((${l}) & ~(${r})) ${cast})`;
-			return `((${l} ${op} ${r}) ${cast})`;
+			return `((${lw} ${op} ${rw}) ${cast})`;
 		}
 		if (tName === "int8" || tName === "int16") {
 			const bits = tName === "int8" ? 8 : 16;
@@ -5896,7 +5920,7 @@ export const expressionGenMethods = {
 				return `((${rc}) >= ${bits} ? (${op === ">>" ? `((${l}) < 0 ? -1 : 0)` : "0"}) : (((${l}) ${op} (${r})) << ${sh} >> ${sh}))`;
 			}
 			if (op === "&^") return `((((${l}) & ~(${r})) << ${sh}) >> ${sh})`;
-			return `((((${l} ${op} ${r})) << ${sh}) >> ${sh})`;
+			return `(((${lw} ${op} ${rw}) << ${sh}) >> ${sh})`;
 		}
 		if (tName === "uint8" || tName === "byte" || tName === "uint16") {
 			const bits = tName === "uint16" ? 16 : 8;
@@ -5910,7 +5934,7 @@ export const expressionGenMethods = {
 				return `((${rc}) >= ${bits} ? 0 : (((${l}) ${jsOp} (${r})) & ${mask}))`;
 			}
 			if (op === "&^") return `(((${l}) & ~(${r})) & ${mask})`;
-			return `((${l} ${op} ${r}) & ${mask})`;
+			return `((${lw} ${op} ${rw}) & ${mask})`;
 		}
 		return this._genWideStrictBinary(op, l, r, type, divZero);
 	},
@@ -5937,6 +5961,6 @@ export const expressionGenMethods = {
 			if (op === "%") return `((${r}) === 0 ? ${divZero} : ((${l}) % (${r})))`;
 		}
 		if (op === "&^") return `((${l}) & ~(${r}))`;
-		return `${l} ${op} ${r}`;
+		return `(${wrapStrictOperand(l)} ${op} ${wrapStrictOperand(r)})`;
 	},
 };
