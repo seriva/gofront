@@ -176,7 +176,7 @@ Probes: scaling benchmarks under the session scratchpad (`perf/scale/{ap,ml,it}`
 
 ## Implementation Tasks
 
-- [ ] Task 1: Extract JS tokenizer from `src/cli/minifier.js` into `src/backend/shared/js-tokens.js`
+- [x] Task 1: Extract JS tokenizer from `src/cli/minifier.js` into `src/backend/shared/js-tokens.js`
   - Files: `src/backend/shared/js-tokens.js` (new, moved from `src/cli/minifier.js`), `src/cli/minifier.js`
   - Test: `test/unit/compiler/minifier.test.js`, `test/unit/compiler/minifier-stdlib.test.js` and `test/unit/cli/bundle-size.test.js` pass unchanged (minifier output is byte-identical after the move)
   - Done when: `src/cli/minifier.js` imports `tokenize` from `src/backend/shared/js-tokens.js`, and `npm run check` (Sentrux layers) passes with no `src/backend/*` import of `src/cli/*`
