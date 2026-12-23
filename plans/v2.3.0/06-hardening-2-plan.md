@@ -365,7 +365,7 @@ Requires hardening Phases 5–6 (`anyin`/`anyout` crossing table), which merge b
   - Done when: the CLI rows are fixed and `CHANGELOG.md`'s **Breaking:** entry also mentions unknown flags
 
 ### Phase 9: `Example` functions and `x_test` packages
-- [ ] Task 9.1: Output capture intrinsic
+- [x] Task 9.1: Output capture intrinsic
   - Files: `src/typechecker/types.js`, `stdlib/testing/testing.go`, `src/backend/js/index.js`, `src/backend/wasm/boundary.js`, `src/backend/wasm/natives.js`
   - Test: `test/unit/stdlib/testing.test.js` (js and wasm): begin capture, `fmt.Println` plus `os.Stdout.WriteString`, end capture → the text is returned and nothing reaches stdout
   - Done when: capture works on both targets

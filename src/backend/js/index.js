@@ -220,9 +220,11 @@ const JS_INTRINSICS = {
 	time_zone_offset: ([unix]) =>
 		`return (-new Date(Number(${unix}) * 1000).getTimezoneOffset() * 60) | 0;`,
 	// os: node writes straight to the stream; other hosts print whole lines
-	// (console.log adds the newline), buffering the partial line.
+	// (console.log adds the newline), buffering the partial line. While an
+	// Example output capture is open (testing_capture_begin), fd 1 writes are
+	// buffered into it instead of reaching the host.
 	os_write: ([fd, s]) =>
-		`if (typeof process !== "undefined" && process?.stdout?.write) { (${fd} === 2 && process.stderr?.write ? process.stderr : process.stdout).write(${s}); return; } let b = (globalThis.__os_buf ?? "") + ${s}; const nl = b.lastIndexOf("\\n"); if (nl >= 0) { (${fd} === 2 && typeof console.error === "function" ? console.error : console.log)(b.slice(0, nl)); b = b.slice(nl + 1); } globalThis.__os_buf = b;`,
+		`if (${fd} === 1 && typeof globalThis.__testCap === "string") { globalThis.__testCap += ${s}; return; } if (typeof process !== "undefined" && process?.stdout?.write) { (${fd} === 2 && process.stderr?.write ? process.stderr : process.stdout).write(${s}); return; } let b = (globalThis.__os_buf ?? "") + ${s}; const nl = b.lastIndexOf("\\n"); if (nl >= 0) { (${fd} === 2 && typeof console.error === "function" ? console.error : console.log)(b.slice(0, nl)); b = b.slice(nl + 1); } globalThis.__os_buf = b;`,
 	os_exit: ([code]) =>
 		`if (typeof process !== "undefined" && process?.exit) process.exit(${code}); throw new Error("os.Exit(" + ${code} + ")");`,
 	os_getenv: ([key]) =>
@@ -242,6 +244,12 @@ const JS_INTRINSICS = {
 		`const c = (globalThis.__testRe ??= new Map()); let re = c.get(${pattern}); if (!re) { re = new RegExp(${pattern}); c.set(${pattern}, re); } return re.test(${s});`,
 	testing_call: ([f, t]) =>
 		`const r = ${f}(${t}); return r && typeof r.then === "function" ? r : null;`,
+	// testing: buffer fd 1 writes between CaptureBegin and CaptureEnd. The
+	// buffer lives on globalThis because os_write and the two declarations are
+	// emitted as inline bodies of one bundle.
+	testing_capture_begin: () => 'globalThis.__testCap = "";',
+	testing_capture_end: () =>
+		'const __cap = globalThis.__testCap ?? ""; globalThis.__testCap = null; return __cap;',
 	fmt_ptr_id: ([v]) =>
 		`if (${v} === null || ${v} === undefined || (typeof ${v} !== "object" && typeof ${v} !== "function")) return 0n; const t = (globalThis.__fmtptr ??= { m: new WeakMap(), n: 1 }); let id = t.m.get(${v}); if (!id) { id = t.n++; t.m.set(${v}, id); } return BigInt(id);`,
 	fmt_host_type: ([v]) =>

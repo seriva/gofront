@@ -455,3 +455,36 @@ func BenchmarkX(b *testing.B) {
 		},
 	);
 });
+
+section("testing — output capture");
+
+test("CaptureBegin and CaptureEnd buffer stdout writes and return the text", async () => {
+	await onBothTargets(
+		`import (
+	"fmt"
+	"os"
+	"testing"
+)
+func TestCapture(t *testing.T) {
+	testing.CaptureBegin()
+	fmt.Println("captured line")
+	os.Stdout.WriteString("more text\\n")
+	fmt.Fprintln(os.Stderr, "stderr line")
+	got := testing.CaptureEnd()
+	want := "captured line\\nmore text\\n"
+	if got != want {
+		t.Errorf("capture = %s, want %s", got, want)
+	}
+	fmt.Println("after capture")
+}
+`,
+		{},
+		(r, target) => {
+			assertEqual(r.exitCode, 0, target);
+			assert(!r.stdout.includes("captured line"), `${target}: ${r.stdout}`);
+			assert(!r.stdout.includes("more text"), `${target}: ${r.stdout}`);
+			assertContains(r.stderr, "stderr line", `${target}: ${r.stderr}`);
+			assertContains(r.stdout, "after capture", `${target}: ${r.stdout}`);
+		},
+	);
+});

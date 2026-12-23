@@ -33,6 +33,20 @@ func nanotime() int64
 //gofront:intrinsic testing_match
 func match(pattern, s string) bool
 
+// CaptureBegin starts buffering the writes to standard output: everything
+// written to os.Stdout, and everything fmt prints to it, is kept in a buffer
+// instead of reaching the host. The driver for Example functions uses it;
+// tests do not call it.
+//
+//gofront:intrinsic testing_capture_begin
+func CaptureBegin()
+
+// CaptureEnd stops the buffering and returns the text written to standard
+// output since CaptureBegin. Writes made after it reach the host again.
+//
+//gofront:intrinsic testing_capture_end
+func CaptureEnd() string
+
 // TB is the interface common to T and B.
 type TB interface {
 	Attr(key, value string)

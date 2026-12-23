@@ -2988,6 +2988,10 @@ function ${P}imports(stringTable, extraEnv, tag, write, toStderr, panicConvert) 
 	// (the table the JS body of that intrinsic uses).
 	globalThis.__fmtptr = { m: new WeakMap(), n: 1 };
 	let lineBuf = "";
+	// The Example output capture: while a capture is open, os_write appends
+	// fd 1 writes here instead of printing them; testing_capture_end returns
+	// the buffer and closes it.
+	let capBuf = null;
 	const late = { exports: null };
 	// Go separates operands with a space unconditionally, so track whether the
 	// current line already holds an operand (an empty string leaves lineBuf empty).
@@ -3097,6 +3101,7 @@ function ${P}imports(stringTable, extraEnv, tag, write, toStderr, panicConvert) 
 		"str_has_prefix": (s, pre) => ((s ?? "").startsWith(pre ?? "") ? 1 : 0),
 		"str_has_suffix": (s, suf) => ((s ?? "").endsWith(suf ?? "") ? 1 : 0),
 		"os_write": (fd, s) => {
+			if (fd === 1 && capBuf !== null) { capBuf += s ?? ""; return; }
 			if (fd === 2 && toStderr && typeof process !== "undefined" && process.stderr?.write) { process.stderr.write(s ?? ""); return; }
 			lineBuf += s ?? "";
 			const nl = lineBuf.lastIndexOf("\\n");
@@ -3116,6 +3121,8 @@ function ${P}imports(stringTable, extraEnv, tag, write, toStderr, panicConvert) 
 		"unicode_to_lower": (r) => { ${unicodeToLowerJs("r")} },
 		"testing_nanotime": () => performance.now() * 1e6,
 		"testing_match": (p, s) => new RegExp(p ?? "").test(s ?? "") ? 1 : 0,
+		"testing_capture_begin": () => { capBuf = ""; },
+		"testing_capture_end": () => { const s = capBuf ?? ""; capBuf = null; return s; },
 		"fmt_ptr_id": (o) => pid(o),
 		"print_text": (v, form) => printText(v, form),
 		"slice_text": (l, c, o) => sliceText(l, c, o),
