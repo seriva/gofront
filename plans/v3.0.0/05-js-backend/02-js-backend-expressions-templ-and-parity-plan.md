@@ -60,58 +60,51 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 
 ## Implementation Tasks
 
-### Phase 1: Expressions — scalars, composites & calls
-- [ ] Task 1.1: Port literals, idents, boxed vars, unary/binary/shift ops (`BigInt`, `float32`, `complex`)
+- [ ] Task 1: Port literals, idents, boxed vars, unary/binary/shift ops (`BigInt`, `float32`, `complex`)
   - Files: `internal/backend/js/expressions.go`
   - Test: `internal/backend/js/expressions_test.go`
   - Done when: zero strict-mode octal `SyntaxError`s and exact scalar semantics
-- [ ] Task 1.2: Port selectors, promoted fields, indexing, slicing & composite literals (incl. blank fields)
+- [ ] Task 2: Port selectors, promoted fields, indexing, slicing & composite literals (incl. blank fields)
   - Files: `internal/backend/js/composites.go`
   - Test: `internal/backend/js/composites_test.go` (blank `_` eval-and-discard, slice sharing, keyed named slices, `//go:embed`)
   - Done when: matches `src/backend/js/expressions.js`
-- [ ] Task 1.3: Port function/method/interface/builtin calls & in-place owned `append`
+- [ ] Task 3: Port function/method/interface/builtin calls & in-place owned `append`
   - Files: `internal/backend/js/calls.go`
   - Test: `internal/backend/js/calls_test.go` (owned vs shared `append`, builtins, nil receivers)
   - Done when: `go test ./internal/backend/js -run 'Expr|Comp|Calls'` passes
-
-### Phase 2: Expressions — generics, assertions, interop & facade calls
-- [ ] Task 2.1: Port conversions, assertions, `any` boxing & runtime-dispatched generic ops
+- [ ] Task 4: Port conversions, assertions, `any` boxing & runtime-dispatched generic ops
   - Files: `internal/backend/js/generics_emit.go`
   - Test: `internal/backend/js/generics_emit_test.go` (`[N]T(s)`, `(*[N]T)(s)`, `T(src)`, generic builtins, nil-`any`)
   - Done when: matches JS generic runtime dispatch
-- [ ] Task 2.2: Port `.d.ts` host calls, optional args, `__hva` spread, `WeakMap` tagging & `await`
+- [ ] Task 5: Port `.d.ts` host calls, optional args, `__hva` spread, `WeakMap` tagging & `await`
   - Files: `internal/backend/js/interop.go`
   - Test: `internal/backend/js/interop_test.go`
   - Done when: emits cleanly for `example/preact` and `example/webgl`
-- [ ] Task 2.3: Port JS consumer calls into `wasm` package facades
+- [ ] Task 6: Port JS consumer calls into `wasm` package facades
   - Files: `internal/backend/js/facade_calls.go`
   - Test: `internal/backend/js/facade_calls_test.go` (live `__get_X`/`__set_X`, `&w.X`, named non-struct method owners, compared against JS compiler output)
   - Done when: `go test -race ./internal/backend/js` passes
-
-### Phase 3: `.templ` & `gom` reactive signal codegen
-- [ ] Task 3.1: Port HTML elements, attrs, text escaping, `css`, children, `@component` & `@templ.Raw`
+- [ ] Task 7: Port HTML elements, attrs, text escaping, `css`, children, `@component` & `@templ.Raw`
   - Files: `internal/backend/js/templ.go`
   - Test: `internal/backend/js/templ_test.go`
   - Done when: matches `src/backend/js/templ.js`
-- [ ] Task 3.2: Port `TemplIf`/`TemplFor`/`TemplSwitch` + `gom.Signal`/`Computed` updates
+- [ ] Task 8: Port `TemplIf`/`TemplFor`/`TemplSwitch` + `gom.Signal`/`Computed` updates
   - Files: `internal/backend/js/templ.go`
   - Test: `internal/backend/js/templ_signals_test.go` (surgical updates, effect disposal)
   - Done when: matches `src/backend/js/templ.js`
-- [ ] Task 3.3: Compile `example/templ` and `example/gom` through JS emitter
+- [ ] Task 9: Compile `example/templ` and `example/gom` through JS emitter
   - Files: `internal/backend/js/templ_integration_test.go`
   - Test: `go test ./internal/backend/js -run Templ`
   - Done when: both examples emit valid JS with zero errors
-
-### Phase 4: End-to-end JS target wiring, parity & E2E gate
-- [ ] Task 4.1: Wire `EmitJS` into `internal/link/stdlib.go` / `internal/compiler` and `compileJs`/`compileFiles` in `internal/daemon` & `test/unit/helpers.js`
+- [ ] Task 10: Wire `EmitJS` into `internal/link/stdlib.go` / `internal/compiler` and `compileJs`/`compileFiles` in `internal/daemon` & `test/unit/helpers.js`
   - Files: `internal/link/stdlib.go`, `internal/compiler/compiler.go`, `internal/daemon/handlers.go`, `test/unit/helpers.js`, `test/unit/compiler/go-js-parity.test.js`
   - Test: `node test/unit/run.js compiler/go-js-parity.test.js`
   - Done when: `GOFRONT_COMPILER=go` compiles & executes JS programs and JS cases of `stdlib-go.test.js` pass
-- [ ] Task 4.2: Run ALL JS-target unit tests under `GOFRONT_COMPILER=both`
+- [ ] Task 11: Run ALL JS-target unit tests under `GOFRONT_COMPILER=both`
   - Files: `test/unit/compiler/go-js-parity.test.js`
   - Test: `GOFRONT_COMPILER=both node test/unit/run.js language/ builtins/ stdlib/ types/ compiler/`
   - Done when: 100% pass rate apart from `test/unit/go-divergences.json` entries
-- [ ] Task 4.3: Run JS differential fuzzer, bundle-size budgets & 5 Playwright E2E specs
+- [ ] Task 12: Run JS differential fuzzer, bundle-size budgets & 5 Playwright E2E specs
   - Files: `test/fuzz/gofront-run.js`
   - Test: `GOFRONT_COMPILER=go node test/fuzz/difffuzz.js --targets js`, `GOFRONT_COMPILER=go node test/perf/bundle-size.js`, `npx playwright test simple.spec.js preact.spec.js gom.spec.js templ.spec.js webgl.spec.js`
   - Done when: zero fuzz mismatches, budgets green, all 5 Playwright specs pass

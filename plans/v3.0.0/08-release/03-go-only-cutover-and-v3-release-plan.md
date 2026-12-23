@@ -61,56 +61,51 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 
 ## Implementation Tasks
 
-### Phase 1: Test harness & scripts cutover to Go-only
-- [ ] Task 1.1: Switch `test/unit/helpers.js` and `test/fuzz/gofront-run.js` to Go unconditionally; remove parity-only scaffolding
+- [ ] Task 1: Switch `test/unit/helpers.js` and `test/fuzz/gofront-run.js` to Go unconditionally; remove parity-only scaffolding
   - Files: `test/unit/helpers.js`, `test/fuzz/gofront-run.js`, delete `test/unit/go-divergences.json`, `test/unit/go-divergences.js` & `test/unit/side-tables-json.js`
   - Test: fold any remaining divergence entries into plain expected values/golden files, then run `node test/unit/run.js`
   - Done when: zero references to legacy JS compiler, `GOFRONT_COMPILER`, `GOFRONT_PARITY_STAGE`, `GOFRONT_FREEZE_AST`, `keepSideTables`, or `test/unit/go-divergences.json` remain in unit/fuzz harnesses
-- [ ] Task 1.2: Switch `scripts/build-examples.js`, `scripts/run-test-tail.js`, and `test/perf/*.js` to Go unconditionally
-  - Files: `scripts/build-examples.js`, `scripts/run-test-tail.js`, `test/perf/*.js` (`test/perf/cli-speed.js` switches to its recorded JS baseline from `08-release/01` Task 3.4)
+- [ ] Task 2: Switch `scripts/build-examples.js`, `scripts/run-test-tail.js`, and `test/perf/*.js` to Go unconditionally
+  - Files: `scripts/build-examples.js`, `scripts/run-test-tail.js`, `test/perf/*.js` (`test/perf/cli-speed.js` switches to its recorded JS baseline from `08-release/01` Task 10)
   - Test: `node scripts/build-examples.js && node scripts/run-test-tail.js && npm run test:e2e`
   - Done when: all build, perf, tail, and E2E scripts invoke the Go binary/daemon with zero JS-compiler fallback
-- [ ] Task 1.3: Audit and retire white-box JS tests in `test/unit/compiler/` and `test/unit/parser/` (~39 files importing `src/`)
+- [ ] Task 3: Audit and retire white-box JS tests in `test/unit/compiler/` and `test/unit/parser/` (~39 files importing `src/`)
   - Files: white-box files under `test/unit/compiler/` and `test/unit/parser/` (keep every behavioral/execution test)
   - Test: record coverage mapping verifying every deleted file's assertions live in Go `*_test.go` or black-box Node tests; `node test/unit/run.js compiler/ parser/` passes
   - Done when: zero files under `test/unit/compiler/` or `test/unit/parser/` import from `src/`
-- [ ] Task 1.4: Audit and retire white-box JS tests in `test/unit/types/`, `test/unit/wasm/`, and `test/unit/cli/` (~38 files importing `src/`)
+- [ ] Task 4: Audit and retire white-box JS tests in `test/unit/types/`, `test/unit/wasm/`, and `test/unit/cli/` (~38 files importing `src/`)
   - Files: white-box files under `test/unit/types/`, `test/unit/wasm/`, and `test/unit/cli/` (keep every behavioral/execution test)
   - Test: record coverage mapping verifying every deleted file's assertions live in Go `*_test.go` or black-box Node tests; `node test/unit/run.js types/ wasm/ cli/` passes
   - Done when: zero files under `test/unit/types/`, `test/unit/wasm/`, or `test/unit/cli/` import from `src/`
-- [ ] Task 1.5: Audit and retire remaining white-box JS tests (`builtins/`, `language/`, `stdlib/`, `fixtures/`, `helpers.js`)
+- [ ] Task 5: Audit and retire remaining white-box JS tests (`builtins/`, `language/`, `stdlib/`, `fixtures/`, `helpers.js`)
   - Files: remaining white-box files under `test/unit/` importing `src/` (keep every behavioral/execution test)
   - Test: record coverage mapping verifying every deleted file's assertions live in Go `*_test.go` or black-box Node tests; `node test/unit/run.js` passes
   - Done when: zero test files anywhere under `test/unit/` import from `src/`
-- [ ] Task 1.6: Update `npm test` & `test/unit/fast-tier.json`
+- [ ] Task 6: Update `npm test` & `test/unit/fast-tier.json`
   - Files: `package.json`, `test/unit/fast-tier.json`
   - Test: `npm test` runs `go test . ./cmd/... ./internal/... && node test/unit/run.js && node scripts/run-test-tail.js`
   - Done when: `npm test` passes completely with zero stale fast-tier entries
-
-### Phase 2: Remove legacy JS compiler & update quality gates
-- [ ] Task 2.1: Delete legacy JS compiler files under `src/`
+- [ ] Task 7: Delete legacy JS compiler files under `src/`
   - Files: delete `src/` (after confirming zero remaining imports across `bin/`, `helpers/`, `scripts/`, `test/`)
   - Test: `go test . ./cmd/... ./internal/... && npm test && npm run build`
   - Done when: repo builds and tests cleanly with zero JS compiler code
-- [ ] Task 2.2: Update `.sentrux/rules.toml`, `scripts/check-layers.js`, `lefthook.yml`, and `package.json` `check`
+- [ ] Task 8: Update `.sentrux/rules.toml`, `scripts/check-layers.js`, `lefthook.yml`, and `package.json` `check`
   - Files: `.sentrux/rules.toml`, `scripts/check-layers.js`, `lefthook.yml`, `package.json`
   - Test: `npm run check && lefthook run pre-commit`
   - Done when: gates cover Go (`gofmt`, `go vet`, `scripts/check-go-layers.js`), `stdlib/` (Sentrux), Biome (`bin/`, `helpers/`, `scripts/`, `test/`), and `gofront check example/...`
-- [ ] Task 2.3: Update `test/unit/compiler/plan-paths.test.js` for the Go-only repo layout
+- [ ] Task 9: Update `test/unit/compiler/plan-paths.test.js` for the Go-only repo layout
   - Files: `test/unit/compiler/plan-paths.test.js`
   - Test: `node test/unit/run.js compiler/plan-paths.test.js`
   - Done when: plan-paths test passes cleanly
-
-### Phase 3: Documentation, `AGENTS.md`, `README.md` & `CHANGELOG.md` for v3.0.0
-- [ ] Task 3.1: Update `docs/architecture.md` and `docs/usage.md`
+- [ ] Task 10: Update `docs/architecture.md` and `docs/usage.md`
   - Files: `docs/architecture.md`, `docs/usage.md`
   - Test: verify every documented flag, embedded `stdlib/`, `@gofront/*` package, and `GOFRONT_BINARY_PATH` matches actual behavior; `docs/usage.md` states which commands still need Node when the binary is used without npm (GitHub Release asset or `GOFRONT_BINARY_PATH`): `gofront test` (runs bundles in Node/`jsdom`, Node 22.13+ for JS and 25+ for WASM), `prep`/`vendor` (`helpers/vendor.mjs`), and the `binaryen` fallback for `--wasm-opt`; `build` (both JS and WASM, per locked `07-wasm-backend/04` option (a))/`check`/`dev`/`init` run with zero Node dependency
   - Done when: zero stale Node-compiler instructions remain
-- [ ] Task 3.2: Update `AGENTS.md` (Part 2) and `README.md`
+- [ ] Task 11: Update `AGENTS.md` (Part 2) and `README.md`
   - Files: `AGENTS.md`, `README.md`
   - Test: run every command listed in `AGENTS.md` Part 2 and `README.md`
   - Done when: docs match the Go+thin-Node repository
-- [ ] Task 3.3: Bump `package.json` to `3.0.0` and write `CHANGELOG.md` `3.0.0` release entry
+- [ ] Task 12: Bump `package.json` to `3.0.0` and write `CHANGELOG.md` `3.0.0` release entry
   - Files: `package.json`, `CHANGELOG.md`
   - Test: `node scripts/stage-npm-packages.js --check && npm run check`
   - Done when: `CHANGELOG.md` has plain-prose `3.0.0` release notes including **Breaking:** entries for retired internal `src/` imports and any platform/Node notes

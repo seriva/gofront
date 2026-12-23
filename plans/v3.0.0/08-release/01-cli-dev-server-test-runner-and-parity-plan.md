@@ -19,7 +19,7 @@ Complete `internal/cli` with:
 - `go test -race ./internal/cli/... ./cmd/gofront/...` passes.
 - `node test/unit/run.js cli/go-cli-parity.test.js` passes across all 17 `test/unit/cli/*.test.js` scenarios.
 - `GOFRONT_GO_BIN=<built-binary> node test/perf/dev-rebuild.js` meets every case's gate (`35 ms` `gom`/`simple`, `180 ms` `hybrid`).
-- **Release speed target met** (Task 3.4, roadmap *Why & success measure*): cold `gofront check example/...` and cold `gofront build` of each `example/` project are at least 3× faster with the Go binary than with the JS CLI (`node src/index.js`, still present until `08-release/03`).
+- **Release speed target met** (Task 10, roadmap *Why & success measure*): cold `gofront check example/...` and cold `gofront build` of each `example/` project are at least 3× faster with the Go binary than with the JS CLI (`node src/index.js`, still present until `08-release/03`).
 - All 6 examples build and parse-check cleanly with the Go binary, and `npm run test:e2e` passes all 8 specs with zero `pageerror` or `console.error`.
 
 ---
@@ -67,48 +67,43 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 
 ## Implementation Tasks
 
-### Phase 1: Pure-Go `dev` server & incremental file watcher
-- [ ] Task 1.1: Port `dev_server.go` (HTTP static/SPA, SSE `/_gofront/events`, error overlay replay, CSS hot-update)
+- [ ] Task 1: Port `dev_server.go` (HTTP static/SPA, SSE `/_gofront/events`, error overlay replay, CSS hot-update)
   - Files: `internal/cli/dev_server.go`
   - Test: `internal/cli/dev_server_test.go` (mirrors `test/unit/cli/dev-server.test.js`, 403 traversal/symlink, 405 methods, `EADDRINUSE`)
   - Done when: `go test -race ./internal/cli -run DevServer` passes
-- [ ] Task 1.2: Implement cross-platform pure-Go stat watcher (`watcher.go`) & `dev.go`
+- [ ] Task 2: Implement cross-platform pure-Go stat watcher (`watcher.go`) & `dev.go`
   - Files: `internal/cli/watcher.go`, `internal/cli/dev.go`
   - Test: `internal/cli/watcher_test.go` (mirrors `dev-server-embed.test.js`, `incremental-build.test.js`)
   - Done when: watches `.go`, `.templ`, `.d.ts`, `//go:embed`, CSS, and assets without CGo
-- [ ] Task 1.3: Add `devBuild` daemon RPC & run `test/perf/dev-rebuild.js` against Go
+- [ ] Task 3: Add `devBuild` daemon RPC & run `test/perf/dev-rebuild.js` against Go
   - Files: `internal/daemon/handlers.go`, `test/perf/dev-rebuild.js`
   - Test: `GOFRONT_GO_BIN=<built-binary> node test/perf/dev-rebuild.js`
   - Done when: all 3 `CASES` pass their gates (`35 ms` `gom`/`simple`, `180 ms` `hybrid`)
-
-### Phase 2: `gofront test` runner & `prep`/`vendor` helper
-- [ ] Task 2.1: Port `test_runner.go` (`Test`, `Benchmark`, `Example`, `TestMain`, `x_test`, `--dom`, dual-target `both`)
+- [ ] Task 4: Port `test_runner.go` (`Test`, `Benchmark`, `Example`, `TestMain`, `x_test`, `--dom`, dual-target `both`)
   - Files: `internal/cli/test_runner.go`
   - Test: `internal/cli/test_runner_test.go` (mirrors `test/unit/cli/test-runner.test.js`)
   - Done when: `gofront test --dom example/...` passes via the Go binary
-- [ ] Task 2.2: Extract `helpers/vendor.mjs` from `src/cli/vendor.js` & add `internal/cli/vendor.go`
+- [ ] Task 5: Extract `helpers/vendor.mjs` from `src/cli/vendor.js` & add `internal/cli/vendor.go`
   - Files: `helpers/vendor.mjs`, `internal/cli/vendor.go`
   - Test: `internal/cli/vendor_test.go` (mirrors `test/unit/cli/prep.test.js`)
   - Done when: `gofront prep example/preact` produces a valid `vendor.js`
-- [ ] Task 2.3: Wire `cmd/gofront/main.go` to dispatch every subcommand & `--daemon`
+- [ ] Task 6: Wire `cmd/gofront/main.go` to dispatch every subcommand & `--daemon`
   - Files: `cmd/gofront/main.go`
   - Test: `cmd/gofront/main_test.go` (all subcommands, `--version`, `--help`, exit codes `0`/`1`/`2`)
   - Done when: `cmd/gofront/main.go` contains only dispatch and exit codes
-
-### Phase 3: Full CLI parity & E2E gate
-- [ ] Task 3.1: Add `test/unit/cli/go-cli-parity.test.js` covering all 17 CLI test scenarios
+- [ ] Task 7: Add `test/unit/cli/go-cli-parity.test.js` covering all 17 CLI test scenarios
   - Files: `test/unit/cli/go-cli-parity.test.js`
   - Test: `node test/unit/run.js cli/go-cli-parity.test.js`
   - Done when: every subcommand, exit code, and flag rule matches the JS CLI
-- [ ] Task 3.2: Build all 6 examples with Go binary & parse-check minified outputs
+- [ ] Task 8: Build all 6 examples with Go binary & parse-check minified outputs
   - Files: `scripts/build-examples.js` (optional `GOFRONT_GO_BIN` support)
   - Test: `GOFRONT_GO_BIN=<built-binary> npm run build`
   - Done when: all 6 examples build and parse-check cleanly
-- [ ] Task 3.3: Run full Playwright E2E suite against Go-built examples
+- [ ] Task 9: Run full Playwright E2E suite against Go-built examples
   - Files: `playwright.config.js` (unchanged unless needed)
   - Test: `npm run test:e2e`
   - Done when: all 8 E2E specs pass with zero `pageerror` or `console.error`
-- [ ] Task 3.4: Release speed gate — Go binary vs JS CLI
+- [ ] Task 10: Release speed gate — Go binary vs JS CLI
   - Files: `test/perf/cli-speed.js` (new; deleted with `src/` in `08-release/03` or switched to a recorded JS baseline)
   - Test: for `check example/...` and `build` of each of the 6 examples: median of 5 cold runs, fresh process each, wall time including process start, `gofront` (Go binary via `GOFRONT_GO_BIN`) vs `node src/index.js`, same machine and inputs; outputs compared byte for byte in the same run; record the JS medians in `test/perf/cli-speed.baseline.json` so the gate keeps working after `08-release/03` deletes `src/`
   - Done when: every case is at least 3× faster with Go (roadmap *Why & success measure*), or the shortfall and the user's decision are recorded in the roadmap before `08-release/02` starts

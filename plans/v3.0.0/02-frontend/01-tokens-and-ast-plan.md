@@ -199,40 +199,35 @@ Field sets come from the JS constructors (`src/parser/*.js`; `src/parser/templ.j
 
 Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01-prep/04` *Go package pattern*).
 
-### Phase 1: `internal/token`
-- [ ] Task 1.1: `Pos`, `UTF16Len`, `Kind` for every `T.*`, `String`/`MarshalText`, `LookupIdent`
+- [ ] Task 1: `Pos`, `UTF16Len`, `Kind` for every `T.*`, `String`/`MarshalText`, `LookupIdent`
   - Files: `internal/token/token.go`
   - Test: `internal/token/token_test.go` (every `T.*` string from `src/lexer/tokens.js`, every keyword of `KEYWORDS` round-trips, non-keywords → IDENT, `UTF16Len` for ASCII/BMP/astral, `json.Marshal` of a `Kind` is the JS string)
   - Done when: `go test -v ./internal/token` passes
-- [ ] Task 1.2: templ `Kind`s, `IsVoidElement`, `Token`/`Element`/`Attr`/`ValueKind`, `MarshalParityJSON`
+- [ ] Task 2: templ `Kind`s, `IsVoidElement`, `Token`/`Element`/`Attr`/`ValueKind`, `MarshalParityJSON`
   - Files: `internal/token/templ_token.go`, `internal/token/json.go`
   - Test: `internal/token/templ_token_test.go` (17 `TT.*` strings, 14 void tags, parity JSON for each `ValueKind`, a nameless `ref` attr, `rune`/`raw` present only when set, `"\xff"` → `"\udcff"`, `"\xc3\xa9"` → `"é"`)
   - Done when: `go test -count=5 -v ./internal/token` passes
-
-### Phase 2: `internal/ast` core, declarations & type nodes
-- [ ] Task 2.1: `Node` and marker interfaces, shared position base, `Directives` and its types (`TargetDirective`, `LineDirective`, `EmbedDirective`, `EmbedRef`), `IntrinsicAt`/`NativeAt`
+- [ ] Task 3: `Node` and marker interfaces, shared position base, `Directives` and its types (`TargetDirective`, `LineDirective`, `EmbedDirective`, `EmbedRef`), `IntrinsicAt`/`NativeAt`
   - Files: `internal/ast/ast.go`, `internal/ast/directives.go`
   - Test: `internal/ast/directives_test.go` (sorted lookup, missing line, forwarded entry); `node scripts/check-go-layers.js` passes for `internal/ast` → `internal/token`
   - Done when: `go test -v ./internal/ast` and `node scripts/check-go-layers.js` pass
-- [ ] Task 2.2: the 10 declaration kinds incl. `Program` (`Source`, `UnclaimedEmbeds`), `ImportSpec` (`Pos` + `PathPos`), `VarSpec` (`Embeds`)
+- [ ] Task 4: the 10 declaration kinds incl. `Program` (`Source`, `UnclaimedEmbeds`), `ImportSpec` (`Pos` + `PathPos`), `VarSpec` (`Embeds`)
   - Files: `internal/ast/decls.go`
   - Test: `internal/ast/decls_test.go` (each kind's `Kind()` string, `Pos()`/`End()`, `Decl` conformance)
   - Done when: `go test -v ./internal/ast` passes
-- [ ] Task 2.3: the 13 type-node kinds
+- [ ] Task 5: the 13 type-node kinds
   - Files: `internal/ast/types.go`
   - Test: `internal/ast/types_test.go` (each kind's `Kind()`, interface conformance incl. kinds that are both `TypeNode` and `Expr`)
   - Done when: `go test -v ./internal/ast` passes
-
-### Phase 3: `internal/ast` statements, expressions, templ nodes & parity JSON
-- [ ] Task 3.1: the 14 statement kinds
+- [ ] Task 6: the 14 statement kinds
   - Files: `internal/ast/stmts.go`
   - Test: `internal/ast/stmts_test.go` (each kind's `Kind()`, `Stmt` conformance)
   - Done when: `go test -v ./internal/ast` passes
-- [ ] Task 3.2: the 18 expression kinds
+- [ ] Task 7: the 18 expression kinds
   - Files: `internal/ast/exprs.go`
   - Test: `internal/ast/exprs_test.go` (each kind's `Kind()`, `Expr` conformance, `AwaitExpr`)
   - Done when: `go test -v ./internal/ast` passes
-- [ ] Task 3.3: the 9 templ kinds, `MarshalParityJSON`, `MarshalDirectivesJSON`
+- [ ] Task 8: the 9 templ kinds, `MarshalParityJSON`, `MarshalDirectivesJSON`
   - Files: `internal/ast/templ.go`, `internal/ast/json.go`
   - Test: `internal/ast/json_test.go` (a table with one node of each of the 64 kinds serializes with `kind` first and its JS key names; directives JSON shape matches the JS side channels; `-count=5` byte-identical)
   - Done when: `go test -race -count=5 -v ./internal/ast` and `node scripts/check-go-layers.js` pass

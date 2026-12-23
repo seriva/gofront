@@ -40,7 +40,7 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 | Current npm package | `package.json` ships `"files": ["src/", "stdlib/"]`, `"bin": { "gofront": "src/index.js" }`, zero `dependencies`, optional `binaryen` | Read of `package.json` |
 | CI matrix | `.github/workflows/ci.yml` tests on `ubuntu-latest` only; `publish` runs a single `npm publish --access public` | Read of `.github/workflows/ci.yml` |
 | GitHub Pages job | `build-pages` runs `npm run build` and copies `example/preact/{index.html,app.js,vendor.js}` | Read of `.github/workflows/ci.yml` |
-| npm scope | Ownership of the `@gofront` npm scope (org or user) has **not** been verified; confirm before Phase 2 publish (swappable via single `PKG_SCOPE` constant) | Not probed (external registry) |
+| npm scope | Ownership of the `@gofront` npm scope (org or user) has **not** been verified; confirm before staging/publish (Tasks 5, 8) (swappable via single `PKG_SCOPE` constant) | Not probed (external registry) |
 | Go package pattern | `go test ./...` from the repo root loads `example/`, `stdlib/`, and `test/unit/fixtures/` and fails; every command uses `. ./cmd/... ./internal/...` (`01-prep/04`) | Verified by `01-prep/04` review |
 
 ---
@@ -125,44 +125,39 @@ Execution: sets `GOFRONT_HELPERS_DIR` to `fileURLToPath(new URL("../helpers", im
 
 ## Implementation Tasks
 
-### Phase 1: Thin npm launcher & JS ecosystem helpers
-- [ ] Task 1.1: Create `bin/gofront.js` cross-platform launcher
+- [ ] Task 1: Create `bin/gofront.js` cross-platform launcher
   - Files: `bin/gofront.js`
   - Test: `test/unit/cli/launcher.test.js` (all 6 tuples, Windows `.exe`, `GOFRONT_BINARY_PATH`, `GOFRONT_HELPERS_DIR`, dev fallback, missing-package error message, exit-code forwarding)
   - Done when: `node test/unit/run.js cli/launcher.test.js` passes
-- [ ] Task 1.2: Add `helpers/wasm-opt.mjs` and finalize `helpers/vendor.mjs` JSON contract
+- [ ] Task 2: Add `helpers/wasm-opt.mjs` and finalize `helpers/vendor.mjs` JSON contract
   - Files: `helpers/wasm-opt.mjs`, `helpers/vendor.mjs`, `internal/backend/wasm/optimize.go`, `internal/cli/vendor.go`
   - Test: `go test ./internal/backend/wasm -run Optimize && go test ./internal/cli -run Vendor`
   - Done when: `gofront prep` and `gofront build --wasm-opt` work end-to-end through `bin/gofront.js`
-- [ ] Task 1.3: Verify Windows/POSIX argv & `.exe` handling in launcher tests
+- [ ] Task 3: Verify Windows/POSIX argv & `.exe` handling in launcher tests
   - Files: `test/unit/cli/launcher.test.js`
   - Test: mocked `win32`/`darwin`/`linux` × `x64`/`arm64` + spaces in binary/arg paths
   - Done when: `node test/unit/run.js cli/launcher.test.js` passes 100%
-
-### Phase 2: Cross-compile & platform-package staging scripts
-- [ ] Task 2.1: Create `scripts/build-binaries.js` and gitignore `dist/` & `npm/`
+- [ ] Task 4: Create `scripts/build-binaries.js` and gitignore `dist/` & `npm/`
   - Files: `scripts/build-binaries.js`, `.gitignore`
   - Test: `node scripts/build-binaries.js --targets=all` builds all 6 `CGO_ENABLED=0` binaries + valid SHA-256 `checksums.txt`
   - Done when: all 6 binaries exist and `sha256sum -c dist/bin/checksums.txt` passes
-- [ ] Task 2.2: Create `scripts/stage-npm-packages.js` and sync `package.json` `optionalDependencies`
+- [ ] Task 5: Create `scripts/stage-npm-packages.js` and sync `package.json` `optionalDependencies`
   - Files: `scripts/stage-npm-packages.js`, `package.json`
   - Test: `node scripts/stage-npm-packages.js && node scripts/stage-npm-packages.js --check`
   - Done when: all 6 staged `package.json` manifests match the pinned schema and `--check` exits `0`
-- [ ] Task 2.3: Rewrite `scripts/pack-smoke.js` for the staged platform + root tarballs
+- [ ] Task 6: Rewrite `scripts/pack-smoke.js` for the staged platform + root tarballs
   - Files: `scripts/pack-smoke.js`
   - Test: `node scripts/pack-smoke.js` (offline install of host + root tarballs; runs `--version`, `init`, `check`, `build`, `test`)
   - Done when: `node scripts/pack-smoke.js` exits `0` on host OS
-
-### Phase 3: Cross-OS CI matrix & npm release workflow
-- [ ] Task 3.1: Add `ubuntu-latest`, `macos-latest`, `windows-latest` `test-matrix` to `.github/workflows/ci.yml`
+- [ ] Task 7: Add `ubuntu-latest`, `macos-latest`, `windows-latest` `test-matrix` to `.github/workflows/ci.yml`
   - Files: `.github/workflows/ci.yml`
   - Test: validate YAML syntax and verify steps match `go test . ./cmd/... ./internal/...`, `npm test`, and `scripts/pack-smoke.js`
   - Done when: all 3 OS jobs are defined cleanly
-- [ ] Task 3.2: Upgrade `publish` job for ordered `@gofront/*` → `npm view` poll → `gofront --provenance` + GitHub Release assets
+- [ ] Task 8: Upgrade `publish` job for ordered `@gofront/*` → `npm view` poll → `gofront --provenance` + GitHub Release assets
   - Files: `.github/workflows/ci.yml`
   - Test: validate YAML and local `npm publish --dry-run` on staged packages
   - Done when: publish job enforces strict ordering and uploads all 6 binaries + `checksums.txt`
-- [ ] Task 3.3: Switch `build-pages` job to build with the Go binary
+- [ ] Task 9: Switch `build-pages` job to build with the Go binary
   - Files: `.github/workflows/ci.yml`
   - Test: run the exact `build-pages` commands locally against `example/preact`
   - Done when: `build-pages` produces `{index.html,app.js,vendor.js}` without legacy `src/index.js`

@@ -59,44 +59,39 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 
 ## Implementation Tasks
 
-### Phase 1: WASM IR, binary encoder & WAT printer
-- [ ] Task 1.1: Implement typed `ir.go` and `array_limit.go`
+- [ ] Task 1: Implement typed `ir.go` and `array_limit.go`
   - Files: `internal/backend/wasm/ir.go`, `internal/backend/wasm/array_limit.go`
   - Test: `internal/backend/wasm/ir_test.go` (mirrors `test/unit/wasm/ir.test.js`)
   - Done when: every IR opcode has a compact typed representation
-- [ ] Task 1.2: Port `encode.go` and `byte_writer.go`
+- [ ] Task 2: Port `encode.go` and `byte_writer.go`
   - Files: `internal/backend/wasm/encode.go`, `internal/backend/wasm/byte_writer.go`
   - Test: `internal/backend/wasm/encode_test.go` (mirrors `test/unit/wasm/encode.test.js`, `IsGoFrontWasm`, `InjectGoFrontSection`, LEB128, source map)
   - Done when: emitted bytes pass `WebAssembly.validate` when Node is available
-- [ ] Task 1.3: Port `wat.go` deterministic WAT printer
+- [ ] Task 3: Port `wat.go` deterministic WAT printer
   - Files: `internal/backend/wasm/wat.go`
   - Test: `internal/backend/wasm/wat_test.go` (mirrors `test/unit/wasm/wat.test.js`)
   - Done when: `go test ./internal/backend/wasm -run 'IR|Encode|WAT'` passes
-
-### Phase 2: Type registry, `ModuleEmitter` & prescan
-- [ ] Task 2.1: Port `types.go` canonical `wasmTypeKey` & WasmGC type builders
+- [ ] Task 4: Port `types.go` canonical `wasmTypeKey` & WasmGC type builders
   - Files: `internal/backend/wasm/types.go`
   - Test: `internal/backend/wasm/types_test.go` (recursive types, blank fields, named non-struct, nullability)
   - Done when: type keys match `src/backend/wasm/types.js`
-- [ ] Task 2.2: Port `module_emitter.go` (imports, globals, funcs, tables, data, exports)
+- [ ] Task 5: Port `module_emitter.go` (imports, globals, funcs, tables, data, exports)
   - Files: `internal/backend/wasm/module_emitter.go`
   - Test: `internal/backend/wasm/module_emitter_test.go` (section ordering, `rec` groups, `ref.func`)
   - Done when: emits valid skeleton WasmGC modules
-- [ ] Task 2.3: Port `prescan.go` (component-type prescan for `__any_eq`/`__any_hash`/dispatchers)
+- [ ] Task 6: Port `prescan.go` (component-type prescan for `__any_eq`/`__any_hash`/dispatchers)
   - Files: `internal/backend/wasm/prescan.go`
   - Test: `internal/backend/wasm/prescan_test.go`
   - Done when: discovers all required runtime dispatch types
-
-### Phase 3: Monomorphisation, method expressions, variadics & globals
-- [ ] Task 3.1: Port `monomorph.go` scoped generics specialization
+- [ ] Task 7: Port `monomorph.go` scoped generics specialization
   - Files: `internal/backend/wasm/monomorph.go`
   - Test: `internal/backend/wasm/monomorph_test.go` (mirrors `test/unit/wasm/generics.test.js` specialization)
   - Done when: specializes without mutating shared ASTs
-- [ ] Task 3.2: Port `method_expr.go` and `variadic.go`
+- [ ] Task 8: Port `method_expr.go` and `variadic.go`
   - Files: `internal/backend/wasm/method_expr.go`, `internal/backend/wasm/variadic.go`
   - Test: `internal/backend/wasm/method_variadic_test.go` (mirrors `test/unit/wasm/variadic.test.js`)
   - Done when: `go test ./internal/backend/wasm` passes specialization tests
-- [ ] Task 3.3: Port `globals.go` (const init, folded values & `//go:embed` data segments)
+- [ ] Task 9: Port `globals.go` (const init, folded values & `//go:embed` data segments)
   - Files: `internal/backend/wasm/globals.go`
   - Test: `internal/backend/wasm/globals_test.go` (mirrors `test/unit/wasm/data-section.test.js`, `simd` globals, `var a any = 1`)
   - Done when: `go test -race -count=5 ./internal/backend/wasm/...` passes

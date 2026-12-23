@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [07-dts-parser-and-resolver-plan.md](../02-frontend/07-dts-parser-and-resolver-plan.md) and needs [01-side-tables-scaffolding-plan.md](../01-prep/01-side-tables-scaffolding-plan.md) landed: the Go `Info` below mirrors the JS `src/typechecker/info.js` that `01-prep/01–03` introduces, field for field and accessor for accessor. Split from the original typechecker plan; consumes `internal/types` (`02-frontend/02`) and `internal/types/stdlib` (`02-frontend/03`). Ports ~9,700 JS LOC (measured on `ff333997`): `src/typechecker/{const-fold,constants,resolve,init-order,assignability,operators,operand-text}.js`, the registration half of `src/typechecker/index.js`, and the ~200-line closure of type helpers that `expressions.js`/`statements.js` define but these files call. Prerequisite for [02-checker-expressions-statements-and-generics-plan.md](02-checker-expressions-statements-and-generics-plan.md), which fills this plan's `exprChecker` seam and owns the rest of `index.js`. **Not executable until refined:** after v2.3.0 merges, pin exact JS function/line checklists *and* re-split each phase below into Step 4.2-sized phases (≤5 tasks, ~150–400 Go prod LOC each) ordered bottom-up over the method call graph (see *Execution readiness* gap). **Model tier:** Qwen4 (once refined).  
+**Related:** Follows [07-dts-parser-and-resolver-plan.md](../02-frontend/07-dts-parser-and-resolver-plan.md) and needs [01-side-tables-scaffolding-plan.md](../01-prep/01-side-tables-scaffolding-plan.md) landed: the Go `Info` below mirrors the JS `src/typechecker/info.js` that `01-prep/01–03` introduces, field for field and accessor for accessor. Split from the original typechecker plan; consumes `internal/types` (`02-frontend/02`) and `internal/types/stdlib` (`02-frontend/03`). Ports ~9,700 JS LOC (measured on `ff333997`): `src/typechecker/{const-fold,constants,resolve,init-order,assignability,operators,operand-text}.js`, the registration half of `src/typechecker/index.js`, and the ~200-line closure of type helpers that `expressions.js`/`statements.js` define but these files call. Prerequisite for [02-checker-expressions-statements-and-generics-plan.md](02-checker-expressions-statements-and-generics-plan.md), which fills this plan's `exprChecker` seam and owns the rest of `index.js`. **Not executable until refined:** after v2.3.0 merges, pin exact JS function/line checklists *and* re-split the tasks below into Step 4.2-sized tasks (~50–150 net prod LOC each; split into sequential plans if >15 tasks) ordered bottom-up over the method call graph (see *Execution readiness* gap). **Model tier:** Qwen4 (once refined).  
 **Release note:** Ports the core of GoFront's Go type checker — exact `go/constant` + `math/big` constant folding, scopes, package initialization order, type resolution, assignability, and operator rules — into Go with immutable side tables.  
 
 ---
@@ -11,7 +11,7 @@
 
 Build the foundational half of `internal/checker` on top of `02-frontend/02`'s `internal/types`: exact arbitrary-precision untyped constant arithmetic (`go/constant` + `math/big`), Go-worded operand formatting, the single operator operand-kind table, package `init` order, lexical/package scopes, the immutable `Info` side-table that replaces every `node._x` annotation downstream stages read, declaration registration, `resolveTypeNode` (with recursive cycle detection), constant evaluation, and assignability/conversions. Expression checking is reached only through the `exprChecker` seam, which `03-checker/02` implements.
 
-Wherever exact `go/constant` arithmetic differs from the JS checker's BigInt/float rounding, the Go test pins Go 1.26's result and the difference is listed under *Known divergences* below; `03-checker/02` Task 4.2 turns each into a `test/unit/go-divergences.json` entry once the `check` RPC lets the harness diff the checker stage. Nothing else may differ.
+Wherever exact `go/constant` arithmetic differs from the JS checker's BigInt/float rounding, the Go test pins Go 1.26's result and the difference is listed under *Known divergences* below; `03-checker/02` Task 11 turns each into a `test/unit/go-divergences.json` entry once the `check` RPC lets the harness diff the checker stage. Nothing else may differ.
 
 **Done means:**
 - `go test -race -count=5 ./internal/checker/...` passes with deterministic diagnostics order, with `exprChecker` served by the test fake in `internal/checker/fake_exprs_test.go` (no `03-checker/02` code needed to compile or test).
@@ -43,7 +43,7 @@ Baseline commit: `main` `ff333997` (2026-12-20). Reviewed 2026-12-20; probes run
 |---|---|---|
 | Files covered | `const-fold.js` 684L, `constants.js` 784L, `resolve.js` 2,853L, `init-order.js` 428L, `assignability.js` 2,160L, `operators.js` 144L, `operand-text.js` 215L, `index.js` registration half 2,248L (of 3,032L) + ~200L helper closure ≈ 9,700L. The old "~7,700 JS LOC" undercounted (the eight whole files sum to 10,300L) | `wc -l src/typechecker/*.js` |
 | `index.js` ownership | Lines 989–1042 (embed) and 2303–3032 (templ/css, intrinsic/native, `checkFuncDecl`/`checkMethodDecl`/`checkVarDecl`) call `checkExpr` (2325, 2386, 2929, 2956, 2983), `checkBlock` (2689), `_isTerminating` (2703), `_checkCaseValue` (2388), `_checkForStmt` (2401), `_checkAssignCommaOkMap` (2959), `_isConstExpr` (2994): all `03-checker/02` code → owned by `03-checker/02` | `grep -n 'this\.(checkExpr\|checkBlock\|…)(' src/typechecker/index.js` |
-| Execution readiness | 9,700 JS LOC in 4 phases is ~10× the Step 4.2 phase budget. `resolve.js`, `constants.js`, `assignability.js` and `index.js` are mixins of one `TypeChecker` class and call each other (resolve→constants `_constValue`/`_constIntValue`/`_nonIntegerConst`/`_earlyExprType`; constants→resolve `resolveTypeNode`/`resolveType`/`_resolveFuncTypeNode`; resolve→assignability `implements`/`_resolvedTypeParamConstraint`; constants→assignability `_checkShiftContext`/`_isInterfaceType`/`_rejectUntypedNil`/`_untypedConstText`; assignability→resolve 5 methods). A per-file task split cannot compile task by task; the refinement must order tasks over the method call graph (one strongly connected component per task) | `this.<m>(` cross-reference of method definitions per file |
+| Execution readiness | 9,700 JS LOC in 11 tasks exceeds the Step 4.2 per-task budget (~50–150 net prod LOC). `resolve.js`, `constants.js`, `assignability.js` and `index.js` are mixins of one `TypeChecker` class and call each other (resolve→constants `_constValue`/`_constIntValue`/`_nonIntegerConst`/`_earlyExprType`; constants→resolve `resolveTypeNode`/`resolveType`/`_resolveFuncTypeNode`; resolve→assignability `implements`/`_resolvedTypeParamConstraint`; constants→assignability `_checkShiftContext`/`_isInterfaceType`/`_rejectUntypedNil`/`_untypedConstText`; assignability→resolve 5 methods). A per-file task split cannot compile task by task; the refinement must order tasks over the method call graph (one strongly connected component per task) | `this.<m>(` cross-reference of method definitions per file |
 | v2.3.0 overlap | v2.3.0 Plans 05–07 (still open) modify `index.js`, `resolve.js`, `constants.js`, `const-fold.js`, `assignability.js`, and add the `print-operand` module (owned by `03-checker/02`). Pin JS line ranges after they merge | grep of `src/typechecker/` paths in `plans/v2.3.0/0[5-7]*.md` |
 
 ### Root: forward dependency on `03-checker/02` code
@@ -80,7 +80,7 @@ On `ff333997` the JS checker accepts most of these; v2.3.0 06-hardening-2 (rows 
 |---|---|---|
 | Float conversions | None at the checker: `float64(1<<64)`, `float64(1<<63)`, `float64(1e20)`, `float32(1<<100)`, `0.1+0.2 == 0.3` print the same on JS as on Go 1.26. (The v2.3.0 06 bug for these is in WASM emission, not folding) | probe `p1` (`node <out>.js` vs `go run`) |
 | `s[1<<70]`, `[1<<70]int` | JS `OK` on `ff333997`; Go `1 << 70 (untyped int constant 1180591620717411303424) overflows int` / `invalid array length 1 << 70 (…)`. Index form → `03-checker/02` `checkConstIndex` (v2.3.0 06 R12); array-length form → this plan's `resolve.go`; representability → `const_fold.go` | probes `p2`, `p3` |
-| Shift/precision bounds | JS `MAX_SHIFT = 4096n` leaves larger shifts to the runtime; `MAX_RAT_BITS = 4096` approximates huge floats as `{m, e}`. `go/constant` has neither limit; measure in Task 1.1 and list each difference here | `src/typechecker/const-fold.js:29-35` |
+| Shift/precision bounds | JS `MAX_SHIFT = 4096n` leaves larger shifts to the runtime; `MAX_RAT_BITS = 4096` approximates huge floats as `{m, e}`. `go/constant` has neither limit; measure in Task 1 and list each difference here | `src/typechecker/const-fold.js:29-35` |
 
 ---
 
@@ -89,7 +89,7 @@ On `ff333997` the JS checker accepts most of these; v2.3.0 06-hardening-2 (rows 
 ### 1. Architecture & Design Decisions
 - **Leaf modules first:** `const_fold.go`, `operand_text.go`, `operators.go`, and `init_order.go` depend only on `internal/types`/`internal/ast` and each other (`operand-text.js` → `const-fold.js`; `operators.js`, `init-order.js` → `types.js`), so they land as pure functions before any `Checker` code.
 - **Exact constant arithmetic (`const_fold.go`):** Thin wrapper around `go/constant.Value` + `math/big` for untyped bool/rune/int/float/complex/string constants, exact shifts, `iota`, and representability. Exposes `FoldConstExpr` and `ConstIntValue` for `04-lowering/01`, `05-js-backend/01`, and `07-wasm-backend/01`. Backends that need JS's float64 view read `constant.Float64Val`, never a second representation.
-- **`exprChecker` seam (`seam.go`):** `type exprChecker interface { checkExpr(e ast.Expr, s *Scope) types.Type }`, held as `Checker.exprs`. `03-checker/01` code calls only `c.exprs.checkExpr` (array sizes, `_constArrayLen`, `_notATypeSelector`). `03-checker/01` tests install `fake_exprs_test.go`, which types constant-foldable expressions and identifiers and fails the test on anything else; `03-checker/02` Task 1.1 installs the real implementation. No other `03-checker/02` symbol is referenced.
+- **`exprChecker` seam (`seam.go`):** `type exprChecker interface { checkExpr(e ast.Expr, s *Scope) types.Type }`, held as `Checker.exprs`. `03-checker/01` code calls only `c.exprs.checkExpr` (array sizes, `_constArrayLen`, `_notATypeSelector`). `03-checker/01` tests install `fake_exprs_test.go`, which types constant-foldable expressions and identifiers and fails the test on anything else; `03-checker/02` Task 1 installs the real implementation. No other `03-checker/02` symbol is referenced.
 - **Helpers move here (`helpers.go`):** the ~200-line helper closure listed in the forward-dependency gap is ported in this plan; `03-checker/02` reuses it.
 - **Immutable `Info` side-table (`info.go`):** `Types` holds `TypeAndValue{Type, Value constant.Value, Mode}` (replaces `_type`, `_const`, `_cconst`, `_intConst`, `_floatConst`, `_constInt`, `_isTypeRef`, `_isTypeConversion`, …), plus `Defs`, `Uses`, `Selections`, `Instances`, `BlankFields`, `Signals`, `Embeds`, and further fields as the mapping requires. A doc-comment table in `info.go` maps each of the 79 downstream-read annotations to its `Info` field or to `internal/types` (type-object annotations); zero mutation of cached `ast.Node`s. Since `01-prep/01–03` the JS checker already has this shape: `src/typechecker/info.js` is the source of truth for field and accessor names (Go uses the same names, exported), and `info_test.go` checks its table against the one in `info.js` so the two cannot drift. `03-checker/02`'s `check` stage then diffs the serialized `Info` of both compilers (`01-prep/05` `GOFRONT_PARITY_STAGE=check`). Maps are keyed by AST node pointer and only looked up, never iterated for output.
 - **One shared rule per mechanism:** Recursive-type cycle walk in `resolve.go`; uninstantiated-generic rejection in `resolveTypeNode`; variadic `...` placement shared by `FuncDecl`/`FuncLit`/`FuncType` (they all reach `_resolveFuncTypeNode`); the single operator operand-kind table in `operators.go` (`operandKindOf`/`operatorDefined`), consumed by assignability's `_operatorDefined` and through it by every operator check in `03-checker/02`; Go-worded formatting in `operand_text.go`.
@@ -111,56 +111,49 @@ On `ff333997` the JS checker accepts most of these; v2.3.0 06-hardening-2 (rows 
 
 ## Implementation Tasks
 
-Phases below are file-level and pre-refinement: each exceeds the Step 4.2 budget and must be split (bottom-up over the method call graph) when the plan is refined after v2.3.0.
+Tasks below are file-level and pre-refinement: each exceeds the Step 4.2 budget and must be split (bottom-up over the method call graph) when the plan is refined after v2.3.0.
 
-### Phase 1: Leaf modules — constant folding, operand text, operator table, init order (~1,470 JS L)
-- [ ] Task 1.1: Wrap `go/constant` & `math/big` for GoFront constant values
+- [ ] Task 1: Wrap `go/constant` & `math/big` for GoFront constant values
   - Files: `internal/checker/const_fold.go`
   - Test: `internal/checker/const_fold_test.go` (untyped int/float/complex/rune/bool/string, shifts incl. past 4096 bits, divisions, `float64` conversion of `1<<64`/`1<<63`/`1e20`, `1<<70` not representable as `int`)
   - Done when: matches Go 1.26 exact semantics; each JS difference listed under *Known divergences*
-- [ ] Task 1.2: Port `operand_text.go` (Go-worded operand & constant text)
+- [ ] Task 2: Port `operand_text.go` (Go-worded operand & constant text)
   - Files: `internal/checker/operand_text.go`
   - Test: `internal/checker/operand_text_test.go` (`exprText`, `operandKind`, `constValueText`: `x (variable of type X)`, untyped constant text, full struct/interface types)
   - Done when: output matches `src/typechecker/operand-text.js` on the same inputs
-- [ ] Task 1.3: Port `operators.go` (unary/binary/comparison/shift operand-kind table)
+- [ ] Task 3: Port `operators.go` (unary/binary/comparison/shift operand-kind table)
   - Files: `internal/checker/operators.go`
   - Test: `internal/checker/operators_test.go` (every operator × operand kind in `OPERAND_KINDS`/`UNARY_OPERAND_KINDS`)
   - Done when: `operandKindOf`/`operatorDefined` agree with `src/typechecker/operators.js` for every operator and kind
-- [ ] Task 1.4: Port package `init` order & dependency cycle detection
+- [ ] Task 4: Port package `init` order & dependency cycle detection
   - Files: `internal/checker/init_order.go`
   - Test: `internal/checker/init_order_test.go` (mirrors `test/unit/language/init-order.test.js`; `var a = b; var b = a` cycle)
   - Done when: `OrderPackageInits`/`orderVarSpecsForTyping` give the order of `src/typechecker/init-order.js`
-
-### Phase 2: Checker skeleton — scopes, `Info`, seam, diagnostics & helpers (~1,000 JS L)
-- [ ] Task 2.1: Implement `Scope`, universe bindings, file-scoped imports, `Info`, and the `exprChecker` seam
+- [ ] Task 5: Implement `Scope`, universe bindings, file-scoped imports, `Info`, and the `exprChecker` seam
   - Files: `internal/checker/scope.go`, `internal/checker/info.go`, `internal/checker/seam.go`
   - Test: `internal/checker/scope_test.go` (file-scoped imports, predeclared shadowing), `internal/checker/info_test.go` (the 79-annotation mapping table is complete and equals the table in `src/typechecker/info.js` from `01-prep/01–03`), `internal/checker/fake_exprs_test.go`
   - Done when: `go test ./internal/checker -run 'Scope|Info'` passes
-- [ ] Task 2.2: Port the `Checker` core from `index.js` lines 159–885 (constructor, `_setupGlobals`, import/namespace/foreign-type binding, declaration packages, exported-symbol getters, `recordBlocker`, `err`/`warn`, `_setCurrentFile`, `_atFile`)
+- [ ] Task 6: Port the `Checker` core from `index.js` lines 159–885 (constructor, `_setupGlobals`, import/namespace/foreign-type binding, declaration packages, exported-symbol getters, `recordBlocker`, `err`/`warn`, `_setCurrentFile`, `_atFile`)
   - Files: `internal/checker/checker.go`
   - Test: `internal/checker/checker_test.go` (universe and import bindings per file, diagnostics in source order with UTF-16 columns, `-count=5` stable)
   - Done when: `go test -race -count=5 ./internal/checker -run Checker` passes
-- [ ] Task 2.3: Port the type-helper closure from `expressions.js`/`statements.js`
+- [ ] Task 7: Port the type-helper closure from `expressions.js`/`statements.js`
   - Files: `internal/checker/helpers.go`
   - Test: `internal/checker/helpers_test.go` (`_coreType`, `_typeSetTerms`, `_deepUnderlying`, `_assignableQuietly` on basic, named, interface and type-parameter inputs)
   - Done when: results match the JS helpers on the same inputs
-
-### Phase 3: Type resolution & constant evaluation (~3,640 JS L + the methods they call in other files)
-- [ ] Task 3.1: Port `resolveTypeNode`, recursive cycle walk & struct/interface/func-type rules, with the methods it calls in other files
+- [ ] Task 8: Port `resolveTypeNode`, recursive cycle walk & struct/interface/func-type rules, with the methods it calls in other files
   - Files: `internal/checker/resolve.go`, `internal/checker/constants.go` (only `_constValue`, `_constIntValue`, `_nonIntegerConst`, `_earlyExprType` and their closure), `internal/checker/assignability.go` (only `implements`, `_resolvedTypeParamConstraint` and their closure), `internal/checker/register.go` (only `_definedEmptyInterface`, `_underlyingOver`, `_registerEmbedder`, `_promoteEmbeddedInto` and their closure)
   - Test: `internal/checker/resolve_test.go` (type expressions against hand-built scopes: arrays, slices, maps, funcs, structs, interfaces, generics; `*I` embed; `...` placement in a func type; resolving-set cycle detection on placeholder types)
   - Done when: `go test ./internal/checker -run Resolve` passes with Go 1.26's wording
-- [ ] Task 3.2: Port the rest of constant evaluation, `iota`, array-length & complex constant rules
+- [ ] Task 9: Port the rest of constant evaluation, `iota`, array-length & complex constant rules
   - Files: `internal/checker/constants.go`, `internal/checker/assignability.go` (only `_checkShiftContext`, `_isInterfaceType`, `_rejectUntypedNil`, `_untypedConstText` and their closure)
   - Test: `internal/checker/constants_test.go` (mirrors `test/unit/language/constants.test.js`, `test/unit/types/complex.test.js`, `test/unit/types/array-length.test.js`; `[-1]int`, `[1.5]int`, `[1<<70]int`)
   - Done when: `go test ./internal/checker -run Const` passes
-
-### Phase 4: Registration passes & assignability (~3,700 JS L)
-- [ ] Task 4.1: Port the `index.js` registration passes (`checkAll` driver through `_reportInitCycles`, `_collectTypesPass`…`_offerStructEmbed`, `collectType`…`_attachMethod`); body-checking passes call nothing yet (`03-checker/02` wires them)
+- [ ] Task 10: Port the `index.js` registration passes (`checkAll` driver through `_reportInitCycles`, `_collectTypesPass`…`_offerStructEmbed`, `collectType`…`_attachMethod`); body-checking passes call nothing yet (`03-checker/02` wires them)
   - Files: `internal/checker/register.go`, `internal/checker/checker.go`
   - Test: `internal/checker/register_test.go` (recursive structs/arrays/mutual/generic with pointer/slice/map/func controls, `main`/`init` signatures and `init` value/call, blank `_` funcs/methods, duplicate decls, import-name shadowing, field-method clash, uninstantiated generic in var/param/field/conversion, `...` placement in decl and literal, `var a = b; var b = a`, method promotion)
   - Done when: every declaration row in *Verified Gaps* reports Go 1.26's wording, and the controls pass
-- [ ] Task 4.2: Port the rest of `assignability.go` (assignability, interface satisfaction, `any`, conversions, operator checks over the Phase 1 table)
+- [ ] Task 11: Port the rest of `assignability.go` (assignability, interface satisfaction, `any`, conversions, operator checks over the Task 3 table)
   - Files: `internal/checker/assignability.go`
   - Test: `internal/checker/assignability_test.go` (mirrors `test/unit/types/identity.test.js`, `test/unit/types/any-assertion.test.js`, and the operand-kind cases of `test/unit/types/numeric-operands.test.js`; `cannot use x (… of type X) as Y value in <context>`)
   - Done when: `go test -race -count=5 ./internal/checker` passes

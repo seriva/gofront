@@ -66,16 +66,15 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 
 ## Implementation Tasks
 
-### Phase 1: Output snapshot, freeze guard, empty side tables & serializer
-- [ ] Task 1.1: Add `GOFRONT_OUTPUT_SNAPSHOT=record|verify` to `test/unit/helpers.js` and `scripts/build-examples.js`; record the baseline
+- [ ] Task 1: Add `GOFRONT_OUTPUT_SNAPSHOT=record|verify` to `test/unit/helpers.js` and `scripts/build-examples.js`; record the baseline
   - Files: `test/unit/helpers.js`, `scripts/build-examples.js`
   - Test: `test/unit/compiler/output-snapshot.test.js` (a changed byte fails `verify` naming the test and artifact; unchanged passes)
   - Done when: `GOFRONT_OUTPUT_SNAPSHOT=record npm test` then `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` passes
-- [ ] Task 1.2: Add `GOFRONT_FREEZE_AST` (off by default) and the `Info`/`LowerResult` classes with no fields yet, threaded through `src/compiler.js` to the backends
+- [ ] Task 2: Add `GOFRONT_FREEZE_AST` (off by default) and the `Info`/`LowerResult` classes with no fields yet, threaded through `src/compiler.js` to the backends
   - Files: `src/compiler.js`, `src/typechecker/info.js`, `src/lower/lower-result.js`
   - Test: `test/unit/compiler/freeze-ast.test.js` (a write onto a frozen parsed node throws under the flag; the flag off adds no freezing)
   - Done when: `npm test` passes and snapshot verifies
-- [ ] Task 1.3: Add `keepSideTables` and `test/unit/side-tables-json.js`
+- [ ] Task 3: Add `keepSideTables` and `test/unit/side-tables-json.js`
   - Files: `src/compiler.js`, `test/unit/side-tables-json.js`
   - Test: `test/unit/compiler/side-tables-json.test.js` (serializer is stable across 5 runs and keys rewritten nodes uniquely)
   - Done when: `node test/unit/run.js compiler/side-tables-json.test.js` passes

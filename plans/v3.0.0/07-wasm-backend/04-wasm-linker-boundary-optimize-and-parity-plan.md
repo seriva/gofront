@@ -62,40 +62,35 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 
 ## Implementation Tasks
 
-### Phase 1: Multi-package WASM linker & boundary facade
-- [ ] Task 1.1: Port `internal/link/wasm.go` and wire `LinkWasm` into `internal/link/stdlib.go` / `internal/compiler`
+- [ ] Task 1: Port `internal/link/wasm.go` and wire `LinkWasm` into `internal/link/stdlib.go` / `internal/compiler`
   - Files: `internal/link/wasm.go`, `internal/link/stdlib.go`, `internal/compiler/compiler.go`
   - Test: `internal/link/wasm_test.go` (links `example/hybrid`, blank methods never exported)
   - Done when: linked `app.wasm` validates and WASM cases of `stdlib-go.test.js` pass
-- [ ] Task 1.2: Port `boundary.go` (marshalling, live package vars, non-struct method owners, RE2-safe `main.` stripping)
+- [ ] Task 2: Port `boundary.go` (marshalling, live package vars, non-struct method owners, RE2-safe `main.` stripping)
   - Files: `internal/backend/wasm/boundary.go`
   - Test: `internal/backend/wasm/boundary_test.go` (incl. `main.X`, `xmain.X`, `pkg.main.X`, start of string)
   - Done when: facade bindings match v2.3.0 boundary contract
-- [ ] Task 1.3: Port `boundary_errors.go` (`GoError` unwrap/type, typed `GoPanic`) & `glue.go`
+- [ ] Task 3: Port `boundary_errors.go` (`GoError` unwrap/type, typed `GoPanic`) & `glue.go`
   - Files: `internal/backend/wasm/boundary_errors.go`, `internal/backend/wasm/glue.go`
   - Test: `internal/backend/wasm/boundary_errors_test.go` (mirrors `test/unit/wasm/boundary.test.js`)
   - Done when: `go test -race ./internal/backend/wasm/... ./internal/link/...` passes
-
-### Phase 2: Binaryen/`wasm-opt` optimizer driver
-- [ ] Task 2.1: Port `optimize.go` (native `wasm-opt` + Node `binaryen/bin/wasm-opt` fallback)
+- [ ] Task 4: Port `optimize.go` (native `wasm-opt` + Node `binaryen/bin/wasm-opt` fallback)
   - Files: `internal/backend/wasm/optimize.go`
   - Test: `internal/backend/wasm/optimize_test.go` (flags, `-ism`/`-osm`, custom section preservation, missing `wasm-opt` error)
   - Done when: handles native and npm Binaryen paths cleanly
-- [ ] Task 2.2: Verify optimized build parity on `example/hybrid`
+- [ ] Task 5: Verify optimized build parity on `example/hybrid`
   - Files: `internal/backend/wasm/optimize_test.go`
   - Test: optimizes `example/hybrid` and validates with `WebAssembly.validate`
   - Done when: mirrors `test/unit/wasm/optimize.test.js` and `test/unit/compiler/optimize-build.test.js`
-
-### Phase 3: Full dual-target parity, perf & hybrid E2E gate
-- [ ] Task 3.1: Wire `compileWasm` & hybrid `compileFiles` in `internal/daemon` & `test/unit/helpers.js`
+- [ ] Task 6: Wire `compileWasm` & hybrid `compileFiles` in `internal/daemon` & `test/unit/helpers.js`
   - Files: `internal/daemon/handlers.go`, `test/unit/helpers.js`, `test/unit/wasm/go-wasm-parity.test.js`
   - Test: `node test/unit/run.js wasm/go-wasm-parity.test.js`
   - Done when: `GOFRONT_COMPILER=go` compiles and runs pure WASM and hybrid projects
-- [ ] Task 3.2: Run ALL 32 `test/unit/wasm/*.test.js` + full black-box unit suite under `GOFRONT_COMPILER=both`
+- [ ] Task 7: Run ALL 32 `test/unit/wasm/*.test.js` + full black-box unit suite under `GOFRONT_COMPILER=both`
   - Files: `test/unit/wasm/go-wasm-parity.test.js`
   - Test: `GOFRONT_COMPILER=both node test/unit/run.js wasm/ language/ builtins/ stdlib/`
   - Done when: 100% pass rate apart from `test/unit/go-divergences.json` entries
-- [ ] Task 3.3: Run full differential fuzzer, perf suite & hybrid Playwright E2E
+- [ ] Task 8: Run full differential fuzzer, perf suite & hybrid Playwright E2E
   - Files: `test/fuzz/gofront-run.js`
   - Test: `GOFRONT_COMPILER=go node test/fuzz/difffuzz.js --targets js,both,wasm`, `node test/perf/zero-alloc.js`, `node test/perf/bce-mathx.js`, `node test/perf/bundle-size.js`, `node test/perf/raycast-bench.js`, `node test/perf/particle-bench.js`, `npx playwright test hybrid.spec.js shared.spec.js`
   - Done when: zero fuzz mismatches, all perf/size budgets green, both E2E specs pass

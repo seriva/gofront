@@ -83,34 +83,31 @@ Behavior:
 
 ## Implementation Tasks
 
-### Phase 1: Dual-compiler switch & differential helper in `test/unit/helpers.js`
-- [ ] Task 1.1: Add `getCompilerMode`, `reconstructGoError`, and `diffCompileResults` to `test/unit/helpers.js`
+- [ ] Task 1: Add `getCompilerMode`, `reconstructGoError`, and `diffCompileResults` to `test/unit/helpers.js`
   - Files: `test/unit/helpers.js`
   - Test: `test/unit/compiler/go-bridge.test.js` (default `"js"`, valid `"go"`/`"both"`, invalid value throws; `reconstructGoError` yields an `instanceof CompileError` with `errors` = diagnostics, an `InternalCompilerError` whose message has the prefix exactly once, and `Error("<kind>: …")` otherwise; table-driven `diffCompileResults`: matching OK, matching `CompileError`, verdict mismatch (`ok` vs `CompileError`), message mismatch, JS/WASM byte mismatch, and an allowlisted `test/unit/go-divergences.js` entry returning `null`)
   - Done when: `node test/unit/run.js compiler/go-bridge.test.js` passes
-- [ ] Task 1.2: Route every helper compile through one mode-selected entry point (`go` mode) and add `withTempDir` eviction
+- [ ] Task 2: Route every helper compile through one mode-selected entry point (`go` mode) and add `withTempDir` eviction
   - Files: `test/unit/helpers.js`
   - Test: default `GOFRONT_COMPILER=js` leaves `isGoBridgeActive() === false` after `compile`, both `compileWasm` paths (non-stdlib fast path and Go-source-stdlib path), `compileDts`, the re-exported `compileDir`, and `runProgram`; `GOFRONT_COMPILER=go` makes each of those raise `MethodNotFound` through `reconstructGoError` (no direct `src/compiler.js` call reached) until Stages `02-frontend`–`07-wasm-backend` register compile handlers; `withTempDir` triggers `evictGoCachesUnder` when the bridge is active
   - Done when: `GOFRONT_COMPILER=js npm test` passes with zero regressions and `node test/unit/run.js compiler/go-bridge.test.js` passes
-- [ ] Task 1.3: `both` mode: run JS then Go, diff, consult divergences, return the JS result
+- [ ] Task 3: `both` mode: run JS then Go, diff, consult divergences, return the JS result
   - Files: `test/unit/helpers.js`, `test/unit/compiler/go-bridge.test.js`
   - Test: with `GOFRONT_GO_BIN` pointed at a stub daemon script written into a `withTempDir` dir (answers `compileFiles`/`compileDir`/`compileWasm` with canned results): identical result → JS result returned; differing output with no divergence entry → throws an `Error` carrying the diff; differing output matched by a divergence entry (by `testFile` from `globalThis.__GOFRONT_TEST_FILE`, `testName`, `stage`) → JS result returned and `unusedDivergences` no longer lists it; JS `CompileError` vs Go `CompileError` with equal diagnostics → JS error rethrown
   - Done when: `node test/unit/run.js compiler/go-bridge.test.js` passes 100%
-- [ ] Task 1.4: `GOFRONT_PARITY_STAGE=check|lower|emit` in the `both` wrappers
+- [ ] Task 4: `GOFRONT_PARITY_STAGE=check|lower|emit` in the `both` wrappers
   - Files: `test/unit/helpers.js`, `test/unit/compiler/go-bridge.test.js`
-  - Test: with the stub daemon from Task 1.3 answering `check`/`lower`: `check` stage calls only Go `check` (never `compileFiles`) and diffs verdict, ordered diagnostics and `Info` JSON; `lower` stage additionally diffs lowered AST + `LowerResult` JSON; matched divergence entries with stage `"checker"`/`"lower"` are honoured; `GOFRONT_COMPILER=go` with `check` throws the pinned message; invalid stage throws. Until `01-prep/01–03` lands, `keepSideTables` is absent: the `check` stage then diffs verdict and diagnostics only and the test asserts that fallback
+  - Test: with the stub daemon from Task 3 answering `check`/`lower`: `check` stage calls only Go `check` (never `compileFiles`) and diffs verdict, ordered diagnostics and `Info` JSON; `lower` stage additionally diffs lowered AST + `LowerResult` JSON; matched divergence entries with stage `"checker"`/`"lower"` are honoured; `GOFRONT_COMPILER=go` with `check` throws the pinned message; invalid stage throws. Until `01-prep/01–03` lands, `keepSideTables` is absent: the `check` stage then diffs verdict and diagnostics only and the test asserts that fallback
   - Done when: `node test/unit/run.js compiler/go-bridge.test.js` passes 100%
-
-### Phase 2: CI Go checks, 6-target cross-compile check & pre-commit hook
-- [ ] Task 2.1: Add `gofmt`, `go vet`, `go test -race`, and 6-target `CGO_ENABLED=0` cross-compile check to `.github/workflows/ci.yml` (Go 1.26 itself is installed by `01-prep/04` Task 1.3)
+- [ ] Task 5: Add `gofmt`, `go vet`, `go test -race`, and 6-target `CGO_ENABLED=0` cross-compile check to `.github/workflows/ci.yml` (Go 1.26 itself is installed by `01-prep/04` Task 3)
   - Files: `.github/workflows/ci.yml`
   - Test: run locally: `gofmt -l cmd internal stdlib_embed.go` (empty), `go vet . ./cmd/... ./internal/...`, `go test -race . ./cmd/... ./internal/...`, and `CGO_ENABLED=0 GOOS=<os> GOARCH=<arch> go build -o /dev/null ./cmd/gofront` for all 6 tuples (`linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, `windows/amd64`, `windows/arm64`)
   - Done when: all 6 static cross-compiles exit `0` and `.github/workflows/ci.yml` contains the steps
-- [ ] Task 2.2: Add `gofmt` and `go vet` pre-commit checks in `lefthook.yml`
+- [ ] Task 6: Add `gofmt` and `go vet` pre-commit checks in `lefthook.yml`
   - Files: `lefthook.yml`
   - Test: run `lefthook run pre-commit` with only a `stdlib/fmt/print.go` (GoFront) change staged → the Go commands are skipped; with a `cmd/gofront/main.go` change staged → `gofmt -w {staged_files}` (`stage_fixed: true`) and `go vet . ./cmd/... ./internal/...` run. Scoping uses `glob: "*.go"` + `exclude: ["stdlib/**", "example/**", "test/**"]`: lefthook 2.3.2's `*` matches `/`, so a bare `*.go` (or a glob list containing it) also selects GoFront sources (see Verified Gaps)
   - Done when: `lefthook.yml` formats/vets only staged `cmd/`, `internal/`, and root `.go` files and `npm run check` passes
-- [ ] Task 2.3: Keep gopls off GoFront sources
+- [ ] Task 7: Keep gopls off GoFront sources
   - Files: `.vscode/settings.json` (new; `"gopls": { "build.directoryFilters": ["-stdlib", "-example", "-test", "-node_modules", "-npm", "-dist"] }`), `docs/architecture.md` (one line for other editors: the same `directoryFilters` in the editor's gopls config)
   - Test: open `stdlib/fmt/print.go` and `internal/stdlibfs/stdlibfs.go` in VS Code with gopls: the first shows no Go diagnostics, the second is analysed; `gopls check internal/stdlibfs/stdlibfs.go` exits `0`
   - Done when: the root module's 582 GoFront `.go` files under `stdlib/`, `example/`, `test/` produce no gopls diagnostics (they are inside the root module because `//go:embed` cannot reach outside it)

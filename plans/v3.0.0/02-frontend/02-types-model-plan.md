@@ -107,44 +107,39 @@ Functions (Go names are the JS names exported, e.g. `typeStr` → `TypeStr`; sig
 
 Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01-prep/04` *Go package pattern*).
 
-### Phase 1: `internal/types` model, singletons & errors
-- [ ] Task 1.1: `Type` interface and one struct per JS kind (15 + `Namespace`, `Generic`, incl. `.d.ts` marks on `Basic`, `Func`, `Promise`, `Namespace`)
+- [ ] Task 1: `Type` interface and one struct per JS kind (15 + `Namespace`, `Generic`, incl. `.d.ts` marks on `Basic`, `Func`, `Promise`, `Namespace`)
   - Files: `internal/types/types.go`
   - Test: `internal/types/types_test.go` (`Kind()` string of every struct; `Interface` methods keep insertion order; `Namespace` ordered members/types)
   - Done when: `go test -v ./internal/types` passes
-- [ ] Task 1.2: singletons and basic tables (`BASIC_TYPES`, `SIZED_*_NAMES`, `COMPARABLE`, `CMP_OPS`, `LOG_OPS`, `ERROR`)
+- [ ] Task 2: singletons and basic tables (`BASIC_TYPES`, `SIZED_*_NAMES`, `COMPARABLE`, `CMP_OPS`, `LOG_OPS`, `ERROR`)
   - Files: `internal/types/universe.go`
   - Test: `internal/types/universe_test.go` (`BYTE == UINT8`, `RUNE == INT32` by pointer; `DECLARED_ANY`/`TAINTED_ANY` flags; `UNTYPED_RUNE` base `int` + `Rune`; table order)
   - Done when: `go test -v ./internal/types` passes
-- [ ] Task 1.3: `TypeCheckError` and `UnsupportedError`
+- [ ] Task 3: `TypeCheckError` and `UnsupportedError`
   - Files: `internal/types/errors.go`
   - Test: `internal/types/errors_test.go` (exact `Error()` text for file/no file, line/no line, hint, context line with caret, missing source line)
   - Done when: `go test -v ./internal/types` passes
-
-### Phase 2: `internal/types` predicates & printing
-- [ ] Task 2.1: numeric/kind predicates, `UnderlyingOf`, `DefaultType` (`src/typechecker/types.js:500-560,614-660,762-875`)
+- [ ] Task 4: numeric/kind predicates, `UnderlyingOf`, `DefaultType` (`src/typechecker/types.js:500-560,614-660,762-875`)
   - Files: `internal/types/predicates.go`
   - Test: `internal/types/predicates_test.go` (each predicate on basic, untyped, named-over-basic, pointer; `UnderlyingOf` stops after 32 hops)
   - Done when: `go test -v ./internal/types` passes
-- [ ] Task 2.2: interop predicates (`TypedArrayConstructorForElem`, `IsTypedArraySlice`, `SignalOf`, `CallsSignalGet`, `AnyKind`, `MentionsTypeParam`; `:592-614,658-762`)
+- [ ] Task 5: interop predicates (`TypedArrayConstructorForElem`, `IsTypedArraySlice`, `SignalOf`, `CallsSignalGet`, `AnyKind`, `MentionsTypeParam`; `:592-614,658-762`)
   - Files: `internal/types/interop.go`
   - Test: `internal/types/interop_test.go` (`[]float32` → `Float32Array`, `[]float64` stays plain, named element through a defined type, `AnyKind` results)
   - Done when: `go test -v ./internal/types` passes
-- [ ] Task 2.3: `TypeStr`, `DisplayTypeName`, `DeclaredName`, `SuffixPackageName`
+- [ ] Task 6: `TypeStr`, `DisplayTypeName`, `DeclaredName`, `SuffixPackageName`
   - Files: `internal/types/print.go`
   - Test: `internal/types/print_test.go` (every kind incl. `untyped rune`, `basic.Alias`, `gofront/` prefix stripping, `Name__L<n>` locals; expected strings taken from running JS `typeStr` on the same types)
   - Done when: `go test -v ./internal/types` passes
-
-### Phase 3: `internal/types` identity & promotion
-- [ ] Task 3.1: `Identical` (`:930-1150`)
+- [ ] Task 7: `Identical` (`:930-1150`)
   - Files: `internal/types/identity.go`
   - Test: `internal/types/identity_test.go` (named vs structural, anonymous structs/interfaces, `ignoreTags`, recursive types via the seen map, untyped `Rune` flag, unions/type-set embeds never identical)
   - Done when: `go test -v ./internal/types` passes
-- [ ] Task 3.2: `CopyType`, method promotion (`PromotedMethods`, `IsAmbiguousPromotion`, `PromotesMethod`, `AmbiguousPromotions`, `EmbeddedFieldName`)
+- [ ] Task 8: `CopyType`, method promotion (`PromotedMethods`, `IsAmbiguousPromotion`, `PromotesMethod`, `AmbiguousPromotions`, `EmbeddedFieldName`)
   - Files: `internal/types/methods.go`
   - Test: `internal/types/methods_test.go` (multi-level and pointer embedding, ambiguous same-depth promotion, alias-named embedded field)
   - Done when: `go test -v ./internal/types` passes
-- [ ] Task 3.3: field promotion & helpers (`IsPromotedStructField` … `IsExported`, `CopyFieldOwner`, `BlankTypeParamName`, `IteratorYieldParams`)
+- [ ] Task 9: field promotion & helpers (`IsPromotedStructField` … `IsExported`, `CopyFieldOwner`, `BlankTypeParamName`, `IteratorYieldParams`)
   - Files: `internal/types/fields.go`
   - Test: `internal/types/fields_test.go` (`PromotedFieldPath`, `FieldDepth`, field shadowing a promoted method, `LiveStructFields`/`OwnStructFields`, iterator signatures `func(yield func(K, V) bool)`)
   - Done when: `go test -race -count=5 -v ./internal/types` and `node scripts/check-go-layers.js` pass

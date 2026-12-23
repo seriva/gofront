@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [02-js-checker-side-tables-plan.md](02-js-checker-side-tables-plan.md). Prerequisite for [01-lowering-analyses-and-synthesis-plan.md](../04-lowering/01-lowering-analyses-and-synthesis-plan.md) (`LowerResult`) and the `lower` parity stage of [02-linking-caches-and-compiler-dag-plan.md](../04-lowering/02-linking-caches-and-compiler-dag-plan.md). Last refactor of `src/` before `01-prep/04`'s *Port freeze*. **Not executable until refined:** after v2.3.0 merges, re-run the inventory grep below and split Phase 1 into Step 4.2-sized tasks with exact call-site checklists (`/bs-plan`). **Model tier:** Frontier.  
+**Related:** Follows [02-js-checker-side-tables-plan.md](02-js-checker-side-tables-plan.md). Prerequisite for [01-lowering-analyses-and-synthesis-plan.md](../04-lowering/01-lowering-analyses-and-synthesis-plan.md) (`LowerResult`) and the `lower` parity stage of [02-linking-caches-and-compiler-dag-plan.md](../04-lowering/02-linking-caches-and-compiler-dag-plan.md). Last refactor of `src/` before `01-prep/04`'s *Port freeze*. **Not executable until refined:** after v2.3.0 merges, re-run the inventory grep below and split Task 1 into Step 4.2-sized tasks with exact call-site checklists (`/bs-plan`). **Model tier:** Frontier.  
 **Release note:** Internal restructuring of lowering and backend metadata with no change in behaviour or output.  
 
 ---
@@ -56,27 +56,24 @@ Baseline commit: `main` `ff333997` (2026-12-20). Re-run after v2.3.0 merges.
 
 ### 2. Invariants & Safety Bounds
 - Byte-identical compiler output at every commit (`GOFRONT_OUTPUT_SNAPSHOT=verify`).
-- After Task 2.1, no result is written onto any parsed or lowered AST node (`GOFRONT_FREEZE_AST=1` enforced in CI).
+- After Task 2, no result is written onto any parsed or lowered AST node (`GOFRONT_FREEZE_AST=1` enforced in CI).
 - Once this plan lands, `01-prep/04`'s *Port freeze* begins on `src/`.
 
 ---
 
 ## Implementation Tasks
 
-Phase 1 is pre-refinement (see **Status**): split into exact call-site tasks after v2.3.0 merges.
+Task 1 is pre-refinement (see **Status**): split into exact call-site tasks after v2.3.0 merges.
 
-### Phase 1: Lowering results → `LowerResult`; lowered AST immutable
-- [ ] Task 1.1 (split at refinement): move the 18 downstream-read lowering names and 3 lowering-internal names to `src/lower/lower-result.js`; record checker results for rewritten nodes in `LowerResult` and update all readers
+- [ ] Task 1 (split at refinement): move the 18 downstream-read lowering names and 3 lowering-internal names to `src/lower/lower-result.js`; record checker results for rewritten nodes in `LowerResult` and update all readers
   - Files: `src/lower/lower-result.js`, `src/lower/*.js`, `src/backend/**`, `src/link/stdlib.js`
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`; `LowerResult` mapping table covers all 18 downstream-read names
   - Done when: lowered ASTs survive emission frozen for helper-routed tests
-
-### Phase 2: Backend/link writes, freeze guard in CI & perf gate
-- [ ] Task 2.1: Move backend writes onto shared nodes to emitter-owned maps and link/program metadata to the program record; document monomorph-clone fields in `src/backend/wasm/monomorph.js`
+- [ ] Task 2: Move backend writes onto shared nodes to emitter-owned maps and link/program metadata to the program record; document monomorph-clone fields in `src/backend/wasm/monomorph.js`
   - Files: `src/backend/wasm/{index,globals,boundary,emit,variadic}.js`, `src/link/{stdlib,parse-cache,import-errors}.js`, `.github/workflows/ci.yml`
   - Test: `GOFRONT_FREEZE_AST=1 npm test` and `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` pass
   - Done when: CI's unit job sets `GOFRONT_FREEZE_AST=1` and passes
-- [ ] Task 2.2: Perf gate (+5% budget)
+- [ ] Task 3: Perf gate (+5% budget)
   - Files: `test/perf/dev-rebuild.js` (report vs recorded `01-prep/01` baseline)
   - Test: `node test/perf/dev-rebuild.js` and cold `build example/...` median of 5 within +5% of the `01-prep/01` baseline commit
   - Done when: within budget, or the dense-id fallback is applied and then within budget

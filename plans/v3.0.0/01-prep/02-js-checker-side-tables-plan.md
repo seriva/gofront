@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [01-side-tables-scaffolding-plan.md](01-side-tables-scaffolding-plan.md). Prerequisite for [03-js-lowering-and-backend-side-tables-plan.md](03-js-lowering-and-backend-side-tables-plan.md), [01-checker-constants-scopes-and-operators-plan.md](../03-checker/01-checker-constants-scopes-and-operators-plan.md) (its Go `Info` contract mirrors `src/typechecker/info.js`), and the `check` parity stage of [02-checker-expressions-statements-and-generics-plan.md](../03-checker/02-checker-expressions-statements-and-generics-plan.md). **Not executable until refined:** after v2.3.0 merges, re-run the inventory grep below and split each phase into Step 4.2-sized tasks (≤15 tasks total, or split into 2 sequential checker-side-table plans if needed) with exact call-site checklists (`/bs-plan`). **Model tier:** Frontier.  
+**Related:** Follows [01-side-tables-scaffolding-plan.md](01-side-tables-scaffolding-plan.md). Prerequisite for [03-js-lowering-and-backend-side-tables-plan.md](03-js-lowering-and-backend-side-tables-plan.md), [01-checker-constants-scopes-and-operators-plan.md](../03-checker/01-checker-constants-scopes-and-operators-plan.md) (its Go `Info` contract mirrors `src/typechecker/info.js`), and the `check` parity stage of [02-checker-expressions-statements-and-generics-plan.md](../03-checker/02-checker-expressions-statements-and-generics-plan.md). **Not executable until refined:** after v2.3.0 merges, re-run the inventory grep below and split each task below into Step 4.2-sized tasks (≤15 tasks total, or split into 2 sequential checker-side-table plans if needed) with exact call-site checklists (`/bs-plan`). **Model tier:** Frontier.  
 **Release note:** Internal restructuring of the JS typechecker with no change in behaviour or output.  
 
 ---
@@ -60,22 +60,17 @@ Baseline commit: `main` `ff333997` (2026-12-20). Re-run after v2.3.0 merges.
 
 ## Implementation Tasks
 
-Phases are pre-refinement (see **Status**): split each phase into exact call-site tasks after v2.3.0 merges.
+Tasks below are pre-refinement (see **Status**): split each task into exact call-site tasks after v2.3.0 merges.
 
-### Phase 1: Checker type and constant results → `Info.types`
-- [ ] Task 1.1 (split at refinement): move `_type`, `_types`, `_typeArgs`, `_const` family (`_const _cconst _intConst _floatConst _constInt _constLen _c64Const _f32Const`), `_coreType`, `_is64Bit`, `_isTypeRef`, `_isTypeConversion` writes to `Info`, and every read in `src/lower`, `src/backend`, `src/link` to accessors
+- [ ] Task 1 (split at refinement): move `_type`, `_types`, `_typeArgs`, `_const` family (`_const _cconst _intConst _floatConst _constInt _constLen _c64Const _f32Const`), `_coreType`, `_is64Bit`, `_isTypeRef`, `_isTypeConversion` writes to `Info`, and every read in `src/lower`, `src/backend`, `src/link` to accessors
   - Files: `src/typechecker/info.js`, `src/typechecker/*.js`, downstream readers found by grep
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`; grep confirms no moved `._name =` write remains
   - Done when: every moved name has a documented accessor on `Info` and snapshot verifies
-
-### Phase 2: Remaining downstream-read checker results → `Info`
-- [ ] Task 2.1 (split at refinement): move remaining 79-list names (resolution: `_decl _declNode _resolvedName _importedVar _isNamespace _stdName _pkgName _namesDeclType _namesTypeParam …`; call shape: `_isMethodValue _isMethodExpr _multiForward _fwdArgs _builtinName _commaOk _commaOkMap …`; interface boxing: `_ifaceBox _ifaceSrc _ifaceNamedType _ifacePtrFields _ifaceKey* …`) to `Info` and update all readers
+- [ ] Task 2 (split at refinement): move remaining 79-list names (resolution: `_decl _declNode _resolvedName _importedVar _isNamespace _stdName _pkgName _namesDeclType _namesTypeParam …`; call shape: `_isMethodValue _isMethodExpr _multiForward _fwdArgs _builtinName _commaOk _commaOkMap …`; interface boxing: `_ifaceBox _ifaceSrc _ifaceNamedType _ifacePtrFields _ifaceKey* …`) to `Info` and update all readers
   - Files: `src/typechecker/info.js`, `src/typechecker/*.js`, downstream readers
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`; `Info` mapping table covers all 79 names
   - Done when: no downstream-read checker name is written onto an AST node
-
-### Phase 3: Checker-internal annotations → checker-private maps
-- [ ] Task 3.1 (split at refinement): move the 73 names written and read only inside `src/typechecker/` to checker-private `Map`s and simplify `src/typechecker/clone-ast.js`
+- [ ] Task 3 (split at refinement): move the 73 names written and read only inside `src/typechecker/` to checker-private `Map`s and simplify `src/typechecker/clone-ast.js`
   - Files: `src/typechecker/*.js`
   - Test: `GOFRONT_FREEZE_AST=1 node test/unit/run.js types/ language/` passes for the checker stage; `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` passes
   - Done when: parsed ASTs survive checking deep-frozen with zero writes

@@ -56,30 +56,27 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 
 ## Implementation Tasks
 
-### Phase 1: Function emitter core & statements
-- [ ] Task 1.1: Port `emit.go` (locals, control stack, closures, `try_table` defer/recover, panic formatting)
+- [ ] Task 1: Port `emit.go` (locals, control stack, closures, `try_table` defer/recover, panic formatting)
   - Files: `internal/backend/wasm/emit.go`
   - Test: `internal/backend/wasm/emit_test.go` (mirrors `test/unit/wasm/closures.test.js` and `defer_recover.test.js`)
   - Done when: control-stack & defer/recover sequences validate cleanly
-- [ ] Task 1.2: Port `emit_stmts.go` (assignments, value stores, `if`, `for`, `switch`/`type-switch`)
+- [ ] Task 2: Port `emit_stmts.go` (assignments, value stores, `if`, `for`, `switch`/`type-switch`)
   - Files: `internal/backend/wasm/emit_stmts.go`
   - Test: `internal/backend/wasm/emit_stmts_test.go` (deep struct stores, multi-assign order, type-switch init, `fallthrough`)
   - Done when: non-range statement emitters pass
-- [ ] Task 1.3: Port `emit_ranges.go` (`range` over slice/array/string/map/int/shared/iter)
+- [ ] Task 3: Port `emit_ranges.go` (`range` over slice/array/string/map/int/shared/iter)
   - Files: `internal/backend/wasm/emit_ranges.go`
   - Test: `internal/backend/wasm/emit_ranges_test.go` (mirrors `test/unit/wasm/range_func.test.js`, enclosing `_deferOwner`, `break`/`return x`, named results)
   - Done when: `go test ./internal/backend/wasm -run 'Emit|Stmt|Range'` passes
-
-### Phase 2: Expressions — scalars, composites, interfaces & assertions
-- [ ] Task 2.1: Port `emit_exprs.go` (folded float/complex const conversions, scalar/complex arithmetic, shifts)
+- [ ] Task 4: Port `emit_exprs.go` (folded float/complex const conversions, scalar/complex arithmetic, shifts)
   - Files: `internal/backend/wasm/emit_exprs.go`
   - Test: `internal/backend/wasm/emit_scalars_test.go` (mirrors `test/unit/wasm/scalars.test.js` and `complex.test.js`, `float64(1<<64)`, `float64(1e20)`)
   - Done when: scalar & constant conversion emitters pass
-- [ ] Task 2.2: Port `emit_composites.go` (structs incl. blank fields & deep copy, arrays, slices, pointers, indexing)
+- [ ] Task 5: Port `emit_composites.go` (structs incl. blank fields & deep copy, arrays, slices, pointers, indexing)
   - Files: `internal/backend/wasm/emit_composites.go`
   - Test: `internal/backend/wasm/emit_composites_test.go` (mirrors `test/unit/wasm/{structs,arrays,slices,pointers}.test.js`)
   - Done when: blank fields evaluate-and-discard and hold zero values
-- [ ] Task 2.3: Port `emit_interfaces.go` (calls, interfaces, type assertions, `any` boxing/equality)
+- [ ] Task 6: Port `emit_interfaces.go` (calls, interfaces, type assertions, `any` boxing/equality)
   - Files: `internal/backend/wasm/emit_interfaces.go`
   - Test: `internal/backend/wasm/emit_interfaces_test.go` (mirrors `test/unit/wasm/{interfaces,iface-assert,strings_any}.test.js`)
   - Done when: `go test -race -count=5 ./internal/backend/wasm/...` passes

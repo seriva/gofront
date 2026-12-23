@@ -73,7 +73,7 @@ func TokenizeTempl(src, filename string) ([]token.Token, *ast.Directives, *LexEr
 // JSNumberString formats f as JS Number#toString (or delegates to internal/jscompat.FormatNumber).
 func JSNumberString(f float64) string
 ```
-Numeric text as JS produces it once 06-hardening-2 Task 1.1 lands (re-read `readNumber` and its push sites when Phase 2 starts):
+Numeric text as JS produces it once 06-hardening-2 Task 1.1 lands (re-read `readNumber` and its push sites when Tasks 4–5 start):
 - Legacy octal integer (`017`, `0_17`) → `0o17`, raw kept; `00` → `0`.
 - Legacy octal with `8`/`9` (`08`, `0_8`) → `invalid digit '8' in octal literal` at the literal.
 - Leading-zero decimal float/imaginary (`08.5`, `09e2`, `017i`, `08i`) → `8.5`, `9e2`, `17i`, `8i`.
@@ -107,74 +107,63 @@ Numeric text as JS produces it once 06-hardening-2 Task 1.1 lands (re-read `read
 
 Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01-prep/04` *Go package pattern*).
 
-### Phase 1: Go lexer core
-- [ ] Task 1.1: lexer state, `advance` (UTF-16), whitespace and comments (no directives yet), identifiers/keywords, ASI, main loop, EOF, `LexError`
+- [ ] Task 1: lexer state, `advance` (UTF-16), whitespace and comments (no directives yet), identifiers/keywords, ASI, main loop, EOF, `LexError`
   - Files: `internal/lexer/lexer.go`
   - Test: `internal/lexer/lexer_test.go` (ASI set incl. no `;` after `await`, `\r` columns, astral identifier columns, Unicode-15 identifiers, unterminated block comment and unexpected character with exact `Text`, empty filename)
   - Done when: `go test -v ./internal/lexer` passes
-- [ ] Task 1.2: operators and punctuation (`PUNCT_TOKEN`, `ASSIGN_OP`, `_read*Op`, `...`)
+- [ ] Task 2: operators and punctuation (`PUNCT_TOKEN`, `ASSIGN_OP`, `_read*Op`, `...`)
   - Files: `internal/lexer/operators.go`
   - Test: `internal/lexer/operators_test.go` (every operator in `T`, longest match `&^=`, `<<=`, `>>=`, `.` vs `...`)
   - Done when: `go test -v ./internal/lexer` passes
-
-### Phase 2: Go lexer literals
-- [ ] Task 2.1: strings, raw strings, runes, escapes, `decodeRawBytes`
+- [ ] Task 3: strings, raw strings, runes, escapes, `decodeRawBytes`
   - Files: `internal/lexer/strings.go`
   - Test: `internal/lexer/strings_test.go` (every escape, `\'` only in runes and `\"` only in strings, invalid escapes with exact messages, byte runs `"\xc3\xa9"`/`"\xff"`, raw string keeps `\r`, astral rune `Col` +1, rune values as decimal text with `Rune`)
   - Done when: `go test -v ./internal/lexer` passes
-- [ ] Task 2.2: decimal, leading-dot and imaginary numbers with v2.3.0 canonical text
+- [ ] Task 4: decimal, leading-dot and imaginary numbers with v2.3.0 canonical text
   - Files: `internal/lexer/numbers.go`
   - Test: `internal/lexer/numbers_test.go` (`017`, `0_17`, `00`, `08.5`, `09e2`, `017i`, `08i`, `1_0`, `1.`, `.5i`, `1e400`, `1.x`, `1..`; `08`/`0_8` error text and position; `Raw` exactly as JS)
   - Done when: `go test -v ./internal/lexer -run Numbers` passes
-- [ ] Task 2.3: binary, octal, hex and hex-float numbers, `JSNumberString`
+- [ ] Task 5: binary, octal, hex and hex-float numbers, `JSNumberString`
   - Files: `internal/lexer/numbers_prefixed.go`, `internal/lexer/jsnum.go`
   - Test: `internal/lexer/jsnum_test.go` (`0x1p-2`, `0x1p20`, `0x1p70`, `0x1p-30`, `0x1.8p1`, overflow → `Infinity`; `JSNumberString` for 1e21, 1e-7, 123e-20, -0, NaN; `0X1F`, `0b`, `0o` alone)
   - Done when: `go test -v ./internal/lexer` passes
-
-### Phase 3: Directives, `tokenize` RPC & Go lexer parity
-- [ ] Task 3.1: directive extraction (`//gofront:target`, `//gofront:intrinsic`/`native` + forwarding, `//go:embed` patterns and errors)
+- [ ] Task 6: directive extraction (`//gofront:target`, `//gofront:intrinsic`/`native` + forwarding, `//go:embed` patterns and errors)
   - Files: `internal/lexer/directives.go`, `internal/lexer/lexer.go`
   - Test: `internal/lexer/directives_test.go` (last target wins; `beforePackage` false after `package`; `TargetDirective.Pos` and `EmbedDirective.Pos`/`TokIndex`; quoted/back-quoted/invalid embed patterns; misplaced embed `TokIndex: -1`)
   - Done when: `go test -race -v ./internal/lexer` passes
-- [ ] Task 3.2: `tokenize` RPC and the Go-lexer parity test
+- [ ] Task 7: `tokenize` RPC and the Go-lexer parity test
   - Files: `internal/daemon/handlers.go`, `test/unit/compiler/go-lexer-parity.test.js`
   - Test: `node test/unit/run.js compiler/go-lexer-parity.test.js` (all 68 `stdlib/**/*.go`, all 39 `example/` `.go` files, and the `.go` part of the case table: every Go-lexer *Edge Cases* bullet incl. error cases compared by `Message` text and position); `internal/daemon/handlers_test.go` (params errors → `UsageError`)
   - Done when: zero token/directive/error diffs and `go test -race ./internal/daemon` passes
-
-### Phase 4: `TemplLexer` scaffold & Go regions
-- [ ] Task 4.1: `TemplLexer` state, primitives, `tokenize` loop, `err`, `_goTokens` (incl. unshifted fragment errors), keyword/word helpers, Go string/raw-string/balanced skipping (`templ-lexer.js:97-120,205-312,881-895,960-968,1020-1068,1160-1178`)
+- [ ] Task 8: `TemplLexer` state, primitives, `tokenize` loop, `err`, `_goTokens` (incl. unshifted fragment errors), keyword/word helpers, Go string/raw-string/balanced skipping (`templ-lexer.js:97-120,205-312,881-895,960-968,1020-1068,1160-1178`)
   - Files: `internal/lexer/templ_lexer.go`
   - Test: `internal/lexer/templ_lexer_test.go` (pure-Go `.templ` file equals `Tokenize` output with positions; templ error text `<file>:<line>:<col>: …`; `"<templ>"` default name; fragment lex error keeps the fragment position)
   - Done when: `go test -v ./internal/lexer -run Templ` passes
-- [ ] Task 4.2: `_lexGoChunk`, `_lexBlockDecl`, `css` bodies (`_skipCssString`, `_lexCssBody`; `:312-462`)
+- [ ] Task 9: `_lexGoChunk`, `_lexBlockDecl`, `css` bodies (`_skipCssString`, `_lexCssBody`; `:312-462`)
   - Files: `internal/lexer/templ_decls.go`
   - Test: `internal/lexer/templ_decls_test.go` (`templ`/`css` decl headers and their token positions, CSS comments and strings, `unclosed css block`)
   - Done when: `go test -v ./internal/lexer -run Templ` passes
-
-### Phase 5: `TemplLexer` HTML nodes & gaps
-- [ ] Task 5.1: HTML bodies, nodes, text and comments, text-keyword helpers (`:463-500,554-603,710-729,858-880,1069-1120`)
+- [ ] Task 10: HTML bodies, nodes, text and comments, text-keyword helpers (`:463-500,554-603,710-729,858-880,1069-1120`)
   - Files: `internal/lexer/templ_html.go`
   - Test: `internal/lexer/templ_html_test.go` (nested elements, Go keywords in HTML text, HTML comments skipped, unclosed tag at EOF is not an error; `htmlTagStartAt` (RE2-free port of `HTML_TAG_START`, *Invariants*) on `<div>`, `<a />`, `<!--`, `</p`, `<a x`, and the non-tags `i<n;`, `n<a {`, `n<a/2`, `n<a >> 1`, `n<a >= b`)
   - Done when: `go test -v ./internal/lexer -run Templ` passes
-- [ ] Task 5.2: open/close tags, the 5 attribute kinds, raw `<script>`/`<style>` bodies, name/quoted-string readers (`:604-709,935-959`)
+- [ ] Task 11: open/close tags, the 5 attribute kinds, raw `<script>`/`<style>` bodies, name/quoted-string readers (`:604-709,935-959`)
   - Files: `internal/lexer/templ_tags.go`
   - Test: `internal/lexer/templ_tags_test.go` (each attr kind incl. nameless `ref`, unquoted value, self-closing and void tags, raw bodies with `<` inside, case-insensitive `</SCRIPT >`)
   - Done when: `go test -v ./internal/lexer -run Templ` passes
-- [ ] Task 5.3: gap markers and `_resolveGaps` (`:156-204,533-553`)
+- [ ] Task 12: gap markers and `_resolveGaps` (`:156-204,533-553`)
   - Files: `internal/lexer/templ_gaps.go`
   - Test: `internal/lexer/templ_gaps_test.go` (same-line space around `{ expr }`/`@comp`/inline tags kept as one `HTML_TEXT " "`, newline gaps dropped, no `HTML_GAP` token survives)
   - Done when: `go test -v ./internal/lexer -run Templ` passes
-
-### Phase 6: `TemplLexer` expressions & control flow, templ parity
-- [ ] Task 6.1: `{ expr }`, `{ children... }`, `@comp`, Go-expression readers, brace classification (`:730-774,896-934,970-1019`)
+- [ ] Task 13: `{ expr }`, `{ children... }`, `@comp`, Go-expression readers, brace classification (`:730-774,896-934,970-1019`)
   - Files: `internal/lexer/templ_exprs.go`
   - Test: `internal/lexer/templ_exprs_test.go` (composite literals and func literals inside `{ }`, `TEMPL_CHILDREN` slot name, `@pkg.Comp(args)` positions)
   - Done when: `go test -v ./internal/lexer -run Templ` passes
-- [ ] Task 6.2: `if`/`else`/`for`/`switch`/`case`/`default` and case bodies (`:120-155,501-532,775-857,1121-1159`)
+- [ ] Task 14: `if`/`else`/`for`/`switch`/`case`/`default` and case bodies (`:120-155,501-532,775-857,1121-1159`)
   - Files: `internal/lexer/templ_control.go`
   - Test: `internal/lexer/templ_control_test.go` (`else if` chains, `:` inside case expressions and comments, `default:` → value null, `TEMPL_END` placement)
   - Done when: `go test -race -v ./internal/lexer` passes
-- [ ] Task 6.3: `isTempl` in the `tokenize` RPC and templ parity
+- [ ] Task 15: `isTempl` in the `tokenize` RPC and templ parity
   - Files: `internal/daemon/handlers.go`, `test/unit/compiler/go-lexer-parity.test.js`
   - Test: `node test/unit/run.js compiler/go-lexer-parity.test.js` (both `example/` `.templ` files and the `.templ` part of the case table: every templ *Edge Cases* bullet)
   - Done when: zero templ diffs, all *Done means* items hold, and `node scripts/check-go-layers.js` passes

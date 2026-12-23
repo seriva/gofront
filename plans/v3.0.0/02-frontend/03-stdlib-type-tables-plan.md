@@ -79,57 +79,49 @@ Each call returns freshly built values for mutable-looking types; package-level 
 
 ## Implementation Tasks
 
-Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01-prep/04` *Go package pattern*).
+Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01-prep/04` *Go package pattern*). Tasks 3–5 (exclusion tables) are data-only: verbatim `{name, reason}` rows split so the large Unicode table sits in its own file; Task 11 checks every entry against JS.
 
-### Phase 1: `internal/types/stdlib` host & registry tables
-- [ ] Task 1.1: host globals (`types.js:53-231`)
+- [ ] Task 1: host globals (`types.js:53-231`)
   - Files: `internal/types/stdlib/host.go`
   - Test: `internal/types/stdlib/host_test.go` (set sizes and order, `ShadowsJsGlobal`); `node scripts/check-go-layers.js` passes for `internal/types/stdlib` → `internal/types`
   - Done when: `go test -v ./internal/types/stdlib` and `node scripts/check-go-layers.js` pass
-- [ ] Task 1.2: registry (`types.js:232-405`)
+- [ ] Task 2: registry (`types.js:232-405`)
   - Files: `internal/types/stdlib/registry.go`
   - Test: `internal/types/stdlib/registry_test.go` (`STDLIB_PACKAGES`, `VALID_TARGETS`, every `INTRINSICS` entry incl. `os_write` and v2.3.0's `testing_capture_begin`/`end`, `NATIVES`, `FMT_PRINT_FUNCS`)
   - Done when: `go test -v ./internal/types/stdlib` passes
-
-### Phase 2: `internal/types/stdlib` exclusion tables
-Data-only phase: verbatim `{name, reason}` rows split so the large Unicode table sits in its own file; Task 4.3 checks every entry against JS.
-- [ ] Task 2.1: package exclusions (`excluded.js:1-159,817-858`)
+- [ ] Task 3: package exclusions (`excluded.js:1-159,817-858`)
   - Files: `internal/types/stdlib/excluded.go`
   - Test: `internal/types/stdlib/excluded_test.go` (group expansion order, `REMOVED_PACKAGES` reasons, lookup hit/miss)
   - Done when: `go test -v ./internal/types/stdlib` passes
-- [ ] Task 2.2: non-Unicode member exclusions and lookup builder (`excluded.js:160-552,860-904`)
+- [ ] Task 4: non-Unicode member exclusions and lookup builder (`excluded.js:160-552,860-904`)
   - Files: `internal/types/stdlib/excluded_members.go`
   - Test: `internal/types/stdlib/excluded_test.go` (`iter.Pull`, `time.After`, trimmed `encoding/binary`/`fmt`/`os`/`testing` members, group expansion order)
   - Done when: `go test -v ./internal/types/stdlib` passes
-- [ ] Task 2.3: `"Unicode table size"` member exclusions (`excluded.js:553-816`, appended in JS order)
+- [ ] Task 5: `"Unicode table size"` member exclusions (`excluded.js:553-816`, appended in JS order)
   - Files: `internal/types/stdlib/excluded_members_unicode.go`, `internal/types/stdlib/excluded_members.go`
   - Test: `internal/types/stdlib/excluded_test.go` (trimmed `unicode` range tables, total count matches JS `EXCLUDED_STDLIB_MEMBERS.size`)
   - Done when: `go test -v ./internal/types/stdlib` passes
-
-### Phase 3: `internal/types/stdlib` universe, shared & simd
-- [ ] Task 3.1: `Global`/`TypeDef`, `Globals()`/`TypeDefs()`/`UniverseTypeNames()` skeleton (browser globals + builtins, `src/typechecker/stdlib/index.js`)
+- [ ] Task 6: `Global`/`TypeDef`, `Globals()`/`TypeDefs()`/`UniverseTypeNames()` skeleton (browser globals + builtins, `src/typechecker/stdlib/index.js`)
   - Files: `internal/types/stdlib/universe.go`
   - Test: `internal/types/stdlib/universe_test.go` (builtin order `append` … `imag`, ES built-ins `GlobalValue`, other browser globals `GlobalWeb`)
   - Done when: `go test -v ./internal/types/stdlib` passes
-- [ ] Task 3.2: `gofront/shared` (`SHARED_KINDS`, `SharedInfo`, shared defs)
+- [ ] Task 7: `gofront/shared` (`SHARED_KINDS`, `SharedInfo`, shared defs)
   - Files: `internal/types/stdlib/shared.go`
   - Test: `internal/types/stdlib/shared_test.go` (each kind's elem/ctor/bytes/key, `SharedInfo` through one named level)
   - Done when: `go test -v ./internal/types/stdlib` passes
-- [ ] Task 3.3: `gofront/simd` defs
+- [ ] Task 8: `gofront/simd` defs
   - Files: `internal/types/stdlib/simd.go`
   - Test: `internal/types/stdlib/simd_test.go` (every vector type and op signature as `TypeStr`)
   - Done when: `go test -v ./internal/types/stdlib` passes
-
-### Phase 4: `internal/types/stdlib` web & `stdlibTables` parity gate
-- [ ] Task 4.1: WebGL constants and methods (`web.js:19-123,192-298`)
+- [ ] Task 9: WebGL constants and methods (`web.js:19-123,192-298`)
   - Files: `internal/types/stdlib/webgl.go`
   - Test: `internal/types/stdlib/webgl_test.go` (WebGL2-only constants/methods, optional last param as variadic)
   - Done when: `go test -v ./internal/types/stdlib` passes
-- [ ] Task 4.2: `ArrayBuffer`, `DataView`, TypedArray types and the web defs (`web.js:124-191,299-367`)
+- [ ] Task 10: `ArrayBuffer`, `DataView`, TypedArray types and the web defs (`web.js:124-191,299-367`)
   - Files: `internal/types/stdlib/web.go`
   - Test: `internal/types/stdlib/web_test.go` (each TypedArray's element type and methods, `Globals()` now ends with the web defs)
   - Done when: `go test -race -count=5 -v ./internal/types/stdlib` passes
-- [ ] Task 4.3: `stdlibTables` RPC and its parity test
+- [ ] Task 11: `stdlibTables` RPC and its parity test
   - Files: `internal/daemon/handlers.go`, `test/unit/compiler/go-lexer-parity.test.js`
   - Test: `node test/unit/run.js compiler/go-lexer-parity.test.js` (every table of *Done means* item 2, JS side read from `src/typechecker/types.js` and `src/typechecker/stdlib/` with a recording stub scope for `setupGlobals`)
   - Done when: zero table diffs, `go test -race ./internal/daemon` passes, and `node scripts/check-go-layers.js` passes

@@ -60,40 +60,35 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 
 ## Implementation Tasks
 
-### Phase 1: Declarations — funcs, methods & signatures
-- [ ] Task 1.1: `parseTopDecl`, `parseFuncOrMethod`, `parseAsyncFuncOrMethod`, receivers, generic-receiver helpers, `//gofront:intrinsic`/`native` lookup at `line-1` (`declarations.js:1-157`, ~127)
+- [ ] Task 1: `parseTopDecl`, `parseFuncOrMethod`, `parseAsyncFuncOrMethod`, receivers, generic-receiver helpers, `//gofront:intrinsic`/`native` lookup at `line-1` (`declarations.js:1-157`, ~127)
   - Files: `internal/parser/declarations.go`
   - Test: `internal/parser/declarations_test.go` (funcs, methods, `async func`, unnamed/generic receivers, body-less intrinsic/native)
   - Done when: `go test -v ./internal/parser -run Decl` passes
-- [ ] Task 1.2: `parseSignature`, `parseParamList`, `_isNamedParam`, `looksLikeType`, `parseReturnType` (`declarations.js:158-298`, ~117)
+- [ ] Task 2: `parseSignature`, `parseParamList`, `_isNamedParam`, `looksLikeType`, `parseReturnType` (`declarations.js:158-298`, ~117)
   - Files: `internal/parser/signatures.go`
   - Test: `internal/parser/declarations_test.go` (grouped/unnamed/variadic params, named/multiple results, generic result types)
   - Done when: `go test -v ./internal/parser -run Decl` passes
-
-### Phase 2: Declarations — type/var/const, embeds & iota
-- [ ] Task 2.1: `parseTypeDecl`/`_parseTypeSpec`, `parseVarDecl`, `_attachEmbeds` (by `TokIndex`, `UnclaimedEmbeds`/`InFunc`), `parseVarSpec` (`declarations.js:299-389`, ~76)
+- [ ] Task 3: `parseTypeDecl`/`_parseTypeSpec`, `parseVarDecl`, `_attachEmbeds` (by `TokIndex`, `UnclaimedEmbeds`/`InFunc`), `parseVarSpec` (`declarations.js:299-389`, ~76)
   - Files: `internal/parser/decls_var.go`
   - Test: `internal/parser/embed_test.go` (every parser-level case of `test/unit/parser/embed-directives.test.js`: patterns + positions, grouped vars, local-var `InFunc`, unclaimed directive on the program, malformed `Error` carried, no parse error raised)
   - Done when: `go test -v ./internal/parser -run 'Decl|Embed'` passes
-- [ ] Task 2.2: `parseConstDecl` + `_substituteIota` (`declarations.js:390-472`, ~76); delete `stubs.go`
+- [ ] Task 4: `parseConstDecl` + `_substituteIota` (`declarations.js:390-472`, ~76); delete `stubs.go`
   - Files: `internal/parser/decls_const.go`, `internal/parser/stubs.go` (deleted)
   - Test: `internal/parser/declarations_test.go` (`iota`, implied repeats, grouped blocks, iota positions as in `positions.test.js:195`) + `internal/parser/corpus_test.go` (every `stdlib/**/*.go` and `example/**/*.go` parses with zero errors)
   - Done when: `go test -race -v ./internal/parser` passes and `test ! -e internal/parser/stubs.go`
-
-### Phase 3: `.templ` parser, `parse` RPC & AST parity gate
-- [ ] Task 3.1: templ helpers — `attach`, `parseExprTokens`, `parseExprListTokens`, `parseCondTokens`, `isTemplRaw`, `trimSemicolons`, `parseForHeader`, `parseAttrExprs` (`templ.js:1-157`, ~102)
+- [ ] Task 5: templ helpers — `attach`, `parseExprTokens`, `parseExprListTokens`, `parseCondTokens`, `isTemplRaw`, `trimSemicolons`, `parseForHeader`, `parseAttrExprs` (`templ.js:1-157`, ~102)
   - Files: `internal/parser/templ_exprs.go`
   - Test: `internal/parser/templ_test.go` (attr expr/cond-bool parsing, `for` header forms)
   - Done when: `go test -v ./internal/parser -run Templ` passes
-- [ ] Task 3.2: `ParseTempl` decls (`templ`, `css`), HTML children/nodes/elements, `@comp`/`@templ.Raw` (`templ.js:158-309`, ~125)
+- [ ] Task 6: `ParseTempl` decls (`templ`, `css`), HTML children/nodes/elements, `@comp`/`@templ.Raw` (`templ.js:158-309`, ~125)
   - Files: `internal/parser/templ.go`
   - Test: `internal/parser/templ_test.go` (`templ`/`css` decls, nested HTML elements, attributes, `@comp`/`@templ.Raw`, unclosed tag error text)
   - Done when: `go test -v ./internal/parser -run Templ` passes
-- [ ] Task 3.3: templ control flow — `if`/`else`, `for`, `switch`/`case`/`default` and case bodies (`templ.js:310-386`, ~71)
+- [ ] Task 7: templ control flow — `if`/`else`, `for`, `switch`/`case`/`default` and case bodies (`templ.js:310-386`, ~71)
   - Files: `internal/parser/templ_control.go`
   - Test: `internal/parser/templ_test.go` (both `example/**/*.templ` parse with zero errors; control flow nesting, `case`/`default` bodies)
   - Done when: `go test -race -v ./internal/parser` passes
-- [ ] Task 3.4: `"parse"` RPC + parity harness (`toParityJSON`, lexer/parser harvesting) and the AST section of the parity test
+- [ ] Task 8: `"parse"` RPC + parity harness (`toParityJSON`, lexer/parser harvesting) and the AST section of the parity test
   - Files: `internal/daemon/handlers.go`, `test/unit/go-frontend-parity.js`, `test/unit/compiler/go-frontend-parity.test.js`
   - Test: `node test/unit/run.js compiler/go-frontend-parity.test.js` (inputs harvested from the 5 parser suites, `lexer-parser.test.js`, `templ.test.js`, plus all `stdlib/**/*.go` and `example/` `.go`/`.templ`; per-suite input count > 0; unmapped JS field fails)
   - Done when: zero unallowlisted AST/parse-error diffs, `go test -race ./internal/daemon` passes, and `node scripts/check-go-layers.js` passes

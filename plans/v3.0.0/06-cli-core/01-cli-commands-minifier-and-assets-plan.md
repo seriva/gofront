@@ -60,48 +60,43 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 
 ## Implementation Tasks
 
-### Phase 1: Flag parser, colors, config & `init`
-- [ ] Task 1.1: Implement `flags.go` strict spec-driven flag parser
+- [ ] Task 1: Implement `flags.go` strict spec-driven flag parser
   - Files: `internal/cli/flags.go`
   - Test: `internal/cli/flags_test.go` (all command specs, unknown flags, missing values, `--flag=val`, exit code `2`)
   - Done when: all flags in `docs/usage.md` pass
-- [ ] Task 1.2: Implement `colors.go` (on `internal/diag`) and `config.go` (`gofront.json`)
+- [ ] Task 2: Implement `colors.go` (on `internal/diag`) and `config.go` (`gofront.json`)
   - Files: `internal/cli/colors.go`, `internal/cli/config.go`
   - Test: `internal/cli/colors_config_test.go`
   - Done when: matches `src/cli/colors.js` and `src/cli/project-config.js`
-- [ ] Task 1.3: Implement `init.go` scaffolder
+- [ ] Task 3: Implement `init.go` scaffolder
   - Files: `internal/cli/init.go`
   - Test: `internal/cli/init_test.go` (creates `main.go`, rejects `--zzz` as dir name)
   - Done when: `go test ./internal/cli -run 'Flags|Colors|Config|Init'` passes
-
-### Phase 2: JS minifier, asset manager & PWA generator
-- [ ] Task 2.1: Port `minifier.go` (linear tokenizer, minifier & mangler)
+- [ ] Task 4: Port `minifier.go` (linear tokenizer, minifier & mangler)
   - Files: `internal/cli/minifier.go`
   - Test: `internal/cli/minifier_test.go` (mirrors `test/unit/compiler/minifier{,-stdlib}.test.js`, `0b`/`0o`/`_`)
   - Done when: minified output of every `example/` bundle parses cleanly in Node
-- [ ] Task 2.2: Port `assets.go` and `pwa.go`
+- [ ] Task 5: Port `assets.go` and `pwa.go`
   - Files: `internal/cli/assets.go`, `internal/cli/pwa.go`
   - Test: `internal/cli/assets_pwa_test.go` (mirrors `test/unit/cli/{asset-manager,pwa}.test.js`)
   - Done when: asset copy and service-worker injection match JS
-- [ ] Task 2.3: Add Windows/POSIX traversal tests for assets & PWA
+- [ ] Task 6: Add Windows/POSIX traversal tests for assets & PWA
   - Files: `internal/cli/assets_pwa_test.go`
   - Test: `../`, symlinks, backslash escapes
   - Done when: `go test ./internal/cli` passes with zero escapes
-
-### Phase 3: `check`, `build` & legacy single-shot commands
-- [ ] Task 3.1: Implement `check.go` (all-packages + recursive `...` glob discovery)
+- [ ] Task 7: Implement `check.go` (all-packages + recursive `...` glob discovery)
   - Files: `internal/cli/check.go`
   - Test: `internal/cli/check_test.go` (mirrors `test/unit/cli/check-all-packages.test.js`)
   - Done when: `gofront check example/...` passes via Go
-- [ ] Task 3.2: Implement `build.go` (JS + `--js-only` + WASM hook via `internal/link.Emitter` + sourcemaps + minify + assets + PWA + `IsGoFrontWasm` cleanup)
+- [ ] Task 8: Implement `build.go` (JS + `--js-only` + WASM hook via `internal/link.Emitter` + sourcemaps + minify + assets + PWA + `IsGoFrontWasm` cleanup)
   - Files: `internal/cli/build.go`
   - Test: `internal/cli/build_test.go` (`--release`, `--js-only`, JS examples build cleanly; WASM/hybrid target returns clear "WASM backend not wired yet" error until `07-wasm-backend/04` injects `LinkWasm`)
   - Done when: all 5 JS `example/` projects build validly
-- [ ] Task 3.3: Implement `legacy.go` single-file/dir single-shot mode
+- [ ] Task 9: Implement `legacy.go` single-file/dir single-shot mode
   - Files: `internal/cli/legacy.go`
   - Test: `internal/cli/legacy_test.go` (`-o`, `--check`, `--ast`, `--tokens`, `--target js`, `--js-only`, stdout)
   - Done when: `go test -race -count=5 ./internal/cli/...` passes
-- [ ] Task 3.4: Wire `check`, `build`, `init`, and legacy modes into `cmd/gofront/main.go` + early JS cold-CLI speed check
+- [ ] Task 10: Wire `check`, `build`, `init`, and legacy modes into `cmd/gofront/main.go` + early JS cold-CLI speed check
   - Files: `cmd/gofront/main.go`
   - Test: `cmd/gofront/main_test.go` (`check`, `build`, `init`, legacy exit codes `0`/`1`/`2`), plus manual/logged cold timing comparison of `gofront check example/...` and `gofront build` on the 5 JS `example/` projects vs `node src/index.js`
   - Done when: `gofront check example/...` and JS `gofront build` work end-to-end as a standalone Go binary before `07-wasm-backend` starts

@@ -59,58 +59,51 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 
 ## Implementation Tasks
 
-### Phase 1: `internal/backend/shared` & JS names/runtime registry
-- [ ] Task 1.1: Port all 9 `src/backend/shared/` helpers (plus v2.3.0 JS token helper)
+- [ ] Task 1: Port all 9 `src/backend/shared/` helpers (plus v2.3.0 JS token helper)
   - Files: `internal/backend/shared/helpers.go`, `internal/backend/shared/member_names.go`, `internal/backend/shared/u8enc_loop.go`
   - Test: `internal/backend/shared/shared_test.go`
   - Done when: `go test ./internal/backend/shared` passes and layer check enforces peer isolation
-- [ ] Task 1.2: Port `names.go` and `runtime.go` helper catalog
+- [ ] Task 2: Port `names.go` and `runtime.go` helper catalog
   - Files: `internal/backend/js/names.go`, `internal/backend/js/runtime.go`
   - Test: `internal/backend/js/runtime_test.go` (dependency order, dedup, null-prototype maps, handle `__ref` identity)
   - Done when: every helper constant from `src/backend/js/runtime.js` is ported
-- [ ] Task 1.3: Syntax-check every emitted `HELPER_*` snippet via Node `vm.Script`
+- [ ] Task 3: Syntax-check every emitted `HELPER_*` snippet via Node `vm.Script`
   - Files: `internal/backend/js/runtime_syntax_test.go`
   - Test: spawns `node -e` parsing each helper (skipped only when `node` absent)
   - Done when: 100% of snippets parse cleanly in strict-mode ESM
-
-### Phase 2: JS type-info, natives & source maps
-- [ ] Task 2.1: Port `type_info.go` (dynamic type keys, map key descriptors, boxing metadata)
+- [ ] Task 4: Port `type_info.go` (dynamic type keys, map key descriptors, boxing metadata)
   - Files: `internal/backend/js/type_info.go`
   - Test: `internal/backend/js/type_info_test.go` (mirrors `test/unit/types/dynamic-types.test.js`)
   - Done when: type keys match `src/backend/js/type-info.js`
-- [ ] Task 2.2: Port `natives.go` and `intrinsics.go`
+- [ ] Task 5: Port `natives.go` and `intrinsics.go`
   - Files: `internal/backend/js/natives.go`, `internal/backend/js/intrinsics.go`
   - Test: `internal/backend/js/natives_test.go` (incl. `os_write`, `testing_capture_*`, float-bit helpers, `crypto_rand_u32`)
   - Done when: every registered native & intrinsic matches `stdlib/`
-- [ ] Task 2.3: Port `internal/backend/js/source_map.go` and `internal/link/sourcemap.go`
+- [ ] Task 6: Port `internal/backend/js/source_map.go` and `internal/link/sourcemap.go`
   - Files: `internal/backend/js/source_map.go`, `internal/link/sourcemap.go`
   - Test: `internal/backend/js/source_map_test.go`, `internal/link/sourcemap_test.go`
   - Done when: VLQ round-trip and chunk merging match JS deterministically
-
-### Phase 3: JS declarations & top-level codegen
-- [ ] Task 3.1: Port `codegen.go` and `internal/link/user_js.go`
+- [ ] Task 7: Port `codegen.go` and `internal/link/user_js.go`
   - Files: `internal/backend/js/codegen.go`, `internal/link/user_js.go`
   - Test: `internal/backend/js/codegen_test.go` (DCE pruning, init ordering, collision-renamed exports)
   - Done when: minimal packages emit clean ESM with only used helpers
-- [ ] Task 3.2: Port `types_emit.go` (classes, constructors, clone, zero values, embedded stubs)
+- [ ] Task 8: Port `types_emit.go` (classes, constructors, clone, zero values, embedded stubs)
   - Files: `internal/backend/js/types_emit.go`
   - Test: `internal/backend/js/types_emit_test.go` (fresh zeros, `Map$$main`, promoted methods, field shadowing method)
   - Done when: mirrors `src/backend/js/index.js` type emission
-- [ ] Task 3.3: Port `funcs_emit.go` (headers, variadics, named returns, `async func`)
+- [ ] Task 9: Port `funcs_emit.go` (headers, variadics, named returns, `async func`)
   - Files: `internal/backend/js/funcs_emit.go`
   - Test: `internal/backend/js/funcs_emit_test.go` (boxed params, named returns, blank `_` funcs omitted)
   - Done when: `go test ./internal/backend/js` passes declaration tests
-
-### Phase 4: JS statements (`statements.go`, `loops.go`, `switches.go`)
-- [ ] Task 4.1: Port block-shadowing `var`/`const`, unified value stores, `op=`, `++`/`--` & comma-ok
+- [ ] Task 10: Port block-shadowing `var`/`const`, unified value stores, `op=`, `++`/`--` & comma-ok
   - Files: `internal/backend/js/statements.go`
   - Test: `internal/backend/js/statements_test.go` (TDZ safety, `p, *p = &b, x`, comma-ok into `*p`, complex `op=`)
   - Done when: mirrors `src/backend/js/statements.js`
-- [ ] Task 4.2: Port `if`, `for`, `range` (slice/array/string/map/int/iter) & labeled `break`/`continue`
+- [ ] Task 11: Port `if`, `for`, `range` (slice/array/string/map/int/iter) & labeled `break`/`continue`
   - Files: `internal/backend/js/loops.go`
   - Test: `internal/backend/js/loops_test.go` (range-over-func, array copy, map delete/update during range, labels)
   - Done when: all loop/range forms emit valid JS
-- [ ] Task 4.3: Port expression/`type` `switch`, `defer`/`recover` & `return`
+- [ ] Task 12: Port expression/`type` `switch`, `defer`/`recover` & `return`
   - Files: `internal/backend/js/switches.go`
   - Test: `internal/backend/js/switches_test.go` (type-switch init, `fallthrough`, deferred named returns, `recover()`)
   - Done when: `go test -race -count=5 ./internal/backend/js` passes

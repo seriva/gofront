@@ -165,68 +165,59 @@ func (r *Resolver) BindDeclarationImports(progs []*ast.Program, c Checker, targe
 
 ## Implementation Tasks
 
-### Phase 1: `.d.ts` scanner
-- [ ] Task 1.1: `TS_PRIMITIVES`/modifier tables, `declaredAny`, char helpers, comment skipping with `@dictionary` tracking, `skip`/`peek`/`matchKw`/`readIdent`/`consume` (`dts-parser.js:1-219`)
+- [ ] Task 1: `TS_PRIMITIVES`/modifier tables, `declaredAny`, char helpers, comment skipping with `@dictionary` tracking, `skip`/`peek`/`matchKw`/`readIdent`/`consume` (`dts-parser.js:1-219`)
   - Files: `internal/dts/scanner.go`
   - Test: `internal/dts/scanner_test.go` (whole-word `matchKw`, nested comments, `_followsDictMark` with whitespace-only gap)
   - Done when: `go test -v ./internal/dts -run Scanner` passes
-- [ ] Task 1.2: `skipStringLit`, `skipGenerics`, `skipBlock`, bracket-depth tracking, `skipTypeExpr`, tuple elements/types (`dts-parser.js:220-341`)
+- [ ] Task 2: `skipStringLit`, `skipGenerics`, `skipBlock`, bracket-depth tracking, `skipTypeExpr`, tuple elements/types (`dts-parser.js:220-341`)
   - Files: `internal/dts/skip.go`
   - Test: `internal/dts/scanner_test.go` (nested generics/blocks/strings, `[a: T, b?: U]` tuples, stop sets)
   - Done when: `go test -v ./internal/dts -run Scanner` passes
-
-### Phase 2: `.d.ts` type expressions
-- [ ] Task 2.1: `parseType`, `_parseTypeNoUnion`, paren/template/numeric/named/`Promise<T>`/base types (`dts-parser.js:342-484`, ~151)
+- [ ] Task 3: `parseType`, `_parseTypeNoUnion`, paren/template/numeric/named/`Promise<T>`/base types (`dts-parser.js:342-484`, ~151)
   - Files: `internal/dts/types.go`
   - Test: `internal/dts/types_test.go` (primitives incl. integer names, unions `(T | null)[]` → `Nullable`, `Promise<T>`, arrays, generics, literal types, `inReturn`)
   - Done when: `go test -v ./internal/dts -run Types` passes
-- [ ] Task 2.2: `parseParams` + `funcType` (`HostFunc`, `MinArgs`, variadic) + `nullableUnion` (`dts-parser.js:485-526,1098-1137`, ~68)
+- [ ] Task 4: `parseParams` + `funcType` (`HostFunc`, `MinArgs`, variadic) + `nullableUnion` (`dts-parser.js:485-526,1098-1137`, ~68)
   - Files: `internal/dts/funcs.go`
   - Test: `internal/dts/types_test.go` (optional/rest params, `void`/tuple returns, `any`-reference nullable marking)
   - Done when: `go test -v ./internal/dts -run Types` passes
-
-### Phase 3: `.d.ts` declarations
-- [ ] Task 3.1: `parseBody`, enum skip, modifiers, func/new-sig/type decls, heritage/`extends`, class (`@dictionary`), namespace, var decls (`dts-parser.js:527-715`, ~155)
+- [ ] Task 5: `parseBody`, enum skip, modifiers, func/new-sig/type decls, heritage/`extends`, class (`@dictionary`), namespace, var decls (`dts-parser.js:527-715`, ~155)
   - Files: `internal/dts/decls.go`
   - Test: `internal/dts/parser_test.go` (cases from `test/unit/types/dts-{extends,namespaces,dictionary}.test.js` sources)
   - Done when: `go test -v ./internal/dts -run Parser` passes
-- [ ] Task 3.2: `_declareMember`, `_parseMember`, `_parseMemberDefault`, `_readStringLit` (`dts-parser.js:716-828`)
+- [ ] Task 6: `_declareMember`, `_parseMember`, `_parseMemberDefault`, `_readStringLit` (`dts-parser.js:716-828`)
   - Files: `internal/dts/members.go`
   - Test: `internal/dts/parser_test.go` (cases from `dts-{optional,keyword-members}.test.js`: optional members, keyword-named members, quoted names, getters)
   - Done when: `go test -v ./internal/dts -run Parser` passes
-- [ ] Task 3.3: `declare module` wrapper, `parse`, `_declareTop`, `_parseTopLevelDecl`, namespace helpers `newNamespace`/`declareInNamespace` (`dts-parser.js:829-991`)
+- [ ] Task 7: `declare module` wrapper, `parse`, `_declareTop`, `_parseTopLevelDecl`, namespace helpers `newNamespace`/`declareInNamespace` (`dts-parser.js:829-991`)
   - Files: `internal/dts/parse.go`
   - Test: `internal/dts/parser_test.go` (`declare function|var|const|class|interface|type|enum`, nested namespaces, `export` forms; all 7 `test/unit/fixtures/*.d.ts` parse)
   - Done when: `go test -race -v ./internal/dts` passes
-
-### Phase 4: `.d.ts` merging, declaration packages & `parseDts` parity
-- [ ] Task 4.1: `mergeNamespaces`, `MergeDts`, `pickMarks`, `withNamespaceMembers`, `MergeDeclaration`, `linkBases`, `ParseDts` (`dts-parser.js:992-1097,1138-1152`, ~110)
+- [ ] Task 8: `mergeNamespaces`, `MergeDts`, `pickMarks`, `withNamespaceMembers`, `MergeDeclaration`, `linkBases`, `ParseDts` (`dts-parser.js:992-1097,1138-1152`, ~110)
   - Files: `internal/dts/merge.go`
   - Test: `internal/dts/merge_test.go` (interface/type/function/class/const + namespace in both orders, two namespaces, cross-file merge, inputs not mutated)
   - Done when: `go test -v ./internal/dts -run Merge` passes
-- [ ] Task 4.2: `ParseDeclarationPackage` — `tagPackage`, keys, `qualifyReferences`/`rewriteReferences`/`qualifyNamespaceReferences`, `referencedPackages`, `markHostAny` (`dts-parser.js:1156-1325`, ~131) + `MarshalParityJSON`
+- [ ] Task 9: `ParseDeclarationPackage` — `tagPackage`, keys, `qualifyReferences`/`rewriteReferences`/`qualifyNamespaceReferences`, `referencedPackages`, `markHostAny` (`dts-parser.js:1156-1325`, ~131) + `MarshalParityJSON`
   - Files: `internal/dts/package.go`, `internal/dts/json.go`
   - Test: `internal/dts/package_test.go` (all 5 `stdlib/gofront/*/*.d.ts`: keys, `requires`, qualified `ns.T`, enum type/value identity kept after marking; `-count=5` byte-identical JSON)
   - Done when: `go test -race -count=5 ./internal/dts` passes
-- [ ] Task 4.3: `"parseDts"` RPC + `dtsToParityJSON` and the `.d.ts` section of the parity test
+- [ ] Task 10: `"parseDts"` RPC + `dtsToParityJSON` and the `.d.ts` section of the parity test
   - Files: `internal/daemon/handlers.go`, `test/unit/go-frontend-parity.js`, `test/unit/compiler/go-frontend-parity.test.js`
   - Test: `node test/unit/run.js compiler/go-frontend-parity.test.js` (5 stdlib + 7 fixture `.d.ts`, sources harvested from `test/unit/types/dts-*.test.js`; both `parseDts` and `parseDeclarationPackage` paths)
   - Done when: zero unallowlisted `.d.ts` diffs
-
-### Phase 5: Package resolver, import-target rules & import binding (`internal/resolver`)
-- [ ] Task 5.1: `stamp.go` (`Stamp`, `StampInfo`, build-tagged ctime, `StampSet`; `file-stamp.js`) + `import_errors.go` (`ImportTargetRules`, `ImportNode`, `ErrAtImport`, `ErrImportTarget`, `Checker` interface; `import-errors.js`, ~131)
+- [ ] Task 11: `stamp.go` (`Stamp`, `StampInfo`, build-tagged ctime, `StampSet`; `file-stamp.js`) + `import_errors.go` (`ImportTargetRules`, `ImportNode`, `ErrAtImport`, `ErrImportTarget`, `Checker` interface; `import-errors.js`, ~131)
   - Files: `internal/resolver/stamp.go`, `internal/resolver/import_errors.go`, `internal/resolver/checker.go`
   - Test: `internal/resolver/import_errors_test.go` (fake `Checker`: every rule kind × `js`/`wasm`/`both`, `defer` row, `gom` wording override with no hint, `item` from `depName`, exact message texts, `ImportNode` fallback to `Pos` and col 1, `AtFile` restore); `internal/resolver/stamp_test.go` (missing file, same-size rewrite changes stamp)
   - Done when: `go test -v ./internal/resolver -run 'Stamp|ImportErrors'` passes
-- [ ] Task 5.2: `resolver.go` — `IsLocalPath`, `IsBuiltinPackage`, `ResolveStdlibSource` (`^[a-z0-9]+(/[a-z0-9]+)*$` + `.go` present, via `stdlibfs.Loader`), `IsDeclarationImport`, declaration-file lookup, `LoadDeclarationPackage` cache + `Parsed`, `StampSet.Current`, `ResolveLocalDir` (`resolver.js:46-137`, ~86)
+- [ ] Task 12: `resolver.go` — `IsLocalPath`, `IsBuiltinPackage`, `ResolveStdlibSource` (`^[a-z0-9]+(/[a-z0-9]+)*$` + `.go` present, via `stdlibfs.Loader`), `IsDeclarationImport`, declaration-file lookup, `LoadDeclarationPackage` cache + `Parsed`, `StampSet.Current`, `ResolveLocalDir` (`resolver.js:46-137`, ~86)
   - Files: `internal/resolver/resolver.go`
   - Test: `internal/resolver/resolver_test.go` (`.`/`..`/`./x`/`../x` local, `.\x`/`C:/x` non-local; embedded vs `rootOverride` stdlib; `.templ`-only dir resolves; cache hit keeps `Parsed()` and pointer, rewrite invalidates; `Current` false after edit)
   - Done when: `go test -race -v ./internal/resolver` passes
-- [ ] Task 5.3: npm typings — `findNodeModules`, `resolveImport` (`types`/`typings`, `index.d.ts`, `@types/scope__pkg`), `ResolveAll` with skip order, untyped entries and exact warnings (`resolver.js:17-27,139-173,263-302`, ~66)
+- [ ] Task 13: npm typings — `findNodeModules`, `resolveImport` (`types`/`typings`, `index.d.ts`, `@types/scope__pkg`), `ResolveAll` with skip order, untyped entries and exact warnings (`resolver.js:17-27,139-173,263-302`, ~66)
   - Files: `internal/resolver/npm.go`
   - Test: `internal/resolver/npm_test.go` (temp `node_modules` trees: each lookup step, scoped `@types`, missing types → untyped + `cannot find types for 'x', treating as any`, unparsable → `failed to parse`, skipped `js:`/local/builtin/`gofront/`/stdlib paths, first-seen order, Windows-separated `fromFile`)
   - Done when: `go test -race -v ./internal/resolver -run NPM` passes
-- [ ] Task 5.4: `bind.go` — `untypedImportName`, `BindUntypedImports`, `declarationFiles` (`requires` recursion), `BindDeclarationImports` (`resolver.js:175-262`, ~61)
+- [ ] Task 14: `bind.go` — `untypedImportName`, `BindUntypedImports`, `declarationFiles` (`requires` recursion), `BindDeclarationImports` (`resolver.js:175-262`, ~61)
   - Files: `internal/resolver/bind.go`
   - Test: `internal/resolver/bind_test.go` (fake `Checker`: untyped name from alias/last element/`_` prefix for digits, `_`/`.` skipped; `unsupported package`, `web-js-only` on non-js target, `cannot dot-import`, `_` binds nothing, alias binding + `TrackImport`, recorded stamps and returned files incl. required packages)
   - Done when: `go test -race -count=5 ./internal/resolver` and `node scripts/check-go-layers.js` pass

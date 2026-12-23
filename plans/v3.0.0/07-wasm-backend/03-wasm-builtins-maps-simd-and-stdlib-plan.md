@@ -58,30 +58,27 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 
 ## Implementation Tasks
 
-### Phase 1: Builtins, maps, `gofront/shared` & `gofront/simd`
-- [ ] Task 1.1: Port `emit_builtins.go`
+- [ ] Task 1: Port `emit_builtins.go`
   - Files: `internal/backend/wasm/emit_builtins.go`
   - Test: `internal/backend/wasm/emit_builtins_test.go` (`len`, `cap`, `make`, `new`, `append`, `copy`, `delete`, `clear`, `min`, `max`, `complex`, `print`, `println`, mirrors `test/unit/wasm/traps.test.js`)
   - Done when: all builtin emitters validate cleanly
-- [ ] Task 1.2: Port `emit_maps.go` (WasmGC hash maps, key hashing & equality)
+- [ ] Task 2: Port `emit_maps.go` (WasmGC hash maps, key hashing & equality)
   - Files: `internal/backend/wasm/emit_maps.go`
   - Test: `internal/backend/wasm/emit_maps_test.go` (mirrors `test/unit/wasm/{maps,map-keys}.test.js`, blank fields ignored)
   - Done when: map operations & unhashable-key panics match JS/Go
-- [ ] Task 1.3: Port `emit_shared.go` and `internal/backend/wasm/stdlib/simd.go`
+- [ ] Task 3: Port `emit_shared.go` and `internal/backend/wasm/stdlib/simd.go`
   - Files: `internal/backend/wasm/emit_shared.go`, `internal/backend/wasm/stdlib/simd.go`
   - Test: `internal/backend/wasm/shared_simd_test.go` (mirrors `test/unit/wasm/{shared,simd}.test.js`)
   - Done when: shared linear memory & v128 ops validate cleanly
-
-### Phase 2: Natives, function pruning, module driver & golden WAT
-- [ ] Task 2.1: Port `natives.go` and `internal/backend/wasm/stdlib/stdlib.go`
+- [ ] Task 4: Port `natives.go` and `internal/backend/wasm/stdlib/stdlib.go`
   - Files: `internal/backend/wasm/natives.go`, `internal/backend/wasm/stdlib/stdlib.go`
   - Test: `internal/backend/wasm/natives_test.go` (mirrors `test/unit/wasm/stdlib.test.js` + `testing_capture_*`)
   - Done when: all WASM natives and intrinsics pass
-- [ ] Task 2.2: Port `prune_funcs.go`
+- [ ] Task 5: Port `prune_funcs.go`
   - Files: `internal/backend/wasm/prune_funcs.go`
   - Test: `internal/backend/wasm/prune_funcs_test.go` (reachability-preserving index remapping)
   - Done when: pruned modules pass `WebAssembly.validate`
-- [ ] Task 2.3: Port `CompileWasmModule` (`compile.go`) and verify golden WAT
+- [ ] Task 6: Port `CompileWasmModule` (`compile.go`) and verify golden WAT
   - Files: `internal/backend/wasm/compile.go`
   - Test: compares emitted WAT against `test/unit/fixtures/wasm/golden.wat`
   - Done when: matches identically, or signed-off improvement is recorded in `test/unit/go-divergences.json` until `08-release/03` updates the golden file

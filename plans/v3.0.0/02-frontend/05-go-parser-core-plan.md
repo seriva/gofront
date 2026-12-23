@@ -96,70 +96,59 @@ func ParseJSONTag(raw string) JSONTag
 
 Line ranges cite the JS functions each task ports; sizes are JS code lines (comments/blank excluded).
 
-### Phase 1: Parser core, import specs & struct tags
-- [ ] Task 1.1: `parser.go` — `ParseError` (both forms), token primitives (`peek`/`advance`/`check`/`match`/`expect`/`semi`/`err`), `Parse`/`ParseTempl` entry, package clause, imports (`src/parser/index.js:31-188`, ~150) + `stubs.go` for every unported production
+- [ ] Task 1: `parser.go` — `ParseError` (both forms), token primitives (`peek`/`advance`/`check`/`match`/`expect`/`semi`/`err`), `Parse`/`ParseTempl` entry, package clause, imports (`src/parser/index.js:31-188`, ~150) + `stubs.go` for every unported production
   - Files: `internal/parser/parser.go`, `internal/parser/stubs.go`
   - Test: `internal/parser/core_test.go` (both error formats byte-for-byte vs `src/parser/index.js`; grouped/aliased/dot/blank imports with `Pos`+`PathPos`; a stubbed production returns `not yet ported`)
   - Done when: `go test -v ./internal/parser -run Core` passes
-- [ ] Task 1.2: `import_specs.go` (`ImportSpecs`, `ImportAliases`; `import-specs.js:12-30`, ~14) and `struct_tag.go` (`ParseStructTag`, `ParseJSONTag`, unquoting; `struct-tag.js`, ~116)
+- [ ] Task 2: `import_specs.go` (`ImportSpecs`, `ImportAliases`; `import-specs.js:12-30`, ~14) and `struct_tag.go` (`ParseStructTag`, `ParseJSONTag`, unquoting; `struct-tag.js`, ~116)
   - Files: `internal/parser/import_specs.go`, `internal/parser/struct_tag.go`
   - Test: `internal/parser/struct_tag_test.go` (quoting/escapes, malformed tags, `json:"-"`, `omitempty`, `string` options), `internal/parser/import_specs_test.go` (multi-program pairing order, alias set)
   - Done when: `go test -v ./internal/parser -run 'StructTag|ImportSpecs'` passes
-
-### Phase 2: Type syntax
-- [ ] Task 2.1: `types.go` type names, type args, type-param lists, constraints/unions, slice/array/map/func types (`types.js:1-156`, ~128)
+- [ ] Task 3: `types.go` type names, type args, type-param lists, constraints/unions, slice/array/map/func types (`types.js:1-156`, ~128)
   - Files: `internal/parser/types.go`
   - Test: `internal/parser/types_test.go` (qualified names, `~T` unions, `[N]T`, `[...]T`, `map[K]V`, func types, parenthesized `(T)`)
   - Done when: `go test -v ./internal/parser -run Types` passes
-- [ ] Task 2.2: struct types incl. embedded fields, tags, generated `Name = Type` (`types.js:157-319`, ~141)
+- [ ] Task 4: struct types incl. embedded fields, tags, generated `Name = Type` (`types.js:157-319`, ~141)
   - Files: `internal/parser/types_struct.go`
   - Test: `internal/parser/types_test.go` (anonymous structs, embedded `*T`/`pkg.T`/generic `T[int]`, `Options.Generated` on/off error)
   - Done when: `go test -v ./internal/parser -run Types` passes
-- [ ] Task 2.3: interface types and type-set elements (`types.js:320-374`, ~48) + `type_expr.go` (`exprToTypeNode`, `type-expr.js`, ~47)
+- [ ] Task 5: interface types and type-set elements (`types.js:320-374`, ~48) + `type_expr.go` (`exprToTypeNode`, `type-expr.js`, ~47)
   - Files: `internal/parser/types_iface.go`, `internal/parser/type_expr.go`
   - Test: `internal/parser/types_test.go` (interface literals, embedded constraints, every case of `test/unit/parser/constraint-elements.test.js`, every `exprToTypeNode` conversion case from `test/unit/parser/type-args.test.js`'s parser-only tests)
   - Done when: `go test -v ./internal/parser -run Types` passes and the ported stubs are gone from `stubs.go`
-
-### Phase 3: Expressions core
-- [ ] Task 3.1: precedence table, `parseExprList`/`parseExpr`/`parseUnary`/`parsePostfix`/`isCompositeLitContext` incl. `await` (`expressions.js:1-196`, ~164)
+- [ ] Task 6: precedence table, `parseExprList`/`parseExpr`/`parseUnary`/`parsePostfix`/`isCompositeLitContext` incl. `await` (`expressions.js:1-196`, ~164)
   - Files: `internal/parser/expressions.go`
   - Test: `internal/parser/expressions_test.go` (precedence/associativity, unary ops incl. `<-`/`&`/`^`, `await`, selectors, type assertions)
   - Done when: `go test -v ./internal/parser -run Expr` passes
-- [ ] Task 3.2: `parseCompositeLit`, `parsePrimary`/`_parsePrimary`, keyword tables (`expressions.js:408-570`, ~130)
+- [ ] Task 7: `parseCompositeLit`, `parsePrimary`/`_parsePrimary`, keyword tables (`expressions.js:408-570`, ~130)
   - Files: `internal/parser/expressions_primary.go`
-  - Test: `internal/parser/expressions_test.go` (literals, composite lits with elided types/keys, builtin-keyword calls, conversions; func literals deferred to Phase 5 tests since bodies need `parseBlock`)
+  - Test: `internal/parser/expressions_test.go` (literals, composite lits with elided types/keys, builtin-keyword calls, conversions; func literals deferred to Task 11 tests since bodies need `parseBlock`)
   - Done when: `go test -v ./internal/parser -run Expr` passes
-
-### Phase 4: Bracket lists, calls & generic disambiguation
-- [ ] Task 4.1: bracket postfix/rest, `parseBracketList`, `parseTypeOrExpr`, `_bracketListTypes`, `_classifyBracketList` (`expressions.js:197-293`, ~80)
+- [ ] Task 8: bracket postfix/rest, `parseBracketList`, `parseTypeOrExpr`, `_bracketListTypes`, `_classifyBracketList` (`expressions.js:197-293`, ~80)
   - Files: `internal/parser/brackets.go`
   - Test: `internal/parser/generics_test.go` (index vs instantiation, `m[*n]` in call args, nested generic type args, slices incl. 3-index)
   - Done when: `go test -v ./internal/parser -run Generics` passes
-- [ ] Task 4.2: `parseCall`, `looksLikeCompositeLitArg`, paren inner / paren type literals (`expressions.js:294-407`, ~94)
+- [ ] Task 9: `parseCall`, `looksLikeCompositeLitArg`, paren inner / paren type literals (`expressions.js:294-407`, ~94)
   - Files: `internal/parser/calls.go`
   - Test: `internal/parser/generics_test.go` (type-literal call args `f([]int{})`, `(*T)(x)`, variadic `...`)
   - Done when: `go test -v ./internal/parser -run Generics` passes
-- [ ] Task 4.3: `type_param_split.go` — `opensTypeParams` precedence scanner + `skipType`/`skipTypeName`/`skipGroup` (`type-param-split.js`, ~177)
+- [ ] Task 10: `type_param_split.go` — `opensTypeParams` precedence scanner + `skipType`/`skipTypeName`/`skipGroup` (`type-param-split.js`, ~177)
   - Files: `internal/parser/type_param_split.go`
   - Test: `internal/parser/type_param_split_test.go` (every `opensTypeParams` case of `test/unit/parser/type-args.test.js`: `[T any]`, `[N * M]`, `[P *C]`, unions, pointer-to-array)
   - Done when: `go test -v ./internal/parser -run 'Generics|TypeParamSplit'` passes
-
-### Phase 5: Statements — blocks, dispatch, if & simple statements
-- [ ] Task 5.1: `parseBlock`/`parseStmt`/`_parseStmt` dispatch incl. empty `;` and labels, `defer`, `return` (`statements.js:1-177`, ~155)
+- [ ] Task 11: `parseBlock`/`parseStmt`/`_parseStmt` dispatch incl. empty `;` and labels, `defer`, `return` (`statements.js:1-177`, ~155)
   - Files: `internal/parser/statements.go`
   - Test: `internal/parser/statements_test.go` (empty `;` and `;;` in block/`for`/`if`/`case` → empty `Block`; top-level `;` → `Expected top-level declaration`; labeled stmts; func literals with bodies)
   - Done when: `go test -v ./internal/parser -run Stmt` passes
-- [ ] Task 5.2: `parseIf` + `parseSimpleStmt`/`_parseSimpleStmtBody`/assign ops/`stmtToExpr` (`statements.js:178-203,415-481`, ~70)
+- [ ] Task 12: `parseIf` + `parseSimpleStmt`/`_parseSimpleStmtBody`/assign ops/`stmtToExpr` (`statements.js:178-203,415-481`, ~70)
   - Files: `internal/parser/statements_simple.go`
   - Test: `internal/parser/statements_test.go` (`if` init; multi-assign, `:=`, op-assign, `++`/`--`, send)
   - Done when: `go test -v ./internal/parser -run Stmt` passes
-
-### Phase 6: Statements — loops & switches
-- [ ] Task 6.1: `parseFor`, `isRangeStmt`, header composite-lit rejection, explicit-semi/brace helpers (`statements.js:204-315`, ~87)
+- [ ] Task 13: `parseFor`, `isRangeStmt`, header composite-lit rejection, explicit-semi/brace helpers (`statements.js:204-315`, ~87)
   - Files: `internal/parser/statements_for.go`
   - Test: `internal/parser/statements_test.go` (3-clause/cond/infinite `for`, `range` forms incl. range-over-int/func, composite-lit header errors with exact text)
   - Done when: `go test -v ./internal/parser -run Stmt` passes
-- [ ] Task 6.2: `parseSwitch`, case bodies, type switches and type lists (`statements.js:316-414`, ~88)
+- [ ] Task 14: `parseSwitch`, case bodies, type switches and type lists (`statements.js:316-414`, ~88)
   - Files: `internal/parser/statements_switch.go`
   - Test: `internal/parser/statements_test.go` (expr/type switch, `x := y.(type)`, multi-type cases, `fallthrough`, `default`)
   - Done when: `go test -race -count=5 -v ./internal/parser` and `node scripts/check-go-layers.js` pass

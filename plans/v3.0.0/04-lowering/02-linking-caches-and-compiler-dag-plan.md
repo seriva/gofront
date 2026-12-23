@@ -62,48 +62,43 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 
 ## Implementation Tasks
 
-### Phase 1: Caches, name mangling & `//go:embed` (`internal/link`)
-- [ ] Task 1.1: Implement thread-safe `ParseCache`, `PackageCache`, and `under_dir.go` (plus wire `EvictUnder` into `01-prep/04` daemon)
+- [ ] Task 1: Implement thread-safe `ParseCache`, `PackageCache`, and `under_dir.go` (plus wire `EvictUnder` into `01-prep/04` daemon)
   - Files: `internal/link/parse_cache.go`, `internal/link/package_cache.go`, `internal/link/under_dir.go`
   - Test: `internal/link/cache_test.go` (mirrors `test/unit/compiler/package-cache.test.js`, length-prefixed `SummaryHash`, `EvictUnder`, `-race`)
   - Done when: `go test -race ./internal/link -run Cache` passes
-- [ ] Task 1.2: Port `pkg_names.go` and `type_names.go`
+- [ ] Task 2: Port `pkg_names.go` and `type_names.go`
   - Files: `internal/link/pkg_names.go`, `internal/link/type_names.go`
   - Test: `internal/link/names_test.go` (collision mangling, dot-import renaming, deterministic order)
   - Done when: `go test -count=5 ./internal/link -run Names` passes
-- [ ] Task 1.3: Port `//go:embed` glob/containment resolver
+- [ ] Task 3: Port `//go:embed` glob/containment resolver
   - Files: `internal/link/embed.go`
   - Test: `internal/link/embed_test.go` (mirrors `test/unit/compiler/embed-glob.test.js` and `embed-resolve.test.js`)
   - Done when: escapes, symlinks outside root, and invalid globs are rejected cleanly
-
-### Phase 2: Go-source stdlib loader, `internal/diag` & compiler DAG
-- [ ] Task 2.1: Port check/lower half of `internal/link/stdlib.go` + `Emitter` interface
+- [ ] Task 4: Port check/lower half of `internal/link/stdlib.go` + `Emitter` interface
   - Files: `internal/link/stdlib.go`, `internal/link/emitter.go`
   - Test: `internal/link/stdlib_test.go` (embedded/disk stdlib, single-pass checking, target propagation, `checkGeneratedGo`, fake `Emitter`)
   - Done when: checking/lowering cases of `test/unit/compiler/stdlib-go.test.js` pass
-- [ ] Task 2.2: Port `internal/diag` and multi-package DAG orchestrator in `internal/compiler`
+- [ ] Task 5: Port `internal/diag` and multi-package DAG orchestrator in `internal/compiler`
   - Files: `internal/diag/diag.go`, `internal/compiler/compiler.go`, `internal/compiler/errors.go`, `internal/compiler/files.go`
   - Test: `internal/diag/diag_test.go`, `internal/compiler/compiler_test.go` (mirrors `import-cycles.test.js`, `packages.test.js`, `internal-errors.test.js`)
   - Done when: `CheckAll` and DAG lowering pass for all `example/` projects
-- [ ] Task 2.3: Add `x_test` external test-package splitting & driver injection
+- [ ] Task 6: Add `x_test` external test-package splitting & driver injection
   - Files: `internal/compiler/testing.go`
   - Test: `internal/compiler/testing_test.go` (`<pkg>_test`, mixed package error, in-memory driver)
   - Done when: `go test -race ./internal/compiler` passes
-
-### Phase 3: Lowering/linker parity gate & concurrency soak
-- [ ] Task 3.1: Expose `lower`, `resolveGraph`, and `embedResolve` RPCs in `internal/daemon`; move `check` onto the DAG
+- [ ] Task 7: Expose `lower`, `resolveGraph`, and `embedResolve` RPCs in `internal/daemon`; move `check` onto the DAG
   - Files: `internal/daemon/handlers.go`, delete `internal/daemon/check_load.go` (`03-checker/02`)
   - Test: `internal/daemon/handlers_test.go` (`lower` takes the compile methods' `{ files | dir | source, options }` params and returns per package `{ diagnostics, info, lowered, lowerResult }` in the `01-prep/01–03` `side-tables-json` format; `check` results unchanged after the move)
   - Done when: daemon returns structured reachability, embed manifest, DAG, and side-table payloads
-- [ ] Task 3.2: Add `test/unit/compiler/go-lower-link-parity.test.js`
+- [ ] Task 8: Add `test/unit/compiler/go-lower-link-parity.test.js`
   - Files: `test/unit/compiler/go-lower-link-parity.test.js`
   - Test: `node test/unit/run.js compiler/go-lower-link-parity.test.js`
   - Done when: parity passes across all `stdlib/` and `example/` packages
-- [ ] Task 3.4: `lower` parity stage over the helper-routed unit suites
-  - Files: `test/unit/helpers.js` (only if the `01-prep/05` Task 1.4 wrapper needs the new `lower` result shape)
+- [ ] Task 9: `lower` parity stage over the helper-routed unit suites
+  - Files: `test/unit/helpers.js` (only if the `01-prep/05` Task 4 wrapper needs the new `lower` result shape)
   - Test: `GOFRONT_COMPILER=both GOFRONT_PARITY_STAGE=lower node test/unit/run.js types/ language/ builtins/ stdlib/`
   - Done when: 100% pass rate except `test/unit/go-divergences.json` entries with stage `"lower"`, each backed by a reason
-- [ ] Task 3.3: Run `-race` concurrency soak across caches and compiler DAG
+- [ ] Task 10: Run `-race` concurrency soak across caches and compiler DAG
   - Files: `internal/compiler/race_test.go`
   - Test: `go test -race -count=3 ./internal/link/... ./internal/compiler/...`
   - Done when: zero data races under parallel compilation of all 6 `example/` projects

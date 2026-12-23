@@ -47,9 +47,9 @@ Baseline commit: `main` `ff333997` (2026-12-20).
 | CLI version contract | `src/index.js:45-47` prints `gofront <version>` to stdout and exits `0` for `--version` / `-v` | Read of `src/index.js:45-47` |
 | Embedded `stdlib/` | 68 `.go` files + 5 `.d.ts` files (`stdlib/gofront/{canvas,dom,fetch,webgpu,websocket}/*.d.ts`), 73 files, 1.1 MB total, no nested `go.mod`; `//go:embed all:stdlib` in a root `package gofront` builds and a walk of `fs.Sub(…, "stdlib")` counts all 73 files | `find stdlib -type f`, `du -sh stdlib/`, `find stdlib -name go.mod`; scratch-module probe above (`go run ./cmd/gofront` → `73`) |
 | Layer enforcement | `scripts/check-layers.js` and `.sentrux/rules.toml` (`sentrux 0.5.7`) guard JS `src/` and `stdlib/` only; nothing enforces Go package layer order yet. `check-layers.js` exports `globToRegExp` (`*` = one segment, `**` = any depth) and its CLI is guarded (`:391`), so it is importable. Sentrux layers allow same-layer imports (e.g. all `src/parser/*` in one layer) | Read of `scripts/check-layers.js:1-60,391` and `.sentrux/rules.toml` |
-| Sentrux sees the new Go packages (root: sentrux suffix-resolves Go import paths) | `sentrux check`/`gate` scan every `git ls-files` file, Go included. With the planned shape (`internal/stdlibfs` importing the root package `github.com/seriva/gofront`, `cmd/gofront` → `internal/daemon` → `internal/stdlibfs`), sentrux resolves the root import by its last segment to `cmd/gofront/`: `sentrux check` → `✗ max_cycles: Found 1 circular dependencies` (`cmd/gofront/main.go`, `internal/daemon/server.go`, `internal/stdlibfs/stdlibfs.go`); `sentrux gate` → quality `0.58 → 0.51`, cycles `0 → 1`, `DEGRADED`; so `npm run check` (and the pre-commit hook) would fail from Task 1.2. Controls: only `cmd/gofront` imports the root package → check `0`, gate `0` (quality 5824 → 5832); nobody imports it → same; a `_test.go` in `internal/stdlibfs` importing the root package → still green (sentrux skips test files). Base: check/gate `0` | Probe 2026-12-20 on a `bs worktree` base checkout with stub Go files added via `git add -N`, running `sentrux check; sentrux gate` per variant |
+| Sentrux sees the new Go packages (root: sentrux suffix-resolves Go import paths) | `sentrux check`/`gate` scan every `git ls-files` file, Go included. With the planned shape (`internal/stdlibfs` importing the root package `github.com/seriva/gofront`, `cmd/gofront` → `internal/daemon` → `internal/stdlibfs`), sentrux resolves the root import by its last segment to `cmd/gofront/`: `sentrux check` → `✗ max_cycles: Found 1 circular dependencies` (`cmd/gofront/main.go`, `internal/daemon/server.go`, `internal/stdlibfs/stdlibfs.go`); `sentrux gate` → quality `0.58 → 0.51`, cycles `0 → 1`, `DEGRADED`; so `npm run check` (and the pre-commit hook) would fail from Task 2. Controls: only `cmd/gofront` imports the root package → check `0`, gate `0` (quality 5824 → 5832); nobody imports it → same; a `_test.go` in `internal/stdlibfs` importing the root package → still green (sentrux skips test files). Base: check/gate `0` | Probe 2026-12-20 on a `bs worktree` base checkout with stub Go files added via `git add -N`, running `sentrux check; sentrux gate` per variant |
 | Later plans' same-layer imports | `02-frontend/01` pins `internal/ast` → `internal/token` (`Pos() token.Pos`, both layer 8); `04-lowering/02` pins `compiler → link` (both layer 2); `07-wasm-backend/03` adds `internal/backend/wasm/stdlib` beside `internal/backend/wasm` (both layer 3). Same-layer edges are allowed (user decision 2026-12-20); cycles stay banned by rule 4 | Read of `02-frontend/01`, `04-lowering/02`, `07-wasm-backend/03` |
-| CI Go setup | On `ff333997`, `.github/workflows/ci.yml` sets up Node 25.x on `ubuntu-latest` with no Go toolchain (after v2.3.0 [05-hardening-plan.md](../../v2.3.0/05-hardening-plan.md) lands: test/publish/pages jobs on Node 26.x, `actions/setup-go` + `GOFRONT_REQUIRE_GO=1` in the test job, a `node-floor` job on Node 22.13, WASM gated at `MIN_WASM_NODE_MAJOR = 25`; re-read `ci.yml` before Task 1.3), then runs `npm run check` and `npm test && npm run test:e2e`, so CI needs Go from the task that makes `npm run check` call `go list` (Task 1.3) | Read of `.github/workflows/ci.yml` |
+| CI Go setup | On `ff333997`, `.github/workflows/ci.yml` sets up Node 25.x on `ubuntu-latest` with no Go toolchain (after v2.3.0 [05-hardening-plan.md](../../v2.3.0/05-hardening-plan.md) lands: test/publish/pages jobs on Node 26.x, `actions/setup-go` + `GOFRONT_REQUIRE_GO=1` in the test job, a `node-floor` job on Node 22.13, WASM gated at `MIN_WASM_NODE_MAJOR = 25`; re-read `ci.yml` before Task 3), then runs `npm run check` and `npm test && npm run test:e2e`, so CI needs Go from the task that makes `npm run check` call `go list` (Task 3) | Read of `.github/workflows/ci.yml` |
 
 ---
 
@@ -306,7 +306,7 @@ export function unusedDivergences(list) // returns entries whose id was never ma
 #### Deterministic output
 Go randomizes map iteration order. Every Go package in Stages `01-prep`–`08-release` treats Go maps as lookup-only; all emitted lists, diagnostics, reachability sets, mangled names, helper preambles, WASM indices/exports, and facade members iterate source-ordered or sorted slices (verified with `go test -count=5`).
 
-#### JS semantics the Go port must reproduce (`internal/jscompat`, Task 1.5)
+#### JS semantics the Go port must reproduce (`internal/jscompat`, Tasks 5–7)
 Byte-identical output depends on JS behaviour that Go does differently. Stages `02-frontend`–`08-release` use these helpers instead of the Go defaults, and a port that uses the Go default where the JS code relied on JS behaviour is a bug:
 - **Insertion order:** `src/` has 370 `new Map` and 522 `new Set` (grep on `ff333997`), which iterate in insertion order. Where JS iterates a `Map`/`Set` (or `Object.keys`, 88 sites: integer-like keys first, then insertion order) and the order reaches output or diagnostics, Go uses `jscompat.OrderedMap[K, V]` / `jscompat.OrderedSet[K]`, not a sorted slice. Sorting is allowed only where the JS code sorts.
 - **Number text:** `jscompat.FormatNumber(float64) string` implements ECMAScript `Number::toString` (shortest round-trip digits; exponent form from `1e21` and below `1e-6`; `-0` → `"0"`; `NaN`, `Infinity`), plus `ToFixed`, `ToPrecision`, `ToExponential` for the 7 call sites in `src/backend`/`src/lower`. Go's `strconv.FormatFloat` gives different text (e.g. `1e+21`, `1e-07`) and is never used for emitted JS/WAT numbers.
@@ -340,60 +340,55 @@ Always pass `. ./cmd/... ./internal/...` (never `./...`) to `go list`, `go vet`,
 
 ## Implementation Tasks
 
-### Phase 1: Go module, `cmd/gofront` entry point, embedded `stdlib/` & Go layer guard
-- [ ] Task 1.1: Create `go.mod` and `cmd/gofront/main.go`
+- [ ] Task 1: Create `go.mod` and `cmd/gofront/main.go`
   - Files: `go.mod`, `cmd/gofront/main.go`
   - Test: `cmd/gofront/main_test.go` calling `run(...)` in-process (`--version`, `-v`, `--help`, `-h`, empty args, unknown flag exit `2`) plus one `-ldflags` check that runs `go build -ldflags "-X main.version=1.2.3-test" -o <t.TempDir()>/gofront ./cmd/gofront` and asserts `--version` prints `gofront 1.2.3-test`
   - Done when: `go test -v ./cmd/gofront` passes and `go build ./cmd/gofront` succeeds
-- [ ] Task 1.2: Create `stdlib_embed.go` and `internal/stdlibfs/stdlibfs.go`
+- [ ] Task 2: Create `stdlib_embed.go` and `internal/stdlibfs/stdlibfs.go`
   - Files: `stdlib_embed.go`, `internal/stdlibfs/stdlibfs.go`
   - Test: `internal/stdlibfs/stdlibfs_test.go` (imports the root package, which test files may: walks every file under `stdlib/` on disk and asserts byte-identical contents via `New(gofront.EmbeddedStdlibFS(), "")`; tests `rootOverride`, `GOFRONT_STDLIB_ROOT`, `New(nil, "")` error, invalid/traversal path rejections incl. `\` and `C:`)
   - Done when: `go test -v ./internal/stdlibfs` passes for all 68 `.go` and 5 `.d.ts` files, and `internal/stdlibfs/stdlibfs.go` imports no `github.com/seriva/gofront` package (`sentrux check && sentrux gate` pass)
-- [ ] Task 1.3: Add `scripts/check-go-layers.js`, wire it into `npm run check`, and install Go in CI
-  - Files: `scripts/check-go-layers.js`, `package.json`, `.github/workflows/ci.yml` (Go before the `Check` step: from this commit `npm run check` runs `go list`, and Phase 3 makes `npm test` build the Go binary. v2.3.0 [05-hardening-plan.md](../../v2.3.0/05-hardening-plan.md) already adds `actions/setup-go` with `go-version-file: test/fuzz/gocheck/go.mod` and `GOFRONT_REQUIRE_GO=1` to the test job (Node 26.x) — switch that step to `go-version-file: go.mod` and add the same step to the `node-floor` job (Node 22.13) if it runs `npm run check`; add a new step only if the hardening step is absent)
+- [ ] Task 3: Add `scripts/check-go-layers.js`, wire it into `npm run check`, and install Go in CI
+  - Files: `scripts/check-go-layers.js`, `package.json`, `.github/workflows/ci.yml` (Go before the `Check` step: from this commit `npm run check` runs `go list`, and Tasks 11–13 make `npm test` build the Go binary. v2.3.0 [05-hardening-plan.md](../../v2.3.0/05-hardening-plan.md) already adds `actions/setup-go` with `go-version-file: test/fuzz/gocheck/go.mod` and `GOFRONT_REQUIRE_GO=1` to the test job (Node 26.x) — switch that step to `go-version-file: go.mod` and add the same step to the `node-floor` job (Node 22.13) if it runs `npm run check`; add a new step only if the hardening step is absent)
   - Test: `test/unit/compiler/go-bridge.test.js` (initial section testing `findGoLayerViolations`: valid graph, upward import, same-layer edge (`internal/ast` → `internal/token`, `internal/compiler` → `internal/link`) passes, cycle (including a same-layer cycle), `backend/js` ↔ `backend/wasm` crossing, `backend/shared` importing `js`, `internal/stdlibfs` importing the root package fails while `cmd/gofront` importing it passes, unknown package, `internal/backend/wasm/a/b` (two levels) unknown; CLI spawned with `PATH` stripped exits `1` with the "not on PATH" message)
   - Done when: `node scripts/check-go-layers.js` prints `check-go-layers: N packages OK`, `node test/unit/run.js compiler/go-bridge.test.js` passes, and `npm run check` invokes it and passes
-- [ ] Task 1.4: Create `test/unit/go-divergences.json` and `test/unit/go-divergences.js`
+- [ ] Task 4: Create `test/unit/go-divergences.json` and `test/unit/go-divergences.js`
   - Files: `test/unit/go-divergences.json`, `test/unit/go-divergences.js`
   - Test: `test/unit/compiler/go-bridge.test.js` (empty `[]` default loads cleanly, valid entries match by `{ testFile, testName, stage }`, missing required field / invalid `stage` / duplicate `id` throws, `markDivergenceUsed` / `unusedDivergences` tracks hits)
   - Done when: `node test/unit/run.js compiler/go-bridge.test.js` passes
-- [ ] Task 1.5: Create `internal/jscompat` ordered collections (`OrderedMap`, `OrderedSet`, `ObjectKeysOrder`)
+- [ ] Task 5: Create `internal/jscompat` ordered collections (`OrderedMap`, `OrderedSet`, `ObjectKeysOrder`)
   - Files: `internal/jscompat/ordered.go`
   - Test: `internal/jscompat/ordered_test.go` (`OrderedMap`/`OrderedSet` insertion/update/delete order; `ObjectKeysOrder` with `"2"`, `"10"`, `"a"`, `"1"`, `"0"`, `"-1"`, `"4294967294"`, `"4294967295"` matching JS `Object.keys` integer-index-first rule)
   - Done when: `go test -race ./internal/jscompat` passes
-- [ ] Task 1.6: Create `internal/jscompat` JS number formatting (`FormatNumber`, `ToFixed`, `ToPrecision`, `ToExponential`) and Node parity fixture generator
+- [ ] Task 6: Create `internal/jscompat` JS number formatting (`FormatNumber`, `ToFixed`, `ToPrecision`, `ToExponential`) and Node parity fixture generator
   - Files: `internal/jscompat/number.go`, `internal/jscompat/testdata/gen.mjs`, `internal/jscompat/testdata/node-cases.json`
   - Test: `internal/jscompat/number_test.go` against `testdata/node-cases.json` (generated by `node internal/jscompat/testdata/gen.mjs`): `0`, `-0`, `1e21`, `1e20`, `1e-7`, `0.000001`, `5e-324`, `1.7976931348623157e308`, `0.1+0.2`, `NaN`, `±Infinity`, integers up to `2**53`, plus `ToFixed`/`ToPrecision`/`ToExponential` edge cases
   - Done when: `go test -race ./internal/jscompat` passes and every case equals the Node-generated value
-- [ ] Task 1.7: Create `internal/jscompat` JS string helpers (`Stringify`, `CompareUTF16`)
+- [ ] Task 7: Create `internal/jscompat` JS string helpers (`Stringify`, `CompareUTF16`)
   - Files: `internal/jscompat/strings.go`, `internal/jscompat/testdata/gen.mjs`, `internal/jscompat/testdata/node-cases.json`
   - Test: `internal/jscompat/strings_test.go` against `testdata/node-cases.json`: strings with `"`, `\`, `\n`, U+0000–U+001F, `<`, `&`, U+2028, U+2029, astral runes; `CompareUTF16` on U+E000 vs U+10000 and surrogate-pair boundaries
   - Done when: `go test -race ./internal/jscompat` passes and every case equals the Node-generated value
-
-### Phase 2: NDJSON daemon protocol, server & baseline RPC handlers
-- [ ] Task 2.1: Implement `internal/daemon/protocol.go` and `internal/daemon/server.go`
+- [ ] Task 8: Implement `internal/daemon/protocol.go` and `internal/daemon/server.go`
   - Files: `internal/daemon/protocol.go`, `internal/daemon/server.go`
   - Test: `internal/daemon/server_test.go` (>1 MB request/response line, malformed JSON line keeps loop alive, unknown method returns `MethodNotFound`, handler panic becomes `InternalCompilerError` with message `fmt.Sprint(r)` (no prefix) and loop continues, trailing line without `\n`, EOF returns `nil`, cancelling `ctx` while `stdin` is an open idle `io.Pipe` returns `nil`)
   - Done when: `go test -race -v ./internal/daemon` passes
-- [ ] Task 2.2: Implement `internal/daemon/handlers.go` baseline RPCs
+- [ ] Task 9: Implement `internal/daemon/handlers.go` baseline RPCs
   - Files: `internal/daemon/handlers.go`
   - Test: `internal/daemon/handlers_test.go` (`ping`, `version`, `stdlibRead` embedded + `stdlibRoot` override + bad path `UsageError`, `evictCaches` calls callback + empty `dir` `UsageError`)
   - Done when: `go test -race -v ./internal/daemon` passes
-- [ ] Task 2.3: Wire `--daemon` (and `--stdlib-root`) into `cmd/gofront/main.go`
+- [ ] Task 10: Wire `--daemon` (and `--stdlib-root`) into `cmd/gofront/main.go`
   - Files: `cmd/gofront/main.go`
   - Test: `cmd/gofront/main_test.go` (pipes NDJSON `ping`/`version`/`stdlibRead` through `run([]string{"--daemon"}, ...)` and `run([]string{"--daemon", "--stdlib-root=<tmp>"}, ...)` and checks stdout has only valid NDJSON lines, `stdlibRead` serves the override root, and exit code `0`)
   - Done when: `go test -race -v ./cmd/gofront ./internal/daemon` passes and `npm run check` passes (first commit with the full `cmd/gofront → internal/daemon → internal/stdlibfs` chain plus `cmd/gofront → root`; `node scripts/check-go-layers.js`, `sentrux check`, and `sentrux gate` all green)
-
-### Phase 3: Persistent sync/async Node worker bridge
-- [ ] Task 3.1: Create `test/unit/go-bridge-worker.js` (happy path: lazy spawn, line framing, id routing, sync + async replies, `close`)
+- [ ] Task 11: Create `test/unit/go-bridge-worker.js` (happy path: lazy spawn, line framing, id routing, sync + async replies, `close`)
   - Files: `test/unit/go-bridge-worker.js`, `test/unit/compiler/go-bridge.test.js`
   - Test: `test/unit/compiler/go-bridge.test.js` section that builds the daemon with `go build -o <withTempDir dir>/gofront ./cmd/gofront` and drives the worker directly via `new Worker(go-bridge-worker.js, { workerData: { binPath } })`: async `ping` routed by id, sync `ping` via `SharedArrayBuffer` + `Atomics.wait` + `MessageChannel` + `receiveMessageOnPort`, two interleaved async calls resolve to their own ids, `close` → `{ type: "closed" }` and the child has exited
   - Done when: `node test/unit/run.js compiler/go-bridge.test.js` passes with zero orphan `gofront` child processes
-- [ ] Task 3.2: Create `test/unit/go-bridge.js` and hook `test/unit/worker.js` teardown
+- [ ] Task 12: Create `test/unit/go-bridge.js` and hook `test/unit/worker.js` teardown
   - Files: `test/unit/go-bridge.js`, `test/unit/worker.js`
   - Test: `resolveGoBinary` (`GOFRONT_GO_BIN` override, missing binary error, atomic temp-rename auto-build in `node_modules/.cache/gofront/gofront-dev`, cache hit when newer than sources, "not on PATH" error with `PATH` stripped), `callGoSync`/`callGoAsync` `ping`/`version`, `stdlibRead` byte-for-byte parity for `stdlib/fmt/print.go` and `stdlib/gofront/dom/dom.d.ts`, `evictGoCachesUnder` → `evictCaches` OK, `isGoBridgeActive`, `closeGoBridge`, 50 sequential sync `ping`s in <50 ms after one warm-up call, and `node test/unit/compiler/go-bridge.test.js` run directly as a child process exits on its own with its summary (unref'd bridge)
   - Done when: `test/unit/worker.js` calls `await closeGoBridge()` before `process.exit(0)`, bridge exports match the pinned API, and `node test/unit/run.js compiler/go-bridge.test.js` passes
-- [ ] Task 3.3: Bridge failure handling: crash flush + respawn, sync timeout reset, `id: 0` protocol errors, >1 MB frames
+- [ ] Task 13: Bridge failure handling: crash flush + respawn, sync timeout reset, `id: 0` protocol errors, >1 MB frames
   - Files: `test/unit/go-bridge-worker.js`, `test/unit/go-bridge.js`, `test/unit/compiler/go-bridge.test.js`
   - Test: daemon killed with pending sync and async calls → both fail at once with `InternalCompilerError` → next call respawns; sync call against a hung daemon (a `GOFRONT_GO_BIN` stub script written into a `withTempDir` dir that never replies) throws the pinned timeout error and the next call recovers; `id: 0` `ProtocolError` fails pending callers; >1 MB `stdlibRead`-style round-trip reassembled across stdout chunks; unknown-method `RPCError`; zero leftover child processes
   - Done when: `node test/unit/run.js compiler/go-bridge.test.js` passes 100%
