@@ -3814,7 +3814,7 @@ export const expressionGenMethods = {
 		return `[${expr.elems.map((e) => this.genExpr(e)).join(", ")}]`;
 	},
 
-	_fillPositionalStructElems(fields, expr, values) {
+	_fillPositionalStructElems(fields, expr, values, isGeneric = false) {
 		let maxIdx = -1;
 		const pendingBlanks = [];
 		for (let i = 0; i < expr.elems.length; i++) {
@@ -3844,7 +3844,10 @@ export const expressionGenMethods = {
 		}
 		if (pendingBlanks.length > 0) {
 			const blankIdx = fields.findIndex((f) => f.name === "_");
-			if (blankIdx >= 0 && (maxIdx < 0 || blankIdx > maxIdx)) {
+			// Generic struct fields may have type-parameter zero values computed
+			// by the constructor when the argument is `undefined`, so route all
+			// trailing blanks through `trailingBlanks` rather than `fields[blankIdx].zero`.
+			if (!isGeneric && blankIdx >= 0 && (maxIdx < 0 || blankIdx > maxIdx)) {
 				values[blankIdx] =
 					`(${pendingBlanks.join(", ")}, ${fields[blankIdx].zero})`;
 				maxIdx = blankIdx;
@@ -3934,6 +3937,7 @@ export const expressionGenMethods = {
 					fields,
 					expr,
 					values,
+					true,
 				));
 			else this._fillKeyedStructElems(fields, expr, values);
 		}
@@ -4115,19 +4119,32 @@ export const expressionGenMethods = {
 		if (!this._isTypeParamStructLit(expr)) return null;
 		const factory = this._typeParamZeroFactory(expr._type.name);
 		if (!factory) return null;
-		const fields = expr.elems.map((e) => {
+		const props = [];
+		const pendingBlanks = [];
+		for (const e of expr.elems) {
+			const val = this.genValueExpr(e.kind === "KeyValueExpr" ? e.value : e);
+			if (e._blankField) {
+				pendingBlanks.push(val);
+				continue;
+			}
 			const name =
 				e._positionalField ??
 				(e.kind === "KeyValueExpr" ? (e.key.name ?? null) : null);
 			if (!name) return null;
-			return `${jsMemberName(name)}: ${this.genValueExpr(
-				e.kind === "KeyValueExpr" ? e.value : e,
-			)}`;
-		});
-		if (fields.some((f) => f === null)) return null;
-		return fields.length === 0
-			? `${factory}()`
-			: `Object.assign(${factory}(), { ${fields.join(", ")} })`;
+			const v =
+				pendingBlanks.length > 0
+					? `(${pendingBlanks.join(", ")}, ${val})`
+					: val;
+			pendingBlanks.length = 0;
+			props.push(`${jsMemberName(name)}: ${v}`);
+		}
+		if (props.length === 0 && pendingBlanks.length === 0) return `${factory}()`;
+		if (props.length === 0)
+			return `(${pendingBlanks.join(", ")}, ${factory}())`;
+		const obj = `{ ${props.join(", ")} }`;
+		return pendingBlanks.length > 0
+			? `Object.assign(${factory}(), ${obj}, (${pendingBlanks.join(", ")}, null))`
+			: `Object.assign(${factory}(), ${obj})`;
 	},
 
 	_genAliasLit(t, typeName, expr) {

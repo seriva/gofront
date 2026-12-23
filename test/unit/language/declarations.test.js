@@ -1699,6 +1699,102 @@ func main() {
 	);
 });
 
+test("generic trailing blank fields, type-param struct literals, and mixed-type blank fields match Go", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type G1[T any] struct {
+	a int
+	_ T
+}
+type G2[T any] struct {
+	_ T
+	_ T
+}
+type S struct {
+	_ int
+	a int
+	_ int
+}
+type MixB struct {
+	_ int
+	a int
+	_ string
+}
+
+func mk[T ~struct {
+	_ int
+	a int
+	_ int
+}]() T {
+	return T{1, 2, 3}
+}
+
+func f(n int) int {
+	fmt.Print(n, " ")
+	return n
+}
+
+func mkOrder[T ~struct {
+	_ int
+	a int
+	_ int
+}]() T {
+	return T{f(1), f(2), f(3)}
+}
+
+func main() {
+	fmt.Println(G1[string]{1, "hi"} == G1[string]{a: 1})
+	fmt.Println(G2[string]{"a", "b"} == G2[string]{})
+	fmt.Println(mk[S]() == S{9, 2, 8})
+	o := mkOrder[S]()
+	fmt.Println("|", o)
+	mb := MixB{1, 2, "y"}
+	fmt.Println(mb, mb == MixB{a: 2})
+	ab := struct {
+		_ int
+		a int
+		_ string
+	}{1, 2, "y"}
+	fmt.Println(ab, ab == struct {
+		_ int
+		a int
+		_ string
+	}{a: 2})
+}
+`,
+		"true\ntrue\ntrue\n1 2 3 | {0 2 0}\n{0 2 } true\n{0 2 } true\n",
+	);
+});
+
+test("named non-struct type with pointer-receiver Unwrap() []error works on all targets", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import (
+	"errors"
+	"fmt"
+)
+
+var ErrA = errors.New("a")
+
+type MultiErr string
+
+func (e *MultiErr) Error() string   { return string(*e) }
+func (e *MultiErr) Unwrap() []error { return []error{ErrA} }
+
+func main() {
+	m := MultiErr("both")
+	var e error = &m
+	fmt.Println(e.Error(), errors.Is(e, ErrA))
+}
+`,
+		"both true\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

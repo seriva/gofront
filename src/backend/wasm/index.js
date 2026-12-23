@@ -1080,6 +1080,11 @@ function collectModuleDecls(
 	mod.panicsCrossTyped = funcDecls.some((fn) =>
 		_someNode(fn.body, (n) => _panicsCrossingValue(n, checker)),
 	);
+	// A module with a non-string panic and any Error() method can panic with an
+	// error value even when no exported signature mentions `error`.
+	mod.panicsCrossError =
+		mod.usesPanicText &&
+		funcDecls.some((fn) => fn._isMethod && fn._methodName === "Error");
 	mod.usesPrintIface = funcDecls.some((fn) =>
 		_someNode(fn.body, (n) => _printsInterfaceArg(n, checker)),
 	);

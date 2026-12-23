@@ -962,6 +962,14 @@ function emptyNeeds() {
 	};
 }
 
+function hasCallableSurface(meta) {
+	return (
+		meta.funcs.length > 0 ||
+		meta.structs.some((s) => s.methods.length > 0) ||
+		(meta.namedOwners?.size ?? 0) > 0
+	);
+}
+
 function collectNeeds(meta) {
 	const mod = meta._mod;
 	const needs = emptyNeeds();
@@ -984,6 +992,7 @@ function collectNeeds(meta) {
 	}
 	if (errors.length > 0)
 		throw new UnsupportedError([...new Set(errors)].join("\n"));
+	if (mod.panicsCrossError && hasCallableSurface(meta)) needs.error = true;
 	needs.panicTable = Boolean(mod.panicsCrossTyped);
 	collectCrossingBoxes(meta, needs, mod, errors);
 	for (const desc of needs.ifaces.values())
@@ -3808,6 +3817,7 @@ function bindExports(src) {
 	const at = src.indexOf(loadLine);
 	if (at < 0) return src;
 	const eol = src.indexOf("\n", at);
+	if (eol < 0) return src;
 	const head = src.slice(0, eol + 1);
 	let tail = src.slice(eol + 1);
 	const names = new Set();
@@ -4398,12 +4408,14 @@ function genNamedOwnerClass(out, owner, mod) {
 					? "_map"
 					: "_items";
 	const cls = jsClassName(owner.name);
-	const multiUnwrap = owner.methods.some(
-		(m) =>
-			m.name === "Unwrap" &&
-			m.returns.length === 1 &&
-			m.returns[0]?.k === "slice",
+	const isMultiUnwrap = (m) =>
+		m.name === "Unwrap" &&
+		m.returns.length === 1 &&
+		m.returns[0]?.k === "slice";
+	const multiUnwrapVal = owner.methods.some(
+		(m) => !m.ptrRecv && isMultiUnwrap(m),
 	);
+	const multiUnwrapPtr = owner.methods.some(isMultiUnwrap);
 	const lines = [
 		`class ${cls} {`,
 		`\tconstructor(${field}) { this.${field} = ${field}; }`,
@@ -4424,7 +4436,7 @@ function genNamedOwnerClass(out, owner, mod) {
 			);
 		}
 	}
-	if (multiUnwrap) {
+	if (multiUnwrapVal) {
 		lines.push("\tstatic { this.prototype.Unwrap.__multi = true; }");
 	}
 	lines.push("}");
@@ -4443,7 +4455,7 @@ function genNamedOwnerClass(out, owner, mod) {
 			`\t${jsMemberName(m.name)}(...__a) { return ${cls}.$${m.name}(${recv}, ...__a); }`,
 		);
 	}
-	if (multiUnwrap) {
+	if (multiUnwrapPtr) {
 		lines.push("\tstatic { this.prototype.Unwrap.__multi = true; }");
 	}
 	lines.push("}");

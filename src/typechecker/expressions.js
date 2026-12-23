@@ -3936,19 +3936,22 @@ export const expressionCheckMethods = {
 	},
 
 	_checkStructPositionalElems(expr, scope, t, base) {
-		const fieldNames = base._structFields
+		const fieldEntries = base._structFields
 			? base._structFields.flatMap((f) =>
-					f.embedded ? [embeddedFieldName(f)] : f.names,
+					f.embedded
+						? [[embeddedFieldName(f), f.type]]
+						: f.names.map((n) => [n, f.type]),
 				)
-			: [...(base.fields?.keys() ?? [])];
+			: [...(base.fields?.entries() ?? [])];
 		for (let i = 0; i < expr.elems.length; i++) {
 			const elem = expr.elems[i];
-			const fieldName = fieldNames[i];
-			if (!fieldName) {
+			const entry = fieldEntries[i];
+			if (!entry) {
 				this.err("too many values in struct literal", elem);
 				continue;
 			}
-			const fieldType = base.fields.get(fieldName);
+			const [fieldName, declaredType] = entry;
+			const fieldType = declaredType ?? base.fields.get(fieldName);
 			this._checkLiteralField(
 				base,
 				fieldName,
@@ -3971,7 +3974,7 @@ export const expressionCheckMethods = {
 			// for its side effects and discarded, as in Go.
 			if (fieldName === "_") elem._blankField = true;
 		}
-		if (expr.elems.length < fieldNames.length)
+		if (expr.elems.length < fieldEntries.length)
 			this.err(`too few values in struct literal of type ${typeStr(t)}`, expr);
 		return t;
 	},

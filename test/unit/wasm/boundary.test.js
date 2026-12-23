@@ -5992,3 +5992,81 @@ func main() {
 	});
 	assertEqual(built.lines.join("\n"), "6 [hi] M 11 E:");
 });
+
+test("init-only wasm package with no exports loads cleanly", async () => {
+	const built = await compileHybridProject({
+		"w/w.go": `//gofront:target wasm
+package w
+
+func init() { println("w-init") }
+`,
+		"main.go": `package main
+
+import _ "./w"
+
+func main() { println("main") }
+`,
+	});
+	assertEqual(built.lines.join("\n"), "w-init\nmain");
+});
+
+test("wasm named non-struct type with pointer-receiver Unwrap() []error works in errors.Is", async () => {
+	const built = await compileHybridProject({
+		"w/w.go": `//gofront:target wasm
+package w
+
+import "errors"
+
+var ErrA = errors.New("a")
+var ErrB = errors.New("b")
+
+type MultiErr string
+func (e *MultiErr) Error() string { return string(*e) }
+func (e *MultiErr) Unwrap() []error { return []error{ErrA, ErrB} }
+`,
+		"main.go": `package main
+
+import (
+	"errors"
+	"fmt"
+	"./w"
+)
+
+func main() {
+	m := w.MultiErr("both")
+	var e error = &m
+	fmt.Println(e.Error(), errors.Is(e, w.ErrA), errors.Is(e, w.ErrB))
+}
+`,
+	});
+	assertEqual(built.lines.join("\n"), "both true true");
+});
+
+test("wasm panic(errors.New) crosses as error even without error on exported signatures", async () => {
+	const built = await compileHybridProject({
+		"w/w.go": `//gofront:target wasm
+package w
+
+import "errors"
+
+func Boom() { panic(errors.New("kaboom")) }
+`,
+		"main.go": `package main
+
+import (
+	"fmt"
+	"./w"
+)
+
+func main() {
+	defer func() {
+		r := recover()
+		e, ok := r.(error)
+		fmt.Println("ok:", ok, "err:", e)
+	}()
+	w.Boom()
+}
+`,
+	});
+	assertEqual(built.lines.join("\n"), "ok: true err: kaboom");
+});

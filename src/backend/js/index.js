@@ -1371,7 +1371,7 @@ export class CodeGen {
 					);
 				}
 			}
-			this._tagMultiUnwrap(methodDecls);
+			this._tagMultiUnwrap(methodDecls.filter((m) => !m.recvPointer));
 		});
 		this.line("}");
 		// Box for *T in an interface. It also proxies `.value` to the pointer, so
