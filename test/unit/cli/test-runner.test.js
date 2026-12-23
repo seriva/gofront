@@ -2132,6 +2132,313 @@ func TestAliased(t *testing.T) {
 	);
 });
 
+test("a qualified use before a same-name local declaration compiles and runs", async () => {
+	await withTempDir(
+		{
+			"foo.go": `//gofront:target both
+package foo
+
+type Box struct{ X int }
+`,
+			"shadow_test.go": `package foo_test
+
+import (
+	"testing"
+
+	f "."
+)
+
+func TestUseBeforeDeclare(t *testing.T) {
+	b := f.Box{X: 1}
+	f := 5
+	if b.X != 1 || f != 5 {
+		t.Fatal("shadowed names disagree")
+	}
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "--- PASS: TestUseBeforeDeclare");
+			assertContains(result.stdout, "ok  \tfoo [js]");
+			assertContains(result.stdout, "ok  \tfoo [wasm]");
+		},
+	);
+});
+
+test("a qualified use after an inner block that declared the same name compiles", async () => {
+	await withTempDir(
+		{
+			"foo.go": `//gofront:target both
+package foo
+
+type Box struct{ X int }
+`,
+			"scope_test.go": `package foo_test
+
+import (
+	"testing"
+
+	f "."
+)
+
+func TestBlockScope(t *testing.T) {
+	{
+		f := 5
+		if f != 5 {
+			t.Fatal("local f != 5")
+		}
+	}
+	b := f.Box{X: 1}
+	if b.X != 1 {
+		t.Fatal("b.X != 1")
+	}
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "--- PASS: TestBlockScope");
+			assertContains(result.stdout, "ok  \tfoo [js]");
+			assertContains(result.stdout, "ok  \tfoo [wasm]");
+		},
+	);
+});
+
+test("a qualified use inside a closure before the enclosing local is declared compiles", async () => {
+	await withTempDir(
+		{
+			"foo.go": `//gofront:target both
+package foo
+
+type Box struct{ X int }
+`,
+			"closure_test.go": `package foo_test
+
+import (
+	"testing"
+
+	f "."
+)
+
+func TestClosureScope(t *testing.T) {
+	cl := func() int {
+		b := f.Box{X: 1}
+		return b.X
+	}
+	f := 5
+	if cl() != 1 || f != 5 {
+		t.Fatal("closure and local disagree")
+	}
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "--- PASS: TestClosureScope");
+			assertContains(result.stdout, "ok  \tfoo [js]");
+			assertContains(result.stdout, "ok  \tfoo [wasm]");
+		},
+	);
+});
+
+test("a qualified use in a later switch clause compiles when an earlier clause declared the name", async () => {
+	await withTempDir(
+		{
+			"foo.go": `//gofront:target both
+package foo
+
+type Box struct{ X int }
+`,
+			"clause_test.go": `package foo_test
+
+import (
+	"testing"
+
+	f "."
+)
+
+func TestClauseScope(t *testing.T) {
+	x := 1
+	switch x {
+	case 1:
+		f := 5
+		if f != 5 {
+			t.Fatal("local f != 5")
+		}
+	case 2:
+		b := f.Box{X: 1}
+		if b.X != 1 {
+			t.Fatal("b.X != 1")
+		}
+	}
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "--- PASS: TestClauseScope");
+			assertContains(result.stdout, "ok  \tfoo [js]");
+			assertContains(result.stdout, "ok  \tfoo [wasm]");
+		},
+	);
+});
+
+test("a type-switch variable named like the import still hides it inside its clauses", async () => {
+	await withTempDir(
+		{
+			"foo.go": `//gofront:target both
+package foo
+
+type Box struct{ X int }
+`,
+			"typeswitch_test.go": `package foo_test
+
+import (
+	"testing"
+
+	f "."
+)
+
+func TestTypeSwitchShadow(t *testing.T) {
+	var v any = "s"
+	switch f := v.(type) {
+	case string:
+		b := f.Box{X: 1}
+		_ = b
+	}
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, { captureOutput: true });
+			assertEqual(result.exitCode, 1);
+			assertContains(result.stderr, "[build failed]");
+		},
+	);
+});
+
+test("a qualified type before a same-name local declaration compiles", async () => {
+	await withTempDir(
+		{
+			"foo.go": `//gofront:target both
+package foo
+
+type Box struct{ X int }
+`,
+			"typename_test.go": `package foo_test
+
+import (
+	"testing"
+
+	f "."
+)
+
+func TestTypeBeforeDeclare(t *testing.T) {
+	var b f.Box
+	f := 5
+	_ = b
+	_ = f
+	if f != 5 {
+		t.Fatal("f != 5")
+	}
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "--- PASS: TestTypeBeforeDeclare");
+			assertContains(result.stdout, "ok  \tfoo [js]");
+			assertContains(result.stdout, "ok  \tfoo [wasm]");
+		},
+	);
+});
+
+test("a qualified type after a same-name local declaration still fails the build", async () => {
+	await withTempDir(
+		{
+			"foo.go": `//gofront:target both
+package foo
+
+type Box struct{ X int }
+`,
+			"typename_test.go": `package foo_test
+
+import (
+	"testing"
+
+	f "."
+)
+
+func TestTypeDeclareFirst(t *testing.T) {
+	f := 5
+	var b f.Box
+	_ = b
+	_ = f
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, { captureOutput: true });
+			assertEqual(result.exitCode, 1);
+			assertContains(result.stderr, "[build failed]");
+		},
+	);
+});
+
+test("a qualified use after a same-name local declaration still fails the build", async () => {
+	await withTempDir(
+		{
+			"foo.go": `//gofront:target both
+package foo
+
+type Box struct{ X int }
+`,
+			"shadow_test.go": `package foo_test
+
+import (
+	"testing"
+
+	f "."
+)
+
+func TestDeclareFirst(t *testing.T) {
+	f := 5
+	b := f.Box{X: 1}
+	if f != 5 || b.X != 1 {
+		t.Fatal("mismatch")
+	}
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, { captureOutput: true });
+			assertEqual(result.exitCode, 1);
+			assertContains(result.stderr, "[build failed]");
+		},
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

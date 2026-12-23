@@ -89,7 +89,6 @@ import {
 } from "./link/wasm.js";
 import {
 	boxedGlobalNames,
-	collectDeclaredNames,
 	elementAddressTypes,
 	forEachChild,
 	forEachTemplGo,
@@ -1035,8 +1034,8 @@ function selfImportBinding(spec, pkgName, fromFile, selfDir, bindings) {
 // imports whose path resolves to the package's own directory — and rewrites
 // its references to them into the package's own scope. GoFront has no module
 // path, so the package under test is imported by its directory (`import "."`
-// or an alias for it); the stripped imports' exported names resolve in the
-// joined package instead.
+// or an alias for it); the stripped imports' names resolve in the joined
+// package instead, exported and unexported alike.
 function bindXTestImports(program, pkgName, fromDir) {
 	const selfDir = resolve(fromDir);
 	const fromFile = join(fromDir, "_dummy.go");
@@ -1056,6 +1055,18 @@ const XTEST_FUNC_KINDS = new Set([
 	"TemplDecl",
 ]);
 
+// Statement kinds that open a scope of their own: an `if`/`for`/`switch`
+// header declares its init in the statement's scope, not the enclosing block's,
+// so those declarations end when the statement does. A node holding a statement
+// list is a scope too — `Block` and a `case` clause carry the list, and a
+// type-switch clause carries none of its own kind, so the list marks it.
+const XTEST_HEADER_KINDS = new Set([
+	"IfStmt",
+	"ForStmt",
+	"SwitchStmt",
+	"TypeSwitchStmt",
+]);
+
 // Rewrites an external test package's references to the package under test
 // into the package's own scope: `foo.Add` becomes `Add` and `foo.T` becomes
 // `T`, so the joined package resolves them.
@@ -1065,9 +1076,13 @@ function rewriteXTestRefs(program, bindings) {
 		rewriteRefs(decl, bindings, prefixes, []);
 }
 
-// Walks one syntax node, rewriting its references and pushing each function's
-// local names onto the shadow stack: a reference whose name a local
-// declaration shadows stays, because in Go a local `foo` hides the import.
+// Walks one syntax node, rewriting its references. The stack holds one set of
+// names per open scope — a function's signature and every block the walk is
+// inside — and a declaration joins the innermost open set as the walk reaches
+// it. A reference is rewritten unless a name in the stack hides the import at
+// that point: in Go a local `foo` hides the import only from its declaration
+// to the end of its block, so a declaration after the use, or one whose block
+// has ended, does not hide it.
 function rewriteRefs(node, bindings, prefixes, stack) {
 	if (!node || typeof node !== "object") return;
 	if (Array.isArray(node)) {
@@ -1075,19 +1090,51 @@ function rewriteRefs(node, bindings, prefixes, stack) {
 		return;
 	}
 	rewriteSelector(node, bindings, stack);
-	rewriteTypeNames(node, prefixes);
-	rewriteEmbeddedNames(node, prefixes);
-	const inner = XTEST_FUNC_KINDS.has(node.kind)
-		? [...stack, functionLocalNames(node)]
-		: stack;
+	rewriteTypeNames(node, prefixes, stack);
+	rewriteEmbeddedNames(node, prefixes, stack);
+	const inner = scopeFor(node, stack);
+	// `switch v := x.(type)`: v is in scope in every case clause, which are
+	// walked below, so it joins the switch's scope before them.
+	if (node.kind === "TypeSwitchStmt" && node.assign)
+		inner.at(-1).add(node.assign);
 	forEachChild(node, (child) => rewriteRefs(child, bindings, prefixes, inner));
 	forEachTemplGo(node, (child) =>
 		rewriteRefs(child, bindings, prefixes, inner),
 	);
+	// A declaration joins the innermost open scope after its expressions are
+	// walked: the scope of a declared name starts at the end of the
+	// declaration, so the declaration's own initializer still sees the import.
+	declareLocals(node, inner);
 }
 
-// `foo.Add` becomes `Add` when `foo` binds the package under test and no
-// local declaration shadows it.
+// The scope stack for a node's children: a function opens a scope seeded with
+// the names its signature declares, a block or a scope-opening statement kind
+// opens an empty one, and anything else keeps the enclosing stack.
+function scopeFor(node, stack) {
+	if (XTEST_FUNC_KINDS.has(node.kind))
+		return [...stack, functionLocalNames(node)];
+	if (node.stmts || XTEST_HEADER_KINDS.has(node.kind))
+		return [...stack, new Set()];
+	return stack;
+}
+
+// Adds the names a declaration statement declares to the innermost open scope.
+// A declaration outside any scope — package level — shadows nothing: the
+// joined package resolves the reference either way.
+function declareLocals(node, inner) {
+	const scope = inner.at(-1);
+	if (!scope) return;
+	if (node.kind === "DefineStmt") {
+		for (const lhs of node.lhs ?? [])
+			if (lhs?.kind === "Ident") scope.add(lhs.name);
+	} else if (node.kind === "VarDecl" || node.kind === "ConstDecl") {
+		for (const spec of node.decls ?? [])
+			for (const name of spec.names ?? []) scope.add(name);
+	}
+}
+
+// `foo.Add` becomes `Add` when `foo` binds the package under test and no open
+// scope at the reference hides the name.
 function rewriteSelector(node, bindings, stack) {
 	if (node.kind !== "SelectorExpr") return;
 	const base = node.expr;
@@ -1102,37 +1149,43 @@ function rewriteSelector(node, bindings, stack) {
 	delete node.field;
 }
 
-// A qualified type name `foo.T` becomes `T`.
-function rewriteTypeNames(node, prefixes) {
+// A qualified type name `foo.T` becomes `T`, unless a name in the open
+// scopes hides the qualifier — the same rule the selector rewrite follows.
+function rewriteTypeNames(node, prefixes, stack) {
 	if (node.kind !== "TypeName" && node.kind !== "GenericTypeName") return;
-	stripBindingPrefix(node, "name", prefixes);
+	stripBindingPrefix(node, "name", prefixes, stack);
 }
 
-// An embedded field `foo.Base` embeds `Base`.
-function rewriteEmbeddedNames(node, prefixes) {
+// An embedded field `foo.Base` embeds `Base`, under the same rule.
+function rewriteEmbeddedNames(node, prefixes, stack) {
 	if (typeof node.embeddedName !== "string") return;
-	stripBindingPrefix(node, "embeddedName", prefixes);
+	stripBindingPrefix(node, "embeddedName", prefixes, stack);
 }
 
-function stripBindingPrefix(node, key, prefixes) {
+function stripBindingPrefix(node, key, prefixes, stack) {
 	for (const prefix of prefixes) {
 		if (node[key].startsWith(prefix)) {
+			// The prefix's binding hides the qualifier only when a name in the
+			// open scopes declares it; the prefixes exist only for bindings.
+			const base = prefix.slice(0, -1);
+			if (stack.some((names) => names.has(base))) return;
 			node[key] = node[key].slice(prefix.length);
 			return;
 		}
 	}
 }
 
-// The names a function declares in its own scope: parameters, receiver and
-// named results, plus every local declaration in its body (nested functions
-// declare in their own scope, not this one's).
+// The names a function's signature declares: parameters, receiver and named
+// results, in scope for the whole body. The body's own declarations join the
+// block scopes as the walk reaches them; nested functions declare in their own
+// scopes, not this one's.
 function functionLocalNames(fn) {
 	const names = new Set();
 	for (const p of fn.params ?? []) if (p.name) names.add(p.name);
 	if (fn.recvName) names.add(fn.recvName);
 	for (const r of fn.returnType?._namedReturns ?? [])
 		if (r.name) names.add(r.name);
-	return collectDeclaredNames(fn.body, names);
+	return names;
 }
 
 export function compileFiles(files, options = {}) {
