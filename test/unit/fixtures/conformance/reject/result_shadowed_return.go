@@ -16,7 +16,18 @@ func g() (n int, err error) {
 	return 0, nil
 }
 
+func h() (r int) {
+	{
+		type r int
+		var x r
+		_ = x
+		return // ERROR "result parameter r not in scope at return"
+	}
+	return 0
+}
+
 func main() {
 	f()
 	g()
+	h()
 }

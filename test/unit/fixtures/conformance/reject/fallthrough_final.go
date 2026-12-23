@@ -13,4 +13,9 @@ func main() {
 	default:
 		fallthrough // ERROR "cannot fallthrough final case in switch"
 	}
+	switch x {
+	case 1:
+		fallthrough // ERROR "cannot fallthrough final case in switch"
+		_ = 0
+	}
 }

@@ -121,10 +121,11 @@ function discoverTestMain(programs) {
 export function isExampleFunc(decl) {
 	if (decl.kind !== "FuncDecl") return false;
 	if (!decl.name.startsWith("Example")) return false;
-	if (decl.name === "Example") return true;
 	if (decl.async || decl.isAsync) return false;
 	if (decl.params?.length) return false;
 	if (decl.returnType) return false;
+	if (decl.typeParams?.length) return false;
+	if (decl.name === "Example") return true;
 	const first = String.fromCodePoint(decl.name.codePointAt(7));
 	return !/\p{Lower}/u.test(first);
 }
@@ -453,6 +454,89 @@ ${body}
 `;
 }
 
+// The Go source of the driver when a directory has both `<pkg>` and external
+// `<pkg>_test` packages: the driver is its own package importing both via
+// compiler-provided synthetic paths.
+function generateXTestDriver(
+	pkgName,
+	target,
+	{
+		intTests,
+		extTests,
+		intBench,
+		extBench,
+		intExamples,
+		extExamples,
+		intMain,
+		extMain,
+		asyncTests = [],
+	},
+) {
+	const testMain = intMain ?? extMain;
+	if (testMain && asyncTests.length > 0) {
+		throw new Error(
+			`async test functions cannot be combined with TestMain (${asyncTests.join(", ")}): remove TestMain or make the tests synchronous`,
+		);
+	}
+	const useInt =
+		intTests.length > 0 ||
+		intBench.length > 0 ||
+		intExamples.length > 0 ||
+		Boolean(intMain);
+	const useExt =
+		extTests.length > 0 ||
+		extBench.length > 0 ||
+		extExamples.length > 0 ||
+		Boolean(extMain);
+	const imports = [
+		`\t"testing"`,
+		`\t${useInt ? "_gf_int" : "_"} "./__gofront_xtest_int__"`,
+		`\t${useExt ? "_gf_ext" : "_"} "./__gofront_xtest_ext__"`,
+	];
+	const fnEntries = (intList, extList) => [
+		...intList.map((n) => `\t\t{Name: ${JSON.stringify(n)}, F: _gf_int.${n}},`),
+		...extList.map((n) => `\t\t{Name: ${JSON.stringify(n)}, F: _gf_ext.${n}},`),
+	];
+	const table = (type, items) =>
+		items.length === 0
+			? `[]testing.${type}{}`
+			: `[]testing.${type}{\n${items.join("\n")}\n\t}`;
+	const exItems = [
+		...intExamples.map(
+			(e) =>
+				`\t\t{Name: ${JSON.stringify(e.name)}, F: _gf_int.${e.name}, Output: ${JSON.stringify(e.output)}, Unordered: ${e.unordered}},`,
+		),
+		...extExamples.map(
+			(e) =>
+				`\t\t{Name: ${JSON.stringify(e.name)}, F: _gf_ext.${e.name}, Output: ${JSON.stringify(e.output)}, Unordered: ${e.unordered}},`,
+		),
+	];
+	const make = `\tm := testing.GofrontMain(${JSON.stringify(pkgName)}, run, bench, verbose, ${table("GofrontTest", fnEntries(intTests, extTests))}, ${table("GofrontBenchmark", fnEntries(intBench, extBench))}, ${table("GofrontExample", exItems)})`;
+	let body;
+	let head = "func";
+	if (intMain) {
+		body = `\t_gf_int.TestMain(m)\n\treturn m.ExitCode()`;
+	} else if (extMain) {
+		body = `\t_gf_ext.TestMain(m)\n\treturn m.ExitCode()`;
+	} else if (target === "js") {
+		head = "async func";
+		body = "\treturn await m.RunAsync()";
+	} else {
+		body = "\treturn m.Run()";
+	}
+	return `package gofront_testmain
+
+import (
+${imports.join("\n")}
+)
+
+${head} GofrontRunTests(run, bench string, verbose bool) int {
+${make}
+${body}
+}
+`;
+}
+
 // The module the test child process runs: the compiled package (with its
 // driver), then one call to GofrontRunTests. Everything else (running,
 // filtering, reporting) happens inside the package.
@@ -665,6 +749,69 @@ async function runDualTarget(
 	};
 }
 
+function discoverAll(programs) {
+	return {
+		tests: discoverTests(programs),
+		benches: discoverBenchmarks(programs),
+		examples: discoverExamples(programs),
+		testMain: discoverTestMain(programs),
+		asyncTests: discoverAsyncTests(programs),
+	};
+}
+
+function buildTestDriver(programs, target, extra, state) {
+	if (extra) {
+		const intD = discoverAll(extra.internal);
+		const extD = discoverAll(extra.external);
+		if (intD.testMain && extD.testMain) {
+			throw new Error(
+				"TestMain declared in both package and external _test package",
+			);
+		}
+		state.testNames = [...intD.tests, ...extD.tests];
+		state.benchNames = [...intD.benches, ...extD.benches];
+		state.examples = [...intD.examples, ...extD.examples];
+		state.testMain = intD.testMain ?? extD.testMain;
+		if (
+			state.testNames.length === 0 &&
+			state.benchNames.length === 0 &&
+			state.examples.length === 0 &&
+			!state.testMain
+		)
+			return null;
+		return generateXTestDriver(extra.pkgName, target, {
+			intTests: intD.tests,
+			extTests: extD.tests,
+			intBench: intD.benches,
+			extBench: extD.benches,
+			intExamples: intD.examples,
+			extExamples: extD.examples,
+			intMain: intD.testMain,
+			extMain: extD.testMain,
+			asyncTests: [...intD.asyncTests, ...extD.asyncTests],
+		});
+	}
+	const d = discoverAll(programs);
+	state.testNames = d.tests;
+	state.benchNames = d.benches;
+	state.examples = d.examples;
+	state.testMain = d.testMain;
+	if (
+		d.tests.length === 0 &&
+		d.benches.length === 0 &&
+		d.examples.length === 0 &&
+		!d.testMain
+	)
+		return null;
+	return generateTestDriver(programs[0].pkg.name, target, {
+		testNames: d.tests,
+		benchNames: d.benches,
+		testMain: d.testMain,
+		asyncTests: d.asyncTests,
+		examples: d.examples,
+	});
+}
+
 export async function runTests(targetDir, options = {}) {
 	let resolvedDir = resolve(targetDir);
 	try {
@@ -686,32 +833,16 @@ export async function runTests(targetDir, options = {}) {
 
 	// The driver is generated while the package compiles, once its files are
 	// parsed and its target is known.
-	let testNames = [];
-	let benchNames = [];
-	let examples = [];
-	let testMain = null;
+	const state = {
+		testNames: [],
+		benchNames: [],
+		examples: [],
+		testMain: null,
+	};
 	const compileOptions = {
 		...options,
-		testDriver: (programs, target) => {
-			testNames = discoverTests(programs);
-			benchNames = discoverBenchmarks(programs);
-			examples = discoverExamples(programs);
-			testMain = discoverTestMain(programs);
-			if (
-				testNames.length === 0 &&
-				benchNames.length === 0 &&
-				examples.length === 0 &&
-				!testMain
-			)
-				return null;
-			return generateTestDriver(programs[0].pkg.name, target, {
-				testNames,
-				benchNames,
-				testMain,
-				asyncTests: discoverAsyncTests(programs),
-				examples,
-			});
-		},
+		testDriver: (programs, target, extra) =>
+			buildTestDriver(programs, target, extra, state),
 	};
 	let compiled;
 	try {
@@ -721,6 +852,7 @@ export async function runTests(targetDir, options = {}) {
 	}
 
 	const { pkgName, js } = compiled;
+	const { testNames, benchNames, examples, testMain } = state;
 	if (
 		testNames.length === 0 &&
 		benchNames.length === 0 &&

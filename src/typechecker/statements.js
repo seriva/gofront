@@ -75,11 +75,12 @@ function newLabelEntry(stmt) {
 }
 
 // The last statement of a case body, for the fallthrough check: Go ignores
-// trailing empty statements, so a `fallthrough` followed only by `;` is last.
+// trailing empty statements, so a `fallthrough` followed only by `;` is last,
+// whereas an explicit empty block `{}` is a statement that follows it.
 function lastClauseStmt(stmts) {
 	for (let i = stmts.length - 1; i >= 0; i--) {
 		const s = stmts[i];
-		if (s.kind === "Block" && s.stmts.length === 0) continue;
+		if (s._emptyStmt) continue;
 		return s;
 	}
 	return null;
@@ -632,16 +633,23 @@ export const statementCheckMethods = {
 
 	// A bare `return` in a function with named results: Go disallows an empty
 	// return list when a different entity with a result's name is in scope at
-	// the return — an inner block, `if` init or `for` init that declares it.
-	// The result bindings are the only ones carrying the `result variable`
-	// kind, so any other binding the name resolves to shadows the result.
+	// the return — an inner block, `if` init, `for` init, or local `type`
+	// declaration that declares it.
 	_checkShadowedResults(stmt, scope, returnType) {
 		if (stmt.values.length > 0 || !returnType?._hasNamedReturns) return;
 		for (const r of returnType._namedReturns ?? []) {
-			const obj = scope.lookupObject(r.name);
-			if (obj && obj.varKind !== "result variable")
+			if (this._isResultShadowed(scope, r.name))
 				this.err(`result parameter ${r.name} not in scope at return`, stmt);
 		}
+	},
+
+	_isResultShadowed(scope, name) {
+		for (let s = scope; s; s = s.parent) {
+			const obj = s.object(name);
+			if (obj && !obj.implicit) return obj.varKind !== "result variable";
+			if (s._writtenTypes?.has(name)) return true;
+		}
+		return false;
 	},
 
 	_checkReturnStmt(stmt, scope, returnType) {

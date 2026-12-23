@@ -2439,6 +2439,161 @@ func TestDeclareFirst(t *testing.T) {
 	);
 });
 
+test("bare func Example enforces zero-param, void-return, and non-async guards", async () => {
+	await withTempDir(
+		{
+			"ex_test.go": `package ex
+
+import (
+	"fmt"
+	"testing"
+)
+
+func Example(x int) {
+	fmt.Println(x)
+	// Output: 1
+}
+
+func TestOk(t *testing.T) {}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "--- PASS: TestOk");
+		},
+	);
+	await withTempDir(
+		{
+			"ex_test.go": `package ex
+
+import (
+	"fmt"
+	"testing"
+)
+
+func Example() int {
+	fmt.Println(1)
+	return 1
+	// Output: 1
+}
+
+func TestOk(t *testing.T) {}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "--- PASS: TestOk");
+		},
+	);
+	await withTempDir(
+		{
+			"ex_test.go": `package ex
+
+import (
+	"fmt"
+	"testing"
+)
+
+async func Example() {
+	fmt.Println("hi")
+	// Output: hi
+}
+
+func TestOk(t *testing.T) {}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, {
+				captureOutput: true,
+				verbose: true,
+			});
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "--- PASS: TestOk");
+		},
+	);
+});
+
+test("x_test compiles separately from the package under test (private helpers isolated, unexported rejected)", async () => {
+	for (const target of ["js", "both", "wasm"]) {
+		await withTempDir(
+			{
+				"p.go": `//gofront:target ${target}
+package p
+
+func secret() int { return 42 }
+func Public() int { return secret() }
+`,
+				"p_test.go": `package p
+
+import "testing"
+
+func TestBoth(t *testing.T) {
+	if secret() != 42 {
+		t.Fatal("internal secret")
+	}
+}
+`,
+				"p_ext_test.go": `package p_test
+
+import (
+	"testing"
+	"."
+)
+
+func secret() int { return 99 }
+
+func TestBoth(t *testing.T) {
+	if p.Public() != 42 || secret() != 99 {
+		t.Fatal("external secret")
+	}
+}
+`,
+			},
+			async (dir) => {
+				const result = await runTests(dir, {
+					captureOutput: true,
+					verbose: true,
+				});
+				assertEqual(result.exitCode, 0);
+				assertContains(result.stdout, "--- PASS: TestBoth");
+			},
+		);
+	}
+	await withTempDir(
+		{
+			"p.go": `package p
+
+func secret() int { return 42 }
+func Public() int { return secret() }
+`,
+			"p_ext_test.go": `package p_test
+
+import (
+	"testing"
+	"."
+)
+
+func TestLeak(t *testing.T) {
+	_ = p.secret()
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, { captureOutput: true });
+			assertEqual(result.exitCode, 1);
+			assertContains(result.stderr, "not exported by package p");
+		},
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

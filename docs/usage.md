@@ -232,13 +232,12 @@ gofront test app/src -bench .      # also run BenchmarkXxx functions and print n
 - `ExampleXxx` functions with an `// Output:` comment run like tests: what they print must
   match the comment, and `// Unordered output:` compares the lines in any order. An example
   without an output comment is compiled but not run.
-- A `package foo_test` file in `foo`'s directory is an external test package: GoFront joins
-  it to the package under test, so its code sees the package's names directly — exported and
-  unexported alike. Go keeps an external `_test` package separate and limits it to the
-  exported names, so this diverges from Go. Import the package with `import "."` and qualify
-  the names (`foo.Add`), alias the import (`import f "."`, then `f.Add`), or dot-import it
-  (`import . "."`) to use the names bare. Its tests and examples run together with the
-  package's internal tests.
+- A `package foo_test` file in `foo`'s directory compiles as a separate external test
+  package against `foo`'s exported API: import the package with `import "."` and qualify
+  its exported names (`foo.Add`), alias the import (`import f "."`, then `f.Add`), or
+  dot-import it (`import . "."`) to use them bare. Its unexported declarations stay
+  isolated from `foo`'s, and its tests and examples run together with the package's
+  internal tests.
 - In a `js` package a test may be `async func TestXxx(t *testing.T)` and use `await`, and a
   subtest may be an `async func` passed to `t.Run`. The runner waits for each async test and
   for the async subtests it starts, in order, so a failure after an `await` still fails the

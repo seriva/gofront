@@ -5949,3 +5949,46 @@ test("comparing any values holding an uncomparable wasm struct panics as Go does
 		"runtime error: comparing uncomparable type",
 	);
 });
+
+test("wasm named non-struct types box into JS interfaces and fmt.Stringer/error", async () => {
+	const built = await compileHybridProject({
+		"w/w.go": `//gofront:target wasm
+package w
+
+type C int
+func (c C) Double() C { return c * 2 }
+
+type Label string
+func (l Label) String() string { return "[" + string(l) + "]" }
+
+type Meter int
+func (m Meter) String() string { return "M" }
+
+type Acc int
+func (a *Acc) Inc() { *a++ }
+
+type NamedErr string
+func (e NamedErr) Error() string { return "E:" + string(e) }
+`,
+		"main.go": `package main
+
+import (
+	"fmt"
+	"./w"
+)
+
+type Doubler interface { Double() w.C }
+type Incer interface { Inc() }
+
+func main() {
+	var d Doubler = w.C(3)
+	a := w.Acc(10)
+	var inc Incer = &a
+	inc.Inc()
+	var me w.NamedErr
+	fmt.Println(d.Double(), w.Label("hi"), w.Meter(5), a, me)
+}
+`,
+	});
+	assertEqual(built.lines.join("\n"), "6 [hi] M 11 E:");
+});

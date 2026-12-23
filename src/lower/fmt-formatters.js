@@ -585,15 +585,24 @@ class FmtGen extends TypeSpeller {
 	// blank field by name.
 	zeroExpr(t) {
 		const u = under(t);
+		if (
+			isInterface(t) ||
+			u?.kind === "interface" ||
+			t?.kind === "typeParam" ||
+			t?.kind === "namespace"
+		)
+			return "nil";
 		if (u?.kind === "basic") {
 			const name = unalias(u.name);
 			const lit = name === "string" ? '""' : name === "bool" ? "false" : "0";
 			return t?.kind === "named" ? `${this.spell(t)}(${lit})` : lit;
 		}
-		if (isInterface(t) || u?.kind === "interface" || t?.kind === "typeParam")
-			return "nil";
 		if (u?.kind === "struct" || u?.kind === "array") {
 			return t?.kind === "named" ? `${this.spell(t)}{}` : `${this.spell(u)}{}`;
+		}
+		if (u?.kind === "simd" || u?.kind === "shared") {
+			const sp = t?.kind === "named" ? this.spell(t) : this.spell(u);
+			return `func() ${sp} { var z ${sp}; return z }()`;
 		}
 		const sp = t?.kind === "named" ? this.spell(t) : `(${this.spell(u)})`;
 		return `${sp}(nil)`;

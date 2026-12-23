@@ -3482,13 +3482,18 @@ export function generateFacade(
 	// 7.1); a primitive crosses as itself; any other value only when the `any`
 	// crossing table knows its type.  A value the facade cannot type leaves the
 	// message-only panic, whose text already carries the value as Go prints it.
+	const panicErrCheck = needs.error
+		? `\tif (typeof v === "object" && typeof __w.__is_error === "function" && __w.__is_error(v)) return ${P}errout(v);\n`
+		: "";
+	const panicAnyTail =
+		needs.hasAny || needs.panicTable
+			? `\tif (typeof __w.__anytag !== "function" || __w.__anytag(v) === 0) return undefined;\n\treturn ${P}anyout(v);`
+			: `\treturn undefined;`;
 	out.push(`function ${P}panicConvert() {
 	const v = __w.__panic_val();
 	if (v === null || v === undefined) return undefined;
-	if (typeof v === "object" && typeof __w.__is_error === "function" && __w.__is_error(v)) return ${P}errout(v);
-	if (typeof v !== "object") return v;
-	if (typeof __w.__anytag !== "function" || __w.__anytag(v) === 0) return undefined;
-	return ${P}anyout(v);
+${panicErrCheck}\tif (typeof v !== "object") return v;
+${panicAnyTail}
 }`);
 	out.push(
 		`const __w = await ${P}load(${JSON.stringify(stringTable)}, ${P}env, ${P}panicConvert);`,
@@ -3504,7 +3509,7 @@ export function generateFacade(
 	}
 	genGenericClasses(out, needs, meta);
 	for (const owner of meta.namedOwners?.values() ?? [])
-		genNamedOwnerClass(out, owner);
+		genNamedOwnerClass(out, owner, meta._mod);
 	genAnyConversions(out, needs);
 
 	for (const [name, desc] of needs.anonStructs) {
@@ -3713,86 +3718,7 @@ ${indent(body, "\t")}
 
 	for (const [key, desc] of needs.ifaces) genIfaceFacade(out, key, desc);
 
-	if (needs.error) {
-		// The handle classes of the exported structs that implement `error`: the
-		// wasm side tags a ref with the dynamic type (`__err_tag`), and `errout`
-		// wraps the ref in the class of that type so the lowered type assertions
-		// (`err.(*T)`, `err.(T)`) see the right instance.  The classes chain to
-		// `__gfw_Error`, so a wrapped error is still an `Error`.
-		const errTagClasses = (meta._errTagStructs ?? [])
-			.filter((s) => needs.structs.has(s.key))
-			.map((s) => jsClassName(s.key));
-		out.push(`class ${P}Error extends Error {
-	constructor(msg, ref) {
-		super(msg);
-		this.name = "GoError";
-		this._msg = msg;
-		this.__ref = ref;
-	}
-	Error() {
-		return this.message;
-	}
-}
-${[...new Set(errTagClasses)].map((cls) => `Object.setPrototypeOf(${cls}.prototype, ${P}Error.prototype);`).join("\n")}
-const ${P}err_tags = [${errTagClasses.join(", ")}];
-const ${P}err_w2j = new WeakMap();
-// The ref a wrapped error arrived as, for the value form: a struct *value*
-// crosses as its iface box, but the handle class works with the struct ref
-// inside, so errin hands the original box back instead of the bare struct.
-const ${P}err_oref = new WeakMap();
-function ${P}errout(r) {
-	if (r == null) return null;
-	let e = ${P}err_w2j.get(r);
-	if (!e) {
-		const msg = __w.__error_msg ? (__w.__error_msg(r) ?? "") : "";
-		const tag = __w.__err_tag ? __w.__err_tag(r) : 0;
-		const H = tag > 0 ? ${P}err_tags[tag - 1] : null;
-		if (H) {
-			const inner = __w.__err_unbox ? __w.__err_unbox(r) : r;
-			e = H.__wrap(inner);
-			e.message = msg;
-			e.name = "GoError";
-			if (inner !== r) {
-				// Value form: the ref crossed as its iface box, so errin hands the
-				// box back, and the value marker makes \`err.(*T)\` reject it.
-				${P}err_oref.set(e, r);
-				${P}vtag(e);
-			} else {
-				// Pointer form: the marker makes \`err.(T)\` reject it.
-				${P}ptag(e);
-			}
-		} else {
-			e = new ${P}Error(msg, r);
-		}
-		const kind = __w.__err_unwrap_kind ? __w.__err_unwrap_kind(r) : 0;
-		if (kind === 1 && __w.__err_unwrap) {
-			e.Unwrap = () => {
-				const u = __w.__err_unwrap(r);
-				return u == null ? null : ${P}errout(u);
-			};
-		} else if (kind === 2 && __w.__err_unwrap_multi_len) {
-			e.Unwrap = () => {
-				const n = __w.__err_unwrap_multi_len(r);
-				const out = [];
-				for (let i = 0; i < n; i++) {
-					const u = __w.__err_unwrap_multi_get(r, i);
-					out.push(u == null ? null : ${P}errout(u));
-				}
-				return out;
-			};
-			e.Unwrap.__multi = true;
-		}
-		${P}err_w2j.set(r, e);
-	}
-	return e;
-}
-function ${P}errin(e) {
-	if (e == null) return null;
-	if (e.__ref === undefined) throw new TypeError("GoFront: expected a WASM-owned error");
-	if (!__w.__is_error(e.__ref)) throw new TypeError("GoFront: value does not implement error");
-	return ${P}err_oref.get(e) ?? e.__ref;
-}`);
-	}
+	if (needs.error) genErrorFacade(out, needs, meta);
 
 	if (needs.shared) {
 		// Zero-copy TypedArray views over the exported memory.  Memory never
@@ -4018,15 +3944,96 @@ ${backLines.join("\n")}
 // the caller's value) or a tagged live view otherwise — for a `wasm` struct,
 // the handle of the ref — and the marker a tagged js nil pointer.  A class the
 // bundle never emits is skipped at build time, so its value keeps crossing raw.
-function genAnyConversions(out, needs) {
-	if (!needs.hasAny && !needs.panicTable) {
-		out.push(
-			`function ${P}anyin(v) { return v === undefined ? null : v; }
-function ${P}anyout(v) { return v; }
-function ${P}anyback(pend) {}`,
-		);
-		return;
+function genErrorFacade(out, needs, meta) {
+	// The handle classes of the exported structs that implement `error`: the
+	// wasm side tags a ref with the dynamic type (`__err_tag`), and `errout`
+	// wraps the ref in the class of that type so the lowered type assertions
+	// (`err.(*T)`, `err.(T)`) see the right instance.  The classes chain to
+	// `__gfw_Error`, so a wrapped error is still an `Error`.
+	const errTagClasses = (meta._errTagStructs ?? [])
+		.filter((s) => needs.structs.has(s.key))
+		.map((s) => jsClassName(s.key));
+	const hasErrTags = errTagClasses.length > 0;
+	const tagSetup = hasErrTags
+		? `${[...new Set(errTagClasses)].map((cls) => `Object.setPrototypeOf(${cls}.prototype, ${P}Error.prototype);`).join("\n")}
+const ${P}err_tags = [${errTagClasses.join(", ")}];
+// The ref a wrapped error arrived as, for the value form: a struct *value*
+// crosses as its iface box, but the handle class works with the struct ref
+// inside, so errin hands the original box back instead of the bare struct.
+const ${P}err_oref = new WeakMap();`
+		: "";
+	const constructErr = hasErrTags
+		? `		const tag = __w.__err_tag ? __w.__err_tag(r) : 0;
+		const H = tag > 0 ? ${P}err_tags[tag - 1] : null;
+		if (H) {
+			const inner = __w.__err_unbox ? __w.__err_unbox(r) : r;
+			e = H.__wrap(inner);
+			e.message = msg;
+			e.name = "GoError";
+			if (inner !== r) {
+				// Value form: the ref crossed as its iface box, so errin hands the
+				// box back, and the value marker makes \`err.(*T)\` reject it.
+				${P}err_oref.set(e, r);
+				${P}vtag(e);
+			} else {
+				// Pointer form: the marker makes \`err.(T)\` reject it.
+				${P}ptag(e);
+			}
+		} else {
+			e = new ${P}Error(msg, r);
+		}`
+		: `		e = new ${P}Error(msg, r);`;
+	out.push(`class ${P}Error extends Error {
+	constructor(msg, ref) {
+		super(msg);
+		this.name = "GoError";
+		this._msg = msg;
+		this.__ref = ref;
 	}
+	Error() {
+		return this.message;
+	}
+}
+${tagSetup}
+const ${P}err_w2j = new WeakMap();
+function ${P}errout(r) {
+	if (r == null) return null;
+	let e = ${P}err_w2j.get(r);
+	if (!e) {
+		const msg = __w.__error_msg ? (__w.__error_msg(r) ?? "") : "";
+${constructErr}
+		const kind = __w.__err_unwrap_kind ? __w.__err_unwrap_kind(r) : 0;
+		if (kind === 1 && __w.__err_unwrap) {
+			e.Unwrap = () => {
+				const u = __w.__err_unwrap(r);
+				return u == null ? null : ${P}errout(u);
+			};
+		} else if (kind === 2 && __w.__err_unwrap_multi_len) {
+			e.Unwrap = () => {
+				const n = __w.__err_unwrap_multi_len(r);
+				const out = [];
+				for (let i = 0; i < n; i++) {
+					const u = __w.__err_unwrap_multi_get(r, i);
+					out.push(u == null ? null : ${P}errout(u));
+				}
+				return out;
+			};
+			e.Unwrap.__multi = true;
+		}
+		${P}err_w2j.set(r, e);
+	}
+	return e;
+}
+function ${P}errin(e) {
+	if (e == null) return null;
+	if (e.__ref === undefined) throw new TypeError("GoFront: expected a WASM-owned error");
+	if (!__w.__is_error(e.__ref)) throw new TypeError("GoFront: value does not implement error");
+	return ${hasErrTags ? `${P}err_oref.get(e) ?? ` : ""}e.__ref;
+}`);
+}
+
+function genAnyConversions(out, needs) {
+	if (!needs.hasAny && !needs.panicTable) return;
 	const boxes = needs.anyBoxes;
 	const hasBoxes = boxes.length > 0;
 	const build = boxes
@@ -4376,14 +4383,32 @@ function promotedMethods(info, fields, methods, meta) {
 }
 
 // The facade owner class of a named non-struct type with exported methods:
-// `static $M(recv, …)` forwarders over the raw receiver value, the shape the
-// JS codegen calls for such types (backend/js `genNamedTypeClass` emits the
-// same statics for `both` packages).  The receiver rides as the first
-// parameter, so a pointer receiver's box converts and writes back like any
-// other `*T` parameter.
-function genNamedOwnerClass(out, owner) {
+// matches `backend/js` `genNamedTypeClass` so raw calls (`T.$M(recv, …)`) and
+// interface boxing (`new T(v)` / `new T$Ptr(p)`) both work from JS consumers.
+function genNamedOwnerClass(out, owner, mod) {
+	const namedType = mod?.checker?.types?.get(owner.name);
+	let u = namedType;
+	for (let i = 0; u?.kind === "named" && i < 32; i++) u = u.underlying;
+	const field =
+		u?.kind === "pointer"
+			? "_p"
+			: u?.kind === "func"
+				? "_fn"
+				: u?.kind === "map"
+					? "_map"
+					: "_items";
 	const cls = jsClassName(owner.name);
-	const lines = [`class ${cls} {`];
+	const multiUnwrap = owner.methods.some(
+		(m) =>
+			m.name === "Unwrap" &&
+			m.returns.length === 1 &&
+			m.returns[0]?.k === "slice",
+	);
+	const lines = [
+		`class ${cls} {`,
+		`\tconstructor(${field}) { this.${field} = ${field}; }`,
+		`\t__gfUnbox() { return this.${field}; }`,
+	];
 	for (const m of owner.methods) {
 		const { names, body } = genFuncBody(
 			m.callName ?? m.exportName,
@@ -4393,6 +4418,33 @@ function genNamedOwnerClass(out, owner) {
 		lines.push(
 			`\tstatic $${m.name}(${restParams(names, m.variadic)}) {\n${indent(body, "\t")}\n\t}`,
 		);
+		if (!m.ptrRecv) {
+			lines.push(
+				`\t${jsMemberName(m.name)}(...__a) { return ${cls}.$${m.name}(this.${field}, ...__a); }`,
+			);
+		}
+	}
+	if (multiUnwrap) {
+		lines.push("\tstatic { this.prototype.Unwrap.__multi = true; }");
+	}
+	lines.push("}");
+	lines.push(
+		`class ${cls}$Ptr {`,
+		`\tconstructor(_p) { this._p = _p; }`,
+		`\t__gfUnbox() { return this._p; }`,
+		`\tget value() { return this._p.value; }`,
+		`\tset value(v) { this._p.value = v; }`,
+	);
+	for (const m of owner.methods) {
+		const recv = m.ptrRecv
+			? "this._p"
+			: '(this._p == null ? (() => { throw new Error("runtime error: invalid memory address or nil pointer dereference"); })() : this._p.value)';
+		lines.push(
+			`\t${jsMemberName(m.name)}(...__a) { return ${cls}.$${m.name}(${recv}, ...__a); }`,
+		);
+	}
+	if (multiUnwrap) {
+		lines.push("\tstatic { this.prototype.Unwrap.__multi = true; }");
 	}
 	lines.push("}");
 	out.push(lines.join("\n"));

@@ -3816,10 +3816,17 @@ export const expressionGenMethods = {
 
 	_fillPositionalStructElems(fields, expr, values) {
 		let maxIdx = -1;
-		// Indices already holding a blank element's evaluated expression.
-		const blankFilled = new Set();
+		const pendingBlanks = [];
 		for (let i = 0; i < expr.elems.length; i++) {
 			const e = expr.elems[i];
+			const val = this.genValueExpr(e.kind === "KeyValueExpr" ? e.value : e);
+			if (e._blankField) {
+				// Blank fields share one `_` slot in `fields` and hold zero:
+				// defer side effects onto the next non-blank field so source
+				// order is preserved even with non-adjacent blank fields.
+				pendingBlanks.push(val);
+				continue;
+			}
 			const name =
 				e._positionalField ??
 				(e.kind === "KeyValueExpr"
@@ -3827,22 +3834,25 @@ export const expressionGenMethods = {
 					: null);
 			const idx = name ? fields.findIndex((f) => f.name === name) : i;
 			if (idx >= 0 && idx < fields.length) {
-				const val = this.genValueExpr(e.kind === "KeyValueExpr" ? e.value : e);
-				if (e._blankField) {
-					// A blank field holds its zero value: evaluate the element for its
-					// side effects and discard its value. Several elements can land on
-					// one blank field, so each is evaluated in order.
-					values[idx] = blankFilled.has(idx)
-						? `(${values[idx]}, (${val}, ${fields[idx].zero}))`
-						: `(${val}, ${fields[idx].zero})`;
-					blankFilled.add(idx);
-				} else {
-					values[idx] = val;
-				}
+				values[idx] =
+					pendingBlanks.length > 0
+						? `(${pendingBlanks.join(", ")}, ${val})`
+						: val;
+				pendingBlanks.length = 0;
 				if (idx > maxIdx) maxIdx = idx;
 			}
 		}
-		return maxIdx;
+		if (pendingBlanks.length > 0) {
+			const blankIdx = fields.findIndex((f) => f.name === "_");
+			if (blankIdx >= 0 && (maxIdx < 0 || blankIdx > maxIdx)) {
+				values[blankIdx] =
+					`(${pendingBlanks.join(", ")}, ${fields[blankIdx].zero})`;
+				maxIdx = blankIdx;
+			} else {
+				return { maxIdx, trailingBlanks: pendingBlanks };
+			}
+		}
+		return { maxIdx, trailingBlanks: [] };
 	},
 
 	_fillKeyedStructElems(fields, expr, values) {
@@ -3886,9 +3896,21 @@ export const expressionGenMethods = {
 		const hasPositional = expr.elems.some(
 			(e) => e._positionalField || e.kind !== "KeyValueExpr",
 		);
-		const maxExplicitIdx = hasPositional
-			? this._fillPositionalStructElems(fields, expr, values)
-			: this._fillKeyedStructElems(fields, expr, values);
+		let maxExplicitIdx;
+		let trailingBlanks = [];
+		if (hasPositional) {
+			({ maxIdx: maxExplicitIdx, trailingBlanks } =
+				this._fillPositionalStructElems(fields, expr, values));
+		} else {
+			maxExplicitIdx = this._fillKeyedStructElems(fields, expr, values);
+		}
+		if (trailingBlanks.length > 0) {
+			const args = [
+				...values.slice(0, fields.length),
+				`(${trailingBlanks.join(", ")})`,
+			];
+			return `new ${jsClassName(typeName)}(${args.join(", ")})`;
+		}
 		const inst =
 			maxExplicitIdx < 0
 				? `new ${jsClassName(typeName)}()`
@@ -3902,14 +3924,20 @@ export const expressionGenMethods = {
 		const t = expr._type;
 		if (t?.kind !== "named" || !t.typeArgs?.length) return null;
 		const values = fields.map(() => undefined);
+		let trailingBlanks = [];
 		if (expr.elems.length > 0) {
 			const hasPositional = expr.elems.some(
 				(e) => e._positionalField || e.kind !== "KeyValueExpr",
 			);
-			if (hasPositional) this._fillPositionalStructElems(fields, expr, values);
+			if (hasPositional)
+				({ trailingBlanks } = this._fillPositionalStructElems(
+					fields,
+					expr,
+					values,
+				));
 			else this._fillKeyedStructElems(fields, expr, values);
 		}
-		return this._genericStructNew(t.name, t.typeArgs, values);
+		return this._genericStructNew(t.name, t.typeArgs, values, trailingBlanks);
 	},
 
 	// The array type of a literal (through named types and a type
@@ -4133,17 +4161,42 @@ export const expressionGenMethods = {
 		const st = lt?.kind === "named" ? lt.underlying : lt;
 		if (st?.kind !== "struct" || !(st.fields instanceof Map))
 			return this._genFallbackCompositeLit(expr);
+		const ownFields = ownStructFields(st);
 		const values = new Map();
+		const pendingBlanks = [];
 		for (const e of expr.elems) {
-			if (e._positionalField)
-				values.set(e._positionalField, this.genValueExpr(e));
-			else if (e.kind === "KeyValueExpr")
-				values.set(e.key.name, this.genValueExpr(e.value));
+			const val = this.genValueExpr(e.kind === "KeyValueExpr" ? e.value : e);
+			if (e._blankField) {
+				pendingBlanks.push(val);
+				continue;
+			}
+			const name =
+				e._positionalField ?? (e.kind === "KeyValueExpr" ? e.key.name : null);
+			if (!name) continue;
+			values.set(
+				name,
+				pendingBlanks.length > 0
+					? `(${pendingBlanks.join(", ")}, ${val})`
+					: val,
+			);
+			pendingBlanks.length = 0;
 		}
-		const fields = ownStructFields(st).map(
-			([name, ft]) =>
-				`${jsMemberName(name)}: ${values.get(name) ?? this.zeroValueForType(ft)}`,
-		);
+		// Place `_` last when trailing blanks remain so they run after all
+		// earlier fields while leaving `_` at its zero value.
+		const blankEntry = ownFields.find(([name]) => name === "_");
+		const ordered =
+			pendingBlanks.length > 0 && blankEntry
+				? [...ownFields.filter(([name]) => name !== "_"), blankEntry]
+				: ownFields;
+		const fields = ordered.map(([name, ft]) => {
+			if (name === "_") {
+				const z = this.zeroValueForType(ft);
+				const v =
+					pendingBlanks.length > 0 ? `(${pendingBlanks.join(", ")}, ${z})` : z;
+				return `${jsMemberName(name)}: ${v}`;
+			}
+			return `${jsMemberName(name)}: ${values.get(name) ?? this.zeroValueForType(ft)}`;
+		});
 		return `{ ${fields.join(", ")} }`;
 	},
 
@@ -4441,7 +4494,7 @@ export const expressionGenMethods = {
 		return `__ifp(${js})`;
 	},
 
-	_genericStructNew(name, typeArgs, args = []) {
+	_genericStructNew(name, typeArgs, args = [], trailingBlanks = []) {
 		const generic = this.checker?.types.get(name);
 		const st = generic?.underlying;
 		const cls = this._dequalify(name);
@@ -4466,7 +4519,12 @@ export const expressionGenMethods = {
 			const runtimeId = this._runtimeInstanceId(typeArgs);
 			if (runtimeId) tz.push(runtimeId);
 		}
-		vals.push(`[${tz.join(", ")}]`);
+		const tzArg = `[${tz.join(", ")}]`;
+		vals.push(
+			trailingBlanks.length > 0
+				? `(${trailingBlanks.join(", ")}, ${tzArg})`
+				: tzArg,
+		);
 		return `new ${jsClassName(cls)}(${vals.join(", ")})`;
 	},
 

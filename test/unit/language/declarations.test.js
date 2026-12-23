@@ -9,6 +9,7 @@ import {
 	assertEqual,
 	assertErrorContains,
 	assertJsTargetsOutput,
+	assertOutput,
 	assertProgramOutput,
 	compile,
 	compileDir,
@@ -1622,6 +1623,79 @@ func main() {
 }
 `,
 		"10 11\n10\n",
+	);
+});
+
+test("blank any, simd, and shared fields format their zero values in fmt", async () => {
+	await assertOutput(
+		`package main
+
+import (
+	"fmt"
+	"gofront/shared"
+	"gofront/simd"
+)
+
+type SAny struct {
+	_ any
+	a int
+}
+type SSimd struct {
+	_ simd.F32x4
+	a int
+}
+type SShared struct {
+	_ shared.Float32
+	a int
+}
+
+func main() {
+	fmt.Println(SAny{a: 7})
+	fmt.Println(SSimd{a: 3})
+	fmt.Println(SShared{a: 1})
+}
+`,
+		"{<nil> 7}\n{[0 0 0 0] 3}\n{<nil> 1}\n",
+		{ targets: ["js", "wasm"] },
+	);
+});
+
+test("positional struct literals with non-adjacent blank fields evaluate side effects in source order", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+type S struct {
+	_ int
+	a int
+	_ int
+}
+type G[T any] struct {
+	_ T
+	a T
+	_ T
+}
+
+func f(n int) int {
+	fmt.Print(n, " ")
+	return n
+}
+
+func main() {
+	s := S{f(1), f(2), f(3)}
+	fmt.Println("|", s)
+	g := G[int]{f(4), f(5), f(6)}
+	fmt.Println("|", g)
+	a := struct {
+		_ int
+		a int
+		_ int
+	}{f(7), f(8), f(9)}
+	fmt.Println("|", a)
+}
+`,
+		"1 2 3 | {0 2 0}\n4 5 6 | {0 5 0}\n7 8 9 | {0 8 0}\n",
 	);
 });
 

@@ -117,9 +117,10 @@ export const statementParserMethods = {
 		switch (t.type) {
 			case T.SEMICOLON:
 				// An empty statement: a block with no statements, the same shape
-				// a label gets before the end of a block.
+				// a label gets before the end of a block; `_emptyStmt` distinguishes
+				// `;` from an explicit empty block `{}` for the fallthrough check.
 				this.advance();
-				return { kind: "Block", stmts: [] };
+				return { kind: "Block", stmts: [], _emptyStmt: true };
 			case T.BREAK:
 			case T.CONTINUE: {
 				const keyword = this.advance().value;

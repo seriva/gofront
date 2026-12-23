@@ -1278,18 +1278,19 @@ export const resolveMethods = {
 	// Go: an embedded field may not be a pointer to an interface. Runs after
 	// every type declaration resolves: an embedded pointer's base may be
 	// collected after the struct embedding it, because indirection does not
-	// block dependency order.
+	// block dependency order. Covers both named and anonymous structs.
 	_checkEmbeddedPointerFields() {
-		for (const t of this.types.values()) {
-			for (const f of t?.underlying?._structFields ?? []) {
-				if (f.embedded && f.type?.kind === "pointer") {
-					const u = this._deepUnderlying(f.type.base);
-					if (u?.kind === "interface")
-						this.err(
-							"embedded field type cannot be a pointer to an interface",
-							f.astType,
-						);
-				}
+		for (const f of this._embeddedPtrFields ?? []) {
+			const u = this._deepUnderlying(f.type.base);
+			if (u?.kind === "interface") {
+				const saved = [this._currentFile, this._currentSource];
+				this._currentFile = f.file;
+				this._currentSource = f.source;
+				this.err(
+					"embedded field type cannot be a pointer to an interface",
+					f.astType,
+				);
+				[this._currentFile, this._currentSource] = saved;
 			}
 		}
 	},
@@ -1311,6 +1312,15 @@ export const resolveMethods = {
 				astType: f.type,
 			});
 			if (f.embedded) {
+				if (ft.kind === "pointer") {
+					if (!this._embeddedPtrFields) this._embeddedPtrFields = [];
+					this._embeddedPtrFields.push({
+						type: ft,
+						astType: f.type,
+						file: this._currentFile,
+						source: this._currentSource,
+					});
+				}
 				const inner = ft.kind === "pointer" ? ft.base : ft;
 				const embedName = (
 					f.embeddedName ??

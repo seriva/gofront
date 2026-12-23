@@ -90,8 +90,6 @@ import {
 import {
 	boxedGlobalNames,
 	elementAddressTypes,
-	forEachChild,
-	forEachTemplGo,
 	prepareLoweredPrograms,
 	takesElementAddress,
 } from "./lower/index.js";
@@ -667,34 +665,47 @@ function bindLocalPackages(
 	for (const [p, spec] of importSpecs(programs)) {
 		const { path, alias } = spec;
 		if (!isLocalPath(path)) continue;
-		const depDir = resolveGwDir(path, fromFile);
-		if (!depDir) {
-			log.warn(`cannot find local package '${path}' relative to ${fromDir}`);
-			continue;
-		}
-		// Diamond imports: a package reached through several paths is
-		// compiled once per build so its exported types keep their
-		// identity across every importer, and emitted only once.
-		const depKey = resolve(depDir);
-		const alreadyBundled = bundledDirs.has(depKey);
-		bundledDirs.add(depKey);
-		const depCache = options.depCache ?? new Map();
-		let dep = depCache.get(depKey);
-		if (!dep) {
-			try {
-				dep = compileDir(depDir, {
-					...options,
-					bundledDirs,
-					depCache,
-					isDependency: true,
-				});
-			} catch (e) {
-				// Tag the failing package (innermost wins) so callers can tell
-				// a dependency's error from the importer's own.
-				if (e instanceof CompileError && !e.packageDir) e.packageDir = depKey;
-				throw e;
+		const synth = options.syntheticDeps?.get(path);
+		let depKey;
+		let dep;
+		let alreadyBundled;
+		if (synth) {
+			depKey = synth.key;
+			dep = synth.dep;
+			alreadyBundled = bundledDirs.has(depKey);
+			bundledDirs.add(depKey);
+		} else {
+			const depDir = resolveGwDir(path, fromFile);
+			if (!depDir) {
+				log.warn(`cannot find local package '${path}' relative to ${fromDir}`);
+				continue;
 			}
-			depCache.set(depKey, dep);
+			// Diamond imports: a package reached through several paths is
+			// compiled once per build so its exported types keep their
+			// identity across every importer, and emitted only once.
+			depKey = resolve(depDir);
+			alreadyBundled = bundledDirs.has(depKey);
+			bundledDirs.add(depKey);
+			const depCache = options.depCache ?? new Map();
+			dep = depCache.get(depKey);
+			if (!dep) {
+				try {
+					dep = compileDir(depDir, {
+						...options,
+						pkgKey: undefined,
+						syntheticDeps: undefined,
+						bundledDirs,
+						depCache,
+						isDependency: true,
+					});
+				} catch (e) {
+					// Tag the failing package (innermost wins) so callers can tell
+					// a dependency's error from the importer's own.
+					if (e instanceof CompileError && !e.packageDir) e.packageDir = depKey;
+					throw e;
+				}
+				depCache.set(depKey, dep);
+			}
 		}
 		if (!alreadyBundled) preambles.push(dep);
 		options.importTokens?.push(`dep:${depKey}@${dep.summary}`);
@@ -726,7 +737,7 @@ function bindLocalPackages(
 					p,
 					dep.renamedTypes,
 					options.typeOwners,
-					fromDir,
+					options.pkgKey ?? resolve(fromDir),
 					programs,
 				);
 				renameDotImportedValues(p, dep.renamedValues, programs);
@@ -852,29 +863,29 @@ function importCycleError(trail, closing, names, rootKey) {
 // root counts as a member, so a package that a dependency imports back is a
 // cycle even when the root's own test files start it. A package reached
 // through several paths is visited once.
-function buildPackageGraph(rootKey, rootPrograms, options) {
+function buildPackageGraph(rootKey, rootPrograms, options, rootDir = rootKey) {
 	const edges = new Map();
 	const names = new Map();
 	const trail = [];
-	const visit = (key, programs) => {
+	const visit = (key, dir, programs) => {
 		const deps = new Set();
 		edges.set(key, deps);
-		names.set(key, programs[0]?.pkg?.name ?? basename(key));
+		names.set(key, programs[0]?.pkg?.name ?? basename(dir));
 		const frame = { key, via: null };
 		trail.push(frame);
-		for (const imp of localImports(programs, key)) {
+		for (const imp of localImports(programs, dir)) {
 			frame.via = imp;
 			const at = trail.findIndex((f) => f.key === imp.dir);
 			if (at >= 0)
-				throw importCycleError(trail.slice(at), imp.dir, names, rootKey);
+				throw importCycleError(trail.slice(at), imp.dir, names, rootDir);
 			deps.add(imp.dir);
 			if (edges.has(imp.dir)) continue;
 			const dep = parseDependency(imp.dir, options);
-			if (dep) visit(imp.dir, dep);
+			if (dep) visit(imp.dir, imp.dir, dep);
 		}
 		trail.pop();
 	};
-	visit(rootKey, rootPrograms);
+	visit(rootKey, rootDir, rootPrograms);
 	return { edges };
 }
 
@@ -1013,259 +1024,9 @@ function packageClausePosition(program) {
 	return { line: 1, col: 1 };
 }
 
-// Whether an import spec resolves to the package under test's own directory.
-function isSelfImport(spec, fromFile, selfDir) {
-	if (!isLocalPath(spec.path)) return false;
-	const depDir = resolveGwDir(spec.path, fromFile);
-	return depDir !== null && resolve(depDir) === selfDir;
-}
-
-// Drops the specs that resolve to the package under test and records the
-// names they bind: an alias, or the package's own name without one. A dot or
-// blank import binds nothing. Returns true when the spec stays.
-function selfImportBinding(spec, pkgName, fromFile, selfDir, bindings) {
-	if (!isSelfImport(spec, fromFile, selfDir)) return true;
-	const alias = spec.alias;
-	if (alias !== "." && alias !== "_") bindings.add(alias ?? pkgName);
-	return false;
-}
-
-// Strips an external test package's imports of the package under test — the
-// imports whose path resolves to the package's own directory — and rewrites
-// its references to them into the package's own scope. GoFront has no module
-// path, so the package under test is imported by its directory (`import "."`
-// or an alias for it); the stripped imports' names resolve in the joined
-// package instead, exported and unexported alike.
-function bindXTestImports(program, pkgName, fromDir) {
-	const selfDir = resolve(fromDir);
-	const fromFile = join(fromDir, "_dummy.go");
-	const bindings = new Set();
-	for (const imp of program.imports ?? []) {
-		imp.imports = (imp.imports ?? []).filter((spec) =>
-			selfImportBinding(spec, pkgName, fromFile, selfDir, bindings),
-		);
-	}
-	if (bindings.size > 0) rewriteXTestRefs(program, bindings);
-}
-
-const XTEST_FUNC_KINDS = new Set([
-	"FuncDecl",
-	"MethodDecl",
-	"FuncLit",
-	"TemplDecl",
-]);
-
-// Statement kinds that open a scope of their own: an `if`/`for`/`switch`
-// header declares its init in the statement's scope, not the enclosing block's,
-// so those declarations end when the statement does. A node holding a statement
-// list is a scope too — `Block` and a `case` clause carry the list, and a
-// type-switch clause carries none of its own kind, so the list marks it.
-const XTEST_HEADER_KINDS = new Set([
-	"IfStmt",
-	"ForStmt",
-	"SwitchStmt",
-	"TypeSwitchStmt",
-]);
-
-// Rewrites an external test package's references to the package under test
-// into the package's own scope: `foo.Add` becomes `Add` and `foo.T` becomes
-// `T`, so the joined package resolves them.
-function rewriteXTestRefs(program, bindings) {
-	const prefixes = [...bindings].map((b) => `${b}.`);
-	for (const decl of program.decls ?? [])
-		rewriteRefs(decl, bindings, prefixes, []);
-}
-
-// Walks one syntax node, rewriting its references. The stack holds one set of
-// names per open scope — a function's signature and every block the walk is
-// inside — and a declaration joins the innermost open set as the walk reaches
-// it. A reference is rewritten unless a name in the stack hides the import at
-// that point: in Go a local `foo` hides the import only from its declaration
-// to the end of its block, so a declaration after the use, or one whose block
-// has ended, does not hide it.
-function rewriteRefs(node, bindings, prefixes, stack) {
-	if (!node || typeof node !== "object") return;
-	if (Array.isArray(node)) {
-		for (const item of node) rewriteRefs(item, bindings, prefixes, stack);
-		return;
-	}
-	rewriteSelector(node, bindings, stack);
-	rewriteTypeNames(node, prefixes, stack);
-	rewriteEmbeddedNames(node, prefixes, stack);
-	const inner = scopeFor(node, stack);
-	// `switch v := x.(type)`: v is in scope in every case clause, which are
-	// walked below, so it joins the switch's scope before them.
-	if (node.kind === "TypeSwitchStmt" && node.assign)
-		inner.at(-1).add(node.assign);
-	forEachChild(node, (child) => rewriteRefs(child, bindings, prefixes, inner));
-	forEachTemplGo(node, (child) =>
-		rewriteRefs(child, bindings, prefixes, inner),
-	);
-	// A declaration joins the innermost open scope after its expressions are
-	// walked: the scope of a declared name starts at the end of the
-	// declaration, so the declaration's own initializer still sees the import.
-	declareLocals(node, inner);
-}
-
-// The scope stack for a node's children: a function opens a scope seeded with
-// the names its signature declares, a block or a scope-opening statement kind
-// opens an empty one, and anything else keeps the enclosing stack.
-function scopeFor(node, stack) {
-	if (XTEST_FUNC_KINDS.has(node.kind))
-		return [...stack, functionLocalNames(node)];
-	if (node.stmts || XTEST_HEADER_KINDS.has(node.kind))
-		return [...stack, new Set()];
-	return stack;
-}
-
-// Adds the names a declaration statement declares to the innermost open scope.
-// A declaration outside any scope — package level — shadows nothing: the
-// joined package resolves the reference either way.
-function declareLocals(node, inner) {
-	const scope = inner.at(-1);
-	if (!scope) return;
-	if (node.kind === "DefineStmt") {
-		for (const lhs of node.lhs ?? [])
-			if (lhs?.kind === "Ident") scope.add(lhs.name);
-	} else if (node.kind === "VarDecl" || node.kind === "ConstDecl") {
-		for (const spec of node.decls ?? [])
-			for (const name of spec.names ?? []) scope.add(name);
-	}
-}
-
-// `foo.Add` becomes `Add` when `foo` binds the package under test and no open
-// scope at the reference hides the name.
-function rewriteSelector(node, bindings, stack) {
-	if (node.kind !== "SelectorExpr") return;
-	const base = node.expr;
-	if (base?.kind !== "Ident") return;
-	if (!bindings.has(base.name)) return;
-	if (stack.some((names) => names.has(base.name))) return;
-	// The node becomes the bare identifier in place: the parent keeps pointing
-	// at it, and the position side tables stay with it.
-	node.kind = "Ident";
-	node.name = node.field;
-	delete node.expr;
-	delete node.field;
-}
-
-// A qualified type name `foo.T` becomes `T`, unless a name in the open
-// scopes hides the qualifier — the same rule the selector rewrite follows.
-function rewriteTypeNames(node, prefixes, stack) {
-	if (node.kind !== "TypeName" && node.kind !== "GenericTypeName") return;
-	stripBindingPrefix(node, "name", prefixes, stack);
-}
-
-// An embedded field `foo.Base` embeds `Base`, under the same rule.
-function rewriteEmbeddedNames(node, prefixes, stack) {
-	if (typeof node.embeddedName !== "string") return;
-	stripBindingPrefix(node, "embeddedName", prefixes, stack);
-}
-
-function stripBindingPrefix(node, key, prefixes, stack) {
-	for (const prefix of prefixes) {
-		if (node[key].startsWith(prefix)) {
-			// The prefix's binding hides the qualifier only when a name in the
-			// open scopes declares it; the prefixes exist only for bindings.
-			const base = prefix.slice(0, -1);
-			if (stack.some((names) => names.has(base))) return;
-			node[key] = node[key].slice(prefix.length);
-			return;
-		}
-	}
-}
-
-// The names a function's signature declares: parameters, receiver and named
-// results, in scope for the whole body. The body's own declarations join the
-// block scopes as the walk reaches them; nested functions declare in their own
-// scopes, not this one's.
-function functionLocalNames(fn) {
-	const names = new Set();
-	for (const p of fn.params ?? []) if (p.name) names.add(p.name);
-	if (fn.recvName) names.add(fn.recvName);
-	for (const r of fn.returnType?._namedReturns ?? [])
-		if (r.name) names.add(r.name);
-	return names;
-}
-
-export function compileFiles(files, options = {}) {
-	const fromDir = options.fromDir ?? dirname(resolve(files[0]));
-	// The process-lifetime cache unless the caller brings its own (`null`: none).
-	const cache =
-		options.packageCache === undefined
-			? defaultPackageCache
-			: options.packageCache;
-	options = {
-		...options,
-		packageCache: cache,
-		wasmUnits: options.wasmUnits ?? [],
-		stdlibCache:
-			options.stdlibCache ?? cache?.stdlibFor(options.stdlibRoot) ?? new Map(),
-		stdlibChecked: options.stdlibChecked ?? new Set(),
-		cacheStats: options.cacheStats ?? cache?.stats,
-		userUnits: options.userUnits ?? [],
-		rootKey: options.rootKey ?? resolve(fromDir),
-		rootDir: options.rootDir ?? fromDir,
-		bundledDirs: options.bundledDirs ?? new Set(),
-		typeOwners: options.typeOwners ?? new Map(),
-		pkgSuffixes: options.pkgSuffixes ?? new Map(),
-		jsonBuild: options.jsonBuild ?? { js: false, wasm: false },
-	};
-	const outputDir =
-		options.outputDir ??
-		(options.outputFile ? dirname(resolve(options.outputFile)) : fromDir);
-
-	// ── 1. Parse ─────────────────────────────────────────────────
-	const parseErrors = [];
-	const programs = [];
-	for (const f of files) {
-		try {
-			programs.push(parseGoFrontFile(f));
-		} catch (e) {
-			parseErrors.push(e);
-		}
-	}
-	if (parseErrors.length > 0) {
-		throw new CompileError(parseErrors);
-	}
-
-	// Go's package-name rule: the package plus its external test package.
-	const { pkgName: splitName, external } = splitPackagePrograms(
-		programs,
-		fromDir,
-	);
-	// A directory of only `<pkg>_test` files stays a single package, as before;
-	// the external-test split applies when the package under test is present.
-	const mixed = external.length > 0 && external.length < programs.length;
-	const pkgName = mixed ? splitName : programs[0].pkg.name;
-	if (mixed) {
-		for (const p of external) {
-			bindXTestImports(p, pkgName, fromDir);
-			p.pkg.name = pkgName;
-		}
-	}
-
-	// The first compile of a build (the root) walks the local imports once;
-	// every dependency it compiles inherits the graph.  `packageCompiles`, when
-	// given, counts the compiles per package directory.
-	options.packageGraph ??= buildPackageGraph(
-		resolve(fromDir),
-		programs,
-		options,
-	);
-	// With a package cache the count waits for the verdict: only a compile
-	// that was not served from the cache counts.
-	const countCompile = () => {
-		if (!options.packageCompiles) return;
-		const key = resolve(fromDir);
-		options.packageCompiles.set(
-			key,
-			(options.packageCompiles.get(key) ?? 0) + 1,
-		);
-	};
-	if (!cache) countCompile();
-
-	// Validate target directives across files in this package
+// Validates `//gofront:target` directives across all files of a package and
+// resolves the effective package target.
+function resolveDeclaredTarget(programs, pkgName, fromDir, options) {
 	const declaredTargets = new Map();
 	for (const p of programs) {
 		const declared = p._declaredTarget;
@@ -1284,30 +1045,198 @@ export function compileFiles(files, options = {}) {
 			),
 		]);
 	}
-	const pkgTarget = resolvePackageTarget(
+	return resolvePackageTarget(
 		declaredTargets.size === 1
 			? declaredTargets.keys().next().value
 			: (options.target ?? "js"),
 		fromDir,
 		options,
 	);
+}
+
+// Compiles a directory containing both `<pkg>` and `<pkg>_test` files as two
+// separate packages: `<pkg>` (with its internal tests) compiles first and is
+// exposed in `depCache` under its directory path so `<pkg>_test` imports only
+// its exported API (and may declare private helpers colliding with unexported
+// names in `<pkg>`). When running tests, a synthetic driver imports both.
+function compileMixedXTest(
+	files,
+	programs,
+	pkgName,
+	external,
+	options,
+	fromDir,
+	outputDir,
+) {
+	const pkgTarget = resolveDeclaredTarget(programs, pkgName, fromDir, options);
+	const extSet = new Set(external);
+	const internalFiles = files.filter((_, i) => !extSet.has(programs[i]));
+	const externalFiles = files.filter((_, i) => extSet.has(programs[i]));
+	const dirKey = resolve(fromDir);
+	const xtestKey = `${dirKey}\0x_test`;
+	const driverKey = `${dirKey}\0testmain`;
+	const depCache = options.depCache ?? new Map();
+	const sharedOpts = {
+		...options,
+		fromDir,
+		outputDir,
+		target: pkgTarget,
+		depCache,
+		rootKey: options.testDriver ? driverKey : xtestKey,
+		testDriver: null,
+	};
+	const internalDep = compileFiles(internalFiles, {
+		...sharedOpts,
+		pkgKey: dirKey,
+		isDependency: true,
+	});
+	depCache.set(dirKey, internalDep);
+	if (!options.testDriver) {
+		const extRes = compileFiles(externalFiles, {
+			...sharedOpts,
+			pkgKey: xtestKey,
+			isDependency: options.isDependency ?? false,
+			ensureDep: { key: dirKey, dep: internalDep },
+		});
+		return { ...extRes, pkgName };
+	}
+	const externalDep = compileFiles(externalFiles, {
+		...sharedOpts,
+		pkgKey: xtestKey,
+		isDependency: true,
+	});
+	const internal = programs.filter((p) => !extSet.has(p));
+	const driverSource = options.testDriver(programs, pkgTarget, {
+		pkgName,
+		internal,
+		external,
+	});
+	if (!driverSource) {
+		return { ...externalDep, pkgName, target: pkgTarget };
+	}
+	const driverAst = parseMemoryDriver(driverSource, pkgTarget, fromDir);
+	const syntheticDeps = new Map([
+		["./__gofront_xtest_int__", { dep: internalDep, key: dirKey }],
+		["./__gofront_xtest_ext__", { dep: externalDep, key: xtestKey }],
+	]);
+	const driverRes = compileFiles([], {
+		...sharedOpts,
+		memoryPrograms: [driverAst],
+		pkgKey: driverKey,
+		isDependency: false,
+		syntheticDeps,
+	});
+	return { ...driverRes, pkgName, target: pkgTarget };
+}
+
+export function compileFiles(files, options = {}) {
+	const fromDir = options.fromDir ?? dirname(resolve(files[0]));
+	const pkgKey = options.pkgKey ?? resolve(fromDir);
+	const memoryPrograms = options.memoryPrograms;
+	const syntheticDeps = options.syntheticDeps;
+	const ensureDep = options.ensureDep;
+	// The process-lifetime cache unless the caller brings its own (`null`: none).
+	const cache =
+		options.packageCache === undefined
+			? defaultPackageCache
+			: options.packageCache;
+	options = {
+		...options,
+		pkgKey: undefined,
+		memoryPrograms: undefined,
+		syntheticDeps: undefined,
+		ensureDep: undefined,
+		packageCache: cache,
+		wasmUnits: options.wasmUnits ?? [],
+		stdlibCache:
+			options.stdlibCache ?? cache?.stdlibFor(options.stdlibRoot) ?? new Map(),
+		stdlibChecked: options.stdlibChecked ?? new Set(),
+		cacheStats: options.cacheStats ?? cache?.stats,
+		userUnits: options.userUnits ?? [],
+		rootKey: options.rootKey ?? pkgKey,
+		rootDir: options.rootDir ?? fromDir,
+		bundledDirs: options.bundledDirs ?? new Set(),
+		typeOwners: options.typeOwners ?? new Map(),
+		pkgSuffixes: options.pkgSuffixes ?? new Map(),
+		jsonBuild: options.jsonBuild ?? { js: false, wasm: false },
+	};
+	const outputDir =
+		options.outputDir ??
+		(options.outputFile ? dirname(resolve(options.outputFile)) : fromDir);
+
+	// ── 1. Parse ─────────────────────────────────────────────────
+	const parseErrors = [];
+	const programs = memoryPrograms ? [...memoryPrograms] : [];
+	for (const f of files) {
+		try {
+			programs.push(parseGoFrontFile(f));
+		} catch (e) {
+			parseErrors.push(e);
+		}
+	}
+	if (parseErrors.length > 0) {
+		throw new CompileError(parseErrors);
+	}
+
+	// Go's package-name rule: the package plus its external test package.
+	const { pkgName: splitName, external } = splitPackagePrograms(
+		programs,
+		fromDir,
+	);
+	// A directory of only `<pkg>_test` files stays a single package, as before;
+	// the external-test split compiles `<pkg>` and `<pkg>_test` separately.
+	const mixed = external.length > 0 && external.length < programs.length;
+	if (mixed) {
+		return compileMixedXTest(
+			files,
+			programs,
+			splitName,
+			external,
+			options,
+			fromDir,
+			outputDir,
+		);
+	}
+	const pkgName = programs[0].pkg.name;
+
+	// The first compile of a build (the root) walks the local imports once;
+	// every dependency it compiles inherits the graph.  `packageCompiles`, when
+	// given, counts the compiles per package directory.
+	options.packageGraph ??= buildPackageGraph(
+		pkgKey,
+		programs,
+		options,
+		resolve(fromDir),
+	);
+	// With a package cache the count waits for the verdict: only a compile
+	// that was not served from the cache counts.
+	const countCompile = () => {
+		if (!options.packageCompiles) return;
+		options.packageCompiles.set(
+			pkgKey,
+			(options.packageCompiles.get(pkgKey) ?? 0) + 1,
+		);
+	};
+	if (!cache) countCompile();
+
+	const pkgTarget = resolveDeclaredTarget(programs, pkgName, fromDir, options);
 	for (const p of programs) p.target = pkgTarget;
 
 	// Local packages share one flat JS module: a type name another package
 	// already declared, or a JS built-in (`Map`), is renamed here
 	// (`Pt` -> `Pt$$b`), and so is a function, var or const another package
 	// declared (`Make` -> `Make$$b`).
-	const suffix = pkgSuffix(options.pkgSuffixes, resolve(fromDir), pkgName);
+	const suffix = pkgSuffix(options.pkgSuffixes, pkgKey, pkgName);
 	const renamedTypes = mangleLocalTypes(
 		programs,
-		resolve(fromDir),
+		pkgKey,
 		suffix,
 		options.typeOwners,
 		pkgTarget,
 	);
 	const renamedValues = mangleCollidingValues(
 		programs,
-		resolve(fromDir),
+		pkgKey,
 		suffix,
 		options.typeOwners,
 	);
@@ -1340,11 +1269,17 @@ export function compileFiles(files, options = {}) {
 		options.bundledDirs ?? new Set(),
 		{
 			...options,
+			pkgKey,
+			syntheticDeps,
 			depCache: options.depCache ?? new Map(),
 			outputDir,
 			importTokens,
 		},
 	);
+	if (ensureDep && !options.bundledDirs.has(ensureDep.key)) {
+		options.bundledDirs.add(ensureDep.key);
+		preambles.push(ensureDep.dep);
+	}
 	// The names the renaming left (a dot import renames the local types that
 	// shadow it): a stored unit is only valid where they come out the same,
 	// which is how it notices a different set of packages that declare the
@@ -1359,7 +1294,7 @@ export function compileFiles(files, options = {}) {
 
 	// ── 3. Type-check and generate, or reuse the stored unit ──────
 	const unitKey = cache
-		? `${resolve(fromDir)}\0${optionsSignature(options, pkgTarget)}`
+		? `${pkgKey}\0${optionsSignature(options, pkgTarget)}`
 		: null;
 	const stored = cache
 		? storedUnit(cache, unitKey, checker, {
@@ -1378,7 +1313,7 @@ export function compileFiles(files, options = {}) {
 				pkgTarget,
 			})
 		: null;
-	if (cache) cache.count(resolve(fromDir), own !== null);
+	if (cache) cache.count(pkgKey, own !== null);
 	const unit =
 		own ??
 		compileOwnUnit({
@@ -1392,6 +1327,7 @@ export function compileFiles(files, options = {}) {
 			pkgName,
 			pkgTarget,
 			fromDir,
+			pkgKey,
 			renamedTypes,
 			renamedValues,
 			suffix,
@@ -1572,6 +1508,7 @@ function compileOwnUnit(ctx) {
 		pkgName,
 		pkgTarget,
 		fromDir,
+		pkgKey,
 		renamedTypes,
 		renamedValues,
 		suffix,
@@ -1604,7 +1541,7 @@ function compileOwnUnit(ctx) {
 	const isStrict = Boolean(options.strict || pkgTarget === "both");
 	prepareLoweredPrograms(rootPrograms, { strict: isStrict });
 	const link = {
-		key: resolve(fromDir),
+		key: pkgKey ?? resolve(fromDir),
 		pkgName,
 		pkgTarget,
 		programs: rootPrograms,
@@ -1687,12 +1624,8 @@ function compileOwnUnit(ctx) {
 	return unit;
 }
 
-// Parses the in-memory driver source `options.testDriver(programs, target)`
-// returns (null: no driver) as a `_test.go` file of the package.
-function testDriverProgram(options, programs, pkgTarget, fromDir) {
-	if (!options.testDriver || options.isDependency) return null;
-	const source = options.testDriver(programs, pkgTarget);
-	if (!source) return null;
+// Parses an in-memory test driver source as a `_test.go` file.
+function parseMemoryDriver(source, pkgTarget, fromDir) {
 	const filename = "gofront_testmain_test.go";
 	const ast = new Parser(
 		new Lexer(source, filename).tokenize(),
@@ -1704,6 +1637,15 @@ function testDriverProgram(options, programs, pkgTarget, fromDir) {
 	ast._declaredTarget = ast.target;
 	ast.target = pkgTarget;
 	return ast;
+}
+
+// Parses the in-memory driver source `options.testDriver(programs, target)`
+// returns (null: no driver) as a `_test.go` file of the package.
+function testDriverProgram(options, programs, pkgTarget, fromDir) {
+	if (!options.testDriver || options.isDependency) return null;
+	const source = options.testDriver(programs, pkgTarget);
+	if (!source) return null;
+	return parseMemoryDriver(source, pkgTarget, fromDir);
 }
 
 // The names the programs' imports can bind: the alias, or the last path
