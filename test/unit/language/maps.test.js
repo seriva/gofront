@@ -11,8 +11,11 @@ import { fileURLToPath } from "node:url";
 import {
 	assertAllTargetsOutput,
 	assertEqual,
+	assertJsTargetsOutput,
 	assertOutput,
+	compileDts,
 	compileHybrid,
+	runJs,
 	section,
 	summarize,
 	test,
@@ -293,6 +296,100 @@ test("a nil js map compares equal to nil only while it stays empty", async () =>
 	fmt.Println(m == nil, len(m))`),
 		"true\nfalse 1\n",
 		{ targets: ["js"] },
+	);
+});
+
+section("Range over a map matches Go when the map changes");
+
+test("range skips an entry deleted before it is reached", async () => {
+	await assertJsTargetsOutput(
+		prog(`	m := map[int]int{1: 1, 2: 2}
+	for k, v := range m {
+		fmt.Println(k, v)
+		delete(m, 3-k)
+	}`),
+		"1 1\n",
+	);
+});
+
+test("range reads a value written before its entry is reached", async () => {
+	await assertJsTargetsOutput(
+		prog(`	m := map[int]int{1: 1, 2: 2}
+	seen := 0
+	for k, v := range m {
+		if v == 100 {
+			seen++
+		}
+		m[3-k] = 100
+	}
+	fmt.Println(seen)`),
+		"1\n",
+	);
+});
+
+test("deleting the entry being visited is the control", async () => {
+	await assertAllTargetsOutput(
+		prog(`	m := map[int]int{1: 1, 2: 2}
+	for k := range m {
+		delete(m, k)
+	}
+	fmt.Println(len(m))`),
+		"0\n",
+	);
+});
+
+test("a key-only range skips a deleted entry", async () => {
+	await assertJsTargetsOutput(
+		prog(`	m := map[int]int{1: 1, 2: 2}
+	n := 0
+	for k := range m {
+		n++
+		delete(m, 3-k)
+	}
+	fmt.Println(n)`),
+		"1\n",
+	);
+});
+
+test("for range m visits every entry", async () => {
+	await assertAllTargetsOutput(
+		prog(`	m := map[string]int{"a": 1, "b": 2}
+	n := 0
+	for range m {
+		n++
+	}
+	fmt.Println(n)`),
+		"2\n",
+	);
+});
+
+section("Maps created by JavaScript code");
+
+test("a map returned by a JS function reads with len, range and comma-ok", () => {
+	const { js, errors } = compileDts(
+		`declare function jsMap(): any;`,
+		`package main
+
+import "fmt"
+import "js:./types.d.ts"
+
+func main() {
+	m := jsMap().(map[string]any)
+	fmt.Println(len(m))
+	for k, v := range m {
+		fmt.Println(k, v)
+	}
+	v, ok := m["a"]
+	fmt.Println(v, ok)
+	m["c"] = 3
+	delete(m, "a")
+	fmt.Println(len(m), m["b"], m["c"])
+}`,
+	);
+	assertEqual(errors.length, 0);
+	assertEqual(
+		runJs(js, { jsMap: () => ({ a: 1, b: 2 }) }),
+		"2\na 1\nb 2\n1 true\n2 2 3",
 	);
 });
 

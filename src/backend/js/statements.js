@@ -2586,9 +2586,12 @@ export const statementGenMethods = {
 
 	_genRangeIterExpr(iterType, iteree, lhs) {
 		if (this._isMapRangeType(iterType)) {
-			// A nil map is `null`; ranging over it runs zero iterations.
-			if (lhs.length === 1) return `Object.keys(${iteree} ?? {})`;
-			return `Object.entries(${iteree} ?? {})`;
+			// Go's map range: a snapshot of the keys, skipping a key deleted
+			// before its entry is reached, and each value read when its entry is
+			// reached.  A nil map is `null`; ranging over it runs zero iterations.
+			this.useHelper("maprt");
+			if (lhs.length === 1) return `__mkeys(${iteree})`;
+			return `__mrange(${iteree})`;
 		}
 		this.useHelper("sliceGuard");
 		if (lhs.length === 1) return `__s(${iteree}).keys()`;

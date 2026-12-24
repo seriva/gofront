@@ -1155,7 +1155,9 @@ var __tconv = __tconv || function(f, v) {
 // are the Go keys.  A non-enumerable symbol holds the size counter, and the
 // internal tags (the nil-map markers, the map marker, a map's type tag) are
 // symbols too, so no Go key can collide with them and enumeration sees only
-// the keys.
+// the keys.  `range` walks a snapshot of the keys (`__mkeys`, `__mrange`),
+// skipping a key deleted before its entry is reached and reading each value
+// when its entry is reached, as Go does.
 export const HELPER_MAPRT = `var __msz = __msz || Symbol.for("${MAP_SIZE_SYMBOL}");
 var __mnt = __mnt || Symbol.for("gofront.nilMapOpen");
 var __mfz = __mfz || Symbol.for("gofront.nilMapFrozen");
@@ -1195,6 +1197,20 @@ var __mdel = __mdel || function(m, k) {
   const had = Object.hasOwn(m, k);
   delete m[k];
   if (had && m[__msz] !== undefined) m[__msz] -= 1;
+};
+var __mkeys = __mkeys || function*(m) {
+  if (m == null) return;
+  for (const k of Object.keys(m)) {
+    if (!Object.hasOwn(m, k)) continue;
+    yield k;
+  }
+};
+var __mrange = __mrange || function*(m) {
+  if (m == null) return;
+  for (const k of Object.keys(m)) {
+    if (!Object.hasOwn(m, k)) continue;
+    yield [k, m[k]];
+  }
 };`;
 
 // Strict-mode nil maps: the zero value of a map type is one frozen empty
