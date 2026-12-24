@@ -17,6 +17,7 @@ import {
 	comparesToNil,
 	hasDefer,
 	lower,
+	markSliceOwnership,
 	paramEscapes,
 	prepareLoweredPrograms,
 	scanAddressTaken,
@@ -889,4 +890,197 @@ func main() {
 test("lower/bounds: comparesToNil lives with the nil-check passes", () => {
 	assert.strictEqual(typeof boundsMod.comparesToNil, "function");
 	assert.strictEqual(comparesToNil, boundsMod.comparesToNil);
+});
+
+// ── Slice ownership marking ──────────────────────────────────
+
+// Runs the ownership-marking pass on `func f` of a snippet and returns the
+// marks and the declaration, so a test can name the nodes a mark must land on.
+function ownMarks(code) {
+	const { ast, checker } = parseSnippet(code);
+	const fn = ast.decls.find((d) => d.kind === "FuncDecl" && d.name === "f");
+	assert.ok(fn, "func f declared");
+	return { fn, marks: markSliceOwnership(fn, checker) };
+}
+
+// Walks `body` with its own traversal and returns the first statement matching
+// `pred`, so a test names the node a mark must land on without reusing the
+// pass's own walker.
+function findStmt(body, pred) {
+	const found = [];
+	const visit = (n) => {
+		if (!n || typeof n !== "object") return;
+		if (Array.isArray(n)) {
+			for (const item of n) visit(item);
+			return;
+		}
+		if (pred(n)) found.push(n);
+		for (const key of Object.keys(n)) {
+			if (key.startsWith("_") || key === "kind") continue;
+			visit(n[key]);
+		}
+	};
+	visit(body);
+	return found[0];
+}
+
+test("lower/ownership: append to a local slice marks it owned", () => {
+	const { fn, marks } = ownMarks(`
+func f(n int) []int {
+	a := make([]int, 0, n)
+	for i := 0; i < n; i++ {
+		a = append(a, i)
+	}
+	return a
+}
+`);
+	assert.ok(marks.ownable.has("a"));
+	const append = findStmt(
+		fn.body,
+		(n) =>
+			n.kind === "AssignStmt" &&
+			n.rhs[0]?.kind === "CallExpr" &&
+			n.rhs[0]._builtinName === "append",
+	);
+	assert.ok(append, "append assignment found");
+	assert.ok(marks.setSites.has(append), "append assignment is a set site");
+	assert.ok(append._ownSet?.includes("a"), "the statement sets a's flag");
+	assert.strictEqual(
+		append.rhs[0]._ownFlag,
+		"a",
+		"the append carries the flag",
+	);
+	// The make is a set site too; the loop variable and `n` are not ownable.
+	assert.strictEqual(marks.ownable.has("i"), false);
+	assert.strictEqual(marks.ownable.has("n"), false);
+});
+
+test("lower/ownership: a parameter is ownable and starts unowned", () => {
+	const { marks } = ownMarks(`
+func f(a []int) []int {
+	a = append(a, 1)
+	return a
+}
+`);
+	assert.ok(marks.ownable.has("a"));
+	// Nothing marks the parameter owned before the append: it starts unowned,
+	// so the append is the only set site.
+	assert.strictEqual(marks.setSites.size, 1);
+});
+
+test("lower/ownership: a named result is ownable and a bare return clears it", () => {
+	const { fn, marks } = ownMarks(`
+func f() (a []int) {
+	a = make([]int, 0, 4)
+	a = append(a, 1)
+	return
+}
+`);
+	assert.ok(marks.ownable.has("a"));
+	const ret = findStmt(fn.body, (n) => n.kind === "ReturnStmt");
+	assert.ok(ret, "return found");
+	assert.ok(marks.clearSites.has(ret), "bare return clears the named result");
+	assert.ok(ret._ownClear?.includes("a"));
+});
+
+test("lower/ownership: every aliasing form clears the flag", () => {
+	const cases = [
+		["b := a; _ = b", (n) => n.kind === "DefineStmt" && n.lhs[0]?.name === "b"],
+		["g(a)", (n) => n.kind === "ExprStmt"],
+		[
+			"b := a[1:]; _ = b",
+			(n) => n.kind === "DefineStmt" && n.lhs[0]?.name === "b",
+		],
+		[
+			"s.f = a",
+			(n) => n.kind === "AssignStmt" && n.lhs[0]?.kind === "SelectorExpr",
+		],
+		[
+			'm["k"] = a',
+			(n) => n.kind === "AssignStmt" && n.lhs[0]?.kind === "IndexExpr",
+		],
+		["return a", (n) => n.kind === "ReturnStmt"],
+		[
+			"p := &a[0]; _ = p",
+			(n) => n.kind === "DefineStmt" && n.lhs[0]?.name === "p",
+		],
+		[
+			"b := any(a); _ = b",
+			(n) => n.kind === "DefineStmt" && n.lhs[0]?.name === "b",
+		],
+		["for range a { _ = 1 }", (n) => n.kind === "ForStmt"],
+		["for _, v := range a { _ = v }", (n) => n.kind === "ForStmt"],
+	];
+	const prelude = "type S struct { f []int }\nfunc g(p []int) {}\n";
+	for (const [form, pred] of cases) {
+		const { fn, marks } = ownMarks(
+			`${prelude}func f(a []int) []int { ${form}; return nil }`,
+		);
+		assert.ok(marks.ownable.has("a"), `a ownable for: ${form}`);
+		const stmt = findStmt(fn.body, pred);
+		assert.ok(stmt, `statement found for: ${form}`);
+		assert.ok(marks.clearSites.has(stmt), `statement clears for: ${form}`);
+		assert.ok(stmt._ownClear?.includes("a"), `_ownClear for: ${form}`);
+	}
+});
+
+test("lower/ownership: a closure that only reads a slice makes it not ownable", () => {
+	const { marks } = ownMarks(`
+func f(a []int) {
+	g := func() []int { return a }
+	_ = g
+}
+`);
+	assert.strictEqual(marks.ownable.has("a"), false);
+	assert.strictEqual(marks.clearSites.size, 0);
+});
+
+test("lower/ownership: struct fields and globals are never marked", () => {
+	const { marks } = ownMarks(`
+type S struct { f []int }
+var G []int
+func f(s S) {
+	s.f = append(s.f, 1)
+	G = append(G, 1)
+}
+`);
+	assert.strictEqual(marks.ownable.size, 0);
+	assert.strictEqual(marks.setSites.size, 0);
+	assert.strictEqual(marks.clearSites.size, 0);
+});
+
+test("lower/ownership: len, cap and element access do not clear", () => {
+	const { marks } = ownMarks(`
+func f(a []int) int {
+	n := len(a)
+	a[0] = 1
+	return n + cap(a)
+}
+`);
+	assert.ok(marks.ownable.has("a"));
+	assert.strictEqual(marks.clearSites.size, 0);
+});
+
+test("lower/ownership: range clears the source; the body append sets it", () => {
+	const { fn, marks } = ownMarks(`
+func f(a []int) []int {
+	for _, v := range a {
+		a = append(a, v)
+	}
+	return a
+}
+`);
+	assert.ok(marks.ownable.has("a"));
+	const loop = fn.body.stmts[0];
+	assert.strictEqual(loop.kind, "ForStmt");
+	assert.ok(
+		marks.clearSites.has(loop),
+		"the range source clears before the loop",
+	);
+	const append = findStmt(
+		loop.body,
+		(n) => n.kind === "AssignStmt" && n.rhs[0]?._builtinName === "append",
+	);
+	assert.ok(append, "body append found");
+	assert.ok(marks.setSites.has(append), "the body append sets after");
 });

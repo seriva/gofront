@@ -188,7 +188,7 @@ Probes: scaling benchmarks under the session scratchpad (`perf/scale/{ap,ml,it}`
   - Files: `src/backend/js/index.js`, `src/backend/js/runtime.js`
   - Test: `test/unit/compiler/shared-helpers.test.js`: every `HELPER_*` top-level statement is `var X = X || …` or one of the named exceptions; using `__tz` alone leaves no other `HELPER_GENERICS` member in the output; a SIMD program keeps the helpers it calls. `test/unit/compiler/dead-decls.test.js` also counts helper declarations
   - Done when: no unreferenced helper declaration remains in the S1 bundles, and the measured sizes of `json-unmarshal` and `example-simple` drop (ceilings unchanged until Task 15)
-- [ ] Task 4: Ownership marking in lowering
+- [x] Task 4: Ownership marking in lowering
   - Files: `src/lower/ownership.js`, `src/lower/captures.js`, `src/lower/escape.js`
   - Test: `test/unit/compiler/lower.test.js`: `a = append(a, x)` in a loop is marked owned, and so is a parameter `a` (starting unowned). Each aliasing form clears it: `b := a`, `f(a)`, `a[1:]`, `s.f = a`, `m[k] = a`, `return a`, `&a[0]`, `any(a)`, `for range a`. A closure that only reads `a` (`func() []int { return a }`) makes `a` not ownable. A struct field and a global are never marked
   - Done when: the marks match the table, and JS output is byte-identical until Task 5
