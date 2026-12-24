@@ -3030,7 +3030,7 @@ function ${P}imports(stringTable, extraEnv, tag, write, toStderr, panicConvert) 
 	// ((0x0,0x0)); tag > 0 is a non-nil interface whose dynamic type id tag
 	// was resolved inside __print_iface (with null v for typed-nil values, so
 	// the value word prints 0x0).
-	const isNilMarker = (v) => v.__nilp === true || v.__nilm === true || v.__nm === true || v.__nilf === true;
+	const isNilMarker = (v) => v.__nilp === true || v.__nilm === true || v.__nm === true || v.__nilf === true || v[Symbol.for("gofront.nilMapFrozen")] === true || v[Symbol.for("gofront.nilMapOpen")] === true;
 	const printText = (v, tag) => {
 		if (tag < 0) return "(0x0,0x0)";
 		if (tag > 0) {
@@ -4175,7 +4175,7 @@ function ${P}typednil_${name}() {
 		.filter((mp) => mp.hasRuntime)
 		.map(
 			(mp) => `function ${P}anyin_map_${mp.hn}(v) {
-	if (v === null || v === undefined || v.__nilm === true) return __w.__anyin_map_${mp.hn}_nil();
+	if (v === null || v === undefined || v.__nilm === true || v[Symbol.for("gofront.nilMapFrozen")] === true) return __w.__anyin_map_${mp.hn}_nil();
 	const entries = v instanceof Map ? v.entries() : Object.entries(v);
 	const size = v instanceof Map ? v.size : Object.keys(v).length;
 	const r = __w.__anyin_map_${mp.hn}_new(size);
@@ -4190,7 +4190,7 @@ function ${P}typednil_${name}() {
 			(mp) => `function ${P}anyout_map_${mp.hn}(v) {
 	if (v == null) return v;
 	const r = __w.__anyout_map_${mp.hn}_unbox(v);
-	if (r == null) return ${P}tagv(Object.defineProperties({}, { __map: { value: true }, __nilm: { value: true } }), ${JSON.stringify(mp.tag)});
+	if (r == null) return ${P}tagv(Object.defineProperties(Object.create(null), { [Symbol.for("gofront.mapSize")]: { value: 0 }, [Symbol.for("gofront.isMap")]: { value: true }, [Symbol.for("gofront.nilMapFrozen")]: { value: true } }), ${JSON.stringify(mp.tag)});
 	const keys = __w.__anyout_map_${mp.hn}_keys(v);
 	const vals = __w.__anyout_map_${mp.hn}_values(v);
 	const kl = __w.__anyout_map_${mp.hn}_keyslen(keys);
@@ -4230,8 +4230,9 @@ ${anyMaps
 }`
 			: "",
 		hasMaps
-			? `if (v.__map === true || v.__nilm === true) {
-	const st = v.__t;
+			? `if (v.__map === true || v.__nilm === true || v[Symbol.for("gofront.isMap")] === true || v[Symbol.for("gofront.nilMapFrozen")] === true) {
+	// A map carries its type tag as a symbol; the boundary's own tags are the string \`__t\`.
+	const st = v.__t ?? v[Symbol.for("gofront.typeTag")];
 	if (typeof st === "string") { const fn = ${P}mapIn[st]; if (fn) return fn(v); }
 	return v;
 }`

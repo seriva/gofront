@@ -85,6 +85,7 @@ import {
 	HELPER_ISPTR,
 	HELPER_JSONRT,
 	HELPER_LEN,
+	HELPER_MAPRT,
 	HELPER_MKLEN,
 	HELPER_NIL_CALL,
 	HELPER_NIL_MAP,
@@ -134,6 +135,19 @@ const EQ_HELPER_DEPS = {
 	uhx: ["uhn"],
 };
 
+// The helpers whose declarations read the map symbols (`__msz`, `__mnt`,
+// `__mfz`, `__mmp`, `__mtg`) that `maprt` declares.
+const MAPRT_CONSUMERS = new Set([
+	"ifaceBox",
+	"hostBox",
+	"vclone",
+	"copyInto",
+	"nm",
+	"nilMap",
+	"printv",
+	"uhx",
+]);
+
 // Runtime helpers by registry name, in output order.  Mark one as needed with
 // `this.useHelper(name)`; `_prependHelpers` emits every marked entry.
 const HELPER_MAP = [
@@ -182,6 +196,9 @@ const HELPER_MAP = [
 	["to64", HELPER_TO64],
 	["nilCall", HELPER_NIL_CALL],
 	["bounds", HELPER_BOUNDS],
+	// The map symbols and helpers come before `nilMap`/`nm`: their first
+	// statement reads the symbols at declaration time.
+	["maprt", HELPER_MAPRT],
 	["nilMap", HELPER_NIL_MAP],
 	["nm", HELPER_NM],
 	["uhn", HELPER_UHN],
@@ -740,29 +757,38 @@ const JS_INTRINSICS = {
 		'const __cap = globalThis.__testCap ?? ""; globalThis.__testCap = null; return __cap;',
 	fmt_ptr_id: ([v]) =>
 		`if (${v} === null || ${v} === undefined || (typeof ${v} !== "object" && typeof ${v} !== "function")) return 0n; const t = (globalThis.__fmtptr ??= { m: new WeakMap(), n: 1 }); let id = t.m.get(${v}); if (!id) { id = t.n++; t.m.set(${v}, id); } return BigInt(id);`,
-	fmt_host_type: ([v]) =>
-		`if (${v} === null || ${v} === undefined || (typeof ${v} !== "object" && typeof ${v} !== "function")) return ""; const h = globalThis.__gfHostT?.get(${v}); if (h !== undefined) return h; try { const t = ${v}.__t; return typeof t === "string" && (t.charCodeAt(0) === 91 || t.startsWith("map[")) ? t : ""; } catch { return ""; }`,
+	fmt_host_type: ([v], useHelper) => {
+		// A map carries its type tag as a symbol; every other value the `__t`.
+		useHelper("maprt");
+		return `if (${v} === null || ${v} === undefined || (typeof ${v} !== "object" && typeof ${v} !== "function")) return ""; const h = globalThis.__gfHostT?.get(${v}); if (h !== undefined) return h; try { const t = ${v}.__t ?? ${v}[__mtg]; return typeof t === "string" && (t.charCodeAt(0) === 91 || t.startsWith("map[")) ? t : ""; } catch { return ""; }`;
+	},
 	// "" when the value is no `.d.ts` object, slice or map; else "=" and the
 	// text it prints as (fmtrt.HostValue).
-	fmt_host_value: ([v, h]) =>
-		`if (typeof ${v} !== "object" || ${v} === null) return ""; const g = ${h} || globalThis.__gfHostT?.has(${v}); ` +
-		// The type tag of a slice or map, which says what its elements are (a
-		// nested Go map has no tag of its own); "" when it cannot be read.
-		`const tag = (x) => { try { const t = globalThis.__gfHostT?.get(x); return t !== undefined ? t : typeof x.__t === "string" ? x.__t : ""; } catch { return ""; } }; ` +
-		`const end = (s, i) => { let d = 0; for (; i < s.length; i++) { if (s[i] === "[") d++; else if (s[i] === "]" && --d === 0) return i; } return -1; }; ` +
-		// fmt's order of the keys (JS property names) of a map keyed by the
-		// basic type `k`: numbers by value (NaN first), the rest as strings.
-		`const order = (k) => /^(u?int(8|16|32|64)?|uintptr|byte|rune)$/.test(k) ? (a, b) => { const x = BigInt(a), y = BigInt(b); return x < y ? -1 : x > y ? 1 : 0; } : /^float(32|64)$/.test(k) ? (a, b) => { const x = Number(a), y = Number(b); return x !== x ? (y !== y ? 0 : -1) : y !== y ? 1 : x - y; } : undefined; ` +
-		// A nil element prints by its type: a slice as [], a map as map[].
-		// An element no read may touch (a cross-origin object) prints as [object].
-		`const f = (x, t) => { try { if (x == null || x.__nils || x.__nilm || x.__nilp) { const u = t ?? (x ? tag(x) : ""); return x?.__nils || u.startsWith("[]") ? "[]" : x?.__nilm || u.startsWith("map[") ? "map[]" : "<nil>"; } if (typeof x.__clone === "function") return "<nil>"; if (typeof x !== "object") return String(x); const u = t ?? tag(x); ` +
-		`if (u.startsWith("map[") || x.__map) { const e = u.startsWith("map[") ? end(u, 3) : -1; const vt = e < 0 ? undefined : u.slice(e + 1); return "map[" + Object.keys(x).sort(order(e < 0 ? "" : u.slice(4, e))).map((k) => k + ":" + f(x[k], vt)).join(" ") + "]"; } ` +
-		`if (Array.isArray(x)) { const e = u[0] === "[" ? end(u, 0) : -1; const et = e < 0 ? undefined : u.slice(e + 1); return "[" + x.map((y) => f(y, et)).join(" ") + "]"; } ` +
-		`return String(x); } catch { return "[object]"; } }; ` +
-		// A Go struct (it has `__clone`) is none of these: it prints as nil like
-		// any undescribed value.
-		`let m = false; try { if (${v}.__nils) return "=[]"; if (${v}.__nilm) return "=map[]"; if (${v}.__nilp) return ""; m = !!(${v}.__map || ${v}.__t?.startsWith("map[")); } catch { return g ? "=[object]" : ""; } ` +
-		`return g || m || Array.isArray(${v}) ? "=" + f(${v}) : "";`,
+	fmt_host_value: ([v, h], useHelper) => {
+		// A map carries its tags as symbols; slices and pointers keep `__nils`,
+		// `__nilp` and the string `__t`.
+		useHelper("maprt");
+		return (
+			`if (typeof ${v} !== "object" || ${v} === null) return ""; const g = ${h} || globalThis.__gfHostT?.has(${v}); ` +
+			// The type tag of a slice or map, which says what its elements are (a
+			// nested Go map has no tag of its own); "" when it cannot be read.
+			`const tag = (x) => { try { const t = globalThis.__gfHostT?.get(x); if (t !== undefined) return t; const s = x.__t ?? x[__mtg]; return typeof s === "string" ? s : ""; } catch { return ""; } }; ` +
+			`const end = (s, i) => { let d = 0; for (; i < s.length; i++) { if (s[i] === "[") d++; else if (s[i] === "]" && --d === 0) return i; } return -1; }; ` +
+			// fmt's order of the keys (JS property names) of a map keyed by the
+			// basic type `k`: numbers by value (NaN first), the rest as strings.
+			`const order = (k) => /^(u?int(8|16|32|64)?|uintptr|byte|rune)$/.test(k) ? (a, b) => { const x = BigInt(a), y = BigInt(b); return x < y ? -1 : x > y ? 1 : 0; } : /^float(32|64)$/.test(k) ? (a, b) => { const x = Number(a), y = Number(b); return x !== x ? (y !== y ? 0 : -1) : y !== y ? 1 : x - y; } : undefined; ` +
+			// A nil element prints by its type: a slice as [], a map as map[].
+			// An element no read may touch (a cross-origin object) prints as [object].
+			`const f = (x, t) => { try { if (x == null || x.__nils || x[__mfz] || x.__nilp) { const u = t ?? (x ? tag(x) : ""); return x?.__nils || u.startsWith("[]") ? "[]" : x?.[__mfz] || u.startsWith("map[") ? "map[]" : "<nil>"; } if (typeof x.__clone === "function") return "<nil>"; if (typeof x !== "object") return String(x); const u = t ?? tag(x); ` +
+			`if (u.startsWith("map[") || x[__mmp]) { const e = u.startsWith("map[") ? end(u, 3) : -1; const vt = e < 0 ? undefined : u.slice(e + 1); return "map[" + Object.keys(x).sort(order(e < 0 ? "" : u.slice(4, e))).map((k) => k + ":" + f(x[k], vt)).join(" ") + "]"; } ` +
+			`if (Array.isArray(x)) { const e = u[0] === "[" ? end(u, 0) : -1; const et = e < 0 ? undefined : u.slice(e + 1); return "[" + x.map((y) => f(y, et)).join(" ") + "]"; } ` +
+			`return String(x); } catch { return "[object]"; } }; ` +
+			// A Go struct (it has `__clone`) is none of these: it prints as nil like
+			// any undescribed value.
+			`let m = false; try { if (${v}.__nils) return "=[]"; if (${v}[__mfz]) return "=map[]"; if (${v}.__nilp) return ""; m = !!(${v}[__mmp] || (${v}.__t ?? ${v}[__mtg])?.startsWith("map[")); } catch { return g ? "=[object]" : ""; } ` +
+			`return g || m || Array.isArray(${v}) ? "=" + f(${v}) : "";`
+		);
+	},
 	math_float64bits: ([f], useHelper) => {
 		useHelper("fbits");
 		return `__fb_f64[0] = ${f}; return __fb_u64[0];`;
@@ -902,7 +928,6 @@ export class CodeGen {
 		this._coveredLitBodies = new WeakSet();
 		this._hoistedLocals = new Set(); // function-local classes the json codecs name
 		this._hasJsonCodecs = false;
-		this._jsonCodecFileIdx = -1;
 		// Runtime helper usage tracking — only emit helpers that are actually used
 		this._helpers = new Set();
 		// Per-function context for Go value semantics (see _withFnCtx)
@@ -1653,6 +1678,8 @@ export class CodeGen {
 			this._helpers.add("sv");
 			this._helpers.add("slicefail");
 		}
+		// The map helpers read the map symbols declared by `maprt`.
+		if (MAPRT_CONSUMERS.has(name)) this.useHelper("maprt");
 		if (name === "sslice") this._helpers.add("slicefail");
 		if (name === "s2ap") this.useHelper("slice");
 		if (name === "ts2a") {
@@ -1685,8 +1712,7 @@ export class CodeGen {
 	// Annotates each decl with its source file index before merging.
 	generateAll(programs, options = {}) {
 		this._srcFileNames = programs.map((p) => p._filename ?? null);
-		this._jsonCodecFileIdx = programs.findIndex((p) => p._generated);
-		this._hasJsonCodecs = this._jsonCodecFileIdx >= 0;
+		this._hasJsonCodecs = programs.some((p) => p._generated);
 		for (let i = 0; i < programs.length; i++) {
 			for (const decl of programs[i].decls) {
 				this._declFileIdx.set(decl, i);
