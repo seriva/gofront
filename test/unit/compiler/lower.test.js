@@ -924,6 +924,26 @@ function findStmt(body, pred) {
 	return found[0];
 }
 
+// Collects every `append` call in `body`, so a test can assert none of them
+// carries the ownership flag.
+function allAppendCalls(body) {
+	const found = [];
+	const visit = (n) => {
+		if (!n || typeof n !== "object") return;
+		if (Array.isArray(n)) {
+			for (const item of n) visit(item);
+			return;
+		}
+		if (n.kind === "CallExpr" && n._builtinName === "append") found.push(n);
+		for (const key of Object.keys(n)) {
+			if (key.startsWith("_") || key === "kind") continue;
+			visit(n[key]);
+		}
+	};
+	visit(body);
+	return found;
+}
+
 test("lower/ownership: append to a local slice marks it owned", () => {
 	const { fn, marks } = ownMarks(`
 func f(n int) []int {
@@ -1226,4 +1246,48 @@ func f() {
 	}
 }`);
 	assert.strictEqual(marks.ownable.has("a"), false);
+});
+
+test("lower/ownership: a type-switch assign shadowing an ownable slice is not marked by the case body", () => {
+	const { fn, marks } = ownMarks(`
+func f(x any) {
+	a := make([]int, 0, 4)
+	b := a
+	_ = b
+	switch a := x.(type) {
+	case []int:
+		a = append(a, 1)
+	}
+	a = append(a, 2)
+}
+`);
+	// The type-switch assign name `a` shadows the local `a`, so `a` is declared
+	// twice and not ownable.  The case-body append targets the inner shadow, so
+	// it must not set the outer `a`'s flag while `b` aliases its array.
+	assert.strictEqual(marks.ownable.has("a"), false);
+	const appends = allAppendCalls(fn.body);
+	assert.ok(appends.length > 0, "append calls found");
+	for (const ap of appends) {
+		assert.strictEqual(ap._ownFlag, undefined, "no append carries the flag");
+	}
+});
+
+test("lower/ownership: a type-switch assign shadowing an ownable parameter is not marked by the case body", () => {
+	const { fn, marks } = ownMarks(`
+func f(a []int, x any) {
+	switch a := x.(type) {
+	case []int:
+		a = append(a, 1)
+	}
+}
+`);
+	// The type-switch assign name `a` shadows the parameter `a`, so `a` is
+	// declared twice and not ownable; the case-body append must not set the
+	// parameter's flag.
+	assert.strictEqual(marks.ownable.has("a"), false);
+	const appends = allAppendCalls(fn.body);
+	assert.ok(appends.length > 0, "append calls found");
+	for (const ap of appends) {
+		assert.strictEqual(ap._ownFlag, undefined, "no append carries the flag");
+	}
 });

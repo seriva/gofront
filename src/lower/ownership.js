@@ -513,6 +513,16 @@ function collectBodyDecls(body, addDecl, forInit) {
 				walk(node.body);
 				return;
 			}
+			case "TypeSwitchStmt": {
+				// `switch a := x.(type)` declares `a` once per case clause, and its
+				// value comes from a type assertion that can alias the source, so `a`
+				// is never ownable.  Counting it (with no type) makes a collision with
+				// an outer declaration of the same name hit the declared-twice
+				// exclusion, so a case-body store never marks the shadowed variable.
+				if (node.assign) addDecl(node.assign);
+				forEachChild(node, walk);
+				return;
+			}
 			default:
 				forEachChild(node, walk);
 		}
