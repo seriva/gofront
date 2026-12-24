@@ -1157,6 +1157,10 @@ func CaseFloatExponents() string {
 func CaseFloat32Containers() string {
 	return fmt.Sprint(map[string]float32{"a": 0.1}, struct{ F float32 }{0.1}, F_prec{0.1, 1e6, 7}, &F_prec{0.2, 0.5, 1}, [2]float32{0.1, 0.25}, []F_prec{{0.1, 2, 3}})
 }
+func CaseMapSpecialKeys() string {
+	m := map[string]int{"__proto__": 1, "constructor": 2, "toString": 3, "__nm": 4}
+	return fmt.Sprintf("%v|%+v|%#v", m, m, m) + "|" + fmt.Sprint(map[string]any{"a": 1, "__proto__": 2})
+}
 `;
 
 const runAllTargetsHybrid = lazyHybridSuite(ALL_TARGETS_SRC);
@@ -1187,6 +1191,13 @@ test("map fields print as maps in structs, pointers, nested maps, slices and ano
 	assertEqual(
 		allTargetsCase("CaseMapFieldsContainers"),
 		"{map[k:1] map[a:map[b:1]] [map[x:1]] map[1:z]}|{M:map[k:1] MM:map[a:map[b:1]] SM:[map[x:1]] m:map[1:z]}|&{map[k:1] map[] [] map[]}|{map[a:1] {map[t:true]}}|map[a:map[b:1]]",
+	);
+});
+
+test("%v of a map with keys that name object properties prints sorted like Go", () => {
+	assertEqual(
+		allTargetsCase("CaseMapSpecialKeys"),
+		'map[__nm:4 __proto__:1 constructor:2 toString:3]|map[__nm:4 __proto__:1 constructor:2 toString:3]|map[string]int{"__nm":4, "__proto__":1, "constructor":2, "toString":3}|map[__proto__:2 a:1]',
 	);
 });
 

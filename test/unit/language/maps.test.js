@@ -285,6 +285,17 @@ test("a write to a nil map succeeds in a js package", async () => {
 	);
 });
 
+test("a nil js map compares equal to nil only while it stays empty", async () => {
+	await assertOutput(
+		prog(`	var m map[string]int
+	fmt.Println(m == nil)
+	m["a"] = 1
+	fmt.Println(m == nil, len(m))`),
+		"true\nfalse 1\n",
+		{ targets: ["js"] },
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

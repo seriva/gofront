@@ -208,7 +208,7 @@ Probes: scaling benchmarks under the session scratchpad (`perf/scale/{ap,ml,it}`
   - Files: `src/backend/js/expressions.js`, `src/backend/js/statements.js`, `test/perf/growth.js`
   - Test: `test/unit/language/maps.test.js`: insert/delete churn with `len`; comma-ok on special keys; `m[k] op= v`; `m[k]++`; `clear(m)` then `len` and insert; a nil-map write panics with Go's message in `both`, and succeeds with `len` 1 in `js`. `test/perf/growth.js` asserts the map-insert-plus-`len` ratio is at most 3
   - Done when: the special-key rows of batch `g` pass on `js`/`both`, and the P2 timing row is linear
-- [ ] Task 9: Runtime and native map sites
+- [x] Task 9: Runtime and native map sites
   - Files: `src/backend/js/runtime.js`, `src/backend/js/natives.js`
   - Test: `test/unit/stdlib/maps.test.js` (`maps.Keys`, `maps.Clone`, `maps.Copy`, `maps.DeleteFunc`), `test/unit/builtins/json.test.js` (decode into `map[string]any`, then `len`), `test/unit/builtins/fmt-verbs.test.js` (`%v` of maps with special keys, sorted), a nil `js` map compared with `nil` before and after a write (`__isnm`)
   - Done when: every runtime and native map site keeps the counter and passes
