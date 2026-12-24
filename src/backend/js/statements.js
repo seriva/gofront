@@ -334,6 +334,9 @@ export const statementGenMethods = {
 	// With `collect`, the `[index, value JS]` of each binding is pushed there
 	// instead of being emitted (a `for` initializer declares them itself).
 	_genCommaOkMapIndex(stmt, rhsNode, isDefine, pre = null, collect = null) {
+		// `__mhas` is an own-property check: a map JS code created keeps its
+		// prototype, and inherited properties are not Go keys.
+		this.useHelper("maprt");
 		// Go evaluates the target operands before the map and key.
 		const hoisted = isDefine ? null : this._hoistLhsOperands(stmt, true);
 		for (const l of hoisted?.lines ?? []) this.line(l);
@@ -365,7 +368,7 @@ export const statementGenMethods = {
 			}
 			if (vL.name !== "_")
 				bind(0, this._nonStrictMapRead(m, k, valType, copyVal));
-			if (okL.name !== "_") bind(1, `(${k}) in ${m}`);
+			if (okL.name !== "_") bind(1, `__mhas(${m}, ${k})`);
 			return;
 		}
 		const zero = rhsNode._mapValueType
@@ -378,9 +381,9 @@ export const statementGenMethods = {
 		if (vL.name !== "_")
 			bind(
 				0,
-				`(${mTmp} && (${kTmp} in ${mTmp})) ? ${copyVal(`${mTmp}[${kTmp}]`)} : ${zero}`,
+				`__mhas(${mTmp}, ${kTmp}) ? ${copyVal(`${mTmp}[${kTmp}]`)} : ${zero}`,
 			);
-		if (okL.name !== "_") bind(1, `Boolean(${mTmp} && (${kTmp} in ${mTmp}))`);
+		if (okL.name !== "_") bind(1, `__mhas(${mTmp}, ${kTmp})`);
 	},
 
 	// A copy of the value `js` of `type`: a struct or array (also one held by
@@ -425,6 +428,7 @@ export const statementGenMethods = {
 				this._markIndexLvalues([stmt.expr]);
 				this._markDerefOpTarget(stmt.expr);
 				if (stmt.expr.kind === "IndexExpr" && stmt.expr._mapValueType) {
+					this.useHelper("maprt");
 					const zero = this.zeroValueForType(stmt.expr._mapValueType);
 					const wrapField = this._namedWrapperField(
 						stmt.expr.expr._type,
@@ -450,7 +454,7 @@ export const statementGenMethods = {
 								)
 							: this._mapIncDecValue(op, `(__m[__k] ?? ${zero})`, stmt.expr);
 						this.line(
-							`((__m, __k) => { ${this._genMapWriteBase("__m")}[__k] = ${rhs}; })(${base}, ${idx});`,
+							`((__m, __k) => __mset(__m, __k, ${rhs}))(${base}, ${idx});`,
 							srcLine,
 						);
 					} else {
@@ -466,10 +470,7 @@ export const statementGenMethods = {
 									`(${base}[${idx}] ?? ${zero})`,
 									stmt.expr,
 								);
-						this.line(
-							`${this._genMapWriteBase(base)}[${idx}] = ${rhs};`,
-							srcLine,
-						);
+						this.line(`__mset(${base}, ${idx}, ${rhs});`, srcLine);
 					}
 					break;
 				}
@@ -765,10 +766,18 @@ export const statementGenMethods = {
 		);
 	},
 
-	_genAssignMulti(stmt, lhs, rhs, active, pairs, derefs = null) {
+	_genAssignMulti(
+		stmt,
+		lhs,
+		rhs,
+		active,
+		pairs,
+		derefs = null,
+		mapTargets = null,
+	) {
 		const rhsStr = rhs.length === 1 ? rhs[0] : `[${rhs.join(", ")}]`;
-		if (derefs?.some(Boolean)) {
-			this._genMultiAssignViaTemps(stmt, lhs, rhsStr, derefs);
+		if (derefs?.some(Boolean) || mapTargets?.some(Boolean)) {
+			this._genMultiAssignViaTemps(stmt, lhs, rhsStr, derefs, mapTargets);
 		} else if (active.length === pairs.length) {
 			this.line(`[${lhs.join(", ")}] = ${rhsStr};`);
 		} else {
@@ -1014,6 +1023,17 @@ export const statementGenMethods = {
 							: null,
 					)
 				: null;
+		// A map element target is stored through `__mset` (which keeps the
+		// size counter), which a destructuring target cannot express.
+		const mapTargets =
+			lhs.length > 1 &&
+			targets.some((l) => l.kind === "IndexExpr" && l._mapValueType)
+				? targets.map((l) =>
+						l.kind === "IndexExpr" && l._mapValueType
+							? { base: this.genExpr(l.expr), idx: this.genExpr(l.index) }
+							: null,
+					)
+				: null;
 		const pairs = lhs.map((l, i) => ({ l, r: rhs[i] ?? rhs[0] }));
 		const active = pairs.filter((p) => p.l !== "_");
 		if (active.length === 0) {
@@ -1022,11 +1042,10 @@ export const statementGenMethods = {
 				for (const r of rhs) this.line(this._exprStatement(r));
 			else if (rhs.length > 0) this.line(this._exprStatement(rhs[0]));
 		} else if (lhs.length === 1) {
-			if (
-				stmt.op !== "=" &&
-				stmt.lhs[0].kind === "IndexExpr" &&
-				stmt.lhs[0]._mapValueType
-			) {
+			if (stmt.lhs[0].kind === "IndexExpr" && stmt.lhs[0]._mapValueType) {
+				// A map write goes through `__mset`, which keeps the size
+				// counter and panics on a nil map with Go's message.
+				this.useHelper("maprt");
 				const zero = this.zeroValueForType(stmt.lhs[0]._mapValueType);
 				const wrapField = this._namedWrapperField(
 					stmt.lhs[0].expr._type,
@@ -1036,11 +1055,16 @@ export const statementGenMethods = {
 					? `${this.genExpr(stmt.lhs[0].expr)}.${wrapField}`
 					: this.genExpr(stmt.lhs[0].expr);
 				const idx = this.genExpr(stmt.lhs[0].index);
-				const binOp = stmt.op.slice(0, -1);
 				const valType = stmt.lhs[0]._mapValueType;
 				const is64Val = is64BitInt(valType);
 				let rhsVal = active[0].r;
 				if (is64Val) rhsVal = this._untypedTo64(rhsVal, stmt.rhs[0]);
+				if (stmt.op === "=") {
+					// The operands run as arguments in order: base, key, value.
+					this.line(`__mset(${base}, ${idx}, ${rhsVal});`);
+					return;
+				}
+				const binOp = stmt.op.slice(0, -1);
 				const useStrict =
 					!complexOp && this._needsStrictCompoundStmt(stmt, is64Val);
 				const mapCompound = (read) =>
@@ -1060,18 +1084,17 @@ export const statementGenMethods = {
 									stmt.rhs[0]?._type,
 								)
 							: `${read} ${binOp === "&^" ? "& ~" : binOp} (${this._compoundShiftCount(stmt, rhsVal)})`;
-				const rhsExpr = mapCompound(`(__m[__k] ?? ${zero})`);
-				const rhsExprDirect = mapCompound(`(${base}[${idx}] ?? ${zero})`);
 				if (
 					this._hasCallExpr(stmt.lhs[0].expr) ||
 					this._hasCallExpr(stmt.lhs[0].index)
 				) {
+					// The read and the write share one map and key: bind them.
 					this.line(
-						`((__m, __k) => { ${this._genMapWriteBase("__m")}[__k] = ${rhsExpr}; })(${base}, ${idx});`,
+						`((__m, __k) => __mset(__m, __k, ${mapCompound(`(__m[__k] ?? ${zero})`)}))(${base}, ${idx});`,
 					);
 				} else {
 					this.line(
-						`${this._genMapWriteBase(base)}[${idx}] = ${rhsExprDirect};`,
+						`__mset(${base}, ${idx}, ${mapCompound(`(${base}[${idx}] ?? ${zero})`)});`,
 					);
 				}
 				return;
@@ -1108,11 +1131,11 @@ export const statementGenMethods = {
 			this.line("{");
 			this.indented(() => {
 				for (const l of hoisted.lines) this.line(l);
-				this._genAssignMulti(stmt, lhs, rhs, active, pairs, derefs);
+				this._genAssignMulti(stmt, lhs, rhs, active, pairs, derefs, mapTargets);
 			});
 			this.line("}");
 		} else {
-			this._genAssignMulti(stmt, lhs, rhs, active, pairs, derefs);
+			this._genAssignMulti(stmt, lhs, rhs, active, pairs, derefs, mapTargets);
 		}
 	},
 
@@ -1793,17 +1816,23 @@ export const statementGenMethods = {
 
 	// Evaluates every right-hand side once into a temporary, then stores each
 	// non-blank target in order.  `derefs[i]` is the pointer and struct type
-	// of a `*p` target.
-	_genMultiAssignViaTemps(stmt, lhs, rhsStr, derefs) {
+	// of a `*p` target; `mapTargets[i]` the base and key of a map element
+	// target, stored through `__mset`.
+	_genMultiAssignViaTemps(stmt, lhs, rhsStr, derefs = null, mapTargets = null) {
 		this._tmpCounter = (this._tmpCounter ?? 0) + 1;
 		const tmp = `__t${this._tmpCounter}`;
 		this.line(`const ${tmp} = ${rhsStr};`);
 		for (let i = 0; i < lhs.length; i++) {
 			if (lhs[i] === "_") continue;
 			const src = `${tmp}[${i}]`;
-			if (derefs?.[i])
+			if (mapTargets?.[i]) {
+				this.useHelper("maprt");
+				this.line(
+					`__mset(${mapTargets[i].base}, ${mapTargets[i].idx}, ${src});`,
+				);
+			} else if (derefs?.[i]) {
 				this._storeInto({ kind: "structPtr", ...derefs[i] }, src);
-			else this.line(`${lhs[i]} ${stmt.op} ${src};`);
+			} else this.line(`${lhs[i]} ${stmt.op} ${src};`);
 		}
 	},
 

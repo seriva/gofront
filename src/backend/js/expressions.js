@@ -421,7 +421,8 @@ const BUILTIN_GEN = {
 	make: (s, e) => s.genMake(e),
 	delete: (s, e) => {
 		const [m, k] = e.args.map((a) => s.genExpr(a));
-		return `(delete ${m}[${k}])`;
+		s.useHelper("maprt");
+		return `__mdel(${m}, ${k})`;
 	},
 	copy: (s, e) => {
 		const dst = s.genExpr(e.args[0]);
@@ -2654,7 +2655,9 @@ export const expressionGenMethods = {
 		if (expr._mapValueType) {
 			if (!this._tagged(this._lvalues, expr))
 				return this._genMapIndexExpr(expr, base, idx);
-			return `${this._genMapWriteBase(base)}[${idx}]`;
+			// Every assignment site emits the store as a `__mset` call
+			// (statements.js); this plain form is only a fallback.
+			return `${base}[${idx}]`;
 		}
 		idx = this._asIndexNumber(idx, expr.index?._type);
 		const checked = this._genStrictIndex(expr, base, idx);
@@ -2668,13 +2671,6 @@ export const expressionGenMethods = {
 	_genNilChecked(base) {
 		this.useHelper("nilCall");
 		return `__nilcall(${base})`;
-	},
-
-	// The map of a write `m[k] = v`: strict mode panics on a nil map.
-	_genMapWriteBase(base) {
-		if (!this.strict) return base;
-		this.useHelper("nilMap");
-		return `__mw(${base})`;
 	},
 
 	// Strict mode: `xs[i]` on a slice, array or string with Go's bounds check
@@ -3499,8 +3495,12 @@ export const expressionGenMethods = {
 		const wrapField = this._namedWrapperField(t, arg);
 		if (wrapField) return `${this.genExpr(arg)}.${wrapField}.length`;
 		const js = this.genExpr(arg);
-		if (this._underlyingOf(t)?.kind === "map")
-			return `Object.keys(${js} ?? {}).length`;
+		if (this._underlyingOf(t)?.kind === "map") {
+			// The size counter when the map has one, an `Object.keys` walk
+			// for a map JS code created: both exact, the first O(1).
+			this.useHelper("maprt");
+			return `__mlen(${js})`;
+		}
 		this.useHelper("len");
 		return `__len(${js}${this._typeParamArrayLenArg(arg)})`;
 	},
@@ -3517,8 +3517,12 @@ export const expressionGenMethods = {
 		if (
 			t?.kind === "map" ||
 			(t?.kind === "named" && t.underlying?.kind === "map")
-		)
-			return `((__m) => { for (const __k in __m) delete __m[__k]; })(${js})`;
+		) {
+			// The same helper a generic `clear` uses: it empties the map and
+			// resets its size counter, so `len` stays exact.
+			this.useHelper("generics");
+			return `__clear(${js}, null)`;
+		}
 		// A slice: every element goes back to its zero value (the length stays).
 		const st = t?.kind === "named" ? t.underlying : t;
 		const zero = this.zeroValueForType(st?.elem);

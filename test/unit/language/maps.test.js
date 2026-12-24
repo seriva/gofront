@@ -10,6 +10,9 @@
 import { fileURLToPath } from "node:url";
 import {
 	assertAllTargetsOutput,
+	assertEqual,
+	assertOutput,
+	compileHybrid,
 	section,
 	summarize,
 	test,
@@ -130,6 +133,155 @@ test("reading a nil map by every special key gives the zero value", async () => 
 		fmt.Println(v, ok)
 	}`),
 		SPECIAL_KEYS.map(() => "0 false\n").join(""),
+	);
+});
+
+section("Writes, deletes, clear and len keep the size counter");
+
+test("insert and delete churn keeps len exact", async () => {
+	await assertAllTargetsOutput(
+		prog(`	m := make(map[int]int)
+	for i := 0; i < 100; i++ {
+		m[i] = i
+	}
+	for i := 0; i < 100; i += 2 {
+		delete(m, i)
+	}
+	fmt.Println(len(m))
+	for i := 1; i < 100; i += 2 {
+		m[i] = i * 2
+	}
+	delete(m, 50)
+	fmt.Println(len(m), m[49], m[51])`),
+		"50\n50 98 102\n",
+	);
+});
+
+test("special-key writes and deletes keep len exact", async () => {
+	await assertAllTargetsOutput(
+		prog(`	m := map[string]int{}
+	m["__proto__"] = 1
+	m["constructor"] = 2
+	delete(m, "__proto__")
+	m["toString"] = 3
+	fmt.Println(len(m), m["__proto__"], m["constructor"], m["toString"])`),
+		"2 0 2 3\n",
+	);
+});
+
+test("comma-ok on special keys", async () => {
+	await assertAllTargetsOutput(
+		prog(`	m := map[string]int{"constructor": 1, "__proto__": 2}
+	v, ok := m["constructor"]
+	fmt.Println(v, ok)
+	v, ok = m["toString"]
+	fmt.Println(v, ok)
+	v, ok = m["__proto__"]
+	fmt.Println(v, ok)
+	m["hasOwnProperty"] = 3
+	v, ok = m["hasOwnProperty"]
+	fmt.Println(v, ok)
+	delete(m, "constructor")
+	v, ok = m["constructor"]
+	fmt.Println(v, ok)`),
+		"1 true\n0 false\n2 true\n3 true\n0 false\n",
+	);
+});
+
+test("m[k] op= v updates the entry and the counter", async () => {
+	await assertAllTargetsOutput(
+		prog(`	m := map[string]int{"a": 1}
+	m["a"] += 5
+	m["b"] *= 3
+	m["c"] -= 2
+	fmt.Println(m["a"], m["b"], m["c"], len(m))`),
+		"6 0 -2 3\n",
+	);
+});
+
+test("m[k]++ and m[k]-- update the entry and the counter", async () => {
+	await assertAllTargetsOutput(
+		prog(`	m := map[string]int{}
+	m["x"]++
+	m["x"]++
+	m["y"]--
+	fmt.Println(m["x"], m["y"], len(m))`),
+		"2 -1 2\n",
+	);
+});
+
+test("compound and inc-dec on int64 map values", async () => {
+	await assertAllTargetsOutput(
+		prog(`	m := map[string]int64{}
+	m["x"] = 5
+	m["x"] += 3
+	m["y"]++
+	fmt.Println(m["x"], m["y"], len(m))`),
+		"8 1 2\n",
+	);
+});
+
+test("a multi-value assignment writes each map entry", async () => {
+	await assertAllTargetsOutput(
+		prog(`	m := map[string]int{}
+	m["a"], m["b"] = 1, 2
+	fmt.Println(m["a"], m["b"], len(m))
+	m["c"], m["a"] = 3, 4
+	fmt.Println(m["c"], m["a"], len(m))
+	_, m["d"] = 9, 5
+	fmt.Println(m["d"], len(m))`),
+		"1 2 2\n3 4 3\n5 4\n",
+	);
+});
+
+test("clear empties a map and later writes count", async () => {
+	await assertAllTargetsOutput(
+		prog(`	m := map[string]int{"a": 1, "b": 2, "__proto__": 3}
+	clear(m)
+	fmt.Println(len(m))
+	m["c"] = 4
+	fmt.Println(len(m), m["c"], m["a"])
+	delete(m, "c")
+	clear(m)
+	fmt.Println(len(m))`),
+		"0\n1 4 0\n0\n",
+	);
+});
+
+test("clear and delete on a nil map do nothing", async () => {
+	await assertAllTargetsOutput(
+		prog(`	var m map[string]int
+	clear(m)
+	delete(m, "k")
+	fmt.Println(len(m))`),
+		"0\n",
+	);
+});
+
+test("a write to a nil map panics with Go's message on strict targets", () => {
+	const res = compileHybrid(
+		`package main
+import "fmt"
+func Main() (res string) {
+	defer func() {
+		if r := recover(); r != nil { res = fmt.Sprintf("%v", r) }
+	}()
+	var m map[string]int
+	m["a"] = 1
+	return "nopanic"
+}`,
+	).run("Main");
+	assertEqual(res.jsRes, "assignment to entry in nil map");
+	assertEqual(res.wasmRes, "assignment to entry in nil map");
+});
+
+test("a write to a nil map succeeds in a js package", async () => {
+	await assertOutput(
+		prog(`	var m map[string]int
+	m["a"] = 1
+	fmt.Println(len(m))`),
+		"1\n",
+		{ targets: ["js"] },
 	);
 });
 

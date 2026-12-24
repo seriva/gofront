@@ -204,7 +204,7 @@ Probes: scaling benchmarks under the session scratchpad (`perf/scale/{ap,ml,it}`
   - Files: `src/backend/js/runtime.js`, `src/backend/js/expressions.js`, `src/backend/js/index.js`
   - Test: `test/unit/language/maps.test.js` (new; js, both, wasm): literals and `make` with keys `__proto__`, `constructor`, `toString`, `__nm`, `__nilm`, `__map`; `len` of literals; nil map reads, including `m["__nm"]` giving `false false`. Update every reader/writer of the map internal tags (`__nm`, `__nilm`, `__map`, and map `__t` — leaving non-map interface-box `.__t` untouched) across `runtime.js`, `expressions.js`, and `index.js` to use the `Symbol.for` constants in this task so `npm test` stays green
   - Done when: every map the program creates, the `js` nil map included, has a null prototype, a counter and symbol tags, and `npm test` passes
-- [ ] Task 8: Writes, deletes, `clear`, `len` and comma-ok through the helpers
+- [x] Task 8: Writes, deletes, `clear`, `len` and comma-ok through the helpers
   - Files: `src/backend/js/expressions.js`, `src/backend/js/statements.js`, `test/perf/growth.js`
   - Test: `test/unit/language/maps.test.js`: insert/delete churn with `len`; comma-ok on special keys; `m[k] op= v`; `m[k]++`; `clear(m)` then `len` and insert; a nil-map write panics with Go's message in `both`, and succeeds with `len` 1 in `js`. `test/perf/growth.js` asserts the map-insert-plus-`len` ratio is at most 3
   - Done when: the special-key rows of batch `g` pass on `js`/`both`, and the P2 timing row is linear

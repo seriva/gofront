@@ -8,6 +8,12 @@ import { u8encLoop } from "../shared/u8enc-loop.js";
 // safely repeat the declaration, and the dead-declaration sweep can drop an
 // unreferenced helper whatever its initializer.
 
+// The symbol under which a Go map carries its size counter (`__msz` in
+// HELPER_MAPRT).  `__clear` in HELPER_GENERICS resets it through `Symbol.for`
+// with the same key, so a generic `clear` keeps `len` exact without depending
+// on HELPER_MAPRT being emitted.
+const MAP_SIZE_SYMBOL = "gofront.mapSize";
+
 export const HELPER_LEN = `var __len = __len || function(a, n) {
   if (n != null) return n;
   if (a && typeof a === 'object' && !Array.isArray(a) && !ArrayBuffer.isView(a)) return Object.keys(a).length;
@@ -1050,6 +1056,11 @@ var __clear = __clear || function(v, ez) {
     return;
   }
   for (const k in v) delete v[k];
+  // A Go map carries its size under a symbol: reset it so len stays exact.
+  // The counter is only written when it holds a size (the frozen strict nil
+  // map's is read-only and already zero; a JS-created map has none).
+  const sz = Symbol.for("${MAP_SIZE_SYMBOL}");
+  if (v[sz]) v[sz] = 0;
 };
 var __tar = __tar || function(f, op, a, b) {
   const k = f?.k;
@@ -1145,7 +1156,7 @@ var __tconv = __tconv || function(f, v) {
 // internal tags (the nil-map markers, the map marker, a map's type tag) are
 // symbols too, so no Go key can collide with them and enumeration sees only
 // the keys.
-export const HELPER_MAPRT = `var __msz = __msz || Symbol.for("gofront.mapSize");
+export const HELPER_MAPRT = `var __msz = __msz || Symbol.for("${MAP_SIZE_SYMBOL}");
 var __mnt = __mnt || Symbol.for("gofront.nilMapOpen");
 var __mfz = __mfz || Symbol.for("gofront.nilMapFrozen");
 var __mmp = __mmp || Symbol.for("gofront.isMap");
