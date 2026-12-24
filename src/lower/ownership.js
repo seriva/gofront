@@ -617,15 +617,62 @@ function scanUses(node, onUse, opts = {}) {
 	}
 }
 
+// Marks the targets of an assignment or define statement against their values:
+// an owning append (`x = append(x, ...)`) or a fresh array (`make`, composite
+// literal) sets the flag, any other store clears it, and a `:=` declaration
+// starts unowned.  The value's own uses always scan (skipping the slice
+// argument of an owning append).  A non-identifier target (field, element)
+// aliases through its sub-expressions and scans as uses.  Statement
+// assignments and `if`/`for`/`switch` init clauses go through this one path,
+// so every store position is treated the same way.
+function markTargets(lhs, rhs, isDefine, ctx) {
+	const paired = lhs.length > 1 && rhs.length === lhs.length;
+	for (let i = 0; i < lhs.length; i++) {
+		const target = lhs[i];
+		const value = paired ? rhs[i] : rhs[0];
+		if (target?.kind === "Ident") {
+			const name = target.name;
+			if (!ctx.ownable.has(name)) {
+				ctx.scan(value);
+				continue;
+			}
+			const store = storeForm(value, name);
+			if (store?.form === "append") {
+				ctx.addSet(name);
+				store.call._ownFlag = name;
+				ctx.scan(value, { skip: store.call.args[0] });
+			} else if (store) {
+				ctx.addSet(name);
+				ctx.scan(value);
+			} else if (isDefine && !target._redecl) {
+				// A declaration starts unowned; the value's uses still scan.
+				ctx.scan(value);
+			} else {
+				ctx.addClear(name);
+				ctx.scan(value);
+			}
+		} else {
+			ctx.scan(target);
+			ctx.scan(value);
+		}
+	}
+}
+
 // Scans a statement's init clause — the `for`, `if`, `switch`, or type-switch
-// init — as uses that run before the body: the rhs of a define or assign, or
-// the expression of an expression statement.
-function scanStatementInit(stmt, scan) {
+// init — as part of the statement itself: the lhs and rhs of a define or
+// assign are stores marked like any assignment (the init runs before the
+// body), or the expression of an expression statement is a use.
+function scanStatementInit(stmt, ctx) {
 	const init = stmt.init;
 	if (init?.kind === "DefineStmt" || init?.kind === "AssignStmt") {
-		for (const r of init.rhs ?? []) scan(r);
+		markTargets(
+			init.lhs ?? [],
+			init.rhs ?? [],
+			init.kind === "DefineStmt",
+			ctx,
+		);
 	} else if (init?.kind === "ExprStmt") {
-		scan(init.expr);
+		ctx.scan(init.expr);
 	}
 }
 
@@ -723,43 +770,17 @@ export function markSliceOwnership(fnDecl, checker = null) {
 			if (marks.ownable.has(name) && !set.includes(name)) set.push(name);
 		};
 		const scan = (node, opts) => scanUses(node, addClear, opts);
+		const ctx = { ownable: marks.ownable, addSet, addClear, scan };
 
 		switch (stmt.kind) {
 			case "AssignStmt":
 			case "DefineStmt": {
-				const isDefine = stmt.kind === "DefineStmt";
-				const lhs = stmt.lhs ?? [];
-				const rhs = stmt.rhs ?? [];
-				const paired = lhs.length > 1 && rhs.length === lhs.length;
-				for (let i = 0; i < lhs.length; i++) {
-					const target = lhs[i];
-					const value = paired ? rhs[i] : rhs[0];
-					if (target?.kind === "Ident") {
-						const name = target.name;
-						if (!marks.ownable.has(name)) {
-							scan(value);
-							continue;
-						}
-						const store = storeForm(value, name);
-						if (store?.form === "append") {
-							addSet(name);
-							store.call._ownFlag = name;
-							scan(value, { skip: store.call.args[0] });
-						} else if (store) {
-							addSet(name);
-							scan(value);
-						} else if (isDefine && !target._redecl) {
-							// A declaration starts unowned; the value's uses still scan.
-							scan(value);
-						} else {
-							addClear(name);
-							scan(value);
-						}
-					} else {
-						scan(target);
-						scan(value);
-					}
-				}
+				markTargets(
+					stmt.lhs ?? [],
+					stmt.rhs ?? [],
+					stmt.kind === "DefineStmt",
+					ctx,
+				);
 				break;
 			}
 			case "VarDecl": {
@@ -777,22 +798,27 @@ export function markSliceOwnership(fnDecl, checker = null) {
 				break;
 			}
 			case "ForStmt": {
-				scanStatementInit(stmt, scan);
+				scanStatementInit(stmt, ctx);
 				if (stmt.cond?.kind === "RangeExpr") scan(stmt.cond.expr);
 				break;
 			}
 			case "IfStmt": {
-				scanStatementInit(stmt, scan);
+				scanStatementInit(stmt, ctx);
 				scan(stmt.cond);
 				break;
 			}
 			case "SwitchStmt": {
-				scanStatementInit(stmt, scan);
+				scanStatementInit(stmt, ctx);
 				scan(stmt.tag);
+				// Case-tag expressions run before the case bodies, so their
+				// aliasing uses clear on this statement.
+				for (const c of stmt.cases ?? []) {
+					for (const l of c.list ?? []) scan(l);
+				}
 				break;
 			}
 			case "TypeSwitchStmt": {
-				scanStatementInit(stmt, scan);
+				scanStatementInit(stmt, ctx);
 				scan(stmt.expr);
 				break;
 			}

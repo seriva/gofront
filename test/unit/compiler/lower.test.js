@@ -1084,3 +1084,146 @@ func f(a []int) []int {
 	assert.ok(append, "body append found");
 	assert.ok(marks.setSites.has(append), "the body append sets after");
 });
+
+test("lower/ownership: a switch case-tag use clears the flag", () => {
+	const { fn, marks } = ownMarks(`
+func h(p []int) int { return len(p) }
+func f() {
+	a := make([]int, 0, 4)
+	switch 1 {
+	case h(a):
+		_ = 1
+	}
+	a = append(a, 1)
+}`);
+	assert.ok(marks.ownable.has("a"));
+	const sw = findStmt(fn.body, (n) => n.kind === "SwitchStmt");
+	assert.ok(sw, "switch found");
+	assert.ok(
+		marks.clearSites.has(sw),
+		"the case-tag call clears before the switch",
+	);
+	assert.ok(sw._ownClear?.includes("a"), "_ownClear includes a");
+});
+
+test("lower/ownership: case-tag aliasing uses clear the flag", () => {
+	const { fn, marks } = ownMarks(`
+func h(p []int) int { return len(p) }
+func f() {
+	a := make([]int, 0, 4)
+	switch any(1) {
+	case any(a):
+		_ = 1
+	case h(a[1:]):
+		_ = 2
+	default:
+		_ = 3
+	}
+}`);
+	assert.ok(marks.ownable.has("a"));
+	const sw = findStmt(fn.body, (n) => n.kind === "SwitchStmt");
+	assert.ok(sw, "switch found");
+	assert.ok(marks.clearSites.has(sw), "case-tag uses clear before the switch");
+	assert.ok(sw._ownClear?.includes("a"), "_ownClear includes a");
+});
+
+test("lower/ownership: len and element reads in a case tag do not clear", () => {
+	const { marks } = ownMarks(`
+func f(a []int) int {
+	switch any(1) {
+	case len(a):
+		return 1
+	case a[0]:
+		return 2
+	default:
+		return 3
+	}
+}`);
+	assert.ok(marks.ownable.has("a"));
+	assert.strictEqual(marks.clearSites.size, 0);
+});
+
+test("lower/ownership: an init-clause assignment clears its target", () => {
+	const cases = [
+		["if b = a; len(b) >= 0 { b = append(b, 1) }", (n) => n.kind === "IfStmt"],
+		["switch b = a; len(b) { case 1: _ = 1 }", (n) => n.kind === "SwitchStmt"],
+		[
+			"switch b = a; x.(type) { case int: _ = b }",
+			(n) => n.kind === "TypeSwitchStmt",
+		],
+	];
+	const prelude = "func f(a []int, x any) {\n\tb := make([]int, 0, 4)\n\t";
+	for (const [form, pred] of cases) {
+		const { fn, marks } = ownMarks(`${prelude}${form}\n}`);
+		assert.ok(
+			marks.ownable.has("a") && marks.ownable.has("b"),
+			`a and b ownable for: ${form}`,
+		);
+		const stmt = findStmt(fn.body, pred);
+		assert.ok(stmt, `statement found for: ${form}`);
+		assert.ok(marks.clearSites.has(stmt), `statement clears for: ${form}`);
+		assert.ok(stmt._ownClear?.includes("a"), `_ownClear has a for: ${form}`);
+		assert.ok(stmt._ownClear?.includes("b"), `_ownClear has b for: ${form}`);
+	}
+});
+
+test("lower/ownership: a multi-assign init clause clears every target", () => {
+	const { fn, marks } = ownMarks(`
+func f(a []int) {
+	b := make([]int, 0, 4)
+	c := make([]int, 0, 4)
+	if b, c = a, a; len(b) >= 0 {
+		_ = b
+		_ = c
+	}
+}`);
+	assert.ok(
+		marks.ownable.has("a") && marks.ownable.has("b") && marks.ownable.has("c"),
+	);
+	const ifs = findStmt(fn.body, (n) => n.kind === "IfStmt");
+	assert.ok(ifs, "if found");
+	assert.ok(marks.clearSites.has(ifs), "the init multi-assign clears");
+	for (const name of ["a", "b", "c"]) {
+		assert.ok(ifs._ownClear?.includes(name), `_ownClear has ${name}`);
+	}
+});
+
+test("lower/ownership: an init-clause make sets the flag", () => {
+	const { fn, marks } = ownMarks(`
+func f() {
+	if b := make([]int, 0, 4); len(b) >= 0 {
+		b = append(b, 1)
+	}
+}`);
+	assert.ok(marks.ownable.has("b"));
+	const ifs = findStmt(fn.body, (n) => n.kind === "IfStmt");
+	assert.ok(ifs, "if found");
+	assert.ok(marks.setSites.has(ifs), "the init make is a set site");
+	assert.ok(ifs._ownSet?.includes("b"), "_ownSet has b");
+});
+
+test("lower/ownership: a for-init assignment target stays unownable", () => {
+	const { fn, marks } = ownMarks(`
+func f(a []int) {
+	b := make([]int, 0, 4)
+	for b = a; len(b) > 0; b = b[:len(b)-1] {
+		_ = 1
+	}
+}`);
+	assert.strictEqual(marks.ownable.has("b"), false);
+	const loop = findStmt(fn.body, (n) => n.kind === "ForStmt");
+	assert.ok(loop, "for found");
+	assert.ok(loop._ownClear?.includes("a"), "the init rhs clears a");
+});
+
+test("lower/ownership: a closure in a case tag makes the slice not ownable", () => {
+	const { marks } = ownMarks(`
+func f() {
+	a := make([]int, 0, 4)
+	switch 1 {
+	case func() int { return len(a) }():
+		_ = 1
+	}
+}`);
+	assert.strictEqual(marks.ownable.has("a"), false);
+});
