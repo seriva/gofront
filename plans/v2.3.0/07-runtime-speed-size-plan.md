@@ -196,7 +196,7 @@ Probes: scaling benchmarks under the session scratchpad (`perf/scale/{ap,ml,it}`
   - Files: `src/backend/js/runtime.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/language/slices.test.js` (js, both, wasm): after every aliasing form, the alias does not see later appends (`b := a; a = append(a, 9); len(b)` unchanged); the `range` + `a[2] = 100` edge case prints the original elements; `make([]int, 0, 8)` then append keeps `len` of an earlier alias. `test/unit/builtins/json.test.js` passes with the codecs emitting `__apo` and no `__pushs`
   - Done when: `HELPER_PUSHS` and the `_inJsonCodecFile()` append branch are gone, and `node test/perf/zero-alloc.js` passes
-- [ ] Task 6: Add `test/perf/growth.js` append growth gate and update docs
+- [x] Task 6: Add `test/perf/growth.js` append growth gate and update docs
   - Files: `test/perf/growth.js` (new), `scripts/run-test-tail.js`, `docs/compilation-mapping.md`
   - Test: `test/perf/growth.js` (run alone in `scripts/run-test-tail.js` after `zero-alloc` and before the parallel steps) reports local-slice `append` 2N/N ratio at most 3 at 10k→20k, and prints struct-field `append` as a non-failing report line
   - Done when: `node test/perf/growth.js` and `node scripts/run-test-tail.js` pass, and the `[]T` row of `docs/compilation-mapping.md` says that `x = append(x, …)` on a local slice nothing else holds grows it in place

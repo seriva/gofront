@@ -1,5 +1,6 @@
-// Runs post-unit checks for `npm test`: zero-alloc first in isolation so heap
-// measurement stays noise-free, then the remaining independent checks in parallel.
+// Runs post-unit checks for `npm test`: zero-alloc and the growth gate first,
+// each alone so their measurements stay noise-free, then the remaining
+// independent checks in parallel.
 
 import { spawn } from "node:child_process";
 
@@ -32,6 +33,11 @@ const zeroAlloc = await runStep(process.execPath, ["test/perf/zero-alloc.js"], {
 	inherit: true,
 });
 if (zeroAlloc.code !== 0) process.exit(zeroAlloc.code);
+
+const growth = await runStep(process.execPath, ["test/perf/growth.js"], {
+	inherit: true,
+});
+if (growth.code !== 0) process.exit(growth.code);
 
 const parallelSteps = [
 	[process.execPath, ["test/perf/bce-mathx.js"]],

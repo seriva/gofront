@@ -122,7 +122,6 @@ const EXEMPT = {
 		["src/backend/wasm/stdlib/packages.js", "removed by a task"],
 	],
 	"plans/v2.3.0/07-runtime-speed-size-plan.md": [
-		["test/perf/growth.js", "created by Task 2.3"],
 		["test/unit/language/maps.test.js", "created by Task 3.1"],
 	],
 	"plans/v3.0.0/01-prep/01-side-tables-scaffolding-plan.md": [
