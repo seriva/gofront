@@ -339,11 +339,13 @@ export const HELPER_APPENDC = `var __appendc = __appendc || function(cl, z, a, .
   return r;
 };`;
 
-// `s = append(s, x)` in the json codecs, where the slice is a local that no
-// other slice shares: a plain array grows in place.  A view with spare
-// capacity, a reslice copy or a typed array takes the general __append.
-export const HELPER_PUSHS =
-	"var __pushs = __pushs || function(a, x) { if (a == null) return [x]; if (!Array.isArray(a) || a[__sv] !== undefined || a[__rcap] !== undefined) return __append(a, x); a.push(x); return a; };";
+// `x = append(x, …)` where the compiler proved the local `x` is the only
+// reference to the array it holds (the ownership flag, see
+// src/lower/ownership.js): a plain array grows in place, O(1) amortized.
+// A typed array, an `__sv` view or an `__rcap` reslice takes the general
+// __apw, which writes into spare capacity or copies as today.
+export const HELPER_APO =
+	"var __apo = __apo || function(a, own, ...b) { if (own && Array.isArray(a) && a[__sv] === undefined && a[__rcap] === undefined) { for (let i = 0; i < b.length; i++) a.push(b[i]); return a; } return __apw(a, b, null); };";
 
 export const HELPER_S = "var __s = __s || function(a) { return a || []; };";
 

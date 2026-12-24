@@ -107,7 +107,10 @@ func Grow() int {
 }
 `,
 	});
-	assert(helperDefinitions(dep.js).has("__append"), "append helper present");
+	// The dependency's local-slice append grows in place through `__apo` (the
+	// ownership flag), so the dep-only helper is `__apo`, not `__append`; its
+	// copy fallback `__apw` rides along in the append helper.
+	assert(helperDefinitions(dep.js).has("__apo"), "apo helper present");
 	assertEachOnce(dep.js, "dependency-only helper");
 	assertEqual(runJs(dep.js), "3");
 

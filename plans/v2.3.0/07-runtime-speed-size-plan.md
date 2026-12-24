@@ -192,7 +192,7 @@ Probes: scaling benchmarks under the session scratchpad (`perf/scale/{ap,ml,it}`
   - Files: `src/lower/ownership.js`, `src/lower/captures.js`, `src/lower/escape.js`
   - Test: `test/unit/compiler/lower.test.js`: `a = append(a, x)` in a loop is marked owned, and so is a parameter `a` (starting unowned). Each aliasing form clears it: `b := a`, `f(a)`, `a[1:]`, `s.f = a`, `m[k] = a`, `return a`, `&a[0]`, `any(a)`, `for range a`. A closure that only reads `a` (`func() []int { return a }`) makes `a` not ownable. A struct field and a global are never marked
   - Done when: the marks match the table, and JS output is byte-identical until Task 5
-- [ ] Task 5: `__apo` emission and JSON codec migration
+- [x] Task 5: `__apo` emission and JSON codec migration
   - Files: `src/backend/js/runtime.js`, `src/backend/js/expressions.js`
   - Test: `test/unit/language/slices.test.js` (js, both, wasm): after every aliasing form, the alias does not see later appends (`b := a; a = append(a, 9); len(b)` unchanged); the `range` + `a[2] = 100` edge case prints the original elements; `make([]int, 0, 8)` then append keeps `len` of an earlier alias. `test/unit/builtins/json.test.js` passes with the codecs emitting `__apo` and no `__pushs`
   - Done when: `HELPER_PUSHS` and the `_inJsonCodecFile()` append branch are gone, and `node test/perf/zero-alloc.js` passes

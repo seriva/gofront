@@ -442,6 +442,160 @@ test("slices.Insert growth keeps the old elements independent", async () => {
 	);
 });
 
+section("Owned appends keep aliases and range stable");
+
+// A local slice nothing else holds grows in place on `append` (the ownership
+// flag, see src/lower/ownership.js).  Every form that may alias the slice
+// clears the flag first, so an alias never sees a later append.
+
+test("a slice alias made before an append does not see it", async () => {
+	await assertAllTargetsOutput(
+		prog(`	a := []int{1, 2}
+	b := a
+	a = append(a, 9)
+	fmt.Println(len(b), len(a), b[0], b[1])`),
+		"2 3 1 2\n",
+	);
+});
+
+test("passing a slice to a call before an append keeps the callee's view", async () => {
+	await assertAllTargetsOutput(
+		prog(
+			`a := []int{1}
+	n := take(a)
+	a = append(a, 2)
+	fmt.Println(n, len(a))`,
+			"func take(xs []int) int { return len(xs) }\n",
+		),
+		"1 2\n",
+	);
+});
+
+test("a reslice alias made before an append keeps its length", async () => {
+	await assertAllTargetsOutput(
+		prog(`	a := []int{1, 2, 3}
+	b := a[1:]
+	a = append(a, 4)
+	fmt.Println(len(b), b[0], len(a))`),
+		"2 2 4\n",
+	);
+});
+
+test("a struct field holding a slice before an append keeps its length", async () => {
+	await assertAllTargetsOutput(
+		prog(
+			`var s S
+	a := []int{1}
+	s.xs = a
+	a = append(a, 2)
+	fmt.Println(len(s.xs), len(a))`,
+			"type S struct{ xs []int }\n",
+		),
+		"1 2\n",
+	);
+});
+
+test("a map value holding a slice before an append keeps its length", async () => {
+	await assertAllTargetsOutput(
+		prog(`	m := map[string][]int{}
+	a := []int{1}
+	m["k"] = a
+	a = append(a, 2)
+	fmt.Println(len(m["k"]), len(a))`),
+		"1 2\n",
+	);
+});
+
+test("a slice boxed into an interface before an append keeps its length", async () => {
+	await assertAllTargetsOutput(
+		prog(`	a := []int{1}
+	var v any = a
+	a = append(a, 2)
+	fmt.Println(len(v.([]int)), len(a))`),
+		"1 2\n",
+	);
+});
+
+test("a returned slice keeps its length after the caller appends", async () => {
+	await assertAllTargetsOutput(
+		prog(
+			`a := []int{1, 2}
+	b := first(a)
+	a = append(a, 3)
+	fmt.Println(len(b), len(a))`,
+			"func first(xs []int) []int { return xs }\n",
+		),
+		"2 3\n",
+	);
+});
+
+test("range holds the array: an in-loop append and store see the original elements", async () => {
+	await assertAllTargetsOutput(
+		prog(`	a := []int{1, 2, 3}
+	for _, v := range a {
+		fmt.Println(v)
+		a = append(a, v)
+		a[2] = 100
+	}
+	fmt.Println(len(a), a[0], a[1], a[2])`),
+		"1\n2\n3\n6 1 2 100\n",
+	);
+});
+
+test("make with spare capacity appends through the view without losing elements", async () => {
+	await assertAllTargetsOutput(
+		prog(`	a := make([]int, 0, 8)
+	a = append(a, 1)
+	a = append(a, 2)
+	fmt.Println(len(a), a[0], a[1])`),
+		"2 1 2\n",
+	);
+});
+
+test("an alias of a spare-capacity slice keeps the length made before an append", async () => {
+	await assertAllTargetsOutput(
+		prog(`	a := make([]int, 1, 4)
+	a[0] = 5
+	b := a
+	a = append(a, 6)
+	fmt.Println(len(a), len(b), a[0], a[1], b[0])`),
+		"2 1 5 6 5\n",
+	);
+});
+
+test("an owned multi-element append copies each element", async () => {
+	await assertAllTargetsOutput(
+		prog(`	a := []int{1}
+	a = append(a, 2, 3)
+	fmt.Println(len(a), a[0], a[1], a[2])`),
+		"3 1 2 3\n",
+	);
+});
+
+test("an owned spread append copies each element", async () => {
+	await assertAllTargetsOutput(
+		prog(`	a := []int{1}
+	b := []int{2, 3}
+	a = append(a, b...)
+	fmt.Println(len(a), a[0], a[1], a[2])`),
+		"3 1 2 3\n",
+	);
+});
+
+test("an owned struct-element append stores a copy of the value", async () => {
+	await assertAllTargetsOutput(
+		prog(
+			`var s []St
+	p := St{1}
+	s = append(s, p)
+	p.A = 2
+	fmt.Println(s[0].A, len(s))`,
+			"type St struct{ A int }\n",
+		),
+		"1 1\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

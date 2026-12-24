@@ -11,6 +11,7 @@ import {
 	isStringRangeType,
 	lhsOperandBinds,
 	loopVarsCapturedInLoop,
+	ownFlagName,
 	someChild,
 } from "../../lower/index.js";
 import {
@@ -203,6 +204,9 @@ export const statementGenMethods = {
 		for (const stmt of block.stmts.flatMap(splitDecl)) {
 			if (this._definesShadowedRead(stmt)) {
 				this._genShadowingDefine(stmt);
+				// A shadowing declaration bypasses genStmt; nothing in it reads a
+				// flag it clears, so both updates go after it.
+				this._emitOwnFlagUpdates(stmt, stmt._line ?? null);
 				nested++;
 			} else if (this._definesAfterOuterUse(stmt, earlier)) {
 				this.line("{");
@@ -391,6 +395,9 @@ export const statementGenMethods = {
 		// Record source mapping for the first line this statement produces
 		const srcLine = stmt._line ?? null;
 		const _line0 = this.out.length;
+		// A use that aliases an owned slice clears its flag before the statement
+		// runs, so the statement's own `__apo` copies instead of pushing in place.
+		this._emitOwnClears(stmt, srcLine);
 		const bound = new Map();
 		const syncs =
 			stmt.kind === "AssignStmt"
@@ -541,6 +548,9 @@ export const statementGenMethods = {
 				throw new Error(`CodeGen: unhandled statement kind '${stmt.kind}'`);
 			}
 		}
+		// A store of a fresh array or an owning append sets the flag after the
+		// statement, once its own `__apo` has read the flag it started with.
+		this._emitOwnSets(stmt, srcLine);
 		this._emitResliceSyncs(syncs);
 		// Record source mapping: first output line this statement produced
 		if (srcLine != null && this.out.length > _line0) {
@@ -904,6 +914,35 @@ export const statementGenMethods = {
 
 	_emitResliceSyncs(syncs) {
 		if (syncs) for (const s of syncs) this.line(`${s};`);
+	},
+
+	// Writes `x$own = false` before a statement whose uses alias an owned slice
+	// `x` (the ownership pass marked it, see src/lower/ownership.js): the
+	// statement's own `__apo` then copies instead of pushing in place.  Only
+	// names with a flag local in this function are written (see _withOwnFlags).
+	_emitOwnClears(stmt, srcLine) {
+		if (!this._ownFlagNames || !stmt._ownClear) return;
+		for (const name of stmt._ownClear) {
+			if (this._ownFlagNames.has(name))
+				this.line(`${ownFlagName(name)} = false;`, srcLine);
+		}
+	},
+
+	// Writes `x$own = true` after a statement that stores a fresh array or an
+	// owning append into an owned slice `x`.
+	_emitOwnSets(stmt, srcLine) {
+		if (!this._ownFlagNames || !stmt._ownSet) return;
+		for (const name of stmt._ownSet) {
+			if (this._ownFlagNames.has(name))
+				this.line(`${ownFlagName(name)} = true;`, srcLine);
+		}
+	},
+
+	// Both updates for a statement emitted outside `genStmt` (a shadowing
+	// declaration): nothing in it reads a flag it clears, so order is free.
+	_emitOwnFlagUpdates(stmt, srcLine) {
+		this._emitOwnClears(stmt, srcLine);
+		this._emitOwnSets(stmt, srcLine);
 	},
 
 	// An untyped constant operand of a 64-bit compound assignment is a Number

@@ -1539,7 +1539,7 @@ function compileOwnUnit(ctx) {
 	// The in-place lowering passes run here, once, before the unit is stored
 	// (and possibly frozen); code generation only reads the result.
 	const isStrict = Boolean(options.strict || pkgTarget === "both");
-	prepareLoweredPrograms(rootPrograms, { strict: isStrict });
+	prepareLoweredPrograms(rootPrograms, { strict: isStrict, checker });
 	const link = {
 		key: pkgKey ?? resolve(fromDir),
 		pkgName,

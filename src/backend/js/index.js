@@ -27,6 +27,7 @@ import {
 	forEachChild,
 	forEachTemplGo,
 	hasDirectRecover,
+	ownFlagName,
 	prepareLoweredPrograms,
 	ptrRecvMethod,
 	scanAddressTaken,
@@ -38,6 +39,7 @@ import {
 	isNumeric,
 	isPlainBoxUnderlying,
 	isPromotedStructField,
+	isTypedArraySlice,
 	liveStructFields,
 	promotedFieldPath,
 } from "../../typechecker/types.js";
@@ -57,6 +59,7 @@ import {
 } from "./names.js";
 import {
 	HELPER_ANONM,
+	HELPER_APO,
 	HELPER_APPEND,
 	HELPER_APPENDC,
 	HELPER_B64,
@@ -90,7 +93,6 @@ import {
 	HELPER_PKGVARS,
 	HELPER_PRINTV,
 	HELPER_PTREQ,
-	HELPER_PUSHS,
 	HELPER_RUNESTR,
 	HELPER_S,
 	HELPER_S2A,
@@ -151,7 +153,7 @@ const HELPER_MAP = [
 	["append", HELPER_APPEND],
 	["appendc", HELPER_APPENDC],
 	["sliceGuard", HELPER_S],
-	["pushs", HELPER_PUSHS],
+	["apo", HELPER_APO],
 	["printv", HELPER_PRINTV],
 	["sclone", HELPER_SCLONE],
 	["anonm", HELPER_ANONM],
@@ -905,6 +907,9 @@ export class CodeGen {
 		this._helpers = new Set();
 		// Per-function context for Go value semantics (see _withFnCtx)
 		this._fnCtx = null;
+		// The local slices whose append grows them in place through `__apo` in
+		// the function being emitted (see _withOwnFlags); null when none.
+		this._ownFlagNames = null;
 		// Iterator (range-over-func) context
 		this._inIteratorBody = false;
 		this._iterDepth = 0;
@@ -1630,6 +1635,11 @@ export class CodeGen {
 		}
 		if (name === "panicRt") this._helpers.add("error");
 		if (name === "append") this.useHelper("slice");
+		if (name === "apo") {
+			// `__apo` falls back to `__apw` and reads the view/reslice symbols.
+			this.useHelper("append");
+			this.useHelper("sv");
+		}
 		if (name === "appendc") {
 			// `storeAt` is only referenced when the caller passes `__appendc` a
 			// zero-value factory (see `_appendCallStart`).
@@ -2397,7 +2407,9 @@ export class CodeGen {
 				}
 				if (staticNamed) this._emitStaticNamedRecvPrep(decl, recvParam);
 				this._emitParamCopies(decl.params);
-				this._withNamedReturns(decl, () => this._genBody(decl.body, decl));
+				this._withNamedReturns(decl, () =>
+					this._withOwnFlags(decl, () => this._genBody(decl.body, decl)),
+				);
 			}),
 		);
 	}
@@ -2462,6 +2474,57 @@ export class CodeGen {
 
 	// ── Function declarations ────────────────────────────────────
 
+	// The names of the local slices whose `append` grows them in place through
+	// `__apo` in this function: an append call the ownership pass marked with
+	// `_ownFlag` (see src/lower/ownership.js), whose slice is not a typed array
+	// (those grow through `__tapp`), whose elements no code holds an address
+	// into (those keep the `__appendc` writer), and whose element is not a type
+	// parameter (those keep the `__appendc` factories that pick the element kind
+	// at run time).  Null when the function has none, so no flag locals or
+	// updates are emitted.
+	_ownFlagDeclNames(decl) {
+		const names = new Set();
+		const walk = (node) => {
+			if (!node || typeof node !== "object") return;
+			if (Array.isArray(node)) {
+				for (const child of node) walk(child);
+				return;
+			}
+			if (
+				node.kind === "CallExpr" &&
+				node._builtinName === "append" &&
+				node._ownFlag
+			) {
+				const st = node._type ?? node.args?.[0]?._type;
+				if (isTypedArraySlice(st)) return;
+				const elemT =
+					(st?.kind === "named" ? st.underlying : st)?.elem ?? node._elemType;
+				if (this._elemTypeShared(elemT) || elemT?.kind === "typeParam") return;
+				names.add(node._ownFlag);
+			}
+			forEachChild(node, walk);
+		};
+		walk(decl.body);
+		return names.size > 0 ? names : null;
+	}
+
+	// Emits the hidden ownership flag locals for this function's in-place
+	// appends and tracks which names have one, so statement emission writes
+	// `x$own` only for marked names (see statements.js).  A nested function
+	// saves and restores the enclosing set.
+	_withOwnFlags(decl, fn) {
+		const prev = this._ownFlagNames;
+		const names = this._ownFlagDeclNames(decl);
+		this._ownFlagNames = names;
+		if (names)
+			for (const n of names) this.line(`let ${ownFlagName(n)} = false;`);
+		try {
+			fn();
+		} finally {
+			this._ownFlagNames = prev;
+		}
+	}
+
 	genFuncDecl(decl, nameOverride) {
 		const tpNames = decl.typeParams?.length
 			? decl.typeParams.map((tp) => tp.name)
@@ -2500,7 +2563,9 @@ export class CodeGen {
 		this._withFnCtx(decl.body, () =>
 			this.indented(() => {
 				this._emitParamCopies(decl.params);
-				this._withNamedReturns(decl, () => this._genBody(decl.body, decl));
+				this._withNamedReturns(decl, () =>
+					this._withOwnFlags(decl, () => this._genBody(decl.body, decl)),
+				);
 			}),
 		);
 		this._boxedVars = prevBoxed;

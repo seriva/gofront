@@ -11,6 +11,7 @@ import {
 	rootIdentName,
 	someChild,
 } from "../../lower/index.js";
+import { ownFlagName } from "../../lower/ownership.js";
 import { forEachChild, hasCallOrReceive } from "../../lower/walk.js";
 import { constIntValue } from "../../typechecker/const-fold.js";
 import { printOperandForm } from "../../typechecker/print-operand.js";
@@ -2777,7 +2778,9 @@ export const expressionGenMethods = {
 			() =>
 				this.indented(() => {
 					this._emitParamCopies(expr.params);
-					this._withNamedReturns(expr, () => this._genBody(expr.body, expr));
+					this._withNamedReturns(expr, () =>
+						this._withOwnFlags(expr, () => this._genBody(expr.body, expr)),
+					);
 				}),
 			expr.params.map((p) => p.name),
 		);
@@ -3605,16 +3608,20 @@ export const expressionGenMethods = {
 				return `__appendv((${slice}) ?? __tn(${typedCtor}), ${this._genSliceSource(expr.args[1])} ?? [])`;
 			return `__append((${slice}) ?? __tn(${typedCtor}), ${elems.join(", ")})`;
 		}
-		// A json codec grows a slice it has just made and no one else holds:
-		// pushing in place is O(1), where __append copies the whole slice.
+		// A local slice the compiler proved nothing else holds grows in place on
+		// append (the ownership flag, see src/lower/ownership.js); __apo copies
+		// as __apw whenever the flag is false or the array is not a plain Array.
+		// Elements some code holds an address into keep the __appendc writer,
+		// which writes into the held element instead of replacing it, and type
+		// parameters keep the __appendc factories that pick the element kind at
+		// run time; neither fits __apo's plain-array push.
 		if (
-			this._inJsonCodecFile() &&
-			expr.args.length === 2 &&
-			expr.args[0].kind === "Ident" &&
-			!expr.args[1]._spread
+			expr._ownFlag &&
+			!this._elemTypeShared(elemT) &&
+			elemT?.kind !== "typeParam"
 		) {
-			this.useHelper("pushs");
-			return `__pushs(${slice}, ${elems[0]})`;
+			this.useHelper("apo");
+			return `__apo(${slice}, ${ownFlagName(expr._ownFlag)}, ${elems.join(", ")})`;
 		}
 		const call = this._appendCallStart(
 			elemT,

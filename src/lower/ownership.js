@@ -708,6 +708,10 @@ function scanStatementInit(stmt, ctx) {
 //
 // The marks are side-table annotations (`_ownSet`, `_ownClear`, `_ownFlag`)
 // plus the returned `marks`; nothing in the emitted output depends on them.
+// The marks object is not attached to the declaration: the AST is frozen and
+// hashed by the package cache, and a `Set` of statement nodes on it would send
+// the cache's token serializer into a cyclic graph.  Code generation reads the
+// node annotations only.
 export function markSliceOwnership(fnDecl, checker = null) {
 	const marks = {
 		ownable: new Set(),
@@ -715,7 +719,6 @@ export function markSliceOwnership(fnDecl, checker = null) {
 		clearSites: new Set(),
 	};
 	if (!fnDecl) return marks;
-	fnDecl._ownMarks = marks;
 	if (!fnDecl.body) return marks;
 
 	const counts = new Map();
