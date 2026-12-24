@@ -3784,8 +3784,9 @@ export const expressionGenMethods = {
 
 	// A map literal: a null-prototype object whose only string-keyed own
 	// properties are its keys, with the size counter under a symbol. Constant
-	// string keys other than "__proto__" keep the compact object form; any
-	// other key (computed, encoded or "__proto__") goes through __mlit.
+	// string keys other than "__proto__" keep the object-literal form, with the
+	// counter defined non-enumerable like `__mnew` does; any other key (computed,
+	// encoded or "__proto__") goes through __mlit.
 	_genMapLit(expr) {
 		this.useHelper("maprt");
 		const elems = expr.elems;
@@ -3794,7 +3795,7 @@ export const expressionGenMethods = {
 				(e) => e.kind === "KeyValueExpr" && this._mapLitPlainKey(e.key),
 			) && !elems.some((e) => e.key?.value === "__proto__");
 		if (plain)
-			return `{ __proto__: null, [__msz]: ${elems.length}, ${this._genMapLitEntries(elems)} }`;
+			return `Object.defineProperties({ __proto__: null, ${this._genMapLitEntries(elems)} }, { [__msz]: { value: ${elems.length}, writable: true } })`;
 		const pairs = elems
 			.map((e) =>
 				e.kind === "KeyValueExpr"

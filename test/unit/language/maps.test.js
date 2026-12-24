@@ -393,6 +393,36 @@ func main() {
 	);
 });
 
+section("The size counter is hidden from JavaScript enumeration");
+
+// What JavaScript code sees on a Go map: the counter and the tags are
+// non-enumerable symbols, so spread, `Object.keys` and `for…in` see only the
+// Go keys (the plan invariant "Maps stay plain objects").
+const inspectMap = (m) => {
+	const d = Object.getOwnPropertyDescriptor(m, Symbol.for("gofront.mapSize"));
+	return `${d?.enumerable} ${Object.getOwnPropertySymbols({ ...m }).length}`;
+};
+
+test("every map form hides its size counter from JavaScript enumeration", () => {
+	const { js, errors } = compileDts(
+		`declare function inspect(m any): string;`,
+		`package main
+
+import "fmt"
+import "js:./types.d.ts"
+
+func main() {
+	a := map[string]int{"x": 1}
+	b := make(map[string]int)
+	k := "y"
+	c := map[string]int{k: 2}
+	fmt.Println(inspect(a), inspect(b), inspect(c))
+}`,
+	);
+	assertEqual(errors.length, 0);
+	assertEqual(runJs(js, { inspect: inspectMap }), "false 0 false 0 false 0");
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

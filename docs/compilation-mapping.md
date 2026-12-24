@@ -15,7 +15,7 @@ readable and debuggable — no name mangling, no opaque wrappers. This page desc
 | `[]float32`, `[]int8`…`[]int32`, `[]uint8`/`[]byte`…`[]uint32`, `[]rune` | TypedArray (`Float32Array`, `Int32Array`, `Uint8Array`, …) | `[]float64` and `[]int` stay plain `Array`; slicing → `.subarray` (through `__slice`, which keeps a capacity beyond the length in a `WeakMap`), `copy` → `.set` |
 | `simd.F32x4` | Frozen 4-element `Array` | Each lane rounded with `Math.fround`; operations go through tree-shaken `__simd_*` helpers |
 | `[N]T` (array) | `Array` | Copied with `.slice()` on assignment so arrays keep value semantics; bounds and size checked at compile time |
-| `map[K]V` | Null-prototype object (`{ __proto__: null, … }` for constant-key literals, `__mnew()` otherwise) | Its only own string-keyed properties are the Go keys; a non-enumerable symbol holds the size counter. Key access via `[]`, writes and deletes through `__mset`/`__mdel`, comma-ok through `__mhas`, iteration skips deleted keys |
+| `map[K]V` | Null-prototype object (`{ __proto__: null, … }` for constant-key literals, `__mlit([k, v])` for computed or `__proto__` keys, `__mnew()` for `make`) | Its only own string-keyed properties are the Go keys; a non-enumerable symbol holds the size counter. Key access via `[]`, writes and deletes through `__mset`/`__mdel`, comma-ok through `__mhas`, iteration skips deleted keys |
 | `nil` | `null` | `== nil` compiles to loose `== null` so JS `undefined` also counts as nil |
 | `error` | `__error` object | `error("msg")` → `__error("msg")`, `.Error()` → real method call. `toString()` for string context compat |
 | `*T` where `T` is a struct | The struct object itself | `&s` and `*p` are no-ops; struct instances are already references |
@@ -44,7 +44,7 @@ readable and debuggable — no name mangling, no opaque wrappers. This page desc
 | `for cond {}` | `while (cond) {}` |
 | `for {}` | `while (true) {}` |
 | `for i, v := range slice` | `for (let __i0 = 0, __arr0 = s, __len0 = __arr0 ? __arr0.length : 0; __i0 < __len0; __i0++) { let i = __i0, v = __arr0[__i0]; … }` — no iterator allocation, nil-safe |
-| `for k, v := range map` | `for (let [k, v] of __mrange(m))`; single-variable form uses `__mkeys(m)`. Both walk a snapshot of the keys, skip a key deleted before its entry is reached, and read each value when its entry is reached; a nil map runs zero iterations |
+| `for k, v := range map` | `for (let [k, v] of __mrange(m))`; single-variable form uses `__mkeys(m)`. Both walk a snapshot of the keys and skip a key deleted before its entry is reached; the key/value form reads each value when its entry is reached; a nil map runs zero iterations |
 | `for i, r := range str` | `for (const [i, r] of Array.from(s, (c, i) => [i, c.codePointAt(0)]))` — `r` is a rune integer |
 | `for i := range n` | `for (let i = 0; i < n; i++)` |
 | `for v := range iterFunc` | Calls `iterFunc` with a generated `yield` closure; `break`/`return` propagate through its return value |
