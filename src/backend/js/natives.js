@@ -15,7 +15,8 @@ import { FIXED_FLOAT_JS } from "../shared/fixed-float.js";
 
 export const JS_NATIVES = new Map();
 
-// Runtime helper (a HELPER_MAP key) a native's template calls.
+// Runtime helpers (HELPER_MAP keys) a native's template calls: one key or an
+// array of them.
 export const NATIVE_HELPERS = new Map();
 
 // Marks an argument position inside a template.
@@ -279,6 +280,38 @@ JS_NATIVES.set(
 	"strconv.parseDecimal",
 	(a) => `Number(${a[0]}.replaceAll("_", ""))`,
 );
+
+// Integer formatting: the host number printer gives the Go body's digits.
+// `int64`/`uint64` arrive as BigInts and `int` as a Number, so `String` and
+// `toString(base)` agree for both. A base outside 2–36 panics with the Go
+// body's message, as its formatBits does.
+
+const INT_BASE_PANIC =
+	'__gopanicv("strconv: illegal AppendInt/FormatInt base")';
+const intFormat = (i, b) =>
+	`((v, b) => b === 10 ? String(v) : b >= 2 && b <= 36 ? v.toString(b) : ${INT_BASE_PANIC})(${i}, ${b})`;
+
+JS_NATIVES.set("strconv.Itoa", (a) => `String(${a[0]})`);
+JS_NATIVES.set("strconv.FormatInt", (a) => intFormat(a[0], a[1]));
+JS_NATIVES.set("strconv.FormatUint", (a) => intFormat(a[0], a[1]));
+for (const n of ["strconv.FormatInt", "strconv.FormatUint"])
+	NATIVE_HELPERS.set(n, "panicRt");
+
+// AppendInt appends the digits as bytes through `__apw`, the append helper the
+// Go body's `append` compiles to, so every dst form (nil, typed array, view,
+// spare capacity) keeps the Go body's result shape.
+JS_NATIVES.set(
+	"strconv.AppendInt",
+	(a) =>
+		`((d, v, b) => {
+	let s;
+	if (b === 10) s = String(v);
+	else if (b >= 2 && b <= 36) s = v.toString(b);
+	else ${INT_BASE_PANIC};
+	return __apw(d, Uint8Array.from(s, (c) => c.charCodeAt(0)), null);
+})(${a[0]}, ${a[1]}, ${a[2]})`,
+);
+NATIVE_HELPERS.set("strconv.AppendInt", ["append", "panicRt"]);
 
 // ── math/bits ─────────────────────────────────────────────────
 //

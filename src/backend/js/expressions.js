@@ -2087,8 +2087,9 @@ export const expressionGenMethods = {
 		if (expr._multiForward || expr.args.some((a) => a._spread)) return null;
 		const typeArgs = expr._typeArgs ?? expr.func._typeArgs ?? [];
 		const js = jsNativeCall(expr._native, this._genCallArgList(expr), typeArgs);
-		if (js !== null && NATIVE_HELPERS.has(expr._native))
-			this.useHelper(NATIVE_HELPERS.get(expr._native));
+		const helpers = js !== null ? NATIVE_HELPERS.get(expr._native) : undefined;
+		if (helpers !== undefined)
+			for (const h of [].concat(helpers)) this.useHelper(h);
 		return js;
 	},
 

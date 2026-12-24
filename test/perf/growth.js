@@ -1,9 +1,11 @@
-// Slice-growth and map-len gate (v2.3.0)
+// Slice-growth, map-len and integer-formatting gate (v2.3.0)
 // Times local-slice `append` at N and 2N and fails when the 2N/N time ratio
 // exceeds 3, so a quadratic growth path cannot come back. Times map insert
 // plus `len` the same way: `len` of a map that is being filled must stay O(1).
-// Struct-field append is printed as a report line only: ownership is not
-// provable there, so it stays O(n) per append by design.
+// Times `strconv.Itoa` against a plain `String(i)` loop in this process and
+// fails when it takes more than 3×, so integer formatting cannot fall back to
+// the 64-bit digit path. Struct-field append is printed as a report line only:
+// ownership is not provable there, so it stays O(n) per append by design.
 
 import assert from "node:assert";
 import { compile } from "../unit/helpers.js";
@@ -15,6 +17,8 @@ const RATIO_LIMIT = 3;
 const REPS = 15;
 
 const source = `package main
+
+import "strconv"
 
 type Bag struct {
 	items []int
@@ -46,11 +50,19 @@ func mapFill(n int) int {
 	return sum
 }
 
+func itoaSum(n int) int {
+	sum := 0
+	for i := 0; i < n; i++ {
+		sum += len(strconv.Itoa(i))
+	}
+	return sum
+}
+
 func main() {}
 `;
 
 const { js, errors } = compile(source, {
-	jsRoots: ["growLocal", "growField", "mapFill"],
+	jsRoots: ["growLocal", "growField", "mapFill", "itoaSum"],
 });
 assert.strictEqual(
 	errors.length,
@@ -58,8 +70,10 @@ assert.strictEqual(
 	`Compilation errors: ${errors.map((e) => e.message).join("\n")}`,
 );
 
-const fn = new Function(`${js}\nreturn { growLocal, growField, mapFill };`);
-const { growLocal, growField, mapFill } = fn();
+const fn = new Function(
+	`${js}\nreturn { growLocal, growField, mapFill, itoaSum };`,
+);
+const { growLocal, growField, mapFill, itoaSum } = fn();
 
 // Warm up the JIT, then sanity-check that both loops really grow to n.
 growLocal(1000);
@@ -108,6 +122,28 @@ console.log(
 assert(
 	mapRatio <= RATIO_LIMIT,
 	`map insert + len grew super-linearly: 2N/N ratio ${mapRatio.toFixed(2)} > ${RATIO_LIMIT}`,
+);
+
+// Integer formatting: `strconv.Itoa` against a plain `String(i)` loop, both
+// measured in this process.
+function refItoa(n) {
+	let sum = 0;
+	for (let i = 0; i < n; i++) sum += String(i).length;
+	return sum;
+}
+
+itoaSum(1000);
+refItoa(1000);
+assert.strictEqual(itoaSum(N), refItoa(N), "Itoa digits differ from String(i)");
+const itoaN = bestOf(itoaSum, N);
+const refN = bestOf(refItoa, N);
+const itoaRatio = itoaN / refN;
+console.log(
+	`strconv.Itoa: ${N}=${itoaN.toFixed(2)}ms String(i)=${refN.toFixed(2)}ms ratio=${itoaRatio.toFixed(2)}`,
+);
+assert(
+	itoaRatio <= RATIO_LIMIT,
+	`strconv.Itoa took more than 3× String(i): ratio ${itoaRatio.toFixed(2)} > ${RATIO_LIMIT}`,
 );
 
 console.log("✓ Growth gates passed");

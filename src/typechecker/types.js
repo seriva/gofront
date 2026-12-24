@@ -376,6 +376,11 @@ export const NATIVES = new Set([
 	"strconv.shortest",
 	"strconv.fixed",
 	"strconv.parseDecimal",
+	// strconv: integer formatting through the host's number printer.
+	"strconv.Itoa",
+	"strconv.FormatInt",
+	"strconv.FormatUint",
+	"strconv.AppendInt",
 	// internal/jsonrt: the encoder's writes into its output buffer.
 	"jsonrt.putString",
 	"jsonrt.putInt",

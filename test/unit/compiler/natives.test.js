@@ -50,6 +50,11 @@ const JS_ONLY = new Set([
 	"jsonrt.readNum",
 	"jsonrt.CheckValid",
 	"jsonrt.LooksFloat32",
+	// Integer formatting: the host's number printer; the Go bodies serve WASM.
+	"strconv.Itoa",
+	"strconv.FormatInt",
+	"strconv.FormatUint",
+	"strconv.AppendInt",
 ]);
 // math/bits natives that only the WASM instructions serve: JS declines the
 // 64-bit and `uint` widths (BigInt and imprecise Numbers) and runs the Go body.

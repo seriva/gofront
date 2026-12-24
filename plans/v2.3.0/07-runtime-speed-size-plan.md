@@ -216,7 +216,7 @@ Probes: scaling benchmarks under the session scratchpad (`perf/scale/{ap,ml,it}`
   - Files: `src/backend/js/statements.js`, `src/backend/js/runtime.js`, `docs/go-compatibility.md`, `docs/compilation-mapping.md`
   - Test: `test/unit/language/maps.test.js` (js, both): the `range-delete-unreached` repro prints `1`; the `range-value-updated` repro prints `1`; `range-delete-self` is the control; key-only and key/value forms; `for range m`; a `map[string]any` returned by a JS function through a `.d.ts` binding gives correct `len`, range and comma-ok results, and stays exact after a Go write and delete (no counter is created)
   - Done when: the P2 range rows pass on js and both; `docs/go-compatibility.md` states the JS-library-write `len` limit, the `m[k]` limit for prototype-named keys on JS-created maps, and that JS code must not call `m.hasOwnProperty` on a Go map; `docs/compilation-mapping.md` shows a map as a null-prototype object for the `map[K]V`, `make(map[K]V)`, `len`, `clear` and map `range` rows (writes and deletes through the runtime helpers, `range` over a key snapshot that skips deleted keys)
-- [ ] Task 11: Native integer formatting in `strconv`
+- [x] Task 11: Native integer formatting in `strconv`
   - Files: `stdlib/strconv/strconv.go`, `src/backend/js/natives.js`, `test/perf/growth.js`
   - Test: `test/unit/stdlib/strconv.test.js` (js and wasm): `Itoa`, and `FormatInt`/`FormatUint`/`AppendInt` with bases 2, 10, 16 and 36, `MinInt64`, `MaxUint64`, and an invalid base panic. Four-way natives test (`assertFourWay`)
   - Done when: `test/perf/growth.js` shows `Itoa` within 3× of `String(i)`
