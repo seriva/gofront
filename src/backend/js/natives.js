@@ -268,6 +268,174 @@ JS_NATIVES.set(
 	strFn("s, p", "s.endsWith(p) ? s.slice(0, s.length - p.length) : s"),
 );
 
+// ── strings.Builder ───────────────────────────────────────────
+//
+// The Builder keeps `b.s` (the accumulated JS string) and `b.n` (its UTF-8
+// byte count) while every write keeps the string well formed: an ASCII write
+// counts by length after a code-unit scan, and a non-ASCII one by a counted
+// loop.  A write of a raw non-ASCII byte — or of a string holding one as a
+// lone surrogate — converts the builder once to `b.buf` (bytes) and keeps it
+// there, so split multi-byte sequences stay correct.  `b.c` is the capacity
+// Cap reports; every write keeps it at least n and Grow raises it.  The Go
+// bodies over `buf` are the specification WASM and natives-off builds run.
+
+const BUILDER_KEEP_CAP = "if (b.n > b.c) b.c = b.n;";
+
+// The write bodies are cached on globalThis under one slot each (the runtime
+// seeds `__gfHostT` the same way), so a loop of writes does not allocate a
+// closure per call.  The bodies capture nothing from their call site: `b`
+// and the value are parameters, and `__u8enc`/`__appendv` resolve in the
+// bundle scope where the closure is first created.
+const builderCached = (slot, params, body) => (a) =>
+	`((globalThis.${slot} ??= ((${params}) => {
+	${body}
+	}))(${a.join(", ")}))`;
+
+JS_NATIVES.set(
+	"strings.builderString",
+	(a) => `(${a[0]}.buf == null ? ${a[0]}.s : __u8dec(${a[0]}.buf))`,
+);
+NATIVE_HELPERS.set("strings.builderString", "u8dec");
+
+JS_NATIVES.set("strings.builderLen", (a) => `${a[0]}.n`);
+JS_NATIVES.set("strings.builderCap", (a) => `${a[0]}.c`);
+
+JS_NATIVES.set(
+	"strings.builderReset",
+	(a) =>
+		`((b) => { b.addr = null; b.buf = null; b.s = ""; b.n = 0; b.c = 0; })(${a[0]})`,
+);
+
+JS_NATIVES.set(
+	"strings.builderGrow",
+	(a) =>
+		`((b, n) => { if (n < 0) __gopanicv("strings.Builder.Grow: negative count"); b.c = Math.max(b.c, b.n + n); })(${a[0]}, ${a[1]})`,
+);
+NATIVE_HELPERS.set("strings.builderGrow", "panicRt");
+
+JS_NATIVES.set(
+	"strings.builderWrite",
+	builderCached(
+		"__gfbw",
+		"b, p",
+		`if (p == null || p.length === 0) return 0;
+	if (b.buf == null) {
+		let i = 0;
+		while (i < p.length && p[i] < 0x80) i++;
+		if (i === p.length) {
+			let chunk = "";
+			for (let j = 0; j < p.length; j++) chunk += String.fromCharCode(p[j]);
+			b.s += chunk;
+			b.n += p.length;
+			${BUILDER_KEEP_CAP}
+			return p.length;
+		}
+		b.buf = __u8enc(b.s);
+	}
+	b.buf = __appendv(b.buf, p);
+	b.n = b.buf.length;
+	${BUILDER_KEEP_CAP}
+	return p.length;`,
+	),
+);
+NATIVE_HELPERS.set("strings.builderWrite", ["u8enc", "append"]);
+
+JS_NATIVES.set(
+	"strings.builderWriteByte",
+	builderCached(
+		"__gfbwb",
+		"b, c",
+		`if (b.buf == null && c < 0x80) {
+		b.s += String.fromCharCode(c);
+		b.n++;
+		${BUILDER_KEEP_CAP}
+		return null;
+	}
+	if (b.buf == null) b.buf = __u8enc(b.s);
+	b.buf = __appendv(b.buf, [c]);
+	b.n = b.buf.length;
+	${BUILDER_KEEP_CAP}
+	return null;`,
+	),
+);
+NATIVE_HELPERS.set("strings.builderWriteByte", ["u8enc", "append"]);
+
+// A rune that is not one (negative, past U+10FFFF or a surrogate) appends the
+// RuneError encoding, as the Go body's AppendRune does.
+JS_NATIVES.set(
+	"strings.builderWriteRune",
+	builderCached(
+		"__gfbwr",
+		"b, r",
+		`const ok = r >= 0 && r <= 0x10ffff && !(r >= 0xd800 && r <= 0xdfff);
+	const ch = ok ? String.fromCodePoint(r) : "\\ufffd";
+	if (b.buf == null) {
+		b.s += ch;
+		const k = !ok ? 3 : r < 0x80 ? 1 : r < 0x800 ? 2 : r < 0x10000 ? 3 : 4;
+		b.n += k;
+		${BUILDER_KEEP_CAP}
+		return k;
+	}
+	const bytes = __u8enc(ch);
+	b.buf = __appendv(b.buf, bytes);
+	b.n = b.buf.length;
+	${BUILDER_KEEP_CAP}
+	return bytes.length;`,
+	),
+);
+NATIVE_HELPERS.set("strings.builderWriteRune", ["u8enc", "append"]);
+
+// A string with a lone surrogate (a raw byte) is not well formed, so it goes
+// through the byte path like a raw-byte write does; the counted loop only
+// runs for well-formed non-ASCII text.  The ASCII fast path scans code units
+// (a regex test costs more per call than the scan on short strings) and
+// memoises the result of the last string: ASCII-ness depends only on the
+// string's value, so a repeated write skips the scan without any invalidation.
+JS_NATIVES.set(
+	"strings.builderWriteString",
+	builderCached(
+		"__gfbws",
+		"b, s",
+		`if (b.buf == null) {
+		let ascii;
+		if (s === b.lastS) {
+			ascii = b.lastAscii;
+		} else {
+			ascii = true;
+			for (let i = 0; i < s.length; i++) {
+				if (s.charCodeAt(i) > 0x7f) { ascii = false; break; }
+			}
+			b.lastS = s;
+			b.lastAscii = ascii;
+		}
+		if (ascii) {
+			b.s += s;
+			b.n += s.length;
+			${BUILDER_KEEP_CAP}
+			return s.length;
+		}
+		if (s.isWellFormed()) {
+			let k = 0;
+			for (let i = 0; i < s.length; i++) {
+				const cp = s.codePointAt(i);
+				if (cp > 0xffff) i++;
+				k += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+			}
+			b.s += s;
+			b.n += k;
+			${BUILDER_KEEP_CAP}
+			return k;
+		}
+	}
+	const bytes = __u8enc(s);
+	b.buf = b.buf == null ? bytes : __appendv(b.buf, bytes);
+	b.n = b.buf.length;
+	${BUILDER_KEEP_CAP}
+	return bytes.length;`,
+	),
+);
+NATIVE_HELPERS.set("strings.builderWriteString", ["u8enc", "append"]);
+
 // ── strconv ───────────────────────────────────────────────────
 //
 // The host number printer gives the shortest digits that read back as the

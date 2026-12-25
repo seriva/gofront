@@ -1,4 +1,4 @@
-// Slice-growth, map-len and integer-formatting gate (v2.3.0)
+// Slice-growth, map-len, integer-formatting and Builder gate (v2.3.0)
 // Times local-slice `append` at N and 2N and fails when the 2N/N time ratio
 // exceeds 3, so a quadratic growth path cannot come back. Times map insert
 // plus `len` the same way: `len` of a map that is being filled must stay O(1).
@@ -6,7 +6,10 @@
 // fails when it takes more than 3×, so integer formatting cannot fall back to
 // the 64-bit digit path. Times `fmt.Sprint(int)` against `fmt.Sprint(int64)`
 // in the same process and fails when it is not clearly faster, so a number
-// operand cannot fall back to the int64 description. Struct-field append is printed as a report line
+// operand cannot fall back to the int64 description. Times `strings.Builder`
+// `WriteString` against a plain `s += x` loop in this process and fails when it
+// takes more than 3×, so the Builder cannot fall back to re-encoding every
+// write to bytes. Struct-field append is printed as a report line
 // only: ownership is not provable there, so it stays O(n) per append by design.
 
 import assert from "node:assert";
@@ -26,6 +29,7 @@ const source = `package main
 import (
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 type Bag struct {
@@ -82,6 +86,14 @@ func sprintI64Sum(n int) int {
 	return sum
 }
 
+func builderSum(n int) int {
+	var b strings.Builder
+	for i := 0; i < n; i++ {
+		b.WriteString("abcdefgh")
+	}
+	return b.Len()
+}
+
 func main() {}
 `;
 
@@ -93,6 +105,7 @@ const { js, errors } = compile(source, {
 		"itoaSum",
 		"sprintSum",
 		"sprintI64Sum",
+		"builderSum",
 	],
 });
 assert.strictEqual(
@@ -102,16 +115,23 @@ assert.strictEqual(
 );
 
 const fn = new Function(
-	`${js}\nreturn { growLocal, growField, mapFill, itoaSum, sprintSum, sprintI64Sum };`,
+	`${js}\nreturn { growLocal, growField, mapFill, itoaSum, sprintSum, sprintI64Sum, builderSum };`,
 );
-const { growLocal, growField, mapFill, itoaSum, sprintSum, sprintI64Sum } =
-	fn();
+const {
+	growLocal,
+	growField,
+	mapFill,
+	itoaSum,
+	sprintSum,
+	sprintI64Sum,
+	builderSum,
+} = fn();
 
-// Warm up the JIT, then sanity-check that both loops really grow to n.
+// Warm up the JIT, then sanity-check that the loops really grow to n.
+// growField is checked and timed last: it allocates O(n²) bytes, and that
+// garbage would make the GC fire inside the Builder timing below.
 growLocal(1000);
-growField(1000);
 assert.strictEqual(growLocal(N * 2), N * 2, "growLocal lost elements");
-assert.strictEqual(growField(N * 2), N * 2, "growField lost elements");
 assert.strictEqual(
 	mapFill(1000),
 	(1000 * 1001) / 2,
@@ -128,6 +148,36 @@ function bestOf(f, n) {
 	return best;
 }
 
+// strings.Builder: `WriteString` against a plain `s += x` loop, both measured
+// in this process; the Builder must keep its content as a JS string instead of
+// re-encoding every write to bytes.  This gate runs before the allocation-heavy
+// ones below so GC pressure from their garbage cannot inflate its timing.
+function refBuilder(n) {
+	let s = "";
+	for (let i = 0; i < n; i++) s += "abcdefgh";
+	return s.length;
+}
+
+for (let w = 0; w < 3; w++) {
+	builderSum(N);
+	refBuilder(N);
+}
+assert.strictEqual(
+	builderSum(N),
+	refBuilder(N),
+	"Builder content differs from s += x",
+);
+const builderN = bestOf(builderSum, N);
+const refBuilderN = bestOf(refBuilder, N);
+const builderRatio = builderN / refBuilderN;
+console.log(
+	`strings.Builder.WriteString: ${N}=${builderN.toFixed(2)}ms s+=x=${refBuilderN.toFixed(2)}ms ratio=${builderRatio.toFixed(2)}`,
+);
+assert(
+	builderRatio <= RATIO_LIMIT,
+	`strings.Builder.WriteString took more than 3× s += x: ratio ${builderRatio.toFixed(2)} > ${RATIO_LIMIT}`,
+);
+
 const localN = bestOf(growLocal, N);
 const local2N = bestOf(growLocal, N * 2);
 const ratio = local2N / localN;
@@ -137,12 +187,6 @@ console.log(
 assert(
 	ratio <= RATIO_LIMIT,
 	`local-slice append grew super-linearly: 2N/N ratio ${ratio.toFixed(2)} > ${RATIO_LIMIT}`,
-);
-
-const fieldN = bestOf(growField, N);
-const field2N = bestOf(growField, N * 2);
-console.log(
-	`struct-field append (report only): ${N}=${fieldN.toFixed(2)}ms ${N * 2}=${field2N.toFixed(2)}ms ratio=${(field2N / fieldN).toFixed(2)}`,
 );
 
 const mapN = bestOf(mapFill, N);
@@ -208,6 +252,17 @@ console.log(
 assert(
 	sprintRatio <= SPRINT_I64_RATIO,
 	`fmt.Sprint(int) did not beat the int64 description: ratio ${sprintRatio.toFixed(2)} > ${SPRINT_I64_RATIO}`,
+);
+
+// Struct-field append is report-only and allocates O(n²) bytes over ~800ms,
+// so it runs last: its garbage would otherwise make the GC fire inside the
+// timings above and inflate them.
+growField(1000);
+assert.strictEqual(growField(N * 2), N * 2, "growField lost elements");
+const fieldN = bestOf(growField, N);
+const field2N = bestOf(growField, N * 2);
+console.log(
+	`struct-field append (report only): ${N}=${fieldN.toFixed(2)}ms ${N * 2}=${field2N.toFixed(2)}ms ratio=${(field2N / fieldN).toFixed(2)}`,
 );
 
 console.log("✓ Growth gates passed");

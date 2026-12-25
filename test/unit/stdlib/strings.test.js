@@ -514,3 +514,58 @@ recovered: strings.Builder.Grow: negative count
 `,
 	);
 });
+
+test("Builder counts UTF-8 bytes, splits byte writes and keeps Cap above Len", async () => {
+	await assertFourWay(
+		`package main
+
+import (
+	"fmt"
+	"strings"
+)
+
+func main() {
+	var b strings.Builder
+	n, err := b.WriteString("é€😀")
+	fmt.Println(n, err, b.Len(), b.String())
+	b.WriteByte(0xC3)
+	b.WriteByte(0xA9)
+	fmt.Println(b.String(), b.Len())
+	r, _ := b.WriteRune('世')
+	fmt.Println(r, b.String(), b.Len())
+	r, _ = b.WriteRune(-1)
+	fmt.Println(r, b.String(), b.Len())
+	r, _ = b.WriteRune(0xD800)
+	fmt.Println(r, b.String(), b.Len())
+	m, _ := b.Write([]byte("界"))
+	fmt.Println(m, b.String(), b.Len())
+
+	var c strings.Builder
+	c.WriteString("hello")
+	fmt.Println(c.Cap() >= c.Len())
+	c.Grow(10)
+	fmt.Println(c.Cap()-c.Len() >= 10, c.Cap() >= c.Len())
+	c.Reset()
+	fmt.Println(c.Len(), c.Cap(), c.String() == "")
+
+	var d strings.Builder
+	d.WriteString("\\xff")
+	fmt.Println(d.Len())
+	d.WriteString("é")
+	fmt.Println(d.Len())
+}
+`,
+		`9 <nil> 9 é€😀
+é€😀é 11
+3 é€😀é世 14
+3 é€😀é世� 17
+3 é€😀é世�� 20
+3 é€😀é世��界 23
+true
+true true
+0 0 true
+1
+3
+`,
+	);
+});
