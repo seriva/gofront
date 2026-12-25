@@ -818,15 +818,21 @@ func fmtPointerArg(p any, a fmtrt.Arg, verb rune, _ int, _ bool) {
 	p.(*pp).fmtPointer(a, verb)
 }
 
-// registerFormatters fills fmtrt's table with every kind fmt formats.  It
-// runs on the first described value: a package-level initialiser that prints
-// may run before fmt's own initialisers, so registration cannot wait for one.
+// registerFormatters fills fmtrt's table with every kind fmt formats except
+// float and complex.  It runs on the first described value: a package-level
+// initialiser that prints may run before fmt's own initialisers, so
+// registration cannot wait for one.
+//
+// Float and complex are left to the compiler: their formatters reach the
+// strconv float code, so a program that can never format them leaves that code
+// out of its bundle.  The generated file of every package registers the kinds
+// it can format through RegisterFloat and RegisterComplex (src/lower/
+// fmt-formatters.js decides the kind set), and printDesc reports a missing
+// formatter rather than printing a wrong value.
 func registerFormatters() {
 	fmtrt.RegisterFormatter(fmtrt.KBool, fmtBoolArg)
 	fmtrt.RegisterFormatter(fmtrt.KInt, fmtIntSignedArg)
 	fmtrt.RegisterFormatter(fmtrt.KUint, fmtIntUnsignedArg)
-	fmtrt.RegisterFormatter(fmtrt.KFloat, fmtFloatArg)
-	fmtrt.RegisterFormatter(fmtrt.KComplex, fmtComplexArg)
 	fmtrt.RegisterFormatter(fmtrt.KString, fmtStringArg)
 	fmtrt.RegisterFormatter(fmtrt.KStruct, fmtStructArg)
 	fmtrt.RegisterFormatter(fmtrt.KPtr, fmtPtrArg)
@@ -836,6 +842,23 @@ func registerFormatters() {
 	fmtrt.RegisterFormatter(fmtrt.KFunc, fmtPointerArg)
 	fmtrt.RegisterFormatter(fmtrt.KChan, fmtPointerArg)
 	fmtrt.RegisterFormatter(fmtrt.KUnsafePtr, fmtPointerArg)
+}
+
+// RegisterFloat installs fmt's float formatter in fmtrt's table.  The compiler
+// generates a call for it where a program can format a float, so the formatter
+// and the strconv code it reaches stay out of bundles that never do.  It
+// reports true so a generated file can initialise a package-level variable
+// with it.
+func RegisterFloat() bool {
+	fmtrt.RegisterFormatter(fmtrt.KFloat, fmtFloatArg)
+	return true
+}
+
+// RegisterComplex installs fmt's complex formatter in fmtrt's table, for the
+// programs that can format a complex number (see RegisterFloat).
+func RegisterComplex() bool {
+	fmtrt.RegisterFormatter(fmtrt.KComplex, fmtComplexArg)
+	return true
 }
 
 // isExported reports whether a field name is exported.

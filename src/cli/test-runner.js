@@ -445,7 +445,16 @@ export function generateTestDriver(
 	}
 	return `package ${pkgName}
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
+
+// testing formats its own timings and benchmark results through fmt at run
+// time, out of any package's view: the float and complex formatters are
+// registered when the module loads, before any test runs.
+var _ = fmt.RegisterFloat()
+var _ = fmt.RegisterComplex()
 
 ${head} GofrontRunTests(run, bench string, verbose bool) int {
 ${make}
@@ -489,6 +498,7 @@ function generateXTestDriver(
 		extExamples.length > 0 ||
 		Boolean(extMain);
 	const imports = [
+		`\t"fmt"`,
 		`\t"testing"`,
 		`\t${useInt ? "_gf_int" : "_"} "./__gofront_xtest_int__"`,
 		`\t${useExt ? "_gf_ext" : "_"} "./__gofront_xtest_ext__"`,
@@ -529,6 +539,12 @@ function generateXTestDriver(
 import (
 ${imports.join("\n")}
 )
+
+// testing formats its own timings and benchmark results through fmt at run
+// time, out of any package's view: the float and complex formatters are
+// registered when the module loads, before any test runs.
+var _ = fmt.RegisterFloat()
+var _ = fmt.RegisterComplex()
 
 ${head} GofrontRunTests(run, bench string, verbose bool) int {
 ${make}

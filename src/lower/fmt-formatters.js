@@ -906,14 +906,82 @@ class FmtGen extends TypeSpeller {
 				"\treturn fmtrt.Arg{}, false",
 				"}",
 				"",
-				`func ${this.prefix}ensure() {`,
-				`\tfmtrt.Register(${KEY}, ${name})`,
-				"}",
-				"",
 				`var _ = fmtrt.Register(${KEY}, ${name})`,
 			].join("\n"),
 		);
 	}
+}
+
+// The kind literal of a basic type boxed into an interface, or null when the
+// type is not one of the basic kinds fmt registers by name.
+function boxedKindOf(t) {
+	const u = under(t);
+	if (u?.kind !== "basic") return null;
+	const name = unalias(u.name);
+	if (name === "bool") return "KBool";
+	if (name === "string") return "KString";
+	if (INT_KINDS.has(name)) return "KInt";
+	if (UINT_KINDS.has(name)) return "KUint";
+	if (name === "float32" || name === "float64") return "KFloat";
+	if (name === "complex64" || name === "complex128") return "KComplex";
+	return null;
+}
+
+// Adds the kind of every basic type `programs` boxes into an interface: such
+// a value reaches fmt as an `any` operand, and fmt's describe gives it its
+// kind by its dynamic type at run time.
+function addBoxedKinds(kinds, programs, checker) {
+	for (const { type, via } of collectProgramTypes(programs, checker)) {
+		if (via !== "boxed") continue;
+		const k = boxedKindOf(type);
+		if (k) kinds.add(k);
+	}
+}
+
+// The kinds a program can format, and so the formatters its bundle must keep:
+//
+//   - every kind literal in the generated code: the descriptions the glue
+//     builds, nested fields and lookup cases included;
+//   - every basic kind boxed into an interface: such a value reaches fmt as an
+//     `any` operand, and fmt's describe gives it its kind by its dynamic type
+//     at run time, so the kind must be registered even though no description
+//     of it is built here;
+//   - the kinds the JSON decoder boxes when a package decodes into `any`
+//     (bool, float64 and string);
+//   - every basic kind when the package logs through testing: testing formats
+//     its operands through fmt at run time, out of this package's view;
+//   - float and complex when a fmt operand is a type parameter value: it is
+//     boxed by its type argument and reaches fmt with its dynamic kind at run
+//     time, so any basic kind can arrive through it.
+//
+// Float and complex are the kinds whose formatters reach the strconv float
+// code, so a program that cannot format them leaves that code out of its
+// bundle (see RegisterFloat and RegisterComplex in stdlib/fmt).  A test build
+// registers them through its driver instead (src/cli/test-runner.js): testing
+// formats its own timings and benchmark results through fmt at run time.
+function collectKindSet(gen, { testing, decodesAny, boxedTypeParam }) {
+	const kinds = new Set();
+	for (const m of gen.out.join("\n").matchAll(/fmtrt\.K([A-Z][A-Za-z]*)/g))
+		kinds.add(`K${m[1]}`);
+	addBoxedKinds(kinds, gen.programs, gen.checker);
+	addBoxedKinds(kinds, gen.depPrograms, gen.checker);
+	if (decodesAny) {
+		kinds.add("KBool");
+		kinds.add("KFloat");
+		kinds.add("KString");
+	}
+	if (testing.calls) {
+		for (const k of ["KBool", "KInt", "KUint", "KFloat", "KComplex", "KString"])
+			kinds.add(k);
+	}
+	// Only the float and complex formatters are left to the compiler: fmt's own
+	// registration covers every other kind, so a type parameter value arriving
+	// as any other kind still finds its formatter.
+	if (boxedTypeParam) {
+		kinds.add("KFloat");
+		kinds.add("KComplex");
+	}
+	return kinds;
 }
 
 // FNV-1a of a string, in hex.
@@ -951,11 +1019,31 @@ function findTestingCalls(programs) {
 	return found;
 }
 
+// Whether a program reaches `fmt` without importing it: `fmt` is an implicit
+// package (IMPLICIT_PACKAGES), and a `fmt.X` reference carries the fmt
+// namespace type even with no import spec.  Such a program formats through fmt
+// too, so its sites count like an imported one's.  Only the stdlib namespace
+// counts (`_path`): a local package named `fmt` binds the same name, and its
+// calls are its own.
+function usesFmtNamespace(program) {
+	let found = false;
+	walkNodes(program.decls, (node) => {
+		if (found || node.kind !== "SelectorExpr") return;
+		const t = node.expr?._type;
+		if (t?.kind === "namespace" && t.name === FMT_PATH && t._path === FMT_PATH)
+			found = true;
+	});
+	return found;
+}
+
 function findSites(programs) {
 	const sites = [];
 	const values = []; // uses that are not calls: the operands are unknown
 	for (const program of programs) {
 		const aliases = importAliases(program, FMT_PATH, "fmt");
+		// Bind the implicit `fmt` name so its sites are seen; the generated file
+		// imports fmt itself, so the wrappers resolve.
+		if (aliases.size === 0 && usesFmtNamespace(program)) aliases.add("fmt");
 		if (aliases.size === 0) continue;
 		const callees = new Set();
 		const refs = [];
@@ -1113,6 +1201,10 @@ export function generateFmtFormatters(
 	const diagnostics = [];
 	const marks = [];
 	let lookup = values.length > 0 || usesJson || testing.calls || decodesAny;
+	// Whether a fmt operand is a type parameter value: it is boxed by its type
+	// argument and reaches fmt with its dynamic kind at run time, so any basic
+	// kind can arrive through it.
+	let boxedTypeParam = false;
 	for (const { call, program } of sites) {
 		// Parsed trees outlive a build: forget how an earlier build wrapped it.
 		delete call.func._genEntry;
@@ -1132,7 +1224,10 @@ export function generateFmtFormatters(
 		// A type parameter value is boxed by its type argument (JS backend).
 		if (!call._multiForward)
 			types.forEach((t, i) => {
-				if (t?.kind === "typeParam") call.args[skip + i]._boxTypeParam = true;
+				if (t?.kind === "typeParam") {
+					call.args[skip + i]._boxTypeParam = true;
+					boxedTypeParam = true;
+				}
 			});
 		if (!kinds.some((k) => k.wrap || k.lookup) && !call._multiForward) continue;
 		const exact = Boolean(call._multiForward);
@@ -1160,9 +1255,33 @@ export function generateFmtFormatters(
 	gen.drain();
 	if (gen.needsLookup) gen.genLookup();
 	gen.drain();
+	// The kinds this program can format decide which formatters the generated
+	// code registers: float and complex reach the strconv float code, so a
+	// program that cannot format them leaves it out of the bundle.
+	const kinds = collectKindSet(gen, { testing, decodesAny, boxedTypeParam });
+	const kindHooks = [];
+	if (kinds.has("KFloat")) kindHooks.push("RegisterFloat");
+	if (kinds.has("KComplex")) kindHooks.push("RegisterComplex");
+	// The kind registrations ride on ensure() like the lookup registration: the
+	// generated file's top-level statements come after the package's own code
+	// in the bundle, so a package-level initialiser that formats runs before
+	// them, and the wrapper has to register before it formats.  The top-level
+	// `var _ =` statements register at module load too, for fmt calls no
+	// wrapper of this package carries (testing formats its own operands and
+	// timings through fmt at run time).
+	const wrapped = gen.out.some((s) => s.includes(ENSURE));
+	const ensureCall = wrapped && (gen.needsLookup || kindHooks.length > 0);
+	if (ensureCall) {
+		const lines = [];
+		if (gen.needsLookup)
+			lines.push(`\tfmtrt.Register(${KEY}, ${gen.prefix}value)`);
+		for (const hook of kindHooks) lines.push(`\tfmt.${hook}()`);
+		gen.out.push(`func ${gen.prefix}ensure() {\n${lines.join("\n")}\n}`);
+	}
+	for (const hook of kindHooks) gen.out.push(`var _ = fmt.${hook}()`);
 	if (gen.out.length === 0 && diagnostics.length === 0) return null;
 	for (const mark of marks) markCall(mark.call, mark);
-	const ensure = gen.needsLookup ? `\n\t${gen.prefix}ensure()` : "";
+	const ensure = ensureCall ? `\n\t${gen.prefix}ensure()` : "";
 	const source = gen.out.join("\n\n").replaceAll(ENSURE, ensure);
 	const body = source.replaceAll(
 		KEY,
@@ -1177,6 +1296,7 @@ export function generateFmtFormatters(
 		body.includes("fmt.Errorf")
 	)
 		imports.add(FMT_PATH);
+	if (kindHooks.length > 0) imports.add(FMT_PATH);
 	if (body.includes("fmtrt.")) imports.add(RT_PATH);
 	for (const p of importsFor(qualifiers)) imports.add(p);
 	// The names the generated file gives the local declaration files' types.

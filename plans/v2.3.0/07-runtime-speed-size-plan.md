@@ -232,7 +232,7 @@ Probes: scaling benchmarks under the session scratchpad (`perf/scale/{ap,ml,it}`
   - Files: `stdlib/internal/fmtrt/fmtrt.go`, `stdlib/fmt/print.go`
   - Test: `test/unit/builtins/fmt-verbs.test.js` and `test/unit/stdlib/fmt.test.js` pass with every kind registered (output unchanged, js and wasm); a description whose kind has no formatter panics naming the kind
   - Done when: `printDesc` dispatches through the table and the `switch a.K` sites read it
-- [ ] Task 15: Glue registers the program's kind set, and the ceilings come down
+- [x] Task 15: Glue registers the program's kind set, and the ceilings come down
   - Files: `src/lower/fmt-formatters.js`, `test/perf/bundle-size.baseline.json`
   - Test: derive the program-wide kind set from every description the glue builds (nested fields included) plus every boxed basic type already collected by `collectProgramTypes` (`via: "boxed"` in `src/lower/gen-types.js:178`) across all linked programs including the Go-source stdlib (covering `json.Unmarshal` into `any` from `05-hardening-plan.md`). `test/unit/cli/bundle-size.test.js`: `fmt.Println("x")` contains no `fmtFloat`/`ryu`/`FormatComplex`; adding `fmt.Println(1.5)` brings them in; `%v` of a struct with a float field registers the float formatter. `test/unit/builtins/fmt-verbs.test.js`: `func get() any { return 1.5 }; fmt.Println(get())` prints `1.5`, and a float decoded by `json.Unmarshal` into `any` prints as a float (js and wasm). `node test/perf/bundle-size.js --update`, then `node test/perf/bundle-size.js` passes
   - Done when: an unused kind's formatter and its `strconv` code are absent, and the measured sizes meet the **Done means** targets (`fmt-println` ≤ 90,951 B, `json-unmarshal` ≤ 151,172 B, `example-simple` ≤ 156,672 B)

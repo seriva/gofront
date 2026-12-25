@@ -454,6 +454,33 @@ func TestHello(t *testing.T) {
 	);
 });
 
+test("runTests passes when a test build formats no values itself", async () => {
+	// The testing package formats its own timings through fmt at run time,
+	// out of any package's view: a test build registers the float formatter
+	// even when the tests carry no fmt call sites.
+	await withTempDir(
+		{
+			"plain.go": `package plainpkg
+func Value() int { return 2 }
+`,
+			"plain_test.go": `package plainpkg
+import "testing"
+func TestPlain(t *testing.T) {
+	_ = t
+	if Value() != 2 {
+		panic("bad")
+	}
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, { captureOutput: true });
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "PASS");
+		},
+	);
+});
+
 test("runTests fails with exitCode 1 on t.Error and prints logs", async () => {
 	await withTempDir(
 		{

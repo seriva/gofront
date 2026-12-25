@@ -1969,3 +1969,60 @@ func main() {
 		"{0}\n",
 	);
 });
+
+section("fmt formatter registration for dynamic values");
+
+test("a float boxed into an interface prints as a float on both targets", () => {
+	assertEqual(
+		parity(`return fmt.Sprint(get())`, `func get() any { return 1.5 }`),
+		"1.5",
+	);
+});
+
+test("a float decoded by json.Unmarshal into any prints as a float on both targets", () => {
+	assertEqual(
+		parity(
+			`var v any
+if err := json.Unmarshal([]byte("1.5"), &v); err != nil {
+	return err.Error()
+}
+return fmt.Sprint(v)`,
+			"",
+			["encoding/json"],
+		),
+		"1.5",
+	);
+});
+
+test("fmt used without an import formats through the stdlib fmt", () => {
+	// `fmt` is an implicit package on JavaScript: a `fmt.X` reference with no
+	// import spec still counts as a fmt site, so the float formatter registers.
+	const { js, errors } = compile(`package main
+
+func main() {
+	fmt.Println(1.5)
+}
+`);
+	assertEqual(errors.length, 0, errors.join("\n"));
+	assertEqual(runJs(js), "1.5");
+});
+
+test("a package-level initialiser that formats a float prints it on both targets", async () => {
+	// The generated file's top-level registration statements come after the
+	// package's own code in the bundle, so the kind registrations ride on the
+	// wrapper's ensure() as well: the initialiser's wrapper registers the
+	// float formatter before it formats.
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+var s = fmt.Sprint(1.5)
+
+func main() {
+	fmt.Print(s)
+}
+`,
+		"1.5",
+	);
+});

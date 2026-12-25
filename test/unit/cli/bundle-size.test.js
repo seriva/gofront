@@ -1,7 +1,15 @@
 // GoFront test suite — bundle size budget logic (test/perf/bundle-size.js)
 
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+	existsSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { compileFiles } from "../../../src/compiler.js";
 import {
 	caseNames,
 	ceilingsFor,
@@ -185,4 +193,95 @@ test("selfCheck reports a check that rejects an equal ceiling", () => {
 	const problems = selfCheck({ a: 100 }, ["a"], strict);
 	assertEqual(problems.length, 1);
 	assertContains(problems[0], "a ceiling equal to the size of a must pass");
+});
+
+// ── Formatter reachability ───────────────────────────────────
+// The glue registers only the kinds a program can format, so the float and
+// complex formatters — and the strconv code they reach — stay out of a bundle
+// that never formats them.
+
+// The declarations of fmt's float formatting chain: the formatter printDesc
+// dispatches through, and the strconv code it calls.  Complex has its own
+// formatter and is registered only where a program formats a complex number.
+const FLOAT_CHAIN = [
+	"fmtFloatArg$$fmt",
+	"AppendFloat$$strconv",
+	"bigFtoa$$strconv",
+];
+
+function bundleOf(source) {
+	const dir = mkdtempSync(resolve(tmpdir(), "gofront-formatters-"));
+	try {
+		const goPath = resolve(dir, "main.go");
+		writeFileSync(goPath, source);
+		const res = compileFiles([goPath]);
+		assert(
+			res.js !== null,
+			`compile failed: ${res.errors?.map((e) => e.message)}`,
+		);
+		return res.js;
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+test("a bundle that formats only a string carries no float or complex formatter", () => {
+	const js = bundleOf(`package main
+
+import "fmt"
+
+func main() {
+	fmt.Println("x")
+}
+`);
+	for (const name of FLOAT_CHAIN)
+		assert(!js.includes(name), `${name} is absent from the bundle`);
+	// The string formatter stays: fmt registers every kind but float and complex.
+	assert(js.includes("fmtStringArg$$fmt"), "the string formatter stays");
+});
+
+test("formatting a float brings the float formatter and its strconv code in", () => {
+	const js = bundleOf(`package main
+
+import "fmt"
+
+func main() {
+	fmt.Println(1.5)
+}
+`);
+	for (const name of FLOAT_CHAIN)
+		assert(js.includes(name), `${name} is in the bundle`);
+	// The complex formatter has its own kind: printing a float does not bring
+	// it in, and a program that formats a complex number does.
+	assert(!js.includes("fmtComplexArg$$fmt"), "the complex formatter stays out");
+	const complex = bundleOf(`package main
+
+import "fmt"
+
+func main() {
+	fmt.Println(1 + 2i)
+}
+`);
+	assert(
+		complex.includes("fmtComplexArg$$fmt"),
+		"formatting a complex registers it",
+	);
+});
+
+test("%v of a struct with a float field registers the float formatter", () => {
+	const js = bundleOf(`package main
+
+import "fmt"
+
+type Point struct {
+	X float64
+	Y int
+}
+
+func main() {
+	fmt.Printf("%v\\n", Point{X: 1.5, Y: 2})
+}
+`);
+	for (const name of FLOAT_CHAIN)
+		assert(js.includes(name), `${name} is in the bundle`);
 });

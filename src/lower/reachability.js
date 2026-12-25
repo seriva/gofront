@@ -450,13 +450,18 @@ function someChildOf(node, pred) {
 }
 
 // The runtime a generated file's registering `var _ = ...(...)` call names.
+// `RegisterFloat`/`RegisterComplex` register the two formatters that reach the
+// strconv float code, so they ride on `fmtrt` being reached like `Register`.
 const REGISTER_RUNTIMES = {
 	Register: "fmtrt",
+	RegisterFloat: "fmtrt",
+	RegisterComplex: "fmtrt",
 	RegisterEncoder: "jsonrt",
 	RegisterDecoder: "jsonrt",
 };
 
 // The registering call's field of a generated file (`fmtrt.Register(...)` /
+// `fmt.RegisterFloat(...)` / `fmt.RegisterComplex(...)` /
 // `jsonrt.RegisterEncoder(...)` / `jsonrt.RegisterDecoder(...)`), else null.
 function registration(item) {
 	if (!item.spec || !item.program._generated) return null;
@@ -758,22 +763,24 @@ export class BuildReach extends StdlibReach {
 
 	// A generated file registers its formatters when `fmtrt` is reached, its
 	// encoder when dynamic JSON encoding is, and its decoder when dynamic JSON
-	// decoding is.
+	// decoding is.  The float/complex kind registrations ride on `fmtrt` too:
+	// they only exist when the program can format those kinds, and reaching them
+	// is what pulls the strconv float code into the bundle.
 	_reachRegistrations() {
 		for (const item of this.registrations) {
 			if (this.reached.has(item.node)) continue;
 			const kind = registration(item);
 			const on =
-				kind === "Register"
-					? this._stdReached(REGISTER_RUNTIMES.Register)
-					: this._stdReached(
+				kind === "RegisterEncoder" || kind === "RegisterDecoder"
+					? this._stdReached(
 							REGISTER_RUNTIMES[kind],
 							(d) =>
 								d.name ===
 								(kind === "RegisterEncoder"
 									? "EncodeDynamic"
 									: "DecodeDynamic"),
-						);
+						)
+					: this._stdReached(REGISTER_RUNTIMES[kind]);
 			if (on) this._item(item);
 		}
 	}
