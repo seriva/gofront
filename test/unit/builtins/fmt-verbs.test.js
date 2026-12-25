@@ -192,6 +192,54 @@ func CaseSharpVMapAny() string {
 	var x any = M_any{map[string]int{"k": 1}}
 	return fmt.Sprintf("%#v", x)
 }
+func CaseNumIntVerbs() string {
+	i := 65
+	return fmt.Sprintf("%d|%5d|%-5d|%05d|%x|%X|%o|%b|%c|%q|%U|%v", i, i, i, i, i, i, i, i, i, i, i, i)
+}
+func CaseNumIntVerbsNeg() string {
+	i := -65
+	return fmt.Sprintf("%d|%5d|%-5d|%05d|%x|%X|%o|%b|%v", i, i, i, i, i, i, i, i, i)
+}
+func CaseNumInt8Verbs() string {
+	i := int8(-128)
+	return fmt.Sprintf("%d|%5d|%-5d|%05d|%x|%X|%o|%b|%v", i, i, i, i, i, i, i, i, i) +
+		"|" + fmt.Sprintf("%d|%x|%v", int8(127), int8(127), int8(127)) +
+		"|" + fmt.Sprintf("%U", int8(-1))
+}
+func CaseNumUint16Verbs() string {
+	i := uint16(65)
+	return fmt.Sprintf("%d|%5d|%-5d|%05d|%x|%X|%o|%b|%c|%q|%U|%v", i, i, i, i, i, i, i, i, i, i, i, i) +
+		"|" + fmt.Sprintf("%d|%x|%v", uint16(65535), uint16(65535), uint16(65535))
+}
+func CaseNumInt32Verbs() string {
+	i := int32(65)
+	return fmt.Sprintf("%d|%5d|%-5d|%05d|%x|%X|%o|%b|%c|%q|%U|%v", i, i, i, i, i, i, i, i, i, i, i, i) +
+		"|" + fmt.Sprintf("%d|%5d|%-5d|%05d|%x|%X|%o|%b|%v", int32(-2147483648), int32(-2147483648), int32(-2147483648), int32(-2147483648), int32(-2147483648), int32(-2147483648), int32(-2147483648), int32(-2147483648), int32(-2147483648))
+}
+func CaseNumUintVerbs() string {
+	i := uint(65)
+	return fmt.Sprintf("%d|%5d|%-5d|%05d|%x|%X|%o|%b|%c|%q|%U|%v", i, i, i, i, i, i, i, i, i, i, i, i) +
+		"|" + fmt.Sprintf("%d|%x|%v", uint(4294967295), uint(4294967295), uint(4294967295))
+}
+func CaseNumInt64Verbs() string {
+	var mn int64 = -1 << 63
+	i := int64(65)
+	return fmt.Sprintf("%d|%5d|%-5d|%05d|%x|%X|%o|%b|%c|%q|%U|%v", i, i, i, i, i, i, i, i, i, i, i, i) +
+		"|" + fmt.Sprintf("%d|%x|%v", mn, mn, mn)
+}
+func CaseNumUint64Verbs() string {
+	var mx uint64 = ^uint64(0)
+	i := uint64(65)
+	return fmt.Sprintf("%d|%5d|%-5d|%05d|%x|%X|%o|%b|%c|%q|%U|%v", i, i, i, i, i, i, i, i, i, i, i, i) +
+		"|" + fmt.Sprintf("%d|%x|%v", mx, mx, mx)
+}
+func CaseNumIntContainers() string {
+	return fmt.Sprint([]int{1, 2, -3}) + "|" + fmt.Sprintf("%v", map[int]string{3: "c", 1: "a", 2: "b"}) + "|" + fmt.Sprintf("%v", P_p{7}) + "|" + fmt.Sprintf("%v", [3]int{4, 5, -6})
+}
+func CaseNumIntStar() string {
+	w := 5
+	return fmt.Sprintf("%*d|%*d", w, 42, w, -42)
+}
 `);
 
 function parityCase(fnName) {
@@ -296,6 +344,72 @@ test("JS: Printf with a wrong-type operand prints the bad-verb form", () => {
 		runJsBody(`fmt.Printf("%d|%s\\n", "x", 5)`),
 		"%!d(string=x)|%!s(int=5)",
 	);
+});
+
+section("fmt number-backed integer arguments");
+
+test("every verb of an int prints as Go does, flagged verbs through the full path", () => {
+	assertEqual(
+		parityCase("CaseNumIntVerbs"),
+		"65|   65|65   |00065|41|41|101|1000001|A|'A'|U+0041|65",
+	);
+	assertEqual(
+		parityCase("CaseNumIntVerbsNeg"),
+		"-65|  -65|-65  |-0065|-41|-41|-101|-1000001|-65",
+	);
+});
+
+test("int8 prints its extremes, and %U of a negative value wraps as 64-bit", () => {
+	assertEqual(
+		parityCase("CaseNumInt8Verbs"),
+		"-128| -128|-128 |-0128|-80|-80|-200|-10000000|-128|127|7f|127|U+FFFFFFFFFFFFFFFF",
+	);
+});
+
+test("uint16 prints its verbs and its maximum", () => {
+	assertEqual(
+		parityCase("CaseNumUint16Verbs"),
+		"65|   65|65   |00065|41|41|101|1000001|A|'A'|U+0041|65|65535|ffff|65535",
+	);
+});
+
+test("int32 prints its verbs and MinInt32", () => {
+	assertEqual(
+		parityCase("CaseNumInt32Verbs"),
+		"65|   65|65   |00065|41|41|101|1000001|A|'A'|U+0041|65|-2147483648|-2147483648|-2147483648|-2147483648|-80000000|-80000000|-20000000000|-10000000000000000000000000000000|-2147483648",
+	);
+});
+
+test("uint prints its verbs and its maximum", () => {
+	assertEqual(
+		parityCase("CaseNumUintVerbs"),
+		"65|   65|65   |00065|41|41|101|1000001|A|'A'|U+0041|65|4294967295|ffffffff|4294967295",
+	);
+});
+
+test("the int64 control still prints exactly as a 64-bit value", () => {
+	assertEqual(
+		parityCase("CaseNumInt64Verbs"),
+		"65|   65|65   |00065|41|41|101|1000001|A|'A'|U+0041|65|-9223372036854775808|-8000000000000000|-9223372036854775808",
+	);
+});
+
+test("the uint64 control still prints exactly as a 64-bit value", () => {
+	assertEqual(
+		parityCase("CaseNumUint64Verbs"),
+		"65|   65|65   |00065|41|41|101|1000001|A|'A'|U+0041|65|18446744073709551615|ffffffffffffffff|18446744073709551615",
+	);
+});
+
+test("ints in slices, maps, structs and arrays print, and map keys sort", () => {
+	assertEqual(
+		parityCase("CaseNumIntContainers"),
+		"[1 2 -3]|map[1:a 2:b 3:c]|{7}|[4 5 -6]",
+	);
+});
+
+test("an int operand gives the width of %*d", () => {
+	assertEqual(parityCase("CaseNumIntStar"), "   42|  -42");
 });
 
 // ── Real-Go conformance (expected output captured from go run) ──

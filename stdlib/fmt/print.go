@@ -18,6 +18,7 @@ import (
 	"internal/fmtrt"
 	"io"
 	"os"
+	"strconv"
 	"unicode/utf8"
 )
 
@@ -344,6 +345,43 @@ func (p *pp) fmt0x64(v uint64, leading0x bool) {
 	p.fmt.sharp = leading0x
 	p.fmt.fmtInteger(v, 16, unsigned, 'v', ldigits)
 	p.fmt.sharp = sharp
+}
+
+// fmtIntArg formats a described integer. The compiler's description of every
+// kind but the 64-bit ones carries the value as a number (Num); the 64-bit
+// kinds keep it in I or U. A value of zero is indistinguishable between the
+// two forms, and prints the same either way.
+func (p *pp) fmtIntArg(a fmtrt.Arg, isSigned bool, verb rune) {
+	if a.I == 0 && a.U == 0 {
+		p.fmtIntNum(a.Num, isSigned, verb, a)
+		return
+	}
+	if isSigned {
+		p.fmtInteger(uint64(a.I), signed, verb, a)
+	} else {
+		p.fmtInteger(a.U, unsigned, verb, a)
+	}
+}
+
+// numIntSafeMax is 2^53-1, the largest magnitude a number-backed int keeps
+// exactly as a JS number. Above it the host prints the shortest form that
+// reads back as the same number, which can differ from the integer's digits,
+// so larger values take the full path.
+const numIntSafeMax = (1 << 53) - 1
+
+// fmtIntNum formats an integer whose value is backed by a number. A plain
+// decimal verb with no flags, width or precision prints through the host's
+// number printer (strconv.Itoa is native on JS); every other form takes the
+// full path.
+func (p *pp) fmtIntNum(v float64, isSigned bool, verb rune, a fmtrt.Arg) {
+	if (verb == 'd' || verb == 'v') &&
+		v >= -numIntSafeMax && v <= numIntSafeMax &&
+		!p.fmt.widPresent && !p.fmt.precPresent && !p.fmt.minus && !p.fmt.plus &&
+		!p.fmt.sharp && !p.fmt.space && !p.fmt.zero && !p.fmt.plusV && !p.fmt.sharpV {
+		p.fmt.padString(strconv.Itoa(int(v)))
+		return
+	}
+	p.fmtInteger(uint64(int64(v)), isSigned, verb, a)
 }
 
 // fmtInteger formats a signed or unsigned integer.
@@ -673,9 +711,9 @@ func (p *pp) printDesc(a fmtrt.Arg, verb rune, depth int, ro bool) {
 	case fmtrt.KBool:
 		p.fmtBool(a.B, verb, a)
 	case fmtrt.KInt:
-		p.fmtInteger(uint64(a.I), signed, verb, a)
+		p.fmtIntArg(a, signed, verb)
 	case fmtrt.KUint:
-		p.fmtInteger(a.U, unsigned, verb, a)
+		p.fmtIntArg(a, unsigned, verb)
 	case fmtrt.KFloat:
 		p.fmtFloat(a.R, a.Size, verb, a)
 	case fmtrt.KComplex:
@@ -944,8 +982,14 @@ func compareArgs(a, b fmtrt.Arg) int {
 	case fmtrt.KBool:
 		return compareInt(boolInt(a.B), boolInt(b.B))
 	case fmtrt.KInt:
+		if a.I == 0 && b.I == 0 {
+			return compareFloat(a.Num, b.Num)
+		}
 		return compareInt(a.I, b.I)
 	case fmtrt.KUint:
+		if a.U == 0 && b.U == 0 {
+			return compareFloat(a.Num, b.Num)
+		}
 		return compareUint(a.U, b.U)
 	case fmtrt.KFloat:
 		return compareFloat(a.R, b.R)
@@ -1018,12 +1062,18 @@ func intFromArg(a []any, argNum int) (num int, isInt bool, newArgNum int) {
 		d := describe(a[argNum])
 		switch d.K {
 		case fmtrt.KInt:
-			if int64(int(d.I)) == d.I {
+			if d.I == 0 && d.U == 0 {
+				num = int(d.Num)
+				isInt = true
+			} else if int64(int(d.I)) == d.I {
 				num = int(d.I)
 				isInt = true
 			}
 		case fmtrt.KUint:
-			if int64(d.U) >= 0 && uint64(int(d.U)) == d.U {
+			if d.I == 0 && d.U == 0 {
+				num = int(d.Num)
+				isInt = true
+			} else if int64(d.U) >= 0 && uint64(int(d.U)) == d.U {
 				num = int(d.U)
 				isInt = true
 			}

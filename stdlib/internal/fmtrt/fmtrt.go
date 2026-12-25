@@ -50,10 +50,15 @@ type Arg struct {
 	B    bool
 	I    int64
 	U    uint64
-	R    float64
-	Im   float64
-	S    string
-	V    any // the operand itself, when K is KNone or KInterface
+	// Num holds the value of a KInt or KUint whose kind is backed by a number:
+	// every integer kind but the 64-bit ones. The printer reads it without
+	// building an int64, and a description that carries no number leaves I or U
+	// to hold the value instead.
+	Num float64
+	R   float64
+	Im  float64
+	S   string
+	V   any // the operand itself, when K is KNone or KInterface
 
 	// The methods of the static type that fmt calls. They are set only
 	// where Go would call them: the type's method set holds the method and,

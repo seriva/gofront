@@ -511,8 +511,28 @@ class FmtGen extends TypeSpeller {
 		const head = (k, rest) => `fmtrt.Arg{K: fmtrt.${k}, T: ${T}, ${rest}${m}}`;
 		if (name === "bool") return head("KBool", `B: bool(${x})`);
 		if (name === "string") return head("KString", `S: string(${x})`);
-		if (INT_KINDS.has(name)) return head("KInt", `I: int64(${x})`);
-		if (UINT_KINDS.has(name)) return head("KUint", `U: uint64(${x})`);
+		if (INT_KINDS.has(name) || UINT_KINDS.has(name)) {
+			const signed = INT_KINDS.has(name);
+			// The 64-bit kinds keep their value in I/U, a BigInt on JS. uint and
+			// uintptr do too: their range reaches 2^64-1, which a number cannot hold
+			// exactly, and JS arithmetic can leave them negative, which printing must
+			// wrap back into the unsigned range. WebAssembly keeps int there as well:
+			// it is 64-bit there. Every other kind is backed by a number on both
+			// targets, so the description carries it as Num and the printer reads it
+			// without building an int64 (fmtrt.Arg.Num).
+			const wide =
+				name === "int64" ||
+				name === "uint64" ||
+				name === "uint" ||
+				name === "uintptr" ||
+				(this.checker.target === "wasm" && name === "int");
+			if (wide)
+				return head(
+					signed ? "KInt" : "KUint",
+					signed ? `I: int64(${x})` : `U: uint64(${x})`,
+				);
+			return head(signed ? "KInt" : "KUint", `Num: float64(${x})`);
+		}
 		if (name === "float32" || name === "float64")
 			return head(
 				"KFloat",

@@ -220,7 +220,7 @@ Probes: scaling benchmarks under the session scratchpad (`perf/scale/{ap,ml,it}`
   - Files: `stdlib/strconv/strconv.go`, `src/backend/js/natives.js`, `test/perf/growth.js`
   - Test: `test/unit/stdlib/strconv.test.js` (js and wasm): `Itoa`, and `FormatInt`/`FormatUint`/`AppendInt` with bases 2, 10, 16 and 36, `MinInt64`, `MaxUint64`, and an invalid base panic. Four-way natives test (`assertFourWay`)
   - Done when: `test/perf/growth.js` shows `Itoa` within 3× of `String(i)`
-- [ ] Task 12: Number-backed int arguments to `fmt`
+- [x] Task 12: Number-backed int arguments to `fmt`
   - Files: `src/lower/fmt-formatters.js`, `stdlib/internal/fmtrt/fmtrt.go`, `stdlib/fmt/print.go`, `test/perf/growth.js`
   - Test: `test/unit/builtins/fmt-verbs.test.js` (js and wasm — `fmtrt.go` and `print.go` are shared across both targets, so `N float64` / `KInt` must stay valid Go on WASM with the native decimal fast path active on JS only): `%d %5d %-5d %05d %x %X %o %b %c %q %U %v` for `int`, `int8`, `uint16`, `int32`, `uint`, and the `int64`/`uint64` controls (still BigInt). Flagged verbs take the full path
   - Done when: `test/perf/growth.js` shows `fmt.Sprint(int)` within 1.5× of `fmt.Sprint("ab")`, and every verb output is unchanged on both js and wasm
