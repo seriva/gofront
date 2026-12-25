@@ -228,7 +228,7 @@ Probes: scaling benchmarks under the session scratchpad (`perf/scale/{ap,ml,it}`
   - Files: `stdlib/strings/builder.go`, `src/backend/js/natives.js`, `test/perf/growth.js`
   - Test: `test/unit/stdlib/strings.test.js` (js and wasm): `WriteString`/`WriteByte`/`WriteRune`/`Write`; `Len` counting UTF-8 bytes for `"é€😀"`; split multi-byte `WriteByte` sequences; `Reset`; `Grow`; `Cap() >= Len()`; copying a non-zero Builder panics as in Go. Four-way natives test
   - Done when: `test/perf/growth.js` shows `WriteString` within 3× of `s += x`, and every output is unchanged
-- [ ] Task 14: Formatter table in `fmtrt`
+- [x] Task 14: Formatter table in `fmtrt`
   - Files: `stdlib/internal/fmtrt/fmtrt.go`, `stdlib/fmt/print.go`
   - Test: `test/unit/builtins/fmt-verbs.test.js` and `test/unit/stdlib/fmt.test.js` pass with every kind registered (output unchanged, js and wasm); a description whose kind has no formatter panics naming the kind
   - Done when: `printDesc` dispatches through the table and the `switch a.K` sites read it

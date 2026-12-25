@@ -286,3 +286,27 @@ main.Box[main.Box[int]] {{3}}
 `,
 	);
 });
+
+test("a description whose kind has no formatter panics naming the kind", async () => {
+	await assertFourWay(
+		`package main
+
+import (
+	"fmt"
+	"internal/fmtrt"
+)
+
+func main() {
+	defer func() {
+		if r := recover(); r != nil {
+			fmt.Printf("%v\\n", r)
+		}
+	}()
+	var x any = fmtrt.Arg{K: 99, T: "weird"}
+	fmt.Println(x)
+}
+`,
+		`fmt: no formatter for kind 99
+`,
+	);
+});
