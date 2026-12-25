@@ -9,7 +9,10 @@
 // operand cannot fall back to the int64 description. Times `strings.Builder`
 // `WriteString` against a plain `s += x` loop in this process and fails when it
 // takes more than 3×, so the Builder cannot fall back to re-encoding every
-// write to bytes. Struct-field append is printed as a report line
+// write to bytes. Times `strings.Builder` `Write` against a plain byte-append
+// loop of the same payload in this process and fails when it takes more than
+// 3×, so the ASCII write path cannot regress to super-linear accumulation.
+// Struct-field append is printed as a report line
 // only: ownership is not provable there, so it stays O(n) per append by design.
 
 import assert from "node:assert";
@@ -21,8 +24,21 @@ const RATIO_LIMIT = 3;
 // description a number operand falls back to; a fallback measures ~1.0.
 const SPRINT_I64_RATIO = 0.85;
 // Best-of samples per timing: the loops run in a fraction of a millisecond,
-// so a few samples let GC and JIT noise land above the true minimum.
+// so a few samples let GC and JIT noise land above the true minimum.  The
+// Builder gates use more samples and warm-up: their ratio to the reference is
+// the tightest gate here, and a loaded machine must not push it over the limit.
 const REPS = 15;
+const BUILDER_REPS = 30;
+const BUILDER_WARMUP = 6;
+// The payload for the `Write` gate: 36 bytes, the size the quadratic
+// regression was measured at.  A short payload hides the difference under the
+// per-call constant.
+const WRITE_PAYLOAD = "abcdefghijklmnopqrstuvwxyz0123456789";
+// The `Write` gate runs at a larger N than the other gates: at N=10k both the
+// fixed path and a regressed one are close to the byte-append reference in
+// absolute terms, while at WRITE_N a regressed path measures 6–13× it.
+const WRITE_N = 40_000;
+const WRITE_REPS = 5;
 
 const source = `package main
 
@@ -94,6 +110,24 @@ func builderSum(n int) int {
 	return b.Len()
 }
 
+func builderWriteSum(n int) int {
+	p := []byte("${WRITE_PAYLOAD}")
+	var b strings.Builder
+	for i := 0; i < n; i++ {
+		b.Write(p)
+	}
+	return b.Len()
+}
+
+func writeRefSum(n int) int {
+	p := []byte("${WRITE_PAYLOAD}")
+	buf := make([]byte, 0)
+	for i := 0; i < n; i++ {
+		buf = append(buf, p...)
+	}
+	return len(buf)
+}
+
 func main() {}
 `;
 
@@ -106,6 +140,8 @@ const { js, errors } = compile(source, {
 		"sprintSum",
 		"sprintI64Sum",
 		"builderSum",
+		"builderWriteSum",
+		"writeRefSum",
 	],
 });
 assert.strictEqual(
@@ -115,7 +151,7 @@ assert.strictEqual(
 );
 
 const fn = new Function(
-	`${js}\nreturn { growLocal, growField, mapFill, itoaSum, sprintSum, sprintI64Sum, builderSum };`,
+	`${js}\nreturn { growLocal, growField, mapFill, itoaSum, sprintSum, sprintI64Sum, builderSum, builderWriteSum, writeRefSum };`,
 );
 const {
 	growLocal,
@@ -125,6 +161,8 @@ const {
 	sprintSum,
 	sprintI64Sum,
 	builderSum,
+	builderWriteSum,
+	writeRefSum,
 } = fn();
 
 // Warm up the JIT, then sanity-check that the loops really grow to n.
@@ -138,9 +176,9 @@ assert.strictEqual(
 	"mapFill lost entries or miscounted len",
 );
 
-function bestOf(f, n) {
+function bestOf(f, n, reps = REPS) {
 	let best = Infinity;
-	for (let r = 0; r < REPS; r++) {
+	for (let r = 0; r < reps; r++) {
 		const t0 = performance.now();
 		f(n);
 		best = Math.min(best, performance.now() - t0);
@@ -158,17 +196,29 @@ function refBuilder(n) {
 	return s.length;
 }
 
-for (let w = 0; w < 3; w++) {
+for (let w = 0; w < BUILDER_WARMUP; w++) {
 	builderSum(N);
 	refBuilder(N);
+	builderWriteSum(1000);
+	writeRefSum(1000);
 }
 assert.strictEqual(
 	builderSum(N),
 	refBuilder(N),
 	"Builder content differs from s += x",
 );
-const builderN = bestOf(builderSum, N);
-const refBuilderN = bestOf(refBuilder, N);
+assert.strictEqual(
+	builderWriteSum(1000),
+	WRITE_PAYLOAD.length * 1000,
+	"Write byte count differs from the payload length",
+);
+assert.strictEqual(
+	writeRefSum(1000),
+	WRITE_PAYLOAD.length * 1000,
+	"byte-append reference lost bytes",
+);
+const builderN = bestOf(builderSum, N, BUILDER_REPS);
+const refBuilderN = bestOf(refBuilder, N, BUILDER_REPS);
 const builderRatio = builderN / refBuilderN;
 console.log(
 	`strings.Builder.WriteString: ${N}=${builderN.toFixed(2)}ms s+=x=${refBuilderN.toFixed(2)}ms ratio=${builderRatio.toFixed(2)}`,
@@ -176,6 +226,24 @@ console.log(
 assert(
 	builderRatio <= RATIO_LIMIT,
 	`strings.Builder.WriteString took more than 3× s += x: ratio ${builderRatio.toFixed(2)} > ${RATIO_LIMIT}`,
+);
+
+// Builder `Write` against a plain byte-append loop of the same payload, both
+// measured in this process: the byte append is what `Write` did before the
+// JS-string fast path, so a regressed accumulation — super-linear chunk
+// building, or per-write re-encoding — falls well below it.  The fixed path
+// measures ~0.7×; the quadratic regression measured 6–13× at this N.  The
+// reference is timed first: a regressed `Write` floods the heap with chunk
+// garbage that would slow the reference too and compress the ratio.
+const writeRefN = bestOf(writeRefSum, WRITE_N, WRITE_REPS);
+const builderWN = bestOf(builderWriteSum, WRITE_N, WRITE_REPS);
+const builderWRatio = builderWN / writeRefN;
+console.log(
+	`strings.Builder.Write: ${WRITE_N}=${builderWN.toFixed(2)}ms byte-append=${writeRefN.toFixed(2)}ms ratio=${builderWRatio.toFixed(2)}`,
+);
+assert(
+	builderWRatio <= RATIO_LIMIT,
+	`strings.Builder.Write took more than 3× byte-append: ratio ${builderWRatio.toFixed(2)} > ${RATIO_LIMIT}`,
 );
 
 const localN = bestOf(growLocal, N);

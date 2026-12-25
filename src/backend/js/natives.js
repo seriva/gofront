@@ -313,6 +313,11 @@ JS_NATIVES.set(
 );
 NATIVE_HELPERS.set("strings.builderGrow", "panicRt");
 
+// The ASCII chunk is decoded in one step and appended flat: appending a flat
+// string to the accumulator is O(1) per write, while a chunk built by repeated
+// `+=` makes the append quadratic in V8 (measured ~14× slower than the byte
+// path at 100k writes of 36 bytes).  Bytes below 0x80 decode identically to
+// the code-unit scan's characters, so the output is unchanged.
 JS_NATIVES.set(
 	"strings.builderWrite",
 	builderCached(
@@ -323,9 +328,7 @@ JS_NATIVES.set(
 		let i = 0;
 		while (i < p.length && p[i] < 0x80) i++;
 		if (i === p.length) {
-			let chunk = "";
-			for (let j = 0; j < p.length; j++) chunk += String.fromCharCode(p[j]);
-			b.s += chunk;
+			b.s += __u8dec(p);
 			b.n += p.length;
 			${BUILDER_KEEP_CAP}
 			return p.length;
@@ -338,7 +341,7 @@ JS_NATIVES.set(
 	return p.length;`,
 	),
 );
-NATIVE_HELPERS.set("strings.builderWrite", ["u8enc", "append"]);
+NATIVE_HELPERS.set("strings.builderWrite", ["u8enc", "append", "u8dec"]);
 
 JS_NATIVES.set(
 	"strings.builderWriteByte",
