@@ -203,6 +203,15 @@ func main() {
 	fmt.Println(caught(func() { strconv.AppendInt(nil, 5, 1) }))
 	fmt.Println(caught(func() { strconv.AppendInt(nil, 5, 37) }))
 	fmt.Println(caught(func() { strconv.AppendUint(nil, 5, 1) }))
+	// A negative value with an illegal base: Go appends the '-' into dst
+	// (spare capacity included) before AppendUint panics, so the byte stays
+	// visible after recover and a reslice to cap.
+	fmt.Println(caught(func() { strconv.AppendInt(nil, -5, 1) }))
+	g := make([]byte, 1, 8)
+	g[0] = 'k'
+	h := g[:1]
+	fmt.Println(caught(func() { strconv.AppendInt(h, -5, 1) }))
+	fmt.Printf("%q\\n", string(h[:cap(h)]))
 }
 `,
 		`0 -45 99 100 1099511627776
@@ -225,6 +234,9 @@ strconv: illegal AppendInt/FormatInt base
 strconv: illegal AppendInt/FormatInt base
 strconv: illegal AppendInt/FormatInt base
 strconv: illegal AppendInt/FormatInt base
+strconv: illegal AppendInt/FormatInt base
+strconv: illegal AppendInt/FormatInt base
+"k-\\x00\\x00\\x00\\x00\\x00\\x00"
 `,
 	);
 });

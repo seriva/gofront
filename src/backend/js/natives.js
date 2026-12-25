@@ -299,16 +299,19 @@ for (const n of ["strconv.FormatInt", "strconv.FormatUint"])
 
 // AppendInt appends the digits as bytes through `__apw`, the append helper the
 // Go body's `append` compiles to, so every dst form (nil, typed array, view,
-// spare capacity) keeps the Go body's result shape.
+// spare capacity) keeps the Go body's result shape. An illegal base panics as
+// the Go body's formatBits does; a negative value writes its `-` first, as the
+// Go body's sign append does before AppendUint panics.
 JS_NATIVES.set(
 	"strconv.AppendInt",
 	(a) =>
 		`((d, v, b) => {
-	let s;
-	if (b === 10) s = String(v);
-	else if (b >= 2 && b <= 36) s = v.toString(b);
-	else ${INT_BASE_PANIC};
-	return __apw(d, Uint8Array.from(s, (c) => c.charCodeAt(0)), null);
+	if (b >= 2 && b <= 36) {
+		const s = b === 10 ? String(v) : v.toString(b);
+		return __apw(d, Uint8Array.from(s, (c) => c.charCodeAt(0)), null);
+	}
+	if (v < 0) d = __apw(d, Uint8Array.from("-", (c) => c.charCodeAt(0)), null);
+	${INT_BASE_PANIC};
 })(${a[0]}, ${a[1]}, ${a[2]})`,
 );
 NATIVE_HELPERS.set("strconv.AppendInt", ["append", "panicRt"]);
