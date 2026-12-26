@@ -612,3 +612,40 @@ func main() {
 }`);
 	assertContains(js, "x += y;");
 });
+
+test("strict compound map assignments preserve RHS operator precedence", async () => {
+	await assertAllTargetsOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	a := 5
+	mi := map[string]int{"x": 15}
+	mi["x"] -= (a + 3)
+	mi["y"] -= (a + 3)
+	mi["z"] = 4
+	mi["z"] *= (a + 3)
+	for i := 0; i < 1; mi["x"] -= (a + 1) {
+		i++
+	}
+	mu := map[string]uint{"x": 4}
+	mu["x"] *= (uint(a) + 3)
+	mf := map[string]float64{"x": 15, "y": 4, "z": 20}
+	mf["x"] -= (float64(a) + 3)
+	mf["y"] *= (float64(a) + 3)
+	mf["z"] /= (float64(a) + 5)
+	m32 := map[string]int32{"x": 15}
+	m32["x"] -= (int32(a) + 3)
+	m8 := map[string]int8{"x": 15}
+	m8["x"] -= (int8(a) + 3)
+	mu8 := map[string]uint8{"x": 15}
+	mu8["x"] -= (uint8(a) + 3)
+	mf32 := map[string]float32{"x": 15}
+	mf32["x"] -= (float32(a) + 3)
+	fmt.Println(mi["x"], mi["y"], mi["z"], mu["x"], mf["x"], mf["y"], mf["z"], m32["x"], m8["x"], mu8["x"], mf32["x"])
+}
+`,
+		"1 -8 32 32 7 32 2 7 7 7 7\n",
+	);
+});

@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [05-dual-compiler-harness-and-ci-plan.md](../01-prep/05-dual-compiler-harness-and-ci-plan.md) (Go module, layer guard, daemon, CI/hooks). Prerequisite for [02-types-model-plan.md](02-types-model-plan.md), [04-go-and-templ-lexer-plan.md](04-go-and-templ-lexer-plan.md), and Plans 08–10 (`internal/parser`, `internal/resolver`). Starts after v2.3.0 lands (`01-prep/04` *Port freeze*). Reviewed 2026-12-20; includes the AST/directive contract additions required by Plans 08–10 (`UnclaimedEmbeds`, `VarSpec.Embeds`, `Program.Source`, `ImportSpec.PathPos`, `EmbedDirective.Tok`). **Model tier:** Qwen4.  
+**Related:** Follows [05-dual-compiler-harness-and-ci-plan.md](../01-prep/05-dual-compiler-harness-and-ci-plan.md) (Go module, layer guard, daemon, CI/hooks). Prerequisite for [02-types-model-plan.md](02-types-model-plan.md), [04-go-and-templ-lexer-plan.md](04-go-and-templ-lexer-plan.md), and [05-go-parser-core-plan.md](05-go-parser-core-plan.md)–[07-dts-parser-and-resolver-plan.md](07-dts-parser-and-resolver-plan.md) (`internal/parser`, `internal/resolver`). Starts after v2.3.0 lands (`01-prep/04` *Port freeze*). Reviewed 2026-12-20 and re-audited 2026-12-25 on `e675f845`; includes the AST/directive contract additions required by `02-frontend/05–07` and v2.3.0 `06-hardening-2` (`UnclaimedEmbeds`, `VarSpec.Embeds`, `Program.Source`, `ImportSpec.PathPos`, `EmbedDirective.TokIndex`, `BasicLit.Raw`/`ImagLit.Raw`, `Block.EmptyStmt`, `TypeDecl.Pos`, embedded type `Pos`, `CallExpr.Spread`, cycle-free `NamedReturns`, and pre-parsed templ fields). **Model tier:** Qwen4.  
 **Release note:** None — internal groundwork for the Go compiler with no user-visible change (the v3.0.0 entry is written by `08-release/03`).  
 
 ---
@@ -33,17 +33,19 @@ Build the leaf syntax packages `internal/token` and `internal/ast` in Go with ze
 
 ## Verified Gaps & Baseline Audit
 
-Baseline commit: `main` `ff333997` (2026-12-20).
+Baseline commit: `main` `e675f845` (2026-12-25; original probes on `ff333997`).
 
 | Area | Finding | Evidence & Probe Reference |
 |---|---|---|
-| Token fields | `Token{type, value, line, col}` (`src/lexer/tokens.js:98-108`); rune literals are `INT` tokens with `value` = decimal code point and `rune: true` (`src/lexer/lexer.js:730-733`), read by `src/parser/expressions.js:466`. `raw` arrives with v2.3.0 numeric literals | Probe `x := 'a'` → `INT:"97"@1:6[rune]` |
-| Kind strings | `T.*` values are the JS token `type` strings (`"func"`, `"+"`, `"IDENT"`, `"EOF"`). A Go `Kind uint16` marshals as a number (`{"type":3}`), so parity needs `MarshalText` | `src/lexer/tokens.js:5-95`; Go probe |
-| Templ values | `value` is polymorphic: `HTML_OPEN`/`HTML_SELF` → `{tag, attrs}` with attr kinds `static` (name, value), `expr`/`cond-bool` (name, tokens), `bool` (name), `ref` (value, **no name**); `TEMPL_EXPR`/`COMP`/`IF`/`FOR`/`SWITCH`/`CASE` → Go token arrays; `TEMPL_ELSE`/`TEMPL_DEFAULT` → `null`; `TEMPL_CHILDREN` → slot name. `VOID_ELEMENTS` has 14 tags, `TT` 17 kinds | `src/lexer/templ-lexer.js:22-56,200-202,604-684` |
-| Invalid UTF-8 strings | `\xNN`/octal runs decode via `decodeRawBytes`: invalid bytes become lone surrogates U+DC00+byte. `"\xff"` → JS value `"\udcff"`; Go `json.Marshal("\xff")` → `"\ufffd"`, so parity JSON must re-encode invalid bytes as `\udcXX` | `src/lexer/lexer.js:116-137,385-395`; probe `s := "\xff"` |
-| 64 AST kinds | 64 parser node kinds: 62 literal `kind: "…"` in `src/parser/` + `CssDecl`/`TemplDecl` via `_parseDecl` (`src/parser/templ.js:169-191`). The 7 lowercase kinds in `src/parser/type-param-split.js` are scanner states, not nodes | `grep -rhoE 'kind: *"[A-Z][A-Za-z]+"' src/parser \| sort -u` |
-| Parser `_` fields | The parser itself sets `_line`, `_col`, `_namePos`, `_embeds`, `_spread`, `_parenNode`, `_bodyless`, `_namedReturns`, `_assignNode`, `_targetDirective`, `_embedDirectives`, `_filename`, `_source`: these are parse output, not later mutation | `grep -rhoE '\b_[a-zA-Z]+\b *[:=]' src/parser` |
-| Parser/resolver AST fields | `ImportSpec` carries both `_line/_col` (`Pos`) and path token `line/col` (`PathPos`); `Program` carries `Source` (for diagnostic line text) and `UnclaimedEmbeds []EmbedRef{Directive, InFunc}` (immutable replacement for JS's `d.inFunc = true`); `VarSpec` carries `Embeds []*EmbedDirective` | `src/parser/index.js:159-188`, `src/parser/declarations.js:351-366` |
+| Token fields | `Token{type, value, line, col}` (`src/lexer/tokens.js:98-108`); rune literals are `INT` tokens with `value` = decimal code point and `rune: true` (`src/lexer/lexer.js:786-788`), read by `src/parser/expressions.js:472`. Every numeric literal (`INT`/`FLOAT`/`IMAG`, incl. leading-dot `.5`/`.5i`) also carries `raw` (`src/lexer/lexer.js:796,903`) | Probe `x := 'a'` → `INT:"97"@1:6[rune]`; probe `017` → `INT:"0o17"@1:1[raw="017"]` |
+| Kind strings | `T.*` has **81** values (the JS token `type` strings: `"func"`, `"+"`, `"IDENT"`, `"EOF"`). A Go `Kind uint16` marshals as a number (`{"type":3}`), so parity needs `MarshalText` | `src/lexer/tokens.js:5-95` (`Object.keys(T).length === 81`); Go probe |
+| Templ values | `value` is polymorphic: `HTML_OPEN`/`HTML_SELF` → `{tag, attrs}` with attr kinds `static` (name, value), `expr`/`cond-bool` (name, tokens), `bool` (name), `ref` (value, **no name**); `TEMPL_EXPR`/`COMP`/`IF`/`FOR`/`SWITCH`/`CASE` → Go token arrays; `TEMPL_ELSE`/`TEMPL_DEFAULT` → `null`; `TEMPL_CHILDREN` → slot name. `VOID_ELEMENTS` has 14 tags, `TT` 17 kinds | `src/lexer/templ-lexer.js:22-56,204-206,604-684` |
+| Invalid UTF-8 strings | `\xNN`/octal runs decode via `decodeRawBytes`: invalid bytes become lone surrogates U+DC00+byte. `"\xff"` → JS value `"\udcff"`; Go `json.Marshal("\xff")` → `"\ufffd"`, so parity JSON must re-encode invalid bytes as `\udcXX` | `src/lexer/lexer.js:120-137,385-395`; probe `s := "\xff"` |
+| 64 AST kinds | 64 parser node kinds: 62 literal `kind: "…"` in `src/parser/` + `CssDecl`/`TemplDecl` via `_parseDecl` (`src/parser/templ.js:169-191`). The 7 lowercase kinds in `src/parser/type-param-split.js` are scanner states, not nodes | `grep -rhoE 'kind: *"[A-Z][A-Za-z]+"' src/parser \| sort -u` → 62 |
+| Parser `_` & `raw` fields | The parser sets `_line`, `_col`, `_namePos`, `_embeds`, `_spread`, `_bodyless`, `_namedReturns`, `_assignNode`, `_emptyStmt`, `_targetDirective`, `_embedDirectives`, `_filename`, `_source`, plus `raw` on `BasicLit`/`ImagLit`: these are parse output, not later mutation (`_parenNode` and `_claimedEmbeds` are `Parser` instance state, never AST fields) | Corpus AST walk + `grep -rnE '_parenNode\|_emptyStmt\|_spread' src/parser` |
+| `_namedReturns` self-cycle | Single named return (`func f() (r int)`) sets `retType._namedReturns = [{ name: "r", type: retType }]` (`src/parser/declarations.js:290`), creating a self-reference cycle in JS (14 sites in `stdlib/`). Go avoids the cycle by storing `NamedReturns []NamedReturn` on signature holders; `MarshalParityJSON` and `02-frontend/06` `toParityJSON` break the single-return self-cycle identically | Corpus walk of `stdlib/unicode/utf8/utf8.go` (14 cycles); `src/parser/declarations.js:287-293` |
+| Templ pre-parsed fields | `TemplParser` attaches `expr`, `exprs`, `exprError`, `raw`, `forStmt`, `forError`, and `attr.expr`/`attr.exprError` as non-enumerable properties on templ AST nodes (`src/parser/templ.js:23-36`). Go templ structs hold these as ordinary immutable fields set once during parsing | Read of `src/parser/templ.js:23-36` |
+| Parser/resolver AST fields | `ImportSpec` carries both `_line/_col` (`Pos`) and path token `line/col` (`PathPos`); `Program` carries `Source` (for diagnostic line text) and `UnclaimedEmbeds []EmbedRef{Directive, InFunc}` (immutable replacement for JS's `d.inFunc = true`); `VarSpec` carries `Embeds []*EmbedDirective`; `TypeDecl` and embedded `PointerType`/`TypeName`/`GenericTypeName` carry `Pos` | `src/parser/index.js:159-188`, `src/parser/declarations.js:336-337,365-377`, `src/parser/types.js:174-175,307-315` |
 | Layer guard | `internal/ast` → `internal/token` is a layer-8 → layer-8 edge (same-layer edges are allowed by `01-prep/04` `check-go-layers.js`, and cycles remain banned) | `01-prep/04` *C. Go Architecture Layer Guard* |
 
 ---
@@ -82,7 +84,7 @@ const (
 type Token struct {
 	Kind      Kind
 	Value     string // STRING: decoded Go bytes; numbers: canonical text; rune literal: decimal code point
-	Raw       string // set exactly where the JS token has `raw` (v2.3.0 numeric literals)
+	Raw       string // set on every numeric token (INT/FLOAT/IMAG, excl. rune literals), matching JS `raw`
 	Rune      bool   // JS `rune: true`
 	Pos       Pos
 	ValueKind ValueKind
@@ -108,7 +110,10 @@ func MarshalParityJSON(toks []Token) ([]byte, error)
 ```
 
 #### B. `internal/ast`
-Immutable after parsing. Every field the JS **parser** sets, including its `_`-prefixed ones (`_line`, `_col`, `_namePos`, `_embeds`, `_spread`, `_parenNode`, `_bodyless`, `_namedReturns`, `_assignNode`), is an ordinary struct field set once by the parser. Fields later stages write onto JS nodes (`_type`, `_index`, …) are never AST fields: `03-checker/01`'s `Info` side-table holds them.
+Immutable after parsing. Every field the JS **parser** sets, including its `_`-prefixed ones (`_line`, `_col`, `_namePos`, `_embeds`, `_spread`, `_bodyless`, `_namedReturns`, `_assignNode`, `_emptyStmt`) and `raw` on `BasicLit`/`ImagLit`, is an ordinary struct field set once by the parser. Fields later stages write onto JS nodes (`_type`, `_index`, …) are never AST fields: `03-checker/01`'s `Info` side-table holds them. To keep nodes immutable and cycle-free:
+- **`_spread`:** `CallExpr` carries `Spread []bool` (parallel to `Args`, nil when no arg has `...`) instead of mutating `Expr` nodes; `MarshalParityJSON` attaches `"_spread": true` on the serialized argument object when `Spread[i]` is true.
+- **`_namedReturns`:** `NamedReturn{Name string; Type TypeNode}` lives as `NamedReturns []NamedReturn` on each signature holder (`FuncDecl`, `MethodDecl`, `FuncLit`, `FuncType`, `InterfaceMethod`) rather than mutating the returned `TypeNode` into a self-cycle. In `MarshalParityJSON`, when `NamedReturns` is non-empty, it emits `"_namedReturns"` on the return type object (and omits nested `"_namedReturns"` inside each entry's `"type"`, matching `02-frontend/06` `toParityJSON` breaking JS's single-named-return cycle).
+- **Pre-parsed templ fields:** `TemplExpr`, `TemplComponent`, `TemplIf`, `TemplFor`, `TemplSwitch`, `TemplCase`, and `TemplAttr` carry the fields `TemplParser` attaches non-enumerably (`Expr Expr`, `Exprs []Expr`, `ExprError string`, `Raw bool`, `ForStmt *ForStmt`, `ForError string`).
 ```go
 package ast
 
@@ -148,7 +153,7 @@ type Program struct {
 	EndPos          token.Pos
 }
 
-// Directives: exactly the JS lexer's side channels (src/lexer/lexer.js:763-767).
+// Directives: exactly the JS lexer's side channels (src/lexer/lexer.js:814-818).
 type Directives struct {
 	Target          string           // last //gofront:target value, unvalidated ("" = none)
 	TargetDirective *TargetDirective // nil when none
@@ -172,7 +177,7 @@ func (d *Directives) NativeAt(line int) (string, bool)
 func MarshalParityJSON(n Node) ([]byte, error)
 func MarshalDirectivesJSON(d *Directives) ([]byte, error) // JS shape: intrinsics/natives as [[line, name], ...]
 ```
-`VarSpec` carries `Embeds []*EmbedDirective` for top-level `//go:embed` directives attached by `TokIndex`.
+`VarSpec` carries `Embeds []*EmbedDirective` for top-level `//go:embed` directives attached by `TokIndex`; `Block` carries `EmptyStmt bool` (`_emptyStmt` for empty `;`); `BasicLit` and `ImagLit` carry `Raw string`.
 
 The 64 kinds and their files (marker interfaces follow where the JS parser places each kind; a kind used in two positions implements both):
 - `decls.go` (10): `Program`, `PackageDecl`, `ImportDecl`, `FuncDecl`, `MethodDecl`, `VarDecl`, `ConstDecl`, `TypeDecl`, `CssDecl`, `TemplDecl`.
@@ -199,9 +204,9 @@ Field sets come from the JS constructors (`src/parser/*.js`; `src/parser/templ.j
 
 Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01-prep/04` *Go package pattern*).
 
-- [ ] Task 1: `Pos`, `UTF16Len`, `Kind` for every `T.*`, `String`/`MarshalText`, `LookupIdent`
+- [ ] Task 1: `Pos`, `UTF16Len`, `Kind` for all 81 `T.*`, `String`/`MarshalText`, `LookupIdent`
   - Files: `internal/token/token.go`
-  - Test: `internal/token/token_test.go` (every `T.*` string from `src/lexer/tokens.js`, every keyword of `KEYWORDS` round-trips, non-keywords → IDENT, `UTF16Len` for ASCII/BMP/astral, `json.Marshal` of a `Kind` is the JS string)
+  - Test: `internal/token/token_test.go` (all 81 `T.*` strings from `src/lexer/tokens.js`, every keyword of `KEYWORDS` round-trips, non-keywords → IDENT, `UTF16Len` for ASCII/BMP/astral, `json.Marshal` of a `Kind` is the JS string)
   - Done when: `go test -v ./internal/token` passes
 - [ ] Task 2: templ `Kind`s, `IsVoidElement`, `Token`/`Element`/`Attr`/`ValueKind`, `MarshalParityJSON`
   - Files: `internal/token/templ_token.go`, `internal/token/json.go`
@@ -211,23 +216,23 @@ Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01
   - Files: `internal/ast/ast.go`, `internal/ast/directives.go`
   - Test: `internal/ast/directives_test.go` (sorted lookup, missing line, forwarded entry); `node scripts/check-go-layers.js` passes for `internal/ast` → `internal/token`
   - Done when: `go test -v ./internal/ast` and `node scripts/check-go-layers.js` pass
-- [ ] Task 4: the 10 declaration kinds incl. `Program` (`Source`, `UnclaimedEmbeds`), `ImportSpec` (`Pos` + `PathPos`), `VarSpec` (`Embeds`)
+- [ ] Task 4: the 10 declaration kinds incl. `Program` (`Source`, `UnclaimedEmbeds`), `ImportSpec` (`Pos` + `PathPos`), `VarSpec` (`Embeds`), `TypeDecl` (`Pos`), and `NamedReturns` on `FuncDecl`/`MethodDecl`
   - Files: `internal/ast/decls.go`
   - Test: `internal/ast/decls_test.go` (each kind's `Kind()` string, `Pos()`/`End()`, `Decl` conformance)
   - Done when: `go test -v ./internal/ast` passes
-- [ ] Task 5: the 13 type-node kinds
+- [ ] Task 5: the 13 type-node kinds (incl. `NamedReturns` on `FuncType`/`InterfaceMethod` and `Pos` on embedded `PointerType`/`TypeName`/`GenericTypeName`)
   - Files: `internal/ast/types.go`
   - Test: `internal/ast/types_test.go` (each kind's `Kind()`, interface conformance incl. kinds that are both `TypeNode` and `Expr`)
   - Done when: `go test -v ./internal/ast` passes
-- [ ] Task 6: the 14 statement kinds
+- [ ] Task 6: the 14 statement kinds (incl. `Block.EmptyStmt`)
   - Files: `internal/ast/stmts.go`
-  - Test: `internal/ast/stmts_test.go` (each kind's `Kind()`, `Stmt` conformance)
+  - Test: `internal/ast/stmts_test.go` (each kind's `Kind()`, `Stmt` conformance, `Block.EmptyStmt`)
   - Done when: `go test -v ./internal/ast` passes
-- [ ] Task 7: the 18 expression kinds
+- [ ] Task 7: the 18 expression kinds (incl. `BasicLit.Raw`, `ImagLit.Raw`, `CallExpr.Spread`, `FuncLit.NamedReturns`)
   - Files: `internal/ast/exprs.go`
-  - Test: `internal/ast/exprs_test.go` (each kind's `Kind()`, `Expr` conformance, `AwaitExpr`)
+  - Test: `internal/ast/exprs_test.go` (each kind's `Kind()`, `Expr` conformance, `AwaitExpr`, `CallExpr.Spread`)
   - Done when: `go test -v ./internal/ast` passes
-- [ ] Task 8: the 9 templ kinds, `MarshalParityJSON`, `MarshalDirectivesJSON`
+- [ ] Task 8: the 9 templ kinds (incl. pre-parsed `Expr`/`Exprs`/`ExprError`/`Raw`/`ForStmt`/`ForError` and `TemplAttr.Expr`/`ExprError`), `MarshalParityJSON`, `MarshalDirectivesJSON`
   - Files: `internal/ast/templ.go`, `internal/ast/json.go`
-  - Test: `internal/ast/json_test.go` (a table with one node of each of the 64 kinds serializes with `kind` first and its JS key names; directives JSON shape matches the JS side channels; `-count=5` byte-identical)
+  - Test: `internal/ast/json_test.go` (a table with one node of each of the 64 kinds serializes with `kind` first and its JS key names, incl. single named return without cycle, `CallExpr.Spread`, `Block.EmptyStmt`, `BasicLit.Raw`, and pre-parsed templ fields; directives JSON shape matches the JS side channels; `-count=5` byte-identical)
   - Done when: `go test -race -count=5 -v ./internal/ast` and `node scripts/check-go-layers.js` pass
