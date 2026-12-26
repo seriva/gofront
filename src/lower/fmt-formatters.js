@@ -241,11 +241,25 @@ class FmtGen extends TypeSpeller {
 		this.out = [];
 		this.counter = 0;
 		this.needsLookup = false;
-		this.uses = new Set(); // imports the generated code spells itself
 		this.topLevel = new Set();
 		for (const p of programs)
 			for (const d of p.decls ?? [])
 				if (d.kind === "TypeDecl") this.topLevel.add(d.name);
+	}
+
+	// Qualifiers for the packages the generated code calls directly:
+	// `qualifierFor` aliases any of them (`_gf_fmt`, `_gf_fmtrt`, `_gf_io`)
+	// when the package declares a top-level name of the same spelling.
+	fmt() {
+		return this.qualifierFor(FMT_PATH);
+	}
+
+	rt() {
+		return this.qualifierFor(RT_PATH);
+	}
+
+	io() {
+		return this.qualifierFor("io");
 	}
 
 	// ── Type naming ─────────────────────────────────────────────
@@ -492,13 +506,14 @@ class FmtGen extends TypeSpeller {
 	// A Go expression of type fmtrt.Arg describing the value `x` of type `t`.
 	describe(t, x) {
 		t = defaultType(t);
+		const rt = this.rt();
 		const T = q(this.typeName(t));
 		// A host object tells nothing of its own type: the description names it.
 		if (t?.kind === "namespace")
-			return `fmtrt.Arg{K: fmtrt.KInterface, T: ${T}, V: ${x}}`;
+			return `${rt}.Arg{K: ${rt}.KInterface, T: ${T}, V: ${x}}`;
 		if (isInterface(t) || t?.kind === "typeParam") {
 			if (this.formatted || !isMethodOnly(t)) this.needsLookup = true;
-			return `fmtrt.Arg{K: fmtrt.KInterface, V: ${x}}`;
+			return `${rt}.Arg{K: ${rt}.KInterface, V: ${x}}`;
 		}
 		const m = this.methodFields(t, x);
 		const u = under(t);
@@ -508,7 +523,8 @@ class FmtGen extends TypeSpeller {
 
 	describeBasic(name, T, x, m) {
 		name = unalias(name);
-		const head = (k, rest) => `fmtrt.Arg{K: fmtrt.${k}, T: ${T}, ${rest}${m}}`;
+		const rt = this.rt();
+		const head = (k, rest) => `${rt}.Arg{K: ${rt}.${k}, T: ${T}, ${rest}${m}}`;
 		if (name === "bool") return head("KBool", `B: bool(${x})`);
 		if (name === "string") return head("KString", `S: string(${x})`);
 		if (INT_KINDS.has(name) || UINT_KINDS.has(name)) {
@@ -543,7 +559,7 @@ class FmtGen extends TypeSpeller {
 				"KComplex",
 				`Size: ${name === "complex64" ? 64 : 128}, R: float64(real(${x})), Im: float64(imag(${x}))`,
 			);
-		return `fmtrt.Arg{K: fmtrt.KInterface, V: ${x}}`;
+		return `${rt}.Arg{K: ${rt}.KInterface, V: ${x}}`;
 	}
 
 	// The function describing values of the composite type `t`.
@@ -559,6 +575,7 @@ class FmtGen extends TypeSpeller {
 	}
 
 	genBuilder(name, t) {
+		const rt = this.rt();
 		const T = q(this.typeName(t));
 		const m = this.methodFields(t, "x");
 		const u = under(t);
@@ -570,15 +587,16 @@ class FmtGen extends TypeSpeller {
 			map: () => this.mapArg(u, T, m),
 			pointer: () => this.pointerArg(u, T, m, t),
 			func: () =>
-				`fmtrt.Arg{K: fmtrt.KFunc, T: ${T}, Nil: x == nil, Ptr: x${m}}`,
+				`${rt}.Arg{K: ${rt}.KFunc, T: ${T}, Nil: x == nil, Ptr: x${m}}`,
 		}[u.kind];
-		const expr = body ? body() : `fmtrt.Arg{K: fmtrt.KInterface, V: x}`;
+		const expr = body ? body() : `${rt}.Arg{K: ${rt}.KInterface, V: x}`;
 		this.out.push(
-			`func ${name}(x ${this.spell(t)}) fmtrt.Arg {\n\treturn ${expr}\n}`,
+			`func ${name}(x ${this.spell(t)}) ${rt}.Arg {\n\treturn ${expr}\n}`,
 		);
 	}
 
 	structArg(u, T, m, x = "x") {
+		const rt = this.rt();
 		const cases = [];
 		let n = 0;
 		for (const f of u._structFields ?? []) {
@@ -596,8 +614,8 @@ class FmtGen extends TypeSpeller {
 		const field =
 			n === 0
 				? "nil"
-				: `func(i int) (string, fmtrt.Arg) {\n\t\tswitch i {\n${cases.join("\n")}\n\t\t}\n\t\treturn "", fmtrt.Arg{}\n\t}`;
-		return `fmtrt.Arg{K: fmtrt.KStruct, T: ${T}, N: ${n}, Field: ${field}${m}}`;
+				: `func(i int) (string, ${rt}.Arg) {\n\t\tswitch i {\n${cases.join("\n")}\n\t\t}\n\t\treturn "", ${rt}.Arg{}\n\t}`;
+		return `${rt}.Arg{K: ${rt}.KStruct, T: ${T}, N: ${n}, Field: ${field}${m}}`;
 	}
 
 	// A Go expression for the zero value of type `t`. Blank fields hold their
@@ -630,15 +648,17 @@ class FmtGen extends TypeSpeller {
 
 	// A vector prints as its lanes; Lane takes a constant index.
 	simdArg(u, T, m) {
+		const rt = this.rt();
 		const cases = [];
 		for (let i = 0; i < u.lanes; i++)
 			cases.push(
 				`\t\tcase ${i}:\n\t\t\treturn ${this.describe(u.elem, `x.Lane(${i})`)}`,
 			);
-		return `fmtrt.Arg{K: fmtrt.KArray, T: ${T}, N: ${u.lanes}, Elem: func(i int) fmtrt.Arg {\n\t\tswitch i {\n${cases.join("\n")}\n\t\t}\n\t\treturn fmtrt.Arg{}\n\t}${m}}`;
+		return `${rt}.Arg{K: ${rt}.KArray, T: ${T}, N: ${u.lanes}, Elem: func(i int) ${rt}.Arg {\n\t\tswitch i {\n${cases.join("\n")}\n\t\t}\n\t\treturn ${rt}.Arg{}\n\t}${m}}`;
 	}
 
 	elemsArg(kind, u, T, m, len) {
+		const rt = this.rt();
 		const isBytes = u.elem.kind === "basic" && unalias(u.elem.name) === "uint8";
 		const bytes = isBytes
 			? kind === "KSlice"
@@ -646,27 +666,29 @@ class FmtGen extends TypeSpeller {
 				: ", IsBytes: true, Bytes: x[:]"
 			: "";
 		const nil = kind === "KSlice" ? ", Nil: x == nil, Ptr: x" : "";
-		return `fmtrt.Arg{K: fmtrt.${kind}, T: ${T}, N: ${len}${nil}${bytes}, Elem: func(i int) fmtrt.Arg {\n\t\treturn ${this.describe(u.elem, "x[i]")}\n\t}${m}}`;
+		return `${rt}.Arg{K: ${rt}.${kind}, T: ${T}, N: ${len}${nil}${bytes}, Elem: func(i int) ${rt}.Arg {\n\t\treturn ${this.describe(u.elem, "x[i]")}\n\t}${m}}`;
 	}
 
 	mapArg(u, T, m) {
+		const rt = this.rt();
 		const key = this.describe(u.key, "k");
 		const val = this.describe(u.value, "v");
-		return `fmtrt.Arg{K: fmtrt.KMap, T: ${T}, Nil: x == nil, Ptr: x, N: len(x), Entries: func() []fmtrt.Entry {\n\t\tif x == nil {\n\t\t\treturn nil\n\t\t}\n\t\tes := make([]fmtrt.Entry, 0, len(x))\n\t\tfor k, v := range x {\n\t\t\tes = append(es, fmtrt.Entry{Key: ${key}, Val: ${val}})\n\t\t}\n\t\treturn es\n\t}${m}}`;
+		return `${rt}.Arg{K: ${rt}.KMap, T: ${T}, Nil: x == nil, Ptr: x, N: len(x), Entries: func() []${rt}.Entry {\n\t\tif x == nil {\n\t\t\treturn nil\n\t\t}\n\t\tes := make([]${rt}.Entry, 0, len(x))\n\t\tfor k, v := range x {\n\t\t\tes = append(es, ${rt}.Entry{Key: ${key}, Val: ${val}})\n\t\t}\n\t\treturn es\n\t}${m}}`;
 	}
 
 	pointerArg(u, T, m, t) {
+		const rt = this.rt();
 		const k = under(u.base)?.kind;
 		const inner =
 			k === "struct" || k === "array" || k === "slice" || k === "map"
-				? `, Inner: func() fmtrt.Arg {\n\t\treturn ${this.describe(u.base, "*x")}\n\t}`
+				? `, Inner: func() ${rt}.Arg {\n\t\treturn ${this.describe(u.base, "*x")}\n\t}`
 				: "";
 		const boxed = k !== "struct" && k !== "array" ? ", Boxed: true" : "";
 		// The address is the pointer's, whatever its type: a defined pointer
 		// type in an \`any\` is a box of its own, so it is read as the
 		// unnamed pointer it points with.
 		const ptr = t?.kind === "named" ? `(${this.spell(u)})(x)` : "x";
-		return `fmtrt.Arg{K: fmtrt.KPtr, T: ${T}, Nil: x == nil, Ptr: ${ptr}${boxed}${inner}${m}}`;
+		return `${rt}.Arg{K: ${rt}.KPtr, T: ${T}, Nil: x == nil, Ptr: ${ptr}${boxed}${inner}${m}}`;
 	}
 
 	// ── Call sites ──────────────────────────────────────────────
@@ -723,7 +745,10 @@ class FmtGen extends TypeSpeller {
 		name = `${this.prefix}${fn}_${this.wrappers.size}`;
 		this.wrappers.set(sig, name);
 		const params = [];
-		if (prefixType) params.push(`p ${prefixType}`);
+		if (prefixType)
+			params.push(
+				`p ${prefixType === "io.Writer" ? `${this.io()}.Writer` : prefixType}`,
+			);
 		if (isFormatted(fn)) params.push("format string");
 		const args = [];
 		operandTypes.forEach((t, i) => {
@@ -742,9 +767,8 @@ class FmtGen extends TypeSpeller {
 			...args,
 		].join(", ");
 		this.out.push(
-			`func ${name}(${params.join(", ")}) ${RESULT[fn]} {${ENSURE}\n\treturn fmt.${fn}(${callArgs})\n}`,
+			`func ${name}(${params.join(", ")}) ${RESULT[fn]} {${ENSURE}\n\treturn ${this.fmt()}.${fn}(${callArgs})\n}`,
 		);
-		if (prefixType === "io.Writer") this.uses.add("io");
 		return name;
 	}
 
@@ -894,19 +918,20 @@ class FmtGen extends TypeSpeller {
 			);
 		}
 		this.drain();
+		const rt = this.rt();
 		const name = `${this.prefix}value`;
 		this.out.push(
 			[
-				`func ${name}(v any) (fmtrt.Arg, bool) {`,
+				`func ${name}(v any) (${rt}.Arg, bool) {`,
 				"\tswitch x := v.(type) {",
 				...cases,
 				"\tdefault:",
 				"\t\t_ = x",
 				"\t}",
-				"\treturn fmtrt.Arg{}, false",
+				`\treturn ${rt}.Arg{}, false`,
 				"}",
 				"",
-				`var _ = fmtrt.Register(${KEY}, ${name})`,
+				`var _ = ${rt}.Register(${KEY}, ${name})`,
 			].join("\n"),
 		);
 	}
@@ -988,8 +1013,17 @@ function boxesRegisteredKind(programs, checker) {
 // formats its own timings and benchmark results through fmt at run time.
 function collectKindSet(gen, { testing, decodesAny, boxedTypeParam }) {
 	const kinds = new Set();
-	for (const m of gen.out.join("\n").matchAll(/fmtrt\.K([A-Z][A-Za-z]*)/g))
-		kinds.add(`K${m[1]}`);
+	let rt = null;
+	for (const [name, path] of gen.qualifiers) {
+		if (path === RT_PATH) {
+			rt = name;
+			break;
+		}
+	}
+	if (rt) {
+		const re = new RegExp(`\\b${rt}\\.K([A-Z][A-Za-z]*)`, "g");
+		for (const m of gen.out.join("\n").matchAll(re)) kinds.add(`K${m[1]}`);
+	}
 	addBoxedKinds(kinds, gen.programs, gen.checker);
 	addBoxedKinds(kinds, gen.depPrograms, gen.checker);
 	if (decodesAny) {
@@ -1307,11 +1341,11 @@ export function generateFmtFormatters(
 	if (ensureCall) {
 		const lines = [];
 		if (gen.needsLookup)
-			lines.push(`\tfmtrt.Register(${KEY}, ${gen.prefix}value)`);
-		for (const hook of kindHooks) lines.push(`\tfmt.${hook}()`);
+			lines.push(`\t${gen.rt()}.Register(${KEY}, ${gen.prefix}value)`);
+		for (const hook of kindHooks) lines.push(`\t${gen.fmt()}.${hook}()`);
 		gen.out.push(`func ${gen.prefix}ensure() {\n${lines.join("\n")}\n}`);
 	}
-	for (const hook of kindHooks) gen.out.push(`var _ = fmt.${hook}()`);
+	for (const hook of kindHooks) gen.out.push(`var _ = ${gen.fmt()}.${hook}()`);
 	if (gen.out.length === 0 && diagnostics.length === 0) return null;
 	for (const mark of marks) markCall(mark.call, mark);
 	const ensure = ensureCall ? `\n\t${gen.prefix}ensure()` : "";
@@ -1320,19 +1354,9 @@ export function generateFmtFormatters(
 		KEY,
 		JSON.stringify(`${pkgName}:${hash(source)}`),
 	);
-	const imports = new Set(gen.uses);
-	if (
-		body.includes("fmt.Sprint") ||
-		body.includes("fmt.Print") ||
-		body.includes("fmt.Fprint") ||
-		body.includes("fmt.Append") ||
-		body.includes("fmt.Errorf")
-	)
-		imports.add(FMT_PATH);
-	if (kindHooks.length > 0) imports.add(FMT_PATH);
-	if (body.includes("fmtrt.")) imports.add(RT_PATH);
-	for (const p of importsFor(qualifiers)) imports.add(p);
+	const imports = importsFor(qualifiers);
 	// The names the generated file gives the local declaration files' types.
 	const types = new Map([...gen.hostNames].map(([t, name]) => [name, t]));
-	return { body, imports: [...imports], diagnostics, types };
+	const fmtKinds = ["KFloat", "KComplex"].filter((k) => kinds.has(k));
+	return { body, imports, diagnostics, types, fmtKinds };
 }

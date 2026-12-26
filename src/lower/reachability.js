@@ -460,6 +460,13 @@ const REGISTER_RUNTIMES = {
 	RegisterDecoder: "jsonrt",
 };
 
+// The stdlib/fmt registration function for each compiler-registered kind,
+// used when a non-JS (`wasm`) unit boxes a kind that JS `fmt` must format.
+const FMT_KIND_HOOKS = {
+	KFloat: "RegisterFloat$$fmt",
+	KComplex: "RegisterComplex$$fmt",
+};
+
 // The registering call's field of a generated file (`fmtrt.Register(...)` /
 // `fmt.RegisterFloat(...)` / `fmt.RegisterComplex(...)` /
 // `jsonrt.RegisterEncoder(...)` / `jsonrt.RegisterDecoder(...)`), else null.
@@ -492,6 +499,7 @@ export class BuildReach extends StdlibReach {
 		this.units = new Map(units.map((u) => [u.key, indexUnit(u)]));
 		this.queue = [];
 		this.registrations = [];
+		this.extraFmtHooks = new Set();
 		this.typesByBase = null;
 		this.external = new Set(); // names .d.ts and npm imports declare
 		this.goTypes = new Set();
@@ -782,6 +790,24 @@ export class BuildReach extends StdlibReach {
 						)
 					: this._stdReached(REGISTER_RUNTIMES[kind]);
 			if (on) this._item(item);
+		}
+		this._reachCrossTargetFmtKinds();
+	}
+
+	// JS and WASM keep separate fmtrt tables: when JS reaches fmtrt and a
+	// wasm unit in the build can produce a float or complex, JS must also
+	// reach and invoke fmt's registration hook for that kind.
+	_reachCrossTargetFmtKinds() {
+		if (!this._stdReached("fmtrt")) return;
+		for (const u of this.units.values()) {
+			if (u.emitted) continue;
+			for (const k of u.fmtKinds ?? []) {
+				const fn = FMT_KIND_HOOKS[k];
+				if (fn && this.byName.has(fn) && !this.extraFmtHooks.has(fn)) {
+					this.extraFmtHooks.add(fn);
+					this._name(fn);
+				}
+			}
 		}
 	}
 }

@@ -2621,6 +2621,67 @@ func TestLeak(t *testing.T) {
 	);
 });
 
+test("gofront test succeeds on packages declaring fmt or _gf_fmt", async () => {
+	const cases = [
+		[
+			"func fmt",
+			"package a\nfunc fmt() int { return 42 }\n",
+			`package a
+import "testing"
+func TestA(t *testing.T) { if fmt() != 42 { t.Fail() } }
+`,
+		],
+		[
+			"var fmt",
+			"package a\nvar fmt = 42\n",
+			`package a
+import "testing"
+func TestA(t *testing.T) { if fmt != 42 { t.Fail() } }
+`,
+		],
+		[
+			"type fmt",
+			"package a\ntype fmt struct{ X int }\n",
+			`package a
+import "testing"
+func TestA(t *testing.T) { v := fmt{X: 42}; if v.X != 42 { t.Fail() } }
+`,
+		],
+		[
+			"const fmt",
+			"package a\nconst fmt = 42\n",
+			`package a
+import "testing"
+func TestA(t *testing.T) { if fmt != 42 { t.Fail() } }
+`,
+		],
+		[
+			"func fmt and func _gf_fmt",
+			"package a\nfunc fmt() int { return 40 }\nfunc _gf_fmt() int { return 2 }\n",
+			`package a
+import "testing"
+func TestA(t *testing.T) { if fmt()+_gf_fmt() != 42 { t.Fail() } }
+`,
+		],
+	];
+	for (const [label, src, testSrc] of cases) {
+		await withTempDir(
+			{
+				"a.go": src,
+				"a_test.go": testSrc,
+			},
+			async (dir) => {
+				const result = await runTests(dir, { captureOutput: true });
+				assertEqual(
+					result.exitCode,
+					0,
+					`${label}: stderr=${result.stderr}\nstdout=${result.stdout}`,
+				);
+			},
+		);
+	}
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

@@ -2307,3 +2307,298 @@ func main() {}
 		}
 	}
 });
+
+test("hybrid JS<->WASM cross-boundary fmt registration prints floats in both directions", async () => {
+	const cases = [
+		[
+			"JS boxes float -> WASM fmt.Println",
+			{
+				"p/p.go": `//gofront:target wasm
+package p
+import "fmt"
+func Show(v any) { fmt.Println(v) }
+`,
+				"main.go": `//gofront:target js
+package main
+import "./p"
+func main() { p.Show(1.5) }
+`,
+			},
+			"1.5",
+		],
+		[
+			"JS boxes type parameter -> WASM fmt.Println",
+			{
+				"p/p.go": `//gofront:target wasm
+package p
+import "fmt"
+func Show(v any) { fmt.Println(v) }
+`,
+				"main.go": `//gofront:target js
+package main
+import "./p"
+func f[T any](x T) { p.Show(x) }
+func main() { f(1.5) }
+`,
+			},
+			"1.5",
+		],
+		[
+			"JS json.Unmarshal into any -> WASM fmt.Println",
+			{
+				"p/p.go": `//gofront:target wasm
+package p
+import "fmt"
+func Show(v any) { fmt.Println(v) }
+`,
+				"main.go": `//gofront:target js
+package main
+import (
+	"encoding/json"
+	"./p"
+)
+func main() {
+	var v any
+	_ = json.Unmarshal([]byte("1.5"), &v)
+	p.Show(v)
+}
+`,
+			},
+			"1.5",
+		],
+		[
+			"WASM boxes float -> JS sibling fmt.Println",
+			{
+				"p/p.go": `//gofront:target wasm
+package p
+func Get() any { return 1.5 }
+`,
+				"q/q.go": `//gofront:target js
+package q
+import "fmt"
+func Show(v any) { fmt.Println(v) }
+`,
+				"main.go": `//gofront:target js
+package main
+import (
+	"./p"
+	"./q"
+)
+func main() { q.Show(p.Get()) }
+`,
+			},
+			"1.5",
+		],
+		[
+			"WASM json.Unmarshal into any -> JS fmt.Println",
+			{
+				"p/p.go": `//gofront:target wasm
+package p
+import "encoding/json"
+func Get() any {
+	var v any
+	_ = json.Unmarshal([]byte("1.5"), &v)
+	return v
+}
+`,
+				"main.go": `//gofront:target js
+package main
+import (
+	"fmt"
+	"./p"
+)
+func main() { fmt.Println(p.Get()) }
+`,
+			},
+			"1.5",
+		],
+		[
+			"WASM boxes float -> JS package-level var init fmt.Sprint",
+			{
+				"p/p.go": `//gofront:target wasm
+package p
+func Get() any { return 1.5 }
+`,
+				"main.go": `//gofront:target js
+package main
+import (
+	"fmt"
+	"./p"
+)
+var s = fmt.Sprint(p.Get())
+func main() { fmt.Println(s) }
+`,
+			},
+			"1.5",
+		],
+		[
+			"JS helper boxes float -> WASM fmt.Println",
+			{
+				"h/h.go": `//gofront:target js
+package h
+func Get() any { return 1.5 }
+`,
+				"p/p.go": `//gofront:target wasm
+package p
+import "fmt"
+func Show(v any) { fmt.Println(v) }
+`,
+				"main.go": `//gofront:target js
+package main
+import (
+	"./h"
+	"./p"
+)
+func main() { p.Show(h.Get()) }
+`,
+			},
+			"1.5",
+		],
+	];
+	for (const [label, files, want] of cases) {
+		const { lines } = await compileHybridProject(files);
+		assertEqual(lines.join("\n"), want, label);
+	}
+});
+
+test("package-level declarations named fmt, fmtrt or io do not collide with gofront_gen.go imports", async () => {
+	const cases = [
+		[
+			"var fmt + boxed float",
+			(tag) =>
+				`${tag}package main
+var fmt = 1
+func main() {
+	var x any = 1.5
+	println(fmt, x != nil)
+}
+`,
+			"1 true",
+		],
+		[
+			"func fmt + boxed float",
+			(tag) =>
+				`${tag}package main
+func fmt() int { return 7 }
+func main() {
+	var x any = 1.5
+	println(fmt(), x != nil)
+}
+`,
+			"7 true",
+		],
+		[
+			"type fmt + boxed float",
+			(tag) =>
+				`${tag}package main
+type fmt struct{ X int }
+func main() {
+	var x any = 1.5
+	v := fmt{X: 3}
+	println(v.X, x != nil)
+}
+`,
+			"3 true",
+		],
+		[
+			"const fmt + boxed complex",
+			(tag) =>
+				`${tag}package main
+const fmt = 9
+func main() {
+	var x any = 1 + 2i
+	println(fmt, x != nil)
+}
+`,
+			"9 true",
+		],
+		[
+			"var fmt + boxed type parameter",
+			(tag) =>
+				`${tag}package main
+var fmt = 2
+func box[T any](v T) any { return v }
+func main() {
+	println(fmt, box(1.5) != nil)
+}
+`,
+			"2 true",
+		],
+		[
+			"var fmt + json.Unmarshal into any",
+			(tag) =>
+				`${tag}package main
+import "encoding/json"
+var fmt = 4
+func main() {
+	var v any
+	_ = json.Unmarshal([]byte("1.5"), &v)
+	println(fmt, v != nil)
+}
+`,
+			"4 true",
+		],
+		[
+			"aliased fmt import + var fmt",
+			(tag) =>
+				`${tag}package main
+import f "fmt"
+var fmt = 5
+func main() {
+	f.Println(fmt, 1.5)
+}
+`,
+			"5 1.5",
+		],
+		[
+			"var fmt + var _gf_fmt + boxed float",
+			(tag) =>
+				`${tag}package main
+var fmt = 1
+var _gf_fmt = 2
+func main() {
+	var x any = 1.5
+	println(fmt, _gf_fmt, x != nil)
+}
+`,
+			"1 2 true",
+		],
+		[
+			"var fmtrt + fmt.Println",
+			(tag) =>
+				`${tag}package main
+import "fmt"
+var fmtrt = 6
+func main() {
+	fmt.Println(fmtrt, 1.5)
+}
+`,
+			"6 1.5",
+		],
+		[
+			"var io + fmt.Fprintln",
+			(tag) =>
+				`${tag}package main
+import (
+	"bytes"
+	"fmt"
+)
+var io = 8
+func main() {
+	var buf bytes.Buffer
+	fmt.Fprint(&buf, io, " ", 1.5)
+	fmt.Println(buf.String())
+}
+`,
+			"8 1.5",
+		],
+	];
+	for (const [label, makeSrc, want] of cases) {
+		for (const target of ["js", "both", "wasm"]) {
+			const { lines } = await compileHybridProject({
+				"main.go": makeSrc(`//gofront:target ${target}\n`),
+			});
+			assertEqual(lines.join("\n"), want, `${label} (${target})`);
+		}
+	}
+});

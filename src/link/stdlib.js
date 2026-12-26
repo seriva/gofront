@@ -498,6 +498,15 @@ function stdlibChunk(pkg, reach, options, elemAddrTypes, isEmitted) {
 	);
 }
 
+function stdlibChunkLines(pkg, js, reach) {
+	if (js === "") return [];
+	const code = js.split("\n");
+	if (pkg.importPath === "fmt" && reach.extraFmtHooks.size > 0) {
+		for (const fn of reach.extraFmtHooks) code.push(`${fn}();`);
+	}
+	return code;
+}
+
 // The names the dead-declaration sweep keeps whatever references them:
 // `main`, the test driver's `GofrontRunTests` (the harness calls it from
 // outside the bundle), the names a host calls by name (`jsRoots`), and the
@@ -582,7 +591,7 @@ function spliceStdlibJs(merged, options) {
 			const pkg = options.stdlibCache.get(path);
 			const chunk = stdlibChunk(pkg, reach, options, elemAddrTypes, emitted);
 			for (const h of chunk.helpers) helpers.add(h);
-			place(chunk.js === "" ? [] : chunk.js.split("\n"));
+			place(stdlibChunkLines(pkg, chunk.js, reach));
 			continue;
 		}
 		const chunk = spliceUserChunk(
@@ -638,6 +647,7 @@ export function finishStdlibJs(merged, options, unit) {
 		emitted: unit.emitTarget !== "wasm",
 		emitter: unit.emitter,
 		elemAddrTypes: unit.elemAddrTypes ?? [],
+		fmtKinds: unit.fmtKinds ?? [],
 		renamedTypes: unit.link.renamedTypes,
 		renamedValues: unit.link.renamedValues,
 	});
@@ -788,6 +798,7 @@ export function checkGeneratedGo(
 	restoreRenamedTypes(ast.decls);
 	ast._source = source;
 	ast._generated = true;
+	ast._fmtKinds = [...new Set(parts.flatMap((p) => p.fmtKinds ?? []))];
 	for (const d of ast.decls) d._generated = true;
 	ast._localQualifiers = locals.map((l) => l.alias);
 	ast._path = join(dirname(programs[0]._path ?? "."), filename);

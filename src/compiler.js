@@ -1597,6 +1597,14 @@ function compileOwnUnit(ctx) {
 		elemAddrTypes: [
 			...elementAddressTypes(programs.map((p) => p.decls)),
 		].sort(),
+		fmtKinds: [
+			...new Set([
+				...codecs.flatMap((c) => c._fmtKinds ?? []),
+				...(driver || (options.isTest && !options.isDependency)
+					? ["KFloat", "KComplex"]
+					: []),
+			]),
+		],
 		rootPrograms,
 		link,
 		codecs,
