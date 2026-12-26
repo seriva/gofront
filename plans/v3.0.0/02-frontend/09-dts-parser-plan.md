@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [02-types-model-plan.md](02-types-model-plan.md) (`internal/types` with `.d.ts` marks), [03-stdlib-type-tables-plan.md](03-stdlib-type-tables-plan.md) (`internal/types/stdlib`), and [06-go-decls-templ-parser-and-parity-plan.md](06-go-decls-templ-parser-and-parity-plan.md) (`internal/parser` + `go-frontend-parity.js`). Split from the original `07-dts-parser-and-resolver-plan.md` so every task is ≤115 JS code LOC for `Qwen4 A3B` with zero forward-dependency compile breaks. Prerequisite for [07b-package-resolver-plan.md](07b-package-resolver-plan.md) and [01-checker-constants-scopes-and-operators-plan.md](../03-checker/01-checker-constants-scopes-and-operators-plan.md). Re-audited 2026-12-26 on `383e69e2`: ports `src/dts-parser.js` (1,325L). **Model tier:** Qwen4.  
+**Related:** Follows [02-types-model-plan.md](02-types-model-plan.md) (`internal/types` with `.d.ts` marks), [03-stdlib-type-tables-plan.md](03-stdlib-type-tables-plan.md) (`internal/types/stdlib`), and [08-go-decls-templ-parser-and-parity-plan.md](08-go-decls-templ-parser-and-parity-plan.md) (`internal/parser` + `go-frontend-parity.js`). Split from the original `07-dts-parser-and-resolver-plan.md` so every task is ≤115 JS code LOC for `Qwen4 A3B` with zero forward-dependency compile breaks. Prerequisite for [10-package-resolver-plan.md](10-package-resolver-plan.md) and [01-checker-constants-scopes-and-operators-plan.md](../03-checker/01-checker-constants-scopes-and-operators-plan.md). Re-audited 2026-12-26 on `383e69e2`: ports `src/dts-parser.js` (1,325L). **Model tier:** Qwen4.  
 **Release note:** None — internal port with no user-visible change until the Go compiler ships ([03-go-only-cutover-and-v3-release-plan.md](../08-release/03-go-only-cutover-and-v3-release-plan.md)); no task of this plan touches `CHANGELOG.md`.  
 
 ---
@@ -23,7 +23,7 @@ Build `internal/dts` (character scanner, skip helpers, type expressions, declara
 | Category | Rule | Examples / Members | Reason (Excluded rows) |
 |---|---|---|---|
 | **In scope: core** | `.d.ts` scanner, parser, merger, qualifier, declaration packages, `MarshalParityJSON`, `"parseDts"` RPC + `.d.ts` parity test | `internal/dts/`, `internal/daemon/handlers.go`, `test/unit/go-frontend-parity.js`, `test/unit/compiler/go-frontend-parity.test.js` | |
-| **Excluded: deferred** | `internal/resolver` (`FileStamp`, `IMPORT_TARGET_RULES`, npm resolution, import binding) | [07b-package-resolver-plan.md](07b-package-resolver-plan.md) | Split so both plans stay crisp and ≤15 tasks |
+| **Excluded: deferred** | `internal/resolver` (`FileStamp`, `IMPORT_TARGET_RULES`, npm resolution, import binding) | [10-package-resolver-plan.md](10-package-resolver-plan.md) | Split so both plans stay crisp and ≤15 tasks |
 
 ---
 

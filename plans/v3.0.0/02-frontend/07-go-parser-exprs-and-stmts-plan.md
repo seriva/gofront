@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [05a-go-parser-types-and-signatures-plan.md](05a-go-parser-types-and-signatures-plan.md) (`internal/parser` foundation, tags, types, signatures). Split from the original `05-go-parser-core-plan.md` so every task is ≤125 JS code LOC for `Qwen4 A3B` and `parsePrimary` lands before `parseExpr`. Prerequisite for [06-go-decls-templ-parser-and-parity-plan.md](06-go-decls-templ-parser-and-parity-plan.md). Re-audited 2026-12-26 on `383e69e2`: ports `src/parser/{expressions,type-param-split,statements}.js`. **Model tier:** Qwen4.  
+**Related:** Follows [06-go-parser-types-and-signatures-plan.md](06-go-parser-types-and-signatures-plan.md) (`internal/parser` foundation, tags, types, signatures). Split from the original `05-go-parser-core-plan.md` so every task is ≤125 JS code LOC for `Qwen4 A3B` and `parsePrimary` lands before `parseExpr`. Prerequisite for [08-go-decls-templ-parser-and-parity-plan.md](08-go-decls-templ-parser-and-parity-plan.md). Re-audited 2026-12-26 on `383e69e2`: ports `src/parser/{expressions,type-param-split,statements}.js`. **Model tier:** Qwen4.  
 **Release note:** None — internal port with no user-visible change until the Go compiler ships ([03-go-only-cutover-and-v3-release-plan.md](../08-release/03-go-only-cutover-and-v3-release-plan.md)); no task of this plan touches `CHANGELOG.md`.  
 
 ---
@@ -23,7 +23,7 @@ Complete expression parsing (`parsePrimary` before `parseExpr`), bracket-list ge
 | Category | Rule | Examples / Members | Reason (Excluded rows) |
 |---|---|---|---|
 | **In scope: core** | Primary & composite-lit expressions, operator precedence, bracket lists, calls (`CallExpr.Spread`), `type_param_split`, blocks/if/simple/for/switch statements | `internal/parser/{expressions_primary,expressions,brackets,calls,type_param_split,type_param_split_shape,statements,statements_simple,statements_for,statements_switch}.go`, `stubs.go` | |
-| **Excluded: deferred** | Declarations, `.templ` parser, `stubs.go` deletion, `"parse"` RPC & full corpus AST parity gate | [06-go-decls-templ-parser-and-parity-plan.md](06-go-decls-templ-parser-and-parity-plan.md) | Lands right after this plan |
+| **Excluded: deferred** | Declarations, `.templ` parser, `stubs.go` deletion, `"parse"` RPC & full corpus AST parity gate | [08-go-decls-templ-parser-and-parity-plan.md](08-go-decls-templ-parser-and-parity-plan.md) | Lands right after this plan |
 
 ---
 
@@ -42,8 +42,8 @@ Baseline commit: `main` `383e69e2` (tag `2.3.0`, 2026-12-26).
 ## Approach
 
 ### 1. Architecture & Design Decisions
-- Every task removes the stubs it implements from `internal/parser/stubs.go` (in particular, Task 12 removes `parseSwitch` from `stubs.go`). Remaining declaration and `.templ` stubs are deleted by `02-frontend/06` Task 6.
-- Pre-`02-frontend/06` tests drive unexported entry points (`p.parseExpr(0, false)`, `p.parseStmt()`, etc.) via `newTestParser(src)`.
+- Every task removes the stubs it implements from `internal/parser/stubs.go` (in particular, Task 12 removes `parseSwitch` from `stubs.go`). Remaining declaration and `.templ` stubs are deleted by `02-frontend/08` Task 6.
+- Pre-`02-frontend/08` tests drive unexported entry points (`p.parseExpr(0, false)`, `p.parseStmt()`, etc.) via `newTestParser(src)`.
 
 ### 2. Invariants & Safety Bounds
 - `internal/parser` at layer 6 → `internal/lexer` (7), `internal/ast`, `internal/token`, `internal/jscompat` (8).

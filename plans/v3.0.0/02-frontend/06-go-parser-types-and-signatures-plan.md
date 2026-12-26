@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [01-tokens-and-ast-plan.md](01-tokens-and-ast-plan.md) (`internal/token`, `internal/ast`), [04a-go-lexer-plan.md](04a-go-lexer-plan.md), and [04b-templ-lexer-plan.md](04b-templ-lexer-plan.md) (`internal/lexer`). Split from the original `05-go-parser-core-plan.md` so every task is ≤118 JS code LOC for `Qwen4 A3B`. Prerequisite for [05b-go-parser-exprs-and-stmts-plan.md](05b-go-parser-exprs-and-stmts-plan.md) and [06-go-decls-templ-parser-and-parity-plan.md](06-go-decls-templ-parser-and-parity-plan.md). Re-audited 2026-12-26 on `383e69e2`: ports `src/parser/{index,import-specs,struct-tag,types,type-expr}.js` plus `src/parser/declarations.js:120-298`. **Model tier:** Qwen4.  
+**Related:** Follows [01-tokens-and-ast-plan.md](01-tokens-and-ast-plan.md) (`internal/token`, `internal/ast`), [04-go-lexer-plan.md](04-go-lexer-plan.md), and [05-templ-lexer-plan.md](05-templ-lexer-plan.md) (`internal/lexer`). Split from the original `05-go-parser-core-plan.md` so every task is ≤118 JS code LOC for `Qwen4 A3B`. Prerequisite for [07-go-parser-exprs-and-stmts-plan.md](07-go-parser-exprs-and-stmts-plan.md) and [08-go-decls-templ-parser-and-parity-plan.md](08-go-decls-templ-parser-and-parity-plan.md). Re-audited 2026-12-26 on `383e69e2`: ports `src/parser/{index,import-specs,struct-tag,types,type-expr}.js` plus `src/parser/declarations.js:120-298`. **Model tier:** Qwen4.  
 **Release note:** None — internal port with no user-visible change until the Go compiler ships ([03-go-only-cutover-and-v3-release-plan.md](../08-release/03-go-only-cutover-and-v3-release-plan.md)); no task of this plan touches `CHANGELOG.md`.  
 
 ---
@@ -24,8 +24,8 @@ Build the first half of `internal/parser`: `ParseError` (both formats, with `Has
 |---|---|---|---|
 | **In scope: core** | Parser foundation, `stubs.go` for unported productions, package/imports, `ImportSpecs`/`ImportAliases`, struct/JSON tags, type syntax + `exprToTypeNode`, function signatures | `internal/parser/{parser,stubs,import_specs,struct_tag,types,types_struct,types_iface,type_expr,signatures}.go` | |
 | **Excluded: runtime / platform** | Using `go/parser` directly | GoFront supports `async`/`await`, `.templ`, `css`, and GoFront-specific error wording | Custom recursive-descent parser guarantees exact AST/diagnostic parity |
-| **Excluded: deferred** | Expressions, bracket/generic disambiguation, `type_param_split`, statements | [05b-go-parser-exprs-and-stmts-plan.md](05b-go-parser-exprs-and-stmts-plan.md) | Split so every task stays ≤118 JS code LOC |
-| **Excluded: deferred** | Remaining declarations (`declarations.js:1-119,299-483`), `.templ` parser, `stubs.go` deletion, `"parse"` RPC & AST parity gate | [06-go-decls-templ-parser-and-parity-plan.md](06-go-decls-templ-parser-and-parity-plan.md) | Lands after `05b` |
+| **Excluded: deferred** | Expressions, bracket/generic disambiguation, `type_param_split`, statements | [07-go-parser-exprs-and-stmts-plan.md](07-go-parser-exprs-and-stmts-plan.md) | Split so every task stays ≤118 JS code LOC |
+| **Excluded: deferred** | Remaining declarations (`declarations.js:1-119,299-483`), `.templ` parser, `stubs.go` deletion, `"parse"` RPC & AST parity gate | [08-go-decls-templ-parser-and-parity-plan.md](08-go-decls-templ-parser-and-parity-plan.md) | Lands after `07` |
 | **Excluded: deferred** | `isPackageMemberRef` (`src/parser/import-specs.js:36`) | Callers `src/lower/errors-as.js`, `src/lower/fmt-formatters.js`, `src/lower/json-codecs.js` | Reads checker types; ports in `04-lowering/01` |
 
 ---
@@ -88,7 +88,7 @@ type JSONTag struct {
 func ParseStructTag(raw string) StructTag
 func ParseJSONTag(raw string) JSONTag
 ```
-- Productions not yet ported live in `internal/parser/stubs.go` returning `ParseError{Message: "not yet ported: <production>"}`; each task removes the stubs it implements, and `02-frontend/06` Task 6 deletes `stubs.go`.
+- Productions not yet ported live in `internal/parser/stubs.go` returning `ParseError{Message: "not yet ported: <production>"}`; each task removes the stubs it implements, and `02-frontend/08` Task 6 deletes `stubs.go`.
 
 ### 2. Invariants & Safety Bounds
 - `internal/parser` at layer 6 → `internal/lexer` (7), `internal/ast`, `internal/token`, `internal/jscompat` (8).
@@ -119,7 +119,7 @@ Line ranges cite the JS functions each task ports; sizes are JS code lines (comm
   - Done when: `go test -v ./internal/parser -run Types` passes
 - [ ] Task 5: slice/array/map/func types (`src/parser/types.js:119-156`, ~31 code LOC) + `exprToTypeNode` (`src/parser/type-expr.js`, ~47 code LOC)
   - Files: `internal/parser/types.go`, `internal/parser/type_expr.go`, `internal/parser/stubs.go`
-  - Test: `internal/parser/types_test.go` (`[]T`, `[...]T`, `map[K]V`, every `exprToTypeNode` conversion case from `test/unit/parser/type-args.test.js`; `func` types tested in Task 9, `[N]T` and generic `T[int]` in `05b`)
+  - Test: `internal/parser/types_test.go` (`[]T`, `[...]T`, `map[K]V`, every `exprToTypeNode` conversion case from `test/unit/parser/type-args.test.js`; `func` types tested in Task 9, `[N]T` and generic `T[int]` in `07`)
   - Done when: `go test -v ./internal/parser -run Types` passes
 - [ ] Task 6: struct types (`parseStructType`: `src/parser/types.js:157-295`, ~118 code LOC)
   - Files: `internal/parser/types_struct.go`, `internal/parser/stubs.go`
@@ -135,5 +135,5 @@ Line ranges cite the JS functions each task ports; sizes are JS code lines (comm
   - Done when: `go test -v ./internal/parser -run 'Types|Signatures'` passes
 - [ ] Task 9: return types with cycle-free `NamedReturns` (`parseReturnType`: `src/parser/declarations.js:231-298`, ~57 code LOC)
   - Files: `internal/parser/signatures.go`, `internal/parser/stubs.go`
-  - Test: `internal/parser/signatures_test.go` (`func` types, every case of `test/unit/parser/constraint-elements.test.js` incl. `interface{ *T; Inc() }`, named/multiple/single-named results; generic result `Box[int]` tested in `05b`)
+  - Test: `internal/parser/signatures_test.go` (`func` types, every case of `test/unit/parser/constraint-elements.test.js` incl. `interface{ *T; Inc() }`, named/multiple/single-named results; generic result `Box[int]` tested in `07`)
   - Done when: `go test -race -count=5 -v ./internal/parser`, `node scripts/check-go-layers.js`, and `npm run check` pass

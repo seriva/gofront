@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [04a-go-lexer-plan.md](04a-go-lexer-plan.md) (`internal/lexer` Go lexer + `"tokenize"` RPC) and [03-stdlib-type-tables-plan.md](03-stdlib-type-tables-plan.md) (shared `go-lexer-parity.test.js`). Split from the original `04-go-and-templ-lexer-plan.md` so every task is ≤106 JS code LOC for `Qwen4 A3B`. Prerequisite for [05a-go-parser-types-and-signatures-plan.md](05a-go-parser-types-and-signatures-plan.md) and [06-go-decls-templ-parser-and-parity-plan.md](06-go-decls-templ-parser-and-parity-plan.md). Re-audited 2026-12-26 on `383e69e2`: ports `src/lexer/templ-lexer.js` (1,178L). User decision 2026-12-20: Go `TemplLexer` reproduces the JS fragment-relative error position (JS bug logged in `plans/follow-ups.md`). **Model tier:** Qwen4.  
+**Related:** Follows [04-go-lexer-plan.md](04-go-lexer-plan.md) (`internal/lexer` Go lexer + `"tokenize"` RPC) and [03-stdlib-type-tables-plan.md](03-stdlib-type-tables-plan.md) (shared `go-lexer-parity.test.js`). Split from the original `04-go-and-templ-lexer-plan.md` so every task is ≤106 JS code LOC for `Qwen4 A3B`. Prerequisite for [06-go-parser-types-and-signatures-plan.md](06-go-parser-types-and-signatures-plan.md) and [08-go-decls-templ-parser-and-parity-plan.md](08-go-decls-templ-parser-and-parity-plan.md). Re-audited 2026-12-26 on `383e69e2`: ports `src/lexer/templ-lexer.js` (1,178L). User decision 2026-12-20: Go `TemplLexer` reproduces the JS fragment-relative error position (JS bug logged in `plans/follow-ups.md`). **Model tier:** Qwen4.  
 **Release note:** None — internal groundwork for the Go compiler with no user-visible change (the v3.0.0 entry is written by `08-release/03`).  
 
 ---
@@ -25,7 +25,7 @@ Build `TokenizeTempl` in `internal/lexer` with exact token, UTF-16 column, gap-r
 | **In scope: core** | `TemplLexer` (Go regions, HTML, tags/attrs, gaps, raw `<script>`/`<style>`, CSS, expressions/control flow), `isTempl: true` in `tokenize` daemon RPC, `.templ` lexer parity tests | `internal/lexer/templ_*.go`, `internal/daemon/handlers.go`, `test/unit/compiler/go-lexer-parity.test.js` | |
 | **In scope: core** | JS quirks reproduced exactly so parity holds; real JS bugs are logged in `plans/follow-ups.md`, never fixed only in Go | Go-fragment lex errors in `.templ` keep fragment-relative positions; `TEMPL_KW`/`CSS_KW` stamped after the keyword | |
 | **Excluded: runtime / platform** | Using RE2 lookarounds | Hand-written `htmlTagStartAt(src, j)` replaces `HTML_TAG_START` (`\s+>(?![>=])`) | RE2 rejects negative lookaheads |
-| **Excluded: deferred** | Parsing `.templ`/`css` and type-checking | `02-frontend/05a–07b` and `03-checker` | Lexer parity lands first |
+| **Excluded: deferred** | Parsing `.templ`/`css` and type-checking | `02-frontend/06–10` and `03-checker` | Lexer parity lands first |
 
 ---
 
@@ -53,7 +53,7 @@ package lexer
 // filename "" maps to JS omitted/undefined filename ("<templ>"); note JS new TemplLexer(src, "") emits ":L:C: ...".
 func TokenizeTempl(src, filename string) ([]token.Token, *ast.Directives, *LexError)
 ```
-Daemon RPC (`internal/daemon/handlers.go`): extend `"tokenize"` from `04a-go-lexer-plan.md` to dispatch `isTempl: true` → `TokenizeTempl(params.Source, params.Filename)`.
+Daemon RPC (`internal/daemon/handlers.go`): extend `"tokenize"` from `04-go-lexer-plan.md` to dispatch `isTempl: true` → `TokenizeTempl(params.Source, params.Filename)`.
 
 ### 2. Invariants & Safety Bounds
 - `internal/lexer` at layer 7 → `internal/token`, `internal/ast`, `internal/jscompat` at layer 8.

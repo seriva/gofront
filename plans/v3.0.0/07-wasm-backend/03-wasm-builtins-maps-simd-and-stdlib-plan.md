@@ -53,7 +53,7 @@ Baseline commit: `main` `383e69e2` (tag `2.3.0`, 2026-12-26; after `05-hardening
 
 ### 3. Edge Cases & Error Handling
 - Unhashable dynamic map keys trap with Go's wording.
-- `gofront/shared` rejected in `both` packages by `02-frontend/07b`'s `IMPORT_TARGET_RULES`.
+- `gofront/shared` rejected in `both` packages by `02-frontend/10`'s `IMPORT_TARGET_RULES`.
 
 ---
 

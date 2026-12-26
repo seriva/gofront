@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [01-tokens-and-ast-plan.md](01-tokens-and-ast-plan.md) (`internal/token`, `internal/ast`) and [03-stdlib-type-tables-plan.md](03-stdlib-type-tables-plan.md) (shared `go-lexer-parity.test.js`). Split from the original `04-go-and-templ-lexer-plan.md` so every task is ≤115 JS code LOC for `Qwen4 A3B`. Prerequisite for [04b-templ-lexer-plan.md](04b-templ-lexer-plan.md) and [05a-go-parser-types-and-signatures-plan.md](05a-go-parser-types-and-signatures-plan.md). Re-audited 2026-12-26 on `383e69e2`: ports `src/lexer/lexer.js` (919L, post-[06-hardening-2-plan.md](../../v2.3.0/06-hardening-2-plan.md)). User decision 2026-12-20: `Directives` mirrors the JS lexer exactly (no `BuildTags`/`Comments`). **Model tier:** Qwen4.  
+**Related:** Follows [01-tokens-and-ast-plan.md](01-tokens-and-ast-plan.md) (`internal/token`, `internal/ast`) and [03-stdlib-type-tables-plan.md](03-stdlib-type-tables-plan.md) (shared `go-lexer-parity.test.js`). Split from the original `04-go-and-templ-lexer-plan.md` so every task is ≤115 JS code LOC for `Qwen4 A3B`. Prerequisite for [05-templ-lexer-plan.md](05-templ-lexer-plan.md) and [06-go-parser-types-and-signatures-plan.md](06-go-parser-types-and-signatures-plan.md). Re-audited 2026-12-26 on `383e69e2`: ports `src/lexer/lexer.js` (919L, post-[06-hardening-2-plan.md](../../v2.3.0/06-hardening-2-plan.md)). User decision 2026-12-20: `Directives` mirrors the JS lexer exactly (no `BuildTags`/`Comments`). **Model tier:** Qwen4.  
 **Release note:** None — internal groundwork for the Go compiler with no user-visible change (the v3.0.0 entry is written by `08-release/03`).  
 
 ---
@@ -26,8 +26,8 @@ Build the Go lexer (`Tokenize`) in `internal/lexer` with exact token, directive,
 | **In scope: core** | Canonical numeric literal text (`src/lexer/lexer.js:507-695,793-797,894-907`) | `017`→`INT:"0o17"`, `0_17`→`INT:"0o17"`, `00`→`INT:"0"`, `08.5`→`FLOAT:"8.5"`, `09e2`→`FLOAT:"9e2"`, `017i`→`IMAG:"17"`, `08i`→`IMAG:"8"`, `08`/`0_8` → `invalid digit '8' in octal literal` at the bad digit (`col + bad.index`), `raw` set on every numeric token (excl. rune literals) | |
 | **In scope: core** | JS quirks reproduced exactly so parity holds; real JS bugs among them are logged in `plans/follow-ups.md`, never fixed only in Go | Astral rune literal advances `Col` by 1 | |
 | **Excluded: runtime / platform** | Using `go/scanner` or RE2 lookarounds / sticky flags | Custom lexer keeps `async`/`await`, `//gofront:*`, UTF-16 columns, byte-loop leading-zero trim, and hand-written `GO_STRING_PIECE` scan | Go's scanner counts bytes and RE2 rejects lookarounds and `/y` |
-| **Excluded: deferred** | `.templ` lexer (`TokenizeTempl`) and `isTempl: true` parity | [04b-templ-lexer-plan.md](04b-templ-lexer-plan.md) | Split so every task stays ≤115 JS code LOC |
-| **Excluded: deferred** | Parsing and type-checking | `02-frontend/05a–07b` and `03-checker` | Lexer parity lands first |
+| **Excluded: deferred** | `.templ` lexer (`TokenizeTempl`) and `isTempl: true` parity | [05-templ-lexer-plan.md](05-templ-lexer-plan.md) | Split so every task stays ≤115 JS code LOC |
+| **Excluded: deferred** | Parsing and type-checking | `02-frontend/06–10` and `03-checker` | Lexer parity lands first |
 
 ---
 
@@ -78,7 +78,7 @@ Numeric text matching `src/lexer/lexer.js:507-695,793-797,894-907`:
 - `_` dropped; prefix letter case kept; `Raw` set on every numeric token (incl. leading-dot `.5`/`.5i`, excl. rune literals); hex floats → `jscompat.FormatNumber(mantissa * 2**exp)`.
 
 #### B. Daemon RPC (`internal/daemon/handlers.go`)
-- `"tokenize"`: params `{"source": string, "filename": string, "isTempl": bool}` → `{"tokens": <token.MarshalParityJSON>, "directives": <ast.MarshalDirectivesJSON> | null}`, or `RPCError{Kind: "CompileError", Message: <LexError.Text>, Diagnostics: [{file, line, col, message}]}`. This plan implements `isTempl: false`; `04b-templ-lexer-plan.md` adds `isTempl: true`.
+- `"tokenize"`: params `{"source": string, "filename": string, "isTempl": bool}` → `{"tokens": <token.MarshalParityJSON>, "directives": <ast.MarshalDirectivesJSON> | null}`, or `RPCError{Kind: "CompileError", Message: <LexError.Text>, Diagnostics: [{file, line, col, message}]}`. This plan implements `isTempl: false`; `05-templ-lexer-plan.md` adds `isTempl: true`.
 
 `test/unit/compiler/go-lexer-parity.test.js` calls `"tokenize"` through `01-prep/04`'s `callGoSync`, builds the same JSON from JS `Lexer` (sorting `Map` side channels by line), and diffs them.
 

@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [02-types-model-plan.md](02-types-model-plan.md) (`internal/types`). Prerequisite for [07a-dts-parser-plan.md](07a-dts-parser-plan.md), [07b-package-resolver-plan.md](07b-package-resolver-plan.md), and `03-checker/01` (universe registration). Re-audited 2026-12-26 on `383e69e2`. Ports `src/typechecker/types.js:53-425` (host/registry tables, incl. 13 new `NATIVES` from `07-runtime-speed-size`) and `src/typechecker/stdlib/` (5 files, 1,542L) into `internal/types/stdlib` as pure ordered data plus the `stdlibTables` daemon RPC parity gate. **Model tier:** Qwen4.  
+**Related:** Follows [02-types-model-plan.md](02-types-model-plan.md) (`internal/types`). Prerequisite for [09-dts-parser-plan.md](09-dts-parser-plan.md), [10-package-resolver-plan.md](10-package-resolver-plan.md), and `03-checker/01` (universe registration). Re-audited 2026-12-26 on `383e69e2`. Ports `src/typechecker/types.js:53-425` (host/registry tables, incl. 13 new `NATIVES` from `07-runtime-speed-size`) and `src/typechecker/stdlib/` (5 files, 1,542L) into `internal/types/stdlib` as pure ordered data plus the `stdlibTables` daemon RPC parity gate. **Model tier:** Qwen4.  
 **Release note:** None — internal groundwork for the Go compiler with no user-visible change (the v3.0.0 entry is written by `08-release/03`).  
 
 ---
@@ -36,7 +36,7 @@ Baseline commit: `main` `383e69e2` (tag `2.3.0`, 2026-12-26; original probes on 
 | Source sizes | `src/typechecker/types.js:53-425` (host/registry tables); `src/typechecker/stdlib/`: `excluded.js` 904L (≈650L member-reason data `:160-816`), `web.js` 367L, `simd.js` 139L, `shared.js` 70L, `index.js` 62L (1,542L total) | `wc -l src/typechecker/stdlib/*.js` |
 | Stdlib setup & built-in namespaces | `setupGlobals` (`src/typechecker/stdlib/index.js:24-62`) registers 90 entries (`59` `var` [18 `ES_BUILTIN_GLOBALS` + 41 web globals], `18` `builtin`, and `13` `type` web defs via `globals.defineType` in `web.js:317-323,365-366`), and **returns** a `Map` of built-in namespaces (`"gofront/shared"` from `setupSharedGlobals()`, `"gofront/simd"` from `setupSimdGlobals(sharedNs)`). Post-`05-hardening`, `shared` and `simd` are NOT bound in the universe or `types` map — files bind them on import via `_builtinPath` (`src/typechecker/stdlib/{shared,simd}.js`) | Probe of `setupGlobals` (`{ var: 59, builtin: 18, type: 13 }`); read of `src/typechecker/stdlib/{index,shared,simd,web}.js` |
 | Table counts | `INTRINSICS` has **44** entries (`src/typechecker/types.js:244-316`, incl. `os_write` and `testing_capture_begin`/`testing_capture_end` from `06-hardening-2`), `NATIVES` **97** (`:337-424`, incl. 13 `07-runtime-speed-size` additions at `:376-394`: 9 `strings.builder*` + 4 `strconv.*` [`Itoa`, `FormatInt`, `FormatUint`, `AppendInt`]), `STDLIB_PACKAGES` 2, `EXCLUDED_STDLIB_PACKAGES` 141, `EXCLUDED_STDLIB_MEMBERS` 611 | Node probe of `src/typechecker/types.js` and `src/typechecker/stdlib/excluded.js` |
-| `plan-paths.test.js` exemption | `test/unit/compiler/plan-paths.test.js` exempts `test/unit/compiler/go-lexer-parity.test.js` in `02-frontend/03`, `02-frontend/04a`, and `02-frontend/04b`; Task 15 must delete all three entries when creating the file or `npm test` fails | Read of `test/unit/compiler/plan-paths.test.js:157-167` |
+| `plan-paths.test.js` exemption | `test/unit/compiler/plan-paths.test.js` exempts `test/unit/compiler/go-lexer-parity.test.js` in `02-frontend/03`, `02-frontend/04`, and `02-frontend/05`; Task 15 must delete all three entries when creating the file or `npm test` fails | Read of `test/unit/compiler/plan-paths.test.js:157-167` |
 
 ---
 
@@ -150,6 +150,6 @@ Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01
   - Test: `internal/daemon/handlers_test.go` (verifying JSON keys, table counts, `builtinNamespaces`, determinism `-count=5`)
   - Done when: `go test -race -count=5 ./internal/daemon` passes
 - [ ] Task 15: JS parity test (stdlib tables section) and `plan-paths.test.js` exemption cleanup
-  - Files: `test/unit/compiler/go-lexer-parity.test.js`, `test/unit/compiler/plan-paths.test.js` (remove `test/unit/compiler/go-lexer-parity.test.js` from `EXEMPT` for `02-frontend/03`, `02-frontend/04a`, and `02-frontend/04b`)
+  - Files: `test/unit/compiler/go-lexer-parity.test.js`, `test/unit/compiler/plan-paths.test.js` (remove `test/unit/compiler/go-lexer-parity.test.js` from `EXEMPT` for `02-frontend/03`, `02-frontend/04`, and `02-frontend/05`)
   - Test: `node test/unit/run.js compiler/go-lexer-parity.test.js compiler/plan-paths.test.js` (every table of *Done means* item 2 incl. `builtinNamespaces`, JS side read from `src/typechecker/types.js` and `src/typechecker/stdlib/` with a recording stub scope for `setupGlobals`)
   - Done when: zero table diffs, `plan-paths.test.js` passes, and `node scripts/check-go-layers.js` passes

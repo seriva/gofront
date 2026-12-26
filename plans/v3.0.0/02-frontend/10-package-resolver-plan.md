@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [07a-dts-parser-plan.md](07a-dts-parser-plan.md) (`internal/dts`). Split from the original `07-dts-parser-and-resolver-plan.md` so every task is ≤122 JS code LOC for `Qwen4 A3B`. Prerequisite for [01-checker-constants-scopes-and-operators-plan.md](../03-checker/01-checker-constants-scopes-and-operators-plan.md); [02-linking-caches-and-compiler-dag-plan.md](../04-lowering/02-linking-caches-and-compiler-dag-plan.md) owns the package-target scan (`src/compiler.js:1027-1053`). Re-audited 2026-12-26 on `383e69e2`: ports `src/resolver.js` (303L), `src/file-stamp.js` (14L), and `src/link/import-errors.js` (163L, ported into `internal/resolver` to avoid a link↔resolver cycle). **Model tier:** Qwen4.  
+**Related:** Follows [09-dts-parser-plan.md](09-dts-parser-plan.md) (`internal/dts`). Split from the original `07-dts-parser-and-resolver-plan.md` so every task is ≤122 JS code LOC for `Qwen4 A3B`. Prerequisite for [01-checker-constants-scopes-and-operators-plan.md](../03-checker/01-checker-constants-scopes-and-operators-plan.md); [02-linking-caches-and-compiler-dag-plan.md](../04-lowering/02-linking-caches-and-compiler-dag-plan.md) owns the package-target scan (`src/compiler.js:1027-1053`). Re-audited 2026-12-26 on `383e69e2`: ports `src/resolver.js` (303L), `src/file-stamp.js` (14L), and `src/link/import-errors.js` (163L, ported into `internal/resolver` to avoid a link↔resolver cycle). **Model tier:** Qwen4.  
 **Release note:** None — internal port with no user-visible change until the Go compiler ships ([03-go-only-cutover-and-v3-release-plan.md](../08-release/03-go-only-cutover-and-v3-release-plan.md)); no task of this plan touches `CHANGELOG.md`.  
 
 ---

@@ -13,7 +13,7 @@ Build `internal/lower` using an exhaustive typed Go AST walker (replacing dynami
 
 **Done means:**
 - `go test -race -count=5 ./internal/lower/...` passes with deterministic reachability/DCE/synthesis outputs.
-- All generated `fmt`, `encoding/json`, and `errors.As` Go snippets parse and check cleanly with `02-frontend/05a–07b` and `03-checker` packages.
+- All generated `fmt`, `encoding/json`, and `errors.As` Go snippets parse and check cleanly with `02-frontend/06–10` and `03-checker` packages.
 - `node scripts/check-go-layers.js` and `npm run check` pass.
 
 ---
