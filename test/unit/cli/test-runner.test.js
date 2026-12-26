@@ -454,6 +454,33 @@ func TestHello(t *testing.T) {
 	);
 });
 
+test("runTests passes when a test build formats no values itself", async () => {
+	// The testing package formats its own timings through fmt at run time,
+	// out of any package's view: a test build registers the float formatter
+	// even when the tests carry no fmt call sites.
+	await withTempDir(
+		{
+			"plain.go": `package plainpkg
+func Value() int { return 2 }
+`,
+			"plain_test.go": `package plainpkg
+import "testing"
+func TestPlain(t *testing.T) {
+	_ = t
+	if Value() != 2 {
+		panic("bad")
+	}
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, { captureOutput: true });
+			assertEqual(result.exitCode, 0);
+			assertContains(result.stdout, "PASS");
+		},
+	);
+});
+
 test("runTests fails with exitCode 1 on t.Error and prints logs", async () => {
 	await withTempDir(
 		{
@@ -2592,6 +2619,67 @@ func TestLeak(t *testing.T) {
 			assertContains(result.stderr, "not exported by package p");
 		},
 	);
+});
+
+test("gofront test succeeds on packages declaring fmt or _gf_fmt", async () => {
+	const cases = [
+		[
+			"func fmt",
+			"package a\nfunc fmt() int { return 42 }\n",
+			`package a
+import "testing"
+func TestA(t *testing.T) { if fmt() != 42 { t.Fail() } }
+`,
+		],
+		[
+			"var fmt",
+			"package a\nvar fmt = 42\n",
+			`package a
+import "testing"
+func TestA(t *testing.T) { if fmt != 42 { t.Fail() } }
+`,
+		],
+		[
+			"type fmt",
+			"package a\ntype fmt struct{ X int }\n",
+			`package a
+import "testing"
+func TestA(t *testing.T) { v := fmt{X: 42}; if v.X != 42 { t.Fail() } }
+`,
+		],
+		[
+			"const fmt",
+			"package a\nconst fmt = 42\n",
+			`package a
+import "testing"
+func TestA(t *testing.T) { if fmt != 42 { t.Fail() } }
+`,
+		],
+		[
+			"func fmt and func _gf_fmt",
+			"package a\nfunc fmt() int { return 40 }\nfunc _gf_fmt() int { return 2 }\n",
+			`package a
+import "testing"
+func TestA(t *testing.T) { if fmt()+_gf_fmt() != 42 { t.Fail() } }
+`,
+		],
+	];
+	for (const [label, src, testSrc] of cases) {
+		await withTempDir(
+			{
+				"a.go": src,
+				"a_test.go": testSrc,
+			},
+			async (dir) => {
+				const result = await runTests(dir, { captureOutput: true });
+				assertEqual(
+					result.exitCode,
+					0,
+					`${label}: stderr=${result.stderr}\nstdout=${result.stdout}`,
+				);
+			},
+		);
+	}
 });
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

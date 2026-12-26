@@ -661,7 +661,10 @@ func main() {
 	v, ok := m[key]
 	println(v, ok)
 }`);
-	assert(!js.includes("__m"), `unexpected temp:\n${js}`);
+	// The fast path binds no `__m<N>`/`__k<N>` temps; the bound form is
+	// `const __m0 = ..., __k0 = ...`.  (`__m` alone would also match the map
+	// runtime helpers `__msz`, `__mnew`, …, which are not temps.)
+	assert(!js.includes("const __m"), `unexpected temp:\n${js}`);
 });
 
 test("complex += runs the right-hand call once (C4)", async () => {

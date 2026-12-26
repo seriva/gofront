@@ -274,14 +274,14 @@ func main() {
 
 test("a dead function does not keep unused stdlib code alive", () => {
 	const live = jsOf(`package main
-import "strings"
-func main() { println(strings.ToUpper("a")) }
+import "strconv"
+func main() { println(strconv.Quote("a")) }
 `);
 	const dead = jsOf(`package main
-import "strings"
-func dead() string { return strings.ToUpper("a") }
+import "strconv"
+func dead() string { return strconv.Quote("a") }
 func main() { println(1) }
 `);
-	assert(live.includes("ToUpper"));
-	assert(!dead.includes("ToUpper"), "dead code reaches no stdlib");
+	assert(live.includes("Quote$$strconv"));
+	assert(!dead.includes("Quote$$strconv"), "dead code reaches no stdlib");
 });

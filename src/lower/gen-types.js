@@ -122,7 +122,13 @@ function declaredNames(programs) {
 	const names = new Set();
 	for (const p of programs)
 		for (const d of p.decls ?? []) {
-			if (d.kind === "TypeDecl" || d.kind === "FuncDecl") names.add(d.name);
+			if (
+				d.kind === "TypeDecl" ||
+				d.kind === "FuncDecl" ||
+				d.kind === "TemplDecl" ||
+				d.kind === "CssDecl"
+			)
+				names.add(d.name);
 			else if (d.kind === "VarDecl" || d.kind === "ConstDecl")
 				for (const spec of d.decls ?? [])
 					for (const n of spec.names ?? []) names.add(n);

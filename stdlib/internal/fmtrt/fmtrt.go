@@ -30,6 +30,7 @@ const (
 	KInterface         // V holds the operand, formatted by its dynamic type
 	KChan              // Nil, Ptr
 	KUnsafePtr         // Nil, Ptr
+	KMax               // one past the last kind: sizes the formatter table
 )
 
 // Stringer, GoStringer and Error-only views of a value, kept apart from
@@ -50,10 +51,15 @@ type Arg struct {
 	B    bool
 	I    int64
 	U    uint64
-	R    float64
-	Im   float64
-	S    string
-	V    any // the operand itself, when K is KNone or KInterface
+	// Num holds the value of a KInt or KUint whose kind is backed by a number:
+	// every integer kind but the 64-bit ones. The printer reads it without
+	// building an int64, and a description that carries no number leaves I or U
+	// to hold the value instead.
+	Num float64
+	R   float64
+	Im  float64
+	S   string
+	V   any // the operand itself, when K is KNone or KInterface
 
 	// The methods of the static type that fmt calls. They are set only
 	// where Go would call them: the type's method set holds the method and,
@@ -78,6 +84,50 @@ type Arg struct {
 type Entry struct {
 	Key Arg
 	Val Arg
+}
+
+// Formatter formats one described value of a kind into the printer p.  p is
+// the printer of the package that formats; each formatter asserts it to its
+// own type.  depth is how deeply the value is nested in the operand, and ro
+// whether its methods were reached through an unexported field.
+type Formatter func(p any, a Arg, verb rune, depth int, ro bool)
+
+// formatterTable holds one formatter per kind.  It sits behind a pointer the
+// way registry does: a `both` package may not mutate a package-level
+// variable, and registration fills the table through a method.
+type formatterTable struct {
+	formatters [KMax]Formatter
+}
+
+var regFormatters = &formatterTable{}
+
+func (t *formatterTable) set(kind int, f Formatter) {
+	t.formatters[kind] = f
+}
+
+func (t *formatterTable) get(kind int) Formatter {
+	if kind < 0 || kind >= KMax {
+		return nil
+	}
+	return t.formatters[kind]
+}
+
+// RegisterFormatter sets the formatter for a kind.  It reports whether the
+// kind is one of the kinds, so that a call may initialise a package-level
+// variable the way Register does.
+func RegisterFormatter(kind int, f Formatter) bool {
+	if kind < 0 || kind >= KMax {
+		return false
+	}
+	regFormatters.set(kind, f)
+	return true
+}
+
+// FormatterFor returns the formatter registered for a kind, and nil when the
+// kind has none, so the printer reports a missing formatter instead of
+// printing a wrong value.
+func FormatterFor(kind int) Formatter {
+	return regFormatters.get(kind)
 }
 
 type registry struct {

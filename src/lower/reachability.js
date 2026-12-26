@@ -450,13 +450,25 @@ function someChildOf(node, pred) {
 }
 
 // The runtime a generated file's registering `var _ = ...(...)` call names.
+// `RegisterFloat`/`RegisterComplex` register the two formatters that reach the
+// strconv float code, so they ride on `fmtrt` being reached like `Register`.
 const REGISTER_RUNTIMES = {
 	Register: "fmtrt",
+	RegisterFloat: "fmtrt",
+	RegisterComplex: "fmtrt",
 	RegisterEncoder: "jsonrt",
 	RegisterDecoder: "jsonrt",
 };
 
+// The stdlib/fmt registration function for each compiler-registered kind,
+// used when a non-JS (`wasm`) unit boxes a kind that JS `fmt` must format.
+const FMT_KIND_HOOKS = {
+	KFloat: "RegisterFloat$$fmt",
+	KComplex: "RegisterComplex$$fmt",
+};
+
 // The registering call's field of a generated file (`fmtrt.Register(...)` /
+// `fmt.RegisterFloat(...)` / `fmt.RegisterComplex(...)` /
 // `jsonrt.RegisterEncoder(...)` / `jsonrt.RegisterDecoder(...)`), else null.
 function registration(item) {
 	if (!item.spec || !item.program._generated) return null;
@@ -487,6 +499,7 @@ export class BuildReach extends StdlibReach {
 		this.units = new Map(units.map((u) => [u.key, indexUnit(u)]));
 		this.queue = [];
 		this.registrations = [];
+		this.extraFmtHooks = new Set();
 		this.typesByBase = null;
 		this.external = new Set(); // names .d.ts and npm imports declare
 		this.goTypes = new Set();
@@ -758,23 +771,43 @@ export class BuildReach extends StdlibReach {
 
 	// A generated file registers its formatters when `fmtrt` is reached, its
 	// encoder when dynamic JSON encoding is, and its decoder when dynamic JSON
-	// decoding is.
+	// decoding is.  The float/complex kind registrations ride on `fmtrt` too:
+	// they only exist when the program can format those kinds, and reaching them
+	// is what pulls the strconv float code into the bundle.
 	_reachRegistrations() {
 		for (const item of this.registrations) {
 			if (this.reached.has(item.node)) continue;
 			const kind = registration(item);
 			const on =
-				kind === "Register"
-					? this._stdReached(REGISTER_RUNTIMES.Register)
-					: this._stdReached(
+				kind === "RegisterEncoder" || kind === "RegisterDecoder"
+					? this._stdReached(
 							REGISTER_RUNTIMES[kind],
 							(d) =>
 								d.name ===
 								(kind === "RegisterEncoder"
 									? "EncodeDynamic"
 									: "DecodeDynamic"),
-						);
+						)
+					: this._stdReached(REGISTER_RUNTIMES[kind]);
 			if (on) this._item(item);
+		}
+		this._reachCrossTargetFmtKinds();
+	}
+
+	// JS and WASM keep separate fmtrt tables: when JS reaches fmtrt and a
+	// wasm unit in the build can produce a float or complex, JS must also
+	// reach and invoke fmt's registration hook for that kind.
+	_reachCrossTargetFmtKinds() {
+		if (!this._stdReached("fmtrt")) return;
+		for (const u of this.units.values()) {
+			if (u.emitted) continue;
+			for (const k of u.fmtKinds ?? []) {
+				const fn = FMT_KIND_HOOKS[k];
+				if (fn && this.byName.has(fn) && !this.extraFmtHooks.has(fn)) {
+					this.extraFmtHooks.add(fn);
+					this._name(fn);
+				}
+			}
 		}
 	}
 }

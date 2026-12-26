@@ -18,6 +18,7 @@ import (
 	"internal/fmtrt"
 	"io"
 	"os"
+	"strconv"
 	"unicode/utf8"
 )
 
@@ -346,6 +347,43 @@ func (p *pp) fmt0x64(v uint64, leading0x bool) {
 	p.fmt.sharp = sharp
 }
 
+// fmtIntArg formats a described integer. The compiler's description of every
+// kind but the 64-bit ones carries the value as a number (Num); the 64-bit
+// kinds keep it in I or U. A value of zero is indistinguishable between the
+// two forms, and prints the same either way.
+func (p *pp) fmtIntArg(a fmtrt.Arg, isSigned bool, verb rune) {
+	if a.I == 0 && a.U == 0 {
+		p.fmtIntNum(a.Num, isSigned, verb, a)
+		return
+	}
+	if isSigned {
+		p.fmtInteger(uint64(a.I), signed, verb, a)
+	} else {
+		p.fmtInteger(a.U, unsigned, verb, a)
+	}
+}
+
+// numIntSafeMax is 2^53-1, the largest magnitude a number-backed int keeps
+// exactly as a JS number. Above it the host prints the shortest form that
+// reads back as the same number, which can differ from the integer's digits,
+// so larger values take the full path.
+const numIntSafeMax = (1 << 53) - 1
+
+// fmtIntNum formats an integer whose value is backed by a number. A plain
+// decimal verb with no flags, width or precision prints through the host's
+// number printer (strconv.Itoa is native on JS); every other form takes the
+// full path.
+func (p *pp) fmtIntNum(v float64, isSigned bool, verb rune, a fmtrt.Arg) {
+	if (verb == 'd' || verb == 'v') &&
+		v >= -numIntSafeMax && v <= numIntSafeMax &&
+		!p.fmt.widPresent && !p.fmt.precPresent && !p.fmt.minus && !p.fmt.plus &&
+		!p.fmt.sharp && !p.fmt.space && !p.fmt.zero && !p.fmt.plusV && !p.fmt.sharpV {
+		p.fmt.padString(strconv.Itoa(int(v)))
+		return
+	}
+	p.fmtInteger(uint64(int64(v)), isSigned, verb, a)
+}
+
 // fmtInteger formats a signed or unsigned integer.
 func (p *pp) fmtInteger(v uint64, isSigned bool, verb rune, a fmtrt.Arg) {
 	switch verb {
@@ -669,46 +707,9 @@ func (p *pp) printDesc(a fmtrt.Arg, verb rune, depth int, ro bool) {
 	if p.handleMethods(a, verb, ro) {
 		return
 	}
-	switch a.K {
-	case fmtrt.KBool:
-		p.fmtBool(a.B, verb, a)
-	case fmtrt.KInt:
-		p.fmtInteger(uint64(a.I), signed, verb, a)
-	case fmtrt.KUint:
-		p.fmtInteger(a.U, unsigned, verb, a)
-	case fmtrt.KFloat:
-		p.fmtFloat(a.R, a.Size, verb, a)
-	case fmtrt.KComplex:
-		p.fmtComplex(a.R, a.Im, a.Size, verb, a)
-	case fmtrt.KString:
-		p.fmtString(a.S, verb, a)
-	case fmtrt.KMap:
-		p.printMap(a, verb, depth, ro)
-	case fmtrt.KStruct:
-		p.printStruct(a, verb, depth, ro)
-	case fmtrt.KArray, fmtrt.KSlice:
-		if a.IsBytes {
-			switch verb {
-			case 's', 'q', 'x', 'X', 'v', 'd':
-				p.fmtBytes(a.Bytes, verb, a)
-				return
-			}
-		}
-		p.printElems(a, verb, depth, ro)
-	case fmtrt.KPtr:
-		// pointer to array or slice or struct? ok at top level
-		// but not embedded (avoid loops)
-		if depth == 0 && !a.Nil && a.Inner != nil {
-			p.writeByte('&')
-			p.printDesc(a.Inner(), verb, depth+1, ro)
-			return
-		}
-		p.fmtPointer(a, verb)
-	case fmtrt.KChan, fmtrt.KFunc, fmtrt.KUnsafePtr:
-		p.fmtPointer(a, verb)
-	default:
+	if a.K == fmtrt.KNone {
 		// A value whose methods did not apply: describe it by its fields.
-		if a.K == fmtrt.KNone && a.V != nil && (a.Err != nil || a.Str != nil || a.GoStr != nil) {
+		if a.V != nil && (a.Err != nil || a.Str != nil || a.GoStr != nil) {
 			if d, ok := fmtrt.Lookup(a.V); ok {
 				d.Err, d.Str, d.GoStr = a.Err, a.Str, a.GoStr
 				p.printDesc(d, verb, depth, ro)
@@ -741,7 +742,123 @@ func (p *pp) printDesc(a fmtrt.Arg, verb rune, depth int, ro bool) {
 		p.writeString(percentBangString)
 		p.writeRune(verb)
 		p.writeString("(unknown)")
+		return
 	}
+	f := fmtrt.FormatterFor(a.K)
+	if f == nil {
+		registerFormatters()
+		f = fmtrt.FormatterFor(a.K)
+	}
+	if f == nil {
+		panic("fmt: no formatter for kind " + strconv.Itoa(a.K))
+	}
+	f(p, a, verb, depth, ro)
+}
+
+// The formatters printDesc dispatches through fmtrt's table. Each takes the
+// printer as any and asserts it, so fmtrt needs no view of fmt's types.
+
+func fmtBoolArg(p any, a fmtrt.Arg, verb rune, _ int, _ bool) {
+	p.(*pp).fmtBool(a.B, verb, a)
+}
+
+func fmtIntSignedArg(p any, a fmtrt.Arg, verb rune, _ int, _ bool) {
+	p.(*pp).fmtIntArg(a, signed, verb)
+}
+
+func fmtIntUnsignedArg(p any, a fmtrt.Arg, verb rune, _ int, _ bool) {
+	p.(*pp).fmtIntArg(a, unsigned, verb)
+}
+
+func fmtFloatArg(p any, a fmtrt.Arg, verb rune, _ int, _ bool) {
+	p.(*pp).fmtFloat(a.R, a.Size, verb, a)
+}
+
+func fmtComplexArg(p any, a fmtrt.Arg, verb rune, _ int, _ bool) {
+	p.(*pp).fmtComplex(a.R, a.Im, a.Size, verb, a)
+}
+
+func fmtStringArg(p any, a fmtrt.Arg, verb rune, _ int, _ bool) {
+	p.(*pp).fmtString(a.S, verb, a)
+}
+
+func fmtMapArg(p any, a fmtrt.Arg, verb rune, depth int, ro bool) {
+	p.(*pp).printMap(a, verb, depth, ro)
+}
+
+func fmtStructArg(p any, a fmtrt.Arg, verb rune, depth int, ro bool) {
+	p.(*pp).printStruct(a, verb, depth, ro)
+}
+
+func fmtSliceArg(p any, a fmtrt.Arg, verb rune, depth int, ro bool) {
+	pp := p.(*pp)
+	if a.IsBytes {
+		switch verb {
+		case 's', 'q', 'x', 'X', 'v', 'd':
+			pp.fmtBytes(a.Bytes, verb, a)
+			return
+		}
+	}
+	pp.printElems(a, verb, depth, ro)
+}
+
+func fmtPtrArg(p any, a fmtrt.Arg, verb rune, depth int, ro bool) {
+	pp := p.(*pp)
+	// pointer to array or slice or struct? ok at top level
+	// but not embedded (avoid loops)
+	if depth == 0 && !a.Nil && a.Inner != nil {
+		pp.writeByte('&')
+		pp.printDesc(a.Inner(), verb, depth+1, ro)
+		return
+	}
+	pp.fmtPointer(a, verb)
+}
+
+func fmtPointerArg(p any, a fmtrt.Arg, verb rune, _ int, _ bool) {
+	p.(*pp).fmtPointer(a, verb)
+}
+
+// registerFormatters fills fmtrt's table with every kind fmt formats except
+// float and complex.  It runs on the first described value: a package-level
+// initialiser that prints may run before fmt's own initialisers, so
+// registration cannot wait for one.
+//
+// Float and complex are left to the compiler: their formatters reach the
+// strconv float code, so a program that can never format them leaves that code
+// out of its bundle.  The generated file of every package registers the kinds
+// it can format through RegisterFloat and RegisterComplex (src/lower/
+// fmt-formatters.js decides the kind set), and printDesc reports a missing
+// formatter rather than printing a wrong value.
+func registerFormatters() {
+	fmtrt.RegisterFormatter(fmtrt.KBool, fmtBoolArg)
+	fmtrt.RegisterFormatter(fmtrt.KInt, fmtIntSignedArg)
+	fmtrt.RegisterFormatter(fmtrt.KUint, fmtIntUnsignedArg)
+	fmtrt.RegisterFormatter(fmtrt.KString, fmtStringArg)
+	fmtrt.RegisterFormatter(fmtrt.KStruct, fmtStructArg)
+	fmtrt.RegisterFormatter(fmtrt.KPtr, fmtPtrArg)
+	fmtrt.RegisterFormatter(fmtrt.KSlice, fmtSliceArg)
+	fmtrt.RegisterFormatter(fmtrt.KArray, fmtSliceArg)
+	fmtrt.RegisterFormatter(fmtrt.KMap, fmtMapArg)
+	fmtrt.RegisterFormatter(fmtrt.KFunc, fmtPointerArg)
+	fmtrt.RegisterFormatter(fmtrt.KChan, fmtPointerArg)
+	fmtrt.RegisterFormatter(fmtrt.KUnsafePtr, fmtPointerArg)
+}
+
+// RegisterFloat installs fmt's float formatter in fmtrt's table.  The compiler
+// generates a call for it where a program can format a float, so the formatter
+// and the strconv code it reaches stay out of bundles that never do.  It
+// reports true so a generated file can initialise a package-level variable
+// with it.
+func RegisterFloat() bool {
+	fmtrt.RegisterFormatter(fmtrt.KFloat, fmtFloatArg)
+	return true
+}
+
+// RegisterComplex installs fmt's complex formatter in fmtrt's table, for the
+// programs that can format a complex number (see RegisterFloat).
+func RegisterComplex() bool {
+	fmtrt.RegisterFormatter(fmtrt.KComplex, fmtComplexArg)
+	return true
 }
 
 // isExported reports whether a field name is exported.
@@ -944,8 +1061,14 @@ func compareArgs(a, b fmtrt.Arg) int {
 	case fmtrt.KBool:
 		return compareInt(boolInt(a.B), boolInt(b.B))
 	case fmtrt.KInt:
+		if a.I == 0 && b.I == 0 {
+			return compareFloat(a.Num, b.Num)
+		}
 		return compareInt(a.I, b.I)
 	case fmtrt.KUint:
+		if a.U == 0 && b.U == 0 {
+			return compareFloat(a.Num, b.Num)
+		}
 		return compareUint(a.U, b.U)
 	case fmtrt.KFloat:
 		return compareFloat(a.R, b.R)
@@ -1018,12 +1141,18 @@ func intFromArg(a []any, argNum int) (num int, isInt bool, newArgNum int) {
 		d := describe(a[argNum])
 		switch d.K {
 		case fmtrt.KInt:
-			if int64(int(d.I)) == d.I {
+			if d.I == 0 && d.U == 0 {
+				num = int(d.Num)
+				isInt = true
+			} else if int64(int(d.I)) == d.I {
 				num = int(d.I)
 				isInt = true
 			}
 		case fmtrt.KUint:
-			if int64(d.U) >= 0 && uint64(int(d.U)) == d.U {
+			if d.I == 0 && d.U == 0 {
+				num = int(d.Num)
+				isInt = true
+			} else if int64(d.U) >= 0 && uint64(int(d.U)) == d.U {
 				num = int(d.U)
 				isInt = true
 			}

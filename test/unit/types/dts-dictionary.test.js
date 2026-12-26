@@ -142,8 +142,10 @@ test("a map[string]any literal with member keys is accepted", () => {
 	println(create(map[string]any{"size": 16, "label": "buf", "flag": true}))
 }`);
 	assertEqual(errors.length, 0);
+	// The members reach JS as object properties of the literal (the map's
+	// null prototype and size counter precede them).
 	assert(
-		js.includes('{ "size": 16, "label": "buf", "flag": true }'),
+		js.includes('"size": 16, "label": "buf", "flag": true'),
 		`the literal reaches JS as a plain object:\n${js}`,
 	);
 });

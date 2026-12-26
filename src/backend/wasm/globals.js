@@ -337,15 +337,22 @@ export function _collectPackageGlobals(progs, mod, checker) {
 					const embed = !isConst && spec._embedData;
 					if (embed) needsRuntimeZero = false;
 					if (embed && name !== "_")
-						pending.push({ name, expr: spec._embedData });
-					if (needsRuntimeZero) pending.push({ name, zeroType: rawType });
+						pending.push({ name, spec, expr: spec._embedData });
+					if (needsRuntimeZero) pending.push({ name, spec, zeroType: rawType });
 					if (!isConst && i === 0 && values.length === 1 && names.length > 1) {
 						// `var q, r = pair()`: one call fills every name.
-						pending.push({ name, names, expr: values[0], types: spreadTypes });
+						pending.push({
+							name,
+							spec,
+							names,
+							expr: values[0],
+							types: spreadTypes,
+						});
 					}
 					if (values[i] && !isConstInit && names.length === values.length) {
 						(isConst ? pendingConsts : pending).push({
 							name,
+							spec,
 							expr: values[i],
 							goType: rawType,
 						});
@@ -365,10 +372,19 @@ export function _collectPackageGlobals(progs, mod, checker) {
 		}
 	}
 	// Initialisers run in dependency order (Go spec), not declaration order.
-	const rank = new Map();
-	for (const e of orderPackageInits(progs).vars)
-		for (const n of e.names) rank.set(n, rank.size);
-	pending.sort((a, b) => (rank.get(a.name) ?? 0) - (rank.get(b.name) ?? 0));
+	// Key by spec first so multiple blank (`var _ = ...`) specs keep their
+	// distinct positions instead of colliding on "_".
+	const specRank = new Map();
+	const nameRank = new Map();
+	let rankIdx = 0;
+	for (const e of orderPackageInits(progs).vars) {
+		specRank.set(e.spec, rankIdx);
+		for (const n of e.names) nameRank.set(n, rankIdx);
+		rankIdx++;
+	}
+	const rankOf = (entry) =>
+		specRank.get(entry.spec) ?? nameRank.get(entry.name) ?? 0;
+	pending.sort((a, b) => rankOf(a) - rankOf(b));
 	return [..._orderConstInits(pendingConsts), ...pending];
 }
 

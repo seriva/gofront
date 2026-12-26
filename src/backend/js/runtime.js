@@ -2,8 +2,17 @@ import { MAX_ALLOC_LEN } from "../shared/alloc-limit.js";
 import { u8encLoop } from "../shared/u8enc-loop.js";
 
 // Runtime helpers emitted by the code generator when the corresponding feature is used.
-// Each export is a single JS statement (var __x = __x || function(...){...};) so that
-// multiple compiled files bundled together can safely repeat the declaration.
+// Every top-level statement of an export is `var __x = __x || <initializer>;` (the
+// two exceptions: `var __lv;` in HELPER_BOUNDS and the `globalThis` seeding in
+// HELPER_IFACE_BOX_HOST), so that multiple compiled files bundled together can
+// safely repeat the declaration, and the dead-declaration sweep can drop an
+// unreferenced helper whatever its initializer.
+
+// The symbol under which a Go map carries its size counter (`__msz` in
+// HELPER_MAPRT).  `__clear` in HELPER_GENERICS resets it through `Symbol.for`
+// with the same key, so a generic `clear` keeps `len` exact without depending
+// on HELPER_MAPRT being emitted.
+const MAP_SIZE_SYMBOL = "gofront.mapSize";
 
 export const HELPER_LEN = `var __len = __len || function(a, n) {
   if (n != null) return n;
@@ -336,11 +345,13 @@ export const HELPER_APPENDC = `var __appendc = __appendc || function(cl, z, a, .
   return r;
 };`;
 
-// `s = append(s, x)` in the json codecs, where the slice is a local that no
-// other slice shares: a plain array grows in place.  A view with spare
-// capacity, a reslice copy or a typed array takes the general __append.
-export const HELPER_PUSHS =
-	"var __pushs = __pushs || function(a, x) { if (a == null) return [x]; if (!Array.isArray(a) || a[__sv] !== undefined || a[__rcap] !== undefined) return __append(a, x); a.push(x); return a; };";
+// `x = append(x, …)` where the compiler proved the local `x` is the only
+// reference to the array it holds (the ownership flag, see
+// src/lower/ownership.js): a plain array grows in place, O(1) amortized.
+// A typed array, an `__sv` view or an `__rcap` reslice takes the general
+// __apw, which writes into spare capacity or copies as today.
+export const HELPER_APO =
+	"var __apo = __apo || function(a, own, ...b) { if (own && Array.isArray(a) && a[__sv] === undefined && a[__rcap] === undefined) { for (let i = 0; i < b.length; i++) a.push(b[i]); return a; } return __apw(a, b, null); };";
 
 export const HELPER_S = "var __s = __s || function(a) { return a || []; };";
 
@@ -429,14 +440,19 @@ export const HELPER_VCLONE = `var __vclone = __vclone || function __vclone(z, x)
   const zero = z?.();
   if (zero === null || zero === undefined || typeof zero !== "object") return x;
   // A Go map's zero (__nm() or __nilmap) or a frozen value (SIMD, complex) stays shared.
-  if (zero.__nilm === true || zero.__nm === true || Object.isFrozen(zero)) return x;
+  if (zero[__mfz] === true || zero[__mnt] === true || Object.isFrozen(zero)) return x;
   // A copy keeps the hidden tags (__t, __map, ...) that name the value's type
   // in an interface: the generic code boxes the value first and copies after.
+  // A map carries its tags as symbols, so they are copied too.
   const keep = (v, c) => {
     for (const k of Object.getOwnPropertyNames(v)) {
       const d = Object.getOwnPropertyDescriptor(v, k);
       if (!d.enumerable && k !== "length" && k !== "__p" && !(k === "__t" && v.__p === true))
         Object.defineProperty(c, k, d);
+    }
+    for (const s of Object.getOwnPropertySymbols(v)) {
+      const d = Object.getOwnPropertyDescriptor(v, s);
+      if (!d.enumerable) Object.defineProperty(c, s, d);
     }
     return c;
   };
@@ -445,10 +461,10 @@ export const HELPER_VCLONE = `var __vclone = __vclone || function __vclone(z, x)
   // zero is a pointer, slice, map, func or interface, which stays shared.
   // A nil map zero (__nm() or __nilmap) or frozen value (SIMD, complex) stays shared.
   const isObj = (o) => o !== null && typeof o === "object";
-  const isShape = (o) => isObj(o) && o.__nilm !== true && o.__nm !== true && !Object.isFrozen(o);
+  const isShape = (o) => isObj(o) && o[__mfz] !== true && o[__mnt] !== true && !Object.isFrozen(o);
   const cp = (v, z) => {
     if (!isObj(v)) return v;
-    if (v.__nilm === true) return v;
+    if (v[__mfz] === true) return v;
     if (ArrayBuffer.isView(v)) return keep(v, v.slice());
     if (Array.isArray(v)) return keep(v, v.map((e, i) => (isShape(z?.[i]) ? cp(e, z[i]) : e)));
     if (typeof v.__clone === "function") return keep(v, v.__clone());
@@ -478,7 +494,7 @@ var __vclonea = __vclonea || function(z, a) {
 // values rather than mutable aggregate storage, so they are replaced directly.
 export const HELPER_COPYINTO = `var __copyInto = __copyInto || function(z, dst, src) {
   const isObj = (o) => o !== null && typeof o === "object";
-  const isShape = (o) => isObj(o) && o.__nilm !== true && o.__nm !== true && !Object.isFrozen(o);
+  const isShape = (o) => isObj(o) && o[__mfz] !== true && o[__mnt] !== true && !Object.isFrozen(o);
   const cp = (d, s, zero) => {
     if (ArrayBuffer.isView(d)) { d.set(s); return; }
     const keys = Array.isArray(s) || ArrayBuffer.isView(s) ? s.keys() : Object.keys(s);
@@ -496,8 +512,10 @@ export const HELPER_COPYINTO = `var __copyInto = __copyInto || function(z, dst, 
 // slices into it see the store; any other value is assigned.
 export const HELPER_STOREAT = `var __storeAt = __storeAt || function(z, o, k, v) {
   const zero = z();
+  // A named-struct zero has a class prototype chain; a null-prototype zero
+  // (a map's) is no struct: the first prototype read stops there.
   if (z.k !== "complex64" && z.k !== "complex128" && zero !== null && typeof zero === "object" && !Object.isFrozen(zero) &&
-    (Array.isArray(zero) || ArrayBuffer.isView(zero) || Object.getPrototypeOf(Object.getPrototypeOf(zero)) !== null || Object.keys(zero).length > 0)) __copyInto(z, o[k], v);
+    (Array.isArray(zero) || ArrayBuffer.isView(zero) || (Object.getPrototypeOf(zero) !== null && Object.getPrototypeOf(Object.getPrototypeOf(zero)) !== null) || Object.keys(zero).length > 0)) __copyInto(z, o[k], v);
   else o[k] = v;
 };`;
 
@@ -593,7 +611,7 @@ var __pbs = __pbs || function(p, f) {
   var isAnonStruct = false;
   if (p !== null && typeof p === "object") {
     var z = typeof f === "function" ? f() : undefined;
-    isNamedStruct = z !== null && typeof z === "object" && !Array.isArray(z) && !ArrayBuffer.isView(z) && Object.getPrototypeOf(Object.getPrototypeOf(z)) !== null;
+    isNamedStruct = z !== null && typeof z === "object" && !Array.isArray(z) && !ArrayBuffer.isView(z) && Object.getPrototypeOf(z) !== null && Object.getPrototypeOf(Object.getPrototypeOf(z)) !== null;
     isAnonStruct = typeof f?.id === "string" && f.id.startsWith("struct{");
     if (isNamedStruct) {
       if (!(p instanceof z.constructor) && p.value instanceof z.constructor) p = p.value;
@@ -613,15 +631,15 @@ var __unnil = __unnil || function(x) {
 var __ifm = __ifm || function(x) {
   if (x === null || x === undefined) return x;
   if (typeof x !== "object") return x;
-  if (x.__map !== true && Object.isExtensible(x))
-    Object.defineProperty(x, "__map", { value: true, configurable: true });
+  if (x[__mmp] !== true && Object.isExtensible(x))
+    Object.defineProperty(x, __mmp, { value: true, configurable: true });
   return x;
 };
 var __ifpm = __ifpm || function(x) {
   if (x === null || x === undefined) return x;
   if (typeof x !== "object") return x;
-  if (x.__map !== true && Object.isExtensible(x)) {
-    Object.defineProperty(x, "__map", { value: true, configurable: true });
+  if (x[__mmp] !== true && Object.isExtensible(x)) {
+    Object.defineProperty(x, __mmp, { value: true, configurable: true });
     Object.defineProperty(x, "__ptr_map", { value: true, configurable: true });
   }
   return x;
@@ -660,8 +678,9 @@ var __tnm = __tnm || function(f) {
 var __ity = __ity || function(x, t, ptr, sl, fn) {
   if (t === undefined) return x;
   // The frozen nil map cannot carry a tag: a copy of it keeps its map type.
-  if (x !== null && x !== undefined && x.__nilm === true && x.__t === undefined)
-    return Object.freeze(Object.defineProperties({}, { __map: { value: true }, __nilm: { value: true }, __t: { value: t } }));
+  // The copy is a map like every other: null prototype, counter, symbol tags.
+  if (x !== null && x !== undefined && x[__mfz] === true && x[__mtg] === undefined)
+    return Object.freeze(Object.defineProperties(Object.create(null), { [__msz]: { value: 0 }, [__mmp]: { value: true }, [__mfz]: { value: true }, [__mtg]: { value: t } }));
   if (x === null || x === undefined) {
     // A nil slice, pointer, or func keeps its type as a tagged sentinel (not a nil interface).
     const isFunc = fn || t.startsWith("func(");
@@ -676,7 +695,12 @@ var __ity = __ity || function(x, t, ptr, sl, fn) {
   // A func already tagged with another type keeps it: tag a fresh wrapper.
   if (typeof x === "function" && x.__t !== undefined && x.__t !== t) x = __tfn(x, undefined);
   if ((typeof x === "object" || typeof x === "function") && Object.isExtensible(x)) {
-    Object.defineProperty(x, "__t", { value: t, configurable: true, writable: true });
+    // A Go map carries its type as a symbol, so its string-keyed own
+    // properties stay only its keys; every other value keeps the \`__t\` tag.
+    if (x[__msz] !== undefined)
+      Object.defineProperty(x, __mtg, { value: t, configurable: true, writable: true });
+    else
+      Object.defineProperty(x, "__t", { value: t, configurable: true, writable: true });
     // An array marked \`ptr\` holds pointers (a pointer to an array is not one).
     if (ptr && Array.isArray(x)) Object.defineProperty(x, "__pe", { value: 1 });
   }${
@@ -719,7 +743,9 @@ var __isty1 = __isty1 || function(v, t, k, c, n) {
   if (k === "complex") return typeof v.re === "number" && typeof v.im === "number" && (v.__t ?? "") === t;
   if (k === "namedfunc") return (typeof v === "function" || v.__nilf === true) && v.__t === t;
   if (k === "func") return (typeof v === "function" || v.__nilf === true) && (v.__t === undefined || t === "" || v.__t === t);
-  if (v.__t !== undefined && t !== "") return v.__t === t;
+  // A map carries its type tag as a symbol; every other value the string \`__t\`.
+  const tt = v.__t ?? v[__mtg];
+  if (tt !== undefined && t !== "") return tt === t;
   if (v.__nilp === true) return false;
   if (k === "named" || k === "struct") return false;
   if (k === "ptr") {
@@ -738,7 +764,7 @@ var __isty1 = __isty1 || function(v, t, k, c, n) {
     }
     return true;
   }
-  if (k === "map") return typeof v === "object" && (v.__map === true || Object.getPrototypeOf(v) === Object.prototype);
+  if (k === "map") return typeof v === "object" && (v[__mmp] === true || Object.getPrototypeOf(v) === Object.prototype);
   if (k === "array") return Array.isArray(v) && v.length === n;
   if (c) return v instanceof c;
   if (!Array.isArray(v)) return false;
@@ -768,7 +794,8 @@ ${
   if (ht) return ht;
 `
 		: ""
-}  if (v.__t !== undefined) return v.__t;
+}  const tt = v.__t ?? v[__mtg];
+  if (tt !== undefined) return tt;
   if (Array.isArray(v)) return "[]interface {}";
   const c = v.constructor;
   if (c && c !== Object && typeof c.name === "string" && c.name !== "") {
@@ -823,7 +850,7 @@ export const HELPER_ISPTR = `var __isptr = __isptr || function(v, f, t) {
   // A struct is its own pointer: the instantiated type's zero value says
   // whether it is one, and a value box is not a pointer.
   var z = typeof f === "function" ? f() : undefined;
-  if (z !== null && typeof z === "object" && !Array.isArray(z) && !ArrayBuffer.isView(z) && Object.getPrototypeOf(Object.getPrototypeOf(z)) !== null)
+  if (z !== null && typeof z === "object" && !Array.isArray(z) && !ArrayBuffer.isView(z) && Object.getPrototypeOf(z) !== null && Object.getPrototypeOf(Object.getPrototypeOf(z)) !== null)
     return typeof v === "object" && v instanceof z.constructor && v.__v !== true && sameArgs(v, z);
   // A pointer to a defined type that has a box class is an instance of its pointer class.
   var pz = typeof f?.pb === "function" ? f.pb({ value: z }) : null;
@@ -1029,6 +1056,11 @@ var __clear = __clear || function(v, ez) {
     return;
   }
   for (const k in v) delete v[k];
+  // A Go map carries its size under a symbol: reset it so len stays exact.
+  // The counter is only written when it holds a size (the frozen strict nil
+  // map's is read-only and already zero; a JS-created map has none).
+  const sz = Symbol.for("${MAP_SIZE_SYMBOL}");
+  if (v[sz]) v[sz] = 0;
 };
 var __tar = __tar || function(f, op, a, b) {
   const k = f?.k;
@@ -1119,23 +1151,90 @@ var __tconv = __tconv || function(f, v) {
   }
 };`;
 
+// Go maps are null-prototype objects: their only string-keyed own properties
+// are the Go keys.  A non-enumerable symbol holds the size counter, and the
+// internal tags (the nil-map markers, the map marker, a map's type tag) are
+// symbols too, so no Go key can collide with them and enumeration sees only
+// the keys.  `range` walks a snapshot of the keys (`__mkeys`, `__mrange`),
+// skipping a key deleted before its entry is reached and reading each value
+// when its entry is reached, as Go does.
+export const HELPER_MAPRT = `var __msz = __msz || Symbol.for("${MAP_SIZE_SYMBOL}");
+var __mnt = __mnt || Symbol.for("gofront.nilMapOpen");
+var __mfz = __mfz || Symbol.for("gofront.nilMapFrozen");
+var __mmp = __mmp || Symbol.for("gofront.isMap");
+var __mtg = __mtg || Symbol.for("gofront.typeTag");
+var __mnew = __mnew || function() {
+  const m = Object.create(null);
+  Object.defineProperty(m, __msz, { value: 0, writable: true });
+  return m;
+};
+var __mlit = __mlit || function(pairs) {
+  const m = __mnew();
+  let n = 0;
+  for (let i = 0; i < pairs.length; i += 2) {
+    const k = pairs[i];
+    if (!Object.hasOwn(m, k)) n++;
+    m[k] = pairs[i + 1];
+  }
+  m[__msz] = n;
+  return m;
+};
+var __mlen = __mlen || function(m) {
+  return m == null ? 0 : m[__msz] ?? Object.keys(m).length;
+};
+var __mhas = __mhas || function(m, k) {
+  return m != null && Object.hasOwn(m, k);
+};
+var __mset = __mset || function(m, k, v) {
+  if (m == null || m[__mfz] === true) throw new Error("assignment to entry in nil map");
+  const had = Object.hasOwn(m, k);
+  m[k] = v;
+  if (!had && m[__msz] !== undefined) m[__msz] += 1;
+  return m;
+};
+var __mdel = __mdel || function(m, k) {
+  if (m == null) return;
+  const had = Object.hasOwn(m, k);
+  delete m[k];
+  if (had && m[__msz] !== undefined) m[__msz] -= 1;
+};
+var __mkeys = __mkeys || function*(m) {
+  if (m == null) return;
+  for (const k of Object.keys(m)) {
+    if (!Object.hasOwn(m, k)) continue;
+    yield k;
+  }
+};
+var __mrange = __mrange || function*(m) {
+  if (m == null) return;
+  for (const k of Object.keys(m)) {
+    if (!Object.hasOwn(m, k)) continue;
+    yield [k, m[k]];
+  }
+};`;
+
 // Strict-mode nil maps: the zero value of a map type is one frozen empty
 // object, so reads, `len` and `range` behave as on an empty map, and every
 // write goes through `__mw`, which panics with Go's message.
-export const HELPER_NIL_MAP = `var __nilmap = __nilmap || Object.freeze(Object.defineProperties({}, { __map: { value: true }, __nilm: { value: true } }));
+export const HELPER_NIL_MAP = `var __nilmap = __nilmap || Object.freeze(Object.defineProperties(Object.create(null), { [__msz]: { value: 0 }, [__mmp]: { value: true }, [__mfz]: { value: true } }));
 var __mw = __mw || function(m) {
-  if (m == null || m.__nilm === true) throw new Error("assignment to entry in nil map");
+  if (m == null || m[__mfz] === true) throw new Error("assignment to entry in nil map");
   return m;
 };
 var __isnm = __isnm || function(m) {
-  return m == null || m.__nilm === true || (m.__nm === true && Object.keys(m).length === 0);
+  return m == null || m[__mfz] === true || (m[__mnt] === true && Object.keys(m).length === 0);
 };`;
 
-// js-package nil maps: the zero value is a fresh `{}` carrying a hidden tag;
-// `m == nil` holds while it stays empty (writes are allowed, as in plain JS).
-export const HELPER_NM = `var __nm = __nm || function() { return Object.defineProperty({}, "__nm", { value: true }); };
+// js-package nil maps: the zero value is a fresh null-prototype map carrying
+// the counter and a hidden tag; `m == nil` holds while it stays empty
+// (writes are allowed, as in plain JS).
+export const HELPER_NM = `var __nm = __nm || function() {
+  const m = __mnew();
+  Object.defineProperty(m, __mnt, { value: true });
+  return m;
+};
 var __isnm = __isnm || function(m) {
-  return m == null || m.__nilm === true || (m.__nm === true && Object.keys(m).length === 0);
+  return m == null || m[__mfz] === true || (m[__mnt] === true && Object.keys(m).length === 0);
 };`;
 
 // Type keys of the types Go cannot compare or hash, with their Go names: a
@@ -1190,7 +1289,9 @@ var __uhs = __uhs || function(t) {
 var __uhx = __uhx || function(a) {
   try {
     if (Object(a) !== a) return;
-    if (a.__t !== undefined) return __uhs(a.__t);
+    // A map carries its type tag as a symbol; every other value the \`__t\`.
+    const t = a.__t ?? a[__mtg];
+    if (t !== undefined) return __uhs(t);
     const u = (a.__v || a.__gfUnbox) && a.constructor?.__uh, id = __ifid(a),
       n = typeof u === "string" ? u : u && typeof id === "string" && u.some((x, j) => j && __uhs(__uha(id)[x])) && u[0];
     if (n) return typeof id === "string" ? n + __ugo("[" + id + "]") : n;
@@ -1199,7 +1300,8 @@ var __uhx = __uhx || function(a) {
 // Whether interface values \`a\` (an object or function) and \`b\` have one dynamic type.
 var __ifsame = __ifsame || function(a, b) {
   try {
-    return Object(b) === b && (a.__t !== undefined || b.__t !== undefined ? a.__t === b.__t
+    const ta = a.__t ?? a[__mtg], tb = b.__t ?? b[__mtg];
+    return Object(b) === b && (ta !== undefined || tb !== undefined ? ta === tb
       : a.constructor === b.constructor && !a.__v === !b.__v && __ifid(a) === __ifid(b));
   } catch { return false; }
 };
@@ -1846,9 +1948,98 @@ export const HELPER_PRINTV = `var __printv = __printv || function(v, form) {
     } catch {}
     // A typed-nil box is a non-nil interface holding a nil value: the value
     // word is zero, the type word still names the boxed type.
-    const val = v.__nilp === true || v.__nilm === true || v.__nm === true || v.__nilf === true ? 0 : id(v);
+    const val = v.__nilp === true || v[__mfz] === true || v[__mnt] === true || v.__nilf === true ? 0 : id(v);
     return "(" + hex(tid) + "," + hex(val) + ")";
   }
-  if (v.__nilp === true || v.__nilm === true || v.__nm === true || v.__nilf === true) return "0x0";
+  if (v.__nilp === true || v[__mfz] === true || v[__mnt] === true || v.__nilf === true) return "0x0";
   return hex(id(v));
 };`;
+
+// strings.Builder JS-string fast path helpers: module-scoped so they never
+// allocate a closure per write or pollute globalThis across bundles.
+export const HELPER_BUILDER = `var __gfbw = __gfbw || ((b, p) => {
+  if (p == null || p.length === 0) return 0;
+  if (b.buf == null) {
+    let i = 0;
+    while (i < p.length && p[i] < 0x80) i++;
+    if (i === p.length) {
+      b.s += __u8dec(p);
+      b.n += p.length;
+      if (b.n > b.c) b.c = b.n;
+      return p.length;
+    }
+    b.buf = __u8enc(b.s);
+  }
+  b.buf = __appendv(b.buf, p);
+  b.n = b.buf.length;
+  if (b.n > b.c) b.c = b.n;
+  return p.length;
+});
+var __gfbwb = __gfbwb || ((b, c) => {
+  if (b.buf == null && c < 0x80) {
+    b.s += String.fromCharCode(c);
+    b.n++;
+    if (b.n > b.c) b.c = b.n;
+    return null;
+  }
+  if (b.buf == null) b.buf = __u8enc(b.s);
+  b.buf = __appendv(b.buf, [c]);
+  b.n = b.buf.length;
+  if (b.n > b.c) b.c = b.n;
+  return null;
+});
+var __gfbwr = __gfbwr || ((b, r) => {
+  const ok = r >= 0 && r <= 0x10ffff && !(r >= 0xd800 && r <= 0xdfff);
+  const ch = ok ? String.fromCodePoint(r) : "\\ufffd";
+  if (b.buf == null) {
+    b.s += ch;
+    const k = !ok ? 3 : r < 0x80 ? 1 : r < 0x800 ? 2 : r < 0x10000 ? 3 : 4;
+    b.n += k;
+    if (b.n > b.c) b.c = b.n;
+    return k;
+  }
+  const bytes = __u8enc(ch);
+  b.buf = __appendv(b.buf, bytes);
+  b.n = b.buf.length;
+  if (b.n > b.c) b.c = b.n;
+  return bytes.length;
+});
+var __gfbws = __gfbws || ((b, s) => {
+  if (b.buf == null) {
+    let ascii;
+    if (s === b.lastS) {
+      ascii = b.lastAscii;
+    } else {
+      ascii = true;
+      for (let i = 0; i < s.length; i++) {
+        if (s.charCodeAt(i) > 0x7f) { ascii = false; break; }
+      }
+      b.lastS = s;
+      b.lastAscii = ascii;
+    }
+    if (ascii) {
+      b.s += s;
+      b.n += s.length;
+      if (b.n > b.c) b.c = b.n;
+      return s.length;
+    }
+    if (s.isWellFormed()) {
+      let k = 0;
+      for (let i = 0; i < s.length; i++) {
+        const cp = s.codePointAt(i);
+        if (cp > 0xffff) i++;
+        k += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+      }
+      b.s += s;
+      b.n += k;
+      if (b.n > b.c) b.c = b.n;
+      return k;
+    }
+    b.buf = __u8enc(b.s);
+  }
+  const bytes = __u8enc(s);
+  b.buf = __appendv(b.buf, bytes);
+  b.n = b.buf.length;
+  if (b.n > b.c) b.c = b.n;
+  return bytes.length;
+});`;

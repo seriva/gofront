@@ -3,7 +3,7 @@
 // are mutated and thus require heap-allocated environment cells for WASM closures.
 
 import { DEFER_CELL_NAME } from "./functions.js";
-import { collectMutatedVars } from "./ownership.js";
+import { collectMutatedVars, collectReferencedNames } from "./ownership.js";
 import { getOrCreateIteratorFuncLit, isIteratorRangeFor } from "./range.js";
 import { forEachChild } from "./walk.js";
 
@@ -49,122 +49,6 @@ export function collectDeclaredNames(node, names = new Set()) {
 
 	forEachChild(node, (child) => collectDeclaredNames(child, names));
 	return names;
-}
-
-/**
- * Finds the identifiers a function literal body reads from outside itself.  A
- * name is local only from its declaration onwards and only inside its block,
- * so `m := f(m)` reads the enclosing `m`, and `{ m := 1 }; use(m)` reads it
- * too.  `scopes` is the stack of name sets visible inside the literal;
- * `types` receives the type of the first reference to each free name.
- */
-function collectReferencedNames(node, scopes, refs = new Set(), types) {
-	if (!node || typeof node !== "object") return refs;
-	if (Array.isArray(node)) {
-		for (const item of node) collectReferencedNames(item, scopes, refs, types);
-		return refs;
-	}
-	const walk = (child) => collectReferencedNames(child, scopes, refs, types);
-	const scoped = (fn) => {
-		scopes.push(new Set());
-		fn();
-		scopes.pop();
-	};
-	const declare = (name) => {
-		if (name && name !== "_") scopes[scopes.length - 1].add(name);
-	};
-
-	switch (node.kind) {
-		// In struct literals, field names in KeyValueExpr are not variable references
-		case "KeyValueExpr":
-			walk(node.value);
-			return refs;
-		// Map keys are expressions that may read captured variables; struct
-		// field names and the composite literal's typeExpr are not references.
-		case "CompositeLit": {
-			const t = node._type?.underlying ?? node._type;
-			if (t && t.kind !== "struct") {
-				for (const el of node.elems ?? []) {
-					if (el?.kind === "KeyValueExpr") walk(el.key);
-				}
-			}
-			walk(node.elems);
-			return refs;
-		}
-		case "TypeDecl":
-			return refs;
-		case "TypeAssertExpr":
-			walk(node.expr);
-			return refs;
-		case "CallExpr":
-			if (node._isTypeConversion) {
-				walk(node.args);
-				return refs;
-			}
-			if (node._builtinName) {
-				walk(
-					node._builtinName === "make" || node._builtinName === "new"
-						? node.args?.slice(1)
-						: node.args,
-				);
-				return refs;
-			}
-			break;
-		case "FuncLit":
-			scoped(() => {
-				for (const p of node.params ?? []) declare(p.name);
-				for (const r of node.returnType?._namedReturns ?? []) declare(r.name);
-				walk(node.body);
-			});
-			return refs;
-		case "DefineStmt":
-			walk(node.rhs);
-			for (const l of node.lhs ?? []) {
-				if (l.kind === "Ident") declare(l.name);
-				else walk(l);
-			}
-			return refs;
-		case "VarDecl":
-		case "ConstDecl":
-			for (const spec of node.decls ?? []) {
-				walk(spec.value ?? spec.init);
-				for (const name of spec.names ?? []) declare(name);
-			}
-			return refs;
-		case "TypeSwitchStmt":
-			scoped(() => {
-				walk(node.init);
-				walk(node.expr);
-				for (const c of node.cases ?? []) {
-					scoped(() => {
-						declare(node.assign);
-						walk(c.stmts);
-					});
-				}
-			});
-			return refs;
-		case "Block":
-		case "CaseClause":
-		case "IfStmt":
-		case "ForStmt":
-		case "SwitchStmt":
-			scoped(() => forEachChild(node, walk));
-			return refs;
-		case "Ident":
-			// Another package's member (`a.X` dequalified by the link) is never
-			// one of the enclosing function's variables.
-			if (node._pkgMember) return refs;
-			if (node.name !== "_" && !scopes.some((sc) => sc.has(node.name))) {
-				refs.add(node.name);
-				if (node._type && types && !types.has(node.name))
-					types.set(node.name, node._type);
-			}
-			return refs;
-	}
-
-	// For nested closures, free variables are also referenced
-	forEachChild(node, walk);
-	return refs;
 }
 
 function hasReturnInNode(n) {

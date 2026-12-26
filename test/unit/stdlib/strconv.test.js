@@ -166,6 +166,81 @@ int64 9223372036854775807
 	);
 });
 
+test("integer formatting: bases, extremes and invalid-base panics", async () => {
+	await assertFourWay(
+		`package main
+
+import (
+	"fmt"
+	"math"
+	"strconv"
+)
+
+func caught(f func()) (res string) {
+	defer func() {
+		if r := recover(); r != nil {
+			res = fmt.Sprintf("%v", r)
+		}
+	}()
+	f()
+	return "nopanic"
+}
+
+func main() {
+	fmt.Println(strconv.Itoa(0), strconv.Itoa(-45), strconv.Itoa(99), strconv.Itoa(100), strconv.Itoa(1<<40))
+	for _, base := range []int{2, 10, 16, 36} {
+		fmt.Println(base, strconv.FormatInt(255, base), strconv.FormatInt(-255, base), strconv.FormatUint(255, base))
+		fmt.Println(base, strconv.FormatInt(math.MinInt64, base), strconv.FormatUint(math.MaxUint64, base))
+		b := []byte("v=")
+		b = strconv.AppendInt(b, -255, base)
+		b = strconv.AppendUint(b, 255, base)
+		fmt.Println(base, string(b), string(strconv.AppendInt(nil, math.MinInt64, base)), string(strconv.AppendUint(nil, math.MaxUint64, base)))
+	}
+	fmt.Println(caught(func() { strconv.FormatInt(5, 1) }))
+	fmt.Println(caught(func() { strconv.FormatInt(5, 37) }))
+	fmt.Println(caught(func() { strconv.FormatUint(5, 0) }))
+	fmt.Println(caught(func() { strconv.FormatUint(5, 37) }))
+	fmt.Println(caught(func() { strconv.AppendInt(nil, 5, 1) }))
+	fmt.Println(caught(func() { strconv.AppendInt(nil, 5, 37) }))
+	fmt.Println(caught(func() { strconv.AppendUint(nil, 5, 1) }))
+	// A negative value with an illegal base: Go appends the '-' into dst
+	// (spare capacity included) before AppendUint panics, so the byte stays
+	// visible after recover and a reslice to cap.
+	fmt.Println(caught(func() { strconv.AppendInt(nil, -5, 1) }))
+	g := make([]byte, 1, 8)
+	g[0] = 'k'
+	h := g[:1]
+	fmt.Println(caught(func() { strconv.AppendInt(h, -5, 1) }))
+	fmt.Printf("%q\\n", string(h[:cap(h)]))
+}
+`,
+		`0 -45 99 100 1099511627776
+2 11111111 -11111111 11111111
+2 -1000000000000000000000000000000000000000000000000000000000000000 1111111111111111111111111111111111111111111111111111111111111111
+2 v=-1111111111111111 -1000000000000000000000000000000000000000000000000000000000000000 1111111111111111111111111111111111111111111111111111111111111111
+10 255 -255 255
+10 -9223372036854775808 18446744073709551615
+10 v=-255255 -9223372036854775808 18446744073709551615
+16 ff -ff ff
+16 -8000000000000000 ffffffffffffffff
+16 v=-ffff -8000000000000000 ffffffffffffffff
+36 73 -73 73
+36 -1y2p0ij32e8e8 3w5e11264sgsf
+36 v=-7373 -1y2p0ij32e8e8 3w5e11264sgsf
+strconv: illegal AppendInt/FormatInt base
+strconv: illegal AppendInt/FormatInt base
+strconv: illegal AppendInt/FormatInt base
+strconv: illegal AppendInt/FormatInt base
+strconv: illegal AppendInt/FormatInt base
+strconv: illegal AppendInt/FormatInt base
+strconv: illegal AppendInt/FormatInt base
+strconv: illegal AppendInt/FormatInt base
+strconv: illegal AppendInt/FormatInt base
+"k-\\x00\\x00\\x00\\x00\\x00\\x00"
+`,
+	);
+});
+
 test("quoting, unquoting and rune classes", async () => {
 	await assertFourWay(
 		`package main

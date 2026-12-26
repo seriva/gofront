@@ -15,7 +15,8 @@ import { FIXED_FLOAT_JS } from "../shared/fixed-float.js";
 
 export const JS_NATIVES = new Map();
 
-// Runtime helper (a HELPER_MAP key) a native's template calls.
+// Runtime helpers (HELPER_MAP keys) a native's template calls: one key or an
+// array of them.
 export const NATIVE_HELPERS = new Map();
 
 // Marks an argument position inside a template.
@@ -267,6 +268,66 @@ JS_NATIVES.set(
 	strFn("s, p", "s.endsWith(p) ? s.slice(0, s.length - p.length) : s"),
 );
 
+// ── strings.Builder ───────────────────────────────────────────
+//
+// The Builder keeps `b.s` (the accumulated JS string) and `b.n` (its UTF-8
+// byte count) while every write keeps the string well formed: an ASCII write
+// counts by length after a code-unit scan, and a non-ASCII one by a counted
+// loop.  A write of a raw non-ASCII byte — or of a string holding one as a
+// lone surrogate — converts the builder once to `b.buf` (bytes) and keeps it
+// there, so split multi-byte sequences stay correct.  `b.c` is the capacity
+// Cap reports; every write keeps it at least n and Grow raises it.  The Go
+// bodies over `buf` are the specification WASM and natives-off builds run.
+
+// The write bodies live in HELPER_BUILDER (`__gfbw`/`__gfbwb`/`__gfbwr`/`__gfbws`)
+// so loops do not allocate a closure per call and nothing is written to globalThis.
+
+JS_NATIVES.set(
+	"strings.builderString",
+	(a) => `(${a[0]}.buf == null ? ${a[0]}.s : __u8dec(${a[0]}.buf))`,
+);
+NATIVE_HELPERS.set("strings.builderString", "u8dec");
+
+JS_NATIVES.set("strings.builderLen", (a) => `${a[0]}.n`);
+JS_NATIVES.set("strings.builderCap", (a) => `${a[0]}.c`);
+
+JS_NATIVES.set(
+	"strings.builderReset",
+	(a) =>
+		`((b) => { b.addr = null; b.buf = null; b.s = ""; b.n = 0; b.c = 0; })(${a[0]})`,
+);
+
+JS_NATIVES.set(
+	"strings.builderGrow",
+	(a) =>
+		`((b, n) => { if (n < 0) __gopanicv("strings.Builder.Grow: negative count"); b.c = Math.max(b.c, b.n + n); })(${a[0]}, ${a[1]})`,
+);
+NATIVE_HELPERS.set("strings.builderGrow", "panicRt");
+
+JS_NATIVES.set("strings.builderWrite", (a) => `__gfbw(${a[0]}, ${a[1]})`);
+NATIVE_HELPERS.set("strings.builderWrite", [
+	"builder",
+	"u8enc",
+	"append",
+	"u8dec",
+]);
+
+JS_NATIVES.set("strings.builderWriteByte", (a) => `__gfbwb(${a[0]}, ${a[1]})`);
+NATIVE_HELPERS.set("strings.builderWriteByte", ["builder", "u8enc", "append"]);
+
+JS_NATIVES.set("strings.builderWriteRune", (a) => `__gfbwr(${a[0]}, ${a[1]})`);
+NATIVE_HELPERS.set("strings.builderWriteRune", ["builder", "u8enc", "append"]);
+
+JS_NATIVES.set(
+	"strings.builderWriteString",
+	(a) => `__gfbws(${a[0]}, ${a[1]})`,
+);
+NATIVE_HELPERS.set("strings.builderWriteString", [
+	"builder",
+	"u8enc",
+	"append",
+]);
+
 // ── strconv ───────────────────────────────────────────────────
 //
 // The host number printer gives the shortest digits that read back as the
@@ -279,6 +340,41 @@ JS_NATIVES.set(
 	"strconv.parseDecimal",
 	(a) => `Number(${a[0]}.replaceAll("_", ""))`,
 );
+
+// Integer formatting: the host number printer gives the Go body's digits.
+// `int64`/`uint64` arrive as BigInts and `int` as a Number, so `String` and
+// `toString(base)` agree for both. A base outside 2–36 panics with the Go
+// body's message, as its formatBits does.
+
+const INT_BASE_PANIC =
+	'__gopanicv("strconv: illegal AppendInt/FormatInt base")';
+const intFormat = (i, b) =>
+	`((v, b) => b === 10 ? String(v) : b >= 2 && b <= 36 ? v.toString(b) : ${INT_BASE_PANIC})(${i}, ${b})`;
+
+JS_NATIVES.set("strconv.Itoa", (a) => `String(${a[0]})`);
+JS_NATIVES.set("strconv.FormatInt", (a) => intFormat(a[0], a[1]));
+JS_NATIVES.set("strconv.FormatUint", (a) => intFormat(a[0], a[1]));
+for (const n of ["strconv.FormatInt", "strconv.FormatUint"])
+	NATIVE_HELPERS.set(n, "panicRt");
+
+// AppendInt appends the digits as bytes through `__apw`, the append helper the
+// Go body's `append` compiles to, so every dst form (nil, typed array, view,
+// spare capacity) keeps the Go body's result shape. An illegal base panics as
+// the Go body's formatBits does; a negative value writes its `-` first, as the
+// Go body's sign append does before AppendUint panics.
+JS_NATIVES.set(
+	"strconv.AppendInt",
+	(a) =>
+		`((d, v, b) => {
+	if (b >= 2 && b <= 36) {
+		const s = b === 10 ? String(v) : v.toString(b);
+		return __apw(d, Uint8Array.from(s, (c) => c.charCodeAt(0)), null);
+	}
+	if (v < 0) d = __apw(d, Uint8Array.from("-", (c) => c.charCodeAt(0)), null);
+	${INT_BASE_PANIC};
+})(${a[0]}, ${a[1]}, ${a[2]})`,
+);
+NATIVE_HELPERS.set("strconv.AppendInt", ["append", "panicRt"]);
 
 // ── math/bits ─────────────────────────────────────────────────
 //

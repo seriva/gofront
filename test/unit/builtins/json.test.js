@@ -3106,6 +3106,23 @@ func main() {
 	);
 });
 
+test("the codecs grow decoded slices through __apo, not __pushs", () => {
+	const { js, errors } = compile(`package main
+import (
+	"encoding/json"
+	"fmt"
+)
+func main() {
+	var s []int
+	json.Unmarshal([]byte("[1,2,3]"), &s)
+	fmt.Println(len(s), s[0], s[2])
+}`);
+	assertEqual(errors.length, 0);
+	assert(js.includes("__apo("), "the codec append emits __apo");
+	assert(!js.includes("__pushs"), "no __pushs remains in the bundle");
+	assertEqual(runJs(js), "3 1 3");
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

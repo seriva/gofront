@@ -1063,6 +1063,26 @@ func main() {
 	});
 }
 
+test("a local package named fmt keeps its own Sprint", async () => {
+	// The fmt glue binds an unimported `fmt` name only for the stdlib package:
+	// a local package of the same name keeps its own functions.
+	const { lines } = await compileHybridProject({
+		"fmt/fmt.go": `package fmt
+
+func Sprint(a any) string { return "local-sprint" }
+`,
+		"main.go": `package main
+
+import "./fmt"
+
+func main() {
+	println(fmt.Sprint(5))
+}
+`,
+	});
+	assertEqual(lines.join("\n"), "local-sprint");
+});
+
 for (const target of ["js", "both", "wasm"]) {
 	test(`locals named like the built-in namespaces keep their methods (${target})`, async () => {
 		const { lines } = await compileHybridProject({

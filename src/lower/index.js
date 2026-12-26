@@ -34,6 +34,7 @@ import { computeGlobalAnalysis, lowerEmbeds } from "./globals.js";
 import {
 	elementAddressTypes,
 	elementTypeKey,
+	markSliceOwnership,
 	OwnershipContext,
 	takesElementAddress,
 } from "./ownership.js";
@@ -212,7 +213,7 @@ function markDone(programs, done) {
  */
 export function prepareLoweredPrograms(
 	programs,
-	{ strict = false, context = null } = {},
+	{ strict = false, context = null, checker = null } = {},
 ) {
 	const shared = pendingPrograms(programs, lowered);
 	if (shared) {
@@ -220,6 +221,13 @@ export function prepareLoweredPrograms(
 		splitForwardedTuples(shared);
 		normalizeDefers(shared, context);
 		lowerEmbeds(shared);
+		// Slice ownership marks for the JS backend's in-place appends (see
+		// src/lower/ownership.js); they ride along with the unit, so code
+		// generation only reads them.
+		for (const p of shared)
+			for (const d of p?.decls ?? [])
+				if (d.kind === "FuncDecl" || d.kind === "MethodDecl")
+					markSliceOwnership(d, checker);
 		markDone(shared, lowered);
 	}
 	if (!strict) return;

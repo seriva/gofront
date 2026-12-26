@@ -1687,7 +1687,9 @@ test("fmt calls in every value of a templ case list get typed formatters", () =>
 		const js = mountCase(arg, body);
 		const { document } = runInDom(js, '<div id="app"></div>');
 		assertEqual(document.querySelector("#app").innerHTML, "<span>ok</span>");
-		assertEqual((js.match(/function gff_/g) ?? []).length, 1);
+		// One wrapper per fmt call: the case list does not duplicate it.  The
+		// ensure() registration function is not a formatter and is not counted.
+		assertEqual((js.match(/function gff_(?!\w*ensure\b)/g) ?? []).length, 1);
 	}
 });
 
@@ -1703,7 +1705,9 @@ test("a fmt call as the first templ case value gets one formatter", () => {
 	);
 	const { document } = runInDom(js, '<div id="app"></div>');
 	assertEqual(document.querySelector("#app").innerHTML, "<span>ok</span>");
-	assertEqual((js.match(/function gff_/g) ?? []).length, 1);
+	// One wrapper per fmt call; the ensure() registration function is not a
+	// formatter and is not counted.
+	assertEqual((js.match(/function gff_(?!\w*ensure\b)/g) ?? []).length, 1);
 });
 
 // ── Inline whitespace ─────────────────────────────────────────

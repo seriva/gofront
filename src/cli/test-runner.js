@@ -407,10 +407,39 @@ export function discoverExamples(programs) {
 // package's target: a `js` package is driven asynchronously so that async
 // tests and subtests can be awaited; a TestMain gets the M and runs it
 // itself.
+const NAMED_DECL_KINDS = new Set([
+	"FuncDecl",
+	"TypeDecl",
+	"TemplDecl",
+	"CssDecl",
+]);
+
+function freeFmtAlias(programs) {
+	const taken = new Set();
+	for (const p of programs) {
+		for (const d of p.decls ?? []) {
+			if (NAMED_DECL_KINDS.has(d.kind)) taken.add(d.name);
+			else if (d.kind === "VarDecl" || d.kind === "ConstDecl")
+				for (const spec of d.decls ?? [])
+					for (const n of spec.names ?? []) taken.add(n);
+		}
+	}
+	let name = "_gf_fmt";
+	for (let i = 2; taken.has(name); i++) name = `_gf_fmt${i}`;
+	return name;
+}
+
 export function generateTestDriver(
 	pkgName,
 	target,
-	{ testNames, benchNames, testMain, asyncTests = [], examples = [] },
+	{
+		testNames,
+		benchNames,
+		testMain,
+		asyncTests = [],
+		examples = [],
+		fmtAlias = "_gf_fmt",
+	},
 ) {
 	if (testMain && asyncTests.length > 0) {
 		throw new Error(
@@ -445,7 +474,16 @@ export function generateTestDriver(
 	}
 	return `package ${pkgName}
 
-import "testing"
+import (
+	${fmtAlias} "fmt"
+	"testing"
+)
+
+// testing formats its own timings and benchmark results through fmt at run
+// time, out of any package's view: the float and complex formatters are
+// registered when the module loads, before any test runs.
+var _ = ${fmtAlias}.RegisterFloat()
+var _ = ${fmtAlias}.RegisterComplex()
 
 ${head} GofrontRunTests(run, bench string, verbose bool) int {
 ${make}
@@ -489,6 +527,7 @@ function generateXTestDriver(
 		extExamples.length > 0 ||
 		Boolean(extMain);
 	const imports = [
+		`\t_gf_fmt "fmt"`,
 		`\t"testing"`,
 		`\t${useInt ? "_gf_int" : "_"} "./__gofront_xtest_int__"`,
 		`\t${useExt ? "_gf_ext" : "_"} "./__gofront_xtest_ext__"`,
@@ -529,6 +568,12 @@ function generateXTestDriver(
 import (
 ${imports.join("\n")}
 )
+
+// testing formats its own timings and benchmark results through fmt at run
+// time, out of any package's view: the float and complex formatters are
+// registered when the module loads, before any test runs.
+var _ = _gf_fmt.RegisterFloat()
+var _ = _gf_fmt.RegisterComplex()
 
 ${head} GofrontRunTests(run, bench string, verbose bool) int {
 ${make}
@@ -809,6 +854,7 @@ function buildTestDriver(programs, target, extra, state) {
 		testMain: d.testMain,
 		asyncTests: d.asyncTests,
 		examples: d.examples,
+		fmtAlias: freeFmtAlias(programs),
 	});
 }
 

@@ -10,10 +10,12 @@ import {
 import {
 	assertEqual,
 	assertJsTargetsOutput,
+	assertOutput,
 	assertProgramOutput,
 	assertWasmProgramOutput,
 	compile,
 	compileHybrid,
+	compileHybridProject,
 	lazyAllTargetsSuite,
 	lazyHybridSuite,
 	lazyProgramSuite,
@@ -192,6 +194,54 @@ func CaseSharpVMapAny() string {
 	var x any = M_any{map[string]int{"k": 1}}
 	return fmt.Sprintf("%#v", x)
 }
+func CaseNumIntVerbs() string {
+	i := 65
+	return fmt.Sprintf("%d|%5d|%-5d|%05d|%x|%X|%o|%b|%c|%q|%U|%v", i, i, i, i, i, i, i, i, i, i, i, i)
+}
+func CaseNumIntVerbsNeg() string {
+	i := -65
+	return fmt.Sprintf("%d|%5d|%-5d|%05d|%x|%X|%o|%b|%v", i, i, i, i, i, i, i, i, i)
+}
+func CaseNumInt8Verbs() string {
+	i := int8(-128)
+	return fmt.Sprintf("%d|%5d|%-5d|%05d|%x|%X|%o|%b|%v", i, i, i, i, i, i, i, i, i) +
+		"|" + fmt.Sprintf("%d|%x|%v", int8(127), int8(127), int8(127)) +
+		"|" + fmt.Sprintf("%U", int8(-1))
+}
+func CaseNumUint16Verbs() string {
+	i := uint16(65)
+	return fmt.Sprintf("%d|%5d|%-5d|%05d|%x|%X|%o|%b|%c|%q|%U|%v", i, i, i, i, i, i, i, i, i, i, i, i) +
+		"|" + fmt.Sprintf("%d|%x|%v", uint16(65535), uint16(65535), uint16(65535))
+}
+func CaseNumInt32Verbs() string {
+	i := int32(65)
+	return fmt.Sprintf("%d|%5d|%-5d|%05d|%x|%X|%o|%b|%c|%q|%U|%v", i, i, i, i, i, i, i, i, i, i, i, i) +
+		"|" + fmt.Sprintf("%d|%5d|%-5d|%05d|%x|%X|%o|%b|%v", int32(-2147483648), int32(-2147483648), int32(-2147483648), int32(-2147483648), int32(-2147483648), int32(-2147483648), int32(-2147483648), int32(-2147483648), int32(-2147483648))
+}
+func CaseNumUintVerbs() string {
+	i := uint(65)
+	return fmt.Sprintf("%d|%5d|%-5d|%05d|%x|%X|%o|%b|%c|%q|%U|%v", i, i, i, i, i, i, i, i, i, i, i, i) +
+		"|" + fmt.Sprintf("%d|%x|%v", uint(4294967295), uint(4294967295), uint(4294967295))
+}
+func CaseNumInt64Verbs() string {
+	var mn int64 = -1 << 63
+	i := int64(65)
+	return fmt.Sprintf("%d|%5d|%-5d|%05d|%x|%X|%o|%b|%c|%q|%U|%v", i, i, i, i, i, i, i, i, i, i, i, i) +
+		"|" + fmt.Sprintf("%d|%x|%v", mn, mn, mn)
+}
+func CaseNumUint64Verbs() string {
+	var mx uint64 = ^uint64(0)
+	i := uint64(65)
+	return fmt.Sprintf("%d|%5d|%-5d|%05d|%x|%X|%o|%b|%c|%q|%U|%v", i, i, i, i, i, i, i, i, i, i, i, i) +
+		"|" + fmt.Sprintf("%d|%x|%v", mx, mx, mx)
+}
+func CaseNumIntContainers() string {
+	return fmt.Sprint([]int{1, 2, -3}) + "|" + fmt.Sprintf("%v", map[int]string{3: "c", 1: "a", 2: "b"}) + "|" + fmt.Sprintf("%v", P_p{7}) + "|" + fmt.Sprintf("%v", [3]int{4, 5, -6})
+}
+func CaseNumIntStar() string {
+	w := 5
+	return fmt.Sprintf("%*d|%*d", w, 42, w, -42)
+}
 `);
 
 function parityCase(fnName) {
@@ -296,6 +346,72 @@ test("JS: Printf with a wrong-type operand prints the bad-verb form", () => {
 		runJsBody(`fmt.Printf("%d|%s\\n", "x", 5)`),
 		"%!d(string=x)|%!s(int=5)",
 	);
+});
+
+section("fmt number-backed integer arguments");
+
+test("every verb of an int prints as Go does, flagged verbs through the full path", () => {
+	assertEqual(
+		parityCase("CaseNumIntVerbs"),
+		"65|   65|65   |00065|41|41|101|1000001|A|'A'|U+0041|65",
+	);
+	assertEqual(
+		parityCase("CaseNumIntVerbsNeg"),
+		"-65|  -65|-65  |-0065|-41|-41|-101|-1000001|-65",
+	);
+});
+
+test("int8 prints its extremes, and %U of a negative value wraps as 64-bit", () => {
+	assertEqual(
+		parityCase("CaseNumInt8Verbs"),
+		"-128| -128|-128 |-0128|-80|-80|-200|-10000000|-128|127|7f|127|U+FFFFFFFFFFFFFFFF",
+	);
+});
+
+test("uint16 prints its verbs and its maximum", () => {
+	assertEqual(
+		parityCase("CaseNumUint16Verbs"),
+		"65|   65|65   |00065|41|41|101|1000001|A|'A'|U+0041|65|65535|ffff|65535",
+	);
+});
+
+test("int32 prints its verbs and MinInt32", () => {
+	assertEqual(
+		parityCase("CaseNumInt32Verbs"),
+		"65|   65|65   |00065|41|41|101|1000001|A|'A'|U+0041|65|-2147483648|-2147483648|-2147483648|-2147483648|-80000000|-80000000|-20000000000|-10000000000000000000000000000000|-2147483648",
+	);
+});
+
+test("uint prints its verbs and its maximum", () => {
+	assertEqual(
+		parityCase("CaseNumUintVerbs"),
+		"65|   65|65   |00065|41|41|101|1000001|A|'A'|U+0041|65|4294967295|ffffffff|4294967295",
+	);
+});
+
+test("the int64 control still prints exactly as a 64-bit value", () => {
+	assertEqual(
+		parityCase("CaseNumInt64Verbs"),
+		"65|   65|65   |00065|41|41|101|1000001|A|'A'|U+0041|65|-9223372036854775808|-8000000000000000|-9223372036854775808",
+	);
+});
+
+test("the uint64 control still prints exactly as a 64-bit value", () => {
+	assertEqual(
+		parityCase("CaseNumUint64Verbs"),
+		"65|   65|65   |00065|41|41|101|1000001|A|'A'|U+0041|65|18446744073709551615|ffffffffffffffff|18446744073709551615",
+	);
+});
+
+test("ints in slices, maps, structs and arrays print, and map keys sort", () => {
+	assertEqual(
+		parityCase("CaseNumIntContainers"),
+		"[1 2 -3]|map[1:a 2:b 3:c]|{7}|[4 5 -6]",
+	);
+});
+
+test("an int operand gives the width of %*d", () => {
+	assertEqual(parityCase("CaseNumIntStar"), "   42|  -42");
 });
 
 // ── Real-Go conformance (expected output captured from go run) ──
@@ -1157,6 +1273,10 @@ func CaseFloatExponents() string {
 func CaseFloat32Containers() string {
 	return fmt.Sprint(map[string]float32{"a": 0.1}, struct{ F float32 }{0.1}, F_prec{0.1, 1e6, 7}, &F_prec{0.2, 0.5, 1}, [2]float32{0.1, 0.25}, []F_prec{{0.1, 2, 3}})
 }
+func CaseMapSpecialKeys() string {
+	m := map[string]int{"__proto__": 1, "constructor": 2, "toString": 3, "__nm": 4}
+	return fmt.Sprintf("%v|%+v|%#v", m, m, m) + "|" + fmt.Sprint(map[string]any{"a": 1, "__proto__": 2})
+}
 `;
 
 const runAllTargetsHybrid = lazyHybridSuite(ALL_TARGETS_SRC);
@@ -1187,6 +1307,13 @@ test("map fields print as maps in structs, pointers, nested maps, slices and ano
 	assertEqual(
 		allTargetsCase("CaseMapFieldsContainers"),
 		"{map[k:1] map[a:map[b:1]] [map[x:1]] map[1:z]}|{M:map[k:1] MM:map[a:map[b:1]] SM:[map[x:1]] m:map[1:z]}|&{map[k:1] map[] [] map[]}|{map[a:1] {map[t:true]}}|map[a:map[b:1]]",
+	);
+});
+
+test("%v of a map with keys that name object properties prints sorted like Go", () => {
+	assertEqual(
+		allTargetsCase("CaseMapSpecialKeys"),
+		'map[__nm:4 __proto__:1 constructor:2 toString:3]|map[__nm:4 __proto__:1 constructor:2 toString:3]|map[string]int{"__nm":4, "__proto__":1, "constructor":2, "toString":3}|map[__proto__:2 a:1]',
 	);
 });
 
@@ -1843,4 +1970,635 @@ func main() {
 `,
 		"{0}\n",
 	);
+});
+
+section("fmt formatter registration for dynamic values");
+
+test("a float boxed into an interface prints as a float on both targets", () => {
+	assertEqual(
+		parity(`return fmt.Sprint(get())`, `func get() any { return 1.5 }`),
+		"1.5",
+	);
+});
+
+test("a float type parameter boxed into any away from a fmt call prints as a float on both targets", () => {
+	// The value is boxed by its type argument and reaches fmt with its dynamic
+	// kind at run time, so the kind set must register it even though no
+	// description of it is built at the fmt call.
+	assertEqual(
+		parity(
+			`return f(1.5)`,
+			`func f[T any](x T) string {
+	var v any = x
+	return fmt.Sprint(v)
+}`,
+		),
+		"1.5",
+	);
+});
+
+test("a float type parameter passed to a func taking any prints as a float on both targets", () => {
+	assertEqual(
+		parity(
+			`return f(1.5)`,
+			`func g(v any) string { return fmt.Sprint(v) }
+func f[T any](x T) string { return g(x) }`,
+		),
+		"1.5",
+	);
+});
+
+test("a float type parameter returned as any prints as a float on both targets", () => {
+	assertEqual(
+		parity(`return fmt.Sprint(h(1.5))`, `func h[T any](x T) any { return x }`),
+		"1.5",
+	);
+});
+
+test("a float type parameter stored in a map[string]any prints as a float on both targets", () => {
+	assertEqual(
+		parity(
+			`return f(1.5)`,
+			`func f[T any](x T) string {
+	m := map[string]any{}
+	m["k"] = x
+	return fmt.Sprint(m["k"])
+}`,
+		),
+		"1.5",
+	);
+});
+
+test("a float type parameter appended to a []any prints as a float on both targets", () => {
+	assertEqual(
+		parity(
+			`return f(1.5)`,
+			`func f[T any](x T) string {
+	s := []any{}
+	s = append(s, x)
+	return fmt.Sprint(s[0])
+}`,
+		),
+		"1.5",
+	);
+});
+
+test("a complex type parameter boxed into any prints as a complex on both targets", () => {
+	assertEqual(
+		parity(
+			`return f(1 + 2i)`,
+			`func f[T any](x T) string {
+	var v any = x
+	return fmt.Sprint(v)
+}`,
+		),
+		"(1+2i)",
+	);
+});
+
+test("an int type parameter boxed into any prints as an int on both targets", () => {
+	// fmt registers the int formatter itself: the kind set only leaves float
+	// and complex to the compiler, so this control needs no registration.
+	assertEqual(
+		parity(
+			`return f(5)`,
+			`func f[T any](x T) string {
+	var v any = x
+	return fmt.Sprint(v)
+}`,
+		),
+		"5",
+	);
+});
+
+// Compiles a two-package program for `target`: package p carries the fmt call
+// and package main boxes the value into an interface away from it.  The kind
+// set is program-wide, so the boxed kind registers even though p sees no box.
+function crossPackageBox(target, mainBody) {
+	const tag = `//gofront:target ${target}\n`;
+	return compileHybridProject({
+		"p/p.go": `${tag}package p
+
+import "fmt"
+
+func Show(v any) { fmt.Println(v) }
+`,
+		"main.go": `${tag}package main
+
+import "./p"
+
+${mainBody}
+`,
+	});
+}
+
+test("a float boxed into an interface away from the fmt call prints as a float on both targets", async () => {
+	// The registry is process-wide at run time, so a basic kind boxed into an
+	// interface in a package that carries no fmt call site still registers when
+	// the fmt call lives in another package.
+	for (const target of ["js", "both", "wasm"]) {
+		const { lines } = await crossPackageBox(
+			target,
+			`func main() { x := 1.5; p.Show(x) }`,
+		);
+		assertEqual(lines.join("\n"), "1.5");
+	}
+});
+
+test("a float type parameter boxed into an interface away from the fmt call prints as a float on both targets", async () => {
+	for (const target of ["js", "both", "wasm"]) {
+		const { lines } = await crossPackageBox(
+			target,
+			`func f[T any](x T) { p.Show(x) }
+
+func main() { f(1.5) }`,
+		);
+		assertEqual(lines.join("\n"), "1.5");
+	}
+});
+
+test("a complex boxed into an interface away from the fmt call prints as a complex on both targets", async () => {
+	for (const target of ["js", "both", "wasm"]) {
+		const { lines } = await crossPackageBox(
+			target,
+			`func main() { x := 1 + 2i; p.Show(x) }`,
+		);
+		assertEqual(lines.join("\n"), "(1+2i)");
+	}
+});
+
+test("a float decoded by json.Unmarshal into any prints as a float on both targets", () => {
+	assertEqual(
+		parity(
+			`var v any
+if err := json.Unmarshal([]byte("1.5"), &v); err != nil {
+	return err.Error()
+}
+return fmt.Sprint(v)`,
+			"",
+			["encoding/json"],
+		),
+		"1.5",
+	);
+});
+
+test("fmt used without an import formats through the stdlib fmt", () => {
+	// `fmt` is an implicit package on JavaScript: a `fmt.X` reference with no
+	// import spec still counts as a fmt site, so the float formatter registers.
+	const { js, errors } = compile(`package main
+
+func main() {
+	fmt.Println(1.5)
+}
+`);
+	assertEqual(errors.length, 0, errors.join("\n"));
+	assertEqual(runJs(js), "1.5");
+});
+
+test("a package-level initialiser that formats a float prints it on both targets", async () => {
+	// The generated file's top-level registration statements come after the
+	// package's own code in the bundle, so the kind registrations ride on the
+	// wrapper's ensure() as well: the initialiser's wrapper registers the
+	// float formatter before it formats.
+	await assertProgramOutput(
+		`package main
+
+import "fmt"
+
+var s = fmt.Sprint(1.5)
+
+func main() {
+	fmt.Print(s)
+}
+`,
+		"1.5",
+	);
+});
+
+test("a package-level initialiser that formats a value boxed into another package's interface prints it on both targets", async () => {
+	// The boxing package has no fmt call site, so its kind registration is a
+	// top-level `var _ = fmt.RegisterFloat()` in its generated file. Package
+	// init ordering runs generated registration vars ahead of the package's
+	// user vars on both targets, so the formatter is installed before `box()`
+	// calls into `p`.
+	await assertOutput(
+		`package main
+
+import "./p"
+
+func box() int {
+	x := 1.5
+	p.Show(x)
+	return 0
+}
+
+var _ = box()
+
+func main() {}
+`,
+		"1.5\n",
+		{
+			files: {
+				"p/p.go": `package p
+
+import "fmt"
+
+func Show(v any) { fmt.Println(v) }
+`,
+			},
+		},
+	);
+});
+
+test("a package-level initialiser formatting complex, type-param, json-any or unwrapped fmt calls prints on all targets", async () => {
+	// Generated registration vars run before their package's user vars on every
+	// target, covering paths that do not pass through a wrapper's ensure():
+	// cross-package boxing (complex, type parameter, json.Unmarshal into any),
+	// spread calls (`fmt.Println(args...)`) and fmt function values.
+	const cases = [
+		[
+			"cross-package complex in var init",
+			(tag) => ({
+				"p/p.go": `${tag}package p
+import "fmt"
+func Show(v any) { fmt.Println(v) }
+`,
+				"main.go": `${tag}package main
+import "./p"
+func box() int { x := 1 + 2i; p.Show(x); return 0 }
+var _ = box()
+func main() {}
+`,
+			}),
+			"(1+2i)",
+		],
+		[
+			"cross-package type parameter in var init",
+			(tag) => ({
+				"p/p.go": `${tag}package p
+import "fmt"
+func Show(v any) { fmt.Println(v) }
+`,
+				"main.go": `${tag}package main
+import "./p"
+func f[T any](x T) int { p.Show(x); return 0 }
+var _ = f(1.5)
+func main() {}
+`,
+			}),
+			"1.5",
+		],
+		[
+			"cross-package json.Unmarshal into any in var init",
+			(tag) => ({
+				"p/p.go": `${tag}package p
+import "fmt"
+func Show(v any) { fmt.Println(v) }
+`,
+				"main.go": `${tag}package main
+import (
+	"encoding/json"
+	"./p"
+)
+func run() int {
+	var v any
+	_ = json.Unmarshal([]byte("1.5"), &v)
+	p.Show(v)
+	return 0
+}
+var _ = run()
+func main() {}
+`,
+			}),
+			"1.5",
+		],
+		[
+			"unwrapped spread fmt call in var init",
+			(tag) => ({
+				"main.go": `${tag}package main
+import "fmt"
+func show(args ...any) int { fmt.Println(args...); return 0 }
+var _ = show(1.5)
+func main() {}
+`,
+			}),
+			"1.5",
+		],
+		[
+			"fmt function value in var init",
+			(tag) => ({
+				"main.go": `${tag}package main
+import "fmt"
+var pr = fmt.Println
+func run() int { pr(1.5); return 0 }
+var _ = run()
+func main() {}
+`,
+			}),
+			"1.5",
+		],
+	];
+	for (const [label, makeFiles, want] of cases) {
+		for (const target of ["js", "both", "wasm"]) {
+			const { lines } = await compileHybridProject(
+				makeFiles(`//gofront:target ${target}\n`),
+			);
+			assertEqual(lines.join("\n"), want, `${label} (${target})`);
+		}
+	}
+});
+
+test("hybrid JS<->WASM cross-boundary fmt registration prints floats in both directions", async () => {
+	const cases = [
+		[
+			"JS boxes float -> WASM fmt.Println",
+			{
+				"p/p.go": `//gofront:target wasm
+package p
+import "fmt"
+func Show(v any) { fmt.Println(v) }
+`,
+				"main.go": `//gofront:target js
+package main
+import "./p"
+func main() { p.Show(1.5) }
+`,
+			},
+			"1.5",
+		],
+		[
+			"JS boxes type parameter -> WASM fmt.Println",
+			{
+				"p/p.go": `//gofront:target wasm
+package p
+import "fmt"
+func Show(v any) { fmt.Println(v) }
+`,
+				"main.go": `//gofront:target js
+package main
+import "./p"
+func f[T any](x T) { p.Show(x) }
+func main() { f(1.5) }
+`,
+			},
+			"1.5",
+		],
+		[
+			"JS json.Unmarshal into any -> WASM fmt.Println",
+			{
+				"p/p.go": `//gofront:target wasm
+package p
+import "fmt"
+func Show(v any) { fmt.Println(v) }
+`,
+				"main.go": `//gofront:target js
+package main
+import (
+	"encoding/json"
+	"./p"
+)
+func main() {
+	var v any
+	_ = json.Unmarshal([]byte("1.5"), &v)
+	p.Show(v)
+}
+`,
+			},
+			"1.5",
+		],
+		[
+			"WASM boxes float -> JS sibling fmt.Println",
+			{
+				"p/p.go": `//gofront:target wasm
+package p
+func Get() any { return 1.5 }
+`,
+				"q/q.go": `//gofront:target js
+package q
+import "fmt"
+func Show(v any) { fmt.Println(v) }
+`,
+				"main.go": `//gofront:target js
+package main
+import (
+	"./p"
+	"./q"
+)
+func main() { q.Show(p.Get()) }
+`,
+			},
+			"1.5",
+		],
+		[
+			"WASM json.Unmarshal into any -> JS fmt.Println",
+			{
+				"p/p.go": `//gofront:target wasm
+package p
+import "encoding/json"
+func Get() any {
+	var v any
+	_ = json.Unmarshal([]byte("1.5"), &v)
+	return v
+}
+`,
+				"main.go": `//gofront:target js
+package main
+import (
+	"fmt"
+	"./p"
+)
+func main() { fmt.Println(p.Get()) }
+`,
+			},
+			"1.5",
+		],
+		[
+			"WASM boxes float -> JS package-level var init fmt.Sprint",
+			{
+				"p/p.go": `//gofront:target wasm
+package p
+func Get() any { return 1.5 }
+`,
+				"main.go": `//gofront:target js
+package main
+import (
+	"fmt"
+	"./p"
+)
+var s = fmt.Sprint(p.Get())
+func main() { fmt.Println(s) }
+`,
+			},
+			"1.5",
+		],
+		[
+			"JS helper boxes float -> WASM fmt.Println",
+			{
+				"h/h.go": `//gofront:target js
+package h
+func Get() any { return 1.5 }
+`,
+				"p/p.go": `//gofront:target wasm
+package p
+import "fmt"
+func Show(v any) { fmt.Println(v) }
+`,
+				"main.go": `//gofront:target js
+package main
+import (
+	"./h"
+	"./p"
+)
+func main() { p.Show(h.Get()) }
+`,
+			},
+			"1.5",
+		],
+	];
+	for (const [label, files, want] of cases) {
+		const { lines } = await compileHybridProject(files);
+		assertEqual(lines.join("\n"), want, label);
+	}
+});
+
+test("package-level declarations named fmt, fmtrt or io do not collide with gofront_gen.go imports", async () => {
+	const cases = [
+		[
+			"var fmt + boxed float",
+			(tag) =>
+				`${tag}package main
+var fmt = 1
+func main() {
+	var x any = 1.5
+	println(fmt, x != nil)
+}
+`,
+			"1 true",
+		],
+		[
+			"func fmt + boxed float",
+			(tag) =>
+				`${tag}package main
+func fmt() int { return 7 }
+func main() {
+	var x any = 1.5
+	println(fmt(), x != nil)
+}
+`,
+			"7 true",
+		],
+		[
+			"type fmt + boxed float",
+			(tag) =>
+				`${tag}package main
+type fmt struct{ X int }
+func main() {
+	var x any = 1.5
+	v := fmt{X: 3}
+	println(v.X, x != nil)
+}
+`,
+			"3 true",
+		],
+		[
+			"const fmt + boxed complex",
+			(tag) =>
+				`${tag}package main
+const fmt = 9
+func main() {
+	var x any = 1 + 2i
+	println(fmt, x != nil)
+}
+`,
+			"9 true",
+		],
+		[
+			"var fmt + boxed type parameter",
+			(tag) =>
+				`${tag}package main
+var fmt = 2
+func box[T any](v T) any { return v }
+func main() {
+	println(fmt, box(1.5) != nil)
+}
+`,
+			"2 true",
+		],
+		[
+			"var fmt + json.Unmarshal into any",
+			(tag) =>
+				`${tag}package main
+import "encoding/json"
+var fmt = 4
+func main() {
+	var v any
+	_ = json.Unmarshal([]byte("1.5"), &v)
+	println(fmt, v != nil)
+}
+`,
+			"4 true",
+		],
+		[
+			"aliased fmt import + var fmt",
+			(tag) =>
+				`${tag}package main
+import f "fmt"
+var fmt = 5
+func main() {
+	f.Println(fmt, 1.5)
+}
+`,
+			"5 1.5",
+		],
+		[
+			"var fmt + var _gf_fmt + boxed float",
+			(tag) =>
+				`${tag}package main
+var fmt = 1
+var _gf_fmt = 2
+func main() {
+	var x any = 1.5
+	println(fmt, _gf_fmt, x != nil)
+}
+`,
+			"1 2 true",
+		],
+		[
+			"var fmtrt + fmt.Println",
+			(tag) =>
+				`${tag}package main
+import "fmt"
+var fmtrt = 6
+func main() {
+	fmt.Println(fmtrt, 1.5)
+}
+`,
+			"6 1.5",
+		],
+		[
+			"var io + fmt.Fprintln",
+			(tag) =>
+				`${tag}package main
+import (
+	"bytes"
+	"fmt"
+)
+var io = 8
+func main() {
+	var buf bytes.Buffer
+	fmt.Fprint(&buf, io, " ", 1.5)
+	fmt.Println(buf.String())
+}
+`,
+			"8 1.5",
+		],
+	];
+	for (const [label, makeSrc, want] of cases) {
+		for (const target of ["js", "both", "wasm"]) {
+			const { lines } = await compileHybridProject({
+				"main.go": makeSrc(`//gofront:target ${target}\n`),
+			});
+			assertEqual(lines.join("\n"), want, `${label} (${target})`);
+		}
+	}
 });

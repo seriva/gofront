@@ -1,9 +1,11 @@
-// GoFront test suite — each runtime helper is defined once per JS bundle
+// GoFront test suite — each runtime helper is defined once per JS bundle, and
+// the dead-declaration sweep drops a helper declaration nothing references.
 
 import { join } from "node:path";
 import vm from "node:vm";
 import { CodeGen } from "../../../src/backend/js/index.js";
 import * as runtime from "../../../src/backend/js/runtime.js";
+import { tokenize } from "../../../src/backend/shared/js-tokens.js";
 import { compileDir } from "../../../src/compiler.js";
 import { Lexer } from "../../../src/lexer/lexer.js";
 import { Parser } from "../../../src/parser/index.js";
@@ -105,7 +107,10 @@ func Grow() int {
 }
 `,
 	});
-	assert(helperDefinitions(dep.js).has("__append"), "append helper present");
+	// The dependency's local-slice append grows in place through `__apo` (the
+	// ownership flag), so the dep-only helper is `__apo`, not `__append`; its
+	// copy fallback `__apw` rides along in the append helper.
+	assert(helperDefinitions(dep.js).has("__apo"), "apo helper present");
 	assertEachOnce(dep.js, "dependency-only helper");
 	assertEqual(runJs(dep.js), "3");
 
@@ -242,4 +247,140 @@ test("every embedded runtime helper string is syntactically valid JS", () => {
 		}
 	}
 	assertEqual(bad.join("\n"), "");
+});
+
+section("JS output — runtime helper declarations are removable");
+
+// The two exceptions to `var X = X || …`, named by the plan: `HELPER_BOUNDS`
+// declares a bare `var` that an index evaluated twice is assigned to, and
+// `HELPER_IFACE_BOX_HOST` seeds the host type table from `globalThis`.
+const FORM_EXCEPTIONS = [
+	"var __lv;",
+	"var __gfHostT = globalThis.__gfHostT ??= new WeakMap();",
+];
+
+// The top-level statements of a helper source.  A comment does not belong to
+// the statement it precedes, so comments are left out of the text; a statement
+// ends at a top-level `;` (every helper statement ends with one).
+function topStatements(src) {
+	const tokens = tokenize(src);
+	const out = [];
+	let depth = 0;
+	let text = "";
+	for (const t of tokens) {
+		if (t.type === "comment") continue;
+		text += t.value;
+		if (t.type === "op") {
+			if (t.value === "{" || t.value === "(" || t.value === "[") depth++;
+			else if (t.value === "}" || t.value === ")" || t.value === "]") depth--;
+			else if (t.value === ";" && depth === 0) {
+				out.push(text.trim());
+				text = "";
+			}
+		}
+	}
+	if (text.trim()) out.push(text.trim());
+	return out;
+}
+
+test("every HELPER_* statement is `var X = X || …` or a named exception", () => {
+	let checked = 0;
+	for (const [name, src] of Object.entries(runtime)) {
+		if (!name.startsWith("HELPER_") || typeof src !== "string") continue;
+		for (const stmt of topStatements(src)) {
+			checked++;
+			const form = /^var\s+(__[A-Za-z0-9_]+)\s*=\s*\1\s*\|\|/.test(stmt);
+			assert(
+				form || FORM_EXCEPTIONS.includes(stmt),
+				`${name} has a statement outside the helper form: ${stmt.slice(0, 100)}`,
+			);
+		}
+	}
+	assert(checked > 200, `only ${checked} helper statements checked`);
+});
+
+// The member names a `HELPER_*` source declares (`var __X` declarations).
+function memberNames(src) {
+	return [...src.matchAll(/^var (__[A-Za-z0-9_]+)/gm)].map((m) => m[1]);
+}
+
+// The names of the top-level `var`/`let`/`const`/`function`/`class`
+// declarations of a bundle.
+const DECL_KW = new Set(["var", "let", "const", "function", "class"]);
+const OPEN_BRACKET = new Set(["{", "(", "["]);
+const CLOSE_BRACKET = new Set(["}", ")", "]"]);
+
+function topDeclNames(js) {
+	const tokens = tokenize(js).filter(
+		(t) => t.type !== "ws" && t.type !== "comment",
+	);
+	const names = new Set();
+	let depth = 0;
+	for (let i = 0; i < tokens.length; i++) {
+		const t = tokens[i];
+		if (t.type === "op") {
+			if (OPEN_BRACKET.has(t.value)) depth++;
+			else if (CLOSE_BRACKET.has(t.value)) depth--;
+			continue;
+		}
+		if (depth !== 0 || t.type !== "kw" || !DECL_KW.has(t.value)) continue;
+		const name = tokens[i + 1];
+		if (name && name.type === "ident") names.add(name.value);
+	}
+	return names;
+}
+
+test("a program that needs only __tz keeps no other HELPER_GENERICS member", () => {
+	const res = build({
+		"main.go": `package main
+
+type Celsius[T any] float64
+
+func main() {
+	var c Celsius[int] = 3.5
+	println(float64(c))
+}
+`,
+	});
+	assert(res.js !== null, "the generics program failed to compile");
+	const present = topDeclNames(res.js);
+	const kept = memberNames(runtime.HELPER_GENERICS).filter((n) =>
+		present.has(n),
+	);
+	assertEqual(
+		kept.join(","),
+		"__tz",
+		`the generics group kept: ${kept.join(", ")}`,
+	);
+});
+
+test("a SIMD program keeps the helpers it calls", () => {
+	const res = build({
+		"main.go": `package main
+
+import (
+	"fmt"
+
+	"gofront/simd"
+)
+
+func main() {
+	a := simd.NewF32x4(1, 2, 3, 4)
+	b := simd.Splat(2)
+	c := a.Add(b)
+	fmt.Println(c.Lane(0), c.Lane(3))
+}
+`,
+	});
+	assert(res.js !== null, "the SIMD program failed to compile");
+	const present = topDeclNames(res.js);
+	for (const n of ["__simd_f32x4", "__simd_splat", "__simd_add"]) {
+		assert(
+			present.has(n),
+			`the SIMD program dropped the helper it calls: ${n}`,
+		);
+	}
+	for (const n of ["__simd_div", "__simd_mask_bits", "__simd_load_slice"]) {
+		assert(!present.has(n), `the SIMD program kept an uncalled helper: ${n}`);
+	}
 });

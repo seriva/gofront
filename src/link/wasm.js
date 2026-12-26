@@ -61,6 +61,71 @@ export function registerPackageUnit(options, unit) {
 	return emitTarget;
 }
 
+const FMT_KIND_HOOKS = {
+	KFloat: "RegisterFloat$$fmt",
+	KComplex: "RegisterComplex$$fmt",
+};
+
+// A synthetic program whose blank var initialisers install fmt's float and/or
+// complex formatters in WASM's fmtrt table when a JS unit in a hybrid build
+// can pass those kinds across the boundary into WASM `fmt`.
+function makeFmtHookProgram(hooks) {
+	return {
+		kind: "Program",
+		pkg: { name: "fmt" },
+		target: "both",
+		imports: [],
+		decls: hooks.map((name) => ({
+			kind: "VarDecl",
+			_generated: true,
+			decls: [
+				{
+					kind: "VarSpec",
+					names: ["_"],
+					type: null,
+					value: [
+						{
+							kind: "CallExpr",
+							func: {
+								kind: "Ident",
+								name,
+								_type: {
+									kind: "func",
+									params: [],
+									returns: [{ kind: "basic", name: "bool" }],
+								},
+							},
+							args: [],
+							_type: { kind: "basic", name: "bool" },
+						},
+					],
+				},
+			],
+		})),
+		_generated: true,
+		_unitKey: "__gofront_fmt_hooks__",
+	};
+}
+
+// When a JS unit in a hybrid build can pass floats or complex numbers across
+// the boundary into WASM `fmt`, returns a synthetic hook program that installs
+// those formatters in WASM's fmtrt table, or null when WASM does not use fmt.
+function buildWasmFmtHooks(stdUnits, reached, extraFmtKinds) {
+	if (!extraFmtKinds?.size) return null;
+	const fmtrtUnit = stdUnits.find((u) => u.key === "stdlib:internal/fmtrt");
+	const fmtUnit = stdUnits.find((u) => u.key === "stdlib:fmt");
+	const fmtrtReached =
+		fmtrtUnit?.programs.some((p) => p.decls.some((d) => reached.has(d))) ??
+		false;
+	if (!fmtrtReached || !fmtUnit) return null;
+	const hooks = [...extraFmtKinds]
+		.map((k) => FMT_KIND_HOOKS[k])
+		.filter(Boolean);
+	return hooks.length > 0
+		? { fmtUnit, hookProg: makeFmtHookProgram(hooks) }
+		: null;
+}
+
 function linkWasmUnits(
 	units,
 	{
@@ -68,6 +133,7 @@ function linkWasmUnits(
 		rootTarget = "js",
 		sourceMappingURL = null,
 		natives = true,
+		extraFmtKinds = null,
 	} = {},
 ) {
 	if (!units.some((u) => u.target === "wasm")) return null;
@@ -77,16 +143,22 @@ function linkWasmUnits(
 	const bundledPackages = new Set();
 	const programs = [];
 	const stdlibPrograms = [];
+	const userPrograms = units
+		.filter((u) => !u.key.startsWith("stdlib:"))
+		.flatMap((u) => u.programs);
+	const stdUnits = units.filter((u) => u.key.startsWith("stdlib:"));
+	const stdPrograms = stdUnits.flatMap((u) => u.programs);
 	// Check the stdlib bodies the linked code reaches before the ASTs are
 	// copied; a lazily checked body keeps its stored declaration and hands out
 	// a checked copy (`checkedDecl`).  The reached set is captured: a stdlib
 	// unit is copied as only its reached declarations (see `copyLinkPrograms`).
-	const reached = reachableStdlibDecls(
-		units
-			.filter((u) => !u.key.startsWith("stdlib:"))
-			.flatMap((u) => u.programs),
-		units.filter((u) => u.key.startsWith("stdlib:")).flatMap((u) => u.programs),
-	);
+	let reached = reachableStdlibDecls(userPrograms, stdPrograms);
+	const fmtHooks = buildWasmFmtHooks(stdUnits, reached, extraFmtKinds);
+	if (fmtHooks)
+		reached = reachableStdlibDecls(
+			[...userPrograms, fmtHooks.hookProg],
+			stdPrograms,
+		);
 	// Type names dropped here are absent from the copy the post-rewrite prune
 	// walks, so `pruneStdlibPrograms` must still drop them from the types.
 	const preDropped = new Set();
@@ -94,8 +166,10 @@ function linkWasmUnits(
 		for (const b of u.bundledPackages) bundledPackages.add(b);
 		const isStdlib = u.key.startsWith("stdlib:");
 		const copies = copyLinkPrograms(u.programs, reached, isStdlib, preDropped);
+		for (const c of copies) c._unitKey = u.key;
 		programs.push(...copies);
 		if (isStdlib) stdlibPrograms.push(...copies);
+		if (fmtHooks && u === fmtHooks.fmtUnit) programs.push(fmtHooks.hookProg);
 	}
 	lowerStdlibRefs(programs);
 	dequalifyBundledRefs(programs, bundledPackages);
@@ -327,11 +401,17 @@ export function linkIntoBundle(
 		stringTable: null,
 	};
 	if (options.isDependency) return none;
+	const extraFmtKinds = new Set(
+		(options.userUnits ?? [])
+			.filter((u) => u.emitTarget === "js")
+			.flatMap((u) => u.fmtKinds ?? []),
+	);
 	const linked = linkWasmUnits(options.wasmUnits, {
 		emitWat: options.emitWat,
 		natives: options.natives,
 		rootTarget: pkgTarget,
 		sourceMappingURL,
+		extraFmtKinds,
 	});
 	if (!linked) return none;
 	spliceFacade(merged, linked.facade);

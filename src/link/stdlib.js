@@ -7,7 +7,12 @@
 
 import { readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { CodeGen, helperPrelude } from "../backend/js/index.js";
+import {
+	CodeGen,
+	helperPrelude,
+	jsBindingName,
+	sweepDeadDeclarations,
+} from "../backend/js/index.js";
 import { Lexer } from "../lexer/lexer.js";
 import { generateErrorsAs } from "../lower/errors-as.js";
 import { generateFmtFormatters } from "../lower/fmt-formatters.js";
@@ -494,6 +499,58 @@ function stdlibChunk(pkg, reach, options, elemAddrTypes, isEmitted) {
 	);
 }
 
+function stdlibChunkLines(pkg, js, reach) {
+	if (js === "") return [];
+	const code = js.split("\n");
+	if (pkg.importPath === "fmt" && reach.extraFmtHooks.size > 0) {
+		for (const fn of reach.extraFmtHooks) code.push(`${fn}();`);
+	}
+	return code;
+}
+
+function declRootNames(d) {
+	if (
+		(d.kind === "FuncDecl" && !d.recv) ||
+		d.kind === "TypeDecl" ||
+		d.kind === "TemplDecl" ||
+		d.kind === "CssDecl"
+	)
+		return [d.name];
+	if (d.kind === "VarDecl" || d.kind === "ConstDecl")
+		return (d.decls ?? []).flatMap((spec) => spec.names ?? []);
+	return [];
+}
+
+function addExportedRoot(roots, entry, name) {
+	if (!isExported(name)) return;
+	roots.add(name);
+	roots.add(jsBindingName(name));
+	const renamed =
+		entry.renamedTypes?.get(name) ?? entry.renamedValues?.get(name);
+	if (!renamed) return;
+	roots.add(renamed);
+	roots.add(jsBindingName(renamed));
+}
+
+// The names the dead-declaration sweep keeps whatever references them:
+// `main`, the test driver's `GofrontRunTests` (the harness calls it from
+// outside the bundle), the names a host calls by name (`jsRoots`), and the
+// entry package's exported declarations — a package without `main` exports its
+// API to the host.  Renamed forms count too.
+function sweepRootNames(options) {
+	const roots = new Set(options.jsRoots ?? []);
+	roots.add("main");
+	if (options.isTest) roots.add("GofrontRunTests");
+	const entry = options.userUnits.find((u) => u.key === options.rootKey);
+	if (!entry) return roots;
+	for (const p of entry.programs) {
+		for (const d of p.decls ?? []) {
+			for (const n of declRootNames(d)) addExportedRoot(roots, entry, n);
+		}
+	}
+	return roots;
+}
+
 // Replaces each marker with the package's reachable code (no line at all when
 // nothing is reachable) and shifts the source-map lines that follow.  The
 // markers of local packages and of Go-source stdlib packages are replaced in
@@ -544,7 +601,7 @@ function spliceStdlibJs(merged, options) {
 			const pkg = options.stdlibCache.get(path);
 			const chunk = stdlibChunk(pkg, reach, options, elemAddrTypes, emitted);
 			for (const h of chunk.helpers) helpers.add(h);
-			place(chunk.js === "" ? [] : chunk.js.split("\n"));
+			place(stdlibChunkLines(pkg, chunk.js, reach));
 			continue;
 		}
 		const chunk = spliceUserChunk(
@@ -561,7 +618,16 @@ function spliceStdlibJs(merged, options) {
 	// The runtime helpers every chunk needs, defined once ahead of them all.
 	const prelude = helperPrelude(helpers);
 	for (const m of merged.mappings) m.genLine += prelude.length;
-	merged.js = [...prelude, ...out].join("\n");
+	// Drop the top-level declarations nothing references.  A build that links a
+	// wasm module splices a facade naming bundle declarations after this point
+	// (the facade exists exactly when a link unit targets wasm), so such
+	// bundles keep every declaration.
+	const body = [...prelude, ...out];
+	const linksWasm = (options.wasmUnits ?? []).some((u) => u.target === "wasm");
+	const swept = linksWasm
+		? body
+		: sweepDeadDeclarations(body, sweepRootNames(options), merged.mappings);
+	merged.js = swept.join("\n");
 	merged.css = css.join("\n\n");
 }
 
@@ -591,6 +657,7 @@ export function finishStdlibJs(merged, options, unit) {
 		emitted: unit.emitTarget !== "wasm",
 		emitter: unit.emitter,
 		elemAddrTypes: unit.elemAddrTypes ?? [],
+		fmtKinds: unit.fmtKinds ?? [],
 		renamedTypes: unit.link.renamedTypes,
 		renamedValues: unit.link.renamedValues,
 	});
@@ -741,6 +808,8 @@ export function checkGeneratedGo(
 	restoreRenamedTypes(ast.decls);
 	ast._source = source;
 	ast._generated = true;
+	ast._fmtKinds = [...new Set(parts.flatMap((p) => p.fmtKinds ?? []))];
+	for (const d of ast.decls) d._generated = true;
 	ast._localQualifiers = locals.map((l) => l.alias);
 	ast._path = join(dirname(programs[0]._path ?? "."), filename);
 	ast.target = checker.target;

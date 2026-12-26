@@ -155,7 +155,7 @@ func main() {
 	assertEqual(runJs(js), "0 0 1\n0 1 2\n1 0 3\n1 1 4");
 });
 
-test("map range still uses Object.keys / Object.entries", () => {
+test("map range iterates a key snapshot and skips deleted keys", () => {
 	const { js, errors } = compile(`package main
 func main() {
 	m := map[string]int{"a": 1}
@@ -164,7 +164,11 @@ func main() {
 	}
 }`);
 	assertEqual(errors.length, 0);
-	assert(js.includes("Object.entries"), "map range should use Object.entries");
+	assert(js.includes("__mrange"), "map range should use the __mrange helper");
+	assert(
+		js.includes("Object.hasOwn"),
+		"map range should skip keys deleted before they are reached",
+	);
 	assertEqual(runJs(js), "a 1");
 });
 

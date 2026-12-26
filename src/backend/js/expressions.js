@@ -11,6 +11,7 @@ import {
 	rootIdentName,
 	someChild,
 } from "../../lower/index.js";
+import { ownFlagName } from "../../lower/ownership.js";
 import { forEachChild, hasCallOrReceive } from "../../lower/walk.js";
 import { constIntValue } from "../../typechecker/const-fold.js";
 import { printOperandForm } from "../../typechecker/print-operand.js";
@@ -442,7 +443,8 @@ const BUILTIN_GEN = {
 	make: (s, e) => s.genMake(e),
 	delete: (s, e) => {
 		const [m, k] = e.args.map((a) => s.genExpr(a));
-		return `(delete ${m}[${k}])`;
+		s.useHelper("maprt");
+		return `__mdel(${m}, ${k})`;
 	},
 	copy: (s, e) => {
 		const dst = s.genExpr(e.args[0]);
@@ -2107,8 +2109,9 @@ export const expressionGenMethods = {
 		if (expr._multiForward || expr.args.some((a) => a._spread)) return null;
 		const typeArgs = expr._typeArgs ?? expr.func._typeArgs ?? [];
 		const js = jsNativeCall(expr._native, this._genCallArgList(expr), typeArgs);
-		if (js !== null && NATIVE_HELPERS.has(expr._native))
-			this.useHelper(NATIVE_HELPERS.get(expr._native));
+		const helpers = js !== null ? NATIVE_HELPERS.get(expr._native) : undefined;
+		if (helpers !== undefined)
+			for (const h of [].concat(helpers)) this.useHelper(h);
 		return js;
 	},
 
@@ -2675,7 +2678,9 @@ export const expressionGenMethods = {
 		if (expr._mapValueType) {
 			if (!this._tagged(this._lvalues, expr))
 				return this._genMapIndexExpr(expr, base, idx);
-			return `${this._genMapWriteBase(base)}[${idx}]`;
+			// Every assignment site emits the store as a `__mset` call
+			// (statements.js); this plain form is only a fallback.
+			return `${base}[${idx}]`;
 		}
 		idx = this._asIndexNumber(idx, expr.index?._type);
 		const checked = this._genStrictIndex(expr, base, idx);
@@ -2689,13 +2694,6 @@ export const expressionGenMethods = {
 	_genNilChecked(base) {
 		this.useHelper("nilCall");
 		return `__nilcall(${base})`;
-	},
-
-	// The map of a write `m[k] = v`: strict mode panics on a nil map.
-	_genMapWriteBase(base) {
-		if (!this.strict) return base;
-		this.useHelper("nilMap");
-		return `__mw(${base})`;
 	},
 
 	// Strict mode: `xs[i]` on a slice, array or string with Go's bounds check
@@ -2799,7 +2797,9 @@ export const expressionGenMethods = {
 			() =>
 				this.indented(() => {
 					this._emitParamCopies(expr.params);
-					this._withNamedReturns(expr, () => this._genBody(expr.body, expr));
+					this._withNamedReturns(expr, () =>
+						this._withOwnFlags(expr, () => this._genBody(expr.body, expr)),
+					);
 				}),
 			expr.params.map((p) => p.name),
 		);
@@ -3518,8 +3518,12 @@ export const expressionGenMethods = {
 		const wrapField = this._namedWrapperField(t, arg);
 		if (wrapField) return `${this.genExpr(arg)}.${wrapField}.length`;
 		const js = this.genExpr(arg);
-		if (this._underlyingOf(t)?.kind === "map")
-			return `Object.keys(${js} ?? {}).length`;
+		if (this._underlyingOf(t)?.kind === "map") {
+			// The size counter when the map has one, an `Object.keys` walk
+			// for a map JS code created: both exact, the first O(1).
+			this.useHelper("maprt");
+			return `__mlen(${js})`;
+		}
 		this.useHelper("len");
 		return `__len(${js}${this._typeParamArrayLenArg(arg)})`;
 	},
@@ -3536,8 +3540,12 @@ export const expressionGenMethods = {
 		if (
 			t?.kind === "map" ||
 			(t?.kind === "named" && t.underlying?.kind === "map")
-		)
-			return `((__m) => { for (const __k in __m) delete __m[__k]; })(${js})`;
+		) {
+			// The same helper a generic `clear` uses: it empties the map and
+			// resets its size counter, so `len` stays exact.
+			this.useHelper("generics");
+			return `__clear(${js}, null)`;
+		}
 		// A slice: every element goes back to its zero value (the length stays).
 		const st = t?.kind === "named" ? t.underlying : t;
 		const zero = this.zeroValueForType(st?.elem);
@@ -3627,16 +3635,20 @@ export const expressionGenMethods = {
 				return `__appendv((${slice}) ?? __tn(${typedCtor}), ${this._genSliceSource(expr.args[1])} ?? [])`;
 			return `__append((${slice}) ?? __tn(${typedCtor}), ${elems.join(", ")})`;
 		}
-		// A json codec grows a slice it has just made and no one else holds:
-		// pushing in place is O(1), where __append copies the whole slice.
+		// A local slice the compiler proved nothing else holds grows in place on
+		// append (the ownership flag, see src/lower/ownership.js); __apo copies
+		// as __apw whenever the flag is false or the array is not a plain Array.
+		// Elements some code holds an address into keep the __appendc writer,
+		// which writes into the held element instead of replacing it, and type
+		// parameters keep the __appendc factories that pick the element kind at
+		// run time; neither fits __apo's plain-array push.
 		if (
-			this._inJsonCodecFile() &&
-			expr.args.length === 2 &&
-			expr.args[0].kind === "Ident" &&
-			!expr.args[1]._spread
+			expr._ownFlag &&
+			!this._elemTypeShared(elemT) &&
+			elemT?.kind !== "typeParam"
 		) {
-			this.useHelper("pushs");
-			return `__pushs(${slice}, ${elems[0]})`;
+			this.useHelper("apo");
+			return `__apo(${slice}, ${ownFlagName(expr._ownFlag)}, ${elems.join(", ")})`;
 		}
 		const call = this._appendCallStart(
 			elemT,
@@ -3757,18 +3769,14 @@ export const expressionGenMethods = {
 			}
 			return withCap((k) => `new Array(${k}).fill(${zero})`);
 		}
-		// map or fallback.  The json codecs' maps hold decoded keys, among them
-		// "__proto__": without a prototype that is an ordinary key.
-		if (
-			this._inJsonCodecFile() &&
-			(resolvedKind === "map" || typeNode.kind === "MapType")
-		)
-			return "Object.create(null)";
+		// map or fallback.  A Go map is a null-prototype object with a size
+		// counter under a symbol (see `__mnew`), so decoded keys like
+		// "__proto__" stay ordinary keys.
+		if (resolvedKind === "map" || typeNode.kind === "MapType") {
+			this.useHelper("maprt");
+			return "__mnew()";
+		}
 		return "{}";
-	},
-
-	_inJsonCodecFile() {
-		return this._jsonCodecFileIdx === (this._currentSrcFileIdx ?? 0);
 	},
 
 	_isSliceOrArrayType(t) {
@@ -3779,14 +3787,46 @@ export const expressionGenMethods = {
 		return t?.kind === "MapType";
 	},
 
+	// Whether a map literal key stays a plain string property name (see
+	// `_genMapLitKey`).
+	_mapLitPlainKey(key) {
+		return (
+			key.litKind === "STRING" &&
+			!(key._ifaceKey && key.value?.charCodeAt(0) === 1)
+		);
+	},
+
 	// The one place a map literal key becomes a JS property name: a plain
 	// string literal stays as is, any other key is computed so that the key
 	// encoding of `genExpr` (`__ik`, struct keys) applies.
 	_genMapLitKey(key) {
-		return key.litKind === "STRING" &&
-			!(key._ifaceKey && key.value?.charCodeAt(0) === 1)
+		return this._mapLitPlainKey(key)
 			? JSON.stringify(key.value)
 			: `[${this.genExpr(key)}]`;
+	},
+
+	// A map literal: a null-prototype object whose only string-keyed own
+	// properties are its keys, with the size counter under a symbol. Constant
+	// string keys other than "__proto__" keep the object-literal form, with the
+	// counter defined non-enumerable like `__mnew` does; any other key (computed,
+	// encoded or "__proto__") goes through __mlit.
+	_genMapLit(expr) {
+		this.useHelper("maprt");
+		const elems = expr.elems;
+		const plain =
+			elems.every(
+				(e) => e.kind === "KeyValueExpr" && this._mapLitPlainKey(e.key),
+			) && !elems.some((e) => e.key?.value === "__proto__");
+		if (plain)
+			return `Object.defineProperties({ __proto__: null, ${this._genMapLitEntries(elems)} }, { [__msz]: { value: ${elems.length}, writable: true } })`;
+		const pairs = elems
+			.map((e) =>
+				e.kind === "KeyValueExpr"
+					? `${this.genExpr(e.key)}, ${this.genValueExpr(e.value)}`
+					: `undefined, ${this.genValueExpr(e)}`,
+			)
+			.join(", ");
+		return `__mlit([${pairs}])`;
 	},
 
 	_genMapLitEntries(elems) {
@@ -3811,8 +3851,7 @@ export const expressionGenMethods = {
 	_genFallbackCompositeLit(expr) {
 		const tpLit = this._genTypeParamStructLit(expr);
 		if (tpLit !== null) return tpLit;
-		if (this._isMapLit(expr))
-			return `{ ${this._genMapLitEntries(expr.elems)} }`;
+		if (this._isMapLit(expr)) return this._genMapLit(expr);
 		const at = this._litIndexedShape(expr);
 		if (at) {
 			const sparse = this._genSparseArrayLit(expr);
@@ -4105,8 +4144,7 @@ export const expressionGenMethods = {
 			if (typeName) return this._genPositionalStructLit(typeName, expr);
 		}
 		if (this._isSliceOrArrayType(t)) return this._genSliceOrArrayLit(t, expr);
-		if (this._isMapTypeNode(t))
-			return `{ ${this._genMapLitEntries(expr.elems)} }`;
+		if (this._isMapTypeNode(t)) return this._genMapLit(expr);
 		return this._genFallbackCompositeLit(expr);
 	},
 
@@ -4133,7 +4171,7 @@ export const expressionGenMethods = {
 		const stLit = this._genTypeParamStructLit(expr);
 		if (stLit !== null) return stLit;
 		if (expr._type?.kind === "typeParam" && this._isMapLit(expr))
-			return `{ ${this._genMapLitEntries(expr.elems)} }`;
+			return this._genMapLit(expr);
 		return null;
 	},
 
@@ -4187,8 +4225,7 @@ export const expressionGenMethods = {
 		const base = rt?.kind === "named" ? rt.underlying : rt;
 		if (rt?.kind === "named" && this.structNames.has(rt.name))
 			return this._genPositionalStructLit(rt.name, expr);
-		if (base?.kind === "map")
-			return `{ ${this._genMapLitEntries(expr.elems)} }`;
+		if (base?.kind === "map") return this._genMapLit(expr);
 		if (base?.kind === "struct") return this._genAnonStructLit(expr);
 		return this._genImplicitCompositeLit(expr);
 	},
@@ -4251,8 +4288,7 @@ export const expressionGenMethods = {
 		// An elided anonymous struct (`[]struct{ A [2]int }{{}}`) has every field.
 		const litBase = lit?.kind === "named" ? lit.underlying : lit;
 		if (litBase?.kind === "struct") return this._genAnonStructLit(expr);
-		if (this._isMapLit(expr))
-			return `{ ${this._genMapLitEntries(expr.elems)} }`;
+		if (this._isMapLit(expr)) return this._genMapLit(expr);
 		const hasPositional = expr.elems.some((e) => e._positionalField);
 		const hasKeyed = expr.elems.some((e) => e.kind === "KeyValueExpr");
 		// `{2: 5}` inside `[2][3]int{…}` is an array, not an object.
@@ -4278,7 +4314,7 @@ export const expressionGenMethods = {
 		const namedType = this.checker?.types.get(typeName);
 		const u = namedType?.underlying;
 		if (u?.kind === "map") {
-			return `{ ${this._genMapLitEntries(expr.elems)} }`;
+			return this._genMapLit(expr);
 		}
 		// Default: slice or array
 		const sparse = this._genSparseArrayLit(expr);
@@ -4414,7 +4450,7 @@ export const expressionGenMethods = {
 	_typeParamIsStructJs(name) {
 		const f = this._typeParamZeroFactory(name);
 		return f
-			? `(${f}.k !== "complex64" && ${f}.k !== "complex128" && ((__z) => __z !== null && typeof __z === "object" && !Array.isArray(__z) && !ArrayBuffer.isView(__z) && !Object.isFrozen(__z) && (Object.getPrototypeOf(Object.getPrototypeOf(__z)) !== null || Object.keys(__z).length > 0))(${f}()))`
+			? `(${f}.k !== "complex64" && ${f}.k !== "complex128" && ((__z) => __z !== null && typeof __z === "object" && !Array.isArray(__z) && !ArrayBuffer.isView(__z) && !Object.isFrozen(__z) && (Object.getPrototypeOf(__z) !== null && Object.getPrototypeOf(Object.getPrototypeOf(__z)) !== null || Object.keys(__z).length > 0))(${f}()))`
 			: "false";
 	},
 

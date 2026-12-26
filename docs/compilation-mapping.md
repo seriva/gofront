@@ -11,11 +11,11 @@ readable and debuggable — no name mangling, no opaque wrappers. This page desc
 | `struct` | ES6 `class` | Positional constructor with zero-value defaults: `new Point(1, 2)`; a generated `__clone()` gives struct values Go copy semantics on assignment, call, return, `append`, and `range` |
 | Methods | Class instance methods | Receiver is `this` (typed `*T` for pointer receivers) |
 | Embedded structs | The embedded value in a field named after its type; promoted fields and methods forward to it | `new Pair(new Base(7, 8), "hi")` holds `Base` and `B`; `p.X` reads `p.Base.X` (a prototype accessor, so JavaScript code can read it too), and `Greet(...a) { return this.Base.Greet(...a); }`. The constructor still takes one argument per field, promoted ones included, and ignores those |
-| `[]T` (slice) | `Array` | `append` → `__append`, `len` → `__len` (both tree-shaken helpers). `b[i:j]` and `b[i:j:k]` → `__slice`: a `Proxy` view over the operand's array (offset, length, capacity) unless the result covers the whole array; `x = x[i:j]` within `len(x)` copies (`__reslice`); `make([]T, n, cap)` → `__mkslice` |
+| `[]T` (slice) | `Array` | `append` → `__append`, `len` → `__len` (both tree-shaken helpers). `x = append(x, …)` on a local slice nothing else holds grows the array in place (`__apo`), so a growth loop is linear instead of quadratic; every other append copies. `b[i:j]` and `b[i:j:k]` → `__slice`: a `Proxy` view over the operand's array (offset, length, capacity) unless the result covers the whole array; `x = x[i:j]` within `len(x)` copies (`__reslice`); `make([]T, n, cap)` → `__mkslice` |
 | `[]float32`, `[]int8`…`[]int32`, `[]uint8`/`[]byte`…`[]uint32`, `[]rune` | TypedArray (`Float32Array`, `Int32Array`, `Uint8Array`, …) | `[]float64` and `[]int` stay plain `Array`; slicing → `.subarray` (through `__slice`, which keeps a capacity beyond the length in a `WeakMap`), `copy` → `.set` |
 | `simd.F32x4` | Frozen 4-element `Array` | Each lane rounded with `Math.fround`; operations go through tree-shaken `__simd_*` helpers |
 | `[N]T` (array) | `Array` | Copied with `.slice()` on assignment so arrays keep value semantics; bounds and size checked at compile time |
-| `map[K]V` | Plain object `{}` | Key access via `[]`, iteration via `Object.entries()` |
+| `map[K]V` | Null-prototype object (`{ __proto__: null, … }` for constant-key literals, `__mlit([k, v])` for computed or `__proto__` keys, `__mnew()` for `make`) | Its only own string-keyed properties are the Go keys; a non-enumerable symbol holds the size counter. Key access via `[]`, writes and deletes through `__mset`/`__mdel`, comma-ok through `__mhas`, iteration skips deleted keys |
 | `nil` | `null` | `== nil` compiles to loose `== null` so JS `undefined` also counts as nil |
 | `error` | `__error` object | `error("msg")` → `__error("msg")`, `.Error()` → real method call. `toString()` for string context compat |
 | `*T` where `T` is a struct | The struct object itself | `&s` and `*p` are no-ops; struct instances are already references |
@@ -44,7 +44,7 @@ readable and debuggable — no name mangling, no opaque wrappers. This page desc
 | `for cond {}` | `while (cond) {}` |
 | `for {}` | `while (true) {}` |
 | `for i, v := range slice` | `for (let __i0 = 0, __arr0 = s, __len0 = __arr0 ? __arr0.length : 0; __i0 < __len0; __i0++) { let i = __i0, v = __arr0[__i0]; … }` — no iterator allocation, nil-safe |
-| `for k, v := range map` | `for (const [k, v] of Object.entries(m))`; single-variable form uses `Object.keys(m)` |
+| `for k, v := range map` | `for (let [k, v] of __mrange(m))`; single-variable form uses `__mkeys(m)`. Both walk a snapshot of the keys and skip a key deleted before its entry is reached; the key/value form reads each value when its entry is reached; a nil map runs zero iterations |
 | `for i, r := range str` | `for (const [i, r] of Array.from(s, (c, i) => [i, c.codePointAt(0)]))` — `r` is a rune integer |
 | `for i := range n` | `for (let i = 0; i < n; i++)` |
 | `for v := range iterFunc` | Calls `iterFunc` with a generated `yield` closure; `break`/`return` propagate through its return value |
@@ -57,16 +57,16 @@ readable and debuggable — no name mangling, no opaque wrappers. This page desc
 
 | Go | JavaScript |
 |---|---|
-| `len(x)` | `__len(x)` (tree-shaken helper; `.length` for arrays/TypedArrays, `Object.keys().length` for maps); constant for fixed arrays |
+| `len(x)` | `__len(x)` (tree-shaken helper; `.length` for arrays/TypedArrays); `__mlen(x)` for maps — the size counter, falling back to counting own keys for a map JavaScript code created; constant for fixed arrays |
 | `cap(x)` | `__cap(x)` — a view's capacity, otherwise the length |
 | `append(s, elems...)` | `__append(s, ...elems)` — nil-safe, preserves TypedArray type |
 | `copy(dst, src)` | Inline helper: `.set` for TypedArrays, `splice` otherwise; returns the count |
 | `make([]T, n)` | `new Array(n).fill(zero)`, or `new Float32Array(n)` etc. for sized numeric element types |
-| `make(map[K]V)` | `{}` |
-| `delete(m, k)` | `delete m[k]` |
+| `make(map[K]V)` | `__mnew()` — a null-prototype object carrying the size counter |
+| `delete(m, k)` | `__mdel(m, k)` — deletes the key and keeps the size counter |
 | `new(T)` | `new T()` for structs, `{ value: zeroOf(T) }` for scalars |
 | `min` / `max` | `Math.min` / `Math.max`; strings fold with `<` / `>` |
-| `clear(x)` | `.length = 0` (slice) or delete-loop (map) |
+| `clear(x)` | Zero-fills every element (slice) or `__clear(x)` (map — deletes every key and resets the size counter) |
 | `print` / `println` | `console.log` |
 | `complex(r, i)` | `{ re: r, im: i }` |
 | `real(z)` / `imag(z)` | `z.re` / `z.im` |
