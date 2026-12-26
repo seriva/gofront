@@ -14,6 +14,7 @@ import {
 	assertWasmProgramOutput,
 	compile,
 	compileHybrid,
+	compileHybridProject,
 	lazyAllTargetsSuite,
 	lazyHybridSuite,
 	lazyProgramSuite,
@@ -2067,6 +2068,62 @@ test("an int type parameter boxed into any prints as an int on both targets", ()
 		),
 		"5",
 	);
+});
+
+// Compiles a two-package program for `target`: package p carries the fmt call
+// and package main boxes the value into an interface away from it.  The kind
+// set is program-wide, so the boxed kind registers even though p sees no box.
+function crossPackageBox(target, mainBody) {
+	const tag = `//gofront:target ${target}\n`;
+	return compileHybridProject({
+		"p/p.go": `${tag}package p
+
+import "fmt"
+
+func Show(v any) { fmt.Println(v) }
+`,
+		"main.go": `${tag}package main
+
+import "./p"
+
+${mainBody}
+`,
+	});
+}
+
+test("a float boxed into an interface away from the fmt call prints as a float on both targets", async () => {
+	// The registry is process-wide at run time, so a basic kind boxed into an
+	// interface in a package that carries no fmt call site still registers when
+	// the fmt call lives in another package.
+	for (const target of ["js", "both", "wasm"]) {
+		const { lines } = await crossPackageBox(
+			target,
+			`func main() { x := 1.5; p.Show(x) }`,
+		);
+		assertEqual(lines.join("\n"), "1.5");
+	}
+});
+
+test("a float type parameter boxed into an interface away from the fmt call prints as a float on both targets", async () => {
+	for (const target of ["js", "both", "wasm"]) {
+		const { lines } = await crossPackageBox(
+			target,
+			`func f[T any](x T) { p.Show(x) }
+
+func main() { f(1.5) }`,
+		);
+		assertEqual(lines.join("\n"), "1.5");
+	}
+});
+
+test("a complex boxed into an interface away from the fmt call prints as a complex on both targets", async () => {
+	for (const target of ["js", "both", "wasm"]) {
+		const { lines } = await crossPackageBox(
+			target,
+			`func main() { x := 1 + 2i; p.Show(x) }`,
+		);
+		assertEqual(lines.join("\n"), "(1+2i)");
+	}
 });
 
 test("a float decoded by json.Unmarshal into any prints as a float on both targets", () => {

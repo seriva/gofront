@@ -946,6 +946,24 @@ function addBoxedKinds(kinds, programs, checker) {
 	}
 }
 
+// Whether `programs` box a value whose kind only the compiler registers: a
+// float, a complex, or a type parameter value (boxed by its type argument, so
+// any basic kind can arrive through it).  fmt registers every other kind
+// itself.  A package that boxes one of these needs glue that registers the
+// kind even without a fmt call site: the value reaches fmt through the
+// interface with its dynamic kind at run time, and the registry is
+// process-wide, so the fmt call may live in another package that cannot see
+// this box.
+function boxesRegisteredKind(programs, checker) {
+	for (const { type, via } of collectProgramTypes(programs, checker)) {
+		if (via !== "boxed") continue;
+		if (type?.kind === "typeParam") return true;
+		const k = boxedKindOf(type);
+		if (k === "KFloat" || k === "KComplex") return true;
+	}
+	return false;
+}
+
 // The kinds a program can format, and so the formatters its bundle must keep:
 //
 //   - every kind literal in the generated code: the descriptions the glue
@@ -1195,8 +1213,14 @@ export function generateFmtFormatters(
 		!usesJson &&
 		!testing.calls &&
 		!decodesAny
-	)
-		return null;
+	) {
+		// A package with no fmt call site still emits glue when it boxes a float,
+		// complex or type parameter into an interface: the value reaches fmt
+		// through the interface with its dynamic kind at run time, and the
+		// registry is process-wide, so the fmt call may live in another package.
+		// This package's glue is where the kind gets registered.
+		if (!boxesRegisteredKind(programs, checker)) return null;
+	}
 	const qualifiers = new Map();
 	const gen = new FmtGen(
 		checker,
