@@ -57,7 +57,7 @@ features (e.g. `plans/v1.8.0/`).
 
 ## v2.3.0
 
-**Theme: Post-2.2.0 follow-up cleanup.** A single follow-ups pass scheduled from `plans/follow-ups.md` on 2026-12-11, re-probed on `main` `50e34336`. Of 46 open entries, 30 still reproduce as real product defects and are scheduled into one plan grouped by root cause; 16 are dropped (documented evaluation-order differences, WASM-encoder hardening unreachable from real compilation, test-only helpers, non-reproducing or ambiguous repros, and one entry needing a representation design choice). Runs after the 2.2.0 release. A second plan, [01-build-and-test-speed-plan.md](v2.3.0/01-build-and-test-speed-plan.md), cuts WASM build and test-suite time with byte-identical output gates.
+**Theme: Hardening, build/runtime speed & bundle size (Released 2026-12-26).** A single follow-ups pass scheduled from `plans/follow-ups.md` on 2026-12-11, re-probed on `main` `50e34336`. Of 46 open entries, 30 still reproduce as real product defects and are scheduled into one plan grouped by root cause; 16 are dropped (documented evaluation-order differences, WASM-encoder hardening unreachable from real compilation, test-only helpers, non-reproducing or ambiguous repros, and one entry needing a representation design choice). Runs after the 2.2.0 release. A second plan, [01-build-and-test-speed-plan.md](v2.3.0/01-build-and-test-speed-plan.md), cuts WASM build and test-suite time with byte-identical output gates.
 
 | Area | Difficulty | Status | Notes |
 |---|---|---|---|

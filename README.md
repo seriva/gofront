@@ -471,7 +471,7 @@ For detailed command flags, project configuration (`gofront.json`), multi-file p
 ## Tests
 
 ```sh
-npm test                  # unit, zero-alloc perf, and example tests (~9,800 tests, no browser required)
+npm test                  # unit, zero-alloc perf, and example tests (~10,200 tests, no browser required)
 node test/unit/run.js --fast  # fast unit tier: a small coverage-selected subset of the unit tests (~17 s)
 npm run test:e2e          # E2E browser tests (Playwright, headless Chromium)
 npm run bench             # Raycast, JSON, and SIMD particle benchmarks (pure JS vs hybrid WASM)
@@ -479,7 +479,7 @@ npm run bench             # Raycast, JSON, and SIMD particle benchmarks (pure JS
 
 The fast tier is a quick check while you iterate: it runs a small subset of the unit tests, picked so that together they execute the same `src/` lines as the full suite. Regenerate the selection with `npm run gen:fast-tier` after changing tests. `npm test`, CI and the pre-commit gate always run everything.
 
-**Unit tests** (~9,400) cover language features, type errors, edge cases, DOM (jsdom),
+**Unit tests** (~10,100) cover language features, type errors, edge cases, DOM (jsdom),
 external `.d.ts`, npm resolver, TypeScript tuple return signatures, multi-file compilation,
 embedded structs, string formatting, compile-time `encoding/json` serialization with struct tags,
 map iteration order, integer overflow semantics, unused variable detection,
@@ -490,7 +490,7 @@ interpolation, boolean attrs, component calls, scoped `css` declarations with cl
 `if/else/else-if` chains, `for range`, `switch/case/default`, `@templ.Raw()` raw HTML injection,
 SVG namespace handling, mixed `.go`+`.templ` packages).
 
-**E2E tests** (~110, Playwright) run all six example apps in a real browser and verify
+**E2E tests** (~115, Playwright) run all six example apps in a real browser and verify
 CRUD, filtering, priority mode, persistence (reload), drag-and-drop reordering, and sync
 status. Per-app suites check app-specific behaviour: scoped styles, stats bar, loading
 placeholder, `gom.If` conditional rendering, templ-specific features (scoped `css` injection,
