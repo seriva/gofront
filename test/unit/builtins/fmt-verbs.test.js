@@ -1979,6 +1979,96 @@ test("a float boxed into an interface prints as a float on both targets", () => 
 	);
 });
 
+test("a float type parameter boxed into any away from a fmt call prints as a float on both targets", () => {
+	// The value is boxed by its type argument and reaches fmt with its dynamic
+	// kind at run time, so the kind set must register it even though no
+	// description of it is built at the fmt call.
+	assertEqual(
+		parity(
+			`return f(1.5)`,
+			`func f[T any](x T) string {
+	var v any = x
+	return fmt.Sprint(v)
+}`,
+		),
+		"1.5",
+	);
+});
+
+test("a float type parameter passed to a func taking any prints as a float on both targets", () => {
+	assertEqual(
+		parity(
+			`return f(1.5)`,
+			`func g(v any) string { return fmt.Sprint(v) }
+func f[T any](x T) string { return g(x) }`,
+		),
+		"1.5",
+	);
+});
+
+test("a float type parameter returned as any prints as a float on both targets", () => {
+	assertEqual(
+		parity(`return fmt.Sprint(h(1.5))`, `func h[T any](x T) any { return x }`),
+		"1.5",
+	);
+});
+
+test("a float type parameter stored in a map[string]any prints as a float on both targets", () => {
+	assertEqual(
+		parity(
+			`return f(1.5)`,
+			`func f[T any](x T) string {
+	m := map[string]any{}
+	m["k"] = x
+	return fmt.Sprint(m["k"])
+}`,
+		),
+		"1.5",
+	);
+});
+
+test("a float type parameter appended to a []any prints as a float on both targets", () => {
+	assertEqual(
+		parity(
+			`return f(1.5)`,
+			`func f[T any](x T) string {
+	s := []any{}
+	s = append(s, x)
+	return fmt.Sprint(s[0])
+}`,
+		),
+		"1.5",
+	);
+});
+
+test("a complex type parameter boxed into any prints as a complex on both targets", () => {
+	assertEqual(
+		parity(
+			`return f(1 + 2i)`,
+			`func f[T any](x T) string {
+	var v any = x
+	return fmt.Sprint(v)
+}`,
+		),
+		"(1+2i)",
+	);
+});
+
+test("an int type parameter boxed into any prints as an int on both targets", () => {
+	// fmt registers the int formatter itself: the kind set only leaves float
+	// and complex to the compiler, so this control needs no registration.
+	assertEqual(
+		parity(
+			`return f(5)`,
+			`func f[T any](x T) string {
+	var v any = x
+	return fmt.Sprint(v)
+}`,
+		),
+		"5",
+	);
+});
+
 test("a float decoded by json.Unmarshal into any prints as a float on both targets", () => {
 	assertEqual(
 		parity(

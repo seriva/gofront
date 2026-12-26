@@ -933,6 +933,14 @@ function boxedKindOf(t) {
 function addBoxedKinds(kinds, programs, checker) {
 	for (const { type, via } of collectProgramTypes(programs, checker)) {
 		if (via !== "boxed") continue;
+		// A type parameter value is boxed by its type argument: its dynamic
+		// kind is decided at run time, so any basic kind can arrive through
+		// it.  fmt registers every kind but float and complex itself.
+		if (type?.kind === "typeParam") {
+			kinds.add("KFloat");
+			kinds.add("KComplex");
+			continue;
+		}
 		const k = boxedKindOf(type);
 		if (k) kinds.add(k);
 	}
@@ -950,7 +958,8 @@ function addBoxedKinds(kinds, programs, checker) {
 //     (bool, float64 and string);
 //   - every basic kind when the package logs through testing: testing formats
 //     its operands through fmt at run time, out of this package's view;
-//   - float and complex when a fmt operand is a type parameter value: it is
+//   - float and complex when a type parameter value is boxed into an
+//     interface — as a fmt operand or anywhere else in the program: it is
 //     boxed by its type argument and reaches fmt with its dynamic kind at run
 //     time, so any basic kind can arrive through it.
 //
