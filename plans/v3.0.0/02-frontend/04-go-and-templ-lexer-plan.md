@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [01-tokens-and-ast-plan.md](01-tokens-and-ast-plan.md) (`internal/token`, `internal/ast`) and [03-stdlib-type-tables-plan.md](03-stdlib-type-tables-plan.md) (shared `go-lexer-parity.test.js`). Prerequisite for [05-go-parser-core-plan.md](05-go-parser-core-plan.md). Starts only after v2.3.0 lands (`01-prep/04` *Port freeze*): ports `src/lexer/lexer.js` (863L) and `src/lexer/templ-lexer.js` (1,178L) as [06-hardening-2-plan.md](../../v2.3.0/06-hardening-2-plan.md) leaves them. User decisions 2026-12-20: `Directives` mirrors the JS lexer exactly (no `BuildTags`/`Comments`); Go `TemplLexer` reproduces the JS fragment-relative error position (JS bug logged in `plans/follow-ups.md`). **Model tier:** Qwen4.  
+**Related:** Follows [01-tokens-and-ast-plan.md](01-tokens-and-ast-plan.md) (`internal/token`, `internal/ast`) and [03-stdlib-type-tables-plan.md](03-stdlib-type-tables-plan.md) (shared `go-lexer-parity.test.js`). Prerequisite for [05-go-parser-core-plan.md](05-go-parser-core-plan.md). Re-audited 2026-12-25 on `e675f845`. Starts after v2.3.0 lands (`01-prep/04` *Port freeze*): ports `src/lexer/lexer.js` (919L, post-[06-hardening-2-plan.md](../../v2.3.0/06-hardening-2-plan.md)) and `src/lexer/templ-lexer.js` (1,178L). User decisions 2026-12-20: `Directives` mirrors the JS lexer exactly (no `BuildTags`/`Comments`); Go `TemplLexer` reproduces the JS fragment-relative error position (JS bug logged in `plans/follow-ups.md`). **Model tier:** Qwen4.  
 **Release note:** None — internal groundwork for the Go compiler with no user-visible change (the v3.0.0 entry is written by `08-release/03`).  
 
 ---
@@ -22,8 +22,8 @@ Build both lexers (`Tokenize` and `TokenizeTempl`) in `internal/lexer` with exac
 
 | Category | Rule | Examples / Members | Reason (Excluded rows) |
 |---|---|---|---|
-| **In scope: core** | Go lexer (ASI, operators, strings/runes/escapes, canonical v2.3.0 numbers, `JSNumberString`, directives), `TemplLexer` (Go regions, HTML, tags/attrs, gaps, raw `<script>`/`<style>`, CSS, expressions/control flow), `tokenize` daemon RPC, Go & templ lexer parity tests | `internal/lexer/`, `internal/daemon/handlers.go`, `test/unit/compiler/go-lexer-parity.test.js` | |
-| **In scope: core** | v2.3.0 canonical numeric literal text as JS has it once 06-hardening-2 Task 1.1 lands | `017`→`0o17`, `0_17`→`0o17`, `00`→`0`, `08.5`→`8.5`, `09e2`→`9e2`, `017i`→`17i`, `08`/`0_8` → `invalid digit '8' in octal literal`, `raw` kept as JS keeps it | |
+| **In scope: core** | Go lexer (ASI, operators, strings/runes/escapes, canonical numeric literals, `jscompat.FormatNumber` hex floats, directives), `TemplLexer` (Go regions, HTML, tags/attrs, gaps, raw `<script>`/`<style>`, CSS, expressions/control flow), `tokenize` daemon RPC, Go & templ lexer parity tests | `internal/lexer/`, `internal/daemon/handlers.go`, `test/unit/compiler/go-lexer-parity.test.js` | |
+| **In scope: core** | Canonical numeric literal text (`src/lexer/lexer.js:507-695,793-797,894-907`) | `017`→`INT:"0o17"`, `0_17`→`INT:"0o17"`, `00`→`INT:"0"`, `08.5`→`FLOAT:"8.5"`, `09e2`→`FLOAT:"9e2"`, `017i`→`IMAG:"17"`, `08i`→`IMAG:"8"`, `08`/`0_8` → `invalid digit '8' in octal literal` at the bad digit (`col + bad.index`), `raw` set on every numeric token (excl. rune literals) | |
 | **In scope: core** | JS quirks reproduced exactly so parity holds; real JS bugs among them are logged in `plans/follow-ups.md`, never fixed only in Go | Astral rune literal advances `Col` by 1; Go-fragment lex errors in `.templ` keep fragment-relative positions; `TEMPL_KW`/`CSS_KW` stamped after the keyword | |
 | **Excluded: runtime / platform** | Using `go/scanner` or RE2 lookarounds | Custom lexers keep `async`/`await`, `.templ`, `css`, `//gofront:*`, UTF-16 columns, and hand-written `htmlTagStartAt` | Go's scanner counts bytes and RE2 rejects lookarounds |
 | **Excluded: deferred** | Parsing and type-checking | `02-frontend/05–07` and `03-checker` | Lexer parity lands first |
@@ -32,17 +32,17 @@ Build both lexers (`Tokenize` and `TokenizeTempl`) in `internal/lexer` with exac
 
 ## Verified Gaps & Baseline Audit
 
-Baseline commit: `main` `ff333997` (2026-12-20).
+Baseline commit: `main` `e675f845` (2026-12-25; original probes on `ff333997`).
 
 | Area | Finding | Evidence & Probe Reference |
 |---|---|---|
-| Positions & CR | `advance()` adds 1 per UTF-16 code unit (`src/lexer/lexer.js:247-256,688`); `\r` is whitespace advancing `col` (no CRLF normalization; raw strings keep `\r`). Astral rune literal quirk (`:481-483`): `'😀'` advances `col` by 1 (reproduced; logged as follow-up) | Probes on `s := "😀" + z`, `x := '😀'`, `a\r\nb` |
-| ASI | `SEMI_TRIGGERS` = IDENT, INT, FLOAT, IMAG, STRING, `)`, `}`, `]`, `++`, `--`, `break`, `continue`, `return`, `fallthrough`; **not** `await` (`await\nx` → no `;`). Final `;` added before EOF when last token triggers | `src/lexer/lexer.js:11-26,694-697,761` |
-| Unicode | Identifiers use `\p{L}`/`\p{Nd}` (`:83-87`) on Node v25.2.0 (Unicode 16.0); Go 1.26 `unicode.Version` is 15.0.0 | `node -e 'process.versions.unicode'`; Go probe |
-| Numbers & hex floats | Canonical octal/float text arrives with v2.3.0 06-hardening-2 Task 1.1; hex floats use JS `String(mantissa * 2 ** exp)` (`0x1p-2` → `"0.25"`, `0x1p70` → `"1.1805916207174113e+21"`, `0x1p20` → `"1048576"`); prefix case kept (`0X1F`), `_` dropped, `1.` → `"1.0"`, `.5i` → `IMAG:"0.5"` | `src/lexer/lexer.js:499-640`; Go probe |
-| Directives | `target` (last `//gofront:target` wins, unvalidated), `targetDirective {value, line, col, beforePackage}`, `intrinsics`/`natives` (`Map` line → name, forwarded through doc comments via `forwardDirectives`), `embedDirectives [{line, col, patterns, error?, _tok}]` (`_tok = -1` when misplaced). `TemplLexer` carries no side channels | `src/lexer/lexer.js:226-239,280-318,398-408,763-767` |
+| Positions & CR | `advance()` adds 1 per UTF-16 code unit (`src/lexer/lexer.js:247-256,755`); `\r` is whitespace advancing `col` (no CRLF normalization; raw strings keep `\r`). Astral rune literal quirk (`:481-483`): `'😀'` advances `col` by 1 (reproduced; logged as follow-up) | Probes on `s := "😀" + z`, `x := '😀'`, `a\r\nb` |
+| ASI | `SEMI_TRIGGERS` = IDENT, INT, FLOAT, IMAG, STRING, `)`, `}`, `]`, `++`, `--`, `break`, `continue`, `return`, `fallthrough`; **not** `await` (`await\nx` → no `;`). Final `;` added before EOF when last token triggers | `src/lexer/lexer.js:12-27,750-753,812` |
+| Unicode | Identifiers use `\p{L}`/`\p{Nd}` (`:83-86`) on Node v25.2.0 (Unicode 16.0); Go 1.26 `unicode.Version` is 15.0.0 | `node -e 'process.versions.unicode'`; Go probe |
+| Numbers & hex floats | `_canonicalDecimal` (`src/lexer/lexer.js:677-690`) canonicalizes legacy octal (`017`/`0_17` → `0o17`, `00` → `0`), rejects `8`/`9` at `col + bad.index` (`08` at `1:2`, `0_8` at `1:3`), and strips leading zeros on floats/imags (`08.5` → `8.5`, `017i` → `IMAG:"17"` with `raw:"017i"`, `08i` → `IMAG:"8"` with `raw:"08i"`). `raw` is set on every `INT`/`FLOAT`/`IMAG` (incl. `.5`/`.5i`, excl. rune literals). Hex floats use JS `String(mantissa * 2 ** exp)` (`0x1p-2` → `"0.25"`, `0x1p70` → `"1.1805916207174113e+21"`, `0x1p20` → `"1048576"`, `0x1p2i` → `IMAG:"4"` with `raw:"0x1p2i"`); prefix case kept (`0X1F`), `_` dropped, `1.` → `"1.0"`, `.5i` → `IMAG:"0.5"` | `src/lexer/lexer.js:507-695,793-797,894-907`; Node probes |
+| Directives | `target` (last `//gofront:target` wins, unvalidated), `targetDirective {value, line, col, beforePackage}`, `intrinsics`/`natives` (`Map` line → name, forwarded through doc comments via `forwardDirectives`), `embedDirectives [{line, col, patterns, error?, _tok}]` (`_tok = -1` when misplaced). `TemplLexer` carries no side channels | `src/lexer/lexer.js:226-239,280-318,398-408,814-818` |
 | Lex errors | Go lexer throws on first error: `Lex error at <file>:<line>:<col>: <msg>\n  <line> \| <source line>` (no file → `<line>:<col>`). Templ own errors throw `Error("<file>:<line>:<col>: <msg>")` (default `<templ>`); fragment errors keep unshifted fragment positions (reproduced; logged as follow-up). Unclosed tags at EOF are not lex errors | `src/lexer/lexer.js:88-103`, `src/lexer/templ-lexer.js:205,259-261,881-894` |
-| Lookahead regex | `HTML_TAG_START` (`src/lexer/templ-lexer.js:86-89`, used at `:146`, `:1103`) uses `\s+>(?![>=])` negative lookahead — rejected by Go RE2; port as hand-written `htmlTagStartAt(src, j)` over a 64 UTF-16-code-unit window | `grep -nE '\(\?[=!<]|\\[1-9]' src/lexer/*.js` |
+| Lookahead regexes | Two negative/positive lookaheads exist in `src/lexer/`: `src/lexer/lexer.js:679` (`/^0+(?=\d)/` in `_canonicalDecimal`) and `HTML_TAG_START` (`src/lexer/templ-lexer.js:86-89`, used at `:146`, `:1103`: `\s+>(?![>=])`). Both are rejected by Go RE2; port `:679` as a leading-zero trim loop and `HTML_TAG_START` as hand-written `htmlTagStartAt(src, j)` over a 64 UTF-16-code-unit window | `grep -nE '\(\?[=!<]|\\[1-9]' src/lexer/*.js` |
 
 ---
 
@@ -70,14 +70,14 @@ func Tokenize(src, filename string) ([]token.Token, *ast.Directives, *LexError)
 // filename "" behaves as the JS default "<templ>".
 func TokenizeTempl(src, filename string) ([]token.Token, *ast.Directives, *LexError)
 
-// JSNumberString formats f as JS Number#toString (or delegates to internal/jscompat.FormatNumber).
+// JSNumberString formats f via internal/jscompat.FormatNumber (no duplicate implementation).
 func JSNumberString(f float64) string
 ```
-Numeric text as JS produces it once 06-hardening-2 Task 1.1 lands (re-read `readNumber` and its push sites when Tasks 4–5 start):
-- Legacy octal integer (`017`, `0_17`) → `0o17`, raw kept; `00` → `0`.
-- Legacy octal with `8`/`9` (`08`, `0_8`) → `invalid digit '8' in octal literal` at the literal.
-- Leading-zero decimal float/imaginary (`08.5`, `09e2`, `017i`, `08i`) → `8.5`, `9e2`, `17i`, `8i`.
-- `_` dropped; prefix letter case kept; hex floats → `JSNumberString(mantissa * 2**exp)` computed with the same float64 operations as `_readHexFloatExp`.
+Numeric text matching `src/lexer/lexer.js:507-695,793-797,894-907`:
+- Legacy octal integer (`017`, `0_17`) → `INT` `"0o17"` (`raw`: `"017"`, `"0_17"`); `00` → `INT` `"0"` (`raw`: `"00"`).
+- Legacy octal with `8`/`9` (`08`, `0_8`, `019`) → `invalid digit '<d>' in octal literal` at `col + bad.index` (the bad digit, not the start of the literal).
+- Leading-zero decimal float/imaginary (`08.5`, `09e2`, `017i`, `08i`) → `FLOAT` `"8.5"`/`"9e2"`, `IMAG` `"17"`/`"8"` (no trailing `i` in `Value`; `Raw` preserves `"017i"`/`"08i"`). Strip leading zeros with a plain byte loop (not `/^0+(?=\d)/`, which RE2 rejects).
+- `_` dropped; prefix letter case kept; `Raw` set on every numeric token (incl. leading-dot `.5`/`.5i`, excl. rune literals); hex floats → `jscompat.FormatNumber(mantissa * 2**exp)` computed with the same float64 operations as `_readHexFloatExp`.
 
 #### B. Daemon RPC (`internal/daemon/handlers.go`)
 - `"tokenize"`: params `{"source": string, "filename": string, "isTempl": bool}` → `{"tokens": <token.MarshalParityJSON>, "directives": <ast.MarshalDirectivesJSON> | null}`, or `RPCError{Kind: "CompileError", Message: <LexError.Text>, Diagnostics: [{file, line, col, message}]}`.
@@ -88,7 +88,7 @@ Numeric text as JS produces it once 06-hardening-2 Task 1.1 lands (re-read `read
 - `internal/lexer` at layer 7 → `internal/token`, `internal/ast`, `internal/jscompat` at layer 8.
 - Columns count UTF-16 code units everywhere (`01-prep/04` *Source positions*), with the JS quirks in *Edge Cases* reproduced exactly.
 - Lexers never panic or loop forever on invalid UTF-8, unterminated literals or truncated input; every failure returns a `*LexError`.
-- No Go `regexp` port of any lookaround/backreference regex (`HTML_TAG_START` ported as `htmlTagStartAt`). Re-run `grep -nE '\(\?[=!<]|\\[1-9]' src/lexer/*.js` at execution.
+- No Go `regexp` port of any lookaround/backreference regex (`/^0+(?=\d)/` ported as a byte loop; `HTML_TAG_START` ported as `htmlTagStartAt`). Re-run `grep -nE '\(\?[=!<]|\\[1-9]' src/lexer/*.js` at execution.
 
 ### 3. Edge Cases & Error Handling
 - Astral identifier or string character (`😀`): `Col` advances 2. Astral **rune literal** `'😀'`: `Col` advances 1 (JS quirk, follow-up logged).
@@ -96,7 +96,7 @@ Numeric text as JS produces it once 06-hardening-2 Task 1.1 lands (re-read `read
 - ASI: only the `SEMI_TRIGGERS` set; no `;` after `await`; a trailing `;` before `EOF` when the last token triggers. `EOF` sits at the final line/col.
 - Invalid bytes from escapes (`"\xff"`, `"\xc3"`, `"\xe9\x80"`): Go `Value` holds the bytes; parity JSON emits `\udcff` etc. Valid escape runs (`"\xc3\xa9"`) decode to the character.
 - Hex floats: `0x1p-2` → `0.25`, `0x1p20` → `1048576`, `0x1p70` → `1.1805916207174113e+21`, overflow → `Infinity`; `0x`, `0b`, `0o` alone stay as text.
-- Unicode identifiers: Go uses `unicode` (15.0); a letter new in Unicode 16 lexes differently from Node and is recorded in `01-prep/04`'s divergence allowlist when hit. The case table pins Unicode-15 identifiers (`π`, `日本`).
+- Unicode identifiers: Go uses `unicode` (15.0); Node uses Unicode 16.0. The corpus and case table pin Unicode-15 identifiers (`π`, `日本`).
 - Directives: last `//gofront:target` wins and is not validated (the checker reports bad values); `//gofront:intrinsic`/`native` forwarded through a doc comment directly below; misplaced `//go:embed` (`x := 1 //go:embed q`) → `TokIndex: -1` + `misplaced compiler directive`; bare `//go:embed` → `usage: //go:embed pattern...`; quoted and back-quoted patterns.
 - Templ: `<script>`/`<style>` bodies as one `HTML_TEXT`; Go keywords in HTML text; `:` inside `case`/`default` headers; same-line vs newline gaps (`_resolveGaps`); `ref` attrs without a name; unclosed tags at EOF are not lex errors; Go-fragment errors keep fragment-relative line/col and context line (JS bug, follow-up logged); `TEMPL_KW`/`CSS_KW` and other templ token positions exactly as JS stamps them.
 - Lex errors: message text byte-identical to JS for both the `Lex error at …` and the templ `<file>:<line>:<col>: …` forms.
@@ -119,13 +119,13 @@ Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01
   - Files: `internal/lexer/strings.go`
   - Test: `internal/lexer/strings_test.go` (every escape, `\'` only in runes and `\"` only in strings, invalid escapes with exact messages, byte runs `"\xc3\xa9"`/`"\xff"`, raw string keeps `\r`, astral rune `Col` +1, rune values as decimal text with `Rune`)
   - Done when: `go test -v ./internal/lexer` passes
-- [ ] Task 4: decimal, leading-dot and imaginary numbers with v2.3.0 canonical text
+- [ ] Task 4: decimal, leading-dot and imaginary numbers with canonical text (`src/lexer/lexer.js:507-531,588-715,793-797,894-907`; RE2-free leading-zero strip)
   - Files: `internal/lexer/numbers.go`
-  - Test: `internal/lexer/numbers_test.go` (`017`, `0_17`, `00`, `08.5`, `09e2`, `017i`, `08i`, `1_0`, `1.`, `.5i`, `1e400`, `1.x`, `1..`; `08`/`0_8` error text and position; `Raw` exactly as JS)
+  - Test: `internal/lexer/numbers_test.go` (`017`→`0o17`, `0_17`→`0o17`, `00`→`0`, `08.5`→`8.5`, `09e2`→`9e2`, `017i`→`IMAG:"17"` `Raw:"017i"`, `08i`→`IMAG:"8"` `Raw:"08i"`, `1_0`, `1.`, `.5`, `.5i`, `1e400`, `1.x`, `1..`; `08`/`0_8`/`019` error text and bad-digit column `col + bad.index`; `Raw` set on every numeric token)
   - Done when: `go test -v ./internal/lexer -run Numbers` passes
-- [ ] Task 5: binary, octal, hex and hex-float numbers, `JSNumberString`
-  - Files: `internal/lexer/numbers_prefixed.go`, `internal/lexer/jsnum.go`
-  - Test: `internal/lexer/jsnum_test.go` (`0x1p-2`, `0x1p20`, `0x1p70`, `0x1p-30`, `0x1.8p1`, overflow → `Infinity`; `JSNumberString` for 1e21, 1e-7, 123e-20, -0, NaN; `0X1F`, `0b`, `0o` alone)
+- [ ] Task 5: binary, octal, hex and hex-float numbers, delegating `JSNumberString` to `internal/jscompat.FormatNumber` (`src/lexer/lexer.js:533-586`)
+  - Files: `internal/lexer/numbers_prefixed.go`
+  - Test: `internal/lexer/numbers_prefixed_test.go` (`0x1p-2`, `0x1p20`, `0x1p70`, `0x1p-30`, `0x1.8p1`, `0x1p2i`→`IMAG:"4"` `Raw:"0x1p2i"`, overflow → `Infinity`; `JSNumberString` delegates to `jscompat.FormatNumber`; `0X1F`, `0b`, `0o` alone)
   - Done when: `go test -v ./internal/lexer` passes
 - [ ] Task 6: directive extraction (`//gofront:target`, `//gofront:intrinsic`/`native` + forwarding, `//go:embed` patterns and errors)
   - Files: `internal/lexer/directives.go`, `internal/lexer/lexer.go`
