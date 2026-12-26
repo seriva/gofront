@@ -64,6 +64,7 @@ import {
 	HELPER_B64,
 	HELPER_BIT64,
 	HELPER_BOUNDS,
+	HELPER_BUILDER,
 	HELPER_CDIV,
 	HELPER_CMUL,
 	HELPER_COPYINTO,
@@ -210,6 +211,7 @@ const HELPER_MAP = [
 	["jsonrt", HELPER_JSONRT],
 	["simd", HELPER_SIMD],
 	["fbits", HELPER_FBITS],
+	["builder", HELPER_BUILDER],
 ];
 
 // The name of the helper that injects collected CSS (it has no `useHelper` key).

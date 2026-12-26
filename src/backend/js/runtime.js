@@ -1954,3 +1954,92 @@ export const HELPER_PRINTV = `var __printv = __printv || function(v, form) {
   if (v.__nilp === true || v[__mfz] === true || v[__mnt] === true || v.__nilf === true) return "0x0";
   return hex(id(v));
 };`;
+
+// strings.Builder JS-string fast path helpers: module-scoped so they never
+// allocate a closure per write or pollute globalThis across bundles.
+export const HELPER_BUILDER = `var __gfbw = __gfbw || ((b, p) => {
+  if (p == null || p.length === 0) return 0;
+  if (b.buf == null) {
+    let i = 0;
+    while (i < p.length && p[i] < 0x80) i++;
+    if (i === p.length) {
+      b.s += __u8dec(p);
+      b.n += p.length;
+      if (b.n > b.c) b.c = b.n;
+      return p.length;
+    }
+    b.buf = __u8enc(b.s);
+  }
+  b.buf = __appendv(b.buf, p);
+  b.n = b.buf.length;
+  if (b.n > b.c) b.c = b.n;
+  return p.length;
+});
+var __gfbwb = __gfbwb || ((b, c) => {
+  if (b.buf == null && c < 0x80) {
+    b.s += String.fromCharCode(c);
+    b.n++;
+    if (b.n > b.c) b.c = b.n;
+    return null;
+  }
+  if (b.buf == null) b.buf = __u8enc(b.s);
+  b.buf = __appendv(b.buf, [c]);
+  b.n = b.buf.length;
+  if (b.n > b.c) b.c = b.n;
+  return null;
+});
+var __gfbwr = __gfbwr || ((b, r) => {
+  const ok = r >= 0 && r <= 0x10ffff && !(r >= 0xd800 && r <= 0xdfff);
+  const ch = ok ? String.fromCodePoint(r) : "\\ufffd";
+  if (b.buf == null) {
+    b.s += ch;
+    const k = !ok ? 3 : r < 0x80 ? 1 : r < 0x800 ? 2 : r < 0x10000 ? 3 : 4;
+    b.n += k;
+    if (b.n > b.c) b.c = b.n;
+    return k;
+  }
+  const bytes = __u8enc(ch);
+  b.buf = __appendv(b.buf, bytes);
+  b.n = b.buf.length;
+  if (b.n > b.c) b.c = b.n;
+  return bytes.length;
+});
+var __gfbws = __gfbws || ((b, s) => {
+  if (b.buf == null) {
+    let ascii;
+    if (s === b.lastS) {
+      ascii = b.lastAscii;
+    } else {
+      ascii = true;
+      for (let i = 0; i < s.length; i++) {
+        if (s.charCodeAt(i) > 0x7f) { ascii = false; break; }
+      }
+      b.lastS = s;
+      b.lastAscii = ascii;
+    }
+    if (ascii) {
+      b.s += s;
+      b.n += s.length;
+      if (b.n > b.c) b.c = b.n;
+      return s.length;
+    }
+    if (s.isWellFormed()) {
+      let k = 0;
+      for (let i = 0; i < s.length; i++) {
+        const cp = s.codePointAt(i);
+        if (cp > 0xffff) i++;
+        k += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+      }
+      b.s += s;
+      b.n += k;
+      if (b.n > b.c) b.c = b.n;
+      return k;
+    }
+    b.buf = __u8enc(b.s);
+  }
+  const bytes = __u8enc(s);
+  b.buf = __appendv(b.buf, bytes);
+  b.n = b.buf.length;
+  if (b.n > b.c) b.c = b.n;
+  return bytes.length;
+});`;
