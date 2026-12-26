@@ -429,9 +429,10 @@ JS_NATIVES.set(
 			${BUILDER_KEEP_CAP}
 			return k;
 		}
+		b.buf = __u8enc(b.s);
 	}
 	const bytes = __u8enc(s);
-	b.buf = b.buf == null ? bytes : __appendv(b.buf, bytes);
+	b.buf = __appendv(b.buf, bytes);
 	b.n = b.buf.length;
 	${BUILDER_KEEP_CAP}
 	return bytes.length;`,

@@ -10,6 +10,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import {
 	CodeGen,
 	helperPrelude,
+	jsBindingName,
 	sweepDeadDeclarations,
 } from "../backend/js/index.js";
 import { Lexer } from "../lexer/lexer.js";
@@ -507,6 +508,30 @@ function stdlibChunkLines(pkg, js, reach) {
 	return code;
 }
 
+function declRootNames(d) {
+	if (
+		(d.kind === "FuncDecl" && !d.recv) ||
+		d.kind === "TypeDecl" ||
+		d.kind === "TemplDecl" ||
+		d.kind === "CssDecl"
+	)
+		return [d.name];
+	if (d.kind === "VarDecl" || d.kind === "ConstDecl")
+		return (d.decls ?? []).flatMap((spec) => spec.names ?? []);
+	return [];
+}
+
+function addExportedRoot(roots, entry, name) {
+	if (!isExported(name)) return;
+	roots.add(name);
+	roots.add(jsBindingName(name));
+	const renamed =
+		entry.renamedTypes?.get(name) ?? entry.renamedValues?.get(name);
+	if (!renamed) return;
+	roots.add(renamed);
+	roots.add(jsBindingName(renamed));
+}
+
 // The names the dead-declaration sweep keeps whatever references them:
 // `main`, the test driver's `GofrontRunTests` (the harness calls it from
 // outside the bundle), the names a host calls by name (`jsRoots`), and the
@@ -520,22 +545,7 @@ function sweepRootNames(options) {
 	if (!entry) return roots;
 	for (const p of entry.programs) {
 		for (const d of p.decls ?? []) {
-			const names =
-				d.kind === "FuncDecl" ||
-				d.kind === "TypeDecl" ||
-				d.kind === "TemplDecl" ||
-				d.kind === "CssDecl"
-					? [d.name]
-					: d.kind === "VarDecl" || d.kind === "ConstDecl"
-						? (d.decls ?? []).flatMap((spec) => spec.names ?? [])
-						: [];
-			for (const n of names) {
-				if (!isExported(n)) continue;
-				roots.add(n);
-				const renamed =
-					entry.renamedTypes?.get(n) ?? entry.renamedValues?.get(n);
-				if (renamed) roots.add(renamed);
-			}
+			for (const n of declRootNames(d)) addExportedRoot(roots, entry, n);
 		}
 	}
 	return roots;

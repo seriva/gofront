@@ -268,12 +268,12 @@ test("a method called only inside a .templ is kept", () => {
 		"view.templ": `package main
 import "strconv"
 templ View() {
-	<p>{ strconv.Itoa(3) }</p>
+	<p>{ strconv.Quote("hi") }</p>
 }`,
 	});
-	assertContains(js, "function Itoa$$strconv(");
+	assertContains(js, "function Quote$$strconv(");
 	const { document } = runInDom(js, '<div id="app"></div>');
-	assertEqual(document.querySelector("#app p").textContent, "3");
+	assertEqual(document.querySelector("#app p").textContent, '"hi"');
 });
 
 test("a program without signals emits no Effect", () => {

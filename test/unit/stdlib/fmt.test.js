@@ -310,3 +310,53 @@ func main() {
 `,
 	);
 });
+
+test("dynamic JS float values format without missing-formatter panic", async () => {
+	await assertFourWay(
+		`package main
+
+import "fmt"
+
+func main() {
+	fmt.Println(JSON.parse("1.5"))
+	var v any = JSON.parse("1.5")
+	fmt.Println(v)
+	fmt.Println(Math.PI)
+	var w any = Math.PI
+	fmt.Println(w)
+	fmt.Printf("%.2f\\n", Math.PI)
+}
+`,
+		`1.5
+1.5
+3.141592653589793
+3.141592653589793
+3.14
+`,
+		{ targets: ["js"] },
+	);
+
+	await assertFourWay(
+		`package main
+
+import (
+	"fmt"
+	"./helper"
+)
+
+func main() {
+	fmt.Println(helper.Val())
+}
+`,
+		"3.141592653589793\n",
+		{
+			targets: ["js"],
+			files: {
+				"helper/helper.go": `package helper
+
+func Val() any { return Math.PI }
+`,
+			},
+		},
+	);
+});

@@ -203,10 +203,10 @@ export const statementGenMethods = {
 		const earlier = new Set();
 		for (const stmt of block.stmts.flatMap(splitDecl)) {
 			if (this._definesShadowedRead(stmt)) {
+				const srcLine = stmt._line ?? null;
+				this._emitOwnClears(stmt, srcLine);
 				this._genShadowingDefine(stmt);
-				// A shadowing declaration bypasses genStmt; nothing in it reads a
-				// flag it clears, so both updates go after it.
-				this._emitOwnFlagUpdates(stmt, stmt._line ?? null);
+				this._emitOwnSets(stmt, srcLine);
 				nested++;
 			} else if (this._definesAfterOuterUse(stmt, earlier)) {
 				this.line("{");
@@ -256,8 +256,12 @@ export const statementGenMethods = {
 	// name it declares goes through `_genShadowingDefine`.
 	_genScopedInit(init, body) {
 		const shadowing = this._definesShadowedRead(init);
-		if (shadowing) this._genShadowingDefine(init);
-		else this.genStmt(init);
+		if (shadowing) {
+			const srcLine = init._line ?? null;
+			this._emitOwnClears(init, srcLine);
+			this._genShadowingDefine(init);
+			this._emitOwnSets(init, srcLine);
+		} else this.genStmt(init);
 		body();
 		if (shadowing) {
 			this.indent--;
@@ -298,8 +302,13 @@ export const statementGenMethods = {
 	// `var y = y + 1` / `const y = y * 2`: the same, for a one-spec declaration.
 	_genShadowingDecl(stmt) {
 		const spec = stmt.decls[0];
-		if (spec._commaOk)
-			return this._genShadowingDefine(this._varSpecAsDefine(spec));
+		const srcLine = spec._line ?? stmt._line ?? null;
+		this._emitOwnClears(spec, srcLine);
+		if (spec._commaOk) {
+			this._genShadowingDefine(this._varSpecAsDefine(spec));
+			this._emitOwnSets(spec, srcLine);
+			return;
+		}
 		const isVar = stmt.kind === "VarDecl";
 		const { vals, paired } = isVar
 			? this._varSpecValues(spec)
@@ -315,6 +324,7 @@ export const statementGenMethods = {
 		if (isVar)
 			this._emitVarBindings(spec.names, refs, paired, this._specDecls(spec));
 		else this._emitConstBindings(spec.names, refs);
+		this._emitOwnSets(spec, srcLine);
 	},
 
 	// `m[k]` of a non-strict comma-ok: a missing key reads as the scalar zero
@@ -400,7 +410,15 @@ export const statementGenMethods = {
 		const _line0 = this.out.length;
 		// A use that aliases an owned slice clears its flag before the statement
 		// runs, so the statement's own `__apo` copies instead of pushing in place.
-		this._emitOwnClears(stmt, srcLine);
+		// `if`/`switch`/`type-switch` with an init clause run their init first
+		// (emitting its own clears and sets) and clear for their condition/tag
+		// right after the init.
+		const deferOwnClears =
+			Boolean(stmt.init) &&
+			(stmt.kind === "IfStmt" ||
+				stmt.kind === "SwitchStmt" ||
+				stmt.kind === "TypeSwitchStmt");
+		if (!deferOwnClears) this._emitOwnClears(stmt, srcLine);
 		const bound = new Map();
 		const syncs =
 			stmt.kind === "AssignStmt"
@@ -428,50 +446,7 @@ export const statementGenMethods = {
 				this._markIndexLvalues([stmt.expr]);
 				this._markDerefOpTarget(stmt.expr);
 				if (stmt.expr.kind === "IndexExpr" && stmt.expr._mapValueType) {
-					this.useHelper("maprt");
-					const zero = this.zeroValueForType(stmt.expr._mapValueType);
-					const wrapField = this._namedWrapperField(
-						stmt.expr.expr._type,
-						stmt.expr.expr,
-					);
-					const base = wrapField
-						? `${this.genExpr(stmt.expr.expr)}.${wrapField}`
-						: this.genExpr(stmt.expr.expr);
-					const idx = this.genExpr(stmt.expr.index);
-					const op = stmt.op === "++" ? "+" : "-";
-					const is64Val = is64BitInt(stmt.expr._mapValueType);
-					const delta = is64Val ? "1n" : "1";
-					if (
-						this._hasCallExpr(stmt.expr.expr) ||
-						this._hasCallExpr(stmt.expr.index)
-					) {
-						const rhs = is64Val
-							? this._gen64BitBinary(
-									op,
-									`(__m[__k] ?? ${zero})`,
-									delta,
-									stmt.expr._mapValueType,
-								)
-							: this._mapIncDecValue(op, `(__m[__k] ?? ${zero})`, stmt.expr);
-						this.line(
-							`((__m, __k) => __mset(__m, __k, ${rhs}))(${base}, ${idx});`,
-							srcLine,
-						);
-					} else {
-						const rhs = is64Val
-							? this._gen64BitBinary(
-									op,
-									`(${base}[${idx}] ?? ${zero})`,
-									delta,
-									stmt.expr._mapValueType,
-								)
-							: this._mapIncDecValue(
-									op,
-									`(${base}[${idx}] ?? ${zero})`,
-									stmt.expr,
-								);
-						this.line(`__mset(${base}, ${idx}, ${rhs});`, srcLine);
-					}
+					this._genMapIncDec(stmt, srcLine);
 					break;
 				}
 				const is64 = is64BitInt(stmt.expr._type);
@@ -495,7 +470,10 @@ export const statementGenMethods = {
 				if (stmt.init) {
 					this.line("{");
 					this.indented(() => {
-						this._genScopedInit(stmt.init, () => this._genIf(stmt));
+						this._genScopedInit(stmt.init, () => {
+							this._emitOwnClears(stmt, srcLine);
+							this._genIf(stmt);
+						});
 					});
 					this.line("}");
 				} else {
@@ -947,11 +925,95 @@ export const statementGenMethods = {
 		}
 	},
 
-	// Both updates for a statement emitted outside `genStmt` (a shadowing
-	// declaration): nothing in it reads a flag it clears, so order is free.
-	_emitOwnFlagUpdates(stmt, srcLine) {
-		this._emitOwnClears(stmt, srcLine);
-		this._emitOwnSets(stmt, srcLine);
+	// True when `stmt` has any ownership flag update for a variable tracked in
+	// this function.
+	_hasOwnFlags(stmt) {
+		if (!this._ownFlagNames) return false;
+		return Boolean(
+			stmt._ownClear?.some((n) => this._ownFlagNames.has(n)) ||
+				stmt._ownSet?.some((n) => this._ownFlagNames.has(n)),
+		);
+	},
+
+	// Generated `{ base, idx }` for a map element lvalue `expr`, unwrapping a
+	// named map's method wrapper when present.
+	_mapTargetBaseIdx(expr) {
+		const wrapField = this._namedWrapperField(expr.expr._type, expr.expr);
+		const base = wrapField
+			? `${this.genExpr(expr.expr)}.${wrapField}`
+			: this.genExpr(expr.expr);
+		const idx = this.genExpr(expr.index);
+		return { base, idx };
+	},
+
+	// `m[k]++` / `m[k]--`: reads with optional chaining so a `null` nil map
+	// reaches `__mset` and panics with Go's nil-map message instead of TypeError.
+	_genMapIncDec(stmt, srcLine) {
+		this.useHelper("maprt");
+		const zero = this.zeroValueForType(stmt.expr._mapValueType);
+		const { base, idx } = this._mapTargetBaseIdx(stmt.expr);
+		const op = stmt.op === "++" ? "+" : "-";
+		const is64Val = is64BitInt(stmt.expr._mapValueType);
+		const delta = is64Val ? "1n" : "1";
+		const valueJs = (read) =>
+			is64Val
+				? this._gen64BitBinary(op, read, delta, stmt.expr._mapValueType)
+				: this._mapIncDecValue(op, read, stmt.expr);
+		if (
+			this._hasCallExpr(stmt.expr.expr) ||
+			this._hasCallExpr(stmt.expr.index)
+		) {
+			const rhs = valueJs(`(__m?.[__k] ?? ${zero})`);
+			this.line(
+				`((__m, __k) => __mset(__m, __k, ${rhs}))(${base}, ${idx});`,
+				srcLine,
+			);
+		} else {
+			const rhs = valueJs(`(${base}?.[${idx}] ?? ${zero})`);
+			this.line(`__mset(${base}, ${idx}, ${rhs});`, srcLine);
+		}
+	},
+
+	// Single-target `m[k] = v` or `m[k] op= v`: routes through `__mset` and
+	// reads with optional chaining so a `null` nil map panics in `__mset`.
+	_genMapSingleAssign(stmt, rhsJs, complexOp) {
+		this.useHelper("maprt");
+		const l = stmt.lhs[0];
+		const valType = l._mapValueType;
+		const zero = this.zeroValueForType(valType);
+		const { base, idx } = this._mapTargetBaseIdx(l);
+		const is64Val = is64BitInt(valType);
+		const rhsVal = is64Val ? this._untypedTo64(rhsJs, stmt.rhs[0]) : rhsJs;
+		if (stmt.op === "=") {
+			// The operands run as arguments in order: base, key, value.
+			this.line(`__mset(${base}, ${idx}, ${rhsVal});`);
+			return;
+		}
+		const binOp = stmt.op.slice(0, -1);
+		const useStrict =
+			!complexOp && this._needsStrictCompoundStmt(stmt, is64Val);
+		const mapCompound = (read) =>
+			complexOp
+				? this._genComplexArith(binOp, read, rhsVal, isComplex64(l._type))
+				: useStrict
+					? this._genStrictBinary(
+							binOp,
+							read,
+							rhsVal,
+							valType,
+							stmt.rhs[0]?._type,
+						)
+					: `${read} ${binOp === "&^" ? "& ~" : binOp} (${this._compoundShiftCount(stmt, rhsVal)})`;
+		if (this._hasCallExpr(l.expr) || this._hasCallExpr(l.index)) {
+			// The read and the write share one map and key: bind them.
+			this.line(
+				`((__m, __k) => __mset(__m, __k, ${mapCompound(`(__m?.[__k] ?? ${zero})`)}))(${base}, ${idx});`,
+			);
+		} else {
+			this.line(
+				`__mset(${base}, ${idx}, ${mapCompound(`(${base}?.[${idx}] ?? ${zero})`)});`,
+			);
+		}
 	},
 
 	// An untyped constant operand of a 64-bit compound assignment is a Number
@@ -1030,7 +1092,7 @@ export const statementGenMethods = {
 			targets.some((l) => l.kind === "IndexExpr" && l._mapValueType)
 				? targets.map((l) =>
 						l.kind === "IndexExpr" && l._mapValueType
-							? { base: this.genExpr(l.expr), idx: this.genExpr(l.index) }
+							? this._mapTargetBaseIdx(l)
 							: null,
 					)
 				: null;
@@ -1043,60 +1105,7 @@ export const statementGenMethods = {
 			else if (rhs.length > 0) this.line(this._exprStatement(rhs[0]));
 		} else if (lhs.length === 1) {
 			if (stmt.lhs[0].kind === "IndexExpr" && stmt.lhs[0]._mapValueType) {
-				// A map write goes through `__mset`, which keeps the size
-				// counter and panics on a nil map with Go's message.
-				this.useHelper("maprt");
-				const zero = this.zeroValueForType(stmt.lhs[0]._mapValueType);
-				const wrapField = this._namedWrapperField(
-					stmt.lhs[0].expr._type,
-					stmt.lhs[0].expr,
-				);
-				const base = wrapField
-					? `${this.genExpr(stmt.lhs[0].expr)}.${wrapField}`
-					: this.genExpr(stmt.lhs[0].expr);
-				const idx = this.genExpr(stmt.lhs[0].index);
-				const valType = stmt.lhs[0]._mapValueType;
-				const is64Val = is64BitInt(valType);
-				let rhsVal = active[0].r;
-				if (is64Val) rhsVal = this._untypedTo64(rhsVal, stmt.rhs[0]);
-				if (stmt.op === "=") {
-					// The operands run as arguments in order: base, key, value.
-					this.line(`__mset(${base}, ${idx}, ${rhsVal});`);
-					return;
-				}
-				const binOp = stmt.op.slice(0, -1);
-				const useStrict =
-					!complexOp && this._needsStrictCompoundStmt(stmt, is64Val);
-				const mapCompound = (read) =>
-					complexOp
-						? this._genComplexArith(
-								binOp,
-								read,
-								rhsVal,
-								isComplex64(stmt.lhs[0]._type),
-							)
-						: useStrict
-							? this._genStrictBinary(
-									binOp,
-									read,
-									rhsVal,
-									valType,
-									stmt.rhs[0]?._type,
-								)
-							: `${read} ${binOp === "&^" ? "& ~" : binOp} (${this._compoundShiftCount(stmt, rhsVal)})`;
-				if (
-					this._hasCallExpr(stmt.lhs[0].expr) ||
-					this._hasCallExpr(stmt.lhs[0].index)
-				) {
-					// The read and the write share one map and key: bind them.
-					this.line(
-						`((__m, __k) => __mset(__m, __k, ${mapCompound(`(__m[__k] ?? ${zero})`)}))(${base}, ${idx});`,
-					);
-				} else {
-					this.line(
-						`__mset(${base}, ${idx}, ${mapCompound(`(${base}[${idx}] ?? ${zero})`)});`,
-					);
-				}
+				this._genMapSingleAssign(stmt, active[0].r, complexOp);
 				return;
 			}
 			if (complexOp) {
@@ -1644,6 +1653,10 @@ export const statementGenMethods = {
 	// store itself can be emitted later by `_storeInto`.
 	_storeTarget(l) {
 		if (l.kind === "Ident" && l.name === "_") return { kind: "blank" };
+		if (l.kind === "IndexExpr" && l._mapValueType) {
+			const { base, idx } = this._mapTargetBaseIdx(l);
+			return { kind: "mapElem", map: base, key: idx };
+		}
 		if (l.kind === "Ident" && this._isBoxed(l)) {
 			const cond = this._boxedTypeParamCond(l);
 			if (cond) {
@@ -1698,6 +1711,10 @@ export const statementGenMethods = {
 	_storeInto(target, src) {
 		switch (target.kind) {
 			case "blank":
+				return;
+			case "mapElem":
+				this.useHelper("maprt");
+				this.line(`__mset(${target.map}, ${target.key}, ${src});`);
 				return;
 			case "structPtr":
 				// A struct with array or nested struct fields keeps their
@@ -1962,8 +1979,12 @@ export const statementGenMethods = {
 			this.line("}");
 			return;
 		}
-		if (elseBody.kind === "IfStmt" && elseBody.init) {
-			// `else if init; cond`: the init runs only when this branch is taken.
+		if (
+			elseBody.kind === "IfStmt" &&
+			(elseBody.init || this._hasOwnFlags(elseBody))
+		) {
+			// `else if init; cond` (or a condition that clears an ownership
+			// flag): runs only when this branch is taken.
 			this.line("} else {");
 			this.indented(() => this.genStmt(elseBody));
 			this.line("}");
@@ -2964,7 +2985,11 @@ export const statementGenMethods = {
 			this._isStructDerefAssign(stmt) ||
 			this._isStableWholeAssign(stmt) ||
 			this._isStableTupleAssign(stmt) ||
-			stmt.lhs.some((l) => this._isStructDerefTarget(l))
+			stmt.lhs.some(
+				(l) =>
+					this._isStructDerefTarget(l) ||
+					(l.kind === "IndexExpr" && Boolean(l._mapValueType)),
+			)
 		);
 	},
 
@@ -3289,7 +3314,10 @@ export const statementGenMethods = {
 		if (stmt.init) {
 			this.line("{");
 			this.indented(() => {
-				this._genScopedInit(stmt.init, genBody);
+				this._genScopedInit(stmt.init, () => {
+					this._emitOwnClears(stmt, stmt._line ?? null);
+					genBody();
+				});
 			});
 			this.line("}");
 		} else if (this._switchNeedsBlock(stmt)) {
@@ -3357,7 +3385,10 @@ export const statementGenMethods = {
 		this.line("{");
 		this.indented(() => {
 			if (stmt.init) {
-				this._genScopedInit(stmt.init, () => this._genTypeSwitchBody(stmt));
+				this._genScopedInit(stmt.init, () => {
+					this._emitOwnClears(stmt, stmt._line ?? null);
+					this._genTypeSwitchBody(stmt);
+				});
 			} else {
 				this._genTypeSwitchBody(stmt);
 			}

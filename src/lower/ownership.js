@@ -464,6 +464,23 @@ function declTypeAt(stmt, i) {
 	return null;
 }
 
+function recordDefineDecls(stmt, addDecl) {
+	const lhs = stmt.lhs ?? [];
+	for (let i = 0; i < lhs.length; i++) {
+		if (lhs[i]?.kind === "Ident" && !lhs[i]._redecl)
+			addDecl(lhs[i].name, declTypeAt(stmt, i));
+	}
+}
+
+function recordForInitDecls(node, addDecl, forInit) {
+	const init = node.init;
+	if (init?.kind === "DefineStmt") recordDefineDecls(init, addDecl);
+	for (const lhs of init?.lhs ?? []) {
+		if (lhs?.kind === "Ident" && lhs.name && lhs.name !== "_")
+			forInit.add(lhs.name);
+	}
+}
+
 // Collects every local declaration in `body`, excluding closure bodies (their
 // locals belong to the closure).  `addDecl(name, type)` records how often a
 // name is declared and its first type; `forInit` gathers the names a `for`
@@ -476,56 +493,25 @@ function collectBodyDecls(body, addDecl, forInit) {
 			return;
 		}
 		if (node.kind === "FuncLit") return;
-		switch (node.kind) {
-			case "DefineStmt":
-				for (let i = 0; i < (node.lhs?.length ?? 0); i++) {
-					const lhs = node.lhs[i];
-					if (lhs?.kind === "Ident" && !lhs._redecl) {
-						addDecl(lhs.name, declTypeAt(node, i));
-					}
-				}
-				forEachChild(node, walk);
-				return;
-			case "VarDecl":
-				for (const spec of node.decls ?? []) {
-					const type = spec.type ?? spec.value?.[0]?._type;
-					for (const name of spec.names ?? []) addDecl(name, type);
-				}
-				forEachChild(node, walk);
-				return;
-			case "ForStmt": {
-				const init = node.init;
-				if (init?.kind === "DefineStmt") {
-					for (let i = 0; i < (init.lhs?.length ?? 0); i++) {
-						const lhs = init.lhs[i];
-						if (lhs?.kind === "Ident" && !lhs._redecl) {
-							addDecl(lhs.name, declTypeAt(init, i));
-						}
-					}
-				}
-				for (const lhs of init?.lhs ?? []) {
-					if (lhs?.kind === "Ident" && lhs.name && lhs.name !== "_") {
-						forInit.add(lhs.name);
-					}
-				}
-				walk(node.cond);
-				walk(node.post);
-				walk(node.body);
-				return;
-			}
-			case "TypeSwitchStmt": {
-				// `switch a := x.(type)` declares `a` once per case clause, and its
-				// value comes from a type assertion that can alias the source, so `a`
-				// is never ownable.  Counting it (with no type) makes a collision with
-				// an outer declaration of the same name hit the declared-twice
-				// exclusion, so a case-body store never marks the shadowed variable.
-				if (node.assign) addDecl(node.assign);
-				forEachChild(node, walk);
-				return;
-			}
-			default:
-				forEachChild(node, walk);
+		if (node.kind === "ForStmt") {
+			recordForInitDecls(node, addDecl, forInit);
+			walk(node.cond);
+			walk(node.post);
+			walk(node.body);
+			return;
 		}
+		if (node.kind === "DefineStmt") recordDefineDecls(node, addDecl);
+		else if (node.kind === "VarDecl") {
+			for (const spec of node.decls ?? []) {
+				const type = spec.type ?? spec.value?.[0]?._type;
+				for (const name of spec.names ?? []) addDecl(name, type);
+			}
+		} else if (node.kind === "TypeSwitchStmt" && node.assign) {
+			// `switch a := x.(type)` declares `a` per case; counting it forces
+			// a collision with an outer `a` so case-body stores never mark it.
+			addDecl(node.assign);
+		}
+		forEachChild(node, walk);
 	};
 	walk(body);
 }
@@ -568,6 +554,31 @@ function unwrapParen(e) {
 // scan).  `opts.skip` names a node to skip (the slice argument of the owning
 // append); `opts.asObject` marks an object position; `opts.underAddr` marks an
 // operand of `&`.
+function scanCallUses(node, onUse, opts) {
+	const args = node.args ?? [];
+	const isLenCap = node._builtinName === "len" || node._builtinName === "cap";
+	if (isLenCap && args.length > 0) {
+		scanUses(args[0], onUse, { ...opts, asObject: true });
+		for (let i = 1; i < args.length; i++) scanUses(args[i], onUse, opts);
+	} else {
+		for (const a of args) scanUses(a, onUse, opts);
+	}
+	scanUses(node.func, onUse, opts);
+}
+
+function scanCompositeUses(node, onUse, opts) {
+	const t = node._type?.underlying ?? node._type;
+	const struct = t?.kind === "struct";
+	for (const el of node.elems ?? []) {
+		if (el?.kind === "KeyValueExpr") {
+			if (!struct) scanUses(el.key, onUse, opts);
+			scanUses(el.value, onUse, opts);
+		} else {
+			scanUses(el, onUse, opts);
+		}
+	}
+}
+
 function scanUses(node, onUse, opts = {}) {
 	if (!node || typeof node !== "object") return;
 	if (Array.isArray(node)) {
@@ -584,46 +595,47 @@ function scanUses(node, onUse, opts = {}) {
 			scanUses(node.expr, onUse, { ...opts, asObject: true });
 			scanUses(node.index, onUse, opts);
 			return;
-		case "CallExpr": {
-			if (
-				(node._builtinName === "len" || node._builtinName === "cap") &&
-				node.args?.length
-			) {
-				scanUses(node.args[0], onUse, { ...opts, asObject: true });
-				for (let i = 1; i < node.args.length; i++)
-					scanUses(node.args[i], onUse, opts);
-				scanUses(node.func, onUse, opts);
-				return;
-			}
-			scanUses(node.func, onUse, opts);
-			for (const a of node.args ?? []) scanUses(a, onUse, opts);
+		case "CallExpr":
+			scanCallUses(node, onUse, opts);
 			return;
-		}
 		case "UnaryExpr":
-			if (node.op === "&") {
-				scanUses(node.operand, onUse, { ...opts, underAddr: true });
-			} else {
-				scanUses(node.operand, onUse, opts);
-			}
+			scanUses(
+				node.operand,
+				onUse,
+				node.op === "&" ? { ...opts, underAddr: true } : opts,
+			);
 			return;
-		case "CompositeLit": {
-			const t = node._type?.underlying ?? node._type;
-			const struct = t?.kind === "struct";
-			for (const el of node.elems ?? []) {
-				if (el?.kind === "KeyValueExpr") {
-					if (!struct) scanUses(el.key, onUse, opts);
-					scanUses(el.value, onUse, opts);
-				} else {
-					scanUses(el, onUse, opts);
-				}
-			}
+		case "CompositeLit":
+			scanCompositeUses(node, onUse, opts);
 			return;
-		}
 		case "KeyValueExpr":
 			scanUses(node.value, onUse, opts);
 			return;
 		default:
 			forEachChild(node, (c) => scanUses(c, onUse, opts));
+	}
+}
+
+function markIdentTarget(target, value, isDefine, ctx) {
+	const name = target.name;
+	if (!ctx.ownable.has(name)) {
+		ctx.scan(value);
+		return;
+	}
+	const store = storeForm(value, name);
+	if (store?.form === "append") {
+		ctx.addSet(name);
+		store.call._ownFlag = name;
+		ctx.scan(value, { skip: store.call.args[0] });
+	} else if (store) {
+		ctx.addSet(name);
+		ctx.scan(value);
+	} else if (isDefine && !target._redecl) {
+		// A declaration starts unowned; the value's uses still scan.
+		ctx.scan(value);
+	} else {
+		ctx.addClear(name);
+		ctx.scan(value);
 	}
 }
 
@@ -640,28 +652,8 @@ function markTargets(lhs, rhs, isDefine, ctx) {
 	for (let i = 0; i < lhs.length; i++) {
 		const target = lhs[i];
 		const value = paired ? rhs[i] : rhs[0];
-		if (target?.kind === "Ident") {
-			const name = target.name;
-			if (!ctx.ownable.has(name)) {
-				ctx.scan(value);
-				continue;
-			}
-			const store = storeForm(value, name);
-			if (store?.form === "append") {
-				ctx.addSet(name);
-				store.call._ownFlag = name;
-				ctx.scan(value, { skip: store.call.args[0] });
-			} else if (store) {
-				ctx.addSet(name);
-				ctx.scan(value);
-			} else if (isDefine && !target._redecl) {
-				// A declaration starts unowned; the value's uses still scan.
-				ctx.scan(value);
-			} else {
-				ctx.addClear(name);
-				ctx.scan(value);
-			}
-		} else {
+		if (target?.kind === "Ident") markIdentTarget(target, value, isDefine, ctx);
+		else {
 			ctx.scan(target);
 			ctx.scan(value);
 		}
@@ -712,15 +704,156 @@ function scanStatementInit(stmt, ctx) {
 // hashed by the package cache, and a `Set` of statement nodes on it would send
 // the cache's token serializer into a cyclic graph.  Code generation reads the
 // node annotations only.
-export function markSliceOwnership(fnDecl, checker = null) {
-	const marks = {
-		ownable: new Set(),
-		setSites: new Set(),
-		clearSites: new Set(),
-	};
-	if (!fnDecl) return marks;
-	if (!fnDecl.body) return marks;
+// Attaches `_ownClear` / `_ownSet` marks to `node` when non-empty and records
+// it in `marks`.
+function recordOwnMarks(node, clear, set, marks) {
+	if (clear.length > 0) {
+		node._ownClear = clear;
+		marks.clearSites.add(node);
+	}
+	if (set.length > 0) {
+		node._ownSet = set;
+		marks.setSites.add(node);
+	}
+}
 
+// Marks each spec of a `var` declaration independently on its spec node, so a
+// multi-spec `var ( a = []int{1}; b = a )` sets `a` on the first spec and
+// clears it on the second instead of re-setting it after the block.
+function markVarDeclSpecs(stmt, marks) {
+	for (const spec of stmt.decls ?? []) {
+		const clear = [];
+		const set = [];
+		const addClear = (name) => {
+			if (marks.ownable.has(name) && !clear.includes(name)) clear.push(name);
+		};
+		const v = unwrapParen(spec.value?.[0]);
+		if (
+			(spec.names?.length ?? 0) === 1 &&
+			marks.ownable.has(spec.names[0]) &&
+			(v?.kind === "CompositeLit" ||
+				(v?.kind === "CallExpr" && v._builtinName === "make"))
+		) {
+			set.push(spec.names[0]);
+		}
+		scanUses(spec.value, addClear);
+		recordOwnMarks(spec, clear, set, marks);
+	}
+}
+
+function scanReturnOwnStmt(stmt, ctx, namedResults) {
+	const values = stmt.values ?? stmt.results ?? [];
+	if (values.length === 0) {
+		for (const r of namedResults) ctx.addClear(r.name);
+	} else {
+		for (const v of values) ctx.scan(v);
+	}
+}
+
+function scanCompoundOwnStmt(stmt, ctx, marks, namedResults) {
+	if (stmt.kind === "ForStmt") {
+		scanStatementInit(stmt, ctx);
+		if (stmt.cond?.kind === "RangeExpr") ctx.scan(stmt.cond.expr);
+		return true;
+	}
+	if (stmt.kind === "IfStmt") {
+		if (stmt.init) analyzeOwnStmt(stmt.init, marks, namedResults);
+		ctx.scan(stmt.cond);
+		return true;
+	}
+	if (stmt.kind === "SwitchStmt") {
+		if (stmt.init) analyzeOwnStmt(stmt.init, marks, namedResults);
+		ctx.scan(stmt.tag);
+		for (const c of stmt.cases ?? []) for (const l of c.list ?? []) ctx.scan(l);
+		return true;
+	}
+	if (stmt.kind === "TypeSwitchStmt") {
+		if (stmt.init) analyzeOwnStmt(stmt.init, marks, namedResults);
+		ctx.scan(stmt.expr);
+		return true;
+	}
+	return false;
+}
+
+// Marks a single statement `stmt` (and, for `if`/`switch`/`type-switch`, its
+// `init` clause as its own statement so init sets land right after the init,
+// before the condition/tag/body can alias the slice).
+function analyzeOwnStmt(stmt, marks, namedResults) {
+	if (stmt.kind === "VarDecl") {
+		markVarDeclSpecs(stmt, marks);
+		return;
+	}
+	const clear = [];
+	const set = [];
+	const addClear = (name) => {
+		if (marks.ownable.has(name) && !clear.includes(name)) clear.push(name);
+	};
+	const addSet = (name) => {
+		if (marks.ownable.has(name) && !set.includes(name)) set.push(name);
+	};
+	const scan = (node, opts) => scanUses(node, addClear, opts);
+	const ctx = { ownable: marks.ownable, addSet, addClear, scan };
+
+	if (stmt.kind === "AssignStmt" || stmt.kind === "DefineStmt") {
+		markTargets(
+			stmt.lhs ?? [],
+			stmt.rhs ?? [],
+			stmt.kind === "DefineStmt",
+			ctx,
+		);
+	} else if (scanCompoundOwnStmt(stmt, ctx, marks, namedResults)) {
+		// handled above
+	} else if (stmt.kind === "ReturnStmt") {
+		scanReturnOwnStmt(stmt, ctx, namedResults);
+	} else if (stmt.kind === "DeferStmt") {
+		scan(stmt.call);
+	} else if (stmt.kind === "ExprStmt" || stmt.kind === "IncDecStmt") {
+		scan(stmt.expr);
+	} else if (stmt.kind !== "BranchStmt") {
+		forEachChild(stmt, (c) => scan(c));
+	}
+	recordOwnMarks(stmt, clear, set, marks);
+}
+
+function markOwnList(stmts, marks, namedResults) {
+	for (const s of stmts ?? []) {
+		analyzeOwnStmt(s, marks, namedResults);
+		walkOwnChildren(s, marks, namedResults);
+	}
+}
+
+function descendOwnNode(node, marks, namedResults) {
+	if (!node || typeof node !== "object") return;
+	if (Array.isArray(node)) {
+		for (const item of node) descendOwnNode(item, marks, namedResults);
+		return;
+	}
+	if (node.kind === "Block") markOwnList(node.stmts, marks, namedResults);
+	else if (OWN_STATEMENT_KINDS.has(node.kind)) {
+		analyzeOwnStmt(node, marks, namedResults);
+		walkOwnChildren(node, marks, namedResults);
+	}
+}
+
+// Walks child blocks/clauses of `stmt`, marking every nested statement.
+function walkOwnChildren(stmt, marks, namedResults) {
+	if (stmt.kind === "Block" || stmt.kind === "CaseClause") {
+		markOwnList(stmt.stmts, marks, namedResults);
+	} else if (stmt.kind === "IfStmt") {
+		descendOwnNode(stmt.body, marks, namedResults);
+		descendOwnNode(stmt.elseBody, marks, namedResults);
+	} else if (stmt.kind === "ForStmt" || stmt.kind === "LabeledStmt") {
+		descendOwnNode(stmt.body, marks, namedResults);
+	} else if (stmt.kind === "SwitchStmt") {
+		for (const c of stmt.cases ?? [])
+			if (c?.kind === "CaseClause") markOwnList(c.stmts, marks, namedResults);
+	} else if (stmt.kind === "TypeSwitchStmt") {
+		for (const c of stmt.cases ?? [])
+			markOwnList(c?.stmts, marks, namedResults);
+	}
+}
+
+function collectFuncDecls(fnDecl) {
 	const counts = new Map();
 	const types = new Map();
 	const addDecl = (name, type) => {
@@ -736,186 +869,60 @@ export function markSliceOwnership(fnDecl, checker = null) {
 	for (const r of namedResults) addDecl(r.name, r.type);
 	const forInit = new Set();
 	collectBodyDecls(fnDecl.body, addDecl, forInit);
+	return { counts, types, namedResults, forInit };
+}
 
-	const addrTaken = scanAddressTaken(fnDecl.body);
-
-	// Names used in a `for` condition or post step: those re-evaluate every
-	// iteration, so a flag on them is not stable across iterations.
+// Names used in a `for` condition or post step: those re-evaluate every
+// iteration, so a flag on them is not stable across iterations.
+function collectForPerIterUses(body, counts) {
 	const perIter = new Set();
-	const collectForStmts = (node) => {
+	const exclude = (name) => {
+		if (counts.has(name)) perIter.add(name);
+	};
+	const walk = (node) => {
 		if (!node || typeof node !== "object") return;
 		if (Array.isArray(node)) {
-			for (const item of node) collectForStmts(item);
+			for (const item of node) walk(item);
 			return;
 		}
 		if (node.kind === "FuncLit") return;
 		if (node.kind === "ForStmt") {
-			const exclude = (name) => {
-				if (counts.has(name)) perIter.add(name);
-			};
-			if (node.cond && node.cond.kind !== "RangeExpr") {
+			if (node.cond && node.cond.kind !== "RangeExpr")
 				scanUses(node.cond, exclude, { deep: true });
-			}
 			if (node.post) scanUses(node.post, exclude, { deep: true });
 		}
-		forEachChild(node, collectForStmts);
+		forEachChild(node, walk);
 	};
-	collectForStmts(fnDecl.body);
+	walk(body);
+	return perIter;
+}
+
+export function markSliceOwnership(fnDecl, checker = null) {
+	const marks = {
+		ownable: new Set(),
+		setSites: new Set(),
+		clearSites: new Set(),
+	};
+	if (!fnDecl?.body) return marks;
+
+	const { counts, types, namedResults, forInit } = collectFuncDecls(fnDecl);
+	const addrTaken = scanAddressTaken(fnDecl.body);
+	const perIter = collectForPerIterUses(fnDecl.body, counts);
 
 	for (const [name, count] of counts) {
-		if (count !== 1) continue;
-		if (forInit.has(name)) continue;
-		if (addrTaken.has(name)) continue;
-		if (perIter.has(name)) continue;
-		if (closureRefers(fnDecl.body, name)) continue;
-		if (!isSliceType(types.get(name), checker)) continue;
-		marks.ownable.add(name);
+		if (
+			count === 1 &&
+			!forInit.has(name) &&
+			!addrTaken.has(name) &&
+			!perIter.has(name) &&
+			!closureRefers(fnDecl.body, name) &&
+			isSliceType(types.get(name), checker)
+		) {
+			marks.ownable.add(name);
+		}
 	}
 	if (marks.ownable.size === 0) return marks;
 
-	const analyzeStmt = (stmt) => {
-		const clear = [];
-		const set = [];
-		const addClear = (name) => {
-			if (marks.ownable.has(name) && !clear.includes(name)) clear.push(name);
-		};
-		const addSet = (name) => {
-			if (marks.ownable.has(name) && !set.includes(name)) set.push(name);
-		};
-		const scan = (node, opts) => scanUses(node, addClear, opts);
-		const ctx = { ownable: marks.ownable, addSet, addClear, scan };
-
-		switch (stmt.kind) {
-			case "AssignStmt":
-			case "DefineStmt": {
-				markTargets(
-					stmt.lhs ?? [],
-					stmt.rhs ?? [],
-					stmt.kind === "DefineStmt",
-					ctx,
-				);
-				break;
-			}
-			case "VarDecl": {
-				for (const spec of stmt.decls ?? []) {
-					const v = unwrapParen(spec.value?.[0]);
-					if (
-						(spec.names?.length ?? 0) === 1 &&
-						(v?.kind === "CompositeLit" ||
-							(v?.kind === "CallExpr" && v._builtinName === "make"))
-					) {
-						addSet(spec.names[0]);
-					}
-					scan(spec.value);
-				}
-				break;
-			}
-			case "ForStmt": {
-				scanStatementInit(stmt, ctx);
-				if (stmt.cond?.kind === "RangeExpr") scan(stmt.cond.expr);
-				break;
-			}
-			case "IfStmt": {
-				scanStatementInit(stmt, ctx);
-				scan(stmt.cond);
-				break;
-			}
-			case "SwitchStmt": {
-				scanStatementInit(stmt, ctx);
-				scan(stmt.tag);
-				// Case-tag expressions run before the case bodies, so their
-				// aliasing uses clear on this statement.
-				for (const c of stmt.cases ?? []) {
-					for (const l of c.list ?? []) scan(l);
-				}
-				break;
-			}
-			case "TypeSwitchStmt": {
-				scanStatementInit(stmt, ctx);
-				scan(stmt.expr);
-				break;
-			}
-			case "ReturnStmt": {
-				const values = stmt.values ?? stmt.results ?? [];
-				if (values.length === 0) {
-					for (const r of namedResults) addClear(r.name);
-				} else {
-					for (const v of values) scan(v);
-				}
-				break;
-			}
-			case "DeferStmt":
-				scan(stmt.call);
-				break;
-			case "ExprStmt":
-				scan(stmt.expr);
-				break;
-			case "IncDecStmt":
-				scan(stmt.expr);
-				break;
-			case "BranchStmt":
-				break;
-			default:
-				forEachChild(stmt, (c) => scan(c));
-		}
-		if (clear.length > 0) {
-			stmt._ownClear = clear;
-			marks.clearSites.add(stmt);
-		}
-		if (set.length > 0) {
-			stmt._ownSet = set;
-			marks.setSites.add(stmt);
-		}
-	};
-
-	const markList = (stmts) => {
-		for (const stmt of stmts ?? []) {
-			analyzeStmt(stmt);
-			walkChildren(stmt);
-		}
-	};
-	const walkChildren = (stmt) => {
-		switch (stmt.kind) {
-			case "Block":
-				markList(stmt.stmts);
-				break;
-			case "CaseClause":
-				markList(stmt.stmts);
-				break;
-			case "IfStmt":
-				descend(stmt.body);
-				descend(stmt.elseBody);
-				break;
-			case "ForStmt":
-				descend(stmt.body);
-				break;
-			case "SwitchStmt":
-				for (const c of stmt.cases ?? []) {
-					if (c?.kind === "CaseClause") markList(c.stmts);
-				}
-				break;
-			case "TypeSwitchStmt":
-				for (const c of stmt.cases ?? []) markList(c?.stmts);
-				break;
-			case "LabeledStmt":
-				descend(stmt.body);
-				break;
-			default:
-				break;
-		}
-	};
-	const descend = (node) => {
-		if (!node || typeof node !== "object") return;
-		if (Array.isArray(node)) {
-			for (const item of node) descend(item);
-			return;
-		}
-		if (node.kind === "Block") markList(node.stmts);
-		else if (OWN_STATEMENT_KINDS.has(node.kind)) {
-			analyzeStmt(node);
-			walkChildren(node);
-		}
-	};
-	markList(fnDecl.body.stmts);
+	walkOwnChildren(fnDecl.body, marks, namedResults);
 	return marks;
 }

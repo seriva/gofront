@@ -569,3 +569,39 @@ true true
 `,
 	);
 });
+
+test("Builder.WriteString preserves prior text when appending raw bytes", async () => {
+	await assertFourWay(
+		`package main
+
+import (
+	"fmt"
+	"strings"
+)
+
+func main() {
+	var b strings.Builder
+	b.WriteString("hello")
+	b.WriteString("\\xc3")
+	b.WriteString("\\xa9")
+	fmt.Println(b.Len(), b.String())
+
+	var c strings.Builder
+	c.WriteString("héllo")
+	c.WriteString("\\xc3")
+	c.WriteString("\\xa9")
+	c.WriteString("!")
+	fmt.Println(c.Len(), c.String())
+
+	var d strings.Builder
+	d.WriteString("\\xc3")
+	d.WriteString("\\xa9")
+	fmt.Println(d.Len(), d.String())
+}
+`,
+		`7 helloé
+9 hélloé!
+2 é
+`,
+	);
+});

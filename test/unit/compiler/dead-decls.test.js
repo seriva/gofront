@@ -22,10 +22,6 @@ function isHelperName(name) {
 	return /^__[^$]/.test(name);
 }
 
-function isExportedName(name) {
-	return /^\p{Lu}/u.test(name);
-}
-
 function isDeclKw(value) {
 	return value === "const" || value === "let" || value === "var";
 }
@@ -315,7 +311,7 @@ function seedLive(stmts) {
 	for (const s of stmts) {
 		if (s.decl.kind && s.decl.runsInit && !s.decl.names.some(isHelperName))
 			for (const r of s.refs) live.add(r);
-		if (s.decl.kind && (s.decl.exported || s.decl.names.some(isExportedName)))
+		if (s.decl.kind && s.decl.exported)
 			for (const n of s.decl.names) live.add(n);
 	}
 	return live;
@@ -475,6 +471,61 @@ func main() {
 		assert(
 			off.js.includes("shortest$$strconv"),
 			"natives off should keep the strconv body the call needs",
+		);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("capitalized unreferenced stdlib native bodies are dropped while entry exports survive", () => {
+	const dir = mkdtempSync(resolve(tmpdir(), "gofront-cap-"));
+	try {
+		const mainPath = resolve(dir, "main.go");
+		writeFileSync(
+			mainPath,
+			`package main
+
+import "fmt"
+
+func main() {
+	fmt.Println("x")
+}
+`,
+		);
+		const res = compileFiles([mainPath], { natives: true });
+		assert(res.js !== null, "main.go failed to compile");
+		for (const fn of [
+			"Itoa$$strconv",
+			"FormatInt$$strconv",
+			"RuneCountInString$$unicode$utf8",
+		]) {
+			assert(
+				!res.js.includes(`function ${fn}(`),
+				`expected ${fn} to be swept from fmt.Println("x")`,
+			);
+		}
+
+		const libPath = resolve(dir, "lib.go");
+		writeFileSync(
+			libPath,
+			`package mylib
+
+import "strconv"
+
+func Public(n int) string {
+	return strconv.Itoa(n)
+}
+`,
+		);
+		const lib = compileFiles([libPath], { natives: true });
+		assert(lib.js !== null, "lib.go failed to compile");
+		assert(
+			lib.js.includes("function Public("),
+			"entry package exported function should survive",
+		);
+		assert(
+			!lib.js.includes("function Itoa$$strconv("),
+			"unreferenced capitalized stdlib body should be swept",
 		);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });

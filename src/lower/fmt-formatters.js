@@ -24,6 +24,7 @@ import {
 } from "../parser/import-specs.js";
 import {
 	ANY,
+	anyKind,
 	defaultType,
 	embeddedFieldName,
 	FMT_PRINT_FUNCS,
@@ -53,6 +54,7 @@ import { goTypeName, structTypeKey } from "./go-type-name.js";
 const FMT_PATH = "fmt";
 const RT_PATH = "internal/fmtrt";
 const JSON_PATH = "encoding/json";
+const WIDE_INT_KINDS = new Set(["int64", "uint64", "uint", "uintptr"]);
 
 // The Print family: fn -> what precedes the operands.
 const PRINT_FUNCS = new Map([
@@ -521,34 +523,26 @@ class FmtGen extends TypeSpeller {
 		return `${this.builder(t)}(${x})`;
 	}
 
+	describeInt(name, x, head) {
+		const signed = INT_KINDS.has(name);
+		// 64-bit kinds, uint, uintptr, and wasm int keep their value in I/U;
+		// every other integer fits in a JS number (fmtrt.Arg.Num).
+		const wide =
+			WIDE_INT_KINDS.has(name) ||
+			(this.checker.target === "wasm" && name === "int");
+		const kind = signed ? "KInt" : "KUint";
+		if (wide) return head(kind, signed ? `I: int64(${x})` : `U: uint64(${x})`);
+		return head(kind, `Num: float64(${x})`);
+	}
+
 	describeBasic(name, T, x, m) {
 		name = unalias(name);
 		const rt = this.rt();
 		const head = (k, rest) => `${rt}.Arg{K: ${rt}.${k}, T: ${T}, ${rest}${m}}`;
 		if (name === "bool") return head("KBool", `B: bool(${x})`);
 		if (name === "string") return head("KString", `S: string(${x})`);
-		if (INT_KINDS.has(name) || UINT_KINDS.has(name)) {
-			const signed = INT_KINDS.has(name);
-			// The 64-bit kinds keep their value in I/U, a BigInt on JS. uint and
-			// uintptr do too: their range reaches 2^64-1, which a number cannot hold
-			// exactly, and JS arithmetic can leave them negative, which printing must
-			// wrap back into the unsigned range. WebAssembly keeps int there as well:
-			// it is 64-bit there. Every other kind is backed by a number on both
-			// targets, so the description carries it as Num and the printer reads it
-			// without building an int64 (fmtrt.Arg.Num).
-			const wide =
-				name === "int64" ||
-				name === "uint64" ||
-				name === "uint" ||
-				name === "uintptr" ||
-				(this.checker.target === "wasm" && name === "int");
-			if (wide)
-				return head(
-					signed ? "KInt" : "KUint",
-					signed ? `I: int64(${x})` : `U: uint64(${x})`,
-				);
-			return head(signed ? "KInt" : "KUint", `Num: float64(${x})`);
-		}
+		if (INT_KINDS.has(name) || UINT_KINDS.has(name))
+			return this.describeInt(name, x, head);
 		if (name === "float32" || name === "float64")
 			return head(
 				"KFloat",
@@ -966,23 +960,29 @@ function addBoxedKinds(kinds, programs, checker) {
 			kinds.add("KComplex");
 			continue;
 		}
+		// A dynamic JS value (JSON.parse, Math.PI, `.d.ts` any) may hold a JS
+		// number that reaches fmt.describe as KFloat at run time.
+		if (anyKind(type) === "dynamic") {
+			kinds.add("KFloat");
+			continue;
+		}
 		const k = boxedKindOf(type);
 		if (k) kinds.add(k);
 	}
 }
 
 // Whether `programs` box a value whose kind only the compiler registers: a
-// float, a complex, or a type parameter value (boxed by its type argument, so
-// any basic kind can arrive through it).  fmt registers every other kind
-// itself.  A package that boxes one of these needs glue that registers the
-// kind even without a fmt call site: the value reaches fmt through the
-// interface with its dynamic kind at run time, and the registry is
-// process-wide, so the fmt call may live in another package that cannot see
-// this box.
+// float, a complex, a dynamic JS value (which may hold a number), or a type
+// parameter value (boxed by its type argument, so any basic kind can arrive
+// through it).  fmt registers every other kind itself.  A package that boxes
+// one of these needs glue that registers the kind even without a fmt call site:
+// the value reaches fmt through the interface with its dynamic kind at run
+// time, and the registry is process-wide, so the fmt call may live in another
+// package that cannot see this box.
 function boxesRegisteredKind(programs, checker) {
 	for (const { type, via } of collectProgramTypes(programs, checker)) {
 		if (via !== "boxed") continue;
-		if (type?.kind === "typeParam") return true;
+		if (type?.kind === "typeParam" || anyKind(type) === "dynamic") return true;
 		const k = boxedKindOf(type);
 		if (k === "KFloat" || k === "KComplex") return true;
 	}
@@ -1011,7 +1011,10 @@ function boxesRegisteredKind(programs, checker) {
 // bundle (see RegisterFloat and RegisterComplex in stdlib/fmt).  A test build
 // registers them through its driver instead (src/cli/test-runner.js): testing
 // formats its own timings and benchmark results through fmt at run time.
-function collectKindSet(gen, { testing, decodesAny, boxedTypeParam }) {
+function collectKindSet(
+	gen,
+	{ testing, decodesAny, boxedTypeParam, dynamicJs },
+) {
 	const kinds = new Set();
 	let rt = null;
 	for (const [name, path] of gen.qualifiers) {
@@ -1042,6 +1045,7 @@ function collectKindSet(gen, { testing, decodesAny, boxedTypeParam }) {
 		kinds.add("KFloat");
 		kinds.add("KComplex");
 	}
+	if (dynamicJs) kinds.add("KFloat");
 	return kinds;
 }
 
@@ -1272,6 +1276,7 @@ export function generateFmtFormatters(
 	// argument and reaches fmt with its dynamic kind at run time, so any basic
 	// kind can arrive through it.
 	let boxedTypeParam = false;
+	let dynamicJs = false;
 	for (const { call, program } of sites) {
 		// Parsed trees outlive a build: forget how an earlier build wrapped it.
 		delete call.func._genEntry;
@@ -1284,8 +1289,15 @@ export function generateFmtFormatters(
 		const types = operandTypes(call, skip);
 		if (!types) {
 			lookup = true;
+			if (
+				(call.args ?? [])
+					.slice(skip)
+					.some((a) => anyKind(a?._type) === "dynamic")
+			)
+				dynamicJs = true;
 			continue;
 		}
+		if (types.some((t) => anyKind(t) === "dynamic")) dynamicJs = true;
 		const kinds = types.map((t) => gen.classify(t, formatted));
 		if (kinds.some((k) => k.lookup)) lookup = true;
 		// A type parameter value is boxed by its type argument (JS backend).
@@ -1325,7 +1337,12 @@ export function generateFmtFormatters(
 	// The kinds this program can format decide which formatters the generated
 	// code registers: float and complex reach the strconv float code, so a
 	// program that cannot format them leaves it out of the bundle.
-	const kinds = collectKindSet(gen, { testing, decodesAny, boxedTypeParam });
+	const kinds = collectKindSet(gen, {
+		testing,
+		decodesAny,
+		boxedTypeParam,
+		dynamicJs,
+	});
 	const kindHooks = [];
 	if (kinds.has("KFloat")) kindHooks.push("RegisterFloat");
 	if (kinds.has("KComplex")) kindHooks.push("RegisterComplex");

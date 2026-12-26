@@ -1180,10 +1180,16 @@ test("lower/ownership: an init-clause assignment clears its target", () => {
 			`a and b ownable for: ${form}`,
 		);
 		const stmt = findStmt(fn.body, pred);
-		assert.ok(stmt, `statement found for: ${form}`);
-		assert.ok(marks.clearSites.has(stmt), `statement clears for: ${form}`);
-		assert.ok(stmt._ownClear?.includes("a"), `_ownClear has a for: ${form}`);
-		assert.ok(stmt._ownClear?.includes("b"), `_ownClear has b for: ${form}`);
+		assert.ok(stmt?.init, `statement init found for: ${form}`);
+		assert.ok(marks.clearSites.has(stmt.init), `init clears for: ${form}`);
+		assert.ok(
+			stmt.init._ownClear?.includes("a"),
+			`init._ownClear has a for: ${form}`,
+		);
+		assert.ok(
+			stmt.init._ownClear?.includes("b"),
+			`init._ownClear has b for: ${form}`,
+		);
 	}
 });
 
@@ -1201,14 +1207,14 @@ func f(a []int) {
 		marks.ownable.has("a") && marks.ownable.has("b") && marks.ownable.has("c"),
 	);
 	const ifs = findStmt(fn.body, (n) => n.kind === "IfStmt");
-	assert.ok(ifs, "if found");
-	assert.ok(marks.clearSites.has(ifs), "the init multi-assign clears");
+	assert.ok(ifs?.init, "if init found");
+	assert.ok(marks.clearSites.has(ifs.init), "the init multi-assign clears");
 	for (const name of ["a", "b", "c"]) {
-		assert.ok(ifs._ownClear?.includes(name), `_ownClear has ${name}`);
+		assert.ok(ifs.init._ownClear?.includes(name), `init._ownClear has ${name}`);
 	}
 });
 
-test("lower/ownership: an init-clause make sets the flag", () => {
+test("lower/ownership: an init-clause make sets the flag on the init, not after the if", () => {
 	const { fn, marks } = ownMarks(`
 func f() {
 	if b := make([]int, 0, 4); len(b) >= 0 {
@@ -1217,9 +1223,38 @@ func f() {
 }`);
 	assert.ok(marks.ownable.has("b"));
 	const ifs = findStmt(fn.body, (n) => n.kind === "IfStmt");
-	assert.ok(ifs, "if found");
-	assert.ok(marks.setSites.has(ifs), "the init make is a set site");
-	assert.ok(ifs._ownSet?.includes("b"), "_ownSet has b");
+	assert.ok(ifs?.init, "if init found");
+	assert.ok(marks.setSites.has(ifs.init), "the init make is a set site");
+	assert.ok(ifs.init._ownSet?.includes("b"), "init._ownSet has b");
+	assert.strictEqual(
+		ifs._ownSet,
+		undefined,
+		"outer if must not re-set after exit",
+	);
+});
+
+test("lower/ownership: a multi-spec var block marks each spec independently", () => {
+	const { fn, marks } = ownMarks(`
+func f() {
+	var (
+		a = []int{1}
+		b = a
+	)
+	a = append(a, 2)
+	_ = b
+}`);
+	assert.ok(marks.ownable.has("a"));
+	const vd = findStmt(fn.body, (n) => n.kind === "VarDecl");
+	assert.ok(vd && vd.decls.length === 2, "multi-spec VarDecl found");
+	assert.strictEqual(vd._ownSet, undefined, "outer VarDecl has no _ownSet");
+	assert.strictEqual(vd._ownClear, undefined, "outer VarDecl has no _ownClear");
+	assert.ok(vd.decls[0]._ownSet?.includes("a"), "first spec sets a");
+	assert.strictEqual(
+		vd.decls[1]._ownSet,
+		undefined,
+		"second spec does not set",
+	);
+	assert.ok(vd.decls[1]._ownClear?.includes("a"), "second spec clears a");
 });
 
 test("lower/ownership: a for-init assignment target stays unownable", () => {

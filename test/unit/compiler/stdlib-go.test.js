@@ -977,9 +977,9 @@ func Index(s, sub string) int {
 
 const STR_APP = `package main\n\nimport "str"\n\nfunc main() { println(str.Index("hello", "ll")) }\n`;
 
-function compileWithStr(pkg, app = STR_APP) {
+function compileWithStr(pkg, app = STR_APP, opts = {}) {
 	return withTempDir({ "stdlib/str/str.go": pkg, "app/main.go": app }, (dir) =>
-		compileDir(join(dir, "app"), { stdlibRoot: join(dir, "stdlib") }),
+		compileDir(join(dir, "app"), { stdlibRoot: join(dir, "stdlib"), ...opts }),
 	);
 }
 
@@ -1033,8 +1033,11 @@ func (T) M() {}
 });
 
 test("a registered native name compiles", () => {
-	const res = compileWithStr(STR_PKG);
-	assert(res.js.includes("Index$$str"), "the Go body is still emitted");
+	const res = compileWithStr(STR_PKG, STR_APP, { natives: false });
+	assert(
+		res.js.includes("Index$$str"),
+		"the Go body is emitted when natives are off",
+	);
 });
 
 section("Go-source stdlib: JS native call sites");

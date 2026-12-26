@@ -423,6 +423,133 @@ func main() {
 	assertEqual(runJs(js, { inspect: inspectMap }), "false 0 false 0 false 0");
 });
 
+section(
+	"Map element writes through comma-ok, range, for clauses, and nil maps",
+);
+
+test("comma-ok map index, type assert, range, and for-clause writes update len(m)", async () => {
+	await assertAllTargetsOutput(
+		prog(
+			`src := map[string]int{"x": 42}
+	dst1 := map[string]int{}
+	var ok bool
+	dst1["v"], ok = src["x"]
+	fmt.Println(len(dst1), dst1["v"], ok)
+
+	dst2 := map[string]int{}
+	var a any = 42
+	dst2["v"], ok = a.(int)
+	fmt.Println(len(dst2), dst2["v"], ok)
+
+	dst3 := map[string]int{}
+	for dst3["i"], dst3["v"] = range []int{10, 20} {
+	}
+	fmt.Println(len(dst3), dst3["i"], dst3["v"])
+
+	dst4k := map[string]string{}
+	dst4v := map[string]int{}
+	for dst4k["k"], dst4v["v"] = range map[string]int{"a": 7} {
+	}
+	fmt.Println(len(dst4k), dst4k["k"], len(dst4v), dst4v["v"])
+
+	dst5 := map[string]int{}
+	for dst5["i"] = range 3 {
+	}
+	fmt.Println(len(dst5), dst5["i"])
+
+	dst6i := map[string]int{}
+	dst6r := map[string]rune{}
+	for dst6i["i"], dst6r["r"] = range "ab" {
+	}
+	fmt.Println(len(dst6i), dst6i["i"], len(dst6r), dst6r["r"])
+
+	dst7 := map[string]int{}
+	for dst7["a"] = 1; dst7["a"] < 2; dst7["a"], dst7["b"] = 2, 3 {
+	}
+	fmt.Println(len(dst7), dst7["a"], dst7["b"])
+
+	dst8 := NamedMap{}
+	dst8["a"], dst8["b"] = 5, 6
+	fmt.Println(dst8.Count(), dst8["a"], dst8["b"])`,
+			`type NamedMap map[string]int
+func (m NamedMap) Count() int { return len(m) }
+`,
+		),
+		"1 42 true\n1 42 true\n2 1 20\n1 a 1 7\n1 2\n1 1 1 98\n2 2 3\n2 5 6\n",
+	);
+});
+
+test("strict both packages panic with Go's nil-map message on comma-ok, range, for-clause, compound assign, and inc/dec", async () => {
+	await assertOutput(
+		`//gofront:target both
+package main
+
+import "fmt"
+
+func nilMap() map[string]int { return nil }
+func nilStrMap() map[string]string { return nil }
+func nilI64Map() map[string]int64 { return nil }
+
+func catch(fn func()) {
+	defer func() {
+		fmt.Println(recover())
+	}()
+	fn()
+}
+
+func main() {
+	src := map[string]int{"x": 42}
+	var a any = 42
+	catch(func() {
+		var dst map[string]int
+		var ok bool
+		dst["v"], ok = src["x"]
+		_ = ok
+	})
+	catch(func() {
+		var dst map[string]int
+		var ok bool
+		dst["v"], ok = a.(int)
+		_ = ok
+	})
+	catch(func() {
+		var dst map[string]int
+		for dst["i"] = range []int{10} {
+		}
+	})
+	catch(func() {
+		var dst map[string]int
+		for dst["i"] = 1; false; {
+		}
+	})
+	catch(func() {
+		m := nilMap()
+		m["a"] += 1
+	})
+	catch(func() {
+		m := nilMap()
+		m["a"]++
+	})
+	catch(func() {
+		nilMap()["a"] += 1
+	})
+	catch(func() {
+		nilMap()["a"]++
+	})
+	catch(func() {
+		m := nilStrMap()
+		m["a"] += "x"
+	})
+	catch(func() {
+		m := nilI64Map()
+		m["a"] += 1
+	})
+}
+`,
+		`${Array(10).fill("assignment to entry in nil map").join("\n")}\n`,
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

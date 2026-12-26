@@ -596,6 +596,85 @@ test("an owned struct-element append stores a copy of the value", async () => {
 	);
 });
 
+test("slice ownership is cleared when aliased after if/switch/type-switch init, else-if cond, or multi-spec var", async () => {
+	await assertAllTargetsOutput(
+		prog(
+			`var a, b []int
+	if a = []int{1}; true {
+		b = a
+	}
+	a = append(a, 99)
+	fmt.Println(len(b), len(a))
+
+	var c, d []int
+	switch c = []int{1}; true {
+	case true:
+		d = c
+	}
+	c = append(c, 99)
+	fmt.Println(len(d), len(c))
+
+	var e, f []int
+	var x any = 1
+	switch e = []int{1}; x.(type) {
+	case int:
+		f = e
+	}
+	e = append(e, 99)
+	fmt.Println(len(f), len(e))
+
+	var saved []int
+	var g []int
+	if g = []int{1}; saveSlice(&saved, g) {
+	}
+	g = append(g, 99)
+	fmt.Println(len(saved), len(g))
+
+	saved = nil
+	h := []int{1}
+	if false {
+	} else if saveSlice(&saved, h) {
+	}
+	h = append(h, 99)
+	fmt.Println(len(saved), len(h))
+
+	saved = nil
+	k := []int{1}
+	if false {
+	} else if false {
+	} else if saveSlice(&saved, k) {
+	}
+	k = append(k, 99)
+	fmt.Println(len(saved), len(k))
+
+	saved = nil
+	var m []int
+	if false {
+	} else if m = []int{1}; saveSlice(&saved, m) {
+	}
+	m = append(m, 99)
+	fmt.Println(len(saved), len(m))
+
+	saved = nil
+	var n []int
+	switch n = []int{1}; true {
+	case saveSlice(&saved, n):
+	}
+	n = append(n, 99)
+	fmt.Println(len(saved), len(n))
+
+	var (
+		p = []int{1}
+		q = p
+	)
+	p = append(p, 99)
+	fmt.Println(len(q), len(p))`,
+			"func saveSlice(dst *[]int, s []int) bool { *dst = s; return true }\n",
+		),
+		"1 2\n1 2\n1 2\n1 2\n1 2\n1 2\n1 2\n1 2\n1 2\n",
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }
