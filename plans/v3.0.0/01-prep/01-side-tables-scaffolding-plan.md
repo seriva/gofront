@@ -86,7 +86,7 @@ Baseline commit: `main` `383e69e2` (tag `2.3.0`, 2026-12-26; originally audited 
 
 ## Implementation Tasks
 
-- [ ] Task 1: Add unit-test `GOFRONT_OUTPUT_SNAPSHOT=record|verify` harness across worker pool and isolate nested/tail runner tests
+- [x] Task 1: Add unit-test `GOFRONT_OUTPUT_SNAPSHOT=record|verify` harness across worker pool and isolate nested/tail runner tests
   - Files: `test/unit/helpers.js`, `test/unit/worker.js`, `test/unit/run.js`, `scripts/run-test-tail.js`, `test/unit/compiler/runner.test.js`, `test/unit/compiler/fast-tier.test.js`, `test/unit/cli/toolchain.test.js`, `test/unit/compiler/plan-paths.test.js` (narrow combined `{freeze-ast,output-snapshot,side-tables-json}.test.js` `EXEMPT` glob to `{freeze-ast,side-tables-json}.test.js`)
   - Test: `test/unit/compiler/output-snapshot.test.js` (using an isolated `GOFRONT_OUTPUT_SNAPSHOT_FILE`: `record` writes deterministic hashes; unchanged `verify` passes; a changed byte fails `verify` naming file, test, ordinal, and artifact; missing snapshot file and invalid mode fail with clear messages)
   - Done when: `GOFRONT_OUTPUT_SNAPSHOT=record npm test && GOFRONT_OUTPUT_SNAPSHOT=verify npm test` passes with zero hash diffs and `npm run check` passes

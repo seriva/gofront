@@ -30,9 +30,12 @@ import {
 } from "./discover.js";
 import {
 	getTestStats,
+	mergeSnapshotEntries,
 	resetTestStats,
 	fileTimeoutMs as resolveFileTimeoutMs,
+	takeSnapshotEntries,
 	waitForPending,
+	writeSnapshotSection,
 } from "./helpers.js";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
@@ -91,6 +94,9 @@ let totalSkipped = 0;
 let totalSelected = 0;
 const allFailures = [];
 const fileTimings = [];
+// Output-snapshot entries recorded by the workers (GOFRONT_OUTPUT_SNAPSHOT=record);
+// written as the `unit` section once in finish().
+const snapshotUnit = {};
 // Only parallel runs time files without contending with each other, and a
 // filtered run times only the tests that matched.
 let recordTimings = false;
@@ -100,6 +106,13 @@ function recordFailures(file, failures = []) {
 }
 
 function finish() {
+	if (process.env.GOFRONT_OUTPUT_SNAPSHOT === "record") {
+		// Sequential runs record in-process; parallel runs get entries from workers.
+		mergeSnapshotEntries(snapshotUnit, takeSnapshotEntries());
+		if (Object.keys(snapshotUnit).length > 0) {
+			writeSnapshotSection("unit", snapshotUnit);
+		}
+	}
 	const total = totalPassed + totalFailed;
 	process.stdout.write(
 		`\n${total} tests: \x1b[32m${totalPassed} passed\x1b[0m`,
@@ -253,6 +266,7 @@ async function runWorkerLoop(initialWorker) {
 				totalFailed += msg.ok ? msg.failed : msg.failed || 1;
 				totalSkipped += msg.skipped || 0;
 				totalSelected += msg.selected || 0;
+				if (msg.snapshot) mergeSnapshotEntries(snapshotUnit, msg.snapshot);
 				recordFailures(file, msg.failures);
 				resolveTask();
 			};

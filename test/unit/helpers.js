@@ -1,10 +1,12 @@
 // GoFront test helpers — shared across all test files
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
 	appendFileSync,
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
+	renameSync,
 	rmSync,
 	writeFileSync,
 } from "node:fs";
@@ -18,9 +20,9 @@ import { checkSyntax } from "../../scripts/build-examples.js";
 import { instantiateWasm } from "../../src/backend/wasm/glue.js";
 import {
 	CompileError,
-	compileDir,
-	compileFiles,
-	compileWasm as compileWasmSource,
+	compileDir as compileDirReal,
+	compileFiles as compileFilesReal,
+	compileWasm as compileWasmSourceReal,
 } from "../../src/compiler.js";
 import {
 	DtsParser,
@@ -46,6 +48,236 @@ export {
 	parseDeclarationPackage,
 	parseDts,
 };
+
+// ── Output snapshot ──────────────────────────────────────────
+//
+// GOFRONT_OUTPUT_SNAPSHOT=record|verify hashes every artifact a helper-routed
+// compile emits (js, css, wasm, wat, wasmSourceMap, facade — never
+// sourceFiles, which carry temp-dir paths), keyed by test file, test name and
+// a per-test call ordinal, so a refactor that changes any emitted byte fails
+// the suite.  The three compiler entry points are wrapped once here, so all
+// helper compile sites and the compileDir re-export go through one seam.
+//
+// record accumulates entries in memory: worker threads return theirs on their
+// postMessage payload and run.js writes the merged `unit` section once in
+// finish(); direct file runs flush on exit.  verify reads the snapshot file
+// once per process and throws naming file, test, ordinal and artifact on any
+// mismatch.  Nested runners and tail scripts strip the variables so they never
+// touch the real snapshot.
+
+const SNAPSHOT_ARTIFACTS = [
+	"js",
+	"css",
+	"wasm",
+	"wat",
+	"wasmSourceMap",
+	"facade",
+];
+const TOP_LEVEL_TEST = "<top-level>";
+
+// The test whose body is running; compiles outside any test() fall back to
+// "<top-level>".  runTest sets it per test and resets it on sync exit, on a
+// sync throw, and inside settle() for async tests — never in a sync finally
+// around fn(), which would clear it before awaited compiles execute.
+let currentTestName = TOP_LEVEL_TEST;
+
+const snapshotOrdinals = new Map();
+let recordedSnapshot = {};
+const snapshotUnitCache = new Map();
+
+function invalidSnapshotModeError(mode) {
+	return new Error(
+		`GOFRONT_OUTPUT_SNAPSHOT must be "record" or "verify" (or unset), got ${JSON.stringify(mode)}`,
+	);
+}
+
+export function outputSnapshotMode() {
+	const mode = process.env.GOFRONT_OUTPUT_SNAPSHOT ?? "";
+	if (mode !== "" && mode !== "record" && mode !== "verify") {
+		throw invalidSnapshotModeError(mode);
+	}
+	return mode;
+}
+
+// A bad mode fails the run immediately, not at the first compile.
+outputSnapshotMode();
+
+export function outputSnapshotPath() {
+	return (
+		process.env.GOFRONT_OUTPUT_SNAPSHOT_FILE ??
+		join(ROOT, "node_modules/.cache/gofront/output-snapshot.json")
+	);
+}
+
+function hashArtifact(value) {
+	const hash = createHash("sha256");
+	if (typeof value === "string") hash.update(value, "utf8");
+	else if (ArrayBuffer.isView(value)) hash.update(value);
+	else hash.update(String(value), "utf8");
+	return hash.digest("hex");
+}
+
+// The emitted artifacts of one compile result, as SHA-256 hex digests; a
+// null or absent artifact is not emitted and is skipped.
+export function snapshotArtifacts(res) {
+	const out = {};
+	if (!res || typeof res !== "object") return out;
+	for (const name of SNAPSHOT_ARTIFACTS) {
+		const value = res[name];
+		if (value == null) continue;
+		out[name] = hashArtifact(value);
+	}
+	return out;
+}
+
+function recordEntry(store, entry) {
+	store[entry.file] ??= {};
+	const byName = store[entry.file];
+	byName[entry.name] ??= {};
+	byName[entry.name][String(entry.ordinal)] = entry.artifacts;
+}
+
+function loadSnapshotUnitAt(path) {
+	if (snapshotUnitCache.has(path)) return snapshotUnitCache.get(path);
+	let doc;
+	try {
+		doc = JSON.parse(readFileSync(path, "utf8"));
+	} catch (e) {
+		throw new Error(
+			`GOFRONT_OUTPUT_SNAPSHOT=verify cannot read the snapshot file ${path}: ${e.message}. Run GOFRONT_OUTPUT_SNAPSHOT=record first.`,
+		);
+	}
+	const unit = doc?.unit;
+	if (!unit || typeof unit !== "object" || Array.isArray(unit)) {
+		throw new Error(
+			`GOFRONT_OUTPUT_SNAPSHOT=verify: the snapshot file ${path} has no unit section. Run GOFRONT_OUTPUT_SNAPSHOT=record first.`,
+		);
+	}
+	snapshotUnitCache.set(path, unit);
+	return unit;
+}
+
+// One snapshot step: record `entry` into `store`, or verify it against the
+// snapshot file at `path`.  The compile wrappers call this per compile; the
+// self-tests drive it directly with synthetic identities.
+export function outputSnapshotStep(mode, path, entry, store) {
+	if (mode === "record") {
+		recordEntry(store ?? {}, entry);
+		return;
+	}
+	if (mode !== "verify") throw invalidSnapshotModeError(mode);
+	const expected =
+		loadSnapshotUnitAt(path)[entry.file]?.[entry.name]?.[String(entry.ordinal)];
+	if (!expected) {
+		throw new Error(
+			`GOFRONT_OUTPUT_SNAPSHOT=verify: no recorded output for ${entry.file} › ${entry.name} #${entry.ordinal}. Run GOFRONT_OUTPUT_SNAPSHOT=record first.`,
+		);
+	}
+	for (const artifact of SNAPSHOT_ARTIFACTS) {
+		const got = entry.artifacts[artifact];
+		const want = expected[artifact];
+		if (got !== want) {
+			throw new Error(
+				`GOFRONT_OUTPUT_SNAPSHOT=verify: ${entry.file} › ${entry.name} #${entry.ordinal} artifact ${artifact} changed: recorded ${want ?? "<absent>"}, got ${got ?? "<absent>"}. Re-record with GOFRONT_OUTPUT_SNAPSHOT=record if the change is intended.`,
+			);
+		}
+	}
+}
+
+// The wrapper seam: consumes the per-(test file, test name) ordinal for one
+// compile call and records or verifies its emitted artifacts.
+function withOutputSnapshot(run) {
+	const mode = outputSnapshotMode();
+	if (!mode) return run();
+	const file = currentTestFile();
+	const name = currentTestName;
+	const key = `${file}\u0000${name}`;
+	const ordinal = snapshotOrdinals.get(key) ?? 0;
+	snapshotOrdinals.set(key, ordinal + 1);
+	const res = run();
+	outputSnapshotStep(
+		mode,
+		outputSnapshotPath(),
+		{ file, name, ordinal, artifacts: snapshotArtifacts(res) },
+		recordedSnapshot,
+	);
+	return res;
+}
+
+// The wrapped compiler entry points: every helper compile site calls these.
+function compileFiles(files, options) {
+	return withOutputSnapshot(() => compileFilesReal(files, options));
+}
+
+function compileDir(dir, options) {
+	return withOutputSnapshot(() => compileDirReal(dir, options));
+}
+
+function compileWasmSource(source, options) {
+	return withOutputSnapshot(() => compileWasmSourceReal(source, options));
+}
+
+// Worker threads accumulate entries in memory and return them on their
+// postMessage payload; run.js merges them and writes the `unit` section once.
+export function takeSnapshotEntries() {
+	const entries = recordedSnapshot;
+	recordedSnapshot = {};
+	return entries;
+}
+
+export function mergeSnapshotEntries(target, source) {
+	for (const [file, names] of Object.entries(source)) {
+		target[file] ??= {};
+		const byName = target[file];
+		for (const [name, ordinals] of Object.entries(names)) {
+			byName[name] ??= {};
+			Object.assign(byName[name], ordinals);
+		}
+	}
+	return target;
+}
+
+function sortKeysDeep(value) {
+	if (Array.isArray(value)) return value.map(sortKeysDeep);
+	if (value && typeof value === "object") {
+		const out = {};
+		for (const key of Object.keys(value).sort()) {
+			out[key] = sortKeysDeep(value[key]);
+		}
+		return out;
+	}
+	return value;
+}
+
+// Writes one section of the snapshot file, keeping the other sections, with
+// sorted keys and an atomic temp-file + rename so parallel writers never
+// interleave a half-written file.
+export function writeSnapshotSection(
+	sectionName,
+	data,
+	path = outputSnapshotPath(),
+) {
+	let doc = {};
+	try {
+		const parsed = JSON.parse(readFileSync(path, "utf8"));
+		if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+			doc = parsed;
+		}
+	} catch {}
+	doc[sectionName] = data;
+	mkdirSync(dirname(path), { recursive: true });
+	const tmp = `${path}.${process.pid}.tmp`;
+	writeFileSync(tmp, `${JSON.stringify(sortKeysDeep(doc), null, 2)}\n`);
+	renameSync(tmp, path);
+}
+
+// Direct file runs flush their recorded entries when the event loop drains.
+function flushRecordedSnapshot() {
+	if (process.env.GOFRONT_OUTPUT_SNAPSHOT !== "record") return;
+	const entries = takeSnapshotEntries();
+	if (Object.keys(entries).length === 0) return;
+	writeSnapshotSection("unit", entries);
+}
 
 export function withTempDir(files, fn) {
 	if (typeof files === "function") {
@@ -936,10 +1168,12 @@ function installExitHook() {
 	process.on("beforeExit", () => {
 		if (globalThis.__GOFRONT_TEST_RUNNER) return;
 		if (summarized) {
+			flushRecordedSnapshot();
 			if (failed > 0) process.exitCode = 1;
 			return;
 		}
 		return summarize().then((n) => {
+			flushRecordedSnapshot();
 			process.exitCode = n > 0 ? 1 : 0;
 		});
 	});
@@ -1024,6 +1258,7 @@ function recordCoverage(name, ok, ms) {
 // undefined; an async one returns a promise that settles once it has reported.
 // Its timeout starts here, when `fn` starts.
 function runTest(slot, name, fn) {
+	currentTestName = name;
 	const recording = coverageSession();
 	if (recording) discardCoverage();
 	const t0 = performance.now();
@@ -1031,11 +1266,13 @@ function runTest(slot, name, fn) {
 	try {
 		result = fn();
 	} catch (e) {
+		currentTestName = TOP_LEVEL_TEST;
 		if (recording) recordCoverage(name, false, performance.now() - t0);
 		reportFail(slot, name, e);
 		return undefined;
 	}
 	if (!(result && typeof result.then === "function")) {
+		currentTestName = TOP_LEVEL_TEST;
 		if (recording) recordCoverage(name, true, performance.now() - t0);
 		reportPass(slot, name);
 		return undefined;
@@ -1048,6 +1285,7 @@ function runTest(slot, name, fn) {
 		const settle = (report) => {
 			if (settled) return;
 			settled = true;
+			currentTestName = TOP_LEVEL_TEST;
 			clearTimeout(timer);
 			report();
 			done();

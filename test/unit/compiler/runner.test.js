@@ -162,6 +162,9 @@ function node(args, env = {}) {
 	for (const k of Object.keys(clean)) {
 		if (k.startsWith("TEST_")) delete clean[k];
 	}
+	// The nested run never records into or verifies against the real output snapshot.
+	delete clean.GOFRONT_OUTPUT_SNAPSHOT;
+	delete clean.GOFRONT_OUTPUT_SNAPSHOT_FILE;
 	const r = spawnSync(process.execPath, args, {
 		cwd: ROOT,
 		encoding: "utf8",

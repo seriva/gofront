@@ -190,13 +190,17 @@ section("toolchain — the Go-backed tests fail when the toolchain is hidden");
 // tests cannot register, so `GOFRONT_REQUIRE_GO=1` must fail the run and
 // naming the toolchain, while the plain run passes as it always did.
 function runCheckfuzzTestsWithoutGo(env) {
-	return withTempDir({}, (dir) =>
-		spawnSync(process.execPath, [RUN_JS, "cli/checkfuzz.test.js"], {
+	return withTempDir({}, (dir) => {
+		const childEnv = { ...process.env, PATH: dir, ...env };
+		// The nested run never records into or verifies against the real output snapshot.
+		delete childEnv.GOFRONT_OUTPUT_SNAPSHOT;
+		delete childEnv.GOFRONT_OUTPUT_SNAPSHOT_FILE;
+		return spawnSync(process.execPath, [RUN_JS, "cli/checkfuzz.test.js"], {
 			encoding: "utf8",
 			timeout: 120_000,
-			env: { ...process.env, PATH: dir, ...env },
-		}),
-	);
+			env: childEnv,
+		});
+	});
 }
 
 test("GOFRONT_REQUIRE_GO=1 fails the run when the Go toolchain is missing", () => {

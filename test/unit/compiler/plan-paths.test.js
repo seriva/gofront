@@ -126,8 +126,8 @@ const EXEMPT = {
 		["src/lower/lower-result.js", "created by Task 4"],
 		["test/unit/side-tables-json.js", "created by Task 6"],
 		[
-			"test/unit/compiler/{freeze-ast,output-snapshot,side-tables-json}.test.js",
-			"created by Tasks 1, 3, and 6",
+			"test/unit/compiler/{freeze-ast,side-tables-json}.test.js",
+			"created by Tasks 3 and 6",
 		],
 	],
 	"plans/v3.0.0/01-prep/02-js-checker-side-tables-plan.md": [
