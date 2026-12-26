@@ -59,11 +59,12 @@ export {
 // helper compile sites and the compileDir re-export go through one seam.
 //
 // record accumulates entries in memory: worker threads return theirs on their
-// postMessage payload and run.js writes the merged `unit` section once in
-// finish(); direct file runs flush on exit.  verify reads the snapshot file
-// once per process and throws naming file, test, ordinal and artifact on any
-// mismatch.  Nested runners and tail scripts strip the variables so they never
-// touch the real snapshot.
+// postMessage payload and run.js writes them once in finish(); direct file runs
+// flush in summarize() and on exit.  Writes merge into the file's existing
+// `unit` section, so a partial run never wipes the entries of files it did not
+// run.  verify reads the snapshot file once per process and throws naming file,
+// test, ordinal and artifact on any mismatch.  Nested runners and tail scripts
+// strip the variables so they never touch the real snapshot.
 
 const SNAPSHOT_ARTIFACTS = [
 	"js",
@@ -237,6 +238,22 @@ export function mergeSnapshotEntries(target, source) {
 	return target;
 }
 
+// Writes the `unit` section merged into the file's existing one: a partial
+// record run (one file argument, --grep, --fast) must not wipe the entries of
+// files it did not run.  Stale entries from renamed or removed tests are
+// harmless — verify only checks what ran.
+export function writeUnitSection(entries, path = outputSnapshotPath()) {
+	let existing = {};
+	try {
+		const unit = JSON.parse(readFileSync(path, "utf8"))?.unit;
+		if (unit && typeof unit === "object" && !Array.isArray(unit)) {
+			existing = unit;
+		}
+	} catch {}
+	mergeSnapshotEntries(existing, entries);
+	writeSnapshotSection("unit", existing, path);
+}
+
 function sortKeysDeep(value) {
 	if (Array.isArray(value)) return value.map(sortKeysDeep);
 	if (value && typeof value === "object") {
@@ -271,12 +288,14 @@ export function writeSnapshotSection(
 	renameSync(tmp, path);
 }
 
-// Direct file runs flush their recorded entries when the event loop drains.
+// Flushes recorded entries into the snapshot file.  Direct file runs reach
+// this from summarize() — which must flush because `process.exit()` never fires
+// beforeExit — and, when the event loop drains, from the exit hook below.
 function flushRecordedSnapshot() {
 	if (process.env.GOFRONT_OUTPUT_SNAPSHOT !== "record") return;
 	const entries = takeSnapshotEntries();
 	if (Object.keys(entries).length === 0) return;
-	writeSnapshotSection("unit", entries);
+	writeUnitSection(entries);
 }
 
 export function withTempDir(files, fn) {
@@ -1491,5 +1510,8 @@ export async function summarize() {
 		process.stdout.write(`, ${skipped} skipped`);
 	}
 	process.stdout.write("\n");
+	// A direct file run may exit through process.exit() right here, which never
+	// fires beforeExit; flush before handing the exit code back.
+	flushRecordedSnapshot();
 	return failed;
 }

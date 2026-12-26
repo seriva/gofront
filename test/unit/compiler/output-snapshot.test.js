@@ -7,8 +7,9 @@
 // they never touch the real `node_modules/.cache` snapshot, whatever mode the
 // surrounding suite runs in.
 
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	assert,
@@ -22,6 +23,7 @@ import {
 	test,
 	withTempDir,
 	writeSnapshotSection,
+	writeUnitSection,
 } from "../helpers.js";
 
 const sha256 = (text) =>
@@ -111,6 +113,123 @@ test("writing the unit section preserves the other sections", () => {
 			assert(doc.unit, "the unit section was written");
 		},
 	);
+});
+
+section("Output snapshot — merging partial runs");
+
+// A record run that only ran part of the suite (one file argument, --grep,
+// --fast) must merge into the file's existing unit section, never replace it:
+// nothing says a partial run re-baselines the whole suite.
+test("record merges a partial run into the existing unit section", () => {
+	withTempDir({}, (dir) => {
+		const path = join(dir, "snap.json");
+		writeUnitSection(
+			{ "./a.test.js": { "a test": { 0: { js: sha256("a") } } } },
+			path,
+		);
+		writeUnitSection(
+			{ "./b.test.js": { "b test": { 0: { js: sha256("b") } } } },
+			path,
+		);
+		const doc = JSON.parse(readFileSync(path, "utf8"));
+		assertEqual(doc.unit["./a.test.js"]["a test"]["0"].js, sha256("a"));
+		assertEqual(doc.unit["./b.test.js"]["b test"]["0"].js, sha256("b"));
+	});
+});
+
+test("re-recording an entry overwrites its stored hashes", () => {
+	withTempDir({}, (dir) => {
+		const path = join(dir, "snap.json");
+		writeUnitSection(
+			{ "./a.test.js": { "a test": { 0: { js: sha256("old") } } } },
+			path,
+		);
+		writeUnitSection(
+			{ "./a.test.js": { "a test": { 0: { js: sha256("new") } } } },
+			path,
+		);
+		const doc = JSON.parse(readFileSync(path, "utf8"));
+		assertEqual(doc.unit["./a.test.js"]["a test"]["0"].js, sha256("new"));
+	});
+});
+
+test("verify passes for entries recorded by separate partial runs", () => {
+	withTempDir({}, (dir) => {
+		const path = join(dir, "snap.json");
+		const eA = entry({ file: "./a.test.js", name: "a test" });
+		const eB = entry({ file: "./b.test.js", name: "b test" });
+		const storeA = {};
+		const storeB = {};
+		outputSnapshotStep("record", path, eA, storeA);
+		outputSnapshotStep("record", path, eB, storeB);
+		writeUnitSection(storeA, path);
+		writeUnitSection(storeB, path);
+		outputSnapshotStep("verify", path, eA);
+		outputSnapshotStep("verify", path, eB);
+	});
+});
+
+section("Output snapshot — direct file runs");
+
+// A direct file run ends either with `process.exit((await summarize()) > 0 ? 1 : 0)`
+// — the convention most test files use — or by letting the event loop drain
+// into the beforeExit hook.  process.exit() never fires beforeExit, so both
+// paths must flush; each child records one compile into an isolated snapshot.
+function runDirectChild(dir, tail) {
+	const childPath = join(dir, "direct-run.test.js");
+	writeFileSync(
+		childPath,
+		`import { compile, summarize, test } from ${JSON.stringify(new URL("../helpers.js", import.meta.url).href)};
+const { errors } = compile("package main\\n\\nfunc main() {}\\n");
+if (errors.length > 0) process.exit(1);
+test("noop", () => {});
+${tail}`,
+	);
+	const clean = { ...process.env };
+	for (const k of Object.keys(clean)) {
+		if (k.startsWith("TEST_")) delete clean[k];
+	}
+	return spawnSync(process.execPath, [childPath], {
+		encoding: "utf8",
+		timeout: 30_000,
+		env: {
+			...clean,
+			GOFRONT_OUTPUT_SNAPSHOT: "record",
+			GOFRONT_OUTPUT_SNAPSHOT_FILE: join(dir, "snap.json"),
+		},
+	});
+}
+
+function recordedChildEntry(dir) {
+	const doc = JSON.parse(readFileSync(join(dir, "snap.json"), "utf8"));
+	return doc.unit["./direct-run.test.js"]["<top-level>"]["0"];
+}
+
+test("a direct run exiting through summarize records its entries", () => {
+	withTempDir({}, (dir) => {
+		const res = runDirectChild(
+			dir,
+			"process.exit((await summarize()) > 0 ? 1 : 0);",
+		);
+		assertEqual(res.status, 0);
+		const recorded = recordedChildEntry(dir);
+		assert(
+			recorded && /^[0-9a-f]{64}$/.test(recorded.js),
+			"the compile was recorded before the process exited",
+		);
+	});
+});
+
+test("a direct run that drains its event loop records via the exit hook", () => {
+	withTempDir({}, (dir) => {
+		const res = runDirectChild(dir, "");
+		assertEqual(res.status, 0);
+		const recorded = recordedChildEntry(dir);
+		assert(
+			recorded && /^[0-9a-f]{64}$/.test(recorded.js),
+			"the compile was recorded when the event loop drained",
+		);
+	});
 });
 
 section("Output snapshot — verifying");

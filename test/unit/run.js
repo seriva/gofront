@@ -35,7 +35,7 @@ import {
 	fileTimeoutMs as resolveFileTimeoutMs,
 	takeSnapshotEntries,
 	waitForPending,
-	writeSnapshotSection,
+	writeUnitSection,
 } from "./helpers.js";
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
@@ -95,7 +95,8 @@ let totalSelected = 0;
 const allFailures = [];
 const fileTimings = [];
 // Output-snapshot entries recorded by the workers (GOFRONT_OUTPUT_SNAPSHOT=record);
-// written as the `unit` section once in finish().
+// merged into the snapshot file's `unit` section once in finish(), so a partial
+// run never wipes the entries of files it did not run.
 const snapshotUnit = {};
 // Only parallel runs time files without contending with each other, and a
 // filtered run times only the tests that matched.
@@ -110,7 +111,7 @@ function finish() {
 		// Sequential runs record in-process; parallel runs get entries from workers.
 		mergeSnapshotEntries(snapshotUnit, takeSnapshotEntries());
 		if (Object.keys(snapshotUnit).length > 0) {
-			writeSnapshotSection("unit", snapshotUnit);
+			writeUnitSection(snapshotUnit);
 		}
 	}
 	const total = totalPassed + totalFailed;
