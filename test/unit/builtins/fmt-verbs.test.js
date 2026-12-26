@@ -10,6 +10,7 @@ import {
 import {
 	assertEqual,
 	assertJsTargetsOutput,
+	assertOutput,
 	assertProgramOutput,
 	assertWasmProgramOutput,
 	compile,
@@ -2172,4 +2173,137 @@ func main() {
 `,
 		"1.5",
 	);
+});
+
+test("a package-level initialiser that formats a value boxed into another package's interface prints it on both targets", async () => {
+	// The boxing package has no fmt call site, so its kind registration is a
+	// top-level `var _ = fmt.RegisterFloat()` in its generated file. Package
+	// init ordering runs generated registration vars ahead of the package's
+	// user vars on both targets, so the formatter is installed before `box()`
+	// calls into `p`.
+	await assertOutput(
+		`package main
+
+import "./p"
+
+func box() int {
+	x := 1.5
+	p.Show(x)
+	return 0
+}
+
+var _ = box()
+
+func main() {}
+`,
+		"1.5\n",
+		{
+			files: {
+				"p/p.go": `package p
+
+import "fmt"
+
+func Show(v any) { fmt.Println(v) }
+`,
+			},
+		},
+	);
+});
+
+test("a package-level initialiser formatting complex, type-param, json-any or unwrapped fmt calls prints on all targets", async () => {
+	// Generated registration vars run before their package's user vars on every
+	// target, covering paths that do not pass through a wrapper's ensure():
+	// cross-package boxing (complex, type parameter, json.Unmarshal into any),
+	// spread calls (`fmt.Println(args...)`) and fmt function values.
+	const cases = [
+		[
+			"cross-package complex in var init",
+			(tag) => ({
+				"p/p.go": `${tag}package p
+import "fmt"
+func Show(v any) { fmt.Println(v) }
+`,
+				"main.go": `${tag}package main
+import "./p"
+func box() int { x := 1 + 2i; p.Show(x); return 0 }
+var _ = box()
+func main() {}
+`,
+			}),
+			"(1+2i)",
+		],
+		[
+			"cross-package type parameter in var init",
+			(tag) => ({
+				"p/p.go": `${tag}package p
+import "fmt"
+func Show(v any) { fmt.Println(v) }
+`,
+				"main.go": `${tag}package main
+import "./p"
+func f[T any](x T) int { p.Show(x); return 0 }
+var _ = f(1.5)
+func main() {}
+`,
+			}),
+			"1.5",
+		],
+		[
+			"cross-package json.Unmarshal into any in var init",
+			(tag) => ({
+				"p/p.go": `${tag}package p
+import "fmt"
+func Show(v any) { fmt.Println(v) }
+`,
+				"main.go": `${tag}package main
+import (
+	"encoding/json"
+	"./p"
+)
+func run() int {
+	var v any
+	_ = json.Unmarshal([]byte("1.5"), &v)
+	p.Show(v)
+	return 0
+}
+var _ = run()
+func main() {}
+`,
+			}),
+			"1.5",
+		],
+		[
+			"unwrapped spread fmt call in var init",
+			(tag) => ({
+				"main.go": `${tag}package main
+import "fmt"
+func show(args ...any) int { fmt.Println(args...); return 0 }
+var _ = show(1.5)
+func main() {}
+`,
+			}),
+			"1.5",
+		],
+		[
+			"fmt function value in var init",
+			(tag) => ({
+				"main.go": `${tag}package main
+import "fmt"
+var pr = fmt.Println
+func run() int { pr(1.5); return 0 }
+var _ = run()
+func main() {}
+`,
+			}),
+			"1.5",
+		],
+	];
+	for (const [label, makeFiles, want] of cases) {
+		for (const target of ["js", "both", "wasm"]) {
+			const { lines } = await compileHybridProject(
+				makeFiles(`//gofront:target ${target}\n`),
+			);
+			assertEqual(lines.join("\n"), want, `${label} (${target})`);
+		}
+	}
 });

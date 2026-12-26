@@ -371,6 +371,31 @@ function staticInitsFirst(vars) {
 	return [...vars.filter(isStatic), ...vars.filter((e) => !isStatic(e))];
 }
 
+// Generated registration vars (`gofront_gen.go`: fmt lookups, kind hooks,
+// json codecs) do not depend on the package's own variables, while a
+// package-level initialiser may format or encode before reaching the end of
+// the package's files: place them ahead of their own package's user vars while
+// keeping package order intact across linked units.
+function generatedInitsFirst(varEntries) {
+	const out = [];
+	let i = 0;
+	while (i < varEntries.length) {
+		const key = varEntries[i].program._unitKey ?? "";
+		const gen = [];
+		const user = [];
+		while (
+			i < varEntries.length &&
+			(varEntries[i].program._unitKey ?? "") === key
+		) {
+			const e = varEntries[i++];
+			if (e.program._generated || e.decl._generated) gen.push(e);
+			else user.push(e);
+		}
+		out.push(...gen, ...user);
+	}
+	return out;
+}
+
 /**
  * @param {object[]} programs parsed (and, for method resolution, checked) files
  * @returns {{ consts: object[], vars: object[], cycles: object[] }}
@@ -379,6 +404,7 @@ function staticInitsFirst(vars) {
  */
 export function orderPackageInits(programs) {
 	const decls = collectDecls(programs);
+	decls.varEntries = generatedInitsFirst(decls.varEntries);
 	const depsOf = buildVarDeps(decls);
 	const ordered = orderVars(decls.varEntries, depsOf);
 	const { cycles } = ordered;

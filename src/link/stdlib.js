@@ -788,6 +788,7 @@ export function checkGeneratedGo(
 	restoreRenamedTypes(ast.decls);
 	ast._source = source;
 	ast._generated = true;
+	for (const d of ast.decls) d._generated = true;
 	ast._localQualifiers = locals.map((l) => l.alias);
 	ast._path = join(dirname(programs[0]._path ?? "."), filename);
 	ast.target = checker.target;

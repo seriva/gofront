@@ -94,6 +94,7 @@ function linkWasmUnits(
 		for (const b of u.bundledPackages) bundledPackages.add(b);
 		const isStdlib = u.key.startsWith("stdlib:");
 		const copies = copyLinkPrograms(u.programs, reached, isStdlib, preDropped);
+		for (const c of copies) c._unitKey = u.key;
 		programs.push(...copies);
 		if (isStdlib) stdlibPrograms.push(...copies);
 	}
