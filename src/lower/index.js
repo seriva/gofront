@@ -31,6 +31,7 @@ import {
 	splitForwardedTuples,
 } from "./functions.js";
 import { computeGlobalAnalysis, lowerEmbeds } from "./globals.js";
+import { LowerResult } from "./lower-result.js";
 import {
 	elementAddressTypes,
 	elementTypeKey,
@@ -39,35 +40,12 @@ import {
 	takesElementAddress,
 } from "./ownership.js";
 
-export { elementAddressTypes, elementTypeKey, takesElementAddress };
-
-class LowerResult {
-	constructor() {
-		// Map<ASTNode (FuncDecl, MethodDecl, FuncLit), Set<string>>
-		this.boxedVars = new Map();
-		// Map<ASTNode, OwnershipContext>
-		this.ownership = new Map();
-		// Map<ASTNode, Object>
-		this.functions = new Map();
-		// Map<string, Array<{ methodName: string, embedName: string }>>
-		this.embeddedStubs = new Map();
-		// Map<ASTNode, CaptureAnalysis>
-		this.captures = new Map();
-		// Map<ASTNode, Set<string>>
-		this.escapes = new Map();
-		// Set<string>
-		this.neverAssignedGlobals = new Set();
-		// Set<string>
-		this.initPathFunctions = new Set();
-		// Map<ASTNode, Array<string>>
-		this.cachedGlobalsByFunc = new Map();
-		// True when some code takes `&xs[i]` (see takesElementAddress)
-		this.elemAddrTaken = false;
-		// Numbers this result's iterator state variables from 1. Owned here (not
-		// module state) so synthesized functions lowered later share the sequence.
-		this.iterCtx = { iterStateCounter: 0 };
-	}
-}
+export {
+	elementAddressTypes,
+	elementTypeKey,
+	LowerResult,
+	takesElementAddress,
+};
 
 /**
  * Runs the per-function analyses for `d` and records them in `res`.  Also

@@ -16,6 +16,7 @@ import { cloneStructTypeNode } from "./clone-ast.js";
 import { constantCheckMethods } from "./constants.js";
 import { expressionCheckMethods } from "./expressions.js";
 import { commaOkOperand, goFuncType, scanStores } from "./host-func.js";
+import { Info } from "./info.js";
 import { orderPackageInits, orderVarSpecsForTyping } from "./init-order.js";
 import { exprText, operandKind } from "./operand-text.js";
 import { resolveMethods } from "./resolve.js";
@@ -169,6 +170,10 @@ export class TypeChecker {
 		this._ownerPkg = this._pkgId;
 		this._ownerFile = null; // and the file of that declaration
 		this.types = new Map(); // named types
+		// Side tables for the checker's results, keyed by AST node (v3.0.0
+		// side-table migration; empty until 01-prep/02 moves the `._x` writes
+		// onto it).
+		this.info = new Info();
 		// The type parameters each generic method receiver binds.
 		this._recvParamCache = new WeakMap();
 		// Instantiation state per generic type (see `_instState`).

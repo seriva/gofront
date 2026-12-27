@@ -90,6 +90,7 @@ import {
 import {
 	boxedGlobalNames,
 	elementAddressTypes,
+	LowerResult,
 	prepareLoweredPrograms,
 	takesElementAddress,
 } from "./lower/index.js";
@@ -1594,12 +1595,18 @@ function compileOwnUnit(ctx) {
 	prepareLoweredPrograms(rootPrograms, { strict: isStrict, checker });
 	// Freeze again after lowering so code generation cannot write to the AST.
 	freezeAstIfEnabled(rootPrograms);
+	// Side-table shells (v3.0.0 scaffolding): empty today, filled by the
+	// checker and lowering migrations (01-prep/02 and 01-prep/03).  One
+	// LowerResult per package, shared by its link record and unit.
+	const lowerResult = new LowerResult();
 	const link = {
 		key: pkgKey ?? resolve(fromDir),
 		pkgName,
 		pkgTarget,
 		programs: rootPrograms,
 		types: checker.types,
+		info: checker.info,
+		lowerResult,
 		renamedTypes,
 		renamedValues,
 	};
@@ -1636,6 +1643,8 @@ function compileOwnUnit(ctx) {
 	const unit = {
 		emitTarget,
 		emitter,
+		info: checker.info,
+		lowerResult,
 		chunk: {
 			js: emitTarget === "wasm" ? wasmMarker(pkgName) : userMarker(link.key),
 			sourceFiles: programs.map((p) => p._path),
