@@ -583,3 +583,35 @@ test("an invalid example snapshot mode fails listing the valid modes", () => {
 		"record",
 	);
 });
+
+// GOFRONT_OUTPUT_SNAPSHOT unset is the plain `npm run build` path: the mode
+// seam must be a no-op, never an error.  The unit harness guards this with
+// `if (!mode) return run()` in withOutputSnapshot; the example seam mirrors it.
+test("an unset snapshot mode is a no-op for an example snapshot step", () => {
+	withTempDir({}, (dir) => {
+		const store = {};
+		exampleSnapshotStep(
+			"",
+			join(dir, "snap.json"),
+			"example/simple/unminified/app.js",
+			sha256("bundle"),
+			store,
+		);
+		assertEqual(Object.keys(store).length, 0);
+	});
+});
+
+test("an unset snapshot mode is a no-op for a whole example phase", () => {
+	withTempDir({}, (dir) => {
+		const store = {};
+		// A nonexistent snapshot path proves the no-op never reads or writes it.
+		snapshotPhase(
+			"",
+			join(dir, "gone.json"),
+			"example/simple/unminified/",
+			[{ key: "example/simple/unminified/app.js", hash: sha256("bundle") }],
+			store,
+		);
+		assertEqual(Object.keys(store).length, 0);
+	});
+});

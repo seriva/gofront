@@ -172,8 +172,11 @@ function loadExamplesSectionAt(path) {
 
 // One snapshot step for one emitted file: record `hash` under `key`, or
 // verify it against the snapshot file at `path`.  `store` accumulates
-// recorded entries in memory until writeExamplesSection flushes them.
+// recorded entries in memory until writeExamplesSection flushes them.  An
+// empty mode (GOFRONT_OUTPUT_SNAPSHOT unset) is a no-op, mirroring the unit
+// harness's `if (!mode) return run()` guard, so a plain build never snapshots.
 export function exampleSnapshotStep(mode, path, key, hash, store) {
+	if (!mode) return;
 	if (mode === "record") {
 		store[key] = hash;
 		return;
@@ -194,8 +197,10 @@ export function exampleSnapshotStep(mode, path, key, hash, store) {
 
 // Record or verify one build phase's artifacts, then (verify) check that no
 // recorded artifact of the phase disappeared — a vanished emitted file is a
-// changed output too.
+// changed output too.  An empty mode (GOFRONT_OUTPUT_SNAPSHOT unset) is a
+// no-op, mirroring the unit harness's `if (!mode) return run()` guard.
 export function snapshotPhase(mode, path, prefix, artifacts, store) {
+	if (!mode) return;
 	for (const { key, hash } of artifacts) {
 		exampleSnapshotStep(mode, path, key, hash, store);
 	}
