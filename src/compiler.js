@@ -89,7 +89,9 @@ import {
 } from "./link/wasm.js";
 import {
 	boxedGlobalNames,
+	cloneAst,
 	elementAddressTypes,
+	LowerResult,
 	prepareLoweredPrograms,
 	takesElementAddress,
 } from "./lower/index.js";
@@ -450,6 +452,55 @@ export function resolveEmbedFiles(programs) {
 		}
 	}
 	return errors;
+}
+
+// Reads the flag per call (tests flip it in-process) and deep-freezes the
+// ASTs this compile owns when `GOFRONT_FREEZE_AST=1`.  Kept as its own
+// function so the pipeline functions stay branch-free.
+function freezeAstIfEnabled(programs) {
+	if (process.env.GOFRONT_FREEZE_AST === "1") freezeAst(programs);
+}
+
+// Built-ins the guard must not freeze or walk into: `Object.freeze` on a
+// `Uint8Array` view throws, and Maps/Sets/RegExps keep working through their
+// internals.
+const OPAQUE_TYPES = [
+	ArrayBuffer,
+	Map,
+	Set,
+	WeakMap,
+	WeakSet,
+	RegExp,
+	Date,
+	Error,
+];
+
+function isOpaqueBuiltIn(node) {
+	return (
+		ArrayBuffer.isView(node) || OPAQUE_TYPES.some((t) => node instanceof t)
+	);
+}
+
+// Test-only guard (`GOFRONT_FREEZE_AST=1`): deep-freeze a parsed or lowered
+// AST so every pass that still writes to it throws instead of leaking state
+// across builds.  Opaque built-ins are left alone (see `isOpaqueBuiltIn`),
+// and `_`-prefixed keys are not traversed: their values are side tables
+// (embed bytes, `._type` type objects) that point at process-wide singletons
+// which must stay mutable until the side-table migration lands.  Freezing the
+// node itself still blocks every new or updated `._*` write on it.
+export function freezeAst(node, seen = new WeakSet()) {
+	if (!node || typeof node !== "object") return;
+	if (seen.has(node)) return;
+	seen.add(node);
+	if (isOpaqueBuiltIn(node)) return;
+	Object.freeze(node);
+	// Own property names cover the non-enumerable templ keys (`expr`, `exprs`,
+	// `forStmt`, `raw`, `exprError`, `forError`) as well.
+	for (const key of Object.getOwnPropertyNames(node)) {
+		if (key.startsWith("_")) continue;
+		const desc = Object.getOwnPropertyDescriptor(node, key);
+		if (desc && "value" in desc) freezeAst(desc.value, seen);
+	}
 }
 
 // ── Helpers ──────────────────────────────────────────────────
@@ -1112,7 +1163,19 @@ function compileMixedXTest(
 		external,
 	});
 	if (!driverSource) {
-		return { ...externalDep, pkgName, target: pkgTarget };
+		return {
+			...externalDep,
+			pkgName,
+			target: pkgTarget,
+			...(options.keepSideTables
+				? {
+						sideTables: dedupeSideTables(
+							internalDep.sideTables,
+							externalDep.sideTables,
+						),
+					}
+				: {}),
+		};
 	}
 	const driverAst = parseMemoryDriver(driverSource, pkgTarget, fromDir);
 	const syntheticDeps = new Map([
@@ -1126,7 +1189,20 @@ function compileMixedXTest(
 		isDependency: false,
 		syntheticDeps,
 	});
-	return { ...driverRes, pkgName, target: pkgTarget };
+	return {
+		...driverRes,
+		pkgName,
+		target: pkgTarget,
+		...(options.keepSideTables
+			? {
+					sideTables: dedupeSideTables(
+						internalDep.sideTables,
+						externalDep.sideTables,
+						driverRes.sideTables,
+					),
+				}
+			: {}),
+	};
 }
 
 export function compileFiles(files, options = {}) {
@@ -1360,6 +1436,10 @@ export function compileFiles(files, options = {}) {
 		attachSourceMap(merged, outputDir);
 	}
 
+	const sideTables = options.keepSideTables
+		? collectSideTables(preambles, unit, pkgKey, pkgName)
+		: undefined;
+
 	return {
 		pkgName,
 		target: pkgTarget,
@@ -1398,7 +1478,39 @@ export function compileFiles(files, options = {}) {
 		get summary() {
 			return cache ? unitSummary(unit) : undefined;
 		},
+		...(sideTables ? { sideTables } : {}),
 	};
+}
+
+// Merges side-table arrays in order, deduplicating by `pkgKey`.
+function dedupeSideTables(...lists) {
+	const seen = new Set();
+	const out = [];
+	for (const list of lists) {
+		for (const entry of list ?? []) {
+			if (!entry || seen.has(entry.pkgKey)) continue;
+			seen.add(entry.pkgKey);
+			out.push(entry);
+		}
+	}
+	return out;
+}
+
+// The side tables of a build in deterministic order: every dependency's
+// entries first (dependencies before their importers, deduplicated by package
+// key), then the package itself.  Preambles without entries (stdlib markers,
+// bundled chunks) are skipped; only `keepSideTables` compiles carry them.
+function collectSideTables(preambles, unit, pkgKey, pkgName) {
+	return dedupeSideTables(...preambles.map((p) => p.sideTables), [
+		{
+			pkgKey,
+			pkgName,
+			parsedPrograms: unit.parsedPrograms ?? unit.rootPrograms,
+			loweredPrograms: unit.rootPrograms,
+			info: unit.info,
+			lowerResult: unit.lowerResult,
+		},
+	]);
 }
 
 // The `.d.ts` files the package's `js:` imports name.
@@ -1516,6 +1628,9 @@ function compileOwnUnit(ctx) {
 	ctx.countCompile();
 	// Importers name a renamed type or value by its declared name.
 	const renamed = new Map([...renamedTypes, ...renamedValues]);
+	// Opt-in guard: freeze before the checker so any AST annotation it writes
+	// throws (the checker still annotates until the side-table migration).
+	freezeAstIfEnabled(programs);
 	const errors = checker.checkAll(programs);
 	const jsonBefore = `${options.jsonBuild.js}${options.jsonBuild.wasm}`;
 	const jsonFlags = { ...options.jsonBuild };
@@ -1535,17 +1650,33 @@ function compileOwnUnit(ctx) {
 	for (const w of checker.warnings) log.warn(w);
 
 	// ── Code generation ───────────────────────────────────────────
-	const rootPrograms = [...programs, ...codecs];
+	const parsedPrograms = [...programs, ...codecs];
+	// `keepSideTables` hands the side tables out: lowering runs on a structural
+	// copy so the checked originals stay pristine (never clone *after* checking —
+	// cloned nodes would miss the checker's `._type` annotations).  Normal builds
+	// pay no cloning cost.
+	const keepSideTables = Boolean(options.keepSideTables);
+	const rootPrograms = keepSideTables
+		? cloneAst(parsedPrograms)
+		: parsedPrograms;
 	// The in-place lowering passes run here, once, before the unit is stored
 	// (and possibly frozen); code generation only reads the result.
 	const isStrict = Boolean(options.strict || pkgTarget === "both");
 	prepareLoweredPrograms(rootPrograms, { strict: isStrict, checker });
+	// Freeze again after lowering so code generation cannot write to the AST.
+	freezeAstIfEnabled(rootPrograms);
+	// Side-table shells (v3.0.0 scaffolding): empty today, filled by the
+	// checker and lowering migrations (01-prep/02 and 01-prep/03).  One
+	// LowerResult per package, shared by its link record and unit.
+	const lowerResult = new LowerResult();
 	const link = {
 		key: pkgKey ?? resolve(fromDir),
 		pkgName,
 		pkgTarget,
 		programs: rootPrograms,
 		types: checker.types,
+		info: checker.info,
+		lowerResult,
 		renamedTypes,
 		renamedValues,
 	};
@@ -1582,6 +1713,9 @@ function compileOwnUnit(ctx) {
 	const unit = {
 		emitTarget,
 		emitter,
+		info: checker.info,
+		lowerResult,
+		...(keepSideTables ? { parsedPrograms } : {}),
 		chunk: {
 			js: emitTarget === "wasm" ? wasmMarker(pkgName) : userMarker(link.key),
 			sourceFiles: programs.map((p) => p._path),
@@ -1730,13 +1864,23 @@ export function compileWasm(source, options = {}) {
 	checker.target = "wasm";
 	checker.pkgName = ast.pkg?.name ?? "main";
 
+	// Opt-in guard, as in compileOwnUnit: freeze before the checker so any AST
+	// annotation it writes throws.
+	freezeAstIfEnabled(ast);
 	const errors = checker.check(ast);
 	if (errors.length > 0) {
 		return { wasm: null, errors };
 	}
 
+	// `keepSideTables` hands out the checked original as `parsedPrograms`:
+	// emission lowers in place, so pass a structural copy into
+	// `compileWasmModule`.  Normal builds pay no cloning cost.
+	const lowerAst = options.keepSideTables ? cloneAst(ast) : ast;
+
+	// Freeze before emission so the WASM backend cannot write to the AST.
+	freezeAstIfEnabled(lowerAst);
 	const res = asInternalError(() =>
-		loadWasmBackend().compileWasmModule([ast], checker, {
+		loadWasmBackend().compileWasmModule([lowerAst], checker, {
 			...rest,
 			exportAll: rest.exportAll ?? true,
 		}),
@@ -1747,5 +1891,20 @@ export function compileWasm(source, options = {}) {
 	}
 
 	if (res?.wasm) validateWasm(res.wasm);
-	return { ...res, errors: [] };
+	const out = { ...res, errors: [] };
+	if (options.keepSideTables && res.wasm) {
+		// The module's own lowering record and programs: compileWasmModule does
+		// not call `lower()` through the link path, so it hands them back here.
+		out.sideTables = [
+			{
+				pkgKey: null,
+				pkgName: checker.pkgName,
+				parsedPrograms: [ast],
+				loweredPrograms: res.loweredPrograms ?? [],
+				info: res.info,
+				lowerResult: res.lowerResult,
+			},
+		];
+	}
+	return out;
 }

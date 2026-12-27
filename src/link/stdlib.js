@@ -656,6 +656,8 @@ export function finishStdlibJs(merged, options, unit) {
 		emitTarget: unit.emitTarget,
 		emitted: unit.emitTarget !== "wasm",
 		emitter: unit.emitter,
+		info: unit.info,
+		lowerResult: unit.lowerResult,
 		elemAddrTypes: unit.elemAddrTypes ?? [],
 		fmtKinds: unit.fmtKinds ?? [],
 		renamedTypes: unit.link.renamedTypes,

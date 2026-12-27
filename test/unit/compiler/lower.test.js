@@ -16,6 +16,7 @@ import {
 	boxKey,
 	comparesToNil,
 	hasDefer,
+	LowerResult,
 	lower,
 	markSliceOwnership,
 	paramEscapes,
@@ -25,6 +26,7 @@ import {
 import * as rangeMod from "../../../src/lower/range.js";
 import { Parser } from "../../../src/parser/index.js";
 import { TypeChecker } from "../../../src/typechecker/index.js";
+import { Info } from "../../../src/typechecker/info.js";
 import { test } from "../helpers.js";
 
 function parseSnippet(code) {
@@ -1325,4 +1327,34 @@ func f(a []int, x any) {
 	for (const ap of appends) {
 		assert.strictEqual(ap._ownFlag, undefined, "no append carries the flag");
 	}
+});
+
+// ── Side-table shells (v3.0.0 01-prep/01 Task 4) ────────────
+
+test("side-tables: every TypeChecker carries an Info shell", () => {
+	const checker = new TypeChecker();
+	assert.ok(checker.info instanceof Info);
+	// Each checker owns its shell: two packages never share one.
+	assert.notStrictEqual(new TypeChecker().info, checker.info);
+});
+
+test("side-tables: lower() returns the LowerResult re-exported from src/lower/index.js", () => {
+	const { ast, checker } = parseSnippet(`func main() {}`);
+	const res = lower(ast, checker);
+	assert.ok(res instanceof LowerResult);
+});
+
+test("side-tables: the exported LowerResult keeps all 11 fields", () => {
+	const res = new LowerResult();
+	assert.ok(res.boxedVars instanceof Map);
+	assert.ok(res.ownership instanceof Map);
+	assert.ok(res.functions instanceof Map);
+	assert.ok(res.embeddedStubs instanceof Map);
+	assert.ok(res.captures instanceof Map);
+	assert.ok(res.escapes instanceof Map);
+	assert.ok(res.neverAssignedGlobals instanceof Set);
+	assert.ok(res.initPathFunctions instanceof Set);
+	assert.ok(res.cachedGlobalsByFunc instanceof Map);
+	assert.strictEqual(res.elemAddrTaken, false);
+	assert.deepStrictEqual(res.iterCtx, { iterStateCounter: 0 });
 });

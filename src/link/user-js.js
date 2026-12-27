@@ -193,6 +193,10 @@ function userJs(unit, reach, elemAddrTypes) {
 			initSuffix,
 			boxedGlobals,
 			elemAddrTypes,
+			// The unit's side-table shells (v3.0.0 scaffolding; nothing reads
+			// them yet).
+			info: unit.info ?? null,
+			lowerResult: unit.lowerResult ?? null,
 		},
 	);
 	const js = codegen.generateAll(programs, { isTest });

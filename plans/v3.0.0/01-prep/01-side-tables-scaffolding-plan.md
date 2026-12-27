@@ -1,7 +1,8 @@
 # JS Side Tables — Part 1: Snapshot, Freeze Guard & Serializer Scaffolding — Design Plan
 
 **Version:** v3.0.0  
-**Status:** Draft  
+**Status:** Completed (2026-12-27)  
+**Base branch:** main  
 **Related:** Split from the original monolithic JS side-tables plan (user decision 2026-12-20: do the side-table refactor in JS before the Go port). Runs after v2.3.0 ([05-hardening-plan.md](../../v2.3.0/05-hardening-plan.md), [06-hardening-2-plan.md](../../v2.3.0/06-hardening-2-plan.md), and [07-runtime-speed-size-plan.md](../../v2.3.0/07-runtime-speed-size-plan.md) completed; v2.3.0 released at `383e69e2`) and may run in parallel with [04-go-workspace-and-daemon-plan.md](04-go-workspace-and-daemon-plan.md) and [05-dual-compiler-harness-and-ci-plan.md](05-dual-compiler-harness-and-ci-plan.md) (shared file: `test/unit/helpers.js`, see *Invariants*). Prerequisite for [02-js-checker-side-tables-plan.md](02-js-checker-side-tables-plan.md) and [03-js-lowering-and-backend-side-tables-plan.md](03-js-lowering-and-backend-side-tables-plan.md). **Model tier:** Frontier.  
 **Release note:** Internal test-harness and compiler scaffolding with no change in behaviour or output.  
 
@@ -85,27 +86,27 @@ Baseline commit: `main` `383e69e2` (tag `2.3.0`, 2026-12-26; originally audited 
 
 ## Implementation Tasks
 
-- [ ] Task 1: Add unit-test `GOFRONT_OUTPUT_SNAPSHOT=record|verify` harness across worker pool and isolate nested/tail runner tests
+- [x] Task 1: Add unit-test `GOFRONT_OUTPUT_SNAPSHOT=record|verify` harness across worker pool and isolate nested/tail runner tests
   - Files: `test/unit/helpers.js`, `test/unit/worker.js`, `test/unit/run.js`, `scripts/run-test-tail.js`, `test/unit/compiler/runner.test.js`, `test/unit/compiler/fast-tier.test.js`, `test/unit/cli/toolchain.test.js`, `test/unit/compiler/plan-paths.test.js` (narrow combined `{freeze-ast,output-snapshot,side-tables-json}.test.js` `EXEMPT` glob to `{freeze-ast,side-tables-json}.test.js`)
   - Test: `test/unit/compiler/output-snapshot.test.js` (using an isolated `GOFRONT_OUTPUT_SNAPSHOT_FILE`: `record` writes deterministic hashes; unchanged `verify` passes; a changed byte fails `verify` naming file, test, ordinal, and artifact; missing snapshot file and invalid mode fail with clear messages)
   - Done when: `GOFRONT_OUTPUT_SNAPSHOT=record npm test && GOFRONT_OUTPUT_SNAPSHOT=verify npm test` passes with zero hash diffs and `npm run check` passes
-- [ ] Task 2: Add `GOFRONT_OUTPUT_SNAPSHOT=record|verify` to `scripts/build-examples.js` (preserving the `unit` section)
+- [x] Task 2: Add `GOFRONT_OUTPUT_SNAPSHOT=record|verify` to `scripts/build-examples.js` (preserving the `unit` section)
   - Files: `scripts/build-examples.js`
   - Test: `test/unit/compiler/output-snapshot.test.js` (example snapshot `record` + `verify` on a temp snapshot file passes unchanged, fails on a mutated byte naming the example and file, and preserves an existing `unit` section)
   - Done when: `GOFRONT_OUTPUT_SNAPSHOT=record npm run build && GOFRONT_OUTPUT_SNAPSHOT=verify npm run build` passes and `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` still passes
-- [ ] Task 3: Add opt-in `GOFRONT_FREEZE_AST=1` deep-freeze guard to `src/compiler.js` (`compileFiles` and `compileWasm`)
+- [x] Task 3: Add opt-in `GOFRONT_FREEZE_AST=1` deep-freeze guard to `src/compiler.js` (`compileFiles` and `compileWasm`)
   - Files: `src/compiler.js`, `test/unit/compiler/plan-paths.test.js` (narrow `{freeze-ast,side-tables-json}.test.js` `EXEMPT` glob to `side-tables-json.test.js` in both `01-prep/01` and `08-release/03`)
   - Test: `test/unit/compiler/freeze-ast.test.js` (writes onto frozen parsed nodes, non-enumerable templ keys, and `Token` instances throw; cycles, `Uint8Array` `_embedFiles`, and opaque objects do not crash; `GOFRONT_FREEZE_AST=1` causes `compileFiles` and `compileWasm` to throw on checker AST mutation; flag unset leaves ASTs unfrozen)
   - Done when: `node test/unit/run.js compiler/freeze-ast.test.js` passes, `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` passes, and `npm run check` passes
-- [ ] Task 4: Create `src/typechecker/info.js` (`Info` shell), extract `LowerResult` into `src/lower/lower-result.js`, and wire both through `src/typechecker/index.js`, `src/lower/index.js`, and `src/compiler.js`
+- [x] Task 4: Create `src/typechecker/info.js` (`Info` shell), extract `LowerResult` into `src/lower/lower-result.js`, and wire both through `src/typechecker/index.js`, `src/lower/index.js`, and `src/compiler.js`
   - Files: `src/typechecker/info.js`, `src/typechecker/index.js`, `src/lower/lower-result.js`, `src/lower/index.js`, `src/compiler.js`, `.sentrux/rules.toml`, `test/unit/compiler/plan-paths.test.js` (remove `src/typechecker/info.js` and `src/lower/lower-result.js` from all `EXEMPT` entries)
   - Test: `test/unit/compiler/freeze-ast.test.js` (or `test/unit/compiler/lower.test.js`: `new TypeChecker().info instanceof Info`, `lower(...) instanceof LowerResult`, exported `LowerResult` keeps all 11 existing fields)
   - Done when: `npm run check` (incl. `scripts/check-layers.js` and Sentrux) and `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` pass
-- [ ] Task 5: Thread `info` and `lowerResult` through `src/link/` into the JS and WASM backend seams
+- [x] Task 5: Thread `info` and `lowerResult` through `src/link/` into the JS and WASM backend seams
   - Files: `src/link/user-js.js`, `src/backend/js/index.js`, `src/link/wasm.js`, `src/backend/wasm/index.js`
   - Test: `test/unit/compiler/ast-reusability.test.js` (verify `CodeGen` and `compileWasmModule` receive `info`/`lowerResult` when passed and keep working with defaults when omitted; `linkWasmUnits` synthetic merged `TypeChecker` threads cleanly)
   - Done when: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`, `GOFRONT_OUTPUT_SNAPSHOT=verify npm run build`, and `npm run check` pass
-- [ ] Task 6: Add `keepSideTables` option (`compileFiles`/`compileDir`/`compileWasm`) and deterministic parity serializer `test/unit/side-tables-json.js`
+- [x] Task 6: Add `keepSideTables` option (`compileFiles`/`compileDir`/`compileWasm`) and deterministic parity serializer `test/unit/side-tables-json.js`
   - Files: `src/compiler.js`, `src/link/package-cache.js`, `src/backend/wasm/index.js`, `test/unit/side-tables-json.js`, `test/unit/compiler/plan-paths.test.js` (remove `test/unit/side-tables-json.js` and `side-tables-json.test.js` from all `EXEMPT` entries)
   - Test: `test/unit/compiler/side-tables-json.test.js` (`compileFiles`/`compileDir`/`compileWasm` with `{ keepSideTables: true }` return per-package `sideTables` preserving original checked `parsedPrograms` identity and real WASM `lowerResult`/`loweredPrograms` without changing output or polluting normal cache entries; serializer is byte-identical across 5 runs, keys lowering-rewritten nodes uniquely via `<file>#<ordinal>:<kind>`, handles templ hidden nodes and `BigInt`/rational/complex constants, and strips temp-dir paths)
   - Done when: `node test/unit/run.js compiler/side-tables-json.test.js`, `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`, and `npm run check` pass

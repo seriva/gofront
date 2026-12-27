@@ -237,6 +237,9 @@ export function optionsSignature(options, pkgTarget) {
 		options.isTest ?? false,
 		options.wasmTests ?? false,
 		options.includeTests ?? false,
+		// A `keepSideTables` build keeps the checked originals and lowers a copy,
+		// so it must never reuse a unit compiled without the flag (and vice versa).
+		Boolean(options.keepSideTables),
 	]);
 }
 

@@ -3,7 +3,12 @@
 import { relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parentPort } from "node:worker_threads";
-import { getTestStats, resetTestStats, waitForPending } from "./helpers.js";
+import {
+	getTestStats,
+	resetTestStats,
+	takeSnapshotEntries,
+	waitForPending,
+} from "./helpers.js";
 
 const UNIT_DIR = fileURLToPath(new URL(".", import.meta.url));
 
@@ -45,6 +50,8 @@ parentPort.on("message", async (msg) => {
 			file,
 			stdout: capturedStdout,
 			stderr: capturedStderr,
+			// Output-snapshot entries recorded in this file, for run.js to merge.
+			snapshot: takeSnapshotEntries(),
 			...stats,
 		});
 	} catch (error) {
@@ -53,6 +60,7 @@ parentPort.on("message", async (msg) => {
 			file,
 			stdout: capturedStdout,
 			stderr: `${capturedStderr + (error?.stack || String(error))}\n`,
+			snapshot: takeSnapshotEntries(),
 			passed: 0,
 			failed: 1,
 			failures: [

@@ -4,10 +4,18 @@
 
 import { spawn } from "node:child_process";
 
+// Child env without the output snapshot variables: the tail scripts (perf
+// gates and the example test runner) never record into or verify against the
+// real snapshot.
+const childEnv = { ...process.env };
+delete childEnv.GOFRONT_OUTPUT_SNAPSHOT;
+delete childEnv.GOFRONT_OUTPUT_SNAPSHOT_FILE;
+
 function runStep(cmd, args, { inherit = false } = {}) {
 	return new Promise((resolve) => {
 		const child = spawn(cmd, args, {
 			stdio: inherit ? "inherit" : ["ignore", "pipe", "pipe"],
+			env: childEnv,
 		});
 		let out = "";
 		let err = "";

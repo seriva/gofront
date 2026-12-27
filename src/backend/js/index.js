@@ -368,6 +368,12 @@ export class CodeGen {
 		options = {},
 	) {
 		this.checker = checker;
+		// Side-table shells (v3.0.0 scaffolding; 01-prep/02 and 01-prep/03 fill
+		// them): the checker's `Info` and the package's `LowerResult`, threaded
+		// in from the unit that owns the programs.  Nothing reads them yet, so
+		// generation is unchanged.
+		this.info = options.info ?? checker?.info ?? null;
+		this.lowerResult = options.lowerResult ?? null;
 		this.target = options.target ?? "js";
 		this.strict = Boolean(options.strict || this.target === "both");
 		this.natives = options.natives !== false; // replace native calls with host code
