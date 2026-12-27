@@ -332,6 +332,10 @@ export function compileWasmModule(programs, checker, options) {
 	// and extend.  Nothing reads them yet, so output is unchanged.
 	const info = options.info ?? checker?.info ?? null;
 	const givenLowerResult = options.lowerResult ?? null;
+	// `keepSideTables` hands the module's own lowering record and programs back
+	// to the caller (compileWasm wraps them into `sideTables`); normal builds
+	// keep carrying the caller's shell or null.
+	const keepSideTables = Boolean(options.keepSideTables);
 
 	const genericStructs = options.boundary
 		? exportedGenericStructs(progs)
@@ -373,7 +377,8 @@ export function compileWasmModule(programs, checker, options) {
 			stringTable: null,
 			errors: decls.errors,
 			info,
-			lowerResult: givenLowerResult,
+			lowerResult: keepSideTables ? lowerResult : givenLowerResult,
+			...(keepSideTables ? { loweredPrograms: progs } : {}),
 		};
 	}
 	const { funcDecls, globalInitFn, boundaryMeta } = decls;
@@ -390,7 +395,8 @@ export function compileWasmModule(programs, checker, options) {
 	return {
 		...buildModuleResult(mod, globalInitFn, facade, options),
 		info,
-		lowerResult: givenLowerResult,
+		lowerResult: keepSideTables ? lowerResult : givenLowerResult,
+		...(keepSideTables ? { loweredPrograms: progs } : {}),
 	};
 }
 

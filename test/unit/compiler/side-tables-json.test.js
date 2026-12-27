@@ -1,0 +1,362 @@
+// GoFront test suite — `keepSideTables` and the parity serializer
+//
+// `compileFiles`, `compileDir` and `compileWasm` accept `{ keepSideTables: true }`
+// and return each package's side tables (`parsedPrograms`, `loweredPrograms`,
+// `info`, `lowerResult`) without changing any output; `test/unit/side-tables-json.js`
+// serializes them deterministically so the Go parity stages can diff the same
+// format byte-for-byte.
+
+import { join } from "node:path";
+import {
+	compileDir,
+	compileFiles,
+	compileWasm,
+} from "../../../src/compiler.js";
+import { LowerResult } from "../../../src/lower/lower-result.js";
+import { Info } from "../../../src/typechecker/info.js";
+import { assert, assertEqual, section, test, withTempDir } from "../helpers.js";
+import { serializeSideTables } from "../side-tables-json.js";
+
+const MAIN_WITH_SUB = {
+	"main.go": `package main
+
+import "./sub"
+
+func Answer() int { return sub.Answer() }
+`,
+	"sub/sub.go": `package sub
+
+func Answer() int { return 42 }
+`,
+};
+
+section("keepSideTables — compileFiles");
+
+test("compileFiles returns sideTables per package in build order", () => {
+	withTempDir(MAIN_WITH_SUB, (dir) => {
+		const res = compileFiles([join(dir, "main.go")], {
+			outputDir: dir,
+			keepSideTables: true,
+		});
+		assert(Array.isArray(res.sideTables), "sideTables is an array");
+		assertEqual(res.sideTables.length, 2, "the dependency and the package");
+		assertEqual(res.sideTables[0].pkgName, "sub", "dependencies come first");
+		assertEqual(res.sideTables[1].pkgName, "main", "the package comes last");
+		for (const entry of res.sideTables) {
+			assert(
+				Array.isArray(entry.parsedPrograms) && entry.parsedPrograms.length > 0,
+				`${entry.pkgName}: parsedPrograms`,
+			);
+			assert(
+				Array.isArray(entry.loweredPrograms) &&
+					entry.loweredPrograms.length > 0,
+				`${entry.pkgName}: loweredPrograms`,
+			);
+			assert(entry.info instanceof Info, `${entry.pkgName}: info shell`);
+			assert(
+				entry.lowerResult instanceof LowerResult,
+				`${entry.pkgName}: lowerResult`,
+			);
+		}
+	});
+});
+
+test("parsedPrograms keep the checked originals", () => {
+	withTempDir(MAIN_WITH_SUB, (dir) => {
+		const res = compileFiles([join(dir, "main.go")], {
+			outputDir: dir,
+			keepSideTables: true,
+		});
+		const own = res.sideTables.at(-1);
+		for (const p of res.programs)
+			assert(
+				own.parsedPrograms.includes(p),
+				"the checked program is handed out by identity",
+			);
+		assert(
+			own.loweredPrograms !== own.parsedPrograms,
+			"lowering runs on a copy, not the originals",
+		);
+		assert(
+			own.loweredPrograms[0] !== own.parsedPrograms[0],
+			"lowered nodes are fresh shells",
+		);
+	});
+});
+
+test("a dependency reached twice appears once", () => {
+	withTempDir(
+		{
+			"main.go": `package main
+
+import (
+	"./a"
+	"./b"
+)
+
+func Sum() int { return a.Answer() + b.Answer() }
+`,
+			"a/a.go": `package a
+
+import "../sub"
+
+func Answer() int { return sub.Answer() }
+`,
+			"b/b.go": `package b
+
+import "../sub"
+
+func Answer() int { return sub.Answer() * 2 }
+`,
+			"sub/sub.go": `package sub
+
+func Answer() int { return 42 }
+`,
+		},
+		(dir) => {
+			const res = compileFiles([join(dir, "main.go")], {
+				outputDir: dir,
+				keepSideTables: true,
+			});
+			const names = res.sideTables.map((entry) => entry.pkgName);
+			assertEqual(
+				names.filter((n) => n === "sub").length,
+				1,
+				"the diamond dependency is deduplicated",
+			);
+			assertEqual(names.at(-1), "main", "the package comes last");
+			assert(names.length >= 4, "sub, a, b and main all appear");
+		},
+	);
+});
+
+test("sideTables is absent without the flag", () => {
+	withTempDir(MAIN_WITH_SUB, (dir) => {
+		const res = compileFiles([join(dir, "main.go")], { outputDir: dir });
+		assertEqual(res.sideTables, undefined, "no flag, no side tables");
+	});
+});
+
+test("keepSideTables does not change output or pollute cache entries", () => {
+	withTempDir(MAIN_WITH_SUB, (dir) => {
+		const files = [join(dir, "main.go")];
+		const plain = compileFiles(files, { outputDir: dir });
+		const kept = compileFiles(files, { outputDir: dir, keepSideTables: true });
+		const plain2 = compileFiles(files, { outputDir: dir });
+		assertEqual(kept.js, plain.js, "the kept compile emits the same JS");
+		assertEqual(plain2.js, plain.js, "a later normal build is unchanged");
+		assertEqual(plain2.sideTables, undefined, "the later build stays clean");
+		assertEqual(kept.wat, plain.wat, "the kept compile emits the same WAT");
+	});
+});
+
+section("keepSideTables — compileDir");
+
+test("compileDir returns sideTables", () => {
+	withTempDir(MAIN_WITH_SUB, (dir) => {
+		const res = compileDir(dir, { outputDir: dir, keepSideTables: true });
+		assert(Array.isArray(res.sideTables), "sideTables is an array");
+		assertEqual(
+			res.sideTables.at(-1).pkgName,
+			"main",
+			"the package comes last",
+		);
+		assert(
+			res.sideTables.some((entry) => entry.pkgName === "sub"),
+			"the dependency is included",
+		);
+	});
+});
+
+section("keepSideTables — compileWasm");
+
+const WASM_SRC = `package main
+
+func add(a ...int) int {
+	s := 0
+	for _, v := range a {
+		s += v
+	}
+	return s
+}
+
+//export run
+func run() int { return add(1, 2, 3) }
+`;
+
+test("compileWasm returns the real lowerResult and loweredPrograms", () => {
+	const res = compileWasm(WASM_SRC, { keepSideTables: true });
+	assert(res.wasm instanceof Uint8Array, "the module compiled");
+	assert(Array.isArray(res.sideTables), "sideTables is an array");
+	const entry = res.sideTables.at(-1);
+	assert(
+		entry.lowerResult instanceof LowerResult,
+		"the module's real LowerResult",
+	);
+	assert(
+		Array.isArray(entry.loweredPrograms) && entry.loweredPrograms.length > 0,
+		"the lowered programs",
+	);
+	assert(
+		Array.isArray(entry.parsedPrograms) && entry.parsedPrograms.length > 0,
+		"the checked programs",
+	);
+	const plain = compileWasm(WASM_SRC, {});
+	assertEqual(
+		Buffer.from(res.wasm).toString("hex"),
+		Buffer.from(plain.wasm).toString("hex"),
+		"the side tables change no output",
+	);
+});
+
+test("compileWasm has no sideTables without the flag", () => {
+	const res = compileWasm(WASM_SRC, {});
+	assertEqual(res.sideTables, undefined, "no flag, no side tables");
+});
+
+section("side-tables-json serializer");
+
+test("serialization is byte-identical across five runs", () => {
+	withTempDir(MAIN_WITH_SUB, (dir) => {
+		const res = compileFiles([join(dir, "main.go")], {
+			outputDir: dir,
+			keepSideTables: true,
+		});
+		const first = serializeSideTables(res.sideTables);
+		for (let i = 0; i < 4; i++)
+			assertEqual(serializeSideTables(res.sideTables), first, `run ${i + 2}`);
+	});
+});
+
+test("keys are <file>#<ordinal>:<kind> and carry no temp-dir paths", () => {
+	withTempDir(MAIN_WITH_SUB, (dir) => {
+		const res = compileFiles([join(dir, "main.go")], {
+			outputDir: dir,
+			keepSideTables: true,
+		});
+		const json = serializeSideTables(res.sideTables);
+		assert(!json.includes(dir), "temp-dir paths never leak");
+		const doc = JSON.parse(json);
+		assert(doc.packages.length === 2, "one section per package");
+		for (const pkg of doc.packages) {
+			for (const map of [pkg.parsed, pkg.lowered]) {
+				assert(Object.keys(map).length > 0, `${pkg.pkgName}: entries exist`);
+				for (const key of Object.keys(map))
+					assert(
+						/^[A-Za-z0-9_.-]+#\d+:[A-Za-z][A-Za-z0-9_]*$/.test(key),
+						`key ${key} is <file>#<ordinal>:<kind>`,
+					);
+			}
+		}
+	});
+});
+
+test("same-kind nodes get unique keys", () => {
+	const ident = (name) => ({ kind: "Ident", name });
+	const program = {
+		kind: "Program",
+		_filename: "main.go",
+		decls: [ident("a"), ident("b"), ident("c")],
+	};
+	const doc = JSON.parse(
+		serializeSideTables([
+			{ pkgName: "main", parsedPrograms: [program], loweredPrograms: [] },
+		]),
+	);
+	const parsed = doc.packages[0].parsed;
+	// The root `Program` is #1; the three Idents follow in decl order.
+	assert(parsed["main.go#2:Ident"], "first Ident keyed");
+	assert(parsed["main.go#3:Ident"], "second Ident keyed distinctly");
+	assert(parsed["main.go#4:Ident"], "third Ident keyed distinctly");
+});
+
+test("templ hidden nodes are serialized", () => {
+	const hidden = (node, name, value) =>
+		Object.defineProperty(node, name, {
+			value,
+			enumerable: false,
+			writable: true,
+			configurable: true,
+		});
+	// `expr` is skipped when `exprs` already lists it; a lone `expr` is walked.
+	const withExprs = { kind: "TemplExpr" };
+	hidden(withExprs, "exprs", [{ kind: "Ident", name: "listed" }]);
+	hidden(withExprs, "expr", { kind: "Ident", name: "skipped" });
+	const withExpr = { kind: "TemplExpr" };
+	hidden(withExpr, "expr", { kind: "Ident", name: "walked" });
+	const withFor = { kind: "TemplFor" };
+	hidden(withFor, "forStmt", { kind: "ForStmt" });
+	const program = {
+		kind: "Program",
+		_filename: "page.templ",
+		decls: [withExprs, withExpr, withFor],
+	};
+	const doc = JSON.parse(
+		serializeSideTables([
+			{ pkgName: "main", parsedPrograms: [program], loweredPrograms: [] },
+		]),
+	);
+	// Pre-order: Program #1; withExprs #2, its `exprs` list #3 (the hidden
+	// `expr` is skipped because `exprs` already lists it); withExpr #4, its
+	// lone hidden `expr` #5; withFor #6, its hidden `forStmt` #7.
+	const parsed = doc.packages[0].parsed;
+	assert(parsed["page.templ#3:Ident"], "the exprs list is walked");
+	assert(
+		parsed["page.templ#4:TemplExpr"],
+		"expr is skipped when exprs lists it (withExpr lands at #4, not #5)",
+	);
+	assert(parsed["page.templ#5:Ident"], "a lone hidden expr is walked");
+	assert(parsed["page.templ#7:ForStmt"], "the hidden forStmt is walked");
+});
+
+test("a real templ template serializes deterministically", () => {
+	withTempDir(
+		{
+			"page.templ": `package main
+
+templ page() {
+	<span>{ 1 + 2 }</span>
+	for _, v := range []int{1, 2} {
+		<span>{ v }</span>
+	}
+}
+`,
+		},
+		(dir) => {
+			const res = compileFiles([join(dir, "page.templ")], {
+				outputDir: dir,
+				keepSideTables: true,
+			});
+			const json = serializeSideTables(res.sideTables);
+			assert(json.length > 0, "the template serializes");
+			assertEqual(serializeSideTables(res.sideTables), json, "deterministic");
+		},
+	);
+});
+
+test("BigInt, rational and complex constants serialize", () => {
+	withTempDir(
+		{
+			"main.go": `package main
+
+import "fmt"
+
+const big = 9223372036854775807
+const half = 0.5
+const cx = 1 + 2i
+
+func main() { fmt.Println(big, half, cx) }
+`,
+		},
+		(dir) => {
+			const res = compileFiles([join(dir, "main.go")], {
+				outputDir: dir,
+				keepSideTables: true,
+			});
+			const json = serializeSideTables(res.sideTables);
+			assert(json.includes("9223372036854775807"), "the BigInt constant");
+			assert(json.includes("0.5"), "the rational constant");
+			assert(json.includes("(1 + 2i)"), "the complex constant");
+		},
+	);
+});

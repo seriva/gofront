@@ -35,7 +35,6 @@ const EXEMPT = {
 			"src/typechecker/stdlib/{core,extended}.js",
 			"collapsed into stdlib/index.js",
 		],
-		["test/unit/side-tables-json.js", "created by v3.0.0 01-prep/01 Task 6"],
 		["test/perf/cli-speed.js", "created by v3.0.0 08-release/01 Task 10"],
 	],
 	"plans/v1.9.0/compiler-shrinking-plan.md": [
@@ -119,10 +118,7 @@ const EXEMPT = {
 		["src/backend/js/stdlib/binary.js", "removed by a task"],
 		["src/backend/wasm/stdlib/packages.js", "removed by a task"],
 	],
-	"plans/v3.0.0/01-prep/01-side-tables-scaffolding-plan.md": [
-		["test/unit/side-tables-json.js", "created by Task 6"],
-		["test/unit/compiler/side-tables-json.test.js", "created by Task 6"],
-	],
+	"plans/v3.0.0/01-prep/01-side-tables-scaffolding-plan.md": [],
 	"plans/v3.0.0/01-prep/02-js-checker-side-tables-plan.md": [],
 	"plans/v3.0.0/01-prep/03-js-lowering-and-backend-side-tables-plan.md": [],
 	"plans/v3.0.0/01-prep/04-go-workspace-and-daemon-plan.md": [
@@ -135,7 +131,6 @@ const EXEMPT = {
 	"plans/v3.0.0/01-prep/05-dual-compiler-harness-and-ci-plan.md": [
 		["test/unit/compiler/go-bridge.test.js", "created by 01-prep/04 Task 3"],
 		["test/unit/go-divergences.js", "created by 01-prep/04 Task 4"],
-		["test/unit/side-tables-json.js", "created by 01-prep/01 Task 6"],
 	],
 	"plans/v3.0.0/02-frontend/01-tokens-and-ast-plan.md": [
 		["scripts/check-go-layers.js", "created by 01-prep/04 Task 3"],
@@ -240,14 +235,6 @@ const EXEMPT = {
 		[
 			"test/perf/frontend-speed.js",
 			"created by 03-checker/02 Task 13, retired by Task 4",
-		],
-		[
-			"test/unit/side-tables-json.js",
-			"created by 01-prep/01 Task 6, deleted by Task 1",
-		],
-		[
-			"test/unit/compiler/side-tables-json.test.js",
-			"created by 01-prep/01 Task 6, deleted by Task 1",
 		],
 		[
 			"test/unit/compiler/go-bridge.test.js",

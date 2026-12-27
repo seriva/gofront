@@ -89,6 +89,7 @@ import {
 } from "./link/wasm.js";
 import {
 	boxedGlobalNames,
+	cloneAst,
 	elementAddressTypes,
 	LowerResult,
 	prepareLoweredPrograms,
@@ -1410,6 +1411,10 @@ export function compileFiles(files, options = {}) {
 		attachSourceMap(merged, outputDir);
 	}
 
+	const sideTables = options.keepSideTables
+		? collectSideTables(preambles, unit, pkgKey, pkgName)
+		: undefined;
+
 	return {
 		pkgName,
 		target: pkgTarget,
@@ -1448,7 +1453,33 @@ export function compileFiles(files, options = {}) {
 		get summary() {
 			return cache ? unitSummary(unit) : undefined;
 		},
+		...(sideTables ? { sideTables } : {}),
 	};
+}
+
+// The side tables of a build in deterministic order: every dependency's
+// entries first (dependencies before their importers, deduplicated by package
+// key), then the package itself.  Preambles without entries (stdlib markers,
+// bundled chunks) are skipped; only `keepSideTables` compiles carry them.
+function collectSideTables(preambles, unit, pkgKey, pkgName) {
+	const seen = new Set();
+	const out = [];
+	const add = (entry) => {
+		if (!entry || seen.has(entry.pkgKey)) return;
+		seen.add(entry.pkgKey);
+		out.push(entry);
+	};
+	for (const preamble of preambles)
+		for (const entry of preamble.sideTables ?? []) add(entry);
+	add({
+		pkgKey,
+		pkgName,
+		parsedPrograms: unit.parsedPrograms ?? unit.rootPrograms,
+		loweredPrograms: unit.rootPrograms,
+		info: unit.info,
+		lowerResult: unit.lowerResult,
+	});
+	return out;
 }
 
 // The `.d.ts` files the package's `js:` imports name.
@@ -1588,7 +1619,15 @@ function compileOwnUnit(ctx) {
 	for (const w of checker.warnings) log.warn(w);
 
 	// ── Code generation ───────────────────────────────────────────
-	const rootPrograms = [...programs, ...codecs];
+	const parsedPrograms = [...programs, ...codecs];
+	// `keepSideTables` hands the side tables out: lowering runs on a structural
+	// copy so the checked originals stay pristine (never clone *after* checking —
+	// cloned nodes would miss the checker's `._type` annotations).  Normal builds
+	// pay no cloning cost.
+	const keepSideTables = Boolean(options.keepSideTables);
+	const rootPrograms = keepSideTables
+		? cloneAst(parsedPrograms)
+		: parsedPrograms;
 	// The in-place lowering passes run here, once, before the unit is stored
 	// (and possibly frozen); code generation only reads the result.
 	const isStrict = Boolean(options.strict || pkgTarget === "both");
@@ -1645,6 +1684,7 @@ function compileOwnUnit(ctx) {
 		emitter,
 		info: checker.info,
 		lowerResult,
+		...(keepSideTables ? { parsedPrograms } : {}),
 		chunk: {
 			js: emitTarget === "wasm" ? wasmMarker(pkgName) : userMarker(link.key),
 			sourceFiles: programs.map((p) => p._path),
@@ -1815,5 +1855,20 @@ export function compileWasm(source, options = {}) {
 	}
 
 	if (res?.wasm) validateWasm(res.wasm);
-	return { ...res, errors: [] };
+	const out = { ...res, errors: [] };
+	if (options.keepSideTables && res.wasm) {
+		// The module's own lowering record and programs: compileWasmModule does
+		// not call `lower()` through the link path, so it hands them back here.
+		out.sideTables = [
+			{
+				pkgKey: null,
+				pkgName: checker.pkgName,
+				parsedPrograms: [ast],
+				loweredPrograms: res.loweredPrograms ?? [],
+				info: res.info,
+				lowerResult: res.lowerResult,
+			},
+		];
+	}
+	return out;
 }
