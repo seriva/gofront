@@ -118,7 +118,6 @@ const EXEMPT = {
 		["src/backend/js/stdlib/binary.js", "removed by a task"],
 		["src/backend/wasm/stdlib/packages.js", "removed by a task"],
 	],
-	"plans/v3.0.0/01-prep/01-side-tables-scaffolding-plan.md": [],
 	"plans/v3.0.0/01-prep/02-js-checker-side-tables-plan.md": [],
 	"plans/v3.0.0/01-prep/03-js-lowering-and-backend-side-tables-plan.md": [],
 	"plans/v3.0.0/01-prep/04-go-workspace-and-daemon-plan.md": [
