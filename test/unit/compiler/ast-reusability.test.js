@@ -1,11 +1,12 @@
 // GoFront test suite — cached ASTs survive consecutive builds untouched
 
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { CodeGen } from "../../../src/backend/js/index.js";
 import { compileWasmModule } from "../../../src/backend/wasm/index.js";
 import {
 	clearParseCache,
 	compileDir,
+	compileFiles,
 	freezePackageCache,
 	freezeParseCache,
 	PackageCache,
@@ -1278,4 +1279,58 @@ test("the synthetic merged checker threads its Info through the WASM seam", () =
 	assert(res.wasm instanceof Uint8Array, "the module compiled");
 	assert(res.info === checker.info, "the merged checker's Info is threaded");
 	assert(res.info instanceof Info, "it is an Info shell");
+});
+
+test("finishStdlibJs forwards each unit's info and lowerResult into CodeGen", () => {
+	withTempDir(
+		{
+			"main.go": `package main
+
+import "./sub"
+
+func Answer() int { return sub.Answer() }
+`,
+			"sub/sub.go": `package sub
+
+func Answer() int { return 42 }
+`,
+		},
+		(dir) => {
+			const seen = [];
+			const origGenerateAll = CodeGen.prototype.generateAll;
+			CodeGen.prototype.generateAll = function (...args) {
+				seen.push({
+					pkgName: this.checker?.pkgName ?? null,
+					info: this.info,
+					lowerResult: this.lowerResult,
+				});
+				return origGenerateAll.apply(this, args);
+			};
+			let res;
+			try {
+				res = compileFiles([join(dir, "main.go")], {
+					outputDir: dir,
+					keepSideTables: true,
+					packageCache: new PackageCache(),
+				});
+			} finally {
+				CodeGen.prototype.generateAll = origGenerateAll;
+			}
+			const byPkg = new Map(res.sideTables.map((e) => [e.pkgName, e]));
+			assertEqual(seen.length, 2, "both dependency and entry ran CodeGen");
+			for (const call of seen) {
+				const unit = byPkg.get(call.pkgName);
+				assert(unit !== undefined, `unexpected package ${call.pkgName}`);
+				assert(
+					call.info === unit.info && call.info instanceof Info,
+					`${call.pkgName}: CodeGen receives the unit's Info`,
+				);
+				assert(
+					call.lowerResult === unit.lowerResult &&
+						call.lowerResult instanceof LowerResult,
+					`${call.pkgName}: CodeGen receives the unit's LowerResult`,
+				);
+			}
+		},
+	);
 });

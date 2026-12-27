@@ -256,6 +256,22 @@ test("verify passes on unchanged output", () => {
 	});
 });
 
+test("in-process unit writes invalidate the verify read cache", () => {
+	withTempDir({}, (dir) => {
+		const path = join(dir, "snap.json");
+		const e1 = entry({ artifacts: { js: sha256("v1") } });
+		const e2 = entry({ artifacts: { js: sha256("v2") } });
+		const store1 = {};
+		const store2 = {};
+		outputSnapshotStep("record", path, e1, store1);
+		writeUnitSection(store1, path);
+		outputSnapshotStep("verify", path, e1);
+		outputSnapshotStep("record", path, e2, store2);
+		writeUnitSection(store2, path);
+		outputSnapshotStep("verify", path, e2);
+	});
+});
+
 test("a changed byte fails verify naming file, test, ordinal and artifact", () => {
 	withTempDir({}, (dir) => {
 		const path = join(dir, "snap.json");
@@ -427,6 +443,26 @@ test("example snapshot record and verify pass on unchanged output", () => {
 					hash: sha256("wasm"),
 				},
 			],
+			{},
+		);
+	});
+});
+
+test("in-process example writes invalidate the verify read cache", () => {
+	withTempDir({}, (dir) => {
+		const path = join(dir, "snap.json");
+		const key = "example/simple/unminified/app.js";
+		const h1 = sha256("v1");
+		const h2 = sha256("v2");
+		writeExamplesSection({ [key]: h1 }, path);
+		exampleSnapshotStep("verify", path, key, h1, {});
+		writeExamplesSection({ [key]: h2 }, path);
+		exampleSnapshotStep("verify", path, key, h2, {});
+		snapshotPhase(
+			"verify",
+			path,
+			"example/simple/unminified/",
+			[{ key, hash: h2 }],
 			{},
 		);
 	});

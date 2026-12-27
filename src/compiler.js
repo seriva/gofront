@@ -1163,7 +1163,19 @@ function compileMixedXTest(
 		external,
 	});
 	if (!driverSource) {
-		return { ...externalDep, pkgName, target: pkgTarget };
+		return {
+			...externalDep,
+			pkgName,
+			target: pkgTarget,
+			...(options.keepSideTables
+				? {
+						sideTables: dedupeSideTables(
+							internalDep.sideTables,
+							externalDep.sideTables,
+						),
+					}
+				: {}),
+		};
 	}
 	const driverAst = parseMemoryDriver(driverSource, pkgTarget, fromDir);
 	const syntheticDeps = new Map([
@@ -1177,7 +1189,20 @@ function compileMixedXTest(
 		isDependency: false,
 		syntheticDeps,
 	});
-	return { ...driverRes, pkgName, target: pkgTarget };
+	return {
+		...driverRes,
+		pkgName,
+		target: pkgTarget,
+		...(options.keepSideTables
+			? {
+					sideTables: dedupeSideTables(
+						internalDep.sideTables,
+						externalDep.sideTables,
+						driverRes.sideTables,
+					),
+				}
+			: {}),
+	};
 }
 
 export function compileFiles(files, options = {}) {
@@ -1457,29 +1482,35 @@ export function compileFiles(files, options = {}) {
 	};
 }
 
+// Merges side-table arrays in order, deduplicating by `pkgKey`.
+function dedupeSideTables(...lists) {
+	const seen = new Set();
+	const out = [];
+	for (const list of lists) {
+		for (const entry of list ?? []) {
+			if (!entry || seen.has(entry.pkgKey)) continue;
+			seen.add(entry.pkgKey);
+			out.push(entry);
+		}
+	}
+	return out;
+}
+
 // The side tables of a build in deterministic order: every dependency's
 // entries first (dependencies before their importers, deduplicated by package
 // key), then the package itself.  Preambles without entries (stdlib markers,
 // bundled chunks) are skipped; only `keepSideTables` compiles carry them.
 function collectSideTables(preambles, unit, pkgKey, pkgName) {
-	const seen = new Set();
-	const out = [];
-	const add = (entry) => {
-		if (!entry || seen.has(entry.pkgKey)) return;
-		seen.add(entry.pkgKey);
-		out.push(entry);
-	};
-	for (const preamble of preambles)
-		for (const entry of preamble.sideTables ?? []) add(entry);
-	add({
-		pkgKey,
-		pkgName,
-		parsedPrograms: unit.parsedPrograms ?? unit.rootPrograms,
-		loweredPrograms: unit.rootPrograms,
-		info: unit.info,
-		lowerResult: unit.lowerResult,
-	});
-	return out;
+	return dedupeSideTables(...preambles.map((p) => p.sideTables), [
+		{
+			pkgKey,
+			pkgName,
+			parsedPrograms: unit.parsedPrograms ?? unit.rootPrograms,
+			loweredPrograms: unit.rootPrograms,
+			info: unit.info,
+			lowerResult: unit.lowerResult,
+		},
+	]);
 }
 
 // The `.d.ts` files the package's `js:` imports name.
@@ -1841,10 +1872,15 @@ export function compileWasm(source, options = {}) {
 		return { wasm: null, errors };
 	}
 
+	// `keepSideTables` hands out the checked original as `parsedPrograms`:
+	// emission lowers in place, so pass a structural copy into
+	// `compileWasmModule`.  Normal builds pay no cloning cost.
+	const lowerAst = options.keepSideTables ? cloneAst(ast) : ast;
+
 	// Freeze before emission so the WASM backend cannot write to the AST.
-	freezeAstIfEnabled(ast);
+	freezeAstIfEnabled(lowerAst);
 	const res = asInternalError(() =>
-		loadWasmBackend().compileWasmModule([ast], checker, {
+		loadWasmBackend().compileWasmModule([lowerAst], checker, {
 			...rest,
 			exportAll: rest.exportAll ?? true,
 		}),

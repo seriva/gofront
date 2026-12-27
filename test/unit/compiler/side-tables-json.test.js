@@ -14,7 +14,15 @@ import {
 } from "../../../src/compiler.js";
 import { LowerResult } from "../../../src/lower/lower-result.js";
 import { Info } from "../../../src/typechecker/info.js";
-import { assert, assertEqual, section, test, withTempDir } from "../helpers.js";
+import {
+	assert,
+	assertEqual,
+	Lexer,
+	Parser,
+	section,
+	test,
+	withTempDir,
+} from "../helpers.js";
 import { serializeSideTables } from "../side-tables-json.js";
 
 const MAIN_WITH_SUB = {
@@ -212,6 +220,166 @@ test("compileWasm returns the real lowerResult and loweredPrograms", () => {
 test("compileWasm has no sideTables without the flag", () => {
 	const res = compileWasm(WASM_SRC, {});
 	assertEqual(res.sideTables, undefined, "no flag, no side tables");
+});
+
+test("compileWasm keeps parsedPrograms pristine and distinct from loweredPrograms", () => {
+	const res = compileWasm(WASM_SRC, { keepSideTables: true });
+	const entry = res.sideTables[0];
+	const parsed = entry.parsedPrograms[0];
+	const lowered = entry.loweredPrograms[0];
+	assert(parsed !== lowered, "lowering runs on a clone, not parsedPrograms");
+	const parsedAdd = parsed.decls.find((d) => d.name === "add");
+	const loweredAdd = lowered.decls.find((d) => d.name === "add");
+	assertEqual(
+		parsedAdd.params[0].variadic,
+		true,
+		"parsed param stays variadic",
+	);
+	assertEqual(
+		loweredAdd.params[0].variadic,
+		false,
+		"lowered param is desugared",
+	);
+	assertEqual(
+		loweredAdd.params[0].type.kind,
+		"SliceType",
+		"lowered param type becomes SliceType",
+	);
+	const parsedCall = parsed.decls.find((d) => d.name === "run").body.stmts[0]
+		.values[0];
+	const loweredCall = lowered.decls.find((d) => d.name === "run").body.stmts[0]
+		.values[0];
+	assertEqual(parsedCall.args.length, 3, "parsed call keeps its 3 arguments");
+	assertEqual(
+		loweredCall.args[0].kind,
+		"CompositeLit",
+		"lowered call packs variadic arguments into a slice",
+	);
+});
+
+test("compileWasm keeps generic parsedPrograms unmutated by monomorphisation", () => {
+	const src = `package main
+
+func id[T any](x T) T { return x }
+
+//export run
+func run() int { return id(7) }
+`;
+	const ast = new Parser(
+		new Lexer(src, "main.go").tokenize(),
+		"main.go",
+		src,
+	).parse();
+	const res = compileWasm(src, { ast, keepSideTables: true });
+	const entry = res.sideTables[0];
+	assert(
+		entry.parsedPrograms[0] === ast,
+		"caller-supplied ast identity is preserved in parsedPrograms",
+	);
+	assert(
+		entry.loweredPrograms[0] !== ast,
+		"loweredPrograms uses a distinct clone",
+	);
+	assertEqual(
+		entry.parsedPrograms[0].decls.map((d) => d.name).join(","),
+		"id,run",
+		"parsed decls keep generic template without monomorphised instances",
+	);
+	assert(
+		entry.loweredPrograms[0].decls.some((d) => d.name === "id$int"),
+		"lowered decls contain the monomorphised instance",
+	);
+});
+
+section("keepSideTables — mixed external tests");
+
+test("compileMixedXTest keeps internal package in sideTables when testDriver returns null", () => {
+	withTempDir(
+		{
+			"p.go": "package p\n\nfunc V() int { return 1 }\n",
+			"p_test.go": "package p_test\n\nfunc helper() int { return 2 }\n",
+		},
+		(dir) => {
+			const res = compileFiles([join(dir, "p.go"), join(dir, "p_test.go")], {
+				outputDir: dir,
+				isTest: true,
+				keepSideTables: true,
+				testDriver: () => null,
+			});
+			assertEqual(
+				res.sideTables.map((e) => e.pkgName).join(","),
+				"p,p_test",
+				"both internal and external test packages appear in sideTables",
+			);
+			for (const entry of res.sideTables) {
+				assert(entry.info instanceof Info, `${entry.pkgName}: info`);
+				assert(
+					entry.lowerResult instanceof LowerResult,
+					`${entry.pkgName}: lowerResult`,
+				);
+				assert(
+					entry.parsedPrograms[0] !== entry.loweredPrograms[0],
+					`${entry.pkgName}: parsedPrograms distinct from loweredPrograms`,
+				);
+			}
+		},
+	);
+});
+
+test("compileMixedXTest deduplicates shared deps when testDriver returns null", () => {
+	withTempDir(
+		{
+			"sub/sub.go": "package sub\n\nfunc N() int { return 3 }\n",
+			"p.go": `package p
+
+import "./sub"
+
+func V() int { return sub.N() }
+`,
+			"p_test.go": `package p_test
+
+import "./sub"
+
+func helper() int { return sub.N() }
+`,
+		},
+		(dir) => {
+			const res = compileFiles([join(dir, "p.go"), join(dir, "p_test.go")], {
+				outputDir: dir,
+				isTest: true,
+				keepSideTables: true,
+				testDriver: () => null,
+			});
+			assertEqual(
+				res.sideTables.map((e) => e.pkgName).join(","),
+				"sub,p,p_test",
+				"shared dependency is kept once before p and p_test",
+			);
+		},
+	);
+});
+
+test("compileMixedXTest keeps internal package even if custom testDriver omits it", () => {
+	withTempDir(
+		{
+			"p.go": "package p\n\nfunc V() int { return 1 }\n",
+			"p_test.go": "package p_test\n\nfunc Helper() int { return 2 }\n",
+		},
+		(dir) => {
+			const res = compileFiles([join(dir, "p.go"), join(dir, "p_test.go")], {
+				outputDir: dir,
+				isTest: true,
+				keepSideTables: true,
+				testDriver: () =>
+					`package gofront_testmain\n\nimport _ "./__gofront_xtest_ext__"\n\nfunc main() {}\n`,
+			});
+			assertEqual(
+				res.sideTables.map((e) => e.pkgName).join(","),
+				"p,p_test,gofront_testmain",
+				"internal, external, and driver packages all appear in sideTables",
+			);
+		},
+	);
 });
 
 section("side-tables-json serializer");

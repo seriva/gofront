@@ -139,7 +139,8 @@ function recordEntry(store, entry) {
 }
 
 function loadSnapshotUnitAt(path) {
-	if (snapshotUnitCache.has(path)) return snapshotUnitCache.get(path);
+	const key = resolve(path);
+	if (snapshotUnitCache.has(key)) return snapshotUnitCache.get(key);
 	let doc;
 	try {
 		doc = JSON.parse(readFileSync(path, "utf8"));
@@ -154,7 +155,7 @@ function loadSnapshotUnitAt(path) {
 			`GOFRONT_OUTPUT_SNAPSHOT=verify: the snapshot file ${path} has no unit section. Run GOFRONT_OUTPUT_SNAPSHOT=record first.`,
 		);
 	}
-	snapshotUnitCache.set(path, unit);
+	snapshotUnitCache.set(key, unit);
 	return unit;
 }
 
@@ -286,6 +287,7 @@ export function writeSnapshotSection(
 	const tmp = `${path}.${process.pid}.tmp`;
 	writeFileSync(tmp, `${JSON.stringify(sortKeysDeep(doc), null, 2)}\n`);
 	renameSync(tmp, path);
+	snapshotUnitCache.delete(resolve(path));
 }
 
 // Flushes recorded entries into the snapshot file.  Direct file runs reach

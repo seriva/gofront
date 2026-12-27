@@ -28,7 +28,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -151,7 +151,8 @@ const examplesSectionCache = new Map();
 // The `examples` section of the snapshot file, read once per path; a missing
 // file or section fails with instructions to record first.
 function loadExamplesSectionAt(path) {
-	if (examplesSectionCache.has(path)) return examplesSectionCache.get(path);
+	const key = resolve(path);
+	if (examplesSectionCache.has(key)) return examplesSectionCache.get(key);
 	let doc;
 	try {
 		doc = JSON.parse(readFileSync(path, "utf8"));
@@ -166,7 +167,7 @@ function loadExamplesSectionAt(path) {
 			`GOFRONT_OUTPUT_SNAPSHOT=verify: the snapshot file ${path} has no examples section. Run GOFRONT_OUTPUT_SNAPSHOT=record first.`,
 		);
 	}
-	examplesSectionCache.set(path, examples);
+	examplesSectionCache.set(key, examples);
 	return examples;
 }
 
@@ -273,6 +274,7 @@ export function writeExamplesSection(entries, path = exampleSnapshotPath()) {
 	const tmp = `${path}.${process.pid}.tmp`;
 	writeFileSync(tmp, `${JSON.stringify(sortKeysDeep(doc), null, 2)}\n`);
 	renameSync(tmp, path);
+	examplesSectionCache.delete(resolve(path));
 }
 
 function main() {
