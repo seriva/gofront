@@ -90,7 +90,7 @@ Baseline commit: `main` `383e69e2` (tag `2.3.0`, 2026-12-26; originally audited 
   - Files: `test/unit/helpers.js`, `test/unit/worker.js`, `test/unit/run.js`, `scripts/run-test-tail.js`, `test/unit/compiler/runner.test.js`, `test/unit/compiler/fast-tier.test.js`, `test/unit/cli/toolchain.test.js`, `test/unit/compiler/plan-paths.test.js` (narrow combined `{freeze-ast,output-snapshot,side-tables-json}.test.js` `EXEMPT` glob to `{freeze-ast,side-tables-json}.test.js`)
   - Test: `test/unit/compiler/output-snapshot.test.js` (using an isolated `GOFRONT_OUTPUT_SNAPSHOT_FILE`: `record` writes deterministic hashes; unchanged `verify` passes; a changed byte fails `verify` naming file, test, ordinal, and artifact; missing snapshot file and invalid mode fail with clear messages)
   - Done when: `GOFRONT_OUTPUT_SNAPSHOT=record npm test && GOFRONT_OUTPUT_SNAPSHOT=verify npm test` passes with zero hash diffs and `npm run check` passes
-- [ ] Task 2: Add `GOFRONT_OUTPUT_SNAPSHOT=record|verify` to `scripts/build-examples.js` (preserving the `unit` section)
+- [x] Task 2: Add `GOFRONT_OUTPUT_SNAPSHOT=record|verify` to `scripts/build-examples.js` (preserving the `unit` section)
   - Files: `scripts/build-examples.js`
   - Test: `test/unit/compiler/output-snapshot.test.js` (example snapshot `record` + `verify` on a temp snapshot file passes unchanged, fails on a mutated byte naming the example and file, and preserves an existing `unit` section)
   - Done when: `GOFRONT_OUTPUT_SNAPSHOT=record npm run build && GOFRONT_OUTPUT_SNAPSHOT=verify npm run build` passes and `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` still passes

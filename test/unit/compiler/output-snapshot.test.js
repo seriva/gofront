@@ -12,11 +12,22 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+	collectAppArtifacts,
+	collectDirArtifacts,
+	exampleSnapshotMode,
+	exampleSnapshotPath,
+	exampleSnapshotStep,
+	hashFile,
+	snapshotPhase,
+	writeExamplesSection,
+} from "../../../scripts/build-examples.js";
+import {
 	assert,
 	assertContains,
 	assertEqual,
 	assertThrows,
 	outputSnapshotMode,
+	outputSnapshotPath,
 	outputSnapshotStep,
 	section,
 	snapshotArtifacts,
@@ -316,6 +327,259 @@ test("an invalid mode fails with a clear error listing the valid modes", () => {
 	}
 	assertThrows(
 		() => outputSnapshotStep("bogus", "/nonexistent/snap.json", entry(), {}),
+		"record",
+	);
+});
+
+section("Output snapshot — example builds");
+
+// The example builds hash every emitted artifact of both the unminified
+// `example/<name>/app.*` compile and the minified `gofront build` output,
+// keyed by `example/<name>/<unminified|minified>/<relPath>`, in the same
+// snapshot file as the unit section.  These tests drive the seam directly
+// with isolated snapshot files, so they never touch the real cache.
+
+test("the examples snapshot path matches the unit harness path", () => {
+	assertEqual(exampleSnapshotPath(), outputSnapshotPath());
+});
+
+test("hashFile digests a file's bytes", () => {
+	withTempDir({ "f.txt": "bundle" }, (dir) => {
+		assertEqual(hashFile(join(dir, "f.txt")), sha256("bundle"));
+	});
+});
+
+test("collectAppArtifacts hashes sorted app.* files and skips the rest", () => {
+	withTempDir(
+		{
+			"app.js": "bundle",
+			"app.wasm": "wasm-bytes",
+			"index.html": "<html>",
+			"src/main.go": "package main",
+		},
+		(dir) => {
+			const arts = collectAppArtifacts(dir, "example/x/unminified/");
+			assertEqual(
+				arts.map((a) => a.key).join(","),
+				"example/x/unminified/app.js,example/x/unminified/app.wasm",
+			);
+			assertEqual(arts[0].hash, sha256("bundle"));
+			assertEqual(arts[1].hash, sha256("wasm-bytes"));
+		},
+	);
+});
+
+test("collectDirArtifacts walks recursively with sorted rel paths", () => {
+	withTempDir(
+		{
+			"app.js": "bundle",
+			"index.html": "<html>",
+			"sub/app.wasm": "wasm",
+		},
+		(dir) => {
+			const arts = collectDirArtifacts(dir, "example/x/minified/");
+			assertEqual(
+				arts.map((a) => a.key).join(","),
+				"example/x/minified/app.js,example/x/minified/index.html,example/x/minified/sub/app.wasm",
+			);
+			assertEqual(arts[2].hash, sha256("wasm"));
+		},
+	);
+});
+
+test("example snapshot record and verify pass on unchanged output", () => {
+	withTempDir({}, (dir) => {
+		const path = join(dir, "snap.json");
+		const store = {};
+		snapshotPhase(
+			"record",
+			path,
+			"example/simple/unminified/",
+			[
+				{
+					key: "example/simple/unminified/app.js",
+					hash: sha256("bundle"),
+				},
+				{
+					key: "example/simple/unminified/app.wasm",
+					hash: sha256("wasm"),
+				},
+			],
+			store,
+		);
+		writeExamplesSection(store, path);
+		const doc = JSON.parse(readFileSync(path, "utf8"));
+		assertEqual(
+			doc.examples["example/simple/unminified/app.js"],
+			sha256("bundle"),
+		);
+		snapshotPhase(
+			"verify",
+			path,
+			"example/simple/unminified/",
+			[
+				{
+					key: "example/simple/unminified/app.js",
+					hash: sha256("bundle"),
+				},
+				{
+					key: "example/simple/unminified/app.wasm",
+					hash: sha256("wasm"),
+				},
+			],
+			{},
+		);
+	});
+});
+
+test("a mutated example artifact fails verify naming the example and file", () => {
+	withTempDir({}, (dir) => {
+		const path = join(dir, "snap.json");
+		const store = {};
+		exampleSnapshotStep(
+			"record",
+			path,
+			"example/simple/unminified/app.js",
+			sha256("bundle"),
+			store,
+		);
+		writeExamplesSection(store, path);
+		let message = "";
+		try {
+			exampleSnapshotStep(
+				"verify",
+				path,
+				"example/simple/unminified/app.js",
+				sha256("changed"),
+				{},
+			);
+		} catch (e) {
+			message = e.message;
+		}
+		assert(message !== "", "verify must fail on a changed byte");
+		assertContains(message, "example/simple");
+		assertContains(message, "app.js");
+	});
+});
+
+test("a recorded example artifact that disappeared fails verify", () => {
+	withTempDir({}, (dir) => {
+		const path = join(dir, "snap.json");
+		const store = {};
+		snapshotPhase(
+			"record",
+			path,
+			"example/simple/unminified/",
+			[
+				{
+					key: "example/simple/unminified/app.js",
+					hash: sha256("bundle"),
+				},
+				{
+					key: "example/simple/unminified/app.wasm",
+					hash: sha256("wasm"),
+				},
+			],
+			store,
+		);
+		writeExamplesSection(store, path);
+		let message = "";
+		try {
+			snapshotPhase(
+				"verify",
+				path,
+				"example/simple/unminified/",
+				[
+					{
+						key: "example/simple/unminified/app.js",
+						hash: sha256("bundle"),
+					},
+				],
+				{},
+			);
+		} catch (e) {
+			message = e.message;
+		}
+		assert(message !== "", "verify must fail on a disappeared artifact");
+		assertContains(message, "app.wasm");
+		assertContains(message, "<absent>");
+	});
+});
+
+test("writing the examples section preserves the existing unit section", () => {
+	withTempDir(
+		{
+			"snap.json": JSON.stringify({
+				unit: { "./a.test.js": { "a test": { 0: { js: sha256("a") } } } },
+			}),
+		},
+		(dir) => {
+			const path = join(dir, "snap.json");
+			writeExamplesSection(
+				{ "example/simple/unminified/app.js": sha256("bundle") },
+				path,
+			);
+			const doc = JSON.parse(readFileSync(path, "utf8"));
+			assertEqual(doc.unit["./a.test.js"]["a test"]["0"].js, sha256("a"));
+			assertEqual(
+				doc.examples["example/simple/unminified/app.js"],
+				sha256("bundle"),
+			);
+		},
+	);
+});
+
+test("example verify without a snapshot file fails with record instructions", () => {
+	withTempDir({}, (dir) => {
+		assertThrows(
+			() =>
+				exampleSnapshotStep(
+					"verify",
+					join(dir, "gone.json"),
+					"example/simple/unminified/app.js",
+					sha256("x"),
+					{},
+				),
+			"GOFRONT_OUTPUT_SNAPSHOT=record",
+		);
+	});
+});
+
+test("example verify on a file without an examples section fails clearly", () => {
+	withTempDir({ "snap.json": JSON.stringify({ unit: {} }) }, (dir) => {
+		assertThrows(
+			() =>
+				exampleSnapshotStep(
+					"verify",
+					join(dir, "snap.json"),
+					"example/simple/unminified/app.js",
+					sha256("x"),
+					{},
+				),
+			"no examples section",
+		);
+	});
+});
+
+test("an invalid example snapshot mode fails listing the valid modes", () => {
+	const prev = process.env.GOFRONT_OUTPUT_SNAPSHOT;
+	process.env.GOFRONT_OUTPUT_SNAPSHOT = "bogus";
+	try {
+		assertThrows(() => exampleSnapshotMode(), "record");
+		assertThrows(() => exampleSnapshotMode(), "verify");
+	} finally {
+		if (prev === undefined) delete process.env.GOFRONT_OUTPUT_SNAPSHOT;
+		else process.env.GOFRONT_OUTPUT_SNAPSHOT = prev;
+	}
+	assertThrows(
+		() =>
+			exampleSnapshotStep(
+				"bogus",
+				"/nonexistent/snap.json",
+				"example/simple/unminified/app.js",
+				sha256("x"),
+				{},
+			),
 		"record",
 	);
 });
