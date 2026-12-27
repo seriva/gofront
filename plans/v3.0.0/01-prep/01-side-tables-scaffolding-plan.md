@@ -1,7 +1,7 @@
 # JS Side Tables — Part 1: Snapshot, Freeze Guard & Serializer Scaffolding — Design Plan
 
 **Version:** v3.0.0  
-**Status:** In Progress  
+**Status:** Completed (2026-12-27)  
 **Base branch:** main  
 **Related:** Split from the original monolithic JS side-tables plan (user decision 2026-12-20: do the side-table refactor in JS before the Go port). Runs after v2.3.0 ([05-hardening-plan.md](../../v2.3.0/05-hardening-plan.md), [06-hardening-2-plan.md](../../v2.3.0/06-hardening-2-plan.md), and [07-runtime-speed-size-plan.md](../../v2.3.0/07-runtime-speed-size-plan.md) completed; v2.3.0 released at `383e69e2`) and may run in parallel with [04-go-workspace-and-daemon-plan.md](04-go-workspace-and-daemon-plan.md) and [05-dual-compiler-harness-and-ci-plan.md](05-dual-compiler-harness-and-ci-plan.md) (shared file: `test/unit/helpers.js`, see *Invariants*). Prerequisite for [02-js-checker-side-tables-plan.md](02-js-checker-side-tables-plan.md) and [03-js-lowering-and-backend-side-tables-plan.md](03-js-lowering-and-backend-side-tables-plan.md). **Model tier:** Frontier.  
 **Release note:** Internal test-harness and compiler scaffolding with no change in behaviour or output.  
