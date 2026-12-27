@@ -325,6 +325,14 @@ export function compileWasmModule(programs, checker, options) {
 	let progs = Array.isArray(programs) ? programs : [programs];
 	let resolvedChecker = checker;
 
+	// Side-table seams (v3.0.0 scaffolding): the caller's `Info` and
+	// `LowerResult` shells, threaded from the link record or unit through
+	// src/link/wasm.js.  The module's lowering below still builds its own
+	// record for emission; these are what later migrations (01-prep/03) read
+	// and extend.  Nothing reads them yet, so output is unchanged.
+	const info = options.info ?? checker?.info ?? null;
+	const givenLowerResult = options.lowerResult ?? null;
+
 	const genericStructs = options.boundary
 		? exportedGenericStructs(progs)
 		: undefined;
@@ -364,6 +372,8 @@ export function compileWasmModule(programs, checker, options) {
 			facade: null,
 			stringTable: null,
 			errors: decls.errors,
+			info,
+			lowerResult: givenLowerResult,
 		};
 	}
 	const { funcDecls, globalInitFn, boundaryMeta } = decls;
@@ -377,7 +387,11 @@ export function compileWasmModule(programs, checker, options) {
 	);
 	emitModuleBodies(funcDecls, mod);
 	const facade = emitModuleBoundary(mod, boundaryMeta, options);
-	return buildModuleResult(mod, globalInitFn, facade, options);
+	return {
+		...buildModuleResult(mod, globalInitFn, facade, options),
+		info,
+		lowerResult: givenLowerResult,
+	};
 }
 
 // A method as a plain `FuncDecl` with its receiver as the first parameter.

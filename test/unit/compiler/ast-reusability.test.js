@@ -2,6 +2,7 @@
 
 import { resolve } from "node:path";
 import { CodeGen } from "../../../src/backend/js/index.js";
+import { compileWasmModule } from "../../../src/backend/wasm/index.js";
 import {
 	clearParseCache,
 	compileDir,
@@ -10,9 +11,14 @@ import {
 	PackageCache,
 	resetPackageCache,
 } from "../../../src/compiler.js";
-import { lower, prepareLoweredPrograms } from "../../../src/lower/index.js";
+import {
+	LowerResult,
+	lower,
+	prepareLoweredPrograms,
+} from "../../../src/lower/index.js";
 import { cloneAst } from "../../../src/lower/walk.js";
 import { TypeChecker } from "../../../src/typechecker/index.js";
+import { Info } from "../../../src/typechecker/info.js";
 import * as typeTable from "../../../src/typechecker/types.js";
 import {
 	assert,
@@ -1186,4 +1192,90 @@ test("bound assignment targets compile on frozen caches like a cold build", () =
 			"0 5 0 2\n1 12 3\n1 2\n2 7 4 9 1\n2 true\n3 true",
 		);
 	});
+});
+
+section("side-table seams — info and lowerResult thread into the backends");
+
+test("CodeGen carries the side-table shells it is given", () => {
+	const checker = new TypeChecker();
+	// Omitted: the checker's own Info, no LowerResult.
+	const plain = new CodeGen(checker, new Map(), new Set(), {});
+	assert(plain.info === checker.info, "defaults to the checker's Info");
+	assertEqual(plain.lowerResult, null);
+	// No checker at all: both shells stay null.
+	const bare = new CodeGen();
+	assertEqual(bare.info, null);
+	assertEqual(bare.lowerResult, null);
+	// Passed: the shells are carried exactly as given.
+	const info = new Info();
+	const lowerResult = new LowerResult();
+	const given = new CodeGen(checker, new Map(), new Set(), {
+		info,
+		lowerResult,
+	});
+	assert(given.info === info, "the given Info is carried");
+	assert(given.lowerResult === lowerResult, "the given LowerResult is carried");
+});
+
+test("compileWasmModule carries the side-table shells it is given", () => {
+	const source = "package main\nfunc main() { println(1) }\n";
+	// A fresh parse-and-check pair per call: emission rewrites the AST in place.
+	function checkedModule() {
+		const ast = new Parser(
+			new Lexer(source, "main.go").tokenize(),
+			"main.go",
+			source,
+		).parse();
+		const checker = new TypeChecker();
+		checker.target = "wasm";
+		checker.pkgName = "main";
+		assertEqual(checker.check(ast).length, 0, "the program type-checks");
+		return { ast, checker };
+	}
+	const info = new Info();
+	const lowerResult = new LowerResult();
+	const given = checkedModule();
+	const res = compileWasmModule([given.ast], given.checker, {
+		boundary: true,
+		info,
+		lowerResult,
+	});
+	assert(res.wasm instanceof Uint8Array, "the module compiled");
+	assert(WebAssembly.validate(res.wasm), "the module validates");
+	assert(res.info === info, "the given Info is carried");
+	assert(res.lowerResult === lowerResult, "the given LowerResult is carried");
+
+	// Omitted: the checker's own Info and no LowerResult — and the same bytes.
+	const plain = checkedModule();
+	const base = compileWasmModule([plain.ast], plain.checker, {
+		boundary: true,
+	});
+	assert(base.info === plain.checker.info, "defaults to the checker's Info");
+	assertEqual(base.lowerResult, null);
+	assert(
+		Buffer.from(base.wasm).toString("hex") ===
+			Buffer.from(res.wasm).toString("hex"),
+		"the shells change no output",
+	);
+});
+
+test("the synthetic merged checker threads its Info through the WASM seam", () => {
+	// The shape src/link/wasm.js builds for a linked module: a fresh
+	// TypeChecker carrying the merged types and an error sink.
+	const source = "package main\nfunc main() { println(1) }\n";
+	const ast = new Parser(
+		new Lexer(source, "main.go").tokenize(),
+		"main.go",
+		source,
+	).parse();
+	const checker = Object.assign(new TypeChecker(), {
+		target: "wasm",
+		types: new Map(),
+		errors: [],
+	});
+	assertEqual(checker.check(ast).length, 0, "the program type-checks");
+	const res = compileWasmModule([ast], checker, { boundary: true });
+	assert(res.wasm instanceof Uint8Array, "the module compiled");
+	assert(res.info === checker.info, "the merged checker's Info is threaded");
+	assert(res.info instanceof Info, "it is an Info shell");
 });

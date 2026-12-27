@@ -102,7 +102,7 @@ Baseline commit: `main` `383e69e2` (tag `2.3.0`, 2026-12-26; originally audited 
   - Files: `src/typechecker/info.js`, `src/typechecker/index.js`, `src/lower/lower-result.js`, `src/lower/index.js`, `src/compiler.js`, `.sentrux/rules.toml`, `test/unit/compiler/plan-paths.test.js` (remove `src/typechecker/info.js` and `src/lower/lower-result.js` from all `EXEMPT` entries)
   - Test: `test/unit/compiler/freeze-ast.test.js` (or `test/unit/compiler/lower.test.js`: `new TypeChecker().info instanceof Info`, `lower(...) instanceof LowerResult`, exported `LowerResult` keeps all 11 existing fields)
   - Done when: `npm run check` (incl. `scripts/check-layers.js` and Sentrux) and `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` pass
-- [ ] Task 5: Thread `info` and `lowerResult` through `src/link/` into the JS and WASM backend seams
+- [x] Task 5: Thread `info` and `lowerResult` through `src/link/` into the JS and WASM backend seams
   - Files: `src/link/user-js.js`, `src/backend/js/index.js`, `src/link/wasm.js`, `src/backend/wasm/index.js`
   - Test: `test/unit/compiler/ast-reusability.test.js` (verify `CodeGen` and `compileWasmModule` receive `info`/`lowerResult` when passed and keep working with defaults when omitted; `linkWasmUnits` synthetic merged `TypeChecker` threads cleanly)
   - Done when: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`, `GOFRONT_OUTPUT_SNAPSHOT=verify npm run build`, and `npm run check` pass

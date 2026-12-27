@@ -198,6 +198,11 @@ function linkWasmUnits(
 		emitWat,
 		callMain: rootTarget === "wasm",
 		sourceMappingURL,
+		// The synthetic merged checker carries its own Info — the linked
+		// module's side-table home.  The module's lowering builds its own
+		// LowerResult, so no unit shell is threaded here (v3.0.0 scaffolding;
+		// nothing reads them yet).
+		info: checker.info,
 	});
 }
 
