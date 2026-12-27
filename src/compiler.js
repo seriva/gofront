@@ -452,6 +452,55 @@ export function resolveEmbedFiles(programs) {
 	return errors;
 }
 
+// Reads the flag per call (tests flip it in-process) and deep-freezes the
+// ASTs this compile owns when `GOFRONT_FREEZE_AST=1`.  Kept as its own
+// function so the pipeline functions stay branch-free.
+function freezeAstIfEnabled(programs) {
+	if (process.env.GOFRONT_FREEZE_AST === "1") freezeAst(programs);
+}
+
+// Built-ins the guard must not freeze or walk into: `Object.freeze` on a
+// `Uint8Array` view throws, and Maps/Sets/RegExps keep working through their
+// internals.
+const OPAQUE_TYPES = [
+	ArrayBuffer,
+	Map,
+	Set,
+	WeakMap,
+	WeakSet,
+	RegExp,
+	Date,
+	Error,
+];
+
+function isOpaqueBuiltIn(node) {
+	return (
+		ArrayBuffer.isView(node) || OPAQUE_TYPES.some((t) => node instanceof t)
+	);
+}
+
+// Test-only guard (`GOFRONT_FREEZE_AST=1`): deep-freeze a parsed or lowered
+// AST so every pass that still writes to it throws instead of leaking state
+// across builds.  Opaque built-ins are left alone (see `isOpaqueBuiltIn`),
+// and `_`-prefixed keys are not traversed: their values are side tables
+// (embed bytes, `._type` type objects) that point at process-wide singletons
+// which must stay mutable until the side-table migration lands.  Freezing the
+// node itself still blocks every new or updated `._*` write on it.
+export function freezeAst(node, seen = new WeakSet()) {
+	if (!node || typeof node !== "object") return;
+	if (seen.has(node)) return;
+	seen.add(node);
+	if (isOpaqueBuiltIn(node)) return;
+	Object.freeze(node);
+	// Own property names cover the non-enumerable templ keys (`expr`, `exprs`,
+	// `forStmt`, `raw`, `exprError`, `forError`) as well.
+	for (const key of Object.getOwnPropertyNames(node)) {
+		if (key.startsWith("_")) continue;
+		const desc = Object.getOwnPropertyDescriptor(node, key);
+		if (desc && "value" in desc) freezeAst(desc.value, seen);
+	}
+}
+
 // ── Helpers ──────────────────────────────────────────────────
 
 export function gwFilesIn(dir, { includeTests = false } = {}) {
@@ -1516,6 +1565,9 @@ function compileOwnUnit(ctx) {
 	ctx.countCompile();
 	// Importers name a renamed type or value by its declared name.
 	const renamed = new Map([...renamedTypes, ...renamedValues]);
+	// Opt-in guard: freeze before the checker so any AST annotation it writes
+	// throws (the checker still annotates until the side-table migration).
+	freezeAstIfEnabled(programs);
 	const errors = checker.checkAll(programs);
 	const jsonBefore = `${options.jsonBuild.js}${options.jsonBuild.wasm}`;
 	const jsonFlags = { ...options.jsonBuild };
@@ -1540,6 +1592,8 @@ function compileOwnUnit(ctx) {
 	// (and possibly frozen); code generation only reads the result.
 	const isStrict = Boolean(options.strict || pkgTarget === "both");
 	prepareLoweredPrograms(rootPrograms, { strict: isStrict, checker });
+	// Freeze again after lowering so code generation cannot write to the AST.
+	freezeAstIfEnabled(rootPrograms);
 	const link = {
 		key: pkgKey ?? resolve(fromDir),
 		pkgName,
@@ -1730,11 +1784,16 @@ export function compileWasm(source, options = {}) {
 	checker.target = "wasm";
 	checker.pkgName = ast.pkg?.name ?? "main";
 
+	// Opt-in guard, as in compileOwnUnit: freeze before the checker so any AST
+	// annotation it writes throws.
+	freezeAstIfEnabled(ast);
 	const errors = checker.check(ast);
 	if (errors.length > 0) {
 		return { wasm: null, errors };
 	}
 
+	// Freeze before emission so the WASM backend cannot write to the AST.
+	freezeAstIfEnabled(ast);
 	const res = asInternalError(() =>
 		loadWasmBackend().compileWasmModule([ast], checker, {
 			...rest,

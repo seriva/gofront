@@ -125,10 +125,7 @@ const EXEMPT = {
 		["src/typechecker/info.js", "created by Task 4"],
 		["src/lower/lower-result.js", "created by Task 4"],
 		["test/unit/side-tables-json.js", "created by Task 6"],
-		[
-			"test/unit/compiler/{freeze-ast,side-tables-json}.test.js",
-			"created by Tasks 3 and 6",
-		],
+		["test/unit/compiler/side-tables-json.test.js", "created by Task 6"],
 	],
 	"plans/v3.0.0/01-prep/02-js-checker-side-tables-plan.md": [
 		["src/typechecker/info.js", "created by 01-prep/01 Task 4"],
@@ -259,8 +256,8 @@ const EXEMPT = {
 			"created by 01-prep/01 Task 6, deleted by Task 1",
 		],
 		[
-			"test/unit/compiler/{freeze-ast,side-tables-json}.test.js",
-			"created by 01-prep/01 Tasks 3 & 6, deleted by Task 1",
+			"test/unit/compiler/side-tables-json.test.js",
+			"created by 01-prep/01 Task 6, deleted by Task 1",
 		],
 		[
 			"test/unit/compiler/go-bridge.test.js",

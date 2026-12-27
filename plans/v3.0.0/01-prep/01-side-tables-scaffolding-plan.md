@@ -94,7 +94,7 @@ Baseline commit: `main` `383e69e2` (tag `2.3.0`, 2026-12-26; originally audited 
   - Files: `scripts/build-examples.js`
   - Test: `test/unit/compiler/output-snapshot.test.js` (example snapshot `record` + `verify` on a temp snapshot file passes unchanged, fails on a mutated byte naming the example and file, and preserves an existing `unit` section)
   - Done when: `GOFRONT_OUTPUT_SNAPSHOT=record npm run build && GOFRONT_OUTPUT_SNAPSHOT=verify npm run build` passes and `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` still passes
-- [ ] Task 3: Add opt-in `GOFRONT_FREEZE_AST=1` deep-freeze guard to `src/compiler.js` (`compileFiles` and `compileWasm`)
+- [x] Task 3: Add opt-in `GOFRONT_FREEZE_AST=1` deep-freeze guard to `src/compiler.js` (`compileFiles` and `compileWasm`)
   - Files: `src/compiler.js`, `test/unit/compiler/plan-paths.test.js` (narrow `{freeze-ast,side-tables-json}.test.js` `EXEMPT` glob to `side-tables-json.test.js` in both `01-prep/01` and `08-release/03`)
   - Test: `test/unit/compiler/freeze-ast.test.js` (writes onto frozen parsed nodes, non-enumerable templ keys, and `Token` instances throw; cycles, `Uint8Array` `_embedFiles`, and opaque objects do not crash; `GOFRONT_FREEZE_AST=1` causes `compileFiles` and `compileWasm` to throw on checker AST mutation; flag unset leaves ASTs unfrozen)
   - Done when: `node test/unit/run.js compiler/freeze-ast.test.js` passes, `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` passes, and `npm run check` passes
