@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [01-tokens-and-ast-plan.md](01-tokens-and-ast-plan.md). Prerequisite for [03-stdlib-type-tables-plan.md](03-stdlib-type-tables-plan.md), [09-dts-parser-plan.md](09-dts-parser-plan.md), and Stage `03-checker` (`internal/checker`). Ports `src/typechecker/types.js` lines 1–52, 426–1472 (`Scope`/`PackageScope` at 1473–1697 go to `03-checker/01`; host/registry tables at 53–425 go to `02-frontend/03`). Re-audited 2026-12-26 on `383e69e2` (+15L shift after line 375 from `07-runtime-speed-size` adding 13 `NATIVES`). Includes the `.d.ts` and built-in namespace marks required by `02-frontend/03` & `02-frontend/09` (`Promise`, `Namespace` incl. `Scope`/`Dictionary`/`BuiltinPath`/`Simd`/`Nullable`, `Interface` incl. `Fields`/`UnionText`/`ElemType`/`IsTypedArray`/`IsOpen`/`Excluded`, `Union`/`UnionTerm`, `Basic.Alias`/`HostAny`, `Nullable` across `Basic`/`Func`/`Slice`/`Promise`/`Tuple`/`Namespace`, `Func.HostFunc`/`Dts`/`MinArgs`/`Ns`, `Builtin`, `DotImportMessage`, `AliasArg`). **Model tier:** Qwen4.  
+**Related:** Follows [01-tokens-and-ast-plan.md](01-tokens-and-ast-plan.md). Prerequisite for [03-stdlib-type-tables-plan.md](03-stdlib-type-tables-plan.md), [09-dts-parser-plan.md](09-dts-parser-plan.md), and Stage `03-checker` (`internal/checker`). Ports `src/typechecker/types.js` lines 1–52, 426–1472 (`Scope`/`PackageScope` at 1473–1697 go to `03-checker/01`; host/registry tables at 53–425 go to `02-frontend/03`). Re-audited 2026-12-26 on `383e69e2` (+15L shift after line 375 from `07-runtime-speed-size` adding 13 `NATIVES`) and reviewed 2026-12-27 on `8548a7f9` (`types.js` unchanged). Includes the `.d.ts` and built-in namespace marks required by `02-frontend/03` & `02-frontend/09` (`Promise`, `Namespace` incl. `Scope`/`Dictionary`/`BuiltinPath`/`Simd`/`Nullable`, `Interface` incl. `Fields`/`UnionText`/`ElemType`/`IsTypedArray`/`IsOpen`/`Excluded`, `Union`/`UnionTerm`, `Basic.Alias`/`HostAny`, `Nullable` across `Basic`/`Func`/`Slice`/`Promise`/`Tuple`/`Namespace`, `Func.HostFunc`/`Dts`/`MinArgs`/`Ns`, `Builtin`, `DotImportMessage`, `AliasArg`). **Model tier:** Qwen4.  
 **Release note:** None — internal groundwork for the Go compiler with no user-visible change (the v3.0.0 entry is written by `08-release/03`).  
 
 ---
@@ -49,7 +49,7 @@ Baseline commit: `main` `383e69e2` (tag `2.3.0`, 2026-12-26; original probes on 
 ### 1. Architecture & Design Decisions (Pinned Contracts)
 
 #### A. `internal/types`
-`internal/types` imports nothing from `internal/ast`. One Go struct per JS type `kind`, fields mirroring the JS object's properties as `src/typechecker/` and `src/dts-parser.js` build them; `Kind()` returns the JS string.
+`internal/types` imports nothing from `internal/ast`. One Go struct per JS type `kind`, fields mirroring the JS object's properties as `src/typechecker/` and `src/dts-parser.js` build them; `Kind()` returns the JS string. **All 19 concrete types MUST implement `Type` with pointer receivers (`func (*T) Kind() string`, `func (*T) typeNode()`)** so every `Type` value is a comparable pointer safe as a Go map key (`printing map[Type]bool`, `seen map[Type]bool`, `seen map[typePair]bool`) — a value receiver on a struct with slice fields panics at runtime on map insert.
 ```go
 package types
 
@@ -75,6 +75,13 @@ type Type interface {
 // Builtin{Name string}   AliasArg{Type Type}   Generic{Name string; Underlying Type; DeclID any}
 // Namespace{Name, Scope string; Members, Types *jscompat.OrderedMap[string, Type]; Kinds *jscompat.OrderedMap[string, string]; DtsType, Dictionary, Simd, Nullable bool; Extends []string; Bases []*Namespace; ValueType Type; Pkg, BuiltinPath string}
 
+// Helper result structs for multi-field JS returns:
+type SignalInfo struct { Kind string; Elem Type }
+type FieldStep struct { Name string; Type Type; IsPtr bool }
+type FieldDepthInfo struct { Depth, Count int }
+type FieldEntry struct { Name string; Type Type }
+type BasicTypeEntry struct { Name string; Type *Basic }
+
 var (
 	INT, INT8, INT16, INT32, INT64, UINT, UINT8, UINT16, UINT32, UINT64 *Basic
 	FLOAT32, FLOAT64, COMPLEX64, COMPLEX128, STRING, BOOL, ANY, DECLARED_ANY, TAINTED_ANY, VOID, NIL, COMPARABLE *Basic
@@ -83,29 +90,36 @@ var (
 	ERROR *Interface
 	UNTYPED_INT, UNTYPED_FLOAT, UNTYPED_STRING, UNTYPED_BOOL, UNTYPED_RUNE, UNTYPED_COMPLEX *Untyped
 )
-// uintptr stays unexported. BASIC_TYPES, SIZED_INT_NAMES, SIZED_FLOAT_NAMES,
-// CMP_OPS, LOG_OPS are ordered slices plus lookup helpers.
+// uintptr stays unexported. BASIC_TYPES ([]BasicTypeEntry), SIZED_INT_NAMES, SIZED_FLOAT_NAMES,
+// CMP_OPS, LOG_OPS are ordered slices plus lookup helpers: BasicType(name string) (*Basic, bool),
+// IsCmpOp(op string) bool, IsLogOp(op string) bool.
 
 type TypeCheckError struct { File string; Line, Col int; Message, Hint, Source string }
-func (e *TypeCheckError) Error() string // the exact JS message format (src/typechecker/types.js:15-44)
+func (e *TypeCheckError) Error() string // exact JS format (src/typechecker/types.js:15-44); Col <= 0 defaults to 1
 type UnsupportedError struct { Message string }
 func (e *UnsupportedError) Error() string
 ```
-Functions (Go names are the JS names exported, e.g. `typeStr` → `TypeStr`; signatures follow the JS parameters, JS option objects become parameters):
-- Predicates (`src/typechecker/types.js:534-820`): `IsNumeric`, `IsInteger`, `IsFloat`, `IsString`, `IsBool`, `Is64BitInt`, `Is64BitUnsigned`, `UnderlyingOf` (≤32 named hops), `TypedArrayConstructorForElem`, `IsTypedArraySlice`, `IsComplex`, `IsPlainBoxUnderlying`, `IsComplex64`, `IsComplexOrNumeric`, `IsAny`, `SignalOf`, `CallsSignalGet`, `AnyKind`, `MentionsTypeParam`, `IsNil`, `IsVoid`, `IsPointer`, `IsArray`, `IsUntyped`, `DefaultType`.
-- Printing & messages (`:826-955`, `:1414-1442`): `DotImportMessage`, `TypeStr` (using a per-call `printing map[Type]bool` instead of JS's module-global `const printing = new Set()` at `:826`, keeping it race-free under `go test -race`), `DisplayTypeName`, `DeclaredName`, `SuffixPackageName`, `LOCAL_TYPE_SUFFIX`.
-- Identity & copy (`:957-1175`): `Identical(a, b Type, ignoreTags bool) bool`, `CopyType(t Type) Type` (pure shallow clone clearing `PromotedMethods = nil` on copied `*Struct`, matching JS's `WeakMap` non-sharing invariant; callers assign any extra fields on the returned copy).
-- Promotion (`:1176-1373`, `:1395-1413`, `:1453-1472`): `IsAmbiguousPromotion`, `PromotesMethod(s *Struct, name string) (promoted, known bool)` (tri-state matching JS `null | boolean` at `:1192-1196`), `AmbiguousPromotions` (reading `Struct.PromotedMethods`), `EmbeddedFieldName` (reads `StructField.EmbeddedName` then `Type`, never AST), `IsPromotedStructField`, `PromotedFieldPath`, `FieldDepth`, `IsAmbiguousFieldSelector`, `IsMethodPromotedOverField`, `LiveStructFields`, `OwnStructFields`, `SelectsField`, `IsExported`, `CopyFieldOwner` (sets the owner while the struct is still being built, before it is shared), `BlankTypeParamName`, `IteratorYieldParams`.
+Functions (Go names are the JS names exported, e.g. `typeStr` → `TypeStr`; signatures follow the JS parameters, JS option objects become positional parameters):
+- Predicates (`src/typechecker/types.js:522-570,634-670,782-821`): `IsNumeric`, `IsInteger`, `IsFloat`, `IsString`, `IsBool`, `Is64BitInt`, `Is64BitUnsigned`, `UnderlyingOf` (≤32 named hops), `IsComplex`, `IsPlainBoxUnderlying`, `IsComplex64`, `IsComplexOrNumeric`, `IsAny`, `IsNil`, `IsVoid`, `IsPointer` (1 named hop, matching JS), `IsArray` (1 named hop, matching JS), `IsUntyped`, `DefaultType`. `IsComplex`/`IsComplex64` operate on `Type` (`*Basic`, `*Untyped`, and `*Named` via `UnderlyingOf` — no AST `TypeName`/`Ident` fallback since `internal/types` is AST-free).
+- Interop predicates (`:573-584,614-632,674-780`): `TypedArrayConstructorForElem(elem Type) string` (`""` when none), `IsTypedArraySlice`, `SignalOf(t Type) (SignalInfo, bool)`, `CallsSignalGet`, `AnyKind(t Type) string` (`"dynamic"`, `"go"`, `"tainted"`, or `""`), `MentionsTypeParam(t Type, followUnderlying, skipNamedComposite bool) bool`. `typedArrayConstructors` and `signalTypes` stay unexported (matching JS `const`).
+- Printing & messages (`:826-955,1414-1441`): `DotImportMessage`, `TypeStr` (per-call `printing map[Type]bool` threaded into `print_helpers.go` via a `fmtType func(Type) string` callback so `print_helpers.go` compiles and tests before `print.go` exists and stays race-free under `go test -race`), `DisplayTypeName` (replaces only the first `LOCAL_TYPE_SUFFIX` match, matching JS non-global `/__L\d+/`), `DeclaredName`, `SuffixPackageName`, `LOCAL_TYPE_SUFFIX`. Struct field tags in `structParts` format via `jscompat.Stringify(f.Tag)` (matching JS `JSON.stringify(f.tag)`).
+- Copy & method promotion (`:1153-1162,1176-1212`): `CopyType(t Type) Type` (returns `nil` for `nil`; pure shallow clone setting `SubstOf` on `*Named` and clearing `PromotedMethods = nil` on copied `*Struct`, matching JS's `WeakMap` non-sharing invariant; callers assign any extra fields on the returned copy), `IsAmbiguousPromotion`, `PromotesMethod(s *Struct, name string) (promoted, known bool)` (tri-state matching JS `null | boolean`: `s == nil || s.PromotedMethods == nil` → `(false, false)`; non-nil empty map → `(false, true)`), `AmbiguousPromotions`, `EmbeddedFieldName` (reads `StructField.EmbeddedName` first, else unwraps one `*Pointer` on `Type` and reads the `Name` field of any named concrete `Type`, never AST).
+- Identity (`:957-1149,1163-1167`): `Identical(a, b Type, ignoreTags bool) bool`. `identity.go` defines `identicalSeen{ignoreTags bool; eq func(a, b Type) bool}` and structural helpers (`isAnyLike`, `funcResults`, `structFieldList` calling `EmbeddedFieldName`, `sameList`, `declOf`, `identicalNamed`, `sameTag`, `identicalStruct`, `identicalInterface`, `identicalFunc`) so `identity.go` compiles and tests before `identity_shape.go` wires `identicalIn` + `Identical` and pair cycle tracking.
+- Field promotion & utilities (`:1217-1369,1395-1397,1406-1411,1453-1461`): `IsPromotedStructField`, `PromotedFieldPath(exprType Type, name string) []FieldStep`, `FieldDepth(s *Struct, name string) (FieldDepthInfo, bool)`, `IsAmbiguousFieldSelector`, `IsMethodPromotedOverField`, `LiveStructFields(s *Struct) []FieldEntry`, `OwnStructFields(s *Struct) []FieldEntry`, `SelectsField`, `IsExported` (`unicode.IsUpper` on first rune, matching JS `/^\p{Lu}/u`), `CopyFieldOwner` (sets the owner while the struct is still being built, before it is shared), `BlankTypeParamName`, `IteratorYieldParams(t Type) ([]Type, bool)` (0-param `func(yield func() bool)` returns `(nil/empty, true)` vs non-iterator `(nil, false)`).
 
 ### 2. Invariants & Safety Bounds
-- Layer 8; `internal/types` never imports `internal/ast` (may import `internal/jscompat` at layer 8 for ordered maps).
+- Layer 8; `internal/types` never imports `internal/ast` (imports `internal/jscompat` at layer 8 for ordered maps/sets and `jscompat.Stringify`).
+- All 19 concrete `Type` structs use pointer receivers so `Type` is always a comparable map key.
+- Nil `OrderedMap`/`OrderedSet` fields (`Struct.Fields`/`Methods`/`FieldOwner`, `Interface.Methods`) are treated as empty everywhere so zero-valued structs never nil-deref.
+- `Struct.StructFields != nil` (not `len(s.StructFields) > 0`) mirrors JS `Array.isArray(st._structFields)` / `t._structFields ?? ...` so empty `struct{}` (`[]StructField{}`) is distinguished from synthetic structs lacking a declared field list (`nil`).
 - Go maps are lookup-only; field/method lists and tables keep JS insertion/source order (`01-prep/04` *Deterministic output*).
 - Singleton package-level types are never mutated after `init`; `TypeStr` allocates its `printing` cycle map per call (zero shared mutable state under `-race`).
 
 ### 3. Edge Cases & Error Handling
 - `UnderlyingOf` stops after 32 named hops so recursive aliases/defined types cannot loop infinitely.
-- `Identical` tracks a seen pair set for recursive types; unions and type-set embeds are never identical.
-- `TypeCheckError.Error()` handles omitted file, omitted line, hint, caret alignment, and missing source line identically to JS.
+- `Identical` tracks a seen pair set for recursive types; `Identical(nil, VOID, false)` is `true`; `Array.HasSize` distinguishes `[...]int` (`HasSize: false`) from `[0]int` (`Size: 0, HasSize: true`); `SIMD`/`Builtin`/`AliasArg` match only by pointer equality (`a == b`); unions and type-set embeds are never identical.
+- `TypeStr`: `Array` with `HasSize: false` prints `[...]T`, `HasSize: true` prints `[N]T`; `*Func` always prints a return type (`void` when empty) without `...`, whereas interface-method `signatureStr` prints `...` for variadic and omits `void`; `SIMD`/`Builtin`/`AliasArg` print `"?"`.
+- `TypeCheckError.Error()` handles omitted file (`File == ""`), omitted line (`Line <= 0`), `Col <= 0` defaulting to `1` (preventing negative `strings.Repeat` panic and matching JS `col || undefined` → `?? 1`), hint, caret alignment, and missing/out-of-range source line identically to JS.
 
 ---
 
@@ -113,55 +127,55 @@ Functions (Go names are the JS names exported, e.g. `typeStr` → `TypeStr`; sig
 
 Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01-prep/04` *Go package pattern*).
 
-- [ ] Task 1: `Type` interface and one struct per JS kind (19 kinds incl. `Namespace` with `Scope`, `Interface` with `Fields`/`UnionText`/`ElemType`/`IsTypedArray`/`IsOpen`/`Excluded`, `Union`/`UnionTerm`, `Named`/`Generic` with `DeclID`, `AliasArg`, `Builtin`, `SIMD`, `Shared`, plus `.d.ts`/built-in marks `Nullable`, `Dts`, `Dictionary`, `BuiltinPath`, `Simd`, `Blank`, and `Struct.PromotedMethods`)
+- [ ] Task 1: `Type` interface (pointer receivers on all 19 concrete structs) and helper structs (`StructField`, `PromotedMethod`, `Union`, `UnionTerm`, `SignalInfo`, `FieldStep`, `FieldDepthInfo`, `FieldEntry`, `BasicTypeEntry`), incl. `Namespace` with `Scope`, `Interface` with `Fields`/`UnionText`/`ElemType`/`IsTypedArray`/`IsOpen`/`Excluded`, `Named`/`Generic` with `DeclID`, `AliasArg`, `Builtin`, `SIMD`, `Shared`, `.d.ts`/built-in marks (`Nullable`, `Dts`, `Dictionary`, `BuiltinPath`, `Simd`, `Blank`), and `Struct.PromotedMethods`
   - Files: `internal/types/types.go`
-  - Test: `internal/types/types_test.go` (`Kind()` string of every struct; `Interface` methods keep insertion order; `Namespace` ordered members/types)
+  - Test: `internal/types/types_test.go` (`Kind()` string of every struct; every concrete `Type` usable as a `map[Type]bool` key without panic; `Interface` methods keep insertion order; `Namespace` ordered members/types)
   - Done when: `go test -v ./internal/types` passes
-- [ ] Task 2: singletons and basic tables (`BASIC_TYPES`, `SIZED_*_NAMES`, `COMPARABLE` as `*Basic`, `CMP_OPS`, `LOG_OPS`, `ERROR` as `*Interface`)
+- [ ] Task 2: singletons and basic tables (`BASIC_TYPES`/`BasicType`, `SIZED_*_NAMES`, `COMPARABLE` as `*Basic`, `CMP_OPS`/`IsCmpOp`, `LOG_OPS`/`IsLogOp`, `ERROR` as `*Interface`, unexported `uintptr`)
   - Files: `internal/types/universe.go`
-  - Test: `internal/types/universe_test.go` (`BYTE == UINT8`, `RUNE == INT32` by pointer; `COMPARABLE.Kind() == "basic"`; `DECLARED_ANY`/`TAINTED_ANY` flags; `UNTYPED_RUNE` base `int` + `Rune`; table order)
+  - Test: `internal/types/universe_test.go` (`BYTE == UINT8`, `RUNE == INT32` by pointer; `COMPARABLE.Kind() == "basic"`; `DECLARED_ANY`/`TAINTED_ANY` flags; `UNTYPED_RUNE` base `int` + `Rune`; table order and lookup helpers)
   - Done when: `go test -v ./internal/types` passes
-- [ ] Task 3: `TypeCheckError` and `UnsupportedError`
+- [ ] Task 3: `TypeCheckError` and `UnsupportedError` (`src/typechecker/types.js:15-52`)
   - Files: `internal/types/errors.go`
-  - Test: `internal/types/errors_test.go` (exact `Error()` text for file/no file, line/no line, hint, context line with caret, missing source line)
+  - Test: `internal/types/errors_test.go` (exact `Error()` text for file/no file, line/no line, `Col == 0` defaulting to `1` without panic, hint, context line with caret, missing/out-of-range source line)
   - Done when: `go test -v ./internal/types` passes
-- [ ] Task 4: numeric/kind predicates, `UnderlyingOf`, `DefaultType` (`src/typechecker/types.js:522-570,634-673,782-820`)
+- [ ] Task 4: numeric/kind predicates, `UnderlyingOf`, `DefaultType` (`src/typechecker/types.js:522-570,634-670,782-821`)
   - Files: `internal/types/predicates.go`
-  - Test: `internal/types/predicates_test.go` (each predicate on basic, untyped, named-over-basic, pointer; `UnderlyingOf` stops after 32 hops)
+  - Test: `internal/types/predicates_test.go` (each predicate on basic, untyped, named-over-basic, pointer; `UnderlyingOf` stops after 32 hops; `IsComplex`/`IsComplex64` on cyclic `*Named`; `IsPointer`/`IsArray` single named hop; `DefaultType` incl. `UNTYPED_RUNE` → `RUNE`)
   - Done when: `go test -v ./internal/types` passes
-- [ ] Task 5: TypedArray & Signal interop predicates (`TYPED_ARRAY_CONSTRUCTORS`, `TypedArrayConstructorForElem`, `IsTypedArraySlice`, `SIGNAL_TYPES`, `SignalOf`, `CallsSignalGet`; `:573-589,614-633,674-718`, ~85 JS LOC)
+- [ ] Task 5: TypedArray & Signal interop predicates (`typedArrayConstructors`, `TypedArrayConstructorForElem`, `IsTypedArraySlice`, `signalTypes`, `SignalOf`, `CallsSignalGet`; `:573-584,614-632,674-712`, ~85 JS LOC)
   - Files: `internal/types/interop.go`
-  - Test: `internal/types/interop_test.go` (`[]float32` → `Float32Array`, `[]float64` stays plain, named element through a defined type, `SignalOf`/`CallsSignalGet`)
+  - Test: `internal/types/interop_test.go` (`[]float32` → `"Float32Array"`, `[]float64` → `""`, named element through a defined type, `SignalOf`/`CallsSignalGet` direct, embedded via pointer/value, shadowed by own `Get`, ambiguous promotion)
   - Done when: `go test -v ./internal/types` passes
-- [ ] Task 6: `AnyKind` and `MentionsTypeParam` (`:719-781`, ~63 JS LOC)
+- [ ] Task 6: `AnyKind` and `MentionsTypeParam` (`:719-780`, ~62 JS LOC)
   - Files: `internal/types/interop_any.go`
-  - Test: `internal/types/interop_any_test.go` (`AnyKind` results across `any`/defined empty interfaces/`HostAny`, `MentionsTypeParam` nested types)
+  - Test: `internal/types/interop_any_test.go` (`AnyKind` results across `ANY`/`DECLARED_ANY`/`TAINTED_ANY`/`HostAny`/empty & defined empty interfaces; `MentionsTypeParam` on nested/cyclic types, `followUnderlying`, `skipNamedComposite`, nil vs empty `StructFields`)
   - Done when: `go test -v ./internal/types` passes
-- [ ] Task 7: `TypeStr` part helpers with per-call `printing map[Type]bool` (`literalTypeStr`, `structParts`, `interfaceParts`, `unionParts`, `signatureStr`; `:826-897`, ~72 JS LOC)
+- [ ] Task 7: `TypeStr` part helpers with per-call `printing map[Type]bool` and `fmtType func(Type) string` callback (`literalTypeStr`, `structParts` using `jscompat.Stringify`, `interfaceParts`, `unionParts`, `signatureStr`; `:826-891`, ~66 JS LOC)
   - Files: `internal/types/print_helpers.go`
-  - Test: `internal/types/print_helpers_test.go` (recursive struct/interface cycle guard, concurrent `-race` safety)
+  - Test: `internal/types/print_helpers_test.go` (recursive struct/interface cycle guard, tag quoting via `jscompat.Stringify`, empty vs nil `StructFields`, variadic & void-result `signatureStr`, concurrent `-race` safety)
   - Done when: `go test -race -v ./internal/types` passes
-- [ ] Task 8: `DotImportMessage`, `TypeStr`, `DisplayTypeName`, `DeclaredName`, `SuffixPackageName`, `LOCAL_TYPE_SUFFIX` (`:898-955,1414-1442`, ~87 JS LOC)
+- [ ] Task 8: `DotImportMessage`, `TypeStr`, `DisplayTypeName`, `DeclaredName`, `SuffixPackageName`, `LOCAL_TYPE_SUFFIX` (`:898-955,1414-1441`, ~85 JS LOC)
   - Files: `internal/types/print.go`
-  - Test: `internal/types/print_test.go` (every kind incl. `untyped rune`, `basic.Alias`, `gofront/` prefix stripping, `Name__L<n>` locals, blank `TypeParam` `"_"`, `DotImportMessage`; expected strings taken from running JS `typeStr` on the same types)
+  - Test: `internal/types/print_test.go` (every kind incl. `untyped rune`, `Array` `HasSize` false vs `0`, `Func` vs interface method, `SIMD`/`Builtin`/`AliasArg` → `"?"`, `basic.Alias` `gofront/` prefix stripping, `Name__L<n>` single-replace locals, blank `TypeParam` `"_"`, `DotImportMessage`; expected strings verified against JS `typeStr`)
   - Done when: `go test -v ./internal/types` passes
-- [ ] Task 9: `Identical` structural helpers (`isAnyLike`, `funcResults`, `structFieldList`, `declOf` via `DeclID`, `identicalNamed`, `sameTag`, `identicalStruct`, `identicalInterface`, `identicalFunc`; `src/typechecker/types.js:957-1083`, ~120 JS LOC)
-  - Files: `internal/types/identity.go`
-  - Test: `internal/types/identity_test.go` (named vs structural using `DeclID`, anonymous structs/interfaces, `ignoreTags`, func params/returns/variadic)
-  - Done when: `go test -v ./internal/types` passes
-- [ ] Task 10: `Identical` top-level dispatch & shape comparison (`identicalShape` incl. `Namespace.Scope`, `identicalIn`, `Identical`, seen-pair cycle tracking, `ignoreTags`, unions/type-set embeds never identical; `src/typechecker/types.js:1084-1152,1163-1175`, ~85 JS LOC)
-  - Files: `internal/types/identity_shape.go`
-  - Test: `internal/types/identity_test.go` (`Namespace.Scope`, recursive types via the seen map, untyped `Rune` flag, unions/type-set embeds never identical)
-  - Done when: `go test -v ./internal/types` passes
-- [ ] Task 11: `CopyType(t Type) Type`, method promotion (`IsAmbiguousPromotion`, `PromotesMethod(s, name) (promoted, known bool)`, `AmbiguousPromotions`, `EmbeddedFieldName`; `:1153-1215`)
+- [ ] Task 9: `CopyType(t Type) Type` and method promotion (`IsAmbiguousPromotion`, `PromotesMethod(s, name) (promoted, known bool)`, `AmbiguousPromotions`, `EmbeddedFieldName`; `:1153-1162,1176-1212`, ~50 JS LOC; lands before `identity.go` because `structFieldList` calls `EmbeddedFieldName`)
   - Files: `internal/types/methods.go`
-  - Test: `internal/types/methods_test.go` (multi-level and pointer embedding, ambiguous same-depth promotion, tri-state `PromotesMethod` unknown vs false vs true, alias-named embedded field via `EmbeddedName`, `CopyType` clears `PromotedMethods` on copied struct)
+  - Test: `internal/types/methods_test.go` (multi-level and pointer embedding, ambiguous same-depth promotion, tri-state `PromotesMethod` nil map vs non-nil empty map vs promoted method, alias-named embedded field via `EmbeddedName` and `Type` name stripping `.` / `$$`, `CopyType` on `nil`, `*Named` `SubstOf`, `*Struct` clearing `PromotedMethods`, and all other kinds)
   - Done when: `go test -v ./internal/types` passes
-- [ ] Task 12: field promotion path & depth (`declaresField`, `IsPromotedStructField`, `embeddedStructOf`, `PromotedFieldPath`, `promotedFieldDepth`, `FieldDepth`, `IsAmbiguousFieldSelector`, `IsMethodPromotedOverField`; `src/typechecker/types.js:1217-1336`, ~120 JS LOC)
+- [ ] Task 10: `Identical` structural helpers with `identicalSeen{ignoreTags bool; eq func(a, b Type) bool}` (`isAnyLike`, `funcResults`, `structFieldList`, `sameList`, `declOf` via `DeclID`, `identicalNamed`, `sameTag`, `identicalStruct`, `identicalInterface`, `identicalFunc`; `src/typechecker/types.js:957-1082`, ~120 JS LOC)
+  - Files: `internal/types/identity.go`
+  - Test: `internal/types/identity_test.go` (named vs structural using `DeclID` and `$$` fallback, anonymous structs/interfaces incl. embedded fields via `EmbeddedFieldName`, `ignoreTags`, func params/returns/variadic, nil-map safety)
+  - Done when: `go test -v ./internal/types` passes
+- [ ] Task 11: `Identical` top-level dispatch & shape comparison (`identicalShape` incl. `Namespace.Scope` & `Array.HasSize`, `identicalIn` incl. `nil`/`VOID` and seen-pair cycle tracking, `Identical`; `src/typechecker/types.js:1084-1149,1163-1167`, ~72 JS LOC)
+  - Files: `internal/types/identity_shape.go`
+  - Test: `internal/types/identity_test.go` (`Namespace.Scope`, `Array` `HasSize` false vs `0`, `nil` vs `VOID`, `SIMD`/`Builtin`/`AliasArg` pointer-only equality, recursive types via seen-pair map, untyped `Rune` flag, unions/type-set embeds never identical)
+  - Done when: `go test -v ./internal/types` passes
+- [ ] Task 12: field promotion path & depth (`declaresField`, `IsPromotedStructField`, `embeddedStructOf`, `PromotedFieldPath`, `promotedFieldDepth`, `FieldDepth`, `IsAmbiguousFieldSelector`, `IsMethodPromotedOverField`; `src/typechecker/types.js:1217-1330`, ~114 JS LOC)
   - Files: `internal/types/fields.go`
-  - Test: `internal/types/fields_test.go` (`PromotedFieldPath`, `FieldDepth`, ambiguous field selectors, field shadowing a promoted method)
+  - Test: `internal/types/fields_test.go` (`PromotedFieldPath`, `FieldDepth`, nil vs empty `StructFields`, ambiguous field selectors, field shadowing a promoted method and vice versa)
   - Done when: `go test -v ./internal/types` passes
-- [ ] Task 13: struct field listing, export & utility helpers (`LiveStructFields`, `OwnStructFields`, `SelectsField`, `IsExported`, `BlankTypeParamName`, `CopyFieldOwner`, `IteratorYieldParams`; `src/typechecker/types.js:1337-1373,1395-1398,1406-1413,1453-1472`, ~75 JS LOC)
+- [ ] Task 13: struct field listing, export & utility helpers (`LiveStructFields`, `OwnStructFields`, `SelectsField`, `IsExported`, `BlankTypeParamName`, `CopyFieldOwner`, `IteratorYieldParams`; `src/typechecker/types.js:1337-1369,1395-1397,1406-1411,1453-1461`, ~55 JS LOC)
   - Files: `internal/types/fields_helpers.go`
-  - Test: `internal/types/fields_test.go` (`LiveStructFields`/`OwnStructFields`, `SelectsField`, `IsExported`, `BlankTypeParamName`, `CopyFieldOwner`, iterator signatures `func(yield func(K, V) bool)`)
+  - Test: `internal/types/fields_test.go` (`LiveStructFields`/`OwnStructFields`, `SelectsField`, `IsExported` incl. Unicode uppercase & `_`/`__Name`, `BlankTypeParamName`, `CopyFieldOwner`, iterator signatures `func(yield func() bool)` 0-param `(empty, true)` vs `func(yield func(K, V) bool)` vs non-iterator `(nil, false)`)
   - Done when: `go test -race -count=5 -v ./internal/types` and `node scripts/check-go-layers.js` pass
