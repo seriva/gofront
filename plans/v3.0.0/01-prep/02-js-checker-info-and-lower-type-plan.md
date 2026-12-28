@@ -73,7 +73,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; after `01-prep/01` PR #487 merge
 
 ### `Info` Core & Clone/Link Remapping Seams
 
-- [ ] Task 1: Implement `Info` core class, doc-comment mapping table, `_type` accessors (`typeOf`/`setType`), and generic non-mutating remapping helpers
+- [x] Task 1: Implement `Info` core class, doc-comment mapping table, `_type` accessors (`typeOf`/`setType`), and generic non-mutating remapping helpers
   - Files: `src/typechecker/info.js`, `test/unit/compiler/side-tables-json.test.js`
   - Spec:
     - Hold `this.types = new Map()` and enumerate every `Map` field generically via `Object.entries(this)` for `v instanceof Map` so family maps added in `01-prep/04`–`08` participate automatically.

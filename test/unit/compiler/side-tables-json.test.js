@@ -528,3 +528,133 @@ func main() { fmt.Println(big, half, cx) }
 		},
 	);
 });
+
+section("Info side-table core");
+
+const ident = (name) => ({ kind: "Ident", name });
+const intType = { kind: "IntType" };
+const boolType = { kind: "BoolType" };
+const stringType = { kind: "StringType" };
+
+test("typeOf and setType round-trip by node identity", () => {
+	const info = new Info();
+	const node = ident("a");
+	assertEqual(info.typeOf(node), undefined, "an unset node reads undefined");
+	info.setType(node, intType);
+	assert(info.typeOf(node) === intType, "the set type reads back by identity");
+	assertEqual(info.typeOf(null), undefined, "a null node reads undefined");
+	info.setType(null, boolType);
+	assertEqual(info.types.size, 1, "setType(null) is a no-op");
+});
+
+test("cloneWithRemap remaps keys without mutating the original", () => {
+	const info = new Info();
+	const orig = ident("x");
+	const copy = ident("x");
+	const other = ident("other");
+	info.setType(orig, intType);
+	info.setType(other, boolType);
+	const cloned = info.cloneWithRemap(new Map([[orig, copy]]));
+	assert(cloned !== info, "cloneWithRemap allocates a fresh Info");
+	assert(cloned.typeOf(copy) === intType, "the remapped key answers the clone");
+	assert(cloned.typeOf(other) === boolType, "unseen keys copy as-is");
+	assertEqual(
+		info.typeOf(copy),
+		undefined,
+		"the original never learns the copy key",
+	);
+	const plain = info.cloneWithRemap();
+	assert(plain.typeOf(orig) === intType, "without seen, keys copy as-is");
+	cloned.setType(copy, boolType);
+	assertEqual(
+		info.typeOf(copy),
+		undefined,
+		"clone writes stay local to the clone",
+	);
+	assertEqual(info.typeOf(orig), intType, "the original entry is untouched");
+});
+
+test("mergeFrom copies into this, leaves other alone, and survives self-merge", () => {
+	const a = new Info();
+	const b = new Info();
+	const n1 = ident("n1");
+	const n2 = ident("n2");
+	a.setType(n1, intType);
+	b.setType(n2, boolType);
+	b.mergeFrom(a);
+	assert(b.typeOf(n1) === intType, "the merged entry lands in this");
+	assertEqual(a.typeOf(n2), undefined, "merge never writes into other");
+	a.setType(n2, stringType);
+	b.mergeFrom(a);
+	assert(b.typeOf(n2) === stringType, "on collision the merged entry wins");
+	const remapped = ident("remapped");
+	const c = new Info();
+	c.mergeFrom(a, new Map([[n1, remapped]]));
+	assert(c.typeOf(remapped) === intType, "seen replaces the key");
+	assertEqual(c.typeOf(n1), undefined, "a seen key is remapped, not added");
+	a.mergeFrom(a);
+	assert(a.typeOf(n1) === intType, "self-merge keeps entries and terminates");
+	const d = new Info();
+	d.mergeFrom(null);
+	assertEqual(d.types.size, 0, "mergeFrom(null) is a no-op");
+});
+
+test("copyNode transfers every entry from one node to another", () => {
+	const info = new Info();
+	const sel = ident("sel");
+	const id = ident("id");
+	info.setType(sel, intType);
+	info.copyNode(sel, id);
+	assert(info.typeOf(id) === intType, "the copy answers the new node");
+	assert(info.typeOf(sel) === intType, "the source entry stays");
+	info.copyNode(null, id);
+	info.copyNode(sel, null);
+	info.copyNode(sel, sel);
+	assertEqual(info.types.size, 2, "copyNode no-ops on null and from === to");
+});
+
+test("remapInPlace adds remapped keys in place", () => {
+	const info = new Info();
+	const orig = ident("orig");
+	const copy = ident("copy");
+	const untouched = ident("untouched");
+	info.setType(orig, intType);
+	info.setType(untouched, boolType);
+	info.remapInPlace(
+		new Map([
+			[orig, copy],
+			[untouched, ident("elsewhere")],
+		]),
+	);
+	assert(info.typeOf(copy) === intType, "the remapped key answers in place");
+	assert(info.typeOf(orig) === intType, "the original entry is kept");
+	assert(
+		info.typeOf(untouched) === boolType,
+		"entries outside seen are untouched",
+	);
+	info.remapInPlace(null);
+	assertEqual(info.types.size, 4, "remapInPlace(null) is a no-op");
+});
+
+test("family maps added later participate generically", () => {
+	const info = new Info();
+	const node = ident("future");
+	info.future = new Map();
+	info.future.set(node, "value");
+	const copy = ident("future-copy");
+	const cloned = info.cloneWithRemap(new Map([[node, copy]]));
+	assert(cloned.future.get(copy) === "value", "clone remaps the new family");
+	const target = new Info();
+	target.future = new Map();
+	target.mergeFrom(info);
+	assert(target.future.get(node) === "value", "merge copies the new family");
+	const dest = ident("dest");
+	info.copyNode(node, dest);
+	assert(info.future.get(dest) === "value", "copyNode covers the new family");
+	const fresh = ident("fresh");
+	info.remapInPlace(new Map([[node, fresh]]));
+	assert(
+		info.future.get(fresh) === "value",
+		"remapInPlace covers the new family",
+	);
+});
