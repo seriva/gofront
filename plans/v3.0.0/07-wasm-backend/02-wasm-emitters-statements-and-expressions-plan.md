@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [01-wasm-ir-encoder-wat-and-types-plan.md](01-wasm-ir-encoder-wat-and-types-plan.md). Split from the original WASM backend plan; ports ~10,481 JS LOC across `src/backend/wasm/{emit,emit-stmts,emit-exprs}.js`. Prerequisite for [03-wasm-builtins-maps-simd-and-stdlib-plan.md](03-wasm-builtins-maps-simd-and-stdlib-plan.md). **Not executable until refined:** v2.3.0 is released (`383e69e2`); after `01-prep/03` lands, refine via `/bs-plan` to pin exact JS function/line checklists and split into `≤150 Go prod LOC` tasks (sequential `≤15`-task plans if >15 tasks). **Model tier:** Frontier (low-level WasmGC stack-machine bytecode, `try_table`/`exnref` defer/recover, unboxed `DEFER_CELL_NAME` env capture, and balanced control stack).  
+**Related:** Follows [01-wasm-ir-encoder-wat-and-types-plan.md](01-wasm-ir-encoder-wat-and-types-plan.md). Split from the original WASM backend plan; ports ~10,481 JS LOC across `src/backend/wasm/{emit,emit-stmts,emit-exprs}.js`. Prerequisite for [03-wasm-builtins-maps-simd-and-stdlib-plan.md](03-wasm-builtins-maps-simd-and-stdlib-plan.md). **Not executable until refined:** v2.3.0 is released (`383e69e2`); after `01-prep/05` lands, refine via `/bs-plan` to pin exact JS function/line checklists and split into `≤150 Go prod LOC` tasks (sequential `≤15`-task plans if >15 tasks). **Model tier:** Frontier (low-level WasmGC stack-machine bytecode, `try_table`/`exnref` defer/recover, unboxed `DEFER_CELL_NAME` env capture, and balanced control stack).  
 **Release note:** None — internal port with no user-visible change until the Go compiler ships in v3.0.0 ([03-go-only-cutover-and-v3-release-plan.md](../08-release/03-go-only-cutover-and-v3-release-plan.md)); no task of this plan touches `CHANGELOG.md`.  
 
 ---
@@ -33,7 +33,7 @@ Baseline commit: `main` `383e69e2` (tag `2.3.0`, 2026-12-26; after `05-hardening
 | Area | Finding | Evidence & Probe Reference |
 |---|---|---|
 | Files covered | `src/backend/wasm/emit-stmts.js` (**4,813L**, +17L), `src/backend/wasm/emit-exprs.js` (**3,527L**, +62L), `src/backend/wasm/emit.js` (**2,141L**, +95L) → **10,481L** total | `wc -l src/backend/wasm/emit*.js` on `383e69e2` |
-| v2.3.0 additions (`05`–`06`) | `emit.js`: `deferCellLocalIndex`/`_yieldDeferCellLocal`/`_frameOwner`/`_ownsYieldDefer` + unboxed `DEFER_CELL_NAME` env capture. `emit-stmts.js`: named-vs-unnamed struct `switch` case comparison via `_emitStructEqOperand` (`:4284-4303`). `emit-exprs.js`: `_emitStructEqOperand` for `==`/`!=`, binding-based `simd` composite literal check, canonical numeric literals, folded float/complex conversions, blank `_` fields zero-stored (NOT skipped in `_emitStructEq`!). Pin exact JS function ranges after `01-prep/03` lands | `git diff --stat ff333997..383e69e2 -- src/backend/wasm/emit*.js` |
+| v2.3.0 additions (`05`–`06`) | `emit.js`: `deferCellLocalIndex`/`_yieldDeferCellLocal`/`_frameOwner`/`_ownsYieldDefer` + unboxed `DEFER_CELL_NAME` env capture. `emit-stmts.js`: named-vs-unnamed struct `switch` case comparison via `_emitStructEqOperand` (`:4284-4303`). `emit-exprs.js`: `_emitStructEqOperand` for `==`/`!=`, binding-based `simd` composite literal check, canonical numeric literals, folded float/complex conversions, blank `_` fields zero-stored (NOT skipped in `_emitStructEq`!). Pin exact JS function ranges after `01-prep/05` lands | `git diff --stat ff333997..383e69e2 -- src/backend/wasm/emit*.js` |
 
 ---
 
@@ -46,7 +46,7 @@ Baseline commit: `main` `383e69e2` (tag `2.3.0`, 2026-12-26; after `05-hardening
 
 ### 2. Invariants & Safety Bounds
 - All control-stack entries remain balanced; invalid sequences caught at encode time.
-- Deterministic local/field/branch order (`01-prep/04` *Deterministic output*); use `jscompat.OrderedMap`/`OrderedSet`, `jscompat.Stringify` (`emit-exprs.js` 2, `emit.js` 1), and `slices.SortStableFunc` + `jscompat.CompareUTF16` (`emit-exprs.js` 3, `emit.js` 1).
+- Deterministic local/field/branch order (`01-prep/06` *Deterministic output*); use `jscompat.OrderedMap`/`OrderedSet`, `jscompat.Stringify` (`emit-exprs.js` 2, `emit.js` 1), and `slices.SortStableFunc` + `jscompat.CompareUTF16` (`emit-exprs.js` 3, `emit.js` 1).
 
 ### 3. Edge Cases & Error Handling
 - Uncaught panics format Go values identically (`panic(nil)` → `*runtime.PanicNilError`, `bool`, unsigned, floats, complex, defined types, `error`, `Stringer`).

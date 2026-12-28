@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [05-dual-compiler-harness-and-ci-plan.md](../01-prep/05-dual-compiler-harness-and-ci-plan.md) (Go module, layer guard, daemon, CI/hooks). Prerequisite for [02-types-model-plan.md](02-types-model-plan.md), [04-go-lexer-plan.md](04-go-lexer-plan.md), [05-templ-lexer-plan.md](05-templ-lexer-plan.md), and [06-go-parser-types-and-signatures-plan.md](06-go-parser-types-and-signatures-plan.md)–[10-package-resolver-plan.md](10-package-resolver-plan.md) (`internal/parser`, `internal/resolver`). v2.3.0 is released at `383e69e2`. Reviewed 2026-12-20, re-audited 2026-12-26 on `383e69e2`, and reviewed 2026-12-27 on `8548a7f9` (`src/lexer/` and `src/parser/` unchanged since `383e69e2`); includes the AST/directive contract additions required by `02-frontend/06–10` and v2.3.0 `06-hardening-2` (`UnclaimedEmbeds`, `VarSpec.Embeds`, `Program.Source`, `ImportSpec.PathPos`, `EmbedDirective.TokIndex`, `BasicLit.Raw`/`BasicLit.Rune`/`ImagLit.Raw`, `Block.EmptyStmt`, `TypeDecl.Pos`, `Pos` on every `TypeNode` and statement-position `VarDecl`/`ConstDecl`/`TypeDecl`, `CallExpr.Spread`, cycle-free `NamedReturns`, shared `\udcXX`/non-HTML-escaped parity string encoding, and pre-parsed templ fields). **Model tier:** Qwen4.  
+**Related:** Follows [07-dual-compiler-harness-and-ci-plan.md](../01-prep/07-dual-compiler-harness-and-ci-plan.md) (Go module, layer guard, daemon, CI/hooks). Prerequisite for [02-types-model-plan.md](02-types-model-plan.md), [04-go-lexer-plan.md](04-go-lexer-plan.md), [05-templ-lexer-plan.md](05-templ-lexer-plan.md), and [06-go-parser-types-and-signatures-plan.md](06-go-parser-types-and-signatures-plan.md)–[10-package-resolver-plan.md](10-package-resolver-plan.md) (`internal/parser`, `internal/resolver`). v2.3.0 is released at `383e69e2`. Reviewed 2026-12-20, re-audited 2026-12-26 on `383e69e2`, and reviewed 2026-12-27 on `8548a7f9` (`src/lexer/` and `src/parser/` unchanged since `383e69e2`); includes the AST/directive contract additions required by `02-frontend/06–10` and v2.3.0 `06-hardening-2` (`UnclaimedEmbeds`, `VarSpec.Embeds`, `Program.Source`, `ImportSpec.PathPos`, `EmbedDirective.TokIndex`, `BasicLit.Raw`/`BasicLit.Rune`/`ImagLit.Raw`, `Block.EmptyStmt`, `TypeDecl.Pos`, `Pos` on every `TypeNode` and statement-position `VarDecl`/`ConstDecl`/`TypeDecl`, `CallExpr.Spread`, cycle-free `NamedReturns`, shared `\udcXX`/non-HTML-escaped parity string encoding, and pre-parsed templ fields). **Model tier:** Qwen4.  
 **Release note:** None — internal groundwork for the Go compiler with no user-visible change (the v3.0.0 entry is written by `08-release/03`).  
 
 ---
@@ -47,7 +47,7 @@ Baseline commit: `main` `8548a7f9` (`src/lexer/` and `src/parser/` unchanged sin
 | `_namedReturns` self-cycle & mixed slots | Single named return (`func f() (r int)`) sets `retType._namedReturns = [{ name: "r", type: retType }]` (`src/parser/declarations.js:290`), creating a self-reference cycle in JS (14 sites in `stdlib/`). Mixed returns (`func f() (a int, string)`) set `name: null` on unnamed entries (`:266`). Go stores `NamedReturns []NamedReturn` (`Name == ""` → JSON `null`) on signature holders; `MarshalParityJSON` and `02-frontend/08` `toParityJSON` break the single-return self-cycle identically | Corpus walk of `stdlib/unicode/utf8/utf8.go` (14 cycles); `src/parser/declarations.js:250-294` |
 | Templ pre-parsed fields | `TemplParser` attaches `expr`, `exprs`, `exprError`, `raw`, `forStmt`, `forError`, and `attr.expr`/`attr.exprError` as non-enumerable properties on templ AST nodes (`src/parser/templ.js:23-36`). Go templ structs hold these as ordinary immutable fields set once during parsing | Read of `src/parser/templ.js:23-36`; Node probe across all 9 templ kinds + 5 attr kinds |
 | Parser/resolver AST fields | `ImportSpec` carries both `_line/_col` (`Pos`) and path token `line/col` (`PathPos`); `Program` carries `Source` (for diagnostic line text) and `UnclaimedEmbeds []EmbedRef{Directive, InFunc}` (immutable replacement for JS's `d.inFunc = true`); `VarSpec` carries `Embeds []*EmbedDirective`; `StructField.Tag` distinguishes absent (`nil` → JSON `null`) from empty tag `""` (`types.js:270`); `InterfaceType` carries optional `UnionConstraint` and `ExtraUnions` (`types.js:380-383`) | `src/parser/index.js:159-188`, `src/parser/declarations.js:336-337,365-377`, `src/parser/types.js:174-175,270,307-315,380-383` |
-| Layer guard | `internal/ast` → `internal/token` is a layer-8 → layer-8 edge (same-layer edges are allowed by `01-prep/04` `check-go-layers.js`, and cycles remain banned) | `01-prep/04` *C. Go Architecture Layer Guard* |
+| Layer guard | `internal/ast` → `internal/token` is a layer-8 → layer-8 edge (same-layer edges are allowed by `01-prep/06` `check-go-layers.js`, and cycles remain banned) | `01-prep/06` *C. Go Architecture Layer Guard* |
 
 ---
 
@@ -238,7 +238,7 @@ Field sets come from the JS constructors (`src/parser/*.js`; `src/parser/templ.j
 
 ### 2. Invariants & Safety Bounds
 - Layers: `internal/token` and `internal/ast` at layer 8 (`internal/ast` → `internal/token`, never `internal/token` → `internal/ast`).
-- Columns count UTF-16 code units everywhere (`01-prep/04` *Source positions*).
+- Columns count UTF-16 code units everywhere (`01-prep/06` *Source positions*).
 - Go maps are lookup-only; `MarshalParityJSON` and `MarshalDirectivesJSON` produce byte-identical output across `go test -count=5`.
 - AST nodes and tokens are never mutated after parsing completes.
 
@@ -253,7 +253,7 @@ Field sets come from the JS constructors (`src/parser/*.js`; `src/parser/templ.j
 
 ## Implementation Tasks
 
-Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01-prep/04` *Go package pattern*). Tasks 11–15 wire their serializers bottom-up (`types → exprs → stmts → decls → templ`) into `internal/ast/json.go`'s `writeNode` switch so every task compiles and tests realistic trees standalone with zero forward dependencies.
+Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01-prep/06` *Go package pattern*). Tasks 11–15 wire their serializers bottom-up (`types → exprs → stmts → decls → templ`) into `internal/ast/json.go`'s `writeNode` switch so every task compiles and tests realistic trees standalone with zero forward dependencies.
 
 - [ ] Task 1: `Pos`, `UTF16Len`, `Kind` for all 81 `T.*`, `String`/`MarshalText`, `LookupIdent`
   - Files: `internal/token/token.go`

@@ -112,7 +112,7 @@ Functions (Go names are the JS names exported, e.g. `typeStr` → `TypeStr`; sig
 - All 19 concrete `Type` structs use pointer receivers so `Type` is always a comparable map key.
 - Nil `OrderedMap`/`OrderedSet` fields (`Struct.Fields`/`Methods`/`FieldOwner`, `Interface.Methods`) are treated as empty everywhere so zero-valued structs never nil-deref.
 - `Struct.StructFields != nil` (not `len(s.StructFields) > 0`) mirrors JS `Array.isArray(st._structFields)` / `t._structFields ?? ...` so empty `struct{}` (`[]StructField{}`) is distinguished from synthetic structs lacking a declared field list (`nil`).
-- Go maps are lookup-only; field/method lists and tables keep JS insertion/source order (`01-prep/04` *Deterministic output*).
+- Go maps are lookup-only; field/method lists and tables keep JS insertion/source order (`01-prep/06` *Deterministic output*).
 - Singleton package-level types are never mutated after `init`; `TypeStr` allocates its `printing` cycle map per call (zero shared mutable state under `-race`).
 
 ### 3. Edge Cases & Error Handling
@@ -125,7 +125,7 @@ Functions (Go names are the JS names exported, e.g. `typeStr` → `TypeStr`; sig
 
 ## Implementation Tasks
 
-Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01-prep/04` *Go package pattern*).
+Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01-prep/06` *Go package pattern*).
 
 - [ ] Task 1: `Type` interface (pointer receivers on all 19 concrete structs) and helper structs (`StructField`, `PromotedMethod`, `Union`, `UnionTerm`, `SignalInfo`, `FieldStep`, `FieldDepthInfo`, `FieldEntry`, `BasicTypeEntry`), incl. `Namespace` with `Scope`, `Interface` with `Fields`/`UnionText`/`ElemType`/`IsTypedArray`/`IsOpen`/`Excluded`, `Named`/`Generic` with `DeclID`, `AliasArg`, `Builtin`, `SIMD`, `Shared`, `.d.ts`/built-in marks (`Nullable`, `Dts`, `Dictionary`, `BuiltinPath`, `Simd`, `Blank`), and `Struct.PromotedMethods`
   - Files: `internal/types/types.go`

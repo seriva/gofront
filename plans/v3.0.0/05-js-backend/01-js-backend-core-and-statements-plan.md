@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [02-linking-caches-and-compiler-dag-plan.md](../04-lowering/02-linking-caches-and-compiler-dag-plan.md). Split from the original JS backend plan; ports ~10,989 JS LOC across `src/backend/shared/` (10 files, 597L, incl. `js-tokens.js` 372L), `src/backend/js/{names,runtime,type-info,natives,source-map,index,statements,dead-decls}.js`, `src/link/sourcemap.js` (97L), and `src/link/user-js.js` (232L). (`src/backend/js/stdlib/index.js`, 91L, moves to `05-js-backend/02` Task 3 so it can call `genExpr` directly.) Prerequisite for [02-js-backend-expressions-templ-and-parity-plan.md](02-js-backend-expressions-templ-and-parity-plan.md). **Not executable until refined:** v2.3.0 is released (`383e69e2`); after `01-prep/03` lands, refine via `/bs-plan` to pin exact JS function/line checklists and split into `≤100 JS LOC/task (≤150 Go prod LOC)` tasks (sequential `≤15`-task plans if >15 tasks) before executing on `Qwen4 A3B`. **Model tier:** Qwen4 (once refined).  
+**Related:** Follows [02-linking-caches-and-compiler-dag-plan.md](../04-lowering/02-linking-caches-and-compiler-dag-plan.md). Split from the original JS backend plan; ports ~10,989 JS LOC across `src/backend/shared/` (10 files, 597L, incl. `js-tokens.js` 372L), `src/backend/js/{names,runtime,type-info,natives,source-map,index,statements,dead-decls}.js`, `src/link/sourcemap.js` (97L), and `src/link/user-js.js` (232L). (`src/backend/js/stdlib/index.js`, 91L, moves to `05-js-backend/02` Task 3 so it can call `genExpr` directly.) Prerequisite for [02-js-backend-expressions-templ-and-parity-plan.md](02-js-backend-expressions-templ-and-parity-plan.md). **Not executable until refined:** v2.3.0 is released (`383e69e2`); after `01-prep/05` lands, refine via `/bs-plan` to pin exact JS function/line checklists and split into `≤100 JS LOC/task (≤150 Go prod LOC)` tasks (sequential `≤15`-task plans if >15 tasks) before executing on `Qwen4 A3B`. **Model tier:** Qwen4 (once refined).  
 **Release note:** None — internal port with no user-visible change until the Go compiler ships in v3.0.0 ([03-go-only-cutover-and-v3-release-plan.md](../08-release/03-go-only-cutover-and-v3-release-plan.md)); no task of this plan touches `CHANGELOG.md`.  
 
 ---
@@ -34,7 +34,7 @@ Baseline commit: `main` `383e69e2` (tag `2.3.0`, 2026-12-26; after `05-hardening
 | Area | Finding | Evidence & Probe Reference |
 |---|---|---|
 | Files covered | `src/backend/shared/*.js` (**597L**, 10 files incl. `js-tokens.js` 372L), `src/backend/js/{names,runtime,type-info,natives,source-map,index,statements,dead-decls}.js` (`names.js` 10L, `runtime.js` 2,045L, `type-info.js` 1,138L, `natives.js` 479L, `source-map.js` 91L, `index.js` 2,440L, `statements.js` 3,431L, `dead-decls.js` 429L), `src/link/sourcemap.js` (97L), `src/link/user-js.js` (232L) → **10,989L** total | `wc -l` audit on `383e69e2` |
-| v2.3.0 additions (`05`–`07`) | `dead-decls.js` (429L, exported via `src/backend/js/index.js:125`, called by `src/link/stdlib.js:629` on non-WASM bundles). `runtime.js`: `HELPER_PUSHS` removed and replaced by `HELPER_APO`; new `HELPER_MAPRT` (+ `MAPRT_CONSUMERS` before `nilMap`/`nm`), `HELPER_PRINTV`, `HELPER_BUILDER` (module-scoped `__gfbw*`, moved off `globalThis` in `55c44ec6`); null-prototype maps with symbol tags; cross-origin-safe `__ref` identity. `natives.js`: `strings.Builder` natives + `strconv` native int formatting (`Itoa`/`FormatInt`/`FormatUint`/`AppendInt`). `index.js`: `testing_capture_begin`/`end`, `fmt_host_*` symbol tags, `_ownFlagNames`/`_withOwnFlags`. `statements.js`: `_emitOwnClears`/`_emitOwnSets`, map writes/incdec/multi-assign via `__mset`/`__mhas`, map `range` via `__mkeys`/`__mrange`. Pin exact JS line ranges after `01-prep/03` lands | `git diff --stat ff333997..383e69e2 -- src/backend/shared src/backend/js` |
+| v2.3.0 additions (`05`–`07`) | `dead-decls.js` (429L, exported via `src/backend/js/index.js:125`, called by `src/link/stdlib.js:629` on non-WASM bundles). `runtime.js`: `HELPER_PUSHS` removed and replaced by `HELPER_APO`; new `HELPER_MAPRT` (+ `MAPRT_CONSUMERS` before `nilMap`/`nm`), `HELPER_PRINTV`, `HELPER_BUILDER` (module-scoped `__gfbw*`, moved off `globalThis` in `55c44ec6`); null-prototype maps with symbol tags; cross-origin-safe `__ref` identity. `natives.js`: `strings.Builder` natives + `strconv` native int formatting (`Itoa`/`FormatInt`/`FormatUint`/`AppendInt`). `index.js`: `testing_capture_begin`/`end`, `fmt_host_*` symbol tags, `_ownFlagNames`/`_withOwnFlags`. `statements.js`: `_emitOwnClears`/`_emitOwnSets`, map writes/incdec/multi-assign via `__mset`/`__mhas`, map `range` via `__mkeys`/`__mrange`. Pin exact JS line ranges after `01-prep/05` lands | `git diff --stat ff333997..383e69e2 -- src/backend/shared src/backend/js` |
 
 ---
 
@@ -47,9 +47,9 @@ Baseline commit: `main` `383e69e2` (tag `2.3.0`, 2026-12-26; after `05-hardening
 
 ### 2. Invariants & Safety Bounds
 - `internal/backend/js` and `internal/backend/shared` sit at Layer 3; `js` never imports `wasm`; `shared` imports neither.
-- Fixed catalog order guarantees deterministic output across `-count=5` (`01-prep/04` *Deterministic output*).
+- Fixed catalog order guarantees deterministic output across `-count=5` (`01-prep/06` *Deterministic output*).
 - Every `HELPER_*` string parses cleanly in Node `vm.Script`.
-- Emitted number literals, string literals, and JSON go through `internal/jscompat` (`FormatNumber`, `Stringify`), never `strconv`/`encoding/json`; JS `Map`/`Set` iteration that reaches output uses `jscompat.OrderedMap`/`OrderedSet`; sorts use `slices.SortStableFunc` + `jscompat.CompareUTF16` (`01-prep/04` *JS semantics the Go port must reproduce*).
+- Emitted number literals, string literals, and JSON go through `internal/jscompat` (`FormatNumber`, `Stringify`), never `strconv`/`encoding/json`; JS `Map`/`Set` iteration that reaches output uses `jscompat.OrderedMap`/`OrderedSet`; sorts use `slices.SortStableFunc` + `jscompat.CompareUTF16` (`01-prep/06` *JS semantics the Go port must reproduce*).
 
 ### 3. Edge Cases & Error Handling
 - Block-shadowed `var`/`const` avoid JS TDZ errors; cross-origin safe `any == nil` and `__ifeq` preserve `Array.isArray` and null-prototype guards.
@@ -59,7 +59,7 @@ Baseline commit: `main` `383e69e2` (tag `2.3.0`, 2026-12-26; after `05-hardening
 
 ## Implementation Tasks
 
-> **Pre-refinement:** Split via `/bs-plan` into `≤100 JS LOC/task (≤150 Go prod LOC)` tasks (sequential `≤15`-task plans if >15 tasks) after `01-prep/03` lands before executing on `Qwen4 A3B`.
+> **Pre-refinement:** Split via `/bs-plan` into `≤100 JS LOC/task (≤150 Go prod LOC)` tasks (sequential `≤15`-task plans if >15 tasks) after `01-prep/05` lands before executing on `Qwen4 A3B`.
 
 - [ ] Task 1: Port the 9 original `src/backend/shared/` helpers (225L) plus `wasm_marker.go` (`GoFrontSectionBytes`, `IsGoFrontWasm` from `src/backend/wasm/encode.js:1328-1346`, avoiding a forward dep from `06-cli-core/01` to `07-wasm-backend/01`)
   - Files: `internal/backend/shared/helpers.go`, `internal/backend/shared/member_names.go`, `internal/backend/shared/u8enc_loop.go`, `internal/backend/shared/wasm_marker.go`

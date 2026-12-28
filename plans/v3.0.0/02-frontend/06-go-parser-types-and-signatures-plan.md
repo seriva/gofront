@@ -101,7 +101,7 @@ func ParseJSONTag(raw string) JSONTag
 ### 2. Invariants & Safety Bounds
 - `internal/parser` at layer 6 → `internal/lexer` (7), `internal/ast`, `internal/token`, `internal/jscompat` (8).
 - Zero mutation of `token.Token` inputs, `ast.Directives`, or returned `*ast.Program` (any `key` `Pos` in `parseMapType` is set during construction before returning `*ast.MapType`).
-- Go maps are lookup-only; all emitted lists keep source/insertion order (`01-prep/04` *Deterministic output*).
+- Go maps are lookup-only; all emitted lists keep source/insertion order (`01-prep/06` *Deterministic output*).
 - `peek()` and `peek2()` guard against `pos >= len(tokens)` / `pos+1 >= len(tokens)` by returning an `EOF` token so lookahead never panics on truncated streams.
 
 ### 3. Edge Cases & Error Handling
@@ -115,7 +115,7 @@ func ParseJSONTag(raw string) JSONTag
 
 ## Implementation Tasks
 
-Line ranges cite the JS functions each task ports; sizes are JS code lines (comments/blank excluded). Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01-prep/04` *Go package pattern*).
+Line ranges cite the JS functions each task ports; sizes are JS code lines (comments/blank excluded). Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01-prep/06` *Go package pattern*).
 
 - [ ] Task 1: `ParseError` (with `HasLineText`), `parseBail`/`catchParseError`, token primitives (`peek`/`peek2`/`advance`/`check`/`check2`/`match`/`parseIdentList`/`expect`/`semi`/`err`), and `stubs.go` (`src/parser/index.js:31-125`, ~79 code LOC)
   - Files: `internal/parser/parser.go`, `internal/parser/stubs.go`
