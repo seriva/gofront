@@ -66,7 +66,7 @@ Daemon RPC (`internal/daemon/handlers.go`): extend `"tokenize"` from `04-go-lexe
 
 ### 2. Invariants & Safety Bounds
 - `internal/lexer` at layer 7 → `internal/token`, `internal/ast`, `internal/jscompat` at layer 8.
-- Columns count UTF-16 code units everywhere (`01-prep/06` *Source positions*); `_goTokens` computes `colShift` in UTF-16 code units from the byte after the last `\n` to `offset`; multi-byte slice advances stop at byte offset (never `len(s)` rune calls).
+- Columns count UTF-16 code units everywhere (`01-prep/10` *Source positions*); `_goTokens` computes `colShift` in UTF-16 code units from the byte after the last `\n` to `offset`; multi-byte slice advances stop at byte offset (never `len(s)` rune calls).
 - `TokenizeTempl` never panics or loops forever on malformed/truncated `.templ` input (including trailing `\` at EOF in `_skipGoString`/`_readQuotedString`); every failure returns a `*LexError`.
 - No Go `regexp` port of `HTML_TAG_START` (`src/lexer/templ-lexer.js:79-89`).
 - Package-private gap sentinel (`kindHTMLGap`) never escapes `TokenizeTempl`; `internal/token` is not modified.
@@ -81,7 +81,7 @@ Daemon RPC (`internal/daemon/handlers.go`): extend `"tokenize"` from `04-go-lexe
 
 ## Implementation Tasks
 
-Tasks 1–11 are ordered bottom-up along the `src/lexer/templ-lexer.js` call graph so every task compiles and passes its tests standalone with zero forward dependencies and zero `stubs.go`. Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01-prep/06` *Go package pattern*).
+Tasks 1–11 are ordered bottom-up along the `src/lexer/templ-lexer.js` call graph so every task compiles and passes its tests standalone with zero forward dependencies and zero `stubs.go`. Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01-prep/10` *Go package pattern*).
 
 - [ ] Task 1: `TemplLexer` state, UTF-16 `peek`/`advance`/`eof`, whitespace/comments, `err`, `_goTokens` (UTF-16 `colShift`, unshifted fragment errors), `isWs`/`isWordChar`, `_readWord`, `_atWord`/`_peekKeyword`/`_matchKeyword` (`src/lexer/templ-lexer.js:91-93,204-264,881-895,960-969,1160-1178`, 81 code LOC)
   - Files: `internal/lexer/templ_lexer.go`

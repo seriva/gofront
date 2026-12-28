@@ -42,7 +42,7 @@ Baseline commit: `main` `383e69e2` (tag `2.3.0`, 2026-12-26; after `05-hardening
 | `.gitignore` & `biome.json` | `.gitignore:12` already ignores `dist/`; only `npm/` is missing. `biome.json` has `vcs.enabled: false` and `ignoreUnknown: false` without `!dist`/`!npm`, so compiled binaries fail `biome check .` unless excluded | Read of `.gitignore:12`, `biome.json` |
 | `scripts/pack-smoke.js` | Live `scripts/pack-smoke.js` (156L) imports `MIN_WASM_NODE_MAJOR` from `../src/compiler.js` and tests BOTH a JS (`fmt`+`strings`) AND a WASM `defer/recover` program | Read of `scripts/pack-smoke.js` |
 | npm scope | Ownership of the `@gofront` npm scope (org or user) has **not** been verified; confirm before staging/publish (Tasks 5, 8) (swappable via single `PKG_SCOPE` constant) | Not probed (external registry) |
-| Go package pattern | `go test ./...` from the repo root loads `example/`, `stdlib/`, and `test/unit/fixtures/` and fails; every command uses `. ./cmd/... ./internal/...` (`01-prep/06`) | Verified by `01-prep/06` review |
+| Go package pattern | `go test ./...` from the repo root loads `example/`, `stdlib/`, and `test/unit/fixtures/` and fails; every command uses `. ./cmd/... ./internal/...` (`01-prep/10`) | Verified by `01-prep/10` review |
 
 ---
 
@@ -109,7 +109,7 @@ Execution: guard main-module execution with `import.meta.url === pathToFileURL(r
   - WASM `defer/recover` program (`gofront build` succeeds on all Node ≥ 22.13 with zero Node dependency per locked `07-wasm-backend/04` option (a); `gofront test` passes on Node ≥ 25 and refuses Node < 25 with `MIN_WASM_NODE_MAJOR` + `--js-only` hint).
 
 #### E. CI & Ordered Publish (`.github/workflows/ci.yml`)
-- `test-matrix` (`ubuntu-latest`, `macos-latest`, `windows-latest`): Node 26.x + Go from `go.mod` (`actions/setup-go@v7`), `GOFRONT_REQUIRE_GO=1`, `go test -race . ./cmd/... ./internal/...` (plain `go test` if `-race` unavailable on Windows runner), `npm test`, `node scripts/build-binaries.js --targets=host`, `node scripts/stage-npm-packages.js --targets=host`, `node scripts/pack-smoke.js`. Keep `npm run check` (with Sentrux), Dependabot auto-format/commit, and `01-prep/07`'s `gofmt`/`go vet`/6-target cross-compile steps on `ubuntu-latest` in `test-matrix`.
+- `test-matrix` (`ubuntu-latest`, `macos-latest`, `windows-latest`): Node 26.x + Go from `go.mod` (`actions/setup-go@v7`), `GOFRONT_REQUIRE_GO=1`, `go test -race . ./cmd/... ./internal/...` (plain `go test` if `-race` unavailable on Windows runner), `npm test`, `node scripts/build-binaries.js --targets=host`, `node scripts/stage-npm-packages.js --targets=host`, `node scripts/pack-smoke.js`. Keep `npm run check` (with Sentrux), Dependabot auto-format/commit, and `01-prep/11`'s `gofmt`/`go vet`/6-target cross-compile steps on `ubuntu-latest` in `test-matrix`.
 - `node-floor` (`ubuntu-latest`, Node 22.13 = `engines.node` minimum, kept from v2.3.0): add `actions/setup-go@v7` (`go-version-file: go.mod`), `npm ci`, `node scripts/build-binaries.js --targets=host`, `node scripts/stage-npm-packages.js --targets=host`, `npm run test:pack`.
 - `e2e` (`ubuntu-latest`): Playwright Chromium suite against Go-built examples (`GOFRONT_GO_BIN`).
 - `build-pages` (`ubuntu-latest`, `needs: [test-matrix]`): adds `actions/setup-go@v7` + host Go binary build, builds `example/preact` with `GOFRONT_GO_BIN`, and uploads `{index.html,app.js,vendor.js}`.
@@ -167,7 +167,7 @@ Execution: guard main-module execution with `import.meta.url === pathToFileURL(r
   - Done when: `node scripts/pack-smoke.js` exits `0` on host OS
 - [ ] Task 10: Add `test-matrix` (calling `stage-npm-packages.js --targets=host` before `pack-smoke.js`), `e2e` job, and `setup-go` + `--targets=host` on `node-floor` in `.github/workflows/ci.yml` — updating `needs: [test-matrix]` on `publish`/`build-pages` in the same commit — and update `test/unit/cli/toolchain.test.js`
   - Files: `.github/workflows/ci.yml`, `test/unit/cli/toolchain.test.js`
-  - Test: validate YAML syntax, run `node test/unit/run.js cli/toolchain.test.js`, and verify `npm run check`/Sentrux/Dependabot/`01-prep/07` Go checks stay on `ubuntu-latest` in `test-matrix`
+  - Test: validate YAML syntax, run `node test/unit/run.js cli/toolchain.test.js`, and verify `npm run check`/Sentrux/Dependabot/`01-prep/11` Go checks stay on `ubuntu-latest` in `test-matrix`
   - Done when: all 3 OS jobs + `e2e` + `node-floor` with Go are defined cleanly, `needs:` DAG is valid, and `toolchain.test.js` passes
 - [ ] Task 11: Upgrade `publish` job (`permissions: contents: write`, `setup-go`, `needs: [test-matrix, node-floor, e2e]`, pre-flight `@gofront` scope check) for ordered `@gofront/*` → `npm view` poll → staged root `gofront --provenance` + GitHub Release assets
   - Files: `.github/workflows/ci.yml`

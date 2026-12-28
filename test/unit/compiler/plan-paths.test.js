@@ -118,57 +118,57 @@ const EXEMPT = {
 		["src/backend/js/stdlib/binary.js", "removed by a task"],
 		["src/backend/wasm/stdlib/packages.js", "removed by a task"],
 	],
-	"plans/v3.0.0/01-prep/02-js-checker-side-tables-plan.md": [],
-	"plans/v3.0.0/01-prep/05-js-lowering-and-backend-side-tables-plan.md": [],
-	"plans/v3.0.0/01-prep/06-go-workspace-and-daemon-plan.md": [
+	"plans/v3.0.0/01-prep/02-js-checker-info-and-lower-type-plan.md": [],
+	"plans/v3.0.0/01-prep/09-js-lowering-and-backend-side-tables-plan.md": [],
+	"plans/v3.0.0/01-prep/10-go-workspace-and-daemon-plan.md": [
 		["scripts/check-go-layers.js", "created by Task 3"],
 		["test/unit/go-bridge-worker.js", "created by Task 11"],
 		["test/unit/go-bridge.js", "created by Task 12"],
 		["test/unit/compiler/go-bridge.test.js", "created by Task 3"],
 		["test/unit/go-divergences.{js,json}", "created by Task 4"],
 	],
-	"plans/v3.0.0/01-prep/07-dual-compiler-harness-and-ci-plan.md": [
-		["test/unit/compiler/go-bridge.test.js", "created by 01-prep/06 Task 3"],
-		["test/unit/go-divergences.js", "created by 01-prep/06 Task 4"],
+	"plans/v3.0.0/01-prep/11-dual-compiler-harness-and-ci-plan.md": [
+		["test/unit/compiler/go-bridge.test.js", "created by 01-prep/10 Task 3"],
+		["test/unit/go-divergences.js", "created by 01-prep/10 Task 4"],
 	],
 	"plans/v3.0.0/02-frontend/01-tokens-and-ast-plan.md": [
-		["scripts/check-go-layers.js", "created by 01-prep/06 Task 3"],
+		["scripts/check-go-layers.js", "created by 01-prep/10 Task 3"],
 	],
 	"plans/v3.0.0/02-frontend/02-types-model-plan.md": [
-		["scripts/check-go-layers.js", "created by 01-prep/06 Task 3"],
+		["scripts/check-go-layers.js", "created by 01-prep/10 Task 3"],
 	],
 	"plans/v3.0.0/02-frontend/03-stdlib-type-tables-plan.md": [
-		["scripts/check-go-layers.js", "created by 01-prep/06 Task 3"],
+		["scripts/check-go-layers.js", "created by 01-prep/10 Task 3"],
 		["test/unit/compiler/go-lexer-parity.test.js", "created by Task 15"],
 	],
 	"plans/v3.0.0/02-frontend/04-go-lexer-plan.md": [
-		["scripts/check-go-layers.js", "created by 01-prep/06 Task 3"],
+		["scripts/check-go-layers.js", "created by 01-prep/10 Task 3"],
 		[
 			"test/unit/compiler/go-lexer-parity.test.js",
 			"created by 02-frontend/03 Task 15, extended by Task 11",
 		],
 	],
 	"plans/v3.0.0/02-frontend/05-templ-lexer-plan.md": [
-		["scripts/check-go-layers.js", "created by 01-prep/06 Task 3"],
+		["scripts/check-go-layers.js", "created by 01-prep/10 Task 3"],
 		[
 			"test/unit/compiler/go-lexer-parity.test.js",
 			"created by 02-frontend/03 Task 15, extended by Task 12",
 		],
 	],
 	"plans/v3.0.0/02-frontend/06-go-parser-types-and-signatures-plan.md": [
-		["scripts/check-go-layers.js", "created by 01-prep/06 Task 3"],
+		["scripts/check-go-layers.js", "created by 01-prep/10 Task 3"],
 	],
 	"plans/v3.0.0/02-frontend/07-go-parser-exprs-and-stmts-plan.md": [
-		["scripts/check-go-layers.js", "created by 01-prep/06 Task 3"],
+		["scripts/check-go-layers.js", "created by 01-prep/10 Task 3"],
 	],
 	"plans/v3.0.0/02-frontend/08-go-decls-templ-parser-and-parity-plan.md": [
-		["scripts/check-go-layers.js", "created by 01-prep/06 Task 3"],
+		["scripts/check-go-layers.js", "created by 01-prep/10 Task 3"],
 		["test/unit/compiler/go-frontend-parity.test.js", "created by Task 8"],
 		["test/unit/go-frontend-parity.js", "created by Task 8"],
-		["test/unit/go-divergences.js", "created by 01-prep/06 Task 4"],
+		["test/unit/go-divergences.js", "created by 01-prep/10 Task 4"],
 	],
 	"plans/v3.0.0/02-frontend/09-dts-parser-plan.md": [
-		["scripts/check-go-layers.js", "created by 01-prep/06 Task 3"],
+		["scripts/check-go-layers.js", "created by 01-prep/10 Task 3"],
 		[
 			"test/unit/compiler/go-frontend-parity.test.js",
 			"created by 02-frontend/08 Task 8",
@@ -176,47 +176,47 @@ const EXEMPT = {
 		["test/unit/go-frontend-parity.js", "created by 02-frontend/08 Task 8"],
 	],
 	"plans/v3.0.0/02-frontend/10-package-resolver-plan.md": [
-		["scripts/check-go-layers.js", "created by 01-prep/06 Task 3"],
+		["scripts/check-go-layers.js", "created by 01-prep/10 Task 3"],
 	],
 	"plans/v3.0.0/03-checker/01-checker-constants-scopes-and-operators-plan.md": [
-		["scripts/check-go-layers.js", "created by 01-prep/06 Task 3"],
-		["test/unit/go-divergences.json", "created by 01-prep/06 Task 4"],
+		["scripts/check-go-layers.js", "created by 01-prep/10 Task 3"],
+		["test/unit/go-divergences.json", "created by 01-prep/10 Task 4"],
 	],
 	"plans/v3.0.0/03-checker/02-checker-expressions-statements-and-generics-plan.md":
 		[
 			["test/unit/types/go-checker-parity.test.js", "created by Task 10"],
-			["test/unit/go-divergences.json", "created by 01-prep/06 Task 4"],
+			["test/unit/go-divergences.json", "created by 01-prep/10 Task 4"],
 			["test/perf/frontend-speed.js", "created by Task 13"],
 		],
 	"plans/v3.0.0/04-lowering/01-lowering-analyses-and-synthesis-plan.md": [
-		["scripts/check-go-layers.js", "created by 01-prep/06 Task 3"],
+		["scripts/check-go-layers.js", "created by 01-prep/10 Task 3"],
 	],
 	"plans/v3.0.0/04-lowering/02-linking-caches-and-compiler-dag-plan.md": [
-		["scripts/check-go-layers.js", "created by 01-prep/06 Task 3"],
+		["scripts/check-go-layers.js", "created by 01-prep/10 Task 3"],
 		["test/unit/compiler/go-lower-link-parity.test.js", "created by Task 8"],
-		["test/unit/go-divergences.json", "created by 01-prep/06 Task 4"],
+		["test/unit/go-divergences.json", "created by 01-prep/10 Task 4"],
 	],
 	"plans/v3.0.0/05-js-backend/01-js-backend-core-and-statements-plan.md": [
-		["scripts/check-go-layers.js", "created by 01-prep/06 Task 3"],
+		["scripts/check-go-layers.js", "created by 01-prep/10 Task 3"],
 	],
 	"plans/v3.0.0/05-js-backend/02-js-backend-expressions-templ-and-parity-plan.md":
 		[
-			["test/unit/go-bridge.js", "created by 01-prep/06 Task 12"],
+			["test/unit/go-bridge.js", "created by 01-prep/10 Task 12"],
 			["test/unit/compiler/go-js-parity.test.js", "created by Task 10"],
-			["test/unit/go-divergences.json", "created by 01-prep/06 Task 4"],
+			["test/unit/go-divergences.json", "created by 01-prep/10 Task 4"],
 		],
 	"plans/v3.0.0/06-cli-core/01-cli-commands-minifier-and-assets-plan.md": [
-		["scripts/check-go-layers.js", "created by 01-prep/06 Task 3"],
+		["scripts/check-go-layers.js", "created by 01-prep/10 Task 3"],
 	],
 	"plans/v3.0.0/07-wasm-backend/01-wasm-ir-encoder-wat-and-types-plan.md": [
-		["scripts/check-go-layers.js", "created by 01-prep/06 Task 3"],
+		["scripts/check-go-layers.js", "created by 01-prep/10 Task 3"],
 	],
 	"plans/v3.0.0/07-wasm-backend/03-wasm-builtins-maps-simd-and-stdlib-plan.md":
-		[["test/unit/go-divergences.json", "created by 01-prep/06 Task 4"]],
+		[["test/unit/go-divergences.json", "created by 01-prep/10 Task 4"]],
 	"plans/v3.0.0/07-wasm-backend/04-wasm-linker-boundary-optimize-and-parity-plan.md":
 		[
 			["test/unit/wasm/go-wasm-parity.test.js", "created by Task 6"],
-			["test/unit/go-divergences.json", "created by 01-prep/06 Task 4"],
+			["test/unit/go-divergences.json", "created by 01-prep/10 Task 4"],
 		],
 	"plans/v3.0.0/08-release/01-cli-dev-server-test-runner-and-parity-plan.md": [
 		["test/unit/cli/go-cli-parity.test.js", "created by Task 7"],
@@ -237,7 +237,7 @@ const EXEMPT = {
 		],
 		[
 			"test/unit/compiler/go-bridge.test.js",
-			"created by 01-prep/06 Task 3, trimmed by Task 1",
+			"created by 01-prep/10 Task 3, trimmed by Task 1",
 		],
 		[
 			"test/unit/go-frontend-parity.js",
@@ -245,7 +245,7 @@ const EXEMPT = {
 		],
 		[
 			"test/unit/go-divergences.{js,json}",
-			"created by 01-prep/06 Task 4, deleted by Task 1",
+			"created by 01-prep/10 Task 4, deleted by Task 1",
 		],
 	],
 };

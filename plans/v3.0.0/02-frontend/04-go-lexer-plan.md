@@ -81,11 +81,11 @@ Numeric text matching `src/lexer/lexer.js:507-695,793-797,894-907`:
 #### B. Daemon RPC (`internal/daemon/handlers.go`)
 - `"tokenize"`: params `{"source": string, "filename": string, "isTempl": bool}` → `{"tokens": json.RawMessage(<token.MarshalParityJSON>), "directives": json.RawMessage(<ast.MarshalDirectivesJSON>) | null}`, or `RPCError{Kind: "CompileError", Message: <LexError.Text>, Diagnostics: [{file, line, col, message: <LexError.Message>}]}`. Invalid JSON params or `isTempl: true` (until `05-templ-lexer-plan.md` Task 12 wires `TokenizeTempl`) return `UsageError`.
 
-`test/unit/compiler/go-lexer-parity.test.js` (created in `02-frontend/03` Task 15; extended here) calls `"tokenize"` through `01-prep/06`'s `callGoSync`, builds the same JSON from JS `Lexer` (sorting `Map` side channels by line), and diffs them.
+`test/unit/compiler/go-lexer-parity.test.js` (created in `02-frontend/03` Task 15; extended here) calls `"tokenize"` through `01-prep/10`'s `callGoSync`, builds the same JSON from JS `Lexer` (sorting `Map` side channels by line), and diffs them.
 
 ### 2. Invariants & Safety Bounds
 - `internal/lexer` at layer 7 → `internal/token`, `internal/ast`, `internal/jscompat` at layer 8.
-- Columns count UTF-16 code units everywhere (`01-prep/06` *Source positions*), with the JS quirks in *Edge Cases* reproduced exactly.
+- Columns count UTF-16 code units everywhere (`01-prep/10` *Source positions*), with the JS quirks in *Edge Cases* reproduced exactly.
 - Lexer never panics or loops forever on invalid UTF-8, unterminated literals, or truncated input; every failure returns a `*LexError`.
 - No Go `regexp` port of `/^0+(?=\d)/` (`:679`) or `/gy` `GO_STRING_PIECE` (`:183`).
 
@@ -103,7 +103,7 @@ Numeric text matching `src/lexer/lexer.js:507-695,793-797,894-907`:
 
 ## Implementation Tasks
 
-Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01-prep/06` *Go package pattern*). Note `KEYWORDS` (`lexer.js:29-59`) is already in `token.LookupIdent` from `02-frontend/01`.
+Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01-prep/10` *Go package pattern*). Note `KEYWORDS` (`lexer.js:29-59`) is already in `token.LookupIdent` from `02-frontend/01`.
 
 - [ ] Task 1: `LexError`, `Lexer` state, UTF-16 `advance`/`peek`/`match`, whitespace/plain line+block comments (no directives), ASI `push`/`shouldSemi` (`src/lexer/lexer.js:12-27,88-103,226-283,321-349,750-760`, ~114 code LOC)
   - Files: `internal/lexer/lexer.go`

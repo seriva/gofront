@@ -93,11 +93,11 @@ Registered inside `RegisterBaseline(s, opts)` (`internal/daemon/handlers.go`):
   - `universe`: `[][3]string` (`[[name, kind, typeStr], ...]`, where `kind` is `"var"` for `GlobalValue`, `"web"` for `GlobalWeb`, `"builtin"` for `GlobalBuiltin`, `"type"` for `GlobalType`; `typeStr` is `types.TypeStr(g.Type)`, which returns `"?"` for `Builtin` matching JS `typeStr`)
   - `builtinNamespaces`: `[[path, {name, builtinPath, simd, kinds: [[name, kind], ...], members: [[name, typeStr], ...]}], ...]` (`simd` is `bool`, `false` for `gofront/shared` and `true` for `gofront/simd`)
 
-`test/unit/compiler/go-lexer-parity.test.js` calls `"stdlibTables"` through `01-prep/06`'s `callGoSync`, builds the same JSON from the JS side (calling `setupGlobals(stub, types, () => ANY)` with a recording stub whose `define`→`"var"`, `defineLazy`→`"web"`, `defineBuiltin`→`"builtin"`, `defineType`→`"type"`), and diffs them. Because `typeStr` prints only the type name for named web/shared/simd types, Go unit tests (Tasks 9–13) own the field/method-table assertions for those types.
+`test/unit/compiler/go-lexer-parity.test.js` calls `"stdlibTables"` through `01-prep/10`'s `callGoSync`, builds the same JSON from the JS side (calling `setupGlobals(stub, types, () => ANY)` with a recording stub whose `define`→`"var"`, `defineLazy`→`"web"`, `defineBuiltin`→`"builtin"`, `defineType`→`"type"`), and diffs them. Because `typeStr` prints only the type name for named web/shared/simd types, Go unit tests (Tasks 9–13) own the field/method-table assertions for those types.
 
 ### 2. Invariants & Safety Bounds
 - Layer 8 (`internal/types/stdlib` → `internal/types`, `internal/jscompat`; allowed same-layer edges in `check-go-layers.js`). `internal/daemon` (layer 1) → `internal/types/stdlib` (layer 8) is a downward import.
-- Go maps are lookup-only; every table keeps JS insertion/source order (`01-prep/06` *Deterministic output*).
+- Go maps are lookup-only; every table keeps JS insertion/source order (`01-prep/10` *Deterministic output*).
 - Package-level tables are never mutated after `init`; constructor functions (`Globals`, `TypeDefs`, `SharedNamespace`, `SimdNamespace`, `BuiltinNamespaces`) return fresh instances per call.
 
 ### 3. Edge Cases & Error Handling
@@ -110,7 +110,7 @@ Registered inside `RegisterBaseline(s, opts)` (`internal/daemon/handlers.go`):
 
 ## Implementation Tasks
 
-Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01-prep/06` *Go package pattern*). Tasks 1–7 (host/registry/exclusion tables) are data-only: verify verbatim string/`{name, reason}` lists with a read-only Node dump of `src/typechecker/types.js` and `src/typechecker/stdlib/excluded.js` (never hand-transcribing hundreds of rows); Task 15 checks every entry against JS.
+Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01-prep/10` *Go package pattern*). Tasks 1–7 (host/registry/exclusion tables) are data-only: verify verbatim string/`{name, reason}` lists with a read-only Node dump of `src/typechecker/types.js` and `src/typechecker/stdlib/excluded.js` (never hand-transcribing hundreds of rows); Task 15 checks every entry against JS.
 
 - [ ] Task 1: host globals (`types.js:53-231`)
   - Files: `internal/types/stdlib/host.go`

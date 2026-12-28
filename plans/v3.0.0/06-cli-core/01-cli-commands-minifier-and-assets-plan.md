@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [02-js-backend-expressions-templ-and-parity-plan.md](../05-js-backend/02-js-backend-expressions-templ-and-parity-plan.md) (moved ahead of the ~30.9k-LOC WASM backend so we get a runnable Go CLI and early cold-CLI speed validation on JS projects before porting WASM). Split from the original CLI plan; ports ~2,596 JS LOC across `src/cli/{flags,cli-core,minifier,asset-manager,pwa,colors,project-config}.js` (reusing `internal/diag` from `04-lowering/02`, `internal/backend/shared` `js_tokens.go` and `wasm_marker.go` from `05-js-backend/01`). Prerequisite for [01-wasm-ir-encoder-wat-and-types-plan.md](../07-wasm-backend/01-wasm-ir-encoder-wat-and-types-plan.md) (schedule order) and [01-cli-dev-server-test-runner-and-parity-plan.md](../08-release/01-cli-dev-server-test-runner-and-parity-plan.md). **Not executable until refined:** v2.3.0 is released (`383e69e2`); after `01-prep/05` lands, refine via `/bs-plan` to pin exact JS function/line checklists and split into `≤100 JS LOC/task (≤150 Go prod LOC)` tasks (sequential `≤15`-task plans if >15 tasks) before executing on `Qwen4 A3B`. **Model tier:** Qwen4 (once refined).  
+**Related:** Follows [02-js-backend-expressions-templ-and-parity-plan.md](../05-js-backend/02-js-backend-expressions-templ-and-parity-plan.md) (moved ahead of the ~30.9k-LOC WASM backend so we get a runnable Go CLI and early cold-CLI speed validation on JS projects before porting WASM). Split from the original CLI plan; ports ~2,596 JS LOC across `src/cli/{flags,cli-core,minifier,asset-manager,pwa,colors,project-config}.js` (reusing `internal/diag` from `04-lowering/02`, `internal/backend/shared` `js_tokens.go` and `wasm_marker.go` from `05-js-backend/01`). Prerequisite for [01-wasm-ir-encoder-wat-and-types-plan.md](../07-wasm-backend/01-wasm-ir-encoder-wat-and-types-plan.md) (schedule order) and [01-cli-dev-server-test-runner-and-parity-plan.md](../08-release/01-cli-dev-server-test-runner-and-parity-plan.md). **Not executable until refined:** v2.3.0 is released (`383e69e2`); after `01-prep/09` lands, refine via `/bs-plan` to pin exact JS function/line checklists and split into `≤100 JS LOC/task (≤150 Go prod LOC)` tasks (sequential `≤15`-task plans if >15 tasks) before executing on `Qwen4 A3B`. **Model tier:** Qwen4 (once refined).  
 **Release note:** None — internal port with no user-visible change until the Go compiler ships in v3.0.0 ([03-go-only-cutover-and-v3-release-plan.md](../08-release/03-go-only-cutover-and-v3-release-plan.md)); no task of this plan touches `CHANGELOG.md`.  
 
 ---
@@ -34,7 +34,7 @@ Baseline commit: `main` `383e69e2` (tag `2.3.0`, 2026-12-26; after `05-hardening
 | Area | Finding | Evidence & Probe Reference |
 |---|---|---|
 | Files covered | `cli-core.js` (**1,619L**, +113L; incl. ~450L `dev`/`test`/`prep` deferred to `08-release/01`), `minifier.js` (**516L**, -359L: tokenizer moved to `src/backend/shared/js-tokens.js`), `flags.js` (**107L**, new in `06-hardening-2`), `pwa.js` (140L), `asset-manager.js` (110L), `colors.js` (81L), `project-config.js` (23L) → **2,596L** total | `wc -l src/cli/*.js` on `383e69e2` |
-| v2.3.0 additions (`05`–`07`) | `src/cli/flags.js` (`UsageError`, `parseFlags`); `cli-core.js` (`COMMAND_USAGE`, per-command `*_FLAGS`, `splitBenchFlag` for `test`, `unsupportedTargetError`); `minifier.js` has **0 regexes** (all 9 RE2-safe regexes live in `src/backend/shared/js-tokens.js`). Pin exact JS line ranges after `01-prep/05` lands | Read of `src/cli/{flags,cli-core,minifier}.js` |
+| v2.3.0 additions (`05`–`07`) | `src/cli/flags.js` (`UsageError`, `parseFlags`); `cli-core.js` (`COMMAND_USAGE`, per-command `*_FLAGS`, `splitBenchFlag` for `test`, `unsupportedTargetError`); `minifier.js` has **0 regexes** (all 9 RE2-safe regexes live in `src/backend/shared/js-tokens.js`). Pin exact JS line ranges after `01-prep/09` lands | Read of `src/cli/{flags,cli-core,minifier}.js` |
 
 ---
 
@@ -61,7 +61,7 @@ Baseline commit: `main` `383e69e2` (tag `2.3.0`, 2026-12-26; after `05-hardening
 
 ## Implementation Tasks
 
-> **Pre-refinement:** Split via `/bs-plan` into `≤100 JS LOC/task (≤150 Go prod LOC)` tasks (sequential `≤15`-task plans if >15 tasks) after `01-prep/05` lands before executing on `Qwen4 A3B`.
+> **Pre-refinement:** Split via `/bs-plan` into `≤100 JS LOC/task (≤150 Go prod LOC)` tasks (sequential `≤15`-task plans if >15 tasks) after `01-prep/09` lands before executing on `Qwen4 A3B`.
 
 - [ ] Task 1: Implement `flags.go` strict spec-driven flag parser (`src/cli/flags.js` `parseFlags`/`UsageError`, all 7 `COMMAND_USAGE`/`*_FLAGS` specs, `splitBenchFlag` for `test`, `unsupportedTargetError`)
   - Files: `internal/cli/flags.go`

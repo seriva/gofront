@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Final plan of v3.0.0; follows [02-npm-packaging-and-release-ci-plan.md](02-npm-packaging-and-release-ci-plan.md). Cuts the repository over to Go as the sole compiler: switches all test harnesses, fuzzers, benchmarks, and build scripts to the Go binary/daemon, retires white-box JS tests whose coverage moved into Go `*_test.go`, removes migration-only parity scaffolding (ending `01-prep/06`'s *Port freeze*), deletes `src/`, updates quality gates, and publishes v3.0.0 docs & changelog. **Model tier:** Frontier.  
+**Related:** Final plan of v3.0.0; follows [02-npm-packaging-and-release-ci-plan.md](02-npm-packaging-and-release-ci-plan.md). Cuts the repository over to Go as the sole compiler: switches all test harnesses, fuzzers, benchmarks, and build scripts to the Go binary/daemon, retires white-box JS tests whose coverage moved into Go `*_test.go`, removes migration-only parity scaffolding (ending `01-prep/10`'s *Port freeze*), deletes `src/`, updates quality gates, and publishes v3.0.0 docs & changelog. **Model tier:** Frontier.  
 **Release note:** GoFront 3.0.0 ships the compiler and CLI as a native Go binary with embedded standard library, delivered seamlessly through npm for Linux, macOS, and Windows (`x64` and `arm64`) with no postinstall scripts. Internal JS compiler modules under `src/` are no longer shipped.  
 
 ---
@@ -52,7 +52,7 @@ Baseline commit: `main` `383e69e2` (tag `2.3.0`, 2026-12-26; after `05-hardening
 - `"scripts.test:coverage"`: `"go test -coverprofile=coverage/go.out . ./cmd/... ./internal/... && go tool cover -func=coverage/go.out"` (replaces `c8`; `gen:fast-tier` and `run.js --fast` retired per user decision 2026-12-26).
 
 #### B. End of Migration-Only Machinery
-`01-prep/06`'s *Port freeze*, `GOFRONT_COMPILER`, `GOFRONT_PARITY_STAGE`, the `both` comparison, `01-prep/01–05`'s `keepSideTables`/`test/unit/side-tables-json.js` and `GOFRONT_FREEZE_AST` (the Go AST is immutable by type), the daemon's parity-only RPCs (`tokenize`, `parse`, `check`/`lower` side-table payloads) unless a remaining test uses them, and `test/unit/go-divergences.{js,json}` are removed after folding any remaining entries into plain test expectations or golden files (e.g. `test/unit/fixtures/wasm/golden.wat`). `GOFRONT_OUTPUT_SNAPSHOT` stays as a general refactoring gate.
+`01-prep/10`'s *Port freeze*, `GOFRONT_COMPILER`, `GOFRONT_PARITY_STAGE`, the `both` comparison, `01-prep/01–09`'s `keepSideTables`/`test/unit/side-tables-json.js` and `GOFRONT_FREEZE_AST` (the Go AST is immutable by type), the daemon's parity-only RPCs (`tokenize`, `parse`, `check`/`lower` side-table payloads) unless a remaining test uses them, and `test/unit/go-divergences.{js,json}` are removed after folding any remaining entries into plain test expectations or golden files (e.g. `test/unit/fixtures/wasm/golden.wat`). `GOFRONT_OUTPUT_SNAPSHOT` stays as a general refactoring gate.
 
 ### 2. Invariants & Safety Bounds
 - `stdlib/` remains in the repo root (embedded into Go via `stdlib_embed.go` and maintained via `scripts/gen-pdq.js` and `scripts/gen-web-types.js`).

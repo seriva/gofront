@@ -83,7 +83,7 @@ func MarshalParityJSON(v any) ([]byte, error)
 
 ### 2. Invariants & Safety Bounds
 - Layer 2 (`internal/dts` → `internal/types`, `internal/jscompat` at layer 8; never imports `internal/types/stdlib` or `internal/ast`).
-- All returned lists and maps are source-ordered (`jscompat.OrderedMap`); Go maps are lookup-only (`01-prep/06` *Deterministic output*).
+- All returned lists and maps are source-ordered (`jscompat.OrderedMap`); Go maps are lookup-only (`01-prep/10` *Deterministic output*).
 - `DtsParser` never mutates `internal/types` singletons: `nullableUnion` shallow-copies via `types.CopyType` before setting `Nullable = true`; `markHostAny` allocates a fresh `*types.Basic` with `HostAny = true`; `declaredAny()` returns `&types.Basic{Name: "any"}` (distinct pointer from `types.ANY`).
 - `Namespace.Types` and `Namespace.Kinds` are `nil` for `interface`/`class` (`DtsType: true`) and non-nil empty maps for `declare namespace` (`newNamespace`), preserving the `m?._kinds` check in `qualifyNamespaceReferences`.
 
@@ -97,7 +97,7 @@ func MarshalParityJSON(v any) ([]byte, error)
 
 ## Implementation Tasks
 
-Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01-prep/06` *Go package pattern*).
+Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01-prep/10` *Go package pattern*).
 
 - [ ] Task 1: `TS_PRIMITIVES`/modifier tables, `declaredAny`, char helpers, comment skipping with `@dictionary` tracking, `skip`/`peek`/`matchKw`/`readIdent`/`consume`, `_readStringLit` (`src/dts-parser.js:63-219,815-825`, 140 code LOC incl. 30-line `TS_PRIMITIVES` table) + `stubs.go` (`parseParams`, `parseTupleType`, `parseBody`)
   - Files: `internal/dts/scanner.go`, `internal/dts/stubs.go`
