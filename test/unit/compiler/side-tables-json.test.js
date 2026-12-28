@@ -291,6 +291,87 @@ func run() int { return id(7) }
 	);
 });
 
+section("keepSideTables — parsedInfo and lowered info");
+
+const intBasic = { kind: "basic", name: "int" };
+const boolBasic = { kind: "basic", name: "bool" };
+const strBasic = { kind: "basic", name: "string" };
+
+// The two tables answer their own node identities: `parsedInfo` answers the
+// checked originals in `parsedPrograms`, the remapped `info` answers the
+// lowered clones in `loweredPrograms`, and neither ever answers the other's
+// nodes (the cached checker `info` is never mutated by the clone).
+function assertDistinctInfoTables(entry, label) {
+	assert(entry.parsedInfo instanceof Info, `${label}: parsedInfo shell`);
+	assert(entry.info instanceof Info, `${label}: lowered info shell`);
+	assert(
+		entry.parsedInfo !== entry.info,
+		`${label}: parsedInfo and lowered info are distinct`,
+	);
+	const parsedDecl = entry.parsedPrograms[0].decls[0];
+	const loweredDecl = entry.loweredPrograms[0].decls[0];
+	assert(
+		parsedDecl !== loweredDecl,
+		`${label}: parsed and lowered nodes have distinct identities`,
+	);
+	entry.parsedInfo.setType(parsedDecl, intBasic);
+	entry.info.setType(loweredDecl, boolBasic);
+	assertEqual(
+		entry.parsedInfo.typeOf(parsedDecl),
+		intBasic,
+		`${label}: parsedInfo answers its own node`,
+	);
+	assertEqual(
+		entry.info.typeOf(loweredDecl),
+		boolBasic,
+		`${label}: lowered info answers its own node`,
+	);
+	assertEqual(
+		entry.parsedInfo.typeOf(loweredDecl),
+		undefined,
+		`${label}: parsedInfo never answers lowered nodes`,
+	);
+	assertEqual(
+		entry.info.typeOf(parsedDecl),
+		undefined,
+		`${label}: lowered info never answers parsed nodes`,
+	);
+}
+
+test("compileFiles returns distinct parsedInfo and remapped info", () => {
+	withTempDir(MAIN_WITH_SUB, (dir) => {
+		const res = compileFiles([join(dir, "main.go")], {
+			outputDir: dir,
+			keepSideTables: true,
+		});
+		for (const entry of res.sideTables)
+			assertDistinctInfoTables(entry, entry.pkgName);
+	});
+});
+
+test("compileWasm returns distinct parsedInfo and remapped info", () => {
+	const res = compileWasm(WASM_SRC, { keepSideTables: true });
+	assertDistinctInfoTables(res.sideTables[0], "compileWasm");
+});
+
+test("compileWasm generic modules return distinct parsedInfo and remapped info", () => {
+	const src = `package main
+
+func id[T any](x T) T { return x }
+
+//export run
+func run() int { return id(7) }
+`;
+	const res = compileWasm(src, { keepSideTables: true });
+	const entry = res.sideTables[0];
+	assert(entry.parsedInfo instanceof Info, "parsedInfo shell");
+	assert(entry.info instanceof Info, "info shell");
+	assert(
+		entry.parsedInfo !== entry.info,
+		"monomorphisation hands back a distinct lowered info",
+	);
+});
+
 section("keepSideTables — mixed external tests");
 
 test("compileMixedXTest keeps internal package in sideTables when testDriver returns null", () => {
@@ -394,6 +475,62 @@ test("serialization is byte-identical across five runs", () => {
 		for (let i = 0; i < 4; i++)
 			assertEqual(serializeSideTables(res.sideTables), first, `run ${i + 2}`);
 	});
+});
+
+test("serializeSideTables reads parsedInfo for parsed and info for lowered", () => {
+	// The parsed node carries `string` on itself but `int` in `parsedInfo`:
+	// the parsed section must print `int` (the table wins over `node._type`).
+	// The lowered clone carries no `_type` at all: only `info` can answer it.
+	const node = { kind: "Ident", name: "a", _type: strBasic };
+	const program = { kind: "Program", _filename: "main.go", decls: [node] };
+	const clone = { kind: "Ident", name: "a" };
+	const loweredProgram = {
+		kind: "Program",
+		_filename: "main.go",
+		decls: [clone],
+	};
+	const parsedInfo = new Info();
+	parsedInfo.setType(node, intBasic);
+	const info = new Info();
+	info.setType(clone, boolBasic);
+	const doc = JSON.parse(
+		serializeSideTables([
+			{
+				pkgName: "main",
+				parsedPrograms: [program],
+				loweredPrograms: [loweredProgram],
+				parsedInfo,
+				info,
+			},
+		]),
+	);
+	assertEqual(
+		doc.packages[0].parsed["main.go#2:Ident"].type,
+		"int",
+		"the parsed section reads parsedInfo, not node._type",
+	);
+	assertEqual(
+		doc.packages[0].lowered["main.go#2:Ident"].type,
+		"bool",
+		"the lowered section reads entry.info",
+	);
+});
+
+test("serializeSideTables falls back to info when parsedInfo is absent", () => {
+	const node = { kind: "Ident", name: "a" };
+	const program = { kind: "Program", _filename: "main.go", decls: [node] };
+	const info = new Info();
+	info.setType(node, intBasic);
+	const doc = JSON.parse(
+		serializeSideTables([
+			{ pkgName: "main", parsedPrograms: [program], loweredPrograms: [], info },
+		]),
+	);
+	assertEqual(
+		doc.packages[0].parsed["main.go#2:Ident"].type,
+		"int",
+		"the parsed section falls back to entry.info",
+	);
 });
 
 test("keys are <file>#<ordinal>:<kind> and carry no temp-dir paths", () => {

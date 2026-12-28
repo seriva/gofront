@@ -1508,6 +1508,7 @@ function collectSideTables(preambles, unit, pkgKey, pkgName) {
 			parsedPrograms: unit.parsedPrograms ?? unit.rootPrograms,
 			loweredPrograms: unit.rootPrograms,
 			info: unit.info,
+			parsedInfo: unit.parsedInfo ?? unit.info,
 			lowerResult: unit.lowerResult,
 		},
 	]);
@@ -1656,9 +1657,17 @@ function compileOwnUnit(ctx) {
 	// cloned nodes would miss the checker's `._type` annotations).  Normal builds
 	// pay no cloning cost.
 	const keepSideTables = Boolean(options.keepSideTables);
+	// `seen` records every original → clone pair so the lowered tables can
+	// answer the clones: `parsedInfo` keeps answering the checked originals,
+	// while `loweredInfo` (a remapped clone of the checker's `info`) answers
+	// `rootPrograms`.  The cached `checker.info` is never mutated.
+	const cloneSeen = new Map();
 	const rootPrograms = keepSideTables
-		? cloneAst(parsedPrograms)
+		? cloneAst(parsedPrograms, {}, cloneSeen)
 		: parsedPrograms;
+	const loweredInfo = keepSideTables
+		? checker.info.cloneWithRemap(cloneSeen)
+		: checker.info;
 	// The in-place lowering passes run here, once, before the unit is stored
 	// (and possibly frozen); code generation only reads the result.
 	const isStrict = Boolean(options.strict || pkgTarget === "both");
@@ -1675,7 +1684,7 @@ function compileOwnUnit(ctx) {
 		pkgTarget,
 		programs: rootPrograms,
 		types: checker.types,
-		info: checker.info,
+		info: loweredInfo,
 		lowerResult,
 		renamedTypes,
 		renamedValues,
@@ -1713,9 +1722,9 @@ function compileOwnUnit(ctx) {
 	const unit = {
 		emitTarget,
 		emitter,
-		info: checker.info,
+		info: loweredInfo,
 		lowerResult,
-		...(keepSideTables ? { parsedPrograms } : {}),
+		...(keepSideTables ? { parsedPrograms, parsedInfo: checker.info } : {}),
 		chunk: {
 			js: emitTarget === "wasm" ? wasmMarker(pkgName) : userMarker(link.key),
 			sourceFiles: programs.map((p) => p._path),
@@ -1874,8 +1883,16 @@ export function compileWasm(source, options = {}) {
 
 	// `keepSideTables` hands out the checked original as `parsedPrograms`:
 	// emission lowers in place, so pass a structural copy into
-	// `compileWasmModule`.  Normal builds pay no cloning cost.
-	const lowerAst = options.keepSideTables ? cloneAst(ast) : ast;
+	// `compileWasmModule`.  Normal builds pay no cloning cost.  `seen` records
+	// every original → clone pair so `loweredInfo` answers the clones while
+	// `parsedInfo` keeps answering the checked original; the checker's own
+	// `info` is never mutated.
+	const keepSideTables = Boolean(options.keepSideTables);
+	const cloneSeen = new Map();
+	const lowerAst = keepSideTables ? cloneAst(ast, {}, cloneSeen) : ast;
+	const loweredInfo = keepSideTables
+		? checker.info.cloneWithRemap(cloneSeen)
+		: checker.info;
 
 	// Freeze before emission so the WASM backend cannot write to the AST.
 	freezeAstIfEnabled(lowerAst);
@@ -1883,6 +1900,7 @@ export function compileWasm(source, options = {}) {
 		loadWasmBackend().compileWasmModule([lowerAst], checker, {
 			...rest,
 			exportAll: rest.exportAll ?? true,
+			info: loweredInfo,
 		}),
 	);
 
@@ -1902,6 +1920,7 @@ export function compileWasm(source, options = {}) {
 				parsedPrograms: [ast],
 				loweredPrograms: res.loweredPrograms ?? [],
 				info: res.info,
+				parsedInfo: checker.info,
 				lowerResult: res.lowerResult,
 			},
 		];

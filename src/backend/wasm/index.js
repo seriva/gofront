@@ -345,6 +345,10 @@ export function compileWasmModule(programs, checker, options) {
 		progs = mono.programs;
 		resolvedChecker = mono.checker;
 	}
+	// The monomorphised checker carries its own `Info` for the instance nodes
+	// it checked; without generics the caller's `info` is the module's table.
+	const resolvedInfo =
+		resolvedChecker === checker ? info : resolvedChecker.info;
 	// Variadic parameters become slices (after monomorphisation: concrete types).
 	// Built-in members used as values get their own forwarders first (a caller
 	// that skipped `prepareLoweredPrograms` has not lowered them), so the
@@ -358,6 +362,7 @@ export function compileWasmModule(programs, checker, options) {
 	const mod = new ModuleEmitter(resolvedChecker, lowerResult, progs, {
 		bundledPackages: options.bundledPackages,
 		natives: options.natives,
+		info: resolvedInfo,
 	});
 
 	// The monomorphised checker carries the instance types (`Seq$$iter$int`) the
@@ -376,7 +381,7 @@ export function compileWasmModule(programs, checker, options) {
 			facade: null,
 			stringTable: null,
 			errors: decls.errors,
-			info,
+			info: resolvedInfo,
 			lowerResult: keepSideTables ? lowerResult : givenLowerResult,
 			...(keepSideTables ? { loweredPrograms: progs } : {}),
 		};
@@ -394,7 +399,7 @@ export function compileWasmModule(programs, checker, options) {
 	const facade = emitModuleBoundary(mod, boundaryMeta, options);
 	return {
 		...buildModuleResult(mod, globalInitFn, facade, options),
-		info,
+		info: resolvedInfo,
 		lowerResult: keepSideTables ? lowerResult : givenLowerResult,
 		...(keepSideTables ? { loweredPrograms: progs } : {}),
 	};

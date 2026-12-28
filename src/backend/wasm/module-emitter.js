@@ -64,6 +64,9 @@ export class ModuleEmitter {
 	constructor(checker, lowerResult = null, programs = [], options = {}) {
 		this.checker = checker;
 		this.lowerResult = lowerResult;
+		// The module's side-table home: the caller's remapped `Info` when one is
+		// threaded (01-prep/02), else the checker's own.
+		this.info = options.info ?? checker?.info ?? null;
 		// Local package names whose code is linked into this module; selectors
 		// like `mathx.NewVec3` are de-qualified to `NewVec3` by the emitter.
 		this.bundledPackages = options.bundledPackages ?? new Set();

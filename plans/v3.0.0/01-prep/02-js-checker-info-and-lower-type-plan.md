@@ -87,7 +87,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; after `01-prep/01` PR #487 merge
     - Include the full `72` downstream annotation + `12` structural rewrite mapping table in the top-of-file JSDoc comment matching Go `internal/checker/info.go`. Do not modify callers in this task.
   - Test: `test/unit/compiler/side-tables-json.test.js` — round-trip `typeOf`/`setType`, `cloneWithRemap` non-mutation, `mergeFrom` collision/non-mutation/self-merge guard, `copyNode`, and `remapInPlace`
   - Done when: `node test/unit/run.js compiler/side-tables-json.test.js` and `npm run check` pass
-- [ ] Task 2: Wire `keepSideTables` clone remapping in `src/compiler.js` / `src/backend/wasm/{index,module-emitter}.js` and `Info` lookup in `test/unit/side-tables-json.js`
+- [x] Task 2: Wire `keepSideTables` clone remapping in `src/compiler.js` / `src/backend/wasm/{index,module-emitter}.js` and `Info` lookup in `test/unit/side-tables-json.js`
   - Files: `src/compiler.js`, `src/backend/wasm/index.js`, `src/backend/wasm/module-emitter.js`, `test/unit/side-tables-json.js`, `test/unit/compiler/side-tables-json.test.js`
   - Spec:
     - In `src/compiler.js` (`compileOwnUnit` & `collectSideTables`): when `keepSideTables` is true, pass `seen = new Map()` into `cloneAst(parsedPrograms, {}, seen)`, build `loweredInfo = checker.info.cloneWithRemap(seen)` (without mutating `checker.info`), keep `parsedInfo = checker.info` on the unit, attach `info: loweredInfo` onto `link` and `unit` (so `rootPrograms` and `unit.info` share node identity), and emit `{ ..., parsedPrograms, loweredPrograms, info: unit.info, parsedInfo: unit.parsedInfo ?? unit.info, lowerResult: unit.lowerResult }` in `collectSideTables`.
