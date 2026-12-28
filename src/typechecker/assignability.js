@@ -1046,25 +1046,27 @@ export const assignabilityMethods = {
 
 	// The first untyped left operand of a non-constant shift in `e`.
 	_untypedShiftOperand(e) {
-		if (!e || typeof e !== "object" || e._type?.kind !== "untyped") return null;
+		if (!e || typeof e !== "object" || this.info.typeOf(e)?.kind !== "untyped")
+			return null;
 		if (e.kind === "ParenExpr") return this._untypedShiftOperand(e.expr);
 		if (e.kind === "UnaryExpr") return this._untypedShiftOperand(e.operand);
 		if (e.kind !== "BinaryExpr" || this._constValue(e)) return null;
 		if (e.op === "<<" || e.op === ">>")
-			return e.left._type?.kind === "untyped" ? e.left : null;
+			return this.info.typeOf(e.left)?.kind === "untyped" ? e.left : null;
 		return (
 			this._untypedShiftOperand(e.left) ?? this._untypedShiftOperand(e.right)
 		);
 	},
 
 	_retypeShiftTree(e, target) {
-		if (!e || typeof e !== "object" || e._type?.kind !== "untyped") return;
+		if (!e || typeof e !== "object" || this.info.typeOf(e)?.kind !== "untyped")
+			return;
 		if (e.kind === "ParenExpr") this._retypeShiftTree(e.expr, target);
 		else if (e.kind === "UnaryExpr") this._retypeShiftTree(e.operand, target);
 		else if (e.kind === "BinaryExpr" && !this._constValue(e)) {
 			const isShift = e.op === "<<" || e.op === ">>";
 			this._retypeShiftTree(e.left, target);
-			if (isShift && e.left._type?.kind === "untyped") {
+			if (isShift && this.info.typeOf(e.left)?.kind === "untyped") {
 				this._retypeShiftOperand(e.left, target);
 			} else if (!isShift) this._retypeShiftTree(e.right, target);
 		} else return;
@@ -1078,7 +1080,8 @@ export const assignabilityMethods = {
 	// `(1 + 0i) << s` shifts the integer 1.
 	_retypeShiftOperand(left, target) {
 		// `var x int = 1e40 << s`: the constant must be an integer of that type.
-		if (left._const) this._checkConstOverflow(target, left._type, left, null);
+		if (left._const)
+			this._checkConstOverflow(target, this.info.typeOf(left), left, null);
 		if (left._cconst)
 			this._realizeComplexNode(
 				left,
@@ -1284,7 +1287,7 @@ export const assignabilityMethods = {
 			}
 			this.assertAssignable(
 				memberType,
-				elem.value._type,
+				this.info.typeOf(elem.value),
 				elem.value,
 				`member ${key.v} of dictionary ${typeStr(dict)}`,
 			);
@@ -1762,19 +1765,21 @@ export const assignabilityMethods = {
 		if (!allowed) return false;
 		if ([tBase, sBase].some((b) => b?._structFields?.some((f) => f.embedded)))
 			return false;
-		if (!operand || typeof operand !== "object" || !operand._type) return false;
+		if (!operand || typeof operand !== "object" || !this.info.typeOf(operand))
+			return false;
 		// A node this rule already rewrote, reached again with its old type.
 		if (
 			operand._implicitStructConv &&
-			identical(this.resolveType(operand._type), target)
+			identical(this.resolveType(this.info.typeOf(operand)), target)
 		)
 			return true;
-		if (!identical(this.resolveType(operand._type), source)) return false;
+		if (!identical(this.resolveType(this.info.typeOf(operand)), source))
+			return false;
 		const typeNode = this._conversionTypeNode(target);
 		if (!typeNode) return false;
 		// The node's type before the rewrite; `inner` keeps it after the
 		// conversion wraps the operand.
-		const origType = operand._type;
+		const origType = this.info.typeOf(operand);
 		const inner = { ...operand };
 		for (const k of Object.keys(operand)) delete operand[k];
 		Object.assign(operand, {

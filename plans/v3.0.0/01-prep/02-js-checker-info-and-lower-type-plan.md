@@ -136,7 +136,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; after `01-prep/01` PR #487 merge
       - `orderPackageInits(programs)` → `orderPackageInits(programs, info = null)` and `orderVarSpecsForTyping(programs)` → `orderVarSpecsForTyping(programs, info = null)` in `src/typechecker/init-order.js` (thread `info` into `litHasExprKeys` and `walkRefs`, reading `info?.typeOf(n) ?? n?._type`; pass `this.info` at all `3` call sites in `src/typechecker/index.js`).
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`; grep confirms zero bare `operandKind(` calls remain in `src/typechecker/{assignability,expressions,index,resolve,statements}.js`
   - Done when: all `15` write/synthetic sites dual-write to `this.info`, `operandKind` & `init-order.js` thread `info`, and snapshot + `npm run check` pass
-- [ ] Task 6: Migrate all `66` checker-internal `_type` reads (`61` lines) across `src/typechecker/`
+- [x] Task 6: Migrate all `66` checker-internal `_type` reads (`61` lines) across `src/typechecker/`
   - Files: `src/typechecker/assignability.js`, `src/typechecker/constants.js`, `src/typechecker/expressions.js`, `src/typechecker/index.js`, `src/typechecker/resolve.js`, `src/typechecker/statements.js`
   - Spec:
     - Rule: replace every AST `node._type` read across these `6` files (`assignability.js` 9, `constants.js` 9, `expressions.js` 19, `index.js` 1, `resolve.js` 4, `statements.js` 24) with `this.info.typeOf(node)`. Leave temporary `node._type = ...` and `_type: ...` dual-writes untouched until `01-prep/03` Task 9.

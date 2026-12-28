@@ -1218,7 +1218,7 @@ export class TypeChecker {
 						break;
 					case "SelectorExpr":
 						// Pointer-receiver method call or value: `G.Bump()` mutates G.
-						if (node._isMethodValue && node._type?._ptrRecv)
+						if (node._isMethodValue && this.info.typeOf(node)?._ptrRecv)
 							flag(node.expr, node);
 						break;
 				}
@@ -3140,7 +3140,7 @@ Object.assign(TypeChecker.prototype, assignabilityMethods);
 Object.assign(TypeChecker.prototype, constantCheckMethods);
 
 // Diagnostic helper: `operandKind` reading the node's type from `this.info`
-// (the temporary `node._type` fallback inside `operandKind` is dropped in
+// (the temporary `_type` fallback inside `operandKind` is dropped in
 // 01-prep/03).  Every checker call site goes through this so no bare
 // `operandKind(` call remains in `src/typechecker/`.
 TypeChecker.prototype._operandKind = function (

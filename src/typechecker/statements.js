@@ -182,7 +182,7 @@ export const statementCheckMethods = {
 	// `defer` of a builtin that only computes a value discards that value.
 	_checkDeferDiscard(call) {
 		if (!VALUE_ONLY_BUILTINS.has(call._builtinName)) return;
-		const type = call._type;
+		const type = this.info.typeOf(call);
 		if (type?._tainted) return;
 		this.err(
 			`defer discards result of ${exprText(call)} (${this._operandKind(call, typeStr(type))})`,
@@ -402,8 +402,8 @@ export const statementCheckMethods = {
 		while (node.kind === "ParenExpr") node = node.expr;
 		if (node.kind === "Ident" && node.name === "_") return;
 		// A target that already failed to check has been reported.
-		if (node._type?._tainted) return;
-		const bt = node.expr?._type;
+		if (this.info.typeOf(node)?._tainted) return;
+		const bt = this.info.typeOf(node.expr);
 		const b = this._coreUnderlying(bt, scope);
 		if (node.kind === "IndexExpr" && b?.kind === "map") return;
 		if (node.kind === "SelectorExpr" && this._isMapElementOperand(node, scope))
@@ -621,7 +621,9 @@ export const statementCheckMethods = {
 		if (!lhs || (lhs.kind === "Ident" && lhs.name === "_")) return false;
 		const target = lhsTypes[0];
 		if (!target || isAny(target) || typeStr(target) === "int") return false;
-		const coll = this.resolveType(range.expr._coreType ?? range.expr._type);
+		const coll = this.resolveType(
+			range.expr._coreType ?? this.info.typeOf(range.expr),
+		);
 		const cu = this._deepUnderlying(coll);
 		if (!isString(cu) && cu?.kind !== "slice" && cu?.kind !== "array")
 			return false;
@@ -829,12 +831,20 @@ export const statementCheckMethods = {
 		if (stmt.init) this.checkStmt(stmt.init, inner, returnType);
 		if (stmt.tag) {
 			this.checkExpr(stmt.tag, inner);
-			this._rejectUntypedNil(stmt.tag._type, stmt.tag, "switch expression");
-			this._checkConstDefault(stmt.tag._type, stmt.tag, "switch expression");
+			this._rejectUntypedNil(
+				this.info.typeOf(stmt.tag),
+				stmt.tag,
+				"switch expression",
+			);
+			this._checkConstDefault(
+				this.info.typeOf(stmt.tag),
+				stmt.tag,
+				"switch expression",
+			);
 			this._checkSwitchTag(stmt.tag, inner);
 			this._markNilableCoreTag(stmt.tag, inner);
 		}
-		const tagIs64 = stmt.tag && is64BitInt(stmt.tag._type);
+		const tagIs64 = stmt.tag && is64BitInt(this.info.typeOf(stmt.tag));
 		const seenCases = [];
 		this._switchDepth++;
 		for (const c of stmt.cases) {
@@ -842,24 +852,37 @@ export const statementCheckMethods = {
 			if (c.list) {
 				for (const e of c.list) {
 					this.checkExpr(e, caseScope);
-					if (stmt.tag && !isUntyped(stmt.tag._type))
+					if (stmt.tag && !isUntyped(this.info.typeOf(stmt.tag)))
 						this._retypeUntypedShift(
-							this.resolveType(stmt.tag._type),
-							e._type,
+							this.resolveType(this.info.typeOf(stmt.tag)),
+							this.info.typeOf(e),
 							e,
 						);
 					this._checkCaseValue(stmt.tag, e);
-					if (this._isDuplicateConst(seenCases, e, stmt.tag?._type, false)) {
+					if (
+						this._isDuplicateConst(
+							seenCases,
+							e,
+							this.info.typeOf(stmt.tag),
+							false,
+						)
+					) {
 						const type = defaultType(
-							this._constIdentityType(e, stmt.tag?._type),
+							this._constIdentityType(e, this.info.typeOf(stmt.tag)),
 						);
 						this.err(
 							`duplicate case ${exprText(e)} (${this._operandKind(e, typeStr(type), false)}) in expression switch`,
 							e,
 						);
 					}
-					if (stmt.tag) this._tagFloat32Const(stmt.tag._type, e._type, e);
-					if (tagIs64 && e._type?.kind === "untyped") e._is64Bit = true;
+					if (stmt.tag)
+						this._tagFloat32Const(
+							this.info.typeOf(stmt.tag),
+							this.info.typeOf(e),
+							e,
+						);
+					if (tagIs64 && this.info.typeOf(e)?.kind === "untyped")
+						e._is64Bit = true;
 				}
 			}
 			// The clause's body is checked with its frame on top: a fallthrough
@@ -882,15 +905,15 @@ export const statementCheckMethods = {
 	// `case e:` compares `tag == e`, so `e` must convert to the tag's type
 	// (or the other way round for typed values).
 	_checkCaseValue(tag, e) {
-		const caseType = this.resolveType(e._type);
+		const caseType = this.resolveType(this.info.typeOf(e));
 		// An interface tag compares the constant as its default type.
-		if (this._isInterfaceType(tag?._type))
+		if (this._isInterfaceType(this.info.typeOf(tag)))
 			this._checkConstDefault(caseType, e, "switch case");
 		if (!tag) {
 			this._checkTaglessCase(e, caseType);
 			return;
 		}
-		let tagType = this.resolveType(tag._type);
+		let tagType = this.resolveType(this.info.typeOf(tag));
 		// `switch "foo" {` compares as the constant's default type.
 		if (isUntyped(tagType) && !isNil(tagType)) tagType = defaultType(tagType);
 		if (this._caseValueUnchecked(tagType, caseType)) return;
@@ -952,7 +975,7 @@ export const statementCheckMethods = {
 	// parameter whose whole type set is nilable (a core type of one of them,
 	// or a union of them).
 	_checkSwitchTag(tag, scope) {
-		const t = tag._type;
+		const t = this.info.typeOf(tag);
 		if (!t || t._tainted || isUntyped(t)) return;
 		const isParam = t.kind === "typeParam";
 		const kind = isParam ? null : this._deepUnderlying(t)?.kind;
@@ -982,7 +1005,7 @@ export const statementCheckMethods = {
 	// the whole type set is nilable so the backends judge `case nil` per
 	// instantiation.
 	_markNilableCoreTag(tag, scope) {
-		const t = tag._type;
+		const t = this.info.typeOf(tag);
 		if (t?.kind !== "typeParam" || tag._coreType) return;
 		if (this._isNilableCoreParam(t, scope)) {
 			tag._coreType = this._coreType(t, scope);
@@ -1126,7 +1149,7 @@ export const statementCheckMethods = {
 		if (stmt.init) this.checkStmt(stmt.init, inner, returnType);
 		this.checkExpr(stmt.expr, inner);
 		// `switch v := x.(type)` stores x in the Go variable v.
-		if (stmt.assign) this._markGoDest(stmt.expr._type, stmt.expr);
+		if (stmt.assign) this._markGoDest(this.info.typeOf(stmt.expr), stmt.expr);
 		const at = stmt._assignNode ?? stmt;
 		if (stmt.assign === "_") this.err("no new variable on left side of :=", at);
 		this._switchDepth++;
@@ -1204,10 +1227,10 @@ export const statementCheckMethods = {
 		const only = clause.types?.length === 1 ? clause.types[0] : null;
 		const isNilCase = this._isUniverseNil(only, inner);
 		const bindType = isNilCase
-			? (stmt.expr._type ?? ANY)
+			? (this.info.typeOf(stmt.expr) ?? ANY)
 			: only
 				? this.resolveTypeNode(only, inner)
-				: (stmt.expr._type ?? ANY);
+				: (this.info.typeOf(stmt.expr) ?? ANY);
 		caseScope.defineLocal(stmt.assign, bindType, stmt._assignNode);
 		// Each clause binds its own variable.
 		clause._decl = caseScope.objects.get(stmt.assign).id;
@@ -1216,7 +1239,7 @@ export const statementCheckMethods = {
 	// `case T:` in a switch on an interface value `x` needs a T that can be
 	// the dynamic type of `x`.
 	_checkTypeSwitchCase(operand, typeNode, scope) {
-		const srcType = operand._type;
+		const srcType = this.info.typeOf(operand);
 		if (!typeNode || !srcType || isAny(srcType) || srcType._tainted) return;
 		if (this._isUniverseNil(typeNode, scope)) return;
 		const target = this.resolveTypeNode(typeNode, scope);

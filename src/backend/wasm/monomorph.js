@@ -333,6 +333,27 @@ function cloneAstNode(node, open, info = null, forwarderTypes = null) {
 	return copy;
 }
 
+// Seeds every `_forwarder` node under `node` into `target` with its signature:
+// the input `info`'s entry when it has one, else the temporary `_type`
+// dual-write lowering leaves on uncloned forwarders (the lowering dual-writes
+// that put them into `info` land in 01-prep/02 Task 11; 01-prep/03 drops
+// `_type`).  Structural children only — forwarders live in structural slots,
+// and `_`-keyed values hold types and scopes, not AST.  The seen guard stops
+// at shared or self-referencing type objects the walk reaches through them.
+function seedForwarders(node, info, target, seen = new WeakSet()) {
+	if (!node || typeof node !== "object" || seen.has(node)) return;
+	seen.add(node);
+	if (Array.isArray(node)) {
+		for (const n of node) seedForwarders(n, info, target, seen);
+		return;
+	}
+	if (node._forwarder) {
+		const t = info?.typeOf(node) ?? node._type;
+		if (t) target.setType(node, t);
+	}
+	forEachChild(node, (child) => seedForwarders(child, info, target, seen));
+}
+
 // Re-attaches named results (`(old *T)`) to every function in a cloned and
 // substituted tree, pointing at the substituted type nodes.
 function rebindNamedResults(node) {
@@ -1180,13 +1201,13 @@ export function monomorphise(programs, checker, info = checker?.info ?? null) {
 	renameLocalTypes(progs, new Set(), sharedLocalTypeNames(progs));
 
 	// The re-check answers forwarder signatures from the fresh monoChecker's
-	// `Info` once the `_type` reads migrate (01-prep/03 Task 8); seed it here
-	// with every forwarder's signature — the uncloned ones straight from the
-	// input `info`, the cloned ones from `forwarderTypes` — so both kinds
-	// answer.
-	for (const [k, v] of info?.types ?? []) {
-		if (k?._forwarder) monoChecker.info.setType(k, v);
-	}
+	// `Info`; seed it here so both kinds answer.  Uncloned forwarders (the ones
+	// lowering leaves in non-generic bodies) are not in the input `info` until
+	// the lowering dual-writes land (01-prep/02 Task 11), so the walk seeds
+	// them from their temporary `_type` dual-write; the cloned ones also come
+	// from `forwarderTypes` collected during cloning.
+	for (const p of progs)
+		for (const d of p?.decls ?? []) seedForwarders(d, info, monoChecker.info);
 	for (const [copy, t] of forwarderTypes) monoChecker.info.setType(copy, t);
 
 	// One pass over all programs: declarations of every linked package are

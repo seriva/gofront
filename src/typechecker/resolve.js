@@ -783,8 +783,9 @@ export const resolveMethods = {
 		if (owner && owner !== this.universe) {
 			// Declared already: the call's own error (calling a constant) is
 			// the only one, as in Go.
-			if (size._type === undefined) this.checkExpr(size, scope);
-			if (!call._type?._tainted) this._reportNonConstantArrayLen(size, scope);
+			if (this.info.typeOf(size) === undefined) this.checkExpr(size, scope);
+			if (!this.info.typeOf(call)?._tainted)
+				this._reportNonConstantArrayLen(size, scope);
 			return true;
 		}
 		this.err(this._earlyValueCallLenText(size, call), size);
@@ -893,9 +894,9 @@ export const resolveMethods = {
 	// with a variable) cannot size an array.  The operand's type is checked
 	// first, so it counts as used.
 	_reportNonConstantArrayLen(size, scope) {
-		if (size._type === undefined) this.checkExpr(size, scope);
+		if (this.info.typeOf(size) === undefined) this.checkExpr(size, scope);
 		this.err(
-			`invalid array length ${exprText(size)} (${this._operandKind(size, typeStr(size._type), false)}): must be constant`,
+			`invalid array length ${exprText(size)} (${this._operandKind(size, typeStr(this.info.typeOf(size)), false)}): must be constant`,
 			size,
 		);
 	},
