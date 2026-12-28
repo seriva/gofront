@@ -3,12 +3,7 @@
 
 import { parseJsonTag } from "../parser/struct-tag.js";
 import { foldConstExpr } from "./const-fold.js";
-import {
-	constValueText,
-	exprText,
-	operandKind,
-	typeNodeText,
-} from "./operand-text.js";
+import { constValueText, exprText, typeNodeText } from "./operand-text.js";
 import { EXCLUDED_STDLIB_MEMBERS } from "./stdlib/excluded.js";
 import {
 	ANY,
@@ -846,7 +841,9 @@ export const resolveMethods = {
 		let whole = size;
 		while (whole?.kind === "ParenExpr") whole = whole.expr;
 		const ret = whole === call ? fn?.returns?.[0] : null;
-		const what = ret ? ` (${operandKind(size, typeStr(ret), false)})` : "";
+		const what = ret
+			? ` (${this._operandKind(size, typeStr(ret), false)})`
+			: "";
 		return `invalid array length ${exprText(size)}${what}: must be constant`;
 	},
 
@@ -898,7 +895,7 @@ export const resolveMethods = {
 	_reportNonConstantArrayLen(size, scope) {
 		if (size._type === undefined) this.checkExpr(size, scope);
 		this.err(
-			`invalid array length ${exprText(size)} (${operandKind(size, typeStr(size._type), false)}): must be constant`,
+			`invalid array length ${exprText(size)} (${this._operandKind(size, typeStr(size._type), false)}): must be constant`,
 			size,
 		);
 	},

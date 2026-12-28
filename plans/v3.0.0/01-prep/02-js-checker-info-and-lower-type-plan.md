@@ -124,7 +124,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; after `01-prep/01` PR #487 merge
 
 ### Checker `_type` Dual-Write, Helper Seams & Checker Reads
 
-- [ ] Task 5: Dual-write `_type` into `this.info` in `src/typechecker/` and thread optional `info` into `operandKind` & `init-order.js`
+- [x] Task 5: Dual-write `_type` into `this.info` in `src/typechecker/` and thread optional `info` into `operandKind` & `init-order.js`
   - Files: `src/typechecker/assignability.js`, `src/typechecker/constants.js`, `src/typechecker/expressions.js`, `src/typechecker/index.js`, `src/typechecker/init-order.js`, `src/typechecker/operand-text.js`, `src/typechecker/resolve.js`, `src/typechecker/statements.js`
   - Spec:
     - Dual-write rule: at all `13` checker `._type =` write sites (`assignability.js` 3, `constants.js` 1, `expressions.js` 8, `statements.js` 1) and `2` synthetic `_type:` object-literal sites (`assignability.js` 1, `expressions.js` 1), call `this.info.setType(node, t)` alongside temporary `node._type = t` / `_type: t` (dropped in `01-prep/03` Task 9).

@@ -197,10 +197,17 @@ function valueSuffix(node, val) {
 // then passes the base name as `typeName`) or, when it is omitted, by
 // `node._type`.
 // `typeKind` ("pointer") names the kind of a defined type: "variable of
-// pointer type P".
-export function operandKind(node, typeName, isUntypedConst, typeKind = "") {
+// pointer type P".  `info` is the optional side table holding the node's type
+// (the temporary `node._type` fallback is dropped in 01-prep/03).
+export function operandKind(
+	node,
+	typeName,
+	isUntypedConst,
+	typeKind = "",
+	info = null,
+) {
 	const val = node?._const ?? node?._cconst ?? node?._typedComplexConst;
-	const t = node?._type;
+	const t = info?.typeOf(node) ?? node?._type;
 	const untyped = isUntypedConst ?? t?.kind === "untyped";
 	if (untyped) {
 		const inferred = isUntypedConst === undefined;

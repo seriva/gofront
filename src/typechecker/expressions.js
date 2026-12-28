@@ -7,7 +7,7 @@ import {
 	isZeroConst,
 	realOfConst,
 } from "./const-fold.js";
-import { constValueText, exprText, operandKind } from "./operand-text.js";
+import { constValueText, exprText } from "./operand-text.js";
 import { newLabelScope } from "./statements.js";
 import {
 	EXCLUDED_STDLIB_MEMBERS,
@@ -288,6 +288,7 @@ export const expressionCheckMethods = {
 		if (t?.kind === "generic" && !expr._genericOk)
 			t = this._genericValueError(expr);
 		expr._type = t;
+		this.info.setType(expr, t);
 		this._noteConst(expr, scope);
 		return t;
 	},
@@ -840,7 +841,7 @@ export const expressionCheckMethods = {
 		const kind =
 			o.kind !== "Ident" && u?.kind === "struct" && ot?.kind === "named"
 				? `value of struct type ${typeStr(ot)}`
-				: operandKind(o, typeStr(ot));
+				: this._operandKind(o, typeStr(ot));
 		return this.err(
 			`invalid operation: cannot take address of ${exprText(o)} (${kind})`,
 			this._positioned(expr),
@@ -893,7 +894,7 @@ export const expressionCheckMethods = {
 		const ot = this.checkExpr(expr.operand, scope);
 		if (expr.op === "*" && anyKind(ot) === "go" && !expr.operand._isTypeRef)
 			return this.err(
-				`invalid operation: cannot indirect ${exprText(expr.operand)} (${operandKind(expr.operand, typeStr(ot))})`,
+				`invalid operation: cannot indirect ${exprText(expr.operand)} (${this._operandKind(expr.operand, typeStr(ot))})`,
 				expr.operand,
 			);
 		if (expr.op !== "&" && expr.op !== "*" && anyKind(ot) === "go")
@@ -1283,6 +1284,7 @@ export const expressionCheckMethods = {
 		if (scope?.lookupObject("error")?.kind !== "builtin") return false;
 		base._isTypeRef = true;
 		base._type = ERROR;
+		this.info.setType(base, ERROR);
 		return true;
 	},
 
@@ -1445,7 +1447,7 @@ export const expressionCheckMethods = {
 	_indexOperandText(expr) {
 		const t = expr?._type;
 		const typeName = t?.kind === "untyped" ? "int" : typeStr(t);
-		return `${exprText(expr)} (${operandKind(expr, typeName, false)})`;
+		return `${exprText(expr)} (${this._operandKind(expr, typeName, false)})`;
 	},
 
 	// The length of a constant string operand, or null when it is not a constant
@@ -1944,6 +1946,7 @@ export const expressionCheckMethods = {
 			if (under?.kind !== "array") return t;
 			holder[key] = { kind: "UnaryExpr", op: "*", operand: holder[key] };
 			holder[key]._type = core.base;
+			this.info.setType(holder[key], core.base);
 			holder[key]._implicitDeref = true;
 			return core.base;
 		}
@@ -1956,6 +1959,7 @@ export const expressionCheckMethods = {
 		if (under?.kind !== "array") return t;
 		holder[key] = { kind: "UnaryExpr", op: "*", operand: holder[key] };
 		holder[key]._type = ptr.base;
+		this.info.setType(holder[key], ptr.base);
 		holder[key]._implicitDeref = true;
 		return ptr.base;
 	},
@@ -1979,7 +1983,7 @@ export const expressionCheckMethods = {
 		const t = operand?._type;
 		if (!this._isNonIntegerType(t, scope)) return;
 		this.err(
-			`invalid argument: ${what} ${exprText(operand)} (${operandKind(operand, typeStr(t), false)}) must be integer`,
+			`invalid argument: ${what} ${exprText(operand)} (${this._operandKind(operand, typeStr(t), false)}) must be integer`,
 			operand,
 		);
 	},
@@ -2478,7 +2482,7 @@ export const expressionCheckMethods = {
 	// assertion before it can be indexed or sliced.
 	_declaredAnyOperand(verb, operand, type) {
 		return this.err(
-			`invalid operation: cannot ${verb} ${exprText(operand)} (${operandKind(operand, typeStr(type))})`,
+			`invalid operation: cannot ${verb} ${exprText(operand)} (${this._operandKind(operand, typeStr(type))})`,
 			operand,
 		);
 	},
@@ -2490,7 +2494,7 @@ export const expressionCheckMethods = {
 				? ` constrained by ${this._constraintText(type)}`
 				: "";
 		return this.err(
-			`cannot range over ${exprText(node)} (${operandKind(node, untyped ? type.base : typeStr(type), untyped)}${via})`,
+			`cannot range over ${exprText(node)} (${this._operandKind(node, untyped ? type.base : typeStr(type), untyped)}${via})`,
 			node,
 		);
 	},
@@ -2830,7 +2834,7 @@ export const expressionCheckMethods = {
 		const type = this.checkExpr(arg, scope);
 		if (type?.kind !== "tuple") return type;
 		return this.err(
-			`multiple-value ${exprText(arg)} (${operandKind(arg, typeStr(type))}) in single-value context`,
+			`multiple-value ${exprText(arg)} (${this._operandKind(arg, typeStr(type))}) in single-value context`,
 			arg,
 		);
 	},
@@ -2977,13 +2981,14 @@ export const expressionCheckMethods = {
 	},
 
 	_convOperandKind(operand, src) {
-		if (src.kind === "untyped") return operandKind(operand, src.base, true);
+		if (src.kind === "untyped")
+			return this._operandKind(operand, src.base, true);
 		return src.kind === "typeParam"
-			? operandKind(
+			? this._operandKind(
 					operand,
 					`${typeStr(src)} constrained by ${this._constraintText(src)}`,
 				)
-			: operandKind(operand, typeStr(src));
+			: this._operandKind(operand, typeStr(src));
 	},
 
 	// The types a conversion operand or target ranges over.
@@ -3069,13 +3074,17 @@ export const expressionCheckMethods = {
 			if (type?.kind !== "tuple") return [type];
 			expr._multiForward = true;
 			const text = exprText(only);
-			expr._fwdArgs = type.types.map((t) => ({
-				kind: "Ident",
-				name: text,
-				line: only.line,
-				col: only.col,
-				_type: t,
-			}));
+			expr._fwdArgs = type.types.map((t) => {
+				const ident = {
+					kind: "Ident",
+					name: text,
+					line: only.line,
+					col: only.col,
+					_type: t,
+				};
+				this.info.setType(ident, t);
+				return ident;
+			});
 			return type.types;
 		}
 		return expr.args.map((a, i) => this._checkBuiltinArg(name, a, i, scope));
@@ -3173,7 +3182,7 @@ export const expressionCheckMethods = {
 			this._markIfaceBox(fnType, argTypes[0], expr.args[0]);
 		if (anyKind(fnType) === "go" && !expr.func._isTypeRef)
 			return this.err(
-				`invalid operation: cannot call non-function ${exprText(expr.func)} (${operandKind(expr.func, typeStr(fnType))})`,
+				`invalid operation: cannot call non-function ${exprText(expr.func)} (${this._operandKind(expr.func, typeStr(fnType))})`,
 				expr,
 			);
 		// `(any)(x)` / `type A = any; A(x)` convert like `any(x)`.
@@ -3593,8 +3602,8 @@ export const expressionCheckMethods = {
 
 	_capOperandKind(operand, type) {
 		const untypedConst = type?.kind === "untyped" && type.base !== "nil";
-		if (untypedConst) return operandKind(operand, type.base, true);
-		const kind = operandKind(operand, typeStr(type), false);
+		if (untypedConst) return this._operandKind(operand, type.base, true);
+		const kind = this._operandKind(operand, typeStr(type), false);
 		return type?.kind === "typeParam"
 			? `${kind} constrained by ${this._constraintText(type)}`
 			: kind;
@@ -3805,7 +3814,7 @@ export const expressionCheckMethods = {
 				terms.every((t) => isFloat(this._deepUnderlying(t)))
 			) {
 				this.err(
-					`${exprText(arg)} (${operandKind(arg, typeStr(typed), false)} constrained by ${this._constraintText(typed)}) not supported as argument to built-in complex for go1.18 (see go.dev/issue/50937)`,
+					`${exprText(arg)} (${this._operandKind(arg, typeStr(typed), false)} constrained by ${this._constraintText(typed)}) not supported as argument to built-in complex for go1.18 (see go.dev/issue/50937)`,
 					expr,
 				);
 				return null;
@@ -4044,16 +4053,15 @@ export const expressionCheckMethods = {
 			if (elem.kind === "CompositeLit" && elem.typeExpr === null) {
 				const et = this.checkCompositeLit(elem, scope, base.elem);
 				elem._type = et;
+				this.info.setType(elem, et);
 			} else if (elem.kind === "KeyValueExpr") {
 				if (
 					elem.value.kind === "CompositeLit" &&
 					elem.value.typeExpr === null
 				) {
-					elem.value._type = this.checkCompositeLit(
-						elem.value,
-						scope,
-						base.elem,
-					);
+					const vt = this.checkCompositeLit(elem.value, scope, base.elem);
+					elem.value._type = vt;
+					this.info.setType(elem.value, vt);
 				} else {
 					const vt = this.checkExpr(elem.value, scope);
 					this.assertAssignable(
@@ -4100,6 +4108,7 @@ export const expressionCheckMethods = {
 				if (elem.key.kind === "CompositeLit" && elem.key.typeExpr === null) {
 					kt = this.checkCompositeLit(elem.key, scope, base.key);
 					elem.key._type = kt;
+					this.info.setType(elem.key, kt);
 				} else {
 					kt = this.checkExpr(elem.key, scope);
 				}
@@ -4111,6 +4120,7 @@ export const expressionCheckMethods = {
 				) {
 					vt = this.checkCompositeLit(elem.value, scope, base.value);
 					elem.value._type = vt;
+					this.info.setType(elem.value, vt);
 				} else {
 					vt = this.checkExpr(elem.value, scope);
 				}

@@ -16,7 +16,7 @@ const CHECK_STMT_DELEGATE = {
 };
 
 import { commaOkOperand } from "./host-func.js";
-import { exprText, operandKind } from "./operand-text.js";
+import { exprText } from "./operand-text.js";
 import {
 	ANY,
 	anyKind,
@@ -136,7 +136,7 @@ export const statementCheckMethods = {
 		const what =
 			untyped && !constant
 				? `untyped ${type.base} value`
-				: operandKind(stmt.expr, typeStr(type));
+				: this._operandKind(stmt.expr, typeStr(type));
 		this.err(`${exprText(stmt.expr)} (${what}) is not used`, stmt.expr);
 	},
 
@@ -185,7 +185,7 @@ export const statementCheckMethods = {
 		const type = call._type;
 		if (type?._tainted) return;
 		this.err(
-			`defer discards result of ${exprText(call)} (${operandKind(call, typeStr(type))})`,
+			`defer discards result of ${exprText(call)} (${this._operandKind(call, typeStr(type))})`,
 			call,
 		);
 	},
@@ -854,7 +854,7 @@ export const statementCheckMethods = {
 							this._constIdentityType(e, stmt.tag?._type),
 						);
 						this.err(
-							`duplicate case ${exprText(e)} (${operandKind(e, typeStr(type), false)}) in expression switch`,
+							`duplicate case ${exprText(e)} (${this._operandKind(e, typeStr(type), false)}) in expression switch`,
 							e,
 						);
 					}
@@ -908,7 +908,7 @@ export const statementCheckMethods = {
 				return;
 			}
 			this.err(
-				`cannot convert ${exprText(e)} (${operandKind(e, caseType.base, true)}) to type ${typeStr(tagType)}`,
+				`cannot convert ${exprText(e)} (${this._operandKind(e, caseType.base, true)}) to type ${typeStr(tagType)}`,
 				e,
 			);
 			return;
@@ -1040,7 +1040,7 @@ export const statementCheckMethods = {
 			const reason = /^invalid operation: .* \((.*)\)$/s.exec(msg)?.[1];
 			if (isUntyped(caseType) && /^mismatched types/.test(reason ?? ""))
 				this.err(
-					`cannot convert ${exprText(e)} (${operandKind(e, caseType.base, true)}) to type ${typeStr(tagType)}`,
+					`cannot convert ${exprText(e)} (${this._operandKind(e, caseType.base, true)}) to type ${typeStr(tagType)}`,
 					e,
 				);
 			else if (reason)
@@ -1088,7 +1088,10 @@ export const statementCheckMethods = {
 			return;
 		const resolved = this.resolveTypeNode(t, scope);
 		const u = this.resolveType(this._deepUnderlying(resolved));
-		if (u?.kind === "interface") t._type = resolved;
+		if (u?.kind === "interface") {
+			t._type = resolved;
+			this.info.setType(t, resolved);
+		}
 	},
 
 	// `nil` named in a type position (`case nil:`) with no declaration of that
@@ -1219,7 +1222,7 @@ export const statementCheckMethods = {
 		const target = this.resolveTypeNode(typeNode, scope);
 		if (this._isImpossibleAssertion(srcType, target))
 			this.err(
-				`impossible type switch case: ${exprText(operand)} (${operandKind(operand, typeStr(srcType))}) cannot have dynamic type ${typeStr(target)}`,
+				`impossible type switch case: ${exprText(operand)} (${this._operandKind(operand, typeStr(srcType))}) cannot have dynamic type ${typeStr(target)}`,
 				typeNode,
 			);
 	},
@@ -1363,7 +1366,7 @@ export const statementCheckMethods = {
 				? ` constrained by ${this._constraintText(written)}`
 				: "";
 		this.err(
-			`range over ${exprText(operand)} (${operandKind(operand, untyped ? type.base : typeStr(written), untyped)}${via}) permits only one iteration variable`,
+			`range over ${exprText(operand)} (${this._operandKind(operand, untyped ? type.base : typeStr(written), untyped)}${via}) permits only one iteration variable`,
 			lhs[1],
 		);
 	},

@@ -1609,7 +1609,7 @@ export class TypeChecker {
 	// Go rejects package variables whose initialisers depend on each other.
 	_reportInitCycles(programs) {
 		if (this.errors.length > 0) return;
-		const { cycles } = orderPackageInits(programs);
+		const { cycles } = orderPackageInits(programs, this.info);
 		for (const c of cycles) {
 			const owner = programs.find((p) =>
 				p.decls?.some(
@@ -1625,13 +1625,13 @@ export class TypeChecker {
 
 	_checkTopDeclsPass(programs) {
 		// A constant may name one declared later, so each is typed after those.
-		for (const e of orderPackageInits(programs).consts) {
+		for (const e of orderPackageInits(programs, this.info).consts) {
 			this._setCurrentFile(e.program);
 			this.checkTopDecl({ ...e.decl, decls: [e.spec] }, this.globals);
 		}
 		// A variable's type may come from one declared later (`var a = b + 1;
 		// var b = f()`), so initialisers are typed after what they name.
-		for (const e of orderVarSpecsForTyping(programs)) {
+		for (const e of orderVarSpecsForTyping(programs, this.info)) {
 			this._setCurrentFile(e.program);
 			this.checkTopDecl({ ...e.decl, decls: [e.spec] }, this.globals);
 		}
@@ -3074,7 +3074,7 @@ export class TypeChecker {
 		const conversion = v._isTypeConversion || v.kind === "TypeConversion";
 		// A package variable is not typed yet (its type reads `any`).
 		if (isAny(t) && !conversion) return `${exprText(v)} is not constant`;
-		let what = operandKind(v, typeStr(t));
+		let what = this._operandKind(v, typeStr(t));
 		if (t.kind === "typeParam")
 			what += ` constrained by ${this._constraintText(t)}`;
 		else if (isAny(t) || this._deepUnderlying(t)?.kind === "interface")
@@ -3138,3 +3138,16 @@ Object.assign(TypeChecker.prototype, terminationMethods);
 Object.assign(TypeChecker.prototype, resolveMethods);
 Object.assign(TypeChecker.prototype, assignabilityMethods);
 Object.assign(TypeChecker.prototype, constantCheckMethods);
+
+// Diagnostic helper: `operandKind` reading the node's type from `this.info`
+// (the temporary `node._type` fallback inside `operandKind` is dropped in
+// 01-prep/03).  Every checker call site goes through this so no bare
+// `operandKind(` call remains in `src/typechecker/`.
+TypeChecker.prototype._operandKind = function (
+	node,
+	typeName,
+	isUntypedConst,
+	typeKind = "",
+) {
+	return operandKind(node, typeName, isUntypedConst, typeKind, this.info);
+};
