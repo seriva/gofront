@@ -341,7 +341,10 @@ export function compileWasmModule(programs, checker, options) {
 		? exportedGenericStructs(progs)
 		: undefined;
 	if (hasGenerics(progs)) {
-		const mono = monomorphise(progs, checker);
+		// `info` answers the input programs' node identities; monomorphisation
+		// seeds the forwarder signatures it clones into the fresh monoChecker's
+		// `Info` (see monomorph.js).
+		const mono = monomorphise(progs, checker, info);
 		progs = mono.programs;
 		resolvedChecker = mono.checker;
 	}

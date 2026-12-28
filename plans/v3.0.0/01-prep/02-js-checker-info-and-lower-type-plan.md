@@ -109,7 +109,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; after `01-prep/01` PR #487 merge
       - In `linkWasmUnits`: allocate `const mergedInfo = new Info()` BEFORE `copyLinkPrograms` / `lowerStdlibRefs` / `dequalifyBundledRefs` / `pruneStdlibPrograms`; for each unit `u` in unit order, pass a per-unit `seen = new Map()` into `copyLinkPrograms` and call `mergedInfo.mergeFrom(u.info, seen)`; pass `mergedInfo` to `lowerStdlibRefs(programs, mergedInfo)` and `dequalifyBundledRefs(programs, bundledPackages, mergedInfo)`; assign `checker.info = mergedInfo` on the synthetic linked `TypeChecker` (passed into `compileWasmModule` as `info: checker.info`).
   - Test: `test/unit/compiler/side-tables-json.test.js` tests `copyLinkPrograms` + `mergeFrom` across multi-unit WASM linking and `identFromSelector` preserving `Info` entries across `dequalifyBundledRefs` and `lowerStdlibRefs`; `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`
   - Done when: snapshot test, `node test/unit/run.js compiler/side-tables-json.test.js`, and `npm run check` pass
-- [ ] Task 4: Wire `Info` derivation & non-mutating adapter in `src/backend/js/index.js` and `_forwarder` seeding in `src/backend/wasm/monomorph.js`
+- [x] Task 4: Wire `Info` derivation & non-mutating adapter in `src/backend/js/index.js` and `_forwarder` seeding in `src/backend/wasm/monomorph.js`
   - Files: `src/backend/js/index.js`, `src/backend/wasm/monomorph.js`, `src/backend/wasm/index.js`, `test/unit/compiler/side-tables-json.test.js`
   - Spec:
     - In `src/backend/js/index.js`:

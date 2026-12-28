@@ -431,8 +431,22 @@ export class CodeGen {
 		// (`_derive`: an elided `&T{…}` operand, a callee, a target whose
 		// operands are bound to temporaries) -> the node it was copied from.
 		// The wrappers and tags of the original hold for the copy, as the
-		// `_flag` props a spread copy carried did.
+		// `_flag` props a spread copy carried did.  `_patched` records the same
+		// link for every copy it allocates.
 		this._derivedFrom = new WeakMap();
+		// Type reads and writes for generated nodes (v3.0.0 side tables):
+		// `_localTypes` holds what code generation writes for a node — never
+		// the cached `PackageCache` `unit.info` — and reads walk it first, then
+		// the checker's `Info` through the `_derivedFrom` chain, then the
+		// temporary `node._type` dual-write the backends still read until
+		// 01-prep/03.  `_typeInfo` is the duck-typed `Info` adapter handed to
+		// every `src/lower/`, `init-order.js` and `elidedAddressOf` call from
+		// JS codegen.
+		this._localTypes = new WeakMap();
+		this._typeInfo = {
+			typeOf: (n) => this._typeOf(n),
+			setType: (n, t) => this._setLocalType(n, t),
+		};
 		this._lvalues = new Set(); // IndexExpr assigned to
 		this._derefOpTargets = new Set(); // `*p` op-assign targets of a type parameter
 		this._selfReslices = new Set(); // `x = x[lo:hi]` slice expressions
@@ -483,6 +497,37 @@ export class CodeGen {
 		for (let n = node; n; n = this._derivedFrom.get(n))
 			if (set.has(n)) return true;
 		return false;
+	}
+
+	// The root AST node behind a chain of `_patched`/`_derive` copies: the
+	// node itself when it carries no copy link.  The depth guard stops a
+	// cyclic chain.
+	_infoNode(node) {
+		let n = node;
+		for (let depth = 0; n && depth < 16; depth++) {
+			const parent = this._derivedFrom.get(n);
+			if (!parent) break;
+			n = parent;
+		}
+		return n;
+	}
+
+	// The type of `node` for code generation: a local override first, then the
+	// checker's `Info` answering the root of its derivation chain, then the
+	// temporary `node._type` dual-write (backends still read it until
+	// 01-prep/03).
+	_typeOf(node) {
+		return (
+			this._localTypes.get(node) ??
+			this.info?.typeOf(this._infoNode(node)) ??
+			node?._type
+		);
+	}
+
+	// Records a type for `node` without touching the cached checker `Info`.
+	_setLocalType(node, t) {
+		this._localTypes.set(node, t);
+		return node;
 	}
 
 	// Whether a whole-value store into a slice element of type `t` writes into
@@ -731,7 +776,8 @@ export class CodeGen {
 	}
 
 	// `node` with `props` set: the node itself when none of them changes it,
-	// else a copy.  A prop that was non-enumerable on `node` stays so.
+	// else a copy that stands for the same node (see `_derivedFrom`).  A prop
+	// that was non-enumerable on `node` stays so.
 	_patched(node, props) {
 		let copy = null;
 		for (const [k, v] of Object.entries(props)) {
@@ -747,6 +793,7 @@ export class CodeGen {
 					enumerable: false,
 				});
 		}
+		if (copy) this._derivedFrom.set(copy, node);
 		return copy ?? node;
 	}
 
@@ -962,7 +1009,10 @@ export class CodeGen {
 			lhs: this._mapKeep(node.lhs, (l) => {
 				if (l.kind !== "Ident") return l;
 				const name = this._bindingName(l.name);
-				return name === l.name ? l : { ...l, name };
+				// `_patched`, not a bare spread: the renamed LHS keeps its
+				// derivation link to the checked original (and any non-enumerable
+				// props it carries).
+				return name === l.name ? l : this._patched(l, { name });
 			}),
 		});
 	}

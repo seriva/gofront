@@ -7,6 +7,8 @@
 // format byte-for-byte.
 
 import { join } from "node:path";
+import { CodeGen } from "../../../src/backend/js/index.js";
+import { monomorphise } from "../../../src/backend/wasm/monomorph.js";
 import {
 	compileDir,
 	compileFiles,
@@ -18,6 +20,7 @@ import {
 	lowerStdlibRefs,
 } from "../../../src/link/wasm.js";
 import { LowerResult } from "../../../src/lower/lower-result.js";
+import { TypeChecker } from "../../../src/typechecker/index.js";
 import { Info } from "../../../src/typechecker/info.js";
 import {
 	assert,
@@ -965,4 +968,224 @@ test("lowerStdlibRefs preserves Info entries on the replacement Ident", () => {
 	);
 	assert(info.typeOf(call.func) === intType, "the Ident answers the type");
 	assert(info.typeOf(sel) === intType, "the selector's entry stays");
+});
+
+section("JS codegen derivation links and the non-mutating type adapter");
+
+// Code generation copies nodes (`_patched`, `_derive`) without ever writing
+// the AST; every copy records its origin in `_derivedFrom` so a read of the
+// copy can answer from the checker's `Info` (through the chain) or from the
+// codegen-local `_localTypes` override, and no write ever lands in the cached
+// `PackageCache` `unit.info`.
+test("_patched records the derivation link only when it copies", () => {
+	const gen = new CodeGen();
+	const node = ident("a");
+	assert(
+		gen._patched(node, { name: "a" }) === node,
+		"no changed prop, no copy",
+	);
+	const copy = gen._patched(node, { name: "b" });
+	assert(copy !== node, "a changed prop allocates a copy");
+	assert(
+		gen._derivedFrom.get(copy) === node,
+		"the copy records the node it was copied from",
+	);
+	assertEqual(
+		gen._derivedFrom.get(node),
+		undefined,
+		"the original itself carries no link",
+	);
+});
+
+test("_renameDefineNode routes renamed LHS Idents through _patched", () => {
+	const gen = new CodeGen();
+	// A class binding renames `Foo` to `Foo$`, so the LHS ident changes.
+	gen._classBindings.add("Foo");
+	const lhs = ident("Foo");
+	const node = { kind: "DefineStmt", lhs: [lhs], rhs: [ident("x")] };
+	const renamed = gen._renameDefineNode(node);
+	assert(renamed !== node, "the DefineStmt is copied");
+	const newLhs = renamed.lhs[0];
+	assertEqual(newLhs.name, "Foo$", "the LHS ident takes the binding name");
+	assert(newLhs !== lhs, "the renamed LHS ident is a copy");
+	assert(
+		gen._derivedFrom.get(newLhs) === lhs,
+		"the renamed LHS keeps its derivation link",
+	);
+	assertEqual(
+		gen._infoNode(newLhs),
+		lhs,
+		"_infoNode walks the derivation chain to the root",
+	);
+	// A LHS whose name does not change stays the same node, unlinked.
+	const plain = ident("keep");
+	const kept = gen._renameDefineNode({
+		kind: "DefineStmt",
+		lhs: [plain],
+		rhs: [ident("y")],
+	});
+	assertEqual(kept.lhs[0], plain, "an unchanged LHS ident is not copied");
+	assertEqual(
+		gen._derivedFrom.get(plain),
+		undefined,
+		"an unchanged LHS ident carries no link",
+	);
+});
+
+test("_typeOf reads local overrides, the derivation chain, then node._type", () => {
+	const info = new Info();
+	const gen = new CodeGen(null, new Map(), new Set(), { info });
+	const root = ident("a");
+	info.setType(root, intType);
+	const copy = gen._patched(root, { name: "b" });
+	assertEqual(
+		gen._typeOf(copy),
+		intType,
+		"a derived copy reads through the chain",
+	);
+	gen._localTypes.set(copy, boolType);
+	assertEqual(gen._typeOf(copy), boolType, "the local override wins");
+	assertEqual(
+		info.typeOf(copy),
+		undefined,
+		"the override never lands in the checker info",
+	);
+	const bare = ident("c");
+	bare._type = stringType;
+	assertEqual(
+		gen._typeOf(bare),
+		stringType,
+		"no table entry falls back to node._type",
+	);
+	assertEqual(
+		gen._typeOf(ident("d")),
+		undefined,
+		"nothing at all reads undefined",
+	);
+});
+
+test("_typeInfo is a non-mutating adapter over the checker info", () => {
+	const info = new Info();
+	const gen = new CodeGen(null, new Map(), new Set(), { info });
+	const root = ident("a");
+	info.setType(root, intType);
+	assertEqual(
+		gen._typeInfo.typeOf(root),
+		intType,
+		"reads answer from the checker info",
+	);
+	const copy = gen._patched(root, { name: "b" });
+	assertEqual(
+		gen._typeInfo.typeOf(copy),
+		intType,
+		"derived copies read through the chain",
+	);
+	const result = gen._typeInfo.setType(copy, boolType);
+	assert(result === copy, "setType returns the node");
+	assertEqual(gen._typeInfo.typeOf(copy), boolType, "the local override wins");
+	assertEqual(
+		info.typeOf(copy),
+		undefined,
+		"writes never mutate the checker info",
+	);
+	assertEqual(
+		info.types.size,
+		1,
+		"the checker info keeps only its original entry",
+	);
+});
+
+section(
+	"monomorphisation seeds forwarder signatures into the monoChecker info",
+);
+
+// A built-in member's forwarder (`lowerBuiltinValues`) carries its resolved
+// signature; monomorphisation clones it into every generic instance and keeps
+// the uncloned ones as they are.  The fresh monoChecker's `Info` starts empty,
+// so both kinds are seeded before the re-check answers them.
+test("monomorphise seeds cloned and uncloned forwarders into monoChecker.info", () => {
+	const src = `package main
+
+func Id[T any](x T) {}
+
+func main() { Id(1) }
+`;
+	const ast = new Parser(
+		new Lexer(src, "main.go").tokenize(),
+		"main.go",
+		src,
+	).parse();
+	const checker = new TypeChecker();
+	checker.target = "wasm";
+	checker.pkgName = "main";
+	assertEqual(checker.check(ast).length, 0, "the program type-checks");
+
+	// The signature a forwarder carries: resolved types, never type nodes.
+	const sig = {
+		kind: "func",
+		params: [],
+		returns: [{ kind: "basic", name: "void" }],
+	};
+	const makeFwd = () => ({
+		kind: "FuncLit",
+		params: [],
+		returnType: null,
+		body: { kind: "Block", stmts: [] },
+		_type: sig,
+		_forwarder: true,
+	});
+	// `f := <forwarder>; f()` keeps the forwarder used, as lowering leaves it.
+	const bind = (decl, name, fwd) => {
+		const ident_ = { kind: "Ident", name };
+		decl.body.stmts.unshift(
+			{ kind: "DefineStmt", lhs: [ident_], rhs: [fwd] },
+			{ kind: "ExprStmt", expr: { kind: "CallExpr", func: ident_, args: [] } },
+		);
+	};
+	const inGeneric = makeFwd();
+	const inPlain = makeFwd();
+	bind(
+		ast.decls.find((d) => d.name === "Id"),
+		"f",
+		inGeneric,
+	);
+	bind(
+		ast.decls.find((d) => d.name === "main"),
+		"g",
+		inPlain,
+	);
+	checker.info.setType(inGeneric, sig);
+	checker.info.setType(inPlain, sig);
+
+	const mono = monomorphise([ast], checker, checker.info);
+	assertEqual(
+		mono.checker.errors?.length ?? 0,
+		0,
+		"the monomorphised programs re-check cleanly",
+	);
+
+	const forwards = [];
+	const walk = (n) => {
+		if (!n || typeof n !== "object") return;
+		if (Array.isArray(n)) return n.forEach(walk);
+		if (n.kind === "FuncLit" && n._forwarder) forwards.push(n);
+		for (const [k, v] of Object.entries(n)) if (!k.startsWith("_")) walk(v);
+	};
+	for (const p of mono.programs) for (const d of p.decls ?? []) walk(d);
+
+	assert(
+		forwards.includes(inPlain),
+		"the forwarder outside the generic body stays as it is",
+	);
+	const cloned = forwards.find((f) => f !== inPlain);
+	assert(
+		cloned,
+		"the forwarder inside the generic body is cloned into the instance",
+	);
+	for (const f of forwards)
+		assertEqual(
+			mono.checker.info.typeOf(f),
+			sig,
+			"every forwarder answers its signature from monoChecker.info",
+		);
 });
