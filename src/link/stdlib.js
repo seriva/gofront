@@ -211,18 +211,25 @@ function installLazyBodies(programs, checker) {
 			decl._ensure = () => {
 				if (result !== undefined) return result;
 				result = null; // a body that reaches itself is in progress
-				checked = cloneAst(decl);
+				// `seen` records the stored decl → checked copy pairs; the
+				// package's `Info` table answers the copy from then on.  The
+				// stdlib checker's `info` stays mutable (see
+				// `freezeStdlibPackage`, which never reaches it).
+				const seen = new Map();
+				checked = cloneAst(decl, {}, seen);
 				delete checked._ensure;
 				delete checked._checked;
+				checker.info.remapInPlace(seen);
 				const before = checker.errors.length;
 				checker.checkBody(checked, decl);
 				// A body that failed its check is not lowered: the build reports
 				// the failure and emits nothing from it.
 				if (checker.errors.length === before) {
-					lowerStdlibRefs(checked);
+					lowerStdlibRefs(checked, checker.info);
 					prepareLoweredPrograms([{ decls: [checked] }], {
 						strict: true,
 						context: programs,
+						checker,
 					});
 				}
 				const errors = checker.errors.slice(before);
@@ -372,7 +379,7 @@ function buildStdlibPackage(importPath, dir, options, deps, v) {
 		v.target,
 	);
 	throwStdlibErrors(checker.checkAll(programs));
-	lowerStdlibRefs(programs);
+	lowerStdlibRefs(programs, checker.info);
 	installLazyBodies(programs, checker);
 	// Function bodies are checked (and lowered) lazily, on their own copies; the
 	// rest of the package is checked now and lowered before it is stored.
@@ -383,7 +390,7 @@ function buildStdlibPackage(importPath, dir, options, deps, v) {
 				(d) => d.kind !== "FuncDecl" && d.kind !== "MethodDecl",
 			),
 		})),
-		{ strict: true },
+		{ strict: true, checker },
 	);
 
 	// A user reference to a member checks the bodies it reaches, so a type
@@ -424,6 +431,9 @@ function buildStdlibPackage(importPath, dir, options, deps, v) {
 			target: "both",
 			programs,
 			types: checker.types,
+			// The package's side-table home: the WASM link merges it into the
+			// linked module's `Info` (see `linkWasmUnits`).
+			info: checker.info,
 			bundledPackages: new Set(),
 		},
 	};

@@ -12,6 +12,11 @@ import {
 	compileFiles,
 	compileWasm,
 } from "../../../src/compiler.js";
+import {
+	copyLinkPrograms,
+	dequalifyBundledRefs,
+	lowerStdlibRefs,
+} from "../../../src/link/wasm.js";
 import { LowerResult } from "../../../src/lower/lower-result.js";
 import { Info } from "../../../src/typechecker/info.js";
 import {
@@ -794,4 +799,170 @@ test("family maps added later participate generically", () => {
 		info.future.get(fresh) === "value",
 		"remapInPlace covers the new family",
 	);
+});
+
+section("link seams — copyLinkPrograms, mergeFrom and identFromSelector");
+
+// The link copies every unit's programs with a per-unit `seen` and merges the
+// units' `Info` tables through it, so the merged table answers the link copies
+// while each unit's own table keeps answering its originals.
+test("copyLinkPrograms threads seen and mergeFrom answers the link copies", () => {
+	const info = new Info();
+	const decl = {
+		kind: "FuncDecl",
+		name: "f",
+		body: { kind: "BlockStmt", stmts: [] },
+	};
+	info.setType(decl, intType);
+	info.setType(decl.body, boolType);
+	const stray = ident("stray");
+	info.setType(stray, stringType);
+	const program = { kind: "Program", pkg: { name: "main" }, decls: [decl] };
+	const seen = new Map();
+	const copies = copyLinkPrograms([program], new Set(), false, null, seen);
+	assert(copies[0] !== program, "the link copy is a fresh program");
+	assert(copies[0].decls[0] !== decl, "the link copy is a fresh decl");
+	const merged = new Info();
+	merged.mergeFrom(info, seen);
+	assertEqual(
+		merged.typeOf(copies[0].decls[0]),
+		intType,
+		"the merged table answers the decl clone",
+	);
+	assertEqual(
+		merged.typeOf(copies[0].decls[0].body),
+		boolType,
+		"the merged table answers nested clones",
+	);
+	assertEqual(info.typeOf(decl), intType, "the unit table keeps its originals");
+	assertEqual(
+		merged.typeOf(stray),
+		stringType,
+		"mergeFrom copies entries as-is when seen does not remap them",
+	);
+});
+
+test("copyLinkPrograms remaps lazily checked stdlib decls through mergeFrom", () => {
+	const info = new Info();
+	const stored = {
+		kind: "FuncDecl",
+		name: "f",
+		body: { kind: "BlockStmt", stmts: [] },
+	};
+	const checked = {
+		kind: "FuncDecl",
+		name: "f$$pkg",
+		body: { kind: "BlockStmt", stmts: [] },
+	};
+	stored._checked = () => checked;
+	info.setType(stored, intType);
+	info.setType(checked.body, boolType);
+	const program = { kind: "Program", pkg: { name: "stdlib" }, decls: [stored] };
+	const seen = new Map();
+	const copies = copyLinkPrograms(
+		[program],
+		new Set([stored]),
+		true,
+		null,
+		seen,
+	);
+	assertEqual(
+		copies[0].decls[0].body, // the clone of the checked body
+		seen.get(checked.body),
+		"the checked body is cloned through the per-unit seen",
+	);
+	const merged = new Info();
+	merged.mergeFrom(info, seen);
+	assertEqual(
+		merged.typeOf(copies[0].decls[0].body),
+		boolType,
+		"the merged table answers the checked body's clone",
+	);
+	assertEqual(
+		info.typeOf(stored),
+		intType,
+		"the unit table keeps its original",
+	);
+});
+
+test("mergeFrom across two units keeps each unit's clones answerable", () => {
+	const u1Decl = { kind: "FuncDecl", name: "a" };
+	const u2Decl = { kind: "FuncDecl", name: "b" };
+	const u1Info = new Info();
+	const u2Info = new Info();
+	u1Info.setType(u1Decl, intType);
+	u2Info.setType(u2Decl, boolType);
+	const u1Seen = new Map();
+	const u2Seen = new Map();
+	const u1Copies = copyLinkPrograms(
+		[{ kind: "Program", pkg: { name: "a" }, decls: [u1Decl] }],
+		new Set(),
+		false,
+		null,
+		u1Seen,
+	);
+	const u2Copies = copyLinkPrograms(
+		[{ kind: "Program", pkg: { name: "b" }, decls: [u2Decl] }],
+		new Set(),
+		false,
+		null,
+		u2Seen,
+	);
+	const merged = new Info();
+	merged.mergeFrom(u1Info, u1Seen);
+	merged.mergeFrom(u2Info, u2Seen);
+	assertEqual(
+		merged.typeOf(u1Copies[0].decls[0]),
+		intType,
+		"unit 1's clone answers after the merge",
+	);
+	assertEqual(
+		merged.typeOf(u2Copies[0].decls[0]),
+		boolType,
+		"unit 2's clone answers after the merge",
+	);
+	assertEqual(u1Info.typeOf(u2Decl), undefined, "unit tables never cross");
+});
+
+test("dequalifyBundledRefs preserves Info entries on the replacement Ident", () => {
+	const info = new Info();
+	const sel = {
+		kind: "SelectorExpr",
+		expr: { kind: "Ident", name: "pkg" },
+		field: "Two",
+		_type: intType,
+	};
+	info.setType(sel, intType);
+	const call = { kind: "CallExpr", func: sel, args: [] };
+	const out = dequalifyBundledRefs(call, new Set(["pkg"]), info);
+	assertEqual(out.func.kind, "Ident", "the selector becomes an Ident");
+	assertEqual(out.func.name, "Two", "the Ident keeps the field name");
+	assert(info.typeOf(out.func) === intType, "the Ident answers the type");
+	assert(info.typeOf(sel) === intType, "the selector's entry stays");
+	// Without an info the rewrite still works (the seam is optional).
+	const bare = { kind: "CallExpr", func: { ...sel }, args: [] };
+	const bareOut = dequalifyBundledRefs(bare, new Set(["pkg"]));
+	assertEqual(bareOut.func.kind, "Ident", "no info, same rewrite");
+});
+
+test("lowerStdlibRefs preserves Info entries on the replacement Ident", () => {
+	const info = new Info();
+	const sel = {
+		kind: "SelectorExpr",
+		expr: { kind: "Ident", name: "cmp" },
+		field: "Compare",
+		_stdName: "Compare$$cmp",
+		_type: intType,
+	};
+	info.setType(sel, intType);
+	const call = { kind: "CallExpr", func: sel, args: [] };
+	lowerStdlibRefs(call, info);
+	assertEqual(call.func.kind, "Ident", "the selector becomes an Ident");
+	assertEqual(
+		call.func.name,
+		"Compare$$cmp",
+		"the Ident takes the mangled name",
+	);
+	assert(info.typeOf(call.func) === intType, "the Ident answers the type");
+	assert(info.typeOf(sel) === intType, "the selector's entry stays");
 });

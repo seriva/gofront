@@ -97,7 +97,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; after `01-prep/01` PR #487 merge
     - In `test/unit/side-tables-json.js`: pass `info` into `walkProgram(program, out, info)` / `nodePayload(node, info)`, reading `info?.typeOf(node) ?? node._type` (fallback dropped in `01-prep/03` Task 9); `serializeSideTables` passes `entry?.parsedInfo ?? entry?.info` for `parsedPrograms` and `entry?.info` for `loweredPrograms`.
   - Test: `test/unit/compiler/side-tables-json.test.js` verifies `keepSideTables` returns distinct `parsedInfo` aligned with `parsedPrograms` and remapped `info` aligned with `loweredPrograms` (for both `compileFiles` and `compileWasm`, including generic WASM modules); `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`
   - Done when: snapshot test, `node test/unit/run.js compiler/side-tables-json.test.js`, and `npm run check` pass
-- [ ] Task 3: Wire `Info` remapping, merging, and selector-copy seams across `src/link/wasm.js` and `src/link/stdlib.js`
+- [x] Task 3: Wire `Info` remapping, merging, and selector-copy seams across `src/link/wasm.js` and `src/link/stdlib.js`
   - Files: `src/link/wasm.js`, `src/link/stdlib.js`, `test/unit/compiler/side-tables-json.test.js`
   - Spec:
     - In `src/link/stdlib.js`:
