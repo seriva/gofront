@@ -12,10 +12,14 @@ function firstAssign(body) {
 	const source = `package main\n\ntype A struct{ A [2]int }\n\nfunc f() int { return 1 }\n\nfunc main() {\n${body}\n}\n`;
 	const tokens = new Lexer(source, "test.go").tokenize();
 	const ast = new Parser(tokens, "test.go", source).parse();
-	new TypeChecker().check(ast);
+	const checker = new TypeChecker();
+	checker.check(ast);
 	const main = ast.decls.find((d) => d.name === "main");
 	const stmts = main.body.stmts ?? main.body.body ?? main.body;
-	return stmts.filter((s) => s.kind === "AssignStmt" && s.op === "=").at(-1);
+	const stmt = stmts
+		.filter((s) => s.kind === "AssignStmt" && s.op === "=")
+		.at(-1);
+	return { stmt, checker };
 }
 
 const isConst = (n) => n.kind === "BasicLit" || n._type?.kind === "untyped";
@@ -25,8 +29,13 @@ const isAggregate = (n) =>
 	n._type?.underlying?.kind === "struct";
 
 function binds(body, opts = {}) {
-	const stmt = firstAssign(body);
-	return lhsOperandBinds(stmt.lhs, stmt.rhs, { isConst, isAggregate, ...opts });
+	const { stmt, checker } = firstAssign(body);
+	return lhsOperandBinds(
+		stmt.lhs,
+		stmt.rhs,
+		{ isConst, isAggregate, ...opts },
+		checker.info,
+	);
 }
 
 const slotNames = (b) => b.map(({ node, key }) => `${node.kind}.${key}`);

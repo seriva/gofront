@@ -44,12 +44,12 @@ function foreignReceiver(t, isGoType) {
 // Whether the callee `to` of a hand-over site is not Go code.  `external` holds
 // the names `.d.ts` and npm imports declare; `isGoType` tells the types the
 // build's Go packages declare.
-function calleeIsForeign(to, external, isGoType) {
+function calleeIsForeign(to, external, isGoType, info = null) {
 	if (!to) return false;
-	if (anyKind(to._type) === "dynamic") return true;
+	if (anyKind(info?.typeOf(to)) === "dynamic") return true;
 	if (to.kind === "Ident") return external.has(to.name);
 	if (to.kind !== "SelectorExpr") return false;
-	const base = to.expr?._type;
+	const base = info?.typeOf(to.expr);
 	if (base?.kind === "namespace") return !base._gofront;
 	return foreignReceiver(base, isGoType);
 }
@@ -57,6 +57,6 @@ function calleeIsForeign(to, external, isGoType) {
 // Whether the values of hand-over `site` leave Go: it is a call of, or an
 // assignment to, something that is not Go code.
 export function leavesGo(site, external, isGoType, info = null) {
-	if (site.dynamic) return anyKind(site.dynamic._type) === "dynamic";
+	if (site.dynamic) return anyKind(info?.typeOf(site.dynamic)) === "dynamic";
 	return calleeIsForeign(site.to, external, isGoType, info);
 }

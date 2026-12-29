@@ -159,7 +159,7 @@ func DeferUse(v *Vec) func() {
 // ── Boxing Analysis ──────────────────────────────────────────
 
 test("lower/boxing: scalar address taken is marked for boxing", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 func main() {
 	a := 10
 	p := &a
@@ -167,12 +167,18 @@ func main() {
 }
 `);
 	const fn = ast.decls.find((d) => d.name === "main");
-	const boxed = scanAddressTaken(fn.body);
+	const boxed = scanAddressTaken(
+		fn.body,
+		new Set(),
+		undefined,
+		undefined,
+		checker.info,
+	);
 	assert.ok(boxed.has("a"));
 });
 
 test("lower/boxing: struct pointer does not box the struct variable itself", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 type Point struct { X, Y int }
 func main() {
 	pt := Point{X: 1, Y: 2}
@@ -181,7 +187,13 @@ func main() {
 }
 `);
 	const fn = ast.decls.find((d) => d.name === "main");
-	const boxed = scanAddressTaken(fn.body);
+	const boxed = scanAddressTaken(
+		fn.body,
+		new Set(),
+		undefined,
+		undefined,
+		checker.info,
+	);
 	assert.strictEqual(boxed.has("pt"), false);
 });
 
@@ -207,7 +219,7 @@ function findNodes(body, pred) {
 }
 
 test("lower/boxing: a hooked scanAddressTaken visits every node once", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 func main() {
 	x := 1
 	arr := []int{1, 2, 3}
@@ -229,6 +241,7 @@ func main() {
 		new Set(),
 		undefined,
 		() => visits++,
+		checker.info,
 	);
 	let expected = 0;
 	findNodes(fn.body, () => {
@@ -237,7 +250,13 @@ func main() {
 	});
 	assert.strictEqual(visits, expected);
 	// The hook changes nothing about the boxed set.
-	const plain = scanAddressTaken(fn.body);
+	const plain = scanAddressTaken(
+		fn.body,
+		new Set(),
+		undefined,
+		undefined,
+		checker.info,
+	);
 	assert.deepStrictEqual([...hooked], [...plain]);
 });
 
@@ -251,6 +270,10 @@ func take[T any](t T) {
 }
 `);
 	const fn = tp.ast.decls.find((d) => d.name === "take");
+	gen._typeInfo = {
+		typeOf: (n) => tp.checker.info.typeOf(n),
+		setType: () => {},
+	};
 	const into = new Set();
 	const tpInto = new Map();
 	gen._scanAddressTaken(fn.body, into, tpInto);
@@ -276,6 +299,10 @@ func main() {
 }
 `);
 	const mainFn = ptr.ast.decls.find((d) => d.name === "main");
+	gen._typeInfo = {
+		typeOf: (n) => ptr.checker.info.typeOf(n),
+		setType: () => {},
+	};
 	const recvInto = new Set();
 	gen._scanAddressTaken(mainFn.body, recvInto, new Map());
 	const calls = findNodes(
@@ -864,7 +891,7 @@ func main() { _ = f; _ = s }
 });
 
 test("lower/prepare: a unit prepared without strict is still prepared strictly later", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 func main() {
 	xs := []int{1, 2}
 	for i := range xs { _ = xs[i] }
@@ -877,12 +904,12 @@ func main() {
 			if (v && typeof v === "object") find(v, out);
 		return out;
 	};
-	prepareLoweredPrograms([ast], { strict: false });
+	prepareLoweredPrograms([ast], { strict: false, checker });
 	assert.ok(
 		find(ast).every((e) => !e._inBounds),
 		"no strict marks yet",
 	);
-	prepareLoweredPrograms([ast], { strict: true });
+	prepareLoweredPrograms([ast], { strict: true, checker });
 	assert.ok(
 		find(ast).some((e) => e._inBounds),
 		"strict marks added",

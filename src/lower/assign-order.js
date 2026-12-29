@@ -34,14 +34,14 @@ function isDerefNode(n) {
 	return (n?.kind === "UnaryExpr" && n.op === "*") || n?.kind === "StarExpr";
 }
 
-function isLhsChainBase(n) {
+function isLhsChainBase(n, info = null) {
 	const cur = unwrapParen(n);
 	if (!cur) return false;
 	if (cur.kind === "IndexExpr") return true;
 	if (cur.kind === "SelectorExpr")
 		return (
 			!cur._isMethodExpr &&
-			cur.expr?._type?.kind !== "namespace" &&
+			info?.typeOf(cur.expr)?.kind !== "namespace" &&
 			!cur.expr?._isNamespace
 		);
 	return isDerefNode(cur);
@@ -58,17 +58,19 @@ function lhsTargetKeys(cur) {
 // The chain `sel.expr` of a selector promoted through an embedded pointer
 // field, spelled out (`o.X` -> `o.Inner.X` gives `o.Inner`), or null when
 // no pointer field is on its path.
-function promotedSelectorBase(sel) {
-	const path = promotedFieldPath(sel.expr?._type, sel.field);
+function promotedSelectorBase(sel, info = null) {
+	const path = promotedFieldPath(info?.typeOf(sel.expr), sel.field);
 	if (!path?.slice(0, -1).some((s) => s.isPtr)) return null;
 	let base = sel.expr;
 	for (let i = 0; i < path.length - 1; i++) {
-		base = {
+		const node = {
 			kind: "SelectorExpr",
 			expr: base,
 			field: path[i].name,
 			_type: path[i].type,
 		};
+		info?.setType(node, path[i].type);
+		base = node;
 	}
 	return base;
 }
@@ -181,9 +183,9 @@ function recordTargetWrite(cur, state, isAggregate) {
 	}
 }
 
-function selectorTouchesFields(n, fields) {
+function selectorTouchesFields(n, fields, info = null) {
 	if (fields.has(n.field)) return true;
-	const path = promotedFieldPath(n.expr?._type, n.field);
+	const path = promotedFieldPath(info?.typeOf(n.expr), n.field);
 	return !!path?.some((s) => fields.has(s.name));
 }
 

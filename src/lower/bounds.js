@@ -132,51 +132,52 @@ function markIndexes(body, xs, i) {
 }
 
 // `len(xs)` over a slice or array identifier: its name, or null.
-function lenOfName(node) {
+function lenOfName(node, info = null) {
 	const ok =
 		node?.kind === "CallExpr" &&
 		isIdent(node.func, "len") &&
 		node.args?.length === 1 &&
 		isIdent(node.args[0]) &&
-		isSliceOrArray(node.args[0]._type);
+		isSliceOrArray(info?.typeOf(node.args[0]));
 	return ok ? node.args[0].name : null;
 }
 
 // for i := range xs / for i, v := range xs
-function rangeLoop(init, i) {
+function rangeLoop(init, i, info = null) {
 	const rhs = init.rhs?.[0];
-	if (!isIdent(rhs.expr) || !isSliceOrArray(rhs.expr._type)) return null;
+	if (!isIdent(rhs.expr) || !isSliceOrArray(info?.typeOf(rhs.expr)))
+		return null;
 	// `for i, xs := range xs`: the body's xs is the element, not the slice.
 	if (isIdent(init.lhs[1], rhs.expr.name)) return null;
 	return { xs: rhs.expr.name, i };
 }
 
 // for i := K; i < len(xs); i++ with a constant K >= 0
-function countingLoop(stmt, i) {
+function countingLoop(stmt, i, info = null) {
 	const { init, cond, post } = stmt;
 	const k = constInt(init.rhs?.[0]);
 	if (init.lhs.length !== 1 || k === null || k < 0n) return null;
 	if (cond?.kind !== "BinaryExpr" || cond.op !== "<" || !isIdent(cond.left, i))
 		return null;
-	const xs = lenOfName(cond.right);
+	const xs = lenOfName(cond.right, info);
 	const step =
 		post?.kind === "IncDecStmt" && post.op === "++" && isIdent(post.expr, i);
 	return xs && step ? { xs, i } : null;
 }
 
 // The (slice name, index name) a for statement proves in range, or null.
-function inBoundsLoop(stmt) {
+function inBoundsLoop(stmt, info = null) {
 	const init = stmt.init;
 	if (init?.kind !== "DefineStmt" || !isIdent(init.lhs?.[0])) return null;
 	const i = init.lhs[0].name;
 	return init.rhs?.[0]?.kind === "RangeExpr"
-		? rangeLoop(init, i)
-		: countingLoop(stmt, i);
+		? rangeLoop(init, i, info)
+		: countingLoop(stmt, i, info);
 }
 
 // Marks the loop's `xs[i]` when its slice is a local the loop cannot change.
-function markLoop(stmt, scope, unsafe) {
-	const loop = inBoundsLoop(stmt);
+function markLoop(stmt, scope, unsafe, info = null) {
+	const loop = inBoundsLoop(stmt, info);
 	if (!loop || !scope.has(loop.xs) || scope.has("len")) return;
 	if (unsafe.has(loop.xs) || unsafe.has(loop.i)) return;
 	if (touches(stmt.body, [loop.xs, loop.i])) return;
@@ -215,8 +216,9 @@ function nameStats(params, body) {
 }
 
 // A slice whose length no statement in the function can change.
-function isStableSlice(node, stats, unsafe) {
-	if (!isIdent(node) || underlying(node._type)?.kind !== "slice") return false;
+function isStableSlice(node, stats, unsafe, info = null) {
+	if (!isIdent(node) || underlying(info?.typeOf(node))?.kind !== "slice")
+		return false;
 	const { name } = node;
 	return (
 		stats.declared.get(name) === 1 &&
@@ -226,12 +228,15 @@ function isStableSlice(node, stats, unsafe) {
 }
 
 // `_ = xs[K]` with a constant K >= 0: the slice and K, or null.
-function hintOf(stmt, stats, unsafe) {
+function hintOf(stmt, stats, unsafe, info = null) {
 	if (stmt?.kind !== "AssignStmt" || stmt.op !== "=") return null;
 	const [lhs] = stmt.lhs;
 	const rhs = stmt.rhs?.[0];
 	if (stmt.lhs.length !== 1 || !isIdent(lhs, "_")) return null;
-	if (rhs?.kind !== "IndexExpr" || !isStableSlice(rhs.expr, stats, unsafe))
+	if (
+		rhs?.kind !== "IndexExpr" ||
+		!isStableSlice(rhs.expr, stats, unsafe, info)
+	)
 		return null;
 	const k = constInt(rhs.index);
 	return k !== null && k >= 0n ? { xs: rhs.expr.name, k } : null;
@@ -240,7 +245,7 @@ function hintOf(stmt, stats, unsafe) {
 const FLIPPED = { ">": "<", ">=": "<=", "<": ">", "<=": ">=" };
 
 // `len(xs) op K` (or `K op len(xs)`) over a stable slice: [xs, op, K] or null.
-function lenComparison(cond, stats, unsafe) {
+function lenComparison(cond, stats, unsafe, info = null) {
 	if (cond?.kind !== "BinaryExpr" || !(cond.op in FLIPPED)) return null;
 	const direct = cond.left?.kind === "CallExpr";
 	const call = direct ? cond.left : cond.right;
@@ -250,7 +255,7 @@ function lenComparison(cond, stats, unsafe) {
 		k !== null &&
 		isIdent(call?.func, "len") &&
 		call.args.length === 1 &&
-		isStableSlice(arg, stats, unsafe);
+		isStableSlice(arg, stats, unsafe, info);
 	if (!ok || stats.declared.has("len")) return null;
 	return [arg.name, direct ? cond.op : FLIPPED[cond.op], k];
 }
@@ -289,21 +294,21 @@ function markProven(root, xs, max) {
 }
 
 // Length facts a statement establishes for what follows it in its block.
-function factAfter(stmt, stats, unsafe) {
-	const hint = hintOf(stmt, stats, unsafe);
+function factAfter(stmt, stats, unsafe, info = null) {
+	const hint = hintOf(stmt, stats, unsafe, info);
 	if (hint) return { xs: hint.xs, max: hint.k };
 	const exits =
 		stmt?.kind === "IfStmt" &&
 		!stmt.init &&
 		!stmt.elseBody &&
 		isTerminating(stmt.body?.stmts?.at(-1));
-	const cmp = exits ? lenComparison(stmt.cond, stats, unsafe) : null;
+	const cmp = exits ? lenComparison(stmt.cond, stats, unsafe, info) : null;
 	const max = cmp ? provenMax(cmp[1], cmp[2], false) : null;
 	return max === null ? null : { xs: cmp[0], max };
 }
 
 // Slice length proofs: hints and guards over every statement list.
-function markSliceFacts(body, stats, unsafe) {
+function markSliceFacts(body, stats, unsafe, info = null) {
 	const visit = (node) => {
 		if (!node || typeof node !== "object") return;
 		if (Array.isArray(node)) {
@@ -311,13 +316,13 @@ function markSliceFacts(body, stats, unsafe) {
 			return;
 		}
 		if (node.kind === "IfStmt") {
-			const cmp = lenComparison(node.cond, stats, unsafe);
+			const cmp = lenComparison(node.cond, stats, unsafe, info);
 			const max = cmp ? provenMax(cmp[1], cmp[2], true) : null;
 			if (max !== null) markProven(node.body, cmp[0], max);
 		}
 		if (Array.isArray(node.stmts)) {
 			node.stmts.forEach((stmt, i) => {
-				const fact = factAfter(stmt, stats, unsafe);
+				const fact = factAfter(stmt, stats, unsafe, info);
 				if (fact) markProven(node.stmts.slice(i + 1), fact.xs, fact.max);
 			});
 		}
@@ -326,7 +331,7 @@ function markSliceFacts(body, stats, unsafe) {
 	visit(body);
 }
 
-function analyzeFunc(params, body) {
+function analyzeFunc(params, body, info = null) {
 	const unsafe = collectUnsafeNames(body);
 	// Walk in source order with a scope chain of local names, so `xs` counts
 	// as local only when a declaration in an enclosing scope precedes the loop.
@@ -336,8 +341,8 @@ function analyzeFunc(params, body) {
 			for (const n of node) visit(n, scope);
 			return;
 		}
-		if (node.kind === "IndexExpr") markConstArrayIndex(node);
-		if (node.kind === "ForStmt") markLoop(node, scope, unsafe);
+		if (node.kind === "IndexExpr") markConstArrayIndex(node, info);
+		if (node.kind === "ForStmt") markLoop(node, scope, unsafe, info);
 		const inner = SCOPE_KINDS.has(node.kind) ? scope.child() : scope;
 		const declared = declaredNames(node);
 		// Func literal parameters and a type switch binding belong to its
@@ -351,11 +356,11 @@ function analyzeFunc(params, body) {
 	const root = new LocalScope(null);
 	for (const n of params) root.add(n);
 	visit(body, root);
-	markSliceFacts(body, nameStats(params, body), unsafe);
+	markSliceFacts(body, nameStats(params, body), unsafe, info);
 }
 
-function markConstArrayIndex(node) {
-	const u = underlying(node.expr?._type);
+function markConstArrayIndex(node, info = null) {
+	const u = underlying(info?.typeOf(node.expr));
 	if (u?.kind !== "array" || typeof u.size !== "number") return;
 	const k = constInt(node.index);
 	if (k !== null && k >= 0n && k < BigInt(u.size)) node._inBounds = true;
@@ -393,11 +398,11 @@ function paramNames(decl) {
 // `_nonNil` drops the repeats, and a receiver of a method that never compares
 // itself to nil cannot be nil at all (a nil receiver fails at the call).
 
-function isPointerIdent(node, names) {
+function isPointerIdent(node, names, info = null) {
 	return (
 		isIdent(node) &&
 		names.has(node.name) &&
-		underlying(node._type)?.kind === "pointer"
+		underlying(info?.typeOf(node))?.kind === "pointer"
 	);
 }
 
@@ -467,7 +472,7 @@ function alwaysRunChildren(node) {
 
 // Marks derefs of `names` under `root` that run whenever `root` runs and
 // follow the first one per name (`seen`) or are in `always`.
-function markRepeats(root, names, seen, always) {
+function markRepeats(root, names, seen, always, info = null) {
 	const visit = (node) => {
 		if (!node || typeof node !== "object") return;
 		if (Array.isArray(node)) {
@@ -480,7 +485,7 @@ function markRepeats(root, names, seen, always) {
 			return;
 		}
 		const base = derefBase(node);
-		if (base && isPointerIdent(base, names)) {
+		if (base && isPointerIdent(base, names, info)) {
 			if (seen.has(base.name) || always.has(base.name)) node._nonNil = true;
 			else seen.add(base.name);
 		}
@@ -490,7 +495,7 @@ function markRepeats(root, names, seen, always) {
 }
 
 // Marks every deref of `names` under `root` (receivers that cannot be nil).
-function markAll(root, names) {
+function markAll(root, names, info = null) {
 	const visit = (node) => {
 		if (!node || typeof node !== "object") return;
 		if (Array.isArray(node)) {
@@ -498,13 +503,13 @@ function markAll(root, names) {
 			return;
 		}
 		const base = derefBase(node);
-		if (base && isPointerIdent(base, names)) node._nonNil = true;
+		if (base && isPointerIdent(base, names, info)) node._nonNil = true;
 		forEachChild(node, visit);
 	};
 	visit(root);
 }
 
-function markNilFunc(decl, nilSafeRecv) {
+function markNilFunc(decl, nilSafeRecv, info = null) {
 	const body = decl.body;
 	const params = paramNames(decl);
 	const stats = nameStats(params, body);
@@ -519,11 +524,11 @@ function markNilFunc(decl, nilSafeRecv) {
 	);
 	for (const n of always) candidates.add(n);
 	if (candidates.size === 0) return;
-	if (always.size > 0) markAll(body, always);
+	if (always.size > 0) markAll(body, always, info);
 	if (hasLabelOrGoto(body)) return;
 	const seen = new Set();
 	for (const stmt of body.stmts ?? [])
-		markRepeats(stmt, candidates, seen, always);
+		markRepeats(stmt, candidates, seen, always, info);
 }
 
 /**

@@ -39,7 +39,7 @@ export function scanAddressTaken(
 	if (visit) visit(node);
 	// &x — the operand ident will have _addressTaken set by typechecker
 	if (node.kind === "Ident" && node._addressTaken) {
-		const t = node._type;
+		const t = info?.typeOf(node);
 		if (t && !isReferenceType(t)) {
 			boxedVars.add(key(node));
 		}
@@ -60,21 +60,27 @@ function scanTemplAddressTaken(
 	node,
 	boxedVars = new Set(),
 	key = (ident) => ident.name,
+	info = null,
 ) {
 	if (!node || typeof node !== "object") return boxedVars;
 	if (Array.isArray(node)) {
-		for (const child of node) scanTemplAddressTaken(child, boxedVars, key);
+		for (const child of node)
+			scanTemplAddressTaken(child, boxedVars, key, info);
 		return boxedVars;
 	}
 	// &x — the operand ident will have _addressTaken set by typechecker
 	if (node.kind === "Ident" && node._addressTaken) {
-		const t = node._type;
+		const t = info?.typeOf(node);
 		if (t && !isReferenceType(t)) {
 			boxedVars.add(key(node));
 		}
 	}
-	forEachChild(node, (child) => scanTemplAddressTaken(child, boxedVars, key));
-	forEachTemplGo(node, (child) => scanTemplAddressTaken(child, boxedVars, key));
+	forEachChild(node, (child) =>
+		scanTemplAddressTaken(child, boxedVars, key, info),
+	);
+	forEachTemplGo(node, (child) =>
+		scanTemplAddressTaken(child, boxedVars, key, info),
+	);
 	return boxedVars;
 }
 
@@ -92,11 +98,11 @@ export function ptrRecvMethod(type, method) {
 // The variable `n` takes the address of by calling a pointer-receiver method
 // of its defined non-struct type (`x.M()`), or null.  A variable of another
 // package (`_importedVar`) is addressed through its own binding.
-function ptrRecvTarget(n) {
+function ptrRecvTarget(n, info = null) {
 	if (n.kind !== "CallExpr" || n.func?.kind !== "SelectorExpr") return null;
 	const recv = n.func.expr;
 	if (recv?.kind !== "Ident" || recv._importedVar) return null;
-	return ptrRecvMethod(recv._type, n.func.field) ? boxKey(recv) : null;
+	return ptrRecvMethod(info?.typeOf(recv), n.func.field) ? boxKey(recv) : null;
 }
 
 // Keys (see `boxKey`) of the variables `node` takes the address of, `x.M()` on a pointer

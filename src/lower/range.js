@@ -3,20 +3,22 @@
 
 import { isNumeric, iteratorYieldParams } from "../typechecker/types.js";
 
-// `_info` is scaffolding for the `_type` read migration (01-prep/02 Task 10);
-// no call in this leaf accepts it yet, so it stays underscore-prefixed until
-// that task reads it.
-export function isIteratorRangeFor(stmt, _info = null) {
+export function isIteratorRangeFor(stmt, info = null) {
 	if (stmt?.kind !== "ForStmt") return false;
 	const rangeExpr =
 		stmt.cond?.kind === "RangeExpr" ? stmt.cond : stmt.init?.rhs?.[0];
 	if (rangeExpr?.kind !== "RangeExpr") return false;
 	if (rangeExpr._isIterator) return true;
-	const iterType = rangeExpr.expr?._type;
+	const iterType = info?.typeOf(rangeExpr.expr);
 	return Boolean(iteratorYieldParams(iterType));
 }
 
-function buildYieldParamsAndAssignments(lhs, yieldTypes, isAssign) {
+function buildYieldParamsAndAssignments(
+	lhs,
+	yieldTypes,
+	isAssign,
+	info = null,
+) {
 	const params = [];
 	const assignStmts = [];
 	for (let i = 0; i < yieldTypes.length; i++) {
@@ -28,10 +30,12 @@ function buildYieldParamsAndAssignments(lhs, yieldTypes, isAssign) {
 			const paramName = `__yield_p$${i}`;
 			params.push({ name: paramName, type: yType });
 			if (isAssign && lhsElem && lhsElem.name !== "_") {
+				const ident = { kind: "Ident", name: paramName, _type: yType };
+				info?.setType(ident, yType);
 				assignStmts.push({
 					kind: "AssignStmt",
 					lhs: [lhsElem],
-					rhs: [{ kind: "Ident", name: paramName, _type: yType }],
+					rhs: [ident],
 					op: "=",
 				});
 			}
@@ -48,7 +52,7 @@ export function getOrCreateIteratorFuncLit(stmt, ctx, info = null) {
 
 	const rangeExpr =
 		stmt.cond?.kind === "RangeExpr" ? stmt.cond : stmt.init?.rhs?.[0];
-	const iterType = rangeExpr?.expr?._type;
+	const iterType = info?.typeOf(rangeExpr?.expr);
 	const yieldInfo = iteratorYieldParams(iterType);
 	const yieldTypes = rangeExpr?._yieldParams ?? yieldInfo?.yieldParams ?? [];
 
@@ -73,6 +77,11 @@ export function getOrCreateIteratorFuncLit(stmt, ctx, info = null) {
 	const bodyStmts =
 		assignStmts.length > 0 ? [...assignStmts, ...rawStmts] : rawStmts;
 
+	const funcType = {
+		kind: "func",
+		params: params.map((p) => p.type),
+		returns: [{ kind: "basic", name: "bool" }],
+	};
 	const funcLit = {
 		kind: "FuncLit",
 		params,
@@ -82,16 +91,13 @@ export function getOrCreateIteratorFuncLit(stmt, ctx, info = null) {
 			stmts: bodyStmts,
 			list: bodyStmts,
 		},
-		_type: {
-			kind: "func",
-			params: params.map((p) => p.type),
-			returns: [{ kind: "basic", name: "bool" }],
-		},
+		_type: funcType,
 		_isYieldClosure: true,
 		_iterStateName: stmt._iterStateName,
 		_forStmt: stmt,
 		_line: stmt._line,
 	};
+	info?.setType(funcLit, funcType);
 
 	stmt._yieldFuncLit = funcLit;
 	return funcLit;

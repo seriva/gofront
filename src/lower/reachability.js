@@ -65,6 +65,12 @@ function newRefs() {
 	};
 }
 
+// The `Info` a program's nodes were checked in: `infoOf` is either a
+// Map<Program, Info> (each unit's table) or a single `Info`.
+function infoFor(infoOf, p) {
+	return infoOf instanceof Map ? infoOf.get(p) : infoOf;
+}
+
 // The named type a selection is made on when it is a concrete type (a
 // struct or other non-interface named type, or a pointer to one; a generic
 // instance counts as its base type), else null: a selection through an
@@ -78,7 +84,7 @@ function concreteReceiver(t) {
 }
 
 // Notes the name, field or qualifier `node` itself stands for.
-function noteRef(node, acc) {
+function noteRef(node, acc, info = null) {
 	const { names, fields, quals } = acc;
 	if (node._stdName) names.add(node._stdName); // `cmp.Compare` in user code
 	// A call that the generated Go (`gofront_gen.go`) answers.
@@ -94,7 +100,7 @@ function noteRef(node, acc) {
 			if (node.name.includes(".")) quals.add(node.name);
 			break;
 		case "SelectorExpr": {
-			const recv = concreteReceiver(node.expr?._type);
+			const recv = concreteReceiver(info?.typeOf(node.expr));
 			if (recv) acc.sels.push({ type: recv, field: node.field });
 			else fields.add(node.field);
 			if (node.expr?.kind === "Ident")
@@ -106,36 +112,36 @@ function noteRef(node, acc) {
 			for (const m of node.methods ?? []) fields.add(m.name);
 			break;
 		default:
-			noteHandOver(node, acc.sites);
+			noteHandOver(node, acc.sites, info);
 	}
 }
 
 // Notes where a Go value is handed over: as an argument of a call or as the
 // right-hand side of an assignment, with the callee or target it goes to.  A
 // build decides afterwards whether that leaves Go (see `BuildReach`).
-function noteHandOver(node, sites) {
+function noteHandOver(node, sites, info = null) {
 	if (node.kind === "CallExpr" && !node._isTypeConversion && node.args?.length)
-		sites.push({ to: node.func, types: node.args.map((a) => a._type) });
+		sites.push({ to: node.func, types: node.args.map((a) => info?.typeOf(a)) });
 	else if (node.kind === "AssignStmt" && node.lhs?.length === node.rhs?.length)
 		for (let i = 0; i < node.lhs.length; i++)
 			sites.push({
 				to: null,
 				dynamic: node.lhs[i],
-				types: [node.rhs[i]._type],
+				types: [info?.typeOf(node.rhs[i])],
 			});
 }
 
 // Names (identifiers and type names), selected fields, `pkg.Name` qualifiers
 // and hand-over sites used under `node`.  A user build resolves a qualifier
 // against the local package the file imports under that name.
-function collectRefs(node, acc) {
+function collectRefs(node, acc, info = null) {
 	if (!node || typeof node !== "object") return;
 	if (Array.isArray(node)) {
-		for (const n of node) collectRefs(n, acc);
+		for (const n of node) collectRefs(n, acc, info);
 		return;
 	}
-	noteRef(node, acc);
-	const visit = (child) => collectRefs(child, acc);
+	noteRef(node, acc, info);
+	const visit = (child) => collectRefs(child, acc, info);
 	forEachChild(node, visit);
 	forEachTemplExpr(node, visit);
 }
@@ -143,28 +149,31 @@ function collectRefs(node, acc) {
 // What `node` uses, remembered per node: a stored unit's programs and a
 // stdlib declaration never change, so a later build reads their references
 // from here instead of walking them again.  A node is only passed in once
-// its tree is final (checked, and never rewritten afterwards).
+// its tree is final (checked, and never rewritten afterwards).  The `info` a
+// walk used is remembered too: a cached walk without one is redone when a
+// later walk supplies one, so type-driven selections are not lost.
 const refsMemo = new WeakMap();
 
-function refsOf(node) {
-	let refs = refsMemo.get(node);
-	if (!refs) {
-		refs = newRefs();
-		collectRefs(node, refs);
-		refsMemo.set(node, refs);
+function refsOf(node, info = null) {
+	let entry = refsMemo.get(node);
+	if (!entry || (info && !entry.info)) {
+		const refs = newRefs();
+		collectRefs(node, refs, info);
+		entry = { refs, info };
+		refsMemo.set(node, entry);
 	}
-	return refs;
+	return entry.refs;
 }
 
 // Adds the references under `node` (nested arrays of nodes) to `names`,
 // `fields` and `sels`.
-function collectTopRefs(node, names, fields, sels) {
+function collectTopRefs(node, names, fields, sels, info = null) {
 	if (!node || typeof node !== "object") return;
 	if (Array.isArray(node)) {
-		for (const n of node) collectTopRefs(n, names, fields, sels);
+		for (const n of node) collectTopRefs(n, names, fields, sels, info);
 		return;
 	}
-	const refs = refsOf(node);
+	const refs = refsOf(node, info);
 	for (const n of refs.names) names.add(n);
 	for (const f of refs.fields) fields.add(f);
 	sels.push(...refs.sels);
@@ -194,8 +203,10 @@ function indexStdlib(stdlibPrograms) {
 	const byName = new Map(); // name -> decls
 	const methods = []; // { decl, recv }
 	const inits = new Map(); // program -> init decls
+	const declProg = new Map(); // decl -> owning program
 	for (const p of stdlibPrograms) {
 		for (const d of p.decls ?? []) {
+			declProg.set(d, p);
 			if (d.kind === "MethodDecl")
 				methods.push({ decl: d, recv: d.recvType?.name });
 			else if (d.kind === "FuncDecl" && d.name === "init")
@@ -209,7 +220,7 @@ function indexStdlib(stdlibPrograms) {
 	const aliasOf = (n) =>
 		(byName.get(n) ?? []).find((d) => d.kind === "TypeDecl" && d.isAlias);
 	for (const m of methods) m.canon = canonicalRecv(m.recv, aliasOf);
-	return { byName, methods, inits };
+	return { byName, methods, inits, declProg };
 }
 
 // Incremental closure over one or more Go-source stdlib packages.  A
@@ -223,10 +234,11 @@ export class StdlibReach {
 	constructor(stdlibPrograms, infoOf = null) {
 		this.programs = stdlibPrograms;
 		this.infoOf = infoOf;
-		const { byName, methods, inits } = indexStdlib(stdlibPrograms);
+		const { byName, methods, inits, declProg } = indexStdlib(stdlibPrograms);
 		this.byName = byName;
 		this.methods = methods;
 		this.inits = inits;
+		this.declProg = declProg;
 		this.reached = new Set();
 		this.names = new Set();
 		// Method names selected on every type (through an interface, a type
@@ -246,7 +258,8 @@ export class StdlibReach {
 		const roots = new Set();
 		const sels = [];
 		const known = this._selections();
-		collectTopRefs(rootNodes, roots, this.fields, sels, infoOf);
+		for (const root of Array.isArray(rootNodes) ? rootNodes : [rootNodes])
+			collectTopRefs(root, roots, this.fields, sels, infoFor(infoOf, root));
 		this._selectAll(sels);
 		for (const n of roots) this._name(n);
 		// A reference to something already reached leaves the closure as it was.
@@ -303,7 +316,13 @@ export class StdlibReach {
 		if (failure) this.failures.push(failure);
 		const local = new Set();
 		const sels = [];
-		collectTopRefs(checkedDecl(d), local, this.fields, sels);
+		collectTopRefs(
+			checkedDecl(d),
+			local,
+			this.fields,
+			sels,
+			infoFor(this.infoOf, this.declProg.get(d)),
+		);
 		this._selectAll(sels);
 		for (const n of local) this._name(n);
 	}
@@ -589,6 +608,7 @@ export class BuildReach extends StdlibReach {
 			collectRefs(
 				node.kind === "FuncDecl" ? [node.params, node.returnType] : node.type,
 				{ ...newRefs(), names },
+				item.unit.info ?? null,
 			);
 		for (const n of names) reachableTypeNames(types.get(n), this.escaped);
 	}
@@ -611,7 +631,7 @@ export class BuildReach extends StdlibReach {
 
 	_sig(at, nodes) {
 		const refs = { ...newRefs(), fields: this.fields };
-		collectRefs(nodes, refs);
+		collectRefs(nodes, refs, at.unit?.info ?? null);
 		this._selectAll(refs.sels);
 		for (const n of refs.names) this._name(n);
 		this._resolve(at, refs);
@@ -725,10 +745,10 @@ export class BuildReach extends StdlibReach {
 	}
 
 	// Notes the types of the values `refs` hands to something that is not Go.
-	_noteHandOvers(refs) {
+	_noteHandOvers(refs, info = null) {
 		const isGoType = (n) => this.goTypes.has(n);
 		for (const site of refs.sites) {
-			if (!leavesGo(site, this.external, isGoType)) continue;
+			if (!leavesGo(site, this.external, isGoType, info)) continue;
 			for (const t of site.types) reachableTypeNames(t, this.escaped);
 		}
 	}
@@ -739,11 +759,12 @@ export class BuildReach extends StdlibReach {
 			before = this._size();
 			while (this.queue.length > 0) {
 				const item = this.queue.pop();
-				const refs = refsOf(item.node);
+				const info = item.unit.info ?? null;
+				const refs = refsOf(item.node, info);
 				for (const n of refs.names) this._name(n);
 				for (const f of refs.fields) this.fields.add(f);
 				this._selectAll(refs.sels);
-				this._noteHandOvers(refs);
+				this._noteHandOvers(refs, info);
 				this._resolve(item, refs);
 			}
 			this._close();

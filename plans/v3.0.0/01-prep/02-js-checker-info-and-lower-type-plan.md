@@ -206,7 +206,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; after `01-prep/01` PR #487 merge
     - Count check: `grep -rn '\._type\b' src/lower/{fmt-formatters,json-codecs,errors-as,gen-types}.js src/backend/shared/elided-address.js src/link/wasm.js | grep -vE '_type =[^=]'` drops from `26` read lines (`28` occurrences) → `0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the grep count check above
   - Done when: read count check is `0` across these `6` files, all writes/synthetics dual-write into `Info`, and snapshot + `npm run check` pass
-- [ ] Task 10: Migrate `_type` reads & dual-write synthetics in the `7` leaf lowering modules
+- [x] Task 10: Migrate `_type` reads & dual-write synthetics in the `7` leaf lowering modules
   - Files: `src/lower/assign-order.js`, `src/lower/bounds.js`, `src/lower/boxing.js`, `src/lower/escapes.js`, `src/lower/globals.js`, `src/lower/range.js`, `src/lower/reachability.js`
   - Spec:
     - Rule: replace all `22` AST `._type` reads (`21` lines: `bounds.js` 5R, `assign-order.js` 3R, `boxing.js` 3R, `escapes.js` 3R, `globals.js` 3R/2L, `reachability.js` 3R, `range.js` 2R) with `info?.typeOf(node)`.
