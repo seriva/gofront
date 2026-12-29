@@ -1,7 +1,8 @@
 # JS Side Tables — Part 2B: Backend `_type` Migration & Dual-Write Drop — Design Plan
 
 **Version:** v3.0.0  
-**Status:** Draft  
+**Status:** In Progress  
+**Base branch:** main  
 **Related:** Follows [02-js-checker-info-and-lower-type-plan.md](02-js-checker-info-and-lower-type-plan.md) (Part 2A: `Info`, remapping seams, checker & lowering `_type`). Second of two `_type` plans: migrates all JS backend (`375` code reads + `12` synthetics), WASM backend (`246` reads + `7` writes + `57` synthetics), and `src/parser/import-specs.js` (`isPackageMemberRef`, `1` read) `_type` accesses into `Info` / `CodeGen._localTypes` using verified transform scripts for >50-site files, explicit signature tables for standalone helpers, `_resolveStructInfoFromType` to eliminate 22 non-AST `{ _type }` wrappers, and AST-spread type preservation, then drops temporary `node._type` dual-writes, typechecker synthetics, and fallbacks. Prerequisite for [04-js-checker-const-generic-and-typeref-annotations-plan.md](04-js-checker-const-generic-and-typeref-annotations-plan.md), [09-js-lowering-and-backend-side-tables-plan.md](09-js-lowering-and-backend-side-tables-plan.md), and [01-checker-constants-scopes-and-operators-plan.md](../03-checker/01-checker-constants-scopes-and-operators-plan.md). **Model tier:** Frontier.  
 **Release note:** Internal restructuring of the JS and WASM backends with no change in behaviour or output.  
 
@@ -66,7 +67,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
 
 ## Implementation Tasks
 
-- [ ] Task 1: Migrate `src/backend/js/expressions.js` (`239` code `._type` reads + `6` `_type:` synthetics + `_explicitSelector` spread)
+- [x] Task 1: Migrate `src/backend/js/expressions.js` (`239` code `._type` reads + `6` `_type:` synthetics + `_explicitSelector` spread)
   - Files: `src/backend/js/expressions.js`
   - Spec:
     - Because this file has >50 sites, write a throwaway Node transform script (delete before committing), assert it on 6 inline fixture cases (`a._type` → `this._typeOf(a)`, `a.b?._type` → `this._typeOf(a.b)`, `a?.b?._type` → `this._typeOf(a?.b)`, `expr?._type?.kind` → `this._typeOf(expr)?.kind`, `(a ?? b)?._type` → `this._typeOf(a ?? b)`, `// expr._type` comment and `"_type"` string untouched), run it on `src/backend/js/expressions.js`, and fix any multi-line receivers by hand.
