@@ -70,7 +70,7 @@ function hasReturnInNode(n) {
 	return found;
 }
 
-function hasIteratorWithReturn(body, ctx) {
+function hasIteratorWithReturn(body, ctx, info = null) {
 	let found = false;
 	const check = (x) => {
 		if (!x || typeof x !== "object" || found) return;
@@ -79,8 +79,8 @@ function hasIteratorWithReturn(body, ctx) {
 			return;
 		}
 		if (x.kind === "FuncLit") return;
-		if (isIteratorRangeFor(x)) {
-			const lit = getOrCreateIteratorFuncLit(x, ctx);
+		if (isIteratorRangeFor(x, info)) {
+			const lit = getOrCreateIteratorFuncLit(x, ctx, info);
 			if (hasReturnInNode(lit?.body)) {
 				found = true;
 				return;
@@ -92,11 +92,11 @@ function hasIteratorWithReturn(body, ctx) {
 	return found;
 }
 
-function synthesizeNamedReturns(fn, ctx) {
+function synthesizeNamedReturns(fn, ctx, info = null) {
 	if (
 		fn.returnType &&
 		!fn.returnType._namedReturns &&
-		hasIteratorWithReturn(fn.body, ctx)
+		hasIteratorWithReturn(fn.body, ctx, info)
 	) {
 		const ret = fn.returnType;
 		if (ret.name !== "void") {
@@ -137,7 +137,7 @@ export function analyzeCaptures(
 	if (!fnDecl?.body) return result;
 
 	// Synthesize named returns if not already present, so iterator returns can share boxed slots
-	synthesizeNamedReturns(fnDecl, ctx);
+	synthesizeNamedReturns(fnDecl, ctx, info);
 
 	// Collect parameters, receiver and named returns of the root function.
 	// Block-local declarations are added lexically as walkClosures traverses.
@@ -201,7 +201,7 @@ export function analyzeCaptures(
 
 	const handleFuncLit = (node, scopeStack, enclosingFn) => {
 		if (!node._isYieldClosure) {
-			synthesizeNamedReturns(node, ctx);
+			synthesizeNamedReturns(node, ctx, info);
 		}
 		const paramScope = new Set();
 		for (const p of node.params ?? []) {
@@ -265,7 +265,7 @@ export function analyzeCaptures(
 			}
 		};
 
-		if (isIteratorRangeFor(node)) {
+		if (isIteratorRangeFor(node, info)) {
 			handleIteratorRange(node, scopeStack, enclosingFn);
 			return;
 		}

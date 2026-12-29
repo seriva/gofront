@@ -358,8 +358,8 @@ export function compileWasmModule(programs, checker, options) {
 	// method expressions left become method calls or forwarding func literals,
 	// before variadics so a variadic method's forwarder packs its arguments.
 	lowerBuiltinValues(progs, resolvedInfo);
-	desugarMethodExprs(progs);
-	desugarVariadics(progs);
+	desugarMethodExprs(progs, resolvedInfo);
+	desugarVariadics(progs, resolvedInfo);
 	const lowerResult = lower(progs, resolvedChecker, resolvedInfo);
 
 	const mod = new ModuleEmitter(resolvedChecker, lowerResult, progs, {

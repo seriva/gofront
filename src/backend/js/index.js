@@ -512,20 +512,26 @@ export class CodeGen {
 		return n;
 	}
 
-	// The type of `node` for code generation: a local override first, then the
-	// checker's `Info` answering the root of its derivation chain, then the
-	// temporary `node._type` dual-write (backends still read it until
-	// 01-prep/03).
+	// The type of `node` for code generation: the nearest local override along
+	// the `_derivedFrom` chain first, then the checker's `Info` answering the
+	// root of the chain, then the temporary `node._type` dual-write (backends
+	// still read it until 01-prep/03).
 	_typeOf(node) {
-		return (
-			this._localTypes.get(node) ??
-			this.info?.typeOf(this._infoNode(node)) ??
-			node?._type
-		);
+		if (!node || typeof node !== "object") return undefined;
+		let n = node;
+		for (let depth = 0; n && depth < 16; depth++) {
+			const local = this._localTypes.get(n);
+			if (local !== undefined) return local;
+			const parent = this._derivedFrom.get(n);
+			if (!parent) break;
+			n = parent;
+		}
+		return this._localTypes.get(n) ?? this.info?.typeOf(n) ?? node._type;
 	}
 
 	// Records a type for `node` without touching the cached checker `Info`.
 	_setLocalType(node, t) {
+		if (!node || typeof node !== "object") return node;
 		this._localTypes.set(node, t);
 		return node;
 	}

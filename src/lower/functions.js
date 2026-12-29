@@ -483,6 +483,8 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 		_noNative: true,
 		_multiForward: tempIdents.length > 0 ? false : call._multiForward,
 	};
+	const callType = ctx?.info?.typeOf(call);
+	if (callType !== undefined) ctx?.info?.setType(innerCall, callType);
 	const wrapperType = { kind: "FuncType", params: [], returnType: null };
 	const synthFuncLit = {
 		kind: "FuncLit",

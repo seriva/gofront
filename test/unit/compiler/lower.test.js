@@ -90,6 +90,94 @@ func main() {
 	assert.ok(analysis.mutatedCaptures.has("x"));
 });
 
+test("lower/captures: detects iterator range via info when _isIterator/_yieldParams are absent", () => {
+	const { ast, checker } = parseSnippet(`
+func iter(yield func(int) bool) { yield(1) }
+func main() int {
+	sum := 0
+	for v := range iter {
+		sum += v
+	}
+	return sum
+}
+`);
+	const fn = ast.decls.find((d) => d.name === "main");
+	const forStmt = fn.body.stmts.find((s) => s.kind === "ForStmt");
+	const rangeExpr = forStmt.init.rhs[0];
+	delete rangeExpr._isIterator;
+	delete rangeExpr._yieldParams;
+	const analysis = analyzeCaptures(fn, { iterStateCounter: 0 }, checker.info);
+	assert.strictEqual(analysis.capturesByClosure.size, 1);
+	const captured = [...analysis.capturesByClosure.values()][0];
+	assert.ok(captured.has("sum"));
+	assert.ok(analysis.mutatedCaptures.has("sum"));
+});
+
+test("lower/captures: registers memoized yield closure and assign ident in info when iterator has return", () => {
+	const { ast, checker } = parseSnippet(`
+func iter(yield func(int) bool) { yield(1) }
+func find() int {
+	var v int
+	for v = range iter {
+		return v
+	}
+	return 0
+}
+func nested() func() int {
+	return func() int {
+		var v int
+		for v = range iter {
+			return v
+		}
+		return 0
+	}
+}
+`);
+	for (const fnName of ["find", "nested"]) {
+		const fn = ast.decls.find((d) => d.name === fnName);
+		const forStmt = findNodes(fn.body, (n) => n.kind === "ForStmt")[0];
+		const rangeExpr = forStmt.init.rhs[0];
+		delete rangeExpr._isIterator;
+		delete rangeExpr._yieldParams;
+		analyzeCaptures(fn, { iterStateCounter: 0 }, checker.info);
+		assert.ok(forStmt._yieldFuncLit, `${fnName}: yield FuncLit created`);
+		assert.ok(
+			checker.info.typeOf(forStmt._yieldFuncLit),
+			`${fnName}: yield FuncLit registered in info`,
+		);
+		const assignStmt = forStmt._yieldFuncLit.body.stmts[0];
+		assert.strictEqual(assignStmt.kind, "AssignStmt");
+		const assignIdent = assignStmt.rhs[0];
+		assert.deepStrictEqual(
+			checker.info.typeOf(assignIdent),
+			{ kind: "basic", name: "int" },
+			`${fnName}: yield assign ident registered in info`,
+		);
+	}
+});
+
+test("lower/functions: normalizeDefers registers spread-copied innerCall in info", () => {
+	const { ast, checker } = parseSnippet(`
+func work(x int) int { return x }
+func main() {
+	defer work(1)
+}
+`);
+	const fn = ast.decls.find((d) => d.name === "main");
+	const origCall = fn.body.stmts[0].call;
+	const origType = checker.info.typeOf(origCall);
+	assert.ok(origType, "original call has type in info");
+	normalizeDefers([ast], null, checker.info);
+	const deferStmt = fn.body.stmts.find((s) => s.kind === "DeferStmt");
+	const innerCall = deferStmt.call.func.body.stmts[0].expr;
+	assert.notStrictEqual(innerCall, origCall, "innerCall is a spread copy");
+	assert.strictEqual(
+		checker.info.typeOf(innerCall),
+		origType,
+		"innerCall is registered in info with original call type",
+	);
+});
+
 // ── Escape Analysis (Boundary Rules) ────────────────────────
 
 test("lower/escape: in-place mutations do not escape", () => {

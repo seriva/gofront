@@ -27,6 +27,7 @@ import {
 	assertEqual,
 	Lexer,
 	Parser,
+	runWasm,
 	section,
 	test,
 	withTempDir,
@@ -1092,6 +1093,245 @@ test("_typeInfo is a non-mutating adapter over the checker info", () => {
 		info.types.size,
 		1,
 		"the checker info keeps only its original entry",
+	);
+});
+
+test("_typeOf honors intermediate _localTypes overrides on chained derivations", () => {
+	const info = new Info();
+	const gen = new CodeGen(null, new Map(), new Set(), { info });
+	const ptrType = { kind: "pointer", base: intType };
+	const root = ident("a");
+	info.setType(root, ptrType);
+	const copy1 = gen._derive(root, { _type: intType });
+	gen._typeInfo.setType(copy1, intType);
+	const copy2 = gen._derive(copy1, { extra: 1 });
+	const copy3 = gen._patched(copy2, { name: "a$" });
+	assertEqual(
+		gen._typeInfo.typeOf(copy2),
+		intType,
+		"a derived copy reads the intermediate _localTypes override",
+	);
+	assertEqual(
+		gen._typeInfo.typeOf(copy3),
+		intType,
+		"a patched copy over a derived copy still reads the intermediate override",
+	);
+	gen._typeInfo.setType(copy2, boolType);
+	assertEqual(
+		gen._typeInfo.typeOf(copy3),
+		boolType,
+		"the nearer intermediate override wins",
+	);
+	assertEqual(
+		gen._typeInfo.typeOf(copy1),
+		intType,
+		"parent override is unchanged",
+	);
+	assertEqual(
+		info.typeOf(root),
+		ptrType,
+		"checker info keeps the original pointer type",
+	);
+});
+
+test("_typeInfo.setType and typeOf no-op on null/undefined without throwing", () => {
+	const info = new Info();
+	const gen = new CodeGen(null, new Map(), new Set(), { info });
+	assertEqual(gen._typeInfo.setType(null, intType), null);
+	assertEqual(gen._typeInfo.setType(undefined, intType), undefined);
+	assertEqual(gen._typeInfo.typeOf(null), undefined);
+	assertEqual(gen._typeInfo.typeOf(undefined), undefined);
+});
+
+section("keepSideTables — synthetic node info registration");
+
+function collectTypedNodesMissingInfo(root, info) {
+	const missing = [];
+	const seen = new Set();
+	const walk = (n) => {
+		if (!n || typeof n !== "object" || seen.has(n)) return;
+		seen.add(n);
+		if (Array.isArray(n)) {
+			for (const item of n) walk(item);
+			return;
+		}
+		if (n.kind && n._type !== undefined && info.typeOf(n) === undefined)
+			missing.push(n);
+		for (const [k, v] of Object.entries(n)) if (!k.startsWith("_")) walk(v);
+	};
+	walk(root);
+	return missing;
+}
+
+test("WASM desugarMethodExprs and desugarVariadics register synthetic nodes in info", () => {
+	const src = `package main
+
+type MyBool bool
+type S struct{ X int }
+type I interface{ Val() }
+
+func (s S) Val() {}
+func (s *S) PtrVal() {}
+func (s S) Check(b MyBool) {}
+func add(xs ...int) int { return len(xs) }
+
+//export run
+func run(x, y int) int {
+	var s S
+	p := &s
+	var iface I = s
+	mv1 := s.Val
+	mv2 := s.PtrVal
+	mv3 := p.Val
+	mv4 := iface.Val
+	me := S.Val
+	mv1()
+	mv2()
+	mv3()
+	mv4()
+	me(s)
+	defer (*S).Val(nil)
+	defer S.Check(s, x == y)
+	defer add(1, 2, 3)
+	defer add()
+	return add(1, 2) + add()
+}
+`;
+	const res = compileWasm(src, { keepSideTables: true });
+	assertEqual(res.errors?.length ?? 0, 0, "compiles cleanly");
+	const entry = res.sideTables[0];
+	const missing = collectTypedNodesMissingInfo(
+		entry.loweredPrograms,
+		entry.info,
+	);
+	assertEqual(
+		missing.length,
+		0,
+		`every typed lowered node is registered in info (missing: ${missing.map((n) => n.kind).join(",")})`,
+	);
+
+	// Capture types for method values (`recv$*`) and variadic defers (`__defarg$*`)
+	// are preserved because `lower()` sees their types through `info`.
+	const runDecl = entry.loweredPrograms[0].decls.find((d) => d.name === "run");
+	const cap = entry.lowerResult.captures.get(runDecl);
+	const allCapNames = new Set();
+	for (const m of cap.captureTypes.values())
+		for (const k of m.keys()) allCapNames.add(k);
+	assert(
+		allCapNames.has("recv$0"),
+		"method value receiver capture type is recorded",
+	);
+	assert(
+		[...allCapNames].some((k) => k.startsWith("__defarg$")),
+		"variadic defer temp capture type is recorded",
+	);
+	// `defer S.Check(s, x == y)` hoists `x == y` as a `VarDecl` typed `MyBool`.
+	const hasMyBoolVarDecl = runDecl.body.stmts.some(
+		(st) =>
+			st.kind === "VarDecl" && st.decls?.some((d) => d.type?.name === "MyBool"),
+	);
+	assert(
+		hasMyBoolVarDecl,
+		"method-expr defer hoists comparison with defined bool param via VarDecl",
+	);
+});
+
+test("WASM defer (*S).Val(nil) panics with a recoverable nil-pointer dereference", () => {
+	const src = `package main
+
+type S struct{ X int }
+
+var out int
+
+func (s S) Val() { out = s.X }
+
+//export run
+func run() int {
+	recovered := 0
+	func() {
+		defer func() {
+			if recover() != nil {
+				recovered = 1
+			}
+		}()
+		defer (*S).Val(nil)
+	}()
+	return recovered
+}
+`;
+	const { wasm, stringTable, errors } = compileWasm(src);
+	assertEqual(errors?.length ?? 0, 0, "compiles cleanly");
+	const { exports } = runWasm(wasm, { stringTable });
+	assertEqual(exports.run(), 1n, "nil-receiver panic is caught by recover()");
+});
+
+test("WASM defer S.Check(s, x == y) with defined bool parameter runs cleanly", () => {
+	const src = `package main
+
+type MyBool bool
+type S struct{}
+
+var got int
+
+func (S) Check(b MyBool) {
+	if b {
+		got = 1
+	}
+}
+
+//export run
+func run() int {
+	var s S
+	x, y := 1, 1
+	func() {
+		defer S.Check(s, x == y)
+	}()
+	return got
+}
+`;
+	const { wasm, stringTable, errors } = compileWasm(src);
+	assertEqual(errors?.length ?? 0, 0, "compiles cleanly");
+	const { exports } = runWasm(wasm, { stringTable });
+	assertEqual(exports.run(), 1n, "defined bool defer executes with true");
+});
+
+test("normalizeDefers registers spread-copied innerCall in lowered info (JS and WASM)", () => {
+	const src = `package main
+
+func ping(x int) int { return x }
+
+//export run
+func run() int {
+	defer ping(1)
+	return 0
+}
+`;
+	withTempDir({ "main.go": src }, (dir) => {
+		const jsRes = compileFiles([join(dir, "main.go")], {
+			outputDir: dir,
+			keepSideTables: true,
+		});
+		const jsEntry = jsRes.sideTables.at(-1);
+		const jsMissing = collectTypedNodesMissingInfo(
+			jsEntry.loweredPrograms,
+			jsEntry.info,
+		);
+		assertEqual(
+			jsMissing.length,
+			0,
+			`JS lowered defer nodes are all in info (missing: ${jsMissing.map((n) => n.kind).join(",")})`,
+		);
+	});
+	const wasmRes = compileWasm(src, { keepSideTables: true });
+	const wasmEntry = wasmRes.sideTables[0];
+	const wasmMissing = collectTypedNodesMissingInfo(
+		wasmEntry.loweredPrograms,
+		wasmEntry.info,
+	);
+	assertEqual(
+		wasmMissing.length,
+		0,
+		`WASM lowered defer nodes are all in info (missing: ${wasmMissing.map((n) => n.kind).join(",")})`,
 	);
 });
 
