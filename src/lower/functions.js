@@ -365,6 +365,9 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 			...call.func,
 			expr: recvIdent,
 		};
+		// The spread copy inherits `_type` but is a fresh node identity: register
+		// it (with the selector's type) so info-based reads see the method type.
+		ctx?.info?.setType(funcExpr, ctx?.info?.typeOf(call.func));
 	} else if (
 		parentList &&
 		index >= 0 &&

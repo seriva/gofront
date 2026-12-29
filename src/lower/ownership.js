@@ -41,7 +41,7 @@ export function takesElementAddress(node, info = null) {
 		return true;
 	if (
 		node.kind === "SliceExpr" &&
-		isArrayTyped(node.expr?._type) &&
+		isArrayTyped(info?.typeOf(node.expr)) &&
 		isElementPath(node.expr)
 	)
 		return true;
@@ -71,12 +71,12 @@ export function elementAddressTypes(node, out = new Set(), info = null) {
 	const path =
 		node.kind === "UnaryExpr" && node.op === "&"
 			? node.operand
-			: node.kind === "SliceExpr" && isArrayTyped(node.expr?._type)
+			: node.kind === "SliceExpr" && isArrayTyped(info?.typeOf(node.expr))
 				? node.expr
 				: null;
 	if (path && isElementPath(path))
 		for (let e = path; e; e = e.expr) {
-			if (e.kind === "IndexExpr") out.add(elementTypeKey(e._type));
+			if (e.kind === "IndexExpr") out.add(elementTypeKey(info?.typeOf(e)));
 			else if (e.kind !== "SelectorExpr" && e.kind !== "ParenExpr") break;
 		}
 	forEachChild(node, (c) => elementAddressTypes(c, out, info));
@@ -84,7 +84,7 @@ export function elementAddressTypes(node, out = new Set(), info = null) {
 }
 
 // True when `node` itself (not its children) writes to variable `name`.
-function nodeWritesVar(node, name) {
+function nodeWritesVar(node, name, info = null) {
 	const root = (e) => rootIdentName(e) === name;
 	switch (node.kind) {
 		case "AssignStmt":
@@ -95,7 +95,7 @@ function nodeWritesVar(node, name) {
 			return root(node.expr);
 		case "SelectorExpr":
 			return Boolean(
-				node._isMethodValue && node._type?._ptrRecv && root(node.expr),
+				node._isMethodValue && info?.typeOf(node)?._ptrRecv && root(node.expr),
 			);
 		default:
 			return false;
@@ -105,10 +105,10 @@ function nodeWritesVar(node, name) {
 // The variable whose address `node` takes without an explicit `&`, or null:
 // a pointer-receiver method call or method value (`v.M()`, `v.M` with
 // `func (*T) M`) takes `&v`, and slicing an array (`a[:]`) aliases it.
-function implicitAddrRoot(node) {
-	if (node.kind === "SelectorExpr" && node._type?._ptrRecv === true)
+function implicitAddrRoot(node, info = null) {
+	if (node.kind === "SelectorExpr" && info?.typeOf(node)?._ptrRecv === true)
 		return rootIdentName(node.expr);
-	if (node.kind === "SliceExpr" && isArrayTyped(node.expr?._type))
+	if (node.kind === "SliceExpr" && isArrayTyped(info?.typeOf(node.expr)))
 		return rootIdentName(node.expr);
 	return null;
 }
@@ -129,8 +129,8 @@ export function nodeMutatesVar(node, name, addrOnly = false, info = null) {
 		rootIdentName(node.operand) === name
 	)
 		return true;
-	if (addrOnly && implicitAddrRoot(node) === name) return true;
-	if (!addrOnly && nodeWritesVar(node, name)) return true;
+	if (addrOnly && implicitAddrRoot(node, info) === name) return true;
+	if (!addrOnly && nodeWritesVar(node, name, info)) return true;
 	return someChild(node, (child) =>
 		nodeMutatesVar(child, name, addrOnly, info),
 	);
@@ -154,7 +154,7 @@ export function collectMutatedVars(
 		const root = rootIdentName(node.operand);
 		if (root) mutated.add(root);
 	} else if (addrOnly) {
-		const root = implicitAddrRoot(node);
+		const root = implicitAddrRoot(node, info);
 		if (root) mutated.add(root);
 	} else {
 		if (node.kind === "AssignStmt") {
@@ -170,7 +170,7 @@ export function collectMutatedVars(
 			const root = rootIdentName(node.expr);
 			if (root) mutated.add(root);
 		} else if (node.kind === "SelectorExpr") {
-			if (node._isMethodValue && node._type?._ptrRecv) {
+			if (node._isMethodValue && info?.typeOf(node)?._ptrRecv) {
 				const root = rootIdentName(node.expr);
 				if (root) mutated.add(root);
 			}
@@ -219,17 +219,19 @@ export function declaresVar(body, name) {
 	return false;
 }
 
-function collectClosureMutatedVars(node, mutated = new Set()) {
+function collectClosureMutatedVars(node, mutated = new Set(), info = null) {
 	if (!node || typeof node !== "object") return mutated;
 	if (Array.isArray(node)) {
-		for (const item of node) collectClosureMutatedVars(item, mutated);
+		for (const item of node) collectClosureMutatedVars(item, mutated, info);
 		return mutated;
 	}
 	if (node.kind === "FuncLit") {
-		collectMutatedVars(node.body, mutated, false);
+		collectMutatedVars(node.body, mutated, false, info);
 		return mutated;
 	}
-	forEachChild(node, (child) => collectClosureMutatedVars(child, mutated));
+	forEachChild(node, (child) =>
+		collectClosureMutatedVars(child, mutated, info),
+	);
 	return mutated;
 }
 
@@ -304,7 +306,8 @@ export function collectReferencedNames(
 		// Map keys are expressions that may read captured variables; struct
 		// field names and the composite literal's typeExpr are not references.
 		case "CompositeLit": {
-			const t = node._type?.underlying ?? node._type;
+			const ty = info?.typeOf(node);
+			const t = ty?.underlying ?? ty;
 			if (t && t.kind !== "struct") {
 				for (const el of node.elems ?? []) {
 					if (el?.kind === "KeyValueExpr") walk(el.key);
@@ -378,8 +381,8 @@ export function collectReferencedNames(
 			if (node._pkgMember) return refs;
 			if (node.name !== "_" && !scopes.some((sc) => sc.has(node.name))) {
 				refs.add(node.name);
-				if (node._type && types && !types.has(node.name))
-					types.set(node.name, node._type);
+				const t = info?.typeOf(node);
+				if (t && types && !types.has(node.name)) types.set(node.name, t);
 			}
 			return refs;
 	}
@@ -483,29 +486,30 @@ function isSliceType(t, checker) {
 
 // The declared type at pair position `i` of a `:=` or `for` define statement:
 // one rhs per lhs, or a single tuple rhs whose `.types` carries the pair.
-function declTypeAt(stmt, i) {
+function declTypeAt(stmt, i, info = null) {
 	const rhs = stmt.rhs ?? [];
 	if (rhs.length === stmt.lhs?.length) {
-		const t = rhs[i]?._type;
+		const t = info?.typeOf(rhs[i]);
 		return t?.kind === "tuple" ? (t.types?.[i] ?? null) : (t ?? null);
 	}
-	if (rhs.length === 1 && rhs[0]?._type?.kind === "tuple") {
-		return rhs[0]._type.types?.[i] ?? null;
+	if (rhs.length === 1) {
+		const t = info?.typeOf(rhs[0]);
+		if (t?.kind === "tuple") return t.types?.[i] ?? null;
 	}
 	return null;
 }
 
-function recordDefineDecls(stmt, addDecl) {
+function recordDefineDecls(stmt, addDecl, info = null) {
 	const lhs = stmt.lhs ?? [];
 	for (let i = 0; i < lhs.length; i++) {
 		if (lhs[i]?.kind === "Ident" && !lhs[i]._redecl)
-			addDecl(lhs[i].name, declTypeAt(stmt, i));
+			addDecl(lhs[i].name, declTypeAt(stmt, i, info));
 	}
 }
 
-function recordForInitDecls(node, addDecl, forInit) {
+function recordForInitDecls(node, addDecl, forInit, info = null) {
 	const init = node.init;
-	if (init?.kind === "DefineStmt") recordDefineDecls(init, addDecl);
+	if (init?.kind === "DefineStmt") recordDefineDecls(init, addDecl, info);
 	for (const lhs of init?.lhs ?? []) {
 		if (lhs?.kind === "Ident" && lhs.name && lhs.name !== "_")
 			forInit.add(lhs.name);
@@ -516,7 +520,7 @@ function recordForInitDecls(node, addDecl, forInit) {
 // locals belong to the closure).  `addDecl(name, type)` records how often a
 // name is declared and its first type; `forInit` gathers the names a `for`
 // statement declares in its init, which rebind per iteration.
-function collectBodyDecls(body, addDecl, forInit) {
+function collectBodyDecls(body, addDecl, forInit, info = null) {
 	const walk = (node) => {
 		if (!node || typeof node !== "object") return;
 		if (Array.isArray(node)) {
@@ -525,16 +529,16 @@ function collectBodyDecls(body, addDecl, forInit) {
 		}
 		if (node.kind === "FuncLit") return;
 		if (node.kind === "ForStmt") {
-			recordForInitDecls(node, addDecl, forInit);
+			recordForInitDecls(node, addDecl, forInit, info);
 			walk(node.cond);
 			walk(node.post);
 			walk(node.body);
 			return;
 		}
-		if (node.kind === "DefineStmt") recordDefineDecls(node, addDecl);
+		if (node.kind === "DefineStmt") recordDefineDecls(node, addDecl, info);
 		else if (node.kind === "VarDecl") {
 			for (const spec of node.decls ?? []) {
-				const type = spec.type ?? spec.value?.[0]?._type;
+				const type = spec.type ?? info?.typeOf(spec.value?.[0]);
 				for (const name of spec.names ?? []) addDecl(name, type);
 			}
 		} else if (node.kind === "TypeSwitchStmt" && node.assign) {
@@ -585,35 +589,36 @@ function unwrapParen(e) {
 // scan).  `opts.skip` names a node to skip (the slice argument of the owning
 // append); `opts.asObject` marks an object position; `opts.underAddr` marks an
 // operand of `&`.
-function scanCallUses(node, onUse, opts) {
+function scanCallUses(node, onUse, opts, info = null) {
 	const args = node.args ?? [];
 	const isLenCap = node._builtinName === "len" || node._builtinName === "cap";
 	if (isLenCap && args.length > 0) {
-		scanUses(args[0], onUse, { ...opts, asObject: true });
-		for (let i = 1; i < args.length; i++) scanUses(args[i], onUse, opts);
+		scanUses(args[0], onUse, { ...opts, asObject: true }, info);
+		for (let i = 1; i < args.length; i++) scanUses(args[i], onUse, opts, info);
 	} else {
-		for (const a of args) scanUses(a, onUse, opts);
+		for (const a of args) scanUses(a, onUse, opts, info);
 	}
-	scanUses(node.func, onUse, opts);
+	scanUses(node.func, onUse, opts, info);
 }
 
-function scanCompositeUses(node, onUse, opts) {
-	const t = node._type?.underlying ?? node._type;
+function scanCompositeUses(node, onUse, opts, info = null) {
+	const ty = info?.typeOf(node);
+	const t = ty?.underlying ?? ty;
 	const struct = t?.kind === "struct";
 	for (const el of node.elems ?? []) {
 		if (el?.kind === "KeyValueExpr") {
-			if (!struct) scanUses(el.key, onUse, opts);
-			scanUses(el.value, onUse, opts);
+			if (!struct) scanUses(el.key, onUse, opts, info);
+			scanUses(el.value, onUse, opts, info);
 		} else {
-			scanUses(el, onUse, opts);
+			scanUses(el, onUse, opts, info);
 		}
 	}
 }
 
-function scanUses(node, onUse, opts = {}) {
+function scanUses(node, onUse, opts = {}, info = null) {
 	if (!node || typeof node !== "object") return;
 	if (Array.isArray(node)) {
-		for (const item of node) scanUses(item, onUse, opts);
+		for (const item of node) scanUses(item, onUse, opts, info);
 		return;
 	}
 	if (node === opts.skip || node.kind === "FuncLit") return;
@@ -623,27 +628,28 @@ function scanUses(node, onUse, opts = {}) {
 			if (!opts.asObject || opts.underAddr) onUse(node.name);
 			return;
 		case "IndexExpr":
-			scanUses(node.expr, onUse, { ...opts, asObject: true });
-			scanUses(node.index, onUse, opts);
+			scanUses(node.expr, onUse, { ...opts, asObject: true }, info);
+			scanUses(node.index, onUse, opts, info);
 			return;
 		case "CallExpr":
-			scanCallUses(node, onUse, opts);
+			scanCallUses(node, onUse, opts, info);
 			return;
 		case "UnaryExpr":
 			scanUses(
 				node.operand,
 				onUse,
 				node.op === "&" ? { ...opts, underAddr: true } : opts,
+				info,
 			);
 			return;
 		case "CompositeLit":
-			scanCompositeUses(node, onUse, opts);
+			scanCompositeUses(node, onUse, opts, info);
 			return;
 		case "KeyValueExpr":
-			scanUses(node.value, onUse, opts);
+			scanUses(node.value, onUse, opts, info);
 			return;
 		default:
-			forEachChild(node, (c) => scanUses(c, onUse, opts));
+			forEachChild(node, (c) => scanUses(c, onUse, opts, info));
 	}
 }
 
@@ -751,7 +757,7 @@ function recordOwnMarks(node, clear, set, marks) {
 // Marks each spec of a `var` declaration independently on its spec node, so a
 // multi-spec `var ( a = []int{1}; b = a )` sets `a` on the first spec and
 // clears it on the second instead of re-setting it after the block.
-function markVarDeclSpecs(stmt, marks) {
+function markVarDeclSpecs(stmt, marks, info = null) {
 	for (const spec of stmt.decls ?? []) {
 		const clear = [];
 		const set = [];
@@ -767,7 +773,7 @@ function markVarDeclSpecs(stmt, marks) {
 		) {
 			set.push(spec.names[0]);
 		}
-		scanUses(spec.value, addClear);
+		scanUses(spec.value, addClear, {}, info);
 		recordOwnMarks(spec, clear, set, marks);
 	}
 }
@@ -781,25 +787,25 @@ function scanReturnOwnStmt(stmt, ctx, namedResults) {
 	}
 }
 
-function scanCompoundOwnStmt(stmt, ctx, marks, namedResults) {
+function scanCompoundOwnStmt(stmt, ctx, marks, namedResults, info = null) {
 	if (stmt.kind === "ForStmt") {
 		scanStatementInit(stmt, ctx);
 		if (stmt.cond?.kind === "RangeExpr") ctx.scan(stmt.cond.expr);
 		return true;
 	}
 	if (stmt.kind === "IfStmt") {
-		if (stmt.init) analyzeOwnStmt(stmt.init, marks, namedResults);
+		if (stmt.init) analyzeOwnStmt(stmt.init, marks, namedResults, info);
 		ctx.scan(stmt.cond);
 		return true;
 	}
 	if (stmt.kind === "SwitchStmt") {
-		if (stmt.init) analyzeOwnStmt(stmt.init, marks, namedResults);
+		if (stmt.init) analyzeOwnStmt(stmt.init, marks, namedResults, info);
 		ctx.scan(stmt.tag);
 		for (const c of stmt.cases ?? []) for (const l of c.list ?? []) ctx.scan(l);
 		return true;
 	}
 	if (stmt.kind === "TypeSwitchStmt") {
-		if (stmt.init) analyzeOwnStmt(stmt.init, marks, namedResults);
+		if (stmt.init) analyzeOwnStmt(stmt.init, marks, namedResults, info);
 		ctx.scan(stmt.expr);
 		return true;
 	}
@@ -809,9 +815,9 @@ function scanCompoundOwnStmt(stmt, ctx, marks, namedResults) {
 // Marks a single statement `stmt` (and, for `if`/`switch`/`type-switch`, its
 // `init` clause as its own statement so init sets land right after the init,
 // before the condition/tag/body can alias the slice).
-function analyzeOwnStmt(stmt, marks, namedResults) {
+function analyzeOwnStmt(stmt, marks, namedResults, info = null) {
 	if (stmt.kind === "VarDecl") {
-		markVarDeclSpecs(stmt, marks);
+		markVarDeclSpecs(stmt, marks, info);
 		return;
 	}
 	const clear = [];
@@ -822,7 +828,7 @@ function analyzeOwnStmt(stmt, marks, namedResults) {
 	const addSet = (name) => {
 		if (marks.ownable.has(name) && !set.includes(name)) set.push(name);
 	};
-	const scan = (node, opts) => scanUses(node, addClear, opts);
+	const scan = (node, opts) => scanUses(node, addClear, opts, info);
 	const ctx = { ownable: marks.ownable, addSet, addClear, scan };
 
 	if (stmt.kind === "AssignStmt" || stmt.kind === "DefineStmt") {
@@ -832,7 +838,7 @@ function analyzeOwnStmt(stmt, marks, namedResults) {
 			stmt.kind === "DefineStmt",
 			ctx,
 		);
-	} else if (scanCompoundOwnStmt(stmt, ctx, marks, namedResults)) {
+	} else if (scanCompoundOwnStmt(stmt, ctx, marks, namedResults, info)) {
 		// handled above
 	} else if (stmt.kind === "ReturnStmt") {
 		scanReturnOwnStmt(stmt, ctx, namedResults);
@@ -846,45 +852,46 @@ function analyzeOwnStmt(stmt, marks, namedResults) {
 	recordOwnMarks(stmt, clear, set, marks);
 }
 
-function markOwnList(stmts, marks, namedResults) {
+function markOwnList(stmts, marks, namedResults, info = null) {
 	for (const s of stmts ?? []) {
-		analyzeOwnStmt(s, marks, namedResults);
-		walkOwnChildren(s, marks, namedResults);
+		analyzeOwnStmt(s, marks, namedResults, info);
+		walkOwnChildren(s, marks, namedResults, info);
 	}
 }
 
-function descendOwnNode(node, marks, namedResults) {
+function descendOwnNode(node, marks, namedResults, info = null) {
 	if (!node || typeof node !== "object") return;
 	if (Array.isArray(node)) {
-		for (const item of node) descendOwnNode(item, marks, namedResults);
+		for (const item of node) descendOwnNode(item, marks, namedResults, info);
 		return;
 	}
-	if (node.kind === "Block") markOwnList(node.stmts, marks, namedResults);
+	if (node.kind === "Block") markOwnList(node.stmts, marks, namedResults, info);
 	else if (OWN_STATEMENT_KINDS.has(node.kind)) {
-		analyzeOwnStmt(node, marks, namedResults);
-		walkOwnChildren(node, marks, namedResults);
+		analyzeOwnStmt(node, marks, namedResults, info);
+		walkOwnChildren(node, marks, namedResults, info);
 	}
 }
 
 // Walks child blocks/clauses of `stmt`, marking every nested statement.
-function walkOwnChildren(stmt, marks, namedResults) {
+function walkOwnChildren(stmt, marks, namedResults, info = null) {
 	if (stmt.kind === "Block" || stmt.kind === "CaseClause") {
-		markOwnList(stmt.stmts, marks, namedResults);
+		markOwnList(stmt.stmts, marks, namedResults, info);
 	} else if (stmt.kind === "IfStmt") {
-		descendOwnNode(stmt.body, marks, namedResults);
-		descendOwnNode(stmt.elseBody, marks, namedResults);
+		descendOwnNode(stmt.body, marks, namedResults, info);
+		descendOwnNode(stmt.elseBody, marks, namedResults, info);
 	} else if (stmt.kind === "ForStmt" || stmt.kind === "LabeledStmt") {
-		descendOwnNode(stmt.body, marks, namedResults);
+		descendOwnNode(stmt.body, marks, namedResults, info);
 	} else if (stmt.kind === "SwitchStmt") {
 		for (const c of stmt.cases ?? [])
-			if (c?.kind === "CaseClause") markOwnList(c.stmts, marks, namedResults);
+			if (c?.kind === "CaseClause")
+				markOwnList(c.stmts, marks, namedResults, info);
 	} else if (stmt.kind === "TypeSwitchStmt") {
 		for (const c of stmt.cases ?? [])
-			markOwnList(c?.stmts, marks, namedResults);
+			markOwnList(c?.stmts, marks, namedResults, info);
 	}
 }
 
-function collectFuncDecls(fnDecl) {
+function collectFuncDecls(fnDecl, info = null) {
 	const counts = new Map();
 	const types = new Map();
 	const addDecl = (name, type) => {
@@ -899,13 +906,13 @@ function collectFuncDecls(fnDecl) {
 	);
 	for (const r of namedResults) addDecl(r.name, r.type);
 	const forInit = new Set();
-	collectBodyDecls(fnDecl.body, addDecl, forInit);
+	collectBodyDecls(fnDecl.body, addDecl, forInit, info);
 	return { counts, types, namedResults, forInit };
 }
 
 // Names used in a `for` condition or post step: those re-evaluate every
 // iteration, so a flag on them is not stable across iterations.
-function collectForPerIterUses(body, counts) {
+function collectForPerIterUses(body, counts, info = null) {
 	const perIter = new Set();
 	const exclude = (name) => {
 		if (counts.has(name)) perIter.add(name);
@@ -919,8 +926,8 @@ function collectForPerIterUses(body, counts) {
 		if (node.kind === "FuncLit") return;
 		if (node.kind === "ForStmt") {
 			if (node.cond && node.cond.kind !== "RangeExpr")
-				scanUses(node.cond, exclude, { deep: true });
-			if (node.post) scanUses(node.post, exclude, { deep: true });
+				scanUses(node.cond, exclude, { deep: true }, info);
+			if (node.post) scanUses(node.post, exclude, { deep: true }, info);
 		}
 		forEachChild(node, walk);
 	};
@@ -940,7 +947,10 @@ export function markSliceOwnership(
 	};
 	if (!fnDecl?.body) return marks;
 
-	const { counts, types, namedResults, forInit } = collectFuncDecls(fnDecl);
+	const { counts, types, namedResults, forInit } = collectFuncDecls(
+		fnDecl,
+		info,
+	);
 	const addrTaken = scanAddressTaken(
 		fnDecl.body,
 		undefined,
@@ -948,7 +958,7 @@ export function markSliceOwnership(
 		undefined,
 		info,
 	);
-	const perIter = collectForPerIterUses(fnDecl.body, counts);
+	const perIter = collectForPerIterUses(fnDecl.body, counts, info);
 
 	for (const [name, count] of counts) {
 		if (
@@ -964,6 +974,6 @@ export function markSliceOwnership(
 	}
 	if (marks.ownable.size === 0) return marks;
 
-	walkOwnChildren(fnDecl.body, marks, namedResults);
+	walkOwnChildren(fnDecl.body, marks, namedResults, info);
 	return marks;
 }

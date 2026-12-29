@@ -229,7 +229,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; after `01-prep/01` PR #487 merge
     - Count check: `grep -n '\._type\b' src/lower/functions.js | grep -vE '_type =[^=]'` drops from `31` read-only lines (`32` total read lines / `35` occurrences, counting `call._type = node._type`) → `0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the grep count check above
   - Done when: read count check is `0` in `src/lower/functions.js`, all `20` writes/synthetics dual-write into `Info`, and snapshot + `npm run check` pass
-- [ ] Task 12: Migrate `_type` reads (`17` occurrences / `15` lines) in `src/lower/ownership.js` and update direct lowering/link unit tests
+- [x] Task 12: Migrate `_type` reads (`17` occurrences / `15` lines) in `src/lower/ownership.js` and update direct lowering/link unit tests
   - Files: `src/lower/ownership.js`, `test/unit/compiler/lower.test.js`, `test/unit/compiler/assign-order.test.js`, `test/unit/compiler/embed-lower.test.js`, `test/unit/compiler/link.test.js`
   - Spec:
     - Replace all `17` AST `._type` reads (`15` lines) in `src/lower/ownership.js` with `info?.typeOf(node)` (threading `info` through `takesElementAddress`, `elementAddressTypes`, `nodeWritesVar`, `implicitAddrRoot`, `nodeMutatesVar`, `collectMutatedVars`, `fnMutates`, `collectClosureMutatedVars`, `closureMutates`, `OwnershipContext`, `collectReferencedNames`, `closureRefers`, `declTypeAt`, `recordDefineDecls`, `recordForInitDecls`, `collectBodyDecls`, `scanCompositeUses`, `scanUses`, and `markSliceOwnership`).
