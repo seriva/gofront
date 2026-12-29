@@ -437,9 +437,8 @@ export class CodeGen {
 		// Type reads and writes for generated nodes (v3.0.0 side tables):
 		// `_localTypes` holds what code generation writes for a node — never
 		// the cached `PackageCache` `unit.info` — and reads walk it first, then
-		// the checker's `Info` through the `_derivedFrom` chain, then the
-		// temporary `node._type` dual-write the backends still read until
-		// 01-prep/03.  `_typeInfo` is the duck-typed `Info` adapter handed to
+		// the checker's `Info` through the `_derivedFrom` chain.  `_typeInfo`
+		// is the duck-typed `Info` adapter handed to
 		// every `src/lower/`, `init-order.js` and `elidedAddressOf` call from
 		// JS codegen.
 		this._localTypes = new WeakMap();
@@ -514,8 +513,7 @@ export class CodeGen {
 
 	// The type of `node` for code generation: the nearest local override along
 	// the `_derivedFrom` chain first, then the checker's `Info` answering the
-	// root of the chain, then the temporary `node._type` dual-write (backends
-	// still read it until 01-prep/03).
+	// root of the chain.
 	_typeOf(node) {
 		if (!node || typeof node !== "object") return undefined;
 		let n = node;
@@ -526,7 +524,7 @@ export class CodeGen {
 			if (!parent) break;
 			n = parent;
 		}
-		return this._localTypes.get(n) ?? this.info?.typeOf(n) ?? node._type;
+		return this._localTypes.get(n) ?? this.info?.typeOf(n);
 	}
 
 	// Records a type for `node` without touching the cached checker `Info`.
@@ -915,7 +913,7 @@ export class CodeGen {
 				node.kind === "SelectorExpr" &&
 				!node._stdName &&
 				this._isBundledQualifier(node.expr) &&
-				Object.hasOwn(node.expr._type.members ?? {}, node.field)
+				Object.hasOwn(this._typeOf(node.expr)?.members ?? {}, node.field)
 			)
 				names.add(node.field);
 			else if (
@@ -954,11 +952,12 @@ export class CodeGen {
 		if (
 			node._isStructKey ||
 			this._structKeys.has(node) ||
-			node._type?.kind === "builtin"
+			this._typeOf(node)?.kind === "builtin"
 		)
 			return node;
 		// Package namespaces are selected by their import name, never renamed.
-		if (node._isNamespace || node._type?.kind === "namespace") return node;
+		if (node._isNamespace || this._typeOf(node)?.kind === "namespace")
+			return node;
 		// A type parameter is looked up by its Go name (`$z___T`), so a
 		// reference to it keeps that name.
 		if (node._namesTypeParam) return node;
@@ -1035,8 +1034,8 @@ export class CodeGen {
 
 	_markStructKeys(node) {
 		const isStruct =
-			this._isStructType(node._type) ||
-			this._isStructPointerType(node._type) ||
+			this._isStructType(this._typeOf(node)) ||
+			this._isStructPointerType(this._typeOf(node)) ||
 			this._isTypeParamStructLit(node) ||
 			node.elems?.some((e) => e._positionalField);
 		if (isStruct)
@@ -1233,7 +1232,7 @@ export class CodeGen {
 		if (node._isMethodExpr)
 			return this._methodBodyOn(node._methodExprRecv, node.field);
 		if (!node._isMethodValue) return null;
-		return this._methodBodyOn(node.expr?._type, node.field);
+		return this._methodBodyOn(this._typeOf(node.expr), node.field);
 	}
 
 	/** Marks a runtime helper (key of HELPER_MAP) as needed by the output. */
@@ -2106,7 +2105,7 @@ export class CodeGen {
 				node._builtinName === "append" &&
 				node._ownFlag
 			) {
-				const st = node._type ?? node.args?.[0]?._type;
+				const st = this._typeOf(node) ?? this._typeOf(node.args?.[0]);
 				if (isTypedArraySlice(st)) return;
 				const elemT =
 					(st?.kind === "named" ? st.underlying : st)?.elem ?? node._elemType;
@@ -2328,9 +2327,9 @@ export class CodeGen {
 				if (
 					n.kind === "Ident" &&
 					n._addressTaken &&
-					n._type?.kind === "typeParam"
+					this._typeOf(n)?.kind === "typeParam"
 				) {
-					tpInto.set(boxKey(n), n._type.name);
+					tpInto.set(boxKey(n), this._typeOf(n).name);
 				}
 				if (n.kind === "CallExpr" && n.func?.kind === "SelectorExpr") {
 					const recv = n.func.expr;
@@ -2351,7 +2350,7 @@ export class CodeGen {
 	// Whether `recv.method()` takes the address of the local `recv` (a variable
 	// of another package is addressed through its own binding instead).
 	_namedPtrMethodOn(recv, method) {
-		return !recv._importedVar && ptrRecvMethod(recv._type, method);
+		return !recv._importedVar && ptrRecvMethod(this._typeOf(recv), method);
 	}
 
 	// ── Variable / const declarations ────────────────────────────
@@ -2396,20 +2395,18 @@ export class CodeGen {
 			const js = paired
 				? this._genDeclValue(spec.names[i], v)
 				: this.genExpr(v);
+			const vt = this._typeOf(v);
 			// Wrap numeric values assigned to complex-typed vars
 			if (spec.type?.name === "complex128" || spec.type?.name === "complex64") {
 				if (
-					!isComplex(v._type) &&
+					!isComplex(vt) &&
 					!v._asComplex &&
-					(isNumeric(v._type) || v._type?.kind === "untyped")
+					(isNumeric(vt) || vt?.kind === "untyped")
 				) {
 					return `{ re: ${js}, im: 0 }`;
 				}
 			}
-			if (
-				v._type?.kind === "untyped" &&
-				(this._is64BitInt(v._type) || v._is64Bit)
-			)
+			if (vt?.kind === "untyped" && (this._is64BitInt(vt) || v._is64Bit))
 				return this._const64Js(v, js);
 			return js;
 		});
@@ -2424,7 +2421,7 @@ export class CodeGen {
 		if (
 			spec.value.length !== 1 ||
 			spec.names.length < 2 ||
-			call._type?.kind !== "tuple" ||
+			this._typeOf(call)?.kind !== "tuple" ||
 			!call._ifaceSrc
 		)
 			return null;
@@ -2434,7 +2431,7 @@ export class CodeGen {
 			_ifaceNamedType: undefined,
 			_ifacePtrFields: undefined,
 		});
-		const elems = call._type.types.map((t, i) =>
+		const elems = this._typeOf(call).types.map((t, i) =>
 			this._boxTupleElemForIface(`__r[${i}]`, t),
 		);
 		return {

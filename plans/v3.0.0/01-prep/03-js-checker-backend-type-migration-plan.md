@@ -91,7 +91,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `grep -vE '^\s*(//|\*)' src/backend/js/statements.js | grep -oE '(^|[^.])\b_type\s*:' | wc -l` drops `6 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run both count checks above
   - Done when: both count checks print `0` and snapshot + `npm run check` pass
-- [ ] Task 3: Migrate remaining 4 JS backend files (`40` reads), thread `info` into `templReactivity`, and drop `CodeGen._typeOf` fallback
+- [x] Task 3: Migrate remaining 4 JS backend files (`40` reads), thread `info` into `templReactivity`, and drop `CodeGen._typeOf` fallback
   - Files: `src/backend/js/index.js`, `src/backend/js/type-info.js`, `src/backend/js/templ.js`, `src/backend/js/stdlib/index.js`, `test/unit/compiler/templ-reactive-detect.test.js`
   - Spec:
     - Replace all `40` AST `._type` reads:

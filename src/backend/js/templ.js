@@ -17,15 +17,15 @@ import {
 // directly or through a `Get` an embedded one promotes. A function literal
 // is only declared, not run, by the expression holding it, unless that
 // expression calls it on the spot.
-function readsSignal(node) {
+function readsSignal(node, typeOf) {
 	if (!node || typeof node !== "object") return false;
-	if (Array.isArray(node)) return node.some(readsSignal);
+	if (Array.isArray(node)) return node.some((n) => readsSignal(n, typeOf));
 	if (node.kind === "FuncLit") return false;
 	if (
 		node.kind === "CallExpr" &&
 		node.func?.kind === "SelectorExpr" &&
 		node.func.field === "Get" &&
-		callsSignalGet(node.func.expr?._type)
+		callsSignalGet(typeOf(node.func.expr))
 	)
 		return true;
 	let found = false;
@@ -34,16 +34,16 @@ function readsSignal(node) {
 			node.kind === "CallExpr" &&
 			child === node.func &&
 			child?.kind === "FuncLit"
-				? readsChildren(child)
-				: readsSignal(child);
+				? readsChildren(child, typeOf)
+				: readsSignal(child, typeOf);
 	});
 	return found;
 }
 
-function readsChildren(node) {
+function readsChildren(node, typeOf) {
 	let found = false;
 	forEachChild(node, (child) => {
-		found ||= readsSignal(child);
+		found ||= readsSignal(child, typeOf);
 	});
 	return found;
 }
@@ -51,11 +51,13 @@ function readsChildren(node) {
 /**
  * How a checked `.templ` expression depends on signals: "bare" when its value
  * is itself a `gom.Signal` or `gom.Computed` (read through `Get`), "reads"
- * when it calls `Get` on one, null when it reads none.
+ * when it calls `Get` on one, null when it reads none. `info` is an `Info` or
+ * a `(node) => type` lookup.
  */
-export function templReactivity(expr) {
-	if (signalOf(expr?._type)) return "bare";
-	return readsSignal(expr) ? "reads" : null;
+export function templReactivity(expr, info = null) {
+	const typeOf = typeof info === "function" ? info : (n) => info?.typeOf(n);
+	if (signalOf(typeOf(expr))) return "bare";
+	return readsSignal(expr, typeOf) ? "reads" : null;
 }
 
 /** @type {ThisType<CodeGen>} */
@@ -276,7 +278,9 @@ export const templGenMethods = {
 	// bare `gom.Signal` or `gom.Computed` is read through its `Get`.
 	_genTemplValue(node, emptyJs) {
 		const js = this._genTemplExpr(node, emptyJs);
-		const how = node.expr ? templReactivity(node.expr) : null;
+		const how = node.expr
+			? templReactivity(node.expr, (n) => this._typeOf(n))
+			: null;
 		return {
 			js: how === "bare" ? `(${js}).Get()` : js,
 			reactive: how !== null,

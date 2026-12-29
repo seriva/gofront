@@ -71,12 +71,13 @@ const dispatchMethods = {
 	// and a user package or local of the same name is no stdlib call.
 	// Returns the generated JS string, or undefined if not handled.
 	_genStdlibCall(fn, expr) {
-		const method = STDLIB_METHOD_MAP[expr.func.expr._type?._builtinPath];
+		const method =
+			STDLIB_METHOD_MAP[this._typeOf(expr.func.expr)?._builtinPath];
 		if (!method) return undefined;
 		// A member written in Go is an ordinary call of its mangled name.
 		if (expr.func?._stdName) return undefined;
 		// Stdlib shims take raw values, not the interface box of a named value.
-		const isNamespace = expr.func?.expr?._type?.kind === "namespace";
+		const isNamespace = this._typeOf(expr.func?.expr)?.kind === "namespace";
 		const a = () => expr.args.map((e) => this.genExpr(e));
 		if (!isNamespace) return this[method](fn, a, expr);
 		return this._withNodeFlags("noNamedBox", expr.args.filter(Boolean), () =>

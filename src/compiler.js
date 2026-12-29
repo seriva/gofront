@@ -763,6 +763,12 @@ function bindLocalPackages(
 		// A dependency that hands out `&xs[i]` makes whole-element
 		// stores in this package write in place too.
 		if (dep.elemAddrTaken) checker.depElemAddrTaken = true;
+		// The dependency's bodies are bundled into this build and code generation
+		// walks them (the argument-copy decisions read their types), so its side
+		// tables answer those nodes for the importer too.  Merging copies the
+		// entries into this checker's `Info`; the dependency's own cached `Info`
+		// is only read, never written.
+		checker.info.mergeFrom(dep.info);
 
 		// Target import rules for local packages — the table decides them;
 		// dep.target only exists after the dependency compiled above.
@@ -1445,6 +1451,10 @@ export function compileFiles(files, options = {}) {
 		target: pkgTarget,
 		warnings: [...unit.warnings, ...(merged.rootWarnings ?? [])],
 		elemAddrTaken: unit.elemAddrTaken,
+		// The package's side tables: an importer merges them into its own `Info`
+		// so the bundled dependency bodies answer type reads (see
+		// `bindLocalPackages`).
+		info: unit.info,
 		js: merged.js,
 		css: merged.css ?? "",
 		wasm,

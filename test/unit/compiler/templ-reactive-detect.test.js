@@ -32,7 +32,7 @@ function probe(files) {
 				.map((t) => t.value)
 				.join("")
 				.replace(/;$/, ""),
-			reactivity: node.expr ? templReactivity(node.expr) : null,
+			reactivity: node.expr ? templReactivity(node.expr, this.info) : null,
 		});
 		return gen.call(this, node, emptyJs);
 	};
