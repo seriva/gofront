@@ -69,43 +69,39 @@ const FMT_KIND_HOOKS = {
 
 // A synthetic program whose blank var initialisers install fmt's float and/or
 // complex formatters in WASM's fmtrt table when a JS unit in a hybrid build
-// can pass those kinds across the boundary into WASM `fmt`.
-// `_info` is scaffolding for the `_type` read migration (01-prep/02 Task 9):
-// that task registers the synthetic nodes' types into it alongside their
-// temporary `_type` dual-writes, so it stays underscore-prefixed until then.
-function makeFmtHookProgram(hooks, _info = null) {
+// can pass those kinds across the boundary into WASM `fmt`.  The synthetic
+// nodes' types are registered into `info` alongside their temporary `_type`
+// dual-writes (01-prep/02 Task 9; the dual-writes drop in 01-prep/03 Task 9).
+function makeFmtHookProgram(hooks, info = null) {
 	return {
 		kind: "Program",
 		pkg: { name: "fmt" },
 		target: "both",
 		imports: [],
-		decls: hooks.map((name) => ({
-			kind: "VarDecl",
-			_generated: true,
-			decls: [
-				{
-					kind: "VarSpec",
-					names: ["_"],
-					type: null,
-					value: [
-						{
-							kind: "CallExpr",
-							func: {
-								kind: "Ident",
-								name,
-								_type: {
-									kind: "func",
-									params: [],
-									returns: [{ kind: "basic", name: "bool" }],
-								},
-							},
-							args: [],
-							_type: { kind: "basic", name: "bool" },
-						},
-					],
-				},
-			],
-		})),
+		decls: hooks.map((name) => {
+			const funcType = {
+				kind: "func",
+				params: [],
+				returns: [{ kind: "basic", name: "bool" }],
+			};
+			const ident = { kind: "Ident", name, _type: funcType };
+			info?.setType(ident, funcType);
+			const callType = { kind: "basic", name: "bool" };
+			const call = { kind: "CallExpr", func: ident, args: [], _type: callType };
+			info?.setType(call, callType);
+			return {
+				kind: "VarDecl",
+				_generated: true,
+				decls: [
+					{
+						kind: "VarSpec",
+						names: ["_"],
+						type: null,
+						value: [call],
+					},
+				],
+			};
+		}),
 		_generated: true,
 		_unitKey: "__gofront_fmt_hooks__",
 	};
@@ -321,12 +317,13 @@ function pruneStdlibPrograms(
 // the link copy before monomorphisation, whose re-check of all programs has no
 // package namespaces.  A local variable that shadows the package is typed and
 // is left alone.
-function isBundledSelector(node, bundled) {
+function isBundledSelector(node, bundled, info = null) {
 	const base = node.expr;
+	const t = info?.typeOf(base);
 	return (
 		base?.kind === "Ident" &&
 		bundled.has(base.name) &&
-		(base._type == null || base._type.kind === "namespace")
+		(t == null || t.kind === "namespace")
 	);
 }
 
@@ -359,7 +356,7 @@ export function dequalifyBundledRefs(node, bundled, info = null) {
 			node[i] = dequalifyBundledRefs(node[i], bundled, info);
 		return node;
 	}
-	if (node.kind === "SelectorExpr" && isBundledSelector(node, bundled))
+	if (node.kind === "SelectorExpr" && isBundledSelector(node, bundled, info))
 		return identFromSelector(node, node.field, info);
 	if (node.kind === "TypeName" || node.kind === "GenericTypeName") {
 		const dot = node.name?.indexOf(".") ?? -1;

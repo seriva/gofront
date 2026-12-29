@@ -180,28 +180,28 @@ export function importsFor(qualifiers) {
 // { type, node, via } for the type arguments of generic calls (`typeArg`),
 // the type of every expression (`expr`), the static type of every value
 // converted to an interface (`boxed`) and the package's declared named types
-// (`declared`, node null).
+// (`declared`, node null).  `infoOf` maps another package's programs to the
+// `Info` of the unit that checked them; a program the map does not hold
+// answers to `checker.info`.
 export function collectProgramTypes(programs, checker, infoOf = null) {
 	const found = [];
-	for (const p of programs)
-		walkNodes(
-			p.decls,
-			(node) => {
-				for (const a of node._typeArgs ?? [])
-					found.push({ type: defaultType(a), node, via: "typeArg" });
-				if (node._type)
-					found.push({ type: defaultType(node._type), node, via: "expr" });
-				if (node._ifaceSrc)
-					found.push({ type: defaultType(node._ifaceSrc), node, via: "boxed" });
-				// A multi-value call forwarded into interfaces (`return f()`,
-				// `g(f())`) keeps one mark holder per element until lowering
-				// splits it.
-				for (const h of node._fwdIface ?? [])
-					if (h?._ifaceSrc)
-						found.push({ type: defaultType(h._ifaceSrc), node, via: "boxed" });
-			},
-			infoOf,
-		);
+	for (const p of programs) {
+		const info = infoOf?.get(p) ?? checker?.info;
+		walkNodes(p.decls, (node) => {
+			for (const a of node._typeArgs ?? [])
+				found.push({ type: defaultType(a), node, via: "typeArg" });
+			const t = info?.typeOf(node);
+			if (t) found.push({ type: defaultType(t), node, via: "expr" });
+			if (node._ifaceSrc)
+				found.push({ type: defaultType(node._ifaceSrc), node, via: "boxed" });
+			// A multi-value call forwarded into interfaces (`return f()`,
+			// `g(f())`) keeps one mark holder per element until lowering
+			// splits it.
+			for (const h of node._fwdIface ?? [])
+				if (h?._ifaceSrc)
+					found.push({ type: defaultType(h._ifaceSrc), node, via: "boxed" });
+		});
+	}
 	for (const [name, t] of checker.types) {
 		if (t?.kind !== "named" || t.name !== name) continue;
 		if (name.includes(".") || name.includes("$$")) continue;

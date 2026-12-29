@@ -191,7 +191,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; after `01-prep/01` PR #487 merge
 
 ### Lowering, Shared & Link `_type` Migration
 
-- [ ] Task 9: Migrate `_type` reads & dual-write synthetics in generators (`fmt-formatters`, `json-codecs`, `errors-as`, `gen-types`), `src/backend/shared/elided-address.js`, and `src/link/wasm.js`
+- [x] Task 9: Migrate `_type` reads & dual-write synthetics in generators (`fmt-formatters`, `json-codecs`, `errors-as`, `gen-types`), `src/backend/shared/elided-address.js`, and `src/link/wasm.js`
   - Files: `src/lower/fmt-formatters.js`, `src/lower/json-codecs.js`, `src/lower/errors-as.js`, `src/lower/gen-types.js`, `src/backend/shared/elided-address.js`, `src/link/wasm.js`
   - Spec:
     - Rule: replace all `28` AST `._type` reads (`26` lines: `fmt-formatters.js` 15R/14L, `json-codecs.js` 5R, `errors-as.js` 2R, `gen-types.js` 2R, `elided-address.js` 2R, `link/wasm.js` 2R/1L) with `info?.typeOf(node)` / `checker.info.typeOf(node)`.

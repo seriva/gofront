@@ -1457,10 +1457,10 @@ const isJsonCall = (node, aliases) =>
 	node.kind === "CallExpr" &&
 	isPackageMemberRef(node.func, aliases, SITE_FUNCS);
 
-function isStreamCall(node) {
+function isStreamCall(node, info = null) {
 	if (node.kind !== "CallExpr" || node.func?.kind !== "SelectorExpr")
 		return null;
-	const recvType = node.func.expr?._type;
+	const recvType = info?.typeOf(node.func.expr);
 	const recvName = recvType?.name ?? recvType?.base?.name ?? "";
 	const isEnc =
 		recvName === "json.Encoder" ||
@@ -1512,7 +1512,7 @@ function findSites(programs, checker) {
 				} else if (isPackageMemberRef(node, aliases, SITE_FUNCS)) {
 					refs.push(node);
 				} else {
-					const streamFn = isStreamCall(node);
+					const streamFn = isStreamCall(node, checker.info);
 					if (streamFn)
 						sites.push({ call: node, fn: streamFn, program: p, decl });
 				}
@@ -1534,13 +1534,14 @@ const UNMARSHAL_ONLY = new Set(["Unmarshal"]);
 
 // The decode a call node is: `json.Unmarshal`, or a `Decoder.Decode` stream
 // call; null for any other call.
-function decodeSiteFn(node, aliases) {
+function decodeSiteFn(node, aliases, info = null) {
 	if (node.kind !== "CallExpr") return null;
 	const f = node.func;
 	if (f?.kind !== "SelectorExpr") return null;
 	if (f.field === "Unmarshal" && isPackageMemberRef(f, aliases, UNMARSHAL_ONLY))
 		return "Unmarshal";
-	if (f.field === "Decode" && isStreamCall(node) === "Decode") return "Decode";
+	if (f.field === "Decode" && isStreamCall(node, info) === "Decode")
+		return "Decode";
 	return null;
 }
 
@@ -1570,6 +1571,9 @@ function reachesEmptyIface(t, seen = new Set(), depth = 0) {
 	return (byKind[u.kind] ?? (() => false))();
 }
 
+// The generic decode sites of the imported units' generic declarations.  Each
+// site carries the `Info` of the unit that checked it: its nodes are not in
+// this package's checker table (see `siteDecodesAny`).
 function collectDepGenericDecodeSites(userUnits) {
 	const depGenericSites = new Map();
 	for (const u of userUnits) {
@@ -1580,8 +1584,8 @@ function collectDepGenericDecodeSites(userUnits) {
 				if (!d?.typeParams?.length) continue;
 				const found = [];
 				walkNodes(d, (node) => {
-					const fn = decodeSiteFn(node, aliases);
-					if (fn) found.push({ node, fn, decl: d });
+					const fn = decodeSiteFn(node, aliases, u.info);
+					if (fn) found.push({ node, fn, decl: d, info: u.info });
 				});
 				if (found.length > 0) depGenericSites.set(d, found);
 			}
@@ -1592,7 +1596,9 @@ function collectDepGenericDecodeSites(userUnits) {
 
 function siteDecodesAny(site, args, checker) {
 	const t = defaultType(
-		site.node.args?.[site.fn === "Unmarshal" ? 1 : 0]?._type,
+		(site.info ?? checker.info)?.typeOf(
+			site.node.args?.[site.fn === "Unmarshal" ? 1 : 0],
+		),
 	);
 	if (!t) return false;
 	const params = (site.decl.typeParams ?? []).map((tp) => tp.name);
@@ -1650,7 +1656,7 @@ function decodesIntoAny(programs, checker, userUnits = []) {
 		for (const d of p.decls ?? []) {
 			const decl = genericSiteDecl(d, checker);
 			walkNodes(d, (node) => {
-				const fn = decodeSiteFn(node, aliases);
+				const fn = decodeSiteFn(node, aliases, checker.info);
 				if (fn) sites.push({ node, fn, decl });
 			});
 		}
@@ -1659,7 +1665,9 @@ function decodesIntoAny(programs, checker, userUnits = []) {
 	if (sites.length === 0 && depGenericSites.size === 0) return false;
 	const instantiations = collectInstantiations(programs, checker);
 	const localHit = sites.some(({ node, fn, decl }) => {
-		const t = defaultType(node.args?.[fn === "Unmarshal" ? 1 : 0]?._type);
+		const t = defaultType(
+			checker.info.typeOf(node.args?.[fn === "Unmarshal" ? 1 : 0]),
+		);
 		if (!t) return false;
 		if (!mentionsTypeParam(t)) return reachesEmptyIface(t);
 		return (instantiations.get(decl?.name) ?? []).some(({ args }) =>
@@ -1711,7 +1719,7 @@ function collectInstantiations(programs, checker) {
 				}
 				if (node.kind !== "CallExpr" || node.func?.kind !== "SelectorExpr")
 					return;
-				const recv = node.func.expr?._type;
+				const recv = checker.info.typeOf(node.func.expr);
 				const base = recv?.kind === "pointer" ? recv.base : recv;
 				if (base?.kind !== "named" || !base.typeArgs?.length) return;
 				if (!checker.types.get(base.name)?._generic) return;
@@ -2044,7 +2052,7 @@ export function generateJsonCodecs(programs, checker, pkgName, options = {}) {
 		// A site inside a generic function is shared by every instance, so a type
 		// that mentions a type parameter takes the dynamic entry.
 		const spec = CODEC_CALLS[fn];
-		const t = defaultType(call.args[spec.arg]?._type);
+		const t = defaultType(checker.info.typeOf(call.args[spec.arg]));
 		const argType = mentionsTypeParam(t) ? null : t;
 		noteInstantiatedTypes(gen, site, t, instantiations);
 		if (
