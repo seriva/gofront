@@ -1350,12 +1350,13 @@ export const expressionGenMethods = {
 
 	// True when `node` may modify (or take the address of) the value held by variable `name`.
 	_nodeMutatesVar(node, name, addrOnly = false) {
-		return nodeMutatesVar(node, name, addrOnly);
+		return nodeMutatesVar(node, name, addrOnly, this._typeInfo);
 	},
 
 	_fnMutates(name, addrOnly = false) {
 		const ctx = this._fnCtx;
-		if (fnMutates(ctx?.body, name, addrOnly, ctx?.mut)) return true;
+		if (fnMutates(ctx?.body, name, addrOnly, ctx?.mut, this._typeInfo))
+			return true;
 		// A captured variable whose address an enclosing function takes: a
 		// whole-value store here must keep the variable's identity.
 		if (!addrOnly || !ctx?.parent || ctx.ownParams?.has(name)) return false;
@@ -1458,7 +1459,12 @@ export const expressionGenMethods = {
 	},
 
 	_closureMutates(name) {
-		return closureMutates(this._fnCtx?.body, name, this._fnCtx?.mut);
+		return closureMutates(
+			this._fnCtx?.body,
+			name,
+			this._fnCtx?.mut,
+			this._typeInfo,
+		);
 	},
 
 	// A member of another local package, `name` in the bundle. A variable its
@@ -4124,8 +4130,11 @@ export const expressionGenMethods = {
 	genCompositeLit(expr) {
 		const t = expr.typeExpr;
 		if (t === null) {
-			const addr = elidedAddressOf(expr, this.checker, (n, p) =>
-				this._derive(n, p),
+			const addr = elidedAddressOf(
+				expr,
+				this.checker,
+				(n, p) => this._derive(n, p),
+				this._typeInfo,
 			);
 			return addr ? this.genExpr(addr) : this._genImplicitCompositeLit(expr);
 		}

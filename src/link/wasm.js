@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { checkedDecl, reachableStdlibDecls } from "../lower/reachability.js";
 import { cloneAst, mapChildren } from "../lower/walk.js";
 import { TypeCheckError, TypeChecker } from "../typechecker/index.js";
+import { Info } from "../typechecker/info.js";
 import { UnsupportedError } from "../typechecker/types.js";
 
 // The WASM backend is loaded on first use, not at startup: `compileFiles` is
@@ -68,40 +69,39 @@ const FMT_KIND_HOOKS = {
 
 // A synthetic program whose blank var initialisers install fmt's float and/or
 // complex formatters in WASM's fmtrt table when a JS unit in a hybrid build
-// can pass those kinds across the boundary into WASM `fmt`.
-function makeFmtHookProgram(hooks) {
+// can pass those kinds across the boundary into WASM `fmt`.  The synthetic
+// nodes' types are registered into `info` alongside their temporary `_type`
+// dual-writes (01-prep/02 Task 9; the dual-writes drop in 01-prep/03 Task 9).
+function makeFmtHookProgram(hooks, info = null) {
 	return {
 		kind: "Program",
 		pkg: { name: "fmt" },
 		target: "both",
 		imports: [],
-		decls: hooks.map((name) => ({
-			kind: "VarDecl",
-			_generated: true,
-			decls: [
-				{
-					kind: "VarSpec",
-					names: ["_"],
-					type: null,
-					value: [
-						{
-							kind: "CallExpr",
-							func: {
-								kind: "Ident",
-								name,
-								_type: {
-									kind: "func",
-									params: [],
-									returns: [{ kind: "basic", name: "bool" }],
-								},
-							},
-							args: [],
-							_type: { kind: "basic", name: "bool" },
-						},
-					],
-				},
-			],
-		})),
+		decls: hooks.map((name) => {
+			const funcType = {
+				kind: "func",
+				params: [],
+				returns: [{ kind: "basic", name: "bool" }],
+			};
+			const ident = { kind: "Ident", name, _type: funcType };
+			info?.setType(ident, funcType);
+			const callType = { kind: "basic", name: "bool" };
+			const call = { kind: "CallExpr", func: ident, args: [], _type: callType };
+			info?.setType(call, callType);
+			return {
+				kind: "VarDecl",
+				_generated: true,
+				decls: [
+					{
+						kind: "VarSpec",
+						names: ["_"],
+						type: null,
+						value: [call],
+					},
+				],
+			};
+		}),
 		_generated: true,
 		_unitKey: "__gofront_fmt_hooks__",
 	};
@@ -110,7 +110,7 @@ function makeFmtHookProgram(hooks) {
 // When a JS unit in a hybrid build can pass floats or complex numbers across
 // the boundary into WASM `fmt`, returns a synthetic hook program that installs
 // those formatters in WASM's fmtrt table, or null when WASM does not use fmt.
-function buildWasmFmtHooks(stdUnits, reached, extraFmtKinds) {
+function buildWasmFmtHooks(stdUnits, reached, extraFmtKinds, info = null) {
 	if (!extraFmtKinds?.size) return null;
 	const fmtrtUnit = stdUnits.find((u) => u.key === "stdlib:internal/fmtrt");
 	const fmtUnit = stdUnits.find((u) => u.key === "stdlib:fmt");
@@ -122,7 +122,7 @@ function buildWasmFmtHooks(stdUnits, reached, extraFmtKinds) {
 		.map((k) => FMT_KIND_HOOKS[k])
 		.filter(Boolean);
 	return hooks.length > 0
-		? { fmtUnit, hookProg: makeFmtHookProgram(hooks) }
+		? { fmtUnit, hookProg: makeFmtHookProgram(hooks, info) }
 		: null;
 }
 
@@ -139,6 +139,10 @@ function linkWasmUnits(
 	if (!units.some((u) => u.target === "wasm")) return null;
 	checkLinkCollisions(units);
 
+	// The linked module's side-table home: every unit's `Info` merges into it
+	// through the per-unit clone remapping below, so it answers the link copies
+	// while no unit's own table is mutated.
+	const mergedInfo = new Info();
 	const types = new Map();
 	const bundledPackages = new Set();
 	const programs = [];
@@ -148,37 +152,67 @@ function linkWasmUnits(
 		.flatMap((u) => u.programs);
 	const stdUnits = units.filter((u) => u.key.startsWith("stdlib:"));
 	const stdPrograms = stdUnits.flatMap((u) => u.programs);
+	// Pre-copy reach walks the ORIGINAL programs; `preInfoOf` maps each to its
+	// unit's `Info` so the reach reads types from the side table (01-prep/02
+	// Task 9).  The synthetic fmt hook program's nodes are registered into
+	// `mergedInfo` when it is built, so it maps there.
+	const preInfoOf = new Map();
+	for (const u of units) for (const p of u.programs) preInfoOf.set(p, u.info);
 	// Check the stdlib bodies the linked code reaches before the ASTs are
 	// copied; a lazily checked body keeps its stored declaration and hands out
 	// a checked copy (`checkedDecl`).  The reached set is captured: a stdlib
 	// unit is copied as only its reached declarations (see `copyLinkPrograms`).
-	let reached = reachableStdlibDecls(userPrograms, stdPrograms);
-	const fmtHooks = buildWasmFmtHooks(stdUnits, reached, extraFmtKinds);
-	if (fmtHooks)
+	let reached = reachableStdlibDecls(userPrograms, stdPrograms, preInfoOf);
+	const fmtHooks = buildWasmFmtHooks(
+		stdUnits,
+		reached,
+		extraFmtKinds,
+		mergedInfo,
+	);
+	if (fmtHooks) {
+		preInfoOf.set(fmtHooks.hookProg, mergedInfo);
 		reached = reachableStdlibDecls(
 			[...userPrograms, fmtHooks.hookProg],
 			stdPrograms,
+			preInfoOf,
 		);
+	}
 	// Type names dropped here are absent from the copy the post-rewrite prune
 	// walks, so `pruneStdlibPrograms` must still drop them from the types.
 	const preDropped = new Set();
 	for (const u of units) {
 		for (const b of u.bundledPackages) bundledPackages.add(b);
 		const isStdlib = u.key.startsWith("stdlib:");
-		const copies = copyLinkPrograms(u.programs, reached, isStdlib, preDropped);
+		// One `seen` per unit records its original → clone pairs; the unit's
+		// table merges into `mergedInfo` through it.
+		const seen = new Map();
+		const copies = copyLinkPrograms(
+			u.programs,
+			reached,
+			isStdlib,
+			preDropped,
+			seen,
+		);
+		mergedInfo.mergeFrom(u.info, seen);
 		for (const c of copies) c._unitKey = u.key;
 		programs.push(...copies);
 		if (isStdlib) stdlibPrograms.push(...copies);
 		if (fmtHooks && u === fmtHooks.fmtUnit) programs.push(fmtHooks.hookProg);
 	}
-	lowerStdlibRefs(programs);
-	dequalifyBundledRefs(programs, bundledPackages);
-	const keepType = pruneStdlibPrograms(programs, stdlibPrograms, preDropped);
+	lowerStdlibRefs(programs, mergedInfo);
+	dequalifyBundledRefs(programs, bundledPackages, mergedInfo);
+	const keepType = pruneStdlibPrograms(
+		programs,
+		stdlibPrograms,
+		preDropped,
+		mergedInfo,
+	);
 	for (const u of units)
 		for (const [k, v] of u.types) if (keepType(v)) types.set(k, v);
 	const checker = Object.assign(new TypeChecker(), {
 		target: "wasm",
 		types,
+		info: mergedInfo,
 		errors: [],
 		err(msg, node) {
 			const e = new TypeCheckError(
@@ -213,14 +247,17 @@ function linkWasmUnits(
 // (the pre-copy reach, a superset of the post-rewrite reach), which hands out
 // the checked copies the reach already produced (`checkedDecl`).  Type names
 // filtered out here are recorded in `preDropped` for the post-rewrite prune.
+// `seen` records the original → clone pairs so the caller can remap a unit's
+// `Info` table onto the copies (`Info.mergeFrom`).
 export function copyLinkPrograms(
 	programs,
 	reached,
 	isStdlib,
 	preDropped = null,
+	seen = null,
 ) {
 	return programs.map((p) => {
-		if (!isStdlib) return cloneAst(p);
+		if (!isStdlib) return seen ? cloneAst(p, {}, seen) : cloneAst(p);
 		const decls = [];
 		for (const d of p.decls) {
 			if (!reached.has(d)) {
@@ -229,7 +266,9 @@ export function copyLinkPrograms(
 			}
 			decls.push(checkedDecl(d));
 		}
-		return cloneAst({ ...p, decls });
+		return seen
+			? cloneAst({ ...p, decls }, {}, seen)
+			: cloneAst({ ...p, decls });
 	});
 }
 
@@ -241,12 +280,21 @@ export function copyLinkPrograms(
 // A build with no Go-source stdlib copies nothing and drops nothing, so every
 // type stays: the linked checker needs the user's own types (a `TypeName` it
 // cannot resolve falls back to an integer width).
-function pruneStdlibPrograms(programs, stdlibPrograms, preDropped) {
+// `info` is scaffolding for the `_type` read migration (01-prep/02 Task 9):
+// the post-copy walk reads types through it (`mergedInfo` answers the link
+// copies).
+function pruneStdlibPrograms(
+	programs,
+	stdlibPrograms,
+	preDropped,
+	info = null,
+) {
 	if (stdlibPrograms.length === 0) return () => true;
 	const std = new Set(stdlibPrograms);
 	const reached = reachableStdlibDecls(
 		programs.filter((p) => !std.has(p)),
 		stdlibPrograms,
+		info,
 	);
 	const types = new Set();
 	const dropped = new Set(preDropped);
@@ -269,12 +317,13 @@ function pruneStdlibPrograms(programs, stdlibPrograms, preDropped) {
 // the link copy before monomorphisation, whose re-check of all programs has no
 // package namespaces.  A local variable that shadows the package is typed and
 // is left alone.
-function isBundledSelector(node, bundled) {
+function isBundledSelector(node, bundled, info = null) {
 	const base = node.expr;
+	const t = info?.typeOf(base);
 	return (
 		base?.kind === "Ident" &&
 		bundled.has(base.name) &&
-		(base._type == null || base._type.kind === "namespace")
+		(t == null || t.kind === "namespace")
 	);
 }
 
@@ -290,29 +339,31 @@ const CONSUMED_REF_TAGS = new Set([
 	"_jsonStream",
 ]);
 
-function identFromSelector(sel, name) {
+function identFromSelector(sel, name, info = null) {
 	const id = { kind: "Ident", name, _pkgMember: true };
 	for (const key of Object.keys(sel))
 		if (!CONSUMED_REF_TAGS.has(key)) id[key] = sel[key];
+	// The side tables keyed by the selector answer the replacement too.
+	info?.copyNode(sel, id);
 	return id;
 }
 
 // Returns the node that takes `node`'s place (`node` itself when unchanged).
-export function dequalifyBundledRefs(node, bundled) {
+export function dequalifyBundledRefs(node, bundled, info = null) {
 	if (!node || typeof node !== "object") return node;
 	if (Array.isArray(node)) {
 		for (let i = 0; i < node.length; i++)
-			node[i] = dequalifyBundledRefs(node[i], bundled);
+			node[i] = dequalifyBundledRefs(node[i], bundled, info);
 		return node;
 	}
-	if (node.kind === "SelectorExpr" && isBundledSelector(node, bundled))
-		return identFromSelector(node, node.field);
+	if (node.kind === "SelectorExpr" && isBundledSelector(node, bundled, info))
+		return identFromSelector(node, node.field, info);
 	if (node.kind === "TypeName" || node.kind === "GenericTypeName") {
 		const dot = node.name?.indexOf(".") ?? -1;
 		if (dot > 0 && bundled.has(node.name.slice(0, dot)))
 			node.name = node.name.slice(dot + 1);
 	}
-	mapChildren(node, (child) => dequalifyBundledRefs(child, bundled));
+	mapChildren(node, (child) => dequalifyBundledRefs(child, bundled, info));
 	return node;
 }
 
@@ -433,15 +484,15 @@ export function linkIntoBundle(
 // monomorphisation sees ordinary top-level references.  Only for ASTs that
 // are not cached: a stdlib package's own parse and the WASM link copy (user
 // ASTs are re-checked on the next build; the JS backend reads `_stdName`).
-export function lowerStdlibRefs(node) {
-	lowerRefs(node);
+export function lowerStdlibRefs(node, info = null) {
+	lowerRefs(node, info);
 }
 
 // Returns the node that takes `node`'s place (`node` itself when unchanged).
-function lowerRefs(node) {
+function lowerRefs(node, info) {
 	if (!node || typeof node !== "object") return node;
 	if (Array.isArray(node)) {
-		for (let i = 0; i < node.length; i++) node[i] = lowerRefs(node[i]);
+		for (let i = 0; i < node.length; i++) node[i] = lowerRefs(node[i], info);
 		return node;
 	}
 	// A generated entry replaces the stdlib declaration the checker resolved
@@ -449,16 +500,16 @@ function lowerRefs(node) {
 	if (node._genEntry && node._stdName) delete node._stdName;
 	if (node._stdName) {
 		if (node.kind === "SelectorExpr")
-			return identFromSelector(node, node._stdName);
+			return identFromSelector(node, node._stdName, info);
 		node.name = node._stdName;
 		delete node._stdName;
 	}
 	if (node.kind === "CallExpr" && node.func?._jsonStream) {
 		node.args.unshift(node.func.expr);
-		node.func = identFromSelector(node.func, node.func._genEntry);
+		node.func = identFromSelector(node.func, node.func._genEntry, info);
 	} else if (node._genEntry && node.kind === "SelectorExpr") {
-		return identFromSelector(node, node._genEntry);
+		return identFromSelector(node, node._genEntry, info);
 	}
-	mapChildren(node, lowerRefs);
+	mapChildren(node, (child) => lowerRefs(child, info));
 	return node;
 }

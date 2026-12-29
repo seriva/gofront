@@ -7,7 +7,7 @@ import {
 	isZeroConst,
 	realOfConst,
 } from "./const-fold.js";
-import { constValueText, exprText, operandKind } from "./operand-text.js";
+import { constValueText, exprText } from "./operand-text.js";
 import { newLabelScope } from "./statements.js";
 import {
 	EXCLUDED_STDLIB_MEMBERS,
@@ -288,6 +288,7 @@ export const expressionCheckMethods = {
 		if (t?.kind === "generic" && !expr._genericOk)
 			t = this._genericValueError(expr);
 		expr._type = t;
+		this.info.setType(expr, t);
 		this._noteConst(expr, scope);
 		return t;
 	},
@@ -678,7 +679,8 @@ export const expressionCheckMethods = {
 			return false;
 		}
 		if (node.kind === "SelectorExpr" && node.expr?._isTypeRef) return false;
-		const ns = node.kind === "SelectorExpr" ? node.expr?._type : null;
+		const ns =
+			node.kind === "SelectorExpr" ? this.info.typeOf(node.expr) : null;
 		if (ns?.kind === "namespace" && !this._isNamespaceVariable(ns, node.field))
 			return false;
 		return this._isScalarStorageType(type);
@@ -773,7 +775,7 @@ export const expressionCheckMethods = {
 		while (node?.kind === "ParenExpr") node = node.expr;
 		if (node?.kind !== "SelectorExpr" && node?.kind !== "IndexExpr")
 			return false;
-		const bt = node.expr?._type;
+		const bt = this.info.typeOf(node.expr);
 		const b = this._coreUnderlying(bt, scope) ?? bt;
 		if (node.kind === "IndexExpr" && b?.kind === "map") return true;
 		if (b?.kind === "pointer" || b?.kind === "slice") return false;
@@ -840,7 +842,7 @@ export const expressionCheckMethods = {
 		const kind =
 			o.kind !== "Ident" && u?.kind === "struct" && ot?.kind === "named"
 				? `value of struct type ${typeStr(ot)}`
-				: operandKind(o, typeStr(ot));
+				: this._operandKind(o, typeStr(ot));
 		return this.err(
 			`invalid operation: cannot take address of ${exprText(o)} (${kind})`,
 			this._positioned(expr),
@@ -893,7 +895,7 @@ export const expressionCheckMethods = {
 		const ot = this.checkExpr(expr.operand, scope);
 		if (expr.op === "*" && anyKind(ot) === "go" && !expr.operand._isTypeRef)
 			return this.err(
-				`invalid operation: cannot indirect ${exprText(expr.operand)} (${operandKind(expr.operand, typeStr(ot))})`,
+				`invalid operation: cannot indirect ${exprText(expr.operand)} (${this._operandKind(expr.operand, typeStr(ot))})`,
 				expr.operand,
 			);
 		if (expr.op !== "&" && expr.op !== "*" && anyKind(ot) === "go")
@@ -955,14 +957,15 @@ export const expressionCheckMethods = {
 	_reportUnaddressableRecv(expr, scope) {
 		if (this.receiversChecked) return false;
 		const recv = expr.expr;
-		if (this._promotedThroughPointer(recv._type, expr.field)) return false;
+		if (this._promotedThroughPointer(this.info.typeOf(recv), expr.field))
+			return false;
 		if (this._isMapElementOperand(recv, scope)) {
 			this._errMapElementAddress(recv);
 			return true;
 		}
 		if (this._isAddressable(recv, scope)) return false;
 		this.err(
-			`cannot call pointer method ${expr.field} on ${typeStr(recv._type)}`,
+			`cannot call pointer method ${expr.field} on ${typeStr(this.info.typeOf(recv))}`,
 			this._positioned(expr),
 		);
 		return true;
@@ -987,7 +990,8 @@ export const expressionCheckMethods = {
 	},
 
 	_isAddressableIndex(n, scope) {
-		const b = this._coreUnderlying(n.expr?._type, scope) ?? n.expr?._type;
+		const bt = this.info.typeOf(n.expr);
+		const b = this._coreUnderlying(bt, scope) ?? bt;
 		if (b?.kind === "slice" || b?.kind === "pointer") return true;
 		if (b?.kind === "map" || isString(b)) return false;
 		return b?.kind === "array" ? this._isAddressable(n.expr, scope) : true;
@@ -996,7 +1000,7 @@ export const expressionCheckMethods = {
 	_isAddressableSelector(n, scope) {
 		// Method values and method expressions are values, not variables.
 		if (n._isMethodValue || n._isMethodExpr) return false;
-		const bt = n.expr?._type;
+		const bt = this.info.typeOf(n.expr);
 		if (bt?.kind === "namespace") return this._isNamespaceVariable(bt, n.field);
 		const b = this._coreUnderlying(bt, scope) ?? bt;
 		if (b?.kind !== "struct") return true;
@@ -1030,7 +1034,7 @@ export const expressionCheckMethods = {
 		while (node?.kind === "ParenExpr") node = node.expr;
 		const imported =
 			node?.kind === "SelectorExpr"
-				? node.expr?._type?.kind === "namespace"
+				? this.info.typeOf(node.expr)?.kind === "namespace"
 				: node?.kind === "Ident" &&
 					this._isImportScope(scope.lookupScope(node.name));
 		if (imported) node._importedVar = true;
@@ -1045,8 +1049,9 @@ export const expressionCheckMethods = {
 		if (this._checkScalarInteriorPromoted(expr, recvT, expr.field)) return;
 		const k = base?.kind;
 		if (k !== "basic" && k !== "slice" && k !== "map" && k !== "func") return;
-		if (this._isScalarInteriorOperand(expr.expr, expr.expr._type, scope)) {
-			this._errScalarInteriorAddress(expr, expr.expr._type);
+		const rt = this.info.typeOf(expr.expr);
+		if (this._isScalarInteriorOperand(expr.expr, rt, scope)) {
+			this._errScalarInteriorAddress(expr, rt);
 			return;
 		}
 		if (this._markImportedVar(expr.expr, scope)) return;
@@ -1283,6 +1288,7 @@ export const expressionCheckMethods = {
 		if (scope?.lookupObject("error")?.kind !== "builtin") return false;
 		base._isTypeRef = true;
 		base._type = ERROR;
+		this.info.setType(base, ERROR);
 		return true;
 	},
 
@@ -1313,7 +1319,7 @@ export const expressionCheckMethods = {
 
 	_checkSelectorExpr(expr, scope) {
 		const t = this._checkSelectorMember(expr, scope);
-		const base = expr.expr._type;
+		const base = this.info.typeOf(expr.expr);
 		return (
 			this._checkConstLaneValue(expr, base) ??
 			this._checkSharedAllocValue(expr, base) ??
@@ -1443,9 +1449,9 @@ export const expressionCheckMethods = {
 	// An index operand as go/types renders it in its messages: an untyped
 	// constant index is given type `int`, so it reads as a constant of type int.
 	_indexOperandText(expr) {
-		const t = expr?._type;
+		const t = this.info.typeOf(expr);
 		const typeName = t?.kind === "untyped" ? "int" : typeStr(t);
-		return `${exprText(expr)} (${operandKind(expr, typeName, false)})`;
+		return `${exprText(expr)} (${this._operandKind(expr, typeName, false)})`;
 	},
 
 	// The length of a constant string operand, or null when it is not a constant
@@ -1944,6 +1950,7 @@ export const expressionCheckMethods = {
 			if (under?.kind !== "array") return t;
 			holder[key] = { kind: "UnaryExpr", op: "*", operand: holder[key] };
 			holder[key]._type = core.base;
+			this.info.setType(holder[key], core.base);
 			holder[key]._implicitDeref = true;
 			return core.base;
 		}
@@ -1956,6 +1963,7 @@ export const expressionCheckMethods = {
 		if (under?.kind !== "array") return t;
 		holder[key] = { kind: "UnaryExpr", op: "*", operand: holder[key] };
 		holder[key]._type = ptr.base;
+		this.info.setType(holder[key], ptr.base);
 		holder[key]._implicitDeref = true;
 		return ptr.base;
 	},
@@ -1976,10 +1984,10 @@ export const expressionCheckMethods = {
 			);
 			return;
 		}
-		const t = operand?._type;
+		const t = this.info.typeOf(operand);
 		if (!this._isNonIntegerType(t, scope)) return;
 		this.err(
-			`invalid argument: ${what} ${exprText(operand)} (${operandKind(operand, typeStr(t), false)}) must be integer`,
+			`invalid argument: ${what} ${exprText(operand)} (${this._operandKind(operand, typeStr(t), false)}) must be integer`,
 			operand,
 		);
 	},
@@ -2081,7 +2089,7 @@ export const expressionCheckMethods = {
 		// A forwarder lowering built for a built-in member is checked again
 		// when the package's generics are monomorphised.  It carries resolved
 		// types, not type nodes, and its signature is its `_type`.
-		const sig = expr._forwarder ? expr._type : null;
+		const sig = expr._forwarder ? this.info.typeOf(expr) : null;
 		const params = expr.params.map((p, i) => ({
 			name: p.name,
 			type: sig ? sig.params[i] : p.type ? this._paramType(p, scope) : ANY,
@@ -2478,7 +2486,7 @@ export const expressionCheckMethods = {
 	// assertion before it can be indexed or sliced.
 	_declaredAnyOperand(verb, operand, type) {
 		return this.err(
-			`invalid operation: cannot ${verb} ${exprText(operand)} (${operandKind(operand, typeStr(type))})`,
+			`invalid operation: cannot ${verb} ${exprText(operand)} (${this._operandKind(operand, typeStr(type))})`,
 			operand,
 		);
 	},
@@ -2490,7 +2498,7 @@ export const expressionCheckMethods = {
 				? ` constrained by ${this._constraintText(type)}`
 				: "";
 		return this.err(
-			`cannot range over ${exprText(node)} (${operandKind(node, untyped ? type.base : typeStr(type), untyped)}${via})`,
+			`cannot range over ${exprText(node)} (${this._operandKind(node, untyped ? type.base : typeStr(type), untyped)}${via})`,
 			node,
 		);
 	},
@@ -2774,13 +2782,17 @@ export const expressionCheckMethods = {
 				return kind ? kind === "const" : !!ns._consts?.has(e.field);
 			}
 			case "TypeConversion":
-				return this._isConstType(e._type) && this._isConstExpr(e.expr, scope);
+				return (
+					this._isConstType(this.info.typeOf(e)) &&
+					this._isConstExpr(e.expr, scope)
+				);
 			case "CallExpr":
 				// A conversion only when the callee names a type: `int(5)` with a
 				// function or closure `int` in scope is a call.
 				if (e._isTypeConversion)
 					return (
-						this._isConstType(e._type) && this._isConstExpr(e.args?.[0], scope)
+						this._isConstType(this.info.typeOf(e)) &&
+						this._isConstExpr(e.args?.[0], scope)
 					);
 				if (
 					e.func?.kind !== "Ident" ||
@@ -2830,7 +2842,7 @@ export const expressionCheckMethods = {
 		const type = this.checkExpr(arg, scope);
 		if (type?.kind !== "tuple") return type;
 		return this.err(
-			`multiple-value ${exprText(arg)} (${operandKind(arg, typeStr(type))}) in single-value context`,
+			`multiple-value ${exprText(arg)} (${this._operandKind(arg, typeStr(type))}) in single-value context`,
 			arg,
 		);
 	},
@@ -2977,13 +2989,14 @@ export const expressionCheckMethods = {
 	},
 
 	_convOperandKind(operand, src) {
-		if (src.kind === "untyped") return operandKind(operand, src.base, true);
+		if (src.kind === "untyped")
+			return this._operandKind(operand, src.base, true);
 		return src.kind === "typeParam"
-			? operandKind(
+			? this._operandKind(
 					operand,
 					`${typeStr(src)} constrained by ${this._constraintText(src)}`,
 				)
-			: operandKind(operand, typeStr(src));
+			: this._operandKind(operand, typeStr(src));
 	},
 
 	// The types a conversion operand or target ranges over.
@@ -3069,13 +3082,17 @@ export const expressionCheckMethods = {
 			if (type?.kind !== "tuple") return [type];
 			expr._multiForward = true;
 			const text = exprText(only);
-			expr._fwdArgs = type.types.map((t) => ({
-				kind: "Ident",
-				name: text,
-				line: only.line,
-				col: only.col,
-				_type: t,
-			}));
+			expr._fwdArgs = type.types.map((t) => {
+				const ident = {
+					kind: "Ident",
+					name: text,
+					line: only.line,
+					col: only.col,
+					_type: t,
+				};
+				this.info.setType(ident, t);
+				return ident;
+			});
 			return type.types;
 		}
 		return expr.args.map((a, i) => this._checkBuiltinArg(name, a, i, scope));
@@ -3173,7 +3190,7 @@ export const expressionCheckMethods = {
 			this._markIfaceBox(fnType, argTypes[0], expr.args[0]);
 		if (anyKind(fnType) === "go" && !expr.func._isTypeRef)
 			return this.err(
-				`invalid operation: cannot call non-function ${exprText(expr.func)} (${operandKind(expr.func, typeStr(fnType))})`,
+				`invalid operation: cannot call non-function ${exprText(expr.func)} (${this._operandKind(expr.func, typeStr(fnType))})`,
 				expr,
 			);
 		// `(any)(x)` / `type A = any; A(x)` convert like `any(x)`.
@@ -3367,7 +3384,9 @@ export const expressionCheckMethods = {
 		if (!expr._multiForward || !fnType.variadic) return;
 		if (this.target !== "wasm" && this.target !== "both") return;
 		const ns =
-			expr.func?.kind === "SelectorExpr" ? expr.func.expr?._type : null;
+			expr.func?.kind === "SelectorExpr"
+				? this.info.typeOf(expr.func.expr)
+				: null;
 		const emitterBacked =
 			ns?.kind === "namespace" &&
 			!ns._gofront &&
@@ -3514,7 +3533,10 @@ export const expressionCheckMethods = {
 	// Lane, WithLane, Swizzle and Shuffle take constant lane indices.
 	_checkSimdLaneArgs(expr, scope) {
 		if (expr.func?.kind !== "SelectorExpr" || expr.func._isMethodExpr) return;
-		const m = this._simdConstLaneMember(expr.func.expr?._type, expr.func.field);
+		const m = this._simdConstLaneMember(
+			this.info.typeOf(expr.func.expr),
+			expr.func.field,
+		);
 		if (!m) return;
 		for (let i = m.first; i < m.first + m.count; i++) {
 			const arg = expr.args[i];
@@ -3593,8 +3615,8 @@ export const expressionCheckMethods = {
 
 	_capOperandKind(operand, type) {
 		const untypedConst = type?.kind === "untyped" && type.base !== "nil";
-		if (untypedConst) return operandKind(operand, type.base, true);
-		const kind = operandKind(operand, typeStr(type), false);
+		if (untypedConst) return this._operandKind(operand, type.base, true);
+		const kind = this._operandKind(operand, typeStr(type), false);
 		return type?.kind === "typeParam"
 			? `${kind} constrained by ${this._constraintText(type)}`
 			: kind;
@@ -3756,7 +3778,7 @@ export const expressionCheckMethods = {
 			t?.kind === "untyped" &&
 			expr.args[i]?._cconst &&
 			!this._complexConstUnfit(FLOAT64, expr.args[i], null)
-				? expr.args[i]._type
+				? this.info.typeOf(expr.args[i])
 				: t,
 		);
 		const part = this._complexPartType(expr, crt, cit);
@@ -3805,7 +3827,7 @@ export const expressionCheckMethods = {
 				terms.every((t) => isFloat(this._deepUnderlying(t)))
 			) {
 				this.err(
-					`${exprText(arg)} (${operandKind(arg, typeStr(typed), false)} constrained by ${this._constraintText(typed)}) not supported as argument to built-in complex for go1.18 (see go.dev/issue/50937)`,
+					`${exprText(arg)} (${this._operandKind(arg, typeStr(typed), false)} constrained by ${this._constraintText(typed)}) not supported as argument to built-in complex for go1.18 (see go.dev/issue/50937)`,
 					expr,
 				);
 				return null;
@@ -4044,16 +4066,15 @@ export const expressionCheckMethods = {
 			if (elem.kind === "CompositeLit" && elem.typeExpr === null) {
 				const et = this.checkCompositeLit(elem, scope, base.elem);
 				elem._type = et;
+				this.info.setType(elem, et);
 			} else if (elem.kind === "KeyValueExpr") {
 				if (
 					elem.value.kind === "CompositeLit" &&
 					elem.value.typeExpr === null
 				) {
-					elem.value._type = this.checkCompositeLit(
-						elem.value,
-						scope,
-						base.elem,
-					);
+					const vt = this.checkCompositeLit(elem.value, scope, base.elem);
+					elem.value._type = vt;
+					this.info.setType(elem.value, vt);
 				} else {
 					const vt = this.checkExpr(elem.value, scope);
 					this.assertAssignable(
@@ -4100,6 +4121,7 @@ export const expressionCheckMethods = {
 				if (elem.key.kind === "CompositeLit" && elem.key.typeExpr === null) {
 					kt = this.checkCompositeLit(elem.key, scope, base.key);
 					elem.key._type = kt;
+					this.info.setType(elem.key, kt);
 				} else {
 					kt = this.checkExpr(elem.key, scope);
 				}
@@ -4111,6 +4133,7 @@ export const expressionCheckMethods = {
 				) {
 					vt = this.checkCompositeLit(elem.value, scope, base.value);
 					elem.value._type = vt;
+					this.info.setType(elem.value, vt);
 				} else {
 					vt = this.checkExpr(elem.value, scope);
 				}

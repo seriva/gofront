@@ -341,23 +341,31 @@ export function compileWasmModule(programs, checker, options) {
 		? exportedGenericStructs(progs)
 		: undefined;
 	if (hasGenerics(progs)) {
-		const mono = monomorphise(progs, checker);
+		// `info` answers the input programs' node identities; monomorphisation
+		// seeds the forwarder signatures it clones into the fresh monoChecker's
+		// `Info` (see monomorph.js).
+		const mono = monomorphise(progs, checker, info);
 		progs = mono.programs;
 		resolvedChecker = mono.checker;
 	}
+	// The monomorphised checker carries its own `Info` for the instance nodes
+	// it checked; without generics the caller's `info` is the module's table.
+	const resolvedInfo =
+		resolvedChecker === checker ? info : resolvedChecker.info;
 	// Variadic parameters become slices (after monomorphisation: concrete types).
 	// Built-in members used as values get their own forwarders first (a caller
 	// that skipped `prepareLoweredPrograms` has not lowered them), so the
 	// method expressions left become method calls or forwarding func literals,
 	// before variadics so a variadic method's forwarder packs its arguments.
-	lowerBuiltinValues(progs);
-	desugarMethodExprs(progs);
-	desugarVariadics(progs);
-	const lowerResult = lower(progs, resolvedChecker);
+	lowerBuiltinValues(progs, resolvedInfo);
+	desugarMethodExprs(progs, resolvedInfo);
+	desugarVariadics(progs, resolvedInfo);
+	const lowerResult = lower(progs, resolvedChecker, resolvedInfo);
 
 	const mod = new ModuleEmitter(resolvedChecker, lowerResult, progs, {
 		bundledPackages: options.bundledPackages,
 		natives: options.natives,
+		info: resolvedInfo,
 	});
 
 	// The monomorphised checker carries the instance types (`Seq$$iter$int`) the
@@ -376,7 +384,7 @@ export function compileWasmModule(programs, checker, options) {
 			facade: null,
 			stringTable: null,
 			errors: decls.errors,
-			info,
+			info: resolvedInfo,
 			lowerResult: keepSideTables ? lowerResult : givenLowerResult,
 			...(keepSideTables ? { loweredPrograms: progs } : {}),
 		};
@@ -394,7 +402,7 @@ export function compileWasmModule(programs, checker, options) {
 	const facade = emitModuleBoundary(mod, boundaryMeta, options);
 	return {
 		...buildModuleResult(mod, globalInitFn, facade, options),
-		info,
+		info: resolvedInfo,
 		lowerResult: keepSideTables ? lowerResult : givenLowerResult,
 		...(keepSideTables ? { loweredPrograms: progs } : {}),
 	};
@@ -461,7 +469,9 @@ function collectFuncDecls(progs) {
 }
 
 // Step 1b: scanner that lifts each FuncLit into a closure `FuncDecl`.
-function createClosureLifter() {
+// `info` is scaffolding for the `_type` read migration (01-prep/02 Task 9):
+// it answers the range-over-func classification of the module's nodes.
+function createClosureLifter(info = null) {
 	// 1b. Scan and lift all closures (FuncLits)
 	let closureCounter = 0;
 	const closures = [];
@@ -472,8 +482,8 @@ function createClosureLifter() {
 			for (const item of node) scanClosures(item, rootFn, enclosingFn);
 			return;
 		}
-		if (isIteratorRangeFor(node)) {
-			const yieldFuncLit = getOrCreateIteratorFuncLit(node);
+		if (isIteratorRangeFor(node, info)) {
+			const yieldFuncLit = getOrCreateIteratorFuncLit(node, undefined, info);
 			scanClosures(yieldFuncLit, rootFn, enclosingFn);
 			// A func literal ranged over directly is a closure of its own.
 			scanClosures(
@@ -1061,7 +1071,7 @@ function collectModuleDecls(
 	genericStructs,
 ) {
 	const { funcDecls, initNames } = collectFuncDecls(progs);
-	const lifter = createClosureLifter();
+	const lifter = createClosureLifter(mod.info);
 	const { closures, scanClosures } = lifter;
 	liftClosures(funcDecls, lifter);
 	addFuncTrampolines(funcDecls, mod);
@@ -1082,7 +1092,7 @@ function collectModuleDecls(
 		// Func literals in package-level initializers are lifted like any other.
 		globalInitFn._rootFuncDecl = globalInitFn;
 		// Captured variables of those literals need the same analysis.
-		lowerFunction(lowerResult, globalInitFn);
+		lowerFunction(lowerResult, globalInitFn, mod.info);
 		const before = closures.length;
 		scanClosures(globalInitFn.body, globalInitFn);
 		funcDecls.push(globalInitFn, ...closures.slice(before));

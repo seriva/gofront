@@ -73,9 +73,10 @@ function methodKeyOf(t, name, funcs, depth = 0) {
 // Whether the keys of a composite literal are expressions (map, slice and
 // array literals) rather than field names (struct literals).  Before the
 // literal is checked its written type decides; an unnamed one stays ambiguous
-// and its keys are skipped.
-function litHasExprKeys(lit) {
-	let t = lit._type;
+// and its keys are skipped.  `info` is the optional side table holding the
+// literal's type (the temporary `_type` fallback is dropped in 01-prep/03).
+function litHasExprKeys(lit, info = null) {
+	let t = info?.typeOf(lit) ?? lit._type;
 	for (let i = 0; t && i < 8; i++) {
 		if (t.kind === "named") t = underlyingOf(t);
 		else if (t.kind === "pointer") t = t.base;
@@ -92,57 +93,57 @@ const SCOPED = {
 	FuncDecl: walkFunc,
 	MethodDecl: walkFunc,
 	FuncLit: walkFunc,
-	Block: (node, shadow, ctx, out) =>
-		walkRefs(node.stmts, new Shadow(shadow), ctx, out),
-	DefineStmt: (node, shadow, ctx, out) => {
-		walkRefs(node.rhs, shadow, ctx, out);
+	Block: (node, shadow, ctx, out, info) =>
+		walkRefs(node.stmts, new Shadow(shadow), ctx, out, info),
+	DefineStmt: (node, shadow, ctx, out, info) => {
+		walkRefs(node.rhs, shadow, ctx, out, info);
 		shadow.add(...[node.lhs].flat().map(lhsName));
 	},
 	VarDecl: walkDeclSpecs,
 	ConstDecl: walkDeclSpecs,
-	IfStmt: (node, shadow, ctx, out) => {
+	IfStmt: (node, shadow, ctx, out, info) => {
 		const inner = new Shadow(shadow);
 		for (const c of [node.init, node.cond, node.body, node.elseBody])
-			walkRefs(c, inner, ctx, out);
+			walkRefs(c, inner, ctx, out, info);
 	},
-	ForStmt: (node, shadow, ctx, out) => {
+	ForStmt: (node, shadow, ctx, out, info) => {
 		const inner = new Shadow(shadow);
 		for (const c of [node.init, node.cond, node.post, node.body])
-			walkRefs(c, inner, ctx, out);
+			walkRefs(c, inner, ctx, out, info);
 	},
 	SwitchStmt: walkSwitch,
 	TypeSwitchStmt: walkSwitch,
 };
 
-function walkFunc(node, shadow, ctx, out) {
+function walkFunc(node, shadow, ctx, out, info) {
 	const inner = new Shadow(shadow);
 	inner.add(...signatureNames(node));
-	walkRefs(node.body, inner, ctx, out);
+	walkRefs(node.body, inner, ctx, out, info);
 }
 
-function walkDeclSpecs(node, shadow, ctx, out) {
+function walkDeclSpecs(node, shadow, ctx, out, info) {
 	for (const spec of node.decls ?? []) {
-		walkRefs(spec.value, shadow, ctx, out);
+		walkRefs(spec.value, shadow, ctx, out, info);
 		shadow.add(...(spec.names ?? []));
 	}
 }
 
-function walkSwitch(node, shadow, ctx, out) {
+function walkSwitch(node, shadow, ctx, out, info) {
 	const inner = new Shadow(shadow);
-	walkRefs(node.init, inner, ctx, out);
-	walkRefs(node.tag ?? node.expr, inner, ctx, out);
+	walkRefs(node.init, inner, ctx, out, info);
+	walkRefs(node.tag ?? node.expr, inner, ctx, out, info);
 	for (const c of node.cases ?? []) {
 		const clause = new Shadow(inner);
 		if (node.assign) clause.add(node.assign);
-		walkRefs(c.list, clause, ctx, out);
-		walkRefs(c.stmts, clause, ctx, out);
+		walkRefs(c.list, clause, ctx, out, info);
+		walkRefs(c.stmts, clause, ctx, out, info);
 	}
 }
 
-function walkRefs(node, shadow, ctx, out) {
+function walkRefs(node, shadow, ctx, out, info = null) {
 	if (!node || typeof node !== "object") return;
 	if (Array.isArray(node)) {
-		for (const n of node) walkRefs(n, shadow, ctx, out);
+		for (const n of node) walkRefs(n, shadow, ctx, out, info);
 		return;
 	}
 	if (node.kind === "Ident") {
@@ -156,26 +157,30 @@ function walkRefs(node, shadow, ctx, out) {
 		return;
 	}
 	const scoped = SCOPED[node.kind];
-	if (scoped) return scoped(node, shadow, ctx, out);
+	if (scoped) return scoped(node, shadow, ctx, out, info);
 	if (node.kind === "SelectorExpr") {
-		const key = methodKeyOf(node.expr?._type, node.field, ctx.funcs);
+		const key = methodKeyOf(
+			info?.typeOf(node.expr) ?? node.expr?._type,
+			node.field,
+			ctx.funcs,
+		);
 		if (key) out.methods.add(key);
 	}
 	if (node.kind === "CompositeLit") {
-		const exprKeys = litHasExprKeys(node);
+		const exprKeys = litHasExprKeys(node, info);
 		for (const el of node.elems ?? []) {
-			if (el?.kind !== "KeyValueExpr") walkRefs(el, shadow, ctx, out);
+			if (el?.kind !== "KeyValueExpr") walkRefs(el, shadow, ctx, out, info);
 			else {
 				// A struct literal's key is a field name, not a reference.
 				if (exprKeys || el.key?.kind !== "Ident")
-					walkRefs(el.key, shadow, ctx, out);
-				walkRefs(el.value, shadow, ctx, out);
+					walkRefs(el.key, shadow, ctx, out, info);
+				walkRefs(el.value, shadow, ctx, out, info);
 			}
 		}
-		walkRefs(node.typeExpr, shadow, ctx, out);
+		walkRefs(node.typeExpr, shadow, ctx, out, info);
 		return;
 	}
-	forEachChildNode(node, (c) => walkRefs(c, shadow, ctx, out));
+	forEachChildNode(node, (c) => walkRefs(c, shadow, ctx, out, info));
 }
 
 /**
@@ -183,8 +188,8 @@ function walkRefs(node, shadow, ctx, out) {
  * refers to: package-level names (`names`) and declarations selected as methods
  * (`methods`, keyed `Type.method`), honouring block-scoped shadowing.
  */
-function collectRefs(root, ctx, out) {
-	walkRefs(root, new Shadow(), ctx, out);
+function collectRefs(root, ctx, out, info = null) {
+	walkRefs(root, new Shadow(), ctx, out, info);
 }
 
 const emptyRefs = () => ({ names: new Set(), methods: new Set() });
@@ -213,7 +218,7 @@ function collectDecls(programs) {
 
 // For each var spec, the other var specs its initialiser depends on (through
 // functions and methods too), with the name chain leading to each.
-function buildVarDeps({ varEntries, constEntries, funcs }) {
+function buildVarDeps({ varEntries, constEntries, funcs }, info = null) {
 	const varOwner = new Map(); // var name -> entry
 	for (const e of varEntries) for (const n of e.names) varOwner.set(n, e);
 	const pkgNames = new Set([
@@ -228,7 +233,7 @@ function buildVarDeps({ varEntries, constEntries, funcs }) {
 		const decl = funcs.get(key);
 		const out = emptyRefs();
 		funcRefs.set(key, out);
-		if (decl) collectRefs(decl, ctx, out);
+		if (decl) collectRefs(decl, ctx, out, info);
 		return out;
 	};
 	const depsOf = (entry) => {
@@ -249,7 +254,7 @@ function buildVarDeps({ varEntries, constEntries, funcs }) {
 			for (const m of refs.methods) follow(m, path);
 		};
 		const refs = emptyRefs();
-		for (const v of entry.spec.value ?? []) collectRefs(v, ctx, refs);
+		for (const v of entry.spec.value ?? []) collectRefs(v, ctx, refs, info);
 		visit(refs, []);
 		return deps;
 	};
@@ -325,7 +330,7 @@ function orderVars(varEntries, depsOf) {
 
 // Constants depend on other constants only; a constant that reaches itself is
 // a cycle (reported once, at the constant where the walk closed it).
-function orderConsts(constEntries) {
+function orderConsts(constEntries, info = null) {
 	const constNames = new Set(constEntries.flatMap((e) => e.names));
 	const ctx = { pkgNames: constNames, funcs: new Map() };
 	const owner = new Map();
@@ -338,7 +343,7 @@ function orderConsts(constEntries) {
 		state.set(e, 1);
 		path.push(e);
 		const refs = emptyRefs();
-		for (const v of e.spec.value ?? []) collectRefs(v, ctx, refs);
+		for (const v of e.spec.value ?? []) collectRefs(v, ctx, refs, info);
 		for (const n of refs.names) {
 			const dep = owner.get(n);
 			if (!dep) continue;
@@ -398,19 +403,21 @@ function generatedInitsFirst(varEntries) {
 
 /**
  * @param {object[]} programs parsed (and, for method resolution, checked) files
+ * @param {object} [info] optional side table holding node types (the temporary
+ *   `_type` reads it falls back to are dropped in 01-prep/03)
  * @returns {{ consts: object[], vars: object[], cycles: object[] }}
  *   `consts` / `vars`: entries `{ decl, spec, names, program }` in initialisation
  *   order; `cycles`: `{ spec, message }` for each initialisation cycle.
  */
-export function orderPackageInits(programs) {
+export function orderPackageInits(programs, info = null) {
 	const decls = collectDecls(programs);
 	decls.varEntries = generatedInitsFirst(decls.varEntries);
-	const depsOf = buildVarDeps(decls);
+	const depsOf = buildVarDeps(decls, info);
 	const ordered = orderVars(decls.varEntries, depsOf);
 	const { cycles } = ordered;
 	const vars =
 		cycles.length === 0 ? staticInitsFirst(ordered.vars) : ordered.vars;
-	const constOrder = orderConsts(decls.constEntries);
+	const constOrder = orderConsts(decls.constEntries, info);
 	return {
 		consts: constOrder.consts,
 		vars,
@@ -424,7 +431,7 @@ export function orderPackageInits(programs) {
  * literal) comes after it, since `var a = b + 1; var b = f()` infers `a` from
  * `b`.  Declaration order is kept otherwise.
  */
-export function orderVarSpecsForTyping(programs) {
+export function orderVarSpecsForTyping(programs, info = null) {
 	const entries = [];
 	for (const program of programs)
 		for (const d of program.decls ?? [])
@@ -441,7 +448,7 @@ export function orderVarSpecsForTyping(programs) {
 		state.add(e);
 		if (!e.spec.type) {
 			const refs = emptyRefs();
-			for (const v of e.spec.value ?? []) collectRefs(v, ctx, refs);
+			for (const v of e.spec.value ?? []) collectRefs(v, ctx, refs, info);
 			for (const n of refs.names) {
 				const o = owner.get(n);
 				if (o && o !== e) visit(o);

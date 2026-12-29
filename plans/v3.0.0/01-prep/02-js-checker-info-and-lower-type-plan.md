@@ -1,7 +1,8 @@
 # JS Side Tables — Part 2A: `Info` Infrastructure, Seams, Checker & Lowering `_type` — Design Plan
 
 **Version:** v3.0.0  
-**Status:** Draft  
+**Status:** Completed (2026-12-29)  
+**Base branch:** main  
 **Related:** Follows [01-side-tables-scaffolding-plan.md](01-side-tables-scaffolding-plan.md) (merged at `754583fb`). First of seven sequential checker side-table plans (`01-prep/02`–`08`) sized for low-tier models: this plan builds `Info`, clone/link remapping seams, checker `_type` dual-writes & reads, exact-signature-table `info` threading, and lowering/shared/link `_type` read migration + dual-write registration; [03-js-checker-backend-type-migration-plan.md](03-js-checker-backend-type-migration-plan.md) completes JS/WASM backend `_type` migration and drops all temporary `node._type` dual-writes (checker + lowering/shared/link) and fallbacks; [04-js-checker-const-generic-and-typeref-annotations-plan.md](04-js-checker-const-generic-and-typeref-annotations-plan.md), [05-js-checker-resolution-call-and-forwarding-annotations-plan.md](05-js-checker-resolution-call-and-forwarding-annotations-plan.md), and [06-js-checker-iface-stmt-and-internal-annotations-plan.md](06-js-checker-iface-stmt-and-internal-annotations-plan.md) migrate the remaining `71` downstream annotations and `13` internal maps; [07-js-checker-structural-decls-and-literals-plan.md](07-js-checker-structural-decls-and-literals-plan.md) and [08-js-checker-structural-exprs-and-freeze-plan.md](08-js-checker-structural-exprs-and-freeze-plan.md) move the `12` structural mutations and enable `GOFRONT_FREEZE_AST=check`. Prerequisite for [03-js-checker-backend-type-migration-plan.md](03-js-checker-backend-type-migration-plan.md), [09-js-lowering-and-backend-side-tables-plan.md](09-js-lowering-and-backend-side-tables-plan.md), and [01-checker-constants-scopes-and-operators-plan.md](../03-checker/01-checker-constants-scopes-and-operators-plan.md). **Model tier:** Frontier.  
 **Release note:** Internal restructuring of the JS typechecker with no change in behaviour or output.  
 
@@ -72,7 +73,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; after `01-prep/01` PR #487 merge
 
 ### `Info` Core & Clone/Link Remapping Seams
 
-- [ ] Task 1: Implement `Info` core class, doc-comment mapping table, `_type` accessors (`typeOf`/`setType`), and generic non-mutating remapping helpers
+- [x] Task 1: Implement `Info` core class, doc-comment mapping table, `_type` accessors (`typeOf`/`setType`), and generic non-mutating remapping helpers
   - Files: `src/typechecker/info.js`, `test/unit/compiler/side-tables-json.test.js`
   - Spec:
     - Hold `this.types = new Map()` and enumerate every `Map` field generically via `Object.entries(this)` for `v instanceof Map` so family maps added in `01-prep/04`–`08` participate automatically.
@@ -86,7 +87,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; after `01-prep/01` PR #487 merge
     - Include the full `72` downstream annotation + `12` structural rewrite mapping table in the top-of-file JSDoc comment matching Go `internal/checker/info.go`. Do not modify callers in this task.
   - Test: `test/unit/compiler/side-tables-json.test.js` — round-trip `typeOf`/`setType`, `cloneWithRemap` non-mutation, `mergeFrom` collision/non-mutation/self-merge guard, `copyNode`, and `remapInPlace`
   - Done when: `node test/unit/run.js compiler/side-tables-json.test.js` and `npm run check` pass
-- [ ] Task 2: Wire `keepSideTables` clone remapping in `src/compiler.js` / `src/backend/wasm/{index,module-emitter}.js` and `Info` lookup in `test/unit/side-tables-json.js`
+- [x] Task 2: Wire `keepSideTables` clone remapping in `src/compiler.js` / `src/backend/wasm/{index,module-emitter}.js` and `Info` lookup in `test/unit/side-tables-json.js`
   - Files: `src/compiler.js`, `src/backend/wasm/index.js`, `src/backend/wasm/module-emitter.js`, `test/unit/side-tables-json.js`, `test/unit/compiler/side-tables-json.test.js`
   - Spec:
     - In `src/compiler.js` (`compileOwnUnit` & `collectSideTables`): when `keepSideTables` is true, pass `seen = new Map()` into `cloneAst(parsedPrograms, {}, seen)`, build `loweredInfo = checker.info.cloneWithRemap(seen)` (without mutating `checker.info`), keep `parsedInfo = checker.info` on the unit, attach `info: loweredInfo` onto `link` and `unit` (so `rootPrograms` and `unit.info` share node identity), and emit `{ ..., parsedPrograms, loweredPrograms, info: unit.info, parsedInfo: unit.parsedInfo ?? unit.info, lowerResult: unit.lowerResult }` in `collectSideTables`.
@@ -96,7 +97,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; after `01-prep/01` PR #487 merge
     - In `test/unit/side-tables-json.js`: pass `info` into `walkProgram(program, out, info)` / `nodePayload(node, info)`, reading `info?.typeOf(node) ?? node._type` (fallback dropped in `01-prep/03` Task 9); `serializeSideTables` passes `entry?.parsedInfo ?? entry?.info` for `parsedPrograms` and `entry?.info` for `loweredPrograms`.
   - Test: `test/unit/compiler/side-tables-json.test.js` verifies `keepSideTables` returns distinct `parsedInfo` aligned with `parsedPrograms` and remapped `info` aligned with `loweredPrograms` (for both `compileFiles` and `compileWasm`, including generic WASM modules); `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`
   - Done when: snapshot test, `node test/unit/run.js compiler/side-tables-json.test.js`, and `npm run check` pass
-- [ ] Task 3: Wire `Info` remapping, merging, and selector-copy seams across `src/link/wasm.js` and `src/link/stdlib.js`
+- [x] Task 3: Wire `Info` remapping, merging, and selector-copy seams across `src/link/wasm.js` and `src/link/stdlib.js`
   - Files: `src/link/wasm.js`, `src/link/stdlib.js`, `test/unit/compiler/side-tables-json.test.js`
   - Spec:
     - In `src/link/stdlib.js`:
@@ -108,7 +109,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; after `01-prep/01` PR #487 merge
       - In `linkWasmUnits`: allocate `const mergedInfo = new Info()` BEFORE `copyLinkPrograms` / `lowerStdlibRefs` / `dequalifyBundledRefs` / `pruneStdlibPrograms`; for each unit `u` in unit order, pass a per-unit `seen = new Map()` into `copyLinkPrograms` and call `mergedInfo.mergeFrom(u.info, seen)`; pass `mergedInfo` to `lowerStdlibRefs(programs, mergedInfo)` and `dequalifyBundledRefs(programs, bundledPackages, mergedInfo)`; assign `checker.info = mergedInfo` on the synthetic linked `TypeChecker` (passed into `compileWasmModule` as `info: checker.info`).
   - Test: `test/unit/compiler/side-tables-json.test.js` tests `copyLinkPrograms` + `mergeFrom` across multi-unit WASM linking and `identFromSelector` preserving `Info` entries across `dequalifyBundledRefs` and `lowerStdlibRefs`; `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`
   - Done when: snapshot test, `node test/unit/run.js compiler/side-tables-json.test.js`, and `npm run check` pass
-- [ ] Task 4: Wire `Info` derivation & non-mutating adapter in `src/backend/js/index.js` and `_forwarder` seeding in `src/backend/wasm/monomorph.js`
+- [x] Task 4: Wire `Info` derivation & non-mutating adapter in `src/backend/js/index.js` and `_forwarder` seeding in `src/backend/wasm/monomorph.js`
   - Files: `src/backend/js/index.js`, `src/backend/wasm/monomorph.js`, `src/backend/wasm/index.js`, `test/unit/compiler/side-tables-json.test.js`
   - Spec:
     - In `src/backend/js/index.js`:
@@ -123,7 +124,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; after `01-prep/01` PR #487 merge
 
 ### Checker `_type` Dual-Write, Helper Seams & Checker Reads
 
-- [ ] Task 5: Dual-write `_type` into `this.info` in `src/typechecker/` and thread optional `info` into `operandKind` & `init-order.js`
+- [x] Task 5: Dual-write `_type` into `this.info` in `src/typechecker/` and thread optional `info` into `operandKind` & `init-order.js`
   - Files: `src/typechecker/assignability.js`, `src/typechecker/constants.js`, `src/typechecker/expressions.js`, `src/typechecker/index.js`, `src/typechecker/init-order.js`, `src/typechecker/operand-text.js`, `src/typechecker/resolve.js`, `src/typechecker/statements.js`
   - Spec:
     - Dual-write rule: at all `13` checker `._type =` write sites (`assignability.js` 3, `constants.js` 1, `expressions.js` 8, `statements.js` 1) and `2` synthetic `_type:` object-literal sites (`assignability.js` 1, `expressions.js` 1), call `this.info.setType(node, t)` alongside temporary `node._type = t` / `_type: t` (dropped in `01-prep/03` Task 9).
@@ -135,7 +136,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; after `01-prep/01` PR #487 merge
       - `orderPackageInits(programs)` → `orderPackageInits(programs, info = null)` and `orderVarSpecsForTyping(programs)` → `orderVarSpecsForTyping(programs, info = null)` in `src/typechecker/init-order.js` (thread `info` into `litHasExprKeys` and `walkRefs`, reading `info?.typeOf(n) ?? n?._type`; pass `this.info` at all `3` call sites in `src/typechecker/index.js`).
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`; grep confirms zero bare `operandKind(` calls remain in `src/typechecker/{assignability,expressions,index,resolve,statements}.js`
   - Done when: all `15` write/synthetic sites dual-write to `this.info`, `operandKind` & `init-order.js` thread `info`, and snapshot + `npm run check` pass
-- [ ] Task 6: Migrate all `66` checker-internal `_type` reads (`61` lines) across `src/typechecker/`
+- [x] Task 6: Migrate all `66` checker-internal `_type` reads (`61` lines) across `src/typechecker/`
   - Files: `src/typechecker/assignability.js`, `src/typechecker/constants.js`, `src/typechecker/expressions.js`, `src/typechecker/index.js`, `src/typechecker/resolve.js`, `src/typechecker/statements.js`
   - Spec:
     - Rule: replace every AST `node._type` read across these `6` files (`assignability.js` 9, `constants.js` 9, `expressions.js` 19, `index.js` 1, `resolve.js` 4, `statements.js` 24) with `this.info.typeOf(node)`. Leave temporary `node._type = ...` and `_type: ...` dual-writes untouched until `01-prep/03` Task 9.
@@ -146,7 +147,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; after `01-prep/01` PR #487 merge
 
 ### Cross-Layer `info` Parameter Threading (Exact Signature Tables)
 
-- [ ] Task 7: Thread optional `info` / `infoOf` through `src/lower/` entry points and `src/compiler.js` / `src/link/stdlib.js` callers (scaffolding only)
+- [x] Task 7: Thread optional `info` / `infoOf` through `src/lower/` entry points and `src/compiler.js` / `src/link/stdlib.js` callers (scaffolding only)
   - Files: `src/lower/index.js`, `src/lower/assign-order.js`, `src/lower/bounds.js`, `src/lower/boxing.js`, `src/lower/captures.js`, `src/lower/escape.js`, `src/lower/escapes.js`, `src/lower/functions.js`, `src/lower/gen-types.js`, `src/lower/globals.js`, `src/lower/ownership.js`, `src/lower/range.js`, `src/lower/reachability.js`, `src/compiler.js`, `src/link/stdlib.js`
   - Spec:
     - Pure mechanical param-threading pass — do NOT change any `._type` reads/writes in this task.
@@ -169,7 +170,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; after `01-prep/01` PR #487 merge
       - `src/link/stdlib.js`: pass `checker.info` to `new StdlibReach(programs, checker.info)` in `buildStdlibPackage`; update `reachOfBuild(options, stdlibPrograms, { prune = true, infoOf = null } = {})` and build `infoOf` (`Map<Program, Info>` mapping each emitted stdlib `pkg.unit.programs` → `pkg.checker.info`) in `spliceStdlibJs`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`
   - Done when: every listed signature accepts trailing optional `info`/`infoOf` without breaking existing default args, `compiler.js`/`stdlib.js` pass it, and snapshot + `npm run check` pass
-- [ ] Task 8: Thread optional `info` / `infoOf` from remaining `src/link/`, `src/backend/shared/`, and `src/backend/` callers (scaffolding only)
+- [x] Task 8: Thread optional `info` / `infoOf` from remaining `src/link/`, `src/backend/shared/`, and `src/backend/` callers (scaffolding only)
   - Files: `src/link/wasm.js`, `src/backend/shared/elided-address.js`, `src/backend/js/index.js`, `src/backend/js/expressions.js`, `src/backend/js/statements.js`, `src/backend/js/templ.js`, `src/backend/wasm/index.js`, `src/backend/wasm/emit.js`, `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/emit-stmts.js`, `src/backend/wasm/globals.js`
   - Spec:
     - Pure mechanical param-threading pass — do NOT change any `._type` reads/writes in this task.
@@ -190,7 +191,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; after `01-prep/01` PR #487 merge
 
 ### Lowering, Shared & Link `_type` Migration
 
-- [ ] Task 9: Migrate `_type` reads & dual-write synthetics in generators (`fmt-formatters`, `json-codecs`, `errors-as`, `gen-types`), `src/backend/shared/elided-address.js`, and `src/link/wasm.js`
+- [x] Task 9: Migrate `_type` reads & dual-write synthetics in generators (`fmt-formatters`, `json-codecs`, `errors-as`, `gen-types`), `src/backend/shared/elided-address.js`, and `src/link/wasm.js`
   - Files: `src/lower/fmt-formatters.js`, `src/lower/json-codecs.js`, `src/lower/errors-as.js`, `src/lower/gen-types.js`, `src/backend/shared/elided-address.js`, `src/link/wasm.js`
   - Spec:
     - Rule: replace all `28` AST `._type` reads (`26` lines: `fmt-formatters.js` 15R/14L, `json-codecs.js` 5R, `errors-as.js` 2R, `gen-types.js` 2R, `elided-address.js` 2R, `link/wasm.js` 2R/1L) with `info?.typeOf(node)` / `checker.info.typeOf(node)`.
@@ -205,7 +206,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; after `01-prep/01` PR #487 merge
     - Count check: `grep -rn '\._type\b' src/lower/{fmt-formatters,json-codecs,errors-as,gen-types}.js src/backend/shared/elided-address.js src/link/wasm.js | grep -vE '_type =[^=]'` drops from `26` read lines (`28` occurrences) → `0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the grep count check above
   - Done when: read count check is `0` across these `6` files, all writes/synthetics dual-write into `Info`, and snapshot + `npm run check` pass
-- [ ] Task 10: Migrate `_type` reads & dual-write synthetics in the `7` leaf lowering modules
+- [x] Task 10: Migrate `_type` reads & dual-write synthetics in the `7` leaf lowering modules
   - Files: `src/lower/assign-order.js`, `src/lower/bounds.js`, `src/lower/boxing.js`, `src/lower/escapes.js`, `src/lower/globals.js`, `src/lower/range.js`, `src/lower/reachability.js`
   - Spec:
     - Rule: replace all `22` AST `._type` reads (`21` lines: `bounds.js` 5R, `assign-order.js` 3R, `boxing.js` 3R, `escapes.js` 3R, `globals.js` 3R/2L, `reachability.js` 3R, `range.js` 2R) with `info?.typeOf(node)`.
@@ -216,7 +217,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; after `01-prep/01` PR #487 merge
     - Count check: `grep -rn '\._type\b' src/lower/{assign-order,bounds,boxing,escapes,globals,range,reachability}.js | grep -v ':[0-9]*:\s*//' | grep -v ':[0-9]*:\s*\*'` drops from `21` read lines (`22` occurrences) → `0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the grep count check above
   - Done when: read count check is `0` across these `7` files, all `4` synthetics dual-write into `Info`, and snapshot + `npm run check` pass
-- [ ] Task 11: Migrate `_type` reads (`35` occurrences / `32` lines) and dual-write synthetic nodes (`1` write + `19` synthetics) in `src/lower/functions.js`
+- [x] Task 11: Migrate `_type` reads (`35` occurrences / `32` lines) and dual-write synthetic nodes (`1` write + `19` synthetics) in `src/lower/functions.js`
   - Files: `src/lower/functions.js`
   - Spec:
     - Replace all `35` AST `._type` reads (`32` lines) with `info?.typeOf(node)` (including `isRecoverCall` via `hasDirectRecover`, `markDeferOwners`, `normalizeDefers`, `splitForwardedTuples`, and `lowerBuiltinValues`).
@@ -228,7 +229,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; after `01-prep/01` PR #487 merge
     - Count check: `grep -n '\._type\b' src/lower/functions.js | grep -vE '_type =[^=]'` drops from `31` read-only lines (`32` total read lines / `35` occurrences, counting `call._type = node._type`) → `0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the grep count check above
   - Done when: read count check is `0` in `src/lower/functions.js`, all `20` writes/synthetics dual-write into `Info`, and snapshot + `npm run check` pass
-- [ ] Task 12: Migrate `_type` reads (`17` occurrences / `15` lines) in `src/lower/ownership.js` and update direct lowering/link unit tests
+- [x] Task 12: Migrate `_type` reads (`17` occurrences / `15` lines) in `src/lower/ownership.js` and update direct lowering/link unit tests
   - Files: `src/lower/ownership.js`, `test/unit/compiler/lower.test.js`, `test/unit/compiler/assign-order.test.js`, `test/unit/compiler/embed-lower.test.js`, `test/unit/compiler/link.test.js`
   - Spec:
     - Replace all `17` AST `._type` reads (`15` lines) in `src/lower/ownership.js` with `info?.typeOf(node)` (threading `info` through `takesElementAddress`, `elementAddressTypes`, `nodeWritesVar`, `implicitAddrRoot`, `nodeMutatesVar`, `collectMutatedVars`, `fnMutates`, `collectClosureMutatedVars`, `closureMutates`, `OwnershipContext`, `collectReferencedNames`, `closureRefers`, `declTypeAt`, `recordDefineDecls`, `recordForInitDecls`, `collectBodyDecls`, `scanCompositeUses`, `scanUses`, and `markSliceOwnership`).

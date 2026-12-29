@@ -13,23 +13,29 @@ import { forEachChild, someChild } from "./walk.js";
  *
  * @param {Array<Object>} programs
  * @param {Object} [_checker]
+ * @param {Object} [info] the `Info` side tables; defaults to `_checker.info`
  * @returns {{ neverAssignedGlobals: Set<string>, initPathFunctions: Set<string>, cachedGlobalsByFunc: Map<Object, Array<string>> }}
  */
-export function computeGlobalAnalysis(programs, _checker = null) {
+export function computeGlobalAnalysis(
+	programs,
+	_checker = null,
+	info = _checker?.info ?? null,
+) {
 	const progs = Array.isArray(programs) ? programs : [programs];
-	const packageGlobals = collectPackageGlobals(progs);
-	const reassigned = collectReassigned(progs, packageGlobals);
+	const packageGlobals = collectPackageGlobals(progs, info);
+	const reassigned = collectReassigned(progs, packageGlobals, info);
 
 	const neverAssignedGlobals = new Set();
 	for (const g of packageGlobals) {
 		if (!reassigned.has(g)) neverAssignedGlobals.add(g);
 	}
 
-	const initPathFunctions = buildInitPathFunctions(progs);
+	const initPathFunctions = buildInitPathFunctions(progs, info);
 	const cachedGlobalsByFunc = buildCachedGlobalsMap(
 		progs,
 		neverAssignedGlobals,
 		initPathFunctions,
+		info,
 	);
 
 	return { neverAssignedGlobals, initPathFunctions, cachedGlobalsByFunc };
@@ -49,7 +55,7 @@ export function computeGlobalAnalysis(programs, _checker = null) {
  *
  * @param {Array<Object>|Object} programs
  */
-export function lowerEmbeds(programs) {
+export function lowerEmbeds(programs, info = null) {
 	const progs = Array.isArray(programs) ? programs : [programs];
 	for (const p of progs) {
 		for (const d of p?.decls ?? []) {
@@ -59,7 +65,7 @@ export function lowerEmbeds(programs) {
 				const files = new Map();
 				for (const directive of spec._embeds)
 					for (const f of directive._embedFiles ?? []) files.set(f.path, f);
-				spec._embedData = {
+				const embedData = {
 					kind: "EmbedData",
 					as: spec._embedKind,
 					_files: [...files.values()].sort((a, b) =>
@@ -67,6 +73,8 @@ export function lowerEmbeds(programs) {
 					),
 					_type: spec._embedType,
 				};
+				info?.setType(embedData, spec._embedType);
+				spec._embedData = embedData;
 			}
 		}
 	}
@@ -94,7 +102,7 @@ function collectPackageGlobals(programs) {
 	return out;
 }
 
-function collectReassigned(programs, packageGlobals) {
+function collectReassigned(programs, packageGlobals, info = null) {
 	const reassigned = new Set();
 	for (const p of programs) {
 		for (const d of p?.decls ?? []) {
@@ -102,7 +110,7 @@ function collectReassigned(programs, packageGlobals) {
 				const isInit =
 					d.kind === "FuncDecl" &&
 					(d.name === "init" || d.name.startsWith("init$"));
-				scanReassignments(d.body, packageGlobals, reassigned, isInit);
+				scanReassignments(d.body, packageGlobals, reassigned, isInit, info);
 			}
 		}
 	}
@@ -123,28 +131,34 @@ function checkIncDec(stmt, packageGlobals, reassigned) {
 	}
 }
 
-function checkAddressTaken(node, packageGlobals, reassigned) {
+function checkAddressTaken(node, packageGlobals, reassigned, info = null) {
 	if (
 		node.kind === "Ident" &&
 		node._addressTaken &&
 		packageGlobals.has(node.name)
 	) {
-		if (!isReferenceType(node._type)) {
+		if (!isReferenceType(info?.typeOf(node))) {
 			reassigned.add(node.name);
 		}
 	}
 }
 
-function scanReassignments(node, packageGlobals, reassigned, insideInit) {
+function scanReassignments(
+	node,
+	packageGlobals,
+	reassigned,
+	insideInit,
+	info = null,
+) {
 	if (!node || typeof node !== "object") return;
 	if (Array.isArray(node)) {
 		for (const child of node) {
-			scanReassignments(child, packageGlobals, reassigned, insideInit);
+			scanReassignments(child, packageGlobals, reassigned, insideInit, info);
 		}
 		return;
 	}
 	if (node.kind === "FuncLit") {
-		scanReassignments(node.body, packageGlobals, reassigned, false);
+		scanReassignments(node.body, packageGlobals, reassigned, false, info);
 		return;
 	}
 	if (!insideInit) {
@@ -154,13 +168,13 @@ function scanReassignments(node, packageGlobals, reassigned, insideInit) {
 			checkIncDec(node, packageGlobals, reassigned);
 		}
 	}
-	checkAddressTaken(node, packageGlobals, reassigned);
+	checkAddressTaken(node, packageGlobals, reassigned, info);
 	forEachChild(node, (child) =>
-		scanReassignments(child, packageGlobals, reassigned, insideInit),
+		scanReassignments(child, packageGlobals, reassigned, insideInit, info),
 	);
 }
 
-function addCallTarget(call, called) {
+function addCallTarget(call, called, info = null) {
 	if (call.func?.kind === "Ident") {
 		called.add(call.func.name);
 		return;
@@ -168,20 +182,20 @@ function addCallTarget(call, called) {
 	if (call.func?.kind === "SelectorExpr") {
 		const sel = call.func.sel ?? call.func.field;
 		if (sel) called.add(sel);
-		const typeName =
-			call.func.expr?._type?.name ?? call.func.expr?._type?.base?.name;
+		const recvType = info?.typeOf(call.func.expr);
+		const typeName = recvType?.name ?? recvType?.base?.name;
 		if (typeName && sel) called.add(`${typeName}.${sel}`);
 	}
 }
 
-function findCalledFunctions(node, called = new Set()) {
+function findCalledFunctions(node, called = new Set(), info = null) {
 	if (!node || typeof node !== "object") return called;
 	if (Array.isArray(node)) {
-		for (const child of node) findCalledFunctions(child, called);
+		for (const child of node) findCalledFunctions(child, called, info);
 		return called;
 	}
-	if (node.kind === "CallExpr") addCallTarget(node, called);
-	forEachChild(node, (child) => findCalledFunctions(child, called));
+	if (node.kind === "CallExpr") addCallTarget(node, called, info);
+	forEachChild(node, (child) => findCalledFunctions(child, called, info));
 	return called;
 }
 
@@ -194,7 +208,7 @@ function addCallees(callGraph, caller, callees) {
 	for (const c of callees) set.add(c);
 }
 
-function buildInitSeeds(programs) {
+function buildInitSeeds(programs, info = null) {
 	const seeds = new Set(["init", "__init_globals"]);
 	for (const p of programs) {
 		for (const d of p?.decls ?? []) {
@@ -207,7 +221,7 @@ function buildInitSeeds(programs) {
 			if (d.kind === "VarDecl") {
 				for (const spec of d.decls ?? d.specs ?? [d]) {
 					const values = spec.value ?? (spec.init ? [spec.init] : []);
-					for (const val of values) findCalledFunctions(val, seeds);
+					for (const val of values) findCalledFunctions(val, seeds, info);
 				}
 			}
 		}
@@ -215,12 +229,12 @@ function buildInitSeeds(programs) {
 	return seeds;
 }
 
-function buildCallGraph(programs) {
+function buildCallGraph(programs, info = null) {
 	const callGraph = new Map();
 	for (const p of programs) {
 		for (const d of p?.decls ?? []) {
 			if ((d.kind === "FuncDecl" || d.kind === "MethodDecl") && d.body) {
-				const callees = findCalledFunctions(d.body);
+				const callees = findCalledFunctions(d.body, undefined, info);
 				addCallees(callGraph, d.name, callees);
 				if (d.kind === "MethodDecl" && d.recvType?.name) {
 					addCallees(callGraph, `${d.recvType.name}.${d.name}`, callees);
@@ -231,9 +245,9 @@ function buildCallGraph(programs) {
 	return callGraph;
 }
 
-function buildInitPathFunctions(programs) {
-	const seeds = buildInitSeeds(programs);
-	const callGraph = buildCallGraph(programs);
+function buildInitPathFunctions(programs, info = null) {
+	const seeds = buildInitSeeds(programs, info);
+	const callGraph = buildCallGraph(programs, info);
 	const initPath = new Set(seeds);
 	const worklist = Array.from(seeds);
 	while (worklist.length > 0) {

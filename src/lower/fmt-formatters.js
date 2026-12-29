@@ -211,12 +211,15 @@ class FmtGen extends TypeSpeller {
 		formatted = false,
 		deps = [],
 		decodesAny = false,
+		depInfoOf = null,
 	) {
 		super(pkgName, qualifiers, programs, checker);
 		// The programs of the local packages this one imports: they box types
 		// into `any` and `error` that reach this package's formatting only
-		// through those interfaces.
+		// through those interfaces.  `depInfoOf` maps each to the `Info` of the
+		// unit that checked it: their nodes are not in this checker's table.
 		this.depPrograms = deps;
+		this.depInfoOf = depInfoOf;
 		// The JSON decoder boxes map[string]any, []any and json.Number into a
 		// target that can hold `any` (see `decodesIntoAny`): this package's
 		// lookup describes those values.
@@ -794,13 +797,18 @@ class FmtGen extends TypeSpeller {
 			this.checker,
 		)) {
 			// A member of a package (fmt.Println) is no value of its own.
-			if (via === "expr" && node.expr?._type?.kind === "namespace") continue;
+			if (
+				via === "expr" &&
+				this.checker.info.typeOf(node.expr)?.kind === "namespace"
+			)
+				continue;
 			if (via === "declared" && !this.topLevel.has(type.name)) continue;
 			add(type, via === "boxed");
 		}
 		for (const { type } of collectProgramTypes(
 			this.depPrograms,
 			this.checker,
+			this.depInfoOf,
 		).filter((e) => e.via === "boxed"))
 			add(type, true);
 		// Only instances of generic types (and pointers to them), and maps, slices and
@@ -856,8 +864,8 @@ class FmtGen extends TypeSpeller {
 	bodyNodeTypes(node, map) {
 		const sub = (t) => defaultType(this.checker.substituteType(t, map));
 		const out = [];
-		if (node._type && mentionsTypeParam(node._type))
-			out.push({ type: sub(node._type) });
+		const t = this.checker.info.typeOf(node);
+		if (t && mentionsTypeParam(t)) out.push({ type: sub(t) });
 		const src = node._ifaceSrc;
 		if (isMapSliceOrArray(src) && mentionsTypeParam(src))
 			out.push({ type: sub(src), boxed: true });
@@ -949,8 +957,8 @@ function boxedKindOf(t) {
 // Adds the kind of every basic type `programs` boxes into an interface: such
 // a value reaches fmt as an `any` operand, and fmt's describe gives it its
 // kind by its dynamic type at run time.
-function addBoxedKinds(kinds, programs, checker) {
-	for (const { type, via } of collectProgramTypes(programs, checker)) {
+function addBoxedKinds(kinds, programs, checker, infoOf = null) {
+	for (const { type, via } of collectProgramTypes(programs, checker, infoOf)) {
 		if (via !== "boxed") continue;
 		// A type parameter value is boxed by its type argument: its dynamic
 		// kind is decided at run time, so any basic kind can arrive through
@@ -1028,7 +1036,7 @@ function collectKindSet(
 		for (const m of gen.out.join("\n").matchAll(re)) kinds.add(`K${m[1]}`);
 	}
 	addBoxedKinds(kinds, gen.programs, gen.checker);
-	addBoxedKinds(kinds, gen.depPrograms, gen.checker);
+	addBoxedKinds(kinds, gen.depPrograms, gen.checker, gen.depInfoOf);
 	if (decodesAny) {
 		kinds.add("KBool");
 		kinds.add("KFloat");
@@ -1068,14 +1076,14 @@ const TESTING_RECEIVER = /^(T|B|TB)\$\$testing$|^testing\.(T|B|TB)$/;
 // any of those calls is formatted. The operands reach fmt as `any` values, so
 // the package needs the lookup (and, for a format call, the description of
 // Stringers and errors) as for a forwarded Print call.
-function findTestingCalls(programs) {
+function findTestingCalls(programs, info = null) {
 	const found = { calls: false, formatted: false };
 	for (const program of programs)
 		walkNodes(program.decls, (node) => {
 			if (node.kind !== "CallExpr" || node.func?.kind !== "SelectorExpr")
 				return;
 			if (!TESTING_FORMATS.has(node.func.field)) return;
-			let recv = node.func.expr?._type;
+			let recv = info?.typeOf(node.func.expr);
 			if (recv?.kind === "pointer") recv = recv.base;
 			if (!TESTING_RECEIVER.test(recv?.name ?? "")) return;
 			found.calls = true;
@@ -1090,25 +1098,26 @@ function findTestingCalls(programs) {
 // too, so its sites count like an imported one's.  Only the stdlib namespace
 // counts (`_path`): a local package named `fmt` binds the same name, and its
 // calls are its own.
-function usesFmtNamespace(program) {
+function usesFmtNamespace(program, info = null) {
 	let found = false;
 	walkNodes(program.decls, (node) => {
 		if (found || node.kind !== "SelectorExpr") return;
-		const t = node.expr?._type;
+		const t = info?.typeOf(node.expr);
 		if (t?.kind === "namespace" && t.name === FMT_PATH && t._path === FMT_PATH)
 			found = true;
 	});
 	return found;
 }
 
-function findSites(programs) {
+function findSites(programs, info = null) {
 	const sites = [];
 	const values = []; // uses that are not calls: the operands are unknown
 	for (const program of programs) {
 		const aliases = importAliases(program, FMT_PATH, "fmt");
 		// Bind the implicit `fmt` name so its sites are seen; the generated file
 		// imports fmt itself, so the wrappers resolve.
-		if (aliases.size === 0 && usesFmtNamespace(program)) aliases.add("fmt");
+		if (aliases.size === 0 && usesFmtNamespace(program, info))
+			aliases.add("fmt");
 		if (aliases.size === 0) continue;
 		const callees = new Set();
 		const refs = [];
@@ -1130,13 +1139,13 @@ function findSites(programs) {
 
 // `fmt.Println(any(x))` formats x: the conversion hides the static type the
 // description is made from, and drops nothing else.
-function unwrapInterfaceConversions(call, skip) {
+function unwrapInterfaceConversions(call, skip, info = null) {
 	const args = call.args ?? [];
 	for (let i = skip; i < args.length; i++) {
 		const a = args[i];
-		if (a?.kind !== "TypeConversion" || !isInterface(a._type)) continue;
+		if (a?.kind !== "TypeConversion" || !isInterface(info?.typeOf(a))) continue;
 		const inner = a.expr;
-		const t = defaultType(inner?._type);
+		const t = defaultType(info?.typeOf(inner));
 		if (t && t.kind !== "tuple" && !isInterface(t) && !inner._spread)
 			args[i] = inner;
 	}
@@ -1145,7 +1154,7 @@ function unwrapInterfaceConversions(call, skip) {
 // Whether the package passes json.Unmarshal or a Decode call a target that is
 // not statically a pointer (an `any` that may hold a value): the decoder then
 // reports the target's type, which only a registered lookup can name.
-function hasJsonTargetNotPointer(programs) {
+function hasJsonTargetNotPointer(programs, info = null) {
 	let found = false;
 	for (const program of programs) {
 		if (
@@ -1158,37 +1167,40 @@ function hasJsonTargetNotPointer(programs) {
 			if (f?.kind !== "SelectorExpr") return;
 			const at = f.field === "Unmarshal" ? 1 : f.field === "Decode" ? 0 : -1;
 			const arg = node.args?.[at];
-			if (at < 0 || !arg?._type) return;
-			if (under(defaultType(arg._type))?.kind !== "pointer") found = true;
+			const t = info?.typeOf(arg);
+			if (at < 0 || !t) return;
+			if (under(defaultType(t))?.kind !== "pointer") found = true;
 		});
 	}
 	return found;
 }
 
 // The operand types of a call, or null when it cannot be wrapped.
-function operandTypes(call, skip) {
+function operandTypes(call, skip, info = null) {
 	const args = call.args ?? [];
 	if (args.some((a) => a?._spread)) return null;
 	if (call._multiForward) {
-		const types = args[0]?._type?.types;
+		const types = info?.typeOf(args[0])?.types;
 		return types ? types.slice(skip) : null;
 	}
-	return args.slice(skip).map((a) => a?._type);
+	return args.slice(skip).map((a) => info?.typeOf(a));
 }
 
 // Marks `call` to call the generated wrapper `name`, which takes the
 // operands with their static types (every operand, for a forwarded call) and
 // is not variadic.
-function markCall(call, { name, kinds, skip, types, exact }) {
-	const orig = call.func._type;
+function markCall(call, { name, kinds, skip, types, exact }, info = null) {
+	const orig = info?.typeOf(call.func);
 	const operand = (t, i) => (exact || kinds[i].wrap ? defaultType(t) : ANY);
 	call.func._genEntry = name;
-	call.func._type = {
+	const newType = {
 		kind: "func",
 		params: [...orig.params.slice(0, skip), ...types.map(operand)],
 		returns: orig.returns,
 		variadic: false,
 	};
+	call.func._type = newType;
+	info?.setType(call.func, newType);
 	if (exact) return;
 	kinds.forEach((k, i) => {
 		if (!k.wrap) return;
@@ -1203,11 +1215,14 @@ function markCall(call, { name, kinds, skip, types, exact }) {
 // The source programs of the local packages `programs` imports, directly or
 // through one another: the packages whose values reach this one's formatting.
 // A package the build compiles beside this one names types this package
-// cannot reach, and a generated file boxes the runtime's own types.
+// cannot reach, and a generated file boxes the runtime's own types.  Also
+// returns `infoOf`, each imported program's owning unit's `Info`: the
+// imported nodes' types are not in this package's checker table.
 function importedPrograms(programs, units) {
 	const byKey = new Map(units.map((u) => [u.key, u]));
 	const seen = new Set();
 	const out = [];
+	const infoOf = new Map();
 	const visit = (progs) => {
 		for (const p of progs)
 			for (const key of [
@@ -1219,11 +1234,12 @@ function importedPrograms(programs, units) {
 				seen.add(key);
 				const own = (unit.programs ?? []).filter((q) => !q._generated);
 				out.push(...own);
+				for (const q of own) infoOf.set(q, unit.info);
 				visit(own);
 			}
 	};
 	visit(programs);
-	return out;
+	return { programs: out, infoOf };
 }
 
 // Generates the formatters for a package's Print-family calls.  Returns null
@@ -1235,17 +1251,17 @@ export function generateFmtFormatters(
 	pkgName,
 	options = {},
 ) {
-	const { sites, values } = findSites(programs);
+	const { sites, values } = findSites(programs, checker.info);
 	// encoding/json names the type of a target that is not a pointer with %T,
 	// an operand that arrives through an interface.
-	const usesJson = hasJsonTargetNotPointer(programs);
+	const usesJson = hasJsonTargetNotPointer(programs, checker.info);
 	// The decoder boxes map[string]any, []any and json.Number into a target
 	// that can hold `any` (src/lower/json-codecs.js decides when and writes
 	// the answer through the options): the lookup of a package that decodes
 	// into `any` describes those values wherever they print, including through
 	// another package's fmt call, because the registry is process-wide.
 	const decodesAny = options.decodesAny === true;
-	const testing = findTestingCalls(programs);
+	const testing = findTestingCalls(programs, checker.info);
 	if (
 		sites.length + values.length === 0 &&
 		!usesJson &&
@@ -1260,14 +1276,16 @@ export function generateFmtFormatters(
 		if (!boxesRegisteredKind(programs, checker)) return null;
 	}
 	const qualifiers = new Map();
+	const imported = importedPrograms(programs, options.userUnits ?? []);
 	const gen = new FmtGen(
 		checker,
 		pkgName,
 		qualifiers,
 		programs,
 		testing.formatted || sites.some((s) => isFormatted(s.call.func.field)),
-		importedPrograms(programs, options.userUnits ?? []),
+		imported.programs,
 		decodesAny,
+		imported.infoOf,
 	);
 	const diagnostics = [];
 	const marks = [];
@@ -1285,14 +1303,15 @@ export function generateFmtFormatters(
 		const prefix = PRINT_FUNCS.get(fn);
 		const formatted = isFormatted(fn);
 		const skip = (prefix ? 1 : 0) + (formatted ? 1 : 0);
-		if (!call._multiForward) unwrapInterfaceConversions(call, skip);
-		const types = operandTypes(call, skip);
+		if (!call._multiForward)
+			unwrapInterfaceConversions(call, skip, checker.info);
+		const types = operandTypes(call, skip, checker.info);
 		if (!types) {
 			lookup = true;
 			if (
 				(call.args ?? [])
 					.slice(skip)
-					.some((a) => anyKind(a?._type) === "dynamic")
+					.some((a) => anyKind(checker.info.typeOf(a)) === "dynamic")
 			)
 				dynamicJs = true;
 			continue;
@@ -1312,7 +1331,7 @@ export function generateFmtFormatters(
 		const exact = Boolean(call._multiForward);
 		let prefixType = prefix;
 		if (exact && prefix) {
-			const t = defaultType(call.args[0]._type.types[0]);
+			const t = defaultType(checker.info.typeOf(call.args[0])?.types[0]);
 			prefixType = gen.spellable(t) ? gen.spell(t) : null;
 		}
 		const name =
@@ -1364,7 +1383,7 @@ export function generateFmtFormatters(
 	}
 	for (const hook of kindHooks) gen.out.push(`var _ = ${gen.fmt()}.${hook}()`);
 	if (gen.out.length === 0 && diagnostics.length === 0) return null;
-	for (const mark of marks) markCall(mark.call, mark);
+	for (const mark of marks) markCall(mark.call, mark, checker.info);
 	const ensure = ensureCall ? `\n\t${gen.prefix}ensure()` : "";
 	const source = gen.out.join("\n\n").replaceAll(ENSURE, ensure);
 	const body = source.replaceAll(

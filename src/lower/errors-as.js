@@ -107,7 +107,7 @@ function findSites(programs) {
 // What a call's target type allows: { base } for a target to generate for, or
 // { message, hint } for one the generator rejects.
 function classifyTarget(call, checker) {
-	const argType = call.args[1]?._type;
+	const argType = checker.info.typeOf(call.args[1]);
 	if (argType?.kind !== "pointer") return { message: NOT_POINTER };
 	const base = argType.base;
 	if (base?.kind === "interface" && !base.name && base.methods?.size > 0)
@@ -181,7 +181,7 @@ export function generateErrorsAs(programs, checker, pkgName) {
 	const link = (chk) => {
 		const generic = chk.globals.get(sharedName);
 		for (const call of sharedSites) {
-			const typeArgs = [call.args[1]._type.base];
+			const typeArgs = [checker.info.typeOf(call.args[1]).base];
 			for (const n of [call, call.func]) {
 				n._typeArgs = typeArgs;
 				n._genericFnType = generic;

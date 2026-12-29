@@ -2,7 +2,7 @@
 // Installed as a mixin on TypeChecker.prototype.
 
 import { constIntValue, floatConstOf, realOfConst } from "./const-fold.js";
-import { exprText, operandKind } from "./operand-text.js";
+import { exprText } from "./operand-text.js";
 import { operandKindOf, operatorDefined } from "./operators.js";
 import { sharedInfo } from "./stdlib/shared.js";
 import {
@@ -313,7 +313,7 @@ export const assignabilityMethods = {
 	// `operandKind`).
 	_untypedConstText(c, cNode) {
 		const base = c.rune ? "rune" : c.base === "complex128" ? "complex" : c.base;
-		return `${exprText(cNode)} (${operandKind(cNode, base, true)})`;
+		return `${exprText(cNode)} (${this._operandKind(cNode, base, true)})`;
 	},
 
 	// An operator on a type parameter needs every type in its constraint's
@@ -339,7 +339,7 @@ export const assignabilityMethods = {
 			// reports once.
 			if (!this._operatorDefined(op, tp)) {
 				this.err(
-					`invalid operation: shifted operand ${exprText(operand)} (${operandKind(operand, typeStr(tp), false)} constrained by ${this._constraintText(tp)}) must be integer`,
+					`invalid operation: shifted operand ${exprText(operand)} (${this._operandKind(operand, typeStr(tp), false)} constrained by ${this._constraintText(tp)}) must be integer`,
 					operand,
 				);
 				return;
@@ -384,9 +384,9 @@ export const assignabilityMethods = {
 		if (isNil(t)) what = "nil";
 		else if (t?.kind === "untyped") what = this._untypedConstText(t, operand);
 		else if (t?.kind === "typeParam")
-			what = `${exprText(operand)} (${operandKind(operand, typeStr(t), false)} constrained by ${this._constraintText(t)})`;
+			what = `${exprText(operand)} (${this._operandKind(operand, typeStr(t), false)} constrained by ${this._constraintText(t)})`;
 		else
-			what = `${exprText(operand)} (${operandKind(operand, typeStr(t), false)})`;
+			what = `${exprText(operand)} (${this._operandKind(operand, typeStr(t), false)})`;
 		this.err(
 			`invalid operation: operator ${op} not defined on ${what}`,
 			operand,
@@ -422,7 +422,7 @@ export const assignabilityMethods = {
 			!this._typeParamAllows(rt, (t) => isInteger(this._deepUnderlying(t) ?? t))
 		)
 			this.err(
-				`invalid operation: shift count ${exprText(node.right)} (${operandKind(node.right, typeStr(rt), false)} constrained by ${this._constraintText(rt)}) must be integer`,
+				`invalid operation: shift count ${exprText(node.right)} (${this._operandKind(node.right, typeStr(rt), false)} constrained by ${this._constraintText(rt)}) must be integer`,
 				node.right,
 			);
 	},
@@ -516,7 +516,7 @@ export const assignabilityMethods = {
 		if (lt?.kind !== "untyped") {
 			if (isInteger(lt)) return true;
 			this.err(
-				`invalid operation: shifted operand ${exprText(left)} (${operandKind(left, typeStr(lt), false)}) must be integer`,
+				`invalid operation: shifted operand ${exprText(left)} (${this._operandKind(left, typeStr(lt), false)}) must be integer`,
 				left,
 			);
 			return false;
@@ -569,6 +569,7 @@ export const assignabilityMethods = {
 				if (countExpr._cconst)
 					this._realizeComplexNode(countExpr, floatConstOf(Number(n)));
 				countExpr._type = UNTYPED_INT;
+				this.info.setType(countExpr, UNTYPED_INT);
 			}
 			return;
 		}
@@ -645,7 +646,7 @@ export const assignabilityMethods = {
 	_checkDeclaredAnyOperator(op, type, operand) {
 		if (anyKind(type) !== "go" || !operand) return null;
 		return this.err(
-			`invalid operation: operator ${op} not defined on ${exprText(operand)} (${operandKind(operand, typeStr(type))})`,
+			`invalid operation: operator ${op} not defined on ${exprText(operand)} (${this._operandKind(operand, typeStr(type))})`,
 			operand,
 		);
 	},
@@ -660,7 +661,7 @@ export const assignabilityMethods = {
 		const leftAny = anyKind(lt) === "go";
 		if (!leftAny && anyKind(rt) !== "go") return null;
 		const [bad, type] = leftAny ? [node.left, lt] : [node.right, rt];
-		const kind = `${exprText(bad)} (${operandKind(bad, typeStr(type))})`;
+		const kind = `${exprText(bad)} (${this._operandKind(bad, typeStr(type))})`;
 		let what;
 		if (op === "<<" || op === ">>")
 			what = `${leftAny ? "shifted operand" : "shift count"} ${kind} must be integer`;
@@ -1045,30 +1046,33 @@ export const assignabilityMethods = {
 
 	// The first untyped left operand of a non-constant shift in `e`.
 	_untypedShiftOperand(e) {
-		if (!e || typeof e !== "object" || e._type?.kind !== "untyped") return null;
+		if (!e || typeof e !== "object" || this.info.typeOf(e)?.kind !== "untyped")
+			return null;
 		if (e.kind === "ParenExpr") return this._untypedShiftOperand(e.expr);
 		if (e.kind === "UnaryExpr") return this._untypedShiftOperand(e.operand);
 		if (e.kind !== "BinaryExpr" || this._constValue(e)) return null;
 		if (e.op === "<<" || e.op === ">>")
-			return e.left._type?.kind === "untyped" ? e.left : null;
+			return this.info.typeOf(e.left)?.kind === "untyped" ? e.left : null;
 		return (
 			this._untypedShiftOperand(e.left) ?? this._untypedShiftOperand(e.right)
 		);
 	},
 
 	_retypeShiftTree(e, target) {
-		if (!e || typeof e !== "object" || e._type?.kind !== "untyped") return;
+		if (!e || typeof e !== "object" || this.info.typeOf(e)?.kind !== "untyped")
+			return;
 		if (e.kind === "ParenExpr") this._retypeShiftTree(e.expr, target);
 		else if (e.kind === "UnaryExpr") this._retypeShiftTree(e.operand, target);
 		else if (e.kind === "BinaryExpr" && !this._constValue(e)) {
 			const isShift = e.op === "<<" || e.op === ">>";
 			this._retypeShiftTree(e.left, target);
-			if (isShift && e.left._type?.kind === "untyped") {
+			if (isShift && this.info.typeOf(e.left)?.kind === "untyped") {
 				this._retypeShiftOperand(e.left, target);
 			} else if (!isShift) this._retypeShiftTree(e.right, target);
 		} else return;
 		if (this._constValue(e)) return;
 		e._type = target;
+		this.info.setType(e, target);
 		if (is64BitInt(target)) e._is64Bit = true;
 	},
 
@@ -1076,13 +1080,15 @@ export const assignabilityMethods = {
 	// `(1 + 0i) << s` shifts the integer 1.
 	_retypeShiftOperand(left, target) {
 		// `var x int = 1e40 << s`: the constant must be an integer of that type.
-		if (left._const) this._checkConstOverflow(target, left._type, left, null);
+		if (left._const)
+			this._checkConstOverflow(target, this.info.typeOf(left), left, null);
 		if (left._cconst)
 			this._realizeComplexNode(
 				left,
 				floatConstOf(Number(constIntValue(left._cconst))),
 			);
 		left._type = target;
+		this.info.setType(left, target);
 		if (is64BitInt(target)) left._is64Bit = true;
 	},
 
@@ -1281,7 +1287,7 @@ export const assignabilityMethods = {
 			}
 			this.assertAssignable(
 				memberType,
-				elem.value._type,
+				this.info.typeOf(elem.value),
 				elem.value,
 				`member ${key.v} of dictionary ${typeStr(dict)}`,
 			);
@@ -1476,7 +1482,7 @@ export const assignabilityMethods = {
 		if (!this._isConcreteTarget(target) && !this._isMethodIfaceTarget(target))
 			return false;
 		this.err(
-			`cannot use ${exprText(operand)} (${operandKind(operand, typeStr(source))}) as ${typeStr(target)} value in ${ctx}: need type assertion`,
+			`cannot use ${exprText(operand)} (${this._operandKind(operand, typeStr(source))}) as ${typeStr(target)} value in ${ctx}: need type assertion`,
 			node,
 		);
 		return true;
@@ -1637,13 +1643,15 @@ export const assignabilityMethods = {
 		let what;
 		if (source.kind === "untyped") {
 			const cmp = node?.kind === "BinaryExpr" && CMP_OPS.has(node.op);
-			what = cmp ? "untyped bool value" : operandKind(node, source.base, true);
+			what = cmp
+				? "untyped bool value"
+				: this._operandKind(node, source.base, true);
 		} else {
 			const named =
 				source.kind === "typeParam"
 					? `${typeStr(source)} constrained by ${this._constraintText(source)}`
 					: typeStr(source);
-			what = operandKind(node, named, false);
+			what = this._operandKind(node, named, false);
 		}
 		this.err(
 			`cannot use ${exprText(node)} (${what}) as ${typeStr(target)} value in ${ctx}`,
@@ -1657,8 +1665,8 @@ export const assignabilityMethods = {
 	// `node` is where the error is reported.
 	_assignError(source, target, operand, ctx, node, hint) {
 		const what = isUntyped(source)
-			? operandKind(operand, source.base, true)
-			: operandKind(
+			? this._operandKind(operand, source.base, true)
+			: this._operandKind(
 					operand,
 					typeStr(source),
 					false,
@@ -1757,16 +1765,21 @@ export const assignabilityMethods = {
 		if (!allowed) return false;
 		if ([tBase, sBase].some((b) => b?._structFields?.some((f) => f.embedded)))
 			return false;
-		if (!operand || typeof operand !== "object" || !operand._type) return false;
+		if (!operand || typeof operand !== "object" || !this.info.typeOf(operand))
+			return false;
 		// A node this rule already rewrote, reached again with its old type.
 		if (
 			operand._implicitStructConv &&
-			identical(this.resolveType(operand._type), target)
+			identical(this.resolveType(this.info.typeOf(operand)), target)
 		)
 			return true;
-		if (!identical(this.resolveType(operand._type), source)) return false;
+		if (!identical(this.resolveType(this.info.typeOf(operand)), source))
+			return false;
 		const typeNode = this._conversionTypeNode(target);
 		if (!typeNode) return false;
+		// The node's type before the rewrite; `inner` keeps it after the
+		// conversion wraps the operand.
+		const origType = this.info.typeOf(operand);
 		const inner = { ...operand };
 		for (const k of Object.keys(operand)) delete operand[k];
 		Object.assign(operand, {
@@ -1778,6 +1791,8 @@ export const assignabilityMethods = {
 			_line: inner._line,
 			_col: inner._col,
 		});
+		this.info.setType(inner, origType);
+		this.info.setType(operand, target);
 		return true;
 	},
 

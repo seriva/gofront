@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { clearParseCache, resolveEmbedFiles } from "../../../src/compiler.js";
 import { lower, lowerEmbeds } from "../../../src/lower/index.js";
 import { TypeChecker } from "../../../src/typechecker/index.js";
+import { Info } from "../../../src/typechecker/info.js";
 import {
 	assert,
 	assertEqual,
@@ -58,7 +59,7 @@ test("embed-lower: a string directive becomes an EmbedData node", () => {
 		assertEqual(data._files.length, 1);
 		assertEqual(data._files[0].path, "a.txt");
 		assertEqual(text(data._files[0].bytes), "alpha");
-		assertEqual(data._type.name, "string");
+		assertEqual(checker.info.typeOf(spec._embedData).name, "string");
 	});
 });
 
@@ -72,7 +73,7 @@ test("embed-lower: []byte and []uint8 directives are `bytes`", () => {
 		for (const spec of specs(ast)) {
 			assertEqual(spec._embedData.kind, "EmbedData");
 			assertEqual(spec._embedData.as, "bytes");
-			assertEqual(spec._embedData._type.kind, "slice");
+			assertEqual(checker.info.typeOf(spec._embedData).kind, "slice");
 		}
 	});
 });
@@ -139,10 +140,10 @@ test("embed-lower: grouped vars lower per spec; plain vars get no node", () => {
 
 test("embed-lower: lowerEmbeds is idempotent and takes a single program", () => {
 	withTempDir({ "a.txt": "alpha" }, (dir) => {
-		const { ast } = prepare(dir, "//go:embed a.txt\nvar s string\n");
-		lowerEmbeds([ast]);
+		const { ast, checker } = prepare(dir, "//go:embed a.txt\nvar s string\n");
+		lowerEmbeds([ast], checker.info);
 		const first = specs(ast)[0]._embedData;
-		lowerEmbeds([ast]);
+		lowerEmbeds([ast], checker.info);
 		const second = specs(ast)[0]._embedData;
 		assertEqual(first.as, second.as);
 		assertEqual(second._files.length, 1);
@@ -193,7 +194,8 @@ test("embed-lower: an embed.FS directive becomes an `fs` node with every file, s
 		(dir) => {
 			clearParseCache();
 			const { programs } = compileDir(dir);
-			lowerEmbeds(programs);
+			const info = new Info();
+			lowerEmbeds(programs, info);
 			const main = programs.find((p) => p._filename === "main.go");
 			const [spec] = specs(main);
 			assertEqual(spec.value ?? null, null);
@@ -205,7 +207,7 @@ test("embed-lower: an embed.FS directive becomes an `fs` node with every file, s
 				"a.txt,b.txt,sub/c.txt",
 			);
 			assertEqual(text(data._files[2].bytes), "c");
-			assertEqual(data._type.name, "FS$$embed");
+			assertEqual(info.typeOf(data).name, "FS$$embed");
 		},
 	);
 });

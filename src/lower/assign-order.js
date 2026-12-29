@@ -34,14 +34,14 @@ function isDerefNode(n) {
 	return (n?.kind === "UnaryExpr" && n.op === "*") || n?.kind === "StarExpr";
 }
 
-function isLhsChainBase(n) {
+function isLhsChainBase(n, info = null) {
 	const cur = unwrapParen(n);
 	if (!cur) return false;
 	if (cur.kind === "IndexExpr") return true;
 	if (cur.kind === "SelectorExpr")
 		return (
 			!cur._isMethodExpr &&
-			cur.expr?._type?.kind !== "namespace" &&
+			info?.typeOf(cur.expr)?.kind !== "namespace" &&
 			!cur.expr?._isNamespace
 		);
 	return isDerefNode(cur);
@@ -58,22 +58,36 @@ function lhsTargetKeys(cur) {
 // The chain `sel.expr` of a selector promoted through an embedded pointer
 // field, spelled out (`o.X` -> `o.Inner.X` gives `o.Inner`), or null when
 // no pointer field is on its path.
-function promotedSelectorBase(sel) {
-	const path = promotedFieldPath(sel.expr?._type, sel.field);
+function promotedSelectorBase(sel, info = null) {
+	const path = promotedFieldPath(info?.typeOf(sel.expr), sel.field);
 	if (!path?.slice(0, -1).some((s) => s.isPtr)) return null;
 	let base = sel.expr;
 	for (let i = 0; i < path.length - 1; i++) {
-		base = {
+		const node = {
 			kind: "SelectorExpr",
 			expr: base,
 			field: path[i].name,
 			_type: path[i].type,
 		};
+		info?.setType(node, path[i].type);
+		base = node;
 	}
 	return base;
 }
 
 const shallowCopy = (node, props) => ({ ...node, ...props });
+
+function copyWithInfo(copy, info) {
+	if (!info) return copy;
+	return (node, props) => {
+		const out = copy(node, props);
+		const t = info.typeOf(node);
+		if (out && t !== undefined && info.typeOf(out) === undefined) {
+			info.setType(out, t);
+		}
+		return out;
+	};
+}
 
 // `lhs` with each target operand slot (`node[key]`, along the `expr` and
 // `operand` chains; an index is a leaf) replaced by `slot(node, key,
@@ -112,13 +126,14 @@ function mapLhsTargets(
  * overwrites it.  The nodes on the path to an expanded selector are copies
  * (`copy(node, props)`); the AST is never written.
  */
-export function expandPromotedLhs(lhs, copy = shallowCopy) {
+export function expandPromotedLhs(lhs, copy = shallowCopy, info = null) {
+	const copyNode = copyWithInfo(copy, info);
 	return mapLhsTargets(lhs, {
-		copy,
+		copy: copyNode,
 		after: (n) => {
 			if (n.kind !== "SelectorExpr" || n._isMethodExpr) return n;
-			const base = promotedSelectorBase(n);
-			return base ? copy(n, { expr: base }) : n;
+			const base = promotedSelectorBase(n, info);
+			return base ? copyNode(n, { expr: base }) : n;
 		},
 	});
 }
@@ -128,7 +143,7 @@ export function expandPromotedLhs(lhs, copy = shallowCopy) {
  * `expandPromotedLhs` does, for a backend that works on its own copy of the
  * AST. Returns a restore callback.
  */
-export function expandPromotedLhsSelectors(lhs) {
+export function expandPromotedLhsSelectors(lhs, info = null) {
 	const undo = [];
 	const walk = (n) => {
 		const cur = unwrapParen(n);
@@ -138,7 +153,7 @@ export function expandPromotedLhsSelectors(lhs) {
 			if (key !== "index") walk(cur[key]);
 		}
 		if (cur.kind === "SelectorExpr" && !cur._isMethodExpr) {
-			const base = promotedSelectorBase(cur);
+			const base = promotedSelectorBase(cur, info);
 			if (base) {
 				undo.push([cur, "expr", cur.expr]);
 				cur.expr = base;
@@ -159,9 +174,9 @@ export function expandPromotedLhsSelectors(lhs) {
  * replaced, copying the targets on the path to each (`copy(node, props)`).
  * The AST is never written.
  */
-export function bindLhsOperands(lhs, bound, copy = shallowCopy) {
+export function bindLhsOperands(lhs, bound, copy = shallowCopy, info = null) {
 	return mapLhsTargets(lhs, {
-		copy,
+		copy: copyWithInfo(copy, info),
 		slot: (n, key) => bound.get(n)?.get(key),
 	});
 }
@@ -181,9 +196,9 @@ function recordTargetWrite(cur, state, isAggregate) {
 	}
 }
 
-function selectorTouchesFields(n, fields) {
+function selectorTouchesFields(n, fields, info = null) {
 	if (fields.has(n.field)) return true;
-	const path = promotedFieldPath(n.expr?._type, n.field);
+	const path = promotedFieldPath(info?.typeOf(n.expr), n.field);
 	return !!path?.some((s) => fields.has(s.name));
 }
 
@@ -215,6 +230,7 @@ export function lhsOperandBinds(
 		isConst,
 		isAggregate,
 	},
+	info = null,
 ) {
 	if (lhs.length < 2 && !single) return [];
 	const ordered =
@@ -242,7 +258,7 @@ export function lhsOperandBinds(
 		const aliasAll = state.deref || state.aggregateWrite;
 		if (n.kind === "Ident" && assigned.has(n.name)) return true;
 		if (n.kind === "SelectorExpr" && !n._isMethodExpr) {
-			if (aliasAll || selectorTouchesFields(n, state.fields)) return true;
+			if (aliasAll || selectorTouchesFields(n, state.fields, info)) return true;
 		}
 		if (n.kind === "IndexExpr" && (state.element || aliasAll)) return true;
 		if (isDerefNode(n) && aliasAll) return true;
@@ -261,7 +277,7 @@ export function lhsOperandBinds(
 			(typeof descendChains === "function" && descendChains(operand))) &&
 			(key === "expr" || key === "operand") &&
 			!mentions(operand) &&
-			isLhsChainBase(operand));
+			isLhsChainBase(operand, info));
 	const binds = [];
 	const visit = (l) => {
 		const cur = unwrapParen(l);

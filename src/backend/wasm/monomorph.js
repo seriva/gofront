@@ -274,21 +274,27 @@ const KEPT_CLONE_KEYS = new Set([
 	"_typeParamRecv",
 ]);
 
-function cloneAst(node, open = new Set()) {
+// `info` answers the originals' types while cloning; `forwarderTypes`
+// collects the signature of every `_forwarder` clone so monomorphise can seed
+// them into the fresh monoChecker's `Info` before the re-check.
+function cloneAst(node, open = new Set(), info = null, forwarderTypes = null) {
 	if (!node || typeof node !== "object") return node;
-	if (Array.isArray(node)) return node.map((n) => cloneAst(n, open));
+	if (Array.isArray(node))
+		return node.map((n) => cloneAst(n, open, info, forwarderTypes));
 	// A checker type may refer back to itself through a field; the reference
 	// stays shared instead of recursing.
 	if (open.has(node)) return node;
 	open.add(node);
-	const copy = cloneAstNode(node, open);
+	const copy = cloneAstNode(node, open, info, forwarderTypes);
 	open.delete(node);
 	return copy;
 }
 
-function cloneAstNode(node, open) {
+function cloneAstNode(node, open, info = null, forwarderTypes = null) {
 	if (node instanceof Map)
-		return new Map([...node].map(([k, v]) => [k, cloneAst(v, open)]));
+		return new Map(
+			[...node].map(([k, v]) => [k, cloneAst(v, open, info, forwarderTypes)]),
+		);
 	const copy = {};
 	for (const [k, v] of Object.entries(node)) {
 		// Side tables are dropped, except source positions (for diagnostics in
@@ -296,7 +302,7 @@ function cloneAstNode(node, open) {
 		// call inside a generic body: substitution needs them to specialise the
 		// callee (`isNaN(x)` inside `Compare[T]`).
 		if (k.startsWith("_") && !KEPT_CLONE_KEYS.has(k)) continue;
-		copy[k] = cloneAst(v, open);
+		copy[k] = cloneAst(v, open, info, forwarderTypes);
 	}
 	// Named results hang off the return type node and alias its types; keep
 	// just the names so `rebindNamedResults` can rebuild them after the types
@@ -308,7 +314,7 @@ function cloneAstNode(node, open) {
 	if (
 		node.kind === "SelectorExpr" &&
 		node._isMethodValue &&
-		node.expr?._type?.kind === "typeParam"
+		(info?.typeOf(node.expr) ?? node.expr?._type)?.kind === "typeParam"
 	) {
 		copy._typeParamRecv = true;
 	}
@@ -316,9 +322,36 @@ function cloneAstNode(node, open) {
 	// its resolved signature, which never names a type parameter.
 	if (node._forwarder) {
 		copy._forwarder = true;
-		copy._type = node._type;
+		// The signature answers from the checker's `Info` once the reads
+		// migrate (01-prep/03); `node._type` stays the temporary dual-write
+		// until then, and `forwarderTypes` seeds the clone into the fresh
+		// monoChecker's `Info` before the re-check.
+		const fwdType = info?.typeOf(node) ?? node._type;
+		if (fwdType && forwarderTypes) forwarderTypes.set(copy, fwdType);
+		copy._type = fwdType;
 	}
 	return copy;
+}
+
+// Seeds every `_forwarder` node under `node` into `target` with its signature:
+// the input `info`'s entry when it has one, else the temporary `_type`
+// dual-write lowering leaves on uncloned forwarders (the lowering dual-writes
+// that put them into `info` land in 01-prep/02 Task 11; 01-prep/03 drops
+// `_type`).  Structural children only — forwarders live in structural slots,
+// and `_`-keyed values hold types and scopes, not AST.  The seen guard stops
+// at shared or self-referencing type objects the walk reaches through them.
+function seedForwarders(node, info, target, seen = new WeakSet()) {
+	if (!node || typeof node !== "object" || seen.has(node)) return;
+	seen.add(node);
+	if (Array.isArray(node)) {
+		for (const n of node) seedForwarders(n, info, target, seen);
+		return;
+	}
+	if (node._forwarder) {
+		const t = info?.typeOf(node) ?? node._type;
+		if (t) target.setType(node, t);
+	}
+	forEachChild(node, (child) => seedForwarders(child, info, target, seen));
 }
 
 // Re-attaches named results (`(old *T)`) to every function in a cloned and
@@ -870,12 +903,17 @@ function rewriteGenericReferences(node, genericFuncs, genericTypes) {
 /**
  * Main monomorphisation entry point.
  * Given AST programs and typechecker, returns monomorphised programs and an updated TypeChecker.
+ * `info` answers the input programs' types (the caller's checker `Info`, or a
+ * remapped clone of it); forwarder signatures cloned out of it are seeded into
+ * the fresh monoChecker's `Info` before the re-check.
  */
-export function monomorphise(programs, checker) {
+export function monomorphise(programs, checker, info = checker?.info ?? null) {
 	const progs = Array.isArray(programs) ? programs : [programs];
 	if (!hasGenerics(progs)) {
 		return { programs: progs, checker };
 	}
+	// The signature of every `_forwarder` clone (see cloneAstNode).
+	const forwarderTypes = new Map();
 
 	// 1. Identify all generic definitions
 	const genericFuncs = new Map();
@@ -984,7 +1022,7 @@ export function monomorphise(programs, checker) {
 			const typeSubstMap = declaredMap;
 
 			const isLocalInst = usesLocalType(item.typeArgs);
-			const monoTypeDecl = cloneAst(genDecl);
+			const monoTypeDecl = cloneAst(genDecl, new Set(), info, forwarderTypes);
 			monoTypeDecl.name = item.specializedName;
 			monoTypeDecl.typeParams = null;
 			if (isLocalInst) {
@@ -1007,7 +1045,7 @@ export function monomorphise(programs, checker) {
 			const methods = genericMethods.get(item.genericName) ?? [];
 			for (const m of methods) {
 				const typeSubstMap = receiverSubstMap(m, genDecl, declaredMap);
-				const monoMethod = cloneAst(m);
+				const monoMethod = cloneAst(m, new Set(), info, forwarderTypes);
 				monoMethod.recvType = {
 					kind: "TypeName",
 					name: item.specializedName,
@@ -1044,7 +1082,7 @@ export function monomorphise(programs, checker) {
 				typeSubstMap.set(tp.name, typeToTypeNode(concrete));
 			}
 
-			const monoFuncDecl = cloneAst(genDecl);
+			const monoFuncDecl = cloneAst(genDecl, new Set(), info, forwarderTypes);
 			monoFuncDecl.name = item.specializedName;
 			monoFuncDecl.typeParams = null;
 			if (usesLocalType(item.typeArgs)) monoFuncDecl._localInst = true;
@@ -1161,6 +1199,16 @@ export function monomorphise(programs, checker) {
 	// Any remaining same-named local types not yet disambiguated (e.g. identical
 	// copies without generic uses) are handled here as well.
 	renameLocalTypes(progs, new Set(), sharedLocalTypeNames(progs));
+
+	// The re-check answers forwarder signatures from the fresh monoChecker's
+	// `Info`; seed it here so both kinds answer.  Uncloned forwarders (the ones
+	// lowering leaves in non-generic bodies) are not in the input `info` until
+	// the lowering dual-writes land (01-prep/02 Task 11), so the walk seeds
+	// them from their temporary `_type` dual-write; the cloned ones also come
+	// from `forwarderTypes` collected during cloning.
+	for (const p of progs)
+		for (const d of p?.decls ?? []) seedForwarders(d, info, monoChecker.info);
+	for (const [copy, t] of forwarderTypes) monoChecker.info.setType(copy, t);
 
 	// One pass over all programs: declarations of every linked package are
 	// visible to the others (cross-package references are dequalified).

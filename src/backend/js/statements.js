@@ -1387,24 +1387,29 @@ export const statementGenMethods = {
 	_hoistLhsOperands(stmt, callOnly = false) {
 		if (stmt.op !== "=" || stmt.lhs.length < 2) return null;
 		const derive = (n, props) => this._derive(n, props);
-		const expanded = expandPromotedLhs(stmt.lhs, derive);
-		const binds = lhsOperandBinds(expanded, stmt.rhs, {
-			callOnly,
-			// A field read through a struct pointer (`p.m` of `p.m[k]`) binds
-			// the pointer: a nil one faults at the store, after the
-			// right-hand side, as in Go.
-			descendChains: (n) => {
-				while (n.kind === "ParenExpr") n = n.expr;
-				return (
-					n.kind === "SelectorExpr" && this._isStructPointerType(n.expr._type)
-				);
+		const expanded = expandPromotedLhs(stmt.lhs, derive, this._typeInfo);
+		const binds = lhsOperandBinds(
+			expanded,
+			stmt.rhs,
+			{
+				callOnly,
+				// A field read through a struct pointer (`p.m` of `p.m[k]`) binds
+				// the pointer: a nil one faults at the store, after the
+				// right-hand side, as in Go.
+				descendChains: (n) => {
+					while (n.kind === "ParenExpr") n = n.expr;
+					return (
+						n.kind === "SelectorExpr" && this._isStructPointerType(n.expr._type)
+					);
+				},
+				isConst: (n) =>
+					n.kind === "BasicLit" ||
+					n._type?.kind === "untyped" ||
+					n._type?.kind === "namespace",
+				isAggregate: (n) => !!this._aggregateBase(n._type),
 			},
-			isConst: (n) =>
-				n.kind === "BasicLit" ||
-				n._type?.kind === "untyped" ||
-				n._type?.kind === "namespace",
-			isAggregate: (n) => !!this._aggregateBase(n._type),
-		});
+			this._typeInfo,
+		);
 		if (binds.length === 0) return null;
 		const lines = [];
 		const bound = new Map();
@@ -2150,7 +2155,7 @@ export const statementGenMethods = {
 	// and pointers from the finished iteration keep their own variable.
 	_perIterationClones(stmt, post) {
 		const clones = [];
-		for (const name of loopVarsCapturedInLoop(stmt)) {
+		for (const name of loopVarsCapturedInLoop(stmt, this._typeInfo)) {
 			const i = stmt.init.lhs.findIndex((e) => e.name === name);
 			const t = stmt.init.lhs[i]?._type ?? stmt.init.rhs?.[i]?._type;
 			const ref = this._varRef(stmt.init.lhs[i], name);

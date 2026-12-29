@@ -3,17 +3,22 @@
 
 import { isNumeric, iteratorYieldParams } from "../typechecker/types.js";
 
-export function isIteratorRangeFor(stmt) {
+export function isIteratorRangeFor(stmt, info = null) {
 	if (stmt?.kind !== "ForStmt") return false;
 	const rangeExpr =
 		stmt.cond?.kind === "RangeExpr" ? stmt.cond : stmt.init?.rhs?.[0];
 	if (rangeExpr?.kind !== "RangeExpr") return false;
 	if (rangeExpr._isIterator) return true;
-	const iterType = rangeExpr.expr?._type;
+	const iterType = info?.typeOf(rangeExpr.expr);
 	return Boolean(iteratorYieldParams(iterType));
 }
 
-function buildYieldParamsAndAssignments(lhs, yieldTypes, isAssign) {
+function buildYieldParamsAndAssignments(
+	lhs,
+	yieldTypes,
+	isAssign,
+	info = null,
+) {
 	const params = [];
 	const assignStmts = [];
 	for (let i = 0; i < yieldTypes.length; i++) {
@@ -25,10 +30,12 @@ function buildYieldParamsAndAssignments(lhs, yieldTypes, isAssign) {
 			const paramName = `__yield_p$${i}`;
 			params.push({ name: paramName, type: yType });
 			if (isAssign && lhsElem && lhsElem.name !== "_") {
+				const ident = { kind: "Ident", name: paramName, _type: yType };
+				info?.setType(ident, yType);
 				assignStmts.push({
 					kind: "AssignStmt",
 					lhs: [lhsElem],
-					rhs: [{ kind: "Ident", name: paramName, _type: yType }],
+					rhs: [ident],
 					op: "=",
 				});
 			}
@@ -40,14 +47,14 @@ function buildYieldParamsAndAssignments(lhs, yieldTypes, isAssign) {
 // `ctx` is the owning `lower()` call's `{ iterStateCounter }`, which numbers
 // its iterator state variables from 1 so a build's names do not depend on the
 // compiles before it. Backend callers pass none: they only read the memo.
-export function getOrCreateIteratorFuncLit(stmt, ctx) {
+export function getOrCreateIteratorFuncLit(stmt, ctx, info = null) {
 	if (stmt._yieldFuncLit) return stmt._yieldFuncLit;
 
 	const rangeExpr =
 		stmt.cond?.kind === "RangeExpr" ? stmt.cond : stmt.init?.rhs?.[0];
-	const iterType = rangeExpr?.expr?._type;
-	const info = iteratorYieldParams(iterType);
-	const yieldTypes = rangeExpr?._yieldParams ?? info?.yieldParams ?? [];
+	const iterType = info?.typeOf(rangeExpr?.expr);
+	const yieldInfo = iteratorYieldParams(iterType);
+	const yieldTypes = rangeExpr?._yieldParams ?? yieldInfo?.yieldParams ?? [];
 
 	if (!stmt._iterStateName) {
 		if (!ctx)
@@ -63,12 +70,18 @@ export function getOrCreateIteratorFuncLit(stmt, ctx) {
 		lhs,
 		yieldTypes,
 		isAssign,
+		info,
 	);
 
 	const rawStmts = stmt.body?.stmts ?? stmt.body?.list ?? [];
 	const bodyStmts =
 		assignStmts.length > 0 ? [...assignStmts, ...rawStmts] : rawStmts;
 
+	const funcType = {
+		kind: "func",
+		params: params.map((p) => p.type),
+		returns: [{ kind: "basic", name: "bool" }],
+	};
 	const funcLit = {
 		kind: "FuncLit",
 		params,
@@ -78,16 +91,13 @@ export function getOrCreateIteratorFuncLit(stmt, ctx) {
 			stmts: bodyStmts,
 			list: bodyStmts,
 		},
-		_type: {
-			kind: "func",
-			params: params.map((p) => p.type),
-			returns: [{ kind: "basic", name: "bool" }],
-		},
+		_type: funcType,
 		_isYieldClosure: true,
 		_iterStateName: stmt._iterStateName,
 		_forStmt: stmt,
 		_line: stmt._line,
 	};
+	info?.setType(funcLit, funcType);
 
 	stmt._yieldFuncLit = funcLit;
 	return funcLit;

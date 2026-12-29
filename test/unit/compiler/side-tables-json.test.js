@@ -7,18 +7,27 @@
 // format byte-for-byte.
 
 import { join } from "node:path";
+import { CodeGen } from "../../../src/backend/js/index.js";
+import { monomorphise } from "../../../src/backend/wasm/monomorph.js";
 import {
 	compileDir,
 	compileFiles,
 	compileWasm,
 } from "../../../src/compiler.js";
+import {
+	copyLinkPrograms,
+	dequalifyBundledRefs,
+	lowerStdlibRefs,
+} from "../../../src/link/wasm.js";
 import { LowerResult } from "../../../src/lower/lower-result.js";
+import { TypeChecker } from "../../../src/typechecker/index.js";
 import { Info } from "../../../src/typechecker/info.js";
 import {
 	assert,
 	assertEqual,
 	Lexer,
 	Parser,
+	runWasm,
 	section,
 	test,
 	withTempDir,
@@ -291,6 +300,87 @@ func run() int { return id(7) }
 	);
 });
 
+section("keepSideTables — parsedInfo and lowered info");
+
+const intBasic = { kind: "basic", name: "int" };
+const boolBasic = { kind: "basic", name: "bool" };
+const strBasic = { kind: "basic", name: "string" };
+
+// The two tables answer their own node identities: `parsedInfo` answers the
+// checked originals in `parsedPrograms`, the remapped `info` answers the
+// lowered clones in `loweredPrograms`, and neither ever answers the other's
+// nodes (the cached checker `info` is never mutated by the clone).
+function assertDistinctInfoTables(entry, label) {
+	assert(entry.parsedInfo instanceof Info, `${label}: parsedInfo shell`);
+	assert(entry.info instanceof Info, `${label}: lowered info shell`);
+	assert(
+		entry.parsedInfo !== entry.info,
+		`${label}: parsedInfo and lowered info are distinct`,
+	);
+	const parsedDecl = entry.parsedPrograms[0].decls[0];
+	const loweredDecl = entry.loweredPrograms[0].decls[0];
+	assert(
+		parsedDecl !== loweredDecl,
+		`${label}: parsed and lowered nodes have distinct identities`,
+	);
+	entry.parsedInfo.setType(parsedDecl, intBasic);
+	entry.info.setType(loweredDecl, boolBasic);
+	assertEqual(
+		entry.parsedInfo.typeOf(parsedDecl),
+		intBasic,
+		`${label}: parsedInfo answers its own node`,
+	);
+	assertEqual(
+		entry.info.typeOf(loweredDecl),
+		boolBasic,
+		`${label}: lowered info answers its own node`,
+	);
+	assertEqual(
+		entry.parsedInfo.typeOf(loweredDecl),
+		undefined,
+		`${label}: parsedInfo never answers lowered nodes`,
+	);
+	assertEqual(
+		entry.info.typeOf(parsedDecl),
+		undefined,
+		`${label}: lowered info never answers parsed nodes`,
+	);
+}
+
+test("compileFiles returns distinct parsedInfo and remapped info", () => {
+	withTempDir(MAIN_WITH_SUB, (dir) => {
+		const res = compileFiles([join(dir, "main.go")], {
+			outputDir: dir,
+			keepSideTables: true,
+		});
+		for (const entry of res.sideTables)
+			assertDistinctInfoTables(entry, entry.pkgName);
+	});
+});
+
+test("compileWasm returns distinct parsedInfo and remapped info", () => {
+	const res = compileWasm(WASM_SRC, { keepSideTables: true });
+	assertDistinctInfoTables(res.sideTables[0], "compileWasm");
+});
+
+test("compileWasm generic modules return distinct parsedInfo and remapped info", () => {
+	const src = `package main
+
+func id[T any](x T) T { return x }
+
+//export run
+func run() int { return id(7) }
+`;
+	const res = compileWasm(src, { keepSideTables: true });
+	const entry = res.sideTables[0];
+	assert(entry.parsedInfo instanceof Info, "parsedInfo shell");
+	assert(entry.info instanceof Info, "info shell");
+	assert(
+		entry.parsedInfo !== entry.info,
+		"monomorphisation hands back a distinct lowered info",
+	);
+});
+
 section("keepSideTables — mixed external tests");
 
 test("compileMixedXTest keeps internal package in sideTables when testDriver returns null", () => {
@@ -394,6 +484,62 @@ test("serialization is byte-identical across five runs", () => {
 		for (let i = 0; i < 4; i++)
 			assertEqual(serializeSideTables(res.sideTables), first, `run ${i + 2}`);
 	});
+});
+
+test("serializeSideTables reads parsedInfo for parsed and info for lowered", () => {
+	// The parsed node carries `string` on itself but `int` in `parsedInfo`:
+	// the parsed section must print `int` (the table wins over `node._type`).
+	// The lowered clone carries no `_type` at all: only `info` can answer it.
+	const node = { kind: "Ident", name: "a", _type: strBasic };
+	const program = { kind: "Program", _filename: "main.go", decls: [node] };
+	const clone = { kind: "Ident", name: "a" };
+	const loweredProgram = {
+		kind: "Program",
+		_filename: "main.go",
+		decls: [clone],
+	};
+	const parsedInfo = new Info();
+	parsedInfo.setType(node, intBasic);
+	const info = new Info();
+	info.setType(clone, boolBasic);
+	const doc = JSON.parse(
+		serializeSideTables([
+			{
+				pkgName: "main",
+				parsedPrograms: [program],
+				loweredPrograms: [loweredProgram],
+				parsedInfo,
+				info,
+			},
+		]),
+	);
+	assertEqual(
+		doc.packages[0].parsed["main.go#2:Ident"].type,
+		"int",
+		"the parsed section reads parsedInfo, not node._type",
+	);
+	assertEqual(
+		doc.packages[0].lowered["main.go#2:Ident"].type,
+		"bool",
+		"the lowered section reads entry.info",
+	);
+});
+
+test("serializeSideTables falls back to info when parsedInfo is absent", () => {
+	const node = { kind: "Ident", name: "a" };
+	const program = { kind: "Program", _filename: "main.go", decls: [node] };
+	const info = new Info();
+	info.setType(node, intBasic);
+	const doc = JSON.parse(
+		serializeSideTables([
+			{ pkgName: "main", parsedPrograms: [program], loweredPrograms: [], info },
+		]),
+	);
+	assertEqual(
+		doc.packages[0].parsed["main.go#2:Ident"].type,
+		"int",
+		"the parsed section falls back to entry.info",
+	);
 });
 
 test("keys are <file>#<ordinal>:<kind> and carry no temp-dir paths", () => {
@@ -527,4 +673,759 @@ func main() { fmt.Println(big, half, cx) }
 			assert(json.includes("(1 + 2i)"), "the complex constant");
 		},
 	);
+});
+
+section("Info side-table core");
+
+const ident = (name) => ({ kind: "Ident", name });
+const intType = { kind: "IntType" };
+const boolType = { kind: "BoolType" };
+const stringType = { kind: "StringType" };
+
+test("typeOf and setType round-trip by node identity", () => {
+	const info = new Info();
+	const node = ident("a");
+	assertEqual(info.typeOf(node), undefined, "an unset node reads undefined");
+	info.setType(node, intType);
+	assert(info.typeOf(node) === intType, "the set type reads back by identity");
+	assertEqual(info.typeOf(null), undefined, "a null node reads undefined");
+	info.setType(null, boolType);
+	assertEqual(info.types.size, 1, "setType(null) is a no-op");
+});
+
+test("cloneWithRemap remaps keys without mutating the original", () => {
+	const info = new Info();
+	const orig = ident("x");
+	const copy = ident("x");
+	const other = ident("other");
+	info.setType(orig, intType);
+	info.setType(other, boolType);
+	const cloned = info.cloneWithRemap(new Map([[orig, copy]]));
+	assert(cloned !== info, "cloneWithRemap allocates a fresh Info");
+	assert(cloned.typeOf(copy) === intType, "the remapped key answers the clone");
+	assert(cloned.typeOf(other) === boolType, "unseen keys copy as-is");
+	assertEqual(
+		info.typeOf(copy),
+		undefined,
+		"the original never learns the copy key",
+	);
+	const plain = info.cloneWithRemap();
+	assert(plain.typeOf(orig) === intType, "without seen, keys copy as-is");
+	cloned.setType(copy, boolType);
+	assertEqual(
+		info.typeOf(copy),
+		undefined,
+		"clone writes stay local to the clone",
+	);
+	assertEqual(info.typeOf(orig), intType, "the original entry is untouched");
+});
+
+test("mergeFrom copies into this, leaves other alone, and survives self-merge", () => {
+	const a = new Info();
+	const b = new Info();
+	const n1 = ident("n1");
+	const n2 = ident("n2");
+	a.setType(n1, intType);
+	b.setType(n2, boolType);
+	b.mergeFrom(a);
+	assert(b.typeOf(n1) === intType, "the merged entry lands in this");
+	assertEqual(a.typeOf(n2), undefined, "merge never writes into other");
+	a.setType(n2, stringType);
+	b.mergeFrom(a);
+	assert(b.typeOf(n2) === stringType, "on collision the merged entry wins");
+	const remapped = ident("remapped");
+	const c = new Info();
+	c.mergeFrom(a, new Map([[n1, remapped]]));
+	assert(c.typeOf(remapped) === intType, "seen replaces the key");
+	assertEqual(c.typeOf(n1), undefined, "a seen key is remapped, not added");
+	a.mergeFrom(a);
+	assert(a.typeOf(n1) === intType, "self-merge keeps entries and terminates");
+	const d = new Info();
+	d.mergeFrom(null);
+	assertEqual(d.types.size, 0, "mergeFrom(null) is a no-op");
+});
+
+test("copyNode transfers every entry from one node to another", () => {
+	const info = new Info();
+	const sel = ident("sel");
+	const id = ident("id");
+	info.setType(sel, intType);
+	info.copyNode(sel, id);
+	assert(info.typeOf(id) === intType, "the copy answers the new node");
+	assert(info.typeOf(sel) === intType, "the source entry stays");
+	info.copyNode(null, id);
+	info.copyNode(sel, null);
+	info.copyNode(sel, sel);
+	assertEqual(info.types.size, 2, "copyNode no-ops on null and from === to");
+});
+
+test("remapInPlace adds remapped keys in place", () => {
+	const info = new Info();
+	const orig = ident("orig");
+	const copy = ident("copy");
+	const untouched = ident("untouched");
+	info.setType(orig, intType);
+	info.setType(untouched, boolType);
+	info.remapInPlace(
+		new Map([
+			[orig, copy],
+			[untouched, ident("elsewhere")],
+		]),
+	);
+	assert(info.typeOf(copy) === intType, "the remapped key answers in place");
+	assert(info.typeOf(orig) === intType, "the original entry is kept");
+	assert(
+		info.typeOf(untouched) === boolType,
+		"entries outside seen are untouched",
+	);
+	info.remapInPlace(null);
+	assertEqual(info.types.size, 4, "remapInPlace(null) is a no-op");
+});
+
+test("family maps added later participate generically", () => {
+	const info = new Info();
+	const node = ident("future");
+	info.future = new Map();
+	info.future.set(node, "value");
+	const copy = ident("future-copy");
+	const cloned = info.cloneWithRemap(new Map([[node, copy]]));
+	assert(cloned.future.get(copy) === "value", "clone remaps the new family");
+	const target = new Info();
+	target.future = new Map();
+	target.mergeFrom(info);
+	assert(target.future.get(node) === "value", "merge copies the new family");
+	const dest = ident("dest");
+	info.copyNode(node, dest);
+	assert(info.future.get(dest) === "value", "copyNode covers the new family");
+	const fresh = ident("fresh");
+	info.remapInPlace(new Map([[node, fresh]]));
+	assert(
+		info.future.get(fresh) === "value",
+		"remapInPlace covers the new family",
+	);
+});
+
+section("link seams — copyLinkPrograms, mergeFrom and identFromSelector");
+
+// The link copies every unit's programs with a per-unit `seen` and merges the
+// units' `Info` tables through it, so the merged table answers the link copies
+// while each unit's own table keeps answering its originals.
+test("copyLinkPrograms threads seen and mergeFrom answers the link copies", () => {
+	const info = new Info();
+	const decl = {
+		kind: "FuncDecl",
+		name: "f",
+		body: { kind: "BlockStmt", stmts: [] },
+	};
+	info.setType(decl, intType);
+	info.setType(decl.body, boolType);
+	const stray = ident("stray");
+	info.setType(stray, stringType);
+	const program = { kind: "Program", pkg: { name: "main" }, decls: [decl] };
+	const seen = new Map();
+	const copies = copyLinkPrograms([program], new Set(), false, null, seen);
+	assert(copies[0] !== program, "the link copy is a fresh program");
+	assert(copies[0].decls[0] !== decl, "the link copy is a fresh decl");
+	const merged = new Info();
+	merged.mergeFrom(info, seen);
+	assertEqual(
+		merged.typeOf(copies[0].decls[0]),
+		intType,
+		"the merged table answers the decl clone",
+	);
+	assertEqual(
+		merged.typeOf(copies[0].decls[0].body),
+		boolType,
+		"the merged table answers nested clones",
+	);
+	assertEqual(info.typeOf(decl), intType, "the unit table keeps its originals");
+	assertEqual(
+		merged.typeOf(stray),
+		stringType,
+		"mergeFrom copies entries as-is when seen does not remap them",
+	);
+});
+
+test("copyLinkPrograms remaps lazily checked stdlib decls through mergeFrom", () => {
+	const info = new Info();
+	const stored = {
+		kind: "FuncDecl",
+		name: "f",
+		body: { kind: "BlockStmt", stmts: [] },
+	};
+	const checked = {
+		kind: "FuncDecl",
+		name: "f$$pkg",
+		body: { kind: "BlockStmt", stmts: [] },
+	};
+	stored._checked = () => checked;
+	info.setType(stored, intType);
+	info.setType(checked.body, boolType);
+	const program = { kind: "Program", pkg: { name: "stdlib" }, decls: [stored] };
+	const seen = new Map();
+	const copies = copyLinkPrograms(
+		[program],
+		new Set([stored]),
+		true,
+		null,
+		seen,
+	);
+	assertEqual(
+		copies[0].decls[0].body, // the clone of the checked body
+		seen.get(checked.body),
+		"the checked body is cloned through the per-unit seen",
+	);
+	const merged = new Info();
+	merged.mergeFrom(info, seen);
+	assertEqual(
+		merged.typeOf(copies[0].decls[0].body),
+		boolType,
+		"the merged table answers the checked body's clone",
+	);
+	assertEqual(
+		info.typeOf(stored),
+		intType,
+		"the unit table keeps its original",
+	);
+});
+
+test("mergeFrom across two units keeps each unit's clones answerable", () => {
+	const u1Decl = { kind: "FuncDecl", name: "a" };
+	const u2Decl = { kind: "FuncDecl", name: "b" };
+	const u1Info = new Info();
+	const u2Info = new Info();
+	u1Info.setType(u1Decl, intType);
+	u2Info.setType(u2Decl, boolType);
+	const u1Seen = new Map();
+	const u2Seen = new Map();
+	const u1Copies = copyLinkPrograms(
+		[{ kind: "Program", pkg: { name: "a" }, decls: [u1Decl] }],
+		new Set(),
+		false,
+		null,
+		u1Seen,
+	);
+	const u2Copies = copyLinkPrograms(
+		[{ kind: "Program", pkg: { name: "b" }, decls: [u2Decl] }],
+		new Set(),
+		false,
+		null,
+		u2Seen,
+	);
+	const merged = new Info();
+	merged.mergeFrom(u1Info, u1Seen);
+	merged.mergeFrom(u2Info, u2Seen);
+	assertEqual(
+		merged.typeOf(u1Copies[0].decls[0]),
+		intType,
+		"unit 1's clone answers after the merge",
+	);
+	assertEqual(
+		merged.typeOf(u2Copies[0].decls[0]),
+		boolType,
+		"unit 2's clone answers after the merge",
+	);
+	assertEqual(u1Info.typeOf(u2Decl), undefined, "unit tables never cross");
+});
+
+test("dequalifyBundledRefs preserves Info entries on the replacement Ident", () => {
+	const info = new Info();
+	const sel = {
+		kind: "SelectorExpr",
+		expr: { kind: "Ident", name: "pkg" },
+		field: "Two",
+		_type: intType,
+	};
+	info.setType(sel, intType);
+	const call = { kind: "CallExpr", func: sel, args: [] };
+	const out = dequalifyBundledRefs(call, new Set(["pkg"]), info);
+	assertEqual(out.func.kind, "Ident", "the selector becomes an Ident");
+	assertEqual(out.func.name, "Two", "the Ident keeps the field name");
+	assert(info.typeOf(out.func) === intType, "the Ident answers the type");
+	assert(info.typeOf(sel) === intType, "the selector's entry stays");
+	// Without an info the rewrite still works (the seam is optional).
+	const bare = { kind: "CallExpr", func: { ...sel }, args: [] };
+	const bareOut = dequalifyBundledRefs(bare, new Set(["pkg"]));
+	assertEqual(bareOut.func.kind, "Ident", "no info, same rewrite");
+});
+
+test("lowerStdlibRefs preserves Info entries on the replacement Ident", () => {
+	const info = new Info();
+	const sel = {
+		kind: "SelectorExpr",
+		expr: { kind: "Ident", name: "cmp" },
+		field: "Compare",
+		_stdName: "Compare$$cmp",
+		_type: intType,
+	};
+	info.setType(sel, intType);
+	const call = { kind: "CallExpr", func: sel, args: [] };
+	lowerStdlibRefs(call, info);
+	assertEqual(call.func.kind, "Ident", "the selector becomes an Ident");
+	assertEqual(
+		call.func.name,
+		"Compare$$cmp",
+		"the Ident takes the mangled name",
+	);
+	assert(info.typeOf(call.func) === intType, "the Ident answers the type");
+	assert(info.typeOf(sel) === intType, "the selector's entry stays");
+});
+
+section("JS codegen derivation links and the non-mutating type adapter");
+
+// Code generation copies nodes (`_patched`, `_derive`) without ever writing
+// the AST; every copy records its origin in `_derivedFrom` so a read of the
+// copy can answer from the checker's `Info` (through the chain) or from the
+// codegen-local `_localTypes` override, and no write ever lands in the cached
+// `PackageCache` `unit.info`.
+test("_patched records the derivation link only when it copies", () => {
+	const gen = new CodeGen();
+	const node = ident("a");
+	assert(
+		gen._patched(node, { name: "a" }) === node,
+		"no changed prop, no copy",
+	);
+	const copy = gen._patched(node, { name: "b" });
+	assert(copy !== node, "a changed prop allocates a copy");
+	assert(
+		gen._derivedFrom.get(copy) === node,
+		"the copy records the node it was copied from",
+	);
+	assertEqual(
+		gen._derivedFrom.get(node),
+		undefined,
+		"the original itself carries no link",
+	);
+});
+
+test("_renameDefineNode routes renamed LHS Idents through _patched", () => {
+	const gen = new CodeGen();
+	// A class binding renames `Foo` to `Foo$`, so the LHS ident changes.
+	gen._classBindings.add("Foo");
+	const lhs = ident("Foo");
+	const node = { kind: "DefineStmt", lhs: [lhs], rhs: [ident("x")] };
+	const renamed = gen._renameDefineNode(node);
+	assert(renamed !== node, "the DefineStmt is copied");
+	const newLhs = renamed.lhs[0];
+	assertEqual(newLhs.name, "Foo$", "the LHS ident takes the binding name");
+	assert(newLhs !== lhs, "the renamed LHS ident is a copy");
+	assert(
+		gen._derivedFrom.get(newLhs) === lhs,
+		"the renamed LHS keeps its derivation link",
+	);
+	assertEqual(
+		gen._infoNode(newLhs),
+		lhs,
+		"_infoNode walks the derivation chain to the root",
+	);
+	// A LHS whose name does not change stays the same node, unlinked.
+	const plain = ident("keep");
+	const kept = gen._renameDefineNode({
+		kind: "DefineStmt",
+		lhs: [plain],
+		rhs: [ident("y")],
+	});
+	assertEqual(kept.lhs[0], plain, "an unchanged LHS ident is not copied");
+	assertEqual(
+		gen._derivedFrom.get(plain),
+		undefined,
+		"an unchanged LHS ident carries no link",
+	);
+});
+
+test("_typeOf reads local overrides, the derivation chain, then node._type", () => {
+	const info = new Info();
+	const gen = new CodeGen(null, new Map(), new Set(), { info });
+	const root = ident("a");
+	info.setType(root, intType);
+	const copy = gen._patched(root, { name: "b" });
+	assertEqual(
+		gen._typeOf(copy),
+		intType,
+		"a derived copy reads through the chain",
+	);
+	gen._localTypes.set(copy, boolType);
+	assertEqual(gen._typeOf(copy), boolType, "the local override wins");
+	assertEqual(
+		info.typeOf(copy),
+		undefined,
+		"the override never lands in the checker info",
+	);
+	const bare = ident("c");
+	bare._type = stringType;
+	assertEqual(
+		gen._typeOf(bare),
+		stringType,
+		"no table entry falls back to node._type",
+	);
+	assertEqual(
+		gen._typeOf(ident("d")),
+		undefined,
+		"nothing at all reads undefined",
+	);
+});
+
+test("_typeInfo is a non-mutating adapter over the checker info", () => {
+	const info = new Info();
+	const gen = new CodeGen(null, new Map(), new Set(), { info });
+	const root = ident("a");
+	info.setType(root, intType);
+	assertEqual(
+		gen._typeInfo.typeOf(root),
+		intType,
+		"reads answer from the checker info",
+	);
+	const copy = gen._patched(root, { name: "b" });
+	assertEqual(
+		gen._typeInfo.typeOf(copy),
+		intType,
+		"derived copies read through the chain",
+	);
+	const result = gen._typeInfo.setType(copy, boolType);
+	assert(result === copy, "setType returns the node");
+	assertEqual(gen._typeInfo.typeOf(copy), boolType, "the local override wins");
+	assertEqual(
+		info.typeOf(copy),
+		undefined,
+		"writes never mutate the checker info",
+	);
+	assertEqual(
+		info.types.size,
+		1,
+		"the checker info keeps only its original entry",
+	);
+});
+
+test("_typeOf honors intermediate _localTypes overrides on chained derivations", () => {
+	const info = new Info();
+	const gen = new CodeGen(null, new Map(), new Set(), { info });
+	const ptrType = { kind: "pointer", base: intType };
+	const root = ident("a");
+	info.setType(root, ptrType);
+	const copy1 = gen._derive(root, { _type: intType });
+	gen._typeInfo.setType(copy1, intType);
+	const copy2 = gen._derive(copy1, { extra: 1 });
+	const copy3 = gen._patched(copy2, { name: "a$" });
+	assertEqual(
+		gen._typeInfo.typeOf(copy2),
+		intType,
+		"a derived copy reads the intermediate _localTypes override",
+	);
+	assertEqual(
+		gen._typeInfo.typeOf(copy3),
+		intType,
+		"a patched copy over a derived copy still reads the intermediate override",
+	);
+	gen._typeInfo.setType(copy2, boolType);
+	assertEqual(
+		gen._typeInfo.typeOf(copy3),
+		boolType,
+		"the nearer intermediate override wins",
+	);
+	assertEqual(
+		gen._typeInfo.typeOf(copy1),
+		intType,
+		"parent override is unchanged",
+	);
+	assertEqual(
+		info.typeOf(root),
+		ptrType,
+		"checker info keeps the original pointer type",
+	);
+});
+
+test("_typeInfo.setType and typeOf no-op on null/undefined without throwing", () => {
+	const info = new Info();
+	const gen = new CodeGen(null, new Map(), new Set(), { info });
+	assertEqual(gen._typeInfo.setType(null, intType), null);
+	assertEqual(gen._typeInfo.setType(undefined, intType), undefined);
+	assertEqual(gen._typeInfo.typeOf(null), undefined);
+	assertEqual(gen._typeInfo.typeOf(undefined), undefined);
+});
+
+section("keepSideTables — synthetic node info registration");
+
+function collectTypedNodesMissingInfo(root, info) {
+	const missing = [];
+	const seen = new Set();
+	const walk = (n) => {
+		if (!n || typeof n !== "object" || seen.has(n)) return;
+		seen.add(n);
+		if (Array.isArray(n)) {
+			for (const item of n) walk(item);
+			return;
+		}
+		if (n.kind && n._type !== undefined && info.typeOf(n) === undefined)
+			missing.push(n);
+		for (const [k, v] of Object.entries(n)) if (!k.startsWith("_")) walk(v);
+	};
+	walk(root);
+	return missing;
+}
+
+test("WASM desugarMethodExprs and desugarVariadics register synthetic nodes in info", () => {
+	const src = `package main
+
+type MyBool bool
+type S struct{ X int }
+type I interface{ Val() }
+
+func (s S) Val() {}
+func (s *S) PtrVal() {}
+func (s S) Check(b MyBool) {}
+func add(xs ...int) int { return len(xs) }
+
+//export run
+func run(x, y int) int {
+	var s S
+	p := &s
+	var iface I = s
+	mv1 := s.Val
+	mv2 := s.PtrVal
+	mv3 := p.Val
+	mv4 := iface.Val
+	me := S.Val
+	mv1()
+	mv2()
+	mv3()
+	mv4()
+	me(s)
+	defer (*S).Val(nil)
+	defer S.Check(s, x == y)
+	defer add(1, 2, 3)
+	defer add()
+	return add(1, 2) + add()
+}
+`;
+	const res = compileWasm(src, { keepSideTables: true });
+	assertEqual(res.errors?.length ?? 0, 0, "compiles cleanly");
+	const entry = res.sideTables[0];
+	const missing = collectTypedNodesMissingInfo(
+		entry.loweredPrograms,
+		entry.info,
+	);
+	assertEqual(
+		missing.length,
+		0,
+		`every typed lowered node is registered in info (missing: ${missing.map((n) => n.kind).join(",")})`,
+	);
+
+	// Capture types for method values (`recv$*`) and variadic defers (`__defarg$*`)
+	// are preserved because `lower()` sees their types through `info`.
+	const runDecl = entry.loweredPrograms[0].decls.find((d) => d.name === "run");
+	const cap = entry.lowerResult.captures.get(runDecl);
+	const allCapNames = new Set();
+	for (const m of cap.captureTypes.values())
+		for (const k of m.keys()) allCapNames.add(k);
+	assert(
+		allCapNames.has("recv$0"),
+		"method value receiver capture type is recorded",
+	);
+	assert(
+		[...allCapNames].some((k) => k.startsWith("__defarg$")),
+		"variadic defer temp capture type is recorded",
+	);
+	// `defer S.Check(s, x == y)` hoists `x == y` as a `VarDecl` typed `MyBool`.
+	const hasMyBoolVarDecl = runDecl.body.stmts.some(
+		(st) =>
+			st.kind === "VarDecl" && st.decls?.some((d) => d.type?.name === "MyBool"),
+	);
+	assert(
+		hasMyBoolVarDecl,
+		"method-expr defer hoists comparison with defined bool param via VarDecl",
+	);
+});
+
+test("WASM defer (*S).Val(nil) panics with a recoverable nil-pointer dereference", () => {
+	const src = `package main
+
+type S struct{ X int }
+
+var out int
+
+func (s S) Val() { out = s.X }
+
+//export run
+func run() int {
+	recovered := 0
+	func() {
+		defer func() {
+			if recover() != nil {
+				recovered = 1
+			}
+		}()
+		defer (*S).Val(nil)
+	}()
+	return recovered
+}
+`;
+	const { wasm, stringTable, errors } = compileWasm(src);
+	assertEqual(errors?.length ?? 0, 0, "compiles cleanly");
+	const { exports } = runWasm(wasm, { stringTable });
+	assertEqual(exports.run(), 1n, "nil-receiver panic is caught by recover()");
+});
+
+test("WASM defer S.Check(s, x == y) with defined bool parameter runs cleanly", () => {
+	const src = `package main
+
+type MyBool bool
+type S struct{}
+
+var got int
+
+func (S) Check(b MyBool) {
+	if b {
+		got = 1
+	}
+}
+
+//export run
+func run() int {
+	var s S
+	x, y := 1, 1
+	func() {
+		defer S.Check(s, x == y)
+	}()
+	return got
+}
+`;
+	const { wasm, stringTable, errors } = compileWasm(src);
+	assertEqual(errors?.length ?? 0, 0, "compiles cleanly");
+	const { exports } = runWasm(wasm, { stringTable });
+	assertEqual(exports.run(), 1n, "defined bool defer executes with true");
+});
+
+test("normalizeDefers registers spread-copied innerCall in lowered info (JS and WASM)", () => {
+	const src = `package main
+
+func ping(x int) int { return x }
+
+//export run
+func run() int {
+	defer ping(1)
+	return 0
+}
+`;
+	withTempDir({ "main.go": src }, (dir) => {
+		const jsRes = compileFiles([join(dir, "main.go")], {
+			outputDir: dir,
+			keepSideTables: true,
+		});
+		const jsEntry = jsRes.sideTables.at(-1);
+		const jsMissing = collectTypedNodesMissingInfo(
+			jsEntry.loweredPrograms,
+			jsEntry.info,
+		);
+		assertEqual(
+			jsMissing.length,
+			0,
+			`JS lowered defer nodes are all in info (missing: ${jsMissing.map((n) => n.kind).join(",")})`,
+		);
+	});
+	const wasmRes = compileWasm(src, { keepSideTables: true });
+	const wasmEntry = wasmRes.sideTables[0];
+	const wasmMissing = collectTypedNodesMissingInfo(
+		wasmEntry.loweredPrograms,
+		wasmEntry.info,
+	);
+	assertEqual(
+		wasmMissing.length,
+		0,
+		`WASM lowered defer nodes are all in info (missing: ${wasmMissing.map((n) => n.kind).join(",")})`,
+	);
+});
+
+section(
+	"monomorphisation seeds forwarder signatures into the monoChecker info",
+);
+
+// A built-in member's forwarder (`lowerBuiltinValues`) carries its resolved
+// signature; monomorphisation clones it into every generic instance and keeps
+// the uncloned ones as they are.  The fresh monoChecker's `Info` starts empty,
+// so both kinds are seeded before the re-check answers them.
+test("monomorphise seeds cloned and uncloned forwarders into monoChecker.info", () => {
+	const src = `package main
+
+func Id[T any](x T) {}
+
+func main() { Id(1) }
+`;
+	const ast = new Parser(
+		new Lexer(src, "main.go").tokenize(),
+		"main.go",
+		src,
+	).parse();
+	const checker = new TypeChecker();
+	checker.target = "wasm";
+	checker.pkgName = "main";
+	assertEqual(checker.check(ast).length, 0, "the program type-checks");
+
+	// The signature a forwarder carries: resolved types, never type nodes.
+	const sig = {
+		kind: "func",
+		params: [],
+		returns: [{ kind: "basic", name: "void" }],
+	};
+	const makeFwd = () => ({
+		kind: "FuncLit",
+		params: [],
+		returnType: null,
+		body: { kind: "Block", stmts: [] },
+		_type: sig,
+		_forwarder: true,
+	});
+	// `f := <forwarder>; f()` keeps the forwarder used, as lowering leaves it.
+	const bind = (decl, name, fwd) => {
+		const ident_ = { kind: "Ident", name };
+		decl.body.stmts.unshift(
+			{ kind: "DefineStmt", lhs: [ident_], rhs: [fwd] },
+			{ kind: "ExprStmt", expr: { kind: "CallExpr", func: ident_, args: [] } },
+		);
+	};
+	const inGeneric = makeFwd();
+	const inPlain = makeFwd();
+	bind(
+		ast.decls.find((d) => d.name === "Id"),
+		"f",
+		inGeneric,
+	);
+	bind(
+		ast.decls.find((d) => d.name === "main"),
+		"g",
+		inPlain,
+	);
+	checker.info.setType(inGeneric, sig);
+	checker.info.setType(inPlain, sig);
+
+	const mono = monomorphise([ast], checker, checker.info);
+	assertEqual(
+		mono.checker.errors?.length ?? 0,
+		0,
+		"the monomorphised programs re-check cleanly",
+	);
+
+	const forwards = [];
+	const walk = (n) => {
+		if (!n || typeof n !== "object") return;
+		if (Array.isArray(n)) return n.forEach(walk);
+		if (n.kind === "FuncLit" && n._forwarder) forwards.push(n);
+		for (const [k, v] of Object.entries(n)) if (!k.startsWith("_")) walk(v);
+	};
+	for (const p of mono.programs) for (const d of p.decls ?? []) walk(d);
+
+	assert(
+		forwards.includes(inPlain),
+		"the forwarder outside the generic body stays as it is",
+	);
+	const cloned = forwards.find((f) => f !== inPlain);
+	assert(
+		cloned,
+		"the forwarder inside the generic body is cloned into the instance",
+	);
+	for (const f of forwards)
+		assertEqual(
+			mono.checker.info.typeOf(f),
+			sig,
+			"every forwarder answers its signature from monoChecker.info",
+		);
 });

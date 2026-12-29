@@ -426,17 +426,22 @@ export class StmtsEmitter {
 	}
 
 	_hoistLhsOperands(lhsNodes, rhsNodes, single = false, callOnly = false) {
-		const restorePromoted = expandPromotedLhsSelectors(lhsNodes);
-		const binds = lhsOperandBinds(lhsNodes, rhsNodes, {
-			single,
-			callOnly,
-			descendChains: false,
-			isConst: (n) => this._isConstOperand(n),
-			isAggregate: (n) => {
-				const t = n._type ?? this._resolveExprGoType(n);
-				return this._isValueStruct(t) || this._isValueArray(t);
+		const restorePromoted = expandPromotedLhsSelectors(lhsNodes, this.mod.info);
+		const binds = lhsOperandBinds(
+			lhsNodes,
+			rhsNodes,
+			{
+				single,
+				callOnly,
+				descendChains: false,
+				isConst: (n) => this._isConstOperand(n),
+				isAggregate: (n) => {
+					const t = n._type ?? this._resolveExprGoType(n);
+					return this._isValueStruct(t) || this._isValueArray(t);
+				},
 			},
-		});
+			this.mod.info,
+		);
 		if (binds.length === 0) {
 			restorePromoted();
 			return null;
@@ -3842,7 +3847,7 @@ export class StmtsEmitter {
 	}
 
 	_emitIteratorRange(stmt, rangeExpr) {
-		const funcLit = getOrCreateIteratorFuncLit(stmt);
+		const funcLit = getOrCreateIteratorFuncLit(stmt, undefined, this.mod.info);
 		const iterExpr = rangeExpr.expr;
 		const iterType = this._resolveExprGoType(iterExpr) ?? iterExpr._type;
 		const iterInfo = this.mod.getClosureType(iterType);
@@ -3896,7 +3901,7 @@ export class StmtsEmitter {
 	}
 
 	emitForStmt(stmt) {
-		if (isIteratorRangeFor(stmt)) {
+		if (isIteratorRangeFor(stmt, this.mod.info)) {
 			const rangeExpr =
 				stmt.cond?.kind === "RangeExpr" ? stmt.cond : stmt.init.rhs[0];
 			this._emitIteratorRange(stmt, rangeExpr);
@@ -4007,7 +4012,7 @@ export class StmtsEmitter {
 	// A boxed scalar gets a new box; a value struct or array (a ref) is also
 	// cloned.  Uncaptured variables stay plain locals with no allocation.
 	_emitPerIterationBoxes(stmt) {
-		for (const name of loopVarsCapturedInLoop(stmt)) {
+		for (const name of loopVarsCapturedInLoop(stmt, this.mod.info)) {
 			const info = this.locals.get(name);
 			if (!info) continue;
 			const goType = info.goType;
@@ -4559,7 +4564,7 @@ export class StmtsEmitter {
 		const stateLoc = this.resolveLocal(stmt._iterStateName);
 		if (!stateLoc?.isBoxed) return;
 
-		const funcLit = getOrCreateIteratorFuncLit(stmt);
+		const funcLit = getOrCreateIteratorFuncLit(stmt, undefined, this.mod.info);
 		const hasRet = hasReturnInBlock(funcLit?.body);
 		const labelTargets = Array.from(
 			this.rootFuncDecl?._labelTargets?.values() ?? [],

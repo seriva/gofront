@@ -182,8 +182,9 @@ export const constantCheckMethods = {
 	// takes float32 components as in Go.
 	_noteComplexConstInit(expr, scope) {
 		if (expr.kind !== "Ident") return;
-		const typed64 = !isUntyped(expr._type) && isComplex64(expr._type);
-		if (!typed64 && !(isUntyped(expr._type) && isComplex(expr._type))) return;
+		const t = this.info.typeOf(expr);
+		const typed64 = !isUntyped(t) && isComplex64(t);
+		if (!typed64 && !(isUntyped(t) && isComplex(t))) return;
 		const owner = scope.lookupScope(expr.name);
 		if (!owner?.isConst(expr.name)) return;
 		const init = owner.lookupConstExpr(expr.name);
@@ -234,7 +235,8 @@ export const constantCheckMethods = {
 			this._deepUnderlying(target)?.kind !== "interface"
 		)
 			return target;
-		const own = e._type ? this.resolveType(e._type) : null;
+		const t = this.info.typeOf(e);
+		const own = t ? this.resolveType(t) : null;
 		if (!own || own._tainted) return null;
 		return isUntyped(own) ? defaultType(own) : own;
 	},
@@ -256,7 +258,7 @@ export const constantCheckMethods = {
 			expr._constBusy = false;
 		}
 		// Conversions are only resolved once the node has been checked.
-		if (expr._type !== undefined) expr._constRaw = raw;
+		if (this.info.typeOf(expr) !== undefined) expr._constRaw = raw;
 		return raw;
 	},
 
@@ -536,8 +538,8 @@ export const constantCheckMethods = {
 			? this._earlyExprType(arg, scope)
 			: null;
 		if (!t) {
-			if (arg._type === undefined) this.checkExpr(arg, scope);
-			t = arg._type;
+			if (this.info.typeOf(arg) === undefined) this.checkExpr(arg, scope);
+			t = this.info.typeOf(arg);
 		}
 		if (hasCallOrReceive(arg)) return null;
 		t = this._earlyPointee(t);
@@ -668,6 +670,7 @@ export const constantCheckMethods = {
 		// longer describes it, so diagnostics fall back to its value.
 		node.raw = undefined;
 		node._type = UNTYPED_FLOAT;
+		this.info.setType(node, UNTYPED_FLOAT);
 		node._const = re;
 		node._cconst = null;
 		node._complexInit = undefined;

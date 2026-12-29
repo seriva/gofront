@@ -17,21 +17,21 @@ function variadicFuncType(t) {
 // A call of a package member or a method of an emitter-backed type: those
 // emitters take the arguments unpacked.  Emitter types are the dotted names;
 // GoFront and Go-source types are not.
-function isStdlibCall(call) {
+function isStdlibCall(call, info) {
 	const f = call.func;
 	if (f?.kind !== "SelectorExpr") return false;
-	let recv = f.expr?._type;
+	let recv = info?.typeOf(f.expr) ?? f.expr?._type;
 	if (recv?.kind === "namespace") return true;
 	if (recv?.kind === "pointer") recv = recv.base;
 	return typeof recv?.name === "string" && recv.name.includes(".");
 }
 
-function packCallArgs(call) {
+function packCallArgs(call, info) {
 	// A call node can be reachable twice (`defer f(x)` lowers to a wrapper
 	// whose body lists the same call under `stmts` and `list`): pack it once.
-	if (call._variadicPacked || call._multiForward || isStdlibCall(call))
+	if (call._variadicPacked || call._multiForward || isStdlibCall(call, info))
 		return false;
-	const fn = variadicFuncType(call.func?._type);
+	const fn = variadicFuncType(info?.typeOf(call.func) ?? call.func?._type);
 	if (!fn) return false;
 	const n = fn.params.length;
 	const args = call.args ?? [];
@@ -55,18 +55,16 @@ function packCallArgs(call) {
 					_line: call._line,
 					_col: call._col,
 				}
-			: null;
-	call.args = [
-		...args.slice(0, n - 1),
-		packed ?? {
-			kind: "CompositeLit",
-			typeExpr: { kind: "SliceType", elem: typeToTypeNode(elem) },
-			elems: args.slice(n - 1),
-			_type: sliceType,
-			_line: call._line,
-			_col: call._col,
-		},
-	];
+			: {
+					kind: "CompositeLit",
+					typeExpr: { kind: "SliceType", elem: typeToTypeNode(elem) },
+					elems: rest,
+					_type: sliceType,
+					_line: call._line,
+					_col: call._col,
+				};
+	info?.setType(packed, sliceType);
+	call.args = [...args.slice(0, n - 1), packed];
 	call._variadicPacked = true;
 	return true;
 }
@@ -81,18 +79,18 @@ function sliceVariadicParam(params) {
 }
 
 /** Rewrites variadic declarations and calls in place; true if anything changed. */
-export function desugarVariadics(node) {
+export function desugarVariadics(node, info = null) {
 	if (!node || typeof node !== "object") return false;
 	if (Array.isArray(node)) {
 		let changed = false;
-		for (const n of node) changed = desugarVariadics(n) || changed;
+		for (const n of node) changed = desugarVariadics(n, info) || changed;
 		return changed;
 	}
 	let changed = false;
 	if (Array.isArray(node.params)) changed = sliceVariadicParam(node.params);
-	if (node.kind === "CallExpr") changed = packCallArgs(node) || changed;
+	if (node.kind === "CallExpr") changed = packCallArgs(node, info) || changed;
 	forEachChild(node, (child) => {
-		changed = desugarVariadics(child) || changed;
+		changed = desugarVariadics(child, info) || changed;
 	});
 	return changed;
 }

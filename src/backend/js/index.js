@@ -431,8 +431,22 @@ export class CodeGen {
 		// (`_derive`: an elided `&T{…}` operand, a callee, a target whose
 		// operands are bound to temporaries) -> the node it was copied from.
 		// The wrappers and tags of the original hold for the copy, as the
-		// `_flag` props a spread copy carried did.
+		// `_flag` props a spread copy carried did.  `_patched` records the same
+		// link for every copy it allocates.
 		this._derivedFrom = new WeakMap();
+		// Type reads and writes for generated nodes (v3.0.0 side tables):
+		// `_localTypes` holds what code generation writes for a node — never
+		// the cached `PackageCache` `unit.info` — and reads walk it first, then
+		// the checker's `Info` through the `_derivedFrom` chain, then the
+		// temporary `node._type` dual-write the backends still read until
+		// 01-prep/03.  `_typeInfo` is the duck-typed `Info` adapter handed to
+		// every `src/lower/`, `init-order.js` and `elidedAddressOf` call from
+		// JS codegen.
+		this._localTypes = new WeakMap();
+		this._typeInfo = {
+			typeOf: (n) => this._typeOf(n),
+			setType: (n, t) => this._setLocalType(n, t),
+		};
 		this._lvalues = new Set(); // IndexExpr assigned to
 		this._derefOpTargets = new Set(); // `*p` op-assign targets of a type parameter
 		this._selfReslices = new Set(); // `x = x[lo:hi]` slice expressions
@@ -483,6 +497,43 @@ export class CodeGen {
 		for (let n = node; n; n = this._derivedFrom.get(n))
 			if (set.has(n)) return true;
 		return false;
+	}
+
+	// The root AST node behind a chain of `_patched`/`_derive` copies: the
+	// node itself when it carries no copy link.  The depth guard stops a
+	// cyclic chain.
+	_infoNode(node) {
+		let n = node;
+		for (let depth = 0; n && depth < 16; depth++) {
+			const parent = this._derivedFrom.get(n);
+			if (!parent) break;
+			n = parent;
+		}
+		return n;
+	}
+
+	// The type of `node` for code generation: the nearest local override along
+	// the `_derivedFrom` chain first, then the checker's `Info` answering the
+	// root of the chain, then the temporary `node._type` dual-write (backends
+	// still read it until 01-prep/03).
+	_typeOf(node) {
+		if (!node || typeof node !== "object") return undefined;
+		let n = node;
+		for (let depth = 0; n && depth < 16; depth++) {
+			const local = this._localTypes.get(n);
+			if (local !== undefined) return local;
+			const parent = this._derivedFrom.get(n);
+			if (!parent) break;
+			n = parent;
+		}
+		return this._localTypes.get(n) ?? this.info?.typeOf(n) ?? node._type;
+	}
+
+	// Records a type for `node` without touching the cached checker `Info`.
+	_setLocalType(node, t) {
+		if (!node || typeof node !== "object") return node;
+		this._localTypes.set(node, t);
+		return node;
 	}
 
 	// Whether a whole-value store into a slice element of type `t` writes into
@@ -568,7 +619,7 @@ export class CodeGen {
 	}
 
 	_emitVarConstDecls(program) {
-		const { consts, vars } = orderPackageInits([program]);
+		const { consts, vars } = orderPackageInits([program], this._typeInfo);
 		const emit = (decls, gen, ordered) => {
 			const natural = decls.flatMap((d) => d.decls ?? []);
 			const inOrder = ordered.every((e, i) => e.spec === natural[i]);
@@ -611,8 +662,13 @@ export class CodeGen {
 		// Lowering that rewrites the AST (defer hoisting, forwarded-tuple
 		// splitting, embeds, strict-mode check elision) runs before units are
 		// stored; for a program nobody prepared this is the fallback, and a no-op
-		// on prepared units.
-		prepareLoweredPrograms([program], { strict: this.strict });
+		// on prepared units.  Runs pre-rename, so the unit's own `Info` answers
+		// the original node identities.
+		prepareLoweredPrograms([program], {
+			strict: this.strict,
+			checker: this.checker,
+			info: this.info,
+		});
 		if (program._filename) this._srcFileNames = [program._filename];
 		// Ensure _pkgName is set on all decls (generateAll sets it for
 		// multi-file; for single-file compiles we derive it from the AST).
@@ -640,7 +696,8 @@ export class CodeGen {
 		});
 		program = { ...program, decls };
 		this._elemAddrTypes = new Set(
-			this._buildElemAddrTypes ?? elementAddressTypes(program.decls),
+			this._buildElemAddrTypes ??
+				elementAddressTypes(program.decls, undefined, this._typeInfo),
 		);
 		if (!this._buildElemAddrTypes && this.checker?.depElemAddrTaken === true)
 			this._elemAddrTypes.add("*");
@@ -731,7 +788,8 @@ export class CodeGen {
 	}
 
 	// `node` with `props` set: the node itself when none of them changes it,
-	// else a copy.  A prop that was non-enumerable on `node` stays so.
+	// else a copy that stands for the same node (see `_derivedFrom`).  A prop
+	// that was non-enumerable on `node` stays so.
 	_patched(node, props) {
 		let copy = null;
 		for (const [k, v] of Object.entries(props)) {
@@ -747,6 +805,7 @@ export class CodeGen {
 					enumerable: false,
 				});
 		}
+		if (copy) this._derivedFrom.set(copy, node);
 		return copy ?? node;
 	}
 
@@ -962,7 +1021,10 @@ export class CodeGen {
 			lhs: this._mapKeep(node.lhs, (l) => {
 				if (l.kind !== "Ident") return l;
 				const name = this._bindingName(l.name);
-				return name === l.name ? l : { ...l, name };
+				// `_patched`, not a bare spread: the renamed LHS keeps its
+				// derivation link to the checked original (and any non-enumerable
+				// props it carries).
+				return name === l.name ? l : this._patched(l, { name });
 			}),
 		});
 	}
@@ -2163,7 +2225,7 @@ export class CodeGen {
 		this._recoverOkInScope = false;
 		const isTarget = Boolean(fnNode?._isDeferTarget);
 		const forwards = isTarget && Boolean(fnNode._deferForward);
-		if (!forwards && (isTarget || hasDirectRecover(body))) {
+		if (!forwards && (isTarget || hasDirectRecover(body, this._typeInfo))) {
 			this.useHelper("panicRt");
 			this.line(
 				"const __recoverOk = __gopanic.armed; __gopanic.armed = false;",
@@ -2216,7 +2278,12 @@ export class CodeGen {
 			[...(this.checker?.boxedImports ?? [])].map((n) => jsBindingName(n)),
 		);
 		if (!this._unitBoxed) {
-			for (const n of boxedGlobalNames(program.decls)) boxed.add(n);
+			for (const n of boxedGlobalNames(
+				program.decls,
+				undefined,
+				this._typeInfo,
+			))
+				boxed.add(n);
 			return boxed;
 		}
 		for (const d of program.decls)
@@ -2253,25 +2320,31 @@ export class CodeGen {
 		into = this._boxedVars,
 		tpInto = this._boxedTypeParams,
 	) {
-		scanAddressTaken(node, into, boxKey, (n) => {
-			if (
-				n.kind === "Ident" &&
-				n._addressTaken &&
-				n._type?.kind === "typeParam"
-			) {
-				tpInto.set(boxKey(n), n._type.name);
-			}
-			if (n.kind === "CallExpr" && n.func?.kind === "SelectorExpr") {
-				const recv = n.func.expr;
+		scanAddressTaken(
+			node,
+			into,
+			boxKey,
+			(n) => {
 				if (
-					recv?.kind === "Ident" &&
-					this._namedPtrMethodOn(recv, n.func.field)
-				)
-					into.add(boxKey(recv));
-			}
-			if (n.kind === "FuncLit" && n.body && typeof n.body === "object")
-				this._coveredLitBodies.add(n.body);
-		});
+					n.kind === "Ident" &&
+					n._addressTaken &&
+					n._type?.kind === "typeParam"
+				) {
+					tpInto.set(boxKey(n), n._type.name);
+				}
+				if (n.kind === "CallExpr" && n.func?.kind === "SelectorExpr") {
+					const recv = n.func.expr;
+					if (
+						recv?.kind === "Ident" &&
+						this._namedPtrMethodOn(recv, n.func.field)
+					)
+						into.add(boxKey(recv));
+				}
+				if (n.kind === "FuncLit" && n.body && typeof n.body === "object")
+					this._coveredLitBodies.add(n.body);
+			},
+			this._typeInfo,
+		);
 		return into;
 	}
 

@@ -21,6 +21,7 @@ import {
 import { reachableStdlibDecls } from "../../../src/lower/reachability.js";
 import { forEachChild } from "../../../src/lower/walk.js";
 import { Parser } from "../../../src/parser/index.js";
+import { Info } from "../../../src/typechecker/info.js";
 import {
 	assert,
 	assertEqual,
@@ -29,6 +30,10 @@ import {
 	section,
 	test,
 } from "../helpers.js";
+
+// The rewrite tests pass an `Info` so the copy/lookup seams run exactly as in
+// a real link; the fixtures register nothing, so reads answer undefined.
+const linkInfo = new Info();
 
 // ── Source-map merging ───────────────────────────────────────
 
@@ -560,7 +565,7 @@ test("a selector carrying _genEntry becomes a call of the generated function", (
 		},
 		args: [],
 	};
-	lowerStdlibRefs({ kind: "Program", decls: [call] });
+	lowerStdlibRefs({ kind: "Program", decls: [call] }, linkInfo);
 	assertEqual(call.func.kind, "Ident");
 	assertEqual(call.func.name, "gfe_main_as_0");
 	assert(call.func.expr === undefined, "the package qualifier is dropped");
@@ -579,7 +584,7 @@ test("a stream method's receiver becomes the first argument", () => {
 		},
 		args: [{ kind: "Ident", name: "v" }],
 	};
-	lowerStdlibRefs(call);
+	lowerStdlibRefs(call, linkInfo);
 	assertEqual(call.func.name, "gfj_main_encode");
 	assert(call.args[0] === recv, "receiver first");
 	assertEqual(call.args.length, 2);
@@ -615,7 +620,7 @@ function assertReplacedIdent(original, replacement, name) {
 test("lowerStdlibRefs swaps a _stdName selector for an Ident in its parent slot", () => {
 	const original = sel({ _stdName: "cmp_Compare" });
 	const call = { kind: "CallExpr", func: original, args: [] };
-	lowerStdlibRefs(call);
+	lowerStdlibRefs(call, linkInfo);
 	assertReplacedIdent(original, call.func, "cmp_Compare");
 	assert(!("_stdName" in call.func), "consumed tag is dropped");
 });
@@ -623,7 +628,7 @@ test("lowerStdlibRefs swaps a _stdName selector for an Ident in its parent slot"
 test("lowerStdlibRefs swaps a _genEntry selector in an array slot", () => {
 	const original = sel({ _genEntry: "gfe_main_as_0" });
 	const list = [original];
-	lowerStdlibRefs(list);
+	lowerStdlibRefs(list, linkInfo);
 	assertReplacedIdent(original, list[0], "gfe_main_as_0");
 	assert(!("_genEntry" in list[0]), "consumed tag is dropped");
 });
@@ -636,7 +641,7 @@ test("lowerStdlibRefs swaps a json stream method selector and moves its receiver
 		_jsonStream: true,
 	});
 	const call = { kind: "CallExpr", func: original, args: [] };
-	lowerStdlibRefs({ kind: "Program", decls: [call] });
+	lowerStdlibRefs({ kind: "Program", decls: [call] }, linkInfo);
 	assertReplacedIdent(
 		{ ...original, expr: recv },
 		call.func,
@@ -650,7 +655,7 @@ test("lowerStdlibRefs swaps a json stream method selector and moves its receiver
 test("lowerStdlibRefs renames an existing Ident in place", () => {
 	const id = { kind: "Ident", name: "Compare", _stdName: "cmp_Compare" };
 	const call = { kind: "CallExpr", func: id, args: [] };
-	lowerStdlibRefs(call);
+	lowerStdlibRefs(call, linkInfo);
 	assert(call.func === id, "same node");
 	assertEqual(id.name, "cmp_Compare");
 });
@@ -661,7 +666,11 @@ test("dequalifyBundledRefs swaps a bundled-package selector for an Ident in its 
 		field: "Helper",
 	});
 	const call = { kind: "CallExpr", func: original, args: [] };
-	dequalifyBundledRefs({ kind: "Program", decls: [call] }, new Set(["pkg"]));
+	dequalifyBundledRefs(
+		{ kind: "Program", decls: [call] },
+		new Set(["pkg"]),
+		linkInfo,
+	);
 	assertReplacedIdent(original, call.func, "Helper");
 });
 
@@ -700,7 +709,7 @@ test("only the reached stdlib declarations are copied into the link", () => {
 		},
 	]);
 	const programs = [user, std];
-	const reached = reachableStdlibDecls([user], [std]);
+	const reached = reachableStdlibDecls([user], [std], linkInfo);
 	const preDropped = new Set();
 	const copies = copyLinkPrograms(programs, reached, true, preDropped);
 	assertEqual(reached.size, 1, "Println is the only reached stdlib decl");
@@ -751,7 +760,7 @@ test("a checked lazy body keeps its checked copy in the link", () => {
 		kind: "FuncDecl",
 		checked: true,
 	});
-	const reached = reachableStdlibDecls([user], [std]);
+	const reached = reachableStdlibDecls([user], [std], linkInfo);
 	assertEqual(ensured, 1, "the reach lazily checked the reached decl");
 	const copies = copyLinkPrograms([user, std], reached, true);
 	const fCopy = copies[1].decls.find((d) => d.name === "f");
@@ -793,7 +802,7 @@ test("lowerStdlibRefs rewrites a selector nested two slots deep through mapChild
 		func: { kind: "Ident", name: "use" },
 		args: [bin],
 	};
-	lowerStdlibRefs(call);
+	lowerStdlibRefs(call, linkInfo);
 	assertReplacedIdent(original, call.args[0].left, "cmp_Option");
 });
 
@@ -808,6 +817,6 @@ test("dequalifyBundledRefs rewrites a bundled selector nested in an array slot t
 		func: { kind: "Ident", name: "use" },
 		args: [list],
 	};
-	dequalifyBundledRefs(call, new Set(["pkg"]));
+	dequalifyBundledRefs(call, new Set(["pkg"]), linkInfo);
 	assertReplacedIdent(original, call.args[0].elements[0], "Helper");
 });

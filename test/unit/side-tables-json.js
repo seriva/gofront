@@ -49,11 +49,14 @@ function programFile(program) {
 }
 
 // One node's parity payload: its kind, its type printed the way Go prints it,
-// and its constant value, when it has them.
-function nodePayload(node) {
+// and its constant value, when it has them.  The type comes from the
+// package's `Info` side table when one is given, falling back to the node's
+// own `_type` annotation (the fallback drops in 01-prep/03 Task 9).
+function nodePayload(node, info) {
 	const payload = { kind: node.kind };
-	if (node._type !== undefined && node._type !== null) {
-		payload.type = typeStr(node._type);
+	const type = info?.typeOf(node) ?? node._type;
+	if (type !== undefined && type !== null) {
+		payload.type = typeStr(type);
 	}
 	const value = node._const ?? node._cconst ?? node._typedComplexConst;
 	if (value !== undefined && value !== null) {
@@ -70,12 +73,13 @@ function nodePayload(node) {
 // AST nodes (`typeof node.kind === "string"`) increment the per-file ordinal
 // and emit an entry; shared nodes are walked once (a `seen` set guards
 // cycles and aliases).
-function walkProgram(program, out) {
+function walkProgram(program, out, info) {
 	const ctx = {
 		file: programFile(program),
 		ordinal: 0,
 		out,
 		seen: new WeakSet(),
+		info,
 	};
 	walkValue(program, ctx);
 }
@@ -91,7 +95,10 @@ function walkValue(value, ctx) {
 	if (isOpaque(value)) return;
 	if (isAstNode(value)) {
 		ctx.ordinal++;
-		ctx.out[`${ctx.file}#${ctx.ordinal}:${value.kind}`] = nodePayload(value);
+		ctx.out[`${ctx.file}#${ctx.ordinal}:${value.kind}`] = nodePayload(
+			value,
+			ctx.info,
+		);
 	}
 	for (const key of Object.keys(value).sort()) {
 		if (!key.startsWith("_")) walkValue(value[key], ctx);
@@ -126,12 +133,16 @@ function sortDeep(value) {
 // across runs for the same side tables.
 export function serializeSideTables(sideTables) {
 	const packages = (sideTables ?? []).map((entry) => {
+		// `parsedPrograms` are the checked originals: their types come from
+		// `parsedInfo` (falling back to `info` for entries without one).
+		// `loweredPrograms` are the structural clones: their types come from
+		// the remapped `info`.
 		const parsed = {};
 		for (const program of entry?.parsedPrograms ?? [])
-			walkProgram(program, parsed);
+			walkProgram(program, parsed, entry?.parsedInfo ?? entry?.info);
 		const lowered = {};
 		for (const program of entry?.loweredPrograms ?? [])
-			walkProgram(program, lowered);
+			walkProgram(program, lowered, entry?.info);
 		return { pkgName: entry?.pkgName ?? null, parsed, lowered };
 	});
 	return JSON.stringify(sortDeep({ packages }), null, 2);

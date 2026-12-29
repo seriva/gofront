@@ -586,7 +586,12 @@ export class ExprsEmitter {
 	}
 
 	emitCompositeLit(lit) {
-		const addr = elidedAddressOf(lit, this.mod.checker);
+		const addr = elidedAddressOf(
+			lit,
+			this.mod.checker,
+			undefined,
+			this.mod.info,
+		);
 		if (addr) {
 			this._emitAddressOf(addr.operand);
 			return;

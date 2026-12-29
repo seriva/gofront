@@ -28,22 +28,26 @@ export function scanAddressTaken(
 	boxedVars = new Set(),
 	key = (ident) => ident.name,
 	visit = null,
+	info = null,
 ) {
 	if (!node || typeof node !== "object") return boxedVars;
 	if (Array.isArray(node)) {
-		for (const child of node) scanAddressTaken(child, boxedVars, key, visit);
+		for (const child of node)
+			scanAddressTaken(child, boxedVars, key, visit, info);
 		return boxedVars;
 	}
 	if (visit) visit(node);
 	// &x — the operand ident will have _addressTaken set by typechecker
 	if (node.kind === "Ident" && node._addressTaken) {
-		const t = node._type;
+		const t = info?.typeOf(node);
 		if (t && !isReferenceType(t)) {
 			boxedVars.add(key(node));
 		}
 	}
 	// Recurse into FuncLit too — closures may take address of outer vars
-	forEachChild(node, (child) => scanAddressTaken(child, boxedVars, key, visit));
+	forEachChild(node, (child) =>
+		scanAddressTaken(child, boxedVars, key, visit, info),
+	);
 	return boxedVars;
 }
 
@@ -56,21 +60,27 @@ function scanTemplAddressTaken(
 	node,
 	boxedVars = new Set(),
 	key = (ident) => ident.name,
+	info = null,
 ) {
 	if (!node || typeof node !== "object") return boxedVars;
 	if (Array.isArray(node)) {
-		for (const child of node) scanTemplAddressTaken(child, boxedVars, key);
+		for (const child of node)
+			scanTemplAddressTaken(child, boxedVars, key, info);
 		return boxedVars;
 	}
 	// &x — the operand ident will have _addressTaken set by typechecker
 	if (node.kind === "Ident" && node._addressTaken) {
-		const t = node._type;
+		const t = info?.typeOf(node);
 		if (t && !isReferenceType(t)) {
 			boxedVars.add(key(node));
 		}
 	}
-	forEachChild(node, (child) => scanTemplAddressTaken(child, boxedVars, key));
-	forEachTemplGo(node, (child) => scanTemplAddressTaken(child, boxedVars, key));
+	forEachChild(node, (child) =>
+		scanTemplAddressTaken(child, boxedVars, key, info),
+	);
+	forEachTemplGo(node, (child) =>
+		scanTemplAddressTaken(child, boxedVars, key, info),
+	);
 	return boxedVars;
 }
 
@@ -88,11 +98,11 @@ export function ptrRecvMethod(type, method) {
 // The variable `n` takes the address of by calling a pointer-receiver method
 // of its defined non-struct type (`x.M()`), or null.  A variable of another
 // package (`_importedVar`) is addressed through its own binding.
-function ptrRecvTarget(n) {
+function ptrRecvTarget(n, info = null) {
 	if (n.kind !== "CallExpr" || n.func?.kind !== "SelectorExpr") return null;
 	const recv = n.func.expr;
 	if (recv?.kind !== "Ident" || recv._importedVar) return null;
-	return ptrRecvMethod(recv._type, n.func.field) ? boxKey(recv) : null;
+	return ptrRecvMethod(info?.typeOf(recv), n.func.field) ? boxKey(recv) : null;
 }
 
 // Keys (see `boxKey`) of the variables `node` takes the address of, `x.M()` on a pointer
@@ -101,12 +111,12 @@ function ptrRecvTarget(n) {
 // (`scanTemplAddressTaken`'s reach), so a handler's `&x` or `x.M()` addresses
 // the variable like in a function body — a global a handler boxes is declared
 // boxed (`{ value: … }`) wherever `boxedGlobalNames` reads it.
-export function scanAddressedNames(node, into = new Set()) {
-	scanTemplAddressTaken(node, into, boxKey);
+export function scanAddressedNames(node, into = new Set(), info = null) {
+	scanTemplAddressTaken(node, into, boxKey, info);
 	const visit = (n) => {
 		if (!n || typeof n !== "object") return;
 		if (Array.isArray(n)) return n.forEach(visit);
-		const name = ptrRecvTarget(n);
+		const name = ptrRecvTarget(n, info);
 		if (name) into.add(name);
 		forEachChild(n, visit);
 		forEachTemplGo(n, visit);
@@ -118,13 +128,14 @@ export function scanAddressedNames(node, into = new Set()) {
 // The package-level variables of `decls` whose address is taken anywhere in
 // `scope` (default `decls`): they are declared boxed (`let X = { value: 1 }`),
 // so every reader, importers included, goes through `.value`.
-export function boxedGlobalNames(decls, scope = decls) {
+export function boxedGlobalNames(decls, scope = decls, info = null) {
 	const names = new Set();
 	for (const d of decls)
 		if (d.kind === "VarDecl")
 			for (const spec of d.decls) for (const n of spec.names) names.add(n);
 	const boxed = new Set();
 	if (names.size === 0) return boxed;
-	for (const n of scanAddressedNames(scope)) if (names.has(n)) boxed.add(n);
+	for (const n of scanAddressedNames(scope, undefined, info))
+		if (names.has(n)) boxed.add(n);
 	return boxed;
 }

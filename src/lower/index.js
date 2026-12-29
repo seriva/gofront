@@ -51,24 +51,24 @@ export {
  * Runs the per-function analyses for `d` and records them in `res`.  Also
  * used for synthesized functions (the package-level initializer).
  */
-export function lowerFunction(res, d) {
+export function lowerFunction(res, d, info = null) {
 	if (!d.body) return;
 	// Defer ownership first: a defer in a range-over-func loop body registers
 	// on the enclosing function, and the yield closures capture the owner's
 	// defer cell (see src/lower/functions.js).
-	markDeferOwnersForDecl(d, res.iterCtx);
-	const boxed = scanAddressTaken(d.body, new Set());
+	markDeferOwnersForDecl(d, res.iterCtx, info);
+	const boxed = scanAddressTaken(d.body, new Set(), undefined, undefined, info);
 	res.boxedVars.set(d, boxed);
-	res.ownership.set(d, new OwnershipContext(d.body));
+	res.ownership.set(d, new OwnershipContext(d.body, info));
 	res.functions.set(d, {
 		hasDefer: hasDefer(d.body, d),
 		namedReturns: extractNamedReturns(d),
 	});
-	res.captures.set(d, analyzeCaptures(d, res.iterCtx));
+	res.captures.set(d, analyzeCaptures(d, res.iterCtx, info));
 
 	const escapingParams = new Set();
 	for (const p of d.params ?? []) {
-		if (p.name && p.name !== "_" && paramEscapes(d.body, p.name)) {
+		if (p.name && p.name !== "_" && paramEscapes(d.body, p.name, info)) {
 			escapingParams.add(p.name);
 		}
 	}
@@ -79,20 +79,25 @@ export function lowerFunction(res, d) {
  * Runs lowering analyses across an AST or collection of programs, returning side-tables.
  * @param {Object} programOrPrograms
  * @param {Object} checker
+ * @param {Object} [info] the checker's `Info` side tables (defaults to `checker.info`)
  * @returns {LowerResult}
  */
-export function lower(programOrPrograms, checker = null) {
+export function lower(
+	programOrPrograms,
+	checker = null,
+	info = checker?.info ?? null,
+) {
 	const res = new LowerResult();
 	const programs = Array.isArray(programOrPrograms)
 		? programOrPrograms
 		: [programOrPrograms];
 
-	lowerBuiltinValues(programs);
-	splitForwardedTuples(programs);
-	normalizeDefers(programs);
-	lowerEmbeds(programs);
+	lowerBuiltinValues(programs, info);
+	splitForwardedTuples(programs, info);
+	normalizeDefers(programs, null, info);
+	lowerEmbeds(programs, info);
 
-	res.elemAddrTaken = programs.some((p) => takesElementAddress(p?.decls));
+	res.elemAddrTaken = programs.some((p) => takesElementAddress(p?.decls, info));
 
 	// 1. Aggregate methods across all files in the package
 	const methodMap = new Map();
@@ -112,7 +117,7 @@ export function lower(programOrPrograms, checker = null) {
 
 		for (const d of program.decls) {
 			if (d.kind === "FuncDecl" || d.kind === "MethodDecl") {
-				lowerFunction(res, d);
+				lowerFunction(res, d, info);
 			}
 		}
 
@@ -130,7 +135,7 @@ export function lower(programOrPrograms, checker = null) {
 
 	// 3. Compute package-level global analysis
 	const { neverAssignedGlobals, initPathFunctions, cachedGlobalsByFunc } =
-		computeGlobalAnalysis(programs, checker);
+		computeGlobalAnalysis(programs, checker, info);
 	res.neverAssignedGlobals = neverAssignedGlobals;
 	res.initPathFunctions = initPathFunctions;
 	res.cachedGlobalsByFunc = cachedGlobalsByFunc;
@@ -191,29 +196,34 @@ function markDone(programs, done) {
  */
 export function prepareLoweredPrograms(
 	programs,
-	{ strict = false, context = null, checker = null } = {},
+	{
+		strict = false,
+		context = null,
+		checker = null,
+		info = checker?.info ?? null,
+	} = {},
 ) {
 	const shared = pendingPrograms(programs, lowered);
 	if (shared) {
-		lowerBuiltinValues(shared);
-		splitForwardedTuples(shared);
-		normalizeDefers(shared, context);
-		lowerEmbeds(shared);
+		lowerBuiltinValues(shared, info);
+		splitForwardedTuples(shared, info);
+		normalizeDefers(shared, context, info);
+		lowerEmbeds(shared, info);
 		// Slice ownership marks for the JS backend's in-place appends (see
 		// src/lower/ownership.js); they ride along with the unit, so code
 		// generation only reads them.
 		for (const p of shared)
 			for (const d of p?.decls ?? [])
 				if (d.kind === "FuncDecl" || d.kind === "MethodDecl")
-					markSliceOwnership(d, checker);
+					markSliceOwnership(d, checker, info);
 		markDone(shared, lowered);
 	}
 	if (!strict) return;
 	const marks = pendingPrograms(programs, strictLowered);
 	if (!marks) return;
 	for (const p of marks) {
-		markInBoundsIndexes(p);
-		markRedundantNilChecks(p, (d) => comparesToNil(d.body, d.recvName));
+		markInBoundsIndexes(p, info);
+		markRedundantNilChecks(p, (d) => comparesToNil(d.body, d.recvName), info);
 	}
 	markDone(marks, strictLowered);
 }

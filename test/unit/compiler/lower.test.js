@@ -41,7 +41,7 @@ function parseSnippet(code) {
 // ── Captures Analysis ────────────────────────────────────────
 
 test("lower/captures: detects read-only variable capture", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 func main() {
 	x := 42
 	f := func() int {
@@ -51,7 +51,7 @@ func main() {
 }
 `);
 	const fn = ast.decls.find((d) => d.name === "main");
-	const analysis = analyzeCaptures(fn);
+	const analysis = analyzeCaptures(fn, undefined, checker.info);
 	assert.strictEqual(analysis.capturesByClosure.size, 1);
 	const captured = [...analysis.capturesByClosure.values()][0];
 	assert.ok(captured.has("x"));
@@ -59,7 +59,7 @@ func main() {
 });
 
 test("lower/captures: detects mutated variable captured in closure", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 func main() {
 	count := 0
 	inc := func() {
@@ -69,7 +69,7 @@ func main() {
 }
 `);
 	const fn = ast.decls.find((d) => d.name === "main");
-	const analysis = analyzeCaptures(fn);
+	const analysis = analyzeCaptures(fn, undefined, checker.info);
 	assert.strictEqual(analysis.capturesByClosure.size, 1);
 	const captured = [...analysis.capturesByClosure.values()][0];
 	assert.ok(captured.has("count"));
@@ -77,7 +77,7 @@ func main() {
 });
 
 test("lower/captures: detects variable mutated in outer scope after closure creation", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 func main() {
 	x := 10
 	f := func() int { return x }
@@ -86,14 +86,102 @@ func main() {
 }
 `);
 	const fn = ast.decls.find((d) => d.name === "main");
-	const analysis = analyzeCaptures(fn);
+	const analysis = analyzeCaptures(fn, undefined, checker.info);
 	assert.ok(analysis.mutatedCaptures.has("x"));
+});
+
+test("lower/captures: detects iterator range via info when _isIterator/_yieldParams are absent", () => {
+	const { ast, checker } = parseSnippet(`
+func iter(yield func(int) bool) { yield(1) }
+func main() int {
+	sum := 0
+	for v := range iter {
+		sum += v
+	}
+	return sum
+}
+`);
+	const fn = ast.decls.find((d) => d.name === "main");
+	const forStmt = fn.body.stmts.find((s) => s.kind === "ForStmt");
+	const rangeExpr = forStmt.init.rhs[0];
+	delete rangeExpr._isIterator;
+	delete rangeExpr._yieldParams;
+	const analysis = analyzeCaptures(fn, { iterStateCounter: 0 }, checker.info);
+	assert.strictEqual(analysis.capturesByClosure.size, 1);
+	const captured = [...analysis.capturesByClosure.values()][0];
+	assert.ok(captured.has("sum"));
+	assert.ok(analysis.mutatedCaptures.has("sum"));
+});
+
+test("lower/captures: registers memoized yield closure and assign ident in info when iterator has return", () => {
+	const { ast, checker } = parseSnippet(`
+func iter(yield func(int) bool) { yield(1) }
+func find() int {
+	var v int
+	for v = range iter {
+		return v
+	}
+	return 0
+}
+func nested() func() int {
+	return func() int {
+		var v int
+		for v = range iter {
+			return v
+		}
+		return 0
+	}
+}
+`);
+	for (const fnName of ["find", "nested"]) {
+		const fn = ast.decls.find((d) => d.name === fnName);
+		const forStmt = findNodes(fn.body, (n) => n.kind === "ForStmt")[0];
+		const rangeExpr = forStmt.init.rhs[0];
+		delete rangeExpr._isIterator;
+		delete rangeExpr._yieldParams;
+		analyzeCaptures(fn, { iterStateCounter: 0 }, checker.info);
+		assert.ok(forStmt._yieldFuncLit, `${fnName}: yield FuncLit created`);
+		assert.ok(
+			checker.info.typeOf(forStmt._yieldFuncLit),
+			`${fnName}: yield FuncLit registered in info`,
+		);
+		const assignStmt = forStmt._yieldFuncLit.body.stmts[0];
+		assert.strictEqual(assignStmt.kind, "AssignStmt");
+		const assignIdent = assignStmt.rhs[0];
+		assert.deepStrictEqual(
+			checker.info.typeOf(assignIdent),
+			{ kind: "basic", name: "int" },
+			`${fnName}: yield assign ident registered in info`,
+		);
+	}
+});
+
+test("lower/functions: normalizeDefers registers spread-copied innerCall in info", () => {
+	const { ast, checker } = parseSnippet(`
+func work(x int) int { return x }
+func main() {
+	defer work(1)
+}
+`);
+	const fn = ast.decls.find((d) => d.name === "main");
+	const origCall = fn.body.stmts[0].call;
+	const origType = checker.info.typeOf(origCall);
+	assert.ok(origType, "original call has type in info");
+	normalizeDefers([ast], null, checker.info);
+	const deferStmt = fn.body.stmts.find((s) => s.kind === "DeferStmt");
+	const innerCall = deferStmt.call.func.body.stmts[0].expr;
+	assert.notStrictEqual(innerCall, origCall, "innerCall is a spread copy");
+	assert.strictEqual(
+		checker.info.typeOf(innerCall),
+		origType,
+		"innerCall is registered in info with original call type",
+	);
 });
 
 // ── Escape Analysis (Boundary Rules) ────────────────────────
 
 test("lower/escape: in-place mutations do not escape", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 type Vec struct { X, Y float64 }
 func Update(v *Vec) {
 	v.X = 10
@@ -101,24 +189,24 @@ func Update(v *Vec) {
 }
 `);
 	const fn = ast.decls.find((d) => d.name === "Update");
-	const escapes = paramEscapes(fn.body, "v");
+	const escapes = paramEscapes(fn.body, "v", checker.info);
 	assert.strictEqual(escapes, false);
 });
 
 test("lower/escape: returning pointer is flagged as escaping", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 type Vec struct { X, Y float64 }
 func PassThrough(v *Vec) *Vec {
 	return v
 }
 `);
 	const fn = ast.decls.find((d) => d.name === "PassThrough");
-	const escapes = paramEscapes(fn.body, "v");
+	const escapes = paramEscapes(fn.body, "v", checker.info);
 	assert.strictEqual(escapes, true);
 });
 
 test("lower/escape: storing pointer into struct field escapes", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 type Vec struct { X, Y float64 }
 type Holder struct { P *Vec }
 func Store(h *Holder, v *Vec) {
@@ -126,24 +214,24 @@ func Store(h *Holder, v *Vec) {
 }
 `);
 	const fn = ast.decls.find((d) => d.name === "Store");
-	const escapes = paramEscapes(fn.body, "v");
+	const escapes = paramEscapes(fn.body, "v", checker.info);
 	assert.strictEqual(escapes, true);
 });
 
 test("lower/escape: appending pointer to slice escapes", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 type Vec struct { X, Y float64 }
 func Collect(list []*Vec, v *Vec) {
 	list = append(list, v)
 }
 `);
 	const fn = ast.decls.find((d) => d.name === "Collect");
-	const escapes = paramEscapes(fn.body, "v");
+	const escapes = paramEscapes(fn.body, "v", checker.info);
 	assert.strictEqual(escapes, true);
 });
 
 test("lower/escape: capturing pointer in escaping closure escapes", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 type Vec struct { X, Y float64 }
 func DeferUse(v *Vec) func() {
 	return func() {
@@ -152,14 +240,14 @@ func DeferUse(v *Vec) func() {
 }
 `);
 	const fn = ast.decls.find((d) => d.name === "DeferUse");
-	const escapes = paramEscapes(fn.body, "v");
+	const escapes = paramEscapes(fn.body, "v", checker.info);
 	assert.strictEqual(escapes, true);
 });
 
 // ── Boxing Analysis ──────────────────────────────────────────
 
 test("lower/boxing: scalar address taken is marked for boxing", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 func main() {
 	a := 10
 	p := &a
@@ -167,12 +255,18 @@ func main() {
 }
 `);
 	const fn = ast.decls.find((d) => d.name === "main");
-	const boxed = scanAddressTaken(fn.body);
+	const boxed = scanAddressTaken(
+		fn.body,
+		new Set(),
+		undefined,
+		undefined,
+		checker.info,
+	);
 	assert.ok(boxed.has("a"));
 });
 
 test("lower/boxing: struct pointer does not box the struct variable itself", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 type Point struct { X, Y int }
 func main() {
 	pt := Point{X: 1, Y: 2}
@@ -181,7 +275,13 @@ func main() {
 }
 `);
 	const fn = ast.decls.find((d) => d.name === "main");
-	const boxed = scanAddressTaken(fn.body);
+	const boxed = scanAddressTaken(
+		fn.body,
+		new Set(),
+		undefined,
+		undefined,
+		checker.info,
+	);
 	assert.strictEqual(boxed.has("pt"), false);
 });
 
@@ -207,7 +307,7 @@ function findNodes(body, pred) {
 }
 
 test("lower/boxing: a hooked scanAddressTaken visits every node once", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 func main() {
 	x := 1
 	arr := []int{1, 2, 3}
@@ -229,6 +329,7 @@ func main() {
 		new Set(),
 		undefined,
 		() => visits++,
+		checker.info,
 	);
 	let expected = 0;
 	findNodes(fn.body, () => {
@@ -237,7 +338,13 @@ func main() {
 	});
 	assert.strictEqual(visits, expected);
 	// The hook changes nothing about the boxed set.
-	const plain = scanAddressTaken(fn.body);
+	const plain = scanAddressTaken(
+		fn.body,
+		new Set(),
+		undefined,
+		undefined,
+		checker.info,
+	);
 	assert.deepStrictEqual([...hooked], [...plain]);
 });
 
@@ -251,6 +358,10 @@ func take[T any](t T) {
 }
 `);
 	const fn = tp.ast.decls.find((d) => d.name === "take");
+	gen._typeInfo = {
+		typeOf: (n) => tp.checker.info.typeOf(n),
+		setType: () => {},
+	};
 	const into = new Set();
 	const tpInto = new Map();
 	gen._scanAddressTaken(fn.body, into, tpInto);
@@ -276,6 +387,10 @@ func main() {
 }
 `);
 	const mainFn = ptr.ast.decls.find((d) => d.name === "main");
+	gen._typeInfo = {
+		typeOf: (n) => ptr.checker.info.typeOf(n),
+		setType: () => {},
+	};
 	const recvInto = new Set();
 	gen._scanAddressTaken(mainFn.body, recvInto, new Map());
 	const calls = findNodes(
@@ -291,43 +406,43 @@ func main() {
 });
 
 test("lower/escape: returning scalar field does not escape", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 type Vec struct { X, Y float64 }
 func GetX(v *Vec) float64 {
 	return v.X
 }
 `);
 	const fn = ast.decls.find((d) => d.name === "GetX");
-	const escapes = paramEscapes(fn.body, "v");
+	const escapes = paramEscapes(fn.body, "v", checker.info);
 	assert.strictEqual(escapes, false);
 });
 
 test("lower/escape: copying struct field does not escape", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 type Vec struct { X, Y float64 }
 func CopyField(v *Vec, other *Vec) {
 	other.X = v.X
 }
 `);
 	const fn = ast.decls.find((d) => d.name === "CopyField");
-	const escapes = paramEscapes(fn.body, "v");
+	const escapes = paramEscapes(fn.body, "v", checker.info);
 	assert.strictEqual(escapes, false);
 });
 
 test("lower/escape: returning interior pointer &v.X escapes", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 type Vec struct { X, Y float64 }
 func GetPtr(v *Vec) *float64 {
 	return &v.X
 }
 `);
 	const fn = ast.decls.find((d) => d.name === "GetPtr");
-	const escapes = paramEscapes(fn.body, "v");
+	const escapes = paramEscapes(fn.body, "v", checker.info);
 	assert.strictEqual(escapes, true);
 });
 
 test("lower/escape: assigning to package global escapes", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 type Vec struct { X, Y float64 }
 var GlobalVec *Vec
 func Retain(v *Vec) {
@@ -335,12 +450,12 @@ func Retain(v *Vec) {
 }
 `);
 	const fn = ast.decls.find((d) => d.name === "Retain");
-	const escapes = paramEscapes(fn.body, "v");
+	const escapes = paramEscapes(fn.body, "v", checker.info);
 	assert.strictEqual(escapes, true);
 });
 
 test("lower/escape: returning via local alias escapes", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 type Vec struct { X, Y float64 }
 func Alias(v *Vec) *Vec {
 	tmp := v
@@ -348,12 +463,12 @@ func Alias(v *Vec) *Vec {
 }
 `);
 	const fn = ast.decls.find((d) => d.name === "Alias");
-	const escapes = paramEscapes(fn.body, "v");
+	const escapes = paramEscapes(fn.body, "v", checker.info);
 	assert.strictEqual(escapes, true);
 });
 
 test("lower/escape: returning via composite literal escapes", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 type Vec struct { X, Y float64 }
 type Holder struct { P *Vec }
 func Wrap(v *Vec) *Holder {
@@ -361,14 +476,14 @@ func Wrap(v *Vec) *Holder {
 }
 `);
 	const fn = ast.decls.find((d) => d.name === "Wrap");
-	const escapes = paramEscapes(fn.body, "v");
+	const escapes = paramEscapes(fn.body, "v", checker.info);
 	assert.strictEqual(escapes, true);
 });
 
 // ── Captures Scoping Edge Cases ──────────────────────────────
 
 test("lower/captures: nested closure captures from intermediate scope", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 func outer() {
 	a := 1
 	_ = func() {
@@ -381,7 +496,7 @@ func outer() {
 }
 `);
 	const fn = ast.decls.find((d) => d.name === "outer");
-	const analysis = analyzeCaptures(fn);
+	const analysis = analyzeCaptures(fn, undefined, checker.info);
 	assert.strictEqual(analysis.capturesByClosure.size, 2);
 
 	// Find the innermost closure
@@ -394,7 +509,7 @@ func outer() {
 });
 
 test("lower/captures: method receiver is captured and tracked for mutation", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 type Counter struct { val int }
 func (c *Counter) Step() func() {
 	return func() {
@@ -403,7 +518,7 @@ func (c *Counter) Step() func() {
 }
 `);
 	const fn = ast.decls.find((d) => d.name === "Step");
-	const analysis = analyzeCaptures(fn);
+	const analysis = analyzeCaptures(fn, undefined, checker.info);
 	assert.strictEqual(analysis.capturesByClosure.size, 1);
 	const captured = [...analysis.capturesByClosure.values()][0];
 	assert.ok(captured.has("c"));
@@ -411,7 +526,7 @@ func (c *Counter) Step() func() {
 });
 
 test("lower/captures: struct literal field does not trigger false capture", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 type Point struct { X, Y int }
 func check() {
 	X := 100
@@ -423,7 +538,7 @@ func check() {
 }
 `);
 	const fn = ast.decls.find((d) => d.name === "check");
-	const analysis = analyzeCaptures(fn);
+	const analysis = analyzeCaptures(fn, undefined, checker.info);
 	const captured = [...analysis.capturesByClosure.values()][0];
 	assert.strictEqual(captured.has("X"), false);
 	assert.strictEqual(analysis.mutatedCaptures.has("X"), false);
@@ -597,9 +712,9 @@ function lowerTempNames(ast) {
 }
 
 function runDeferAndForward() {
-	const { ast } = parseSnippet(COUNTER_SRC);
-	normalizeDefers(ast);
-	splitForwardedTuples(ast);
+	const { ast, checker } = parseSnippet(COUNTER_SRC);
+	normalizeDefers(ast, null, checker.info);
+	splitForwardedTuples(ast, checker.info);
 	return lowerTempNames(ast);
 }
 
@@ -627,7 +742,7 @@ test("lower: defer and forward temp names are identical across fresh runs, also 
 			},
 		],
 	};
-	assert.throws(() => normalizeDefers(bad));
+	assert.throws(() => normalizeDefers(bad, null, new Info()));
 	assert.deepStrictEqual(runDeferAndForward(), first);
 	assert.deepStrictEqual(runDeferAndForward(), first);
 });
@@ -680,17 +795,20 @@ test("lower/range: iterator state names come from the lower() call, not module s
 });
 
 test("lower/range: getOrCreateIteratorFuncLit without a context only serves memoized loops", () => {
-	const { ast } = parseSnippet(ITER_SRC);
+	const { ast, checker } = parseSnippet(ITER_SRC);
 	const main = ast.decls.find((d) => d.name === "main");
 	const loop = main.body.stmts.find((s) => s.kind === "ForStmt");
 	assert.throws(
-		() => rangeMod.getOrCreateIteratorFuncLit(loop),
+		() => rangeMod.getOrCreateIteratorFuncLit(loop, undefined, checker.info),
 		/internal compiler error: iterator state counter/,
 	);
 	const ctx = { iterStateCounter: 0 };
-	const lit = rangeMod.getOrCreateIteratorFuncLit(loop, ctx);
+	const lit = rangeMod.getOrCreateIteratorFuncLit(loop, ctx, checker.info);
 	assert.strictEqual(loop._iterStateName, "__iterState$1");
-	assert.strictEqual(rangeMod.getOrCreateIteratorFuncLit(loop), lit);
+	assert.strictEqual(
+		rangeMod.getOrCreateIteratorFuncLit(loop, undefined, checker.info),
+		lit,
+	);
 });
 
 test("lower/range: a func literal in a package initializer gets its own iterator state name", async () => {
@@ -864,7 +982,7 @@ func main() { _ = f; _ = s }
 });
 
 test("lower/prepare: a unit prepared without strict is still prepared strictly later", () => {
-	const { ast } = parseSnippet(`
+	const { ast, checker } = parseSnippet(`
 func main() {
 	xs := []int{1, 2}
 	for i := range xs { _ = xs[i] }
@@ -877,12 +995,12 @@ func main() {
 			if (v && typeof v === "object") find(v, out);
 		return out;
 	};
-	prepareLoweredPrograms([ast], { strict: false });
+	prepareLoweredPrograms([ast], { strict: false, checker });
 	assert.ok(
 		find(ast).every((e) => !e._inBounds),
 		"no strict marks yet",
 	);
-	prepareLoweredPrograms([ast], { strict: true });
+	prepareLoweredPrograms([ast], { strict: true, checker });
 	assert.ok(
 		find(ast).some((e) => e._inBounds),
 		"strict marks added",

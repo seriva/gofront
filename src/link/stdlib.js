@@ -211,18 +211,25 @@ function installLazyBodies(programs, checker) {
 			decl._ensure = () => {
 				if (result !== undefined) return result;
 				result = null; // a body that reaches itself is in progress
-				checked = cloneAst(decl);
+				// `seen` records the stored decl → checked copy pairs; the
+				// package's `Info` table answers the copy from then on.  The
+				// stdlib checker's `info` stays mutable (see
+				// `freezeStdlibPackage`, which never reaches it).
+				const seen = new Map();
+				checked = cloneAst(decl, {}, seen);
 				delete checked._ensure;
 				delete checked._checked;
+				checker.info.remapInPlace(seen);
 				const before = checker.errors.length;
 				checker.checkBody(checked, decl);
 				// A body that failed its check is not lowered: the build reports
 				// the failure and emits nothing from it.
 				if (checker.errors.length === before) {
-					lowerStdlibRefs(checked);
+					lowerStdlibRefs(checked, checker.info);
 					prepareLoweredPrograms([{ decls: [checked] }], {
 						strict: true,
 						context: programs,
+						checker,
 					});
 				}
 				const errors = checker.errors.slice(before);
@@ -372,7 +379,7 @@ function buildStdlibPackage(importPath, dir, options, deps, v) {
 		v.target,
 	);
 	throwStdlibErrors(checker.checkAll(programs));
-	lowerStdlibRefs(programs);
+	lowerStdlibRefs(programs, checker.info);
 	installLazyBodies(programs, checker);
 	// Function bodies are checked (and lowered) lazily, on their own copies; the
 	// rest of the package is checked now and lowered before it is stored.
@@ -383,13 +390,13 @@ function buildStdlibPackage(importPath, dir, options, deps, v) {
 				(d) => d.kind !== "FuncDecl" && d.kind !== "MethodDecl",
 			),
 		})),
-		{ strict: true },
+		{ strict: true, checker },
 	);
 
 	// A user reference to a member checks the bodies it reaches, so a type
 	// error in the standard library surfaces at the call.  Failures from other
 	// packages' bodies surface when the output is assembled.
-	const reach = new StdlibReach(programs);
+	const reach = new StdlibReach(programs, checker.info);
 	const jsOnly =
 		v.variant === "shared" ? stdlibJsOnlyNames(dir, deps) : new Set();
 	const namespace = stdlibNamespace(checker, info, jsOnly);
@@ -424,6 +431,9 @@ function buildStdlibPackage(importPath, dir, options, deps, v) {
 			target: "both",
 			programs,
 			types: checker.types,
+			// The package's side-table home: the WASM link merges it into the
+			// linked module's `Info` (see `linkWasmUnits`).
+			info: checker.info,
 			bundledPackages: new Set(),
 		},
 	};
@@ -567,9 +577,18 @@ function spliceStdlibJs(merged, options) {
 	const keys = new Set(pkgs.map((pkg) => pkg.key));
 	const emitted = (pkg) =>
 		pkg.key.endsWith("#shared") ? !keys.has(pkg.importPath) : true;
+	const emittedPkgs = pkgs.filter(emitted);
+	// Each emitted stdlib program answers its own package's checked `Info`, so
+	// the reachability walk reads types off the right package's side tables.
+	const infoOf = new Map(
+		emittedPkgs.flatMap((pkg) =>
+			pkg.unit.programs.map((p) => [p, pkg.checker.info]),
+		),
+	);
 	const reach = reachOfBuild(
 		options,
-		pkgs.filter(emitted).flatMap((pkg) => pkg.unit.programs),
+		emittedPkgs.flatMap((pkg) => pkg.unit.programs),
+		{ infoOf },
 	);
 	// A package compiled before its importer cannot see the importer's
 	// element addresses: the build's decide whole-element slice stores.
@@ -635,12 +654,17 @@ function spliceStdlibJs(merged, options) {
 // packages `stdlibPrograms`; a reached body that fails its (lazy) check throws.
 // `options.userUnits` lists the local packages compiled so far; `prune: false`
 // roots all of their code instead of what the entry package reaches.
-export function reachOfBuild(options, stdlibPrograms, { prune = true } = {}) {
+export function reachOfBuild(
+	options,
+	stdlibPrograms,
+	{ prune = true, infoOf = null } = {},
+) {
 	const reach = new BuildReach(stdlibPrograms, options.userUnits, {
 		entry: options.rootKey,
 		isTest: options.isTest ?? false,
 		roots: options.jsRoots,
 		prune,
+		infoOf,
 	});
 	if (reach.failures.length > 0) throw new Error(reach.failures[0]);
 	return reach;

@@ -29,33 +29,47 @@ function returnTypeNode(t) {
 	return typeToTypeNode(t);
 }
 
-function ident(name, type, at) {
-	return { kind: "Ident", name, _type: type, _line: at._line, _col: at._col };
+function ident(name, type, at, info) {
+	const node = {
+		kind: "Ident",
+		name,
+		_type: type,
+		_line: at._line,
+		_col: at._col,
+	};
+	info?.setType(node, type);
+	return node;
 }
 
 // `recv.M(args)` for the method expression `sel` (type `func(recv, …)`).
-function methodCall(sel, recvExpr, args, fnType) {
+function methodCall(sel, recvExpr, args, fnType, info) {
 	const result = fnType.returns?.[0];
-	return {
-		kind: "CallExpr",
-		func: {
-			kind: "SelectorExpr",
-			expr: recvExpr,
-			field: sel.field,
-			_type: {
-				kind: "func",
-				params: fnType.params.slice(1),
-				returns: fnType.returns,
-				variadic: fnType.variadic,
-			},
-			_line: sel._line,
-			_col: sel._col,
-		},
-		args,
-		_type: noResult(result) ? { kind: "basic", name: "void" } : result,
+	const selType = {
+		kind: "func",
+		params: fnType.params.slice(1),
+		returns: fnType.returns,
+		variadic: fnType.variadic,
+	};
+	const func = {
+		kind: "SelectorExpr",
+		expr: recvExpr,
+		field: sel.field,
+		_type: selType,
 		_line: sel._line,
 		_col: sel._col,
 	};
+	info?.setType(func, selType);
+	const callType = noResult(result) ? { kind: "basic", name: "void" } : result;
+	const call = {
+		kind: "CallExpr",
+		func,
+		args,
+		_type: callType,
+		_line: sel._line,
+		_col: sel._col,
+	};
+	info?.setType(call, callType);
+	return call;
 }
 
 // Each method value's outer literal gets its own receiver name: captures are
@@ -63,8 +77,13 @@ function methodCall(sel, recvExpr, args, fnType) {
 // function must not share `recv$`. The counter lives on the per-call `ctx`
 // ({ recvCounter }) created by desugarMethodExprs.
 
-function forwardingFuncLit(sel, recvName = "recv$") {
-	const fnType = sel._type;
+function forwardingFuncLit(
+	sel,
+	recvName = "recv$",
+	info = null,
+	fnTypeOverride = null,
+) {
+	const fnType = fnTypeOverride ?? info?.typeOf(sel) ?? sel._type;
 	const [recvType, ...paramTypes] = fnType.params;
 	const params = [
 		{ name: recvName, type: typeToTypeNode(recvType) },
@@ -75,16 +94,22 @@ function forwardingFuncLit(sel, recvName = "recv$") {
 		})),
 	];
 	const args = paramTypes.map((t, i) => {
-		const a = ident(`a$${i}`, t, sel);
+		const a = ident(`a$${i}`, t, sel, info);
 		if (fnType.variadic && i === paramTypes.length - 1) a._spread = true;
 		return a;
 	});
-	const call = methodCall(sel, ident(recvName, recvType, sel), args, fnType);
+	const call = methodCall(
+		sel,
+		ident(recvName, recvType, sel, info),
+		args,
+		fnType,
+		info,
+	);
 	const result = fnType.returns?.[0];
 	const stmts = noResult(result)
 		? [{ kind: "ExprStmt", expr: call }]
 		: [{ kind: "ReturnStmt", values: [call] }];
-	return {
+	const lit = {
 		kind: "FuncLit",
 		params,
 		returnType: returnTypeNode(result),
@@ -93,15 +118,17 @@ function forwardingFuncLit(sel, recvName = "recv$") {
 		_line: sel._line,
 		_col: sel._col,
 	};
+	info?.setType(lit, fnType);
+	return lit;
 }
 
 function isInterfaceRecv(t) {
 	return (t?.underlying ?? t)?.kind === "interface";
 }
 
-function methodValueLit(sel, ctx) {
-	const fnType = sel._type;
-	let recvType = sel.expr._type;
+function methodValueLit(sel, ctx, info) {
+	const fnType = info?.typeOf(sel) ?? sel._type;
+	let recvType = info?.typeOf(sel.expr) ?? sel.expr._type;
 	let recvArg = sel.expr;
 	if (fnType._ptrRecv && recvType?.kind !== "pointer") {
 		recvType = { kind: "pointer", base: recvType };
@@ -113,6 +140,7 @@ function methodValueLit(sel, ctx) {
 			_line: sel._line,
 			_col: sel._col,
 		};
+		info?.setType(recvArg, recvType);
 	} else if (
 		sel._derefRecv &&
 		!sel._typeParamRecv &&
@@ -128,103 +156,118 @@ function methodValueLit(sel, ctx) {
 			_line: sel._line,
 			_col: sel._col,
 		};
+		info?.setType(recvArg, recvType);
 	}
 	const params = fnType.params ?? [];
 	const recvName = `recv$${ctx.recvCounter++}`;
-	const inner = forwardingFuncLit(
-		{
-			...sel,
-			_type: { ...fnType, params: [recvType, ...params] },
-		},
-		recvName,
-	);
+	const inner = forwardingFuncLit(sel, recvName, info, {
+		...fnType,
+		params: [recvType, ...params],
+	});
 	// The receiver is the outer parameter; the inner literal takes the rest.
 	inner.params = inner.params.slice(1);
 	inner._type = fnType;
+	info?.setType(inner, fnType);
 	const outerType = { kind: "func", params: [recvType], returns: [fnType] };
-	return {
-		kind: "CallExpr",
-		func: {
-			kind: "FuncLit",
-			params: [{ name: recvName, type: typeToTypeNode(recvType) }],
-			returnType: typeToTypeNode(fnType),
-			body: {
-				kind: "Block",
-				stmts: [
-					// A method value on a nil interface panics when it is
-					// evaluated, not when it is called.
-					...(isInterfaceRecv(recvType)
-						? [{ kind: "NilCheckStmt", expr: ident(recvName, recvType, sel) }]
-						: []),
-					{ kind: "ReturnStmt", values: [inner] },
-				],
-			},
-			_type: outerType,
-			_line: sel._line,
-			_col: sel._col,
+	const outerFunc = {
+		kind: "FuncLit",
+		params: [{ name: recvName, type: typeToTypeNode(recvType) }],
+		returnType: typeToTypeNode(fnType),
+		body: {
+			kind: "Block",
+			stmts: [
+				// A method value on a nil interface panics when it is
+				// evaluated, not when it is called.
+				...(isInterfaceRecv(recvType)
+					? [
+							{
+								kind: "NilCheckStmt",
+								expr: ident(recvName, recvType, sel, info),
+							},
+						]
+					: []),
+				{ kind: "ReturnStmt", values: [inner] },
+			],
 		},
+		_type: outerType,
+		_line: sel._line,
+		_col: sel._col,
+	};
+	info?.setType(outerFunc, outerType);
+	const outerCall = {
+		kind: "CallExpr",
+		func: outerFunc,
 		args: [recvArg],
 		_type: fnType,
 		_line: sel._line,
 		_col: sel._col,
 	};
+	info?.setType(outerCall, fnType);
+	return outerCall;
 }
 
 // `(*T).M(nil)`: the checker leaves the bare `nil` untyped, but the call
 // `nil.M()` needs the receiver type to find `M`.
-function typedNilReceiver(recv, recvType) {
-	return recv?.kind === "BasicLit" && recv.litKind === "NIL"
-		? { ...recv, _type: recvType }
-		: recv;
+function typedNilReceiver(recv, recvType, info) {
+	if (recv?.kind === "BasicLit" && recv.litKind === "NIL") {
+		const typed = { ...recv, _type: recvType };
+		info?.setType(typed, recvType);
+		return typed;
+	}
+	return recv;
 }
 
-function rewriteMethods(node, isCallee, ctx) {
-	if (node?.kind === "SelectorExpr" && node._isMethodExpr && node._type)
-		return forwardingFuncLit(node);
+function rewriteMethods(node, isCallee, ctx, info) {
+	const nodeType = info?.typeOf(node) ?? node?._type;
+	if (node?.kind === "SelectorExpr" && node._isMethodExpr && nodeType)
+		return forwardingFuncLit(node, "recv$", info);
 	if (
 		node?.kind === "SelectorExpr" &&
 		node._isMethodValue &&
-		node._type?.kind === "func" &&
+		nodeType?.kind === "func" &&
 		!isCallee
 	)
-		return methodValueLit(node, ctx);
+		return methodValueLit(node, ctx, info);
+	const funcType = info?.typeOf(node?.func) ?? node?.func?._type;
 	if (
 		node?.kind === "CallExpr" &&
 		node.func?.kind === "SelectorExpr" &&
 		node.func._isMethodExpr &&
-		node.func._type &&
+		funcType &&
 		node.args?.length > 0 &&
 		!node._multiForward
 	) {
 		const [recv, ...rest] = node.args;
 		const call = methodCall(
 			node.func,
-			typedNilReceiver(recv, node.func._type.params[0]),
+			typedNilReceiver(recv, funcType.params[0], info),
 			rest,
-			node.func._type,
+			funcType,
+			info,
 		);
-		call._type = node._type;
+		call._type = nodeType;
+		info?.setType(call, nodeType);
 		return call;
 	}
 	return null;
 }
 
 /** Rewrites method expressions in place; true if anything changed. */
-export function desugarMethodExprs(node) {
-	return desugar(node, { recvCounter: 0 });
+export function desugarMethodExprs(node, info = null) {
+	return desugar(node, { recvCounter: 0 }, info);
 }
 
-function desugar(node, ctx) {
+function desugar(node, ctx, info) {
 	if (!node || typeof node !== "object") return false;
 	let changed = false;
 	if (Array.isArray(node)) {
 		for (let i = 0; i < node.length; i++) {
-			const r = rewriteMethods(node[i], undefined, ctx);
+			const r = rewriteMethods(node[i], undefined, ctx, info);
 			if (r) {
 				node[i] = r;
 				changed = true;
 			}
-			changed = desugar(node[i], ctx) || changed;
+			changed = desugar(node[i], ctx, info) || changed;
 		}
 		return changed;
 	}
@@ -233,11 +276,12 @@ function desugar(node, ctx) {
 			child,
 			node.kind === "CallExpr" && key === "func",
 			ctx,
+			info,
 		);
 		if (r) changed = true;
 		// The replacement is desugared before `mapChildren` assigns it, so the
 		// assigned node is already desugared like the old in-place rewrite.
-		changed = desugar(r ?? child, ctx) || changed;
+		changed = desugar(r ?? child, ctx, info) || changed;
 		return r ?? child;
 	});
 	return changed;
