@@ -77,6 +77,18 @@ function promotedSelectorBase(sel, info = null) {
 
 const shallowCopy = (node, props) => ({ ...node, ...props });
 
+function copyWithInfo(copy, info) {
+	if (!info) return copy;
+	return (node, props) => {
+		const out = copy(node, props);
+		const t = info.typeOf(node);
+		if (out && t !== undefined && info.typeOf(out) === undefined) {
+			info.setType(out, t);
+		}
+		return out;
+	};
+}
+
 // `lhs` with each target operand slot (`node[key]`, along the `expr` and
 // `operand` chains; an index is a leaf) replaced by `slot(node, key,
 // operand)`, and each target node by `after(node)`.  Undefined keeps the
@@ -115,12 +127,13 @@ function mapLhsTargets(
  * (`copy(node, props)`); the AST is never written.
  */
 export function expandPromotedLhs(lhs, copy = shallowCopy, info = null) {
+	const copyNode = copyWithInfo(copy, info);
 	return mapLhsTargets(lhs, {
-		copy,
+		copy: copyNode,
 		after: (n) => {
 			if (n.kind !== "SelectorExpr" || n._isMethodExpr) return n;
 			const base = promotedSelectorBase(n, info);
-			return base ? copy(n, { expr: base }) : n;
+			return base ? copyNode(n, { expr: base }) : n;
 		},
 	});
 }
@@ -161,9 +174,9 @@ export function expandPromotedLhsSelectors(lhs, info = null) {
  * replaced, copying the targets on the path to each (`copy(node, props)`).
  * The AST is never written.
  */
-export function bindLhsOperands(lhs, bound, copy = shallowCopy) {
+export function bindLhsOperands(lhs, bound, copy = shallowCopy, info = null) {
 	return mapLhsTargets(lhs, {
-		copy,
+		copy: copyWithInfo(copy, info),
 		slot: (n, key) => bound.get(n)?.get(key),
 	});
 }
