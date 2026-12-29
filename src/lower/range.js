@@ -3,7 +3,10 @@
 
 import { isNumeric, iteratorYieldParams } from "../typechecker/types.js";
 
-export function isIteratorRangeFor(stmt) {
+// `_info` is scaffolding for the `_type` read migration (01-prep/02 Task 10);
+// no call in this leaf accepts it yet, so it stays underscore-prefixed until
+// that task reads it.
+export function isIteratorRangeFor(stmt, _info = null) {
 	if (stmt?.kind !== "ForStmt") return false;
 	const rangeExpr =
 		stmt.cond?.kind === "RangeExpr" ? stmt.cond : stmt.init?.rhs?.[0];
@@ -40,14 +43,14 @@ function buildYieldParamsAndAssignments(lhs, yieldTypes, isAssign) {
 // `ctx` is the owning `lower()` call's `{ iterStateCounter }`, which numbers
 // its iterator state variables from 1 so a build's names do not depend on the
 // compiles before it. Backend callers pass none: they only read the memo.
-export function getOrCreateIteratorFuncLit(stmt, ctx) {
+export function getOrCreateIteratorFuncLit(stmt, ctx, info = null) {
 	if (stmt._yieldFuncLit) return stmt._yieldFuncLit;
 
 	const rangeExpr =
 		stmt.cond?.kind === "RangeExpr" ? stmt.cond : stmt.init?.rhs?.[0];
 	const iterType = rangeExpr?.expr?._type;
-	const info = iteratorYieldParams(iterType);
-	const yieldTypes = rangeExpr?._yieldParams ?? info?.yieldParams ?? [];
+	const yieldInfo = iteratorYieldParams(iterType);
+	const yieldTypes = rangeExpr?._yieldParams ?? yieldInfo?.yieldParams ?? [];
 
 	if (!stmt._iterStateName) {
 		if (!ctx)
@@ -63,6 +66,7 @@ export function getOrCreateIteratorFuncLit(stmt, ctx) {
 		lhs,
 		yieldTypes,
 		isAssign,
+		info,
 	);
 
 	const rawStmts = stmt.body?.stmts ?? stmt.body?.list ?? [];

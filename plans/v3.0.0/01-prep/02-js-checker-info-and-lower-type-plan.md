@@ -147,7 +147,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; after `01-prep/01` PR #487 merge
 
 ### Cross-Layer `info` Parameter Threading (Exact Signature Tables)
 
-- [ ] Task 7: Thread optional `info` / `infoOf` through `src/lower/` entry points and `src/compiler.js` / `src/link/stdlib.js` callers (scaffolding only)
+- [x] Task 7: Thread optional `info` / `infoOf` through `src/lower/` entry points and `src/compiler.js` / `src/link/stdlib.js` callers (scaffolding only)
   - Files: `src/lower/index.js`, `src/lower/assign-order.js`, `src/lower/bounds.js`, `src/lower/boxing.js`, `src/lower/captures.js`, `src/lower/escape.js`, `src/lower/escapes.js`, `src/lower/functions.js`, `src/lower/gen-types.js`, `src/lower/globals.js`, `src/lower/ownership.js`, `src/lower/range.js`, `src/lower/reachability.js`, `src/compiler.js`, `src/link/stdlib.js`
   - Spec:
     - Pure mechanical param-threading pass — do NOT change any `._type` reads/writes in this task.

@@ -220,8 +220,9 @@ function indexStdlib(stdlibPrograms) {
 // declarations.  Failed
 // declarations are listed in `failures`.
 export class StdlibReach {
-	constructor(stdlibPrograms) {
+	constructor(stdlibPrograms, infoOf = null) {
 		this.programs = stdlibPrograms;
+		this.infoOf = infoOf;
 		const { byName, methods, inits } = indexStdlib(stdlibPrograms);
 		this.byName = byName;
 		this.methods = methods;
@@ -241,11 +242,11 @@ export class StdlibReach {
 	}
 
 	// Adds `rootNodes` (AST that is emitted) and closes over what they use.
-	add(rootNodes) {
+	add(rootNodes, infoOf = this.infoOf) {
 		const roots = new Set();
 		const sels = [];
 		const known = this._selections();
-		collectTopRefs(rootNodes, roots, this.fields, sels);
+		collectTopRefs(rootNodes, roots, this.fields, sels, infoOf);
 		this._selectAll(sels);
 		for (const n of roots) this._name(n);
 		// A reference to something already reached leaves the closure as it was.
@@ -346,8 +347,12 @@ export class StdlibReach {
  * kept when anything else in that program is reached.  A reached body that
  * fails its (lazy) check throws.
  */
-export function reachableStdlibDecls(rootPrograms, stdlibPrograms) {
-	const reach = new StdlibReach(stdlibPrograms);
+export function reachableStdlibDecls(
+	rootPrograms,
+	stdlibPrograms,
+	infoOf = null,
+) {
+	const reach = new StdlibReach(stdlibPrograms, infoOf);
 	reach.add(rootPrograms);
 	if (reach.failures.length > 0) throw new Error(reach.failures[0]);
 	return reach.reached;
@@ -489,9 +494,9 @@ export class BuildReach extends StdlibReach {
 	constructor(
 		stdlibPrograms,
 		units,
-		{ entry, isTest = false, prune = true, roots = [] },
+		{ entry, isTest = false, prune = true, roots = [], infoOf = null },
 	) {
-		super(stdlibPrograms);
+		super(stdlibPrograms, infoOf);
 		this.entry = entry;
 		this.extraRoots = roots;
 		this.isTest = isTest;

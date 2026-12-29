@@ -13,23 +13,29 @@ import { forEachChild, someChild } from "./walk.js";
  *
  * @param {Array<Object>} programs
  * @param {Object} [_checker]
+ * @param {Object} [info] the `Info` side tables; defaults to `_checker.info`
  * @returns {{ neverAssignedGlobals: Set<string>, initPathFunctions: Set<string>, cachedGlobalsByFunc: Map<Object, Array<string>> }}
  */
-export function computeGlobalAnalysis(programs, _checker = null) {
+export function computeGlobalAnalysis(
+	programs,
+	_checker = null,
+	info = _checker?.info ?? null,
+) {
 	const progs = Array.isArray(programs) ? programs : [programs];
-	const packageGlobals = collectPackageGlobals(progs);
-	const reassigned = collectReassigned(progs, packageGlobals);
+	const packageGlobals = collectPackageGlobals(progs, info);
+	const reassigned = collectReassigned(progs, packageGlobals, info);
 
 	const neverAssignedGlobals = new Set();
 	for (const g of packageGlobals) {
 		if (!reassigned.has(g)) neverAssignedGlobals.add(g);
 	}
 
-	const initPathFunctions = buildInitPathFunctions(progs);
+	const initPathFunctions = buildInitPathFunctions(progs, info);
 	const cachedGlobalsByFunc = buildCachedGlobalsMap(
 		progs,
 		neverAssignedGlobals,
 		initPathFunctions,
+		info,
 	);
 
 	return { neverAssignedGlobals, initPathFunctions, cachedGlobalsByFunc };
@@ -49,7 +55,7 @@ export function computeGlobalAnalysis(programs, _checker = null) {
  *
  * @param {Array<Object>|Object} programs
  */
-export function lowerEmbeds(programs) {
+export function lowerEmbeds(programs, _info = null) {
 	const progs = Array.isArray(programs) ? programs : [programs];
 	for (const p of progs) {
 		for (const d of p?.decls ?? []) {

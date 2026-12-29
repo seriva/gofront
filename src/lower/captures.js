@@ -25,10 +25,10 @@ export class CaptureAnalysis {
 /**
  * Finds all variable declarations in a block or list of statements.
  */
-export function collectDeclaredNames(node, names = new Set()) {
+export function collectDeclaredNames(node, names = new Set(), info = null) {
 	if (!node || typeof node !== "object") return names;
 	if (Array.isArray(node)) {
-		for (const item of node) collectDeclaredNames(item, names);
+		for (const item of node) collectDeclaredNames(item, names, info);
 		return names;
 	}
 
@@ -45,9 +45,9 @@ export function collectDeclaredNames(node, names = new Set()) {
 	}
 
 	// Do not descend into nested functions when collecting local declarations
-	if (node.kind === "FuncLit" || isIteratorRangeFor(node)) return names;
+	if (node.kind === "FuncLit" || isIteratorRangeFor(node, info)) return names;
 
-	forEachChild(node, (child) => collectDeclaredNames(child, names));
+	forEachChild(node, (child) => collectDeclaredNames(child, names, info));
 	return names;
 }
 
@@ -128,7 +128,11 @@ export function namedReturnSlotName(r, index) {
  * @param {{ iterStateCounter: number }} [ctx] the owning lower() call's counter
  * @returns {CaptureAnalysis}
  */
-export function analyzeCaptures(fnDecl, ctx = { iterStateCounter: 0 }) {
+export function analyzeCaptures(
+	fnDecl,
+	ctx = { iterStateCounter: 0 },
+	info = null,
+) {
 	const result = new CaptureAnalysis();
 	if (!fnDecl?.body) return result;
 
@@ -149,10 +153,10 @@ export function analyzeCaptures(fnDecl, ctx = { iterStateCounter: 0 }) {
 	}
 
 	// Fast pre-collected set of all mutated variables in the entire function
-	const mutatedVars = collectMutatedVars(fnDecl.body);
+	const mutatedVars = collectMutatedVars(fnDecl.body, new Set(), false, info);
 
 	const handleIteratorRange = (node, scopeStack, enclosingFn) => {
-		const funcLit = getOrCreateIteratorFuncLit(node, ctx);
+		const funcLit = getOrCreateIteratorFuncLit(node, ctx, info);
 		if (node._iterStateName) {
 			scopeStack[scopeStack.length - 1].add(node._iterStateName);
 			result.mutatedCaptures.add(node._iterStateName);
@@ -218,6 +222,7 @@ export function analyzeCaptures(fnDecl, ctx = { iterStateCounter: 0 }) {
 			[paramScope],
 			new Set(),
 			refTypes,
+			info,
 		);
 		const captured = new Set();
 		const capturedTypes = new Map();
@@ -323,7 +328,7 @@ export function analyzeCaptures(fnDecl, ctx = { iterStateCounter: 0 }) {
  * Conservative by name.  Only these need a fresh copy per iteration; the
  * others stay plain locals.
  */
-export function loopVarsCapturedInLoop(stmt) {
+export function loopVarsCapturedInLoop(stmt, info = null) {
 	const out = new Set();
 	if (stmt?.init?.kind !== "DefineStmt") return out;
 	const names = new Set(
@@ -350,7 +355,7 @@ export function loopVarsCapturedInLoop(stmt) {
 	};
 	const loop = [stmt.cond, stmt.post, stmt.body];
 	walk(loop, false);
-	for (const name of collectMutatedVars(loop, new Set(), true))
+	for (const name of collectMutatedVars(loop, new Set(), true, info))
 		if (names.has(name)) out.add(name);
 	return out;
 }

@@ -396,7 +396,7 @@ function buildStdlibPackage(importPath, dir, options, deps, v) {
 	// A user reference to a member checks the bodies it reaches, so a type
 	// error in the standard library surfaces at the call.  Failures from other
 	// packages' bodies surface when the output is assembled.
-	const reach = new StdlibReach(programs);
+	const reach = new StdlibReach(programs, checker.info);
 	const jsOnly =
 		v.variant === "shared" ? stdlibJsOnlyNames(dir, deps) : new Set();
 	const namespace = stdlibNamespace(checker, info, jsOnly);
@@ -577,9 +577,18 @@ function spliceStdlibJs(merged, options) {
 	const keys = new Set(pkgs.map((pkg) => pkg.key));
 	const emitted = (pkg) =>
 		pkg.key.endsWith("#shared") ? !keys.has(pkg.importPath) : true;
+	const emittedPkgs = pkgs.filter(emitted);
+	// Each emitted stdlib program answers its own package's checked `Info`, so
+	// the reachability walk reads types off the right package's side tables.
+	const infoOf = new Map(
+		emittedPkgs.flatMap((pkg) =>
+			pkg.unit.programs.map((p) => [p, pkg.checker.info]),
+		),
+	);
 	const reach = reachOfBuild(
 		options,
-		pkgs.filter(emitted).flatMap((pkg) => pkg.unit.programs),
+		emittedPkgs.flatMap((pkg) => pkg.unit.programs),
+		{ infoOf },
 	);
 	// A package compiled before its importer cannot see the importer's
 	// element addresses: the build's decide whole-element slice stores.
@@ -645,12 +654,17 @@ function spliceStdlibJs(merged, options) {
 // packages `stdlibPrograms`; a reached body that fails its (lazy) check throws.
 // `options.userUnits` lists the local packages compiled so far; `prune: false`
 // roots all of their code instead of what the entry package reaches.
-export function reachOfBuild(options, stdlibPrograms, { prune = true } = {}) {
+export function reachOfBuild(
+	options,
+	stdlibPrograms,
+	{ prune = true, infoOf = null } = {},
+) {
 	const reach = new BuildReach(stdlibPrograms, options.userUnits, {
 		entry: options.rootKey,
 		isTest: options.isTest ?? false,
 		roots: options.jsRoots,
 		prune,
+		infoOf,
 	});
 	if (reach.failures.length > 0) throw new Error(reach.failures[0]);
 	return reach;

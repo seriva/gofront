@@ -112,12 +112,12 @@ function mapLhsTargets(
  * overwrites it.  The nodes on the path to an expanded selector are copies
  * (`copy(node, props)`); the AST is never written.
  */
-export function expandPromotedLhs(lhs, copy = shallowCopy) {
+export function expandPromotedLhs(lhs, copy = shallowCopy, info = null) {
 	return mapLhsTargets(lhs, {
 		copy,
 		after: (n) => {
 			if (n.kind !== "SelectorExpr" || n._isMethodExpr) return n;
-			const base = promotedSelectorBase(n);
+			const base = promotedSelectorBase(n, info);
 			return base ? copy(n, { expr: base }) : n;
 		},
 	});
@@ -128,7 +128,7 @@ export function expandPromotedLhs(lhs, copy = shallowCopy) {
  * `expandPromotedLhs` does, for a backend that works on its own copy of the
  * AST. Returns a restore callback.
  */
-export function expandPromotedLhsSelectors(lhs) {
+export function expandPromotedLhsSelectors(lhs, info = null) {
 	const undo = [];
 	const walk = (n) => {
 		const cur = unwrapParen(n);
@@ -138,7 +138,7 @@ export function expandPromotedLhsSelectors(lhs) {
 			if (key !== "index") walk(cur[key]);
 		}
 		if (cur.kind === "SelectorExpr" && !cur._isMethodExpr) {
-			const base = promotedSelectorBase(cur);
+			const base = promotedSelectorBase(cur, info);
 			if (base) {
 				undo.push([cur, "expr", cur.expr]);
 				cur.expr = base;
@@ -215,6 +215,7 @@ export function lhsOperandBinds(
 		isConst,
 		isAggregate,
 	},
+	info = null,
 ) {
 	if (lhs.length < 2 && !single) return [];
 	const ordered =
@@ -242,7 +243,7 @@ export function lhsOperandBinds(
 		const aliasAll = state.deref || state.aggregateWrite;
 		if (n.kind === "Ident" && assigned.has(n.name)) return true;
 		if (n.kind === "SelectorExpr" && !n._isMethodExpr) {
-			if (aliasAll || selectorTouchesFields(n, state.fields)) return true;
+			if (aliasAll || selectorTouchesFields(n, state.fields, info)) return true;
 		}
 		if (n.kind === "IndexExpr" && (state.element || aliasAll)) return true;
 		if (isDerefNode(n) && aliasAll) return true;
@@ -261,7 +262,7 @@ export function lhsOperandBinds(
 			(typeof descendChains === "function" && descendChains(operand))) &&
 			(key === "expr" || key === "operand") &&
 			!mentions(operand) &&
-			isLhsChainBase(operand));
+			isLhsChainBase(operand, info));
 	const binds = [];
 	const visit = (l) => {
 		const cur = unwrapParen(l);

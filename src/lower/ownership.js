@@ -29,9 +29,10 @@ function isElementPath(e) {
 // True when `node` contains `&xs[i]` (or `&xs[i].f`), or slices an array
 // element (`xs[i][:]`): some code may then hold a pointer to an element, so a
 // whole-element store must write into it.
-export function takesElementAddress(node) {
+export function takesElementAddress(node, info = null) {
 	if (!node || typeof node !== "object") return false;
-	if (Array.isArray(node)) return node.some(takesElementAddress);
+	if (Array.isArray(node))
+		return node.some((n) => takesElementAddress(n, info));
 	if (
 		node.kind === "UnaryExpr" &&
 		node.op === "&" &&
@@ -44,7 +45,7 @@ export function takesElementAddress(node) {
 		isElementPath(node.expr)
 	)
 		return true;
-	return someChild(node, takesElementAddress);
+	return someChild(node, (c) => takesElementAddress(c, info));
 }
 
 // The key `elementAddressTypes` records for element type `t`: its printed
@@ -61,10 +62,10 @@ export function elementTypeKey(t) {
 // element on the way included (`&xs[i][j]` records the types of `xs[i]` and
 // `xs[i][j]`), added to `out`: a whole-value store into an element of such a
 // type must write into it.
-export function elementAddressTypes(node, out = new Set()) {
+export function elementAddressTypes(node, out = new Set(), info = null) {
 	if (!node || typeof node !== "object") return out;
 	if (Array.isArray(node)) {
-		for (const n of node) elementAddressTypes(n, out);
+		for (const n of node) elementAddressTypes(n, out, info);
 		return out;
 	}
 	const path =
@@ -78,7 +79,7 @@ export function elementAddressTypes(node, out = new Set()) {
 			if (e.kind === "IndexExpr") out.add(elementTypeKey(e._type));
 			else if (e.kind !== "SelectorExpr" && e.kind !== "ParenExpr") break;
 		}
-	forEachChild(node, (c) => elementAddressTypes(c, out));
+	forEachChild(node, (c) => elementAddressTypes(c, out, info));
 	return out;
 }
 
@@ -118,10 +119,10 @@ function isArrayTyped(t) {
 }
 
 // True when `node` may modify (or take the address of) the value held by variable `name`.
-export function nodeMutatesVar(node, name, addrOnly = false) {
+export function nodeMutatesVar(node, name, addrOnly = false, info = null) {
 	if (!node || typeof node !== "object") return false;
 	if (Array.isArray(node))
-		return node.some((n) => nodeMutatesVar(n, name, addrOnly));
+		return node.some((n) => nodeMutatesVar(n, name, addrOnly, info));
 	if (
 		node.kind === "UnaryExpr" &&
 		node.op === "&" &&
@@ -130,7 +131,9 @@ export function nodeMutatesVar(node, name, addrOnly = false) {
 		return true;
 	if (addrOnly && implicitAddrRoot(node) === name) return true;
 	if (!addrOnly && nodeWritesVar(node, name)) return true;
-	return someChild(node, (child) => nodeMutatesVar(child, name, addrOnly));
+	return someChild(node, (child) =>
+		nodeMutatesVar(child, name, addrOnly, info),
+	);
 }
 
 // Single-pass collector of all mutated or address-taken variables in an AST node.
@@ -139,10 +142,11 @@ export function collectMutatedVars(
 	node,
 	mutated = new Set(),
 	addrOnly = false,
+	info = null,
 ) {
 	if (!node || typeof node !== "object") return mutated;
 	if (Array.isArray(node)) {
-		for (const item of node) collectMutatedVars(item, mutated, addrOnly);
+		for (const item of node) collectMutatedVars(item, mutated, addrOnly, info);
 		return mutated;
 	}
 
@@ -173,22 +177,30 @@ export function collectMutatedVars(
 		}
 	}
 
-	forEachChild(node, (child) => collectMutatedVars(child, mutated, addrOnly));
+	forEachChild(node, (child) =>
+		collectMutatedVars(child, mutated, addrOnly, info),
+	);
 	return mutated;
 }
 
-export function fnMutates(body, name, addrOnly = false, cache = null) {
+export function fnMutates(
+	body,
+	name,
+	addrOnly = false,
+	cache = null,
+	info = null,
+) {
 	if (!body) return true;
 	if (cache) {
 		const setKey = addrOnly ? "&*" : "*";
 		let set = cache.get(setKey);
 		if (!set) {
-			set = collectMutatedVars(body, new Set(), addrOnly);
+			set = collectMutatedVars(body, new Set(), addrOnly, info);
 			cache.set(setKey, set);
 		}
 		return set.has(name);
 	}
-	return nodeMutatesVar(body, name, addrOnly);
+	return nodeMutatesVar(body, name, addrOnly, info);
 }
 
 // True when `body` declares a variable `name` with `:=` or `var` at its top
@@ -221,12 +233,12 @@ function collectClosureMutatedVars(node, mutated = new Set()) {
 	return mutated;
 }
 
-export function closureMutates(body, name, cache = null) {
+export function closureMutates(body, name, cache = null, info = null) {
 	if (!body) return false;
 	if (cache) {
 		let set = cache.get("λ*");
 		if (!set) {
-			set = collectClosureMutatedVars(body, new Set());
+			set = collectClosureMutatedVars(body, new Set(), info);
 			cache.set("λ*", set);
 		}
 		return set.has(name);
@@ -235,20 +247,22 @@ export function closureMutates(body, name, cache = null) {
 	const walk = (node) => {
 		if (!node || typeof node !== "object") return false;
 		if (Array.isArray(node)) return node.some(walk);
-		if (node.kind === "FuncLit") return nodeMutatesVar(node.body, name);
+		if (node.kind === "FuncLit")
+			return nodeMutatesVar(node.body, name, false, info);
 		return someChild(node, walk);
 	};
 	return walk(body);
 }
 
 export class OwnershipContext {
-	constructor(body) {
+	constructor(body, info = null) {
 		this.body = body;
+		this.info = info;
 		this.mut = new Map();
 	}
 
 	fnMutates(name, addrOnly = false) {
-		return fnMutates(this.body, name, addrOnly, this.mut);
+		return fnMutates(this.body, name, addrOnly, this.mut, this.info);
 	}
 }
 /**
@@ -258,13 +272,21 @@ export class OwnershipContext {
  * too.  `scopes` is the stack of name sets visible inside the literal;
  * `types` receives the type of the first reference to each free name.
  */
-export function collectReferencedNames(node, scopes, refs = new Set(), types) {
+export function collectReferencedNames(
+	node,
+	scopes,
+	refs = new Set(),
+	types,
+	info = null,
+) {
 	if (!node || typeof node !== "object") return refs;
 	if (Array.isArray(node)) {
-		for (const item of node) collectReferencedNames(item, scopes, refs, types);
+		for (const item of node)
+			collectReferencedNames(item, scopes, refs, types, info);
 		return refs;
 	}
-	const walk = (child) => collectReferencedNames(child, scopes, refs, types);
+	const walk = (child) =>
+		collectReferencedNames(child, scopes, refs, types, info);
 	const scoped = (fn) => {
 		scopes.push(new Set());
 		fn();
@@ -374,7 +396,7 @@ export function collectReferencedNames(node, scopes, refs = new Set(), types) {
 // declares (a parameter or a local) shadows and does not count; a nested
 // literal's free names are also free names of its enclosing literal, so the
 // literals directly in the body cover every closure in it.
-export function closureRefers(body, name) {
+export function closureRefers(body, name, info = null) {
 	if (!body || !name || name === "_") return false;
 	let found = false;
 	const walk = (node) => {
@@ -384,7 +406,16 @@ export function closureRefers(body, name) {
 			return;
 		}
 		if (node.kind === "FuncLit") {
-			if (collectReferencedNames(node, [new Set()]).has(name)) found = true;
+			if (
+				collectReferencedNames(
+					node,
+					[new Set()],
+					undefined,
+					undefined,
+					info,
+				).has(name)
+			)
+				found = true;
 			return;
 		}
 		forEachChild(node, walk);
@@ -897,7 +928,11 @@ function collectForPerIterUses(body, counts) {
 	return perIter;
 }
 
-export function markSliceOwnership(fnDecl, checker = null) {
+export function markSliceOwnership(
+	fnDecl,
+	checker = null,
+	info = checker?.info ?? null,
+) {
 	const marks = {
 		ownable: new Set(),
 		setSites: new Set(),
@@ -906,7 +941,13 @@ export function markSliceOwnership(fnDecl, checker = null) {
 	if (!fnDecl?.body) return marks;
 
 	const { counts, types, namedResults, forInit } = collectFuncDecls(fnDecl);
-	const addrTaken = scanAddressTaken(fnDecl.body);
+	const addrTaken = scanAddressTaken(
+		fnDecl.body,
+		undefined,
+		undefined,
+		undefined,
+		info,
+	);
 	const perIter = collectForPerIterUses(fnDecl.body, counts);
 
 	for (const [name, count] of counts) {
@@ -915,7 +956,7 @@ export function markSliceOwnership(fnDecl, checker = null) {
 			!forInit.has(name) &&
 			!addrTaken.has(name) &&
 			!perIter.has(name) &&
-			!closureRefers(fnDecl.body, name) &&
+			!closureRefers(fnDecl.body, name, info) &&
 			isSliceType(types.get(name), checker)
 		) {
 			marks.ownable.add(name);

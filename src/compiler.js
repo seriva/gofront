@@ -1671,7 +1671,11 @@ function compileOwnUnit(ctx) {
 	// The in-place lowering passes run here, once, before the unit is stored
 	// (and possibly frozen); code generation only reads the result.
 	const isStrict = Boolean(options.strict || pkgTarget === "both");
-	prepareLoweredPrograms(rootPrograms, { strict: isStrict, checker });
+	prepareLoweredPrograms(rootPrograms, {
+		strict: isStrict,
+		checker,
+		info: loweredInfo,
+	});
 	// Freeze again after lowering so code generation cannot write to the AST.
 	freezeAstIfEnabled(rootPrograms);
 	// Side-table shells (v3.0.0 scaffolding): empty today, filled by the
@@ -1699,6 +1703,8 @@ function compileOwnUnit(ctx) {
 	// what its importers read through `.value`.
 	const boxedGlobals = boxedGlobalNames(
 		programs.filter((p) => p !== driver).flatMap((p) => p.decls),
+		undefined,
+		checker.info,
 	);
 	const emitter =
 		emitTarget === "wasm"
@@ -1734,11 +1740,15 @@ function compileOwnUnit(ctx) {
 		warnings: [...checker.warnings],
 		elemAddrTaken:
 			checker.depElemAddrTaken === true ||
-			programs.some((p) => takesElementAddress(p.decls)),
+			programs.some((p) => takesElementAddress(p.decls, checker.info)),
 		// The element types whose elements this package points into (the
 		// linker joins every package's: `elementAddressTypes`).
 		elemAddrTypes: [
-			...elementAddressTypes(programs.map((p) => p.decls)),
+			...elementAddressTypes(
+				programs.map((p) => p.decls),
+				undefined,
+				checker.info,
+			),
 		].sort(),
 		fmtKinds: [
 			...new Set([

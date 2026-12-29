@@ -181,23 +181,27 @@ export function importsFor(qualifiers) {
 // the type of every expression (`expr`), the static type of every value
 // converted to an interface (`boxed`) and the package's declared named types
 // (`declared`, node null).
-export function collectProgramTypes(programs, checker) {
+export function collectProgramTypes(programs, checker, infoOf = null) {
 	const found = [];
 	for (const p of programs)
-		walkNodes(p.decls, (node) => {
-			for (const a of node._typeArgs ?? [])
-				found.push({ type: defaultType(a), node, via: "typeArg" });
-			if (node._type)
-				found.push({ type: defaultType(node._type), node, via: "expr" });
-			if (node._ifaceSrc)
-				found.push({ type: defaultType(node._ifaceSrc), node, via: "boxed" });
-			// A multi-value call forwarded into interfaces (`return f()`,
-			// `g(f())`) keeps one mark holder per element until lowering
-			// splits it.
-			for (const h of node._fwdIface ?? [])
-				if (h?._ifaceSrc)
-					found.push({ type: defaultType(h._ifaceSrc), node, via: "boxed" });
-		});
+		walkNodes(
+			p.decls,
+			(node) => {
+				for (const a of node._typeArgs ?? [])
+					found.push({ type: defaultType(a), node, via: "typeArg" });
+				if (node._type)
+					found.push({ type: defaultType(node._type), node, via: "expr" });
+				if (node._ifaceSrc)
+					found.push({ type: defaultType(node._ifaceSrc), node, via: "boxed" });
+				// A multi-value call forwarded into interfaces (`return f()`,
+				// `g(f())`) keeps one mark holder per element until lowering
+				// splits it.
+				for (const h of node._fwdIface ?? [])
+					if (h?._ifaceSrc)
+						found.push({ type: defaultType(h._ifaceSrc), node, via: "boxed" });
+			},
+			infoOf,
+		);
 	for (const [name, t] of checker.types) {
 		if (t?.kind !== "named" || t.name !== name) continue;
 		if (name.includes(".") || name.includes("$$")) continue;

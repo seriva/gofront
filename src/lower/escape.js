@@ -56,12 +56,12 @@ function evaluatesToPointer(expr, targetNames) {
  * @param {string} paramName Name of the parameter to check
  * @returns {boolean} True if param escapes/is retained, false if only used locally in-place
  */
-export function paramEscapes(body, paramName) {
+export function paramEscapes(body, paramName, info = null) {
 	if (!body || !paramName || paramName === "_") return false;
 
 	const aliases = new Set([paramName]);
 	const localNames = new Set([paramName]);
-	collectDeclaredNames(body, localNames);
+	collectDeclaredNames(body, localNames, info);
 
 	let escapes = false;
 

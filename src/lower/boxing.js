@@ -28,10 +28,12 @@ export function scanAddressTaken(
 	boxedVars = new Set(),
 	key = (ident) => ident.name,
 	visit = null,
+	info = null,
 ) {
 	if (!node || typeof node !== "object") return boxedVars;
 	if (Array.isArray(node)) {
-		for (const child of node) scanAddressTaken(child, boxedVars, key, visit);
+		for (const child of node)
+			scanAddressTaken(child, boxedVars, key, visit, info);
 		return boxedVars;
 	}
 	if (visit) visit(node);
@@ -43,7 +45,9 @@ export function scanAddressTaken(
 		}
 	}
 	// Recurse into FuncLit too — closures may take address of outer vars
-	forEachChild(node, (child) => scanAddressTaken(child, boxedVars, key, visit));
+	forEachChild(node, (child) =>
+		scanAddressTaken(child, boxedVars, key, visit, info),
+	);
 	return boxedVars;
 }
 
@@ -101,12 +105,12 @@ function ptrRecvTarget(n) {
 // (`scanTemplAddressTaken`'s reach), so a handler's `&x` or `x.M()` addresses
 // the variable like in a function body — a global a handler boxes is declared
 // boxed (`{ value: … }`) wherever `boxedGlobalNames` reads it.
-export function scanAddressedNames(node, into = new Set()) {
-	scanTemplAddressTaken(node, into, boxKey);
+export function scanAddressedNames(node, into = new Set(), info = null) {
+	scanTemplAddressTaken(node, into, boxKey, info);
 	const visit = (n) => {
 		if (!n || typeof n !== "object") return;
 		if (Array.isArray(n)) return n.forEach(visit);
-		const name = ptrRecvTarget(n);
+		const name = ptrRecvTarget(n, info);
 		if (name) into.add(name);
 		forEachChild(n, visit);
 		forEachTemplGo(n, visit);
@@ -118,13 +122,14 @@ export function scanAddressedNames(node, into = new Set()) {
 // The package-level variables of `decls` whose address is taken anywhere in
 // `scope` (default `decls`): they are declared boxed (`let X = { value: 1 }`),
 // so every reader, importers included, goes through `.value`.
-export function boxedGlobalNames(decls, scope = decls) {
+export function boxedGlobalNames(decls, scope = decls, info = null) {
 	const names = new Set();
 	for (const d of decls)
 		if (d.kind === "VarDecl")
 			for (const spec of d.decls) for (const n of spec.names) names.add(n);
 	const boxed = new Set();
 	if (names.size === 0) return boxed;
-	for (const n of scanAddressedNames(scope)) if (names.has(n)) boxed.add(n);
+	for (const n of scanAddressedNames(scope, undefined, info))
+		if (names.has(n)) boxed.add(n);
 	return boxed;
 }

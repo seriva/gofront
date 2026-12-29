@@ -56,7 +56,7 @@ function calleeIsForeign(to, external, isGoType) {
 
 // Whether the values of hand-over `site` leave Go: it is a call of, or an
 // assignment to, something that is not Go code.
-export function leavesGo(site, external, isGoType) {
+export function leavesGo(site, external, isGoType, info = null) {
 	if (site.dynamic) return anyKind(site.dynamic._type) === "dynamic";
-	return calleeIsForeign(site.to, external, isGoType);
+	return calleeIsForeign(site.to, external, isGoType, info);
 }

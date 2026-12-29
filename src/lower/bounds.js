@@ -532,18 +532,18 @@ function markNilFunc(decl, nilSafeRecv) {
  * deref of an unchanged pointer parameter.  `nilSafeRecv(decl)` tells
  * whether a method accepts a nil receiver.
  */
-export function markRedundantNilChecks(program, nilSafeRecv) {
+export function markRedundantNilChecks(program, nilSafeRecv, info = null) {
 	for (const d of program?.decls ?? []) {
 		if ((d.kind === "FuncDecl" || d.kind === "MethodDecl") && d.body)
-			markNilFunc(d, nilSafeRecv);
+			markNilFunc(d, nilSafeRecv, info);
 	}
 }
 
 /** Marks provably in-range IndexExprs `_inBounds` in every function. */
-export function markInBoundsIndexes(program) {
+export function markInBoundsIndexes(program, info = null) {
 	for (const d of program?.decls ?? []) {
 		if ((d.kind === "FuncDecl" || d.kind === "MethodDecl") && d.body)
-			analyzeFunc(paramNames(d), d.body);
+			analyzeFunc(paramNames(d), d.body, info);
 	}
 }
 

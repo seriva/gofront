@@ -96,8 +96,8 @@ function markDeferOwners(node, owner, ctx) {
 
 // Runs the defer-owner marking for one declaration (a FuncDecl, MethodDecl or
 // a synthesized function whose body holds the initializers).
-export function markDeferOwnersForDecl(decl, ctx) {
-	if (decl?.body) markDeferOwners(decl.body, decl, ctx);
+export function markDeferOwnersForDecl(decl, ctx, info = null) {
+	if (decl?.body) markDeferOwners(decl.body, decl, ctx, info);
 }
 
 // A `recover()` call: marked as the builtin by the checker, or, in a body the
@@ -120,14 +120,14 @@ function isRecoverCall(call) {
  * in-flight panic: Go only honours recover() when it is called directly by
  * a deferred function.
  */
-export function hasDirectRecover(body) {
+export function hasDirectRecover(body, info = null) {
 	if (!body) return false;
 	if (body._hasDirectRecover != null) return Boolean(body._hasDirectRecover);
 	const walk = (node) => {
 		if (!node || typeof node !== "object") return false;
 		if (Array.isArray(node)) return node.some(walk);
 		if (node.kind === "FuncLit") return false;
-		if (node.kind === "CallExpr" && isRecoverCall(node)) return true;
+		if (node.kind === "CallExpr" && isRecoverCall(node, info)) return true;
 		return someChild(node, walk);
 	};
 	const result = walk(body);
@@ -136,7 +136,11 @@ export function hasDirectRecover(body) {
 	return result;
 }
 
-export function normalizeDefers(programOrPrograms, contextPrograms = null) {
+export function normalizeDefers(
+	programOrPrograms,
+	contextPrograms = null,
+	info = null,
+) {
 	const programs = Array.isArray(programOrPrograms)
 		? programOrPrograms
 		: [programOrPrograms];
@@ -153,7 +157,7 @@ export function normalizeDefers(programOrPrograms, contextPrograms = null) {
 			if (d.kind === "FuncDecl") pkgFuncNames.add(d.name);
 			if (
 				(d.kind === "FuncDecl" || d.kind === "MethodDecl") &&
-				hasDirectRecover(d.body)
+				hasDirectRecover(d.body, info)
 			)
 				recoverFuncs.add(d.name);
 		}
@@ -490,13 +494,13 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
  * statement, single-value `:=`/`=`/`var`/`return`) whose callee evaluates
  * no call, so hoisting `f()` keeps Go's evaluation order.
  */
-export function splitForwardedTuples(programOrPrograms) {
+export function splitForwardedTuples(programOrPrograms, info = null) {
 	const ctx = { fwdCounter: 0 };
 	const programs = Array.isArray(programOrPrograms)
 		? programOrPrograms
 		: [programOrPrograms];
 	for (const program of programs)
-		for (const d of program?.decls ?? []) splitForwardsIn(d, ctx);
+		for (const d of program?.decls ?? []) splitForwardsIn(d, ctx, info);
 }
 
 function splitForwardsIn(node, ctx) {
@@ -757,13 +761,13 @@ function methodValueCall(sel, recv, ctx) {
  * method expression (as a value or a direct call) into forwarding func
  * literals and direct method calls, in place.
  */
-export function lowerBuiltinValues(programOrPrograms) {
+export function lowerBuiltinValues(programOrPrograms, info = null) {
 	const programs = Array.isArray(programOrPrograms)
 		? programOrPrograms
 		: [programOrPrograms];
 	const ctx = { recvCounter: 0 };
 	for (const program of programs)
-		for (const d of program?.decls ?? []) lowerBuiltinIn(d, ctx);
+		for (const d of program?.decls ?? []) lowerBuiltinIn(d, ctx, info);
 }
 
 // The forwarder for the built-in package function `node` used as a value.
