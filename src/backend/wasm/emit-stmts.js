@@ -1054,33 +1054,49 @@ export class StmtsEmitter {
 	}
 
 	// `for _, out[0] = range xs`: an index, selector or dereference target is
-	// not a variable the loop can store into directly.  Each such target gets
-	// a hidden local that the loop writes (so conversions and interface
-	// boxing work as for a variable), and `_emitRangeBoxes` assigns it to the
-	// real target at the top of the body.  Returns `lhs` with those targets
-	// replaced by identifiers of the hidden locals.
+	// not a variable the loop can store into directly.  When any target is not
+	// a plain identifier, every non-blank target gets a hidden local that the
+	// loop writes (so conversions and interface boxing work as for a variable),
+	// and `_emitRangeBoxes` assigns all of them together through `_emitAssign`
+	// at the top of the body — preserving left-to-right store order (`for *pi,
+	// a = range xs`, `for s.N, s = range xs`) and evaluating target operands
+	// before any store (`for i, a[i] = range xs`).
 	_bindRangeAssignTargets(lhs) {
+		if (!lhs.some((node) => node && node.kind !== "Ident")) return lhs;
 		return lhs.map((node) => {
-			if (!node || node.kind === "Ident" || !node._type) return node;
+			if (!node || (node.kind === "Ident" && node.name === "_")) return node;
+			const goType =
+				node._type ??
+				(node.kind === "Ident"
+					? (this.resolveLocal(node)?.goType ??
+						this.mod.resolveGlobal(node.name)?.goType)
+					: null);
+			if (!goType) return node;
 			const name = `__rangetarget$${this.tempCounter++}`;
-			const wType = this.toWasmType(node._type);
-			this.allocLocal(name, wType, node._type, true);
+			const wType = this.toWasmType(goType);
+			this.allocLocal(name, wType, goType, true);
 			if (!this._pendingRangeTargets) this._pendingRangeTargets = [];
-			this._pendingRangeTargets.push({ node, name, goType: node._type });
-			return { kind: "Ident", name, _type: node._type };
+			this._pendingRangeTargets.push({ node, name, goType });
+			return { kind: "Ident", name, _type: goType };
 		});
 	}
 
 	_emitRangeBoxes() {
 		const targets = this._pendingRangeTargets ?? [];
 		this._pendingRangeTargets = [];
-		for (const { node, name, goType } of targets) {
-			this._emitAssignSingle(
-				node,
-				{ kind: "Ident", name, _type: goType, _parTmp: true },
+		if (targets.length > 0) {
+			this._emitAssign(
+				targets.map((t) => t.node),
+				targets.map(({ name, goType }) => ({
+					kind: "Ident",
+					name,
+					_type: goType,
+					_parTmp: true,
+					_fresh: true,
+				})),
 				"=",
 			);
-			this.locals.delete(name);
+			for (const { name } of targets) this.locals.delete(name);
 		}
 		const pending = this._pendingRangeBoxes ?? [];
 		this._pendingRangeBoxes = [];
