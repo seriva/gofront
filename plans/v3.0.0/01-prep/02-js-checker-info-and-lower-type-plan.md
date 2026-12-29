@@ -170,7 +170,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; after `01-prep/01` PR #487 merge
       - `src/link/stdlib.js`: pass `checker.info` to `new StdlibReach(programs, checker.info)` in `buildStdlibPackage`; update `reachOfBuild(options, stdlibPrograms, { prune = true, infoOf = null } = {})` and build `infoOf` (`Map<Program, Info>` mapping each emitted stdlib `pkg.unit.programs` → `pkg.checker.info`) in `spliceStdlibJs`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`
   - Done when: every listed signature accepts trailing optional `info`/`infoOf` without breaking existing default args, `compiler.js`/`stdlib.js` pass it, and snapshot + `npm run check` pass
-- [ ] Task 8: Thread optional `info` / `infoOf` from remaining `src/link/`, `src/backend/shared/`, and `src/backend/` callers (scaffolding only)
+- [x] Task 8: Thread optional `info` / `infoOf` from remaining `src/link/`, `src/backend/shared/`, and `src/backend/` callers (scaffolding only)
   - Files: `src/link/wasm.js`, `src/backend/shared/elided-address.js`, `src/backend/js/index.js`, `src/backend/js/expressions.js`, `src/backend/js/statements.js`, `src/backend/js/templ.js`, `src/backend/wasm/index.js`, `src/backend/wasm/emit.js`, `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/emit-stmts.js`, `src/backend/wasm/globals.js`
   - Spec:
     - Pure mechanical param-threading pass — do NOT change any `._type` reads/writes in this task.

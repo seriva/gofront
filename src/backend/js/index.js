@@ -613,7 +613,7 @@ export class CodeGen {
 	}
 
 	_emitVarConstDecls(program) {
-		const { consts, vars } = orderPackageInits([program]);
+		const { consts, vars } = orderPackageInits([program], this._typeInfo);
 		const emit = (decls, gen, ordered) => {
 			const natural = decls.flatMap((d) => d.decls ?? []);
 			const inOrder = ordered.every((e, i) => e.spec === natural[i]);
@@ -656,8 +656,13 @@ export class CodeGen {
 		// Lowering that rewrites the AST (defer hoisting, forwarded-tuple
 		// splitting, embeds, strict-mode check elision) runs before units are
 		// stored; for a program nobody prepared this is the fallback, and a no-op
-		// on prepared units.
-		prepareLoweredPrograms([program], { strict: this.strict });
+		// on prepared units.  Runs pre-rename, so the unit's own `Info` answers
+		// the original node identities.
+		prepareLoweredPrograms([program], {
+			strict: this.strict,
+			checker: this.checker,
+			info: this.info,
+		});
 		if (program._filename) this._srcFileNames = [program._filename];
 		// Ensure _pkgName is set on all decls (generateAll sets it for
 		// multi-file; for single-file compiles we derive it from the AST).
@@ -685,7 +690,8 @@ export class CodeGen {
 		});
 		program = { ...program, decls };
 		this._elemAddrTypes = new Set(
-			this._buildElemAddrTypes ?? elementAddressTypes(program.decls),
+			this._buildElemAddrTypes ??
+				elementAddressTypes(program.decls, undefined, this._typeInfo),
 		);
 		if (!this._buildElemAddrTypes && this.checker?.depElemAddrTaken === true)
 			this._elemAddrTypes.add("*");
@@ -2213,7 +2219,7 @@ export class CodeGen {
 		this._recoverOkInScope = false;
 		const isTarget = Boolean(fnNode?._isDeferTarget);
 		const forwards = isTarget && Boolean(fnNode._deferForward);
-		if (!forwards && (isTarget || hasDirectRecover(body))) {
+		if (!forwards && (isTarget || hasDirectRecover(body, this._typeInfo))) {
 			this.useHelper("panicRt");
 			this.line(
 				"const __recoverOk = __gopanic.armed; __gopanic.armed = false;",
@@ -2266,7 +2272,12 @@ export class CodeGen {
 			[...(this.checker?.boxedImports ?? [])].map((n) => jsBindingName(n)),
 		);
 		if (!this._unitBoxed) {
-			for (const n of boxedGlobalNames(program.decls)) boxed.add(n);
+			for (const n of boxedGlobalNames(
+				program.decls,
+				undefined,
+				this._typeInfo,
+			))
+				boxed.add(n);
 			return boxed;
 		}
 		for (const d of program.decls)
@@ -2303,25 +2314,31 @@ export class CodeGen {
 		into = this._boxedVars,
 		tpInto = this._boxedTypeParams,
 	) {
-		scanAddressTaken(node, into, boxKey, (n) => {
-			if (
-				n.kind === "Ident" &&
-				n._addressTaken &&
-				n._type?.kind === "typeParam"
-			) {
-				tpInto.set(boxKey(n), n._type.name);
-			}
-			if (n.kind === "CallExpr" && n.func?.kind === "SelectorExpr") {
-				const recv = n.func.expr;
+		scanAddressTaken(
+			node,
+			into,
+			boxKey,
+			(n) => {
 				if (
-					recv?.kind === "Ident" &&
-					this._namedPtrMethodOn(recv, n.func.field)
-				)
-					into.add(boxKey(recv));
-			}
-			if (n.kind === "FuncLit" && n.body && typeof n.body === "object")
-				this._coveredLitBodies.add(n.body);
-		});
+					n.kind === "Ident" &&
+					n._addressTaken &&
+					n._type?.kind === "typeParam"
+				) {
+					tpInto.set(boxKey(n), n._type.name);
+				}
+				if (n.kind === "CallExpr" && n.func?.kind === "SelectorExpr") {
+					const recv = n.func.expr;
+					if (
+						recv?.kind === "Ident" &&
+						this._namedPtrMethodOn(recv, n.func.field)
+					)
+						into.add(boxKey(recv));
+				}
+				if (n.kind === "FuncLit" && n.body && typeof n.body === "object")
+					this._coveredLitBodies.add(n.body);
+			},
+			this._typeInfo,
+		);
 		return into;
 	}
 

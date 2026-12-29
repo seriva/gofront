@@ -235,7 +235,12 @@ function _spreadValueTypes(spec, value) {
 	return value?._type?.types ?? [];
 }
 
-export function _collectPackageGlobals(progs, mod, checker) {
+export function _collectPackageGlobals(
+	progs,
+	mod,
+	checker,
+	info = mod?.info ?? checker?.info ?? null,
+) {
 	const pending = []; // non-constant initializers, run by the start function
 	const pendingConsts = []; // unfoldable consts; they run before any var
 	for (const p of progs) {
@@ -377,7 +382,7 @@ export function _collectPackageGlobals(progs, mod, checker) {
 	const specRank = new Map();
 	const nameRank = new Map();
 	let rankIdx = 0;
-	for (const e of orderPackageInits(progs).vars) {
+	for (const e of orderPackageInits(progs, info).vars) {
 		specRank.set(e.spec, rankIdx);
 		for (const n of e.names) nameRank.set(n, rankIdx);
 		rankIdx++;

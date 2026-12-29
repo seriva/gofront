@@ -357,10 +357,10 @@ export function compileWasmModule(programs, checker, options) {
 	// that skipped `prepareLoweredPrograms` has not lowered them), so the
 	// method expressions left become method calls or forwarding func literals,
 	// before variadics so a variadic method's forwarder packs its arguments.
-	lowerBuiltinValues(progs);
+	lowerBuiltinValues(progs, resolvedInfo);
 	desugarMethodExprs(progs);
 	desugarVariadics(progs);
-	const lowerResult = lower(progs, resolvedChecker);
+	const lowerResult = lower(progs, resolvedChecker, resolvedInfo);
 
 	const mod = new ModuleEmitter(resolvedChecker, lowerResult, progs, {
 		bundledPackages: options.bundledPackages,
@@ -469,7 +469,9 @@ function collectFuncDecls(progs) {
 }
 
 // Step 1b: scanner that lifts each FuncLit into a closure `FuncDecl`.
-function createClosureLifter() {
+// `info` is scaffolding for the `_type` read migration (01-prep/02 Task 9):
+// it answers the range-over-func classification of the module's nodes.
+function createClosureLifter(info = null) {
 	// 1b. Scan and lift all closures (FuncLits)
 	let closureCounter = 0;
 	const closures = [];
@@ -480,8 +482,8 @@ function createClosureLifter() {
 			for (const item of node) scanClosures(item, rootFn, enclosingFn);
 			return;
 		}
-		if (isIteratorRangeFor(node)) {
-			const yieldFuncLit = getOrCreateIteratorFuncLit(node);
+		if (isIteratorRangeFor(node, info)) {
+			const yieldFuncLit = getOrCreateIteratorFuncLit(node, undefined, info);
 			scanClosures(yieldFuncLit, rootFn, enclosingFn);
 			// A func literal ranged over directly is a closure of its own.
 			scanClosures(
@@ -1069,7 +1071,7 @@ function collectModuleDecls(
 	genericStructs,
 ) {
 	const { funcDecls, initNames } = collectFuncDecls(progs);
-	const lifter = createClosureLifter();
+	const lifter = createClosureLifter(mod.info);
 	const { closures, scanClosures } = lifter;
 	liftClosures(funcDecls, lifter);
 	addFuncTrampolines(funcDecls, mod);
@@ -1090,7 +1092,7 @@ function collectModuleDecls(
 		// Func literals in package-level initializers are lifted like any other.
 		globalInitFn._rootFuncDecl = globalInitFn;
 		// Captured variables of those literals need the same analysis.
-		lowerFunction(lowerResult, globalInitFn);
+		lowerFunction(lowerResult, globalInitFn, mod.info);
 		const before = closures.length;
 		scanClosures(globalInitFn.body, globalInitFn);
 		funcDecls.push(globalInitFn, ...closures.slice(before));

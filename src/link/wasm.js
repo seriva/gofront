@@ -70,7 +70,10 @@ const FMT_KIND_HOOKS = {
 // A synthetic program whose blank var initialisers install fmt's float and/or
 // complex formatters in WASM's fmtrt table when a JS unit in a hybrid build
 // can pass those kinds across the boundary into WASM `fmt`.
-function makeFmtHookProgram(hooks) {
+// `_info` is scaffolding for the `_type` read migration (01-prep/02 Task 9):
+// that task registers the synthetic nodes' types into it alongside their
+// temporary `_type` dual-writes, so it stays underscore-prefixed until then.
+function makeFmtHookProgram(hooks, _info = null) {
 	return {
 		kind: "Program",
 		pkg: { name: "fmt" },
@@ -111,7 +114,7 @@ function makeFmtHookProgram(hooks) {
 // When a JS unit in a hybrid build can pass floats or complex numbers across
 // the boundary into WASM `fmt`, returns a synthetic hook program that installs
 // those formatters in WASM's fmtrt table, or null when WASM does not use fmt.
-function buildWasmFmtHooks(stdUnits, reached, extraFmtKinds) {
+function buildWasmFmtHooks(stdUnits, reached, extraFmtKinds, info = null) {
 	if (!extraFmtKinds?.size) return null;
 	const fmtrtUnit = stdUnits.find((u) => u.key === "stdlib:internal/fmtrt");
 	const fmtUnit = stdUnits.find((u) => u.key === "stdlib:fmt");
@@ -123,7 +126,7 @@ function buildWasmFmtHooks(stdUnits, reached, extraFmtKinds) {
 		.map((k) => FMT_KIND_HOOKS[k])
 		.filter(Boolean);
 	return hooks.length > 0
-		? { fmtUnit, hookProg: makeFmtHookProgram(hooks) }
+		? { fmtUnit, hookProg: makeFmtHookProgram(hooks, info) }
 		: null;
 }
 
@@ -153,17 +156,31 @@ function linkWasmUnits(
 		.flatMap((u) => u.programs);
 	const stdUnits = units.filter((u) => u.key.startsWith("stdlib:"));
 	const stdPrograms = stdUnits.flatMap((u) => u.programs);
+	// Pre-copy reach walks the ORIGINAL programs; `preInfoOf` maps each to its
+	// unit's `Info` so the reach reads types from the side table (01-prep/02
+	// Task 9).  The synthetic fmt hook program's nodes are registered into
+	// `mergedInfo` when it is built, so it maps there.
+	const preInfoOf = new Map();
+	for (const u of units) for (const p of u.programs) preInfoOf.set(p, u.info);
 	// Check the stdlib bodies the linked code reaches before the ASTs are
 	// copied; a lazily checked body keeps its stored declaration and hands out
 	// a checked copy (`checkedDecl`).  The reached set is captured: a stdlib
 	// unit is copied as only its reached declarations (see `copyLinkPrograms`).
-	let reached = reachableStdlibDecls(userPrograms, stdPrograms);
-	const fmtHooks = buildWasmFmtHooks(stdUnits, reached, extraFmtKinds);
-	if (fmtHooks)
+	let reached = reachableStdlibDecls(userPrograms, stdPrograms, preInfoOf);
+	const fmtHooks = buildWasmFmtHooks(
+		stdUnits,
+		reached,
+		extraFmtKinds,
+		mergedInfo,
+	);
+	if (fmtHooks) {
+		preInfoOf.set(fmtHooks.hookProg, mergedInfo);
 		reached = reachableStdlibDecls(
 			[...userPrograms, fmtHooks.hookProg],
 			stdPrograms,
+			preInfoOf,
 		);
+	}
 	// Type names dropped here are absent from the copy the post-rewrite prune
 	// walks, so `pruneStdlibPrograms` must still drop them from the types.
 	const preDropped = new Set();
@@ -188,7 +205,12 @@ function linkWasmUnits(
 	}
 	lowerStdlibRefs(programs, mergedInfo);
 	dequalifyBundledRefs(programs, bundledPackages, mergedInfo);
-	const keepType = pruneStdlibPrograms(programs, stdlibPrograms, preDropped);
+	const keepType = pruneStdlibPrograms(
+		programs,
+		stdlibPrograms,
+		preDropped,
+		mergedInfo,
+	);
 	for (const u of units)
 		for (const [k, v] of u.types) if (keepType(v)) types.set(k, v);
 	const checker = Object.assign(new TypeChecker(), {
@@ -262,12 +284,21 @@ export function copyLinkPrograms(
 // A build with no Go-source stdlib copies nothing and drops nothing, so every
 // type stays: the linked checker needs the user's own types (a `TypeName` it
 // cannot resolve falls back to an integer width).
-function pruneStdlibPrograms(programs, stdlibPrograms, preDropped) {
+// `info` is scaffolding for the `_type` read migration (01-prep/02 Task 9):
+// the post-copy walk reads types through it (`mergedInfo` answers the link
+// copies).
+function pruneStdlibPrograms(
+	programs,
+	stdlibPrograms,
+	preDropped,
+	info = null,
+) {
 	if (stdlibPrograms.length === 0) return () => true;
 	const std = new Set(stdlibPrograms);
 	const reached = reachableStdlibDecls(
 		programs.filter((p) => !std.has(p)),
 		stdlibPrograms,
+		info,
 	);
 	const types = new Set();
 	const dropped = new Set(preDropped);

@@ -73,7 +73,7 @@ export const templGenMethods = {
 		// or a pointer-receiver method on a defined non-struct type) is a
 		// `{ value }` box like any function's: the scan visits the Go a templ
 		// node keeps in non-enumerable props.
-		scanAddressedNames(decl.body, this._boxedVars);
+		scanAddressedNames(decl.body, this._boxedVars, this._typeInfo);
 		this.indented(() => {
 			// `@W(xs...)` passes `{ __sp: xs }` like any Go variadic call.
 			const last = decl.params[decl.params.length - 1];

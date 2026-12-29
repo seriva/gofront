@@ -192,7 +192,7 @@ export class FunctionEmitter {
 		const isTarget = Boolean(lit?._isDeferTarget);
 		const forwards = isTarget && Boolean(lit._deferForward);
 		if (forwards) return;
-		if (!isTarget && !hasDirectRecover(body)) return;
+		if (!isTarget && !hasDirectRecover(body, this.mod.info)) return;
 		const armed = this.mod.getDeferArmedGlobalIndex();
 		const local = this.allocLocal("__recoverOk", "i32", null, true);
 		this.ops(gget(armed), lset(local), i32c(0), gset(armed));
