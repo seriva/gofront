@@ -81,7 +81,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `grep -vE '^\s*(//|\*)' src/backend/js/expressions.js | grep -oE '(^|[^.])\b_type\s*:' | wc -l` drops `6 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run both count checks above
   - Done when: both count checks print `0` and snapshot + `npm run check` pass
-- [ ] Task 2: Migrate `src/backend/js/statements.js` (`96` `._type` reads + `6` `_type:` synthetics)
+- [x] Task 2: Migrate `src/backend/js/statements.js` (`96` `._type` reads + `6` `_type:` synthetics)
   - Files: `src/backend/js/statements.js`
   - Spec:
     - Apply the same verified throwaway Node transform script (6 edge-case assertions; delete before committing) to rewrite all `96` `._type` reads to `this._typeOf(...)` (all 96 are inside `statementGenMethods`).
