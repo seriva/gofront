@@ -106,7 +106,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -rhvE '^\s*(//|\*)' src/backend/js/ | grep -oE '\._type\b|(^|[^.])\b_type\s*:' | wc -l` drops `40 → 0`.
   - Test: `node test/unit/run.js compiler/templ-reactive-detect.test.js`, `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`, and run the count check above
   - Done when: count check prints `0` across `src/backend/js/` and tests, snapshot, and `npm run check` pass
-- [ ] Task 4: Add `FunctionEmitter` `Info` helpers (`emit.js`) and migrate `src/backend/wasm/emit-exprs.js` (`78` reads + `4` writes + `7` `_resolveStructInfo` wrappers + `2` spreads)
+- [x] Task 4: Add `FunctionEmitter` `Info` helpers (`emit.js`) and migrate `src/backend/wasm/emit-exprs.js` (`78` reads + `4` writes + `7` `_resolveStructInfo` wrappers + `2` spreads)
   - Files: `src/backend/wasm/emit.js`, `src/backend/wasm/emit-exprs.js`
   - Spec:
     - In `src/backend/wasm/emit.js` (`class FunctionEmitter`):

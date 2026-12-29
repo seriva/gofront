@@ -116,6 +116,10 @@ function _embedsPointer(t, seen = new Set()) {
 export class FunctionEmitter {
 	constructor(moduleEmitter, funcDecl, funcIndex) {
 		this.mod = moduleEmitter;
+		// The module's side-table home: the Info that answers every emitted
+		// node's type — including remapped clones (keepSideTables builds) and
+		// monomorphised instances — not only the checker's own table.
+		this.info = this.mod.info ?? null;
 		this.funcDecl = funcDecl;
 		this.funcIndex = funcIndex;
 
@@ -1205,9 +1209,23 @@ export class FunctionEmitter {
 		return null;
 	}
 
+	// The `?? node?._type` is a temporary bridge: synthetics created by
+	// not-yet-migrated files (emit-stmts.js temps, emit-builtins.js, emit.js)
+	// still carry only the `_type` dual-write until their lift tasks land.
+	typeOf(node) {
+		return this.info?.typeOf(node) ?? node?._type;
+	}
+
+	// Records `node`'s type in the module's Info and returns `node`, so a
+	// synthetic node can be registered inline at its use site.
+	setType(node, t) {
+		this.info?.setType(node, t);
+		return node;
+	}
+
 	_resolveStructInfo(expr) {
 		if (!expr) return null;
-		let t = expr._type;
+		let t = this.typeOf(expr);
 		if (!t && expr.kind === "Ident") {
 			const local = this.resolveLocal(expr);
 			if (local) t = local.goType;
@@ -1219,6 +1237,11 @@ export class FunctionEmitter {
 				if (global) t = global.goType;
 			}
 		}
+		return this._resolveStructInfoFromType(t);
+	}
+
+	// Resolves a bare Go type (not an AST node) to its struct info.
+	_resolveStructInfoFromType(t) {
 		if (!t) return null;
 		// A defined pointer type (`type PS *S`) stands for its pointee too.
 		for (let next = pointerBase(t, this.mod.checker); next; ) {
@@ -1407,12 +1430,14 @@ export class FunctionEmitter {
 	// Go copies structs and arrays on assignment.  After `node` has been
 	// emitted (value on the stack), copy it unless it is already a fresh
 	// temporary (composite literal, call result, or a struct `*p` deref) or not
-	// a value type at all.
+	// a value type at all.  `node` may be null when the caller only knows the
+	// Go type; every node probe is then skipped and the struct info resolves
+	// from `goType`.
 	_emitCopyIfValue(node, goType, wType) {
-		if (node._fresh) return;
+		if (node?._fresh) return;
 		if (goType?.kind !== "pointer" && isArrayType(goType, this.mod.checker)) {
-			if (node.kind === "CompositeLit" || node._freshArray) return;
-			if (node.kind === "CallExpr" && !node._isTypeConversion) return;
+			if (node?.kind === "CompositeLit" || node?._freshArray) return;
+			if (node?.kind === "CallExpr" && !node?._isTypeConversion) return;
 			this.emitCopyArray(goType);
 			return;
 		}
@@ -1422,13 +1447,15 @@ export class FunctionEmitter {
 		)
 			return;
 		if (
-			node.kind === "CompositeLit" ||
-			node.kind === "CallExpr" ||
-			(node.kind === "UnaryExpr" && node.op === "*")
+			node?.kind === "CompositeLit" ||
+			node?.kind === "CallExpr" ||
+			(node?.kind === "UnaryExpr" && node?.op === "*")
 		)
 			return;
 		const sInfo =
-			this._resolveStructInfo(node) ?? this.mod.getStructType(goType?.name);
+			this._resolveStructInfo(node) ??
+			this._resolveStructInfoFromType(goType) ??
+			this.mod.getStructType(goType?.name);
 		if (sInfo) this.emitCloneStruct(sInfo, wType);
 	}
 

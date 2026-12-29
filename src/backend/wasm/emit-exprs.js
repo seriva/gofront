@@ -178,7 +178,7 @@ export class ExprsEmitter {
 	// type, the dynamic type of the value in `anyTmp` and the target type.
 	_emitTypeAssertPanic(expr, anyTmp) {
 		const checker = this.mod.checker;
-		const target = this._resolveTestTarget(expr._type ?? expr.type);
+		const target = this._resolveTestTarget(this.typeOf(expr) ?? expr.type);
 		const iface = isNonEmptyInterface(target, checker);
 		this.pushInstruction({ op: "local.get", index: anyTmp });
 		if (iface) {
@@ -187,7 +187,7 @@ export class ExprsEmitter {
 				.sort();
 			this._pushStringConst(names[0] ?? "");
 		} else {
-			this._pushStringConst(this._assertSrcName(expr.expr?._type));
+			this._pushStringConst(this._assertSrcName(this.typeOf(expr.expr)));
 		}
 		// `error` is the universe interface by name (see the universe-`error` note in types.js).
 		this._pushStringConst(
@@ -275,7 +275,8 @@ export class ExprsEmitter {
 	}
 
 	_resolveExprGoType(expr) {
-		if (expr._type) return expr._type;
+		const t = this.typeOf(expr);
+		if (t) return t;
 		if (expr.kind === "BasicLit") {
 			switch (expr.litKind) {
 				case "INT":
@@ -308,7 +309,7 @@ export class ExprsEmitter {
 	_emitLocalConst(ident, targetWasmType) {
 		const lit = constLitFor(ident._const, targetWasmType);
 		if (!lit) return false;
-		lit._type = ident._type;
+		this.setType(lit, this.typeOf(ident));
 		this.emitBasicLit(lit, targetWasmType);
 		return true;
 	}
@@ -320,7 +321,7 @@ export class ExprsEmitter {
 				? constLitFor(expr._const, targetWasmType)
 				: foldConstExpr(expr, (name) => this.mod.pkgConsts?.get(name));
 			if (folded) {
-				folded._type = expr._type;
+				this.setType(folded, this.typeOf(expr));
 				this.emitBasicLit(folded, targetWasmType);
 				return;
 			}
@@ -398,7 +399,7 @@ export class ExprsEmitter {
 				break;
 
 			case "TypeAssertExpr": {
-				const targetGoType = expr._type ?? expr.type;
+				const targetGoType = this.typeOf(expr) ?? expr.type;
 				const targetWType = targetWasmType ?? this.toWasmType(targetGoType);
 				const anyTmp = this.acquireTemp("anyref");
 				this.emitExpr(expr.expr, "anyref");
@@ -437,7 +438,7 @@ export class ExprsEmitter {
 		}
 		const bytes = node._files[0]?.bytes ?? new Uint8Array(0);
 		if (node.as === "string") this._emitEmbedString(bytes);
-		else this._emitEmbedBytes(bytes, node._type);
+		else this._emitEmbedBytes(bytes, this.typeOf(node));
 	}
 
 	_emitEmbedString(bytes) {
@@ -449,7 +450,7 @@ export class ExprsEmitter {
 	}
 
 	_emitEmbedFs(node) {
-		const info = this.mod.getStructType(node._type.name);
+		const info = this.mod.getStructType(this.typeOf(node).name);
 		const [names, datas] = info.fields;
 		const files = node._files;
 		this._emitEmbedSlice(names.goType, files, (f) =>
@@ -542,7 +543,9 @@ export class ExprsEmitter {
 	emitFuncLit(funcLit) {
 		const liftedFn = funcLit._liftedFn;
 		const globalFuncIdx = liftedFn._globalFuncIndex;
-		const closureInfo = this.mod.getClosureType(funcLit._type ?? funcLit);
+		const closureInfo = this.mod.getClosureType(
+			this.typeOf(funcLit) ?? funcLit,
+		);
 
 		// 1. Function reference
 		this.pushInstruction({ op: "ref.func", funcIndex: globalFuncIdx });
@@ -596,7 +599,8 @@ export class ExprsEmitter {
 			this._emitAddressOf(addr.operand);
 			return;
 		}
-		const litType = lit._type ?? lit.typeExpr?._type ?? lit.typeExpr;
+		const litType =
+			this.typeOf(lit) ?? this.typeOf(lit.typeExpr) ?? lit.typeExpr;
 		// The literal's type, not its spelling: a local package named simd may
 		// declare its own F32x4 struct, whose literal is an ordinary struct.
 		if (litType?.kind === "simd" || litType?.underlying?.kind === "simd") {
@@ -799,7 +803,7 @@ export class ExprsEmitter {
 	// through, nil-checked.  A `*p` base is the pointee itself, not the copy a
 	// value read of `*p` makes, so a store through it lands in the pointee.
 	// Every selector read and every field store/op-assign/inc-dec starts here.
-	emitSelectorBase(node, wType = null, goType = node._type) {
+	emitSelectorBase(node, wType = null, goType = this.typeOf(node)) {
 		const pointer = this._structDerefPointer(node);
 		if (pointer) {
 			this.emitSelectorBase(pointer);
@@ -826,7 +830,10 @@ export class ExprsEmitter {
 	emitSelectorExpr(expr) {
 		const structInfo = this._resolveStructInfo(expr.expr);
 		if (!structInfo) {
-			if (expr.expr?.kind === "Ident" && expr.expr._type?.kind === "namespace")
+			if (
+				expr.expr?.kind === "Ident" &&
+				this.typeOf(expr.expr)?.kind === "namespace"
+			)
 				throw new Error(
 					`${expr.expr.name}.${expr.field} cannot be used as a value in WASM`,
 				);
@@ -869,7 +876,7 @@ export class ExprsEmitter {
 
 	emitIndexExpr(expr, targetWasmType = null) {
 		const baseNode = expr.expr;
-		const baseType = baseNode._type ?? this._resolveExprGoType(baseNode);
+		const baseType = this.typeOf(baseNode) ?? this._resolveExprGoType(baseNode);
 
 		if (isMapType(baseType, this.mod.checker)) {
 			const { keyType, valType } = getMapKeyValTypes(
@@ -965,7 +972,7 @@ export class ExprsEmitter {
 
 	emitSliceExpr(expr) {
 		const baseNode = expr.expr;
-		const baseType = baseNode._type;
+		const baseType = this.typeOf(baseNode);
 		const { isSlice, isArr, isPtrToArr, isStr } =
 			this._classifySeqBase(baseType);
 
@@ -1314,7 +1321,7 @@ export class ExprsEmitter {
 		const isValStruct = this._isValueStruct(elemGoType);
 		const sInfo =
 			isValStruct && !isValArray
-				? (this._resolveStructInfo({ _type: elemGoType }) ??
+				? (this._resolveStructInfoFromType(elemGoType) ??
 					this.mod.getStructType(
 						elemGoType?.name ??
 							(elemGoType?.kind === "named" ? elemGoType.name : null),
@@ -1388,7 +1395,7 @@ export class ExprsEmitter {
 			case "BinaryExpr":
 				if (
 					(expr.op === "+" || expr.op === "-" || expr.op === "*") &&
-					this.toWasmType(expr._type) !== "i32"
+					this.toWasmType(this.typeOf(expr)) !== "i32"
 				) {
 					return this._i32Range(expr) !== null;
 				}
@@ -1399,7 +1406,7 @@ export class ExprsEmitter {
 				}
 				break;
 		}
-		return this.toWasmType(expr._type) === "i32";
+		return this.toWasmType(this.typeOf(expr)) === "i32";
 	}
 
 	// The `[lo, hi]` range (BigInt) an int/int64 `expr` built from literals,
@@ -1423,8 +1430,8 @@ export class ExprsEmitter {
 			case "Ident": {
 				const local = this.resolveLocal(expr);
 				if (local?.type !== "i32") return null;
-				if (this.toWasmType(expr._type) !== "i32") return [0n, MAX];
-				return isSigned(expr._type) ? [MIN, MAX] : [0n, 2n ** 32n - 1n];
+				if (this.toWasmType(this.typeOf(expr)) !== "i32") return [0n, MAX];
+				return isSigned(this.typeOf(expr)) ? [MIN, MAX] : [0n, 2n ** 32n - 1n];
 			}
 			case "BinaryExpr": {
 				if (expr.op !== "+" && expr.op !== "-" && expr.op !== "*") return null;
@@ -1521,7 +1528,7 @@ export class ExprsEmitter {
 			return;
 		}
 
-		const unsigned = !isSigned(indexNode._type);
+		const unsigned = !isSigned(this.typeOf(indexNode));
 		this.pushInstruction({ op: "local.get", index: idx });
 		if (depth32 !== null && !unsigned) {
 			this._pushOobSite(emitLen);
@@ -1569,7 +1576,8 @@ export class ExprsEmitter {
 
 		const arrWType = refType(arrInfo.typeIndex);
 
-		const rawBaseType = baseNode._type ?? this._resolveExprGoType(baseNode);
+		const rawBaseType =
+			this.typeOf(baseNode) ?? this._resolveExprGoType(baseNode);
 		const baseType =
 			rawBaseType?.kind === "pointer" ? rawBaseType.base : rawBaseType;
 		const arrayLen =
@@ -1607,7 +1615,7 @@ export class ExprsEmitter {
 	// A uint32 (or defined type over it): the one i32-lowered type whose
 	// values at or above 2^31 do not widen with a sign extension.
 	_isWideUnsigned32(node) {
-		return namedBasicName(node._type) === "uint32";
+		return namedBasicName(this.typeOf(node)) === "uint32";
 	}
 
 	// Evaluates the integer `node` into the i32 local `tmp32` and returns its
@@ -1629,7 +1637,7 @@ export class ExprsEmitter {
 				unproven: false,
 			};
 		}
-		const wType = this.toWasmType(node._type);
+		const wType = this.toWasmType(this.typeOf(node));
 		if (wType !== "i64") {
 			this.emitExpr(node, "i32");
 			this.pushInstruction({ op: "local.set", index: tmp32 });
@@ -1641,7 +1649,7 @@ export class ExprsEmitter {
 		this.ops(call(this.mod.getNarrowBoundFuncIndex()), lset(tmp32));
 		return {
 			index: tmp32,
-			unsigned: !isSigned(node._type),
+			unsigned: !isSigned(this.typeOf(node)),
 			wide: full,
 			unproven: true,
 		};
@@ -1663,7 +1671,7 @@ export class ExprsEmitter {
 		)
 			return false;
 		const lit = constToLit(expr._const);
-		lit._type = expr._type;
+		this.setType(lit, this.typeOf(expr));
 		this.emitBasicLit(lit, targetWasmType);
 		return true;
 	}
@@ -1688,7 +1696,7 @@ export class ExprsEmitter {
 		const v = conv._const;
 		if (v?.k !== "INT" && v?.k !== "FLOAT") return false;
 		const lit = constToLit(v);
-		lit._type = conv._type;
+		this.setType(lit, this.typeOf(conv));
 		this.emitBasicLit(lit, toWType);
 		return true;
 	}
@@ -1737,12 +1745,12 @@ export class ExprsEmitter {
 	emitBasicLit(lit, targetWasmType) {
 		const targetComplex = this._complexKindOfWType(targetWasmType);
 		const isTargetComplex64 =
-			lit._type?.name === "complex64" ||
+			this.typeOf(lit)?.name === "complex64" ||
 			targetWasmType?.typeName === "$complex64" ||
 			targetComplex === "complex64";
 		const isTargetComplex128 =
-			lit._type?.name === "complex128" ||
-			lit._type?.base === "complex128" ||
+			this.typeOf(lit)?.name === "complex128" ||
+			this.typeOf(lit)?.base === "complex128" ||
 			targetWasmType?.typeName === "$complex128" ||
 			targetComplex === "complex128";
 		if (isTargetComplex64 || isTargetComplex128) {
@@ -1760,7 +1768,7 @@ export class ExprsEmitter {
 
 		const wType =
 			targetWasmType ??
-			toWasmType(lit._type, this.mod.checker) ??
+			toWasmType(this.typeOf(lit), this.mod.checker) ??
 			(lit.litKind === "INT" ? "i64" : lit.litKind === "FLOAT" ? "f64" : "i32");
 
 		if (lit.litKind === "INT") {
@@ -1791,7 +1799,7 @@ export class ExprsEmitter {
 		}
 
 		if (lit.litKind === "NIL") {
-			this._emitNilValue(lit._type, targetWasmType);
+			this._emitNilValue(this.typeOf(lit), targetWasmType);
 			return;
 		}
 
@@ -1807,7 +1815,7 @@ export class ExprsEmitter {
 
 	emitImagLit(lit, targetWasmType) {
 		const is64 =
-			lit._type?.name === "complex64" ||
+			this.typeOf(lit)?.name === "complex64" ||
 			this._isComplex64Target(targetWasmType);
 		const complexName = is64 ? "complex64" : "complex128";
 		const info = this.mod.getComplexType(complexName);
@@ -1896,7 +1904,7 @@ export class ExprsEmitter {
 		if (constLit) {
 			this.emitBasicLit(
 				constLit,
-				targetWasmType ?? this.toWasmType(ident._type),
+				targetWasmType ?? this.toWasmType(this.typeOf(ident)),
 			);
 			return;
 		}
@@ -1906,7 +1914,7 @@ export class ExprsEmitter {
 		if (trampFuncIdx !== null) {
 			const targetFn = this.mod.topLevelFuncMap?.get(ident.name);
 			const goType =
-				ident._type ??
+				this.typeOf(ident) ??
 				(targetFn
 					? {
 							kind: "func",
@@ -1935,7 +1943,7 @@ export class ExprsEmitter {
 	// its pointer.
 	_isComplexArith(expr, op, operand) {
 		if (op === "&" || op === "*") return false;
-		return isComplex(expr._type) || isComplex(operand._type);
+		return isComplex(this.typeOf(expr)) || isComplex(this.typeOf(operand));
 	}
 
 	emitUnaryExpr(expr, targetWasmType = null) {
@@ -1950,7 +1958,10 @@ export class ExprsEmitter {
 		if (op === "-" && operand.kind === "BasicLit") {
 			if (operand.litKind === "INT" || operand.litKind === "FLOAT") {
 				this.emitBasicLit(
-					{ ...operand, value: `-${operand.value}` },
+					this.setType(
+						{ ...operand, value: `-${operand.value}` },
+						this.typeOf(operand),
+					),
 					targetWasmType,
 				);
 				return;
@@ -1959,8 +1970,8 @@ export class ExprsEmitter {
 
 		const wType =
 			targetWasmType ??
-			toWasmType(expr._type, this.mod.checker) ??
-			toWasmType(operand._type, this.mod.checker);
+			toWasmType(this.typeOf(expr), this.mod.checker) ??
+			toWasmType(this.typeOf(operand), this.mod.checker);
 
 		switch (op) {
 			case "+":
@@ -1972,7 +1983,7 @@ export class ExprsEmitter {
 					this.pushInstruction({ op: "i32.const", value: 0 });
 					this.emitExpr(operand, wType);
 					this.pushInstruction("i32.sub");
-					this.emitNarrowIntWrap(operand._type);
+					this.emitNarrowIntWrap(this.typeOf(operand));
 				} else if (wType === "i64") {
 					this.pushInstruction({ op: "i64.const", value: 0n });
 					this.emitExpr(operand, wType);
@@ -1995,7 +2006,7 @@ export class ExprsEmitter {
 				this.emitExpr(operand, wType);
 				if (wType === "i32") {
 					this.ops(i32c(-1), "i32.xor");
-					this.emitNarrowIntWrap(operand._type);
+					this.emitNarrowIntWrap(this.typeOf(operand));
 				} else if (wType === "i64") {
 					this.ops(i64c(-1n), "i64.xor");
 				}
@@ -2020,14 +2031,17 @@ export class ExprsEmitter {
 		if (op === "-") {
 			if (operand.kind === "ImagLit") {
 				this.emitImagLit(
-					{ ...operand, value: `-${operand.value}` },
+					this.setType(
+						{ ...operand, value: `-${operand.value}` },
+						this.typeOf(operand),
+					),
 					targetWasmType,
 				);
 				return;
 			}
 			const is64 =
-				isComplex64(expr._type) ||
-				isComplex64(operand._type) ||
+				isComplex64(this.typeOf(expr)) ||
+				isComplex64(this.typeOf(operand)) ||
 				this._isComplex64Target(targetWasmType);
 			const info = this.mod.getComplexType(is64 ? "complex64" : "complex128");
 			const cWType = refType(info.typeIndex, info.name);
@@ -2068,7 +2082,7 @@ export class ExprsEmitter {
 		// &(*p) is p itself, nil-checked: Go panics on a nil p.
 		const deref = derefOf(operand);
 		if (deref) {
-			const ptrType = deref.operand._type;
+			const ptrType = this.typeOf(deref.operand);
 			this.emitExpr(deref.operand, this.toWasmType(ptrType));
 			this._emitNilCheck(ptrType);
 			return;
@@ -2088,7 +2102,7 @@ export class ExprsEmitter {
 			}
 		}
 		if (operand.kind === "CompositeLit") {
-			if (isStructType(operand._type, this.mod.checker, this.mod)) {
+			if (isStructType(this.typeOf(operand), this.mod.checker, this.mod)) {
 				this.emitExpr(operand);
 				return;
 			}
@@ -2098,12 +2112,12 @@ export class ExprsEmitter {
 			this.emitExpr(operand);
 			return;
 		}
-		const opWType = this.toWasmType(operand._type);
-		if (!isScalarType(operand._type, this.mod.checker, this.mod)) {
+		const opWType = this.toWasmType(this.typeOf(operand));
+		if (!isScalarType(this.typeOf(operand), this.mod.checker, this.mod)) {
 			this.emitExpr(operand, opWType);
 			return;
 		}
-		const box = this.mod.getBoxType(operand._type);
+		const box = this.mod.getBoxType(this.typeOf(operand));
 		this.emitExpr(operand, opWType);
 		this.pushInstruction({
 			op: "struct.new",
@@ -2134,7 +2148,7 @@ export class ExprsEmitter {
 	// The struct a `*operand` reads or writes, or null when the operand points
 	// at something else: `*pp` with `pp **T` loads a pointer, not a struct.
 	_derefStructInfo(operand) {
-		const base = this._ptrBaseType(operand._type);
+		const base = this._ptrBaseType(this.typeOf(operand));
 		if (this._isPointerGoType(base) || isComplex(base)) return null;
 		return this._resolveStructInfo(operand);
 	}
@@ -2142,14 +2156,14 @@ export class ExprsEmitter {
 	_emitDerefExpr(operand) {
 		const structInfo = this._derefStructInfo(operand);
 		if (structInfo) {
-			const baseWType = this.toWasmType(operand._type);
+			const baseWType = this.toWasmType(this.typeOf(operand));
 			this.emitExpr(operand, baseWType);
-			this._emitNilCheck(operand._type);
+			this._emitNilCheck(this.typeOf(operand));
 			this.emitCloneStruct(structInfo, baseWType);
 			return;
 		}
 		const operandGoType =
-			operand._type ??
+			this.typeOf(operand) ??
 			(operand.kind === "Ident" ? this.resolveLocal(operand)?.goType : null) ??
 			this._resolveExprGoType(operand);
 		const baseGoType = this._derefBaseType(operandGoType);
@@ -2258,9 +2272,9 @@ export class ExprsEmitter {
 	emitComplexBinary(expr, targetWasmType) {
 		const { op, left, right } = expr;
 		const is64 =
-			isComplex64(expr._type) ||
-			isComplex64(left._type) ||
-			isComplex64(right._type) ||
+			isComplex64(this.typeOf(expr)) ||
+			isComplex64(this.typeOf(left)) ||
+			isComplex64(this.typeOf(right)) ||
 			this._isComplex64Target(targetWasmType);
 		const info = this.mod.getComplexType(is64 ? "complex64" : "complex128");
 		const f = info.elemWType;
@@ -2293,8 +2307,8 @@ export class ExprsEmitter {
 		// operand included).  `nil` operands keep the null test below.
 		if (
 			(op === "==" || op === "!=") &&
-			(isInterfaceType(left._type, this.mod.checker) ||
-				isInterfaceType(right._type, this.mod.checker)) &&
+			(isInterfaceType(this.typeOf(left), this.mod.checker) ||
+				isInterfaceType(this.typeOf(right), this.mod.checker)) &&
 			!(left.kind === "BasicLit" && left.litKind === "NIL") &&
 			!(right.kind === "BasicLit" && right.litKind === "NIL")
 		) {
@@ -2306,9 +2320,9 @@ export class ExprsEmitter {
 		}
 
 		if (
-			isComplex(expr._type) ||
-			isComplex(left._type) ||
-			isComplex(right._type)
+			isComplex(this.typeOf(expr)) ||
+			isComplex(this.typeOf(left)) ||
+			isComplex(this.typeOf(right))
 		) {
 			this.emitComplexBinary(expr, targetWasmType);
 			return;
@@ -2356,8 +2370,8 @@ export class ExprsEmitter {
 
 		if ((op === "==" || op === "!=") && (isNil(left) || isNil(right))) {
 			const nonNil = isNil(right) ? left : right;
-			if (isSliceType(nonNil._type, this.mod.checker)) {
-				const elemType = this._getSliceElemType(nonNil._type);
+			if (isSliceType(this.typeOf(nonNil), this.mod.checker)) {
+				const elemType = this._getSliceElemType(this.typeOf(nonNil));
 				const sliceInfo = this.mod.getSliceType(elemType);
 				const sliceWType = refType(sliceInfo.typeIndex);
 				this.emitExpr(nonNil, sliceWType);
@@ -2367,7 +2381,7 @@ export class ExprsEmitter {
 				}
 				return;
 			}
-			const nonNilWType = this.toWasmType(nonNil._type);
+			const nonNilWType = this.toWasmType(this.typeOf(nonNil));
 			this.emitExpr(nonNil, nonNilWType);
 			this.pushInstruction("ref.is_null");
 			if (op === "!=") {
@@ -2379,11 +2393,11 @@ export class ExprsEmitter {
 		// An untyped constant operand takes the type of the typed one
 		// (`'a' < rune(b)`), so both sides share one wasm representation.
 		const leftType =
-			left._type?.kind === "untyped" &&
-			right._type &&
-			right._type.kind !== "untyped"
-				? right._type
-				: left._type;
+			this.typeOf(left)?.kind === "untyped" &&
+			this.typeOf(right) &&
+			this.typeOf(right).kind !== "untyped"
+				? this.typeOf(right)
+				: this.typeOf(left);
 		const isLeftI32 = this._isI32IndexExpr(left);
 		const isRightI32 = this._isI32IndexExpr(right);
 		const leftGoType = leftType ?? this._resolveExprGoType(left);
@@ -2409,7 +2423,7 @@ export class ExprsEmitter {
 			(op === "==" || op === "!=") &&
 			isStructType(leftType, this.mod.checker, this.mod) &&
 			!isPointerToStruct(leftType, this.mod.checker, this.mod)
-				? (this._resolveStructInfo({ _type: leftType }) ??
+				? (this._resolveStructInfoFromType(leftType) ??
 					this.mod.getStructType(
 						leftType?.name ??
 							(leftType?.kind === "named" ? leftType.name : null),
@@ -2501,7 +2515,7 @@ export class ExprsEmitter {
 	// type, so the value is copied into the compared type, as an assignment
 	// converts it.
 	_emitStructEqOperand(operand, sInfo, wType) {
-		const goType = operand._type ?? this._resolveExprGoType(operand);
+		const goType = this.typeOf(operand) ?? this._resolveExprGoType(operand);
 		const ownW = this.toWasmType(goType);
 		if (
 			isStructType(goType, this.mod.checker, this.mod) &&
@@ -2510,7 +2524,7 @@ export class ExprsEmitter {
 			ownW?.typeIndex !== sInfo.typeIndex
 		) {
 			const src =
-				this._resolveStructInfo({ _type: goType }) ??
+				this._resolveStructInfoFromType(goType) ??
 				this.mod.getStructType(
 					goType?.name ?? (goType?.kind === "named" ? goType.name : null),
 				);
@@ -2550,7 +2564,7 @@ export class ExprsEmitter {
 				!isPointerToStruct(f.goType, this.mod.checker, this.mod)
 			) {
 				const sInfo =
-					this._resolveStructInfo({ _type: f.goType }) ??
+					this._resolveStructInfoFromType(f.goType) ??
 					this.mod.getStructType(
 						f.goType?.name ??
 							(f.goType?.kind === "named" ? f.goType.name : null),
@@ -2669,7 +2683,7 @@ export class ExprsEmitter {
 			isStructType(goType, this.mod.checker, this.mod) &&
 			!isPointerToStruct(goType, this.mod.checker, this.mod)
 		) {
-			this._emitStructEq(this._resolveStructInfo({ _type: goType }));
+			this._emitStructEq(this._resolveStructInfoFromType(goType));
 		} else {
 			this.emitBinaryOp("==", wType, goType);
 		}
@@ -2851,11 +2865,11 @@ export class ExprsEmitter {
 		// An untyped constant left operand takes the type of the typed right
 		// one (`(1<<31) % uint32(n)` divides unsigned).
 		const goType =
-			left._type?.kind === "untyped" &&
-			right._type &&
-			right._type.kind !== "untyped"
-				? right._type
-				: left._type;
+			this.typeOf(left)?.kind === "untyped" &&
+			this.typeOf(right) &&
+			this.typeOf(right).kind !== "untyped"
+				? this.typeOf(right)
+				: this.typeOf(left);
 		const wType = targetWasmType ?? toWasmType(goType, this.mod.checker);
 
 		if (wType === "f32" || wType === "f64") {
@@ -2973,10 +2987,10 @@ export class ExprsEmitter {
 	}
 
 	emitShift(op, left, right, targetWasmType = null) {
-		const goType = left._type;
+		const goType = this.typeOf(left);
 		const wType = targetWasmType ?? toWasmType(goType, this.mod.checker);
 		const signed = isSigned(goType);
-		const rightWType = toWasmType(right._type, this.mod.checker);
+		const rightWType = toWasmType(this.typeOf(right), this.mod.checker);
 		const is64 = wType === "i64";
 		const zeroVal = is64 ? 0n : 0;
 		const negOne = is64 ? -1n : -1;
@@ -2990,7 +3004,7 @@ export class ExprsEmitter {
 
 		this.emitExpr(right, rightWType);
 		// A negative signed count panics before the shift is evaluated.
-		if (isSigned(right._type) && right.kind !== "BasicLit") {
+		if (isSigned(this.typeOf(right)) && right.kind !== "BasicLit") {
 			const tmpCount = this.acquireTemp(rightWType);
 			this.ops(
 				ltee(tmpCount),
@@ -3051,7 +3065,7 @@ export class ExprsEmitter {
 
 	emitTypeConversion(conv) {
 		const { targetType, expr } = conv;
-		const fromType = expr._type ?? this._resolveExprGoType(expr);
+		const fromType = this.typeOf(expr) ?? this._resolveExprGoType(expr);
 		const fromWType = this.toWasmType(fromType);
 		const toWType = this.toWasmType(targetType);
 
@@ -3101,8 +3115,8 @@ export class ExprsEmitter {
 			!isPointerToStruct(fromType, this.mod.checker, this.mod) &&
 			!isPointerToStruct(targetType, this.mod.checker, this.mod)
 		) {
-			const src = this._resolveStructInfo({ _type: fromType });
-			const dst = this._resolveStructInfo({ _type: targetType });
+			const src = this._resolveStructInfoFromType(fromType);
+			const dst = this._resolveStructInfoFromType(targetType);
 			if (src && dst) {
 				this.emitCloneStruct(src, fromWType, dst);
 				return;
