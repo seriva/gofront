@@ -163,8 +163,8 @@ export class SharedEmitter {
 	// `copy(dst, src)` where at least one side is a shared buffer. Returns the
 	// number of elements copied as i64 (or i32 when `targetWasmType` is i32).
 	emitSharedCopy(dstNode, srcNode, targetWasmType) {
-		const dstInfo = this._sharedInfo(dstNode._type);
-		const srcInfo = this._sharedInfo(srcNode._type);
+		const dstInfo = this._sharedInfo(this.typeOf(dstNode));
+		const srcInfo = this._sharedInfo(this.typeOf(srcNode));
 		const info = dstInfo ?? srcInfo;
 		const elemW = this._sharedElemWType(info);
 

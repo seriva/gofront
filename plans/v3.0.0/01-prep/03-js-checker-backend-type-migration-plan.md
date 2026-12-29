@@ -124,7 +124,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `grep -vE '^\s*(//|\*)' src/backend/wasm/emit-exprs.js | grep -oE '(^|[^.])\b_type\s*:' | wc -l` drops `7 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run both count checks above
   - Done when: both count checks print `0` in `emit-exprs.js` and snapshot + `npm run check` pass
-- [ ] Task 5: Migrate `src/backend/wasm/emit-builtins.js`, `emit-shared.js`, and `src/backend/wasm/stdlib/simd.js` (`41` reads + `4` synthetics + `3` spreads)
+- [x] Task 5: Migrate `src/backend/wasm/emit-builtins.js`, `emit-shared.js`, and `src/backend/wasm/stdlib/simd.js` (`41` reads + `4` synthetics + `3` spreads)
   - Files: `src/backend/wasm/emit-builtins.js`, `src/backend/wasm/emit-shared.js`, `src/backend/wasm/stdlib/simd.js`
   - Spec:
     - Replace all `41` `._type` reads (`emit-builtins.js` 38, `emit-shared.js` 2, `src/backend/wasm/stdlib/simd.js` 1 — all inside `FunctionEmitter` mixin classes) with `this.typeOf(node)`.
