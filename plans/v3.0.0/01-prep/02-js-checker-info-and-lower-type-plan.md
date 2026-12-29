@@ -217,7 +217,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; after `01-prep/01` PR #487 merge
     - Count check: `grep -rn '\._type\b' src/lower/{assign-order,bounds,boxing,escapes,globals,range,reachability}.js | grep -v ':[0-9]*:\s*//' | grep -v ':[0-9]*:\s*\*'` drops from `21` read lines (`22` occurrences) → `0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the grep count check above
   - Done when: read count check is `0` across these `7` files, all `4` synthetics dual-write into `Info`, and snapshot + `npm run check` pass
-- [ ] Task 11: Migrate `_type` reads (`35` occurrences / `32` lines) and dual-write synthetic nodes (`1` write + `19` synthetics) in `src/lower/functions.js`
+- [x] Task 11: Migrate `_type` reads (`35` occurrences / `32` lines) and dual-write synthetic nodes (`1` write + `19` synthetics) in `src/lower/functions.js`
   - Files: `src/lower/functions.js`
   - Spec:
     - Replace all `35` AST `._type` reads (`32` lines) with `info?.typeOf(node)` (including `isRecoverCall` via `hasDirectRecover`, `markDeferOwners`, `normalizeDefers`, `splitForwardedTuples`, and `lowerBuiltinValues`).

@@ -624,9 +624,9 @@ function lowerTempNames(ast) {
 }
 
 function runDeferAndForward() {
-	const { ast } = parseSnippet(COUNTER_SRC);
-	normalizeDefers(ast);
-	splitForwardedTuples(ast);
+	const { ast, checker } = parseSnippet(COUNTER_SRC);
+	normalizeDefers(ast, null, checker.info);
+	splitForwardedTuples(ast, checker.info);
 	return lowerTempNames(ast);
 }
 

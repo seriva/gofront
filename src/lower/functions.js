@@ -66,32 +66,37 @@ function bodyDefersFor(node, owner) {
 // `__defers` list, and WASM mirrors that.  A yield body that defers makes the
 // owner allocate the list (`_ownsYieldDefer`); the yield closures of its loops
 // then capture the owner's cell.
-function markDeferOwners(node, owner, ctx) {
+function markDeferOwners(node, owner, ctx, info = null) {
 	if (!node || typeof node !== "object") return;
 	if (Array.isArray(node)) {
-		for (const item of node) markDeferOwners(item, owner, ctx);
+		for (const item of node) markDeferOwners(item, owner, ctx, info);
 		return;
 	}
 	if (node.kind === "DeferStmt") {
 		node._deferOwner = owner;
 		// The deferred call's own closures are functions of their own.
-		forEachChild(node, (child) => markDeferOwners(child, owner, ctx));
+		forEachChild(node, (child) => markDeferOwners(child, owner, ctx, info));
 		return;
 	}
-	if (isIteratorRangeFor(node)) {
-		const lit = getOrCreateIteratorFuncLit(node, ctx);
+	if (isIteratorRangeFor(node, info)) {
+		const lit = getOrCreateIteratorFuncLit(node, ctx, info);
 		lit._deferOwner = owner;
-		markDeferOwners(node.body, owner, ctx);
+		markDeferOwners(node.body, owner, ctx, info);
 		// The ranged expression's closures are their own too.
-		markDeferOwners(node.cond?.expr ?? node.init?.rhs?.[0]?.expr, owner, ctx);
+		markDeferOwners(
+			node.cond?.expr ?? node.init?.rhs?.[0]?.expr,
+			owner,
+			ctx,
+			info,
+		);
 		if (bodyDefersFor(lit.body, owner)) owner._ownsYieldDefer = true;
 		return;
 	}
 	if (node.kind === "FuncLit") {
-		markDeferOwners(node.body, node._isYieldClosure ? owner : node, ctx);
+		markDeferOwners(node.body, node._isYieldClosure ? owner : node, ctx, info);
 		return;
 	}
-	forEachChild(node, (child) => markDeferOwners(child, owner, ctx));
+	forEachChild(node, (child) => markDeferOwners(child, owner, ctx, info));
 }
 
 // Runs the defer-owner marking for one declaration (a FuncDecl, MethodDecl or
@@ -103,13 +108,13 @@ export function markDeferOwnersForDecl(decl, ctx, info = null) {
 // A `recover()` call: marked as the builtin by the checker, or, in a body the
 // checker has not reached yet (a lazily checked stdlib function), a bare
 // `recover` that nothing resolved.
-function isRecoverCall(call) {
+function isRecoverCall(call, info = null) {
 	if (call._builtinName === "recover") return true;
 	const f = call.func;
 	return (
 		f?.kind === "Ident" &&
 		f.name === "recover" &&
-		!f._type &&
+		!info?.typeOf(f) &&
 		!call._builtinName
 	);
 }
@@ -212,10 +217,11 @@ function deferCalleeMayRecover(call, ctx) {
 		return true;
 	}
 	if (funcExpr.kind === "SelectorExpr") {
-		if (funcExpr.expr?._type?.kind === "namespace") return false;
+		if (ctx.info?.typeOf(funcExpr.expr)?.kind === "namespace") return false;
 		return ctx.recoverFuncs.has(funcExpr.field);
 	}
-	if (funcExpr.kind === "FuncLit") return hasDirectRecover(funcExpr.body);
+	if (funcExpr.kind === "FuncLit")
+		return hasDirectRecover(funcExpr.body, ctx.info);
 	return true;
 }
 
@@ -224,20 +230,22 @@ function deferCalleeMayRecover(call, ctx) {
 // deferred call, where it takes the callee's parameter type exactly as in a
 // direct call.  Hoisting it into a temporary would default its type (`float64`,
 // `int`) and reject a defined-type, interface, pointer or generic parameter.
-function isDeferConstant(arg) {
+function isDeferConstant(arg, info = null) {
 	if (arg?.kind === "BasicLit" && arg.litKind === "NIL") return true;
-	if (arg?._type?.kind !== "untyped") return false;
+	if (info?.typeOf(arg)?.kind !== "untyped") return false;
 	if (arg._const) return true;
 	switch (arg.kind) {
 		case "BasicLit":
 		case "ImagLit":
 			return true;
 		case "ParenExpr":
-			return isDeferConstant(arg.expr);
+			return isDeferConstant(arg.expr, info);
 		case "UnaryExpr":
-			return isDeferConstant(arg.operand);
+			return isDeferConstant(arg.operand, info);
 		case "BinaryExpr":
-			return isDeferConstant(arg.left) && isDeferConstant(arg.right);
+			return (
+				isDeferConstant(arg.left, info) && isDeferConstant(arg.right, info)
+			);
 		default:
 			return false;
 	}
@@ -279,8 +287,8 @@ function isRetypedUntyped(e) {
 // non-constant value (a shift, a comparison) takes its basic or defined
 // scalar parameter's type, as it does in a direct call.  A variadic call's
 // trailing arguments take the element type.
-function deferTempType(funcType, a, arg) {
-	const argType = arg._type;
+function deferTempType(funcType, a, arg, info = null) {
+	const argType = info?.typeOf(arg);
 	if (argType?.kind !== "untyped" && !isRetypedUntyped(arg)) return argType;
 	const params = funcType?.params;
 	let param = params?.[a];
@@ -326,27 +334,28 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 	// / `defer s.f.M()` cases. A method expression (`defer T.M(x)`) has no
 	// receiver to hoist: its base is a type, and the receiver is an argument.
 	const recvIsAddressableValue =
-		call.func?._type?._ptrRecv === true &&
-		call.func.expr?._type?.kind !== "pointer";
+		ctx?.info?.typeOf(call.func)?._ptrRecv === true &&
+		ctx?.info?.typeOf(call.func.expr)?.kind !== "pointer";
 	if (
 		parentList &&
 		index >= 0 &&
 		call.func?.kind === "SelectorExpr" &&
 		!call.func._isMethodExpr &&
-		!isPackageQualifier(call.func.expr?._type) &&
+		!isPackageQualifier(ctx?.info?.typeOf(call.func.expr)) &&
 		!recvIsAddressableValue
 	) {
 		const recv = call.func.expr;
 		ctx.defargCounter++;
 		const recvName = `__defrecv$${ctx.defargCounter}`;
+		const recvType = ctx?.info?.typeOf(recv);
 		const recvIdent = {
 			kind: "Ident",
 			name: recvName,
-			_type: recv._type,
+			_type: recvType,
 		};
-		ctx?.info?.setType(recvIdent, recv._type);
-		const recvLhs = { kind: "Ident", name: recvName, _type: recv._type };
-		ctx?.info?.setType(recvLhs, recv._type);
+		ctx?.info?.setType(recvIdent, recvType);
+		const recvLhs = { kind: "Ident", name: recvName, _type: recvType };
+		ctx?.info?.setType(recvLhs, recvType);
 		tempStmts.push({
 			kind: "DefineStmt",
 			lhs: [recvLhs],
@@ -367,14 +376,15 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 		// Hoist local function variable (e.g. fn := f1; defer fn(); fn = f2)
 		ctx.defargCounter++;
 		const fnName = `__deffn$${ctx.defargCounter}`;
+		const fnType = ctx?.info?.typeOf(call.func);
 		const fnIdent = {
 			kind: "Ident",
 			name: fnName,
-			_type: call.func._type,
+			_type: fnType,
 		};
-		ctx?.info?.setType(fnIdent, call.func._type);
-		const fnLhs = { kind: "Ident", name: fnName, _type: call.func._type };
-		ctx?.info?.setType(fnLhs, call.func._type);
+		ctx?.info?.setType(fnIdent, fnType);
+		const fnLhs = { kind: "Ident", name: fnName, _type: fnType };
+		ctx?.info?.setType(fnLhs, fnType);
 		tempStmts.push({
 			kind: "DefineStmt",
 			lhs: [fnLhs],
@@ -389,8 +399,9 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 	if (parentList && index >= 0 && args.length > 0) {
 		for (let a = 0; a < args.length; a++) {
 			const arg = args[a];
-			if (arg._type?.kind === "tuple" && Array.isArray(arg._type.types)) {
-				const tupleTypes = arg._type.types;
+			const argType = ctx?.info?.typeOf(arg);
+			if (argType?.kind === "tuple" && Array.isArray(argType.types)) {
+				const tupleTypes = argType.types;
 				const tupleLhs = [];
 				for (let t = 0; t < tupleTypes.length; t++) {
 					ctx.defargCounter++;
@@ -409,12 +420,17 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 					lhs: tupleLhs,
 					rhs: [arg],
 				});
-			} else if (isDeferConstant(arg)) {
+			} else if (isDeferConstant(arg, ctx?.info)) {
 				tempIdents.push(arg);
 			} else {
 				ctx.defargCounter++;
 				const tempName = `__defarg$${ctx.defargCounter}`;
-				const tempType = deferTempType(call.func?._type, a, arg);
+				const tempType = deferTempType(
+					ctx?.info?.typeOf(call.func),
+					a,
+					arg,
+					ctx?.info,
+				);
 				const tempIdent = {
 					kind: "Ident",
 					name: tempName,
@@ -427,7 +443,7 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 				const tempLhs = { kind: "Ident", name: tempName, _type: tempType };
 				ctx?.info?.setType(tempLhs, tempType);
 				tempStmts.push(
-					tempType === arg._type &&
+					tempType === argType &&
 						!(isRetypedUntyped(arg) && isNamedScalarParam(tempType))
 						? {
 								kind: "DefineStmt",
@@ -586,7 +602,7 @@ function statementOperand(stmt) {
 // or null when the call needs no split.
 function forwardTemps(call, ctx, info = null) {
 	const holders = call?._fwdIface;
-	const types = call?._type?.types;
+	const types = info?.typeOf(call)?.types;
 	if (!holders || !Array.isArray(types) || types.length !== holders.length)
 		return null;
 	const names = types.map(() => `__fwd$${++ctx.fwdCounter}`);
@@ -621,7 +637,7 @@ function splitForwardedReturn(stmt, ctx, info = null) {
 	if (!split) return null;
 	stmt.values = split.operands;
 	if (Array.isArray(stmt._types))
-		stmt._types = split.operands.map((o) => o._type);
+		stmt._types = split.operands.map((o) => info?.typeOf(o));
 	return split.define;
 }
 
@@ -657,24 +673,25 @@ function builtinRecvType(t) {
 
 // A function of the `gofront/simd` or `gofront/shared` namespace itself,
 // however it is imported: a user package may share its name.
-function isBuiltinPackageFunc(node) {
+function isBuiltinPackageFunc(node, info = null) {
 	const ns = node.expr;
 	return (
 		node.kind === "SelectorExpr" &&
-		node._type?.kind === "func" &&
+		info?.typeOf(node)?.kind === "func" &&
 		!node._isMethodExpr &&
 		!node._stdName &&
 		ns?.kind === "Ident" &&
-		ns._type?.kind === "namespace" &&
-		ns._type._builtinPath !== undefined
+		info?.typeOf(ns)?.kind === "namespace" &&
+		info?.typeOf(ns)?._builtinPath !== undefined
 	);
 }
 
 // `*recv` for a pointer receiver (built-in methods take their receiver by
 // value), else `recv`.
 function derefRecv(recv, at, info = null) {
-	if (recv._type?.kind !== "pointer") return recv;
-	const base = recv._type.base;
+	const t = info?.typeOf(recv);
+	if (t?.kind !== "pointer") return recv;
+	const base = t.base;
 	const n = {
 		kind: "UnaryExpr",
 		op: "*",
@@ -758,7 +775,7 @@ function methodTypeOf(fnType) {
 
 // `func(r$N T, a$0 P0, …) R { return r$N.M(a$0, …) }` for a method expression.
 function methodExprLit(sel, ctx, info = null) {
-	const fnType = sel._type;
+	const fnType = info?.typeOf(sel);
 	const recvName = `r$${ctx.recvCounter++}`;
 	const names = [recvName, ...argNames(fnType.params.length - 1)];
 	return forwarderLit(
@@ -774,10 +791,10 @@ function methodExprLit(sel, ctx, info = null) {
 // `func(r$N T) func(P0, …) R { return func(a$0 P0, …) R { return r$N.M(…) } }(recv)`:
 // the receiver is evaluated once, when the method value is.
 function methodValueCall(sel, recv, ctx, info = null) {
-	const fnType = sel._type;
+	const fnType = info?.typeOf(sel);
 	// `p.M` with a pointer receiver binds a copy of `*p`.
 	const recvArg = derefRecv(recv, sel, info);
-	const recvType = recvArg._type;
+	const recvType = info?.typeOf(recvArg);
 	const recvName = `r$${ctx.recvCounter++}`;
 	const inner = forwarderLit(
 		fnType,
@@ -833,7 +850,7 @@ export function lowerBuiltinValues(programOrPrograms, info = null) {
 
 // The forwarder for the built-in package function `node` used as a value.
 function packageFuncLit(node, info = null) {
-	const t = node._type;
+	const t = info?.typeOf(node);
 	const result = t.returns?.[0];
 	return forwarderLit(
 		t,
@@ -860,15 +877,15 @@ function packageFuncLit(node, info = null) {
 
 function rewriteBuiltinSelector(node, isCallee, ctx, info = null) {
 	if (isCallee) return null;
-	if (isBuiltinPackageFunc(node)) return packageFuncLit(node, info);
+	if (isBuiltinPackageFunc(node, info)) return packageFuncLit(node, info);
 	if (node._isMethodExpr)
 		return builtinRecvType(node._methodExprRecv)
 			? methodExprLit(node, ctx, info)
 			: null;
 	if (
 		node._isMethodValue &&
-		node._type?.kind === "func" &&
-		builtinRecvType(node.expr?._type)
+		info?.typeOf(node)?.kind === "func" &&
+		builtinRecvType(info?.typeOf(node.expr))
 	) {
 		lowerBuiltinIn(node, ctx, info);
 		return methodValueCall(node, node.expr, ctx, info);
@@ -885,8 +902,8 @@ function builtinCallee(f, ctx, info = null) {
 		return builtinRecvType(f._methodExprRecv)
 			? methodExprLit(f, ctx, info)
 			: null;
-	if (isBuiltinPackageFunc(f)) return packageFuncLit(f, info);
-	if (f._type?.kind === "func" && builtinRecvType(f.expr?._type))
+	if (isBuiltinPackageFunc(f, info)) return packageFuncLit(f, info);
+	if (info?.typeOf(f)?.kind === "func" && builtinRecvType(info?.typeOf(f.expr)))
 		return methodValueCall(f, f.expr, ctx, info);
 	return null;
 }
@@ -913,12 +930,22 @@ function rewriteBuiltinCall(node, ctx, info = null) {
 			return null;
 		lowerBuiltinIn(node.args, ctx, info);
 		const [recv, ...rest] = node.args;
-		const call = builtinMethodCall(f, recv, rest, methodTypeOf(f._type), info);
-		call._type = node._type;
-		info?.setType(call, node._type);
+		const call = builtinMethodCall(
+			f,
+			recv,
+			rest,
+			methodTypeOf(info?.typeOf(f)),
+			info,
+		);
+		const t = info?.typeOf(node);
+		call._type = t;
+		info?.setType(call, t);
 		return call;
 	}
-	if (f.expr?._type?.kind === "pointer" && builtinRecvType(f.expr._type))
+	if (
+		info?.typeOf(f.expr)?.kind === "pointer" &&
+		builtinRecvType(info?.typeOf(f.expr))
+	)
 		f.expr = derefRecv(f.expr, f, info);
 	return null;
 }
