@@ -9,11 +9,11 @@
 
 ## Goal
 
-Build the Go lexer (`Tokenize`) in `internal/lexer` with exact token, directive, UTF-16 column, canonical numeric literal, and lex-error parity against `src/lexer/lexer.js`, verified via the daemon `"tokenize"` RPC across all 68 `stdlib/**/*.go` and 39 `example/**/*.go` files plus edge-case tables.
+Build the Go lexer (`Tokenize`) in `internal/lexer` with exact token, directive, UTF-16 column, canonical numeric literal, and lex-error parity against `src/lexer/lexer.js`, verified via the daemon `"tokenize"` RPC across all 68 `stdlib/**/*.go` and 40 `example/**/*.go` files plus edge-case tables.
 
 **Done means:**
 - `go test -race -count=5 ./internal/lexer/... ./internal/daemon/...` and `go vet . ./cmd/... ./internal/...` pass with deterministic output.
-- `node test/unit/run.js compiler/go-lexer-parity.test.js` reports zero diffs between the Go `"tokenize"` RPC (`isTempl: false`) and JS `Lexer` (tokens as `{type, value, line, col, rune?, raw?}`, directives, lex-error message text and position) across all 68 `stdlib/**/*.go` files, all 39 `example/**/*.go` files, and the `.go` case table covering every *Edge Cases* bullet below, with a per-source-group input count > 0.
+- `node test/unit/run.js compiler/go-lexer-parity.test.js` reports zero diffs between the Go `"tokenize"` RPC (`isTempl: false`) and JS `Lexer` (tokens as `{type, value, line, col, rune?, raw?}`, directives, lex-error message text and position) across all 68 `stdlib/**/*.go` files, all 40 `example/**/*.go` files, and the `.go` case table covering every *Edge Cases* bullet below, with a per-source-group input count > 0.
 - `node scripts/check-go-layers.js` and `npm run check` pass with zero layer violations.
 
 ---
@@ -492,7 +492,7 @@ Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01
 - [ ] Task 12 *(Frontier)*: Go-lexer corpus & edge-case parity section in `test/unit/compiler/go-lexer-parity.test.js`
   - Files: `test/unit/compiler/go-lexer-parity.test.js` (plus any root-cause fixes in `internal/lexer/` surfaced by parity diffs)
   - Spec:
-    - Model tier: **Frontier** (integration & corpus parity debugging across all 107 repo `.go` files + edge-case table; any unexpected Go-vs-JS diff is diagnosed and fixed at its root in `internal/lexer` within this task if needed).
+    - Model tier: **Frontier** (integration & corpus parity debugging across all 108 repo `.go` files + edge-case table; any unexpected Go-vs-JS diff is diagnosed and fixed at its root in `internal/lexer` within this task if needed).
     - Extend `test/unit/compiler/go-lexer-parity.test.js` (created in `02-frontend/03` Task 15) using `section`, `test`, `assert`, `assertEqual` from `../helpers.js`, `callGoSync` from `../go-bridge.js`, and `Lexer` from `../../../src/lexer/lexer.js`.
     - JS serializer `serializeJsLex(source, filename)`:
       - Calls `new Lexer(source, filename || null).tokenize()`.
@@ -505,9 +505,9 @@ Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01
       - On error: asserts both failed, `goErr.kind === "CompileError"`, `goErr.message === jsRes.message`, and `goErr.diagnostics[0].line === jsRes.line && goErr.diagnostics[0].col === jsRes.col`.
     - Test groups (asserting per-group count > 0!):
       1. All `stdlib/**/*.go` files (68 files, walking disk via `readdirSync`).
-      2. All `example/**/*.go` files (39 files).
+      2. All `example/**/*.go` files (40 files).
       3. `.go` edge-case table covering every bullet in *Approach §3 Edge Cases & Error Handling* (astral ident & string, astral rune `'😀'`, `\r\n` CRLF & raw string `\r`, ASI incl. `await\nx`, invalid UTF-8 byte escapes `"\xff"`/`"\xc3"`/`"\xe9\x80"` & valid `"\xc3\xa9"`, all hex floats incl. `0x1p-2`/`0x1p20`/`0x1p70`/`0x1p1024`/`0x.8p2`/`0x1p`/`0x1p+`/`0x100p-1075`/`0x1.ffffffffffffffffp0`/`0x1.8`/`0x1p_2`/`0x`/`0b`/`0o`, canonical decimals `017`/`0_17`/`00`/`00.5`/`00e2`/`00i`/`08.5`/`09e2`/`017i`/`08i`/`.5`/`.5i`/`1.`/`1.i`/`1.e3`/`1.π`/`1..`, Unicode-15 `π`/`日本`, directives incl. target/intrinsic/native forwarding/misplaced/bare/partial-error/invalid-escape embeds, and all lex error cases with both named and empty `filename`).
     - Gotchas: Biome format (`tabs`, double quotes); do NOT close the Go bridge manually inside a test.
     - Non-goals: `.templ` parity (`isTempl: true`) lands in `05-templ-lexer-plan.md` Task 13.
-  - Test: `node test/unit/run.js compiler/go-lexer-parity.test.js` — zero diffs across all 68 `stdlib/**/*.go` + 39 `example/**/*.go` + edge-case table, with per-group count assertions (`stdlibFiles.length === 68`, `exampleFiles.length === 39`, `edgeCases.length > 0`).
+  - Test: `node test/unit/run.js compiler/go-lexer-parity.test.js` — zero diffs across all 68 `stdlib/**/*.go` + 40 `example/**/*.go` + edge-case table, with per-group count assertions (`stdlibFiles.length === 68`, `exampleFiles.length === 40`, `edgeCases.length > 0`).
   - Done when: `node test/unit/run.js compiler/go-lexer-parity.test.js`, `go test -race -count=5 ./internal/lexer/... ./internal/daemon/...`, `go vet . ./cmd/... ./internal/...`, `node scripts/check-go-layers.js`, and `npm run check` pass

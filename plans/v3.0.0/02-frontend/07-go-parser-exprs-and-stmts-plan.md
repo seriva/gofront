@@ -400,7 +400,7 @@ Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01
       |---|---|
       | `Block`, `BranchStmt`, `LabeledStmt` | `ast.Block{EmptyStmt}`, `ast.BranchStmt{Keyword, Label}`, `ast.LabeledStmt{Label, Body}` (`internal/ast/stmts.go`) |
       | `stmt._line = t.line; stmt._col = t.col` | `ast.SetStartPos(s, t.Pos)` (`internal/ast/ast.go`, `02-frontend/01`) |
-      | `parseVarDecl`, `parseConstDecl`, `parseTypeDecl`, `parseIf`, `parseFor`, `parseSwitch`, `parseSimpleStmt` | Temporary stubs added to `internal/parser/stubs.go` in this task (removed in Tasks 10–12 and `02-frontend/08` Tasks 2–4) |
+      | `parseVarDecl`, `parseConstDecl`, `parseTypeDecl`, `parseIf`, `parseFor`, `parseSwitch`, `parseSimpleStmt` | Temporary stubs added to `internal/parser/stubs.go` in this task (removed in Tasks 10–12 and `02-frontend/08` Tasks 2, 5) |
     - Stub edits in `internal/parser/stubs.go`: **remove** `parseStmt`; **add** `parseVarDecl(topLevel bool) *ast.VarDecl`, `parseConstDecl() *ast.ConstDecl`, `parseTypeDecl() []*ast.TypeDecl`, `parseIf() *ast.IfStmt`, `parseFor() *ast.ForStmt`, `parseSwitch() ast.Stmt`, `parseSimpleStmt() ast.Stmt`.
     - Exact unexported methods added to `internal/parser/statements.go`:
       - `func (p *Parser) parseStmt() []ast.Stmt`: `t := p.peek(); stmts := p.parseStmtInner(t); for _, s := range stmts { ast.SetStartPos(s, t.Pos) }; return stmts` (unconditionally overwrites `StartPos` on every returned stmt, matching JS!).

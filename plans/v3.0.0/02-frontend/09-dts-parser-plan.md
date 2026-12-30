@@ -2,7 +2,7 @@
 
 **Version:** v3.0.0  
 **Status:** Draft  
-**Related:** Follows [02-types-model-plan.md](02-types-model-plan.md) (`internal/types` with `.d.ts` marks), [08-go-decls-templ-parser-and-parity-plan.md](08-go-decls-templ-parser-and-parity-plan.md) (`internal/parser`, `test/unit/go-frontend-parity.js`, `"dts"` stage in `test/unit/go-divergences.js`), and [10-go-workspace-and-daemon-plan.md](../01-prep/10-go-workspace-and-daemon-plan.md) (`internal/jscompat`, `internal/daemon`, `test/unit/go-bridge.js`). Split from the original `07-dts-parser-and-resolver-plan.md` so every task is ≤145 JS code LOC (≤135 logic LOC, ≤200 Go prod LOC) for `Qwen4 A3B` with zero forward-dependency compile breaks. Prerequisite for [10-package-resolver-plan.md](10-package-resolver-plan.md) and [01-checker-constants-scopes-and-operators-plan.md](../03-checker/01-checker-constants-scopes-and-operators-plan.md). Re-audited on `a14b8df1` (`src/dts-parser.js` unchanged at 1,325L since tag `2.3.0` `383e69e2`) and upgraded to the low-tier (`Qwen4`) task contract with exact Go signatures, dependency tables, pseudocode, JS→Go gotchas, and concrete test assertions (with Task 14 honestly tagged `Frontier` for full-corpus parity debugging). **Model tier:** Qwen4 (Task 14: Frontier).  
+**Related:** Follows [02-types-model-plan.md](02-types-model-plan.md) (`internal/types` with `.d.ts` marks), [08-go-decls-templ-parser-and-parity-plan.md](08-go-decls-templ-parser-and-parity-plan.md) (`internal/parser`, `test/unit/go-frontend-parity.js`, `"dts"` stage in `test/unit/go-divergences.js`), and [10-go-workspace-and-daemon-plan.md](../01-prep/10-go-workspace-and-daemon-plan.md) (`internal/jscompat`, `internal/daemon`, `test/unit/go-bridge.js`). Split from the original `07-dts-parser-and-resolver-plan.md` so every task is ≤145 JS code LOC (≤135 logic LOC, ≤200 Go prod LOC) for `Qwen4 A3B` with zero forward-dependency compile breaks. Prerequisite for [10-package-resolver-plan.md](10-package-resolver-plan.md) and [01-checker-constants-scopes-and-operators-plan.md](../03-checker/01-checker-constants-scopes-and-operators-plan.md). Re-audited on `a14b8df1` (`src/dts-parser.js` unchanged at 1,325L since tag `2.3.0` `383e69e2`) and upgraded to the low-tier (`Qwen4`) task contract with exact Go signatures, dependency tables, pseudocode, JS→Go gotchas, and concrete test assertions (with Go `"parseDts"` RPC and JS `dtsToParityJSON` split into Tasks 13–14 and Task 15 honestly tagged `Frontier` for full-corpus parity debugging). **Model tier:** Qwen4 (Task 15: Frontier).  
 **Release note:** None — internal port with no user-visible change until the Go compiler ships ([03-go-only-cutover-and-v3-release-plan.md](../08-release/03-go-only-cutover-and-v3-release-plan.md)); no task of this plan touches `CHANGELOG.md`.  
 
 ---
@@ -102,7 +102,7 @@ func MarshalParityJSON(v any) ([]byte, error)
 
 ## Implementation Tasks
 
-Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01-prep/10` *Go package pattern*). Tasks 1–13 are sized for `Qwen4`; Task 14 is honestly tagged `Frontier` (full-corpus parity debugging). Every task compiles and passes `go test` sequentially with zero forward dependencies.
+Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01-prep/10` *Go package pattern*). Tasks 1–14 are sized for `Qwen4`; Task 15 is honestly tagged `Frontier` (full-corpus parity debugging). Every task compiles and passes `go test` sequentially with zero forward dependencies.
 
 ### Scanner, Skip Helpers & Type Expressions (`internal/dts`)
 
@@ -580,7 +580,7 @@ Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01
       | `Object.keys(obj)` order | `jscompat.ObjectKeysOrder(keys []string) []string` (`internal/jscompat/ordered.go`, `01-prep/10` Task 5) |
       | `Map` insertion order | `OrderedMap.Entries()` (`internal/jscompat/ordered.go`) |
     - Exact exported signature: `func MarshalParityJSON(v any) ([]byte, error)` accepting `*Result` or `*DeclarationPackage` (returns `nil, fmt.Errorf("dts: unsupported parity value %T", v)` for any other type or `nil` interface).
-    - Exact two-pass `$ref` pseudocode (MUST match Task 13 `dtsToParityJSON` byte-for-byte!):
+    - Exact two-pass `$ref` pseudocode (MUST match Task 14 `dtsToParityJSON` byte-for-byte!):
       ```go
       // Pass 1: record canonical first-seen owner path for every *types.Namespace (SKIP ns.Bases!).
       owners := make(map[*types.Namespace]string)
@@ -630,26 +630,33 @@ Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01
         - Else if `emitted[v]` → emit `{"$ref":<owners[v]>}` (defensive guard; for an orphaned base not in `owners`, assign `owners[b] = curPath + "._bases[" + strconv.Itoa(i) + "]"` before recursing inline so an orphaned cyclic base can never infinitely recurse).
         - Otherwise mark `emitted[v] = true` and emit: `kind:"namespace"`, `name`, `members:[[k,v],...]` (in `ObjectKeysOrder`), optional `types:[[k,v],...]` (**iff** `v.Types != nil`, in `ObjectKeysOrder`), optional `_kinds:[[k,v],...]` (**iff** `v.Kinds != nil`, in `OrderedMap` insertion order), optional `_dtsType:true`, `_dictionary:true`, `_scope`, `_pkg`, `_builtinPath`, `_simd:true`, `_nullable:true`, `_valueType`, `extends:[...]` (**iff** `len(v.Extends) > 0`), `_bases:[...]` (**iff** `v.Bases != nil`; each base `b`: `null` if `b == nil`, `{"$ref":owners[b]}` if in `owners`, else assign `owners[b] = curPath + "._bases[" + strconv.Itoa(i) + "]"` and emit inline).
     - Gotchas: NEVER use `encoding/json.Marshal` on strings (HTML-escapes `<`/`>`/`&` and U+2028/U+2029); emit `types:[]` and `_kinds:[]` for an empty `declare namespace`, and OMIT both for `interface`/`class` (`Types == nil, Kinds == nil`); emit `minArgs:0` whenever `HasMinArgs == true`; check `emitted[v]` alongside `curPath != owner` so cycles cannot infinite-loop even on degenerate synthetic graphs.
-    - Non-goals: daemon RPC and JS `dtsToParityJSON` land in Task 13.
+    - Non-goals: daemon RPC and JS `dtsToParityJSON` land in Tasks 13–14.
   - Test: `internal/dts/json_test.go` — round-trip & determinism (`-count=5`) over all 5 `stdlib/gofront/*/*.d.ts` via `ParseDeclarationPackage` + `MarshalParityJSON` (verifying `json.Valid(out)` and byte-identical output across 5 iterations); concrete assertions for: forward `_bases` (`interface A extends B {}; interface B {}` → `types.A._bases == [{"$ref":"types.B"}]`), cyclic `_bases` (`A extends B; B extends A`) terminating cleanly, `minArgs: 0` present vs omitted, `interface` omitting `types`/`_kinds` vs empty `declare namespace N {}` emitting `"types":[],"_kinds":[]`, `Scope` emitted, `ObjectKeysOrder` placing numeric member key `"0"` before `"a"`, unsupported input `MarshalParityJSON("bad")` returning error.
   - Done when: `go test -race -count=5 ./internal/dts` and `go vet . ./cmd/... ./internal/...` pass
-- [ ] Task 13: `"parseDts"` daemon RPC (`internal/daemon/handlers.go`) and JS `dtsToParityJSON` (`test/unit/go-frontend-parity.js`)
-  - Files: `internal/daemon/handlers.go`, `internal/daemon/handlers_test.go`, `test/unit/go-frontend-parity.js`, `test/unit/compiler/go-frontend-parity.test.js`
+- [ ] Task 13: `"parseDts"` daemon RPC (`internal/daemon/handlers.go`)
+  - Files: `internal/daemon/handlers.go`, `internal/daemon/handlers_test.go`
   - Spec:
-    - In `internal/daemon/handlers.go` (layer 1; imports `github.com/seriva/gofront/internal/dts` at layer 2):
-      - Dependency table:
-        | JS function | Existing Go symbol/signature |
-        |---|---|
-        | `parseDts(src)` | `dts.ParseDts(source string) (*dts.Result, error)` (`internal/dts/parse.go`, Task 10) |
-        | `parseDeclarationPackage(src, name)` | `dts.ParseDeclarationPackage(source, name string) (*dts.DeclarationPackage, error)` (`internal/dts/package.go`, Task 11) |
-        | Parity JSON | `dts.MarshalParityJSON(v any) ([]byte, error)` (`internal/dts/json.go`, Task 12) |
-        | RPC error kinds | `ErrKindUsage`, `ErrKindCompile`, `ErrKindInternal`, `RPCError` (`internal/daemon/protocol.go`, `01-prep/10`) |
-      - Register `"parseDts"` inside `RegisterBaseline(s *Server, opts Options)`:
-        - `type parseDtsParams struct { Source string `json:"source"`; PkgName string `json:"pkgName"` }`
-        - `type parseDtsResult struct { Result json.RawMessage `json:"result,omitempty"`; Package json.RawMessage `json:"package,omitempty"` }`
-        - Unmarshal `params` → on error return `nil, &RPCError{Kind: ErrKindUsage, Message: err.Error()}`.
-        - If `p.PkgName == ""`: call `res, err := dts.ParseDts(p.Source)` (on error `ErrKindCompile`), `raw, err := dts.MarshalParityJSON(res)` (on error `ErrKindInternal`), return `parseDtsResult{Result: json.RawMessage(raw)}, nil`.
-        - Else: call `pkg, err := dts.ParseDeclarationPackage(p.Source, p.PkgName)` (on error `ErrKindCompile`), `raw, err := dts.MarshalParityJSON(pkg)` (on error `ErrKindInternal`), return `parseDtsResult{Package: json.RawMessage(raw)}, nil`.
+    - Package `daemon` (layer 1; imports `encoding/json`, `github.com/seriva/gofront/internal/dts` at layer 2).
+    - Dependency table:
+      | JS function | Existing Go symbol/signature |
+      |---|---|
+      | `parseDts(src)` | `dts.ParseDts(source string) (*dts.Result, error)` (`internal/dts/parse.go`, Task 10) |
+      | `parseDeclarationPackage(src, name)` | `dts.ParseDeclarationPackage(source, name string) (*dts.DeclarationPackage, error)` (`internal/dts/package.go`, Task 11) |
+      | Parity JSON | `dts.MarshalParityJSON(v any) ([]byte, error)` (`internal/dts/json.go`, Task 12) |
+      | RPC error kinds | `ErrKindUsage`, `ErrKindCompile`, `ErrKindInternal`, `RPCError` (`internal/daemon/protocol.go`, `01-prep/10`) |
+    - Register `"parseDts"` inside `RegisterBaseline(s *Server, opts Options)`:
+      - `type parseDtsParams struct { Source string `json:"source"`; PkgName string `json:"pkgName"` }`
+      - `type parseDtsResult struct { Result json.RawMessage `json:"result,omitempty"`; Package json.RawMessage `json:"package,omitempty"` }`
+      - Unmarshal `params` → on error return `nil, &RPCError{Kind: ErrKindUsage, Message: err.Error()}`.
+      - If `p.PkgName == ""`: call `res, err := dts.ParseDts(p.Source)` (on error `ErrKindCompile`), `raw, err := dts.MarshalParityJSON(res)` (on error `ErrKindInternal`), return `parseDtsResult{Result: json.RawMessage(raw)}, nil`.
+      - Else: call `pkg, err := dts.ParseDeclarationPackage(p.Source, p.PkgName)` (on error `ErrKindCompile`), `raw, err := dts.MarshalParityJSON(pkg)` (on error `ErrKindInternal`), return `parseDtsResult{Package: json.RawMessage(raw)}, nil`.
+    - Gotchas: wrap `raw` in `json.RawMessage(raw)` so `encoding/json` embeds the pre-serialized parity JSON object without re-marshaling Go structs (note: Go's outer `json.Marshal` in `internal/daemon/server.go` still HTML-escapes `<`/`>`/`&` on the NDJSON wire, which Node's `JSON.parse` decodes back identically; `MarshalParityJSON` itself uses `jscompat.Stringify` with no HTML escaping).
+    - Non-goals: JS `dtsToParityJSON` and cross-language parity tests land in Tasks 14–15.
+  - Test: extend `internal/daemon/handlers_test.go` — `"parseDts"` with `pkgName: ""` returns `{"result": ...}`, with `pkgName: "dom"` returns `{"package": ...}`, invalid JSON params returns `ErrKindUsage`, truncated `.d.ts` returns valid partial `result` (no error), and `-count=5` is deterministic.
+  - Done when: `go test -race -count=5 ./internal/daemon/...`, `go vet . ./cmd/... ./internal/...`, and `node scripts/check-go-layers.js` pass
+- [ ] Task 14: JS `dtsToParityJSON` two-pass `$ref` normalizer (`test/unit/go-frontend-parity.js`)
+  - Files: `test/unit/go-frontend-parity.js`, `test/unit/compiler/go-frontend-parity.test.js`
+  - Spec:
     - In `test/unit/go-frontend-parity.js`:
       - Export `dtsToParityJSON(val)` implementing the exact same two-pass `$ref` schema as Task 12 (`internal/dts/json.go`):
         - Distinguishes `DeclarationPackage` (`"keys" in val && "requires" in val`) vs `Result` (`val.types instanceof Map`).
@@ -660,13 +667,11 @@ Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01
           - `"slice"` / `"promise"`: `kind`, `elem`, optional `_nullable: true`
           - `"tuple"`: `kind`, `types`, optional `_nullable: true`
           - `"namespace"`: `{"$ref": owner}` when repeated or `curPath !== owner`, else `kind`, `name`, `members`, optional `types` (`v.types !== undefined`), `_kinds` (`v._kinds !== undefined`), `_dtsType: true`, `_dictionary: true`, `_scope`, `_pkg`, `_builtinPath`, `_simd: true`, `_nullable: true`, `_valueType`, `extends` (`v.extends?.length > 0`), `_bases` (`v._bases !== undefined`; for an orphaned cyclic base `b` in `_bases[i]` not yet in `owners`, assign `owners.set(b, `${curPath}._bases[${i}]`)` and check `emitted.has(v)` unconditionally before recursing inline so it can never infinitely recurse).
-    - Gotchas: wrap `raw` in `json.RawMessage(raw)` in Go so `encoding/json` embeds the pre-serialized parity JSON object without re-marshaling Go structs (note: Go's outer `json.Marshal` in `internal/daemon/server.go` still HTML-escapes `<`/`>`/`&` on the NDJSON wire, which Node's `JSON.parse` decodes back identically; `MarshalParityJSON` itself uses `jscompat.Stringify` with no HTML escaping); in JS `dtsToParityJSON`, do NOT use `if (v.minArgs)` (that drops `minArgs: 0`!) — use `v.minArgs !== undefined`; walk `v.members` / `v.types` with `Object.keys(...)` (matching Go `jscompat.ObjectKeysOrder`).
-    - Non-goals: full-corpus `.d.ts` harvesting & parity sweep land in Task 14.
-  - Test:
-    - Extend `internal/daemon/handlers_test.go`: `"parseDts"` with `pkgName: ""` returns `{"result": ...}`, with `pkgName: "dom"` returns `{"package": ...}`, invalid JSON params returns `ErrKindUsage`, truncated `.d.ts` returns valid partial `result` (no error).
-    - Extend `test/unit/compiler/go-frontend-parity.test.js`: unit test comparing `dtsToParityJSON(parseDts(src))` vs `callGoSync("parseDts", { source: src, pkgName: "" }).result` on a sample covering `minArgs: 0`, forward `_bases`, cyclic `_bases`, nested `declare namespace` (`_scope`), `interface` with member literally named `kind`, and `parseDeclarationPackage` with `enum` + `/// <reference types="gofront/dom" />`.
-  - Done when: `go test -race -count=5 ./internal/daemon/...`, `go vet . ./cmd/... ./internal/...`, `node test/unit/run.js compiler/go-frontend-parity.test.js`, and `node scripts/check-go-layers.js` pass
-- [ ] Task 14 (`Frontier`): Isolated child-process `.d.ts` harvesting and full JS↔Go `.d.ts` parity sweep
+    - Gotchas: do NOT use `if (v.minArgs)` (that drops `minArgs: 0`!) — use `v.minArgs !== undefined`; walk `v.members` / `v.types` with `Object.keys(...)` (matching Go `jscompat.ObjectKeysOrder`); format with Biome tabs/double quotes (`npm run check`).
+    - Non-goals: live JS↔Go `"parseDts"` corpus harvesting & parity sweep land in Task 15 (`Frontier`).
+  - Test: extend `test/unit/compiler/go-frontend-parity.test.js` — pure JS unit tests on `dtsToParityJSON(parseDts(src))` and `dtsToParityJSON(parseDeclarationPackage(src, "pkg"))` asserting exact normalized JSON shapes for: `minArgs: 0` preserved vs omitted, forward `_bases` (`{"$ref": "types.B"}`), cyclic `_bases` (`A extends B; B extends A`) terminating cleanly, nested `declare namespace` (`_scope`, non-nil empty `types: []`/`_kinds: []` vs `interface` omitting both), `interface` with a member literally named `kind`, `Object.keys` numeric key `"0"` before `"a"`, and `parseDeclarationPackage` with `enum` + `/// <reference types="gofront/dom" />`.
+  - Done when: `node test/unit/run.js compiler/go-frontend-parity.test.js` and `npm run check` pass
+- [ ] Task 15 (`Frontier`): Isolated child-process `.d.ts` harvesting and full JS↔Go `.d.ts` parity sweep
   - Files: `test/unit/go-frontend-parity.js`, `test/unit/compiler/go-frontend-parity.test.js` (plus any bug fixes in `internal/dts/` surfaced by parity diffs)
   - Spec:
     - In `test/unit/go-frontend-parity.js`:
@@ -677,7 +682,7 @@ Each `Done when` includes `go vet . ./cmd/... ./internal/...` staying clean (`01
         - `test/unit/types/dts-namespaces.test.js`
         - `test/unit/types/dts-optional.test.js`
         - `test/unit/compiler/lexer-parser.test.js`
-      - Export `harvestDtsInputs(suites = DTS_HARVEST_SUITES)`: spawns an isolated child `node --input-type=module` process (using the same env-stripping pattern as `02-frontend/08` Task 10's `harvestParserInputs`: stripping `TEST_GREP`, `TEST_SELECT`, `TEST_COVERAGE_OUT`, `GOFRONT_OUTPUT_SNAPSHOT`, `GOFRONT_OUTPUT_SNAPSHOT_FILE`, `GOFRONT_COMPILER`, `GOFRONT_PARITY_STAGE`, setting `globalThis.__GOFRONT_TEST_RUNNER = true`, saving `const realWrite = process.stdout.write.bind(process.stdout)` and stubbing `process.stdout.write = () => true` plus `console.log`/`console.warn`) that patches `DtsParser.prototype.parse` to record `{ source: this.src }` before calling the original, loops **per suite** running `resetTestStats()` → `await import(suiteUrl)` → `await waitForPending()`, deduplicates by `source`, and emits `{ inputs, suiteCounts }` via `realWrite(...)`.
+      - Export `harvestDtsInputs(suites = DTS_HARVEST_SUITES)`: spawns an isolated child `node --input-type=module` process (using the same env-stripping pattern as `02-frontend/08` Task 11's `harvestParserInputs`: stripping `TEST_GREP`, `TEST_SELECT`, `TEST_COVERAGE_OUT`, `GOFRONT_OUTPUT_SNAPSHOT`, `GOFRONT_OUTPUT_SNAPSHOT_FILE`, `GOFRONT_COMPILER`, `GOFRONT_PARITY_STAGE`, setting `globalThis.__GOFRONT_TEST_RUNNER = true`, saving `const realWrite = process.stdout.write.bind(process.stdout)` and stubbing `process.stdout.write = () => true` plus `console.log`/`console.warn`) that patches `DtsParser.prototype.parse` to record `{ source: this.src }` before calling the original, loops **per suite** running `resetTestStats()` → `await import(suiteUrl)` → `await waitForPending()`, deduplicates by `source`, and emits `{ inputs, suiteCounts }` via `realWrite(...)`.
       - Export `compareDtsParity(source, pkgName, divergences, { testFile = "compiler/go-frontend-parity.test.js", testName = "" } = {})`: runs JS `pkgName ? parseDeclarationPackage(source, pkgName) : parseDts(source)` through `dtsToParityJSON`, calls Go `const goResp = callGoSync("parseDts", { source, pkgName }); const goVal = pkgName ? goResp.package : goResp.result;` via `test/unit/go-bridge.js`, diffs the two JSON structures for deep equality, and consults `findDivergence(divergences, { testFile, testName, stage: "dts" })` + `markDivergenceUsed` (`test/unit/go-divergences.js` / `test/unit/go-divergences.json`).
     - In `test/unit/compiler/go-frontend-parity.test.js`:
       - Run `harvestDtsInputs()` and assert EVERY suite in `DTS_HARVEST_SUITES` has `suiteCounts[suite] > 0` (200+ unique harvested sources).
