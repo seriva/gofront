@@ -31,12 +31,12 @@ export function hasErrorUsage(programs) {
 // Whether `node` is a `panic` whose value may be a nil interface (the `nil`
 // literal or an interface-typed operand), which Go turns into a
 // `*runtime.PanicNilError`.
-export function panicsWithNil(node, checker) {
+export function panicsWithNil(node, checker, info = null) {
 	if (node.kind !== "CallExpr" || node._builtinName !== "panic") return false;
 	const arg = node.args?.[0];
 	if (!arg) return false;
 	if (arg.kind === "BasicLit" && arg.litKind === "NIL") return true;
-	const t = checker.info?.typeOf(arg) ?? arg._type;
+	const t = info?.typeOf(arg);
 	return t?.kind === "nil" || t?.name === "nil" || isInterfaceType(t, checker);
 }
 
@@ -48,9 +48,9 @@ export function _someNode(node, pred) {
 	return someChild(node, (child) => _someNode(child, pred));
 }
 
-export function hasPanicNilUsage(programs, checker) {
+export function hasPanicNilUsage(programs, checker, info = null) {
 	return (programs ?? []).some((p) =>
-		_someNode(p, (n) => panicsWithNil(n, checker)),
+		_someNode(p, (n) => panicsWithNil(n, checker, info)),
 	);
 }
 
@@ -171,7 +171,7 @@ export function _usesAnyEq(funcDecls, mod) {
 		if (info.fields?.some((f) => f.wType === "anyref")) return true;
 	}
 	const holdsAny = (n) => {
-		const t = mod.checker.info?.typeOf(n) ?? n?._type;
+		const t = mod.info?.typeOf(n);
 		return (
 			Boolean(t) &&
 			(toWasmType(t, mod.checker, mod) === "anyref" ||
@@ -211,9 +211,7 @@ export function _scanImportsInBody(node, mod) {
 			for (let i = 0; i < args.length; i++) {
 				const isLast = i === args.length - 1 && isPrintln;
 				const form = printOperandForm(
-					mod.checker.info?.typeOf(args[i]) ??
-						args[i]._type ??
-						mod._resolveExprGoType?.(args[i]),
+					mod.info?.typeOf(args[i]) ?? mod._resolveExprGoType?.(args[i]),
 					mod.checker,
 				);
 				if (form === "ref") {
@@ -230,7 +228,11 @@ export function _scanImportsInBody(node, mod) {
 					mod.getComplexTextIndex();
 					mod.getLogImportIndex("externref", isLast, false);
 				} else {
-					const { wType, isBool } = printOperandKind(args[i], mod.checker);
+					const { wType, isBool } = printOperandKind(
+						args[i],
+						mod.checker,
+						mod.info,
+					);
 					mod.getLogImportIndex(wType, isLast, isBool);
 				}
 				if (!isPrintln) mod.getPrintResetIndex();
@@ -274,23 +276,27 @@ export function registerAnonEmbedders(node, mod) {
 		for (const item of node) registerAnonEmbedders(item, mod);
 		return;
 	}
-	const st = anonEmbedderType(mod.checker.info?.typeOf(node) ?? node._type);
+	const st = anonEmbedderType(mod.info?.typeOf(node));
 	if (st) mod.getAnonStructType(structFieldList(st, mod.checker), st);
 	forEachChild(node, (child) => {
 		if (child && typeof child === "object") registerAnonEmbedders(child, mod);
 	});
 }
 
-export function _scanInterfaceCallNodes(node, interfaceCalls, checker) {
+export function _scanInterfaceCallNodes(
+	node,
+	interfaceCalls,
+	checker,
+	info = null,
+) {
 	if (!node || typeof node !== "object") return;
 	if (Array.isArray(node)) {
 		for (const item of node)
-			_scanInterfaceCallNodes(item, interfaceCalls, checker);
+			_scanInterfaceCallNodes(item, interfaceCalls, checker, info);
 		return;
 	}
 	if (node.kind === "CallExpr" && node.func?.kind === "SelectorExpr") {
-		const recvType =
-			checker.info?.typeOf(node.func.expr) ?? node.func.expr?._type;
+		const recvType = info?.typeOf(node.func.expr);
 		if (isNonEmptyInterface(recvType, checker)) {
 			const ifaceName =
 				getReceiverTypeName(recvType, node.func.expr) ||
@@ -308,7 +314,7 @@ export function _scanInterfaceCallNodes(node, interfaceCalls, checker) {
 		}
 	}
 	forEachChild(node, (child) =>
-		_scanInterfaceCallNodes(child, interfaceCalls, checker),
+		_scanInterfaceCallNodes(child, interfaceCalls, checker, info),
 	);
 }
 
@@ -401,8 +407,7 @@ export function exportedVarTypes(d, mod) {
 			const goType =
 				spec.type ??
 				mod.resolveGlobal(name)?.goType ??
-				mod.checker.info?.typeOf(values[i]) ??
-				values[i]?._type;
+				mod.info?.typeOf(values[i]);
 			out.push({ name, goType });
 		});
 	}

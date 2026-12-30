@@ -314,7 +314,7 @@ function cloneAstNode(node, open, info = null, forwarderTypes = null) {
 	if (
 		node.kind === "SelectorExpr" &&
 		node._isMethodValue &&
-		(info?.typeOf(node.expr) ?? node.expr?._type)?.kind === "typeParam"
+		info?.typeOf(node.expr)?.kind === "typeParam"
 	) {
 		copy._typeParamRecv = true;
 	}
@@ -322,24 +322,23 @@ function cloneAstNode(node, open, info = null, forwarderTypes = null) {
 	// its resolved signature, which never names a type parameter.
 	if (node._forwarder) {
 		copy._forwarder = true;
-		// The signature answers from the checker's `Info` once the reads
-		// migrate (01-prep/03); `node._type` stays the temporary dual-write
-		// until then, and `forwarderTypes` seeds the clone into the fresh
-		// monoChecker's `Info` before the re-check.
-		const fwdType = info?.typeOf(node) ?? node._type;
+		// The signature answers from the checker's `Info`; `forwarderTypes`
+		// seeds the clone into the fresh monoChecker's `Info` before the
+		// re-check, and registering the clone in the input `info` lets
+		// `seedForwarders` answer it like the uncloned forwarders.
+		const fwdType = info?.typeOf(node);
 		if (fwdType && forwarderTypes) forwarderTypes.set(copy, fwdType);
-		copy._type = fwdType;
+		if (fwdType) info?.setType(copy, fwdType);
 	}
 	return copy;
 }
 
 // Seeds every `_forwarder` node under `node` into `target` with its signature:
-// the input `info`'s entry when it has one, else the temporary `_type`
-// dual-write lowering leaves on uncloned forwarders (the lowering dual-writes
-// that put them into `info` land in 01-prep/02 Task 11; 01-prep/03 drops
-// `_type`).  Structural children only — forwarders live in structural slots,
-// and `_`-keyed values hold types and scopes, not AST.  The seen guard stops
-// at shared or self-referencing type objects the walk reaches through them.
+// the input `info`'s entry — lowering registers every forwarder it creates,
+// and `cloneAstNode` registers the cloned ones into the same table.  Structural
+// children only — forwarders live in structural slots, and `_`-keyed values
+// hold types and scopes, not AST.  The seen guard stops at shared or
+// self-referencing type objects the walk reaches through them.
 function seedForwarders(node, info, target, seen = new WeakSet()) {
 	if (!node || typeof node !== "object" || seen.has(node)) return;
 	seen.add(node);
@@ -348,7 +347,7 @@ function seedForwarders(node, info, target, seen = new WeakSet()) {
 		return;
 	}
 	if (node._forwarder) {
-		const t = info?.typeOf(node) ?? node._type;
+		const t = info?.typeOf(node);
 		if (t) target.setType(node, t);
 	}
 	forEachChild(node, (child) => seedForwarders(child, info, target, seen));
@@ -1201,11 +1200,10 @@ export function monomorphise(programs, checker, info = checker?.info ?? null) {
 	renameLocalTypes(progs, new Set(), sharedLocalTypeNames(progs));
 
 	// The re-check answers forwarder signatures from the fresh monoChecker's
-	// `Info`; seed it here so both kinds answer.  Uncloned forwarders (the ones
-	// lowering leaves in non-generic bodies) are not in the input `info` until
-	// the lowering dual-writes land (01-prep/02 Task 11), so the walk seeds
-	// them from their temporary `_type` dual-write; the cloned ones also come
-	// from `forwarderTypes` collected during cloning.
+	// `Info`; seed it here so both kinds answer.  Lowering registers every
+	// forwarder it creates into the input `info`, and `cloneAstNode` registers
+	// the cloned ones into the same table, so the walk seeds both kinds from it;
+	// `forwarderTypes` (collected during cloning) seeds the clones as well.
 	for (const p of progs)
 		for (const d of p?.decls ?? []) seedForwarders(d, info, monoChecker.info);
 	for (const [copy, t] of forwarderTypes) monoChecker.info.setType(copy, t);

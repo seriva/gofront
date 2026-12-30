@@ -325,12 +325,19 @@ export function compileWasmModule(programs, checker, options) {
 	let progs = Array.isArray(programs) ? programs : [programs];
 	let resolvedChecker = checker;
 
-	// Side-table seams (v3.0.0 scaffolding): the caller's `Info` and
-	// `LowerResult` shells, threaded from the link record or unit through
-	// src/link/wasm.js.  The module's lowering below still builds its own
-	// record for emission; these are what later migrations (01-prep/03) read
-	// and extend.  Nothing reads them yet, so output is unchanged.
+	// Side-table seams: the caller's `Info` and `LowerResult` shells, threaded
+	// from the link record or unit through src/link/wasm.js.  The module's
+	// lowering below still builds its own record for emission; these are what
+	// the migrated readers (01-prep/03) read and extend.
 	const info = options.info ?? checker?.info ?? null;
+	// The module's table answers every node the checker checked: when the
+	// caller threads a shell of its own, the checker's entries seed it — an
+	// empty shell gains them, and a remapped clone (keepSideTables) already
+	// holds them all, so the merge adds nothing there.  The link path passes
+	// the checker's own Info, so there is nothing to seed.
+	if (info && checker?.info && info !== checker.info) {
+		info.mergeFrom(checker.info);
+	}
 	const givenLowerResult = options.lowerResult ?? null;
 	// `keepSideTables` hands the module's own lowering record and programs back
 	// to the caller (compileWasm wraps them into `sideTables`); normal builds
@@ -568,18 +575,27 @@ function addFuncTrampolines(funcDecls, mod) {
 	mod.topLevelFuncMap = topLevelFuncs;
 
 	const trampolines = [];
+	// The trampoline bodies are backend synthetics, so their types register in
+	// the module's Info — every later reader answers from it (the module table,
+	// not the checker's: a `keepSideTables` build emits cloned nodes that only
+	// the remapped module table answers).
+	const info = mod.info ?? null;
 	for (const [name, targetFn] of topLevelFuncs.entries()) {
 		const trampName = `_tramp$${name}`;
+		const args = (targetFn.params ?? []).map((p) => {
+			const arg = { kind: "Ident", name: p.name };
+			info?.setType(arg, p.type);
+			return arg;
+		});
 		const callExpr = {
 			kind: "CallExpr",
 			func: { kind: "Ident", name: targetFn.name },
-			args: (targetFn.params ?? []).map((p) => ({
-				kind: "Ident",
-				name: p.name,
-				_type: p.type,
-			})),
-			_type: targetFn.returnType ?? { kind: "basic", name: "void" },
+			args,
 		};
+		info?.setType(
+			callExpr,
+			targetFn.returnType ?? { kind: "basic", name: "void" },
+		);
 		const bodyStmts = targetFn.returnType
 			? [
 					{
@@ -709,7 +725,7 @@ function scanMapTypes(node, mod, checker) {
 		for (const item of node) scanMapTypes(item, mod, checker);
 		return;
 	}
-	const nodeType = checker.info?.typeOf(node) ?? node._type;
+	const nodeType = mod.info?.typeOf(node);
 	if (nodeType && isMapType(nodeType, checker)) {
 		const { keyType, valType } = getMapKeyValTypes(nodeType, checker);
 		if (keyType && valType) {
@@ -1087,7 +1103,7 @@ function collectModuleDecls(
 	const pendingInits = _collectPackageGlobals(progs, mod, checker);
 	const globalInitFn =
 		pendingInits.length > 0 || initNames.length > 0
-			? _makeGlobalInitFunc(pendingInits, initNames)
+			? _makeGlobalInitFunc(pendingInits, initNames, mod.info)
 			: null;
 	if (globalInitFn) {
 		// Func literals in package-level initializers are lifted like any other.
@@ -1102,14 +1118,14 @@ function collectModuleDecls(
 	addRuntimePanicDecls(funcDecls);
 
 	mod.usesPanicText = funcDecls.some((fn) =>
-		_someNode(fn.body, (n) => _panicsWithValue(n, checker)),
+		_someNode(fn.body, (n) => _panicsWithValue(n, checker, mod.info)),
 	);
 	// Whether a panic value has to cross the boundary as a typed value the host
 	// recovers by type.  A plain string is the panic message and an error crosses
 	// through the error lane, so neither pulls in the `any` crossing table; only a
 	// value the facade must unbox does.
 	mod.panicsCrossTyped = funcDecls.some((fn) =>
-		_someNode(fn.body, (n) => _panicsCrossingValue(n, checker)),
+		_someNode(fn.body, (n) => _panicsCrossingValue(n, checker, mod.info)),
 	);
 	// A module with a non-string panic and any Error() method can panic with an
 	// error value even when no exported signature mentions `error`.
@@ -1117,7 +1133,7 @@ function collectModuleDecls(
 		mod.usesPanicText &&
 		funcDecls.some((fn) => fn._isMethod && fn._methodName === "Error");
 	mod.usesPrintIface = funcDecls.some((fn) =>
-		_someNode(fn.body, (n) => _printsInterfaceArg(n, checker)),
+		_someNode(fn.body, (n) => _printsInterfaceArg(n, checker, mod.info)),
 	);
 
 	// 1d. Interface dispatchers
@@ -1392,12 +1408,12 @@ function buildModuleResult(mod, globalInitFn, facade, options) {
 
 // Whether `node` is a `panic` whose value is not a plain string, so the host
 // message comes from `__panic_text` rather than from the string itself.
-function _panicsWithValue(node, checker) {
+function _panicsWithValue(node, checker, info = null) {
 	if (node.kind !== "CallExpr" || node._builtinName !== "panic") return false;
 	const arg = node.args?.[0];
 	if (!arg) return false;
 	if (arg.kind === "BasicLit" && arg.litKind === "STRING") return false;
-	const t = checker.info?.typeOf(arg) ?? arg._type;
+	const t = info?.typeOf(arg);
 	return !(t && isStringType(t, checker) && t.kind !== "named");
 }
 
@@ -1412,12 +1428,12 @@ function _panicsWithValue(node, checker) {
 // Such a value still crosses typed at run time when the module built the table
 // for a concrete panic and its dynamic type is one of the table's candidates;
 // otherwise it panics with its message, as before.
-function _panicsCrossingValue(node, checker) {
+function _panicsCrossingValue(node, checker, info = null) {
 	if (node.kind !== "CallExpr" || node._builtinName !== "panic") return false;
 	const arg = node.args?.[0];
 	if (!arg) return false;
 	if (arg.kind === "BasicLit" && arg.litKind === "STRING") return false;
-	const t = checker.info?.typeOf(arg) ?? arg._type;
+	const t = info?.typeOf(arg);
 	if (!t) return false;
 	if (isStringType(t, checker) && t.kind !== "named") return false;
 	if (isInterfaceType(t, checker)) return false;
@@ -1426,22 +1442,22 @@ function _panicsCrossingValue(node, checker) {
 
 // Whether `node` is a `print`/`println` with an interface operand, which
 // formats its `(0x<type id>,0x<value id>)` shape through `__print_iface`.
-function _printsInterfaceArg(node, checker) {
+function _printsInterfaceArg(node, checker, info = null) {
 	if (
 		node.kind !== "CallExpr" ||
 		(node._builtinName !== "print" && node._builtinName !== "println")
 	)
 		return false;
 	return (node.args ?? []).some(
-		(a) =>
-			printOperandForm(checker.info?.typeOf(a) ?? a._type, checker) === "iface",
+		(a) => printOperandForm(info?.typeOf(a), checker) === "iface",
 	);
 }
 
 function _collectInterfaceDispatchers(progs, funcDecls, mod, checker) {
 	const interfaceCalls = new Map();
 	for (const fn of funcDecls) {
-		if (fn.body) _scanInterfaceCallNodes(fn.body, interfaceCalls, checker);
+		if (fn.body)
+			_scanInterfaceCallNodes(fn.body, interfaceCalls, checker, mod.info);
 	}
 	_scanInterfaceTypeDecls(progs, interfaceCalls, checker);
 	_scanFuncSigInterfaces(progs, funcDecls, interfaceCalls, checker, mod);
@@ -1475,6 +1491,6 @@ function _collectInterfaceDispatchers(progs, funcDecls, mod, checker) {
 	}
 
 	for (const info of interfaceCalls.values()) {
-		funcDecls.push(_makeInterfaceDispatcher(info, checker));
+		funcDecls.push(_makeInterfaceDispatcher(info, checker, mod.info));
 	}
 }

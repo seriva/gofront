@@ -1058,8 +1058,8 @@ export function isSigned(goType) {
 // How a builtin `print`/`println` operand is handed to the host.  The host
 // prints an i32 or i64 as signed, so a uint32 widens to i64 and a uint64 uses
 // its own unsigned import (`wType` "u64").
-export function printOperandKind(arg, checker) {
-	const t = checker.info?.typeOf(arg) ?? arg._type;
+export function printOperandKind(arg, checker, info = null) {
+	const t = info?.typeOf(arg);
 	const isBool =
 		isBoolGoType(t) ||
 		namedBasicName(t) === "bool" ||

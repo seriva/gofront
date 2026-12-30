@@ -124,7 +124,7 @@ export class ModuleEmitter {
 		this.hasErrorType = hasErrorUsage(programs);
 		// A `panic` that may carry a nil interface raises the runtime's
 		// `*runtime.PanicNilError` struct, declared the same way.
-		this.usesPanicNil = hasPanicNilUsage(programs, checker);
+		this.usesPanicNil = hasPanicNilUsage(programs, checker, this.info);
 
 		if (programs && programs.length > 0) {
 			this.initTypes(programs);

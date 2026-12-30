@@ -1219,13 +1219,13 @@ export class FunctionEmitter {
 		return null;
 	}
 
-	// The `?? node?._type` is a temporary bridge: some nodes still carry
-	// only the `_type` dual-write — synthetics of not-yet-migrated files
-	// (wasm index.js trampolines, globals.js global-init Idents) and nodes of
-	// the linked Go-source stdlib units, which the module's Info does not
-	// cover.  It drops once every node answers from `info`.
+	// Every emitted node answers from the module's `Info`: checker nodes are
+	// keyed by the checker and remapped onto clones at the link and
+	// keepSideTables seams, backend synthetics register at their use site, and
+	// AST-holding side keys (`_complexInit`, `_complexIncDec`) clone
+	// structurally so the remap keys them.
 	typeOf(node) {
-		return this.info?.typeOf(node) ?? node?._type;
+		return this.info?.typeOf(node);
 	}
 
 	// Records `node`'s type in the module's Info and returns `node`, so a

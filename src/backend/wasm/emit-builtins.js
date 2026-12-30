@@ -711,7 +711,11 @@ export class BuiltinsEmitter {
 
 	// A number, bool or string operand: today's log import per width.
 	_emitBasicPrintArg(arg, isLast, isPrintln) {
-		const { wType, isBool, widen } = printOperandKind(arg, this.mod.checker);
+		const { wType, isBool, widen } = printOperandKind(
+			arg,
+			this.mod.checker,
+			this.info,
+		);
 		this.emitExpr(
 			arg,
 			widen ? "i32" : toWasmType(this.typeOf(arg), this.mod.checker),
@@ -851,7 +855,10 @@ export class BuiltinsEmitter {
 			return;
 		}
 		this.emitExpr(arg, "anyref");
-		if (this.mod.usesPanicNil && panicsWithNil(call, this.mod.checker))
+		if (
+			this.mod.usesPanicNil &&
+			panicsWithNil(call, this.mod.checker, this.info)
+		)
 			this._emitPanicNilGuard();
 		this.emitPanicThrow();
 	}

@@ -157,7 +157,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -hvE '^\s*(//|\*)' src/backend/wasm/emit.js src/backend/wasm/method-expr.js src/backend/wasm/variadic.js | grep -oE '\._type\b|(^|[^.])\b_type\s*:' | wc -l` drops `52 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` across `emit.js`, `method-expr.js`, and `variadic.js`, and snapshot + `npm run check` pass
-- [ ] Task 8: Migrate remaining 6 WASM files (`30` reads/writes + `4` synthetics)
+- [x] Task 8: Migrate remaining 6 WASM files (`30` reads/writes + `4` synthetics)
   - Files: `src/backend/wasm/index.js`, `src/backend/wasm/globals.js`, `src/backend/wasm/prescan.js`, `src/backend/wasm/types.js`, `src/backend/wasm/boundary.js`, `src/backend/wasm/monomorph.js`
   - Spec:
     - Exact old → new signature table & receiver anchors:

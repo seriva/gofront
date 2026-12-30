@@ -706,7 +706,8 @@ function collectConstDecl(d, pkgName, meta, errors) {
 				}
 			}
 			const glob = meta._mod.resolveGlobal(name);
-			const rawType = spec.type ?? spec.value?.[i]?._type ?? glob?.goType;
+			const rawType =
+				spec.type ?? meta._mod.info?.typeOf(spec.value?.[i]) ?? glob?.goType;
 			let desc = rawType ? classifyType(rawType, meta._mod) : null;
 			if (!desc || desc.k === "void") {
 				if (glob?.type) {
