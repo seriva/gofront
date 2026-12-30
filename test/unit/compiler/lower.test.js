@@ -350,6 +350,10 @@ func main() {
 
 test("lower/boxing: _scanAddressTaken boxes type parameters and pointer-receiver receivers", () => {
 	const gen = Object.create(CodeGen.prototype);
+	// `_typeOf` walks the side tables and reads the checker `Info` that a real
+	// CodeGen constructor sets up.
+	gen._localTypes = new WeakMap();
+	gen._derivedFrom = new WeakMap();
 	// A type parameter's variable boxes, and its type-parameter name is recorded.
 	const tp = parseSnippet(`
 func take[T any](t T) {
@@ -362,6 +366,7 @@ func take[T any](t T) {
 		typeOf: (n) => tp.checker.info.typeOf(n),
 		setType: () => {},
 	};
+	gen.info = tp.checker.info;
 	const into = new Set();
 	const tpInto = new Map();
 	gen._scanAddressTaken(fn.body, into, tpInto);
@@ -391,6 +396,7 @@ func main() {
 		typeOf: (n) => ptr.checker.info.typeOf(n),
 		setType: () => {},
 	};
+	gen.info = ptr.checker.info;
 	const recvInto = new Set();
 	gen._scanAddressTaken(mainFn.body, recvInto, new Map());
 	const calls = findNodes(

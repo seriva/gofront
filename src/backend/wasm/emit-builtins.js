@@ -127,7 +127,7 @@ export class BuiltinsEmitter {
 		if (hasCallOrReceive(arg)) {
 			this.emitExpr(
 				arg,
-				this.toWasmType(arg._type ?? this._resolveExprGoType(arg)),
+				this.toWasmType(this.typeOf(arg) ?? this._resolveExprGoType(arg)),
 			);
 			this.pushInstruction("drop");
 		}
@@ -170,7 +170,7 @@ export class BuiltinsEmitter {
 
 	_emitBuiltinLen(call, targetWasmType) {
 		const arg = call.args[0];
-		const argType = arg._type ?? this._resolveExprGoType(arg);
+		const argType = this.typeOf(arg) ?? this._resolveExprGoType(arg);
 		// `len` of an array (or a pointer to one) is a constant, and the
 		// operand is not evaluated unless it contains a call or a receive.
 		if (call._constLen != null) {
@@ -203,7 +203,7 @@ export class BuiltinsEmitter {
 
 	_emitBuiltinCap(call, targetWasmType) {
 		const arg = call.args[0];
-		const argType = arg._type;
+		const argType = this.typeOf(arg);
 		if (call._constLen != null) {
 			this._emitConstArrayLen(call, targetWasmType);
 			return;
@@ -218,8 +218,8 @@ export class BuiltinsEmitter {
 		const { args } = call;
 		const typeArg = args[0];
 		const targetMapType =
-			call._type ??
-			(typeArg.kind === "TypeExpr" ? typeArg.type : typeArg._type) ??
+			this.typeOf(call) ??
+			(typeArg.kind === "TypeExpr" ? typeArg.type : this.typeOf(typeArg)) ??
 			typeArg;
 		if (isMapType(targetMapType, this.mod.checker)) {
 			const { keyType, valType } = getMapKeyValTypes(
@@ -254,11 +254,11 @@ export class BuiltinsEmitter {
 			return;
 		}
 		const elemGoType =
-			this._getSliceElemType(call._type) ??
+			this._getSliceElemType(this.typeOf(call)) ??
 			this._getSliceElemType(
 				typeArg.kind === "TypeExpr" ? typeArg.type : typeArg,
 			) ??
-			this._getSliceElemType(typeArg._type);
+			this._getSliceElemType(this.typeOf(typeArg));
 		if (elemGoType) {
 			const arrInfo = this.mod.getArrayType(elemGoType);
 			const sliceInfo = this.mod.getSliceType(elemGoType);
@@ -307,13 +307,13 @@ export class BuiltinsEmitter {
 
 	_emitBuiltinNew(call) {
 		const targetType =
-			call._type?.base ??
+			this.typeOf(call)?.base ??
 			(call.args[0]?.kind === "TypeExpr"
 				? call.args[0].type
-				: call.args[0]?._type) ??
+				: this.typeOf(call.args[0])) ??
 			call.args[0];
 		if (isStructType(targetType, this.mod.checker, this.mod)) {
-			let structInfo = this._resolveStructInfo({ _type: targetType });
+			let structInfo = this._resolveStructInfoFromType(targetType);
 			if (!structInfo) {
 				const typeName =
 					targetType.kind === "named" ? targetType.name : targetType.name;
@@ -426,7 +426,7 @@ export class BuiltinsEmitter {
 	// The source operand of `append(b, x...)` and `copy(b, x)`: a string
 	// (the only non-slice form Go allows) is converted to a fresh byte slice.
 	_emitSliceOperand(node, elemGoType, sliceWType) {
-		if (isStringType(node._type, this.mod.checker)) {
+		if (isStringType(this.typeOf(node), this.mod.checker)) {
 			this.emitExpr(node, "externref");
 			this._emitStringToByteSlice({ kind: "slice", elem: elemGoType });
 			return;
@@ -437,7 +437,7 @@ export class BuiltinsEmitter {
 	_emitBuiltinAppend(call) {
 		const { args } = call;
 		const sNode = args[0];
-		const sliceGoType = sNode._type ?? call._type;
+		const sliceGoType = this.typeOf(sNode) ?? this.typeOf(call);
 		const elemGoType = this._getSliceElemType(sliceGoType);
 		const sliceInfo = this.mod.getSliceType(elemGoType);
 		const arrInfo = sliceInfo.arrInfo;
@@ -571,13 +571,16 @@ export class BuiltinsEmitter {
 		const { args } = call;
 		const dstNode = args[0];
 		const srcNode = args[1];
-		if (this._sharedInfo(dstNode._type) || this._sharedInfo(srcNode._type)) {
+		if (
+			this._sharedInfo(this.typeOf(dstNode)) ||
+			this._sharedInfo(this.typeOf(srcNode))
+		) {
 			this.emitSharedCopy(dstNode, srcNode, targetWasmType);
 			return;
 		}
 		const elemGoType =
-			this._getSliceElemType(dstNode._type) ??
-			this._getSliceElemType(srcNode._type);
+			this._getSliceElemType(this.typeOf(dstNode)) ??
+			this._getSliceElemType(this.typeOf(srcNode));
 		const sliceInfo = this.mod.getSliceType(elemGoType);
 		const arrInfo = sliceInfo.arrInfo;
 		const sliceWType = refType(sliceInfo.typeIndex);
@@ -647,7 +650,7 @@ export class BuiltinsEmitter {
 		const { args } = call;
 		const mArg = args[0];
 		const kArg = args[1];
-		const mType = mArg._type ?? this._resolveExprGoType(mArg);
+		const mType = this.typeOf(mArg) ?? this._resolveExprGoType(mArg);
 		const { keyType, valType } = getMapKeyValTypes(mType, this.mod.checker);
 		const mapInfo = this.mod.getMapType(keyType, valType);
 		this.emitExpr(mArg, mapInfo.wType);
@@ -661,7 +664,7 @@ export class BuiltinsEmitter {
 	_emitBuiltinClear(call) {
 		const { args } = call;
 		const arg = args[0];
-		const argType = arg._type ?? this._resolveExprGoType(arg);
+		const argType = this.typeOf(arg) ?? this._resolveExprGoType(arg);
 		if (isMapType(argType, this.mod.checker)) {
 			const { keyType, valType } = getMapKeyValTypes(argType, this.mod.checker);
 			const mapInfo = this.mod.getMapType(keyType, valType);
@@ -689,7 +692,7 @@ export class BuiltinsEmitter {
 		for (let i = 0; i < args.length; i++) {
 			const arg = args[i];
 			const isLast = i === args.length - 1 && isPrintln;
-			const goType = arg._type ?? this._resolveExprGoType(arg);
+			const goType = this.typeOf(arg) ?? this._resolveExprGoType(arg);
 			const form = printOperandForm(goType, this.mod.checker);
 			if (form === "ref" || form === "iface") {
 				this._emitRefPrintArg(arg, goType, form, isLast, isPrintln);
@@ -708,8 +711,15 @@ export class BuiltinsEmitter {
 
 	// A number, bool or string operand: today's log import per width.
 	_emitBasicPrintArg(arg, isLast, isPrintln) {
-		const { wType, isBool, widen } = printOperandKind(arg, this.mod.checker);
-		this.emitExpr(arg, widen ? "i32" : toWasmType(arg._type, this.mod.checker));
+		const { wType, isBool, widen } = printOperandKind(
+			arg,
+			this.mod.checker,
+			this.info,
+		);
+		this.emitExpr(
+			arg,
+			widen ? "i32" : toWasmType(this.typeOf(arg), this.mod.checker),
+		);
 		if (widen) this.pushInstruction("i64.extend_i32_u");
 		const logFuncIdx = this.mod.getLogImportIndex(wType, isLast, isBool);
 		this.pushInstruction({ op: "call", funcIndex: logFuncIdx });
@@ -845,7 +855,10 @@ export class BuiltinsEmitter {
 			return;
 		}
 		this.emitExpr(arg, "anyref");
-		if (this.mod.usesPanicNil && panicsWithNil(call, this.mod.checker))
+		if (
+			this.mod.usesPanicNil &&
+			panicsWithNil(call, this.mod.checker, this.info)
+		)
 			this._emitPanicNilGuard();
 		this.emitPanicThrow();
 	}
@@ -950,11 +963,11 @@ export class BuiltinsEmitter {
 	_emitBuiltinComplex(call, targetWasmType) {
 		const arg0 = call.args[0];
 		const arg1 = call.args[1];
-		const callType = call._type;
+		const callType = this.typeOf(call);
 		const is64 =
 			callType?.name === "complex64" ||
-			arg0._type?.name === "float32" ||
-			arg1._type?.name === "float32" ||
+			this.typeOf(arg0)?.name === "float32" ||
+			this.typeOf(arg1)?.name === "float32" ||
 			this._isComplex64Target(targetWasmType);
 		const complexName = is64 ? "complex64" : "complex128";
 		const info = this.mod.getComplexType(complexName);
@@ -972,7 +985,7 @@ export class BuiltinsEmitter {
 	// converted when the target float type differs from the component.
 	_emitBuiltinComplexField(call, targetWasmType, fieldIndex) {
 		const arg = call.args[0];
-		const argType = arg._type ?? this._resolveExprGoType(arg);
+		const argType = this.typeOf(arg) ?? this._resolveExprGoType(arg);
 		const is64 = isComplex64(argType);
 		const complexName = is64 ? "complex64" : "complex128";
 		const info = this.mod.getComplexType(complexName);
@@ -1006,7 +1019,7 @@ export class BuiltinsEmitter {
 	// string import.  A single operand is the result itself.
 	_emitBuiltinMinMax(call, targetWasmType) {
 		const isMin = call._builtinName === "min";
-		const goType = call._type ?? this._resolveExprGoType(call.args[0]);
+		const goType = this.typeOf(call) ?? this._resolveExprGoType(call.args[0]);
 		const wType =
 			goType?.kind === "untyped" && typeof targetWasmType === "string"
 				? targetWasmType
@@ -1120,7 +1133,7 @@ export class BuiltinsEmitter {
 		// The namespace is found through the import's binding, never on the
 		// identifier's spelling: a local or a user package of the same name is
 		// an ordinary call, handled below.
-		switch (func.expr?._type?._builtinPath) {
+		switch (this.typeOf(func.expr)?._builtinPath) {
 			case "gofront/shared":
 				this.emitSharedNew(func.field, args);
 				return true;
@@ -1136,7 +1149,8 @@ export class BuiltinsEmitter {
 		const { func, args } = call;
 		if (func.kind !== "SelectorExpr") return false;
 
-		const recvType = func.expr._type ?? this._resolveExprGoType(func.expr);
+		const recvType =
+			this.typeOf(func.expr) ?? this._resolveExprGoType(func.expr);
 		const recvShared = this._sharedInfo(recvType);
 		if (recvShared && func.field === "Subarray") {
 			this.emitSharedSubarray(func.expr, args, recvShared);
@@ -1202,7 +1216,7 @@ export class BuiltinsEmitter {
 					recvGoType?.kind !== "pointer" &&
 					isStructType(recvGoType, this.mod.checker, this.mod)
 				)
-					this._emitNilCheck(func.expr._type);
+					this._emitNilCheck(this.typeOf(func.expr));
 				this._emitCopyIfValue(func.expr, recvGoType, recvWType);
 				const paramGoTypes = this.mod.getFuncParamGoTypes(methodName);
 				for (let i = 0; i < args.length; i++) {
@@ -1228,7 +1242,7 @@ export class BuiltinsEmitter {
 	// The layout name of an anonymous struct receiver (`struct{ Num }`), which
 	// has no type name; its promoted methods are found through its embeds.
 	_anonStructReceiverName(expr) {
-		const t = expr?._type;
+		const t = this.typeOf(expr);
 		const st = t?.kind === "pointer" ? t.base : t;
 		if (st?.kind !== "struct" || !st._embeds?.length) return null;
 		return this._resolveStructInfo(expr)?.name ?? null;
@@ -1237,7 +1251,7 @@ export class BuiltinsEmitter {
 	// The receiver operand of a method call: `p.Get()` with a value receiver
 	// and `p *N` (a named scalar or slice) passes `*p`.
 	_recvOperand(func, recvGoType) {
-		const t = func.expr._type;
+		const t = this.typeOf(func.expr);
 		// A pointer receiver on `*p` gets `p` itself, so the method mutates *p.
 		if (recvGoType?.kind === "pointer") {
 			const pointer = this._structDerefPointer(func.expr);
@@ -1250,27 +1264,28 @@ export class BuiltinsEmitter {
 				isSliceType(t.base, this.mod.checker) ||
 				isFuncType(t.base, this.mod.checker))
 		)
-			return { kind: "UnaryExpr", op: "*", operand: func.expr, _type: t.base };
+			return this.setType(
+				{ kind: "UnaryExpr", op: "*", operand: func.expr },
+				t.base,
+			);
 		return this._ptrRecvOperand(func);
 	}
 
 	// `x.M()` with a pointer receiver on a named scalar value passes `&x`
 	// (the typechecker boxed `x`).
 	_ptrRecvOperand(func) {
-		const t = func.expr._type;
-		if (!func._type?._ptrRecv || t?.kind !== "named") return func.expr;
+		const t = this.typeOf(func.expr);
+		if (!this.typeOf(func)?._ptrRecv || t?.kind !== "named") return func.expr;
 		if (
 			!isScalarType(t, this.mod.checker, this.mod) &&
 			!isSliceType(t, this.mod.checker) &&
 			!isFuncType(t, this.mod.checker)
 		)
 			return func.expr;
-		return {
-			kind: "UnaryExpr",
-			op: "&",
-			operand: func.expr,
-			_type: { kind: "pointer", base: t },
-		};
+		return this.setType(
+			{ kind: "UnaryExpr", op: "&", operand: func.expr },
+			{ kind: "pointer", base: t },
+		);
 	}
 
 	// The embedded struct (possibly several levels down) that declares or
@@ -1326,7 +1341,7 @@ export class BuiltinsEmitter {
 			!ifaceType &&
 			this.mod.getFuncParamGoTypes(methodName)[0]?.kind !== "pointer";
 		this.emitExpr(func.expr, this.toWasmType(recvType));
-		this._emitNilCheck(func.expr._type);
+		this._emitNilCheck(this.typeOf(func.expr));
 		for (const [i, { structInfo: owner, embed }] of chain.entries()) {
 			this.pushInstruction({
 				op: "struct.get",
@@ -1420,7 +1435,7 @@ export class BuiltinsEmitter {
 
 	_emitClosureCall(call) {
 		const { func, args } = call;
-		const funcGoType = this._resolveExprGoType(func) ?? func._type;
+		const funcGoType = this._resolveExprGoType(func) ?? this.typeOf(func);
 		const closureInfo = this.mod.getClosureType(funcGoType);
 		const closureWType = refType(closureInfo.typeIndex);
 
@@ -1465,13 +1480,13 @@ export class BuiltinsEmitter {
 	_splitForwardedArgs(call) {
 		if (!call._multiForward || call.args?.length !== 1) return null;
 		const inner = call.args[0];
-		const types = inner?._type?.types;
+		const types = this.typeOf(inner)?.types;
 		if (!Array.isArray(types) || types.length === 0) return null;
 		const holders =
 			inner._fwdIface?.length === types.length ? inner._fwdIface : null;
 		const isMethod =
 			call.func?.kind === "SelectorExpr" &&
-			call.func.expr?._type?.kind !== "namespace";
+			this.typeOf(call.func.expr)?.kind !== "namespace";
 		if (!holders && !isMethod) return null;
 		if (hasCallOrReceive(call.func)) return null;
 		const args = this._spillForwardedResults(
@@ -1480,7 +1495,10 @@ export class BuiltinsEmitter {
 			holders ?? [],
 			"__fwdarg",
 		);
-		return { ...call, args, _multiForward: false };
+		return this.setType(
+			{ ...call, args, _multiForward: false },
+			this.typeOf(call),
+		);
 	}
 
 	// `min(f())`, `append(f())`: the builtin was checked against one operand
@@ -1489,14 +1507,17 @@ export class BuiltinsEmitter {
 	_splitForwardedBuiltin(call) {
 		const operands = call._fwdArgs;
 		if (!call._multiForward || !operands) return null;
-		const types = operands.map((o) => o._type);
+		const types = operands.map((o) => this.typeOf(o));
 		const args = this._spillForwardedResults(
 			call.args[0],
 			types,
 			operands,
 			"__fwdbi",
 		);
-		return { ...call, args, _multiForward: false };
+		return this.setType(
+			{ ...call, args, _multiForward: false },
+			this.typeOf(call),
+		);
 	}
 
 	// Evaluates the multi-value call `inner` into fresh locals and returns one
@@ -1510,12 +1531,9 @@ export class BuiltinsEmitter {
 		);
 		for (let i = locals.length - 1; i >= 0; i--)
 			this.pushInstruction({ op: "local.set", index: locals[i] });
-		return names.map((name, i) => ({
-			...(marks[i] ?? {}),
-			kind: "Ident",
-			name,
-			_type: types[i],
-		}));
+		return names.map((name, i) =>
+			this.setType({ ...(marks[i] ?? {}), kind: "Ident", name }, types[i]),
+		);
 	}
 
 	emitCallExpr(call, targetWasmType = null) {
@@ -1533,7 +1551,10 @@ export class BuiltinsEmitter {
 
 		const deqFunc = this._dequalify(call.func);
 		if (deqFunc) {
-			this.emitCallExpr({ ...call, func: deqFunc }, targetWasmType);
+			this.emitCallExpr(
+				this.setType({ ...call, func: deqFunc }, this.typeOf(call)),
+				targetWasmType,
+			);
 			return;
 		}
 
@@ -1627,7 +1648,7 @@ export class BuiltinsEmitter {
 
 	// Pushes an integer-ish argument as i32 (Go ints are i64 in this backend).
 	_emitI32Arg(arg) {
-		const wType = toWasmType(arg?._type, this.mod.checker);
+		const wType = toWasmType(this.typeOf(arg), this.mod.checker);
 		if (wType === "i64") {
 			this.emitExpr(arg, "i64");
 			this.pushInstruction("i32.wrap_i64");

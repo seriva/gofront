@@ -83,7 +83,11 @@ const REF_OPAQUE = [
 	Date,
 	ArrayBuffer,
 ];
-const REF_STRUCTURAL_SIDE_KEYS = new Set(["_namedReturns"]);
+const REF_STRUCTURAL_SIDE_KEYS = new Set([
+	"_namedReturns",
+	"_complexInit",
+	"_complexIncDec",
+]);
 
 function refIsOpaque(value) {
 	return (
@@ -231,9 +235,23 @@ test("walk/cloneAst: shares `_type` by reference and clones `_namedReturns`", ()
 func two() (a int, b int) { return 1, 2 }
 func main() { x := "hi"; _ = x }
 `);
+	// The checker keeps its types in `Info`, not on nodes; side-table `_type`
+	// keys on nodes come from lowering synthetics (receiver and function
+	// idents).  Annotate two nodes the way they do, then verify every
+	// annotated `_type` is shared by reference through the clone.
+	const shared = { kind: "named", name: "int" };
+	let annotated = 0;
+	zipNodes(ast, ast, (node) => {
+		if (node.kind === "FuncDecl" || node.kind === "BasicLit") {
+			node._type = shared;
+			annotated++;
+		}
+	});
+	assert.ok(annotated >= 2, `expected nodes to annotate, saw ${annotated}`);
+
 	const copy = cloneAst(ast);
 
-	// Every side-table `_type` the checker wrote is shared by reference.
+	// Every side-table `_type` is shared by reference.
 	let typed = 0;
 	zipNodes(ast, copy, (orig, cloned) => {
 		if ("_type" in orig) {
@@ -241,7 +259,11 @@ func main() { x := "hi"; _ = x }
 			assert.strictEqual(cloned._type, orig._type);
 		}
 	});
-	assert.ok(typed >= 2, `expected checked nodes with _type, saw ${typed}`);
+	assert.strictEqual(
+		typed,
+		annotated,
+		`expected ${annotated} nodes with _type, saw ${typed}`,
+	);
 
 	// `_namedReturns` is structural: cloned, deep-equal, not shared — and the
 	// type nodes it references are cloned too.
@@ -261,6 +283,54 @@ func main() { x := "hi"; _ = x }
 		clonedDecl.returnType._namedReturns[0].type,
 		decl.returnType._namedReturns[0].type,
 	);
+});
+
+test("walk/cloneAst: clones `_complexInit` and `_complexIncDec` structurally", () => {
+	const ast = parseChecked(`
+const k = 1 + 0.01i
+func main() {
+	var c complex64 = k
+	_ = c
+	var d complex128 = 1i
+	d++
+	_ = d
+}
+`);
+	const copy = cloneAst(ast);
+
+	// A named complex constant's initializer hangs off its use Ident as a
+	// side key holding AST, so the copy owns a clone of it: the remapped
+	// Info tables (mergeFrom / cloneWithRemap) key every cloned node, and a
+	// shared pointer would leave the clone answering nothing.
+	let initUses = 0;
+	zipNodes(ast, copy, (orig, cloned) => {
+		if (orig._complexInit) {
+			initUses++;
+			assert.notStrictEqual(cloned._complexInit, orig._complexInit);
+			assert.deepStrictEqual(cloned._complexInit, orig._complexInit);
+		}
+	});
+	assert.ok(initUses >= 1, `expected a _complexInit use, saw ${initUses}`);
+
+	// Complex `x++` carries the synthetic AssignStmt it runs as; the copy owns
+	// clones of its LHS ident and `1` literal too.
+	let incDecs = 0;
+	zipNodes(ast, copy, (orig, cloned) => {
+		if (orig._complexIncDec) {
+			incDecs++;
+			assert.notStrictEqual(cloned._complexIncDec, orig._complexIncDec);
+			assert.deepStrictEqual(cloned._complexIncDec, orig._complexIncDec);
+			assert.notStrictEqual(
+				cloned._complexIncDec.lhs[0],
+				orig._complexIncDec.lhs[0],
+			);
+			assert.notStrictEqual(
+				cloned._complexIncDec.rhs[0],
+				orig._complexIncDec.rhs[0],
+			);
+		}
+	});
+	assert.ok(incDecs >= 1, `expected a _complexIncDec, saw ${incDecs}`);
 });
 
 test("walk/cloneAst: copies token and templ nodes with prototype and hidden keys", () => {

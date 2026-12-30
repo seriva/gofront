@@ -1,7 +1,8 @@
 # JS Side Tables — Part 2B: Backend `_type` Migration & Dual-Write Drop — Design Plan
 
 **Version:** v3.0.0  
-**Status:** Draft  
+**Status:** Completed (2026-12-30)  
+**Base branch:** main  
 **Related:** Follows [02-js-checker-info-and-lower-type-plan.md](02-js-checker-info-and-lower-type-plan.md) (Part 2A: `Info`, remapping seams, checker & lowering `_type`). Second of two `_type` plans: migrates all JS backend (`375` code reads + `12` synthetics), WASM backend (`246` reads + `7` writes + `57` synthetics), and `src/parser/import-specs.js` (`isPackageMemberRef`, `1` read) `_type` accesses into `Info` / `CodeGen._localTypes` using verified transform scripts for >50-site files, explicit signature tables for standalone helpers, `_resolveStructInfoFromType` to eliminate 22 non-AST `{ _type }` wrappers, and AST-spread type preservation, then drops temporary `node._type` dual-writes, typechecker synthetics, and fallbacks. Prerequisite for [04-js-checker-const-generic-and-typeref-annotations-plan.md](04-js-checker-const-generic-and-typeref-annotations-plan.md), [09-js-lowering-and-backend-side-tables-plan.md](09-js-lowering-and-backend-side-tables-plan.md), and [01-checker-constants-scopes-and-operators-plan.md](../03-checker/01-checker-constants-scopes-and-operators-plan.md). **Model tier:** Frontier.  
 **Release note:** Internal restructuring of the JS and WASM backends with no change in behaviour or output.  
 
@@ -12,7 +13,7 @@
 Migrate every remaining AST `_type` read, write, and synthetic `{ _type }` literal in `src/backend/js/`, `src/backend/wasm/`, and `src/parser/import-specs.js` to `CodeGen._typeOf` / `_setLocalType`, `FunctionEmitter.typeOf` / `setType` / `_resolveStructInfoFromType`, and `info.typeOf` / `info.setType`, preserving types across every AST shallow spread (`{ ...node }`), then drop all temporary `node._type` dual-writes and synthetic `_type:` keys in `src/typechecker/`, drop temporary `?? node?._type` fallbacks in `operand-text.js`, `init-order.js`, and `test/unit/side-tables-json.js`, and update direct `_type` unit tests, with byte-identical output (`GOFRONT_OUTPUT_SNAPSHOT=verify`).
 
 **Done means:**
-- Zero `._type =` writes, zero AST `._type` code reads, and zero synthetic `_type:` object-literal keys remain anywhere in `src/` or `test/unit/side-tables-json.js` (`grep -rhvE '^\s*(//|\*)' src/ test/unit/side-tables-json.js | grep -oE '\._type\b|(^|[^.])\b_type\s*:' | wc -l` prints `0`).
+- Zero `._type =` writes, zero AST `._type` code reads, and zero synthetic `_type:` object-literal keys remain in this plan's scope — `src/backend/js/`, `src/backend/wasm/`, `src/parser/import-specs.js`, `src/typechecker/`, and `test/unit/side-tables-json.js` (`grep -rhvE '^\s*(//|\*)' src/backend/js/ src/backend/wasm/ src/parser/import-specs.js src/typechecker/ test/unit/side-tables-json.js | grep -oE '\._type\b|(^|[^.])\b_type\s*:' | wc -l` prints `0`). The 29 remaining occurrences elsewhere in `src/` are lowering/link/backend-shared writes and synthetics owned by plans 04–09, where the all-`src/` zero is their goal.
 - `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and `GOFRONT_OUTPUT_SNAPSHOT=verify npm run build` pass byte-identically against the `01-prep/01` baseline.
 - `npm run check` passes.
 
@@ -66,7 +67,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
 
 ## Implementation Tasks
 
-- [ ] Task 1: Migrate `src/backend/js/expressions.js` (`239` code `._type` reads + `6` `_type:` synthetics + `_explicitSelector` spread)
+- [x] Task 1: Migrate `src/backend/js/expressions.js` (`239` code `._type` reads + `6` `_type:` synthetics + `_explicitSelector` spread)
   - Files: `src/backend/js/expressions.js`
   - Spec:
     - Because this file has >50 sites, write a throwaway Node transform script (delete before committing), assert it on 6 inline fixture cases (`a._type` → `this._typeOf(a)`, `a.b?._type` → `this._typeOf(a.b)`, `a?.b?._type` → `this._typeOf(a?.b)`, `expr?._type?.kind` → `this._typeOf(expr)?.kind`, `(a ?? b)?._type` → `this._typeOf(a ?? b)`, `// expr._type` comment and `"_type"` string untouched), run it on `src/backend/js/expressions.js`, and fix any multi-line receivers by hand.
@@ -80,7 +81,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `grep -vE '^\s*(//|\*)' src/backend/js/expressions.js | grep -oE '(^|[^.])\b_type\s*:' | wc -l` drops `6 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run both count checks above
   - Done when: both count checks print `0` and snapshot + `npm run check` pass
-- [ ] Task 2: Migrate `src/backend/js/statements.js` (`96` `._type` reads + `6` `_type:` synthetics)
+- [x] Task 2: Migrate `src/backend/js/statements.js` (`96` `._type` reads + `6` `_type:` synthetics)
   - Files: `src/backend/js/statements.js`
   - Spec:
     - Apply the same verified throwaway Node transform script (6 edge-case assertions; delete before committing) to rewrite all `96` `._type` reads to `this._typeOf(...)` (all 96 are inside `statementGenMethods`).
@@ -90,7 +91,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `grep -vE '^\s*(//|\*)' src/backend/js/statements.js | grep -oE '(^|[^.])\b_type\s*:' | wc -l` drops `6 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run both count checks above
   - Done when: both count checks print `0` and snapshot + `npm run check` pass
-- [ ] Task 3: Migrate remaining 4 JS backend files (`40` reads), thread `info` into `templReactivity`, and drop `CodeGen._typeOf` fallback
+- [x] Task 3: Migrate remaining 4 JS backend files (`40` reads), thread `info` into `templReactivity`, and drop `CodeGen._typeOf` fallback
   - Files: `src/backend/js/index.js`, `src/backend/js/type-info.js`, `src/backend/js/templ.js`, `src/backend/js/stdlib/index.js`, `test/unit/compiler/templ-reactive-detect.test.js`
   - Spec:
     - Replace all `40` AST `._type` reads:
@@ -105,7 +106,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -rhvE '^\s*(//|\*)' src/backend/js/ | grep -oE '\._type\b|(^|[^.])\b_type\s*:' | wc -l` drops `40 → 0`.
   - Test: `node test/unit/run.js compiler/templ-reactive-detect.test.js`, `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`, and run the count check above
   - Done when: count check prints `0` across `src/backend/js/` and tests, snapshot, and `npm run check` pass
-- [ ] Task 4: Add `FunctionEmitter` `Info` helpers (`emit.js`) and migrate `src/backend/wasm/emit-exprs.js` (`78` reads + `4` writes + `7` `_resolveStructInfo` wrappers + `2` spreads)
+- [x] Task 4: Add `FunctionEmitter` `Info` helpers (`emit.js`) and migrate `src/backend/wasm/emit-exprs.js` (`78` reads + `4` writes + `7` `_resolveStructInfo` wrappers + `2` spreads)
   - Files: `src/backend/wasm/emit.js`, `src/backend/wasm/emit-exprs.js`
   - Spec:
     - In `src/backend/wasm/emit.js` (`class FunctionEmitter`):
@@ -123,7 +124,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `grep -vE '^\s*(//|\*)' src/backend/wasm/emit-exprs.js | grep -oE '(^|[^.])\b_type\s*:' | wc -l` drops `7 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run both count checks above
   - Done when: both count checks print `0` in `emit-exprs.js` and snapshot + `npm run check` pass
-- [ ] Task 5: Migrate `src/backend/wasm/emit-builtins.js`, `emit-shared.js`, and `src/backend/wasm/stdlib/simd.js` (`41` reads + `4` synthetics + `3` spreads)
+- [x] Task 5: Migrate `src/backend/wasm/emit-builtins.js`, `emit-shared.js`, and `src/backend/wasm/stdlib/simd.js` (`41` reads + `4` synthetics + `3` spreads)
   - Files: `src/backend/wasm/emit-builtins.js`, `src/backend/wasm/emit-shared.js`, `src/backend/wasm/stdlib/simd.js`
   - Spec:
     - Replace all `41` `._type` reads (`emit-builtins.js` 38, `emit-shared.js` 2, `src/backend/wasm/stdlib/simd.js` 1 — all inside `FunctionEmitter` mixin classes) with `this.typeOf(node)`.
@@ -132,7 +133,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -hvE '^\s*(//|\*)' src/backend/wasm/emit-builtins.js src/backend/wasm/emit-shared.js src/backend/wasm/stdlib/simd.js | grep -oE '\._type\b|(^|[^.])\b_type\s*:' | wc -l` drops `45 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` across these `3` files and snapshot + `npm run check` pass
-- [ ] Task 6: Migrate `src/backend/wasm/emit-stmts.js` (`65` `._type` reads + `25` `_type:` synthetics)
+- [x] Task 6: Migrate `src/backend/wasm/emit-stmts.js` (`65` `._type` reads + `25` `_type:` synthetics)
   - Files: `src/backend/wasm/emit-stmts.js`
   - Spec:
     - Run the verified throwaway transform script (6 edge-case assertions; delete before committing) to rewrite all `65` `._type` reads to `this.typeOf(...)` (anchor: parenthesized receiver `(l.operand ?? l.expr)?._type` → `this.typeOf(l.operand ?? l.expr)`).
@@ -145,7 +146,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `grep -vE '^\s*(//|\*)' src/backend/wasm/emit-stmts.js | grep -oE '(^|[^.])\b_type\s*:' | wc -l` drops `25 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run both count checks above
   - Done when: both count checks print `0` in `emit-stmts.js` and snapshot + `npm run check` pass
-- [ ] Task 7: Migrate `src/backend/wasm/emit.js`, `method-expr.js`, and `variadic.js` (`35` reads/writes + `17` synthetics) and wire `checker.info` in `index.js`
+- [x] Task 7: Migrate `src/backend/wasm/emit.js`, `method-expr.js`, and `variadic.js` (`35` reads/writes + `17` synthetics) and wire `checker.info` in `index.js`
   - Files: `src/backend/wasm/emit.js`, `src/backend/wasm/method-expr.js`, `src/backend/wasm/variadic.js`, `src/backend/wasm/index.js`
   - Spec:
     - `src/backend/wasm/emit.js` (`22` reads + `5` synthetics): rewrite all `22` reads to `this.typeOf(...)` (anchor: parenthesized `(node.operand ?? node.expr)?._type` → `this.typeOf(node.operand ?? node.expr)`), replace `4` `this._resolveStructInfo({ _type: t })` calls with `this._resolveStructInfoFromType(t)`, and lift `_dequalify`'s `{ kind: "Ident", ..., _type: expr._type }` via `this.setType({ ... }, this.typeOf(expr))`.
@@ -156,7 +157,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -hvE '^\s*(//|\*)' src/backend/wasm/emit.js src/backend/wasm/method-expr.js src/backend/wasm/variadic.js | grep -oE '\._type\b|(^|[^.])\b_type\s*:' | wc -l` drops `52 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` across `emit.js`, `method-expr.js`, and `variadic.js`, and snapshot + `npm run check` pass
-- [ ] Task 8: Migrate remaining 6 WASM files (`30` reads/writes + `4` synthetics)
+- [x] Task 8: Migrate remaining 6 WASM files (`30` reads/writes + `4` synthetics)
   - Files: `src/backend/wasm/index.js`, `src/backend/wasm/globals.js`, `src/backend/wasm/prescan.js`, `src/backend/wasm/types.js`, `src/backend/wasm/boundary.js`, `src/backend/wasm/monomorph.js`
   - Spec:
     - Exact old → new signature table & receiver anchors:
@@ -169,7 +170,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -rhvE '^\s*(//|\*)' src/backend/wasm/ | grep -oE '\._type\b|(^|[^.])\b_type\s*:' | wc -l` drops `34 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` across `src/backend/wasm/` and snapshot + `npm run check` pass
-- [ ] Task 9: Migrate `isPackageMemberRef` (`src/parser/import-specs.js`) and its `src/lower/` callers (`1` read + cross-package `info` threading)
+- [x] Task 9: Migrate `isPackageMemberRef` (`src/parser/import-specs.js`) and its `src/lower/` callers (`1` read + cross-package `info` threading)
   - Files: `src/parser/import-specs.js`, `src/lower/json-codecs.js`, `src/lower/fmt-formatters.js`, `src/lower/errors-as.js`
   - Spec:
     - Exact old → new signature table:
@@ -180,7 +181,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -hvE '^\s*(//|\*)' src/parser/import-specs.js | grep -oE '\._type\b|(^|[^.])\b_type\s*:' | wc -l` drops `1 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` in `src/parser/import-specs.js` and snapshot + `npm run check` pass
-- [ ] Task 10: Drop temporary `node._type` dual-writes & synthetics in `src/typechecker/`, drop `?? node?._type` fallbacks, and update direct `_type` unit tests
+- [x] Task 10: Drop temporary `node._type` dual-writes & synthetics in `src/typechecker/`, drop `?? node?._type` fallbacks, and update direct `_type` unit tests
   - Files: `src/typechecker/assignability.js`, `src/typechecker/constants.js`, `src/typechecker/expressions.js`, `src/typechecker/statements.js`, `src/typechecker/operand-text.js`, `src/typechecker/init-order.js`, `test/unit/side-tables-json.js`, `test/unit/types/identity.test.js`, `test/unit/compiler/assign-order.test.js`, `test/unit/compiler/embed-lower.test.js`
   - Spec:
     - Remove all `13` temporary `node._type = ...` dual-writes in `src/typechecker/assignability.js` (3), `constants.js` (1), `expressions.js` (8), and `statements.js` (1).
@@ -190,6 +191,6 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `test/unit/types/identity.test.js`: destructure `{ ast, checker }` from `check(...)` and read `checker.info.typeOf(n)`.
       - `test/unit/compiler/assign-order.test.js`: return `{ stmt, checker }` from `firstAssign` so `isConst`/`isAggregate` read `checker.info.typeOf(n)` instead of `n._type`.
       - `test/unit/compiler/embed-lower.test.js`: assert `checker.info.typeOf(data)` / `checker.info.typeOf(spec._embedData)` instead of `._type` (if not already updated in `01-prep/02`).
-    - Count check: `grep -rhvE '^\s*(//|\*)' src/ test/unit/side-tables-json.js | grep -oE '\._type\b|(^|[^.])\b_type\s*:' | wc -l` drops to `0`.
+    - Count check: `grep -rhvE '^\s*(//|\*)' src/typechecker/ test/unit/side-tables-json.js | grep -oE '\._type\b|(^|[^.])\b_type\s*:' | wc -l` drops to `0`. (Scoped to plan 03's files: 29 `_type` occurrences remain in `src/lower/functions.js` (20), `src/lower/range.js` (2), `src/link/wasm.js` (2), `src/backend/shared/elided-address.js` (2), `src/lower/globals.js` (1), `src/lower/fmt-formatters.js` (1), `src/lower/assign-order.js` (1) — owned by later plans 04–09 / 04-lowering, where the all-`src/` zero is their goal.)
   - Test: `node test/unit/run.js types/identity.test.js compiler/assign-order.test.js compiler/embed-lower.test.js compiler/side-tables-json.test.js`, `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`, `GOFRONT_OUTPUT_SNAPSHOT=verify npm run build`, and run the count check above
-  - Done when: count check prints `0` across `src/` and `test/unit/side-tables-json.js`, and unit + example snapshots and `npm run check` pass
+  - Done when: count check prints `0` across `src/typechecker/` and `test/unit/side-tables-json.js`, and unit + example snapshots and `npm run check` pass

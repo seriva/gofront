@@ -374,7 +374,8 @@ export class SimdEmitter {
 	// LoadF32x4Slice (valNode null) and StoreF32x4Slice on a []float32: a
 	// GC array cannot be read as v128, so each lane is moved on its own.
 	emitSimdSliceAccess(sliceNode, indexNode, valNode) {
-		const sliceType = sliceNode._type ?? this._resolveExprGoType(sliceNode);
+		const sliceType =
+			this.typeOf(sliceNode) ?? this._resolveExprGoType(sliceNode);
 		const elemGoType = this._getArrayElemType(sliceType);
 		const arrInfo = this.mod.getArrayType(elemGoType);
 		const sliceInfo = this.mod.getSliceType(elemGoType);

@@ -1033,7 +1033,7 @@ test("_renameDefineNode routes renamed LHS Idents through _patched", () => {
 	);
 });
 
-test("_typeOf reads local overrides, the derivation chain, then node._type", () => {
+test("_typeOf reads local overrides, then the derivation chain into the checker info", () => {
 	const info = new Info();
 	const gen = new CodeGen(null, new Map(), new Set(), { info });
 	const root = ident("a");
@@ -1055,8 +1055,8 @@ test("_typeOf reads local overrides, the derivation chain, then node._type", () 
 	bare._type = stringType;
 	assertEqual(
 		gen._typeOf(bare),
-		stringType,
-		"no table entry falls back to node._type",
+		undefined,
+		"a node._type annotation alone is not read",
 	);
 	assertEqual(
 		gen._typeOf(ident("d")),

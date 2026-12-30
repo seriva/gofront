@@ -669,7 +669,6 @@ export const constantCheckMethods = {
 		// The realized literal is synthesized: the old node's source text no
 		// longer describes it, so diagnostics fall back to its value.
 		node.raw = undefined;
-		node._type = UNTYPED_FLOAT;
 		this.info.setType(node, UNTYPED_FLOAT);
 		node._const = re;
 		node._cconst = null;

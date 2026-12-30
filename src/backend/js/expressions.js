@@ -451,7 +451,7 @@ const BUILTIN_GEN = {
 		const src = s._genSliceSource(e.args[1]);
 		// Array and struct elements are values: the copied elements must not
 		// alias src.
-		const t = e.args[1]._type;
+		const t = s._typeOf(e.args[1]);
 		const elem = (t?.kind === "named" ? t.underlying : t)?.elem ?? e._elemType;
 		const factory =
 			elem?.kind === "typeParam" ? s._typeParamZeroFactory(elem.name) : null;
@@ -468,7 +468,7 @@ const BUILTIN_GEN = {
 	},
 	new: (s, e) => {
 		const arg = e.args[0];
-		const base = e._type?.kind === "pointer" ? e._type.base : null;
+		const base = s._typeOf(e)?.kind === "pointer" ? s._typeOf(e).base : null;
 		if (base?.kind === "named" && base.typeArgs?.length) {
 			const inst = s._genericStructNew(base.name, base.typeArgs);
 			if (inst) return inst;
@@ -480,7 +480,7 @@ const BUILTIN_GEN = {
 		if (typeName && s.structNames.has(typeName)) {
 			return `new ${jsClassName(typeName)}()`;
 		}
-		const t = arg._type ?? base;
+		const t = s._typeOf(arg) ?? base;
 		// `new([4]byte)`: the type argument is wrapped in a TypeExpr node.
 		const typeNode = arg.kind === "TypeExpr" ? arg.type : arg;
 		if (s._isStructType(t)) {
@@ -508,7 +508,7 @@ const BUILTIN_GEN = {
 	},
 	error: (s, e) => {
 		// `error(x)` of an error (or nil) is the conversion: x itself.
-		if (!s._isStringExprType(e.args[0]?._type)) return s.genExpr(e.args[0]);
+		if (!s._isStringExprType(s._typeOf(e.args[0]))) return s.genExpr(e.args[0]);
 		s.useHelper("error");
 		return `__error(${s.genExpr(e.args[0])})`;
 	},
@@ -525,16 +525,17 @@ const BUILTIN_GEN = {
 // A type parameter may be a string or a number: pick the form at run time
 // (Math.min/max keeps NaN propagation and -0 for floats).
 function genMinMax(s, e, fn, cmp) {
-	const is64 = s._is64BitInt(e._type);
+	const is64 = s._is64BitInt(s._typeOf(e));
 	const args = e.args.map((a) => {
 		const js = s.genExpr(a);
-		return is64 && a._type?.kind === "untyped" ? s._const64Js(a, js) : js;
+		return is64 && s._typeOf(a)?.kind === "untyped" ? s._const64Js(a, js) : js;
 	});
 	const fold = (xs) => `${xs}.reduce((a, b) => (b ${cmp} a ? b : a))`;
 	if (args.length === 1) return args[0];
-	if (e._type?.kind === "typeParam")
+	if (s._typeOf(e)?.kind === "typeParam")
 		return `((...v) => (typeof v[0] === "string" || typeof v[0] === "bigint" ? ${fold("v")} : Math.${fn}(...v)))(${args.join(", ")})`;
-	if (is64 || s._isStringExprType(e._type)) return fold(`[${args.join(", ")}]`);
+	if (is64 || s._isStringExprType(s._typeOf(e)))
+		return fold(`[${args.join(", ")}]`);
 	return `Math.${fn}(${args.join(", ")})`;
 }
 
@@ -755,11 +756,11 @@ export const expressionGenMethods = {
 				// `__ifv` copies an anonymous struct shallowly, so an addressable
 				// one with array or struct fields is cloned field by field first.
 				const own =
-					this._isAnonAggregateStruct(expr._type) &&
+					this._isAnonAggregateStruct(this._typeOf(expr)) &&
 					this._isAddressableExpr(expr);
 				const boxed = this._ifaceBoxWrap(
 					own
-						? this._cloneJs(expr._type, this.genExpr(expr))
+						? this._cloneJs(this._typeOf(expr), this.genExpr(expr))
 						: this.genExpr(expr),
 					expr._ifaceBox,
 					expr._ifacePtrFields,
@@ -773,7 +774,10 @@ export const expressionGenMethods = {
 			// Go calls a variadic func: `{ __sp }` for `f(xs...)`.
 			return this._withNodeFlag("hvaWrapping", expr, () => {
 				this.useHelper("hva");
-				const nFixed = Math.max(0, (expr._type.params?.length ?? 1) - 1);
+				const nFixed = Math.max(
+					0,
+					(this._typeOf(expr).params?.length ?? 1) - 1,
+				);
 				return `__hva(${this.genExpr(expr)}, ${nFixed})`;
 			});
 		}
@@ -783,7 +787,10 @@ export const expressionGenMethods = {
 			return this._withNodeFlag("hvsWrapping", expr, () => {
 				this.useHelper("hva");
 				this.useHelper("hvs");
-				const nFixed = Math.max(0, (expr._type.elem.params?.length ?? 1) - 1);
+				const nFixed = Math.max(
+					0,
+					(this._typeOf(expr).elem.params?.length ?? 1) - 1,
+				);
 				return `__hvs(${this.genExpr(expr)}, ${nFixed})`;
 			});
 		}
@@ -802,7 +809,7 @@ export const expressionGenMethods = {
 						: null;
 					if (lit64 !== null) return lit64;
 					if (
-						(this._is64BitInt(expr._type) || expr._is64Bit) &&
+						(this._is64BitInt(this._typeOf(expr)) || expr._is64Bit) &&
 						expr.litKind === "INT"
 					)
 						return `${expr.value}n`;
@@ -820,7 +827,8 @@ export const expressionGenMethods = {
 				const lit64 =
 					expr._is64Bit &&
 					expr._const &&
-					(expr._type?.kind === "untyped" || this._is64BitInt(expr._type))
+					(this._typeOf(expr)?.kind === "untyped" ||
+						this._is64BitInt(this._typeOf(expr)))
 						? this._gen64BitFoldedConst(expr, expr._const)
 						: null;
 				return lit64 ?? expr.name;
@@ -847,7 +855,7 @@ export const expressionGenMethods = {
 		if (node.as === "fs") {
 			const names = node._files.map((f) => JSON.stringify(f.path));
 			const datas = node._files.map((f) => this._genEmbedBytes(f.bytes));
-			return `new ${jsClassName(node._type.name)}([${names}], [${datas}])`;
+			return `new ${jsClassName(this._typeOf(node).name)}([${names}], [${datas}])`;
 		}
 		const bytes = node._files[0]?.bytes ?? new Uint8Array(0);
 		if (node.as === "string") return JSON.stringify(decodeRawBytes(bytes));
@@ -868,7 +876,7 @@ export const expressionGenMethods = {
 	},
 
 	_gen64BitFoldedConst(expr, val) {
-		if (this._is64BitInt(expr._type) || expr._is64Bit) {
+		if (this._is64BitInt(this._typeOf(expr)) || expr._is64Bit) {
 			const n = constIntValue(val);
 			if (n !== null) return n < 0n ? `(${n}n)` : `${n}n`;
 		}
@@ -882,7 +890,7 @@ export const expressionGenMethods = {
 	_const64Js(node, js, { fallbackBigInt = false } = {}) {
 		const n = constIntValue(node?._const);
 		if (n !== null) return n < 0n ? `(${n}n)` : `${n}n`;
-		if (node?._is64Bit || this._is64BitInt(node?._type)) return js;
+		if (node?._is64Bit || this._is64BitInt(this._typeOf(node))) return js;
 		return fallbackBigInt ? `BigInt(${js})` : js;
 	},
 
@@ -938,7 +946,11 @@ export const expressionGenMethods = {
 	// per node per generate run: some forms generate the same node more than
 	// once, and cached ASTs are generated again by later compiles).
 	_warnConstPrecision(val, expr) {
-		if (this._is64BitInt(expr?._type) || expr?._is64Bit || expr?._floatConst)
+		if (
+			this._is64BitInt(this._typeOf(expr)) ||
+			expr?._is64Bit ||
+			expr?._floatConst
+		)
 			return;
 		const i = constIntValue(val);
 		if (i === null || (i <= JS_SAFE_INT && i >= -JS_SAFE_INT)) return;
@@ -1061,8 +1073,8 @@ export const expressionGenMethods = {
 	_genPointerEquality(expr) {
 		if (expr.op !== "==" && expr.op !== "!=") return null;
 		if (
-			!this._isScalarPointerType(expr.left._type) &&
-			!this._isScalarPointerType(expr.right._type)
+			!this._isScalarPointerType(this._typeOf(expr.left)) &&
+			!this._isScalarPointerType(this._typeOf(expr.right))
 		) {
 			return null;
 		}
@@ -1077,7 +1089,7 @@ export const expressionGenMethods = {
 			const typeName = expr.typeExpr ? this.getTypeName(expr.typeExpr) : null;
 			if (typeName && this.structNames.has(typeName)) return true;
 		}
-		return this._isStructType(expr._type);
+		return this._isStructType(this._typeOf(expr));
 	},
 
 	// ── Go value semantics for structs and arrays ─────────────────
@@ -1294,7 +1306,8 @@ export const expressionGenMethods = {
 		switch (e?.kind) {
 			case "Ident":
 				return (
-					e.name !== "_" && (!e._isTypeRef || e._type?.kind === "typeParam")
+					e.name !== "_" &&
+					(!e._isTypeRef || this._typeOf(e)?.kind === "typeParam")
 				);
 			case "SelectorExpr":
 				return !e._isMethodValue && !e._isMethodExpr;
@@ -1331,12 +1344,13 @@ export const expressionGenMethods = {
 		if (expr._ifaceBox || tagged) return js;
 		if (
 			!(
-				this._aggregateBase(expr._type) || this._typeParamClone(expr._type, js)
+				this._aggregateBase(this._typeOf(expr)) ||
+				this._typeParamClone(this._typeOf(expr), js)
 			) ||
 			!this._isAddressableExpr(expr)
 		)
 			return js;
-		return this._cloneJs(expr._type, js);
+		return this._cloneJs(this._typeOf(expr), js);
 	},
 
 	_rootIdentName(e) {
@@ -1476,8 +1490,8 @@ export const expressionGenMethods = {
 	_isBundledQualifier(ns) {
 		return (
 			ns?.kind === "Ident" &&
-			ns._type?.kind === "namespace" &&
-			!ns._type._dtsType &&
+			this._typeOf(ns)?.kind === "namespace" &&
+			!this._typeOf(ns)._dtsType &&
 			this.bundledPackages.has(ns.name)
 		);
 	},
@@ -1488,11 +1502,11 @@ export const expressionGenMethods = {
 	// instead of the load-time snapshot binding.  A `gofront/shared` buffer keeps
 	// its zero-copy view binding (already live, fixed-size).
 	_isWasmFacadeVar(expr) {
-		const ns = expr.expr?._type;
+		const ns = this._typeOf(expr.expr);
 		if (expr.expr?.kind !== "Ident" || ns?.kind !== "namespace") return false;
 		if (ns._dtsType || ns._target !== "wasm") return false;
 		if (ns._kinds?.get(expr._stdName ?? expr.field) !== "var") return false;
-		return namedBase(expr._type, this.checker)?.kind !== "shared";
+		return namedBase(this._typeOf(expr), this.checker)?.kind !== "shared";
 	},
 
 	_wasmFacadeVarExpr(expr) {
@@ -1511,7 +1525,7 @@ export const expressionGenMethods = {
 		while (node?.kind === "ParenExpr") node = node.expr;
 		if (expr.op !== "&" || !node?._importedVar) return null;
 		// A struct pointer is the struct object itself.
-		if (this._isStructType(node._type)) return null;
+		if (this._isStructType(this._typeOf(node))) return null;
 		// The declaring package boxes the variable: its box is the pointer.
 		if (node._boxedImport)
 			return this._withNodeFlag("addressOf", node, () => this.genExpr(node));
@@ -1545,29 +1559,29 @@ export const expressionGenMethods = {
 		}
 		// Dereference: *p
 		if (op === "*") {
-			if (this._isStructPointerType(expr.operand._type)) {
+			if (this._isStructPointerType(this._typeOf(expr.operand))) {
 				return expr._nonNil
 					? this.genExpr(expr.operand)
 					: this._genNilChecked(this.genExpr(expr.operand));
 			}
-			if (expr.operand._type?.base?.kind === "typeParam") {
+			if (this._typeOf(expr.operand)?.base?.kind === "typeParam") {
 				if (this._tagged(this._derefOpTargets, expr))
 					return `${this.genExpr(expr.operand)}.value`;
-				return `((__p) => (${this._typeParamIsStructJs(expr.operand._type.base.name)} ? __p : __p.value))(${this.genExpr(expr.operand)})`;
+				return `((__p) => (${this._typeParamIsStructJs(this._typeOf(expr.operand).base.name)} ? __p : __p.value))(${this.genExpr(expr.operand)})`;
 			}
 			return `${this.genExpr(expr.operand)}.value`;
 		}
 		// Unary minus/plus on complex
-		if ((op === "-" || op === "+") && isComplex(expr.operand._type)) {
+		if ((op === "-" || op === "+") && isComplex(this._typeOf(expr.operand))) {
 			const inner = this.genExpr(expr.operand);
 			if (op === "-") return `{ re: -${inner}.re, im: -${inner}.im }`;
 			return inner;
 		}
 		const code = this.genExpr(expr.operand);
-		if (this._is64BitInt(expr._type) || expr._is64Bit) {
+		if (this._is64BitInt(this._typeOf(expr)) || expr._is64Bit) {
 			const operandCode = this._const64Js(expr.operand, code);
 			if (op === "+") return operandCode;
-			const wrap = this._is64BitUnsigned(expr._type)
+			const wrap = this._is64BitUnsigned(this._typeOf(expr))
 				? "BigInt.asUintN"
 				: "BigInt.asIntN";
 			if (op === "-" || op === "~") return `${wrap}(64, ${op}(${operandCode}))`;
@@ -1577,13 +1591,13 @@ export const expressionGenMethods = {
 			if (not) return not;
 		}
 		const wrap = this.strict
-			? SMALL_UNSIGNED_WRAP[this._typeName(expr._type)]
+			? SMALL_UNSIGNED_WRAP[this._typeName(this._typeOf(expr))]
 			: null;
 		if (wrap && (op === "-" || op === "~")) return `(${op}(${code}) ${wrap})`;
 		// -MinInt wraps back to itself for signed narrow integers.
 		const signedWrap =
 			this.strict && op === "-"
-				? SIGNED_NEG_WRAP[this._typeName(expr._type)]
+				? SIGNED_NEG_WRAP[this._typeName(this._typeOf(expr))]
 				: null;
 		if (signedWrap) return `(-(${code}) ${signedWrap})`;
 		const needsParens =
@@ -1600,7 +1614,7 @@ export const expressionGenMethods = {
 				const js = this.genExpr(operand);
 				// A struct type argument's variable is the struct itself: the
 				// pointer to it is marked as `new(T)` marks it.
-				const tp = operand._type;
+				const tp = this._typeOf(operand);
 				if (tp?.kind !== "typeParam") return js;
 				this.useHelper("ifaceBox");
 				return `((__v) => (${this._typeParamIsStructJs(tp.name)} ? __ifp(__v) : __v))(${js})`;
@@ -1612,16 +1626,22 @@ export const expressionGenMethods = {
 		// box around it.
 		if (
 			operand.kind === "CompositeLit" &&
-			operand._type?.kind === "typeParam"
+			this._typeOf(operand)?.kind === "typeParam"
 		) {
-			const factory = this._typeParamZeroFactory(operand._type.name);
+			const factory = this._typeParamZeroFactory(this._typeOf(operand).name);
 			if (factory) {
 				this.useHelper("ifaceBox");
-				return `((__v) => (${this._typeParamIsStructJs(operand._type.name)} ? __ifp(__v) : { value: __v }))(${this.genExpr(operand)})`;
+				return `((__v) => (${this._typeParamIsStructJs(this._typeOf(operand).name)} ? __ifp(__v) : { value: __v }))(${this.genExpr(operand)})`;
 			}
 		}
-		if (this._isStructType(operand._type) || this._isStructExpr(operand)) {
-			return this._markAnonStructPtr(operand._type, this.genExpr(operand));
+		if (
+			this._isStructType(this._typeOf(operand)) ||
+			this._isStructExpr(operand)
+		) {
+			return this._markAnonStructPtr(
+				this._typeOf(operand),
+				this.genExpr(operand),
+			);
 		}
 		if (operand.kind === "IndexExpr") {
 			const obj = this.genExpr(operand.expr);
@@ -1630,9 +1650,9 @@ export const expressionGenMethods = {
 			const check = this._genStrictIndex({ ...operand }, "__o", "__i");
 			// Erased generic element: a struct instantiation is its own
 			// pointer, anything else gets the get/set wrapper.
-			if (operand._type?.kind === "typeParam") {
+			if (this._typeOf(operand)?.kind === "typeParam") {
 				this.useHelper("ifaceBox");
-				return `((__o, __i) => { ${check ? `${check}; ` : ""}if (${this._typeParamIsStructJs(operand._type.name)}) return __ifp(__o[__i]); return Object.defineProperties({ get value() { return __o[__i]; }, set value(v) { __o[__i] = v; } }, { __target: { value: __o }, __index: { value: __i } }); })(${obj}, ${idx})`;
+				return `((__o, __i) => { ${check ? `${check}; ` : ""}if (${this._typeParamIsStructJs(this._typeOf(operand).name)}) return __ifp(__o[__i]); return Object.defineProperties({ get value() { return __o[__i]; }, set value(v) { __o[__i] = v; } }, { __target: { value: __o }, __index: { value: __i } }); })(${obj}, ${idx})`;
 			}
 			if (check)
 				return `((__o, __i) => (${check}, Object.defineProperties({ get value() { return __o[__i]; }, set value(v) { __o[__i] = v; } }, { __target: { value: __o }, __index: { value: __i } })))(${obj}, ${idx})`;
@@ -1644,7 +1664,7 @@ export const expressionGenMethods = {
 			// A struct-typed type-parameter field is its own pointer (the same
 			// split the IndexExpr case below makes): only the other instantiations
 			// need the get/set wrapper around the field slot.
-			const tp = operand._type;
+			const tp = this._typeOf(operand);
 			if (tp?.kind === "typeParam" && this._typeParamZeroFactory(tp.name)) {
 				this.useHelper("ifaceBox");
 				return `((__o) => (${this._typeParamIsStructJs(tp.name)} ? __ifp(__o.${field}) : Object.defineProperties({ get value() { return __o.${field}; }, set value(v) { __o.${field} = v; } }, { __target: { value: __o }, __index: { value: "${field}" } })))(${obj})`;
@@ -1656,13 +1676,13 @@ export const expressionGenMethods = {
 	},
 
 	_genUnaryBitNot(expr, code) {
-		if (expr._type?.kind === "typeParam") {
-			const factory = this._typeParamZeroFactory(expr._type.name);
+		if (this._typeOf(expr)?.kind === "typeParam") {
+			const factory = this._typeParamZeroFactory(this._typeOf(expr).name);
 			if (!factory) return null;
 			this.useHelper("generics");
 			return `__tar(${factory}, "^", ${code}, -1)`;
 		}
-		const tName = this._typeName(expr._type);
+		const tName = this._typeName(this._typeOf(expr));
 		if (tName === "int") return `(-(${code}) - 1)`;
 		if (tName === "uint" || tName === "uintptr") {
 			this.useHelper("bit64");
@@ -1680,7 +1700,7 @@ export const expressionGenMethods = {
 			// An untyped constant used as an int64 operand: its declaration
 			// holds a Number, so emit the exact BigInt (as for an Ident).
 			const lit64 =
-				expr._is64Bit && expr._type?.kind === "untyped" && expr._const
+				expr._is64Bit && this._typeOf(expr)?.kind === "untyped" && expr._const
 					? this._gen64BitFoldedConst(expr, expr._const)
 					: null;
 			return this._importedBoxRead(expr, lit64 ?? expr._stdName);
@@ -1695,19 +1715,23 @@ export const expressionGenMethods = {
 			}
 		}
 		const rawBase = this.genExpr(expr.expr);
-		const base = this._withAnonMethods(expr.expr._type, rawBase, expr.field);
+		const base = this._withAnonMethods(
+			this._typeOf(expr.expr),
+			rawBase,
+			expr.field,
+		);
 		// Bundled GoFront package member; browser-global names carry the `$`
 		// suffix of their declaration (see jsBindingName).
 		if (this._isBundledQualifier(expr.expr))
 			return this._importedBoxRead(expr, jsBindingName(expr.field));
-		if (expr.expr._type?.kind === "pointer" && expr.field !== "value")
+		if (this._typeOf(expr.expr)?.kind === "pointer" && expr.field !== "value")
 			return this._genPointerSelectorField(expr, base);
 		const sel = `${base}${this._promotedPath(expr)}.${this._jsMemberName(expr)}`;
 		if (this._isHostMethodValue(expr))
 			return this._genHostMethodValue(sel, base);
 		if (expr._isMethodValue && !this._nodeFlag("callee", expr)) {
 			// A value receiver is copied when the method value is evaluated.
-			const t = expr.expr._type;
+			const t = this._typeOf(expr.expr);
 			if (t?.kind === "typeParam") {
 				const r = this._genTypeParamMethodRecv(t, expr.field, base);
 				if (r) {
@@ -1716,7 +1740,7 @@ export const expressionGenMethods = {
 					return `((__r) => __r.${m}.bind(__r))(__nilcall(${r}))`;
 				}
 			}
-			if (!expr._type?._ptrRecv && this._aggregateBase(t))
+			if (!this._typeOf(expr)?._ptrRecv && this._aggregateBase(t))
 				return `((__r) => __r.${this._jsMemberName(expr)}.bind(__r))(${this._withAnonMethods(t, this._cloneJs(t, rawBase), expr.field)})`;
 			return `${sel}.bind(${base})`;
 		}
@@ -1727,7 +1751,7 @@ export const expressionGenMethods = {
 	// `f(xs...)` (`_goDest`: a Go func type, a Go interface or a type
 	// parameter). Anywhere else JavaScript gets the function itself.
 	_needsHostVariadicWrap(expr) {
-		const t = expr._type;
+		const t = this._typeOf(expr);
 		return (
 			expr._goDest === true &&
 			!this._nodeFlag("hvaWrapping", expr) &&
@@ -1739,7 +1763,7 @@ export const expressionGenMethods = {
 	// A slice or array of variadic browser functions stored where Go code reads
 	// its elements as Go func values (`_goDest`).
 	_needsHostSliceWrap(expr) {
-		const t = expr._type;
+		const t = this._typeOf(expr);
 		return (
 			expr._goDest === true &&
 			!this._nodeFlag("hvsWrapping", expr) &&
@@ -1752,13 +1776,13 @@ export const expressionGenMethods = {
 	// `el.method`, `window.fn` or `MyNS.fn` read as a value: a function of a
 	// `.d.ts` object or namespace (a callback-typed property is read as it is).
 	_isHostMethodValue(expr) {
-		const t = expr._type;
+		const t = this._typeOf(expr);
 		return (
 			!this._nodeFlag("callee", expr) &&
 			!this._nodeFlag("assignTarget", expr) &&
 			t?._hostFunc === true &&
 			!t._dts &&
-			expr.expr?._type?.kind === "namespace"
+			this._typeOf(expr.expr)?.kind === "namespace"
 		);
 	},
 
@@ -1787,7 +1811,7 @@ export const expressionGenMethods = {
 	// a method or a package member.
 	_promotedFields(expr) {
 		if (expr._isMethodValue || expr._isMethodExpr) return null;
-		let t = expr.expr._type;
+		let t = this._typeOf(expr.expr);
 		// A defined pointer type (`type PO *Outer`) reaches the same fields.
 		const ptr = namedBase(t);
 		if (ptr?.kind === "pointer") t = ptr.base;
@@ -1802,25 +1826,28 @@ export const expressionGenMethods = {
 		const path = this._promotedFields(e);
 		if (!path) return e;
 		const expr = path.reduce((x, sf) => this._embeddedOperand(x, sf), e.expr);
-		return { ...e, expr };
+		// `_derive`, not a bare spread: the promoted selector keeps `e`'s type
+		// through `_derivedFrom`.
+		return this._derive(e, { expr });
 	},
 
 	// The embedded field `sf` of the struct `x` evaluates to (`x.In`), read
 	// through the pointer when it is an embedded pointer (`*x.P`); `x` itself
 	// is read through its pointer first.
 	_embeddedOperand(x, sf) {
-		return this._derefOperand({
+		const synth = {
 			kind: "SelectorExpr",
 			expr: this._derefOperand(x),
 			field: embeddedFieldName(sf),
-			_type: sf.type,
-		});
+		};
+		this._setLocalType(synth, sf.type);
+		return this._derefOperand(synth);
 	},
 
 	_derefOperand(e) {
-		const u = this._underlyingOf(e._type);
+		const u = this._underlyingOf(this._typeOf(e));
 		return u?.kind === "pointer"
-			? { kind: "UnaryExpr", op: "*", operand: e, _type: u.base }
+			? this._setLocalType({ kind: "UnaryExpr", op: "*", operand: e }, u.base)
 			: e;
 	},
 
@@ -1863,7 +1890,7 @@ export const expressionGenMethods = {
 	// PascalCase aliases of Web API methods (gl.ClearColor) map to the real camelCase member.
 	_jsMemberName(expr) {
 		const f = expr.field;
-		const t = expr.expr._type;
+		const t = this._typeOf(expr.expr);
 		if (f === "constructor" && t?._dtsType) return f;
 		if (
 			t?.kind === "named" &&
@@ -1916,7 +1943,7 @@ export const expressionGenMethods = {
 	// Static target of `x.M` on a named non-struct type: its class and the
 	// receiver argument (the { value } box for pointer receivers).
 	_namedMethodTarget(sel) {
-		const recvType = sel.expr?._type;
+		const recvType = this._typeOf(sel.expr);
 		const viaPtr = recvType?.kind === "pointer";
 		const info = this._namedBoxInfo(viaPtr ? recvType.base : recvType);
 		const method = info?.methods.get(sel.field);
@@ -1941,8 +1968,8 @@ export const expressionGenMethods = {
 		const namedExpr = this._namedMethodExprInfo(expr);
 		if (namedExpr) {
 			const t =
-				expr.expr?._type?.kind === "named"
-					? expr.expr._type
+				this._typeOf(expr.expr)?.kind === "named"
+					? this._typeOf(expr.expr)
 					: this.checker?.types.get(expr.expr?.name);
 			return { cls: namedExpr.cls, type: t, deref: false };
 		}
@@ -2027,19 +2054,19 @@ export const expressionGenMethods = {
 	},
 
 	_genAddressOfExpr(operand) {
-		return this._genUnaryOrImportedAddr({
-			kind: "UnaryExpr",
-			op: "&",
-			operand,
-			_type: { kind: "pointer", base: operand._type },
+		const synth = { kind: "UnaryExpr", op: "&", operand };
+		this._setLocalType(synth, {
+			kind: "pointer",
+			base: this._typeOf(operand),
 		});
+		return this._genUnaryOrImportedAddr(synth);
 	},
 
 	// `T.M` method expression on a named non-struct type.
 	_namedMethodExprInfo(sel) {
 		const t =
-			sel.expr?._type?.kind === "named"
-				? sel.expr._type
+			this._typeOf(sel.expr)?.kind === "named"
+				? this._typeOf(sel.expr)
 				: this.checker?.types.get(sel.expr?.name);
 		const info = this._namedBoxInfo(t);
 		return info?.methods.has(sel.field) ? info : null;
@@ -2051,8 +2078,8 @@ export const expressionGenMethods = {
 			const info = this._namedMethodExprInfo(sel);
 			if (!info) return undefined;
 			const t =
-				sel.expr?._type?.kind === "named"
-					? sel.expr._type
+				this._typeOf(sel.expr)?.kind === "named"
+					? this._typeOf(sel.expr)
 					: this.checker?.types.get(sel.expr?.name);
 			const tz = this._namedTypeArgFactories(t);
 			const args = this._genCallArgs(expr);
@@ -2103,7 +2130,7 @@ export const expressionGenMethods = {
 	_genTypeParamBox(a) {
 		// Boxed below: skip the boxing of a value entering an interface.
 		const js = this._withNodeFlag("tpBoxing", a, () => this.genExpr(a));
-		const tpf = this._typeParamZeroFactory(a._type.name);
+		const tpf = this._typeParamZeroFactory(this._typeOf(a).name);
 		return tpf ? `(${tpf}.b ?? ${tpf}.fb ?? ((__v) => __v))(${js})` : js;
 	},
 
@@ -2133,7 +2160,7 @@ export const expressionGenMethods = {
 
 	_calleeIsGoVariadic(call) {
 		const f = call.func;
-		if (f._type?._hostFunc === true) return false;
+		if (this._typeOf(f)?._hostFunc === true) return false;
 		if (f.kind === "Ident") {
 			if (this.variadicFns?.has(f.name)) return true;
 			// A local func value (closure or parameter) compiled from Go source.
@@ -2143,10 +2170,14 @@ export const expressionGenMethods = {
 				[...(this.jsImports?.values() ?? [])].some((names) =>
 					names.includes(f.name),
 				);
-			return !imported && f._type?.kind === "func" && !!f._type.variadic;
+			return (
+				!imported &&
+				this._typeOf(f)?.kind === "func" &&
+				!!this._typeOf(f).variadic
+			);
 		}
 		if (f.kind !== "SelectorExpr" || f._isMethodExpr) return false;
-		const recv = this._resolveRecvName(f.expr._type);
+		const recv = this._resolveRecvName(this._typeOf(f.expr));
 		return !!recv && !!this.variadicFns?.has(`${recv}.${f.field}`);
 	},
 
@@ -2175,16 +2206,16 @@ export const expressionGenMethods = {
 		while (e) {
 			if (e.kind === "ParenExpr") e = e.expr;
 			else if (e.kind === "SelectorExpr") {
-				if (e.expr._type?.kind === "namespace") return true;
+				if (this._typeOf(e.expr)?.kind === "namespace") return true;
 				// A promoted field reached through an embedded pointer.
 				e = this._explicitSelector(e);
-				if (this._refKind(e.expr._type) === "pointer") return true;
+				if (this._refKind(this._typeOf(e.expr)) === "pointer") return true;
 				e = e.expr;
 			} else if (e.kind === "IndexExpr") {
 				if (e._mapValueType) return false;
-				const k = this._refKind(e.expr._type);
+				const k = this._refKind(this._typeOf(e.expr));
 				if (k === "pointer") return true;
-				if (k === "slice" && this._elemTypeShared(e._type)) return true;
+				if (k === "slice" && this._elemTypeShared(this._typeOf(e))) return true;
 				e = e.expr;
 			} else if (e.kind === "UnaryExpr") return e.op === "*";
 			else if (e.kind === "Ident")
@@ -2209,26 +2240,24 @@ export const expressionGenMethods = {
 		if (
 			sel?.kind !== "SelectorExpr" ||
 			sel._isMethodExpr ||
-			sel._type?._ptrRecv !== false ||
+			this._typeOf(sel)?._ptrRecv !== false ||
 			sel.expr._recvCopy
 		)
 			return null;
 		const operand = this._valueRecvOperand(sel.expr, sel.field);
 		if (
 			!operand ||
-			!this._aggregateBase(operand._type) ||
+			!this._aggregateBase(this._typeOf(operand)) ||
 			(!this._readsSharedStorage(operand) &&
 				!this._calleeWritesSliceElemOf(expr, operand))
 		)
 			return null;
 		// A synthetic operand whose JS is the copy itself.
-		const copy = this._cloneJs(operand._type, this.genExpr(operand));
-		const recv = {
-			kind: "Ident",
-			name: `(${copy})`,
-			_type: operand._type,
-			_recvCopy: true,
-		};
+		const copy = this._cloneJs(this._typeOf(operand), this.genExpr(operand));
+		const recv = this._setLocalType(
+			{ kind: "Ident", name: `(${copy})`, _recvCopy: true },
+			this._typeOf(operand),
+		);
 		return this.genCall(
 			this._derive(expr, { func: this._derive(sel, { expr: recv }) }),
 		);
@@ -2241,7 +2270,7 @@ export const expressionGenMethods = {
 	_valueRecvOperand(x, name) {
 		let operand = this._derefOperand(x);
 		for (let depth = 0; depth < 16; depth++) {
-			const st = this._underlyingOf(operand._type);
+			const st = this._underlyingOf(this._typeOf(operand));
 			const source =
 				st?.kind === "struct"
 					? promotedMethods.get(st)?.get(name)?.source
@@ -2272,11 +2301,11 @@ export const expressionGenMethods = {
 	// part of a variadic rest array.  For those the caller passes aggregate
 	// (array and struct) arguments as copies.
 	_callerCopiesArg(expr, i) {
-		const argT = expr.args[i]._type;
+		const argT = this._typeOf(expr.args[i]);
 		if (!this._aggregateBase(argT) && !this._typeParamClone(argT, ""))
 			return false;
 		if (this._calleeIsBrowserApi(expr)) return false;
-		let ft = expr.func?._type ?? expr.func?.expr?._type;
+		let ft = this._typeOf(expr.func) ?? this._typeOf(expr.func?.expr);
 		if (ft?.kind === "generic") ft = ft.underlying;
 		// A dynamic call (a method of an `any` value) calls JavaScript.
 		if (ft?.kind !== "func") return false;
@@ -2320,8 +2349,8 @@ export const expressionGenMethods = {
 		for (; e; ) {
 			if (e.kind === "ParenExpr" || e.kind === "SelectorExpr") e = e.expr;
 			else if (e.kind === "IndexExpr") {
-				if (!e._mapValueType && this._refKind(e.expr._type) === "slice")
-					return elementTypeKey(e._type);
+				if (!e._mapValueType && this._refKind(this._typeOf(e.expr)) === "slice")
+					return elementTypeKey(this._typeOf(e));
 				e = e.expr;
 			} else break;
 		}
@@ -2353,15 +2382,15 @@ export const expressionGenMethods = {
 		// receiver type directly.
 		const b = f._isMethodExpr
 			? this._methodBodyOn(f._methodExprRecv, f.field)
-			: this._methodBodyOn(f.expr?._type, f.field);
+			: this._methodBodyOn(this._typeOf(f.expr), f.field);
 		if (b) return [b];
 		// A bundled local package's member: its body is declared where the
 		// package is, and this package walks it as an imported body.  A
 		// standard-library or `.d.ts` member has no GoFront body to walk; the
 		// existing policy treats its calls as writing nothing.
-		if (f.expr?._type?.kind === "namespace") {
+		if (this._typeOf(f.expr)?.kind === "namespace") {
 			if (this._isBundledQualifier(f.expr)) {
-				const body = this._importedMemberBody(f.expr._type, f.field);
+				const body = this._importedMemberBody(this._typeOf(f.expr), f.field);
 				return body ? [body] : null;
 			}
 			return [];
@@ -2518,7 +2547,7 @@ export const expressionGenMethods = {
 		if (
 			sel?.kind === "SelectorExpr" &&
 			!sel._isMethodExpr &&
-			sel._type?._ptrRecv === true &&
+			this._typeOf(sel)?._ptrRecv === true &&
 			this._lhsWritesSliceElem([sel.expr], key)
 		)
 			return true;
@@ -2611,7 +2640,7 @@ export const expressionGenMethods = {
 		while (f?.kind === "ParenExpr") f = f.expr;
 		if (f?.kind !== "SelectorExpr") return true;
 		if (f._stdName) return false;
-		const ns = f.expr?._type;
+		const ns = this._typeOf(f.expr);
 		if (ns?.kind === "namespace" && this._isBundledQualifier(f.expr)) {
 			const body = this._importedMemberBody(ns, f.field);
 			if (!body) return true;
@@ -2627,15 +2656,15 @@ export const expressionGenMethods = {
 	_calleeIsBrowserApi(call) {
 		const f = call.func;
 		// A stored one (`fn := console.log; fn(x)`) is still JavaScript.
-		if (f._type?._hostFunc === true) return true;
+		if (this._typeOf(f)?._hostFunc === true) return true;
 		if (f.kind === "Ident")
 			return BROWSER_GLOBALS.has(f.name) && !this.variadicFns?.has(f.name);
 		if (f.kind !== "SelectorExpr" || f._isMethodExpr) return false;
-		return f.expr?._type?._dtsType === true;
+		return this._typeOf(f.expr)?._dtsType === true;
 	},
 
 	_genPointerSelectorField(expr, base) {
-		if (this._isStructPointerType(expr.expr._type)) {
+		if (this._isStructPointerType(this._typeOf(expr.expr))) {
 			// Strict mode: a field of a nil struct pointer panics as in Go.
 			const recv =
 				this.strict && !expr._isMethodValue && !expr._nonNil
@@ -2646,9 +2675,9 @@ export const expressionGenMethods = {
 				// `p.M` with a value receiver binds a copy of `*p` now.
 				if (expr._derefRecv) {
 					const copy = this._withAnonMethods(
-						expr.expr._type.base,
+						this._typeOf(expr.expr).base,
 						this._cloneJs(
-							expr.expr._type.base,
+							this._typeOf(expr.expr).base,
 							this.strict ? this._genNilChecked(base) : base,
 						),
 						expr.field,
@@ -2658,7 +2687,7 @@ export const expressionGenMethods = {
 				// A pointer receiver may be nil: bind through the prototype so
 				// `s.M` on a nil pointer does not read `.M` off null.
 				const protoCls = this._ptrMethodProtoClass(
-					expr.expr._type,
+					this._typeOf(expr.expr),
 					expr.field,
 					expr,
 				);
@@ -2675,7 +2704,7 @@ export const expressionGenMethods = {
 	},
 
 	_genIndexExpr(expr) {
-		const exprType = expr.expr._type;
+		const exprType = this._typeOf(expr.expr);
 		const wrapField = this._namedWrapperField(exprType, expr.expr);
 		const base = wrapField
 			? `${this.genExpr(expr.expr)}.${wrapField}`
@@ -2688,7 +2717,7 @@ export const expressionGenMethods = {
 			// (statements.js); this plain form is only a fallback.
 			return `${base}[${idx}]`;
 		}
-		idx = this._asIndexNumber(idx, expr.index?._type);
+		idx = this._asIndexNumber(idx, this._typeOf(expr.index));
 		const checked = this._genStrictIndex(expr, base, idx);
 		if (checked) return checked;
 		if (this._isStringExprType(exprType) && !this._tagged(this._lvalues, expr))
@@ -2708,7 +2737,7 @@ export const expressionGenMethods = {
 	// `__lv` first when evaluating it twice could repeat a call.
 	_genStrictIndex(expr, base, idx) {
 		if (!this.strict || expr._inBounds) return null;
-		const t = expr.expr._type;
+		const t = this._typeOf(expr.expr);
 		const u = t?.kind === "named" ? t.underlying : t;
 		const isStr = this._isStringExprType(t);
 		if (!isStr && u?.kind !== "slice" && u?.kind !== "array") return null;
@@ -2741,12 +2770,12 @@ export const expressionGenMethods = {
 	_genSliceExpr(expr) {
 		const base = this.genExpr(expr.expr);
 		const lo = expr.low
-			? this._asIndexNumber(this.genExpr(expr.low), expr.low._type)
+			? this._asIndexNumber(this.genExpr(expr.low), this._typeOf(expr.low))
 			: "0";
 		const hi = expr.high
-			? this._asIndexNumber(this.genExpr(expr.high), expr.high._type)
+			? this._asIndexNumber(this.genExpr(expr.high), this._typeOf(expr.high))
 			: "undefined";
-		if (this._isStringExprType(expr.expr._type)) {
+		if (this._isStringExprType(this._typeOf(expr.expr))) {
 			// `both` packages panic on bad bounds; `js` packages keep `slice`.
 			if (this.strict) {
 				this.useHelper("sslice");
@@ -2764,15 +2793,15 @@ export const expressionGenMethods = {
 		// the result stays within `len(x)`; typed arrays always share.
 		if (
 			this._tagged(this._selfReslices, expr) &&
-			!isTypedArraySlice(expr.expr._type)
+			!isTypedArraySlice(this._typeOf(expr.expr))
 		)
 			return `__reslice(${base}, ${lo}, ${hi})`;
 		const max = expr.max
-			? `, ${this._asIndexNumber(this.genExpr(expr.max), expr.max._type)}`
+			? `, ${this._asIndexNumber(this.genExpr(expr.max), this._typeOf(expr.max))}`
 			: "";
 		// An array (or array pointer) is a JS array like a slice: the flag
 		// makes a failed bounds check word its limit as a length.
-		if (this._isArrayOperand(expr.expr._type))
+		if (this._isArrayOperand(this._typeOf(expr.expr)))
 			return `__slice(${base}, ${lo}, ${hi}${max || ", undefined"}, 1)`;
 		return `__slice(${base}, ${lo}, ${hi}${max})`;
 	},
@@ -2845,12 +2874,12 @@ export const expressionGenMethods = {
 	// The error a failed `x.(T)` throws: Go's `interface conversion: ...` text
 	// naming the static interface type, the dynamic type and the target.
 	_typeAssertFailJs(expr, val) {
-		const target = expr._type;
+		const target = this._typeOf(expr);
 		const u = this._underlyingOf(target);
 		const methods =
 			u?.kind === "interface" ? [...(u.methods?.keys() ?? [])] : [];
 		const tName = this._assertTypeName(target) ?? goTypeName(expr.type);
-		const src = this._assertTypeName(expr.expr?._type) ?? "interface {}";
+		const src = this._assertTypeName(this._typeOf(expr.expr)) ?? "interface {}";
 		return `__tafail(${JSON.stringify(src)}, ${val}, ${JSON.stringify(tName)}, ${methods.length ? JSON.stringify(methods.sort()) : "null"})`;
 	},
 
@@ -3129,7 +3158,7 @@ export const expressionGenMethods = {
 				// is encoded into a new slice.
 				const elem = this._underlyingOf(base.elem)?.name;
 				const fromText =
-					(this._isStringExprType(srcExpr?._type) ||
+					(this._isStringExprType(this._typeOf(srcExpr)) ||
 						this._convSourceKinds(srcExpr)?.has("string")) &&
 					["byte", "uint8", "rune", "int32", "int"].includes(elem);
 				return this._isNilLiteral(srcExpr) || fromText
@@ -3147,7 +3176,7 @@ export const expressionGenMethods = {
 		const arg = this.genExpr(srcExpr);
 		const anonConv = this._genAnonStructConversion(
 			targetType,
-			srcExpr?._type,
+			this._typeOf(srcExpr),
 			arg,
 		);
 		if (anonConv) return anonConv;
@@ -3160,7 +3189,7 @@ export const expressionGenMethods = {
 		if (targetType?.kind === "typeParam" && viaParam) return viaParam;
 		const structConv = this._genStructClassConversion(
 			targetType?.kind === "named" ? targetType.name : undefined,
-			srcExpr?._type,
+			this._typeOf(srcExpr),
 			arg,
 			targetType,
 		);
@@ -3174,7 +3203,10 @@ export const expressionGenMethods = {
 		const targetNode = this._resolvedConversionTargetNode(base, srcExpr);
 		return targetNode
 			? this._genTypeConversion(
-					{ targetType: targetNode, expr: srcExpr, _type: expr._type },
+					this._setLocalType(
+						{ targetType: targetNode, expr: srcExpr },
+						this._typeOf(expr),
+					),
 					arg,
 				)
 			: arg;
@@ -3184,7 +3216,10 @@ export const expressionGenMethods = {
 	// (see src/lower/json-codecs.js); a stream method takes its receiver first.
 	_jsonEntryCall(expr) {
 		const sel = expr.func;
-		const func = { kind: "Ident", name: sel._genEntry, _type: sel._type };
+		const func = this._setLocalType(
+			{ kind: "Ident", name: sel._genEntry },
+			this._typeOf(sel),
+		);
 		const args = sel._jsonStream ? [sel.expr, ...expr.args] : expr.args;
 		return this._derive(expr, { func, args });
 	},
@@ -3194,11 +3229,12 @@ export const expressionGenMethods = {
 	// results as those operands.
 	_genForwardedBuiltin(expr) {
 		this._fwdBuiltinCounter = (this._fwdBuiltinCounter ?? 0) + 1;
-		const args = expr._fwdArgs.map((o, i) => ({
-			...o,
-			kind: "Ident",
-			name: `__fwdbi$${this._fwdBuiltinCounter}$${i}`,
-		}));
+		const args = expr._fwdArgs.map((o, i) =>
+			this._derive(o, {
+				kind: "Ident",
+				name: `__fwdbi$${this._fwdBuiltinCounter}$${i}`,
+			}),
+		);
 		const body = this.genCall(
 			this._derive(expr, { args, _multiForward: false }),
 		);
@@ -3263,7 +3299,7 @@ export const expressionGenMethods = {
 	_genTypeParamMethodCall(expr) {
 		if (!this._isTypeParamMethodCall(expr)) return null;
 		const r = this._genTypeParamMethodRecv(
-			expr.func.expr._type,
+			this._typeOf(expr.func.expr),
 			expr.func.field,
 			this.genExpr(expr.func.expr),
 		);
@@ -3294,7 +3330,7 @@ export const expressionGenMethods = {
 		while (recv?.kind === "ParenExpr") recv = recv.expr;
 		if (recv?._isTypeConversion !== true) return null;
 		const target = recv._conversionTargetType;
-		const from = recv.args?.[0]?._type;
+		const from = this._typeOf(recv.args?.[0]);
 		if (target?.kind !== "pointer" || target.base?.kind !== "named")
 			return null;
 		if (from?.kind !== "pointer" || from.base === target.base) return null;
@@ -3321,7 +3357,7 @@ export const expressionGenMethods = {
 	// when `func` selects it on a pointer of exactly that struct, else null.
 	_nilSafeMethodClass(func) {
 		if (func?.kind !== "SelectorExpr" || func._isMethodExpr) return null;
-		const t = func.expr?._type;
+		const t = this._typeOf(func.expr);
 		if (t?.kind !== "pointer" || t.base?.kind !== "named") return null;
 		// An instance of a generic struct (`Gen[int]`) shares its class.
 		const cls = t.base.typeArgs?.length
@@ -3373,7 +3409,7 @@ export const expressionGenMethods = {
 
 	_isErrorMethodCall(expr) {
 		if (expr.func.field !== "Error" || expr.func._isMethodExpr) return false;
-		return this._isErrorType(expr.func.expr._type);
+		return this._isErrorType(this._typeOf(expr.func.expr));
 	},
 
 	_resolveRecvName(recvType) {
@@ -3417,14 +3453,14 @@ export const expressionGenMethods = {
 			const fn = expr.func.field;
 			const result = this._genStdlibCall(fn, expr);
 			if (result !== undefined) {
-				if (this._is64BitInt(expr._type)) {
+				if (this._is64BitInt(this._typeOf(expr))) {
 					return `((__r) => typeof __r === "number" ? BigInt(__r) : __r)(${result})`;
 				}
 				if (
-					expr._type?.kind === "tuple" &&
-					expr._type.types.some((t) => this._is64BitInt(t))
+					this._typeOf(expr)?.kind === "tuple" &&
+					this._typeOf(expr).types.some((t) => this._is64BitInt(t))
 				) {
-					const casts = expr._type.types.map((t, i) =>
+					const casts = this._typeOf(expr).types.map((t, i) =>
 						this._is64BitInt(t)
 							? `typeof __r[${i}] === "number" ? BigInt(__r[${i}]) : __r[${i}]`
 							: `__r[${i}]`,
@@ -3434,17 +3470,17 @@ export const expressionGenMethods = {
 				return result;
 			}
 		}
-		const recvType = expr.func.expr._type;
+		const recvType = this._typeOf(expr.func.expr);
 		const typed = this._genReceiverTypeCall(recvType, expr);
 		if (typed !== undefined) {
-			if (this._is64BitInt(expr._type)) {
+			if (this._is64BitInt(this._typeOf(expr))) {
 				return `((__r) => typeof __r === "number" ? BigInt(__r) : __r)(${typed})`;
 			}
 			if (
-				expr._type?.kind === "tuple" &&
-				expr._type.types.some((t) => this._is64BitInt(t))
+				this._typeOf(expr)?.kind === "tuple" &&
+				this._typeOf(expr).types.some((t) => this._is64BitInt(t))
 			) {
-				const casts = expr._type.types.map((t, i) =>
+				const casts = this._typeOf(expr).types.map((t, i) =>
 					this._is64BitInt(t)
 						? `typeof __r[${i}] === "number" ? BigInt(__r[${i}]) : __r[${i}]`
 						: `__r[${i}]`,
@@ -3490,7 +3526,7 @@ export const expressionGenMethods = {
 	},
 
 	_typeParamArrayLenArg(arg) {
-		const t = arg?._type;
+		const t = this._typeOf(arg);
 		const f =
 			t?.kind === "typeParam" ? this._typeParamZeroFactory(t.name) : null;
 		return f ? `, ${f}?.al` : "";
@@ -3502,7 +3538,7 @@ export const expressionGenMethods = {
 	// through __printv.  The checker rejects struct and array operands, so the
 	// remaining forms are all printable.
 	_printOperand(arg) {
-		const form = printOperandForm(arg._type, this.checker);
+		const form = printOperandForm(this._typeOf(arg), this.checker);
 		if (
 			form === null ||
 			form === "number" ||
@@ -3520,7 +3556,7 @@ export const expressionGenMethods = {
 	_genBuiltinLen(expr) {
 		if (expr._constLen != null) return this._genConstLen(expr);
 		const arg = expr.args[0];
-		const t = arg?._type;
+		const t = this._typeOf(arg);
 		const wrapField = this._namedWrapperField(t, arg);
 		if (wrapField) return `${this.genExpr(arg)}.${wrapField}.length`;
 		const js = this.genExpr(arg);
@@ -3536,7 +3572,7 @@ export const expressionGenMethods = {
 
 	_genBuiltinClear(expr) {
 		const arg = expr.args[0];
-		const t = arg?._type;
+		const t = this._typeOf(arg);
 		const js = this.genExpr(arg);
 		if (t?.kind === "typeParam") {
 			const f = this._typeParamZeroFactory(t.name);
@@ -3571,17 +3607,17 @@ export const expressionGenMethods = {
 	// contributes its UTF-8 bytes.
 	_genSliceSource(node) {
 		const js = this.genExpr(node);
-		if (node._type?.kind === "typeParam") {
+		if (this._typeOf(node)?.kind === "typeParam") {
 			this.useHelper("u8enc");
 			return `((__v) => typeof __v === "string" ? __u8enc(__v) : __v)(${js})`;
 		}
-		if (!this._isStringExprType(node._type)) return js;
+		if (!this._isStringExprType(this._typeOf(node))) return js;
 		this.useHelper("u8enc");
 		return `__u8enc(${js})`;
 	},
 
 	genAppend(expr) {
-		const retType = expr._type;
+		const retType = this._typeOf(expr);
 		const wrapField = this._namedWrapperField(retType, expr.args[0]);
 		if (wrapField) {
 			// Named slice wrapper: append(g, x) → new G(__append(g._items, x))
@@ -3599,7 +3635,7 @@ export const expressionGenMethods = {
 		}
 		const slice = this.genExpr(expr.args[0]);
 		// Spread elements of array type are values: append copies them.
-		const st = expr._type ?? expr.args[0]._type;
+		const st = this._typeOf(expr) ?? this._typeOf(expr.args[0]);
 		const elemT =
 			(st?.kind === "named" ? st.underlying : st)?.elem ?? expr._elemType;
 		const elemFactory =
@@ -3618,13 +3654,13 @@ export const expressionGenMethods = {
 		const elems = expr.args.slice(1).map((a) => {
 			if (a._spread) return spreadOf(a);
 			const val = this.genValueExpr(a);
-			return is64Elem && a._type?.kind === "untyped"
+			return is64Elem && this._typeOf(a)?.kind === "untyped"
 				? this._const64Js(a, val)
 				: val;
 		});
 		if (elems.length === 0) return slice;
 		this.useHelper("append");
-		const sliceType = expr._type ?? expr.args[0]._type;
+		const sliceType = this._typeOf(expr) ?? this._typeOf(expr.args[0]);
 		const typedCtor = isTypedArraySlice(sliceType)
 			? typedArrayConstructorForElem(
 					(sliceType.kind === "named" ? sliceType.underlying : sliceType).elem,
@@ -3726,13 +3762,13 @@ export const expressionGenMethods = {
 		// A defined type (`type S []int`) makes like its underlying type.
 		const madeType =
 			typeArg._coreType ??
-			(typeArg._type?.kind === "named"
-				? typeArg._type.underlying
-				: typeArg._type);
+			(this._typeOf(typeArg)?.kind === "named"
+				? this._typeOf(typeArg).underlying
+				: this._typeOf(typeArg));
 		const resolvedKind = madeType?.kind;
 		if (typeNode.kind === "SliceType" || resolvedKind === "slice") {
 			let n = expr.args[1] ? this.genExpr(expr.args[1]) : "0";
-			if (expr.args[1]) n = this._asIndexNumber(n, expr.args[1]._type);
+			if (expr.args[1]) n = this._asIndexNumber(n, this._typeOf(expr.args[1]));
 			// A negative length or capacity panics with Go's message.
 			n = this._guardMakeSize(n, "__mkn");
 			const elemNode = typeNode.kind === "SliceType" ? typeNode.elem : null;
@@ -3742,7 +3778,7 @@ export const expressionGenMethods = {
 			// the first n (`__mkslice`), so append within cap shares them.
 			let capArg = expr.args[2] ? this.genExpr(expr.args[2]) : null;
 			if (capArg && expr.args[2])
-				capArg = this._asIndexNumber(capArg, expr.args[2]._type);
+				capArg = this._asIndexNumber(capArg, this._typeOf(expr.args[2]));
 			if (capArg) {
 				this.useHelper("slice");
 				capArg = this._guardMakeSize(capArg, "__mkc");
@@ -3847,7 +3883,7 @@ export const expressionGenMethods = {
 
 	// A literal whose (possibly elided, named or type-parameter) type is a map type.
 	_isMapLit(expr) {
-		let t = expr._type;
+		let t = this._typeOf(expr);
 		if (t?.kind === "typeParam")
 			t = expr._coreType ?? this.checker?._coreType(t);
 		for (let i = 0; t?.kind === "named" && i < 32; i++) t = t.underlying;
@@ -3991,7 +4027,7 @@ export const expressionGenMethods = {
 	// `Box[int]{…}`: every field is passed (unset ones as undefined, so the
 	// constructor starts them at their zero value) followed by the factories.
 	_genGenericStructLit(fields, expr) {
-		const t = expr._type;
+		const t = this._typeOf(expr);
 		if (t?.kind !== "named" || !t.typeArgs?.length) return null;
 		const values = fields.map(() => undefined);
 		let trailingBlanks = [];
@@ -4014,7 +4050,7 @@ export const expressionGenMethods = {
 	// The array type of a literal (through named types and a type
 	// parameter's core type), or null.
 	_litArrayType(expr) {
-		let t = expr._coreType ?? expr._type;
+		let t = expr._coreType ?? this._typeOf(expr);
 		while (t?.kind === "named") t = t.underlying;
 		return t?.kind === "array" && typeof t.size === "number" ? t : null;
 	},
@@ -4045,7 +4081,7 @@ export const expressionGenMethods = {
 	_litIndexedShape(expr) {
 		const at = this._litArrayType(expr);
 		if (at) return at;
-		let t = expr._coreType ?? expr._type;
+		let t = expr._coreType ?? this._typeOf(expr);
 		while (t?.kind === "named") t = t.underlying;
 		if (t?.kind !== "slice") return null;
 		// A loop, not a spread: huge literals would overflow the call stack.
@@ -4099,22 +4135,26 @@ export const expressionGenMethods = {
 		const elemNode =
 			t.kind === "SliceType" || t.kind === "ArrayType" ? t.elem : null;
 		const elemResolved =
-			expr._type?.kind === "slice" || expr._type?.kind === "array"
-				? expr._type.elem
+			this._typeOf(expr)?.kind === "slice" ||
+			this._typeOf(expr)?.kind === "array"
+				? this._typeOf(expr).elem
 				: null;
 		const typedCtor = this._typedCtorForElem(elemResolved, elemNode);
 		if (typedCtor) {
 			return `new ${typedCtor}([${elems}])`;
 		}
-		if (expr._type?.kind === "slice" || expr._type?.kind === "array")
-			return this._sliceLitJs(expr._type.elem, elems);
+		if (
+			this._typeOf(expr)?.kind === "slice" ||
+			this._typeOf(expr)?.kind === "array"
+		)
+			return this._sliceLitJs(this._typeOf(expr).elem, elems);
 		return `[${elems}]`;
 	},
 
 	// A vector literal, by its type's kind: a local package named simd may
 	// declare its own F32x4, whose literal is an ordinary struct.
 	_genSimdLit(expr) {
-		const t = expr._type ?? expr.typeExpr?._type;
+		const t = this._typeOf(expr) ?? this._typeOf(expr.typeExpr);
 		const u = t?.kind === "named" ? t.underlying : t;
 		if (u?.kind !== "simd") return null;
 		if (u.simd === "Mask32x4")
@@ -4170,7 +4210,7 @@ export const expressionGenMethods = {
 	// `_markStructKeys`): a key that matches a class binding or a JS
 	// reserved name would otherwise be renamed and miss the field.
 	_isTypeParamStructLit(expr) {
-		if (expr._type?.kind !== "typeParam") return false;
+		if (this._typeOf(expr)?.kind !== "typeParam") return false;
 		let core = expr._coreType;
 		while (core?.kind === "named") core = core.underlying;
 		return core?.kind === "struct";
@@ -4179,14 +4219,14 @@ export const expressionGenMethods = {
 	_genTypeParamLit(expr) {
 		const stLit = this._genTypeParamStructLit(expr);
 		if (stLit !== null) return stLit;
-		if (expr._type?.kind === "typeParam" && this._isMapLit(expr))
+		if (this._typeOf(expr)?.kind === "typeParam" && this._isMapLit(expr))
 			return this._genMapLit(expr);
 		return null;
 	},
 
 	_genTypeParamStructLit(expr) {
 		if (!this._isTypeParamStructLit(expr)) return null;
-		const factory = this._typeParamZeroFactory(expr._type.name);
+		const factory = this._typeParamZeroFactory(this._typeOf(expr).name);
 		if (!factory) return null;
 		const props = [];
 		const pendingBlanks = [];
@@ -4230,7 +4270,7 @@ export const expressionGenMethods = {
 	// aliased type (expr._type), so dispatch on that instead of on `A`.
 	_genGenericAliasLit(typeName, expr) {
 		if (!this.checker?.types.get(typeName)?._generic?.isAlias) return null;
-		const rt = expr._type;
+		const rt = this._typeOf(expr);
 		const base = rt?.kind === "named" ? rt.underlying : rt;
 		if (rt?.kind === "named" && this.structNames.has(rt.name))
 			return this._genPositionalStructLit(rt.name, expr);
@@ -4242,7 +4282,7 @@ export const expressionGenMethods = {
 	// A literal of an anonymous struct type: a plain object with every field,
 	// the omitted ones set to their zero value.
 	_genAnonStructLit(expr) {
-		const lt = expr._type;
+		const lt = this._typeOf(expr);
 		const st = lt?.kind === "named" ? lt.underlying : lt;
 		if (st?.kind !== "struct" || !(st.fields instanceof Map))
 			return this._genFallbackCompositeLit(expr);
@@ -4287,7 +4327,7 @@ export const expressionGenMethods = {
 
 	_genImplicitCompositeLit(expr) {
 		// An elided `&T` (`[]*T{{1}}`) is built as `&T{1}` (elidedAddressOf).
-		const lit = expr._type;
+		const lit = this._typeOf(expr);
 		const tpLit = this._genTypeParamLit(expr);
 		if (tpLit !== null) return tpLit;
 		const typeName = lit?.name ?? lit?.underlying?.name;
@@ -4336,7 +4376,7 @@ export const expressionGenMethods = {
 	// The slice type of a literal (through named types and a type
 	// parameter's core type), or null.
 	_litSliceType(expr) {
-		let t = expr._coreType ?? expr._type;
+		let t = expr._coreType ?? this._typeOf(expr);
 		while (t?.kind === "named") t = t.underlying;
 		return t?.kind === "slice" ? t : null;
 	},
@@ -4366,7 +4406,8 @@ export const expressionGenMethods = {
 	// ── Helpers ───────────────────────────────────────────────────
 
 	_genComplexOperand(expr) {
-		if (isComplex(expr._type) || expr._asComplex) return this.genExpr(expr);
+		if (isComplex(this._typeOf(expr)) || expr._asComplex)
+			return this.genExpr(expr);
 		return `{ re: ${this.genExpr(expr)}, im: 0 }`;
 	},
 
@@ -4907,7 +4948,7 @@ export const expressionGenMethods = {
 
 	_genSimdEquality(expr) {
 		if (expr.op !== "==" && expr.op !== "!=") return null;
-		if (!this._isSimdValueType(expr.left._type)) return null;
+		if (!this._isSimdValueType(this._typeOf(expr.left))) return null;
 		this.useHelper("simd");
 		const cmp = `__simd_equal(${this.genExpr(expr.left)}, ${this.genExpr(expr.right)})`;
 		return expr.op === "==" ? cmp : `!${cmp}`;
@@ -4933,7 +4974,12 @@ export const expressionGenMethods = {
 			case "-":
 			case "*":
 			case "/":
-				return this._genComplexArith(expr.op, l, r, isComplex64(expr._type));
+				return this._genComplexArith(
+					expr.op,
+					l,
+					r,
+					isComplex64(this._typeOf(expr)),
+				);
 			case "==":
 				return this._genComplexEquality("===", "&&", l, r);
 			case "!=":
@@ -4977,9 +5023,9 @@ export const expressionGenMethods = {
 		if (this._isIfaceEquality(expr)) return this._genIfaceEquality(expr);
 
 		if (
-			isComplex(expr._type) ||
-			isComplex(expr.left._type) ||
-			isComplex(expr.right._type)
+			isComplex(this._typeOf(expr)) ||
+			isComplex(this._typeOf(expr.left)) ||
+			isComplex(this._typeOf(expr.right))
 		)
 			return this._genComplexBinary(expr);
 
@@ -4997,7 +5043,7 @@ export const expressionGenMethods = {
 
 		if (this._isStructEquality(expr)) {
 			const cmp = this._genValueEqual(
-				expr.left._type,
+				this._typeOf(expr.left),
 				this.genExpr(expr.left),
 				this.genExpr(expr.right),
 			);
@@ -5007,13 +5053,14 @@ export const expressionGenMethods = {
 		const ptrCmp = this._genPointerEquality(expr);
 		if (ptrCmp !== null) return ptrCmp;
 
-		if (this._is64BitInt(expr._type)) return this._gen64BitBinaryExpr(expr);
+		if (this._is64BitInt(this._typeOf(expr)))
+			return this._gen64BitBinaryExpr(expr);
 
 		if (
 			(this.strict ||
-				this._isFloat32(expr._type) ||
-				this._isWideNumberBitOp(expr.op, expr._type)) &&
-			this._needsStrictOp(expr.op, expr._type)
+				this._isFloat32(this._typeOf(expr)) ||
+				this._isWideNumberBitOp(expr.op, this._typeOf(expr))) &&
+			this._needsStrictOp(expr.op, this._typeOf(expr))
 		) {
 			const l = this.genExpr(expr.left);
 			const r = this.genExpr(expr.right);
@@ -5021,8 +5068,8 @@ export const expressionGenMethods = {
 				expr.op,
 				l,
 				r,
-				expr._type,
-				expr.right._type,
+				this._typeOf(expr),
+				this._typeOf(expr.right),
 				this._hasCallExpr(expr.left) || this._hasCallExpr(expr.right),
 			);
 		}
@@ -5036,32 +5083,32 @@ export const expressionGenMethods = {
 		// An untyped operand is a literal (`3` -> `3n`) or a named constant,
 		// which holds a Number.
 		const opts = { fallbackBigInt: true };
-		if (expr.left._type?.kind === "untyped")
+		if (this._typeOf(expr.left)?.kind === "untyped")
 			l = this._const64Js(expr.left, l, opts);
-		else if (!this._is64BitInt(expr.left?._type)) l = `BigInt(${l})`;
-		if (expr.right._type?.kind === "untyped")
+		else if (!this._is64BitInt(this._typeOf(expr.left))) l = `BigInt(${l})`;
+		if (this._typeOf(expr.right)?.kind === "untyped")
 			r = this._const64Js(expr.right, r, opts);
-		else if (!this._is64BitInt(expr.right?._type)) r = `BigInt(${r})`;
-		return this._gen64BitBinary(expr.op, l, r, expr._type);
+		else if (!this._is64BitInt(this._typeOf(expr.right))) r = `BigInt(${r})`;
+		return this._gen64BitBinary(expr.op, l, r, this._typeOf(expr));
 	},
 
 	_tconvBinaryOperands(expr, l, r) {
 		// A shift's operand never takes the type of its count.
 		if (expr.op === "<<" || expr.op === ">>") return [l, r];
 		if (
-			expr.left._type?.kind === "typeParam" &&
-			expr.right._type?.kind === "untyped"
+			this._typeOf(expr.left)?.kind === "typeParam" &&
+			this._typeOf(expr.right)?.kind === "untyped"
 		) {
-			const factory = this._typeParamZeroFactory(expr.left._type.name);
+			const factory = this._typeParamZeroFactory(this._typeOf(expr.left).name);
 			if (factory) {
 				this.useHelper("generics");
 				r = `__tconv(${factory}, ${r})`;
 			}
 		} else if (
-			expr.right._type?.kind === "typeParam" &&
-			expr.left._type?.kind === "untyped"
+			this._typeOf(expr.right)?.kind === "typeParam" &&
+			this._typeOf(expr.left)?.kind === "untyped"
 		) {
-			const factory = this._typeParamZeroFactory(expr.right._type.name);
+			const factory = this._typeParamZeroFactory(this._typeOf(expr.right).name);
 			if (factory) {
 				this.useHelper("generics");
 				l = `__tconv(${factory}, ${l})`;
@@ -5072,9 +5119,9 @@ export const expressionGenMethods = {
 
 	_coerceUntyped64(expr, l, r, isLeft64, isRight64) {
 		if (expr.op === "<<" || expr.op === ">>") return [l, r];
-		if (isLeft64 && expr.right?._type?.kind === "untyped") {
+		if (isLeft64 && this._typeOf(expr.right)?.kind === "untyped") {
 			return [l, this._const64Js(expr.right, r)];
-		} else if (isRight64 && expr.left?._type?.kind === "untyped") {
+		} else if (isRight64 && this._typeOf(expr.left)?.kind === "untyped") {
 			return [this._const64Js(expr.left, l), r];
 		}
 		return [l, r];
@@ -5084,7 +5131,7 @@ export const expressionGenMethods = {
 		const isShift = expr.op === "<<" || expr.op === ">>";
 		if (isLeft64 && !isRight64 && !isShift) r = `BigInt(${r})`;
 		else if (isRight64 && !isLeft64 && !isShift) l = `BigInt(${l})`;
-		if (isShift) r = this._looseShiftCount(r, expr.right?._type);
+		if (isShift) r = this._looseShiftCount(r, this._typeOf(expr.right));
 		return [l, r];
 	},
 
@@ -5113,8 +5160,8 @@ export const expressionGenMethods = {
 			operand(expr.left, false),
 			operand(expr.right, true),
 		);
-		const isLeft64 = this._is64BitInt(expr.left?._type);
-		const isRight64 = this._is64BitInt(expr.right?._type);
+		const isLeft64 = this._is64BitInt(this._typeOf(expr.left));
+		const isRight64 = this._is64BitInt(this._typeOf(expr.right));
 		[l, r] = this._coerceUntyped64(expr, l, r, isLeft64, isRight64);
 		[l, r] = this._coerceMixed64(expr, l, r, isLeft64, isRight64);
 
@@ -5144,7 +5191,9 @@ export const expressionGenMethods = {
 				: null;
 		if (!other) return null;
 		const t =
-			other._type?.kind === "named" ? other._type.underlying : other._type;
+			this._typeOf(other)?.kind === "named"
+				? this._typeOf(other).underlying
+				: this._typeOf(other);
 		return t?.kind === "map" ||
 			other._coreType?.kind === "map" ||
 			other._nilableUnion
@@ -5163,8 +5212,11 @@ export const expressionGenMethods = {
 	// `a == b` on type-parameter operands: __geq compares structs and arrays by value.
 	_genTypeParamEquality(expr) {
 		if (expr.op !== "==" && expr.op !== "!=") return null;
-		const t = expr.left._type;
-		if (t?.kind !== "typeParam" || expr.right._type?.kind !== "typeParam")
+		const t = this._typeOf(expr.left);
+		if (
+			t?.kind !== "typeParam" ||
+			this._typeOf(expr.right)?.kind !== "typeParam"
+		)
 			return null;
 		const factory = this._typeParamZeroFactory(t.name);
 		if (!factory) return null;
@@ -5208,7 +5260,7 @@ export const expressionGenMethods = {
 	_isStructEquality(expr) {
 		return (
 			(expr.op === "==" || expr.op === "!=") &&
-			this._isStructOrArrayType(expr.left._type)
+			this._isStructOrArrayType(this._typeOf(expr.left))
 		);
 	},
 
@@ -5223,7 +5275,8 @@ export const expressionGenMethods = {
 		if (this._isNilLiteral(expr.left) || this._isNilLiteral(expr.right))
 			return false;
 		return (
-			this._isIfaceType(expr.left._type) || this._isIfaceType(expr.right._type)
+			this._isIfaceType(this._typeOf(expr.left)) ||
+			this._isIfaceType(this._typeOf(expr.right))
 		);
 	},
 
@@ -5232,8 +5285,8 @@ export const expressionGenMethods = {
 		// A JS-dynamic operand holds a JavaScript value: functions compare by
 		// identity there.
 		const dyn =
-			anyKind(expr.left._type) === "dynamic" ||
-			anyKind(expr.right._type) === "dynamic"
+			anyKind(this._typeOf(expr.left)) === "dynamic" ||
+			anyKind(this._typeOf(expr.right)) === "dynamic"
 				? ", true"
 				: "";
 		const cmp = `__ifeq(${this._genIfaceOperand(expr.left)}, ${this._genIfaceOperand(expr.right)}${dyn})`;
@@ -5304,19 +5357,20 @@ export const expressionGenMethods = {
 	_genIfaceOperand(e) {
 		if (
 			e._ifaceBox ||
-			this._isIfaceType(e._type) ||
+			this._isIfaceType(this._typeOf(e)) ||
 			this._isPreboxedIfaceOperand(e)
 		)
 			return this.genExpr(e);
-		return this._boxForIface(this.genExpr(e), e._type);
+		return this._boxForIface(this.genExpr(e), this._typeOf(e));
 	},
 
 	_isIntDivision(expr) {
 		return (
 			expr.op === "/" &&
-			((this.isIntType(expr.left._type) && this.isIntType(expr.right._type)) ||
+			((this.isIntType(this._typeOf(expr.left)) &&
+				this.isIntType(this._typeOf(expr.right))) ||
 				// `x / 2.0` types as int when x is an integer.
-				this.isIntType(expr._type))
+				this.isIntType(this._typeOf(expr)))
 		);
 	},
 
@@ -5329,7 +5383,7 @@ export const expressionGenMethods = {
 			: this._isNilLiteral(expr.left)
 				? expr.right
 				: null;
-		return operand && this._isIfaceType(operand._type) ? operand : null;
+		return operand && this._isIfaceType(this._typeOf(operand)) ? operand : null;
 	},
 
 	_genAnyNilCompare(expr) {
@@ -5347,9 +5401,9 @@ export const expressionGenMethods = {
 	_emittedBinaryOp(expr) {
 		if (expr?.kind !== "BinaryExpr") return null;
 		if (
-			isComplex(expr._type) ||
-			isComplex(expr.left._type) ||
-			isComplex(expr.right._type)
+			isComplex(this._typeOf(expr)) ||
+			isComplex(this._typeOf(expr.left)) ||
+			isComplex(this._typeOf(expr.right))
 		)
 			return null;
 		if (this._isStructEquality(expr) || this._isIntDivision(expr)) return null;
@@ -5396,7 +5450,7 @@ export const expressionGenMethods = {
 		if (!arrays.length) return null;
 		this.useHelper("ts2a");
 		const clone = this._cloneJs(arrays[0].elem, "__e");
-		const src = srcExpr._type;
+		const src = this._typeOf(srcExpr);
 		const srcFactory =
 			src?.kind === "typeParam" ? this._typeParamZeroFactory(src.name) : null;
 		const args = [factory, inner];
@@ -5418,7 +5472,7 @@ export const expressionGenMethods = {
 	_genConversionExpr(expr) {
 		const inner = this.genExpr(expr.expr);
 		return (
-			this._genSliceToArrayPointer(expr._type, expr.expr, inner) ??
+			this._genSliceToArrayPointer(this._typeOf(expr), expr.expr, inner) ??
 			this._genTypeConversion(expr, inner)
 		);
 	},
@@ -5429,17 +5483,22 @@ export const expressionGenMethods = {
 		const viaParam = this._genTypeParamConversion(
 			t?.name,
 			inner,
-			expr._type,
+			this._typeOf(expr),
 			expr.expr,
 		);
 		if (viaParam) return viaParam;
 		if (t?.name === "complex128" || t?.name === "complex64") {
-			return isComplex(expr.expr._type) ? inner : `{ re: ${inner}, im: 0 }`;
+			return isComplex(this._typeOf(expr.expr))
+				? inner
+				: `{ re: ${inner}, im: 0 }`;
 		}
 		if (t?.kind === "StructType")
 			return (
-				this._genAnonStructConversion(expr._type, expr.expr?._type, inner) ??
-				this._cloneJs(expr._type, inner)
+				this._genAnonStructConversion(
+					this._typeOf(expr),
+					this._typeOf(expr.expr),
+					inner,
+				) ?? this._cloneJs(this._typeOf(expr), inner)
 			);
 		if (t?.kind === "ArrayType")
 			return this._genArrayTypeConversion(expr, inner, t);
@@ -5452,15 +5511,15 @@ export const expressionGenMethods = {
 		const target = t?.name;
 		const structConv = this._genStructClassConversion(
 			target,
-			expr.expr._type,
+			this._typeOf(expr.expr),
 			inner,
-			expr._type,
+			this._typeOf(expr),
 		);
 		if (structConv) return structConv;
 		if (target === "error") {
 			// A boxed named value that implements error is already an error.
 			if (this._isNamedBoxKind(expr.expr)) return inner;
-			if (!this._isStringExprType(expr.expr._type)) return inner;
+			if (!this._isStringExprType(this._typeOf(expr.expr))) return inner;
 			this.useHelper("error");
 			return `__error(${inner})`;
 		}
@@ -5472,7 +5531,7 @@ export const expressionGenMethods = {
 				: inner;
 		}
 		return (
-			this._genTaggedFuncConv(expr._type, inner) ??
+			this._genTaggedFuncConv(this._typeOf(expr), inner) ??
 			this._genPrimitiveConversion(expr, inner, target)
 		);
 	},
@@ -5488,7 +5547,8 @@ export const expressionGenMethods = {
 	},
 
 	_isSliceSource(srcExpr) {
-		if (this._underlyingOf(srcExpr?._type)?.kind === "slice") return true;
+		if (this._underlyingOf(this._typeOf(srcExpr))?.kind === "slice")
+			return true;
 		const kinds = this._convSourceKinds(srcExpr);
 		return (
 			!!kinds &&
@@ -5498,9 +5558,9 @@ export const expressionGenMethods = {
 
 	_genArrayTypeConversion(expr, inner, t) {
 		const srcResolved =
-			expr.expr._type?.kind === "named"
-				? expr.expr._type.underlying
-				: expr.expr._type;
+			this._typeOf(expr.expr)?.kind === "named"
+				? this._typeOf(expr.expr).underlying
+				: this._typeOf(expr.expr);
 		// A slice (or a type parameter with a slice term, which may also have
 		// array terms of the target's length) is copied by its first `size`
 		// elements (a shorter slice panics); struct and array elements are
@@ -5511,14 +5571,15 @@ export const expressionGenMethods = {
 			[...kinds].some((k) => k === "bytes" || k === "runes" || k === "slice");
 		if (srcResolved?.kind === "slice" || fromParamSlice) {
 			const size = t.size?.value !== undefined ? Number(t.size.value) : t.size;
-			const target = this._aggregateBase(expr._type) ?? this._typeFromNode(t);
+			const target =
+				this._aggregateBase(this._typeOf(expr)) ?? this._typeFromNode(t);
 			const elemClone = this._cloneJs(target?.elem, "__e");
 			this.useHelper("s2a");
 			const head = `__s2a(${inner}, ${size})`;
 			return elemClone === "__e" ? head : `${head}.map((__e) => ${elemClone})`;
 		}
 		// Array-to-array conversion yields a new array value.
-		return this._cloneJs(expr.expr._type, inner);
+		return this._cloneJs(this._typeOf(expr.expr), inner);
 	},
 
 	_genSliceTypeConversion(expr, inner, t) {
@@ -5535,11 +5596,11 @@ export const expressionGenMethods = {
 		// nil; only a string or dynamic source builds a new slice.
 		const kinds = this._convSourceKinds(expr.expr);
 		if (
-			this._underlyingOf(expr.expr._type)?.kind === "slice" ||
+			this._underlyingOf(this._typeOf(expr.expr))?.kind === "slice" ||
 			(kinds && !kinds.has("string"))
 		)
 			return inner;
-		if (kinds || this._isStringExprType(expr.expr._type)) {
+		if (kinds || this._isStringExprType(this._typeOf(expr.expr))) {
 			const enc = (s) => this._sliceFromStringJs(elem, typedCtor, s);
 			// A type parameter with string and slice terms: decided by the
 			// type argument at run time.
@@ -5548,7 +5609,7 @@ export const expressionGenMethods = {
 				: enc(inner);
 		}
 		if (elem === "byte" || elem === "uint8") {
-			if (isAny(expr.expr._type) || !expr.expr._type) {
+			if (isAny(this._typeOf(expr.expr)) || !this._typeOf(expr.expr)) {
 				this.useHelper("u8enc");
 				return `(typeof ${inner} === "string" ? __u8enc(${inner}) : new Uint8Array(${inner}))`;
 			}
@@ -5661,7 +5722,7 @@ export const expressionGenMethods = {
 	},
 
 	_genPrimitiveConversion(expr, inner, target) {
-		const srcType = expr.expr?._type;
+		const srcType = this._typeOf(expr.expr);
 		const isSrc64 = this._is64BitInt(srcType);
 		switch (target) {
 			case "string":
@@ -5821,7 +5882,7 @@ export const expressionGenMethods = {
 		countType = null,
 		rhsNode = null,
 	) {
-		const type = lhsNode._type;
+		const type = this._typeOf(lhsNode);
 		if (!this._needsStrictOp(op, type)) return false;
 		// A call on the right runs once, after the target's operands and before
 		// the read of the target: only the right operand is bound, and the
@@ -5835,7 +5896,7 @@ export const expressionGenMethods = {
 		if (
 			lhsNode.kind === "IndexExpr" &&
 			(lhsNode._mapValueType ||
-				this._underlyingOf(lhsNode.expr?._type)?.kind === "map")
+				this._underlyingOf(this._typeOf(lhsNode.expr))?.kind === "map")
 		)
 			return false;
 		const l = lhsJs ?? this._genAssignLhsExpr(lhsNode);

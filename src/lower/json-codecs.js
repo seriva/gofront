@@ -1453,9 +1453,9 @@ function buildsValue(node) {
 	);
 }
 
-const isJsonCall = (node, aliases) =>
+const isJsonCall = (node, aliases, info) =>
 	node.kind === "CallExpr" &&
-	isPackageMemberRef(node.func, aliases, SITE_FUNCS);
+	isPackageMemberRef(node.func, aliases, SITE_FUNCS, info);
 
 function isStreamCall(node, info = null) {
 	if (node.kind !== "CallExpr" || node.func?.kind !== "SelectorExpr")
@@ -1506,10 +1506,12 @@ function findSites(programs, checker) {
 		for (const d of p.decls ?? []) {
 			const decl = genericSiteDecl(d, checker);
 			walkNodes(d, (node) => {
-				if (isJsonCall(node, aliases)) {
+				if (isJsonCall(node, aliases, checker.info)) {
 					sites.push({ call: node, fn: node.func.field, program: p, decl });
 					callees.add(node.func);
-				} else if (isPackageMemberRef(node, aliases, SITE_FUNCS)) {
+				} else if (
+					isPackageMemberRef(node, aliases, SITE_FUNCS, checker.info)
+				) {
 					refs.push(node);
 				} else {
 					const streamFn = isStreamCall(node, checker.info);
@@ -1538,7 +1540,10 @@ function decodeSiteFn(node, aliases, info = null) {
 	if (node.kind !== "CallExpr") return null;
 	const f = node.func;
 	if (f?.kind !== "SelectorExpr") return null;
-	if (f.field === "Unmarshal" && isPackageMemberRef(f, aliases, UNMARSHAL_ONLY))
+	if (
+		f.field === "Unmarshal" &&
+		isPackageMemberRef(f, aliases, UNMARSHAL_ONLY, info)
+	)
 		return "Unmarshal";
 	if (f.field === "Decode" && isStreamCall(node, info) === "Decode")
 		return "Decode";

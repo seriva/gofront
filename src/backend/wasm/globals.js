@@ -226,13 +226,13 @@ function _zeroHasString(t, mod, depth = 0) {
 
 // Types of the names in `var a, b = f()` / `var v, ok = m[k]`: one value fills
 // every name.
-function _spreadValueTypes(spec, value) {
+function _spreadValueTypes(spec, value, info = null) {
 	if (spec._commaOk)
 		return [
-			value._mapValueType ?? value._type,
+			value._mapValueType ?? info?.typeOf(value),
 			{ kind: "basic", name: "bool" },
 		];
-	return value?._type?.types ?? [];
+	return info?.typeOf(value)?.types ?? [];
 }
 
 export function _collectPackageGlobals(
@@ -256,10 +256,11 @@ export function _collectPackageGlobals(
 					if (isConst && !mod.isNonLiteralConst(name)) continue;
 					const spreadTypes =
 						values.length === 1 && names.length > 1
-							? _spreadValueTypes(spec, values[0])
+							? _spreadValueTypes(spec, values[0], info)
 							: null;
 					const rawType =
-						spec.type ?? (spreadTypes ? spreadTypes[i] : values[i]?._type);
+						spec.type ??
+						(spreadTypes ? spreadTypes[i] : info?.typeOf(values[i]));
 					const wType = toWasmType(rawType, checker, mod);
 					const gIdx = mod.globals.length;
 					let needsRuntimeZero = false;
@@ -415,19 +416,24 @@ export function _orderConstInits(entries) {
 // Synthesises `__init_globals()` assigning every non-constant package-level
 // initializer in declaration order and invoking package `init()` functions;
 // registered as the module start function.
-export function _makeGlobalInitFunc(pending, initNames = []) {
+export function _makeGlobalInitFunc(pending, initNames = [], info = null) {
+	// The assignment LHS identifiers are backend synthetics: their types
+	// register in the module's Info so every later reader answers from it.
+	const ident = (name, type) => {
+		const id = { kind: "Ident", name };
+		info?.setType(id, type);
+		return id;
+	};
 	const stmts = pending.map(({ name, names, expr, types, zeroType, goType }) =>
 		zeroType
 			? { kind: "GlobalZeroInit", name, goType: zeroType }
 			: {
 					kind: "AssignStmt",
 					lhs: names
-						? names.map((n, i) => ({
-								kind: "Ident",
-								name: n,
-								_type: types?.[i] ?? expr._type?.types?.[i],
-							}))
-						: [{ kind: "Ident", name, _type: goType ?? expr._type }],
+						? names.map((n, i) =>
+								ident(n, types?.[i] ?? info?.typeOf(expr)?.types?.[i]),
+							)
+						: [ident(name, goType ?? info?.typeOf(expr))],
 					op: "=",
 					rhs: [expr],
 				},
@@ -453,7 +459,7 @@ export function _makeGlobalInitFunc(pending, initNames = []) {
 	};
 }
 
-export function _makeInterfaceDispatcher(info, checker) {
+export function _makeInterfaceDispatcher(info, checker, modInfo = null) {
 	let methodSig = info.methodSig;
 	if (!methodSig) {
 		const raw =
@@ -478,17 +484,16 @@ export function _makeInterfaceDispatcher(info, checker) {
 		}
 	} else if (info.callNode?.args) {
 		for (let p = 0; p < info.callNode.args.length; p++) {
+			const argType = modInfo?.typeOf(info.callNode.args[p]);
 			params.push({
 				name: `__arg${p}`,
-				type: info.callNode.args[p]._type ?? {
-					kind: "basic",
-					name: "any",
-				},
+				type: argType ?? { kind: "basic", name: "any" },
 			});
 		}
 	}
 
-	let returnType = info.callNode?._type ?? null;
+	const callType = modInfo?.typeOf(info.callNode);
+	let returnType = callType ?? null;
 	if (methodSig?.returns) {
 		returnType =
 			methodSig.returns.length === 1

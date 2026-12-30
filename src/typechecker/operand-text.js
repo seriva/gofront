@@ -194,11 +194,10 @@ function valueSuffix(node, val) {
 // "untyped float constant 1000", "untyped bool value". `node._const` (or
 // `_cconst`, `_typedComplexConst`) carries a constant's value, so every caller prints constants the
 // same way. An untyped operand is recognised by `isUntypedConst` (the caller
-// then passes the base name as `typeName`) or, when it is omitted, by
-// `node._type`.
+// then passes the base name as `typeName`) or, when it is omitted, by the
+// node's type in `info`.
 // `typeKind` ("pointer") names the kind of a defined type: "variable of
-// pointer type P".  `info` is the optional side table holding the node's type
-// (the temporary `node._type` fallback is dropped in 01-prep/03).
+// pointer type P".  `info` is the side table holding the node's type.
 export function operandKind(
 	node,
 	typeName,
@@ -207,7 +206,7 @@ export function operandKind(
 	info = null,
 ) {
 	const val = node?._const ?? node?._cconst ?? node?._typedComplexConst;
-	const t = info?.typeOf(node) ?? node?._type;
+	const t = info?.typeOf(node);
 	const untyped = isUntypedConst ?? t?.kind === "untyped";
 	if (untyped) {
 		const inferred = isUntypedConst === undefined;

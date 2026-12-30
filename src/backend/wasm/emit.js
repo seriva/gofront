@@ -116,6 +116,10 @@ function _embedsPointer(t, seen = new Set()) {
 export class FunctionEmitter {
 	constructor(moduleEmitter, funcDecl, funcIndex) {
 		this.mod = moduleEmitter;
+		// The module's side-table home: the Info that answers every emitted
+		// node's type — including remapped clones (keepSideTables builds) and
+		// monomorphised instances — not only the checker's own table.
+		this.info = this.mod.info ?? null;
 		this.funcDecl = funcDecl;
 		this.funcIndex = funcIndex;
 
@@ -886,8 +890,8 @@ export class FunctionEmitter {
 		if (node.kind === "FuncLit") return false;
 		if (
 			node.kind === "SelectorExpr" &&
-			(this._isCheckerPointer(node.expr?._type) ||
-				_embedsPointer(node.expr?._type))
+			(this._isCheckerPointer(this.typeOf(node.expr)) ||
+				_embedsPointer(this.typeOf(node.expr)))
 		)
 			return true;
 		if (this._isNilTrapSite(node)) return true;
@@ -901,7 +905,7 @@ export class FunctionEmitter {
 			return (
 				this._isFuncValueCall(node) ||
 				(node.func?.kind === "SelectorExpr" &&
-					_embedsPointer(node.func.expr?._type))
+					_embedsPointer(this.typeOf(node.func.expr)))
 			);
 		// Binding a method value on an interface checks it for nil.
 		if (node.kind === "NilCheckStmt") return true;
@@ -912,11 +916,13 @@ export class FunctionEmitter {
 			node.kind === "SliceExpr" ||
 			node.kind === "RangeExpr"
 		)
-			return this._isPointerGoType(node.expr?._type);
+			return this._isPointerGoType(this.typeOf(node.expr));
 		const star =
 			(node.kind === "UnaryExpr" && node.op === "*") ||
 			node.kind === "StarExpr";
-		return star && this._isCheckerPointer((node.operand ?? node.expr)?._type);
+		return (
+			star && this._isCheckerPointer(this.typeOf(node.operand ?? node.expr))
+		);
 	}
 
 	// A call through a func variable, parameter or expression (not a declared
@@ -926,11 +932,11 @@ export class FunctionEmitter {
 		if (!f || call._isTypeConversion) return false;
 		if (f.kind === "Ident")
 			return (
-				isFuncType(f._type, this.mod.checker) &&
+				isFuncType(this.typeOf(f), this.mod.checker) &&
 				this.mod.resolveFuncIndex(f.name) === null
 			);
 		if (f.kind === "SelectorExpr") {
-			const t = f.expr?._type;
+			const t = this.typeOf(f.expr);
 			const base = this._derefBaseType(t);
 			const fields = (base?.underlying ?? base)?.fields;
 			return fields instanceof Map && fields.has(f.field);
@@ -947,7 +953,8 @@ export class FunctionEmitter {
 		}
 		if (node.kind === "FuncLit") return false;
 		if (node.kind === "IndexExpr") {
-			const baseGoType = node.expr?._type ?? this._resolveExprGoType(node.expr);
+			const baseGoType =
+				this.typeOf(node.expr) ?? this._resolveExprGoType(node.expr);
 			if (
 				baseGoType &&
 				(baseGoType.kind === "map" || baseGoType.name === "map")
@@ -1009,8 +1016,10 @@ export class FunctionEmitter {
 				const idx = names.indexOf(varName);
 				if (idx !== -1) {
 					if (spec.type) return spec.type;
-					if (spec.value?.[idx]?._type) return spec.value[idx]._type;
-					if (spec.init?.[idx]?._type) return spec.init[idx]._type;
+					const valueType = this.typeOf(spec.value?.[idx]);
+					if (valueType) return valueType;
+					const initType = this.typeOf(spec.init?.[idx]);
+					if (initType) return initType;
 				}
 			}
 		}
@@ -1018,17 +1027,20 @@ export class FunctionEmitter {
 			const lhs = node.lhs ?? [];
 			for (let i = 0; i < lhs.length; i++) {
 				if (lhs[i].name === varName) {
-					if (lhs[i]._type) return lhs[i]._type;
+					const lhsType = this.typeOf(lhs[i]);
+					if (lhsType) return lhsType;
 					// `for k, v := range x`: the range expression is a tuple.
-					const rt = node.rhs?.[0]?._type;
+					const rt = this.typeOf(node.rhs?.[0]);
 					if (node.rhs?.[0]?.kind === "RangeExpr" && rt?.kind === "tuple")
 						return rt.types?.[i] ?? null;
-					if (node.rhs?.[i]?._type) return node.rhs[i]._type;
+					const rhsType = this.typeOf(node.rhs?.[i]);
+					if (rhsType) return rhsType;
 				}
 			}
 		}
-		if (node.kind === "Ident" && node.name === varName && node._type) {
-			return node._type;
+		if (node.kind === "Ident" && node.name === varName) {
+			const identType = this.typeOf(node);
+			if (identType) return identType;
 		}
 		let found = null;
 		forEachChild(node, (child) => {
@@ -1194,20 +1206,38 @@ export class FunctionEmitter {
 			!this.resolveLocal(expr.expr) &&
 			!this.mod.resolveGlobal(expr.expr.name)
 		) {
-			return {
-				kind: "Ident",
-				name: expr.field,
-				_type: expr._type,
-				_line: expr._line,
-				_col: expr._col,
-			};
+			return this.setType(
+				{
+					kind: "Ident",
+					name: expr.field,
+					_line: expr._line,
+					_col: expr._col,
+				},
+				this.typeOf(expr),
+			);
 		}
 		return null;
 	}
 
+	// Every emitted node answers from the module's `Info`: checker nodes are
+	// keyed by the checker and remapped onto clones at the link and
+	// keepSideTables seams, backend synthetics register at their use site, and
+	// AST-holding side keys (`_complexInit`, `_complexIncDec`) clone
+	// structurally so the remap keys them.
+	typeOf(node) {
+		return this.info?.typeOf(node);
+	}
+
+	// Records `node`'s type in the module's Info and returns `node`, so a
+	// synthetic node can be registered inline at its use site.
+	setType(node, t) {
+		this.info?.setType(node, t);
+		return node;
+	}
+
 	_resolveStructInfo(expr) {
 		if (!expr) return null;
-		let t = expr._type;
+		let t = this.typeOf(expr);
 		if (!t && expr.kind === "Ident") {
 			const local = this.resolveLocal(expr);
 			if (local) t = local.goType;
@@ -1219,6 +1249,11 @@ export class FunctionEmitter {
 				if (global) t = global.goType;
 			}
 		}
+		return this._resolveStructInfoFromType(t);
+	}
+
+	// Resolves a bare Go type (not an AST node) to its struct info.
+	_resolveStructInfoFromType(t) {
 		if (!t) return null;
 		// A defined pointer type (`type PS *S`) stands for its pointee too.
 		for (let next = pointerBase(t, this.mod.checker); next; ) {
@@ -1272,7 +1307,7 @@ export class FunctionEmitter {
 					(instName && this.mod.structTypes.get(instName)) ??
 					this.mod.structTypes.get(embed.typeName ?? embed.name) ??
 					// An embedded alias of an anonymous struct has no registered name.
-					this._resolveStructInfo({ _type: ft });
+					this._resolveStructInfoFromType(ft);
 				if (!embedInfo || seen.has(embedInfo)) continue;
 				const path = [
 					...steps,
@@ -1310,7 +1345,7 @@ export class FunctionEmitter {
 			isStructType(f.goType, this.mod.checker, this.mod) &&
 			!isPointerToStruct(f.goType, this.mod.checker, this.mod)
 		) {
-			const inner = this._resolveStructInfo({ _type: f.goType });
+			const inner = this._resolveStructInfoFromType(f.goType);
 			if (inner) this.emitCloneStruct(inner, f.wType);
 		}
 	}
@@ -1354,7 +1389,7 @@ export class FunctionEmitter {
 			!elemIsArray &&
 			isStructType(elemType, this.mod.checker, this.mod) &&
 			!isPointerToStruct(elemType, this.mod.checker, this.mod)
-				? (this._resolveStructInfo({ _type: elemType }) ??
+				? (this._resolveStructInfoFromType(elemType) ??
 					this.mod.getStructType(elemType?.name))
 				: null;
 		if (elemIsArray || elemStruct) {
@@ -1407,12 +1442,14 @@ export class FunctionEmitter {
 	// Go copies structs and arrays on assignment.  After `node` has been
 	// emitted (value on the stack), copy it unless it is already a fresh
 	// temporary (composite literal, call result, or a struct `*p` deref) or not
-	// a value type at all.
+	// a value type at all.  `node` may be null when the caller only knows the
+	// Go type; every node probe is then skipped and the struct info resolves
+	// from `goType`.
 	_emitCopyIfValue(node, goType, wType) {
-		if (node._fresh) return;
+		if (node?._fresh) return;
 		if (goType?.kind !== "pointer" && isArrayType(goType, this.mod.checker)) {
-			if (node.kind === "CompositeLit" || node._freshArray) return;
-			if (node.kind === "CallExpr" && !node._isTypeConversion) return;
+			if (node?.kind === "CompositeLit" || node?._freshArray) return;
+			if (node?.kind === "CallExpr" && !node?._isTypeConversion) return;
 			this.emitCopyArray(goType);
 			return;
 		}
@@ -1422,13 +1459,15 @@ export class FunctionEmitter {
 		)
 			return;
 		if (
-			node.kind === "CompositeLit" ||
-			node.kind === "CallExpr" ||
-			(node.kind === "UnaryExpr" && node.op === "*")
+			node?.kind === "CompositeLit" ||
+			node?.kind === "CallExpr" ||
+			(node?.kind === "UnaryExpr" && node?.op === "*")
 		)
 			return;
 		const sInfo =
-			this._resolveStructInfo(node) ?? this.mod.getStructType(goType?.name);
+			this._resolveStructInfo(node) ??
+			this._resolveStructInfoFromType(goType) ??
+			this.mod.getStructType(goType?.name);
 		if (sInfo) this.emitCloneStruct(sInfo, wType);
 	}
 
@@ -1470,7 +1509,10 @@ export class FunctionEmitter {
 		// `pkg.Type` names a qualified type; `v.X` selects a field, whose type
 		// (an anonymous interface) has no name of its own.
 		const base = node?.kind === "SelectorExpr" ? node.expr : null;
-		if (base?.name && (base._isNamespace || base._type?.kind === "namespace"))
+		if (
+			base?.name &&
+			(base._isNamespace || this.typeOf(base)?.kind === "namespace")
+		)
 			return `${base.name}.${node.field}`;
 		return null;
 	}
@@ -1734,7 +1776,7 @@ export class FunctionEmitter {
 				// An anonymous struct type has no name to look up.
 				const structInfo =
 					this.mod.getStructType(sName) ??
-					this._resolveStructInfo({ _type: goType });
+					this._resolveStructInfoFromType(goType);
 				if (structInfo) {
 					for (const f of structInfo.fields) {
 						this.emitZeroValue(f.goType, f.wType);

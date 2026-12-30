@@ -30,13 +30,7 @@ function returnTypeNode(t) {
 }
 
 function ident(name, type, at, info) {
-	const node = {
-		kind: "Ident",
-		name,
-		_type: type,
-		_line: at._line,
-		_col: at._col,
-	};
+	const node = { kind: "Ident", name, _line: at._line, _col: at._col };
 	info?.setType(node, type);
 	return node;
 }
@@ -54,7 +48,6 @@ function methodCall(sel, recvExpr, args, fnType, info) {
 		kind: "SelectorExpr",
 		expr: recvExpr,
 		field: sel.field,
-		_type: selType,
 		_line: sel._line,
 		_col: sel._col,
 	};
@@ -64,7 +57,6 @@ function methodCall(sel, recvExpr, args, fnType, info) {
 		kind: "CallExpr",
 		func,
 		args,
-		_type: callType,
 		_line: sel._line,
 		_col: sel._col,
 	};
@@ -83,7 +75,7 @@ function forwardingFuncLit(
 	info = null,
 	fnTypeOverride = null,
 ) {
-	const fnType = fnTypeOverride ?? info?.typeOf(sel) ?? sel._type;
+	const fnType = fnTypeOverride ?? info?.typeOf(sel);
 	const [recvType, ...paramTypes] = fnType.params;
 	const params = [
 		{ name: recvName, type: typeToTypeNode(recvType) },
@@ -114,7 +106,6 @@ function forwardingFuncLit(
 		params,
 		returnType: returnTypeNode(result),
 		body: { kind: "Block", stmts },
-		_type: fnType,
 		_line: sel._line,
 		_col: sel._col,
 	};
@@ -127,8 +118,8 @@ function isInterfaceRecv(t) {
 }
 
 function methodValueLit(sel, ctx, info) {
-	const fnType = info?.typeOf(sel) ?? sel._type;
-	let recvType = info?.typeOf(sel.expr) ?? sel.expr._type;
+	const fnType = info?.typeOf(sel);
+	let recvType = info?.typeOf(sel.expr);
 	let recvArg = sel.expr;
 	if (fnType._ptrRecv && recvType?.kind !== "pointer") {
 		recvType = { kind: "pointer", base: recvType };
@@ -136,7 +127,6 @@ function methodValueLit(sel, ctx, info) {
 			kind: "UnaryExpr",
 			op: "&",
 			operand: sel.expr,
-			_type: recvType,
 			_line: sel._line,
 			_col: sel._col,
 		};
@@ -152,7 +142,6 @@ function methodValueLit(sel, ctx, info) {
 			kind: "UnaryExpr",
 			op: "*",
 			operand: sel.expr,
-			_type: recvType,
 			_line: sel._line,
 			_col: sel._col,
 		};
@@ -166,7 +155,6 @@ function methodValueLit(sel, ctx, info) {
 	});
 	// The receiver is the outer parameter; the inner literal takes the rest.
 	inner.params = inner.params.slice(1);
-	inner._type = fnType;
 	info?.setType(inner, fnType);
 	const outerType = { kind: "func", params: [recvType], returns: [fnType] };
 	const outerFunc = {
@@ -189,7 +177,6 @@ function methodValueLit(sel, ctx, info) {
 				{ kind: "ReturnStmt", values: [inner] },
 			],
 		},
-		_type: outerType,
 		_line: sel._line,
 		_col: sel._col,
 	};
@@ -198,7 +185,6 @@ function methodValueLit(sel, ctx, info) {
 		kind: "CallExpr",
 		func: outerFunc,
 		args: [recvArg],
-		_type: fnType,
 		_line: sel._line,
 		_col: sel._col,
 	};
@@ -210,7 +196,7 @@ function methodValueLit(sel, ctx, info) {
 // `nil.M()` needs the receiver type to find `M`.
 function typedNilReceiver(recv, recvType, info) {
 	if (recv?.kind === "BasicLit" && recv.litKind === "NIL") {
-		const typed = { ...recv, _type: recvType };
+		const typed = { ...recv };
 		info?.setType(typed, recvType);
 		return typed;
 	}
@@ -218,7 +204,7 @@ function typedNilReceiver(recv, recvType, info) {
 }
 
 function rewriteMethods(node, isCallee, ctx, info) {
-	const nodeType = info?.typeOf(node) ?? node?._type;
+	const nodeType = info?.typeOf(node);
 	if (node?.kind === "SelectorExpr" && node._isMethodExpr && nodeType)
 		return forwardingFuncLit(node, "recv$", info);
 	if (
@@ -228,7 +214,7 @@ function rewriteMethods(node, isCallee, ctx, info) {
 		!isCallee
 	)
 		return methodValueLit(node, ctx, info);
-	const funcType = info?.typeOf(node?.func) ?? node?.func?._type;
+	const funcType = info?.typeOf(node?.func);
 	if (
 		node?.kind === "CallExpr" &&
 		node.func?.kind === "SelectorExpr" &&
@@ -245,7 +231,6 @@ function rewriteMethods(node, isCallee, ctx, info) {
 			funcType,
 			info,
 		);
-		call._type = nodeType;
 		info?.setType(call, nodeType);
 		return call;
 	}

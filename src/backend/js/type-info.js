@@ -62,11 +62,6 @@ function typeNodeMentions(node, names) {
 	return found;
 }
 
-function typeArgsMention(node) {
-	const args = node._typeArgs ?? node._type?.typeArgs;
-	return Array.isArray(args) && args.some((t) => mentionsTypeParam(t));
-}
-
 const TYPE_INFO_BUILTINS = new Set(["clear", "len", "cap"]);
 
 const isTypeParamOrPtr = (t, names) =>
@@ -116,7 +111,7 @@ export const typeInfoGenMethods = {
 	// `x.M(...)` where x has a type parameter type: a raw value of a named
 	// non-struct type argument must be boxed to reach its methods.
 	_isTypeParamMethodCall(call, names) {
-		const t = call.func?.expr?._type;
+		const t = this._typeOf(call.func?.expr);
 		return (
 			call.func?.kind === "SelectorExpr" &&
 			!call.func._isMethodExpr &&
@@ -134,7 +129,7 @@ export const typeInfoGenMethods = {
 	},
 
 	_isTypeParamMethodValue(node, names) {
-		const t = node.expr?._type;
+		const t = this._typeOf(node.expr);
 		return (
 			Boolean(node._isMethodValue) &&
 			!this._nodeFlag("callee", node) &&
@@ -164,22 +159,22 @@ export const typeInfoGenMethods = {
 				return node.cases.some((c) => typeNodeMentions(c.types, names));
 			case "SwitchStmt":
 				return (
-					isTypeParamOrPtr(node.tag?._type, names) ||
+					isTypeParamOrPtr(this._typeOf(node.tag), names) ||
 					(Boolean(node.tag) &&
 						node.cases.some((c) =>
-							c.list?.some((e) => isTypeParamOrPtr(e._type, names)),
+							c.list?.some((e) => isTypeParamOrPtr(this._typeOf(e), names)),
 						))
 				);
 			case "AssignStmt":
 				return (
 					node.op !== "=" &&
-					node.lhs?.[0]?._type?.kind === "typeParam" &&
-					names.has(node.lhs[0]._type.name)
+					this._typeOf(node.lhs?.[0])?.kind === "typeParam" &&
+					names.has(this._typeOf(node.lhs[0]).name)
 				);
 			case "IncDecStmt":
 				return (
-					node.expr?._type?.kind === "typeParam" &&
-					names.has(node.expr._type.name)
+					this._typeOf(node.expr)?.kind === "typeParam" &&
+					names.has(this._typeOf(node.expr).name)
 				);
 			default:
 				return null;
@@ -195,15 +190,16 @@ export const typeInfoGenMethods = {
 			case "UnaryExpr":
 				return (
 					node.op === "^" &&
-					node._type?.kind === "typeParam" &&
-					names.has(node._type.name)
+					this._typeOf(node)?.kind === "typeParam" &&
+					names.has(this._typeOf(node).name)
 				);
 			case "BinaryExpr":
 				return (
 					((node.op === "==" || node.op === "!=") &&
-						(isTypeParamOrPtr(node.left._type, names) ||
-							isTypeParamOrPtr(node.right._type, names))) ||
-					(node._type?.kind === "typeParam" && names.has(node._type.name))
+						(isTypeParamOrPtr(this._typeOf(node.left), names) ||
+							isTypeParamOrPtr(this._typeOf(node.right), names))) ||
+					(this._typeOf(node)?.kind === "typeParam" &&
+						names.has(this._typeOf(node).name))
 				);
 			case "CallExpr":
 				return this._callUsesTypeInfo(node, names);
@@ -216,10 +212,17 @@ export const typeInfoGenMethods = {
 				return this._instantiationUsesTypeInfo(node);
 			case "CompositeLit":
 			case "GenericTypeName":
-				return typeArgsMention(node);
+				return this._typeArgsMention(node);
 			default:
 				return false;
 		}
+	},
+
+	// Whether a composite literal or generic type name's type arguments mention
+	// one of the type parameters `names`: its instantiated type tags the value.
+	_typeArgsMention(node) {
+		const args = node._typeArgs ?? this._typeOf(node)?.typeArgs;
+		return Array.isArray(args) && args.some((t) => mentionsTypeParam(t));
 	},
 
 	_instantiationUsesTypeInfo(site) {
@@ -234,8 +237,8 @@ export const typeInfoGenMethods = {
 		if (this._isTypeParamMethodCall(call, names)) return true;
 		if (
 			TYPE_INFO_BUILTINS.has(call._builtinName) &&
-			call.args[0]?._type?.kind === "typeParam" &&
-			names.has(call.args[0]._type.name)
+			this._typeOf(call.args[0])?.kind === "typeParam" &&
+			names.has(this._typeOf(call.args[0]).name)
 		)
 			return true;
 		// A conversion to a generic instance such as `W[T](s)` tags the result
@@ -253,7 +256,7 @@ export const typeInfoGenMethods = {
 		if (
 			call.func?.kind === "SelectorExpr" &&
 			call.func.expr?.name === "fmt" &&
-			call.args.some((a) => a?._type?.kind === "typeParam")
+			call.args.some((a) => this._typeOf(a)?.kind === "typeParam")
 		)
 			return true;
 		return this._instantiationUsesTypeInfo(

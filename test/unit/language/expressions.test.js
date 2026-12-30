@@ -1,6 +1,7 @@
 // GoFront test suite — operators, literals, semantic differences
 
 import { fileURLToPath } from "node:url";
+import { compileDir } from "../../../src/compiler.js";
 import {
 	assertContains,
 	assertEqual,
@@ -15,6 +16,7 @@ import {
 	section,
 	summarize,
 	test,
+	withTempDir,
 } from "../helpers.js";
 
 section("Unimplemented Go features");
@@ -617,6 +619,173 @@ func main() {
 }`);
 	assertEqual(errors.length, 0);
 	assertEqual(runJs(js), "7");
+});
+
+function compileAndRunRaw(source) {
+	return withTempDir({ "main.go": source }, (dir) => {
+		const { js } = compileDir(dir);
+		return runJs(js);
+	});
+}
+
+test("forwarded copy preserves string-to-bytes and named/generic string operand types", () => {
+	assertEqual(
+		compileAndRunRaw(`package main
+func main() {
+	b := make([]byte, 3)
+	get := func() ([]byte, string) { return b, "abc" }
+	n := copy(get())
+	println(n, string(b))
+}`),
+		"3 abc",
+	);
+	assertEqual(
+		compileAndRunRaw(`package main
+type MyStr string
+func main() {
+	b := make([]byte, 3)
+	get := func() ([]byte, MyStr) { return b, MyStr("xyz") }
+	n := copy(get())
+	println(n, string(b))
+}`),
+		"3 xyz",
+	);
+	assertEqual(
+		compileAndRunRaw(`package main
+func doCopy[S ~string | ~[]byte](dst []byte, src S) int {
+	get := func() ([]byte, S) { return dst, src }
+	return copy(get())
+}
+func main() {
+	b := make([]byte, 3)
+	n := doCopy(b, "abc")
+	println(n, string(b))
+}`),
+		"3 abc",
+	);
+});
+
+test("forwarded copy clones struct, array, generic, and shared-element slices", () => {
+	assertEqual(
+		compileAndRunRaw(`package main
+type S struct { A int }
+func main() {
+	d := make([]S, 1)
+	s := []S{{A: 1}}
+	get := func() ([]S, []S) { return d, s }
+	copy(get())
+	s[0].A = 99
+	println(d[0].A)
+}`),
+		"1",
+	);
+	assertEqual(
+		compileAndRunRaw(`package main
+func main() {
+	d := make([][2]int, 1)
+	s := [][2]int{{1, 2}}
+	get := func() ([][2]int, [][2]int) { return d, s }
+	copy(get())
+	s[0][0] = 99
+	println(d[0][0])
+}`),
+		"1",
+	);
+	assertEqual(
+		compileAndRunRaw(`package main
+type S struct { A int }
+func doCopy[T any](d, s []T) int {
+	get := func() ([]T, []T) { return d, s }
+	return copy(get())
+}
+func main() {
+	d := make([]S, 1)
+	s := []S{{A: 1}}
+	doCopy(d, s)
+	s[0].A = 99
+	println(d[0].A)
+}`),
+		"1",
+	);
+	assertEqual(
+		compileAndRunRaw(`package main
+type S struct { A int }
+func main() {
+	d := make([]S, 1)
+	p := &d[0]
+	s := []S{{A: 7}}
+	get := func() ([]S, []S) { return d, s }
+	copy(get())
+	s[0].A = 99
+	println(p.A, d[0].A)
+}`),
+		"7 7",
+	);
+});
+
+test("forwarded print and println preserve complex, slice, any, and reference operand types", () => {
+	assertEqual(
+		compileAndRunRaw(`package main
+func pair() (complex128, int64) { return 1 + 2i, 7 }
+func main() { println(pair()) }`),
+		"(1+2i) 7",
+	);
+	assertEqual(
+		compileAndRunRaw(`package main
+func pair() ([]int, int) { return []int{1, 2}, 3 }
+func main() { println(pair()) }`),
+		"[2/2]0x1 3",
+	);
+	assertEqual(
+		compileAndRunRaw(`package main
+func pair() (any, int) { return 1, 2 }
+func main() { println(pair()) }`),
+		"(0x1,0x0) 2",
+	);
+	assertEqual(
+		compileAndRunRaw(`package main
+func pair() (complex128, []int) { return 1 + 2i, []int{1, 2} }
+func main() { print(pair()) }`),
+		"(1+2i)[2/2]0x1",
+	);
+	assertEqual(
+		compileAndRunRaw(`package main
+func triple() (*int, map[string]int, func()) { return nil, nil, nil }
+func main() { println(triple()) }`),
+		"0x0 0x0 0x0",
+	);
+});
+
+test("forwarded append, delete, min/max, and complex preserve operand types", () => {
+	assertEqual(
+		compileAndRunRaw(`package main
+type S struct { A int }
+type G []int
+func (g G) Len() int { return len(g) }
+func main() {
+	x := S{A: 1}
+	getS := func() ([]S, S) { return nil, x }
+	xs := append(getS())
+	x.A = 99
+	getG := func() (G, int) { return G{1}, 2 }
+	g := append(getG())
+	getB := func() ([]byte, byte) { return []byte{65}, 66 }
+	b := append(getB())
+	a := struct{ A [2]int }{A: [2]int{1, 2}}
+	getA := func() ([]any, struct{ A [2]int }) { return nil, a }
+	as := append(getA())
+	a.A[0] = 99
+	m := map[S]int{{A: 1}: 10, {A: 2}: 20}
+	getM := func() (map[S]int, S) { return m, S{A: 1} }
+	delete(getM())
+	p64 := func() (int64, int64) { return 5, 2 }
+	pstr := func() (string, string) { return "b", "a" }
+	pf := func() (float64, float64) { return 3.0, 4.0 }
+	c := complex(pf())
+	println(xs[0].A, g.Len(), string(b), as[0].(struct{ A [2]int }).A[0], len(m), m[S{A: 2}], min(p64()), max(pstr()), real(c), imag(c))
+}`),
+		"1 2 AB 1 1 20 2 b 3 4",
+	);
 });
 
 // ── Composite literals as call arguments ─────────────────────

@@ -20,7 +20,7 @@ function variadicFuncType(t) {
 function isStdlibCall(call, info) {
 	const f = call.func;
 	if (f?.kind !== "SelectorExpr") return false;
-	let recv = info?.typeOf(f.expr) ?? f.expr?._type;
+	let recv = info?.typeOf(f.expr);
 	if (recv?.kind === "namespace") return true;
 	if (recv?.kind === "pointer") recv = recv.base;
 	return typeof recv?.name === "string" && recv.name.includes(".");
@@ -31,7 +31,7 @@ function packCallArgs(call, info) {
 	// whose body lists the same call under `stmts` and `list`): pack it once.
 	if (call._variadicPacked || call._multiForward || isStdlibCall(call, info))
 		return false;
-	const fn = variadicFuncType(info?.typeOf(call.func) ?? call.func?._type);
+	const fn = variadicFuncType(info?.typeOf(call.func));
 	if (!fn) return false;
 	const n = fn.params.length;
 	const args = call.args ?? [];
@@ -51,7 +51,6 @@ function packCallArgs(call, info) {
 					kind: "TypeConversion",
 					targetType: sliceType,
 					expr: { kind: "BasicLit", litKind: "NIL", value: "null" },
-					_type: sliceType,
 					_line: call._line,
 					_col: call._col,
 				}
@@ -59,7 +58,6 @@ function packCallArgs(call, info) {
 					kind: "CompositeLit",
 					typeExpr: { kind: "SliceType", elem: typeToTypeNode(elem) },
 					elems: rest,
-					_type: sliceType,
 					_line: call._line,
 					_col: call._col,
 				};

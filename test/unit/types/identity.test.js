@@ -137,7 +137,7 @@ differs(
 );
 
 test("identical: a shadowing local type and the package type differ", () => {
-	const { ast } = check(
+	const { ast, checker } = check(
 		`package main
 type T struct{ A int }
 var x T
@@ -153,8 +153,10 @@ func main() {
 	const walk = (n) => {
 		if (!n || typeof n !== "object") return;
 		if (Array.isArray(n)) return n.forEach(walk);
-		if (n.kind === "Ident" && (n.name === "x" || n.name === "y") && n._type)
-			found[n.name] = n._type;
+		if (n.kind === "Ident" && (n.name === "x" || n.name === "y")) {
+			const t = checker.info.typeOf(n);
+			if (t) found[n.name] = t;
+		}
 		for (const k in n) if (!k.startsWith("_")) walk(n[k]);
 	};
 	walk(ast);

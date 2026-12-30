@@ -73,10 +73,10 @@ function methodKeyOf(t, name, funcs, depth = 0) {
 // Whether the keys of a composite literal are expressions (map, slice and
 // array literals) rather than field names (struct literals).  Before the
 // literal is checked its written type decides; an unnamed one stays ambiguous
-// and its keys are skipped.  `info` is the optional side table holding the
-// literal's type (the temporary `_type` fallback is dropped in 01-prep/03).
+// and its keys are skipped.  `info` is the side table holding the literal's
+// type.
 function litHasExprKeys(lit, info = null) {
-	let t = info?.typeOf(lit) ?? lit._type;
+	let t = info?.typeOf(lit);
 	for (let i = 0; t && i < 8; i++) {
 		if (t.kind === "named") t = underlyingOf(t);
 		else if (t.kind === "pointer") t = t.base;
@@ -159,11 +159,7 @@ function walkRefs(node, shadow, ctx, out, info = null) {
 	const scoped = SCOPED[node.kind];
 	if (scoped) return scoped(node, shadow, ctx, out, info);
 	if (node.kind === "SelectorExpr") {
-		const key = methodKeyOf(
-			info?.typeOf(node.expr) ?? node.expr?._type,
-			node.field,
-			ctx.funcs,
-		);
+		const key = methodKeyOf(info?.typeOf(node.expr), node.field, ctx.funcs);
 		if (key) out.methods.add(key);
 	}
 	if (node.kind === "CompositeLit") {
@@ -403,8 +399,7 @@ function generatedInitsFirst(varEntries) {
 
 /**
  * @param {object[]} programs parsed (and, for method resolution, checked) files
- * @param {object} [info] optional side table holding node types (the temporary
- *   `_type` reads it falls back to are dropped in 01-prep/03)
+ * @param {object} [info] side table holding node types
  * @returns {{ consts: object[], vars: object[], cycles: object[] }}
  *   `consts` / `vars`: entries `{ decl, spec, names, program }` in initialisation
  *   order; `cycles`: `{ spec, message }` for each initialisation cycle.

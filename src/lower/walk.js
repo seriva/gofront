@@ -101,9 +101,16 @@ function isOpaque(value) {
 	return ArrayBuffer.isView(value) || OPAQUE.some((c) => value instanceof c);
 }
 
-// Side-table keys that hold AST the passes rewrite in place (the parser's
-// named results), so a copy owns them like any child.
-const STRUCTURAL_SIDE_KEYS = new Set(["_namedReturns"]);
+// Side-table keys that hold AST (the parser's named results, the checker's
+// complex-constant annotations), so a copy owns them like any child.  A
+// shared pointer would leave the clone pointing at an original node the
+// remapped Info tables (mergeFrom / cloneWithRemap) do not key — every later
+// type read on the clone would miss.
+const STRUCTURAL_SIDE_KEYS = new Set([
+	"_namedReturns",
+	"_complexInit",
+	"_complexIncDec",
+]);
 
 /**
  * A structural copy of `node`: fresh shells for every node and list, so a
