@@ -37,7 +37,7 @@ test("skips plain files and returns [] without an example directory", () => {
 test("the repository examples are all listed", () => {
 	assertEqual(
 		listExamples(ROOT).join(","),
-		"gom,hybrid,preact,simple,templ,webgl",
+		"gom,hybrid,preact,simple,templ,webgl,webgpu",
 	);
 });
 
