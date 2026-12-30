@@ -1,7 +1,7 @@
 # JS Side Tables — Part 2B: Backend `_type` Migration & Dual-Write Drop — Design Plan
 
 **Version:** v3.0.0  
-**Status:** Completed (2026-12-30)  
+**Status:** In Progress  
 **Base branch:** main  
 **Related:** Follows [02-js-checker-info-and-lower-type-plan.md](02-js-checker-info-and-lower-type-plan.md) (Part 2A: `Info`, remapping seams, checker & lowering `_type`). Second of two `_type` plans: migrates all JS backend (`375` code reads + `12` synthetics), WASM backend (`246` reads + `7` writes + `57` synthetics), and `src/parser/import-specs.js` (`isPackageMemberRef`, `1` read) `_type` accesses into `Info` / `CodeGen._localTypes` using verified transform scripts for >50-site files, explicit signature tables for standalone helpers, `_resolveStructInfoFromType` to eliminate 22 non-AST `{ _type }` wrappers, and AST-spread type preservation, then drops temporary `node._type` dual-writes, typechecker synthetics, and fallbacks. Prerequisite for [04-js-checker-const-generic-and-typeref-annotations-plan.md](04-js-checker-const-generic-and-typeref-annotations-plan.md), [09-js-lowering-and-backend-side-tables-plan.md](09-js-lowering-and-backend-side-tables-plan.md), and [01-checker-constants-scopes-and-operators-plan.md](../03-checker/01-checker-constants-scopes-and-operators-plan.md). **Model tier:** Frontier.  
 **Release note:** Internal restructuring of the JS and WASM backends with no change in behaviour or output.  
@@ -13,7 +13,7 @@
 Migrate every remaining AST `_type` read, write, and synthetic `{ _type }` literal in `src/backend/js/`, `src/backend/wasm/`, and `src/parser/import-specs.js` to `CodeGen._typeOf` / `_setLocalType`, `FunctionEmitter.typeOf` / `setType` / `_resolveStructInfoFromType`, and `info.typeOf` / `info.setType`, preserving types across every AST shallow spread (`{ ...node }`), then drop all temporary `node._type` dual-writes and synthetic `_type:` keys in `src/typechecker/`, drop temporary `?? node?._type` fallbacks in `operand-text.js`, `init-order.js`, and `test/unit/side-tables-json.js`, and update direct `_type` unit tests, with byte-identical output (`GOFRONT_OUTPUT_SNAPSHOT=verify`).
 
 **Done means:**
-- Zero `._type =` writes, zero AST `._type` code reads, and zero synthetic `_type:` object-literal keys remain anywhere in `src/` or `test/unit/side-tables-json.js` (`grep -rhvE '^\s*(//|\*)' src/ test/unit/side-tables-json.js | grep -oE '\._type\b|(^|[^.])\b_type\s*:' | wc -l` prints `0`).
+- Zero `._type =` writes, zero AST `._type` code reads, and zero synthetic `_type:` object-literal keys remain in this plan's scope — `src/backend/js/`, `src/backend/wasm/`, `src/parser/import-specs.js`, `src/typechecker/`, and `test/unit/side-tables-json.js` (`grep -rhvE '^\s*(//|\*)' src/backend/js/ src/backend/wasm/ src/parser/import-specs.js src/typechecker/ test/unit/side-tables-json.js | grep -oE '\._type\b|(^|[^.])\b_type\s*:' | wc -l` prints `0`). The 29 remaining occurrences elsewhere in `src/` are lowering/link/backend-shared writes and synthetics owned by plans 04–09, where the all-`src/` zero is their goal.
 - `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and `GOFRONT_OUTPUT_SNAPSHOT=verify npm run build` pass byte-identically against the `01-prep/01` baseline.
 - `npm run check` passes.
 
