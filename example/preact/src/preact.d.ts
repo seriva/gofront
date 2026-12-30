@@ -7,12 +7,7 @@ export interface VNode {
 }
 
 export type ComponentChild =
-	| VNode
-	| string
-	| number
-	| boolean
-	| null
-	| undefined;
+	VNode | string | number | boolean | null | undefined;
 export type ComponentChildren = ComponentChild | ComponentChild[];
 
 declare function h(type: any, props?: any, ...children: any[]): VNode;

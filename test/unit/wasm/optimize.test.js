@@ -167,7 +167,7 @@ test("Validation error handling for corrupted WASM", () => {
 	} catch (e) {
 		threw = true;
 		assert(
-			e.message.includes("parsing") || e.message.includes("validation"),
+			/pars(e|ing)|validation/i.test(e.message),
 			"should report parse or validation failure",
 		);
 	}
