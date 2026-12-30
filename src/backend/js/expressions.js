@@ -3229,11 +3229,12 @@ export const expressionGenMethods = {
 	// results as those operands.
 	_genForwardedBuiltin(expr) {
 		this._fwdBuiltinCounter = (this._fwdBuiltinCounter ?? 0) + 1;
-		const args = expr._fwdArgs.map((o, i) => ({
-			...o,
-			kind: "Ident",
-			name: `__fwdbi$${this._fwdBuiltinCounter}$${i}`,
-		}));
+		const args = expr._fwdArgs.map((o, i) =>
+			this._derive(o, {
+				kind: "Ident",
+				name: `__fwdbi$${this._fwdBuiltinCounter}$${i}`,
+			}),
+		);
 		const body = this.genCall(
 			this._derive(expr, { args, _multiForward: false }),
 		);

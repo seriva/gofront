@@ -2512,7 +2512,7 @@ export class StmtsEmitter {
 				});
 				this._emitDefineSingle(
 					lhsNode,
-					this.setType({ kind: "Ident", name }, goType),
+					this.setType({ kind: "Ident", name, _parTmp: true }, goType),
 				);
 				this.locals.delete(name);
 				return;
