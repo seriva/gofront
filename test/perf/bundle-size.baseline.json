@@ -9,10 +9,11 @@
 	"json-marshal": 13239,
 	"user-dce": 4287,
 	"multipackage": 14251,
-	"example-gom": 142488,
-	"example-hybrid": 96845,
+	"example-gom": 192117,
+	"example-hybrid": 102863,
 	"example-preact": 261139,
 	"example-simple": 142854,
-	"example-templ": 154197,
-	"example-webgl": 9059
+	"example-templ": 194075,
+	"example-webgl": 15076,
+	"example-webgpu": 6221
 }

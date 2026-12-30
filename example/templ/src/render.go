@@ -5,7 +5,7 @@ import "./utils"
 // ── Class / text helpers used by render.templ ─────────────────
 
 func todoItemClass(t Todo) string {
-	if t.done {
+	if t.Done {
 		return "todo-item done"
 	}
 	if t.isUrgent() {
@@ -19,13 +19,6 @@ func filterBtnClass(f int, active int) string {
 		return "filter-btn active"
 	}
 	return "filter-btn"
-}
-
-func syncStatusClass(cls string) string {
-	if cls != "" {
-		return "sync-status " + cls
-	}
-	return "sync-status"
 }
 
 func inputClass(hi bool) string {

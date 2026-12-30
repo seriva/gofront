@@ -1,24 +1,41 @@
 package main
 
-import "./utils"
-import "js:./browser.d.ts"
-import "errors"
-import "slices"
-import "unicode/utf8"
+import (
+	"encoding/json"
+	"errors"
+	"slices"
+	"unicode/utf8"
+
+	"./utils"
+	"js:./browser.d.ts"
+)
 
 // ── Application state ─────────────────────────────────────────
 
-var todos       = []Todo{}
-var nextId      int
-var filter      int
-var highPriority bool
-var dragSrcId  int
-var dropAfter  bool
+var (
+	todos        = []Todo{}
+	nextId       int
+	filter       int
+	highPriority bool
+	dragSrcId    int
+	dropAfter    bool
+)
 
-// syncMsg / syncCls drive the sync-status indicator. SyncStatus in
-// render.templ reads them, so setSyncStatus updates the indicator in place.
-var syncMsg = gom.NewSignal("")
-var syncCls = gom.NewSignal("")
+// syncMsg / syncCls drive the sync-status indicator; syncClass and saving are
+// derived with gom.NewComputed so SyncStatus and the Add button update in place.
+var (
+	syncMsg   = gom.NewSignal("")
+	syncCls   = gom.NewSignal("")
+	syncClass = gom.NewComputed(func() string {
+		if cls := syncCls.Get(); cls != "" {
+			return "sync-status " + cls
+		}
+		return "sync-status"
+	})
+	saving = gom.NewComputed(func() bool {
+		return syncCls.Get() == "saving"
+	})
+)
 
 // errorMsg holds the current validation error; "" means no error.
 var errorMsg string
@@ -39,18 +56,12 @@ func validateTodo(text string) error {
 
 // ── Persistence ───────────────────────────────────────────────
 
-func safeJsonParse(raw string) (result []any, err error) {
-	defer func() {
-		if r := recover(); r != nil {
-			err = errors.New(fmt.Sprintf("%v", r))
-		}
-	}()
-	result = JSON.parse(raw)
-	return result, nil
-}
-
 async func saveTodos() error {
-	localStorage.setItem("todos", JSON.stringify(todos))
+	data, err := json.Marshal(todos)
+	if err != nil {
+		return err
+	}
+	localStorage.setItem("todos", string(data))
 	return nil
 }
 
@@ -59,17 +70,13 @@ async func loadTodos() error {
 	if raw == nil {
 		return nil
 	}
-	parsed, parseErr := safeJsonParse(raw)
-	if parseErr != nil || parsed == nil {
-		return nil
-	}
 	var loaded []Todo
-	for _, item := range parsed {
-		loaded = append(loaded, Todo{id: item.id, text: item.text, done: item.done, priority: item.priority})
+	if err := json.Unmarshal([]byte(raw), &loaded); err != nil {
+		return nil
 	}
 	if len(loaded) > 0 {
 		last := loaded[len(loaded)-1]
-		nextId = last.id + 1
+		nextId = last.ID + 1
 	}
 	todos = loaded
 	return nil
@@ -97,15 +104,15 @@ async func triggerSave() {
 // ── Mutations ─────────────────────────────────────────────────
 
 func addTodo(text string, priority int) {
-	todos = append(todos, Todo{id: nextId, text: text, done: false, priority: priority})
+	todos = append(todos, Todo{ID: nextId, Text: text, Done: false, Priority: priority})
 	nextId++
 }
 
 func toggleTodo(id int) {
 	var next []Todo
 	for _, t := range todos {
-		if t.id == id {
-			next = append(next, t.withDone(!t.done))
+		if t.ID == id {
+			next = append(next, t.withDone(!t.Done))
 		} else {
 			next = append(next, t)
 		}
@@ -114,11 +121,11 @@ func toggleTodo(id int) {
 }
 
 func removeTodo(id int) {
-	todos = slices.DeleteFunc(todos, func(t Todo) bool { return t.id == id })
+	todos = slices.DeleteFunc(todos, func(t Todo) bool { return t.ID == id })
 }
 
 func clearCompleted() {
-	todos = slices.DeleteFunc(todos, func(t Todo) bool { return t.done })
+	todos = slices.DeleteFunc(todos, func(t Todo) bool { return t.Done })
 }
 
 func setFilter(f int) {
@@ -132,7 +139,7 @@ func moveTodo(fromId int, toId int, after bool) {
 	var item Todo
 	var rest []Todo
 	for _, t := range todos {
-		if t.id == fromId {
+		if t.ID == fromId {
 			item = t
 		} else {
 			rest = append(rest, t)
@@ -141,12 +148,12 @@ func moveTodo(fromId int, toId int, after bool) {
 	var result []Todo
 	inserted := false
 	for _, t := range rest {
-		if !after && t.id == toId {
+		if !after && t.ID == toId {
 			result = append(result, item)
 			inserted = true
 		}
 		result = append(result, t)
-		if after && t.id == toId {
+		if after && t.ID == toId {
 			result = append(result, item)
 			inserted = true
 		}
@@ -162,9 +169,9 @@ func moveTodo(fromId int, toId int, after bool) {
 func visibleTodos() []Todo {
 	switch filter {
 	case FilterActive:
-		return utils.Filter(todos, func(t Todo) bool { return !t.done })
+		return utils.Filter(todos, func(t Todo) bool { return !t.Done })
 	case FilterCompleted:
-		return utils.Filter(todos, func(t Todo) bool { return t.done })
+		return utils.Filter(todos, func(t Todo) bool { return t.Done })
 	default:
 		return append([]Todo{}, todos...)
 	}
@@ -172,7 +179,7 @@ func visibleTodos() []Todo {
 
 func stats() (remaining int, completed int) {
 	for _, t := range todos {
-		if t.done {
+		if t.Done {
 			completed++
 		} else {
 			remaining++

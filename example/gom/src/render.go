@@ -6,12 +6,12 @@ import "./utils"
 
 func todoItemNode(t Todo) gom.Node {
 	cls := "todo-item"
-	if t.done {
+	if t.Done {
 		cls = "todo-item done"
 	} else if t.isUrgent() {
 		cls = "todo-item high"
 	}
-	id := String(t.id)
+	id := String(t.ID)
 	return gom.Li(
 		gom.Class(cls),
 		gom.Draggable("true"),
@@ -21,9 +21,9 @@ func todoItemNode(t Todo) gom.Node {
 			gom.Class("todo-cb"),
 			gom.DataAttr("action", "toggle"),
 			gom.DataAttr("todo-id", id),
-			gom.If(t.done, gom.Checked()),
+			gom.If(t.Done, gom.Checked()),
 		),
-		gom.Span(gom.Class("todo-text"), gom.Text(t.text)),
+		gom.Span(gom.Class("todo-text"), gom.Text(t.Text)),
 		gom.If(t.isUrgent(), gom.Span(gom.Class("badge"), gom.Text("urgent"))),
 		gom.Button(
 			gom.Class("del-btn"),
@@ -90,12 +90,17 @@ func badgeNode() gom.Node {
 	return gom.If(hc > 0, gom.Span(gom.Class("high-badge"), gom.Text(String(hc)+" urgent")))
 }
 
+// syncStatusNode mounts a reactive <span> whose class and text update in place
+// through gom.Effect; the effect stops automatically on the next gom.Mount.
 func syncStatusNode() gom.Node {
-	cls := "sync-status"
-	if syncCls != "" {
-		cls = "sync-status " + syncCls
-	}
-	return gom.Span(gom.Class(cls), gom.Text(syncMsg))
+	return gom.NodeFunc(func(parent any) {
+		el := document.createElement("span")
+		gom.Effect(func() {
+			el.className = syncClass.Get()
+			el.textContent = syncMsg.Get()
+		})
+		parent.appendChild(el)
+	})
 }
 
 func headerNode() gom.Node {

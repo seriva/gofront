@@ -291,32 +291,48 @@ Preact function components with field-only struct props, hooks-driven reactive r
 and npm dependency vendoring (`preact`, `preact/hooks`).
 
 The gom example additionally demonstrates: **the `gom` built-in stdlib package**,
-styles as nodes (`gom.Style` + `gom.MountTo`), `gom.Map` for list rendering, the
-declarative node-tree pattern (no `innerHTML`, no `querySelector`), and full feature
-parity with the other examples (priority mode, validation, localStorage persistence,
-sync status, drag-and-drop reordering).
+reactive signals (`gom.NewSignal`, `gom.NewComputed`, `gom.Effect`) for in-place status
+updates, `encoding/json` persistence, `//go:embed styles.css`, styles as nodes
+(`gom.Style` + `gom.MountTo`), `gom.Map` for list rendering, external `package utils_test`
+tests with `Example` functions, and full feature parity with the other examples.
 
 The templ example additionally demonstrates: **`.templ` file compilation**, template
 components with parameters, scoped `css` declarations (`css Name() { ... }`), `{ expr }` interpolation,
-`attr?={}` conditional boolean attributes, `@Component()` calls inside templates, `if / else if / else` chains,
-`switch` blocks, `for range` loops, and `@templ.Raw()` for trusted HTML injection —
-all inside template bodies.
+`gom.NewSignal` and `gom.NewComputed` reactive bindings (`class={ syncClass }`, `disabled?={ saving }`),
+`encoding/json` persistence, `//go:embed styles.css`, `@Component()` calls inside templates,
+`if / else if / else` chains, `switch` blocks, `for range` loops, and `@templ.Raw()`.
 
 ### WebGL2 (3D showcase)
 
-A 3D rotating colored cube rendered with WebGL2 shaders embedded via `//go:embed`.
-Demonstrates GoFront's static WebGL2 typings, `Float32Array` / `Uint16Array` slice
-mapping, zero-allocation `for range` loops, and continuous `requestAnimationFrame`
-rendering — all with zero per-frame heap allocations.
+A 3D rotating colored cube rendered with WebGL2 shaders embedded via `//go:embed *.glsl`
+into an `embed.FS`. Demonstrates GoFront's static WebGL2 typings, `Float32Array` /
+`Uint16Array` slice mapping, zero-allocation `for range` loops, and continuous
+`requestAnimationFrame` rendering — all with zero per-frame heap allocations.
 
 ```
 example/webgl/
   src/
-    main.go       ← mat4 math, vertex/index buffers, render loop, //go:embed shaders
+    main.go       ← mat4 math, vertex/index buffers, render loop, //go:embed *.glsl (embed.FS)
     vertex.glsl   ← vertex shader embedded at compile time
     fragment.glsl ← fragment shader embedded at compile time
   app.js          ← generated output
   index.html      ← canvas element
+```
+
+### WebGPU (WGSL showcase)
+
+A rotating WGSL triangle rendered with GoFront's typed `gofront/webgpu` package and an
+embedded `shader.wgsl`. Demonstrates `navigator.gpu`, typed WebGPU descriptor slices
+(`[]webgpu.ColorTargetState`, `[]webgpu.BindGroupEntry`, `[]webgpu.RenderPassColorAttachment`,
+`[]webgpu.CommandBuffer`), uniform buffers, and `//go:embed`.
+
+```
+example/webgpu/
+  src/
+    main.go     ← typed gofront/webgpu pipeline, uniform buffer, render loop
+    shader.wgsl ← WGSL vertex/fragment shader embedded via //go:embed
+  app.js        ← generated output
+  index.html    ← canvas + status bar
 ```
 
 ### Hybrid (JS + WasmGC particle simulation)

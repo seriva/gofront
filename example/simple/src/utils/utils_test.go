@@ -1,6 +1,23 @@
 package utils
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
+
+func ExamplePlural() {
+	fmt.Println(Plural(1, "item"))
+	fmt.Println(Plural(3, "item"))
+	// Output:
+	// 1 item
+	// 3 items
+}
+
+func ExampleFilter() {
+	nums := []int{1, 2, 3, 4, 5, 6}
+	fmt.Println(Filter(nums, func(n int) bool { return n%2 == 0 }))
+	// Output: [2 4 6]
+}
 
 func TestPlural(t *testing.T) {
 	if Plural(1, "item") != "1 item" {

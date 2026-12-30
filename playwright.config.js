@@ -46,6 +46,11 @@ export default defineConfig({
 			use: { baseURL: "http://127.0.0.2:3006" },
 			testMatch: ["**/webgl.spec.js"],
 		},
+		{
+			name: "webgpu",
+			use: { baseURL: "http://127.0.0.2:3007" },
+			testMatch: ["**/webgpu.spec.js"],
+		},
 	],
 	webServer: [
 		{
@@ -76,6 +81,11 @@ export default defineConfig({
 		{
 			command: "npx serve example/webgl -l 3006 -n",
 			url: "http://127.0.0.2:3006",
+			reuseExistingServer: !process.env.CI,
+		},
+		{
+			command: "npx serve example/webgpu -l 3007 -n",
+			url: "http://127.0.0.2:3007",
 			reuseExistingServer: !process.env.CI,
 		},
 	],

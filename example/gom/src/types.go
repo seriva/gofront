@@ -31,16 +31,16 @@ const (
 // ── Todo ──────────────────────────────────────────────────────
 
 type Todo struct {
-	id       int
-	text     string
-	done     bool
-	priority int
+	ID       int    `json:"id"`
+	Text     string `json:"text"`
+	Done     bool   `json:"done"`
+	Priority int    `json:"priority"`
 }
 
 func (t Todo) isUrgent() bool {
-	return t.priority == PriorityHigh && !t.done
+	return t.Priority == PriorityHigh && !t.Done
 }
 
 func (t Todo) withDone(done bool) Todo {
-	return Todo{t.id, t.text, done, t.priority}
+	return Todo{ID: t.ID, Text: t.Text, Done: done, Priority: t.Priority}
 }

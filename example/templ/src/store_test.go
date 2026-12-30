@@ -10,6 +10,7 @@ func resetTemplStore() {
 	nextId = 0
 	filter = FilterAll
 	highPriority = false
+	setSyncStatus("", "")
 }
 
 func TestTemplAddAndToggleTodo(t *testing.T) {
@@ -22,20 +23,20 @@ func TestTemplAddAndToggleTodo(t *testing.T) {
 		t.Fatalf("expected 2 todos, got %d", len(todos))
 	}
 
-	if todos[0].text != "Write Templ component" || todos[0].done {
+	if todos[0].Text != "Write Templ component" || todos[0].Done {
 		t.Errorf("unexpected first todo: %+v", todos[0])
 	}
-	if todos[1].text != "Ship GoFront release" || !todos[1].isUrgent() {
+	if todos[1].Text != "Ship GoFront release" || !todos[1].isUrgent() {
 		t.Errorf("expected urgent todo for second item")
 	}
 
-	toggleTodo(todos[0].id)
-	if !todos[0].done {
+	toggleTodo(todos[0].ID)
+	if !todos[0].Done {
 		t.Errorf("expected todo 0 to be done after toggle")
 	}
 
-	toggleTodo(todos[0].id)
-	if todos[0].done {
+	toggleTodo(todos[0].ID)
+	if todos[0].Done {
 		t.Errorf("expected todo 0 to be undone after second toggle")
 	}
 }
@@ -47,14 +48,14 @@ func TestTemplRemoveAndClearCompleted(t *testing.T) {
 	addTodo("Task 2", PriorityHigh)
 	addTodo("Task 3", PriorityNormal)
 
-	toggleTodo(todos[1].id)
+	toggleTodo(todos[1].ID)
 
 	rem, comp := stats()
 	if rem != 2 || comp != 1 {
 		t.Errorf("expected 2 remaining and 1 completed, got %d rem, %d comp", rem, comp)
 	}
 
-	removeTodo(todos[0].id)
+	removeTodo(todos[0].ID)
 	if len(todos) != 2 {
 		t.Fatalf("expected 2 todos after remove, got %d", len(todos))
 	}
@@ -63,8 +64,8 @@ func TestTemplRemoveAndClearCompleted(t *testing.T) {
 	if len(todos) != 1 {
 		t.Fatalf("expected 1 todo after clearCompleted, got %d", len(todos))
 	}
-	if todos[0].text != "Task 3" {
-		t.Errorf("expected Task 3 remaining, got %q", todos[0].text)
+	if todos[0].Text != "Task 3" {
+		t.Errorf("expected Task 3 remaining, got %q", todos[0].Text)
 	}
 }
 
@@ -74,7 +75,7 @@ func TestTemplVisibleTodos(t *testing.T) {
 	addTodo("Item 1", PriorityNormal)
 	addTodo("Item 2", PriorityHigh)
 	addTodo("Item 3", PriorityNormal)
-	toggleTodo(todos[1].id)
+	toggleTodo(todos[1].ID)
 
 	setFilter(FilterAll)
 	if len(visibleTodos()) != 3 {
@@ -103,7 +104,7 @@ func TestTemplValidateTodo(t *testing.T) {
 
 	t.Run("valid text", func(t *testing.T) {
 		if err := validateTodo("Testing Templ components"); err != nil {
-			t.Errorf("unexpected error: %v", err)
+			t.Errorf("unexpected error for valid todo: %v", err)
 		}
 	})
 
@@ -116,9 +117,9 @@ func TestTemplValidateTodo(t *testing.T) {
 }
 
 func TestTemplRenderHelpers(t *testing.T) {
-	normalTodo := Todo{id: 1, text: "Normal", done: false, priority: PriorityNormal}
-	highTodo := Todo{id: 2, text: "High", done: false, priority: PriorityHigh}
-	doneTodo := Todo{id: 3, text: "Done", done: true, priority: PriorityHigh}
+	normalTodo := Todo{ID: 1, Text: "Normal", Done: false, Priority: PriorityNormal}
+	highTodo := Todo{ID: 2, Text: "High", Done: false, Priority: PriorityHigh}
+	doneTodo := Todo{ID: 3, Text: "Done", Done: true, Priority: PriorityHigh}
 
 	if cls := todoItemClass(normalTodo); cls != "todo-item" {
 		t.Errorf("expected 'todo-item', got %q", cls)
@@ -152,12 +153,30 @@ func TestTemplRenderHelpers(t *testing.T) {
 	}
 }
 
+func TestTemplComputedSignals(t *testing.T) {
+	resetTemplStore()
+	if saving.Get() {
+		t.Errorf("expected saving=false initially")
+	}
+	setSyncStatus("Saving…", "saving")
+	if !saving.Get() {
+		t.Errorf("expected saving=true while saving")
+	}
+	if got := syncClass.Get(); got != "sync-status saving" {
+		t.Errorf("expected 'sync-status saving', got %q", got)
+	}
+	setSyncStatus("", "")
+	if saving.Get() {
+		t.Errorf("expected saving=false after clear")
+	}
+}
+
 func TestTemplMountDOM(t *testing.T) {
 	if document == nil {
 		t.Skip("skipping DOM test in non-DOM environment")
 	}
 	container := document.createElement("div")
-	node := TodoItem(Todo{id: 99, text: "Templ DOM task", done: false, priority: PriorityHigh})
+	node := TodoItem(Todo{ID: 99, Text: "Templ DOM task", Done: false, Priority: PriorityHigh})
 	node.Mount(container, nil)
 
 	if container.children.length != 1 {
@@ -169,4 +188,3 @@ func TestTemplMountDOM(t *testing.T) {
 		t.Errorf("expected class 'todo-item high', got %q", li.className)
 	}
 }
-
