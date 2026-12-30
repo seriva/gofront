@@ -1153,7 +1153,7 @@ function compileMixedXTest(
 			...sharedOpts,
 			pkgKey: xtestKey,
 			isDependency: options.isDependency ?? false,
-			ensureDep: { key: dirKey, dep: internalDep },
+			ensureDeps: [{ key: dirKey, dep: internalDep }],
 		});
 		return { ...extRes, pkgName };
 	}
@@ -1161,6 +1161,7 @@ function compileMixedXTest(
 		...sharedOpts,
 		pkgKey: xtestKey,
 		isDependency: true,
+		ensureDeps: [{ key: dirKey, dep: internalDep }],
 	});
 	const internal = programs.filter((p) => !extSet.has(p));
 	const driverSource = options.testDriver(programs, pkgTarget, {
@@ -1194,6 +1195,10 @@ function compileMixedXTest(
 		pkgKey: driverKey,
 		isDependency: false,
 		syntheticDeps,
+		ensureDeps: [
+			{ key: dirKey, dep: internalDep },
+			{ key: xtestKey, dep: externalDep },
+		],
 	});
 	return {
 		...driverRes,
@@ -1216,7 +1221,7 @@ export function compileFiles(files, options = {}) {
 	const pkgKey = options.pkgKey ?? resolve(fromDir);
 	const memoryPrograms = options.memoryPrograms;
 	const syntheticDeps = options.syntheticDeps;
-	const ensureDep = options.ensureDep;
+	const ensureDeps = options.ensureDeps;
 	// The process-lifetime cache unless the caller brings its own (`null`: none).
 	const cache =
 		options.packageCache === undefined
@@ -1227,7 +1232,7 @@ export function compileFiles(files, options = {}) {
 		pkgKey: undefined,
 		memoryPrograms: undefined,
 		syntheticDeps: undefined,
-		ensureDep: undefined,
+		ensureDeps: undefined,
 		packageCache: cache,
 		wasmUnits: options.wasmUnits ?? [],
 		stdlibCache:
@@ -1341,6 +1346,17 @@ export function compileFiles(files, options = {}) {
 	const importTokens = []; // the packages this one was compiled against
 
 	const dummyFromFile = join(fromDir, "_dummy.go");
+	// Precompiled dependencies (e.g. from compileMixedXTest) already claimed
+	// their transitive stdlib packages in `bundledDirs`, so emit them before
+	// `resolveImports` bundles any further stdlib packages that depend on them.
+	if (ensureDeps) {
+		for (const entry of ensureDeps) {
+			if (!options.bundledDirs.has(entry.key)) {
+				options.bundledDirs.add(entry.key);
+				preambles.push(entry.dep);
+			}
+		}
+	}
 	resolveImports(
 		programs,
 		dummyFromFile,
@@ -1358,10 +1374,6 @@ export function compileFiles(files, options = {}) {
 			importTokens,
 		},
 	);
-	if (ensureDep && !options.bundledDirs.has(ensureDep.key)) {
-		options.bundledDirs.add(ensureDep.key);
-		preambles.push(ensureDep.dep);
-	}
 	// The names the renaming left (a dot import renames the local types that
 	// shadow it): a stored unit is only valid where they come out the same,
 	// which is how it notices a different set of packages that declare the

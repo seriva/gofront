@@ -343,6 +343,48 @@ const nonIdentRangeCases = [
 		'for _, out[0] = range map[string]N{"a": 3} {\n\t}\n\tfmt.Println(out[0])',
 		"N3\n",
 	],
+	[
+		"aliased deref key and ident value (slice)",
+		"CaseNonIdAliasedDerefSlice",
+		"a := 5\n\tp := &a",
+		"for *p, a = range []int{8, 9} {\n\t}\n\tfmt.Println(a, *p)",
+		"9 9\n",
+	],
+	[
+		"aliased deref key and ident value (array)",
+		"CaseNonIdAliasedDerefArray",
+		"a := 5\n\tp := &a",
+		"for *p, a = range [2]int{8, 9} {\n\t}\n\tfmt.Println(a, *p)",
+		"9 9\n",
+	],
+	[
+		"aliased deref key and ident value (map)",
+		"CaseNonIdAliasedDerefMap",
+		"a := 5\n\tp := &a",
+		"for *p, a = range map[int]int{1: 9} {\n\t}\n\tfmt.Println(a, *p)",
+		"9 9\n",
+	],
+	[
+		"struct field key and whole struct value (slice)",
+		"CaseNonIdFieldAndStructSlice",
+		"s := P{X: 5}\n\tps := &s",
+		"for s.X, s = range []P{{X: 8}, {X: -3}} {\n\t}\n\tfmt.Println(s.X, ps.X)",
+		"-3 -3\n",
+	],
+	[
+		"struct field key and whole struct value (map)",
+		"CaseNonIdFieldAndStructMap",
+		"s := P{X: 5}\n\tps := &s",
+		"for s.X, s = range map[int]P{1: {X: -3}} {\n\t}\n\tfmt.Println(s.X, ps.X)",
+		"-3 -3\n",
+	],
+	[
+		"array element key and whole array value (slice)",
+		"CaseNonIdElemAndArraySlice",
+		"arr := [2]int{1, 2}\n\tpa := &arr",
+		"for arr[0], arr = range [][2]int{{10, 20}, {30, 40}} {\n\t}\n\tfmt.Println(arr, *pa)",
+		"[30 40] [30 40]\n",
+	],
 ];
 
 const runRangeIfaceSuite =
@@ -514,6 +556,24 @@ func main() {
 `);
 	if (errors.length > 0) throw new Error(errors[0].message);
 	assertValidWasm(wasm);
+});
+
+test("range assignment evaluates LHS operands before storing on WASM", async () => {
+	await assertWasmProgramOutput(
+		`package main
+
+import "fmt"
+
+func main() {
+	i := 2
+	arr := [3]int{0, 0, 0}
+	for i, arr[i] = range []int{10, 20} {
+	}
+	fmt.Println(i, arr)
+}
+`,
+		"1 [20 0 10]\n",
+	);
 });
 
 section("Range assignment: range-over-func into interface variables");

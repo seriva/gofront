@@ -18,7 +18,13 @@ const (
 var (
 	canvasEl dom.HTMLCanvasElement
 	ctx      canvas.CanvasRenderingContext2D
-	paused   = false
+	paused    = gom.NewSignal(false)
+	pauseText = gom.NewComputed(func() string {
+		if paused.Get() {
+			return "Resume"
+		}
+		return "Pause"
+	})
 	target   = 2048
 	lastNow  = 0.0
 	frames   = 0
@@ -30,7 +36,7 @@ var (
 )
 
 func render() {
-	gom.Mount("#controls", Controls(target, paused, sim.Count()))
+	gom.Mount("#controls", Controls(target, sim.Count()))
 }
 
 // ── Frame loop ────────────────────────────────────────────────
@@ -45,7 +51,7 @@ func frame(now float64) {
 	}
 	lastNow = now
 
-	if !paused {
+	if !paused.Get() {
 		// Physics runs in wasm; sim.Positions is a Float32Array view over
 		// the module's linear memory, so nothing is copied per frame.
 		sim.Step(dt, mouseX, mouseY, canvasW, canvasH)
@@ -91,8 +97,7 @@ func setupEvents() {
 			sim.Reset(target, canvasW, canvasH)
 			render()
 		case "pause":
-			paused = !paused
-			render()
+			paused.Set(!paused.Get())
 		case "reset":
 			sim.Reset(target, canvasW, canvasH)
 			render()

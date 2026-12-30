@@ -17,13 +17,13 @@ templ AppStyles() {
 // ── Todo item ─────────────────────────────────────────────────
 
 templ TodoItem(t Todo) {
-	<li class={ todoItemClass(t) } draggable="true" data-id={ t.id }>
-		<input type="checkbox" class="todo-cb" data-action="toggle" data-todo-id={ t.id } checked?={ t.done }/>
-		<span class="todo-text">{ t.text }</span>
+	<li class={ todoItemClass(t) } draggable="true" data-id={ t.ID }>
+		<input type="checkbox" class="todo-cb" data-action="toggle" data-todo-id={ t.ID } checked?={ t.Done }/>
+		<span class="todo-text">{ t.Text }</span>
 		if t.isUrgent() {
 			<span class={ "badge " + badgeStyle() }>urgent</span>
 		}
-		<button class="del-btn" type="button" data-action="delete" data-todo-id={ t.id }>✕</button>
+		<button class="del-btn" type="button" data-action="delete" data-todo-id={ t.ID }>✕</button>
 	</li>
 }
 
@@ -80,10 +80,10 @@ templ Footer(todos []Todo, activeFilter int) {
 
 // ── Header ────────────────────────────────────────────────────
 
-// SyncStatus reads the syncMsg and syncCls signals, so setSyncStatus updates
-// this span in place without a render().
+// SyncStatus binds the derived syncClass Computed and syncMsg Signal, so
+// setSyncStatus updates this span in place without a render().
 templ SyncStatus() {
-	<span class={ syncStatusClass(syncCls.Get()) }>{ syncMsg }</span>
+	<span class={ syncClass }>{ syncMsg }</span>
 }
 
 templ Header(hc int) {
@@ -106,7 +106,7 @@ templ InputRow(highPri bool, errMsg string) {
 	<div class="input-row">
 		<input ref="input" class={ inputClass(highPri) } type="text" placeholder={ inputPlaceholder(highPri) } autocomplete="off"/>
 		<button class={ priorityBtnClass(highPri) } type="button" data-action="priority">{ priorityBtnText(highPri) }</button>
-		<button class="add-btn" type="button" data-action="add">Add</button>
+		<button class="add-btn" type="button" data-action="add" disabled?={ saving }>Add</button>
 		if errMsg != "" {
 			<span class="error-msg">{ errMsg }</span>
 		} else if highPri {

@@ -46,7 +46,11 @@ test.describe("Hybrid JS + WasmGC particle example", () => {
 			page.locator('[data-action="count"][data-count="512"]'),
 		).toHaveClass(/active/);
 
-		await page.locator('[data-action="pause"]').click();
-		await expect(page.locator('[data-action="pause"]')).toHaveText("Resume");
+		const pauseBtn = page.locator('[data-action="pause"]');
+		const pauseEl = await pauseBtn.elementHandle();
+		await pauseBtn.click();
+		await expect(pauseBtn).toHaveText("Resume");
+		// Pause button text is driven by gom.NewComputed and updates in place.
+		expect(await pauseEl.evaluate((n) => n.isConnected)).toBe(true);
 	});
 });

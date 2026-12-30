@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"gofront/dom"
+	"gofront/fetch"
 	"time"
 
 	"js:./preact.d.ts"
@@ -60,9 +61,12 @@ async func FetchTodosWithCancel(c *FetchCancel, url string) (loaded []Todo, err 
 	c.controller = newAbortController().(dom.AbortController)
 	c.started = true
 
-	resp := await fetch(url, map[string]any{"signal": c.controller.signal})
+	var resp fetch.Response = await fetch(url, map[string]any{"signal": c.controller.signal})
 	if resp == nil {
 		return nil, fmt.Errorf("fetch %s failed: nil response", url)
+	}
+	if !resp.ok {
+		return nil, fmt.Errorf("fetch %s failed: HTTP %d", url, resp.status)
 	}
 
 	text := await resp.text()

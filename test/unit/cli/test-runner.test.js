@@ -2682,6 +2682,47 @@ func TestA(t *testing.T) { if fmt()+_gf_fmt() != 42 { t.Fail() } }
 	}
 });
 
+test("x_test package importing fmt runs cleanly when the package under test imports strings", async () => {
+	await withTempDir(
+		{
+			"util.go": `package util
+
+import "strings"
+
+func Shout(s string) string { return strings.ToUpper(s) }
+`,
+			"util_test.go": `package util_test
+
+import (
+	"fmt"
+	"testing"
+
+	"."
+)
+
+func ExampleShout() {
+	fmt.Println(util.Shout("hi"))
+	// Output: HI
+}
+
+func TestShout(t *testing.T) {
+	if got := util.Shout("go"); got != "GO" {
+		t.Fatalf("got %q, want GO", got)
+	}
+}
+`,
+		},
+		async (dir) => {
+			const result = await runTests(dir, { captureOutput: true });
+			assertEqual(
+				result.exitCode,
+				0,
+				`stderr=${result.stderr}\nstdout=${result.stdout}`,
+			);
+		},
+	);
+});
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	process.exit((await summarize()) > 0 ? 1 : 0);
 }

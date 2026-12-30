@@ -1,7 +1,7 @@
 package main
 
 import (
-	_ "embed"
+	"embed"
 	"gofront/dom"
 	"math"
 )
@@ -22,11 +22,8 @@ var (
 	angleY float32 = 0.0
 )
 
-//go:embed vertex.glsl
-var vertexShaderSource string
-
-//go:embed fragment.glsl
-var fragmentShaderSource string
+//go:embed *.glsl
+var shaders embed.FS
 
 func mat4Identity(out []float32) {
 	for i := 0; i < 16; i++ {
@@ -108,12 +105,21 @@ func mat4Translate(out, src []float32, x, y, z float32) {
 }
 
 func initShaders() {
+	vertSrc, err := shaders.ReadFile("vertex.glsl")
+	if err != nil {
+		panic(err)
+	}
+	fragSrc, err := shaders.ReadFile("fragment.glsl")
+	if err != nil {
+		panic(err)
+	}
+
 	vShader := gl.createShader(gl.VERTEX_SHADER)
-	gl.shaderSource(vShader, vertexShaderSource)
+	gl.shaderSource(vShader, string(vertSrc))
 	gl.compileShader(vShader)
 
 	fShader := gl.createShader(gl.FRAGMENT_SHADER)
-	gl.shaderSource(fShader, fragmentShaderSource)
+	gl.shaderSource(fShader, string(fragSrc))
 	gl.compileShader(fShader)
 
 	program = gl.createProgram()

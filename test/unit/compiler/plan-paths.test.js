@@ -163,8 +163,8 @@ const EXEMPT = {
 	],
 	"plans/v3.0.0/02-frontend/08-go-decls-templ-parser-and-parity-plan.md": [
 		["scripts/check-go-layers.js", "created by 01-prep/10 Task 3"],
-		["test/unit/compiler/go-frontend-parity.test.js", "created by Task 9"],
-		["test/unit/go-frontend-parity.js", "created by Task 9"],
+		["test/unit/compiler/go-frontend-parity.test.js", "created by Task 10"],
+		["test/unit/go-frontend-parity.js", "created by Task 10"],
 		["test/unit/go-divergences.{js,json}", "created by 01-prep/10 Task 4"],
 		["test/unit/go-bridge.js", "created by 01-prep/10 Task 12"],
 	],
@@ -172,9 +172,9 @@ const EXEMPT = {
 		["scripts/check-go-layers.js", "created by 01-prep/10 Task 3"],
 		[
 			"test/unit/compiler/go-frontend-parity.test.js",
-			"created by 02-frontend/08 Task 9",
+			"created by 02-frontend/08 Task 10",
 		],
-		["test/unit/go-frontend-parity.js", "created by 02-frontend/08 Task 9"],
+		["test/unit/go-frontend-parity.js", "created by 02-frontend/08 Task 10"],
 		["test/unit/go-divergences.{js,json}", "created by 01-prep/10 Task 4"],
 		["test/unit/go-bridge.js", "created by 01-prep/10 Task 12"],
 	],
@@ -244,7 +244,7 @@ const EXEMPT = {
 		],
 		[
 			"test/unit/go-frontend-parity.js",
-			"created by 02-frontend/08 Task 9, retired by Task 3",
+			"created by 02-frontend/08 Task 10, retired by Task 3",
 		],
 		[
 			"test/unit/go-divergences.{js,json}",
