@@ -1124,11 +1124,11 @@ function findSites(programs, info = null) {
 		walkNodes(program.decls, (node) => {
 			if (
 				node.kind === "CallExpr" &&
-				isPackageMemberRef(node.func, aliases, FMT_PRINT_FUNCS)
+				isPackageMemberRef(node.func, aliases, FMT_PRINT_FUNCS, info)
 			) {
 				sites.push({ call: node, program });
 				callees.add(node.func);
-			} else if (isPackageMemberRef(node, aliases, FMT_PRINT_FUNCS)) {
+			} else if (isPackageMemberRef(node, aliases, FMT_PRINT_FUNCS, info)) {
 				refs.push(node);
 			}
 		});

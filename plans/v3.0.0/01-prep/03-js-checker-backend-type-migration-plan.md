@@ -170,7 +170,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -rhvE '^\s*(//|\*)' src/backend/wasm/ | grep -oE '\._type\b|(^|[^.])\b_type\s*:' | wc -l` drops `34 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` across `src/backend/wasm/` and snapshot + `npm run check` pass
-- [ ] Task 9: Migrate `isPackageMemberRef` (`src/parser/import-specs.js`) and its `src/lower/` callers (`1` read + cross-package `info` threading)
+- [x] Task 9: Migrate `isPackageMemberRef` (`src/parser/import-specs.js`) and its `src/lower/` callers (`1` read + cross-package `info` threading)
   - Files: `src/parser/import-specs.js`, `src/lower/json-codecs.js`, `src/lower/fmt-formatters.js`, `src/lower/errors-as.js`
   - Spec:
     - Exact old → new signature table:

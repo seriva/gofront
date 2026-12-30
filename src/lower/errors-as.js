@@ -25,9 +25,9 @@ const NOT_POINTER =
 // package is ordinary stdlib calls).
 const AS_MEMBERS = new Set(["As"]);
 
-const isAsCall = (node, aliases) =>
+const isAsCall = (node, aliases, info) =>
 	node.kind === "CallExpr" &&
-	isPackageMemberRef(node.func, aliases, AS_MEMBERS);
+	isPackageMemberRef(node.func, aliases, AS_MEMBERS, info);
 
 // Marks `call` to call the generated function `name`.  The function takes the
 // typed pointer: the target is not boxed into an interface the way
@@ -76,7 +76,7 @@ function asFunction(name, target, tparams = "") {
 
 // The `errors.As` calls of the programs, and a diagnostic for each use of
 // errors.As that is not a call.
-function findSites(programs) {
+function findSites(programs, info) {
 	const sites = [];
 	const diagnostics = [];
 	for (const program of programs) {
@@ -85,10 +85,10 @@ function findSites(programs) {
 		const callees = new Set();
 		const refs = [];
 		walkNodes(program.decls, (node) => {
-			if (isAsCall(node, aliases)) {
+			if (isAsCall(node, aliases, info)) {
 				sites.push({ call: node, program });
 				callees.add(node.func);
-			} else if (isPackageMemberRef(node, aliases, AS_MEMBERS)) {
+			} else if (isPackageMemberRef(node, aliases, AS_MEMBERS, info)) {
 				refs.push(node);
 			}
 		});
@@ -140,7 +140,7 @@ function classifyTarget(call, checker) {
 // null when it has none; otherwise { body, imports, diagnostics, link } and
 // marks each call's SelectorExpr with `_genEntry`.
 export function generateErrorsAs(programs, checker, pkgName) {
-	const { sites, diagnostics } = findSites(programs);
+	const { sites, diagnostics } = findSites(programs, checker.info);
 	if (sites.length + diagnostics.length === 0) return null;
 	const qualifiers = new Map();
 	const speller = new TypeSpeller(pkgName, qualifiers, programs, checker);
