@@ -709,8 +709,9 @@ function scanMapTypes(node, mod, checker) {
 		for (const item of node) scanMapTypes(item, mod, checker);
 		return;
 	}
-	if (node._type && isMapType(node._type, checker)) {
-		const { keyType, valType } = getMapKeyValTypes(node._type, checker);
+	const nodeType = checker.info?.typeOf(node) ?? node._type;
+	if (nodeType && isMapType(nodeType, checker)) {
+		const { keyType, valType } = getMapKeyValTypes(nodeType, checker);
 		if (keyType && valType) {
 			mod.getMapType(keyType, valType);
 		}
@@ -1396,7 +1397,7 @@ function _panicsWithValue(node, checker) {
 	const arg = node.args?.[0];
 	if (!arg) return false;
 	if (arg.kind === "BasicLit" && arg.litKind === "STRING") return false;
-	const t = arg._type;
+	const t = checker.info?.typeOf(arg) ?? arg._type;
 	return !(t && isStringType(t, checker) && t.kind !== "named");
 }
 
@@ -1416,7 +1417,7 @@ function _panicsCrossingValue(node, checker) {
 	const arg = node.args?.[0];
 	if (!arg) return false;
 	if (arg.kind === "BasicLit" && arg.litKind === "STRING") return false;
-	const t = arg._type;
+	const t = checker.info?.typeOf(arg) ?? arg._type;
 	if (!t) return false;
 	if (isStringType(t, checker) && t.kind !== "named") return false;
 	if (isInterfaceType(t, checker)) return false;
@@ -1432,7 +1433,8 @@ function _printsInterfaceArg(node, checker) {
 	)
 		return false;
 	return (node.args ?? []).some(
-		(a) => printOperandForm(a._type, checker) === "iface",
+		(a) =>
+			printOperandForm(checker.info?.typeOf(a) ?? a._type, checker) === "iface",
 	);
 }
 

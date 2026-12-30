@@ -226,13 +226,13 @@ function _zeroHasString(t, mod, depth = 0) {
 
 // Types of the names in `var a, b = f()` / `var v, ok = m[k]`: one value fills
 // every name.
-function _spreadValueTypes(spec, value) {
+function _spreadValueTypes(spec, value, info = null) {
 	if (spec._commaOk)
 		return [
-			value._mapValueType ?? value._type,
+			value._mapValueType ?? info?.typeOf(value) ?? value._type,
 			{ kind: "basic", name: "bool" },
 		];
-	return value?._type?.types ?? [];
+	return (info?.typeOf(value) ?? value?._type)?.types ?? [];
 }
 
 export function _collectPackageGlobals(
@@ -256,10 +256,13 @@ export function _collectPackageGlobals(
 					if (isConst && !mod.isNonLiteralConst(name)) continue;
 					const spreadTypes =
 						values.length === 1 && names.length > 1
-							? _spreadValueTypes(spec, values[0])
+							? _spreadValueTypes(spec, values[0], info)
 							: null;
 					const rawType =
-						spec.type ?? (spreadTypes ? spreadTypes[i] : values[i]?._type);
+						spec.type ??
+						(spreadTypes
+							? spreadTypes[i]
+							: (info?.typeOf(values[i]) ?? values[i]?._type));
 					const wType = toWasmType(rawType, checker, mod);
 					const gIdx = mod.globals.length;
 					let needsRuntimeZero = false;
@@ -478,17 +481,18 @@ export function _makeInterfaceDispatcher(info, checker) {
 		}
 	} else if (info.callNode?.args) {
 		for (let p = 0; p < info.callNode.args.length; p++) {
+			const argType =
+				checker?.info?.typeOf(info.callNode.args[p]) ??
+				info.callNode.args[p]._type;
 			params.push({
 				name: `__arg${p}`,
-				type: info.callNode.args[p]._type ?? {
-					kind: "basic",
-					name: "any",
-				},
+				type: argType ?? { kind: "basic", name: "any" },
 			});
 		}
 	}
 
-	let returnType = info.callNode?._type ?? null;
+	const callType = checker?.info?.typeOf(info.callNode) ?? info.callNode?._type;
+	let returnType = callType ?? null;
 	if (methodSig?.returns) {
 		returnType =
 			methodSig.returns.length === 1

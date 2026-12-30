@@ -36,7 +36,7 @@ export function panicsWithNil(node, checker) {
 	const arg = node.args?.[0];
 	if (!arg) return false;
 	if (arg.kind === "BasicLit" && arg.litKind === "NIL") return true;
-	const t = arg._type;
+	const t = checker.info?.typeOf(arg) ?? arg._type;
 	return t?.kind === "nil" || t?.name === "nil" || isInterfaceType(t, checker);
 }
 
@@ -170,10 +170,14 @@ export function _usesAnyEq(funcDecls, mod) {
 	for (const info of mod.structTypes.values()) {
 		if (info.fields?.some((f) => f.wType === "anyref")) return true;
 	}
-	const holdsAny = (n) =>
-		Boolean(n?._type) &&
-		(toWasmType(n._type, mod.checker, mod) === "anyref" ||
-			containsInterfaceType(n._type, mod.checker));
+	const holdsAny = (n) => {
+		const t = mod.checker.info?.typeOf(n) ?? n?._type;
+		return (
+			Boolean(t) &&
+			(toWasmType(t, mod.checker, mod) === "anyref" ||
+				containsInterfaceType(t, mod.checker))
+		);
+	};
 	return funcDecls.some((fn) =>
 		_someNode(fn.body, (n) => {
 			if (n.kind === "BinaryExpr" && (n.op === "==" || n.op === "!="))
@@ -207,7 +211,9 @@ export function _scanImportsInBody(node, mod) {
 			for (let i = 0; i < args.length; i++) {
 				const isLast = i === args.length - 1 && isPrintln;
 				const form = printOperandForm(
-					args[i]._type ?? mod._resolveExprGoType?.(args[i]),
+					mod.checker.info?.typeOf(args[i]) ??
+						args[i]._type ??
+						mod._resolveExprGoType?.(args[i]),
 					mod.checker,
 				);
 				if (form === "ref") {
@@ -268,7 +274,7 @@ export function registerAnonEmbedders(node, mod) {
 		for (const item of node) registerAnonEmbedders(item, mod);
 		return;
 	}
-	const st = anonEmbedderType(node._type);
+	const st = anonEmbedderType(mod.checker.info?.typeOf(node) ?? node._type);
 	if (st) mod.getAnonStructType(structFieldList(st, mod.checker), st);
 	forEachChild(node, (child) => {
 		if (child && typeof child === "object") registerAnonEmbedders(child, mod);
@@ -283,7 +289,8 @@ export function _scanInterfaceCallNodes(node, interfaceCalls, checker) {
 		return;
 	}
 	if (node.kind === "CallExpr" && node.func?.kind === "SelectorExpr") {
-		const recvType = node.func.expr?._type;
+		const recvType =
+			checker.info?.typeOf(node.func.expr) ?? node.func.expr?._type;
 		if (isNonEmptyInterface(recvType, checker)) {
 			const ifaceName =
 				getReceiverTypeName(recvType, node.func.expr) ||
@@ -392,7 +399,10 @@ export function exportedVarTypes(d, mod) {
 		names.forEach((name, i) => {
 			if (!isExported(name)) return;
 			const goType =
-				spec.type ?? mod.resolveGlobal(name)?.goType ?? values[i]?._type;
+				spec.type ??
+				mod.resolveGlobal(name)?.goType ??
+				mod.checker.info?.typeOf(values[i]) ??
+				values[i]?._type;
 			out.push({ name, goType });
 		});
 	}

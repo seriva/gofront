@@ -146,7 +146,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `grep -vE '^\s*(//|\*)' src/backend/wasm/emit-stmts.js | grep -oE '(^|[^.])\b_type\s*:' | wc -l` drops `25 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run both count checks above
   - Done when: both count checks print `0` in `emit-stmts.js` and snapshot + `npm run check` pass
-- [ ] Task 7: Migrate `src/backend/wasm/emit.js`, `method-expr.js`, and `variadic.js` (`35` reads/writes + `17` synthetics) and wire `checker.info` in `index.js`
+- [x] Task 7: Migrate `src/backend/wasm/emit.js`, `method-expr.js`, and `variadic.js` (`35` reads/writes + `17` synthetics) and wire `checker.info` in `index.js`
   - Files: `src/backend/wasm/emit.js`, `src/backend/wasm/method-expr.js`, `src/backend/wasm/variadic.js`, `src/backend/wasm/index.js`
   - Spec:
     - `src/backend/wasm/emit.js` (`22` reads + `5` synthetics): rewrite all `22` reads to `this.typeOf(...)` (anchor: parenthesized `(node.operand ?? node.expr)?._type` → `this.typeOf(node.operand ?? node.expr)`), replace `4` `this._resolveStructInfo({ _type: t })` calls with `this._resolveStructInfoFromType(t)`, and lift `_dequalify`'s `{ kind: "Ident", ..., _type: expr._type }` via `this.setType({ ... }, this.typeOf(expr))`.

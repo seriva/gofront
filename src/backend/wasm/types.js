@@ -1059,15 +1059,16 @@ export function isSigned(goType) {
 // prints an i32 or i64 as signed, so a uint32 widens to i64 and a uint64 uses
 // its own unsigned import (`wType` "u64").
 export function printOperandKind(arg, checker) {
+	const t = checker.info?.typeOf(arg) ?? arg._type;
 	const isBool =
-		isBoolGoType(arg._type) ||
-		namedBasicName(arg._type) === "bool" ||
+		isBoolGoType(t) ||
+		namedBasicName(t) === "bool" ||
 		(arg.kind === "BasicLit" && arg.litKind === "BOOL");
-	let wType = toWasmType(arg._type, checker);
+	let wType = toWasmType(t, checker);
 	let widen = false;
-	if (!isBool && (wType === "i32" || wType === "i64") && !isSigned(arg._type)) {
+	if (!isBool && (wType === "i32" || wType === "i64") && !isSigned(t)) {
 		if (wType === "i64") wType = "u64";
-		else if (namedBasicName(arg._type) === "uint32") {
+		else if (namedBasicName(t) === "uint32") {
 			wType = "i64";
 			widen = true;
 		}
