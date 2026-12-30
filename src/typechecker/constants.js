@@ -190,7 +190,10 @@ export const constantCheckMethods = {
 		const init = owner.lookupConstExpr(expr.name);
 		if (!init) return;
 		expr._complexInit = init;
-		if (typed64) expr._c64Const = true;
+		if (typed64) {
+			expr._c64Const = true;
+			this.info.setC64Const(expr, true);
+		}
 	},
 
 	// Records the constant `e` (a `switch` case or a map key) in `seen` and
@@ -687,6 +690,7 @@ export const constantCheckMethods = {
 		this.info.setCconst(node, null);
 		node._complexInit = undefined;
 		node._c64Const = undefined;
+		this.info.setC64Const(node, false);
 	},
 
 	// An untyped complex constant meets a real numeric type: it must have no

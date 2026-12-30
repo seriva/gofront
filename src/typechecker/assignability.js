@@ -975,11 +975,19 @@ export const assignabilityMethods = {
 	_tag64BitNode(target, node) {
 		if (node && typeof node === "object" && is64BitInt(target)) {
 			node._is64Bit = true;
-			if (node.kind === "KeyValueExpr" && node.value)
+			this.info.set64Bit(node, true);
+			if (node.kind === "KeyValueExpr" && node.value) {
 				node.value._is64Bit = true;
-			if (node.kind === "UnaryExpr" && node.operand)
+				this.info.set64Bit(node.value, true);
+			}
+			if (node.kind === "UnaryExpr" && node.operand) {
 				node.operand._is64Bit = true;
-			if (node.kind === "ParenExpr" && node.expr) node.expr._is64Bit = true;
+				this.info.set64Bit(node.operand, true);
+			}
+			if (node.kind === "ParenExpr" && node.expr) {
+				node.expr._is64Bit = true;
+				this.info.set64Bit(node.expr, true);
+			}
 		}
 	},
 
@@ -989,6 +997,7 @@ export const assignabilityMethods = {
 		if (!node || typeof node !== "object" || !this.info.constOf(node)) return;
 		if (!isUntyped(source) || this._float32Base(target) !== "float32") return;
 		node._f32Const = true;
+		this.info.setF32Const(node, true);
 	},
 
 	_float32Base(t) {
@@ -1075,7 +1084,10 @@ export const assignabilityMethods = {
 		} else return;
 		if (this._constValue(e)) return;
 		this.info.setType(e, target);
-		if (is64BitInt(target)) e._is64Bit = true;
+		if (is64BitInt(target)) {
+			e._is64Bit = true;
+			this.info.set64Bit(e, true);
+		}
 	},
 
 	// The untyped left operand of a non-constant shift takes `target`;
@@ -1091,7 +1103,10 @@ export const assignabilityMethods = {
 				floatConstOf(Number(constIntValue(cconst))),
 			);
 		this.info.setType(left, target);
-		if (is64BitInt(target)) left._is64Bit = true;
+		if (is64BitInt(target)) {
+			left._is64Bit = true;
+			this.info.set64Bit(left, true);
+		}
 	},
 
 	// An untyped real constant flowing into a complex type becomes a complex
@@ -1133,7 +1148,10 @@ export const assignabilityMethods = {
 		)
 			return;
 		while (node.kind === "ParenExpr") node = node.expr;
-		for (let op = node; op; op = passedOperand(op)) op._goDest = true;
+		for (let op = node; op; op = passedOperand(op)) {
+			op._goDest = true;
+			this.info.setGoDest(op, true);
+		}
 	},
 
 	// The function literals among the arguments of a call to `fnType` that
@@ -1153,8 +1171,13 @@ export const assignabilityMethods = {
 	_tagComplex64Const(target, source, node) {
 		if (!node || typeof node !== "object") return;
 		if (!isComplex64(target) || !isUntyped(source)) return;
-		if (isComplex(source)) node._c64Const = true;
-		else if (this.info.constOf(node)) node._f32Const = true;
+		if (isComplex(source)) {
+			node._c64Const = true;
+			this.info.setC64Const(node, true);
+		} else if (this.info.constOf(node)) {
+			node._f32Const = true;
+			this.info.setF32Const(node, true);
+		}
 	},
 
 	// `operand` is the expression whose value flows in, when `node` (the

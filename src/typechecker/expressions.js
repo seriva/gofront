@@ -761,10 +761,14 @@ export const expressionCheckMethods = {
 	// JS.  A shift's operand never takes the type of its count.
 	_markUntyped64Operands(expr, lt, rt) {
 		if (expr.op === "<<" || expr.op === ">>") return;
-		if (is64BitInt(lt) && rt?.kind === "untyped" && expr.right)
+		if (is64BitInt(lt) && rt?.kind === "untyped" && expr.right) {
 			expr.right._is64Bit = true;
-		if (is64BitInt(rt) && lt?.kind === "untyped" && expr.left)
+			this.info.set64Bit(expr.right, true);
+		}
+		if (is64BitInt(rt) && lt?.kind === "untyped" && expr.left) {
 			expr.left._is64Bit = true;
+			this.info.set64Bit(expr.left, true);
+		}
 	},
 
 	// Go: map elements are not addressable, nor are fields and array elements
@@ -3726,7 +3730,10 @@ export const expressionCheckMethods = {
 					);
 				continue;
 			}
-			if (is64) arg._is64Bit = true;
+			if (is64) {
+				arg._is64Bit = true;
+				this.info.set64Bit(arg, true);
+			}
 			this.assertAssignable(elem, at[i], arg, "argument to append", arg, true);
 		}
 	},

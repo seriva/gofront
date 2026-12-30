@@ -2407,7 +2407,10 @@ export class CodeGen {
 					return `{ re: ${js}, im: 0 }`;
 				}
 			}
-			if (vt?.kind === "untyped" && (this._is64BitInt(vt) || v._is64Bit))
+			if (
+				vt?.kind === "untyped" &&
+				(this._is64BitInt(vt) || this.info?.is64Bit(this._infoNode(v)))
+			)
 				return this._const64Js(v, js);
 			return js;
 		});

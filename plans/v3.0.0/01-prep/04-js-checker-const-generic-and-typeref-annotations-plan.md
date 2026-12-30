@@ -112,7 +112,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -rhvE '^\s*(//|\*)' src/backend/ | grep -oE '\._(const|cconst|intConst|floatConst|constInt|constLen)\b|(^|[^.])\b_const\s*:' | wc -l` drops `40 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` in `src/backend/` and snapshot + `npm run check` pass
-- [ ] Task 4: Family 1B (`4` numeric-width names) — dual-write & migrate checker and JS backend (`16` writes + `12` reads, zero WASM)
+- [x] Task 4: Family 1B (`4` numeric-width names) — dual-write & migrate checker and JS backend (`16` writes + `12` reads, zero WASM)
   - Files: `src/typechecker/assignability.js`, `src/typechecker/constants.js`, `src/typechecker/expressions.js`, `src/typechecker/statements.js`, `src/backend/js/expressions.js`, `src/backend/js/index.js`
   - Spec:
     - Dual-write all `16` writes of `_c64Const`, `_f32Const`, `_is64Bit`, and `_goDest` (`assignability.js` 10, `constants.js` 2 incl. `this.info.setC64Const(node, false)` clear in `_realizeComplexNode`, `expressions.js` 3, `statements.js` 1) into `this.info` alongside temporary AST writes (dropped in Task 11).

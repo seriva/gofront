@@ -882,8 +882,10 @@ export const statementCheckMethods = {
 							this.info.typeOf(e),
 							e,
 						);
-					if (tagIs64 && this.info.typeOf(e)?.kind === "untyped")
+					if (tagIs64 && this.info.typeOf(e)?.kind === "untyped") {
 						e._is64Bit = true;
+						this.info.set64Bit(e, true);
+					}
 				}
 			}
 			// The clause's body is checked with its frame on top: a fallthrough

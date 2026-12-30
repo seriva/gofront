@@ -810,7 +810,8 @@ export const expressionGenMethods = {
 				const lit64 = cv ? this._gen64BitFoldedConst(expr, cv) : null;
 				if (lit64 !== null) return lit64;
 				if (
-					(this._is64BitInt(this._typeOf(expr)) || expr._is64Bit) &&
+					(this._is64BitInt(this._typeOf(expr)) ||
+						this.info?.is64Bit(this._infoNode(expr))) &&
 					expr.litKind === "INT"
 				)
 					return `${expr.value}n`;
@@ -826,7 +827,7 @@ export const expressionGenMethods = {
 				// declaration holds a Number, so emit the exact BigInt.
 				const cv = this.info?.constOf(this._infoNode(expr));
 				const lit64 =
-					expr._is64Bit &&
+					this.info?.is64Bit(this._infoNode(expr)) &&
 					cv &&
 					(this._typeOf(expr)?.kind === "untyped" ||
 						this._is64BitInt(this._typeOf(expr)))
@@ -877,7 +878,10 @@ export const expressionGenMethods = {
 	},
 
 	_gen64BitFoldedConst(expr, val) {
-		if (this._is64BitInt(this._typeOf(expr)) || expr._is64Bit) {
+		if (
+			this._is64BitInt(this._typeOf(expr)) ||
+			this.info?.is64Bit(this._infoNode(expr))
+		) {
 			const n = constIntValue(val);
 			if (n !== null) return n < 0n ? `(${n}n)` : `${n}n`;
 		}
@@ -891,7 +895,11 @@ export const expressionGenMethods = {
 	_const64Js(node, js, { fallbackBigInt = false } = {}) {
 		const n = constIntValue(this.info?.constOf(this._infoNode(node)));
 		if (n !== null) return n < 0n ? `(${n}n)` : `${n}n`;
-		if (node?._is64Bit || this._is64BitInt(this._typeOf(node))) return js;
+		if (
+			this.info?.is64Bit(this._infoNode(node)) ||
+			this._is64BitInt(this._typeOf(node))
+		)
+			return js;
 		return fallbackBigInt ? `BigInt(${js})` : js;
 	},
 
@@ -899,7 +907,11 @@ export const expressionGenMethods = {
 	// emitted as its float32 value, or null when that changes nothing.
 	_genFloat32Const(expr) {
 		const val = this.info?.constOf(this._infoNode(expr));
-		if (!expr._f32Const || !val || (val.k !== "FLOAT" && val.k !== "INT"))
+		if (
+			!this.info?.isF32Const(this._infoNode(expr)) ||
+			!val ||
+			(val.k !== "FLOAT" && val.k !== "INT")
+		)
 			return null;
 		const n = Number(val.v);
 		if (!Number.isFinite(n)) return null;
@@ -912,7 +924,7 @@ export const expressionGenMethods = {
 	// (`var c complex64 = 1 + 0.01i`) is emitted as its folded value with
 	// float32 components, or null when it cannot be folded here.
 	_genComplex64Const(expr) {
-		if (!expr._c64Const) return null;
+		if (!this.info?.isC64Const(this._infoNode(expr))) return null;
 		const c = complexConstParts(expr, 0, this.info, (n) => this._infoNode(n));
 		if (!c) return null;
 		const re = CONST_LITS.FLOAT(Math.fround(c[0]));
@@ -951,7 +963,7 @@ export const expressionGenMethods = {
 	_warnConstPrecision(val, expr) {
 		if (
 			this._is64BitInt(this._typeOf(expr)) ||
-			expr?._is64Bit ||
+			this.info?.is64Bit(this._infoNode(expr)) ||
 			this.info?.isFloatConst(this._infoNode(expr))
 		)
 			return;
@@ -1581,7 +1593,10 @@ export const expressionGenMethods = {
 			return inner;
 		}
 		const code = this.genExpr(expr.operand);
-		if (this._is64BitInt(this._typeOf(expr)) || expr._is64Bit) {
+		if (
+			this._is64BitInt(this._typeOf(expr)) ||
+			this.info?.is64Bit(this._infoNode(expr))
+		) {
 			const operandCode = this._const64Js(expr.operand, code);
 			if (op === "+") return operandCode;
 			const wrap = this._is64BitUnsigned(this._typeOf(expr))
@@ -1704,7 +1719,9 @@ export const expressionGenMethods = {
 			// holds a Number, so emit the exact BigInt (as for an Ident).
 			const cv = this.info?.constOf(this._infoNode(expr));
 			const lit64 =
-				expr._is64Bit && this._typeOf(expr)?.kind === "untyped" && cv
+				this.info?.is64Bit(this._infoNode(expr)) &&
+				this._typeOf(expr)?.kind === "untyped" &&
+				cv
 					? this._gen64BitFoldedConst(expr, cv)
 					: null;
 			return this._importedBoxRead(expr, lit64 ?? expr._stdName);
@@ -1757,7 +1774,7 @@ export const expressionGenMethods = {
 	_needsHostVariadicWrap(expr) {
 		const t = this._typeOf(expr);
 		return (
-			expr._goDest === true &&
+			this.info?.isGoDest(this._infoNode(expr)) === true &&
 			!this._nodeFlag("hvaWrapping", expr) &&
 			t?._hostFunc === true &&
 			t.variadic === true
@@ -1769,7 +1786,7 @@ export const expressionGenMethods = {
 	_needsHostSliceWrap(expr) {
 		const t = this._typeOf(expr);
 		return (
-			expr._goDest === true &&
+			this.info?.isGoDest(this._infoNode(expr)) === true &&
 			!this._nodeFlag("hvsWrapping", expr) &&
 			(t?.kind === "slice" || t?.kind === "array") &&
 			t.elem?._hostFunc === true &&
