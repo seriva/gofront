@@ -1,7 +1,9 @@
 // Slice-growth, map-len, integer-formatting and Builder gate (v2.3.0)
-// Times local-slice `append` at N and 2N and fails when the 2N/N time ratio
-// exceeds 3, so a quadratic growth path cannot come back. Times map insert
-// plus `len` the same way: `len` of a map that is being filled must stay O(1).
+// Times local-slice `append` against a plain `a.push(i)` loop at the same
+// length in this process and fails when it takes more than 3×, so a quadratic
+// growth path cannot come back. Times map insert plus `len` at N and 2N and
+// fails when the 2N/N time ratio exceeds 3: `len` of a map that is being filled
+// must stay O(1).
 // Times `strconv.Itoa` against a plain `String(i)` loop in this process and
 // fails when it takes more than 3×, so integer formatting cannot fall back to
 // the 64-bit digit path. Times `fmt.Sprint(int)` against `fmt.Sprint(int64)`
@@ -19,6 +21,7 @@ import assert from "node:assert";
 import { compile } from "../unit/helpers.js";
 
 const N = 10_000;
+const LOCAL_N = N * 2;
 const RATIO_LIMIT = 3;
 // fmt.Sprint(int) must run clearly faster than fmt.Sprint(int64), the
 // description a number operand falls back to; a fallback measures ~1.0.
@@ -168,8 +171,6 @@ const {
 // Warm up the JIT, then sanity-check that the loops really grow to n.
 // growField is checked and timed last: it allocates O(n²) bytes, and that
 // garbage would make the GC fire inside the Builder timing below.
-growLocal(1000);
-assert.strictEqual(growLocal(N * 2), N * 2, "growLocal lost elements");
 assert.strictEqual(
 	mapFill(1000),
 	(1000 * 1001) / 2,
@@ -246,15 +247,37 @@ assert(
 	`strings.Builder.Write took more than 3× byte-append: ratio ${builderWRatio.toFixed(2)} > ${RATIO_LIMIT}`,
 );
 
-const localN = bestOf(growLocal, N);
-const local2N = bestOf(growLocal, N * 2);
-const ratio = local2N / localN;
+// Local-slice append against a plain JS `a.push(i)` loop at the same length in
+// this process. Comparing `growLocal(2N)` against `growLocal(N)` trips on V8's
+// NewSpace -> LargeObjectSpace cliff (128 KB FixedArray, ~15k elements on
+// 64-bit Node without pointer compression), where even plain `a.push(i)` jumps
+// >3× between N=10k and 2N=20k. Timing both at LOCAL_N puts both on the same
+// side of every V8 heap threshold while keeping a quadratic regression orders
+// of magnitude above the 3× limit.
+function refPush(n) {
+	const a = [];
+	for (let i = 0; i < n; i++) a.push(i);
+	return a.length;
+}
+
+for (let w = 0; w < 3; w++) {
+	growLocal(1000);
+	refPush(1000);
+}
+assert.strictEqual(
+	growLocal(LOCAL_N),
+	refPush(LOCAL_N),
+	"growLocal length differs from a.push",
+);
+const refPushN = bestOf(refPush, LOCAL_N);
+const localN = bestOf(growLocal, LOCAL_N);
+const ratio = localN / refPushN;
 console.log(
-	`local-slice append: ${N}=${localN.toFixed(2)}ms ${N * 2}=${local2N.toFixed(2)}ms ratio=${ratio.toFixed(2)}`,
+	`local-slice append: ${LOCAL_N}=${localN.toFixed(2)}ms a.push=${refPushN.toFixed(2)}ms ratio=${ratio.toFixed(2)}`,
 );
 assert(
 	ratio <= RATIO_LIMIT,
-	`local-slice append grew super-linearly: 2N/N ratio ${ratio.toFixed(2)} > ${RATIO_LIMIT}`,
+	`local-slice append took more than 3× a.push: ratio ${ratio.toFixed(2)} > ${RATIO_LIMIT}`,
 );
 
 const mapN = bestOf(mapFill, N);
