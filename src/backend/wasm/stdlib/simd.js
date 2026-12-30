@@ -455,7 +455,8 @@ export class SimdEmitter {
 
 	_constIntValue(node) {
 		if (!node) return null;
-		if (typeof node._constInt === "number") return node._constInt;
+		const ci = this.info?.constIntOf(node);
+		if (typeof ci === "number") return ci;
 		if (node.kind === "BasicLit" && node.litKind === "INT") {
 			return Number(node.value);
 		}

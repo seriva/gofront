@@ -126,26 +126,27 @@ const reassignsChains = (lhs, stmt) =>
 // constants, and, when `vars` (a single-LHS statement without calls), unboxed
 // variables, with `len`/`cap` and arithmetic over those.  Any other index
 // is bound to a temporary first, so the write and the sync use one value.
-const isReusableIndex = (e, vars, isBoxed) => {
-	if (e?._const || e?.kind === "BasicLit") return true;
+const isReusableIndex = (e, vars, isBoxed, isConst) => {
+	if (isConst(e) || e?.kind === "BasicLit") return true;
 	switch (e?.kind) {
 		case "Ident":
 			return vars && !isBoxed(e);
 		case "ParenExpr":
-			return isReusableIndex(e.expr, vars, isBoxed);
+			return isReusableIndex(e.expr, vars, isBoxed, isConst);
 		case "UnaryExpr":
 			return (
 				(e.op === "-" || e.op === "+" || e.op === "^") &&
-				isReusableIndex(e.operand, vars, isBoxed)
+				isReusableIndex(e.operand, vars, isBoxed, isConst)
 			);
 		case "BinaryExpr":
 			return (
-				isReusableIndex(e.left, vars, isBoxed) &&
-				isReusableIndex(e.right, vars, isBoxed)
+				isReusableIndex(e.left, vars, isBoxed, isConst) &&
+				isReusableIndex(e.right, vars, isBoxed, isConst)
 			);
 		case "CallExpr":
 			return (
-				isLenCap(e) && e.args.every((a) => isReusableIndex(a, vars, isBoxed))
+				isLenCap(e) &&
+				e.args.every((a) => isReusableIndex(a, vars, isBoxed, isConst))
 			);
 		default:
 			return false;
@@ -820,7 +821,12 @@ export const statementGenMethods = {
 		const moved = reassignsChains(lhs, stmt);
 		const vars = lhs.length === 1 && !called;
 		const reusable = (e) =>
-			isReusableIndex(e.index, vars, (id) => this._isBoxed(id));
+			isReusableIndex(
+				e.index,
+				vars,
+				(id) => this._isBoxed(id),
+				(n) => Boolean(this.info?.constOf(this._infoNode(n))),
+			);
 		const out = [...targets].filter((e) => !inline || (!moved && reusable(e)));
 		const operands = called || moved;
 		if (!inline && (operands || out.some((e) => !reusable(e))))

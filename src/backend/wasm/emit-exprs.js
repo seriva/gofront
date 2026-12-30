@@ -307,7 +307,7 @@ export class ExprsEmitter {
 	}
 
 	_emitLocalConst(ident, targetWasmType) {
-		const lit = constLitFor(ident._const, targetWasmType);
+		const lit = constLitFor(this.info?.constOf(ident), targetWasmType);
 		if (!lit) return false;
 		this.setType(lit, this.typeOf(ident));
 		this.emitBasicLit(lit, targetWasmType);
@@ -317,8 +317,9 @@ export class ExprsEmitter {
 	_emitRawExpr(expr, targetWasmType = null) {
 		if (expr.kind === "BinaryExpr" || expr.kind === "UnaryExpr") {
 			// The checker's exact value (src/typechecker/const-fold.js) when it has one.
-			const folded = expr._const
-				? constLitFor(expr._const, targetWasmType)
+			const cv = this.info?.constOf(expr);
+			const folded = cv
+				? constLitFor(cv, targetWasmType)
 				: foldConstExpr(expr, (name) => this.mod.pkgConsts?.get(name));
 			if (folded) {
 				this.setType(folded, this.typeOf(expr));
@@ -330,7 +331,7 @@ export class ExprsEmitter {
 		// but reads as the checker's exact value, which adapts to the context.
 		if (
 			expr.kind === "Ident" &&
-			expr._const &&
+			this.info?.constOf(expr) &&
 			this.resolveLocal(expr) &&
 			this._emitLocalConst(expr, targetWasmType)
 		)
@@ -1663,14 +1664,15 @@ export class ExprsEmitter {
 	_emitFoldedIntConversion(expr, targetWasmType) {
 		if (expr.kind !== "TypeConversion" && expr.kind !== "CallExpr")
 			return false;
-		if (expr._const?.k !== "INT") return false;
+		const cv = this.info?.constOf(expr);
+		if (cv?.k !== "INT") return false;
 		if (
 			targetWasmType != null &&
 			targetWasmType !== "i32" &&
 			targetWasmType !== "i64"
 		)
 			return false;
-		const lit = constToLit(expr._const);
+		const lit = constToLit(cv);
 		this.setType(lit, this.typeOf(expr));
 		this.emitBasicLit(lit, targetWasmType);
 		return true;
@@ -1679,7 +1681,7 @@ export class ExprsEmitter {
 	// Float and complex conversions of constants (`float64(1 << 64)`,
 	// `complex128(1 << 63)`) emit the checker's exact folded value, which the
 	// operand path would wrap through the source's integer type first.
-	_emitFoldedFloatConversion(conv, toWType) {
+	_emitFoldedFloatConversion(conv, toWType, sourceNode = conv) {
 		const complexTarget = this._complexKindOfWType(toWType);
 		if (complexTarget) {
 			const c = conv._typedComplexConst;
@@ -1693,7 +1695,7 @@ export class ExprsEmitter {
 			return true;
 		}
 		if (toWType !== "f32" && toWType !== "f64") return false;
-		const v = conv._const;
+		const v = this.info?.constOf(sourceNode);
 		if (v?.k !== "INT" && v?.k !== "FLOAT") return false;
 		const lit = constToLit(v);
 		this.setType(lit, this.typeOf(conv));
@@ -3063,7 +3065,7 @@ export class ExprsEmitter {
 		this.releaseTemp(tmpVal, wType);
 	}
 
-	emitTypeConversion(conv) {
+	emitTypeConversion(conv, sourceNode = conv) {
 		const { targetType, expr } = conv;
 		const fromType = this.typeOf(expr) ?? this._resolveExprGoType(expr);
 		const fromWType = this.toWasmType(fromType);
@@ -3083,7 +3085,7 @@ export class ExprsEmitter {
 
 		// A constant converted to a float or complex type keeps the checker's
 		// exact value, as integer conversions already do.
-		if (this._emitFoldedFloatConversion(conv, toWType)) return;
+		if (this._emitFoldedFloatConversion(conv, toWType, sourceNode)) return;
 
 		this.emitExpr(expr, fromWType);
 

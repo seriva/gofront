@@ -611,7 +611,7 @@ export class StmtsEmitter {
 				return this._independentIdent(node, roots);
 			case "BinaryExpr":
 				if (
-					!node._const &&
+					!this.info?.constOf(node) &&
 					(node.op === "/" || node.op === "%") &&
 					!isFloat(this._exprGoType(node))
 				)
@@ -634,7 +634,7 @@ export class StmtsEmitter {
 	}
 
 	_independentIdent(node, roots) {
-		if (node._const) return true;
+		if (this.info?.constOf(node)) return true;
 		if (roots.has(node.name)) return false;
 		const local = this.resolveLocal(node);
 		return !!local && !local.isBoxed;
@@ -1551,7 +1551,7 @@ export class StmtsEmitter {
 	// binary logical operations (&& / ||) must run in lexical left-to-right
 	// order before later ordered operations (including RHS calls).
 	_isOrderedExprBoundary(node) {
-		if (!node || node._const) return false;
+		if (!node || this.info?.constOf(node)) return false;
 		if (node.kind === "CallExpr" && !node._isTypeConversion) return true;
 		if (node.kind === "UnaryExpr" && node.op === "<-") return true;
 		return node.kind === "BinaryExpr" && (node.op === "&&" || node.op === "||");
@@ -1606,7 +1606,8 @@ export class StmtsEmitter {
 	}
 
 	_exprMayPanic(node) {
-		if (!node || node._const || this._isOrderedExprBoundary(node)) return false;
+		if (!node || this.info?.constOf(node) || this._isOrderedExprBoundary(node))
+			return false;
 		if (ALWAYS_PANIC_EXPR_KINDS.has(node.kind)) return true;
 		if (node.kind === "UnaryExpr")
 			return node.op === "*" || this._exprMayPanic(node.operand);
@@ -1621,7 +1622,7 @@ export class StmtsEmitter {
 
 	_hoistOrderedSlot(parent, key, undo, names) {
 		const sub = parent[key];
-		if (!sub || sub._const) return;
+		if (!sub || this.info?.constOf(sub)) return;
 		if (this._isOrderedExprBoundary(sub)) {
 			const rawGoType = this._exprGoType(sub);
 			const goType =

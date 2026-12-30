@@ -436,7 +436,7 @@ const BUILTIN_GEN = {
 	append: (s, e) => s.genAppend(e),
 	len: (s, e) => s._genBuiltinLen(e),
 	cap: (s, e) => {
-		if (e._constLen != null) return s._genConstLen(e);
+		if (s.info?.constLenOf(s._infoNode(e)) != null) return s._genConstLen(e);
 		s.useHelper("slice");
 		return `__cap(${s.genExpr(e.args[0])}${s._typeParamArrayLenArg(e.args[0])})`;
 	},
@@ -602,24 +602,27 @@ const COMPLEX_CONST_OPS = {
 
 // The [re, im] value of an untyped complex constant expression built from
 // literals and named constants, or null.
-function complexConstParts(e, depth = 0) {
+function complexConstParts(e, depth = 0, info = null, resolveNode = (n) => n) {
 	if (!e || typeof e !== "object" || depth > 32) return null;
-	if (e.kind === "ParenExpr") return complexConstParts(e.expr, depth + 1);
+	if (e.kind === "ParenExpr")
+		return complexConstParts(e.expr, depth + 1, info, resolveNode);
 	// A named complex constant has no folded value: fold its initializer.
-	if (e._complexInit) return complexConstParts(e._complexInit, depth + 1);
+	if (e._complexInit)
+		return complexConstParts(e._complexInit, depth + 1, info, resolveNode);
 	if (e.kind === "ImagLit") return [0, Number(e.value)];
-	const val = e._const;
+	const val = info?.constOf(resolveNode(e));
 	if (val && (val.k === "FLOAT" || val.k === "INT")) return [Number(val.v), 0];
-	if (e.kind === "UnaryExpr") return complexConstNeg(e, depth);
+	if (e.kind === "UnaryExpr")
+		return complexConstNeg(e, depth, info, resolveNode);
 	const op = e.kind === "BinaryExpr" ? COMPLEX_CONST_OPS[e.op] : null;
-	const a = op && complexConstParts(e.left, depth + 1);
-	const b = a && complexConstParts(e.right, depth + 1);
+	const a = op && complexConstParts(e.left, depth + 1, info, resolveNode);
+	const b = a && complexConstParts(e.right, depth + 1, info, resolveNode);
 	return b ? op(a, b) : null;
 }
 
-function complexConstNeg(e, depth) {
+function complexConstNeg(e, depth, info, resolveNode) {
 	if (e.op !== "-" && e.op !== "+") return null;
-	const c = complexConstParts(e.operand, depth + 1);
+	const c = complexConstParts(e.operand, depth + 1, info, resolveNode);
 	return c && e.op === "-" ? [0 - c[0], 0 - c[1]] : c;
 }
 
@@ -801,22 +804,19 @@ export const expressionGenMethods = {
 		const folded = this._genFoldedConst(expr);
 		if (folded !== null) return folded;
 		switch (expr.kind) {
-			case "BasicLit":
+			case "BasicLit": {
 				if (expr.litKind === "STRING") return JSON.stringify(expr.value);
-				{
-					const lit64 = expr._const
-						? this._gen64BitFoldedConst(expr, expr._const)
-						: null;
-					if (lit64 !== null) return lit64;
-					if (
-						(this._is64BitInt(this._typeOf(expr)) || expr._is64Bit) &&
-						expr.litKind === "INT"
-					)
-						return `${expr.value}n`;
-				}
-				if (expr._const?.k === "INT")
-					this._warnConstPrecision(expr._const, expr);
+				const cv = this.info?.constOf(this._infoNode(expr));
+				const lit64 = cv ? this._gen64BitFoldedConst(expr, cv) : null;
+				if (lit64 !== null) return lit64;
+				if (
+					(this._is64BitInt(this._typeOf(expr)) || expr._is64Bit) &&
+					expr.litKind === "INT"
+				)
+					return `${expr.value}n`;
+				if (cv?.k === "INT") this._warnConstPrecision(cv, expr);
 				return expr.value; // int, float, bool, nil(null)
+			}
 			case "ImagLit":
 				return `{ re: 0, im: ${expr.value} }`;
 			case "Ident": {
@@ -824,12 +824,13 @@ export const expressionGenMethods = {
 					return this._boxedReadJs(expr);
 				// A named untyped constant used as an int64 operand: its
 				// declaration holds a Number, so emit the exact BigInt.
+				const cv = this.info?.constOf(this._infoNode(expr));
 				const lit64 =
 					expr._is64Bit &&
-					expr._const &&
+					cv &&
 					(this._typeOf(expr)?.kind === "untyped" ||
 						this._is64BitInt(this._typeOf(expr)))
-						? this._gen64BitFoldedConst(expr, expr._const)
+						? this._gen64BitFoldedConst(expr, cv)
 						: null;
 				return lit64 ?? expr.name;
 			}
@@ -888,7 +889,7 @@ export const expressionGenMethods = {
 	// declaration holds a Number); an operand already generated as a BigInt
 	// stays; anything else becomes `BigInt(js)` when `fallbackBigInt`.
 	_const64Js(node, js, { fallbackBigInt = false } = {}) {
-		const n = constIntValue(node?._const);
+		const n = constIntValue(this.info?.constOf(this._infoNode(node)));
 		if (n !== null) return n < 0n ? `(${n}n)` : `${n}n`;
 		if (node?._is64Bit || this._is64BitInt(this._typeOf(node))) return js;
 		return fallbackBigInt ? `BigInt(${js})` : js;
@@ -897,7 +898,7 @@ export const expressionGenMethods = {
 	// An untyped constant converted to float32 (`var c float32 = 0.01`) is
 	// emitted as its float32 value, or null when that changes nothing.
 	_genFloat32Const(expr) {
-		const val = expr._const;
+		const val = this.info?.constOf(this._infoNode(expr));
 		if (!expr._f32Const || !val || (val.k !== "FLOAT" && val.k !== "INT"))
 			return null;
 		const n = Number(val.v);
@@ -912,7 +913,7 @@ export const expressionGenMethods = {
 	// float32 components, or null when it cannot be folded here.
 	_genComplex64Const(expr) {
 		if (!expr._c64Const) return null;
-		const c = complexConstParts(expr);
+		const c = complexConstParts(expr, 0, this.info, (n) => this._infoNode(n));
 		if (!c) return null;
 		const re = CONST_LITS.FLOAT(Math.fround(c[0]));
 		const im = CONST_LITS.FLOAT(Math.fround(c[1]));
@@ -923,13 +924,14 @@ export const expressionGenMethods = {
 	// `1099511627776`), or null.  Integers outside ±2⁵³ emit the nearest
 	// Number and a precision warning.
 	_genFoldedConst(expr) {
-		const val = expr._const;
+		const val = this.info?.constOf(this._infoNode(expr));
 		if (!val) return null;
 		// Constant names emit themselves, but an integer use of one still warns
 		// (an integer constant declared in this package warned at its declaration).
 		if (expr.kind === "Ident" || expr.kind === "SelectorExpr") {
 			const declared = expr.kind === "Ident" && val.k === "INT";
-			if (expr._intConst && !declared) this._warnConstPrecision(val, expr);
+			if (this.info?.isIntConst(this._infoNode(expr)) && !declared)
+				this._warnConstPrecision(val, expr);
 			return null;
 		}
 		// A signed literal keeps its text unless that would round to -0
@@ -938,7 +940,8 @@ export const expressionGenMethods = {
 		if (!FOLDED_CONST_KINDS.has(expr.kind) || keepLit) return null;
 		const lit64 = this._gen64BitFoldedConst(expr, val);
 		if (lit64 !== null) return lit64;
-		if (val.k === "INT" || expr._intConst) this._warnConstPrecision(val, expr);
+		if (val.k === "INT" || this.info?.isIntConst(this._infoNode(expr)))
+			this._warnConstPrecision(val, expr);
 		return CONST_LITS[val.k]?.(val.v) ?? null;
 	},
 
@@ -949,7 +952,7 @@ export const expressionGenMethods = {
 		if (
 			this._is64BitInt(this._typeOf(expr)) ||
 			expr?._is64Bit ||
-			expr?._floatConst
+			this.info?.isFloatConst(this._infoNode(expr))
 		)
 			return;
 		const i = constIntValue(val);
@@ -1699,9 +1702,10 @@ export const expressionGenMethods = {
 		if (expr._stdName) {
 			// An untyped constant used as an int64 operand: its declaration
 			// holds a Number, so emit the exact BigInt (as for an Ident).
+			const cv = this.info?.constOf(this._infoNode(expr));
 			const lit64 =
-				expr._is64Bit && this._typeOf(expr)?.kind === "untyped" && expr._const
-					? this._gen64BitFoldedConst(expr, expr._const)
+				expr._is64Bit && this._typeOf(expr)?.kind === "untyped" && cv
+					? this._gen64BitFoldedConst(expr, cv)
 					: null;
 			return this._importedBoxRead(expr, lit64 ?? expr._stdName);
 		}
@@ -2786,7 +2790,9 @@ export const expressionGenMethods = {
 		// `b[:]`, `b[0:]` and `a[:]` have the operand's length and capacity:
 		// the result is the operand itself.  Other bounds make a view sharing
 		// the backing store (`__slice`, which checks the bounds against cap).
-		const zeroLow = !expr.low || Number(expr.low._const?.v) === 0;
+		const zeroLow =
+			!expr.low ||
+			Number(this.info?.constOf(this._infoNode(expr.low))?.v) === 0;
 		if (zeroLow && !expr.high && !expr.max) return base;
 		this.useHelper("slice");
 		// `x = x[lo:hi]` (see `_markSelfReslice`) copies a plain array when
@@ -3514,9 +3520,9 @@ export const expressionGenMethods = {
 	// not dereferenced).
 	_genConstLen(expr) {
 		const arg = expr.args[0];
-		if (arg && hasCallOrReceive(arg))
-			return `(${this.genExpr(arg)}, ${expr._constLen})`;
-		return String(expr._constLen);
+		const len = this.info?.constLenOf(this._infoNode(expr));
+		if (arg && hasCallOrReceive(arg)) return `(${this.genExpr(arg)}, ${len})`;
+		return String(len);
 	},
 
 	_isInterfaceType(t) {
@@ -3554,7 +3560,8 @@ export const expressionGenMethods = {
 	},
 
 	_genBuiltinLen(expr) {
-		if (expr._constLen != null) return this._genConstLen(expr);
+		if (this.info?.constLenOf(this._infoNode(expr)) != null)
+			return this._genConstLen(expr);
 		const arg = expr.args[0];
 		const t = this._typeOf(arg);
 		const wrapField = this._namedWrapperField(t, arg);

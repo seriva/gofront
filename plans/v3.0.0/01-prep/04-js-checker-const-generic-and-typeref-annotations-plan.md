@@ -99,7 +99,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `grep -hvE '^\s*(//|\*)' src/typechecker/assignability.js src/typechecker/constants.js src/typechecker/expressions.js src/typechecker/statements.js | grep -oE '\._(const|cconst|intConst|floatConst|constInt|constLen)\b(\s*=[^=])?' | grep -cvE '=\s*[^=]|=$'` drops `40 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`, `node test/unit/run.js compiler/side-tables-json.test.js`, and run both count checks above
   - Done when: both count checks print `0` and snapshot + `npm run check` pass
-- [ ] Task 3: Family 1A (`6` const/scalar names) — migrate `src/backend/js/` and `src/backend/wasm/` (`39` reads + `1` synth removal)
+- [x] Task 3: Family 1A (`6` const/scalar names) — migrate `src/backend/js/` and `src/backend/wasm/` (`39` reads + `1` synth removal)
   - Files: `src/backend/js/expressions.js`, `src/backend/js/statements.js`, `src/backend/wasm/emit-builtins.js`, `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/emit-stmts.js`, `src/backend/wasm/stdlib/simd.js`
   - Spec:
     - JS backend (`21` reads):
