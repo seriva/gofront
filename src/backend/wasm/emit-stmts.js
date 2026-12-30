@@ -153,7 +153,7 @@ export class StmtsEmitter {
 			for (let i = 0; i < names.length; i++) {
 				const name = names[i];
 				const r = rhsVals[i];
-				const rawType = spec.type ?? r?._type;
+				const rawType = spec.type ?? this.typeOf(r);
 				const wType = this.toWasmType(rawType);
 				// Evaluate the initializer before allocating the new local slot so
 				// shadowing declarations like `var y = y + 1` read the outer `y`.
@@ -198,7 +198,8 @@ export class StmtsEmitter {
 			lhsNodes.length === 2 &&
 			rhsNodes[0].kind === "IndexExpr" &&
 			isMapType(
-				rhsNodes[0].expr._type ?? this._resolveExprGoType(rhsNodes[0].expr),
+				this.typeOf(rhsNodes[0].expr) ??
+					this._resolveExprGoType(rhsNodes[0].expr),
 				this.mod.checker,
 			)
 		) {
@@ -209,7 +210,7 @@ export class StmtsEmitter {
 		if (
 			rhsNodes.length === 1 &&
 			lhsNodes.length > 1 &&
-			rhsNodes[0]._type?.kind === "tuple"
+			this.typeOf(rhsNodes[0])?.kind === "tuple"
 		) {
 			this._emitTupleDefine(lhsNodes, rhsNodes[0]);
 			return;
@@ -233,7 +234,7 @@ export class StmtsEmitter {
 			this._emitAssignSingle(l, r, "=");
 			return;
 		}
-		const goType = l._declType ?? r._type;
+		const goType = l._declType ?? this.typeOf(r);
 		const wType = this.toWasmType(goType);
 		// The value is computed before the new name exists: `x := x * 2`
 		// in an inner block reads the outer `x`.
@@ -254,7 +255,7 @@ export class StmtsEmitter {
 	// assigns each one to its target.  Used when a target is not a plain new
 	// local: an index, field or dereference, or a name redeclared by `:=`.
 	_emitTupleViaTemps(lhsNodes, rhsNode, assignOne, hoist) {
-		const tupleTypes = rhsNode._type.types;
+		const tupleTypes = this.typeOf(rhsNode).types;
 		// The call is a right-hand side: target operands run before it.
 		const hoisted = hoist ? this._hoistLhsOperands(lhsNodes, [rhsNode]) : null;
 		this.emitExpr(rhsNode);
@@ -265,7 +266,7 @@ export class StmtsEmitter {
 			const name = `__tup_tmp_${this.tempCounter++}`;
 			const idx = this.allocLocal(name, wType, goType, true);
 			this.pushInstruction({ op: "local.set", index: idx });
-			temps[i] = { kind: "Ident", name, _type: goType, _parTmp: true };
+			temps[i] = this.setType({ kind: "Ident", name, _parTmp: true }, goType);
 		}
 		hoisted?.materialize();
 		for (let i = 0; i < lhsNodes.length; i++) assignOne(lhsNodes[i], temps[i]);
@@ -278,7 +279,7 @@ export class StmtsEmitter {
 	}
 
 	_emitTupleDefine(lhsNodes, rhsNode) {
-		const tupleTypes = rhsNode._type.types;
+		const tupleTypes = this.typeOf(rhsNode).types;
 		if (
 			lhsNodes.some(
 				(l, i) =>
@@ -360,7 +361,8 @@ export class StmtsEmitter {
 			lhsNodes.length === 2 &&
 			rhsNodes[0].kind === "IndexExpr" &&
 			isMapType(
-				rhsNodes[0].expr._type ?? this._resolveExprGoType(rhsNodes[0].expr),
+				this.typeOf(rhsNodes[0].expr) ??
+					this._resolveExprGoType(rhsNodes[0].expr),
 				this.mod.checker,
 			)
 		) {
@@ -383,7 +385,7 @@ export class StmtsEmitter {
 		if (
 			rhsNodes.length === 1 &&
 			lhsNodes.length > 1 &&
-			rhsNodes[0]._type?.kind === "tuple"
+			this.typeOf(rhsNodes[0])?.kind === "tuple"
 		) {
 			this._emitTupleAssign(lhsNodes, rhsNodes[0], op);
 			return;
@@ -436,7 +438,7 @@ export class StmtsEmitter {
 				descendChains: false,
 				isConst: (n) => this._isConstOperand(n),
 				isAggregate: (n) => {
-					const t = n._type ?? this._resolveExprGoType(n);
+					const t = this.typeOf(n) ?? this._resolveExprGoType(n);
 					return this._isValueStruct(t) || this._isValueArray(t);
 				},
 			},
@@ -451,7 +453,7 @@ export class StmtsEmitter {
 		const deferred = [];
 		for (const { node, key } of binds) {
 			const operand = node[key];
-			const goType = operand._type ?? this._resolveExprGoType(operand);
+			const goType = this.typeOf(operand) ?? this._resolveExprGoType(operand);
 			const wType = this.toWasmType(goType);
 			const name = `__lhs_tmp_${this.tempCounter++}`;
 			const idx = this.allocLocal(name, wType, goType, true);
@@ -474,7 +476,7 @@ export class StmtsEmitter {
 			}
 			undo.push([node, key, operand]);
 			names.push(name);
-			node[key] = { kind: "Ident", name, _type: goType, _parTmp: true };
+			node[key] = this.setType({ kind: "Ident", name, _parTmp: true }, goType);
 		}
 		return {
 			hasDeferred: deferred.length > 0,
@@ -487,11 +489,7 @@ export class StmtsEmitter {
 					}
 					entry.base.emitAddr();
 					if (entry.copyKey)
-						this._emitCopyIfValue(
-							{ _type: entry.goType },
-							entry.goType,
-							entry.wType,
-						);
+						this._emitCopyIfValue(null, entry.goType, entry.wType);
 					this.pushInstruction({ op: "local.set", index: entry.idx });
 				}
 			},
@@ -529,7 +527,7 @@ export class StmtsEmitter {
 		);
 		return rhsNodes.map((r, i) => {
 			if (pure[i]) return r;
-			const goType = r._type ?? this._resolveExprGoType(r);
+			const goType = this.typeOf(r) ?? this._resolveExprGoType(r);
 			const wType = this.toWasmType(goType);
 			const name = `__par_tmp_${this.tempCounter++}`;
 			const idx = this.allocLocal(name, wType, goType, true);
@@ -542,13 +540,10 @@ export class StmtsEmitter {
 			const snapshot = inPlace && (isArr || this._isValueStruct(goType));
 			if (snapshot) this._emitCopyIfValue(r, goType, wType);
 			this.pushInstruction({ op: "local.set", index: idx });
-			return {
-				kind: "Ident",
-				name,
-				_type: goType,
-				_parTmp: true,
-				_freshArray: snapshot && isArr,
-			};
+			return this.setType(
+				{ kind: "Ident", name, _parTmp: true, _freshArray: snapshot && isArr },
+				goType,
+			);
 		});
 	}
 
@@ -562,11 +557,11 @@ export class StmtsEmitter {
 			return !!info?.isBoxed && this._isValueArray(info.goType);
 		}
 		if ((l.kind === "UnaryExpr" && l.op === "*") || l.kind === "StarExpr") {
-			const t = (l.operand ?? l.expr)?._type;
+			const t = this.typeOf(l.operand ?? l.expr);
 			return this._isValueArray(t?.base ?? t);
 		}
 		if (l.kind === "IndexExpr") {
-			const t = l.expr._type ?? this._resolveExprGoType(l.expr);
+			const t = this.typeOf(l.expr) ?? this._resolveExprGoType(l.expr);
 			return (
 				this._isValueArray(t) ||
 				(t?.kind === "pointer" && this._isValueArray(t.base))
@@ -578,14 +573,15 @@ export class StmtsEmitter {
 	// True when `l` is an array or struct target that a whole-value
 	// assignment writes in place (see `_needsStableStore`).
 	_isStableTarget(l) {
-		const t = l._type ?? this._resolveExprGoType(l);
+		const t = this.typeOf(l) ?? this._resolveExprGoType(l);
 		return this._needsStableStore(l, t);
 	}
 
 	// A literal, an untyped constant, or a name that is neither a local nor a
 	// global (a named constant or an imported package).
 	_isConstOperand(n) {
-		if (n.kind === "BasicLit" || n._type?.kind === "untyped") return true;
+		if (n.kind === "BasicLit" || this.typeOf(n)?.kind === "untyped")
+			return true;
 		return (
 			n.kind === "Ident" &&
 			!this.resolveLocal(n) &&
@@ -731,8 +727,8 @@ export class StmtsEmitter {
 			}
 			let localInfo = this.resolveLocal(l);
 			if (!localInfo && op === ":=") {
-				const wType = this.toWasmType(r._type);
-				this.allocLocal(l.name, wType, r._type);
+				const wType = this.toWasmType(this.typeOf(r));
+				this.allocLocal(l.name, wType, this.typeOf(r));
 				localInfo = this.locals.get(l.name);
 			}
 			this.emitStoreValue(l, r, localInfo, op);
@@ -994,8 +990,11 @@ export class StmtsEmitter {
 			emitValue(wType);
 			this.pushInstruction({ op: "local.set", index: idx });
 			this.emitStoreValue(
-				{ ...target, _type: valueGoType },
-				{ kind: "Ident", name: tmpName, _type: valueGoType, _fresh: true },
+				this.setType({ ...target }, valueGoType),
+				this.setType(
+					{ kind: "Ident", name: tmpName, _fresh: true },
+					valueGoType,
+				),
 				local,
 			);
 			this.locals.delete(tmpName);
@@ -1040,7 +1039,7 @@ export class StmtsEmitter {
 		emitValue(wType);
 		this.pushInstruction({ op: "local.set", index: idx });
 		this.emitExpr(
-			{ kind: "Ident", name, _type: goType, _parTmp: true },
+			this.setType({ kind: "Ident", name, _parTmp: true }, goType),
 			"anyref",
 		);
 		this.locals.delete(name);
@@ -1061,13 +1060,13 @@ export class StmtsEmitter {
 	// replaced by identifiers of the hidden locals.
 	_bindRangeAssignTargets(lhs) {
 		return lhs.map((node) => {
-			if (!node || node.kind === "Ident" || !node._type) return node;
+			if (!node || node.kind === "Ident" || !this.typeOf(node)) return node;
 			const name = `__rangetarget$${this.tempCounter++}`;
-			const wType = this.toWasmType(node._type);
-			this.allocLocal(name, wType, node._type, true);
+			const wType = this.toWasmType(this.typeOf(node));
+			this.allocLocal(name, wType, this.typeOf(node), true);
 			if (!this._pendingRangeTargets) this._pendingRangeTargets = [];
-			this._pendingRangeTargets.push({ node, name, goType: node._type });
-			return { kind: "Ident", name, _type: node._type };
+			this._pendingRangeTargets.push({ node, name, goType: this.typeOf(node) });
+			return this.setType({ kind: "Ident", name }, this.typeOf(node));
 		});
 	}
 
@@ -1077,7 +1076,7 @@ export class StmtsEmitter {
 		for (const { node, name, goType } of targets) {
 			this._emitAssignSingle(
 				node,
-				{ kind: "Ident", name, _type: goType, _parTmp: true },
+				this.setType({ kind: "Ident", name, _parTmp: true }, goType),
 				"=",
 			);
 			this.locals.delete(name);
@@ -1130,7 +1129,7 @@ export class StmtsEmitter {
 
 	_exprGoType(node) {
 		return (
-			node?._type ??
+			this.typeOf(node) ??
 			(node?.kind === "Ident" ? this.resolveLocal(node)?.goType : null) ??
 			this._resolveExprGoType(node)
 		);
@@ -1220,7 +1219,7 @@ export class StmtsEmitter {
 			return this._peelLhsDerefStep(cur);
 		if (cur.kind === "SelectorExpr") {
 			const isNs =
-				cur.expr?._isNamespace || cur.expr?._type?.kind === "namespace";
+				cur.expr?._isNamespace || this.typeOf(cur.expr)?.kind === "namespace";
 			const structInfo = !isNs ? this._resolveStructInfo(cur.expr) : null;
 			const path = structInfo
 				? this._resolveFieldPath(structInfo, cur.field)
@@ -1550,7 +1549,7 @@ export class StmtsEmitter {
 	}
 
 	_selectorMayPanic(node) {
-		if (node.expr?._isNamespace || node.expr?._type?.kind === "namespace")
+		if (node.expr?._isNamespace || this.typeOf(node.expr)?.kind === "namespace")
 			return false;
 		if (this._isPointerGoType(this._exprGoType(node.expr))) return true;
 		const structInfo = this._resolveStructInfo(node.expr);
@@ -1566,7 +1565,7 @@ export class StmtsEmitter {
 		const isCall = node.kind === "CallExpr";
 		const arg = isCall ? node.args?.[0] : node.expr;
 		const target = isCall
-			? (node._conversionTargetType ?? node._type)
+			? (node._conversionTargetType ?? this.typeOf(node))
 			: node.targetType;
 		return (
 			this._isSliceToArrayConversion(this._exprGoType(arg), target) ||
@@ -1621,7 +1620,10 @@ export class StmtsEmitter {
 			this.pushInstruction({ op: "local.set", index: idx });
 			undo.push([parent, key, sub]);
 			names.push(name);
-			parent[key] = { kind: "Ident", name, _type: goType, _parTmp: true };
+			parent[key] = this.setType(
+				{ kind: "Ident", name, _parTmp: true },
+				goType,
+			);
 			return;
 		}
 		this._hoistOrderedChildren(sub, undo, names);
@@ -1638,7 +1640,7 @@ export class StmtsEmitter {
 		if (
 			node.kind === "SelectorExpr" &&
 			!node.expr?._isNamespace &&
-			node.expr?._type?.kind !== "namespace"
+			this.typeOf(node.expr)?.kind !== "namespace"
 		) {
 			this._hoistOrderedSlot(node, "expr", undo, names);
 		} else if (
@@ -1992,7 +1994,7 @@ export class StmtsEmitter {
 			return;
 		}
 		const elemInfo = elemStruct
-			? this._resolveStructInfo({ _type: elemGoType })
+			? this._resolveStructInfoFromType(elemGoType)
 			: null;
 		const eType = arrInfo.elemWType;
 		const i = this.acquireTemp("i32");
@@ -2051,9 +2053,12 @@ export class StmtsEmitter {
 	// is shared with other holders instead of owned by a local variable.
 	_reachedThroughRef(l) {
 		const ptr = (e) =>
-			(e._type ?? this._resolveExprGoType(e))?.kind === "pointer";
+			(this.typeOf(e) ?? this._resolveExprGoType(e))?.kind === "pointer";
 		const slice = (e) =>
-			isSliceType(e._type ?? this._resolveExprGoType(e), this.mod.checker);
+			isSliceType(
+				this.typeOf(e) ?? this._resolveExprGoType(e),
+				this.mod.checker,
+			);
 		for (let e = l; e; ) {
 			if (e.kind === "ParenExpr") e = e.expr;
 			else if (e.kind === "SelectorExpr") {
@@ -2112,7 +2117,7 @@ export class StmtsEmitter {
 	// True when `l` is `xs[i]` on a slice (not an array or map).
 	_isSliceElemTarget(l) {
 		if (l.kind !== "IndexExpr") return false;
-		const t = l.expr._type ?? this._resolveExprGoType(l.expr);
+		const t = this.typeOf(l.expr) ?? this._resolveExprGoType(l.expr);
 		return isSliceType(t, this.mod.checker) && !this._sharedInfo(t);
 	}
 
@@ -2121,7 +2126,7 @@ export class StmtsEmitter {
 			this._emitArrayStoreInto(goType, r, emitDst, emitPreRhs);
 			return;
 		}
-		const info = this._resolveStructInfo({ _type: goType });
+		const info = this._resolveStructInfoFromType(goType);
 		const wType = this.toWasmType(goType);
 		const dst = this.acquireTemp(wType);
 		const src = this.acquireTemp(wType);
@@ -2169,7 +2174,7 @@ export class StmtsEmitter {
 				continue;
 			}
 			const inner = this._isValueStruct(gt)
-				? this._resolveStructInfo({ _type: gt })
+				? this._resolveStructInfoFromType(gt)
 				: null;
 			if (inner && !inner.isComplex) {
 				const d = this.acquireTemp(f.wType);
@@ -2288,7 +2293,7 @@ export class StmtsEmitter {
 			const dest = this.resolveLocal(l) ?? this.mod.resolveGlobal(l.name);
 			const checker = this.mod.checker;
 			return (
-				isInterfaceType(dest?.goType ?? l._type, checker) &&
+				isInterfaceType(dest?.goType ?? this.typeOf(l), checker) &&
 				!isInterfaceType(tupleTypes[i], checker)
 			);
 		});
@@ -2310,8 +2315,8 @@ export class StmtsEmitter {
 		if (
 			op === "=" &&
 			(lhsNodes.some((l) => !this._isPlainTupleTarget(l)) ||
-				this._needsTupleConversion(lhsNodes, rhsNode._type.types) ||
-				this._hasStableTupleTarget(lhsNodes, rhsNode._type.types))
+				this._needsTupleConversion(lhsNodes, this.typeOf(rhsNode).types) ||
+				this._hasStableTupleTarget(lhsNodes, this.typeOf(rhsNode).types))
 		) {
 			this._emitTupleViaTemps(
 				lhsNodes,
@@ -2321,7 +2326,7 @@ export class StmtsEmitter {
 			);
 			return;
 		}
-		const tupleTypes = rhsNode._type.types;
+		const tupleTypes = this.typeOf(rhsNode).types;
 		const dests = [];
 		for (let i = 0; i < lhsNodes.length; i++) {
 			const l = lhsNodes[i];
@@ -2370,7 +2375,7 @@ export class StmtsEmitter {
 		isDefine,
 		beforeStore = null,
 	) {
-		const targetGoType = assertExpr._type ?? assertExpr.type;
+		const targetGoType = this.typeOf(assertExpr) ?? assertExpr.type;
 		const targetWType = this.toWasmType(targetGoType);
 		const anyTmp = this.acquireTemp("anyref");
 		this.emitExpr(assertExpr.expr, "anyref");
@@ -2418,7 +2423,7 @@ export class StmtsEmitter {
 			isStructType(goType, this.mod.checker, this.mod) &&
 			!isPointerToStruct(goType, this.mod.checker, this.mod);
 		if (isStruct) {
-			const sInfo = this._resolveStructInfo({ _type: goType });
+			const sInfo = this._resolveStructInfoFromType(goType);
 			if (sInfo) this.emitCloneStruct(sInfo, wType);
 		} else if (
 			goType?.kind !== "pointer" &&
@@ -2441,7 +2446,7 @@ export class StmtsEmitter {
 		) {
 			// A struct read out of a map or an interface is a copy.
 			const info =
-				this._resolveStructInfo({ _type: goType }) ??
+				this._resolveStructInfoFromType(goType) ??
 				this.mod.getStructType(goType?.name);
 			if (info) this.emitCloneStruct(info, this.toWasmType(goType));
 		}
@@ -2487,7 +2492,7 @@ export class StmtsEmitter {
 			});
 			this._emitAssignSingle(
 				lhsNode,
-				{ kind: "Ident", name, _type: goType, _parTmp: true },
+				this.setType({ kind: "Ident", name, _parTmp: true }, goType),
 				"=",
 			);
 			this.locals.delete(name);
@@ -2505,12 +2510,10 @@ export class StmtsEmitter {
 					isParam: false,
 					isBoxed: false,
 				});
-				this._emitDefineSingle(lhsNode, {
-					kind: "Ident",
-					name,
-					_type: goType,
-					_parTmp: true,
-				});
+				this._emitDefineSingle(
+					lhsNode,
+					this.setType({ kind: "Ident", name }, goType),
+				);
 				this.locals.delete(name);
 				return;
 			}
@@ -2549,7 +2552,7 @@ export class StmtsEmitter {
 
 	_emitCommaOkMapIndex(valLhs, okLhs, indexExpr, isDefine, beforeStore = null) {
 		const baseNode = indexExpr.expr;
-		const baseType = baseNode._type ?? this._resolveExprGoType(baseNode);
+		const baseType = this.typeOf(baseNode) ?? this._resolveExprGoType(baseNode);
 		const { keyType, valType } = getMapKeyValTypes(baseType, this.mod.checker);
 		const mapInfo = this.mod.getMapType(keyType, valType);
 
@@ -2597,7 +2600,7 @@ export class StmtsEmitter {
 	_structInfoOfType(goType) {
 		return (
 			this.mod.getStructType(this._structNameOf(goType)) ??
-			this._resolveStructInfo({ _type: goType })
+			this._resolveStructInfoFromType(goType)
 		);
 	}
 
@@ -2857,16 +2860,16 @@ export class StmtsEmitter {
 		// the target (a call that changes `x` is seen).  The call's value is
 		// bound before the target is read.
 		let release = null;
-		if (hasCallOrReceive([r]) && r._type) {
+		if (hasCallOrReceive([r]) && this.typeOf(r)) {
 			const hoisted = this._hoistLhsOperands([l], [r], true);
-			const goType = r._type;
+			const goType = this.typeOf(r);
 			const wType = this.toWasmType(goType);
 			const name = `__cmp_tmp_${this.tempCounter++}`;
 			const idx = this.allocLocal(name, wType, goType, true);
 			this.emitExpr(r, wType);
 			this.pushInstruction({ op: "local.set", index: idx });
 			hoisted?.materialize();
-			r = { kind: "Ident", name, _type: goType, _parTmp: true };
+			r = this.setType({ kind: "Ident", name, _parTmp: true }, goType);
 			release = () => {
 				hoisted?.release();
 				this.locals.delete(name);
@@ -2880,15 +2883,12 @@ export class StmtsEmitter {
 	}
 
 	_emitCompoundAssignBound(l, r, baseOp) {
-		if (isComplex(l._type)) {
-			const synthBinary = {
-				kind: "BinaryExpr",
-				op: baseOp,
-				left: l,
-				right: r,
-				_type: l._type,
-			};
-			const is64 = isComplex64(l._type);
+		if (isComplex(this.typeOf(l))) {
+			const synthBinary = this.setType(
+				{ kind: "BinaryExpr", op: baseOp, left: l, right: r },
+				this.typeOf(l),
+			);
+			const is64 = isComplex64(this.typeOf(l));
 			const info = this.mod.getComplexType(is64 ? "complex64" : "complex128");
 			const cWType = refType(info.typeIndex, info.name);
 			if (l.kind === "Ident") {
@@ -2989,7 +2989,7 @@ export class StmtsEmitter {
 			}
 			const lastStep = path[path.length - 1];
 			const targetType = lastStep.field.wType;
-			const baseWType = this.toWasmType(l.expr._type);
+			const baseWType = this.toWasmType(this.typeOf(l.expr));
 			const holderWType = this._fieldHolderWType(path, baseWType);
 
 			const baseTmp = this.acquireTemp(holderWType);
@@ -3011,7 +3011,7 @@ export class StmtsEmitter {
 				lget(baseTmp),
 				structGet(lastStep.structInfo.typeIndex, lastStep.fieldIndex),
 			);
-			emitStep(targetType, l._type);
+			emitStep(targetType, this.typeOf(l));
 
 			this.pushInstruction({
 				op: "struct.set",
@@ -3024,7 +3024,8 @@ export class StmtsEmitter {
 
 		if (l.kind === "IndexExpr") {
 			const baseNode = l.expr;
-			const baseType = baseNode._type ?? this._resolveExprGoType(baseNode);
+			const baseType =
+				this.typeOf(baseNode) ?? this._resolveExprGoType(baseNode);
 			if (isMapType(baseType, this.mod.checker)) {
 				const { keyType, valType } = getMapKeyValTypes(
 					baseType,
@@ -3108,7 +3109,7 @@ export class StmtsEmitter {
 		if ((l.kind === "UnaryExpr" && l.op === "*") || l.kind === "StarExpr") {
 			const operand = l.operand ?? l.expr;
 			const operandGoType =
-				operand._type ??
+				this.typeOf(operand) ??
 				(operand.kind === "Ident"
 					? this.resolveLocal(operand)?.goType
 					: null) ??
@@ -3132,7 +3133,7 @@ export class StmtsEmitter {
 					refCast(box.typeIndex, box.name),
 					structGet(box.typeIndex, 0, box.name),
 				);
-				emitStep(targetType, l._type ?? baseGoType);
+				emitStep(targetType, this.typeOf(l) ?? baseGoType);
 				this.pushInstruction({
 					op: "struct.set",
 					typeIndex: box.typeIndex,
@@ -3159,7 +3160,7 @@ export class StmtsEmitter {
 				lget(localInfo.index),
 				structGet(boxInfo.typeIndex, 0),
 			);
-			emitStep(targetType, l._type);
+			emitStep(targetType, this.typeOf(l));
 			this.pushInstruction({
 				op: "struct.set",
 				typeIndex: boxInfo.typeIndex,
@@ -3176,7 +3177,7 @@ export class StmtsEmitter {
 			this.pushInstruction({ op: "global.get", index: globalInfo.index });
 		}
 
-		emitStep(targetType, l._type);
+		emitStep(targetType, this.typeOf(l));
 
 		if (localInfo) {
 			this.pushInstruction({ op: "local.set", index: localInfo.index });
@@ -3251,7 +3252,7 @@ export class StmtsEmitter {
 			? this._bindRangeAssignTargets(stmt.init.lhs)
 			: (stmt.init?.lhs ?? []);
 		const iterExpr = rangeExpr.expr;
-		const iterType = iterExpr._type;
+		const iterType = this.typeOf(iterExpr);
 
 		// `for i := range` shadows any outer `i`; restore the outer binding afterwards.
 		const shadowed = isAssign
@@ -3304,7 +3305,7 @@ export class StmtsEmitter {
 		// other count counts in an i32, unsigned when it is a uint32.
 		const wideCount =
 			!this._isI32IndexExpr(iterExpr) &&
-			this.toWasmType(iterExpr._type) === "i64";
+			this.toWasmType(this.typeOf(iterExpr)) === "i64";
 		const cWType = wideCount ? "i64" : "i32";
 		const unsignedCount = wideCount
 			? !isSigned(idxGoType)
@@ -3803,7 +3804,7 @@ export class StmtsEmitter {
 						isStructType(elemGoType, this.mod.checker, this.mod) &&
 						!isPointerToStruct(elemGoType, this.mod.checker, this.mod)
 					) {
-						const sInfo = this._resolveStructInfo({ _type: elemGoType });
+						const sInfo = this._resolveStructInfoFromType(elemGoType);
 						if (sInfo) {
 							this.emitCloneStruct(sInfo, arrInfo.elemWType);
 						}
@@ -3849,7 +3850,7 @@ export class StmtsEmitter {
 	_emitIteratorRange(stmt, rangeExpr) {
 		const funcLit = getOrCreateIteratorFuncLit(stmt, undefined, this.mod.info);
 		const iterExpr = rangeExpr.expr;
-		const iterType = this._resolveExprGoType(iterExpr) ?? iterExpr._type;
+		const iterType = this._resolveExprGoType(iterExpr) ?? this.typeOf(iterExpr);
 		const iterInfo = this.mod.getClosureType(iterType);
 		const iterWType = refType(iterInfo.typeIndex);
 
@@ -3859,7 +3860,9 @@ export class StmtsEmitter {
 		this.emitExpr(iterExpr, iterWType);
 		this.pushInstruction({ op: "local.set", index: iterTmp });
 
-		const yieldClosureInfo = this.mod.getClosureType(funcLit._type ?? funcLit);
+		const yieldClosureInfo = this.mod.getClosureType(
+			this.typeOf(funcLit) ?? funcLit,
+		);
 		const yieldClosureWType = refType(yieldClosureInfo.typeIndex);
 		const yieldTmp = this.acquireTemp(yieldClosureWType);
 		this.emitFuncLit(funcLit);
@@ -4021,7 +4024,7 @@ export class StmtsEmitter {
 				if (isArrayType(goType, this.mod.checker)) {
 					this.emitCopyArray(goType);
 				} else if (isStructType(goType, this.mod.checker, this.mod)) {
-					const sInfo = this._resolveStructInfo({ _type: goType });
+					const sInfo = this._resolveStructInfoFromType(goType);
 					if (sInfo) this.emitCloneStruct(sInfo, wType);
 				}
 			};
@@ -4060,7 +4063,7 @@ export class StmtsEmitter {
 		if (initRhs.kind === "BasicLit" && initRhs.litKind === "INT") {
 			const val = BigInt(initRhs.value);
 			if (val >= 0n && val < 2147483648n) initOk = true;
-		} else if (this.toWasmType(initRhs._type) === "i32") {
+		} else if (this.toWasmType(this.typeOf(initRhs)) === "i32") {
 			initOk = true;
 		}
 		if (!initOk) return null;
@@ -4134,7 +4137,7 @@ export class StmtsEmitter {
 					if (val >= 0n && val < 2147483648n) return right;
 					return null;
 				}
-				if (this.toWasmType(right?._type) === "i32") {
+				if (this.toWasmType(this.typeOf(right)) === "i32") {
 					return right;
 				}
 				return null;
@@ -4229,7 +4232,7 @@ export class StmtsEmitter {
 		let tagWType = null;
 		let tagTmp = -1;
 		if (stmt.tag) {
-			tagGoType = stmt.tag._type ?? this._resolveExprGoType(stmt.tag);
+			tagGoType = this.typeOf(stmt.tag) ?? this._resolveExprGoType(stmt.tag);
 			tagWType = this.toWasmType(tagGoType);
 			tagTmp = this.acquireTemp(tagWType);
 			this.emitExpr(stmt.tag, tagWType);
@@ -4270,7 +4273,7 @@ export class StmtsEmitter {
 		for (let j = 0; j < vals.length; j++) {
 			if (
 				stmt.tag &&
-				isInterfaceType(vals[j]._type, this.mod.checker) &&
+				isInterfaceType(this.typeOf(vals[j]), this.mod.checker) &&
 				!isInterfaceType(tagGoType, this.mod.checker)
 			) {
 				// `case v:` with an interface `v` against a concrete tag compares
@@ -4279,7 +4282,7 @@ export class StmtsEmitter {
 				const idx = this.allocLocal(name, tagWType, tagGoType, true);
 				this.ops(lget(tagTmp), lset(idx));
 				this.emitExpr(
-					{ kind: "Ident", name, _type: tagGoType, _parTmp: true },
+					this.setType({ kind: "Ident", name, _parTmp: true }, tagGoType),
 					"anyref",
 				);
 				this.locals.delete(name);
@@ -4292,7 +4295,7 @@ export class StmtsEmitter {
 				const tagStructInfo =
 					isStructType(tagGoType, this.mod.checker, this.mod) &&
 					!isPointerToStruct(tagGoType, this.mod.checker, this.mod)
-						? (this._resolveStructInfo({ _type: tagGoType }) ??
+						? (this._resolveStructInfoFromType(tagGoType) ??
 							this.mod.getStructType(
 								tagGoType?.name ??
 									(tagGoType?.kind === "named" ? tagGoType.name : null),
@@ -4306,10 +4309,13 @@ export class StmtsEmitter {
 					this.emitExpr(vals[j], tagWType);
 					this._emitElemEq(tagGoType, tagWType);
 				}
-			} else if (isInterfaceType(vals[j]._type, this.mod.checker)) {
+			} else if (isInterfaceType(this.typeOf(vals[j]), this.mod.checker)) {
 				// `case v:` of a tagless switch is `true == v`.
 				this.emitExpr(
-					{ kind: "BasicLit", litKind: "BOOL", value: "true", _type: BOOL },
+					this.setType(
+						{ kind: "BasicLit", litKind: "BOOL", value: "true" },
+						BOOL,
+					),
 					"anyref",
 				);
 				this.emitExpr(vals[j], "anyref");
@@ -4354,7 +4360,7 @@ export class StmtsEmitter {
 		let tagWType = null;
 		let tagTmp = -1;
 		if (stmt.tag) {
-			tagGoType = stmt.tag._type ?? this._resolveExprGoType(stmt.tag);
+			tagGoType = this.typeOf(stmt.tag) ?? this._resolveExprGoType(stmt.tag);
 			tagWType = this.toWasmType(tagGoType);
 			tagTmp = this.acquireTemp(tagWType);
 			this.emitExpr(stmt.tag, tagWType);
@@ -4423,7 +4429,7 @@ export class StmtsEmitter {
 			const types = getCaseTypes(c);
 			for (let i = 0; i < types.length; i++) {
 				this.pushInstruction({ op: "local.get", index: tswTmp });
-				this._emitTypeTest(types[i]._type ?? types[i]);
+				this._emitTypeTest(this.typeOf(types[i]) ?? types[i]);
 				if (i > 0) {
 					this.pushInstruction("i32.or");
 				}
@@ -4435,11 +4441,11 @@ export class StmtsEmitter {
 				// `case nil` binds the switch expression's own (null) value.
 				const isNilCase =
 					types.length === 1 &&
-					(types[0].name === "nil" || types[0]._type?.name === "nil");
+					(types[0].name === "nil" || this.typeOf(types[0])?.name === "nil");
 				const targetGoType = isNilCase
-					? (stmt.expr._type ?? { kind: "basic", name: "any" })
+					? (this.typeOf(stmt.expr) ?? { kind: "basic", name: "any" })
 					: types.length === 1
-						? (types[0]._type ?? this._resolveTestTarget(types[0]))
+						? (this.typeOf(types[0]) ?? this._resolveTestTarget(types[0]))
 						: { kind: "basic", name: "any" };
 				const targetWType = this.toWasmType(targetGoType);
 				const assignLocal = this.allocLocal(
@@ -4644,7 +4650,7 @@ export class StmtsEmitter {
 			for (let i = 0; i < values.length; i++) {
 				const val = values[i];
 				const nr = rootNamed[i];
-				const targetWType = this.toWasmType(nr?.type ?? val._type);
+				const targetWType = this.toWasmType(nr?.type ?? this.typeOf(val));
 				this.emitExpr(val, targetWType);
 				this._emitCopyReturnValue(val, targetWType);
 				const tmp = this.acquireTemp(targetWType);
@@ -4773,7 +4779,7 @@ export class StmtsEmitter {
 	// again by its own type would treat the box as the struct.
 	_emitCopyReturnValue(val, targetWType) {
 		if (targetWType === "anyref") return;
-		this._emitCopyIfValue(val, val._type, targetWType);
+		this._emitCopyIfValue(val, this.typeOf(val), targetWType);
 	}
 
 	_assignToNamedReturnVar(nr) {
@@ -4802,7 +4808,7 @@ export class StmtsEmitter {
 
 	emitExprStmt(stmt) {
 		this.emitExpr(stmt.expr);
-		const goType = stmt.expr._type;
+		const goType = this.typeOf(stmt.expr);
 		if (!goType || goType.name === "void") return;
 		if (goType.kind === "tuple" || goType.kind === "TupleType") {
 			for (const _ of goType.types ?? []) {

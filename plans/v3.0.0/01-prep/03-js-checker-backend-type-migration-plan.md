@@ -133,7 +133,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -hvE '^\s*(//|\*)' src/backend/wasm/emit-builtins.js src/backend/wasm/emit-shared.js src/backend/wasm/stdlib/simd.js | grep -oE '\._type\b|(^|[^.])\b_type\s*:' | wc -l` drops `45 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` across these `3` files and snapshot + `npm run check` pass
-- [ ] Task 6: Migrate `src/backend/wasm/emit-stmts.js` (`65` `._type` reads + `25` `_type:` synthetics)
+- [x] Task 6: Migrate `src/backend/wasm/emit-stmts.js` (`65` `._type` reads + `25` `_type:` synthetics)
   - Files: `src/backend/wasm/emit-stmts.js`
   - Spec:
     - Run the verified throwaway transform script (6 edge-case assertions; delete before committing) to rewrite all `65` `._type` reads to `this.typeOf(...)` (anchor: parenthesized receiver `(l.operand ?? l.expr)?._type` → `this.typeOf(l.operand ?? l.expr)`).
