@@ -568,7 +568,6 @@ export const assignabilityMethods = {
 				// constant.
 				if (countExpr._cconst)
 					this._realizeComplexNode(countExpr, floatConstOf(Number(n)));
-				countExpr._type = UNTYPED_INT;
 				this.info.setType(countExpr, UNTYPED_INT);
 			}
 			return;
@@ -1071,7 +1070,6 @@ export const assignabilityMethods = {
 			} else if (!isShift) this._retypeShiftTree(e.right, target);
 		} else return;
 		if (this._constValue(e)) return;
-		e._type = target;
 		this.info.setType(e, target);
 		if (is64BitInt(target)) e._is64Bit = true;
 	},
@@ -1087,7 +1085,6 @@ export const assignabilityMethods = {
 				left,
 				floatConstOf(Number(constIntValue(left._cconst))),
 			);
-		left._type = target;
 		this.info.setType(left, target);
 		if (is64BitInt(target)) left._is64Bit = true;
 	},
@@ -1786,7 +1783,6 @@ export const assignabilityMethods = {
 			kind: "TypeConversion",
 			targetType: typeNode,
 			expr: inner,
-			_type: target,
 			_implicitStructConv: true,
 			_line: inner._line,
 			_col: inner._col,

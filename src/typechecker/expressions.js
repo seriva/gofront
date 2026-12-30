@@ -287,7 +287,6 @@ export const expressionCheckMethods = {
 		let t = this._checkExpr(expr, scope);
 		if (t?.kind === "generic" && !expr._genericOk)
 			t = this._genericValueError(expr);
-		expr._type = t;
 		this.info.setType(expr, t);
 		this._noteConst(expr, scope);
 		return t;
@@ -1287,7 +1286,6 @@ export const expressionCheckMethods = {
 		if (base.kind !== "Ident" || base.name !== "error") return false;
 		if (scope?.lookupObject("error")?.kind !== "builtin") return false;
 		base._isTypeRef = true;
-		base._type = ERROR;
 		this.info.setType(base, ERROR);
 		return true;
 	},
@@ -1949,7 +1947,6 @@ export const expressionCheckMethods = {
 			const under = this._deepUnderlying(core.base);
 			if (under?.kind !== "array") return t;
 			holder[key] = { kind: "UnaryExpr", op: "*", operand: holder[key] };
-			holder[key]._type = core.base;
 			this.info.setType(holder[key], core.base);
 			holder[key]._implicitDeref = true;
 			return core.base;
@@ -1962,7 +1959,6 @@ export const expressionCheckMethods = {
 		const under = this._deepUnderlying(base);
 		if (under?.kind !== "array") return t;
 		holder[key] = { kind: "UnaryExpr", op: "*", operand: holder[key] };
-		holder[key]._type = ptr.base;
 		this.info.setType(holder[key], ptr.base);
 		holder[key]._implicitDeref = true;
 		return ptr.base;
@@ -3088,7 +3084,6 @@ export const expressionCheckMethods = {
 					name: text,
 					line: only.line,
 					col: only.col,
-					_type: t,
 				};
 				this.info.setType(ident, t);
 				return ident;
@@ -4065,7 +4060,6 @@ export const expressionCheckMethods = {
 		for (const elem of expr.elems) {
 			if (elem.kind === "CompositeLit" && elem.typeExpr === null) {
 				const et = this.checkCompositeLit(elem, scope, base.elem);
-				elem._type = et;
 				this.info.setType(elem, et);
 			} else if (elem.kind === "KeyValueExpr") {
 				if (
@@ -4073,7 +4067,6 @@ export const expressionCheckMethods = {
 					elem.value.typeExpr === null
 				) {
 					const vt = this.checkCompositeLit(elem.value, scope, base.elem);
-					elem.value._type = vt;
 					this.info.setType(elem.value, vt);
 				} else {
 					const vt = this.checkExpr(elem.value, scope);
@@ -4120,7 +4113,6 @@ export const expressionCheckMethods = {
 				let kt;
 				if (elem.key.kind === "CompositeLit" && elem.key.typeExpr === null) {
 					kt = this.checkCompositeLit(elem.key, scope, base.key);
-					elem.key._type = kt;
 					this.info.setType(elem.key, kt);
 				} else {
 					kt = this.checkExpr(elem.key, scope);
@@ -4132,7 +4124,6 @@ export const expressionCheckMethods = {
 					elem.value.typeExpr === null
 				) {
 					vt = this.checkCompositeLit(elem.value, scope, base.value);
-					elem.value._type = vt;
 					this.info.setType(elem.value, vt);
 				} else {
 					vt = this.checkExpr(elem.value, scope);

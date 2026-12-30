@@ -50,11 +50,10 @@ function programFile(program) {
 
 // One node's parity payload: its kind, its type printed the way Go prints it,
 // and its constant value, when it has them.  The type comes from the
-// package's `Info` side table when one is given, falling back to the node's
-// own `_type` annotation (the fallback drops in 01-prep/03 Task 9).
+// package's `Info` side table.
 function nodePayload(node, info) {
 	const payload = { kind: node.kind };
-	const type = info?.typeOf(node) ?? node._type;
+	const type = info?.typeOf(node);
 	if (type !== undefined && type !== null) {
 		payload.type = typeStr(type);
 	}

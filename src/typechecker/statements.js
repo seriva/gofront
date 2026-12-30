@@ -1112,7 +1112,6 @@ export const statementCheckMethods = {
 		const resolved = this.resolveTypeNode(t, scope);
 		const u = this.resolveType(this._deepUnderlying(resolved));
 		if (u?.kind === "interface") {
-			t._type = resolved;
 			this.info.setType(t, resolved);
 		}
 	},

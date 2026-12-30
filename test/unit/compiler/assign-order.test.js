@@ -26,19 +26,20 @@ function firstAssign(body) {
 	return { stmt, checker };
 }
 
-const isConst = (n) => n.kind === "BasicLit" || n._type?.kind === "untyped";
-const isAggregate = (n) =>
-	n._type?.kind === "struct" ||
-	n._type?.kind === "array" ||
-	n._type?.underlying?.kind === "struct";
-
 function binds(body, opts = {}) {
 	const { stmt, checker } = firstAssign(body);
+	const info = checker.info;
+	const isConst = (n) =>
+		n.kind === "BasicLit" || info.typeOf(n)?.kind === "untyped";
+	const isAggregate = (n) =>
+		info.typeOf(n)?.kind === "struct" ||
+		info.typeOf(n)?.kind === "array" ||
+		info.typeOf(n)?.underlying?.kind === "struct";
 	return lhsOperandBinds(
 		stmt.lhs,
 		stmt.rhs,
 		{ isConst, isAggregate, ...opts },
-		checker.info,
+		info,
 	);
 }
 
