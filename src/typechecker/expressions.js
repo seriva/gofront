@@ -1970,8 +1970,9 @@ export const expressionCheckMethods = {
 	_checkIntegerConstOperand(operand, what, scope) {
 		// An integral complex constant is its real part: the backends must see
 		// a real number.
-		if (operand?._cconst && constIntValue(operand._cconst) !== null)
-			this._realizeComplexNode(operand, realOfConst(operand._cconst));
+		const cconst = this.info.cconstOf(operand);
+		if (cconst && constIntValue(cconst) !== null)
+			this._realizeComplexNode(operand, realOfConst(cconst));
 		const kind = this._nonIntegerConst(operand, scope);
 		if (kind) {
 			this.err(
@@ -2145,7 +2146,7 @@ export const expressionCheckMethods = {
 	// with no imaginary part (`int(1 + 0i)`, reported when it does not fit);
 	// any other complex value needs `real()` or `imag()`.
 	_rejectComplexToReal(srcType, targetType, expr, node) {
-		if (srcType?.kind === "untyped" && node?._cconst) {
+		if (srcType?.kind === "untyped" && this.info.cconstOf(node)) {
 			this._complexConstUnfit(targetType, node, null, true);
 			return;
 		}
@@ -2226,7 +2227,7 @@ export const expressionCheckMethods = {
 
 	// An untyped constant with a fractional part converting to an integer type.
 	_truncatesToInteger(srcType, targetType, operand) {
-		const v = operand?._const;
+		const v = this.info.constOf(operand);
 		return (
 			srcType?.kind === "untyped" &&
 			v != null &&
@@ -3537,7 +3538,10 @@ export const expressionCheckMethods = {
 			const arg = expr.args[i];
 			if (!arg) continue;
 			const idx = this._constIntValue(arg, scope);
-			if (idx !== null) arg._constInt = idx;
+			if (idx !== null) {
+				arg._constInt = idx;
+				this.info.setConstInt(arg, idx);
+			}
 			if (idx === null || idx < 0 || idx > m.max) {
 				this.err(
 					`lane index must be a constant integer in range [0, ${m.max}]`,
@@ -3748,6 +3752,7 @@ export const expressionCheckMethods = {
 		const size = this._constLenFromType(argTypes[0]);
 		if (size != null) {
 			expr._constLen = size;
+			this.info.setConstLen(expr, size);
 			// The operand is not dereferenced: a nil `*[N]T` has length N.
 			if (expr.args.length === 1) expr.args[0] = operand;
 		}
@@ -3771,7 +3776,7 @@ export const expressionCheckMethods = {
 		// `complex(1 + 0i, 0)`: an integral complex constant is a real part.
 		const [crt, cit] = argTypes.map((t, i) =>
 			t?.kind === "untyped" &&
-			expr.args[i]?._cconst &&
+			this.info.cconstOf(expr.args[i]) &&
 			!this._complexConstUnfit(FLOAT64, expr.args[i], null)
 				? this.info.typeOf(expr.args[i])
 				: t,
@@ -4131,7 +4136,7 @@ export const expressionCheckMethods = {
 				this.assertAssignable(base.key, kt, elem.key, "map literal");
 				if (this._isDuplicateConst(seenKeys, elem.key, base.key, true))
 					this.err(
-						`duplicate key ${constValueText(elem.key._const) ?? exprText(elem.key)} in map literal`,
+						`duplicate key ${constValueText(this.info.constOf(elem.key)) ?? exprText(elem.key)} in map literal`,
 						elem.key,
 					);
 				this._markIfaceKey(base, elem.key, kt);

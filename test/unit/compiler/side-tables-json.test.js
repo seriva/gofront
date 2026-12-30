@@ -675,6 +675,41 @@ func main() { fmt.Println(big, half, cx) }
 	);
 });
 
+test("nodePayload reads const values from info, not the AST", () => {
+	// 01-prep/04 Task 2: `_const` / `_cconst` live in `Info`; the serializer
+	// reads them from the side table — a node carrying only an info entry
+	// serializes its value, and a bare AST `_const` with no info entry does not.
+	const node = { kind: "BasicLit", litKind: "INT", value: "7" };
+	const bare = {
+		kind: "BasicLit",
+		litKind: "INT",
+		value: "8",
+		_const: { k: "INT", v: 8n },
+	};
+	const program = {
+		kind: "Program",
+		_filename: "main.go",
+		decls: [node, bare],
+	};
+	const info = new Info();
+	info.setConst(node, { k: "INT", v: 7n });
+	const doc = JSON.parse(
+		serializeSideTables([
+			{ pkgName: "main", parsedPrograms: [program], loweredPrograms: [], info },
+		]),
+	);
+	assertEqual(
+		doc.packages[0].parsed["main.go#2:BasicLit"].value,
+		"7",
+		"the info entry serializes its constant",
+	);
+	assertEqual(
+		doc.packages[0].parsed["main.go#3:BasicLit"].value,
+		undefined,
+		"a bare AST `_const` with no info entry does not serialize",
+	);
+});
+
 section("Info side-table core");
 
 const ident = (name) => ({ kind: "Ident", name });

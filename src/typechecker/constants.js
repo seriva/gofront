@@ -200,7 +200,7 @@ export const constantCheckMethods = {
 	// an interface target the constant keeps its own (default) type, so `1`
 	// and `1.0` differ. Expressions that are not constants never collide.
 	_isDuplicateConst(seen, e, targetType, includeBool) {
-		const v = e?._const;
+		const v = this.info.constOf(e);
 		if (!v || (v.k === "BOOL" && !includeBool)) return false;
 		const type = this._constIdentityType(e, targetType);
 		// Go does not compare complex constants.
@@ -274,8 +274,12 @@ export const constantCheckMethods = {
 		// there once the constant converts to a real type.  A typed one
 		// (`complex128(1)`) never becomes real, so it is only described.
 		const complex = val?.k === "COMPLEX";
-		expr._const = complex ? null : val;
-		expr._cconst = complex && !val.t ? val : null;
+		const constVal = complex ? null : val;
+		const cconstVal = complex && !val.t ? val : null;
+		expr._const = constVal;
+		expr._cconst = cconstVal;
+		this.info.setConst(expr, constVal);
+		this.info.setCconst(expr, cconstVal);
 		expr._typedComplexConst =
 			complex && val.t
 				? val
@@ -575,14 +579,18 @@ export const constantCheckMethods = {
 	// interface target takes the constant's default type (`var v any = 1 << 64`).
 	// A null `ctx` reports an operand converted to the other operand's type.
 	_checkConstOverflow(target, source, node, ctx) {
-		if (source?.kind !== "untyped" || !(node?._const || node?._cconst))
+		if (
+			source?.kind !== "untyped" ||
+			!(this.info.constOf(node) || this.info.cconstOf(node))
+		)
 			return false;
 		const base = this.resolveType(this._deepUnderlying(target));
 		if (base?.kind === "interface" || isAny(base)) target = defaultType(source);
-		if (node._cconst && this._complexConstUnfit(target, node, ctx)) return true;
+		if (this.info.cconstOf(node) && this._complexConstUnfit(target, node, ctx))
+			return true;
 		if (this._floatConstUnfit(target, source, node, ctx)) return true;
-		if (!node._const) return false;
-		const i = constIntValue(node._const);
+		if (!this.info.constOf(node)) return false;
+		const i = constIntValue(this.info.constOf(node));
 		const range = this._intRange(target);
 		if (i === null && range)
 			return this._reportTruncatedConst(target, node, ctx);
@@ -592,6 +600,7 @@ export const constantCheckMethods = {
 		}
 		if (i >= range[0] && i <= range[1]) {
 			node._intConst = true; // the JS backend's precision warning reads this
+			this.info.setIntConst(node, true);
 			return false;
 		}
 		this._reportIntOverflow(target, node, ctx, i);
@@ -620,7 +629,7 @@ export const constantCheckMethods = {
 	_floatConstUnfit(target, source, node, ctx) {
 		const u = this.resolveType(this._deepUnderlying(target));
 		if (u?.kind !== "basic" || !/^(float|complex)/.test(u.name)) return false;
-		const v = node._cconst ?? node._const;
+		const v = this.info.cconstOf(node) ?? this.info.constOf(node);
 		if (!v || this._constFitsType(v, u)) return false;
 		const shown = this._untypedConstText(source, node);
 		this.err(
@@ -637,14 +646,16 @@ export const constantCheckMethods = {
 	_markFloatTarget(target, node) {
 		if (!node.kind) return;
 		const u = this.resolveType(this._deepUnderlying(target));
-		if (u?.kind === "basic" && /^(float|complex)/.test(u.name))
+		if (u?.kind === "basic" && /^(float|complex)/.test(u.name)) {
 			node._floatConst = true;
+			this.info.setFloatConst(node, true);
+		}
 	},
 
 	// The integer constant `i` of `node` does not fit the integer type `target`.
 	_reportIntOverflow(target, node, ctx, i) {
-		const isInt = node._const.k === "INT";
-		const text = isInt ? String(i) : String(node._const.v);
+		const isInt = this.info.constOf(node).k === "INT";
+		const text = isInt ? String(i) : String(this.info.constOf(node).v);
 		const what = `untyped ${isInt ? "int" : "float"} constant`;
 		const shown =
 			node.kind === "BasicLit"
@@ -672,6 +683,8 @@ export const constantCheckMethods = {
 		this.info.setType(node, UNTYPED_FLOAT);
 		node._const = re;
 		node._cconst = null;
+		this.info.setConst(node, re);
+		this.info.setCconst(node, null);
 		node._complexInit = undefined;
 		node._c64Const = undefined;
 	},
@@ -684,7 +697,7 @@ export const constantCheckMethods = {
 	_complexConstUnfit(target, node, ctx, conv = false) {
 		const u = this.resolveType(this._deepUnderlying(target));
 		if (u?.kind !== "basic" || !isNumeric(u) || isComplex(u)) return false;
-		const c = node._cconst;
+		const c = this.info.cconstOf(node);
 		const re = realOfConst(c);
 		const integer = this._intRange(target) !== null;
 		if (re && !(integer && constIntValue(c) === null)) {
@@ -706,7 +719,7 @@ export const constantCheckMethods = {
 	// `var i int = 1.5`: an untyped float constant with a fractional part
 	// cannot become an integer.
 	_reportTruncatedConst(target, node, ctx) {
-		const c = node._const;
+		const c = this.info.constOf(node);
 		if (c.k !== "FLOAT" || c.t) return false;
 		const text = constValueText(c);
 		const shown =
@@ -726,15 +739,25 @@ export const constantCheckMethods = {
 	// it converts to (a complex constant meeting a real type is
 	// `_complexConstUnfit`'s).
 	_checkConstConversion(srcType, targetType, node) {
-		if (srcType?.kind !== "untyped" || !(node?._const || node?._cconst)) return;
+		if (
+			srcType?.kind !== "untyped" ||
+			!(this.info.constOf(node) || this.info.cconstOf(node))
+		)
+			return;
 		if (this._isInterfaceType(targetType)) {
 			this._checkConstDefault(srcType, node, "conversion");
 			return;
 		}
 		const u = this.resolveType(this._deepUnderlying(targetType));
 		if (u?.kind !== "basic" || !/^(float|complex)/.test(u.name)) return;
-		if (node._cconst && !isComplex(u)) return;
-		if (this._constFitsType(node._cconst ?? node._const, u)) return;
+		if (this.info.cconstOf(node) && !isComplex(u)) return;
+		if (
+			this._constFitsType(
+				this.info.cconstOf(node) ?? this.info.constOf(node),
+				u,
+			)
+		)
+			return;
 		this.err(
 			`cannot convert ${this._untypedConstText(srcType, node)} to type ${typeStr(targetType)}`,
 			node,

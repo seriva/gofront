@@ -205,14 +205,14 @@ function selectorTouchesFields(n, fields, info = null) {
 // Per the Go spec (Order of evaluation), non-constant calls, receives, and
 // binary logical operations (&& / ||) are evaluated in lexical left-to-right
 // order.
-export function hasOrderedOp(n) {
+export function hasOrderedOp(n, info = null) {
 	if (!n || typeof n !== "object") return false;
-	if (Array.isArray(n)) return n.some(hasOrderedOp);
-	if (n._const) return false;
+	if (Array.isArray(n)) return n.some((c) => hasOrderedOp(c, info));
+	if (info?.constOf?.(n)) return false;
 	if (n.kind === "CallExpr" && !n._isTypeConversion) return true;
 	if (n.kind === "UnaryExpr" && n.op === "<-") return true;
 	if (n.kind === "BinaryExpr" && (n.op === "&&" || n.op === "||")) return true;
-	return someChild(n, hasOrderedOp);
+	return someChild(n, (c) => hasOrderedOp(c, info));
 }
 
 // The operands of the targets `lhs` (with right-hand sides `rhs`) that a
@@ -236,7 +236,7 @@ export function lhsOperandBinds(
 	const ordered =
 		hasCallOrReceive(rhs) ||
 		hasCallOrReceive(lhs) ||
-		(hasOrderedOp(lhs) && hasOrderedOp(rhs));
+		(hasOrderedOp(lhs, info) && hasOrderedOp(rhs, info));
 	const assigned = new Set(
 		lhs
 			.map(unwrapParen)
@@ -266,7 +266,7 @@ export function lhsOperandBinds(
 	};
 	const needsTemp = (n) => {
 		if (!ordered) return mentions(n);
-		if (callOnly) return hasOrderedOp(n) || mentions(n);
+		if (callOnly) return hasOrderedOp(n, info) || mentions(n);
 		return !isConst(n);
 	};
 	const shouldDescend = (key, operand) =>

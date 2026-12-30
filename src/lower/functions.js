@@ -233,7 +233,7 @@ function deferCalleeMayRecover(call, ctx) {
 function isDeferConstant(arg, info = null) {
 	if (arg?.kind === "BasicLit" && arg.litKind === "NIL") return true;
 	if (info?.typeOf(arg)?.kind !== "untyped") return false;
-	if (arg._const) return true;
+	if (info?.constOf(arg)) return true;
 	switch (arg.kind) {
 		case "BasicLit":
 		case "ImagLit":
@@ -268,16 +268,16 @@ function isNamedScalarParam(t) {
 // A non-constant untyped expression (`1 << n`) the typechecker already gave
 // its parameter's type: it is still untyped when the lowered code is checked
 // again, so its temporary needs that type declared.
-function isRetypedUntyped(e) {
-	if (!e || e._const) return false;
+function isRetypedUntyped(e, info = null) {
+	if (!e || info?.constOf(e)) return false;
 	switch (e.kind) {
 		case "ParenExpr":
-			return isRetypedUntyped(e.expr);
+			return isRetypedUntyped(e.expr, info);
 		case "UnaryExpr":
-			return isRetypedUntyped(e.operand);
+			return isRetypedUntyped(e.operand, info);
 		case "BinaryExpr":
-			if (e.op === "<<" || e.op === ">>") return Boolean(e.left?._const);
-			return isRetypedUntyped(e.left) || isRetypedUntyped(e.right);
+			if (e.op === "<<" || e.op === ">>") return Boolean(info?.constOf(e.left));
+			return isRetypedUntyped(e.left, info) || isRetypedUntyped(e.right, info);
 		default:
 			return false;
 	}
@@ -289,7 +289,8 @@ function isRetypedUntyped(e) {
 // trailing arguments take the element type.
 function deferTempType(funcType, a, arg, info = null) {
 	const argType = info?.typeOf(arg);
-	if (argType?.kind !== "untyped" && !isRetypedUntyped(arg)) return argType;
+	if (argType?.kind !== "untyped" && !isRetypedUntyped(arg, info))
+		return argType;
 	const params = funcType?.params;
 	let param = params?.[a];
 	if (funcType?.variadic && a >= params.length - 1) {
@@ -447,7 +448,7 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 				ctx?.info?.setType(tempLhs, tempType);
 				tempStmts.push(
 					tempType === argType &&
-						!(isRetypedUntyped(arg) && isNamedScalarParam(tempType))
+						!(isRetypedUntyped(arg, ctx?.info) && isNamedScalarParam(tempType))
 						? {
 								kind: "DefineStmt",
 								lhs: [tempLhs],

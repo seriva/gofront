@@ -1251,7 +1251,8 @@ export const statementGenMethods = {
 			e && e !== ptr;
 			e = e.kind === "UnaryExpr" ? e.operand : e.expr
 		)
-			if (e.kind === "IndexExpr" && hasOrderedOp(e.index)) indexes.unshift(e);
+			if (e.kind === "IndexExpr" && hasOrderedOp(e.index, this._typeInfo))
+				indexes.unshift(e);
 		if (!(rhs && hasCallOrReceive(rhs)) && indexes.length === 0) return null;
 		return { ptr, indexes };
 	},

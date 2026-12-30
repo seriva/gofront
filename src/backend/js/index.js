@@ -445,6 +445,7 @@ export class CodeGen {
 		this._typeInfo = {
 			typeOf: (n) => this._typeOf(n),
 			setType: (n, t) => this._setLocalType(n, t),
+			constOf: (n) => this.info?.constOf(this._infoNode(n)),
 		};
 		this._lvalues = new Set(); // IndexExpr assigned to
 		this._derefOpTargets = new Set(); // `*p` op-assign targets of a type parameter

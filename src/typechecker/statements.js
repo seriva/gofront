@@ -132,7 +132,8 @@ export const statementCheckMethods = {
 		if (!isUnusedExprStmt(stmt.expr)) return;
 		if (type?._tainted) return;
 		const untyped = type?.kind === "untyped" && type.base !== "nil";
-		const constant = stmt.expr._const || stmt.expr._cconst;
+		const constant =
+			this.info.constOf(stmt.expr) || this.info.cconstOf(stmt.expr);
 		const what =
 			untyped && !constant
 				? `untyped ${type.base} value`

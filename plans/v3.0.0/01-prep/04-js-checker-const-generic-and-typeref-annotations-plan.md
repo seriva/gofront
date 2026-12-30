@@ -84,7 +84,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Do not modify callers in this task.
   - Test: `test/unit/compiler/side-tables-json.test.js` — round-trip value & boolean accessors across Families 1–3, `0` preservation (`setConstInt(n, 0)`, `setConstLen(n, 0)`), `null`/`undefined`/`false` deletion, `deleteNode`, `moveNode`, `cloneWithRemap`, and `mergeFrom`
   - Done when: `node test/unit/run.js compiler/side-tables-json.test.js` and `npm run check` pass
-- [ ] Task 2: Family 1A (`6` const/scalar names) — dual-write in `src/typechecker/`, wire `_markStructCopy`/`_typeInfo.constOf`, and migrate checker, `side-tables-json.js`, and `src/lower/`
+- [x] Task 2: Family 1A (`6` const/scalar names) — dual-write in `src/typechecker/`, wire `_markStructCopy`/`_typeInfo.constOf`, and migrate checker, `side-tables-json.js`, and `src/lower/`
   - Files: `src/typechecker/assignability.js`, `src/typechecker/constants.js`, `src/typechecker/expressions.js`, `src/typechecker/operand-text.js`, `src/typechecker/statements.js`, `src/lower/assign-order.js`, `src/lower/bounds.js`, `src/lower/functions.js`, `src/backend/js/index.js`, `src/backend/js/statements.js`, `test/unit/side-tables-json.js`
   - Spec:
     - Dual-write all `8` writes of `_const`, `_cconst`, `_intConst`, `_floatConst`, `_constInt`, and `_constLen` (`constants.js` 6 incl. `null` clears in `_noteConst` & `_realizeComplexNode`, `expressions.js` 2) into `this.info` alongside temporary AST writes (dropped in Task 11).
