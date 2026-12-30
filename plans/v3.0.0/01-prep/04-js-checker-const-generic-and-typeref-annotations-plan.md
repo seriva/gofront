@@ -71,7 +71,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
 
 ## Implementation Tasks
 
-- [ ] Task 1: Add Family 1–3 `Map`s, camelCase accessors (`23` live names), and `deleteNode`/`moveNode` to `src/typechecker/info.js`
+- [x] Task 1: Add Family 1–3 `Map`s, camelCase accessors (`23` live names), and `deleteNode`/`moveNode` to `src/typechecker/info.js`
   - Files: `src/typechecker/info.js`, `test/unit/compiler/side-tables-json.test.js`
   - Spec:
     - Add `deleteNode(node)` (no-op if `!node`; deletes `node` from every `v instanceof Map` field) and `moveNode(from, to)` (no-op if `!from || !to || from === to`; calls `this.copyNode(from, to); this.deleteNode(from);`) on `Info`.

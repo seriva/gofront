@@ -805,6 +805,220 @@ test("family maps added later participate generically", () => {
 	);
 });
 
+section("Info — Family 1–3 const, generic and type-ref annotation maps");
+
+// 01-prep/04 Task 1 pins one `Map` per Family 1–3 annotation behind Go-shaped
+// accessors.  Value annotations round-trip every value except `null` and
+// `undefined` (writes of those delete the entry, `0` survives); boolean flags
+// read `false` when unset and their setters delete on falsy writes.
+
+const valueAccessors = [
+	["setConst", "constOf"],
+	["setCconst", "cconstOf"],
+	["setConstInt", "constIntOf"],
+	["setConstLen", "constLenOf"],
+	["setTypedComplexConst", "typedComplexConstOf"],
+	["setComplexInit", "complexInitOf"],
+	["setComplexIncDec", "complexIncDecOf"],
+	["setTypeArgs", "typeArgsOf"],
+	["setGenericFnType", "genericFnTypeOf"],
+	["setCoreType", "coreTypeOf"],
+	["setConversionTargetType", "conversionTargetTypeOf"],
+	["setConvTerms", "convTermsOf"],
+	["setAssertType", "assertTypeOf"],
+];
+
+const flagAccessors = [
+	["setIntConst", "isIntConst"],
+	["setFloatConst", "isFloatConst"],
+	["setC64Const", "isC64Const"],
+	["setF32Const", "isF32Const"],
+	["set64Bit", "is64Bit"],
+	["setGoDest", "isGoDest"],
+	["setAsComplex", "isAsComplex"],
+	["setTypeRef", "isTypeRef"],
+	["setTypeConversion", "isTypeConversion"],
+	["setNilableUnion", "isNilableUnion"],
+];
+
+test("value accessors round-trip by node identity across Families 1–3", () => {
+	const info = new Info();
+	for (const [setter, getter] of valueAccessors) {
+		const node = ident(`v-${getter}`);
+		const value = { kind: "Marker", name: getter };
+		assertEqual(
+			info[getter](node),
+			undefined,
+			`${getter}: unset reads undefined`,
+		);
+		info[setter](node, value);
+		assert(
+			info[getter](node) === value,
+			`${setter}/${getter} round-trips by identity`,
+		);
+		assertEqual(
+			info[getter](null),
+			undefined,
+			`${getter}: a null node reads undefined`,
+		);
+		info[setter](null, value); // no-op, never throws
+	}
+});
+
+test("value accessors delete on null/undefined writes and preserve 0", () => {
+	const info = new Info();
+	for (const [setter, getter] of valueAccessors) {
+		const node = ident(`d-${getter}`);
+		info[setter](node, intType);
+		info[setter](node, null);
+		assertEqual(
+			info[getter](node),
+			undefined,
+			`${setter}(null) deletes the entry`,
+		);
+		info[setter](node, intType);
+		info[setter](node, undefined);
+		assertEqual(
+			info[getter](node),
+			undefined,
+			`${setter}(undefined) deletes the entry`,
+		);
+	}
+	const ci = ident("ci");
+	info.setConstInt(ci, 0);
+	assertEqual(info.constIntOf(ci), 0, "setConstInt(n, 0) preserves 0");
+	const cl = ident("cl");
+	info.setConstLen(cl, 0);
+	assertEqual(info.constLenOf(cl), 0, "setConstLen(n, 0) preserves 0");
+	const c = ident("c");
+	info.setConst(c, false);
+	assert(info.constOf(c) === false, "setConst(n, false) preserves false");
+	info.setConst(c, null);
+	assertEqual(
+		info.constOf(c),
+		undefined,
+		"setConst(n, null) deletes the entry",
+	);
+});
+
+test("flag accessors round-trip true and read false when unset", () => {
+	const info = new Info();
+	for (const [setter, getter] of flagAccessors) {
+		const node = ident(`f-${getter}`);
+		assertEqual(info[getter](node), false, `${getter}: unset reads false`);
+		info[setter](node, true);
+		assertEqual(
+			info[getter](node),
+			true,
+			`${setter}/${getter} round-trips true`,
+		);
+		assertEqual(
+			info[getter](null),
+			false,
+			`${getter}: a null node reads false`,
+		);
+		info[setter](null, true); // no-op, never throws
+	}
+});
+
+test("flag accessors delete on falsy writes", () => {
+	const info = new Info();
+	for (const [setter, getter] of flagAccessors) {
+		const node = ident(`x-${getter}`);
+		info[setter](node, true);
+		info[setter](node, false);
+		assertEqual(
+			info[getter](node),
+			false,
+			`${setter}(false) deletes the entry`,
+		);
+		info[setter](node, true);
+		info[setter](node, undefined);
+		assertEqual(
+			info[getter](node),
+			false,
+			`${setter}(undefined) deletes the entry`,
+		);
+	}
+});
+
+test("deleteNode removes every annotation from a node", () => {
+	const info = new Info();
+	const gone = ident("gone");
+	const kept = ident("kept");
+	info.setType(gone, intType);
+	info.setConst(gone, 42n);
+	info.setTypeArgs(gone, [intType]);
+	info.set64Bit(gone, true);
+	info.setType(kept, boolType);
+	info.setGoDest(kept, true);
+	info.deleteNode(gone);
+	assertEqual(info.typeOf(gone), undefined, "the type entry is deleted");
+	assertEqual(info.constOf(gone), undefined, "the const entry is deleted");
+	assertEqual(
+		info.typeArgsOf(gone),
+		undefined,
+		"the typeArgs entry is deleted",
+	);
+	assertEqual(info.is64Bit(gone), false, "the flag entry is deleted");
+	assert(info.typeOf(kept) === boolType, "other nodes keep their entries");
+	assertEqual(info.isGoDest(kept), true, "other flags keep their entries");
+	info.deleteNode(null);
+	info.deleteNode(undefined); // no-ops, never throw
+});
+
+test("moveNode transfers every annotation and clears the source", () => {
+	const info = new Info();
+	const from = ident("from");
+	const to = ident("to");
+	info.setType(from, intType);
+	info.setConst(from, 7n);
+	info.setConversionTargetType(from, strBasic);
+	info.setTypeRef(from, true);
+	info.moveNode(from, to);
+	assert(info.typeOf(to) === intType, "the type lands on the target");
+	assertEqual(info.constOf(to), 7n, "the const lands on the target");
+	assert(
+		info.conversionTargetTypeOf(to) === strBasic,
+		"the conversion target lands on the target",
+	);
+	assertEqual(info.isTypeRef(to), true, "the flag lands on the target");
+	assertEqual(info.typeOf(from), undefined, "the source type is cleared");
+	assertEqual(info.constOf(from), undefined, "the source const is cleared");
+	assertEqual(info.isTypeRef(from), false, "the source flag is cleared");
+	info.moveNode(null, to);
+	info.moveNode(from, null);
+	info.moveNode(to, to); // no-ops on null and from === to
+	assert(info.typeOf(to) === intType, "moveNode no-ops leave entries alone");
+});
+
+test("cloneWithRemap, mergeFrom and remapInPlace cover the Family 1–3 maps", () => {
+	const info = new Info();
+	const orig = ident("orig");
+	const copy = ident("copy");
+	const args = [intType];
+	info.setConst(orig, 5n);
+	info.setTypeArgs(orig, args);
+	info.setGoDest(orig, true);
+	const cloned = info.cloneWithRemap(new Map([[orig, copy]]));
+	assertEqual(cloned.constOf(copy), 5n, "the clone remaps the const map");
+	assert(cloned.typeArgsOf(copy) === args, "the clone remaps the typeArgs map");
+	assertEqual(cloned.isGoDest(copy), true, "the clone remaps the flag map");
+	assertEqual(
+		cloned.constOf(orig),
+		undefined,
+		"the clone never answers the original key",
+	);
+	const merged = new Info();
+	merged.mergeFrom(info);
+	assertEqual(merged.constOf(orig), 5n, "merge copies the const map");
+	assertEqual(merged.isGoDest(orig), true, "merge copies the flag map");
+	const fresh = ident("fresh");
+	info.remapInPlace(new Map([[orig, fresh]]));
+	assertEqual(info.constOf(fresh), 5n, "remapInPlace covers the const map");
+	assertEqual(info.isGoDest(fresh), true, "remapInPlace covers the flag map");
+});
+
 section("link seams — copyLinkPrograms, mergeFrom and identFromSelector");
 
 // The link copies every unit's programs with a per-unit `seen` and merges the
