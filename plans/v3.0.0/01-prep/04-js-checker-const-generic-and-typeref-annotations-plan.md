@@ -1,7 +1,7 @@
 # JS Side Tables — Part 3A: Const, Generic & Type-Ref Annotations — Design Plan
 
 **Version:** v3.0.0  
-**Status:** In Progress  
+**Status:** Completed (2026-12-31)  
 **Base branch:** main  
 **Related:** Follows [03-js-checker-backend-type-migration-plan.md](03-js-checker-backend-type-migration-plan.md) (Part 2B: `_type` exclusively in `Info`). First of three sequential annotation plans sized at ≤6 symbols per task: this plan migrates Families 1–3 (`24` downstream checker annotations: const/numeric/complex `14`, generic/core-type `3`, type-ref/conversion/assertion `7` incl. dead `_types`); [05-js-checker-resolution-call-and-forwarding-annotations-plan.md](05-js-checker-resolution-call-and-forwarding-annotations-plan.md) migrates Families 4–6 (`22` annotations); [06-js-checker-iface-stmt-and-internal-annotations-plan.md](06-js-checker-iface-stmt-and-internal-annotations-plan.md) migrates Families 7–8 (`25` annotations) and `13` internal maps. Prerequisite for [05-js-checker-resolution-call-and-forwarding-annotations-plan.md](05-js-checker-resolution-call-and-forwarding-annotations-plan.md), [07-js-checker-structural-decls-and-literals-plan.md](07-js-checker-structural-decls-and-literals-plan.md), [08-js-checker-structural-exprs-and-freeze-plan.md](08-js-checker-structural-exprs-and-freeze-plan.md), [09-js-lowering-and-backend-side-tables-plan.md](09-js-lowering-and-backend-side-tables-plan.md), and [01-checker-constants-scopes-and-operators-plan.md](../03-checker/01-checker-constants-scopes-and-operators-plan.md). **Model tier:** Frontier.  
 **Release note:** Internal restructuring of the JS typechecker with no change in behaviour or output.  
