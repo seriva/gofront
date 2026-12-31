@@ -449,12 +449,19 @@ export class CodeGen {
 		this._localComplexIncDec = new WeakMap();
 		this._localTypeArgs = new WeakMap();
 		this._localAssertType = new WeakMap();
+		// Synthetic/derived overrides of the checker's declaration bindings: keyed
+		// by the derived node (or a `{ declId }` boxing ref), never written into
+		// the cached `PackageCache` `unit.info` (see `_declOf`).
+		this._localDecls = new WeakMap();
 		this._typeInfo = {
 			typeOf: (n) => this._typeOf(n),
 			setType: (n, t) => this._setLocalType(n, t),
 			constOf: (n) => this.info?.constOf(this._infoNode(n)),
 			isTypeConversion: (n) =>
 				this.info?.isTypeConversion(this._infoNode(n)) ?? false,
+			declOf: (n) => this._declOf(n),
+			isImportedVar: (n) =>
+				this.info?.isImportedVar(this._infoNode(n)) ?? false,
 		};
 		this._lvalues = new Set(); // IndexExpr assigned to
 		this._derefOpTargets = new Set(); // `*p` op-assign targets of a type parameter
@@ -2336,6 +2343,16 @@ export class CodeGen {
 		return this._boxedVars.has(ref?._decl ?? name);
 	}
 
+	// The declaration binding `ref` names: a `{ declId }` boxing ref carries its
+	// own, a node code generation synthesised or derives is looked up in
+	// `_localDecls`, and any other node reads the checker's `Info` at the chain
+	// root (never mutating the cached `PackageCache` `unit.info`).
+	_declOf(ref) {
+		if (!ref || typeof ref !== "object") return undefined;
+		if ("declId" in ref) return ref.declId;
+		return this._localDecls.get(ref) ?? this.info?.declOf(this._infoNode(ref));
+	}
+
 	// The declaring references of a `var` spec's names, as `_isBoxed` takes them.
 	_specDecls(spec) {
 		return spec.names.map((_, i) => ({ _decl: spec._decls?.[i] }));
@@ -2356,17 +2373,18 @@ export class CodeGen {
 		into = this._boxedVars,
 		tpInto = this._boxedTypeParams,
 	) {
+		const key = (n) => boxKey(n, this._typeInfo);
 		scanAddressTaken(
 			node,
 			into,
-			boxKey,
+			key,
 			(n) => {
 				if (
 					n.kind === "Ident" &&
 					n._addressTaken &&
 					this._typeOf(n)?.kind === "typeParam"
 				) {
-					tpInto.set(boxKey(n), this._typeOf(n).name);
+					tpInto.set(key(n), this._typeOf(n).name);
 				}
 				if (n.kind === "CallExpr" && n.func?.kind === "SelectorExpr") {
 					const recv = n.func.expr;
@@ -2374,7 +2392,7 @@ export class CodeGen {
 						recv?.kind === "Ident" &&
 						this._namedPtrMethodOn(recv, n.func.field)
 					)
-						into.add(boxKey(recv));
+						into.add(key(recv));
 				}
 				if (n.kind === "FuncLit" && n.body && typeof n.body === "object")
 					this._coveredLitBodies.add(n.body);

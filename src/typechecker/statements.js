@@ -245,7 +245,9 @@ export const statementCheckMethods = {
 			if (name === "_") continue;
 			if (scope.has(name)) {
 				stmt.lhs[i]._redecl = true;
-				stmt.lhs[i]._decl = scope.objects.get(name).id;
+				const redeclId = scope.objects.get(name).id;
+				stmt.lhs[i]._decl = redeclId;
+				this.info.setDecl(stmt.lhs[i], redeclId);
 				// Redeclared variables keep their type; the value must be assignable
 				// (so nil is fine for nilable types, as in plain assignment).
 				this._checkRedeclAssign(scope.get(name), rhsFlat[i], stmt, i);
@@ -265,7 +267,10 @@ export const statementCheckMethods = {
 				) ?? ANY;
 			this._markGoDest(varType, commaOkOperand(stmt.lhs, stmt.rhs, i));
 			const id = scope.defineLocal(name, varType, stmt.lhs[i]);
-			if (typeof stmt.lhs[i] === "object") stmt.lhs[i]._decl = id;
+			if (typeof stmt.lhs[i] === "object") {
+				stmt.lhs[i]._decl = id;
+				this.info.setDecl(stmt.lhs[i], id);
+			}
 		}
 	},
 
@@ -1239,7 +1244,9 @@ export const statementCheckMethods = {
 				: (this.info.typeOf(stmt.expr) ?? ANY);
 		caseScope.defineLocal(stmt.assign, bindType, stmt._assignNode);
 		// Each clause binds its own variable.
-		clause._decl = caseScope.objects.get(stmt.assign).id;
+		const clauseId = caseScope.objects.get(stmt.assign).id;
+		clause._decl = clauseId;
+		this.info.setDecl(clause, clauseId);
 	},
 
 	// `case T:` in a switch on an interface value `x` needs a T that can be
@@ -1335,7 +1342,10 @@ export const statementCheckMethods = {
 			declaredHere.add(name);
 			const varType = info.yieldParams[i] ?? ANY;
 			const id = scope.defineLocal(name, varType, lhs[i]);
-			if (typeof lhs[i] === "object") lhs[i]._decl = id;
+			if (typeof lhs[i] === "object") {
+				lhs[i]._decl = id;
+				this.info.setDecl(lhs[i], id);
+			}
 		}
 	},
 

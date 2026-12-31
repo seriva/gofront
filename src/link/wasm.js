@@ -349,6 +349,10 @@ function identFromSelector(sel, name, info = null) {
 		if (!CONSUMED_REF_TAGS.has(key)) id[key] = sel[key];
 	// The side tables keyed by the selector answer the replacement too.
 	info?.copyNode(sel, id);
+	// `_stdName` is consumed above: the replacement names its member directly,
+	// so it must not inherit the selector's stale std name (readers of the side
+	// tables would resolve a name the node no longer stands for).
+	info?.setStdName(id, null);
 	return id;
 }
 

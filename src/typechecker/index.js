@@ -2720,7 +2720,12 @@ export class TypeChecker {
 			else {
 				inner.define(name, type, varKind);
 				// The declaring node carries its binding (see `defineLocal`).
-				if (node) node[declKey] = inner.objects.get(name).id;
+				if (node) {
+					const id = inner.objects.get(name).id;
+					node[declKey] = id;
+					if (declKey === "_recvDecl") this.info.setRecvDecl(node, id);
+					else this.info.setDecl(node, id);
+				}
 			}
 		}
 	}
@@ -3002,6 +3007,9 @@ export class TypeChecker {
 		if (scope === this.globals) return;
 		if (i === 0) spec._decls = [];
 		spec._decls[i] = id;
+		const arr = i === 0 ? [] : (this.info.declsOf(spec) ?? []);
+		arr[i] = id;
+		this.info.setDecls(spec, arr);
 	}
 
 	// `var v` or `const v` where the block already binds `v` (a variable,

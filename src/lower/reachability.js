@@ -86,7 +86,8 @@ function concreteReceiver(t) {
 // Notes the name, field or qualifier `node` itself stands for.
 function noteRef(node, acc, info = null) {
 	const { names, fields, quals } = acc;
-	if (node._stdName) names.add(node._stdName); // `cmp.Compare` in user code
+	const stdName = info?.stdNameOf(node);
+	if (stdName) names.add(stdName); // `cmp.Compare` in user code
 	// A call that the generated Go (`gofront_gen.go`) answers.
 	if (node._genEntry) names.add(node._genEntry);
 	if (node.kind === "TemplDecl") names.add(TEMPL_REF);

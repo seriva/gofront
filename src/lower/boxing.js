@@ -13,8 +13,8 @@ export function isReferenceType(t) {
 // checker bound it to (two variables of one name in one function box
 // independently), or its name where it has no binding (an identifier lowering
 // synthesised, a package-level variable).
-export function boxKey(ident) {
-	return ident._decl ?? ident.name;
+export function boxKey(ident, info = null) {
+	return info?.declOf(ident) ?? ident.name;
 }
 
 // Scan AST node for _addressTaken idents on scalars and populate a Set of
@@ -101,8 +101,10 @@ export function ptrRecvMethod(type, method) {
 function ptrRecvTarget(n, info = null) {
 	if (n.kind !== "CallExpr" || n.func?.kind !== "SelectorExpr") return null;
 	const recv = n.func.expr;
-	if (recv?.kind !== "Ident" || recv._importedVar) return null;
-	return ptrRecvMethod(info?.typeOf(recv), n.func.field) ? boxKey(recv) : null;
+	if (recv?.kind !== "Ident" || info?.isImportedVar(recv)) return null;
+	return ptrRecvMethod(info?.typeOf(recv), n.func.field)
+		? boxKey(recv, info)
+		: null;
 }
 
 // Keys (see `boxKey`) of the variables `node` takes the address of, `x.M()` on a pointer
@@ -112,7 +114,7 @@ function ptrRecvTarget(n, info = null) {
 // the variable like in a function body — a global a handler boxes is declared
 // boxed (`{ value: … }`) wherever `boxedGlobalNames` reads it.
 export function scanAddressedNames(node, into = new Set(), info = null) {
-	scanTemplAddressTaken(node, into, boxKey, info);
+	scanTemplAddressTaken(node, into, (id) => boxKey(id, info), info);
 	const visit = (n) => {
 		if (!n || typeof n !== "object") return;
 		if (Array.isArray(n)) return n.forEach(visit);

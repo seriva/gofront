@@ -85,7 +85,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Update the top-of-file JSDoc mapping table in `src/typechecker/info.js` to list `_recvDecl` → `recvDecls` alongside `_decl`. Do not modify callers in this task.
   - Test: `test/unit/compiler/side-tables-json.test.js` — round-trip value, boolean, and tri-state `hasDeferOf` (`true` / `false` / `undefined`) accessors across Families 4–6, `0` preservation (`setDecl(n, 0)`, `setRecvDecl(n, 0)`), `null`/`undefined`/`false` deletion, `cloneWithRemap`, and `mergeFrom`
   - Done when: `node test/unit/run.js compiler/side-tables-json.test.js` and `npm run check` pass
-- [ ] Task 2: Family 4A (`7` decl/import names incl. `_recvDecl`) — dual-write in `src/typechecker/`, wire `CodeGen._typeInfo`/`boxKey`, and migrate checker + `src/lower/`
+- [x] Task 2: Family 4A (`7` decl/import names incl. `_recvDecl`) — dual-write in `src/typechecker/`, wire `CodeGen._typeInfo`/`boxKey`, and migrate checker + `src/lower/`
   - Files: `src/typechecker/expressions.js`, `src/typechecker/index.js`, `src/typechecker/resolve.js`, `src/typechecker/statements.js`, `src/lower/boxing.js`, `src/lower/functions.js`, `src/lower/reachability.js`, `src/backend/js/index.js`, `test/unit/compiler/lower.test.js`
   - Spec:
     - Dual-write all `17` checker AST writes into `this.info` alongside temporary AST writes (dropped in Task 10):

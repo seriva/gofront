@@ -442,12 +442,16 @@ export const expressionCheckMethods = {
 				// such value the package reaches.
 				{
 					const owner = scope.lookupScope(expr.name);
-					if (this._isImportScope(owner)) expr._importBound = true;
-					else if (owner !== this.universe && owner !== this.globals) {
+					if (this._isImportScope(owner)) {
+						expr._importBound = true;
+						this.info.setImportBound(expr, true);
+					} else if (owner !== this.universe && owner !== this.globals) {
 						expr._boundLocal = true;
 						// The binding itself: address-taken boxing is decided per
 						// declaration, not per name.
-						expr._decl = owner.objects.get(expr.name).id;
+						const declId = owner.objects.get(expr.name).id;
+						expr._decl = declId;
+						this.info.setDecl(expr, declId);
 					}
 				}
 				if (
@@ -1033,6 +1037,7 @@ export const expressionCheckMethods = {
 		if (!this._isImportScope(owner) || !owner.objects.get(expr.name)?.boxed)
 			return;
 		expr._boxedImport = expr._importedVar = true;
+		this.info.setImportedVar(expr, true);
 		this.boxedImports.add(expr.name);
 	},
 
@@ -1046,7 +1051,10 @@ export const expressionCheckMethods = {
 				? this.info.typeOf(node.expr)?.kind === "namespace"
 				: node?.kind === "Ident" &&
 					this._isImportScope(scope.lookupScope(node.name));
-		if (imported) node._importedVar = true;
+		if (imported) {
+			node._importedVar = true;
+			this.info.setImportedVar(node, true);
+		}
 		return imported;
 	},
 
@@ -3081,7 +3089,8 @@ export const expressionCheckMethods = {
 			callee.kind === "Ident"
 				? scope.lookupScope(callee.name) === this.globals &&
 					this.globals.object(callee.name).kind === "func"
-				: callee.kind === "SelectorExpr" && Boolean(callee._stdName);
+				: callee.kind === "SelectorExpr" &&
+					Boolean(this.info.stdNameOf(callee));
 		expr._native = native && direct ? native : null;
 	},
 

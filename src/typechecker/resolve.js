@@ -629,11 +629,21 @@ export const resolveMethods = {
 		const ns = this.globals.lookup(name.slice(0, dot));
 		const field = name.slice(dot + 1);
 		const mangled = ns?._mangle?.get(field);
-		if (mangled) node._stdName = mangled;
-		else if (named?.name === field && named.name.includes("$$"))
+		if (mangled) {
+			node._stdName = mangled;
+			this.info.setStdName(node, mangled);
+		} else if (named?.name === field && named.name.includes("$$")) {
 			node._stdName = named.name;
-		if (named?.kind === "named" && named.name && (ns?._gofront || ns?._mangle))
+			this.info.setStdName(node, named.name);
+		}
+		if (
+			named?.kind === "named" &&
+			named.name &&
+			(ns?._gofront || ns?._mangle)
+		) {
 			node._resolvedName = named.name;
+			this.info.setResolvedName(node, named.name);
+		}
 	},
 
 	// `pkg.T` as a composite literal's type (the parser keeps a SelectorExpr):
@@ -2780,6 +2790,7 @@ export const resolveMethods = {
 		// backends emit its bare name.
 		if (base._dtsPackage && field in base.members) {
 			node._stdName = field;
+			this.info.setStdName(node, field);
 			return base.members[field];
 		}
 		if (field in base.members || Object.hasOwn(base.types ?? {}, field)) {
@@ -2811,6 +2822,7 @@ export const resolveMethods = {
 
 	_mangledNamespaceMember(base, field, mangled, node) {
 		node._stdName = mangled;
+		this.info.setStdName(node, mangled);
 		// Lazy stdlib bodies: referencing a member checks what it reaches.
 		const failure = base._reach?.(mangled);
 		if (failure)
@@ -2824,8 +2836,10 @@ export const resolveMethods = {
 			this._namesNamespaceType(base, field) &&
 			member?.kind === "named" &&
 			member.name
-		)
+		) {
 			node._resolvedName = member.name;
+			this.info.setResolvedName(node, member.name);
+		}
 		return member;
 	},
 

@@ -349,11 +349,6 @@ func main() {
 });
 
 test("lower/boxing: _scanAddressTaken boxes type parameters and pointer-receiver receivers", () => {
-	const gen = Object.create(CodeGen.prototype);
-	// `_typeOf` walks the side tables and reads the checker `Info` that a real
-	// CodeGen constructor sets up.
-	gen._localTypes = new WeakMap();
-	gen._derivedFrom = new WeakMap();
 	// A type parameter's variable boxes, and its type-parameter name is recorded.
 	const tp = parseSnippet(`
 func take[T any](t T) {
@@ -362,11 +357,9 @@ func take[T any](t T) {
 }
 `);
 	const fn = tp.ast.decls.find((d) => d.name === "take");
-	gen._typeInfo = {
-		typeOf: (n) => tp.checker.info.typeOf(n),
-		setType: () => {},
-	};
-	gen.info = tp.checker.info;
+	// A real CodeGen wires `info` and `_typeInfo` (with `declOf`) the way the
+	// boxing scan reads them.
+	const gen = new CodeGen(tp.checker, new Map(), new Set(), {});
 	const into = new Set();
 	const tpInto = new Map();
 	gen._scanAddressTaken(fn.body, into, tpInto);
@@ -376,9 +369,9 @@ func take[T any](t T) {
 	);
 	assert.strictEqual(tIdents.length, 1);
 	assert.strictEqual(into.size, 1);
-	assert.ok(into.has(boxKey(tIdents[0])));
+	assert.ok(into.has(boxKey(tIdents[0], tp.checker.info)));
 	assert.strictEqual(tpInto.size, 1);
-	assert.strictEqual(tpInto.get(boxKey(tIdents[0])), "T");
+	assert.strictEqual(tpInto.get(boxKey(tIdents[0], tp.checker.info)), "T");
 	// A pointer-receiver method call on a named scalar boxes its receiver.
 	const ptr = parseSnippet(`
 type Counter int
@@ -392,13 +385,9 @@ func main() {
 }
 `);
 	const mainFn = ptr.ast.decls.find((d) => d.name === "main");
-	gen._typeInfo = {
-		typeOf: (n) => ptr.checker.info.typeOf(n),
-		setType: () => {},
-	};
-	gen.info = ptr.checker.info;
+	const gen2 = new CodeGen(ptr.checker, new Map(), new Set(), {});
 	const recvInto = new Set();
-	gen._scanAddressTaken(mainFn.body, recvInto, new Map());
+	gen2._scanAddressTaken(mainFn.body, recvInto, new Map());
 	const calls = findNodes(
 		mainFn.body,
 		(n) =>
@@ -408,7 +397,7 @@ func main() {
 	);
 	assert.strictEqual(calls.length, 1);
 	assert.strictEqual(recvInto.size, 1);
-	assert.ok(recvInto.has(boxKey(calls[0].func.expr)));
+	assert.ok(recvInto.has(boxKey(calls[0].func.expr, ptr.checker.info)));
 });
 
 test("lower/escape: returning scalar field does not escape", () => {

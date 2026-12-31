@@ -687,7 +687,7 @@ function isBuiltinPackageFunc(node, info = null) {
 		node.kind === "SelectorExpr" &&
 		info?.typeOf(node)?.kind === "func" &&
 		!node._isMethodExpr &&
-		!node._stdName &&
+		!info?.stdNameOf(node) &&
 		ns?.kind === "Ident" &&
 		info?.typeOf(ns)?.kind === "namespace" &&
 		info?.typeOf(ns)?._builtinPath !== undefined
