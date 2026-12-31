@@ -146,7 +146,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `grep -hvE '^\s*(//|\*)' src/typechecker/expressions.js src/typechecker/resolve.js src/typechecker/statements.js | grep -oE '\._(typeArgs|genericFnType|coreType)\b(\s*(\(|=[^=]))?' | grep -cvE '\(|=\s*[^=]|=$'` drops `7 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run both count checks above
   - Done when: both read count checks print `0` and snapshot + `npm run check` pass
-- [ ] Task 7: Family 2 (`3` generic/core-type names) — migrate `src/backend/js/` (`31` reads + `1` synth `_typeArgs:`)
+- [x] Task 7: Family 2 (`3` generic/core-type names) — migrate `src/backend/js/` (`31` reads + `1` synth `_typeArgs:`)
   - Files: `src/backend/js/index.js`, `src/backend/js/expressions.js`, `src/backend/js/statements.js`, `src/backend/js/type-info.js`
   - Spec:
     - In `src/backend/js/index.js`: add `this._localTypeArgs = new WeakMap()` and `_typeArgsOf(node) { return this._localTypeArgs.get(node) ?? this.info?.typeArgsOf(this._infoNode(node)); }`.

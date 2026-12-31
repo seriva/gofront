@@ -2071,7 +2071,9 @@ export const statementGenMethods = {
 			this.genIteratorForCond(stmt);
 			return;
 		}
-		const iterType = stmt.cond.expr._coreType ?? this._typeOf(stmt.cond.expr);
+		const iterType =
+			this.info?.coreTypeOf(this._infoNode(stmt.cond.expr)) ??
+			this._typeOf(stmt.cond.expr);
 		const count = this._arrayRangeCount(stmt.cond.expr, iterType);
 		const wrapField =
 			count === null && this._namedWrapperField(iterType, stmt.cond.expr);
@@ -2361,7 +2363,9 @@ export const statementGenMethods = {
 		const varNode = stmt.init.lhs[0];
 		const name = varNode?.kind === "Ident" ? varNode.name : null;
 		const rangeExpr = stmt.init.rhs[0].expr;
-		const iterType = rangeExpr._coreType ?? this._typeOf(rangeExpr);
+		const iterType =
+			this.info?.coreTypeOf(this._infoNode(rangeExpr)) ??
+			this._typeOf(rangeExpr);
 		const isBig = is64BitInt(iterType);
 		const isTypeParam = this._typeOf(rangeExpr)?.kind === "typeParam";
 		this._loopDepth = this._loopDepth ?? 0;
@@ -2584,7 +2588,9 @@ export const statementGenMethods = {
 		const init = stmt.init;
 		const range = init.rhs[0];
 		const lhs = init.lhs.map((e) => e.name ?? this.genExpr(e));
-		const iterType = range.expr._coreType ?? this._typeOf(range.expr);
+		const iterType =
+			this.info?.coreTypeOf(this._infoNode(range.expr)) ??
+			this._typeOf(range.expr);
 		// Ranging over an array for its indexes only reads no element: the
 		// length is the type's.
 		const valNode = init.lhs[1];
@@ -3137,7 +3143,10 @@ export const statementGenMethods = {
 			this._typeOf(tag)?.kind === "named"
 				? this._typeOf(tag).underlying
 				: this._typeOf(tag);
-		return t?.kind === "map" || tag._coreType?.kind === "map";
+		return (
+			t?.kind === "map" ||
+			this.info?.coreTypeOf(this._infoNode(tag))?.kind === "map"
+		);
 	},
 
 	// A type parameter whose whole type set is nilable but has no single core

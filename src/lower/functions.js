@@ -366,9 +366,9 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 			...call.func,
 			expr: recvIdent,
 		};
-		// The spread copy inherits `_type` but is a fresh node identity: register
-		// it (with the selector's type) so info-based reads see the method type.
-		ctx?.info?.setType(funcExpr, ctx?.info?.typeOf(call.func));
+		// The spread copy is a fresh node identity: carry its Info annotations
+		// (type and every checker mark) over so info-based reads see the method.
+		ctx?.info?.copyNode(call.func, funcExpr);
 	} else if (
 		parentList &&
 		index >= 0 &&
@@ -486,6 +486,10 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 	};
 	const callType = ctx?.info?.typeOf(call);
 	if (callType !== undefined) ctx?.info?.setType(innerCall, callType);
+	// The spread copy is a fresh node identity: carry the call's Info
+	// annotations (type arguments, generic function type, core type, …) over so
+	// info-based reads see them on the deferred call.
+	ctx?.info?.copyNode(call, innerCall);
 	const wrapperType = { kind: "FuncType", params: [], returnType: null };
 	const synthFuncLit = {
 		kind: "FuncLit",

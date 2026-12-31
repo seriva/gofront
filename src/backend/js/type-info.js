@@ -221,15 +221,16 @@ export const typeInfoGenMethods = {
 	// Whether a composite literal or generic type name's type arguments mention
 	// one of the type parameters `names`: its instantiated type tags the value.
 	_typeArgsMention(node) {
-		const args = node._typeArgs ?? this._typeOf(node)?.typeArgs;
+		const args = this._typeArgsOf(node) ?? this._typeOf(node)?.typeArgs;
 		return Array.isArray(args) && args.some((t) => mentionsTypeParam(t));
 	},
 
 	_instantiationUsesTypeInfo(site) {
+		const generic = this.info?.genericFnTypeOf(this._infoNode(site));
 		return (
-			Boolean(site?._genericFnType) &&
-			Boolean(site._typeArgs?.some((t) => mentionsTypeParam(t))) &&
-			this._genericFnNeedsTypeInfo(site._genericFnType)
+			Boolean(generic) &&
+			Boolean(this._typeArgsOf(site)?.some((t) => mentionsTypeParam(t))) &&
+			this._genericFnNeedsTypeInfo(generic)
 		);
 	},
 
@@ -260,7 +261,7 @@ export const typeInfoGenMethods = {
 		)
 			return true;
 		return this._instantiationUsesTypeInfo(
-			call._genericFnType ? call : call.func,
+			this.info?.genericFnTypeOf(this._infoNode(call)) ? call : call.func,
 		);
 	},
 
@@ -1082,13 +1083,11 @@ export const typeInfoGenMethods = {
 	// parameter or plain defined type, otherwise a node carrying `t` as the
 	// checker's `_assertType`.
 	_assertTypeNode(t) {
-		if (t?.kind === "named" && t.typeArgs?.length)
-			return {
-				kind: "GenericTypeName",
-				name: t.name,
-				_typeArgs: t.typeArgs,
-				_assertType: t,
-			};
+		if (t?.kind === "named" && t.typeArgs?.length) {
+			const node = { kind: "GenericTypeName", name: t.name, _assertType: t };
+			this._localTypeArgs.set(node, t.typeArgs);
+			return node;
+		}
 		if (t?.kind === "named" || t?.kind === "basic" || t?.kind === "typeParam")
 			return { kind: "TypeName", name: t.name };
 		const kind = ASSERT_NODE_KINDS[t?.kind];

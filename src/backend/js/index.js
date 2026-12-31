@@ -443,9 +443,11 @@ export class CodeGen {
 		// JS codegen.
 		this._localTypes = new WeakMap();
 		// Synthetic/derived overrides of checker annotations code generation
-		// derives itself (see `_withBoundTargets`): keyed by the derived node,
-		// never written into the cached `PackageCache` `unit.info`.
+		// derives itself (see `_withBoundTargets` and `_assertTypeNode`): keyed
+		// by the derived node, never written into the cached `PackageCache`
+		// `unit.info`.
 		this._localComplexIncDec = new WeakMap();
+		this._localTypeArgs = new WeakMap();
 		this._typeInfo = {
 			typeOf: (n) => this._typeOf(n),
 			setType: (n, t) => this._setLocalType(n, t),
@@ -522,6 +524,15 @@ export class CodeGen {
 		return (
 			this._localComplexIncDec.get(stmt) ??
 			this.info?.complexIncDecOf(this._infoNode(stmt))
+		);
+	}
+
+	// The type arguments of `node`: a synthetic override (see `_assertTypeNode`)
+	// first, then the checker's `Info` at the chain root.
+	_typeArgsOf(node) {
+		return (
+			this._localTypeArgs.get(node) ??
+			this.info?.typeArgsOf(this._infoNode(node))
 		);
 	}
 

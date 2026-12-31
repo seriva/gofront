@@ -2118,12 +2118,13 @@ export const expressionGenMethods = {
 	// `F[int]` as a value is a function that passes F its zero-value factories.
 	_genInstantiationExpr(expr) {
 		const fn = this.genExpr(expr.expr);
-		if (!expr._genericFnType || this._nodeFlag("callee", expr)) return fn;
-		const { typeParams } = expr._genericFnType;
+		const generic = this.info?.genericFnTypeOf(this._infoNode(expr));
+		if (!generic || this._nodeFlag("callee", expr)) return fn;
+		const { typeParams } = generic;
 		const zeros = this._typeArgFactories(
 			typeParams,
-			expr._typeArgs,
-			this._genericFnNeedsTypeInfo(expr._genericFnType),
+			this._typeArgsOf(expr),
+			this._genericFnNeedsTypeInfo(generic),
 		);
 		return `((...a) => ${fn}(${zeros.join(", ")}, ...a))`;
 	},
@@ -2161,7 +2162,8 @@ export const expressionGenMethods = {
 	_genNativeCall(expr) {
 		if (!this.natives || !expr._native) return null;
 		if (expr._multiForward || expr.args.some((a) => a._spread)) return null;
-		const typeArgs = expr._typeArgs ?? expr.func._typeArgs ?? [];
+		const typeArgs =
+			this._typeArgsOf(expr) ?? this._typeArgsOf(expr.func) ?? [];
 		const js = jsNativeCall(expr._native, this._genCallArgList(expr), typeArgs);
 		const helpers = js !== null ? NATIVE_HELPERS.get(expr._native) : undefined;
 		if (helpers !== undefined)
@@ -3406,17 +3408,19 @@ export const expressionGenMethods = {
 	// The leading zero-value factories of a call to a generic function
 	// (`F(x)` with inferred, `F[int](x)` with explicit type arguments), or null.
 	_genericCallZeros(expr) {
-		const site = expr._genericFnType
+		const site = this.info?.genericFnTypeOf(this._infoNode(expr))
 			? expr
-			: expr.func.kind === "InstantiationExpr" && expr.func._genericFnType
+			: expr.func.kind === "InstantiationExpr" &&
+					this.info?.genericFnTypeOf(this._infoNode(expr.func))
 				? expr.func
 				: null;
 		if (!site) return null;
-		const { typeParams } = site._genericFnType;
+		const generic = this.info?.genericFnTypeOf(this._infoNode(site));
+		const { typeParams } = generic;
 		return this._typeArgFactories(
 			typeParams,
-			site._typeArgs,
-			this._genericFnNeedsTypeInfo(site._genericFnType),
+			this._typeArgsOf(site),
+			this._genericFnNeedsTypeInfo(generic),
 		).join(", ");
 	},
 
@@ -3785,7 +3789,7 @@ export const expressionGenMethods = {
 		const typeNode = typeArg.kind === "TypeExpr" ? typeArg.type : typeArg;
 		// A defined type (`type S []int`) makes like its underlying type.
 		const madeType =
-			typeArg._coreType ??
+			this.info?.coreTypeOf(this._infoNode(typeArg)) ??
 			(this._typeOf(typeArg)?.kind === "named"
 				? this._typeOf(typeArg).underlying
 				: this._typeOf(typeArg));
@@ -3909,7 +3913,9 @@ export const expressionGenMethods = {
 	_isMapLit(expr) {
 		let t = this._typeOf(expr);
 		if (t?.kind === "typeParam")
-			t = expr._coreType ?? this.checker?._coreType(t);
+			t =
+				this.info?.coreTypeOf(this._infoNode(expr)) ??
+				this.checker?._coreType(t);
 		for (let i = 0; t?.kind === "named" && i < 32; i++) t = t.underlying;
 		return t?.kind === "map";
 	},
@@ -4074,7 +4080,7 @@ export const expressionGenMethods = {
 	// The array type of a literal (through named types and a type
 	// parameter's core type), or null.
 	_litArrayType(expr) {
-		let t = expr._coreType ?? this._typeOf(expr);
+		let t = this.info?.coreTypeOf(this._infoNode(expr)) ?? this._typeOf(expr);
 		while (t?.kind === "named") t = t.underlying;
 		return t?.kind === "array" && typeof t.size === "number" ? t : null;
 	},
@@ -4105,7 +4111,7 @@ export const expressionGenMethods = {
 	_litIndexedShape(expr) {
 		const at = this._litArrayType(expr);
 		if (at) return at;
-		let t = expr._coreType ?? this._typeOf(expr);
+		let t = this.info?.coreTypeOf(this._infoNode(expr)) ?? this._typeOf(expr);
 		while (t?.kind === "named") t = t.underlying;
 		if (t?.kind !== "slice") return null;
 		// A loop, not a spread: huge literals would overflow the call stack.
@@ -4235,7 +4241,7 @@ export const expressionGenMethods = {
 	// reserved name would otherwise be renamed and miss the field.
 	_isTypeParamStructLit(expr) {
 		if (this._typeOf(expr)?.kind !== "typeParam") return false;
-		let core = expr._coreType;
+		let core = this.info?.coreTypeOf(this._infoNode(expr));
 		while (core?.kind === "named") core = core.underlying;
 		return core?.kind === "struct";
 	},
@@ -4400,7 +4406,7 @@ export const expressionGenMethods = {
 	// The slice type of a literal (through named types and a type
 	// parameter's core type), or null.
 	_litSliceType(expr) {
-		let t = expr._coreType ?? this._typeOf(expr);
+		let t = this.info?.coreTypeOf(this._infoNode(expr)) ?? this._typeOf(expr);
 		while (t?.kind === "named") t = t.underlying;
 		return t?.kind === "slice" ? t : null;
 	},
@@ -4781,7 +4787,7 @@ export const expressionGenMethods = {
 			case "InstantiationExpr": {
 				const inst = this._genericStructNew(
 					this.getTypeName(typeNode),
-					typeNode._typeArgs,
+					this._typeArgsOf(typeNode),
 				);
 				if (inst) return inst;
 				// A generic alias zeroes as the type it stands for.
@@ -4941,7 +4947,9 @@ export const expressionGenMethods = {
 	_genericInstanceCheck(typeNode, val) {
 		const isPtr = typeNode.kind === "PointerType";
 		const base = isPtr ? typeNode.base : typeNode;
-		if (base?.kind !== "GenericTypeName" || !base._typeArgs) return null;
+		if (base?.kind !== "GenericTypeName") return null;
+		const baseTypeArgs = this._typeArgsOf(base);
+		if (!baseTypeArgs) return null;
 		// A generic alias is the type it stands for, not a class of its own.
 		if (this.checker?.types.get(base.name)?._generic?.isAlias) return null;
 		const cls = base._resolvedName ?? this._dequalify(base.name);
@@ -4951,16 +4959,14 @@ export const expressionGenMethods = {
 			: null;
 		if (!isStruct && !namedInfo) return null;
 		const generic = this.checker?.types.get(base.name)?._generic;
-		const id = instanceId(base._typeArgs, (t) => this._dynTypeName(t));
+		const id = instanceId(baseTypeArgs, (t) => this._dynTypeName(t));
 		let check = isStruct
 			? isPtr
 				? `${val} instanceof ${jsClassName(cls)} && ${val}.__v !== true`
 				: `${val} instanceof ${jsClassName(cls)} && ${val}.__p !== true`
 			: `${val} instanceof ${isPtr ? `${namedInfo.cls}$Ptr` : namedInfo.cls}`;
 		const want =
-			id !== null
-				? JSON.stringify(id)
-				: this._runtimeInstanceId(base._typeArgs);
+			id !== null ? JSON.stringify(id) : this._runtimeInstanceId(baseTypeArgs);
 		if (want && generic) {
 			this.useHelper("generics");
 			const at = generic.typeParams.length;
@@ -5222,7 +5228,7 @@ export const expressionGenMethods = {
 				? this._typeOf(other).underlying
 				: this._typeOf(other);
 		return t?.kind === "map" ||
-			other._coreType?.kind === "map" ||
+			this.info?.coreTypeOf(this._infoNode(other))?.kind === "map" ||
 			other._nilableUnion
 			? other
 			: null;
