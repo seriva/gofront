@@ -375,6 +375,7 @@ export const expressionCheckMethods = {
 					this._unshadowedPredeclaredType(expr, scope) === "error"
 				) {
 					expr._isTypeRef = true;
+					this.info.setTypeRef(expr, true);
 					return ERROR;
 				}
 				if (!t) {
@@ -407,8 +408,10 @@ export const expressionCheckMethods = {
 				if (
 					this._namesType(expr.name, t, scope) ||
 					(t.kind === "typeParam" && scope.bindsType(expr.name))
-				)
+				) {
 					expr._isTypeRef = true;
+					this.info.setTypeRef(expr, true);
+				}
 				const notValue = this._notAValue(expr, scope);
 				if (notValue) return this.err(notValue, expr);
 				this._markBoxedImport(expr, scope);
@@ -491,9 +494,11 @@ export const expressionCheckMethods = {
 				// A type in expression position: monomorphisation rewrites
 				// `Box[int]` in `(*Box[int]).Set` to the TypeName `Box$int`.
 				expr._isTypeRef = true;
+				this.info.setTypeRef(expr, true);
 				return this._typeRefOperand(expr, this.resolveTypeNode(expr, scope));
 			case "TypeExpr":
 				expr._isTypeRef = true;
+				this.info.setTypeRef(expr, true);
 				return this._typeRefOperand(
 					expr,
 					this.resolveTypeNode(expr.type, scope),
@@ -680,7 +685,8 @@ export const expressionCheckMethods = {
 		} else if (node.kind !== "SelectorExpr" && node.kind !== "IndexExpr") {
 			return false;
 		}
-		if (node.kind === "SelectorExpr" && node.expr?._isTypeRef) return false;
+		if (node.kind === "SelectorExpr" && this.info.isTypeRef(node.expr))
+			return false;
 		const ns =
 			node.kind === "SelectorExpr" ? this.info.typeOf(node.expr) : null;
 		if (ns?.kind === "namespace" && !this._isNamespaceVariable(ns, node.field))
@@ -899,7 +905,11 @@ export const expressionCheckMethods = {
 		this._foldNegativeZeroLiteral(expr);
 		this._markUnaryOperand(expr);
 		const ot = this.checkExpr(expr.operand, scope);
-		if (expr.op === "*" && anyKind(ot) === "go" && !expr.operand._isTypeRef)
+		if (
+			expr.op === "*" &&
+			anyKind(ot) === "go" &&
+			!this.info.isTypeRef(expr.operand)
+		)
 			return this.err(
 				`invalid operation: cannot indirect ${exprText(expr.operand)} (${this._operandKind(expr.operand, typeStr(ot))})`,
 				expr.operand,
@@ -914,8 +924,9 @@ export const expressionCheckMethods = {
 		if (expr.op === "*") {
 			// `(*T).M`: the operand names a type, so `*T` is the pointer type
 			// of a method expression, not a dereference.
-			if (expr.operand._isTypeRef) {
+			if (this.info.isTypeRef(expr.operand)) {
 				expr._isTypeRef = true;
+				this.info.setTypeRef(expr, true);
 				return this._typeRefOperand(expr, { kind: "pointer", base: ot });
 			}
 			return this._checkDeref(ot, expr, scope);
@@ -1275,13 +1286,15 @@ export const expressionCheckMethods = {
 		const kind = scope?.lookupObject(expr.name)?.kind;
 		if (kind === "builtin") return `${expr.name} (built-in) must be called`;
 		if (kind === "pkg") return `use of package ${expr.name} not in selector`;
-		if (expr._isTypeRef) return `${expr.name} (type) is not an expression`;
+		if (this.info.isTypeRef(expr))
+			return `${expr.name} (type) is not an expression`;
 		return null;
 	},
 
 	// A predeclared type named where a type may stand, or by mistake as a value.
 	_basicTypeName(expr) {
 		expr._isTypeRef = true;
+		this.info.setTypeRef(expr, true);
 		const notValue = this._notAValue(expr, null);
 		if (notValue) return this.err(notValue, expr);
 		return expr.name === "any" ? DECLARED_ANY : BASIC_TYPES[expr.name];
@@ -1293,6 +1306,7 @@ export const expressionCheckMethods = {
 		if (base.kind !== "Ident" || base.name !== "error") return false;
 		if (scope?.lookupObject("error")?.kind !== "builtin") return false;
 		base._isTypeRef = true;
+		this.info.setTypeRef(base, true);
 		this.info.setType(base, ERROR);
 		return true;
 	},
@@ -1300,7 +1314,7 @@ export const expressionCheckMethods = {
 	// A built-in function (not the type `error`) cannot be a selector base.
 	_checkBuiltinSelectorBase(expr, scope) {
 		const base = expr.expr;
-		if (base.kind !== "Ident" || base._isTypeRef) return null;
+		if (base.kind !== "Ident" || this.info.isTypeRef(base)) return null;
 		if (scope?.lookupObject(base.name)?.kind !== "builtin") return null;
 		return this.err(
 			`invalid use of ${base.name} (built-in) in selector expression`,
@@ -1343,7 +1357,7 @@ export const expressionCheckMethods = {
 		if (exclErr) return exclErr;
 		const builtinErr = this._checkBuiltinSelectorBase(expr, scope);
 		if (builtinErr) return builtinErr;
-		if (expr.expr._isTypeRef) {
+		if (this.info.isTypeRef(expr.expr)) {
 			const valueErr = this._checkDtsTypeSelector(expr, baseType);
 			if (valueErr) return valueErr;
 			const mExpr = this._checkMethodExprSelector(expr, baseType);
@@ -1364,6 +1378,7 @@ export const expressionCheckMethods = {
 		const ns = baseType?._ns ?? baseType;
 		if (ns?.kind === "namespace" && this._namesNamespaceType(ns, expr.field)) {
 			expr._isTypeRef = true;
+			this.info.setTypeRef(expr, true);
 			if (!expr._typeRefOk && !expr._nameOk)
 				return this.err(`${exprText(expr)} (type) is not an expression`, expr);
 		}
@@ -1525,6 +1540,7 @@ export const expressionCheckMethods = {
 		}
 		const resolved = this.resolveTypeNode(expr, scope);
 		expr._isTypeRef = true;
+		this.info.setTypeRef(expr, true);
 		return this._typeRefOperand(expr, resolved);
 	},
 
@@ -1566,8 +1582,10 @@ export const expressionCheckMethods = {
 		} else if (
 			!this._isComparable(other) &&
 			this._isNilableSetParam(other, scope)
-		)
+		) {
 			operand._nilableUnion = true;
+			this.info.setNilableUnion(operand, true);
+		}
 	},
 
 	// `[]byte(s)` or `string(s)` with `s` of a type parameter: the JS backend
@@ -1578,9 +1596,11 @@ export const expressionCheckMethods = {
 		if (srcType?.kind !== "typeParam" || !operand) return;
 		const terms = this._constraintTerms(srcType, new Set(), scope);
 		if (!terms?.length) return;
-		operand._convTerms = terms.map((t) =>
+		const convTerms = terms.map((t) =>
 			this._deepUnderlying(this.resolveType(t)),
 		);
+		operand._convTerms = convTerms;
+		this.info.setConvTerms(operand, convTerms);
 	},
 
 	// Underlying type of `t` for indexing, slicing, ranging and the like; a
@@ -1775,7 +1795,7 @@ export const expressionCheckMethods = {
 		// `f[x]` stays an index (of something that has none), with `x` checked.
 		if (bt?.kind === "func") expr.index._typeRefOk = true;
 		const indexType = this.checkExpr(expr.index, scope);
-		if (bt?.kind === "func" && expr.index._isTypeRef) {
+		if (bt?.kind === "func" && this.info.isTypeRef(expr.index)) {
 			return this.err(
 				`cannot instantiate ${this._calleeName(expr.expr)}: not a generic function`,
 				expr,
@@ -2619,7 +2639,7 @@ export const expressionCheckMethods = {
 				`cannot instantiate ${this._calleeName(expr.expr)}: not a generic function`,
 				expr,
 			);
-		if (baseType && !baseType._tainted && !expr.expr._isTypeRef)
+		if (baseType && !baseType._tainted && !this.info.isTypeRef(expr.expr))
 			return this._typeArgsOnValue(expr, scope);
 		return baseType;
 	},
@@ -2801,7 +2821,7 @@ export const expressionCheckMethods = {
 			case "CallExpr":
 				// A conversion only when the callee names a type: `int(5)` with a
 				// function or closure `int` in scope is a call.
-				if (e._isTypeConversion)
+				if (this.info.isTypeConversion(e))
 					return (
 						this._isConstType(this.info.typeOf(e)) &&
 						this._isConstExpr(e.args?.[0], scope)
@@ -2924,6 +2944,8 @@ export const expressionCheckMethods = {
 	_checkTypeParamConversion(tp, argTypes, expr, scope) {
 		expr._isTypeConversion = true;
 		expr._conversionTargetType = tp;
+		this.info.setTypeConversion(expr, true);
+		this.info.setConversionTargetType(expr, tp);
 		if (this._rejectConversionSpread(tp, expr)) return tp;
 		if (expr.args.length !== 1) {
 			return this.err(
@@ -3205,22 +3227,26 @@ export const expressionCheckMethods = {
 
 		if (fnType?._tainted) return TAINTED_ANY;
 		// `any(x)` / `error(x)` / `Iface(x)`: box x as an implicit conversion would.
-		if (expr.func._isTypeRef && expr.args.length === 1 && argTypes[0])
+		if (this.info.isTypeRef(expr.func) && expr.args.length === 1 && argTypes[0])
 			this._markIfaceBox(fnType, argTypes[0], expr.args[0]);
-		if (anyKind(fnType) === "go" && !expr.func._isTypeRef)
+		if (anyKind(fnType) === "go" && !this.info.isTypeRef(expr.func))
 			return this.err(
 				`invalid operation: cannot call non-function ${exprText(expr.func)} (${this._operandKind(expr.func, typeStr(fnType))})`,
 				expr,
 			);
 		// `(any)(x)` / `type A = any; A(x)` convert like `any(x)`.
-		if (isAny(fnType) && !(fnType._declared && expr.func._isTypeRef)) {
-			if (expr.func._isTypeRef) this._rejectConversionSpread(fnType, expr);
+		if (
+			isAny(fnType) &&
+			!(fnType._declared && this.info.isTypeRef(expr.func))
+		) {
+			if (this.info.isTypeRef(expr.func))
+				this._rejectConversionSpread(fnType, expr);
 			return ANY;
 		}
 
 		// Any type named by the callee (`MyInt(x)`, `type A = []int; A(nil)`,
 		// `(([]int))(nil)`): type conversion rather than a function call.
-		if (expr.func._isTypeRef) {
+		if (this.info.isTypeRef(expr.func)) {
 			if (fnType.kind === "typeParam") {
 				return this._checkTypeParamConversion(fnType, argTypes, expr, scope);
 			}
@@ -3235,6 +3261,8 @@ export const expressionCheckMethods = {
 				return this._genericTypeNameUse(fnType, expr.func);
 			expr._isTypeConversion = true;
 			expr._conversionTargetType = fnType;
+			this.info.setTypeConversion(expr, true);
+			this.info.setConversionTargetType(expr, fnType);
 			if (this._rejectConversionSpread(fnType, expr)) return fnType;
 			if (expr.args.length !== 1) {
 				return this.err(

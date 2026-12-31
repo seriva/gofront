@@ -136,12 +136,12 @@ function untypedClass(t) {
 // The operand whose value `node` yields unchanged: that of a conversion
 // (`T(x)`, `(T)(x)`, `(any)(x)`) or a type assertion (`x.(T)`), parentheses
 // removed; null for any other expression.
-function passedOperand(node) {
+function passedOperand(node, info = null) {
 	let op =
 		node.kind === "TypeConversion" || node.kind === "TypeAssertExpr"
 			? node.expr
 			: node.kind === "CallExpr" &&
-					(node._isTypeConversion || node.func?._isTypeRef) &&
+					(info?.isTypeConversion(node) || info?.isTypeRef(node.func)) &&
 					node.args?.length === 1
 				? node.args[0]
 				: null;
@@ -1150,7 +1150,7 @@ export const assignabilityMethods = {
 		)
 			return;
 		while (node.kind === "ParenExpr") node = node.expr;
-		for (let op = node; op; op = passedOperand(op)) {
+		for (let op = node; op; op = passedOperand(op, this.info)) {
 			op._goDest = true;
 			this.info.setGoDest(op, true);
 		}

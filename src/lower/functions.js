@@ -569,7 +569,7 @@ function splitForwardsInStmt(stmt, ctx, info = null) {
 		operand?.kind === "CallExpr" &&
 		operand._multiForward &&
 		operand.args?.length === 1 &&
-		!hasCallOrReceive(operand.func)
+		!hasCallOrReceive(operand.func, info)
 	) {
 		const split = forwardTemps(operand.args[0], ctx, info);
 		if (split) {
@@ -646,8 +646,6 @@ function splitForwardedReturn(stmt, ctx, info = null) {
 	const split = forwardTemps(stmt.values[0], ctx, info);
 	if (!split) return null;
 	stmt.values = split.operands;
-	if (Array.isArray(stmt._types))
-		stmt._types = split.operands.map((o) => info?.typeOf(o));
 	return split.define;
 }
 

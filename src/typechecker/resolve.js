@@ -416,6 +416,7 @@ export const resolveMethods = {
 				// An Ident in a type position (`__q{1}`, `new(__q)`) never goes
 				// through checkExpr, so tag it as the type reference it is.
 				node._isTypeRef = true;
+				this.info.setTypeRef(node, true);
 				this._tagDeclTypeIdent(node, scope);
 				return this.resolveTypeNode(
 					{ kind: "TypeName", name: node.name },
@@ -1012,6 +1013,7 @@ export const resolveMethods = {
 		// `__G[int]{}`: the generic's name is an Ident that never reaches checkExpr.
 		if (!qualified && node.expr?.kind === "Ident") {
 			node.expr._isTypeRef = true;
+			this.info.setTypeRef(node.expr, true);
 			this._tagDeclTypeIdent(node.expr, scope);
 		}
 		if (qualified) {

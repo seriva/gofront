@@ -39,13 +39,13 @@ import {
 
 // True when evaluating `node` runs a call or a channel receive (conversions
 // excluded): such an operand makes `len` of an array a non-constant.
-function hasCallOrReceive(node) {
+function hasCallOrReceive(node, info = null) {
 	if (!node || typeof node !== "object") return false;
-	if (Array.isArray(node)) return node.some(hasCallOrReceive);
-	if (node.kind === "CallExpr" && !node._isTypeConversion) return true;
+	if (Array.isArray(node)) return node.some((c) => hasCallOrReceive(c, info));
+	if (node.kind === "CallExpr" && !info?.isTypeConversion(node)) return true;
 	if (node.kind === "UnaryExpr" && node.op === "<-") return true;
 	return Object.keys(node).some(
-		(key) => key.charCodeAt(0) !== 95 && hasCallOrReceive(node[key]),
+		(key) => key.charCodeAt(0) !== 95 && hasCallOrReceive(node[key], info),
 	);
 }
 
@@ -551,7 +551,7 @@ export const constantCheckMethods = {
 			if (this.info.typeOf(arg) === undefined) this.checkExpr(arg, scope);
 			t = this.info.typeOf(arg);
 		}
-		if (hasCallOrReceive(arg)) return null;
+		if (hasCallOrReceive(arg, this.info)) return null;
 		t = this._earlyPointee(t);
 		return t?.kind === "array" && Number.isInteger(t.size) ? t.size : null;
 	},
@@ -559,7 +559,8 @@ export const constantCheckMethods = {
 	// Target type of a conversion call (`MyInt(x)`, `int32(x)`), or null.
 	_constConversionTarget(expr, scope) {
 		if (expr.args?.length !== 1) return null;
-		if (expr._isTypeConversion) return expr._conversionTargetType ?? null;
+		if (this.info.isTypeConversion(expr))
+			return this.info.conversionTargetTypeOf(expr) ?? null;
 		const fn = expr.func;
 		if (fn?.kind !== "Ident") return null;
 		// A type declared in scope (`MyInt(3)`) is named before checkExpr has

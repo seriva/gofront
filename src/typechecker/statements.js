@@ -106,13 +106,13 @@ const VALUE_ONLY_BUILTINS = new Set([
 // Whether an expression statement discards a value Go does not allow to be
 // discarded: everything except a function or method call, an `await` of one,
 // and a receive operation.
-function isUnusedExprStmt(expr) {
+function isUnusedExprStmt(expr, info = null) {
 	let e = expr;
 	while (e.kind === "ParenExpr") e = e.expr;
 	if (e.kind === "AwaitExpr") return false;
 	if (e.kind === "UnaryExpr") return e.op !== "<-";
 	if (e.kind !== "CallExpr") return true;
-	if (e._isTypeConversion || e.func?._isTypeRef) return true;
+	if (info?.isTypeConversion(e) || info?.isTypeRef(e.func)) return true;
 	return VALUE_ONLY_BUILTINS.has(e._builtinName);
 }
 
@@ -129,7 +129,7 @@ export const statementCheckMethods = {
 	// not qualify.
 	_checkExprStmt(stmt, scope) {
 		const type = this.checkExpr(stmt.expr, scope);
-		if (!isUnusedExprStmt(stmt.expr)) return;
+		if (!isUnusedExprStmt(stmt.expr, this.info)) return;
 		if (type?._tainted) return;
 		const untyped = type?.kind === "untyped" && type.base !== "nil";
 		const constant =
@@ -156,8 +156,8 @@ export const statementCheckMethods = {
 				this.checkExpr(stmt.call, scope);
 				if (
 					stmt.call.kind !== "CallExpr" ||
-					stmt.call._isTypeConversion ||
-					stmt.call.func?._isTypeRef
+					this.info.isTypeConversion(stmt.call) ||
+					this.info.isTypeRef(stmt.call.func)
 				)
 					this.err("defer requires a function call", stmt.call);
 				else this._checkDeferDiscard(stmt.call);
@@ -660,7 +660,6 @@ export const statementCheckMethods = {
 
 	_checkReturnStmt(stmt, scope, returnType) {
 		const types = stmt.values.map((v) => this.checkExpr(v, scope));
-		stmt._types = types;
 		// A bare return in a function with named results needs each result in
 		// scope: an inner declaration of a result's name shadows it there.
 		this._checkShadowedResults(stmt, scope, returnType);
@@ -1020,7 +1019,10 @@ export const statementCheckMethods = {
 			return;
 		}
 		if (this._isComparable(t)) return;
-		if (this._isNilableSetParam(t, scope)) tag._nilableUnion = true;
+		if (this._isNilableSetParam(t, scope)) {
+			tag._nilableUnion = true;
+			this.info.setNilableUnion(tag, true);
+		}
 	},
 
 	// Operands whose comparison the checker cannot (or need not) judge: unknown
@@ -1147,8 +1149,10 @@ export const statementCheckMethods = {
 			kind === "FuncType" ||
 			kind === "StructType" ||
 			kind === "GenericTypeName"
-		)
+		) {
 			node._assertType = resolved;
+			this.info.setAssertType(node, resolved);
+		}
 	},
 
 	_checkTypeSwitchStmt(stmt, scope, returnType) {

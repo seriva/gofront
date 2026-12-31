@@ -166,7 +166,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -rhvE '^\s*(//|\*)' src/backend/wasm/ | grep -oE '\._(typeArgs|genericFnType|coreType)\b|"_typeArgs"' | wc -l` drops `37 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` in `src/backend/wasm/` and snapshot + `npm run check` pass
-- [ ] Task 9: Family 3 (`6` live type-ref/conversion/assertion names + delete dead `_types`) — dual-write & migrate `src/typechecker/` and `src/lower/`
+- [x] Task 9: Family 3 (`6` live type-ref/conversion/assertion names + delete dead `_types`) — dual-write & migrate `src/typechecker/` and `src/lower/`
   - Files: `src/typechecker/assignability.js`, `src/typechecker/constants.js`, `src/typechecker/expressions.js`, `src/typechecker/index.js`, `src/typechecker/resolve.js`, `src/typechecker/statements.js`, `src/lower/assign-order.js`, `src/lower/functions.js`, `src/lower/ownership.js`, `src/lower/reachability.js`, `src/lower/walk.js`, `src/backend/js/index.js`
   - Spec:
     - Dual-write all `19` live Family 3 writes (`expressions.js` 15, `resolve.js` 2, `statements.js` 2) into `this.info` alongside temporary AST writes (dropped in Task 11). Leave `this._convTerms(t, scope)` method def/calls in `expressions.js` untouched.

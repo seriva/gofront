@@ -209,7 +209,7 @@ export function hasOrderedOp(n, info = null) {
 	if (!n || typeof n !== "object") return false;
 	if (Array.isArray(n)) return n.some((c) => hasOrderedOp(c, info));
 	if (info?.constOf?.(n)) return false;
-	if (n.kind === "CallExpr" && !n._isTypeConversion) return true;
+	if (n.kind === "CallExpr" && !info?.isTypeConversion(n)) return true;
 	if (n.kind === "UnaryExpr" && n.op === "<-") return true;
 	if (n.kind === "BinaryExpr" && (n.op === "&&" || n.op === "||")) return true;
 	return someChild(n, (c) => hasOrderedOp(c, info));
@@ -234,8 +234,8 @@ export function lhsOperandBinds(
 ) {
 	if (lhs.length < 2 && !single) return [];
 	const ordered =
-		hasCallOrReceive(rhs) ||
-		hasCallOrReceive(lhs) ||
+		hasCallOrReceive(rhs, info) ||
+		hasCallOrReceive(lhs, info) ||
 		(hasOrderedOp(lhs, info) && hasOrderedOp(rhs, info));
 	const assigned = new Set(
 		lhs

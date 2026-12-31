@@ -322,7 +322,7 @@ export function collectReferencedNames(
 			walk(node.expr);
 			return refs;
 		case "CallExpr":
-			if (node._isTypeConversion) {
+			if (info?.isTypeConversion(node)) {
 				walk(node.args);
 				return refs;
 			}
