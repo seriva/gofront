@@ -452,7 +452,13 @@ export class Info {
 		const copy = new Info();
 		for (const [name, map] of this._mapEntries()) {
 			if (!(copy[name] instanceof Map)) copy[name] = new Map();
-			for (const [k, v] of map) copy[name].set(seen?.get(k) ?? k, v);
+			// A value that holds AST (`_complexInit`, `_complexIncDec`) is
+			// structurally cloned at the seam and registered in `seen`; a value
+			// kept by reference would leave the clone pointing at an original
+			// whose children the remapped tables no longer key.  Plain values
+			// (constants, flags, numbers) never enter `seen`, so they stay.
+			for (const [k, v] of map)
+				copy[name].set(seen?.get(k) ?? k, seen?.get(v) ?? v);
 		}
 		return copy;
 	}
@@ -465,7 +471,10 @@ export class Info {
 			// Snapshot when source and destination are the same Map (self-merge
 			// or a shared family map) so iteration cannot infinite-loop.
 			const entries = src === dst ? [...src] : src;
-			for (const [k, v] of entries) dst.set(seen?.get(k) ?? k, v);
+			// Values that hold AST resolve through `seen` to their structural
+			// clone (see `cloneWithRemap`); plain values stay by reference.
+			for (const [k, v] of entries)
+				dst.set(seen?.get(k) ?? k, seen?.get(v) ?? v);
 		}
 	}
 
@@ -490,6 +499,7 @@ export class Info {
 		if (!seen) return;
 		for (const [, map] of this._mapEntries())
 			for (const [orig, copy] of seen)
-				if (orig !== copy && map.has(orig)) map.set(copy, map.get(orig));
+				if (orig !== copy && map.has(orig))
+					map.set(copy, seen.get(map.get(orig)) ?? map.get(orig));
 	}
 }

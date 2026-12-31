@@ -1118,8 +1118,10 @@ export const assignabilityMethods = {
 			isComplex(target) &&
 			isUntyped(source) &&
 			!isComplex(source)
-		)
+		) {
 			valueNode._asComplex = true;
+			this.info.setAsComplex(valueNode, true);
+		}
 		this._tagComplex64Const(target, source, valueNode);
 	},
 

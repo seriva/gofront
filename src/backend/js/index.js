@@ -442,6 +442,10 @@ export class CodeGen {
 		// every `src/lower/`, `init-order.js` and `elidedAddressOf` call from
 		// JS codegen.
 		this._localTypes = new WeakMap();
+		// Synthetic/derived overrides of checker annotations code generation
+		// derives itself (see `_withBoundTargets`): keyed by the derived node,
+		// never written into the cached `PackageCache` `unit.info`.
+		this._localComplexIncDec = new WeakMap();
 		this._typeInfo = {
 			typeOf: (n) => this._typeOf(n),
 			setType: (n, t) => this._setLocalType(n, t),
@@ -510,6 +514,15 @@ export class CodeGen {
 			n = parent;
 		}
 		return n;
+	}
+
+	// The complex `x++` compound assign of `stmt`: a derived override from
+	// `_withBoundTargets` first, then the checker's `Info` at the chain root.
+	_complexIncDecOf(stmt) {
+		return (
+			this._localComplexIncDec.get(stmt) ??
+			this.info?.complexIncDecOf(this._infoNode(stmt))
+		);
 	}
 
 	// The type of `node` for code generation: the nearest local override along
@@ -2401,7 +2414,7 @@ export class CodeGen {
 			if (spec.type?.name === "complex128" || spec.type?.name === "complex64") {
 				if (
 					!isComplex(vt) &&
-					!v._asComplex &&
+					!this.info?.isAsComplex(this._infoNode(v)) &&
 					(isNumeric(vt) || vt?.kind === "untyped")
 				) {
 					return `{ re: ${js}, im: 0 }`;

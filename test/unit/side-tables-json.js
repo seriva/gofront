@@ -58,7 +58,9 @@ function nodePayload(node, info) {
 		payload.type = typeStr(type);
 	}
 	const value =
-		info?.constOf(node) ?? info?.cconstOf(node) ?? node?._typedComplexConst;
+		info?.constOf(node) ??
+		info?.cconstOf(node) ??
+		info?.typedComplexConstOf(node);
 	if (value !== undefined && value !== null) {
 		const text = constValueText(value);
 		if (text !== null && text !== undefined) {

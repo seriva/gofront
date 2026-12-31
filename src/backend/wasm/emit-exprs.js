@@ -1684,7 +1684,7 @@ export class ExprsEmitter {
 	_emitFoldedFloatConversion(conv, toWType, sourceNode = conv) {
 		const complexTarget = this._complexKindOfWType(toWType);
 		if (complexTarget) {
-			const c = conv._typedComplexConst;
+			const c = this.info?.typedComplexConstOf(sourceNode);
 			if (c?.k !== "COMPLEX") return false;
 			const info = this.mod.getComplexType(complexTarget);
 			this.ops(
@@ -1869,8 +1869,9 @@ export class ExprsEmitter {
 		// A named untyped complex constant that takes type complex64 is built
 		// from its initializer, like a complex literal, not read from its
 		// complex128 global.
-		if (ident._complexInit && this._isComplex64Target(targetWasmType)) {
-			this.emitExpr(ident._complexInit, targetWasmType);
+		const complexInit = this.info?.complexInitOf(ident);
+		if (complexInit && this._isComplex64Target(targetWasmType)) {
+			this.emitExpr(complexInit, targetWasmType);
 			return;
 		}
 

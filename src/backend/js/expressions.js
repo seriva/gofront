@@ -607,8 +607,8 @@ function complexConstParts(e, depth = 0, info = null, resolveNode = (n) => n) {
 	if (e.kind === "ParenExpr")
 		return complexConstParts(e.expr, depth + 1, info, resolveNode);
 	// A named complex constant has no folded value: fold its initializer.
-	if (e._complexInit)
-		return complexConstParts(e._complexInit, depth + 1, info, resolveNode);
+	const init = info?.complexInitOf(resolveNode(e));
+	if (init) return complexConstParts(init, depth + 1, info, resolveNode);
 	if (e.kind === "ImagLit") return [0, Number(e.value)];
 	const val = info?.constOf(resolveNode(e));
 	if (val && (val.k === "FLOAT" || val.k === "INT")) return [Number(val.v), 0];
@@ -633,7 +633,7 @@ export const expressionGenMethods = {
 			(expr._mapKeyEnc && !this._nodeFlag("mapKeying", expr)) ||
 			(expr._ifaceKey && !this._nodeFlag("ifaceKeying", expr));
 		if (
-			expr._asComplex &&
+			this.info?.isAsComplex(this._infoNode(expr)) &&
 			!this._nodeFlag("complexWrapping", expr) &&
 			!keying
 		) {
@@ -4430,7 +4430,10 @@ export const expressionGenMethods = {
 	// ── Helpers ───────────────────────────────────────────────────
 
 	_genComplexOperand(expr) {
-		if (isComplex(this._typeOf(expr)) || expr._asComplex)
+		if (
+			isComplex(this._typeOf(expr)) ||
+			this.info?.isAsComplex(this._infoNode(expr))
+		)
 			return this.genExpr(expr);
 		return `{ re: ${this.genExpr(expr)}, im: 0 }`;
 	},

@@ -3203,8 +3203,9 @@ export class StmtsEmitter {
 	}
 
 	emitIncDecStmt(stmt) {
-		if (stmt._complexIncDec) {
-			this.emitAssignStmt(stmt._complexIncDec);
+		const complexIncDec = this.info?.complexIncDecOf(stmt);
+		if (complexIncDec) {
+			this.emitAssignStmt(complexIncDec);
 			return;
 		}
 		const { expr, op } = stmt;

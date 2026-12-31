@@ -190,6 +190,7 @@ export const constantCheckMethods = {
 		const init = owner.lookupConstExpr(expr.name);
 		if (!init) return;
 		expr._complexInit = init;
+		this.info.setComplexInit(expr, init);
 		if (typed64) {
 			expr._c64Const = true;
 			this.info.setC64Const(expr, true);
@@ -283,12 +284,14 @@ export const constantCheckMethods = {
 		expr._cconst = cconstVal;
 		this.info.setConst(expr, constVal);
 		this.info.setCconst(expr, cconstVal);
-		expr._typedComplexConst =
+		const typedComplex =
 			complex && val.t
 				? val
 				: val
 					? null
 					: this._typedComplexConst(expr, scope);
+		expr._typedComplexConst = typedComplex;
+		this.info.setTypedComplexConst(expr, typedComplex);
 		if (!raw || expr._constReported) return;
 		if (raw.error) {
 			expr._constReported = true;
@@ -689,6 +692,7 @@ export const constantCheckMethods = {
 		this.info.setConst(node, re);
 		this.info.setCconst(node, null);
 		node._complexInit = undefined;
+		this.info.setComplexInit(node, null);
 		node._c64Const = undefined;
 		this.info.setC64Const(node, false);
 	},

@@ -439,8 +439,9 @@ export const statementGenMethods = {
 				}
 				break;
 			case "IncDecStmt": {
-				if (stmt._complexIncDec) {
-					this._genAssignStmt(stmt._complexIncDec);
+				const complexIncDec = this._complexIncDecOf(stmt);
+				if (complexIncDec) {
+					this._genAssignStmt(complexIncDec);
 					break;
 				}
 				if (this._genNilFaultIncDec(stmt)) break;
@@ -882,11 +883,17 @@ export const statementGenMethods = {
 		const swap = (l) => bound.get(l) ?? l;
 		if (stmt.kind === "AssignStmt")
 			return this._derive(stmt, { lhs: stmt.lhs.map(swap) });
-		const c = stmt._complexIncDec;
-		return this._derive(stmt, {
-			expr: swap(stmt.expr),
-			...(c && { _complexIncDec: this._derive(c, { lhs: c.lhs.map(swap) }) }),
-		});
+		const c = this._complexIncDecOf(stmt);
+		const derived = this._derive(stmt, { expr: swap(stmt.expr) });
+		// The swapped compound assign rides on the derived node through the
+		// local overlay, so `_complexIncDecOf` answers the derived pair rather
+		// than the checker's original (the spread copy would carry it).
+		if (c)
+			this._localComplexIncDec.set(
+				derived,
+				this._derive(c, { lhs: c.lhs.map(swap) }),
+			);
+		return derived;
 	},
 
 	// `x[i]` on a plain slice held by a chain in `_resliceNames` whose root
@@ -2881,8 +2888,8 @@ export const statementGenMethods = {
 					this._inlineAssign(stmt),
 				);
 			case "IncDecStmt": {
-				if (stmt._complexIncDec)
-					return this.stmtInline(stmt._complexIncDec, pre);
+				const complexIncDec = this._complexIncDecOf(stmt);
+				if (complexIncDec) return this.stmtInline(complexIncDec, pre);
 				if (this._nilFaultBinds(stmt.expr, null))
 					return this._inlineStmtsJs(stmt, () => this.genStmt(stmt));
 				const syncs = this._resliceSyncs([stmt.expr], stmt, true);

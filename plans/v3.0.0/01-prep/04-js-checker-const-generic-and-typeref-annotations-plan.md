@@ -120,7 +120,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -rhvE '^\s*(//|\*)' src/backend/ | grep -oE '\._(c64Const|f32Const|is64Bit|goDest)\b' | wc -l` drops `12 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` in `src/backend/` and snapshot + `npm run check` pass
-- [ ] Task 5: Family 1C (`4` complex names) — dual-write & migrate checker, `side-tables-json.js`, and backends (`5` writes + `18` reads + `2` synth removals)
+- [x] Task 5: Family 1C (`4` complex names) — dual-write & migrate checker, `side-tables-json.js`, and backends (`5` writes + `18` reads + `2` synth removals)
   - Files: `src/typechecker/assignability.js`, `src/typechecker/constants.js`, `src/typechecker/operand-text.js`, `src/typechecker/statements.js`, `test/unit/side-tables-json.js`, `src/backend/js/expressions.js`, `src/backend/js/index.js`, `src/backend/js/statements.js`, `src/backend/wasm/emit-builtins.js`, `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/emit-stmts.js`
   - Spec:
     - Dual-write all `5` writes of `_typedComplexConst`, `_complexInit`, `_complexIncDec`, and `_asComplex` (`assignability.js` 1, `constants.js` 3 incl. `setComplexInit(node, null)` clear in `_realizeComplexNode` — leave `this._typedComplexConst(expr, scope)` method def/call untouched, `statements.js` 1) into `this.info` alongside temporary AST writes (dropped in Task 11).

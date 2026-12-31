@@ -494,8 +494,8 @@ export const statementCheckMethods = {
 		this._typeBinaryOperands(node, lt, this.checkExpr(one, scope), scope);
 		// Complex `x++` runs as `x += 1` in both backends, so complex64
 		// rounding and addressing live in the compound-assignment emitters.
-		if (isComplex(lt))
-			stmt._complexIncDec = {
+		if (isComplex(lt)) {
+			const complexIncDec = {
 				kind: "AssignStmt",
 				op: stmt.op === "++" ? "+=" : "-=",
 				lhs: [stmt.expr],
@@ -505,6 +505,9 @@ export const statementCheckMethods = {
 				_line: stmt._line,
 				_col: stmt._col,
 			};
+			stmt._complexIncDec = complexIncDec;
+			this.info.setComplexIncDec(stmt, complexIncDec);
+		}
 	},
 
 	_positionLike(node, at) {

@@ -206,7 +206,9 @@ export function operandKind(
 	info = null,
 ) {
 	const val =
-		info?.constOf(node) ?? info?.cconstOf(node) ?? node?._typedComplexConst;
+		info?.constOf(node) ??
+		info?.cconstOf(node) ??
+		info?.typedComplexConstOf(node);
 	const t = info?.typeOf(node);
 	const untyped = isUntypedConst ?? t?.kind === "untyped";
 	if (untyped) {

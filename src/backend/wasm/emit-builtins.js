@@ -1546,7 +1546,6 @@ export class BuiltinsEmitter {
 				{
 					targetType: call._conversionTargetType,
 					expr: call.args[0],
-					_typedComplexConst: call._typedComplexConst,
 				},
 				call,
 			);

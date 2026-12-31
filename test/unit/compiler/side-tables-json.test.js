@@ -755,6 +755,41 @@ test("cloneWithRemap remaps keys without mutating the original", () => {
 	assertEqual(info.typeOf(orig), intType, "the original entry is untouched");
 });
 
+test("cloneWithRemap and mergeFrom resolve AST-holding values through seen", () => {
+	const info = new Info();
+	const origIdent = ident("k");
+	const copyIdent = ident("k");
+	const origInit = { kind: "BinaryExpr", op: "+" };
+	const copyInit = { kind: "BinaryExpr", op: "+" };
+	const seen = new Map([
+		[origIdent, copyIdent],
+		[origInit, copyInit],
+	]);
+	info.setComplexInit(origIdent, origInit);
+	info.setConst(origIdent, { k: "INT", v: 1n });
+	const cloned = info.cloneWithRemap(seen);
+	assert(
+		cloned.complexInitOf(copyIdent) === copyInit,
+		"an AST-holding value resolves to its structural clone",
+	);
+	assert(
+		cloned.constOf(copyIdent).v === 1n,
+		"a plain constant value stays by reference",
+	);
+	assertEqual(
+		info.complexInitOf(origIdent),
+		origInit,
+		"the original entry keeps its own value",
+	);
+	const merged = new Info();
+	merged.mergeFrom(info, seen);
+	assert(
+		merged.complexInitOf(copyIdent) === copyInit,
+		"mergeFrom resolves AST-holding values through seen too",
+	);
+	assertEqual(merged.constOf(copyIdent).v, 1n, "mergeFrom keeps plain values");
+});
+
 test("mergeFrom copies into this, leaves other alone, and survives self-merge", () => {
 	const a = new Info();
 	const b = new Info();
