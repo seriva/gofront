@@ -75,7 +75,7 @@ const dispatchMethods = {
 			STDLIB_METHOD_MAP[this._typeOf(expr.func.expr)?._builtinPath];
 		if (!method) return undefined;
 		// A member written in Go is an ordinary call of its mangled name.
-		if (expr.func?._stdName) return undefined;
+		if (this.info?.stdNameOf(this._infoNode(expr.func))) return undefined;
 		// Stdlib shims take raw values, not the interface box of a named value.
 		const isNamespace = this._typeOf(expr.func?.expr)?.kind === "namespace";
 		const a = () => expr.args.map((e) => this.genExpr(e));

@@ -955,14 +955,14 @@ export class CodeGen {
 			if (Array.isArray(node)) return node.forEach(visit);
 			if (
 				node.kind === "SelectorExpr" &&
-				!node._stdName &&
+				!this.info?.stdNameOf(this._infoNode(node)) &&
 				this._isBundledQualifier(node.expr) &&
 				Object.hasOwn(this._typeOf(node.expr)?.members ?? {}, node.field)
 			)
 				names.add(node.field);
 			else if (
 				node.kind === "Ident" &&
-				node._importBound &&
+				this.info?.isImportBound(this._infoNode(node)) &&
 				dotImported.has(node.name)
 			)
 				names.add(node.name);
@@ -2075,13 +2075,21 @@ export class CodeGen {
 				rt &&
 				this._aggregateBase(rt) &&
 				(this._fnMutates(decl.recvName) ||
-					this._isBoxed({ _decl: decl._recvDecl }, recvParam))
+					this._isBoxed(
+						{ declId: this.info?.recvDeclOf(this._infoNode(decl)) },
+						recvParam,
+					))
 			) {
 				this.line(`${recvParam} = ${this._cloneJs(rt, recvParam)};`);
 				this._markOwnership(decl.recvName, true);
 			}
 		}
-		if (this._isBoxed({ _decl: decl._recvDecl }, recvParam)) {
+		if (
+			this._isBoxed(
+				{ declId: this.info?.recvDeclOf(this._infoNode(decl)) },
+				recvParam,
+			)
+		) {
 			this.line(`${recvParam} = { value: ${recvParam} };`);
 		}
 	}
@@ -2337,10 +2345,11 @@ export class CodeGen {
 	}
 
 	// Whether the variable `ref` names is boxed: `ref` is an identifier or the
-	// node declaring it (a parameter, result, receiver, define target), which
-	// carry their binding as `_decl`; `name` serves a declaration that has none.
+	// node declaring it (a parameter, result, receiver, define target), whose
+	// binding `_declOf` resolves from the side tables; `name` serves a
+	// declaration that has none.
 	_isBoxed(ref, name = ref?.name ?? ref) {
-		return this._boxedVars.has(ref?._decl ?? name);
+		return this._boxedVars.has(this._declOf(ref) ?? name);
 	}
 
 	// The declaration binding `ref` names: a `{ declId }` boxing ref carries its
@@ -2355,12 +2364,13 @@ export class CodeGen {
 
 	// The declaring references of a `var` spec's names, as `_isBoxed` takes them.
 	_specDecls(spec) {
-		return spec.names.map((_, i) => ({ _decl: spec._decls?.[i] }));
+		const ds = this.info?.declsOf(this._infoNode(spec));
+		return spec.names.map((_, i) => ({ declId: ds?.[i] }));
 	}
 
 	// `node`'s binding under the JS name `name`, for the boxing helpers.
 	_varRef(node, name) {
-		return { name, _decl: node?._decl };
+		return { name, declId: this._declOf(node) };
 	}
 
 	// Scan AST node for _addressTaken idents on scalars and populate _boxedVars.
@@ -2405,7 +2415,10 @@ export class CodeGen {
 	// Whether `recv.method()` takes the address of the local `recv` (a variable
 	// of another package is addressed through its own binding instead).
 	_namedPtrMethodOn(recv, method) {
-		return !recv._importedVar && ptrRecvMethod(this._typeOf(recv), method);
+		return (
+			!this.info?.isImportedVar(this._infoNode(recv)) &&
+			ptrRecvMethod(this._typeOf(recv), method)
+		);
 	}
 
 	// ── Variable / const declarations ────────────────────────────
@@ -2500,11 +2513,12 @@ export class CodeGen {
 
 	_genVarSpecZero(spec) {
 		const zero = spec.type ? this.zeroValueForTypeNode(spec.type) : "null";
+		const ds = this.info?.declsOf(this._infoNode(spec));
 		for (const [i, name] of spec.names.entries()) {
 			if (name === "_") continue;
 			this._markOwnership(name, true);
-			const val = this._isBoxed({ _decl: spec._decls?.[i] }, name)
-				? this._boxInitJs(this._varRef({ _decl: spec._decls?.[i] }, name), zero)
+			const val = this._isBoxed({ declId: ds?.[i] }, name)
+				? this._boxInitJs(this._varRef({ declId: ds?.[i] }, name), zero)
 				: zero;
 			this.line(`let ${name} = ${val};`);
 		}
@@ -2512,13 +2526,14 @@ export class CodeGen {
 
 	// `var v, ok = m[k]` generates like `v, ok := m[k]`.
 	_varSpecAsDefine(spec) {
+		const ds = this.info?.declsOf(this._infoNode(spec));
 		return {
 			kind: "DefineStmt",
-			lhs: spec.names.map((name, i) => ({
-				kind: "Ident",
-				name,
-				_decl: spec._decls?.[i],
-			})),
+			lhs: spec.names.map((name, i) => {
+				const id = { kind: "Ident", name };
+				if (ds?.[i] !== undefined) this._localDecls.set(id, ds[i]);
+				return id;
+			}),
 			rhs: spec.value,
 		};
 	}

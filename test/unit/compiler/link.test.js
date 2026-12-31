@@ -618,11 +618,14 @@ function assertReplacedIdent(original, replacement, name) {
 }
 
 test("lowerStdlibRefs swaps a _stdName selector for an Ident in its parent slot", () => {
+	const info = new Info();
 	const original = sel({ _stdName: "cmp_Compare" });
+	info.setStdName(original, "cmp_Compare");
 	const call = { kind: "CallExpr", func: original, args: [] };
-	lowerStdlibRefs(call, linkInfo);
+	lowerStdlibRefs(call, info);
 	assertReplacedIdent(original, call.func, "cmp_Compare");
 	assert(!("_stdName" in call.func), "consumed tag is dropped");
+	assertEqual(info.stdNameOf(call.func), undefined);
 });
 
 test("lowerStdlibRefs swaps a _genEntry selector in an array slot", () => {
@@ -653,11 +656,14 @@ test("lowerStdlibRefs swaps a json stream method selector and moves its receiver
 });
 
 test("lowerStdlibRefs renames an existing Ident in place", () => {
+	const info = new Info();
 	const id = { kind: "Ident", name: "Compare", _stdName: "cmp_Compare" };
+	info.setStdName(id, "cmp_Compare");
 	const call = { kind: "CallExpr", func: id, args: [] };
-	lowerStdlibRefs(call, linkInfo);
+	lowerStdlibRefs(call, info);
 	assert(call.func === id, "same node");
 	assertEqual(id.name, "cmp_Compare");
+	assertEqual(info.stdNameOf(id), undefined);
 });
 
 test("dequalifyBundledRefs swaps a bundled-package selector for an Ident in its parent slot", () => {
@@ -790,7 +796,9 @@ test("link/wasm.js and backend/wasm/prescan.js have no hand-rolled Object.keys c
 });
 
 test("lowerStdlibRefs rewrites a selector nested two slots deep through mapChildren", () => {
+	const info = new Info();
 	const original = sel({ _stdName: "cmp_Option" });
+	info.setStdName(original, "cmp_Option");
 	const bin = {
 		kind: "BinaryExpr",
 		op: "+",
@@ -802,8 +810,9 @@ test("lowerStdlibRefs rewrites a selector nested two slots deep through mapChild
 		func: { kind: "Ident", name: "use" },
 		args: [bin],
 	};
-	lowerStdlibRefs(call, linkInfo);
+	lowerStdlibRefs(call, info);
 	assertReplacedIdent(original, call.args[0].left, "cmp_Option");
+	assertEqual(info.stdNameOf(call.args[0].left), undefined);
 });
 
 test("dequalifyBundledRefs rewrites a bundled selector nested in an array slot through mapChildren", () => {

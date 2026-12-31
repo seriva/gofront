@@ -107,7 +107,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `grep -hvE '^\s*(//|\*)' src/typechecker/expressions.js src/typechecker/index.js src/typechecker/resolve.js src/typechecker/statements.js | sed 's|//.*||' | grep -vE '\b(this\._importBound|(funcType|prev)\._decl)\b' | grep -oE '\._(decl|decls|recvDecl|resolvedName|stdName|importedVar|importBound)\b(\[[^]]+\])?(\s*=[^=])?' | grep -cvE '=\s*[^=]|=$'` drops `1 → 0`.
   - Test: `node test/unit/run.js compiler/lower.test.js`, `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`, and run both count checks above
   - Done when: both count checks print `0` and tests, snapshot, and `npm run check` pass
-- [ ] Task 3: Family 4A (`7` decl/import names incl. `_recvDecl`) — migrate `src/backend/js/`, `src/link/wasm.js`, and `test/unit/compiler/link.test.js`
+- [x] Task 3: Family 4A (`7` decl/import names incl. `_recvDecl`) — migrate `src/backend/js/`, `src/link/wasm.js`, and `test/unit/compiler/link.test.js`
   - Files: `src/backend/js/expressions.js`, `src/backend/js/index.js`, `src/backend/js/stdlib/index.js`, `src/link/wasm.js`, `test/unit/compiler/link.test.js`
   - Spec:
     - Migrate `src/backend/js/` (`25` AST reads + `7` synthetic `_decl:` removals = `32` sites; `src/backend/js/type-info.js` has `0` AST refs — leave its `m._decl` untouched):

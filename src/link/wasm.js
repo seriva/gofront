@@ -503,14 +503,19 @@ function lowerRefs(node, info) {
 		for (let i = 0; i < node.length; i++) node[i] = lowerRefs(node[i], info);
 		return node;
 	}
-	// A generated entry replaces the stdlib declaration the checker resolved
-	// (errors.As) the call to.
-	if (node._genEntry && node._stdName) delete node._stdName;
-	if (node._stdName) {
-		if (node.kind === "SelectorExpr")
-			return identFromSelector(node, node._stdName, info);
-		node.name = node._stdName;
-		delete node._stdName;
+	const stdName = info?.stdNameOf(node);
+	if (stdName) {
+		info.setStdName(node, null);
+		if (node._genEntry) {
+			// A generated entry replaces the stdlib declaration the checker
+			// resolved (errors.As) the call to: the name below takes over.
+			delete node._stdName;
+		} else if (node.kind === "SelectorExpr") {
+			return identFromSelector(node, stdName, info);
+		} else {
+			node.name = stdName;
+			delete node._stdName;
+		}
 	}
 	if (node.kind === "CallExpr" && node.func?._jsonStream) {
 		node.args.unshift(node.func.expr);

@@ -1521,12 +1521,17 @@ export const expressionGenMethods = {
 		const ns = this._typeOf(expr.expr);
 		if (expr.expr?.kind !== "Ident" || ns?.kind !== "namespace") return false;
 		if (ns._dtsType || ns._target !== "wasm") return false;
-		if (ns._kinds?.get(expr._stdName ?? expr.field) !== "var") return false;
+		if (
+			ns._kinds?.get(
+				this.info?.stdNameOf(this._infoNode(expr)) ?? expr.field,
+			) !== "var"
+		)
+			return false;
 		return namedBase(this._typeOf(expr), this.checker)?.kind !== "shared";
 	},
 
 	_wasmFacadeVarExpr(expr) {
-		return `__gfw_vars.${expr._stdName ?? expr.field}`;
+		return `__gfw_vars.${this.info?.stdNameOf(this._infoNode(expr)) ?? expr.field}`;
 	},
 
 	_importedBoxRead(expr, name) {
@@ -1539,7 +1544,8 @@ export const expressionGenMethods = {
 	_genImportedVarPointer(expr) {
 		let node = expr.operand;
 		while (node?.kind === "ParenExpr") node = node.expr;
-		if (expr.op !== "&" || !node?._importedVar) return null;
+		if (expr.op !== "&" || !this.info?.isImportedVar(this._infoNode(node)))
+			return null;
 		// A struct pointer is the struct object itself.
 		if (this._isStructType(this._typeOf(node))) return null;
 		// The declaring package boxes the variable: its box is the pointer.
@@ -1715,7 +1721,8 @@ export const expressionGenMethods = {
 		// accessor, so reads and writes reach the module (not the snapshot).
 		if (this._isWasmFacadeVar(expr)) return this._wasmFacadeVarExpr(expr);
 		// Go-source stdlib member: bundled under its mangled top-level name.
-		if (expr._stdName) {
+		const stdName = this.info?.stdNameOf(this._infoNode(expr));
+		if (stdName) {
 			// An untyped constant used as an int64 operand: its declaration
 			// holds a Number, so emit the exact BigInt (as for an Ident).
 			const cv = this.info?.constOf(this._infoNode(expr));
@@ -1725,7 +1732,7 @@ export const expressionGenMethods = {
 				cv
 					? this._gen64BitFoldedConst(expr, cv)
 					: null;
-			return this._importedBoxRead(expr, lit64 ?? expr._stdName);
+			return this._importedBoxRead(expr, lit64 ?? stdName);
 		}
 		if (expr._isMethodExpr) return this._genMethodExprValue(expr);
 		const namedValue = this._genNamedMethodValue(expr);
@@ -2177,7 +2184,10 @@ export const expressionGenMethods = {
 	// nil slice spreads to no operands as it does in Go.
 	_genSpreadArg(call, arg) {
 		const js = this.genExpr(arg);
-		if (!call.func._stdName && this._calleeIsGoVariadic(call))
+		if (
+			!this.info?.stdNameOf(this._infoNode(call.func)) &&
+			this._calleeIsGoVariadic(call)
+		)
 			return `{ __sp: ${js} }`;
 		return `...(${js} ?? [])`;
 	},
@@ -2663,7 +2673,7 @@ export const expressionGenMethods = {
 		let f = func;
 		while (f?.kind === "ParenExpr") f = f.expr;
 		if (f?.kind !== "SelectorExpr") return true;
-		if (f._stdName) return false;
+		if (this.info?.stdNameOf(this._infoNode(f))) return false;
 		const ns = this._typeOf(f.expr);
 		if (ns?.kind === "namespace" && this._isBundledQualifier(f.expr)) {
 			const body = this._importedMemberBody(ns, f.field);
@@ -4449,8 +4459,10 @@ export const expressionGenMethods = {
 
 	getTypeName(typeNode) {
 		if (!typeNode) return null;
-		if (typeNode._resolvedName) return typeNode._resolvedName;
-		if (typeNode._stdName) return typeNode._stdName;
+		const resolved = this.info?.resolvedNameOf(this._infoNode(typeNode));
+		if (resolved) return resolved;
+		const stdName = this.info?.stdNameOf(this._infoNode(typeNode));
+		if (stdName) return stdName;
 		if (typeNode.kind === "TypeName")
 			return this._aliasTarget(this._dequalify(typeNode.name));
 		if (typeNode.kind === "GenericTypeName") return typeNode.name;
@@ -4515,7 +4527,9 @@ export const expressionGenMethods = {
 	// zero value is a mutable struct object, which is its own pointer when
 	// erased; maps are empty or frozen, and complex numbers are frozen).
 	_boxedTypeParamCond(ref) {
-		const tpName = this._boxedTypeParams?.get(ref?._decl ?? ref?.name ?? ref);
+		const tpName = this._boxedTypeParams?.get(
+			this._declOf(ref) ?? ref?.name ?? ref,
+		);
 		if (!tpName || !this._typeParamZeroFactory(tpName)) return null;
 		return this._typeParamIsStructJs(tpName);
 	},
@@ -4954,7 +4968,9 @@ export const expressionGenMethods = {
 		if (!baseTypeArgs) return null;
 		// A generic alias is the type it stands for, not a class of its own.
 		if (this.checker?.types.get(base.name)?._generic?.isAlias) return null;
-		const cls = base._resolvedName ?? this._dequalify(base.name);
+		const cls =
+			this.info?.resolvedNameOf(this._infoNode(base)) ??
+			this._dequalify(base.name);
 		const isStruct = this.structNames.has(cls);
 		const namedInfo = !isStruct
 			? this._namedBoxInfo(this.checker?.types.get(base.name))

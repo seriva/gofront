@@ -1507,6 +1507,7 @@ test("lowerStdlibRefs preserves Info entries on the replacement Ident", () => {
 		_type: intType,
 	};
 	info.setType(sel, intType);
+	info.setStdName(sel, "Compare$$cmp");
 	const call = { kind: "CallExpr", func: sel, args: [] };
 	lowerStdlibRefs(call, info);
 	assertEqual(call.func.kind, "Ident", "the selector becomes an Ident");
