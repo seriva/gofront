@@ -448,6 +448,7 @@ export class CodeGen {
 		// `unit.info`.
 		this._localComplexIncDec = new WeakMap();
 		this._localTypeArgs = new WeakMap();
+		this._localAssertType = new WeakMap();
 		this._typeInfo = {
 			typeOf: (n) => this._typeOf(n),
 			setType: (n, t) => this._setLocalType(n, t),
@@ -535,6 +536,15 @@ export class CodeGen {
 		return (
 			this._localTypeArgs.get(node) ??
 			this.info?.typeArgsOf(this._infoNode(node))
+		);
+	}
+
+	// The assertion type of `node`: a synthetic override (see
+	// `_assertTypeNode`) first, then the checker's `Info` at the chain root.
+	_assertTypeOf(node) {
+		return (
+			this._localAssertType.get(node) ??
+			this.info?.assertTypeOf(this._infoNode(node))
 		);
 	}
 

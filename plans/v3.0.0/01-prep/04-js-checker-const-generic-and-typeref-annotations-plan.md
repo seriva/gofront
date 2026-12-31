@@ -184,7 +184,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `grep -hvE '^\s*(//|\*)' src/typechecker/assignability.js src/typechecker/constants.js src/typechecker/expressions.js src/typechecker/index.js src/typechecker/resolve.js src/typechecker/statements.js | grep -oE '\._(isTypeRef|isTypeConversion|conversionTargetType|convTerms|assertType|nilableUnion|types)\b(\s*(\(|=[^=]))?' | grep -cvE '\(|=\s*[^=]|=$'` drops `24 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run both count checks above
   - Done when: dead `_types` is deleted, both read count checks print `0`, and snapshot + `npm run check` pass
-- [ ] Task 10: Family 3 (`6` live type-ref/conversion/assertion names) — migrate `src/backend/js/` and `src/backend/wasm/`, wire backend `hasCallOrReceive` callers, and drop `walk.js` fallback
+- [x] Task 10: Family 3 (`6` live type-ref/conversion/assertion names) — migrate `src/backend/js/` and `src/backend/wasm/`, wire backend `hasCallOrReceive` callers, and drop `walk.js` fallback
   - Files: `src/backend/js/index.js`, `src/backend/js/expressions.js`, `src/backend/js/statements.js`, `src/backend/js/type-info.js`, `src/backend/wasm/emit.js`, `src/backend/wasm/emit-builtins.js`, `src/backend/wasm/emit-stmts.js`, `src/lower/walk.js`
   - Spec:
     - JS backend (`18` reads + `2` synth `_assertType:` + `7` `hasCallOrReceive` callers):

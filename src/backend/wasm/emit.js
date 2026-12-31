@@ -929,7 +929,7 @@ export class FunctionEmitter {
 	// function or a method), which panics when the value is nil.
 	_isFuncValueCall(call) {
 		const f = call.func;
-		if (!f || call._isTypeConversion) return false;
+		if (!f || this.info?.isTypeConversion(call)) return false;
 		if (f.kind === "Ident")
 			return (
 				isFuncType(this.typeOf(f), this.mod.checker) &&
@@ -1449,7 +1449,8 @@ export class FunctionEmitter {
 		if (node?._fresh) return;
 		if (goType?.kind !== "pointer" && isArrayType(goType, this.mod.checker)) {
 			if (node?.kind === "CompositeLit" || node?._freshArray) return;
-			if (node?.kind === "CallExpr" && !node?._isTypeConversion) return;
+			if (node?.kind === "CallExpr" && !this.info?.isTypeConversion(node))
+				return;
 			this.emitCopyArray(goType);
 			return;
 		}

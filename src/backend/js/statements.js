@@ -371,7 +371,7 @@ export const statementGenMethods = {
 			// Both reads use the map and key: a call in either runs once.
 			let m = mapExpr;
 			let k = keyExpr;
-			if (hasCallOrReceive([rhsNode.expr, rhsNode.index])) {
+			if (hasCallOrReceive([rhsNode.expr, rhsNode.index], this._typeInfo)) {
 				this._tmpCounter = (this._tmpCounter ?? 0) + 1;
 				m = `__m${this._tmpCounter}`;
 				k = `__k${this._tmpCounter}`;
@@ -1266,7 +1266,8 @@ export const statementGenMethods = {
 		)
 			if (e.kind === "IndexExpr" && hasOrderedOp(e.index, this._typeInfo))
 				indexes.unshift(e);
-		if (!(rhs && hasCallOrReceive(rhs)) && indexes.length === 0) return null;
+		if (!(rhs && hasCallOrReceive(rhs, this._typeInfo)) && indexes.length === 0)
+			return null;
 		return { ptr, indexes };
 	},
 
@@ -1309,7 +1310,7 @@ export const statementGenMethods = {
 		this.indented(() => {
 			const lhs = this._emitNilFaultBinds(stmt.lhs[0], binds);
 			let rhs = r;
-			if (hasCallOrReceive(r)) {
+			if (hasCallOrReceive(r, this._typeInfo)) {
 				this._tmpCounter = (this._tmpCounter ?? 0) + 1;
 				const val = `__nv${this._tmpCounter}`;
 				this.line(`const ${val} = ${this.genExpr(r)};`);
@@ -1359,8 +1360,9 @@ export const statementGenMethods = {
 			stmt.op !== ":=" &&
 			stmt.lhs.length === 1 &&
 			stmt.rhs.length === 1 &&
-			(hasCallOrReceive(stmt.rhs) ||
-				(isComplex(this._typeOf(stmt.lhs[0])) && hasCallOrReceive(stmt.lhs)))
+			(hasCallOrReceive(stmt.rhs, this._typeInfo) ||
+				(isComplex(this._typeOf(stmt.lhs[0])) &&
+					hasCallOrReceive(stmt.lhs, this._typeInfo)))
 		);
 	},
 
@@ -1373,7 +1375,7 @@ export const statementGenMethods = {
 			const props = {};
 			const bind = (key) => {
 				const operand = l[key];
-				if (!hasCallOrReceive(operand)) return;
+				if (!hasCallOrReceive(operand, this._typeInfo)) return;
 				this._tmpCounter = (this._tmpCounter ?? 0) + 1;
 				const name = `__h${this._tmpCounter}`;
 				this.line(`const ${name} = ${this.genExpr(operand)};`);
@@ -2658,7 +2660,7 @@ export const statementGenMethods = {
 	_arrayRangeCount(expr, iterType) {
 		const arr = this._aggregateBase(iterType);
 		if (arr?.kind !== "array" || typeof arr.size !== "number") return null;
-		if (!hasCallOrReceive(expr)) return `${arr.size}`;
+		if (!hasCallOrReceive(expr, this._typeInfo)) return `${arr.size}`;
 		if (expr._implicitDeref)
 			return `(${this.genExpr(expr.operand)}, ${arr.size})`;
 		return null;
@@ -3154,7 +3156,8 @@ export const statementGenMethods = {
 	// is judged per instantiation, as a map tag is.
 	_isNilableUnionTag(tag) {
 		return (
-			this._typeOf(tag)?.kind === "typeParam" && tag._nilableUnion === true
+			this._typeOf(tag)?.kind === "typeParam" &&
+			this.info?.isNilableUnion(this._infoNode(tag))
 		);
 	},
 

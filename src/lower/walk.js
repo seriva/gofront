@@ -85,17 +85,12 @@ export function mapChildren(node, visit) {
 /**
  * True when evaluating `node` runs a call or a channel receive (conversions
  * excluded), the only operands Go still evaluates for a constant `len`.
- * `info` (the checker's `Info`) marks conversions; without it the AST
- * annotation is read until every backend caller passes `info`.
+ * `info` (the checker's `Info`) marks conversions; every caller passes it.
  */
 export function hasCallOrReceive(node, info = null) {
 	if (!node || typeof node !== "object") return false;
 	if (Array.isArray(node)) return node.some((c) => hasCallOrReceive(c, info));
-	if (
-		node.kind === "CallExpr" &&
-		!(info ? info.isTypeConversion(node) : Boolean(node._isTypeConversion))
-	)
-		return true;
+	if (node.kind === "CallExpr" && !info?.isTypeConversion(node)) return true;
 	if (node.kind === "UnaryExpr" && node.op === "<-") return true;
 	return someChild(node, (c) => hasCallOrReceive(c, info));
 }

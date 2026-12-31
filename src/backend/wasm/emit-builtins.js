@@ -124,7 +124,7 @@ export class BuiltinsEmitter {
 	// (a nil array pointer included) is dropped without being dereferenced.
 	_emitConstArrayLen(call, targetWasmType) {
 		const arg = call.args[0];
-		if (hasCallOrReceive(arg)) {
+		if (hasCallOrReceive(arg, this.info)) {
 			this.emitExpr(
 				arg,
 				this.toWasmType(this.typeOf(arg) ?? this._resolveExprGoType(arg)),
@@ -1491,7 +1491,7 @@ export class BuiltinsEmitter {
 			call.func?.kind === "SelectorExpr" &&
 			this.typeOf(call.func.expr)?.kind !== "namespace";
 		if (!holders && !isMethod) return null;
-		if (hasCallOrReceive(call.func)) return null;
+		if (hasCallOrReceive(call.func, this.info)) return null;
 		const args = this._spillForwardedResults(
 			inner,
 			types,
@@ -1538,13 +1538,13 @@ export class BuiltinsEmitter {
 	}
 
 	emitCallExpr(call, targetWasmType = null) {
-		if (call._isTypeConversion) {
+		if (this.info?.isTypeConversion(call)) {
 			// The conversion keeps the checker's folded value so a constant
 			// operand (`F(1 << 64)`) is not wrapped through the runtime path:
 			// `call` answers the folded constants as the source node.
 			this.emitTypeConversion(
 				{
-					targetType: call._conversionTargetType,
+					targetType: this.info?.conversionTargetTypeOf(call),
 					expr: call.args[0],
 				},
 				call,

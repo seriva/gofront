@@ -1151,13 +1151,13 @@ export const expressionGenMethods = {
 		if (node.kind === "TypeName" || node.kind === "SelectorExpr")
 			return this._typeFromNameNode(node);
 		if (node.kind === "GenericTypeName")
-			return node._assertType ?? this._typeFromNameNode(node);
+			return this._assertTypeOf(node) ?? this._typeFromNameNode(node);
 		if (node.kind === "ArrayType")
 			return { kind: "array", elem: this._typeFromNode(node.elem) };
 		// A type-switch or assertion target keeps the checker's struct, whose
 		// fields (promoted ones included) give the shape the struct's values have.
 		if (node.kind === "StructType")
-			return node._assertType ?? this._typeFromStructNode(node);
+			return this._assertTypeOf(node) ?? this._typeFromStructNode(node);
 		return null;
 	},
 
@@ -1322,7 +1322,8 @@ export const expressionGenMethods = {
 			case "Ident":
 				return (
 					e.name !== "_" &&
-					(!e._isTypeRef || this._typeOf(e)?.kind === "typeParam")
+					(!this.info?.isTypeRef(this._infoNode(e)) ||
+						this._typeOf(e)?.kind === "typeParam")
 				);
 			case "SelectorExpr":
 				return !e._isMethodValue && !e._isMethodExpr;
@@ -3064,13 +3065,13 @@ export const expressionGenMethods = {
 			return `((__c) => ({ re: __c.re, im: __c.im }))(${val})`;
 		if (
 			this._isStructPtrTypeNode(typeNode) ||
-			(typeNode?.kind === "PointerType" && typeNode._assertType)
+			(typeNode?.kind === "PointerType" && this._assertTypeOf(typeNode))
 		) {
 			this.useHelper("ifaceBox");
 			return `__unnil(${val})`;
 		}
 		if (
-			typeNode?._assertType?.kind === "slice" ||
+			this._assertTypeOf(typeNode)?.kind === "slice" ||
 			this._isNamedSliceTypeNode(typeNode) ||
 			this._isFuncAssertTypeNode(typeNode)
 		) {
@@ -3093,7 +3094,7 @@ export const expressionGenMethods = {
 	_isFuncAssertTypeNode(typeNode) {
 		if (
 			typeNode?.kind === "FuncType" ||
-			this._underlyingOf(typeNode?._assertType)?.kind === "func"
+			this._underlyingOf(this._assertTypeOf(typeNode))?.kind === "func"
 		)
 			return true;
 		if (typeNode?.kind !== "TypeName") return false;
@@ -3196,7 +3197,7 @@ export const expressionGenMethods = {
 	},
 
 	_genTypeConversionCall(expr) {
-		const targetType = expr._conversionTargetType;
+		const targetType = this.info?.conversionTargetTypeOf(this._infoNode(expr));
 		const srcExpr = expr.args[0];
 		const arg = this.genExpr(srcExpr);
 		const anonConv = this._genAnonStructConversion(
@@ -3269,7 +3270,8 @@ export const expressionGenMethods = {
 
 	genCall(expr) {
 		if (expr.func._genEntry) return this.genCall(this._jsonEntryCall(expr));
-		if (expr._isTypeConversion) return this._genTypeConversionCall(expr);
+		if (this.info?.isTypeConversion(this._infoNode(expr)))
+			return this._genTypeConversionCall(expr);
 		const sharedRecv = this._genSharedRecvCall(expr);
 		if (sharedRecv !== null) return sharedRecv;
 
@@ -3353,8 +3355,8 @@ export const expressionGenMethods = {
 		if (sel?.kind !== "SelectorExpr" || sel._isMethodExpr) return null;
 		let recv = sel.expr;
 		while (recv?.kind === "ParenExpr") recv = recv.expr;
-		if (recv?._isTypeConversion !== true) return null;
-		const target = recv._conversionTargetType;
+		if (this.info?.isTypeConversion(this._infoNode(recv)) !== true) return null;
+		const target = this.info?.conversionTargetTypeOf(this._infoNode(recv));
 		const from = this._typeOf(recv.args?.[0]);
 		if (target?.kind !== "pointer" || target.base?.kind !== "named")
 			return null;
@@ -3542,7 +3544,8 @@ export const expressionGenMethods = {
 	_genConstLen(expr) {
 		const arg = expr.args[0];
 		const len = this.info?.constLenOf(this._infoNode(expr));
-		if (arg && hasCallOrReceive(arg)) return `(${this.genExpr(arg)}, ${len})`;
+		if (arg && hasCallOrReceive(arg, this._typeInfo))
+			return `(${this.genExpr(arg)}, ${len})`;
 		return String(len);
 	},
 
@@ -4791,9 +4794,8 @@ export const expressionGenMethods = {
 				);
 				if (inst) return inst;
 				// A generic alias zeroes as the type it stands for.
-				return typeNode._assertType
-					? this.zeroValueForType(typeNode._assertType)
-					: "null";
+				const asserted = this._assertTypeOf(typeNode);
+				return asserted ? this.zeroValueForType(asserted) : "null";
 			}
 			default:
 				return "null";
@@ -5229,7 +5231,7 @@ export const expressionGenMethods = {
 				: this._typeOf(other);
 		return t?.kind === "map" ||
 			this.info?.coreTypeOf(this._infoNode(other))?.kind === "map" ||
-			other._nilableUnion
+			this.info?.isNilableUnion(this._infoNode(other))
 			? other
 			: null;
 	},
@@ -5668,7 +5670,7 @@ export const expressionGenMethods = {
 	// one entry per kind of term in its type set (`string`, `bytes`, `runes`,
 	// `slice`, `int`, `other`); null for any other operand.
 	_convSourceKinds(node) {
-		const terms = node?._convTerms;
+		const terms = this.info?.convTermsOf(this._infoNode(node));
 		if (!terms) return null;
 		const kinds = new Set();
 		for (const u of terms) {

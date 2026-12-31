@@ -244,8 +244,8 @@ export const typeInfoGenMethods = {
 			return true;
 		// A conversion to a generic instance such as `W[T](s)` tags the result
 		// with its instantiation, as a composite literal does.
-		if (call._isTypeConversion) {
-			const target = call._conversionTargetType;
+		if (this.info?.isTypeConversion(this._infoNode(call))) {
+			const target = this.info?.conversionTargetTypeOf(this._infoNode(call));
 			return (
 				target?.kind === "typeParam" ||
 				(target?.kind === "named" &&
@@ -973,7 +973,7 @@ export const typeInfoGenMethods = {
 	// (or defined func type) of assertion target `typeNode`; null when the
 	// checker recorded no type for it.
 	_dynTypeCheck(typeNode, val) {
-		const t = typeNode?._assertType;
+		const t = this._assertTypeOf(typeNode);
 		if (!t) return null;
 		const fnTag = this._taggedFuncTagExpr(t);
 		if (fnTag) {
@@ -1080,19 +1080,21 @@ export const typeInfoGenMethods = {
 	},
 
 	// The assertion type node for type `t`: a name for a basic, type
-	// parameter or plain defined type, otherwise a node carrying `t` as the
-	// checker's `_assertType`.
+	// parameter or plain defined type, otherwise a node registered with `t`
+	// as its assertion type in `_localAssertType`.
 	_assertTypeNode(t) {
 		if (t?.kind === "named" && t.typeArgs?.length) {
-			const node = { kind: "GenericTypeName", name: t.name, _assertType: t };
+			const node = { kind: "GenericTypeName", name: t.name };
 			this._localTypeArgs.set(node, t.typeArgs);
+			this._localAssertType.set(node, t);
 			return node;
 		}
 		if (t?.kind === "named" || t?.kind === "basic" || t?.kind === "typeParam")
 			return { kind: "TypeName", name: t.name };
 		const kind = ASSERT_NODE_KINDS[t?.kind];
 		if (!kind) return null;
-		const node = { kind, _assertType: t };
+		const node = { kind };
+		this._localAssertType.set(node, t);
 		if (t.kind === "pointer") node.base = this._assertTypeNode(t.base);
 		return node;
 	},
