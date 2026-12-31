@@ -155,7 +155,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -rhvE '^\s*(//|\*)' src/backend/js/ | grep -oE '\._(typeArgs|genericFnType|coreType)\b(\s*\()?|(^|[^.])\b_typeArgs\s*:' | grep -cv '('` drops `32 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` in `src/backend/js/` and snapshot + `npm run check` pass
-- [ ] Task 8: Family 2 (`3` generic/core-type names) — migrate `src/backend/wasm/monomorph.js` and `src/backend/wasm/natives.js` (`35` reads + `1` write + `KEPT_CLONE_KEYS`)
+- [x] Task 8: Family 2 (`3` generic/core-type names) — migrate `src/backend/wasm/monomorph.js` and `src/backend/wasm/natives.js` (`35` reads + `1` write + `KEPT_CLONE_KEYS`)
   - Files: `src/backend/wasm/monomorph.js`, `src/backend/wasm/natives.js`
   - Spec:
     - In `src/backend/wasm/monomorph.js` (`33` reads + `1` write + `1` `KEPT_CLONE_KEYS` entry):

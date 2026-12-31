@@ -310,7 +310,8 @@ export function emitWasmNative(emitter, call, targetWasmType) {
 	if (call.args.some((a) => a._spread)) return false;
 	const entry = WASM_NATIVES.get(call._native);
 	if (!entry) return false;
-	const typeArgs = call._typeArgs ?? call.func?._typeArgs ?? [];
+	const typeArgs =
+		emitter.info?.typeArgsOf(call) ?? emitter.info?.typeArgsOf(call.func) ?? [];
 	return entry.emit(emitter, call, typeArgs, targetWasmType);
 }
 
