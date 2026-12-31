@@ -74,7 +74,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
 
 ## Implementation Tasks
 
-- [ ] Task 1: Add Family 4–6 `Map`s and camelCase accessors (`23` names) to `src/typechecker/info.js`
+- [x] Task 1: Add Family 4–6 `Map`s and camelCase accessors (`23` names) to `src/typechecker/info.js`
   - Files: `src/typechecker/info.js`, `test/unit/compiler/side-tables-json.test.js`
   - Spec:
     - Add the `23` `Map` fields and accessors (value getters return `node ? this.<map>.get(node) : undefined`, value setters delete on `v === null || v === undefined` preserving `0`; boolean flag getters return `Boolean(node && this.<map>.get(node))` and setters delete when `!v`; `hasDefers` preserves tri-state `true` / `false` / `undefined`):
