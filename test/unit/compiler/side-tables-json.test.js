@@ -20,6 +20,7 @@ import {
 	lowerStdlibRefs,
 } from "../../../src/link/wasm.js";
 import { LowerResult } from "../../../src/lower/lower-result.js";
+import { cloneAst } from "../../../src/lower/walk.js";
 import { TypeChecker } from "../../../src/typechecker/index.js";
 import { Info } from "../../../src/typechecker/info.js";
 import {
@@ -1087,6 +1088,57 @@ test("cloneWithRemap, mergeFrom and remapInPlace cover the Family 1–3 maps", (
 	info.remapInPlace(new Map([[orig, fresh]]));
 	assertEqual(info.constOf(fresh), 5n, "remapInPlace covers the const map");
 	assertEqual(info.isGoDest(fresh), true, "remapInPlace covers the flag map");
+});
+
+test("cloneAstValues clones AST-holding annotation values into seen", () => {
+	const info = new Info();
+	const use = ident("k");
+	const init = { kind: "BasicLit", litKind: "FLOAT", value: "0.5" };
+	const synthetic = { kind: "AssignStmt", op: "+=", lhs: [use], rhs: [] };
+	info.setComplexInit(use, init);
+	info.setComplexIncDec(use, synthetic);
+	info.setConst(use, 5n);
+
+	// The AST walk clones the use site first; its clone keys the remap.
+	const seen = new Map([[use, ident("k-copy")]]);
+	info.cloneAstValues(cloneAst, seen);
+	assert(
+		seen.get(init) && seen.get(init) !== init,
+		"the initializer is cloned into seen",
+	);
+	assert(
+		seen.get(synthetic) && seen.get(synthetic) !== synthetic,
+		"the synthetic is cloned into seen",
+	);
+	assert(
+		seen.get(synthetic).lhs[0] === seen.get(use),
+		"the synthetic's lhs reuses the walk's clone of the use site",
+	);
+
+	// A value already cloned by the walk is reused, never cloned twice.
+	const info2 = new Info();
+	const pre = { kind: "BasicLit", litKind: "INT", value: "1" };
+	info2.setComplexInit(ident("x"), pre);
+	const seen2 = new Map([
+		[pre, { kind: "BasicLit", litKind: "INT", value: "1" }],
+	]);
+	const existing = seen2.get(pre);
+	info2.cloneAstValues(cloneAst, seen2);
+	assert(seen2.get(pre) === existing, "an existing clone is reused");
+
+	// The merge resolves both values through `seen` onto the copies.
+	const merged = new Info();
+	merged.mergeFrom(info, seen);
+	assert(
+		merged.complexInitOf(seen.get(use)) === seen.get(init),
+		"merge answers the clone's initializer",
+	);
+	assert(
+		merged.complexIncDecOf(seen.get(use)) === seen.get(synthetic),
+		"merge answers the clone's synthetic",
+	);
+
+	info.cloneAstValues(cloneAst, null); // no-op, never throws
 });
 
 section("link seams — copyLinkPrograms, mergeFrom and identFromSelector");

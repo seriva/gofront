@@ -219,6 +219,10 @@ function installLazyBodies(programs, checker) {
 				checked = cloneAst(decl, {}, seen);
 				delete checked._ensure;
 				delete checked._checked;
+				// The complex-constant annotations hold AST values the decl
+				// walk does not reach (the synthetic `x += 1` of a complex
+				// `x++`): clone them into `seen` so the remap answers copies.
+				checker.info.cloneAstValues(cloneAst, seen);
 				checker.info.remapInPlace(seen);
 				const before = checker.errors.length;
 				checker.checkBody(checked, decl);

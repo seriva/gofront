@@ -505,7 +505,6 @@ export const statementCheckMethods = {
 				_line: stmt._line,
 				_col: stmt._col,
 			};
-			stmt._complexIncDec = complexIncDec;
 			this.info.setComplexIncDec(stmt, complexIncDec);
 		}
 	},
@@ -885,7 +884,6 @@ export const statementCheckMethods = {
 							e,
 						);
 					if (tagIs64 && this.info.typeOf(e)?.kind === "untyped") {
-						e._is64Bit = true;
 						this.info.set64Bit(e, true);
 					}
 				}
@@ -1014,13 +1012,11 @@ export const statementCheckMethods = {
 		if (t?.kind !== "typeParam" || this.info.coreTypeOf(tag)) return;
 		if (this._isNilableCoreParam(t, scope)) {
 			const core = this._coreType(t, scope);
-			tag._coreType = core;
 			this.info.setCoreType(tag, core);
 			return;
 		}
 		if (this._isComparable(t)) return;
 		if (this._isNilableSetParam(t, scope)) {
-			tag._nilableUnion = true;
 			this.info.setNilableUnion(tag, true);
 		}
 	},
@@ -1150,7 +1146,6 @@ export const statementCheckMethods = {
 			kind === "StructType" ||
 			kind === "GenericTypeName"
 		) {
-			node._assertType = resolved;
 			this.info.setAssertType(node, resolved);
 		}
 	},

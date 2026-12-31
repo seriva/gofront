@@ -188,7 +188,6 @@ const BUILTIN_CHECK = {
 		// `make(S, n)` with S a type parameter makes its core type.
 		const core = made.kind === "typeParam" ? s._coreType(made, sc) : null;
 		if (core) {
-			ta._coreType = core;
 			s.info.setCoreType(ta, core);
 		}
 		s._checkMakeArity(e, core ?? made);
@@ -374,7 +373,6 @@ export const expressionCheckMethods = {
 					expr._typeRefOk &&
 					this._unshadowedPredeclaredType(expr, scope) === "error"
 				) {
-					expr._isTypeRef = true;
 					this.info.setTypeRef(expr, true);
 					return ERROR;
 				}
@@ -409,7 +407,6 @@ export const expressionCheckMethods = {
 					this._namesType(expr.name, t, scope) ||
 					(t.kind === "typeParam" && scope.bindsType(expr.name))
 				) {
-					expr._isTypeRef = true;
 					this.info.setTypeRef(expr, true);
 				}
 				const notValue = this._notAValue(expr, scope);
@@ -493,11 +490,9 @@ export const expressionCheckMethods = {
 			case "TypeName":
 				// A type in expression position: monomorphisation rewrites
 				// `Box[int]` in `(*Box[int]).Set` to the TypeName `Box$int`.
-				expr._isTypeRef = true;
 				this.info.setTypeRef(expr, true);
 				return this._typeRefOperand(expr, this.resolveTypeNode(expr, scope));
 			case "TypeExpr":
-				expr._isTypeRef = true;
 				this.info.setTypeRef(expr, true);
 				return this._typeRefOperand(
 					expr,
@@ -771,11 +766,9 @@ export const expressionCheckMethods = {
 	_markUntyped64Operands(expr, lt, rt) {
 		if (expr.op === "<<" || expr.op === ">>") return;
 		if (is64BitInt(lt) && rt?.kind === "untyped" && expr.right) {
-			expr.right._is64Bit = true;
 			this.info.set64Bit(expr.right, true);
 		}
 		if (is64BitInt(rt) && lt?.kind === "untyped" && expr.left) {
-			expr.left._is64Bit = true;
 			this.info.set64Bit(expr.left, true);
 		}
 	},
@@ -925,7 +918,6 @@ export const expressionCheckMethods = {
 			// `(*T).M`: the operand names a type, so `*T` is the pointer type
 			// of a method expression, not a dereference.
 			if (this.info.isTypeRef(expr.operand)) {
-				expr._isTypeRef = true;
 				this.info.setTypeRef(expr, true);
 				return this._typeRefOperand(expr, { kind: "pointer", base: ot });
 			}
@@ -1293,7 +1285,6 @@ export const expressionCheckMethods = {
 
 	// A predeclared type named where a type may stand, or by mistake as a value.
 	_basicTypeName(expr) {
-		expr._isTypeRef = true;
 		this.info.setTypeRef(expr, true);
 		const notValue = this._notAValue(expr, null);
 		if (notValue) return this.err(notValue, expr);
@@ -1305,7 +1296,6 @@ export const expressionCheckMethods = {
 	_isErrorTypeBase(base, scope) {
 		if (base.kind !== "Ident" || base.name !== "error") return false;
 		if (scope?.lookupObject("error")?.kind !== "builtin") return false;
-		base._isTypeRef = true;
 		this.info.setTypeRef(base, true);
 		this.info.setType(base, ERROR);
 		return true;
@@ -1377,7 +1367,6 @@ export const expressionCheckMethods = {
 		// A function that also names a `declare namespace` holds it as `_ns`.
 		const ns = baseType?._ns ?? baseType;
 		if (ns?.kind === "namespace" && this._namesNamespaceType(ns, expr.field)) {
-			expr._isTypeRef = true;
 			this.info.setTypeRef(expr, true);
 			if (!expr._typeRefOk && !expr._nameOk)
 				return this.err(`${exprText(expr)} (type) is not an expression`, expr);
@@ -1539,7 +1528,6 @@ export const expressionCheckMethods = {
 			delete expr.index;
 		}
 		const resolved = this.resolveTypeNode(expr, scope);
-		expr._isTypeRef = true;
 		this.info.setTypeRef(expr, true);
 		return this._typeRefOperand(expr, resolved);
 	},
@@ -1577,13 +1565,11 @@ export const expressionCheckMethods = {
 		if (!operand || other?.kind !== "typeParam") return;
 		const core = this._coreType(other, scope);
 		if (core?.kind === "map") {
-			operand._coreType = core;
 			this.info.setCoreType(operand, core);
 		} else if (
 			!this._isComparable(other) &&
 			this._isNilableSetParam(other, scope)
 		) {
-			operand._nilableUnion = true;
 			this.info.setNilableUnion(operand, true);
 		}
 	},
@@ -1599,7 +1585,6 @@ export const expressionCheckMethods = {
 		const convTerms = terms.map((t) =>
 			this._deepUnderlying(this.resolveType(t)),
 		);
-		operand._convTerms = convTerms;
 		this.info.setConvTerms(operand, convTerms);
 	},
 
@@ -2557,7 +2542,6 @@ export const expressionCheckMethods = {
 		if (type?.kind !== "typeParam") return type;
 		const core = this._coreType(type, scope);
 		if (!core) return type;
-		operand._coreType = core;
 		this.info.setCoreType(operand, core);
 		return core.kind === "pointer" ? { ...core, _viaCore: true } : core;
 	},
@@ -2624,13 +2608,10 @@ export const expressionCheckMethods = {
 				expr,
 				typeArgs.length,
 			);
-			expr._typeArgs = allArgs;
 			this.info.setTypeArgs(expr, allArgs);
 			if (expr.expr) {
-				expr.expr._typeArgs = allArgs;
 				this.info.setTypeArgs(expr.expr, allArgs);
 			}
-			expr._genericFnType = baseType;
 			this.info.setGenericFnType(expr, baseType);
 			return this.instantiateGenericFunc(baseType, allArgs);
 		}
@@ -2930,10 +2911,8 @@ export const expressionCheckMethods = {
 			expr,
 			this.info.typeArgsOf(inst).length,
 		);
-		inst._typeArgs = typeArgs;
 		this.info.setTypeArgs(inst, typeArgs);
 		if (inst.expr) {
-			inst.expr._typeArgs = typeArgs;
 			this.info.setTypeArgs(inst.expr, typeArgs);
 		}
 		return this.instantiateGenericFunc(generic, typeArgs);
@@ -2942,8 +2921,6 @@ export const expressionCheckMethods = {
 	// `T(x)` with T a type parameter: only a numeric x converts (the constraint
 	// decides the target at instantiation).
 	_checkTypeParamConversion(tp, argTypes, expr, scope) {
-		expr._isTypeConversion = true;
-		expr._conversionTargetType = tp;
 		this.info.setTypeConversion(expr, true);
 		this.info.setConversionTargetType(expr, tp);
 		if (this._rejectConversionSpread(tp, expr)) return tp;
@@ -3259,8 +3236,6 @@ export const expressionCheckMethods = {
 				this._ungated === 0
 			)
 				return this._genericTypeNameUse(fnType, expr.func);
-			expr._isTypeConversion = true;
-			expr._conversionTargetType = fnType;
 			this.info.setTypeConversion(expr, true);
 			this.info.setConversionTargetType(expr, fnType);
 			if (this._rejectConversionSpread(fnType, expr)) return fnType;
@@ -3396,16 +3371,12 @@ export const expressionCheckMethods = {
 			return null;
 		}
 		this._checkTypeArgConstraints(fnType, typeArgs, scope, expr);
-		expr._typeArgs = typeArgs;
 		this.info.setTypeArgs(expr, typeArgs);
 		if (expr.func) {
-			expr.func._typeArgs = typeArgs;
 			this.info.setTypeArgs(expr.func, typeArgs);
 		}
-		expr._genericFnType = fnType;
 		this.info.setGenericFnType(expr, fnType);
 		if (expr.func) {
-			expr.func._genericFnType = fnType;
 			this.info.setGenericFnType(expr.func, fnType);
 		}
 		return this.instantiateGenericFunc(fnType, typeArgs);
@@ -3598,7 +3569,6 @@ export const expressionCheckMethods = {
 			if (!arg) continue;
 			const idx = this._constIntValue(arg, scope);
 			if (idx !== null) {
-				arg._constInt = idx;
 				this.info.setConstInt(arg, idx);
 			}
 			if (idx === null || idx < 0 || idx > m.max) {
@@ -3786,7 +3756,6 @@ export const expressionCheckMethods = {
 				continue;
 			}
 			if (is64) {
-				arg._is64Bit = true;
 				this.info.set64Bit(arg, true);
 			}
 			this.assertAssignable(elem, at[i], arg, "argument to append", arg, true);
@@ -3813,7 +3782,6 @@ export const expressionCheckMethods = {
 		// `len` and `cap` of an array (or pointer to one) are its length.
 		const size = this._constLenFromType(argTypes[0]);
 		if (size != null) {
-			expr._constLen = size;
 			this.info.setConstLen(expr, size);
 			// The operand is not dereferenced: a nil `*[N]T` has length N.
 			if (expr.args.length === 1) expr.args[0] = operand;
@@ -3957,7 +3925,6 @@ export const expressionCheckMethods = {
 		const lit = base?.kind === "typeParam" ? this._coreType(base, scope) : base;
 		if (["struct", "array", "slice", "map", "simd"].includes(lit?.kind)) {
 			// `S{…}` for `S ~[]E`: the backends build the core type's value.
-			expr._coreType = lit !== base ? lit : undefined;
 			this.info.setCoreType(expr, lit !== base ? lit : undefined);
 			return { type, lit };
 		}

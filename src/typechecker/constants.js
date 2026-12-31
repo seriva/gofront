@@ -175,10 +175,10 @@ export const constantCheckMethods = {
 		return i === null ? null : Number(i);
 	},
 
-	// A named untyped complex constant has no folded value (`_const`): its
-	// initializer goes on the identifier as `_complexInit`, so the backends
+	// A named untyped complex constant has no folded value (`const`): its
+	// initializer is recorded on the identifier's Info entry, so the backends
 	// can fold it where it takes type complex64.
-	// A named `complex64` constant is tagged `_c64Const` as well, so a use
+	// A named `complex64` constant is tagged as one in Info as well, so a use
 	// takes float32 components as in Go.
 	_noteComplexConstInit(expr, scope) {
 		if (expr.kind !== "Ident") return;
@@ -189,10 +189,8 @@ export const constantCheckMethods = {
 		if (!owner?.isConst(expr.name)) return;
 		const init = owner.lookupConstExpr(expr.name);
 		if (!init) return;
-		expr._complexInit = init;
 		this.info.setComplexInit(expr, init);
 		if (typed64) {
-			expr._c64Const = true;
 			this.info.setC64Const(expr, true);
 		}
 	},
@@ -280,8 +278,6 @@ export const constantCheckMethods = {
 		const complex = val?.k === "COMPLEX";
 		const constVal = complex ? null : val;
 		const cconstVal = complex && !val.t ? val : null;
-		expr._const = constVal;
-		expr._cconst = cconstVal;
 		this.info.setConst(expr, constVal);
 		this.info.setCconst(expr, cconstVal);
 		const typedComplex =
@@ -290,7 +286,6 @@ export const constantCheckMethods = {
 				: val
 					? null
 					: this._typedComplexConst(expr, scope);
-		expr._typedComplexConst = typedComplex;
 		this.info.setTypedComplexConst(expr, typedComplex);
 		if (!raw || expr._constReported) return;
 		if (raw.error) {
@@ -606,7 +601,6 @@ export const constantCheckMethods = {
 			return false;
 		}
 		if (i >= range[0] && i <= range[1]) {
-			node._intConst = true; // the JS backend's precision warning reads this
 			this.info.setIntConst(node, true);
 			return false;
 		}
@@ -654,7 +648,6 @@ export const constantCheckMethods = {
 		if (!node.kind) return;
 		const u = this.resolveType(this._deepUnderlying(target));
 		if (u?.kind === "basic" && /^(float|complex)/.test(u.name)) {
-			node._floatConst = true;
 			this.info.setFloatConst(node, true);
 		}
 	},
@@ -688,13 +681,9 @@ export const constantCheckMethods = {
 		// longer describes it, so diagnostics fall back to its value.
 		node.raw = undefined;
 		this.info.setType(node, UNTYPED_FLOAT);
-		node._const = re;
-		node._cconst = null;
 		this.info.setConst(node, re);
 		this.info.setCconst(node, null);
-		node._complexInit = undefined;
 		this.info.setComplexInit(node, null);
-		node._c64Const = undefined;
 		this.info.setC64Const(node, false);
 	},
 

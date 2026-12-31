@@ -495,6 +495,25 @@ export class Info {
 		this.deleteNode(from);
 	}
 
+	// Registers structural clones of every annotation value that holds AST in
+	// `seen`, so the remap helpers (`mergeFrom` / `cloneWithRemap` /
+	// `remapInPlace`) answer the copies instead of originals the remapped
+	// tables do not key.  Two annotations hold AST: a named complex constant's
+	// initializer (usually already cloned by the AST walk, which reuses its
+	// clone from `seen`) and the synthetic `x += 1` of a complex `x++`, which
+	// the AST walk never reaches.  Plain values (constants, flags, numbers,
+	// type objects) are shared by design and stay by reference.
+	cloneAstValues(cloneAst, seen) {
+		if (!seen) return;
+		for (const name of ["complexInits", "complexIncDecs"]) {
+			const map = this[name];
+			if (!(map instanceof Map)) continue;
+			for (const v of map.values()) {
+				if (v && typeof v === "object" && !seen.has(v)) cloneAst(v, {}, seen);
+			}
+		}
+	}
+
 	remapInPlace(seen) {
 		if (!seen) return;
 		for (const [, map] of this._mapEntries())

@@ -1687,6 +1687,10 @@ function compileOwnUnit(ctx) {
 	const rootPrograms = keepSideTables
 		? cloneAst(parsedPrograms, {}, cloneSeen)
 		: parsedPrograms;
+	// The complex-constant annotations hold AST values the program walk does
+	// not reach (the synthetic `x += 1` of a complex `x++`): clone them into
+	// `cloneSeen` so the remapped table answers the copies.
+	if (keepSideTables) checker.info.cloneAstValues(cloneAst, cloneSeen);
 	const loweredInfo = keepSideTables
 		? checker.info.cloneWithRemap(cloneSeen)
 		: checker.info;
@@ -1922,6 +1926,10 @@ export function compileWasm(source, options = {}) {
 	const keepSideTables = Boolean(options.keepSideTables);
 	const cloneSeen = new Map();
 	const lowerAst = keepSideTables ? cloneAst(ast, {}, cloneSeen) : ast;
+	// The complex-constant annotations hold AST values the program walk does
+	// not reach (the synthetic `x += 1` of a complex `x++`): clone them into
+	// `cloneSeen` so the remapped table answers the copies.
+	if (keepSideTables) checker.info.cloneAstValues(cloneAst, cloneSeen);
 	const loweredInfo = keepSideTables
 		? checker.info.cloneWithRemap(cloneSeen)
 		: checker.info;

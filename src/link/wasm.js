@@ -193,6 +193,10 @@ function linkWasmUnits(
 			preDropped,
 			seen,
 		);
+		// The complex-constant annotations hold AST values the program walk
+		// does not reach (the synthetic `x += 1` of a complex `x++`): clone
+		// them into `seen` so the merge remaps them onto the copies.
+		u.info.cloneAstValues(cloneAst, seen);
 		mergedInfo.mergeFrom(u.info, seen);
 		for (const c of copies) c._unitKey = u.key;
 		programs.push(...copies);

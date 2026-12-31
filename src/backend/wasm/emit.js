@@ -1221,9 +1221,7 @@ export class FunctionEmitter {
 
 	// Every emitted node answers from the module's `Info`: checker nodes are
 	// keyed by the checker and remapped onto clones at the link and
-	// keepSideTables seams, backend synthetics register at their use site, and
-	// AST-holding side keys (`_complexInit`, `_complexIncDec`) clone
-	// structurally so the remap keys them.
+	// keepSideTables seams, and backend synthetics register at their use site.
 	typeOf(node) {
 		return this.info?.typeOf(node);
 	}

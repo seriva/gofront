@@ -197,7 +197,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -rhvE '^\s*(//|\*)' src/backend/ src/lower/walk.js | grep -oE '\._(isTypeRef|isTypeConversion|conversionTargetType|convTerms|assertType|nilableUnion)\b|(^|[^.])\b_assertType\s*:' | wc -l` drops `30 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` across `src/backend/` and `src/lower/walk.js`, and snapshot + `npm run check` pass
-- [ ] Task 11: Drop all temporary Family 1–3 AST dual-writes in `src/typechecker/` and `src/lower/errors-as.js`
+- [x] Task 11: Drop all temporary Family 1–3 AST dual-writes in `src/typechecker/` and `src/lower/errors-as.js`
   - Files: `src/typechecker/assignability.js`, `src/typechecker/constants.js`, `src/typechecker/expressions.js`, `src/typechecker/resolve.js`, `src/typechecker/statements.js`, `src/lower/errors-as.js`
   - Spec:
     - Remove all temporary AST writes (`64` checker writes across these `5` `src/typechecker/` files + `2` writes in `src/lower/errors-as.js` `link(chk)`) for the `23` live Family 1–3 names so they live exclusively in `Info`.

@@ -974,18 +974,14 @@ export const assignabilityMethods = {
 
 	_tag64BitNode(target, node) {
 		if (node && typeof node === "object" && is64BitInt(target)) {
-			node._is64Bit = true;
 			this.info.set64Bit(node, true);
 			if (node.kind === "KeyValueExpr" && node.value) {
-				node.value._is64Bit = true;
 				this.info.set64Bit(node.value, true);
 			}
 			if (node.kind === "UnaryExpr" && node.operand) {
-				node.operand._is64Bit = true;
 				this.info.set64Bit(node.operand, true);
 			}
 			if (node.kind === "ParenExpr" && node.expr) {
-				node.expr._is64Bit = true;
 				this.info.set64Bit(node.expr, true);
 			}
 		}
@@ -996,7 +992,6 @@ export const assignabilityMethods = {
 	_tagFloat32Const(target, source, node) {
 		if (!node || typeof node !== "object" || !this.info.constOf(node)) return;
 		if (!isUntyped(source) || this._float32Base(target) !== "float32") return;
-		node._f32Const = true;
 		this.info.setF32Const(node, true);
 	},
 
@@ -1085,7 +1080,6 @@ export const assignabilityMethods = {
 		if (this._constValue(e)) return;
 		this.info.setType(e, target);
 		if (is64BitInt(target)) {
-			e._is64Bit = true;
 			this.info.set64Bit(e, true);
 		}
 	},
@@ -1104,7 +1098,6 @@ export const assignabilityMethods = {
 			);
 		this.info.setType(left, target);
 		if (is64BitInt(target)) {
-			left._is64Bit = true;
 			this.info.set64Bit(left, true);
 		}
 	},
@@ -1119,7 +1112,6 @@ export const assignabilityMethods = {
 			isUntyped(source) &&
 			!isComplex(source)
 		) {
-			valueNode._asComplex = true;
 			this.info.setAsComplex(valueNode, true);
 		}
 		this._tagComplex64Const(target, source, valueNode);
@@ -1151,7 +1143,6 @@ export const assignabilityMethods = {
 			return;
 		while (node.kind === "ParenExpr") node = node.expr;
 		for (let op = node; op; op = passedOperand(op, this.info)) {
-			op._goDest = true;
 			this.info.setGoDest(op, true);
 		}
 	},
@@ -1174,10 +1165,8 @@ export const assignabilityMethods = {
 		if (!node || typeof node !== "object") return;
 		if (!isComplex64(target) || !isUntyped(source)) return;
 		if (isComplex(source)) {
-			node._c64Const = true;
 			this.info.setC64Const(node, true);
 		} else if (this.info.constOf(node)) {
-			node._f32Const = true;
 			this.info.setF32Const(node, true);
 		}
 	},
