@@ -106,13 +106,13 @@ const VALUE_ONLY_BUILTINS = new Set([
 // Whether an expression statement discards a value Go does not allow to be
 // discarded: everything except a function or method call, an `await` of one,
 // and a receive operation.
-function isUnusedExprStmt(expr) {
+function isUnusedExprStmt(expr, info = null) {
 	let e = expr;
 	while (e.kind === "ParenExpr") e = e.expr;
 	if (e.kind === "AwaitExpr") return false;
 	if (e.kind === "UnaryExpr") return e.op !== "<-";
 	if (e.kind !== "CallExpr") return true;
-	if (e._isTypeConversion || e.func?._isTypeRef) return true;
+	if (info?.isTypeConversion(e) || info?.isTypeRef(e.func)) return true;
 	return VALUE_ONLY_BUILTINS.has(e._builtinName);
 }
 
@@ -129,10 +129,11 @@ export const statementCheckMethods = {
 	// not qualify.
 	_checkExprStmt(stmt, scope) {
 		const type = this.checkExpr(stmt.expr, scope);
-		if (!isUnusedExprStmt(stmt.expr)) return;
+		if (!isUnusedExprStmt(stmt.expr, this.info)) return;
 		if (type?._tainted) return;
 		const untyped = type?.kind === "untyped" && type.base !== "nil";
-		const constant = stmt.expr._const || stmt.expr._cconst;
+		const constant =
+			this.info.constOf(stmt.expr) || this.info.cconstOf(stmt.expr);
 		const what =
 			untyped && !constant
 				? `untyped ${type.base} value`
@@ -155,8 +156,8 @@ export const statementCheckMethods = {
 				this.checkExpr(stmt.call, scope);
 				if (
 					stmt.call.kind !== "CallExpr" ||
-					stmt.call._isTypeConversion ||
-					stmt.call.func?._isTypeRef
+					this.info.isTypeConversion(stmt.call) ||
+					this.info.isTypeRef(stmt.call.func)
 				)
 					this.err("defer requires a function call", stmt.call);
 				else this._checkDeferDiscard(stmt.call);
@@ -493,8 +494,8 @@ export const statementCheckMethods = {
 		this._typeBinaryOperands(node, lt, this.checkExpr(one, scope), scope);
 		// Complex `x++` runs as `x += 1` in both backends, so complex64
 		// rounding and addressing live in the compound-assignment emitters.
-		if (isComplex(lt))
-			stmt._complexIncDec = {
+		if (isComplex(lt)) {
+			const complexIncDec = {
 				kind: "AssignStmt",
 				op: stmt.op === "++" ? "+=" : "-=",
 				lhs: [stmt.expr],
@@ -504,6 +505,8 @@ export const statementCheckMethods = {
 				_line: stmt._line,
 				_col: stmt._col,
 			};
+			this.info.setComplexIncDec(stmt, complexIncDec);
+		}
 	},
 
 	_positionLike(node, at) {
@@ -622,7 +625,7 @@ export const statementCheckMethods = {
 		const target = lhsTypes[0];
 		if (!target || isAny(target) || typeStr(target) === "int") return false;
 		const coll = this.resolveType(
-			range.expr._coreType ?? this.info.typeOf(range.expr),
+			this.info.coreTypeOf(range.expr) ?? this.info.typeOf(range.expr),
 		);
 		const cu = this._deepUnderlying(coll);
 		if (!isString(cu) && cu?.kind !== "slice" && cu?.kind !== "array")
@@ -656,7 +659,6 @@ export const statementCheckMethods = {
 
 	_checkReturnStmt(stmt, scope, returnType) {
 		const types = stmt.values.map((v) => this.checkExpr(v, scope));
-		stmt._types = types;
 		// A bare return in a function with named results needs each result in
 		// scope: an inner declaration of a result's name shadows it there.
 		this._checkShadowedResults(stmt, scope, returnType);
@@ -881,8 +883,9 @@ export const statementCheckMethods = {
 							this.info.typeOf(e),
 							e,
 						);
-					if (tagIs64 && this.info.typeOf(e)?.kind === "untyped")
-						e._is64Bit = true;
+					if (tagIs64 && this.info.typeOf(e)?.kind === "untyped") {
+						this.info.set64Bit(e, true);
+					}
 				}
 			}
 			// The clause's body is checked with its frame on top: a fallthrough
@@ -1006,13 +1009,16 @@ export const statementCheckMethods = {
 	// instantiation.
 	_markNilableCoreTag(tag, scope) {
 		const t = this.info.typeOf(tag);
-		if (t?.kind !== "typeParam" || tag._coreType) return;
+		if (t?.kind !== "typeParam" || this.info.coreTypeOf(tag)) return;
 		if (this._isNilableCoreParam(t, scope)) {
-			tag._coreType = this._coreType(t, scope);
+			const core = this._coreType(t, scope);
+			this.info.setCoreType(tag, core);
 			return;
 		}
 		if (this._isComparable(t)) return;
-		if (this._isNilableSetParam(t, scope)) tag._nilableUnion = true;
+		if (this._isNilableSetParam(t, scope)) {
+			this.info.setNilableUnion(tag, true);
+		}
 	},
 
 	// Operands whose comparison the checker cannot (or need not) judge: unknown
@@ -1139,8 +1145,9 @@ export const statementCheckMethods = {
 			kind === "FuncType" ||
 			kind === "StructType" ||
 			kind === "GenericTypeName"
-		)
-			node._assertType = resolved;
+		) {
+			this.info.setAssertType(node, resolved);
+		}
 	},
 
 	_checkTypeSwitchStmt(stmt, scope, returnType) {

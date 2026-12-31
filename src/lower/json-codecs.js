@@ -1624,17 +1624,17 @@ function hasDepGenericAnyDecode(
 			const ctxParams = (ctxDecl?.typeParams ?? []).map((tp) => tp.name);
 			walkNodes(d, (node) => {
 				if (hit) return;
-				const gSites = node._genericFnType?.declNode
-					? depGenericSites.get(node._genericFnType.declNode)
-					: null;
-				if (!gSites || !node._typeArgs?.length) return;
+				const gFn = checker.info.genericFnTypeOf(node);
+				const typeArgs = checker.info.typeArgsOf(node);
+				const gSites = gFn?.declNode ? depGenericSites.get(gFn.declNode) : null;
+				if (!gSites || !typeArgs?.length) return;
 				const argSets = ctxDecl
 					? (instantiations.get(ctxDecl.name) ?? []).map(({ args }) =>
-							node._typeArgs.map(
+							typeArgs.map(
 								(a) => bindTypeArgs(a, ctxParams, args, checker) ?? a,
 							),
 						)
-					: [node._typeArgs];
+					: [typeArgs];
 				for (const args of argSets) {
 					if (gSites.some((s) => siteDecodesAny(s, args, checker))) {
 						hit = true;
@@ -1717,9 +1717,11 @@ function collectInstantiations(programs, checker) {
 					}
 				: null;
 			walkNodes(d, (node) => {
-				const name = node._genericFnType?.name;
-				if (name && node._typeArgs?.length) {
-					note(name, node._typeArgs, ctx);
+				const gFn = checker.info.genericFnTypeOf(node);
+				const name = gFn?.name;
+				const typeArgs = checker.info.typeArgsOf(node);
+				if (name && typeArgs?.length) {
+					note(name, typeArgs, ctx);
 					return;
 				}
 				if (node.kind !== "CallExpr" || node.func?.kind !== "SelectorExpr")

@@ -442,9 +442,19 @@ export class CodeGen {
 		// every `src/lower/`, `init-order.js` and `elidedAddressOf` call from
 		// JS codegen.
 		this._localTypes = new WeakMap();
+		// Synthetic/derived overrides of checker annotations code generation
+		// derives itself (see `_withBoundTargets` and `_assertTypeNode`): keyed
+		// by the derived node, never written into the cached `PackageCache`
+		// `unit.info`.
+		this._localComplexIncDec = new WeakMap();
+		this._localTypeArgs = new WeakMap();
+		this._localAssertType = new WeakMap();
 		this._typeInfo = {
 			typeOf: (n) => this._typeOf(n),
 			setType: (n, t) => this._setLocalType(n, t),
+			constOf: (n) => this.info?.constOf(this._infoNode(n)),
+			isTypeConversion: (n) =>
+				this.info?.isTypeConversion(this._infoNode(n)) ?? false,
 		};
 		this._lvalues = new Set(); // IndexExpr assigned to
 		this._derefOpTargets = new Set(); // `*p` op-assign targets of a type parameter
@@ -509,6 +519,33 @@ export class CodeGen {
 			n = parent;
 		}
 		return n;
+	}
+
+	// The complex `x++` compound assign of `stmt`: a derived override from
+	// `_withBoundTargets` first, then the checker's `Info` at the chain root.
+	_complexIncDecOf(stmt) {
+		return (
+			this._localComplexIncDec.get(stmt) ??
+			this.info?.complexIncDecOf(this._infoNode(stmt))
+		);
+	}
+
+	// The type arguments of `node`: a synthetic override (see `_assertTypeNode`)
+	// first, then the checker's `Info` at the chain root.
+	_typeArgsOf(node) {
+		return (
+			this._localTypeArgs.get(node) ??
+			this.info?.typeArgsOf(this._infoNode(node))
+		);
+	}
+
+	// The assertion type of `node`: a synthetic override (see
+	// `_assertTypeNode`) first, then the checker's `Info` at the chain root.
+	_assertTypeOf(node) {
+		return (
+			this._localAssertType.get(node) ??
+			this.info?.assertTypeOf(this._infoNode(node))
+		);
 	}
 
 	// The type of `node` for code generation: the nearest local override along
@@ -2400,13 +2437,16 @@ export class CodeGen {
 			if (spec.type?.name === "complex128" || spec.type?.name === "complex64") {
 				if (
 					!isComplex(vt) &&
-					!v._asComplex &&
+					!this.info?.isAsComplex(this._infoNode(v)) &&
 					(isNumeric(vt) || vt?.kind === "untyped")
 				) {
 					return `{ re: ${js}, im: 0 }`;
 				}
 			}
-			if (vt?.kind === "untyped" && (this._is64BitInt(vt) || v._is64Bit))
+			if (
+				vt?.kind === "untyped" &&
+				(this._is64BitInt(vt) || this.info?.is64Bit(this._infoNode(v)))
+			)
 				return this._const64Js(v, js);
 			return js;
 		});

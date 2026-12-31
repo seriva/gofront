@@ -188,7 +188,7 @@ export function collectProgramTypes(programs, checker, infoOf = null) {
 	for (const p of programs) {
 		const info = infoOf?.get(p) ?? checker?.info;
 		walkNodes(p.decls, (node) => {
-			for (const a of node._typeArgs ?? [])
+			for (const a of info?.typeArgsOf(node) ?? [])
 				found.push({ type: defaultType(a), node, via: "typeArg" });
 			const t = info?.typeOf(node);
 			if (t) found.push({ type: defaultType(t), node, via: "expr" });

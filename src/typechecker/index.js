@@ -3071,7 +3071,8 @@ export class TypeChecker {
 
 	// Go's `X (value of type T) is not constant` for a constant initializer.
 	_notConstantText(v, t) {
-		const conversion = v._isTypeConversion || v.kind === "TypeConversion";
+		const conversion =
+			this.info.isTypeConversion(v) || v.kind === "TypeConversion";
 		// A package variable is not typed yet (its type reads `any`).
 		if (isAny(t) && !conversion) return `${exprText(v)} is not constant`;
 		let what = this._operandKind(v, typeStr(t));

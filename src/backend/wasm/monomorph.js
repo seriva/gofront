@@ -14,6 +14,7 @@ import {
 } from "../../lower/local-types.js";
 import { declaredTypeNames, forEachChild } from "../../lower/walk.js";
 import { TypeChecker } from "../../typechecker/index.js";
+import { Info } from "../../typechecker/info.js";
 import {
 	blankTypeParamName,
 	embeddedFieldName,
@@ -53,7 +54,7 @@ const typeKey = goTypeKey;
 /**
  * Converts a Go type representation or AST type node into a concrete AST type node.
  */
-export function typeToTypeNode(t) {
+export function typeToTypeNode(t, workingInfo = null) {
 	if (!t) return { kind: "TypeName", name: "any" };
 	if (typeof t === "string") return { kind: "TypeName", name: t };
 	if (
@@ -67,7 +68,7 @@ export function typeToTypeNode(t) {
 		t.kind === "StructType" ||
 		t.kind === "InterfaceType"
 	) {
-		return cloneAst(t);
+		return cloneAst(t, new Set(), workingInfo);
 	}
 	if (t.kind === "basic") return { kind: "TypeName", name: t.name };
 	if (t.kind === "untyped") return { kind: "TypeName", name: t.base ?? "int" };
@@ -228,9 +229,9 @@ function substituteInType(t, map) {
 // Prefer the checker's resolved type arguments over raw AST nodes: they
 // already expand user-defined and generic type aliases, fold embedded
 // interfaces into their method sets, and complete partial instantiations.
-function resolvedTypeArgs(node, typeSubstMap) {
-	if (node._typeArgs?.length > 0)
-		return node._typeArgs.map((t) => substituteInType(t, typeSubstMap));
+function resolvedTypeArgs(node, typeSubstMap, workingInfo = null) {
+	const ta = workingInfo?.typeArgsOf(node);
+	if (ta?.length > 0) return ta.map((t) => substituteInType(t, typeSubstMap));
 	return node.typeArgs;
 }
 
@@ -258,13 +259,14 @@ function getSpecializedName(baseName, typeArgs) {
 	return `${baseName}$${keys}`;
 }
 
-// `_structFields` is the field list of a checker struct type inside
-// `_typeArgs`; without it the clone is a struct with no fields.
+// `_structFields` is the field list of a checker struct type object (a type
+// argument); without it the clone is a struct with no fields.  The inferred
+// type arguments are not kept here: `cloneAstNode` registers them in the
+// working table instead of on the clone.
 // `_isMethodExpr` and `_namesTypeParam` tell `substituteTypesInAst` that a
 // `T.M` selector is a method expression on a type parameter, not a shadowed
 // local variable or local type.
 const KEPT_CLONE_KEYS = new Set([
-	"_typeArgs",
 	"_structFields",
 	"_line",
 	"_col",
@@ -274,36 +276,54 @@ const KEPT_CLONE_KEYS = new Set([
 	"_typeParamRecv",
 ]);
 
-// `info` answers the originals' types while cloning; `forwarderTypes`
+// `workingInfo` is the cloned table every annotation of the originals was
+// copied into: it answers their types while cloning and collects the clones'
+// type arguments, so the caller's `Info` is never mutated.  `forwarderTypes`
 // collects the signature of every `_forwarder` clone so monomorphise can seed
 // them into the fresh monoChecker's `Info` before the re-check.
-function cloneAst(node, open = new Set(), info = null, forwarderTypes = null) {
+function cloneAst(
+	node,
+	open = new Set(),
+	workingInfo = null,
+	forwarderTypes = null,
+) {
 	if (!node || typeof node !== "object") return node;
 	if (Array.isArray(node))
-		return node.map((n) => cloneAst(n, open, info, forwarderTypes));
+		return node.map((n) => cloneAst(n, open, workingInfo, forwarderTypes));
 	// A checker type may refer back to itself through a field; the reference
 	// stays shared instead of recursing.
 	if (open.has(node)) return node;
 	open.add(node);
-	const copy = cloneAstNode(node, open, info, forwarderTypes);
+	const copy = cloneAstNode(node, open, workingInfo, forwarderTypes);
 	open.delete(node);
 	return copy;
 }
 
-function cloneAstNode(node, open, info = null, forwarderTypes = null) {
+function cloneAstNode(node, open, workingInfo = null, forwarderTypes = null) {
 	if (node instanceof Map)
 		return new Map(
-			[...node].map(([k, v]) => [k, cloneAst(v, open, info, forwarderTypes)]),
+			[...node].map(([k, v]) => [
+				k,
+				cloneAst(v, open, workingInfo, forwarderTypes),
+			]),
 		);
 	const copy = {};
 	for (const [k, v] of Object.entries(node)) {
 		// Side tables are dropped, except source positions (for diagnostics in
-		// the specialised body) and the inferred type arguments of a generic
-		// call inside a generic body: substitution needs them to specialise the
-		// callee (`isNaN(x)` inside `Compare[T]`).
+		// the specialised body).
 		if (k.startsWith("_") && !KEPT_CLONE_KEYS.has(k)) continue;
-		copy[k] = cloneAst(v, open, info, forwarderTypes);
+		copy[k] = cloneAst(v, open, workingInfo, forwarderTypes);
 	}
+	// The inferred type arguments of a generic call inside a generic body ride
+	// along in the working table instead of on the clone: substitution needs
+	// them to specialise the callee (`isNaN(x)` inside `Compare[T]`), and
+	// cloning the type objects keeps each specialization's renames isolated.
+	const ta = workingInfo?.typeArgsOf(node);
+	if (ta)
+		workingInfo.setTypeArgs(
+			copy,
+			cloneAst(ta, open, workingInfo, forwarderTypes),
+		);
 	// Named results hang off the return type node and alias its types; keep
 	// just the names so `rebindNamedResults` can rebuild them after the types
 	// are substituted.
@@ -314,7 +334,7 @@ function cloneAstNode(node, open, info = null, forwarderTypes = null) {
 	if (
 		node.kind === "SelectorExpr" &&
 		node._isMethodValue &&
-		info?.typeOf(node.expr)?.kind === "typeParam"
+		workingInfo?.typeOf(node.expr)?.kind === "typeParam"
 	) {
 		copy._typeParamRecv = true;
 	}
@@ -324,21 +344,22 @@ function cloneAstNode(node, open, info = null, forwarderTypes = null) {
 		copy._forwarder = true;
 		// The signature answers from the checker's `Info`; `forwarderTypes`
 		// seeds the clone into the fresh monoChecker's `Info` before the
-		// re-check, and registering the clone in the input `info` lets
+		// re-check, and registering the clone in the working table lets
 		// `seedForwarders` answer it like the uncloned forwarders.
-		const fwdType = info?.typeOf(node);
+		const fwdType = workingInfo?.typeOf(node);
 		if (fwdType && forwarderTypes) forwarderTypes.set(copy, fwdType);
-		if (fwdType) info?.setType(copy, fwdType);
+		if (fwdType) workingInfo?.setType(copy, fwdType);
 	}
 	return copy;
 }
 
 // Seeds every `_forwarder` node under `node` into `target` with its signature:
-// the input `info`'s entry — lowering registers every forwarder it creates,
-// and `cloneAstNode` registers the cloned ones into the same table.  Structural
-// children only — forwarders live in structural slots, and `_`-keyed values
-// hold types and scopes, not AST.  The seen guard stops at shared or
-// self-referencing type objects the walk reaches through them.
+// the working table's entry — `cloneWithRemap` copied lowering's registrations
+// of every forwarder it created, and `cloneAstNode` registers the cloned ones
+// into the same table.  Structural children only — forwarders live in
+// structural slots, and `_`-keyed values hold types and scopes, not AST.  The
+// seen guard stops at shared or self-referencing type objects the walk reaches
+// through them.
 function seedForwarders(node, info, target, seen = new WeakSet()) {
 	if (!node || typeof node !== "object" || seen.has(node)) return;
 	seen.add(node);
@@ -378,7 +399,7 @@ function rebindNamedResults(node) {
  */
 // The pointer type node a callee spelled `(*T)` or `(**T)` stands for when
 // `T` is a type parameter in `typeSubstMap`, else null.
-function pointerTypeOfParams(callee, typeSubstMap) {
+function pointerTypeOfParams(callee, typeSubstMap, workingInfo = null) {
 	let n = callee;
 	let stars = 0;
 	for (;;) {
@@ -395,7 +416,7 @@ function pointerTypeOfParams(callee, typeSubstMap) {
 		!typeSubstMap.has(n.name)
 	)
 		return null;
-	let type = cloneAst(typeSubstMap.get(n.name));
+	let type = cloneAst(typeSubstMap.get(n.name), new Set(), workingInfo);
 	for (let i = 0; i < stars; i++) type = { kind: "PointerType", base: type };
 	return type;
 }
@@ -419,6 +440,7 @@ function substituteTypesInAst(
 	onGenericUsage,
 	genericTypes = null,
 	genericFuncs = null,
+	workingInfo = null,
 ) {
 	if (!node || typeof node !== "object") return node;
 
@@ -430,6 +452,7 @@ function substituteTypesInAst(
 				onGenericUsage,
 				genericTypes,
 				genericFuncs,
+				workingInfo,
 			);
 		}
 		return node;
@@ -451,10 +474,11 @@ function substituteTypesInAst(
 					onGenericUsage,
 					genericTypes,
 					genericFuncs,
+					workingInfo,
 				),
 			);
 		}
-		const typeArgs = resolvedTypeArgs(node, typeSubstMap);
+		const typeArgs = resolvedTypeArgs(node, typeSubstMap, workingInfo);
 		const sName = getSpecializedName(node.name, typeArgs);
 		if (onGenericUsage) {
 			onGenericUsage({
@@ -473,11 +497,11 @@ function substituteTypesInAst(
 	if (
 		node.kind === "IndexExpr" &&
 		genericTypes?.has(node.expr?.name) &&
-		node._typeArgs?.length > 0
+		workingInfo?.typeArgsOf(node)?.length > 0
 	) {
-		const typeArgs = node._typeArgs.map((t) =>
-			substituteInType(t, typeSubstMap),
-		);
+		const typeArgs = workingInfo
+			.typeArgsOf(node)
+			.map((t) => substituteInType(t, typeSubstMap));
 		const sName = getSpecializedName(node.expr.name, typeArgs);
 		if (onGenericUsage) {
 			onGenericUsage({
@@ -500,12 +524,13 @@ function substituteTypesInAst(
 					onGenericUsage,
 					genericTypes,
 					genericFuncs,
+					workingInfo,
 				),
 			);
 		}
 		const baseName = node.expr?.name;
 		if (baseName) {
-			node.typeArgs = resolvedTypeArgs(node, typeSubstMap);
+			node.typeArgs = resolvedTypeArgs(node, typeSubstMap, workingInfo);
 			const sName = getSpecializedName(baseName, node.typeArgs);
 			const isType = genericTypes ? genericTypes.has(baseName) : false;
 			if (onGenericUsage) {
@@ -540,6 +565,7 @@ function substituteTypesInAst(
 				onGenericUsage,
 				genericTypes,
 				genericFuncs,
+				workingInfo,
 			);
 		}
 	}
@@ -550,7 +576,7 @@ function substituteTypesInAst(
 		// dereference, so it becomes the conversion `(*int8)(x)`.
 		const ptrTarget =
 			node.args?.length === 1
-				? pointerTypeOfParams(node.func, typeSubstMap)
+				? pointerTypeOfParams(node.func, typeSubstMap, workingInfo)
 				: null;
 		if (ptrTarget) {
 			return {
@@ -562,6 +588,7 @@ function substituteTypesInAst(
 					onGenericUsage,
 					genericTypes,
 					genericFuncs,
+					workingInfo,
 				),
 				_line: node._line,
 			};
@@ -581,6 +608,7 @@ function substituteTypesInAst(
 					onGenericUsage,
 					genericTypes,
 					genericFuncs,
+					workingInfo,
 				),
 				_line: node._line,
 			};
@@ -609,13 +637,15 @@ function substituteTypesInAst(
 								onGenericUsage,
 								genericTypes,
 								genericFuncs,
+								workingInfo,
 							),
 						),
 				],
 			};
 		}
 		if (node.func?.kind === "Ident") {
-			let typeArgs = node._typeArgs ?? node.func._typeArgs;
+			let typeArgs =
+				workingInfo?.typeArgsOf(node) ?? workingInfo?.typeArgsOf(node.func);
 			if (typeArgs) {
 				typeArgs = typeArgs.map((t) => substituteInType(t, typeSubstMap));
 				const baseName = node.func.name;
@@ -653,6 +683,7 @@ function substituteTypesInAst(
 			onGenericUsage,
 			genericTypes,
 			genericFuncs,
+			workingInfo,
 		);
 	}
 
@@ -662,17 +693,29 @@ function substituteTypesInAst(
 /**
  * Scans an AST tree for any generic type or function instantiations.
  */
-function collectGenericUsages(node, genericFuncs, genericTypes, onUsage) {
+function collectGenericUsages(
+	node,
+	genericFuncs,
+	genericTypes,
+	onUsage,
+	workingInfo,
+) {
 	if (!node || typeof node !== "object") return;
 
 	if (Array.isArray(node)) {
 		for (const item of node)
-			collectGenericUsages(item, genericFuncs, genericTypes, onUsage);
+			collectGenericUsages(
+				item,
+				genericFuncs,
+				genericTypes,
+				onUsage,
+				workingInfo,
+			);
 		return;
 	}
 
 	if (node.kind === "GenericTypeName" && genericTypes.has(node.name)) {
-		const typeArgs = node._typeArgs ?? node.typeArgs;
+		const typeArgs = workingInfo?.typeArgsOf(node) ?? node.typeArgs;
 		if (typeArgs && typeArgs.length > 0) {
 			const sName = getSpecializedName(node.name, typeArgs);
 			onUsage({
@@ -685,22 +728,25 @@ function collectGenericUsages(node, genericFuncs, genericTypes, onUsage) {
 	} else if (
 		node.kind === "IndexExpr" &&
 		genericTypes.has(node.expr?.name) &&
-		node._typeArgs?.length > 0
+		workingInfo?.typeArgsOf(node)?.length > 0
 	) {
 		// An instantiation in expression position stays an IndexExpr with the
 		// checker's type arguments (`new(Gen[string])`).
-		const sName = getSpecializedName(node.expr.name, node._typeArgs);
+		const sName = getSpecializedName(
+			node.expr.name,
+			workingInfo?.typeArgsOf(node),
+		);
 		onUsage({
 			kind: "type",
 			genericName: node.expr.name,
-			typeArgs: node._typeArgs,
+			typeArgs: workingInfo?.typeArgsOf(node),
 			specializedName: sName,
 		});
 	} else if (
 		node.kind === "InstantiationExpr" &&
 		(genericFuncs.has(node.expr?.name) || genericTypes.has(node.expr?.name))
 	) {
-		const typeArgs = node._typeArgs ?? node.typeArgs;
+		const typeArgs = workingInfo?.typeArgsOf(node) ?? node.typeArgs;
 		if (typeArgs && typeArgs.length > 0) {
 			const isType = genericTypes.has(node.expr.name);
 			const sName = getSpecializedName(node.expr.name, typeArgs);
@@ -713,10 +759,18 @@ function collectGenericUsages(node, genericFuncs, genericTypes, onUsage) {
 		}
 	} else if (node.kind === "CompositeLit") {
 		const tNode = node.typeExpr ?? node.type;
-		if (tNode) collectGenericUsages(tNode, genericFuncs, genericTypes, onUsage);
+		if (tNode)
+			collectGenericUsages(
+				tNode,
+				genericFuncs,
+				genericTypes,
+				onUsage,
+				workingInfo,
+			);
 	} else if (node.kind === "CallExpr") {
 		if (node.func?.kind === "Ident" && genericFuncs.has(node.func.name)) {
-			const typeArgs = node._typeArgs ?? node.func._typeArgs;
+			const typeArgs =
+				workingInfo?.typeArgsOf(node) ?? workingInfo?.typeArgsOf(node.func);
 			if (typeArgs && typeArgs.length > 0) {
 				const sName = getSpecializedName(node.func.name, typeArgs);
 				onUsage({
@@ -730,7 +784,7 @@ function collectGenericUsages(node, genericFuncs, genericTypes, onUsage) {
 			node.func?.kind === "InstantiationExpr" &&
 			genericFuncs.has(node.func.expr?.name)
 		) {
-			const typeArgs = node.func._typeArgs ?? node.func.typeArgs;
+			const typeArgs = workingInfo?.typeArgsOf(node.func) ?? node.func.typeArgs;
 			if (typeArgs && typeArgs.length > 0) {
 				const sName = getSpecializedName(node.func.expr.name, typeArgs);
 				onUsage({
@@ -744,7 +798,8 @@ function collectGenericUsages(node, genericFuncs, genericTypes, onUsage) {
 			node.func?.kind === "SelectorExpr" &&
 			genericFuncs.has(node.func.field)
 		) {
-			const typeArgs = node._typeArgs ?? node.func._typeArgs;
+			const typeArgs =
+				workingInfo?.typeArgsOf(node) ?? workingInfo?.typeArgsOf(node.func);
 			if (typeArgs && typeArgs.length > 0) {
 				const sName = getSpecializedName(node.func.field, typeArgs);
 				onUsage({
@@ -759,21 +814,32 @@ function collectGenericUsages(node, genericFuncs, genericTypes, onUsage) {
 
 	for (const key of Object.keys(node)) {
 		if (key.startsWith("_")) continue;
-		collectGenericUsages(node[key], genericFuncs, genericTypes, onUsage);
+		collectGenericUsages(
+			node[key],
+			genericFuncs,
+			genericTypes,
+			onUsage,
+			workingInfo,
+		);
 	}
 }
 
 /**
  * Rewrites generic call sites and type expressions to reference their specialized names.
  */
-function rewriteGenericReferences(node, genericFuncs, genericTypes) {
+function rewriteGenericReferences(
+	node,
+	genericFuncs,
+	genericTypes,
+	workingInfo,
+) {
 	if (!node || typeof node !== "object") return;
 
 	if (Array.isArray(node)) {
 		for (let i = 0; i < node.length; i++) {
 			const child = node[i];
 			if (child?.kind === "GenericTypeName" && genericTypes.has(child.name)) {
-				const typeArgs = child._typeArgs ?? child.typeArgs;
+				const typeArgs = workingInfo?.typeArgsOf(child) ?? child.typeArgs;
 				if (typeArgs && typeArgs.length > 0) {
 					const sName = getSpecializedName(child.name, typeArgs);
 					node[i] = { kind: "TypeName", name: sName };
@@ -783,11 +849,14 @@ function rewriteGenericReferences(node, genericFuncs, genericTypes) {
 			if (
 				child?.kind === "IndexExpr" &&
 				genericTypes.has(child.expr?.name) &&
-				child._typeArgs?.length > 0
+				workingInfo?.typeArgsOf(child)?.length > 0
 			) {
 				node[i] = {
 					kind: "TypeName",
-					name: getSpecializedName(child.expr.name, child._typeArgs),
+					name: getSpecializedName(
+						child.expr.name,
+						workingInfo?.typeArgsOf(child),
+					),
 				};
 				continue;
 			}
@@ -796,7 +865,7 @@ function rewriteGenericReferences(node, genericFuncs, genericTypes) {
 				(genericFuncs.has(child.expr?.name) ||
 					genericTypes.has(child.expr?.name))
 			) {
-				const typeArgs = child._typeArgs ?? child.typeArgs;
+				const typeArgs = workingInfo?.typeArgsOf(child) ?? child.typeArgs;
 				if (typeArgs && typeArgs.length > 0) {
 					const isType = genericTypes.has(child.expr.name);
 					const sName = getSpecializedName(child.expr.name, typeArgs);
@@ -806,7 +875,7 @@ function rewriteGenericReferences(node, genericFuncs, genericTypes) {
 					continue;
 				}
 			}
-			rewriteGenericReferences(child, genericFuncs, genericTypes);
+			rewriteGenericReferences(child, genericFuncs, genericTypes, workingInfo);
 		}
 		return;
 	}
@@ -814,7 +883,8 @@ function rewriteGenericReferences(node, genericFuncs, genericTypes) {
 	// Object children
 	if (node.kind === "CallExpr") {
 		if (node.func?.kind === "Ident" && genericFuncs.has(node.func.name)) {
-			const typeArgs = node._typeArgs ?? node.func._typeArgs;
+			const typeArgs =
+				workingInfo?.typeArgsOf(node) ?? workingInfo?.typeArgsOf(node.func);
 			if (typeArgs && typeArgs.length > 0) {
 				node.func.name = getSpecializedName(node.func.name, typeArgs);
 			}
@@ -822,7 +892,7 @@ function rewriteGenericReferences(node, genericFuncs, genericTypes) {
 			node.func?.kind === "InstantiationExpr" &&
 			genericFuncs.has(node.func.expr?.name)
 		) {
-			const typeArgs = node.func._typeArgs ?? node.func.typeArgs;
+			const typeArgs = workingInfo?.typeArgsOf(node.func) ?? node.func.typeArgs;
 			if (typeArgs && typeArgs.length > 0) {
 				const sName = getSpecializedName(node.func.expr.name, typeArgs);
 				node.func = { kind: "Ident", name: sName };
@@ -831,7 +901,8 @@ function rewriteGenericReferences(node, genericFuncs, genericTypes) {
 			node.func?.kind === "SelectorExpr" &&
 			genericFuncs.has(node.func.field)
 		) {
-			const typeArgs = node._typeArgs ?? node.func._typeArgs;
+			const typeArgs =
+				workingInfo?.typeArgsOf(node) ?? workingInfo?.typeArgsOf(node.func);
 			if (typeArgs && typeArgs.length > 0) {
 				node.func.field = getSpecializedName(node.func.field, typeArgs);
 			}
@@ -840,7 +911,7 @@ function rewriteGenericReferences(node, genericFuncs, genericTypes) {
 		const targetProp = node.typeExpr ? "typeExpr" : "type";
 		const tNode = node[targetProp];
 		if (tNode?.kind === "GenericTypeName" && genericTypes.has(tNode.name)) {
-			const typeArgs = tNode._typeArgs ?? tNode.typeArgs;
+			const typeArgs = workingInfo?.typeArgsOf(tNode) ?? tNode.typeArgs;
 			if (typeArgs && typeArgs.length > 0) {
 				const sName = getSpecializedName(tNode.name, typeArgs);
 				node[targetProp] = { kind: "TypeName", name: sName };
@@ -849,7 +920,7 @@ function rewriteGenericReferences(node, genericFuncs, genericTypes) {
 			tNode?.kind === "InstantiationExpr" &&
 			genericTypes.has(tNode.expr?.name)
 		) {
-			const typeArgs = tNode._typeArgs ?? tNode.typeArgs;
+			const typeArgs = workingInfo?.typeArgsOf(tNode) ?? tNode.typeArgs;
 			if (typeArgs && typeArgs.length > 0) {
 				const sName = getSpecializedName(tNode.expr.name, typeArgs);
 				node[targetProp] = { kind: "TypeName", name: sName };
@@ -861,7 +932,7 @@ function rewriteGenericReferences(node, genericFuncs, genericTypes) {
 		if (key.startsWith("_")) continue;
 		const child = node[key];
 		if (child?.kind === "GenericTypeName" && genericTypes.has(child.name)) {
-			const typeArgs = child._typeArgs ?? child.typeArgs;
+			const typeArgs = workingInfo?.typeArgsOf(child) ?? child.typeArgs;
 			if (typeArgs && typeArgs.length > 0) {
 				node[key] = {
 					kind: "TypeName",
@@ -873,11 +944,14 @@ function rewriteGenericReferences(node, genericFuncs, genericTypes) {
 		if (
 			child?.kind === "IndexExpr" &&
 			genericTypes.has(child.expr?.name) &&
-			child._typeArgs?.length > 0
+			workingInfo?.typeArgsOf(child)?.length > 0
 		) {
 			node[key] = {
 				kind: "TypeName",
-				name: getSpecializedName(child.expr.name, child._typeArgs),
+				name: getSpecializedName(
+					child.expr.name,
+					workingInfo?.typeArgsOf(child),
+				),
 			};
 			continue;
 		}
@@ -885,7 +959,7 @@ function rewriteGenericReferences(node, genericFuncs, genericTypes) {
 			child?.kind === "InstantiationExpr" &&
 			(genericFuncs.has(child.expr?.name) || genericTypes.has(child.expr?.name))
 		) {
-			const typeArgs = child._typeArgs ?? child.typeArgs;
+			const typeArgs = workingInfo?.typeArgsOf(child) ?? child.typeArgs;
 			if (typeArgs && typeArgs.length > 0) {
 				const isType = genericTypes.has(child.expr.name);
 				const sName = getSpecializedName(child.expr.name, typeArgs);
@@ -895,7 +969,7 @@ function rewriteGenericReferences(node, genericFuncs, genericTypes) {
 				continue;
 			}
 		}
-		rewriteGenericReferences(child, genericFuncs, genericTypes);
+		rewriteGenericReferences(child, genericFuncs, genericTypes, workingInfo);
 	}
 }
 
@@ -903,14 +977,18 @@ function rewriteGenericReferences(node, genericFuncs, genericTypes) {
  * Main monomorphisation entry point.
  * Given AST programs and typechecker, returns monomorphised programs and an updated TypeChecker.
  * `info` answers the input programs' types (the caller's checker `Info`, or a
- * remapped clone of it); forwarder signatures cloned out of it are seeded into
- * the fresh monoChecker's `Info` before the re-check.
+ * remapped clone of it); a cloned working table built from it answers the
+ * clones' annotations without mutating it, and forwarder signatures cloned out
+ * of it are seeded into the fresh monoChecker's `Info` before the re-check.
  */
 export function monomorphise(programs, checker, info = checker?.info ?? null) {
 	const progs = Array.isArray(programs) ? programs : [programs];
 	if (!hasGenerics(progs)) {
 		return { programs: progs, checker };
 	}
+	// A cloned working table answers the originals' annotations and collects
+	// the clones', so the caller's `info` is never mutated.
+	const workingInfo = info ? info.cloneWithRemap(null) : new Info();
 	// The signature of every `_forwarder` clone (see cloneAstNode).
 	const forwarderTypes = new Map();
 
@@ -979,9 +1057,16 @@ export function monomorphise(programs, checker, info = checker?.info ?? null) {
 						localState,
 						genericTypes,
 						genericFuncs,
+						workingInfo,
 					);
 				}
-				collectGenericUsages(d, genericFuncs, genericTypes, enqueue);
+				collectGenericUsages(
+					d,
+					genericFuncs,
+					genericTypes,
+					enqueue,
+					workingInfo,
+				);
 			}
 		}
 	}
@@ -1021,7 +1106,12 @@ export function monomorphise(programs, checker, info = checker?.info ?? null) {
 			const typeSubstMap = declaredMap;
 
 			const isLocalInst = usesLocalType(item.typeArgs);
-			const monoTypeDecl = cloneAst(genDecl, new Set(), info, forwarderTypes);
+			const monoTypeDecl = cloneAst(
+				genDecl,
+				new Set(),
+				workingInfo,
+				forwarderTypes,
+			);
 			monoTypeDecl.name = item.specializedName;
 			monoTypeDecl.typeParams = null;
 			if (isLocalInst) {
@@ -1034,6 +1124,7 @@ export function monomorphise(programs, checker, info = checker?.info ?? null) {
 				enqueue,
 				genericTypes,
 				genericFuncs,
+				workingInfo,
 			);
 			rebindNamedResults(monoTypeDecl);
 			typeInstances.set(item.specializedName, item);
@@ -1044,7 +1135,7 @@ export function monomorphise(programs, checker, info = checker?.info ?? null) {
 			const methods = genericMethods.get(item.genericName) ?? [];
 			for (const m of methods) {
 				const typeSubstMap = receiverSubstMap(m, genDecl, declaredMap);
-				const monoMethod = cloneAst(m, new Set(), info, forwarderTypes);
+				const monoMethod = cloneAst(m, new Set(), workingInfo, forwarderTypes);
 				monoMethod.recvType = {
 					kind: "TypeName",
 					name: item.specializedName,
@@ -1057,6 +1148,7 @@ export function monomorphise(programs, checker, info = checker?.info ?? null) {
 					localState,
 					genericTypes,
 					genericFuncs,
+					workingInfo,
 				);
 				substituteTypesInAst(
 					monoMethod,
@@ -1064,6 +1156,7 @@ export function monomorphise(programs, checker, info = checker?.info ?? null) {
 					enqueue,
 					genericTypes,
 					genericFuncs,
+					workingInfo,
 				);
 				rebindNamedResults(monoMethod);
 				const mKey = `${item.specializedName}.${monoMethod.name}`;
@@ -1081,7 +1174,12 @@ export function monomorphise(programs, checker, info = checker?.info ?? null) {
 				typeSubstMap.set(tp.name, typeToTypeNode(concrete));
 			}
 
-			const monoFuncDecl = cloneAst(genDecl, new Set(), info, forwarderTypes);
+			const monoFuncDecl = cloneAst(
+				genDecl,
+				new Set(),
+				workingInfo,
+				forwarderTypes,
+			);
 			monoFuncDecl.name = item.specializedName;
 			monoFuncDecl.typeParams = null;
 			if (usesLocalType(item.typeArgs)) monoFuncDecl._localInst = true;
@@ -1092,6 +1190,7 @@ export function monomorphise(programs, checker, info = checker?.info ?? null) {
 				localState,
 				genericTypes,
 				genericFuncs,
+				workingInfo,
 			);
 			substituteTypesInAst(
 				monoFuncDecl,
@@ -1099,6 +1198,7 @@ export function monomorphise(programs, checker, info = checker?.info ?? null) {
 				enqueue,
 				genericTypes,
 				genericFuncs,
+				workingInfo,
 			);
 			rebindNamedResults(monoFuncDecl);
 			specializedFuncs.set(item.specializedName, monoFuncDecl);
@@ -1120,18 +1220,18 @@ export function monomorphise(programs, checker, info = checker?.info ?? null) {
 					genericTypes.has(d.recvType?.name));
 
 			if (!isGenericFunc && !isGenericType && !isGenericMethod) {
-				rewriteGenericReferences(d, genericFuncs, genericTypes);
+				rewriteGenericReferences(d, genericFuncs, genericTypes, workingInfo);
 			}
 		}
 	}
 	for (const fn of specializedFuncs.values()) {
-		rewriteGenericReferences(fn, genericFuncs, genericTypes);
+		rewriteGenericReferences(fn, genericFuncs, genericTypes, workingInfo);
 	}
 	for (const t of specializedTypes.values()) {
-		rewriteGenericReferences(t, genericFuncs, genericTypes);
+		rewriteGenericReferences(t, genericFuncs, genericTypes, workingInfo);
 	}
 	for (const m of specializedMethods.values()) {
-		rewriteGenericReferences(m, genericFuncs, genericTypes);
+		rewriteGenericReferences(m, genericFuncs, genericTypes, workingInfo);
 	}
 
 	// 5. Update program declarations: remove generic templates, add specializations
@@ -1200,12 +1300,14 @@ export function monomorphise(programs, checker, info = checker?.info ?? null) {
 	renameLocalTypes(progs, new Set(), sharedLocalTypeNames(progs));
 
 	// The re-check answers forwarder signatures from the fresh monoChecker's
-	// `Info`; seed it here so both kinds answer.  Lowering registers every
-	// forwarder it creates into the input `info`, and `cloneAstNode` registers
-	// the cloned ones into the same table, so the walk seeds both kinds from it;
-	// `forwarderTypes` (collected during cloning) seeds the clones as well.
+	// `Info`; seed it here so both kinds answer.  `cloneWithRemap` copied
+	// lowering's registrations of every forwarder into the working table, and
+	// `cloneAstNode` registers the cloned ones there, so the walk seeds both
+	// kinds from it; `forwarderTypes` (collected during cloning) seeds the
+	// clones as well.
 	for (const p of progs)
-		for (const d of p?.decls ?? []) seedForwarders(d, info, monoChecker.info);
+		for (const d of p?.decls ?? [])
+			seedForwarders(d, workingInfo, monoChecker.info);
 	for (const [copy, t] of forwarderTypes) monoChecker.info.setType(copy, t);
 
 	// One pass over all programs: declarations of every linked package are
@@ -1449,9 +1551,15 @@ function renameTypeObj(t, renames, seen = new Map()) {
 	return copy;
 }
 
-function localTypeSig(decl, typeSubstMap, genericTypes, genericFuncs) {
+function localTypeSig(
+	decl,
+	typeSubstMap,
+	genericTypes,
+	genericFuncs,
+	workingInfo = null,
+) {
 	const bare = (k, v) => (k.startsWith("_") ? undefined : v);
-	let type = cloneAst(decl.type);
+	let type = cloneAst(decl.type, new Set(), workingInfo);
 	if (typeSubstMap && typeSubstMap.size > 0) {
 		const subst = withoutKey(typeSubstMap, decl.name);
 		if (subst.size > 0) {
@@ -1461,6 +1569,7 @@ function localTypeSig(decl, typeSubstMap, genericTypes, genericFuncs) {
 				null,
 				genericTypes,
 				genericFuncs,
+				workingInfo,
 			);
 		}
 	}
@@ -1487,11 +1596,14 @@ function declParamValues(node) {
 	return names;
 }
 
-function renameNodeInPlace(node, renames, values) {
+function renameNodeInPlace(node, renames, values, workingInfo = null) {
 	if (renames.size === 0) return;
-	if (node._typeArgs) {
-		node._typeArgs = node._typeArgs.map((t) => renameTypeObj(t, renames));
-	}
+	const ta = workingInfo?.typeArgsOf(node);
+	if (ta)
+		workingInfo.setTypeArgs(
+			node,
+			ta.map((t) => renameTypeObj(t, renames)),
+		);
 	const isTypeIdent =
 		node.kind === "TypeName" ||
 		node.kind === "GenericTypeName" ||
@@ -1548,7 +1660,7 @@ function visitLocalRenameNode(node, renames, values, ctx) {
 		scoped(node, renames, values, visit);
 		return;
 	}
-	renameNodeInPlace(node, renames, values);
+	renameNodeInPlace(node, renames, values, ctx.workingInfo);
 	forEachChild(node, (c) => {
 		const skipFieldKey =
 			node.kind === "KeyValueExpr" && c === node.key && c.kind === "Ident";
@@ -1621,8 +1733,8 @@ function visitLocalRenameStmts(stmts, renames, values, ctx) {
 
 // Renames function-local `TypeDecl`s that collide with top-level declarations,
 // type parameters, shadowing values, or another specialization's differing
-// local type, updating both AST references and `_typeArgs` side tables before
-// generic usages are enqueued.
+// local type, updating both AST references and the working table's type
+// arguments before generic usages are enqueued.
 function disambiguateLocalTypes(
 	decl,
 	typeSubstMap,
@@ -1630,6 +1742,7 @@ function disambiguateLocalTypes(
 	state,
 	genericTypes,
 	genericFuncs,
+	workingInfo = null,
 ) {
 	const ctx = {
 		state,
@@ -1637,6 +1750,7 @@ function disambiguateLocalTypes(
 		origin,
 		genericTypes,
 		genericFuncs,
+		workingInfo,
 		declIndex: 0,
 	};
 	const initValues = new Set(declParamValues(decl));

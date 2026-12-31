@@ -436,7 +436,7 @@ const BUILTIN_GEN = {
 	append: (s, e) => s.genAppend(e),
 	len: (s, e) => s._genBuiltinLen(e),
 	cap: (s, e) => {
-		if (e._constLen != null) return s._genConstLen(e);
+		if (s.info?.constLenOf(s._infoNode(e)) != null) return s._genConstLen(e);
 		s.useHelper("slice");
 		return `__cap(${s.genExpr(e.args[0])}${s._typeParamArrayLenArg(e.args[0])})`;
 	},
@@ -602,24 +602,27 @@ const COMPLEX_CONST_OPS = {
 
 // The [re, im] value of an untyped complex constant expression built from
 // literals and named constants, or null.
-function complexConstParts(e, depth = 0) {
+function complexConstParts(e, depth = 0, info = null, resolveNode = (n) => n) {
 	if (!e || typeof e !== "object" || depth > 32) return null;
-	if (e.kind === "ParenExpr") return complexConstParts(e.expr, depth + 1);
+	if (e.kind === "ParenExpr")
+		return complexConstParts(e.expr, depth + 1, info, resolveNode);
 	// A named complex constant has no folded value: fold its initializer.
-	if (e._complexInit) return complexConstParts(e._complexInit, depth + 1);
+	const init = info?.complexInitOf(resolveNode(e));
+	if (init) return complexConstParts(init, depth + 1, info, resolveNode);
 	if (e.kind === "ImagLit") return [0, Number(e.value)];
-	const val = e._const;
+	const val = info?.constOf(resolveNode(e));
 	if (val && (val.k === "FLOAT" || val.k === "INT")) return [Number(val.v), 0];
-	if (e.kind === "UnaryExpr") return complexConstNeg(e, depth);
+	if (e.kind === "UnaryExpr")
+		return complexConstNeg(e, depth, info, resolveNode);
 	const op = e.kind === "BinaryExpr" ? COMPLEX_CONST_OPS[e.op] : null;
-	const a = op && complexConstParts(e.left, depth + 1);
-	const b = a && complexConstParts(e.right, depth + 1);
+	const a = op && complexConstParts(e.left, depth + 1, info, resolveNode);
+	const b = a && complexConstParts(e.right, depth + 1, info, resolveNode);
 	return b ? op(a, b) : null;
 }
 
-function complexConstNeg(e, depth) {
+function complexConstNeg(e, depth, info, resolveNode) {
 	if (e.op !== "-" && e.op !== "+") return null;
-	const c = complexConstParts(e.operand, depth + 1);
+	const c = complexConstParts(e.operand, depth + 1, info, resolveNode);
 	return c && e.op === "-" ? [0 - c[0], 0 - c[1]] : c;
 }
 
@@ -630,7 +633,7 @@ export const expressionGenMethods = {
 			(expr._mapKeyEnc && !this._nodeFlag("mapKeying", expr)) ||
 			(expr._ifaceKey && !this._nodeFlag("ifaceKeying", expr));
 		if (
-			expr._asComplex &&
+			this.info?.isAsComplex(this._infoNode(expr)) &&
 			!this._nodeFlag("complexWrapping", expr) &&
 			!keying
 		) {
@@ -801,22 +804,20 @@ export const expressionGenMethods = {
 		const folded = this._genFoldedConst(expr);
 		if (folded !== null) return folded;
 		switch (expr.kind) {
-			case "BasicLit":
+			case "BasicLit": {
 				if (expr.litKind === "STRING") return JSON.stringify(expr.value);
-				{
-					const lit64 = expr._const
-						? this._gen64BitFoldedConst(expr, expr._const)
-						: null;
-					if (lit64 !== null) return lit64;
-					if (
-						(this._is64BitInt(this._typeOf(expr)) || expr._is64Bit) &&
-						expr.litKind === "INT"
-					)
-						return `${expr.value}n`;
-				}
-				if (expr._const?.k === "INT")
-					this._warnConstPrecision(expr._const, expr);
+				const cv = this.info?.constOf(this._infoNode(expr));
+				const lit64 = cv ? this._gen64BitFoldedConst(expr, cv) : null;
+				if (lit64 !== null) return lit64;
+				if (
+					(this._is64BitInt(this._typeOf(expr)) ||
+						this.info?.is64Bit(this._infoNode(expr))) &&
+					expr.litKind === "INT"
+				)
+					return `${expr.value}n`;
+				if (cv?.k === "INT") this._warnConstPrecision(cv, expr);
 				return expr.value; // int, float, bool, nil(null)
+			}
 			case "ImagLit":
 				return `{ re: 0, im: ${expr.value} }`;
 			case "Ident": {
@@ -824,12 +825,13 @@ export const expressionGenMethods = {
 					return this._boxedReadJs(expr);
 				// A named untyped constant used as an int64 operand: its
 				// declaration holds a Number, so emit the exact BigInt.
+				const cv = this.info?.constOf(this._infoNode(expr));
 				const lit64 =
-					expr._is64Bit &&
-					expr._const &&
+					this.info?.is64Bit(this._infoNode(expr)) &&
+					cv &&
 					(this._typeOf(expr)?.kind === "untyped" ||
 						this._is64BitInt(this._typeOf(expr)))
-						? this._gen64BitFoldedConst(expr, expr._const)
+						? this._gen64BitFoldedConst(expr, cv)
 						: null;
 				return lit64 ?? expr.name;
 			}
@@ -876,7 +878,10 @@ export const expressionGenMethods = {
 	},
 
 	_gen64BitFoldedConst(expr, val) {
-		if (this._is64BitInt(this._typeOf(expr)) || expr._is64Bit) {
+		if (
+			this._is64BitInt(this._typeOf(expr)) ||
+			this.info?.is64Bit(this._infoNode(expr))
+		) {
 			const n = constIntValue(val);
 			if (n !== null) return n < 0n ? `(${n}n)` : `${n}n`;
 		}
@@ -888,17 +893,25 @@ export const expressionGenMethods = {
 	// declaration holds a Number); an operand already generated as a BigInt
 	// stays; anything else becomes `BigInt(js)` when `fallbackBigInt`.
 	_const64Js(node, js, { fallbackBigInt = false } = {}) {
-		const n = constIntValue(node?._const);
+		const n = constIntValue(this.info?.constOf(this._infoNode(node)));
 		if (n !== null) return n < 0n ? `(${n}n)` : `${n}n`;
-		if (node?._is64Bit || this._is64BitInt(this._typeOf(node))) return js;
+		if (
+			this.info?.is64Bit(this._infoNode(node)) ||
+			this._is64BitInt(this._typeOf(node))
+		)
+			return js;
 		return fallbackBigInt ? `BigInt(${js})` : js;
 	},
 
 	// An untyped constant converted to float32 (`var c float32 = 0.01`) is
 	// emitted as its float32 value, or null when that changes nothing.
 	_genFloat32Const(expr) {
-		const val = expr._const;
-		if (!expr._f32Const || !val || (val.k !== "FLOAT" && val.k !== "INT"))
+		const val = this.info?.constOf(this._infoNode(expr));
+		if (
+			!this.info?.isF32Const(this._infoNode(expr)) ||
+			!val ||
+			(val.k !== "FLOAT" && val.k !== "INT")
+		)
 			return null;
 		const n = Number(val.v);
 		if (!Number.isFinite(n)) return null;
@@ -911,8 +924,8 @@ export const expressionGenMethods = {
 	// (`var c complex64 = 1 + 0.01i`) is emitted as its folded value with
 	// float32 components, or null when it cannot be folded here.
 	_genComplex64Const(expr) {
-		if (!expr._c64Const) return null;
-		const c = complexConstParts(expr);
+		if (!this.info?.isC64Const(this._infoNode(expr))) return null;
+		const c = complexConstParts(expr, 0, this.info, (n) => this._infoNode(n));
 		if (!c) return null;
 		const re = CONST_LITS.FLOAT(Math.fround(c[0]));
 		const im = CONST_LITS.FLOAT(Math.fround(c[1]));
@@ -923,13 +936,14 @@ export const expressionGenMethods = {
 	// `1099511627776`), or null.  Integers outside ±2⁵³ emit the nearest
 	// Number and a precision warning.
 	_genFoldedConst(expr) {
-		const val = expr._const;
+		const val = this.info?.constOf(this._infoNode(expr));
 		if (!val) return null;
 		// Constant names emit themselves, but an integer use of one still warns
 		// (an integer constant declared in this package warned at its declaration).
 		if (expr.kind === "Ident" || expr.kind === "SelectorExpr") {
 			const declared = expr.kind === "Ident" && val.k === "INT";
-			if (expr._intConst && !declared) this._warnConstPrecision(val, expr);
+			if (this.info?.isIntConst(this._infoNode(expr)) && !declared)
+				this._warnConstPrecision(val, expr);
 			return null;
 		}
 		// A signed literal keeps its text unless that would round to -0
@@ -938,7 +952,8 @@ export const expressionGenMethods = {
 		if (!FOLDED_CONST_KINDS.has(expr.kind) || keepLit) return null;
 		const lit64 = this._gen64BitFoldedConst(expr, val);
 		if (lit64 !== null) return lit64;
-		if (val.k === "INT" || expr._intConst) this._warnConstPrecision(val, expr);
+		if (val.k === "INT" || this.info?.isIntConst(this._infoNode(expr)))
+			this._warnConstPrecision(val, expr);
 		return CONST_LITS[val.k]?.(val.v) ?? null;
 	},
 
@@ -948,8 +963,8 @@ export const expressionGenMethods = {
 	_warnConstPrecision(val, expr) {
 		if (
 			this._is64BitInt(this._typeOf(expr)) ||
-			expr?._is64Bit ||
-			expr?._floatConst
+			this.info?.is64Bit(this._infoNode(expr)) ||
+			this.info?.isFloatConst(this._infoNode(expr))
 		)
 			return;
 		const i = constIntValue(val);
@@ -1136,13 +1151,13 @@ export const expressionGenMethods = {
 		if (node.kind === "TypeName" || node.kind === "SelectorExpr")
 			return this._typeFromNameNode(node);
 		if (node.kind === "GenericTypeName")
-			return node._assertType ?? this._typeFromNameNode(node);
+			return this._assertTypeOf(node) ?? this._typeFromNameNode(node);
 		if (node.kind === "ArrayType")
 			return { kind: "array", elem: this._typeFromNode(node.elem) };
 		// A type-switch or assertion target keeps the checker's struct, whose
 		// fields (promoted ones included) give the shape the struct's values have.
 		if (node.kind === "StructType")
-			return node._assertType ?? this._typeFromStructNode(node);
+			return this._assertTypeOf(node) ?? this._typeFromStructNode(node);
 		return null;
 	},
 
@@ -1307,7 +1322,8 @@ export const expressionGenMethods = {
 			case "Ident":
 				return (
 					e.name !== "_" &&
-					(!e._isTypeRef || this._typeOf(e)?.kind === "typeParam")
+					(!this.info?.isTypeRef(this._infoNode(e)) ||
+						this._typeOf(e)?.kind === "typeParam")
 				);
 			case "SelectorExpr":
 				return !e._isMethodValue && !e._isMethodExpr;
@@ -1578,7 +1594,10 @@ export const expressionGenMethods = {
 			return inner;
 		}
 		const code = this.genExpr(expr.operand);
-		if (this._is64BitInt(this._typeOf(expr)) || expr._is64Bit) {
+		if (
+			this._is64BitInt(this._typeOf(expr)) ||
+			this.info?.is64Bit(this._infoNode(expr))
+		) {
 			const operandCode = this._const64Js(expr.operand, code);
 			if (op === "+") return operandCode;
 			const wrap = this._is64BitUnsigned(this._typeOf(expr))
@@ -1699,9 +1718,12 @@ export const expressionGenMethods = {
 		if (expr._stdName) {
 			// An untyped constant used as an int64 operand: its declaration
 			// holds a Number, so emit the exact BigInt (as for an Ident).
+			const cv = this.info?.constOf(this._infoNode(expr));
 			const lit64 =
-				expr._is64Bit && this._typeOf(expr)?.kind === "untyped" && expr._const
-					? this._gen64BitFoldedConst(expr, expr._const)
+				this.info?.is64Bit(this._infoNode(expr)) &&
+				this._typeOf(expr)?.kind === "untyped" &&
+				cv
+					? this._gen64BitFoldedConst(expr, cv)
 					: null;
 			return this._importedBoxRead(expr, lit64 ?? expr._stdName);
 		}
@@ -1753,7 +1775,7 @@ export const expressionGenMethods = {
 	_needsHostVariadicWrap(expr) {
 		const t = this._typeOf(expr);
 		return (
-			expr._goDest === true &&
+			this.info?.isGoDest(this._infoNode(expr)) === true &&
 			!this._nodeFlag("hvaWrapping", expr) &&
 			t?._hostFunc === true &&
 			t.variadic === true
@@ -1765,7 +1787,7 @@ export const expressionGenMethods = {
 	_needsHostSliceWrap(expr) {
 		const t = this._typeOf(expr);
 		return (
-			expr._goDest === true &&
+			this.info?.isGoDest(this._infoNode(expr)) === true &&
 			!this._nodeFlag("hvsWrapping", expr) &&
 			(t?.kind === "slice" || t?.kind === "array") &&
 			t.elem?._hostFunc === true &&
@@ -2097,12 +2119,13 @@ export const expressionGenMethods = {
 	// `F[int]` as a value is a function that passes F its zero-value factories.
 	_genInstantiationExpr(expr) {
 		const fn = this.genExpr(expr.expr);
-		if (!expr._genericFnType || this._nodeFlag("callee", expr)) return fn;
-		const { typeParams } = expr._genericFnType;
+		const generic = this.info?.genericFnTypeOf(this._infoNode(expr));
+		if (!generic || this._nodeFlag("callee", expr)) return fn;
+		const { typeParams } = generic;
 		const zeros = this._typeArgFactories(
 			typeParams,
-			expr._typeArgs,
-			this._genericFnNeedsTypeInfo(expr._genericFnType),
+			this._typeArgsOf(expr),
+			this._genericFnNeedsTypeInfo(generic),
 		);
 		return `((...a) => ${fn}(${zeros.join(", ")}, ...a))`;
 	},
@@ -2140,7 +2163,8 @@ export const expressionGenMethods = {
 	_genNativeCall(expr) {
 		if (!this.natives || !expr._native) return null;
 		if (expr._multiForward || expr.args.some((a) => a._spread)) return null;
-		const typeArgs = expr._typeArgs ?? expr.func._typeArgs ?? [];
+		const typeArgs =
+			this._typeArgsOf(expr) ?? this._typeArgsOf(expr.func) ?? [];
 		const js = jsNativeCall(expr._native, this._genCallArgList(expr), typeArgs);
 		const helpers = js !== null ? NATIVE_HELPERS.get(expr._native) : undefined;
 		if (helpers !== undefined)
@@ -2786,7 +2810,9 @@ export const expressionGenMethods = {
 		// `b[:]`, `b[0:]` and `a[:]` have the operand's length and capacity:
 		// the result is the operand itself.  Other bounds make a view sharing
 		// the backing store (`__slice`, which checks the bounds against cap).
-		const zeroLow = !expr.low || Number(expr.low._const?.v) === 0;
+		const zeroLow =
+			!expr.low ||
+			Number(this.info?.constOf(this._infoNode(expr.low))?.v) === 0;
 		if (zeroLow && !expr.high && !expr.max) return base;
 		this.useHelper("slice");
 		// `x = x[lo:hi]` (see `_markSelfReslice`) copies a plain array when
@@ -3039,13 +3065,13 @@ export const expressionGenMethods = {
 			return `((__c) => ({ re: __c.re, im: __c.im }))(${val})`;
 		if (
 			this._isStructPtrTypeNode(typeNode) ||
-			(typeNode?.kind === "PointerType" && typeNode._assertType)
+			(typeNode?.kind === "PointerType" && this._assertTypeOf(typeNode))
 		) {
 			this.useHelper("ifaceBox");
 			return `__unnil(${val})`;
 		}
 		if (
-			typeNode?._assertType?.kind === "slice" ||
+			this._assertTypeOf(typeNode)?.kind === "slice" ||
 			this._isNamedSliceTypeNode(typeNode) ||
 			this._isFuncAssertTypeNode(typeNode)
 		) {
@@ -3068,7 +3094,7 @@ export const expressionGenMethods = {
 	_isFuncAssertTypeNode(typeNode) {
 		if (
 			typeNode?.kind === "FuncType" ||
-			this._underlyingOf(typeNode?._assertType)?.kind === "func"
+			this._underlyingOf(this._assertTypeOf(typeNode))?.kind === "func"
 		)
 			return true;
 		if (typeNode?.kind !== "TypeName") return false;
@@ -3171,7 +3197,7 @@ export const expressionGenMethods = {
 	},
 
 	_genTypeConversionCall(expr) {
-		const targetType = expr._conversionTargetType;
+		const targetType = this.info?.conversionTargetTypeOf(this._infoNode(expr));
 		const srcExpr = expr.args[0];
 		const arg = this.genExpr(srcExpr);
 		const anonConv = this._genAnonStructConversion(
@@ -3244,7 +3270,8 @@ export const expressionGenMethods = {
 
 	genCall(expr) {
 		if (expr.func._genEntry) return this.genCall(this._jsonEntryCall(expr));
-		if (expr._isTypeConversion) return this._genTypeConversionCall(expr);
+		if (this.info?.isTypeConversion(this._infoNode(expr)))
+			return this._genTypeConversionCall(expr);
 		const sharedRecv = this._genSharedRecvCall(expr);
 		if (sharedRecv !== null) return sharedRecv;
 
@@ -3328,8 +3355,8 @@ export const expressionGenMethods = {
 		if (sel?.kind !== "SelectorExpr" || sel._isMethodExpr) return null;
 		let recv = sel.expr;
 		while (recv?.kind === "ParenExpr") recv = recv.expr;
-		if (recv?._isTypeConversion !== true) return null;
-		const target = recv._conversionTargetType;
+		if (this.info?.isTypeConversion(this._infoNode(recv)) !== true) return null;
+		const target = this.info?.conversionTargetTypeOf(this._infoNode(recv));
 		const from = this._typeOf(recv.args?.[0]);
 		if (target?.kind !== "pointer" || target.base?.kind !== "named")
 			return null;
@@ -3383,17 +3410,19 @@ export const expressionGenMethods = {
 	// The leading zero-value factories of a call to a generic function
 	// (`F(x)` with inferred, `F[int](x)` with explicit type arguments), or null.
 	_genericCallZeros(expr) {
-		const site = expr._genericFnType
+		const site = this.info?.genericFnTypeOf(this._infoNode(expr))
 			? expr
-			: expr.func.kind === "InstantiationExpr" && expr.func._genericFnType
+			: expr.func.kind === "InstantiationExpr" &&
+					this.info?.genericFnTypeOf(this._infoNode(expr.func))
 				? expr.func
 				: null;
 		if (!site) return null;
-		const { typeParams } = site._genericFnType;
+		const generic = this.info?.genericFnTypeOf(this._infoNode(site));
+		const { typeParams } = generic;
 		return this._typeArgFactories(
 			typeParams,
-			site._typeArgs,
-			this._genericFnNeedsTypeInfo(site._genericFnType),
+			this._typeArgsOf(site),
+			this._genericFnNeedsTypeInfo(generic),
 		).join(", ");
 	},
 
@@ -3514,9 +3543,10 @@ export const expressionGenMethods = {
 	// not dereferenced).
 	_genConstLen(expr) {
 		const arg = expr.args[0];
-		if (arg && hasCallOrReceive(arg))
-			return `(${this.genExpr(arg)}, ${expr._constLen})`;
-		return String(expr._constLen);
+		const len = this.info?.constLenOf(this._infoNode(expr));
+		if (arg && hasCallOrReceive(arg, this._typeInfo))
+			return `(${this.genExpr(arg)}, ${len})`;
+		return String(len);
 	},
 
 	_isInterfaceType(t) {
@@ -3554,7 +3584,8 @@ export const expressionGenMethods = {
 	},
 
 	_genBuiltinLen(expr) {
-		if (expr._constLen != null) return this._genConstLen(expr);
+		if (this.info?.constLenOf(this._infoNode(expr)) != null)
+			return this._genConstLen(expr);
 		const arg = expr.args[0];
 		const t = this._typeOf(arg);
 		const wrapField = this._namedWrapperField(t, arg);
@@ -3761,7 +3792,7 @@ export const expressionGenMethods = {
 		const typeNode = typeArg.kind === "TypeExpr" ? typeArg.type : typeArg;
 		// A defined type (`type S []int`) makes like its underlying type.
 		const madeType =
-			typeArg._coreType ??
+			this.info?.coreTypeOf(this._infoNode(typeArg)) ??
 			(this._typeOf(typeArg)?.kind === "named"
 				? this._typeOf(typeArg).underlying
 				: this._typeOf(typeArg));
@@ -3885,7 +3916,9 @@ export const expressionGenMethods = {
 	_isMapLit(expr) {
 		let t = this._typeOf(expr);
 		if (t?.kind === "typeParam")
-			t = expr._coreType ?? this.checker?._coreType(t);
+			t =
+				this.info?.coreTypeOf(this._infoNode(expr)) ??
+				this.checker?._coreType(t);
 		for (let i = 0; t?.kind === "named" && i < 32; i++) t = t.underlying;
 		return t?.kind === "map";
 	},
@@ -4050,7 +4083,7 @@ export const expressionGenMethods = {
 	// The array type of a literal (through named types and a type
 	// parameter's core type), or null.
 	_litArrayType(expr) {
-		let t = expr._coreType ?? this._typeOf(expr);
+		let t = this.info?.coreTypeOf(this._infoNode(expr)) ?? this._typeOf(expr);
 		while (t?.kind === "named") t = t.underlying;
 		return t?.kind === "array" && typeof t.size === "number" ? t : null;
 	},
@@ -4081,7 +4114,7 @@ export const expressionGenMethods = {
 	_litIndexedShape(expr) {
 		const at = this._litArrayType(expr);
 		if (at) return at;
-		let t = expr._coreType ?? this._typeOf(expr);
+		let t = this.info?.coreTypeOf(this._infoNode(expr)) ?? this._typeOf(expr);
 		while (t?.kind === "named") t = t.underlying;
 		if (t?.kind !== "slice") return null;
 		// A loop, not a spread: huge literals would overflow the call stack.
@@ -4211,7 +4244,7 @@ export const expressionGenMethods = {
 	// reserved name would otherwise be renamed and miss the field.
 	_isTypeParamStructLit(expr) {
 		if (this._typeOf(expr)?.kind !== "typeParam") return false;
-		let core = expr._coreType;
+		let core = this.info?.coreTypeOf(this._infoNode(expr));
 		while (core?.kind === "named") core = core.underlying;
 		return core?.kind === "struct";
 	},
@@ -4376,7 +4409,7 @@ export const expressionGenMethods = {
 	// The slice type of a literal (through named types and a type
 	// parameter's core type), or null.
 	_litSliceType(expr) {
-		let t = expr._coreType ?? this._typeOf(expr);
+		let t = this.info?.coreTypeOf(this._infoNode(expr)) ?? this._typeOf(expr);
 		while (t?.kind === "named") t = t.underlying;
 		return t?.kind === "slice" ? t : null;
 	},
@@ -4406,7 +4439,10 @@ export const expressionGenMethods = {
 	// ── Helpers ───────────────────────────────────────────────────
 
 	_genComplexOperand(expr) {
-		if (isComplex(this._typeOf(expr)) || expr._asComplex)
+		if (
+			isComplex(this._typeOf(expr)) ||
+			this.info?.isAsComplex(this._infoNode(expr))
+		)
 			return this.genExpr(expr);
 		return `{ re: ${this.genExpr(expr)}, im: 0 }`;
 	},
@@ -4754,13 +4790,12 @@ export const expressionGenMethods = {
 			case "InstantiationExpr": {
 				const inst = this._genericStructNew(
 					this.getTypeName(typeNode),
-					typeNode._typeArgs,
+					this._typeArgsOf(typeNode),
 				);
 				if (inst) return inst;
 				// A generic alias zeroes as the type it stands for.
-				return typeNode._assertType
-					? this.zeroValueForType(typeNode._assertType)
-					: "null";
+				const asserted = this._assertTypeOf(typeNode);
+				return asserted ? this.zeroValueForType(asserted) : "null";
 			}
 			default:
 				return "null";
@@ -4914,7 +4949,9 @@ export const expressionGenMethods = {
 	_genericInstanceCheck(typeNode, val) {
 		const isPtr = typeNode.kind === "PointerType";
 		const base = isPtr ? typeNode.base : typeNode;
-		if (base?.kind !== "GenericTypeName" || !base._typeArgs) return null;
+		if (base?.kind !== "GenericTypeName") return null;
+		const baseTypeArgs = this._typeArgsOf(base);
+		if (!baseTypeArgs) return null;
 		// A generic alias is the type it stands for, not a class of its own.
 		if (this.checker?.types.get(base.name)?._generic?.isAlias) return null;
 		const cls = base._resolvedName ?? this._dequalify(base.name);
@@ -4924,16 +4961,14 @@ export const expressionGenMethods = {
 			: null;
 		if (!isStruct && !namedInfo) return null;
 		const generic = this.checker?.types.get(base.name)?._generic;
-		const id = instanceId(base._typeArgs, (t) => this._dynTypeName(t));
+		const id = instanceId(baseTypeArgs, (t) => this._dynTypeName(t));
 		let check = isStruct
 			? isPtr
 				? `${val} instanceof ${jsClassName(cls)} && ${val}.__v !== true`
 				: `${val} instanceof ${jsClassName(cls)} && ${val}.__p !== true`
 			: `${val} instanceof ${isPtr ? `${namedInfo.cls}$Ptr` : namedInfo.cls}`;
 		const want =
-			id !== null
-				? JSON.stringify(id)
-				: this._runtimeInstanceId(base._typeArgs);
+			id !== null ? JSON.stringify(id) : this._runtimeInstanceId(baseTypeArgs);
 		if (want && generic) {
 			this.useHelper("generics");
 			const at = generic.typeParams.length;
@@ -5195,8 +5230,8 @@ export const expressionGenMethods = {
 				? this._typeOf(other).underlying
 				: this._typeOf(other);
 		return t?.kind === "map" ||
-			other._coreType?.kind === "map" ||
-			other._nilableUnion
+			this.info?.coreTypeOf(this._infoNode(other))?.kind === "map" ||
+			this.info?.isNilableUnion(this._infoNode(other))
 			? other
 			: null;
 	},
@@ -5635,7 +5670,7 @@ export const expressionGenMethods = {
 	// one entry per kind of term in its type set (`string`, `bytes`, `runes`,
 	// `slice`, `int`, `other`); null for any other operand.
 	_convSourceKinds(node) {
-		const terms = node?._convTerms;
+		const terms = this.info?.convTermsOf(this._infoNode(node));
 		if (!terms) return null;
 		const kinds = new Set();
 		for (const u of terms) {

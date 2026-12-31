@@ -29,8 +29,9 @@ function isSliceOrArray(t) {
 	return u?.kind === "slice" || u?.kind === "array";
 }
 
-function constInt(node) {
-	const v = node?._const ? constIntValue(node._const) : null;
+function constInt(node, info = null) {
+	const c = info?.constOf(node);
+	const v = c ? constIntValue(c) : null;
 	return typeof v === "bigint" ? v : null;
 }
 
@@ -155,7 +156,7 @@ function rangeLoop(init, i, info = null) {
 // for i := K; i < len(xs); i++ with a constant K >= 0
 function countingLoop(stmt, i, info = null) {
 	const { init, cond, post } = stmt;
-	const k = constInt(init.rhs?.[0]);
+	const k = constInt(init.rhs?.[0], info);
 	if (init.lhs.length !== 1 || k === null || k < 0n) return null;
 	if (cond?.kind !== "BinaryExpr" || cond.op !== "<" || !isIdent(cond.left, i))
 		return null;
@@ -238,7 +239,7 @@ function hintOf(stmt, stats, unsafe, info = null) {
 		!isStableSlice(rhs.expr, stats, unsafe, info)
 	)
 		return null;
-	const k = constInt(rhs.index);
+	const k = constInt(rhs.index, info);
 	return k !== null && k >= 0n ? { xs: rhs.expr.name, k } : null;
 }
 
@@ -249,7 +250,7 @@ function lenComparison(cond, stats, unsafe, info = null) {
 	if (cond?.kind !== "BinaryExpr" || !(cond.op in FLIPPED)) return null;
 	const direct = cond.left?.kind === "CallExpr";
 	const call = direct ? cond.left : cond.right;
-	const k = constInt(direct ? cond.right : cond.left);
+	const k = constInt(direct ? cond.right : cond.left, info);
 	const arg = call?.args?.[0];
 	const ok =
 		k !== null &&
@@ -277,7 +278,7 @@ function isTerminating(stmt) {
 }
 
 // Marks `xs[0]` … `xs[max]` (constant indexes) anywhere under `root`.
-function markProven(root, xs, max) {
+function markProven(root, xs, max, info = null) {
 	const visit = (node) => {
 		if (!node || typeof node !== "object") return;
 		if (Array.isArray(node)) {
@@ -285,7 +286,7 @@ function markProven(root, xs, max) {
 			return;
 		}
 		if (node.kind === "IndexExpr" && isIdent(node.expr, xs)) {
-			const k = constInt(node.index);
+			const k = constInt(node.index, info);
 			if (k !== null && k >= 0n && k <= max) node._inBounds = true;
 		}
 		forEachChild(node, visit);
@@ -318,12 +319,12 @@ function markSliceFacts(body, stats, unsafe, info = null) {
 		if (node.kind === "IfStmt") {
 			const cmp = lenComparison(node.cond, stats, unsafe, info);
 			const max = cmp ? provenMax(cmp[1], cmp[2], true) : null;
-			if (max !== null) markProven(node.body, cmp[0], max);
+			if (max !== null) markProven(node.body, cmp[0], max, info);
 		}
 		if (Array.isArray(node.stmts)) {
 			node.stmts.forEach((stmt, i) => {
 				const fact = factAfter(stmt, stats, unsafe, info);
-				if (fact) markProven(node.stmts.slice(i + 1), fact.xs, fact.max);
+				if (fact) markProven(node.stmts.slice(i + 1), fact.xs, fact.max, info);
 			});
 		}
 		forEachChild(node, visit);
@@ -362,7 +363,7 @@ function analyzeFunc(params, body, info = null) {
 function markConstArrayIndex(node, info = null) {
 	const u = underlying(info?.typeOf(node.expr));
 	if (u?.kind !== "array" || typeof u.size !== "number") return;
-	const k = constInt(node.index);
+	const k = constInt(node.index, info);
 	if (k !== null && k >= 0n && k < BigInt(u.size)) node._inBounds = true;
 }
 

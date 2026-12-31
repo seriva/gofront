@@ -136,12 +136,12 @@ function untypedClass(t) {
 // The operand whose value `node` yields unchanged: that of a conversion
 // (`T(x)`, `(T)(x)`, `(any)(x)`) or a type assertion (`x.(T)`), parentheses
 // removed; null for any other expression.
-function passedOperand(node) {
+function passedOperand(node, info = null) {
 	let op =
 		node.kind === "TypeConversion" || node.kind === "TypeAssertExpr"
 			? node.expr
 			: node.kind === "CallExpr" &&
-					(node._isTypeConversion || node.func?._isTypeRef) &&
+					(info?.isTypeConversion(node) || info?.isTypeRef(node.func)) &&
 					node.args?.length === 1
 				? node.args[0]
 				: null;
@@ -294,15 +294,16 @@ export const assignabilityMethods = {
 	// An integral complex constant meeting a type set of real types is its
 	// real part (`T ~int | ~float64`, `a + (1 + 0i)`).
 	_realizeForRealTerms(cNode, terms) {
-		if (!cNode?._cconst) return;
+		const cconst = this.info.cconstOf(cNode);
+		if (!cconst) return;
 		if (terms.some((t) => isComplex(this._deepUnderlying(t) ?? t))) return;
-		const re = realOfConst(cNode._cconst);
+		const re = realOfConst(cconst);
 		if (re) this._realizeComplexNode(cNode, re);
 	},
 
 	_untypedFitsTerm(c, cNode, term) {
 		const u = this._deepUnderlying(term) ?? term;
-		const v = cNode?._cconst ?? cNode?._const;
+		const v = this.info.cconstOf(cNode) ?? this.info.constOf(cNode);
 		if (!v || u?.kind !== "basic")
 			return c.base !== "complex128" || isComplex(u);
 		return this._constFitsType(v, u);
@@ -533,8 +534,11 @@ export const assignabilityMethods = {
 		if (lt?.kind !== "untyped" || isNil(lt)) return true;
 		// An imaginary constant is shiftable when it is integral (`1 + 0i`).
 		if (lt.base === "complex128")
-			return constIntValue(left?._cconst ?? left?._const) !== null;
-		const v = left?._const;
+			return (
+				constIntValue(this.info.cconstOf(left) ?? this.info.constOf(left)) !==
+				null
+			);
+		const v = this.info.constOf(left);
 		return (
 			lt.base === "int" ||
 			(lt.base === "float64" && (!v || constIntValue(v) !== null))
@@ -566,7 +570,7 @@ export const assignabilityMethods = {
 			} else if (rt?.kind === "untyped" && rt.base !== "int") {
 				// `x << 1.0`, `x << (1 + 0i)`: the count is converted to an integer
 				// constant.
-				if (countExpr._cconst)
+				if (this.info.cconstOf(countExpr))
 					this._realizeComplexNode(countExpr, floatConstOf(Number(n)));
 				this.info.setType(countExpr, UNTYPED_INT);
 			}
@@ -970,21 +974,25 @@ export const assignabilityMethods = {
 
 	_tag64BitNode(target, node) {
 		if (node && typeof node === "object" && is64BitInt(target)) {
-			node._is64Bit = true;
-			if (node.kind === "KeyValueExpr" && node.value)
-				node.value._is64Bit = true;
-			if (node.kind === "UnaryExpr" && node.operand)
-				node.operand._is64Bit = true;
-			if (node.kind === "ParenExpr" && node.expr) node.expr._is64Bit = true;
+			this.info.set64Bit(node, true);
+			if (node.kind === "KeyValueExpr" && node.value) {
+				this.info.set64Bit(node.value, true);
+			}
+			if (node.kind === "UnaryExpr" && node.operand) {
+				this.info.set64Bit(node.operand, true);
+			}
+			if (node.kind === "ParenExpr" && node.expr) {
+				this.info.set64Bit(node.expr, true);
+			}
 		}
 	},
 
 	// An untyped numeric constant that takes type float32 is rounded to
 	// float32 in JS output (`var c float32 = 0.01`, `v == 0.01`).
 	_tagFloat32Const(target, source, node) {
-		if (!node || typeof node !== "object" || !node._const) return;
+		if (!node || typeof node !== "object" || !this.info.constOf(node)) return;
 		if (!isUntyped(source) || this._float32Base(target) !== "float32") return;
-		node._f32Const = true;
+		this.info.setF32Const(node, true);
 	},
 
 	_float32Base(t) {
@@ -1071,22 +1079,27 @@ export const assignabilityMethods = {
 		} else return;
 		if (this._constValue(e)) return;
 		this.info.setType(e, target);
-		if (is64BitInt(target)) e._is64Bit = true;
+		if (is64BitInt(target)) {
+			this.info.set64Bit(e, true);
+		}
 	},
 
 	// The untyped left operand of a non-constant shift takes `target`;
 	// `(1 + 0i) << s` shifts the integer 1.
 	_retypeShiftOperand(left, target) {
 		// `var x int = 1e40 << s`: the constant must be an integer of that type.
-		if (left._const)
+		if (this.info.constOf(left))
 			this._checkConstOverflow(target, this.info.typeOf(left), left, null);
-		if (left._cconst)
+		const cconst = this.info.cconstOf(left);
+		if (cconst)
 			this._realizeComplexNode(
 				left,
-				floatConstOf(Number(constIntValue(left._cconst))),
+				floatConstOf(Number(constIntValue(cconst))),
 			);
 		this.info.setType(left, target);
-		if (is64BitInt(target)) left._is64Bit = true;
+		if (is64BitInt(target)) {
+			this.info.set64Bit(left, true);
+		}
 	},
 
 	// An untyped real constant flowing into a complex type becomes a complex
@@ -1098,8 +1111,9 @@ export const assignabilityMethods = {
 			isComplex(target) &&
 			isUntyped(source) &&
 			!isComplex(source)
-		)
-			valueNode._asComplex = true;
+		) {
+			this.info.setAsComplex(valueNode, true);
+		}
 		this._tagComplex64Const(target, source, valueNode);
 	},
 
@@ -1128,7 +1142,9 @@ export const assignabilityMethods = {
 		)
 			return;
 		while (node.kind === "ParenExpr") node = node.expr;
-		for (let op = node; op; op = passedOperand(op)) op._goDest = true;
+		for (let op = node; op; op = passedOperand(op, this.info)) {
+			this.info.setGoDest(op, true);
+		}
 	},
 
 	// The function literals among the arguments of a call to `fnType` that
@@ -1148,8 +1164,11 @@ export const assignabilityMethods = {
 	_tagComplex64Const(target, source, node) {
 		if (!node || typeof node !== "object") return;
 		if (!isComplex64(target) || !isUntyped(source)) return;
-		if (isComplex(source)) node._c64Const = true;
-		else if (node._const) node._f32Const = true;
+		if (isComplex(source)) {
+			this.info.setC64Const(node, true);
+		} else if (this.info.constOf(node)) {
+			this.info.setF32Const(node, true);
+		}
 	},
 
 	// `operand` is the expression whose value flows in, when `node` (the
@@ -1269,7 +1288,7 @@ export const assignabilityMethods = {
 	_checkDictionaryLiteral(dict, lit) {
 		for (const elem of lit.elems) {
 			if (elem.kind !== "KeyValueExpr") continue;
-			const key = elem.key._const;
+			const key = this.info.constOf(elem.key);
 			if (typeof key?.v !== "string") {
 				this.err("dictionary key must be a constant string", elem.key);
 				continue;
@@ -1787,6 +1806,9 @@ export const assignabilityMethods = {
 			_line: inner._line,
 			_col: inner._col,
 		});
+		// The rewrite moves the operand's annotations to `inner` (which keeps the
+		// old type) and leaves the `TypeConversion` wrapper clean.
+		this.info.moveNode(operand, inner);
 		this.info.setType(inner, origType);
 		this.info.setType(operand, target);
 		return true;

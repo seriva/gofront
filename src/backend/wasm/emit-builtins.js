@@ -124,14 +124,17 @@ export class BuiltinsEmitter {
 	// (a nil array pointer included) is dropped without being dereferenced.
 	_emitConstArrayLen(call, targetWasmType) {
 		const arg = call.args[0];
-		if (hasCallOrReceive(arg)) {
+		if (hasCallOrReceive(arg, this.info)) {
 			this.emitExpr(
 				arg,
 				this.toWasmType(this.typeOf(arg) ?? this._resolveExprGoType(arg)),
 			);
 			this.pushInstruction("drop");
 		}
-		this.pushInstruction({ op: "i32.const", value: call._constLen });
+		this.pushInstruction({
+			op: "i32.const",
+			value: this.info?.constLenOf(call),
+		});
 		if ((targetWasmType ?? "i64") === "i64")
 			this.pushInstruction("i64.extend_i32_u");
 	}
@@ -173,7 +176,7 @@ export class BuiltinsEmitter {
 		const argType = this.typeOf(arg) ?? this._resolveExprGoType(arg);
 		// `len` of an array (or a pointer to one) is a constant, and the
 		// operand is not evaluated unless it contains a call or a receive.
-		if (call._constLen != null) {
+		if (this.info?.constLenOf(call) != null) {
 			this._emitConstArrayLen(call, targetWasmType);
 			return;
 		}
@@ -204,7 +207,7 @@ export class BuiltinsEmitter {
 	_emitBuiltinCap(call, targetWasmType) {
 		const arg = call.args[0];
 		const argType = this.typeOf(arg);
-		if (call._constLen != null) {
+		if (this.info?.constLenOf(call) != null) {
 			this._emitConstArrayLen(call, targetWasmType);
 			return;
 		}
@@ -1488,17 +1491,16 @@ export class BuiltinsEmitter {
 			call.func?.kind === "SelectorExpr" &&
 			this.typeOf(call.func.expr)?.kind !== "namespace";
 		if (!holders && !isMethod) return null;
-		if (hasCallOrReceive(call.func)) return null;
+		if (hasCallOrReceive(call.func, this.info)) return null;
 		const args = this._spillForwardedResults(
 			inner,
 			types,
 			holders ?? [],
 			"__fwdarg",
 		);
-		return this.setType(
-			{ ...call, args, _multiForward: false },
-			this.typeOf(call),
-		);
+		const copy = { ...call, args, _multiForward: false };
+		this.info?.copyNode(call, copy);
+		return this.setType(copy, this.typeOf(call));
 	}
 
 	// `min(f())`, `append(f())`: the builtin was checked against one operand
@@ -1514,10 +1516,9 @@ export class BuiltinsEmitter {
 			operands,
 			"__fwdbi",
 		);
-		return this.setType(
-			{ ...call, args, _multiForward: false },
-			this.typeOf(call),
-		);
+		const copy = { ...call, args, _multiForward: false };
+		this.info?.copyNode(call, copy);
+		return this.setType(copy, this.typeOf(call));
 	}
 
 	// Evaluates the multi-value call `inner` into fresh locals and returns one
@@ -1537,24 +1538,25 @@ export class BuiltinsEmitter {
 	}
 
 	emitCallExpr(call, targetWasmType = null) {
-		if (call._isTypeConversion) {
-			this.emitTypeConversion({
-				targetType: call._conversionTargetType,
-				expr: call.args[0],
-				// The conversion keeps the checker's folded value so a constant
-				// operand (`F(1 << 64)`) is not wrapped through the runtime path.
-				_const: call._const,
-				_typedComplexConst: call._typedComplexConst,
-			});
+		if (this.info?.isTypeConversion(call)) {
+			// The conversion keeps the checker's folded value so a constant
+			// operand (`F(1 << 64)`) is not wrapped through the runtime path:
+			// `call` answers the folded constants as the source node.
+			this.emitTypeConversion(
+				{
+					targetType: this.info?.conversionTargetTypeOf(call),
+					expr: call.args[0],
+				},
+				call,
+			);
 			return;
 		}
 
 		const deqFunc = this._dequalify(call.func);
 		if (deqFunc) {
-			this.emitCallExpr(
-				this.setType({ ...call, func: deqFunc }, this.typeOf(call)),
-				targetWasmType,
-			);
+			const copy = { ...call, func: deqFunc };
+			this.info?.copyNode(call, copy);
+			this.emitCallExpr(this.setType(copy, this.typeOf(call)), targetWasmType);
 			return;
 		}
 

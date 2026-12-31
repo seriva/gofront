@@ -1,7 +1,8 @@
 # JS Side Tables — Part 3A: Const, Generic & Type-Ref Annotations — Design Plan
 
 **Version:** v3.0.0  
-**Status:** Draft  
+**Status:** Completed (2026-12-31)  
+**Base branch:** main  
 **Related:** Follows [03-js-checker-backend-type-migration-plan.md](03-js-checker-backend-type-migration-plan.md) (Part 2B: `_type` exclusively in `Info`). First of three sequential annotation plans sized at ≤6 symbols per task: this plan migrates Families 1–3 (`24` downstream checker annotations: const/numeric/complex `14`, generic/core-type `3`, type-ref/conversion/assertion `7` incl. dead `_types`); [05-js-checker-resolution-call-and-forwarding-annotations-plan.md](05-js-checker-resolution-call-and-forwarding-annotations-plan.md) migrates Families 4–6 (`22` annotations); [06-js-checker-iface-stmt-and-internal-annotations-plan.md](06-js-checker-iface-stmt-and-internal-annotations-plan.md) migrates Families 7–8 (`25` annotations) and `13` internal maps. Prerequisite for [05-js-checker-resolution-call-and-forwarding-annotations-plan.md](05-js-checker-resolution-call-and-forwarding-annotations-plan.md), [07-js-checker-structural-decls-and-literals-plan.md](07-js-checker-structural-decls-and-literals-plan.md), [08-js-checker-structural-exprs-and-freeze-plan.md](08-js-checker-structural-exprs-and-freeze-plan.md), [09-js-lowering-and-backend-side-tables-plan.md](09-js-lowering-and-backend-side-tables-plan.md), and [01-checker-constants-scopes-and-operators-plan.md](../03-checker/01-checker-constants-scopes-and-operators-plan.md). **Model tier:** Frontier.  
 **Release note:** Internal restructuring of the JS typechecker with no change in behaviour or output.  
 
@@ -70,7 +71,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
 
 ## Implementation Tasks
 
-- [ ] Task 1: Add Family 1–3 `Map`s, camelCase accessors (`23` live names), and `deleteNode`/`moveNode` to `src/typechecker/info.js`
+- [x] Task 1: Add Family 1–3 `Map`s, camelCase accessors (`23` live names), and `deleteNode`/`moveNode` to `src/typechecker/info.js`
   - Files: `src/typechecker/info.js`, `test/unit/compiler/side-tables-json.test.js`
   - Spec:
     - Add `deleteNode(node)` (no-op if `!node`; deletes `node` from every `v instanceof Map` field) and `moveNode(from, to)` (no-op if `!from || !to || from === to`; calls `this.copyNode(from, to); this.deleteNode(from);`) on `Info`.
@@ -83,7 +84,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Do not modify callers in this task.
   - Test: `test/unit/compiler/side-tables-json.test.js` — round-trip value & boolean accessors across Families 1–3, `0` preservation (`setConstInt(n, 0)`, `setConstLen(n, 0)`), `null`/`undefined`/`false` deletion, `deleteNode`, `moveNode`, `cloneWithRemap`, and `mergeFrom`
   - Done when: `node test/unit/run.js compiler/side-tables-json.test.js` and `npm run check` pass
-- [ ] Task 2: Family 1A (`6` const/scalar names) — dual-write in `src/typechecker/`, wire `_markStructCopy`/`_typeInfo.constOf`, and migrate checker, `side-tables-json.js`, and `src/lower/`
+- [x] Task 2: Family 1A (`6` const/scalar names) — dual-write in `src/typechecker/`, wire `_markStructCopy`/`_typeInfo.constOf`, and migrate checker, `side-tables-json.js`, and `src/lower/`
   - Files: `src/typechecker/assignability.js`, `src/typechecker/constants.js`, `src/typechecker/expressions.js`, `src/typechecker/operand-text.js`, `src/typechecker/statements.js`, `src/lower/assign-order.js`, `src/lower/bounds.js`, `src/lower/functions.js`, `src/backend/js/index.js`, `src/backend/js/statements.js`, `test/unit/side-tables-json.js`
   - Spec:
     - Dual-write all `8` writes of `_const`, `_cconst`, `_intConst`, `_floatConst`, `_constInt`, and `_constLen` (`constants.js` 6 incl. `null` clears in `_noteConst` & `_realizeComplexNode`, `expressions.js` 2) into `this.info` alongside temporary AST writes (dropped in Task 11).
@@ -98,7 +99,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `grep -hvE '^\s*(//|\*)' src/typechecker/assignability.js src/typechecker/constants.js src/typechecker/expressions.js src/typechecker/statements.js | grep -oE '\._(const|cconst|intConst|floatConst|constInt|constLen)\b(\s*=[^=])?' | grep -cvE '=\s*[^=]|=$'` drops `40 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`, `node test/unit/run.js compiler/side-tables-json.test.js`, and run both count checks above
   - Done when: both count checks print `0` and snapshot + `npm run check` pass
-- [ ] Task 3: Family 1A (`6` const/scalar names) — migrate `src/backend/js/` and `src/backend/wasm/` (`39` reads + `1` synth removal)
+- [x] Task 3: Family 1A (`6` const/scalar names) — migrate `src/backend/js/` and `src/backend/wasm/` (`39` reads + `1` synth removal)
   - Files: `src/backend/js/expressions.js`, `src/backend/js/statements.js`, `src/backend/wasm/emit-builtins.js`, `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/emit-stmts.js`, `src/backend/wasm/stdlib/simd.js`
   - Spec:
     - JS backend (`21` reads):
@@ -111,7 +112,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -rhvE '^\s*(//|\*)' src/backend/ | grep -oE '\._(const|cconst|intConst|floatConst|constInt|constLen)\b|(^|[^.])\b_const\s*:' | wc -l` drops `40 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` in `src/backend/` and snapshot + `npm run check` pass
-- [ ] Task 4: Family 1B (`4` numeric-width names) — dual-write & migrate checker and JS backend (`16` writes + `12` reads, zero WASM)
+- [x] Task 4: Family 1B (`4` numeric-width names) — dual-write & migrate checker and JS backend (`16` writes + `12` reads, zero WASM)
   - Files: `src/typechecker/assignability.js`, `src/typechecker/constants.js`, `src/typechecker/expressions.js`, `src/typechecker/statements.js`, `src/backend/js/expressions.js`, `src/backend/js/index.js`
   - Spec:
     - Dual-write all `16` writes of `_c64Const`, `_f32Const`, `_is64Bit`, and `_goDest` (`assignability.js` 10, `constants.js` 2 incl. `this.info.setC64Const(node, false)` clear in `_realizeComplexNode`, `expressions.js` 3, `statements.js` 1) into `this.info` alongside temporary AST writes (dropped in Task 11).
@@ -119,7 +120,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -rhvE '^\s*(//|\*)' src/backend/ | grep -oE '\._(c64Const|f32Const|is64Bit|goDest)\b' | wc -l` drops `12 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` in `src/backend/` and snapshot + `npm run check` pass
-- [ ] Task 5: Family 1C (`4` complex names) — dual-write & migrate checker, `side-tables-json.js`, and backends (`5` writes + `18` reads + `2` synth removals)
+- [x] Task 5: Family 1C (`4` complex names) — dual-write & migrate checker, `side-tables-json.js`, and backends (`5` writes + `18` reads + `2` synth removals)
   - Files: `src/typechecker/assignability.js`, `src/typechecker/constants.js`, `src/typechecker/operand-text.js`, `src/typechecker/statements.js`, `test/unit/side-tables-json.js`, `src/backend/js/expressions.js`, `src/backend/js/index.js`, `src/backend/js/statements.js`, `src/backend/wasm/emit-builtins.js`, `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/emit-stmts.js`
   - Spec:
     - Dual-write all `5` writes of `_typedComplexConst`, `_complexInit`, `_complexIncDec`, and `_asComplex` (`assignability.js` 1, `constants.js` 3 incl. `setComplexInit(node, null)` clear in `_realizeComplexNode` — leave `this._typedComplexConst(expr, scope)` method def/call untouched, `statements.js` 1) into `this.info` alongside temporary AST writes (dropped in Task 11).
@@ -134,7 +135,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -rhvE '^\s*(//|\*)' src/backend/ src/typechecker/operand-text.js test/unit/side-tables-json.js | grep -oE '\._(typedComplexConst|complexInit|complexIncDec|asComplex)\b|(^|[^.])\b_(typedComplexConst|complexIncDec)\s*:' | wc -l` drops `20 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`, `node test/unit/run.js compiler/side-tables-json.test.js`, and run the count check above
   - Done when: count check prints `0` and snapshot + `npm run check` pass
-- [ ] Task 6: Family 2 (`3` generic/core-type names) — dual-write in `src/typechecker/` & `src/lower/errors-as.js`, and migrate checker + `src/lower/` (`18` writes + `19` reads)
+- [x] Task 6: Family 2 (`3` generic/core-type names) — dual-write in `src/typechecker/` & `src/lower/errors-as.js`, and migrate checker + `src/lower/` (`18` writes + `19` reads)
   - Files: `src/typechecker/expressions.js`, `src/typechecker/resolve.js`, `src/typechecker/statements.js`, `src/lower/errors-as.js`, `src/lower/fmt-formatters.js`, `src/lower/gen-types.js`, `src/lower/json-codecs.js`
   - Spec:
     - Dual-write all `16` checker writes (`expressions.js` 13 incl. `this.info.setCoreType(expr, null)` clear in `_literalType`, `resolve.js` 2, `statements.js` 1) into `this.info`, and dual-write the `2` writes in `src/lower/errors-as.js` (`link = (chk) => ...`: `chk.info.setTypeArgs(n, typeArgs); chk.info.setGenericFnType(n, generic);`) alongside temporary AST writes (all `18` dropped in Task 11). Leave all `this._coreType(...)` / `s._coreType(...)` method calls & definition untouched.
@@ -145,7 +146,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `grep -hvE '^\s*(//|\*)' src/typechecker/expressions.js src/typechecker/resolve.js src/typechecker/statements.js | grep -oE '\._(typeArgs|genericFnType|coreType)\b(\s*(\(|=[^=]))?' | grep -cvE '\(|=\s*[^=]|=$'` drops `7 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run both count checks above
   - Done when: both read count checks print `0` and snapshot + `npm run check` pass
-- [ ] Task 7: Family 2 (`3` generic/core-type names) — migrate `src/backend/js/` (`31` reads + `1` synth `_typeArgs:`)
+- [x] Task 7: Family 2 (`3` generic/core-type names) — migrate `src/backend/js/` (`31` reads + `1` synth `_typeArgs:`)
   - Files: `src/backend/js/index.js`, `src/backend/js/expressions.js`, `src/backend/js/statements.js`, `src/backend/js/type-info.js`
   - Spec:
     - In `src/backend/js/index.js`: add `this._localTypeArgs = new WeakMap()` and `_typeArgsOf(node) { return this._localTypeArgs.get(node) ?? this.info?.typeArgsOf(this._infoNode(node)); }`.
@@ -154,7 +155,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -rhvE '^\s*(//|\*)' src/backend/js/ | grep -oE '\._(typeArgs|genericFnType|coreType)\b(\s*\()?|(^|[^.])\b_typeArgs\s*:' | grep -cv '('` drops `32 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` in `src/backend/js/` and snapshot + `npm run check` pass
-- [ ] Task 8: Family 2 (`3` generic/core-type names) — migrate `src/backend/wasm/monomorph.js` and `src/backend/wasm/natives.js` (`35` reads + `1` write + `KEPT_CLONE_KEYS`)
+- [x] Task 8: Family 2 (`3` generic/core-type names) — migrate `src/backend/wasm/monomorph.js` and `src/backend/wasm/natives.js` (`35` reads + `1` write + `KEPT_CLONE_KEYS`)
   - Files: `src/backend/wasm/monomorph.js`, `src/backend/wasm/natives.js`
   - Spec:
     - In `src/backend/wasm/monomorph.js` (`33` reads + `1` write + `1` `KEPT_CLONE_KEYS` entry):
@@ -165,7 +166,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -rhvE '^\s*(//|\*)' src/backend/wasm/ | grep -oE '\._(typeArgs|genericFnType|coreType)\b|"_typeArgs"' | wc -l` drops `37 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` in `src/backend/wasm/` and snapshot + `npm run check` pass
-- [ ] Task 9: Family 3 (`6` live type-ref/conversion/assertion names + delete dead `_types`) — dual-write & migrate `src/typechecker/` and `src/lower/`
+- [x] Task 9: Family 3 (`6` live type-ref/conversion/assertion names + delete dead `_types`) — dual-write & migrate `src/typechecker/` and `src/lower/`
   - Files: `src/typechecker/assignability.js`, `src/typechecker/constants.js`, `src/typechecker/expressions.js`, `src/typechecker/index.js`, `src/typechecker/resolve.js`, `src/typechecker/statements.js`, `src/lower/assign-order.js`, `src/lower/functions.js`, `src/lower/ownership.js`, `src/lower/reachability.js`, `src/lower/walk.js`, `src/backend/js/index.js`
   - Spec:
     - Dual-write all `19` live Family 3 writes (`expressions.js` 15, `resolve.js` 2, `statements.js` 2) into `this.info` alongside temporary AST writes (dropped in Task 11). Leave `this._convTerms(t, scope)` method def/calls in `expressions.js` untouched.
@@ -183,7 +184,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `grep -hvE '^\s*(//|\*)' src/typechecker/assignability.js src/typechecker/constants.js src/typechecker/expressions.js src/typechecker/index.js src/typechecker/resolve.js src/typechecker/statements.js | grep -oE '\._(isTypeRef|isTypeConversion|conversionTargetType|convTerms|assertType|nilableUnion|types)\b(\s*(\(|=[^=]))?' | grep -cvE '\(|=\s*[^=]|=$'` drops `24 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run both count checks above
   - Done when: dead `_types` is deleted, both read count checks print `0`, and snapshot + `npm run check` pass
-- [ ] Task 10: Family 3 (`6` live type-ref/conversion/assertion names) — migrate `src/backend/js/` and `src/backend/wasm/`, wire backend `hasCallOrReceive` callers, and drop `walk.js` fallback
+- [x] Task 10: Family 3 (`6` live type-ref/conversion/assertion names) — migrate `src/backend/js/` and `src/backend/wasm/`, wire backend `hasCallOrReceive` callers, and drop `walk.js` fallback
   - Files: `src/backend/js/index.js`, `src/backend/js/expressions.js`, `src/backend/js/statements.js`, `src/backend/js/type-info.js`, `src/backend/wasm/emit.js`, `src/backend/wasm/emit-builtins.js`, `src/backend/wasm/emit-stmts.js`, `src/lower/walk.js`
   - Spec:
     - JS backend (`18` reads + `2` synth `_assertType:` + `7` `hasCallOrReceive` callers):
@@ -196,7 +197,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -rhvE '^\s*(//|\*)' src/backend/ src/lower/walk.js | grep -oE '\._(isTypeRef|isTypeConversion|conversionTargetType|convTerms|assertType|nilableUnion)\b|(^|[^.])\b_assertType\s*:' | wc -l` drops `30 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` across `src/backend/` and `src/lower/walk.js`, and snapshot + `npm run check` pass
-- [ ] Task 11: Drop all temporary Family 1–3 AST dual-writes in `src/typechecker/` and `src/lower/errors-as.js`
+- [x] Task 11: Drop all temporary Family 1–3 AST dual-writes in `src/typechecker/` and `src/lower/errors-as.js`
   - Files: `src/typechecker/assignability.js`, `src/typechecker/constants.js`, `src/typechecker/expressions.js`, `src/typechecker/resolve.js`, `src/typechecker/statements.js`, `src/lower/errors-as.js`
   - Spec:
     - Remove all temporary AST writes (`64` checker writes across these `5` `src/typechecker/` files + `2` writes in `src/lower/errors-as.js` `link(chk)`) for the `23` live Family 1–3 names so they live exclusively in `Info`.

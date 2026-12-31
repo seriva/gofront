@@ -49,15 +49,18 @@ function programFile(program) {
 }
 
 // One node's parity payload: its kind, its type printed the way Go prints it,
-// and its constant value, when it has them.  The type comes from the
-// package's `Info` side table.
+// and its constant value, when it has them.  The type and the constant value
+// come from the package's `Info` side table.
 function nodePayload(node, info) {
 	const payload = { kind: node.kind };
 	const type = info?.typeOf(node);
 	if (type !== undefined && type !== null) {
 		payload.type = typeStr(type);
 	}
-	const value = node._const ?? node._cconst ?? node._typedComplexConst;
+	const value =
+		info?.constOf(node) ??
+		info?.cconstOf(node) ??
+		info?.typedComplexConstOf(node);
 	if (value !== undefined && value !== null) {
 		const text = constValueText(value);
 		if (text !== null && text !== undefined) {

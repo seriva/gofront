@@ -8,18 +8,19 @@
 //
 // ## Mapping table
 //
-// Every downstream-read checker AST annotation (72: the 70 original names plus
-// `_cconst` and `_index`) and every structural (non-`_`) AST rewrite (12 sites,
-// 11 accessors) maps to a family map and an accessor pair.  Reads go through
-// the accessors, never the raw maps.  Only the `types` family exists today
-// (`typeOf`/`setType`); the remaining families and accessors land in
-// 01-prep/04–08 Task 1, and every `Map` field participates in the remapping
+// Every downstream-read checker AST annotation (71 live names: the 70
+// original names minus the dead `_types`, plus `_cconst` and `_index`) and
+// every structural (non-`_`) AST rewrite (12 sites, 11 accessors) maps to a
+// family map and an accessor pair.  Reads go through the accessors, never the
+// raw maps.  The `types` family and the 23 Family 1–3 const/generic/type-ref
+// maps exist today (01-prep/04 Task 1); the remaining families and accessors
+// land in 01-prep/05–08, and every `Map` field participates in the remapping
 // helpers below automatically.
 //
 // | AST annotation          | family        | accessor                        |
 // | ----------------------- | ------------- | ------------------------------- |
 // | `_type`                 | `types`       | `typeOf` / `setType`            |
-// | `_const`                | `types`       | `constOf` / `setConst`          |
+// | `_const`                | `consts`      | `constOf` / `setConst`          |
 // | `_decl`                 | `defs`        | `defOf` / `setDef`              |
 // | `_decls`                | `defs`        | `defListOf` / `setDefList`      |
 // | `_resolvedName`         | `uses`        | `resolvedNameOf` / `setResolvedName` |
@@ -35,29 +36,28 @@
 // | `_blankField`           | `blankFields` | `blankFieldOf` / `setBlankField` |
 // | `_embedKind`            | `embeds`      | `embedKindOf` / `setEmbedKind`  |
 // | `_embedType`            | `embeds`      | `embedTypeOf` / `setEmbedType`  |
-// | `_cconst`               | `consts`      | `cconstOf` / `setCconst`        |
-// | `_intConst`             | `consts`      | `intConstOf` / `setIntConst`    |
-// | `_floatConst`           | `consts`      | `floatConstOf` / `setFloatConst` |
-// | `_constInt`             | `consts`      | `constIntOf` / `setConstInt`    |
-// | `_constLen`             | `consts`      | `constLenOf` / `setConstLen`    |
-// | `_c64Const`             | `consts`      | `c64ConstOf` / `setC64Const`    |
-// | `_f32Const`             | `consts`      | `f32ConstOf` / `setF32Const`    |
-// | `_typedComplexConst`    | `consts`      | `typedComplexConstOf` / `setTypedComplexConst` |
-// | `_complexInit`          | `consts`      | `complexInitOf` / `setComplexInit` |
-// | `_complexIncDec`        | `consts`      | `complexIncDecOf` / `setComplexIncDec` |
-// | `_asComplex`            | `consts`      | `asComplexOf` / `setAsComplex`  |
-// | `_is64Bit`              | `consts`      | `is64BitOf` / `setIs64Bit`      |
-// | `_goDest`               | `consts`      | `goDestOf` / `setGoDest`        |
-// | `_typeArgs`             | `typeExprs`   | `typeArgsOf` / `setTypeArgs`    |
-// | `_genericFnType`        | `typeExprs`   | `genericFnTypeOf` / `setGenericFnType` |
-// | `_coreType`             | `typeExprs`   | `coreTypeOf` / `setCoreType`    |
-// | `_isTypeRef`            | `typeExprs`   | `isTypeRefOf` / `setIsTypeRef`  |
-// | `_isTypeConversion`     | `typeExprs`   | `isTypeConversionOf` / `setIsTypeConversion` |
-// | `_conversionTargetType` | `typeExprs`   | `conversionTargetTypeOf` / `setConversionTargetType` |
-// | `_convTerms`            | `typeExprs`   | `convTermsOf` / `setConvTerms`  |
-// | `_assertType`           | `typeExprs`   | `assertTypeOf` / `setAssertType` |
-// | `_nilableUnion`         | `typeExprs`   | `nilableUnionOf` / `setNilableUnion` |
-// | `_types`                | `typeExprs`   | `typesOf` / `setTypes`          |
+// | `_cconst`               | `cconsts`     | `cconstOf` / `setCconst`        |
+// | `_intConst`             | `intConsts`   | `isIntConst` / `setIntConst`    |
+// | `_floatConst`           | `floatConsts` | `isFloatConst` / `setFloatConst` |
+// | `_constInt`             | `constInts`   | `constIntOf` / `setConstInt`    |
+// | `_constLen`             | `constLens`   | `constLenOf` / `setConstLen`    |
+// | `_c64Const`             | `c64Consts`   | `isC64Const` / `setC64Const`    |
+// | `_f32Const`             | `f32Consts`   | `isF32Const` / `setF32Const`    |
+// | `_typedComplexConst`    | `typedComplexConsts` | `typedComplexConstOf` / `setTypedComplexConst` |
+// | `_complexInit`          | `complexInits` | `complexInitOf` / `setComplexInit` |
+// | `_complexIncDec`        | `complexIncDecs` | `complexIncDecOf` / `setComplexIncDec` |
+// | `_asComplex`            | `asComplexes` | `isAsComplex` / `setAsComplex`  |
+// | `_is64Bit`              | `is64Bits`    | `is64Bit` / `set64Bit`          |
+// | `_goDest`               | `goDests`     | `isGoDest` / `setGoDest`        |
+// | `_typeArgs`             | `typeArgs`    | `typeArgsOf` / `setTypeArgs`    |
+// | `_genericFnType`        | `genericFnTypes` | `genericFnTypeOf` / `setGenericFnType` |
+// | `_coreType`             | `coreTypes`   | `coreTypeOf` / `setCoreType`    |
+// | `_isTypeRef`            | `typeRefs`    | `isTypeRef` / `setTypeRef`      |
+// | `_isTypeConversion`     | `typeConversions` | `isTypeConversion` / `setTypeConversion` |
+// | `_conversionTargetType` | `conversionTargetTypes` | `conversionTargetTypeOf` / `setConversionTargetType` |
+// | `_convTerms`            | `convTerms`   | `convTermsOf` / `setConvTerms`  |
+// | `_assertType`           | `assertTypes` | `assertTypeOf` / `setAssertType` |
+// | `_nilableUnion`         | `nilableUnions` | `isNilableUnion` / `setNilableUnion` |
 // | `_builtinName`          | `calls`       | `builtinNameOf` / `setBuiltinName` |
 // | `_isMethodValue`        | `calls`       | `isMethodValueOf` / `setIsMethodValue` |
 // | `_isMethodExpr`         | `calls`       | `isMethodExprOf` / `setIsMethodExpr` |
@@ -114,8 +114,8 @@
 //
 // The first eight mirror the Go checker's `Info` field-for-field (03-checker/01):
 //
-// - `types`: `TypeAndValue` records — the node's type (`_type`) and its
-//   constant value (`_const`), as Go's `Info.Types` does.
+// - `types`: `TypeAndValue` records — the node's type (`_type`), as Go's
+//   `Info.Types` does (the constant value `_const` gets its own `consts` map).
 // - `defs`: what a name declares (`_decl`, `_decls`).
 // - `uses`: what an identifier resolves to (`_resolvedName`, …).
 // - `selections`: reserved for the Go port's selector resolutions.
@@ -126,12 +126,16 @@
 //
 // The rest are GoFront families the Go port carries as further `Info` fields:
 //
-// - `consts`: constant-form annotations (`_cconst`, `_intConst`, …).
-// - `typeExprs`: type-expression, conversion and generic annotations.
-// - `calls`: call, method, builtin and forwarding annotations.
-// - `ifaceBoxes`: interface boxing and dynamic type-key annotations.
-// - `stmts`: statement, composite, map and range annotations.
-// - `structural`: the structural AST rewrites above.
+// - Family 1–3 (01-prep/04 Task 1): one map per annotation — `consts`
+//   (`_const`), `cconsts`, `intConsts`, `floatConsts`, `constInts`,
+//   `constLens`, `c64Consts`, `f32Consts`, `is64Bits`, `goDests`,
+//   `typedComplexConsts`, `complexInits`, `complexIncDecs`, `asComplexes`,
+//   `typeArgs`, `genericFnTypes`, `coreTypes`, `typeRefs`, `typeConversions`,
+//   `conversionTargetTypes`, `convTerms`, `assertTypes`, `nilableUnions`.
+// - `calls`: call, method, builtin and forwarding annotations (01-prep/05).
+// - `ifaceBoxes`: interface boxing and dynamic type-key annotations (01-prep/06).
+// - `stmts`: statement, composite, map and range annotations (01-prep/06).
+// - `structural`: the structural AST rewrites above (01-prep/07–08).
 //
 // Every family is a `Map` keyed by AST node.  The remapping helpers below walk
 // every `Map` field generically (`Object.entries(this)` for `v instanceof
@@ -142,6 +146,34 @@
 export class Info {
 	constructor() {
 		this.types = new Map();
+		// Family 1A: const & scalar annotations (01-prep/04 Task 1).
+		this.consts = new Map();
+		this.cconsts = new Map();
+		this.intConsts = new Map();
+		this.floatConsts = new Map();
+		this.constInts = new Map();
+		this.constLens = new Map();
+		// Family 1B: numeric-width annotations.
+		this.c64Consts = new Map();
+		this.f32Consts = new Map();
+		this.is64Bits = new Map();
+		this.goDests = new Map();
+		// Family 1C: complex annotations.
+		this.typedComplexConsts = new Map();
+		this.complexInits = new Map();
+		this.complexIncDecs = new Map();
+		this.asComplexes = new Map();
+		// Family 2: generic & core-type annotations.
+		this.typeArgs = new Map();
+		this.genericFnTypes = new Map();
+		this.coreTypes = new Map();
+		// Family 3: type-ref, conversion & assertion annotations.
+		this.typeRefs = new Map();
+		this.typeConversions = new Map();
+		this.conversionTargetTypes = new Map();
+		this.convTerms = new Map();
+		this.assertTypes = new Map();
+		this.nilableUnions = new Map();
 	}
 
 	// ── Internal access ─────────────────────────────────────────
@@ -165,6 +197,250 @@ export class Info {
 		this.types.set(node, t);
 	}
 
+	// ── Family 1A: const & scalar ───────────────────────────────
+	//
+	// Value annotations round-trip every value except `null` and `undefined`
+	// (writes of those delete the entry; `0` survives).  Boolean flags read
+	// `false` when unset and their setters delete on falsy writes.
+
+	constOf(node) {
+		return node ? this.consts.get(node) : undefined;
+	}
+
+	setConst(node, v) {
+		if (!node) return;
+		if (v === null || v === undefined) this.consts.delete(node);
+		else this.consts.set(node, v);
+	}
+
+	cconstOf(node) {
+		return node ? this.cconsts.get(node) : undefined;
+	}
+
+	setCconst(node, v) {
+		if (!node) return;
+		if (v === null || v === undefined) this.cconsts.delete(node);
+		else this.cconsts.set(node, v);
+	}
+
+	isIntConst(node) {
+		return Boolean(node && this.intConsts.get(node));
+	}
+
+	setIntConst(node, v) {
+		if (!node) return;
+		if (!v) this.intConsts.delete(node);
+		else this.intConsts.set(node, true);
+	}
+
+	isFloatConst(node) {
+		return Boolean(node && this.floatConsts.get(node));
+	}
+
+	setFloatConst(node, v) {
+		if (!node) return;
+		if (!v) this.floatConsts.delete(node);
+		else this.floatConsts.set(node, true);
+	}
+
+	constIntOf(node) {
+		return node ? this.constInts.get(node) : undefined;
+	}
+
+	setConstInt(node, v) {
+		if (!node) return;
+		if (v === null || v === undefined) this.constInts.delete(node);
+		else this.constInts.set(node, v);
+	}
+
+	constLenOf(node) {
+		return node ? this.constLens.get(node) : undefined;
+	}
+
+	setConstLen(node, v) {
+		if (!node) return;
+		if (v === null || v === undefined) this.constLens.delete(node);
+		else this.constLens.set(node, v);
+	}
+
+	// ── Family 1B: numeric width ────────────────────────────────
+
+	isC64Const(node) {
+		return Boolean(node && this.c64Consts.get(node));
+	}
+
+	setC64Const(node, v) {
+		if (!node) return;
+		if (!v) this.c64Consts.delete(node);
+		else this.c64Consts.set(node, true);
+	}
+
+	isF32Const(node) {
+		return Boolean(node && this.f32Consts.get(node));
+	}
+
+	setF32Const(node, v) {
+		if (!node) return;
+		if (!v) this.f32Consts.delete(node);
+		else this.f32Consts.set(node, true);
+	}
+
+	is64Bit(node) {
+		return Boolean(node && this.is64Bits.get(node));
+	}
+
+	set64Bit(node, v) {
+		if (!node) return;
+		if (!v) this.is64Bits.delete(node);
+		else this.is64Bits.set(node, true);
+	}
+
+	isGoDest(node) {
+		return Boolean(node && this.goDests.get(node));
+	}
+
+	setGoDest(node, v) {
+		if (!node) return;
+		if (!v) this.goDests.delete(node);
+		else this.goDests.set(node, true);
+	}
+
+	// ── Family 1C: complex ──────────────────────────────────────
+
+	typedComplexConstOf(node) {
+		return node ? this.typedComplexConsts.get(node) : undefined;
+	}
+
+	setTypedComplexConst(node, v) {
+		if (!node) return;
+		if (v === null || v === undefined) this.typedComplexConsts.delete(node);
+		else this.typedComplexConsts.set(node, v);
+	}
+
+	complexInitOf(node) {
+		return node ? this.complexInits.get(node) : undefined;
+	}
+
+	setComplexInit(node, v) {
+		if (!node) return;
+		if (v === null || v === undefined) this.complexInits.delete(node);
+		else this.complexInits.set(node, v);
+	}
+
+	complexIncDecOf(node) {
+		return node ? this.complexIncDecs.get(node) : undefined;
+	}
+
+	setComplexIncDec(node, v) {
+		if (!node) return;
+		if (v === null || v === undefined) this.complexIncDecs.delete(node);
+		else this.complexIncDecs.set(node, v);
+	}
+
+	isAsComplex(node) {
+		return Boolean(node && this.asComplexes.get(node));
+	}
+
+	setAsComplex(node, v) {
+		if (!node) return;
+		if (!v) this.asComplexes.delete(node);
+		else this.asComplexes.set(node, true);
+	}
+
+	// ── Family 2: generic & core type ───────────────────────────
+
+	typeArgsOf(node) {
+		return node ? this.typeArgs.get(node) : undefined;
+	}
+
+	setTypeArgs(node, v) {
+		if (!node) return;
+		if (v === null || v === undefined) this.typeArgs.delete(node);
+		else this.typeArgs.set(node, v);
+	}
+
+	genericFnTypeOf(node) {
+		return node ? this.genericFnTypes.get(node) : undefined;
+	}
+
+	setGenericFnType(node, v) {
+		if (!node) return;
+		if (v === null || v === undefined) this.genericFnTypes.delete(node);
+		else this.genericFnTypes.set(node, v);
+	}
+
+	coreTypeOf(node) {
+		return node ? this.coreTypes.get(node) : undefined;
+	}
+
+	setCoreType(node, v) {
+		if (!node) return;
+		if (v === null || v === undefined) this.coreTypes.delete(node);
+		else this.coreTypes.set(node, v);
+	}
+
+	// ── Family 3: type-ref, conversion & assertion ──────────────
+
+	isTypeRef(node) {
+		return Boolean(node && this.typeRefs.get(node));
+	}
+
+	setTypeRef(node, v) {
+		if (!node) return;
+		if (!v) this.typeRefs.delete(node);
+		else this.typeRefs.set(node, true);
+	}
+
+	isTypeConversion(node) {
+		return Boolean(node && this.typeConversions.get(node));
+	}
+
+	setTypeConversion(node, v) {
+		if (!node) return;
+		if (!v) this.typeConversions.delete(node);
+		else this.typeConversions.set(node, true);
+	}
+
+	conversionTargetTypeOf(node) {
+		return node ? this.conversionTargetTypes.get(node) : undefined;
+	}
+
+	setConversionTargetType(node, v) {
+		if (!node) return;
+		if (v === null || v === undefined) this.conversionTargetTypes.delete(node);
+		else this.conversionTargetTypes.set(node, v);
+	}
+
+	convTermsOf(node) {
+		return node ? this.convTerms.get(node) : undefined;
+	}
+
+	setConvTerms(node, v) {
+		if (!node) return;
+		if (v === null || v === undefined) this.convTerms.delete(node);
+		else this.convTerms.set(node, v);
+	}
+
+	assertTypeOf(node) {
+		return node ? this.assertTypes.get(node) : undefined;
+	}
+
+	setAssertType(node, v) {
+		if (!node) return;
+		if (v === null || v === undefined) this.assertTypes.delete(node);
+		else this.assertTypes.set(node, v);
+	}
+
+	isNilableUnion(node) {
+		return Boolean(node && this.nilableUnions.get(node));
+	}
+
+	setNilableUnion(node, v) {
+		if (!node) return;
+		if (!v) this.nilableUnions.delete(node);
+		else this.nilableUnions.set(node, true);
+	}
+
 	// ── Non-mutating remapping helpers ──────────────────────────
 	//
 	// Cloning and linking seams (keepSideTables, linkWasmUnits, lazy stdlib
@@ -176,7 +452,13 @@ export class Info {
 		const copy = new Info();
 		for (const [name, map] of this._mapEntries()) {
 			if (!(copy[name] instanceof Map)) copy[name] = new Map();
-			for (const [k, v] of map) copy[name].set(seen?.get(k) ?? k, v);
+			// A value that holds AST (`_complexInit`, `_complexIncDec`) is
+			// structurally cloned at the seam and registered in `seen`; a value
+			// kept by reference would leave the clone pointing at an original
+			// whose children the remapped tables no longer key.  Plain values
+			// (constants, flags, numbers) never enter `seen`, so they stay.
+			for (const [k, v] of map)
+				copy[name].set(seen?.get(k) ?? k, seen?.get(v) ?? v);
 		}
 		return copy;
 	}
@@ -189,7 +471,10 @@ export class Info {
 			// Snapshot when source and destination are the same Map (self-merge
 			// or a shared family map) so iteration cannot infinite-loop.
 			const entries = src === dst ? [...src] : src;
-			for (const [k, v] of entries) dst.set(seen?.get(k) ?? k, v);
+			// Values that hold AST resolve through `seen` to their structural
+			// clone (see `cloneWithRemap`); plain values stay by reference.
+			for (const [k, v] of entries)
+				dst.set(seen?.get(k) ?? k, seen?.get(v) ?? v);
 		}
 	}
 
@@ -199,10 +484,41 @@ export class Info {
 			if (map.has(from)) map.set(to, map.get(from));
 	}
 
+	deleteNode(node) {
+		if (!node) return;
+		for (const [, map] of this._mapEntries()) map.delete(node);
+	}
+
+	moveNode(from, to) {
+		if (!from || !to || from === to) return;
+		this.copyNode(from, to);
+		this.deleteNode(from);
+	}
+
+	// Registers structural clones of every annotation value that holds AST in
+	// `seen`, so the remap helpers (`mergeFrom` / `cloneWithRemap` /
+	// `remapInPlace`) answer the copies instead of originals the remapped
+	// tables do not key.  Two annotations hold AST: a named complex constant's
+	// initializer (usually already cloned by the AST walk, which reuses its
+	// clone from `seen`) and the synthetic `x += 1` of a complex `x++`, which
+	// the AST walk never reaches.  Plain values (constants, flags, numbers,
+	// type objects) are shared by design and stay by reference.
+	cloneAstValues(cloneAst, seen) {
+		if (!seen) return;
+		for (const name of ["complexInits", "complexIncDecs"]) {
+			const map = this[name];
+			if (!(map instanceof Map)) continue;
+			for (const v of map.values()) {
+				if (v && typeof v === "object" && !seen.has(v)) cloneAst(v, {}, seen);
+			}
+		}
+	}
+
 	remapInPlace(seen) {
 		if (!seen) return;
 		for (const [, map] of this._mapEntries())
 			for (const [orig, copy] of seen)
-				if (orig !== copy && map.has(orig)) map.set(copy, map.get(orig));
+				if (orig !== copy && map.has(orig))
+					map.set(copy, seen.get(map.get(orig)) ?? map.get(orig));
 	}
 }

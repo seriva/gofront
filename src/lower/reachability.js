@@ -120,7 +120,11 @@ function noteRef(node, acc, info = null) {
 // right-hand side of an assignment, with the callee or target it goes to.  A
 // build decides afterwards whether that leaves Go (see `BuildReach`).
 function noteHandOver(node, sites, info = null) {
-	if (node.kind === "CallExpr" && !node._isTypeConversion && node.args?.length)
+	if (
+		node.kind === "CallExpr" &&
+		!info?.isTypeConversion(node) &&
+		node.args?.length
+	)
 		sites.push({ to: node.func, types: node.args.map((a) => info?.typeOf(a)) });
 	else if (node.kind === "AssignStmt" && node.lhs?.length === node.rhs?.length)
 		for (let i = 0; i < node.lhs.length; i++)
@@ -453,12 +457,12 @@ function indexUnit(unit) {
 
 // A package-level `var` spec whose initializer runs code: a call or a receive,
 // not counting a function literal that is only declared.
-function runsCode(spec) {
+function runsCode(spec, info = null) {
 	const visit = (node) => {
 		if (!node || typeof node !== "object") return false;
 		if (Array.isArray(node)) return node.some(visit);
 		if (node.kind === "FuncLit") return false;
-		if (node.kind === "CallExpr" && !node._isTypeConversion) return true;
+		if (node.kind === "CallExpr" && !info?.isTypeConversion(node)) return true;
 		if (node.kind === "UnaryExpr" && node.op === "<-") return true;
 		return someChildOf(node, visit);
 	};
@@ -575,7 +579,11 @@ export class BuildReach extends StdlibReach {
 	_seedUnit(unit, all) {
 		for (const item of unit.items) {
 			if (all || unit.inits.includes(item)) this._item(item);
-			else if (item.spec && !item.program._generated && runsCode(item.node))
+			else if (
+				item.spec &&
+				!item.program._generated &&
+				runsCode(item.node, unit.info)
+			)
 				this._item(item);
 			else if (registration(item)) this.registrations.push(item);
 		}

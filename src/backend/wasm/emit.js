@@ -929,7 +929,7 @@ export class FunctionEmitter {
 	// function or a method), which panics when the value is nil.
 	_isFuncValueCall(call) {
 		const f = call.func;
-		if (!f || call._isTypeConversion) return false;
+		if (!f || this.info?.isTypeConversion(call)) return false;
 		if (f.kind === "Ident")
 			return (
 				isFuncType(this.typeOf(f), this.mod.checker) &&
@@ -1221,9 +1221,7 @@ export class FunctionEmitter {
 
 	// Every emitted node answers from the module's `Info`: checker nodes are
 	// keyed by the checker and remapped onto clones at the link and
-	// keepSideTables seams, backend synthetics register at their use site, and
-	// AST-holding side keys (`_complexInit`, `_complexIncDec`) clone
-	// structurally so the remap keys them.
+	// keepSideTables seams, and backend synthetics register at their use site.
 	typeOf(node) {
 		return this.info?.typeOf(node);
 	}
@@ -1449,7 +1447,8 @@ export class FunctionEmitter {
 		if (node?._fresh) return;
 		if (goType?.kind !== "pointer" && isArrayType(goType, this.mod.checker)) {
 			if (node?.kind === "CompositeLit" || node?._freshArray) return;
-			if (node?.kind === "CallExpr" && !node?._isTypeConversion) return;
+			if (node?.kind === "CallExpr" && !this.info?.isTypeConversion(node))
+				return;
 			this.emitCopyArray(goType);
 			return;
 		}

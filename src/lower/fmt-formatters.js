@@ -877,9 +877,10 @@ class FmtGen extends TypeSpeller {
 	// function that contains the call), or null for any other node or one
 	// whose type arguments are still open.
 	genericInstance(call, map, decls) {
-		const generic = call._genericFnType;
+		const info = this.checker.info;
+		const generic = info.genericFnTypeOf(call);
 		const decl = generic && decls.get(generic.name);
-		const args = call._typeArgs ?? call.func?._typeArgs;
+		const args = info.typeArgsOf(call) ?? info.typeArgsOf(call.func);
 		if (!decl || args?.length !== generic.typeParams?.length) return null;
 		const sub = args.map((a) => this.checker.substituteType(a, map));
 		if (sub.some((a) => mentionsTypeParam(a))) return null;

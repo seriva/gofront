@@ -183,8 +183,8 @@ export function generateErrorsAs(programs, checker, pkgName) {
 		for (const call of sharedSites) {
 			const typeArgs = [checker.info.typeOf(call.args[1]).base];
 			for (const n of [call, call.func]) {
-				n._typeArgs = typeArgs;
-				n._genericFnType = generic;
+				chk.info.setTypeArgs(n, typeArgs);
+				chk.info.setGenericFnType(n, generic);
 			}
 		}
 	};

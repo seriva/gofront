@@ -85,13 +85,14 @@ export function mapChildren(node, visit) {
 /**
  * True when evaluating `node` runs a call or a channel receive (conversions
  * excluded), the only operands Go still evaluates for a constant `len`.
+ * `info` (the checker's `Info`) marks conversions; every caller passes it.
  */
-export function hasCallOrReceive(node) {
+export function hasCallOrReceive(node, info = null) {
 	if (!node || typeof node !== "object") return false;
-	if (Array.isArray(node)) return node.some(hasCallOrReceive);
-	if (node.kind === "CallExpr" && !node._isTypeConversion) return true;
+	if (Array.isArray(node)) return node.some((c) => hasCallOrReceive(c, info));
+	if (node.kind === "CallExpr" && !info?.isTypeConversion(node)) return true;
 	if (node.kind === "UnaryExpr" && node.op === "<-") return true;
-	return someChild(node, hasCallOrReceive);
+	return someChild(node, (c) => hasCallOrReceive(c, info));
 }
 
 // Built-in objects with internal state that a property copy would lose.
@@ -101,16 +102,11 @@ function isOpaque(value) {
 	return ArrayBuffer.isView(value) || OPAQUE.some((c) => value instanceof c);
 }
 
-// Side-table keys that hold AST (the parser's named results, the checker's
-// complex-constant annotations), so a copy owns them like any child.  A
-// shared pointer would leave the clone pointing at an original node the
-// remapped Info tables (mergeFrom / cloneWithRemap) do not key — every later
-// type read on the clone would miss.
-const STRUCTURAL_SIDE_KEYS = new Set([
-	"_namedReturns",
-	"_complexInit",
-	"_complexIncDec",
-]);
+// Side-table keys that hold AST (the parser's named results), so a copy
+// owns them like any child.  A shared pointer would leave the clone pointing
+// at an original node the remapped Info tables (mergeFrom / cloneWithRemap)
+// do not key — every later type read on the clone would miss.
+const STRUCTURAL_SIDE_KEYS = new Set(["_namedReturns"]);
 
 /**
  * A structural copy of `node`: fresh shells for every node and list, so a

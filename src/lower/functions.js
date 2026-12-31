@@ -233,7 +233,7 @@ function deferCalleeMayRecover(call, ctx) {
 function isDeferConstant(arg, info = null) {
 	if (arg?.kind === "BasicLit" && arg.litKind === "NIL") return true;
 	if (info?.typeOf(arg)?.kind !== "untyped") return false;
-	if (arg._const) return true;
+	if (info?.constOf(arg)) return true;
 	switch (arg.kind) {
 		case "BasicLit":
 		case "ImagLit":
@@ -268,16 +268,16 @@ function isNamedScalarParam(t) {
 // A non-constant untyped expression (`1 << n`) the typechecker already gave
 // its parameter's type: it is still untyped when the lowered code is checked
 // again, so its temporary needs that type declared.
-function isRetypedUntyped(e) {
-	if (!e || e._const) return false;
+function isRetypedUntyped(e, info = null) {
+	if (!e || info?.constOf(e)) return false;
 	switch (e.kind) {
 		case "ParenExpr":
-			return isRetypedUntyped(e.expr);
+			return isRetypedUntyped(e.expr, info);
 		case "UnaryExpr":
-			return isRetypedUntyped(e.operand);
+			return isRetypedUntyped(e.operand, info);
 		case "BinaryExpr":
-			if (e.op === "<<" || e.op === ">>") return Boolean(e.left?._const);
-			return isRetypedUntyped(e.left) || isRetypedUntyped(e.right);
+			if (e.op === "<<" || e.op === ">>") return Boolean(info?.constOf(e.left));
+			return isRetypedUntyped(e.left, info) || isRetypedUntyped(e.right, info);
 		default:
 			return false;
 	}
@@ -289,7 +289,8 @@ function isRetypedUntyped(e) {
 // trailing arguments take the element type.
 function deferTempType(funcType, a, arg, info = null) {
 	const argType = info?.typeOf(arg);
-	if (argType?.kind !== "untyped" && !isRetypedUntyped(arg)) return argType;
+	if (argType?.kind !== "untyped" && !isRetypedUntyped(arg, info))
+		return argType;
 	const params = funcType?.params;
 	let param = params?.[a];
 	if (funcType?.variadic && a >= params.length - 1) {
@@ -365,9 +366,9 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 			...call.func,
 			expr: recvIdent,
 		};
-		// The spread copy inherits `_type` but is a fresh node identity: register
-		// it (with the selector's type) so info-based reads see the method type.
-		ctx?.info?.setType(funcExpr, ctx?.info?.typeOf(call.func));
+		// The spread copy is a fresh node identity: carry its Info annotations
+		// (type and every checker mark) over so info-based reads see the method.
+		ctx?.info?.copyNode(call.func, funcExpr);
 	} else if (
 		parentList &&
 		index >= 0 &&
@@ -447,7 +448,7 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 				ctx?.info?.setType(tempLhs, tempType);
 				tempStmts.push(
 					tempType === argType &&
-						!(isRetypedUntyped(arg) && isNamedScalarParam(tempType))
+						!(isRetypedUntyped(arg, ctx?.info) && isNamedScalarParam(tempType))
 						? {
 								kind: "DefineStmt",
 								lhs: [tempLhs],
@@ -485,6 +486,10 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 	};
 	const callType = ctx?.info?.typeOf(call);
 	if (callType !== undefined) ctx?.info?.setType(innerCall, callType);
+	// The spread copy is a fresh node identity: carry the call's Info
+	// annotations (type arguments, generic function type, core type, …) over so
+	// info-based reads see them on the deferred call.
+	ctx?.info?.copyNode(call, innerCall);
 	const wrapperType = { kind: "FuncType", params: [], returnType: null };
 	const synthFuncLit = {
 		kind: "FuncLit",
@@ -564,7 +569,7 @@ function splitForwardsInStmt(stmt, ctx, info = null) {
 		operand?.kind === "CallExpr" &&
 		operand._multiForward &&
 		operand.args?.length === 1 &&
-		!hasCallOrReceive(operand.func)
+		!hasCallOrReceive(operand.func, info)
 	) {
 		const split = forwardTemps(operand.args[0], ctx, info);
 		if (split) {
@@ -641,8 +646,6 @@ function splitForwardedReturn(stmt, ctx, info = null) {
 	const split = forwardTemps(stmt.values[0], ctx, info);
 	if (!split) return null;
 	stmt.values = split.operands;
-	if (Array.isArray(stmt._types))
-		stmt._types = split.operands.map((o) => info?.typeOf(o));
 	return split.define;
 }
 

@@ -611,7 +611,7 @@ export class StmtsEmitter {
 				return this._independentIdent(node, roots);
 			case "BinaryExpr":
 				if (
-					!node._const &&
+					!this.info?.constOf(node) &&
 					(node.op === "/" || node.op === "%") &&
 					!isFloat(this._exprGoType(node))
 				)
@@ -634,7 +634,7 @@ export class StmtsEmitter {
 	}
 
 	_independentIdent(node, roots) {
-		if (node._const) return true;
+		if (this.info?.constOf(node)) return true;
 		if (roots.has(node.name)) return false;
 		const local = this.resolveLocal(node);
 		return !!local && !local.isBoxed;
@@ -1551,8 +1551,9 @@ export class StmtsEmitter {
 	// binary logical operations (&& / ||) must run in lexical left-to-right
 	// order before later ordered operations (including RHS calls).
 	_isOrderedExprBoundary(node) {
-		if (!node || node._const) return false;
-		if (node.kind === "CallExpr" && !node._isTypeConversion) return true;
+		if (!node || this.info?.constOf(node)) return false;
+		if (node.kind === "CallExpr" && !this.info?.isTypeConversion(node))
+			return true;
 		if (node.kind === "UnaryExpr" && node.op === "<-") return true;
 		return node.kind === "BinaryExpr" && (node.op === "&&" || node.op === "||");
 	}
@@ -1580,7 +1581,7 @@ export class StmtsEmitter {
 		const isCall = node.kind === "CallExpr";
 		const arg = isCall ? node.args?.[0] : node.expr;
 		const target = isCall
-			? (node._conversionTargetType ?? this.typeOf(node))
+			? (this.info?.conversionTargetTypeOf(node) ?? this.typeOf(node))
 			: node.targetType;
 		return (
 			this._isSliceToArrayConversion(this._exprGoType(arg), target) ||
@@ -1606,7 +1607,8 @@ export class StmtsEmitter {
 	}
 
 	_exprMayPanic(node) {
-		if (!node || node._const || this._isOrderedExprBoundary(node)) return false;
+		if (!node || this.info?.constOf(node) || this._isOrderedExprBoundary(node))
+			return false;
 		if (ALWAYS_PANIC_EXPR_KINDS.has(node.kind)) return true;
 		if (node.kind === "UnaryExpr")
 			return node.op === "*" || this._exprMayPanic(node.operand);
@@ -1621,7 +1623,7 @@ export class StmtsEmitter {
 
 	_hoistOrderedSlot(parent, key, undo, names) {
 		const sub = parent[key];
-		if (!sub || sub._const) return;
+		if (!sub || this.info?.constOf(sub)) return;
 		if (this._isOrderedExprBoundary(sub)) {
 			const rawGoType = this._exprGoType(sub);
 			const goType =
@@ -1660,7 +1662,7 @@ export class StmtsEmitter {
 			this._hoistOrderedSlot(node, "expr", undo, names);
 		} else if (
 			node.kind === "CallExpr" &&
-			node._isTypeConversion &&
+			this.info?.isTypeConversion(node) &&
 			node.args?.length === 1
 		) {
 			this._hoistOrderedSlot(node.args, 0, undo, names);
@@ -2625,7 +2627,8 @@ export class StmtsEmitter {
 	_resolveTestTarget(t) {
 		// A composite type-switch case (`case func(int) string:`) carries the
 		// checker's type, which keys typed-nil markers like the boxed value.
-		if (t?._assertType) return t._assertType;
+		const asserted = this.info?.assertTypeOf(t);
+		if (asserted) return asserted;
 		if ((t?.kind !== "TypeName" && t?.kind !== "Ident") || !t.name) return t;
 		if (t.name === "nil" || t.name === "any" || t.name === "interface{}")
 			return t;
@@ -2875,7 +2878,7 @@ export class StmtsEmitter {
 		// the target (a call that changes `x` is seen).  The call's value is
 		// bound before the target is read.
 		let release = null;
-		if (hasCallOrReceive([r]) && this.typeOf(r)) {
+		if (hasCallOrReceive([r], this.info) && this.typeOf(r)) {
 			const hoisted = this._hoistLhsOperands([l], [r], true);
 			const goType = this.typeOf(r);
 			const wType = this.toWasmType(goType);
@@ -3202,8 +3205,9 @@ export class StmtsEmitter {
 	}
 
 	emitIncDecStmt(stmt) {
-		if (stmt._complexIncDec) {
-			this.emitAssignStmt(stmt._complexIncDec);
+		const complexIncDec = this.info?.complexIncDecOf(stmt);
+		if (complexIncDec) {
+			this.emitAssignStmt(complexIncDec);
 			return;
 		}
 		const { expr, op } = stmt;
@@ -3705,13 +3709,13 @@ export class StmtsEmitter {
 			this.releaseTemp(sliceTmp, sliceWType);
 		} else if (
 			!hasVal &&
-			(!hasCallOrReceive(iterExpr) || iterExpr._implicitDeref)
+			(!hasCallOrReceive(iterExpr, this.info) || iterExpr._implicitDeref)
 		) {
 			// Ranging over an array for its indexes only does not evaluate it
 			// (`range p` on a nil array pointer is valid): the length is the
 			// type's.  Through a pointer (`range f()`) only the pointer is
 			// evaluated, for its effects.
-			if (hasCallOrReceive(iterExpr)) {
+			if (hasCallOrReceive(iterExpr, this.info)) {
 				this.emitExpr(iterExpr.operand);
 				this.pushInstruction("drop");
 			}

@@ -126,26 +126,27 @@ const reassignsChains = (lhs, stmt) =>
 // constants, and, when `vars` (a single-LHS statement without calls), unboxed
 // variables, with `len`/`cap` and arithmetic over those.  Any other index
 // is bound to a temporary first, so the write and the sync use one value.
-const isReusableIndex = (e, vars, isBoxed) => {
-	if (e?._const || e?.kind === "BasicLit") return true;
+const isReusableIndex = (e, vars, isBoxed, isConst) => {
+	if (isConst(e) || e?.kind === "BasicLit") return true;
 	switch (e?.kind) {
 		case "Ident":
 			return vars && !isBoxed(e);
 		case "ParenExpr":
-			return isReusableIndex(e.expr, vars, isBoxed);
+			return isReusableIndex(e.expr, vars, isBoxed, isConst);
 		case "UnaryExpr":
 			return (
 				(e.op === "-" || e.op === "+" || e.op === "^") &&
-				isReusableIndex(e.operand, vars, isBoxed)
+				isReusableIndex(e.operand, vars, isBoxed, isConst)
 			);
 		case "BinaryExpr":
 			return (
-				isReusableIndex(e.left, vars, isBoxed) &&
-				isReusableIndex(e.right, vars, isBoxed)
+				isReusableIndex(e.left, vars, isBoxed, isConst) &&
+				isReusableIndex(e.right, vars, isBoxed, isConst)
 			);
 		case "CallExpr":
 			return (
-				isLenCap(e) && e.args.every((a) => isReusableIndex(a, vars, isBoxed))
+				isLenCap(e) &&
+				e.args.every((a) => isReusableIndex(a, vars, isBoxed, isConst))
 			);
 		default:
 			return false;
@@ -370,7 +371,7 @@ export const statementGenMethods = {
 			// Both reads use the map and key: a call in either runs once.
 			let m = mapExpr;
 			let k = keyExpr;
-			if (hasCallOrReceive([rhsNode.expr, rhsNode.index])) {
+			if (hasCallOrReceive([rhsNode.expr, rhsNode.index], this._typeInfo)) {
 				this._tmpCounter = (this._tmpCounter ?? 0) + 1;
 				m = `__m${this._tmpCounter}`;
 				k = `__k${this._tmpCounter}`;
@@ -438,8 +439,9 @@ export const statementGenMethods = {
 				}
 				break;
 			case "IncDecStmt": {
-				if (stmt._complexIncDec) {
-					this._genAssignStmt(stmt._complexIncDec);
+				const complexIncDec = this._complexIncDecOf(stmt);
+				if (complexIncDec) {
+					this._genAssignStmt(complexIncDec);
 					break;
 				}
 				if (this._genNilFaultIncDec(stmt)) break;
@@ -820,7 +822,12 @@ export const statementGenMethods = {
 		const moved = reassignsChains(lhs, stmt);
 		const vars = lhs.length === 1 && !called;
 		const reusable = (e) =>
-			isReusableIndex(e.index, vars, (id) => this._isBoxed(id));
+			isReusableIndex(
+				e.index,
+				vars,
+				(id) => this._isBoxed(id),
+				(n) => Boolean(this.info?.constOf(this._infoNode(n))),
+			);
 		const out = [...targets].filter((e) => !inline || (!moved && reusable(e)));
 		const operands = called || moved;
 		if (!inline && (operands || out.some((e) => !reusable(e))))
@@ -876,11 +883,17 @@ export const statementGenMethods = {
 		const swap = (l) => bound.get(l) ?? l;
 		if (stmt.kind === "AssignStmt")
 			return this._derive(stmt, { lhs: stmt.lhs.map(swap) });
-		const c = stmt._complexIncDec;
-		return this._derive(stmt, {
-			expr: swap(stmt.expr),
-			...(c && { _complexIncDec: this._derive(c, { lhs: c.lhs.map(swap) }) }),
-		});
+		const c = this._complexIncDecOf(stmt);
+		const derived = this._derive(stmt, { expr: swap(stmt.expr) });
+		// The swapped compound assign rides on the derived node through the
+		// local overlay, so `_complexIncDecOf` answers the derived pair rather
+		// than the checker's original (the spread copy would carry it).
+		if (c)
+			this._localComplexIncDec.set(
+				derived,
+				this._derive(c, { lhs: c.lhs.map(swap) }),
+			);
+		return derived;
 	},
 
 	// `x[i]` on a plain slice held by a chain in `_resliceNames` whose root
@@ -1251,8 +1264,10 @@ export const statementGenMethods = {
 			e && e !== ptr;
 			e = e.kind === "UnaryExpr" ? e.operand : e.expr
 		)
-			if (e.kind === "IndexExpr" && hasOrderedOp(e.index)) indexes.unshift(e);
-		if (!(rhs && hasCallOrReceive(rhs)) && indexes.length === 0) return null;
+			if (e.kind === "IndexExpr" && hasOrderedOp(e.index, this._typeInfo))
+				indexes.unshift(e);
+		if (!(rhs && hasCallOrReceive(rhs, this._typeInfo)) && indexes.length === 0)
+			return null;
 		return { ptr, indexes };
 	},
 
@@ -1295,7 +1310,7 @@ export const statementGenMethods = {
 		this.indented(() => {
 			const lhs = this._emitNilFaultBinds(stmt.lhs[0], binds);
 			let rhs = r;
-			if (hasCallOrReceive(r)) {
+			if (hasCallOrReceive(r, this._typeInfo)) {
 				this._tmpCounter = (this._tmpCounter ?? 0) + 1;
 				const val = `__nv${this._tmpCounter}`;
 				this.line(`const ${val} = ${this.genExpr(r)};`);
@@ -1345,8 +1360,9 @@ export const statementGenMethods = {
 			stmt.op !== ":=" &&
 			stmt.lhs.length === 1 &&
 			stmt.rhs.length === 1 &&
-			(hasCallOrReceive(stmt.rhs) ||
-				(isComplex(this._typeOf(stmt.lhs[0])) && hasCallOrReceive(stmt.lhs)))
+			(hasCallOrReceive(stmt.rhs, this._typeInfo) ||
+				(isComplex(this._typeOf(stmt.lhs[0])) &&
+					hasCallOrReceive(stmt.lhs, this._typeInfo)))
 		);
 	},
 
@@ -1359,7 +1375,7 @@ export const statementGenMethods = {
 			const props = {};
 			const bind = (key) => {
 				const operand = l[key];
-				if (!hasCallOrReceive(operand)) return;
+				if (!hasCallOrReceive(operand, this._typeInfo)) return;
 				this._tmpCounter = (this._tmpCounter ?? 0) + 1;
 				const name = `__h${this._tmpCounter}`;
 				this.line(`const ${name} = ${this.genExpr(operand)};`);
@@ -2057,7 +2073,9 @@ export const statementGenMethods = {
 			this.genIteratorForCond(stmt);
 			return;
 		}
-		const iterType = stmt.cond.expr._coreType ?? this._typeOf(stmt.cond.expr);
+		const iterType =
+			this.info?.coreTypeOf(this._infoNode(stmt.cond.expr)) ??
+			this._typeOf(stmt.cond.expr);
 		const count = this._arrayRangeCount(stmt.cond.expr, iterType);
 		const wrapField =
 			count === null && this._namedWrapperField(iterType, stmt.cond.expr);
@@ -2347,7 +2365,9 @@ export const statementGenMethods = {
 		const varNode = stmt.init.lhs[0];
 		const name = varNode?.kind === "Ident" ? varNode.name : null;
 		const rangeExpr = stmt.init.rhs[0].expr;
-		const iterType = rangeExpr._coreType ?? this._typeOf(rangeExpr);
+		const iterType =
+			this.info?.coreTypeOf(this._infoNode(rangeExpr)) ??
+			this._typeOf(rangeExpr);
 		const isBig = is64BitInt(iterType);
 		const isTypeParam = this._typeOf(rangeExpr)?.kind === "typeParam";
 		this._loopDepth = this._loopDepth ?? 0;
@@ -2570,7 +2590,9 @@ export const statementGenMethods = {
 		const init = stmt.init;
 		const range = init.rhs[0];
 		const lhs = init.lhs.map((e) => e.name ?? this.genExpr(e));
-		const iterType = range.expr._coreType ?? this._typeOf(range.expr);
+		const iterType =
+			this.info?.coreTypeOf(this._infoNode(range.expr)) ??
+			this._typeOf(range.expr);
 		// Ranging over an array for its indexes only reads no element: the
 		// length is the type's.
 		const valNode = init.lhs[1];
@@ -2638,7 +2660,7 @@ export const statementGenMethods = {
 	_arrayRangeCount(expr, iterType) {
 		const arr = this._aggregateBase(iterType);
 		if (arr?.kind !== "array" || typeof arr.size !== "number") return null;
-		if (!hasCallOrReceive(expr)) return `${arr.size}`;
+		if (!hasCallOrReceive(expr, this._typeInfo)) return `${arr.size}`;
 		if (expr._implicitDeref)
 			return `(${this.genExpr(expr.operand)}, ${arr.size})`;
 		return null;
@@ -2874,8 +2896,8 @@ export const statementGenMethods = {
 					this._inlineAssign(stmt),
 				);
 			case "IncDecStmt": {
-				if (stmt._complexIncDec)
-					return this.stmtInline(stmt._complexIncDec, pre);
+				const complexIncDec = this._complexIncDecOf(stmt);
+				if (complexIncDec) return this.stmtInline(complexIncDec, pre);
 				if (this._nilFaultBinds(stmt.expr, null))
 					return this._inlineStmtsJs(stmt, () => this.genStmt(stmt));
 				const syncs = this._resliceSyncs([stmt.expr], stmt, true);
@@ -3123,7 +3145,10 @@ export const statementGenMethods = {
 			this._typeOf(tag)?.kind === "named"
 				? this._typeOf(tag).underlying
 				: this._typeOf(tag);
-		return t?.kind === "map" || tag._coreType?.kind === "map";
+		return (
+			t?.kind === "map" ||
+			this.info?.coreTypeOf(this._infoNode(tag))?.kind === "map"
+		);
 	},
 
 	// A type parameter whose whole type set is nilable but has no single core
@@ -3131,7 +3156,8 @@ export const statementGenMethods = {
 	// is judged per instantiation, as a map tag is.
 	_isNilableUnionTag(tag) {
 		return (
-			this._typeOf(tag)?.kind === "typeParam" && tag._nilableUnion === true
+			this._typeOf(tag)?.kind === "typeParam" &&
+			this.info?.isNilableUnion(this._infoNode(tag))
 		);
 	},
 

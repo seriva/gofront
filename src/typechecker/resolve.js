@@ -415,7 +415,7 @@ export const resolveMethods = {
 			case "Ident":
 				// An Ident in a type position (`__q{1}`, `new(__q)`) never goes
 				// through checkExpr, so tag it as the type reference it is.
-				node._isTypeRef = true;
+				this.info.setTypeRef(node, true);
 				this._tagDeclTypeIdent(node, scope);
 				return this.resolveTypeNode(
 					{ kind: "TypeName", name: node.name },
@@ -1011,7 +1011,7 @@ export const resolveMethods = {
 		if (!base) return this.err(`Unknown type '${name ?? "?"}'`, node);
 		// `__G[int]{}`: the generic's name is an Ident that never reaches checkExpr.
 		if (!qualified && node.expr?.kind === "Ident") {
-			node.expr._isTypeRef = true;
+			this.info.setTypeRef(node.expr, true);
 			this._tagDeclTypeIdent(node.expr, scope);
 		}
 		if (qualified) {
@@ -1023,7 +1023,9 @@ export const resolveMethods = {
 			this._useQualifiedTypeName(node.name ? node : node.expr, base);
 		if (base.kind === "named" && base._generic?.isAlias) {
 			const aliasArgs = typeArgs.map((n) => this.resolveTypeNode(n, scope));
-			if (!this._inAliasExpand) node._typeArgs = aliasArgs;
+			if (!this._inAliasExpand) {
+				this.info.setTypeArgs(node, aliasArgs);
+			}
 			return this._instantiateGenericAlias(base._generic, aliasArgs, node);
 		}
 		if (base.kind === "named" && base._generic) {
@@ -1033,7 +1035,9 @@ export const resolveMethods = {
 				scope,
 				node,
 			);
-			if (!this._inAliasExpand) node._typeArgs = res.typeArgs;
+			if (!this._inAliasExpand) {
+				this.info.setTypeArgs(node, res.typeArgs);
+			}
 			return res;
 		}
 		return this.err(`Type '${name ?? "?"}' is not generic`, node);
