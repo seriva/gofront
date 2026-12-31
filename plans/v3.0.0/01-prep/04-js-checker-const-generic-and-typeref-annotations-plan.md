@@ -135,7 +135,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -rhvE '^\s*(//|\*)' src/backend/ src/typechecker/operand-text.js test/unit/side-tables-json.js | grep -oE '\._(typedComplexConst|complexInit|complexIncDec|asComplex)\b|(^|[^.])\b_(typedComplexConst|complexIncDec)\s*:' | wc -l` drops `20 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`, `node test/unit/run.js compiler/side-tables-json.test.js`, and run the count check above
   - Done when: count check prints `0` and snapshot + `npm run check` pass
-- [ ] Task 6: Family 2 (`3` generic/core-type names) — dual-write in `src/typechecker/` & `src/lower/errors-as.js`, and migrate checker + `src/lower/` (`18` writes + `19` reads)
+- [x] Task 6: Family 2 (`3` generic/core-type names) — dual-write in `src/typechecker/` & `src/lower/errors-as.js`, and migrate checker + `src/lower/` (`18` writes + `19` reads)
   - Files: `src/typechecker/expressions.js`, `src/typechecker/resolve.js`, `src/typechecker/statements.js`, `src/lower/errors-as.js`, `src/lower/fmt-formatters.js`, `src/lower/gen-types.js`, `src/lower/json-codecs.js`
   - Spec:
     - Dual-write all `16` checker writes (`expressions.js` 13 incl. `this.info.setCoreType(expr, null)` clear in `_literalType`, `resolve.js` 2, `statements.js` 1) into `this.info`, and dual-write the `2` writes in `src/lower/errors-as.js` (`link = (chk) => ...`: `chk.info.setTypeArgs(n, typeArgs); chk.info.setGenericFnType(n, generic);`) alongside temporary AST writes (all `18` dropped in Task 11). Leave all `this._coreType(...)` / `s._coreType(...)` method calls & definition untouched.

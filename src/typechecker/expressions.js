@@ -187,7 +187,10 @@ const BUILTIN_CHECK = {
 		const made = s.resolveTypeNode(tn, sc) ?? ANY;
 		// `make(S, n)` with S a type parameter makes its core type.
 		const core = made.kind === "typeParam" ? s._coreType(made, sc) : null;
-		if (core) ta._coreType = core;
+		if (core) {
+			ta._coreType = core;
+			s.info.setCoreType(ta, core);
+		}
 		s._checkMakeArity(e, core ?? made);
 		const sizes = [];
 		for (const size of e.args.slice(1, 3)) {
@@ -1557,8 +1560,10 @@ export const expressionCheckMethods = {
 					: [null, null];
 		if (!operand || other?.kind !== "typeParam") return;
 		const core = this._coreType(other, scope);
-		if (core?.kind === "map") operand._coreType = core;
-		else if (
+		if (core?.kind === "map") {
+			operand._coreType = core;
+			this.info.setCoreType(operand, core);
+		} else if (
 			!this._isComparable(other) &&
 			this._isNilableSetParam(other, scope)
 		)
@@ -2533,6 +2538,7 @@ export const expressionCheckMethods = {
 		const core = this._coreType(type, scope);
 		if (!core) return type;
 		operand._coreType = core;
+		this.info.setCoreType(operand, core);
 		return core.kind === "pointer" ? { ...core, _viaCore: true } : core;
 	},
 
@@ -2599,8 +2605,13 @@ export const expressionCheckMethods = {
 				typeArgs.length,
 			);
 			expr._typeArgs = allArgs;
-			if (expr.expr) expr.expr._typeArgs = allArgs;
+			this.info.setTypeArgs(expr, allArgs);
+			if (expr.expr) {
+				expr.expr._typeArgs = allArgs;
+				this.info.setTypeArgs(expr.expr, allArgs);
+			}
 			expr._genericFnType = baseType;
+			this.info.setGenericFnType(expr, baseType);
 			return this.instantiateGenericFunc(baseType, allArgs);
 		}
 		if (baseType?.kind === "func" && !this._isPseudoGenericStdFunc(baseType))
@@ -2871,13 +2882,17 @@ export const expressionCheckMethods = {
 	// infer the rest from the call arguments and record the full list.
 	_completePartialInstantiation(expr, argTypes, scope) {
 		const inst = expr.func;
-		const generic = inst?.kind === "InstantiationExpr" && inst._genericFnType;
-		if (!generic || inst._typeArgs.length >= generic.typeParams.length)
+		const generic =
+			inst?.kind === "InstantiationExpr" && this.info.genericFnTypeOf(inst);
+		if (
+			!generic ||
+			this.info.typeArgsOf(inst).length >= generic.typeParams.length
+		)
 			return null;
 		const typeArgs = this.inferTypeArgs(
 			generic,
 			this._inferArgTypes(expr, argTypes),
-			inst._typeArgs,
+			this.info.typeArgsOf(inst),
 			scope,
 		);
 		if (this._reportInferConflict(expr, generic.name)) return null;
@@ -2893,10 +2908,14 @@ export const expressionCheckMethods = {
 			typeArgs,
 			scope,
 			expr,
-			inst._typeArgs.length,
+			this.info.typeArgsOf(inst).length,
 		);
 		inst._typeArgs = typeArgs;
-		if (inst.expr) inst.expr._typeArgs = typeArgs;
+		this.info.setTypeArgs(inst, typeArgs);
+		if (inst.expr) {
+			inst.expr._typeArgs = typeArgs;
+			this.info.setTypeArgs(inst.expr, typeArgs);
+		}
 		return this.instantiateGenericFunc(generic, typeArgs);
 	},
 
@@ -3159,7 +3178,7 @@ export const expressionCheckMethods = {
 		// function: the type arguments are inferred, so call it as `slices.Sort(xs)`.
 		if (
 			expr.func.kind === "InstantiationExpr" &&
-			!expr.func._genericFnType &&
+			!this.info.genericFnTypeOf(expr.func) &&
 			expr.func.expr?.kind === "SelectorExpr" &&
 			fnType?.kind === "func"
 		)
@@ -3350,9 +3369,17 @@ export const expressionCheckMethods = {
 		}
 		this._checkTypeArgConstraints(fnType, typeArgs, scope, expr);
 		expr._typeArgs = typeArgs;
-		if (expr.func) expr.func._typeArgs = typeArgs;
+		this.info.setTypeArgs(expr, typeArgs);
+		if (expr.func) {
+			expr.func._typeArgs = typeArgs;
+			this.info.setTypeArgs(expr.func, typeArgs);
+		}
 		expr._genericFnType = fnType;
-		if (expr.func) expr.func._genericFnType = fnType;
+		this.info.setGenericFnType(expr, fnType);
+		if (expr.func) {
+			expr.func._genericFnType = fnType;
+			this.info.setGenericFnType(expr.func, fnType);
+		}
 		return this.instantiateGenericFunc(fnType, typeArgs);
 	},
 
@@ -3903,6 +3930,7 @@ export const expressionCheckMethods = {
 		if (["struct", "array", "slice", "map", "simd"].includes(lit?.kind)) {
 			// `S{…}` for `S ~[]E`: the backends build the core type's value.
 			expr._coreType = lit !== base ? lit : undefined;
+			this.info.setCoreType(expr, lit !== base ? lit : undefined);
 			return { type, lit };
 		}
 		return { type, lit: null, tainted: !!(t?._tainted || base?._tainted) };

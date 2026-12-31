@@ -185,6 +185,8 @@ export function generateErrorsAs(programs, checker, pkgName) {
 			for (const n of [call, call.func]) {
 				n._typeArgs = typeArgs;
 				n._genericFnType = generic;
+				chk.info.setTypeArgs(n, typeArgs);
+				chk.info.setGenericFnType(n, generic);
 			}
 		}
 	};

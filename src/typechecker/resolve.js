@@ -1023,7 +1023,10 @@ export const resolveMethods = {
 			this._useQualifiedTypeName(node.name ? node : node.expr, base);
 		if (base.kind === "named" && base._generic?.isAlias) {
 			const aliasArgs = typeArgs.map((n) => this.resolveTypeNode(n, scope));
-			if (!this._inAliasExpand) node._typeArgs = aliasArgs;
+			if (!this._inAliasExpand) {
+				node._typeArgs = aliasArgs;
+				this.info.setTypeArgs(node, aliasArgs);
+			}
 			return this._instantiateGenericAlias(base._generic, aliasArgs, node);
 		}
 		if (base.kind === "named" && base._generic) {
@@ -1033,7 +1036,10 @@ export const resolveMethods = {
 				scope,
 				node,
 			);
-			if (!this._inAliasExpand) node._typeArgs = res.typeArgs;
+			if (!this._inAliasExpand) {
+				node._typeArgs = res.typeArgs;
+				this.info.setTypeArgs(node, res.typeArgs);
+			}
 			return res;
 		}
 		return this.err(`Type '${name ?? "?"}' is not generic`, node);

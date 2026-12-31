@@ -626,7 +626,7 @@ export const statementCheckMethods = {
 		const target = lhsTypes[0];
 		if (!target || isAny(target) || typeStr(target) === "int") return false;
 		const coll = this.resolveType(
-			range.expr._coreType ?? this.info.typeOf(range.expr),
+			this.info.coreTypeOf(range.expr) ?? this.info.typeOf(range.expr),
 		);
 		const cu = this._deepUnderlying(coll);
 		if (!isString(cu) && cu?.kind !== "slice" && cu?.kind !== "array")
@@ -1012,9 +1012,11 @@ export const statementCheckMethods = {
 	// instantiation.
 	_markNilableCoreTag(tag, scope) {
 		const t = this.info.typeOf(tag);
-		if (t?.kind !== "typeParam" || tag._coreType) return;
+		if (t?.kind !== "typeParam" || this.info.coreTypeOf(tag)) return;
 		if (this._isNilableCoreParam(t, scope)) {
-			tag._coreType = this._coreType(t, scope);
+			const core = this._coreType(t, scope);
+			tag._coreType = core;
+			this.info.setCoreType(tag, core);
 			return;
 		}
 		if (this._isComparable(t)) return;
