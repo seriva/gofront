@@ -1,7 +1,7 @@
 # JS Side Tables — Part 3B: Resolution, Call & Forwarding Annotations — Design Plan
 
 **Version:** v3.0.0  
-**Status:** In Progress  
+**Status:** Completed (2027-01-01)  
 **Base branch:** main  
 **Related:** Follows [04-js-checker-const-generic-and-typeref-annotations-plan.md](04-js-checker-const-generic-and-typeref-annotations-plan.md) (Part 3A: Families 1–3). Second of three sequential annotation plans sized at ≤6–7 symbols per task: this plan migrates Families 4–6 (`23` downstream checker annotations: decl/import resolution `7` incl. `_recvDecl`, scope/ident resolution `6`, call/method/builtin `5`, forwarding/native/defer `5`); [06-js-checker-iface-stmt-and-internal-annotations-plan.md](06-js-checker-iface-stmt-and-internal-annotations-plan.md) migrates Families 7–8 (`25` annotations) and `13` internal maps. Prerequisite for [06-js-checker-iface-stmt-and-internal-annotations-plan.md](06-js-checker-iface-stmt-and-internal-annotations-plan.md), [07-js-checker-structural-decls-and-literals-plan.md](07-js-checker-structural-decls-and-literals-plan.md), [08-js-checker-structural-exprs-and-freeze-plan.md](08-js-checker-structural-exprs-and-freeze-plan.md), [09-js-lowering-and-backend-side-tables-plan.md](09-js-lowering-and-backend-side-tables-plan.md), and [01-checker-constants-scopes-and-operators-plan.md](../03-checker/01-checker-constants-scopes-and-operators-plan.md). **Model tier:** Frontier.  
 **Release note:** Internal restructuring of the JS typechecker with no change in behaviour or output.  
