@@ -2173,7 +2173,10 @@ export const expressionCheckMethods = {
 		this._switchFrames = [];
 		this.checkBlock(expr.body, inner, bodyRet);
 		this._reportUnused(inner, expr);
-		if (this._deferCount > 0) expr.body._hasDefer = true;
+		if (this._deferCount > 0) {
+			expr.body._hasDefer = true;
+			this.info.setHasDefer(expr.body, true);
+		}
 		this._deferCount = savedDefer;
 		this._labels = savedLabels;
 		this._jsCallbackBody = savedJsBody;
@@ -2866,6 +2869,7 @@ export const expressionCheckMethods = {
 			const argType = this.checkExpr(expr.args[0], scope);
 			if (argType?.kind === "tuple") {
 				expr._multiForward = true;
+				this.info.setMultiForward(expr, true);
 				return argType.types;
 			}
 			return [argType];
@@ -3108,6 +3112,7 @@ export const expressionCheckMethods = {
 				: callee.kind === "SelectorExpr" &&
 					Boolean(this.info.stdNameOf(callee));
 		expr._native = native && direct ? native : null;
+		this.info.setNative(expr, native && direct ? native : null);
 	},
 
 	// The operand types of a builtin call.  A multi-value call that is the only
@@ -3125,8 +3130,9 @@ export const expressionCheckMethods = {
 			const type = this.checkExpr(only, scope);
 			if (type?.kind !== "tuple") return [type];
 			expr._multiForward = true;
+			this.info.setMultiForward(expr, true);
 			const text = exprText(only);
-			expr._fwdArgs = type.types.map((t) => {
+			const fwdArgs = type.types.map((t) => {
 				const ident = {
 					kind: "Ident",
 					name: text,
@@ -3136,6 +3142,8 @@ export const expressionCheckMethods = {
 				this.info.setType(ident, t);
 				return ident;
 			});
+			expr._fwdArgs = fwdArgs;
+			this.info.setFwdArgs(expr, fwdArgs);
 			return type.types;
 		}
 		return expr.args.map((a, i) => this._checkBuiltinArg(name, a, i, scope));
@@ -3433,7 +3441,7 @@ export const expressionCheckMethods = {
 	// cannot do for `f(g())` yet.  Emitter-backed stdlib calls (`fmt.X`) are
 	// not packed; GoFront and Go-source package functions are.
 	_checkMultiForwardVariadic(fnType, expr) {
-		if (!expr._multiForward || !fnType.variadic) return;
+		if (!this.info.isMultiForward(expr) || !fnType.variadic) return;
 		if (this.target !== "wasm" && this.target !== "both") return;
 		const ns =
 			expr.func?.kind === "SelectorExpr"
@@ -3519,10 +3527,12 @@ export const expressionCheckMethods = {
 				continue;
 			}
 			const targetParam = fnType.params[paramIdx];
-			const node = expr._multiForward ? null : expr.args[i];
+			const node = this.info.isMultiForward(expr) ? null : expr.args[i];
 			// A forwarded call carries no per-argument node: report at the call
 			// that yields the results (`f()` in `g(f())`).
-			this._forwardedCall = expr._multiForward ? expr.args[0] : null;
+			this._forwardedCall = this.info.isMultiForward(expr)
+				? expr.args[0]
+				: null;
 			// JavaScript calls whatever a browser function is handed.
 			this._toJs = fnType._hostFunc === true;
 			this.assertAssignable(
@@ -3538,7 +3548,7 @@ export const expressionCheckMethods = {
 		}
 		// `g(f())`: per-element box marks for lowering to split the forward.
 		if (
-			expr._multiForward &&
+			this.info.isMultiForward(expr) &&
 			!fnType.variadic &&
 			!this._skipIfaceMark &&
 			fnType.params.length === argTypes.length
@@ -3637,7 +3647,7 @@ export const expressionCheckMethods = {
 	_checkBuiltinArity(name, expr) {
 		const range = BUILTIN_ARITY[name];
 		if (!range) return true;
-		const found = expr._fwdArgs?.length ?? expr.args.length;
+		const found = this.info.fwdArgsOf(expr)?.length ?? expr.args.length;
 		const [min, max] = range;
 		if (found >= min && found <= max) return true;
 		const [what, expected] =
@@ -3653,7 +3663,8 @@ export const expressionCheckMethods = {
 		if (!this._checkBuiltinArity(name, expr)) return ANY;
 		const gen = BUILTIN_CHECK[name];
 		// The checks read `args` as written: show them one node per result.
-		const view = expr._fwdArgs ? { ...expr, args: expr._fwdArgs } : expr;
+		const fwdArgs = this.info.fwdArgsOf(expr);
+		const view = fwdArgs ? { ...expr, args: fwdArgs } : expr;
 		return gen ? gen(this, name, view, argTypes, scope) : ANY;
 	},
 

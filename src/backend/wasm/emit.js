@@ -307,7 +307,7 @@ export class FunctionEmitter {
 		this._emitRecoverArmPrologue(body);
 		this._checkYieldClosureReentry();
 
-		const hasDef = hasDefer(body, this._frameOwner());
+		const hasDef = hasDefer(body, this._frameOwner(), this.info);
 		this.hasDefer = hasDef;
 
 		if (hasDef) {

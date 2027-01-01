@@ -2805,7 +2805,10 @@ export class TypeChecker {
 		this.checkBlock(decl.body, inner, returnType);
 		this._bodyAssigned = savedAssigned;
 		this._reportUnused(inner, decl);
-		if (this._deferCount > 0) decl.body._hasDefer = true;
+		if (this._deferCount > 0) {
+			decl.body._hasDefer = true;
+			this.info.setHasDefer(decl.body, true);
+		}
 		this._deferCount = savedDefer;
 		this._labels = savedLabels;
 	}

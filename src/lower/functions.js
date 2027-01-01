@@ -29,9 +29,10 @@ export function extractNamedReturns(decl) {
 // body registers on the enclosing function, not on the yield closure, so the
 // walk counts a marked defer only for its owner and walks into yield closures
 // as the owner's own code.  With no `owner`, every defer in the body counts.
-export function hasDefer(body, owner = null) {
+export function hasDefer(body, owner = null, info = null) {
 	if (!body) return false;
-	if (body._hasDefer != null) return Boolean(body._hasDefer);
+	const hd = info?.hasDeferOf(body);
+	if (hd != null) return Boolean(hd);
 
 	const walk = (node) => {
 		if (!node || typeof node !== "object") return false;
@@ -482,7 +483,8 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 		args: callArgs,
 		// A deferred native call runs the Go body, as on the JS backend.
 		_noNative: true,
-		_multiForward: tempIdents.length > 0 ? false : call._multiForward,
+		_multiForward:
+			tempIdents.length > 0 ? false : ctx?.info?.isMultiForward(call),
 	};
 	const callType = ctx?.info?.typeOf(call);
 	if (callType !== undefined) ctx?.info?.setType(innerCall, callType);
@@ -490,6 +492,8 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 	// annotations (type arguments, generic function type, core type, …) over so
 	// info-based reads see them on the deferred call.
 	ctx?.info?.copyNode(call, innerCall);
+	// The temp split drops the forward: the deferred call runs as a plain call.
+	if (tempIdents.length > 0) ctx?.info?.setMultiForward(innerCall, false);
 	const wrapperType = { kind: "FuncType", params: [], returnType: null };
 	const synthFuncLit = {
 		kind: "FuncLit",
@@ -510,6 +514,7 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 	};
 	if (call.func?.kind === "FuncLit") normalizeBlockDefers(call.func.body, ctx);
 	ctx?.info?.setType(synthFuncLit, wrapperType);
+	ctx?.info?.setHasDefer(synthFuncLit.body, false);
 	const voidType = { kind: "basic", name: "void" };
 	stmt.call = {
 		kind: "CallExpr",
@@ -567,7 +572,7 @@ function splitForwardsInStmt(stmt, ctx, info = null) {
 	const operand = statementOperand(stmt);
 	if (
 		operand?.kind === "CallExpr" &&
-		operand._multiForward &&
+		info?.isMultiForward(operand) &&
 		operand.args?.length === 1 &&
 		!hasCallOrReceive(operand.func, info)
 	) {
@@ -575,6 +580,7 @@ function splitForwardsInStmt(stmt, ctx, info = null) {
 		if (split) {
 			operand.args = split.operands;
 			operand._multiForward = false;
+			info?.setMultiForward(operand, false);
 			defines.push(split.define);
 		}
 	}
@@ -611,7 +617,7 @@ function statementOperand(stmt) {
 // them and the operand idents (carrying each element's interface-box marks),
 // or null when the call needs no split.
 function forwardTemps(call, ctx, info = null) {
-	const holders = call?._fwdIface;
+	const holders = info?.fwdIfaceOf(call);
 	const types = info?.typeOf(call)?.types;
 	if (!holders || !Array.isArray(types) || types.length !== holders.length)
 		return null;
@@ -628,6 +634,7 @@ function forwardTemps(call, ctx, info = null) {
 	};
 	// The call is no longer a forward; a cached AST must not split it again.
 	call._fwdIface = undefined;
+	info?.setFwdIface(call, null);
 	const operands = names.map((name, i) => {
 		const n = {
 			kind: "Ident",
@@ -925,7 +932,7 @@ function builtinCallee(f, ctx, info = null) {
 function rewriteBuiltinCall(node, ctx, info = null) {
 	const f = node.func;
 	if (f?.kind !== "SelectorExpr") return null;
-	if (node._multiForward) {
+	if (info?.isMultiForward(node)) {
 		if (f.expr) lowerBuiltinIn(f.expr, ctx, info);
 		const callee = builtinCallee(f, ctx, info);
 		if (!callee) return null;

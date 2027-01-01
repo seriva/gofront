@@ -865,7 +865,7 @@ func f() {
 	assert.ok(lit?._isYieldClosure);
 	assert.strictEqual(lit._deferOwner, fn);
 	// The yield closure itself defers nothing.
-	assert.strictEqual(hasDefer(lit.body, lit), false);
+	assert.strictEqual(hasDefer(lit.body, lit, checker.info), false);
 });
 
 test("lower: a yield loop inside a closure defers into the closure", () => {
@@ -894,8 +894,8 @@ func main() {
 	const lit = loop._yieldFuncLit;
 	assert.ok(lit?._isYieldClosure);
 	assert.strictEqual(lit._deferOwner, fLit);
-	assert.strictEqual(hasDefer(fLit.body, fLit), true);
-	assert.strictEqual(hasDefer(lit.body, lit), false);
+	assert.strictEqual(hasDefer(fLit.body, fLit, checker.info), true);
+	assert.strictEqual(hasDefer(lit.body, lit, checker.info), false);
 });
 
 test("lower: a defer in a closure inside a range body stays with that closure", () => {
@@ -927,11 +927,11 @@ func main() {
 	assert.strictEqual(lit._deferOwner, fLit);
 	// f owns no defer of its own: the only defer is g's.
 	assert.strictEqual(res.functions.get(fn).hasDefer, false);
-	assert.strictEqual(hasDefer(fLit.body, fLit), false);
+	assert.strictEqual(hasDefer(fLit.body, fLit, checker.info), false);
 	const gLit = loop.body.stmts.find(
 		(s) => s.kind === "DefineStmt" && s.lhs[0].name === "g",
 	).rhs[0];
-	assert.strictEqual(hasDefer(gLit.body, gLit), true);
+	assert.strictEqual(hasDefer(gLit.body, gLit, checker.info), true);
 });
 
 // ── prepareLoweredPrograms ───────────────────────────────────

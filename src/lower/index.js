@@ -61,7 +61,7 @@ export function lowerFunction(res, d, info = null) {
 	res.boxedVars.set(d, boxed);
 	res.ownership.set(d, new OwnershipContext(d.body, info));
 	res.functions.set(d, {
-		hasDefer: hasDefer(d.body, d),
+		hasDefer: hasDefer(d.body, d, info),
 		namedReturns: extractNamedReturns(d),
 	});
 	res.captures.set(d, analyzeCaptures(d, res.iterCtx, info));

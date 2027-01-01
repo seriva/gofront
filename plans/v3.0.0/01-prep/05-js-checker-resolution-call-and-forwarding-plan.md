@@ -176,7 +176,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -rhvE '^\s*(//|\*)' src/backend/wasm/ | sed 's|//.*||' | grep -oE '\._(builtinName|isMethodValue|isMethodExpr|methodExprRecv|derefRecv)\b|"_isMethodExpr"' | wc -l` drops `24 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` in `src/backend/wasm/` and snapshot + `npm run check` pass
-- [ ] Task 8: Family 6 (`5` forwarding/native/defer names) — dual-write in `src/typechecker/` and migrate checker + `src/lower/` + `hasDefer` callers
+- [x] Task 8: Family 6 (`5` forwarding/native/defer names) — dual-write in `src/typechecker/` and migrate checker + `src/lower/` + `hasDefer` callers
   - Files: `src/typechecker/expressions.js`, `src/typechecker/index.js`, `src/typechecker/statements.js`, `src/lower/fmt-formatters.js`, `src/lower/functions.js`, `src/lower/gen-types.js`, `src/lower/index.js`, `src/backend/wasm/emit.js`, `test/unit/compiler/lower.test.js`
   - Spec:
     - Dual-write all `7` checker writes of `_multiForward`, `_fwdArgs`, `_fwdIface`, `_native`, and `_hasDefer` (`expressions.js` 5, `index.js` 1, `statements.js` 1 — note `_native` & `_fwdIface` pass `null`/`undefined` to clear) into `this.info` alongside temporary AST writes (dropped in Task 10), and migrate all `7` checker reads (`expressions.js` 7) to `this.info`.

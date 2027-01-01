@@ -759,7 +759,9 @@ export const statementCheckMethods = {
 			this._markIfaceBox(t, forwarded[i], holder);
 			return "_ifaceSrc" in holder ? holder : null;
 		});
-		call._fwdIface = holders.some(Boolean) ? holders : undefined;
+		const fwdIface = holders.some(Boolean) ? holders : undefined;
+		call._fwdIface = fwdIface;
+		this.info.setFwdIface(call, fwdIface);
 	},
 
 	_checkIfStmt(stmt, scope, returnType) {

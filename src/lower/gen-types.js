@@ -197,7 +197,7 @@ export function collectProgramTypes(programs, checker, infoOf = null) {
 			// A multi-value call forwarded into interfaces (`return f()`,
 			// `g(f())`) keeps one mark holder per element until lowering
 			// splits it.
-			for (const h of node._fwdIface ?? [])
+			for (const h of info?.fwdIfaceOf(node) ?? [])
 				if (h?._ifaceSrc)
 					found.push({ type: defaultType(h._ifaceSrc), node, via: "boxed" });
 		});
