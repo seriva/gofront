@@ -114,24 +114,25 @@ export const typeInfoGenMethods = {
 		const t = this._typeOf(call.func?.expr);
 		return (
 			call.func?.kind === "SelectorExpr" &&
-			!call.func._isMethodExpr &&
+			!this.info?.isMethodExpr(this._infoNode(call.func)) &&
 			t?.kind === "typeParam" &&
 			(!names || names.has(t.name))
 		);
 	},
 
 	_isTypeParamMethodExpr(node, names) {
+		const rt = this.info?.methodExprRecvOf(this._infoNode(node));
 		return (
-			Boolean(node._isMethodExpr) &&
-			node._methodExprRecv?.kind === "typeParam" &&
-			names.has(node._methodExprRecv.name)
+			this.info?.isMethodExpr(this._infoNode(node)) &&
+			rt?.kind === "typeParam" &&
+			names.has(rt.name)
 		);
 	},
 
 	_isTypeParamMethodValue(node, names) {
 		const t = this._typeOf(node.expr);
 		return (
-			Boolean(node._isMethodValue) &&
+			this.info?.isMethodValue(this._infoNode(node)) &&
 			!this._nodeFlag("callee", node) &&
 			t?.kind === "typeParam" &&
 			names.has(t.name)
@@ -237,7 +238,7 @@ export const typeInfoGenMethods = {
 	_callUsesTypeInfo(call, names) {
 		if (this._isTypeParamMethodCall(call, names)) return true;
 		if (
-			TYPE_INFO_BUILTINS.has(call._builtinName) &&
+			TYPE_INFO_BUILTINS.has(this.info?.builtinNameOf(this._infoNode(call))) &&
 			this._typeOf(call.args[0])?.kind === "typeParam" &&
 			names.has(this._typeOf(call.args[0]).name)
 		)

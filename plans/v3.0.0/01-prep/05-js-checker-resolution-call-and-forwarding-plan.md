@@ -153,7 +153,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `grep -hvE '^\s*(//|\*)' src/typechecker/expressions.js src/typechecker/index.js src/typechecker/statements.js | sed 's|//.*||' | grep -oE '\._(builtinName|isMethodValue|isMethodExpr|methodExprRecv|derefRecv)\b(\s*=[^=])?' | grep -cvE '=\s*[^=]|=$'` drops `7 → 0`.
   - Test: `node test/unit/run.js compiler/lower.test.js`, `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`, and run both count checks above
   - Done when: both count checks print `0` and tests, snapshot, and `npm run check` pass
-- [ ] Task 6: Family 5 (`5` call/method/builtin names) — migrate `src/backend/js/` (`42` reads + standalone helpers)
+- [x] Task 6: Family 5 (`5` call/method/builtin names) — migrate `src/backend/js/` (`42` reads + standalone helpers)
   - Files: `src/backend/js/expressions.js`, `src/backend/js/index.js`, `src/backend/js/statements.js`, `src/backend/js/type-info.js`
   - Spec:
     - Replace all `42` AST reads of `_builtinName`, `_isMethodValue`, `_isMethodExpr`, `_methodExprRecv`, and `_derefRecv` across `src/backend/js/` via `this.info?.<getter>(this._infoNode(...))`:

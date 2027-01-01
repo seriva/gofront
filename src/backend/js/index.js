@@ -1207,7 +1207,15 @@ export class CodeGen {
 				changed = false;
 				for (const d of ptr) {
 					if (!safe.has(d.name) || comparesToNil(d.body, d.recvName)) continue;
-					if (!derefsReceiverFirst(d.body?.stmts, d.recvName, safe)) continue;
+					if (
+						!derefsReceiverFirst(
+							d.body?.stmts,
+							d.recvName,
+							safe,
+							this._typeInfo,
+						)
+					)
+						continue;
 					safe.delete(d.name);
 					changed = true;
 				}
@@ -1284,9 +1292,12 @@ export class CodeGen {
 	// nothing is decided.
 	_methodValueBody(node) {
 		if (node?.kind !== "SelectorExpr") return null;
-		if (node._isMethodExpr)
-			return this._methodBodyOn(node._methodExprRecv, node.field);
-		if (!node._isMethodValue) return null;
+		if (this.info?.isMethodExpr(this._infoNode(node)))
+			return this._methodBodyOn(
+				this.info?.methodExprRecvOf(this._infoNode(node)),
+				node.field,
+			);
+		if (!this.info?.isMethodValue(this._infoNode(node))) return null;
 		return this._methodBodyOn(this._typeOf(node.expr), node.field);
 	}
 
@@ -2165,7 +2176,7 @@ export class CodeGen {
 			}
 			if (
 				node.kind === "CallExpr" &&
-				node._builtinName === "append" &&
+				this.info?.builtinNameOf(this._infoNode(node)) === "append" &&
 				node._ownFlag
 			) {
 				const st = this._typeOf(node) ?? this._typeOf(node.args?.[0]);
