@@ -113,7 +113,7 @@ function isUnusedExprStmt(expr, info = null) {
 	if (e.kind === "UnaryExpr") return e.op !== "<-";
 	if (e.kind !== "CallExpr") return true;
 	if (info?.isTypeConversion(e) || info?.isTypeRef(e.func)) return true;
-	return VALUE_ONLY_BUILTINS.has(e._builtinName);
+	return VALUE_ONLY_BUILTINS.has(info?.builtinNameOf(e));
 }
 
 /** @type {ThisType<TypeChecker>} */
@@ -182,7 +182,7 @@ export const statementCheckMethods = {
 
 	// `defer` of a builtin that only computes a value discards that value.
 	_checkDeferDiscard(call) {
-		if (!VALUE_ONLY_BUILTINS.has(call._builtinName)) return;
+		if (!VALUE_ONLY_BUILTINS.has(this.info.builtinNameOf(call))) return;
 		const type = this.info.typeOf(call);
 		if (type?._tainted) return;
 		this.err(

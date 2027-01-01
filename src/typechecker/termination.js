@@ -6,7 +6,9 @@
 /** @type {ThisType<TypeChecker>} */
 export const terminationMethods = {
 	_isPanicCall(expr) {
-		return expr?.kind === "CallExpr" && expr?._builtinName === "panic";
+		return (
+			expr?.kind === "CallExpr" && this.info.builtinNameOf(expr) === "panic"
+		);
 	},
 
 	_isTerminating(stmt) {

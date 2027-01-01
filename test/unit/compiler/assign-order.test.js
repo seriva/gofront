@@ -439,6 +439,17 @@ func main() { var o Outer; o.B.C, o.B.X = nil, 1 }
 			setTypeNodes.push(n);
 			localTypes.set(n, t);
 		},
+		// Family 5 marks answer at the chain root, like CodeGen's `_typeInfo`:
+		// a derived copy reads the original's annotation.
+		isMethodExpr: (n) => {
+			let cur = n;
+			for (let depth = 0; cur && depth < 16; depth++) {
+				const parent = derivedFrom.get(cur);
+				if (!parent) break;
+				cur = parent;
+			}
+			return checker.info.isMethodExpr(cur);
+		},
 	};
 	const expanded = expandPromotedLhs(stmt.lhs, derive, typeInfo);
 	assert.deepStrictEqual(selectorChain(expanded[1]), ["X", "C", "B", "A", "o"]);

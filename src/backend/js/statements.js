@@ -1461,7 +1461,10 @@ export const statementGenMethods = {
 					this._bindStoreOperand(node[key], `__h${this._tmpCounter}`, lines),
 				);
 		}
-		return { lines, lhs: bindLhsOperands(expanded, bound, derive) };
+		return {
+			lines,
+			lhs: bindLhsOperands(expanded, bound, derive, this._typeInfo),
+		};
 	},
 
 	// Binds the operand `node` of a store target to the temporary `name`

@@ -137,7 +137,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -rhvE '^\s*(//|\*)' src/lower/ src/backend/ | sed 's|//.*||' | grep -oE '\._(boxedImport|boundLocal|isNamespace|namesDeclType|namesTypeParam|shadowsGlobal)\b|"_namesTypeParam"' | wc -l` drops `19 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` in `src/lower/` and `src/backend/`, and snapshot + `npm run check` pass
-- [ ] Task 5: Family 5 (`5` call/method/builtin names) — dual-write in `src/typechecker/`, wire `CodeGen._typeInfo` & `normalizeDeferStmt` spreads, and migrate checker + `src/lower/`
+- [x] Task 5: Family 5 (`5` call/method/builtin names) — dual-write in `src/typechecker/`, wire `CodeGen._typeInfo` & `normalizeDeferStmt` spreads, and migrate checker + `src/lower/`
   - Files: `src/typechecker/expressions.js`, `src/typechecker/index.js`, `src/typechecker/statements.js`, `src/typechecker/termination.js`, `src/lower/assign-order.js`, `src/lower/functions.js`, `src/lower/json-codecs.js`, `src/lower/ownership.js`, `src/backend/js/index.js`, `src/backend/js/statements.js`, `test/unit/compiler/lower.test.js`
   - Spec:
     - Dual-write all `7` checker writes of `_builtinName`, `_isMethodValue`, `_isMethodExpr`, `_methodExprRecv`, and `_derefRecv` (`expressions.js` 7) into `this.info` alongside temporary AST writes (dropped in Task 10), and migrate all `8` checker reads (`expressions.js` 4, `index.js` 1, `statements.js` 2, `termination.js` 1) to `this.info`.

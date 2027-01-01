@@ -109,13 +109,13 @@ export function markDeferOwnersForDecl(decl, ctx, info = null) {
 // checker has not reached yet (a lazily checked stdlib function), a bare
 // `recover` that nothing resolved.
 function isRecoverCall(call, info = null) {
-	if (call._builtinName === "recover") return true;
+	if (info?.builtinNameOf(call) === "recover") return true;
 	const f = call.func;
 	return (
 		f?.kind === "Ident" &&
 		f.name === "recover" &&
 		!info?.typeOf(f) &&
-		!call._builtinName
+		!info?.builtinNameOf(call)
 	);
 }
 
@@ -211,7 +211,7 @@ function deferCalleeMayRecover(call, ctx) {
 	if (!ctx) return false;
 	const funcExpr = call.func;
 	if (funcExpr.kind === "Ident") {
-		if (call._builtinName !== undefined) return false;
+		if (ctx.info?.builtinNameOf(call) !== undefined) return false;
 		if (ctx.pkgFuncNames.has(funcExpr.name))
 			return ctx.recoverFuncs.has(funcExpr.name);
 		return true;
@@ -341,7 +341,7 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 		parentList &&
 		index >= 0 &&
 		call.func?.kind === "SelectorExpr" &&
-		!call.func._isMethodExpr &&
+		!ctx?.info?.isMethodExpr(call.func) &&
 		!isPackageQualifier(ctx?.info?.typeOf(call.func.expr)) &&
 		!recvIsAddressableValue
 	) {
@@ -374,7 +374,7 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 		index >= 0 &&
 		call.func?.kind === "Ident" &&
 		pkgFuncNames &&
-		call._builtinName === undefined &&
+		ctx?.info?.builtinNameOf(call) === undefined &&
 		!pkgFuncNames.has(call.func.name)
 	) {
 		// Hoist local function variable (e.g. fn := f1; defer fn(); fn = f2)
@@ -686,7 +686,7 @@ function isBuiltinPackageFunc(node, info = null) {
 	return (
 		node.kind === "SelectorExpr" &&
 		info?.typeOf(node)?.kind === "func" &&
-		!node._isMethodExpr &&
+		!info?.isMethodExpr(node) &&
 		!info?.stdNameOf(node) &&
 		ns?.kind === "Ident" &&
 		info?.typeOf(ns)?.kind === "namespace" &&
@@ -886,12 +886,12 @@ function packageFuncLit(node, info = null) {
 function rewriteBuiltinSelector(node, isCallee, ctx, info = null) {
 	if (isCallee) return null;
 	if (isBuiltinPackageFunc(node, info)) return packageFuncLit(node, info);
-	if (node._isMethodExpr)
-		return builtinRecvType(node._methodExprRecv)
+	if (info?.isMethodExpr(node))
+		return builtinRecvType(info?.methodExprRecvOf(node))
 			? methodExprLit(node, ctx, info)
 			: null;
 	if (
-		node._isMethodValue &&
+		info?.isMethodValue(node) &&
 		info?.typeOf(node)?.kind === "func" &&
 		builtinRecvType(info?.typeOf(node.expr))
 	) {
@@ -906,8 +906,8 @@ function rewriteBuiltinSelector(node, isCallee, ctx, info = null) {
 // package function each get the literal they get as a value.
 function builtinCallee(f, ctx, info = null) {
 	if (f?.kind !== "SelectorExpr") return null;
-	if (f._isMethodExpr)
-		return builtinRecvType(f._methodExprRecv)
+	if (info?.isMethodExpr(f))
+		return builtinRecvType(info?.methodExprRecvOf(f))
 			? methodExprLit(f, ctx, info)
 			: null;
 	if (isBuiltinPackageFunc(f, info)) return packageFuncLit(f, info);
@@ -933,8 +933,8 @@ function rewriteBuiltinCall(node, ctx, info = null) {
 		node.func = callee;
 		return node;
 	}
-	if (f._isMethodExpr) {
-		if (!builtinRecvType(f._methodExprRecv) || !(node.args?.length > 0))
+	if (info?.isMethodExpr(f)) {
+		if (!builtinRecvType(info?.methodExprRecvOf(f)) || !(node.args?.length > 0))
 			return null;
 		lowerBuiltinIn(node.args, ctx, info);
 		const [recv, ...rest] = node.args;

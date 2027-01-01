@@ -463,6 +463,10 @@ export class CodeGen {
 			isImportedVar: (n) =>
 				this.info?.isImportedVar(this._infoNode(n)) ?? false,
 			isNamespace: (n) => this.info?.isNamespace(this._infoNode(n)) ?? false,
+			isMethodExpr: (n) => this.info?.isMethodExpr(this._infoNode(n)) ?? false,
+			isMethodValue: (n) =>
+				this.info?.isMethodValue(this._infoNode(n)) ?? false,
+			builtinNameOf: (n) => this.info?.builtinNameOf(this._infoNode(n)),
 		};
 		this._lvalues = new Set(); // IndexExpr assigned to
 		this._derefOpTargets = new Set(); // `*p` op-assign targets of a type parameter

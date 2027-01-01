@@ -1218,7 +1218,10 @@ export class TypeChecker {
 						break;
 					case "SelectorExpr":
 						// Pointer-receiver method call or value: `G.Bump()` mutates G.
-						if (node._isMethodValue && this.info.typeOf(node)?._ptrRecv)
+						if (
+							this.info.isMethodValue(node) &&
+							this.info.typeOf(node)?._ptrRecv
+						)
 							flag(node.expr, node);
 						break;
 				}

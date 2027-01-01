@@ -95,7 +95,9 @@ function nodeWritesVar(node, name, info = null) {
 			return root(node.expr);
 		case "SelectorExpr":
 			return Boolean(
-				node._isMethodValue && info?.typeOf(node)?._ptrRecv && root(node.expr),
+				info?.isMethodValue(node) &&
+					info?.typeOf(node)?._ptrRecv &&
+					root(node.expr),
 			);
 		default:
 			return false;
@@ -170,7 +172,7 @@ export function collectMutatedVars(
 			const root = rootIdentName(node.expr);
 			if (root) mutated.add(root);
 		} else if (node.kind === "SelectorExpr") {
-			if (node._isMethodValue && info?.typeOf(node)?._ptrRecv) {
+			if (info?.isMethodValue(node) && info?.typeOf(node)?._ptrRecv) {
 				const root = rootIdentName(node.expr);
 				if (root) mutated.add(root);
 			}
@@ -321,20 +323,22 @@ export function collectReferencedNames(
 		case "TypeAssertExpr":
 			walk(node.expr);
 			return refs;
-		case "CallExpr":
+		case "CallExpr": {
 			if (info?.isTypeConversion(node)) {
 				walk(node.args);
 				return refs;
 			}
-			if (node._builtinName) {
+			const builtin = info?.builtinNameOf(node);
+			if (builtin) {
 				walk(
-					node._builtinName === "make" || node._builtinName === "new"
+					builtin === "make" || builtin === "new"
 						? node.args?.slice(1)
 						: node.args,
 				);
 				return refs;
 			}
 			break;
+		}
 		case "FuncLit":
 			scoped(() => {
 				for (const p of node.params ?? []) declare(p.name);
@@ -556,15 +560,16 @@ function collectBodyDecls(body, addDecl, forInit, info = null) {
 // holds), "make" or "literal" when the value is a fresh array, and null
 // otherwise (an aliasing store).  A parenthesised value is unwrapped so the
 // annotation lands on the call the backend emits.
-function storeForm(value, name) {
+function storeForm(value, name, info = null) {
 	const v = unwrapParen(value);
 	if (!v) return null;
-	if (v.kind === "CallExpr" && v._builtinName === "make")
+	const builtin = info?.builtinNameOf(v);
+	if (v.kind === "CallExpr" && builtin === "make")
 		return { form: "make", call: v };
 	if (v.kind === "CompositeLit") return { form: "literal", call: v };
 	if (
 		v.kind === "CallExpr" &&
-		v._builtinName === "append" &&
+		builtin === "append" &&
 		v.args?.[0]?.kind === "Ident" &&
 		v.args[0].name === name &&
 		(v.args?.length ?? 0) >= 2
@@ -591,7 +596,8 @@ function unwrapParen(e) {
 // operand of `&`.
 function scanCallUses(node, onUse, opts, info = null) {
 	const args = node.args ?? [];
-	const isLenCap = node._builtinName === "len" || node._builtinName === "cap";
+	const builtin = info?.builtinNameOf(node);
+	const isLenCap = builtin === "len" || builtin === "cap";
 	if (isLenCap && args.length > 0) {
 		scanUses(args[0], onUse, { ...opts, asObject: true }, info);
 		for (let i = 1; i < args.length; i++) scanUses(args[i], onUse, opts, info);
@@ -659,7 +665,7 @@ function markIdentTarget(target, value, isDefine, ctx) {
 		ctx.scan(value);
 		return;
 	}
-	const store = storeForm(value, name);
+	const store = storeForm(value, name, ctx.info);
 	if (store?.form === "append") {
 		ctx.addSet(name);
 		store.call._ownFlag = name;
@@ -769,7 +775,7 @@ function markVarDeclSpecs(stmt, marks, info = null) {
 			(spec.names?.length ?? 0) === 1 &&
 			marks.ownable.has(spec.names[0]) &&
 			(v?.kind === "CompositeLit" ||
-				(v?.kind === "CallExpr" && v._builtinName === "make"))
+				(v?.kind === "CallExpr" && info?.builtinNameOf(v) === "make"))
 		) {
 			set.push(spec.names[0]);
 		}
@@ -829,7 +835,7 @@ function analyzeOwnStmt(stmt, marks, namedResults, info = null) {
 		if (marks.ownable.has(name) && !set.includes(name)) set.push(name);
 	};
 	const scan = (node, opts) => scanUses(node, addClear, opts, info);
-	const ctx = { ownable: marks.ownable, addSet, addClear, scan };
+	const ctx = { ownable: marks.ownable, addSet, addClear, scan, info };
 
 	if (stmt.kind === "AssignStmt" || stmt.kind === "DefineStmt") {
 		markTargets(

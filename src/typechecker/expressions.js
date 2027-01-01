@@ -1020,7 +1020,7 @@ export const expressionCheckMethods = {
 
 	_isAddressableSelector(n, scope) {
 		// Method values and method expressions are values, not variables.
-		if (n._isMethodValue || n._isMethodExpr) return false;
+		if (this.info.isMethodValue(n) || this.info.isMethodExpr(n)) return false;
 		const bt = this.info.typeOf(n.expr);
 		if (bt?.kind === "namespace") return this._isNamespaceVariable(bt, n.field);
 		const b = this._coreUnderlying(bt, scope) ?? bt;
@@ -1225,6 +1225,8 @@ export const expressionCheckMethods = {
 		if (hidden) return hidden;
 		expr._isMethodExpr = true;
 		expr._methodExprRecv = baseType;
+		this.info.setMethodExpr(expr, true);
+		this.info.setMethodExprRecv(expr, baseType);
 		return {
 			kind: "func",
 			params: [baseType, ...(methodType.params ?? [])],
@@ -1242,19 +1244,24 @@ export const expressionCheckMethods = {
 		if (base?.kind === "interface" && base.methods?.has(expr.field)) {
 			// `i.M` binds the interface value; the call dispatches when it runs.
 			expr._isMethodValue = true;
+			this.info.setMethodValue(expr, true);
 			return;
 		}
 		if (baseType.kind === "typeParam") {
 			const c = this._deepUnderlying(this.resolveType(baseType.constraint));
 			if (c?.kind === "interface" && c.methods?.has(expr.field)) {
 				expr._isMethodValue = true;
+				this.info.setMethodValue(expr, true);
 				return;
 			}
 		}
 		if (!recvT || !this._isStructOrNamedMethod(recvT, base, expr.field)) return;
 		expr._isMethodValue = true;
+		this.info.setMethodValue(expr, true);
 		if (baseType.kind === "pointer") {
-			expr._derefRecv = !this._methodExprPtrRecv(recvT, ft, expr.field);
+			const deref = !this._methodExprPtrRecv(recvT, ft, expr.field);
+			expr._derefRecv = deref;
+			this.info.setDerefRecv(expr, deref);
 			this._checkScalarInteriorPromoted(expr, recvT, expr.field);
 		} else if (!this._methodExprPtrRecv(recvT, ft, expr.field)) {
 			this._checkScalarInteriorPromoted(expr, recvT, expr.field);
@@ -3204,6 +3211,7 @@ export const expressionCheckMethods = {
 		this._checkBoundaryCallInLoop(expr, scope);
 		if (fnType.kind === "builtin") {
 			expr._builtinName = fnType.name;
+			this.info.setBuiltinName(expr, fnType.name);
 			const argTypes = this._resolveBuiltinArgTypes(fnType.name, expr, scope);
 			// Only `append` takes `xs...`; Go rejects it on every other builtin.
 			if (fnType.name !== "append" && expr.args.some((a) => a._spread)) {
@@ -3557,7 +3565,7 @@ export const expressionCheckMethods = {
 	// member (a method value, a method expression, an argument) is an error.
 	_checkConstLaneValue(expr, baseType) {
 		if (!this._simdConstLaneMember(baseType, expr.field)) return null;
-		if (!expr._isMethodExpr && expr._genericOk) return null;
+		if (!this.info.isMethodExpr(expr) && expr._genericOk) return null;
 		return this.err(
 			`${exprText(expr)} cannot be used as a value: lane indexes must be constants, so ${expr.field} can only be called directly`,
 			expr,
@@ -3576,7 +3584,8 @@ export const expressionCheckMethods = {
 
 	// Lane, WithLane, Swizzle and Shuffle take constant lane indices.
 	_checkSimdLaneArgs(expr, scope) {
-		if (expr.func?.kind !== "SelectorExpr" || expr.func._isMethodExpr) return;
+		if (expr.func?.kind !== "SelectorExpr" || this.info.isMethodExpr(expr.func))
+			return;
 		const m = this._simdConstLaneMember(
 			this.info.typeOf(expr.func.expr),
 			expr.func.field,

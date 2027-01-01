@@ -1297,7 +1297,7 @@ class JsonCodecGen extends TypeSpeller {
 			// Slices, arrays and maps reach an interface from any expression
 			// (a function result, a variable), not only from a literal
 			if (
-				!buildsValue(node) &&
+				!buildsValue(node, this.checker?.info) &&
 				!isCompositeType(t) &&
 				!isFuncComposite(t) &&
 				!isJsonValue(t)
@@ -1444,13 +1444,11 @@ const isFuncComposite = (t) => {
 };
 
 // A composite literal, `&x`, make or new: an expression that builds a value.
-function buildsValue(node) {
+function buildsValue(node, info = null) {
 	if (node.kind === "CompositeLit") return true;
 	if (node.kind === "UnaryExpr") return node.op === "&";
-	return (
-		node.kind === "CallExpr" &&
-		(node._builtinName === "make" || node._builtinName === "new")
-	);
+	const name = info?.builtinNameOf(node);
+	return node.kind === "CallExpr" && (name === "make" || name === "new");
 }
 
 const isJsonCall = (node, aliases, info) =>
