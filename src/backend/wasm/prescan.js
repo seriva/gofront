@@ -32,12 +32,13 @@ export function hasErrorUsage(programs) {
 // literal or an interface-typed operand), which Go turns into a
 // `*runtime.PanicNilError`.
 export function panicsWithNil(node, checker, info = null) {
-	if (node.kind !== "CallExpr" || checker.info.builtinNameOf(node) !== "panic")
+	const table = info ?? checker?.info;
+	if (node.kind !== "CallExpr" || table?.builtinNameOf(node) !== "panic")
 		return false;
 	const arg = node.args?.[0];
 	if (!arg) return false;
 	if (arg.kind === "BasicLit" && arg.litKind === "NIL") return true;
-	const t = info?.typeOf(arg);
+	const t = table?.typeOf(arg);
 	return t?.kind === "nil" || t?.name === "nil" || isInterfaceType(t, checker);
 }
 

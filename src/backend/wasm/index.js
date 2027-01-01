@@ -1409,12 +1409,13 @@ function buildModuleResult(mod, globalInitFn, facade, options) {
 // Whether `node` is a `panic` whose value is not a plain string, so the host
 // message comes from `__panic_text` rather than from the string itself.
 function _panicsWithValue(node, checker, info = null) {
-	if (node.kind !== "CallExpr" || checker.info.builtinNameOf(node) !== "panic")
+	const table = info ?? checker?.info;
+	if (node.kind !== "CallExpr" || table?.builtinNameOf(node) !== "panic")
 		return false;
 	const arg = node.args?.[0];
 	if (!arg) return false;
 	if (arg.kind === "BasicLit" && arg.litKind === "STRING") return false;
-	const t = info?.typeOf(arg);
+	const t = table?.typeOf(arg);
 	return !(t && isStringType(t, checker) && t.kind !== "named");
 }
 
@@ -1430,12 +1431,13 @@ function _panicsWithValue(node, checker, info = null) {
 // for a concrete panic and its dynamic type is one of the table's candidates;
 // otherwise it panics with its message, as before.
 function _panicsCrossingValue(node, checker, info = null) {
-	if (node.kind !== "CallExpr" || checker.info.builtinNameOf(node) !== "panic")
+	const table = info ?? checker?.info;
+	if (node.kind !== "CallExpr" || table?.builtinNameOf(node) !== "panic")
 		return false;
 	const arg = node.args?.[0];
 	if (!arg) return false;
 	if (arg.kind === "BasicLit" && arg.litKind === "STRING") return false;
-	const t = info?.typeOf(arg);
+	const t = table?.typeOf(arg);
 	if (!t) return false;
 	if (isStringType(t, checker) && t.kind !== "named") return false;
 	if (isInterfaceType(t, checker)) return false;
@@ -1445,14 +1447,11 @@ function _panicsCrossingValue(node, checker, info = null) {
 // Whether `node` is a `print`/`println` with an interface operand, which
 // formats its `(0x<type id>,0x<value id>)` shape through `__print_iface`.
 function _printsInterfaceArg(node, checker, info = null) {
-	if (
-		node.kind !== "CallExpr" ||
-		(checker.info.builtinNameOf(node) !== "print" &&
-			checker.info.builtinNameOf(node) !== "println")
-	)
-		return false;
+	const table = info ?? checker?.info;
+	const bn = node.kind === "CallExpr" ? table?.builtinNameOf(node) : null;
+	if (bn !== "print" && bn !== "println") return false;
 	return (node.args ?? []).some(
-		(a) => printOperandForm(info?.typeOf(a), checker) === "iface",
+		(a) => printOperandForm(table?.typeOf(a), checker) === "iface",
 	);
 }
 

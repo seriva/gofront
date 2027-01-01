@@ -10,6 +10,10 @@ import { join } from "node:path";
 import { CodeGen } from "../../../src/backend/js/index.js";
 import { monomorphise } from "../../../src/backend/wasm/monomorph.js";
 import {
+	hasPanicNilUsage,
+	panicsWithNil,
+} from "../../../src/backend/wasm/prescan.js";
+import {
 	compileDir,
 	compileFiles,
 	compileWasm,
@@ -1977,4 +1981,120 @@ func main() { Id(1) }
 			sig,
 			"every forwarder answers its signature from monoChecker.info",
 		);
+});
+
+section("keepSideTables — WASM prescan panic and print helpers");
+
+test("compileWasm with keepSideTables matches plain bytes for panic and interface print forms", () => {
+	const cases = [
+		[
+			"panic-int",
+			"//gofront:target wasm\npackage main\nfunc Run() int { panic(42); return 1 }\n",
+		],
+		[
+			"panic-struct",
+			"//gofront:target wasm\npackage main\ntype S struct { A int }\nfunc Run() int { panic(S{A: 7}); return 1 }\n",
+		],
+		[
+			"panic-named-string",
+			'//gofront:target wasm\npackage main\ntype Tag string\nfunc Run() { panic(Tag("hi")) }\n',
+		],
+		[
+			"panic-error",
+			'//gofront:target wasm\npackage main\ntype E struct{}\nfunc (E) Error() string { return "e" }\nfunc Run() { var e error = E{}; panic(e) }\n',
+		],
+		[
+			"println-iface",
+			"//gofront:target wasm\npackage main\nfunc Run() { var a any = 42; println(a) }\n",
+		],
+		[
+			"print-iface",
+			"//gofront:target wasm\npackage main\nfunc Run() { var a any = 42; print(a) }\n",
+		],
+		[
+			"panic-nil",
+			"//gofront:target wasm\npackage main\nfunc Run() { panic(nil) }\n",
+		],
+		[
+			"panic-iface",
+			"//gofront:target wasm\npackage main\nfunc Run() { var a any; panic(a) }\n",
+		],
+		[
+			"defer-panic-and-print",
+			"//gofront:target wasm\npackage main\nfunc Run() { var a any = 7; defer println(a); defer panic(nil); defer panic(42) }\n",
+		],
+		[
+			"panic-plain-string-control",
+			'//gofront:target wasm\npackage main\nfunc Run() { panic("plain") }\n',
+		],
+		[
+			"shadowed-builtins-control",
+			"//gofront:target wasm\npackage main\nfunc panic(x int) int { return x }\nfunc println(x any) {}\nfunc Run() int { var a any = 1; println(a); return panic(2) }\n",
+		],
+	];
+
+	for (const [name, src] of cases) {
+		for (const boundary of [true, false]) {
+			const plain = compileWasm(src, { keepSideTables: false, boundary });
+			const kept = compileWasm(src, { keepSideTables: true, boundary });
+			assert(
+				plain.wasm instanceof Uint8Array,
+				`${name} (boundary=${boundary}) plain compiled`,
+			);
+			assert(
+				kept.wasm instanceof Uint8Array,
+				`${name} (boundary=${boundary}) keepSideTables compiled`,
+			);
+			assertEqual(
+				Buffer.from(kept.wasm).toString("hex"),
+				Buffer.from(plain.wasm).toString("hex"),
+				`${name} (boundary=${boundary}) keepSideTables is byte-identical to plain`,
+			);
+			assertEqual(
+				kept.facade,
+				plain.facade,
+				`${name} (boundary=${boundary}) boundary facade matches plain`,
+			);
+		}
+	}
+});
+
+test("panicsWithNil and hasPanicNilUsage prefer passed info over checker.info and fall back when omitted", () => {
+	const src = "package main\nfunc Run() { var a any; panic(a) }\n";
+	const ast = new Parser(
+		new Lexer(src, "main.go").tokenize(),
+		"main.go",
+		src,
+	).parse();
+	const checker = new TypeChecker();
+	checker.target = "wasm";
+	checker.pkgName = "main";
+	assertEqual(checker.check(ast).length, 0, "program type-checks");
+
+	const seen = new Map();
+	const cloned = cloneAst(ast, {}, seen);
+	const remappedInfo = checker.info.cloneWithRemap(seen);
+	const origCall = ast.decls[0].body.stmts[1].expr;
+	const clonedCall = cloned.decls[0].body.stmts[1].expr;
+
+	assertEqual(
+		panicsWithNil(clonedCall, checker, remappedInfo),
+		true,
+		"panicsWithNil reads remapped info for cloned call",
+	);
+	assertEqual(
+		hasPanicNilUsage([cloned], checker, remappedInfo),
+		true,
+		"hasPanicNilUsage reads remapped info for cloned program",
+	);
+	assertEqual(
+		panicsWithNil(origCall, checker),
+		true,
+		"panicsWithNil falls back to checker.info when info is omitted",
+	);
+	assertEqual(
+		hasPanicNilUsage([ast], checker),
+		true,
+		"hasPanicNilUsage falls back to checker.info when info is omitted",
+	);
 });
