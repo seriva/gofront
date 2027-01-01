@@ -298,17 +298,18 @@ export function emitWasmIntrinsic(emitter, fn) {
 
 // Registers the imports of the native a call site names, if any.
 export function prepareWasmNative(mod, call) {
-	if (!mod.natives || !call._native) return;
-	for (const [name, params, results] of WASM_NATIVES.get(call._native)
-		?.imports ?? [])
+	const native = mod.info?.nativeOf(call) ?? mod.checker?.info?.nativeOf(call);
+	if (!mod.natives || !native) return;
+	for (const [name, params, results] of WASM_NATIVES.get(native)?.imports ?? [])
 		mod.getOrAddFuncImport("env", name, params, results);
 }
 
 // Emits the call as host code; false (nothing emitted) calls the Go body.
 export function emitWasmNative(emitter, call, targetWasmType) {
-	if (!emitter.mod.natives || !call._native || call._noNative) return false;
+	const native = emitter.info?.nativeOf(call);
+	if (!emitter.mod.natives || !native || call._noNative) return false;
 	if (call.args.some((a) => a._spread)) return false;
-	const entry = WASM_NATIVES.get(call._native);
+	const entry = WASM_NATIVES.get(native);
 	if (!entry) return false;
 	const typeArgs =
 		emitter.info?.typeArgsOf(call) ?? emitter.info?.typeArgsOf(call.func) ?? [];

@@ -1234,7 +1234,8 @@ export class StmtsEmitter {
 			return this._peelLhsDerefStep(cur);
 		if (cur.kind === "SelectorExpr") {
 			const isNs =
-				cur.expr?._isNamespace || this.typeOf(cur.expr)?.kind === "namespace";
+				this.info?.isNamespace(cur.expr) ||
+				this.typeOf(cur.expr)?.kind === "namespace";
 			const structInfo = !isNs ? this._resolveStructInfo(cur.expr) : null;
 			const path = structInfo
 				? this._resolveFieldPath(structInfo, cur.field)
@@ -1565,7 +1566,10 @@ export class StmtsEmitter {
 	}
 
 	_selectorMayPanic(node) {
-		if (node.expr?._isNamespace || this.typeOf(node.expr)?.kind === "namespace")
+		if (
+			this.info?.isNamespace(node.expr) ||
+			this.typeOf(node.expr)?.kind === "namespace"
+		)
 			return false;
 		if (this._isPointerGoType(this._exprGoType(node.expr))) return true;
 		const structInfo = this._resolveStructInfo(node.expr);
@@ -1656,7 +1660,7 @@ export class StmtsEmitter {
 		}
 		if (
 			node.kind === "SelectorExpr" &&
-			!node.expr?._isNamespace &&
+			!this.info?.isNamespace(node.expr) &&
 			this.typeOf(node.expr)?.kind !== "namespace"
 		) {
 			this._hoistOrderedSlot(node, "expr", undo, names);
@@ -4145,9 +4149,10 @@ export class StmtsEmitter {
 				cond.left.name === varName
 			) {
 				const right = cond.right;
+				const rightBuiltin = this.info?.builtinNameOf(right);
 				if (
 					right?.kind === "CallExpr" &&
-					(right._builtinName === "len" || right._builtinName === "cap")
+					(rightBuiltin === "len" || rightBuiltin === "cap")
 				) {
 					return right;
 				}

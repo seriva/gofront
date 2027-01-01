@@ -29,9 +29,10 @@ export function extractNamedReturns(decl) {
 // body registers on the enclosing function, not on the yield closure, so the
 // walk counts a marked defer only for its owner and walks into yield closures
 // as the owner's own code.  With no `owner`, every defer in the body counts.
-export function hasDefer(body, owner = null) {
+export function hasDefer(body, owner = null, info = null) {
 	if (!body) return false;
-	if (body._hasDefer != null) return Boolean(body._hasDefer);
+	const hd = info?.hasDeferOf(body);
+	if (hd != null) return Boolean(hd);
 
 	const walk = (node) => {
 		if (!node || typeof node !== "object") return false;
@@ -109,13 +110,13 @@ export function markDeferOwnersForDecl(decl, ctx, info = null) {
 // checker has not reached yet (a lazily checked stdlib function), a bare
 // `recover` that nothing resolved.
 function isRecoverCall(call, info = null) {
-	if (call._builtinName === "recover") return true;
+	if (info?.builtinNameOf(call) === "recover") return true;
 	const f = call.func;
 	return (
 		f?.kind === "Ident" &&
 		f.name === "recover" &&
 		!info?.typeOf(f) &&
-		!call._builtinName
+		!info?.builtinNameOf(call)
 	);
 }
 
@@ -211,7 +212,7 @@ function deferCalleeMayRecover(call, ctx) {
 	if (!ctx) return false;
 	const funcExpr = call.func;
 	if (funcExpr.kind === "Ident") {
-		if (call._builtinName !== undefined) return false;
+		if (ctx.info?.builtinNameOf(call) !== undefined) return false;
 		if (ctx.pkgFuncNames.has(funcExpr.name))
 			return ctx.recoverFuncs.has(funcExpr.name);
 		return true;
@@ -341,7 +342,7 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 		parentList &&
 		index >= 0 &&
 		call.func?.kind === "SelectorExpr" &&
-		!call.func._isMethodExpr &&
+		!ctx?.info?.isMethodExpr(call.func) &&
 		!isPackageQualifier(ctx?.info?.typeOf(call.func.expr)) &&
 		!recvIsAddressableValue
 	) {
@@ -374,7 +375,7 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 		index >= 0 &&
 		call.func?.kind === "Ident" &&
 		pkgFuncNames &&
-		call._builtinName === undefined &&
+		ctx?.info?.builtinNameOf(call) === undefined &&
 		!pkgFuncNames.has(call.func.name)
 	) {
 		// Hoist local function variable (e.g. fn := f1; defer fn(); fn = f2)
@@ -482,7 +483,6 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 		args: callArgs,
 		// A deferred native call runs the Go body, as on the JS backend.
 		_noNative: true,
-		_multiForward: tempIdents.length > 0 ? false : call._multiForward,
 	};
 	const callType = ctx?.info?.typeOf(call);
 	if (callType !== undefined) ctx?.info?.setType(innerCall, callType);
@@ -490,6 +490,8 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 	// annotations (type arguments, generic function type, core type, …) over so
 	// info-based reads see them on the deferred call.
 	ctx?.info?.copyNode(call, innerCall);
+	// The temp split drops the forward: the deferred call runs as a plain call.
+	if (tempIdents.length > 0) ctx?.info?.setMultiForward(innerCall, false);
 	const wrapperType = { kind: "FuncType", params: [], returnType: null };
 	const synthFuncLit = {
 		kind: "FuncLit",
@@ -499,7 +501,6 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 			kind: "Block",
 			stmts: [{ kind: "ExprStmt", expr: innerCall }],
 			list: [{ kind: "ExprStmt", expr: innerCall }],
-			_hasDefer: false,
 		},
 		_type: wrapperType,
 		_isDeferTarget: true,
@@ -510,6 +511,7 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 	};
 	if (call.func?.kind === "FuncLit") normalizeBlockDefers(call.func.body, ctx);
 	ctx?.info?.setType(synthFuncLit, wrapperType);
+	ctx?.info?.setHasDefer(synthFuncLit.body, false);
 	const voidType = { kind: "basic", name: "void" };
 	stmt.call = {
 		kind: "CallExpr",
@@ -527,8 +529,8 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
  * `return f()` where some result is an interface becomes
  * `__fwd$1, __fwd$2 := f(); return __fwd$1, __fwd$2`, and `g(f())` where
  * some parameter is an interface becomes `…; g(__fwd$1, __fwd$2)`.  The
- * typechecker records per-element interface-box marks in `call._fwdIface`;
- * each temp takes its element's marks, so both backends box it through their
+ * typechecker records per-element interface-box marks in the call's side
+ * table; each temp takes its element's marks, so both backends box it through their
  * ordinary per-value path.  Forwards with no interface element are left alone.
  *
  * `g(f())` is split only as the operand of a statement (expression
@@ -567,14 +569,14 @@ function splitForwardsInStmt(stmt, ctx, info = null) {
 	const operand = statementOperand(stmt);
 	if (
 		operand?.kind === "CallExpr" &&
-		operand._multiForward &&
+		info?.isMultiForward(operand) &&
 		operand.args?.length === 1 &&
 		!hasCallOrReceive(operand.func, info)
 	) {
 		const split = forwardTemps(operand.args[0], ctx, info);
 		if (split) {
 			operand.args = split.operands;
-			operand._multiForward = false;
+			info?.setMultiForward(operand, false);
 			defines.push(split.define);
 		}
 	}
@@ -611,7 +613,7 @@ function statementOperand(stmt) {
 // them and the operand idents (carrying each element's interface-box marks),
 // or null when the call needs no split.
 function forwardTemps(call, ctx, info = null) {
-	const holders = call?._fwdIface;
+	const holders = info?.fwdIfaceOf(call);
 	const types = info?.typeOf(call)?.types;
 	if (!holders || !Array.isArray(types) || types.length !== holders.length)
 		return null;
@@ -627,7 +629,7 @@ function forwardTemps(call, ctx, info = null) {
 		rhs: [call],
 	};
 	// The call is no longer a forward; a cached AST must not split it again.
-	call._fwdIface = undefined;
+	info?.setFwdIface(call, null);
 	const operands = names.map((name, i) => {
 		const n = {
 			kind: "Ident",
@@ -686,8 +688,8 @@ function isBuiltinPackageFunc(node, info = null) {
 	return (
 		node.kind === "SelectorExpr" &&
 		info?.typeOf(node)?.kind === "func" &&
-		!node._isMethodExpr &&
-		!node._stdName &&
+		!info?.isMethodExpr(node) &&
+		!info?.stdNameOf(node) &&
 		ns?.kind === "Ident" &&
 		info?.typeOf(ns)?.kind === "namespace" &&
 		info?.typeOf(ns)?._builtinPath !== undefined
@@ -886,12 +888,12 @@ function packageFuncLit(node, info = null) {
 function rewriteBuiltinSelector(node, isCallee, ctx, info = null) {
 	if (isCallee) return null;
 	if (isBuiltinPackageFunc(node, info)) return packageFuncLit(node, info);
-	if (node._isMethodExpr)
-		return builtinRecvType(node._methodExprRecv)
+	if (info?.isMethodExpr(node))
+		return builtinRecvType(info?.methodExprRecvOf(node))
 			? methodExprLit(node, ctx, info)
 			: null;
 	if (
-		node._isMethodValue &&
+		info?.isMethodValue(node) &&
 		info?.typeOf(node)?.kind === "func" &&
 		builtinRecvType(info?.typeOf(node.expr))
 	) {
@@ -906,8 +908,8 @@ function rewriteBuiltinSelector(node, isCallee, ctx, info = null) {
 // package function each get the literal they get as a value.
 function builtinCallee(f, ctx, info = null) {
 	if (f?.kind !== "SelectorExpr") return null;
-	if (f._isMethodExpr)
-		return builtinRecvType(f._methodExprRecv)
+	if (info?.isMethodExpr(f))
+		return builtinRecvType(info?.methodExprRecvOf(f))
 			? methodExprLit(f, ctx, info)
 			: null;
 	if (isBuiltinPackageFunc(f, info)) return packageFuncLit(f, info);
@@ -925,7 +927,7 @@ function builtinCallee(f, ctx, info = null) {
 function rewriteBuiltinCall(node, ctx, info = null) {
 	const f = node.func;
 	if (f?.kind !== "SelectorExpr") return null;
-	if (node._multiForward) {
+	if (info?.isMultiForward(node)) {
 		if (f.expr) lowerBuiltinIn(f.expr, ctx, info);
 		const callee = builtinCallee(f, ctx, info);
 		if (!callee) return null;
@@ -933,8 +935,8 @@ function rewriteBuiltinCall(node, ctx, info = null) {
 		node.func = callee;
 		return node;
 	}
-	if (f._isMethodExpr) {
-		if (!builtinRecvType(f._methodExprRecv) || !(node.args?.length > 0))
+	if (info?.isMethodExpr(f)) {
+		if (!builtinRecvType(info?.methodExprRecvOf(f)) || !(node.args?.length > 0))
 			return null;
 		lowerBuiltinIn(node.args, ctx, info);
 		const [recv, ...rest] = node.args;

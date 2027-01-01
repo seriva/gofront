@@ -449,12 +449,28 @@ export class CodeGen {
 		this._localComplexIncDec = new WeakMap();
 		this._localTypeArgs = new WeakMap();
 		this._localAssertType = new WeakMap();
+		// Synthetic/derived overrides of the checker's declaration bindings: keyed
+		// by the derived node (or a `{ declId }` boxing ref), never written into
+		// the cached `PackageCache` `unit.info` (see `_declOf`).
+		this._localDecls = new WeakMap();
+		// Synthetic/derived overrides of the checker's multi-forward flag: keyed
+		// by the derived node (see `_genForwardedBuiltin`), never written into
+		// the cached `PackageCache` `unit.info`.
+		this._localMultiForward = new WeakMap();
 		this._typeInfo = {
 			typeOf: (n) => this._typeOf(n),
 			setType: (n, t) => this._setLocalType(n, t),
 			constOf: (n) => this.info?.constOf(this._infoNode(n)),
 			isTypeConversion: (n) =>
 				this.info?.isTypeConversion(this._infoNode(n)) ?? false,
+			declOf: (n) => this._declOf(n),
+			isImportedVar: (n) =>
+				this.info?.isImportedVar(this._infoNode(n)) ?? false,
+			isNamespace: (n) => this.info?.isNamespace(this._infoNode(n)) ?? false,
+			isMethodExpr: (n) => this.info?.isMethodExpr(this._infoNode(n)) ?? false,
+			isMethodValue: (n) =>
+				this.info?.isMethodValue(this._infoNode(n)) ?? false,
+			builtinNameOf: (n) => this.info?.builtinNameOf(this._infoNode(n)),
 		};
 		this._lvalues = new Set(); // IndexExpr assigned to
 		this._derefOpTargets = new Set(); // `*p` op-assign targets of a type parameter
@@ -948,14 +964,14 @@ export class CodeGen {
 			if (Array.isArray(node)) return node.forEach(visit);
 			if (
 				node.kind === "SelectorExpr" &&
-				!node._stdName &&
+				!this.info?.stdNameOf(this._infoNode(node)) &&
 				this._isBundledQualifier(node.expr) &&
 				Object.hasOwn(this._typeOf(node.expr)?.members ?? {}, node.field)
 			)
 				names.add(node.field);
 			else if (
 				node.kind === "Ident" &&
-				node._importBound &&
+				this.info?.isImportBound(this._infoNode(node)) &&
 				dotImported.has(node.name)
 			)
 				names.add(node.name);
@@ -986,6 +1002,7 @@ export class CodeGen {
 	}
 
 	_renameIdentNode(node) {
+		const infoNode = this._infoNode(node);
 		if (
 			node._isStructKey ||
 			this._structKeys.has(node) ||
@@ -993,21 +1010,26 @@ export class CodeGen {
 		)
 			return node;
 		// Package namespaces are selected by their import name, never renamed.
-		if (node._isNamespace || this._typeOf(node)?.kind === "namespace")
+		if (
+			this.info?.isNamespace(infoNode) ||
+			this._typeOf(node)?.kind === "namespace"
+		)
 			return node;
 		// A type parameter is looked up by its Go name (`$z___T`), so a
 		// reference to it keeps that name.
-		if (node._namesTypeParam) return node;
+		if (this.info?.namesTypeParam(infoNode)) return node;
 		// A type declaration is emitted under its Go name (`class __T`), so a
 		// reference to it keeps that name.  Only an Ident whose name binds the
 		// type is skipped: a variable that shares the name is renamed like its
 		// declaration.
-		if (node._namesDeclType) return node;
+		if (this.info?.namesDeclType(infoNode)) return node;
 		const orig = node.name;
-		let name = node._shadowsGlobal ? jsBindingName(orig) : jsSafeName(orig);
+		let name = this.info?.shadowsGlobal(infoNode)
+			? jsBindingName(orig)
+			: jsSafeName(orig);
 		if (
 			this._classBindings.has(orig) ||
-			(node._boundLocal && this._foreignValues.has(orig))
+			(this.info?.isBoundLocal(infoNode) && this._foreignValues.has(orig))
 		)
 			name = this._bindingName(orig);
 		return this._patched(node, { name });
@@ -1189,7 +1211,15 @@ export class CodeGen {
 				changed = false;
 				for (const d of ptr) {
 					if (!safe.has(d.name) || comparesToNil(d.body, d.recvName)) continue;
-					if (!derefsReceiverFirst(d.body?.stmts, d.recvName, safe)) continue;
+					if (
+						!derefsReceiverFirst(
+							d.body?.stmts,
+							d.recvName,
+							safe,
+							this._typeInfo,
+						)
+					)
+						continue;
 					safe.delete(d.name);
 					changed = true;
 				}
@@ -1266,9 +1296,12 @@ export class CodeGen {
 	// nothing is decided.
 	_methodValueBody(node) {
 		if (node?.kind !== "SelectorExpr") return null;
-		if (node._isMethodExpr)
-			return this._methodBodyOn(node._methodExprRecv, node.field);
-		if (!node._isMethodValue) return null;
+		if (this.info?.isMethodExpr(this._infoNode(node)))
+			return this._methodBodyOn(
+				this.info?.methodExprRecvOf(this._infoNode(node)),
+				node.field,
+			);
+		if (!this.info?.isMethodValue(this._infoNode(node))) return null;
 		return this._methodBodyOn(this._typeOf(node.expr), node.field);
 	}
 
@@ -2068,13 +2101,21 @@ export class CodeGen {
 				rt &&
 				this._aggregateBase(rt) &&
 				(this._fnMutates(decl.recvName) ||
-					this._isBoxed({ _decl: decl._recvDecl }, recvParam))
+					this._isBoxed(
+						{ declId: this.info?.recvDeclOf(this._infoNode(decl)) },
+						recvParam,
+					))
 			) {
 				this.line(`${recvParam} = ${this._cloneJs(rt, recvParam)};`);
 				this._markOwnership(decl.recvName, true);
 			}
 		}
-		if (this._isBoxed({ _decl: decl._recvDecl }, recvParam)) {
+		if (
+			this._isBoxed(
+				{ declId: this.info?.recvDeclOf(this._infoNode(decl)) },
+				recvParam,
+			)
+		) {
 			this.line(`${recvParam} = { value: ${recvParam} };`);
 		}
 	}
@@ -2139,7 +2180,7 @@ export class CodeGen {
 			}
 			if (
 				node.kind === "CallExpr" &&
-				node._builtinName === "append" &&
+				this.info?.builtinNameOf(this._infoNode(node)) === "append" &&
 				node._ownFlag
 			) {
 				const st = this._typeOf(node) ?? this._typeOf(node.args?.[0]);
@@ -2268,7 +2309,7 @@ export class CodeGen {
 			);
 			this._recoverOkInScope = true;
 		}
-		if (!body._hasDefer) {
+		if (!this.info?.hasDeferOf(this._infoNode(body))) {
 			this.genBlock(body);
 			this._recoverOkInScope = prevRecoverOk;
 			return;
@@ -2330,20 +2371,42 @@ export class CodeGen {
 	}
 
 	// Whether the variable `ref` names is boxed: `ref` is an identifier or the
-	// node declaring it (a parameter, result, receiver, define target), which
-	// carry their binding as `_decl`; `name` serves a declaration that has none.
+	// node declaring it (a parameter, result, receiver, define target), whose
+	// binding `_declOf` resolves from the side tables; `name` serves a
+	// declaration that has none.
 	_isBoxed(ref, name = ref?.name ?? ref) {
-		return this._boxedVars.has(ref?._decl ?? name);
+		return this._boxedVars.has(this._declOf(ref) ?? name);
+	}
+
+	// The declaration binding `ref` names: a `{ declId }` boxing ref carries its
+	// own, a node code generation synthesised or derives is looked up in
+	// `_localDecls`, and any other node reads the checker's `Info` at the chain
+	// root (never mutating the cached `PackageCache` `unit.info`).
+	_declOf(ref) {
+		if (!ref || typeof ref !== "object") return undefined;
+		if ("declId" in ref) return ref.declId;
+		return this._localDecls.get(ref) ?? this.info?.declOf(this._infoNode(ref));
+	}
+
+	// The multi-forward flag of `node`: a derived node code generation made
+	// itself (see `_genForwardedBuiltin`) answers from `_localMultiForward`, and
+	// any other node reads the checker's `Info` at the chain root.
+	_isMultiForward(node) {
+		const v = this._localMultiForward.get(node);
+		return v !== undefined
+			? v
+			: (this.info?.isMultiForward(this._infoNode(node)) ?? false);
 	}
 
 	// The declaring references of a `var` spec's names, as `_isBoxed` takes them.
 	_specDecls(spec) {
-		return spec.names.map((_, i) => ({ _decl: spec._decls?.[i] }));
+		const ds = this.info?.declsOf(this._infoNode(spec));
+		return spec.names.map((_, i) => ({ declId: ds?.[i] }));
 	}
 
 	// `node`'s binding under the JS name `name`, for the boxing helpers.
 	_varRef(node, name) {
-		return { name, _decl: node?._decl };
+		return { name, declId: this._declOf(node) };
 	}
 
 	// Scan AST node for _addressTaken idents on scalars and populate _boxedVars.
@@ -2356,17 +2419,18 @@ export class CodeGen {
 		into = this._boxedVars,
 		tpInto = this._boxedTypeParams,
 	) {
+		const key = (n) => boxKey(n, this._typeInfo);
 		scanAddressTaken(
 			node,
 			into,
-			boxKey,
+			key,
 			(n) => {
 				if (
 					n.kind === "Ident" &&
 					n._addressTaken &&
 					this._typeOf(n)?.kind === "typeParam"
 				) {
-					tpInto.set(boxKey(n), this._typeOf(n).name);
+					tpInto.set(key(n), this._typeOf(n).name);
 				}
 				if (n.kind === "CallExpr" && n.func?.kind === "SelectorExpr") {
 					const recv = n.func.expr;
@@ -2374,7 +2438,7 @@ export class CodeGen {
 						recv?.kind === "Ident" &&
 						this._namedPtrMethodOn(recv, n.func.field)
 					)
-						into.add(boxKey(recv));
+						into.add(key(recv));
 				}
 				if (n.kind === "FuncLit" && n.body && typeof n.body === "object")
 					this._coveredLitBodies.add(n.body);
@@ -2387,7 +2451,10 @@ export class CodeGen {
 	// Whether `recv.method()` takes the address of the local `recv` (a variable
 	// of another package is addressed through its own binding instead).
 	_namedPtrMethodOn(recv, method) {
-		return !recv._importedVar && ptrRecvMethod(this._typeOf(recv), method);
+		return (
+			!this.info?.isImportedVar(this._infoNode(recv)) &&
+			ptrRecvMethod(this._typeOf(recv), method)
+		);
 	}
 
 	// ── Variable / const declarations ────────────────────────────
@@ -2482,11 +2549,12 @@ export class CodeGen {
 
 	_genVarSpecZero(spec) {
 		const zero = spec.type ? this.zeroValueForTypeNode(spec.type) : "null";
+		const ds = this.info?.declsOf(this._infoNode(spec));
 		for (const [i, name] of spec.names.entries()) {
 			if (name === "_") continue;
 			this._markOwnership(name, true);
-			const val = this._isBoxed({ _decl: spec._decls?.[i] }, name)
-				? this._boxInitJs(this._varRef({ _decl: spec._decls?.[i] }, name), zero)
+			const val = this._isBoxed({ declId: ds?.[i] }, name)
+				? this._boxInitJs(this._varRef({ declId: ds?.[i] }, name), zero)
 				: zero;
 			this.line(`let ${name} = ${val};`);
 		}
@@ -2494,13 +2562,14 @@ export class CodeGen {
 
 	// `var v, ok = m[k]` generates like `v, ok := m[k]`.
 	_varSpecAsDefine(spec) {
+		const ds = this.info?.declsOf(this._infoNode(spec));
 		return {
 			kind: "DefineStmt",
-			lhs: spec.names.map((name, i) => ({
-				kind: "Ident",
-				name,
-				_decl: spec._decls?.[i],
-			})),
+			lhs: spec.names.map((name, i) => {
+				const id = { kind: "Ident", name };
+				if (ds?.[i] !== undefined) this._localDecls.set(id, ds[i]);
+				return id;
+			}),
 			rhs: spec.value,
 		};
 	}

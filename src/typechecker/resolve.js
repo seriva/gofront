@@ -619,8 +619,8 @@ export const resolveMethods = {
 
 	// `pkg.T` in a type position counts as using the import; a renamed or
 	// Go-source stdlib type is emitted under its mangled declaration name, while
-	// `_resolvedName` records the underlying class name for JS codegen when `T`
-	// is an alias.
+	// the side table's resolved name records the underlying class name for JS
+	// codegen when `T` is an alias.
 	_useQualifiedTypeName(node, named) {
 		const name =
 			node.name ?? (node.expr ? `${node.expr.name}.${node.field}` : "");
@@ -629,11 +629,18 @@ export const resolveMethods = {
 		const ns = this.globals.lookup(name.slice(0, dot));
 		const field = name.slice(dot + 1);
 		const mangled = ns?._mangle?.get(field);
-		if (mangled) node._stdName = mangled;
-		else if (named?.name === field && named.name.includes("$$"))
-			node._stdName = named.name;
-		if (named?.kind === "named" && named.name && (ns?._gofront || ns?._mangle))
-			node._resolvedName = named.name;
+		if (mangled) {
+			this.info.setStdName(node, mangled);
+		} else if (named?.name === field && named.name.includes("$$")) {
+			this.info.setStdName(node, named.name);
+		}
+		if (
+			named?.kind === "named" &&
+			named.name &&
+			(ns?._gofront || ns?._mangle)
+		) {
+			this.info.setResolvedName(node, named.name);
+		}
 	},
 
 	// `pkg.T` as a composite literal's type (the parser keeps a SelectorExpr):
@@ -650,7 +657,7 @@ export const resolveMethods = {
 		if (!named || named._tainted) return named;
 		// Never reaches checkExpr: tag the qualifier as the package name it is
 		// so JS output does not rename it.
-		node.expr._isNamespace = true;
+		this.info.setNamespace(node.expr, true);
 		const inner = { kind: "TypeName", name: `${node.expr.name}.${node.field}` };
 		this._inheritConstraintPos(node, inner);
 		const resolved = this.resolveTypeNode(inner, scope);
@@ -971,15 +978,17 @@ export const resolveMethods = {
 		if (BASIC_TYPES[node.name] || node.name === "comparable") return;
 		const owner = scope?.lookupScope(node.name);
 		const bound = owner?.get(node.name);
-		if (bound?.kind === "typeParam") node._namesTypeParam = true;
-		else if (bound?.kind === "aliasArg") return;
+		if (bound?.kind === "typeParam") {
+			this.info.setNamesTypeParam(node, true);
+		} else if (bound?.kind === "aliasArg") return;
 		// Dot-imported and predeclared types are known by the type table only.
 		else if (
 			owner
 				? owner.object(node.name).kind === "type"
 				: this.types.has(node.name)
-		)
-			node._namesDeclType = true;
+		) {
+			this.info.setNamesDeclType(node, true);
+		}
 	},
 
 	_notATypeSelector(node, scope) {
@@ -1016,7 +1025,7 @@ export const resolveMethods = {
 		}
 		if (qualified) {
 			this.globals.lookup(sel.expr.name);
-			sel.expr._isNamespace = true;
+			this.info.setNamespace(sel.expr, true);
 			// `iter.Seq[int](f)`: the selector names the mangled stdlib type.
 			this._useQualifiedTypeName(sel, base);
 		} else if (name)
@@ -2523,7 +2532,7 @@ export const resolveMethods = {
 				return this._fieldTypeInterface(base, baseType, field, node);
 			case "namespace":
 				// A variable the package declares boxed is read through `.value`.
-				node._boxedImport = base._boxed?.has(field);
+				this.info.setBoxedImport(node, Boolean(base._boxed?.has(field)));
 				return this._resolveDtsAlias(
 					this._fieldTypeNamespace(base, field, node),
 				);
@@ -2779,7 +2788,7 @@ export const resolveMethods = {
 		// A declaration package's value (`dom.document`) is a JS global: the
 		// backends emit its bare name.
 		if (base._dtsPackage && field in base.members) {
-			node._stdName = field;
+			this.info.setStdName(node, field);
 			return base.members[field];
 		}
 		if (field in base.members || Object.hasOwn(base.types ?? {}, field)) {
@@ -2810,7 +2819,7 @@ export const resolveMethods = {
 	},
 
 	_mangledNamespaceMember(base, field, mangled, node) {
-		node._stdName = mangled;
+		this.info.setStdName(node, mangled);
 		// Lazy stdlib bodies: referencing a member checks what it reaches.
 		const failure = base._reach?.(mangled);
 		if (failure)
@@ -2824,8 +2833,9 @@ export const resolveMethods = {
 			this._namesNamespaceType(base, field) &&
 			member?.kind === "named" &&
 			member.name
-		)
-			node._resolvedName = member.name;
+		) {
+			this.info.setResolvedName(node, member.name);
+		}
 		return member;
 	},
 

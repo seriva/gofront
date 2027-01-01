@@ -56,46 +56,50 @@ const isSelfResliceShape = (stmt) =>
 // Pure expressions (the slice chain of a `__rcs` sync) that read the same
 // value after the write as before it: literals, variables and fields not
 // assigned by the statement, `len` and `cap`, and arithmetic over those.
-const isStableIndex = (e, assigned) => {
+const isStableIndex = (e, assigned, info = null) => {
 	switch (e?.kind) {
 		case "BasicLit":
 			return true;
 		case "Ident":
 			return !assigned.has(e.name);
 		case "SelectorExpr":
-			return !e._isMethodValue && isStableIndex(e.expr, assigned);
+			return !info?.isMethodValue(e) && isStableIndex(e.expr, assigned, info);
 		case "ParenExpr":
-			return isStableIndex(e.expr, assigned);
+			return isStableIndex(e.expr, assigned, info);
 		case "UnaryExpr":
-			return e.op !== "<-" && isStableIndex(e.operand, assigned);
+			return e.op !== "<-" && isStableIndex(e.operand, assigned, info);
 		case "BinaryExpr":
 			return (
-				isStableIndex(e.left, assigned) && isStableIndex(e.right, assigned)
+				isStableIndex(e.left, assigned, info) &&
+				isStableIndex(e.right, assigned, info)
 			);
-		case "CallExpr":
+		case "CallExpr": {
+			const bn = info?.builtinNameOf(e);
 			return (
-				(e._builtinName === "len" || e._builtinName === "cap") &&
-				e.args.every((a) => isStableIndex(a, assigned))
+				(bn === "len" || bn === "cap") &&
+				e.args.every((a) => isStableIndex(a, assigned, info))
 			);
+		}
 		default:
 			return false;
 	}
 };
 
-const isLenCap = (e) =>
-	e.kind === "CallExpr" &&
-	(e._builtinName === "len" || e._builtinName === "cap");
+const isLenCap = (e, info = null) => {
+	const bn = info?.builtinNameOf(e);
+	return e.kind === "CallExpr" && (bn === "len" || bn === "cap");
+};
 
 // A call (other than `len`/`cap`), receive or await in `n` (not inside a
 // function literal): it may change variables and fields.
-const hasCall = (n) => {
-	if (Array.isArray(n)) return n.some(hasCall);
+const hasCall = (n, info = null) => {
+	if (Array.isArray(n)) return n.some((c) => hasCall(c, info));
 	if (!n || typeof n !== "object" || typeof n.kind !== "string") return false;
 	if (n.kind === "FuncLit") return false;
-	if (n.kind === "AwaitExpr" || (n.kind === "CallExpr" && !isLenCap(n)))
+	if (n.kind === "AwaitExpr" || (n.kind === "CallExpr" && !isLenCap(n, info)))
 		return true;
 	if (n.kind === "UnaryExpr" && n.op === "<-") return true;
-	return someChild(n, hasCall);
+	return someChild(n, (c) => hasCall(c, info));
 };
 
 // An `await` in `n` (not inside a function literal).
@@ -108,9 +112,9 @@ const hasAwait = (n) => {
 };
 
 // A call in a left-hand index or on the right-hand side of the statement.
-const stmtHasCall = (lhs, stmt) =>
-	lhs.some((e) => hasCall(e.index)) ||
-	(stmt.kind === "AssignStmt" && hasCall(stmt.rhs));
+const stmtHasCall = (lhs, stmt, info = null) =>
+	lhs.some((e) => hasCall(e.index, info)) ||
+	(stmt.kind === "AssignStmt" && hasCall(stmt.rhs, info));
 
 // A multi-assign with a field or `*p` left-hand side: it may reassign the
 // slice chain of an index write, whose sync must then use the old slice.
@@ -126,27 +130,27 @@ const reassignsChains = (lhs, stmt) =>
 // constants, and, when `vars` (a single-LHS statement without calls), unboxed
 // variables, with `len`/`cap` and arithmetic over those.  Any other index
 // is bound to a temporary first, so the write and the sync use one value.
-const isReusableIndex = (e, vars, isBoxed, isConst) => {
+const isReusableIndex = (e, vars, isBoxed, isConst, info = null) => {
 	if (isConst(e) || e?.kind === "BasicLit") return true;
 	switch (e?.kind) {
 		case "Ident":
 			return vars && !isBoxed(e);
 		case "ParenExpr":
-			return isReusableIndex(e.expr, vars, isBoxed, isConst);
+			return isReusableIndex(e.expr, vars, isBoxed, isConst, info);
 		case "UnaryExpr":
 			return (
 				(e.op === "-" || e.op === "+" || e.op === "^") &&
-				isReusableIndex(e.operand, vars, isBoxed, isConst)
+				isReusableIndex(e.operand, vars, isBoxed, isConst, info)
 			);
 		case "BinaryExpr":
 			return (
-				isReusableIndex(e.left, vars, isBoxed, isConst) &&
-				isReusableIndex(e.right, vars, isBoxed, isConst)
+				isReusableIndex(e.left, vars, isBoxed, isConst, info) &&
+				isReusableIndex(e.right, vars, isBoxed, isConst, info)
 			);
 		case "CallExpr":
 			return (
-				isLenCap(e) &&
-				e.args.every((a) => isReusableIndex(a, vars, isBoxed, isConst))
+				isLenCap(e, info) &&
+				e.args.every((a) => isReusableIndex(a, vars, isBoxed, isConst, info))
 			);
 		default:
 			return false;
@@ -818,7 +822,7 @@ export const statementGenMethods = {
 		if (!this._resliceNames?.size) return null;
 		const targets = this._resliceTargets(lhs, stmt);
 		if (targets.size === 0) return null;
-		const called = stmtHasCall(lhs, stmt);
+		const called = stmtHasCall(lhs, stmt, this._typeInfo);
 		const moved = reassignsChains(lhs, stmt);
 		const vars = lhs.length === 1 && !called;
 		const reusable = (e) =>
@@ -827,6 +831,7 @@ export const statementGenMethods = {
 				vars,
 				(id) => this._isBoxed(id),
 				(n) => Boolean(this.info?.constOf(this._infoNode(n))),
+				this._typeInfo,
 			);
 		const out = [...targets].filter((e) => !inline || (!moved && reusable(e)));
 		const operands = called || moved;
@@ -870,7 +875,7 @@ export const statementGenMethods = {
 				);
 			};
 			const t = targets.has(e);
-			const index = (t && !reusable(e)) || hasCall(e.index);
+			const index = (t && !reusable(e)) || hasCall(e.index, this._typeInfo);
 			if ((t && operands) || index) bind("expr");
 			if (index) bind("index");
 			if (props.expr || props.index) bound.set(e, this._derive(e, props));
@@ -914,7 +919,7 @@ export const statementGenMethods = {
 		return (
 			root.kind === "Ident" &&
 			!assigned.has(root.name) &&
-			isStableIndex(c, assigned)
+			isStableIndex(c, assigned, this._typeInfo)
 		);
 	},
 
@@ -1387,7 +1392,10 @@ export const statementGenMethods = {
 			if (l.kind === "IndexExpr") {
 				bind("expr");
 				bind("index");
-			} else if (l.kind === "SelectorExpr" && !l._isMethodExpr) {
+			} else if (
+				l.kind === "SelectorExpr" &&
+				!this.info?.isMethodExpr(this._infoNode(l))
+			) {
 				bind("expr");
 			} else if (l.kind === "UnaryExpr" && l.op === "*") {
 				bind("operand");
@@ -1461,7 +1469,10 @@ export const statementGenMethods = {
 					this._bindStoreOperand(node[key], `__h${this._tmpCounter}`, lines),
 				);
 		}
-		return { lines, lhs: bindLhsOperands(expanded, bound, derive) };
+		return {
+			lines,
+			lhs: bindLhsOperands(expanded, bound, derive, this._typeInfo),
+		};
 	},
 
 	// Binds the operand `node` of a store target to the temporary `name`
@@ -1592,7 +1603,11 @@ export const statementGenMethods = {
 		while (root && root.kind !== "Ident")
 			root = root.kind === "UnaryExpr" ? root.operand : root.expr;
 		if (!root) return false;
-		if (!root._boundLocal && this._pkgVarNames?.has(root.name)) return true;
+		if (
+			!this.info?.isBoundLocal(this._infoNode(root)) &&
+			this._pkgVarNames?.has(root.name)
+		)
+			return true;
 		return this._fnMutates(root.name, true);
 	},
 

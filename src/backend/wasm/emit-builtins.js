@@ -686,7 +686,7 @@ export class BuiltinsEmitter {
 
 	_emitBuiltinPrint(call) {
 		const { args } = call;
-		const isPrintln = call._builtinName === "println";
+		const isPrintln = this.info?.builtinNameOf(call) === "println";
 		if (args.length === 0 && isPrintln) {
 			const logIdx = this.mod.getPrintlnEmptyIndex();
 			this.pushInstruction({ op: "call", funcIndex: logIdx });
@@ -1021,7 +1021,7 @@ export class BuiltinsEmitter {
 	// propagates, -0 < +0), integers `select` on lt/gt, strings compare via the
 	// string import.  A single operand is the result itself.
 	_emitBuiltinMinMax(call, targetWasmType) {
-		const isMin = call._builtinName === "min";
+		const isMin = this.info?.builtinNameOf(call) === "min";
 		const goType = this.typeOf(call) ?? this._resolveExprGoType(call.args[0]);
 		const wType =
 			goType?.kind === "untyped" && typeof targetWasmType === "string"
@@ -1077,7 +1077,7 @@ export class BuiltinsEmitter {
 		if (split) return this._emitBuiltinCall(split, targetWasmType);
 		// The checker names a call to the predeclared builtin; a user
 		// declaration spelled `len`, `max` or `string` is an ordinary call.
-		switch (call._builtinName) {
+		switch (this.info?.builtinNameOf(call)) {
 			case "len":
 				this._emitBuiltinLen(call, targetWasmType);
 				return true;
@@ -1416,7 +1416,7 @@ export class BuiltinsEmitter {
 			if (targetFuncIdx !== null) {
 				const paramTypes = this.mod.getFuncParamTypes(func.name);
 				const paramGoTypes = this.mod.getFuncParamGoTypes(func.name);
-				if (call._multiForward) {
+				if (this.info?.isMultiForward(call)) {
 					// `f(g())`: g's results are f's arguments as they come.
 					this.emitExpr(args[0], null);
 					this.pushInstruction({ op: "call", funcIndex: targetFuncIdx });
@@ -1481,12 +1481,13 @@ export class BuiltinsEmitter {
 	// parameter. Only when g's callee evaluates no call, so f() still runs
 	// before anything else the call evaluates.
 	_splitForwardedArgs(call) {
-		if (!call._multiForward || call.args?.length !== 1) return null;
+		if (!this.info?.isMultiForward(call) || call.args?.length !== 1)
+			return null;
 		const inner = call.args[0];
 		const types = this.typeOf(inner)?.types;
 		if (!Array.isArray(types) || types.length === 0) return null;
-		const holders =
-			inner._fwdIface?.length === types.length ? inner._fwdIface : null;
+		const fwdIface = this.info?.fwdIfaceOf(inner);
+		const holders = fwdIface?.length === types.length ? fwdIface : null;
 		const isMethod =
 			call.func?.kind === "SelectorExpr" &&
 			this.typeOf(call.func.expr)?.kind !== "namespace";
@@ -1498,8 +1499,9 @@ export class BuiltinsEmitter {
 			holders ?? [],
 			"__fwdarg",
 		);
-		const copy = { ...call, args, _multiForward: false };
+		const copy = { ...call, args };
 		this.info?.copyNode(call, copy);
+		this.info?.setMultiForward(copy, false);
 		return this.setType(copy, this.typeOf(call));
 	}
 
@@ -1507,8 +1509,8 @@ export class BuiltinsEmitter {
 	// node per result (`call._fwdArgs`); f's results go into locals and the
 	// builtin is emitted over those operands.
 	_splitForwardedBuiltin(call) {
-		const operands = call._fwdArgs;
-		if (!call._multiForward || !operands) return null;
+		const operands = this.info?.fwdArgsOf(call);
+		if (!this.info?.isMultiForward(call) || !operands) return null;
 		const types = operands.map((o) => this.typeOf(o));
 		const args = this._spillForwardedResults(
 			call.args[0],
@@ -1516,8 +1518,9 @@ export class BuiltinsEmitter {
 			operands,
 			"__fwdbi",
 		);
-		const copy = { ...call, args, _multiForward: false };
+		const copy = { ...call, args };
 		this.info?.copyNode(call, copy);
+		this.info?.setMultiForward(copy, false);
 		return this.setType(copy, this.typeOf(call));
 	}
 
@@ -1532,9 +1535,12 @@ export class BuiltinsEmitter {
 		);
 		for (let i = locals.length - 1; i >= 0; i--)
 			this.pushInstruction({ op: "local.set", index: locals[i] });
-		return names.map((name, i) =>
-			this.setType({ ...(marks[i] ?? {}), kind: "Ident", name }, types[i]),
-		);
+		return names.map((name, i) => {
+			const id = { kind: "Ident", name };
+			const mark = marks[i];
+			if (mark) this.info?.copyNode(mark, id);
+			return this.setType(id, types[i]);
+		});
 	}
 
 	emitCallExpr(call, targetWasmType = null) {

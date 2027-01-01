@@ -132,7 +132,7 @@ function methodValueLit(sel, ctx, info) {
 		};
 		info?.setType(recvArg, recvType);
 	} else if (
-		sel._derefRecv &&
+		info?.isDerefRecv(sel) &&
 		!sel._typeParamRecv &&
 		recvType?.kind === "pointer"
 	) {
@@ -205,11 +205,11 @@ function typedNilReceiver(recv, recvType, info) {
 
 function rewriteMethods(node, isCallee, ctx, info) {
 	const nodeType = info?.typeOf(node);
-	if (node?.kind === "SelectorExpr" && node._isMethodExpr && nodeType)
+	if (node?.kind === "SelectorExpr" && info?.isMethodExpr(node) && nodeType)
 		return forwardingFuncLit(node, "recv$", info);
 	if (
 		node?.kind === "SelectorExpr" &&
-		node._isMethodValue &&
+		info?.isMethodValue(node) &&
 		nodeType?.kind === "func" &&
 		!isCallee
 	)
@@ -218,10 +218,10 @@ function rewriteMethods(node, isCallee, ctx, info) {
 	if (
 		node?.kind === "CallExpr" &&
 		node.func?.kind === "SelectorExpr" &&
-		node.func._isMethodExpr &&
+		info?.isMethodExpr(node.func) &&
 		funcType &&
 		node.args?.length > 0 &&
-		!node._multiForward
+		!info?.isMultiForward(node)
 	) {
 		const [recv, ...rest] = node.args;
 		const call = methodCall(

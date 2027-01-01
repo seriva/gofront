@@ -10,6 +10,10 @@ import { join } from "node:path";
 import { CodeGen } from "../../../src/backend/js/index.js";
 import { monomorphise } from "../../../src/backend/wasm/monomorph.js";
 import {
+	hasPanicNilUsage,
+	panicsWithNil,
+} from "../../../src/backend/wasm/prescan.js";
+import {
 	compileDir,
 	compileFiles,
 	compileWasm,
@@ -1141,6 +1145,218 @@ test("cloneAstValues clones AST-holding annotation values into seen", () => {
 	info.cloneAstValues(cloneAst, null); // no-op, never throws
 });
 
+section("Info — Family 4–6 resolution, call and forwarding annotation maps");
+
+// 01-prep/05 Task 1 pins one `Map` per Family 4–6 annotation behind Go-shaped
+// accessors.  Value annotations round-trip every value except `null` and
+// `undefined` (writes of those delete the entry, `0` survives — the binding
+// IDs `_decl` and `_recvDecl` can legitimately be `0`); boolean flags read
+// `false` when unset and their setters delete on falsy writes; the tri-state
+// `hasDefer` keeps `false` distinct from unset `undefined`.
+
+const valueAccessors46 = [
+	["setDecl", "declOf"],
+	["setDecls", "declsOf"],
+	["setRecvDecl", "recvDeclOf"],
+	["setResolvedName", "resolvedNameOf"],
+	["setStdName", "stdNameOf"],
+	["setBuiltinName", "builtinNameOf"],
+	["setMethodExprRecv", "methodExprRecvOf"],
+	["setFwdArgs", "fwdArgsOf"],
+	["setFwdIface", "fwdIfaceOf"],
+	["setNative", "nativeOf"],
+];
+
+const flagAccessors46 = [
+	["setImportedVar", "isImportedVar"],
+	["setImportBound", "isImportBound"],
+	["setBoxedImport", "isBoxedImport"],
+	["setBoundLocal", "isBoundLocal"],
+	["setNamespace", "isNamespace"],
+	["setNamesDeclType", "namesDeclType"],
+	["setNamesTypeParam", "namesTypeParam"],
+	["setShadowsGlobal", "shadowsGlobal"],
+	["setMethodValue", "isMethodValue"],
+	["setMethodExpr", "isMethodExpr"],
+	["setDerefRecv", "isDerefRecv"],
+	["setMultiForward", "isMultiForward"],
+];
+
+test("Family 4–6 value accessors round-trip by node identity", () => {
+	const info = new Info();
+	for (const [setter, getter] of valueAccessors46) {
+		const node = ident(`v-${getter}`);
+		const value = { kind: "Marker", name: getter };
+		assertEqual(
+			info[getter](node),
+			undefined,
+			`${getter}: unset reads undefined`,
+		);
+		info[setter](node, value);
+		assert(
+			info[getter](node) === value,
+			`${setter}/${getter} round-trips by identity`,
+		);
+		assertEqual(
+			info[getter](null),
+			undefined,
+			`${getter}: a null node reads undefined`,
+		);
+		info[setter](null, value); // no-op, never throws
+	}
+});
+
+test("Family 4–6 value accessors delete on null/undefined writes and preserve 0", () => {
+	const info = new Info();
+	for (const [setter, getter] of valueAccessors46) {
+		const node = ident(`d-${getter}`);
+		info[setter](node, intType);
+		info[setter](node, null);
+		assertEqual(
+			info[getter](node),
+			undefined,
+			`${setter}(null) deletes the entry`,
+		);
+		info[setter](node, intType);
+		info[setter](node, undefined);
+		assertEqual(
+			info[getter](node),
+			undefined,
+			`${setter}(undefined) deletes the entry`,
+		);
+	}
+	const d = ident("decl-id");
+	info.setDecl(d, 0);
+	assertEqual(info.declOf(d), 0, "setDecl(n, 0) preserves 0");
+	const r = ident("recv-decl-id");
+	info.setRecvDecl(r, 0);
+	assertEqual(info.recvDeclOf(r), 0, "setRecvDecl(n, 0) preserves 0");
+	info.setDecl(d, null);
+	info.setRecvDecl(r, null);
+	assertEqual(info.declOf(d), undefined, "setDecl(n, null) deletes the entry");
+	assertEqual(
+		info.recvDeclOf(r),
+		undefined,
+		"setRecvDecl(n, null) deletes the entry",
+	);
+});
+
+test("Family 4–6 flag accessors round-trip true and read false when unset", () => {
+	const info = new Info();
+	for (const [setter, getter] of flagAccessors46) {
+		const node = ident(`f-${getter}`);
+		assertEqual(info[getter](node), false, `${getter}: unset reads false`);
+		info[setter](node, true);
+		assertEqual(
+			info[getter](node),
+			true,
+			`${setter}/${getter} round-trips true`,
+		);
+		assertEqual(
+			info[getter](null),
+			false,
+			`${getter}: a null node reads false`,
+		);
+		info[setter](null, true); // no-op, never throws
+	}
+});
+
+test("Family 4–6 flag accessors delete on falsy writes", () => {
+	const info = new Info();
+	for (const [setter, getter] of flagAccessors46) {
+		const node = ident(`x-${getter}`);
+		info[setter](node, true);
+		info[setter](node, false);
+		assertEqual(
+			info[getter](node),
+			false,
+			`${setter}(false) deletes the entry`,
+		);
+		info[setter](node, true);
+		info[setter](node, undefined);
+		assertEqual(
+			info[getter](node),
+			false,
+			`${setter}(undefined) deletes the entry`,
+		);
+	}
+});
+
+test("hasDeferOf keeps true, false and unset distinct", () => {
+	const info = new Info();
+	const body = ident("defer-body");
+	assertEqual(info.hasDeferOf(body), undefined, "unset reads undefined");
+	info.setHasDefer(body, true);
+	assertEqual(info.hasDeferOf(body), true, "true round-trips");
+	info.setHasDefer(body, false);
+	assertEqual(
+		info.hasDeferOf(body),
+		false,
+		"false is stored, distinct from unset undefined",
+	);
+	info.setHasDefer(body, true);
+	info.setHasDefer(body, null);
+	assertEqual(
+		info.hasDeferOf(body),
+		undefined,
+		"setHasDefer(n, null) deletes the entry",
+	);
+	info.setHasDefer(body, false);
+	info.setHasDefer(body, undefined);
+	assertEqual(
+		info.hasDeferOf(body),
+		undefined,
+		"setHasDefer(n, undefined) deletes the entry",
+	);
+	assertEqual(info.hasDeferOf(null), undefined, "a null node reads undefined");
+	info.setHasDefer(null, true); // no-op, never throws
+});
+
+test("cloneWithRemap and mergeFrom cover the Family 4–6 maps", () => {
+	const info = new Info();
+	const orig = ident("orig");
+	const copy = ident("copy");
+	info.setDecl(orig, 3);
+	info.setStdName(orig, "Compare$$cmp");
+	info.setImportedVar(orig, true);
+	info.setHasDefer(orig, false);
+	const cloned = info.cloneWithRemap(new Map([[orig, copy]]));
+	assertEqual(cloned.declOf(copy), 3, "the clone remaps the decls map");
+	assertEqual(
+		cloned.stdNameOf(copy),
+		"Compare$$cmp",
+		"the clone remaps the stdNames map",
+	);
+	assertEqual(
+		cloned.isImportedVar(copy),
+		true,
+		"the clone remaps the importedVars flag map",
+	);
+	assertEqual(
+		cloned.hasDeferOf(copy),
+		false,
+		"the clone remaps the hasDefers tri-state map",
+	);
+	assertEqual(
+		cloned.declOf(orig),
+		undefined,
+		"the clone never answers the original key",
+	);
+	const merged = new Info();
+	merged.mergeFrom(info);
+	assertEqual(merged.declOf(orig), 3, "merge copies the decls map");
+	assertEqual(merged.isImportedVar(orig), true, "merge copies the flag map");
+	assertEqual(merged.hasDeferOf(orig), false, "merge copies the tri-state map");
+	const fresh = ident("fresh");
+	info.remapInPlace(new Map([[orig, fresh]]));
+	assertEqual(info.declOf(fresh), 3, "remapInPlace covers the decls map");
+	assertEqual(
+		info.hasDeferOf(fresh),
+		false,
+		"remapInPlace covers the tri-state map",
+	);
+});
+
 section("link seams — copyLinkPrograms, mergeFrom and identFromSelector");
 
 // The link copies every unit's programs with a per-unit `seen` and merges the
@@ -1295,6 +1511,7 @@ test("lowerStdlibRefs preserves Info entries on the replacement Ident", () => {
 		_type: intType,
 	};
 	info.setType(sel, intType);
+	info.setStdName(sel, "Compare$$cmp");
 	const call = { kind: "CallExpr", func: sel, args: [] };
 	lowerStdlibRefs(call, info);
 	assertEqual(call.func.kind, "Ident", "the selector becomes an Ident");
@@ -1764,4 +1981,120 @@ func main() { Id(1) }
 			sig,
 			"every forwarder answers its signature from monoChecker.info",
 		);
+});
+
+section("keepSideTables — WASM prescan panic and print helpers");
+
+test("compileWasm with keepSideTables matches plain bytes for panic and interface print forms", () => {
+	const cases = [
+		[
+			"panic-int",
+			"//gofront:target wasm\npackage main\nfunc Run() int { panic(42); return 1 }\n",
+		],
+		[
+			"panic-struct",
+			"//gofront:target wasm\npackage main\ntype S struct { A int }\nfunc Run() int { panic(S{A: 7}); return 1 }\n",
+		],
+		[
+			"panic-named-string",
+			'//gofront:target wasm\npackage main\ntype Tag string\nfunc Run() { panic(Tag("hi")) }\n',
+		],
+		[
+			"panic-error",
+			'//gofront:target wasm\npackage main\ntype E struct{}\nfunc (E) Error() string { return "e" }\nfunc Run() { var e error = E{}; panic(e) }\n',
+		],
+		[
+			"println-iface",
+			"//gofront:target wasm\npackage main\nfunc Run() { var a any = 42; println(a) }\n",
+		],
+		[
+			"print-iface",
+			"//gofront:target wasm\npackage main\nfunc Run() { var a any = 42; print(a) }\n",
+		],
+		[
+			"panic-nil",
+			"//gofront:target wasm\npackage main\nfunc Run() { panic(nil) }\n",
+		],
+		[
+			"panic-iface",
+			"//gofront:target wasm\npackage main\nfunc Run() { var a any; panic(a) }\n",
+		],
+		[
+			"defer-panic-and-print",
+			"//gofront:target wasm\npackage main\nfunc Run() { var a any = 7; defer println(a); defer panic(nil); defer panic(42) }\n",
+		],
+		[
+			"panic-plain-string-control",
+			'//gofront:target wasm\npackage main\nfunc Run() { panic("plain") }\n',
+		],
+		[
+			"shadowed-builtins-control",
+			"//gofront:target wasm\npackage main\nfunc panic(x int) int { return x }\nfunc println(x any) {}\nfunc Run() int { var a any = 1; println(a); return panic(2) }\n",
+		],
+	];
+
+	for (const [name, src] of cases) {
+		for (const boundary of [true, false]) {
+			const plain = compileWasm(src, { keepSideTables: false, boundary });
+			const kept = compileWasm(src, { keepSideTables: true, boundary });
+			assert(
+				plain.wasm instanceof Uint8Array,
+				`${name} (boundary=${boundary}) plain compiled`,
+			);
+			assert(
+				kept.wasm instanceof Uint8Array,
+				`${name} (boundary=${boundary}) keepSideTables compiled`,
+			);
+			assertEqual(
+				Buffer.from(kept.wasm).toString("hex"),
+				Buffer.from(plain.wasm).toString("hex"),
+				`${name} (boundary=${boundary}) keepSideTables is byte-identical to plain`,
+			);
+			assertEqual(
+				kept.facade,
+				plain.facade,
+				`${name} (boundary=${boundary}) boundary facade matches plain`,
+			);
+		}
+	}
+});
+
+test("panicsWithNil and hasPanicNilUsage prefer passed info over checker.info and fall back when omitted", () => {
+	const src = "package main\nfunc Run() { var a any; panic(a) }\n";
+	const ast = new Parser(
+		new Lexer(src, "main.go").tokenize(),
+		"main.go",
+		src,
+	).parse();
+	const checker = new TypeChecker();
+	checker.target = "wasm";
+	checker.pkgName = "main";
+	assertEqual(checker.check(ast).length, 0, "program type-checks");
+
+	const seen = new Map();
+	const cloned = cloneAst(ast, {}, seen);
+	const remappedInfo = checker.info.cloneWithRemap(seen);
+	const origCall = ast.decls[0].body.stmts[1].expr;
+	const clonedCall = cloned.decls[0].body.stmts[1].expr;
+
+	assertEqual(
+		panicsWithNil(clonedCall, checker, remappedInfo),
+		true,
+		"panicsWithNil reads remapped info for cloned call",
+	);
+	assertEqual(
+		hasPanicNilUsage([cloned], checker, remappedInfo),
+		true,
+		"hasPanicNilUsage reads remapped info for cloned program",
+	);
+	assertEqual(
+		panicsWithNil(origCall, checker),
+		true,
+		"panicsWithNil falls back to checker.info when info is omitted",
+	);
+	assertEqual(
+		hasPanicNilUsage([ast], checker),
+		true,
+		"hasPanicNilUsage falls back to checker.info when info is omitted",
+	);
 });

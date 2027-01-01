@@ -68,8 +68,8 @@ function derefsReceiver(node, name, safe) {
 // anything could skip the read: only the statements that always run first
 // count, up to the first branch, loop, return or rebinding of `name`. A
 // method that does so panics on a nil receiver either way.
-export function derefsReceiverFirst(stmts, name, safe) {
-	return receiverPrefix(stmts, name, safe) === "deref";
+export function derefsReceiverFirst(stmts, name, safe, info = null) {
+	return receiverPrefix(stmts, name, safe, info) === "deref";
 }
 
 // What one statement of a method body's unconditional prefix does with the
@@ -79,16 +79,17 @@ const binds = (lhs, name) =>
 	lhs.some((e) => e?.kind === "Ident" && e.name === name);
 const branches = (reads, ...parts) => (parts.some(reads) ? "deref" : "stop");
 const RECEIVER_STEP = {
-	Block: (s, _reads, name, safe) => receiverPrefix(s.stmts, name, safe),
+	Block: (s, _reads, name, safe, info) =>
+		receiverPrefix(s.stmts, name, safe, info),
 	IfStmt: (s, reads) => branches(reads, s.init, s.cond),
 	ForStmt: (s, reads) => branches(reads, s.init, s.cond),
 	SwitchStmt: (s, reads) => branches(reads, s.init, s.tag),
 	TypeSwitchStmt: (s, reads) => branches(reads, s.init, s.expr),
 	ReturnStmt: (s, reads) => branches(reads, s.values),
-	ExprStmt: (s, reads) => {
+	ExprStmt: (s, reads, _name, _safe, info) => {
 		if (reads(s.expr)) return "deref";
 		const panics =
-			s.expr?.kind === "CallExpr" && s.expr._builtinName === "panic";
+			s.expr?.kind === "CallExpr" && info?.builtinNameOf(s.expr) === "panic";
 		return panics ? "stop" : "next";
 	},
 	DefineStmt: (s, reads, name) => {
@@ -107,11 +108,11 @@ RECEIVER_STEP.AssignStmt = RECEIVER_STEP.DefineStmt;
 
 // "deref" when the unconditional prefix of `stmts` reads through the
 // receiver, "stop" when something may skip the rest, else "next".
-function receiverPrefix(stmts, name, safe) {
+function receiverPrefix(stmts, name, safe, info = null) {
 	const reads = (n) => derefsReceiver(n, name, safe);
 	for (const s of stmts ?? []) {
 		const step = RECEIVER_STEP[s?.kind];
-		const r = step ? step(s, reads, name, safe) : "stop";
+		const r = step ? step(s, reads, name, safe, info) : "stop";
 		if (r !== "next") return r;
 	}
 	return "next";
@@ -1326,7 +1327,10 @@ export const expressionGenMethods = {
 						this._typeOf(e)?.kind === "typeParam")
 				);
 			case "SelectorExpr":
-				return !e._isMethodValue && !e._isMethodExpr;
+				return (
+					!this.info?.isMethodValue(this._infoNode(e)) &&
+					!this.info?.isMethodExpr(this._infoNode(e))
+				);
 			case "IndexExpr":
 				return true;
 			case "UnaryExpr":
@@ -1521,16 +1525,25 @@ export const expressionGenMethods = {
 		const ns = this._typeOf(expr.expr);
 		if (expr.expr?.kind !== "Ident" || ns?.kind !== "namespace") return false;
 		if (ns._dtsType || ns._target !== "wasm") return false;
-		if (ns._kinds?.get(expr._stdName ?? expr.field) !== "var") return false;
+		if (
+			ns._kinds?.get(
+				this.info?.stdNameOf(this._infoNode(expr)) ?? expr.field,
+			) !== "var"
+		)
+			return false;
 		return namedBase(this._typeOf(expr), this.checker)?.kind !== "shared";
 	},
 
 	_wasmFacadeVarExpr(expr) {
-		return `__gfw_vars.${expr._stdName ?? expr.field}`;
+		return `__gfw_vars.${this.info?.stdNameOf(this._infoNode(expr)) ?? expr.field}`;
 	},
 
 	_importedBoxRead(expr, name) {
-		if (!expr._boxedImport || this._nodeFlag("addressOf", expr)) return name;
+		if (
+			!this.info?.isBoxedImport(this._infoNode(expr)) ||
+			this._nodeFlag("addressOf", expr)
+		)
+			return name;
 		return `${name}.value`;
 	},
 
@@ -1539,11 +1552,12 @@ export const expressionGenMethods = {
 	_genImportedVarPointer(expr) {
 		let node = expr.operand;
 		while (node?.kind === "ParenExpr") node = node.expr;
-		if (expr.op !== "&" || !node?._importedVar) return null;
+		if (expr.op !== "&" || !this.info?.isImportedVar(this._infoNode(node)))
+			return null;
 		// A struct pointer is the struct object itself.
 		if (this._isStructType(this._typeOf(node))) return null;
 		// The declaring package boxes the variable: its box is the pointer.
-		if (node._boxedImport)
+		if (this.info?.isBoxedImport(this._infoNode(node)))
 			return this._withNodeFlag("addressOf", node, () => this.genExpr(node));
 		const ref = this.genExpr(node);
 		this.useHelper("pkgvars");
@@ -1715,7 +1729,8 @@ export const expressionGenMethods = {
 		// accessor, so reads and writes reach the module (not the snapshot).
 		if (this._isWasmFacadeVar(expr)) return this._wasmFacadeVarExpr(expr);
 		// Go-source stdlib member: bundled under its mangled top-level name.
-		if (expr._stdName) {
+		const stdName = this.info?.stdNameOf(this._infoNode(expr));
+		if (stdName) {
 			// An untyped constant used as an int64 operand: its declaration
 			// holds a Number, so emit the exact BigInt (as for an Ident).
 			const cv = this.info?.constOf(this._infoNode(expr));
@@ -1725,9 +1740,10 @@ export const expressionGenMethods = {
 				cv
 					? this._gen64BitFoldedConst(expr, cv)
 					: null;
-			return this._importedBoxRead(expr, lit64 ?? expr._stdName);
+			return this._importedBoxRead(expr, lit64 ?? stdName);
 		}
-		if (expr._isMethodExpr) return this._genMethodExprValue(expr);
+		if (this.info?.isMethodExpr(this._infoNode(expr)))
+			return this._genMethodExprValue(expr);
 		const namedValue = this._genNamedMethodValue(expr);
 		if (namedValue !== undefined) return namedValue;
 		if (expr.expr.kind === "Ident") {
@@ -1751,7 +1767,10 @@ export const expressionGenMethods = {
 		const sel = `${base}${this._promotedPath(expr)}.${this._jsMemberName(expr)}`;
 		if (this._isHostMethodValue(expr))
 			return this._genHostMethodValue(sel, base);
-		if (expr._isMethodValue && !this._nodeFlag("callee", expr)) {
+		if (
+			this.info?.isMethodValue(this._infoNode(expr)) &&
+			!this._nodeFlag("callee", expr)
+		) {
 			// A value receiver is copied when the method value is evaluated.
 			const t = this._typeOf(expr.expr);
 			if (t?.kind === "typeParam") {
@@ -1832,7 +1851,11 @@ export const expressionGenMethods = {
 	// passes through to reach a promoted field, or null for a direct field,
 	// a method or a package member.
 	_promotedFields(expr) {
-		if (expr._isMethodValue || expr._isMethodExpr) return null;
+		if (
+			this.info?.isMethodValue(this._infoNode(expr)) ||
+			this.info?.isMethodExpr(this._infoNode(expr))
+		)
+			return null;
 		let t = this._typeOf(expr.expr);
 		// A defined pointer type (`type PO *Outer`) reaches the same fields.
 		const ptr = namedBase(t);
@@ -1995,7 +2018,7 @@ export const expressionGenMethods = {
 					: this.checker?.types.get(expr.expr?.name);
 			return { cls: namedExpr.cls, type: t, deref: false };
 		}
-		const rt = expr._methodExprRecv;
+		const rt = this.info?.methodExprRecvOf(this._infoNode(expr));
 		if (rt?.kind !== "pointer") return null;
 		const info = this._namedBoxInfo(rt.base);
 		const method = info?.methods.get(expr.field);
@@ -2037,7 +2060,7 @@ export const expressionGenMethods = {
 				? `((...__a) => ${named.cls}.$${expr.field}(${tzPrefix}...__a))`
 				: `${named.cls}.$${expr.field}`;
 		}
-		const rt = expr._methodExprRecv;
+		const rt = this.info?.methodExprRecvOf(this._infoNode(expr));
 		const protoCls = this._ptrMethodProtoClass(rt, expr.field);
 		if (protoCls) {
 			this.useHelper("nilCall");
@@ -2062,7 +2085,10 @@ export const expressionGenMethods = {
 
 	// `x.M` used as a value: binds the receiver now, as Go does.
 	_genNamedMethodValue(expr) {
-		if (!expr._isMethodValue || this._nodeFlag("callee", expr))
+		if (
+			!this.info?.isMethodValue(this._infoNode(expr)) ||
+			this._nodeFlag("callee", expr)
+		)
 			return undefined;
 		const target = this._namedMethodTarget(expr);
 		if (!target) return undefined;
@@ -2096,7 +2122,7 @@ export const expressionGenMethods = {
 
 	_genNamedMethodCall(expr) {
 		const sel = expr.func;
-		if (sel._isMethodExpr) {
+		if (this.info?.isMethodExpr(this._infoNode(sel))) {
 			const info = this._namedMethodExprInfo(sel);
 			if (!info) return undefined;
 			const t =
@@ -2131,7 +2157,7 @@ export const expressionGenMethods = {
 	},
 
 	_genCallArgs(expr) {
-		if (expr._multiForward) return `...${this.genExpr(expr.args[0])}`;
+		if (this._isMultiForward(expr)) return `...${this.genExpr(expr.args[0])}`;
 		return this._genCallArgList(expr).join(", ");
 	},
 
@@ -2161,12 +2187,14 @@ export const expressionGenMethods = {
 	// registry, or null (declined, natives off, spread arguments) to call the
 	// Go body.
 	_genNativeCall(expr) {
-		if (!this.natives || !expr._native) return null;
-		if (expr._multiForward || expr.args.some((a) => a._spread)) return null;
+		const native = this.info?.nativeOf(this._infoNode(expr));
+		if (!this.natives || !native) return null;
+		if (this._isMultiForward(expr) || expr.args.some((a) => a._spread))
+			return null;
 		const typeArgs =
 			this._typeArgsOf(expr) ?? this._typeArgsOf(expr.func) ?? [];
-		const js = jsNativeCall(expr._native, this._genCallArgList(expr), typeArgs);
-		const helpers = js !== null ? NATIVE_HELPERS.get(expr._native) : undefined;
+		const js = jsNativeCall(native, this._genCallArgList(expr), typeArgs);
+		const helpers = js !== null ? NATIVE_HELPERS.get(native) : undefined;
 		if (helpers !== undefined)
 			for (const h of [].concat(helpers)) this.useHelper(h);
 		return js;
@@ -2177,7 +2205,10 @@ export const expressionGenMethods = {
 	// nil slice spreads to no operands as it does in Go.
 	_genSpreadArg(call, arg) {
 		const js = this.genExpr(arg);
-		if (!call.func._stdName && this._calleeIsGoVariadic(call))
+		if (
+			!this.info?.stdNameOf(this._infoNode(call.func)) &&
+			this._calleeIsGoVariadic(call)
+		)
 			return `{ __sp: ${js} }`;
 		return `...(${js} ?? [])`;
 	},
@@ -2200,7 +2231,8 @@ export const expressionGenMethods = {
 				!!this._typeOf(f).variadic
 			);
 		}
-		if (f.kind !== "SelectorExpr" || f._isMethodExpr) return false;
+		if (f.kind !== "SelectorExpr" || this.info?.isMethodExpr(this._infoNode(f)))
+			return false;
 		const recv = this._resolveRecvName(this._typeOf(f.expr));
 		return !!recv && !!this.variadicFns?.has(`${recv}.${f.field}`);
 	},
@@ -2263,7 +2295,7 @@ export const expressionGenMethods = {
 		const sel = expr.func;
 		if (
 			sel?.kind !== "SelectorExpr" ||
-			sel._isMethodExpr ||
+			this.info?.isMethodExpr(this._infoNode(sel)) ||
 			this._typeOf(sel)?._ptrRecv !== false ||
 			sel.expr._recvCopy
 		)
@@ -2404,8 +2436,11 @@ export const expressionGenMethods = {
 		if (f.kind !== "SelectorExpr") return null;
 		// A method expression (`T.fw`, `(*T).fw`) names the method on its
 		// receiver type directly.
-		const b = f._isMethodExpr
-			? this._methodBodyOn(f._methodExprRecv, f.field)
+		const b = this.info?.isMethodExpr(this._infoNode(f))
+			? this._methodBodyOn(
+					this.info?.methodExprRecvOf(this._infoNode(f)),
+					f.field,
+				)
 			: this._methodBodyOn(this._typeOf(f.expr), f.field);
 		if (b) return [b];
 		// A bundled local package's member: its body is declared where the
@@ -2570,7 +2605,7 @@ export const expressionGenMethods = {
 		const sel = node.func;
 		if (
 			sel?.kind === "SelectorExpr" &&
-			!sel._isMethodExpr &&
+			!this.info?.isMethodExpr(this._infoNode(sel)) &&
 			this._typeOf(sel)?._ptrRecv === true &&
 			this._lhsWritesSliceElem([sel.expr], key)
 		)
@@ -2663,7 +2698,7 @@ export const expressionGenMethods = {
 		let f = func;
 		while (f?.kind === "ParenExpr") f = f.expr;
 		if (f?.kind !== "SelectorExpr") return true;
-		if (f._stdName) return false;
+		if (this.info?.stdNameOf(this._infoNode(f))) return false;
 		const ns = this._typeOf(f.expr);
 		if (ns?.kind === "namespace" && this._isBundledQualifier(f.expr)) {
 			const body = this._importedMemberBody(ns, f.field);
@@ -2683,7 +2718,8 @@ export const expressionGenMethods = {
 		if (this._typeOf(f)?._hostFunc === true) return true;
 		if (f.kind === "Ident")
 			return BROWSER_GLOBALS.has(f.name) && !this.variadicFns?.has(f.name);
-		if (f.kind !== "SelectorExpr" || f._isMethodExpr) return false;
+		if (f.kind !== "SelectorExpr" || this.info?.isMethodExpr(this._infoNode(f)))
+			return false;
 		return this._typeOf(f.expr)?._dtsType === true;
 	},
 
@@ -2691,13 +2727,18 @@ export const expressionGenMethods = {
 		if (this._isStructPointerType(this._typeOf(expr.expr))) {
 			// Strict mode: a field of a nil struct pointer panics as in Go.
 			const recv =
-				this.strict && !expr._isMethodValue && !expr._nonNil
+				this.strict &&
+				!this.info?.isMethodValue(this._infoNode(expr)) &&
+				!expr._nonNil
 					? this._genNilChecked(base)
 					: base;
 			const sel = `${recv}${this._promotedPath(expr)}.${jsMemberName(expr.field)}`;
-			if (expr._isMethodValue && !this._nodeFlag("callee", expr)) {
+			if (
+				this.info?.isMethodValue(this._infoNode(expr)) &&
+				!this._nodeFlag("callee", expr)
+			) {
 				// `p.M` with a value receiver binds a copy of `*p` now.
-				if (expr._derefRecv) {
+				if (this.info?.isDerefRecv(this._infoNode(expr))) {
 					const copy = this._withAnonMethods(
 						this._typeOf(expr.expr).base,
 						this._cloneJs(
@@ -2722,7 +2763,10 @@ export const expressionGenMethods = {
 			return sel;
 		}
 		const sel = `${base}.value.${jsMemberName(expr.field)}`;
-		if (expr._isMethodValue && !this._nodeFlag("callee", expr))
+		if (
+			this.info?.isMethodValue(this._infoNode(expr)) &&
+			!this._nodeFlag("callee", expr)
+		)
 			return `${sel}.bind(${base}.value)`;
 		return sel;
 	},
@@ -3255,15 +3299,16 @@ export const expressionGenMethods = {
 	// results as those operands.
 	_genForwardedBuiltin(expr) {
 		this._fwdBuiltinCounter = (this._fwdBuiltinCounter ?? 0) + 1;
-		const args = expr._fwdArgs.map((o, i) =>
+		const fwdArgs = this.info?.fwdArgsOf(this._infoNode(expr));
+		const args = fwdArgs.map((o, i) =>
 			this._derive(o, {
 				kind: "Ident",
 				name: `__fwdbi$${this._fwdBuiltinCounter}$${i}`,
 			}),
 		);
-		const body = this.genCall(
-			this._derive(expr, { args, _multiForward: false }),
-		);
+		const derived = this._derive(expr, { args });
+		this._localMultiForward.set(derived, false);
+		const body = this.genCall(derived);
 		const names = args.map((a) => a.name).join(", ");
 		return `((${names}) => (${body}))(...${this.genExpr(expr.args[0])})`;
 	},
@@ -3281,7 +3326,10 @@ export const expressionGenMethods = {
 		const funcExpr =
 			expr.func.kind === "InstantiationExpr" ? expr.func.expr : expr.func;
 		if (funcExpr.kind === "Ident") {
-			const builtin = this._genBuiltinIdent(expr._builtinName, expr);
+			const builtin = this._genBuiltinIdent(
+				this.info?.builtinNameOf(this._infoNode(expr)),
+				expr,
+			);
 			if (builtin !== undefined) return builtin;
 		}
 
@@ -3352,7 +3400,11 @@ export const expressionGenMethods = {
 	// its own class, so call S's prototype method on it.
 	_convertedPointerMethodCall(expr) {
 		const sel = expr.func;
-		if (sel?.kind !== "SelectorExpr" || sel._isMethodExpr) return null;
+		if (
+			sel?.kind !== "SelectorExpr" ||
+			this.info?.isMethodExpr(this._infoNode(sel))
+		)
+			return null;
 		let recv = sel.expr;
 		while (recv?.kind === "ParenExpr") recv = recv.expr;
 		if (this.info?.isTypeConversion(this._infoNode(recv)) !== true) return null;
@@ -3383,7 +3435,11 @@ export const expressionGenMethods = {
 	// The class of a pointer-receiver struct method that accepts a nil receiver
 	// when `func` selects it on a pointer of exactly that struct, else null.
 	_nilSafeMethodClass(func) {
-		if (func?.kind !== "SelectorExpr" || func._isMethodExpr) return null;
+		if (
+			func?.kind !== "SelectorExpr" ||
+			this.info?.isMethodExpr(this._infoNode(func))
+		)
+			return null;
 		const t = this._typeOf(func.expr);
 		if (t?.kind !== "pointer" || t.base?.kind !== "named") return null;
 		// An instance of a generic struct (`Gen[int]`) shares its class.
@@ -3437,7 +3493,11 @@ export const expressionGenMethods = {
 	},
 
 	_isErrorMethodCall(expr) {
-		if (expr.func.field !== "Error" || expr.func._isMethodExpr) return false;
+		if (
+			expr.func.field !== "Error" ||
+			this.info?.isMethodExpr(this._infoNode(expr.func))
+		)
+			return false;
 		return this._isErrorType(this._typeOf(expr.func.expr));
 	},
 
@@ -3526,7 +3586,7 @@ export const expressionGenMethods = {
 	_genStrictInterfaceCall(expr, recvType) {
 		if (
 			!this.strict ||
-			expr.func._isMethodExpr ||
+			this.info?.isMethodExpr(this._infoNode(expr.func)) ||
 			!this._isInterfaceType(recvType)
 		)
 			return undefined;
@@ -3628,7 +3688,10 @@ export const expressionGenMethods = {
 	},
 
 	_genBuiltinIdent(name, expr) {
-		if (expr._fwdArgs && expr._multiForward)
+		if (
+			this.info?.fwdArgsOf(this._infoNode(expr)) &&
+			this._isMultiForward(expr)
+		)
 			return this._genForwardedBuiltin(expr);
 		const gen = BUILTIN_GEN[name];
 		return gen ? gen(this, expr) : undefined;
@@ -4449,8 +4512,10 @@ export const expressionGenMethods = {
 
 	getTypeName(typeNode) {
 		if (!typeNode) return null;
-		if (typeNode._resolvedName) return typeNode._resolvedName;
-		if (typeNode._stdName) return typeNode._stdName;
+		const resolved = this.info?.resolvedNameOf(this._infoNode(typeNode));
+		if (resolved) return resolved;
+		const stdName = this.info?.stdNameOf(this._infoNode(typeNode));
+		if (stdName) return stdName;
 		if (typeNode.kind === "TypeName")
 			return this._aliasTarget(this._dequalify(typeNode.name));
 		if (typeNode.kind === "GenericTypeName") return typeNode.name;
@@ -4515,7 +4580,9 @@ export const expressionGenMethods = {
 	// zero value is a mutable struct object, which is its own pointer when
 	// erased; maps are empty or frozen, and complex numbers are frozen).
 	_boxedTypeParamCond(ref) {
-		const tpName = this._boxedTypeParams?.get(ref?._decl ?? ref?.name ?? ref);
+		const tpName = this._boxedTypeParams?.get(
+			this._declOf(ref) ?? ref?.name ?? ref,
+		);
 		if (!tpName || !this._typeParamZeroFactory(tpName)) return null;
 		return this._typeParamIsStructJs(tpName);
 	},
@@ -4954,7 +5021,9 @@ export const expressionGenMethods = {
 		if (!baseTypeArgs) return null;
 		// A generic alias is the type it stands for, not a class of its own.
 		if (this.checker?.types.get(base.name)?._generic?.isAlias) return null;
-		const cls = base._resolvedName ?? this._dequalify(base.name);
+		const cls =
+			this.info?.resolvedNameOf(this._infoNode(base)) ??
+			this._dequalify(base.name);
 		const isStruct = this.structNames.has(cls);
 		const namedInfo = !isStruct
 			? this._namedBoxInfo(this.checker?.types.get(base.name))

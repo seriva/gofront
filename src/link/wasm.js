@@ -338,7 +338,6 @@ const CONSUMED_REF_TAGS = new Set([
 	"kind",
 	"expr",
 	"field",
-	"_stdName",
 	"_genEntry",
 	"_jsonStream",
 ]);
@@ -349,6 +348,10 @@ function identFromSelector(sel, name, info = null) {
 		if (!CONSUMED_REF_TAGS.has(key)) id[key] = sel[key];
 	// The side tables keyed by the selector answer the replacement too.
 	info?.copyNode(sel, id);
+	// `_stdName` is consumed above: the replacement names its member directly,
+	// so it must not inherit the selector's stale std name (readers of the side
+	// tables would resolve a name the node no longer stands for).
+	info?.setStdName(id, null);
 	return id;
 }
 
@@ -499,14 +502,17 @@ function lowerRefs(node, info) {
 		for (let i = 0; i < node.length; i++) node[i] = lowerRefs(node[i], info);
 		return node;
 	}
-	// A generated entry replaces the stdlib declaration the checker resolved
-	// (errors.As) the call to.
-	if (node._genEntry && node._stdName) delete node._stdName;
-	if (node._stdName) {
-		if (node.kind === "SelectorExpr")
-			return identFromSelector(node, node._stdName, info);
-		node.name = node._stdName;
-		delete node._stdName;
+	const stdName = info?.stdNameOf(node);
+	if (stdName) {
+		info.setStdName(node, null);
+		if (node._genEntry) {
+			// A generated entry replaces the stdlib declaration the checker
+			// resolved (errors.As) the call to: the name below takes over.
+		} else if (node.kind === "SelectorExpr") {
+			return identFromSelector(node, stdName, info);
+		} else {
+			node.name = stdName;
+		}
 	}
 	if (node.kind === "CallExpr" && node.func?._jsonStream) {
 		node.args.unshift(node.func.expr);

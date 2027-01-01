@@ -1,7 +1,8 @@
 # JS Side Tables — Part 3B: Resolution, Call & Forwarding Annotations — Design Plan
 
 **Version:** v3.0.0  
-**Status:** Draft  
+**Status:** Completed (2027-01-01)  
+**Base branch:** main  
 **Related:** Follows [04-js-checker-const-generic-and-typeref-annotations-plan.md](04-js-checker-const-generic-and-typeref-annotations-plan.md) (Part 3A: Families 1–3). Second of three sequential annotation plans sized at ≤6–7 symbols per task: this plan migrates Families 4–6 (`23` downstream checker annotations: decl/import resolution `7` incl. `_recvDecl`, scope/ident resolution `6`, call/method/builtin `5`, forwarding/native/defer `5`); [06-js-checker-iface-stmt-and-internal-annotations-plan.md](06-js-checker-iface-stmt-and-internal-annotations-plan.md) migrates Families 7–8 (`25` annotations) and `13` internal maps. Prerequisite for [06-js-checker-iface-stmt-and-internal-annotations-plan.md](06-js-checker-iface-stmt-and-internal-annotations-plan.md), [07-js-checker-structural-decls-and-literals-plan.md](07-js-checker-structural-decls-and-literals-plan.md), [08-js-checker-structural-exprs-and-freeze-plan.md](08-js-checker-structural-exprs-and-freeze-plan.md), [09-js-lowering-and-backend-side-tables-plan.md](09-js-lowering-and-backend-side-tables-plan.md), and [01-checker-constants-scopes-and-operators-plan.md](../03-checker/01-checker-constants-scopes-and-operators-plan.md). **Model tier:** Frontier.  
 **Release note:** Internal restructuring of the JS typechecker with no change in behaviour or output.  
 
@@ -73,7 +74,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
 
 ## Implementation Tasks
 
-- [ ] Task 1: Add Family 4–6 `Map`s and camelCase accessors (`23` names) to `src/typechecker/info.js`
+- [x] Task 1: Add Family 4–6 `Map`s and camelCase accessors (`23` names) to `src/typechecker/info.js`
   - Files: `src/typechecker/info.js`, `test/unit/compiler/side-tables-json.test.js`
   - Spec:
     - Add the `23` `Map` fields and accessors (value getters return `node ? this.<map>.get(node) : undefined`, value setters delete on `v === null || v === undefined` preserving `0`; boolean flag getters return `Boolean(node && this.<map>.get(node))` and setters delete when `!v`; `hasDefers` preserves tri-state `true` / `false` / `undefined`):
@@ -84,7 +85,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Update the top-of-file JSDoc mapping table in `src/typechecker/info.js` to list `_recvDecl` → `recvDecls` alongside `_decl`. Do not modify callers in this task.
   - Test: `test/unit/compiler/side-tables-json.test.js` — round-trip value, boolean, and tri-state `hasDeferOf` (`true` / `false` / `undefined`) accessors across Families 4–6, `0` preservation (`setDecl(n, 0)`, `setRecvDecl(n, 0)`), `null`/`undefined`/`false` deletion, `cloneWithRemap`, and `mergeFrom`
   - Done when: `node test/unit/run.js compiler/side-tables-json.test.js` and `npm run check` pass
-- [ ] Task 2: Family 4A (`7` decl/import names incl. `_recvDecl`) — dual-write in `src/typechecker/`, wire `CodeGen._typeInfo`/`boxKey`, and migrate checker + `src/lower/`
+- [x] Task 2: Family 4A (`7` decl/import names incl. `_recvDecl`) — dual-write in `src/typechecker/`, wire `CodeGen._typeInfo`/`boxKey`, and migrate checker + `src/lower/`
   - Files: `src/typechecker/expressions.js`, `src/typechecker/index.js`, `src/typechecker/resolve.js`, `src/typechecker/statements.js`, `src/lower/boxing.js`, `src/lower/functions.js`, `src/lower/reachability.js`, `src/backend/js/index.js`, `test/unit/compiler/lower.test.js`
   - Spec:
     - Dual-write all `17` checker AST writes into `this.info` alongside temporary AST writes (dropped in Task 10):
@@ -106,7 +107,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `grep -hvE '^\s*(//|\*)' src/typechecker/expressions.js src/typechecker/index.js src/typechecker/resolve.js src/typechecker/statements.js | sed 's|//.*||' | grep -vE '\b(this\._importBound|(funcType|prev)\._decl)\b' | grep -oE '\._(decl|decls|recvDecl|resolvedName|stdName|importedVar|importBound)\b(\[[^]]+\])?(\s*=[^=])?' | grep -cvE '=\s*[^=]|=$'` drops `1 → 0`.
   - Test: `node test/unit/run.js compiler/lower.test.js`, `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`, and run both count checks above
   - Done when: both count checks print `0` and tests, snapshot, and `npm run check` pass
-- [ ] Task 3: Family 4A (`7` decl/import names incl. `_recvDecl`) — migrate `src/backend/js/`, `src/link/wasm.js`, and `test/unit/compiler/link.test.js`
+- [x] Task 3: Family 4A (`7` decl/import names incl. `_recvDecl`) — migrate `src/backend/js/`, `src/link/wasm.js`, and `test/unit/compiler/link.test.js`
   - Files: `src/backend/js/expressions.js`, `src/backend/js/index.js`, `src/backend/js/stdlib/index.js`, `src/link/wasm.js`, `test/unit/compiler/link.test.js`
   - Spec:
     - Migrate `src/backend/js/` (`25` AST reads + `7` synthetic `_decl:` removals = `32` sites; `src/backend/js/type-info.js` has `0` AST refs — leave its `m._decl` untouched):
@@ -122,7 +123,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `grep -hvE '^\s*(//|\*)' src/link/wasm.js | sed 's|//.*||' | grep -v 'delete node\._stdName' | grep -oE '\._stdName\b' | wc -l` drops `3 → 0` (leaving only temporary `delete node._stdName` + `"_stdName"` in `CONSUMED_REF_TAGS` for Task 10).
   - Test: `node test/unit/run.js compiler/link.test.js`, `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`, and run both count checks above
   - Done when: both count checks print `0` and tests, snapshot, and `npm run check` pass
-- [ ] Task 4: Family 4B (`6` scope/ident names) — dual-write & migrate all `9` files (`10` writes + `18` reads + `KEPT_CLONE_KEYS`)
+- [x] Task 4: Family 4B (`6` scope/ident names) — dual-write & migrate all `9` files (`10` writes + `18` reads + `KEPT_CLONE_KEYS`)
   - Files: `src/typechecker/expressions.js`, `src/typechecker/resolve.js`, `src/lower/assign-order.js`, `src/backend/js/expressions.js`, `src/backend/js/index.js`, `src/backend/js/statements.js`, `src/backend/wasm/emit.js`, `src/backend/wasm/emit-stmts.js`, `src/backend/wasm/monomorph.js`
   - Spec:
     - Dual-write all `10` checker writes of `_boxedImport`, `_boundLocal`, `_isNamespace`, `_namesDeclType`, `_namesTypeParam`, and `_shadowsGlobal` (`expressions.js` 5, `resolve.js` 5 — note `resolve.js:2524` `setBoxedImport(node, Boolean(base._boxed?.has(field)))`) into `this.info` alongside temporary AST writes (dropped in Task 10).
@@ -136,7 +137,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -rhvE '^\s*(//|\*)' src/lower/ src/backend/ | sed 's|//.*||' | grep -oE '\._(boxedImport|boundLocal|isNamespace|namesDeclType|namesTypeParam|shadowsGlobal)\b|"_namesTypeParam"' | wc -l` drops `19 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` in `src/lower/` and `src/backend/`, and snapshot + `npm run check` pass
-- [ ] Task 5: Family 5 (`5` call/method/builtin names) — dual-write in `src/typechecker/`, wire `CodeGen._typeInfo` & `normalizeDeferStmt` spreads, and migrate checker + `src/lower/`
+- [x] Task 5: Family 5 (`5` call/method/builtin names) — dual-write in `src/typechecker/`, wire `CodeGen._typeInfo` & `normalizeDeferStmt` spreads, and migrate checker + `src/lower/`
   - Files: `src/typechecker/expressions.js`, `src/typechecker/index.js`, `src/typechecker/statements.js`, `src/typechecker/termination.js`, `src/lower/assign-order.js`, `src/lower/functions.js`, `src/lower/json-codecs.js`, `src/lower/ownership.js`, `src/backend/js/index.js`, `src/backend/js/statements.js`, `test/unit/compiler/lower.test.js`
   - Spec:
     - Dual-write all `7` checker writes of `_builtinName`, `_isMethodValue`, `_isMethodExpr`, `_methodExprRecv`, and `_derefRecv` (`expressions.js` 7) into `this.info` alongside temporary AST writes (dropped in Task 10), and migrate all `8` checker reads (`expressions.js` 4, `index.js` 1, `statements.js` 2, `termination.js` 1) to `this.info`.
@@ -152,7 +153,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `grep -hvE '^\s*(//|\*)' src/typechecker/expressions.js src/typechecker/index.js src/typechecker/statements.js | sed 's|//.*||' | grep -oE '\._(builtinName|isMethodValue|isMethodExpr|methodExprRecv|derefRecv)\b(\s*=[^=])?' | grep -cvE '=\s*[^=]|=$'` drops `7 → 0`.
   - Test: `node test/unit/run.js compiler/lower.test.js`, `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`, and run both count checks above
   - Done when: both count checks print `0` and tests, snapshot, and `npm run check` pass
-- [ ] Task 6: Family 5 (`5` call/method/builtin names) — migrate `src/backend/js/` (`42` reads + standalone helpers)
+- [x] Task 6: Family 5 (`5` call/method/builtin names) — migrate `src/backend/js/` (`42` reads + standalone helpers)
   - Files: `src/backend/js/expressions.js`, `src/backend/js/index.js`, `src/backend/js/statements.js`, `src/backend/js/type-info.js`
   - Spec:
     - Replace all `42` AST reads of `_builtinName`, `_isMethodValue`, `_isMethodExpr`, `_methodExprRecv`, and `_derefRecv` across `src/backend/js/` via `this.info?.<getter>(this._infoNode(...))`:
@@ -163,7 +164,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -rhvE '^\s*(//|\*)' src/backend/js/ | sed 's|//.*||' | grep -oE '\._(builtinName|isMethodValue|isMethodExpr|methodExprRecv|derefRecv)\b' | wc -l` drops `42 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` in `src/backend/js/` and snapshot + `npm run check` pass
-- [ ] Task 7: Family 5 (`5` call/method/builtin names) — migrate `src/backend/wasm/` (`23` reads + `KEPT_CLONE_KEYS`)
+- [x] Task 7: Family 5 (`5` call/method/builtin names) — migrate `src/backend/wasm/` (`23` reads + `KEPT_CLONE_KEYS`)
   - Files: `src/backend/wasm/emit-builtins.js`, `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/emit-stmts.js`, `src/backend/wasm/index.js`, `src/backend/wasm/method-expr.js`, `src/backend/wasm/monomorph.js`, `src/backend/wasm/prescan.js`
   - Spec:
     - Replace all `23` AST reads + `1` `KEPT_CLONE_KEYS` entry across these `7` WASM files:
@@ -171,11 +172,11 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `index.js` (`4`R in `_panicsWithValue`, `_panicsCrossingValue`, `_printsInterfaceArg`): read via `checker.info.builtinNameOf(node)`.
       - `prescan.js` (`4`R): `panicsWithNil` reads `checker.info.builtinNameOf(node)`; `_scanImportsInBody` (`3`R) reads `mod.info?.builtinNameOf(node) ?? mod.checker?.info?.builtinNameOf(node)`.
       - `method-expr.js` (`4`R): read `info?.isDerefRecv(sel)`, `info?.isMethodExpr(...)`, and `info?.isMethodValue(node)` (using `info` threaded into `desugarMethodExprs(node, info = null)` in `01-prep/03` Task 7).
-      - `monomorph.js` (`2`R + `KEPT_CLONE_KEYS`): in `cloneAstNode`, read `workingInfo?.isMethodValue(node)` for `_typeParamRecv` and copy `if (workingInfo?.isMethodExpr(node)) workingInfo.setIsMethodExpr(copy, true);`; in `typeParamMethodExprBase`, read `workingInfo?.isMethodExpr(node)`; remove `"_isMethodExpr"` from `KEPT_CLONE_KEYS`.
+      - `monomorph.js` (`2`R + `KEPT_CLONE_KEYS`): in `cloneAstNode`, read `workingInfo?.isMethodValue(node)` for `_typeParamRecv` and copy `if (workingInfo?.isMethodExpr(node)) workingInfo.setMethodExpr(copy, true);`; in `typeParamMethodExprBase`, read `workingInfo?.isMethodExpr(node)`; remove `"_isMethodExpr"` from `KEPT_CLONE_KEYS`.
     - Count check: `grep -rhvE '^\s*(//|\*)' src/backend/wasm/ | sed 's|//.*||' | grep -oE '\._(builtinName|isMethodValue|isMethodExpr|methodExprRecv|derefRecv)\b|"_isMethodExpr"' | wc -l` drops `24 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` in `src/backend/wasm/` and snapshot + `npm run check` pass
-- [ ] Task 8: Family 6 (`5` forwarding/native/defer names) — dual-write in `src/typechecker/` and migrate checker + `src/lower/` + `hasDefer` callers
+- [x] Task 8: Family 6 (`5` forwarding/native/defer names) — dual-write in `src/typechecker/` and migrate checker + `src/lower/` + `hasDefer` callers
   - Files: `src/typechecker/expressions.js`, `src/typechecker/index.js`, `src/typechecker/statements.js`, `src/lower/fmt-formatters.js`, `src/lower/functions.js`, `src/lower/gen-types.js`, `src/lower/index.js`, `src/backend/wasm/emit.js`, `test/unit/compiler/lower.test.js`
   - Spec:
     - Dual-write all `7` checker writes of `_multiForward`, `_fwdArgs`, `_fwdIface`, `_native`, and `_hasDefer` (`expressions.js` 5, `index.js` 1, `statements.js` 1 — note `_native` & `_fwdIface` pass `null`/`undefined` to clear) into `this.info` alongside temporary AST writes (dropped in Task 10), and migrate all `7` checker reads (`expressions.js` 7) to `this.info`.
@@ -193,7 +194,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `grep -hvE '^\s*(//|\*)' src/typechecker/expressions.js src/typechecker/index.js src/typechecker/statements.js | sed 's|//.*||' | grep -oE '\._(multiForward|fwdArgs|fwdIface|native|hasDefer)\b(\s*=[^=])?' | grep -cvE '=\s*[^=]|=$'` drops `7 → 0`.
   - Test: `node test/unit/run.js compiler/lower.test.js`, `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`, and run all three count checks above
   - Done when: all three count checks print `0` and tests, snapshot, and `npm run check` pass
-- [ ] Task 9: Family 6 (`5` forwarding/native/defer names) — migrate `src/backend/js/` and `src/backend/wasm/` (`21` reads + `3` synth overrides)
+- [x] Task 9: Family 6 (`5` forwarding/native/defer names) — migrate `src/backend/js/` and `src/backend/wasm/` (`21` reads + `3` synth overrides)
   - Files: `src/backend/js/expressions.js`, `src/backend/js/index.js`, `src/backend/wasm/emit-builtins.js`, `src/backend/wasm/method-expr.js`, `src/backend/wasm/natives.js`, `src/backend/wasm/variadic.js`
   - Spec:
     - JS backend (`9`R + `1`S):
@@ -206,7 +207,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -rhvE '^\s*(//|\*)' src/backend/ | sed 's|//.*||' | grep -oE '\._(multiForward|fwdArgs|fwdIface|native|hasDefer)\b|(^|[^.])\b_multiForward\s*:' | wc -l` drops `24 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` in `src/backend/` and snapshot + `npm run check` pass
-- [ ] Task 10: Drop all temporary Family 4–6 AST dual-writes, clears, `CONSUMED_REF_TAGS`, and `declKey` strings
+- [x] Task 10: Drop all temporary Family 4–6 AST dual-writes, clears, `CONSUMED_REF_TAGS`, and `declKey` strings
   - Files: `src/typechecker/expressions.js`, `src/typechecker/index.js`, `src/typechecker/resolve.js`, `src/typechecker/statements.js`, `src/lower/functions.js`, `src/link/wasm.js`
   - Spec:
     - Remove all `41` temporary AST writes across `src/typechecker/{expressions,index,resolve,statements}.js` for all `23` Family 4–6 names (in `src/typechecker/index.js`, replace `declKey: "_recvDecl"` / `declKey = "_decl"` + `node[declKey] = id` with a clean `isRecv = false` flag calling `this.info.setRecvDecl` / `this.info.setDecl`). Leave `this._importBound` (`WeakSet`) and `funcType._decl`/`prev._decl` (on `FuncType`) untouched!

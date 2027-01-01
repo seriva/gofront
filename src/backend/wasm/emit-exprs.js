@@ -1401,11 +1401,13 @@ export class ExprsEmitter {
 					return this._i32Range(expr) !== null;
 				}
 				break;
-			case "CallExpr":
-				if (expr._builtinName === "len" || expr._builtinName === "cap") {
+			case "CallExpr": {
+				const bn = this.info?.builtinNameOf(expr);
+				if (bn === "len" || bn === "cap") {
 					return true;
 				}
 				break;
+			}
 		}
 		return this.toWasmType(this.typeOf(expr)) === "i32";
 	}
@@ -1424,10 +1426,10 @@ export class ExprsEmitter {
 				return expr.litKind === "INT"
 					? fits([BigInt(expr.value), BigInt(expr.value)])
 					: null;
-			case "CallExpr":
-				return expr._builtinName === "len" || expr._builtinName === "cap"
-					? [0n, MAX]
-					: null;
+			case "CallExpr": {
+				const bn = this.info?.builtinNameOf(expr);
+				return bn === "len" || bn === "cap" ? [0n, MAX] : null;
+			}
 			case "Ident": {
 				const local = this.resolveLocal(expr);
 				if (local?.type !== "i32") return null;

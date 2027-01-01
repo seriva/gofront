@@ -113,7 +113,7 @@ function isUnusedExprStmt(expr, info = null) {
 	if (e.kind === "UnaryExpr") return e.op !== "<-";
 	if (e.kind !== "CallExpr") return true;
 	if (info?.isTypeConversion(e) || info?.isTypeRef(e.func)) return true;
-	return VALUE_ONLY_BUILTINS.has(e._builtinName);
+	return VALUE_ONLY_BUILTINS.has(info?.builtinNameOf(e));
 }
 
 /** @type {ThisType<TypeChecker>} */
@@ -182,7 +182,7 @@ export const statementCheckMethods = {
 
 	// `defer` of a builtin that only computes a value discards that value.
 	_checkDeferDiscard(call) {
-		if (!VALUE_ONLY_BUILTINS.has(call._builtinName)) return;
+		if (!VALUE_ONLY_BUILTINS.has(this.info.builtinNameOf(call))) return;
 		const type = this.info.typeOf(call);
 		if (type?._tainted) return;
 		this.err(
@@ -245,7 +245,8 @@ export const statementCheckMethods = {
 			if (name === "_") continue;
 			if (scope.has(name)) {
 				stmt.lhs[i]._redecl = true;
-				stmt.lhs[i]._decl = scope.objects.get(name).id;
+				const redeclId = scope.objects.get(name).id;
+				this.info.setDecl(stmt.lhs[i], redeclId);
 				// Redeclared variables keep their type; the value must be assignable
 				// (so nil is fine for nilable types, as in plain assignment).
 				this._checkRedeclAssign(scope.get(name), rhsFlat[i], stmt, i);
@@ -265,7 +266,9 @@ export const statementCheckMethods = {
 				) ?? ANY;
 			this._markGoDest(varType, commaOkOperand(stmt.lhs, stmt.rhs, i));
 			const id = scope.defineLocal(name, varType, stmt.lhs[i]);
-			if (typeof stmt.lhs[i] === "object") stmt.lhs[i]._decl = id;
+			if (typeof stmt.lhs[i] === "object") {
+				this.info.setDecl(stmt.lhs[i], id);
+			}
 		}
 	},
 
@@ -730,7 +733,7 @@ export const statementCheckMethods = {
 
 	// Checks each result of a forwarded multi-value call (`return f()`,
 	// `g(f())`) against its target.  Every element gets its own interface-box
-	// marks in `call._fwdIface` (null where nothing is boxed): tagging the
+	// marks in the call's side table (null where nothing is boxed): tagging the
 	// shared call node would give every element the marks of the last one.
 	// Lowering splits such forwards into temps that carry these marks.
 	_checkForwardedValues(expected, forwarded, call, ctx) {
@@ -745,7 +748,7 @@ export const statementCheckMethods = {
 		if (!skip) this._markForwardedElems(expected, forwarded, call);
 	},
 
-	// Records in `call._fwdIface` one interface-box mark holder per forwarded
+	// Records in the call's side table one interface-box mark holder per forwarded
 	// element (null where the element is not boxed), or clears it when no
 	// element enters an interface.
 	_markForwardedElems(expected, forwarded, call) {
@@ -754,7 +757,8 @@ export const statementCheckMethods = {
 			this._markIfaceBox(t, forwarded[i], holder);
 			return "_ifaceSrc" in holder ? holder : null;
 		});
-		call._fwdIface = holders.some(Boolean) ? holders : undefined;
+		const fwdIface = holders.some(Boolean) ? holders : undefined;
+		this.info.setFwdIface(call, fwdIface);
 	},
 
 	_checkIfStmt(stmt, scope, returnType) {
@@ -1239,7 +1243,8 @@ export const statementCheckMethods = {
 				: (this.info.typeOf(stmt.expr) ?? ANY);
 		caseScope.defineLocal(stmt.assign, bindType, stmt._assignNode);
 		// Each clause binds its own variable.
-		clause._decl = caseScope.objects.get(stmt.assign).id;
+		const clauseId = caseScope.objects.get(stmt.assign).id;
+		this.info.setDecl(clause, clauseId);
 	},
 
 	// `case T:` in a switch on an interface value `x` needs a T that can be
@@ -1335,7 +1340,9 @@ export const statementCheckMethods = {
 			declaredHere.add(name);
 			const varType = info.yieldParams[i] ?? ANY;
 			const id = scope.defineLocal(name, varType, lhs[i]);
-			if (typeof lhs[i] === "object") lhs[i]._decl = id;
+			if (typeof lhs[i] === "object") {
+				this.info.setDecl(lhs[i], id);
+			}
 		}
 	},
 

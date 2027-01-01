@@ -349,11 +349,6 @@ func main() {
 });
 
 test("lower/boxing: _scanAddressTaken boxes type parameters and pointer-receiver receivers", () => {
-	const gen = Object.create(CodeGen.prototype);
-	// `_typeOf` walks the side tables and reads the checker `Info` that a real
-	// CodeGen constructor sets up.
-	gen._localTypes = new WeakMap();
-	gen._derivedFrom = new WeakMap();
 	// A type parameter's variable boxes, and its type-parameter name is recorded.
 	const tp = parseSnippet(`
 func take[T any](t T) {
@@ -362,11 +357,9 @@ func take[T any](t T) {
 }
 `);
 	const fn = tp.ast.decls.find((d) => d.name === "take");
-	gen._typeInfo = {
-		typeOf: (n) => tp.checker.info.typeOf(n),
-		setType: () => {},
-	};
-	gen.info = tp.checker.info;
+	// A real CodeGen wires `info` and `_typeInfo` (with `declOf`) the way the
+	// boxing scan reads them.
+	const gen = new CodeGen(tp.checker, new Map(), new Set(), {});
 	const into = new Set();
 	const tpInto = new Map();
 	gen._scanAddressTaken(fn.body, into, tpInto);
@@ -376,9 +369,9 @@ func take[T any](t T) {
 	);
 	assert.strictEqual(tIdents.length, 1);
 	assert.strictEqual(into.size, 1);
-	assert.ok(into.has(boxKey(tIdents[0])));
+	assert.ok(into.has(boxKey(tIdents[0], tp.checker.info)));
 	assert.strictEqual(tpInto.size, 1);
-	assert.strictEqual(tpInto.get(boxKey(tIdents[0])), "T");
+	assert.strictEqual(tpInto.get(boxKey(tIdents[0], tp.checker.info)), "T");
 	// A pointer-receiver method call on a named scalar boxes its receiver.
 	const ptr = parseSnippet(`
 type Counter int
@@ -392,13 +385,9 @@ func main() {
 }
 `);
 	const mainFn = ptr.ast.decls.find((d) => d.name === "main");
-	gen._typeInfo = {
-		typeOf: (n) => ptr.checker.info.typeOf(n),
-		setType: () => {},
-	};
-	gen.info = ptr.checker.info;
+	const gen2 = new CodeGen(ptr.checker, new Map(), new Set(), {});
 	const recvInto = new Set();
-	gen._scanAddressTaken(mainFn.body, recvInto, new Map());
+	gen2._scanAddressTaken(mainFn.body, recvInto, new Map());
 	const calls = findNodes(
 		mainFn.body,
 		(n) =>
@@ -408,7 +397,7 @@ func main() {
 	);
 	assert.strictEqual(calls.length, 1);
 	assert.strictEqual(recvInto.size, 1);
-	assert.ok(recvInto.has(boxKey(calls[0].func.expr)));
+	assert.ok(recvInto.has(boxKey(calls[0].func.expr, ptr.checker.info)));
 });
 
 test("lower/escape: returning scalar field does not escape", () => {
@@ -876,7 +865,7 @@ func f() {
 	assert.ok(lit?._isYieldClosure);
 	assert.strictEqual(lit._deferOwner, fn);
 	// The yield closure itself defers nothing.
-	assert.strictEqual(hasDefer(lit.body, lit), false);
+	assert.strictEqual(hasDefer(lit.body, lit, checker.info), false);
 });
 
 test("lower: a yield loop inside a closure defers into the closure", () => {
@@ -905,8 +894,8 @@ func main() {
 	const lit = loop._yieldFuncLit;
 	assert.ok(lit?._isYieldClosure);
 	assert.strictEqual(lit._deferOwner, fLit);
-	assert.strictEqual(hasDefer(fLit.body, fLit), true);
-	assert.strictEqual(hasDefer(lit.body, lit), false);
+	assert.strictEqual(hasDefer(fLit.body, fLit, checker.info), true);
+	assert.strictEqual(hasDefer(lit.body, lit, checker.info), false);
 });
 
 test("lower: a defer in a closure inside a range body stays with that closure", () => {
@@ -938,11 +927,11 @@ func main() {
 	assert.strictEqual(lit._deferOwner, fLit);
 	// f owns no defer of its own: the only defer is g's.
 	assert.strictEqual(res.functions.get(fn).hasDefer, false);
-	assert.strictEqual(hasDefer(fLit.body, fLit), false);
+	assert.strictEqual(hasDefer(fLit.body, fLit, checker.info), false);
 	const gLit = loop.body.stmts.find(
 		(s) => s.kind === "DefineStmt" && s.lhs[0].name === "g",
 	).rhs[0];
-	assert.strictEqual(hasDefer(gLit.body, gLit), true);
+	assert.strictEqual(hasDefer(gLit.body, gLit, checker.info), true);
 });
 
 // ── prepareLoweredPrograms ───────────────────────────────────
@@ -1021,12 +1010,13 @@ test("lower/bounds: comparesToNil lives with the nil-check passes", () => {
 // ── Slice ownership marking ──────────────────────────────────
 
 // Runs the ownership-marking pass on `func f` of a snippet and returns the
-// marks and the declaration, so a test can name the nodes a mark must land on.
+// marks, the declaration and the checker, so a test can name the nodes a mark
+// must land on and read their annotations from the side tables.
 function ownMarks(code) {
 	const { ast, checker } = parseSnippet(code);
 	const fn = ast.decls.find((d) => d.kind === "FuncDecl" && d.name === "f");
 	assert.ok(fn, "func f declared");
-	return { fn, marks: markSliceOwnership(fn, checker) };
+	return { fn, marks: markSliceOwnership(fn, checker), checker };
 }
 
 // Walks `body` with its own traversal and returns the first statement matching
@@ -1052,7 +1042,7 @@ function findStmt(body, pred) {
 
 // Collects every `append` call in `body`, so a test can assert none of them
 // carries the ownership flag.
-function allAppendCalls(body) {
+function allAppendCalls(body, checker) {
 	const found = [];
 	const visit = (n) => {
 		if (!n || typeof n !== "object") return;
@@ -1060,7 +1050,8 @@ function allAppendCalls(body) {
 			for (const item of n) visit(item);
 			return;
 		}
-		if (n.kind === "CallExpr" && n._builtinName === "append") found.push(n);
+		if (n.kind === "CallExpr" && checker.info.builtinNameOf(n) === "append")
+			found.push(n);
 		for (const key of Object.keys(n)) {
 			if (key.startsWith("_") || key === "kind") continue;
 			visit(n[key]);
@@ -1071,7 +1062,7 @@ function allAppendCalls(body) {
 }
 
 test("lower/ownership: append to a local slice marks it owned", () => {
-	const { fn, marks } = ownMarks(`
+	const { fn, marks, checker } = ownMarks(`
 func f(n int) []int {
 	a := make([]int, 0, n)
 	for i := 0; i < n; i++ {
@@ -1086,7 +1077,7 @@ func f(n int) []int {
 		(n) =>
 			n.kind === "AssignStmt" &&
 			n.rhs[0]?.kind === "CallExpr" &&
-			n.rhs[0]._builtinName === "append",
+			checker.info.builtinNameOf(n.rhs[0]) === "append",
 	);
 	assert.ok(append, "append assignment found");
 	assert.ok(marks.setSites.has(append), "append assignment is a set site");
@@ -1208,7 +1199,7 @@ func f(a []int) int {
 });
 
 test("lower/ownership: range clears the source; the body append sets it", () => {
-	const { fn, marks } = ownMarks(`
+	const { fn, marks, checker } = ownMarks(`
 func f(a []int) []int {
 	for _, v := range a {
 		a = append(a, v)
@@ -1225,7 +1216,9 @@ func f(a []int) []int {
 	);
 	const append = findStmt(
 		loop.body,
-		(n) => n.kind === "AssignStmt" && n.rhs[0]?._builtinName === "append",
+		(n) =>
+			n.kind === "AssignStmt" &&
+			checker.info.builtinNameOf(n.rhs[0]) === "append",
 	);
 	assert.ok(append, "body append found");
 	assert.ok(marks.setSites.has(append), "the body append sets after");
@@ -1410,7 +1403,7 @@ func f() {
 });
 
 test("lower/ownership: a type-switch assign shadowing an ownable slice is not marked by the case body", () => {
-	const { fn, marks } = ownMarks(`
+	const { fn, marks, checker } = ownMarks(`
 func f(x any) {
 	a := make([]int, 0, 4)
 	b := a
@@ -1426,7 +1419,7 @@ func f(x any) {
 	// twice and not ownable.  The case-body append targets the inner shadow, so
 	// it must not set the outer `a`'s flag while `b` aliases its array.
 	assert.strictEqual(marks.ownable.has("a"), false);
-	const appends = allAppendCalls(fn.body);
+	const appends = allAppendCalls(fn.body, checker);
 	assert.ok(appends.length > 0, "append calls found");
 	for (const ap of appends) {
 		assert.strictEqual(ap._ownFlag, undefined, "no append carries the flag");
@@ -1434,7 +1427,7 @@ func f(x any) {
 });
 
 test("lower/ownership: a type-switch assign shadowing an ownable parameter is not marked by the case body", () => {
-	const { fn, marks } = ownMarks(`
+	const { fn, marks, checker } = ownMarks(`
 func f(a []int, x any) {
 	switch a := x.(type) {
 	case []int:
@@ -1446,7 +1439,7 @@ func f(a []int, x any) {
 	// declared twice and not ownable; the case-body append must not set the
 	// parameter's flag.
 	assert.strictEqual(marks.ownable.has("a"), false);
-	const appends = allAppendCalls(fn.body);
+	const appends = allAppendCalls(fn.body, checker);
 	assert.ok(appends.length > 0, "append calls found");
 	for (const ap of appends) {
 		assert.strictEqual(ap._ownFlag, undefined, "no append carries the flag");

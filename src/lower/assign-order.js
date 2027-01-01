@@ -40,16 +40,16 @@ function isLhsChainBase(n, info = null) {
 	if (cur.kind === "IndexExpr") return true;
 	if (cur.kind === "SelectorExpr")
 		return (
-			!cur._isMethodExpr &&
+			!info?.isMethodExpr(cur) &&
 			info?.typeOf(cur.expr)?.kind !== "namespace" &&
-			!cur.expr?._isNamespace
+			!info?.isNamespace(cur.expr)
 		);
 	return isDerefNode(cur);
 }
 
-function lhsTargetKeys(cur) {
+function lhsTargetKeys(cur, info = null) {
 	if (cur.kind === "IndexExpr") return ["expr", "index"];
-	if (cur.kind === "SelectorExpr" && !cur._isMethodExpr) return ["expr"];
+	if (cur.kind === "SelectorExpr" && !info?.isMethodExpr(cur)) return ["expr"];
 	if (cur.kind === "UnaryExpr" && cur.op === "*") return ["operand"];
 	if (cur.kind === "StarExpr") return ["expr"];
 	return null;
@@ -97,13 +97,14 @@ function copyWithInfo(copy, info) {
 function mapLhsTargets(
 	lhs,
 	{ slot = () => undefined, after = (n) => n, copy },
+	info = null,
 ) {
 	const walk = (n) => {
 		if (n?.kind === "ParenExpr") {
 			const e = walk(n.expr);
 			return e === n.expr ? n : copy(n, { expr: e });
 		}
-		const keys = n ? lhsTargetKeys(n) : null;
+		const keys = n ? lhsTargetKeys(n, info) : null;
 		if (!keys) return n;
 		let props = null;
 		for (const key of keys) {
@@ -128,14 +129,18 @@ function mapLhsTargets(
  */
 export function expandPromotedLhs(lhs, copy = shallowCopy, info = null) {
 	const copyNode = copyWithInfo(copy, info);
-	return mapLhsTargets(lhs, {
-		copy: copyNode,
-		after: (n) => {
-			if (n.kind !== "SelectorExpr" || n._isMethodExpr) return n;
-			const base = promotedSelectorBase(n, info);
-			return base ? copyNode(n, { expr: base }) : n;
+	return mapLhsTargets(
+		lhs,
+		{
+			copy: copyNode,
+			after: (n) => {
+				if (n.kind !== "SelectorExpr" || info?.isMethodExpr(n)) return n;
+				const base = promotedSelectorBase(n, info);
+				return base ? copyNode(n, { expr: base }) : n;
+			},
 		},
-	});
+		info,
+	);
 }
 
 /**
@@ -147,12 +152,12 @@ export function expandPromotedLhsSelectors(lhs, info = null) {
 	const undo = [];
 	const walk = (n) => {
 		const cur = unwrapParen(n);
-		const keys = cur ? lhsTargetKeys(cur) : null;
+		const keys = cur ? lhsTargetKeys(cur, info) : null;
 		if (!keys) return;
 		for (const key of keys) {
 			if (key !== "index") walk(cur[key]);
 		}
-		if (cur.kind === "SelectorExpr" && !cur._isMethodExpr) {
+		if (cur.kind === "SelectorExpr" && !info?.isMethodExpr(cur)) {
 			const base = promotedSelectorBase(cur, info);
 			if (base) {
 				undo.push([cur, "expr", cur.expr]);
@@ -175,15 +180,19 @@ export function expandPromotedLhsSelectors(lhs, info = null) {
  * The AST is never written.
  */
 export function bindLhsOperands(lhs, bound, copy = shallowCopy, info = null) {
-	return mapLhsTargets(lhs, {
-		copy: copyWithInfo(copy, info),
-		slot: (n, key) => bound.get(n)?.get(key),
-	});
+	return mapLhsTargets(
+		lhs,
+		{
+			copy: copyWithInfo(copy, info),
+			slot: (n, key) => bound.get(n)?.get(key),
+		},
+		info,
+	);
 }
 
-function recordTargetWrite(cur, state, isAggregate) {
+function recordTargetWrite(cur, state, isAggregate, info = null) {
 	if (!cur) return;
-	if (cur.kind === "SelectorExpr" && !cur._isMethodExpr) {
+	if (cur.kind === "SelectorExpr" && !info?.isMethodExpr(cur)) {
 		state.fields.add(cur.field);
 		if (isAggregate(cur)) state.aggregateWrite = true;
 	} else if (cur.kind === "IndexExpr") {
@@ -257,7 +266,7 @@ export function lhsOperandBinds(
 		if (!n || typeof n !== "object") return false;
 		const aliasAll = state.deref || state.aggregateWrite;
 		if (n.kind === "Ident" && assigned.has(n.name)) return true;
-		if (n.kind === "SelectorExpr" && !n._isMethodExpr) {
+		if (n.kind === "SelectorExpr" && !info?.isMethodExpr(n)) {
 			if (aliasAll || selectorTouchesFields(n, state.fields, info)) return true;
 		}
 		if (n.kind === "IndexExpr" && (state.element || aliasAll)) return true;
@@ -281,7 +290,7 @@ export function lhsOperandBinds(
 	const binds = [];
 	const visit = (l) => {
 		const cur = unwrapParen(l);
-		const keys = cur ? lhsTargetKeys(cur) : null;
+		const keys = cur ? lhsTargetKeys(cur, info) : null;
 		if (!keys) return;
 		for (const key of keys) {
 			const operand = cur[key];
@@ -292,7 +301,7 @@ export function lhsOperandBinds(
 	};
 	for (const l of lhs) {
 		visit(l);
-		recordTargetWrite(unwrapParen(l), state, isAggregate);
+		recordTargetWrite(unwrapParen(l), state, isAggregate, info);
 	}
 	return binds;
 }

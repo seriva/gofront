@@ -1180,7 +1180,7 @@ function hasJsonTargetNotPointer(programs, info = null) {
 function operandTypes(call, skip, info = null) {
 	const args = call.args ?? [];
 	if (args.some((a) => a?._spread)) return null;
-	if (call._multiForward) {
+	if (info?.isMultiForward(call)) {
 		const types = info?.typeOf(args[0])?.types;
 		return types ? types.slice(skip) : null;
 	}
@@ -1304,8 +1304,8 @@ export function generateFmtFormatters(
 		const prefix = PRINT_FUNCS.get(fn);
 		const formatted = isFormatted(fn);
 		const skip = (prefix ? 1 : 0) + (formatted ? 1 : 0);
-		if (!call._multiForward)
-			unwrapInterfaceConversions(call, skip, checker.info);
+		const multiForward = checker.info.isMultiForward(call);
+		if (!multiForward) unwrapInterfaceConversions(call, skip, checker.info);
 		const types = operandTypes(call, skip, checker.info);
 		if (!types) {
 			lookup = true;
@@ -1321,15 +1321,15 @@ export function generateFmtFormatters(
 		const kinds = types.map((t) => gen.classify(t, formatted));
 		if (kinds.some((k) => k.lookup)) lookup = true;
 		// A type parameter value is boxed by its type argument (JS backend).
-		if (!call._multiForward)
+		if (!multiForward)
 			types.forEach((t, i) => {
 				if (t?.kind === "typeParam") {
 					call.args[skip + i]._boxTypeParam = true;
 					boxedTypeParam = true;
 				}
 			});
-		if (!kinds.some((k) => k.wrap || k.lookup) && !call._multiForward) continue;
-		const exact = Boolean(call._multiForward);
+		if (!kinds.some((k) => k.wrap || k.lookup) && !multiForward) continue;
+		const exact = multiForward;
 		let prefixType = prefix;
 		if (exact && prefix) {
 			const t = defaultType(checker.info.typeOf(call.args[0])?.types[0]);

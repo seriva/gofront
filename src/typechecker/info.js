@@ -8,31 +8,33 @@
 //
 // ## Mapping table
 //
-// Every downstream-read checker AST annotation (71 live names: the 70
-// original names minus the dead `_types`, plus `_cconst` and `_index`) and
-// every structural (non-`_`) AST rewrite (12 sites, 11 accessors) maps to a
-// family map and an accessor pair.  Reads go through the accessors, never the
-// raw maps.  The `types` family and the 23 Family 1–3 const/generic/type-ref
-// maps exist today (01-prep/04 Task 1); the remaining families and accessors
-// land in 01-prep/05–08, and every `Map` field participates in the remapping
-// helpers below automatically.
+// Every downstream-read checker AST annotation (72 live names: the 70
+// original names minus the dead `_types`, plus `_cconst`, `_index` and the
+// `declKey`-written `_recvDecl`) and every structural (non-`_`) AST rewrite
+// (12 sites, 11 accessors) maps to a family map and an accessor pair.  Reads
+// go through the accessors, never the raw maps.  The `types` family, the 23
+// Family 1–3 const/generic/type-ref maps (01-prep/04 Task 1) and the 23
+// Family 4–6 resolution/call/forwarding maps (01-prep/05 Task 1) exist today;
+// the remaining families and accessors land in 01-prep/06–08, and every `Map`
+// field participates in the remapping helpers below automatically.
 //
 // | AST annotation          | family        | accessor                        |
 // | ----------------------- | ------------- | ------------------------------- |
 // | `_type`                 | `types`       | `typeOf` / `setType`            |
 // | `_const`                | `consts`      | `constOf` / `setConst`          |
-// | `_decl`                 | `defs`        | `defOf` / `setDef`              |
-// | `_decls`                | `defs`        | `defListOf` / `setDefList`      |
-// | `_resolvedName`         | `uses`        | `resolvedNameOf` / `setResolvedName` |
-// | `_stdName`              | `uses`        | `stdNameOf` / `setStdName`      |
-// | `_importedVar`          | `uses`        | `importedVarOf` / `setImportedVar` |
-// | `_importBound`          | `uses`        | `importBoundOf` / `setImportBound` |
-// | `_boxedImport`          | `uses`        | `boxedImportOf` / `setBoxedImport` |
-// | `_boundLocal`           | `uses`        | `boundLocalOf` / `setBoundLocal` |
-// | `_isNamespace`          | `uses`        | `isNamespaceOf` / `setIsNamespace` |
-// | `_namesDeclType`        | `uses`        | `namesDeclTypeOf` / `setNamesDeclType` |
-// | `_namesTypeParam`       | `uses`        | `namesTypeParamOf` / `setNamesTypeParam` |
-// | `_shadowsGlobal`        | `uses`        | `shadowsGlobalOf` / `setShadowsGlobal` |
+// | `_decl`                 | `decls`       | `declOf` / `setDecl`            |
+// | `_recvDecl`             | `recvDecls`   | `recvDeclOf` / `setRecvDecl`    |
+// | `_decls`                | `declLists`   | `declsOf` / `setDecls`          |
+// | `_resolvedName`         | `resolvedNames` | `resolvedNameOf` / `setResolvedName` |
+// | `_stdName`              | `stdNames`    | `stdNameOf` / `setStdName`      |
+// | `_importedVar`          | `importedVars` | `isImportedVar` / `setImportedVar` |
+// | `_importBound`          | `importBounds` | `isImportBound` / `setImportBound` |
+// | `_boxedImport`          | `boxedImports` | `isBoxedImport` / `setBoxedImport` |
+// | `_boundLocal`           | `boundLocals` | `isBoundLocal` / `setBoundLocal` |
+// | `_isNamespace`          | `namespaces`  | `isNamespace` / `setNamespace`  |
+// | `_namesDeclType`        | `namesDeclTypes` | `namesDeclType` / `setNamesDeclType` |
+// | `_namesTypeParam`       | `namesTypeParams` | `namesTypeParam` / `setNamesTypeParam` |
+// | `_shadowsGlobal`        | `shadowsGlobals` | `shadowsGlobal` / `setShadowsGlobal` |
 // | `_blankField`           | `blankFields` | `blankFieldOf` / `setBlankField` |
 // | `_embedKind`            | `embeds`      | `embedKindOf` / `setEmbedKind`  |
 // | `_embedType`            | `embeds`      | `embedTypeOf` / `setEmbedType`  |
@@ -58,16 +60,16 @@
 // | `_convTerms`            | `convTerms`   | `convTermsOf` / `setConvTerms`  |
 // | `_assertType`           | `assertTypes` | `assertTypeOf` / `setAssertType` |
 // | `_nilableUnion`         | `nilableUnions` | `isNilableUnion` / `setNilableUnion` |
-// | `_builtinName`          | `calls`       | `builtinNameOf` / `setBuiltinName` |
-// | `_isMethodValue`        | `calls`       | `isMethodValueOf` / `setIsMethodValue` |
-// | `_isMethodExpr`         | `calls`       | `isMethodExprOf` / `setIsMethodExpr` |
-// | `_methodExprRecv`       | `calls`       | `methodExprRecvOf` / `setMethodExprRecv` |
-// | `_derefRecv`            | `calls`       | `derefRecvOf` / `setDerefRecv`  |
-// | `_multiForward`         | `calls`       | `multiForwardOf` / `setMultiForward` |
-// | `_fwdArgs`              | `calls`       | `fwdArgsOf` / `setFwdArgs`      |
-// | `_fwdIface`             | `calls`       | `fwdIfaceOf` / `setFwdIface`    |
-// | `_native`               | `calls`       | `nativeOf` / `setNative`        |
-// | `_hasDefer`             | `calls`       | `hasDeferOf` / `setHasDefer`    |
+// | `_builtinName`          | `builtinNames` | `builtinNameOf` / `setBuiltinName` |
+// | `_isMethodValue`        | `methodValues` | `isMethodValue` / `setMethodValue` |
+// | `_isMethodExpr`         | `methodExprs` | `isMethodExpr` / `setMethodExpr` |
+// | `_methodExprRecv`       | `methodExprRecvs` | `methodExprRecvOf` / `setMethodExprRecv` |
+// | `_derefRecv`            | `derefRecvs`  | `isDerefRecv` / `setDerefRecv`  |
+// | `_multiForward`         | `multiForwards` | `isMultiForward` / `setMultiForward` |
+// | `_fwdArgs`              | `fwdArgs`     | `fwdArgsOf` / `setFwdArgs`      |
+// | `_fwdIface`             | `fwdIfaces`   | `fwdIfaceOf` / `setFwdIface`    |
+// | `_native`               | `natives`     | `nativeOf` / `setNative`        |
+// | `_hasDefer`             | `hasDefers`   | `hasDeferOf` / `setHasDefer`    |
 // | `_ifaceBox`             | `ifaceBoxes`  | `ifaceBoxOf` / `setIfaceBox`    |
 // | `_ifaceSrc`             | `ifaceBoxes`  | `ifaceSrcOf` / `setIfaceSrc`    |
 // | `_ifaceNamedType`       | `ifaceBoxes`  | `ifaceNamedTypeOf` / `setIfaceNamedType` |
@@ -116,8 +118,12 @@
 //
 // - `types`: `TypeAndValue` records — the node's type (`_type`), as Go's
 //   `Info.Types` does (the constant value `_const` gets its own `consts` map).
-// - `defs`: what a name declares (`_decl`, `_decls`).
-// - `uses`: what an identifier resolves to (`_resolvedName`, …).
+// - `defs`: what a name declares (`_decl`, `_decls`, `_recvDecl`) — the
+//   per-annotation maps `decls`, `declLists`, `recvDecls` (01-prep/05 Task 1).
+// - `uses`: what an identifier resolves to (`_resolvedName`, …) — the
+//   per-annotation maps `resolvedNames`, `stdNames`, `importedVars`,
+//   `importBounds`, `boxedImports`, `boundLocals`, `namespaces`,
+//   `namesDeclTypes`, `namesTypeParams`, `shadowsGlobals` (01-prep/05 Task 1).
 // - `selections`: reserved for the Go port's selector resolutions.
 // - `instances`: reserved for the Go port's generic instances.
 // - `blankFields`: blank composite-literal fields (`_blankField`).
@@ -132,7 +138,11 @@
 //   `typedComplexConsts`, `complexInits`, `complexIncDecs`, `asComplexes`,
 //   `typeArgs`, `genericFnTypes`, `coreTypes`, `typeRefs`, `typeConversions`,
 //   `conversionTargetTypes`, `convTerms`, `assertTypes`, `nilableUnions`.
-// - `calls`: call, method, builtin and forwarding annotations (01-prep/05).
+// - Family 5–6 (01-prep/05 Task 1): one map per annotation — `builtinNames`
+//   (`_builtinName`), `methodValues` (`_isMethodValue`), `methodExprs`
+//   (`_isMethodExpr`), `methodExprRecvs` (`_methodExprRecv`), `derefRecvs`
+//   (`_derefRecv`), `multiForwards` (`_multiForward`), `fwdArgs` (`_fwdArgs`),
+//   `fwdIfaces` (`_fwdIface`), `natives` (`_native`), `hasDefers` (`_hasDefer`).
 // - `ifaceBoxes`: interface boxing and dynamic type-key annotations (01-prep/06).
 // - `stmts`: statement, composite, map and range annotations (01-prep/06).
 // - `structural`: the structural AST rewrites above (01-prep/07–08).
@@ -174,6 +184,33 @@ export class Info {
 		this.convTerms = new Map();
 		this.assertTypes = new Map();
 		this.nilableUnions = new Map();
+		// Family 4A: decl & import resolution (01-prep/05 Task 1).
+		this.decls = new Map();
+		this.declLists = new Map();
+		this.recvDecls = new Map();
+		this.resolvedNames = new Map();
+		this.stdNames = new Map();
+		this.importedVars = new Map();
+		this.importBounds = new Map();
+		// Family 4B: scope & ident resolution.
+		this.boxedImports = new Map();
+		this.boundLocals = new Map();
+		this.namespaces = new Map();
+		this.namesDeclTypes = new Map();
+		this.namesTypeParams = new Map();
+		this.shadowsGlobals = new Map();
+		// Family 5: call, method & builtin annotations.
+		this.builtinNames = new Map();
+		this.methodValues = new Map();
+		this.methodExprs = new Map();
+		this.methodExprRecvs = new Map();
+		this.derefRecvs = new Map();
+		// Family 6: forwarding, native & defer annotations.
+		this.multiForwards = new Map();
+		this.fwdArgs = new Map();
+		this.fwdIfaces = new Map();
+		this.natives = new Map();
+		this.hasDefers = new Map();
 	}
 
 	// ── Internal access ─────────────────────────────────────────
@@ -439,6 +476,260 @@ export class Info {
 		if (!node) return;
 		if (!v) this.nilableUnions.delete(node);
 		else this.nilableUnions.set(node, true);
+	}
+
+	// ── Family 4A: decl & import resolution ─────────────────────
+	//
+	// `decl` and `recvDecl` hold numeric binding IDs, so their setters delete
+	// only on `null`/`undefined` and preserve `0`.  The resolution names are
+	// strings; the two import flags read `false` when unset.
+
+	declOf(node) {
+		return node ? this.decls.get(node) : undefined;
+	}
+
+	setDecl(node, v) {
+		if (!node) return;
+		if (v === null || v === undefined) this.decls.delete(node);
+		else this.decls.set(node, v);
+	}
+
+	declsOf(node) {
+		return node ? this.declLists.get(node) : undefined;
+	}
+
+	setDecls(node, v) {
+		if (!node) return;
+		if (v === null || v === undefined) this.declLists.delete(node);
+		else this.declLists.set(node, v);
+	}
+
+	recvDeclOf(node) {
+		return node ? this.recvDecls.get(node) : undefined;
+	}
+
+	setRecvDecl(node, v) {
+		if (!node) return;
+		if (v === null || v === undefined) this.recvDecls.delete(node);
+		else this.recvDecls.set(node, v);
+	}
+
+	resolvedNameOf(node) {
+		return node ? this.resolvedNames.get(node) : undefined;
+	}
+
+	setResolvedName(node, v) {
+		if (!node) return;
+		if (v === null || v === undefined) this.resolvedNames.delete(node);
+		else this.resolvedNames.set(node, v);
+	}
+
+	stdNameOf(node) {
+		return node ? this.stdNames.get(node) : undefined;
+	}
+
+	setStdName(node, v) {
+		if (!node) return;
+		if (v === null || v === undefined) this.stdNames.delete(node);
+		else this.stdNames.set(node, v);
+	}
+
+	isImportedVar(node) {
+		return Boolean(node && this.importedVars.get(node));
+	}
+
+	setImportedVar(node, v) {
+		if (!node) return;
+		if (!v) this.importedVars.delete(node);
+		else this.importedVars.set(node, true);
+	}
+
+	isImportBound(node) {
+		return Boolean(node && this.importBounds.get(node));
+	}
+
+	setImportBound(node, v) {
+		if (!node) return;
+		if (!v) this.importBounds.delete(node);
+		else this.importBounds.set(node, true);
+	}
+
+	// ── Family 4B: scope & ident resolution ─────────────────────
+	//
+	// All six are boolean flags: they read `false` when unset and their
+	// setters delete on falsy writes.
+
+	isBoxedImport(node) {
+		return Boolean(node && this.boxedImports.get(node));
+	}
+
+	setBoxedImport(node, v) {
+		if (!node) return;
+		if (!v) this.boxedImports.delete(node);
+		else this.boxedImports.set(node, true);
+	}
+
+	isBoundLocal(node) {
+		return Boolean(node && this.boundLocals.get(node));
+	}
+
+	setBoundLocal(node, v) {
+		if (!node) return;
+		if (!v) this.boundLocals.delete(node);
+		else this.boundLocals.set(node, true);
+	}
+
+	isNamespace(node) {
+		return Boolean(node && this.namespaces.get(node));
+	}
+
+	setNamespace(node, v) {
+		if (!node) return;
+		if (!v) this.namespaces.delete(node);
+		else this.namespaces.set(node, true);
+	}
+
+	namesDeclType(node) {
+		return Boolean(node && this.namesDeclTypes.get(node));
+	}
+
+	setNamesDeclType(node, v) {
+		if (!node) return;
+		if (!v) this.namesDeclTypes.delete(node);
+		else this.namesDeclTypes.set(node, true);
+	}
+
+	namesTypeParam(node) {
+		return Boolean(node && this.namesTypeParams.get(node));
+	}
+
+	setNamesTypeParam(node, v) {
+		if (!node) return;
+		if (!v) this.namesTypeParams.delete(node);
+		else this.namesTypeParams.set(node, true);
+	}
+
+	shadowsGlobal(node) {
+		return Boolean(node && this.shadowsGlobals.get(node));
+	}
+
+	setShadowsGlobal(node, v) {
+		if (!node) return;
+		if (!v) this.shadowsGlobals.delete(node);
+		else this.shadowsGlobals.set(node, true);
+	}
+
+	// ── Family 5: call, method & builtin ────────────────────────
+	//
+	// `builtinName` and `methodExprRecv` are values; the three method/deref
+	// flags read `false` when unset.
+
+	builtinNameOf(node) {
+		return node ? this.builtinNames.get(node) : undefined;
+	}
+
+	setBuiltinName(node, v) {
+		if (!node) return;
+		if (v === null || v === undefined) this.builtinNames.delete(node);
+		else this.builtinNames.set(node, v);
+	}
+
+	isMethodValue(node) {
+		return Boolean(node && this.methodValues.get(node));
+	}
+
+	setMethodValue(node, v) {
+		if (!node) return;
+		if (!v) this.methodValues.delete(node);
+		else this.methodValues.set(node, true);
+	}
+
+	isMethodExpr(node) {
+		return Boolean(node && this.methodExprs.get(node));
+	}
+
+	setMethodExpr(node, v) {
+		if (!node) return;
+		if (!v) this.methodExprs.delete(node);
+		else this.methodExprs.set(node, true);
+	}
+
+	methodExprRecvOf(node) {
+		return node ? this.methodExprRecvs.get(node) : undefined;
+	}
+
+	setMethodExprRecv(node, v) {
+		if (!node) return;
+		if (v === null || v === undefined) this.methodExprRecvs.delete(node);
+		else this.methodExprRecvs.set(node, v);
+	}
+
+	isDerefRecv(node) {
+		return Boolean(node && this.derefRecvs.get(node));
+	}
+
+	setDerefRecv(node, v) {
+		if (!node) return;
+		if (!v) this.derefRecvs.delete(node);
+		else this.derefRecvs.set(node, true);
+	}
+
+	// ── Family 6: forwarding, native & defer ────────────────────
+	//
+	// `multiForward` is a flag; `fwdArgs`, `fwdIface` and `native` are values.
+	// `hasDefer` keeps the tri-state `true` / `false` / `undefined`: its setter
+	// deletes on `null`/`undefined` and stores `Boolean(v)`, so an explicit
+	// `false` stays distinct from unset — matching `hasDefer`'s `!= null`
+	// short-circuit.
+
+	isMultiForward(node) {
+		return Boolean(node && this.multiForwards.get(node));
+	}
+
+	setMultiForward(node, v) {
+		if (!node) return;
+		if (!v) this.multiForwards.delete(node);
+		else this.multiForwards.set(node, true);
+	}
+
+	fwdArgsOf(node) {
+		return node ? this.fwdArgs.get(node) : undefined;
+	}
+
+	setFwdArgs(node, v) {
+		if (!node) return;
+		if (v === null || v === undefined) this.fwdArgs.delete(node);
+		else this.fwdArgs.set(node, v);
+	}
+
+	fwdIfaceOf(node) {
+		return node ? this.fwdIfaces.get(node) : undefined;
+	}
+
+	setFwdIface(node, v) {
+		if (!node) return;
+		if (v === null || v === undefined) this.fwdIfaces.delete(node);
+		else this.fwdIfaces.set(node, v);
+	}
+
+	nativeOf(node) {
+		return node ? this.natives.get(node) : undefined;
+	}
+
+	setNative(node, v) {
+		if (!node) return;
+		if (v === null || v === undefined) this.natives.delete(node);
+		else this.natives.set(node, v);
+	}
+
+	hasDeferOf(node) {
+		return node ? this.hasDefers.get(node) : undefined;
+	}
+
+	setHasDefer(node, v) {
+		if (!node) return;
+		if (v === null || v === undefined) this.hasDefers.delete(node);
+		else this.hasDefers.set(node, Boolean(v));
 	}
 
 	// ── Non-mutating remapping helpers ──────────────────────────
