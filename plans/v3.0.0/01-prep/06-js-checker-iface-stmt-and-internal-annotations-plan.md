@@ -1,7 +1,8 @@
 # JS Side Tables — Part 3C: Interface, Statement & Internal Annotations — Design Plan
 
 **Version:** v3.0.0  
-**Status:** Draft  
+**Status:** In Progress  
+**Base branch:** main  
 **Related:** Follows [05-js-checker-resolution-call-and-forwarding-plan.md](05-js-checker-resolution-call-and-forwarding-plan.md) (Part 3B: Families 4–6). Third and final annotation plan sized at ≤5–7 symbols per task: migrates Families 7–8 (`25` downstream checker annotations: interface boxing `4`, interface keys `4`, stmt/lvalue `5`, composite `4` incl. `_index`, map `3`, range/embed `5`) into `src/typechecker/info.js` and moves all `13` checker-internal AST annotations off AST nodes (checker-private `Map`s on `TypeChecker`, a module-level `WeakMap` for `_sizeExpr` preserving `ParseCache` until `01-prep/07`, and a fresh `UnionConstraint` type object in `src/typechecker/resolve.js`). Prerequisite for [07-js-checker-structural-decls-and-literals-plan.md](07-js-checker-structural-decls-and-literals-plan.md), [08-js-checker-structural-exprs-and-freeze-plan.md](08-js-checker-structural-exprs-and-freeze-plan.md), [09-js-lowering-and-backend-side-tables-plan.md](09-js-lowering-and-backend-side-tables-plan.md), and [01-checker-constants-scopes-and-operators-plan.md](../03-checker/01-checker-constants-scopes-and-operators-plan.md). **Model tier:** Frontier.  
 **Release note:** Internal restructuring of the JS typechecker with no change in behaviour or output.  
 
