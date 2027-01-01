@@ -246,7 +246,6 @@ export const statementCheckMethods = {
 			if (scope.has(name)) {
 				stmt.lhs[i]._redecl = true;
 				const redeclId = scope.objects.get(name).id;
-				stmt.lhs[i]._decl = redeclId;
 				this.info.setDecl(stmt.lhs[i], redeclId);
 				// Redeclared variables keep their type; the value must be assignable
 				// (so nil is fine for nilable types, as in plain assignment).
@@ -268,7 +267,6 @@ export const statementCheckMethods = {
 			this._markGoDest(varType, commaOkOperand(stmt.lhs, stmt.rhs, i));
 			const id = scope.defineLocal(name, varType, stmt.lhs[i]);
 			if (typeof stmt.lhs[i] === "object") {
-				stmt.lhs[i]._decl = id;
 				this.info.setDecl(stmt.lhs[i], id);
 			}
 		}
@@ -735,7 +733,7 @@ export const statementCheckMethods = {
 
 	// Checks each result of a forwarded multi-value call (`return f()`,
 	// `g(f())`) against its target.  Every element gets its own interface-box
-	// marks in `call._fwdIface` (null where nothing is boxed): tagging the
+	// marks in the call's side table (null where nothing is boxed): tagging the
 	// shared call node would give every element the marks of the last one.
 	// Lowering splits such forwards into temps that carry these marks.
 	_checkForwardedValues(expected, forwarded, call, ctx) {
@@ -750,7 +748,7 @@ export const statementCheckMethods = {
 		if (!skip) this._markForwardedElems(expected, forwarded, call);
 	},
 
-	// Records in `call._fwdIface` one interface-box mark holder per forwarded
+	// Records in the call's side table one interface-box mark holder per forwarded
 	// element (null where the element is not boxed), or clears it when no
 	// element enters an interface.
 	_markForwardedElems(expected, forwarded, call) {
@@ -760,7 +758,6 @@ export const statementCheckMethods = {
 			return "_ifaceSrc" in holder ? holder : null;
 		});
 		const fwdIface = holders.some(Boolean) ? holders : undefined;
-		call._fwdIface = fwdIface;
 		this.info.setFwdIface(call, fwdIface);
 	},
 
@@ -1247,7 +1244,6 @@ export const statementCheckMethods = {
 		caseScope.defineLocal(stmt.assign, bindType, stmt._assignNode);
 		// Each clause binds its own variable.
 		const clauseId = caseScope.objects.get(stmt.assign).id;
-		clause._decl = clauseId;
 		this.info.setDecl(clause, clauseId);
 	},
 
@@ -1345,7 +1341,6 @@ export const statementCheckMethods = {
 			const varType = info.yieldParams[i] ?? ANY;
 			const id = scope.defineLocal(name, varType, lhs[i]);
 			if (typeof lhs[i] === "object") {
-				lhs[i]._decl = id;
 				this.info.setDecl(lhs[i], id);
 			}
 		}

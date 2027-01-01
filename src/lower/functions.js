@@ -483,8 +483,6 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 		args: callArgs,
 		// A deferred native call runs the Go body, as on the JS backend.
 		_noNative: true,
-		_multiForward:
-			tempIdents.length > 0 ? false : ctx?.info?.isMultiForward(call),
 	};
 	const callType = ctx?.info?.typeOf(call);
 	if (callType !== undefined) ctx?.info?.setType(innerCall, callType);
@@ -503,7 +501,6 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
 			kind: "Block",
 			stmts: [{ kind: "ExprStmt", expr: innerCall }],
 			list: [{ kind: "ExprStmt", expr: innerCall }],
-			_hasDefer: false,
 		},
 		_type: wrapperType,
 		_isDeferTarget: true,
@@ -532,8 +529,8 @@ function normalizeDeferStmt(stmt, parentList = null, index = -1, ctx = null) {
  * `return f()` where some result is an interface becomes
  * `__fwd$1, __fwd$2 := f(); return __fwd$1, __fwd$2`, and `g(f())` where
  * some parameter is an interface becomes `…; g(__fwd$1, __fwd$2)`.  The
- * typechecker records per-element interface-box marks in `call._fwdIface`;
- * each temp takes its element's marks, so both backends box it through their
+ * typechecker records per-element interface-box marks in the call's side
+ * table; each temp takes its element's marks, so both backends box it through their
  * ordinary per-value path.  Forwards with no interface element are left alone.
  *
  * `g(f())` is split only as the operand of a statement (expression
@@ -579,7 +576,6 @@ function splitForwardsInStmt(stmt, ctx, info = null) {
 		const split = forwardTemps(operand.args[0], ctx, info);
 		if (split) {
 			operand.args = split.operands;
-			operand._multiForward = false;
 			info?.setMultiForward(operand, false);
 			defines.push(split.define);
 		}
@@ -633,7 +629,6 @@ function forwardTemps(call, ctx, info = null) {
 		rhs: [call],
 	};
 	// The call is no longer a forward; a cached AST must not split it again.
-	call._fwdIface = undefined;
 	info?.setFwdIface(call, null);
 	const operands = names.map((name, i) => {
 		const n = {

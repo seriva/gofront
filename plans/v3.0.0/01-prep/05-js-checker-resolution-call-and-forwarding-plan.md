@@ -207,7 +207,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -rhvE '^\s*(//|\*)' src/backend/ | sed 's|//.*||' | grep -oE '\._(multiForward|fwdArgs|fwdIface|native|hasDefer)\b|(^|[^.])\b_multiForward\s*:' | wc -l` drops `24 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` in `src/backend/` and snapshot + `npm run check` pass
-- [ ] Task 10: Drop all temporary Family 4–6 AST dual-writes, clears, `CONSUMED_REF_TAGS`, and `declKey` strings
+- [x] Task 10: Drop all temporary Family 4–6 AST dual-writes, clears, `CONSUMED_REF_TAGS`, and `declKey` strings
   - Files: `src/typechecker/expressions.js`, `src/typechecker/index.js`, `src/typechecker/resolve.js`, `src/typechecker/statements.js`, `src/lower/functions.js`, `src/link/wasm.js`
   - Spec:
     - Remove all `41` temporary AST writes across `src/typechecker/{expressions,index,resolve,statements}.js` for all `23` Family 4–6 names (in `src/typechecker/index.js`, replace `declKey: "_recvDecl"` / `declKey = "_decl"` + `node[declKey] = id` with a clean `isRecv = false` flag calling `this.info.setRecvDecl` / `this.info.setDecl`). Leave `this._importBound` (`WeakSet`) and `funcType._decl`/`prev._decl` (on `FuncType`) untouched!

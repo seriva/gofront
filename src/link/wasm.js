@@ -338,7 +338,6 @@ const CONSUMED_REF_TAGS = new Set([
 	"kind",
 	"expr",
 	"field",
-	"_stdName",
 	"_genEntry",
 	"_jsonStream",
 ]);
@@ -509,12 +508,10 @@ function lowerRefs(node, info) {
 		if (node._genEntry) {
 			// A generated entry replaces the stdlib declaration the checker
 			// resolved (errors.As) the call to: the name below takes over.
-			delete node._stdName;
 		} else if (node.kind === "SelectorExpr") {
 			return identFromSelector(node, stdName, info);
 		} else {
 			node.name = stdName;
-			delete node._stdName;
 		}
 	}
 	if (node.kind === "CallExpr" && node.func?._jsonStream) {

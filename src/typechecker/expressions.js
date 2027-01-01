@@ -418,10 +418,8 @@ export const expressionCheckMethods = {
 				// function or parameter is never one, whatever its type is.
 				if (scope.bindsType(expr.name)) {
 					if (t.kind === "typeParam") {
-						expr._namesTypeParam = true;
 						this.info.setNamesTypeParam(expr, true);
 					} else {
-						expr._namesDeclType = true;
 						this.info.setNamesDeclType(expr, true);
 					}
 				}
@@ -438,7 +436,6 @@ export const expressionCheckMethods = {
 						owner !== this.universe &&
 						!(this._isImportScope(owner) && this._externalNames.has(expr.name))
 					) {
-						expr._shadowsGlobal = true;
 						this.info.setShadowsGlobal(expr, true);
 					}
 				}
@@ -450,15 +447,12 @@ export const expressionCheckMethods = {
 				{
 					const owner = scope.lookupScope(expr.name);
 					if (this._isImportScope(owner)) {
-						expr._importBound = true;
 						this.info.setImportBound(expr, true);
 					} else if (owner !== this.universe && owner !== this.globals) {
-						expr._boundLocal = true;
 						this.info.setBoundLocal(expr, true);
 						// The binding itself: address-taken boxing is decided per
 						// declaration, not per name.
 						const declId = owner.objects.get(expr.name).id;
-						expr._decl = declId;
 						this.info.setDecl(expr, declId);
 					}
 				}
@@ -1044,7 +1038,6 @@ export const expressionCheckMethods = {
 		const owner = scope.lookupScope(expr.name);
 		if (!this._isImportScope(owner) || !owner.objects.get(expr.name)?.boxed)
 			return;
-		expr._boxedImport = expr._importedVar = true;
 		this.info.setBoxedImport(expr, true);
 		this.info.setImportedVar(expr, true);
 		this.boxedImports.add(expr.name);
@@ -1061,7 +1054,6 @@ export const expressionCheckMethods = {
 				: node?.kind === "Ident" &&
 					this._isImportScope(scope.lookupScope(node.name));
 		if (imported) {
-			node._importedVar = true;
 			this.info.setImportedVar(node, true);
 		}
 		return imported;
@@ -1223,8 +1215,6 @@ export const expressionCheckMethods = {
 			expr,
 		);
 		if (hidden) return hidden;
-		expr._isMethodExpr = true;
-		expr._methodExprRecv = baseType;
 		this.info.setMethodExpr(expr, true);
 		this.info.setMethodExprRecv(expr, baseType);
 		return {
@@ -1243,24 +1233,20 @@ export const expressionCheckMethods = {
 		const base = this.resolveType(this._deepUnderlying(recvT));
 		if (base?.kind === "interface" && base.methods?.has(expr.field)) {
 			// `i.M` binds the interface value; the call dispatches when it runs.
-			expr._isMethodValue = true;
 			this.info.setMethodValue(expr, true);
 			return;
 		}
 		if (baseType.kind === "typeParam") {
 			const c = this._deepUnderlying(this.resolveType(baseType.constraint));
 			if (c?.kind === "interface" && c.methods?.has(expr.field)) {
-				expr._isMethodValue = true;
 				this.info.setMethodValue(expr, true);
 				return;
 			}
 		}
 		if (!recvT || !this._isStructOrNamedMethod(recvT, base, expr.field)) return;
-		expr._isMethodValue = true;
 		this.info.setMethodValue(expr, true);
 		if (baseType.kind === "pointer") {
 			const deref = !this._methodExprPtrRecv(recvT, ft, expr.field);
-			expr._derefRecv = deref;
 			this.info.setDerefRecv(expr, deref);
 			this._checkScalarInteriorPromoted(expr, recvT, expr.field);
 		} else if (!this._methodExprPtrRecv(recvT, ft, expr.field)) {
@@ -2173,10 +2159,7 @@ export const expressionCheckMethods = {
 		this._switchFrames = [];
 		this.checkBlock(expr.body, inner, bodyRet);
 		this._reportUnused(inner, expr);
-		if (this._deferCount > 0) {
-			expr.body._hasDefer = true;
-			this.info.setHasDefer(expr.body, true);
-		}
+		if (this._deferCount > 0) this.info.setHasDefer(expr.body, true);
 		this._deferCount = savedDefer;
 		this._labels = savedLabels;
 		this._jsCallbackBody = savedJsBody;
@@ -2868,7 +2851,6 @@ export const expressionCheckMethods = {
 		if (expr.args.length === 1 && expr.args[0].kind === "CallExpr") {
 			const argType = this.checkExpr(expr.args[0], scope);
 			if (argType?.kind === "tuple") {
-				expr._multiForward = true;
 				this.info.setMultiForward(expr, true);
 				return argType.types;
 			}
@@ -3098,9 +3080,10 @@ export const expressionCheckMethods = {
 		);
 	},
 
-	// A direct call of a `//gofront:native` function is marked `_native` so a
-	// backend may substitute host code.  A function used as a value (`f :=
-	// str.Index; f(a, b)`) is not a direct reference and calls the Go body.
+	// A direct call of a `//gofront:native` function is marked native in the
+	// side table so a backend may substitute host code.  A function used as a
+	// value (`f := str.Index; f(a, b)`) is not a direct reference and calls the
+	// Go body.
 	_markNativeCall(expr, fnType, scope) {
 		const callee =
 			expr.func.kind === "InstantiationExpr" ? expr.func.expr : expr.func;
@@ -3111,14 +3094,13 @@ export const expressionCheckMethods = {
 					this.globals.object(callee.name).kind === "func"
 				: callee.kind === "SelectorExpr" &&
 					Boolean(this.info.stdNameOf(callee));
-		expr._native = native && direct ? native : null;
 		this.info.setNative(expr, native && direct ? native : null);
 	},
 
 	// The operand types of a builtin call.  A multi-value call that is the only
 	// argument (`min(f())`) supplies its results as the operands: the builtin
-	// is checked against one operand node per result (`expr._fwdArgs`), which
-	// the backends read to emit it.
+	// is checked against one operand node per result (the side table's fwd
+	// args), which the backends read to emit it.
 	_resolveBuiltinArgTypes(name, expr, scope) {
 		const only = expr.args[0];
 		if (
@@ -3129,7 +3111,6 @@ export const expressionCheckMethods = {
 		) {
 			const type = this.checkExpr(only, scope);
 			if (type?.kind !== "tuple") return [type];
-			expr._multiForward = true;
 			this.info.setMultiForward(expr, true);
 			const text = exprText(only);
 			const fwdArgs = type.types.map((t) => {
@@ -3142,7 +3123,6 @@ export const expressionCheckMethods = {
 				this.info.setType(ident, t);
 				return ident;
 			});
-			expr._fwdArgs = fwdArgs;
 			this.info.setFwdArgs(expr, fwdArgs);
 			return type.types;
 		}
@@ -3218,7 +3198,6 @@ export const expressionCheckMethods = {
 		this._checkSharedAllocSite(expr, scope);
 		this._checkBoundaryCallInLoop(expr, scope);
 		if (fnType.kind === "builtin") {
-			expr._builtinName = fnType.name;
 			this.info.setBuiltinName(expr, fnType.name);
 			const argTypes = this._resolveBuiltinArgTypes(fnType.name, expr, scope);
 			// Only `append` takes `xs...`; Go rejects it on every other builtin.

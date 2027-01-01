@@ -2673,7 +2673,7 @@ export class TypeChecker {
 			type: decl.recvPointer ? { kind: "pointer", base: recvType } : recvType,
 			varKind: "parameter",
 			node: decl,
-			declKey: "_recvDecl",
+			isRecv: true,
 		};
 		this._bindSignature(inner, [recv, ...params, ...results], decl);
 		const savedRecvGeneric = this._recvGeneric;
@@ -2716,17 +2716,16 @@ export class TypeChecker {
 				.map((b) => ({ variadic: b.node?.variadic, type: b.node?.type })),
 			at,
 		);
-		for (const { name, type, varKind, node, declKey = "_decl" } of bindings) {
+		for (const { name, type, varKind, node, isRecv = false } of bindings) {
 			if (!name) continue;
 			if (name !== "_" && inner.declaresHere(name))
 				this.err(`${name} redeclared in this block`, at);
 			else {
 				inner.define(name, type, varKind);
-				// The declaring node carries its binding (see `defineLocal`).
+				// The side table carries the binding for the declaring node.
 				if (node) {
 					const id = inner.objects.get(name).id;
-					node[declKey] = id;
-					if (declKey === "_recvDecl") this.info.setRecvDecl(node, id);
+					if (isRecv) this.info.setRecvDecl(node, id);
 					else this.info.setDecl(node, id);
 				}
 			}
@@ -2805,10 +2804,7 @@ export class TypeChecker {
 		this.checkBlock(decl.body, inner, returnType);
 		this._bodyAssigned = savedAssigned;
 		this._reportUnused(inner, decl);
-		if (this._deferCount > 0) {
-			decl.body._hasDefer = true;
-			this.info.setHasDefer(decl.body, true);
-		}
+		if (this._deferCount > 0) this.info.setHasDefer(decl.body, true);
 		this._deferCount = savedDefer;
 		this._labels = savedLabels;
 	}
@@ -2999,10 +2995,10 @@ export class TypeChecker {
 		this._sharedAllocOk = savedSharedAlloc;
 	}
 
-	// Binds the `i`th name of a `var` spec, which keeps the binding's id as
-	// `_decls[i]`, except a package-level variable, which is keyed by its name.
-	// Each check makes its own list: a side-table list is shared by every copy
-	// of the AST.
+	// Binds the `i`th name of a `var` spec, which keeps the binding's id in the
+	// side table's decl list (`declsOf(spec)[i]`), except a package-level
+	// variable, which is keyed by its name.  Each check makes its own list: a
+	// side-table list is shared by every copy of the AST.
 	_defineSpecName(spec, i, type, scope) {
 		const id = scope.defineLocal(
 			spec.names[i],
@@ -3011,8 +3007,6 @@ export class TypeChecker {
 			this._varKindOf(scope),
 		);
 		if (scope === this.globals) return;
-		if (i === 0) spec._decls = [];
-		spec._decls[i] = id;
 		const arr = i === 0 ? [] : (this.info.declsOf(spec) ?? []);
 		arr[i] = id;
 		this.info.setDecls(spec, arr);

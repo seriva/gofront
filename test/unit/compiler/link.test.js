@@ -619,12 +619,11 @@ function assertReplacedIdent(original, replacement, name) {
 
 test("lowerStdlibRefs swaps a _stdName selector for an Ident in its parent slot", () => {
 	const info = new Info();
-	const original = sel({ _stdName: "cmp_Compare" });
+	const original = sel({});
 	info.setStdName(original, "cmp_Compare");
 	const call = { kind: "CallExpr", func: original, args: [] };
 	lowerStdlibRefs(call, info);
 	assertReplacedIdent(original, call.func, "cmp_Compare");
-	assert(!("_stdName" in call.func), "consumed tag is dropped");
 	assertEqual(info.stdNameOf(call.func), undefined);
 });
 
