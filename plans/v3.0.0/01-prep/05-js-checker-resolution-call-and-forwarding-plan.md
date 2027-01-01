@@ -172,7 +172,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `index.js` (`4`R in `_panicsWithValue`, `_panicsCrossingValue`, `_printsInterfaceArg`): read via `checker.info.builtinNameOf(node)`.
       - `prescan.js` (`4`R): `panicsWithNil` reads `checker.info.builtinNameOf(node)`; `_scanImportsInBody` (`3`R) reads `mod.info?.builtinNameOf(node) ?? mod.checker?.info?.builtinNameOf(node)`.
       - `method-expr.js` (`4`R): read `info?.isDerefRecv(sel)`, `info?.isMethodExpr(...)`, and `info?.isMethodValue(node)` (using `info` threaded into `desugarMethodExprs(node, info = null)` in `01-prep/03` Task 7).
-      - `monomorph.js` (`2`R + `KEPT_CLONE_KEYS`): in `cloneAstNode`, read `workingInfo?.isMethodValue(node)` for `_typeParamRecv` and copy `if (workingInfo?.isMethodExpr(node)) workingInfo.setIsMethodExpr(copy, true);`; in `typeParamMethodExprBase`, read `workingInfo?.isMethodExpr(node)`; remove `"_isMethodExpr"` from `KEPT_CLONE_KEYS`.
+      - `monomorph.js` (`2`R + `KEPT_CLONE_KEYS`): in `cloneAstNode`, read `workingInfo?.isMethodValue(node)` for `_typeParamRecv` and copy `if (workingInfo?.isMethodExpr(node)) workingInfo.setMethodExpr(copy, true);`; in `typeParamMethodExprBase`, read `workingInfo?.isMethodExpr(node)`; remove `"_isMethodExpr"` from `KEPT_CLONE_KEYS`.
     - Count check: `grep -rhvE '^\s*(//|\*)' src/backend/wasm/ | sed 's|//.*||' | grep -oE '\._(builtinName|isMethodValue|isMethodExpr|methodExprRecv|derefRecv)\b|"_isMethodExpr"' | wc -l` drops `24 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` in `src/backend/wasm/` and snapshot + `npm run check` pass
