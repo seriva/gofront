@@ -661,6 +661,7 @@ export const resolveMethods = {
 		// Never reaches checkExpr: tag the qualifier as the package name it is
 		// so JS output does not rename it.
 		node.expr._isNamespace = true;
+		this.info.setNamespace(node.expr, true);
 		const inner = { kind: "TypeName", name: `${node.expr.name}.${node.field}` };
 		this._inheritConstraintPos(node, inner);
 		const resolved = this.resolveTypeNode(inner, scope);
@@ -981,15 +982,19 @@ export const resolveMethods = {
 		if (BASIC_TYPES[node.name] || node.name === "comparable") return;
 		const owner = scope?.lookupScope(node.name);
 		const bound = owner?.get(node.name);
-		if (bound?.kind === "typeParam") node._namesTypeParam = true;
-		else if (bound?.kind === "aliasArg") return;
+		if (bound?.kind === "typeParam") {
+			node._namesTypeParam = true;
+			this.info.setNamesTypeParam(node, true);
+		} else if (bound?.kind === "aliasArg") return;
 		// Dot-imported and predeclared types are known by the type table only.
 		else if (
 			owner
 				? owner.object(node.name).kind === "type"
 				: this.types.has(node.name)
-		)
+		) {
 			node._namesDeclType = true;
+			this.info.setNamesDeclType(node, true);
+		}
 	},
 
 	_notATypeSelector(node, scope) {
@@ -1027,6 +1032,7 @@ export const resolveMethods = {
 		if (qualified) {
 			this.globals.lookup(sel.expr.name);
 			sel.expr._isNamespace = true;
+			this.info.setNamespace(sel.expr, true);
 			// `iter.Seq[int](f)`: the selector names the mangled stdlib type.
 			this._useQualifiedTypeName(sel, base);
 		} else if (name)
@@ -2534,6 +2540,7 @@ export const resolveMethods = {
 			case "namespace":
 				// A variable the package declares boxed is read through `.value`.
 				node._boxedImport = base._boxed?.has(field);
+				this.info.setBoxedImport(node, Boolean(base._boxed?.has(field)));
 				return this._resolveDtsAlias(
 					this._fieldTypeNamespace(base, field, node),
 				);

@@ -462,6 +462,7 @@ export class CodeGen {
 			declOf: (n) => this._declOf(n),
 			isImportedVar: (n) =>
 				this.info?.isImportedVar(this._infoNode(n)) ?? false,
+			isNamespace: (n) => this.info?.isNamespace(this._infoNode(n)) ?? false,
 		};
 		this._lvalues = new Set(); // IndexExpr assigned to
 		this._derefOpTargets = new Set(); // `*p` op-assign targets of a type parameter
@@ -993,6 +994,7 @@ export class CodeGen {
 	}
 
 	_renameIdentNode(node) {
+		const infoNode = this._infoNode(node);
 		if (
 			node._isStructKey ||
 			this._structKeys.has(node) ||
@@ -1000,21 +1002,26 @@ export class CodeGen {
 		)
 			return node;
 		// Package namespaces are selected by their import name, never renamed.
-		if (node._isNamespace || this._typeOf(node)?.kind === "namespace")
+		if (
+			this.info?.isNamespace(infoNode) ||
+			this._typeOf(node)?.kind === "namespace"
+		)
 			return node;
 		// A type parameter is looked up by its Go name (`$z___T`), so a
 		// reference to it keeps that name.
-		if (node._namesTypeParam) return node;
+		if (this.info?.namesTypeParam(infoNode)) return node;
 		// A type declaration is emitted under its Go name (`class __T`), so a
 		// reference to it keeps that name.  Only an Ident whose name binds the
 		// type is skipped: a variable that shares the name is renamed like its
 		// declaration.
-		if (node._namesDeclType) return node;
+		if (this.info?.namesDeclType(infoNode)) return node;
 		const orig = node.name;
-		let name = node._shadowsGlobal ? jsBindingName(orig) : jsSafeName(orig);
+		let name = this.info?.shadowsGlobal(infoNode)
+			? jsBindingName(orig)
+			: jsSafeName(orig);
 		if (
 			this._classBindings.has(orig) ||
-			(node._boundLocal && this._foreignValues.has(orig))
+			(this.info?.isBoundLocal(infoNode) && this._foreignValues.has(orig))
 		)
 			name = this._bindingName(orig);
 		return this._patched(node, { name });

@@ -1592,7 +1592,11 @@ export const statementGenMethods = {
 		while (root && root.kind !== "Ident")
 			root = root.kind === "UnaryExpr" ? root.operand : root.expr;
 		if (!root) return false;
-		if (!root._boundLocal && this._pkgVarNames?.has(root.name)) return true;
+		if (
+			!this.info?.isBoundLocal(this._infoNode(root)) &&
+			this._pkgVarNames?.has(root.name)
+		)
+			return true;
 		return this._fnMutates(root.name, true);
 	},
 

@@ -417,8 +417,13 @@ export const expressionCheckMethods = {
 				// Decided from the binding the name resolves to, so a variable,
 				// function or parameter is never one, whatever its type is.
 				if (scope.bindsType(expr.name)) {
-					if (t.kind === "typeParam") expr._namesTypeParam = true;
-					else expr._namesDeclType = true;
+					if (t.kind === "typeParam") {
+						expr._namesTypeParam = true;
+						this.info.setNamesTypeParam(expr, true);
+					} else {
+						expr._namesDeclType = true;
+						this.info.setNamesDeclType(expr, true);
+					}
 				}
 				// A Go declaration that shadows a browser global: JS output renames
 				// it so generated code keeps reaching the real global.  Package
@@ -432,8 +437,10 @@ export const expressionCheckMethods = {
 					if (
 						owner !== this.universe &&
 						!(this._isImportScope(owner) && this._externalNames.has(expr.name))
-					)
+					) {
 						expr._shadowsGlobal = true;
+						this.info.setShadowsGlobal(expr, true);
+					}
 				}
 				// A name bound by a function, block or parameter scope (not the
 				// package, its imports or the universe): JS output may rename it
@@ -447,6 +454,7 @@ export const expressionCheckMethods = {
 						this.info.setImportBound(expr, true);
 					} else if (owner !== this.universe && owner !== this.globals) {
 						expr._boundLocal = true;
+						this.info.setBoundLocal(expr, true);
 						// The binding itself: address-taken boxing is decided per
 						// declaration, not per name.
 						const declId = owner.objects.get(expr.name).id;
@@ -1037,6 +1045,7 @@ export const expressionCheckMethods = {
 		if (!this._isImportScope(owner) || !owner.objects.get(expr.name)?.boxed)
 			return;
 		expr._boxedImport = expr._importedVar = true;
+		this.info.setBoxedImport(expr, true);
 		this.info.setImportedVar(expr, true);
 		this.boxedImports.add(expr.name);
 	},

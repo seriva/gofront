@@ -1510,7 +1510,7 @@ export class FunctionEmitter {
 		const base = node?.kind === "SelectorExpr" ? node.expr : null;
 		if (
 			base?.name &&
-			(base._isNamespace || this.typeOf(base)?.kind === "namespace")
+			(this.info?.isNamespace(base) || this.typeOf(base)?.kind === "namespace")
 		)
 			return `${base.name}.${node.field}`;
 		return null;

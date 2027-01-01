@@ -42,7 +42,7 @@ function isLhsChainBase(n, info = null) {
 		return (
 			!cur._isMethodExpr &&
 			info?.typeOf(cur.expr)?.kind !== "namespace" &&
-			!cur.expr?._isNamespace
+			!info?.isNamespace(cur.expr)
 		);
 	return isDerefNode(cur);
 }

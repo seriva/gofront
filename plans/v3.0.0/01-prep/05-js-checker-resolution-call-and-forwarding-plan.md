@@ -123,7 +123,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `grep -hvE '^\s*(//|\*)' src/link/wasm.js | sed 's|//.*||' | grep -v 'delete node\._stdName' | grep -oE '\._stdName\b' | wc -l` drops `3 → 0` (leaving only temporary `delete node._stdName` + `"_stdName"` in `CONSUMED_REF_TAGS` for Task 10).
   - Test: `node test/unit/run.js compiler/link.test.js`, `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`, and run both count checks above
   - Done when: both count checks print `0` and tests, snapshot, and `npm run check` pass
-- [ ] Task 4: Family 4B (`6` scope/ident names) — dual-write & migrate all `9` files (`10` writes + `18` reads + `KEPT_CLONE_KEYS`)
+- [x] Task 4: Family 4B (`6` scope/ident names) — dual-write & migrate all `9` files (`10` writes + `18` reads + `KEPT_CLONE_KEYS`)
   - Files: `src/typechecker/expressions.js`, `src/typechecker/resolve.js`, `src/lower/assign-order.js`, `src/backend/js/expressions.js`, `src/backend/js/index.js`, `src/backend/js/statements.js`, `src/backend/wasm/emit.js`, `src/backend/wasm/emit-stmts.js`, `src/backend/wasm/monomorph.js`
   - Spec:
     - Dual-write all `10` checker writes of `_boxedImport`, `_boundLocal`, `_isNamespace`, `_namesDeclType`, `_namesTypeParam`, and `_shadowsGlobal` (`expressions.js` 5, `resolve.js` 5 — note `resolve.js:2524` `setBoxedImport(node, Boolean(base._boxed?.has(field)))`) into `this.info` alongside temporary AST writes (dropped in Task 10).

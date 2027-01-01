@@ -1535,7 +1535,11 @@ export const expressionGenMethods = {
 	},
 
 	_importedBoxRead(expr, name) {
-		if (!expr._boxedImport || this._nodeFlag("addressOf", expr)) return name;
+		if (
+			!this.info?.isBoxedImport(this._infoNode(expr)) ||
+			this._nodeFlag("addressOf", expr)
+		)
+			return name;
 		return `${name}.value`;
 	},
 
@@ -1549,7 +1553,7 @@ export const expressionGenMethods = {
 		// A struct pointer is the struct object itself.
 		if (this._isStructType(this._typeOf(node))) return null;
 		// The declaring package boxes the variable: its box is the pointer.
-		if (node._boxedImport)
+		if (this.info?.isBoxedImport(this._infoNode(node)))
 			return this._withNodeFlag("addressOf", node, () => this.genExpr(node));
 		const ref = this.genExpr(node);
 		this.useHelper("pkgvars");
