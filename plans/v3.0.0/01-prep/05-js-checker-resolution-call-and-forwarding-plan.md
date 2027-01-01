@@ -194,7 +194,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
       - `grep -hvE '^\s*(//|\*)' src/typechecker/expressions.js src/typechecker/index.js src/typechecker/statements.js | sed 's|//.*||' | grep -oE '\._(multiForward|fwdArgs|fwdIface|native|hasDefer)\b(\s*=[^=])?' | grep -cvE '=\s*[^=]|=$'` drops `7 → 0`.
   - Test: `node test/unit/run.js compiler/lower.test.js`, `GOFRONT_OUTPUT_SNAPSHOT=verify npm test`, and run all three count checks above
   - Done when: all three count checks print `0` and tests, snapshot, and `npm run check` pass
-- [ ] Task 9: Family 6 (`5` forwarding/native/defer names) — migrate `src/backend/js/` and `src/backend/wasm/` (`21` reads + `3` synth overrides)
+- [x] Task 9: Family 6 (`5` forwarding/native/defer names) — migrate `src/backend/js/` and `src/backend/wasm/` (`21` reads + `3` synth overrides)
   - Files: `src/backend/js/expressions.js`, `src/backend/js/index.js`, `src/backend/wasm/emit-builtins.js`, `src/backend/wasm/method-expr.js`, `src/backend/wasm/natives.js`, `src/backend/wasm/variadic.js`
   - Spec:
     - JS backend (`9`R + `1`S):

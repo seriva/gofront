@@ -221,7 +221,7 @@ function rewriteMethods(node, isCallee, ctx, info) {
 		info?.isMethodExpr(node.func) &&
 		funcType &&
 		node.args?.length > 0 &&
-		!node._multiForward
+		!info?.isMultiForward(node)
 	) {
 		const [recv, ...rest] = node.args;
 		const call = methodCall(

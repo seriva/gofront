@@ -453,6 +453,10 @@ export class CodeGen {
 		// by the derived node (or a `{ declId }` boxing ref), never written into
 		// the cached `PackageCache` `unit.info` (see `_declOf`).
 		this._localDecls = new WeakMap();
+		// Synthetic/derived overrides of the checker's multi-forward flag: keyed
+		// by the derived node (see `_genForwardedBuiltin`), never written into
+		// the cached `PackageCache` `unit.info`.
+		this._localMultiForward = new WeakMap();
 		this._typeInfo = {
 			typeOf: (n) => this._typeOf(n),
 			setType: (n, t) => this._setLocalType(n, t),
@@ -2305,7 +2309,7 @@ export class CodeGen {
 			);
 			this._recoverOkInScope = true;
 		}
-		if (!body._hasDefer) {
+		if (!this.info?.hasDeferOf(this._infoNode(body))) {
 			this.genBlock(body);
 			this._recoverOkInScope = prevRecoverOk;
 			return;
@@ -2382,6 +2386,16 @@ export class CodeGen {
 		if (!ref || typeof ref !== "object") return undefined;
 		if ("declId" in ref) return ref.declId;
 		return this._localDecls.get(ref) ?? this.info?.declOf(this._infoNode(ref));
+	}
+
+	// The multi-forward flag of `node`: a derived node code generation made
+	// itself (see `_genForwardedBuiltin`) answers from `_localMultiForward`, and
+	// any other node reads the checker's `Info` at the chain root.
+	_isMultiForward(node) {
+		const v = this._localMultiForward.get(node);
+		return v !== undefined
+			? v
+			: (this.info?.isMultiForward(this._infoNode(node)) ?? false);
 	}
 
 	// The declaring references of a `var` spec's names, as `_isBoxed` takes them.

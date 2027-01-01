@@ -29,7 +29,11 @@ function isStdlibCall(call, info) {
 function packCallArgs(call, info) {
 	// A call node can be reachable twice (`defer f(x)` lowers to a wrapper
 	// whose body lists the same call under `stmts` and `list`): pack it once.
-	if (call._variadicPacked || call._multiForward || isStdlibCall(call, info))
+	if (
+		call._variadicPacked ||
+		info?.isMultiForward(call) ||
+		isStdlibCall(call, info)
+	)
 		return false;
 	const fn = variadicFuncType(info?.typeOf(call.func));
 	if (!fn) return false;

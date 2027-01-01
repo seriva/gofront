@@ -2157,7 +2157,7 @@ export const expressionGenMethods = {
 	},
 
 	_genCallArgs(expr) {
-		if (expr._multiForward) return `...${this.genExpr(expr.args[0])}`;
+		if (this._isMultiForward(expr)) return `...${this.genExpr(expr.args[0])}`;
 		return this._genCallArgList(expr).join(", ");
 	},
 
@@ -2187,12 +2187,14 @@ export const expressionGenMethods = {
 	// registry, or null (declined, natives off, spread arguments) to call the
 	// Go body.
 	_genNativeCall(expr) {
-		if (!this.natives || !expr._native) return null;
-		if (expr._multiForward || expr.args.some((a) => a._spread)) return null;
+		const native = this.info?.nativeOf(this._infoNode(expr));
+		if (!this.natives || !native) return null;
+		if (this._isMultiForward(expr) || expr.args.some((a) => a._spread))
+			return null;
 		const typeArgs =
 			this._typeArgsOf(expr) ?? this._typeArgsOf(expr.func) ?? [];
-		const js = jsNativeCall(expr._native, this._genCallArgList(expr), typeArgs);
-		const helpers = js !== null ? NATIVE_HELPERS.get(expr._native) : undefined;
+		const js = jsNativeCall(native, this._genCallArgList(expr), typeArgs);
+		const helpers = js !== null ? NATIVE_HELPERS.get(native) : undefined;
 		if (helpers !== undefined)
 			for (const h of [].concat(helpers)) this.useHelper(h);
 		return js;
@@ -3297,15 +3299,16 @@ export const expressionGenMethods = {
 	// results as those operands.
 	_genForwardedBuiltin(expr) {
 		this._fwdBuiltinCounter = (this._fwdBuiltinCounter ?? 0) + 1;
-		const args = expr._fwdArgs.map((o, i) =>
+		const fwdArgs = this.info?.fwdArgsOf(this._infoNode(expr));
+		const args = fwdArgs.map((o, i) =>
 			this._derive(o, {
 				kind: "Ident",
 				name: `__fwdbi$${this._fwdBuiltinCounter}$${i}`,
 			}),
 		);
-		const body = this.genCall(
-			this._derive(expr, { args, _multiForward: false }),
-		);
+		const derived = this._derive(expr, { args });
+		this._localMultiForward.set(derived, false);
+		const body = this.genCall(derived);
 		const names = args.map((a) => a.name).join(", ");
 		return `((${names}) => (${body}))(...${this.genExpr(expr.args[0])})`;
 	},
@@ -3685,7 +3688,10 @@ export const expressionGenMethods = {
 	},
 
 	_genBuiltinIdent(name, expr) {
-		if (expr._fwdArgs && expr._multiForward)
+		if (
+			this.info?.fwdArgsOf(this._infoNode(expr)) &&
+			this._isMultiForward(expr)
+		)
 			return this._genForwardedBuiltin(expr);
 		const gen = BUILTIN_GEN[name];
 		return gen ? gen(this, expr) : undefined;
