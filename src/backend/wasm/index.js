@@ -1409,7 +1409,8 @@ function buildModuleResult(mod, globalInitFn, facade, options) {
 // Whether `node` is a `panic` whose value is not a plain string, so the host
 // message comes from `__panic_text` rather than from the string itself.
 function _panicsWithValue(node, checker, info = null) {
-	if (node.kind !== "CallExpr" || node._builtinName !== "panic") return false;
+	if (node.kind !== "CallExpr" || checker.info.builtinNameOf(node) !== "panic")
+		return false;
 	const arg = node.args?.[0];
 	if (!arg) return false;
 	if (arg.kind === "BasicLit" && arg.litKind === "STRING") return false;
@@ -1429,7 +1430,8 @@ function _panicsWithValue(node, checker, info = null) {
 // for a concrete panic and its dynamic type is one of the table's candidates;
 // otherwise it panics with its message, as before.
 function _panicsCrossingValue(node, checker, info = null) {
-	if (node.kind !== "CallExpr" || node._builtinName !== "panic") return false;
+	if (node.kind !== "CallExpr" || checker.info.builtinNameOf(node) !== "panic")
+		return false;
 	const arg = node.args?.[0];
 	if (!arg) return false;
 	if (arg.kind === "BasicLit" && arg.litKind === "STRING") return false;
@@ -1445,7 +1447,8 @@ function _panicsCrossingValue(node, checker, info = null) {
 function _printsInterfaceArg(node, checker, info = null) {
 	if (
 		node.kind !== "CallExpr" ||
-		(node._builtinName !== "print" && node._builtinName !== "println")
+		(checker.info.builtinNameOf(node) !== "print" &&
+			checker.info.builtinNameOf(node) !== "println")
 	)
 		return false;
 	return (node.args ?? []).some(

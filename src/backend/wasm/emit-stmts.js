@@ -4149,9 +4149,10 @@ export class StmtsEmitter {
 				cond.left.name === varName
 			) {
 				const right = cond.right;
+				const rightBuiltin = this.info?.builtinNameOf(right);
 				if (
 					right?.kind === "CallExpr" &&
-					(right._builtinName === "len" || right._builtinName === "cap")
+					(rightBuiltin === "len" || rightBuiltin === "cap")
 				) {
 					return right;
 				}

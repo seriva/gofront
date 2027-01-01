@@ -686,7 +686,7 @@ export class BuiltinsEmitter {
 
 	_emitBuiltinPrint(call) {
 		const { args } = call;
-		const isPrintln = call._builtinName === "println";
+		const isPrintln = this.info?.builtinNameOf(call) === "println";
 		if (args.length === 0 && isPrintln) {
 			const logIdx = this.mod.getPrintlnEmptyIndex();
 			this.pushInstruction({ op: "call", funcIndex: logIdx });
@@ -1021,7 +1021,7 @@ export class BuiltinsEmitter {
 	// propagates, -0 < +0), integers `select` on lt/gt, strings compare via the
 	// string import.  A single operand is the result itself.
 	_emitBuiltinMinMax(call, targetWasmType) {
-		const isMin = call._builtinName === "min";
+		const isMin = this.info?.builtinNameOf(call) === "min";
 		const goType = this.typeOf(call) ?? this._resolveExprGoType(call.args[0]);
 		const wType =
 			goType?.kind === "untyped" && typeof targetWasmType === "string"
@@ -1077,7 +1077,7 @@ export class BuiltinsEmitter {
 		if (split) return this._emitBuiltinCall(split, targetWasmType);
 		// The checker names a call to the predeclared builtin; a user
 		// declaration spelled `len`, `max` or `string` is an ordinary call.
-		switch (call._builtinName) {
+		switch (this.info?.builtinNameOf(call)) {
 			case "len":
 				this._emitBuiltinLen(call, targetWasmType);
 				return true;

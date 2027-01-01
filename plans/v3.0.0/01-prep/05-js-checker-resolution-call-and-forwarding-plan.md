@@ -164,7 +164,7 @@ Baseline commit: `main` `97e7c843` (2026-12-28; re-audited after `01-prep/01` PR
     - Count check: `grep -rhvE '^\s*(//|\*)' src/backend/js/ | sed 's|//.*||' | grep -oE '\._(builtinName|isMethodValue|isMethodExpr|methodExprRecv|derefRecv)\b' | wc -l` drops `42 → 0`.
   - Test: `GOFRONT_OUTPUT_SNAPSHOT=verify npm test` and run the count check above
   - Done when: count check prints `0` in `src/backend/js/` and snapshot + `npm run check` pass
-- [ ] Task 7: Family 5 (`5` call/method/builtin names) — migrate `src/backend/wasm/` (`23` reads + `KEPT_CLONE_KEYS`)
+- [x] Task 7: Family 5 (`5` call/method/builtin names) — migrate `src/backend/wasm/` (`23` reads + `KEPT_CLONE_KEYS`)
   - Files: `src/backend/wasm/emit-builtins.js`, `src/backend/wasm/emit-exprs.js`, `src/backend/wasm/emit-stmts.js`, `src/backend/wasm/index.js`, `src/backend/wasm/method-expr.js`, `src/backend/wasm/monomorph.js`, `src/backend/wasm/prescan.js`
   - Spec:
     - Replace all `23` AST reads + `1` `KEPT_CLONE_KEYS` entry across these `7` WASM files:

@@ -32,7 +32,8 @@ export function hasErrorUsage(programs) {
 // literal or an interface-typed operand), which Go turns into a
 // `*runtime.PanicNilError`.
 export function panicsWithNil(node, checker, info = null) {
-	if (node.kind !== "CallExpr" || node._builtinName !== "panic") return false;
+	if (node.kind !== "CallExpr" || checker.info.builtinNameOf(node) !== "panic")
+		return false;
 	const arg = node.args?.[0];
 	if (!arg) return false;
 	if (arg.kind === "BasicLit" && arg.litKind === "NIL") return true;
@@ -200,11 +201,13 @@ export function _scanImportsInBody(node, mod) {
 	if (node.kind === "CallExpr") {
 		const { func, args } = node;
 		prepareWasmNative(mod, node);
+		const builtinName =
+			mod.info?.builtinNameOf(node) ?? mod.checker?.info?.builtinNameOf(node);
 		if (
 			func.kind === "Ident" &&
-			(node._builtinName === "print" || node._builtinName === "println")
+			(builtinName === "print" || builtinName === "println")
 		) {
-			const isPrintln = node._builtinName === "println";
+			const isPrintln = builtinName === "println";
 			if (args.length === 0 && isPrintln) {
 				mod.getPrintlnEmptyIndex();
 			}

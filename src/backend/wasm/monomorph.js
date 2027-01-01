@@ -263,16 +263,15 @@ function getSpecializedName(baseName, typeArgs) {
 // argument); without it the clone is a struct with no fields.  The inferred
 // type arguments are not kept here: `cloneAstNode` registers them in the
 // working table instead of on the clone.
-// `_isMethodExpr` tells `substituteTypesInAst` that a `T.M` selector is a
-// method expression on a type parameter, not a shadowed local variable.
-// `_namesTypeParam` is not kept here: `cloneAstNode` registers it in the
-// working table, and `substituteTypesInAst` reads it from there.
+// `_isMethodExpr` and `_namesTypeParam` are not kept here: `cloneAstNode`
+// registers them in the working table, and `substituteTypesInAst` reads them
+// from there (`_isMethodExpr` tells it a `T.M` selector is a method
+// expression on a type parameter, not a shadowed local variable).
 const KEPT_CLONE_KEYS = new Set([
 	"_structFields",
 	"_line",
 	"_col",
 	"_spread",
-	"_isMethodExpr",
 	"_typeParamRecv",
 ]);
 
@@ -333,7 +332,7 @@ function cloneAstNode(node, open, workingInfo = null, forwarderTypes = null) {
 	// after re-checking substitutes `T = *S` and sets `_derefRecv`.
 	if (
 		node.kind === "SelectorExpr" &&
-		node._isMethodValue &&
+		workingInfo?.isMethodValue(node) &&
 		workingInfo?.typeOf(node.expr)?.kind === "typeParam"
 	) {
 		copy._typeParamRecv = true;
@@ -343,6 +342,10 @@ function cloneAstNode(node, open, workingInfo = null, forwarderTypes = null) {
 	// the node, so `substituteTypesInAst` reads it from there.
 	if (workingInfo?.namesTypeParam(node))
 		workingInfo.setNamesTypeParam(copy, true);
+	// A method expression `T.M` rides in the working table instead of on the
+	// clone, so `substituteTypesInAst` can tell a method expression on a type
+	// parameter from a shadowed local variable.
+	if (workingInfo?.isMethodExpr(node)) workingInfo.setMethodExpr(copy, true);
 	// A built-in member's forwarder (`lowerBuiltinValues`) is checked through
 	// its resolved signature, which never names a type parameter.
 	if (node._forwarder) {
@@ -427,7 +430,8 @@ function pointerTypeOfParams(callee, typeSubstMap, workingInfo = null) {
 }
 
 function typeParamMethodExprBase(node, typeSubstMap, workingInfo = null) {
-	if (node.kind !== "SelectorExpr" || !node._isMethodExpr) return null;
+	if (node.kind !== "SelectorExpr" || !workingInfo?.isMethodExpr(node))
+		return null;
 	let base = node.expr;
 	while (base?.kind === "ParenExpr") base = base.expr;
 	if (
